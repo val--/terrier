@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://probes/male_v3_shots.gd" id="shots_gd"]
+
+[node name="MaleV3Shots" type="Node"]
+script = ExtResource("shots_gd")

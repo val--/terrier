@@ -1,0 +1,16 @@
+/target/
+/out/
+godot/.godot/
+
+# Local secrets
+.env
+
+# tripo-cli's local state (the last task id)
+.tripo/
+
+# Texture the glTF import extracts from godot/models/*.glb; --import recreates it. Its .jpg.import
+# is tracked like every other .import file, so the texture keeps its uid and import settings.
+godot/models/*.jpg
+
+# Python bytecode from the Blender scripts
+__pycache__/

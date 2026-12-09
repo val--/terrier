@@ -1,0 +1,46 @@
+{
+  "subject": "male base body v3: fitted light grey briefs, bald, no eyebrows, no hair, bare simplified feet, open bare hands, chunkier miner-a proportions; see prompts.md and ../ETUDE.md, section 'Base homme v3'",
+  "date": "2026-12-09",
+  "tool": "tripo-cli 0.11.2, region ov, API https://openapi.tripo3d.ai/v3",
+  "price_reference": "https://developers.tripo3d.ai/en/pricing (read 2026-12-09): text-to-image seedream_v4 0.05 USD; image-to-image banana 0.05 USD at 1K or less; 1 credit = 0.01 USD",
+  "cap_usd": 0.15,
+  "balance_before_credits": 815,
+  "balance_after_credits": 805,
+  "total_credits": 10,
+  "endpoints": {
+    "text-to-image": {
+      "endpoint": "POST https://openapi.tripo3d.ai/v3/generation/text-to-image",
+      "model": "seedream_v4",
+      "params": {"size": "2048x2048", "output_format": "png", "watermark": false}
+    },
+    "image-to-image": {
+      "endpoint": "POST https://openapi.tripo3d.ai/v3/generation/image-to-image",
+      "model": "banana",
+      "params": {"size": "1024x1024", "output_format": "png"},
+      "input": "assets/concept/dwarf-variants/base-v2/male-a-v2.png (image[1])"
+    }
+  },
+  "tasks": [
+    {
+      "name": "v3-a",
+      "file": "v3-a.png",
+      "endpoint": "text-to-image",
+      "prompt": "prompts.md#v3-a",
+      "task_id": "8182f8a3-81d5-4b7a-8e68-a338f60002ea",
+      "credits": 5,
+      "balance_after_credits": 810,
+      "status": "kept: meets briefs, bald, no eyebrows, hands, eyes, ears, A-pose, vinyl look, head about 1/3; misses: small toes still drawn, soft narrow-shouldered body reads as a baby rather than a sturdy dwarf"
+    },
+    {
+      "name": "v3-b",
+      "file": "v3-b.png",
+      "endpoint": "image-to-image",
+      "prompt": "prompts.md#v3-b",
+      "task_id": "ac17d4a5-b222-4135-b860-9974637b2771",
+      "credits": 5,
+      "balance_after_credits": 805,
+      "status": "kept: bald, no eyebrows, same good hands as male-a-v2, sturdy adult torso, short legs, head about 1/3; misses: 1024 px only, fitted trunks rather than true briefs, toes drawn, one brown and one green eye"
+    }
+  ],
+  "note": "A first v3-a call was refused locally by tripo-cli (prompt over 1800 characters) before reaching the API; no credits spent. No retry used: neither image fails on painted eyebrows, mitten hands, T-pose or loose shorts."
+}

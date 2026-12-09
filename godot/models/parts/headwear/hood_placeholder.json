@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "name": "Hood",
+  "slot": "headwear",
+  "placeholder": true,
+  "mode": "rigid",
+  "bone": "Head",
+  "colours": [{"id": "cloth", "label": "Hood", "material": "cloth", "palette": "cloth", "default": "#d8b448"}],
+  "hides": ["hair"]
+}

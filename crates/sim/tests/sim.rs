@@ -1,0 +1,535 @@
+use terrier_sim::path::find_path;
+use terrier_sim::worldgen::{DEFAULT_SIZE, generate};
+use terrier_sim::*;
+
+/// 16 x 8 x 16, rock up to y = 2, so dwarves stand at y = 3.
+fn flat_world() -> World {
+    let mut w = World::new(Pos::new(16, 8, 16));
+    for y in 0..3 {
+        for z in 0..16 {
+            for x in 0..16 {
+                w.set(Pos::new(x, y, z), BlockKind::Rock);
+            }
+        }
+    }
+    w
+}
+
+fn flat_sim() -> Sim {
+    Sim::with_world(7, flat_world(), &[Pos::new(2, 3, 2)])
+}
+
+fn run(sim: &mut Sim, ticks: u32) -> Vec<TickReport> {
+    (0..ticks).map(|_| sim.tick()).collect()
+}
+
+fn events(reports: &[TickReport]) -> Vec<(u64, Event)> {
+    reports
+        .iter()
+        .flat_map(|r| r.events.iter().map(move |e| (r.tick, *e)))
+        .collect()
+}
+
+// --- generation ---------------------------------------------------------------
+
+#[test]
+fn generation_is_deterministic_per_seed() {
+    let a = generate(42, DEFAULT_SIZE);
+    let b = generate(42, DEFAULT_SIZE);
+    let c = generate(43, DEFAULT_SIZE);
+    assert_eq!(a.world, b.world);
+    assert_eq!(a.spawn, b.spawn);
+    assert_ne!(a.world, c.world);
+}
+
+#[test]
+fn generated_mountainside_has_every_block_kind_a_cliff_and_props() {
+    let g = generate(42, DEFAULT_SIZE);
+    let w = &g.world;
+    let s = w.size();
+    let mut counts = [0usize; 4];
+    let mut heights = vec![vec![0; s.z as usize]; s.x as usize];
+    for y in 0..s.y {
+        for z in 0..s.z {
+            for x in 0..s.x {
+                let k = w.get(Pos::new(x, y, z));
+                counts[k as usize] += 1;
+                if k.is_solid() {
+                    heights[x as usize][z as usize] = y + 1;
+                }
+            }
+        }
+    }
+    assert!(counts.iter().all(|&c| c > 0), "block counts {counts:?}");
+    let max_step = (0..s.z as usize)
+        .flat_map(|z| (1..s.x as usize).map(move |x| (x, z)))
+        .map(|(x, z)| (heights[x][z] - heights[x - 1][z]).abs())
+        .max()
+        .unwrap();
+    assert!(
+        max_step >= 4,
+        "expected a cliff, biggest step is {max_step}"
+    );
+    let top = heights.iter().flatten().max().unwrap();
+    assert!(*top < s.y, "terrain leaves air on top");
+
+    let objs = w.objects();
+    assert!(objs.iter().any(|o| o.kind == ObjectKind::Tree));
+    assert!(objs.iter().any(|o| o.kind == ObjectKind::Boulder));
+    for o in objs {
+        assert!(w.is_floor(o.pos), "{o:?} not resting on ground");
+    }
+    assert!(w.is_standable(g.spawn));
+}
+
+// --- pathfinding --------------------------------------------------------------
+
+#[test]
+fn path_on_flat_ground_is_manhattan() {
+    let w = flat_world();
+    let path = find_path(&w, Pos::new(2, 3, 2), &[Pos::new(7, 3, 5)]).unwrap();
+    assert_eq!(path.len(), 8);
+    assert_eq!(*path.last().unwrap(), Pos::new(7, 3, 5));
+    assert_eq!(
+        find_path(&w, Pos::new(2, 3, 2), &[Pos::new(2, 3, 2)]),
+        Some(vec![])
+    );
+}
+
+#[test]
+fn path_steps_up_and_down_one_block_only() {
+    let mut w = flat_world();
+    // A one-block step at x = 5 (walkable) and a two-block wall at z = 10 row.
+    for z in 0..16 {
+        w.set(Pos::new(5, 3, z), BlockKind::Rock);
+    }
+    let up = find_path(&w, Pos::new(4, 3, 0), &[Pos::new(5, 4, 0)]).unwrap();
+    assert_eq!(up, vec![Pos::new(5, 4, 0)]);
+    let down = find_path(&w, Pos::new(5, 4, 0), &[Pos::new(6, 3, 0)]).unwrap();
+    assert_eq!(down, vec![Pos::new(6, 3, 0)]);
+
+    // Two blocks high everywhere along x = 5: impassable.
+    for z in 0..16 {
+        w.set(Pos::new(5, 4, z), BlockKind::Rock);
+    }
+    assert_eq!(find_path(&w, Pos::new(4, 3, 0), &[Pos::new(6, 3, 0)]), None);
+}
+
+#[test]
+fn climbing_needs_headroom_and_objects_block() {
+    let mut w = flat_world();
+    w.set(Pos::new(3, 3, 0), BlockKind::Rock); // step up east of (2,3,0)
+    w.set(Pos::new(2, 4, 0), BlockKind::Rock); // ceiling over the start cell
+    for z in 1..16 {
+        // wall off every other way round
+        for y in 3..6 {
+            w.set(Pos::new(3, y, z), BlockKind::Rock);
+        }
+    }
+    assert_eq!(find_path(&w, Pos::new(2, 3, 0), &[Pos::new(3, 4, 0)]), None);
+
+    let mut w = flat_world();
+    w.add_object(ObjectKind::Boulder, Pos::new(3, 3, 0));
+    let path = find_path(&w, Pos::new(2, 3, 0), &[Pos::new(4, 3, 0)]).unwrap();
+    assert!(!path.contains(&Pos::new(3, 3, 0)));
+    assert_eq!(path.len(), 4, "detours round the boulder");
+}
+
+// --- dig orders ---------------------------------------------------------------
+
+#[test]
+fn dig_order_walks_digs_in_discrete_hits_and_removes_the_block() {
+    let mut sim = flat_sim();
+    let target = Pos::new(8, 2, 2); // floor block 6 cells east
+    let order = sim.order_dig(target).unwrap();
+    let reports = run(&mut sim, 200);
+    let evs = events(&reports);
+
+    assert_eq!(
+        evs.first().map(|e| e.1),
+        Some(Event::OrderStarted {
+            order,
+            dwarf: DwarfId(0)
+        })
+    );
+    let hits: Vec<(u64, u32)> = evs
+        .iter()
+        .filter_map(|(t, e)| match e {
+            Event::DigHit {
+                hit, hits_needed, ..
+            } => {
+                assert_eq!(*hits_needed, 5);
+                Some((*t, *hit))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        hits.iter().map(|h| h.1).collect::<Vec<_>>(),
+        vec![1, 2, 3, 4, 5]
+    );
+    for pair in hits.windows(2) {
+        assert_eq!(
+            pair[1].0 - pair[0].0,
+            DIG_HIT_TICKS as u64,
+            "hits at fixed intervals"
+        );
+    }
+    assert!(evs.iter().any(|e| e.1
+        == Event::OrderCompleted {
+            order,
+            dwarf: DwarfId(0),
+            target
+        }));
+    assert_eq!(sim.world().get(target), BlockKind::Air);
+
+    // The view learns about it once, coarsely.
+    let changed: Vec<&TickReport> = reports
+        .iter()
+        .filter(|r| !r.changed_blocks.is_empty())
+        .collect();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(
+        changed[0].changed_blocks,
+        vec![BlockChange {
+            pos: target,
+            from: BlockKind::Rock,
+            to: BlockKind::Air
+        }]
+    );
+    assert!(changed[0].changed_chunks.contains(&World::chunk_of(target)));
+    assert_eq!(changed[0].tick, hits.last().unwrap().0);
+
+    // Walked next to it, now idle, and the activity changes were reported.
+    let d = &sim.dwarves()[0];
+    assert_eq!(d.pos, Pos::new(7, 3, 2));
+    assert_eq!(d.activity(), Activity::Idle);
+    let activities: Vec<Activity> = evs
+        .iter()
+        .filter_map(|e| match e.1 {
+            Event::ActivityChanged { activity, .. } => Some(activity),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        activities,
+        vec![Activity::Walking, Activity::Digging, Activity::Idle]
+    );
+    assert!(reports.iter().any(|r| r.moved_dwarves == vec![DwarfId(0)]));
+}
+
+#[test]
+fn walking_takes_step_ticks_per_cell() {
+    let mut sim = flat_sim();
+    sim.order_dig(Pos::new(6, 3, 2).down()).unwrap(); // floor at x = 6: stand at x = 5, 3 steps
+    let reports = run(&mut sim, 3 * STEP_TICKS + 10);
+    let first_dig = reports
+        .iter()
+        .find(|r| {
+            r.events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::ActivityChanged {
+                        activity: Activity::Digging,
+                        ..
+                    }
+                )
+            })
+        })
+        .unwrap();
+    assert_eq!(first_dig.tick, 3 * STEP_TICKS as u64 + 1);
+}
+
+#[test]
+fn ticks_to_next_hit_counts_down_to_each_hit() {
+    let mut sim = flat_sim();
+    sim.order_dig(Pos::new(3, 2, 2)).unwrap(); // the floor next to the spawn: no walk
+    assert_eq!(sim.dwarves()[0].ticks_to_next_hit(), None);
+    let mut predicted = None;
+    let mut hits = 0;
+    for _ in 0..100 {
+        let report = sim.tick();
+        let hit = report
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::DigHit { .. }));
+        if let Some(left) = predicted {
+            assert_eq!(hit, left == 1, "a hit lands exactly when 1 tick was left");
+        }
+        hits += hit as u32;
+        predicted = sim.dwarves()[0].ticks_to_next_hit();
+        if let Some(left) = predicted {
+            assert!((1..=DIG_HIT_TICKS).contains(&left));
+        }
+        if sim.dwarves()[0].activity() == Activity::Idle && hits > 0 {
+            break;
+        }
+    }
+    assert_eq!(hits, 5, "rock takes 5 hits");
+    assert_eq!(
+        sim.dwarves()[0].ticks_to_next_hit(),
+        None,
+        "none once the block is gone"
+    );
+}
+
+#[test]
+fn invalid_dig_orders_fail_explicitly() {
+    let mut sim = flat_sim();
+    assert_eq!(
+        sim.order_dig(Pos::new(-1, 2, 0)),
+        Err(DigError::OutOfBounds)
+    );
+    assert_eq!(sim.order_dig(Pos::new(4, 5, 4)), Err(DigError::NotSolid));
+    assert_eq!(sim.order_dig(Pos::new(4, 0, 4)), Err(DigError::Undiggable));
+
+    let mut w = flat_world();
+    w.add_object(ObjectKind::Tree, Pos::new(6, 3, 6));
+    // A rock pillar enclosed by a ring of 3-high walls: no reachable spot next to it.
+    for (x, z) in [
+        (10, 10),
+        (11, 10),
+        (12, 10),
+        (10, 11),
+        (12, 11),
+        (10, 12),
+        (11, 12),
+        (12, 12),
+    ] {
+        for y in 3..6 {
+            w.set(Pos::new(x, y, z), BlockKind::Rock);
+        }
+    }
+    w.set(Pos::new(11, 3, 11), BlockKind::Dirt);
+    let mut sim = Sim::with_world(1, w, &[Pos::new(2, 3, 2)]);
+    assert_eq!(
+        sim.order_dig(Pos::new(6, 2, 6)),
+        Err(DigError::SupportsObject)
+    );
+    assert_eq!(
+        sim.order_dig(Pos::new(11, 3, 11)),
+        Err(DigError::Unreachable)
+    );
+
+    let ok = Pos::new(4, 2, 4);
+    sim.order_dig(ok).unwrap();
+    assert_eq!(sim.order_dig(ok), Err(DigError::AlreadyOrdered));
+    assert_eq!(sim.check_dig(ok), Err(DigError::AlreadyOrdered));
+}
+
+#[test]
+fn check_dig_with_reach_gives_the_same_answers_as_check_dig() {
+    let mut sim = Sim::new(42);
+    let s = sim.world().size();
+    // Every layer, every third column (a full scan is slow unoptimised), plus outside cells.
+    let all: Vec<Pos> = (-1..=s.y)
+        .flat_map(|y| {
+            (-1..=s.z)
+                .step_by(3)
+                .flat_map(move |z| (-1..=s.x).step_by(3).map(move |x| Pos::new(x, y, z)))
+        })
+        .collect();
+    let agree = |sim: &Sim, extra: &[Pos], when: &str| {
+        let reach = sim.reach();
+        let mut kinds = Vec::new();
+        for &p in all.iter().chain(extra) {
+            let answer = sim.check_dig(p);
+            assert_eq!(sim.check_dig_with(p, &reach), answer, "{p:?} {when}");
+            if !kinds.contains(&answer) {
+                kinds.push(answer);
+            }
+        }
+        kinds
+    };
+    let kinds = agree(&sim, &[], "at start");
+    assert!(kinds.contains(&Ok(())) && kinds.contains(&Err(DigError::Unreachable)));
+
+    // After a dig changed the ground and an order is pending.
+    let first = reachable_rock(&sim);
+    sim.order_dig(first).unwrap();
+    while sim.world().get(first) != BlockKind::Air {
+        sim.tick();
+    }
+    let ordered = reachable_rock(&sim);
+    sim.order_dig(ordered).unwrap();
+    let kinds = agree(&sim, &[first, ordered], "after a dig");
+    assert!(kinds.contains(&Err(DigError::AlreadyOrdered)));
+}
+
+#[test]
+fn queued_orders_run_one_after_another() {
+    let mut sim = flat_sim();
+    let a = sim.order_dig(Pos::new(5, 2, 2)).unwrap();
+    let b = sim.order_dig(Pos::new(2, 2, 6)).unwrap();
+    assert_eq!(sim.pending_orders().count(), 2);
+    let evs = events(&run(&mut sim, 300));
+    let completed: Vec<OrderId> = evs
+        .iter()
+        .filter_map(|e| match e.1 {
+            Event::OrderCompleted { order, .. } => Some(order),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(completed, vec![a, b]);
+    assert_eq!(sim.designated_blocks().count(), 0);
+}
+
+#[test]
+fn order_made_impossible_before_it_starts_fails_with_an_event() {
+    let mut sim = flat_sim();
+    // Two orders on the same column: digging the floor first leaves the block under it valid,
+    // but an order on a block that the first dig removes becomes NotSolid when taken.
+    let a = sim.order_dig(Pos::new(6, 2, 2)).unwrap();
+    // Re-ordering the same block is refused up front, so build the case through a save edit:
+    let mut json: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+    let orders = json["sim"]["orders"].as_array_mut().unwrap();
+    let mut dup = orders[0].clone();
+    dup["id"] = serde_json::json!(99);
+    orders.push(dup);
+    let mut sim = Sim::load_json(&json.to_string()).unwrap();
+    let evs = events(&run(&mut sim, 200));
+    assert!(evs.iter().any(|e| e.1
+        == Event::OrderCompleted {
+            order: a,
+            dwarf: DwarfId(0),
+            target: Pos::new(6, 2, 2)
+        }));
+    assert!(evs.iter().any(|e| e.1
+        == Event::OrderFailed {
+            order: OrderId(99),
+            target: Pos::new(6, 2, 2),
+            reason: DigError::NotSolid
+        }));
+}
+
+// --- save / load and determinism ------------------------------------------------
+
+#[test]
+fn save_load_round_trip_mid_dig_continues_identically() {
+    let mut sim = Sim::new(42);
+    let target = reachable_rock(&sim);
+    sim.order_dig(target).unwrap();
+    // Save between two hits, independent of how long the walk there takes.
+    while !sim
+        .tick()
+        .events
+        .iter()
+        .any(|e| matches!(e, Event::DigHit { hit: 1, .. }))
+    {}
+    sim.tick();
+    assert!(
+        sim.dwarves()[0].ticks_to_next_hit().is_some(),
+        "saved mid-dig"
+    );
+
+    let json = sim.save_json();
+    let mut loaded = Sim::load_json(&json).unwrap();
+    assert_eq!(loaded, sim);
+    assert_eq!(loaded.save_json(), json);
+
+    let a = run(&mut sim, 300);
+    let b = run(&mut loaded, 300);
+    assert_eq!(a, b);
+    assert_eq!(sim, loaded);
+    assert_eq!(sim.world().get(target), BlockKind::Air);
+}
+
+#[test]
+fn load_rejects_bad_saves() {
+    let sim = flat_sim();
+    let mut json: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+    json["format"] = serde_json::json!(999);
+    assert!(matches!(
+        Sim::load_json(&json.to_string()),
+        Err(LoadError::UnsupportedFormat(999))
+    ));
+    json["format"] = serde_json::json!(2);
+    json["sim"]["world"]["blocks"].as_array_mut().unwrap().pop();
+    assert!(matches!(
+        Sim::load_json(&json.to_string()),
+        Err(LoadError::Inconsistent(_))
+    ));
+    assert!(matches!(Sim::load_json("{"), Err(LoadError::Json(_))));
+}
+
+#[test]
+fn same_seed_and_orders_give_the_same_state() {
+    let play = || {
+        let mut sim = Sim::new(1234);
+        let target = reachable_rock(&sim);
+        let mut log = Vec::new();
+        for t in 0..400 {
+            if t == 10 {
+                sim.order_dig(target).unwrap();
+            }
+            log.push(sim.tick());
+        }
+        (sim.save_json(), log)
+    };
+    let (a, la) = play();
+    let (b, lb) = play();
+    assert_eq!(a, b);
+    assert_eq!(la, lb);
+    assert_ne!(a, Sim::new(1234).save_json(), "the order changed the world");
+}
+
+/// The rock block nearest the dwarf that it can dig.
+fn reachable_rock(sim: &Sim) -> Pos {
+    let w = sim.world();
+    let s = w.size();
+    let d = sim.dwarves()[0].pos;
+    let mut rocks = Vec::new();
+    for y in 1..s.y {
+        for z in 0..s.z {
+            for x in 0..s.x {
+                let p = Pos::new(x, y, z);
+                if w.get(p) == BlockKind::Rock {
+                    rocks.push(((p.x - d.x).abs() + (p.y - d.y).abs() + (p.z - d.z).abs(), p));
+                }
+            }
+        }
+    }
+    rocks.sort();
+    rocks
+        .into_iter()
+        .map(|(_, p)| p)
+        .find(|&p| sim.check_dig(p).is_ok())
+        .expect("a diggable rock exists")
+}
+
+// --- clock and picking ----------------------------------------------------------
+
+#[test]
+fn fixed_clock_is_independent_of_frame_rate() {
+    let total = |frames: u32, fps: f64| {
+        let mut c = FixedClock::default();
+        (0..frames).map(|_| c.advance(1.0 / fps, 10)).sum::<u32>()
+    };
+    assert_eq!(total(60, 60.0), TICKS_PER_SECOND);
+    assert_eq!(total(144, 144.0), TICKS_PER_SECOND);
+    assert_eq!(total(1, 1.0), TICKS_PER_SECOND);
+    // A long stall is capped instead of bursting.
+    let mut c = FixedClock::default();
+    assert_eq!(c.advance(5.0, 10), 10);
+    assert_eq!(c.advance(0.0, 10), 0);
+}
+
+#[test]
+fn raycast_hits_the_first_solid_block_and_its_face() {
+    let w = flat_world();
+    let hit = w
+        .raycast([4.5, 20.0, 4.5], [0.0, -1.0, 0.0], 100.0)
+        .unwrap();
+    assert_eq!(hit.block, Pos::new(4, 2, 4));
+    assert_eq!(hit.normal, Pos::new(0, 1, 0));
+
+    // Diagonal ray from far outside, like an orthographic camera.
+    let dir = [-0.5f32, -0.6, -0.5];
+    let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+    let dir = dir.map(|v| v / len);
+    let hit = w.raycast([40.0, 40.0, 40.0], dir, 200.0).unwrap();
+    assert_eq!(hit.block.y, 2);
+    assert_eq!(hit.normal, Pos::new(0, 1, 0));
+
+    assert_eq!(w.raycast([4.5, 20.0, 4.5], [0.0, 1.0, 0.0], 100.0), None);
+}

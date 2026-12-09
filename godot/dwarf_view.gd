@@ -1,0 +1,291 @@
+extends Node3D
+## The dwarf in the 3D view: the rigged model (`models/dwarf.glb`, built by
+## tools/blender/build_dwarf.py, see README "Dwarf model") playing idle, walk or dig, or the
+## placeholder shapes from Props when that file is missing (fresh checkout without the binary).
+## main.gd turns this node, calls `follow_sim` every frame and forwards the sim's dig hits; the
+## sim's activity and current move pick the clip. A soft ring on the ground marks the dwarf when
+## zoomed out; it lies on the slope on a ramp.
+##
+## Walking up or down a ramp plays the ramp_up or ramp_down clip (leaning in and pushing, or
+## weight back and careful), at the rate where its stride matches the move's speed. Every clip
+## is made on flat ground; foot_placement.gd then puts each foot on the ground under it (the
+## slope, or the floor at either end), so no foot sinks into a ramp. A climb (a one-block step without a ramp) plays the
+## climb_up or climb_down clip, placed by the sim's progress through the move like the dig clip
+## below; the clip is in place and this node carries it along the clip's own root path (from
+## the clips file), so hands and feet stay where the clip plants them.
+##
+## The dig clip is not free-running: every frame it is placed where the sim's hit timer says, so
+## its impact frame lands on each hit (`dwarf_next_hit_in`). Each hit also emits `impact`, which
+## dig_feel.gd hooks for its effects; that script drives `body` (squash and stretch) and
+## `clip_lag` (hit-stop) from outside.
+
+## A pickaxe hit landed: the sim's `dig_hit` event (target, hit, hits_needed, face, kind, color,
+## top_color; see TerrierSim.advance), one per hit, on the frame the view learns of it.
+signal impact(hit: Dictionary)
+
+const MODEL_PATH := "res://models/dwarf.glb"
+## Clip facts written by the build script: dig length and impact time, walk ground speed,
+## climb root paths.
+const CLIPS_PATH := "res://models/dwarf_clips.json"
+const MARKER_SHADER := preload("res://dwarf_marker.gdshader")
+## Metres from the feet to the top of the helmet. A 1 m block is the scale; a bit over one
+## block reads better zoomed out, and stays under the trees (about 1.4 m) and in 1-block gaps.
+const HEIGHT := 1.15
+const BLEND := 0.2
+## Into the dig: short, the first swing starts at once. Out of it: the last strike settles.
+const DIG_BLEND_IN := 0.15
+const DIG_BLEND_OUT := 0.3
+const MARKER_SIZE := 0.9
+const RAMPS := ["ramp_up", "ramp_down"]
+## How fast foot placement fades out into a climb and back in after it, per second.
+const FEET_FADE := 8.0
+
+## The TerrierSim, set by main.gd before this node enters the tree.
+var sim: TerrierSim
+## Which sim dwarf this shows.
+var index := 0
+## Pivot at the feet holding the model (or placeholder), not the ground ring: dig_feel.gd scales
+## it for squash and stretch.
+var body: Node3D
+## Seconds the dig clip is held behind the sim's hit timer: hit-stop. Visual only.
+var clip_lag := 0.0
+
+var _player: AnimationPlayer
+var _pickaxe: Node3D
+var _activity := ""
+var _walk_rate := 1.0
+## "ramp_up" / "ramp_down" -> the clip's ground speed in metres per clip second.
+var _ramp_speed := {}
+## Per-foot ground placement on the model's skeleton (null for the placeholder).
+var _feet: SkeletonModifier3D
+var _dig_length := 0.0
+var _dig_impact := 0.0
+var _dig_rate := 1.0
+var _pickaxe_hide_in := -1.0
+## The shown sim move (TerrierSim.dwarf_move), refreshed by `follow_sim`.
+var _move := {"kind": "", "progress": 0.0, "seconds": 0.0}
+## "climb_up" / "climb_down" -> {length, fps, root: [[along, up], ...] per clip frame, in blocks}.
+var _climbs := {}
+var _marker: MeshInstance3D
+
+
+func _ready() -> void:
+	name = "Dwarf"
+	_add_marker()
+	body = Node3D.new()
+	body.name = "Body"
+	add_child(body)
+	if ResourceLoader.exists(MODEL_PATH):
+		_add_model(load(MODEL_PATH).instantiate())
+	else:
+		var placeholder := Props.dwarf()
+		body.add_child(placeholder)
+		_pickaxe = placeholder.get_node("Pickaxe")
+	set_activity("idle")
+
+
+func _add_model(model: Node3D) -> void:
+	var clips: Variant = JSON.parse_string(FileAccess.get_file_as_string(CLIPS_PATH))
+	assert(clips is Dictionary, "%s is missing or invalid: run tools/blender/build_dwarf.py" % CLIPS_PATH)
+	_player = model.get_node("AnimationPlayer")
+	assert(is_equal_approx(clips.height_m, HEIGHT),
+		"%s was built for a %.2f m dwarf, the view shows %.2f m: rebuild it" % [CLIPS_PATH, clips.height_m, HEIGHT])
+	for anim in ["idle", "walk", "dig"]:
+		assert(_player.has_animation(anim), "%s has no %s clip" % [MODEL_PATH, anim])
+		_player.get_animation(anim).loop_mode = Animation.LOOP_LINEAR
+	for anim in ["climb_up", "climb_down"]:
+		assert(_player.has_animation(anim), "%s has no %s clip: run tools/blender/build_dwarf.py" % [MODEL_PATH, anim])
+		var climb: Dictionary = clips[anim]
+		var end: Array = climb.root[-1]
+		var rise := 1.0 if anim == "climb_up" else -1.0
+		assert(climb.root.size() == roundi(climb.length * climb.fps) + 1 \
+			and Vector2(end[0], end[1]).distance_to(Vector2(1.0, rise)) < 1e-3,
+			"%s: %s root path must end one block along and %+d up" % [CLIPS_PATH, anim, rise])
+		_player.get_animation(anim).loop_mode = Animation.LOOP_NONE
+		_climbs[anim] = climb
+	for anim in RAMPS:
+		assert(_player.has_animation(anim) and clips.has(anim),
+			"%s has no %s clip: run tools/blender/build_dwarf.py" % [MODEL_PATH, anim])
+		_player.get_animation(anim).loop_mode = Animation.LOOP_LINEAR
+		_ramp_speed[anim] = clips[anim].ground_speed_heights_per_second * HEIGHT
+	# Advanced by hand in _process, so the dig clip can be put on the sim's hit timer first.
+	_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	var skeleton: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
+	# The body is the skinned mesh (the pickaxe is a mesh under the skeleton too).
+	var bodies := skeleton.find_children("*", "MeshInstance3D", true, false).filter(
+		func(m): return m.skin != null)
+	assert(bodies.size() == 1, "%s: expected one skinned mesh, found %d" % [MODEL_PATH, bodies.size()])
+	var rest: AABB = bodies[0].get_aabb()  # bind pose, feet near y = 0
+	var s := HEIGHT / rest.size.y
+	model.scale = Vector3.ONE * s
+	model.position.y = -rest.position.y * s
+	# Tripo exports the character facing +X; main.gd turns this node so +Z is the facing.
+	model.rotation.y = -PI / 2
+	body.add_child(model)
+	_pickaxe = model.find_child("Pickaxe", true, false)  # on the R_Tool bone, from the GLB
+	assert(_pickaxe != null, "%s has no Pickaxe" % MODEL_PATH)
+	_pickaxe.visible = false
+	_feet = preload("res://foot_placement.gd").new()
+	_feet.name = "FootPlacement"
+	_feet.ground = sim.ground_height
+	skeleton.add_child(_feet)
+
+	# The walk clip is in place: play it at the rate where its planted foot moves back exactly as
+	# fast as the sim moves the dwarf forward.
+	_walk_rate = TerrierSim.walk_speed() / (clips.walk.ground_speed_heights_per_second * HEIGHT)
+	_dig_length = clips.dig.length
+	_dig_impact = clips.dig.impact
+	# One loop per hit. The build script makes them equal; if the sim's interval changes, the clip
+	# stretches to match instead of drifting.
+	_dig_rate = _dig_length / TerrierSim.dig_hit_interval()
+	if not is_equal_approx(_dig_rate, 1.0):
+		push_warning("dig clip lasts %.3f s but hits come every %.3f s: playing it at %.2fx" % [
+			_dig_length, TerrierSim.dig_hit_interval(), _dig_rate])
+
+
+## A soft disc with a light ring under the feet: cheap (one quad, unshaded, no shadow, no depth
+## write) and lifted off the ground so it never fights with it.
+func _add_marker() -> void:
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE * MARKER_SIZE
+	quad.orientation = PlaneMesh.FACE_Y
+	var m := ShaderMaterial.new()
+	m.shader = MARKER_SHADER
+	quad.material = m
+	var marker := MeshInstance3D.new()
+	marker.name = "Marker"
+	marker.mesh = quad
+	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	marker.top_level = true  # placed on the ground in world space by `_place_marker`
+	add_child(marker)
+	_marker = marker
+
+
+## Places the dwarf where the sim shows it this frame and picks its clip: call once per frame,
+## before this node's own _process.
+func follow_sim() -> void:
+	_move = sim.dwarf_move(index)
+	var kind: String = _move.kind
+	var climbing := kind.begins_with("climb")
+	if climbing:
+		var r := _climb_root(kind, _move.progress)
+		var along: Vector3 = _move.to - _move.from
+		along.y = 0.0
+		position = _move.from + along * r.x + Vector3.UP * r.y
+	else:
+		position = sim.dwarf_position(index)
+	var activity: String = kind if climbing else sim.dwarf_activity(index)
+	if activity == "walking" and kind in RAMPS:
+		activity = kind
+	set_activity(activity)
+	if _feet != null:
+		_feet.body_y = global_position.y
+		var on := 0.0 if climbing else 1.0
+		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * get_process_delta_time())
+	_place_marker(climbing)
+
+
+## The dwarf's offset from the start of a climb at `progress` (0 to 1): x along the move, y up,
+## in blocks. The model's clip path; for the placeholder, up then over (or over then down) so
+## it does not cut through the edge.
+func _climb_root(kind: String, progress: float) -> Vector2:
+	var up := kind == "climb_up"
+	if not _climbs.has(kind):
+		var rise := smoothstep(0.0, 0.6, progress) if up else smoothstep(0.4, 1.0, progress)
+		var over := smoothstep(0.4, 1.0, progress) if up else smoothstep(0.0, 0.6, progress)
+		return Vector2(over, rise if up else -rise)
+	var root: Array = _climbs[kind].root
+	var f := clampf(progress, 0.0, 1.0) * (root.size() - 1)
+	var i := mini(floori(f), root.size() - 2)
+	var a: Array = root[i]
+	var b: Array = root[i + 1]
+	return Vector2(a[0], a[1]).lerp(Vector2(b[0], b[1]), f - i)
+
+
+## The ring lies on the ground under the dwarf: on the slope of a ramp, and during a climb on
+## the floor below until the body is past the edge, then on the one above.
+func _place_marker(climbing: bool) -> void:
+	var normal: Vector3 = _move.get("normal", Vector3.UP)
+	var ground := position
+	if climbing:
+		var past_edge := _climb_root(_move.kind, _move.progress).x >= 0.5
+		ground.y = (_move.to as Vector3).y if past_edge else (_move.from as Vector3).y
+	_marker.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, normal)), ground + normal * 0.03)
+
+
+## "idle", "walking" or "digging", as reported by TerrierSim.dwarf_activity, or the shown move's
+## kind ("ramp_up", "ramp_down", "climb_up", "climb_down") while walking a ramp or climbing.
+func set_activity(activity: String) -> void:
+	if activity == _activity:
+		return
+	var was_digging := _activity == "digging"
+	_activity = activity
+	if _player == null:
+		return
+	match activity:
+		"walking":
+			_player.play("walk", DIG_BLEND_OUT if was_digging else BLEND, _walk_rate)
+		"digging":
+			_player.play("dig", DIG_BLEND_IN, _dig_rate)
+			_place_dig(0.0)
+			_pickaxe.visible = true
+			_pickaxe_hide_in = -1.0
+		"climb_up", "climb_down":
+			_player.play(activity, BLEND, _climb_rate())
+			_place_climb(0.0)
+		"ramp_up", "ramp_down":
+			# In place like walk: the planted foot moves back one block per move.
+			_player.play(activity, BLEND, 1.0 / (_move.seconds * _ramp_speed[activity]))
+		_:
+			_player.play("idle", DIG_BLEND_OUT if was_digging else BLEND)
+	if was_digging:
+		_pickaxe_hide_in = DIG_BLEND_OUT  # put away once the last strike has settled
+
+
+## False when the model file is missing and the placeholder stands in.
+func has_model() -> bool:
+	return _player != null
+
+
+## One sim DigHit. The model's clip is already on time (see `_place_dig`); this is the event hook.
+func on_dig_hit(event: Dictionary) -> void:
+	if _player == null:
+		Props.swing(_pickaxe)
+	impact.emit(event)
+
+
+## Puts the dig clip where the sim's hit timer is, `ahead` seconds from now, less `clip_lag`: the
+## impact frame at each hit, the rest of the loop spread over the interval.
+func _place_dig(ahead: float) -> void:
+	var left: float = sim.dwarf_next_hit_in(index)
+	if left < 0.0:
+		return
+	var interval := TerrierSim.dig_hit_interval()
+	var since_hit := interval - left + ahead - clip_lag
+	var at := fposmod(_dig_impact + since_hit * _dig_rate, _dig_length)
+	_player.seek(at, false)
+
+
+## Clip seconds per sim second for the shown climb: the clip spans the whole move.
+func _climb_rate() -> float:
+	return _climbs[_activity].length / _move.seconds
+
+
+## Puts the climb clip where the sim's move is, `ahead` seconds from now.
+func _place_climb(ahead: float) -> void:
+	var climb: Dictionary = _climbs[_activity]
+	_player.seek(clampf(_move.progress * climb.length + ahead * _climb_rate(), 0.0, climb.length), false)
+
+
+func _process(delta: float) -> void:
+	if _player == null:
+		return
+	if _activity == "digging":
+		_place_dig(-delta)  # advance() below moves it the last `delta`, blends included
+	elif _activity.begins_with("climb"):
+		_place_climb(-delta)
+	_player.advance(delta)
+	if _pickaxe_hide_in >= 0.0:
+		_pickaxe_hide_in -= delta
+		if _pickaxe_hide_in < 0.0 and _activity != "digging":
+			_pickaxe.visible = false

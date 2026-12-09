@@ -1,0 +1,503 @@
+# Terrier
+
+Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
+
+- `crates/sim` (`terrier-sim`): the simulation, plain Rust, no engine types. World grid,
+  generation, dwarves, pathfinding, dig orders, fixed ticks, save/load. Tested with `cargo test`.
+- `crates/gd` (`terrier-gd`): the Godot extension (godot-rust / gdext), three classes.
+  `TerrierSim` (`bridge.rs`) owns the sim and is shared by both views: runs ticks from frame
+  time, gives orders, answers dig checks, interpolates dwarf poses, keeps what changed until a
+  view asks. The views see one moment: the latest tick plus the clock's fraction of the next, the
+  move under way carried that far (a move always runs to its end), so the activity and hit timer
+  never run ahead of the pose. `TerrierView` (`view3d.rs`) is the 3D view: one mesh per 16³ chunk, rebuilt only
+  for changed chunks and only while shown, plus ray picking. `TerrierSlice` (`view2d.rs`, logic
+  in `slice.rs`) is the 2D map of one level. GDScript gets coarse data only.
+- `godot/`: the Godot 4.7 project: `main.tscn`, thin GDScript (`main.gd` glue,
+  `camera_rig.gd` and `map_camera.gd`, `props.gd` placeholder shapes, `dwarf_view.gd` the 3D
+  dwarf, `dig_feel.gd` the dig effects, `debug_shots.gd` scripted screenshots, one script per scenario
+  in `shots/` with shared helpers in `shots/kit.gd`), `environment.tres` and `sun.tscn` (the
+  lighting, shared with the character creator), and one binary, `models/dwarf.glb` with its
+  `models/dwarf_clips.json` (see "Dwarf model").
+- `tools/blender/`: the Blender scripts that build the dwarf model from Tripo's download.
+
+## Requirements
+
+- Rust stable (`rustup`), Linux x86_64.
+- Godot 4.7.2 standard build, as `godot` on the PATH (any path works in the commands below).
+
+## Build and test
+
+```sh
+cargo build                         # builds target/debug/libterrier_gd.so, loaded by the project
+cargo test                          # sim, mesher and 2D map tests, no window
+cargo clippy --all-targets
+cargo fmt --check
+cargo test --release -p terrier-gd -- --ignored --nocapture   # chunk mesh timing
+cargo test --release -p terrier-sim --test timing -- --ignored --nocapture   # hover check, tick timing
+```
+
+## Run
+
+```sh
+cargo build
+godot --headless --path godot --import   # first time, or after adding a class_name script
+godot --path godot                       # play
+godot --path godot -e                    # editor
+```
+
+The project uses the Wayland display driver by default on Linux. On a Wayland desktop the X11
+driver goes through XWayland, which here lacks DRI3, so Godot falls back to software rendering
+(llvmpipe, about 15 fps); Wayland uses the GPU. Add `--display-driver x11` to override.
+
+Known issue: on a fresh checkout (no `godot/.godot/`), the first `--import` finishes its work and
+then segfaults inside Godot while exiting (exit code 134). It also happens with an empty project
+holding only `terrier.gdextension`. Run the import a second time: it exits cleanly.
+
+Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
+and the orders are the same and the sim keeps ticking. Left click digs (the highlight is yellow
+when a dig is possible, red with a message when refused; over a ramp it is a wedge, and so is a
+dig marker), wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
+right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
+off). In 3D, Q / E rotate the camera by 90° and F follows the dwarf (the view glides after him;
+panning stops it, rotating and zooming do not). The view opens at zoom 24 (`camera_rig.gd`
+`ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
+map. On the
+map, PgUp / PgDn (or E / Q) go up and down a level. Letter keys are read by position, named here
+after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level), and the on-screen help
+shows the labels of the active layout. Clicks and hover do not go through the help text.
+
+In 3D a ramp is shaded dark at its low end and light at its high end, on its slope and on its
+sides (the same convention as the map: lighter is uphill). The grade is baked into the chunk
+mesh's vertex colours (`crates/gd/src/mesher.rs`, `RAMP_LOW` / `RAMP_HIGH`), so it reads from
+all four camera turns and under any sun, with no extra material or draw call.
+
+The 2D map shows one level, Dwarf Fortress style: what a dwarf standing at that height sees.
+It opens on the dwarf's starting level; the current level is shown top left.
+
+- A block at the level is a wall cut by it: dark, bevelled where it borders open ground, darker
+  still inside solid mass. An open cell shows the first block below it: one level down that is
+  the floor a dwarf on this level walks on (full colour); further down it fades with depth, and
+  a 2 px shade on the side of each higher neighbour shows the step, so a slope reads as steps.
+- A ramp on the level shows as ground lit brighter towards its high side, with a chevron pointing
+  uphill; the step it climbs gets no step shade.
+- A click digs the block the cell shows: the wall if there is one (or the ramp), else the block
+  below the open cell (the floor, or the bottom of a drop). The line under the level names it ("rock wall on
+  this level", "grass floor", "dirt, 2 levels down") with its coordinates. Same checks, refusal
+  reasons and feedback as in 3D.
+- The dwarf, trees and boulders show when they stand on the level, or lower down on ground seen
+  through open cells (faded like that ground). Under a wall or an overhang, or above the
+  level, they are hidden. Dig orders show as orange squares on the cell whose block they target.
+- While the map is shown, 3D rendering is off (`Viewport.disable_3d`) and chunk meshes are not
+  rebuilt; changes made meanwhile are rebuilt when you switch back. The map is one texture,
+  repainted only when the level or a block changes (about 7 ms in the debug build, under 1 ms
+  in release: `cargo test -p terrier-gd map_paint_timing -- --ignored --nocapture`).
+
+## Performance
+
+F3 toggles a readout: FPS, frame time, GPU and render CPU time, the bridge's sim and hover
+times, draw calls, primitives, renderer, GPU name and the quality settings in effect.
+
+Benchmark (fixed 10 s camera path with vsync off, then a summary on stdout; it moves the mouse
+to the window centre):
+
+```sh
+cargo build
+godot --path godot -- --bench                                     # project renderer (Mobile)
+godot --path godot --rendering-method forward_plus -- --bench     # to compare
+godot --path godot -- --bench-matrix   # ~1 min: one line per setting changed alone (bench.gd CONFIGS)
+godot --path godot --rendering-method forward_plus -- --bench-matrix  # same under Forward+
+```
+
+Settings: Mobile renderer, no SSAO (Mobile has none), MSAA 2x (Godot's docs warn MSAA can be
+significantly slower on integrated graphics), sun shadows in four splits of a 4096 px map with
+the default (low) soft filter, low-poly props sharing meshes.
+
+Measured by the owner on 9 Dec 2026 (Intel Meteor Lake integrated GPU, 1280x720, Wayland, GPU ms
+per frame from `--bench-matrix`): Mobile 7.39 ms; Forward+ 16.57 ms with SSAO, 13.93 without, so
+about 30 fps in play. The renderer is the cost, not the settings. Under Mobile: shadow map 2048
+5.10, 3D scale 0.75 5.91, MSAA off 6.89, 1 split 7.17, 2 splits 7.23, filter medium 7.97, high
+8.42, ultra 9.53.
+
+The Compatibility renderer (`--rendering-method gl_compatibility`) runs but looks washed out until its colours
+are tuned.
+
+`godot --path godot` always loads `target/debug` (the editor binary has the `debug` feature
+tag; `target/release` is only for release exports). After the hover fix, the debug build costs
+well under a millisecond per frame, so `cargo build` is enough to play.
+
+Screenshots without a desktop (3D, then the 2D map, then dwarf close-ups idle (and the same spot
+at the default zoom), walking, digging, and the dwarf at the default zoom after the dig; then quits; exit code 1 on failure, also when the dwarf model faces away
+from its walk, plays the wrong clip, slides its planted foot by more than half the walking speed,
+shows the dig before the walk to it ends, or is not on the dig clip's impact frame when a hit
+lands). The dig is shot in slow motion at
+raise, strike, impact and recover (`14a_*`), then from the opposite side (`14b_*`, skipped with a
+note if the block breaks first). Last come the dig effects as bursts of consecutive frames, 1/60 s
+of game time apart in slow motion: a hit from the game camera (`16a`), a hit and a break close up
+(`16b`, `16c`), a break from the game camera (`16d`) and the 2D map's flash (`17`, 1/30 s apart);
+each is a contact sheet `<name>_sheet.png` (the first frame showing the impact framed in orange)
+plus the crops in `feel/`, and the frame times from the impact are printed. The run fails if the
+camera keeps a shake offset or debris is still alive a second later. Then ramps and climbs: the
+sloped terrain zoomed out (`18_terrain_ramps`), the mountain from four sides (`18b_mountain_r0`
+to `r3`, at a fixed seed-42 spot) and on the map (`19_map_ramps`); the hover highlight and the dig
+marker on a ramp from two camera turns (`24_ramp_hover_r*`, `25_ramp_marker_r*`, failing unless
+the cursor on the slope highlights that ramp with the wedge) and a burst of its second hit
+(`26_ramp_hit_close_sheet`); then, in slow motion, the dwarf walking down a ramp
+(`20_ramp_down`), up one (`21_ramp_up`), climbing down into a one-block hole it dug
+(`22_climb_down`) and back out (`23_climb_up`), each as `<name>_game_sheet.png` (game camera, zoom
+12, for ramps a turn where the slope faces the camera) and `<name>_close_sheet.png` (3.5 m view,
+terrain in front cut away; for ramps square from the side, between two of the player's views),
+frames in `ramp/`. It fails if the dwarf's position jumps between frames, a climb does not start
+where the dwarf stood, or the dwarf digs or the model plays another clip than the move's while a
+move is shown. Last, follow mode (`27a_follow`, `27b_follow`): F with the view off to one side,
+failing unless the dwarf, walking to a dig, is kept within 6 % of the view height of the centre
+and a pan key turns it off:
+
+```sh
+tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots"
+```
+
+`tools/xvfb-godot` runs Godot on a virtual X display with `--display-driver x11` and an
+unreachable `WAYLAND_DISPLAY`: with the Wayland default, a plain `xvfb-run godot ...` would open
+a real window on a Wayland desktop. `--shots` also refuses to run on any display but X11. Under
+xvfb the renderer is llvmpipe (software), so frame rates there say nothing about the GPU.
+
+## Dwarf model
+
+`godot/models/dwarf.glb` is a rigged, animated dwarf made with [Tripo](https://developers.tripo3d.ai/)
+from the concept `assets/concept/dwarf/miner-a.png`, then finished in Blender by
+`tools/blender/build_dwarf.py`: about 4,900 triangles, one 2048 px base-colour texture, Tripo's
+78-bone biped skeleton plus `R_Tool` (see below), a 112-triangle pickaxe, and seven in-place
+clips: `idle`, `walk` (Tripo's), `dig`, `ramp_up`, `ramp_down`, `climb_up` and `climb_down`
+(hand-keyed). `dwarf_view.gd` scales it to 1.15 m (a block is 1 m), turns it to face its walk or
+its dig target, and plays `walk` while the sim reports `walking`, `dig` while `digging` and `idle`
+otherwise (0.2 s blends, 0.15 s into the dig, 0.3 s out of it). Walking onto or off a ramp plays
+`ramp_up` or `ramp_down` at the rate where its stride matches the move; a climb plays `climb_up`
+or `climb_down` (below). The ground ring lies on the slope.
+
+Every clip is made on flat ground. `godot/foot_placement.gd`, a `SkeletonModifier3D` on the
+skeleton, then puts each foot on the ground under it (`TerrierSim.ground_height`: the slope, or
+the floor at either end of a ramp): the ankle moves up or down by that ground's height against
+the ground under the body, the hips come down a little when a foot is lower, the leg bends to
+reach (a two-bone solve, the knee keeping its bend plane) and the foot tilts with the slope. It is
+faded out during climbs, whose clips place the feet on the step themselves. Every ramp move
+crosses from a floor to a slope (and walks along a ramp row tilt the ground sideways), so clips
+keyed on a 45° slope alone could not keep both feet on the ground; this one fix covers every
+clip, which is why no foot sinks into a ramp. If the file is missing, the placeholder dwarf from
+`props.gd` is shown instead (no foot placement), swinging its pickaxe on each hit. A soft ring under the dwarf (`dwarf_marker.gdshader`) keeps him easy to
+find zoomed out.
+
+What the build script does to Tripo's download (`assets/characters/dwarf/source/04-retarget/model.glb`,
+kept untouched):
+
+- Right arm. Tripo's auto-rig put every right-hand joint on one point about 10 cm off the real
+  wrist and skinned the whole right hand to `R_Forearm` (`R_Hand` holds almost no weight). The
+  retargeted clips aim `R_Forearm` at that wrong point, so in `idle` and `walk` the right forearm
+  stuck out sideways and backwards. Every `R_Forearm` key is turned by the same 39 degree rest-space
+  correction, which puts the hand where the clip meant it (the left side is rigged right and is
+  the reference).
+- Tools. `R_Tool`, a bone without skin weights, sits in the right fist; the pickaxe hangs on it
+  and `dig` turns it like a wrist. It is shown only while digging, and put away 0.3 s after.
+- `dig`: 0.6 s, one loop per sim hit (`DIG_HIT_TICKS` = 6 ticks at 10 per second). A one-handed
+  overhead chop, the left arm swinging against it, feet planted: lift (frame 3 of 18 at 30 fps),
+  raise (5), cocked (8), a 3-frame strike, impact on frame 11 (0.367 s), held to 13, recover.
+  The view does not let it run free: every frame it puts the clip where the sim's hit timer is
+  (`TerrierSim.dwarf_next_hit_in`), so the impact frame lands on each hit, the first included. The
+  `impact` signal of `dwarf_view.gd` fires on each hit, for effects to hook on.
+- `climb_up` (2 s, 60 frames, the sim's 20 ticks): step to the wall, crouch, hop and catch the
+  edge with both fists, feet scrabbling, pull up belly first and lean over, right foot then left
+  foot onto the edge, stand, step to the middle of the upper cell. `climb_down` (1.2 s, 36 frames,
+  12 ticks): step to the edge, crouch, hop off, land in a squat in the middle of the lower cell,
+  stand. Both start and end on idle's first pose. Keyed in the script as targets for hips, lean,
+  spine, head, fists and feet, solved with a two-bone IK per limb (the left fist is a point
+  carried by `L_Forearm`, mirroring `R_Tool`, since the left wrist sits shorter). The clips are in
+  place; the script records the body's path per frame (`root`, in blocks: along the move, up) and
+  the spans where a fist or foot is planted.
+- The view does not run the climb clips free either: every frame it puts the clip where the sim's
+  progress through the move is, and moves the dwarf along the clip's `root` path from the start
+  cell, so the planted hands and feet stay put in the world and the dwarf ends exactly in the
+  next cell. The placeholder goes up then over (or over then down) on a smooth curve.
+- `ramp_up` (26 frames, a loop of two steps): assertive, the torso leaning in about 13°, long
+  pushing steps with high knees, fists pumping. `ramp_down` (16 frames): careful, weight back,
+  short steps with bent knees and low feet, arms held out for balance, head down to the footing.
+  Keyed like the climbs (hips, lean, spine, head, fists, feet, two-bone IK), on flat ground; foot
+  placement puts them on the slope in the game.
+- `godot/models/dwarf_clips.json`: the dig length and impact time, the ground speeds of `walk`,
+  `ramp_up` and `ramp_down`, measured from each clip (the planted foot slides back at 0.346,
+  0.615 and 0.966 model heights per second), the climbs' length, root path and planted spans, and
+  the dwarf height the clips were built for (the view asserts it matches). The view plays each
+  walk clip at the move's horizontal speed divided by its ground speed, so the feet do not slide:
+  `walk` about 3.1x, `ramp_up` 1.18x (1.2 s per move), `ramp_down` 1.5x (0.6 s per move).
+
+To rebuild after changing the script (Blender 5.3.1, headless only, installed user-level as
+`~/.local/opt/blender-5.3.1` with `blender` linked from `~/.local/bin`; the official Linux tarball
+from <https://download.blender.org/release/Blender5.3/>):
+
+```sh
+blender -b --factory-startup -P tools/blender/build_dwarf.py   # writes dwarf.glb and dwarf_clips.json
+blender -b --factory-startup -P tools/blender/check_dwarf.py   # mesh, weights, texture, idle/walk joints vs the source; dig loops; pickaxe vs body; climbs
+blender -b --factory-startup -P tools/blender/render_dig.py -- "$PWD/out/dig"   # contact sheets of the dig (game angles, side)
+blender -b --factory-startup -P tools/blender/render_climb.py -- "$PWD/out/climb" 3   # climb sheets, every 3rd frame
+godot --headless --path godot --import
+```
+
+`check_dwarf.py` prints, per clip, where the hands sit relative to the chest before and after the
+right-arm correction. For the climbs it fails if a clip does not start and end within 2 mm of
+idle's first pose, if a planted fist or foot moves more than 2 mm in the world (root path
+included), or if more than 40 body vertices go over 1 cm inside the step on a frame (up to about
+30 brush the edge's corner); `CLIMB_DEBUG=1` names the bones inside, and makes `build_dwarf.py`
+print each frame's IK misses. For `ramp_up` and `ramp_down` it fails if the loop does not close
+within 2 mm or a planted foot slips once carried at the clip's ground speed. `render_climb.py`
+writes `climb_up_side.png`, `climb_up_iso.png` and the same for `climb_down`, with the step drawn,
+and `ramp_up_side.png` / `ramp_down_side.png` (a loop, moved at the clip's ground speed). `render_dig.py` writes `dig_iso.png` (a row per camera turn, every frame)
+and `dig_side.png`, with a block where the dwarf digs.
+
+The GLB is tracked in git (1.4 MB): Tripo deletes outputs after 7 days, and a new generation
+costs credits and gives a different model. The texture the import extracts next to it is
+ignored and recreated by `--import`. Task ids, options and costs (85 credits, 0.85 USD) are in
+`assets/characters/dwarf/manifest.json`, with the downloads under `assets/characters/dwarf/source/`.
+
+To regenerate the Tripo model itself (with `tripo-cli`, `TRIPO_API_KEY` in the environment; prices
+on <https://developers.tripo3d.ai/en/pricing>), then rebuild as above:
+
+```sh
+tripo make assets/concept/dwarf/miner-a.png --model H3.1 -p smart_low_poly=true -p face_limit=5000 -p pbr=false
+tripo anim check <model task id>                                   # free; stop unless riggable
+tripo anim rig <model task id> --model v3.0 --rig-type biped --spec tripo --out-format glb
+tripo anim retarget <rig task id> --animation preset:idle preset:walk --animate-in-place --out-format glb
+cp <retarget output>/model.glb assets/characters/dwarf/source/04-retarget/model.glb
+```
+
+A new rig may not have the right-hand fault: `build_dwarf.py` would then turn a correct forearm
+by the measured offset, so check the hands in `check_dwarf.py`'s output first.
+
+## Dig feel
+
+`godot/dig_feel.gd` makes each pickaxe hit and each broken block read, from the dwarf view's
+`impact` signal (one per sim `DigHit`). It is view-only: the sim, its fixed tick and its
+determinism are untouched. Every value (durations, amplitudes, counts) is a constant at the top
+of that file.
+
+- Hit-stop: the swing, the debris and the block's flash hold still for 55 ms on a hit, 80 ms on a
+  break. It is not `Engine.time_scale`: the sim keeps ticking on real frame time, the dig clip is
+  held behind the hit timer (`dwarf_view.gd` `clip_lag`) and then plays 35 % faster until it is
+  back on it, well before the next hit.
+- Camera shake: `Camera3D.h_offset` / `v_offset` only (the rig never moves, so nothing drifts),
+  2 px on a hit and 5 px on a break at 720 px tall whatever the zoom, back to exactly zero in
+  0.16 / 0.3 s, and only when the struck face is on screen. F4 cycles full, half, off
+  (`SHAKE_STEPS`; set its first entry to 0.0 to start with no shake).
+- Debris: 6 chips on a hit, 16 plus 8 dust puffs on a break, in the block's side and top colours,
+  thrown from the struck face, falling, bouncing once on the dwarf's floor, shrinking away in under
+  0.8 s. Break chips are 1.3 times bigger. Zoomed out, chips and puffs grow together so the
+  smallest stays at least 5 px (chips) or 12 px (puffs) of a 720 px view (`CHIP_MIN_PX`,
+  `DUST_MIN_PX`). One `MultiMeshInstance3D` each for chips and dust (no shadows), so at most two
+  draw calls and about 600 triangles for 48 chips and 16 puffs, the pool caps.
+- Dwarf: squash at impact (9 %, 13 % on a break) with a springy rebound, and a 4 % stretch while
+  the pick is cocked, on a `Body` pivot at the feet over the clip (the clip and rig are unchanged).
+- Struck block: a box just over it (`dig_block.gdshader`, unshaded, alpha) shows cracks that spread
+  as hits land, so the remaining durability reads, plus a flash and a slight bulge on each hit; on
+  the break a white ghost of the block flashes, grows and fades. One draw call, 12 triangles.
+- 2D map: the cell flashes on a hit, stronger and growing on a break (one `ColorRect`).
+
+The struck face is the side facing the dwarf's cell, or the top for a block at its floor level;
+on a ramp it is the slope when the dwarf is on its low side (or above it), else the side facing
+him, and the crack overlay, flash and ghost are a wedge over the ramp, the chips and dust thrown
+from the slope (`crates/gd/src/hit.rs`, tested; the bridge adds `face`, `kind`, `color` and `top_color` to each
+`dig_hit`). The swing itself always lands at knee height, whatever the target's height: the
+effects are placed on the real target's face, not on the pickaxe.
+
+## Character creator
+
+A test scene for modular dwarves: pick a base body, put pieces on it (hair, beard, headwear, top,
+bottom, footwear, back, hand item), recolour them from curated palettes, and watch them play
+every clip. It is separate from the game: `main.tscn`, the sim and the probes do not use it.
+
+```sh
+godot --path godot res://creator/creator.tscn
+```
+
+- Left panel: the base body (every base in the catalogue is listed), then one row per slot:
+  ‹ › step through the pieces that fit the base, with "None" between the last and the first.
+  Tags under a worn piece say if it is a placeholder, rigid (and on which bone) or skinned, and
+  if another piece hides it. A piece's own colour zones show under it.
+- Right panel: shared colours (skin, hair and beard), the base's own zones (on the legacy miner,
+  his fused tunic); the "·" swatch is the original or the piece's default. Views: Turntable
+  (drag to orbit, right drag to pan, wheel to zoom, auto-spin), Game view (the game camera:
+  orthographic, true isometric, zoom 42 by default, the dwarf on grass with his ground ring; Q / E
+  or the buttons turn it) and Hands (left, right or both, following them through the clip).
+  "Reset view" puts the current view back. Animation: any clip of the base, play / pause (Space),
+  speed, frame scrub, and the clip's prop (a one-block ledge for the climbs, a 45° ramp, a rock
+  block for dig, in the game's block colours: `TerrierSim.block_palette` and `block_jitter`, the
+  chunk mesher's own; the lighting is the game's `environment.tres` and `sun.tscn`). Climbs follow their root path from
+  `dwarf_clips.json`; ramp clips walk up or down the ramp at the clip's own ground speed with
+  foot placement on. Presets: save, load, randomise, reset.
+- The game view is at true size only at the game's window height (720 px by default): the UI
+  scales up with bigger windows, the 3D view does not.
+
+Screenshots and checks without a desktop (exit code 1 on failure): the UI with the legacy dwarf,
+rigid placeholders on (walking, and at the dig's impact), the skinned binding test (below), the
+game view (default zoom, a 4x crop of the dwarf, zoom 12), the hands, contact sheets of both
+climbs, both ramps and the dig with their props (frames alone in a folder each), and a
+randomised dwarf. It fails on a catalogue problem, a piece that does not go on, a skinned mesh
+not bound to the base's skeleton, a hidden piece still shown, a broken conflict rule, or a
+preset that does not load back the same:
+
+```sh
+tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/creator"
+```
+
+### Catalogue contract
+
+Everything the creator offers is read from files; nothing in its code names a base or a piece.
+New files need `godot --headless --path godot --import` once (GLBs and textures are imported).
+
+- `godot/models/catalogue.json`: `slots` (id and label, in display order), `shared_colours`
+  (colours the whole dwarf shares: `skin`, `hair`, each with a palette) and `palettes` (name:
+  list of `{name, colour}`, sRGB hex).
+- `godot/models/bases/<id>/base.json`: a base body. The folder name is its id.
+- `godot/models/parts/<slot>/<id>.json` next to `<id>.glb`: a piece. The folder is its slot, the
+  file name its id (unique within the slot).
+
+Paths in a sidecar are relative to the sidecar's folder, or `res://...`. Every sidecar has
+`"format": 1`. A sidecar that breaks a rule below is left out, with the reason in the log and on
+screen.
+
+Base (`base.json`): `name`, `note` (shown under the selector), `placeholder` (optional), `model`
+(a GLB with one Skeleton3D, its skinned body and an AnimationPlayer), `clips` (the
+`dwarf_clips.json` format: `height_m` scales the model; climb root paths and ramp ground speeds
+are used when present), `facing` (the model's forward axis: `+X` for Tripo), `hands` (two bones
+the hands view frames, left then right), `dig_tool` (optional: a node shown only during `dig`),
+`mask` (optional: an RGB texture, one colour zone per channel) and `colours` (zones, below).
+The legacy miner points at `models/dwarf.glb`, its clips and the probe's `dwarf_regions.png`.
+
+Piece (`<id>.json`):
+
+| Field | |
+| --- | --- |
+| `name`, `slot` | Display name; `slot` must match the folder. |
+| `placeholder` | `true` shows a PLACEHOLDER tag. |
+| `mode` | `rigid` or `skinned`. |
+| `bone` | Rigid only: the bone it follows. |
+| `offset`, `base_offsets` | Rigid only, optional: `{position: [m, m, m], rotation_deg: [x, y, z], scale}` applied after placing; `base_offsets` overrides it per base id. |
+| `model` | Optional, default `<id>.glb`. |
+| `mask` | Optional, as for a base. |
+| `colours` | Colour zones, below. |
+| `hides` | Slots still worn but not shown while this is worn (a hood hides the hair). |
+| `conflicts` | Slots taken off when this goes on (checked both ways). |
+| `bases` | Base ids it fits; empty or absent: every base. Required for skinned pieces. |
+
+- Rigid GLB: modelled in metres, Y up, facing +Z (in Blender: Z up, facing -Y, which the glTF
+  export turns into Godot's axes), with its origin at the bone's joint as the base stands in bind
+  pose. The creator hangs it on a `BoneAttachment3D` of that bone; a piece modelled about the
+  joint fits any base whose joint is in a similar place.
+- Skinned GLB: exported with the base's armature (same bone names, same rest pose, same units as
+  the base's GLB, at the origin) and weights on it. The creator moves its skinned meshes onto the
+  base's `Skeleton3D` with a Skin bound by bone name, so every clip drives them. A bound bone
+  missing from the base, or a rest joint more than 0.001 model units off, is refused.
+- Colour zones: `{id, label, palette}` or `{id, label, shared}` (`shared`: `skin` or `hair`, takes
+  that colour and palette), plus `default` (optional sRGB hex; without one the zone keeps its
+  texture's colour until a colour is chosen). With a `mask`, each zone names a `channel` (`r`,
+  `g`, `b`); without, each zone names the `material` it tints (one zone may cover every surface
+  by leaving `material` out). Recolouring keeps the texture's shading: the colour is scaled by
+  the texel's luminance over the zone's mean colour, worked out from the texture
+  (`godot/creator/tint.gdshader`). Every zone must match a surface.
+
+Example, `godot/models/parts/headwear/hat_placeholder.json`:
+
+```json
+{
+  "format": 1,
+  "name": "Wide hat",
+  "slot": "headwear",
+  "placeholder": true,
+  "mode": "rigid",
+  "bone": "Head",
+  "colours": [
+    {"id": "felt", "label": "Felt", "material": "felt", "palette": "cloth", "default": "#7a5a9e"},
+    {"id": "band", "label": "Band", "material": "band", "palette": "leather", "default": "#553623"}
+  ],
+  "hides": ["hair"]
+}
+```
+
+Today there is one base, the legacy miner ("Miner (legacy, fused clothes)": `dwarf.glb`). His
+helmet, beard and clothes are one mesh: clothes can't be changed on this base; tops, bottoms and
+footwear arrive with the modular bases, so those slots show "None (no pieces for this base
+yet)". The pieces are rigid placeholders built from him by
+`tools/blender/build_creator_placeholders.py` (Blender, headless): hood and wide hat (headwear,
+on `Head`, both hide the hair), bun (hair), long beard (beard, `Head`), backpack (back,
+`Spine02`), mallet (hand item, `R_Tool`).
+
+```sh
+blender -b --factory-startup -P tools/blender/build_creator_placeholders.py
+blender -b --factory-startup -P tools/blender/build_creator_placeholders.py -- --binding-test
+godot --headless --path godot --import
+```
+
+Skinned binding test: `--binding-test` also builds three shells cut from the dwarf's own mesh by
+bone weight (top, bottom, footwear), pushed out about 9 mm, with his weights, into
+`godot/creator/tests/skinned/<slot>/`. That folder is not part of the catalogue: only the
+creator's `--shots` loads it, puts the shells on, checks they are bound to the base's skeleton,
+shoots them walking and mid-climb (`02c`, `02d`) and takes them out again. On a base with fused
+clothes a shell only paints a second, ragged layer over what he already wears, so it is not
+offered to the user.
+
+### Presets
+
+`godot/creator/presets/<name>.json`, one look each (`example_hooded_miner.json` is an example):
+
+```json
+{
+  "format": 1,
+  "name": "Example: hooded miner",
+  "base": "legacy_miner",
+  "shared": {"skin": "#d99c7e", "hair": "#6b4126"},
+  "base_colours": {"tunic": "#3f7f6e"},
+  "parts": {
+    "headwear": {"id": "hood_placeholder", "colours": {"cloth": "#d8b448"}},
+    "back": {"id": "pack_placeholder", "colours": {}},
+    "beard": {"id": "long_beard_placeholder", "colours": {}}
+  }
+}
+```
+
+Colours are sRGB hex; a colour left out is the default (the piece's `default`, else the
+texture's own). Loading leaves out, and says, what the catalogue no longer has.
+
+Not in the sim yet. As a per-dwarf appearance it would map to something like
+`Appearance { base: String, shared: BTreeMap<String, [u8; 3]>, base_colours: BTreeMap<String,
+[u8; 3]>, parts: BTreeMap<String, Part { id: String, colours: BTreeMap<String, [u8; 3]> }> }`:
+ids stay strings in saves (so adding pieces never renumbers old saves) and could be interned
+when loaded; the sim only stores and saves it (and could roll random ones from the same
+palettes), while the view checks it against the catalogue as the creator does.
+
+## Rules in this version
+
+- 10 ticks per second. Moves go to one of the 4 neighbouring cells. Walking on the level takes 8
+  ticks per block (1.25 blocks per second).
+- Ramps are blocks (Dwarf Fortress style): a wedge of grass, dirt or rock rising towards one of
+  the 4 directions, resting on a full block. A dwarf stands in the ramp's cell, on its slope
+  (feet half a block up at the centre). Generation puts them on one-block steps of the ground,
+  where the cell below the step and the one above it are both open floor; a rise of two or more
+  stays a cliff. Ramps beside a ramp of the same direction are placed first, so most form rows
+  along the contour; no ramp leads onto another. On the mountain (rock) a ramp then stays only in
+  a row of at least 3 (`MOUNTAIN_ROW`) or as a link of a path (another ramp starts at its top or
+  ends at its foot); lone ones go back to plain steps, and so does any ramp that would cut off a
+  cell its neighbours could reach without it (a ramp's sides are walls). Seed 42: 346 ramps, 128
+  of them rock (471 and 191 before this thinning); the tests check that every column reachable
+  without ramps still is with them.
+- Moves and their cost in ticks: walk 8; onto or off a ramp going up 12, going down 6 (each is
+  half a block of rise, so walking up a ramp row is 2 moves: 0.83 blocks per second up, 1.67
+  down, 1.25 on the level); climb up a one-block step without a ramp 20, climb down one 12. Climbs need open floor on both sides and headroom. Rises or drops
+  of two or more are not traversable, so a one-block hole never traps a dwarf, a two-block one
+  does. Paths take the cheapest route in ticks, so a nearby ramp beats a climb.
+- `TickReport.moves` gives, each tick, every dwarf's move (kind, from, to, elapsed ticks): the
+  views draw from it, the bridge as `TerrierSim.dwarf_move`.
+- A dig order needs a solid block above the bottom layer, with nothing resting on it (a tree, a
+  boulder or a ramp: dig the ramp first), next to a cell a dwarf can reach (target at the dwarf's
+  floor, foot or head level). Refusals say why. A ramp digs like a block of its material.
+  Removing a ramp's support directly through `World::set` panics.
+- Hits land every 6 ticks; grass takes 2, dirt 3, rock 5. Blocks do not fall.
+- Saves are JSON (`Sim::save_json` / `Sim::load_json`) with a format number checked on load:
+  format 2 (blocks are one number, material plus 4 times the shape: 0 a cube, 1 to 4 a ramp's
+  direction; the move in progress is saved with its kind and elapsed ticks). Format 1 saves are
+  refused, as are air ramps and ramps on nothing.

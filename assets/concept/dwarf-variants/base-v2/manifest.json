@@ -1,0 +1,79 @@
+{
+  "subject": "modular base bodies, phase A: near-naked male and female dwarves in underwear, bare open hands, A-pose; clothes, hair, beards and gear to come as separate pieces; see ../ETUDE.md, section 'Phase A'",
+  "date": "2026-12-09",
+  "tool": "tripo-cli 0.11.2, region ov, API https://openapi.tripo3d.ai/v3",
+  "price_reference": "https://developers.tripo3d.ai/en/pricing (read 2026-12-09): text-to-image seedream_v4 0.05 USD; 1 credit = 0.01 USD",
+  "cap_usd": 0.35,
+  "balance_before_credits": 845,
+  "balance_after_credits": 815,
+  "total_credits": 30,
+  "endpoints": {
+    "text-to-image": {
+      "endpoint": "POST https://openapi.tripo3d.ai/v3/generation/text-to-image",
+      "model": "seedream_v4",
+      "params": {"size": "2048x2048", "output_format": "png", "watermark": false}
+    }
+  },
+  "tasks": [
+    {
+      "name": "male-a",
+      "file": "male-a-v1-rejected.png",
+      "endpoint": "text-to-image",
+      "prompt": "prompts.md#male-a",
+      "task_id": "b38f62c8-6f3d-400e-a269-99e5601592f8",
+      "credits": 5,
+      "balance_after_credits": 840,
+      "status": "rejected: came back 1024 px, T-pose, fused blobby fingers, chibi proportions"
+    },
+    {
+      "name": "male-b",
+      "file": "male-b.png",
+      "endpoint": "text-to-image",
+      "prompt": "prompts.md#male-b",
+      "task_id": "7ee5e2f7-959a-4220-8d1e-180b598e7b60",
+      "credits": 5,
+      "balance_after_credits": 835,
+      "status": "kept: A-pose, palms forward, five separated fingers, bare feet with toes, short ginger beard, smooth vinyl look"
+    },
+    {
+      "name": "female-a",
+      "file": "female-a-v1-rejected.png",
+      "endpoint": "text-to-image",
+      "prompt": "prompts.md#female-a",
+      "task_id": "6b7fe425-5057-414d-8953-b1f805b94814",
+      "credits": 5,
+      "balance_after_credits": 830,
+      "status": "rejected: came back 1024 px, T-pose, fused blobby fingers"
+    },
+    {
+      "name": "female-b",
+      "file": "female-b.png",
+      "endpoint": "text-to-image",
+      "prompt": "prompts.md#female-b",
+      "task_id": "5c0854f7-b270-45be-a4db-c94d607dbc08",
+      "credits": 5,
+      "balance_after_credits": 825,
+      "status": "kept, recommended female: A-pose, separated fingers, cropped ginger hair, top and shorts, bare feet, soft face"
+    },
+    {
+      "name": "male-a-v2",
+      "file": "male-a-v2.png",
+      "endpoint": "text-to-image",
+      "prompt": "prompts.md#male-a-v2",
+      "task_id": "468dc2a1-5281-4e2a-9fbb-5e446f329821",
+      "credits": 5,
+      "balance_after_credits": 820,
+      "status": "kept, recommended male: bald, clean-shaven, A-pose (arms about 25 degrees down), palms forward, five separated fingers, simple boots, smooth vinyl look"
+    },
+    {
+      "name": "female-a-v2",
+      "file": "female-a-v2.png",
+      "endpoint": "text-to-image",
+      "prompt": "prompts.md#female-a-v2",
+      "task_id": "9c0901b9-d994-40b1-8e93-215c04533efa",
+      "credits": 5,
+      "balance_after_credits": 815,
+      "status": "kept, fallback female: A-pose, separated fingers, boots; square jaw reads masculine, top and shorts merge into one dark block"
+    }
+  ]
+}

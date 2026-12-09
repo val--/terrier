@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "Long beard",
+  "slot": "beard",
+  "placeholder": true,
+  "mode": "rigid",
+  "bone": "Head",
+  "colours": [{"id": "hair", "label": "Beard", "material": "hair", "shared": "hair", "default": "#9b3f1e"}]
+}

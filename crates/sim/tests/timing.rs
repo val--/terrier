@@ -1,0 +1,91 @@
+//! CPU cost of what the view calls every frame, on the generated world. Timing only, no
+//! assertions on speed: `cargo test --release -p terrier-sim --test timing -- --ignored --nocapture`
+//! (drop `--release` to see the unoptimised cost `cargo build` gives).
+
+use std::time::{Duration, Instant};
+
+use terrier_sim::*;
+
+/// Rays of the default isometric camera (yaw -45°, pitch -35.264°) over a grid covering the world.
+fn camera_rays(world: &World) -> Vec<([f32; 3], [f32; 3])> {
+    let s = 1.0 / 3f32.sqrt();
+    let dir = [s, -s, -s];
+    let size = world.size();
+    let mut rays = Vec::new();
+    for i in -size.x..2 * size.x {
+        for j in -size.z..2 * size.z {
+            let target = [i as f32 * 0.5, size.y as f32 / 3.0, j as f32 * 0.5];
+            rays.push((std::array::from_fn(|a| target[a] - dir[a] * 90.0), dir));
+        }
+    }
+    rays
+}
+
+fn report(label: &str, mut samples: Vec<Duration>) {
+    samples.sort();
+    let total: Duration = samples.iter().sum();
+    println!(
+        "{label}: {} calls, mean {:?}, p99 {:?}, max {:?}",
+        samples.len(),
+        total / samples.len() as u32,
+        samples[samples.len() * 99 / 100],
+        samples[samples.len() - 1],
+    );
+}
+
+#[test]
+#[ignore = "timing, run on demand"]
+fn hover_query_timing() {
+    let sim = Sim::new(42);
+    let world = sim.world();
+    let (mut raycast, mut check, mut check_with) = (Vec::new(), Vec::new(), Vec::new());
+    let start = Instant::now();
+    let reach = sim.reach();
+    println!(
+        "reach (one flood fill, redone when the world, orders or dwarf cells change): {:?}",
+        start.elapsed()
+    );
+    let mut unreachable = 0;
+    for (origin, dir) in camera_rays(world) {
+        let start = Instant::now();
+        let hit = world.raycast(origin, dir, 1000.0);
+        raycast.push(start.elapsed());
+        let Some(hit) = hit else { continue };
+        let start = Instant::now();
+        let result = sim.check_dig(hit.block);
+        check.push(start.elapsed());
+        unreachable += usize::from(result == Err(DigError::Unreachable));
+        let start = Instant::now();
+        let with = sim.check_dig_with(hit.block, &reach);
+        check_with.push(start.elapsed());
+        assert_eq!(with, result);
+    }
+    report("raycast", raycast);
+    println!("check_dig: {unreachable} of the hovered blocks are unreachable");
+    report("check_dig", check);
+    report("check_dig_with(reach)", check_with);
+}
+
+#[test]
+#[ignore = "timing, run on demand"]
+fn tick_timing() {
+    let mut sim = Sim::new(42);
+    let d = sim.dwarves()[0].pos;
+    let s = sim.world().size();
+    let mut targets: Vec<Pos> = (1..s.y)
+        .flat_map(|y| (0..s.z).flat_map(move |z| (0..s.x).map(move |x| Pos::new(x, y, z))))
+        .filter(|&p| sim.check_dig(p).is_ok())
+        .collect();
+    targets.sort_by_key(|p| (p.x - d.x).abs() + (p.z - d.z).abs());
+    for &p in targets.iter().take(10) {
+        sim.order_dig(p).ok();
+    }
+    let ticks: Vec<Duration> = (0..600)
+        .map(|_| {
+            let start = Instant::now();
+            sim.tick();
+            start.elapsed()
+        })
+        .collect();
+    report("tick with 10 dig orders queued", ticks);
+}

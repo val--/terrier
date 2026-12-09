@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "_about": "Binding test only (creator --shots), not in the catalogue: a shell cut from the legacy dwarf's own mesh, proving skinned pieces follow the base's clips. Built by tools/blender/build_creator_placeholders.py --binding-test.",
+  "name": "Boots shell",
+  "slot": "footwear",
+  "placeholder": true,
+  "mode": "skinned",
+  "bases": ["legacy_miner"],
+  "colours": [{"id": "leather", "label": "Leather", "material": "leather", "palette": "leather", "default": "#553623"}]
+}

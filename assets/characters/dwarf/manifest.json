@@ -1,0 +1,57 @@
+{
+  "subject": "dwarf miner, from assets/concept/dwarf/miner-a.png (concept task e0bc73d7-16dd-4ebb-a70d-b5005635dcd7)",
+  "date": "2026-12-09",
+  "tool": "tripo-cli 0.11.2, region ov, API https://openapi.tripo3d.ai/v3",
+  "price_reference": "https://developers.tripo3d.ai/en/pricing (read 2026-12-09); 1 credit = 0.01 USD",
+  "balance_before_credits": 960,
+  "balance_after_credits": 875,
+  "total_credits": 85,
+  "steps": [
+    {
+      "step": "image-to-model",
+      "dir": "source/01-image-to-model",
+      "task_id": "75c87484-4261-4254-86fa-036ab5515afc",
+      "command": "tripo make assets/concept/dwarf/miner-a.png --model H3.1 -p smart_low_poly=true -p face_limit=5000 -p texture=true -p pbr=false",
+      "options": {
+        "model_version": "v3.1-20260211",
+        "smart_low_poly": true,
+        "face_limit": 5000,
+        "texture": true,
+        "pbr": false,
+        "texture_quality": "standard (default)",
+        "texture_version": "v3.5-20260815 (server default)",
+        "delight": false,
+        "export_orientation": "+x (default, left for the later steps)"
+      },
+      "result": "4932 triangles, 3328 vertices, one 2048x2048 JPEG base colour, metallic 0, roughness 0.9",
+      "credits": 40
+    },
+    {
+      "step": "rig-check",
+      "dir": "source/02-rig-check",
+      "task_id": "00a0397c-7acd-4733-b5ae-03e9729e69a2",
+      "input": "75c87484-4261-4254-86fa-036ab5515afc",
+      "result": {"riggable": true, "rig_type": "biped"},
+      "credits": 0
+    },
+    {
+      "step": "rig",
+      "dir": "source/03-rig",
+      "task_id": "0545e5f8-5fcd-47f5-9708-d0e2f181e3da",
+      "command": "tripo anim rig 75c87484-4261-4254-86fa-036ab5515afc --model v3.0 --rig-type biped --spec tripo --out-format glb",
+      "options": {"model": "v3.0-20260909", "rig_type": "biped", "spec": "tripo", "out_format": "glb"},
+      "result": "78 joints (BoneRoot, Hip, ..., L_Hand / R_Hand with fingers); feet at y=0, 0.97 m tall in bind pose",
+      "credits": 25
+    },
+    {
+      "step": "retarget",
+      "dir": "source/04-retarget",
+      "task_id": "f30a681b-7619-415f-9bf6-a29eb26c6247",
+      "command": "tripo anim retarget 0545e5f8-5fcd-47f5-9708-d0e2f181e3da --animation preset:idle preset:walk --animate-in-place --out-format glb",
+      "options": {"animations": ["preset:idle", "preset:walk"], "animate_in_place": true, "out_format": "glb"},
+      "result": "one GLB with the skinned mesh and two animations: idle (15.37 s), walk (2.37 s); BoneRoot translation constant (no root motion)",
+      "credits": 20,
+      "file": "source/04-retarget/model.glb (the download, unchanged; godot/models/dwarf.glb is built from it by tools/blender/build_dwarf.py)"
+    }
+  ]
+}

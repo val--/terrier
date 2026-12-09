@@ -1,0 +1,513 @@
+//! The engine-neutral half of the bridge, shared by both views: owns the simulation, turns
+//! frame time into fixed ticks, takes orders, answers dig checks, interpolates dwarf poses and
+//! keeps what changed until a view asks. Knows nothing about meshes, rays or the 2D map.
+//!
+//! Everything the views read is the sim one clock fraction (`FixedClock::alpha`) after its latest
+//! tick: the hit timer, the activity, and the move under way carried that far along (a move always
+//! runs to its end, so that is exactly where the next tick puts it). One moment for all of them, so
+//! the dig clip never starts while the walk to the dig is still shown.
+
+use std::collections::BTreeSet;
+
+use godot::prelude::*;
+use terrier_sim::path::standing_position;
+use terrier_sim::{
+    Activity, BlockChange, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dwarf, Event, FixedClock,
+    MoveKind, Movement, ObjectKind, Pos, STEP_TICKS, Sim, World,
+};
+
+use crate::dig_check::DigCheckCache;
+use crate::hit;
+use crate::mesher::{RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
+use crate::palette::{block_color, jitter};
+use crate::{dict, floor_centre, ramp_vector, to_v3i};
+
+/// At most this many ticks per frame; a longer stall drops time instead of bursting.
+const MAX_TICKS_PER_FRAME: u32 = 8;
+
+#[derive(GodotClass)]
+#[class(base=Node)]
+pub struct TerrierSim {
+    /// World seed; setting it generates a new world.
+    #[export]
+    #[var(set)]
+    seed: i64,
+    sim: Sim,
+    clock: FixedClock,
+    facing: Vec<Vector3>,
+    /// Hover feedback asks every frame; this keeps its dig check from re-running the path search.
+    dig_check: DigCheckCache,
+    /// Chunks changed since the 3D view last took them (all of them for a new world).
+    changed_chunks: BTreeSet<ChunkPos>,
+    /// Bumped on every block change, for views that redraw a whole area (the 2D map).
+    world_version: u64,
+    base: Base<Node>,
+}
+
+#[godot_api]
+impl INode for TerrierSim {
+    fn init(base: Base<Node>) -> Self {
+        let mut this = Self {
+            seed: 42,
+            sim: Sim::new(42),
+            clock: FixedClock::default(),
+            facing: Vec::new(),
+            dig_check: DigCheckCache::default(),
+            changed_chunks: BTreeSet::new(),
+            world_version: 0,
+            base,
+        };
+        this.reset_view_state();
+        this
+    }
+}
+
+#[godot_api]
+impl TerrierSim {
+    #[func]
+    fn set_seed(&mut self, seed: i64) {
+        if seed != self.seed {
+            self.seed = seed;
+            self.sim = Sim::new(seed as u64);
+            self.reset_view_state();
+        }
+    }
+
+    /// Runs the ticks due for `delta` seconds and returns their events as dictionaries with a
+    /// `type` key: `dig_hit`, `order_completed`, `order_failed`. A `dig_hit` also says how to
+    /// show it: the struck `face` (outward normal), the block's `kind` and its side and top
+    /// `color` / `top_color` (sRGB), known even when that hit broke the block.
+    #[func]
+    fn advance(&mut self, delta: f64) -> Array<VarDictionary> {
+        let mut out = Array::new();
+        for _ in 0..self.clock.advance(delta, MAX_TICKS_PER_FRAME) {
+            let cells: Vec<Pos> = self.sim.dwarves().iter().map(|d| d.pos).collect();
+            let report = self.sim.tick();
+            self.dig_check.note_tick(&report, &cells, &self.sim);
+            if !report.changed_blocks.is_empty() {
+                self.world_version += 1;
+            }
+            self.changed_chunks.extend(report.changed_chunks);
+            for event in &report.events {
+                if let Some(d) = event_dict(event, &self.sim, &report.changed_blocks) {
+                    out.push(&d);
+                }
+            }
+            // Every tick, so a move that starts and ends within one frame still turns the dwarf.
+            self.update_facing();
+        }
+        out
+    }
+
+    /// Gives a dig order. Returns an empty string on success, else the reason it was refused.
+    #[func]
+    fn order_dig(&mut self, block: Vector3i) -> GString {
+        match self.sim.order_dig(Pos::new(block.x, block.y, block.z)) {
+            Ok(_) => {
+                self.dig_check.invalidate();
+                GString::new()
+            }
+            Err(e) => GString::from(e.to_string().as_str()),
+        }
+    }
+
+    /// Blocks with a dig order, queued or in progress.
+    #[func]
+    fn designated_blocks(&self) -> Array<Vector3i> {
+        self.sim.designated_blocks().map(to_v3i).collect()
+    }
+
+    /// Every ramp block: `{block: Vector3i, rise: Vector3i}` (`rise`: the unit direction it
+    /// rises towards).
+    #[func]
+    fn ramps(&self) -> Array<VarDictionary> {
+        let world = self.sim.world();
+        world
+            .ramps()
+            .map(|(p, _)| {
+                dict(&[
+                    ("block", to_v3i(p).to_variant()),
+                    ("rise", ramp_vector(world, p).to_variant()),
+                ])
+            })
+            .collect()
+    }
+
+    /// The direction the ramp at `block` rises towards as a unit vector, zero if it is not a
+    /// ramp.
+    #[func]
+    fn ramp_at(&self, block: Vector3i) -> Vector3i {
+        ramp_vector(self.sim.world(), Pos::new(block.x, block.y, block.z))
+    }
+
+    /// Height of the walking surface (a floor, or a ramp's slope) at world `(x, z)`: the
+    /// highest one in that column no more than 0.6 above `near`, looking two levels down;
+    /// `near` itself if there is none. Where a foot near that height would rest (the 3D view's
+    /// foot placement).
+    #[func]
+    fn ground_height(&self, x: f32, z: f32, near: f32) -> f32 {
+        let world = self.sim.world();
+        let (cx, cz) = (x.floor() as i32, z.floor() as i32);
+        let base = near.floor() as i32;
+        for y in (base - 2..=base + 1).rev() {
+            let cell = Pos::new(cx, y, cz);
+            if world.ramp(cell).is_some() || world.is_floor(cell) {
+                let h = world.feet_height(cell, x - cx as f32, z - cz as f32);
+                if h <= near + 0.6 {
+                    return h;
+                }
+            }
+        }
+        near
+    }
+
+    /// Trees and boulders: `{kind: "tree"|"boulder", position: Vector3}` (floor centre).
+    #[func]
+    fn objects(&self) -> Array<VarDictionary> {
+        self.sim
+            .world()
+            .objects()
+            .iter()
+            .map(|o| {
+                let kind = match o.kind {
+                    ObjectKind::Tree => "tree",
+                    ObjectKind::Boulder => "boulder",
+                };
+                dict(&[
+                    ("kind", kind.to_variant()),
+                    ("position", floor_centre(o.pos).to_variant()),
+                ])
+            })
+            .collect()
+    }
+
+    #[func]
+    fn dwarf_count(&self) -> i64 {
+        self.sim.dwarves().len() as i64
+    }
+
+    /// Feet position at the shown moment (see the module doc): on the floor, on a ramp's slope,
+    /// or (during a climb) straight from floor to floor; the 3D view draws a climb along the
+    /// clip's own path.
+    #[func]
+    pub fn dwarf_position(&self, index: i64) -> Vector3 {
+        let d = &self.sim.dwarves()[index as usize];
+        let p = shown_feet(self.sim.world(), d, self.clock.alpha());
+        Vector3::new(p[0], p[1], p[2])
+    }
+
+    /// The move the dwarf is shown in, at the same moment as `dwarf_position`: `{kind, progress,
+    /// seconds, from, to, normal}`. `kind` is "walk", "ramp_up", "ramp_down", "climb_up",
+    /// "climb_down", or "" when standing; `progress` runs from 0 to 1 over `seconds`; `from` and
+    /// `to` are the feet positions standing in the two cells; `normal` is the ground's under the
+    /// shown position (up, or a ramp's slope).
+    #[func]
+    fn dwarf_move(&self, index: i64) -> VarDictionary {
+        let world = self.sim.world();
+        let v3 = |p: [f32; 3]| Vector3::new(p[0], p[1], p[2]);
+        let up = Vector3::UP;
+        let d = &self.sim.dwarves()[index as usize];
+        let cell = d.pos;
+        let Some((m, progress)) = shown_move(d, self.clock.alpha()) else {
+            return dict(&[
+                ("kind", "".to_variant()),
+                ("progress", 0.0.to_variant()),
+                ("seconds", 0.0.to_variant()),
+                ("from", v3(standing_position(world, cell)).to_variant()),
+                ("to", v3(standing_position(world, cell)).to_variant()),
+                ("normal", ground_normal(world, cell).to_variant()),
+            ]);
+        };
+        let under = if progress < 0.5 { m.from } else { m.to };
+        let kind = match m.kind {
+            MoveKind::Walk => "walk",
+            MoveKind::RampUp => "ramp_up",
+            MoveKind::RampDown => "ramp_down",
+            MoveKind::ClimbUp => "climb_up",
+            MoveKind::ClimbDown => "climb_down",
+        };
+        dict(&[
+            ("kind", kind.to_variant()),
+            ("progress", progress.to_variant()),
+            (
+                "seconds",
+                (m.kind.ticks() as f64 * FixedClock::TICK_SECONDS).to_variant(),
+            ),
+            ("from", v3(standing_position(world, m.from)).to_variant()),
+            ("to", v3(standing_position(world, m.to)).to_variant()),
+            (
+                "normal",
+                if m.kind.is_climb() {
+                    up
+                } else {
+                    ground_normal(world, under)
+                }
+                .to_variant(),
+            ),
+        ])
+    }
+
+    /// The cell the dwarf stands in (feet in it, on the block below).
+    #[func]
+    fn dwarf_cell(&self, index: i64) -> Vector3i {
+        to_v3i(self.sim.dwarves()[index as usize].pos)
+    }
+
+    /// Horizontal unit direction the dwarf looks at (walking direction or dig target).
+    #[func]
+    pub fn dwarf_facing(&self, index: i64) -> Vector3 {
+        self.facing[index as usize]
+    }
+
+    #[func]
+    fn dwarf_activity(&self, index: i64) -> GString {
+        let name = match self.sim.dwarves()[index as usize].activity() {
+            Activity::Idle => "idle",
+            Activity::Walking => "walking",
+            Activity::Digging => "digging",
+        };
+        GString::from(name)
+    }
+
+    /// Seconds until the dwarf's next pickaxe hit lands, interpolated within the current tick;
+    /// -1 when it is not digging. The 3D view times its swing on this.
+    #[func]
+    fn dwarf_next_hit_in(&self, index: i64) -> f64 {
+        match self.sim.dwarves()[index as usize].ticks_to_next_hit() {
+            Some(ticks) => (ticks as f64 - self.clock.alpha() as f64) * FixedClock::TICK_SECONDS,
+            None => -1.0,
+        }
+    }
+
+    /// Seconds between two pickaxe hits.
+    #[func]
+    fn dig_hit_interval() -> f64 {
+        DIG_HIT_TICKS as f64 * FixedClock::TICK_SECONDS
+    }
+
+    /// Walking speed in blocks per second.
+    #[func]
+    fn walk_speed() -> f64 {
+        1.0 / (STEP_TICKS as f64 * FixedClock::TICK_SECONDS)
+    }
+
+    /// The game's block colours and face shading, for scenes that draw blocks themselves (the
+    /// character creator): `grass`, `dirt` and `rock`, each `{top, side}` (sRGB), and the chunk
+    /// mesher's factors: `side_shade` on side faces, `ramp_low` / `ramp_high` at a ramp's ends.
+    #[func]
+    fn block_palette() -> VarDictionary {
+        let srgb = |c: [f32; 3]| Color::from_rgba(c[0], c[1], c[2], 1.0);
+        let faces = |kind| {
+            dict(&[
+                ("top", srgb(block_color(kind, true)).to_variant()),
+                ("side", srgb(block_color(kind, false)).to_variant()),
+            ])
+        };
+        dict(&[
+            ("grass", faces(BlockKind::Grass).to_variant()),
+            ("dirt", faces(BlockKind::Dirt).to_variant()),
+            ("rock", faces(BlockKind::Rock).to_variant()),
+            ("side_shade", SIDE_SHADE.to_variant()),
+            ("ramp_low", RAMP_LOW.to_variant()),
+            ("ramp_high", RAMP_HIGH.to_variant()),
+        ])
+    }
+
+    /// The per-block brightness factor the chunk mesher gives the block at `cell`.
+    #[func]
+    fn block_jitter(cell: Vector3i) -> f32 {
+        jitter(Pos::new(cell.x, cell.y, cell.z))
+    }
+
+    #[func]
+    fn world_size(&self) -> Vector3i {
+        to_v3i(self.sim.world().size())
+    }
+
+    #[func]
+    fn tick_count(&self) -> i64 {
+        self.sim.tick_count() as i64
+    }
+
+    /// "release" or "debug": which cargo profile built the loaded extension.
+    #[func]
+    fn build_profile() -> GString {
+        GString::from(if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        })
+    }
+}
+
+/// Rust-side access for the views.
+impl TerrierSim {
+    pub fn sim(&self) -> &Sim {
+        &self.sim
+    }
+
+    /// Same answer as `Sim::check_dig`, cheap enough for hover feedback every frame.
+    pub fn check_dig(&mut self, block: Pos) -> Result<(), DigError> {
+        self.dig_check.check(&self.sim, block)
+    }
+
+    /// Chunks changed since the last call (every chunk after a new world).
+    pub fn take_changed_chunks(&mut self) -> BTreeSet<ChunkPos> {
+        std::mem::take(&mut self.changed_chunks)
+    }
+
+    /// Changes whenever a block changes.
+    pub fn world_version(&self) -> u64 {
+        self.world_version
+    }
+
+    fn reset_view_state(&mut self) {
+        self.clock = FixedClock::default();
+        self.facing = vec![Vector3::new(0.0, 0.0, 1.0); self.sim.dwarves().len()];
+        self.dig_check.invalidate();
+        self.changed_chunks = self.sim.world().all_chunks().into_iter().collect();
+        self.world_version += 1;
+    }
+
+    fn update_facing(&mut self) {
+        let world = self.sim.world();
+        for (i, d) in self.sim.dwarves().iter().enumerate() {
+            let cur = d.visual_pos(world);
+            let look = match (d.job_target(), d.movement()) {
+                (Some(t), _) if d.activity() == Activity::Digging => {
+                    floor_centre(t) - Vector3::new(cur[0], cur[1], cur[2])
+                }
+                // Along the move under way; standing, the last facing stays.
+                (_, Some(m)) => {
+                    Vector3::new((m.to.x - m.from.x) as f32, 0.0, (m.to.z - m.from.z) as f32)
+                }
+                _ => Vector3::ZERO,
+            };
+            let flat = Vector3::new(look.x, 0.0, look.z);
+            if flat.length() > 1e-3 {
+                self.facing[i] = flat.normalized();
+            }
+        }
+    }
+}
+
+/// The dwarf's feet `alpha` of a tick after the sim's latest tick: along the move under way, or
+/// standing in its cell.
+fn shown_feet(world: &World, d: &Dwarf, alpha: f32) -> [f32; 3] {
+    match d.movement() {
+        Some(m) => m.feet_at(world, alpha),
+        None => standing_position(world, d.pos),
+    }
+}
+
+/// The move under way `alpha` of a tick after the sim's latest tick, with its progress (0 to 1).
+fn shown_move(d: &Dwarf, alpha: f32) -> Option<(Movement, f32)> {
+    d.movement().map(|m| {
+        let progress = ((m.elapsed as f32 + alpha) / m.kind.ticks() as f32).min(1.0);
+        (m, progress)
+    })
+}
+
+/// Up, or the outward normal of the slope when `cell` is a ramp.
+fn ground_normal(world: &terrier_sim::World, cell: Pos) -> Vector3 {
+    match world.ramp(cell) {
+        Some(d) => {
+            let (dx, dz) = d.delta();
+            Vector3::new(-dx as f32, 1.0, -dz as f32).normalized()
+        }
+        None => Vector3::UP,
+    }
+}
+
+/// `sim` and `changed` are the state and block changes right after the tick that reported it.
+fn event_dict(event: &Event, sim: &Sim, changed: &[BlockChange]) -> Option<VarDictionary> {
+    Some(match *event {
+        Event::DigHit {
+            dwarf,
+            target,
+            hit,
+            hits_needed,
+            ..
+        } => {
+            let world = sim.world();
+            let cell = sim.dwarves()[dwarf.0 as usize].pos;
+            let kind = hit::struck_kind(world, changed, target);
+            let srgb = |c: [f32; 3]| Color::from_rgba(c[0], c[1], c[2], 1.0);
+            dict(&[
+                ("type", "dig_hit".to_variant()),
+                ("dwarf", (dwarf.0 as i64).to_variant()),
+                ("target", to_v3i(target).to_variant()),
+                ("hit", (hit as i64).to_variant()),
+                ("hits_needed", (hits_needed as i64).to_variant()),
+                (
+                    "face",
+                    to_v3i(hit::struck_face(world, cell, target)).to_variant(),
+                ),
+                ("kind", format!("{kind:?}").to_variant()),
+                ("color", srgb(block_color(kind, false)).to_variant()),
+                ("top_color", srgb(block_color(kind, true)).to_variant()),
+            ])
+        }
+        Event::OrderCompleted { target, .. } => dict(&[
+            ("type", "order_completed".to_variant()),
+            ("target", to_v3i(target).to_variant()),
+        ]),
+        Event::OrderFailed { target, reason, .. } => dict(&[
+            ("type", "order_failed".to_variant()),
+            ("target", to_v3i(target).to_variant()),
+            ("reason", reason.to_string().to_variant()),
+        ]),
+        Event::OrderStarted { .. } | Event::ActivityChanged { .. } => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shown moment is one moment: the dig (activity and hit timer) never shows while the walk
+    /// to it does, and the shown feet move continuously across ticks, onto the dig spot.
+    #[test]
+    fn dig_shows_only_after_the_walk_to_it_ends() {
+        let mut world = World::new(Pos::new(16, 8, 16));
+        for y in 0..3 {
+            for z in 0..16 {
+                for x in 0..16 {
+                    world.set(Pos::new(x, y, z), BlockKind::Rock);
+                }
+            }
+        }
+        let mut sim = Sim::with_world(7, world, &[Pos::new(2, 3, 2)]);
+        let target = Pos::new(9, 2, 2); // dug from (8, 3, 2), six walks away
+        sim.order_dig(target).unwrap();
+        let alphas = [0.0, 0.25, 0.5, 0.75, 0.999];
+        let (mut walked, mut dug) = (0, 0);
+        let mut last: Option<[f32; 3]> = None;
+        while sim.designated_blocks().next().is_some() {
+            assert!(sim.tick_count() < 200, "the dig never ended");
+            sim.tick();
+            let d = &sim.dwarves()[0];
+            for alpha in alphas {
+                let feet = shown_feet(sim.world(), d, alpha);
+                if let Some(prev) = last {
+                    let jump = (0..3)
+                        .map(|i| (feet[i] - prev[i]).abs())
+                        .fold(0.0, f32::max);
+                    assert!(jump < 0.04, "tick {}: feet jump {jump}", sim.tick_count());
+                }
+                last = Some(feet);
+                match (shown_move(d, alpha), d.activity()) {
+                    (Some(_), Activity::Walking) => walked += 1,
+                    (Some((m, _)), a) => panic!("tick {}: {a:?} during {m:?}", sim.tick_count()),
+                    (None, Activity::Digging) => {
+                        assert!(d.ticks_to_next_hit().is_some());
+                        assert_eq!(feet, standing_position(sim.world(), Pos::new(8, 3, 2)));
+                        dug += 1;
+                    }
+                    (None, _) => {}
+                }
+            }
+        }
+        assert!(walked > 0 && dug > 0, "walked {walked}, dug {dug}");
+    }
+}

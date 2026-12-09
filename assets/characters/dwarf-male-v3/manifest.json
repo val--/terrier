@@ -1,0 +1,62 @@
+{
+  "subject": "modular male base v3 (bald, light grey briefs, bare hands and feet), from assets/concept/dwarf-variants/base-v3/v3-b.png (concept task ac17d4a5-b222-4135-b860-9974637b2771)",
+  "date": "2026-12-09",
+  "tool": "tripo-cli 0.11.2, region ov, API https://openapi.tripo3d.ai/v3",
+  "price_reference": "https://developers.tripo3d.ai/en/pricing (read 2026-12-09); 1 credit = 0.01 USD; the CLI's dry run priced image-to-model at 40 credits for face_limit 5000, 10000 and 20000 alike",
+  "cap_usd": 1.1,
+  "balance_before_credits": 805,
+  "balance_after_credits": 720,
+  "total_credits": 85,
+  "steps": [
+    {
+      "step": "image-to-model",
+      "dir": "source/01-image-to-model",
+      "task_id": "4084cb04-ebe6-4c20-85c0-0c1065db23b7",
+      "command": "tripo make assets/concept/dwarf-variants/base-v3/v3-b.png --model H3.1 -p smart_low_poly=true -p face_limit=10000 -p texture=true -p pbr=false",
+      "options": {
+        "model_version": "v3.1-20260211",
+        "smart_low_poly": true,
+        "face_limit": 10000,
+        "texture": true,
+        "pbr": false,
+        "geometry_quality": "standard (default)",
+        "texture_version": "v3.5-20260815 (server default)",
+        "delight": false
+      },
+      "face_limit_reason": "twice the legacy 5000, the top of the 8000-10000 range asked for: the body has no clothes or beard to spend faces on, so the extra budget goes to ten fingers and the face; same price as 5000",
+      "result": "8690 triangles, 5494 vertices, one 2048x2048 base colour; five separate fingers on each hand (Blender render check before rigging)",
+      "credits": 40,
+      "balance_after_credits": 765
+    },
+    {
+      "step": "rig-check",
+      "dir": "source/02-rig-check",
+      "task_id": "3f9c3b34-e75c-428a-823a-6ee574ea63d9",
+      "input": "4084cb04-ebe6-4c20-85c0-0c1065db23b7",
+      "result": "success (the download carries no riggable/rig_type fields; the biped rig below succeeded)",
+      "credits": 0,
+      "balance_after_credits": 765
+    },
+    {
+      "step": "rig",
+      "dir": "source/03-rig",
+      "task_id": "d2f1944a-0055-4cdb-9c1a-bfcd00306132",
+      "command": "tripo anim rig 4084cb04-ebe6-4c20-85c0-0c1065db23b7 --model v3.0 --rig-type biped --spec tripo --out-format glb",
+      "options": {"model": "v3.0", "rig_type": "biped", "spec": "tripo", "out_format": "glb"},
+      "result": "78 joints, same names and parents as the legacy rig (assets/characters/dwarf/source/03-rig); left and right joints mirror each other within 1% of the height (legacy: the right hand and fingers 5-22% off); 51 bones carry weight, every finger bone on both hands; 0.95 tall in bind pose",
+      "credits": 25,
+      "balance_after_credits": 740
+    },
+    {
+      "step": "retarget",
+      "dir": "source/04-retarget",
+      "task_id": "0dbb6d96-7725-417c-92b4-63872fe41ecb",
+      "command": "tripo anim retarget d2f1944a-0055-4cdb-9c1a-bfcd00306132 --animation preset:idle preset:walk --animate-in-place --out-format glb",
+      "options": {"animations": ["preset:idle", "preset:walk"], "animate_in_place": true, "out_format": "glb"},
+      "result": "one GLB with the skinned mesh and the clips idle and walk",
+      "credits": 20,
+      "balance_after_credits": 720,
+      "file": "source/04-retarget/model.glb (the download, unchanged; godot/models/bases/male_v3/ is built from it by tools/blender/build_dwarf.py --base male_v3)"
+    }
+  ]
+}

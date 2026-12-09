@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[node name="Sun" type="DirectionalLight3D"]
+rotation_degrees = Vector3(-52, -35, 0)
+light_color = Color(1, 0.96, 0.88, 1)
+light_energy = 1.0
+shadow_enabled = true
+shadow_blur = 1.5
+directional_shadow_max_distance = 140.0

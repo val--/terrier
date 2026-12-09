@@ -1,0 +1,343 @@
+//! Seeded generation of a small mountainside: grassy lowland, a rock cliff, a rising rock slope,
+//! with ramps on the one-block steps so the ground reads as slopes (see `place_ramps`).
+
+use std::collections::{HashSet, VecDeque};
+
+use crate::path::moves;
+
+use crate::world::{BlockKind, Dir, HORIZONTAL, ObjectKind, Pos, World};
+
+pub const DEFAULT_SIZE: Pos = Pos::new(48, 24, 48);
+
+/// SplitMix64: tiny, fast, and stable across crate versions, so saves and tests stay reproducible.
+#[derive(Clone, Debug)]
+pub struct Rng(u64);
+
+impl Rng {
+    pub fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    pub fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        mix(self.0)
+    }
+
+    /// Uniform in [0, 1).
+    pub fn next_f64(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+fn mix(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Lattice value in [0, 1) for integer coordinates.
+fn lattice(seed: u64, x: i64, z: i64) -> f64 {
+    let h = mix(seed ^ mix((x as u64).wrapping_mul(0x632B_E59B_D9B4_E019) ^ (z as u64)));
+    (h >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// Smooth value noise in [0, 1), one lattice cell per `scale` blocks.
+fn value_noise(seed: u64, x: f64, z: f64, scale: f64) -> f64 {
+    let (fx, fz) = (x / scale, z / scale);
+    let (x0, z0) = (fx.floor(), fz.floor());
+    let (tx, tz) = (fx - x0, fz - z0);
+    let s = |t: f64| t * t * (3.0 - 2.0 * t);
+    let (sx, sz) = (s(tx), s(tz));
+    let (ix, iz) = (x0 as i64, z0 as i64);
+    let a = lattice(seed, ix, iz);
+    let b = lattice(seed, ix + 1, iz);
+    let c = lattice(seed, ix, iz + 1);
+    let d = lattice(seed, ix + 1, iz + 1);
+    let top = a + (b - a) * sx;
+    let bottom = c + (d - c) * sx;
+    top + (bottom - top) * sz
+}
+
+/// Result of generation: the world and where the first dwarf appears.
+pub struct Generated {
+    pub world: World,
+    pub spawn: Pos,
+}
+
+pub fn generate(seed: u64, size: Pos) -> Generated {
+    assert!(
+        size.x >= 24 && size.z >= 16 && size.y >= 16,
+        "world too small for a mountainside: {size:?}"
+    );
+    let mut world = World::new(size);
+    let max_h = size.y - 4;
+    let cliff_base = size.x / 2;
+
+    // Column heights: the number of solid blocks from y = 0.
+    let mut heights = vec![0i32; (size.x * size.z) as usize];
+    let mut mountain = vec![false; heights.len()];
+    let col = |x: i32, z: i32| (z * size.x + x) as usize;
+    for z in 0..size.z {
+        let cliff_x = cliff_base as f64 + 8.0 * (value_noise(seed ^ 1, 0.0, z as f64, 11.0) - 0.5);
+        for x in 0..size.x {
+            let (xf, zf) = (x as f64, z as f64);
+            let roll =
+                0.7 * value_noise(seed ^ 2, xf, zf, 9.0) + 0.3 * value_noise(seed ^ 3, xf, zf, 4.0);
+            let low = 5 + (roll * 3.0) as i32;
+            let d = xf - cliff_x;
+            let h = if d < 0.0 {
+                low
+            } else {
+                let rise = 5.0 + d * 0.4 + 3.0 * value_noise(seed ^ 4, xf, zf, 6.0);
+                (low + rise as i32).min(max_h)
+            };
+            heights[col(x, z)] = h;
+            mountain[col(x, z)] = d >= 0.0;
+        }
+    }
+
+    for z in 0..size.z {
+        for x in 0..size.x {
+            let h = heights[col(x, z)];
+            let is_mountain = mountain[col(x, z)];
+            // Grass patches on the slope only where the ground is not a ledge edge.
+            let flat = HORIZONTAL.iter().all(|&(dx, dz)| {
+                let (nx, nz) = (x + dx, z + dz);
+                nx < 0
+                    || nz < 0
+                    || nx >= size.x
+                    || nz >= size.z
+                    || (heights[col(nx, nz)] - h).abs() <= 1
+            });
+            let slope_grass = flat && value_noise(seed ^ 5, x as f64, z as f64, 5.0) > 0.55;
+            for y in 0..h {
+                let depth = h - 1 - y;
+                let kind = if is_mountain {
+                    if depth == 0 && slope_grass {
+                        BlockKind::Grass
+                    } else {
+                        BlockKind::Rock
+                    }
+                } else {
+                    match depth {
+                        0 => BlockKind::Grass,
+                        1..=3 => BlockKind::Dirt,
+                        _ => BlockKind::Rock,
+                    }
+                };
+                world.set(Pos::new(x, y, z), kind);
+            }
+        }
+    }
+
+    place_ramps(&mut world, &heights);
+    let spawn = find_spawn(&world, &heights, size);
+
+    let mut rng = Rng::new(seed ^ 0xD1CE);
+    for z in 0..size.z {
+        for x in 0..size.x {
+            let p = Pos::new(x, heights[col(x, z)], z);
+            let roll = rng.next_f64();
+            let near_spawn = (p.x - spawn.x).abs() <= 2 && (p.z - spawn.z).abs() <= 2;
+            if near_spawn
+                || !world.is_floor(p)
+                || has_object_near(&world, p)
+                || next_to_ramp(&world, p)
+            {
+                continue;
+            }
+            let kind = if mountain[col(x, z)] {
+                (roll < 0.02).then_some(ObjectKind::Boulder)
+            } else if roll < 0.04 {
+                Some(ObjectKind::Tree)
+            } else if roll < 0.05 {
+                Some(ObjectKind::Boulder)
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                world.add_object(kind, p);
+            }
+        }
+    }
+
+    settle_ramps(&mut world, &mountain);
+    Generated { world, spawn }
+}
+
+/// A ramp's sides cannot be walked or climbed over, so a ramp can cut a cell off that the plain
+/// step there let through (a pit between two ramp sides and a tree, say). Every ramp whose cell,
+/// as a plain step, had a move to some cell it can no longer reach nearby goes back to a plain
+/// step; true if any did. Run until it returns false, the land is then at least as connected as
+/// with no ramps at all.
+fn keep_paths_open(world: &mut World) -> bool {
+    let mut removed = false;
+    let ramps: Vec<(Pos, Dir)> = world.ramps().collect();
+    for (p, d) in ramps {
+        let kind = world.get(p);
+        world.set(p, BlockKind::Air);
+        let before: Vec<Pos> = moves(world, p).map(|(n, _)| n).collect();
+        world.set_ramp(p, kind, d);
+        if !before.iter().all(|&n| reaches_near(world, p, n, 8)) {
+            world.set(p, BlockKind::Air);
+            removed = true;
+        }
+    }
+    removed
+}
+
+/// `to` can be reached from `from` without going more than `r` columns away from it.
+fn reaches_near(world: &World, from: Pos, to: Pos, r: i32) -> bool {
+    let mut seen = HashSet::from([from]);
+    let mut queue = VecDeque::from([from]);
+    while let Some(p) = queue.pop_front() {
+        if p == to {
+            return true;
+        }
+        for (n, _) in moves(world, p) {
+            if (n.x - from.x).abs() <= r && (n.z - from.z).abs() <= r && seen.insert(n) {
+                queue.push_back(n);
+            }
+        }
+    }
+    false
+}
+
+/// Ramps on one-block steps. A ramp goes on top of a column of height `h` (in the air cell where
+/// a dwarf would stand) when its neighbour on one side rises to exactly `h + 1` (the ramp leans
+/// on it and leads up onto it) and its neighbour on the opposite side is exactly `h` (flat ground
+/// leads onto it). So every ramp joins two floors one level apart, and a rise of two or more
+/// (the cliff, the steep bits of the slope) never gets one: cliffs stay cliffs. Candidates that
+/// share their direction with more side neighbours go first, so a long step becomes one wide,
+/// straight slope; a candidate whose foot or top is already a ramp, or that is the foot or top of
+/// one, is dropped, so each ramp keeps a floor at both ends. The ramp is made of the block under
+/// it (grass on the lowland, rock or grass on the mountain).
+///
+/// `settle_ramps` then thins them on the mountain and where they would block a way through.
+fn place_ramps(world: &mut World, heights: &[i32]) {
+    let size = world.size();
+    let height = |x: i32, z: i32| {
+        (x >= 0 && z >= 0 && x < size.x && z < size.z).then(|| heights[(z * size.x + x) as usize])
+    };
+    let cell = |x: i32, z: i32| Pos::new(x, heights[(z * size.x + x) as usize], z);
+    let qualifies = |x: i32, z: i32, d: Dir| {
+        let (dx, dz) = d.delta();
+        let h = heights[(z * size.x + x) as usize];
+        h > 0
+            && h + 1 < size.y
+            && height(x + dx, z + dz) == Some(h + 1)
+            && height(x - dx, z - dz) == Some(h)
+    };
+    // (side neighbours sharing the direction, storage order, cell, direction)
+    let mut candidates = Vec::new();
+    for z in 0..size.z {
+        for x in 0..size.x {
+            for d in Dir::ALL {
+                if !qualifies(x, z, d) {
+                    continue;
+                }
+                let (dx, dz) = d.delta();
+                let shared = [(dz, dx), (-dz, -dx)]
+                    .iter()
+                    .filter(|&&(sx, sz)| {
+                        height(x + sx, z + sz) == height(x, z) && qualifies(x + sx, z + sz, d)
+                    })
+                    .count();
+                candidates.push((shared, candidates.len(), cell(x, z), d));
+            }
+        }
+    }
+    candidates.sort_by_key(|&(shared, order, _, _)| (std::cmp::Reverse(shared), order));
+    let (mut ramps, mut ends) = (HashSet::new(), HashSet::new());
+    for (_, _, p, d) in candidates {
+        let (foot, top) = (d.opposite().step(p, 0), d.step(p, 1));
+        if ramps.contains(&p) || ends.contains(&p) || ramps.contains(&foot) || ramps.contains(&top)
+        {
+            continue;
+        }
+        let kind = world.get(p.down());
+        world.set_ramp(p, kind, d);
+        ramps.insert(p);
+        ends.extend([foot, top]);
+    }
+}
+
+/// Ramps a mountain ramp needs in its row (itself included) to stay, unless it is on a path.
+pub const MOUNTAIN_ROW: usize = 3;
+
+/// Thins the ramps until both rules hold. On the mountain the broken ground gives many short
+/// steps, and short ramps there read as noise: only ramps in a row of `MOUNTAIN_ROW` or more, or
+/// on a path (one's top is another's foot), stay; the others go back to plain one-block steps,
+/// which a dwarf climbs. The lowland keeps them all. And no ramp may block a way through
+/// (`keep_paths_open`). Each removal can break the other rule for a neighbour, so this repeats
+/// until nothing changes.
+fn settle_ramps(world: &mut World, mountain: &[bool]) {
+    let width = world.size().x;
+    loop {
+        let short: Vec<Pos> = world
+            .ramps()
+            .filter(|&(p, d)| {
+                mountain[(p.z * width + p.x) as usize] && !in_row_or_path(world, p, d)
+            })
+            .map(|(p, _)| p)
+            .collect();
+        for &p in &short {
+            world.set(p, BlockKind::Air);
+        }
+        if !keep_paths_open(world) && short.is_empty() {
+            break;
+        }
+    }
+}
+
+/// The ramp at `p` rising `d` is in a row of `MOUNTAIN_ROW` ramps rising the same way, or
+/// another ramp leads on from its top or onto its foot.
+pub fn in_row_or_path(world: &World, p: Pos, d: Dir) -> bool {
+    let (dx, dz) = d.delta();
+    let run = |sx: i32, sz: i32| {
+        (1..)
+            .take_while(|&i| world.ramp(p.offset(sx * i, 0, sz * i)) == Some(d))
+            .count()
+    };
+    let row = 1 + run(dz, dx) + run(-dz, -dx);
+    let (top, foot) = (d.step(p, 1), d.opposite().step(p, 0));
+    let path = Dir::ALL.into_iter().any(|d2| {
+        world.ramp(d2.step(top, 0)) == Some(d2)
+            || world.ramp(d2.opposite().step(foot, -1)) == Some(d2)
+    });
+    row >= MOUNTAIN_ROW || path
+}
+
+/// Some ramp leads onto `p` (its foot or its top), so a tree or boulder there would block it.
+fn next_to_ramp(world: &World, p: Pos) -> bool {
+    Dir::ALL
+        .into_iter()
+        .any(|d| world.ramp(d.step(p, 0)).is_some() || world.ramp(d.step(p, -1)).is_some())
+}
+
+fn has_object_near(world: &World, p: Pos) -> bool {
+    world
+        .objects()
+        .iter()
+        .any(|o| (o.pos.x - p.x).abs() <= 1 && (o.pos.z - p.z).abs() <= 1)
+}
+
+/// A lowland cell a few blocks in front of the cliff, middle of the map.
+fn find_spawn(world: &World, heights: &[i32], size: Pos) -> Pos {
+    let (cx, cz) = (size.x / 4, size.z / 2);
+    for r in 0..size.x.max(size.z) {
+        for dz in -r..=r {
+            for dx in -r..=r {
+                let (x, z) = (cx + dx, cz + dz);
+                if x < 0 || z < 0 || x >= size.x || z >= size.z {
+                    continue;
+                }
+                let p = Pos::new(x, heights[(z * size.x + x) as usize], z);
+                if world.is_floor(p) && world.object_at(p).is_none() {
+                    return p;
+                }
+            }
+        }
+    }
+    panic!("generated world has no standable cell");
+}

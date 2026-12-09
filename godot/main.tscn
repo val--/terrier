@@ -1,0 +1,99 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="main_gd"]
+[ext_resource type="Script" path="res://camera_rig.gd" id="camera_rig_gd"]
+[ext_resource type="Script" path="res://map_camera.gd" id="map_camera_gd"]
+[ext_resource type="Environment" path="res://environment.tres" id="environment"]
+[ext_resource type="PackedScene" path="res://sun.tscn" id="sun"]
+
+[sub_resource type="StandardMaterial3D" id="highlight_material"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(1, 0.86, 0.3, 0.4)
+
+[sub_resource type="BoxMesh" id="highlight_mesh"]
+material = SubResource("highlight_material")
+size = Vector3(1.06, 1.06, 1.06)
+
+[node name="Main" type="Node3D"]
+script = ExtResource("main_gd")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = ExtResource("environment")
+
+[node name="Sun" parent="." instance=ExtResource("sun")]
+
+[node name="Sim" type="TerrierSim" parent="."]
+seed = 42
+
+[node name="World" type="TerrierView" parent="." node_paths=PackedStringArray("sim")]
+sim = NodePath("../Sim")
+
+[node name="Props" type="Node3D" parent="."]
+
+[node name="Markers" type="Node3D" parent="."]
+
+[node name="Highlight" type="MeshInstance3D" parent="."]
+visible = false
+cast_shadow = 0
+mesh = SubResource("highlight_mesh")
+
+[node name="CameraRig" type="Node3D" parent="."]
+script = ExtResource("camera_rig_gd")
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig"]
+projection = 1
+near = 0.1
+far = 400.0
+
+[node name="Slice" type="TerrierSlice" parent="." node_paths=PackedStringArray("sim")]
+visible = false
+sim = NodePath("../Sim")
+
+[node name="Camera" type="Camera2D" parent="Slice"]
+zoom = Vector2(1.7, 1.7)
+script = ExtResource("map_camera_gd")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="Help" type="Label" parent="HUD"]
+offset_left = 12.0
+offset_top = 8.0
+offset_right = 900.0
+offset_bottom = 34.0
+mouse_filter = 0
+theme_override_colors/font_color = Color(0.96, 0.95, 0.92, 1)
+theme_override_colors/font_outline_color = Color(0.13, 0.17, 0.22, 0.85)
+theme_override_colors/font_shadow_color = Color(0.13, 0.17, 0.22, 0.35)
+theme_override_constants/outline_size = 6
+theme_override_constants/shadow_offset_y = 2
+
+[node name="Level" type="Label" parent="HUD"]
+visible = false
+offset_left = 12.0
+offset_top = 34.0
+offset_right = 900.0
+offset_bottom = 60.0
+mouse_filter = 0
+theme_override_colors/font_color = Color(0.96, 0.95, 0.92, 1)
+theme_override_colors/font_outline_color = Color(0.13, 0.17, 0.22, 0.85)
+theme_override_colors/font_shadow_color = Color(0.13, 0.17, 0.22, 0.35)
+theme_override_constants/outline_size = 6
+theme_override_constants/shadow_offset_y = 2
+
+[node name="Message" type="Label" parent="HUD"]
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -300.0
+offset_top = -60.0
+offset_right = 300.0
+offset_bottom = -24.0
+horizontal_alignment = 1
+theme_override_colors/font_outline_color = Color(0.13, 0.17, 0.22, 0.85)
+theme_override_colors/font_shadow_color = Color(0.13, 0.17, 0.22, 0.35)
+theme_override_constants/outline_size = 7
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 20

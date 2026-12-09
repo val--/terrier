@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "name": "Backpack",
+  "slot": "back",
+  "placeholder": true,
+  "mode": "rigid",
+  "bone": "Spine02",
+  "colours": [
+    {"id": "bag", "label": "Bag", "material": "bag", "palette": "leather", "default": "#a8744a"},
+    {"id": "roll", "label": "Bedroll", "material": "roll", "palette": "cloth", "default": "#b8433f"}
+  ]
+}

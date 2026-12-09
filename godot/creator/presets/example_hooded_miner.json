@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "name": "Example: hooded miner",
+  "base": "legacy_miner",
+  "shared": {
+    "skin": "#d99c7e",
+    "hair": "#6b4126"
+  },
+  "base_colours": {
+    "tunic": "#3f7f6e"
+  },
+  "parts": {
+    "headwear": {"id": "hood_placeholder", "colours": {"cloth": "#d8b448"}},
+    "back": {"id": "pack_placeholder", "colours": {}},
+    "beard": {"id": "long_beard_placeholder", "colours": {}}
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "origine": {
+    "idle_lowest_sole_cm": 2.15,
+    "walk_ground_speed_m_s": 0.4086,
+    "dig_impact_grip_m": [
+      -0.068,
+      0.454,
+      0.283
+    ],
+    "climb_up_planted_drift_cm": {
+      "hand_R": 0.2,
+      "foot_L": 0.0,
+      "foot_R": 0.0
+    },
+    "climb_up_hand_height_over_ledge_cm_at_frame_30": {
+      "hand_R": 6.7
+    },
+    "head_joint_height_m": 0.878
+  },
+  "brun-trapu-capuche": {
+    "idle_lowest_sole_cm": 1.89,
+    "walk_ground_speed_m_s": 0.3349,
+    "dig_impact_grip_m": [
+      -0.068,
+      0.396,
+      0.283
+    ],
+    "climb_up_planted_drift_cm": {
+      "hand_R": 0.2,
+      "foot_L": 3.9,
+      "foot_R": 6.3
+    },
+    "climb_up_hand_height_over_ledge_cm_at_frame_30": {
+      "hand_R": 0.9
+    },
+    "head_joint_height_m": 0.82
+  },
+  "noir-costaud-sac": {
+    "idle_lowest_sole_cm": 2.15,
+    "walk_ground_speed_m_s": 0.4086,
+    "dig_impact_grip_m": [
+      -0.129,
+      0.442,
+      0.277
+    ],
+    "climb_up_planted_drift_cm": {
+      "hand_R": 1.0,
+      "foot_L": 0.0,
+      "foot_R": 0.0
+    },
+    "climb_up_hand_height_over_ledge_cm_at_frame_30": {
+      "hand_R": 6.1
+    },
+    "head_joint_height_m": 0.878
+  },
+  "blanc-elance-chapeau": {
+    "idle_lowest_sole_cm": 2.41,
+    "walk_ground_speed_m_s": 0.4857,
+    "dig_impact_grip_m": [
+      -0.067,
+      0.528,
+      0.287
+    ],
+    "climb_up_planted_drift_cm": {
+      "hand_R": 0.8,
+      "foot_L": 3.9,
+      "foot_R": 6.3
+    },
+    "climb_up_hand_height_over_ledge_cm_at_frame_30": {
+      "hand_R": 14.1
+    },
+    "head_joint_height_m": 0.965
+  }
+}

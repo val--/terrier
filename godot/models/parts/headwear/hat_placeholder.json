@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "Wide hat",
+  "slot": "headwear",
+  "placeholder": true,
+  "mode": "rigid",
+  "bone": "Head",
+  "colours": [
+    {"id": "felt", "label": "Felt", "material": "felt", "palette": "cloth", "default": "#7a5a9e"},
+    {"id": "band", "label": "Band", "material": "band", "palette": "leather", "default": "#553623"}
+  ],
+  "hides": ["hair"]
+}

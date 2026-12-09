@@ -1,0 +1,109 @@
+{
+  "subject": "dwarf variants study: plain base bodies (male, two female options), accessory sheets, a crowd lineup; see ETUDE.md",
+  "date": "2026-12-09",
+  "tool": "tripo-cli 0.11.2, region ov, API https://openapi.tripo3d.ai/v3",
+  "price_reference": "https://developers.tripo3d.ai/en/pricing (read 2026-12-09): text-to-image seedream_v4 0.05 USD; image-to-image banana 0.05 USD at 1K or less; 1 credit = 0.01 USD",
+  "cap_usd": 0.6,
+  "balance_before_credits": 875,
+  "balance_after_credits": 845,
+  "total_credits": 30,
+  "endpoints": {
+    "image-to-image": {
+      "endpoint": "POST https://openapi.tripo3d.ai/v3/generation/image-to-image",
+      "model": "banana",
+      "params": {"size": "1024x1024", "output_format": "png"},
+      "input": "assets/concept/dwarf/miner-a.png (image[1])"
+    },
+    "text-to-image": {
+      "endpoint": "POST https://openapi.tripo3d.ai/v3/generation/text-to-image",
+      "model": "seedream_v4",
+      "params": {"size": "2048x2048", "output_format": "png", "watermark": false}
+    }
+  },
+  "tasks": [
+    {
+      "name": "base-male",
+      "file": "base-male.png",
+      "endpoint": "image-to-image",
+      "prompt": "prompts.md#base-male",
+      "task_id": "3cb4b165-de8c-4eb4-8eaa-12ddd0b99b84",
+      "credits": 5,
+      "balance_after_credits": 870,
+      "status": "kept: bald, short beard, plain grey shirt; flaw: eyes drawn closed"
+    },
+    {
+      "name": "base-female-a",
+      "file": "base-female-a.png",
+      "endpoint": "image-to-image",
+      "prompt": "prompts.md#base-female-a-beardless",
+      "task_id": "b36c0629-8785-4181-a3b8-79be9ae377f9",
+      "credits": 5,
+      "balance_after_credits": 865,
+      "status": "kept: beardless, hair in a bun, same body as the male base"
+    },
+    {
+      "name": "base-female-b",
+      "file": "base-female-b.png",
+      "endpoint": "image-to-image",
+      "prompt": "prompts.md#base-female-b-short-braided-beard-dwarf-fortress-style",
+      "task_id": "7b90f57c-a3ad-4335-8e4e-2b4c8fbc5fbc",
+      "credits": 5,
+      "balance_after_credits": 860,
+      "status": "kept: braided beard, bun, same body as the male base"
+    },
+    {
+      "name": "sheet-heads",
+      "file": "sheet-heads.png",
+      "endpoint": "text-to-image",
+      "prompt": "prompts.md#sheet-heads-beards-hair-headwear",
+      "task_id": "f41545c1-2413-4dd5-98ec-e0e321b59e45",
+      "credits": 5,
+      "balance_after_credits": 855,
+      "status": "kept as a catalogue; style drift: carved, more textured than miner A, and cell 1 has a headlamp"
+    },
+    {
+      "name": "sheet-gear",
+      "file": "sheet-gear.png",
+      "endpoint": "text-to-image",
+      "prompt": "prompts.md#sheet-gear-backpacks-belts-tools-on-the-body",
+      "task_id": "ed84030f-0f0c-4be8-b5d7-c6c96c31b182",
+      "credits": 5,
+      "balance_after_credits": 850,
+      "status": "kept as a catalogue; style drift: stitched leather and wood grain, more realistic than miner A"
+    },
+    {
+      "name": "lineup",
+      "file": null,
+      "endpoint": "image-to-image",
+      "input": "assets/concept/dwarf-variants/base-male.png",
+      "params": {"size": "1344x768"},
+      "prompt": "prompts.md#lineup-image-to-image-on-base-malepng-size1344x768",
+      "task_id": "f195ffce-a0c8-4b7a-84d3-b7224614132a",
+      "credits": 0,
+      "balance_after_credits": 850,
+      "status": "failed on Tripo's side: code 1001 'Failed to generate image', frozen credits refunded, no image"
+    },
+    {
+      "name": "lineup (retry)",
+      "file": null,
+      "endpoint": "image-to-image",
+      "input": "assets/concept/dwarf-variants/base-male.png",
+      "params": {"size": "1024x1024"},
+      "prompt": "prompts.md#lineup-image-to-image-on-base-malepng-size1344x768",
+      "task_id": "4e649ef1-848e-43d2-8ef5-18cf1fd2a162",
+      "credits": 0,
+      "balance_after_credits": 850,
+      "status": "failed on Tripo's side: code 1001, refunded, no image; not retried again"
+    },
+    {
+      "name": "lineup-t2i",
+      "file": "lineup.png",
+      "endpoint": "text-to-image",
+      "prompt": "prompts.md#lineup-t2i-text-to-image-seedream_v4-2048x2048",
+      "task_id": "5261f883-98f8-4c94-b7df-9fd5b90e94b4",
+      "credits": 5,
+      "balance_after_credits": 845,
+      "status": "kept as an illustration of the crowd; style drift: faceted low-poly look, and the female body came out narrower than the others"
+    }
+  ]
+}

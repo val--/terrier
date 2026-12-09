@@ -1,0 +1,518 @@
+//! Block grid and world objects. Coordinates: x and z horizontal, y up.
+//! Block `p` fills the unit cube `[p, p + 1)` in world units, or, for a ramp, the wedge of it
+//! under a slope rising from the floor on one side to the top on the opposite side.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Pos {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+impl Pos {
+    pub const fn new(x: i32, y: i32, z: i32) -> Self {
+        Self { x, y, z }
+    }
+
+    pub const fn offset(self, dx: i32, dy: i32, dz: i32) -> Self {
+        Self::new(self.x + dx, self.y + dy, self.z + dz)
+    }
+
+    pub const fn up(self) -> Self {
+        self.offset(0, 1, 0)
+    }
+
+    pub const fn down(self) -> Self {
+        self.offset(0, -1, 0)
+    }
+}
+
+/// The four horizontal directions, as (dx, dz).
+pub const HORIZONTAL: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+
+/// A horizontal direction; `Dir::ALL` is in the order of `HORIZONTAL`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Dir {
+    PlusX,
+    MinusX,
+    PlusZ,
+    MinusZ,
+}
+
+impl Dir {
+    pub const ALL: [Dir; 4] = [Dir::PlusX, Dir::MinusX, Dir::PlusZ, Dir::MinusZ];
+
+    /// (dx, dz).
+    pub const fn delta(self) -> (i32, i32) {
+        HORIZONTAL[self as usize]
+    }
+
+    pub const fn opposite(self) -> Dir {
+        match self {
+            Dir::PlusX => Dir::MinusX,
+            Dir::MinusX => Dir::PlusX,
+            Dir::PlusZ => Dir::MinusZ,
+            Dir::MinusZ => Dir::PlusZ,
+        }
+    }
+
+    /// `p` moved one cell this way, `dy` levels up.
+    pub const fn step(self, p: Pos, dy: i32) -> Pos {
+        let (dx, dz) = self.delta();
+        p.offset(dx, dy, dz)
+    }
+
+    /// How far a point at cell-local `(fx, fz)` (each in [0, 1]) is along this direction, from
+    /// 0 on the cell's side opposite to it to 1 on its side.
+    pub fn along(self, fx: f32, fz: f32) -> f32 {
+        match self {
+            Dir::PlusX => fx,
+            Dir::MinusX => 1.0 - fx,
+            Dir::PlusZ => fz,
+            Dir::MinusZ => 1.0 - fz,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum BlockKind {
+    Air = 0,
+    Grass = 1,
+    Dirt = 2,
+    Rock = 3,
+}
+
+impl BlockKind {
+    pub fn is_solid(self) -> bool {
+        self != BlockKind::Air
+    }
+
+    /// Pickaxe hits needed to remove the block (its durability), `None` if it cannot be dug.
+    pub fn dig_hits(self) -> Option<u32> {
+        match self {
+            BlockKind::Air => None,
+            BlockKind::Grass => Some(2),
+            BlockKind::Dirt => Some(3),
+            BlockKind::Rock => Some(5),
+        }
+    }
+}
+
+/// Shape of a non-air block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Shape {
+    /// Fills its cell.
+    Cube,
+    /// A wedge rising towards the direction: full height on that side, nothing on the opposite
+    /// side, a full square underneath. A dwarf walks on its slope; it rests on a cube below.
+    Ramp(Dir),
+}
+
+/// One cell of the grid: what it is made of and its shape. Air is always a "cube" of nothing.
+/// Saved as one number (`kind + 4 * shape`, shape 0 for a cube, 1 + `Dir` for a ramp), so a
+/// save cannot hold an air ramp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(into = "u8", try_from = "u8")]
+pub struct Block {
+    kind: BlockKind,
+    shape: Shape,
+}
+
+impl Block {
+    pub const AIR: Block = Block {
+        kind: BlockKind::Air,
+        shape: Shape::Cube,
+    };
+
+    pub const fn cube(kind: BlockKind) -> Self {
+        Self {
+            kind,
+            shape: Shape::Cube,
+        }
+    }
+
+    /// Panics on an air ramp.
+    pub fn ramp(kind: BlockKind, dir: Dir) -> Self {
+        assert!(kind.is_solid(), "a ramp must be made of something");
+        Self {
+            kind,
+            shape: Shape::Ramp(dir),
+        }
+    }
+
+    pub const fn kind(self) -> BlockKind {
+        self.kind
+    }
+
+    pub const fn shape(self) -> Shape {
+        self.shape
+    }
+
+    /// The direction the ramp rises towards, `None` for cubes and air.
+    pub const fn ramp_dir(self) -> Option<Dir> {
+        match self.shape {
+            Shape::Ramp(d) => Some(d),
+            Shape::Cube => None,
+        }
+    }
+
+    /// A non-air cube: fills the cell, supports what stands on it, blocks the way.
+    pub fn is_full(self) -> bool {
+        self.kind.is_solid() && self.shape == Shape::Cube
+    }
+}
+
+impl From<Block> for u8 {
+    fn from(b: Block) -> u8 {
+        let shape = match b.shape {
+            Shape::Cube => 0,
+            Shape::Ramp(d) => 1 + d as u8,
+        };
+        b.kind as u8 + 4 * shape
+    }
+}
+
+impl TryFrom<u8> for Block {
+    type Error = String;
+
+    fn try_from(v: u8) -> Result<Block, String> {
+        let kind = match v % 4 {
+            0 => BlockKind::Air,
+            1 => BlockKind::Grass,
+            2 => BlockKind::Dirt,
+            _ => BlockKind::Rock,
+        };
+        match v / 4 {
+            0 => Ok(Block::cube(kind)),
+            s @ 1..=4 if kind.is_solid() => Ok(Block {
+                kind,
+                shape: Shape::Ramp(Dir::ALL[s as usize - 1]),
+            }),
+            _ => Err(format!("invalid block code {v}")),
+        }
+    }
+}
+
+/// Edge length of a chunk, the unit in which changes are reported to the view.
+pub const CHUNK_SIZE: i32 = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ChunkPos {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ObjectKind {
+    Tree,
+    Boulder,
+}
+
+/// Something standing in an air cell on top of a solid block. Blocks walking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldObject {
+    pub kind: ObjectKind,
+    pub pos: Pos,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RayHit {
+    pub block: Pos,
+    /// Outward normal of the face the ray entered through; zero when the ray starts inside the block.
+    pub normal: Pos,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct World {
+    size: Pos,
+    blocks: Vec<Block>,
+    objects: Vec<WorldObject>,
+}
+
+impl World {
+    /// An all-air world. Panics on a non-positive size.
+    pub fn new(size: Pos) -> Self {
+        assert!(
+            size.x > 0 && size.y > 0 && size.z > 0,
+            "world size must be positive, got {size:?}"
+        );
+        let volume = (size.x * size.y * size.z) as usize;
+        Self {
+            size,
+            blocks: vec![Block::AIR; volume],
+            objects: Vec::new(),
+        }
+    }
+
+    pub fn size(&self) -> Pos {
+        self.size
+    }
+
+    /// Checks the invariants serde cannot express (used on load): sizes agree, objects are
+    /// inside, every ramp rests on a cube.
+    pub fn is_consistent(&self) -> bool {
+        let s = self.size;
+        s.x > 0
+            && s.y > 0
+            && s.z > 0
+            && self.blocks.len() == (s.x * s.y * s.z) as usize
+            && self.objects.iter().all(|o| self.in_bounds(o.pos))
+            && self.ramps().all(|(p, _)| self.is_full(p.down()))
+    }
+
+    /// Every ramp and the direction it rises towards, in storage order.
+    pub fn ramps(&self) -> impl Iterator<Item = (Pos, Dir)> + '_ {
+        let s = self.size;
+        self.blocks.iter().enumerate().filter_map(move |(i, b)| {
+            let i = i as i32;
+            b.ramp_dir()
+                .map(|d| (Pos::new(i % s.x, i / (s.x * s.z), (i / s.x) % s.z), d))
+        })
+    }
+
+    pub fn in_bounds(&self, p: Pos) -> bool {
+        p.x >= 0
+            && p.y >= 0
+            && p.z >= 0
+            && p.x < self.size.x
+            && p.y < self.size.y
+            && p.z < self.size.z
+    }
+
+    fn index(&self, p: Pos) -> usize {
+        ((p.y * self.size.z + p.z) * self.size.x + p.x) as usize
+    }
+
+    /// Block at `p`; outside the world is air.
+    pub fn block(&self, p: Pos) -> Block {
+        if self.in_bounds(p) {
+            self.blocks[self.index(p)]
+        } else {
+            Block::AIR
+        }
+    }
+
+    /// What the block at `p` is made of, whatever its shape; outside the world is air.
+    pub fn get(&self, p: Pos) -> BlockKind {
+        self.block(p).kind
+    }
+
+    pub fn is_air(&self, p: Pos) -> bool {
+        self.get(p) == BlockKind::Air
+    }
+
+    /// A cube of something (not air, not a ramp).
+    pub fn is_full(&self, p: Pos) -> bool {
+        self.block(p).is_full()
+    }
+
+    /// Direction the ramp at `p` rises towards, if there is one.
+    pub fn ramp(&self, p: Pos) -> Option<Dir> {
+        self.block(p).ramp_dir()
+    }
+
+    /// Sets a cube of `kind` (or air). Panics outside the world, and when it would take the
+    /// support from under a ramp: callers remove the ramp first.
+    pub fn set(&mut self, p: Pos, kind: BlockKind) {
+        assert!(self.in_bounds(p), "set_block out of bounds: {p:?}");
+        assert!(
+            kind.is_solid() || self.ramp(p.up()).is_none(),
+            "removing {p:?} would leave the ramp above it unsupported"
+        );
+        let i = self.index(p);
+        self.blocks[i] = Block::cube(kind);
+    }
+
+    /// Puts a ramp of `kind` rising towards `dir` at `p`. Panics outside the world, for air,
+    /// and unless it rests on a cube.
+    pub fn set_ramp(&mut self, p: Pos, kind: BlockKind, dir: Dir) {
+        assert!(self.in_bounds(p), "set_ramp out of bounds: {p:?}");
+        assert!(
+            self.is_full(p.down()),
+            "a ramp rests on a cube, nothing under {p:?}"
+        );
+        assert!(
+            self.ramp(p.up()).is_none(),
+            "the ramp above {p:?} would rest on a ramp"
+        );
+        let i = self.index(p);
+        self.blocks[i] = Block::ramp(kind, dir);
+    }
+
+    /// Height of the walking surface at cell-local `(fx, fz)` of `cell` (each in [0, 1]): the
+    /// slope on a ramp, else the cell's floor.
+    pub fn feet_height(&self, cell: Pos, fx: f32, fz: f32) -> f32 {
+        match self.ramp(cell) {
+            Some(d) => cell.y as f32 + d.along(fx.clamp(0.0, 1.0), fz.clamp(0.0, 1.0)),
+            None => cell.y as f32,
+        }
+    }
+
+    pub fn objects(&self) -> &[WorldObject] {
+        &self.objects
+    }
+
+    pub fn object_at(&self, p: Pos) -> Option<&WorldObject> {
+        self.objects.iter().find(|o| o.pos == p)
+    }
+
+    /// Panics if the cell is not free floor: objects rest on cubes, not on ramps.
+    pub fn add_object(&mut self, kind: ObjectKind, pos: Pos) {
+        assert!(
+            self.is_floor(pos) && self.object_at(pos).is_none(),
+            "object {kind:?} placed on a cell that is not free floor {pos:?}"
+        );
+        self.objects.push(WorldObject { kind, pos });
+    }
+
+    /// Flat ground: inside, air, on a cube.
+    pub fn is_floor(&self, p: Pos) -> bool {
+        self.in_bounds(p) && self.is_air(p) && self.is_full(p.down())
+    }
+
+    /// A cell a dwarf can occupy: free floor, or a ramp with air above it (the dwarf stands on
+    /// the slope, half a block up, its head in the cell above). No object.
+    pub fn is_standable(&self, p: Pos) -> bool {
+        let ground = self.is_floor(p)
+            || (self.in_bounds(p) && self.ramp(p).is_some() && self.is_air(p.up()));
+        ground && self.object_at(p).is_none()
+    }
+
+    /// Number of chunks along each axis.
+    pub fn chunk_counts(&self) -> ChunkPos {
+        let n = |v: i32| (v + CHUNK_SIZE - 1) / CHUNK_SIZE;
+        ChunkPos {
+            x: n(self.size.x),
+            y: n(self.size.y),
+            z: n(self.size.z),
+        }
+    }
+
+    pub fn chunk_of(p: Pos) -> ChunkPos {
+        ChunkPos {
+            x: p.x.div_euclid(CHUNK_SIZE),
+            y: p.y.div_euclid(CHUNK_SIZE),
+            z: p.z.div_euclid(CHUNK_SIZE),
+        }
+    }
+
+    pub fn chunk_origin(c: ChunkPos) -> Pos {
+        Pos::new(c.x * CHUNK_SIZE, c.y * CHUNK_SIZE, c.z * CHUNK_SIZE)
+    }
+
+    pub fn all_chunks(&self) -> Vec<ChunkPos> {
+        let n = self.chunk_counts();
+        let mut out = Vec::new();
+        for y in 0..n.y {
+            for z in 0..n.z {
+                for x in 0..n.x {
+                    out.push(ChunkPos { x, y, z });
+                }
+            }
+        }
+        out
+    }
+
+    /// First block along the ray (voxel traversal), within `max_dist` world units. A ramp is hit
+    /// only where the ray meets its wedge (a hit on the slope reports the normal as up).
+    pub fn raycast(&self, origin: [f32; 3], dir: [f32; 3], max_dist: f32) -> Option<RayHit> {
+        let size = [self.size.x as f32, self.size.y as f32, self.size.z as f32];
+        // Clip the ray to the world box so a far-away camera costs nothing.
+        let (mut t_enter, mut t_exit) = (0.0f32, max_dist);
+        let mut enter_axis = None;
+        for a in 0..3 {
+            if dir[a].abs() < 1e-9 {
+                if origin[a] < 0.0 || origin[a] > size[a] {
+                    return None;
+                }
+                continue;
+            }
+            let inv = 1.0 / dir[a];
+            let (mut ta, mut tb) = ((0.0 - origin[a]) * inv, (size[a] - origin[a]) * inv);
+            if ta > tb {
+                std::mem::swap(&mut ta, &mut tb);
+            }
+            if ta > t_enter {
+                t_enter = ta;
+                enter_axis = Some(a);
+            }
+            t_exit = t_exit.min(tb);
+            if t_enter > t_exit {
+                return None;
+            }
+        }
+
+        let start: [f32; 3] = std::array::from_fn(|a| origin[a] + dir[a] * t_enter);
+        let mut cell: [i32; 3] =
+            std::array::from_fn(|a| (start[a].floor() as i32).clamp(0, size[a] as i32 - 1));
+        let step: [i32; 3] = std::array::from_fn(|a| if dir[a] >= 0.0 { 1 } else { -1 });
+        let t_delta: [f32; 3] = std::array::from_fn(|a| {
+            if dir[a].abs() < 1e-9 {
+                f32::INFINITY
+            } else {
+                1.0 / dir[a].abs()
+            }
+        });
+        let mut t_max: [f32; 3] = std::array::from_fn(|a| {
+            if dir[a].abs() < 1e-9 {
+                f32::INFINITY
+            } else if dir[a] > 0.0 {
+                (cell[a] as f32 + 1.0 - start[a]) / dir[a]
+            } else {
+                (start[a] - cell[a] as f32) / -dir[a]
+            }
+        });
+        let axis_normal = |a: usize, s: i32| {
+            let mut n = [0; 3];
+            n[a] = -s;
+            Pos::new(n[0], n[1], n[2])
+        };
+        let mut normal = enter_axis.map_or(Pos::new(0, 0, 0), |a| axis_normal(a, step[a]));
+        // Ray parameter (from `start`) where it entered the current cell.
+        let mut t_in = 0.0f32;
+
+        loop {
+            let p = Pos::new(cell[0], cell[1], cell[2]);
+            if !self.in_bounds(p) {
+                return None;
+            }
+            let a = (0..3)
+                .min_by(|&i, &j| t_max[i].total_cmp(&t_max[j]))
+                .expect("three axes");
+            let block = self.block(p);
+            if block.is_full() {
+                return Some(RayHit { block: p, normal });
+            }
+            if let Some(d) = block.ramp_dir() {
+                // Inside the wedge where the height over the cell floor is under the slope; that
+                // difference is linear along the ray, so the ends of the segment decide.
+                let under = |t: f32| {
+                    let q: [f32; 3] =
+                        std::array::from_fn(|i| start[i] + dir[i] * t - cell[i] as f32);
+                    q[1] - d.along(q[0].clamp(0.0, 1.0), q[2].clamp(0.0, 1.0))
+                };
+                let t_out = t_max[a].min(t_exit - t_enter);
+                if under(t_in) <= 1e-4 {
+                    return Some(RayHit { block: p, normal });
+                }
+                if under(t_out) <= 1e-4 {
+                    return Some(RayHit {
+                        block: p,
+                        normal: Pos::new(0, 1, 0),
+                    });
+                }
+            }
+            if t_enter + t_max[a] > t_exit {
+                return None;
+            }
+            t_in = t_max[a];
+            cell[a] += step[a];
+            t_max[a] += t_delta[a];
+            normal = axis_normal(a, step[a]);
+        }
+    }
+}

@@ -1,0 +1,452 @@
+# Étude : des nains variés à partir d'un ou deux modèles
+
+Étude du 9 décembre 2026, avec sondes gratuites et images de concept. Rien n'a été généré en 3D,
+et rien n'est encore branché dans le jeu.
+
+## En bref
+
+- **Pour avoir 2 nains bien distincts à l'écran, il n'y a rien à acheter.** Il suffit de recolorer
+  le nain actuel (barbe, tunique, peau), avec des masques tirés automatiquement de sa texture, et
+  d'ajouter au besoin un couvre-chef rigide sur l'os `Head`. Au zoom du jeu, une barbe rousse avec
+  une tunique rouge et une barbe noire avec une tunique bleue se distinguent tout de suite
+  ([lineup_zoom12](probes/lineup_zoom12.png)).
+- **Pour une foule :** une seule base « nue » (chauve, imberbe, vêtements près du corps en
+  aplats), un seul squelette, et par-dessus des couleurs, des pièces rigides sur les os (barbes,
+  coiffures, couvre-chefs, sacs) et une silhouette légèrement modulée par les os. Comptez environ
+  2,5 USD de génération 3D, sous le plafond.
+- **Les échelles d'os ne servent qu'en finesse.** À ±10-15 %, elles ne se voient presque pas,
+  même de près. Au-delà, les jambes faussent la marche (les pieds glissent si on ne corrige pas la
+  vitesse) et les escalades (les mains entrent dans le rebord ou flottent au-dessus).
+
+## Options à choisir (recommandation en premier)
+
+1. **Recommandé : une base partagée + pièces.** Il faut générer une base chauve et imberbe,
+   aux vêtements unis, puis la gréer et la retargeter une fois (0,85 USD). On reconstruit les clips
+   avec `build_dwarf.py`, on dérive les masques de couleur, et on génère 2 ou 3 pièces organiques
+   (barbes, chignon) à 0,40 USD pièce. Les pièces simples (chapeaux, sacs) se modélisent à la main
+   ou en primitives. Une femme, c'est alors la même base, sans barbe et avec un chignon (ou une
+   barbe tressée). Total d'environ 2,10 à 2,50 USD.
+2. **Deux bases (homme, femme).** Les visages sont plus typés, mais tout est doublé : rig,
+   retarget, reconstruction des clips, ajustement de chaque pièce sur chaque tête. Total d'environ
+   2,95 à 3,35 USD, donc au ras du plafond, sans marge pour refaire.
+3. **Garder le nain actuel comme seule base.** Couleurs et couvre-chefs par-dessus le casque, pour
+   0 USD. En revanche, tous les nains restent casqués et portent la même barbe en forme : la
+   variété plafonne vite. C'est la bonne étape immédiate (le 2e nain), pas la cible.
+
+Pour l'apparence des femmes, je ne tranche pas. Trois options, toutes compatibles avec l'option 1 :
+
+- F1 : imberbe, avec un chignon ([base-female-a](base-female-a.png)) ;
+- F2 : une barbe courte tressée, à la Dwarf Fortress ([base-female-b](base-female-b.png)) ;
+- F3 : selon le nain, la barbe étant de toute façon une pièce facultative.
+
+## 1. Les bases
+
+- **Comment les générer.** Image-to-image `banana` à partir de `miner-a.png` : le style est
+  conservé, le visage et les proportions aussi, et l'image coûte 0,05 USD. Le prompt demande la
+  même pose en A et le même cadrage, rien sur le crâne, la mâchoire ou le cou (pour que casque,
+  cheveux et barbe soient des pièces), des vêtements près du corps en quelques zones d'une seule
+  couleur nette (pour que les masques se dérivent facilement), et les mains nues. Les prompts sont
+  dans [prompts.md](prompts.md).
+- **Une base ou deux ?** Dans les trois images, homme et femmes ont le même corps : même carrure,
+  mêmes jambes, mêmes vêtements. Tout se joue sur la tête (cheveux, barbe, visage un peu plus
+  doux). Une base partagée suffit donc pour le corps. Ce qu'elle ne donne pas, c'est un visage
+  différent, puisqu'il est cuit dans la texture.
+- **Avant de passer en 3D**, il faut refaire la base retenue en « chauve, **imberbe**, yeux
+  ouverts ». `base-male.png` a les yeux fermés et garde une barbe courte cuite dans la texture.
+
+## 2. Partager le squelette
+
+**Vérifié** (sur les fichiers du dépôt) :
+
+- Le rig Tripo actuel compte 78 joints (`BoneRoot`, `Hip`, …, doigts, os de torsion). Les noms
+  et la hiérarchie sont identiques dans `03-rig` et dans `04-retarget`, et `dwarf.glb` y ajoute
+  `R_Tool` (79 os).
+- Seuls 32 os portent du poids (au-delà de 0,05). Les os de torsion, `NeckTwist*`, `FacialBone`, les yeux et
+  `R_Hand` n'en portent aucun. `Head` porte 1 385 des 3 328 sommets, soit toute la tête avec le
+  casque et la barbe : la barbe actuelle est déjà rigide sur la tête. Aucun os ne pilote le nez
+  ni le visage.
+- Tous les clips de `dwarf.glb` ont des pistes de translation, de rotation et d'échelle pour les
+  79 os.
+- La doc Tripo dit seulement : `spec=tripo` donne le « Tripo native bone naming », et les presets
+  de retarget dépendent du modèle et du type de rig.
+
+**Déduit, non vérifié :**
+
+- Un 2e rig `v3.0 biped spec=tripo` donnerait les mêmes 78 noms et la même hiérarchie (squelette
+  gabarit). En revanche, les positions des joints seraient recalées sur le nouveau maillage, donc
+  la pose de repos serait différente. Pour vérifier, il faut un rig (0,25 USD) : à faire sur la
+  prochaine base.
+- **Ce qui casse d'un corps à l'autre :**
+  - idle et walk : Tripo les retargete pour chaque rig (0,20 USD les deux). Rejouer directement les
+    clips d'un corps sur un autre imposerait les longueurs d'os du premier, puisque les
+    translations sont clées sur tous les os. Il faudrait enlever ces translations (sauf `Hip`) ou
+    passer par le retarget de Godot ; rien de cela n'est testé.
+  - dig, climb et ramps : on les reconstruit par corps avec `build_dwarf.py`. Les cibles sont
+    surtout relatives à la première pose d'idle, mais certaines constantes sont réglées sur ce
+    corps : le seuil `v.co.y < -0.33` de `fist_frame`, la trajectoire des hanches et `grab` à 0,435
+    dans `climb_up_keys`, les cibles de pieds, les foulées des rampes (0,30 / 0,28), et les seuils
+    0,33 / 0,52 de `check_dwarf.py`. Il faut s'attendre à des ratés d'IK et à du réglage.
+  - La correction de l'avant-bras droit est calculée sur le défaut de ce rig (`R_Hand` comparé au
+    miroir de `L_Hand`). Sur un rig sain, elle tomberait vers 0°, mais elle suppose que le côté
+    gauche est juste : il faut la conditionner à un angle minimal (le README le signale déjà).
+  - `foot_placement.gd` est générique (noms d'os, longueurs lues sur la pose) : rien à changer.
+- **Ce que deviendrait `build_dwarf.py`** : un paramètre « corps » (source, GLB et
+  `dwarf_clips.json` propres à chaque corps), des constantes mesurées sur le squelette plutôt que
+  codées en dur, et `check_dwarf.py` lancé pour chaque corps. `dwarf_view.gd` chargerait la paire
+  GLB / clips du corps. Comptez environ une journée, plus le réglage par corps. **Avec une seule
+  base, rien de tout cela n'est nécessaire.**
+
+## 3. Les couches de variation
+
+| Couche | Mécanisme | Coût | Risques | Tient sur tous les clips ? |
+| --- | --- | --- | --- | --- |
+| (a) Couleurs | Shader : masques R barbe/cheveux, G tunique, B peau ; couleur cible × luminance du texel / luminance moyenne de la zone (le modelé est gardé) | 0 USD, environ ½ jour | Fuites des masques | Oui, c'est de la texture (vérifié) |
+| (b) Pièces rigides | `BoneAttachment3D` sur `Head` (capuche, chapeau, barbe, chignon) ou `Spine02` (sac) | 0 USD en primitives ; 0,40 USD la pièce Tripo | Pièce longue qui pend : elle traverse le torse quand la tête bascule | Oui pour capuche, chapeau et sac (vérifié visuellement) |
+| (c) Silhouette par les os | `SkeletonModifier3D` après le clip, avant le pied au sol : échelle uniforme d'un os avec compensation des enfants, longueur d'un os, jambes avec hanches abaissées | 0 USD | Marche et escalades faussées si les jambes changent | Voir les mesures ci-dessous |
+| (d) Vêtements ou cheveux skinnés | Transfert de poids dans Blender (modificateur Data Transfer depuis le corps) | Faible côté script ; élevé pour l'ajustement | Le vêtement doit épouser la base ; interpénétrations en accroupi | Non testé ; à remettre à plus tard |
+
+- **(a) Masques tirés de la texture ?** Oui, à environ 90 %, sans peinture
+  ([tools/blender/probe_regions.py](../../../tools/blender/probe_regions.py), par teinte,
+  saturation et valeur). La barbe couvre 11 % de la texture, la tunique 13 %, la peau 3 % ; le
+  casque en laiton est exclu de la peau par sa teinte. Fuites visibles : des mèches orange dans les
+  barbes noire et blanche, une bande rose sur la manche près du coude, une partie des cheveux de
+  dos ([colours](probes/colours.png)). Un passage de retouche (peinture 3D dans Blender, ou un vote
+  par face) les corrige. Sur une base aux aplats nets, la séparation sera plus simple. Côté rendu,
+  le shader pourra passer en `instance uniform` pour garder un seul matériau.
+- **(b)** Quelle que soit l'animation, la barbe actuelle suit déjà rigidement `Head`, donc une
+  barbe-pièce se comportera pareil. Une capuche à pèlerine ou une barbe très longue devra être
+  skinnée par transfert de poids, comme en (d).
+- **(c) Pas de nez :** aucun os n'est pondéré sur le visage. Les écarts de ±10-15 % ne se voient
+  pas au zoom du jeu ; la tête et le ventre se voient à partir de +20-25 %.
+- **(d)** À reporter tant que la base n'est pas choisie. L'exception, ce sont les pièces qui
+  touchent le torse (barbe longue, pèlerine), où le transfert de poids est le bon outil.
+- **Tripo peut-il générer une pièce seule ? (déduit)** Oui, en image-to-model H3.1 avec
+  `smart_low_poly` et `face_limit` entre 500 et 1 500, à partir d'un recadrage de planche ou d'une
+  image dédiée. Prix : 0,30 USD texturé + 0,10 USD pour le smart low poly = 0,40 USD (page de prix
+  Tripo). La pièce arrive normalisée à environ 1 unité (le nain sortait à 0,97) et tournée vers +X :
+  il faut l'ajuster une fois à la main (échelle et position), puis la garder. Chaque pièce a sa
+  propre texture, donc un appel de dessin en plus par pièce visible. `generate_parts` ne produit
+  pas de pièces avec `smart_low_poly` ni avec texture (doc Tripo) : à écarter.
+
+## Résultats des sondes
+
+Sondes : `godot/probes/variants.tscn`, `variants.gd`, `body_shape.gd`, `variant_body.gdshader`,
+et `dwarf_regions.png` (produit par `tools/blender/probe_regions.py`). Le jeu, `main.tscn` et les
+clips ne sont pas touchés (fichiers de `godot/` vérifiés inchangés). Rendu sous xvfb :
+`tools/xvfb-godot --path godot res://probes/variants.tscn -- --out="$PWD/out/variants"`.
+
+Les planches sont dans `out/variants/` (ignoré par git) et copiées dans [probes/](probes/). Dans
+chaque planche de clip, les rangées sont : 1 l'original ; 2 brun, trapu, capuche ; 3 noir,
+costaud, sac ; 4 blanc, élancé, chapeau.
+
+- [colours](probes/colours.png) : les 4 colorations de face, de trois-quarts et de dos.
+- [clip_idle](probes/clip_idle.png), [clip_walk](probes/clip_walk.png),
+  [clip_dig](probes/clip_dig.png), [clip_climb_up](probes/clip_climb_up.png).
+- [lineup_zoom8](probes/lineup_zoom8.png), [lineup_zoom12](probes/lineup_zoom12.png) : les 4 nains
+  au zoom du jeu (repos, marche, coup).
+- [metrics.json](probes/metrics.json), mesures par variante :
+
+| Variante | Marche (m/s, clip à 1×) | Semelle au repos | Poing au rebord (climb, image 30) | Glissement des pieds plantés (climb) |
+| --- | --- | --- | --- | --- |
+| original | 0,409 | 2,2 cm | +6,7 cm | 0 cm |
+| trapu (jambes ×0,8, ventre ×1,25, tête ×1,2) | 0,335 (−18 %) | 1,9 cm | +0,9 cm (le poing rentre dans le rebord) | 3,9 / 6,3 cm |
+| costaud (épaules, bras ×1,2-1,25) | 0,409 | 2,2 cm | +6,1 cm | 0 cm |
+| élancé (jambes ×1,2, buste +15 %) | 0,486 (+19 %) | 2,4 cm | +14,1 cm (le poing flotte) | 3,9 / 6,3 cm |
+
+À retenir :
+
+- Les hanches abaissées gardent les pieds au sol à 3 mm près.
+- La marche se corrige en jouant le clip au rapport des vitesses.
+- Les escalades, elles, demanderaient des clips reconstruits pour chaque gabarit de jambes.
+  Modifier épaules, tête ou ventre ne change rien aux escalades (moins de 1 cm).
+- Sur « costaud », la prise de la pioche est décalée de 6 cm à l'impact. Les effets ne dépendent
+  pas de la pioche, mais la main droite est skinnée sur `R_Forearm` : grossir l'avant-bras la
+  déplace aussi.
+- Aucun clipping visible pour la capuche, le chapeau et le sac, ni à l'impact du coup, ni au
+  rétablissement de l'escalade.
+
+**Limite de mesure.** Lus depuis le script, les os donnent la pose du clip sans les modificateurs.
+La silhouette mesurée est donc recalculée avec les mêmes formules (`shaped_global_poses`) ; le
+calage du pied au sol est omis, car il ne fait rien sur ce sol plat. Contrôle : la marche de
+l'original mesurée à 0,409 m/s, contre 0,398 dans `dwarf_clips.json` (+2,6 %, biais de
+l'estimateur). Les rampes et les terrains en pente n'ont pas été testés.
+
+## Images de concept (0,30 USD)
+
+[manifest.json](manifest.json), [prompts.md](prompts.md). Solde Tripo : 875 avant, 845 après.
+
+- [base-male](base-male.png) : chauve, barbe courte, tee-shirt gris. Les yeux sont fermés : à
+  refaire avant la 3D.
+- [base-female-a](base-female-a.png) : imberbe, chignon, même corps.
+- [base-female-b](base-female-b.png) : barbe tressée, chignon, même corps.
+- [sheet-heads](sheet-heads.png) : 9 têtes (barbes, coiffures, couvre-chefs). Le style dérive : c'est
+  plus sculpté que miner A, et il y a une lampe sur le casque. À prendre comme catalogue.
+- [sheet-gear](sheet-gear.png) : sacs, ceinture, outils, corde, chope. Le style dérive vers plus
+  réaliste. Catalogue.
+- [lineup](lineup.png) : 5 nains « même corps, pièces différentes ». Rendu facetté, et la femme
+  est plus fine que les autres. Illustration seulement.
+- Deux appels image-to-image du lineup ont échoué côté Tripo (code 1001, remboursés, aucune
+  image), puis ont été remplacés en text-to-image. Aucune image n'a été rejetée.
+
+## Budget de la phase 3D (option 1)
+
+| Poste | USD |
+| --- | --- |
+| Image de base refaite (imberbe, yeux ouverts) | 0,05 |
+| Base : image-to-model H3.1 low poly texturé, rig, idle + walk | 0,85 |
+| 2 à 3 pièces organiques (barbe longue, barbe tressée, chignon) | 0,80 à 1,20 |
+| Une reprise de pièce | 0,40 |
+| **Total** | **2,10 à 2,50** |
+
+Il reste 3,45 USD sous le plafond de 5 USD (3,75 − 0,30 dépensés ici). L'option 2 ajoute 0,85 USD
+pour une base femme.
+
+## Vérifié ou déduit
+
+- **Vérifié** :
+  - les noms, la hiérarchie et les poids du rig actuel ;
+  - les pistes des clips ;
+  - les masques dérivés et leurs fuites ;
+  - le comportement des couleurs, des pièces rigides et des silhouettes sur idle, walk, dig et
+    climb_up (planches) ;
+  - les mesures de marche, de pieds et d'escalade (avec la limite indiquée plus haut) ;
+  - les prix lus sur la page Tripo le 9 décembre 2026 ;
+  - le coût réel des images (5 crédits chacune, soldes relevés).
+- **Déduit, non testé** :
+  - qu'un 2e rig donne le même squelette ;
+  - que la correction d'avant-bras tombe à 0° sur un rig sain ;
+  - le format des pièces générées par Tripo (échelle, orientation, nombre de faces) ;
+  - le partage de clips entre corps de proportions différentes ;
+  - le skinning des vêtements ;
+  - le comportement sur rampes et pentes ;
+  - l'effort de reconstruction par corps.
+
+## Phase A : bases modulaires (9 décembre 2026, suite)
+
+Cette section remplace la recommandation « recolorer + primitives » ci-dessus : le résultat n'a
+pas convaincu. La nouvelle direction : des bases presque nues (en sous-vêtements), et des
+vêtements, cheveux, barbes et accessoires générés comme pièces Tripo séparées. Rien n'a été
+généré en 3D.
+
+### Images (0,30 USD)
+
+[base-v2/manifest.json](base-v2/manifest.json), [base-v2/prompts.md](base-v2/prompts.md).
+Text-to-image seedream_v4 en 2048², 6 appels à 5 crédits. Solde Tripo : 845 avant, 815 après.
+
+| Image | Verdict |
+| --- | --- |
+| [male-a-v2](base-v2/male-a-v2.png) | **Recommandée (homme).** Chauve, imberbe, bottes simples, A-pose, paumes en avant, 5 doigts séparés. |
+| [male-b](base-v2/male-b.png) | Bonne. Barbe courte fixe, pieds nus. Sert de référence pour la première pièce barbe. |
+| [female-b](base-v2/female-b.png) | **Recommandée (femme).** Cheveux ras, débardeur et short, visage doux, pieds nus, mains nettes. |
+| [female-a-v2](base-v2/female-a-v2.png) | Secours. Bottes, mains nettes, mais mâchoire carrée (lit « homme ») et haut et short fondus en un bloc. |
+| [male-a-v1-rejected](base-v2/male-a-v1-rejected.png), [female-a-v1-rejected](base-v2/female-a-v1-rejected.png) | Rejetées : 1024 px, T-pose, doigts en moufle. Refaites en excluant la T-pose. |
+
+Les 4 images gardées ont le rendu lisse de jouet en vinyle de miner A, sans facettes.
+
+### Barbe fixe ou non
+
+**Pas de barbe fixe sur la base homme.** Le rig n'a ni os de mâchoire ni poids faciaux : toute
+barbe est de toute façon une pièce rigide sur `Head`. C'est la pièce la plus simple et la moins
+exposée au clipping. Une barbe fixe rapporte donc peu, mais elle coûte cher : pas de nain
+imberbe possible, et les barbes plus courtes ou d'une autre forme la laissent dépasser. La barbe
+de male-b sert de modèle pour la première pièce barbe.
+
+### Pieds : bottes fixes
+
+**Je recommande des bottes simples, modelées avec la base.**
+
+- Un mineur ne se montre jamais pieds nus : changer de chaussures apporte peu de variété.
+- Les orteils coûtent des faces, et une semelle plate donne des contacts nets aux os `Foot` et
+  `ToeBase` (marche, escalade).
+- Des bottes en pièce séparée devraient masquer le pied et suivre la cheville dans tous les
+  clips : c'est une source de clipping de plus.
+
+Pour la femme, female-b a les pieds nus. Avant la 3D, on lui ajoute les bottes de male-a-v2 en
+image-to-image (0,05 USD). Sinon, on prend female-a-v2 telle quelle.
+
+### Les mains
+
+- **Faces.** Le `face_limit` actuel est de 5 000, et le nain actuel a des poings en bloc. Pour
+  des doigts lisibles, il faut monter à 8 000-10 000. La plage acceptée par `smart_low_poly` et
+  un éventuel effet sur le prix ne sont **pas vérifiés** : la page des prix annonce un supplément
+  fixe de 0,10 USD. On teste d'abord sur la base, et on mesure les doigts dans Blender.
+- **Os.** Le rig a déjà Thumb, Index, Mid, Ring et Pinky 1 à 3 sur chaque main. Aujourd'hui,
+  seule une partie des doigts gauches porte des poids, et `R_Hand` n'en porte aucun (la main
+  droite suit `R_Forearm`). Sur la nouvelle base, on vérifie que chaque phalange a ses poids.
+  Sinon, on les reprend dans Blender (Data Transfer ou poids automatiques sur la seule main).
+- **Prise de pioche.** Il faut une pose de doigts repliés (phalanges 1 à 3, pouce en opposition),
+  posée par `build_dwarf.py` sur la main droite pendant tout le clip dig, et pour les prises de
+  climb. Il faut aussi remplacer `fist_frame` : il cherche les sommets du poing avec `v.co.y < -0.33`
+  (constante propre au corps actuel), alors qu'il devra partir des os des doigts.
+
+### Pipeline modulaire
+
+Le format des fichiers suit **le contrat de catalogue du créateur** (bases et pièces avec leur
+fiche JSON : slot, mode rigide ou skinné, os et décalage, zones de couleur, masquages et
+conflits). Cette section ne définit pas d'autre format.
+
+1. **Base.**
+   - Image-to-model H3.1 depuis l'image retenue (low poly texturé, `face_limit` relevé).
+   - Rig biped, puis retarget idle et walk.
+   - `build_dwarf.py` reconstruit tous les clips (dig, climb, rampes), avec la pose de doigts.
+   - On reprend ses constantes propres au corps : `fist_frame`, la trajectoire des hanches de
+     climb, `grab` 0,435, les cibles de pieds, les foulées 0,30 / 0,28, et les seuils de
+     `check_dwarf.py`.
+2. **Pièces.**
+   - Une image de concept par pièce : image-to-image depuis la base, pour garder l'échelle et la
+     pose.
+   - Puis image-to-model H3.1 de la pièce seule. Pour un vêtement, la génération à part n'a pas
+     de corps dedans ; le portage de la forme sur la base est fait dans Blender.
+3. **Alignement.** Un script Blender en `-b` :
+   - met la pièce à l'échelle et à la position de la base, en A-pose (boîte englobante et repères
+     tête, épaules, hanches) ;
+   - corrige la pose si le bras de la pièce ne tombe pas au même angle ;
+   - « rétrécit » les vêtements sur le corps avec un léger décalage vers l'extérieur
+     (Shrinkwrap).
+4. **Poids.**
+   - Pièces rigides (casque, sac, barbe, coiffure) : un seul os et un décalage, posés par le
+     jeu sur un `BoneAttachment3D`, comme dans la sonde.
+   - Pièces skinnées (tunique, pantalon) : poids copiés de la base par Data Transfer (sommet le
+     plus proche, puis interpolation sur les faces), puis normalisés et limités à 4 os.
+5. **Script de construction.** Un seul script relance tout depuis les GLB bruts : il aligne,
+   transfère les poids, exporte vers le catalogue et écrit les fiches. Aucune retouche à la main
+   ne doit être nécessaire pour reconstruire.
+6. **Contrôle de clipping.**
+   - Pour chaque pièce skinnée, sur tous les clips (idle, walk, dig, climb, rampes), on
+     échantillonne des images et on compte les sommets du corps qui sortent du vêtement
+     (raycast vers l'extérieur ou distance signée).
+   - Échec au-delà d'un seuil, avec l'image fautive en sortie.
+   - Les zones couvertes du corps sont masquées (« hides » de la fiche) pour réduire le travail.
+
+### Risques
+
+- **Les pièces arrivent hors pose ou hors échelle.** Tripo ne garantit ni l'A-pose ni la taille.
+  L'image-to-image depuis la base limite le problème, mais ne le règle pas.
+- **Clipping aux articulations** (coudes et genoux dans dig et climb). C'est le risque principal
+  des vêtements skinnés. Les remèdes : vêtements amples, masquage du corps dessous, petite reprise
+  de poids.
+- **Deuxième rig différent du premier.** On suppose que le rig biped redonne les mêmes 78 os,
+  sans l'avoir testé. Sinon, les clips existants ne se partagent pas tels quels.
+- **Doigts fusionnés en 3D,** même avec une image nette, si le `face_limit` reste trop bas.
+- **Pièces texturées en couleurs cuites.** Les zones de couleur du contrat se dérivent de la
+  texture, avec environ 90 % de masques propres dans la sonde.
+- **Bottes fixes** : on ne pourra pas varier les chaussures sans regénérer la base.
+
+### Budget de la phase B
+
+| Poste | USD |
+| --- | --- |
+| Base homme (male-a-v2) : H3.1 texturé + low poly, rig, idle + walk | 0,85 |
+| Images de concept des pièces, 3 × image-to-image | 0,15 |
+| Tunique, barbe ou coiffure, casque : 3 × H3.1 texturé + low poly | 1,20 |
+| Reconstruction des clips (`build_dwarf.py`, local) | 0 |
+| **Total sans reprise** | **2,20** |
+| Une reprise de pièce (image + modèle) | 0,45 |
+| **Total avec une reprise** | **2,65** |
+
+Il reste **3,15 USD** sous le plafond (3,45 − 0,30 dépensés en phase A).
+
+**Base femme.** Elle coûte 0,85 USD, plus 0,05 USD pour lui ajouter des bottes en image. La
+preuve homme et la femme font 3,10 USD sans aucune reprise : ça passe à 0,05 près, sans marge.
+Avec une reprise, on arrive à 3,55 USD, soit 0,40 de trop. **Pour faire la femme dans la phase B,
+il faut relever le plafond d'environ 0,50 USD.** Sinon, on la fait après la preuve sur l'homme.
+Cette deuxième option est aussi la plus prudente : on ne l'achète qu'une fois le pipeline validé.
+
+### À choisir
+
+1. **Recommandé : male-a-v2 pour la base homme, female-b (avec des bottes ajoutées) pour la base
+   femme.** Toutes les barbes sont des pièces.
+2. male-b (barbe fixe, pieds nus) : plus « nain » tout de suite, mais moins modulaire.
+3. female-a-v2 pour la femme : bottes déjà là, mais visage moins féminin.
+
+## Base homme v3 (9 décembre 2026, suite)
+
+Spécification revue, pour la base homme seulement :
+- slip ajusté gris clair, pour qu'un pantalon passe par-dessus et que la couleur se reprenne ;
+- chauve, sans sourcils, sans barbe, sans poils ;
+- pieds nus simplifiés, sans orteils détaillés ;
+- mains ouvertes à cinq doigts séparés ;
+- yeux ouverts avec iris, bouche fermée, oreilles visibles ;
+- proportions de miner A : tête d'un tiers de la hauteur, jambes courtes, torse trapu.
+
+**Décision :**
+- vêtements, chaussures, barbe, cheveux et sourcils = pièces ;
+- couleurs des yeux, de la peau et du slip = zones ;
+- le corps est masqué sous les pièces qui le couvrent.
+
+Images : [base-v3/manifest.json](base-v3/manifest.json), [base-v3/prompts.md](base-v3/prompts.md).
+Solde Tripo : 815 avant, 805 après (0,10 USD).
+
+- [v3-a](base-v3/v3-a.png) (text-to-image, 2048 px). Slip, crâne, absence de sourcils, mains,
+  yeux, oreilles, pose et rendu sont conformes. Défauts : de petits orteils restent dessinés, et le
+  corps mou aux épaules étroites fait bébé plutôt que nain costaud.
+- [v3-b](base-v3/v3-b.png) (image-to-image depuis male-a-v2, 1024 px). Mêmes bonnes mains que
+  male-a-v2, torse adulte trapu, jambes courtes, pas de sourcils. Défauts : un boxer ajusté plutôt
+  qu'un vrai slip, des orteils dessinés, un œil brun et un œil vert, et seulement 1024 px.
+
+## Reprise (fin du 9 décembre 2026)
+
+### Fait (phase B1, base homme v3)
+
+- **Tripo** : image-to-model depuis v3-b (`face_limit` 10 000, même prix qu'à 5 000), puis
+  rig-check, rig biped et retarget idle + walk. Coût 0,85 USD, solde 720 crédits. Les tâches sont
+  dans [assets/characters/dwarf-male-v3/manifest.json](../../characters/dwarf-male-v3/manifest.json).
+- **Modèle** : 8 690 triangles, cinq doigts séparés à chaque main.
+- **Rig** : mêmes 78 os que le mineur, mêmes noms et mêmes parents. Les deux côtés sont
+  symétriques : pas de défaut d'avant-bras, aucune correction appliquée. Tous les os de doigts
+  portent des poids.
+- **Pieds** : nouveau défaut trouvé. Les clips idle et walk de Tripo font entrer les orteils
+  droits dans le sol (25 mm en idle, 49 mm en walk). Le build les relève. Il reste 14 mm au
+  talon pendant quelques images de walk.
+- **Pipeline par base** :
+  - `tools/blender/dwarf_bases.py` regroupe les fichiers et les constantes propres à chaque
+    corps ;
+  - `build_dwarf.py` et `check_dwarf.py` prennent `-- --base <id>` ;
+  - le mineur se reconstruit à l'octet près (sha256 inchangé), et `check_dwarf` donne la même
+    sortie qu'avant ;
+  - male_v3 a ses 7 clips, avec la main qui se ferme sur le manche et les doigts posés sur le
+    rebord ; `check_dwarf` passe pour les deux bases.
+- **Créateur** : `godot/models/bases/male_v3/` contient `base.json`, le modèle, `clips.json`,
+  `zones.png` (peau, slip, iris) et `regions.png` (9 régions du corps). Les deux images sont
+  dérivées par `tools/blender/base_masks.py`. J'ai aussi ajouté une palette `eyes` à
+  `catalogue.json`. Le `--shots` du créateur passe.
+- **Images** : sonde `godot/probes/male_v3_shots.tscn`, rendus dans `out/male_v3/` (vue
+  tournante, mains, prise de la pioche, escalade, rampe, vue du jeu, 3 recolorations).
+
+### Reste en B1
+
+- Documenter `--base` et la base male_v3 dans le README (section « Dwarf model »). Je ne l'ai pas
+  fait : l'autre agent modifie le README en ce moment.
+- Le créateur ne sait pas encore cacher une région du corps. Côté code, il faudrait :
+  - lire `regions` dans `base.json` ;
+  - un champ `covers` dans la fiche d'une pièce (liste de régions) ;
+  - dans `tint.gdshader`, un uniform masque de bits, une lecture de `regions.png` sans filtre, et
+    `discard` sur les régions couvertes par les pièces portées.
+- La teinte de peau la plus claire (Porcelain) sort presque blanche sur cette base : à regarder
+  dans le shader du créateur.
+
+### Plan B2 et budget
+
+Il reste 2,20 USD sous le plafond de 5 USD.
+
+| Pièce | Mode | Coût |
+| --- | --- | --- |
+| Tunique | skinnée : poids de la base par Data Transfer | 0,05 (image) + 0,40 (modèle) |
+| Barbe | rigide sur `Head` | 0,45 |
+| Casque | rigide sur `Head` | 0,45 |
+| **Total** | | **1,35 USD** (1,80 avec une reprise) |
+
+Les images de pièces se font en image-to-image depuis v3-b, pour garder l'échelle et la pose.
+
+### Commandes pour reprendre
+
+```sh
+blender -b --factory-startup -P tools/blender/build_dwarf.py -- --base male_v3
+blender -b --factory-startup -P tools/blender/check_dwarf.py -- --base male_v3
+blender -b --factory-startup -P tools/blender/base_masks.py -- --base male_v3
+godot --headless --path godot --import
+tools/xvfb-godot --path godot res://probes/male_v3_shots.tscn -- --out="$PWD/out/male_v3"
+tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/creator"
+```
+
+Sans `--base`, les deux premières commandes reconstruisent et vérifient le mineur du jeu.

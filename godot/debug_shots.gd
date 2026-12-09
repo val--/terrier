@@ -1,0 +1,54 @@
+extends Node
+## Scripted screenshot run for checks without a desktop (see README for the xvfb command):
+##   godot --path godot --display-driver x11 -- --shots=<absolute dir>
+## Drives the real input path (simulated clicks and keys) and saves PNGs. Runs the scenarios in
+## shots/ in order, on one world (each starts where the last left the dwarf, camera and orders):
+## the 3D view and its digs (terrain.gd, 01-05), the 2D map (map.gd, 06-11), dwarf close-ups
+## walking and digging (dwarf.gd, 12-15), the dig effects (feel.gd, 16-17), ramps on the terrain
+## and the mountain (mountain.gd, 18-19), hover, marker and hits on a ramp (ramp_marker.gd,
+## 24-26), walks over ramps and climbs (moves.gd, 20-23), then follow mode (follow.gd, 27).
+## Shared helpers are in shots/kit.gd.
+## Quits with code 1 on failure. Refuses to run on a display other than X11, so it cannot open
+## a window on a Wayland desktop by accident.
+
+const ShotKit := preload("res://shots/kit.gd")
+const SCENARIOS: Array[GDScript] = [
+	preload("res://shots/terrain.gd"),
+	preload("res://shots/map.gd"),
+	preload("res://shots/dwarf.gd"),
+	preload("res://shots/feel.gd"),
+	preload("res://shots/mountain.gd"),
+	preload("res://shots/ramp_marker.gd"),
+	preload("res://shots/moves.gd"),
+	preload("res://shots/follow.gd"),
+]
+
+var out_dir := ""
+## The kit and every scenario run so far, kept alive until the run quits: signal handlers they
+## connected (impact tracking) must not outlive them.
+var _kept := []
+
+@onready var main = get_parent()
+
+
+func _ready() -> void:
+	print("shots: display %s, renderer %s on %s" % [DisplayServer.get_name(),
+		RenderingServer.get_current_rendering_method(), RenderingServer.get_video_adapter_name()])
+	if DisplayServer.get_name() != "X11":
+		printerr("shots: FAILED: ", "run under xvfb with --display-driver x11 (see README), not on the desktop")
+		get_tree().quit(1)
+		return
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	_run()
+
+
+func _run() -> void:
+	var kit := ShotKit.new(self, main, out_dir)
+	_kept.append(kit)
+	for scenario in SCENARIOS:
+		var s: RefCounted = scenario.new(kit)
+		_kept.append(s)
+		if not await s.run():
+			return  # it failed, and quit with code 1
+	print("shots: done")
+	get_tree().quit(0)

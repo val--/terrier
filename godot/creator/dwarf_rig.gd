@@ -1,0 +1,331 @@
+extends Node3D
+## One dwarf in the character creator: a base body from the catalogue (catalogue.gd) with pieces
+## put on it, recoloured per zone (tint.gdshader), posed on any frame of any clip. The node's
+## origin is at the feet; the dwarf faces +Z, as in the game (dwarf_view.gd).
+##
+## - Rigid pieces hang on a BoneAttachment3D of their bone. Their GLB is in metres, Y up, facing
+##   +Z, origin at that bone's joint at bind pose; the sidecar's offset is applied on top.
+## - Skinned pieces: their skinned meshes move onto the base's Skeleton3D (`skeleton` path and a
+##   Skin bound by bone name), so the base's clips drive them like the body. They must be fitted
+##   to that skeleton's rest: a bone missing or a joint more than REST_TOLERANCE away is an error.
+
+const TINT := preload("res://creator/tint.gdshader")
+const FootPlacement := preload("res://foot_placement.gd")
+const Catalogue := preload("res://creator/catalogue.gd")
+## Model units (Tripo's GLB is about 1 unit tall): rest joints of a skinned piece's skeleton must
+## be this close to the base's.
+const REST_TOLERANCE := 1e-3
+const CHANNEL_INDEX := {"r": 0, "g": 1, "b": 2}
+
+var base: Dictionary
+## The base's clip facts (dwarf_clips.json format): height_m, climb root paths, ground speeds.
+var clips: Dictionary
+var height := 1.0
+var model: Node3D
+var skeleton: Skeleton3D
+var player: AnimationPlayer
+var feet: SkeletonModifier3D
+## Problems met while building or putting pieces on (also pushed as warnings).
+var errors := PackedStringArray()
+
+var _dig_tool: Node3D
+## Skeleton space -> this node's space.
+var _skel_to_rig := Transform3D.IDENTITY
+## Slot -> nodes added for its piece.
+var _slot_nodes := {}
+## Owner ("base" or a slot) -> zone id -> [[ShaderMaterial, channel letter]].
+var _zones := {}
+## Mean colour cache: "<texture path>|<mask path>|<channel>" -> Color.
+var _means := {}
+
+
+## Loads the base `b` (a catalogue base). False, with `errors`, if it cannot be used.
+func build(b: Dictionary) -> bool:
+	base = b
+	var c: Variant = JSON.parse_string(FileAccess.get_file_as_string(b.clips))
+	if not c is Dictionary or not c.has("height_m"):
+		return _fail("%s: clips file %s has no height_m" % [b.path, b.clips])
+	clips = c
+	height = c.height_m
+	model = (load(b.model) as PackedScene).instantiate()
+	var skels := model.find_children("*", "Skeleton3D", true, false)
+	if skels.size() != 1:
+		return _fail("%s: expected one Skeleton3D, found %d" % [b.model, skels.size()])
+	skeleton = skels[0]
+	player = model.find_children("*", "AnimationPlayer", true, false).front()
+	if player == null:
+		return _fail("%s: no AnimationPlayer" % b.model)
+	var bodies := skeleton.find_children("*", "MeshInstance3D", true, false).filter(
+		func(m): return m.skin != null)
+	if bodies.is_empty():
+		return _fail("%s: no skinned mesh" % b.model)
+	var rest := AABB()
+	for i in bodies.size():
+		rest = bodies[i].get_aabb() if i == 0 else rest.merge(bodies[i].get_aabb())
+	var s := height / rest.size.y
+	model.scale = Vector3.ONE * s
+	model.position.y = -rest.position.y * s
+	model.rotation.y = Catalogue.FACINGS[b.facing]
+	add_child(model)
+	_skel_to_rig = Transform3D.IDENTITY
+	var n: Node = skeleton
+	while n != self:
+		_skel_to_rig = (n as Node3D).transform * _skel_to_rig
+		n = n.get_parent()
+	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	for anim in player.get_animation_list():
+		player.get_animation(anim).loop_mode = Animation.LOOP_NONE  # posed by seek, time wrapped outside
+	if b.dig_tool != "":
+		_dig_tool = model.find_child(b.dig_tool, true, false)
+		if _dig_tool == null:
+			return _fail("%s: dig_tool %s not found in %s" % [b.path, b.dig_tool, b.model])
+		_dig_tool.visible = false
+	for bone in b.hands:
+		if skeleton.find_bone(bone) < 0:
+			return _fail("%s: hand bone %s not in the skeleton" % [b.path, bone])
+	feet = FootPlacement.new()
+	feet.ground = func(_x: float, _z: float, _near: float) -> float: return 0.0
+	skeleton.add_child(feet)
+	var mask: Texture2D = load(b.mask) if b.mask != "" else null
+	_zones["base"] = {}
+	for mi in bodies:
+		for i in (mi as MeshInstance3D).get_surface_override_material_count():
+			_tint_surface("base", mi, i, b.colours, mask)
+	return errors.is_empty()
+
+
+## Clip names in the base's AnimationPlayer, the game's order first.
+func clip_names() -> Array:
+	var order := ["idle", "walk", "dig", "climb_up", "climb_down", "ramp_up", "ramp_down"]
+	var names := Array(player.get_animation_list()).filter(func(a): return a != "RESET")
+	names.sort_custom(func(a, b):
+		var ia := order.find(a)
+		var ib := order.find(b)
+		if ia < 0 and ib < 0:
+			return a < b
+		return ia >= 0 and (ib < 0 or ia < ib))
+	return names
+
+
+func clip_length(clip: String) -> float:
+	return player.get_animation(clip).length
+
+
+## Shows frame `time` (seconds) of `clip`, now.
+func pose(clip: String, time: float) -> void:
+	if player.assigned_animation != clip:
+		player.play(clip)
+	player.seek(clampf(time, 0.0, clip_length(clip)), true)
+	if _dig_tool != null:
+		_dig_tool.visible = clip == "dig"
+
+
+## World positions of the base's hand points (`hands` in base.json).
+func hand_points() -> Array:
+	var out := []
+	for bone in base.hands:
+		out.append(skeleton.global_transform * skeleton.get_bone_global_pose(skeleton.find_bone(bone)).origin)
+	return out
+
+
+## Puts piece `p` (a catalogue piece; {} for none) in `slot`. False, with `errors`, if the piece
+## does not fit this base's skeleton (it is then left off).
+func equip(slot: String, p: Dictionary) -> bool:
+	for node in _slot_nodes.get(slot, []):
+		node.queue_free()
+	_slot_nodes.erase(slot)
+	_zones.erase(slot)
+	if p.is_empty():
+		return true
+	var before := errors.size()
+	var nodes := _add_rigid(p) if p.mode == "rigid" else _add_skinned(p)
+	if errors.size() > before:
+		for node in nodes:
+			node.queue_free()
+		_zones.erase(slot)
+		return false
+	_slot_nodes[slot] = nodes
+	return true
+
+
+func set_slot_visible(slot: String, on: bool) -> void:
+	for node in _slot_nodes.get(slot, []):
+		node.visible = on
+
+
+## Sets zone `zone` of `owner` ("base" or a slot) to colour `c`, or back to the original if null.
+func set_colour(owner: String, zone: String, c: Variant) -> void:
+	for entry in _zones.get(owner, {}).get(zone, []):
+		var m: ShaderMaterial = entry[0]
+		var ch: String = entry[1]
+		var on: Vector3 = m.get_shader_parameter("zone_on")
+		on[CHANNEL_INDEX[ch]] = 0.0 if c == null else 1.0
+		m.set_shader_parameter("zone_on", on)
+		if c != null:
+			m.set_shader_parameter("colour_" + ch, c)
+
+
+func _add_rigid(p: Dictionary) -> Array:
+	var bi := skeleton.find_bone(p.bone)
+	if bi < 0:
+		_error("%s: bone %s is not in base %s" % [p.path, p.bone, base.id])
+		return []
+	var inst: Node3D = (load(p.model) as PackedScene).instantiate()
+	var att := BoneAttachment3D.new()
+	att.name = "Slot_" + p.slot
+	att.bone_name = p.bone
+	skeleton.add_child(att)
+	# Rigid space: metres, this node's axes, origin at the joint at bind pose; then the offset.
+	var rest := skeleton.get_bone_global_rest(bi)
+	var offset: Transform3D = p.base_offsets.get(base.id, p.offset)
+	var placed := Transform3D(Basis(), _skel_to_rig * rest.origin) * offset
+	inst.transform = rest.affine_inverse() * _skel_to_rig.affine_inverse() * placed
+	att.add_child(inst)
+	_tint_piece(p, inst)
+	return [att]
+
+
+func _add_skinned(p: Dictionary) -> Array:
+	var scene: Node = (load(p.model) as PackedScene).instantiate()
+	var skels := scene.find_children("*", "Skeleton3D", true, false)
+	var meshes := scene.find_children("*", "MeshInstance3D", true, false).filter(func(m): return m.skin != null)
+	if skels.size() != 1 or meshes.is_empty():
+		_error("%s: a skinned piece needs one skeleton and a skinned mesh (found %d, %d)" % [p.model, skels.size(), meshes.size()])
+		scene.free()
+		return []
+	var src: Skeleton3D = skels[0]
+	var out := []
+	for mi: MeshInstance3D in meshes:
+		var skin := Skin.new()
+		for i in mi.skin.get_bind_count():
+			var bone := mi.skin.get_bind_name(i)
+			if bone == "":
+				bone = src.get_bone_name(mi.skin.get_bind_bone(i))
+			var bi := skeleton.find_bone(bone)
+			if bi < 0:
+				_error("%s: bone %s is not in base %s" % [p.model, bone, base.id])
+				continue
+			var off := src.get_bone_global_rest(src.find_bone(bone)).origin.distance_to(skeleton.get_bone_global_rest(bi).origin)
+			if off > REST_TOLERANCE:
+				_error("%s: joint %s is %.4f units off base %s's rest: fitted to another skeleton" % [p.model, bone, off, base.id])
+			skin.add_named_bind(bone, mi.skin.get_bind_pose(i))
+		var rel := Transform3D.IDENTITY
+		var n: Node = mi
+		while n != src:
+			rel = (n as Node3D).transform * rel
+			n = n.get_parent()
+		mi.get_parent().remove_child(mi)
+		mi.owner = null
+		mi.name = "Slot_%s_%s" % [p.slot, mi.name]
+		mi.skin = skin
+		skeleton.add_child(mi)
+		mi.transform = rel
+		mi.skeleton = NodePath("..")
+		out.append(mi)
+	scene.free()
+	for mi in out:
+		_tint_piece(p, mi)
+	return out
+
+
+## Turns every surface of a piece's meshes into tint.gdshader materials, by zone.
+func _tint_piece(p: Dictionary, root: Node) -> void:
+	if not _zones.has(p.slot):
+		_zones[p.slot] = {}
+	var mask: Texture2D = load(p.mask) if p.mask != "" else null
+	var meshes := root.find_children("*", "MeshInstance3D", true, false)
+	if root is MeshInstance3D:
+		meshes.append(root)
+	var used := {}
+	for mi: MeshInstance3D in meshes:
+		for i in mi.get_surface_override_material_count():
+			var zones: Array = p.colours
+			if mask == null:
+				var name := _material_name(mi, i)
+				zones = zones.filter(func(z): return z.material == "" or z.material == name)
+			for z in zones:
+				used[z.id] = true
+			_tint_surface(p.slot, mi, i, zones, mask)
+	for z in p.colours:
+		if not used.has(z.id):
+			_error("%s: colour zone %s matches no surface (material %s)" % [p.path, z.id, z.material])
+
+
+## Replaces surface `i` of `mi` with a tint material for `zones` (with a mask: by channel; without,
+## the one zone covering the surface, on channel r).
+func _tint_surface(owner: String, mi: MeshInstance3D, i: int, zones: Array, mask: Texture2D) -> void:
+	var src := mi.get_active_material(i)
+	var m := ShaderMaterial.new()
+	m.shader = TINT
+	var tex: Texture2D = null
+	var albedo := Color.WHITE
+	if src is BaseMaterial3D:
+		tex = src.albedo_texture
+		albedo = src.albedo_color
+		m.set_shader_parameter("roughness", src.roughness)
+	if tex != null:
+		m.set_shader_parameter("albedo_tex", tex)
+	m.set_shader_parameter("albedo_color", albedo)
+	m.set_shader_parameter("use_mask", mask != null)
+	if mask != null:
+		m.set_shader_parameter("zone_mask", mask)
+	m.set_shader_parameter("zone_on", Vector3.ZERO)
+	for z in zones:
+		var ch: String = z.channel if mask != null else "r"
+		var ref := albedo
+		if tex != null:
+			ref = _mean_colour(tex, mask, ch) * albedo
+		m.set_shader_parameter("ref_" + ch, ref)
+		if not _zones[owner].has(z.id):
+			_zones[owner][z.id] = []
+		_zones[owner][z.id].append([m, ch])
+	mi.set_surface_override_material(i, m)
+
+
+## The zone references worked out so far ("<texture>|<mask>|<channel>" -> sRGB colour).
+func reference_colours() -> Dictionary:
+	return _means.duplicate()
+
+
+func _material_name(mi: MeshInstance3D, i: int) -> String:
+	var m := mi.get_active_material(i)
+	return m.resource_name if m != null else ""
+
+
+## The texture's mean colour (sRGB), weighted by the mask's channel (or over the whole texture),
+## on a 128 px copy: the zone's reference for keeping the shading.
+func _mean_colour(tex: Texture2D, mask: Texture2D, ch: String) -> Color:
+	var key := "%s|%s|%s" % [tex.resource_path, mask.resource_path if mask else "", ch]
+	if _means.has(key):
+		return _means[key]
+	var img := _small(tex)
+	var mimg := _small(mask) if mask != null else null
+	var sum := Color(0, 0, 0)
+	var wsum := 0.0
+	for y in img.get_height():
+		for x in img.get_width():
+			var w: float = 1.0 if mimg == null else mimg.get_pixel(x, y)[CHANNEL_INDEX[ch]]
+			sum += img.get_pixel(x, y) * w
+			wsum += w
+	var mean := Color(sum.r / wsum, sum.g / wsum, sum.b / wsum) if wsum > 0.0 else Color.WHITE
+	_means[key] = mean
+	return mean
+
+
+func _small(tex: Texture2D) -> Image:
+	var img := tex.get_image()
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGB8)
+	img.resize(128, 128, Image.INTERPOLATE_BILINEAR)
+	return img
+
+
+func _error(message: String) -> void:
+	errors.append(message)
+	push_warning("creator: " + message)
+
+
+func _fail(message: String) -> bool:
+	_error(message)
+	return false

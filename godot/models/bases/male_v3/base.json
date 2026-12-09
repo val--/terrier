@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "name": "Modular male (v3)",
+  "note": "Base #2: bald, beardless, in plain briefs, bare hands and feet. Clothes, footwear, beards, hair and eyebrows are pieces; skin, underwear and eye colours are zones; the body is meant to be hidden under the pieces that cover it (regions). No pieces fitted to it yet.",
+  "model": "male_v3.glb",
+  "clips": "clips.json",
+  "facing": "+X",
+  "hands": ["L_Mid1", "R_Mid1"],
+  "dig_tool": "Pickaxe",
+  "mask": "zones.png",
+  "colours": [
+    {"id": "skin", "label": "Skin", "channel": "r", "shared": "skin"},
+    {"id": "underwear", "label": "Underwear", "channel": "g", "palette": "cloth"},
+    {"id": "iris", "label": "Eyes", "channel": "b", "palette": "eyes"}
+  ],
+  "regions": {
+    "_about": "Body regions, for hiding the base's own surface under pieces that cover it (not read by the creator yet). Written by tools/blender/base_masks.py with zones.png; one region per texel of the base texture's UV space.",
+    "map": "regions.png",
+    "channel": "r",
+    "encoding": "8-bit value = id x 25; 0 = no surface (UV gutter). Sample unfiltered (nearest): ids must not blend.",
+    "ids": {"head": 1, "torso": 2, "upper_arms": 3, "forearms": 4, "hands": 5, "hips": 6, "thighs": 7, "shins": 8, "feet": 9},
+    "notes": "A texel's region is the one its triangle's vertices are mostly weighted to: head = Head and neck bones; torso = Waist, Spine01-02, clavicles (shoulders); upper_arms, forearms, hands (with fingers), thighs, shins (calves), feet (with toes) both sides together; hips = Hip, Pelvis, plus every underwear texel."
+  }
+}

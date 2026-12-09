@@ -1,0 +1,73 @@
+{
+  "format": 1,
+  "_about": "Character creator catalogue (README \"Character creator\"): the slots, the colours shared by the whole dwarf, and the curated palettes (sRGB). Bases are in bases/<id>/base.json, pieces in parts/<slot>/<id>.json next to their GLB.",
+  "slots": [
+    {"id": "hair", "label": "Hair"},
+    {"id": "beard", "label": "Beard"},
+    {"id": "headwear", "label": "Headwear"},
+    {"id": "top", "label": "Top"},
+    {"id": "bottom", "label": "Bottom"},
+    {"id": "footwear", "label": "Footwear"},
+    {"id": "back", "label": "Back"},
+    {"id": "hand_item", "label": "Hand item"}
+  ],
+  "shared_colours": [
+    {"id": "skin", "label": "Skin", "palette": "skin"},
+    {"id": "hair", "label": "Hair & beard", "palette": "hair"}
+  ],
+  "palettes": {
+    "skin": [
+      {"name": "Porcelain", "colour": "#f3d2b8"},
+      {"name": "Peach", "colour": "#e8b896"},
+      {"name": "Rose", "colour": "#d99c7e"},
+      {"name": "Tan", "colour": "#c08a6d"},
+      {"name": "Umber", "colour": "#a26b4f"},
+      {"name": "Bronze", "colour": "#7d4f3a"},
+      {"name": "Deep", "colour": "#5c3a2b"}
+    ],
+    "hair": [
+      {"name": "Straw", "colour": "#e0b45e"},
+      {"name": "Copper", "colour": "#c96a2c"},
+      {"name": "Auburn", "colour": "#9b3f1e"},
+      {"name": "Chestnut", "colour": "#6b4126"},
+      {"name": "Dark brown", "colour": "#3d2a20"},
+      {"name": "Black", "colour": "#1f1b1a"},
+      {"name": "Grey", "colour": "#8e8a85"},
+      {"name": "White", "colour": "#e9e4da"}
+    ],
+    "cloth": [
+      {"name": "Brick", "colour": "#b8433f"},
+      {"name": "Pumpkin", "colour": "#d9893b"},
+      {"name": "Mustard", "colour": "#d8b448"},
+      {"name": "Moss", "colour": "#6e9d4f"},
+      {"name": "Teal", "colour": "#3f7f6e"},
+      {"name": "Blue", "colour": "#4a6fa8"},
+      {"name": "Plum", "colour": "#7a5a9e"},
+      {"name": "Linen", "colour": "#c8b9a0"},
+      {"name": "Slate", "colour": "#5a5f6b"}
+    ],
+    "leather": [
+      {"name": "Sand", "colour": "#d2a26b"},
+      {"name": "Saddle", "colour": "#a8744a"},
+      {"name": "Brown", "colour": "#7d5234"},
+      {"name": "Dark", "colour": "#553623"},
+      {"name": "Soot", "colour": "#3a2a22"}
+    ],
+    "eyes": [
+      {"name": "Brown", "colour": "#6b4226"},
+      {"name": "Hazel", "colour": "#8d6a3a"},
+      {"name": "Amber", "colour": "#b07a2a"},
+      {"name": "Green", "colour": "#4f7d4a"},
+      {"name": "Grey", "colour": "#7d8590"},
+      {"name": "Blue", "colour": "#4a78b0"},
+      {"name": "Dark", "colour": "#2f2420"}
+    ],
+    "metal": [
+      {"name": "Brass", "colour": "#c9a55a"},
+      {"name": "Copper", "colour": "#b87345"},
+      {"name": "Iron", "colour": "#9aa0a8"},
+      {"name": "Silver", "colour": "#d9dde2"},
+      {"name": "Dark iron", "colour": "#5b6068"}
+    ]
+  }
+}

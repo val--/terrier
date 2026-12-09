@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs Godot on a virtual X display, never on the desktop. The project defaults to Wayland, so
+# X11 is forced, and WAYLAND_DISPLAY points at a socket that does not exist: if X11 failed and
+# Godot fell back to Wayland, it could not reach the desktop (unsetting it is not enough,
+# libwayland then tries "wayland-0").
+# Usage: tools/xvfb-godot [godot args...]
+#   tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots"
+set -eu
+exec env WAYLAND_DISPLAY=terrier-no-wayland xvfb-run -a -s "-screen 0 1280x720x24" \
+	"${GODOT:-godot}" --display-driver x11 "$@"

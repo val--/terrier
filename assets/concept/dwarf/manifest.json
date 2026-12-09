@@ -1,0 +1,101 @@
+{
+  "endpoint": "POST https://openapi.tripo3d.ai/v3/generation/text-to-image",
+  "model": "seedream_v4",
+  "params": {
+    "size": "2048x2048",
+    "output_format": "png",
+    "watermark": false
+  },
+  "balance_before_credits": 1000,
+  "balance_after_credits": 975,
+  "tasks": [
+    {
+      "candidate": "A",
+      "file": "candidate-a.png",
+      "prompt": "prompts.md#a",
+      "task_id": "9c1e7da2-9233-4ac5-a77c-aaf33a542769",
+      "created_at": "2026-12-09T15:59:18Z",
+      "credits": 5,
+      "status": "kept"
+    },
+    {
+      "candidate": "B",
+      "file": "candidate-b-v1-rejected.png",
+      "prompt": "prompts.md#b",
+      "task_id": "ea728c8d-8720-4a3a-995c-2171d4d4b3c1",
+      "created_at": "2026-12-09T16:03:24Z",
+      "credits": 5,
+      "status": "rejected: arms close to body, short legs, feet together"
+    },
+    {
+      "candidate": "C",
+      "file": "candidate-c-v1-rejected.png",
+      "prompt": "prompts.md#c",
+      "task_id": "f6682bb1-5740-4965-82d9-55e754897aff",
+      "created_at": "2026-12-09T16:06:02Z",
+      "credits": 5,
+      "status": "rejected: three-quarter view, asymmetric, hat over eyes, painterly detail"
+    },
+    {
+      "candidate": "C",
+      "file": "candidate-c.png",
+      "prompt": "prompts.md#c-v2-final",
+      "task_id": "24a7a214-c5f3-468b-908a-1f8a86822cea",
+      "created_at": "2026-12-09T16:06:37Z",
+      "credits": 5,
+      "status": "kept"
+    },
+    {
+      "candidate": "B",
+      "file": "candidate-b.png",
+      "prompt": "prompts.md#b-v2-final",
+      "task_id": "6f6f6bdd-6b34-4f20-b425-411cf68b1aad",
+      "created_at": "2026-12-09T16:07:11Z",
+      "credits": 5,
+      "status": "kept"
+    }
+  ],
+  "attempts": [
+    {
+      "candidate": "A",
+      "endpoint": "POST https://openapi.tripo3d.ai/v3/generation/text-to-image",
+      "model": "seedream_v4",
+      "date": "2026-12-09",
+      "result": "HTTP 403, code 2010, Insufficient balance (no task created, nothing charged)",
+      "request_id": "f9cd675c-c170-4cf5-9d3a-da0055effb44"
+    }
+  ],
+  "miner_direction": {
+    "balance_before_credits": 975,
+    "balance_after_credits": 960,
+    "tasks": [
+      {
+        "candidate": "miner-A",
+        "file": "miner-a.png",
+        "prompt": "prompts.md#miner-a",
+        "task_id": "e0bc73d7-16dd-4ebb-a70d-b5005635dcd7",
+        "created_at": "2026-12-09T16:12:59Z",
+        "credits": 5,
+        "status": "kept"
+      },
+      {
+        "candidate": "miner-B",
+        "file": "miner-b.png",
+        "prompt": "prompts.md#miner-b",
+        "task_id": "77c335bf-44cb-40d8-9e6d-71524649a655",
+        "created_at": "2026-12-09T16:13:39Z",
+        "credits": 5,
+        "status": "kept"
+      },
+      {
+        "candidate": "miner-C",
+        "file": "miner-c.png",
+        "prompt": "prompts.md#miner-c",
+        "task_id": "7a7f83c1-c69a-4f48-9f17-aa91626022f7",
+        "created_at": "2026-12-09T16:14:10Z",
+        "credits": 5,
+        "status": "kept"
+      }
+    ]
+  }
+}

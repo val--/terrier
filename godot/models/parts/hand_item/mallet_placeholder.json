@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "name": "Mallet",
+  "slot": "hand_item",
+  "placeholder": true,
+  "mode": "rigid",
+  "bone": "R_Tool",
+  "colours": [
+    {"id": "wood", "label": "Handle", "material": "wood", "palette": "leather", "default": "#a8744a"},
+    {"id": "iron", "label": "Head", "material": "iron", "palette": "metal", "default": "#9aa0a8"}
+  ]
+}
