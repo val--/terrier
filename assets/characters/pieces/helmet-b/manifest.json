@@ -1,0 +1,23 @@
+{
+  "subject": "Helmet B (miner hard hat, ochre yellow, wide brim, round headlamp) for the male_v3 base: Tripo model from the clean crop, fitted rigidly on Head in Blender",
+  "date": "2026-12-10",
+  "tool": "tripo-cli 0.11.2, region ov",
+  "cap_usd": 1.4,
+  "cap_note": "1.40 USD for the three B2 pieces together (tunic-a, beard-b, helmet-b)",
+  "fitted_by": "tools/blender/fit_pieces.py (README, Pieces for male_v3)",
+  "catalogue": "godot/models/parts/headwear/helmet_b.glb, helmet_b.json, helmet_b_mask.png",
+  "tasks": [
+    {
+      "name": "image to model",
+      "input": "../../../concept/dwarf-variants/pieces-v1/helmet-b-crop.png",
+      "command": "tripo make helmet-b-crop.png --model H3.1 -p smart_low_poly=true -p face_limit=2500 -p texture=true -p pbr=false",
+      "task_id": "940b405e-8ddd-4da6-95b4-d444eee72d10",
+      "model_version": "v3.1-20260211",
+      "credits": 40,
+      "balance_before_credits": 615,
+      "balance_after_credits": 575,
+      "files": "source/01-image-to-model/ (model.glb, preview.png, rendered_image.webp, task.json)"
+    }
+  ],
+  "total_credits": 40
+}

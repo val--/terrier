@@ -1,0 +1,31 @@
+{
+  "task_id": "a25be5aa-9bb5-480c-8bc8-1105e111e2da",
+  "type": "texture_model",
+  "status": "success",
+  "input": {
+    "pbr": false,
+    "bake": true,
+    "delight": false,
+    "texture": true,
+    "model_version": "v3.5-20260815",
+    "texture_prompt": {
+      "image": "file_b36c110b-548e-4f7e-a4a4-080d4cc42e7a"
+    },
+    "texture_quality": "standard",
+    "original_model_id": "da310793-1003-4ae1-866a-b3007aba2332",
+    "texture_alignment": "original_image"
+  },
+  "output_fields": [
+    "model_url",
+    "rendered_image_url"
+  ],
+  "normalize_scale": 1.0019567012786865,
+  "credits_consumed": 10,
+  "created_at": "2026-12-10T07:18:28.543232Z",
+  "completed_at": "2026-12-10T07:18:57.001312Z",
+  "files": [
+    "model.glb",
+    "rendered_image.webp",
+    "preview.png"
+  ]
+}

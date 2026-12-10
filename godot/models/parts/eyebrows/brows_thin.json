@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "Thin brows",
+  "slot": "eyebrows",
+  "mode": "rigid",
+  "bone": "Head",
+  "bases": [
+    "male_v3"
+  ],
+  "colours": [
+    {
+      "id": "hair",
+      "label": "Eyebrows",
+      "material": "brow",
+      "shared": "hair"
+    }
+  ]
+}

@@ -6,6 +6,8 @@ extends Node
 ##
 ## With `matrix` set (`-- --bench-matrix`), runs the same short path once per entry of CONFIGS,
 ## each changing one setting from the project defaults, and prints one line per entry.
+## With `levels` set (`-- --bench-levels`), the same path with the 3D level cut on, one level
+## lower at each turn (the cost of the cut, and of a level change: main.gd prints `level_cut`).
 
 const WARMUP := 1.0
 const DURATION := 10.0
@@ -37,6 +39,7 @@ const FILTERS := ["hard", "very low", "low", "medium", "high", "ultra"]
 @onready var main: Node = get_parent()
 
 var matrix := false
+var levels := false
 
 var _t := 0.0  # wall-clock seconds since start (frame deltas are capped on slow frames)
 var _start_usec := 0
@@ -60,6 +63,8 @@ func _ready() -> void:
 	if matrix:
 		_matrix_header()
 	else:
+		if levels:
+			main.set_level_cut(true)
 		print("bench: warming up %.0f s, then measuring %.0f s" % [WARMUP, DURATION])
 
 
@@ -72,6 +77,8 @@ func _process(_delta: float) -> void:
 	_place_camera(_t / (WARMUP + DURATION) * TAU)
 	if _t >= _next_turn:
 		main.rig.rotate_step(1)
+		if levels:
+			main.step_level(-1)
 		_next_turn += 2.5
 	if _t >= WARMUP and _last_usec > 0:
 		_frame_usec.append(now - _last_usec)

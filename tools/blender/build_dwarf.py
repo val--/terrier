@@ -8,13 +8,15 @@ The bases, their files and the constants that depend on their bodies are in dwar
 game's miner (`legacy`) builds godot/models/dwarf.glb and godot/models/dwarf_clips.json. Reads
 the base's 04-retarget/model.glb (left untouched), then:
 1. corrects Tripo's right forearm keys in `idle` and `walk` when its right-hand joints are
-   misplaced (detected, see `fix_right_forearm`);
+   misplaced (detected, see `fix_right_forearm`), lifts the toes under the floor and, on a base
+   with `arms_out`, swings the arms out from the hips (see `floor_feet`, `arms_out`);
 2. adds a zero-weight bone `R_Tool` in the right hand's grip and a low-poly pickaxe on it;
 3. adds `dig`, a hand-keyed pickaxe strike lasting one sim hit interval and looping;
 4. adds `climb_up` and `climb_down`, hand-keyed one-block climbs lasting the sim's climb moves,
    posed by two-bone IK on hand and foot targets around a ledge (see `make_climb`), and the
-   ramp walk cycles; on a base with finger bones to curl, the hands close on the pickaxe's
-   handle through `dig` and on the ledge in `climb_up` (see `finger_curls`);
+   ramp walk cycles; on a base with open hands, the right hand's fingers wrap the pickaxe's
+   handle through `dig` (see `wrap_curls`) and the hands close on the ledge in `climb_up` (see
+   `finger_curls`);
 5. exports one GLB with the clips `idle`, `walk`, `dig`, `climb_up`, `climb_down`, `ramp_up`,
    `ramp_down`, and writes the clips JSON: the dig clip's length and impact time, the walk
    clip's ground speed (measured from its feet), and each climb's length, root path and planted
@@ -49,6 +51,10 @@ TOOL_BONE = "R_Tool"
 # The bone that carries R_Tool, and its mirror image that carries the left fist.
 TOOL_PARENT = BASE["tool_parent"]
 LEFT_TOOL_PARENT = "L_" + TOOL_PARENT[2:]
+# What the right hand holds on to in the climbs (`right_hold`): the fist R_Tool on a base with
+# closed fists; on a base with fingers "R_Hold", a point carried by TOOL_PARENT (the handle sits
+# in front of the open palm, not where the hand closes on a ledge). The left hand's is "L_Fist".
+RIGHT_HOLD = TOOL_BONE if BASE["grip"]["from"] == "mesh" else "R_Hold"
 # A right-hand joint further than this from the mirror image of the left one (model heights)
 # means Tripo misplaced the right hand (see `fix_right_forearm`).
 MISPLACED_HAND = 0.02
@@ -150,12 +156,13 @@ def foot_vertices(mesh):
 
 
 def floor_feet(arm, mesh):
-    """Tripo's idle and walk presets pitch the right foot toes-down: on the male v3 base its toes
-    go 25 mm under the floor in idle and 49 mm in walk (the legacy miner: 9 and 22 mm). On a base
-    with `floor_feet`, every frame of both clips whose foot goes more than FLOOR_TOL under the
-    floor has that foot turned toes-up about its ankle, by the smallest whole degree that brings
-    its lowest vertex back to the floor (or, if none does within 45, the one that comes
-    closest). The ankle stays where it is, so the walk's ground speed does not change."""
+    """Tripo's idle and walk presets put the feet under the floor: on the male v3 base the right
+    toes go 25 mm under it in idle and 49 mm in walk, and in walk a heel dips 15 mm as it lands
+    (the legacy miner: toes 9 and 22 mm). On a base with `floor_feet`, every frame of both clips
+    whose foot goes more than FLOOR_TOL under the floor has that foot pitched about its ankle,
+    toes up or heel up, by the smallest whole degree that brings its lowest vertex back to the
+    floor (or, if none does within 45, the one that comes closest). The ankle stays where it
+    is, so the walk's ground speed does not change."""
     if not BASE.get("floor_feet"):
         return
     feet = foot_vertices(mesh)
@@ -179,7 +186,7 @@ def floor_feet(arm, mesh):
                 toe = arm.matrix_world @ arm.pose.bones[FOOT_BONES[side][1]].head - ankle
                 axis = Vector((toe.x, toe.y, 0)).normalized().cross(UP).normalized()  # + lifts the toes
                 best = (low, 0)
-                for deg in range(1, 46):
+                for deg in (d * sign for d in range(1, 46) for sign in (1, -1)):
                     q = Quaternion(axis, math.radians(deg))
                     m = min((q @ (p - ankle)).z + ankle.z for p in pts)
                     if m > best[0]:
@@ -190,9 +197,9 @@ def floor_feet(arm, mesh):
                 if best[1]:
                     _turn_key(action, pb, f, Quaternion(axis, math.radians(best[1])))
                     turned += 1
-                    most = max(most, best[1])
+                    most = max(most, abs(best[1]))
         log(f"{clip}: feet lowest {worst_before * 1000:.0f} mm under the floor; {turned} foot-frames"
-            f" turned toes-up (up to {most} deg), now {max(0.0, -worst_after) * 1000:.0f} mm at worst")
+            f" pitched (up to {most} deg), now {max(0.0, -worst_after) * 1000:.0f} mm at worst")
 
 
 def _turn_key(action, pb, frame, world):
@@ -224,7 +231,9 @@ def fcurves(action):
     return list(action.fcurves)
 
 
-def _apply_local_rotation(action, bone, rotation):
+def _apply_local_rotation(action, bone, rotation, before=False):
+    """Composes every rotation key of `bone` with `rotation`: after the key's own rotation (in
+    the posed bone's frame), or `before` it (in the bone's rest frame, about its head)."""
     path = f'pose.bones["{bone}"].rotation_quaternion'
     curves = sorted((c for c in fcurves(action) if c.data_path == path), key=lambda c: c.array_index)
     if len(curves) != 4:
@@ -233,7 +242,8 @@ def _apply_local_rotation(action, bone, rotation):
     if len(counts) != 1:
         sys.exit(f"build_dwarf: {action.name}/{bone}: channels have different key counts")
     for k in range(counts.pop()):
-        q = Quaternion([c.keyframe_points[k].co.y for c in curves]) @ rotation
+        q = Quaternion([c.keyframe_points[k].co.y for c in curves])
+        q = rotation @ q if before else q @ rotation
         for i, c in enumerate(curves):
             for p in (c.keyframe_points[k].co, c.keyframe_points[k].handle_left,
                       c.keyframe_points[k].handle_right):
@@ -242,9 +252,26 @@ def _apply_local_rotation(action, bone, rotation):
         c.update()
 
 
+def arms_out(arm):
+    """Swings both upper arms out from the shoulders by the base's `arms_out` degrees through
+    `idle` and `walk` (about the forward axis, before the clip's own rotation), so the hanging
+    hands clear the hips by a worn tunic and belt instead of resting on the skin. Runs before
+    the other clips are built from idle's first frame, so they start and end in the same pose."""
+    degrees = BASE.get("arms_out")
+    if not degrees:
+        return
+    for side, sign in (("L", 1), ("R", -1)):
+        bone = arm.data.bones[f"{side}_Upperarm"]
+        axis = (bone.matrix_local.to_3x3().inverted() @ FORWARD).normalized()
+        turn = Quaternion(axis, math.radians(sign * degrees))
+        for action in (bpy.data.actions["idle"], bpy.data.actions["walk"]):
+            _apply_local_rotation(action, bone.name, turn, before=True)
+    log(f"idle and walk: upper arms swung {degrees} deg out from the shoulders")
+
+
 # --- 2. Tool bone and pickaxe -------------------------------------------------------------------
 
-# The grip, in the rest pose: the handle crosses the fist from the pinky side to the thumb side,
+# The fist grip (`grip` "mesh"), in the rest pose: the handle crosses the fist from the pinky side to the thumb side,
 # tilted GRIP_TILT degrees from square towards the fingertips (a hammer grip with the wrist
 # turned down a little). `dig` turns R_Tool about its Z axis from there, like a wrist.
 GRIP_TILT = 45.0
@@ -257,9 +284,10 @@ BAND = (0.95, 0.72, 0.25)
 
 def grip_frame(arm, mesh):
     """Rest-pose frame of the right hand's grip: origin where the handle goes, Y along the handle
-    (towards the head), X the direction the pick's point faces, Z = X x Y. The origin is the
-    centre of the fist's vertices (a closed fist, `grip` from "mesh") or of the curled fingers
-    (`grip` from "fingers", see `grip_centre`)."""
+    (towards the head), X the direction the pick's point faces, Z = X x Y. With `grip` from
+    "mesh" (a closed fist) the origin is the centre of the fist's vertices and the handle is
+    GRIP_TILT from square; from "palm" (an open hand) the handle lies across the palm at the
+    fingers' roots, and `wrap_curls` closes the fingers round it."""
     wrist = real_right_wrist(arm)
     elbow = arm.data.bones["R_Forearm"].head_local
     along = (wrist - elbow).normalized()
@@ -270,24 +298,19 @@ def grip_frame(arm, mesh):
         if len(pts) < grip["min_vertices"]:
             sys.exit(f"build_dwarf: found only {len(pts)} right fist vertices")
         centre = sum(pts, Vector()) / len(pts)
-        what = f"fist at {tuple(round(c, 3) for c in centre)}, {len(pts)} vertices"
+        log(f"fist at {tuple(round(c, 3) for c in centre)}, {len(pts)} vertices")
+        thumb = (FORWARD - FORWARD.dot(along) * along).normalized()  # thumbs forward at rest
+        tilt = math.radians(90.0 - GRIP_TILT)
+        handle = (math.cos(tilt) * thumb + math.sin(tilt) * along).normalized()
+    elif grip["from"] == "palm":
+        centre, handle = palm_grip(arm, "R", grip)
     else:
-        centre = grip_centre(arm, "R")
-        what = f"grip in the curled fingers at {tuple(round(c, 3) for c in centre)}"
-    if BASE["thumb_side"] == "forward":  # thumbs face forward at rest
-        side = FORWARD
-    else:  # open hand: the thumb side runs from the pinky's root to the index's
-        bones = arm.data.bones
-        side = bones["R_Index1"].head_local - bones["R_Pinky1"].head_local
-    thumb = (side - side.dot(along) * along).normalized()
-    tilt = math.radians(90.0 - GRIP_TILT)
-    handle = (math.cos(tilt) * thumb + math.sin(tilt) * along).normalized()
+        sys.exit(f"build_dwarf: unknown grip {grip['from']!r}")
     # The point faces the way the head travels in the strike (the arm coming down from overhead
     # turns the handle towards the fingertips' side): square to the handle, on that side.
     point = (along - along.dot(handle) * handle).normalized()
     m = Matrix((point, handle, point.cross(handle))).transposed().to_4x4()
     m.translation = centre
-    log(what)
     return m
 
 
@@ -296,21 +319,26 @@ def grip_frame(arm, mesh):
 FINGERS = ("Thumb", "Index", "Mid", "Ring", "Pinky")
 
 
+def palm_normal(arm, side):
+    """Rest-pose normal of the hand `side`'s palm, from the fingers' roots; signed to face
+    forward (the open hands of the bases with finger bones hang palm forward)."""
+    bones = arm.data.bones
+    across = bones[f"{side}_Index1"].head_local - bones[f"{side}_Pinky1"].head_local
+    along = bones[f"{side}_Mid1"].head_local - bones[f"{side}_Hand"].head_local
+    palm = across.cross(along).normalized()
+    return -palm if palm.dot(FORWARD) < 0 else palm
+
+
 def finger_curls(arm, side):
     """{bone: rest-local quaternion} of a full grip for the hand `side` ("L" or "R"), from
     BASE["finger_curl"]: each finger joint bends by its angle about the axis that turns the
-    finger's rest direction towards the palm (the palm's normal, signed to face `palm` at rest).
-    Empty on a base without finger curl."""
+    finger's rest direction towards the palm. Empty on a base without finger curl."""
     spec = BASE["finger_curl"]
     if not spec:
         return {}
     bones = arm.data.bones
     head = {n: bones[n].head_local for n in bones.keys()}
-    across = head[f"{side}_Index1"] - head[f"{side}_Pinky1"]
-    along = head[f"{side}_Mid1"] - head[f"{side}_Hand"]
-    palm = across.cross(along).normalized()
-    if palm.dot({"forward": FORWARD}[spec["palm"]]) < 0:
-        palm = -palm
+    palm = palm_normal(arm, side)
     out = {}
     for finger in FINGERS:
         angles = spec["thumb" if finger == "Thumb" else "fingers"]
@@ -324,14 +352,18 @@ def finger_curls(arm, side):
     return out
 
 
-def grip_centre(arm, side):
-    """Where a handle sits in the hand `side` at a full grip, at rest: the mean, over the four
-    fingers, of the middle of each curled finger (its three joints and its tip)."""
+def right_hold(arm):
+    """Rest position of what the right hand holds on to in the climbs (the left one's is its
+    mirror image): the fist R_Tool on a base whose fists are modelled closed; on a base with
+    fingers, the middle of its curled fingers (finger_curl in full), the mean over the four
+    fingers of each one's three joints and tip."""
     bones = arm.data.bones
-    curls = finger_curls(arm, side)
+    if RIGHT_HOLD == TOOL_BONE:
+        return bones[TOOL_BONE].head_local
+    curls = finger_curls(arm, "R")
     centres = []
     for finger in FINGERS[1:]:
-        chain = [bones[f"{side}_{finger}{k}"] for k in (1, 2, 3)]
+        chain = [bones[f"R_{finger}{k}"] for k in (1, 2, 3)]
         m = chain[0].parent.matrix_local
         pts = []
         for b in chain:
@@ -341,6 +373,131 @@ def grip_centre(arm, side):
         pts.append(pts[-1] + (pts[-1] - pts[-2]).normalized() * tip_len)
         centres.append(sum(pts, Vector()) / len(pts))
     return sum(centres, Vector()) / len(centres)
+
+
+# Radius of the pickaxe's handle where the hand holds it (`build_pickaxe`: 0.016 at the knob's
+# neck to 0.019 under the head).
+HANDLE_GRIP_RADIUS = 0.0164
+# `wrap_curls`: model units of mean gap the thumb may give up to cross the handle squarely.
+THUMB_SQUARE = 0.01
+
+
+def palm_grip(arm, side, grip):
+    """(centre, direction) of a handle held in the open hand `side`, at rest: across the palm in
+    front of the four fingers' roots (`out` along the palm's normal from the mean of the roots,
+    `forward` towards the fingertips), turned `tilt` degrees from straight across towards the
+    fingertips, its head on the thumb's side."""
+    bones = arm.data.bones
+    palm = palm_normal(arm, side)
+    roots = [bones[f"{side}_{f}1"].head_local for f in FINGERS[1:]]
+    tips = bones[f"{side}_Mid1"].head_local - bones[f"{side}_Hand"].head_local
+    tips = (tips - tips.dot(palm) * palm).normalized()
+    across = bones[f"{side}_Index1"].head_local - bones[f"{side}_Pinky1"].head_local
+    across = (across - across.dot(palm) * palm - across.dot(tips) * tips).normalized()
+    t = math.radians(grip["tilt"])
+    centre = sum(roots, Vector()) / len(roots) + palm * grip["out"] + tips * grip["forward"]
+    log(f"handle across the {side} palm at {tuple(round(c, 3) for c in centre)}")
+    return centre, (math.cos(t) * across + math.sin(t) * tips).normalized()
+
+
+def wrap_curls(arm, mesh, side, tool):
+    """{bone: rest-local quaternion} of the fingers of hand `side` closed round the handle whose
+    rest frame is `tool` (Y along the handle), and per finger (swing, joint angles, mean gap).
+
+    Each finger bends in one plane, towards the palm. Of the joint angles (in 3-degree steps up
+    to the limits) that keep every segment out of the handle (its radius plus `squeeze` times
+    that finger's own radius, measured on the mesh), it takes the one whose three segments come
+    closest to it on average, so the finger hugs the handle rather than touching it with its
+    tip only. The thumb first swings across the palm about the fingers' direction (opposition,
+    in 10-degree steps), then bends the same way; it must end with its tip in front of the
+    handle (the side away from the palm), crossing it as squarely as it can: thumb over."""
+    grip = BASE["grip"]
+    bones = arm.data.bones
+    o, y = tool.translation, tool.col[1].to_3d().normalized()
+
+    def off_axis(a, b):
+        def d(p):
+            v = p - o
+            return (v - v.dot(y) * y).length
+        return min(d(a.lerp(b, i / 6)) for i in range(7))
+
+    names = {g.index: g.name for g in mesh.vertex_groups}
+    radial = {}
+    for v in mesh.data.vertices:
+        g = max(v.groups, key=lambda e: e.weight, default=None)
+        bone = bones.get(names[g.group]) if g else None
+        if bone and bone.name.startswith(side + "_") and bone.name[-1] in "23":
+            a, d = bone.head_local, (bone.tail_local - bone.head_local).normalized()
+            radial.setdefault(bone.name[2:-1], []).append(((v.co - a) - (v.co - a).dot(d) * d).length)
+    palm = palm_normal(arm, side)
+    tips = bones[f"{side}_Mid1"].head_local - bones[f"{side}_Hand"].head_local
+    tips = (tips - tips.dot(palm) * palm).normalized()
+
+    def close(rest, axis, reach, limits, swing, score_of):
+        """Best (score, [a1, a2, a3], points) bending `rest` about `axis`, then turning it all
+        by `swing` about its root."""
+        best = None
+        root = rest[0]
+        for a1 in range(0, limits[0] + 1, 3):
+            q1 = Quaternion(axis, math.radians(a1))
+            p1 = [root] + [root + q1 @ (p - root) for p in rest[1:]]
+            s1 = [root] + [root + swing @ (p - root) for p in p1[1:]]
+            g0 = off_axis(s1[0], s1[1]) - reach
+            if g0 < 0:
+                break
+            for a2 in range(0, limits[1] + 1, 3):
+                q2 = Quaternion(axis, math.radians(a2))
+                p2 = p1[:2] + [p1[1] + q2 @ (p - p1[1]) for p in p1[2:]]
+                s2 = s1[:2] + [root + swing @ (p - root) for p in p2[2:]]
+                g1 = off_axis(s2[1], s2[2]) - reach
+                if g1 < 0:
+                    break
+                for a3 in range(0, limits[2] + 1, 3):
+                    q3 = Quaternion(axis, math.radians(a3))
+                    tip = root + swing @ (p2[2] + q3 @ (p2[3] - p2[2]) - root)
+                    g2 = off_axis(s2[2], tip) - reach
+                    if g2 < 0:
+                        break
+                    pts = s2[:3] + [tip]
+                    score = score_of((g0 + g1 + g2) / 3, pts)
+                    if score is not None and (best is None or score < best[0]):
+                        best = (score, [a1, a2, a3], pts)
+        return best
+
+    def thumb_score(gap, pts):
+        tip = pts[3] - o
+        if (tip - tip.dot(y) * y).dot(palm) <= 0:
+            return None  # not over the front of the handle
+        last = (pts[3] - pts[2]).normalized()
+        return gap + THUMB_SQUARE * abs(last.dot(y))
+
+    out, wrapped = {}, {}
+    for finger in FINGERS:
+        chain = [f"{side}_{finger}{k}" for k in (1, 2, 3)]
+        rest = [bones[n].head_local.copy() for n in chain] + [bones[chain[2]].tail_local.copy()]
+        reach = HANDLE_GRIP_RADIUS + grip["squeeze"] * sum(radial[finger]) / len(radial[finger])
+        axis = (rest[1] - rest[0]).cross(palm).normalized()
+        if finger == "Thumb":
+            best, swing, turn = None, Quaternion(), 0
+            for deg in range(-90, 91, 10):
+                q = Quaternion(tips, math.radians(deg))
+                b = close(rest, axis, reach, grip["thumb_limits"], q, thumb_score)
+                if b is not None and (best is None or b[0] < best[0]):
+                    best, swing, turn = b, q, deg
+        else:
+            swing, turn = Quaternion(), 0
+            best = close(rest, axis, reach, grip["finger_limits"], swing, lambda gap, pts: gap)
+        if best is None:
+            sys.exit(f"build_dwarf: {side}_{finger} finds no way round the handle")
+        pts = best[2]
+        wrapped[finger] = (turn, best[1], sum(off_axis(pts[i], pts[i + 1]) for i in range(3)) / 3 - reach)
+        for k, name in enumerate(chain):
+            m = bones[name].matrix_local.to_3x3()
+            q = Quaternion((m.inverted() @ axis).normalized(), math.radians(best[1][k]))
+            if k == 0:  # the swing turns the whole thumb at its root
+                q = (m.inverted() @ swing.to_matrix() @ m).to_quaternion() @ q
+            out[name] = q
+    return out, wrapped
 
 
 def curl_fingers(arm, name, m_parent, base, grips, curls):
@@ -417,7 +574,7 @@ def build_pickaxe(arm):
     # Handle: slightly thicker towards the head, a knob at the end.
     h0, h1 = -HANDLE_BELOW, HANDLE_ABOVE
     tube([Vector((0, h0, 0)), Vector((0, h0 + 0.015, 0)), Vector((0, h1, 0))],
-         [(0.021, 0.021), (0.016, 0.016), (0.019, 0.019)], 6, 0)
+         [(0.021, 0.021), (0.016, 0.016), (0.019, 0.019)], 6, 0)  # see HANDLE_GRIP_RADIUS
     # Brass band under the head.
     tube([Vector((0, h1 - 0.05, 0)), Vector((0, h1 - 0.02, 0))],
          [(0.023, 0.023), (0.023, 0.023)], 6, 2)
@@ -621,12 +778,17 @@ def add_tool_base(arm, base):
     base[TOOL_BONE] = base[TOOL_PARENT] @ bones[TOOL_PARENT].matrix_local.inverted() @ bones[TOOL_BONE].matrix_local
 
 
-def make_dig(arm):
+def make_dig(arm, mesh):
     order = bone_order(arm)
     base = base_pose(arm)
     add_tool_base(arm, base)
     # The right hand holds the handle the whole strike (a base with fingers to curl).
-    curls = {"R": finger_curls(arm, "R")}
+    curls = {"R": {}}
+    if BASE["grip"]["from"] == "palm":
+        curls["R"], wrapped = wrap_curls(arm, mesh, "R", arm.data.bones[TOOL_BONE].matrix_local)
+        for finger, (turn, angles, gap) in wrapped.items():
+            log(f"R_{finger} closes on the handle: {f'swung {turn} deg across the palm, ' if turn else ''}"
+                f"joints {angles} deg, {gap * 1000:.1f} mm off it on average")
     grips = {"R": 1.0} if curls["R"] else None
     action = bpy.data.actions.new("dig")
     set_action(arm, action)
@@ -669,11 +831,12 @@ CLIMB_DOWN_FRAMES = 36
 RAMP_UP_FRAMES = 26
 RAMP_DOWN_FRAMES = 16
 # Limb chains for the IK: root bone -> (middle bone, end joint, target channel, pole channel).
-# Hands are placed by their fists: on the right R_Tool (Tripo's R_Hand joint is not where the
-# hand is), on the left "L_Fist", its mirror image carried by the left forearm (not a bone).
+# Hands are placed by what they hold on to (`right_hold`): on the right RIGHT_HOLD (Tripo's
+# R_Hand joint is not where the hand is), on the left "L_Fist", its mirror image carried by
+# LEFT_TOOL_PARENT (not bones).
 CHAINS = {
     "L_Upperarm": ("L_Forearm", "L_Fist", "hand_L", "elbow_L"),
-    "R_Upperarm": ("R_Forearm", TOOL_BONE, "hand_R", "elbow_R"),
+    "R_Upperarm": ("R_Forearm", RIGHT_HOLD, "hand_R", "elbow_R"),
     "L_Thigh": ("L_Calf", "L_Foot", "foot_L", "knee_L"),
     "R_Thigh": ("R_Calf", "R_Foot", "foot_R", "knee_R"),
 }
@@ -790,6 +953,8 @@ def climb_pose(arm, base, order, c, curls=None):
         new[name] = m
         if name == LEFT_TOOL_PARENT:
             new["L_Fist"] = m @ base[name].inverted() @ base["L_Fist"]
+        if name == TOOL_PARENT and RIGHT_HOLD != TOOL_BONE:
+            new[RIGHT_HOLD] = m @ base[name].inverted() @ base[RIGHT_HOLD]
     return new, short
 
 
@@ -830,7 +995,7 @@ def make_climb(arm, name, frames, keys_of, root_motion=True):
         r = Vector((c["hips"].x, 0.0, c["hips"].z)) if root_motion else Vector()
         root_path.append([round(r.x / block, 5), round(r.z / block, 5)])
         pose = {n: (m if n in roots else Matrix.Translation(-r) @ m) for n, m in world.items()
-                if n != "L_Fist"}
+                if n not in ("L_Fist", "R_Hold")}
         for bone in order:
             pb = arm.pose.bones[bone]
             loc, rot, scale = local_basis(arm, bone, pose).decompose()
@@ -852,17 +1017,22 @@ def make_climb(arm, name, frames, keys_of, root_motion=True):
 
 
 def add_left_fist(arm, base):
-    """`base["L_Fist"]`: the mirror image of the right fist (R_Tool), carried by the mirror of
-    R_Tool's parent (the left forearm or hand). Not a bone; `climb_pose` places it with that
-    bone."""
+    """`base["L_Fist"]`: the mirror image of the right hand's hold point (`right_hold`), carried
+    by LEFT_TOOL_PARENT (the left forearm or hand); on a base with fingers also
+    `base["R_Hold"]`, the right one, carried by TOOL_PARENT. Not bones; `climb_pose` places them
+    with their carriers."""
     rest = arm.data.bones
-    fist = mirror(rest[TOOL_BONE].head_local)
+    hold = right_hold(arm)
+    fist = mirror(hold)
     base["L_Fist"] = base[LEFT_TOOL_PARENT] @ rest[LEFT_TOOL_PARENT].matrix_local.inverted() @ Matrix.Translation(fist)
+    if RIGHT_HOLD != TOOL_BONE:
+        base[RIGHT_HOLD] = (base[TOOL_PARENT] @ rest[TOOL_PARENT].matrix_local.inverted()
+                            @ Matrix.Translation(hold))
 
 
 def _carried(base):
     """Base positions of the joints the key lists place."""
-    return {n: base[n].translation.copy() for n in ("Hip", "L_Fist", TOOL_BONE, "L_Foot", "R_Foot")}
+    return {n: base[n].translation.copy() for n in ("Hip", "L_Fist", RIGHT_HOLD, "L_Foot", "R_Foot")}
 
 
 def climb_up_keys(base, b):
@@ -880,7 +1050,7 @@ def climb_up_keys(base, b):
             (53, (0.5, 0, b - 0.03)), (60, (b, 0, b))]
     at = {f: Vector(v) for f, v in hips}
     p = _carried(base)
-    wl, fr = p["L_Fist"], p[TOOL_BONE]
+    wl, fr = p["L_Fist"], p[RIGHT_HOLD]
     def hand(rest, side, f, d=(0, 0, 0)):
         return tuple(rest + at[f] + Vector((d[0], side * d[1], d[2])))
     mid = p["Hip"].y  # Tripo's idle stands 0.086 to the left of the origin
@@ -935,7 +1105,7 @@ def climb_down_keys(base, b):
     hips += [(29, (b, 0, -b - 0.14)), (36, (b, 0, -b))]
     at = {f: Vector(v) for f, v in hips}
     p = _carried(base)
-    wl, fr = p["L_Fist"], p[TOOL_BONE]
+    wl, fr = p["L_Fist"], p[RIGHT_HOLD]
     def hand(rest, side, f, d=(0, 0, 0)):
         return tuple(rest + at[f] + Vector((d[0], side * d[1], d[2])))
     def arms(rest, side):
@@ -1006,7 +1176,7 @@ def _ramp_cycle(up):
                 keys["foot_" + side].append((f, (x, 0.0, z)))
                 keys["toe_" + side].append((f, toe))
                 # The arm swings against the leg on its side.
-                rest = p["L_Fist" if side == "L" else TOOL_BONE]
+                rest = p["L_Fist" if side == "L" else RIGHT_HOLD]
                 if up:
                     d = Vector((0.05 - 0.45 * x, sign * 0.01, 0.09 + 0.25 * max(0.0, -x)))
                 else:
@@ -1119,10 +1289,11 @@ def main():
     mesh = next(o for o in bpy.data.objects if o.type == "MESH" and o.vertex_groups)
     fix_right_forearm(arm)
     floor_feet(arm, mesh)
+    arms_out(arm)
     speed = walk_ground_speed(arm)
     add_tool_bone(arm, grip_frame(arm, mesh))
     build_pickaxe(arm)
-    make_dig(arm)
+    make_dig(arm, mesh)
     climbs = {}
     for name, frames, keys_of in (("climb_up", CLIMB_UP_FRAMES, climb_up_keys),
                                   ("climb_down", CLIMB_DOWN_FRAMES, climb_down_keys)):

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "Miner (legacy, fused clothes)",
-  "note": "Base #1: the game's current dwarf, with his helmet, beard and clothes in one mesh. Clothes can't be changed on this base; tops, bottoms and footwear arrive with the modular bases. Hair, beards, headwear, back and hand pieces go on top.",
+  "note": "The game's current dwarf, with his helmet, beard and clothes in one mesh. Clothes can't be changed on this base; tops, bottoms and footwear arrive with the modular bases. Hair, beards, headwear, back and hand pieces go on top.",
   "model": "res://models/dwarf.glb",
   "clips": "res://models/dwarf_clips.json",
   "facing": "+X",

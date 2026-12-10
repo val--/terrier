@@ -1,0 +1,107 @@
+{
+  "subject": "Identity concepts for the male_v3 base (v3-b): sheet H (four hairstyles) and sheet B (four facial-hair pieces), worn, in a tint-friendly grey; see prompts.md",
+  "date": "2026-12-10",
+  "tool": "tripo-cli 0.11.2, region ov, API https://openapi.tripo3d.ai/v3",
+  "price_reference": "https://developers.tripo3d.ai/en/pricing (read 2026-12-09): image-to-image banana 0.05 USD at 1K or less; 1 credit = 0.01 USD",
+  "cap_usd": "1.10 for the identity job (total Tripo cap raised to 5.50 USD, 4.35 spent before it)",
+  "balance_before_credits": 1565,
+  "balance_after_credits": 1540,
+  "total_credits": 25,
+  "endpoints": {
+    "image-to-image": {
+      "endpoint": "POST https://openapi.tripo3d.ai/v3/generation/image-to-image",
+      "model": "banana",
+      "output": "1024x1024 png"
+    }
+  },
+  "tasks": [
+    {
+      "name": "sheet-h (failed)",
+      "endpoint": "image-to-image",
+      "input": "../base-v3/v3-b.png",
+      "prompt": "prompts.md#sheet-h",
+      "task_id": "ba66d7ad-7dad-41bc-a5e3-b61d89230091",
+      "credits": 0,
+      "status": "failed: 'Failed to generate image (code 1001)', frozen credits refunded; same prompt resent unchanged"
+    },
+    {
+      "name": "sheet-h",
+      "file": "sheet-h.png",
+      "endpoint": "image-to-image",
+      "input": "../base-v3/v3-b.png",
+      "prompt": "prompts.md#sheet-h",
+      "task_id": "8a23478b-eaae-4ff9-9704-462bb69cc22a",
+      "credits": 5,
+      "balance_after_credits": 1560,
+      "status": "superseded by sheet-h2: neutral grey and four distinct cuts, but the long cut came with a full beard, the braids hang over the chest and every bust got grey eyebrows"
+    },
+    {
+      "name": "sheet-b",
+      "file": "sheet-b.png",
+      "endpoint": "image-to-image",
+      "input": "../base-v3/v3-b.png",
+      "prompt": "prompts.md#sheet-b",
+      "task_id": "f581feaa-5177-452b-873f-422783484a14",
+      "credits": 5,
+      "balance_after_credits": 1555,
+      "status": "superseded by sheet-b2: the whole bust came out grey clay (skin too, so no colour split), the handlebar moustache got a full beard, eyebrows added, fine strand lines"
+    },
+    {
+      "name": "sheet-h2",
+      "file": "sheet-h2.png",
+      "endpoint": "image-to-image",
+      "input": "../base-v3/v3-b.png",
+      "prompt": "prompts.md#sheet-h2",
+      "task_id": "cd2980f1-5d14-436b-b552-02c3bb363d6b",
+      "credits": 5,
+      "balance_after_credits": 1550,
+      "status": "candidate: short crop, long hair behind the ears to the shoulder blades, two braids, topknot with shaved sides; peach skin, grey hair, no beard. Still adds grey eyebrows (dropped when the pieces are split) and the braids still fall in front of the shoulders"
+    },
+    {
+      "name": "sheet-b2",
+      "file": "sheet-b2.png",
+      "endpoint": "image-to-image",
+      "input": "../base-v3/v3-b.png",
+      "prompt": "prompts.md#sheet-b2",
+      "task_id": "13ac8867-ddeb-4ed8-ad4a-e169a1a35a20",
+      "credits": 5,
+      "balance_after_credits": 1545,
+      "status": "candidate: short full beard, braided beard, forked beard, handlebar moustache alone with a bare chin; peach skin, grey hair. Still adds grey eyebrows; the short beard keeps some strand lines; the handlebar's curls reach past the cheeks"
+    },
+    {
+      "name": "braids-back",
+      "file": "braids-back.png",
+      "endpoint": "image-to-image",
+      "input": "sheet-h2.png",
+      "prompt": "prompts.md#braids-back",
+      "task_id": "18d84810-c735-4b1c-8793-2bdcdae661a2",
+      "credits": 5,
+      "balance_after_credits": 1540,
+      "status": "used in part: the user's option (a) took only its bottom-left quarter (the braids bust); one braid hangs down the back, the other still falls over the front of the shoulder, so that one is cut off in Blender and the back one mirrored (tools/blender/fit_identity.py)"
+    },
+    {
+      "name": "sheet-h3 (local, no spend)",
+      "file": "sheet-h3.png",
+      "made_from": "sheet-h2.png with its bottom-left quarter replaced by braids-back.png's (the user's option (a)): the crop, long hair and topknot stay as approved",
+      "credits": 0
+    },
+    {
+      "name": "flattened inputs (local, no spend)",
+      "files": [
+        "sheet-h3-flat.png",
+        "sheet-b2-flat.png"
+      ],
+      "made_from": "sheet-h3.png and sheet-b2.png with the near-white background (brightest channel over 215, saturation under 0.13) set to one colour, #eeeae2, so image-to-model does not model the ground shadow",
+      "credits": 0,
+      "used_by": "../../../characters/pieces/identity-h and identity-b (image-to-model)"
+    }
+  ],
+  "tint_test": {
+    "files": [
+      "tint-test-h2.png",
+      "tint-test-b2.png"
+    ],
+    "what": "the creator's recolour (README, colour zones: per-channel scale by texel over zone mean, deviation clamped 0.5-2, soft shoulder above 0.75 linear) applied to the sheet's grey pixels, at 512 px, in black #2a2420, ginger #b4542a, blond #d9b66c and white #e9e5dc; local PIL script, no spend. The pixel mask (low saturation, below the background's brightness) misses some highlights and catches the ground shadow: those grey or tinted specks are the test's mask, not the texture"
+  },
+  "next": "done: sheet-h3-flat and sheet-b2-flat went to image-to-model (0.40 USD each, assets/characters/pieces/identity-h and identity-b); 0.05 USD of the 1.10 cap kept unspent"
+}

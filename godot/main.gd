@@ -2,14 +2,18 @@ extends Node3D
 ## Thin glue: forwards frame time to the Rust TerrierSim, clicks and hover to the view on
 ## screen (TerrierView in 3D, TerrierSlice on the 2D map), places props, shows feedback.
 ## Tab switches views; the simulation ticks the same way in both. Logic lives in Rust.
+## Both views show one level (TerrierSim.view_level): the map always, the 3D view in level mode
+## (L), where everything above it is cut away. Keys 1 to 4 pick the order tool, for both views.
 
 const OK_COLOR := Color(1, 0.86, 0.3, 0.4)
 const NOPE_COLOR := Color(0.6, 0.7, 0.85, 0.22)
 const REFUSED_COLOR := Color(1, 0.2, 0.15, 0.65)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
-const HELP_3D := "Left click: dig   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   Tab: 2D map   F3: performance   F4: camera shake"
-const HELP_2D := "Left click: dig the block the cell shows   PgUp / PgDn or {E} / {Q}: level up / down   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: 3D view   F3: performance"
+const HELP_3D := "Left click: use the tool   1-4: tool   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: 2D map   F3: performance   F4: camera shake"
+const HELP_2D := "Left click: use the tool on the block the cell shows   1-4: tool   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: 3D view   F3: performance"
+## Markers and the hover box stop this far above the level cut (they would hide it).
+const CUT_MARGIN := 0.03
 
 @onready var sim: TerrierSim = $Sim
 @onready var world: TerrierView = $World
@@ -21,6 +25,7 @@ const HELP_2D := "Left click: dig the block the cell shows   PgUp / PgDn or {E} 
 @onready var help: Label = $HUD/Help
 @onready var level_label: Label = $HUD/Level
 @onready var message: Label = $HUD/Message
+@onready var tools: HBoxContainer = $HUD/Tools
 
 const DwarfView := preload("res://dwarf_view.gd")
 const DigFeel := preload("res://dig_feel.gd")
@@ -37,9 +42,15 @@ var hover_usec := 0
 var _refused_flash := 0.0
 var _marker_mesh: BoxMesh
 var _marker_wedge: PrismMesh
+## A ramp to carve lies inside the solid block it is carved from, so its wedge (order marker, or
+## the ramp tools' hover preview) is drawn over what hides it.
+var _marker_carve: PrismMesh
 ## The hover highlight: the scene's box over a cube, this wedge over a ramp (same material).
 var _highlight_box: Mesh
 var _highlight_wedge: PrismMesh
+var _highlight_carve: PrismMesh
+## Per tool, in key order: {name, verb} (TerrierSim.tool_info).
+var _tools: Array = []
 
 
 func _ready() -> void:
@@ -73,11 +84,17 @@ func _ready() -> void:
 	_marker_wedge.left_to_right = 0.0
 	_marker_wedge.size = _marker_mesh.size
 	_marker_wedge.material = m
+	_marker_carve = _marker_wedge.duplicate()
+	_marker_carve.material = _on_top(m)
 	_highlight_box = highlight.mesh
 	_highlight_wedge = PrismMesh.new()
 	_highlight_wedge.left_to_right = 0.0  # the high side at -X; turned to face the ramp's rise
 	_highlight_wedge.size = (_highlight_box as BoxMesh).size
 	_highlight_wedge.material = _highlight_box.material
+	_highlight_carve = _highlight_wedge.duplicate()
+	_highlight_carve.material = _on_top(_highlight_box.material)
+	_tools = sim.tool_info()
+	_build_tool_hud()
 	_apply_view()
 
 	add_child(load("res://perf_overlay.gd").new())
@@ -85,6 +102,10 @@ func _ready() -> void:
 		if arg == "--bench" or arg == "--bench-matrix":
 			var bench: Node = load("res://bench.gd").new()
 			bench.matrix = arg == "--bench-matrix"
+			add_child(bench)
+		elif arg == "--bench-levels":
+			var bench: Node = load("res://bench.gd").new()
+			bench.levels = true
 			add_child(bench)
 		elif arg.begins_with("--shots="):
 			var shots: Node = load("res://debug_shots.gd").new()
@@ -95,10 +116,16 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	var start := Time.get_ticks_usec()
 	var events := sim.advance(delta)
+	if _level_cut() and rig.follow != null and sim.dwarf_cell(0).y != sim.view_level():
+		sim.set_view_level(sim.dwarf_cell(0).y)  # follow mode: the cut follows the dwarf
+		_on_level_changed()
 	if not view_2d:
 		var rebuilt := world.sync_terrain()
 		if rebuilt.chunks > 0:
 			print("terrain_rebuilt chunks=%d usec=%d" % [rebuilt.chunks, rebuilt.usec])
+		if rebuilt.cut_usec >= 0:
+			print("level_cut level=%s caps=%d usec=%d" % [
+				sim.view_level() if world.level_mode() else "none", rebuilt.caps, rebuilt.cut_usec])
 	sim_usec = Time.get_ticks_usec() - start
 	for e in events:
 		match e.type:
@@ -113,11 +140,15 @@ func _process(delta: float) -> void:
 		dwarf.follow_sim()
 		var f := sim.dwarf_facing(0)
 		dwarf.rotation.y = lerp_angle(dwarf.rotation.y, atan2(f.x, f.z), minf(1.0, 12.0 * delta))
+		# Above the cut (on a higher level, or climbing onto one), the dwarf is cut away too.
+		dwarf.visible = not _level_cut() or dwarf.position.y < sim.view_level() + 0.99
 	start = Time.get_ticks_usec()
 	_update_hover(get_viewport().get_mouse_position())
 	hover_usec = Time.get_ticks_usec() - start
 	if view_2d:
 		level_label.text = _level_text()
+	elif _level_cut():
+		level_label.text = "Level %d (%s: whole world)" % [sim.view_level(), _key_label(KEY_L)]
 	_refused_flash = maxf(0.0, _refused_flash - delta)
 	message.modulate.a = maxf(0.0, message.modulate.a - delta * 0.4)
 
@@ -144,10 +175,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F when not event.echo and not view_2d:
 				rig.follow = null if rig.follow != null else dwarf
 				_say("Follow dwarf: %s (panning stops it)" % ("on" if rig.follow != null else "off"), true)
-			KEY_PAGEUP, KEY_E when view_2d:
-				slice.set_level(slice.level() + 1)
-			KEY_PAGEDOWN, KEY_Q when view_2d:
-				slice.set_level(slice.level() - 1)
+			KEY_L when not event.echo and not view_2d:
+				set_level_cut(not world.level_mode())
+			KEY_1, KEY_2, KEY_3, KEY_4 when not event.echo:
+				set_tool(event.physical_keycode - KEY_1)
+			KEY_PAGEUP, KEY_T:
+				step_level(1)
+			KEY_PAGEDOWN, KEY_G:
+				step_level(-1)
+			KEY_E when view_2d:
+				step_level(1)
+			KEY_Q when view_2d:
+				step_level(-1)
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		order_dig_at(event.position)
 
@@ -175,26 +214,97 @@ func _apply_view() -> void:
 	map_camera.process_mode = Node.PROCESS_MODE_INHERIT if view_2d else Node.PROCESS_MODE_DISABLED
 	rig.process_mode = Node.PROCESS_MODE_DISABLED if view_2d else Node.PROCESS_MODE_INHERIT
 	highlight.visible = false
-	slice.set_highlight(false, Vector2i.ZERO, Color())
-	level_label.visible = view_2d
+	slice.set_highlight(false, Vector2i.ZERO, Color(), Vector3i.ZERO)
+	level_label.visible = view_2d or world.level_mode()
 	var labels := {}
-	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F]:
-		var label := DisplayServer.keyboard_get_label_from_physical(key)
-		labels[OS.get_keycode_string(key)] = OS.get_keycode_string(label if label != KEY_NONE else key)
+	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G]:
+		labels[OS.get_keycode_string(key)] = _key_label(key)
 	help.text = (HELP_2D if view_2d else HELP_3D).format(labels)
+	_apply_cut()
 
 
-## Gives a dig order on the block under a screen position (also used by debug_shots.gd).
+## The label of the key at the position of `key` (named after US QWERTY) on the active layout.
+func _key_label(key: Key) -> String:
+	var label := DisplayServer.keyboard_get_label_from_physical(key)
+	return OS.get_keycode_string(label if label != KEY_NONE else key)
+
+
+## True when the 3D view is shown cut at the level.
+func _level_cut() -> bool:
+	return not view_2d and world.level_mode()
+
+
+## Level mode in 3D: the world cut at the shared level, or the whole world. The view glides to
+## the level's height.
+func set_level_cut(on: bool) -> void:
+	world.set_level_mode(on)
+	level_label.visible = view_2d or on
+	_say("Level %d (%s: whole world)" % [sim.view_level(), _key_label(KEY_L)] if on else "Whole world", true)
+	_on_level_changed()
+
+
+## One level up or down, in both views. In 3D, the first press out of the whole world only turns
+## the cut on, at the current level; a manual change stops follow mode (as panning does).
+func step_level(delta: int) -> void:
+	if not view_2d and not world.level_mode():
+		set_level_cut(true)
+		return
+	if not view_2d and rig.follow != null:
+		rig.follow = null
+		_say("Follow dwarf: off (the level was changed)", true)
+	sim.set_view_level(sim.view_level() + delta)
+	_on_level_changed()
+
+
+func _on_level_changed() -> void:
+	if _level_cut():
+		rig.glide_height(sim.view_level() + rig.FOLLOW_OFFSET.y)
+	_apply_cut()
+
+
+## Hides what the level cut takes away (props, markers; the dwarf in _process) and fits markers
+## under the cut.
+func _apply_cut() -> void:
+	var top: float = world.cut_height() if _level_cut() else INF
+	for prop in $Props.get_children():
+		prop.visible = prop.position.y < top
+	for marker in $Markers.get_children():
+		_fit_under_cut(marker, marker.get_meta("block"))
+
+
+## Squashes a box or wedge of the size of a block, over `block`, so it ends just above the level
+## cut; hides it when its block is cut away.
+func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
+	var size: float = node.mesh.get("size").y
+	var bottom := block.y + 0.5 - size / 2.0
+	var top := block.y + 0.5 + size / 2.0
+	if _level_cut():
+		top = minf(top, world.cut_height() + CUT_MARGIN)
+	node.visible = top > bottom
+	node.scale.y = maxf(top - bottom, 0.001) / size
+	node.position.y = (top + bottom) / 2.0
+
+
+## Picks the order tool (0 to 3, keys 1 to 4), for both views.
+func set_tool(index: int) -> void:
+	sim.set_tool(index)
+	_update_tool_hud()
+	_say("Tool: %s" % _tools[sim.tool()].name, true)
+
+
+## Gives the current tool's order on the block under a screen position (also used by
+## debug_shots.gd).
 func order_dig_at(screen_pos: Vector2) -> void:
 	_update_hover(screen_pos)
 	if not hover.hit:
 		return
-	var error: String = sim.order_dig(hover.block)
+	var tool: Dictionary = _tools[sim.tool()]
+	var error: String = sim.order(hover.block, hover.get("order_rise", Vector3i.ZERO))
 	if error.is_empty():
-		_say("Dig ordered", true)
+		_say("%s ordered" % tool.name, true)
 		_refresh_markers()
 	else:
-		_say("Can't dig: %s" % error, false)
+		_say("Can't %s: %s" % [tool.verb, error], false)
 		_refused_flash = 0.6
 
 
@@ -211,20 +321,26 @@ func _update_hover(screen_pos: Vector2) -> void:
 	var color := OK_COLOR if hover.get("dig_error", "").is_empty() else NOPE_COLOR
 	if _refused_flash > 0.0:
 		color = REFUSED_COLOR
+	# A ramp tool previews the ramp it would carve as a wedge, rising the way it would.
+	var rise: Vector3i = hover.get("order_rise", Vector3i.ZERO)
 	if view_2d:
-		slice.set_highlight(hover.hit, hover.get("cell", Vector2i.ZERO), color)
+		slice.set_highlight(hover.hit, hover.get("cell", Vector2i.ZERO), color, rise)
 		return
 	highlight.visible = hover.hit
 	if hover.hit:
+		highlight.mesh = _highlight_carve if rise != Vector3i.ZERO else _highlight_wedge
+		if rise == Vector3i.ZERO:
+			rise = hover.ramp
+		if rise == Vector3i.ZERO:
+			highlight.mesh = _highlight_box
 		highlight.position = Vector3(hover.block) + Vector3.ONE * 0.5
-		var rise: Vector3i = hover.ramp
-		highlight.mesh = _highlight_box if rise == Vector3i.ZERO else _highlight_wedge
 		highlight.rotation.y = atan2(rise.z, -rise.x)  # the wedge's -X high side towards the rise
+		_fit_under_cut(highlight, hover.block)
 		(highlight.mesh.material as StandardMaterial3D).albedo_color = color
 
 
 func _level_text() -> String:
-	var text := "Level %d" % slice.level()
+	var text := "Level %d" % sim.view_level()
 	if hover.hit:
 		var b: Vector3i = hover.block
 		var what: String = hover.kind.to_lower()
@@ -237,21 +353,61 @@ func _level_text() -> String:
 			1: what += " floor"
 			2: what += ", 1 level down"
 			_: what += ", %d levels down" % (hover.depth - 1)
-		text += "      click digs: %s (block %d, %d, %d)" % [what, b.x, b.y, b.z]
+		text += "      %s: %s (block %d, %d, %d)" % [_tools[sim.tool()].name, what, b.x, b.y, b.z]
 	return text
 
 
+## One marker per block with an order: a box, or a wedge for a ramp being dug or carved.
 func _refresh_markers() -> void:
 	for child in $Markers.get_children():
 		child.queue_free()
-	for block in sim.designated_blocks():
+	for mark in sim.order_marks():
 		var marker := MeshInstance3D.new()
-		var rise: Vector3i = sim.ramp_at(block)
-		marker.mesh = _marker_mesh if rise == Vector3i.ZERO else _marker_wedge
+		var rise: Vector3i = mark.rise
+		marker.mesh = _marker_carve if mark.carve else _marker_mesh if rise == Vector3i.ZERO else _marker_wedge
 		marker.rotation.y = atan2(rise.z, -rise.x)
 		marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		marker.position = Vector3(block) + Vector3.ONE * 0.5
+		marker.position = Vector3(mark.block) + Vector3.ONE * 0.5
+		marker.set_meta("block", mark.block)
+		_fit_under_cut(marker, mark.block)
 		$Markers.add_child(marker)
+
+
+## The tool bar, bottom left: one cell per tool, the current one lit.
+func _build_tool_hud() -> void:
+	for i in _tools.size():
+		var cell := PanelContainer.new()
+		var label := Label.new()
+		label.text = "%d  %s" % [i + 1, _tools[i].name]
+		label.add_theme_font_size_override("font_size", 15)
+		label.add_theme_color_override("font_outline_color", Color(0.13, 0.17, 0.22, 0.85))
+		cell.add_child(label)
+		tools.add_child(cell)
+	_update_tool_hud()
+
+
+func _update_tool_hud() -> void:
+	for i in tools.get_child_count():
+		var on := i == sim.tool()
+		var cell: PanelContainer = tools.get_child(i)
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(1, 0.86, 0.3, 0.85) if on else Color(0.1, 0.12, 0.16, 0.45)
+		style.set_corner_radius_all(4)
+		style.content_margin_left = 8
+		style.content_margin_right = 8
+		style.content_margin_top = 2
+		style.content_margin_bottom = 2
+		cell.add_theme_stylebox_override("panel", style)
+		var label: Label = cell.get_child(0)
+		label.add_theme_color_override("font_color", Color("1d232c") if on else Color("f4f1ea"))
+		label.add_theme_constant_override("outline_size", 0 if on else 5)
+
+
+## A copy of `material` drawn without the depth test.
+func _on_top(material: StandardMaterial3D) -> StandardMaterial3D:
+	var copy: StandardMaterial3D = material.duplicate()
+	copy.no_depth_test = true
+	return copy
 
 
 func _say(text: String, good: bool) -> void:

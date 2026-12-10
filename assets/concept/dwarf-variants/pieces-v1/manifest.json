@@ -1,0 +1,85 @@
+{
+  "subject": "B2 piece concepts for the male_v3 base (v3-b): tunic, beard, helmet; two candidate sets A and B; see prompts.md and ../ETUDE.md, section 'Pièces B2 : concepts'",
+  "date": "2026-12-10",
+  "tool": "tripo-cli 0.11.2, region ov, API https://openapi.tripo3d.ai/v3",
+  "price_reference": "https://developers.tripo3d.ai/en/pricing (read 2026-12-09): image-to-image banana 0.05 USD at 1K or less; 1 credit = 0.01 USD",
+  "cap_usd": "0.20 (concepts) + 0.05 of the 0.20 retexture test",
+  "balance_before_credits": 720,
+  "balance_after_credits": 695,
+  "total_credits": 25,
+  "endpoints": {
+    "image-to-image": {
+      "endpoint": "POST https://openapi.tripo3d.ai/v3/generation/image-to-image",
+      "model": "banana",
+      "output": "1024x1024 png"
+    }
+  },
+  "tasks": [
+    {
+      "name": "fit-a",
+      "file": "fit-a.png",
+      "endpoint": "image-to-image",
+      "input": "../base-v3/v3-b.png",
+      "prompt": "prompts.md#fit-a",
+      "task_id": "8dd8d3bb-904f-4de0-afee-254dd996140a",
+      "credits": 5,
+      "balance_after_credits": 715,
+      "status": "kept: body, hands, pose and face of v3-b unchanged; sleeveless muted red tunic with belt and side slits, mid-thigh; chunky ginger beard to the upper chest, ears visible; brass dome helmet with brim and headlamp down to the brow. Weak point: red tunic and ginger beard are close in hue at game zoom"
+    },
+    {
+      "name": "fit-b",
+      "file": "fit-b.png",
+      "endpoint": "image-to-image",
+      "input": "../base-v3/v3-b.png",
+      "prompt": "prompts.md#fit-b",
+      "task_id": "4542dde0-634f-44bd-91c1-53a3ce798d89",
+      "credits": 5,
+      "balance_after_credits": 710,
+      "status": "kept: body, hands, pose and face unchanged; teal tunic with short cap sleeves ending high on the upper arm, belt, mid-thigh; square dark brown beard; ochre hard hat with wide brim and big headlamp. Best contrast at game zoom"
+    },
+    {
+      "name": "pieces-a",
+      "file": "pieces-a.png",
+      "endpoint": "image-to-image",
+      "input": "fit-a.png",
+      "prompt": "prompts.md#pieces",
+      "task_id": "7b8fd1b7-2d65-422f-a8e8-76b17820151b",
+      "credits": 5,
+      "balance_after_credits": 705,
+      "status": "usable with a fix: helmet and tunic alone and faithful to fit-a; the beard keeps a skin-coloured nose on top that must be painted out before image-to-model; helmet seen slightly from below"
+    },
+    {
+      "name": "pieces-b",
+      "file": "pieces-b.png",
+      "endpoint": "image-to-image",
+      "input": "fit-b.png",
+      "prompt": "prompts.md#pieces",
+      "task_id": "ff46f70f-42ae-41b7-831b-48f156ac045a",
+      "credits": 5,
+      "balance_after_credits": 700,
+      "status": "partly faithful: helmet and beard match fit-b (the beard's sideburns turned into pointed tips); the tunic lost its cap sleeves and came out sleeveless, so it does not match fit-b"
+    },
+    {
+      "name": "guide-tunic-a",
+      "file": "guide-tunic-a.png",
+      "endpoint": "image-to-image",
+      "input": "image[1] ../base-v3/v3-b.png, image[2] fit-a.png",
+      "prompt": "prompts.md#guide-tunic-a",
+      "task_id": "76f0ba86-e473-443e-9abc-a370d4c0be36",
+      "credits": 5,
+      "balance_after_credits": 695,
+      "status": "kept: v3-b in tunic A only, bald, no beard, no helmet, belt and side slits; the guide image of the retexture test (../../../characters/pieces/tunic-a/manifest.json). Its hem sits lower than fit-a's, near the knees"
+    }
+  ],
+  "extra": {
+    "file": "game-zoom.png",
+    "what": "v3-b, fit-a, fit-b and miner-a reduced to 42 px (about the 35 px dwarf at game zoom 24), then enlarged x8 nearest; local ImageMagick, no spend"
+  },
+  "note": "No retry used. The user chose tunic A, beard B and helmet B; their crops went to image-to-model (assets/characters/pieces/<id>/manifest.json).",
+  "crops": {
+    "helmet-b-crop.png": "helmet B from pieces-b.png, background flattened to one colour, 800 px square, for image-to-model (assets/characters/pieces/helmet-b/)",
+    "beard-b-crop.png": "beard B from pieces-b.png, same treatment; the mouth opening between moustache and beard stays (a dark tan patch), not painted out (assets/characters/pieces/beard-b/)",
+    "tunic-a-crop.png": "tunic A with its belt from pieces-a.png, same treatment (assets/characters/pieces/tunic-a/)",
+    "tool": "local ImageMagick, no spend"
+  }
+}

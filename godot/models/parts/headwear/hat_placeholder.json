@@ -9,5 +9,5 @@
     {"id": "felt", "label": "Felt", "material": "felt", "palette": "cloth", "default": "#7a5a9e"},
     {"id": "band", "label": "Band", "material": "band", "palette": "leather", "default": "#553623"}
   ],
-  "hides": ["hair"]
+  "covers": ["hair_top"]
 }

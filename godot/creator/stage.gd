@@ -13,12 +13,14 @@ extends Node3D
 
 enum View { TURNTABLE, GAME, HANDS }
 
-## Game camera (camera_rig.gd and main.tscn).
-const GAME_PITCH := -35.264
+## Game camera: the game's own constants (camera_rig.gd), and its first yaw.
+const CameraRig := preload("res://camera_rig.gd")
+const GAME_PITCH := CameraRig.PITCH
 const GAME_YAW := -45.0
-const GAME_DISTANCE := 90.0
-const GAME_ZOOM_DEFAULT := 42.0
-const GAME_ZOOMS := [42.0, 30.0, 22.0, 12.0, 8.0]
+const GAME_DISTANCE := CameraRig.DISTANCE
+const GAME_ZOOM_DEFAULT := CameraRig.ZOOM_DEFAULT
+## The zoom menu (metres of view height): 42 shows the whole map, the game's default is among them.
+const GAME_ZOOMS := [42.0, 30.0, GAME_ZOOM_DEFAULT, 12.0, 8.0]
 ## Grass around the dwarf: cells from -GROUND to GROUND on both axes.
 const GROUND := 40
 const MARKER_SHADER := preload("res://dwarf_marker.gdshader")
@@ -192,7 +194,7 @@ func zoom(steps: int) -> void:
 		View.HANDS:
 			_hands_orbit.distance = clampf(_hands_orbit.distance / pow(1.12, steps), 0.25, 4.0)
 		View.GAME:
-			game_zoom = clampf(game_zoom / pow(1.15, steps), 8.0, 80.0)  # camera_rig.gd's limits
+			game_zoom = clampf(game_zoom / pow(CameraRig.ZOOM_STEP, steps), CameraRig.ZOOM_MIN, CameraRig.ZOOM_MAX)
 
 
 func turn_game(step: int) -> void:

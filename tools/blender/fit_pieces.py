@@ -1,0 +1,786 @@
+"""Fits the B2 pieces (tunic A with its belt, beard B, helmet B) to the male_v3 base and writes
+them into the creator's catalogue (README "Catalogue contract"). Headless:
+
+    blender -b --factory-startup -P tools/blender/fit_pieces.py                 # fit, check, write the retexture input
+    blender -b --factory-startup -P tools/blender/fit_pieces.py -- --finish     # also write the catalogue GLBs
+
+Reads the built base (godot/models/bases/male_v3/male_v3.glb, with its clips) and Tripo's
+downloads under assets/characters/pieces/<id>/source/ (left untouched).
+
+- Tunic A (skinned): Tripo's garment, scaled and placed over the torso in the bind pose, then
+  pushed out only where the body would come within TUNIC_CLEAR of it (each push spread over
+  PUSH_RADIUS so the cloth keeps its shape and its two faces move together). Its weights come
+  from the body (nearest face), blended over SKIRT_BLEND on the skirt so its faces and the slits'
+  edges move together. The belt is the tunic's own belt band lifted off it and thickened, with a
+  buckle frame; both take their weights from the tunic. The texture comes from the retexture
+  pass (`tripo model texture` on body + tunic + belt + buckle, guided by guide-tunic-a.png):
+  --finish takes the tunic, belt and buckle images of
+  assets/characters/pieces/tunic-a/retexture/model.glb (same triangles and UVs, checked), grows
+  their islands into the gutters, and writes the three as one mesh, a surface and colour zone
+  per material.
+- Beard B and helmet B (rigid, on Head): the helmet level and sized so it rests on the skull
+  with its brim just above the brows (ears free), the beard scaled and slid back onto the jaw
+  below the nose, and the two checked apart; their own Tripo textures, and a colour-zone mask each (hat and lamp; the beard's
+  hair, not the lips painted in its mouth recess).
+- Checks, every clip, every other frame: tunic, belt and buckle vertices inside the body's
+  regions the tunic does not cover; beard and helmet vertices inside the body, and body
+  vertices inside them, by piece and body region. Fails when a contact in idle or walk (on
+  screen most of the time) goes deeper than MAX_STILL_DEPTH; the other clips' contacts are
+  reported.
+"""
+
+import json
+import math
+import os
+import re
+import sys
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from base_masks import REGIONS, grow, hsv, region_of, save_png, triangle_texels  # noqa: E402
+
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+BASE_GLB = os.path.join(ROOT, "godot/models/bases/male_v3/male_v3.glb")
+PIECES = os.path.join(ROOT, "assets/characters/pieces")
+PARTS = os.path.join(ROOT, "godot/models/parts")
+PREVIEW = os.path.join(ROOT, "out/fit-pieces/fit_pieces.blend")  # the fitted scene, to look at
+CLIPS_JSON = os.path.join(ROOT, "godot/models/bases/male_v3/clips.json")  # height_m: model to metres
+RETEXTURE = os.path.join(PIECES, "tunic-a/retexture/model.glb")
+BLEED = 16  # texels the retextured islands are grown into their gutters
+MASK_SIZE = 1024
+
+# Tunic, model units (male_v3: 0.951 tall, crotch 0.230, knees 0.173, shoulders' top 0.665).
+TUNIC_TOP = 0.668  # top of the shoulder straps
+TUNIC_HEM = 0.175  # the hem (just above the knees, as in guide-tunic-a.png)
+TUNIC_DEPTH = 1.15  # front-to-back scale over the height's (the garment is flatter than him)
+TUNIC_WIDTH = 0.9  # side-to-side: narrower, so his hanging hands stay outside the skirt
+TUNIC_CLEAR = 0.006  # the cloth's inside stays this far off the skin in the bind pose
+PUSH_RADIUS = 0.06  # a push spreads this far, fading out
+# Regions the tunic hides: not the torso, whose shoulder tips and upper back show past its
+# straps and neckline (hidden, they would be holes).
+COVERS = ("hips",)
+SKIRT_TOP = 0.26  # below this the weights are smoothed (the skirt)
+SKIRT_BLEND = 0.05  # over this distance
+BELT_SPAN = (0.30, 0.445)  # Tripo's belt relief on the tunic, in fractions of the tunic's height
+BELT_OUT = 0.0015  # the belt's inside, off the tunic's own belt band
+BELT_THICK = 0.005
+BUCKLE = (0.07, 0.085, 0.012)  # width, height, depth of the buckle frame
+
+# Head pieces.
+HELMET_SCALE = 0.42  # Tripo's unit helmet: resting on the skull, its brim comes just above the brows
+HELMET_TILT = 0  # degrees forward: level, the lamp looking ahead, the back brim as low as the front
+HELMET_BRIM_MIN = 0.83  # the brim must clear the brows (their top at 0.825) so the eyes show
+HEAD_CLEAR = 0.003
+BEARD_TOP, BEARD_BOTTOM = 0.79, 0.50  # sideburn tips to the beard's point (fit-b)
+BEARD_BELOW_NOSE = 0.72  # body vertices above this (the nose, eyes) do not stop the beard
+BEARD_PUSH_RADIUS = 0.03
+# The lips painted in the beard's mouth recess (fitted, model units): kept out of the hair zone.
+LIP_Z, LIP_HALF_WIDTH, LIP_X_MAX = (0.672, 0.70), 0.045, 0.215
+# The headlamp: faces this near the helmet's front, this far above its brim (clear of the brim's
+# front edge), this near the middle.
+LAMP_DEPTH, LAMP_ABOVE, LAMP_HALF_WIDTH = 0.03, 0.04, 0.06
+
+STILL_CLIPS = ("idle", "walk")  # on screen most of the time: the gate
+# Deepest contact allowed in them; the other clips are reported. Measured 23 mm: a corner of
+# the hem inside the forward thigh at walk frame 26 (9 vertices, hidden by the leg).
+MAX_STILL_DEPTH = 0.025
+
+
+def log(*parts):
+    print("fit_pieces:", *parts, flush=True)
+
+
+def load_base():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=BASE_GLB, disable_bone_shape=True)
+    arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    body = next(o for o in bpy.data.objects if o.type == "MESH" and o.vertex_groups)
+    pick = next((o for o in bpy.data.objects if o.name.startswith("Pickaxe")), None)
+    if pick:
+        bpy.data.objects.remove(pick)
+    arm.data.pose_position = "REST"
+    bpy.context.view_layer.update()
+    names = {g.index: g.name for g in body.vertex_groups}
+    region = []
+    for v in body.data.vertices:
+        g = max(v.groups, key=lambda e: e.weight)
+        region.append(REGIONS[region_of(names[g.group]) - 1])
+    return arm, body, region
+
+
+def import_piece(pid, name):
+    path = os.path.join(PIECES, pid, "source/01-image-to-model/model.glb")
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=path)
+    new = [o for o in bpy.data.objects if o not in before]
+    mesh = next(o for o in new if o.type == "MESH")
+    for o in new:
+        if o is not mesh:
+            bpy.data.objects.remove(o)
+    mesh.data.transform(mesh.matrix_world)
+    mesh.parent = None
+    mesh.matrix_world = Matrix()
+    bm = bmesh.new()
+    bm.from_mesh(mesh.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)  # UVs stay per corner
+    bm.to_mesh(mesh.data)
+    bm.free()
+    mesh.name = mesh.data.name = name
+    return mesh
+
+
+def bbox(points):
+    lo = Vector((min(p.x for p in points), min(p.y for p in points), min(p.z for p in points)))
+    hi = Vector((max(p.x for p in points), max(p.y for p in points), max(p.z for p in points)))
+    return lo, hi
+
+
+def body_bvh(body):
+    """BVH of the body in the bind pose."""
+    me = body.data
+    return BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices[:] for p in me.polygons])
+
+
+def signed(bvh, p):
+    """Distance from `p` to the surface, negative behind it (inside), with the nearest point and
+    its normal."""
+    loc, normal, _, _ = bvh.find_nearest(p)
+    if loc is None:
+        return math.inf, None, None
+    d = p - loc
+    return math.copysign(d.length, d.dot(normal)), loc, normal
+
+
+RAYS = (Vector((0.31, 0.22, 1.0)).normalized(), Vector((-0.27, 0.41, -1.0)).normalized())
+
+
+def inside(bvh, p):
+    """Whether `p` is inside the closed surface in `bvh`: an odd number of crossings along both
+    of two rays (one ray through a gap of a nearly closed mesh cannot fool it)."""
+    for ray in RAYS:
+        crossings, at = 0, p
+        while True:
+            hit = bvh.ray_cast(at, ray)[0]
+            if hit is None:
+                break
+            crossings += 1
+            at = hit + ray * 1e-5
+        if crossings % 2 == 0:
+            return False
+    return True
+
+
+# --- Tunic ----------------------------------------------------------------------------------------
+
+
+def fit_tunic(body):
+    t = import_piece("tunic-a", "Tunic")
+    t.data.materials[0].name = "tunic"  # the colour zone's material (README, Catalogue contract)
+    lo, hi = bbox([v.co for v in t.data.vertices])
+    s = (TUNIC_TOP - TUNIC_HEM) / (hi.z - lo.z)
+    torso = [v.co for v in body.data.vertices if 0.3 < v.co.z < 0.5]
+    blo, bhi = bbox(torso)
+    centre = Vector(((blo.x + bhi.x) / 2, 0.0, 0.0))
+    m = (Matrix.Translation(Vector((centre.x, 0.0, TUNIC_HEM)))
+         @ Matrix.Diagonal((s * TUNIC_DEPTH, s * TUNIC_WIDTH, s, 1.0))
+         @ Matrix.Translation(-Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z))))
+    t.data.transform(m)
+    log(f"tunic: scaled {s:.4f} (x {s * TUNIC_DEPTH:.4f}, y {s * TUNIC_WIDTH:.4f}), hem at {TUNIC_HEM}, top at {TUNIC_TOP}")
+    bvh = body_bvh(body)
+    n, most = push_out(t, bvh, TUNIC_CLEAR, PUSH_RADIUS)
+    log(f"tunic: pushed {n} vertices out (at most {most * 1000:.0f} mm) to clear the skin by {TUNIC_CLEAR}")
+    return t
+
+
+def push_out(obj, bvh, clear, radius, rounds=6):
+    """Moves `obj`'s vertices out of the body: each vertex nearer than `clear` (or inside) wants
+    to go out along the body's normal to `clear`; every vertex then takes the largest such push
+    within `radius`, faded smoothly with distance, so the piece moves as a whole (both faces of
+    the cloth together) instead of taking the body's shape. Returns the number of vertices moved
+    and the largest move."""
+    verts = obj.data.vertices
+    start = [v.co.copy() for v in verts]
+    for _ in range(rounds):
+        want = {}
+        for v in verts:
+            d, loc, normal = signed(bvh, v.co)
+            if d < clear:
+                want[v.index] = normal * (clear - d)
+        if not want:
+            break
+        kd = KDTree(len(want))
+        for i in want:
+            kd.insert(verts[i].co, i)
+        kd.balance()
+        moves = []
+        for v in verts:
+            best = Vector()
+            for co, i, dist in kd.find_range(v.co, radius):
+                f = 1.0 - dist / radius
+                push = want[i] * (f * f * (3 - 2 * f))
+                if push.length > best.length:
+                    best = push
+            moves.append(best)
+        for v, mv in zip(verts, moves):
+            v.co += mv
+    shifts = [(v.co - c).length for v, c in zip(verts, start)]
+    return sum(1 for d in shifts if d > 1e-5), max(shifts)
+
+
+def build_belt(tunic):
+    """The belt: the tunic's outer face over its own belt relief (BELT_SPAN), lifted BELT_OUT off
+    it and given BELT_THICK, with a buckle frame on its front; two objects of their own (their
+    own colours and texture islands)."""
+    z0, z1 = (TUNIC_HEM + f * (TUNIC_TOP - TUNIC_HEM) for f in BELT_SPAN)
+    z = (z0 + z1) / 2
+    bm = bmesh.new()
+    bm.from_mesh(tunic.data)
+    bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, z0),
+                           plane_no=(0, 0, 1), clear_inner=True)
+    bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, z1),
+                           plane_no=(0, 0, 1), clear_outer=True)
+    xs = [v.co.x for v in bm.verts]
+    cx = (min(xs) + max(xs)) / 2
+    inner = []
+    for f in bm.faces:
+        c = f.calc_center_median()
+        if f.normal.x * (c.x - cx) + f.normal.y * c.y < 0:
+            inner.append(f)
+    bmesh.ops.delete(bm, geom=inner, context="FACES")
+    bm.normal_update()
+    for v in bm.verts:
+        v.co += v.normal * BELT_OUT
+    belt = new_object("Belt", bm)
+    solid = belt.modifiers.new("thickness", "SOLIDIFY")
+    solid.thickness = BELT_THICK
+    solid.offset = 1.0
+    select_only(belt)
+    bpy.ops.object.modifier_apply(modifier=solid.name)
+    bpy.ops.object.shade_smooth_by_angle(angle=math.radians(50))
+    # Buckle: a square frame of four bars on the front of the band.
+    front = max(v.co.x for v in belt.data.vertices if abs(v.co.y) < BUCKLE[0] / 2)
+    w, h, d = BUCKLE
+    bar = 0.012
+    bm = bmesh.new()
+    for (ya, yb, za, zb) in ((-w / 2, w / 2, h / 2 - bar, h / 2), (-w / 2, w / 2, -h / 2, -h / 2 + bar),
+                             (-w / 2, -w / 2 + bar, -h / 2, h / 2), (w / 2 - bar, w / 2, -h / 2, h / 2)):
+        box = bmesh.ops.create_cube(bm, size=1.0)["verts"]
+        bmesh.ops.transform(bm, verts=box, matrix=Matrix.Translation(
+            Vector((front + d / 2 - 0.002, (ya + yb) / 2, z + (za + zb) / 2)))
+            @ Matrix.Diagonal((d, yb - ya, zb - za, 1.0)))
+    buckle = new_object("Buckle", bm)
+    for o in (belt, buckle):
+        uv_unwrap(o)
+        o.data.materials.append(bpy.data.materials.new(o.name.lower()))
+    log(f"belt: band at z {z0:.3f}..{z1:.3f}, {len(belt.data.polygons)} faces; buckle {w}x{h}")
+    return belt, buckle
+
+
+def new_object(name, bm):
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    obj = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def uv_unwrap(obj):
+    select_only(obj)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.02)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def attach(obj, arm, bone):
+    """Parents `obj` rigidly to `bone`, keeping where it is in the bind pose."""
+    world = obj.matrix_world.copy()
+    obj.parent = arm
+    obj.parent_type = "BONE"
+    obj.parent_bone = bone
+    bpy.context.view_layer.update()
+    obj.matrix_world = world
+
+
+def select_only(obj):
+    for o in bpy.context.scene.objects:
+        o.select_set(o is obj)
+    bpy.context.view_layer.objects.active = obj
+
+
+def skin_to(obj, source, arm, smooth_below=None):
+    """Weights from `source` (nearest face, interpolated), at most 4 per vertex. Under
+    `smooth_below` (the skirt) each vertex then takes the distance-weighted mean of its
+    neighbours' within SKIRT_BLEND, more so the lower it is, so the skirt's inner and outer faces
+    and the two sides of a slit move together and the legs' weights blend across it."""
+    select_only(obj)
+    obj.vertex_groups.clear()
+    for g in source.vertex_groups:
+        obj.vertex_groups.new(name=g.name)
+    dt = obj.modifiers.new("weights", "DATA_TRANSFER")
+    dt.object = source
+    dt.use_vert_data = True
+    dt.data_types_verts = {"VGROUP_WEIGHTS"}
+    dt.vert_mapping = "POLYINTERP_NEAREST"
+    dt.layers_vgroup_select_src = "ALL"
+    dt.layers_vgroup_select_dst = "NAME"
+    bpy.ops.object.modifier_apply(modifier=dt.name)
+    if smooth_below is not None:
+        verts = obj.data.vertices
+        w = np.zeros((len(verts), len(obj.vertex_groups)))
+        for v in verts:
+            for e in v.groups:
+                w[v.index, e.group] = e.weight
+        kd = KDTree(len(verts))
+        for v in verts:
+            kd.insert(v.co, v.index)
+        kd.balance()
+        for _ in range(3):
+            new = w.copy()
+            for v in verts:
+                if v.co.z >= smooth_below:
+                    continue
+                near = kd.find_range(v.co, SKIRT_BLEND)
+                f = np.array([1.0 - d / SKIRT_BLEND for _, _, d in near])
+                mean = (w[[i for _, i, _ in near]] * f[:, None]).sum(0) / f.sum()
+                t = min(1.0, (smooth_below - v.co.z) / 0.03)  # eases in below the waist
+                new[v.index] = (1 - t) * w[v.index] + t * mean
+            w = new
+        for g in obj.vertex_groups:
+            col = w[:, g.index]
+            for i in np.nonzero(col > 1e-4)[0]:
+                g.add([int(i)], float(col[i]), "REPLACE")
+            for i in np.nonzero(col <= 1e-4)[0]:
+                g.remove([int(i)])
+    bpy.ops.object.vertex_group_limit_total(limit=4)
+    bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+    used = {e.group for v in obj.data.vertices for e in v.groups if e.weight > 0}
+    for g in [g for g in obj.vertex_groups if g.index not in used]:
+        obj.vertex_groups.remove(g)
+    obj.parent = arm
+    mod = obj.modifiers.new("Armature", "ARMATURE")
+    mod.object = arm
+
+
+# --- Head pieces -----------------------------------------------------------------------------------
+
+
+def head_points(body, region, below=None):
+    pts = [v.co.copy() for v, r in zip(body.data.vertices, region) if r == "head"]
+    return [p for p in pts if below is None or p.z < below]
+
+
+def fit_helmet(body, region):
+    """Sizes the helmet by HELMET_SCALE, tips it HELMET_TILT forward, centres it fore and aft on the
+    cranium and lowers it until a head vertex comes within HEAD_CLEAR of its shell. Fails if the
+    brim then hides the brows."""
+    h = import_piece("helmet-b", "Helmet")
+    lo, hi = bbox([v.co for v in h.data.vertices])
+    shape = (Matrix.Rotation(math.radians(HELMET_TILT), 4, "Y") @ Matrix.Scale(HELMET_SCALE, 4)
+             @ Matrix.Translation(-Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z))))
+    h.data.transform(shape)
+    pts = [v.co.copy() for v in h.data.vertices]
+    bvh = BVHTree.FromPolygons(pts, [p.vertices[:] for p in h.data.polygons])
+    reach = 0.25 * HELMET_SCALE * (hi.x - lo.x)
+    head = head_points(body, region)
+    skull = [p for p in head if p.z > 0.84]
+    cx = (min(p.x for p in skull) + max(p.x for p in skull)) / 2
+    z = first_contact(bvh, [p for p in head if p.z > 0.70], lambda z: Vector((cx, 0.0, z)), 1.0, 0.6)
+    h.data.transform(Matrix.Translation(Vector((cx, 0.0, z))))
+    front = min(v.co.z for v in h.data.vertices if v.co.x > cx + reach)
+    back = min(v.co.z for v in h.data.vertices if v.co.x < cx - reach)
+    log(f"helmet: scale {HELMET_SCALE}, tipped {HELMET_TILT} deg forward, centred on the cranium, "
+        f"rests on the skull with its brim at {front:.3f} in front, {back:.3f} behind")
+    if front < HELMET_BRIM_MIN:
+        sys.exit(f"fit_pieces: FAILED: the helmet's brim comes down to {front:.3f}, over the brows")
+    return h
+
+
+def fit_beard(body):
+    """Scales the beard to BEARD_TOP..BEARD_BOTTOM and slides it back from in front of the face
+    until the jaw or chest comes within HEAD_CLEAR of it (the nose and above do not stop it: its
+    sideburns pass beside the cheeks to the ears), then pushes it out of the face where it is
+    nearer than that."""
+    b = import_piece("beard-b", "Beard")
+    lo, hi = bbox([v.co for v in b.data.vertices])
+    s = (BEARD_TOP - BEARD_BOTTOM) / (hi.z - lo.z)
+    b.data.transform(Matrix.Translation(Vector((0.0, 0.0, BEARD_BOTTOM))) @ Matrix.Scale(s, 4)
+                     @ Matrix.Translation(-Vector((hi.x, (lo.y + hi.y) / 2, lo.z))))
+    bvh = BVHTree.FromPolygons([v.co for v in b.data.vertices], [p.vertices[:] for p in b.data.polygons])
+    near = [v.co.copy() for v in body.data.vertices
+            if BEARD_BOTTOM - 0.05 < v.co.z < BEARD_BELOW_NOSE and abs(v.co.y) < 0.2]
+    x = first_contact(bvh, near, lambda x: Vector((x, 0.0, 0.0)), 0.6, -0.2)
+    b.data.transform(Matrix.Translation(Vector((x, 0.0, 0.0))))
+    n, most = push_out(b, body_bvh(body), HEAD_CLEAR, BEARD_PUSH_RADIUS)
+    lo, hi = bbox([v.co for v in b.data.vertices])
+    log(f"beard: scale {s:.3f}: front at {hi.x:.3f}, back at "
+        f"{lo.x:.3f}; {n} vertices pushed off the face (at most {most * 1000:.0f} mm)")
+    return b
+
+
+def pieces_clash(a, b):
+    """Vertices of either piece inside the other, or nearer it than HEAD_CLEAR."""
+    def bvh(o):
+        return BVHTree.FromPolygons([v.co for v in o.data.vertices], [p.vertices[:] for p in o.data.polygons])
+    n = 0
+    for one, other in ((a, b), (b, a)):
+        tree = bvh(other)
+        n += sum(1 for v in one.data.vertices
+                 if tree.find_nearest(v.co)[3] < HEAD_CLEAR or inside(tree, v.co))
+    return n
+
+
+def first_contact(piece_bvh, points, offset, start, stop):
+    """Moves a piece (its BVH, at `offset(t)`) from t = `start` towards `stop` and returns the
+    last t at which every point is still HEAD_CLEAR away from its surface. Steps of 4 mm, then
+    0.5 mm, are under twice HEAD_CLEAR, so no point can cross a surface between two clear steps,
+    however thin the shell (10 mm steps let the skull pass through the helmet's crown). The
+    distance is unsigned: Tripo's normals are not reliable inside the helmet, and a signed test
+    stopped it 25 mm above the skull."""
+    def clear(t):
+        off = offset(t)
+        return all(piece_bvh.find_nearest(p - off)[3] >= HEAD_CLEAR for p in points)
+    sign = 1 if stop > start else -1
+    t = start
+    for step in (0.004, 0.0005):
+        while (stop - t) * sign > 0 and clear(t + sign * step):
+            t += sign * step
+    if not clear(start) or (stop - t) * sign <= 0.0015:
+        sys.exit(f"fit_pieces: no contact between {start} and {stop}")
+    return t
+
+
+# --- Checks ------------------------------------------------------------------------------------
+
+
+def posed_body(body, depsgraph):
+    ev = body.evaluated_get(depsgraph)
+    me = ev.to_mesh()
+    co = [body.matrix_world @ v.co for v in me.vertices]
+    polys = [p.vertices[:] for p in me.polygons]
+    ev.to_mesh_clear()
+    return co, polys
+
+
+def check_clips(arm, body, region, tunic_parts, head_parts, head_bone="Head", body_in=True):
+    """Every clip, every other frame (idle every 20th): see the module doc. Logs, per kind of
+    contact ("Tunic in thighs", "hands in Beard" ...), its most vertices in one frame and its
+    deepest one, over all clips and over STILL_CLIPS; returns the deepest in STILL_CLIPS.
+    `body_in=False` skips the body-in-head-piece test, which needs closed head pieces (an open
+    shell, such as hair, counts the head under it as inside)."""
+    worst = {}  # (kind, "all" | "still") -> [most vertices, clip, frame, deepest, clip, frame]
+    arm.data.pose_position = "POSE"
+    rest_head = arm.data.bones[head_bone].matrix_local
+    aw = arm.matrix_world
+
+    def note(found, clip, frame):
+        for key, depths in found.items():
+            for scope in ("all", "still") if clip in STILL_CLIPS else ("all",):
+                w = worst.setdefault((key, scope), [0, "", 0, 0.0, "", 0])
+                if len(depths) > w[0]:
+                    w[0:3] = [len(depths), clip, frame]
+                if max(depths) > w[3]:
+                    w[3:6] = [max(depths), clip, frame]
+
+    for action in bpy.data.actions:
+        clip = action.name.split(".")[0]
+        if clip not in ("idle", "walk", "dig", "climb_up", "climb_down", "ramp_up", "ramp_down"):
+            continue
+        arm.animation_data.action = action
+        if getattr(action, "slots", None):
+            arm.animation_data.action_slot = action.slots[0]
+        f0, f1 = map(round, action.frame_range)
+        step = 2 if clip != "idle" else 20
+        for f in range(f0, f1 + 1, step):
+            bpy.context.scene.frame_set(f)
+            dg = bpy.context.evaluated_depsgraph_get()
+            co, polys = posed_body(body, dg)
+            bvh_all = BVHTree.FromPolygons(co, polys)
+            found = {}
+
+            for part in tunic_parts:  # only uncovered regions count: the covered ones are hidden
+                ev = part.evaluated_get(dg)
+                for v in ev.to_mesh().vertices:
+                    p = part.matrix_world @ v.co
+                    loc, normal, face, dist = bvh_all.find_nearest(p)
+                    where = region[polys[face][0]]
+                    if where not in COVERS and dist > 0.002 and inside(bvh_all, p):
+                        found.setdefault(f"{part.name} in {where}", []).append(dist)
+                ev.to_mesh_clear()
+            # Rest (world) to posed (world), carried by the head bone.
+            pose = aw @ arm.pose.bones[head_bone].matrix @ rest_head.inverted() @ aw.inverted()
+            for part in head_parts:
+                pts = [pose @ v.co for v in part.data.vertices]
+                bvh_p = BVHTree.FromPolygons(pts, [p.vertices[:] for p in part.data.polygons])
+                for p in pts:
+                    loc, normal, face, dist = bvh_all.find_nearest(p)
+                    if dist > 0.002 and inside(bvh_all, p):
+                        found.setdefault(f"{part.name} in {region[polys[face][0]]}", []).append(dist)
+                centre = sum(pts, Vector()) / len(pts)
+                for i, p in enumerate(co if body_in else ()):
+                    if (p - centre).length < 0.4:
+                        d = bvh_p.find_nearest(p)[3]
+                        if d > 0.002 and inside(bvh_p, p):
+                            found.setdefault(f"{region[i]} in {part.name}", []).append(d)
+            note(found, clip, f - f0)
+        log(f"{clip}: checked frames {f0}-{f1} every {step}")
+    arm.data.pose_position = "REST"
+    bpy.context.view_layer.update()
+    for scope, title in (("all", "every clip"), ("still", " and ".join(STILL_CLIPS))):
+        log(f"contacts, {title}:")
+        rows = sorted(((k, w) for (k, sc), w in worst.items() if sc == scope), key=lambda e: -e[1][3])
+        for key, (n, c, f, d, dc, df) in rows:
+            log(f"  {key}: up to {n} vertices ({c} frame {f}), {d * 1000:.0f} mm deep ({dc} frame {df})")
+        if not rows:
+            log("  none")
+    return max((w[3] for (k, sc), w in worst.items() if sc == "still"), default=0.0)
+
+
+def main():
+    args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    arm, body, region = load_base()
+    tunic = fit_tunic(body)
+    belt, buckle = build_belt(tunic)
+    helmet = fit_helmet(body, region)
+    beard = fit_beard(body)
+    clash = pieces_clash(helmet, beard)
+    if clash:
+        sys.exit(f"fit_pieces: FAILED: helmet and beard go into each other ({clash} vertices)")
+    log("helmet and beard: apart (both on Head, so in every frame)")
+    skin_to(tunic, body, arm, SKIRT_TOP)
+    for o in (belt, buckle):  # they move with the tunic under them
+        skin_to(o, tunic, arm)
+    out = os.path.join(PIECES, "tunic-a/fitted")
+    os.makedirs(out, exist_ok=True)
+    export_static([body, tunic, belt, buckle], os.path.join(out, "body_tunic_belt.glb"))
+    for o in (helmet, beard):
+        attach(o, arm, "Head")
+    os.makedirs(os.path.dirname(PREVIEW), exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=PREVIEW, copy=True)
+    log("wrote", os.path.relpath(PREVIEW, ROOT))
+    if check_clips(arm, body, region, [tunic, belt, buckle], [helmet, beard]) > MAX_STILL_DEPTH:
+        sys.exit("fit_pieces: FAILED: pieces go through the body (see above)")
+    log("checks OK")
+    if "--finish" in args:
+        finish(arm, body, tunic, belt, buckle, helmet, beard)
+
+
+def export_static(objs, path):
+    """The objects as static meshes in the bind pose (no skeleton), for `tripo model texture`."""
+    copies = []
+    for o in objs:
+        c = o.copy()
+        c.data = o.data.copy()
+        c.parent = None
+        c.modifiers.clear()
+        c.vertex_groups.clear()
+        bpy.context.scene.collection.objects.link(c)
+        copies.append(c)
+    for c in copies:
+        c.select_set(True)
+    for o in bpy.context.scene.objects:
+        o.select_set(o in copies)
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True,
+                              export_animations=False, export_skins=False, export_yup=True,
+                              export_apply=False, export_materials="EXPORT")
+    for c in copies:
+        bpy.data.objects.remove(c)
+    log("wrote", os.path.relpath(path, ROOT))
+
+
+# --- Catalogue ---------------------------------------------------------------------------------
+
+
+def finish(arm, body, tunic, belt, buckle, helmet, beard):
+    """Writes the three pieces into godot/models/parts/ (README, Catalogue contract)."""
+    retextured = retexture_images([tunic, belt, buckle])
+    for o in (tunic, belt, buckle):
+        use_texture(o, retextured[o.name])
+    # One mesh, a surface per material: the creator tints a skinned piece mesh by mesh, each
+    # needing every zone of the piece.
+    for o in bpy.context.scene.objects:
+        o.select_set(o in (tunic, belt, buckle))
+    bpy.context.view_layer.objects.active = tunic
+    bpy.ops.object.join()
+    export_glb([arm, tunic], os.path.join(PARTS, "top/tunic_a.glb"), skins=True)
+    write_sidecar("top/tunic_a.json", {
+        "name": "Belted tunic", "slot": "top", "mode": "skinned", "bases": ["male_v3"],
+        "colours": [
+            {"id": "cloth", "label": "Tunic", "material": "tunic", "palette": "cloth"},
+            {"id": "belt", "label": "Belt", "material": "belt", "palette": "leather"},
+            {"id": "buckle", "label": "Buckle", "material": "buckle", "palette": "metal"},
+        ],
+        "covers": list(COVERS),
+    })
+    scale = json.load(open(CLIPS_JSON))["height_m"] / model_height(body)
+    joint = arm.data.bones["Head"].head_local
+    front = max(v.co.x for v in helmet.data.vertices)
+    above = min(v.co.z for v in helmet.data.vertices) + LAMP_ABOVE
+    lamp = lambda f: f.center.x > front - LAMP_DEPTH and f.center.z > above and abs(f.center.y) < LAMP_HALF_WIDTH
+    paint = lambda hue, sat, val: (sat > 0.3) & (val > 0.15)  # not the lamp's glass or the slots
+    write_rigid(helmet, "headwear/helmet_b", scale, joint, mask={
+        "r": (lambda f: not lamp(f), paint),
+        "g": (lamp, paint),
+    })
+    write_sidecar("headwear/helmet_b.json", {
+        "name": "Hard hat with lamp", "slot": "headwear", "mode": "rigid", "bone": "Head",
+        "bases": ["male_v3"], "mask": "helmet_b_mask.png",
+        "colours": [
+            {"id": "shell", "label": "Hat", "channel": "r", "palette": "cloth"},
+            {"id": "lamp", "label": "Lamp", "channel": "g", "palette": "metal"},
+        ],
+        "covers": ["hair_top", "hair_sides"],  # README, Head layers: hair below the brim shows
+    })
+    lip = lambda f: (abs(f.center.y) < LIP_HALF_WIDTH and LIP_Z[0] < f.center.z < LIP_Z[1]
+                     and f.center.x < LIP_X_MAX and f.normal.x > 0.3)
+    write_rigid(beard, "beard/beard_b", scale, joint, mask={"r": (lambda f: not lip(f), None)})
+    write_sidecar("beard/beard_b.json", {
+        "name": "Square beard", "slot": "beard", "mode": "rigid", "bone": "Head",
+        "bases": ["male_v3"], "mask": "beard_b_mask.png",
+        "colours": [{"id": "hair", "label": "Beard", "channel": "r", "shared": "beard"}],
+    })
+
+
+def model_height(body):
+    zs = [v.co.z for v in body.data.vertices]
+    return max(zs) - min(zs)
+
+
+def retexture_images(objs):
+    """The retexture pass's image for each of `objs`, its islands grown BLEED texels into the
+    black gutters Tripo leaves. Tripo kept our triangles and UVs (normalising only the
+    positions, which are not used): checked here, the UVs of every triangle's corners."""
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=RETEXTURE)
+    new = [o for o in bpy.data.objects if o not in before]
+    out = {}
+    for o in objs:
+        # Our export named the copies "Tunic.001" ...; Tripo's GLB calls them "Tunic_001".
+        src = next((n for n in new if n.type == "MESH" and re.split(r"[._]", n.name)[0] == o.name), None)
+        if src is None:
+            sys.exit(f"fit_pieces: no {o.name} in {os.path.relpath(RETEXTURE, ROOT)}")
+        if uv_corners(o) != uv_corners(src):
+            sys.exit(f"fit_pieces: {o.name}: the retexture's faces or UVs differ from ours")
+        node = next(n for n in src.data.materials[0].node_tree.nodes if n.type == "TEX_IMAGE")
+        img = node.image
+        w, h = img.size
+        px = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)
+        if w != h:
+            sys.exit(f"fit_pieces: {o.name}: texture {w}x{h} is not square")
+        covered = uv_coverage(o, w)
+        px[..., :3] = grow(px[..., :3], covered, BLEED)
+        bled = bpy.data.images.new(f"{o.name.lower()}_a", w, h, alpha=False)
+        bled.pixels = px.ravel()
+        bled.pack()
+        out[o.name] = bled
+        log(f"{o.name}: retextured {w}x{h}, {covered.mean() * 100:.0f} % of it in islands, grown {BLEED} texels")
+    for n in new:
+        bpy.data.objects.remove(n)
+    return out
+
+
+def uv_corners(obj):
+    """Each triangle's corner UVs (to 1e-4), sorted: Tripo reorders them (and the GLB it gets
+    holds triangles)."""
+    me = obj.data
+    me.calc_loop_triangles()
+    uv = me.uv_layers.active.data
+    return sorted(tuple(sorted(tuple(round(c, 4) for c in uv[i].uv) for i in t.loops))
+                  for t in me.loop_triangles)
+
+
+def uv_coverage(obj, size, keep=None):
+    """Texels of a size x size grid inside `obj`'s UV triangles (of the faces `keep` accepts)."""
+    me = obj.data
+    me.calc_loop_triangles()
+    uv = me.uv_layers.active.data
+    out = np.zeros((size, size), dtype=bool)
+    for tri in me.loop_triangles:
+        if keep and not keep(me.polygons[tri.polygon_index]):
+            continue
+        texels = triangle_texels([uv[i].uv[:] for i in tri.loops], size)
+        if texels is not None:
+            area, inside, _, _ = texels
+            out[area] |= inside
+    return out
+
+
+def use_texture(obj, image):
+    """`obj`'s one material, named as before (its colour zone), shows `image`."""
+    m = obj.data.materials[0]
+    nodes = m.node_tree.nodes
+    bsdf = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
+    tex = nodes.new("ShaderNodeTexImage")
+    tex.image = image
+    m.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.85
+    bsdf.inputs["Metallic"].default_value = 0.0
+
+
+def write_rigid(obj, stem, scale, joint, mask, image_format="AUTO"):
+    """`obj` (in the base's bind pose, model units) as a rigid piece about `joint`: turned so the
+    model's forward (+X) becomes -Y (Godot's +Z after the glTF export) and scaled to metres
+    (README, Catalogue contract; as build_creator_placeholders.py), its one material named after
+    the piece. `mask`: channel -> (face test on `obj`'s faces, test on its texture's (hue,
+    saturation, value) arrays or None), written as <stem>_mask.png in the texture's UV space."""
+    c = obj.copy()
+    c.data = obj.data.copy()
+    c.parent = None
+    c.matrix_world = Matrix()
+    bpy.context.scene.collection.objects.link(c)
+    c.data.transform(Matrix.Rotation(-math.pi / 2, 4, "Z") @ Matrix.Scale(scale, 4) @ Matrix.Translation(-joint))
+    name = os.path.basename(stem)
+    c.name = c.data.name = c.data.materials[0].name = name
+    image = next(n for n in c.data.materials[0].node_tree.nodes if n.type == "TEX_IMAGE").image
+    w, h = image.size
+    px = np.array(image.pixels[:], dtype=np.float32).reshape(h, w, 4)[..., :3]
+    pick = ((np.arange(MASK_SIZE) + 0.5) * h / MASK_SIZE).astype(int)  # nearest texel
+    hue, sat, val = hsv(px[np.ix_(pick, pick)])
+    rgb = np.zeros((MASK_SIZE, MASK_SIZE, 3), dtype=np.float32)
+    for ch, (face_test, texel_test) in mask.items():
+        on = uv_coverage(obj, MASK_SIZE, keep=face_test)
+        if texel_test:
+            on &= texel_test(hue, sat, val)
+        rgb[..., "rgb".index(ch)] = on
+        log(f"{name}: mask {ch} on {on.mean() * 100:.1f} % of the texels")
+    rgb = grow(rgb, uv_coverage(obj, MASK_SIZE), 4)  # past the islands' edges, for filtering
+    os.makedirs(os.path.dirname(os.path.join(PARTS, stem)), exist_ok=True)
+    save_png(os.path.join(PARTS, f"{stem}_mask.png"), rgb)
+    export_glb([c], os.path.join(PARTS, f"{stem}.glb"), skins=False, image_format=image_format)
+    bpy.data.objects.remove(c)
+
+
+def export_glb(objs, path, skins, image_format="AUTO"):
+    """As build_creator_placeholders.export: no animations, rest-pose armature, 4 influences.
+    `image_format`: the glTF exporter's (AUTO keeps a JPEG a JPEG; an edited, packed image goes
+    out as PNG unless this says JPEG)."""
+    for o in bpy.context.scene.objects:
+        o.select_set(o in objs)
+    bpy.context.view_layer.objects.active = objs[0]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    bpy.ops.export_scene.gltf(
+        filepath=path, export_format="GLB", use_selection=True, export_animations=False,
+        export_skins=skins, export_def_bones=False, export_rest_position_armature=True,
+        export_reset_pose_bones=True, export_influence_nb=4, export_materials="EXPORT",
+        export_yup=True, export_apply=False, export_cameras=False, export_lights=False,
+        export_extras=False, export_image_format=image_format)
+    log("wrote", os.path.relpath(path, ROOT))
+
+
+def write_sidecar(rel, fields):
+    path = os.path.join(PARTS, rel)
+    with open(path, "w") as f:
+        json.dump({"format": 1, **fields}, f, indent=2)
+        f.write("\n")
+    log("wrote", os.path.relpath(path, ROOT))
+
+
+if __name__ == "__main__":
+    main()

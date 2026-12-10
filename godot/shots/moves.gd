@@ -4,6 +4,14 @@ extends RefCounted
 ## `ramp/`, contact sheets beside them).
 
 const ShotKit := preload("res://shots/kit.gd")
+## The jump check: the most the dwarf may move in one frame is a speed limit times the frame
+## time, plus JUMP_SLACK. Walks and ramps (under 2 m/s) keep WALK_SPEED_LIMIT. A climb's limit is
+## its path's own peak speed (dwarf_view.gd `climb_peak_speed`: about 8 m/s in climb_down's drop)
+## times CLIMB_MARGIN, so it never sits on the real speed, while a teleport (a block or more)
+## stays far above it.
+const WALK_SPEED_LIMIT := 5.0
+const CLIMB_MARGIN := 1.5
+const JUMP_SLACK := 0.02
 
 var kit: ShotKit
 var main: Node3D
@@ -167,6 +175,8 @@ func _capture_moves(name: String, kinds: Array, dt: float, clip: float, rise := 
 	var next := 0.0
 	var after := -1.0  # game seconds since the dwarf left `kinds`
 	var prev: Vector3 = main.dwarf.position
+	var prev_limit := _speed_limit(mv)
+	var worst := 0.0  # the largest step, as a fraction of its limit
 	print("shots: %s: %s from %s to %s caught at %.0f%%" % [name, mv.kind, mv.from, mv.to, 100.0 * mv.progress])
 	while true:
 		var view := ""
@@ -187,12 +197,18 @@ func _capture_moves(name: String, kinds: Array, dt: float, clip: float, rise := 
 		var frame_dt := kit.node.get_process_delta_time()
 		clock += frame_dt
 		var pos: Vector3 = main.dwarf.position
-		if pos.distance_to(prev) > 5.0 * frame_dt + 0.02:
+		mv = main.sim.dwarf_move(0)
+		# The frame may end one move and start the next: the faster of the two bounds it.
+		var speed_limit := _speed_limit(mv)
+		var limit := maxf(prev_limit, speed_limit) * frame_dt + JUMP_SLACK
+		worst = maxf(worst, pos.distance_to(prev) / limit)
+		if pos.distance_to(prev) > limit:
 			Engine.time_scale = 1.0
-			kit.fail("%s: the dwarf jumped %.2f m in one frame (%s to %s)" % [name, pos.distance_to(prev), prev, pos])
+			kit.fail("%s: the dwarf jumped %.3f m in one frame of %.4f s, over the %.3f m limit (%s to %s)" % [
+				name, pos.distance_to(prev), frame_dt, limit, prev, pos])
 			return "failed"
 		prev = pos
-		mv = main.sim.dwarf_move(0)
+		prev_limit = speed_limit
 		if mv.kind in kinds:
 			if mv.kind.begins_with("climb") and mv.progress < 0.05 and pos.distance_to(mv.from) > 0.1:
 				Engine.time_scale = 1.0
@@ -222,8 +238,16 @@ func _capture_moves(name: String, kinds: Array, dt: float, clip: float, rise := 
 		for i in list.size():
 			list[i].save_png(kit.out_dir.path_join("ramp/%s_%s_%02d.png" % [name, view, i]))
 		kit.save_sheet("%s_%s" % [name, view], list, -1)
-	print("shots: %s: %d frames per camera, %.2f game seconds" % [name, frames.game.size(), clock])
+	print("shots: %s: %d frames per camera, %.2f game seconds, largest step %.0f%% of its limit" % [
+		name, frames.game.size(), clock, 100.0 * worst])
 	return "ok"
+
+
+## The jump check's speed limit during `mv` (a TerrierSim.dwarf_move), in m/s.
+func _speed_limit(mv: Dictionary) -> float:
+	if mv.kind.begins_with("climb"):
+		return main.dwarf.climb_peak_speed(mv.kind, mv.seconds) * CLIMB_MARGIN
+	return WALK_SPEED_LIMIT
 
 
 ## Turns the camera (90 degree steps) until no terrain hides `point`, at most a full turn.

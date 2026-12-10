@@ -1,0 +1,24 @@
+{
+  "subject": "Beard B (full chunky square beard, dark brown, big moustache) for the male_v3 base: Tripo model from the clean crop, fitted rigidly on Head in Blender",
+  "date": "2026-12-10",
+  "tool": "tripo-cli 0.11.2, region ov",
+  "cap_usd": 1.4,
+  "cap_note": "1.40 USD for the three B2 pieces together (tunic-a, beard-b, helmet-b)",
+  "fitted_by": "tools/blender/fit_pieces.py (README, Pieces for male_v3)",
+  "catalogue": "godot/models/parts/beard/beard_b.glb, beard_b.json, beard_b_mask.png",
+  "tasks": [
+    {
+      "name": "image to model",
+      "input": "../../../concept/dwarf-variants/pieces-v1/beard-b-crop.png",
+      "command": "tripo make beard-b-crop.png --model H3.1 -p smart_low_poly=true -p face_limit=2500 -p texture=true -p pbr=false",
+      "task_id": "429bd07d-6dbd-4406-a042-726c06204dd1",
+      "model_version": "v3.1-20260211",
+      "credits": 40,
+      "balance_before_credits": 655,
+      "balance_after_credits": 615,
+      "files": "source/01-image-to-model/ (model.glb, preview.png, rendered_image.webp, task.json)"
+    }
+  ],
+  "total_credits": 40,
+  "mouth_patch": "geometry: a closed recess under the moustache (about 4 cm deep at the fitted scale, not a hole) painted as lips; kept, and kept out of the hair colour zone by the mask"
+}

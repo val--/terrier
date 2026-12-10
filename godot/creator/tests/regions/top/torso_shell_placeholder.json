@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "_about": "Regions test only (creator --shots), not in the catalogue: a shell cut from the male_v3 base's own torso region, covering it. Built by res://creator/tests/build_region_shell.gd.",
+  "name": "Torso shell",
+  "slot": "top",
+  "placeholder": true,
+  "mode": "skinned",
+  "bases": [
+    "male_v3"
+  ],
+  "covers": [
+    "torso"
+  ],
+  "colours": [
+    {
+      "id": "cloth",
+      "label": "Cloth",
+      "material": "cloth",
+      "palette": "cloth",
+      "default": "#4a6fa8"
+    }
+  ]
+}

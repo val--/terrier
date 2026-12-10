@@ -20,8 +20,6 @@ BASES = {
         # The bone that carries R_Tool (and, mirrored, the left fist): Tripo skinned this
         # dwarf's right hand to R_Forearm.
         "tool_parent": "R_Forearm",
-        # Rest direction the thumbs point to, for the grip frame ("forward": fists at rest).
-        "thumb_side": "forward",
         # No finger bones to curl: the fists are modelled closed.
         "finger_curl": None,
         # Leaves Tripo's idle and walk feet as they are (the right toes dip 9 mm under the
@@ -43,17 +41,24 @@ BASES = {
         "out_clips": "godot/models/bases/male_v3/clips.json",
         "clips_about": "Written by tools/blender/build_dwarf.py --base male_v3; read by the "
                        "character creator (godot/models/bases/male_v3/base.json).",
-        # "fingers" = the middle of the right hand's curled fingers (finger_curl at 1).
-        "grip": {"from": "fingers"},
+        # "palm" = the handle lies across the open right palm, in front of the fingers' roots
+        # (`out` along the palm's normal, `forward` towards the fingertips, model units), turned
+        # `tilt` degrees towards the fingertips; dig closes the fingers round it joint by joint
+        # until each comes within `squeeze` of its own radius of the handle, up to the limits
+        # in degrees per joint (build_dwarf.palm_grip and wrap_curls).
+        "grip": {"from": "palm", "out": 0.035, "forward": -0.01, "tilt": 20, "squeeze": 0.8,
+                 "finger_limits": [90, 100, 80], "thumb_limits": [60, 60, 60]},
         "tool_parent": "R_Hand",
-        # The hand is open, palm forward: the thumb side is from the pinky to the index.
-        "thumb_side": "index",
-        # Degrees per joint (1, 2, 3) at a full grip, about the axis that bends each finger
-        # towards the palm; the palm faces `palm` at rest. Fingers = index to pinky.
-        "finger_curl": {"palm": "forward", "fingers": [70, 85, 55], "thumb": [25, 30, 35]},
+        # The fingers on the ledge in climb_up: degrees per joint (1, 2, 3) of a full curl about
+        # the axis that bends each finger towards the palm (fingers = index to pinky); the
+        # climb curls them `climb_grab.grip` of the way.
+        "finger_curl": {"fingers": [70, 85, 55], "thumb": [25, 30, 35]},
         # Lifts the toes Tripo's idle and walk put under the floor (25 and 49 mm here, see
         # build_dwarf.floor_feet).
         "floor_feet": True,
+        # Tripo's idle and walk rest the hands on the hips: swung out this many degrees at the
+        # shoulders they clear a worn tunic and belt (build_dwarf.arms_out).
+        "arms_out": 11,
         # The grip point is in the curled fingers, not in a fist: lower and further onto the
         # ledge than the legacy fists, so the fingertips rest on its top; `grip` is how far the
         # fingers curl while they hold it (finger_curl at 1 is a fist).

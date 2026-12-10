@@ -1,8 +1,10 @@
 extends Node3D
-## Character creator test scene (README "Character creator"): try dwarf bases with pieces on
-## them (hair, beards, headwear, clothes, back and hand items), recolour them from curated
-## palettes, and watch them play every clip next to the props the clip needs, close up, on the
-## hands, or at the game's real size. Separate from the game: main.tscn never loads it.
+## Character creator test scene (README "Character creator"): a dwarf's identity (base body,
+## hair, beard, moustache, eyebrows, skin, hair, eye and underwear colours) and a preview of the
+## equipment the game will put on later (headwear, clothes, gloves, back, hand items,
+## accessories), recoloured from curated palettes, playing every clip next to the props the clip
+## needs, close up, on the hands, or at the game's real size. Separate from the game: main.tscn
+## never loads it.
 ##
 ##     godot --path godot res://creator/creator.tscn
 ##
@@ -18,8 +20,13 @@ const Stage := preload("res://creator/stage.gd")
 const Ui := preload("res://creator/ui_kit.gd")
 const Shots := preload("res://creator/shots.gd")
 
-const PRESET_FORMAT := 1
+## Presets are written in format 2 (identity and equipment apart); format 1 (one flat look) still
+## loads.
+const PRESET_FORMAT := 2
 const PRESETS_DIR := "res://creator/presets"
+## The look the creator opens on (falls back to the catalogue's default base, bare, if it does not
+## load).
+const START_PRESET := PRESETS_DIR + "/modular_miner.json"
 const FPS := 30.0
 ## Each clip's prop, where it starts, and where the turntable looks (the middle of the action).
 const CLIP_SETUPS := {
@@ -40,9 +47,10 @@ var rig: DwarfRig
 var ui_layer: CanvasLayer:
 	get:
 		return _layer
-## The look being edited; also the preset format:
-## {format, base, shared: {id: "#hex"}, base_colours: {zone: "#hex"},
-##  parts: {slot: {id, colours: {zone: "#hex"}}}}. A colour left out is the default.
+## The look being edited (format 1 of the presets, flat; `save_preset` splits it into identity
+## and equipment): {format, base, shared: {id: "#hex"}, base_colours: {zone: "#hex"},
+## parts: {slot: {id, colours: {zone: "#hex"}}}}. A colour left out is the default; a shared
+## colour that follows another (the beard follows the hair) is left out unless chosen apart.
 var state := {}
 var clip := "idle"
 var playing := true
@@ -50,14 +58,19 @@ var speed := 1.0
 ## Seconds into the clip's timeline (a ramp clip's timeline is the whole walk).
 var t := 0.0
 var show_props := true
+## Whether the slots list (and Randomise) offer the PLACEHOLDER pieces; a worn one shows anyway.
+var show_placeholders := false
 var shots_dir := ""
 
 var _layer: CanvasLayer
 var _ui_root: Control
 var _base_select: OptionButton
 var _base_note: Label
-var _slots_box: VBoxContainer
-var _colours_box: VBoxContainer
+## Section id -> the column of its slot rows.
+var _slot_boxes := {}
+var _placeholders_check: CheckBox
+var _identity_colours: VBoxContainer
+var _equipment_colours: VBoxContainer
 var _view_buttons: Array[Button] = []
 var _view_extra: HFlowContainer
 var _clip_select: OptionButton
@@ -88,6 +101,11 @@ func _ready() -> void:
 		_say("No base body in %s: nothing to show." % Catalogue.BASES_DIR, true)
 	else:
 		reset_look()
+		if FileAccess.file_exists(START_PRESET):
+			load_preset(START_PRESET)
+			_preset_select.select(maxi(0, preset_files().find(START_PRESET)))
+		else:
+			_say("No start preset %s: showing the default base." % START_PRESET, true)
 	if not catalogue.errors.is_empty():
 		_say("%d catalogue problem(s), see the log: %s" % [catalogue.errors.size(), catalogue.errors[0]], true)
 	if shots_dir != "":
@@ -100,9 +118,10 @@ func _ready() -> void:
 # --- The look -------------------------------------------------------------------------------------
 
 
-## Back to the first base, nothing worn, original colours, idle.
+## Nothing worn, original colours, idle, on the base shown (the catalogue's default base when
+## nothing is shown yet).
 func reset_look() -> void:
-	var base_id: String = state.get("base", catalogue.bases[0].id) if not state.is_empty() else catalogue.bases[0].id
+	var base_id: String = state.get("base", catalogue.default_base) if not state.is_empty() else catalogue.default_base
 	state = {"format": PRESET_FORMAT, "base": base_id, "shared": {}, "base_colours": {}, "parts": {}}
 	_rebuild_dwarf()
 	set_clip("idle")
@@ -128,13 +147,28 @@ func equip(slot: String, id: String) -> void:
 	_apply_hidden()
 	_apply_colours()
 	_refresh_slots()
+	_refresh_colours()
 
 
-## Steps through `slot`'s pieces that fit the base, with "none" between the last and the first.
+## Steps through `slot`'s pieces offered on the base, with "none" between the last and the first.
+## From a worn piece not offered (a placeholder while they are hidden), steps as from "none".
 func cycle(slot: String, step: int) -> void:
-	var ids := [""] + catalogue.pieces_for(slot, state.base).map(func(p): return p.id)
+	var ids := [""] + offered(slot).map(func(p): return p.id)
 	var now: String = state.parts.get(slot, {}).get("id", "")
-	equip(slot, ids[posmod(ids.find(now) + step, ids.size())])
+	equip(slot, ids[posmod(maxi(0, ids.find(now)) + step, ids.size())])
+
+
+## The pieces of `slot` the user is offered: those that fit the base, without the placeholders
+## unless `show_placeholders`.
+func offered(slot: String) -> Array:
+	return catalogue.pieces_for(slot, state.base).filter(func(p): return show_placeholders or not p.placeholder)
+
+
+func set_show_placeholders(on: bool) -> void:
+	show_placeholders = on
+	if _placeholders_check != null:
+		_placeholders_check.set_pressed_no_signal(on)
+	_refresh_slots()
 
 
 ## `owner`: "shared", "base" or a slot. `c`: a Color or null (back to the default).
@@ -153,17 +187,31 @@ func set_colour(owner: String, zone: String, c: Variant) -> void:
 	_refresh_colours()
 
 
+## Gives the shared colour `id` (one that follows another) its own value, starting from the one
+## it follows, or puts it back to following.
+func set_separate(id: String, on: bool) -> void:
+	var s := catalogue.shared_colour(id)
+	if on:
+		var lead: String = state.shared.get(s.follows, "")
+		state.shared[id] = lead if lead != "" else "#" + (catalogue.palette(s.palette)[0].colour as Color).to_html(false)
+	else:
+		state.shared.erase(id)
+	_apply_colours()
+	_refresh_colours()
+
+
 func randomise() -> void:
 	var worn := {}
 	for slot in catalogue.slot_ids:
-		var pieces := catalogue.pieces_for(slot, state.base)
+		var pieces := offered(slot)
 		if pieces.is_empty() or _rng.randf() < 0.35:
 			continue
 		catalogue.equip(worn, slot, pieces[_rng.randi_range(0, pieces.size() - 1)].id)
 	state.parts = worn
 	state.shared = {}
 	for s in catalogue.shared:
-		state.shared[s.id] = _random_hex(s.palette)
+		if s.follows == "":  # a following colour stays with its lead
+			state.shared[s.id] = _random_hex(s.palette)
 	state.base_colours = {}
 	for z in _base().colours:
 		if z.shared == "":
@@ -211,10 +259,13 @@ func _rebuild_dwarf() -> void:
 	_refresh_clips()
 
 
+## Shows or hides each worn piece (`hides`), and stops drawing the body under the pieces shown
+## (`covers`).
 func _apply_hidden() -> void:
 	var hidden := catalogue.hidden_slots(state.parts)
 	for slot in state.parts:
 		rig.set_slot_visible(slot, not hidden.has(slot))
+	rig.set_covered(catalogue.covered_regions(state.parts))
 
 
 func _apply_colours() -> void:
@@ -231,6 +282,9 @@ func _zone_value(owner: String, z: Dictionary) -> Variant:
 	var hex := ""
 	if z.shared != "":
 		hex = state.shared.get(z.shared, "")
+		var lead: String = catalogue.shared_colour(z.shared).get("follows", "")
+		if hex == "" and lead != "":
+			hex = state.shared.get(lead, "")
 	elif owner == "base":
 		hex = state.base_colours.get(z.id, "")
 	else:
@@ -347,7 +401,7 @@ func save_preset(name: String, dir := PRESETS_DIR) -> String:
 		return ""
 	DirAccess.make_dir_recursive_absolute(dir)
 	var path := dir.path_join(file + ".json")
-	var data := state.duplicate(true)
+	var data := sectioned(state)
 	data.name = name.strip_edges()
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
@@ -360,18 +414,58 @@ func save_preset(name: String, dir := PRESETS_DIR) -> String:
 	return path
 
 
-## Loads a preset file; what it names that is missing or does not fit is left out, and said.
+## The preset format 2 of a flat look: {format: 2, identity: {base, shared, base_colours,
+## parts}, equipment: {parts}}, each slot's piece under its section.
+func sectioned(look: Dictionary) -> Dictionary:
+	var by := {}
+	for sec in catalogue.sections:
+		by[sec.id] = {}
+	for slot in look.parts:
+		by[catalogue.section_of(slot)][slot] = look.parts[slot].duplicate(true)
+	var out := {"format": PRESET_FORMAT}
+	for sec in catalogue.sections:
+		out[sec.id] = {"parts": by[sec.id]}
+	out.identity.merge({"base": look.base, "shared": look.shared.duplicate(), "base_colours": look.base_colours.duplicate()})
+	return out
+
+
+## A preset file's look, flat (format 1's layout, `parts` holding every section's pieces), with
+## `misplaced`: the "slot/id" found under the wrong section; {} if not a preset this reads.
+func flat_preset(d: Variant) -> Dictionary:
+	if not d is Dictionary:
+		return {}
+	if d.get("format") == 1:
+		return {"base": str(d.get("base", "")), "shared": d.get("shared", {}), "base_colours": d.get("base_colours", {}),
+			"parts": d.get("parts", {}), "misplaced": []}
+	if d.get("format") != PRESET_FORMAT or not d.get("identity") is Dictionary:
+		return {}
+	var id: Dictionary = d.identity
+	var out := {"base": str(id.get("base", "")), "shared": id.get("shared", {}), "base_colours": id.get("base_colours", {}),
+		"parts": {}, "misplaced": []}
+	for sec in catalogue.sections:
+		var parts: Dictionary = d.get(sec.id, {}).get("parts", {})
+		for slot in parts:
+			if catalogue.section_of(slot) != sec.id:
+				out.misplaced.append("%s/%s (not a slot of %s)" % [slot, parts[slot].get("id", ""), sec.id])
+			else:
+				out.parts[slot] = parts[slot]
+	return out
+
+
+## Loads a preset file (format 2, or 1); what it names that is missing or does not fit is left
+## out, and said.
 func load_preset(path: String) -> bool:
 	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-	if not d is Dictionary or d.get("format") != PRESET_FORMAT:
-		_say("%s is not a format-%d preset" % [path, PRESET_FORMAT], true)
+	var flat := flat_preset(d)
+	if flat.is_empty():
+		_say("%s is not a format-%d (or 1) preset" % [path, PRESET_FORMAT], true)
 		return false
-	if catalogue.base(str(d.get("base", ""))).is_empty():
-		_say("%s: no base %s in the catalogue" % [path, d.get("base")], true)
+	if catalogue.base(flat.base).is_empty():
+		_say("%s: no base %s in the catalogue" % [path, flat.base], true)
 		return false
-	var skipped := []
+	var skipped: Array = flat.misplaced.duplicate()
 	var worn := {}
-	var parts: Dictionary = d.get("parts", {})
+	var parts: Dictionary = flat.parts
 	for slot in parts:
 		var id := str(parts[slot].get("id", ""))
 		if catalogue.part(slot, id).is_empty():
@@ -379,8 +473,8 @@ func load_preset(path: String) -> bool:
 			continue
 		catalogue.equip(worn, slot, id)
 		worn[slot].colours = _hex_only(parts[slot].get("colours", {}), skipped)
-	state = {"format": PRESET_FORMAT, "base": str(d.base), "shared": _hex_only(d.get("shared", {}), skipped),
-		"base_colours": _hex_only(d.get("base_colours", {}), skipped), "parts": worn}
+	state = {"format": PRESET_FORMAT, "base": flat.base, "shared": _hex_only(flat.shared, skipped),
+		"base_colours": _hex_only(flat.base_colours, skipped), "parts": worn}
 	_rebuild_dwarf()
 	if skipped.is_empty():
 		_say("Loaded preset \"%s\"" % d.get("name", path.get_file()))
@@ -424,22 +518,47 @@ func _build_ui() -> void:
 	title.text = "Dwarf creator"
 	title.add_theme_font_size_override("font_size", 22)
 	left.add_child(title)
-	left.add_child(Ui.header("Base body"))
-	_base_select = OptionButton.new()
-	_base_select.focus_mode = Control.FOCUS_NONE
-	_base_select.item_selected.connect(func(i): set_base(catalogue.bases[i].id))
-	left.add_child(_base_select)
-	_base_note = Ui.muted("")
-	left.add_child(_base_note)
-	left.add_child(Ui.header("Pieces"))
-	_slots_box = VBoxContainer.new()
-	_slots_box.add_theme_constant_override("separation", 8)
-	left.add_child(_slots_box)
+	_placeholders_check = CheckBox.new()
+	_placeholders_check.text = "Show placeholders"
+	_placeholders_check.tooltip_text = "Also list the PLACEHOLDER pieces (stand-ins for pieces not made yet)"
+	_placeholders_check.button_pressed = show_placeholders
+	_placeholders_check.focus_mode = Control.FOCUS_NONE
+	_placeholders_check.toggled.connect(set_show_placeholders)
+	left.add_child(_placeholders_check)
+	# One block per section (identity, then equipment); the base body is chosen in the first.
+	for sec in catalogue.sections:
+		left.add_child(Ui.header(sec.label))
+		if sec.note != "":
+			var note := Ui.muted(sec.note, 12)
+			note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			left.add_child(note)
+		if sec.id == "identity":
+			var row := HBoxContainer.new()
+			var label := Label.new()
+			label.text = "Base"
+			label.custom_minimum_size.x = 84
+			row.add_child(label)
+			_base_select = OptionButton.new()
+			_base_select.focus_mode = Control.FOCUS_NONE
+			_base_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_base_select.clip_text = true
+			_base_select.item_selected.connect(func(i): set_base(catalogue.bases[i].id))
+			row.add_child(_base_select)
+			left.add_child(row)
+			_base_note = Ui.muted("", 12)
+			left.add_child(_base_note)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 8)
+		left.add_child(box)
+		_slot_boxes[sec.id] = box
 
 	var right := _side_panel(false)
-	right.add_child(Ui.header("Colours"))
-	_colours_box = VBoxContainer.new()
-	right.add_child(_colours_box)
+	right.add_child(Ui.header("Identity colours"))
+	_identity_colours = VBoxContainer.new()
+	right.add_child(_identity_colours)
+	right.add_child(Ui.header("Equipment colours"))
+	_equipment_colours = VBoxContainer.new()
+	right.add_child(_equipment_colours)
 
 	right.add_child(Ui.header("View"))
 	var views := HBoxContainer.new()
@@ -694,12 +813,14 @@ func _refresh_presets() -> void:
 
 
 func _refresh_slots() -> void:
-	for c in _slots_box.get_children():
-		c.queue_free()
+	for box in _slot_boxes.values():
+		for c in box.get_children():
+			c.queue_free()
 	var hidden := catalogue.hidden_slots(state.parts)
+	var covered := catalogue.covered_regions(state.parts)
 	for s in catalogue.slots:
 		var slot: String = s.id
-		var pieces := catalogue.pieces_for(slot, state.base)
+		var pieces := offered(slot)
 		var worn: Dictionary = state.parts.get(slot, {})
 		var p := catalogue.part(slot, worn.get("id", "")) if not worn.is_empty() else {}
 		var block := VBoxContainer.new()
@@ -711,21 +832,24 @@ func _refresh_slots() -> void:
 		row.add_child(label)
 		var prev := Ui.button("‹", func(): cycle(slot, -1), "Previous")
 		var next := Ui.button("›", func(): cycle(slot, 1), "Next")
-		prev.disabled = pieces.is_empty()
-		next.disabled = pieces.is_empty()
+		prev.disabled = pieces.is_empty() and p.is_empty()  # a worn piece not offered can still come off
+		next.disabled = prev.disabled
 		row.add_child(prev)
+		var none := "None"
+		if pieces.is_empty():
+			none = "None (placeholders only)" if not catalogue.pieces_for(slot, state.base).is_empty() else "None (no pieces yet)"
 		var name := Label.new()
-		name.text = p.name if not p.is_empty() else ("None" if not pieces.is_empty() else "None (no pieces for this base yet)")
+		name.text = p.name if not p.is_empty() else none
+		name.tooltip_text = name.text
+		name.mouse_filter = Control.MOUSE_FILTER_PASS  # for the tooltip
 		name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name.custom_minimum_size.x = 100
-		if pieces.is_empty():
-			name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			name.add_theme_font_size_override("font_size", 12)
-		else:
-			name.clip_text = true
+		name.clip_text = true
+		name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		if p.is_empty():
 			name.add_theme_color_override("font_color", Ui.MUTED)
+			name.add_theme_font_size_override("font_size", 12 if pieces.is_empty() else 15)
 		row.add_child(name)
 		row.add_child(next)
 		block.add_child(row)
@@ -736,33 +860,61 @@ func _refresh_slots() -> void:
 			tags.add_child(Ui.badge(p.mode.to_upper() + (" · " + p.bone if p.mode == "rigid" else ""), Ui.MUTED))
 			if hidden.has(slot):
 				tags.add_child(Ui.badge("hidden by " + hidden[slot], Ui.ACCENT))
+			elif not p.get("regions", {}).is_empty():
+				var under: Array = p.regions.ids.keys().filter(func(r): return r in covered)
+				if not under.is_empty():
+					tags.add_child(Ui.badge("covered: " + ", ".join(under), Ui.ACCENT))
 			block.add_child(tags)
-			for z in p.colours:
-				if z.shared != "":
-					continue
-				var zl := Ui.muted(z.label, 12)
-				block.add_child(zl)
-				var hex: String = worn.colours.get(z.id, "")
-				block.add_child(Ui.swatches(catalogue.palette(z.palette), Color.html(hex) if hex != "" else null,
-					"Default", func(c): set_colour(slot, z.id, c)))
-		_slots_box.add_child(block)
+		_slot_boxes[s.section].add_child(block)
 
 
 func _refresh_colours() -> void:
-	for c in _colours_box.get_children():
-		c.queue_free()
+	for box in [_identity_colours, _equipment_colours]:
+		for c in box.get_children():
+			c.queue_free()
+	# Identity: the shared colours (a following one behind its "separate" box), the base's own
+	# zones, and the identity pieces' own zones.
 	for s in catalogue.shared:
-		_colours_box.add_child(Ui.muted(s.label, 13))
+		if s.follows != "":
+			var lead: String = catalogue.shared_colour(s.follows).label
+			var apart := CheckBox.new()
+			apart.text = "Separate %s colour" % s.label.to_lower()
+			apart.tooltip_text = "%sOff: it takes the %s colour" % [s.note + ". " if s.note != "" else "", lead.to_lower()]
+			apart.focus_mode = Control.FOCUS_NONE
+			apart.button_pressed = state.shared.has(s.id)
+			apart.toggled.connect(func(on): set_separate(s.id, on))
+			_identity_colours.add_child(apart)
+			if not state.shared.has(s.id):
+				continue
+		_identity_colours.add_child(Ui.muted(s.label, 13))
 		var hex: String = state.shared.get(s.id, "")
-		_colours_box.add_child(Ui.swatches(catalogue.palette(s.palette), Color.html(hex) if hex != "" else null,
-			"Original / piece default", func(c): set_colour("shared", s.id, c)))
+		_identity_colours.add_child(Ui.swatches(catalogue.palette(s.palette), Color.html(hex) if hex != "" else null,
+			"Same as %s" % catalogue.shared_colour(s.follows).get("label", "").to_lower() if s.follows != "" else "Original / piece default",
+			func(c): set_colour("shared", s.id, c)))
 	for z in _base().get("colours", []):
 		if z.shared != "":
 			continue
-		_colours_box.add_child(Ui.muted(z.label, 13))
+		_identity_colours.add_child(Ui.muted(z.label, 13))
 		var hex: String = state.base_colours.get(z.id, "")
-		_colours_box.add_child(Ui.swatches(catalogue.palette(z.palette), Color.html(hex) if hex != "" else null,
+		_identity_colours.add_child(Ui.swatches(catalogue.palette(z.palette), Color.html(hex) if hex != "" else null,
 			"Original", func(c): set_colour("base", z.id, c)))
+	var any_equipment := false
+	for s in catalogue.slots:
+		var slot: String = s.id
+		if not state.parts.has(slot):
+			continue
+		var p := catalogue.part(slot, state.parts[slot].id)
+		var zones: Array = p.colours.filter(func(z): return z.shared == "")
+		var box := _identity_colours if s.section == "identity" else _equipment_colours
+		if box == _equipment_colours:
+			any_equipment = true
+		for z in zones:
+			box.add_child(Ui.muted("%s: %s" % [p.name, z.label] if zones.size() > 1 or z.label != p.name else p.name, 13))
+			var hex: String = state.parts[slot].colours.get(z.id, "")
+			box.add_child(Ui.swatches(catalogue.palette(z.palette), Color.html(hex) if hex != "" else null,
+				"Default", func(c): set_colour(slot, z.id, c)))
+	if not any_equipment:
+		_equipment_colours.add_child(Ui.muted("No equipment worn.", 12))
 
 
 ## A line at the bottom of the screen for a few seconds (`problem`: also a warning in the log).

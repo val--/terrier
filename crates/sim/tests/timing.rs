@@ -40,7 +40,7 @@ fn hover_query_timing() {
     let world = sim.world();
     let (mut raycast, mut check, mut check_with) = (Vec::new(), Vec::new(), Vec::new());
     let start = Instant::now();
-    let reach = sim.reach();
+    let reach = sim.reaches();
     println!(
         "reach (one flood fill, redone when the world, orders or dwarf cells change): {:?}",
         start.elapsed()

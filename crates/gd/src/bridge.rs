@@ -1,6 +1,8 @@
 //! The engine-neutral half of the bridge, shared by both views: owns the simulation, turns
 //! frame time into fixed ticks, takes orders, answers dig checks, interpolates dwarf poses and
-//! keeps what changed until a view asks. Knows nothing about meshes, rays or the 2D map.
+//! keeps what changed until a view asks. It also holds the view state both views share: the
+//! shown level (the 2D map's level, the 3D cutaway's) and the order tool. Knows nothing about
+//! meshes, rays or the 2D map.
 //!
 //! Everything the views read is the sim one clock fraction (`FixedClock::alpha`) after its latest
 //! tick: the hit timer, the activity, and the move under way carried that far along (a move always
@@ -12,15 +14,16 @@ use std::collections::BTreeSet;
 use godot::prelude::*;
 use terrier_sim::path::standing_position;
 use terrier_sim::{
-    Activity, BlockChange, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dwarf, Event, FixedClock,
-    MoveKind, Movement, ObjectKind, Pos, STEP_TICKS, Sim, World,
+    Activity, BlockChange, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, Event,
+    FixedClock, MoveKind, Movement, ObjectKind, OrderKind, Pos, STEP_TICKS, Sim, World,
 };
 
 use crate::dig_check::DigCheckCache;
 use crate::hit;
 use crate::mesher::{RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
 use crate::palette::{block_color, jitter};
-use crate::{dict, floor_centre, ramp_vector, to_v3i};
+use crate::tool::Tool;
+use crate::{dict, dir_vector, floor_centre, ramp_vector, to_v3i};
 
 /// At most this many ticks per frame; a longer stall drops time instead of bursting.
 const MAX_TICKS_PER_FRAME: u32 = 8;
@@ -41,6 +44,11 @@ pub struct TerrierSim {
     changed_chunks: BTreeSet<ChunkPos>,
     /// Bumped on every block change, for views that redraw a whole area (the 2D map).
     world_version: u64,
+    /// The level both views show: what a dwarf standing at this height sees (see `slice`). The
+    /// 2D map always shows it; the 3D view cuts the world there in level mode.
+    view_level: i32,
+    /// The order a click gives, in both views.
+    tool: Tool,
     base: Base<Node>,
 }
 
@@ -55,6 +63,8 @@ impl INode for TerrierSim {
             dig_check: DigCheckCache::default(),
             changed_chunks: BTreeSet::new(),
             world_version: 0,
+            view_level: 0,
+            tool: Tool::Dig,
             base,
         };
         this.reset_view_state();
@@ -102,19 +112,86 @@ impl TerrierSim {
     /// Gives a dig order. Returns an empty string on success, else the reason it was refused.
     #[func]
     fn order_dig(&mut self, block: Vector3i) -> GString {
-        match self.sim.order_dig(Pos::new(block.x, block.y, block.z)) {
-            Ok(_) => {
-                self.dig_check.invalidate();
-                GString::new()
-            }
-            Err(e) => GString::from(e.to_string().as_str()),
-        }
+        self.give(Pos::new(block.x, block.y, block.z), OrderKind::Dig)
     }
 
-    /// Blocks with a dig order, queued or in progress.
+    /// Gives the current tool's order on `block`; `rise`, for the ramp tools, is the direction the
+    /// ramp rises towards (a pick's `order_rise`). Empty on success, else the reason it was
+    /// refused.
+    #[func]
+    fn order(&mut self, block: Vector3i, rise: Vector3i) -> GString {
+        let kind = match (self.tool, vector_dir(rise)) {
+            (Tool::Dig, _) => OrderKind::Dig,
+            (Tool::DigDown, _) => OrderKind::DigDown,
+            (Tool::RampUp, Some(d)) => OrderKind::RampUp(d),
+            (Tool::RampDown, Some(d)) => OrderKind::RampDown(d),
+            (_, None) => return GString::from("no direction for the ramp"),
+        };
+        self.give(Pos::new(block.x, block.y, block.z), kind)
+    }
+
+    /// Blocks with an order, queued or in progress.
     #[func]
     fn designated_blocks(&self) -> Array<Vector3i> {
         self.sim.designated_blocks().map(to_v3i).collect()
+    }
+
+    /// The same as `{block, rise, carve}`: `rise` is the direction of the ramp the block becomes
+    /// (`carve` true), or of the ramp it is if it is dug out, zero for a cube dug out.
+    #[func]
+    fn order_marks(&self) -> Array<VarDictionary> {
+        let world = self.sim.world();
+        self.sim
+            .designations()
+            .map(|(p, carve)| {
+                let rise = carve.map_or_else(|| ramp_vector(world, p), dir_vector);
+                dict(&[
+                    ("block", to_v3i(p).to_variant()),
+                    ("rise", rise.to_variant()),
+                    ("carve", carve.is_some().to_variant()),
+                ])
+            })
+            .collect()
+    }
+
+    /// The shown level (see the field).
+    #[func]
+    pub fn view_level(&self) -> i32 {
+        self.view_level
+    }
+
+    /// Shows another level in both views, clamped to the world's height.
+    #[func]
+    pub fn set_view_level(&mut self, level: i32) {
+        self.view_level = level.clamp(0, self.sim.world().size().y - 1);
+    }
+
+    /// The order tool, 0 to 3 (keys 1 to 4), in `tool_info` order.
+    #[func]
+    fn tool(&self) -> i64 {
+        Tool::ALL.iter().position(|&t| t == self.tool).unwrap_or(0) as i64
+    }
+
+    #[func]
+    fn set_tool(&mut self, index: i64) {
+        match usize::try_from(index).ok().and_then(|i| Tool::ALL.get(i)) {
+            Some(&t) => self.tool = t,
+            None => godot_error!("no tool {index}: there are {}", Tool::ALL.len()),
+        }
+    }
+
+    /// Per tool, in key order: `{name, verb}`; the verb completes "Can't ...".
+    #[func]
+    fn tool_info() -> Array<VarDictionary> {
+        Tool::ALL
+            .iter()
+            .map(|t| {
+                dict(&[
+                    ("name", t.name().to_variant()),
+                    ("verb", t.verb().to_variant()),
+                ])
+            })
+            .collect()
     }
 
     /// Every ramp block: `{block: Vector3i, rise: Vector3i}` (`rise`: the unit direction it
@@ -346,9 +423,23 @@ impl TerrierSim {
         &self.sim
     }
 
-    /// Same answer as `Sim::check_dig`, cheap enough for hover feedback every frame.
-    pub fn check_dig(&mut self, block: Pos) -> Result<(), DigError> {
-        self.dig_check.check(&self.sim, block)
+    /// Same answer as `Sim::check_order`, cheap enough for hover feedback every frame.
+    pub fn check_order(&mut self, block: Pos, kind: OrderKind) -> Result<(), DigError> {
+        self.dig_check.check(&self.sim, block, kind)
+    }
+
+    pub fn tool_kind(&self) -> Tool {
+        self.tool
+    }
+
+    fn give(&mut self, block: Pos, kind: OrderKind) -> GString {
+        match self.sim.order(block, kind) {
+            Ok(_) => {
+                self.dig_check.invalidate();
+                GString::new()
+            }
+            Err(e) => GString::from(e.to_string().as_str()),
+        }
     }
 
     /// Chunks changed since the last call (every chunk after a new world).
@@ -367,6 +458,7 @@ impl TerrierSim {
         self.dig_check.invalidate();
         self.changed_chunks = self.sim.world().all_chunks().into_iter().collect();
         self.world_version += 1;
+        self.view_level = self.sim.dwarves().first().map_or(0, |d| d.pos.y);
     }
 
     fn update_facing(&mut self) {
@@ -406,6 +498,13 @@ fn shown_move(d: &Dwarf, alpha: f32) -> Option<(Movement, f32)> {
         let progress = ((m.elapsed as f32 + alpha) / m.kind.ticks() as f32).min(1.0);
         (m, progress)
     })
+}
+
+/// The horizontal direction of a unit vector, if it is one.
+fn vector_dir(v: Vector3i) -> Option<Dir> {
+    Dir::ALL
+        .into_iter()
+        .find(|d| v.y == 0 && d.delta() == (v.x, v.z))
 }
 
 /// Up, or the outward normal of the slope when `cell` is a ramp.

@@ -1,0 +1,69 @@
+{
+  "subject": "Tunic A (sleeveless, belted, side slits) for the male_v3 base: Tripo model of the tunic alone, fitted loosely in Blender, retextured with the body for context",
+  "date": "2026-12-10",
+  "tool": "tripo-cli 0.11.2, region ov",
+  "cap_usd": 1.4,
+  "cap_note": "1.40 USD for the three B2 pieces together (tunic-a, beard-b, helmet-b)",
+  "fitted_by": "tools/blender/fit_pieces.py (README, Pieces for male_v3)",
+  "catalogue": "godot/models/parts/top/tunic_a.glb and tunic_a.json",
+  "tasks": [
+    {
+      "name": "image to model",
+      "input": "../../../concept/dwarf-variants/pieces-v1/tunic-a-crop.png",
+      "command": "tripo make tunic-a-crop.png --model H3.1 -p smart_low_poly=true -p face_limit=3000 -p texture=false -p pbr=false",
+      "task_id": "bad2ed00-6cfd-4dd4-b25e-67df4b714835",
+      "model_version": "v3.1-20260211",
+      "credits": 30,
+      "balance_before_credits": 685,
+      "balance_after_credits": 655,
+      "files": "source/01-image-to-model/ (model.glb, preview.png, rendered_image.webp, task.json)"
+    },
+    {
+      "name": "retexture",
+      "input": "fitted/body_tunic_belt.glb (written by fit_pieces.py: body, tunic, belt, buckle in the bind pose)",
+      "guide": "../../../concept/dwarf-variants/pieces-v1/guide-tunic-a.png",
+      "command": "tripo model texture fitted/body_tunic_belt.glb -p texture_prompt={image: guide-tunic-a.png} -p pbr=false --texture-quality standard; task.json reports v3.5-20260815, texture_alignment original_image, normalize_scale 1.00196",
+      "task_id": "a25be5aa-9bb5-480c-8bc8-1105e111e2da",
+      "credits": 10,
+      "balance_before_credits": 575,
+      "balance_after_credits": 565,
+      "files": "retexture/ (model.glb, preview.png, rendered_image.webp, task.json)",
+      "used": "the tunic, belt and buckle images only (the body keeps its own texture); triangles and UVs checked identical to ours by fit_pieces.py --finish"
+    }
+  ],
+  "total_credits": 40,
+  "retexture_test": {
+    "subject": "Tunic A (sleeveless, belted, side slits) as a shell over the male_v3 body, and the Tripo retexture test of body + tunic (assets/concept/dwarf-variants/TRIPO-MODULARITE.md, path 1)",
+    "date": "2026-12-10",
+    "tool": "tripo-cli 0.11.2, region ov",
+    "cap_usd": 0.2,
+    "built_by": "tools/blender/tunic_shell.py (body_plus_tunic.glb, tunic_skinned.glb)",
+    "balance_before_credits": 700,
+    "balance_after_credits": 685,
+    "total_credits": 15,
+    "tasks": [
+      {
+        "name": "guide image",
+        "file": "../../../concept/dwarf-variants/pieces-v1/guide-tunic-a.png",
+        "task_id": "76f0ba86-e473-443e-9abc-a370d4c0be36",
+        "credits": 5
+      },
+      {
+        "name": "retexture",
+        "command": "tripo model texture body_plus_tunic.glb -p texture_prompt={image: guide-tunic-a.png} -p pbr=false --texture-quality standard; the CLI sent model v3.0-20250812, task.json reports v3.5-20260815, texture_alignment original_image, delight false, normalize_scale 1.00196",
+        "endpoint": "POST /v3/models/texture",
+        "task_id": "63d2010e-3c30-404a-bd77-fbd553c2ef7a",
+        "credits": 10,
+        "balance_after_credits": 685,
+        "files": "retexture-test/model.glb, preview.png, rendered_image.webp, task.json"
+      }
+    ],
+    "findings": {
+      "geometry": "kept: same faces and per-loop positions within 6e-8 after Tripo's normalisation (centred on the bounding box, scaled x1.00196 so the largest side is 1.0); vertex indices reordered",
+      "objects_uvs": "kept: the two objects (Body, Tunic), their materials and our UVs (difference 0); one texture each, Body 2048, Tunic 1024; no bake needed",
+      "tunic": "muted to dark red cloth, soft vinyl shading like the body; no belt or buckle painted (the guide's belt is lost); slits only from the geometry",
+      "body": "face, hands and skin about the same as Tripo's original (a little warmer); the torso and briefs under the tunic repainted red; black gutters with little padding round the UV islands (the original texture is padded)",
+      "seams": "armholes and neckline clean, the cloth rim painted red; hem clean, dark inside"
+    }
+  }
+}

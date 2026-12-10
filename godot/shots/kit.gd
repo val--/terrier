@@ -15,6 +15,10 @@ var main: Node3D
 var out_dir := ""
 ## The ground level around the dwarf's spawn.
 var spawn_level := 0
+## Set by carve.gd for levels.gd: the dwarf's cell at the top of the staircase it carved, and the
+## way the staircase and the tunnel at its foot go (a unit step along x or z).
+var stairs_top := Vector3i.ZERO
+var stairs_dir := Vector3i.ZERO
 ## Feel bursts: the last dig_hit event, game seconds since the burst began, and when the first
 ## impact during it was shown (-1 before). Tracked from `track_impacts` on.
 var last_hit := {}
@@ -82,6 +86,21 @@ func hold_key(label: Key, physical: Key) -> void:
 		ev.pressed = pressed
 		Input.parse_input_event(ev)
 		await seconds(0.25)
+
+
+## Presses a tool's key (1 to 4) and checks that the tool and the tool bar follow.
+func pick_tool(code: Key) -> bool:
+	key(code)
+	var index := code - KEY_1
+	var start := Time.get_ticks_msec()
+	while main.sim.tool() != index:
+		if Time.get_ticks_msec() - start > 3000:
+			return fail("key %d did not pick tool %d (tool %d)" % [index + 1, index, main.sim.tool()])
+		await node.get_tree().process_frame
+	var lit: StyleBoxFlat = main.tools.get_child(index).get_theme_stylebox("panel")
+	if lit.bg_color.a < 0.8:
+		return fail("the tool bar does not light tool %d" % [index + 1])
+	return true
 
 
 ## Puts the cursor at `pos`, as a mouse move does.

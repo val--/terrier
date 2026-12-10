@@ -8,8 +8,8 @@
 - `idle` and `walk` keep every joint where the source puts it, at every frame, except the
   right forearm and its children when the build corrected them (only on a base whose right-hand
   joints Tripo misplaced, see build_dwarf.fix_right_forearm) and the feet on a base with
-  `floor_feet` (build_dwarf.floor_feet), whose `idle` must then keep every foot vertex within
-  MAX_IDLE_SINK of the floor (`walk`'s lowest is printed: its heels still dip at heel strike);
+  `floor_feet` (build_dwarf.floor_feet), whose `idle` and `walk` must then keep every foot
+  vertex within MAX_FOOT_SINK of the floor;
 - the right hand mesh now mirrors the left one: printed per clip as the hands' distance out from
   the body and behind the chest, in the chest's frame (before and after);
 - `dig` exists, loops (first and last frame equal) and matches godot/models/dwarf_clips.json;
@@ -20,13 +20,15 @@
   keep each hand and foot still in the world (pose plus root path) over the spans the JSON says
   are planted, and stay out of the step they climb: per frame, the body vertices more than
   1 cm inside the ground, printed, and a failure above MAX_IN_GROUND;
-- on a base whose fingers curl (dwarf_bases.py `finger_curl`): through `dig` the right hand's
-  fingers close round the handle (each finger's last joint within MAX_GRIP_GAP of the handle's
-  axis), and while `climb_up` holds the ledge every fingertip rests on its top, near its edge.
+- on a base that holds the handle in its open palm (dwarf_bases.py `grip` "palm"): through `dig`
+  the right hand's fingers wrap the handle and the thumb closes over it (`check_dig_grip`);
+- on a base whose fingers curl (`finger_curl`): while `climb_up` holds the ledge every
+  fingertip rests on its top, near its edge.
 Exits with code 1 on the first failed check.
 """
 
 import json
+import math
 import os
 import sys
 
@@ -49,10 +51,15 @@ MAX_SLIDE = 0.002  # model units a planted hand or foot may drift (2 mm)
 MAX_POSE_GAP = 0.002  # model units between a climb's first or last frame and idle's first
 DEBUG = bool(os.environ.get("CLIMB_DEBUG"))  # name the bones whose vertices go inside the step
 MAX_IN_GROUND = 40  # body vertices more than 1 cm inside the step on any climb frame
-MAX_IDLE_SINK = 0.006  # model units a foot vertex may go under the floor in idle (floor_feet)
+MAX_FOOT_SINK = 0.006  # model units a foot vertex may go under the floor in idle and walk (floor_feet)
 # Model units from a curled finger's last joint to the handle's axis: 32 mm at most on male_v3's
 # closed hand, 52 mm with the hand open as in idle.
 MAX_GRIP_GAP = 0.04
+# Degrees each curled finger turns round the handle seen down it (joints and tip): 94 to 113 on
+# male_v3's wrapped grip, -58 to 301 on its earlier fist with the handle through the fingers;
+# the thumb the other way, 96.
+MIN_WRAP = 80
+MIN_THUMB_WRAP = 45
 LEDGE_TIP = (-0.02, 0.04)  # a fingertip holding the ledge: this far below / above its top
 CURLED = ("Index", "Mid", "Ring", "Pinky")
 
@@ -172,8 +179,10 @@ def main():
                 z = min((out_mesh.matrix_world @ ev.data.vertices[i].co).z for idx in feet.values() for i in idx)
                 low = min(low, (z, f))
             print(f"check_dwarf: {clip}: lowest foot vertex {-low[0] * 1000:.1f} mm under the floor (frame {low[1]})")
-            if clip == "idle" and -low[0] > MAX_IDLE_SINK:
-                fail(f"idle: a foot goes {-low[0] * 1000:.0f} mm under the floor on frame {low[1]}")
+            if -low[0] > MAX_FOOT_SINK:
+                fail(f"{clip}: a foot goes {-low[0] * 1000:.0f} mm under the floor on frame {low[1]}")
+    if BASE.get("arms_out"):  # build_dwarf.arms_out swings the arms in idle and walk
+        skip |= below(src_arm, "L_Upperarm") | below(src_arm, "R_Upperarm")
     for clip in ("idle", "walk"):
         if clip not in out_actions:
             fail(f"no {clip} clip in the built GLB")
@@ -201,7 +210,8 @@ def main():
             fail(f"{clip}: joint {worst_bone} moved by {worst:.5f} m")
         print(f"check_dwarf: {clip}: {len(frames)} frames, every joint"
               f"{' outside the right forearm' if corrected else ''}"
-              f"{' outside the feet' if BASE.get('floor_feet') else ''} within {worst:.1e} m")
+              f"{' outside the feet' if BASE.get('floor_feet') else ''}"
+              f"{' outside the arms' if BASE.get('arms_out') else ''} within {worst:.1e} m")
         for tag in ("src", "out"):
             l, r = sums[tag]["L"] / len(frames), sums[tag]["R"] / len(frames)
             print(f"check_dwarf: {clip} {tag}: mean hand centre in chest frame  L {tuple(round(x, 3) for x in l)}  R {tuple(round(x, 3) for x in r)}")
@@ -254,7 +264,7 @@ def main():
         fail(f"the pickaxe goes into the body ({max(inside_per_frame)} vertices on frame "
              f"{f0 + inside_per_frame.index(max(inside_per_frame))})")
 
-    if BASE["finger_curl"]:
+    if BASE["grip"]["from"] == "palm":
         check_dig_grip(out_arm, dig)
     check_climbs(out_arm, out_mesh, out_actions)
     check_ramp_walks(out_arm, out_mesh, out_actions)
@@ -262,10 +272,14 @@ def main():
 
 def check_dig_grip(arm, dig):
     """Every frame of `dig`: each curled finger's last joint (3) is within MAX_GRIP_GAP of the
-    handle's axis (R_Tool's Y, from its knob to its head)."""
+    handle's axis (R_Tool's Y, from its knob to its head), and the hand wraps the handle: seen
+    down the handle, each curled finger (its joints and tip) turns MIN_WRAP or more round it, all
+    the same way, and the thumb MIN_THUMB_WRAP or more the other way (it closes over the front).
+    A fist with the handle pushed through its fingers turns them every which way."""
     f0, f1 = map(round, dig.frame_range)
     set_action(arm, dig)
     worst = (0.0, "", 0)
+    least = (math.inf, 0.0, "", 0)  # (turn / needed, turn, finger, frame)
     for f in range(f0, f1 + 1):
         bpy.context.scene.frame_set(f)
         tool = arm.matrix_world @ arm.pose.bones["R_Tool"].matrix
@@ -276,8 +290,22 @@ def check_dig_grip(arm, dig):
             d = (p - (o + y * t)).length
             if d > worst[0]:
                 worst = (d, finger, f)
+        for finger in CURLED + ("Thumb",):
+            pb = arm.pose.bones
+            pts = [pb[f"R_{finger}{k}"].head for k in (1, 2, 3)] + [pb[f"R_{finger}3"].tail]
+            pts = [arm.matrix_world @ q - o for q in pts]
+            pts = [q - q.dot(y) * y for q in pts]
+            turn = sum(math.degrees(a.angle(b)) * (1 if a.cross(b).dot(y) > 0 else -1)
+                       for a, b in zip(pts, pts[1:]))
+            want = -MIN_THUMB_WRAP if finger == "Thumb" else MIN_WRAP
+            if turn / want < least[0]:
+                least = (turn / want, turn, finger, f)
+            if turn / want < 1:
+                fail(f"dig: {finger} turns {turn:.0f} deg round the handle on frame {f} (needs "
+                     f"{want:.0f}): the hand does not wrap it")
     print(f"check_dwarf: dig grip: every curled finger's last joint within {worst[0] * 1000:.1f} mm "
-          f"of the handle's axis (worst {worst[1]}, frame {worst[2]})")
+          f"of the handle's axis (worst {worst[1]}, frame {worst[2]}); the fingers wrap it, the "
+          f"thumb over it (least: {least[2]} {abs(least[1]):.0f} deg, frame {least[3]})")
     if worst[0] > MAX_GRIP_GAP:
         fail(f"dig: the right hand is open on the handle ({worst[1]} {worst[0] * 1000:.0f} mm away on frame {worst[2]})")
 
@@ -324,16 +352,17 @@ def check_climbs(arm, mesh, actions):
     height = max(v.co.z for v in mesh.data.vertices) - min(v.co.z for v in mesh.data.vertices)
     b = height / clips["height_m"]
     rest = arm.data.bones
-    left = build_dwarf.LEFT_TOOL_PARENT
-    fist_l = rest[left].matrix_local.inverted() @ Vector((rest["R_Tool"].head_local.x,
-                                                          -rest["R_Tool"].head_local.y,
-                                                          rest["R_Tool"].head_local.z))
+    # What the hands hold on to (build_dwarf.right_hold), in their carriers' rest frames.
+    left, right = build_dwarf.LEFT_TOOL_PARENT, build_dwarf.TOOL_PARENT
+    hold = build_dwarf.right_hold(arm)
+    fist_l = rest[left].matrix_local.inverted() @ build_dwarf.mirror(hold)
+    hold_r = rest[right].matrix_local.inverted() @ hold
 
     def joints():
         pb = arm.pose.bones
         return {
             "hand_L": arm.matrix_world @ (pb[left].matrix @ fist_l),
-            "hand_R": arm.matrix_world @ pb["R_Tool"].head,
+            "hand_R": arm.matrix_world @ (pb[right].matrix @ hold_r),
             "foot_L": arm.matrix_world @ pb["L_Foot"].head,
             "foot_R": arm.matrix_world @ pb["R_Foot"].head,
         }

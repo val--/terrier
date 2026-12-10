@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "_about": "Head layering test only (creator --shots), not in the catalogue. Built by res://creator/tests/build_head_pieces.gd.",
+  "slot": "moustache",
+  "placeholder": true,
+  "mode": "rigid",
+  "bone": "Head",
+  "bases": [
+    "male_v3"
+  ],
+  "model": "moustache_test.scn",
+  "name": "Test moustache",
+  "colours": [
+    {
+      "id": "hair",
+      "label": "Moustache",
+      "material": "hair",
+      "shared": "beard"
+    }
+  ]
+}

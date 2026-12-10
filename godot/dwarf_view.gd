@@ -202,6 +202,17 @@ func _climb_root(kind: String, progress: float) -> Vector2:
 	return Vector2(a[0], a[1]).lerp(Vector2(b[0], b[1]), f - i)
 
 
+## The fastest this view moves the dwarf during a climb of `kind` lasting `seconds`, in metres
+## per second: the steepest step of the path `_climb_root` follows (the clip's root path, linear
+## between its frames; the placeholder's curves, sampled finely).
+func climb_peak_speed(kind: String, seconds: float) -> float:
+	var steps: int = _climbs[kind].root.size() - 1 if _climbs.has(kind) else 200
+	var peak := 0.0
+	for i in steps:
+		peak = maxf(peak, _climb_root(kind, float(i) / steps).distance_to(_climb_root(kind, float(i + 1) / steps)))
+	return peak * steps / seconds
+
+
 ## The ring lies on the ground under the dwarf: on the slope of a ramp, and during a climb on
 ## the floor below until the body is past the edge, then on the one above.
 func _place_marker(climbing: bool) -> void:

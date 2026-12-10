@@ -1,6 +1,7 @@
 //! The 2D view: one horizontal level of the world as a flat map (see `slice`), with dig
 //! markers, trees, boulders, the dwarf and the hover highlight drawn on top. Reads the shared
-//! `TerrierSim`; the terrain image is repainted only when the level or the blocks change.
+//! `TerrierSim`, including the level it shows (`TerrierSim.view_level`, shared with the 3D
+//! cutaway); the terrain image is repainted only when the level or the blocks change.
 //! Node units: one cell is `CELL_PX` units, x to the right, z downward.
 
 use std::time::Instant;
@@ -9,11 +10,12 @@ use godot::classes::canvas_item::TextureFilter;
 use godot::classes::image::Format;
 use godot::classes::{INode2D, Image, ImageTexture, Node2D};
 use godot::prelude::*;
-use terrier_sim::{Activity, ObjectKind, Pos};
+use terrier_sim::{Activity, Dir, ObjectKind, Pos};
 
 use crate::bridge::TerrierSim;
 use crate::slice::{self, CELL_PX};
-use crate::{dict, ramp_vector, to_v3i};
+use crate::tool::nearest_side;
+use crate::{dict, dir_vector, ramp_vector, to_v3i};
 
 const CELL: f32 = CELL_PX as f32;
 const MARKER: Color = Color::from_rgba(1.0, 0.5, 0.05, 0.55);
@@ -23,13 +25,13 @@ const MARKER: Color = Color::from_rgba(1.0, 0.5, 0.05, 0.55);
 pub struct TerrierSlice {
     #[export]
     sim: OnEditor<Gd<TerrierSim>>,
-    level: i32,
     texture: Option<Gd<ImageTexture>>,
     /// (level, world version) the texture shows.
     painted: Option<(i32, u64)>,
     /// Trees and boulders seen from the painted level: kind, cell, depth below the level, variant.
     visible_objects: Vec<(ObjectKind, Pos, i32, usize)>,
-    highlight: Option<(Vector2i, Color)>,
+    /// The hovered cell, its colour, and the direction of the ramp an order there would carve.
+    highlight: Option<(Vector2i, Color, Option<Dir>)>,
     base: Base<Node2D>,
 }
 
@@ -38,7 +40,6 @@ impl INode2D for TerrierSlice {
     fn init(base: Base<Node2D>) -> Self {
         Self {
             sim: OnEditor::default(),
-            level: 0,
             texture: None,
             painted: None,
             visible_objects: Vec::new(),
@@ -49,8 +50,6 @@ impl INode2D for TerrierSlice {
 
     fn ready(&mut self) {
         self.base_mut().set_texture_filter(TextureFilter::NEAREST);
-        let ground = self.sim.bind().sim().dwarves()[0].pos.y;
-        self.set_level(ground);
     }
 
     fn process(&mut self, _delta: f64) {
@@ -70,7 +69,7 @@ impl INode2D for TerrierSlice {
             Vector2::ZERO,
             Vector2::new(size.x as f32 * CELL, size.z as f32 * CELL),
         );
-        let level = self.level;
+        let level = bridge.view_level();
         let texture = self.texture.clone();
         let objects = self.visible_objects.clone();
         let highlight = self.highlight;
@@ -84,7 +83,7 @@ impl INode2D for TerrierSlice {
             .width(2.0)
             .done();
 
-        for p in bridge.sim().designated_blocks() {
+        for (p, carve) in bridge.sim().designations() {
             if slice::seen_block(world, level, p.x, p.z) == Some(p) {
                 let r = cell_rect(p.x, p.z).grow(-0.5);
                 canvas.draw_rect(r, MARKER);
@@ -93,6 +92,9 @@ impl INode2D for TerrierSlice {
                     .filled(false)
                     .width(1.0)
                     .done();
+                if let Some(rise) = carve {
+                    wedge(&mut canvas, p.x, p.z, rise, MARKER.with_alpha(1.0));
+                }
             }
         }
 
@@ -174,7 +176,7 @@ impl INode2D for TerrierSlice {
             dot(&mut canvas, c - f * 0.06 * CELL, 0.14, 0xd9473b, depth);
         }
 
-        if let Some((cell, color)) = highlight {
+        if let Some((cell, color, rise)) = highlight {
             let r = cell_rect(cell.x, cell.y);
             canvas.draw_rect(r, color);
             canvas
@@ -182,6 +184,9 @@ impl INode2D for TerrierSlice {
                 .filled(false)
                 .width(1.0)
                 .done();
+            if let Some(rise) = rise {
+                wedge(&mut canvas, cell.x, cell.y, rise, color.with_alpha(1.0));
+            }
         }
     }
 }
@@ -194,43 +199,49 @@ impl TerrierSlice {
         CELL
     }
 
+    /// The shown level: `TerrierSim.view_level`, which both views share.
     #[func]
     fn level(&self) -> i32 {
-        self.level
+        self.sim.bind().view_level()
     }
 
-    /// Shows another level, clamped to the world's height.
+    /// Shows another level (in both views), clamped to the world's height.
     #[func]
     fn set_level(&mut self, level: i32) {
-        let top = self.sim.bind().sim().world().size().y - 1;
-        self.level = level.clamp(0, top);
+        self.sim.bind_mut().set_view_level(level);
     }
 
-    /// The cell under a point in this node's coordinates and the block a click there digs:
-    /// `{hit, cell: Vector2i, block: Vector3i, kind, ramp, depth, dig_error}`. `depth` is how
-    /// many levels below the shown level the block is: 0 a wall (or a ramp on the level), 1 the
-    /// floor, more a drop. `ramp` as in `TerrierView.pick`.
+    /// The cell under a point in this node's coordinates and what the current tool would do
+    /// there: `{hit, cell: Vector2i, block: Vector3i, kind, ramp, order_rise, depth, dig_error}`.
+    /// The block is the one a click there orders on: the cell's wall, else the block below it.
+    /// `depth` is how many levels below the shown level the block is: 0 a wall (or a ramp on the
+    /// level), 1 the floor, more a drop. `ramp` and `order_rise` as in `TerrierView.pick`; for
+    /// `order_rise` the side pointed at is the edge of the cell nearest to the point.
     #[func]
     fn pick(&mut self, local: Vector2) -> VarDictionary {
-        let cell = Vector2i::new(
-            (local.x / CELL).floor() as i32,
-            (local.y / CELL).floor() as i32,
-        );
+        let at = local / CELL;
+        let cell = Vector2i::new(at.x.floor() as i32, at.y.floor() as i32);
         let mut bridge = self.sim.bind_mut();
-        let Some(block) = slice::seen_block(bridge.sim().world(), self.level, cell.x, cell.y)
-        else {
+        let level = bridge.view_level();
+        let Some(block) = slice::seen_block(bridge.sim().world(), level, cell.x, cell.y) else {
             return dict(&[("hit", false.to_variant())]);
         };
+        let side = nearest_side(at.x - cell.x as f32, at.y - cell.y as f32);
+        let order = bridge.tool_kind().order(side);
         let kind = format!("{:?}", bridge.sim().world().get(block));
         let ramp = ramp_vector(bridge.sim().world(), block);
-        let error = bridge.check_dig(block).err();
+        let error = bridge.check_order(block, order).err();
         dict(&[
             ("hit", true.to_variant()),
             ("cell", cell.to_variant()),
             ("block", to_v3i(block).to_variant()),
             ("kind", kind.to_variant()),
             ("ramp", ramp.to_variant()),
-            ("depth", (self.level - block.y).to_variant()),
+            (
+                "order_rise",
+                order.ramp().map_or(Vector3i::ZERO, dir_vector).to_variant(),
+            ),
+            ("depth", (level - block.y).to_variant()),
             (
                 "dig_error",
                 error.map_or(String::new(), |e| e.to_string()).to_variant(),
@@ -238,10 +249,14 @@ impl TerrierSlice {
         ])
     }
 
-    /// Highlights a cell in `color`, or nothing when `on` is false.
+    /// Highlights a cell in `color`, or nothing when `on` is false; with a wedge pointing up the
+    /// ramp an order there would carve when `rise` (a pick's `order_rise`) is not zero.
     #[func]
-    fn set_highlight(&mut self, on: bool, cell: Vector2i, color: Color) {
-        self.highlight = on.then_some((cell, color));
+    fn set_highlight(&mut self, on: bool, cell: Vector2i, color: Color, rise: Vector3i) {
+        let rise = Dir::ALL
+            .into_iter()
+            .find(|d| rise.y == 0 && d.delta() == (rise.x, rise.z));
+        self.highlight = on.then_some((cell, color, rise));
     }
 }
 
@@ -249,13 +264,14 @@ impl TerrierSlice {
     fn repaint_if_stale(&mut self) {
         let sim = self.sim.clone();
         let bridge = sim.bind();
-        let state = (self.level, bridge.world_version());
+        let level = bridge.view_level();
+        let state = (level, bridge.world_version());
         if self.painted == Some(state) {
             return;
         }
         let start = Instant::now();
         let world = bridge.sim().world();
-        let img = slice::paint(world, self.level);
+        let img = slice::paint(world, level);
         let image = Image::create_from_data(
             img.width as i32,
             img.height as i32,
@@ -273,13 +289,13 @@ impl TerrierSlice {
             .iter()
             .enumerate()
             .filter_map(|(i, o)| {
-                slice::visible_depth(world, self.level, o.pos).map(|d| (o.kind, o.pos, d, i))
+                slice::visible_depth(world, level, o.pos).map(|d| (o.kind, o.pos, d, i))
             })
             .collect();
         self.painted = Some(state);
         godot_print!(
             "map_repainted level={} usec={}",
-            self.level,
+            level,
             start.elapsed().as_micros()
         );
     }
@@ -295,6 +311,17 @@ fn cell_rect(x: i32, z: i32) -> Rect2 {
 /// Map point of a world (x, z) position.
 fn cell_centre(x: f32, z: f32) -> Vector2 {
     Vector2::new(x * CELL, z * CELL)
+}
+
+/// A wedge seen from above in cell `(x, z)`: a triangle from the cell's low side up to a point at
+/// its high side, the side `rise` points to (like the map's ramp chevrons, pointing uphill).
+fn wedge(canvas: &mut Node2D, x: i32, z: i32, rise: Dir, color: Color) {
+    let c = cell_centre(x as f32 + 0.5, z as f32 + 0.5);
+    let (dx, dz) = rise.delta();
+    let up = Vector2::new(dx as f32, dz as f32) * (0.38 * CELL);
+    let across = Vector2::new(-up.y, up.x);
+    let points = PackedVector2Array::from(&[c + up, c - up + across, c - up - across][..]);
+    canvas.draw_colored_polygon(&points, color.with_alpha(color.a * 0.85));
 }
 
 fn offset(dx: f32, dz: f32) -> Vector2 {

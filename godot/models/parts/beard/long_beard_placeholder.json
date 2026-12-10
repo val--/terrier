@@ -5,5 +5,5 @@
   "placeholder": true,
   "mode": "rigid",
   "bone": "Head",
-  "colours": [{"id": "hair", "label": "Beard", "material": "hair", "shared": "hair", "default": "#9b3f1e"}]
+  "colours": [{"id": "hair", "label": "Beard", "material": "hair", "shared": "beard", "default": "#9b3f1e"}]
 }

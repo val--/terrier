@@ -450,3 +450,132 @@ tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/cr
 ```
 
 Sans `--base`, les deux premières commandes reconstruisent et vérifient le mineur du jeu.
+
+## Pièces B2 : concepts (10 décembre 2026)
+
+Quatre images `image-to-image`, 0,20 USD (720 → 700 crédits), dans `pieces-v1/` :
+
+- `fit-a.png` et `fit-b.png` : la base v3-b habillée des trois pièces, pour la taille et la
+  position ;
+- `pieces-a.png` et `pieces-b.png` : les mêmes pièces seules, à découper pour l'image-to-model ;
+- `game-zoom.png` : les deux tenues réduites à la taille du jeu (nain d'environ 35 px).
+
+| | A | B |
+| --- | --- | --- |
+| Tunique | sans manches, rouge sourd, ceinture, fentes | mancherons courts, bleu-vert, ceinture, fentes |
+| Barbe | ronde, rousse, jusqu'au haut du torse | carrée, brun foncé, jusqu'au haut du torse |
+| Casque | dôme laiton, petit bord, lampe | casque de chantier ocre, large bord, grosse lampe |
+
+- **Recommandation :** tunique A (sans manches : rien ne plie au coude ni ne s'étire à
+  l'épaule en dig et climb), barbe B et casque B (meilleur contraste à la taille du jeu). Les
+  pièces se mélangent : ce sont des pièces séparées.
+- **Défauts :**
+  - la barbe A seule garde un nez couleur peau, à effacer avant l'image-to-model ;
+  - la tunique B seule a perdu ses mancherons ;
+  - en A, tunique rouge et barbe rousse se confondent un peu à la taille du jeu.
+
+## Test de retexture Tripo : corps + tunique A (10 décembre 2026)
+
+Choix de l'utilisateur : tunique A, barbe B, casque B. Test de la voie 1 de
+[TRIPO-MODULARITE.md](TRIPO-MODULARITE.md), 0,15 USD (700 → 685 crédits), détails dans
+`../../characters/pieces/tunic-a/manifest.json`.
+
+- **Tunique :** `tools/blender/tunic_shell.py` la tire du torse de male_v3 : coque lissée à 7 mm
+  de la peau, sans manches, ceinture en léger relief, jupe jusqu'au-dessus des genoux, fentes
+  sur les côtés. Elle a ses propres UV, et ses poids viennent du corps (`tunic_skinned.glb`).
+- **Image guide** `pieces-v1/guide-tunic-a.png` : v3-b avec la seule tunique A, chauve, sans
+  barbe ni casque.
+- **`tripo model texture`**, qualité standard, sans PBR, sur `body_plus_tunic.glb` :
+  - la géométrie est gardée au sommet près, à une remise à l'échelle de 1,002 près
+    (`normalize_scale`, avec recentrage) ;
+  - les deux objets, leurs matériaux et nos UV sont gardés : une texture par objet, sans bake ;
+  - la tunique est rouge sourd, avec un ombrage doux de la même famille que le corps, mais
+    **sans ceinture** : la boucle du guide n'est pas peinte ;
+  - la peau est à peu près la même que l'originale. Le torse sous la tunique a été repeint en
+    rouge, et les îlots UV sont bordés de noir sans marge.
+- **Verdict :** on retient la voie 1 pour les vêtements, avec quatre règles :
+  - garder la texture d'origine du corps ;
+  - étendre les bords des îlots de la texture de la pièce ;
+  - donner à la ceinture sa propre géométrie (ou son propre objet, qui fera aussi sa zone de
+    couleur) ;
+  - corriger l'échelle et le centrage au retour.
+
+## Pièces B2 : génération et ajustement sur male_v3 (10 décembre 2026)
+
+Tunique A, barbe B, casque B. Dépense : 120 crédits sur le plafond de 140 (685 → 565). Les
+tâches et les soldes sont dans `../../characters/pieces/<id>/manifest.json`, et la méthode dans
+le README (« Pieces for `male_v3` », `tools/blender/fit_pieces.py`).
+
+- **Génération** (H3.1, smart low poly, sans PBR) depuis les découpes propres de `pieces-v1/` :
+  - tunique sans texture (30 crédits) : un vrai vêtement creux, avec emmanchures, fentes,
+    ceinture et boucle en relief ;
+  - barbe (40 crédits) : un fer à cheval fermé. La bouche est un creux fermé peint en lèvres,
+    pas un trou ; on la garde, hors de la zone de couleur des poils ;
+  - casque (40 crédits) : creux, la lampe à l'avant.
+- **Tunique :**
+  - posée sans shrinkwrap : mise à l'échelle sur le torse en pose de liaison, puis poussée vers
+    l'extérieur seulement là où la peau arrive à moins de 6 mm. Chaque poussée s'étale sur 6 cm,
+    pour que le vêtement garde sa forme au lieu d'épouser le ventre ;
+  - poids pris sur le corps, puis mélangés sur 5 cm dans la jupe, pour que ses deux faces et les
+    bords des fentes bougent ensemble ;
+  - ceinture : la bande de ceinture de la tunique elle-même, décollée et épaissie, plus une
+    boucle ; les deux prennent leurs poids sur la tunique ;
+  - retexture (10 crédits) du corps, de la tunique, de la ceinture et de la boucle, guidée par
+    `guide-tunic-a.png`. Tripo garde nos triangles et nos UV, et cette fois il peint la ceinture
+    et la boucle. On n'en prend que les textures de la tunique, de la ceinture et de la boucle,
+    bords d'îlots étendus. Il reste une petite tache sombre peinte par Tripo sur la poitrine.
+- **Casque :** à plat (0°), centré sur le crâne et descendu jusqu'à y reposer, à la taille qui
+  met le bord juste au-dessus des sourcils : yeux et sourcils visibles, oreilles libres, lampe
+  vers l'avant. Une première version, inclinée de 9° vers l'avant, cachait les sourcils et
+  semblait glisser. Le test de contact se fiait aux normales de Tripo, peu fiables à l'intérieur
+  du casque, et le laissait 25 mm au-dessus du crâne ; il mesure maintenant une distance sans
+  signe.
+- **Barbe :** glissée vers l'arrière jusqu'à toucher la mâchoire sous le nez ; les favoris
+  passent le long des joues jusqu'aux oreilles.
+- **Corps :** dans `idle` et `walk`, Tripo pose les mains sur les hanches. Les bras de male_v3
+  sont maintenant écartés de 11° aux épaules, sinon les mains traversent la tunique et la
+  ceinture. `check_dwarf` est vert, et le mineur legacy reste identique à l'octet.
+- **Recouvrement :** la tunique ne couvre que les hanches. Couvrir le torse ouvrait des trous :
+  le haut du dos et le bout des épaules dépassent des bretelles et de l'encolure.
+- **Contrôles, sur tous les clips :**
+  - `idle` et `walk` sont propres à la taille du jeu. Le pire contact est un coin de l'ourlet
+    dans la cuisse avancée de `walk`, sur 9 sommets ;
+  - les contacts plus francs ne viennent que des poses extrêmes : l'accroupi en haut de
+    `climb_up`, où la jupe se froisse, et `dig` penché, où la barbe rentre dans la poitrine et
+    les mains passent dans la barbe ;
+  - le créateur charge les trois pièces sur male_v3, et ses `--shots` passent.
+
+## Pièces d'identité (10 décembre 2026)
+
+Cheveux, barbes, moustache et sourcils pour male_v3, teintés par la couleur de cheveux partagée
+(barbes et moustache par `beard`, qui la suit). Détails et commandes : README, « Identity pieces
+for `male_v3` ». Dépense : 1,05 USD sur 1,10 (quatre planches de concepts, la retouche des
+nattes, deux image-to-model à 0,40) ; solde Tripo 1 460 crédits ; 0,05 USD gardés.
+
+- **Méthode :** une planche de quatre bustes v3-b par famille, cheveux en gris, puis un seul
+  image-to-model par planche. Dans Blender, on garde les texels gris (la pièce), on jette la tête
+  et les sourcils peints par Tripo, on recale chaque buste sur la tête de male_v3 par sa peau
+  (ICP puis déformation douce), on rogne les pointes du bord et on décolle de la peau.
+- **Pièges :** Tripo peint couleur peau les cheveux qu'il ne voit pas (l'arrière du crâne) ; ils
+  sont gardés et repeints en gris. Ses grands triangles plats laissaient le crâne traverser le
+  milieu des faces : on subdivise près du corps avant de pousser.
+- **Nattes :** option (a), sans dépense : le quart des nattes de `braids-back.png` collé dans
+  sheet-h2. Une natte passait encore devant l'épaule : coupée, et la moitié avec la natte de dos
+  recopiée en miroir.
+- **Cheveux longs et nattes :** rigides sur `Head`, ils entraient de 30 à 35 mm dans le haut du
+  dos en marchant. Ils sont maintenant liés à la tête, au cou et au dos (pas aux épaules) ; pire
+  contact en `idle`/`walk` : 14 mm.
+- **Sous le casque :** carte de régions par pièce de cheveux (contrat « Head layers »). Les
+  cheveux qui dépassent de plus de 25 mm du crâne au-dessus du bord sont comptés `hair_top`,
+  sinon le chignon traversait le casque. Il en dépasse encore deux petites mèches à l'arrière.
+- **De près (vue première personne éventuelle) :** textures molles partout (chaque pièce n'a
+  qu'environ 500 px de la planche 2048) ; bords du haut des barbes en escalier sur les joues ;
+  coupe nette du chignon au front ; nattes : front dégarni, rabats carrés au-dessus des oreilles,
+  bourrelet horizontal à la nuque ; cheveux longs : tranche visible du rideau près de l'oreille ;
+  coupe courte : bord effiloché à la tempe. Invisible au zoom du jeu. Une passe plus fine
+  (une planche par pièce ou un face_limit plus haut) serait à prévoir pour une vue rapprochée.
+- **Retouches (même jour, sans dépense) :** moustache réduite d'un tiers, et sa largeur à 0,54,
+  sinon ses pointes dépassaient de la tête vue de dos ; le script échoue si elles dépassent. Le
+  chignon passe entièrement en `hair_top` au-dessus du bord : plus rien ne traverse le casque.
+  Le front des nattes est tiré vers le bas jusqu'à la ligne de la coupe courte : plus d'air
+  dégarni.

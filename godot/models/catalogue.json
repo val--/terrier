@@ -1,24 +1,35 @@
 {
   "format": 1,
-  "_about": "Character creator catalogue (README \"Character creator\"): the slots, the colours shared by the whole dwarf, and the curated palettes (sRGB). Bases are in bases/<id>/base.json, pieces in parts/<slot>/<id>.json next to their GLB.",
+  "_about": "Character creator catalogue (README \"Character creator\"): the base it starts on, the sections of the left panel (identity, then equipment) and their slots, the colours shared by the whole dwarf (one may follow another unless chosen apart), the region names pieces can carry (hair, covered by headwear), and the curated palettes (sRGB). Bases are in bases/<id>/base.json, pieces in parts/<slot>/<id>.json next to their GLB.",
+  "default_base": "male_v3",
+  "sections": [
+    {"id": "identity", "label": "Identity"},
+    {"id": "equipment", "label": "Equipment (preview)", "note": "Put on later in the game; shown here as a preview."}
+  ],
   "slots": [
-    {"id": "hair", "label": "Hair"},
-    {"id": "beard", "label": "Beard"},
-    {"id": "headwear", "label": "Headwear"},
-    {"id": "top", "label": "Top"},
-    {"id": "bottom", "label": "Bottom"},
-    {"id": "footwear", "label": "Footwear"},
-    {"id": "back", "label": "Back"},
-    {"id": "hand_item", "label": "Hand item"}
+    {"id": "hair", "label": "Hair style", "section": "identity"},
+    {"id": "beard", "label": "Beard", "section": "identity"},
+    {"id": "moustache", "label": "Moustache", "section": "identity"},
+    {"id": "eyebrows", "label": "Eyebrows", "section": "identity"},
+    {"id": "headwear", "label": "Headwear", "section": "equipment"},
+    {"id": "top", "label": "Top", "section": "equipment"},
+    {"id": "bottom", "label": "Bottom", "section": "equipment"},
+    {"id": "footwear", "label": "Footwear", "section": "equipment"},
+    {"id": "gloves", "label": "Gloves", "section": "equipment"},
+    {"id": "back", "label": "Back", "section": "equipment"},
+    {"id": "hand_item", "label": "Hand item", "section": "equipment"},
+    {"id": "accessory", "label": "Accessory", "section": "equipment"}
   ],
   "shared_colours": [
     {"id": "skin", "label": "Skin", "palette": "skin"},
-    {"id": "hair", "label": "Hair & beard", "palette": "hair"}
+    {"id": "hair", "label": "Hair", "palette": "hair"},
+    {"id": "beard", "label": "Beard", "palette": "hair", "follows": "hair", "note": "Beard and moustache"}
   ],
+  "piece_regions": ["hair_top", "hair_sides", "hair_back", "hair_long"],
   "palettes": {
     "skin": [
-      {"name": "Porcelain", "colour": "#f3d2b8"},
-      {"name": "Peach", "colour": "#e8b896"},
+      {"name": "Porcelain", "colour": "#f5b184"},
+      {"name": "Peach", "colour": "#e8a47d"},
       {"name": "Rose", "colour": "#d99c7e"},
       {"name": "Tan", "colour": "#c08a6d"},
       {"name": "Umber", "colour": "#a26b4f"},

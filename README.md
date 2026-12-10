@@ -32,7 +32,7 @@ cargo build                         # builds target/debug/libterrier_gd.so, load
 cargo test                          # sim, mesher and 2D map tests, no window
 cargo clippy --all-targets
 cargo fmt --check
-cargo test --release -p terrier-gd -- --ignored --nocapture   # chunk mesh timing
+cargo test --release -p terrier-gd -- --ignored --nocapture   # chunk and level cap mesh timing
 cargo test --release -p terrier-sim --test timing -- --ignored --nocapture   # hover check, tick timing
 ```
 
@@ -54,25 +54,34 @@ then segfaults inside Godot while exiting (exit code 134). It also happens with 
 holding only `terrier.gdextension`. Run the import a second time: it exits cleanly.
 
 Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
-and the orders are the same and the sim keeps ticking. Left click digs (the highlight is yellow
-when a dig is possible, red with a message when refused; over a ramp it is a wedge, and so is a
-dig marker), wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
+and the orders are the same and the sim keeps ticking. Left click gives the current tool's
+order (the highlight is yellow when it is possible, red with a message when refused; over a ramp
+it is a wedge, and so is a dig marker). Keys 1 to 4 pick the tool, shown lit in the bar bottom
+left, for both views: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
+the order tools"). Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off). In 3D, Q / E rotate the camera by 90° and F follows the dwarf (the view glides after him;
 panning stops it, rotating and zooming do not). The view opens at zoom 24 (`camera_rig.gd`
 `ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
-map. On the
-map, PgUp / PgDn (or E / Q) go up and down a level. Letter keys are read by position, named here
-after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level), and the on-screen help
+map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
+views (on the map E / Q too; in 3D they rotate). Letter keys are read by position, named here
+after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, 1 to 4 are the keys of
+& é " '), and the on-screen help
 shows the labels of the active layout. Clicks and hover do not go through the help text.
 
 In 3D a ramp is shaded dark at its low end and light at its high end, on its slope and on its
 sides (the same convention as the map: lighter is uphill). The grade is baked into the chunk
 mesh's vertex colours (`crates/gd/src/mesher.rs`, `RAMP_LOW` / `RAMP_HIGH`), so it reads from
-all four camera turns and under any sun, with no extra material or draw call.
+all four camera turns and under any sun, with no extra material or draw call. The same vertex
+colours carry the blocks' ambient occlusion: each face corner darkens by a third of
+`AO_STRENGTH` (0.48, in `mesher.rs`) per blocked neighbour (the two cells beside it and the one
+diagonal, in the layer in front of the face; a ramp blocks only along its high side), by all of
+it when both cells beside it are blocked, and each
+quad is split along the diagonal that keeps the shading symmetric.
 
 The 2D map shows one level, Dwarf Fortress style: what a dwarf standing at that height sees.
-It opens on the dwarf's starting level; the current level is shown top left.
+It is the level the 3D cut shows too (one value, `TerrierSim.view_level`); it starts on the
+dwarf's starting level and is shown top left with what the cursor is over.
 
 - A block at the level is a wall cut by it: dark, bevelled where it borders open ground, darker
   still inside solid mass. An open cell shows the first block below it: one level down that is
@@ -92,6 +101,54 @@ It opens on the dwarf's starting level; the current level is shown top left.
   repainted only when the level or a block changes (about 7 ms in the debug build, under 1 ms
   in release: `cargo test -p terrier-gd map_paint_timing -- --ignored --nocapture`).
 
+## Levels and the order tools
+
+In 3D the whole world shows by default. L cuts it at the shared level: level `l` shows what a
+dwarf standing at height `l` sees, as on the map. Everything above the level is gone (terrain,
+ramps, trees and boulders, dig markers, the dwarf when he is higher), the blocks the level cuts
+(those at height `l`) are capped with a dark top in the map's wall colour (`palette::cut_color`,
+lighter beside open ground), and the floor (height `l - 1`) and anything lower shows as usual.
+The view glides to the level's height on every change. PgUp / PgDn (T / G) step it; in the whole
+world the first press only turns the cut on at the current level. In follow mode (F) the level
+follows the dwarf; changing it by hand turns follow off.
+
+- The cut is at `l + 0.4` (`mesher::CUT_HEIGHT`), not at the top of the cut blocks: from the
+  isometric camera a cut wall hides a strip of the floor in front of it as deep as the wall
+  stands above that floor, and at `l + 1` a one-wide tunnel's floor was entirely hidden. A cut
+  ramp is capped only where it is higher than the cut, so its slope shows below it.
+- No remesh on a level change. The chunk meshes carry each vertex's block height (UV.x); in level
+  mode they draw with one shader material (`view3d.rs` `CUT_SHADER`) that collapses blocks above
+  the level and discards fragments above the cut. The caps are one mesh built for the level
+  (`mesher::build_caps`), one extra draw call (plus its shadow). In the whole world the chunks keep
+  their original material, so that view is unchanged.
+- Hover and clicks go through what is cut away (`World::raycast_below`): a tunnel floor under the
+  rock is picked and dug like any other.
+
+The order tools (keys 1 to 4, same in both views; `crates/gd/src/tool.rs`):
+
+- 1 Dig: the block becomes air (as before).
+- 2 Ramp down: a floor block becomes a ramp of its material, its high end on the dwarf's side; he
+  walks down it from the level above. Ordered again from the new ramp, it makes a sloped tunnel
+  one level down per block, with the way back up built in.
+- 3 Ramp up: a wall at the dwarf's feet becomes a ramp rising away from him, and the block above
+  it is cleared in the same job (headroom: otherwise the ramp would lead into rock).
+- 4 Dig down: like Dig, but only a floor block with open air above it. On the map a click picks
+  the wall cut by the level when there is one, so digging the floor under it needs this tool;
+  in 3D it keeps a stray click from taking a wall.
+
+Direction rule: point at the side the dwarf works from. On a side face that is the face; on a top,
+on a cut, and on the map it is the edge of the cell nearest the cursor. A ramp down rises towards
+that side, a ramp up away from it. The highlight is the wedge the order would make, rising the way
+it would, in both views.
+
+Trap rule: an order is refused ("the dwarf would be cut off from ground he can reach now") when,
+from the spot he would work from, the world after it no longer lets him reach every cell he can
+reach now that is still ground to stand on. That covers digging away the way back (a two-deep
+hole between him and the stairs, a ramp he came down), and also cutting off empty ground from
+him, which is refused too (a deliberate simplification: it is one rule, and it never leaves a
+dwarf stranded). It is checked when the order is given and again when a dwarf takes it (the order
+then fails with the same reason).
+
 ## Performance
 
 F3 toggles a readout: FPS, frame time, GPU and render CPU time, the bridge's sim and hover
@@ -106,6 +163,7 @@ godot --path godot -- --bench                                     # project rend
 godot --path godot --rendering-method forward_plus -- --bench     # to compare
 godot --path godot -- --bench-matrix   # ~1 min: one line per setting changed alone (bench.gd CONFIGS)
 godot --path godot --rendering-method forward_plus -- --bench-matrix  # same under Forward+
+godot --path godot -- --bench-levels   # the same path with the level cut on, one level lower each turn
 ```
 
 Settings: Mobile renderer, no SSAO (Mobile has none), MSAA 2x (Godot's docs warn MSAA can be
@@ -117,6 +175,17 @@ per frame from `--bench-matrix`): Mobile 7.39 ms; Forward+ 16.57 ms with SSAO, 1
 about 30 fps in play. The renderer is the cost, not the settings. Under Mobile: shadow map 2048
 5.10, 3D scale 0.75 5.91, MSAA off 6.89, 1 split 7.17, 2 splits 7.23, filter medium 7.97, high
 8.42, ultra 9.53.
+
+Level cut, measured under xvfb (llvmpipe, debug build, 10 Dec 2026; the owner's GPU is the real
+judge): a level change rebuilds no chunk, only the cap mesh, 2.1 to 4.8 ms per change in the debug
+build including the upload (`level_cut` lines of `--bench-levels`; the cap mesh alone 0.7 ms debug,
+0.17 ms release, from the mesh timing test). In level mode the caps add one draw call and its
+shadow; on llvmpipe the cut view drew faster than the whole world (GPU 45.6 against 62.8 ms per
+frame, fewer faces left). The whole world is unchanged (GPU 62.8 ms against 62.5 before levels).
+The hover check costs 0.33 ms on average in the debug build (max 1.1 ms; 0.19 ms before levels):
+the trap rule's flood fill of the world after the order runs only when the cells around the
+changed blocks do not stay joined nearby (`joined_nearby` in `sim.rs`). The tool bar adds 11 (2D)
+draw calls.
 
 The Compatibility renderer (`--rendering-method gl_compatibility`) runs but looks washed out until its colours
 are tuned.
@@ -146,11 +215,22 @@ the cursor on the slope highlights that ramp with the wedge) and a burst of its 
 (`22_climb_down`) and back out (`23_climb_up`), each as `<name>_game_sheet.png` (game camera, zoom
 12, for ramps a turn where the slope faces the camera) and `<name>_close_sheet.png` (3.5 m view,
 terrain in front cut away; for ramps square from the side, between two of the player's views),
-frames in `ramp/`. It fails if the dwarf's position jumps between frames, a climb does not start
+frames in `ramp/`. It fails if the dwarf's position jumps between frames (moves further in a frame
+than its move allows: 5 m/s while walking, 1.5 times the climb path's own peak speed while
+climbing, plus 2 cm; `shots/moves.gd`), a climb does not start
 where the dwarf stood, or the dwarf digs or the model plays another clip than the move's while a
-move is shown. Last, follow mode (`27a_follow`, `27b_follow`): F with the view off to one side,
+move is shown. Then follow mode (`27a_follow`, `27b_follow`): F with the view off to one side,
 failing unless the dwarf, walking to a dig, is kept within 6 % of the view height of the centre
-and a pan key turns it off:
+and a pan key turns it off. Then the tools (`shots/carve.gd`, digs at 4x speed): key 2 and the
+ramp-down wedge on the floor next to the dwarf (`28a`), the order by a click (`28b`), the ramp
+(`28c`), the dwarf walking down it (`28d`), and two more ramps and a four-block tunnel at their
+foot (`28e_staircase`). Last the level cut on them (`shots/levels.gd`): L at the surface (`29a`),
+one level down with the caps (`29b`), the tunnel level with the dwarf in it (`29c`), the tunnel
+floor hovered through the cut and dug down (`29d`), one level lower the hole without the dwarf,
+who is above the cut (`29e`), digging out the staircase's last ramp refused as a trap with its
+message (`29f`), the map on the same level (`29g`) with a ramp preview (`29h`), a ramp up carved
+at the tunnel's end (`29i` preview, `29j`, `29k` from the level above), follow mode taking the
+level to the dwarf (`29l`), then L back to the whole world:
 
 ```sh
 tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots"
@@ -267,8 +347,131 @@ tripo anim retarget <rig task id> --animation preset:idle preset:walk --animate-
 cp <retarget output>/model.glb assets/characters/dwarf/source/04-retarget/model.glb
 ```
 
-A new rig may not have the right-hand fault: `build_dwarf.py` would then turn a correct forearm
-by the measured offset, so check the hands in `check_dwarf.py`'s output first.
+A new rig may not have the right-hand fault: `build_dwarf.py` measures it and corrects the
+forearm only when the right-hand joints are misplaced (see "Dwarf bases" below).
+
+## Dwarf bases (`--base`)
+
+`build_dwarf.py` and `check_dwarf.py` take `-- --base <id>`; without it they work on `legacy`, the
+game's miner above. `base_masks.py` writes a creator base's colour zones and body regions and is
+always run with `--base`. The bases, their Tripo downloads, outputs and body-dependent
+settings (grip, climb grab, ramp strides, foot fix) are in `tools/blender/dwarf_bases.py`; the
+clips' timing, poses and IK are shared, so every base gets the same seven clips at the same sim
+timings.
+
+`male_v3` is the modular male base for the character creator: bald, in briefs, barefoot, with open
+hands and five weighted fingers (Tripo task ids and costs in
+`assets/characters/dwarf-male-v3/manifest.json`). It builds into `godot/models/bases/male_v3/`
+(`male_v3.glb`, `clips.json`), where `base.json` puts it in the creator's catalogue with its colour
+zones (`zones.png`) and body regions (`regions.png`). What differs from the miner:
+
+- No forearm fix: its right-hand joints mirror the left ones (the build measures this and logs
+  it).
+- Feet: Tripo's `idle` and `walk` put the toes, and in `walk` a heel, up to 85 mm under the floor.
+  The build pitches each such foot about its ankle, toes or heel up, by the smallest angle that
+  brings it back; every foot vertex then stays within 6 mm of the floor, which the check enforces.
+- Pickaxe grip: the handle lies across the open palm in front of the fingers' roots, and `dig`
+  closes each finger round it joint by joint (the angles that hug the handle closest without
+  entering it), the thumb swung across the palm and over the handle. The check fails unless,
+  seen down the handle, every finger turns at least 80° round it and the thumb at least 45° the
+  other way (a fist with the handle pushed through the fingers fails).
+- Climbs: the hands hold on by the middle of the curled fingers (`R_Hold` and its mirror image,
+  points carried by the hands), and close half way on the ledge; the check fails unless every
+  fingertip rests on the ledge's top near its edge while the hands hold it.
+- Arms: Tripo's `idle` and `walk` rest the hands on the hips; the build swings both arms 11° out
+  at the shoulders (`arms_out`) so they hang clear of a worn tunic and belt. The other clips start
+  from `idle`'s first pose, so they start and end in it too; the check skips the arms when it
+  compares `idle` and `walk` with Tripo's.
+
+```sh
+blender -b --factory-startup -P tools/blender/build_dwarf.py -- --base male_v3
+blender -b --factory-startup -P tools/blender/check_dwarf.py -- --base male_v3
+blender -b --factory-startup -P tools/blender/base_masks.py -- --base male_v3   # zones.png and regions.png
+godot --headless --path godot --import
+tools/xvfb-godot --path godot res://probes/male_v3_shots.tscn -- --out="$PWD/out/male_v3"   # turntable, hands, dig grip, climb, ramp, game view
+```
+
+The legacy build must stay byte-identical when the shared code changes: compare the sha256 of
+`dwarf.glb` and `dwarf_clips.json` before and after, and `check_dwarf.py`'s output.
+
+### Pieces for `male_v3`
+
+`tools/blender/fit_pieces.py` fits the B2 pieces (Tripo models from
+`assets/concept/dwarf-variants/pieces-v1/`; tasks, costs and balances in each
+`assets/characters/pieces/<id>/manifest.json`) to the built `male_v3` and writes them into the
+catalogue: `top/tunic_a` (skinned: tunic, belt and buckle), `beard/beard_b` and
+`headwear/helmet_b` (rigid, on `Head`, each with a colour-zone mask).
+
+- Tunic: Tripo's garment scaled over the torso in the bind pose, then pushed out only where the
+  skin comes within 6 mm, each push spread over 6 cm so the cloth keeps its own shape. Weights
+  from the body; on the skirt (below just above the crotch) they are blended over 5 cm, so its
+  two faces and the slits' edges move together. The belt is the tunic's own belt band lifted off it and thickened, with a
+  buckle; both take their weights from the tunic. It covers `hips` only: the shoulders and upper
+  back show past its straps and neckline.
+- Its texture comes from one `tripo model texture` pass on body + tunic + belt + buckle, guided by
+  `guide-tunic-a.png` (`assets/characters/pieces/tunic-a/retexture/`): `--finish` checks that
+  Tripo kept our triangles and UVs, takes the tunic, belt and buckle images (the body keeps its
+  own texture) and grows their islands into the gutters.
+- Helmet: level, centred on the cranium and lowered until it rests on the skull, at the size
+  that puts its brim just above the brows (eyes and brows visible, ears free, lamp looking
+  ahead); the fit fails if the brim comes down over the brows, or if helmet and beard touch. Beard: slid back onto the jaw below the nose, its sideburns
+  beside the cheeks; the lips painted in its mouth recess are kept out of the hair zone.
+- Checks, every clip: tunic, belt and buckle inside an uncovered body region, beard and helmet
+  inside the body and the body inside them, by piece and region, with the count and the depth.
+  It fails on a contact deeper than 25 mm in `idle` or `walk`; the other clips are reported
+  (brief contacts in the extreme poses: the crouch at the top of `climb_up`, the beard against
+  the chest when `dig` bends forward).
+
+```sh
+blender -b --factory-startup -P tools/blender/fit_pieces.py                 # fit and check; writes the retexture input
+blender -b --factory-startup -P tools/blender/fit_pieces.py -- --finish     # also writes godot/models/parts/
+godot --headless --path godot --import
+```
+
+The fitted scene is saved to `out/fit-pieces/fit_pieces.blend` to look at. A change to the tunic's
+triangles or UVs needs a new retexture pass (10 credits); the finish step refuses a mismatch.
+
+### Identity pieces for `male_v3`
+
+Hair, beards, moustache and eyebrows, all for `male_v3` only, all coloured by the shared hair
+colour (beards and moustache by `beard`, which follows it).
+
+- `tools/blender/fit_identity.py`: two Tripo models, each of a sheet of four v3-b busts wearing
+  the pieces in grey (`assets/characters/pieces/identity-h` and `identity-b`, concepts in
+  `assets/concept/dwarf-variants/identity-v1/`). Each bust is split by its texels (grey: the
+  piece; the rest: the head, dropped, as are the eyebrows Tripo painted), laid on male_v3's head
+  by its skin (trimmed ICP, then a smooth warp onto his skull), its jagged rim trimmed, and pushed
+  off the skin. Hair Tripo painted skin-coloured where it did not see it (the back of the head) is
+  kept and greyed. The braids' front braid is cut off and the back one mirrored, and their front
+  drawn down the forehead to the crop's hairline (Tripo's was high, the temples bare).
+  - `hair/hair_crop`, `hair_topknot`: rigid on `Head`. `hair/hair_long`, `hair_braids`: skinned
+    on `Head`, the neck and the spine (rigid, they went 30 to 35 mm into the upper back in
+    `walk`). Each has a region map (see "Head layers"): below the brim line `hair_long`, above it
+    the crown `hair_top`, the back `hair_back`, the rest `hair_sides`; hair standing more than
+    25 mm off the skull above the brim line is `hair_top` too, and so is all of the topknot's
+    hair above it (its shaved sides hug the skull: a hat's shell came down through them).
+  - `beard/beard_short`, `beard_braided`, `beard_forked`, `moustache/moustache_handlebar`: rigid
+    on `Head`; the mouth is left open. The moustache is scaled to two thirds (its width to
+    0.54): the fit fails if its tips reach past the head's widest at their height or show past
+    the head from behind (straight back and up to 10° off).
+  - Every piece is an open shell (double-sided) with a mask, `r` on the whole piece.
+  - Checks: each hair piece against each beard and the moustache, beards and moustache against
+    hard hat B, and every clip (only pieces going into the body: the body under an open shell is
+    not "inside" it). It fails on a contact deeper than 25 mm in `idle` or `walk`. Long hair and
+    braids touch the full beards along the sideburns, as hair does.
+- `tools/blender/make_eyebrows.py`: three eyebrows modelled in Blender, no Tripo (`eyebrows/brows_bushy`,
+  `brows_thin`, `brows_stern`): strips cast onto the brow ridge from the front, rigid on `Head`,
+  one material `brow` tinted by the hair colour. Checked against hard hat B, the square beard and
+  every clip.
+
+```sh
+blender -b --factory-startup -P tools/blender/fit_identity.py -- --finish   # fit, check, write
+blender -b --factory-startup -P tools/blender/make_eyebrows.py -- --finish
+godot --headless --path godot --import
+```
+
+The fitted (unrigged) pieces are saved to `out/fit-identity/fit_identity.blend`. The textures are
+Tripo's 2048 px sheet, shared by the four pieces of a sheet: close up they are soft (see ETUDE.md).
 
 ## Dig feel
 
@@ -307,22 +510,38 @@ effects are placed on the real target's face, not on the pickaxe.
 
 ## Character creator
 
-A test scene for modular dwarves: pick a base body, put pieces on it (hair, beard, headwear, top,
-bottom, footwear, back, hand item), recolour them from curated palettes, and watch them play
-every clip. It is separate from the game: `main.tscn`, the sim and the probes do not use it.
+A test scene for modular dwarves. It defines a dwarf's identity: base body, skin colour, hair
+style, beard, moustache, eyebrows, hair colour, eye colour and underwear colour. It also previews
+equipment (headwear, top, bottom, footwear, gloves, back, hand item, accessory), which the game
+will put on later. Pieces are recoloured from curated palettes, and the dwarf plays every clip.
+It is separate from the game: `main.tscn`, the sim and the probes do not use it.
 
 ```sh
 godot --path godot res://creator/creator.tscn
 ```
 
-- Left panel: the base body (every base in the catalogue is listed), then one row per slot:
-  ‹ › step through the pieces that fit the base, with "None" between the last and the first.
-  Tags under a worn piece say if it is a placeholder, rigid (and on which bone) or skinned, and
-  if another piece hides it. A piece's own colour zones show under it.
-- Right panel: shared colours (skin, hair and beard), the base's own zones (on the legacy miner,
-  his fused tunic); the "·" swatch is the original or the piece's default. Views: Turntable
+- It opens on the "Modular miner" preset (`creator.gd` `START_PRESET`: `male_v3` in the belted
+  tunic, square beard and hard hat); if that preset is missing or does not load, on the
+  catalogue's default base, bare.
+- Left panel, in two sections (the catalogue's `sections`): "Identity" (the base body, every
+  base in the catalogue listed, the default base first; then hair style, beard, moustache,
+  eyebrows) and "Equipment (preview)" (headwear, top, bottom, footwear, gloves, back, hand item,
+  accessory). One row per slot: ‹ › step through the pieces that fit the base, with "None"
+  between the last and the first; a name too long for the row ends in "…" (the whole name in its
+  tooltip). PLACEHOLDER pieces (stand-ins for pieces not made yet) are left out of the rows and
+  of Randomise unless "Show placeholders" is ticked; a placeholder worn anyway (from a preset)
+  still shows, with its tag, and ‹ › step from it as from "None". Tags under a worn piece say if
+  it is a placeholder, rigid (and on which bone) or skinned, if another piece hides it, and which
+  of its own regions are covered (hair under a hat).
+- Right panel, colours in the same split. Identity colours: skin, hair, the base's own zones
+  (underwear and eyes on `male_v3`; the fused tunic on the legacy miner) and the identity pieces'
+  own zones. The hair colour drives hair, beard, moustache and eyebrows; "Separate beard colour"
+  gives the beard and moustache their own (its "·" swatch puts them back on the hair colour).
+  Equipment colours: each worn equipment piece's zones. The "·" swatch is the original or the
+  piece's default. Views: Turntable
   (drag to orbit, right drag to pan, wheel to zoom, auto-spin), Game view (the game camera:
-  orthographic, true isometric, zoom 42 by default, the dwarf on grass with his ground ring; Q / E
+  orthographic, true isometric, at the game's default zoom (`camera_rig.gd` `ZOOM_DEFAULT`, read
+  from there), the dwarf on grass with his ground ring; Q / E
   or the buttons turn it) and Hands (left, right or both, following them through the clip).
   "Reset view" puts the current view back. Animation: any clip of the base, play / pause (Space),
   speed, frame scrub, and the clip's prop (a one-block ledge for the climbs, a 45° ramp, a rock
@@ -333,13 +552,26 @@ godot --path godot res://creator/creator.tscn
 - The game view is at true size only at the game's window height (720 px by default): the UI
   scales up with bigger windows, the 3D view does not.
 
-Screenshots and checks without a desktop (exit code 1 on failure): the UI with the legacy dwarf,
-rigid placeholders on (walking, and at the dig's impact), the skinned binding test (below), the
-game view (default zoom, a 4x crop of the dwarf, zoom 12), the hands, contact sheets of both
-climbs, both ramps and the dig with their props (frames alone in a folder each), and a
-randomised dwarf. It fails on a catalogue problem, a piece that does not go on, a skinned mesh
-not bound to the base's skeleton, a hidden piece still shown, a broken conflict rule, or a
-preset that does not load back the same:
+Screenshots and checks without a desktop (exit code 1 on failure): the UI as it opens
+(`00_ui_at_start`), then, with "Show placeholders" ticked, the UI with the legacy dwarf, rigid
+placeholders on (walking, and at the dig's impact), the skinned binding test (below), the game
+view (default zoom, a 4x crop of the dwarf, zoom 12), the hands, contact sheets of both climbs,
+both ramps and the dig with their props (frames alone in a folder each), the regions test (below:
+`10_regions_shell`, and `10b_*` with the shell's own mesh turned off, showing the hole), the head
+layers (`12_*`, see "Head layers"), a sheet of every skin swatch per base (`11_skin_<base>`: top
+row as the creator shows it, bottom row the swatch colour itself as a flat albedo), and a
+randomised dwarf. It fails on a catalogue problem, a creator that does not open on its start
+preset and the default base (listed first) or offers a placeholder before "Show placeholders" is
+ticked, a piece that does not go on, a skinned mesh not bound to the base's skeleton, a hidden
+piece still shown, a broken conflict or covering rule, hair drawn under a hat that covers it (or
+the hair it leaves out not drawn), a beard, moustache or eyebrows hidden by headwear that does not
+say so, a game view not at the game's default zoom, a body region drawn under a piece covering it
+(or a region next to it not drawn), skin swatches that do not get darker in the palette's order,
+are not skin-like (red over green over blue), show more than 2 % more near-white skin than the
+flat swatch colour does, render more than 8° of hue off the swatch, or keep a smaller share of the
+swatch's saturation than the base's original texture keeps of its own skin albedo in the same view
+and light (less 0.05), or a preset that does not load back the same (format 2, identity and
+equipment apart, with a separate beard colour) or does not load whole:
 
 ```sh
 tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/creator"
@@ -350,9 +582,17 @@ tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/cr
 Everything the creator offers is read from files; nothing in its code names a base or a piece.
 New files need `godot --headless --path godot --import` once (GLBs and textures are imported).
 
-- `godot/models/catalogue.json`: `slots` (id and label, in display order), `shared_colours`
-  (colours the whole dwarf shares: `skin`, `hair`, each with a palette) and `palettes` (name:
-  list of `{name, colour}`, sRGB hex).
+- `godot/models/catalogue.json`: `default_base` (the id of the base the creator starts on and
+  resets to, listed first in the base selector; the others follow by name; missing, or naming no
+  base that loaded, is a catalogue problem, and the creator then falls back to the first base),
+  `sections` (`identity` then `equipment`, the preset format's two parts, each with a label and
+  an optional note), `slots` (id, label and section, in display order: hair, beard, moustache,
+  eyebrows in identity; headwear, top, bottom, footwear, gloves, back, hand_item, accessory in
+  equipment), `shared_colours` (colours the whole dwarf shares, each with a palette: `skin`,
+  `hair`, and `beard`, which has `"follows": "hair"`: it takes the hair colour unless chosen
+  apart; a following colour must follow one that follows none), `piece_regions` (the region names
+  a piece's own region map may use: `hair_top`, `hair_sides`, `hair_back`, `hair_long`) and
+  `palettes` (name: list of `{name, colour}`, sRGB hex).
 - `godot/models/bases/<id>/base.json`: a base body. The folder name is its id.
 - `godot/models/parts/<slot>/<id>.json` next to `<id>.glb`: a piece. The folder is its slot, the
   file name its id (unique within the slot).
@@ -366,24 +606,30 @@ Base (`base.json`): `name`, `note` (shown under the selector), `placeholder` (op
 `dwarf_clips.json` format: `height_m` scales the model; climb root paths and ramp ground speeds
 are used when present), `facing` (the model's forward axis: `+X` for Tripo), `hands` (two bones
 the hands view frames, left then right), `dig_tool` (optional: a node shown only during `dig`),
-`mask` (optional: an RGB texture, one colour zone per channel) and `colours` (zones, below).
-The legacy miner points at `models/dwarf.glb`, its clips and the probe's `dwarf_regions.png`.
+`mask` (optional: an RGB texture, one colour zone per channel), `colours` (zones, below) and
+`regions` (optional: the body's regions, for hiding them under pieces: `map`, a texture in the
+model's UV space holding 25 times the region id per texel, read unfiltered; `channel`, `r`, `g` or
+`b`; `ids`, region name to id, 1 to 10, 0 meaning no surface). The legacy miner points at
+`models/dwarf.glb`, its clips and the probe's `dwarf_regions.png`, and has no regions; `male_v3`
+has nine (`head`, `torso`, `upper_arms`, `forearms`, `hands`, `hips`, `thighs`, `shins`, `feet`).
 
 Piece (`<id>.json`):
 
 | Field | |
 | --- | --- |
 | `name`, `slot` | Display name; `slot` must match the folder. |
-| `placeholder` | `true` shows a PLACEHOLDER tag. |
+| `placeholder` | `true` shows a PLACEHOLDER tag, and leaves it out of the slot rows unless "Show placeholders" is ticked. |
 | `mode` | `rigid` or `skinned`. |
 | `bone` | Rigid only: the bone it follows. |
 | `offset`, `base_offsets` | Rigid only, optional: `{position: [m, m, m], rotation_deg: [x, y, z], scale}` applied after placing; `base_offsets` overrides it per base id. |
 | `model` | Optional, default `<id>.glb`. |
 | `mask` | Optional, as for a base. |
 | `colours` | Colour zones, below. |
-| `hides` | Slots still worn but not shown while this is worn (a hood hides the hair). |
+| `hides` | Slots still worn but not shown while this is worn: true exclusions only (a full helm hiding the beard and moustache). Headwear does not hide the hair: it covers hair regions. |
 | `conflicts` | Slots taken off when this goes on (checked both ways). |
 | `bases` | Base ids it fits; empty or absent: every base. Required for skinned pieces. |
+| `covers` | Optional: regions not drawn while this is shown. Body regions (a tunic covers `torso` and `upper_arms`, so the body does not poke through): each must be a region of every base it fits that has regions; bases without regions ignore it. Piece regions (`piece_regions`: a hard hat covers `hair_top` and `hair_sides`): drawn off every worn piece that has them; pieces without them ignore it. A piece hidden by another covers nothing. |
+| `regions` | Optional: the piece's own regions, as a base's (`map` in the piece's UV space, `channel`, `ids`), named from the catalogue's `piece_regions`. Hair pieces have them so headwear can cover part of the hair. |
 
 - Rigid GLB: modelled in metres, Y up, facing +Z (in Blender: Z up, facing -Y, which the glTF
   export turns into Godot's axes), with its origin at the bone's joint as the base stands in bind
@@ -397,9 +643,16 @@ Piece (`<id>.json`):
   that colour and palette), plus `default` (optional sRGB hex; without one the zone keeps its
   texture's colour until a colour is chosen). With a `mask`, each zone names a `channel` (`r`,
   `g`, `b`); without, each zone names the `material` it tints (one zone may cover every surface
-  by leaving `material` out). Recolouring keeps the texture's shading: the colour is scaled by
-  the texel's luminance over the zone's mean colour, worked out from the texture
-  (`godot/creator/tint.gdshader`). Every zone must match a surface.
+  by leaving `material` out). Recolouring keeps the texture's shading and its own colour
+  variation: each channel of the colour is scaled by that channel of the texel over the zone's
+  mean colour, worked out from the texture in linear light, so the zone's average texel gets the
+  chosen colour and a texel warmer than the average (cheeks, lips, knuckles) stays warmer. A
+  texel's colour may stray from the mean's by a factor of 0.5 to 2 per channel (brightness divided
+  out), so a speck of another colour does not blow up. (Scaling by luminance alone, as before,
+  gave every texel the chosen colour's exact chroma: the skin lost the texture's warmth and read
+  grey under the game's sky light.) No channel is pushed past 1: once the brightest channel
+  passes 0.75 (linear light), it eases towards 1 without reaching it, so a light colour keeps its
+  hue and its highlights instead of clipping to white (`godot/creator/tint.gdshader`). Every zone must match a surface.
 
 Example, `godot/models/parts/headwear/hat_placeholder.json`:
 
@@ -419,13 +672,16 @@ Example, `godot/models/parts/headwear/hat_placeholder.json`:
 }
 ```
 
-Today there is one base, the legacy miner ("Miner (legacy, fused clothes)": `dwarf.glb`). His
-helmet, beard and clothes are one mesh: clothes can't be changed on this base; tops, bottoms and
-footwear arrive with the modular bases, so those slots show "None (no pieces for this base
-yet)". The pieces are rigid placeholders built from him by
+There are two bases. `male_v3` is the default; the legacy miner ("Miner (legacy, fused clothes)":
+`dwarf.glb`), listed after it, wears his
+helmet, beard and clothes as one mesh, so he takes no tops, bottoms or footwear (those slots show
+"None (no pieces yet)"). `male_v3`, the modular base (see "Pieces for `male_v3`"),
+wears the belted tunic, square beard and hard hat fitted to it. The legacy miner's pieces are
+rigid placeholders built from him by
 `tools/blender/build_creator_placeholders.py` (Blender, headless): hood and wide hat (headwear,
-on `Head`, both hide the hair), bun (hair), long beard (beard, `Head`), backpack (back,
-`Spine02`), mallet (hand item, `R_Tool`).
+on `Head`; they cover hair regions, see "Head layers", so the bun, which has no region map, still
+shows under them), bun (hair), long beard (beard, `Head`), backpack (back, `Spine02`), mallet
+(hand item, `R_Tool`).
 
 ```sh
 blender -b --factory-startup -P tools/blender/build_creator_placeholders.py
@@ -441,34 +697,95 @@ shoots them walking and mid-climb (`02c`, `02d`) and takes them out again. On a 
 clothes a shell only paints a second, ragged layer over what he already wears, so it is not
 offered to the user.
 
+Regions test: `godot/creator/tests/build_region_shell.gd` cuts a shell from the `male_v3` body
+where its region map says `torso` (about 9 mm out, with the base's weights, skin and skeleton) and
+writes it with its sidecar (`"covers": ["torso"]`) into `godot/creator/tests/regions/top/`, outside
+the catalogue. The creator's `--shots` puts it on and checks, with the sun's shadows off, that no
+pixel of the torso is drawn while the head, upper arms and hips still are, and that a piece hiding
+the shell, or taking it off, brings the torso back. Rebuild it after the base's mesh or rest pose
+changes (the creator refuses a skinned piece whose joints are off the base's rest):
+
+```sh
+tools/xvfb-godot --headless --path godot --script res://creator/tests/build_region_shell.gd
+tools/xvfb-godot --headless --path godot --import
+```
+
+### Head layers
+
+Hair is drawn in layers under headwear: a hat or helmet does not hide the hair, it stops drawing
+the parts of it that it covers, the same way pieces stop drawing body regions. Long hair at the
+back and sides stays visible under a helmet. Beard, moustache and eyebrows are never covered by
+headwear; only a piece that says so hides them (`hides`, e.g. a full helm: `"hides": ["beard",
+"moustache"]`).
+
+- Region names (catalogue `piece_regions`), on the hair piece:
+  - `hair_top`: the crown, the part a cap or a hat's crown sits on;
+  - `hair_sides`: the temples and the sides above the ears, down to the brim line of a hat;
+  - `hair_back`: behind the head, from the crown down to the same brim line;
+  - `hair_long`: everything below the brim line (back and sides): long hair, a ponytail, hair on
+    the neck. It shows under any hat or helmet unless one covers it. A short cut leaves it out.
+- The map, in the hair piece's sidecar: `"regions": {"map": "<id>_regions.png", "channel": "r",
+  "ids": {"hair_top": 1, "hair_sides": 2, "hair_back": 3, "hair_long": 4}}`, the format of a
+  base's regions: a texture in the piece's UV space (UV0, the one its colour texture uses), the
+  chosen channel holding 25 times the region id per texel (ids 1 to 10, any order, names from
+  `piece_regions` only; 0 means no region: always drawn). It is read unfiltered (nearest), so
+  paint whole texels, no blending between ids, and bleed each island's id a few texels into the
+  UV gutters. Import it lossless without mipmaps (`compress/mode=0`, `mipmaps/generate=false`,
+  as `models/bases/male_v3/regions.png.import`), or the ids blend.
+- The headwear's sidecar lists what it covers: `"covers": ["hair_top", "hair_sides"]` for a hard
+  hat or helmet, `["hair_top"]` for a wide hat, `["hair_top", "hair_sides", "hair_back"]` for a
+  hood (a hood over long hair: add `hair_long`). Each texel of a covered region is discarded
+  (`tint.gdshader`); the rest of the hair is drawn. A hair piece without regions is drawn whole
+  under any headwear. Body regions and hair regions can be listed together in one `covers`.
+- Check: the creator's `--shots` puts a test hair cap (`godot/creator/tests/head/`, built by
+  `res://creator/tests/build_head_pieces.gd`, outside the catalogue) under a hard hat covering
+  `hair_top` and `hair_sides`, and fails if any `hair_top` pixel is drawn or under 98 % of the
+  `hair_back` pixels are (`12_*` shots); a test full helm must hide the beard and moustache.
+
 ### Presets
 
-`godot/creator/presets/<name>.json`, one look each (`example_hooded_miner.json` is an example):
+`godot/creator/presets/<name>.json`, one look each: `modular_miner.json` (the look the creator
+opens on: `male_v3` with the square beard, "Tan" skin; the belted tunic and hard hat as
+equipment) and `example_hooded_miner.json` (the legacy miner in placeholders, still in format 1).
+
+The creator writes format 2: identity and equipment apart, each slot's piece under its section.
 
 ```json
 {
-  "format": 1,
-  "name": "Example: hooded miner",
-  "base": "legacy_miner",
-  "shared": {"skin": "#d99c7e", "hair": "#6b4126"},
-  "base_colours": {"tunic": "#3f7f6e"},
-  "parts": {
-    "headwear": {"id": "hood_placeholder", "colours": {"cloth": "#d8b448"}},
-    "back": {"id": "pack_placeholder", "colours": {}},
-    "beard": {"id": "long_beard_placeholder", "colours": {}}
+  "format": 2,
+  "name": "Modular miner",
+  "identity": {
+    "base": "male_v3",
+    "shared": {"skin": "#c08a6d", "hair": "#6b4126"},
+    "base_colours": {},
+    "parts": {"beard": {"id": "beard_b", "colours": {}}}
+  },
+  "equipment": {
+    "parts": {
+      "top": {"id": "tunic_a", "colours": {}},
+      "headwear": {"id": "helmet_b", "colours": {}}
+    }
   }
 }
 ```
 
-Colours are sRGB hex; a colour left out is the default (the piece's `default`, else the
-texture's own). Loading leaves out, and says, what the catalogue no longer has.
+Format 1 (one flat look: `base`, `shared`, `base_colours`, `parts`) still loads; its pieces are
+sorted into their sections. Colours are sRGB hex; a colour left out is the default (the piece's
+`default`, else the texture's own). `shared.beard` is there only when the beard colour is chosen
+apart from the hair. Loading leaves out, and says, what the catalogue no longer has, and a piece
+filed under the wrong section.
 
-Not in the sim yet. As a per-dwarf appearance it would map to something like
-`Appearance { base: String, shared: BTreeMap<String, [u8; 3]>, base_colours: BTreeMap<String,
-[u8; 3]>, parts: BTreeMap<String, Part { id: String, colours: BTreeMap<String, [u8; 3]> }> }`:
-ids stay strings in saves (so adding pieces never renumbers old saves) and could be interned
-when loaded; the sim only stores and saves it (and could roll random ones from the same
-palettes), while the view checks it against the catalogue as the creator does.
+Not in the sim yet. The two parts have different owners:
+
+- `identity` belongs to the sim, one per dwarf, set at creation: something like `Identity {
+  base: String, shared: BTreeMap<String, [u8; 3]>, base_colours: BTreeMap<String, [u8; 3]>,
+  parts: BTreeMap<String, Part { id: String, colours: BTreeMap<String, [u8; 3]> }> }`. Ids stay
+  strings in saves (adding pieces never renumbers old saves) and could be interned when loaded;
+  the sim stores and saves it (and could roll random ones from the same palettes), while the
+  view checks it against the catalogue as the creator does.
+- `equipment` belongs to the game: what a dwarf wears comes from his items (armour, warm
+  clothes, gloves, tools), equipped and taken off in play, each item naming its piece and
+  colours. The creator only previews it.
 
 ## Rules in this version
 
@@ -492,12 +809,21 @@ palettes), while the view checks it against the catalogue as the creator does.
   does. Paths take the cheapest route in ticks, so a nearby ramp beats a climb.
 - `TickReport.moves` gives, each tick, every dwarf's move (kind, from, to, elapsed ticks): the
   views draw from it, the bridge as `TerrierSim.dwarf_move`.
-- A dig order needs a solid block above the bottom layer, with nothing resting on it (a tree, a
+- Orders (`OrderKind`): dig, dig down, ramp up, ramp down (see "Levels and the order tools").
+  A dig order needs a solid block above the bottom layer, with nothing resting on it (a tree, a
   boulder or a ramp: dig the ramp first), next to a cell a dwarf can reach (target at the dwarf's
   floor, foot or head level). Refusals say why. A ramp digs like a block of its material.
   Removing a ramp's support directly through `World::set` panics.
+- A ramp order needs a cube that is not a ramp already, on a solid block, with nothing resting on
+  the block above it, and a spot a dwarf can reach now from which, once it is carved, he walks
+  onto it the way it faces (`order_spots`: the move rules decide, so a carved ramp is always
+  walkable from where it was carved). The block above it, if solid, is dug first in the same job
+  (a hit count per block, one `OrderCompleted`). Any order that would leave the dwarf unable to
+  reach ground he reaches now is refused (`WouldTrap`, see "Trap rule").
 - Hits land every 6 ticks; grass takes 2, dirt 3, rock 5. Blocks do not fall.
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`) with a format number checked on load:
-  format 2 (blocks are one number, material plus 4 times the shape: 0 a cube, 1 to 4 a ramp's
-  direction; the move in progress is saved with its kind and elapsed ticks). Format 1 saves are
-  refused, as are air ramps and ramps on nothing.
+  format 3 (`SAVE_FORMAT`; blocks are one number, material plus 4 times the shape: 0 a cube, 1 to
+  4 a ramp's direction; orders and jobs keep their kind; the move in progress is saved with its
+  kind and elapsed ticks). Older formats are refused with `UnsupportedFormat`, as are air ramps
+  and ramps on nothing. `TickReport.changed_blocks` gives each change as the block before and
+  after, so a carved ramp reports its material and shape.

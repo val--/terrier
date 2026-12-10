@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "name": "Short crop",
+  "slot": "hair",
+  "mode": "rigid",
+  "bone": "Head",
+  "bases": [
+    "male_v3"
+  ],
+  "mask": "hair_crop_mask.png",
+  "colours": [
+    {
+      "id": "hair",
+      "label": "Hair",
+      "channel": "r",
+      "shared": "hair"
+    }
+  ],
+  "regions": {
+    "map": "hair_crop_regions.png",
+    "channel": "r",
+    "ids": {
+      "hair_top": 1,
+      "hair_sides": 2,
+      "hair_back": 3,
+      "hair_long": 4
+    }
+  }
+}

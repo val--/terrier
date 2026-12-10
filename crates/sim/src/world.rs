@@ -420,7 +420,27 @@ impl World {
     /// First block along the ray (voxel traversal), within `max_dist` world units. A ramp is hit
     /// only where the ray meets its wedge (a hit on the slope reports the normal as up).
     pub fn raycast(&self, origin: [f32; 3], dir: [f32; 3], max_dist: f32) -> Option<RayHit> {
-        let size = [self.size.x as f32, self.size.y as f32, self.size.z as f32];
+        self.raycast_below(origin, dir, max_dist, self.size.y as f32)
+    }
+
+    /// `raycast` as if everything above height `ceiling` were air (the 3D view's level cutaway):
+    /// a ray coming down into the cut enters the blocks it cuts through their cut, reported as
+    /// their top (normal up); a ramp cut low enough is still hit on its slope.
+    pub fn raycast_below(
+        &self,
+        origin: [f32; 3],
+        dir: [f32; 3],
+        max_dist: f32,
+        ceiling: f32,
+    ) -> Option<RayHit> {
+        let ceiling = ceiling.min(self.size.y as f32);
+        if ceiling <= 0.0 {
+            return None;
+        }
+        // The traversal runs in the world box cut at `ceiling`, over the layers it reaches into.
+        let layers = ceiling.ceil() as i32;
+        let size = [self.size.x as f32, ceiling, self.size.z as f32];
+        let cells = [self.size.x, layers, self.size.z];
         // Clip the ray to the world box so a far-away camera costs nothing.
         let (mut t_enter, mut t_exit) = (0.0f32, max_dist);
         let mut enter_axis = None;
@@ -448,7 +468,7 @@ impl World {
 
         let start: [f32; 3] = std::array::from_fn(|a| origin[a] + dir[a] * t_enter);
         let mut cell: [i32; 3] =
-            std::array::from_fn(|a| (start[a].floor() as i32).clamp(0, size[a] as i32 - 1));
+            std::array::from_fn(|a| (start[a].floor() as i32).clamp(0, cells[a] - 1));
         let step: [i32; 3] = std::array::from_fn(|a| if dir[a] >= 0.0 { 1 } else { -1 });
         let t_delta: [f32; 3] = std::array::from_fn(|a| {
             if dir[a].abs() < 1e-9 {
@@ -477,7 +497,7 @@ impl World {
 
         loop {
             let p = Pos::new(cell[0], cell[1], cell[2]);
-            if !self.in_bounds(p) {
+            if !self.in_bounds(p) || p.y >= layers {
                 return None;
             }
             let a = (0..3)

@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "name": "Braided beard",
+  "slot": "beard",
+  "mode": "rigid",
+  "bone": "Head",
+  "bases": [
+    "male_v3"
+  ],
+  "mask": "beard_braided_mask.png",
+  "colours": [
+    {
+      "id": "hair",
+      "label": "Beard",
+      "channel": "r",
+      "shared": "beard"
+    }
+  ]
+}

@@ -13,7 +13,7 @@ var _since := 0.0
 func _ready() -> void:
 	layer = 10
 	_label = Label.new()
-	_label.position = Vector2(12, 62)
+	_label.position = Vector2(12, 88)
 	_label.add_theme_font_size_override("font_size", 14)
 	_label.add_theme_color_override("font_color", Color("f4f1ea"))
 	_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))

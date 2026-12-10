@@ -36,12 +36,12 @@ pub fn struck_face(world: &World, dwarf: Pos, target: Pos) -> Pos {
 }
 
 /// Kind of the block a hit landed on, given the same tick's block changes: what that tick removed
-/// from `target` if the hit broke it, else what is there now.
+/// (or carved into a ramp) at `target` if the hit finished it, else what is there now.
 pub fn struck_kind(world: &World, changed: &[BlockChange], target: Pos) -> BlockKind {
     changed
         .iter()
         .find(|c| c.pos == target)
-        .map_or_else(|| world.get(target), |c| c.from)
+        .map_or_else(|| world.get(target), |c| c.from.kind())
 }
 
 #[cfg(test)]

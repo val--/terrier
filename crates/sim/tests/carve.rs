@@ -1,0 +1,478 @@
+//! Digging verbs for vertical play: carving ramps down and up, dig down, trap protection, the
+//! level cutaway's picking, saves and determinism with the new orders.
+
+use terrier_sim::path::{Reach, find_path, move_between};
+use terrier_sim::*;
+
+/// 16 x 12 x 16, rock up to `top`, so dwarves stand at `top + 1`.
+fn rock_world(top: i32) -> World {
+    let mut w = World::new(Pos::new(16, 12, 16));
+    for y in 0..=top {
+        for z in 0..16 {
+            for x in 0..16 {
+                w.set(Pos::new(x, y, z), BlockKind::Rock);
+            }
+        }
+    }
+    w
+}
+
+/// Ticks until no order is left (queued or in progress), at most `max` ticks.
+fn run_orders(sim: &mut Sim, max: u32) -> Vec<TickReport> {
+    let mut reports = Vec::new();
+    while sim.designated_blocks().next().is_some() {
+        assert!(
+            reports.len() < max as usize,
+            "orders not done after {max} ticks"
+        );
+        reports.push(sim.tick());
+    }
+    reports
+}
+
+fn events(reports: &[TickReport]) -> Vec<Event> {
+    reports.iter().flat_map(|r| r.events.clone()).collect()
+}
+
+/// The move kinds along the quickest path from `from` to `to`.
+fn walk(world: &World, from: Pos, to: Pos) -> Vec<MoveKind> {
+    let path = find_path(world, from, &[to]).expect("a path");
+    let mut at = from;
+    path.iter()
+        .map(|&next| {
+            let kind = move_between(world, at, next).expect("a move");
+            at = next;
+            kind
+        })
+        .collect()
+}
+
+#[test]
+fn ramp_down_turns_a_floor_block_into_a_ramp_of_its_material_rising_towards_the_dwarf() {
+    let mut w = rock_world(2);
+    let target = Pos::new(4, 2, 2);
+    w.set(target, BlockKind::Dirt);
+    let mut sim = Sim::with_world(1, w, &[Pos::new(2, 3, 2)]);
+    // Rising towards -x: the dwarf works from its high end, the floor cell (3, 3, 2).
+    let order = sim.order(target, OrderKind::RampDown(Dir::MinusX)).unwrap();
+    assert_eq!(
+        sim.designations().collect::<Vec<_>>(),
+        vec![(target, Some(Dir::MinusX))]
+    );
+    let reports = run_orders(&mut sim, 400);
+    assert_eq!(
+        sim.world().block(target),
+        Block::ramp(BlockKind::Dirt, Dir::MinusX)
+    );
+    assert_eq!(sim.dwarves()[0].pos, Pos::new(3, 3, 2));
+    let hits: Vec<(Pos, u32, u32)> = events(&reports)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::DigHit {
+                target,
+                hit,
+                hits_needed,
+                ..
+            } => Some((target, hit, hits_needed)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(hits, vec![(target, 1, 3), (target, 2, 3), (target, 3, 3)]);
+    assert!(events(&reports).contains(&Event::OrderCompleted {
+        order,
+        dwarf: DwarfId(0),
+        target
+    }));
+    let changes: Vec<BlockChange> = reports
+        .iter()
+        .flat_map(|r| r.changed_blocks.clone())
+        .collect();
+    assert_eq!(
+        changes,
+        vec![BlockChange {
+            pos: target,
+            from: Block::cube(BlockKind::Dirt),
+            to: Block::ramp(BlockKind::Dirt, Dir::MinusX)
+        }]
+    );
+    // A way down one level: onto the ramp from its top, off it at its foot once that is open.
+    sim.order_dig(Pos::new(5, 2, 2)).unwrap();
+    run_orders(&mut sim, 400);
+    assert_eq!(
+        walk(sim.world(), Pos::new(2, 3, 2), Pos::new(5, 2, 2)),
+        vec![MoveKind::Walk, MoveKind::RampDown, MoveKind::RampDown]
+    );
+}
+
+#[test]
+fn ramp_up_carves_a_foot_level_wall_rising_away_and_clears_the_block_above() {
+    // A dirt cliff two blocks high from x = 5; the dwarf on the floor in front of it.
+    let mut w = rock_world(2);
+    for z in 0..16 {
+        for x in 5..16 {
+            w.set(Pos::new(x, 3, z), BlockKind::Dirt);
+            w.set(Pos::new(x, 4, z), BlockKind::Rock);
+        }
+    }
+    let mut sim = Sim::with_world(1, w, &[Pos::new(2, 3, 2)]);
+    let target = Pos::new(5, 3, 2);
+    let head = target.up();
+    sim.order(target, OrderKind::RampUp(Dir::PlusX)).unwrap();
+    assert_eq!(
+        sim.designations().collect::<Vec<_>>(),
+        vec![(head, None), (target, Some(Dir::PlusX))],
+        "the headroom block is part of the order"
+    );
+    let reports = run_orders(&mut sim, 600);
+    assert_eq!(
+        sim.world().block(target),
+        Block::ramp(BlockKind::Dirt, Dir::PlusX)
+    );
+    assert!(sim.world().is_air(head));
+    assert_eq!(
+        sim.dwarves()[0].pos,
+        Pos::new(4, 3, 2),
+        "worked from its low end"
+    );
+    // Headroom first (rock, 5 hits), then the ramp (dirt, 3 hits), one order.
+    let hits: Vec<(Pos, u32)> = events(&reports)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::DigHit { target, hit, .. } => Some((target, hit)),
+            _ => None,
+        })
+        .collect();
+    let want: Vec<(Pos, u32)> = (1..=5)
+        .map(|h| (head, h))
+        .chain((1..=3).map(|h| (target, h)))
+        .collect();
+    assert_eq!(hits, want);
+    let completed = events(&reports)
+        .iter()
+        .filter(|e| matches!(e, Event::OrderCompleted { .. }))
+        .count();
+    assert_eq!(completed, 1);
+    // The ramp leads up into the rock above the cliff: dig its exit, then walk up.
+    sim.order_dig(Pos::new(6, 4, 2)).unwrap();
+    run_orders(&mut sim, 600);
+    assert_eq!(
+        walk(sim.world(), Pos::new(4, 3, 2), Pos::new(6, 4, 2)),
+        vec![MoveKind::RampUp, MoveKind::RampUp]
+    );
+}
+
+#[test]
+fn repeated_ramp_down_orders_make_a_sloped_tunnel_with_a_way_back() {
+    let w = rock_world(6);
+    let mut sim = Sim::with_world(1, w, &[Pos::new(2, 7, 2)]);
+    // Each ramp is carved from the one above it (or the floor for the first), one level down
+    // and one block further each time; the block above each is cleared.
+    let ramps: Vec<Pos> = (0..4).map(|k| Pos::new(3 + k, 6 - k, 2)).collect();
+    for &r in &ramps {
+        sim.order(r, OrderKind::RampDown(Dir::MinusX))
+            .unwrap_or_else(|e| panic!("ramp at {r:?}: {e}"));
+        run_orders(&mut sim, 800);
+        assert_eq!(sim.world().ramp(r), Some(Dir::MinusX));
+    }
+    let bottom = *ramps.last().unwrap();
+    assert_eq!(
+        walk(sim.world(), Pos::new(2, 7, 2), bottom),
+        vec![MoveKind::RampDown; 4]
+    );
+    assert_eq!(
+        walk(sim.world(), bottom, Pos::new(2, 7, 2)),
+        vec![MoveKind::RampUp; 4]
+    );
+}
+
+#[test]
+fn ramp_orders_follow_the_support_and_side_rules() {
+    let mut w = rock_world(2);
+    for x in 6..16 {
+        for z in 5..8 {
+            // A wall two blocks high and three thick, from x = 6 and z = 5.
+            w.set(Pos::new(x, 3, z), BlockKind::Rock);
+            w.set(Pos::new(x, 4, z), BlockKind::Rock);
+        }
+    }
+    w.set(Pos::new(12, 5, 5), BlockKind::Rock); // three high at x = 12, so the tree has a floor
+    w.add_object(ObjectKind::Tree, Pos::new(12, 6, 5));
+    w.set_ramp(Pos::new(3, 3, 8), BlockKind::Rock, Dir::PlusX);
+    w.set(Pos::new(4, 3, 8), BlockKind::Rock);
+    w.add_object(ObjectKind::Boulder, Pos::new(9, 3, 2));
+    // An overhang: a block with air under it.
+    w.set(Pos::new(10, 4, 10), BlockKind::Rock);
+    let sim = Sim::with_world(1, w, &[Pos::new(2, 3, 2)]);
+    let up = |d| OrderKind::RampUp(d);
+    let down = |d| OrderKind::RampDown(d);
+    assert_eq!(
+        sim.check_order(Pos::new(3, 3, 8), up(Dir::PlusX)),
+        Err(DigError::AlreadyRamp)
+    );
+    assert_eq!(
+        sim.check_order(Pos::new(10, 4, 10), up(Dir::PlusX)),
+        Err(DigError::NoSupport)
+    );
+    assert_eq!(
+        sim.check_order(Pos::new(4, 0, 4), down(Dir::PlusX)),
+        Err(DigError::Undiggable)
+    );
+    assert_eq!(
+        sim.check_order(Pos::new(9, 2, 2), down(Dir::PlusX)),
+        Err(DigError::SupportsObject),
+        "a boulder stands on it"
+    );
+    assert_eq!(
+        sim.check_order(Pos::new(12, 4, 5), up(Dir::PlusZ)),
+        Err(DigError::HeadroomBlocked),
+        "the block above carries a tree"
+    );
+    assert_eq!(
+        sim.check_order(Pos::new(4, 5, 4), up(Dir::PlusX)),
+        Err(DigError::NotSolid)
+    );
+    // The low end of a ramp up must be ground the dwarf walks onto it from: rising into the
+    // wall works from z = 4, rising the other way (its low end inside the wall) does not.
+    assert_eq!(sim.check_order(Pos::new(7, 3, 5), up(Dir::PlusZ)), Ok(()));
+    assert_eq!(
+        sim.check_order(Pos::new(7, 3, 5), up(Dir::MinusZ)),
+        Err(DigError::NoRampSide)
+    );
+    // A ramp down's high end is one level up: on the open floor any side does.
+    for d in Dir::ALL {
+        assert_eq!(sim.check_order(Pos::new(4, 2, 2), down(d)), Ok(()), "{d:?}");
+    }
+    // ...but not towards the wall, whose top is two levels up.
+    assert_eq!(
+        sim.check_order(Pos::new(7, 2, 4), down(Dir::PlusZ)),
+        Err(DigError::NoRampSide)
+    );
+}
+
+#[test]
+fn dig_down_takes_floor_blocks_only() {
+    let mut w = rock_world(2);
+    w.set(Pos::new(5, 3, 2), BlockKind::Rock);
+    w.set(Pos::new(5, 4, 2), BlockKind::Rock);
+    let sim = Sim::with_world(1, w, &[Pos::new(2, 3, 2)]);
+    assert_eq!(
+        sim.check_order(Pos::new(3, 2, 2), OrderKind::DigDown),
+        Ok(())
+    );
+    assert_eq!(
+        sim.check_order(Pos::new(5, 3, 2), OrderKind::DigDown),
+        Err(DigError::NotFloor),
+        "a wall with a block on it"
+    );
+    assert_eq!(sim.check_order(Pos::new(5, 3, 2), OrderKind::Dig), Ok(()));
+}
+
+/// Rock up to y = 5 (floor level 6), a one-deep hole at (3, 5, 2) and, next to it, a pocket at
+/// (4, 5, 2) under a roof block: the pocket's only way out is through the hole.
+fn pocket_world() -> World {
+    let mut w = rock_world(5);
+    w.set(Pos::new(3, 5, 2), BlockKind::Air);
+    w.set(Pos::new(4, 5, 2), BlockKind::Air);
+    w.set(Pos::new(4, 6, 2), BlockKind::Rock);
+    w
+}
+
+const SURFACE: Pos = Pos::new(2, 6, 2);
+const HOLE: Pos = Pos::new(3, 5, 2);
+const POCKET: Pos = Pos::new(4, 5, 2);
+
+#[test]
+fn an_order_that_would_cut_the_dwarf_off_is_refused() {
+    // Digging the hole's floor from the pocket leaves a two-level drop to the surface.
+    let floor = HOLE.down();
+    for at in [SURFACE, POCKET] {
+        let sim = Sim::with_world(1, pocket_world(), &[at]);
+        assert!(
+            Reach::new(sim.world(), &[at]).contains(SURFACE)
+                && Reach::new(sim.world(), &[at]).contains(POCKET)
+        );
+        assert_eq!(
+            sim.check_order(floor, OrderKind::Dig),
+            Err(DigError::WouldTrap),
+            "dwarf at {at:?}"
+        );
+        assert_eq!(
+            sim.check_order(floor, OrderKind::DigDown),
+            Err(DigError::WouldTrap)
+        );
+    }
+    // Digging out the lower of two ramps the dwarf came down by, from the landing at their foot:
+    // a rise of two levels is left between him and the upper ramp.
+    let mut w = rock_world(5);
+    w.set_ramp(Pos::new(3, 5, 2), BlockKind::Rock, Dir::MinusX);
+    w.set(Pos::new(4, 5, 2), BlockKind::Air);
+    w.set_ramp(Pos::new(4, 4, 2), BlockKind::Rock, Dir::MinusX);
+    w.set(Pos::new(5, 4, 2), BlockKind::Air);
+    let at = Pos::new(5, 4, 2);
+    let sim = Sim::with_world(1, w, &[at]);
+    assert!(Reach::new(sim.world(), &[at]).contains(SURFACE));
+    assert_eq!(
+        sim.check_order(Pos::new(4, 4, 2), OrderKind::Dig),
+        Err(DigError::WouldTrap)
+    );
+    // The same ramp seen from the top (the dwarf on the surface) is refused as well: done from
+    // the upper ramp, it would cut him off from the landing he can walk to now.
+    let sim = Sim::with_world(1, sim.world().clone(), &[SURFACE]);
+    assert_eq!(
+        sim.check_order(Pos::new(4, 4, 2), OrderKind::Dig),
+        Err(DigError::WouldTrap)
+    );
+}
+
+#[test]
+fn orders_that_keep_a_way_back_are_allowed() {
+    // A one-deep hole next to the dwarf: he can climb in and out.
+    let sim = Sim::with_world(1, rock_world(5), &[SURFACE]);
+    assert_eq!(sim.check_order(HOLE, OrderKind::DigDown), Ok(()));
+    // Widening the pocket, or opening its roof to the sky.
+    let sim = Sim::with_world(1, pocket_world(), &[POCKET]);
+    assert_eq!(
+        sim.check_order(POCKET.offset(1, 0, 0), OrderKind::Dig),
+        Ok(())
+    );
+    assert_eq!(sim.check_order(POCKET.up(), OrderKind::Dig), Ok(()));
+    // Digging the floor under the cell the dwarf stands in, from beside it: that cell is no
+    // longer ground, the rest stays connected.
+    let sim = Sim::with_world(1, rock_world(5), &[SURFACE]);
+    assert_eq!(sim.check_order(SURFACE.down(), OrderKind::Dig), Ok(()));
+}
+
+#[test]
+fn a_trap_made_since_the_order_was_given_fails_it_when_taken() {
+    // The trapping order is put in the queue through a save edit (it is refused up front).
+    let sim = Sim::with_world(1, pocket_world(), &[POCKET]);
+    let mut json: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+    json["sim"]["orders"] = serde_json::json!([
+        {"id": 5, "target": {"x": 3, "y": 4, "z": 2}, "kind": "Dig"}
+    ]);
+    let mut sim = Sim::load_json(&json.to_string()).unwrap();
+    let evs = events(&[sim.tick()]);
+    assert!(evs.contains(&Event::OrderFailed {
+        order: OrderId(5),
+        target: Pos::new(3, 4, 2),
+        reason: DigError::WouldTrap
+    }));
+    assert!(sim.world().is_full(Pos::new(3, 4, 2)));
+}
+
+/// A sim with a ramp-down order queued behind a ramp-up order that is mid-way through its
+/// headroom block.
+fn sim_mid_ramp_up() -> Sim {
+    let mut w = rock_world(2);
+    for z in 0..16 {
+        for x in 6..16 {
+            w.set(Pos::new(x, 3, z), BlockKind::Rock);
+            w.set(Pos::new(x, 4, z), BlockKind::Dirt);
+        }
+    }
+    let mut sim = Sim::with_world(9, w, &[Pos::new(2, 3, 2)]);
+    sim.order(Pos::new(6, 3, 2), OrderKind::RampUp(Dir::PlusX))
+        .unwrap();
+    sim.order(Pos::new(3, 2, 5), OrderKind::RampDown(Dir::PlusZ))
+        .unwrap();
+    while !sim
+        .tick()
+        .events
+        .iter()
+        .any(|e| matches!(e, Event::DigHit { hit: 1, .. }))
+    {}
+    sim.tick();
+    sim
+}
+
+#[test]
+fn saves_keep_ramp_orders_and_jobs_and_continue_identically() {
+    let mut sim = sim_mid_ramp_up();
+    assert!(
+        sim.dwarves()[0].ticks_to_next_hit().is_some(),
+        "saved mid-dig"
+    );
+    let json = sim.save_json();
+    assert!(json.contains("\"format\":3") && json.contains("RampUp") && json.contains("RampDown"));
+    let mut loaded = Sim::load_json(&json).unwrap();
+    assert_eq!(loaded, sim);
+    assert_eq!(loaded.save_json(), json);
+    let a = run_orders(&mut sim, 1000);
+    let b = run_orders(&mut loaded, 1000);
+    assert_eq!(a, b);
+    assert_eq!(sim, loaded);
+    assert_eq!(sim.world().ramp(Pos::new(6, 3, 2)), Some(Dir::PlusX));
+    assert_eq!(sim.world().ramp(Pos::new(3, 2, 5)), Some(Dir::PlusZ));
+}
+
+#[test]
+fn same_orders_give_the_same_state() {
+    let play = || {
+        let mut sim = sim_mid_ramp_up();
+        let mut log = run_orders(&mut sim, 1000);
+        sim.order(Pos::new(7, 4, 2), OrderKind::Dig).unwrap();
+        sim.order(Pos::new(3, 2, 9), OrderKind::RampDown(Dir::MinusZ))
+            .unwrap();
+        log.extend(run_orders(&mut sim, 1000));
+        (sim.save_json(), log)
+    };
+    assert_eq!(play(), play());
+}
+
+#[test]
+fn raycast_below_ignores_blocks_above_the_level() {
+    // Rock up to y = 5 with a tunnel along x at y = 3, z = 4.
+    let mut w = rock_world(5);
+    for x in 0..16 {
+        w.set(Pos::new(x, 3, 4), BlockKind::Air);
+    }
+    let down = [0.0, -1.0, 0.0];
+    let above = |x: f32, z: f32| [x, 20.0, z];
+    let hit = w.raycast(above(6.5, 4.5), down, 100.0).unwrap();
+    assert_eq!(
+        (hit.block, hit.normal),
+        (Pos::new(6, 5, 4), Pos::new(0, 1, 0))
+    );
+    // Cut 0.4 into level 3: the tunnel's floor, and the cut top of the rock beside it.
+    let cut = 3.4;
+    let hit = w.raycast_below(above(6.5, 4.5), down, 100.0, cut).unwrap();
+    assert_eq!(
+        (hit.block, hit.normal),
+        (Pos::new(6, 2, 4), Pos::new(0, 1, 0))
+    );
+    let hit = w.raycast_below(above(6.5, 6.5), down, 100.0, cut).unwrap();
+    assert_eq!(
+        (hit.block, hit.normal),
+        (Pos::new(6, 3, 6), Pos::new(0, 1, 0))
+    );
+    // The isometric camera (looking towards +x, -z) sees the tunnel floor beyond the cut wall on
+    // its side: 0.4 deep, that wall hides the 0.4 of the floor next to it.
+    let s = 1.0 / 3f32.sqrt();
+    let dir = [s, -s, -s];
+    let ray_to = |p: [f32; 3]| -> [f32; 3] { std::array::from_fn(|a| p[a] - dir[a] * 40.0) };
+    let hit = w
+        .raycast_below(ray_to([6.5, 3.0, 4.3]), dir, 100.0, cut)
+        .unwrap();
+    assert_eq!(
+        (hit.block, hit.normal),
+        (Pos::new(6, 2, 4), Pos::new(0, 1, 0))
+    );
+    let hit = w
+        .raycast_below(ray_to([6.5, 3.0, 4.8]), dir, 100.0, cut)
+        .unwrap();
+    assert_eq!(
+        (hit.block, hit.normal),
+        (Pos::new(6, 3, 5), Pos::new(0, 1, 0))
+    );
+    // A ramp at the level, rising towards +x: its cut part (along > 0.4) is hit at the cut, its
+    // slope below it on the slope.
+    w.set_ramp(Pos::new(9, 3, 4), BlockKind::Rock, Dir::PlusX);
+    let hit = w.raycast_below(above(9.8, 4.5), down, 100.0, cut).unwrap();
+    assert_eq!(
+        (hit.block, hit.normal),
+        (Pos::new(9, 3, 4), Pos::new(0, 1, 0))
+    );
+    let hit = w.raycast_below(above(9.2, 4.5), down, 100.0, cut).unwrap();
+    assert_eq!(hit.block, Pos::new(9, 3, 4));
+    assert_eq!(w.raycast_below(above(9.2, 4.5), down, 100.0, 0.0), None);
+}

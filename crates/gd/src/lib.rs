@@ -9,11 +9,12 @@ mod hit;
 mod mesher;
 mod palette;
 mod slice;
+mod tool;
 mod view2d;
 mod view3d;
 
 use godot::prelude::*;
-use terrier_sim::{Pos, World};
+use terrier_sim::{Dir, Pos, World};
 
 struct TerrierExtension;
 
@@ -38,8 +39,10 @@ fn floor_centre(p: Pos) -> Vector3 {
 
 /// The direction the ramp at `p` rises towards, zero if there is none.
 fn ramp_vector(world: &World, p: Pos) -> Vector3i {
-    world.ramp(p).map_or(Vector3i::ZERO, |d| {
-        let (dx, dz) = d.delta();
-        Vector3i::new(dx, 0, dz)
-    })
+    world.ramp(p).map_or(Vector3i::ZERO, dir_vector)
+}
+
+fn dir_vector(d: Dir) -> Vector3i {
+    let (dx, dz) = d.delta();
+    Vector3i::new(dx, 0, dz)
 }

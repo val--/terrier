@@ -1,0 +1,23 @@
+{
+  "subject": "Hair sheet H: four hairstyles (short crop, long hair, back braids, topknot) worn on v3-b busts in grey, one image-to-model of the whole sheet, split and fitted rigidly on Head in Blender",
+  "date": "2026-12-10",
+  "tool": "tripo-cli 0.11.2, region ov",
+  "cap_usd": "1.10 for the identity job (concepts 0.25, this 0.40, the other sheet 0.40; 0.05 kept)",
+  "fitted_by": "tools/blender/fit_identity.py (README, Identity pieces for male_v3)",
+  "catalogue": "godot/models/parts/hair/hair_crop, hair_long, hair_braids, hair_topknot (.glb, .json, _mask.png, _regions.png)",
+  "tasks": [
+    {
+      "name": "image to model",
+      "input": "../../../concept/dwarf-variants/identity-v1/sheet-h3-flat.png",
+      "command": "tripo make sheet-h3-flat.png --model H3.1 -p smart_low_poly=true -p face_limit=10000 -p texture=true -p pbr=false",
+      "task_id": "50b86d10-9c1a-4864-95fe-71c457c5969b",
+      "model_version": "v3.1-20260211",
+      "credits": 40,
+      "balance_before_credits": 1500,
+      "balance_after_credits": 1460,
+      "files": "source/01-image-to-model/ (model.glb, preview.png, rendered_image.webp, task.json)"
+    }
+  ],
+  "total_credits": 40,
+  "model": "four closed busts (head, shoulders and the piece in one shell), 2048 px JPEG texture; the piece is told from the skin by its grey texels"
+}

@@ -83,24 +83,35 @@ def rasterise(mesh, size):
     for tri in me.loop_triangles:
         regs = [vreg[i] for i in tri.vertices]
         reg = max(set(regs), key=regs.count)
-        p = np.array([uv[l].uv[:] for l in tri.loops], dtype=np.float64) * size
-        x0, y0 = np.floor(p.min(0)).astype(int)
-        x1, y1 = np.ceil(p.max(0)).astype(int)
-        x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, size), min(y1, size)
-        if x1 <= x0 or y1 <= y0:
+        texels = triangle_texels([uv[l].uv[:] for l in tri.loops], size)
+        if texels is None:
             continue
-        xs, ys = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
-        (ax, ay), (bx, by), (cx, cy) = p
-        d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
-        if abs(d) < 1e-12:
-            continue
-        l0 = ((by - cy) * (xs - cx) + (cx - bx) * (ys - cy)) / d
-        l1 = ((cy - ay) * (xs - cx) + (ax - cx) * (ys - cy)) / d
-        inside = (l0 >= -1e-6) & (l1 >= -1e-6) & (1 - l0 - l1 >= -1e-6)
-        out[y0:y1, x0:x1][inside] = reg
+        area, inside, l0, l1 = texels
+        out[area][inside] = reg
         za, zb, zc = (vz[i] for i in tri.vertices)
-        height[y0:y1, x0:x1][inside] = (l0 * za + l1 * zb + (1 - l0 - l1) * zc)[inside]
+        height[area][inside] = (l0 * za + l1 * zb + (1 - l0 - l1) * zc)[inside]
     return out, height
+
+
+def triangle_texels(uvs, size):
+    """The texels of a size x size UV grid whose centres fall in the triangle with corners `uvs`
+    (UV coordinates): (the grid's slice round it, a boolean mask over that slice, the barycentric
+    weights of the first two corners there), or None when it covers no texel."""
+    p = np.array(uvs, dtype=np.float64) * size
+    x0, y0 = np.floor(p.min(0)).astype(int)
+    x1, y1 = np.ceil(p.max(0)).astype(int)
+    x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, size), min(y1, size)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    xs, ys = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
+    (ax, ay), (bx, by), (cx, cy) = p
+    d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+    if abs(d) < 1e-12:
+        return None
+    l0 = ((by - cy) * (xs - cx) + (cx - bx) * (ys - cy)) / d
+    l1 = ((cy - ay) * (xs - cx) + (ax - cx) * (ys - cy)) / d
+    inside = (l0 >= -1e-6) & (l1 >= -1e-6) & (1 - l0 - l1 >= -1e-6)
+    return np.s_[y0:y1, x0:x1], inside, l0, l1
 
 
 def hsv(px):
@@ -244,4 +255,5 @@ def main():
              np.repeat((small * REGION_STEP / 255.0)[..., None], 3, 2))
 
 
-main()
+if __name__ == "__main__":
+    main()

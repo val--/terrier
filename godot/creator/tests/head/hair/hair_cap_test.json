@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "_about": "Head layering test only (creator --shots), not in the catalogue. Built by res://creator/tests/build_head_pieces.gd.",
+  "slot": "hair",
+  "placeholder": true,
+  "mode": "rigid",
+  "bone": "Head",
+  "bases": [
+    "male_v3"
+  ],
+  "model": "hair_cap_test.scn",
+  "name": "Test hair cap (long back)",
+  "colours": [
+    {
+      "id": "hair",
+      "label": "Hair",
+      "material": "hair",
+      "shared": "hair"
+    }
+  ],
+  "regions": {
+    "map": "hair_cap_test_regions.res",
+    "channel": "r",
+    "ids": {
+      "hair_top": 1,
+      "hair_sides": 2,
+      "hair_back": 3,
+      "hair_long": 4
+    }
+  }
+}

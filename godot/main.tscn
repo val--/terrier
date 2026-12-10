@@ -59,8 +59,8 @@ script = ExtResource("map_camera_gd")
 [node name="Help" type="Label" parent="HUD"]
 offset_left = 12.0
 offset_top = 8.0
-offset_right = 900.0
-offset_bottom = 34.0
+offset_right = 1260.0
+offset_bottom = 56.0
 mouse_filter = 0
 theme_override_colors/font_color = Color(0.96, 0.95, 0.92, 1)
 theme_override_colors/font_outline_color = Color(0.13, 0.17, 0.22, 0.85)
@@ -71,9 +71,9 @@ theme_override_constants/shadow_offset_y = 2
 [node name="Level" type="Label" parent="HUD"]
 visible = false
 offset_left = 12.0
-offset_top = 34.0
-offset_right = 900.0
-offset_bottom = 60.0
+offset_top = 58.0
+offset_right = 1260.0
+offset_bottom = 84.0
 mouse_filter = 0
 theme_override_colors/font_color = Color(0.96, 0.95, 0.92, 1)
 theme_override_colors/font_outline_color = Color(0.13, 0.17, 0.22, 0.85)
@@ -97,3 +97,13 @@ theme_override_colors/font_shadow_color = Color(0.13, 0.17, 0.22, 0.35)
 theme_override_constants/outline_size = 7
 theme_override_constants/shadow_offset_y = 2
 theme_override_font_sizes/font_size = 20
+
+[node name="Tools" type="HBoxContainer" parent="HUD"]
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 12.0
+offset_top = -92.0
+offset_right = 600.0
+offset_bottom = -64.0
+theme_override_constants/separation = 4

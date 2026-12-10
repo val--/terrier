@@ -193,8 +193,8 @@ fn dig_order_walks_digs_in_discrete_hits_and_removes_the_block() {
         changed[0].changed_blocks,
         vec![BlockChange {
             pos: target,
-            from: BlockKind::Rock,
-            to: BlockKind::Air
+            from: Block::cube(BlockKind::Rock),
+            to: Block::AIR
         }]
     );
     assert!(changed[0].changed_chunks.contains(&World::chunk_of(target)));
@@ -330,7 +330,7 @@ fn check_dig_with_reach_gives_the_same_answers_as_check_dig() {
         })
         .collect();
     let agree = |sim: &Sim, extra: &[Pos], when: &str| {
-        let reach = sim.reach();
+        let reach = sim.reaches();
         let mut kinds = Vec::new();
         for &p in all.iter().chain(extra) {
             let answer = sim.check_dig(p);
@@ -443,7 +443,13 @@ fn load_rejects_bad_saves() {
         Sim::load_json(&json.to_string()),
         Err(LoadError::UnsupportedFormat(999))
     ));
+    // Format 2 (orders without a kind) is refused by its number, before anything else is read.
     json["format"] = serde_json::json!(2);
+    assert!(matches!(
+        Sim::load_json(&json.to_string()),
+        Err(LoadError::UnsupportedFormat(2))
+    ));
+    json["format"] = serde_json::json!(SAVE_FORMAT);
     json["sim"]["world"]["blocks"].as_array_mut().unwrap().pop();
     assert!(matches!(
         Sim::load_json(&json.to_string()),

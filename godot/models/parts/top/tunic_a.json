@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "name": "Belted tunic",
+  "slot": "top",
+  "mode": "skinned",
+  "bases": [
+    "male_v3"
+  ],
+  "colours": [
+    {
+      "id": "cloth",
+      "label": "Tunic",
+      "material": "tunic",
+      "palette": "cloth"
+    },
+    {
+      "id": "belt",
+      "label": "Belt",
+      "material": "belt",
+      "palette": "leather"
+    },
+    {
+      "id": "buckle",
+      "label": "Buckle",
+      "material": "buckle",
+      "palette": "metal"
+    }
+  ],
+  "covers": [
+    "hips"
+  ]
+}

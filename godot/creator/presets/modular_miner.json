@@ -1,0 +1,21 @@
+{
+  "format": 2,
+  "name": "Modular miner",
+  "identity": {
+    "base": "male_v3",
+    "shared": {
+      "skin": "#c08a6d",
+      "hair": "#6b4126"
+    },
+    "base_colours": {},
+    "parts": {
+      "beard": {"id": "beard_b", "colours": {}}
+    }
+  },
+  "equipment": {
+    "parts": {
+      "top": {"id": "tunic_a", "colours": {}},
+      "headwear": {"id": "helmet_b", "colours": {}}
+    }
+  }
+}

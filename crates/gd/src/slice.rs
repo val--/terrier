@@ -12,7 +12,7 @@
 use terrier_sim::world::HORIZONTAL;
 use terrier_sim::{BlockKind, Dir, Pos, World};
 
-use crate::palette::{block_color, jitter};
+use crate::palette::{block_color, cut_color, jitter};
 
 /// Map image pixels per cell.
 pub const CELL_PX: usize = 8;
@@ -205,7 +205,7 @@ fn ramp_pixel(
 /// darker inside solid mass, with a faint cut-stone hatch.
 fn wall_colors(kind: BlockKind, p: Pos, open_beside: bool) -> [[u8; 4]; 4] {
     let base = scale(block_color(kind, false), jitter(p));
-    let body = scale(base, if open_beside { 0.62 } else { 0.4 });
+    let body = cut_color(kind, p, open_beside);
     let (lit, shadow) = if open_beside {
         (scale(base, 0.8), scale(base, 0.42))
     } else {

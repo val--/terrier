@@ -6,7 +6,9 @@ extends Node
 ## the 3D view and its digs (terrain.gd, 01-05), the 2D map (map.gd, 06-11), dwarf close-ups
 ## walking and digging (dwarf.gd, 12-15), the dig effects (feel.gd, 16-17), ramps on the terrain
 ## and the mountain (mountain.gd, 18-19), hover, marker and hits on a ramp (ramp_marker.gd,
-## 24-26), walks over ramps and climbs (moves.gd, 20-23), then follow mode (follow.gd, 27).
+## 24-26), walks over ramps and climbs (moves.gd, 20-23), follow mode (follow.gd, 27), the
+## order tools carving a staircase and a tunnel (carve.gd, 28), then the level cut on them, with
+## picks through it, a refused trap order and the 2D map on the same level (levels.gd, 29).
 ## Shared helpers are in shots/kit.gd.
 ## Quits with code 1 on failure. Refuses to run on a display other than X11, so it cannot open
 ## a window on a Wayland desktop by accident.
@@ -21,6 +23,8 @@ const SCENARIOS: Array[GDScript] = [
 	preload("res://shots/ramp_marker.gd"),
 	preload("res://shots/moves.gd"),
 	preload("res://shots/follow.gd"),
+	preload("res://shots/carve.gd"),
+	preload("res://shots/levels.gd"),
 ]
 
 var out_dir := ""

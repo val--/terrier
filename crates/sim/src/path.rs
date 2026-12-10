@@ -257,6 +257,15 @@ impl Reach {
         Self { size, cells }
     }
 
+    /// Every cell reached.
+    pub fn cells(&self) -> impl Iterator<Item = Pos> + '_ {
+        self.cells
+            .iter()
+            .enumerate()
+            .filter(|&(_, &reached)| reached)
+            .map(|(i, _)| pos_of(i, self.size))
+    }
+
     pub fn contains(&self, p: Pos) -> bool {
         let s = self.size;
         p.x >= 0

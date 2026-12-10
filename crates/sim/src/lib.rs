@@ -11,7 +11,7 @@ pub use path::{
 };
 pub use sim::{
     Activity, BlockChange, DIG_HIT_TICKS, DigError, DigOrder, Dwarf, DwarfId, Event, FixedClock,
-    LoadError, Movement, OrderId, Sim, TICKS_PER_SECOND, TickReport,
+    LoadError, Movement, OrderId, OrderKind, SAVE_FORMAT, Sim, TICKS_PER_SECOND, TickReport,
 };
 pub use world::{
     Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, ObjectKind, Pos, RayHit, Shape, World, WorldObject,

@@ -6,5 +6,5 @@
   "mode": "rigid",
   "bone": "Head",
   "colours": [{"id": "cloth", "label": "Hood", "material": "cloth", "palette": "cloth", "default": "#d8b448"}],
-  "hides": ["hair"]
+  "covers": ["hair_top", "hair_sides", "hair_back"]
 }

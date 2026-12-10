@@ -3,6 +3,8 @@ extends Node3D
 ## WASD by position (ZQSD on AZERTY) or middle/right mouse drag pans. The rig sits on the look-at point.
 ## With `follow` set (main.gd toggles it on the dwarf), the rig glides after that node; panning
 ## stops following, rotating and zooming do not (they keep the same look-at point).
+## glide_height moves the look-at point to another height (main.gd: on a level change), keeping
+## its x and z; following overrides it.
 
 const PITCH := -35.264  # true isometric
 const DISTANCE := 90.0
@@ -18,6 +20,8 @@ const ZOOM_DEFAULT := 24.0
 const FOLLOW_RATE := 6.0
 const FOLLOW_OFFSET := Vector3(0, 0.6, 0)
 const PAN_SPEED := 24.0
+## How fast a height glide closes on its target, per second (exponential, as follow).
+const GLIDE_RATE := 8.0
 
 @onready var camera: Camera3D = $Camera3D
 
@@ -25,6 +29,8 @@ var _yaw_step := 0
 var _yaw := -45.0
 ## The node the view follows, or null.
 var follow: Node3D = null
+## The height the look-at point glides to, or NAN.
+var _glide_y := NAN
 
 
 func _ready() -> void:
@@ -57,6 +63,10 @@ func _apply() -> void:
 	rotation_degrees = Vector3(PITCH, _yaw, 0)
 
 
+func glide_height(y: float) -> void:
+	_glide_y = y
+
+
 func _pan(screen_delta: Vector2) -> void:
 	follow = null  # the player looks elsewhere
 	var right := global_basis.x
@@ -68,7 +78,13 @@ func _pan(screen_delta: Vector2) -> void:
 
 func _process(delta: float) -> void:
 	if follow != null:
+		_glide_y = NAN
 		position = position.lerp(follow.global_position + FOLLOW_OFFSET, 1.0 - exp(-FOLLOW_RATE * delta))
+	elif not is_nan(_glide_y):
+		position.y = lerpf(position.y, _glide_y, 1.0 - exp(-GLIDE_RATE * delta))
+		if absf(position.y - _glide_y) < 0.001:
+			position.y = _glide_y
+			_glide_y = NAN
 	var move := Vector2(
 		Input.get_axis(&"ui_left", &"ui_right") + float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		Input.get_axis(&"ui_up", &"ui_down") + float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))

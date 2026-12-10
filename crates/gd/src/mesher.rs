@@ -1,10 +1,12 @@
 //! Chunk mesh data from the block grid, engine-free: hidden faces culled, flat colours per
 //! block kind, per-vertex ambient occlusion from the neighbouring blocks. Cubes have six square
 //! faces; a ramp has a square bottom, a square high side, two right-triangle sides and its slope.
+//! Also the caps of the 3D view's level cutaway (`build_caps`).
 
+use terrier_sim::world::HORIZONTAL;
 use terrier_sim::{Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, Pos, Shape, World};
 
-use crate::palette::{block_color, jitter};
+use crate::palette::{block_color, cut_color, jitter};
 
 #[derive(Default)]
 pub struct MeshData {
@@ -12,9 +14,18 @@ pub struct MeshData {
     pub normals: Vec<[f32; 3]>,
     /// sRGB colours.
     pub colors: Vec<[f32; 4]>,
+    /// The level (y) of the block each vertex belongs to: the level cutaway's shader drops the
+    /// faces of blocks above the shown level without a rebuild.
+    pub levels: Vec<f32>,
     /// Clockwise triangles (Godot's front-face winding).
     pub indices: Vec<i32>,
 }
+
+/// How far into the shown level the 3D cutaway cuts, in blocks: the blocks of that level are
+/// walls cut this high, the floor a dwarf walks on below them. Low enough that the iso camera
+/// (35° down) sees the floor of a one-wide tunnel past the cut wall on its side (it hides this
+/// much of the floor's width), high enough that walls still read in relief.
+pub const CUT_HEIGHT: f32 = 0.4;
 
 /// (normal, u, v) with u x v = normal, so (o, o+u, o+u+v, o+v) is counter-clockwise from outside.
 const FACES: [([i32; 3], [i32; 3], [i32; 3]); 6] = [
@@ -27,8 +38,13 @@ const FACES: [([i32; 3], [i32; 3], [i32; 3]); 6] = [
 ];
 const UP: usize = 2;
 
-/// Brightness for 0..=3 free neighbours around a vertex.
-const AO_LEVELS: [f32; 4] = [0.52, 0.68, 0.84, 1.0];
+/// Ambient occlusion strength: how much darker than an open vertex one is when its three
+/// neighbours (two sides and the diagonal) are all blocked, or both sides are; otherwise each
+/// blocked neighbour takes a third of it. 0 turns AO off. It multiplies the side shade and the
+/// ramp grade. 0.48 is the look the mesher has had so far (brightness 0.52, 0.68, 0.84, 1.0).
+/// An f64, so a decimal strength gives the f32 nearest to each decimal level (in f32, 0.48 would
+/// give 0.84000003 for 0.84).
+const AO_STRENGTH: f64 = 0.48;
 /// Sides are a little darker than tops so block edges read whatever the sun angle.
 pub(crate) const SIDE_SHADE: f32 = 0.86;
 /// A ramp's faces darken towards its low end and lighten towards its high end: baked into the
@@ -199,6 +215,7 @@ fn add_face(
         block_color(block.kind(), top),
         light,
         drop,
+        p.y,
     );
 }
 
@@ -250,7 +267,13 @@ fn add_slope(mesh: &mut MeshData, world: &World, p: Pos, kind: BlockKind, d: Dir
         block_color(kind, true),
         light,
         None,
+        p.y,
     );
+}
+
+/// Brightness of a vertex with `free` (0..=3) open neighbours, at AO strength `strength`.
+fn ao_light(free: usize, strength: f64) -> f32 {
+    (1.0 - strength * (3 - free) as f64 / 3.0) as f32
 }
 
 /// Brightness of a ramp face corner at its low end (0) or high end (1).
@@ -259,7 +282,9 @@ fn ramp_grade(end: i32) -> f32 {
 }
 
 /// A quad given counter-clockwise from outside, or the triangle left when corner `drop` is
-/// removed; `light` scales each corner's brightness (with its ambient occlusion).
+/// removed; `light` scales each corner's brightness (with its ambient occlusion). `level`: the
+/// face's block's.
+#[allow(clippy::too_many_arguments)]
 fn push(
     mesh: &mut MeshData,
     corners: [[i32; 3]; 4],
@@ -268,6 +293,7 @@ fn push(
     color: [f32; 3],
     light: [f32; 4],
     drop: Option<usize>,
+    level: i32,
 ) {
     let start = mesh.positions.len() as i32;
     // The kept corners, still counter-clockwise.
@@ -276,11 +302,12 @@ fn push(
         .take(if drop.is_some() { 3 } else { 4 })
         .collect();
     for &k in &kept {
-        let light = AO_LEVELS[aos[k]] * light[k];
+        let light = ao_light(aos[k], AO_STRENGTH) * light[k];
         mesh.positions.push(corners[k].map(|c| c as f32));
         mesh.normals.push(normal);
         mesh.colors
             .push([color[0] * light, color[1] * light, color[2] * light, 1.0]);
+        mesh.levels.push(level as f32);
     }
     let tris: &[i32] = if drop.is_some() {
         &[0, 2, 1] // reversed to clockwise
@@ -291,6 +318,53 @@ fn push(
         &[1, 3, 2, 1, 0, 3]
     };
     mesh.indices.extend(tris.iter().map(|i| start + i));
+}
+
+/// The caps of the level cutaway at `level`: every block of that level is cut `CUT_HEIGHT` above
+/// its floor and shows a flat cap there in its cut colour (`palette::cut_color`, as the 2D map's
+/// walls), so walls read as a floor plan in relief. A cube's cap covers its cell; a ramp's covers
+/// the part of it higher than the cut (its slope shows below). One mesh, rebuilt per level.
+pub fn build_caps(world: &World, level: i32) -> MeshData {
+    let mut mesh = MeshData::default();
+    let size = world.size();
+    if level < 0 || level >= size.y {
+        return mesh;
+    }
+    let y = level as f32 + CUT_HEIGHT;
+    for z in 0..size.z {
+        for x in 0..size.x {
+            let p = Pos::new(x, level, z);
+            let block = world.block(p);
+            if block.kind() == BlockKind::Air {
+                continue;
+            }
+            let (x0, z0) = (x as f32, z as f32);
+            let (mut a, mut b) = ([x0, z0], [x0 + 1.0, z0 + 1.0]);
+            match block.ramp_dir() {
+                Some(Dir::PlusX) => a[0] += CUT_HEIGHT,
+                Some(Dir::MinusX) => b[0] -= CUT_HEIGHT,
+                Some(Dir::PlusZ) => a[1] += CUT_HEIGHT,
+                Some(Dir::MinusZ) => b[1] -= CUT_HEIGHT,
+                None => {}
+            }
+            let open_beside = HORIZONTAL.iter().any(|&(dx, dz)| {
+                let n = p.offset(dx, 0, dz);
+                world.in_bounds(n) && !world.is_full(n)
+            });
+            let c = cut_color(block.kind(), p, open_beside);
+            let start = mesh.positions.len() as i32;
+            // Counter-clockwise from above, as `push` takes its corners.
+            for (px, pz) in [(a[0], a[1]), (a[0], b[1]), (b[0], b[1]), (b[0], a[1])] {
+                mesh.positions.push([px, y, pz]);
+                mesh.normals.push([0.0, 1.0, 0.0]);
+                mesh.colors.push([c[0], c[1], c[2], 1.0]);
+                mesh.levels.push(level as f32);
+            }
+            mesh.indices
+                .extend([0, 2, 1, 0, 3, 2].iter().map(|i| start + i));
+        }
+    }
+    mesh
 }
 
 #[cfg(test)]
@@ -381,6 +455,15 @@ mod tests {
     /// The vertices of every face whose normal is `n`: 4 for a square (two triangles over four
     /// consecutive vertices), 3 for a triangle.
     fn faces_with_normal(m: &MeshData, n: [f32; 3]) -> Vec<Vec<[f32; 3]>> {
+        face_spans(m)
+            .into_iter()
+            .filter(|&(first, _)| m.normals[first] == n)
+            .map(|(first, len)| m.positions[first..first + len].to_vec())
+            .collect()
+    }
+
+    /// Every face as (first vertex, vertex count).
+    fn face_spans(m: &MeshData) -> Vec<(usize, usize)> {
         let tris: Vec<&[i32]> = m.indices.chunks(3).collect();
         let mut faces = Vec::new();
         let mut j = 0;
@@ -397,11 +480,7 @@ mod tests {
             } else {
                 *tris[j].iter().min().unwrap()
             };
-            let len = if quad { 4 } else { 3 };
-            let first = base as usize;
-            if m.normals[first] == n {
-                faces.push(m.positions[first..first + len].to_vec());
-            }
+            faces.push((base as usize, if quad { 4 } else { 3 }));
             j += if quad { 2 } else { 1 };
         }
         faces
@@ -576,6 +655,313 @@ mod tests {
         );
     }
 
+    #[test]
+    fn ao_strength_048_gives_the_former_levels() {
+        // The brightness table the mesher had before AO_STRENGTH, bit for bit.
+        for (free, level) in [0.52, 0.68, 0.84, 1.0].into_iter().enumerate() {
+            assert_eq!(ao_light(free, 0.48), level, "{free} free neighbours");
+        }
+        for free in 0..=3 {
+            assert_eq!(ao_light(free, 0.0), 1.0, "strength 0 turns AO off");
+        }
+    }
+
+    /// A 6 x 6 rock floor at y = 0, plus `extra` rock blocks.
+    fn floor_with(extra: &[Pos]) -> World {
+        let mut blocks: Vec<Pos> = (0..6)
+            .flat_map(|x| (0..6).map(move |z| Pos::new(x, 0, z)))
+            .collect();
+        blocks.extend_from_slice(extra);
+        world_with(&blocks)
+    }
+
+    /// The first vertex of the square face of block `p` facing `n`. Panics if it is not drawn.
+    fn face_first(m: &MeshData, p: Pos, n: [i32; 3]) -> usize {
+        let normal = n.map(|c| c as f32);
+        let centre: [f32; 3] =
+            std::array::from_fn(|i| [p.x, p.y, p.z][i] as f32 + 0.5 + 0.5 * normal[i]);
+        face_spans(m)
+            .into_iter()
+            .find(|&(first, len)| {
+                let sum = m.positions[first..first + len]
+                    .iter()
+                    .fold([0.0; 3], |s, q| std::array::from_fn(|i| s[i] + q[i]));
+                len == 4 && m.normals[first] == normal && sum.map(|s| s / 4.0) == centre
+            })
+            .unwrap_or_else(|| panic!("no face of {p:?} facing {n:?}"))
+            .0
+    }
+
+    /// The square face of block `p` facing `n`, as drawn: each corner with its brightness (red
+    /// channel).
+    fn face(m: &MeshData, p: Pos, n: [i32; 3]) -> Vec<([f32; 3], f32)> {
+        let first = face_first(m, p, n);
+        (first..first + 4)
+            .map(|k| (m.positions[k], m.colors[k][0]))
+            .collect()
+    }
+
+    /// Asserts each `(corner, free neighbours)` of the face of rock block `p` facing `n` has the
+    /// brightness of its block colour, jitter, side shade and that much AO.
+    fn assert_face_ao(w: &World, p: Pos, n: [i32; 3], corners: &[([i32; 3], usize)]) {
+        let m = build_chunk(w, World::chunk_of(p));
+        let drawn = face(&m, p, n);
+        let top = n[1] == 1;
+        for &(corner, free) in corners {
+            let at = corner.map(|c| c as f32);
+            let got = drawn
+                .iter()
+                .find(|(q, _)| *q == at)
+                .unwrap_or_else(|| panic!("{corner:?} is not a corner of {p:?} facing {n:?}"))
+                .1;
+            let shade = jitter(p) * if top { 1.0 } else { SIDE_SHADE };
+            let want = block_color(BlockKind::Rock, top)[0] * (ao_light(free, AO_STRENGTH) * shade);
+            assert!(
+                (got - want).abs() < 1e-6,
+                "{p:?} facing {n:?}, corner {corner:?}: {got}, expected {free} free ({want})"
+            );
+        }
+    }
+
+    #[test]
+    fn ao_open_floor_is_not_darkened() {
+        let w = floor_with(&[]);
+        let corners = [[2, 1, 2], [3, 1, 2], [3, 1, 3], [2, 1, 3]].map(|c| (c, 3));
+        assert_face_ao(&w, Pos::new(2, 0, 2), [0, 1, 0], &corners);
+    }
+
+    #[test]
+    fn ao_inner_corner_is_darkest_where_two_walls_meet() {
+        // Walls along x = 3 and z = 3 on the floor: the floor cell (2, 0, 2) is in their corner.
+        let walls: Vec<Pos> = (0..6)
+            .map(|i| Pos::new(3, 1, i))
+            .chain((0..3).map(|i| Pos::new(i, 1, 3)))
+            .collect();
+        let w = floor_with(&walls);
+        let p = Pos::new(2, 0, 2);
+        assert_face_ao(
+            &w,
+            p,
+            [0, 1, 0],
+            &[
+                ([3, 1, 3], 0), // both walls: fully dark, whatever the diagonal
+                ([3, 1, 2], 1), // along the x wall: one side and the diagonal
+                ([2, 1, 3], 1), // along the z wall
+                ([2, 1, 2], 3), // away from both
+            ],
+        );
+        // The quad is split along the diagonal from the open corner to the dark one, so the
+        // gradient stays symmetric.
+        let m = build_chunk(&w, World::chunk_of(p));
+        let first = face_first(&m, p, [0, 1, 0]);
+        let at = |k: i32| m.positions[k as usize];
+        let tris: Vec<[[f32; 3]; 3]> = m
+            .indices
+            .chunks(3)
+            .filter(|t| {
+                t.iter()
+                    .all(|&k| (first..first + 4).contains(&(k as usize)))
+            })
+            .map(|t| [at(t[0]), at(t[1]), at(t[2])])
+            .collect();
+        assert_eq!(tris.len(), 2);
+        for corner in [[2.0, 1.0, 2.0], [3.0, 1.0, 3.0]] {
+            assert!(
+                tris.iter().all(|t| t.contains(&corner)),
+                "{corner:?} on both triangles"
+            );
+        }
+    }
+
+    #[test]
+    fn ao_under_an_overhang() {
+        // A two-block cliff at x = 3 with an overhang at (2, 2, 2) over the cell (2, 1, 2).
+        let cliff = [Pos::new(3, 1, 2), Pos::new(3, 2, 2)];
+        let overhang = Pos::new(2, 2, 2);
+        let w = floor_with(&[cliff[0], cliff[1], overhang]);
+        // The cliff's face under the overhang: dark at the top (the overhang), darker at the
+        // bottom (the floor and its diagonal).
+        assert_face_ao(
+            &w,
+            cliff[0],
+            [-1, 0, 0],
+            &[
+                ([3, 2, 2], 2),
+                ([3, 2, 3], 2),
+                ([3, 1, 2], 1),
+                ([3, 1, 3], 1),
+            ],
+        );
+        // The overhang's underside: darker along the cliff.
+        assert_face_ao(
+            &w,
+            overhang,
+            [0, -1, 0],
+            &[
+                ([3, 2, 2], 2),
+                ([3, 2, 3], 2),
+                ([2, 2, 2], 3),
+                ([2, 2, 3], 3),
+            ],
+        );
+        // The floor under it: darker along the cliff only. AO looks at the layer in front of a
+        // face, so a block two levels up does not darken the floor.
+        assert_face_ao(
+            &w,
+            Pos::new(2, 0, 2),
+            [0, 1, 0],
+            &[
+                ([3, 1, 2], 2),
+                ([3, 1, 3], 2),
+                ([2, 1, 2], 3),
+                ([2, 1, 3], 3),
+            ],
+        );
+    }
+
+    #[test]
+    fn ao_next_to_a_ramp_comes_from_its_high_side_only() {
+        // A grass ramp at (3, 1, 3) rising to +x: full height along x = 4, nothing at x = 3.
+        let w = ramp_on_floor(&[]);
+        // Past its high side: darker against it.
+        assert_face_ao(
+            &w,
+            Pos::new(4, 0, 3),
+            [0, 1, 0],
+            &[
+                ([4, 1, 3], 2),
+                ([4, 1, 4], 2),
+                ([5, 1, 3], 3),
+                ([5, 1, 4], 3),
+            ],
+        );
+        // Before its foot: open.
+        assert_face_ao(
+            &w,
+            Pos::new(2, 0, 3),
+            [0, 1, 0],
+            &[([3, 1, 3], 3), ([3, 1, 4], 3)],
+        );
+        // Beside it: darker at the high end only.
+        assert_face_ao(
+            &w,
+            Pos::new(3, 0, 2),
+            [0, 1, 0],
+            &[([4, 1, 3], 2), ([3, 1, 3], 3)],
+        );
+    }
+
+    #[test]
+    fn every_vertex_knows_its_block_level() {
+        let w = ramp_on_floor(&[(Pos::new(5, 1, 5), None), (Pos::new(5, 2, 5), None)]);
+        let m = build_chunk(&w, World::chunk_of(Pos::new(0, 0, 0)));
+        assert_eq!(m.levels.len(), m.positions.len());
+        for tri in m.indices.chunks(3) {
+            let level = m.levels[tri[0] as usize];
+            assert!(
+                tri.iter().all(|&k| m.levels[k as usize] == level),
+                "one level per face"
+            );
+            // A face of block y spans heights y to y + 1.
+            for &k in tri {
+                let h = m.positions[k as usize][1];
+                assert!(
+                    (level..=level + 1.0).contains(&h),
+                    "vertex at {h}, level {level}"
+                );
+            }
+        }
+        for level in [0.0, 1.0, 2.0] {
+            assert!(m.levels.contains(&level));
+        }
+    }
+
+    /// The caps at `level` as (corner min, corner max, colour), sorted.
+    fn caps(w: &World, level: i32) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
+        let m = build_caps(w, level);
+        assert_eq!(m.positions.len(), m.levels.len());
+        let mut out: Vec<_> = (0..m.positions.len() / 4)
+            .map(|q| {
+                let quad = &m.positions[4 * q..4 * q + 4];
+                assert!(
+                    m.normals[4 * q..4 * q + 4]
+                        .iter()
+                        .all(|n| *n == [0.0, 1.0, 0.0])
+                );
+                let lo =
+                    std::array::from_fn(|i| quad.iter().map(|p| p[i]).fold(f32::MAX, f32::min));
+                let hi =
+                    std::array::from_fn(|i| quad.iter().map(|p| p[i]).fold(f32::MIN, f32::max));
+                (lo, hi, m.colors[4 * q])
+            })
+            .collect();
+        out.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        out
+    }
+
+    #[test]
+    fn caps_cover_the_blocks_cut_by_the_level_and_face_up() {
+        // A 3 x 3 rock mass two high on a floor, a one-block room cut out of its middle at
+        // level 1, a lone block on the floor elsewhere, and a ramp at level 1.
+        let mut blocks: Vec<Pos> = (0..8)
+            .flat_map(|x| (0..8).map(move |z| Pos::new(x, 0, z)))
+            .collect();
+        for x in 0..3 {
+            for z in 0..3 {
+                blocks.extend([Pos::new(x, 1, z), Pos::new(x, 2, z)]);
+            }
+        }
+        blocks.push(Pos::new(6, 1, 6));
+        let mut w = world_with(&blocks);
+        w.set(Pos::new(1, 1, 1), BlockKind::Air);
+        w.set_ramp(Pos::new(4, 1, 6), BlockKind::Rock, Dir::PlusX);
+        let at = |c: &[([f32; 3], [f32; 3], [f32; 4])], x: f32, z: f32| {
+            c.iter()
+                .find(|q| q.0[0] <= x && x <= q.1[0] && q.0[2] <= z && z <= q.1[2])
+                .copied()
+        };
+        let level1 = caps(&w, 1);
+        // Eight blocks of the mass (the room is open), the lone block, the ramp.
+        assert_eq!(level1.len(), 10);
+        assert!(
+            level1
+                .iter()
+                .all(|q| q.0[1] == 1.0 + CUT_HEIGHT && q.1[1] == 1.0 + CUT_HEIGHT)
+        );
+        assert!(at(&level1, 1.5, 1.5).is_none(), "no cap over the room");
+        // The ramp's cap covers its part above the cut only: from CUT_HEIGHT along its rise.
+        let ramp = at(&level1, 4.9, 6.5).expect("ramp cap");
+        assert_eq!((ramp.0[0], ramp.1[0]), (4.0 + CUT_HEIGHT, 5.0));
+        assert!(
+            at(&level1, 4.2, 6.5).is_none(),
+            "its slope shows below the cut"
+        );
+        // Dark: a cut block is darker than its own side; lighter where it borders open ground.
+        let side = block_color(BlockKind::Rock, false)[0];
+        let edge = at(&level1, 0.5, 1.5).unwrap().2[0]; // beside the room
+        let lone = at(&level1, 6.5, 6.5).unwrap().2[0];
+        assert!(edge < side * 0.7 && lone < side * 0.7);
+        // Every block of the mass borders open ground here (the room or the outside).
+        assert!(edge > side * 0.5);
+        // Level 2: the mass's top layer, all of it cut, its middle inside solid rock.
+        let level2 = caps(&w, 2);
+        assert_eq!(level2.len(), 9);
+        let inner = at(&level2, 1.5, 1.5).unwrap().2[0];
+        assert!(
+            inner < at(&level2, 2.5, 1.5).unwrap().2[0] * 0.8,
+            "darker inside the mass"
+        );
+        // Nothing to cut above the world or on an empty level.
+        assert!(caps(&w, 3).is_empty() && caps(&w, 16).is_empty() && caps(&w, -1).is_empty());
+        // Caps wind clockwise seen from above, like every face of the chunk meshes.
+        let m = build_caps(&w, 1);
+        for tri in m.indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| m.positions[tri[i] as usize]);
+            let cross_y = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+            assert!(cross_y < 0.0, "clockwise from above");
+        }
+    }
+
     /// Rough cost of the per-dig rebuild, mesh data only (Godot upload not included).
     /// `cargo test --release -p terrier-gd -- --ignored --nocapture`
     #[test]
@@ -598,6 +984,20 @@ mod tests {
             chunks.len(),
             faces / rounds,
             per_chunk
+        );
+        // A level change in the 3D cutaway rebuilds the caps only.
+        let start = std::time::Instant::now();
+        let mut caps = 0;
+        for _ in 0..rounds {
+            for level in 0..world.size().y {
+                caps += build_caps(world, level).indices.len() / 6;
+            }
+        }
+        println!(
+            "{} caps over {} levels, {:?} per level change on average",
+            caps / rounds,
+            world.size().y,
+            start.elapsed() / (rounds * world.size().y as usize) as u32
         );
     }
 }

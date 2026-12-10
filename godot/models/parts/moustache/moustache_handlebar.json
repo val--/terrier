@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "name": "Handlebar moustache",
+  "slot": "moustache",
+  "mode": "rigid",
+  "bone": "Head",
+  "bases": [
+    "male_v3"
+  ],
+  "mask": "moustache_handlebar_mask.png",
+  "colours": [
+    {
+      "id": "hair",
+      "label": "Moustache",
+      "channel": "r",
+      "shared": "beard"
+    }
+  ]
+}

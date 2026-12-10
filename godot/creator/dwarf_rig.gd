@@ -8,6 +8,9 @@ extends Node3D
 ## - Skinned pieces: their skinned meshes move onto the base's Skeleton3D (`skeleton` path and a
 ##   Skin bound by bone name), so the base's clips drive them like the body. They must be fitted
 ##   to that skeleton's rest: a bone missing or a joint more than REST_TOLERANCE away is an error.
+## - A base with `regions` can stop drawing body regions (`set_covered`): the parts under pieces
+##   that cover them, so the body does not poke through. A piece with `regions` (hair: hair_top,
+##   hair_sides...) stops drawing its own the same way, under the headwear covering them.
 
 const TINT := preload("res://creator/tint.gdshader")
 const FootPlacement := preload("res://foot_placement.gd")
@@ -37,6 +40,10 @@ var _slot_nodes := {}
 var _zones := {}
 ## Mean colour cache: "<texture path>|<mask path>|<channel>" -> Color.
 var _means := {}
+## The base body's tint materials (they draw its regions).
+var _base_materials: Array[ShaderMaterial] = []
+## Slot -> {materials: [ShaderMaterial], ids: {region name: id}} for worn pieces with regions.
+var _piece_regions := {}
 
 
 ## Loads the base `b` (a catalogue base). False, with `errors`, if it cannot be used.
@@ -90,8 +97,53 @@ func build(b: Dictionary) -> bool:
 	_zones["base"] = {}
 	for mi in bodies:
 		for i in (mi as MeshInstance3D).get_surface_override_material_count():
-			_tint_surface("base", mi, i, b.colours, mask)
+			_base_materials.append(_tint_surface("base", mi, i, b.colours, mask))
+	if not b.regions.is_empty():
+		var pick := Vector3.ZERO
+		pick[CHANNEL_INDEX[b.regions.channel]] = 1.0
+		for m in _base_materials:
+			m.set_shader_parameter("region_map", load(b.regions.map))
+			m.set_shader_parameter("region_pick", pick)
 	return errors.is_empty()
+
+
+## Stops drawing the regions named in `names`, on the body (region names of base.json) and on
+## every worn piece with regions (its own region names); [] draws everything. Names a base or a
+## piece does not have are ignored: one without regions draws all.
+func set_covered(names: Array) -> void:
+	for m in _base_materials:
+		m.set_shader_parameter("hidden_regions", _bits(base.regions.get("ids", {}), names))
+	for slot in _piece_regions:
+		var bits := _bits(_piece_regions[slot].ids, names)
+		for m in _piece_regions[slot].materials:
+			m.set_shader_parameter("hidden_regions", bits)
+
+
+func _bits(ids: Dictionary, names: Array) -> int:
+	var bits := 0
+	for name in names:
+		var id: int = ids.get(name, 0)
+		if id > 0:
+			bits |= 1 << id
+	return bits
+
+
+## The region bits `slot`'s piece is drawn without (set_covered), for checks; 0 without regions.
+func covered_bits_of(slot: String) -> int:
+	if not _piece_regions.has(slot):
+		return 0
+	return _piece_regions[slot].materials[0].get_shader_parameter("hidden_regions")
+
+
+## A worn piece's region ids (name -> id), {} without regions.
+func region_ids_of(slot: String) -> Dictionary:
+	return _piece_regions.get(slot, {}).get("ids", {})
+
+
+## The region bits the body is drawn without (set_covered), for checks.
+func covered_bits() -> int:
+	var v: Variant = _base_materials[0].get_shader_parameter("hidden_regions") if not _base_materials.is_empty() else null
+	return v if v != null else 0
 
 
 ## Clip names in the base's AnimationPlayer, the game's order first.
@@ -135,6 +187,7 @@ func equip(slot: String, p: Dictionary) -> bool:
 		node.queue_free()
 	_slot_nodes.erase(slot)
 	_zones.erase(slot)
+	_piece_regions.erase(slot)
 	if p.is_empty():
 		return true
 	var before := errors.size()
@@ -143,6 +196,7 @@ func equip(slot: String, p: Dictionary) -> bool:
 		for node in nodes:
 			node.queue_free()
 		_zones.erase(slot)
+		_piece_regions.erase(slot)
 		return false
 	_slot_nodes[slot] = nodes
 	return true
@@ -237,6 +291,7 @@ func _tint_piece(p: Dictionary, root: Node) -> void:
 	if root is MeshInstance3D:
 		meshes.append(root)
 	var used := {}
+	var materials := []
 	for mi: MeshInstance3D in meshes:
 		for i in mi.get_surface_override_material_count():
 			var zones: Array = p.colours
@@ -245,15 +300,26 @@ func _tint_piece(p: Dictionary, root: Node) -> void:
 				zones = zones.filter(func(z): return z.material == "" or z.material == name)
 			for z in zones:
 				used[z.id] = true
-			_tint_surface(p.slot, mi, i, zones, mask)
+			materials.append(_tint_surface(p.slot, mi, i, zones, mask))
+	var regions: Dictionary = p.get("regions", {})
+	if not regions.is_empty() and not materials.is_empty():
+		var pick := Vector3.ZERO
+		pick[CHANNEL_INDEX[regions.channel]] = 1.0
+		for m in materials:
+			m.set_shader_parameter("region_map", load(regions.map))
+			m.set_shader_parameter("region_pick", pick)
+		# Skinned pieces come here once per mesh: gather them all.
+		if not _piece_regions.has(p.slot):
+			_piece_regions[p.slot] = {"materials": [], "ids": regions.ids}
+		_piece_regions[p.slot].materials.append_array(materials)
 	for z in p.colours:
 		if not used.has(z.id):
 			_error("%s: colour zone %s matches no surface (material %s)" % [p.path, z.id, z.material])
 
 
 ## Replaces surface `i` of `mi` with a tint material for `zones` (with a mask: by channel; without,
-## the one zone covering the surface, on channel r).
-func _tint_surface(owner: String, mi: MeshInstance3D, i: int, zones: Array, mask: Texture2D) -> void:
+## the one zone covering the surface, on channel r); returns it.
+func _tint_surface(owner: String, mi: MeshInstance3D, i: int, zones: Array, mask: Texture2D) -> ShaderMaterial:
 	var src := mi.get_active_material(i)
 	var m := ShaderMaterial.new()
 	m.shader = TINT
@@ -280,6 +346,7 @@ func _tint_surface(owner: String, mi: MeshInstance3D, i: int, zones: Array, mask
 			_zones[owner][z.id] = []
 		_zones[owner][z.id].append([m, ch])
 	mi.set_surface_override_material(i, m)
+	return m
 
 
 ## The zone references worked out so far ("<texture>|<mask>|<channel>" -> sRGB colour).
@@ -292,8 +359,10 @@ func _material_name(mi: MeshInstance3D, i: int) -> String:
 	return m.resource_name if m != null else ""
 
 
-## The texture's mean colour (sRGB), weighted by the mask's channel (or over the whole texture),
-## on a 128 px copy: the zone's reference for keeping the shading.
+## The texture's mean colour, weighted by the mask's channel (or over the whole texture), on a
+## 128 px copy: the zone's reference for keeping the shading. Averaged in linear light, as the
+## shader works, so the zone's average texel gets the chosen colour; returned in sRGB, as the
+## shader's colour uniforms take it.
 func _mean_colour(tex: Texture2D, mask: Texture2D, ch: String) -> Color:
 	var key := "%s|%s|%s" % [tex.resource_path, mask.resource_path if mask else "", ch]
 	if _means.has(key):
@@ -305,9 +374,9 @@ func _mean_colour(tex: Texture2D, mask: Texture2D, ch: String) -> Color:
 	for y in img.get_height():
 		for x in img.get_width():
 			var w: float = 1.0 if mimg == null else mimg.get_pixel(x, y)[CHANNEL_INDEX[ch]]
-			sum += img.get_pixel(x, y) * w
+			sum += img.get_pixel(x, y).srgb_to_linear() * w
 			wsum += w
-	var mean := Color(sum.r / wsum, sum.g / wsum, sum.b / wsum) if wsum > 0.0 else Color.WHITE
+	var mean := Color(sum.r / wsum, sum.g / wsum, sum.b / wsum).linear_to_srgb() if wsum > 0.0 else Color.WHITE
 	_means[key] = mean
 	return mean
 
