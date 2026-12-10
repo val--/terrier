@@ -8,12 +8,15 @@ extends Node3D
 ## - Skinned pieces: their skinned meshes move onto the base's Skeleton3D (`skeleton` path and a
 ##   Skin bound by bone name), so the base's clips drive them like the body. They must be fitted
 ##   to that skeleton's rest: a bone missing or a joint more than REST_TOLERANCE away is an error.
+## - A base with a `face` rig gets a face layer (face_layer.gd) over its clips: expressions,
+##   blinks and talk.
 ## - A base with `regions` can stop drawing body regions (`set_covered`): the parts under pieces
 ##   that cover them, so the body does not poke through. A piece with `regions` (hair: hair_top,
 ##   hair_sides...) stops drawing its own the same way, under the headwear covering them.
 
 const TINT := preload("res://creator/tint.gdshader")
 const FootPlacement := preload("res://foot_placement.gd")
+const FaceLayer := preload("res://creator/face_layer.gd")
 const Catalogue := preload("res://creator/catalogue.gd")
 ## Model units (Tripo's GLB is about 1 unit tall): rest joints of a skinned piece's skeleton must
 ## be this close to the base's.
@@ -28,6 +31,8 @@ var model: Node3D
 var skeleton: Skeleton3D
 var player: AnimationPlayer
 var feet: SkeletonModifier3D
+## The face layer (face_layer.gd), null on a base without a face rig.
+var face: FaceLayer
 ## Problems met while building or putting pieces on (also pushed as warnings).
 var errors := PackedStringArray()
 
@@ -93,6 +98,15 @@ func build(b: Dictionary) -> bool:
 	feet = FootPlacement.new()
 	feet.ground = func(_x: float, _z: float, _near: float) -> float: return 0.0
 	skeleton.add_child(feet)
+	if b.face != "":
+		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(b.face))
+		face = FaceLayer.new()
+		face.name = "Face"
+		skeleton.add_child(face)  # after the feet: modifiers run in child order
+		if not data is Dictionary or not face.setup(skeleton, data):
+			errors.append_array(face.errors if not face.errors.is_empty() else PackedStringArray(["%s: face %s does not parse" % [b.path, b.face]]))
+			face.queue_free()
+			face = null
 	var mask: Texture2D = load(b.mask) if b.mask != "" else null
 	_zones["base"] = {}
 	for mi in bodies:

@@ -10,30 +10,38 @@ rounded across the strip. The two sides mirror each other.
 
 - Placement, measured on male_v3 (model units, +X forward, Z up): the eye's white and iris span
   y 0.035-0.075 and z 0.784-0.814 (upper lid at about 0.815); the brow ridge stands out at z
-  0.83-0.85. Hard hat B's brim comes down to 0.846 (fit_pieces.py), so no brow reaches above
-  BROW_TOP.
-- Checks: brows inside the head, and the head inside them, in every clip (fit_pieces.check_clips);
+  0.83-0.85. No brow reaches above BROW_TOP (under hard hat B's brim, fit_pieces.py) or below
+  BROW_BOTTOM (the lid). They sat 2 mm lower than at first, then 3 mm higher again, clear of the upper lid's fold that
+  the face rig's blink turns down, and the hard hat further back and
+  higher (fit_pieces.HELMET_BACK, HELMET_LIFT): its brim hid most of them in the creator's
+  three-quarter view.
+- Rig: skinned to follow the brow bones (face_rig.follow_face), so they ride the skin when the
+  brows lift or knit.
+- Checks: brows inside the head, and the head inside them, in every clip and face pose
+  (fit_pieces.check_clips);
   brows against the hard hat and the square beard (fit_pieces.pieces_clash), as fitted by
   fit_pieces.py. Fails on any of these.
-- `--finish`: godot/models/parts/eyebrows/<id>.glb and .json (README, Catalogue contract): rigid on
-  Head, one untextured material "brow", one colour zone shared with the hair colour.
+- `--finish`: godot/models/parts/eyebrows/<id>.glb and .json (README, Catalogue contract): skinned
+  on the base's armature, one untextured material "brow", one colour zone shared with the hair
+  colour.
 """
 
-import json
 import math
 import os
 import sys
 
 import bmesh
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import face_rig  # noqa: E402
 import fit_pieces as F  # noqa: E402
 
 BROW_CLEAR = 0.0005  # the brow's back, off the skin
-BROW_TOP = 0.842  # under hard hat B's brim (0.846)
+BROW_TOP = 0.842  # under hard hat B's brim
+BROW_BOTTOM = 0.819  # above the upper eyelid (0.815) and its fold, which turns down in a blink (face_rig.py)
 NU, NV = 28, 9  # along and across the strip
 FORWARD = Vector((1.0, 0.0, 0.0))  # lift off the face along the cast, not the face's flat normals
 GREY = (0.32, 0.30, 0.29, 1.0)  # linear; the hair colour replaces it in the creator
@@ -44,17 +52,17 @@ GREY = (0.32, 0.30, 0.29, 1.0)  # linear; the hair colour replaces it in the cre
 STYLES = {  # chunky, vinyl-toy brows: at game zoom a brow is a pixel or two
     "brows_bushy": {
         "name": "Bushy brows",
-        "inner": (0.019, 0.828), "outer": (0.095, 0.829), "arch": 0.002,
+        "inner": (0.019, 0.829), "outer": (0.095, 0.830), "arch": 0.002,
         "half": (0.007, 0.008, 0.0055), "depth": (0.009, 0.011, 0.007), "lumps": (5, 0.2),
     },
     "brows_thin": {
         "name": "Thin brows",
-        "inner": (0.026, 0.830), "outer": (0.091, 0.830), "arch": 0.005,
+        "inner": (0.026, 0.831), "outer": (0.091, 0.831), "arch": 0.005,
         "half": (0.003, 0.0035, 0.002), "depth": (0.004, 0.0045, 0.003), "lumps": (0, 0.0),
     },
     "brows_stern": {
         "name": "Stern brows",
-        "inner": (0.020, 0.824), "outer": (0.093, 0.835), "arch": 0.0005,
+        "inner": (0.020, 0.826), "outer": (0.093, 0.836), "arch": 0.0005,
         "half": (0.0065, 0.0055, 0.0035), "depth": (0.009, 0.008, 0.005), "lumps": (0, 0.0),
     },
 }
@@ -120,9 +128,12 @@ def build(style, face_bvh):
         p.use_smooth = True
     obj.data.materials.append(brow_material())
     top = max(v.co.z for v in obj.data.vertices)
-    F.log(f"{style}: {len(obj.data.polygons)} faces, top at {top:.3f}")
+    bottom = min(v.co.z for v in obj.data.vertices)
+    F.log(f"{style}: {len(obj.data.polygons)} faces, from {bottom:.3f} up to {top:.3f}")
     if top > BROW_TOP:
         sys.exit(f"make_eyebrows: FAILED: {style} reaches {top:.3f}, above {BROW_TOP} (the hard hat's brim)")
+    if bottom < BROW_BOTTOM:
+        sys.exit(f"make_eyebrows: FAILED: {style} comes down to {bottom:.3f}, onto the eyelid (below {BROW_BOTTOM})")
     return obj
 
 
@@ -133,7 +144,7 @@ def main():
     face_bvh = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices[:] for p in me.polygons])
     brows = [build(style, face_bvh) for style in STYLES]
     helmet = F.fit_helmet(body, region)
-    beard = F.fit_beard(body)
+    beard = F.fit_beard(body, region)
     for b in brows:
         for other in (helmet, beard):
             n = F.pieces_clash(b, other)
@@ -141,10 +152,10 @@ def main():
                 sys.exit(f"make_eyebrows: FAILED: {b.name} and {other.name} touch ({n} vertices)")
     F.log("brows: apart from the hard hat and the square beard")
     for o in brows:
-        F.attach(o, arm, "Head")
+        face_rig.follow_face(o, body, arm, face_rig.BROW_BONES)
     bpy.data.objects.remove(helmet)
     bpy.data.objects.remove(beard)
-    if F.check_clips(arm, body, region, [], brows) > 0:
+    if F.check_clips(arm, body, region, [], brows, face=face_rig.load(F.FACE_JSON)) > 0:
         sys.exit("make_eyebrows: FAILED: brows go into the head (see above)")
     F.log("checks OK")
     if "--finish" in args:
@@ -156,21 +167,12 @@ def main():
 
 
 def finish(arm, body, brows):
-    """Rigid GLBs about the Head joint, in metres, as fit_pieces.write_rigid, and their sidecars."""
-    scale = json.load(open(F.CLIPS_JSON))["height_m"] / F.model_height(body)
-    joint = arm.data.bones["Head"].head_local
+    """Skinned GLBs (README, Catalogue contract: the base's armature, model units) and their
+    sidecars."""
     for o in brows:
-        c = o.copy()
-        c.data = o.data.copy()
-        c.parent = None
-        c.matrix_world = Matrix()
-        bpy.context.scene.collection.objects.link(c)
-        c.data.transform(Matrix.Rotation(-math.pi / 2, 4, "Z") @ Matrix.Scale(scale, 4) @ Matrix.Translation(-joint))
-        c.name = c.data.name = o.name
-        F.export_glb([c], os.path.join(F.PARTS, f"eyebrows/{o.name}.glb"), skins=False)
-        bpy.data.objects.remove(c)
+        F.export_glb([arm, o], os.path.join(F.PARTS, f"eyebrows/{o.name}.glb"), skins=True)
         F.write_sidecar(f"eyebrows/{o.name}.json", {
-            "name": STYLES[o.name]["name"], "slot": "eyebrows", "mode": "rigid", "bone": "Head",
+            "name": STYLES[o.name]["name"], "slot": "eyebrows", "mode": "skinned",
             "bases": ["male_v3"],
             "colours": [{"id": "hair", "label": "Eyebrows", "material": "brow", "shared": "hair"}],
         })

@@ -18,15 +18,17 @@ downloads under assets/characters/pieces/<id>/source/ (left untouched).
   assets/characters/pieces/tunic-a/retexture/model.glb (same triangles and UVs, checked), grows
   their islands into the gutters, and writes the three as one mesh, a surface and colour zone
   per material.
-- Beard B and helmet B (rigid, on Head): the helmet level and sized so it rests on the skull
-  with its brim just above the brows (ears free), the beard scaled and slid back onto the jaw
-  below the nose, and the two checked apart; their own Tripo textures, and a colour-zone mask each (hat and lamp; the beard's
+- Helmet B (rigid, on Head) and beard B (skinned to follow the face: face_rig.follow_face): the helmet level and sized so it rests on the skull
+  with its brim just above the brows (ears free), then set HELMET_BACK behind and HELMET_LIFT
+  above that rest so the brim leaves the eyebrows visible; the beard scaled and slid back onto
+  the jaw below the nose, its top narrowed to the face (narrow_top) and its rim and inside
+  seated on the skin (seat_on_face); the two checked apart; their own Tripo textures, and a colour-zone mask each (hat and lamp; the beard's
   hair, not the lips painted in its mouth recess).
 - Checks, every clip, every other frame: tunic, belt and buckle vertices inside the body's
   regions the tunic does not cover; beard and helmet vertices inside the body, and body
-  vertices inside them, by piece and body region. Fails when a contact in idle or walk (on
-  screen most of the time) goes deeper than MAX_STILL_DEPTH; the other clips' contacts are
-  reported.
+  vertices inside them, by piece and body region; then each face pose (face.json) on the bind
+  pose. Fails when a contact in idle, walk or a face pose (on screen most of the time) goes
+  deeper than MAX_STILL_DEPTH; the other clips' contacts are reported.
 """
 
 import json
@@ -44,12 +46,14 @@ from mathutils.kdtree import KDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from base_masks import REGIONS, grow, hsv, region_of, save_png, triangle_texels  # noqa: E402
+import face_rig  # noqa: E402
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 BASE_GLB = os.path.join(ROOT, "godot/models/bases/male_v3/male_v3.glb")
 PIECES = os.path.join(ROOT, "assets/characters/pieces")
 PARTS = os.path.join(ROOT, "godot/models/parts")
 PREVIEW = os.path.join(ROOT, "out/fit-pieces/fit_pieces.blend")  # the fitted scene, to look at
+FACE_JSON = os.path.join(ROOT, "godot/models/bases/male_v3/face.json")  # the face rig's poses (face_rig.py)
 CLIPS_JSON = os.path.join(ROOT, "godot/models/bases/male_v3/clips.json")  # height_m: model to metres
 RETEXTURE = os.path.join(PIECES, "tunic-a/retexture/model.glb")
 BLEED = 16  # texels the retextured islands are grown into their gutters
@@ -76,10 +80,26 @@ BUCKLE = (0.07, 0.085, 0.012)  # width, height, depth of the buckle frame
 HELMET_SCALE = 0.42  # Tripo's unit helmet: resting on the skull, its brim comes just above the brows
 HELMET_TILT = 0  # degrees forward: level, the lamp looking ahead, the back brim as low as the front
 HELMET_BRIM_MIN = 0.83  # the brim must clear the brows (their top at 0.825) so the eyes show
+# Resting on the skull its brim hid most of the eyebrows from the creator's three-quarter view
+# (10 to 34 % of their pixels showed): set back from the cranium's centre and lifted off its rest.
+HELMET_BACK, HELMET_LIFT = 0.010, 0.005
 HEAD_CLEAR = 0.003
 BEARD_TOP, BEARD_BOTTOM = 0.79, 0.50  # sideburn tips to the beard's point (fit-b)
 BEARD_BELOW_NOSE = 0.72  # body vertices above this (the nose, eyes) do not stop the beard
 BEARD_PUSH_RADIUS = 0.03
+# Seating a beard on the face (seat_on_face): its rim and the inside facing the skin, where they
+# stand off the cheeks, jaw and upper lip (the skin there: above SEAT_JAW_Z, in front of
+# SEAT_BACK_X) by less than SEAT_GAP_MAX, are drawn onto the skin to HEAD_CLEAR; the rest of the
+# beard follows within SEAT_RADIUS, fading out. The bottom hanging over the chest, and the skin
+# under the jaw (facing down), are left alone.
+SEAT_GAP_MAX, SEAT_RADIUS = 0.04, 0.02
+SEAT_JAW_Z, SEAT_BACK_X = 0.68, -0.06  # lower, under the chin, the seated beard met the chest in idle
+SEAT_FACING = 0.3  # the inside: normals at least this much towards the skin
+# The square beard's top corners stood 5 to 7 cm out past the jaw (z 0.64 to 0.70), a shelf with
+# air and skin under it seen from three-quarters: from NARROW_FROM up to NARROW_TO its half-width
+# is eased from its own towards the face's (head, in front of the ears) plus NARROW_MARGIN, by
+# scaling across (y), so its sides slope in onto the cheeks; it is never widened.
+NARROW_FROM, NARROW_TO, NARROW_MARGIN = 0.62, 0.71, 0.015
 # The lips painted in the beard's mouth recess (fitted, model units): kept out of the hair zone.
 LIP_Z, LIP_HALF_WIDTH, LIP_X_MAX = (0.672, 0.70), 0.045, 0.215
 # The headlamp: faces this near the helmet's front, this far above its brim (clear of the brim's
@@ -379,8 +399,8 @@ def head_points(body, region, below=None):
 
 def fit_helmet(body, region):
     """Sizes the helmet by HELMET_SCALE, tips it HELMET_TILT forward, centres it fore and aft on the
-    cranium and lowers it until a head vertex comes within HEAD_CLEAR of its shell. Fails if the
-    brim then hides the brows."""
+    cranium less HELMET_BACK, lowers it until a head vertex comes within HEAD_CLEAR of its shell
+    and lifts it HELMET_LIFT. Fails if the brim then hides the brows."""
     h = import_piece("helmet-b", "Helmet")
     lo, hi = bbox([v.co for v in h.data.vertices])
     shape = (Matrix.Rotation(math.radians(HELMET_TILT), 4, "Y") @ Matrix.Scale(HELMET_SCALE, 4)
@@ -392,22 +412,27 @@ def fit_helmet(body, region):
     head = head_points(body, region)
     skull = [p for p in head if p.z > 0.84]
     cx = (min(p.x for p in skull) + max(p.x for p in skull)) / 2
+    cx -= HELMET_BACK
     z = first_contact(bvh, [p for p in head if p.z > 0.70], lambda z: Vector((cx, 0.0, z)), 1.0, 0.6)
+    z += HELMET_LIFT
     h.data.transform(Matrix.Translation(Vector((cx, 0.0, z))))
     front = min(v.co.z for v in h.data.vertices if v.co.x > cx + reach)
     back = min(v.co.z for v in h.data.vertices if v.co.x < cx - reach)
-    log(f"helmet: scale {HELMET_SCALE}, tipped {HELMET_TILT} deg forward, centred on the cranium, "
-        f"rests on the skull with its brim at {front:.3f} in front, {back:.3f} behind")
+    log(f"helmet: scale {HELMET_SCALE}, tipped {HELMET_TILT} deg forward, {HELMET_BACK * 1000:.0f} mm "
+        f"behind the cranium's centre, {HELMET_LIFT * 1000:.0f} mm above its rest on the skull, its brim "
+        f"at {front:.3f} in front, {back:.3f} behind")
     if front < HELMET_BRIM_MIN:
         sys.exit(f"fit_pieces: FAILED: the helmet's brim comes down to {front:.3f}, over the brows")
     return h
 
 
-def fit_beard(body):
+def fit_beard(body, region):
     """Scales the beard to BEARD_TOP..BEARD_BOTTOM and slides it back from in front of the face
     until the jaw or chest comes within HEAD_CLEAR of it (the nose and above do not stop it: its
-    sideburns pass beside the cheeks to the ears), then pushes it out of the face where it is
-    nearer than that."""
+    sideburns pass beside the cheeks to the ears), brings its top corners in onto the cheeks
+    (narrow_top), seats its rim and inside on the cheeks, jaw and
+    upper lip (seat_on_face: it stood off them, air showing under its top edge), then pushes it
+    out of the face where it is nearer than HEAD_CLEAR."""
     b = import_piece("beard-b", "Beard")
     lo, hi = bbox([v.co for v in b.data.vertices])
     s = (BEARD_TOP - BEARD_BOTTOM) / (hi.z - lo.z)
@@ -418,11 +443,93 @@ def fit_beard(body):
             if BEARD_BOTTOM - 0.05 < v.co.z < BEARD_BELOW_NOSE and abs(v.co.y) < 0.2]
     x = first_contact(bvh, near, lambda x: Vector((x, 0.0, 0.0)), 0.6, -0.2)
     b.data.transform(Matrix.Translation(Vector((x, 0.0, 0.0))))
-    n, most = push_out(b, body_bvh(body), HEAD_CLEAR, BEARD_PUSH_RADIUS)
+    bvh_body = body_bvh(body)
+    wide, narrow, face = narrow_top(b, body, region)
+    log(f"beard: top corners brought in onto the cheeks: half-width over the jaw at most "
+        f"{wide:.3f} before, {narrow:.3f} after (the face's {face:.3f})")
+    seated, before, after = seat_on_face(b, bvh_body)
+    n, most = push_out(b, bvh_body, HEAD_CLEAR, BEARD_PUSH_RADIUS)
     lo, hi = bbox([v.co for v in b.data.vertices])
-    log(f"beard: scale {s:.3f}: front at {hi.x:.3f}, back at "
-        f"{lo.x:.3f}; {n} vertices pushed off the face (at most {most * 1000:.0f} mm)")
+    log(f"beard: scale {s:.3f}: front at {hi.x:.3f}, back at {lo.x:.3f}; {seated} vertices seated on "
+        f"the face (gap at most {before * 1000:.0f} mm before, {after * 1000:.0f} after); "
+        f"{n} vertices pushed off the face (at most {most * 1000:.0f} mm)")
     return b
+
+
+def seat_on_face(obj, bvh):
+    """See SEAT_GAP_MAX. Returns (vertices seated, the largest rim gap before, after), the gap
+    measured on the seated vertices."""
+    verts = obj.data.vertices
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    rim = {v.index for v in bm.verts if v.is_boundary}
+    bm.free()
+    obj.data.update()
+    seat = {}
+    for v in verts:
+        loc, normal, _, gap = bvh.find_nearest(v.co)
+        if (loc is None or loc.z < SEAT_JAW_Z or loc.x < SEAT_BACK_X or gap > SEAT_GAP_MAX
+                or normal.z < -0.3):  # not the jaw's underside
+            continue
+        towards = (loc - v.co).normalized() if gap > 1e-9 else -normal
+        if v.index in rim or v.normal.dot(towards) >= SEAT_FACING:
+            seat[v.index] = (loc + normal * HEAD_CLEAR - v.co, gap)
+    if not seat:
+        return 0, 0.0, 0.0
+    kd = KDTree(len(seat))
+    for i in seat:
+        kd.insert(verts[i].co, i)
+    kd.balance()
+    moves = []
+    for v in verts:
+        total, weight = Vector(), 0.0
+        nearest = SEAT_RADIUS
+        for co, i, dist in kd.find_range(v.co, SEAT_RADIUS):
+            w = 1.0 - dist / SEAT_RADIUS
+            total += seat[i][0] * w
+            weight += w
+            nearest = min(nearest, dist)
+        if v.index in seat:
+            moves.append(seat[v.index][0])
+        elif weight:
+            f = 1.0 - nearest / SEAT_RADIUS
+            moves.append(total / weight * (f * f * (3 - 2 * f)))
+        else:
+            moves.append(Vector())
+    for v, mv in zip(verts, moves):
+        v.co += mv
+    obj.data.update()
+    after = max(bvh.find_nearest(verts[i].co)[3] for i in seat)
+    return len(seat), max(g for _, g in seat.values()), after
+
+
+def narrow_top(obj, body, region):
+    """See NARROW_FROM. Returns the largest half-width over the shelf (NARROW_FROM..NARROW_TO)
+    before and after, and the face's there."""
+    face = [v.co for v, r in zip(body.data.vertices, region) if r == "head" and v.co.x > -0.03]
+    verts = obj.data.vertices
+    zs = np.arange(NARROW_FROM, NARROW_TO + 0.03, 0.01)
+
+    def half(points, z):
+        near = [abs(p.y) for p in points if abs(p.z - z) <= 0.005]
+        return max(near) if near else 0.0
+
+    own = [half([v.co for v in verts], z) for z in zs]
+    base = own[0]
+    scale = []
+    for z, w in zip(zs, own):
+        t = min(1.0, max(0.0, (z - NARROW_FROM) / (NARROW_TO - NARROW_FROM)))
+        t = t * t * (3 - 2 * t)
+        target = base + (half(face, z) + NARROW_MARGIN - base) * t
+        scale.append(min(1.0, target / w) if w > 0 else 1.0)
+    shelf = [i for i, z in enumerate(zs) if z <= NARROW_TO]
+    before = max(own[i] for i in shelf)
+    for v in verts:
+        if v.co.z > NARROW_FROM:
+            v.co.y *= float(np.interp(v.co.z, zs, scale))
+    obj.data.update()
+    after = max(half([v.co for v in verts], zs[i]) for i in shelf)
+    return before, after, max(half(face, zs[i]) for i in shelf)
 
 
 def pieces_clash(a, b):
@@ -469,12 +576,17 @@ def posed_body(body, depsgraph):
     return co, polys
 
 
-def check_clips(arm, body, region, tunic_parts, head_parts, head_bone="Head", body_in=True):
+def check_clips(arm, body, region, tunic_parts, head_parts, head_bone="Head", body_in=True, face=None):
     """Every clip, every other frame (idle every 20th): see the module doc. Logs, per kind of
     contact ("Tunic in thighs", "hands in Beard" ...), its most vertices in one frame and its
     deepest one, over all clips and over STILL_CLIPS; returns the deepest in STILL_CLIPS.
     `body_in=False` skips the body-in-head-piece test, which needs closed head pieces (an open
-    shell, such as hair, counts the head under it as inside)."""
+    shell, such as hair, counts the head under it as inside). `tunic_parts` are skinned pieces
+    over the body; `head_parts` pieces on the head, rigid on `head_bone` or skinned to follow the
+    face (face_rig.follow_face). With `face` (the base's face JSON, face_rig.load), each
+    of its poses at full (the expressions, blink, the jaw at its widest with the talk corners)
+    is checked too, on the bind pose, and counts with STILL_CLIPS: the face is on screen
+    whatever the clip."""
     worst = {}  # (kind, "all" | "still") -> [most vertices, clip, frame, deepest, clip, frame]
     arm.data.pose_position = "POSE"
     rest_head = arm.data.bones[head_bone].matrix_local
@@ -482,58 +594,80 @@ def check_clips(arm, body, region, tunic_parts, head_parts, head_bone="Head", bo
 
     def note(found, clip, frame):
         for key, depths in found.items():
-            for scope in ("all", "still") if clip in STILL_CLIPS else ("all",):
+            for scope in ("all", "still") if clip in STILL_CLIPS or clip.startswith("face ") else ("all",):
                 w = worst.setdefault((key, scope), [0, "", 0, 0.0, "", 0])
                 if len(depths) > w[0]:
                     w[0:3] = [len(depths), clip, frame]
                 if max(depths) > w[3]:
                     w[3:6] = [max(depths), clip, frame]
 
-    for action in bpy.data.actions:
-        clip = action.name.split(".")[0]
-        if clip not in ("idle", "walk", "dig", "climb_up", "climb_down", "ramp_up", "ramp_down"):
-            continue
-        arm.animation_data.action = action
-        if getattr(action, "slots", None):
-            arm.animation_data.action_slot = action.slots[0]
-        f0, f1 = map(round, action.frame_range)
-        step = 2 if clip != "idle" else 20
-        for f in range(f0, f1 + 1, step):
-            bpy.context.scene.frame_set(f)
-            dg = bpy.context.evaluated_depsgraph_get()
-            co, polys = posed_body(body, dg)
-            bvh_all = BVHTree.FromPolygons(co, polys)
-            found = {}
+    def frames():
+        """(clip, frame) for each pose checked, the armature posed."""
+        for action in bpy.data.actions:
+            clip = action.name.split(".")[0]
+            if clip not in ("idle", "walk", "dig", "climb_up", "climb_down", "ramp_up", "ramp_down"):
+                continue
+            arm.animation_data.action = action
+            if getattr(action, "slots", None):
+                arm.animation_data.action_slot = action.slots[0]
+            f0, f1 = map(round, action.frame_range)
+            step = 2 if clip != "idle" else 20
+            for f in range(f0, f1 + 1, step):
+                bpy.context.scene.frame_set(f)
+                yield clip, f - f0
+            log(f"{clip}: checked frames {f0}-{f1} every {step}")
+        if face is None:
+            return
+        arm.animation_data.action = None
+        for pb in arm.pose.bones:
+            pb.matrix_basis = Matrix()
+        for name in (*face["expressions"], "blink", "talk"):
+            amounts = {"talk_jaw": 1.0, "talk_corners": 1.0} if name == "talk" else {name: 1.0}
+            face_rig.apply_pose(arm, face, amounts)
+            yield f"face {name}", 0
+        face_rig.apply_pose(arm, face, {})
+        log(f"face: checked {len(face['expressions']) + 2} poses")
 
-            for part in tunic_parts:  # only uncovered regions count: the covered ones are hidden
-                ev = part.evaluated_get(dg)
-                for v in ev.to_mesh().vertices:
-                    p = part.matrix_world @ v.co
-                    loc, normal, face, dist = bvh_all.find_nearest(p)
-                    where = region[polys[face][0]]
-                    if where not in COVERS and dist > 0.002 and inside(bvh_all, p):
-                        found.setdefault(f"{part.name} in {where}", []).append(dist)
-                ev.to_mesh_clear()
-            # Rest (world) to posed (world), carried by the head bone.
-            pose = aw @ arm.pose.bones[head_bone].matrix @ rest_head.inverted() @ aw.inverted()
-            for part in head_parts:
+    for clip, frame in frames():
+        dg = bpy.context.evaluated_depsgraph_get()
+        co, polys = posed_body(body, dg)
+        bvh_all = BVHTree.FromPolygons(co, polys)
+        found = {}
+
+        for part in tunic_parts:  # only uncovered regions count: the covered ones are hidden
+            ev = part.evaluated_get(dg)
+            for v in ev.to_mesh().vertices:
+                p = part.matrix_world @ v.co
+                loc, normal, fi, dist = bvh_all.find_nearest(p)
+                where = region[polys[fi][0]]
+                if where not in COVERS and dist > 0.002 and inside(bvh_all, p):
+                    found.setdefault(f"{part.name} in {where}", []).append(dist)
+            ev.to_mesh_clear()
+        # Rest (world) to posed (world), carried by the head bone.
+        pose = aw @ arm.pose.bones[head_bone].matrix @ rest_head.inverted() @ aw.inverted()
+        for part in head_parts:
+            if part.parent_type == "BONE":
                 pts = [pose @ v.co for v in part.data.vertices]
-                bvh_p = BVHTree.FromPolygons(pts, [p.vertices[:] for p in part.data.polygons])
-                for p in pts:
-                    loc, normal, face, dist = bvh_all.find_nearest(p)
-                    if dist > 0.002 and inside(bvh_all, p):
-                        found.setdefault(f"{part.name} in {region[polys[face][0]]}", []).append(dist)
-                centre = sum(pts, Vector()) / len(pts)
-                for i, p in enumerate(co if body_in else ()):
-                    if (p - centre).length < 0.4:
-                        d = bvh_p.find_nearest(p)[3]
-                        if d > 0.002 and inside(bvh_p, p):
-                            found.setdefault(f"{region[i]} in {part.name}", []).append(d)
-            note(found, clip, f - f0)
-        log(f"{clip}: checked frames {f0}-{f1} every {step}")
+            else:  # skinned to follow the face (face_rig.follow_face)
+                ev = part.evaluated_get(dg)
+                pts = [part.matrix_world @ v.co for v in ev.to_mesh().vertices]
+                ev.to_mesh_clear()
+            bvh_p = BVHTree.FromPolygons(pts, [p.vertices[:] for p in part.data.polygons])
+            for p in pts:
+                loc, normal, fi, dist = bvh_all.find_nearest(p)
+                if dist > 0.002 and inside(bvh_all, p):
+                    found.setdefault(f"{part.name} in {region[polys[fi][0]]}", []).append(dist)
+            centre = sum(pts, Vector()) / len(pts)
+            for i, p in enumerate(co if body_in else ()):
+                if (p - centre).length < 0.4:
+                    d = bvh_p.find_nearest(p)[3]
+                    if d > 0.002 and inside(bvh_p, p):
+                        found.setdefault(f"{region[i]} in {part.name}", []).append(d)
+        note(found, clip, frame)
     arm.data.pose_position = "REST"
     bpy.context.view_layer.update()
-    for scope, title in (("all", "every clip"), ("still", " and ".join(STILL_CLIPS))):
+    still = " and ".join(STILL_CLIPS) + (", and the face poses" if face else "")
+    for scope, title in (("all", "every clip" + (" and face pose" if face else "")), ("still", still)):
         log(f"contacts, {title}:")
         rows = sorted(((k, w) for (k, sc), w in worst.items() if sc == scope), key=lambda e: -e[1][3])
         for key, (n, c, f, d, dc, df) in rows:
@@ -549,23 +683,24 @@ def main():
     tunic = fit_tunic(body)
     belt, buckle = build_belt(tunic)
     helmet = fit_helmet(body, region)
-    beard = fit_beard(body)
+    beard = fit_beard(body, region)
     clash = pieces_clash(helmet, beard)
     if clash:
         sys.exit(f"fit_pieces: FAILED: helmet and beard go into each other ({clash} vertices)")
-    log("helmet and beard: apart (both on Head, so in every frame)")
+    log("helmet and beard: apart (the beard moves with the face only below the brows, far under the brim)")
     skin_to(tunic, body, arm, SKIRT_TOP)
     for o in (belt, buckle):  # they move with the tunic under them
         skin_to(o, tunic, arm)
     out = os.path.join(PIECES, "tunic-a/fitted")
     os.makedirs(out, exist_ok=True)
     export_static([body, tunic, belt, buckle], os.path.join(out, "body_tunic_belt.glb"))
-    for o in (helmet, beard):
-        attach(o, arm, "Head")
+    attach(helmet, arm, "Head")
+    face_rig.follow_face(beard, body, arm, face_rig.BEARD_BONES)
     os.makedirs(os.path.dirname(PREVIEW), exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=PREVIEW, copy=True)
     log("wrote", os.path.relpath(PREVIEW, ROOT))
-    if check_clips(arm, body, region, [tunic, belt, buckle], [helmet, beard]) > MAX_STILL_DEPTH:
+    face = face_rig.load(FACE_JSON)
+    if check_clips(arm, body, region, [tunic, belt, buckle], [helmet, beard], face=face) > MAX_STILL_DEPTH:
         sys.exit("fit_pieces: FAILED: pieces go through the body (see above)")
     log("checks OK")
     if "--finish" in args:
@@ -640,9 +775,9 @@ def finish(arm, body, tunic, belt, buckle, helmet, beard):
     })
     lip = lambda f: (abs(f.center.y) < LIP_HALF_WIDTH and LIP_Z[0] < f.center.z < LIP_Z[1]
                      and f.center.x < LIP_X_MAX and f.normal.x > 0.3)
-    write_rigid(beard, "beard/beard_b", scale, joint, mask={"r": (lambda f: not lip(f), None)})
+    write_skinned(arm, beard, "beard/beard_b", mask={"r": (lambda f: not lip(f), None)})
     write_sidecar("beard/beard_b.json", {
-        "name": "Square beard", "slot": "beard", "mode": "rigid", "bone": "Head",
+        "name": "Square beard", "slot": "beard", "mode": "skinned",
         "bases": ["male_v3"], "mask": "beard_b_mask.png",
         "colours": [{"id": "hair", "label": "Beard", "channel": "r", "shared": "beard"}],
     })
@@ -728,8 +863,7 @@ def write_rigid(obj, stem, scale, joint, mask, image_format="AUTO"):
     """`obj` (in the base's bind pose, model units) as a rigid piece about `joint`: turned so the
     model's forward (+X) becomes -Y (Godot's +Z after the glTF export) and scaled to metres
     (README, Catalogue contract; as build_creator_placeholders.py), its one material named after
-    the piece. `mask`: channel -> (face test on `obj`'s faces, test on its texture's (hue,
-    saturation, value) arrays or None), written as <stem>_mask.png in the texture's UV space."""
+    the piece, and its mask (write_mask)."""
     c = obj.copy()
     c.data = obj.data.copy()
     c.parent = None
@@ -738,7 +872,25 @@ def write_rigid(obj, stem, scale, joint, mask, image_format="AUTO"):
     c.data.transform(Matrix.Rotation(-math.pi / 2, 4, "Z") @ Matrix.Scale(scale, 4) @ Matrix.Translation(-joint))
     name = os.path.basename(stem)
     c.name = c.data.name = c.data.materials[0].name = name
-    image = next(n for n in c.data.materials[0].node_tree.nodes if n.type == "TEX_IMAGE").image
+    write_mask(obj, stem, mask)
+    export_glb([c], os.path.join(PARTS, f"{stem}.glb"), skins=False, image_format=image_format)
+    bpy.data.objects.remove(c)
+
+
+def write_skinned(arm, obj, stem, mask, image_format="AUTO"):
+    """`obj` skinned to `arm` (README, Catalogue contract: the base's armature, model units, at
+    the origin), its one material named after the piece, and its mask (write_mask)."""
+    name = os.path.basename(stem)
+    obj.name = obj.data.name = obj.data.materials[0].name = name
+    write_mask(obj, stem, mask)
+    export_glb([arm, obj], os.path.join(PARTS, f"{stem}.glb"), skins=True, image_format=image_format)
+
+
+def write_mask(obj, stem, mask):
+    """`mask`: channel -> (face test on `obj`'s faces, test on its texture's (hue, saturation,
+    value) arrays or None), written as <stem>_mask.png in the texture's UV space."""
+    name = os.path.basename(stem)
+    image = next(n for n in obj.data.materials[0].node_tree.nodes if n.type == "TEX_IMAGE").image
     w, h = image.size
     px = np.array(image.pixels[:], dtype=np.float32).reshape(h, w, 4)[..., :3]
     pick = ((np.arange(MASK_SIZE) + 0.5) * h / MASK_SIZE).astype(int)  # nearest texel
@@ -753,8 +905,6 @@ def write_rigid(obj, stem, scale, joint, mask, image_format="AUTO"):
     rgb = grow(rgb, uv_coverage(obj, MASK_SIZE), 4)  # past the islands' edges, for filtering
     os.makedirs(os.path.dirname(os.path.join(PARTS, stem)), exist_ok=True)
     save_png(os.path.join(PARTS, f"{stem}_mask.png"), rgb)
-    export_glb([c], os.path.join(PARTS, f"{stem}.glb"), skins=False, image_format=image_format)
-    bpy.data.objects.remove(c)
 
 
 def export_glb(objs, path, skins, image_format="AUTO"):

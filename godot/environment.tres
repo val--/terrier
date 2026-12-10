@@ -14,5 +14,7 @@ background_mode = 1
 background_color = Color(0.74, 0.86, 0.91, 1)
 sky = SubResource("sky")
 ambient_light_source = 3
+ambient_light_color = Color(0.55, 0.5115, 0.451, 1)
+ambient_light_sky_contribution = 0.6
 ambient_light_energy = 0.75
 tonemap_mode = 2

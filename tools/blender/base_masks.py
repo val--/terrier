@@ -37,7 +37,7 @@ MASK_SIZE = 1024
 REGIONS = ["head", "torso", "upper_arms", "forearms", "hands", "hips", "thighs", "shins", "feet"]
 REGION_STEP = 25
 REGION_BONES = {
-    "head": ("Head", "NeckTwist", "FacialBone", "_Eye"),
+    "head": ("Head", "NeckTwist", "FacialBone", "_Eye", "Jaw", "_Lid", "_Brow", "_MouthCorner"),  # face_rig.FACE_BONES too
     "torso": ("Spine", "Waist", "Clavicle"),
     "upper_arms": ("Upperarm", "ElbowShareBone"),
     "forearms": ("Forearm",),

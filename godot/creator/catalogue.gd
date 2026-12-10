@@ -38,7 +38,8 @@ var palettes := {}
 ## catalogue names none that loaded (an error), then the first base listed.
 var default_base := ""
 ## Base dicts, the default base first, then by name: {id, name, note, placeholder, model, clips, facing, hands, dig_tool,
-## mask, colours, regions, path}. `regions`: {} or {map, channel, ids: {name: id}}.
+## mask, face, colours, regions, path}. `regions`: {} or {map, channel, ids: {name: id}}. `face`: the
+## face rig's JSON ("" without one; README "Face rig").
 var bases: Array = []
 ## Slot id -> piece dicts, by name: {id, slot, name, placeholder, mode, model, bone, offset,
 ## colours, hides, conflicts, bases, covers, regions, path}. `regions` as a base's.
@@ -230,8 +231,11 @@ func _read_base(id: String, path: String) -> Dictionary:
 		"model": _resolve(path, d.get("model", "")), "clips": _resolve(path, d.get("clips", "")),
 		"facing": str(d.get("facing", "")), "hands": Array(d.get("hands", [])),
 		"dig_tool": str(d.get("dig_tool", "")), "mask": _resolve(path, d.get("mask", "")),
+		"face": _resolve(path, d.get("face", "")),
 	}
 	var ok := true
+	if b.face != "" and not FileAccess.file_exists(b.face):
+		ok = _error(path, "face %s not found" % b.face)
 	for key in ["model", "clips"]:
 		if b[key] == "" or not ResourceLoader.exists(b[key]) and not FileAccess.file_exists(b[key]):
 			ok = _error(path, "%s %s not found" % [key, b[key]])

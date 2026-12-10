@@ -4,7 +4,7 @@
     blender -b --factory-startup -P tools/blender/check_dwarf.py
     blender -b --factory-startup -P tools/blender/check_dwarf.py -- --base male_v3
 
-- mesh, UVs, skin weights and texture are the source's;
+- mesh, UVs, skin weights and texture are the source's (the face rig's weights counted as Head);
 - `idle` and `walk` keep every joint where the source puts it, at every frame, except the
   right forearm and its children when the build corrected them (only on a base whose right-hand
   joints Tripo misplaced, see build_dwarf.fix_right_forearm) and the feet on a base with
@@ -24,6 +24,10 @@
   the right hand's fingers wrap the handle and the thumb closes over it (`check_dig_grip`);
 - on a base whose fingers curl (`finger_curl`): while `climb_up` holds the ledge every
   fingertip rests on its top, near its edge.
+- on a base with a face rig (dwarf_bases.py `face`), `check_face`: its bones on Head and the
+  base's own unchanged; at most 4 weights a vertex, no side's face bone on the other side, the
+  chin on the jaw and the upper lip off it; no pose of face.json folds a triangle over; the jaw
+  opens the mouth; the blink hides the eyeballs from the front (and the open eyes show them).
 Exits with code 1 on the first failed check.
 """
 
@@ -33,11 +37,12 @@ import os
 import sys
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_dwarf  # noqa: E402  (its settings for the same --base)
+import face_rig  # noqa: E402
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 BASE = build_dwarf.BASE
@@ -139,10 +144,17 @@ def main():
         fail(f"rest vertices moved by up to {worst} m")
     names_a = {g.index: g.name for g in src_mesh.vertex_groups}
     names_b = {g.index: g.name for g in out_mesh.vertex_groups}
-    wdiff = 0.0
+    wdiff, whole_jaw = 0.0, 0
     for va, vb in zip(a.vertices, b.vertices):
+        if any(names_b[g.group] == "Jaw" and g.weight > 0.999 for g in vb.groups):
+            whole_jaw += 1  # the chin and lower lip are wholly the jaw's (face_rig.weight_face)
+            continue
         wa = {names_a[g.group]: g.weight for g in va.groups if g.weight > 0}
-        wb = {names_b[g.group]: g.weight for g in vb.groups if g.weight > 0}
+        wb = {}
+        for g in vb.groups:  # the face rig's shares are the source's Head (check_face)
+            if g.weight > 0:
+                name = "Head" if names_b[g.group] in face_rig.FACE_BONES else names_b[g.group]
+                wb[name] = wb.get(name, 0.0) + g.weight
         for k in set(wa) | set(wb):
             wdiff = max(wdiff, abs(wa.get(k, 0) - wb.get(k, 0)))
     if wdiff > 1e-3:
@@ -154,7 +166,8 @@ def main():
     ia = next(i for i in bpy.data.images if i.users and i.name.startswith("Color") and i.size[0])
     sizes = sorted({tuple(i.size) for i in bpy.data.images if i.size[0]})
     print(f"check_dwarf: mesh {len(b.vertices)} vertices, {len(b.polygons)} faces, rest and UVs identical, "
-          f"weights within {wdiff:.1e}, textures {sizes}")
+          f"weights within {wdiff:.1e}{f' ({whole_jaw} vertices wholly on the jaw left out)' if whole_jaw else ''}, "
+          f"textures {sizes}")
 
     # Hand vertices from the source rest pose: the hand region on each side.
     hand_verts = {"L": [], "R": []}
@@ -268,6 +281,143 @@ def main():
         check_dig_grip(out_arm, dig)
     check_climbs(out_arm, out_mesh, out_actions)
     check_ramp_walks(out_arm, out_mesh, out_actions)
+    if "face" in BASE:
+        check_face(src_arm, out_arm, out_mesh)
+
+
+def check_face(src_arm, arm, mesh):
+    """The face rig (face_rig.py, README "Face rig"): its bones on Head, the base's own bones
+    unchanged; at most MAX_INFLUENCES weights a vertex, no side's bone on the other side, the
+    chin on the jaw and the upper lip off it; each pose of face.json at full on the bind pose
+    folds no triangle over; the jaw opens the mouth; `blink` hides the eyeballs from the front."""
+    face = face_rig.load(os.path.join(ROOT, BASE["face"]["out"]))
+    spec = BASE["face"]
+    bones = arm.data.bones
+    for name in face_rig.FACE_BONES:
+        b = bones.get(name)
+        if b is None or b.parent is None or b.parent.name != face_rig.PARENT or not b.use_deform:
+            fail(f"face: bone {name} missing, not a deforming child of {face_rig.PARENT}")
+    # (Their order is face_rig.add_bones' to keep: it fails the build otherwise.)
+    missing = [b.name for b in src_arm.data.bones if b.name not in bones]
+    if missing:
+        fail(f"face: the source's bones {missing} are missing")
+    moved = max((bones[b.name].head_local - b.head_local).length for b in src_arm.data.bones)
+    if moved > 1e-5:
+        fail(f"face: a base bone's rest moved by {moved}")
+    names = {g.index: g.name for g in mesh.vertex_groups}
+    jaw, most, leaks = {}, 0, 0
+    for v in mesh.data.vertices:
+        ws = [(names[g.group], g.weight) for g in v.groups if g.weight > 1e-4]
+        most = max(most, len(ws))
+        for n, w in ws:
+            if (n.startswith("L_") and v.co.y < -0.002) or (n.startswith("R_") and v.co.y > 0.002):
+                if n in face_rig.FACE_BONES:
+                    leaks += 1
+        jaw[v.index] = sum(w for n, w in ws if n == "Jaw")
+    if most > face_rig.MAX_INFLUENCES:
+        fail(f"face: a vertex has {most} weights (at most {face_rig.MAX_INFLUENCES})")
+    if leaks:
+        fail(f"face: {leaks} weights of a side's face bone on the other side")
+    front = lambda v: v.normal.x > 0.3
+    crease = spec["mouth_z"][0]  # the lips' crease at the middle
+    near_chin = [v for v in mesh.data.vertices if abs(v.co.y) < 0.015 and crease - 0.04 < v.co.z < crease - 0.015
+                 and v.co.x > 0.06 and front(v)]
+    lip = [v for v in mesh.data.vertices if abs(v.co.y) < 0.012 and crease + 0.004 < v.co.z < crease + 0.012
+           and v.co.x > 0.08 and front(v)]
+    if not near_chin or not lip:
+        fail(f"face: no chin ({len(near_chin)}) or upper lip ({len(lip)}) vertices found")
+    lo_chin = min(jaw[v.index] for v in near_chin)
+    hi_lip = max(jaw[v.index] for v in lip)
+    if lo_chin < 0.99 or hi_lip > 0.0:
+        fail(f"face: chin on the jaw at least {lo_chin:.3f} (needs 0.99), upper lip at most {hi_lip:.3f} (needs 0)")
+    print(f"check_dwarf: face: {len(face_rig.FACE_BONES)} bones on {face_rig.PARENT}, at most {most} weights "
+          f"a vertex, no side leaks, chin {lo_chin:.3f} on the jaw ({len(near_chin)} vertices), upper lip "
+          f"{hi_lip:.3f} ({len(lip)} vertices)", flush=True)
+
+    arm.animation_data.action = None
+    for pb in arm.pose.bones:
+        pb.matrix_basis = Matrix()
+
+    def posed(amounts):
+        face_rig.apply_pose(arm, face, amounts)
+        dg = bpy.context.evaluated_depsgraph_get()
+        ev = mesh.evaluated_get(dg)
+        me = ev.to_mesh()
+        co = [mesh.matrix_world @ v.co for v in me.vertices]
+        ev.to_mesh_clear()
+        return co
+
+    mesh.data.calc_loop_triangles()
+    tris = [t.vertices[:] for t in mesh.data.loop_triangles]
+    rest = posed({})
+    (cy, cz), (hy, hz) = spec["eye"]["opening_centre"], spec["eye"]["opening_half"]
+    eye = [((abs(c.y) - cy) / hy) ** 2 + ((c.z - cz) / hz) ** 2 <= 1.0 for c in rest]  # in an eye's opening
+
+    def normal(co, t):
+        return (co[t[1]] - co[t[0]]).cross(co[t[2]] - co[t[0]])
+
+    poses = {n: {n: 1.0} for n in face["expressions"] if n != "neutral"}
+    poses["blink"] = {"blink": 1.0}
+    poses["talk"] = {"talk_jaw": 1.0, "talk_corners": 1.0}
+    for name, amounts in poses.items():
+        co = posed(amounts)
+        moving = [t for t in tris if any((co[i] - rest[i]).length > 1e-6 for i in t)]
+        folded, under = 0, 0
+        for t in moving:
+            n0, n1 = normal(rest, t), normal(co, t)
+            if n0.length > 1e-12 and n1.length > 1e-12 and n0.dot(n1) <= 0:
+                if name == "blink" and any(eye[i] for i in t):
+                    under += 1  # the eye's own surface and the lids' edges, folded under the closed lids
+                else:
+                    folded += 1
+        moved = max((co[i] - rest[i]).length for i in range(len(co)))
+        print(f"check_dwarf: face {name}: {len(moving)} triangles move (up to {moved * 1000:.1f} mm), "
+              f"{folded} folded over{f', {under} of the eyes and lid edges folded under the closed lids' if under else ''}", flush=True)
+        if folded:
+            fail(f"face {name}: {folded} triangles fold over")
+        if name == "talk":
+            gap = mouth_gap(co, mesh, spec) - mouth_gap(rest, mesh, spec)
+            print(f"check_dwarf: face talk: the mouth opens {gap * 1000:.1f} mm at the middle", flush=True)
+            if gap < 0.002:
+                fail(f"face talk: the jaw opens the mouth only {gap * 1000:.1f} mm")
+        if name == "blink":
+            seen = eyeball_seen(co, tris, mesh, spec)
+            print(f"check_dwarf: face blink: {seen} rays from the front through the eyes' openings hit an eyeball", flush=True)
+            if seen:
+                fail(f"face blink: {seen} rays from the front still see an eyeball")
+    open_seen = eyeball_seen(rest, tris, mesh, spec)
+    if not open_seen:
+        fail("face: the open eyes' rays see no eyeball: the blink test proves nothing")
+    face_rig.apply_pose(arm, face, {})
+
+
+def mouth_gap(co, mesh, spec):
+    """Distance between the lips at the middle: the vertices nearest the crease just above and
+    just below it, at y = 0, in front."""
+    crease = spec["mouth_z"][0]
+    up = min((v.index for v in mesh.data.vertices if abs(v.co.y) < 0.006 and v.co.x > 0.08 and v.co.z > crease),
+             key=lambda i: mesh.data.vertices[i].co.z)
+    low = max((v.index for v in mesh.data.vertices if abs(v.co.y) < 0.006 and v.co.x > 0.08 and v.co.z < crease),
+              key=lambda i: mesh.data.vertices[i].co.z)
+    return (co[up] - co[low]).length
+
+
+def eyeball_seen(co, tris, mesh, spec):
+    """Rays from the front on a grid over each eye's opening (and a little past it): how many
+    first hit a triangle whose vertices are mostly the eyeball's (Eyeball weight over 0.5)."""
+    names = {g.index: g.name for g in mesh.vertex_groups}
+    ball = [sum(g.weight for g in v.groups if names[g.group].endswith("_Eyeball")) for v in mesh.data.vertices]
+    bvh = BVHTree.FromPolygons(co, tris)
+    (cy, cz), (hy, hz) = spec["eye"]["opening_centre"], spec["eye"]["opening_half"]
+    seen = 0
+    for side in (1, -1):
+        for i in range(-12, 13):
+            for j in range(-12, 13):
+                y, z = cy + 1.2 * hy * i / 12, cz + 1.2 * hz * j / 12
+                hit = bvh.ray_cast(Vector((1.0, side * y, z)), Vector((-1.0, 0.0, 0.0)))
+                if hit[2] is not None and sum(ball[k] for k in tris[hit[2]]) / 3 > 0.5:
+                    seen += 1
+    return seen
 
 
 def check_dig_grip(arm, dig):

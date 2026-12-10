@@ -66,6 +66,21 @@ BASES = {
         # Shorter legs than the legacy miner: at 0.30 the front foot of ramp_up fell 7 mm short.
         "ramp_stride": {"up": 0.28, "down": 0.28},
         "check_hands": {"abs_y_above": 0.33, "z_below": 0.52},
+        # The face rig (face_rig.py), measured on this mesh at rest (model units, +X forward,
+        # +Y left, +Z up; the left side, mirrored for the right): the jaw's pivot below the ear
+        # (the ear spans x -0.079..-0.038, z 0.73..0.82) and the chin; the left eyeball's
+        # centre and radius (a sphere fitted to the white and iris), the eye's opening in (y, z)
+        # (its rims: the lid skin next to the eye's white); the brows and the mouth's corners as (y, z), cast onto the skin from the
+        # front; the lips' crease z = a + b y^2 (0.699 in the middle).
+        "face": {
+            "out": "godot/models/bases/male_v3/face.json",
+            "jaw_pivot": (-0.035, 0.0, 0.735), "chin": (0.10, 0.0, 0.645),
+            "eye": {"centre": (0.083, 0.0475, 0.7974), "radius": 0.027,
+                    "opening_centre": (0.0514, 0.798), "opening_half": (0.0235, 0.0175)},
+            "brow_inner": (0.032, 0.832), "brow_outer": (0.082, 0.834),
+            "mouth_corner": (0.058, 0.707),
+            "mouth_z": (0.699, 2.2),
+        },
     },
 }
 

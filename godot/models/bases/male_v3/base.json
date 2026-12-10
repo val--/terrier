@@ -4,6 +4,7 @@
   "note": "Bald, beardless, in plain briefs, bare hands and feet. Clothes, footwear, beards, hair and eyebrows are pieces; skin, underwear and eye colours are zones; the body is hidden under the pieces that cover it (regions). Pieces made for it: belted tunic, square beard, hard hat with lamp.",
   "model": "male_v3.glb",
   "clips": "clips.json",
+  "face": "face.json",
   "facing": "+X",
   "hands": ["L_Mid1", "R_Mid1"],
   "dig_tool": "Pickaxe",

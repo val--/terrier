@@ -13,8 +13,11 @@ extends Node
 ## default base (listed first) or offers a placeholder before "Show placeholders" is ticked, a
 ## piece does not go on, a skinned piece is not bound to the base's skeleton, a hidden slot shows, the wearing rules break, the game view is not at the game's
 ## default zoom, the body shows under a piece covering it (or a region next to it does not), the
-## skin swatches do not render as an ordered range of skin tones, or a preset does not come back
-## the same after saving and loading.
+## skin swatches do not render as an ordered range of skin tones, a preset does not come back
+## the same after saving and loading, or the face test fails (`_face_test`). `--only=face` runs
+## the face test alone:
+##
+##     tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/face-rig" --only=face
 ##
 ## The binding test loads skinned shells from TEST_SKINNED, a folder outside the catalogue (the
 ## user never sees them), puts them on, checks and shoots them, then takes them out again. The
@@ -52,6 +55,13 @@ const NEAR_WHITE_MARGIN := 0.02
 ## under the same light, less SKIN_SAT_MARGIN.
 const SKIN_HUE_TOLERANCE := 8.0
 const SKIN_SAT_MARGIN := 0.05
+## Face under the hat (the start preset, 3/4 front): skin in the sun's shadow (the brim's) must
+## stay within SHADE_HUE_TOLERANCE degrees of the lit skin's hue and keep SHADE_SAT_KEPT of its
+## saturation (skin in shade, not grey); each eyebrow piece must still show under the hat on at
+## least BROW_KEPT of the pixels it shows on without it (both counted with the sun's shadows off).
+const SHADE_HUE_TOLERANCE := 10.0
+const SHADE_SAT_KEPT := 0.7
+const BROW_KEPT := 0.7
 
 var creator: Node
 var _dir := ""
@@ -68,6 +78,10 @@ func run() -> void:
 	var cat = creator.catalogue
 	for e in cat.errors:
 		_fail("catalogue: " + e)
+	if "--only=face" in OS.get_cmdline_user_args():
+		await _face_test()
+		_finish()
+		return
 	print("creator shots: %d base(s); pieces per slot: %s" % [cat.bases.size(),
 		JSON.stringify(cat.slot_ids.map(func(s): return "%s %d" % [s, cat.parts[s].size()]))])
 	_check_rules()
@@ -164,6 +178,7 @@ func run() -> void:
 	# swatch on every base.
 	await _regions_test()
 	await _head_test()
+	await _face_shade_test()
 	await _skin_swatches()
 
 	# 6. Presets: save (format 2: identity and equipment apart), reset, load, compare; with an
@@ -211,6 +226,11 @@ func run() -> void:
 	await _pose("idle", 0)
 	await _shot("09_randomised")
 
+	await _face_test()
+	_finish()
+
+
+func _finish() -> void:
 	if _failures.is_empty():
 		print("creator shots: all checks passed, images in ", _dir)
 		get_tree().quit(0)
@@ -256,7 +276,7 @@ func _binding_test() -> void:
 ## shell, or taking it off, draws it again. Shots: the shell on (10), and the body with the shell's
 ## own meshes turned off (10b). Pixels are compared with the sun's shadows off, so each surface's
 ## shade depends on itself alone: a region's pixels are those it draws, alone, exactly as in the
-## whole body (the front-most surface there).
+## whole body (the front-most surface there), and that change when it alone is hidden.
 func _regions_test() -> void:
 	var cat = creator.catalogue
 	var with_regions: Array = cat.bases.filter(func(b): return not b.regions.is_empty())
@@ -301,7 +321,7 @@ func _regions_test() -> void:
 	var front := {}
 	for r in [COVERED] + NEIGHBOURS:
 		var alone := await _grab_covered(names.filter(func(x): return x != r))
-		front[r] = _same_pixels(alone, whole, empty)
+		front[r] = _shown_by(_same_pixels(alone, whole, empty), whole, await _grab_covered([r]))
 		if front[r].size() < 300:
 			_fail("regions test: region %s shows only %d px from the front" % [r, front[r].size()])
 
@@ -311,7 +331,11 @@ func _regions_test() -> void:
 	var torso_drawn := _kept(covered, whole, front[COVERED])
 	print("creator shots: regions: %s covered, %d of its %d front px still drawn" % [COVERED, torso_drawn, front[COVERED].size()])
 	if torso_drawn > 0:
-		_fail("regions test: %d px of %s still drawn under %s" % [torso_drawn, COVERED, shell.id])
+		var where := []
+		for i in front[COVERED]:
+			if covered[i] == whole[i] and covered[i + 1] == whole[i + 1] and covered[i + 2] == whole[i + 2] and where.size() < 10:
+				where.append("(%d, %d) #%02x%02x%02x" % [FREE.position.x + (i / 3) % FREE.size.x, FREE.position.y + (i / 3) / FREE.size.x, covered[i], covered[i + 1], covered[i + 2]])
+		_fail("regions test: %d px of %s still drawn under %s: %s" % [torso_drawn, COVERED, shell.id, ", ".join(where)])
 	for r in NEIGHBOURS:
 		var kept := _kept(covered, whole, front[r])
 		print("creator shots: regions: %s next to it: %d of %d px drawn" % [r, kept, front[r].size()])
@@ -366,6 +390,17 @@ func _same_pixels(a: PackedByteArray, b: PackedByteArray, empty: PackedByteArray
 	for i in range(0, a.size(), 3):
 		if a[i] == b[i] and a[i + 1] == b[i + 1] and a[i + 2] == b[i + 2] \
 				and (a[i] != empty[i] or a[i + 1] != empty[i + 1] or a[i + 2] != empty[i + 2]):
+			out.append(i)
+	return out
+
+
+## The `pixels` that change in `whole` when the region is hidden (`without`): those it really
+## shows, not those where something in front of it happens to have its exact colour (the chin
+## over the chest).
+func _shown_by(pixels: PackedInt32Array, whole: PackedByteArray, without: PackedByteArray) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for i in pixels:
+		if whole[i] != without[i] or whole[i + 1] != without[i + 1] or whole[i + 2] != without[i + 2]:
 			out.append(i)
 	return out
 
@@ -447,7 +482,8 @@ func _head_test() -> void:
 	var empty := await _grab_covered(all)
 	var front := {}
 	for r in ["hair_top", "hair_back"]:
-		front[r] = _same_pixels(await _grab_covered(all.filter(func(x): return x != r)), whole, empty)
+		var alone := await _grab_covered(all.filter(func(x): return x != r))
+		front[r] = _shown_by(_same_pixels(alone, whole, empty), whole, await _grab_covered([r]))
 		if front[r].size() < 300:
 			_fail("head test: hair region %s shows only %d px from behind" % [r, front[r].size()])
 	creator._apply_hidden()  # the creator's own covers again, the hat's meshes still off
@@ -479,6 +515,95 @@ func _head_test() -> void:
 	creator.ui_layer.visible = true
 	creator.state.base = cat.default_base
 	creator.reset_look()
+
+
+## The face as the user sees it with the start preset (hard hat, beard, eyebrows), turntable 3/4
+## front, close: the skin the brim's shadow falls on must read as skin in shade (hue and
+## saturation near the lit skin's), and the eyebrows must show. Skin pixels: those that change
+## between the lightest and darkest skin swatch; in shadow: those the sun's shadows darken (by more
+## than 20 in luma, 0-255); lit: those the shadows leave alone.
+func _face_shade_test() -> void:
+	var cat = creator.catalogue
+	if not creator.load_preset(creator.START_PRESET):
+		_fail("face test: the start preset does not load")
+		return
+	creator.ui_layer.visible = false
+	creator.stage.focus = Vector3(0, 0.95, 0)
+	creator.stage.set_orbit(30.0, -8.0, 1.3)
+	var skin_tone: String = creator.state.shared.get("skin", "")
+	var swatches: Array = cat.palette(cat.shared.filter(func(x): return x.id == "skin")[0].palette)
+	creator.set_colour("shared", "skin", swatches[0].colour)
+	var light := await _grab_covered(null)
+	creator.set_colour("shared", "skin", swatches[-1].colour)
+	var dark := await _grab_covered(null)
+	creator.set_colour("shared", "skin", Color.html(skin_tone) if skin_tone != "" else null)
+	var shaded := await _grab_covered(null)
+	var img := Image.create_from_data(FREE.size.x, FREE.size.y, false, Image.FORMAT_RGB8, shaded)
+	_save(img, "13_face_under_hat")
+	var sun: DirectionalLight3D = creator.stage.sun
+	sun.shadow_enabled = false
+	var unshaded := await _grab_covered(null)
+	sun.shadow_enabled = true
+	var in_shade := PackedInt32Array()
+	var lit := PackedInt32Array()
+	for i in range(0, light.size(), 3):
+		if absi(light[i] - dark[i]) + absi(light[i + 1] - dark[i + 1]) + absi(light[i + 2] - dark[i + 2]) <= 60:
+			continue
+		var drop := (unshaded[i] + unshaded[i + 1] + unshaded[i + 2] - shaded[i] - shaded[i + 1] - shaded[i + 2]) / 3.0
+		if drop > 20.0:
+			in_shade.append(i)
+		elif absi(unshaded[i] - shaded[i]) + absi(unshaded[i + 1] - shaded[i + 1]) + absi(unshaded[i + 2] - shaded[i + 2]) <= 3:
+			lit.append(i)
+	if in_shade.size() < 300 or lit.size() < 300:
+		_fail("face test: %d skin px in the brim's shadow, %d lit: the view does not show both" % [in_shade.size(), lit.size()])
+	else:
+		var a: Color = _skin_stats(shaded, in_shade).mean
+		var b: Color = _skin_stats(shaded, lit).mean
+		var hue_off := absf(fposmod(a.h - b.h + 0.5, 1.0) - 0.5) * 360.0
+		print("creator shots: face: skin in shade #%s (hue %.0f, sat %.2f, %d px), lit #%s (hue %.0f, sat %.2f, %d px)" % [
+			a.to_html(false), a.h * 360.0, a.s, in_shade.size(), b.to_html(false), b.h * 360.0, b.s, lit.size()])
+		if hue_off > SHADE_HUE_TOLERANCE:
+			_fail("face test: skin in the brim's shadow is %.0f degrees of hue off the lit skin" % hue_off)
+		if a.s < SHADE_SAT_KEPT * b.s:
+			_fail("face test: skin in the brim's shadow keeps %.2f of the lit skin's saturation (%.2f against %.2f)" % [a.s / b.s, a.s, b.s])
+	if not creator.state.parts.has("eyebrows"):
+		_fail("face test: the start preset wears no eyebrows")
+	# Every eyebrow piece offered on the base must still show under the hat (not behind its brim).
+	var worn_brows: String = creator.state.parts.get("eyebrows", {}).get("id", "")
+	for brows in cat.pieces_for("eyebrows", creator.state.base).filter(func(p): return not p.placeholder):
+		creator.equip("eyebrows", brows.id)
+		var with_hat := await _brow_pixels()
+		creator.rig.set_slot_visible("headwear", false)
+		var no_hat := await _brow_pixels()
+		creator.rig.set_slot_visible("headwear", true)
+		print("creator shots: face: %s shows on %d px under the hat, %d without it" % [brows.id, with_hat, no_hat])
+		if no_hat < 50 or with_hat < BROW_KEPT * no_hat:
+			_save(Image.create_from_data(FREE.size.x, FREE.size.y, false, Image.FORMAT_RGB8, await _grab_covered(null)),
+				"13b_face_under_hat_" + brows.id)
+			_fail("face test: eyebrows %s show on %d px under the hat, %d without it (the brim hides them)" % [brows.id, with_hat, no_hat])
+	if worn_brows != "":
+		creator.equip("eyebrows", worn_brows)
+	creator.ui_layer.visible = true
+	creator.reset_look()
+
+
+## How many pixels the eyebrows change (by more than 45, sum of RGB) against the same view
+## without them, with the sun's shadows off: the brows' own visibility, not their cast shadow
+## (which the brim's shadow would swallow under the hat).
+func _brow_pixels() -> int:
+	var sun: DirectionalLight3D = creator.stage.sun
+	var shadows := sun.shadow_enabled
+	sun.shadow_enabled = false
+	var shown := await _grab_covered(null)
+	creator.rig.set_slot_visible("eyebrows", false)
+	var bare := await _grab_covered(null)
+	creator.rig.set_slot_visible("eyebrows", true)
+	sun.shadow_enabled = shadows
+	var n := 0
+	for i in range(0, bare.size(), 3):
+		if absi(bare[i] - shown[i]) + absi(bare[i + 1] - shown[i + 1]) + absi(bare[i + 2] - shown[i + 2]) > 45:
+			n += 1
+	return n
 
 
 ## Every skin swatch on every base, face and chest: a sheet per base (`11_skin_<base>`, the
@@ -723,3 +848,314 @@ func _sheet(clip: String, frames: Array, yaw: float, distance: float, name: Stri
 func _fail(message: String) -> void:
 	_failures.append(message)
 	push_error("creator shots: " + message)
+
+
+# --- Face rig (README "Face rig") ----------------------------------------------------------------
+
+## The looks of the face sheets (README "Face rig"): beard, moustache, eyebrows.
+const FACE_LOOKS := [["beard_b", "", "brows_bushy"], ["beard_short", "", "brows_thin"], ["", "moustache_handlebar", "brows_stern"]]
+## The face crop of the close-up (pixels of the 1280x720 view, the face filling it).
+const FACE_CROP := Rect2i(400, 120, 480, 480)
+## A pose must change at least this share of the face crop's pixels (by more than PIXEL_STEP in a
+## channel) to count as different from neutral.
+const FACE_CHANGED_MIN := 0.01
+const PIXEL_STEP := 12
+## Pieces follow: piece vertices within NEAR_SKIN (model units) of the head's skin, paired with the
+## nearest skin vertex. Over the pairs whose skin moves MOVED_MIN or more in a pose, the piece
+## follows by 1 - sum |piece move - skin move| / sum |skin move| (1 moving as the skin does, 0 not
+## moving at all, as a rigid piece on the head): at least FOLLOW_MIN, judged on PAIRS_MIN pairs
+## or more (fewer are reported, not judged).
+const NEAR_SKIN := 0.006
+const MOVED_MIN := 0.001
+const FOLLOW_MIN := 0.5
+const PAIRS_MIN := 8
+## The face close-ups: the camera's target (this far below the eyes, metres) and distance.
+const FACE_BELOW_EYES := 0.05
+const FACE_DISTANCE := 1.2
+
+
+## The face layer on male_v3: each face piece of the catalogue (not the placeholders) follows the
+## face in every pose (`_follow_check`); each pose's close-up differs from neutral; then the
+## sheets: each expression (and blink, talk) on FACE_LOOKS close up, a profile mid-talk, a row at
+## the game's zoom.
+func _face_test() -> void:
+	var cat = creator.catalogue
+	creator.set_show_placeholders(false)
+	creator.state.base = "male_v3"
+	creator.reset_look()
+	var face = creator.rig.face
+	if face == null:
+		_fail("face: male_v3 has no face layer: %s" % creator.rig.errors)
+		return
+	creator.ui_layer.visible = false
+	creator.set_blinking(false)
+	creator.set_talking(false)
+	var poses := {}
+	for e in face.face.expressions:
+		if e != "neutral":
+			poses[e] = {e: 1.0}
+	poses["blink"] = {"blink": 1.0}
+	poses["talk"] = {"talk_jaw": 1.0, "talk_corners": 1.0}
+
+	# Pieces follow the face.
+	for slot in ["beard", "moustache", "eyebrows"]:
+		for p in cat.pieces_for(slot, "male_v3"):
+			if p.placeholder:
+				continue
+			creator.reset_look()
+			creator.equip(slot, p.id)
+			await _follow_check(slot, p.id, poses)
+	creator.reset_look()
+	face = creator.rig.face
+
+	# Close-ups: each pose against neutral (the bare face), then the sheets.
+	creator.set_view(Stage.View.TURNTABLE)
+	await _pose("idle", 0)
+	_face_camera(0.0)
+	face.fixed = {"neutral": 1.0}
+	var neutral := await _face_crop()
+	for name in poses:
+		face.fixed = poses[name]
+		var img := await _face_crop()
+		var changed := _changed_share(neutral, img)
+		print("creator shots: face %s: %.1f %% of the close-up changed from neutral" % [name, changed * 100.0])
+		if changed < FACE_CHANGED_MIN:
+			_fail("face %s: its close-up looks like neutral (%.2f %% of pixels changed)" % [name, changed * 100.0])
+	# The eyes up close: open, half closed, closed.
+	_face_camera(0.0, 0.6, 0.0)
+	var eyes := Image.create(FACE_CROP.size.x * 3, FACE_CROP.size.y, false, Image.FORMAT_RGB8)
+	for i in 3:
+		face.fixed = [{"neutral": 1.0}, {"blink": 0.5}, {"blink": 1.0}][i]
+		eyes.blit_rect(await _face_crop(), Rect2i(Vector2i.ZERO, FACE_CROP.size), Vector2i(i * FACE_CROP.size.x, 0))
+	_save(eyes, "face_eyes_blink")
+	var names := ["neutral"] + poses.keys()
+	var tile := Vector2i(240, 240)
+	var sheet := Image.create(tile.x * names.size(), tile.y * FACE_LOOKS.size(), false, Image.FORMAT_RGB8)
+	for r in FACE_LOOKS.size():
+		creator.reset_look()
+		for i in 3:
+			var id: String = FACE_LOOKS[r][i]
+			if id != "" and not cat.part(["beard", "moustache", "eyebrows"][i], id).is_empty():
+				creator.equip(["beard", "moustache", "eyebrows"][i], id)
+		creator.set_colour("shared", "hair", Color("6b4126"))
+		face = creator.rig.face
+		await _pose("idle", 0)
+		_face_camera(15.0)
+		for c in names.size():
+			face.fixed = {names[c]: 1.0} if poses.get(names[c]) == null else poses[names[c]]
+			var img := await _face_crop()
+			img.resize(tile.x, tile.y, Image.INTERPOLATE_LANCZOS)
+			sheet.blit_rect(img, Rect2i(Vector2i.ZERO, tile), Vector2i(c * tile.x, r * tile.y))
+	_save(sheet, "face_closeups_sheet")
+	print("creator shots: face sheet columns: ", names, "; rows: ", FACE_LOOKS)
+	# Profile, mid-talk (the jaw at 60 %, corners with it), beside neutral.
+	_face_camera(90.0)
+	var profile := Image.create(FACE_CROP.size.x * 2, FACE_CROP.size.y, false, Image.FORMAT_RGB8)
+	for i in 2:
+		face.fixed = {"neutral": 1.0} if i == 0 else {"talk_jaw": 0.6, "talk_corners": 0.6}
+		var img := await _face_crop()
+		profile.blit_rect(img, Rect2i(Vector2i.ZERO, FACE_CROP.size), Vector2i(i * FACE_CROP.size.x, 0))
+	_save(profile, "face_profile_talk")
+	# The game's zoom: each pose, the middle of the view cropped and enlarged 4x.
+	creator.set_view(Stage.View.GAME)
+	var row := Image.create(240 * names.size(), 240, false, Image.FORMAT_RGB8)
+	for c in names.size():
+		face.fixed = {names[c]: 1.0} if poses.get(names[c]) == null else poses[names[c]]
+		await _pose("idle", 0)
+		await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		img.convert(Image.FORMAT_RGB8)
+		var skel: Skeleton3D = creator.rig.skeleton
+		var head: Vector3 = skel.global_transform * skel.get_bone_global_pose(skel.find_bone("Head")).origin
+		var at := Vector2i(creator.stage.camera.unproject_position(head))
+		var crop := img.get_region(Rect2i(at.x - 20, at.y - 26, 40, 40))  # the head and shoulders, 6x
+		crop.resize(240, 240, Image.INTERPOLATE_NEAREST)
+		row.blit_rect(crop, Rect2i(0, 0, 240, 240), Vector2i(c * 240, 0))
+	_save(row, "face_game_zoom_row")
+	face.fixed = {}
+	creator.set_blinking(true)
+	creator.set_view(Stage.View.TURNTABLE)
+	creator.stage.reset_view()
+	creator.reset_look()
+	creator.ui_layer.visible = true
+
+
+## The turntable on the face (after a rebuild or a clip change reset its target), from `yaw`
+## degrees (0 the front).
+func _face_camera(yaw: float, distance := FACE_DISTANCE, below_eyes := FACE_BELOW_EYES) -> void:
+	var skel: Skeleton3D = creator.rig.skeleton
+	var eyes := Vector3.ZERO
+	for b in ["L_Eyeball", "R_Eyeball"]:
+		eyes += skel.global_transform * skel.get_bone_global_pose(skel.find_bone(b)).origin / 2.0
+	creator.stage.focus = eyes + Vector3(0, -below_eyes, 0)
+	creator.stage.set_orbit(yaw, -3.0, distance)
+
+
+func _face_crop() -> Image:
+	for i in 3:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image().get_region(FACE_CROP)
+	img.convert(Image.FORMAT_RGB8)
+	return img
+
+
+## Share of pixels whose channels differ by more than PIXEL_STEP between two same-sized images.
+func _changed_share(a: Image, b: Image) -> float:
+	var n := 0
+	for y in a.get_height():
+		for x in a.get_width():
+			var ca := a.get_pixel(x, y)
+			var cb := b.get_pixel(x, y)
+			if maxf(absf(ca.r - cb.r), maxf(absf(ca.g - cb.g), absf(ca.b - cb.b))) * 255.0 > PIXEL_STEP:
+				n += 1
+	return float(n) / (a.get_width() * a.get_height())
+
+
+## Piece `id` in `slot` (worn) follows the face: per pose, its vertices near the skin move with
+## the skin under them (CPU skinning of the body and the piece from the skeleton's poses, as the
+## GPU does). A rigid piece stays with the head while the jaw, lids or brows move: it fails.
+func _follow_check(slot: String, id: String, poses: Dictionary) -> void:
+	var face = creator.rig.face
+	var skel: Skeleton3D = creator.rig.skeleton
+	var body := _body_mesh(skel)
+	var pieces := _slot_meshes(skel, slot)
+	if body == null or pieces.is_empty():
+		_fail("face follow %s: no body or piece mesh found" % id)
+		return
+	face.fixed = {"neutral": 1.0}
+	await _pose("idle", 0)
+	var poses0 := await _modified_poses(skel, face)
+	var body0 := _skinned_points(body, skel, poses0)
+	var head_ids := PackedInt32Array()
+	var top := -INF
+	for p in body0:
+		top = maxf(top, p.y)
+	for i in body0.size():
+		if body0[i].y > top - 0.35:  # the head and neck, model units (male_v3 is 0.951 tall)
+			head_ids.append(i)
+	var piece0 := PackedVector3Array()
+	for mi in pieces:
+		piece0.append_array(_skinned_points(mi, skel, poses0))
+	# Pairs: each piece vertex near the skin, with its nearest head vertex.
+	var pairs := []
+	for j in piece0.size():
+		var best := INF
+		var bi := -1
+		for i in head_ids:
+			var d := piece0[j].distance_squared_to(body0[i])
+			if d < best:
+				best = d
+				bi = i
+		if sqrt(best) < NEAR_SKIN:
+			pairs.append([j, bi])
+	if pairs.is_empty():
+		_fail("face follow %s: no vertex within %.3f of the skin" % [id, NEAR_SKIN])
+		return
+	var worst := ""
+	var failed := false
+	var any_moved := false
+	for name in poses:
+		face.fixed = poses[name]
+		await _pose("idle", 0)
+		var poses1 := await _modified_poses(skel, face)
+		var body1 := _skinned_points(body, skel, poses1)
+		var piece1 := PackedVector3Array()
+		for mi in pieces:
+			piece1.append_array(_skinned_points(mi, skel, poses1))
+		var moved := 0
+		var skin := 0.0
+		var off := 0.0
+		for pr in pairs:
+			var db: Vector3 = body1[pr[1]] - body0[pr[1]]
+			if db.length() < MOVED_MIN:
+				continue
+			moved += 1
+			var dp: Vector3 = piece1[pr[0]] - piece0[pr[0]]
+			skin += db.length()
+			off += (dp - db).length()
+		if moved == 0:
+			continue
+		any_moved = true
+		var follows := 1.0 - off / skin
+		worst += " %s %.2f (%d pairs%s)" % [name, follows, moved, ", too few to judge" if moved < PAIRS_MIN else ""]
+		if follows < FOLLOW_MIN and moved >= PAIRS_MIN:
+			failed = true
+	face.fixed = {}
+	if not any_moved:
+		_fail("face follow %s: no pose moved the skin under it: the check saw nothing" % id)
+	print("creator shots: face follow %s (%s, %d pairs near the skin): follows per pose:%s" % [id, slot, pairs.size(), worst])
+	if failed:
+		_fail("face follow %s: the face moves under it without it (follows per pose, at least %.2f:%s)" % [id, FOLLOW_MIN, worst])
+
+
+func _body_mesh(skel: Skeleton3D) -> MeshInstance3D:
+	for c in skel.find_children("*", "MeshInstance3D", true, false):
+		if c.skin != null and not str(c.name).begins_with("Slot_"):
+			return c
+	return null
+
+
+## The meshes of `slot`'s worn piece: skinned ones under the skeleton, or a rigid one's.
+func _slot_meshes(skel: Skeleton3D, slot: String) -> Array:
+	var out := []
+	for c in skel.find_children("*", "MeshInstance3D", true, false):
+		var n: Node = c
+		while n != skel:
+			if str(n.name).begins_with("Slot_" + slot):
+				out.append(c)
+				break
+			n = n.get_parent()
+	return out
+
+
+## Every bone's global pose as the skeleton's modifiers (the face layer last) leave it this frame:
+## they are only readable while `modification_processed` fires.
+func _modified_poses(skel: Skeleton3D, face: SkeletonModifier3D) -> Array:
+	var out := []
+	var grab := func():
+		out.clear()
+		for b in skel.get_bone_count():
+			out.append(skel.get_bone_global_pose(b))
+	face.modification_processed.connect(grab)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	face.modification_processed.disconnect(grab)
+	if out.is_empty():
+		_fail("face: the face layer did not run")
+		for b in skel.get_bone_count():
+			out.append(skel.get_bone_global_pose(b))
+	return out
+
+
+## A mesh's vertices in skeleton space with the bones at `poses` (_modified_poses): skinned on the
+## CPU (the skin's binds, four weights) as the GPU does, or, rigid, through its node transforms.
+func _skinned_points(mi: MeshInstance3D, skel: Skeleton3D, poses: Array) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var mesh := mi.mesh
+	if mi.skin == null:
+		var to_skel := skel.global_transform.affine_inverse() * mi.global_transform
+		for s in mesh.get_surface_count():
+			for v in mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]:
+				out.append(to_skel * v)
+		return out
+	var skin := mi.skin
+	var binds := []
+	for b in skin.get_bind_count():
+		var name := skin.get_bind_name(b)
+		var bone := skel.find_bone(name) if name != "" else skin.get_bind_bone(b)
+		binds.append(poses[bone] * skin.get_bind_pose(b))
+	for s in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(s)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+		var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+		var k := bones.size() / verts.size()
+		for i in verts.size():
+			var p := Vector3.ZERO
+			for j in k:
+				var w := weights[i * k + j]
+				if w > 0.0:
+					p += (binds[bones[i * k + j]] * verts[i]) * w
+			out.append(p)
+	return out

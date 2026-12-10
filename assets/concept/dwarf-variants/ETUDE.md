@@ -579,3 +579,109 @@ nattes, deux image-to-model à 0,40) ; solde Tripo 1 460 crédits ; 0,05 USD gar
   chignon passe entièrement en `hair_top` au-dessus du bord : plus rien ne traverse le casque.
   Le front des nattes est tiré vers le bas jusqu'à la ligne de la coupe courte : plus d'air
   dégarni.
+- **Barbes collées au visage (même jour, sans dépense) :** la barbe carrée flottait à côté des
+  joues et de la mâchoire (jusqu'à 36 mm d'air). Son haut est resserré vers la largeur du
+  visage, puis son bord et son intérieur sont posés sur la peau (joues, mâchoire, lèvre
+  supérieure), le reste suit sur 20 mm ; pas sous le menton, où elle entrait dans le torse en
+  `idle`. Même pose pour les trois barbes Tripo (17 à 30 mm d'air avant, 3 mm après). Contacts
+  en `idle`/`walk` toujours sous 25 mm (barbe carrée 8 mm, barbe tressée 21 mm).
+- **Sourcils sous le casque B :** le bord les cachait (28 %, 34 % et 10 % visibles). Le casque
+  est reculé de 10 mm et remonté de 5 mm (toujours à plat, sans jour au front vu de face), les
+  sourcils descendus de 2 mm, toujours sur l'arcade (le script échoue sous 0,816 m). Ils sont
+  entièrement visibles sous le casque. La ligne de bord des cartes de zones des cheveux suit
+  (0,866 m) ; il reste un petit jour sous l'arrière du bord, vu de dos, avec le chignon.
+
+## Barbes procédurales : essai (10 décembre 2026)
+
+Les barbes Tripo sont refusées en gros plan : coques ouvertes dont on voit l'intérieur, grand trou
+autour de la bouche, plaque plate de profil, moustache sur le nez, texture floue. Essai sans
+Tripo, sans dépense : `tools/blender/make_beards.py` modèle une barbe courte pleine,
+`beard_short_proc`, à partir du visage de `male_v3`.
+
+- **Forme (troisième version) :** une bande posée sur la peau, d'une patte à l'autre en passant
+  par le menton (ligne des joues en haut, ligne du cou sous la mâchoire en bas ; pattes courtes,
+  à bout rond, arrêtées à mi-oreille, longueur, largeur et effilement réglés séparément), et une
+  moustache en deux lobes ronds séparés sous le nez, symétrique, qui passe sur les coins de la
+  bouche et finit dans la bande ; la lèvre inférieure reste visible dessous. Deux volumes
+  fermés ; leur bord est sous la peau et l'épaisseur part de zéro à la ligne des joues et à
+  l'arrière de la mâchoire, pleine sur le menton (24 mm). La bande est découpée en mèches de
+  largeur et de longueur inégales. 5646 triangles.
+- **Couleur :** un seul matériau `beard`, une petite texture grise générée (chaque mèche plus
+  claire en haut, plus sombre en bas et dans ses creux, poils fins ; jamais sous 0,6 de sa
+  moyenne) que la couleur de barbe multiplie : le relief se lit encore du côté à l'ombre.
+- **Contrôles (le script échoue sinon) :** rien dans le nez ni au-dessus de la ligne des narines
+  (le plus haut sommet est 8,5 mm dessous), bords à 0,1 mm de la peau au plus et intérieur à
+  0,3 mm (limite 2 mm), maillage fermé, moustache symétrique et à 4,2 mm devant les lèvres de
+  profil (limite 5 mm), aucun contact avec le corps sous la tête en `idle` et `walk` (23 mm dans
+  le torse en `climb_down` et `ramp_down`, 21 mm en `dig`, signalé seulement ; les 37 mm de la
+  deuxième version venaient du dessous de la barbe du menton, là où une mèche plus longue que
+  les autres tombait au milieu).
+- **Images :** `out/beard-proc/v3/` (les versions précédentes dans `out/beard-proc/` et
+  `out/beard-proc/v2/`), dont la comparaison avec l'ancienne `beard_short`
+  (`godot/creator/tests/beard_shots.gd`, pose de repos, tête droite).
+- **Défauts restants en gros plan :** les lobes de la moustache se lisent encore comme deux
+  cigares sombres posés sur la barbe plutôt que fondus dedans, et leur bout extérieur est un peu
+  pointu ; la patte est un doigt étroit légèrement courbé ; les mèches font un peu « écailles »
+  de près ; la ligne des joues est irrégulière mais reste un bord ; le côté à l'ombre est
+  sombre, avec du relief ; la pièce, rigide sur `Head`, ne suivra pas la mâchoire.
+- **Suite si l'essai est retenu :** les autres styles sont d'autres entrées de `STYLES` (mêmes
+  courbes, autres épaisseurs et longueurs) ; les barbes Tripo restent en place d'ici là.
+
+## Visage : rig facial et expressions (10 décembre 2026)
+
+Pour rendre les nains attachants, `male_v3` a maintenant un visage animé, visible dans le
+créateur. Le nain du jeu (legacy) ne change pas : `dwarf.glb` et `dwarf_clips.json` restent
+identiques à l'octet près (sha256 vérifiés après reconstruction).
+
+- **Os :** 13 os ajoutés sous `Head`, après les os de la base, qui gardent leurs noms, leur
+  repos et leur ordre. Il y a la mâchoire, les deux globes oculaires (que les clips tourneront
+  pour le regard), les paupières haute et basse, deux os par sourcil et les coins de la bouche.
+  Les paupières tournent autour du centre de l'œil, pour ne jamais rentrer dedans.
+- **Poids :** calculés en numpy, sans peinture. Chaque os du visage prend sa part sur le poids
+  `Head` du sommet. Le menton et la lèvre inférieure vont entièrement sur la mâchoire (Tripo y
+  avait laissé quelques centièmes de colonne vertébrale), la lèvre supérieure jamais.
+- **Expressions :** les poses sont des données, dans `face.json`, généré à côté de la base :
+  neutre, content, surpris, en colère, triste, plus le clignement et la parole. Les coins de la
+  bouche suivent la mâchoire à 0,5 (intégré aux poses) ; les paupières suivent le regard à 0,15
+  (appliqué par le créateur).
+- **Superposition aux clips :** l'export glTF écrit une piste pour chaque os dans chaque clip,
+  os du visage compris (au repos). Le plus simple est donc un `SkeletonModifier3D`
+  (`face_layer.gd`), qui pose les os du visage après le clip. On ne mélange pas d'animations et
+  il n'y a pas de masque. Le clip garde le corps et les yeux.
+- **Pièces qui suivent :** `face_rig.follow_face` donne à une pièce les poids du corps sous
+  elle. Les barbes et la moustache suivent la mâchoire et les coins de la bouche, les sourcils
+  leurs os et la paupière haute. Les cheveux et le casque restent rigides.
+  - Écart au cahier des charges : la moustache suit aussi la mâchoire. Sa frange repose sur la
+    lèvre inférieure aux coins ; sans la mâchoire, la lèvre glissait dessous et le contrôle de
+    suivi la refusait (0,40 en parole).
+  - Les sourcils sont remontés de 3 mm. Ils reposaient sur le pli de la paupière, qui avance de
+    5 à 7 mm quand l'œil se ferme, et y rentraient.
+- **Créateur :** une section « Face » avec le choix de l'expression, le clignement (activé, au
+  hasard toutes les 2 à 6 s) et la parole, par-dessus n'importe quel clip. Deux contrôles
+  `--shots` (`--only=face`) :
+  - une pièce du visage doit suivre la peau sous elle dans chaque pose (une pièce rigide a un
+    score de 0) ;
+  - chaque pose doit changer le gros plan par rapport au neutre.
+- **Rendus :** dans `out/face-rig/`.
+  - `face_closeups_sheet.png` : sept poses × trois looks (barbe carrée + sourcils broussailleux,
+    barbe courte + sourcils fins, moustache guidon + sourcils sévères) ;
+  - `face_eyes_blink.png` : yeux ouverts, mi-clos, fermés ;
+  - `face_profile_talk.png` : profil, neutre puis en pleine parole ;
+  - `face_game_zoom_row.png` : la rangée au zoom du jeu.
+- **Défauts vus en gros plan :**
+  - L'œil fermé se lit comme une plaque brune à bord net. La texture peint une ombre sombre
+    au-dessus de l'œil, que la paupière descend, et la ligne de fermeture est droite.
+  - Les deux iris n'ont pas la même couleur (texture de la base).
+  - De profil, la moustache guidon dépasse en volet.
+  - L'ouverture de la mâchoire (5° au plus) reste discrète.
+- **Bloqué :**
+  - `beard_b` et `beard_short_proc` (barbe modélisée, autre chantier) sont encore rigides et
+    échouent au contrôle de suivi. Pour `beard_short_proc`, il suffit d'appeler
+    `face_rig.follow_face` et `fit_pieces.write_skinned`.
+  - `fit_pieces.py --finish` ne passe plus le contrôle de la retexture de la tunique. À
+    l'import, Blender recalcule les positions de repos à partir des poids. Les sommets du
+    visage bougent donc d'un ulp (1,8e-7), et `push_out` amplifie l'écart jusqu'à 20 mm sur la
+    ceinture.
+  - Ni la tunique ni `beard_b` n'ont été réécrites. `body_tunic_belt.glb` a été remis tel que
+    dans HEAD.
+

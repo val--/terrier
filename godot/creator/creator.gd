@@ -61,6 +61,11 @@ var show_props := true
 ## Whether the slots list (and Randomise) offer the PLACEHOLDER pieces; a worn one shows anyway.
 var show_placeholders := false
 var shots_dir := ""
+## The face layer's settings (a base with a face rig; kept across rebuilds): the expression shown,
+## random blinks, talk.
+var expression := "neutral"
+var blinking := true
+var talking := false
 
 var _layer: CanvasLayer
 var _ui_root: Control
@@ -79,6 +84,10 @@ var _speed_slider: HSlider
 var _speed_label: Label
 var _frame_slider: HSlider
 var _frame_label: Label
+var _face_box: VBoxContainer
+var _expression_select: OptionButton
+var _blink_check: CheckBox
+var _talk_check: CheckBox
 var _preset_name: LineEdit
 var _preset_select: OptionButton
 var _status: Label
@@ -253,10 +262,12 @@ func _rebuild_dwarf() -> void:
 		_say("Left off (does not fit this base): " + ", ".join(dropped), true)
 	_apply_hidden()
 	_apply_colours()
+	_apply_face()
 	_refresh_base()
 	_refresh_slots()
 	_refresh_colours()
 	_refresh_clips()
+	_refresh_face()
 
 
 ## Shows or hides each worn piece (`hides`), and stops drawing the body under the pieces shown
@@ -290,6 +301,34 @@ func _zone_value(owner: String, z: Dictionary) -> Variant:
 	else:
 		hex = state.parts[owner].colours.get(z.id, "")
 	return Color.html(hex) if hex != "" else z.default
+
+
+# --- Face ----------------------------------------------------------------------------------------
+
+
+func set_expression(name: String) -> void:
+	expression = name
+	_apply_face()
+
+
+func set_blinking(on: bool) -> void:
+	blinking = on
+	_apply_face()
+
+
+func set_talking(on: bool) -> void:
+	talking = on
+	_apply_face()
+
+
+func _apply_face() -> void:
+	if rig == null or rig.face == null:
+		return
+	if not expression in rig.face.face.expressions:
+		expression = "neutral"
+	rig.face.expression = expression
+	rig.face.blink = blinking
+	rig.face.talk = talking
 
 
 # --- Animation -----------------------------------------------------------------------------------
@@ -610,6 +649,38 @@ func _build_ui() -> void:
 	props.toggled.connect(_on_props)
 	right.add_child(props)
 
+	# The face layer, over any clip (a base without a face rig hides it).
+	_face_box = VBoxContainer.new()
+	right.add_child(_face_box)
+	_face_box.add_child(Ui.header("Face"))
+	var expr_row := HBoxContainer.new()
+	var expr_label := Label.new()
+	expr_label.text = "Expression"
+	expr_label.custom_minimum_size.x = 84
+	expr_row.add_child(expr_label)
+	_expression_select = OptionButton.new()
+	_expression_select.focus_mode = Control.FOCUS_NONE
+	_expression_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_expression_select.item_selected.connect(func(i): set_expression(_expression_select.get_item_metadata(i)))
+	expr_row.add_child(_expression_select)
+	_face_box.add_child(expr_row)
+	var face_row := HBoxContainer.new()
+	_blink_check = CheckBox.new()
+	_blink_check.text = "Blink"
+	_blink_check.tooltip_text = "Blink at random, every 2 to 6 seconds"
+	_blink_check.button_pressed = blinking
+	_blink_check.focus_mode = Control.FOCUS_NONE
+	_blink_check.toggled.connect(set_blinking)
+	face_row.add_child(_blink_check)
+	_talk_check = CheckBox.new()
+	_talk_check.text = "Talk"
+	_talk_check.tooltip_text = "Move the jaw and mouth as if talking"
+	_talk_check.button_pressed = talking
+	_talk_check.focus_mode = Control.FOCUS_NONE
+	_talk_check.toggled.connect(set_talking)
+	face_row.add_child(_talk_check)
+	_face_box.add_child(face_row)
+
 	right.add_child(Ui.header("Presets"))
 	var save_row := HBoxContainer.new()
 	_preset_name = LineEdit.new()
@@ -798,6 +869,19 @@ func _refresh_clips() -> void:
 	if not clip in names:
 		clip = names[0]
 	set_clip(clip)
+
+
+func _refresh_face() -> void:
+	_face_box.visible = rig != null and rig.face != null
+	if not _face_box.visible:
+		return
+	_expression_select.clear()
+	for e in rig.face.face.expressions:
+		_expression_select.add_item(str(e).capitalize())
+		_expression_select.set_item_metadata(_expression_select.item_count - 1, e)
+	_expression_select.select(Array(rig.face.face.expressions).find(expression))
+	_blink_check.set_pressed_no_signal(blinking)
+	_talk_check.set_pressed_no_signal(talking)
 
 
 func _refresh_presets() -> void:

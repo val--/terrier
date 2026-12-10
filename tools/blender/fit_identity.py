@@ -19,11 +19,12 @@ pieces, fits them to the male_v3 base and writes them into the creator's catalog
 - Braids (braid_fix): the redone braids bust (prompts.md, braids-back) kept one braid over the
   front of the shoulder: it is cut off, and the half with the back braid mirrored.
 - Rig: hair_long and hair_braids are skinned on the head, neck and spine bones (skin_hair); the
-  others are rigid on Head.
+  beards and the moustache are skinned to follow the face (face_rig.follow_face: the jaw and the
+  mouth corners); the other hair is rigid on Head.
 - Checks: each hair piece against each beard and the moustache, and the beards and the moustache
   against hard hat B, are reported; every clip (fit_pieces.check_clips, only the pieces going into
   the body: the head under an open shell would count as inside it). The run fails when a contact
-  in idle or walk goes deeper than fit_pieces.MAX_STILL_DEPTH.
+  in idle or walk, or in a face pose, goes deeper than fit_pieces.MAX_STILL_DEPTH.
 - `--finish`: GLBs in godot/models/parts/<slot>/ with a colour mask (r: the whole piece) and, for
   hair, a region map (README, Head layers), their sidecars, and lossless .import files for both.
 """
@@ -41,6 +42,7 @@ from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import face_rig  # noqa: E402
 import fit_pieces as F  # noqa: E402
 
 SHEETS = {"identity-h": "hair", "identity-b": "beard"}
@@ -89,7 +91,7 @@ BRAID_MIDDLE = lambda c: c.z < 0.745 and c.y > -0.045
 # than PROUD off the skull (the topknot's bun, the fullest of the long hair) is hair_top too: a hat
 # presses it down, and drawn under one it would come out through the hat.
 REGION_IDS = {"hair_top": 1, "hair_sides": 2, "hair_back": 3, "hair_long": 4}
-BRIM_Z, HEAD_CX = 0.846, -0.009
+BRIM_Z, HEAD_CX = 0.866, -0.009  # hard hat B's brim as fit_pieces fits it (checked in check())
 TOP_ELEVATION, BACK_AZIMUTH = 45.0, 60.0
 PROUD = 0.025
 # The topknot (shaved sides): all its hair above the brim line is the gathered crown, hair_top;
@@ -111,6 +113,11 @@ TEXTURE_FORMAT = "JPEG"  # the repainted sheet, packed, would go out as a 3.5 MB
 # Hair down the neck and back would go through it when the head turns and nods if it were rigid
 # on Head: these are skinned instead (see skin_hair), on the head, neck and spine bones only.
 SKINNED = ("hair_long", "hair_braids")
+# Slots skinned to follow the face (face_rig.follow_face): the jaw and mouth corners carry them.
+FOLLOW = {"beard": face_rig.BEARD_BONES, "moustache": face_rig.MOUSTACHE_BONES}
+# The beards' rims stood off the cheeks and jaw, air showing under them: seated on the face
+# (fit_pieces.seat_on_face) before the push off the skin.
+SEATED = ("beard_short", "beard_forked", "beard_braided")
 HAIR_BONES = ("Head", "NeckTwist01", "NeckTwist02", "Spine02", "Spine01")
 HAIR_SMOOTH_BELOW = 0.80  # weights blended below the ears (fit_pieces.skin_to's skirt blend)
 BACK_X, CAP_FLOOR = -0.02, 0.74  # see back_cap
@@ -561,9 +568,10 @@ def split_and_fit(bust, kind, pid, target, body_bvh):
         braid_fix(bust)
     trim_spikes(bust)
     densify(bust, body_bvh)
+    seated = F.seat_on_face(bust, body_bvh) if pid in SEATED else (0, 0.0, 0.0)
     pushed, most = F.push_out(bust, body_bvh, CLEAR, PUSH_RADIUS)
     moves = np.linalg.norm(field, axis=1)
-    return {"icp": err, "faces": len(keep), "mended": len(flipped & keep), "greyed": greyed,
+    return {"icp": err, "faces": len(keep), "mended": len(flipped & keep), "greyed": greyed, "seated": seated,
             "dropped": sum(len(g) for g in groups) - len(keep),
             "warp": float(np.median(moves)), "warp_max": float(moves.max()), "pushed": pushed, "push": most}
 
@@ -595,6 +603,10 @@ def check(arm, body, region, pieces):
     """Hair against beards and moustache, beards and moustache against hard hat B (as
     fit_pieces fits it), then every clip. Returns the deepest contact in the still clips."""
     helmet = F.fit_helmet(body, region)
+    brim = min(v.co.z for v in helmet.data.vertices)
+    if abs(brim - BRIM_Z) > 0.003:
+        sys.exit(f"fit_identity: FAILED: hard hat B's brim is at {brim:.3f}, the hair regions' brim line "
+                 f"at {BRIM_Z}: update BRIM_Z, or hair below the brim is not drawn under it")
     hair = [o for o, slot in pieces if slot == "hair"]
     face = [o for o, slot in pieces if slot != "hair"]
     for h in hair:
@@ -604,9 +616,9 @@ def check(arm, body, region, pieces):
         log(f"{b.name} and helmet_b: {F.pieces_clash(b, helmet)} vertices within {F.HEAD_CLEAR * 1000:.0f} mm or inside")
     bpy.data.objects.remove(helmet)
     skinned = [o for o, _ in pieces if o.name in SKINNED]
-    rigid = [o for o, _ in pieces if o.name not in SKINNED]
+    on_head = [o for o, _ in pieces if o.name not in SKINNED]  # rigid, or following the face
     # Open shells: only the pieces going into the body count (fit_pieces.check_clips, body_in).
-    return F.check_clips(arm, body, region, skinned, rigid, body_in=False)
+    return F.check_clips(arm, body, region, skinned, on_head, body_in=False, face=face_rig.load(F.FACE_JSON))
 
 
 def write_regions(obj, pid, body_bvh):
@@ -644,26 +656,14 @@ def lossless(path):
             f.write(LOSSLESS_IMPORT)
 
 
-def write_skinned(arm, obj, stem):
-    """A skinned piece (README, Catalogue contract: the base's armature, model units, at the
-    origin) and its mask, r on the whole piece (as fit_pieces.write_rigid's)."""
-    name = os.path.basename(stem)
-    obj.data.materials[0].name = name
-    on = F.uv_coverage(obj, F.MASK_SIZE).astype(np.float32)
-    rgb = np.zeros((F.MASK_SIZE, F.MASK_SIZE, 3), dtype=np.float32)
-    rgb[..., 0] = on
-    F.save_png(os.path.join(F.PARTS, f"{stem}_mask.png"), F.grow(rgb, on > 0, 4))
-    F.export_glb([arm, obj], os.path.join(F.PARTS, f"{stem}.glb"), skins=True, image_format=TEXTURE_FORMAT)
-
-
 def finish(arm, body, pieces, cuts):
     scale = json.load(open(F.CLIPS_JSON))["height_m"] / F.model_height(body)
     joint = arm.data.bones["Head"].head_local
     body_bvh = F.body_bvh(body)
     for (obj, slot), (_, pid, name) in zip(pieces, cuts):
         obj.data.materials[0].use_backface_culling = False  # open shells: seen from inside too
-        if pid in SKINNED:
-            write_skinned(arm, obj, f"{slot}/{pid}")
+        if pid in SKINNED or slot in FOLLOW:
+            F.write_skinned(arm, obj, f"{slot}/{pid}", mask={"r": (None, None)}, image_format=TEXTURE_FORMAT)
             fields = {"name": name, "slot": slot, "mode": "skinned", "bases": ["male_v3"]}
         else:
             F.write_rigid(obj, f"{slot}/{pid}", scale, joint, mask={"r": (None, None)}, image_format=TEXTURE_FORMAT)
@@ -701,6 +701,9 @@ def main():
                 f"(at most {st['warp_max'] * 1000:.0f}), {st['faces']} hair faces ({st['dropped']} dropped), "
                 f"{st['pushed']} vertices pushed out (at most {st['push'] * 1000:.0f} mm); "
                 f"x {lo.x:.3f}..{hi.x:.3f} y {lo.y:.3f}..{hi.y:.3f} z {lo.z:.3f}..{hi.z:.3f}")
+            if st["seated"][0]:
+                log(f"{pid}: {st['seated'][0]} vertices of its rim and inside seated on the face (gap at most "
+                    f"{st['seated'][1] * 1000:.0f} mm before, {st['seated'][2] * 1000:.0f} after)")
             pieces.append((bust, slot))
             cuts.append((sheet, pid, name))
     by_id = {o.name: o for o, _ in pieces}
@@ -715,9 +718,11 @@ def main():
     os.makedirs(os.path.dirname(PREVIEW), exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=PREVIEW, copy=True)
     log("wrote", os.path.relpath(PREVIEW, F.ROOT))
-    for o, _ in pieces:
+    for o, slot in pieces:
         if o.name in SKINNED:
             skin_hair(o, body, arm)
+        elif slot in FOLLOW:
+            face_rig.follow_face(o, body, arm, FOLLOW[slot])
         else:
             F.attach(o, arm, "Head")
     if "--no-check" not in args:

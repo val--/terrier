@@ -9,7 +9,8 @@
     },
     "base_colours": {},
     "parts": {
-      "beard": {"id": "beard_b", "colours": {}}
+      "beard": {"id": "beard_b", "colours": {}},
+      "eyebrows": {"id": "brows_bushy", "colours": {}}
     }
   },
   "equipment": {

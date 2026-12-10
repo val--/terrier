@@ -31,9 +31,11 @@ import sys
 import bmesh
 import bpy
 from mathutils import Euler, Matrix, Quaternion, Vector
+from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dwarf_bases  # noqa: E402
+import face_rig  # noqa: E402
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 BASE_ID, BASE = dwarf_bases.get(sys.argv)
@@ -1287,6 +1289,7 @@ def main():
     log(f"base {BASE_ID}: {os.path.relpath(SOURCE, ROOT)}")
     arm = import_source()
     mesh = next(o for o in bpy.data.objects if o.type == "MESH" and o.vertex_groups)
+    face = add_face(arm, mesh)
     fix_right_forearm(arm)
     floor_feet(arm, mesh)
     arms_out(arm)
@@ -1326,6 +1329,26 @@ def main():
                         "hand_R: the fist) or foot target holds still.",
         "tool_bone": TOOL_BONE,
     })
+    if face is not None:
+        path = os.path.join(ROOT, BASE["face"]["out"])
+        with open(path, "w") as f:
+            json.dump(face, f, indent=1)
+            f.write("\n")
+        log("wrote", path)
+
+
+def add_face(arm, mesh):
+    """On a base with a `face` spec, the face rig (face_rig.py): its bones appended to the
+    armature and the face weighted to them, before any clip is built (the clips key the new bones
+    at rest). Returns the face JSON to write, or None."""
+    spec = BASE.get("face")
+    if not spec:
+        return None
+    me = mesh.data
+    bvh = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices[:] for p in me.polygons])
+    lm = face_rig.add_face(arm, mesh, spec, bvh)
+    return face_rig.face_json(arm, lm, f"Written by tools/blender/build_dwarf.py --base {BASE_ID} "
+                              "(face_rig.py); read by the character creator (face_layer.gd).")
 
 
 if __name__ == "__main__":

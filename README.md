@@ -16,7 +16,9 @@ Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
   `camera_rig.gd` and `map_camera.gd`, `props.gd` placeholder shapes, `dwarf_view.gd` the 3D
   dwarf, `dig_feel.gd` the dig effects, `debug_shots.gd` scripted screenshots, one script per scenario
   in `shots/` with shared helpers in `shots/kit.gd`), `environment.tres` and `sun.tscn` (the
-  lighting, shared with the character creator), and one binary, `models/dwarf.glb` with its
+  lighting, shared with the character creator; the ambient light is 60 % sky and 40 % a warm grey:
+  shaded walls keep some of the sky's blue while skin in shade stays warm, the most sky the
+  creator's face-under-the-hat check allows), and one binary, `models/dwarf.glb` with its
   `models/dwarf_clips.json` (see "Dwarf model").
 - `tools/blender/`: the Blender scripts that build the dwarf model from Tripo's download.
 
@@ -394,13 +396,79 @@ tools/xvfb-godot --path godot res://probes/male_v3_shots.tscn -- --out="$PWD/out
 The legacy build must stay byte-identical when the shared code changes: compare the sha256 of
 `dwarf.glb` and `dwarf_clips.json` before and after, and `check_dwarf.py`'s output.
 
+### Face rig (`male_v3`)
+
+`tools/blender/face_rig.py` gives a base with a `face` entry in `dwarf_bases.py` (only `male_v3`)
+a face: bones, weights and expression poses. `build_dwarf.py` adds it before the clips and writes
+`face.json` next to the GLB; `base.json` names it (`"face": "face.json"`) and the creator plays it
+over any clip. The legacy miner has none.
+
+- Bones: 13, appended after the base's own joints, which keep their names, rest and order
+  (the build fails otherwise). All deforming, unconnected, children of `Head`: `Jaw` (pivot
+  below the ear, tail at the chin), `L_/R_Eyeball` (at the eyeball's centre; the clips turn them),
+  `L_/R_LidUpper`, `L_/R_LidLower` (also at the eyeball's centre, so a lid turning over the eye
+  keeps its distance from it), `L_/R_BrowInner`, `L_/R_BrowOuter`, `L_/R_MouthCorner` (on the
+  skin; they move, not turn).
+- Weights (numpy, no weight paint; each face bone's share comes out of the vertex's `Head`
+  weight): the chin and lower lip wholly on `Jaw`, the upper lip none of it, blended at the
+  mouth line and towards the pivot over the cheek; corners a flat-topped falloff; lids by
+  elevation about the eyeball's centre, per column of the eye's opening, so turning a lid by
+  `blink`'s angle lands every lid vertex on the line where the lids meet (the eye's own surface
+  folds under them); brows on the brow ridge, inner and outer; no side's bone on the other side;
+  at most 4 influences.
+- `face.json` (generated; model axes +X forward, +Y left, +Z up, model units): the bones' heads,
+  and per pose and bone a turn (rotation vector, degrees, about the bone's head) and a move, as
+  deltas in the head's rest frame. Poses: the expressions `neutral`, `happy`, `surprised`,
+  `angry`, `sad`; `blink` (a little past closed, so the lids overlap); `talk_jaw` (the jaw at
+  its widest, 5°) and `talk_corners`. Poses blend linearly; the jaw's turn is kept within
+  `jaw_max_deg`. The mouth corners follow the jaw at 0.5, baked into every pose that opens it;
+  the lids follow the eyeballs at `lid_follow` (0.15), applied by the creator. `timing`: blinks
+  2 to 6 s apart (2 frames closing, 1 held, 4 opening), expression changes over 0.2 s, talk
+  syllables 0.11 to 0.22 s, opening the jaw 0.2 to 0.45 of its widest, an accent (0.75 to 1)
+  every 3 to 6 syllables, a pause (0.25 to 0.5 s) every 6 to 11.
+- Pieces follow the face: `face_rig.follow_face(piece, body, armature, bones)` skins a head
+  piece from the body's weights at the nearest point of the head's skin, kept to the bones it
+  should follow (the rest of its share on `Head`): beards and the moustache `Jaw` and the mouth
+  corners, eyebrows their brow bones and the upper lids (the brows sit just over the lids' fold,
+  which bulges forward as a blink turns it down). Such a piece is `skinned` in the catalogue.
+  Hair and headwear stay rigid on `Head`. A new face piece (a modelled beard) calls the same
+  function before its skinned export (`fit_pieces.write_skinned`).
+- Layering: the glTF export writes a track for every bone in every clip (checked by importing
+  `male_v3.glb`: every bone, the face's included, in each of the seven clips), the face bones at
+  rest. So the creator does not mix clips: a
+  `SkeletonModifier3D` (`godot/creator/face_layer.gd`), run after the AnimationPlayer has posed
+  the skeleton, sets the face bones' poses from `face.json`, all but the eyeballs, which stay
+  the clip's. The simplest layering that works on top of any clip; no AnimationTree, no blend
+  masks, no second track set. The layer fails to load if a face bone is not where `face.json`
+  puts it.
+- Checks (`check_dwarf.py -- --base male_v3`): the weights are the source's with the face
+  bones counted as `Head` (but the chin and lower lip, wholly the jaw's); the face bones on
+  `Head`; at most 4 weights; no side leaks; chin on the jaw, upper lip off it; each pose folds no
+  triangle over (in `blink` the eye's surface and the lids' edges fold under the closed lids and
+  are left out); the jaw opens the mouth; in `blink` no ray from the front through the eyes'
+  openings meets an eyeball (and with the eyes open some do). `fit_pieces.check_clips` also
+  checks each face pose for contacts (counted with `idle` and `walk` for the 25 mm gate).
+- Creator checks (`--shots`, `--only=face` alone): every face piece of the catalogue
+  (placeholders aside) follows the face: per pose, its vertices within 6 mm of the skin, paired
+  with the nearest skin vertex, move with that skin by at least half (a rigid piece scores 0); and
+  each pose's close-up differs from neutral in at least 1 % of its pixels.
+
+```sh
+blender -b --factory-startup -P tools/blender/build_dwarf.py -- --base male_v3   # also face.json
+blender -b --factory-startup -P tools/blender/check_dwarf.py -- --base male_v3
+godot --headless --path godot --import
+tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/face-rig" --only=face
+```
+
 ### Pieces for `male_v3`
 
 `tools/blender/fit_pieces.py` fits the B2 pieces (Tripo models from
 `assets/concept/dwarf-variants/pieces-v1/`; tasks, costs and balances in each
 `assets/characters/pieces/<id>/manifest.json`) to the built `male_v3` and writes them into the
-catalogue: `top/tunic_a` (skinned: tunic, belt and buckle), `beard/beard_b` and
-`headwear/helmet_b` (rigid, on `Head`, each with a colour-zone mask).
+catalogue: `top/tunic_a` (skinned: tunic, belt and buckle), `beard/beard_b` (skinned to follow
+the face, see "Face rig") and `headwear/helmet_b` (rigid, on `Head`), each with a colour-zone mask.
+The catalogue's `beard_b` is still the earlier rigid one: `--finish` stops at the tunic's
+retexture check since the face rig went in (see ETUDE.md), so it has not been rewritten.
 
 - Tunic: Tripo's garment scaled over the torso in the bind pose, then pushed out only where the
   skin comes within 6 mm, each push spread over 6 cm so the cloth keeps its own shape. Weights
@@ -414,8 +482,13 @@ catalogue: `top/tunic_a` (skinned: tunic, belt and buckle), `beard/beard_b` and
   own texture) and grows their islands into the gutters.
 - Helmet: level, centred on the cranium and lowered until it rests on the skull, at the size
   that puts its brim just above the brows (eyes and brows visible, ears free, lamp looking
-  ahead); the fit fails if the brim comes down over the brows, or if helmet and beard touch. Beard: slid back onto the jaw below the nose, its sideburns
-  beside the cheeks; the lips painted in its mouth recess are kept out of the hair zone.
+  ahead), then set 10 mm back and 5 mm up from that rest (brim at 0.866 m), so the brim no
+  longer hides the eyebrows; the fit fails if the brim comes down over the brows, or if helmet
+  and beard touch. Beard: slid back onto the jaw below the nose; its top narrowed toward the
+  face's width over the jaw (never widened), then its rim and inside seated on the cheeks, jaw
+  and upper lip (vertices within 40 mm of the skin moved to it, their neighbours following
+  within 20 mm; not under the chin, where it met the chest in `idle`); the lips painted in its
+  mouth recess are kept out of the hair zone.
 - Checks, every clip: tunic, belt and buckle inside an uncovered body region, beard and helmet
   inside the body and the body inside them, by piece and region, with the count and the depth.
   It fails on a contact deeper than 25 mm in `idle` or `walk`; the other clips are reported
@@ -447,22 +520,27 @@ colour (beards and moustache by `beard`, which follows it).
   - `hair/hair_crop`, `hair_topknot`: rigid on `Head`. `hair/hair_long`, `hair_braids`: skinned
     on `Head`, the neck and the spine (rigid, they went 30 to 35 mm into the upper back in
     `walk`). Each has a region map (see "Head layers"): below the brim line `hair_long`, above it
-    the crown `hair_top`, the back `hair_back`, the rest `hair_sides`; hair standing more than
+    the crown `hair_top`, the back `hair_back`, the rest `hair_sides` (the brim line is hard hat
+    B's, 0.866 m; the fit fails if the helmet's brim moves off it); hair standing more than
     25 mm off the skull above the brim line is `hair_top` too, and so is all of the topknot's
     hair above it (its shaved sides hug the skull: a hat's shell came down through them).
-  - `beard/beard_short`, `beard_braided`, `beard_forked`, `moustache/moustache_handlebar`: rigid
-    on `Head`; the mouth is left open. The moustache is scaled to two thirds (its width to
+  - `beard/beard_short`, `beard_braided`, `beard_forked`, `moustache/moustache_handlebar`:
+    skinned to follow the face (`Jaw` and the mouth corners, "Face rig"); the mouth is left open. The three beards' rim and inside are seated on the face
+    as beard B's are (their gaps were up to 17 to 30 mm). The moustache is scaled to two thirds (its width to
     0.54): the fit fails if its tips reach past the head's widest at their height or show past
     the head from behind (straight back and up to 10° off).
   - Every piece is an open shell (double-sided) with a mask, `r` on the whole piece.
   - Checks: each hair piece against each beard and the moustache, beards and moustache against
     hard hat B, and every clip (only pieces going into the body: the body under an open shell is
-    not "inside" it). It fails on a contact deeper than 25 mm in `idle` or `walk`. Long hair and
+    not "inside" it), and every face pose. It fails on a contact deeper than 25 mm in `idle`,
+    `walk` or a face pose. Long hair and
     braids touch the full beards along the sideburns, as hair does.
 - `tools/blender/make_eyebrows.py`: three eyebrows modelled in Blender, no Tripo (`eyebrows/brows_bushy`,
-  `brows_thin`, `brows_stern`): strips cast onto the brow ridge from the front, rigid on `Head`,
-  one material `brow` tinted by the hair colour. Checked against hard hat B, the square beard and
-  every clip.
+  `brows_thin`, `brows_stern`): strips cast onto the brow ridge from the front, skinned to follow
+  the brow bones and upper lids ("Face rig"), one material `brow` tinted by the hair colour, low
+  enough that hard hat B's brim leaves them visible and high enough to clear the upper lids' fold
+  (the fit fails if one comes below 0.819 m). Checked against hard hat B, the square beard,
+  every clip and every face pose.
 
 ```sh
 blender -b --factory-startup -P tools/blender/fit_identity.py -- --finish   # fit, check, write
@@ -472,6 +550,35 @@ godot --headless --path godot --import
 
 The fitted (unrigged) pieces are saved to `out/fit-identity/fit_identity.blend`. The textures are
 Tripo's 2048 px sheet, shared by the four pieces of a sheet: close up they are soft (see ETUDE.md).
+
+Procedural beards (shelved 10 Dec 2026): `tools/blender/make_beards.py` models a beard in Blender
+from `male_v3`'s own face, no Tripo. Three iterations of one test, `beard_short_proc`, were judged
+by an independent visual review: placement and proportions pass, but in close-up the surface
+reads as carved wood and the moustache as stuck on, and the approach stopped converging. Its
+output is not in `godot/models/parts/`; run the script to rebuild it. The Tripo beards stay
+until close-up quality matters (first-person view). It is two closed shells laid on the skin: a band from sideburn to sideburn
+round the chin (cheek line, neckline and thickness are curves in the script's `STYLES`; the
+sideburn's length, width and taper are parameters of their own), and a moustache of two round
+lobes parted under the nose, mirrored left to right, which pass over the mouth's corners and
+end in the band; the lower lip shows under them. The rims lie under the skin and the thickness
+starts from nothing at the cheek line and at the back of the jaw. The band is cut into locks of
+uneven width and length. One material, `beard`, with a small generated grey texture (each lock
+lighter at its top, darker at its lower end and in its creases, fine hairs; never under 0.6 of
+its mean) that the beard colour multiplies. Rigid on `Head`.
+The script fails if a vertex is in the nose or above the nostril line under it, if a rim or an
+inside sheet floats more than 2 mm off the skin, if the mesh is not closed, over 6000
+triangles, if the moustache is not symmetric or stands more than 5 mm in front of the lips in
+profile, or if the beard goes more than 25 mm into the body below the head in `idle` or `walk`
+(the other clips are reported: the beard under the chin meets the chest by up to 23 mm in
+`climb_down` and `ramp_down`). `godot/creator/tests/beard_shots.gd` shoots close-ups of beards
+in the creator, in the bind pose (head straight).
+
+```sh
+blender -b --factory-startup -P tools/blender/make_beards.py -- --finish
+godot --headless --path godot --import
+tools/xvfb-godot --path godot --script res://creator/tests/beard_shots.gd -- \
+    --out="$PWD/out/beard-proc/v3" --beards=beard_short,beard_short_proc
+```
 
 ## Dig feel
 
@@ -548,7 +655,9 @@ godot --path godot res://creator/creator.tscn
   block for dig, in the game's block colours: `TerrierSim.block_palette` and `block_jitter`, the
   chunk mesher's own; the lighting is the game's `environment.tres` and `sun.tscn`). Climbs follow their root path from
   `dwarf_clips.json`; ramp clips walk up or down the ramp at the clip's own ground speed with
-  foot placement on. Presets: save, load, randomise, reset.
+  foot placement on. Face (a base with a face rig, see "Face rig"): the expression, random
+  blinks (on by default) and talk, over whatever clip plays. Presets: save, load, randomise,
+  reset.
 - The game view is at true size only at the game's window height (720 px by default): the UI
   scales up with bigger windows, the 3D view does not.
 
@@ -558,7 +667,8 @@ placeholders on (walking, and at the dig's impact), the skinned binding test (be
 view (default zoom, a 4x crop of the dwarf, zoom 12), the hands, contact sheets of both climbs,
 both ramps and the dig with their props (frames alone in a folder each), the regions test (below:
 `10_regions_shell`, and `10b_*` with the shell's own mesh turned off, showing the hole), the head
-layers (`12_*`, see "Head layers"), a sheet of every skin swatch per base (`11_skin_<base>`: top
+layers (`12_*`, see "Head layers"), the start preset's face under its hard hat
+(`13_face_under_hat`, and `13b_face_under_hat_<eyebrows>` for an eyebrow piece the hat hides), a sheet of every skin swatch per base (`11_skin_<base>`: top
 row as the creator shows it, bottom row the swatch colour itself as a flat albedo), and a
 randomised dwarf. It fails on a catalogue problem, a creator that does not open on its start
 preset and the default base (listed first) or offers a placeholder before "Show placeholders" is
@@ -566,7 +676,10 @@ ticked, a piece that does not go on, a skinned mesh not bound to the base's skel
 piece still shown, a broken conflict or covering rule, hair drawn under a hat that covers it (or
 the hair it leaves out not drawn), a beard, moustache or eyebrows hidden by headwear that does not
 say so, a game view not at the game's default zoom, a body region drawn under a piece covering it
-(or a region next to it not drawn), skin swatches that do not get darker in the palette's order,
+(or a region next to it not drawn; only pixels the region itself changes count), skin in the hat's
+shadow more than 10° of hue off the lit skin or keeping less than 0.7 of its saturation, an eyebrow
+piece showing less than 70 % of its pixels under the start preset's hat (counted with the sun's
+shadows off, so its own cast shadow does not count), skin swatches that do not get darker in the palette's order,
 are not skin-like (red over green over blue), show more than 2 % more near-white skin than the
 flat swatch colour does, render more than 8° of hue off the swatch, or keep a smaller share of the
 swatch's saturation than the base's original texture keeps of its own skin albedo in the same view

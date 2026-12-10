@@ -2,8 +2,7 @@
   "format": 1,
   "name": "Bushy brows",
   "slot": "eyebrows",
-  "mode": "rigid",
-  "bone": "Head",
+  "mode": "skinned",
   "bases": [
     "male_v3"
   ],

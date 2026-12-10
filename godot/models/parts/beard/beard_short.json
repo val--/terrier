@@ -2,8 +2,7 @@
   "format": 1,
   "name": "Short beard",
   "slot": "beard",
-  "mode": "rigid",
-  "bone": "Head",
+  "mode": "skinned",
   "bases": [
     "male_v3"
   ],
