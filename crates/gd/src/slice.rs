@@ -30,10 +30,21 @@ const WALL_LIFT: f32 = 1.15;
 const RAMP_LIFT: f32 = 1.08;
 /// A ramp down is seen over whole hillsides, so it is only a little brighter than the floor.
 const RAMP_DOWN_LIFT: f32 = 1.03;
-/// Ground seen below an open cell keeps this share of its colour per level past the first, and
-/// never less than the floor share (so it never vanishes on the near-black background).
+/// The floor a dwarf walks on at this level (and a ramp on or just under it) gets a faint fill
+/// in its material's colour: this share of it.
+const FLOOR_FILL: f32 = 0.22;
+/// Lower ground (2 or more levels down) has no fill and a dim glyph: a big first step, then
+/// `GROUND_STEP` times less per level, never below `GROUND_MIN` (still visible on near-black).
+const GROUND_FIRST: f32 = 0.45;
 const GROUND_STEP: f32 = 0.8;
-const GROUND_MIN: f32 = 0.35;
+const GROUND_MIN: f32 = 0.2;
+/// Something standing below the viewed level: its share of full brightness one level down, the
+/// step per further level and the floor. Dwarves dim less, so they can still be found.
+const THING_FIRST: f32 = 0.6;
+const THING_STEP: f32 = 0.1;
+const THING_MIN: f32 = 0.3;
+const DWARF_FIRST: f32 = 0.7;
+const DWARF_MIN: f32 = 0.5;
 /// Queued orders: the only orange on the map.
 const ORDER_BG: Rgb = [205, 100, 20];
 const ORDER_FG: Rgb = [24, 10, 0];
@@ -98,9 +109,13 @@ pub fn glyph(cell: Cell) -> Glyph {
         ORDER_BG
     } else if wall {
         wall_bg(ground.kind)
+    } else if walkable(ground) && cell.preview.is_none() {
+        scale(material(ground), FLOOR_FILL)
     } else {
         OPEN_BG
     };
+    // Levels below the viewed one a thing stands: 0 on the level, even over a ramp's cell.
+    let below = (ground.depth - i32::from(!ground.ramp)).max(0);
     let (ch, fg) = match (cell.preview, cell.thing) {
         (Some(color), _) => (
             ground_char(Ground {
@@ -109,17 +124,34 @@ pub fn glyph(cell: Cell) -> Glyph {
             }),
             color,
         ),
-        (None, Some(Thing::Dwarf(i))) => ('☺', DWARVES[i % DWARVES.len()]),
+        (None, Some(Thing::Dwarf(i))) => (
+            '☺',
+            scale(
+                DWARVES[i % DWARVES.len()],
+                thing_share(below, DWARF_FIRST, DWARF_MIN),
+            ),
+        ),
         (None, thing) => {
             let (ch, fg) = match thing {
-                Some(Thing::Object(ObjectKind::Tree)) => ('♣', dim(TREE, ground.depth)),
-                Some(Thing::Object(ObjectKind::Boulder)) => ('•', dim(BOULDER, ground.depth)),
+                Some(Thing::Object(ObjectKind::Tree)) => {
+                    ('♣', scale(TREE, thing_share(below, THING_FIRST, THING_MIN)))
+                }
+                Some(Thing::Object(ObjectKind::Boulder)) => (
+                    '•',
+                    scale(BOULDER, thing_share(below, THING_FIRST, THING_MIN)),
+                ),
                 _ => (ground_char(ground), ground_color(ground)),
             };
             (ch, if cell.order { ORDER_FG } else { fg })
         }
     };
     Glyph { ch, fg, bg }
+}
+
+/// Ground a dwarf walks on at this level: the floor one level down, or a ramp on the level or
+/// one level down.
+fn walkable(g: Ground) -> bool {
+    g.depth == 1 || (g.ramp && g.depth == 0)
 }
 
 /// `#` a wall, `▲` a ramp on the level, `▼` a ramp one level down, `.` or `,` (grass) the floor,
@@ -138,12 +170,7 @@ fn ground_char(g: Ground) -> char {
 /// floor, a wall brighter still (on its dark tint, the loudest ground). A grass block cut by the
 /// level is a dirt wall.
 fn ground_color(g: Ground) -> Rgb {
-    let base = match g.kind {
-        BlockKind::Rock => ROCK,
-        BlockKind::Grass if g.depth > 0 || g.ramp => GRASS,
-        BlockKind::Grass | BlockKind::Dirt => DIRT,
-        BlockKind::Air => unreachable!("air is never the ground a cell shows"),
-    };
+    let base = material(g);
     let k = match (g.depth, g.ramp) {
         (0, false) => WALL_LIFT,
         (0, true) => RAMP_LIFT,
@@ -153,10 +180,24 @@ fn ground_color(g: Ground) -> Rgb {
     scale(base, k * ground_share(g.depth))
 }
 
-/// Full colour on the level and one level down, then `GROUND_STEP` times less per level, down to
-/// `GROUND_MIN`: 0.80, 0.64, 0.51, 0.41, then 0.35.
+/// The material's full colour. A grass block cut by the level is dirt.
+fn material(g: Ground) -> Rgb {
+    match g.kind {
+        BlockKind::Rock => ROCK,
+        BlockKind::Grass if g.depth > 0 || g.ramp => GRASS,
+        BlockKind::Grass | BlockKind::Dirt => DIRT,
+        BlockKind::Air => unreachable!("air is never the ground a cell shows"),
+    }
+}
+
+/// Full colour on the level and one level down, then `GROUND_FIRST` two levels down and
+/// `GROUND_STEP` times less per level after, down to `GROUND_MIN`: 0.45, 0.36, 0.29, 0.23, 0.20.
 fn ground_share(depth: i32) -> f32 {
-    GROUND_STEP.powi((depth - 1).max(0)).max(GROUND_MIN)
+    if depth <= 1 {
+        1.0
+    } else {
+        (GROUND_FIRST * GROUND_STEP.powi(depth - 2)).max(GROUND_MIN)
+    }
 }
 
 fn wall_bg(kind: BlockKind) -> Rgb {
@@ -167,12 +208,13 @@ fn wall_bg(kind: BlockKind) -> Rgb {
     }
 }
 
-/// Full colour on the level and one level down, then darker step by step.
-fn dim(c: Rgb, depth: i32) -> Rgb {
-    if depth <= 1 {
-        c
+/// Brightness of something standing `below` levels under the viewed one: full on the level,
+/// `first` one level down, `THING_STEP` less per further level, never under `min`.
+fn thing_share(below: i32, first: f32, min: f32) -> f32 {
+    if below == 0 {
+        1.0
     } else {
-        scale(c, (0.58 - 0.1 * (depth - 2) as f32).max(0.3))
+        (first - THING_STEP * (below - 1) as f32).max(min)
     }
 }
 
@@ -244,9 +286,18 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
     [
         (cell(at(BlockKind::Rock, 0, false), None), "rock wall"),
         (cell(at(BlockKind::Dirt, 0, false), None), "dirt wall"),
-        (cell(at(BlockKind::Rock, 1, false), None), "rock floor"),
-        (cell(at(BlockKind::Dirt, 1, false), None), "dirt floor"),
-        (cell(at(BlockKind::Grass, 1, false), None), "grass"),
+        (
+            cell(at(BlockKind::Rock, 1, false), None),
+            "rock floor on this level",
+        ),
+        (
+            cell(at(BlockKind::Dirt, 1, false), None),
+            "dirt floor on this level",
+        ),
+        (
+            cell(at(BlockKind::Grass, 1, false), None),
+            "grass floor on this level",
+        ),
         (
             cell(at(BlockKind::Grass, 0, true), None),
             "ramp up from this level",
@@ -343,9 +394,10 @@ mod tests {
         let rock = glyph(on(BlockKind::Rock, 1, false));
         let dirt = glyph(on(BlockKind::Dirt, 1, false));
         let grass = glyph(on(BlockKind::Grass, 1, false));
-        assert_eq!((rock.ch, rock.fg, rock.bg), ('.', ROCK, OPEN_BG));
-        assert_eq!((dirt.ch, dirt.fg, dirt.bg), ('.', DIRT, OPEN_BG));
-        assert_eq!((grass.ch, grass.fg, grass.bg), (',', GRASS, OPEN_BG));
+        let fill = |c| scale(c, FLOOR_FILL);
+        assert_eq!((rock.ch, rock.fg, rock.bg), ('.', ROCK, fill(ROCK)));
+        assert_eq!((dirt.ch, dirt.fg, dirt.bg), ('.', DIRT, fill(DIRT)));
+        assert_eq!((grass.ch, grass.fg, grass.bg), (',', GRASS, fill(GRASS)));
     }
 
     #[test]
@@ -367,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn deeper_ground_shows_its_depth_darker_each_level_without_a_tint() {
+    fn deeper_ground_shows_its_depth_darker_each_level_without_a_fill() {
         let one = glyph(on(BlockKind::Dirt, 1, false));
         let two = glyph(on(BlockKind::Dirt, 2, false));
         let three = glyph(on(BlockKind::Dirt, 3, false));
@@ -378,14 +430,17 @@ mod tests {
         for g in [two, three, nine, deep] {
             assert_eq!(g.ch, '.', "the floor's own sign, no digit");
         }
-        assert_eq!(two.fg, scale(DIRT, 0.8));
-        assert_eq!(three.fg, scale(DIRT, 0.64));
+        assert_eq!(two.fg, scale(DIRT, GROUND_FIRST), "a big first step");
+        assert_eq!(three.fg, scale(DIRT, GROUND_FIRST * GROUND_STEP));
         assert_eq!(nine.fg, scale(DIRT, GROUND_MIN), "darkest step is a floor");
         assert_eq!(nine.fg, glyph(on(BlockKind::Dirt, 20, false)).fg);
         assert!(luma(one.fg) > luma(two.fg) && luma(two.fg) > luma(three.fg));
-        assert!(luma(deep.fg) > 0, "still readable far down");
+        assert!(
+            luma(deep.fg) > luma(OPEN_BG) * 3 / 2,
+            "still readable far down"
+        );
         for g in [two, three, nine, deep] {
-            assert_eq!(g.bg, OPEN_BG, "no blue (or other) tint for depth");
+            assert_eq!(g.bg, OPEN_BG, "only the floor on this level is filled");
         }
         // The same hue, only darker: the channels keep the material's order.
         assert!(three.fg[0] > three.fg[1] && three.fg[1] > three.fg[2]);
@@ -397,25 +452,29 @@ mod tests {
     }
 
     #[test]
-    fn ramps_are_triangles_slightly_brighter_than_the_floor() {
-        let floor = glyph(on(BlockKind::Grass, 1, false));
-        let up = glyph(on(BlockKind::Grass, 0, true));
-        let down = glyph(on(BlockKind::Grass, 1, true));
-        assert_eq!((up.ch, down.ch), ('▲', '▼'));
-        assert!(luma(down.fg) < luma(up.fg), "a ramp down is the quieter");
-        assert!(
-            luma(down.fg) > luma(floor.fg),
-            "but still not the floor's colour"
-        );
-        assert_eq!((up.bg, down.bg), (OPEN_BG, OPEN_BG), "a ramp is no wall");
-        assert!(luma(up.fg) > luma(floor.fg));
-        assert!(luma(up.fg) < luma(floor.fg) * 3 / 2, "quiet: {:?}", up.fg);
-        let rock_up = glyph(on(BlockKind::Rock, 0, true));
-        assert!(rock_up.fg[2] > rock_up.fg[1], "a rock ramp stays grey-blue");
-        let rock_wall = glyph(on(BlockKind::Rock, 0, false));
-        assert!(luma(rock_up.fg) < luma(rock_wall.fg), "quieter than a wall");
-        for loud in [DWARVES[0], ORDER_BG] {
-            assert_ne!(up.fg, loud);
+    fn the_floor_on_this_level_is_filled_in_its_material_and_lower_ground_is_not() {
+        for (kind, base) in [
+            (BlockKind::Grass, GRASS),
+            (BlockKind::Dirt, DIRT),
+            (BlockKind::Rock, ROCK),
+        ] {
+            let floor = glyph(on(kind, 1, false));
+            assert_eq!(floor.bg, scale(base, FLOOR_FILL));
+            assert!(
+                luma(floor.bg) > luma(OPEN_BG) + 8,
+                "visible, {:?}",
+                floor.bg
+            );
+            assert!(luma(floor.bg) < luma(floor.fg) / 3, "faint");
+            let lower = glyph(on(kind, 2, false));
+            assert_eq!(lower.bg, OPEN_BG);
+            assert!(luma(floor.fg) > luma(lower.fg) * 2, "a clear step down");
+            assert_eq!(
+                glyph(on(kind, 1, true)).bg,
+                floor.bg,
+                "a ramp down is walked on"
+            );
+            assert_eq!(glyph(on(kind, 0, true)).bg, floor.bg, "so is a ramp up");
         }
     }
 
@@ -440,25 +499,32 @@ mod tests {
         let dwarves: Vec<Glyph> = (0..DWARVES.len())
             .map(|i| glyph(with(Thing::Dwarf(i), 1)))
             .collect();
-        assert!(dwarves.iter().all(|g| g.ch == '☺' && g.bg == OPEN_BG));
+        let fill = scale(GRASS, FLOOR_FILL);
+        assert!(dwarves.iter().all(|g| g.ch == '☺' && g.bg == fill));
         for (i, a) in dwarves.iter().enumerate() {
             assert!(dwarves[i + 1..].iter().all(|b| b.fg != a.fg), "distinct");
             assert!(*a.fg.iter().max().unwrap() >= 250, "bright");
         }
-        assert_eq!(
-            glyph(with(Thing::Dwarf(3), 4)).fg,
-            dwarves[3].fg,
-            "not dimmed when seen lower"
+        // A dwarf one level below the viewed one stands on ground 2 down: dimmer, but findable.
+        let lower = |depth| glyph(with(Thing::Dwarf(3), depth)).fg;
+        assert!(
+            luma(lower(2)) < luma(dwarves[3].fg) * 4 / 5,
+            "not on the level"
         );
+        assert!(luma(lower(2)) > luma(lower(4)), "darker with depth");
+        assert_eq!(lower(30), scale(DWARVES[3], DWARF_MIN));
+        assert!(luma(lower(30)) * 2 >= luma(DWARVES[3]), "never below half");
+        assert_eq!(lower(1), DWARVES[3], "on the level: full");
         let tree = glyph(with(Thing::Object(ObjectKind::Tree), 1));
         let boulder = glyph(with(Thing::Object(ObjectKind::Boulder), 1));
         assert_eq!((tree.ch, tree.fg), ('♣', TREE));
         assert_eq!((boulder.ch, boulder.fg), ('•', BOULDER));
         let low = glyph(with(Thing::Object(ObjectKind::Tree), 3));
-        assert!(
-            luma(low.fg) < luma(TREE),
-            "a lower tree is darker, like its ground"
-        );
+        assert!(luma(low.fg) < luma(TREE), "a lower tree is darker");
+        let dwarf_low = glyph(with(Thing::Dwarf(3), 3));
+        let tree_ratio = luma(low.fg) as f32 / luma(TREE) as f32;
+        let dwarf_ratio = luma(dwarf_low.fg) as f32 / luma(DWARVES[3]) as f32;
+        assert!(dwarf_ratio > tree_ratio, "dwarves dim less than the rest");
     }
 
     #[test]
@@ -507,7 +573,7 @@ mod tests {
         assert_eq!(chars, "##..,▲▼.☺♣• #");
         let floor = legend
             .iter()
-            .find(|(_, n)| *n == "dirt floor")
+            .find(|(_, n)| *n == "dirt floor on this level")
             .unwrap()
             .0
             .fg;
@@ -518,6 +584,16 @@ mod tests {
             .0
             .fg;
         assert!(luma(lower) < luma(floor), "same sign, darker");
+        assert_eq!(
+            legend
+                .iter()
+                .find(|(_, n)| n.starts_with("lower"))
+                .unwrap()
+                .0
+                .bg,
+            OPEN_BG,
+            "no fill"
+        );
         assert_eq!(legend.last().unwrap().0.bg, ORDER_BG);
     }
 

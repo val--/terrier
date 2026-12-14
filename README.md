@@ -96,10 +96,10 @@ while the map is shown, lists the signs.
 | Sign | Meaning |
 |---|---|
 | `#` | a wall: a block cut by the level, grey for rock, brown for dirt, on a dark tint of its colour |
-| `.` | floor, one level down: brown dirt, grey rock; ground further down keeps its sign, 20% darker per level past the first (down to 35% of full colour) |
-| `,` | grass floor, green |
-| `▲` | a ramp on this level, going up to the next |
-| `▼` | an open cell over a ramp one level down: the way down |
+| `.` | floor on this level (the ground one level down, which a dwarf walks on): brown dirt, grey rock, in full colour on a faint fill of the same colour. Lower ground (2 or more levels down) keeps the sign on the plain near-black background: 45% of full colour 2 levels down, then 20% darker per level, down to 20% |
+| `,` | grass floor, green, filled like the other floors |
+| `▲` | a ramp on this level, going up to the next; on the floor's faint fill |
+| `▼` | an open cell over a ramp one level down: the way down; on the floor's faint fill |
 | `☺` | a dwarf, each in his own bright colour |
 | `♣` / `•` | a tree / a boulder |
 | blank, black | unknown to the colony |
@@ -107,8 +107,9 @@ while the map is shown, lists the signs.
 
 - One table decides each cell's character and colours (`slice::glyph` in
   `crates/gd/src/slice.rs`), from the block at the level or the first block below and its
-  depth, whether the colony knows it, and what stands there or is ordered. Depth is never a tint:
-  open cells keep a near-black background and only the character darkens. Orange is only for
+  depth, whether the colony knows it, and what stands there or is ordered. The floor you walk
+  on at this level is the one filled tile (22% of its material's colour); lower ground has no fill
+  and only its character darkens, so a raised strip stands out from the meadow below it. Orange is only for
   orders; dirt is a neutral brown. Ramps, natural or carved, are all drawn the same quiet way, in
   their floor's colour a little brighter (`▲` 8%, `▼` 3%), so walls, dwarves and orders stay the loudest.
 - A click digs the block the cell shows: the wall if there is one (or the ramp), else the block
@@ -118,7 +119,8 @@ while the map is shown, lists the signs.
   possible, red when it is refused); a ramp tool shows the ramp its order would carve there, `▲`
   or `▼` in yellow. A dig hit flashes the cell (see "Dig feel").
 - Dwarves, trees and boulders show on their cell when they stand on the level, or lower down on
-  ground seen through open cells (trees and boulders darker, like that ground). Under a wall or
+  ground seen through open cells (darker with depth: dwarves from 70% one level down to a floor of 50%, trees and boulders from
+  60% to 30%; on the level, full brightness, so a dwarf seen from above does not look on-level). Under a wall or
   an overhang, or above the level, they are hidden.
 - While the map is shown, 3D rendering is off (`Viewport.disable_3d`) and chunk meshes are not
   rebuilt; changes made meanwhile are rebuilt when you switch back. The terrain (blocks, trees,

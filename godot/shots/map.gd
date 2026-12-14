@@ -32,6 +32,21 @@ func run() -> bool:
 	await kit.park_mouse()
 	await kit.shot("06_map_ground")
 
+	# The dwarves' level and the one above it, on the same spot: the raised strip they stand on
+	# must read as raised from their level, and the dwarves as below the viewed level from above.
+	var home: Vector3i = main.sim.dwarf_cell(0)
+	main.map_camera.position = Vector2(home.x + 0.5, home.z + 0.5) * cs
+	main.map_camera.set_zoom_level(4.0)
+	await kit.seconds(0.3)
+	await kit.shot("06b_map_dwarves_level")
+	kit.key(KEY_PAGEUP)
+	await kit.seconds(0.3)
+	await kit.shot("06c_map_dwarves_seen_from_above")
+	kit.key(KEY_PAGEDOWN)
+	await kit.seconds(0.3)
+	main.map_camera.position = Vector2(size.x, size.z) * cs / 2.0
+	main.map_camera.set_zoom_level(1.7)
+
 	for i in 5:
 		kit.key(KEY_PAGEUP)
 	await kit.seconds(0.3)
