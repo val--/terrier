@@ -1,4 +1,4 @@
-//! Block colours shared by the 3D chunk meshes and the 2D level map, engine-free.
+//! Block colours of the 3D view, engine-free.
 
 use terrier_sim::{BlockKind, Pos};
 
@@ -19,9 +19,9 @@ pub fn block_color(kind: BlockKind, top: bool) -> [f32; 3] {
     ]
 }
 
-/// sRGB colour of a block cut by the shown level, as the 2D map paints a wall and the 3D level
-/// cutaway its cap: the block's side colour, darkened, less so where it borders open ground
-/// (the edge of a cliff, tunnel or room), so the cut reads as a floor plan.
+/// sRGB colour of a block cut by the shown level, as the 3D level cutaway paints its cap: the
+/// block's side colour, darkened, less so where it borders open ground (the edge of a cliff,
+/// tunnel or room), so the cut reads as a floor plan.
 pub fn cut_color(kind: BlockKind, p: Pos, open_beside: bool) -> [f32; 3] {
     let k = if open_beside { 0.62 } else { 0.4 };
     block_color(kind, false).map(|c| c * jitter(p) * k)

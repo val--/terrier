@@ -110,7 +110,7 @@ func run() -> bool:
 		return kit.fail("level shots: the trap order was not refused with its reason")
 	await kit.shot("29f_trap_refused")
 
-	# The 2D map shows the same level, and a ramp tool previews its wedge there too.
+	# The 2D map shows the same level, and a ramp tool previews its ramp there too (▲ / ▼).
 	kit.key(KEY_TAB)
 	await kit.seconds(0.3)
 	main.map_camera.position = (Vector2(floor_block.x, floor_block.z) + Vector2(0.5, 0.5)) * main.slice.cell_size()

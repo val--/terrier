@@ -22,8 +22,9 @@ Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
   in `shots/` with shared helpers in `shots/kit.gd`), `environment.tres` and `sun.tscn` (the
   lighting, shared with the character creator; the ambient light is 60 % sky and 40 % a warm grey:
   shaded walls keep some of the sky's blue while skin in shade stays warm, the most sky the
-  creator's face-under-the-hat check allows), and one binary, `models/dwarf.glb` with its
-  `models/dwarf_clips.json` (see "Dwarf model").
+  creator's face-under-the-hat check allows), and two binaries, `models/dwarf.glb` with its
+  `models/dwarf_clips.json` (see "Dwarf model") and `fonts/DejaVuSansMono.ttf`, the 2D map's
+  font (Bitstream Vera licence, in `fonts/LICENSE.txt`).
 - `tools/blender/`: the Blender scripts that build the dwarf model from Tripo's download.
 
 ## Requirements
@@ -62,8 +63,8 @@ holding only `terrier.gdextension`. Run the import a second time: it exits clean
 
 Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
 and the orders are the same and the sim keeps ticking. Left click gives the current tool's
-order (the highlight is yellow when it is possible, red with a message when refused; over a ramp
-it is a wedge, and so is a dig marker). Keys 1 to 4 pick the tool, shown lit in the bar bottom
+order (the highlight is yellow when it is possible, red with a message when refused; in 3D, over
+a ramp it is a wedge, and so is a dig marker). Keys 1 to 4 pick the tool, shown lit in the bar bottom
 left, for both views: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
 the order tools"); R turns the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
@@ -86,27 +87,45 @@ diagonal, in the layer in front of the face; a ramp blocks only along its high s
 it when both cells beside it are blocked, and each
 quad is split along the diagonal that keeps the shading symmetric.
 
-The 2D map shows one level, Dwarf Fortress style: what a dwarf standing at that height sees.
+The 2D map shows one level as a Dwarf Fortress-style character map: what a dwarf standing at
+that height sees, one character a cell in DejaVu Sans Mono (`godot/fonts/`, with its licence).
 It is the level the 3D cut shows too (one value, `TerrierSim.view_level`); it starts on the
-dwarf's starting level and is shown top left with what the cursor is over.
+dwarf's starting level and is shown top left with what the cursor is over. A legend, top right
+while the map is shown, lists the signs.
 
-- A block at the level is a wall cut by it: dark, bevelled where it borders open ground, darker
-  still inside solid mass. An open cell shows the first block below it: one level down that is
-  the floor a dwarf on this level walks on (full colour); further down it fades with depth, and
-  a 2 px shade on the side of each higher neighbour shows the step, so a slope reads as steps.
-- A ramp on the level shows as ground lit brighter towards its high side, with a chevron pointing
-  uphill; the step it climbs gets no step shade.
+| Sign | Meaning |
+|---|---|
+| `#` | a wall: a block cut by the level, grey for rock, brown for dirt, on a dark tint of its colour |
+| `.` | floor, one level down: brown dirt, grey rock; ground further down keeps its sign, 20% darker per level past the first (down to 35% of full colour) |
+| `,` | grass floor, green |
+| `▲` | a ramp on this level, going up to the next |
+| `▼` | an open cell over a ramp one level down: the way down |
+| `☺` | a dwarf, each in his own bright colour |
+| `♣` / `•` | a tree / a boulder |
+| blank, black | unknown to the colony |
+| orange background | a queued order on the block the cell shows; its glyph stays on top |
+
+- One table decides each cell's character and colours (`slice::glyph` in
+  `crates/gd/src/slice.rs`), from the block at the level or the first block below and its
+  depth, whether the colony knows it, and what stands there or is ordered. Depth is never a tint:
+  open cells keep a near-black background and only the character darkens. Orange is only for
+  orders; dirt is a neutral brown. Ramps, natural or carved, are all drawn the same quiet way, in
+  their floor's colour a little brighter (`▲` 8%, `▼` 3%), so walls, dwarves and orders stay the loudest.
 - A click digs the block the cell shows: the wall if there is one (or the ramp), else the block
   below the open cell (the floor, or the bottom of a drop). The line under the level names it ("rock wall on
   this level", "grass floor", "dirt, 2 levels down") with its coordinates. Same checks, refusal
-  reasons and feedback as in 3D.
-- The dwarf, trees and boulders show when they stand on the level, or lower down on ground seen
-  through open cells (faded like that ground). Under a wall or an overhang, or above the
-  level, they are hidden. Dig orders show as orange squares on the cell whose block they target.
+  reasons and feedback as in 3D. The hover highlights the cell (yellow when the order is
+  possible, red when it is refused); a ramp tool shows the ramp its order would carve there, `▲`
+  or `▼` in yellow. A dig hit flashes the cell (see "Dig feel").
+- Dwarves, trees and boulders show on their cell when they stand on the level, or lower down on
+  ground seen through open cells (trees and boulders darker, like that ground). Under a wall or
+  an overhang, or above the level, they are hidden.
 - While the map is shown, 3D rendering is off (`Viewport.disable_3d`) and chunk meshes are not
-  rebuilt; changes made meanwhile are rebuilt when you switch back. The map is one texture,
-  repainted only when the level or a block changes (about 7 ms in the debug build, under 1 ms
-  in release: `cargo test -p terrier-gd map_paint_timing -- --ignored --nocapture`).
+  rebuilt; changes made meanwhile are rebuilt when you switch back. The terrain (blocks, trees,
+  boulders) is one canvas item, repainted only when the level or a block changes; orders,
+  dwarves and the hover are drawn over it each frame
+  (`cargo test --release -p terrier-gd map_paint_timing -- --ignored --nocapture`, see
+  "Performance").
 
 ## Levels and the order tools
 
@@ -152,7 +171,7 @@ B. Every style leaves the whole world (L off) and the 2D map as they are. All of
   one draw call. Their material is the chunks' plain one receiving no shadow: nothing above the
   cut is left to cast one, and the caps' own shadow banded them across the screen at a shadow
   split.
-- `current`: the look before the cut styles: caps in the map's wall colour
+- `current`: the look before the cut styles: caps in the old 2D map's wall colour
   (`palette::cut_color`: dark green over grass, brown over dirt, grey over rock), lighter beside
   open ground, no contour. The level line reads `Level 5 (L: whole world)`.
 
@@ -279,7 +298,10 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
 - Mesh data, without the Godot upload (`terrier-gd` `chunk_rebuild_timing`): a chunk 0.078 ms on
   average; the level cut's cap mesh 0.052 ms per level change in the current style, 0.056 in A
   and B; finding the deep openings B marks, 0.053 ms more per level change.
-- The 2D map (`map_paint_timing`): a full repaint 0.89 ms.
+- The 2D map (`map_paint_timing`): the glyph table over a whole level 0.078 ms (14 Dec 2026,
+  release, load average 4.8). In the game (debug build, under xvfb) a repaint including the Godot
+  draw calls of every glyph logs `map_repainted` at 1.1 to 2.2 ms, up to 9 ms the first time
+  a level shows new glyphs (the font builds them).
 - The hover check (`hover_query_timing`, on the 11 083 hits of the default camera's rays):
   `Sim::check_dig` 0.31 ms on average (p99 0.43, max 1.26); `check_dig_with`, given the flood
   fills of where the dwarves can walk (`Sim::reaches`) as the bridge keeps them (`dig_check.rs`),

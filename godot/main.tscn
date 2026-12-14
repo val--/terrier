@@ -5,6 +5,7 @@
 [ext_resource type="Script" path="res://map_camera.gd" id="map_camera_gd"]
 [ext_resource type="Environment" path="res://environment.tres" id="environment"]
 [ext_resource type="PackedScene" path="res://sun.tscn" id="sun"]
+[ext_resource type="FontFile" path="res://fonts/DejaVuSansMono.ttf" id="map_font"]
 
 [sub_resource type="StandardMaterial3D" id="highlight_material"]
 transparency = 1
@@ -49,6 +50,7 @@ far = 400.0
 [node name="Slice" type="TerrierSlice" parent="." node_paths=PackedStringArray("sim")]
 visible = false
 sim = NodePath("../Sim")
+font = ExtResource("map_font")
 
 [node name="Camera" type="Camera2D" parent="Slice"]
 zoom = Vector2(1.7, 1.7)

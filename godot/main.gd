@@ -51,6 +51,8 @@ var dwarves: Array[DwarfView] = []
 var dwarf: DwarfView
 ## The level gauge under the level line (cut styles A and B, level cut on).
 var gauge: LevelGauge
+## The 2D map's legend, top right while the map is shown (_build_map_legend).
+var map_legend: PanelContainer
 ## Hit and break effects (dig_feel.gd: where they are tuned), one per dwarf; this one is the first
 ## dwarf's, the only one that shakes the camera.
 var feel: DigFeel
@@ -135,6 +137,7 @@ func _ready() -> void:
 	_highlight_box = highlight.mesh
 	_tools = sim.tool_info()
 	_build_tool_hud()
+	_build_map_legend()
 	gauge = LevelGauge.new()
 	gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$HUD.add_child(gauge)
@@ -297,6 +300,7 @@ func _apply_view() -> void:
 	world.set_ramp_preview(false, Vector3i.ZERO, Vector3i.ZERO)
 	slice.set_highlight(false, Vector2i.ZERO, Color(), Vector3i.ZERO)
 	level_label.visible = view_2d or world.level_mode()
+	map_legend.visible = view_2d
 	var labels := {}
 	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R]:
 		labels[OS.get_keycode_string(key)] = _key_label(key)
@@ -372,6 +376,8 @@ func _layout_hud() -> void:
 		message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		message.size = Vector2(view.x - 24.0, 0.0)
 	message.position = Vector2((view.x - message.size.x) / 2.0, view.y - 24.0 - message.size.y)
+	map_legend.size = Vector2.ZERO
+	map_legend.position = Vector2(view.x - map_legend.size.x - 12.0, help.position.y + help.size.y + 8.0)
 
 
 func _update_gauge() -> void:
@@ -608,6 +614,41 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 
 
 ## The tool bar, bottom left: one cell per tool, the current one lit.
+## One row per sign of the map (TerrierSlice.legend: the glyph table's own colours), in the
+## map's font.
+func _build_map_legend() -> void:
+	map_legend = PanelContainer.new()
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = HUD_PANEL
+	panel.set_corner_radius_all(6)
+	panel.set_content_margin_all(8.0)
+	map_legend.add_theme_stylebox_override("panel", panel)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 2)
+	map_legend.add_child(rows)
+	for entry in slice.legend():
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var glyph := Label.new()
+		glyph.text = entry.glyph
+		glyph.custom_minimum_size = Vector2(18, 18)
+		glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		glyph.add_theme_font_override("font", slice.font)
+		glyph.add_theme_font_size_override("font_size", 15)
+		glyph.add_theme_color_override("font_color", entry.fg)
+		var cell := StyleBoxFlat.new()
+		cell.bg_color = entry.bg
+		glyph.add_theme_stylebox_override("normal", cell)
+		var label := Label.new()
+		label.text = entry.name
+		label.add_theme_font_size_override("font_size", 14)
+		row.add_child(glyph)
+		row.add_child(label)
+		rows.add_child(row)
+	$HUD.add_child(map_legend)
+
+
 func _build_tool_hud() -> void:
 	for i in _tools.size():
 		var cell := PanelContainer.new()

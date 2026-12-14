@@ -1,36 +1,42 @@
-//! The 2D view: one horizontal level of the world as a flat map (see `slice`), with dig
-//! markers, trees, boulders, the dwarf and the hover highlight drawn on top. Reads the shared
-//! `TerrierSim`, including the level it shows (`TerrierSim.view_level`, shared with the 3D
-//! cutaway); the terrain image is repainted only when the level or the blocks change.
+//! The 2D view: one horizontal level of the world as a Dwarf Fortress-style character map. The
+//! glyph table (`slice::glyph`) decides each cell's character and colours; this is its painter.
+//! The terrain layer (blocks, trees, boulders) is a canvas item kept between frames and repainted
+//! only when the level or the blocks change; queued orders, dwarves and the hover are drawn over
+//! it every frame. Reads the shared `TerrierSim`, including the level it shows
+//! (`TerrierSim.view_level`, shared with the 3D cutaway).
 //! Node units: one cell is `CELL_PX` units, x to the right, z downward.
 
 use std::time::Instant;
 
 use godot::classes::canvas_item::TextureFilter;
 use godot::classes::image::Format;
-use godot::classes::{INode2D, Image, ImageTexture, Node2D};
+use godot::classes::{CanvasTexture, Font, INode2D, Image, ImageTexture, Node2D, RenderingServer};
 use godot::prelude::*;
-use terrier_sim::{Activity, Dir, ObjectKind, Pos};
 
 use crate::bridge::TerrierSim;
-use crate::slice::{self, CELL_PX};
+use crate::slice::{self, CELL_PX, Cell, Glyph, Rgb, Thing};
 use crate::{dict, pick_dict};
 
 const CELL: f32 = CELL_PX as f32;
-const MARKER: Color = Color::from_rgba(1.0, 0.5, 0.05, 0.55);
+/// Glyph size in map units (a cell is `CELL` units square).
+const FONT_SIZE: i32 = 8;
 
 #[derive(GodotClass)]
 #[class(base=Node2D)]
 pub struct TerrierSlice {
     #[export]
     sim: OnEditor<Gd<TerrierSim>>,
-    texture: Option<Gd<ImageTexture>>,
-    /// (level, world version) the texture shows.
+    /// The map's monospace font (godot/fonts/, DejaVu Sans Mono).
+    #[export]
+    font: OnEditor<Gd<Font>>,
+    /// The terrain layer: a canvas item drawn behind this node's own drawing.
+    terrain: Rid,
+    /// The cells' backgrounds, one pixel per cell, drawn stretched without filtering.
+    backgrounds: Option<Gd<CanvasTexture>>,
+    /// (level, world version) the terrain layer shows.
     painted: Option<(i32, u64)>,
-    /// Trees and boulders seen from the painted level: kind, cell, depth below the level, variant.
-    visible_objects: Vec<(ObjectKind, Pos, i32, usize)>,
-    /// The hovered cell, its colour, and the direction of the ramp an order there would carve.
-    highlight: Option<(Vector2i, Color, Option<Dir>)>,
+    /// The hovered cell, its colour, and whether a ramp tool previews its ramp there.
+    highlight: Option<(Vector2i, Color, bool)>,
     base: Base<Node2D>,
 }
 
@@ -39,20 +45,24 @@ impl INode2D for TerrierSlice {
     fn init(base: Base<Node2D>) -> Self {
         Self {
             sim: OnEditor::default(),
-            texture: None,
+            font: OnEditor::default(),
+            terrain: Rid::Invalid,
+            backgrounds: None,
             painted: None,
-            visible_objects: Vec::new(),
             highlight: None,
             base,
         }
     }
 
     fn ready(&mut self) {
-        self.base_mut().set_texture_filter(TextureFilter::NEAREST);
+        let mut rs = RenderingServer::singleton();
+        self.terrain = rs.canvas_item_create();
+        rs.canvas_item_set_parent(self.terrain, self.base().get_canvas_item());
+        rs.canvas_item_set_draw_behind_parent(self.terrain, true);
     }
 
     fn process(&mut self, _delta: f64) {
-        // The dwarf moves every frame; the terrain itself is one cached texture.
+        // Dwarves and orders change every tick; the terrain layer is kept.
         if self.base().is_visible_in_tree() {
             self.base_mut().queue_redraw();
         }
@@ -62,130 +72,87 @@ impl INode2D for TerrierSlice {
         self.repaint_if_stale();
         let sim = self.sim.clone();
         let bridge = sim.bind();
-        let world = bridge.sim().world();
+        let (world, known) = (bridge.sim().world(), bridge.sim().known());
+        let level = bridge.view_level();
         let size = world.size();
+        let font = self.font.clone();
+        let item = self.base().get_canvas_item();
+        let highlight = self.highlight;
+        let mut rs = RenderingServer::singleton();
+        let origin = glyph_origin(&font);
+        let cell = |x, z, thing, order| Cell {
+            ground: slice::ground(world, known, level, x, z),
+            thing,
+            order,
+            preview: None,
+        };
+
         let map = Rect2::new(
             Vector2::ZERO,
             Vector2::new(size.x as f32 * CELL, size.z as f32 * CELL),
         );
-        let level = bridge.view_level();
-        let texture = self.texture.clone();
-        let objects = self.visible_objects.clone();
-        let highlight = self.highlight;
-        let mut canvas = self.base_mut();
-        if let Some(texture) = &texture {
-            canvas.draw_texture_rect(texture, map, false);
-        }
-        canvas
-            .draw_rect_ex(map.grow(1.0), Color::from_rgba(0.06, 0.08, 0.1, 1.0))
+        self.base_mut()
+            .draw_rect_ex(map.grow(1.0), Color::from_rgba(0.3, 0.3, 0.34, 1.0))
             .filled(false)
-            .width(2.0)
+            .width(1.0)
             .done();
 
-        for (p, carve) in bridge.sim().designations() {
-            if slice::seen_block(world, level, p.x, p.z) == Some(p) {
-                let r = cell_rect(p.x, p.z).grow(-0.5);
-                canvas.draw_rect(r, MARKER);
-                canvas
-                    .draw_rect_ex(r, MARKER.with_alpha(1.0))
-                    .filled(false)
-                    .width(1.0)
-                    .done();
-                if let Some(rise) = carve {
-                    wedge(&mut canvas, p.x, p.z, rise, MARKER.with_alpha(1.0));
-                }
-            }
-        }
-
-        for &(kind, p, depth, variant) in &objects {
-            let c = cell_centre(p.x as f32 + 0.5, p.z as f32 + 0.5);
-            let k = 1.0 - 0.06 * depth.min(5) as f32; // further down looks a little smaller
-            match kind {
-                ObjectKind::Tree if variant % 2 == 0 => {
-                    blob(
-                        &mut canvas,
-                        c,
-                        0.42 * k,
-                        rgb(0x4f9a43, depth),
-                        rgb(0x2f5f2a, depth),
-                    );
-                    dot(
-                        &mut canvas,
-                        c + offset(0.12, -0.12),
-                        0.2 * k,
-                        0x5fae4e,
-                        depth,
-                    );
-                }
-                ObjectKind::Tree => {
-                    blob(
-                        &mut canvas,
-                        c,
-                        0.4 * k,
-                        rgb(0x3f7f4a, depth),
-                        rgb(0x24502d, depth),
-                    );
-                    dot(&mut canvas, c, 0.24 * k, 0x4a8f55, depth);
-                    dot(&mut canvas, c, 0.09 * k, 0x5fae4e, depth);
-                }
-                ObjectKind::Boulder => {
-                    blob(
-                        &mut canvas,
-                        c,
-                        0.32 * k,
-                        rgb(0x9a9a96, depth),
-                        rgb(0x5c5c58, depth),
-                    );
-                    dot(
-                        &mut canvas,
-                        c + offset(0.08, -0.08),
-                        0.15 * k,
-                        0xb4b4ae,
-                        depth,
-                    );
-                }
-            }
-        }
-
-        for (i, d) in bridge.sim().dwarves().iter().enumerate() {
-            let Some(depth) = slice::visible_depth(world, level, d.pos) else {
-                continue;
-            };
-            let at = bridge.dwarf_position(i as i64);
-            let look = bridge.dwarf_facing(i as i64);
-            let f = Vector2::new(look.x, look.z);
-            let c = cell_centre(at.x, at.z);
-            if d.activity() == Activity::Digging {
-                canvas
-                    .draw_line_ex(c, c + f * 0.62 * CELL, rgb(0x8a6440, depth))
-                    .width(0.12 * CELL)
-                    .done();
-                dot(&mut canvas, c + f * 0.62 * CELL, 0.1, 0xc8ccd4, depth);
-            }
-            // Bigger than a tree trunk's footprint so a dwarf is easy to spot.
-            blob(
-                &mut canvas,
-                c,
-                0.46,
-                rgb(0x3d6fb6, depth),
-                rgb(0xf4f1ea, depth),
+        let orders: Vec<(i32, i32)> = bridge
+            .sim()
+            .designations()
+            .filter(|&(p, _)| slice::seen_block(world, level, p.x, p.z) == Some(p))
+            .map(|(p, _)| (p.x, p.z))
+            .collect();
+        for &(x, z) in &orders {
+            put(
+                &mut rs,
+                item,
+                &font,
+                origin,
+                x,
+                z,
+                slice::glyph(cell(x, z, None, true)),
             );
-            dot(&mut canvas, c, 0.26, 0xf2c9a0, depth);
-            dot(&mut canvas, c + f * 0.18 * CELL, 0.15, 0xf4f1ea, depth);
-            dot(&mut canvas, c - f * 0.06 * CELL, 0.14, 0xd9473b, depth);
+        }
+        for (i, d) in bridge.sim().dwarves().iter().enumerate() {
+            if slice::visible_depth(world, level, d.pos).is_some() {
+                let (x, z) = (d.pos.x, d.pos.z);
+                let on = cell(x, z, Some(Thing::Dwarf(i)), orders.contains(&(x, z)));
+                put(&mut rs, item, &font, origin, x, z, slice::glyph(on));
+            }
         }
 
-        if let Some((cell, color, rise)) = highlight {
-            let r = cell_rect(cell.x, cell.y);
-            canvas.draw_rect(r, color);
+        if let Some((at, tint, preview)) = highlight {
+            // A ramp preview: the cell's background, the highlight, then the ramp glyph on top.
+            let ramp = preview.then(|| {
+                slice::glyph(Cell {
+                    preview: Some(rgb8(tint)),
+                    ..cell(at.x, at.y, None, orders.contains(&(at.x, at.y)))
+                })
+            });
+            let r = cell_rect(at.x, at.y);
+            if let Some(g) = ramp {
+                rs.canvas_item_add_rect(item, r, color(g.bg));
+            }
+            let mut canvas = self.base_mut();
+            canvas.draw_rect(r, tint);
             canvas
-                .draw_rect_ex(r, color.with_alpha(1.0))
+                .draw_rect_ex(r, tint.with_alpha(1.0))
                 .filled(false)
                 .width(1.0)
                 .done();
-            if let Some(rise) = rise {
-                wedge(&mut canvas, cell.x, cell.y, rise, color.with_alpha(1.0));
+            drop(canvas);
+            if let Some(g) = ramp {
+                draw_glyph(item, &font, origin, at.x, at.y, g);
             }
+        }
+    }
+}
+
+impl Drop for TerrierSlice {
+    fn drop(&mut self) {
+        if self.terrain.is_valid() {
+            RenderingServer::singleton().free_rid(self.terrain);
         }
     }
 }
@@ -222,14 +189,28 @@ impl TerrierSlice {
         )
     }
 
-    /// Highlights a cell in `color`, or nothing when `on` is false; with a wedge pointing up the
-    /// ramp an order there would carve when `rise` (a pick's `order_rise`) is not zero.
+    /// Highlights a cell in `color`, or nothing when `on` is false. When `rise` (a pick's
+    /// `order_rise`) is not zero, a ramp tool's order there would carve a ramp: the cell shows
+    /// it, `▲` or `▼` in `color`.
     #[func]
     fn set_highlight(&mut self, on: bool, cell: Vector2i, color: Color, rise: Vector3i) {
-        let rise = Dir::ALL
+        self.highlight = on.then_some((cell, color, rise != Vector3i::ZERO));
+    }
+
+    /// The map legend, one entry per sign: `{glyph: String, fg: Color, bg: Color, name}`.
+    #[func]
+    fn legend() -> Array<VarDictionary> {
+        slice::legend()
             .into_iter()
-            .find(|d| rise.y == 0 && d.delta() == (rise.x, rise.z));
-        self.highlight = on.then_some((cell, color, rise));
+            .map(|(g, name)| {
+                dict(&[
+                    ("glyph", g.ch.to_string().to_variant()),
+                    ("fg", color(g.fg).to_variant()),
+                    ("bg", color(g.bg).to_variant()),
+                    ("name", name.to_variant()),
+                ])
+            })
+            .collect()
     }
 }
 
@@ -244,27 +225,45 @@ impl TerrierSlice {
         }
         let start = Instant::now();
         let world = bridge.sim().world();
-        let img = slice::paint(world, level);
+        let size = world.size();
+        let glyphs = slice::paint(world, bridge.sim().known(), level);
+        let rgba: Vec<u8> = glyphs
+            .iter()
+            .flat_map(|g| [g.bg[0], g.bg[1], g.bg[2], 255])
+            .collect();
         let image = Image::create_from_data(
-            img.width as i32,
-            img.height as i32,
+            size.x,
+            size.z,
             false,
             Format::RGBA8,
-            &PackedByteArray::from(img.rgba),
+            &PackedByteArray::from(rgba),
         )
-        .expect("map image from matching size and format");
-        match &mut self.texture {
-            Some(texture) => texture.update(&image),
-            None => self.texture = ImageTexture::create_from_image(&image),
+        .expect("background image from matching size and format");
+        let backgrounds = self.backgrounds.get_or_insert_with(|| {
+            let mut t = CanvasTexture::new_gd();
+            t.set_texture_filter(TextureFilter::NEAREST);
+            t
+        });
+        match backgrounds.get_diffuse_texture() {
+            Some(t) => t.cast::<ImageTexture>().update(&image),
+            None => {
+                backgrounds.set_diffuse_texture(ImageTexture::create_from_image(&image).as_ref())
+            }
         }
-        self.visible_objects = world
-            .objects()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, o)| {
-                slice::visible_depth(world, level, o.pos).map(|d| (o.kind, o.pos, d, i))
-            })
-            .collect();
+
+        let font = self.font.clone();
+        let origin = glyph_origin(&font);
+        let mut rs = RenderingServer::singleton();
+        rs.canvas_item_clear(self.terrain);
+        let map = Rect2::new(
+            Vector2::ZERO,
+            Vector2::new(size.x as f32 * CELL, size.z as f32 * CELL),
+        );
+        rs.canvas_item_add_texture_rect(self.terrain, map, backgrounds.get_rid());
+        for (i, g) in glyphs.into_iter().enumerate() {
+            let (x, z) = (i as i32 % size.x, i as i32 / size.x);
+            draw_glyph(self.terrain, &font, origin, x, z, g);
+        }
         self.painted = Some(state);
         godot_print!(
             "map_repainted level={} usec={}",
@@ -274,6 +273,41 @@ impl TerrierSlice {
     }
 }
 
+/// A cell's background and glyph.
+fn put(
+    rs: &mut Gd<RenderingServer>,
+    item: Rid,
+    font: &Gd<Font>,
+    origin: Vector2,
+    x: i32,
+    z: i32,
+    g: Glyph,
+) {
+    rs.canvas_item_add_rect(item, cell_rect(x, z), color(g.bg));
+    draw_glyph(item, font, origin, x, z, g);
+}
+
+fn draw_glyph(item: Rid, font: &Gd<Font>, origin: Vector2, x: i32, z: i32, g: Glyph) {
+    if g.ch != ' ' {
+        let at = cell_rect(x, z).position + origin;
+        font.draw_char_ex(item, at, g.ch as u32, FONT_SIZE)
+            .modulate(color(g.fg))
+            .done();
+    }
+}
+
+/// Where a glyph's origin (left end of its baseline) sits in its cell to be centred: the font is
+/// monospace, so one offset serves every glyph.
+fn glyph_origin(font: &Gd<Font>) -> Vector2 {
+    let width = font.get_char_size('#' as u32, FONT_SIZE).x;
+    let ascent = font.get_ascent_ex().font_size(FONT_SIZE).done();
+    let descent = font.get_descent_ex().font_size(FONT_SIZE).done();
+    Vector2::new(
+        (CELL - width) / 2.0,
+        (CELL - ascent - descent) / 2.0 + ascent,
+    )
+}
+
 fn cell_rect(x: i32, z: i32) -> Rect2 {
     Rect2::new(
         Vector2::new(x as f32 * CELL, z as f32 * CELL),
@@ -281,49 +315,10 @@ fn cell_rect(x: i32, z: i32) -> Rect2 {
     )
 }
 
-/// Map point of a world (x, z) position.
-fn cell_centre(x: f32, z: f32) -> Vector2 {
-    Vector2::new(x * CELL, z * CELL)
+fn color(c: Rgb) -> Color {
+    Color::from_rgba8(c[0], c[1], c[2], 255)
 }
 
-/// A wedge seen from above in cell `(x, z)`: a triangle from the cell's low side up to a point at
-/// its high side, the side `rise` points to (like the map's ramp chevrons, pointing uphill).
-fn wedge(canvas: &mut Node2D, x: i32, z: i32, rise: Dir, color: Color) {
-    let c = cell_centre(x as f32 + 0.5, z as f32 + 0.5);
-    let (dx, dz) = rise.delta();
-    let up = Vector2::new(dx as f32, dz as f32) * (0.38 * CELL);
-    let across = Vector2::new(-up.y, up.x);
-    let points = PackedVector2Array::from(&[c + up, c - up + across, c - up - across][..]);
-    canvas.draw_colored_polygon(&points, color.with_alpha(color.a * 0.85));
-}
-
-fn offset(dx: f32, dz: f32) -> Vector2 {
-    Vector2::new(dx * CELL, dz * CELL)
-}
-
-/// sRGB colour, faded like the ground it stands on (`depth` levels below the shown level
-/// stands on ground `depth + 1` down).
-fn rgb(hex: u32, depth: i32) -> Color {
-    let c = [
-        ((hex >> 16) & 0xff) as f32 / 255.0,
-        ((hex >> 8) & 0xff) as f32 / 255.0,
-        (hex & 0xff) as f32 / 255.0,
-    ];
-    let c = slice::fogged(c, depth + 1);
-    Color::from_rgba(c[0], c[1], c[2], 1.0)
-}
-
-/// Filled circle with an outline ring; radius in cells.
-fn blob(canvas: &mut Node2D, c: Vector2, radius: f32, fill: Color, ring: Color) {
-    canvas.draw_circle(c, radius * CELL, fill);
-    canvas
-        .draw_circle_ex(c, radius * CELL, ring)
-        .filled(false)
-        .width(0.07 * CELL)
-        .antialiased(true)
-        .done();
-}
-
-fn dot(canvas: &mut Node2D, c: Vector2, radius: f32, hex: u32, depth: i32) {
-    canvas.draw_circle(c, radius * CELL, rgb(hex, depth));
+fn rgb8(c: Color) -> Rgb {
+    [c.r8(), c.g8(), c.b8()]
 }
