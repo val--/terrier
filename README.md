@@ -62,7 +62,7 @@ and the orders are the same and the sim keeps ticking. Left click gives the curr
 order (the highlight is yellow when it is possible, red with a message when refused; over a ramp
 it is a wedge, and so is a dig marker). Keys 1 to 4 pick the tool, shown lit in the bar bottom
 left, for both views: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
-the order tools"). Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
+the order tools"); R turns the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off), F5 the style of the 3D level cut (see "Levels and the order tools"). In 3D, Q / E rotate the camera by 90° and F follows the first dwarf (the view glides after him;
 panning stops it, rotating and zooming do not). The view opens at zoom 24 (`camera_rig.gd`
@@ -118,8 +118,12 @@ follows the dwarf; changing it by hand turns follow off.
 
 - The cut is at `l + 0.4` (`mesher::CUT_HEIGHT`), not at the top of the cut blocks: from the
   isometric camera a cut wall hides a strip of the floor in front of it as deep as the wall
-  stands above that floor, and at `l + 1` a one-wide tunnel's floor was entirely hidden. A cut
-  ramp is capped only where it is higher than the cut, so its slope shows below it.
+  stands above that floor, and at `l + 1` a one-wide tunnel's floor was entirely hidden. The
+  level's own ramps are not cut: their low end is on the level's floor and they lead up out of
+  it, so they stand whole, up to the level above, uncapped (the chunk meshes flag a ramp's faces
+  in UV.y and the cut shader keeps those of the shown level; where a cut cube beside the ramp hid
+  one of its sides or its high end, `mesher::build_caps` adds that face above the cut). The
+  hover's wedge and a queued ramp order's follow the same rule.
 - No remesh on a level change. The chunk meshes carry each vertex's block height (UV.x); in level
   mode they draw with one shader material (`view3d.rs` `CUT_SHADER`) that collapses blocks above
   the level and discards fragments above the cut. The caps are one mesh built for the level
@@ -139,11 +143,8 @@ B. Every style leaves the whole world (L off) and the 2D map as they are. All of
   (`cut_style::CAP`, sRGB 0.155, 0.16, 0.175, the same for every material, so no cap reads as
   grass; a first near black-brown made deep levels, mostly cap, look like mud), and a white
   contour (0.1 block wide, about 2 px) on each cap along every side that borders open space at
-  the level, plus a square in a room's inner corner. On a ramp's cut edge, where its slope goes
-  under the cut, the contour is dashed (`mesher::RAMP_DASH`, dashes fixed in the world so they
-  run on along a hillside): a solid edge drops, a dashed one can be walked over, the usual map
-  convention, no legend needed. Two ramps side by side get none between them; a cube beside a
-  ramp rising along it gets it only along the ramp's lower 0.4, where the slope shows. The
+  the level, plus a square in a room's inner corner. A cube beside a ramp rising along it gets
+  it only along the ramp's lower 0.4; none towards a ramp's high end. The
   contour is part of the cap mesh, lifted 0.003 over the caps (`mesher::RIM_LIFT`), so caps stay
   one draw call. Their material is the chunks' plain one receiving no shadow: nothing above the
   cut is left to cast one, and the caps' own shadow banded them across the screen at a shadow
@@ -194,10 +195,31 @@ The order tools (keys 1 to 4, same in both views; `crates/gd/src/tool.rs`):
   the wall cut by the level when there is one, so digging the floor under it needs this tool;
   in 3D it keeps a stray click from taking a wall.
 
-Direction rule: point at the side the dwarf works from. On a side face that is the face; on a top,
-on a cut, and on the map it is the edge of the cell nearest the cursor. A ramp down rises towards
-that side, a ramp up away from it. The highlight is the wedge the order would make, rising the way
-it would, in both views.
+Direction rule: a ramp's entrance is the side a dwarf walks onto it from, its high end for a ramp
+down (he comes from one level up), its low end for a ramp up. On a block, a ramp tool proposes,
+among the directions the sim accepts there (so the entrance is on a side some dwarf can reach),
+the one whose entrance is nearest a dwarf, ties going east, south, west, north
+(`tool::default_rise`). Where the cursor is within the cell plays no part, and the proposal stays
+while the cursor stays on the block, even as dwarves walk (`TerrierSim::tool_order`). R turns it
+to the next accepted direction, a quarter turn clockwise or more, and says where the entrance is
+now ("No other way" when there is none). The click orders exactly what is shown.
+
+In 3D the hover shows the future ramp as it will be: the terrain around the block is meshed from a
+copy of the world with the order done (`TerrierView.set_ramp_preview`: the block turned into the
+ramp, the block above cleared when solid; only the chunks around it and the level caps, again
+whenever the hover or the world changes), and a translucent yellow wedge (`main.gd`
+`_wedge_for`) lies over that ramp. So the ramp sits at its level with a ramp's proportions, in the
+space it will clear, cut by the level like any ramp, and whatever stands in front hides it. A
+queued ramp order leaves the terrain as it is until the dwarves carve it: its marker is an orange
+box on the block above when the order clears it, as for a dig, and an orange wedge where the ramp
+will be, depth-tested where the view ray enters the blocks the order clears, so the block it is
+carved from does not hide it but terrain in front does (`order_wedge.gdshader`). A carved ramp looks like any
+other ramp of its material: carving cuts through the turf, so a ramp carved from a grass block is
+dirt, like a trench floor (`BlockKind::cut_into`); only the world's own ramps are grass. Where the order is refused the block shows in a deep, nearly opaque red
+(`main.gd` `REFUSED_COLOR`, also the refused click's flash; a lighter, half transparent red read as
+orange, like the dig markers), and the reason comes with the click (the message, on the HUD's dark
+panel like the help lines, sits at the bottom centre, sized to its text, and wraps only when wider
+than the screen). The map keeps its wedge, rising the way the ramp would.
 
 Trap rule: an order is refused ("a dwarf would be cut off from ground he can reach now") when, for
 any dwarf, the world after it no longer lets him walk between all the cells he can walk between
@@ -286,7 +308,7 @@ where the dwarf stood, or the dwarf digs or the model plays another clip than th
 move is shown. Then follow mode (`27a_follow`, `27b_follow`): F with the view off to one side,
 failing unless the dwarf, walking to a dig, is kept within 6 % of the view height of the centre
 and a pan key turns it off. Then the tools (`shots/carve.gd`, digs at 4x speed): key 2 and the
-ramp-down wedge on the floor next to the dwarf (`28a`), the order by a click (`28b`), the ramp
+ramp-down preview on the floor next to the dwarf (`28a`), the order by a click (`28b`), the ramp
 (`28c`), the dwarf walking down it (`28d`), and two more ramps and a four-block tunnel at their
 foot (`28e_staircase`). Last the level cut on them (`shots/levels.gd`): L at the surface (`29a`),
 one level down with the caps (`29b`), the tunnel level with the dwarf in it (`29c`), the tunnel
@@ -322,6 +344,17 @@ out the two levels of rock over the tunnel) the shaft from the surface (`4b_dug_
 mountain cut three levels above the spawn, looking down to the plain (`4a_drop_from_mountain`,
 where the depth fade shows most); the opening views of `readability.gd` are saved there too, as
 `<scene>_<style>.png`.
+
+With `--ramp-preview-shots=<dir>` instead, the run shoots only the ramps for review, on the
+untouched world at the play zoom (the dwarf about 80 px tall, zoom 10.4; `shots/ramp_preview.gd`),
+each at the surface and cut one level down: the ramp-up preview at the end of a trench one block
+deep (`c`), the ramp-down preview on the surface (`d`), both ramps carved (`a`, `b`), a refused ramp
+down with its message (`e`), and `sheet.png`. It fails if a preview does not show or the message
+runs off the screen:
+
+```sh
+tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots" --ramp-preview-shots="$PWD/out/ramp-simple"
+```
 
 `tools/xvfb-godot` runs Godot on a virtual X display with `--display-driver x11` and an
 unreachable `WAYLAND_DISPLAY`: with the Wayland default, a plain `xvfb-run godot ...` would open

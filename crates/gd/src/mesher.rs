@@ -18,6 +18,9 @@ pub struct MeshData {
     /// The level (y) of the block each vertex belongs to: the level cutaway's shader drops the
     /// faces of blocks above the shown level without a rebuild.
     pub levels: Vec<f32>,
+    /// 1 for the faces of a ramp, 0 for the rest: the level cutaway leaves a ramp on the shown
+    /// level whole (its low end on the level's floor, it leads up out of it), so the way up shows.
+    pub ramps: Vec<f32>,
     /// Clockwise triangles (Godot's front-face winding).
     pub indices: Vec<i32>,
 }
@@ -216,7 +219,7 @@ fn add_face(
         block_color(block.kind(), top),
         light,
         drop,
-        p.y,
+        (p.y, block.ramp_dir().is_some()),
     );
 }
 
@@ -268,7 +271,7 @@ fn add_slope(mesh: &mut MeshData, world: &World, p: Pos, kind: BlockKind, d: Dir
         block_color(kind, true),
         light,
         None,
-        p.y,
+        (p.y, true),
     );
 }
 
@@ -283,8 +286,8 @@ fn ramp_grade(end: i32) -> f32 {
 }
 
 /// A quad given counter-clockwise from outside, or the triangle left when corner `drop` is
-/// removed; `light` scales each corner's brightness (with its ambient occlusion). `level`: the
-/// face's block's.
+/// removed; `light` scales each corner's brightness (with its ambient occlusion). `(level, ramp)`:
+/// the face's block's level and whether it is a ramp.
 #[allow(clippy::too_many_arguments)]
 fn push(
     mesh: &mut MeshData,
@@ -294,7 +297,7 @@ fn push(
     color: [f32; 3],
     light: [f32; 4],
     drop: Option<usize>,
-    level: i32,
+    (level, ramp): (i32, bool),
 ) {
     let start = mesh.positions.len() as i32;
     // The kept corners, still counter-clockwise.
@@ -309,6 +312,7 @@ fn push(
         mesh.colors
             .push([color[0] * light, color[1] * light, color[2] * light, 1.0]);
         mesh.levels.push(level as f32);
+        mesh.ramps.push(ramp as u8 as f32);
     }
     let tris: &[i32] = if drop.is_some() {
         &[0, 2, 1] // reversed to clockwise
@@ -323,18 +327,18 @@ fn push(
 
 /// How far the cap contour (`CutStyle::rim`) lies above the caps, so it draws over them.
 pub const RIM_LIFT: f32 = 0.003;
-/// The dashes of a ramp's cut edge: (dash length, period) in blocks, from the world's origin.
-pub const RAMP_DASH: [f32; 2] = [0.3, 0.5];
 
 /// The caps of the level cutaway at `level`: every block of that level is cut `CUT_HEIGHT` above
 /// its floor and shows a flat cap there in the style's cap colour (`CutStyle::cap_color`; for
 /// `Current` the 2D map's wall colour), so walls read as a floor plan in relief. A cube's cap
-/// covers its cell; a ramp's covers the part of it higher than the cut (its slope shows below).
-/// With a contour (`CutStyle::rim`), each cap also gets a strip along every side that borders
-/// open space (`open_span`), a square in a corner it touches open space by only (an inner
-/// corner of a room), and a dashed one on a ramp's cut edge (`RAMP_DASH`): a solid edge drops,
-/// a dashed one can be walked over, so a ramp does not read as a cliff's edge. All quads, in sRGB vertex colours: caps with alpha 1, the contour
-/// alpha 0 (so caps can be counted). One mesh, rebuilt per level.
+/// covers its cell. With a contour (`CutStyle::rim`), each cap also gets a strip along every side
+/// that borders open space (`open_span`), and a square in a corner it touches open space by only
+/// (an inner corner of a room). In sRGB vertex colours: caps with alpha 1, the contour alpha 0
+/// (so caps can be counted). One mesh, rebuilt per level.
+///
+/// A ramp of the level itself is not cut (its low end is on the level's floor: it is the way up
+/// out of it; the cut shader leaves its faces whole, `MeshData::ramps`): no cap (see
+/// `build_ramp_walls`).
 pub fn build_caps(world: &World, level: i32, style: CutStyle) -> MeshData {
     let mut mesh = MeshData::default();
     let size = world.size();
@@ -351,46 +355,122 @@ pub fn build_caps(world: &World, level: i32, style: CutStyle) -> MeshData {
             if block.kind() == BlockKind::Air {
                 continue;
             }
-            let (x0, z0) = (x as f32, z as f32);
-            let (mut a, mut b) = ([x0, z0], [x0 + 1.0, z0 + 1.0]);
-            match block.ramp_dir() {
-                Some(Dir::PlusX) => a[0] += CUT_HEIGHT,
-                Some(Dir::MinusX) => b[0] -= CUT_HEIGHT,
-                Some(Dir::PlusZ) => a[1] += CUT_HEIGHT,
-                Some(Dir::MinusZ) => b[1] -= CUT_HEIGHT,
-                None => {}
+            if block.ramp_dir().is_some() {
+                continue;
             }
+            let (x0, z0) = (x as f32, z as f32);
+            let (a, b) = ([x0, z0], [x0 + 1.0, z0 + 1.0]);
             let open_beside = HORIZONTAL
                 .iter()
                 .any(|&(dx, dz)| layer.get(x + dx, z + dz).is_some_and(|n| !n.is_full()));
             let c = style.cap_color(block.kind(), p, open_beside);
             push_flat(&mut mesh, a, b, y, [c[0], c[1], c[2], 1.0], level);
             if let Some(rim) = rim {
-                let low_side = block.ramp_dir().map(Dir::opposite);
-                let sides = (open_beside || low_side.is_some()).then_some(low_side);
-                add_rims(&mut mesh, &layer, p, (a, b), sides, rim, y + RIM_LIFT);
+                add_rims(&mut mesh, &layer, p, (a, b), open_beside, rim, y + RIM_LIFT);
             }
         }
     }
     mesh
 }
 
-/// The contour of the cap `(a, b)` of block `p` (see `build_caps`). `sides` is `None` when no
-/// side can be open (cubes all around, not a ramp: most of the mass), else the ramp's low side.
+/// The level cutaway's ramp walls at `level`: the level's own ramps stand whole over the cut
+/// (`build_caps`), so where a cube beside one, cut, hid one of its triangle sides or its high end
+/// in the chunk mesh, that face's part above the cut, shaded as the chunk mesh shades a ramp's
+/// sides (`SIDE_SHADE`, darker towards the low end), without ambient occlusion. Drawn with the caps.
+pub fn build_ramp_walls(world: &World, level: i32) -> MeshData {
+    let mut mesh = MeshData::default();
+    let size = world.size();
+    if level < 0 || level >= size.y {
+        return mesh;
+    }
+    let layer = Layer::new(world, level);
+    for z in 0..size.z {
+        for x in 0..size.x {
+            let block = layer.blocks[layer.index(x, z)];
+            if let Some(d) = block.ramp_dir() {
+                add_ramp_walls(&mut mesh, &layer, Pos::new(x, level, z), block.kind(), d);
+            }
+        }
+    }
+    mesh
+}
+
+/// `build_ramp_walls` for the ramp `p`, of `kind`, rising towards `d`.
+fn add_ramp_walls(mesh: &mut MeshData, layer: &Layer, p: Pos, kind: BlockKind, d: Dir) {
+    let y0 = p.y as f32 + CUT_HEIGHT;
+    let y1 = p.y as f32 + 1.0;
+    let base = block_color(kind, false);
+    let shade = jitter(p) * SIDE_SHADE;
+    let color = |a: f32| {
+        let l = shade * (RAMP_LOW + (RAMP_HIGH - RAMP_LOW) * a);
+        [base[0] * l, base[1] * l, base[2] * l, 1.0]
+    };
+    // A point of the cell from (a along the rise, 0 to 1; b across it, 0 to 1; height y).
+    let (dx, dz) = d.delta();
+    let (lx, lz) = (-dz, dx);
+    let at = |a: f32, b: f32, y: f32| {
+        [
+            p.x as f32 + 0.5 + (a - 0.5) * dx as f32 + (b - 0.5) * lx as f32,
+            y,
+            p.z as f32 + 0.5 + (a - 0.5) * dz as f32 + (b - 0.5) * lz as f32,
+        ]
+    };
+    let cut_cube = |side: Dir| {
+        let (sx, sz) = side.delta();
+        layer
+            .get(p.x + sx, p.z + sz)
+            .is_some_and(|n| n.kind() != BlockKind::Air && n.ramp_dir().is_none())
+    };
+    let h = CUT_HEIGHT;
+    let across = Dir::ALL
+        .into_iter()
+        .find(|s| s.delta() == (lx, lz))
+        .expect("a quarter turn is a direction");
+    for (b, side) in [(0.0, across.opposite()), (1.0, across)] {
+        if cut_cube(side) {
+            let (sx, sz) = side.delta();
+            push_polygon(
+                mesh,
+                &[at(h, b, y0), at(1.0, b, y0), at(1.0, b, y1)],
+                [sx as f32, 0.0, sz as f32],
+                &[color(h), color(1.0), color(1.0)],
+                p.y,
+            );
+        }
+    }
+    if cut_cube(d) {
+        push_polygon(
+            mesh,
+            &[
+                at(1.0, 0.0, y0),
+                at(1.0, 1.0, y0),
+                at(1.0, 1.0, y1),
+                at(1.0, 0.0, y1),
+            ],
+            [dx as f32, 0.0, dz as f32],
+            &[color(1.0); 4],
+            p.y,
+        );
+    }
+}
+
+/// The contour of the cube `p`'s cap `(a, b)` (see `build_caps`); `open_beside` false when no
+/// side can be open (cubes all around: most of the mass).
 fn add_rims(
     mesh: &mut MeshData,
     layer: &Layer,
     p: Pos,
     (a, b): ([f32; 2], [f32; 2]),
-    sides: Option<Option<Dir>>,
+    open_beside: bool,
     rim: Rim,
     y: f32,
 ) {
     let w = rim.width;
     let color = [rim.color[0], rim.color[1], rim.color[2], 0.0];
-    let low_side = sides.flatten();
     let open: [Option<[f32; 2]>; 4] = std::array::from_fn(|i| {
-        let low_side = sides?;
+        if !open_beside {
+            return None;
+        }
         let d = Dir::ALL[i];
         // Along the side: x for a side facing z, z for one facing x.
         let (lo, hi) = if d.delta().0 != 0 {
@@ -398,40 +478,21 @@ fn add_rims(
         } else {
             (a[0], b[0])
         };
-        let span = if Some(d) == low_side {
-            Some([lo, hi])
-        } else {
-            open_span(layer, p, d)
-        }?;
+        let span = open_span(layer, p, d)?;
         let span = [span[0].max(lo), span[1].min(hi)];
         (span[0] < span[1]).then_some(span)
     });
     for (i, d) in Dir::ALL.into_iter().enumerate() {
-        let Some([s0, s1]) = open[i] else {
+        let Some([t0, t1]) = open[i] else {
             continue;
         };
-        // A ramp's cut edge is dashed: dashes fixed in the world, so they run on along a row of
-        // ramps.
-        let dashes: Vec<[f32; 2]> = if Some(d) == low_side {
-            let first = (s0 / RAMP_DASH[1]).floor() as i32;
-            let last = (s1 / RAMP_DASH[1]).ceil() as i32;
-            (first..last)
-                .map(|k| k as f32 * RAMP_DASH[1])
-                .map(|t| [t.max(s0), (t + RAMP_DASH[0]).min(s1)])
-                .filter(|[t0, t1]| t0 < t1)
-                .collect()
-        } else {
-            vec![[s0, s1]]
+        let (lo, hi) = match d {
+            Dir::PlusX => ([b[0] - w, t0], [b[0], t1]),
+            Dir::MinusX => ([a[0], t0], [a[0] + w, t1]),
+            Dir::PlusZ => ([t0, b[1] - w], [t1, b[1]]),
+            Dir::MinusZ => ([t0, a[1]], [t1, a[1] + w]),
         };
-        for [t0, t1] in dashes {
-            let (lo, hi) = match d {
-                Dir::PlusX => ([b[0] - w, t0], [b[0], t1]),
-                Dir::MinusX => ([a[0], t0], [a[0] + w, t1]),
-                Dir::PlusZ => ([t0, b[1] - w], [t1, b[1]]),
-                Dir::MinusZ => ([t0, a[1]], [t1, a[1] + w]),
-            };
-            push_flat(mesh, lo, hi, y, color, p.y);
-        }
+        push_flat(mesh, lo, hi, y, color, p.y);
     }
     // Inner corners: both sides closed, the cell across the corner open.
     for (sx, sz) in [
@@ -466,7 +527,7 @@ fn add_rims(
 /// Where the side `d` of block `p`'s cell borders open space at the cut, as a span along that
 /// side (world x for a side facing z, z for one facing x): all of it when the cell there, at the
 /// same level, is air or a ramp rising away from `p` (its slope is below the cut); none when it is
-/// a cube or a ramp rising towards `p` (capped up to `p`); for a ramp rising along the side, the
+/// a cube or a ramp rising towards `p` (its high end stands at `p`); for a ramp rising along the side, the
 /// stretch at its low end where its slope is below the cut. The world's edge is not open.
 fn open_span(layer: &Layer, p: Pos, d: Dir) -> Option<[f32; 2]> {
     let (dx, dz) = d.delta();
@@ -618,6 +679,19 @@ pub fn deep_openings(world: &World, level: i32) -> Vec<DeepOpening> {
     openings
 }
 
+impl MeshData {
+    /// Adds `other`'s triangles after this mesh's.
+    pub fn append(&mut self, other: MeshData) {
+        let start = self.positions.len() as i32;
+        self.positions.extend(other.positions);
+        self.normals.extend(other.normals);
+        self.colors.extend(other.colors);
+        self.levels.extend(other.levels);
+        self.ramps.extend(other.ramps);
+        self.indices.extend(other.indices.iter().map(|i| start + i));
+    }
+}
+
 /// A flat quad facing up over `(a, b)` (x, z) at height `y`.
 fn push_flat(mesh: &mut MeshData, a: [f32; 2], b: [f32; 2], y: f32, color: [f32; 4], level: i32) {
     let start = mesh.positions.len() as i32;
@@ -627,9 +701,44 @@ fn push_flat(mesh: &mut MeshData, a: [f32; 2], b: [f32; 2], y: f32, color: [f32;
         mesh.normals.push([0.0, 1.0, 0.0]);
         mesh.colors.push(color);
         mesh.levels.push(level as f32);
+        mesh.ramps.push(0.0);
     }
     mesh.indices
         .extend([0, 2, 1, 0, 3, 2].iter().map(|i| start + i));
+}
+
+/// A convex polygon `corners` facing `normal` (any winding: it is made clockwise from outside),
+/// in sRGB `colors` per corner.
+fn push_polygon(
+    mesh: &mut MeshData,
+    corners: &[[f32; 3]],
+    normal: [f32; 3],
+    colors: &[[f32; 4]],
+    level: i32,
+) {
+    let start = mesh.positions.len() as i32;
+    for (c, color) in corners.iter().zip(colors) {
+        mesh.positions.push(*c);
+        mesh.normals.push(normal);
+        mesh.colors.push(*color);
+        mesh.levels.push(level as f32);
+        mesh.ramps.push(0.0);
+    }
+    let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let (e1, e2) = (sub(corners[1], corners[0]), sub(corners[2], corners[0]));
+    let cross = [
+        e1[1] * e2[2] - e1[2] * e2[1],
+        e1[2] * e2[0] - e1[0] * e2[2],
+        e1[0] * e2[1] - e1[1] * e2[0],
+    ];
+    let ccw = cross[0] * normal[0] + cross[1] * normal[1] + cross[2] * normal[2] > 0.0;
+    for k in 1..corners.len() as i32 - 1 {
+        if ccw {
+            mesh.indices.extend([start, start + k + 1, start + k]);
+        } else {
+            mesh.indices.extend([start, start + k, start + k + 1]);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1186,20 +1295,17 @@ mod tests {
                 .copied()
         };
         let level1 = caps(&w, 1);
-        // Eight blocks of the mass (the room is open), the lone block, the ramp.
-        assert_eq!(level1.len(), 10);
+        // Eight blocks of the mass (the room is open), the lone block; not the level's own ramp.
+        assert_eq!(level1.len(), 9);
         assert!(
             level1
                 .iter()
                 .all(|q| q.0[1] == 1.0 + CUT_HEIGHT && q.1[1] == 1.0 + CUT_HEIGHT)
         );
         assert!(at(&level1, 1.5, 1.5).is_none(), "no cap over the room");
-        // The ramp's cap covers its part above the cut only: from CUT_HEIGHT along its rise.
-        let ramp = at(&level1, 4.9, 6.5).expect("ramp cap");
-        assert_eq!((ramp.0[0], ramp.1[0]), (4.0 + CUT_HEIGHT, 5.0));
         assert!(
-            at(&level1, 4.2, 6.5).is_none(),
-            "its slope shows below the cut"
+            at(&level1, 4.9, 6.5).is_none() && at(&level1, 4.2, 6.5).is_none(),
+            "the level's ramp stands whole: no cap"
         );
         // Dark: a cut block is darker than its own side; lighter where it borders open ground.
         let side = block_color(BlockKind::Rock, false)[0];
@@ -1300,7 +1406,7 @@ mod tests {
         w.set(Pos::new(1, 1, 1), BlockKind::Air);
         w.set_ramp(Pos::new(4, 1, 6), BlockKind::Rock, Dir::PlusX);
         // The current style has no contour: one quad per cut block.
-        assert_eq!(build_caps(&w, 1, CutStyle::Current).indices.len(), 9 * 6);
+        assert_eq!(build_caps(&w, 1, CutStyle::Current).indices.len(), 8 * 6);
         for style in [CutStyle::A, CutStyle::B] {
             let rim = style.rim().unwrap();
             let m = build_caps(&w, 1, style);
@@ -1317,7 +1423,11 @@ mod tests {
                 .collect();
             type Quad = ([f32; 3], [f32; 3], [f32; 4]);
             let (caps, rims): (Vec<&Quad>, Vec<&Quad>) = quads.iter().partition(|q| q.2[3] == 1.0);
-            assert_eq!(caps.len(), 9, "{style:?}: one cap per cut block");
+            assert_eq!(
+                caps.len(),
+                8,
+                "{style:?}: one cap per cut block, none on the ramp"
+            );
             for c in &caps {
                 assert_eq!(c.0[1], 1.0 + CUT_HEIGHT);
                 assert_eq!(&c.2[..3], &crate::cut_style::CAP[..], "one dark colour");
@@ -1329,20 +1439,8 @@ mod tests {
                 rims.iter()
                     .any(|r| r.0[0] <= x && x <= r.1[0] && r.0[2] <= z && z <= r.1[2])
             };
-            // All white; the ramp's cut edge dashed: two dashes of RAMP_DASH along its cell.
+            // All white.
             assert!(rims.iter().all(|r| r.2[..3] == rim.color[..]));
-            let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
-            let cut_x = 4.0 + CUT_HEIGHT;
-            let mut dashes: Vec<[f32; 2]> = rims
-                .iter()
-                .filter(|r| near(r.0[0], cut_x) && near(r.1[0], cut_x + rim.width))
-                .map(|r| [r.0[2], r.1[2]])
-                .collect();
-            dashes.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            assert_eq!(dashes.len(), 2, "{style:?}: {dashes:?}");
-            assert!(near(dashes[0][0], 6.0) && near(dashes[0][1], 6.0 + RAMP_DASH[0]));
-            assert!(near(dashes[1][0], 6.0 + RAMP_DASH[1]));
-            assert!(near(dashes[1][1], 6.0 + RAMP_DASH[1] + RAMP_DASH[0]));
             let e = rim.width / 2.0;
             // The room's four walls, on the wall side of each edge.
             assert!(covered(1.5, 1.0 - e) && covered(1.5, 2.0 + e));
@@ -1355,11 +1453,10 @@ mod tests {
             // The mass's outside (open ground at level 1) is outlined too.
             assert!(covered(3.0 - e, 0.5) && covered(0.5, 3.0 - e));
             assert!(!covered(0.5, 0.5) && !covered(1.5, 0.5 + 2.0 * rim.width));
-            // The ramp: its cut edge (the cap's low side, where the slope shows) is outlined.
-            assert!(covered(4.0 + CUT_HEIGHT + e, 6.5));
-            assert!(!covered(4.2, 6.5), "nothing over the slope below the cut");
+            // The ramp is not cut: no contour on it.
+            assert!(!covered(4.0 + CUT_HEIGHT + e, 6.5) && !covered(4.2, 6.5));
         }
-        // A ramp rising towards a cut block is capped up to it: no contour between them.
+        // A ramp rising towards a cut block: no contour between them.
         let mut w = world_with(&[Pos::new(3, 1, 3), Pos::new(4, 0, 3)]);
         w.set_ramp(Pos::new(4, 1, 3), BlockKind::Rock, Dir::MinusX);
         let m = build_caps(&w, 1, CutStyle::A);
@@ -1374,13 +1471,11 @@ mod tests {
             })
         };
         assert!(!rim_at(3.98, 3.5) && !rim_at(4.02, 3.5));
-        assert!(
-            rim_at(3.5, 3.02) && rim_at(4.3, 3.02),
-            "its other sides are open"
-        );
+        assert!(rim_at(3.5, 3.02), "the cube's other sides are open");
+        assert!(!rim_at(4.3, 3.02), "the ramp, not cut, has none");
 
-        // Two ramps side by side rising +x, and a cube beside them: no contour between the ramps
-        // (their caps meet), and on the cube only along the ramp's low end, where its slope shows.
+        // Two ramps side by side rising +x, and a cube beside them: no contour on the ramps, and
+        // on the cube only along the ramp's low end.
         let mut w = world_with(&[Pos::new(3, 0, 3), Pos::new(3, 0, 4), Pos::new(3, 1, 5)]);
         w.set_ramp(Pos::new(3, 1, 3), BlockKind::Rock, Dir::PlusX);
         w.set_ramp(Pos::new(3, 1, 4), BlockKind::Rock, Dir::PlusX);
@@ -1400,8 +1495,53 @@ mod tests {
         };
         assert!(!at(3.7, 4.0), "between the parallel ramps");
         assert!(at(3.2, 5.02), "the cube's side beside the slope");
-        assert!(!at(3.7, 5.02), "the cube's side beside the ramp's cap");
-        assert!(at(3.42, 3.5) && at(3.42, 4.5), "the ramps' cut edges");
+        assert!(
+            !at(3.7, 5.02),
+            "the cube's side beside the ramp's high part"
+        );
+        assert!(!at(3.42, 3.5) && !at(3.42, 4.5), "the ramps are not cut");
+    }
+
+    #[test]
+    fn the_level_s_own_ramps_are_flagged_and_walled_where_a_cut_cube_hid_them() {
+        // A ramp at level 1 rising +x, a cube at its high end and one on its -z side.
+        let mut w = floor_with(&[Pos::new(4, 1, 3), Pos::new(3, 1, 2)]);
+        w.set_ramp(Pos::new(3, 1, 3), BlockKind::Rock, Dir::PlusX);
+        // Its faces in the chunk mesh are flagged (the cut shader keeps them), nothing else.
+        let m = build_chunk(&w, World::chunk_of(Pos::new(3, 1, 3)));
+        assert_eq!(m.ramps.len(), m.positions.len());
+        for (p, &r) in m.positions.iter().zip(&m.ramps) {
+            let inside = (3.0..=4.0).contains(&p[0])
+                && (1.0..=2.0).contains(&p[1])
+                && (3.0..=4.0).contains(&p[2]);
+            assert!(r == 0.0 || inside, "{p:?}");
+        }
+        assert!(m.ramps.contains(&1.0));
+        // Walls above the cut: the high end on x = 4, the triangle side on z = 3; not on the
+        // open z = 4 side (the chunk mesh has that face), nor on another level.
+        let walls = build_ramp_walls(&w, 1);
+        let y0 = 1.0 + CUT_HEIGHT;
+        let normals = &walls.normals;
+        assert!(walls.positions.iter().all(|p| p[1] >= y0 && p[1] <= 2.0));
+        assert_eq!(walls.positions.len(), 4 + 3);
+        assert!(normals.contains(&[1.0, 0.0, 0.0]) && normals.contains(&[0.0, 0.0, -1.0]));
+        assert!(!normals.contains(&[0.0, 0.0, 1.0]));
+        assert!(build_ramp_walls(&w, 2).positions.is_empty());
+        // Outward: clockwise seen from outside, like every face.
+        for tri in walls.indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| walls.positions[tri[i] as usize]);
+            let n = walls.normals[tri[0] as usize];
+            let (e1, e2) = (
+                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+            );
+            let cross = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            assert!(cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2] < 0.0);
+        }
     }
 
     #[test]

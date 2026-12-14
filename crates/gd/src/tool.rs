@@ -1,12 +1,12 @@
 //! The order tools the player picks from (keys 1 to 4), and which way a carved ramp faces,
 //! engine-free. Both views use them: the hover preview and the click give the same order.
 //!
-//! Direction rule: the player points at the side of the block the dwarf works from, the clicked
-//! side face, or on a top (and on the 2D map) the edge of the cell nearest the cursor. A ramp up
-//! rises away from that side (the dwarf walks up it from there), a ramp down rises towards it
-//! (he stands there, one level up, and walks down it).
+//! Direction rule: a ramp tool proposes, among the directions the sim accepts on the block, the
+//! one whose entrance (the side a dwarf walks onto the ramp from: its high end for a ramp down,
+//! its low end for a ramp up) is nearest a dwarf; ties go in `TURN` order. The cursor's place
+//! within the cell plays no part. R turns to the next accepted direction (`next_rise`).
 
-use terrier_sim::{Dir, OrderKind};
+use terrier_sim::{Dir, OrderKind, Pos};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tool {
@@ -16,6 +16,10 @@ pub enum Tool {
     RampUp,
     DigDown,
 }
+
+/// The four directions a quarter turn apart, clockwise seen from above (x east, z south): the
+/// order R steps through and ties are broken in.
+pub const TURN: [Dir; 4] = [Dir::PlusX, Dir::PlusZ, Dir::MinusX, Dir::MinusZ];
 
 impl Tool {
     /// In key order: 1 to 4.
@@ -40,37 +44,64 @@ impl Tool {
         }
     }
 
-    /// The order this tool gives on a block, `side` being the side the player points at.
-    pub const fn order(self, side: Dir) -> OrderKind {
+    pub const fn is_ramp(self) -> bool {
+        matches!(self, Tool::RampDown | Tool::RampUp)
+    }
+
+    /// The order this tool gives on a block; `rise`, for the ramp tools, is the direction the
+    /// carved ramp rises towards.
+    pub const fn order(self, rise: Dir) -> OrderKind {
         match self {
             Tool::Dig => OrderKind::Dig,
             Tool::DigDown => OrderKind::DigDown,
-            Tool::RampUp => OrderKind::RampUp(side.opposite()),
-            Tool::RampDown => OrderKind::RampDown(side),
+            Tool::RampUp => OrderKind::RampUp(rise),
+            Tool::RampDown => OrderKind::RampDown(rise),
+        }
+    }
+
+    /// The cell a dwarf walks onto the ramp from, for the ramp this tool carves on `target`
+    /// rising towards `rise`: beside its high end and one level up for a ramp down, beside its
+    /// low end on the same level for a ramp up (the main spot of `Sim`'s `order_spots`). `None`
+    /// for the digs.
+    pub const fn entrance(self, target: Pos, rise: Dir) -> Option<Pos> {
+        match self {
+            Tool::RampDown => Some(rise.step(target, 1)),
+            Tool::RampUp => Some(rise.opposite().step(target, 0)),
+            Tool::Dig | Tool::DigDown => None,
         }
     }
 }
 
-/// The side of a cell nearest to the point `(fx, fz)` in it (each in [0, 1]); ties go to x, then
-/// to the positive side.
-pub fn nearest_side(fx: f32, fz: f32) -> Dir {
-    let (dx, dz) = (fx - 0.5, fz - 0.5);
-    if dx.abs() >= dz.abs() {
-        if dx >= 0.0 { Dir::PlusX } else { Dir::MinusX }
-    } else if dz >= 0.0 {
-        Dir::PlusZ
-    } else {
-        Dir::MinusZ
-    }
+/// The direction a ramp tool proposes on `target`: among `accepted` (the rises the sim accepts
+/// there), the one whose entrance is nearest one of `dwarves` (their cells), ties in `TURN`
+/// order. `None` when nothing is accepted or the tool carves no ramp.
+pub fn default_rise(tool: Tool, target: Pos, accepted: &[Dir], dwarves: &[Pos]) -> Option<Dir> {
+    TURN.into_iter()
+        .filter(|d| accepted.contains(d))
+        .filter_map(|d| {
+            let e = tool.entrance(target, d)?;
+            let near = dwarves
+                .iter()
+                .map(|p| {
+                    let (dx, dy, dz) = (p.x - e.x, p.y - e.y, p.z - e.z);
+                    dx * dx + dy * dy + dz * dz
+                })
+                .min()
+                .unwrap_or(0);
+            Some((near, d))
+        })
+        // `min_by_key` keeps the first of equal keys: the tie goes in `TURN` order.
+        .min_by_key(|&(near, _)| near)
+        .map(|(_, d)| d)
 }
 
-/// The side a 3D pick points at: a side face's own side, else (a top, a cut, a slope) the edge
-/// nearest to where the ray met it, `(fx, fz)` within the block's cell.
-pub fn picked_side(normal: (i32, i32, i32), fx: f32, fz: f32) -> Dir {
-    Dir::ALL
-        .into_iter()
-        .find(|d| normal.1 == 0 && d.delta() == (normal.0, normal.2))
-        .unwrap_or_else(|| nearest_side(fx, fz))
+/// The accepted direction after `current` in `TURN` order, wrapping (`current` itself when it is
+/// the only one); `None` when nothing is accepted.
+pub fn next_rise(accepted: &[Dir], current: Dir) -> Option<Dir> {
+    let at = TURN.iter().position(|&d| d == current).unwrap_or(0);
+    (1..=4)
+        .map(|k| TURN[(at + k) % 4])
+        .find(|d| accepted.contains(d))
 }
 
 #[cfg(test)]
@@ -78,9 +109,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ramps_rise_away_from_or_towards_the_side_pointed_at() {
+    fn the_order_rises_the_way_given() {
         assert_eq!(
-            Tool::RampUp.order(Dir::MinusX),
+            Tool::RampUp.order(Dir::PlusX),
             OrderKind::RampUp(Dir::PlusX)
         );
         assert_eq!(
@@ -92,17 +123,80 @@ mod tests {
     }
 
     #[test]
-    fn the_side_is_the_face_clicked_or_the_nearest_edge() {
-        assert_eq!(nearest_side(0.9, 0.5), Dir::PlusX);
-        assert_eq!(nearest_side(0.1, 0.4), Dir::MinusX);
-        assert_eq!(nearest_side(0.45, 0.95), Dir::PlusZ);
-        assert_eq!(nearest_side(0.6, 0.05), Dir::MinusZ);
+    fn the_entrance_is_the_high_side_down_and_the_low_side_up() {
+        let t = Pos::new(5, 3, 5);
         assert_eq!(
-            nearest_side(0.5, 0.5),
-            Dir::PlusX,
-            "the centre: a fixed answer"
+            Tool::RampDown.entrance(t, Dir::PlusX),
+            Some(Pos::new(6, 4, 5))
         );
-        assert_eq!(picked_side((0, 0, -1), 0.9, 0.0), Dir::MinusZ);
-        assert_eq!(picked_side((0, 1, 0), 0.1, 0.5), Dir::MinusX);
+        assert_eq!(
+            Tool::RampUp.entrance(t, Dir::PlusX),
+            Some(Pos::new(4, 3, 5))
+        );
+        assert_eq!(Tool::Dig.entrance(t, Dir::PlusX), None);
+    }
+
+    #[test]
+    fn the_default_has_its_entrance_nearest_a_dwarf() {
+        let t = Pos::new(5, 3, 5);
+        let all = Dir::ALL;
+        // A dwarf on the floor west of a floor block: the ramp down rises west, towards him.
+        let west = [Pos::new(4, 4, 5)];
+        assert_eq!(
+            default_rise(Tool::RampDown, t, &all, &west),
+            Some(Dir::MinusX)
+        );
+        // The same dwarf before a wall: the ramp up rises east, away from him.
+        let west_up = [Pos::new(4, 3, 5)];
+        assert_eq!(
+            default_rise(Tool::RampUp, t, &all, &west_up),
+            Some(Dir::PlusX)
+        );
+        // The nearest of several dwarves wins, whichever comes first.
+        let two = [Pos::new(20, 4, 5), Pos::new(5, 4, 3)];
+        assert_eq!(
+            default_rise(Tool::RampDown, t, &all, &two),
+            Some(Dir::MinusZ)
+        );
+        // Only accepted directions count, however near a dwarf is to another side.
+        assert_eq!(
+            default_rise(Tool::RampDown, t, &[Dir::MinusZ, Dir::PlusZ], &west),
+            Some(Dir::PlusZ),
+            "a tie (both entrances as far from him) goes in TURN order"
+        );
+        assert_eq!(
+            default_rise(Tool::RampDown, t, &[Dir::PlusX], &west),
+            Some(Dir::PlusX)
+        );
+        assert_eq!(default_rise(Tool::RampDown, t, &[], &west), None);
+        assert_eq!(default_rise(Tool::Dig, t, &all, &west), None);
+    }
+
+    #[test]
+    fn the_default_does_not_depend_on_the_order_accepted_comes_in() {
+        let t = Pos::new(5, 3, 5);
+        let far = [Pos::new(50, 4, 50)];
+        let a = default_rise(Tool::RampDown, t, &[Dir::MinusZ, Dir::PlusX], &far);
+        let b = default_rise(Tool::RampDown, t, &[Dir::PlusX, Dir::MinusZ], &far);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn r_steps_through_the_accepted_directions_a_quarter_turn_at_a_time() {
+        let all = Dir::ALL;
+        assert_eq!(next_rise(&all, Dir::PlusX), Some(Dir::PlusZ));
+        assert_eq!(next_rise(&all, Dir::PlusZ), Some(Dir::MinusX));
+        assert_eq!(next_rise(&all, Dir::MinusX), Some(Dir::MinusZ));
+        assert_eq!(next_rise(&all, Dir::MinusZ), Some(Dir::PlusX));
+        let two = [Dir::MinusZ, Dir::PlusX];
+        assert_eq!(next_rise(&two, Dir::PlusX), Some(Dir::MinusZ));
+        assert_eq!(next_rise(&two, Dir::MinusZ), Some(Dir::PlusX));
+        assert_eq!(
+            next_rise(&two, Dir::PlusZ),
+            Some(Dir::MinusZ),
+            "from a refused one, the next accepted"
+        );
+        assert_eq!(next_rise(&[Dir::PlusZ], Dir::PlusZ), Some(Dir::PlusZ));
+        assert_eq!(next_rise(&[], Dir::PlusZ), None);
     }
 }

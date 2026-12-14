@@ -11,7 +11,8 @@ extends Node
 ## picks through it, a refused trap order and the 2D map on the same level (levels.gd, 29).
 ## Before all of them, on the untouched world, the readability of the level cut in each cut style
 ## (readability.gd, 00); with `--cut-style-sheets=<dir>`, after them, the cut style comparison
-## scenes (cut_styles.gd). Shared helpers are in shots/kit.gd.
+## scenes (cut_styles.gd). With `--ramp-preview-shots=<dir>`, only the ramp review shots
+## (ramp_preview.gd), on the untouched world. Shared helpers are in shots/kit.gd.
 ## Quits with code 1 on failure. Refuses to run on a display other than X11, so it cannot open
 ## a window on a Wayland desktop by accident.
 
@@ -33,6 +34,8 @@ const SCENARIOS: Array[GDScript] = [
 var out_dir := ""
 ## `--cut-style-sheets=<dir>`: also shoot the cut style comparison scenes there.
 var style_dir := ""
+## `--ramp-preview-shots=<dir>`: shoot only the ramp review shots there.
+var ramp_dir := ""
 ## The kit and every scenario run so far, kept alive until the run quits: signal handlers they
 ## connected (impact tracking) must not outlive them.
 var _kept := []
@@ -56,9 +59,13 @@ func _run() -> void:
 	kit.style_dir = style_dir
 	_kept.append(kit)
 	var scenarios := SCENARIOS.duplicate()
+	kit.ramp_dir = ramp_dir
 	if not style_dir.is_empty():
 		DirAccess.make_dir_recursive_absolute(style_dir)
 		scenarios.append(load("res://shots/cut_styles.gd"))
+	if not ramp_dir.is_empty():
+		DirAccess.make_dir_recursive_absolute(ramp_dir)
+		scenarios = [load("res://shots/ramp_preview.gd")]
 	for scenario in scenarios:
 		var s: RefCounted = scenario.new(kit)
 		_kept.append(s)

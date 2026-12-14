@@ -22,7 +22,7 @@ use crate::dig_check::DigCheckCache;
 use crate::hit;
 use crate::mesher::{RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
 use crate::palette::{block_color, jitter};
-use crate::tool::Tool;
+use crate::tool::{TURN, Tool, default_rise, next_rise};
 use crate::{dict, dir_vector, floor_centre, ramp_vector, to_v3i};
 
 /// At most this many ticks per frame; a longer stall drops time instead of bursting.
@@ -49,6 +49,10 @@ pub struct TerrierSim {
     view_level: i32,
     /// The order a click gives, in both views.
     tool: Tool,
+    /// For the ramp tools: the block last asked about (`tool_order`), the tool, and the direction
+    /// proposed there. Kept while the cursor stays on that block and the sim accepts it, so the
+    /// preview does not turn under a still cursor as dwarves walk; R turns it (`turn_ramp`).
+    ramp_choice: Option<(Pos, Tool, Dir)>,
     base: Base<Node>,
 }
 
@@ -65,6 +69,7 @@ impl INode for TerrierSim {
             world_version: 0,
             view_level: 0,
             tool: Tool::Dig,
+            ramp_choice: None,
             base,
         };
         this.reset_view_state();
@@ -206,15 +211,43 @@ impl TerrierSim {
         }
     }
 
-    /// Per tool, in key order: `{name, verb}`; the verb completes "Can't ...".
+    /// R: turns the ramp proposed on the hovered block (the last `tool_order`) to the next
+    /// direction the sim accepts there, a quarter turn clockwise or more. False, and nothing
+    /// changes, when there is no other one or the tool carves no ramp.
+    #[func]
+    fn turn_ramp(&mut self) -> bool {
+        let Some((block, tool, rise)) = self.ramp_choice else {
+            return false;
+        };
+        if tool != self.tool {
+            return false;
+        }
+        let accepted = self.accepted_rises(block);
+        match next_rise(&accepted, rise) {
+            Some(next) if next != rise => {
+                self.ramp_choice = Some((block, tool, next));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Per tool, in key order: `{name, verb, ramp}`; the verb completes "Can't ...", `ramp` is
+    /// "down" or "up" for the ramp tools, empty for the others.
     #[func]
     fn tool_info() -> Array<VarDictionary> {
         Tool::ALL
             .iter()
-            .map(|t| {
+            .map(|&t| {
+                let ramp = match t {
+                    Tool::RampDown => "down",
+                    Tool::RampUp => "up",
+                    Tool::Dig | Tool::DigDown => "",
+                };
                 dict(&[
                     ("name", t.name().to_variant()),
                     ("verb", t.verb().to_variant()),
+                    ("ramp", ramp.to_variant()),
                 ])
             })
             .collect()
@@ -454,8 +487,39 @@ impl TerrierSim {
         self.dig_check.check(&self.sim, block, kind)
     }
 
-    pub fn tool_kind(&self) -> Tool {
-        self.tool
+    /// The order the current tool gives on `block`, and the check's answer. A ramp tool's
+    /// direction is the one proposed there (`tool::default_rise`: among those the sim accepts,
+    /// the entrance nearest a dwarf), kept while the cursor stays on the block (see
+    /// `ramp_choice`). When the sim accepts none, the default among all four, for the reason.
+    pub fn tool_order(&mut self, block: Pos) -> (OrderKind, Result<(), DigError>) {
+        let tool = self.tool;
+        if !tool.is_ramp() {
+            let kind = tool.order(Dir::PlusX);
+            return (kind, self.check_order(block, kind));
+        }
+        let accepted = self.accepted_rises(block);
+        let kept = self
+            .ramp_choice
+            .filter(|&(b, t, d)| {
+                b == block && t == tool && (accepted.contains(&d) || accepted.is_empty())
+            })
+            .map(|(_, _, d)| d);
+        let cells: Vec<Pos> = self.sim.dwarves().iter().map(|d| d.pos).collect();
+        let rise = kept
+            .or_else(|| default_rise(tool, block, &accepted, &cells))
+            .or_else(|| default_rise(tool, block, &Dir::ALL, &cells))
+            .expect("a ramp tool has an entrance on every side");
+        self.ramp_choice = Some((block, tool, rise));
+        let kind = tool.order(rise);
+        (kind, self.check_order(block, kind))
+    }
+
+    /// The directions the sim accepts the current ramp tool's order on `block` in.
+    fn accepted_rises(&mut self, block: Pos) -> Vec<Dir> {
+        let tool = self.tool;
+        TURN.into_iter()
+            .filter(|&d| self.check_order(block, tool.order(d)).is_ok())
+            .collect()
     }
 
     fn give(&mut self, block: Pos, kind: OrderKind) -> GString {
@@ -482,6 +546,7 @@ impl TerrierSim {
         self.clock = FixedClock::default();
         self.facing = vec![Vector3::new(0.0, 0.0, 1.0); self.sim.dwarves().len()];
         self.dig_check.invalidate();
+        self.ramp_choice = None;
         self.changed_chunks = self.sim.world().all_chunks().into_iter().collect();
         self.world_version += 1;
         self.view_level = self.sim.dwarves().first().map_or(0, |d| d.pos.y);

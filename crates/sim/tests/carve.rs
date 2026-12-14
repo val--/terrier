@@ -105,6 +105,22 @@ fn ramp_down_turns_a_floor_block_into_a_ramp_of_its_material_rising_towards_the_
 }
 
 #[test]
+fn a_ramp_carved_from_grass_is_dirt_like_a_trench_floor() {
+    let mut w = rock_world(2);
+    let target = Pos::new(4, 2, 2);
+    w.set(target, BlockKind::Grass);
+    let mut sim = Sim::with_world(1, w, &[Pos::new(2, 3, 2)]);
+    sim.order(target, OrderKind::RampDown(Dir::MinusX)).unwrap();
+    run_orders(&mut sim, 400);
+    assert_eq!(
+        sim.world().block(target),
+        Block::ramp(BlockKind::Dirt, Dir::MinusX)
+    );
+    assert_eq!(BlockKind::Rock.cut_into(), BlockKind::Rock);
+    assert_eq!(BlockKind::Dirt.cut_into(), BlockKind::Dirt);
+}
+
+#[test]
 fn ramp_up_carves_a_foot_level_wall_rising_away_and_clears_the_block_above() {
     // A dirt cliff two blocks high from x = 5; the dwarf on the floor in front of it.
     let mut w = rock_world(2);

@@ -1,6 +1,7 @@
 extends RefCounted
 ## Shots 28a to 28e, carving: key 2 picks the ramp-down tool (lit in the tool bar), the hover
-## wedge on the floor block next to the dwarf, rising back towards him, the ramp ordered by a
+## preview on the floor block next to the dwarf, rising back towards him (the entrance nearest
+## him: the proposed direction), the ramp ordered by a
 ## click and carved, the dwarf walking down it, then two more ramps (a staircase three levels
 ## down) and a short tunnel dug at its foot with the dig tool. levels.gd looks at them with the
 ## level cut. Digs run at FAST times the normal speed.
@@ -29,7 +30,7 @@ func run() -> bool:
 	var top: Vector3i = main.sim.dwarf_cell(0)
 	var size: Vector3i = main.sim.world_size()
 	# The first way with room for the staircase and tunnel whose first floor block takes a ramp
-	# rising back towards the dwarf, pointed at by its edge on his side.
+	# rising back towards the dwarf, as proposed: its entrance is his cell.
 	var d := Vector3i.ZERO
 	var pos := Vector2.ZERO
 	for dir in [Vector3i(1, 0, 0), Vector3i(0, 0, 1), Vector3i(-1, 0, 0), Vector3i(0, 0, -1)]:

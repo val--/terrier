@@ -128,6 +128,8 @@ func run() -> bool:
 	kit.hover(pos)
 	await kit.seconds(0.4)
 	print("shots: levels, map ramp preview on %s, rise %s (%s)" % [main.hover.get("block"), main.hover.get("order_rise"), main.hover.get("dig_error")])
+	if main.hover.get("block") == tunnel_floor and not await kit.turn_ramp_to(-d, "level shots, map ramp"):
+		return false
 	if main.hover.get("block") != tunnel_floor or main.hover.get("order_rise") != -d:
 		return kit.fail("level shots: the map does not preview the ramp")
 	await kit.shot("29h_map_ramp_preview")
@@ -136,8 +138,8 @@ func run() -> bool:
 	if main.sim.view_level() != tunnel or not main.world.level_mode():
 		return kit.fail("level shots: back in 3D, the cut is not at the map's level")
 
-	# A ramp up at the tunnel's end, pointed at by the edge of the cut wall on the tunnel's side:
-	# it rises away, and the block above it is cleared.
+	# A ramp up at the tunnel's end, in the cut wall: it rises away from the tunnel (the only side
+	# to work from), and the block above it is cleared.
 	if not await kit.pick_tool(KEY_3):
 		return false
 	var wall: Vector3i = top + d * (4 + 4)
@@ -148,6 +150,8 @@ func run() -> bool:
 	kit.hover(pos)
 	await kit.seconds(0.4)
 	print("shots: levels, ramp up on %s: hovered %s, rise %s (%s)" % [wall, main.hover.get("block"), main.hover.get("order_rise"), main.hover.get("dig_error")])
+	if main.hover.get("block") == wall and not await kit.turn_ramp_to(d, "level shots, ramp up"):
+		return false
 	if main.hover.get("block") != wall or main.hover.get("order_rise") != d or not main.hover.dig_error.is_empty():
 		return kit.fail("level shots: the tunnel's end wall does not take a ramp up rising away")
 	await kit.shot("29i_ramp_up_preview")

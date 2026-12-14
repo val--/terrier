@@ -99,6 +99,15 @@ impl BlockKind {
             BlockKind::Rock => Some(5),
         }
     }
+
+    /// What a block of this kind shows once dwarves cut into it: turf gives way to the dirt
+    /// under it (a carved ramp's slope is bare earth, like a trench floor); dirt and rock stay.
+    pub fn cut_into(self) -> Self {
+        match self {
+            BlockKind::Grass => BlockKind::Dirt,
+            kind => kind,
+        }
+    }
 }
 
 /// Shape of a non-air block.

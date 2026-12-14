@@ -39,7 +39,7 @@ func run() -> bool:
 		if main.pick_at(pos).get("block") == block:
 			kit.hover(pos)
 			await kit.seconds(0.3)
-			var wedge: bool = main.highlight.mesh == main._highlight_wedge
+			var wedge: bool = main.highlight.mesh is ArrayMesh  # main._wedge
 			print("shots: yaw %.0f, the cursor on the slope highlights %s with the %s" % [
 				main.rig._yaw, main.hover.get("block"), "wedge" if wedge else "box"])
 			if main.hover.get("block") != block or not wedge or not main.highlight.visible:

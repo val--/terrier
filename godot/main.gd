@@ -3,18 +3,22 @@ extends Node3D
 ## screen (TerrierView in 3D, TerrierSlice on the 2D map), places props, shows feedback.
 ## Tab switches views; the simulation ticks the same way in both. Logic lives in Rust.
 ## Both views show one level (TerrierSim.view_level): the map always, the 3D view in level mode
-## (L), where everything above it is cut away. Keys 1 to 4 pick the order tool, for both views.
+## (L), where everything above it is cut away. Keys 1 to 4 pick the order tool, for both views;
+## R turns the ramp a ramp tool would carve.
 ## F5 (or `--cut-style=B|A|current`) picks how the cut is drawn (TerrierView.set_cut_style; B by
 ## default); in A and B the level line also says where the level is against the surface at the
 ## view centre, with a gauge.
 
 const OK_COLOR := Color(1, 0.86, 0.3, 0.4)
 const NOPE_COLOR := Color(0.6, 0.7, 0.85, 0.22)
-const REFUSED_COLOR := Color(1, 0.2, 0.15, 0.65)
+## A refused order: the flash on a refused click, and a ramp tool's hover where its order is
+## refused. A deep, nearly opaque red, apart from the orange dig markers (a lighter red, half
+## transparent over the grass, read as orange).
+const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
-const HELP_3D := "Left click: use the tool   1-4: tool   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: 2D map   F3: performance   F4: camera shake   F5: cut style"
-const HELP_2D := "Left click: use the tool on the block the cell shows   1-4: tool   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: 3D view   F3: performance"
+const HELP_3D := "Left click: use the tool   1-4: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: 2D map   F3: performance   F4: camera shake   F5: cut style"
+const HELP_2D := "Left click: use the tool on the block the cell shows   1-4: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: 3D view   F3: performance"
 ## Markers and the hover box stop this far above the level cut (they would hide it).
 const CUT_MARGIN := 0.03
 
@@ -36,8 +40,8 @@ const LevelGauge := preload("res://level_gauge.gd")
 ## What each cut style adds, for the F5 message.
 const CUT_STYLES := {
 	"current": "caps in the map's wall colours",
-	"A": "dark caps, white contour, dashed on ramps",
-	"B": "dark caps, white contour, dashed on ramps, floor grid, depth steps, depth badges",
+	"A": "dark caps, white contour",
+	"B": "dark caps, white contour, floor grid, depth steps, depth badges",
 }
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := Color(0.08, 0.1, 0.13)
@@ -61,14 +65,15 @@ var _refused_flash := 0.0
 var _fades: Array[StandardMaterial3D] = []
 var _marker_mesh: BoxMesh
 var _marker_wedge: PrismMesh
-## A ramp to carve lies inside the solid block it is carved from, so its wedge (order marker, or
-## the ramp tools' hover preview) is drawn over what hides it.
-var _marker_carve: PrismMesh
-## The hover highlight: the scene's box over a cube, this wedge over a ramp (same material).
+## A queued ramp order's wedge: the markers' orange, seen through the block it is carved from
+## (order_wedge.gdshader).
+var _order_wedge_material: ShaderMaterial
+## The hover highlight: the scene's box over a cube, a wedge over a ramp (_wedge, same material).
 var _highlight_box: Mesh
-var _highlight_wedge: PrismMesh
-var _highlight_carve: PrismMesh
-## Per tool, in key order: {name, verb} (TerrierSim.tool_info).
+## The hover's last wedge, and what it was built for: [block, rise, level cut, level].
+var _wedge_mesh: ArrayMesh
+var _wedge_key := []
+## Per tool, in key order: {name, verb, ramp} (TerrierSim.tool_info).
 var _tools: Array = []
 
 
@@ -119,21 +124,16 @@ func _ready() -> void:
 	_marker_wedge.left_to_right = 0.0
 	_marker_wedge.size = _marker_mesh.size
 	_marker_wedge.material = m
-	_marker_carve = _marker_wedge.duplicate()
-	_marker_carve.material = _on_top(m)
+	_order_wedge_material = ShaderMaterial.new()
+	_order_wedge_material.shader = preload("res://order_wedge.gdshader")
+	_order_wedge_material.set_shader_parameter("tint", m.albedo_color)
 	_highlight_box = highlight.mesh
-	_highlight_wedge = PrismMesh.new()
-	_highlight_wedge.left_to_right = 0.0  # the high side at -X; turned to face the ramp's rise
-	_highlight_wedge.size = (_highlight_box as BoxMesh).size
-	_highlight_wedge.material = _highlight_box.material
-	_highlight_carve = _highlight_wedge.duplicate()
-	_highlight_carve.material = _on_top(_highlight_box.material)
 	_tools = sim.tool_info()
 	_build_tool_hud()
 	gauge = LevelGauge.new()
 	gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$HUD.add_child(gauge)
-	for label in [help, level_label]:
+	for label in [help, level_label, message]:
 		var panel := StyleBoxFlat.new()
 		panel.bg_color = HUD_PANEL
 		panel.set_corner_radius_all(6)
@@ -167,6 +167,8 @@ func _ready() -> void:
 			for other in OS.get_cmdline_user_args():
 				if other.begins_with("--cut-style-sheets="):
 					shots.style_dir = other.trim_prefix("--cut-style-sheets=")
+				if other.begins_with("--ramp-preview-shots="):
+					shots.ramp_dir = other.trim_prefix("--ramp-preview-shots=")
 			add_child(shots)
 
 
@@ -242,6 +244,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				set_cut_style(world.next_cut_style())
 			KEY_1, KEY_2, KEY_3, KEY_4 when not event.echo:
 				set_tool(event.physical_keycode - KEY_1)
+			KEY_R when not event.echo:
+				turn_ramp()
 			KEY_PAGEUP, KEY_T:
 				step_level(1)
 			KEY_PAGEDOWN, KEY_G:
@@ -277,10 +281,11 @@ func _apply_view() -> void:
 	map_camera.process_mode = Node.PROCESS_MODE_INHERIT if view_2d else Node.PROCESS_MODE_DISABLED
 	rig.process_mode = Node.PROCESS_MODE_DISABLED if view_2d else Node.PROCESS_MODE_INHERIT
 	highlight.visible = false
+	world.set_ramp_preview(false, Vector3i.ZERO, Vector3i.ZERO)
 	slice.set_highlight(false, Vector2i.ZERO, Color(), Vector3i.ZERO)
 	level_label.visible = view_2d or world.level_mode()
 	var labels := {}
-	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G]:
+	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R]:
 		labels[OS.get_keycode_string(key)] = _key_label(key)
 	help.text = (HELP_2D if view_2d else HELP_3D).format(labels)
 	_apply_cut()
@@ -339,12 +344,21 @@ func _level_cut_text() -> String:
 
 
 ## Fits the help and level lines' panels to their text, the level line under the help and the
-## gauge under it.
+## gauge under it, and the message's panel to its text at the bottom centre (wrapped when it is
+## wider than the view).
 func _layout_hud() -> void:
 	help.size = Vector2.ZERO
 	level_label.size = Vector2.ZERO
 	level_label.position.y = help.position.y + help.size.y + 4.0
 	gauge.position = Vector2(help.position.x, level_label.position.y + level_label.size.y + 6.0)
+	var view := get_viewport().get_visible_rect().size
+	message.visible = not message.text.is_empty()
+	message.autowrap_mode = TextServer.AUTOWRAP_OFF
+	message.size = Vector2.ZERO
+	if message.size.x > view.x - 24.0:
+		message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		message.size = Vector2(view.x - 24.0, 0.0)
+	message.position = Vector2((view.x - message.size.x) / 2.0, view.y - 24.0 - message.size.y)
 
 
 func _update_gauge() -> void:
@@ -391,7 +405,10 @@ func _apply_cut() -> void:
 			if part is GeometryInstance3D:
 				part.material_overlay = fades[depth]
 	for marker in $Markers.get_children():
-		_fit_under_cut(marker, marker.get_meta("block"))
+		if marker.has_meta("carve"):
+			marker.mesh = _wedge_for(marker.get_meta("block"), marker.get_meta("carve"), _order_wedge_material)
+		else:
+			_fit_under_cut(marker, marker.get_meta("block"))
 
 
 ## The overlay darkening props `depth` levels under the floor by `factor` (linear), one material
@@ -427,6 +444,18 @@ func set_tool(index: int) -> void:
 	_say("Tool: %s" % _tools[sim.tool()].name, true)
 
 
+## R: a ramp tool's ramp on the hovered block turns to the next direction the sim accepts there.
+func turn_ramp() -> void:
+	if _tools[sim.tool()].ramp.is_empty() or not hover.get("hit", false):
+		return
+	if not sim.turn_ramp():
+		_say("No other way to carve this ramp", false)
+		return
+	_update_hover(get_viewport().get_mouse_position())
+	var entrance: Vector3i = hover.order_rise * (1 if _tools[sim.tool()].ramp == "down" else -1)
+	_say("Ramp entrance on the %s side" % _compass(entrance), true)
+
+
 ## Gives the current tool's order on the block under a screen position (also used by
 ## debug_shots.gd).
 func order_dig_at(screen_pos: Vector2) -> void:
@@ -453,25 +482,119 @@ func pick_at(screen_pos: Vector2) -> Dictionary:
 func _update_hover(screen_pos: Vector2) -> void:
 	# The HUD text is UI: nothing is hovered (or dug, it stops the click) through it.
 	hover = {"hit": false} if get_viewport().gui_get_hovered_control() else pick_at(screen_pos)
-	var color := OK_COLOR if hover.get("dig_error", "").is_empty() else NOPE_COLOR
-	if _refused_flash > 0.0:
-		color = REFUSED_COLOR
-	# A ramp tool previews the ramp it would carve as a wedge, rising the way it would.
+	var ok: bool = hover.get("dig_error", "").is_empty()
+	var color := OK_COLOR if ok else NOPE_COLOR
 	var rise: Vector3i = hover.get("order_rise", Vector3i.ZERO)
+	if (rise != Vector3i.ZERO and not ok) or _refused_flash > 0.0:
+		color = REFUSED_COLOR
 	if view_2d:
+		# A ramp tool previews the ramp it would carve as a wedge, rising the way it would.
 		slice.set_highlight(hover.hit, hover.get("cell", Vector2i.ZERO), color, rise)
 		return
+	# In 3D a ramp tool shows the ramp its order would carve as it will be: the terrain around the
+	# block shows the world with the order done (TerrierView.set_ramp_preview: the block turned
+	# into the ramp, the one above cleared when solid), and the hover wedge lies over that ramp.
+	# Where the order is refused, the block in red.
+	var preview: bool = hover.hit and rise != Vector3i.ZERO and ok and _refused_flash <= 0.0
+	world.set_ramp_preview(preview, hover.get("block", Vector3i.ZERO), rise)
 	highlight.visible = hover.hit
-	if hover.hit:
-		highlight.mesh = _highlight_carve if rise != Vector3i.ZERO else _highlight_wedge
-		if rise == Vector3i.ZERO:
-			rise = hover.ramp
-		if rise == Vector3i.ZERO:
-			highlight.mesh = _highlight_box
+	if not hover.hit:
+		return
+	(_highlight_box.material as StandardMaterial3D).albedo_color = color
+	if not preview:
+		rise = hover.ramp
+	if rise == Vector3i.ZERO:
+		highlight.mesh = _highlight_box
 		highlight.position = Vector3(hover.block) + Vector3.ONE * 0.5
-		highlight.rotation.y = atan2(rise.z, -rise.x)  # the wedge's -X high side towards the rise
 		_fit_under_cut(highlight, hover.block)
-		(highlight.mesh.material as StandardMaterial3D).albedo_color = color
+	else:
+		highlight.mesh = _wedge(hover.block, rise)
+		highlight.position = Vector3.ZERO
+		highlight.scale = Vector3.ONE
+
+
+## The hover's wedge (_wedge_for in the highlight's material), kept while nothing it depends on
+## changes.
+func _wedge(block: Vector3i, rise: Vector3i) -> ArrayMesh:
+	var key := [block, rise, _level_cut(), sim.view_level()]
+	if key != _wedge_key:
+		_wedge_key = key
+		_wedge_mesh = _wedge_for(block, rise, _highlight_box.material)
+	return _wedge_mesh
+
+
+## A wedge over the ramp on `block` rising towards `rise` (or the ramp an order there carves), in
+## world coordinates: the ramp's shape, every face (its slope too) moved out by the highlight
+## box's margin so it lies just over the ramp's. In level mode it follows the ramps' cut rule: a
+## ramp of the shown level is whole (it leads up out of the level), one above it is cut just over
+## the level cut (its slope below the cut, flat at the cut above it; empty when the cut is under
+## the block). Translucent and depth-tested: what stands in front hides it.
+func _wedge_for(block: Vector3i, rise: Vector3i, material: Material) -> ArrayMesh:
+	var m: float = ((_highlight_box as BoxMesh).size.y - 1.0) / 2.0
+	var top := block.y + 1.0 + m
+	if _level_cut() and block.y != sim.view_level():
+		top = minf(top, world.cut_height() + CUT_MARGIN)
+	var mesh := ArrayMesh.new()
+	# In the block's own frame: a along the rise (0 at the ramp's low end, 1 at its high end), b
+	# across it, y up from its bottom; the ramp is y <= a. The wedge: the block grown by m, under
+	# y = a + m * sqrt(2) (the slope moved out by m) and y = h (the top, or the cut).
+	var h := top - block.y
+	var a0 := -m
+	var a1 := 1.0 + m
+	var y0 := -m
+	if h <= y0:
+		return mesh
+	var low := minf(a0 + m * sqrt(2.0), h)  # the slope's height at the low end
+	var a_top := maxf(h - m * sqrt(2.0), a0)  # where the slope reaches the top
+	var r := Vector3(rise)
+	var l := Vector3(-rise.z, 0, rise.x)
+	var c := Vector3(block) + Vector3.ONE * 0.5
+	var at := func(a: float, b: float, y: float) -> Vector3:
+		return c + (a - 0.5) * r + (b - 0.5) * l + Vector3(0, y - 0.5, 0)
+	var faces := []
+	for b in [a0, a1]:  # the sides
+		faces.append([at.call(a0, b, y0), at.call(a1, b, y0), at.call(a1, b, h),
+			at.call(a_top, b, h), at.call(a0, b, low)])
+	faces.append_array([
+		[at.call(a0, a0, y0), at.call(a1, a0, y0), at.call(a1, a1, y0), at.call(a0, a1, y0)],  # bottom
+		[at.call(a0, a0, y0), at.call(a0, a1, y0), at.call(a0, a1, low), at.call(a0, a0, low)],  # low end
+		[at.call(a0, a0, low), at.call(a0, a1, low), at.call(a_top, a1, h), at.call(a_top, a0, h)],  # slope
+		[at.call(a_top, a0, h), at.call(a_top, a1, h), at.call(a1, a1, h), at.call(a1, a0, h)],  # top
+		[at.call(a1, a0, y0), at.call(a1, a1, y0), at.call(a1, a1, h), at.call(a1, a0, h)],  # high end
+	])
+	var inside: Vector3 = at.call(0.75, 0.5, y0 + 0.25 * (h - y0))
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	for f: Array in faces:
+		var mid := Vector3.ZERO
+		for v: Vector3 in f:
+			mid += v / f.size()
+		for i in range(1, f.size() - 1):
+			var tri: Array = [f[0], f[i], f[i + 1]]
+			var n: Vector3 = (tri[1] - tri[0]).cross(tri[2] - tri[0])
+			if n.length() < 1e-6:
+				continue  # a degenerate corner (the slope cut off at the low end): no triangle
+			if n.dot(mid - inside) > 0.0:
+				tri.reverse()  # Godot's front faces wind clockwise
+			else:
+				n = -n
+			verts.append_array(PackedVector3Array(tri))
+			for _k in 3:
+				normals.append(n.normalized())
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	if not verts.is_empty():
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(0, material)
+	return mesh
+
+
+## The compass name of a unit horizontal direction (x east, z south).
+func _compass(d: Vector3i) -> String:
+	return {Vector3i(1, 0, 0): "east", Vector3i(-1, 0, 0): "west", Vector3i(0, 0, 1): "south",
+		Vector3i(0, 0, -1): "north"}[d]
 
 
 func _level_text() -> String:
@@ -481,8 +604,7 @@ func _level_text() -> String:
 		var what: String = hover.kind.to_lower()
 		var rise: Vector3i = hover.ramp
 		if rise != Vector3i.ZERO:
-			what += " ramp rising %s," % {Vector3i(1, 0, 0): "east", Vector3i(-1, 0, 0): "west",
-				Vector3i(0, 0, 1): "south", Vector3i(0, 0, -1): "north"}[rise]
+			what += " ramp rising %s," % _compass(rise)
 		match hover.depth:
 			0: what += " on this level" if rise != Vector3i.ZERO else " wall on this level"
 			1: what += " floor"
@@ -492,19 +614,33 @@ func _level_text() -> String:
 	return text
 
 
-## One marker per block with an order: a box, or a wedge for a ramp being dug or carved.
+## One marker per block with an order: a box over a block to remove (a dig, or the block above a
+## ramp order's target, cleared by it), a wedge over a ramp being dug; for a ramp order, the wedge
+## of the ramp it will carve, over the real world (the terrain changes only when it is done), seen
+## through the blocks the order clears (order_wedge.gdshader) and cut like the hover's (_wedge_for).
 func _refresh_markers() -> void:
 	for child in $Markers.get_children():
 		child.queue_free()
-	for mark in sim.order_marks():
+	var marks: Array = sim.order_marks()
+	var marked := {}
+	for mark in marks:
+		marked[mark.block] = true
+	for mark in marks:
 		var marker := MeshInstance3D.new()
 		var rise: Vector3i = mark.rise
-		marker.mesh = _marker_carve if mark.carve else _marker_mesh if rise == Vector3i.ZERO else _marker_wedge
-		marker.rotation.y = atan2(rise.z, -rise.x)
 		marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		marker.position = Vector3(mark.block) + Vector3.ONE * 0.5
 		marker.set_meta("block", mark.block)
-		_fit_under_cut(marker, mark.block)
+		if mark.carve:
+			marker.set_meta("carve", rise)
+			marker.mesh = _wedge_for(mark.block, rise, _order_wedge_material)
+			var cleared := 2 if marked.has(mark.block + Vector3i.UP) else 1
+			marker.set_instance_shader_parameter("box_min", Vector3(mark.block))
+			marker.set_instance_shader_parameter("box_max", Vector3(mark.block) + Vector3(1, cleared, 1))
+		else:
+			marker.mesh = _marker_mesh if rise == Vector3i.ZERO else _marker_wedge
+			marker.rotation.y = atan2(rise.z, -rise.x)
+			marker.position = Vector3(mark.block) + Vector3.ONE * 0.5
+			_fit_under_cut(marker, mark.block)
 		$Markers.add_child(marker)
 
 
@@ -536,13 +672,6 @@ func _update_tool_hud() -> void:
 		var label: Label = cell.get_child(0)
 		label.add_theme_color_override("font_color", Color("1d232c") if on else Color("f4f1ea"))
 		label.add_theme_constant_override("outline_size", 0 if on else 5)
-
-
-## A copy of `material` drawn without the depth test.
-func _on_top(material: StandardMaterial3D) -> StandardMaterial3D:
-	var copy: StandardMaterial3D = material.duplicate()
-	copy.no_depth_test = true
-	return copy
 
 
 func _say(text: String, good: bool) -> void:

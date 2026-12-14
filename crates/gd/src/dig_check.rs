@@ -2,29 +2,36 @@
 //! changes whenever the mouse or camera moves. `Sim::check_order` answers with a flood fill per
 //! dwarf of where he can walk (about 4.5 ms unoptimised on the generated world), plus one more of
 //! the world with the order done for the trap rule, so the view keeps the first (`Sim::reaches`)
-//! and the last answer, and redoes them only when the blocks, the orders or a dwarf's cell
-//! change. Engine-free.
+//! and the answers for the last block asked about (a ramp tool asks for each of its four
+//! directions), and redoes them only when the blocks, the orders or a dwarf's cell change.
+//! Engine-free.
 
 use terrier_sim::path::Reach;
 use terrier_sim::{DigError, Event, OrderKind, Pos, Sim, TickReport};
 
+/// A check's answer for one order kind.
+type Answer = (OrderKind, Result<(), DigError>);
+
 #[derive(Default)]
 pub struct DigCheckCache {
     reaches: Option<Vec<Reach>>,
-    last: Option<((Pos, OrderKind), Result<(), DigError>)>,
+    /// The last block asked about, and its answers so far, by order kind.
+    last: Option<(Pos, Vec<Answer>)>,
 }
 
 impl DigCheckCache {
     /// Same answer as `sim.check_order(block, kind)`.
     pub fn check(&mut self, sim: &Sim, block: Pos, kind: OrderKind) -> Result<(), DigError> {
-        if let Some((key, answer)) = self.last
-            && key == (block, kind)
-        {
+        if self.last.as_ref().is_none_or(|(b, _)| *b != block) {
+            self.last = Some((block, Vec::new()));
+        }
+        let (_, answers) = self.last.as_mut().expect("set just above");
+        if let Some(&(_, answer)) = answers.iter().find(|(k, _)| *k == kind) {
             return answer;
         }
         let reaches = self.reaches.get_or_insert_with(|| sim.reaches());
         let answer = sim.check_order_with(block, kind, reaches);
-        self.last = Some(((block, kind), answer));
+        answers.push((kind, answer));
         answer
     }
 
@@ -89,6 +96,8 @@ mod tests {
                     OrderKind::Dig,
                     OrderKind::DigDown,
                     OrderKind::RampDown(terrier_sim::Dir::PlusX),
+                    OrderKind::RampDown(terrier_sim::Dir::MinusZ),
+                    OrderKind::RampUp(terrier_sim::Dir::PlusZ),
                 ] {
                     assert_eq!(
                         cache.check(sim, p, kind),

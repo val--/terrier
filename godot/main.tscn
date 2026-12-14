@@ -82,15 +82,10 @@ theme_override_constants/outline_size = 6
 theme_override_constants/shadow_offset_y = 2
 
 [node name="Message" type="Label" parent="HUD"]
-anchors_preset = 7
-anchor_left = 0.5
-anchor_top = 1.0
-anchor_right = 0.5
-anchor_bottom = 1.0
-offset_left = -300.0
-offset_top = -60.0
-offset_right = 300.0
-offset_bottom = -24.0
+offset_left = 340.0
+offset_top = 660.0
+offset_right = 940.0
+offset_bottom = 696.0
 horizontal_alignment = 1
 theme_override_colors/font_outline_color = Color(0.13, 0.17, 0.22, 0.85)
 theme_override_colors/font_shadow_color = Color(0.13, 0.17, 0.22, 0.35)

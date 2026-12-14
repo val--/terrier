@@ -134,6 +134,8 @@ func _samples(level: int) -> Dictionary:
 			if not hit.hit or hit.normal != Vector3i.UP or not _same_block(at, hit.block):
 				continue
 			if hit.block.y == level:
+				if hit.ramp != Vector3i.ZERO:
+					continue  # the level's own ramps are not cut: no cap
 				caps.append(at)
 				cap_blocks[hit.block] = at
 			elif hit.block.y == level - 1:

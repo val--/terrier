@@ -7,9 +7,15 @@
 //! (each vertex carries its block's level) and cuts the level's own blocks at the cut height,
 //! and a cap mesh closes the cut blocks with a dark top (`mesher::build_caps`). One extra draw
 //! call (plus its shadow). Whole-world mode (the default) is the plain material, as before.
-//! The cut style (`cut_style.rs`, `set_cut_style`) picks the caps' colour, contour and ramp
-//! marks, the floor grid and depth fade of the cut shader, and the depth marks written over
+//! The cut style (`cut_style.rs`, `set_cut_style`) picks the caps' colour and contour, the floor
+//! grid and depth fade of the cut shader, and the depth marks written over
 //! narrow deep openings (`mesher::deep_openings`, one `Label3D` each).
+//!
+//! The ramp tools' hover preview (`set_ramp_preview`): the chunks around the hovered block and
+//! the caps are meshed from a copy of the world with the order done (`world_with_carves`), so the
+//! future ramp stands in the space it will occupy, with the walls the order would bare around it,
+//! cut by the level like any ramp; main.gd lays a translucent yellow wedge over it. Queued orders
+//! do not change the terrain: it shows the world as it is (main.gd marks them).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -23,24 +29,25 @@ use godot::classes::{
     ShaderMaterial, StandardMaterial3D,
 };
 use godot::prelude::*;
-use terrier_sim::ChunkPos;
+use terrier_sim::{BlockKind, ChunkPos, Dir, Pos, World};
 
 use crate::bridge::TerrierSim;
 use crate::cut_style::{self, CutStyle};
 use crate::mesher::{self, CUT_HEIGHT};
-use crate::tool::picked_side;
 use crate::{dict, dir_vector, ramp_vector, to_v3i};
 
 /// The chunk material in level mode: `StandardMaterial3D` with sRGB vertex colours and roughness
 /// 0.95 (the whole-world material), plus the cut, and the cut style's floor grid and depth fade
 /// (`CutStyle::grid`, `CutStyle::depth_fade`; both off in the current style). `UV.x` is the
-/// vertex's block level.
+/// vertex's block level, `UV.y` 1 on a ramp's faces (`mesher::MeshData::ramps`).
 const CUT_SHADER: &str = r#"
 shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 
 // Blocks above `level` are dropped whole: their faces collapse to a point, so they cost no
-// fragments and cast no shadow. The faces left are cut at the height `cut_y`.
+// fragments and cast no shadow. The faces left are cut at the height `cut_y`, but for those of
+// the level's own ramps: their low end is on the level's floor, they lead up out of it, so they
+// stay whole (the caps add their sides that cut blocks hid, `mesher::build_caps`).
 uniform float level = 0.0;
 uniform float cut_y = 0.4;
 // Tile lines on the floors (the tops of the blocks one level down and lower): how much they
@@ -58,6 +65,7 @@ uniform vec3 cool = vec3(1.0);
 
 varying vec3 world_pos;
 varying float floor_top;
+varying float whole;
 
 void vertex() {
 	if (UV.x > level + 0.5) {
@@ -65,6 +73,7 @@ void vertex() {
 	}
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	floor_top = (UV.x < level - 0.5 && NORMAL.y > 0.9) ? 1.0 : 0.0;
+	whole = (UV.y > 0.5 && abs(UV.x - level) < 0.5) ? 1.0 : 0.0;
 	if (!OUTPUT_IS_SRGB) {
 		COLOR.rgb = mix(pow((COLOR.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(2.4)),
 				COLOR.rgb * (1.0 / 12.92), lessThan(COLOR.rgb, vec3(0.04045)));
@@ -72,7 +81,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (world_pos.y > cut_y) {
+	if (world_pos.y > cut_y && whole < 0.5) {
 		discard;
 	}
 	vec3 albedo = COLOR.rgb;
@@ -96,6 +105,12 @@ void fragment() {
 }
 "#;
 
+/// Ramp orders shown done, as (target, rise): the hover preview's, if any.
+type Carves = Vec<(Pos, Dir)>;
+
+/// What the caps show in level mode: (level, world version, cut style, carves).
+type Cut = (i32, u64, CutStyle, Carves);
+
 #[derive(GodotClass)]
 #[class(base=Node3D)]
 pub struct TerrierView {
@@ -114,9 +129,15 @@ pub struct TerrierView {
     depth_marks: Vec<DepthBadge>,
     level_mode: bool,
     cut_style: CutStyle,
-    /// What the chunks and caps show: `None` the whole world, else (level, world version, cut
-    /// style).
-    shown_cut: Option<(i32, u64, CutStyle)>,
+    /// What the caps show: `None` the whole world, else the cut.
+    shown_cut: Option<Cut>,
+    /// The ramp preview asked for (`set_ramp_preview`): the block a ramp order would carve and
+    /// the direction the ramp would rise towards.
+    preview: Option<(Pos, Dir)>,
+    /// The carves the chunk meshes show, with the world version they were made for, and the
+    /// chunks meshed for them (to mesh again when they go).
+    shown_carves: (Carves, u64),
+    preview_chunks: Vec<ChunkPos>,
     base: Base<Node3D>,
 }
 
@@ -154,6 +175,9 @@ impl INode3D for TerrierView {
             level_mode: false,
             cut_style: CutStyle::default(),
             shown_cut: None,
+            preview: None,
+            shown_carves: (Vec::new(), 0),
+            preview_chunks: Vec::new(),
             base,
         }
     }
@@ -171,10 +195,29 @@ impl TerrierView {
         let start = Instant::now();
         let mut sim = self.sim.clone();
         let mut bridge = sim.bind_mut();
-        let chunks = bridge.take_changed_chunks();
+        let mut chunks = bridge.take_changed_chunks();
+        let version = bridge.world_version();
+        let carves: Carves = self.preview.into_iter().collect();
+        let wanted_cut = self
+            .level_mode
+            .then(|| (bridge.view_level(), version, self.cut_style, carves.clone()));
+        let carves_changed = (&carves, version) != (&self.shown_carves.0, self.shown_carves.1);
+        // The world as the chunks and caps show it: with the carves done. Copied only when
+        // something is to be meshed.
+        let needed = !chunks.is_empty() || carves_changed || wanted_cut != self.shown_cut;
+        let after = (needed && !carves.is_empty())
+            .then(|| world_with_carves(bridge.sim().world(), &carves));
+        let world = after.as_ref().unwrap_or(bridge.sim().world());
+        if carves_changed {
+            chunks.extend(self.preview_chunks.drain(..));
+            let cells: Vec<Pos> = carves.iter().flat_map(|&(p, _)| [p, p.up()]).collect();
+            self.preview_chunks = chunks_around(world, &cells);
+            chunks.extend(self.preview_chunks.iter().copied());
+            self.shown_carves = (carves, version);
+        }
         let override_material = self.override_material();
         for &chunk in &chunks {
-            let data = mesher::build_chunk(bridge.sim().world(), chunk);
+            let data = mesher::build_chunk(world, chunk);
             let mesh = to_array_mesh(&data, &self.material.clone().upcast());
             let mut node = match self.chunk_nodes.get(&chunk) {
                 Some(node) => node.clone(),
@@ -193,13 +236,10 @@ impl TerrierView {
             }
         }
         let usec = start.elapsed().as_micros() as i64;
-        let wanted = self
-            .level_mode
-            .then(|| (bridge.view_level(), bridge.world_version(), self.cut_style));
         let (mut cut_usec, mut caps) = (-1, 0);
-        if wanted != self.shown_cut {
+        if wanted_cut != self.shown_cut {
             let start = Instant::now();
-            caps = self.show_cut(bridge.sim().world(), wanted);
+            caps = self.show_cut(world, wanted_cut);
             cut_usec = start.elapsed().as_micros() as i64;
         }
         dict(&[
@@ -208,6 +248,19 @@ impl TerrierView {
             ("cut_usec", cut_usec.to_variant()),
             ("caps", caps.to_variant()),
         ])
+    }
+
+    /// The ramp tools' hover preview: with `on`, the chunks around `block` and the caps show the
+    /// world as a ramp order there would leave it, the ramp rising towards `rise` (a unit
+    /// horizontal Vector3i) and the block above cleared when solid; off, the world as it is.
+    /// Applied at the next `sync_terrain`. Nothing shows where the order could not be done.
+    #[func]
+    fn set_ramp_preview(&mut self, on: bool, block: Vector3i, rise: Vector3i) {
+        let dir = Dir::ALL.into_iter().find(|d| d.delta() == (rise.x, rise.z));
+        self.preview = match dir {
+            Some(d) if on => Some((Pos::new(block.x, block.y, block.z), d)),
+            _ => None,
+        };
     }
 
     /// Level mode: the world cut at the shared level (`TerrierSim.view_level`), or the whole
@@ -274,9 +327,10 @@ impl TerrierView {
     /// tool would do there: `{hit, block: Vector3i, normal: Vector3i, kind, ramp, order_rise,
     /// dig_error}`. `ramp`: the direction the block rises towards if it is a ramp, as a unit
     /// Vector3i, zero for a cube. `order_rise`: for the ramp tools, the direction the ramp the
-    /// order carves would rise towards (from the side pointed at, see `tool`), zero otherwise.
-    /// `dig_error`: empty if the order can be given. Cheap enough to call every frame: the check
-    /// is cached until the world, the orders or a dwarf's cell change.
+    /// order carves would rise towards (proposed by `TerrierSim::tool_order`, turned by R), zero
+    /// otherwise. `dig_error`: empty if the order can be given. Cheap enough to call every frame:
+    /// the checks are cached until the world, the orders or a dwarf's cell change. Picks the
+    /// world as it is, not the preview.
     #[func]
     fn pick(&mut self, origin: Vector3, direction: Vector3) -> VarDictionary {
         let dir = direction.normalized();
@@ -288,23 +342,10 @@ impl TerrierView {
             return dict(&[("hit", false.to_variant())]);
         };
         let b = hit.block;
-        // Where the ray meets the block's top (or the cut): the side it points at, if the hit
-        // is not on a side face.
-        let top = (b.y as f32 + 1.0).min(ceiling);
-        let t = if d[1].abs() > 1e-6 {
-            (top - o[1]) / d[1]
-        } else {
-            0.0
-        };
-        let side = picked_side(
-            (hit.normal.x, hit.normal.y, hit.normal.z),
-            o[0] + d[0] * t - b.x as f32,
-            o[2] + d[2] * t - b.z as f32,
-        );
-        let order = bridge.tool_kind().order(side);
+        let (order, check) = bridge.tool_order(b);
         let kind = format!("{:?}", bridge.sim().world().get(b));
         let ramp = ramp_vector(bridge.sim().world(), b);
-        let error = bridge.check_order(b, order).err();
+        let error = check.err();
         dict(&[
             ("hit", true.to_variant()),
             ("block", to_v3i(b).to_variant()),
@@ -328,17 +369,17 @@ impl TerrierView {
         self.level_mode.then(|| self.cut_material.clone())
     }
 
-    /// Shows `cut` (see `shown_cut`); returns the number of caps.
-    fn show_cut(&mut self, world: &terrier_sim::World, cut: Option<(i32, u64, CutStyle)>) -> i64 {
+    /// Shows `cut` (see `shown_cut`) of `world`; returns the number of caps.
+    fn show_cut(&mut self, world: &World, cut: Option<Cut>) -> i64 {
         if cut.is_some() != self.shown_cut.is_some() {
             let material = self.override_material();
             for node in self.chunk_nodes.values_mut() {
                 node.set_material_override(material.as_ref());
             }
         }
-        self.shown_cut = cut;
+        self.shown_cut = cut.clone();
         let mut caps = self.caps_node();
-        let Some((level, _, style)) = cut else {
+        let Some((level, _, style, _)) = cut else {
             caps.set_visible(false);
             self.show_depth_marks(&[], 0);
             return 0;
@@ -351,14 +392,15 @@ impl TerrierView {
         ] {
             self.cut_material.set_shader_parameter(name, &value);
         }
-        let data = mesher::build_caps(world, level, style);
-        // Every item is a quad; caps have alpha 1, the contour and ramp marks 0.
+        let mut data = mesher::build_caps(world, level, style);
+        // Every item is a quad; caps have alpha 1, the contour 0.
         let count = data
             .colors
             .iter()
             .step_by(4)
             .filter(|c| c[3] == 1.0)
             .count() as i64;
+        data.append(mesher::build_ramp_walls(world, level));
         let material: Gd<Material> = if style == CutStyle::Current {
             self.material.clone().upcast()
         } else {
@@ -468,6 +510,51 @@ impl DepthBadge {
     }
 }
 
+/// A copy of `world` with the ramp orders `carves` done one after another, each as the sim does
+/// it: the block above the target cleared when solid, the target turned into a ramp rising
+/// towards the rise, of its material cut into (`BlockKind::cut_into`). An order that cannot be
+/// done there is left out (the checks refuse those anyway). A whole copy: the world is small
+/// (48 x 24 x 48 blocks) and this runs only when the carves or the world change.
+fn world_with_carves(world: &World, carves: &[(Pos, Dir)]) -> World {
+    let mut after = world.clone();
+    for &(target, rise) in carves {
+        let head = target.up();
+        let kind = after.get(target);
+        let doable = after.in_bounds(head)
+            && kind.is_solid()
+            && after.ramp(target).is_none()
+            && after.is_full(target.down())
+            && (!after.get(head).is_solid() || after.ramp(head.up()).is_none());
+        if !doable {
+            continue;
+        }
+        if after.get(head).is_solid() {
+            after.set(head, BlockKind::Air);
+        }
+        after.set_ramp(target, kind.cut_into(), rise);
+    }
+    after
+}
+
+/// The chunks whose meshes change when `cells` change: theirs and their neighbours' (faces and
+/// ambient occlusion), as the sim reports changed chunks.
+fn chunks_around(world: &World, cells: &[Pos]) -> Vec<ChunkPos> {
+    let mut chunks = Vec::new();
+    for &c in cells {
+        for dy in -1..=1 {
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let p = c.offset(dx, dy, dz);
+                    if world.in_bounds(p) && !chunks.contains(&World::chunk_of(p)) {
+                        chunks.push(World::chunk_of(p));
+                    }
+                }
+            }
+        }
+    }
+    chunks
+}
+
 fn to_array_mesh(data: &mesher::MeshData, material: &Gd<Material>) -> Option<Gd<ArrayMesh>> {
     if data.indices.is_empty() {
         return None;
@@ -488,7 +575,8 @@ fn to_array_mesh(data: &mesher::MeshData, material: &Gd<Material>) -> Option<Gd<
     let levels = PackedVector2Array::from(
         data.levels
             .iter()
-            .map(|&l| Vector2::new(l, 0.0))
+            .zip(&data.ramps)
+            .map(|(&l, &r)| Vector2::new(l, r))
             .collect::<Vec<_>>(),
     );
     let mut arrays = VarArray::new();

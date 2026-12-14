@@ -14,7 +14,6 @@ use terrier_sim::{Activity, Dir, ObjectKind, Pos};
 
 use crate::bridge::TerrierSim;
 use crate::slice::{self, CELL_PX};
-use crate::tool::nearest_side;
 use crate::{dict, dir_vector, ramp_vector, to_v3i};
 
 const CELL: f32 = CELL_PX as f32;
@@ -215,8 +214,7 @@ impl TerrierSlice {
     /// there: `{hit, cell: Vector2i, block: Vector3i, kind, ramp, order_rise, depth, dig_error}`.
     /// The block is the one a click there orders on: the cell's wall, else the block below it.
     /// `depth` is how many levels below the shown level the block is: 0 a wall (or a ramp on the
-    /// level), 1 the floor, more a drop. `ramp` and `order_rise` as in `TerrierView.pick`; for
-    /// `order_rise` the side pointed at is the edge of the cell nearest to the point.
+    /// level), 1 the floor, more a drop. `ramp` and `order_rise` as in `TerrierView.pick`.
     #[func]
     fn pick(&mut self, local: Vector2) -> VarDictionary {
         let at = local / CELL;
@@ -226,11 +224,10 @@ impl TerrierSlice {
         let Some(block) = slice::seen_block(bridge.sim().world(), level, cell.x, cell.y) else {
             return dict(&[("hit", false.to_variant())]);
         };
-        let side = nearest_side(at.x - cell.x as f32, at.y - cell.y as f32);
-        let order = bridge.tool_kind().order(side);
+        let (order, check) = bridge.tool_order(block);
         let kind = format!("{:?}", bridge.sim().world().get(block));
         let ramp = ramp_vector(bridge.sim().world(), block);
-        let error = bridge.check_order(block, order).err();
+        let error = check.err();
         dict(&[
             ("hit", true.to_variant()),
             ("cell", cell.to_variant()),

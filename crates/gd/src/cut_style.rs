@@ -1,12 +1,11 @@
 //! How the 3D level cutaway draws the cut: `B` (the default), `A`, or `Current`, the look before
 //! the cut styles (caps in the 2D map's wall colour). Key F5 cycles them, `--cut-style=` picks one.
-//! Engine-free: the cap colour, contour and ramp marks go into the cap mesh
+//! Engine-free: the cap colour and contour go into the cap mesh
 //! (`mesher::build_caps`), the rest are the cut shader's settings and the deep-opening marks
 //! (`view3d.rs`). The whole world and the 2D map never change.
 //!
 //! - A: every cut block capped in one dark "inside the rock" colour, whatever its material, with
-//!   a solid white contour where the cut meets open space (openings, holes, tunnels), dashed on a
-//!   ramp's cut edge (where its slope shows): a dashed edge can be walked over, a solid one drops.
+//!   a solid white contour where the cut meets open space (openings, holes, tunnels).
 //! - B: A, plus a faint tile grid on the floors, a depth fade under the level's floor in distinct
 //!   steps (one, two, three or more levels down) for the terrain and the props standing on it,
 //!   and one depth badge on each hollow three or more levels deep.
@@ -23,8 +22,7 @@ pub enum CutStyle {
     B,
 }
 
-/// The contour drawn on a cap along each side that borders open space (dashed on a ramp's cut
-/// edge, `mesher::RAMP_DASH`).
+/// The contour drawn on a cap along each side that borders open space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rim {
     /// Width in blocks.

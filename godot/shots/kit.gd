@@ -21,6 +21,8 @@ var stairs_top := Vector3i.ZERO
 var stairs_dir := Vector3i.ZERO
 ## Where cut_styles.gd saves the cut style comparison (`--cut-style-sheets=<dir>`); empty: none.
 var style_dir := ""
+## Where ramp_preview.gd saves the ramp review shots (`--ramp-preview-shots=<dir>`); empty: none.
+var ramp_dir := ""
 ## Feel bursts: the last dig_hit event, game seconds since the burst began, and when the first
 ## impact during it was shown (-1 before). Tracked from `track_impacts` on.
 var last_hit := {}
@@ -236,9 +238,24 @@ func burst(name: String, block: Vector3i, hit: int, lead: float, count: int, wid
 	return true
 
 
+## With a ramp tool on a hovered block: presses R until the ramp rises towards `rise`, at most a
+## full turn. False after failing.
+func turn_ramp_to(rise: Vector3i, what: String) -> bool:
+	for i in 4:
+		if main.hover.get("order_rise") == rise:
+			return true
+		key(KEY_R)
+		await seconds(0.2)
+	if main.hover.get("order_rise") == rise:
+		return true
+	return fail("%s: R does not turn the ramp to rise %s (it rises %s: %s)" % [what, rise,
+		main.hover.get("order_rise"), main.hover.get("dig_error")])
+
+
 ## Frames left to right, top to bottom, 4 px apart, small crops enlarged (nearest) to at least
-## 480 px wide; frame `mark` framed in orange.
-func save_sheet(name: String, frames: Array[Image], mark: int) -> void:
+## 480 px wide; frame `mark` framed in orange. Saved as `<name>_sheet.png` in the output folder,
+## or at `path`.
+func save_sheet(name: String, frames: Array[Image], mark: int, path := "") -> void:
 	var zoom := maxi(1, ceili(480.0 / frames[0].get_width()))
 	var w := frames[0].get_width() * zoom
 	var h := frames[0].get_height() * zoom
@@ -254,5 +271,6 @@ func save_sheet(name: String, frames: Array[Image], mark: int) -> void:
 		var tile := frames[i].duplicate() as Image
 		tile.resize(w, h, Image.INTERPOLATE_NEAREST)
 		sheet.blit_rect(tile, Rect2i(Vector2i.ZERO, Vector2i(w, h)), at)
-	var path := out_dir.path_join(name + "_sheet.png")
+	if path.is_empty():
+		path = out_dir.path_join(name + "_sheet.png")
 	print("shots: saved %s (%s)" % [path, error_string(sheet.save_png(path))])

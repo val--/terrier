@@ -243,14 +243,15 @@ pub enum OrderKind {
     /// The same, for a floor block only (open air above it): a hole or a channel. A dwarf digs it
     /// from a neighbouring cell, never from the cell on it (blocks and dwarves do not fall).
     DigDown,
-    /// Turns a block at a dwarf's foot level into a ramp of its material rising towards the
-    /// direction, away from him: he works from its low end, on the same level (or from a ramp
-    /// leading up to it), and walks up it afterwards. The block above it is dug out first
-    /// (headroom), as part of the same order.
+    /// Turns a block at a dwarf's foot level into a ramp of its material (`BlockKind::cut_into`:
+    /// grass gives dirt) rising towards the direction, away from him: he works from its low end,
+    /// on the same level (or from a ramp leading up to it), and walks up it afterwards. The block
+    /// above it is dug out first (headroom), as part of the same order.
     RampUp(Dir),
-    /// Turns a block at a dwarf's floor level into a ramp of its material rising towards the
-    /// direction, towards him: he works from its high end, one level up (or from a ramp leading
-    /// down to it), and walks down it afterwards. The block above it is dug out first.
+    /// Turns a block at a dwarf's floor level into a ramp of its material (`cut_into`) rising
+    /// towards the direction, towards him: he works from its high end, one level up (or from a
+    /// ramp leading down to it), and walks down it afterwards. The block above it is dug out
+    /// first.
     RampDown(Dir),
 }
 
@@ -964,7 +965,7 @@ impl Sim {
                             *hits = 0;
                         } else {
                             let to = match job.kind.ramp() {
-                                Some(rise) => Block::ramp(self.world.get(block), rise),
+                                Some(rise) => Block::ramp(self.world.get(block).cut_into(), rise),
                                 None => Block::AIR,
                             };
                             self.set_block(block, to, report);
@@ -1168,7 +1169,7 @@ fn world_after(world: &World, orders: &[(Pos, OrderKind)]) -> (World, Vec<Pos>) 
         }
         for p in order_blocks(&after, target, kind) {
             let to = match kind.ramp() {
-                Some(rise) if p == target => Block::ramp(after.get(p), rise),
+                Some(rise) if p == target => Block::ramp(after.get(p).cut_into(), rise),
                 _ => Block::AIR,
             };
             set_block(&mut after, p, to);
