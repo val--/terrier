@@ -83,6 +83,14 @@ impl TerrierSim {
         }
     }
 
+    /// Starts a new game on the same seed with `count` dwarves (at least one).
+    #[func]
+    fn set_dwarf_count(&mut self, count: i64) {
+        let count = usize::try_from(count).expect("a dwarf count is not negative");
+        self.sim = Sim::with_dwarves(self.seed as u64, count);
+        self.reset_view_state();
+    }
+
     /// Runs the ticks due for `delta` seconds and returns their events as dictionaries with a
     /// `type` key: `dig_hit`, `order_completed`, `order_failed`. A `dig_hit` also says how to
     /// show it: the struck `face` (outward normal), the block's `kind` and its side and top
@@ -574,7 +582,9 @@ fn event_dict(event: &Event, sim: &Sim, changed: &[BlockChange]) -> Option<VarDi
             ("target", to_v3i(target).to_variant()),
             ("reason", reason.to_string().to_variant()),
         ]),
-        Event::OrderStarted { .. } | Event::ActivityChanged { .. } => return None,
+        Event::OrderStarted { .. } | Event::TaskReleased { .. } | Event::ActivityChanged { .. } => {
+            return None;
+        }
     })
 }
 

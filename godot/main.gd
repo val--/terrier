@@ -42,6 +42,9 @@ const CUT_STYLES := {
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := Color(0.08, 0.1, 0.13)
 
+## One view per sim dwarf, by index. The first is `dwarf`: the camera follows him (F) and the
+## dig effects (dig_feel.gd) play on his hits.
+var dwarves: Array[DwarfView] = []
 var dwarf: DwarfView
 ## The level gauge under the level line (cut styles A and B, level cut on).
 var gauge: LevelGauge
@@ -70,15 +73,31 @@ var _tools: Array = []
 
 
 func _ready() -> void:
+	# --dwarves=N starts with N dwarves (3 by default); the scripted shots film one.
+	var filming := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--shots="))
+	var dwarf_count := 1 if filming else 0
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--dwarves="):
+			dwarf_count = arg.trim_prefix("--dwarves=").to_int()
+			if dwarf_count < 1:
+				printerr("--dwarves takes a number of dwarves, 1 or more")
+				get_tree().quit(1)
+				return
+	if dwarf_count > 0:
+		sim.set_dwarf_count(dwarf_count)
 	var i := 0
 	for o in sim.objects():
 		var node := Props.tree(i) if o.kind == "tree" else Props.boulder(i)
 		node.position = o.position
 		$Props.add_child(node)
 		i += 1
-	dwarf = DwarfView.new()
-	dwarf.sim = sim
-	add_child(dwarf)
+	for index in sim.dwarf_count():
+		var view := DwarfView.new()
+		view.sim = sim
+		view.index = index
+		add_child(view)
+		dwarves.append(view)
+	dwarf = dwarves[0]
 	feel = DigFeel.new()
 	feel.sim = sim
 	feel.dwarf = dwarf
@@ -169,18 +188,19 @@ func _process(delta: float) -> void:
 	for e in events:
 		match e.type:
 			"dig_hit":
-				dwarf.on_dig_hit(e)
+				dwarves[e.dwarf].on_dig_hit(e)
 			"order_completed":
 				_refresh_markers()
 			"order_failed":
 				_say("Order dropped: %s" % e.reason, false)
 				_refresh_markers()
 	if not view_2d:
-		dwarf.follow_sim()
-		var f := sim.dwarf_facing(0)
-		dwarf.rotation.y = lerp_angle(dwarf.rotation.y, atan2(f.x, f.z), minf(1.0, 12.0 * delta))
-		# Above the cut (on a higher level, or climbing onto one), the dwarf is cut away too.
-		dwarf.visible = not _level_cut() or dwarf.position.y < sim.view_level() + 0.99
+		for view in dwarves:
+			view.follow_sim()
+			var f := sim.dwarf_facing(view.index)
+			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, 12.0 * delta))
+			# Above the cut (on a higher level, or climbing onto one), a dwarf is cut away too.
+			view.visible = not _level_cut() or view.position.y < sim.view_level() + 0.99
 	start = Time.get_ticks_usec()
 	_update_hover(get_viewport().get_mouse_position())
 	hover_usec = Time.get_ticks_usec() - start

@@ -347,8 +347,8 @@ fn a_trap_made_since_the_order_was_given_fails_it_when_taken() {
     // The trapping order is put in the queue through a save edit (it is refused up front).
     let sim = Sim::with_world(1, pocket_world(), &[POCKET]);
     let mut json: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
-    json["sim"]["orders"] = serde_json::json!([
-        {"id": 5, "target": {"x": 3, "y": 4, "z": 2}, "kind": "Dig"}
+    json["sim"]["tasks"] = serde_json::json!([
+        {"id": 5, "target": {"x": 3, "y": 4, "z": 2}, "kind": "Dig", "priority": 4}
     ]);
     let mut sim = Sim::load_json(&json.to_string()).unwrap();
     let evs = events(&[sim.tick()]);
@@ -393,7 +393,7 @@ fn saves_keep_ramp_orders_and_jobs_and_continue_identically() {
         "saved mid-dig"
     );
     let json = sim.save_json();
-    assert!(json.contains("\"format\":3") && json.contains("RampUp") && json.contains("RampDown"));
+    assert!(json.contains("\"format\":4") && json.contains("RampUp") && json.contains("RampDown"));
     let mut loaded = Sim::load_json(&json).unwrap();
     assert_eq!(loaded, sim);
     assert_eq!(loaded.save_json(), json);

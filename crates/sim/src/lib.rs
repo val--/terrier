@@ -10,8 +10,9 @@ pub use path::{
     CLIMB_DOWN_TICKS, CLIMB_UP_TICKS, MoveKind, RAMP_DOWN_TICKS, RAMP_UP_TICKS, STEP_TICKS,
 };
 pub use sim::{
-    Activity, BlockChange, DIG_HIT_TICKS, DigError, DigOrder, Dwarf, DwarfId, Event, FixedClock,
-    LoadError, Movement, OrderId, OrderKind, SAVE_FORMAT, Sim, TICKS_PER_SECOND, TickReport,
+    Activity, BlockChange, DIG_HIT_TICKS, DigError, Dwarf, DwarfId, Event, FixedClock, LoadError,
+    Movement, OrderId, OrderKind, Priority, SAVE_FORMAT, START_DWARVES, Sim, TICKS_PER_SECOND,
+    Task, TickReport, Why,
 };
 pub use world::{
     Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, ObjectKind, Pos, RayHit, Shape, World, WorldObject,

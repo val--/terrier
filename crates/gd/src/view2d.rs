@@ -163,7 +163,7 @@ impl INode2D for TerrierSlice {
                     .done();
                 dot(&mut canvas, c + f * 0.62 * CELL, 0.1, 0xc8ccd4, depth);
             }
-            // Bigger than a tree trunk's footprint so the one dwarf is easy to spot.
+            // Bigger than a tree trunk's footprint so a dwarf is easy to spot.
             blob(
                 &mut canvas,
                 c,

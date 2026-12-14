@@ -231,6 +231,7 @@ pub fn find_path(world: &World, start: Pos, goals: &[Pos]) -> Option<Vec<Pos>> {
 pub struct Reach {
     size: Pos,
     cells: Vec<bool>,
+    count: usize,
 }
 
 impl Reach {
@@ -243,18 +244,31 @@ impl Reach {
             .copied()
             .filter(|&p| world.in_bounds(p))
             .collect();
+        let mut count = 0;
         for &p in &stack {
+            count += usize::from(!cells[index(p)]);
             cells[index(p)] = true;
         }
         while let Some(p) = stack.pop() {
             for (n, _) in moves(world, p) {
                 if !cells[index(n)] {
                     cells[index(n)] = true;
+                    count += 1;
                     stack.push(n);
                 }
             }
         }
-        Self { size, cells }
+        Self { size, cells, count }
+    }
+
+    /// Number of cells reached.
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    /// Never true: the starts are reached (`new` is given at least one in the world).
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
     }
 
     /// Every cell reached.

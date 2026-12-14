@@ -1,0 +1,336 @@
+//! Several dwarves and the colony's task list: reservation, assignment by priority then
+//! proximity, the trap rule for every dwarf, the "why" of each dwarf, determinism.
+
+use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use terrier_sim::path::Reach;
+use terrier_sim::*;
+
+/// 16 x 12 x 16, rock up to `top`, so dwarves stand at `top + 1`.
+fn rock_world(top: i32) -> World {
+    let mut w = World::new(Pos::new(16, 12, 16));
+    for y in 0..=top {
+        for z in 0..16 {
+            for x in 0..16 {
+                w.set(Pos::new(x, y, z), BlockKind::Rock);
+            }
+        }
+    }
+    w
+}
+
+/// Flat ground at y = 3 with an island no one on the ground can climb onto: `ISLAND` on a
+/// two-high pillar (its top block grass, `PILLAR_TOP`), and `PEAK` one step up from it.
+fn island_world() -> World {
+    let mut w = rock_world(2);
+    w.set(Pos::new(5, 3, 2), BlockKind::Rock);
+    w.set(PILLAR_TOP, BlockKind::Grass);
+    for y in 3..=5 {
+        w.set(Pos::new(6, y, 2), BlockKind::Rock);
+    }
+    w
+}
+
+const PILLAR_TOP: Pos = Pos::new(5, 4, 2);
+const ISLAND: Pos = Pos::new(5, 5, 2);
+const PEAK: Pos = Pos::new(6, 6, 2);
+
+fn events(reports: &[TickReport]) -> Vec<Event> {
+    reports.iter().flat_map(|r| r.events.clone()).collect()
+}
+
+fn run_until_done(sim: &mut Sim, max: u32) -> Vec<TickReport> {
+    let mut reports = Vec::new();
+    while !sim.tasks().is_empty() {
+        assert!(
+            reports.len() < max as usize,
+            "tasks not done in {max} ticks"
+        );
+        reports.push(sim.tick());
+    }
+    reports
+}
+
+fn started(evs: &[Event]) -> Vec<(OrderId, DwarfId)> {
+    evs.iter()
+        .filter_map(|e| match *e {
+            Event::OrderStarted { order, dwarf } => Some((order, dwarf)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_task_is_reserved_by_one_dwarf_the_nearest() {
+    let mut sim = Sim::with_world(1, rock_world(2), &[Pos::new(2, 3, 2), Pos::new(12, 3, 2)]);
+    let order = sim.order_dig(Pos::new(10, 2, 2)).unwrap();
+    assert_eq!(sim.reserved_by(order), None);
+    let first = sim.tick();
+    assert_eq!(started(&first.events), vec![(order, DwarfId(1))]);
+    assert_eq!(sim.reserved_by(order), Some(DwarfId(1)));
+    assert_eq!(sim.dwarves()[0].why(), Why::NoTask);
+    assert_eq!(sim.dwarves()[0].why().to_string(), "inactif : aucune tâche");
+
+    let evs = events(&run_until_done(&mut sim, 200));
+    assert!(started(&evs).is_empty(), "taken once");
+    assert!(evs.contains(&Event::OrderCompleted {
+        order,
+        dwarf: DwarfId(1),
+        target: Pos::new(10, 2, 2)
+    }));
+    assert_eq!(
+        sim.dwarves()[0].pos,
+        Pos::new(2, 3, 2),
+        "the other stayed put"
+    );
+}
+
+#[test]
+fn priority_comes_before_proximity() {
+    let mut sim = Sim::with_world(1, rock_world(2), &[Pos::new(2, 3, 2)]);
+    let near = sim.order_dig(Pos::new(4, 2, 2)).unwrap();
+    let far = sim.order_dig(Pos::new(12, 2, 2)).unwrap();
+    assert!(sim.set_priority(far, Priority::MOST));
+    sim.tick();
+    assert_eq!(sim.reserved_by(far), Some(DwarfId(0)));
+    let why = sim.dwarves()[0].why();
+    assert_eq!(
+        why,
+        Why::Task {
+            order: far,
+            priority: Priority::MOST,
+            distance: 11,
+            digging: false
+        }
+    );
+    assert_eq!(
+        why.to_string(),
+        "va creuser (priorité 1, la plus proche : 11 blocs)"
+    );
+
+    let mut evs = events(&run_until_done(&mut sim, 400));
+    evs.retain(|e| matches!(e, Event::OrderCompleted { .. }));
+    let done: Vec<OrderId> = evs
+        .iter()
+        .map(|e| match e {
+            Event::OrderCompleted { order, .. } => *order,
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(done, vec![far, near]);
+    assert!(
+        !sim.set_priority(far, Priority::LEAST),
+        "done tasks are gone"
+    );
+    assert_eq!(Priority::new(0), None);
+    assert_eq!(Priority::new(8), None);
+}
+
+#[test]
+fn each_task_goes_to_its_nearest_idle_dwarf() {
+    let mut sim = Sim::with_world(1, rock_world(2), &[Pos::new(2, 3, 2), Pos::new(12, 3, 2)]);
+    let east = sim.order_dig(Pos::new(11, 2, 4)).unwrap();
+    let west = sim.order_dig(Pos::new(3, 2, 4)).unwrap();
+    sim.tick();
+    assert_eq!(sim.reserved_by(east), Some(DwarfId(1)));
+    assert_eq!(sim.reserved_by(west), Some(DwarfId(0)));
+}
+
+#[test]
+fn a_task_out_of_a_dwarfs_reach_goes_to_one_who_can_reach_it() {
+    let mut sim = Sim::with_world(1, island_world(), &[Pos::new(12, 3, 2), ISLAND]);
+    // Both nearer the island dwarf, who cannot get down.
+    let a = sim.order_dig(Pos::new(4, 2, 2)).unwrap();
+    let b = sim.order_dig(Pos::new(5, 2, 5)).unwrap();
+    sim.tick();
+    assert_eq!(sim.reserved_by(a), Some(DwarfId(0)));
+    assert_eq!(sim.reserved_by(b), None);
+    assert_eq!(sim.dwarves()[1].why(), Why::NoneReachable);
+    assert_eq!(
+        sim.dwarves()[1].why().to_string(),
+        "inactif : aucune tâche accessible"
+    );
+    run_until_done(&mut sim, 800);
+    assert_eq!(sim.dwarves()[1].pos, ISLAND);
+}
+
+#[test]
+fn a_dwarf_who_can_no_longer_reach_his_task_releases_it() {
+    let mut sim = Sim::with_world(1, island_world(), &[Pos::new(9, 3, 2), Pos::new(14, 3, 9)]);
+    let order = sim.order_dig(Pos::new(12, 2, 2)).unwrap();
+    sim.tick();
+    assert_eq!(sim.reserved_by(order), Some(DwarfId(0)));
+    // He finds himself on the island mid-walk (through a save edit: the trap rule keeps it from
+    // happening in play).
+    let mut json: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+    json["sim"]["dwarves"][0]["pos"] = serde_json::json!({"x": 5, "y": 5, "z": 2});
+    json["sim"]["dwarves"][0]["step"] = serde_json::Value::Null;
+    let mut sim = Sim::load_json(&json.to_string()).unwrap();
+    let released = sim.tick();
+    assert!(released.events.contains(&Event::TaskReleased {
+        order,
+        dwarf: DwarfId(0)
+    }));
+    assert_eq!(sim.reserved_by(order), None);
+    assert_eq!(sim.tasks().len(), 1, "the task stays");
+    assert_eq!(started(&sim.tick().events), vec![(order, DwarfId(1))]);
+    run_until_done(&mut sim, 400);
+}
+
+#[test]
+fn two_orders_harmless_alone_cannot_trap_together() {
+    // A roofed pocket (P1, P2) with a one-deep hole at each end: digging out either hole's floor
+    // leaves the other way out, digging both closes it.
+    let mut w = rock_world(5);
+    for x in 3..=6 {
+        w.set(Pos::new(x, 5, 2), BlockKind::Air);
+    }
+    w.set(Pos::new(4, 6, 2), BlockKind::Rock);
+    w.set(Pos::new(5, 6, 2), BlockKind::Rock);
+    let (west, east) = (Pos::new(3, 4, 2), Pos::new(6, 4, 2));
+    let mut sim = Sim::with_world(1, w, &[Pos::new(2, 6, 2), Pos::new(7, 6, 2)]);
+    assert_eq!(sim.check_order(west, OrderKind::Dig), Ok(()));
+    assert_eq!(sim.check_order(east, OrderKind::Dig), Ok(()));
+    let a = sim.order_dig(west).unwrap();
+    let b = sim.order_dig(east).unwrap();
+    // Both dwarves are idle at once; the second take sees the first job done too.
+    let first = sim.tick();
+    assert_eq!(started(&first.events), vec![(a, DwarfId(0))]);
+    assert!(first.events.contains(&Event::OrderFailed {
+        order: b,
+        target: east,
+        reason: DigError::WouldTrap
+    }));
+    run_until_done(&mut sim, 400);
+    let surface = Reach::new(sim.world(), &[Pos::new(2, 6, 2)]);
+    assert!(surface.contains(Pos::new(4, 5, 2)) && surface.contains(Pos::new(5, 5, 2)));
+}
+
+#[test]
+fn an_order_may_not_take_the_last_ground_of_any_dwarf() {
+    // The island dwarf's ground is ISLAND and PEAK: one of them may go, not both.
+    let sim = Sim::with_world(1, island_world(), &[Pos::new(3, 3, 2), ISLAND]);
+    assert_eq!(sim.check_dig(PILLAR_TOP), Ok(()));
+    let mut w = island_world();
+    w.set(Pos::new(6, 5, 2), BlockKind::Air);
+    w.set(Pos::new(6, 4, 2), BlockKind::Air);
+    w.set(Pos::new(6, 3, 2), BlockKind::Air);
+    let alone = Sim::with_world(1, w.clone(), &[Pos::new(3, 3, 2), ISLAND]);
+    assert_eq!(alone.check_dig(PILLAR_TOP), Err(DigError::WouldTrap));
+    // Without the island dwarf the same order is fine.
+    let ground_only = Sim::with_world(1, w, &[Pos::new(3, 3, 2)]);
+    assert_eq!(ground_only.check_dig(PILLAR_TOP), Ok(()));
+}
+
+#[test]
+fn the_last_hit_waits_until_no_dwarf_stands_on_the_block() {
+    // The island dwarf stands on the grass block dug from below; he cannot take the task, so he
+    // steps off onto PEAK (a 20-tick climb), and the digger holds his last hit until he is off.
+    let mut sim = Sim::with_world(1, island_world(), &[Pos::new(4, 3, 2), ISLAND]);
+    let order = sim.order_dig(PILLAR_TOP).unwrap();
+    let mut waited = false;
+    for _ in 0..60 {
+        sim.tick();
+        let [digger, other] = [&sim.dwarves()[0], &sim.dwarves()[1]];
+        if digger.why() == (Why::Waiting { order }) {
+            waited = true;
+            assert_eq!(other.why(), Why::StepAside);
+            assert_eq!(digger.activity(), Activity::Digging);
+        }
+        if sim.world().get(PILLAR_TOP) == BlockKind::Air {
+            assert_eq!(other.pos, PEAK, "dug only once he was off");
+            break;
+        }
+    }
+    assert!(waited, "the last hit was held");
+    assert_eq!(sim.world().get(PILLAR_TOP), BlockKind::Air);
+    assert!(sim.tasks().is_empty());
+}
+
+#[test]
+fn a_new_game_has_named_dwarves_next_to_each_other() {
+    let sim = Sim::new(42);
+    let d = sim.dwarves();
+    assert_eq!(d.len(), START_DWARVES);
+    let names: BTreeSet<&str> = d.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names.len(), d.len(), "{names:?}");
+    let region = Reach::new(sim.world(), &[d[0].pos]);
+    for (i, dwarf) in d.iter().enumerate() {
+        assert_eq!(dwarf.id, DwarfId(i as u32));
+        assert!(sim.world().is_standable(dwarf.pos) && region.contains(dwarf.pos));
+    }
+    assert_eq!(Sim::new(42).dwarves(), d);
+}
+
+#[test]
+fn load_rejects_a_task_reserved_twice_or_a_job_without_its_task() {
+    let mut sim = Sim::with_world(1, rock_world(2), &[Pos::new(2, 3, 2), Pos::new(4, 3, 4)]);
+    sim.order_dig(Pos::new(8, 2, 2)).unwrap();
+    sim.tick();
+    let json: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+    let taker = (0..2)
+        .find(|&i| !json["sim"]["dwarves"][i]["job"].is_null())
+        .unwrap();
+    let mut twice = json.clone();
+    twice["sim"]["dwarves"][1 - taker]["job"] = json["sim"]["dwarves"][taker]["job"].clone();
+    let mut orphan = json.clone();
+    orphan["sim"]["tasks"] = serde_json::json!([]);
+    for bad in [twice, orphan] {
+        assert!(matches!(
+            Sim::load_json(&bad.to_string()),
+            Err(LoadError::Inconsistent(_))
+        ));
+    }
+}
+
+/// The diggable rocks nearest the first dwarf, `n` of them, as the order tool would allow now.
+fn diggable_rocks(sim: &Sim, n: usize) -> Vec<Pos> {
+    let s = sim.world().size();
+    let d = sim.dwarves()[0].pos;
+    let mut rocks: Vec<(i32, Pos)> = (1..s.y)
+        .flat_map(|y| (0..s.z).flat_map(move |z| (0..s.x).map(move |x| Pos::new(x, y, z))))
+        .filter(|&p| sim.world().get(p) == BlockKind::Rock)
+        .map(|p| ((p.x - d.x).abs() + (p.y - d.y).abs() + (p.z - d.z).abs(), p))
+        .collect();
+    rocks.sort();
+    let mut picked = Vec::new();
+    for (_, p) in rocks {
+        if picked.len() == n {
+            break;
+        }
+        if sim.check_dig(p).is_ok() {
+            picked.push(p);
+        }
+    }
+    picked
+}
+
+#[test]
+fn the_same_seed_and_orders_at_the_same_ticks_replay_identically() {
+    let play = || {
+        let mut sim = Sim::new(7);
+        let mut log = Vec::new();
+        for t in 0..900 {
+            if t == 0 || t == 120 {
+                for p in diggable_rocks(&sim, 4) {
+                    let id = sim.order_dig(p).unwrap();
+                    if t == 120 {
+                        sim.set_priority(id, Priority::MOST);
+                    }
+                }
+            }
+            log.push(sim.tick());
+        }
+        let mut hash = DefaultHasher::new();
+        sim.save_json().hash(&mut hash);
+        (hash.finish(), log, sim)
+    };
+    let (a, log_a, sim) = play();
+    let (b, log_b, _) = play();
+    assert_eq!(a, b, "state hash after 900 ticks");
+    assert_eq!(log_a, log_b);
+    let workers: BTreeSet<DwarfId> = started(&events(&log_a)).into_iter().map(|s| s.1).collect();
+    assert!(workers.len() >= 2, "several dwarves worked: {workers:?}");
+    assert!(sim.tasks().is_empty(), "every task done or failed");
+}

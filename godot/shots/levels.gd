@@ -106,7 +106,7 @@ func run() -> bool:
 	kit.click(pos)
 	await kit.seconds(0.2)
 	print("shots: levels, trap: %s" % main.message.text)
-	if main.message.text != "Can't dig: the dwarf would be cut off from ground he can reach now":
+	if main.message.text != "Can't dig: a dwarf would be cut off from ground he can reach now":
 		return kit.fail("level shots: the trap order was not refused with its reason")
 	await kit.shot("29f_trap_refused")
 

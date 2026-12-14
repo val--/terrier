@@ -379,7 +379,7 @@ fn queued_orders_run_one_after_another() {
     let mut sim = flat_sim();
     let a = sim.order_dig(Pos::new(5, 2, 2)).unwrap();
     let b = sim.order_dig(Pos::new(2, 2, 6)).unwrap();
-    assert_eq!(sim.pending_orders().count(), 2);
+    assert_eq!(sim.tasks().len(), 2);
     let evs = events(&run(&mut sim, 300));
     let completed: Vec<OrderId> = evs
         .iter()
@@ -400,7 +400,7 @@ fn order_made_impossible_before_it_starts_fails_with_an_event() {
     let a = sim.order_dig(Pos::new(6, 2, 2)).unwrap();
     // Re-ordering the same block is refused up front, so build the case through a save edit:
     let mut json: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
-    let orders = json["sim"]["orders"].as_array_mut().unwrap();
+    let orders = json["sim"]["tasks"].as_array_mut().unwrap();
     let mut dup = orders[0].clone();
     dup["id"] = serde_json::json!(99);
     orders.push(dup);
@@ -436,7 +436,9 @@ fn save_load_round_trip_mid_dig_continues_identically() {
     {}
     sim.tick();
     assert!(
-        sim.dwarves()[0].ticks_to_next_hit().is_some(),
+        sim.dwarves()
+            .iter()
+            .any(|d| d.ticks_to_next_hit().is_some()),
         "saved mid-dig"
     );
 
@@ -461,12 +463,15 @@ fn load_rejects_bad_saves() {
         Sim::load_json(&json.to_string()),
         Err(LoadError::UnsupportedFormat(999))
     ));
-    // Format 2 (orders without a kind) is refused by its number, before anything else is read.
-    json["format"] = serde_json::json!(2);
-    assert!(matches!(
-        Sim::load_json(&json.to_string()),
-        Err(LoadError::UnsupportedFormat(2))
-    ));
+    // Formats 2 (orders without a kind) and 3 (one dwarf, an order queue) are refused by their
+    // number, before anything else is read.
+    for old in [2, 3] {
+        json["format"] = serde_json::json!(old);
+        assert!(matches!(
+            Sim::load_json(&json.to_string()),
+            Err(LoadError::UnsupportedFormat(v)) if v == old
+        ));
+    }
     json["format"] = serde_json::json!(SAVE_FORMAT);
     json["sim"]["world"]["blocks"].as_array_mut().unwrap().pop();
     assert!(matches!(

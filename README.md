@@ -3,7 +3,8 @@
 Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
 
 - `crates/sim` (`terrier-sim`): the simulation, plain Rust, no engine types. World grid,
-  generation, dwarves, pathfinding, dig orders, fixed ticks, save/load. Tested with `cargo test`.
+  generation, dwarves, pathfinding, the task list of dig orders, fixed ticks, save/load. Tested
+  with `cargo test`.
 - `crates/gd` (`terrier-gd`): the Godot extension (godot-rust / gdext), three classes.
   `TerrierSim` (`bridge.rs`) owns the sim and is shared by both views: runs ticks from frame
   time, gives orders, answers dig checks, interpolates dwarf poses, keeps what changed until a
@@ -44,6 +45,7 @@ cargo test --release -p terrier-sim --test timing -- --ignored --nocapture   # h
 cargo build
 godot --headless --path godot --import   # first time, or after adding a class_name script
 godot --path godot                       # play
+godot --path godot -- --dwarves=50       # play with 50 dwarves (3 by default)
 godot --path godot -e                    # editor
 ```
 
@@ -62,7 +64,7 @@ it is a wedge, and so is a dig marker). Keys 1 to 4 pick the tool, shown lit in 
 left, for both views: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
 the order tools"). Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
-off), F5 the style of the 3D level cut (see "Levels and the order tools"). In 3D, Q / E rotate the camera by 90° and F follows the dwarf (the view glides after him;
+off), F5 the style of the 3D level cut (see "Levels and the order tools"). In 3D, Q / E rotate the camera by 90° and F follows the first dwarf (the view glides after him;
 panning stops it, rotating and zooming do not). The view opens at zoom 24 (`camera_rig.gd`
 `ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
 map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
@@ -197,13 +199,15 @@ on a cut, and on the map it is the edge of the cell nearest the cursor. A ramp d
 that side, a ramp up away from it. The highlight is the wedge the order would make, rising the way
 it would, in both views.
 
-Trap rule: an order is refused ("the dwarf would be cut off from ground he can reach now") when,
-from the spot he would work from, the world after it no longer lets him reach every cell he can
-reach now that is still ground to stand on. That covers digging away the way back (a two-deep
-hole between him and the stairs, a ramp he came down), and also cutting off empty ground from
-him, which is refused too (a deliberate simplification: it is one rule, and it never leaves a
-dwarf stranded). It is checked when the order is given and again when a dwarf takes it (the order
-then fails with the same reason).
+Trap rule: an order is refused ("a dwarf would be cut off from ground he can reach now") when, for
+any dwarf, the world after it no longer lets him walk between all the cells he can walk between
+now that are still ground to stand on, or leaves him none. That covers digging away the way back
+(a two-deep hole between him and the stairs, a ramp he came down), and also cutting off empty
+ground from him, which is refused too (a deliberate simplification: it is one rule, and it never
+leaves a dwarf stranded). Dwarves who can walk to each other share one check (`Sim::reaches` gives
+one region per such group). It is checked when the order is given, and again when a dwarf takes
+the task, then with every task other dwarves are working on done too: they dig at the same time,
+and two orders each harmless alone can trap together (the task then fails with the same reason).
 
 ## Performance
 
@@ -295,6 +299,8 @@ level to the dwarf (`29l`), then L back to the whole world:
 ```sh
 tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots"
 ```
+
+The shots film one dwarf, so `--shots` starts the game with one (`--dwarves=N` overrides it).
 
 Before all of these, on the untouched world, the run shoots the level cut at the opening view in
 each cut style (`shots/readability.gd`: `00_readability_level5_<style>` two levels under the
@@ -1013,9 +1019,25 @@ Not in the sim yet. The two parts have different owners:
   (a hit count per block, one `OrderCompleted`). Any order that would leave the dwarf unable to
   reach ground he reaches now is refused (`WouldTrap`, see "Trap rule").
 - Hits land every 6 ticks; grass takes 2, dirt 3, rock 5. Blocks do not fall.
+- Dwarves and tasks: a new game has 3 dwarves (`START_DWARVES`) on the cells nearest the spawn,
+  each with an id and a name drawn from the seed; everything about a dwarf is in his `Dwarf`
+  (so he can later leave for another game). An order becomes a task in the colony's list
+  (`Sim::tasks`) at priority 4, from 1 (most urgent) to 7 (`Sim::set_priority`). Each tick, idle
+  dwarves take free tasks: every (idle dwarf, free task) pair is ranked by priority, then the
+  Manhattan distance from the dwarf to the block, then task and dwarf id, and taken in that order,
+  each dwarf and task once (`OrderStarted`: the task is reserved by that dwarf's job). A dwarf with
+  no free spot to work from where he can walk skips the task, which goes to the next dwarf or
+  waits; a task whose blocks no longer allow it, or that would trap a dwarf, fails
+  (`OrderFailed`). A dwarf who finds his way cut mid-walk releases his task (`TaskReleased`). A
+  spot on a block another task changes is not free. Nobody stands on a block when it goes: the
+  digger holds the last hit while a dwarf stands on it or moves onto it, and an idle dwarf on such
+  a block steps off. `Dwarf::why` says what he does and why, as data with a French line
+  (`creuse (priorité 4, la plus proche : 3 blocs)`, `inactif : aucune tâche accessible`); the view
+  does not show it yet. Same seed and same orders at the same ticks give the same state.
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`) with a format number checked on load:
-  format 3 (`SAVE_FORMAT`; blocks are one number, material plus 4 times the shape: 0 a cube, 1 to
-  4 a ramp's direction; orders and jobs keep their kind; the move in progress is saved with its
-  kind and elapsed ticks). Older formats are refused with `UnsupportedFormat`, as are air ramps
-  and ramps on nothing. `TickReport.changed_blocks` gives each change as the block before and
+  format 4 (`SAVE_FORMAT`; blocks are one number, material plus 4 times the shape: 0 a cube, 1 to
+  4 a ramp's direction; the dwarves, each with his name and job; the task list with priorities;
+  the move in progress is saved with its kind and elapsed ticks). Older formats are refused with
+  `UnsupportedFormat`, as are air ramps, ramps on nothing, a job whose task is missing and a task
+  reserved twice. `TickReport.changed_blocks` gives each change as the block before and
   after, so a carved ramp reports its material and shape.
