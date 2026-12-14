@@ -310,6 +310,7 @@ fn diggable_rocks(sim: &Sim, n: usize) -> Vec<Pos> {
 fn the_same_seed_and_orders_at_the_same_ticks_replay_identically() {
     let play = || {
         let mut sim = Sim::new(7);
+        let known_at_start = sim.known().count();
         let mut log = Vec::new();
         for t in 0..900 {
             if t == 0 || t == 120 {
@@ -322,6 +323,11 @@ fn the_same_seed_and_orders_at_the_same_ticks_replay_identically() {
             }
             log.push(sim.tick());
         }
+        // The save holds the known blocks too: the digs revealed the same ones.
+        assert!(
+            sim.known().count() > known_at_start,
+            "the digs revealed blocks"
+        );
         let mut hash = DefaultHasher::new();
         sim.save_json().hash(&mut hash);
         (hash.finish(), log, sim)

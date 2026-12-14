@@ -23,6 +23,8 @@ var stairs_dir := Vector3i.ZERO
 var style_dir := ""
 ## Where ramp_preview.gd saves the ramp review shots (`--ramp-preview-shots=<dir>`); empty: none.
 var ramp_dir := ""
+## Where unknown.gd saves the hidden underground review shots (`--unknown-shots=<dir>`); empty: none.
+var unknown_dir := ""
 ## Feel bursts: the last dig_hit event, game seconds since the burst began, and when the first
 ## impact during it was shown (-1 before). Tracked from `track_impacts` on.
 var last_hit := {}

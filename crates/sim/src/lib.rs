@@ -1,11 +1,13 @@
 //! Terrier simulation: an engine-free colony sim. No Godot types here; the view reads
 //! state and per-tick reports, and sends orders.
 
+pub mod known;
 pub mod path;
 pub mod sim;
 pub mod world;
 pub mod worldgen;
 
+pub use known::Known;
 pub use path::{
     CLIMB_DOWN_TICKS, CLIMB_UP_TICKS, MoveKind, RAMP_DOWN_TICKS, RAMP_UP_TICKS, STEP_TICKS,
 };

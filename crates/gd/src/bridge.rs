@@ -97,7 +97,7 @@ impl TerrierSim {
     }
 
     /// Runs the ticks due for `delta` seconds and returns their events as dictionaries with a
-    /// `type` key: `dig_hit`, `order_completed`, `order_failed`. A `dig_hit` also says how to
+    /// `type` key: `dig_hit`, `order_completed`, `order_failed`, `cavern_found` (`at`, `blocks`). A `dig_hit` also says how to
     /// show it: the struck `face` (outward normal), the block's `kind` and its side and top
     /// `color` / `top_color` (sRGB), known even when that hit broke the block.
     #[func]
@@ -646,6 +646,11 @@ fn event_dict(event: &Event, sim: &Sim, changed: &[BlockChange]) -> Option<VarDi
             ("type", "order_failed".to_variant()),
             ("target", to_v3i(target).to_variant()),
             ("reason", reason.to_string().to_variant()),
+        ]),
+        Event::CavernFound { at, blocks, .. } => dict(&[
+            ("type", "cavern_found".to_variant()),
+            ("at", to_v3i(at).to_variant()),
+            ("blocks", (blocks as i64).to_variant()),
         ]),
         Event::OrderStarted { .. } | Event::TaskReleased { .. } | Event::ActivityChanged { .. } => {
             return None;

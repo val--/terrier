@@ -12,7 +12,8 @@ extends Node
 ## Before all of them, on the untouched world, the readability of the level cut in each cut style
 ## (readability.gd, 00); with `--cut-style-sheets=<dir>`, after them, the cut style comparison
 ## scenes (cut_styles.gd). With `--ramp-preview-shots=<dir>`, only the ramp review shots
-## (ramp_preview.gd), on the untouched world. Shared helpers are in shots/kit.gd.
+## (ramp_preview.gd), on the untouched world; with `--unknown-shots=<dir>`, only the hidden
+## underground review shots (unknown.gd). Shared helpers are in shots/kit.gd.
 ## Quits with code 1 on failure. Refuses to run on a display other than X11, so it cannot open
 ## a window on a Wayland desktop by accident.
 
@@ -36,6 +37,8 @@ var out_dir := ""
 var style_dir := ""
 ## `--ramp-preview-shots=<dir>`: shoot only the ramp review shots there.
 var ramp_dir := ""
+## `--unknown-shots=<dir>`: shoot only the hidden underground review shots there.
+var unknown_dir := ""
 ## The kit and every scenario run so far, kept alive until the run quits: signal handlers they
 ## connected (impact tracking) must not outlive them.
 var _kept := []
@@ -60,12 +63,16 @@ func _run() -> void:
 	_kept.append(kit)
 	var scenarios := SCENARIOS.duplicate()
 	kit.ramp_dir = ramp_dir
+	kit.unknown_dir = unknown_dir
 	if not style_dir.is_empty():
 		DirAccess.make_dir_recursive_absolute(style_dir)
 		scenarios.append(load("res://shots/cut_styles.gd"))
 	if not ramp_dir.is_empty():
 		DirAccess.make_dir_recursive_absolute(ramp_dir)
 		scenarios = [load("res://shots/ramp_preview.gd")]
+	if not unknown_dir.is_empty():
+		DirAccess.make_dir_recursive_absolute(unknown_dir)
+		scenarios = [load("res://shots/unknown.gd")]
 	for scenario in scenarios:
 		var s: RefCounted = scenario.new(kit)
 		_kept.append(s)

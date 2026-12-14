@@ -3,7 +3,8 @@
 Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
 
 - `crates/sim` (`terrier-sim`): the simulation, plain Rust, no engine types. World grid,
-  generation, dwarves, pathfinding, the task list of dig orders, fixed ticks, save/load. Tested
+  generation, what the colony has seen of it (`known.rs`), dwarves, pathfinding, the task list of
+  dig orders, fixed ticks, save/load. Tested
   with `cargo test`.
 - `crates/gd` (`terrier-gd`): the Godot extension (godot-rust / gdext), three classes.
   `TerrierSim` (`bridge.rs`) owns the sim and is shared by both views: runs ticks from frame
@@ -354,6 +355,16 @@ runs off the screen:
 
 ```sh
 tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots" --ramp-preview-shots="$PWD/out/ramp-simple"
+```
+
+With `--unknown-shots=<dir>` instead, the run shoots only the hidden underground for review
+(`shots/unknown.gd`, seed 42, play zoom): the surface at game start (`c`), the level cut across
+the cavern south-east of the spawn before it is found (`a`, plain rock), and the same view right
+after a dig down from a trench opens onto it (`b`, with the HUD message), and `sheet.png`. It
+fails if that dig finds no cavern:
+
+```sh
+tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots" --unknown-shots="$PWD/out/unknown"
 ```
 
 `tools/xvfb-godot` runs Godot on a virtual X display with `--display-driver x11` and an
@@ -1067,10 +1078,33 @@ Not in the sim yet. The two parts have different owners:
   a block steps off. `Dwarf::why` says what he does and why, as data with a French line
   (`creuse (priorité 4, la plus proche : 3 blocs)`, `inactif : aucune tâche accessible`); the view
   does not show it yet. Same seed and same orders at the same ticks give the same state.
+- The hidden underground (`crates/sim/src/known.rs`). The colony, not each dwarf, knows a block
+  or not (`Sim::known`, one bit per block). A block is open when it is not a full cube. At the
+  start it knows the open space joined to the sky or to a dwarf, and the 26 blocks around each of
+  its cells. When a block is dug or carved, it and the 26 around it become known; an open block
+  among them that was unknown opens onto a cavern, and the cavern's whole open space and the
+  blocks around it become known at once, with an `Event::CavernFound` (its block next to the dig,
+  its open blocks, the dwarf and the order: the seed of the "why it happened" journal; the HUD
+  says `Discovery: a cavern (N blocks)`). So a dwarf never stands next to the unknown and every
+  block he can work on is known; no rule refuses an order on an unknown block, but none can be
+  reached. `Sim::world` is the world as the colony knows it, every unknown block a rock cube:
+  path search, reachability, task assignment and the trap rule plan on it, and the 3D view, the
+  level caps and the 2D map draw it, so nothing shows of a cavern until it is found (dirt deeper
+  than one block under open ground shows as rock too, until it is seen). The true world is kept
+  beside it; a reveal copies what is seen into `Sim::world` and lists it in
+  `TickReport.revealed`, whose chunks join `changed_chunks`.
+- Caverns (`worldgen::carve_caverns`, own random stream from the seed, so the surface, ramps and
+  props are unchanged): 40 tries pick a column and a height; at depth `d` under the surface a try
+  is kept with chance `(d - 2) / 16` and carves a flat ellipsoid of radius about `1.5 + d / 4`
+  across and `1 + d / 12` up, so deeper caverns are more frequent and larger. A cavern block keeps
+  2 solid blocks under the surface of its own and its 8 neighbouring columns, 2 blocks from the
+  world's sides and above the bedrock layer, so none is known at the start. Seed 42: 8 caverns,
+  1 332 blocks, one just south-east of the spawn, 3 levels under the meadow.
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`) with a format number checked on load:
-  format 4 (`SAVE_FORMAT`; blocks are one number, material plus 4 times the shape: 0 a cube, 1 to
-  4 a ramp's direction; the dwarves, each with his name and job; the task list with priorities;
-  the move in progress is saved with its kind and elapsed ticks). Older formats are refused with
-  `UnsupportedFormat`, as are air ramps, ramps on nothing, a job whose task is missing and a task
-  reserved twice. `TickReport.changed_blocks` gives each change as the block before and
+  format 5 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  times the shape: 0 a cube, 1 to 4 a ramp's direction; what the colony knows, `known`, a bitset of
+  64-bit words; the dwarves, each with his name and job; the task list with priorities; the move
+  in progress is saved with its kind and elapsed ticks; the world as known is rebuilt on load).
+  Older formats are refused with `UnsupportedFormat`, as are air ramps, ramps on nothing, a known
+  bitset of the wrong size, a job whose task is missing and a task reserved twice. `TickReport.changed_blocks` gives each change as the block before and
   after, so a carved ramp reports its material and shape.

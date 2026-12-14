@@ -5,6 +5,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::known::Known;
 use crate::path::{
     MoveKind, Reach, feet_position, find_path, move_between, moves, standing_position,
 };
@@ -384,6 +385,15 @@ pub enum Event {
         dwarf: DwarfId,
         activity: Activity,
     },
+    /// A dig opened onto space nobody had seen, a cavern: it and the blocks around it are known
+    /// now (see `known`). `at` is its block next to the dug one, `blocks` its open blocks; the
+    /// dwarf and his order are the cause.
+    CavernFound {
+        at: Pos,
+        blocks: u32,
+        dwarf: DwarfId,
+        order: OrderId,
+    },
 }
 
 /// A block that changed: dug out (to air) or carved (a cube to a ramp of the same material).
@@ -400,7 +410,10 @@ pub struct TickReport {
     pub tick: u64,
     pub events: Vec<Event>,
     pub changed_blocks: Vec<BlockChange>,
-    /// Chunks whose mesh must be rebuilt: the changed blocks' chunks and any chunk touching them
+    /// Blocks seen for the first time that look different now (unknown blocks look like rock):
+    /// a cavern and its walls when one is found.
+    pub revealed: Vec<Pos>,
+    /// Chunks whose mesh must be rebuilt: the changed and revealed blocks' chunks and any chunk touching them
     /// (face culling and corner shading look one block across chunk borders). Sorted, unique.
     pub changed_chunks: Vec<ChunkPos>,
     /// Dwarves whose `visual_pos` changed this tick.
@@ -413,6 +426,13 @@ pub struct TickReport {
 pub struct Sim {
     seed: u64,
     tick: u64,
+    /// The world as it is, unseen parts included.
+    truth: World,
+    /// Which blocks of `truth` the colony has seen.
+    known: Known,
+    /// The world as the colony knows it (`Known::masked`): every unknown block is rock. Dwarves
+    /// plan on it and the views draw it. Not saved: `load_json` rebuilds it.
+    #[serde(skip, default = "placeholder_world")]
     world: World,
     dwarves: Vec<Dwarf>,
     /// Every task not done or failed yet, reserved or not, oldest first.
@@ -422,8 +442,9 @@ pub struct Sim {
 
 /// 2: blocks are numbers with a shape (ramps), steps have a move kind. 3: orders and jobs have a
 /// kind (dig, dig down, ramp up, ramp down). 4: several dwarves with a name; orders are tasks
-/// with a priority, reserved by a dwarf's job.
-pub const SAVE_FORMAT: u32 = 4;
+/// with a priority, reserved by a dwarf's job. 5: what the colony has seen (`known`, a bitset)
+/// beside the true world (`truth`).
+pub const SAVE_FORMAT: u32 = 5;
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {
@@ -471,7 +492,7 @@ impl Sim {
     }
 
     /// A sim over a hand-built world (tests, scenarios), one dwarf per spawn, named from the seed.
-    /// Panics on a non-standable spawn.
+    /// The colony knows what `Known::at_start` gives. Panics on a non-standable spawn.
     pub fn with_world(seed: u64, world: World, spawns: &[Pos]) -> Self {
         let first_name = (Rng::new(seed ^ NAME_SALT).next_u64() % NAMES.len() as u64) as usize;
         let dwarves = spawns
@@ -496,10 +517,13 @@ impl Sim {
                 }
             })
             .collect();
+        let known = Known::at_start(&world, spawns);
         Self {
             seed,
             tick: 0,
-            world,
+            world: known.masked(&world),
+            truth: world,
+            known,
             dwarves,
             tasks: Vec::new(),
             next_order: 0,
@@ -514,8 +538,14 @@ impl Sim {
         self.tick
     }
 
+    /// The world as the colony knows it: unknown blocks are rock.
     pub fn world(&self) -> &World {
         &self.world
+    }
+
+    /// Which blocks the colony has seen.
+    pub fn known(&self) -> &Known {
+        &self.known
     }
 
     pub fn dwarves(&self) -> &[Dwarf] {
@@ -732,11 +762,12 @@ impl Sim {
             }
         }
         let mut chunks = BTreeSet::new();
-        for change in &report.changed_blocks {
+        let changed = report.changed_blocks.iter().map(|c| c.pos);
+        for pos in changed.chain(report.revealed.iter().copied()) {
             for dy in -1..=1 {
                 for dz in -1..=1 {
                     for dx in -1..=1 {
-                        let p = change.pos.offset(dx, dy, dz);
+                        let p = pos.offset(dx, dy, dz);
                         if self.world.in_bounds(p) {
                             chunks.insert(World::chunk_of(p));
                         }
@@ -959,16 +990,17 @@ impl Sim {
                         hits_needed,
                     });
                     if *hits >= hits_needed {
+                        let cause = (id, job.order);
                         if block != job.target {
                             // The headroom is clear; the ramp is carved next, from hit 1.
-                            self.set_block(block, Block::AIR, report);
+                            self.set_block(block, Block::AIR, cause, report);
                             *hits = 0;
                         } else {
                             let to = match job.kind.ramp() {
                                 Some(rise) => Block::ramp(self.world.get(block).cut_into(), rise),
                                 None => Block::AIR,
                             };
-                            self.set_block(block, to, report);
+                            self.set_block(block, to, cause, report);
                             self.tasks.retain(|t| t.id != job.order);
                             report.events.push(Event::OrderCompleted {
                                 order: job.order,
@@ -984,13 +1016,44 @@ impl Sim {
         self.dwarves[i].job = Some(job);
     }
 
-    fn set_block(&mut self, pos: Pos, to: Block, report: &mut TickReport) {
-        let from = self.world.block(pos);
+    /// Digs or carves `pos` (the dwarf's work, `cause`), then applies the reveal rule around it
+    /// (`Known::look_around`): what the colony sees for the first time is copied into `world`,
+    /// and each unseen space it opens onto is a `CavernFound`.
+    fn set_block(
+        &mut self,
+        pos: Pos,
+        to: Block,
+        (dwarf, order): (DwarfId, OrderId),
+        report: &mut TickReport,
+    ) {
+        let from = self.truth.block(pos);
         if from == to {
             return;
         }
+        debug_assert!(
+            self.known.contains(pos),
+            "a dwarf works on known blocks only"
+        );
+        set_block(&mut self.truth, pos, to);
         set_block(&mut self.world, pos, to);
         report.changed_blocks.push(BlockChange { pos, from, to });
+        let mut newly = Vec::new();
+        let found = self.known.look_around(&self.truth, pos, &mut newly);
+        for p in newly {
+            let block = self.truth.block(p);
+            if self.world.block(p) != block {
+                set_block(&mut self.world, p, block);
+                report.revealed.push(p);
+            }
+        }
+        report
+            .events
+            .extend(found.into_iter().map(|(at, blocks)| Event::CavernFound {
+                at,
+                blocks,
+                dwarf,
+                order,
+            }));
     }
 
     pub fn save_json(&self) -> String {
@@ -1006,12 +1069,16 @@ impl Sim {
         if save.format != SAVE_FORMAT {
             return Err(LoadError::UnsupportedFormat(save.format));
         }
-        let sim = save.sim;
-        if !sim.world.is_consistent() {
+        let mut sim = save.sim;
+        if !sim.truth.is_consistent() {
             return Err(LoadError::Inconsistent(
                 "world size and blocks disagree, or a ramp is unsupported",
             ));
         }
+        if !sim.known.fits(&sim.truth) {
+            return Err(LoadError::Inconsistent("known blocks do not fit the world"));
+        }
+        sim.world = sim.known.masked(&sim.truth);
         if !sim.dwarves.iter().all(|d| sim.world.in_bounds(d.pos)) {
             return Err(LoadError::Inconsistent("dwarf outside the world"));
         }
@@ -1032,6 +1099,11 @@ impl Sim {
         }
         Ok(sim)
     }
+}
+
+/// Stands in for `Sim::world` while a save is read; `load_json` rebuilds it.
+fn placeholder_world() -> World {
+    World::new(Pos::new(1, 1, 1))
 }
 
 /// Names for new dwarves, drawn from the seed.

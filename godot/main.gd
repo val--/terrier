@@ -169,6 +169,8 @@ func _ready() -> void:
 					shots.style_dir = other.trim_prefix("--cut-style-sheets=")
 				if other.begins_with("--ramp-preview-shots="):
 					shots.ramp_dir = other.trim_prefix("--ramp-preview-shots=")
+				if other.begins_with("--unknown-shots="):
+					shots.unknown_dir = other.trim_prefix("--unknown-shots=")
 			add_child(shots)
 
 
@@ -196,6 +198,8 @@ func _process(delta: float) -> void:
 			"order_failed":
 				_say("Order dropped: %s" % e.reason, false)
 				_refresh_markers()
+			"cavern_found":
+				_say("Discovery: a cavern (%d blocks)" % e.blocks, true)
 	if not view_2d:
 		for view in dwarves:
 			view.follow_sim()

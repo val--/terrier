@@ -1,5 +1,6 @@
 //! Seeded generation of a small mountainside: grassy lowland, a rock cliff, a rising rock slope,
-//! with ramps on the one-block steps so the ground reads as slopes (see `place_ramps`).
+//! with ramps on the one-block steps so the ground reads as slopes (see `place_ramps`), and
+//! caverns underground, sealed off from the surface (see `carve_caverns`).
 
 use std::collections::{HashSet, VecDeque};
 
@@ -162,6 +163,7 @@ pub fn generate(seed: u64, size: Pos) -> Generated {
     }
 
     settle_ramps(&mut world, &mountain);
+    carve_caverns(&mut world, &heights, seed);
     Generated { world, spawn }
 }
 
@@ -259,6 +261,67 @@ fn place_ramps(world: &mut World, heights: &[i32]) {
         world.set_ramp(p, kind, d);
         ramps.insert(p);
         ends.extend([foot, top]);
+    }
+}
+
+/// Cavern seeds tried per world; most are dropped (too shallow, or by the depth roll).
+const CAVERN_TRIES: u32 = 40;
+/// Solid blocks kept between a cavern and the surface above it and beside it.
+const CAVERN_ROOF: i32 = 2;
+
+/// Caverns: open pockets of air in the rock, more and larger the deeper they are, none joined to
+/// the surface. Each try picks a column and a height in it; at depth `d` (blocks under the
+/// column's surface) it is kept with chance `(d - 2) / 16`, and carves a flat ellipsoid of
+/// horizontal radius `1.5 + d / 4` and vertical radius `1 + d / 12` (both with a little noise).
+/// A cavern block keeps `CAVERN_ROOF` solid blocks under the surface of its own and its 8
+/// neighbouring columns, stays 2 blocks from the world's sides and above the bedrock layer: so
+/// no cavern block is within one block (in any direction, diagonals too) of open ground, and
+/// the colony does not see any at the start (see `known`). Its own random stream, so the
+/// surface, ramps and props do not change with it.
+fn carve_caverns(world: &mut World, heights: &[i32], seed: u64) {
+    let size = world.size();
+    let col = |x: i32, z: i32| heights[(z * size.x + x) as usize];
+    // The highest a cavern block may be in column (x, z), if it may be there at all.
+    let ceiling = |x: i32, z: i32| {
+        if x < 2 || z < 2 || x >= size.x - 2 || z >= size.z - 2 {
+            return None;
+        }
+        let lowest = (-1..=1)
+            .flat_map(|dz| (-1..=1).map(move |dx| col(x + dx, z + dz)))
+            .min()
+            .expect("nine columns");
+        Some(lowest - CAVERN_ROOF - 1).filter(|&c| c >= 1)
+    };
+    let mut rng = Rng::new(seed ^ 0xCA7E_2025);
+    let mut below = |n: i32| (rng.next_u64() % n as u64) as i32;
+    for _ in 0..CAVERN_TRIES {
+        let (x, z) = (2 + below(size.x - 4), 2 + below(size.z - 4));
+        let Some(top) = ceiling(x, z) else {
+            continue;
+        };
+        let y = 1 + below(top);
+        let depth = col(x, z) - y;
+        let (keep, wide, tall) = (below(16), below(4), below(4));
+        if keep >= depth - 2 {
+            continue;
+        }
+        let r = 1.5 + depth as f64 / 4.0 + wide as f64 * 0.25;
+        let ry = 1.0 + depth as f64 / 12.0 + tall as f64 * 0.15;
+        let (rx, ryi) = (r.ceil() as i32, ry.ceil() as i32);
+        for dy in -ryi..=ryi {
+            for dz in -rx..=rx {
+                for dx in -rx..=rx {
+                    let (fx, fy, fz) = (dx as f64 / r, dy as f64 / ry, dz as f64 / r);
+                    let p = Pos::new(x + dx, y + dy, z + dz);
+                    if fx * fx + fy * fy + fz * fz <= 1.0
+                        && world.in_bounds(p)
+                        && ceiling(p.x, p.z).is_some_and(|c| p.y >= 1 && p.y <= c)
+                    {
+                        world.set(p, BlockKind::Air);
+                    }
+                }
+            }
+        }
     }
 }
 

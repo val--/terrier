@@ -571,7 +571,7 @@ fn load_rejects_air_ramps_and_floating_ramps() {
     let index = |p: Pos| ((p.y * size.z + p.z) * size.x + p.x) as usize;
     let edit = |p: Pos, code: u8| {
         let mut j = json.clone();
-        j["sim"]["world"]["blocks"][index(p)] = serde_json::json!(code);
+        j["sim"]["truth"]["blocks"][index(p)] = serde_json::json!(code);
         Sim::load_json(&j.to_string())
     };
     let ramp = Pos::new(5, 3, 0);
