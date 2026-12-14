@@ -62,7 +62,7 @@ it is a wedge, and so is a dig marker). Keys 1 to 4 pick the tool, shown lit in 
 left, for both views: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
 the order tools"). Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
-off). In 3D, Q / E rotate the camera by 90° and F follows the dwarf (the view glides after him;
+off), F5 the style of the 3D level cut (see "Levels and the order tools"). In 3D, Q / E rotate the camera by 90° and F follows the dwarf (the view glides after him;
 panning stops it, rotating and zooming do not). The view opens at zoom 24 (`camera_rig.gd`
 `ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
 map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
@@ -108,8 +108,8 @@ dwarf's starting level and is shown top left with what the cursor is over.
 In 3D the whole world shows by default. L cuts it at the shared level: level `l` shows what a
 dwarf standing at height `l` sees, as on the map. Everything above the level is gone (terrain,
 ramps, trees and boulders, dig markers, the dwarf when he is higher), the blocks the level cuts
-(those at height `l`) are capped with a dark top in the map's wall colour (`palette::cut_color`,
-lighter beside open ground), and the floor (height `l - 1`) and anything lower shows as usual.
+(those at height `l`) are capped with a dark top (in the cut style's colour, below), and the
+floor (height `l - 1`) and anything lower shows (darkened by depth in the default style).
 The view glides to the level's height on every change. PgUp / PgDn (T / G) step it; in the whole
 world the first press only turns the cut on at the current level. In follow mode (F) the level
 follows the dwarf; changing it by hand turns follow off.
@@ -125,6 +125,60 @@ follows the dwarf; changing it by hand turns follow off.
   their original material, so that view is unchanged.
 - Hover and clicks go through what is cut away (`World::raycast_below`): a tunnel floor under the
   rock is picked and dug like any other.
+
+Cut styles: how the cut is drawn is a setting. F5 steps through them in game (B, `current`, A;
+a message names the style), and `--cut-style=B|A|current` (any case) starts with one:
+`godot --path godot -- --cut-style=current`; an unknown name quits with an error. The default is
+B. Every style leaves the whole world (L off) and the 2D map as they are. All of it lives in
+`crates/gd/src/cut_style.rs`:
+
+- B (the default): A, plus the floor grid, the depth steps and the depth badges below.
+- A, dark caps and a contour: every cap in one cool dark grey "inside the rock" colour
+  (`cut_style::CAP`, sRGB 0.155, 0.16, 0.175, the same for every material, so no cap reads as
+  grass; a first near black-brown made deep levels, mostly cap, look like mud), and a white
+  contour (0.1 block wide, about 2 px) on each cap along every side that borders open space at
+  the level, plus a square in a room's inner corner. On a ramp's cut edge, where its slope goes
+  under the cut, the contour is dashed (`mesher::RAMP_DASH`, dashes fixed in the world so they
+  run on along a hillside): a solid edge drops, a dashed one can be walked over, the usual map
+  convention, no legend needed. Two ramps side by side get none between them; a cube beside a
+  ramp rising along it gets it only along the ramp's lower 0.4, where the slope shows. The
+  contour is part of the cap mesh, lifted 0.003 over the caps (`mesher::RIM_LIFT`), so caps stay
+  one draw call. Their material is the chunks' plain one receiving no shadow: nothing above the
+  cut is left to cast one, and the caps' own shadow banded them across the screen at a shadow
+  split.
+- `current`: the look before the cut styles: caps in the map's wall colour
+  (`palette::cut_color`: dark green over grass, brown over dirt, grey over rock), lighter beside
+  open ground, no contour. The level line reads `Level 5 (L: whole world)`.
+
+B's floor grid and depth steps are in the chunks' cut shader (`view3d.rs` `CUT_SHADER`, level
+mode only): faint tile lines (16 % darker, about 2 px, from the world position) on the tops of
+the blocks at and under the level's floor, and under that floor a fade by steps, so one, two and
+three or more levels down read apart: 70, 50 and 34 % of the perceived brightness, the deepest
+step also cooled (less red and green), walls going from step to step (`cut_style::depth_factor`
+and its constants, which the shader gets as uniforms). It only ever darkens: every factor is at
+most 1, and the specular reflection fades with it (left alone, the sky's reflection lifted the
+darkened floors into a pale haze, which is why the first version's fade, which also greyed the
+colours, read lighter than the floor). Trees and boulders fade with the floor they stand on: an
+overlay material multiplying what is drawn by the same factor (`main.gd` `_apply_cut`; the dwarf
+does not, his model is left alone). Each hollow (open cells side by side whose bottom is under
+the level's floor) at least three levels deep, counted from the level, gets one depth badge,
+`↓3`, over its deepest cell nearest the middle of its deepest cells (`mesher::deep_openings`):
+white on a dark backing, drawn over everything. One and two levels down read by the fade's steps
+and get none; past three the fade stops changing, and the bottom of a narrow shaft cannot be seen.
+
+In A and B the level line also says where the level is against the surface at the view centre,
+`Level 5 · 10 below the surface at the view centre   L: whole world` (`surface level` at it,
+`2 above the surface` over it). The view centre is the camera's look-at point, so the dwarf's
+column in follow mode: the number answers "how deep is what I look at", and it changes as the
+view pans from the meadow to the mountain, which the wording says. The surface there is the
+highest of the surface levels (the level just above a column's highest block,
+`World::surface_level`) of the column and the eight around it, so a dug hole, shaft or stair does
+not read as the surface; under a hill or the mountain it is its top. A gauge under the line
+(`level_gauge.gd`) draws the world's height, one notch a level and a number every five, sky above
+that surface and ground below it, with pointers to the shown level and the surface on its right;
+close together the two labels are pushed apart in order, and on the same level they become one
+(`level 6 = surface`). The help, level line and gauge sit on opaque dark panels. The 2D map's
+line is unchanged.
 
 The order tools (keys 1 to 4, same in both views; `crates/gd/src/tool.rs`):
 
@@ -181,7 +235,11 @@ about 30 fps in play. The renderer is the cost, not the settings. Under Mobile: 
 Level cut, measured under xvfb (llvmpipe, debug build, 10 Dec 2026; the owner's GPU is the real
 judge): a level change rebuilds no chunk, only the cap mesh, 2.1 to 4.8 ms per change in the debug
 build including the upload (`level_cut` lines of `--bench-levels`; the cap mesh alone 0.7 ms debug,
-0.17 ms release, from the mesh timing test). In level mode the caps add one draw call and its
+0.17 ms release, from the mesh timing test). Cut style B, the default (gated runs at load < 1.5, 10 Dec 2026): cap mesh 0.086 ms release
+and 0.81 ms debug against 0.075 and 0.52 for the current style, plus 0.04 ms release (0.31 debug)
+to find the deep hollows; in the game, `level_cut` 1.7 to 7.0 ms per change (median 3.7) against
+1.1 to 5.4 (median 3.1) for the current style, three alternated runs each. The caps stay one mesh;
+the grid and depth fade are shader settings; the gauge adds about 6 (2D) draw calls. In level mode the caps add one draw call and its
 shadow; on llvmpipe the cut view drew faster than the whole world (GPU 45.6 against 62.8 ms per
 frame, fewer faces left). The whole world is unchanged (GPU 62.8 ms against 62.5 before levels).
 The hover check costs 0.33 ms on average in the debug build (max 1.1 ms; 0.19 ms before levels):
@@ -237,6 +295,27 @@ level to the dwarf (`29l`), then L back to the whole world:
 ```sh
 tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots"
 ```
+
+Before all of these, on the untouched world, the run shoots the level cut at the opening view in
+each cut style (`shots/readability.gd`: `00_readability_level5_<style>` two levels under the
+spawn, the level of the owner's screenshot, and `00_readability_level6_<style>` one level under
+it) and measures level 6 on the pixels. It fails unless the default style is B and B and A each
+give a contrast of at least 3 (relative luminance, WCAG's minimum for graphics) between the
+darkest floor of the level (10th percentile over block interiors found by picking, away from the
+help, level line and gauge) and the brightest caps (90th percentile), and a contour (a point just
+inside an open cap edge at least 3 times as bright as the cap's middle) on at least 60 % of the
+open edges on screen. The current style prints its numbers and fails both (on 10 Dec 2026:
+contrast 2.08, contour on none of 33 edges; B 5.82 and 25 of 33, A 6.82 and 25). It then checks
+that B's level line says how far below the surface at the view centre it is, with the gauge, and
+that F5 steps to the current style (no surface, no gauge), and puts everything back.
+
+With `--cut-style-sheets=<dir>` as well, the run ends with the cut style comparison
+(`shots/cut_styles.gd`): on the staircase and tunnel, each in every style at the default zoom,
+one level into the ground, the tunnel level with the dwarf, a ramp at the cut, then (after digging
+out the two levels of rock over the tunnel) the shaft from the surface (`4b_dug_shaft`), and the
+mountain cut three levels above the spawn, looking down to the plain (`4a_drop_from_mountain`,
+where the depth fade shows most); the opening views of `readability.gd` are saved there too, as
+`<scene>_<style>.png`.
 
 `tools/xvfb-godot` runs Godot on a virtual X display with `--display-driver x11` and an
 unreachable `WAYLAND_DISPLAY`: with the Wayland default, a plain `xvfb-run godot ...` would open

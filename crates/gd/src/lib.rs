@@ -4,6 +4,7 @@
 //! gets coarse data only (events per frame, dwarf poses, picking results), never per-block calls.
 
 mod bridge;
+mod cut_style;
 mod dig_check;
 mod hit;
 mod mesher;

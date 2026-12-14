@@ -685,3 +685,119 @@ identiques à l'octet près (sha256 vérifiés après reconstruction).
   - Ni la tunique ni `beard_b` n'ont été réécrites. `body_tunic_belt.glb` a été remis tel que
     dans HEAD.
 
+
+## Visage v2 : paupières, yeux, amplitude (10 décembre 2026)
+
+La revue visuelle du premier rig a échoué en gros plan. Cette passe corrige la phase 1 avant
+les clips.
+
+- **Paupière haute = coquille.** Sur la base Tripo, la peau de la paupière forme une bande
+  autour d'une orbite carrée.
+  - Tournée sur l'œil, elle faisait face au sol et rendait sombre.
+  - Glissée vers le bas (essai `LidEdge`), elle fermait en panneau plat, avec un bord droit et
+    une marche au coin.
+  - Retenu : une grille par œil sur une sphère à 0,8 mm de l'œil, entièrement sur `LidUpper`,
+    ajoutée après les sommets de la source. Au repos, elle est rentrée sous le bord haut. En
+    `blink`, elle tourne autour de l'axe latéral de l'œil (68,9°) et passe sous la paupière
+    basse, qui remonte un peu. Restant sur sa sphère, elle s'éclaire comme l'œil : le
+    rectangle sombre a disparu.
+  - La paupière de la source ne prend plus de poids ; l'os `LidEdge` est retiré (13 os).
+  - Perdu : `surprised` n'écarquille plus l'œil.
+- **Couleur de la coquille :** peinte par le script dans une zone libre de la texture de base,
+  jamais à la main.
+  - La couleur du front était trop rouge. L'anneau autour de l'orbite porte une ombre cuite.
+    Une couleur par joue donnait deux paupières différentes.
+  - Retenu : la médiane des deux joues sous les yeux, avec un trait de cils au bord et un pli
+    près du bord haut.
+  - Limite : le contrôle compare la paupière à cette même joue, donc il garde surtout l'ombrage.
+- **Poids :** Tripo a laissé quelques millièmes d'épine et de clavicule sur les côtés de la
+  mâchoire. Avec 4 influences au plus, ces poids bloquaient la mâchoire et la peau se
+  repliait. Les os du visage prennent la dernière place quand le reste de `Head` en vaut au
+  plus 30 % (`HEAD_ABSORB`).
+- **Amplitude :** la mâchoire s'ouvre de 12° (au lieu de 5°). Les sourcils et les coins de la
+  bouche ont plus de course : joie, tristesse et mi-clos se distinguent par les sourcils et les
+  paupières seuls.
+- **Barbes qui pendent :** à 12°, les barbes longues entraient de 49 mm dans le torse en
+  parole. Loin de la peau, un sommet garde moins de la part de la mâchoire et des coins
+  (jusqu'à 0,35 à 6 cm). Un essai par la profondeur sous le menton faisait échouer le suivi de
+  `beard_short` (0,49).
+- **`beard_b` suit le visage**, habillée comme les barbes Tripo dans `fit_pieces.py`. Toutes les
+  pièces du catalogue passent le contrôle de suivi, sans exception.
+- **Tunique, cause réelle :** à l'import, les sommets du visage bougent d'au plus 1,8e-7.
+  `push_out` (BVH, normales) amplifie cet écart jusqu'à 21 mm. La découpe de la ceinture change
+  (2042 à 2164 triangles contre 2104), donc ses UV ne collent plus à la retexture.
+  - Retenu (`adopt_retexture`) : `--finish` livre les mailles de la retexture elle-même
+    (tunique, ceinture, boucle), ramenées par une transformation ajustée sur les coins de la
+    tunique (échelle 1,002 ; 94 % des coins à moins de 1e-4).
+  - `push_out` reste chaotique. La finition n'en dépend plus.
+- **Coquilles hors ajustement :** elles inversent la parité de `inside()` et faussaient les
+  cibles d'ICP (cheveux longs à 27 mm dans les bras). Les scripts d'ajustement les retirent du
+  corps (`skin_vertices`, `load_base`). Les pièces habillées sur le corps comptent les poids du
+  visage comme ceux de `Head`.
+- **Contrôles :** chacun échoue sur l'ancien rendu (avant → après).
+  - Écart de couleur entre les iris, 0,03 au plus : 0,155 → 0,011.
+  - Paupière fermée contre la joue (luma 0,8 au moins, chroma 0,035 au plus) : 0,75 / 0,67 →
+    0,82 / 0,99.
+  - Silhouette de la mâchoire de profil, 3000 px au moins : 2330 → 3599. Le seuil de 1500
+    laissait passer l'ancien rig, d'où 3000.
+  - `check_dwarf` : un repli n'est exempté que pour la surface de l'œil cachée de face par une
+    paupière. Un rayon ne compte comme « voit l'œil » que s'il touche la sphère de l'œil (la
+    paroi de l'orbite n'est pas l'œil). Il vérifie aussi la maille des coquilles.
+- **Rendus :** dans `out/face-rig/v2/`.
+- **Défauts restants :**
+  - L'œil fermé se lit comme un dôme en retrait dans l'orbite rectangulaire de Tripo. Son bord
+    haut est irrégulier : c'est la paroi de l'orbite.
+  - Le bord du mi-clos est un peu penché.
+  - Au zoom du jeu, le visage ne se lit pas, et le cadrage met la tête bas.
+  - Barbes et moustache (hors périmètre) : `beard_b` a des arêtes dures de profil, et la
+    moustache guidon fait un éclat.
+  - `make_beards.py` (non lancé, gelé) charge la base lui-même et voit les coquilles. Ses BVH
+    les filtrent, mais pas sa sélection du nez.
+
+## Visage : reste à faire (10 décembre 2026)
+
+La revue indépendante de v2 confirme l'iris, le regard et l'orbite sombre, mais refuse le gros
+plan (clignement, bouche en parole, planche). On passe d'abord aux attitudes du corps ; le
+visage aura sa propre passe. Le clignement du créateur est coupé par défaut d'ici là.
+
+- Paupière : un disque plat, sans ombrage, qui glisse devant l'œil ; bord haut déchiré ; trou
+  à mi-clignement.
+- Bouche : elle sourit au repos, ce qui tue la tristesse et la colère.
+- Parole : un pli en V déchiré, coins dentelés, et de profil une couture jusqu'au cou.
+- Joie : ne se distingue pas du neutre.
+
+## En pause (11 décembre 2026) : pistes pour plus tard
+
+Décision : le rendu des nains est mis en pause. Le jeu garde le nain de base du début
+(`godot/models/dwarf.glb`, inchangé). L'éditeur de personnage et le nain modulaire `male_v3`
+restent dans le dépôt tels quels, pour reprendre plus tard.
+
+État au moment de la pause :
+- Visage v2 (os du visage, 5 expressions, clignement, parole) : contrôles automatiques verts,
+  mais refusé par la relecture visuelle en gros plan (voir « Visage : reste à faire »).
+  Clignement désactivé par défaut dans l'éditeur.
+- Animations faites à la main (phase 2) : arrêtées au début ; un clip « talk » est amorcé dans
+  `build_dwarf.py` (GESTURES) et `clips.json` (`face_talk`), non relu.
+- Barbe procédurale (`make_beards.py`) : arrêtée après 3 essais refusés en relecture.
+- Bibliothèque Quaternius : seulement téléchargée (`assets/third_party/quaternius-ual/`,
+  hors dépôt), pas encore testée.
+
+Pistes à reprendre, dans l'ordre conseillé :
+1. Animations : transférer la Universal Animation Library de Quaternius (CC0, 120+ animations
+   humanoïdes, prévue pour Godot) sur notre squelette plutôt que d'écrire les clips à la main.
+   Test prévu : 2 attentes, parler, écouter, saluer, se réjouir, et leur marche comparée à la
+   nôtre. https://quaternius.com/packs/universalanimationlibrary.html
+2. Visage « autocollant » : yeux, bouche et sourcils en textures échangées selon l'expression
+   (atlas ou décalage d'UV), au lieu des os faciaux. Clignement = changement d'image. Lisible
+   même en petit, et la barbe n'a plus à suivre la mâchoire. Demande de repeindre la zone des
+   yeux et de la bouche de la base.
+3. Barbes : une génération Tripo par barbe (0,40 $ pièce, plafond à relever) si la qualité en
+   gros plan devient nécessaire (vue à la première personne).
+4. Générateurs existants, à réévaluer seulement si la vue à la première personne devient
+   réelle : MPFB2 (MakeHuman pour Blender, libre, vêtements ajustés automatiquement, mais style
+   réaliste) et Synty Sidekick (éditeur modulaire commercial, outil communautaire pour Godot,
+   style low-poly, pas de pack nain trouvé).
+5. Mettre le nain modulaire dans le jeu à la place du mineur de base, une fois le rendu validé.
+
+Règle de travail retenue : chaque rendu passe par une relecture visuelle indépendante
+(proportions, gros défauts) avant d'être montré.

@@ -7,25 +7,34 @@
 //! (each vertex carries its block's level) and cuts the level's own blocks at the cut height,
 //! and a cap mesh closes the cut blocks with a dark top (`mesher::build_caps`). One extra draw
 //! call (plus its shadow). Whole-world mode (the default) is the plain material, as before.
+//! The cut style (`cut_style.rs`, `set_cut_style`) picks the caps' colour, contour and ramp
+//! marks, the floor grid and depth fade of the cut shader, and the depth marks written over
+//! narrow deep openings (`mesher::deep_openings`, one `Label3D` each).
 
 use std::collections::HashMap;
 use std::time::Instant;
 
-use godot::classes::base_material_3d::Flags;
+use godot::classes::base_material_3d::{BillboardMode, Flags, ShadingMode, Transparency};
+use godot::classes::geometry_instance_3d::ShadowCastingSetting;
+use godot::classes::label_3d::DrawFlags;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
-    ArrayMesh, INode3D, MeshInstance3D, Node3D, Shader, ShaderMaterial, StandardMaterial3D,
+    ArrayMesh, INode3D, Label3D, Material, MeshInstance3D, Node3D, QuadMesh, Shader,
+    ShaderMaterial, StandardMaterial3D,
 };
 use godot::prelude::*;
 use terrier_sim::ChunkPos;
 
 use crate::bridge::TerrierSim;
+use crate::cut_style::{self, CutStyle};
 use crate::mesher::{self, CUT_HEIGHT};
 use crate::tool::picked_side;
 use crate::{dict, dir_vector, ramp_vector, to_v3i};
 
 /// The chunk material in level mode: `StandardMaterial3D` with sRGB vertex colours and roughness
-/// 0.95 (the whole-world material), plus the cut. `UV.x` is the vertex's block level.
+/// 0.95 (the whole-world material), plus the cut, and the cut style's floor grid and depth fade
+/// (`CutStyle::grid`, `CutStyle::depth_fade`; both off in the current style). `UV.x` is the
+/// vertex's block level.
 const CUT_SHADER: &str = r#"
 shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
@@ -34,14 +43,28 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 // fragments and cast no shadow. The faces left are cut at the height `cut_y`.
 uniform float level = 0.0;
 uniform float cut_y = 0.4;
+// Tile lines on the floors (the tops of the blocks one level down and lower): how much they
+// darken.
+uniform float grid = 0.0;
+// Under the level's floor, the depth fade (`cut_style::depth_factor`, which sets `steps` and
+// `cool`): by steps, so one, two and three or more levels down read apart (the tops of blocks are
+// whole levels down, walls go from step to step). Each step keeps that much of the perceived
+// brightness (sRGB), cooled with depth. Every factor is at most 1 and the specular reflection
+// fades as much (the sky's reflection would otherwise lift the dark floors to a pale haze): the
+// fade only ever darkens.
+uniform bool depth_fade = false;
+uniform vec3 steps = vec3(1.0);
+uniform vec3 cool = vec3(1.0);
 
-varying float world_y;
+varying vec3 world_pos;
+varying float floor_top;
 
 void vertex() {
 	if (UV.x > level + 0.5) {
 		VERTEX = vec3(0.0);
 	}
-	world_y = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y;
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	floor_top = (UV.x < level - 0.5 && NORMAL.y > 0.9) ? 1.0 : 0.0;
 	if (!OUTPUT_IS_SRGB) {
 		COLOR.rgb = mix(pow((COLOR.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(2.4)),
 				COLOR.rgb * (1.0 / 12.92), lessThan(COLOR.rgb, vec3(0.04045)));
@@ -49,11 +72,27 @@ void vertex() {
 }
 
 void fragment() {
-	if (world_y > cut_y) {
+	if (world_pos.y > cut_y) {
 		discard;
 	}
-	ALBEDO = COLOR.rgb;
+	vec3 albedo = COLOR.rgb;
+	// Derivatives outside the branches (they are undefined in non-uniform control flow).
+	vec2 px = abs(fract(world_pos.xz + 0.5) - 0.5) / max(fwidth(world_pos.xz), vec2(1e-5));
+	if (grid > 0.0 && floor_top > 0.5) {
+		albedo *= 1.0 - grid * (1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0));
+	}
+	float keep = 1.0;
+	float depth = clamp(level - world_pos.y, 0.0, 3.0);
+	if (depth_fade && depth > 0.0) {
+		float b = depth < 1.0 ? mix(1.0, steps.x, depth)
+				: depth < 2.0 ? mix(steps.x, steps.y, depth - 1.0)
+				: mix(steps.y, steps.z, depth - 2.0);
+		keep = pow(b, 2.2);
+		albedo *= keep * mix(vec3(1.0), cool, depth / 3.0);
+	}
+	ALBEDO = albedo;
 	ROUGHNESS = 0.95;
+	SPECULAR = 0.5 * keep;
 }
 "#;
 
@@ -65,31 +104,55 @@ pub struct TerrierView {
     chunk_nodes: HashMap<ChunkPos, Gd<MeshInstance3D>>,
     material: Gd<StandardMaterial3D>,
     cut_material: Gd<ShaderMaterial>,
+    /// The caps' material in A and B: `material`, but receiving no shadow. Nothing above the cut
+    /// is left to cast one; the caps' own (they cast onto the floor) banded them across the screen
+    /// at a shadow split.
+    cap_material: Gd<StandardMaterial3D>,
     caps: Option<Gd<MeshInstance3D>>,
+    /// The depth badges over deep hollows (`CutStyle::depth_marks`), kept for reuse; the unused
+    /// ones hidden.
+    depth_marks: Vec<DepthBadge>,
     level_mode: bool,
-    /// What the chunks and caps show: `None` the whole world, else (level, world version).
-    shown_cut: Option<(i32, u64)>,
+    cut_style: CutStyle,
+    /// What the chunks and caps show: `None` the whole world, else (level, world version, cut
+    /// style).
+    shown_cut: Option<(i32, u64, CutStyle)>,
     base: Base<Node3D>,
 }
 
 #[godot_api]
 impl INode3D for TerrierView {
     fn init(base: Base<Node3D>) -> Self {
-        let mut material = StandardMaterial3D::new_gd();
-        material.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, true);
-        material.set_flag(Flags::SRGB_VERTEX_COLOR, true);
-        material.set_roughness(0.95);
+        let plain = || {
+            let mut material = StandardMaterial3D::new_gd();
+            material.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, true);
+            material.set_flag(Flags::SRGB_VERTEX_COLOR, true);
+            material.set_roughness(0.95);
+            material
+        };
+        let material = plain();
+        let mut cap_material = plain();
+        cap_material.set_flag(Flags::DONT_RECEIVE_SHADOWS, true);
         let mut shader = Shader::new_gd();
         shader.set_code(CUT_SHADER);
         let mut cut_material = ShaderMaterial::new_gd();
         cut_material.set_shader(&shader);
+        for (name, value) in [
+            ("steps", cut_style::DEPTH_STEPS),
+            ("cool", cut_style::DEPTH_COOL),
+        ] {
+            cut_material.set_shader_parameter(name, &Vector3::from_array(value).to_variant());
+        }
         Self {
             sim: OnEditor::default(),
             chunk_nodes: HashMap::new(),
             material,
             cut_material,
+            cap_material,
             caps: None,
+            depth_marks: Vec::new(),
             level_mode: false,
+            cut_style: CutStyle::default(),
             shown_cut: None,
             base,
         }
@@ -112,7 +175,7 @@ impl TerrierView {
         let override_material = self.override_material();
         for &chunk in &chunks {
             let data = mesher::build_chunk(bridge.sim().world(), chunk);
-            let mesh = to_array_mesh(&data, &self.material);
+            let mesh = to_array_mesh(&data, &self.material.clone().upcast());
             let mut node = match self.chunk_nodes.get(&chunk) {
                 Some(node) => node.clone(),
                 None => {
@@ -132,7 +195,7 @@ impl TerrierView {
         let usec = start.elapsed().as_micros() as i64;
         let wanted = self
             .level_mode
-            .then(|| (bridge.view_level(), bridge.world_version()));
+            .then(|| (bridge.view_level(), bridge.world_version(), self.cut_style));
         let (mut cut_usec, mut caps) = (-1, 0);
         if wanted != self.shown_cut {
             let start = Instant::now();
@@ -157,6 +220,43 @@ impl TerrierView {
     #[func]
     fn level_mode(&self) -> bool {
         self.level_mode
+    }
+
+    /// How level mode draws the cut (`cut_style.rs`): "B" (the default), "A" or "current", any
+    /// case. Applied at the next `sync_terrain`. False, and nothing changes, for another name.
+    #[func]
+    fn set_cut_style(&mut self, name: GString) -> bool {
+        match CutStyle::parse(&name.to_string()) {
+            Some(style) => {
+                self.cut_style = style;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The cut style's name (see `set_cut_style`).
+    #[func]
+    fn cut_style(&self) -> GString {
+        self.cut_style.name().into()
+    }
+
+    /// The depth fade's factor `depth` whole levels under the shown level's floor, in the current
+    /// style (`cut_style::depth_factor`; white without a fade, 0 and less at the floor), as a
+    /// linear colour to multiply by: main.gd darkens the props standing there with it.
+    #[func]
+    fn depth_fade_color(&self, depth: i32) -> Color {
+        if !self.cut_style.depth_fade() {
+            return Color::WHITE;
+        }
+        let [r, g, b] = cut_style::depth_factor(depth as f32);
+        Color::from_rgb(r, g, b)
+    }
+
+    /// The name of the style after the current one (the F5 cycle).
+    #[func]
+    fn next_cut_style(&self) -> GString {
+        self.cut_style.next().name().into()
     }
 
     /// Height of the cut in level mode, in world units; the world's height otherwise.
@@ -229,7 +329,7 @@ impl TerrierView {
     }
 
     /// Shows `cut` (see `shown_cut`); returns the number of caps.
-    fn show_cut(&mut self, world: &terrier_sim::World, cut: Option<(i32, u64)>) -> i64 {
+    fn show_cut(&mut self, world: &terrier_sim::World, cut: Option<(i32, u64, CutStyle)>) -> i64 {
         if cut.is_some() != self.shown_cut.is_some() {
             let material = self.override_material();
             for node in self.chunk_nodes.values_mut() {
@@ -238,22 +338,62 @@ impl TerrierView {
         }
         self.shown_cut = cut;
         let mut caps = self.caps_node();
-        let Some((level, _)) = cut else {
+        let Some((level, _, style)) = cut else {
             caps.set_visible(false);
+            self.show_depth_marks(&[], 0);
             return 0;
         };
-        self.cut_material
-            .set_shader_parameter("level", &(level as f32).to_variant());
-        self.cut_material
-            .set_shader_parameter("cut_y", &(level as f32 + CUT_HEIGHT).to_variant());
-        let data = mesher::build_caps(world, level);
-        let count = data.indices.len() as i64 / 6;
-        match to_array_mesh(&data, &self.material) {
+        for (name, value) in [
+            ("level", (level as f32).to_variant()),
+            ("cut_y", (level as f32 + CUT_HEIGHT).to_variant()),
+            ("grid", style.grid().to_variant()),
+            ("depth_fade", style.depth_fade().to_variant()),
+        ] {
+            self.cut_material.set_shader_parameter(name, &value);
+        }
+        let data = mesher::build_caps(world, level, style);
+        // Every item is a quad; caps have alpha 1, the contour and ramp marks 0.
+        let count = data
+            .colors
+            .iter()
+            .step_by(4)
+            .filter(|c| c[3] == 1.0)
+            .count() as i64;
+        let material: Gd<Material> = if style == CutStyle::Current {
+            self.material.clone().upcast()
+        } else {
+            self.cap_material.clone().upcast()
+        };
+        match to_array_mesh(&data, &material) {
             Some(mesh) => caps.set_mesh(&mesh),
             None => caps.set_mesh(Option::<&Gd<ArrayMesh>>::None),
         }
         caps.set_visible(true);
+        let openings = if style.depth_marks() {
+            mesher::deep_openings(world, level)
+        } else {
+            Vec::new()
+        };
+        self.show_depth_marks(&openings, level);
         count
+    }
+
+    /// Puts a depth badge ("↓3": three levels down) on each hollow, just over the cut at `level`:
+    /// white text on a dark backing, drawn over everything; hides the badges left over.
+    fn show_depth_marks(&mut self, openings: &[mesher::DeepOpening], level: i32) {
+        while self.depth_marks.len() < openings.len() {
+            let badge = DepthBadge::new(self.depth_marks.len());
+            self.base_mut().add_child(&badge.node);
+            self.depth_marks.push(badge);
+        }
+        for (i, badge) in self.depth_marks.iter_mut().enumerate() {
+            let Some(o) = openings.get(i) else {
+                badge.node.set_visible(false);
+                continue;
+            };
+            let at = Vector3::new(o.x, level as f32 + CUT_HEIGHT + 0.05, o.z);
+            badge.show(at, &format!("\u{2193}{}", o.depth));
+        }
     }
 
     fn caps_node(&mut self) -> Gd<MeshInstance3D> {
@@ -268,10 +408,67 @@ impl TerrierView {
     }
 }
 
-fn to_array_mesh(
-    data: &mesher::MeshData,
-    material: &Gd<StandardMaterial3D>,
-) -> Option<Gd<ArrayMesh>> {
+/// A depth badge: a label over a dark backing, both billboards drawn over everything
+/// (the label after the backing), casting no shadow.
+struct DepthBadge {
+    node: Gd<Node3D>,
+    label: Gd<Label3D>,
+    backing: Gd<QuadMesh>,
+}
+
+impl DepthBadge {
+    /// World units per pixel of the label's font; its size in pixels.
+    const PIXEL: f32 = 0.01;
+    const FONT_SIZE: i32 = 60;
+
+    fn new(index: usize) -> DepthBadge {
+        let mut node = Node3D::new_alloc();
+        node.set_name(&format!("depth_badge_{index}"));
+        let mut backing_material = StandardMaterial3D::new_gd();
+        backing_material.set_shading_mode(ShadingMode::UNSHADED);
+        backing_material.set_transparency(Transparency::ALPHA);
+        backing_material.set_billboard_mode(BillboardMode::ENABLED);
+        backing_material.set_flag(Flags::DISABLE_DEPTH_TEST, true);
+        backing_material.set_albedo(Color::from_rgba(0.08, 0.1, 0.13, 0.88));
+        backing_material.set_render_priority(9);
+        let mut backing = QuadMesh::new_gd();
+        backing.set_material(&backing_material);
+        let mut quad = MeshInstance3D::new_alloc();
+        quad.set_mesh(&backing);
+        quad.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+        node.add_child(&quad);
+        let mut label = Label3D::new_alloc();
+        label.set_billboard_mode(BillboardMode::ENABLED);
+        label.set_draw_flag(DrawFlags::DISABLE_DEPTH_TEST, true);
+        label.set_draw_flag(DrawFlags::SHADED, false);
+        label.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+        label.set_render_priority(11);
+        label.set_outline_render_priority(10);
+        label.set_font_size(Self::FONT_SIZE);
+        label.set_outline_size(0);
+        label.set_pixel_size(Self::PIXEL);
+        label.set_modulate(Color::from_rgb(1.0, 1.0, 1.0));
+        node.add_child(&label);
+        DepthBadge {
+            node,
+            label,
+            backing,
+        }
+    }
+
+    fn show(&mut self, at: Vector3, text: &str) {
+        self.label.set_text(text);
+        // About a digit's width per character, plus a margin.
+        let em = Self::FONT_SIZE as f32 * Self::PIXEL;
+        let chars = text.chars().count() as f32;
+        self.backing
+            .set_size(Vector2::new(em * (0.55 * chars + 0.5), em * 1.15));
+        self.node.set_position(at);
+        self.node.set_visible(true);
+    }
+}
+
+fn to_array_mesh(data: &mesher::MeshData, material: &Gd<Material>) -> Option<Gd<ArrayMesh>> {
     if data.indices.is_empty() {
         return None;
     }

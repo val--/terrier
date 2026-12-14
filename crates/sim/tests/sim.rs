@@ -30,6 +30,24 @@ fn events(reports: &[TickReport]) -> Vec<(u64, Event)> {
         .collect()
 }
 
+// --- world queries ------------------------------------------------------------
+
+#[test]
+fn surface_level_is_above_the_highest_block_of_the_column() {
+    let mut w = flat_world();
+    assert_eq!(w.surface_level(5, 5), Some(3));
+    w.set(Pos::new(5, 5, 5), BlockKind::Dirt); // a block floating over a gap
+    assert_eq!(w.surface_level(5, 5), Some(6));
+    w.set_ramp(Pos::new(6, 3, 5), BlockKind::Rock, Dir::PlusX);
+    assert_eq!(w.surface_level(6, 5), Some(4), "a ramp counts");
+    for y in 0..3 {
+        w.set(Pos::new(7, y, 7), BlockKind::Air);
+    }
+    assert_eq!(w.surface_level(7, 7), Some(0), "an empty column");
+    assert_eq!(w.surface_level(-1, 0), None);
+    assert_eq!(w.surface_level(0, 16), None);
+}
+
 // --- generation ---------------------------------------------------------------
 
 #[test]

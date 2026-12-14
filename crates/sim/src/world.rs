@@ -369,6 +369,20 @@ impl World {
         self.objects.push(WorldObject { kind, pos });
     }
 
+    /// The surface level of the column at `(x, z)`: the level just above its highest block (a
+    /// dwarf on top of that column stands there), 0 for an empty column; `None` outside the world.
+    pub fn surface_level(&self, x: i32, z: i32) -> Option<i32> {
+        if !self.in_bounds(Pos::new(x, 0, z)) {
+            return None;
+        }
+        Some(
+            (0..self.size.y)
+                .rev()
+                .find(|&y| !self.is_air(Pos::new(x, y, z)))
+                .map_or(0, |y| y + 1),
+        )
+    }
+
     /// Flat ground: inside, air, on a cube.
     pub fn is_floor(&self, p: Pos) -> bool {
         self.in_bounds(p) && self.is_air(p) && self.is_full(p.down())

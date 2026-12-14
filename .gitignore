@@ -14,3 +14,6 @@ godot/models/*.jpg
 
 # Python bytecode from the Blender scripts
 __pycache__/
+
+# Raw third-party downloads (large; see assets/concept/dwarf-variants/ETUDE.md)
+assets/third_party/

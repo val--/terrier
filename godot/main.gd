@@ -4,13 +4,16 @@ extends Node3D
 ## Tab switches views; the simulation ticks the same way in both. Logic lives in Rust.
 ## Both views show one level (TerrierSim.view_level): the map always, the 3D view in level mode
 ## (L), where everything above it is cut away. Keys 1 to 4 pick the order tool, for both views.
+## F5 (or `--cut-style=B|A|current`) picks how the cut is drawn (TerrierView.set_cut_style; B by
+## default); in A and B the level line also says where the level is against the surface at the
+## view centre, with a gauge.
 
 const OK_COLOR := Color(1, 0.86, 0.3, 0.4)
 const NOPE_COLOR := Color(0.6, 0.7, 0.85, 0.22)
 const REFUSED_COLOR := Color(1, 0.2, 0.15, 0.65)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
-const HELP_3D := "Left click: use the tool   1-4: tool   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: 2D map   F3: performance   F4: camera shake"
+const HELP_3D := "Left click: use the tool   1-4: tool   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: 2D map   F3: performance   F4: camera shake   F5: cut style"
 const HELP_2D := "Left click: use the tool on the block the cell shows   1-4: tool   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: 3D view   F3: performance"
 ## Markers and the hover box stop this far above the level cut (they would hide it).
 const CUT_MARGIN := 0.03
@@ -29,8 +32,19 @@ const CUT_MARGIN := 0.03
 
 const DwarfView := preload("res://dwarf_view.gd")
 const DigFeel := preload("res://dig_feel.gd")
+const LevelGauge := preload("res://level_gauge.gd")
+## What each cut style adds, for the F5 message.
+const CUT_STYLES := {
+	"current": "caps in the map's wall colours",
+	"A": "dark caps, white contour, dashed on ramps",
+	"B": "dark caps, white contour, dashed on ramps, floor grid, depth steps, depth badges",
+}
+## The dark panel behind the help and level lines (they run over bright grass and sky).
+const HUD_PANEL := Color(0.08, 0.1, 0.13)
 
 var dwarf: DwarfView
+## The level gauge under the level line (cut styles A and B, level cut on).
+var gauge: LevelGauge
 ## Hit and break effects (dig_feel.gd: where they are tuned).
 var feel: DigFeel
 var hover := {}
@@ -40,6 +54,8 @@ var view_2d := false
 var sim_usec := 0
 var hover_usec := 0
 var _refused_flash := 0.0
+## The props' depth fade overlays, by depth (_fade_overlay).
+var _fades: Array[StandardMaterial3D] = []
 var _marker_mesh: BoxMesh
 var _marker_wedge: PrismMesh
 ## A ramp to carve lies inside the solid block it is carved from, so its wedge (order marker, or
@@ -95,6 +111,25 @@ func _ready() -> void:
 	_highlight_carve.material = _on_top(_highlight_box.material)
 	_tools = sim.tool_info()
 	_build_tool_hud()
+	gauge = LevelGauge.new()
+	gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	$HUD.add_child(gauge)
+	for label in [help, level_label]:
+		var panel := StyleBoxFlat.new()
+		panel.bg_color = HUD_PANEL
+		panel.set_corner_radius_all(6)
+		panel.content_margin_left = 8.0
+		panel.content_margin_right = 8.0
+		panel.content_margin_top = 3.0
+		panel.content_margin_bottom = 3.0
+		label.add_theme_stylebox_override("normal", panel)
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--cut-style="):
+			var style := arg.trim_prefix("--cut-style=")
+			if not world.set_cut_style(style):
+				printerr("unknown cut style '%s': B, A or current" % style)
+				get_tree().quit(1)
+				return
 	_apply_view()
 
 	add_child(load("res://perf_overlay.gd").new())
@@ -110,6 +145,9 @@ func _ready() -> void:
 		elif arg.begins_with("--shots="):
 			var shots: Node = load("res://debug_shots.gd").new()
 			shots.out_dir = arg.trim_prefix("--shots=")
+			for other in OS.get_cmdline_user_args():
+				if other.begins_with("--cut-style-sheets="):
+					shots.style_dir = other.trim_prefix("--cut-style-sheets=")
 			add_child(shots)
 
 
@@ -124,8 +162,9 @@ func _process(delta: float) -> void:
 		if rebuilt.chunks > 0:
 			print("terrain_rebuilt chunks=%d usec=%d" % [rebuilt.chunks, rebuilt.usec])
 		if rebuilt.cut_usec >= 0:
-			print("level_cut level=%s caps=%d usec=%d" % [
-				sim.view_level() if world.level_mode() else "none", rebuilt.caps, rebuilt.cut_usec])
+			print("level_cut level=%s style=%s caps=%d usec=%d" % [
+				sim.view_level() if world.level_mode() else "none", world.cut_style(), rebuilt.caps,
+				rebuilt.cut_usec])
 	sim_usec = Time.get_ticks_usec() - start
 	for e in events:
 		match e.type:
@@ -148,7 +187,9 @@ func _process(delta: float) -> void:
 	if view_2d:
 		level_label.text = _level_text()
 	elif _level_cut():
-		level_label.text = "Level %d (%s: whole world)" % [sim.view_level(), _key_label(KEY_L)]
+		level_label.text = _level_cut_text()
+	_layout_hud()
+	_update_gauge()
 	_refused_flash = maxf(0.0, _refused_flash - delta)
 	message.modulate.a = maxf(0.0, message.modulate.a - delta * 0.4)
 
@@ -177,6 +218,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_say("Follow dwarf: %s (panning stops it)" % ("on" if rig.follow != null else "off"), true)
 			KEY_L when not event.echo and not view_2d:
 				set_level_cut(not world.level_mode())
+			KEY_F5 when not event.echo:
+				set_cut_style(world.next_cut_style())
 			KEY_1, KEY_2, KEY_3, KEY_4 when not event.echo:
 				set_tool(event.physical_keycode - KEY_1)
 			KEY_PAGEUP, KEY_T:
@@ -243,6 +286,54 @@ func set_level_cut(on: bool) -> void:
 	_on_level_changed()
 
 
+## How the 3D level cut is drawn: "B", "A" or "current" (see CUT_STYLES). `quiet`: no message
+## (the shots' comparisons).
+func set_cut_style(style: String, quiet := false) -> void:
+	if not world.set_cut_style(style):
+		push_error("unknown cut style '%s'" % style)
+		return
+	_apply_cut()
+	if not quiet:
+		_say("Cut style %s: %s" % [world.cut_style(), CUT_STYLES[world.cut_style()]], true)
+
+
+## The level line in 3D with the cut on. In cut styles A and B it says where the level is against
+## the surface at the view centre: the level just above the highest block of the columns there
+## (the look-at point; the dwarf's column in follow mode), as "Level 5 · 10 below the surface at
+## the view centre". The view centre, so the number answers "how deep is what I look at"; it
+## changes as the view pans over hills, which the wording says.
+func _level_cut_text() -> String:
+	var whole := "%s: whole world" % _key_label(KEY_L)
+	if world.cut_style() == "current":
+		return "Level %d (%s)" % [sim.view_level(), whole]
+	var surface := sim.surface_level(rig.position.x, rig.position.z)
+	if surface < 0:
+		return "Level %d   %s" % [sim.view_level(), whole]
+	var k := sim.view_level() - surface
+	var where := "surface level"
+	if k < 0:
+		where = "%d below the surface" % -k
+	elif k > 0:
+		where = "%d above the surface" % k
+	return "Level %d · %s at the view centre   %s" % [sim.view_level(), where, whole]
+
+
+## Fits the help and level lines' panels to their text, the level line under the help and the
+## gauge under it.
+func _layout_hud() -> void:
+	help.size = Vector2.ZERO
+	level_label.size = Vector2.ZERO
+	level_label.position.y = help.position.y + help.size.y + 4.0
+	gauge.position = Vector2(help.position.x, level_label.position.y + level_label.size.y + 6.0)
+
+
+func _update_gauge() -> void:
+	gauge.visible = _level_cut() and world.cut_style() != "current"
+	if gauge.visible:
+		gauge.show_levels(sim.world_size().y, sim.surface_level(rig.position.x, rig.position.z),
+			sim.view_level())
+
+
 ## One level up or down, in both views. In 3D, the first press out of the whole world only turns
 ## the cut on, at the current level; a manual change stops follow mode (as panning does).
 func step_level(delta: int) -> void:
@@ -263,13 +354,37 @@ func _on_level_changed() -> void:
 
 
 ## Hides what the level cut takes away (props, markers; the dwarf in _process) and fits markers
-## under the cut.
+## under the cut. Props under the level's floor darken with the depth fade of the floor they
+## stand on (TerrierView.depth_fade_color; cut style B), by an overlay that multiplies what is
+## drawn (the terrain's fade multiplies its colour the same way).
 func _apply_cut() -> void:
 	var top: float = world.cut_height() if _level_cut() else INF
+	var fades := [null]
+	if _level_cut():
+		for depth in range(1, 4):
+			var factor: Color = world.depth_fade_color(depth)
+			fades.append(null if factor == Color.WHITE else _fade_overlay(depth, factor))
 	for prop in $Props.get_children():
 		prop.visible = prop.position.y < top
+		var depth := clampi(roundi(sim.view_level() - prop.position.y), 0, 3) if _level_cut() else 0
+		for part in prop.get_children():
+			if part is GeometryInstance3D:
+				part.material_overlay = fades[depth]
 	for marker in $Markers.get_children():
 		_fit_under_cut(marker, marker.get_meta("block"))
+
+
+## The overlay darkening props `depth` levels under the floor by `factor` (linear), one material
+## per depth, kept.
+func _fade_overlay(depth: int, factor: Color) -> StandardMaterial3D:
+	while _fades.size() <= depth:
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+		m.disable_receive_shadows = true
+		_fades.append(m)
+	_fades[depth].albedo_color = factor.linear_to_srgb()
+	return _fades[depth]
 
 
 ## Squashes a box or wedge of the size of a block, over `block`, so it ends just above the level

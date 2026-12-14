@@ -166,6 +166,24 @@ impl TerrierSim {
         self.view_level = level.clamp(0, self.sim.world().size().y - 1);
     }
 
+    /// The surface level around world `(x, z)`: the highest `World::surface_level` (the level
+    /// just above a column's highest block) of the column there and the eight around it, so a
+    /// dug hole, shaft or stair one or two blocks wide does not read as the surface. -1 outside
+    /// the world.
+    #[func]
+    fn surface_level(&self, x: f32, z: f32) -> i32 {
+        let world = self.sim.world();
+        let (cx, cz) = (x.floor() as i32, z.floor() as i32);
+        if world.surface_level(cx, cz).is_none() {
+            return -1;
+        }
+        (-1..=1)
+            .flat_map(|dz| (-1..=1).map(move |dx| (cx + dx, cz + dz)))
+            .filter_map(|(x, z)| world.surface_level(x, z))
+            .max()
+            .unwrap_or(-1)
+    }
+
     /// The order tool, 0 to 3 (keys 1 to 4), in `tool_info` order.
     #[func]
     fn tool(&self) -> i64 {

@@ -19,6 +19,8 @@ var spawn_level := 0
 ## way the staircase and the tunnel at its foot go (a unit step along x or z).
 var stairs_top := Vector3i.ZERO
 var stairs_dir := Vector3i.ZERO
+## Where cut_styles.gd saves the cut style comparison (`--cut-style-sheets=<dir>`); empty: none.
+var style_dir := ""
 ## Feel bursts: the last dig_hit event, game seconds since the burst began, and when the first
 ## impact during it was shown (-1 before). Tracked from `track_impacts` on.
 var last_hit := {}
@@ -49,6 +51,23 @@ func shot(name: String) -> void:
 	var path := out_dir.path_join(name + ".png")
 	var err := node.get_viewport().get_texture().get_image().save_png(path)
 	print("shots: saved %s (%s)" % [path, error_string(err)])
+
+
+## The view in each cut style (main.set_cut_style, quiet: no message shows), saved as
+## `<name>_<style>.png` in `dir`. Returns {style: Image}; leaves the style as it was.
+func cut_style_shots(dir: String, name: String) -> Dictionary:
+	var was: String = main.world.cut_style()
+	var images := {}
+	for style in ["current", "A", "B"]:
+		main.set_cut_style(style, true)
+		await seconds(0.5)  # the next frame's sync_terrain rebuilds the caps, the one after shows them
+		await RenderingServer.frame_post_draw
+		var image := node.get_viewport().get_texture().get_image()
+		images[style] = image
+		var path := dir.path_join("%s_%s.png" % [name, style])
+		print("shots: saved %s (%s)" % [path, error_string(image.save_png(path))])
+	main.set_cut_style(was, true)
+	return images
 
 
 ## Quits with code 1; returns false so callers can `return kit.fail(...)`.
