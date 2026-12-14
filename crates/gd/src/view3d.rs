@@ -12,7 +12,7 @@
 //! narrow deep openings (`mesher::deep_openings`, one `Label3D` each).
 //!
 //! The ramp tools' hover preview (`set_ramp_preview`): the chunks around the hovered block and
-//! the caps are meshed from a copy of the world with the order done (`world_with_carves`), so the
+//! the caps are meshed from a copy of the world with the order done (`sim::world_after`), so the
 //! future ramp stands in the space it will occupy, with the walls the order would bare around it,
 //! cut by the level like any ramp; main.gd lays a translucent yellow wedge over it. Queued orders
 //! do not change the terrain: it shows the world as it is (main.gd marks them).
@@ -29,7 +29,8 @@ use godot::classes::{
     ShaderMaterial, StandardMaterial3D,
 };
 use godot::prelude::*;
-use terrier_sim::{BlockKind, ChunkPos, Dir, Pos, World};
+use terrier_sim::sim::world_after;
+use terrier_sim::{ChunkPos, Dir, OrderKind, Pos, World};
 
 use crate::bridge::TerrierSim;
 use crate::cut_style::{self, CutStyle};
@@ -205,8 +206,13 @@ impl TerrierView {
         // The world as the chunks and caps show it: with the carves done. Copied only when
         // something is to be meshed.
         let needed = !chunks.is_empty() || carves_changed || wanted_cut != self.shown_cut;
-        let after = (needed && !carves.is_empty())
-            .then(|| world_with_carves(bridge.sim().world(), &carves));
+        // A ramp up and a ramp down rising the same way carve the same blocks.
+        let after = (needed && !carves.is_empty()).then(|| {
+            let orders: Vec<(Pos, OrderKind)> = (carves.iter())
+                .map(|&(p, rise)| (p, OrderKind::RampUp(rise)))
+                .collect();
+            world_after(bridge.sim().world(), &orders).0
+        });
         let world = after.as_ref().unwrap_or(bridge.sim().world());
         if carves_changed {
             chunks.extend(self.preview_chunks.drain(..));
@@ -508,32 +514,6 @@ impl DepthBadge {
         self.node.set_position(at);
         self.node.set_visible(true);
     }
-}
-
-/// A copy of `world` with the ramp orders `carves` done one after another, each as the sim does
-/// it: the block above the target cleared when solid, the target turned into a ramp rising
-/// towards the rise, of its material cut into (`BlockKind::cut_into`). An order that cannot be
-/// done there is left out (the checks refuse those anyway). A whole copy: the world is small
-/// (48 x 24 x 48 blocks) and this runs only when the carves or the world change.
-fn world_with_carves(world: &World, carves: &[(Pos, Dir)]) -> World {
-    let mut after = world.clone();
-    for &(target, rise) in carves {
-        let head = target.up();
-        let kind = after.get(target);
-        let doable = after.in_bounds(head)
-            && kind.is_solid()
-            && after.ramp(target).is_none()
-            && after.is_full(target.down())
-            && (!after.get(head).is_solid() || after.ramp(head.up()).is_none());
-        if !doable {
-            continue;
-        }
-        if after.get(head).is_solid() {
-            after.set(head, BlockKind::Air);
-        }
-        after.set_ramp(target, kind.cut_into(), rise);
-    }
-    after
 }
 
 /// The chunks whose meshes change when `cells` change: theirs and their neighbours' (faces and

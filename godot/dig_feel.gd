@@ -1,6 +1,9 @@
 extends Node3D
 ## Game feel of digging. A view concern only: it reacts to the dwarf view's `impact` signal (one
-## per sim DigHit, see TerrierSim.advance) and never touches the simulation or its clock.
+## per sim DigHit, see TerrierSim.advance) and never touches the simulation or its clock. One per
+## dwarf (main.gd): the hit-stop holds that dwarf's own swing and debris, never the rest of the
+## screen, and only one of them (`shakes_camera`, the first dwarf's) shakes the camera, so a
+## crowd of diggers does not shake it all the time.
 ##
 ## 3D, on each hit: hit-stop (the swing, the debris and the block's flash hold still for a few
 ## frames while the sim keeps ticking in real time), a small camera shake, chips in the block's
@@ -105,6 +108,8 @@ var camera: Camera3D
 var slice: TerrierSlice
 ## Camera shake multiplier, one of SHAKE_STEPS.
 var shake_scale: float = SHAKE_STEPS[0]
+## False: this dwarf's hits leave the camera alone (one DigFeel drives it).
+var shakes_camera := true
 
 var _freeze_left := 0.0
 var _squash_t := INF
@@ -138,7 +143,7 @@ var _map_flash_grow := 1.0
 
 
 func _ready() -> void:
-	name = "DigFeel"
+	name = "DigFeel%d" % dwarf.index
 	# Before the dwarf view, which reads `clip_lag` and draws `body` in its own _process.
 	process_priority = -1
 
@@ -245,7 +250,7 @@ func on_impact(e: Dictionary) -> void:
 	_freeze_left = maxf(_freeze_left, HITSTOP_BREAK if broke else HITSTOP_HIT)
 	_squash_t = 0.0
 	_squash_amp = SQUASH_BREAK if broke else SQUASH_HIT
-	if camera.is_position_in_frustum(face):
+	if shakes_camera and camera.is_position_in_frustum(face):
 		_start_shake(SHAKE_BREAK_PX if broke else SHAKE_HIT_PX, SHAKE_BREAK_TIME if broke else SHAKE_HIT_TIME)
 	_spawn_chips(face, n, e.color, e.top_color, CHIPS_BREAK if broke else CHIPS_HIT,
 		CHIP_BREAK_SCALE if broke else 1.0)
@@ -387,7 +392,8 @@ func _draw_all() -> void:
 	_draw_dust()
 	_draw_block()
 	_draw_dwarf()
-	_draw_shake()
+	if shakes_camera:
+		_draw_shake()
 	_draw_map_flash()
 
 

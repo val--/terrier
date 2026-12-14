@@ -1049,8 +1049,8 @@ Not in the sim yet. The two parts have different owners:
   down, 1.25 on the level); climb up a one-block step without a ramp 20, climb down one 12. Climbs need open floor on both sides and headroom. Rises or drops
   of two or more are not traversable, so a one-block hole never traps a dwarf, a two-block one
   does. Paths take the cheapest route in ticks, so a nearby ramp beats a climb.
-- `TickReport.moves` gives, each tick, every dwarf's move (kind, from, to, elapsed ticks): the
-  views draw from it, the bridge as `TerrierSim.dwarf_move`.
+- `Dwarf::movement` gives a dwarf's move under way (kind, from, to, elapsed ticks): the views
+  draw from it, through the bridge's `TerrierSim.dwarf_move`.
 - Orders (`OrderKind`): dig, dig down, ramp up, ramp down (see "Levels and the order tools").
   A dig order needs a solid block above the bottom layer, with nothing resting on it (a tree, a
   boulder or a ramp: dig the ramp first), next to a cell a dwarf can reach (target at the dwarf's

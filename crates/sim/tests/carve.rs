@@ -366,6 +366,7 @@ fn a_trap_made_since_the_order_was_given_fails_it_when_taken() {
     json["sim"]["tasks"] = serde_json::json!([
         {"id": 5, "target": {"x": 3, "y": 4, "z": 2}, "kind": "Dig", "priority": 4}
     ]);
+    json["sim"]["next_order"] = serde_json::json!(6);
     let mut sim = Sim::load_json(&json.to_string()).unwrap();
     let evs = events(&[sim.tick()]);
     assert!(evs.contains(&Event::OrderFailed {

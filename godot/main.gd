@@ -46,13 +46,13 @@ const CUT_STYLES := {
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := Color(0.08, 0.1, 0.13)
 
-## One view per sim dwarf, by index. The first is `dwarf`: the camera follows him (F) and the
-## dig effects (dig_feel.gd) play on his hits.
+## One view per sim dwarf, by index. The first is `dwarf`: the camera follows him (F).
 var dwarves: Array[DwarfView] = []
 var dwarf: DwarfView
 ## The level gauge under the level line (cut styles A and B, level cut on).
 var gauge: LevelGauge
-## Hit and break effects (dig_feel.gd: where they are tuned).
+## Hit and break effects (dig_feel.gd: where they are tuned), one per dwarf; this one is the first
+## dwarf's, the only one that shakes the camera.
 var feel: DigFeel
 var hover := {}
 var view_2d := false
@@ -75,6 +75,8 @@ var _wedge_mesh: ArrayMesh
 var _wedge_key := []
 ## Per tool, in key order: {name, verb, ramp} (TerrierSim.tool_info).
 var _tools: Array = []
+## The order markers under $Markers, by what they show (_refresh_markers).
+var _markers := {}
 
 
 func _ready() -> void:
@@ -102,14 +104,17 @@ func _ready() -> void:
 		view.index = index
 		add_child(view)
 		dwarves.append(view)
+		var effects := DigFeel.new()
+		effects.sim = sim
+		effects.dwarf = view
+		effects.camera = camera
+		effects.slice = slice
+		effects.shakes_camera = index == 0
+		add_child(effects)
+		view.impact.connect(effects.on_impact)
+		if index == 0:
+			feel = effects
 	dwarf = dwarves[0]
-	feel = DigFeel.new()
-	feel.sim = sim
-	feel.dwarf = dwarf
-	feel.camera = camera
-	feel.slice = slice
-	add_child(feel)
-	dwarf.impact.connect(feel.on_impact)
 	var size := sim.world_size()
 	rig.position = Vector3(size.x / 2.0, size.y / 3.0, size.z / 2.0)
 
@@ -189,17 +194,21 @@ func _process(delta: float) -> void:
 				sim.view_level() if world.level_mode() else "none", world.cut_style(), rebuilt.caps,
 				rebuilt.cut_usec])
 	sim_usec = Time.get_ticks_usec() - start
+	# The marks follow the orders and the world: a ramp order's headroom is cleared before its
+	# ramp is carved, and every block change is a breaking hit.
+	var marks_changed := false
 	for e in events:
 		match e.type:
 			"dig_hit":
 				dwarves[e.dwarf].on_dig_hit(e)
-			"order_completed":
-				_refresh_markers()
+				marks_changed = marks_changed or e.hit >= e.hits_needed
 			"order_failed":
 				_say("Order dropped: %s" % e.reason, false)
-				_refresh_markers()
+				marks_changed = true
 			"cavern_found":
 				_say("Discovery: a cavern (%d blocks)" % e.blocks, true)
+	if marks_changed:
+		_refresh_markers()
 	if not view_2d:
 		for view in dwarves:
 			view.follow_sim()
@@ -622,30 +631,40 @@ func _level_text() -> String:
 ## ramp order's target, cleared by it), a wedge over a ramp being dug; for a ramp order, the wedge
 ## of the ramp it will carve, over the real world (the terrain changes only when it is done), seen
 ## through the blocks the order clears (order_wedge.gdshader) and cut like the hover's (_wedge_for).
+## Markers whose mark is unchanged stay; the others are replaced.
 func _refresh_markers() -> void:
-	for child in $Markers.get_children():
-		child.queue_free()
 	var marks: Array = sim.order_marks()
 	var marked := {}
 	for mark in marks:
 		marked[mark.block] = true
+	var kept := {}
 	for mark in marks:
-		var marker := MeshInstance3D.new()
-		var rise: Vector3i = mark.rise
-		marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		marker.set_meta("block", mark.block)
-		if mark.carve:
-			marker.set_meta("carve", rise)
-			marker.mesh = _wedge_for(mark.block, rise, _order_wedge_material)
-			var cleared := 2 if marked.has(mark.block + Vector3i.UP) else 1
-			marker.set_instance_shader_parameter("box_min", Vector3(mark.block))
-			marker.set_instance_shader_parameter("box_max", Vector3(mark.block) + Vector3(1, cleared, 1))
-		else:
-			marker.mesh = _marker_mesh if rise == Vector3i.ZERO else _marker_wedge
-			marker.rotation.y = atan2(rise.z, -rise.x)
-			marker.position = Vector3(mark.block) + Vector3.ONE * 0.5
-			_fit_under_cut(marker, mark.block)
-		$Markers.add_child(marker)
+		var cleared := 2 if mark.carve and marked.has(mark.block + Vector3i.UP) else 1
+		var key := "%s %s %s %d" % [mark.block, mark.rise, mark.carve, cleared]
+		kept[key] = _markers[key] if _markers.has(key) else _new_marker(mark, cleared)
+	for key in _markers:
+		if not kept.has(key):
+			_markers[key].queue_free()
+	_markers = kept
+
+
+func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
+	var marker := MeshInstance3D.new()
+	var rise: Vector3i = mark.rise
+	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	marker.set_meta("block", mark.block)
+	if mark.carve:
+		marker.set_meta("carve", rise)
+		marker.mesh = _wedge_for(mark.block, rise, _order_wedge_material)
+		marker.set_instance_shader_parameter("box_min", Vector3(mark.block))
+		marker.set_instance_shader_parameter("box_max", Vector3(mark.block) + Vector3(1, cleared, 1))
+	else:
+		marker.mesh = _marker_mesh if rise == Vector3i.ZERO else _marker_wedge
+		marker.rotation.y = atan2(rise.z, -rise.x)
+		marker.position = Vector3(mark.block) + Vector3.ONE * 0.5
+		_fit_under_cut(marker, mark.block)
+	$Markers.add_child(marker)
+	return marker
 
 
 ## The tool bar, bottom left: one cell per tool, the current one lit.

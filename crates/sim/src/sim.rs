@@ -1,13 +1,13 @@
 //! The simulation: world + dwarves + the colony's task list, advanced one fixed tick at a time.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 use crate::known::Known;
 use crate::path::{
-    MoveKind, Reach, feet_position, find_path, move_between, moves, standing_position,
+    MoveKind, PathSearch, Reach, feet_position, move_between, moves, standing_position,
 };
 use crate::world::{Block, ChunkPos, Dir, HORIZONTAL, Pos, World};
 use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
@@ -354,15 +354,9 @@ impl std::error::Error for DigError {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     /// A dwarf took (reserved) the task.
-    OrderStarted {
-        order: OrderId,
-        dwarf: DwarfId,
-    },
+    OrderStarted { order: OrderId, dwarf: DwarfId },
     /// The dwarf can no longer reach the task he took: it is free again, for him or another.
-    TaskReleased {
-        order: OrderId,
-        dwarf: DwarfId,
-    },
+    TaskReleased { order: OrderId, dwarf: DwarfId },
     /// A pickaxe hit landed this tick. `hit` counts from 1 to `hits_needed`.
     DigHit {
         order: OrderId,
@@ -380,10 +374,6 @@ pub enum Event {
         order: OrderId,
         target: Pos,
         reason: DigError,
-    },
-    ActivityChanged {
-        dwarf: DwarfId,
-        activity: Activity,
     },
     /// A dig opened onto space nobody had seen, a cavern: it and the blocks around it are known
     /// now (see `known`). `at` is its block next to the dug one, `blocks` its open blocks; the
@@ -416,10 +406,6 @@ pub struct TickReport {
     /// Chunks whose mesh must be rebuilt: the changed and revealed blocks' chunks and any chunk touching them
     /// (face culling and corner shading look one block across chunk borders). Sorted, unique.
     pub changed_chunks: Vec<ChunkPos>,
-    /// Dwarves whose `visual_pos` changed this tick.
-    pub moved_dwarves: Vec<DwarfId>,
-    /// Every dwarf in the middle of a move after this tick: which kind of move and how far.
-    pub moves: Vec<(DwarfId, Movement)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -438,6 +424,122 @@ pub struct Sim {
     /// Every task not done or failed yet, reserved or not, oldest first.
     tasks: Vec<Task>,
     next_order: u64,
+    /// `reaches()` as assignment last used it, kept while it holds (`reaches_hold`); dropped when
+    /// the world changes. Not saved.
+    #[serde(skip)]
+    reach_cache: ReachCache,
+}
+
+/// A cached `Sim::reaches()`: derived state, so two sims that differ only in it are equal.
+#[derive(Clone, Debug, Default)]
+struct ReachCache(Option<Vec<Reach>>);
+
+impl PartialEq for ReachCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// What `plan` reuses from one call to the next within one assignment pass (or one re-plan),
+/// where neither the world, the dwarves' cells nor the task list change, except for tasks that
+/// fail.
+struct Planning {
+    /// A copy of the world: orders are done on it for a check, then undone.
+    scratch: World,
+    /// By task target (no two tasks share one): why its blocks refuse it (`check_blocks`), or
+    /// whether it has `order_spots`, and those not on a block a task changes. Redone when a
+    /// task fails.
+    spots: BTreeMap<Pos, Result<(bool, Vec<Pos>), DigError>>,
+    /// `Sim::designated_blocks`, for `spots`.
+    designated: BTreeSet<Pos>,
+    /// The blocks the orders of the last trap check that passed change, and what they become
+    /// (`changes`): the world with them done traps nobody.
+    safe: Option<BTreeMap<Pos, Block>>,
+    path: PathSearch,
+}
+
+impl Planning {
+    fn new(sim: &Sim) -> Self {
+        Self {
+            designated: sim.designated_blocks().collect(),
+            scratch: sim.world.clone(),
+            spots: BTreeMap::new(),
+            safe: None,
+            path: PathSearch::default(),
+        }
+    }
+
+    /// Why the order's blocks refuse it (`check_blocks`), or whether it has `order_spots`, and
+    /// those free: not on a block a task changes, nor on top of one (he would stand on it while
+    /// it is dug).
+    fn spots(
+        &mut self,
+        world: &World,
+        target: Pos,
+        kind: OrderKind,
+    ) -> Result<(bool, &[Pos]), DigError> {
+        let Self {
+            scratch,
+            designated,
+            ..
+        } = self;
+        let spots = self.spots.entry(target).or_insert_with(|| {
+            check_blocks(world, target, kind)?;
+            let mut undo = Vec::new();
+            do_orders(scratch, &[(target, kind)], &mut undo);
+            let spots = order_spots(world, scratch, target, kind);
+            undo_orders(scratch, &mut undo);
+            let free = (spots.iter().copied())
+                .filter(|q| !designated.contains(q) && !designated.contains(&q.down()))
+                .collect();
+            Ok((!spots.is_empty(), free))
+        });
+        match spots {
+            Ok((any, free)) => Ok((*any, free)),
+            Err(e) => Err(*e),
+        }
+    }
+
+    /// After a task failed: its blocks are free again.
+    fn task_failed(&mut self, sim: &Sim) {
+        self.designated = sim.designated_blocks().collect();
+        self.spots.clear();
+    }
+
+    /// True when doing `others` (the other dwarves' jobs, in dwarf order), then the order, would
+    /// trap a dwarf: the trap rule of `Sim::check_order` over `reaches`. When the world with
+    /// `others` done is the last one found safe, as it is after each task taken, `joined_after`
+    /// looks at the order's own blocks only; the whole check runs when that proves nothing.
+    fn traps(
+        &mut self,
+        others: &[(Pos, OrderKind)],
+        target: Pos,
+        kind: OrderKind,
+        reaches: &[Reach],
+    ) -> bool {
+        let scratch = &mut self.scratch;
+        let mut undo = Vec::new();
+        do_orders(scratch, others, &mut undo);
+        let known_safe = (self.safe.as_ref()).is_some_and(|safe| *safe == changes(scratch, &undo));
+        let own_blocks = match check_blocks(scratch, target, kind) {
+            Ok(()) => order_blocks(scratch, target, kind),
+            Err(_) => Vec::new(),
+        };
+        let touched: Vec<(Pos, bool)> = (own_blocks.iter())
+            .flat_map(|&b| [b.down(), b, b.up()])
+            .map(|t| (t, scratch.is_standable(t)))
+            .collect();
+        do_orders(scratch, &[(target, kind)], &mut undo);
+        let joined = (known_safe && joined_after(scratch, &own_blocks, &touched, reaches)) || {
+            let changed: Vec<Pos> = undo.iter().map(|&(p, _)| p).collect();
+            reaches.iter().all(|r| stays_joined(scratch, &changed, r))
+        };
+        if joined {
+            self.safe = Some(changes(scratch, &undo));
+        }
+        undo_orders(scratch, &mut undo);
+        !joined
+    }
 }
 
 /// 2: blocks are numbers with a shape (ramps), steps have a move kind. 3: orders and jobs have a
@@ -527,6 +629,7 @@ impl Sim {
             dwarves,
             tasks: Vec::new(),
             next_order: 0,
+            reach_cache: ReachCache::default(),
         }
     }
 
@@ -622,6 +725,32 @@ impl Sim {
         regions
     }
 
+    /// True when `reaches`, `self.reaches()` of an earlier state with the same world, is still
+    /// `self.reaches()` (in another order, maybe): every dwarf stands in one of its regions and
+    /// each region holds a dwarf. A dwarf walking around his region changes nothing: moves are
+    /// two-way, so the region is where he can walk from any cell of it.
+    pub fn reaches_hold(&self, reaches: &[Reach]) -> bool {
+        self.dwarves
+            .iter()
+            .all(|d| reaches.iter().any(|r| r.contains(d.pos)))
+            && reaches
+                .iter()
+                .all(|r| self.dwarves.iter().any(|d| r.contains(d.pos)))
+    }
+
+    /// `self.reaches()`, from the cache when it holds. Give it back with `keep_reaches`.
+    fn take_reaches(&mut self) -> Vec<Reach> {
+        match self.reach_cache.0.take() {
+            Some(reaches) if self.reaches_hold(&reaches) => reaches,
+            _ => self.reaches(),
+        }
+    }
+
+    /// Caches `reaches`, `self.reaches()` of this same state.
+    fn keep_reaches(&mut self, reaches: Vec<Reach>) {
+        self.reach_cache.0 = Some(reaches);
+    }
+
     /// Same answer as `check_dig`, given `self.reaches()` of this same state.
     pub fn check_dig_with(&self, target: Pos, reaches: &[Reach]) -> Result<(), DigError> {
         self.check_order_with(target, OrderKind::Dig, reaches)
@@ -685,53 +814,55 @@ impl Sim {
     /// changed since it was ordered). A spot on a block a task changes is not free: he would
     /// stand on it while it is dug. The trap rule (`check_order`) is checked for every dwarf with
     /// the other dwarves' jobs done too: they run at the same time, and two orders each harmless
-    /// alone can trap together.
+    /// alone can trap together. `planning` is `Planning::new(self)`, or one kept from an earlier
+    /// call on this same state.
     fn plan(
         &self,
         i: usize,
         target: Pos,
         kind: OrderKind,
         reaches: &[Reach],
+        planning: &mut Planning,
     ) -> Result<Vec<Pos>, DigError> {
-        check_blocks(&self.world, target, kind)?;
+        let (any_spot, free) = planning.spots(&self.world, target, kind)?;
         let at = self.dwarves[i].pos;
         let region = reaches
             .iter()
             .find(|r| r.contains(at))
             .expect("the regions hold every dwarf's cell");
-        // Every spot is beside the target, one level up or down at most: no world copy for a task
-        // he is nowhere near (assignment asks for every free task, every tick he is idle).
+        // Every spot is beside the target, one level up or down at most: a task he is nowhere near
+        // is out of his reach, whatever its spots.
         let mut beside = HORIZONTAL
             .iter()
             .flat_map(|&(dx, dz)| [-1, 0, 1].map(|dy| target.offset(dx, dy, dz)));
         if !beside.any(|q| region.contains(q)) {
             return Err(DigError::Unreachable);
         }
-        let after = world_after(&self.world, &[(target, kind)]).0;
-        let spots = order_spots(&self.world, &after, target, kind);
-        if spots.is_empty() && kind.ramp().is_some() {
+        if !any_spot && kind.ramp().is_some() {
             return Err(DigError::NoRampSide);
         }
-        let designated: BTreeSet<Pos> = self.designated_blocks().collect();
-        let free: Vec<Pos> = spots
-            .into_iter()
-            .filter(|&q| {
-                region.contains(q) && !designated.contains(&q) && !designated.contains(&q.down())
-            })
+        let free: Vec<Pos> = (free.iter().copied())
+            .filter(|&q| region.contains(q))
             .collect();
         if free.is_empty() {
             return Err(DigError::Unreachable);
         }
-        let mut work: Vec<(Pos, OrderKind)> = (self.dwarves.iter().enumerate())
+        let others: Vec<(Pos, OrderKind)> = (self.dwarves.iter().enumerate())
             .filter(|&(j, _)| j != i)
             .filter_map(|(_, d)| d.job.as_ref().map(|job| (job.target, job.kind)))
             .collect();
-        work.push((target, kind));
-        let (after, changed) = world_after(&self.world, &work);
-        if !reaches.iter().all(|r| stays_joined(&after, &changed, r)) {
+        if planning.traps(&others, target, kind, reaches) {
             return Err(DigError::WouldTrap);
         }
-        find_path(&self.world, at, &free).ok_or(DigError::Unreachable)
+        (planning.path.find(&self.world, at, &free)).ok_or(DigError::Unreachable)
+    }
+
+    /// `plan` outside an assignment pass.
+    fn plan_alone(&mut self, i: usize, target: Pos, kind: OrderKind) -> Result<Vec<Pos>, DigError> {
+        let reaches = self.take_reaches();
+        let planned = self.plan(i, target, kind, &reaches, &mut Planning::new(self));
+        self.keep_reaches(reaches);
+        planned
     }
 
     /// Advances one fixed tick: idle dwarves take tasks, then each dwarf moves or works.
@@ -741,25 +872,9 @@ impl Sim {
             tick: self.tick,
             ..TickReport::default()
         };
-        let before: Vec<(Activity, [f32; 3])> = (self.dwarves.iter())
-            .map(|d| (d.activity(), d.visual_pos(&self.world)))
-            .collect();
         self.assign(&mut report);
-        for (i, before) in before.into_iter().enumerate() {
+        for i in 0..self.dwarves.len() {
             self.update_dwarf(i, &mut report);
-            let dwarf = &self.dwarves[i];
-            if dwarf.activity() != before.0 {
-                report.events.push(Event::ActivityChanged {
-                    dwarf: dwarf.id,
-                    activity: dwarf.activity(),
-                });
-            }
-            if dwarf.visual_pos(&self.world) != before.1 {
-                report.moved_dwarves.push(dwarf.id);
-            }
-            if let Some(m) = dwarf.movement() {
-                report.moves.push((dwarf.id, m));
-            }
         }
         let mut chunks = BTreeSet::new();
         let changed = report.changed_blocks.iter().map(|c| c.pos);
@@ -801,24 +916,30 @@ impl Sim {
         let reserved: BTreeSet<OrderId> = (self.dwarves.iter())
             .filter_map(|d| d.job.as_ref().map(|j| j.order))
             .collect();
-        let mut candidates: Vec<(Priority, u32, OrderId, usize)> = Vec::new();
+        let mut candidates: Vec<(Priority, u32, OrderId, usize, Pos, OrderKind)> = Vec::new();
         for task in self.tasks.iter().filter(|t| !reserved.contains(&t.id)) {
             for &i in &idle {
                 let distance = manhattan(self.dwarves[i].pos, task.target);
-                candidates.push((task.priority, distance, task.id, i));
+                candidates.push((task.priority, distance, task.id, i, task.target, task.kind));
             }
         }
-        candidates.sort_unstable();
+        candidates.sort_unstable_by_key(|&(priority, distance, order, i, ..)| {
+            (priority, distance, order, i)
+        });
         let mut reaches = None;
+        let mut planning = None;
         let mut busy = vec![false; self.dwarves.len()];
         let mut settled = BTreeSet::new();
-        for (priority, distance, order, i) in candidates {
+        for (priority, distance, order, i, target, kind) in candidates {
             if busy[i] || settled.contains(&order) {
                 continue;
             }
-            let Task { target, kind, .. } = *self.task(order);
-            let reaches = reaches.get_or_insert_with(|| self.reaches());
-            match self.plan(i, target, kind, reaches) {
+            if reaches.is_none() {
+                reaches = Some(self.take_reaches());
+            }
+            let reaches = reaches.as_deref().expect("set just above");
+            let planning = planning.get_or_insert_with(|| Planning::new(self));
+            match self.plan(i, target, kind, reaches, planning) {
                 Ok(path) => {
                     busy[i] = true;
                     settled.insert(order);
@@ -840,8 +961,12 @@ impl Sim {
                 Err(reason) => {
                     settled.insert(order);
                     self.fail_task(order, reason, report);
+                    planning.task_failed(self);
                 }
             }
+        }
+        if let Some(reaches) = reaches {
+            self.keep_reaches(reaches);
         }
         let free_left = (self.tasks.iter()).any(|t| self.reserved_by(t.id).is_none());
         for i in idle.into_iter().filter(|&i| !busy[i]) {
@@ -941,7 +1066,7 @@ impl Sim {
                     });
                 }
                 // The way changed under our feet: plan again from here.
-                Some((_, None)) => match self.plan(i, job.target, job.kind, &self.reaches()) {
+                Some((_, None)) => match self.plan_alone(i, job.target, job.kind) {
                     Ok(new_path) => *path = new_path.into(),
                     Err(DigError::Unreachable) => {
                         report.events.push(Event::TaskReleased {
@@ -1036,6 +1161,7 @@ impl Sim {
         );
         set_block(&mut self.truth, pos, to);
         set_block(&mut self.world, pos, to);
+        self.reach_cache = ReachCache::default();
         report.changed_blocks.push(BlockChange { pos, from, to });
         let mut newly = Vec::new();
         let found = self.known.look_around(&self.truth, pos, &mut newly);
@@ -1082,16 +1208,48 @@ impl Sim {
         if !sim.dwarves.iter().all(|d| sim.world.in_bounds(d.pos)) {
             return Err(LoadError::Inconsistent("dwarf outside the world"));
         }
-        let ids: BTreeSet<DwarfId> = sim.dwarves.iter().map(|d| d.id).collect();
-        if ids.len() != sim.dwarves.len() {
-            return Err(LoadError::Inconsistent("two dwarves with one id"));
+        // The views find a dwarf by his id as an index.
+        if !(sim.dwarves.iter().enumerate()).all(|(i, d)| d.id == DwarfId(i as u32)) {
+            return Err(LoadError::Inconsistent(
+                "a dwarf's id is not his place in the list",
+            ));
+        }
+        for d in &sim.dwarves {
+            if let Some(step) = &d.step {
+                let (dx, dz) = (step.to.x - d.pos.x, step.to.z - d.pos.z);
+                let next = dx.abs() + dz.abs() == 1 && (step.to.y - d.pos.y).abs() <= 1;
+                if !next || !sim.world.in_bounds(step.to) || step.elapsed >= step.kind.ticks() {
+                    return Err(LoadError::Inconsistent(
+                        "a move under way to a cell not next to the dwarf, or past its end",
+                    ));
+                }
+            }
+            if let Some(DigJob {
+                stage: DigStage::Digging { until_next, .. },
+                ..
+            }) = &d.job
+                && !(1..=DIG_HIT_TICKS).contains(until_next)
+            {
+                return Err(LoadError::Inconsistent(
+                    "ticks to the next hit outside 1 to DIG_HIT_TICKS",
+                ));
+            }
+        }
+        let task_ids: BTreeSet<OrderId> = sim.tasks.iter().map(|t| t.id).collect();
+        if task_ids.len() != sim.tasks.len() {
+            return Err(LoadError::Inconsistent("two tasks with one id"));
+        }
+        if task_ids.last().is_some_and(|id| id.0 >= sim.next_order) {
+            return Err(LoadError::Inconsistent(
+                "a task id not given yet (the next order would take it again)",
+            ));
         }
         if !(sim.tasks.iter()).all(|t| Priority::new(t.priority.level()).is_some()) {
             return Err(LoadError::Inconsistent("task priority outside 1 to 7"));
         }
         let mut reserved = BTreeSet::new();
         for job in sim.dwarves.iter().filter_map(|d| d.job.as_ref()) {
-            if !sim.tasks.iter().any(|t| t.id == job.order) || !reserved.insert(job.order) {
+            if !task_ids.contains(&job.order) || !reserved.insert(job.order) {
                 return Err(LoadError::Inconsistent(
                     "a job without its task, or a task reserved twice",
                 ));
@@ -1232,23 +1390,42 @@ fn set_block(world: &mut World, p: Pos, to: Block) {
 
 /// A copy of `world` with orders done one after another, and the blocks they changed. An order
 /// its block rules (`check_blocks`) no longer allow by its turn is left out: it would fail.
-fn world_after(world: &World, orders: &[(Pos, OrderKind)]) -> (World, Vec<Pos>) {
+pub fn world_after(world: &World, orders: &[(Pos, OrderKind)]) -> (World, Vec<Pos>) {
     let mut after = world.clone();
-    let mut changed = Vec::new();
+    let mut undo = Vec::new();
+    do_orders(&mut after, orders, &mut undo);
+    (after, undo.into_iter().map(|(p, _)| p).collect())
+}
+
+/// Does orders on `world` as `world_after` does, pushing each block it changes, with what it was,
+/// onto `undo`, in the order they change.
+fn do_orders(world: &mut World, orders: &[(Pos, OrderKind)], undo: &mut Vec<(Pos, Block)>) {
     for &(target, kind) in orders {
-        if check_blocks(&after, target, kind).is_err() {
+        if check_blocks(world, target, kind).is_err() {
             continue;
         }
-        for p in order_blocks(&after, target, kind) {
+        for p in order_blocks(world, target, kind) {
             let to = match kind.ramp() {
-                Some(rise) if p == target => Block::ramp(after.get(p).cut_into(), rise),
+                Some(rise) if p == target => Block::ramp(world.get(p).cut_into(), rise),
                 _ => Block::AIR,
             };
-            set_block(&mut after, p, to);
-            changed.push(p);
+            undo.push((p, world.block(p)));
+            set_block(world, p, to);
         }
     }
-    (after, changed)
+}
+
+/// What the blocks `do_orders` changed (`undo`) are now in `world`: with the world they were
+/// done on, it tells the world they give.
+fn changes(world: &World, undo: &[(Pos, Block)]) -> BTreeMap<Pos, Block> {
+    undo.iter().map(|&(p, _)| (p, world.block(p))).collect()
+}
+
+/// Puts back the blocks `do_orders` changed, last first, and empties `undo`.
+fn undo_orders(world: &mut World, undo: &mut Vec<(Pos, Block)>) {
+    while let Some((p, was)) = undo.pop() {
+        set_block(world, p, was);
+    }
 }
 
 /// Cells a dwarf can do an order from, standing there now and still in `after`, the world with
@@ -1293,51 +1470,160 @@ const NEARBY: (i32, i32) = (6, 3);
 /// nothing is cut off, and `stays_joined` needs no flood fill of the whole world (the hover check
 /// runs every frame). False proves nothing.
 fn joined_nearby(after: &World, changed: &[Pos], region: &Reach) -> bool {
-    let touched: BTreeSet<Pos> = changed
-        .iter()
-        .flat_map(|&b| [b.down(), b, b.up()])
-        .collect();
-    // Every changed move has an end in `touched` and the other next to it (moves go to one of the
-    // four neighbours, one level up, down or the same).
-    let around: BTreeSet<Pos> = touched
-        .iter()
-        .flat_map(|&t| {
-            HORIZONTAL
-                .iter()
-                .flat_map(move |&(dx, dz)| [-1, 0, 1].map(|dy| t.offset(dx, dy, dz)))
-                .chain([t])
-        })
-        .filter(|&c| region.contains(c))
-        .collect();
-    let mut ends: BTreeSet<Pos> = (around.iter().copied())
-        .filter(|&c| after.is_standable(c))
-        .collect();
-    let Some(&start) = ends.iter().next() else {
+    let (around, ends, joined) = ends_joined(after, changed, |c| region.contains(c));
+    if ends.is_empty() {
         // No changed move between cells left standing. Cells away from the change are left
         // (and joined) unless the change took every cell of the region.
-        return region.len() > around.len();
-    };
-    let near = |p: Pos| {
-        changed.iter().any(|b| {
-            (p.x - b.x).abs() <= NEARBY.0
-                && (p.z - b.z).abs() <= NEARBY.0
-                && (p.y - b.y).abs() <= NEARBY.1
+        return region.len() > around;
+    }
+    joined
+}
+
+/// `stays_joined` for every region of `reaches`, given that `after` is a world where they all
+/// stay joined (`before`) with one more order done, which changed `changed`; `touched` holds the
+/// blocks at, under and over them, with whether each was standable in `before`. The proof of
+/// `joined_nearby`, from `before` to `after`: if no cell of a region becomes standable, every
+/// one still standable was joined to the others in `before`, by paths whose changed moves have
+/// both ends next to the change, as many ends still standable; those joined in `after`, whatever
+/// their region, join them all again. False proves nothing.
+fn joined_after(
+    after: &World,
+    changed: &[Pos],
+    touched: &[(Pos, bool)],
+    reaches: &[Reach],
+) -> bool {
+    let in_a_region = |p: Pos| reaches.iter().any(|r| r.contains(p));
+    if (touched.iter()).any(|&(t, was)| !was && in_a_region(t) && after.is_standable(t)) {
+        return false;
+    }
+    let (_, ends, joined) = ends_joined(after, changed, |_| true);
+    // A region keeps a cell to stand on: one of the ends, or any it had when the change
+    // touches none of its cells.
+    joined
+        && reaches.iter().all(|r| {
+            ends.iter().any(|&e| r.contains(e)) || touched.iter().all(|&(t, _)| !r.contains(t))
         })
+}
+
+/// The cells `keep` accepts among those next to the `changed` blocks (`around`, a count), the
+/// ones still standable in `after` (the ends), and whether paths that stay near the changed
+/// blocks join the ends (true when there are none).
+fn ends_joined(
+    after: &World,
+    changed: &[Pos],
+    keep: impl Fn(Pos) -> bool,
+) -> (usize, Vec<Pos>, bool) {
+    if changed.is_empty() {
+        return (0, Vec::new(), true);
+    }
+    let mut cells = Cells::new(changed);
+    // Every changed move has an end in `touched` (the changed blocks, the ones under and over
+    // them) and the other next to it (moves go to one of the four neighbours, one level up, down
+    // or the same).
+    let (mut around, mut ends) = (0, Vec::new());
+    for t in changed.iter().flat_map(|&b| [b.down(), b, b.up()]) {
+        let next = HORIZONTAL
+            .iter()
+            .flat_map(move |&(dx, dz)| [-1, 0, 1].map(|dy| t.offset(dx, dy, dz)));
+        for c in next.chain([t]) {
+            if keep(c) && cells.mark(c, Cells::AROUND) {
+                around += 1;
+                if after.is_standable(c) {
+                    cells.mark(c, Cells::END);
+                    ends.push(c);
+                }
+            }
+        }
+    }
+    let Some(&start) = ends.first() else {
+        return (around, ends, true);
     };
-    let mut seen = BTreeSet::from([start]);
+    let mut left = ends.len();
+    cells.mark(start, Cells::SEEN);
     let mut queue = VecDeque::from([start]);
     while let Some(p) = queue.pop_front() {
-        ends.remove(&p);
-        if ends.is_empty() {
-            return true;
+        if cells.has(p, Cells::END) {
+            left -= 1;
+            if left == 0 {
+                return (around, ends, true);
+            }
         }
         for (q, _) in moves(after, p) {
-            if near(q) && seen.insert(q) {
+            if cells.has(q, Cells::NEAR) && cells.mark(q, Cells::SEEN) {
                 queue.push_back(q);
             }
         }
     }
-    false
+    (around, ends, false)
+}
+
+/// Flags on the cells within `NEARBY` of some blocks, over their bounding box, for
+/// `joined_nearby`: each lookup costs the same however many blocks there are (the orders of every
+/// dwarf at work, for an assignment's trap check). Cells outside have no flag.
+struct Cells {
+    min: Pos,
+    size: Pos,
+    flags: Vec<u8>,
+}
+
+impl Cells {
+    /// Within `NEARBY` of a block.
+    const NEAR: u8 = 1;
+    const AROUND: u8 = 2;
+    const END: u8 = 4;
+    const SEEN: u8 = 8;
+
+    /// `NEAR` on the cells near `blocks`. Panics on no blocks.
+    fn new(blocks: &[Pos]) -> Self {
+        let (h, v) = NEARBY;
+        let (mut min, mut max) = (blocks[0], blocks[0]);
+        for b in blocks {
+            min = Pos::new(min.x.min(b.x), min.y.min(b.y), min.z.min(b.z));
+            max = Pos::new(max.x.max(b.x), max.y.max(b.y), max.z.max(b.z));
+        }
+        let min = min.offset(-h, -v, -h);
+        let size = Pos::new(
+            max.x - min.x + h + 1,
+            max.y - min.y + v + 1,
+            max.z - min.z + h + 1,
+        );
+        let mut cells = Self {
+            min,
+            size,
+            flags: vec![0; (size.x * size.y * size.z) as usize],
+        };
+        for b in blocks {
+            for y in b.y - v..=b.y + v {
+                for z in b.z - h..=b.z + h {
+                    let row = cells
+                        .index(Pos::new(b.x - h, y, z))
+                        .expect("inside the box");
+                    cells.flags[row..=row + 2 * h as usize].fill(Self::NEAR);
+                }
+            }
+        }
+        cells
+    }
+
+    fn index(&self, p: Pos) -> Option<usize> {
+        let d = p.offset(-self.min.x, -self.min.y, -self.min.z);
+        ((0..self.size.x).contains(&d.x)
+            && (0..self.size.y).contains(&d.y)
+            && (0..self.size.z).contains(&d.z))
+        .then(|| ((d.y * self.size.z + d.z) * self.size.x + d.x) as usize)
+    }
+
+    fn has(&self, p: Pos, flag: u8) -> bool {
+        self.index(p).is_some_and(|i| self.flags[i] & flag != 0)
+    }
+
+    /// Sets `flag` on `p`, inside the box; true when it was not set.
+    fn mark(&mut self, p: Pos, flag: u8) -> bool {
+        let i = self.index(p).expect("marked cells are near the blocks");
+        let new = self.flags[i] & flag == 0;
+        self.flags[i] |= flag;
+        new
+    }
 }
 
 /// `stays_joined` by a flood fill of `after`: exact, whatever the orders.

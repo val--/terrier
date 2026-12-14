@@ -42,7 +42,7 @@ fn hover_query_timing() {
     let start = Instant::now();
     let reach = sim.reaches();
     println!(
-        "reach (one flood fill, redone when the world, orders or dwarf cells change): {:?}",
+        "reach (one flood fill, redone when the world changes or a dwarf changes region): {:?}",
         start.elapsed()
     );
     let mut unreachable = 0;
@@ -88,4 +88,46 @@ fn tick_timing() {
         })
         .collect();
     report("tick with 10 dig orders queued", ticks);
+}
+
+/// `dwarves` dwarves, `orders` dig orders on the diggable blocks nearest the first dwarf, then
+/// 600 ticks: the ticks where many idle dwarves take a task at once are the worst.
+fn crowd_tick_timing(dwarves: usize, orders: usize) {
+    let mut sim = Sim::with_dwarves(42, dwarves);
+    let d = sim.dwarves()[0].pos;
+    let s = sim.world().size();
+    let reaches = sim.reaches();
+    let mut targets: Vec<Pos> = (1..s.y)
+        .flat_map(|y| (0..s.z).flat_map(move |z| (0..s.x).map(move |x| Pos::new(x, y, z))))
+        .filter(|&p| sim.check_dig_with(p, &reaches).is_ok())
+        .collect();
+    targets.sort_by_key(|p| ((p.x - d.x).abs() + (p.z - d.z).abs(), *p));
+    let given = targets
+        .into_iter()
+        .filter(|&p| sim.order_dig(p).is_ok())
+        .take(orders)
+        .count();
+    let ticks: Vec<Duration> = (0..600)
+        .map(|_| {
+            let start = Instant::now();
+            sim.tick();
+            start.elapsed()
+        })
+        .collect();
+    report(
+        &format!("tick with {dwarves} dwarves and {given} dig orders queued"),
+        ticks,
+    );
+}
+
+#[test]
+#[ignore = "timing, run on demand"]
+fn crowd_tick_timing_200_orders() {
+    crowd_tick_timing(50, 200);
+}
+
+#[test]
+#[ignore = "timing, run on demand"]
+fn crowd_tick_timing_50_orders() {
+    crowd_tick_timing(50, 50);
 }

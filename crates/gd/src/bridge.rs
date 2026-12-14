@@ -88,12 +88,17 @@ impl TerrierSim {
         }
     }
 
-    /// Starts a new game on the same seed with `count` dwarves (at least one).
+    /// Starts a new game on the same seed with `count` dwarves (at least one; otherwise an
+    /// error, and nothing changes).
     #[func]
     fn set_dwarf_count(&mut self, count: i64) {
-        let count = usize::try_from(count).expect("a dwarf count is not negative");
-        self.sim = Sim::with_dwarves(self.seed as u64, count);
-        self.reset_view_state();
+        match usize::try_from(count) {
+            Ok(count) if count > 0 => {
+                self.sim = Sim::with_dwarves(self.seed as u64, count);
+                self.reset_view_state();
+            }
+            _ => godot_error!("a game needs 1 dwarf or more, not {count}"),
+        }
     }
 
     /// Runs the ticks due for `delta` seconds and returns their events as dictionaries with a
@@ -104,9 +109,8 @@ impl TerrierSim {
     fn advance(&mut self, delta: f64) -> Array<VarDictionary> {
         let mut out = Array::new();
         for _ in 0..self.clock.advance(delta, MAX_TICKS_PER_FRAME) {
-            let cells: Vec<Pos> = self.sim.dwarves().iter().map(|d| d.pos).collect();
             let report = self.sim.tick();
-            self.dig_check.note_tick(&report, &cells, &self.sim);
+            self.dig_check.note_tick(&report, &self.sim);
             if !report.changed_blocks.is_empty() {
                 self.world_version += 1;
             }
@@ -327,7 +331,9 @@ impl TerrierSim {
     /// clip's own path.
     #[func]
     pub fn dwarf_position(&self, index: i64) -> Vector3 {
-        let d = &self.sim.dwarves()[index as usize];
+        let Some(d) = self.dwarf(index) else {
+            return Vector3::ZERO;
+        };
         let p = shown_feet(self.sim.world(), d, self.clock.alpha());
         Vector3::new(p[0], p[1], p[2])
     }
@@ -342,7 +348,9 @@ impl TerrierSim {
         let world = self.sim.world();
         let v3 = |p: [f32; 3]| Vector3::new(p[0], p[1], p[2]);
         let up = Vector3::UP;
-        let d = &self.sim.dwarves()[index as usize];
+        let Some(d) = self.dwarf(index) else {
+            return VarDictionary::new();
+        };
         let cell = d.pos;
         let Some((m, progress)) = shown_move(d, self.clock.alpha()) else {
             return dict(&[
@@ -386,18 +394,22 @@ impl TerrierSim {
     /// The cell the dwarf stands in (feet in it, on the block below).
     #[func]
     fn dwarf_cell(&self, index: i64) -> Vector3i {
-        to_v3i(self.sim.dwarves()[index as usize].pos)
+        self.dwarf(index).map_or(Vector3i::ZERO, |d| to_v3i(d.pos))
     }
 
     /// Horizontal unit direction the dwarf looks at (walking direction or dig target).
     #[func]
     pub fn dwarf_facing(&self, index: i64) -> Vector3 {
-        self.facing[index as usize]
+        self.dwarf(index)
+            .map_or(Vector3::ZERO, |d| self.facing[d.id.0 as usize])
     }
 
     #[func]
     fn dwarf_activity(&self, index: i64) -> GString {
-        let name = match self.sim.dwarves()[index as usize].activity() {
+        let Some(d) = self.dwarf(index) else {
+            return GString::new();
+        };
+        let name = match d.activity() {
             Activity::Idle => "idle",
             Activity::Walking => "walking",
             Activity::Digging => "digging",
@@ -409,7 +421,10 @@ impl TerrierSim {
     /// -1 when it is not digging. The 3D view times its swing on this.
     #[func]
     fn dwarf_next_hit_in(&self, index: i64) -> f64 {
-        match self.sim.dwarves()[index as usize].ticks_to_next_hit() {
+        let Some(d) = self.dwarf(index) else {
+            return -1.0;
+        };
+        match d.ticks_to_next_hit() {
             Some(ticks) => (ticks as f64 - self.clock.alpha() as f64) * FixedClock::TICK_SECONDS,
             None => -1.0,
         }
@@ -537,6 +552,17 @@ impl TerrierSim {
         std::mem::take(&mut self.changed_chunks)
     }
 
+    /// The dwarf at `index` (his id), or `None` and an error in Godot's log when there is none:
+    /// the dwarf getters then return a neutral value (zero, "", -1 or an empty dictionary).
+    fn dwarf(&self, index: i64) -> Option<&Dwarf> {
+        let dwarves = self.sim.dwarves();
+        let d = usize::try_from(index).ok().and_then(|i| dwarves.get(i));
+        if d.is_none() {
+            godot_error!("no dwarf {index}: there are {}", dwarves.len());
+        }
+        d
+    }
+
     /// Changes whenever a block changes.
     pub fn world_version(&self) -> u64 {
         self.world_version
@@ -652,7 +678,7 @@ fn event_dict(event: &Event, sim: &Sim, changed: &[BlockChange]) -> Option<VarDi
             ("at", to_v3i(at).to_variant()),
             ("blocks", (blocks as i64).to_variant()),
         ]),
-        Event::OrderStarted { .. } | Event::TaskReleased { .. } | Event::ActivityChanged { .. } => {
+        Event::OrderStarted { .. } | Event::TaskReleased { .. } => {
             return None;
         }
     })

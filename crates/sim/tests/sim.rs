@@ -160,7 +160,17 @@ fn dig_order_walks_digs_in_discrete_hits_and_removes_the_block() {
     let mut sim = flat_sim();
     let target = Pos::new(8, 2, 2); // floor block 6 cells east
     let order = sim.order_dig(target).unwrap();
-    let reports = run(&mut sim, 200);
+    let mut activities = vec![sim.dwarves()[0].activity()];
+    let reports: Vec<TickReport> = (0..200)
+        .map(|_| {
+            let report = sim.tick();
+            let now = sim.dwarves()[0].activity();
+            if activities.last() != Some(&now) {
+                activities.push(now);
+            }
+            report
+        })
+        .collect();
     let evs = events(&reports);
 
     assert_eq!(
@@ -218,44 +228,29 @@ fn dig_order_walks_digs_in_discrete_hits_and_removes_the_block() {
     assert!(changed[0].changed_chunks.contains(&World::chunk_of(target)));
     assert_eq!(changed[0].tick, hits.last().unwrap().0);
 
-    // Walked next to it, now idle, and the activity changes were reported.
+    // Walked next to it, dug, now idle.
     let d = &sim.dwarves()[0];
     assert_eq!(d.pos, Pos::new(7, 3, 2));
-    assert_eq!(d.activity(), Activity::Idle);
-    let activities: Vec<Activity> = evs
-        .iter()
-        .filter_map(|e| match e.1 {
-            Event::ActivityChanged { activity, .. } => Some(activity),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
         activities,
-        vec![Activity::Walking, Activity::Digging, Activity::Idle]
+        vec![
+            Activity::Idle,
+            Activity::Walking,
+            Activity::Digging,
+            Activity::Idle
+        ]
     );
-    assert!(reports.iter().any(|r| r.moved_dwarves == vec![DwarfId(0)]));
 }
 
 #[test]
 fn walking_takes_step_ticks_per_cell() {
     let mut sim = flat_sim();
     sim.order_dig(Pos::new(6, 3, 2).down()).unwrap(); // floor at x = 6: stand at x = 5, 3 steps
-    let reports = run(&mut sim, 3 * STEP_TICKS + 10);
-    let first_dig = reports
-        .iter()
-        .find(|r| {
-            r.events.iter().any(|e| {
-                matches!(
-                    e,
-                    Event::ActivityChanged {
-                        activity: Activity::Digging,
-                        ..
-                    }
-                )
-            })
-        })
-        .unwrap();
-    assert_eq!(first_dig.tick, 3 * STEP_TICKS as u64 + 1);
+    while sim.dwarves()[0].activity() != Activity::Digging {
+        assert!(sim.tick_count() < 3 * STEP_TICKS as u64 + 10, "never dug");
+        sim.tick();
+    }
+    assert_eq!(sim.tick_count(), 3 * STEP_TICKS as u64 + 1);
 }
 
 #[test]
@@ -404,6 +399,7 @@ fn order_made_impossible_before_it_starts_fails_with_an_event() {
     let mut dup = orders[0].clone();
     dup["id"] = serde_json::json!(99);
     orders.push(dup);
+    json["sim"]["next_order"] = serde_json::json!(100);
     let mut sim = Sim::load_json(&json.to_string()).unwrap();
     let evs = events(&run(&mut sim, 200));
     assert!(evs.iter().any(|e| e.1
@@ -479,6 +475,72 @@ fn load_rejects_bad_saves() {
         Err(LoadError::Inconsistent(_))
     ));
     assert!(matches!(Sim::load_json("{"), Err(LoadError::Json(_))));
+}
+
+/// Saves the sim never writes, whose state would panic or break the views later, are refused on
+/// load, without a panic.
+#[test]
+fn load_rejects_impossible_dwarves_and_tasks() {
+    let mut sim = Sim::with_world(7, flat_world(), &[Pos::new(2, 3, 2), Pos::new(9, 3, 9)]);
+    let first = sim.order_dig(Pos::new(4, 2, 2)).unwrap();
+    sim.order_dig(Pos::new(12, 2, 12)).unwrap();
+    sim.order_dig(Pos::new(7, 2, 13)).unwrap();
+    while sim.dwarves()[0].ticks_to_next_hit().is_none() {
+        sim.tick();
+    }
+    // Each dwarf has a task; the third waits, so giving it the first's id breaks no job.
+    assert_eq!(sim.reserved_by(OrderId(2)), None);
+    let json: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+    let edit = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut bad = json.clone();
+        change(&mut bad["sim"]);
+        Sim::load_json(&bad.to_string())
+    };
+    let at = json["sim"]["dwarves"][1]["pos"].clone();
+    let step = |dx: i64, elapsed: u32| {
+        let mut to = at.clone();
+        to["x"] = serde_json::json!(at["x"].as_i64().unwrap() + dx);
+        serde_json::json!({"to": to, "kind": "Walk", "elapsed": elapsed})
+    };
+    // The edits are well formed: a sound one loads.
+    let sound = edit(&|s| s["dwarves"][1]["step"] = step(1, STEP_TICKS - 1));
+    assert!(sound.is_ok(), "{sound:?}");
+
+    type Change<'a> = &'a dyn Fn(&mut serde_json::Value);
+    let bad: [(&str, Change); 8] = [
+        ("no tick to the next hit", &|s| {
+            s["dwarves"][0]["job"]["stage"]["Digging"]["until_next"] = serde_json::json!(0)
+        }),
+        ("a hit further than one interval", &|s| {
+            s["dwarves"][0]["job"]["stage"]["Digging"]["until_next"] =
+                serde_json::json!(DIG_HIT_TICKS + 1)
+        }),
+        ("a move past its end", &|s| {
+            s["dwarves"][1]["step"] = step(1, STEP_TICKS)
+        }),
+        ("a move to a cell further than the next", &|s| {
+            s["dwarves"][1]["step"] = step(2, 0)
+        }),
+        ("a move to the dwarf's own cell", &|s| {
+            s["dwarves"][1]["step"] = step(0, 0)
+        }),
+        ("two tasks with one id", &|s| {
+            s["tasks"][2]["id"] = s["tasks"][0]["id"].clone()
+        }),
+        ("a task id the next order would take again", &|s| {
+            s["next_order"] = serde_json::json!(first.0 + 1)
+        }),
+        ("dwarf ids out of their order", &|s| {
+            s["dwarves"][0]["id"] = serde_json::json!(1);
+            s["dwarves"][1]["id"] = serde_json::json!(0);
+        }),
+    ];
+    for (what, change) in bad {
+        assert!(
+            matches!(edit(change), Err(LoadError::Inconsistent(_))),
+            "{what}"
+        );
+    }
 }
 
 #[test]

@@ -3,8 +3,9 @@
 //! dwarf of where he can walk (about 4.5 ms unoptimised on the generated world), plus one more of
 //! the world with the order done for the trap rule, so the view keeps the first (`Sim::reaches`)
 //! and the answers for the last block asked about (a ramp tool asks for each of its four
-//! directions), and redoes them only when the blocks, the orders or a dwarf's cell change.
-//! Engine-free.
+//! directions), and redoes them only when what they depend on changes: the blocks, the task
+//! list, or which regions hold a dwarf (`Sim::reaches_hold`; a dwarf walking around his region
+//! changes nothing). Engine-free.
 
 use terrier_sim::path::Reach;
 use terrier_sim::{DigError, Event, OrderKind, Pos, Sim, TickReport};
@@ -35,22 +36,17 @@ impl DigCheckCache {
         answer
     }
 
-    /// Call after each tick with the dwarves' cells from before it.
-    pub fn note_tick(&mut self, report: &TickReport, cells_before: &[Pos], sim: &Sim) {
-        let orders_changed = report.events.iter().any(|e| {
-            matches!(
-                e,
-                Event::OrderStarted { .. }
-                    | Event::OrderCompleted { .. }
-                    | Event::OrderFailed { .. }
-            )
-        });
-        let dwarves_moved = sim
-            .dwarves()
+    /// Call after each tick.
+    pub fn note_tick(&mut self, report: &TickReport, sim: &Sim) {
+        // Taking or releasing a task changes no answer: the checks count every task, reserved
+        // or not.
+        let tasks_changed = report
+            .events
             .iter()
-            .map(|d| d.pos)
-            .ne(cells_before.iter().copied());
-        if !report.changed_blocks.is_empty() || orders_changed || dwarves_moved {
+            .any(|e| matches!(e, Event::OrderCompleted { .. } | Event::OrderFailed { .. }));
+        let world_changed = !report.changed_blocks.is_empty() || !report.revealed.is_empty();
+        let regions_changed = (self.reaches.as_ref()).is_some_and(|r| !sim.reaches_hold(r));
+        if world_changed || tasks_changed || regions_changed {
             self.invalidate();
         }
     }
@@ -128,9 +124,8 @@ mod tests {
 
         let mut ticks = 0;
         while sim.world().get(target) != BlockKind::Air {
-            let cells: Vec<Pos> = sim.dwarves().iter().map(|dw| dw.pos).collect();
             let report = sim.tick();
-            cache.note_tick(&report, &cells, &sim);
+            cache.note_tick(&report, &sim);
             ticks += 1;
             let under = sim.dwarves()[0].pos.down();
             agree(

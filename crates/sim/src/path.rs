@@ -165,64 +165,101 @@ fn standing_height(world: &World, cell: Pos) -> f32 {
 /// Quickest path (in ticks) from `start` to any of `goals`, excluding `start`. `Some(vec![])` if
 /// already there.
 pub fn find_path(world: &World, start: Pos, goals: &[Pos]) -> Option<Vec<Pos>> {
-    if goals.is_empty() || !world.in_bounds(start) {
-        return None;
-    }
-    if goals.contains(&start) {
-        return Some(Vec::new());
-    }
-    let size = world.size();
-    let index = |p: Pos| ((p.y * size.z + p.z) * size.x + p.x) as usize;
-    let volume = (size.x * size.y * size.z) as usize;
-    let heuristic = |p: Pos| {
-        goals
-            .iter()
-            .map(|g| {
-                // Each move changes x+z by exactly one and y by at most one, and takes at least
-                // MIN_MOVE_TICKS: admissible.
-                let horizontal = (g.x - p.x).abs() + (g.z - p.z).abs();
-                horizontal.max((g.y - p.y).abs()) as u32 * MIN_MOVE_TICKS
-            })
-            .min()
-            .expect("goals is not empty")
-    };
+    PathSearch::default().find(world, start, goals)
+}
 
-    let mut cost = vec![u32::MAX; volume];
-    let mut came_from = vec![u32::MAX; volume];
-    let mut open = BinaryHeap::new();
-    cost[index(start)] = 0;
-    open.push(Reverse((
-        heuristic(start),
-        0u32,
-        index(start) as u32,
-        start,
-    )));
+/// `find_path`'s per-cell arrays, kept from one search to the next (an assignment pass plans many
+/// paths): a search then pays for the cells it visits, not for the size of the world. A cell's
+/// entries hold for the search whose `round` it carries.
+#[derive(Clone, Debug, Default)]
+pub struct PathSearch {
+    round: u32,
+    rounds: Vec<u32>,
+    cost: Vec<u32>,
+    came_from: Vec<u32>,
+}
 
-    while let Some(Reverse((_, g, _, p))) = open.pop() {
-        if g > cost[index(p)] {
-            continue;
+impl PathSearch {
+    /// `find_path`, on these arrays.
+    pub fn find(&mut self, world: &World, start: Pos, goals: &[Pos]) -> Option<Vec<Pos>> {
+        if goals.is_empty() || !world.in_bounds(start) {
+            return None;
         }
-        if goals.contains(&p) {
-            let mut path = vec![p];
-            let mut i = index(p);
-            while came_from[i] != u32::MAX && came_from[i] as usize != index(start) {
-                i = came_from[i] as usize;
-                path.push(pos_of(i, size));
+        if goals.contains(&start) {
+            return Some(Vec::new());
+        }
+        let size = world.size();
+        let index = |p: Pos| ((p.y * size.z + p.z) * size.x + p.x) as usize;
+        let volume = (size.x * size.y * size.z) as usize;
+        if self.rounds.len() != volume || self.round == u32::MAX {
+            *self = Self {
+                round: 0,
+                rounds: vec![0; volume],
+                cost: vec![0; volume],
+                came_from: vec![0; volume],
+            };
+        }
+        self.round += 1;
+        let round = self.round;
+        let heuristic = |p: Pos| {
+            goals
+                .iter()
+                .map(|g| {
+                    // Each move changes x+z by exactly one and y by at most one, and takes at
+                    // least MIN_MOVE_TICKS: admissible.
+                    let horizontal = (g.x - p.x).abs() + (g.z - p.z).abs();
+                    horizontal.max((g.y - p.y).abs()) as u32 * MIN_MOVE_TICKS
+                })
+                .min()
+                .expect("goals is not empty")
+        };
+        let cost = |s: &Self, i: usize| {
+            if s.rounds[i] == round {
+                s.cost[i]
+            } else {
+                u32::MAX
             }
-            path.reverse();
-            return Some(path);
-        }
-        for (n, kind) in moves(world, p) {
-            let ng = g + kind.ticks();
-            let ni = index(n);
-            if ng < cost[ni] {
-                cost[ni] = ng;
-                came_from[ni] = index(p) as u32;
-                open.push(Reverse((ng + heuristic(n), ng, ni as u32, n)));
+        };
+        let set = |s: &mut Self, i: usize, cost: u32, from: u32| {
+            s.rounds[i] = round;
+            s.cost[i] = cost;
+            s.came_from[i] = from;
+        };
+
+        let mut open = BinaryHeap::new();
+        set(self, index(start), 0, u32::MAX);
+        open.push(Reverse((
+            heuristic(start),
+            0u32,
+            index(start) as u32,
+            start,
+        )));
+
+        while let Some(Reverse((_, g, _, p))) = open.pop() {
+            if g > cost(self, index(p)) {
+                continue;
+            }
+            if goals.contains(&p) {
+                let mut path = vec![p];
+                let mut i = index(p);
+                while self.came_from[i] != u32::MAX && self.came_from[i] as usize != index(start) {
+                    i = self.came_from[i] as usize;
+                    path.push(pos_of(i, size));
+                }
+                path.reverse();
+                return Some(path);
+            }
+            for (n, kind) in moves(world, p) {
+                let ng = g + kind.ticks();
+                let ni = index(n);
+                if ng < cost(self, ni) {
+                    set(self, ni, ng, index(p) as u32);
+                    open.push(Reverse((ng + heuristic(n), ng, ni as u32, n)));
+                }
             }
         }
+        None
     }
-    None
 }
 
 /// Every cell reachable from any of `starts` (the starts included), found with one flood fill.

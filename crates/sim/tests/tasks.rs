@@ -340,3 +340,82 @@ fn the_same_seed_and_orders_at_the_same_ticks_replay_identically() {
     assert!(workers.len() >= 2, "several dwarves worked: {workers:?}");
     assert!(sim.tasks().is_empty(), "every task done or failed");
 }
+
+/// FNV-1a: a hash that stays the same from one Rust release to the next (`DefaultHasher` may
+/// not), for the recorded outcomes below.
+fn fnv(bytes: &[u8], mut h: u64) -> u64 {
+    for &b in bytes {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// Orders of every kind on the cells nearest the first dwarf, `n` of them, the kinds in turn.
+fn mixed_orders(sim: &mut Sim, n: usize) -> Vec<OrderId> {
+    const KINDS: [OrderKind; 4] = [
+        OrderKind::Dig,
+        OrderKind::DigDown,
+        OrderKind::RampUp(Dir::PlusX),
+        OrderKind::RampDown(Dir::MinusZ),
+    ];
+    let s = sim.world().size();
+    let d = sim.dwarves()[0].pos;
+    let mut cells: Vec<(i32, Pos)> = (1..s.y)
+        .flat_map(|y| (0..s.z).flat_map(move |z| (0..s.x).map(move |x| Pos::new(x, y, z))))
+        .map(|p| ((p.x - d.x).abs() + (p.y - d.y).abs() + (p.z - d.z).abs(), p))
+        .collect();
+    cells.sort();
+    let reaches = sim.reaches();
+    let mut given = Vec::new();
+    for (_, p) in cells {
+        if given.len() == n {
+            break;
+        }
+        for k in 0..KINDS.len() {
+            let kind = KINDS[(given.len() + k) % KINDS.len()];
+            if sim.check_order_with(p, kind, &reaches).is_ok() {
+                if let Ok(id) = sim.order(p, kind) {
+                    given.push(id);
+                }
+                break;
+            }
+        }
+    }
+    given
+}
+
+/// The assignment rework (a shortcut for the trap rule, cached reach and per-pass world copies)
+/// changes no outcome: these scripted games end in the state and events recorded at bbfb32d,
+/// before it. A deliberate change to what dwarves do updates the hashes.
+#[test]
+fn assignment_outcomes_match_the_recorded_ones() {
+    let play = |seed: u64, dwarves: usize| {
+        let mut sim = Sim::with_dwarves(seed, dwarves);
+        let mut h = 0xcbf2_9ce4_8422_2325;
+        for t in 0..500 {
+            if t == 0 || t == 200 {
+                let ids = mixed_orders(&mut sim, 2 * dwarves + 4);
+                if t == 200 {
+                    for id in ids.iter().step_by(3) {
+                        sim.set_priority(*id, Priority::MOST);
+                    }
+                }
+            }
+            for e in sim.tick().events {
+                h = fnv(format!("{t} {e:?}\n").as_bytes(), h);
+            }
+        }
+        fnv(sim.save_json().as_bytes(), h)
+    };
+    let cases = [(1, 1), (7, 3), (42, 3), (5, 12), (42, 20), (99, 50)];
+    let got: Vec<u64> = cases.iter().map(|&(s, n)| play(s, n)).collect();
+    let recorded: [u64; 6] = [
+        0x0bc4_2dba_db4d_81e6,
+        0x8c2c_8862_3e36_f38c,
+        0x7c6c_658f_91ac_6961,
+        0xfe14_4355_dd11_bec9,
+        0x9d45_9eea_3ff8_77cc,
+        0x70f9_62b8_a34b_d3d0,
+    ];
+    assert_eq!(got, recorded, "{got:#x?}");
+}

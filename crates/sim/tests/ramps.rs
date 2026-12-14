@@ -41,14 +41,14 @@ fn kinds(world: &World, start: Pos, path: &[Pos]) -> Vec<MoveKind> {
         .collect()
 }
 
-/// Runs `ticks` ticks and returns every move made, from the per-tick report: (kind, from, to,
-/// ticks it lasted). Moves still under way at the end are left out.
+/// Runs `ticks` ticks and returns every move made, from the first moving dwarf after each tick:
+/// (kind, from, to, ticks it lasted). Moves still under way at the end are left out.
 fn move_log(sim: &mut Sim, ticks: u32) -> Vec<(MoveKind, Pos, Pos, u64)> {
     let mut log = Vec::new();
     let mut current: Option<(Movement, u64)> = None;
     for _ in 0..ticks {
         let report = sim.tick();
-        let now = report.moves.first().map(|m| m.1);
+        let now = sim.dwarves().iter().find_map(|d| d.movement());
         if let Some((m, started)) = current
             && now.is_none_or(|n| (n.from, n.to) != (m.from, m.to))
         {
@@ -547,12 +547,14 @@ fn save_load_round_trip_mid_climb_continues_identically() {
     w.set_ramp(Pos::new(5, 3, 0), BlockKind::Rock, Dir::PlusX);
     let mut sim = Sim::with_world(3, w, &[Pos::new(5, 3, 8)]);
     sim.order_dig(Pos::new(8, 3, 8)).unwrap();
-    while !sim
-        .tick()
-        .moves
-        .iter()
-        .any(|m| m.1.kind == MoveKind::ClimbUp && m.1.elapsed == 7)
-    {}
+    let climbing = |sim: &Sim| {
+        (sim.dwarves().iter())
+            .filter_map(|d| d.movement())
+            .any(|m| m.kind == MoveKind::ClimbUp && m.elapsed == 7)
+    };
+    while !climbing(&sim) {
+        sim.tick();
+    }
     let json = sim.save_json();
     let mut loaded = Sim::load_json(&json).unwrap();
     assert_eq!(loaded, sim);
