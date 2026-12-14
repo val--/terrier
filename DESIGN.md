@@ -1,0 +1,112 @@
+# Terrier : document de conception
+
+Une page. Ce qui est tranché, ce qui ne l'est pas, ce qu'on ne fait pas.
+Dernière mise à jour : 14 décembre 2026.
+
+## L'idée
+
+Une petite colonie de nains creuse, s'installe et s'agrandit sous terre. On s'attache à chacun
+d'eux, et le sous-sol cache des richesses et des dangers qu'on découvre en creusant. Inspiré de
+Dwarf Fortress, sans en reproduire ni l'ampleur ni l'interface.
+
+## Piliers
+
+1. **Une communauté, pas des robots.** Chaque nain a un nom, un caractère, des compétences et une
+   histoire. Il choisit ses tâches lui-même, et le joueur peut toujours savoir pourquoi il fait ce
+   qu'il fait.
+2. **Exigeant mais juste.** La difficulté vient des décisions du joueur, jamais d'un tirage au
+   sort :
+   - chaque danger s'annonce avant de frapper (fissures, suintements, traces) ;
+   - chaque malheur a une cause que le jeu explique ;
+   - le hasard porte sur ce qu'on trouve, pas sur la réussite d'un bon plan ;
+   - la pression vient de besoins qui se concurrencent (nourriture, eau, sécurité, moral,
+     minerai) ;
+   - un revers coûte mais se rattrape ;
+   - la mort est possible, au bout d'avertissements ignorés ;
+   - un même danger se comporte toujours de la même façon.
+3. **Le sous-sol est inconnu.** On ne voit que ce qui a été creusé ou aperçu. Les découvertes
+   (minerais, cavernes, eau, ruines, créatures) font avancer la partie. La profondeur sert de
+   curseur de risque : plus bas, c'est plus riche et plus dangereux.
+4. **Micro-gestion facultative.** Le joueur donne des intentions (creuser ici, priorité à
+   ceci). Les nains s'organisent seuls, et le joueur peut reprendre la main sur un nain s'il le
+   veut.
+
+## Échelle
+
+On commence avec 2 ou 3 nains, chacun bien distinct. La colonie grandit jusqu'à 40 ou 50 nains
+au maximum. Les outils de gestion (priorités, groupes, panneau « pourquoi ») doivent tenir à 50
+nains sans tout faire à la main. Côté technique, il faut tenir 50 nains qui cherchent leur
+chemin en même temps, pas des centaines.
+
+## Plus tard (prévu, pas maintenant)
+
+- **Le nain voyageur.** Un nain peut quitter une partie et en rejoindre une autre, avec son
+  identité, ses compétences, ses souvenirs et ses affaires. Sa première version est un fichier
+  exporté, sans serveur. Dès maintenant, un nain forme un bloc à part que l'on peut sortir de la
+  partie.
+- **Les expéditions** hors de la carte, qui rejoignent le nain voyageur.
+- **Le rendu soigné des nains** : visages, expressions, animations, éditeur complet. Le travail
+  en pause est sur la branche `wip/dwarf-face`, et les pistes sont dans
+  `assets/concept/dwarf-variants/ETUDE.md`.
+- **Une vue à la première personne** : les modèles devront alors tenir en gros plan.
+
+## Hors du jeu (pour l'instant)
+
+- Le multijoueur et tout serveur. On fait le solo d'abord.
+- Les raids d'autres joueurs.
+- Une simulation au niveau de Dwarf Fortress (fluides complets, anatomie détaillée, des
+  centaines de nains).
+
+## Règles techniques
+
+- **Une simulation indépendante.** `crates/sim` ne dépend ni de Godot ni de l'affichage, et se
+  teste seule.
+- **Une simulation déterministe.** Le hasard est tiré de la graine de la partie : même graine et
+  mêmes ordres donnent le même état. Un test le vérifie.
+- **Un journal des événements avec leurs causes.** C'est la base des explications « pourquoi
+  c'est arrivé ».
+- **Les dangers passent par un état visible avant de frapper.**
+
+## Prochain jalon : le prototype de validation
+
+Il doit montrer que 3 nains autonomes dans un sous-sol inconnu, avec deux dangers justes,
+donnent déjà envie de jouer :
+
+1. **Plusieurs nains et des tâches.**
+   - Les ordres de creusage deviennent des tâches, et chaque tâche est réservée par un seul nain.
+   - Les tâches sont attribuées automatiquement, par proximité et par priorité.
+   - La règle anti-piège s'applique à chaque nain.
+   - Un test de déterminisme vérifie que la même partie se rejoue à l'identique.
+2. **Le sous-sol inconnu.**
+   - La simulation retient, pour chaque bloc, s'il est connu.
+   - Les nains ne prévoient pas de trajet à travers l'inconnu.
+   - À l'écran, ce qui est inconnu s'affiche comme de la roche pleine.
+   - La génération du monde place quelques points d'intérêt.
+3. **Deux dangers.**
+   - L'éboulement : un plafond trop large sans soutien → fissures → effondrement après un délai.
+   - La poche d'eau : des blocs humides visibles avant de la percer.
+   - Pour les deux, le journal donne la cause.
+4. **Deux besoins : le sommeil et la faim.**
+   - La fatigue monte en travaillant. Un nain fatigué finit sa tâche et dort par terre, faute de
+     lit.
+   - La colonie a un seul stock de nourriture, un nombre : le chariot de départ à la surface. Les
+     champignons des cavernes se récoltent pour le remplir.
+   - Les paliers sont visibles et les sanctions progressives :
+     1. ça va ;
+     2. fatigué ou affamé : une icône, et le nain travaille plus lentement ;
+     3. épuisé ou affamé depuis longtemps : il refuse les ordres et ne s'occupe que de son
+        besoin ;
+     4. la mort, seulement après plusieurs jours de manque ignoré, avec sa cause dans le
+        journal.
+   - Ces besoins entrent en concurrence avec les ordres dans le système de tâches.
+   - Le moral, la soif, les lits, la cuisine et l'agriculture viennent après le prototype.
+
+Pas de nouveau travail sur l'éditeur de personnage, les visages ou le multijoueur avant que ce
+jalon tourne.
+
+## Questions ouvertes
+
+- Le moral : il a besoin de relations entre nains et d'événements. C'est le cœur de
+  l'attachement, à concevoir après le prototype.
+- Objets, stocks et transport au-delà du stock de nourriture : quand et sous quelle forme ?
+- Une version web : faut-il garder `crates/sim` compilable en WASM dès maintenant ?
