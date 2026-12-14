@@ -4,7 +4,8 @@
     blender -b --factory-startup -P tools/blender/check_dwarf.py
     blender -b --factory-startup -P tools/blender/check_dwarf.py -- --base male_v3
 
-- mesh, UVs, skin weights and texture are the source's (the face rig's weights counted as Head);
+- mesh, UVs, skin weights and texture are the source's (the face rig's weights counted as Head),
+  then on a base with a face rig its two lid shells, each wholly on its side's LidUpper;
 - `idle` and `walk` keep every joint where the source puts it, at every frame, except the
   right forearm and its children when the build corrected them (only on a base whose right-hand
   joints Tripo misplaced, see build_dwarf.fix_right_forearm) and the feet on a base with
@@ -26,8 +27,10 @@
   fingertip rests on its top, near its edge.
 - on a base with a face rig (dwarf_bases.py `face`), `check_face`: its bones on Head and the
   base's own unchanged; at most 4 weights a vertex, no side's face bone on the other side, the
-  chin on the jaw and the upper lip off it; no pose of face.json folds a triangle over; the jaw
-  opens the mouth; the blink hides the eyeballs from the front (and the open eyes show them).
+  chin on the jaw and the upper lip off it; no pose of face.json folds a triangle over (but the
+  eye's own surface under a lid that hides it from the front); the jaw opens the mouth; the blink
+  hides the eyeballs from the front (and the open eyes show them); and `check_gestures`: the
+  gesture clips loop smoothly, keep the feet planted, never freeze and turn the head after the eyes.
 Exits with code 1 on the first failed check.
 """
 
@@ -120,6 +123,25 @@ def hand_offsets(arm, mesh, hand_verts):
     return out
 
 
+def check_lid_shells(a, b, mesh):
+    """The built mesh is the source's (`a`) then face_rig.add_lid_shells': two grids of
+    SHELL_COLUMNS columns, each vertex wholly on its side's LidUpper. Returns (vertices, faces)
+    of the shells."""
+    names = {g.index: g.name for g in mesh.vertex_groups}
+    extra = b.vertices[len(a.vertices):]
+    cols = face_rig.SHELL_COLUMNS
+    if not extra or len(extra) % (2 * cols):
+        fail(f"face: {len(extra)} vertices after the source's, not two lid shells of {cols} columns")
+    rows = len(extra) // (2 * cols)
+    for side, part in (("L", extra[:len(extra) // 2]), ("R", extra[len(extra) // 2:])):
+        off = [v.index for v in part if not any(names[g.group] == f"{side}_LidUpper" and g.weight > 0.999 for g in v.groups)]
+        if off:
+            fail(f"face: {len(off)} vertices of the {side} lid shell not wholly on {side}_LidUpper (first {off[0]})")
+    faces = 2 * 2 * (cols - 1) * (rows - 1)  # quads, two triangles each in the GLB
+    print(f"check_dwarf: face: lid shells, 2 x {cols} x {rows} vertices on L_/R_LidUpper, {faces} triangles", flush=True)
+    return len(extra), faces
+
+
 def right_hand_misplaced(arm, mesh):
     """As build_dwarf.fix_right_forearm decides it, on the source rig."""
     bones = arm.data.bones
@@ -137,8 +159,10 @@ def main():
 
     # Mesh, UVs, weights, texture.
     a, b = src_mesh.data, out_mesh.data
-    if len(a.vertices) != len(b.vertices) or len(a.polygons) != len(b.polygons):
-        fail(f"mesh size changed: {len(a.vertices)}/{len(a.polygons)} -> {len(b.vertices)}/{len(b.polygons)}")
+    shells = check_lid_shells(a, b, out_mesh) if BASE.get("face") else (0, 0)
+    if len(a.vertices) + shells[0] != len(b.vertices) or len(a.polygons) + shells[1] != len(b.polygons):
+        fail(f"mesh size changed: {len(a.vertices)}/{len(a.polygons)} -> {len(b.vertices)}/{len(b.polygons)}"
+             f"{f' (the lid shells are {shells[0]}/{shells[1]})' if shells[0] else ''}")
     worst = max((va.co - vb.co).length for va, vb in zip(a.vertices, b.vertices))
     if worst > 1e-4:
         fail(f"rest vertices moved by up to {worst} m")
@@ -283,13 +307,76 @@ def main():
     check_ramp_walks(out_arm, out_mesh, out_actions)
     if "face" in BASE:
         check_face(src_arm, out_arm, out_mesh)
+        if any(name in out_actions for name in build_dwarf.GESTURES):  # built with --gestures only
+            check_gestures(out_arm, out_actions)
+
+
+# Gesture clips (build_dwarf.GESTURES): the least a clip may move from one frame to the next
+# (its fastest joint) and the frames the head may follow the eyes by.
+MIN_MOTION = 0.0002
+HEAD_LAG = (1, 4)
+# The most a joint's velocity may change from one frame to the next (model units per frame).
+# Measured: talk's chop 31 mm; an elbow leaving a straight arm (idle_scratch) 59, the most a
+# smooth move did; an IK flip (an elbow swinging through the shoulder) 116.
+MAX_ACCEL = 0.075
+
+
+def check_gestures(arm, actions):
+    """Each gesture clip exists at its length, loops (first frame = last, and across the seam
+    no joint's velocity changes more than it does anywhere inside the clip), keeps the feet planted, never jumps (MAX_ACCEL), never freezes
+    (some joint moves MIN_MOTION or more between any two frames) and turns the head after the eyes: the lag that
+    best lines up the eyeballs' turning (against the head) with the head's (against the chest)."""
+    for name, (frames, _, _) in build_dwarf.GESTURES.items():
+        action = actions.get(name)
+        if action is None:
+            fail(f"no {name} clip in the built GLB")
+        f0, f1 = map(round, action.frame_range)
+        if f1 - f0 != frames:
+            fail(f"{name}: {f1 - f0} frames, build_dwarf.GESTURES says {frames}")
+        set_action(arm, action)
+        heads, eye, head = [], [], []
+        for f in range(f0, f1 + 1):
+            bpy.context.scene.frame_set(f)
+            pb = arm.pose.bones
+            heads.append({b.name: (arm.matrix_world @ b.head).copy() for b in pb})
+            eye.append((pb["Head"].matrix.inverted() @ pb["L_Eyeball"].matrix).to_quaternion())
+            head.append((pb["Spine02"].matrix.inverted() @ pb["Head"].matrix).to_quaternion())
+        bones = heads[0].keys()
+        gap = max((heads[0][b] - heads[-1][b]).length for b in bones)
+        kink = max((heads[1][b] - 2 * heads[0][b] + heads[-2][b]).length for b in bones)
+        inside, jump = max(((heads[i + 1][b] - 2 * heads[i][b] + heads[i - 1][b]).length, (i, b))
+                           for i in range(1, frames) for b in bones)
+        slide = max((h[b] - heads[0][b]).length for h in heads for b in ("L_Foot", "R_Foot"))
+        motion = [max((heads[i + 1][b] - heads[i][b]).length for b in bones) for i in range(frames)]
+        still = min(range(frames), key=lambda i: motion[i])
+
+        def speed(q):
+            return [q[i].rotation_difference(q[i + 1]).angle for i in range(frames)]
+        es, hs = speed(eye), speed(head)
+        lag = max(range(-8, 9), key=lambda k: sum(es[i] * hs[(i + k) % frames] for i in range(frames)))
+        print(f"check_dwarf: {name}: {frames} frames, loops (gap {gap:.1e}; velocity change at the seam {kink * 1000:.2f} mm/frame, inside up to {inside * 1000:.2f}), "
+              f"feet within {slide * 1000:.2f} mm, slowest frame {still} moves {motion[still] * 1000:.2f} mm, "
+              f"head follows the eyes by {lag} frames", flush=True)
+        if gap > 1e-4:
+            fail(f"{name} does not loop: first and last frames differ by {gap} m")
+        if kink > inside + 1e-6:
+            fail(f"{name}: the loop's seam kinks ({kink * 1000:.2f} mm/frame, inside the clip at most {inside * 1000:.2f})")
+        if slide > MAX_SLIDE:
+            fail(f"{name}: a foot slides {slide * 1000:.1f} mm")
+        if inside > MAX_ACCEL:
+            fail(f"{name}: {jump[1]} jumps at frame {jump[0]} (its velocity changes {inside * 1000:.0f} mm/frame)")
+        if motion[still] < MIN_MOTION:
+            fail(f"{name} freezes at frame {still} (fastest joint {motion[still] * 1000:.2f} mm)")
+        if not HEAD_LAG[0] <= lag <= HEAD_LAG[1]:
+            fail(f"{name}: the head follows the eyes by {lag} frames (wanted {HEAD_LAG[0]} to {HEAD_LAG[1]})")
 
 
 def check_face(src_arm, arm, mesh):
     """The face rig (face_rig.py, README "Face rig"): its bones on Head, the base's own bones
     unchanged; at most MAX_INFLUENCES weights a vertex, no side's bone on the other side, the
     chin on the jaw and the upper lip off it; each pose of face.json at full on the bind pose
-    folds no triangle over; the jaw opens the mouth; `blink` hides the eyeballs from the front."""
+    folds no triangle over (the eye's own surface may, under a lid that hides it from the front);
+    the jaw opens the mouth; `blink` hides the eyeballs from the front."""
     face = face_rig.load(os.path.join(ROOT, BASE["face"]["out"]))
     spec = BASE["face"]
     bones = arm.data.bones
@@ -363,16 +450,17 @@ def check_face(src_arm, arm, mesh):
         co = posed(amounts)
         moving = [t for t in tris if any((co[i] - rest[i]).length > 1e-6 for i in t)]
         folded, under = 0, 0
+        front_bvh = BVHTree.FromPolygons(co, tris)
         for t in moving:
             n0, n1 = normal(rest, t), normal(co, t)
             if n0.length > 1e-12 and n1.length > 1e-12 and n0.dot(n1) <= 0:
-                if name == "blink" and any(eye[i] for i in t):
-                    under += 1  # the eye's own surface and the lids' edges, folded under the closed lids
+                if any(eye[i] for i in t) and hidden_from_front(front_bvh, co, t):
+                    under += 1  # the eye's own surface, folded under a lid that hides it
                 else:
                     folded += 1
         moved = max((co[i] - rest[i]).length for i in range(len(co)))
         print(f"check_dwarf: face {name}: {len(moving)} triangles move (up to {moved * 1000:.1f} mm), "
-              f"{folded} folded over{f', {under} of the eyes and lid edges folded under the closed lids' if under else ''}", flush=True)
+              f"{folded} folded over{f', {under} of the eyes folded under a lid that hides them' if under else ''}", flush=True)
         if folded:
             fail(f"face {name}: {folded} triangles fold over")
         if name == "talk":
@@ -391,6 +479,15 @@ def check_face(src_arm, arm, mesh):
     face_rig.apply_pose(arm, face, {})
 
 
+def hidden_from_front(bvh, co, t):
+    """Whether a ray from the front (along -X) at triangle `t`'s centroid meets other skin
+    more than 0.01 mm before it."""
+    c = (co[t[0]] + co[t[1]] + co[t[2]]) / 3
+    origin = c + Vector((1.0, 0.0, 0.0))
+    hit, _, _, dist = bvh.ray_cast(origin, Vector((-1.0, 0.0, 0.0)))
+    return hit is not None and dist < (c - origin).length - 1e-5
+
+
 def mouth_gap(co, mesh, spec):
     """Distance between the lips at the middle: the vertices nearest the crease just above and
     just below it, at y = 0, in front."""
@@ -404,18 +501,23 @@ def mouth_gap(co, mesh, spec):
 
 def eyeball_seen(co, tris, mesh, spec):
     """Rays from the front on a grid over each eye's opening (and a little past it): how many
-    first hit a triangle whose vertices are mostly the eyeball's (Eyeball weight over 0.5)."""
+    first hit a triangle whose vertices are mostly the eyeball's (Eyeball weight over 0.5), on
+    the eyeball's sphere (within face_rig.EYEBALL_REACH of its radius; the socket's wall, from
+    the rim's skin back to the eyeball, is not the eyeball)."""
     names = {g.index: g.name for g in mesh.vertex_groups}
     ball = [sum(g.weight for g in v.groups if names[g.group].endswith("_Eyeball")) for v in mesh.data.vertices]
     bvh = BVHTree.FromPolygons(co, tris)
     (cy, cz), (hy, hz) = spec["eye"]["opening_centre"], spec["eye"]["opening_half"]
+    centre = Vector(spec["eye"]["centre"])
+    reach = spec["eye"]["radius"] + face_rig.EYEBALL_REACH
     seen = 0
     for side in (1, -1):
         for i in range(-12, 13):
             for j in range(-12, 13):
                 y, z = cy + 1.2 * hy * i / 12, cz + 1.2 * hz * j / 12
                 hit = bvh.ray_cast(Vector((1.0, side * y, z)), Vector((-1.0, 0.0, 0.0)))
-                if hit[2] is not None and sum(ball[k] for k in tris[hit[2]]) / 3 > 0.5:
+                if (hit[2] is not None and sum(ball[k] for k in tris[hit[2]]) / 3 > 0.5
+                        and (hit[0] - Vector((centre.x, side * centre.y, centre.z))).length <= reach):
                     seen += 1
     return seen
 

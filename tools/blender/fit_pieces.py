@@ -14,21 +14,23 @@ downloads under assets/characters/pieces/<id>/source/ (left untouched).
   edges move together. The belt is the tunic's own belt band lifted off it and thickened, with a
   buckle frame; both take their weights from the tunic. The texture comes from the retexture
   pass (`tripo model texture` on body + tunic + belt + buckle, guided by guide-tunic-a.png):
-  --finish takes the tunic, belt and buckle images of
-  assets/characters/pieces/tunic-a/retexture/model.glb (same triangles and UVs, checked), grows
-  their islands into the gutters, and writes the three as one mesh, a surface and colour zone
-  per material.
+  --finish takes the tunic, belt and buckle meshes and images of
+  assets/characters/pieces/tunic-a/retexture/model.glb (`adopt_retexture`: the meshes it was
+  made from, positions mapped back; the tunic's triangles and UVs checked against Tripo's
+  garment), grows their islands into the gutters, and writes the three as one mesh, a surface
+  and colour zone per material.
 - Helmet B (rigid, on Head) and beard B (skinned to follow the face: face_rig.follow_face): the helmet level and sized so it rests on the skull
   with its brim just above the brows (ears free), then set HELMET_BACK behind and HELMET_LIFT
   above that rest so the brim leaves the eyebrows visible; the beard scaled and slid back onto
   the jaw below the nose, its top narrowed to the face (narrow_top) and its rim and inside
   seated on the skin (seat_on_face); the two checked apart; their own Tripo textures, and a colour-zone mask each (hat and lamp; the beard's
   hair, not the lips painted in its mouth recess).
-- Checks, every clip, every other frame: tunic, belt and buckle vertices inside the body's
+- Checks, every clip, every other frame (idle every 20th, the gestures every 3rd): tunic, belt and buckle vertices inside the body's
   regions the tunic does not cover; beard and helmet vertices inside the body, and body
   vertices inside them, by piece and body region; then each face pose (face.json) on the bind
-  pose. Fails when a contact in idle, walk or a face pose (on screen most of the time) goes
-  deeper than MAX_STILL_DEPTH; the other clips' contacts are reported.
+  pose. Fails when a contact in a clip on screen most of the time (all but ACTION_CLIPS: idle,
+  walk, the standing gestures) or a face pose goes deeper than MAX_STILL_DEPTH; the action
+  clips' contacts are reported.
 """
 
 import json
@@ -106,9 +108,12 @@ LIP_Z, LIP_HALF_WIDTH, LIP_X_MAX = (0.672, 0.70), 0.045, 0.215
 # front edge), this near the middle.
 LAMP_DEPTH, LAMP_ABOVE, LAMP_HALF_WIDTH = 0.03, 0.04, 0.06
 
-STILL_CLIPS = ("idle", "walk")  # on screen most of the time: the gate
-# Deepest contact allowed in them; the other clips are reported. Measured 23 mm: a corner of
-# the hem inside the forward thigh at walk frame 26 (9 vertices, hidden by the leg).
+# The clips that act on something (a rock, a ledge, a ramp): their contacts are reported. Every
+# other clip (idle, walk, the standing gestures: build_dwarf.GESTURES) is on screen most of the
+# time: the gate.
+ACTION_CLIPS = ("dig", "climb_up", "climb_down", "ramp_up", "ramp_down")
+# Deepest contact allowed in the gated clips. Measured 23 mm: a corner of the hem inside the
+# forward thigh at walk frame 26 (9 vertices, hidden by the leg).
 MAX_STILL_DEPTH = 0.025
 
 
@@ -125,6 +130,15 @@ def load_base():
     if pick:
         bpy.data.objects.remove(pick)
     arm.data.pose_position = "REST"
+    # The face rig's lid shells are not skin to fit to (`skin_vertices`): dropped here.
+    skin = skin_vertices(body)
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    bm.verts.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[bm.verts[i] for i, k in enumerate(skin) if not k], context="VERTS")
+    bm.to_mesh(body.data)
+    bm.free()
+    _SKIN.pop(body.name)
     bpy.context.view_layer.update()
     names = {g.index: g.name for g in body.vertex_groups}
     region = []
@@ -162,9 +176,28 @@ def bbox(points):
 
 
 def body_bvh(body):
-    """BVH of the body in the bind pose."""
-    me = body.data
-    return BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices[:] for p in me.polygons])
+    """BVH of the body's skin (`skin_polygons`) in the bind pose."""
+    return BVHTree.FromPolygons([v.co for v in body.data.vertices], skin_polygons(body))
+
+
+_SKIN = {}
+
+
+def skin_vertices(body):
+    """Per vertex of the body, whether it is skin: not on the face rig's lid shells
+    (face_rig.add_lid_shells: open, under the skin; as skin they would draw a fit to the eyes,
+    and in a BVH stand in for the skin and flip `inside`). `load_base` drops them; `body_bvh`
+    and `posed_body` leave them out for a script that loads the base itself (make_beards.py)."""
+    if body.name not in _SKIN:
+        lids = {g.index for g in body.vertex_groups if g.name.endswith("_LidUpper")}
+        _SKIN[body.name] = [sum(e.weight for e in v.groups if e.group in lids) <= 0.5 for v in body.data.vertices]
+    return _SKIN[body.name]
+
+
+def skin_polygons(body):
+    """The body's polygons on its skin (`skin_vertices`)."""
+    skin = skin_vertices(body)
+    return [p.vertices[:] for p in body.data.polygons if any(skin[i] for i in p.vertices)]
 
 
 def signed(bvh, p):
@@ -336,7 +369,8 @@ def select_only(obj):
 
 
 def skin_to(obj, source, arm, smooth_below=None):
-    """Weights from `source` (nearest face, interpolated), at most 4 per vertex. Under
+    """Weights from `source` (nearest face, interpolated; the face rig's bones counted as Head),
+    at most 4 per vertex. Under
     `smooth_below` (the skirt) each vertex then takes the distance-weighted mean of its
     neighbours' within SKIRT_BLEND, more so the lower it is, so the skirt's inner and outer faces
     and the two sides of a slit move together and the legs' weights blend across it."""
@@ -352,6 +386,18 @@ def skin_to(obj, source, arm, smooth_below=None):
     dt.layers_vgroup_select_src = "ALL"
     dt.layers_vgroup_select_dst = "NAME"
     bpy.ops.object.modifier_apply(modifier=dt.name)
+    # The face rig's bones are the head's skin (a piece that moves with the face is skinned by
+    # face_rig.follow_face instead): their shares go back on Head, as before the rig.
+    face = {g.index for g in obj.vertex_groups if g.name in face_rig.FACE_BONES}
+    if face:
+        head = obj.vertex_groups.get(face_rig.PARENT) or obj.vertex_groups.new(name=face_rig.PARENT)
+        for v in obj.data.vertices:
+            moved = sum(e.weight for e in v.groups if e.group in face)
+            if moved > 0:
+                own = sum(e.weight for e in v.groups if e.group == head.index)
+                head.add([v.index], own + moved, "REPLACE")
+        for g in [g for g in obj.vertex_groups if g.index in face]:
+            obj.vertex_groups.remove(g)
     if smooth_below is not None:
         verts = obj.data.vertices
         w = np.zeros((len(verts), len(obj.vertex_groups)))
@@ -571,21 +617,21 @@ def posed_body(body, depsgraph):
     ev = body.evaluated_get(depsgraph)
     me = ev.to_mesh()
     co = [body.matrix_world @ v.co for v in me.vertices]
-    polys = [p.vertices[:] for p in me.polygons]
     ev.to_mesh_clear()
-    return co, polys
+    return co, skin_polygons(body)
 
 
 def check_clips(arm, body, region, tunic_parts, head_parts, head_bone="Head", body_in=True, face=None):
     """Every clip, every other frame (idle every 20th): see the module doc. Logs, per kind of
     contact ("Tunic in thighs", "hands in Beard" ...), its most vertices in one frame and its
-    deepest one, over all clips and over STILL_CLIPS; returns the deepest in STILL_CLIPS.
+    deepest one, over all clips and over the gated ones (not ACTION_CLIPS); returns the
+    deepest in those.
     `body_in=False` skips the body-in-head-piece test, which needs closed head pieces (an open
     shell, such as hair, counts the head under it as inside). `tunic_parts` are skinned pieces
     over the body; `head_parts` pieces on the head, rigid on `head_bone` or skinned to follow the
     face (face_rig.follow_face). With `face` (the base's face JSON, face_rig.load), each
     of its poses at full (the expressions, blink, the jaw at its widest with the talk corners)
-    is checked too, on the bind pose, and counts with STILL_CLIPS: the face is on screen
+    is checked too, on the bind pose, and is gated: the face is on screen
     whatever the clip."""
     worst = {}  # (kind, "all" | "still") -> [most vertices, clip, frame, deepest, clip, frame]
     arm.data.pose_position = "POSE"
@@ -594,7 +640,7 @@ def check_clips(arm, body, region, tunic_parts, head_parts, head_bone="Head", bo
 
     def note(found, clip, frame):
         for key, depths in found.items():
-            for scope in ("all", "still") if clip in STILL_CLIPS or clip.startswith("face ") else ("all",):
+            for scope in ("all", "still") if clip not in ACTION_CLIPS else ("all",):
                 w = worst.setdefault((key, scope), [0, "", 0, 0.0, "", 0])
                 if len(depths) > w[0]:
                     w[0:3] = [len(depths), clip, frame]
@@ -605,13 +651,11 @@ def check_clips(arm, body, region, tunic_parts, head_parts, head_bone="Head", bo
         """(clip, frame) for each pose checked, the armature posed."""
         for action in bpy.data.actions:
             clip = action.name.split(".")[0]
-            if clip not in ("idle", "walk", "dig", "climb_up", "climb_down", "ramp_up", "ramp_down"):
-                continue
             arm.animation_data.action = action
             if getattr(action, "slots", None):
                 arm.animation_data.action_slot = action.slots[0]
             f0, f1 = map(round, action.frame_range)
-            step = 2 if clip != "idle" else 20
+            step = 20 if clip == "idle" else 2 if clip in ACTION_CLIPS or clip == "walk" else 3
             for f in range(f0, f1 + 1, step):
                 bpy.context.scene.frame_set(f)
                 yield clip, f - f0
@@ -666,7 +710,7 @@ def check_clips(arm, body, region, tunic_parts, head_parts, head_bone="Head", bo
         note(found, clip, frame)
     arm.data.pose_position = "REST"
     bpy.context.view_layer.update()
-    still = " and ".join(STILL_CLIPS) + (", and the face poses" if face else "")
+    still = "every clip but " + ", ".join(ACTION_CLIPS) + (", and the face poses" if face else "")
     for scope, title in (("all", "every clip" + (" and face pose" if face else "")), ("still", still)):
         log(f"contacts, {title}:")
         rows = sorted(((k, w) for (k, sc), w in worst.items() if sc == scope), key=lambda e: -e[1][3])
@@ -682,6 +726,7 @@ def main():
     arm, body, region = load_base()
     tunic = fit_tunic(body)
     belt, buckle = build_belt(tunic)
+    retextured = adopt_retexture([tunic, belt, buckle]) if "--finish" in args else None
     helmet = fit_helmet(body, region)
     beard = fit_beard(body, region)
     clash = pieces_clash(helmet, beard)
@@ -704,7 +749,7 @@ def main():
         sys.exit("fit_pieces: FAILED: pieces go through the body (see above)")
     log("checks OK")
     if "--finish" in args:
-        finish(arm, body, tunic, belt, buckle, helmet, beard)
+        finish(arm, body, tunic, belt, buckle, helmet, beard, retextured)
 
 
 def export_static(objs, path):
@@ -733,9 +778,9 @@ def export_static(objs, path):
 # --- Catalogue ---------------------------------------------------------------------------------
 
 
-def finish(arm, body, tunic, belt, buckle, helmet, beard):
-    """Writes the three pieces into godot/models/parts/ (README, Catalogue contract)."""
-    retextured = retexture_images([tunic, belt, buckle])
+def finish(arm, body, tunic, belt, buckle, helmet, beard, retextured):
+    """Writes the three pieces into godot/models/parts/ (README, Catalogue contract); `retextured`
+    from `adopt_retexture`."""
     for o in (tunic, belt, buckle):
         use_texture(o, retextured[o.name])
     # One mesh, a surface per material: the creator tints a skinned piece mesh by mesh, each
@@ -788,21 +833,54 @@ def model_height(body):
     return max(zs) - min(zs)
 
 
-def retexture_images(objs):
-    """The retexture pass's image for each of `objs`, its islands grown BLEED texels into the
-    black gutters Tripo leaves. Tripo kept our triangles and UVs (normalising only the
-    positions, which are not used): checked here, the UVs of every triangle's corners."""
+def adopt_retexture(objs):
+    """The retexture pass's meshes and images for `objs` (the tunic, its belt and buckle), which
+    become the pieces: Tripo kept the triangles and UVs of the meshes it was given and only
+    normalised their positions, mapped back here by a scale and offset per axis fitted on the
+    tunic's corners (its triangles and UVs are its source's: checked). Not a new fit: the fit
+    (push_out) moves by millimetres when the body's rest moves by 1e-7 (as the face rig's
+    weights move it through the GLB), which cut the belt anew, so its triangles and UVs no
+    longer matched the texture. Each image's islands are grown BLEED texels into the black
+    gutters Tripo leaves. Returns {name: image}."""
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=RETEXTURE)
     new = [o for o in bpy.data.objects if o not in before]
-    out = {}
+    srcs = {}
     for o in objs:
         # Our export named the copies "Tunic.001" ...; Tripo's GLB calls them "Tunic_001".
         src = next((n for n in new if n.type == "MESH" and re.split(r"[._]", n.name)[0] == o.name), None)
         if src is None:
             sys.exit(f"fit_pieces: no {o.name} in {os.path.relpath(RETEXTURE, ROOT)}")
-        if uv_corners(o) != uv_corners(src):
-            sys.exit(f"fit_pieces: {o.name}: the retexture's faces or UVs differ from ours")
+        src.data.transform(src.matrix_world)
+        srcs[o.name] = src
+    tunic = objs[0]
+    if uv_corners(tunic) != uv_corners(srcs[tunic.name]):
+        sys.exit(f"fit_pieces: {tunic.name}: the retexture's faces or UVs differ from Tripo's garment")
+    ours, theirs = corner_positions(tunic), corner_positions(srcs[tunic.name])
+    keys = sorted(set(ours) & set(theirs))
+    a = np.array([ours[k] for k in keys])
+    b = np.array([theirs[k] for k in keys])
+    keep = np.ones(len(a), bool)
+    for _ in range(3):  # the fit has moved some of the tunic since: fitted on the rest
+        fit = [np.polyfit(a[keep, i], b[keep, i], 1) for i in range(3)]
+        off = np.abs(np.stack([np.polyval(f, a[:, i]) for i, f in enumerate(fit)], 1) - b).max(1)
+        keep = off < 1e-4
+    if keep.mean() < 0.8:
+        sys.exit(f"fit_pieces: the retexture's tunic matches ours at only {keep.mean() * 100:.0f} % of its corners")
+    back = (Matrix.Diagonal([1.0 / f[0] for f in fit] + [1.0])
+            @ Matrix.Translation(Vector([-f[1] for f in fit])))
+    log(f"retexture: positions mapped back (scale {tuple(round(float(f[0]), 5) for f in fit)}), "
+        f"{keep.mean() * 100:.0f} % of the tunic's corners within 1e-4 of ours, "
+        f"the rest up to {off.max() / np.mean([f[0] for f in fit]):.4f} model units off (the fit since)")
+    out = {}
+    for o in objs:
+        src = srcs[o.name]
+        me = src.data.copy()
+        me.transform(back)
+        me.materials.clear()
+        me.materials.append(o.data.materials[0])
+        me.name = o.data.name
+        o.data = me
         node = next(n for n in src.data.materials[0].node_tree.nodes if n.type == "TEX_IMAGE")
         img = node.image
         w, h = img.size
@@ -815,10 +893,19 @@ def retexture_images(objs):
         bled.pixels = px.ravel()
         bled.pack()
         out[o.name] = bled
-        log(f"{o.name}: retextured {w}x{h}, {covered.mean() * 100:.0f} % of it in islands, grown {BLEED} texels")
+        log(f"{o.name}: the retexture's mesh ({len(me.polygons)} faces), {w}x{h}, "
+            f"{covered.mean() * 100:.0f} % of it in islands, grown {BLEED} texels")
     for n in new:
         bpy.data.objects.remove(n)
     return out
+
+
+def corner_positions(obj):
+    """{corner UV (to 1e-4): position} of `obj`'s mesh."""
+    me = obj.data
+    uv = me.uv_layers.active.data
+    return {tuple(round(c, 4) for c in uv[li].uv): me.vertices[me.loops[li].vertex_index].co[:]
+            for li in range(len(me.loops))}
 
 
 def uv_corners(obj):

@@ -15,15 +15,18 @@ extends Node
 ## default zoom, the body shows under a piece covering it (or a region next to it does not), the
 ## skin swatches do not render as an ordered range of skin tones, a preset does not come back
 ## the same after saving and loading, or the face test fails (`_face_test`). `--only=face` runs
-## the face test alone:
+## it alone; `--only=anim` runs the gesture clips' test alone (`_anim_test`; paused, it needs a
+## base built with build_dwarf.py --gestures):
 ##
-##     tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/face-rig" --only=face
+##     tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/face-rig/v2" --only=face
+##     tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/anim-batch" --only=anim
 ##
 ## The binding test loads skinned shells from TEST_SKINNED, a folder outside the catalogue (the
 ## user never sees them), puts them on, checks and shoots them, then takes them out again. The
 ## regions test does the same with a male_v3 shell from TEST_REGIONS that covers the torso.
 
 const Stage := preload("res://creator/stage.gd")
+const FaceLayer := preload("res://creator/face_layer.gd")
 ## The area between the two side panels at 1280x720, where the dwarf is.
 const FREE := Rect2i(340, 40, 600, 640)
 const TILE := Vector2i(300, 400)
@@ -80,6 +83,10 @@ func run() -> void:
 		_fail("catalogue: " + e)
 	if "--only=face" in OS.get_cmdline_user_args():
 		await _face_test()
+		_finish()
+		return
+	if "--only=anim" in OS.get_cmdline_user_args():
+		await _anim_test()
 		_finish()
 		return
 	print("creator shots: %d base(s); pieces per slot: %s" % [cat.bases.size(),
@@ -872,6 +879,34 @@ const PAIRS_MIN := 8
 ## The face close-ups: the camera's target (this far below the eyes, metres) and distance.
 const FACE_BELOW_EYES := 0.05
 const FACE_DISTANCE := 1.2
+## The large close-ups (`_face_solo`): the bare face (beard, moustache, eyebrows), a 720 px square
+## of the 1280x720 view, the camera this far from the face (metres); the profile also with
+## FACE_PROFILE_HAIR. The blink's steps: amounts of the blink pose, both eyes cropped to
+## BLINK_CROP at BLINK_DISTANCE.
+const FACE_SOLO := ["", "", "brows_bushy"]
+const FACE_PROFILE_HAIR := ["beard_short", "moustache_handlebar", "brows_bushy"]
+const SOLO_CROP := Rect2i(280, 0, 720, 720)
+const SOLO_DISTANCE := 0.8
+const BLINK_STEPS := [0.0, 0.25, 0.5, 0.75, 1.0]
+const BLINK_CROP := Rect2i(240, 210, 800, 300)
+const BLINK_DISTANCE := 0.45
+## Matching eyes: each iris ring's mean chromaticity (r, g, b over their sum; lighting changes
+## brightness, not this), at most IRIS_CHROMA_MAX apart between the eyes (a brown and a grey-green
+## iris are about 0.15 apart). The ring: IRIS_RING degrees off the eyeball's forward axis, within
+## IRIS_ELEVATION (the lids cover the rest).
+const IRIS_RING := [22.0, 30.0]
+const IRIS_ELEVATION := [-26.0, 16.0]
+const IRIS_CHROMA_MAX := 0.03
+## Closed lids: the eye's front (LID_PATCH: yaw from, to, elevation from, to, degrees; just off the
+## eyeball) must render at least LID_LUMA_KEPT of the cheek's luma (CHEEK_PATCH: model units, y
+## half-width, below the eye's centre, z half-height) and within LID_CHROMA_MAX of its chroma.
+const LID_PATCH := [-20.0, 20.0, -6.0, 15.0]
+const CHEEK_PATCH := [0.008, 0.045, 0.008]
+const LID_LUMA_KEPT := 0.8
+const LID_CHROMA_MAX := 0.035
+## The jaw fully open must change the bare profile's silhouette by this many pixels of SOLO_CROP
+## (the first rig's 5 degrees changed 2330, too little to see in profile).
+const JAW_SILHOUETTE_MIN := 3000
 
 
 ## The face layer on male_v3: each face piece of the catalogue (not the placeholders) follows the
@@ -888,6 +923,7 @@ func _face_test() -> void:
 		_fail("face: male_v3 has no face layer: %s" % creator.rig.errors)
 		return
 	creator.ui_layer.visible = false
+	var was_blinking := creator.blinking
 	creator.set_blinking(false)
 	creator.set_talking(false)
 	var poses := {}
@@ -921,13 +957,8 @@ func _face_test() -> void:
 		print("creator shots: face %s: %.1f %% of the close-up changed from neutral" % [name, changed * 100.0])
 		if changed < FACE_CHANGED_MIN:
 			_fail("face %s: its close-up looks like neutral (%.2f %% of pixels changed)" % [name, changed * 100.0])
-	# The eyes up close: open, half closed, closed.
-	_face_camera(0.0, 0.6, 0.0)
-	var eyes := Image.create(FACE_CROP.size.x * 3, FACE_CROP.size.y, false, Image.FORMAT_RGB8)
-	for i in 3:
-		face.fixed = [{"neutral": 1.0}, {"blink": 0.5}, {"blink": 1.0}][i]
-		eyes.blit_rect(await _face_crop(), Rect2i(Vector2i.ZERO, FACE_CROP.size), Vector2i(i * FACE_CROP.size.x, 0))
-	_save(eyes, "face_eyes_blink")
+	await _face_solo(poses)
+	face = creator.rig.face
 	var names := ["neutral"] + poses.keys()
 	var tile := Vector2i(240, 240)
 	var sheet := Image.create(tile.x * names.size(), tile.y * FACE_LOOKS.size(), false, Image.FORMAT_RGB8)
@@ -948,14 +979,6 @@ func _face_test() -> void:
 			sheet.blit_rect(img, Rect2i(Vector2i.ZERO, tile), Vector2i(c * tile.x, r * tile.y))
 	_save(sheet, "face_closeups_sheet")
 	print("creator shots: face sheet columns: ", names, "; rows: ", FACE_LOOKS)
-	# Profile, mid-talk (the jaw at 60 %, corners with it), beside neutral.
-	_face_camera(90.0)
-	var profile := Image.create(FACE_CROP.size.x * 2, FACE_CROP.size.y, false, Image.FORMAT_RGB8)
-	for i in 2:
-		face.fixed = {"neutral": 1.0} if i == 0 else {"talk_jaw": 0.6, "talk_corners": 0.6}
-		var img := await _face_crop()
-		profile.blit_rect(img, Rect2i(Vector2i.ZERO, FACE_CROP.size), Vector2i(i * FACE_CROP.size.x, 0))
-	_save(profile, "face_profile_talk")
 	# The game's zoom: each pose, the middle of the view cropped and enlarged 4x.
 	creator.set_view(Stage.View.GAME)
 	var row := Image.create(240 * names.size(), 240, false, Image.FORMAT_RGB8)
@@ -973,11 +996,200 @@ func _face_test() -> void:
 		row.blit_rect(crop, Rect2i(0, 0, 240, 240), Vector2i(c * 240, 0))
 	_save(row, "face_game_zoom_row")
 	face.fixed = {}
-	creator.set_blinking(true)
+	creator.set_blinking(was_blinking)
 	creator.set_view(Stage.View.TURNTABLE)
 	creator.stage.reset_view()
 	creator.reset_look()
 	creator.ui_layer.visible = true
+
+
+## The bare face (FACE_SOLO), large: a still per pose (`face_<pose>`), the blink in BLINK_STEPS
+## (`face_blink_steps`, native pixels), the profile at rest and with the jaw fully open, bare and
+## with a beard and moustache (`face_profile_talk`), and the neutral face and the blink with the
+## sun's shadows off (`face_*_shadowless`, to tell shading from paint). Checks, on the bare face
+## from the front: the eyes' iris rings must match in colour (`_iris_chroma`); the closed lids
+## must read as the skin of the cheek under them, not as a dark patch (`_patch`); in profile, the
+## open jaw must change the silhouette (`_figure`) by JAW_SILHOUETTE_MIN pixels or more.
+func _face_solo(poses: Dictionary) -> void:
+	creator.reset_look()
+	if not _has_all(FACE_SOLO):
+		return
+	_wear(FACE_SOLO)
+	creator.set_colour("shared", "hair", Color("6b4126"))
+	var face = creator.rig.face
+	await _pose("idle", 0)
+	var r: float = float(face.face.eye_radius)
+	_face_camera(0.0, SOLO_DISTANCE)
+	for name in ["neutral"] + poses.keys():
+		face.fixed = {"neutral": 1.0} if name == "neutral" else poses[name]
+		var img := await _face_crop(SOLO_CROP)
+		_save(img, "face_" + name)
+	# Matching eyes, neutral.
+	face.fixed = {"neutral": 1.0}
+	var full := await _face_crop(Rect2i(Vector2i.ZERO, get_viewport().get_visible_rect().size))
+	var iris := {}
+	var marks: Image = full.duplicate()
+	for side in ["L", "R"]:
+		iris[side] = _iris_chroma(full, side, r, marks)
+	var iris_off: float = (iris.L[0] - iris.R[0]).length()
+	print("creator shots: face eyes: iris chroma L %s (%d px), R %s (%d px), apart %.3f" % [iris.L[0], iris.L[1], iris.R[0], iris.R[1], iris_off])
+	if iris.L[1] < 20 or iris.R[1] < 20:
+		_fail("face eyes: too few iris pixels to judge (L %d, R %d)" % [iris.L[1], iris.R[1]])
+	elif iris_off > IRIS_CHROMA_MAX:
+		_fail("face eyes: the irises differ in colour (chroma %.3f apart, at most %.3f)" % [iris_off, IRIS_CHROMA_MAX])
+	# Closed lids against the cheek under each eye, the sun's shadows off: the nose's shadow falls
+	# on the left eye and not on the cheek under it.
+	face.fixed = {"blink": 1.0}
+	creator.stage.sun.shadow_enabled = false
+	full = await _face_crop(Rect2i(Vector2i.ZERO, get_viewport().get_visible_rect().size))
+	creator.stage.sun.shadow_enabled = true
+	var marks_blink: Image = full.duplicate()
+	for side in ["L", "R"]:
+		var lid := _patch(full, side, LID_PATCH, r + 0.002, marks_blink, Color.MAGENTA)
+		var cheek := _patch(full, side, CHEEK_PATCH, 0.0, marks_blink, Color.CYAN)
+		var luma: float = lid.get_luminance() / maxf(cheek.get_luminance(), 1e-3)
+		var chroma := (_chroma(lid) - _chroma(cheek)).length()
+		print("creator shots: face blink %s: closed lid #%s, cheek #%s: luma %.2f of the cheek's, chroma %.3f apart" % [
+			side, lid.to_html(false), cheek.to_html(false), luma, chroma])
+		if luma < LID_LUMA_KEPT or chroma > LID_CHROMA_MAX:
+			_fail("face blink %s: the closed lid does not read as skin (luma %.2f of the cheek's, at least %.2f; chroma %.3f apart, at most %.3f)" % [
+				side, luma, LID_LUMA_KEPT, chroma, LID_CHROMA_MAX])
+	# Where the checks sampled (iris rings green on neutral; closed lids magenta, cheeks cyan).
+	_save(marks.get_region(SOLO_CROP), "face_check_iris")
+	_save(marks_blink.get_region(SOLO_CROP), "face_check_lids")
+	# The blink, step by step, both eyes in native pixels.
+	_face_camera(0.0, BLINK_DISTANCE, 0.0)
+	var steps := Image.create(BLINK_CROP.size.x, BLINK_CROP.size.y * BLINK_STEPS.size(), false, Image.FORMAT_RGB8)
+	for i in BLINK_STEPS.size():
+		face.fixed = {"blink": BLINK_STEPS[i]} if BLINK_STEPS[i] > 0.0 else {"neutral": 1.0}
+		steps.blit_rect(await _face_crop(BLINK_CROP), Rect2i(Vector2i.ZERO, BLINK_CROP.size), Vector2i(0, i * BLINK_CROP.size.y))
+	_save(steps, "face_blink_steps")
+	# Shading or paint: the same with the sun's shadows off.
+	var sun: DirectionalLight3D = creator.stage.sun
+	sun.shadow_enabled = false
+	_face_camera(0.0, SOLO_DISTANCE)
+	for name in ["neutral", "blink"]:
+		face.fixed = {name: 1.0}
+		_save(await _face_crop(SOLO_CROP), "face_%s_shadowless" % name)
+	sun.shadow_enabled = true
+	# Profile: rest, jaw fully open; bare, then with a beard and moustache.
+	var profile := Image.create(SOLO_CROP.size.x * 2, SOLO_CROP.size.y * 2, false, Image.FORMAT_RGB8)
+	for row in 2:
+		if row == 1:
+			creator.reset_look()
+			if not _has_all(FACE_PROFILE_HAIR):
+				return
+			_wear(FACE_PROFILE_HAIR)
+			creator.set_colour("shared", "hair", Color("6b4126"))
+			face = creator.rig.face
+			await _pose("idle", 0)
+		_face_camera(90.0, SOLO_DISTANCE)
+		var shots := []
+		for i in 2:
+			face.fixed = {"neutral": 1.0} if i == 0 else {"talk_jaw": 1.0, "talk_corners": 1.0}
+			shots.append(await _face_crop(SOLO_CROP))
+			profile.blit_rect(shots[i], Rect2i(Vector2i.ZERO, SOLO_CROP.size), Vector2i(i * SOLO_CROP.size.x, row * SOLO_CROP.size.y))
+		if row == 0:
+			var moved := _figure_changed(shots[0], shots[1])
+			print("creator shots: face profile: the open jaw changes the silhouette by %d px" % moved)
+			if moved < JAW_SILHOUETTE_MIN:
+				_fail("face profile: the open jaw changes the silhouette by %d px only (at least %d)" % [moved, JAW_SILHOUETTE_MIN])
+	_save(profile, "face_profile_talk")
+	face.fixed = {}
+	creator.reset_look()
+
+
+func _has_all(look: Array) -> bool:
+	for i in 3:
+		if look[i] != "" and creator.catalogue.part(["beard", "moustache", "eyebrows"][i], look[i]).is_empty():
+			_fail("face: piece %s is not in the catalogue" % look[i])
+			return false
+	return true
+
+
+## Wears [beard, moustache, eyebrows] ("" none).
+func _wear(look: Array) -> void:
+	for i in 3:
+		if look[i] != "":
+			creator.equip(["beard", "moustache", "eyebrows"][i], look[i])
+
+
+## A point given in model units from eyeball `side`'s centre (model axes: +X forward, +Y left,
+## +Z up), carried by that eyeball's pose, on screen.
+func _eye_point(side: String, offset: Vector3) -> Vector2:
+	var skel: Skeleton3D = creator.rig.skeleton
+	var b := skel.find_bone(side + "_Eyeball")
+	var rest := skel.get_bone_global_rest(b)
+	var p := skel.get_bone_global_pose(b) * rest.affine_inverse() * (rest.origin + FaceLayer.MODEL_TO_SKELETON * offset)
+	return creator.stage.camera.unproject_position(skel.global_transform * p)
+
+
+## Mean chromaticity (r, g, b over their sum) of eye `side`'s iris ring on screen: points of the
+## eyeball (radius `r`) IRIS_RING degrees off its forward axis, within IRIS_ELEVATION (the lids
+## cover the rest), less the pupil and the white (by luma). [chroma, pixels].
+func _iris_chroma(img: Image, side: String, r: float, mark: Image = null) -> Array:
+	var sum := Vector3.ZERO
+	var n := 0
+	for a in range(int(IRIS_RING[0]), int(IRIS_RING[1]) + 1, 2):
+		for phi in range(0, 360, 10):
+			var d := Vector3(cos(deg_to_rad(a)), sin(deg_to_rad(a)) * cos(deg_to_rad(phi)), sin(deg_to_rad(a)) * sin(deg_to_rad(phi)))
+			var elev := rad_to_deg(asin(d.z))
+			if elev < IRIS_ELEVATION[0] or elev > IRIS_ELEVATION[1]:
+				continue
+			var at := Vector2i(_eye_point(side, d * r))
+			var c := img.get_pixelv(at)
+			if c.get_luminance() < 0.1 or c.get_luminance() > 0.75:
+				continue
+			if mark != null:
+				mark.set_pixelv(at, Color.GREEN)
+			sum += _chroma(c)
+			n += 1
+	return [sum / maxf(n, 1), n]
+
+
+func _chroma(c: Color) -> Vector3:
+	return Vector3(c.r, c.g, c.b) / maxf(c.r + c.g + c.b, 1e-3)
+
+
+## Mean colour on screen of the points `spec` gives round eye `side` ([forward-axis yaw degrees
+## from, to, elevation from, to] on a sphere of radius `r`; or, with r 0, [y half-width, z below the
+## eye's centre, z half-height] in model units: the cheek seen from the front).
+func _patch(img: Image, side: String, spec: Array, r: float, mark: Image = null, colour := Color.RED) -> Color:
+	var sum := Color(0, 0, 0)
+	var n := 0
+	var pts := []
+	if r > 0.0:
+		for yaw in range(int(spec[0]), int(spec[1]) + 1, 4):
+			for elev in range(int(spec[2]), int(spec[3]) + 1, 3):
+				var y := deg_to_rad(yaw)
+				var e := deg_to_rad(elev)
+				pts.append(Vector3(cos(e) * cos(y), cos(e) * sin(y), sin(e)) * r)
+	else:
+		for k in 5:
+			for j in 5:
+				pts.append(Vector3(0.0, spec[0] * (k - 2) / 2.0, -spec[1] + spec[2] * (j - 2) / 2.0))
+	for p in pts:
+		var at := Vector2i(_eye_point(side, p))
+		sum += img.get_pixelv(at)
+		if mark != null:
+			mark.set_pixelv(at, colour)
+		n += 1
+	return Color(sum.r / n, sum.g / n, sum.b / n)
+
+
+## Pixels in the figure (skin, hair: red at least green and over blue; the sky is blue, the grass
+## green) in one image and not the other.
+func _figure_changed(a: Image, b: Image) -> int:
+	var n := 0
+	for y in a.get_height():
+		for x in a.get_width():
+			if _figure(a.get_pixel(x, y)) != _figure(b.get_pixel(x, y)):
+				n += 1
+	return n
+
+
+func _figure(c: Color) -> bool:
+	return c.r >= c.g and c.r > c.b + 0.03
 
 
 ## The turntable on the face (after a rebuild or a clip change reset its target), from `yaw`
@@ -991,11 +1203,11 @@ func _face_camera(yaw: float, distance := FACE_DISTANCE, below_eyes := FACE_BELO
 	creator.stage.set_orbit(yaw, -3.0, distance)
 
 
-func _face_crop() -> Image:
+func _face_crop(crop := FACE_CROP) -> Image:
 	for i in 3:
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
-	var img := get_viewport().get_texture().get_image().get_region(FACE_CROP)
+	var img := get_viewport().get_texture().get_image().get_region(crop)
 	img.convert(Image.FORMAT_RGB8)
 	return img
 
@@ -1159,3 +1371,112 @@ func _skinned_points(mi: MeshInstance3D, skel: Skeleton3D, poses: Array) -> Pack
 					p += (binds[bones[i * k + j]] * verts[i]) * w
 			out.append(p)
 	return out
+
+
+# --- Gesture clips (README "Gesture clips") ------------------------------------------------------
+
+## The look the gesture sheets are shot on: the creator's start preset.
+const ANIM_FRAMES := 8  # tiles per clip sheet, evenly through the loop
+const ANIM_YAW := 30.0
+const ANIM_DISTANCE := 3.2
+## The game-zoom strips: this many pixels around the dwarf (the game's default zoom), enlarged.
+const GAME_CROP := 64
+const GAME_SCALE := 4
+## A gesture must read at the game's zoom: at its strongest frame it changes at least this many
+## pixels of the GAME_CROP crop from idle's first frame (channels apart by more than PIXEL_STEP).
+## Measured: idle itself (Tripo's sway and breath, 12 s) changes ANIM_IDLE_MEASURED at most.
+const ANIM_CHANGED_MIN := 120
+## Expressions on in the talk and listen strips, and the jaw's opening per tile in talk.
+const ANIM_FACES := {"talk": "happy", "listen": "angry"}
+const TALK_JAW := [0.3, 1.0, 0.5, 0.0, 0.8, 0.4, 1.0, 0.2]
+const STRIP_DISTANCE := 1.5
+const STRIP_CROP := Rect2i(400, 40, 480, 640)
+
+
+## The standing clips (those without a prop or a path: not idle, walk or CLIP_SETUPS) on the start
+## preset: per clip a sheet of ANIM_FRAMES frames from the front three-quarters (`anim_<clip>`),
+## the same frames at the game's zoom (`anim_<clip>_game`; each must change the dwarf there, see
+## ANIM_CHANGED_MIN), and for talk and listen a closer strip with an expression on
+## (`anim_<clip>_face`, talk with the jaw moving).
+func _anim_test() -> void:
+	creator.load_preset(creator.START_PRESET)
+	var clips := creator.rig.clip_names().filter(func(c): return not c in ["idle", "walk"] and not creator.CLIP_SETUPS.has(c))
+	if clips.is_empty():
+		_fail("anim: the base has no gesture clips")
+		return
+	print("creator shots: gesture clips ", clips)
+	var was_blinking: bool = creator.blinking
+	creator.set_blinking(false)
+	creator.ui_layer.visible = false
+	var face = creator.rig.face
+	# Idle's own movement at the game's zoom, for reference.
+	creator.set_view(Stage.View.GAME)
+	var still := await _game_crop("idle", 0)
+	var idle_most := 0
+	for f in range(0, roundi(creator.rig.clip_length("idle") * 30.0), 30):
+		idle_most = maxi(idle_most, _changed_pixels(still, await _game_crop("idle", f)))
+	print("creator shots: anim: idle changes at most %d px at the game's zoom" % idle_most)
+	for clip in clips:
+		var n := roundi(creator.rig.clip_length(clip) * 30.0)
+		var frames := range(ANIM_FRAMES).map(func(i): return i * n / ANIM_FRAMES)
+		creator.set_view(Stage.View.TURNTABLE)
+		await _sheet(clip, frames, ANIM_YAW, ANIM_DISTANCE, "anim_" + clip)
+		creator.ui_layer.visible = false
+		creator.set_view(Stage.View.GAME)
+		var row := Image.create(GAME_CROP * GAME_SCALE * frames.size(), GAME_CROP * GAME_SCALE, false, Image.FORMAT_RGB8)
+		var most := 0
+		for i in frames.size():
+			var img := await _game_crop(clip, frames[i])
+			most = maxi(most, _changed_pixels(still, img))
+			img.resize(GAME_CROP * GAME_SCALE, GAME_CROP * GAME_SCALE, Image.INTERPOLATE_NEAREST)
+			row.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i(i * GAME_CROP * GAME_SCALE, 0))
+		_save(row, "anim_%s_game" % clip)
+		print("creator shots: anim %s: frames %s; at the game's zoom changes up to %d px from idle" % [clip, frames, most])
+		if most < ANIM_CHANGED_MIN:
+			_fail("anim %s: changes only %d px at the game's zoom (at least %d; idle alone %d)" % [clip, most, ANIM_CHANGED_MIN, idle_most])
+		if ANIM_FACES.has(clip) and face != null:
+			creator.set_view(Stage.View.TURNTABLE)
+			var strip := Image.create(STRIP_CROP.size.x / 2 * frames.size(), STRIP_CROP.size.y / 2, false, Image.FORMAT_RGB8)
+			for i in frames.size():
+				var fixed := {ANIM_FACES[clip]: 1.0}
+				if clip in creator.rig.clips.get("face_talk", []):
+					fixed["talk_jaw"] = TALK_JAW[i % TALK_JAW.size()]
+					fixed["talk_corners"] = TALK_JAW[i % TALK_JAW.size()]
+				face.fixed = fixed
+				await _pose(clip, frames[i])
+				var skel: Skeleton3D = creator.rig.skeleton
+				var chest: Vector3 = skel.global_transform * skel.get_bone_global_pose(skel.find_bone("Spine02")).origin
+				creator.stage.focus = chest + Vector3(0, 0.12, 0)
+				creator.stage.set_orbit(ANIM_YAW, -6.0, STRIP_DISTANCE)
+				var img := await _face_crop(STRIP_CROP)
+				img.resize(STRIP_CROP.size.x / 2, STRIP_CROP.size.y / 2, Image.INTERPOLATE_LANCZOS)
+				strip.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i(i * STRIP_CROP.size.x / 2, 0))
+			face.fixed = {}
+			_save(strip, "anim_%s_face" % clip)
+	creator.set_blinking(was_blinking)
+	creator.set_view(Stage.View.TURNTABLE)
+	creator.stage.reset_view()
+	creator.ui_layer.visible = true
+	creator.set_clip("idle")
+
+
+## GAME_CROP pixels around the dwarf at frame `frame` of `clip`, in the game view.
+func _game_crop(clip: String, frame: int) -> Image:
+	await _pose(clip, frame)
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	img.convert(Image.FORMAT_RGB8)
+	var at := Vector2i(creator.stage.camera.unproject_position(creator.rig.global_position + Vector3(0, 0.55, 0)))
+	return img.get_region(Rect2i(at.x - GAME_CROP / 2, at.y - GAME_CROP / 2, GAME_CROP, GAME_CROP))
+
+
+## Pixels whose channels differ by more than PIXEL_STEP between two same-sized images.
+func _changed_pixels(a: Image, b: Image) -> int:
+	var n := 0
+	for y in a.get_height():
+		for x in a.get_width():
+			var p := a.get_pixel(x, y)
+			var q := b.get_pixel(x, y)
+			if maxf(maxf(absf(p.r - q.r), absf(p.g - q.g)), absf(p.b - q.b)) * 255.0 > PIXEL_STEP:
+				n += 1
+	return n

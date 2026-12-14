@@ -33,7 +33,6 @@ import sys
 import bmesh
 import bpy
 from mathutils import Vector
-from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import face_rig  # noqa: E402
@@ -140,8 +139,7 @@ def build(style, face_bvh):
 def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     arm, body, region = F.load_base()
-    me = body.data
-    face_bvh = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices[:] for p in me.polygons])
+    face_bvh = F.body_bvh(body)
     brows = [build(style, face_bvh) for style in STYLES]
     helmet = F.fit_helmet(body, region)
     beard = F.fit_beard(body, region)

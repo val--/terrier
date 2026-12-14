@@ -488,28 +488,44 @@ over any clip. The legacy miner has none.
   `L_/R_LidUpper`, `L_/R_LidLower` (also at the eyeball's centre, so a lid turning over the eye
   keeps its distance from it), `L_/R_BrowInner`, `L_/R_BrowOuter`, `L_/R_MouthCorner` (on the
   skin; they move, not turn).
+- Upper lids: a shell per eye added to the mesh after the source's own vertices and faces
+  (`add_lid_shells`): a grid on a sphere 0.8 mm outside the eyeball, across the eye's opening,
+  wholly on `LidUpper`. At rest its edge is just above the upper rim, under the skin; `blink`
+  turns it about the eye's lateral axis until its edge is past the line where the lids meet,
+  behind the risen lower lid. Turning about its own centre it stays on its sphere and lights
+  like the eyeball. Tripo's lid skin, a band around a boxy socket, does not move (turned over
+  the eye, it faced the ground and rendered dark; slid, it closed as a flat panel). The shell's
+  texture is painted into a free patch of the base texture: the skin of the cheeks under the eyes
+  (one colour for both lids), a lash line along its edge, a crease where the closed lid meets
+  the rim.
 - Weights (numpy, no weight paint; each face bone's share comes out of the vertex's `Head`
   weight): the chin and lower lip wholly on `Jaw`, the upper lip none of it, blended at the
-  mouth line and towards the pivot over the cheek; corners a flat-topped falloff; lids by
-  elevation about the eyeball's centre, per column of the eye's opening, so turning a lid by
-  `blink`'s angle lands every lid vertex on the line where the lids meet (the eye's own surface
-  folds under them); brows on the brow ridge, inner and outer; no side's bone on the other side;
-  at most 4 influences.
+  mouth line and towards the pivot over the cheek; corners a flat-topped falloff; the lower lid
+  by elevation about the eyeball's centre, per column of the eye's opening, so turning it by
+  `blink`'s angle lands every lower-lid vertex on the line where the lids meet; the eyeballs on
+  their own sphere's vertices only; brows on the brow ridge, inner and outer; no side's bone on
+  the other side; at most 4 influences: where `Head`'s remainder would take the last place, the
+  face bones take it too when it is at most 30 % of `Head`'s weight (Tripo left a few
+  thousandths of the spine on the jaw's sides; kept off the jaw there, the skin folded).
 - `face.json` (generated; model axes +X forward, +Y left, +Z up, model units): the bones' heads,
   and per pose and bone a turn (rotation vector, degrees, about the bone's head) and a move, as
   deltas in the head's rest frame. Poses: the expressions `neutral`, `happy`, `surprised`,
   `angry`, `sad`; `blink` (a little past closed, so the lids overlap); `talk_jaw` (the jaw at
-  its widest, 5°) and `talk_corners`. Poses blend linearly; the jaw's turn is kept within
+  its widest, 12°) and `talk_corners`. `eye_radius`: the eyeball's radius (the creator's checks). Poses blend linearly; the jaw's turn is kept within
   `jaw_max_deg`. The mouth corners follow the jaw at 0.5, baked into every pose that opens it;
   the lids follow the eyeballs at `lid_follow` (0.15), applied by the creator. `timing`: blinks
   2 to 6 s apart (2 frames closing, 1 held, 4 opening), expression changes over 0.2 s, talk
   syllables 0.11 to 0.22 s, opening the jaw 0.2 to 0.45 of its widest, an accent (0.75 to 1)
   every 3 to 6 syllables, a pause (0.25 to 0.5 s) every 6 to 11.
 - Pieces follow the face: `face_rig.follow_face(piece, body, armature, bones)` skins a head
-  piece from the body's weights at the nearest point of the head's skin, kept to the bones it
-  should follow (the rest of its share on `Head`): beards and the moustache `Jaw` and the mouth
-  corners, eyebrows their brow bones and the upper lids (the brows sit just over the lids' fold,
-  which bulges forward as a blink turns it down). Such a piece is `skinned` in the catalogue.
+  piece from the body's weights at the nearest point of the head's skin (not the lid shells),
+  kept to the bones it should follow (the rest of its share on `Head`): beards and the moustache
+  `Jaw` and the mouth corners, eyebrows their brow bones only (the lids close under them). A
+  beard hangs: off the skin a vertex keeps less of those shares, down to 0.35 from 6 cm (model
+  units 0.06) off, so the open jaw does not swing a long beard into the chest. Such a piece is
+  `skinned` in the catalogue. Pieces skinned to the body (`fit_pieces.skin_to`: the tunic, long
+  hair) count the face bones' weights as `Head`'s. The fitting scripts drop the lid shells from
+  the body they fit to (`fit_pieces.skin_vertices`).
   Hair and headwear stay rigid on `Head`. A new face piece (a modelled beard) calls the same
   function before its skinned export (`fit_pieces.write_skinned`).
 - Layering: the glTF export writes a track for every bone in every clip (checked by importing
@@ -522,21 +538,27 @@ over any clip. The legacy miner has none.
   puts it.
 - Checks (`check_dwarf.py -- --base male_v3`): the weights are the source's with the face
   bones counted as `Head` (but the chin and lower lip, wholly the jaw's); the face bones on
-  `Head`; at most 4 weights; no side leaks; chin on the jaw, upper lip off it; each pose folds no
-  triangle over (in `blink` the eye's surface and the lids' edges fold under the closed lids and
-  are left out); the jaw opens the mouth; in `blink` no ray from the front through the eyes'
-  openings meets an eyeball (and with the eyes open some do). `fit_pieces.check_clips` also
+  `Head`; the two lid shells after the source's mesh, wholly on `LidUpper`; at most 4 weights;
+  no side leaks; chin on the jaw, upper lip off it; each pose folds no triangle over (but the
+  eye's own surface under a lid that hides it from the front); the jaw opens the mouth; in
+  `blink` no ray from the front through the eyes' openings meets an eyeball's sphere (and with
+  the eyes open some do). `fit_pieces.check_clips` also
   checks each face pose for contacts (counted with `idle` and `walk` for the 25 mm gate).
 - Creator checks (`--shots`, `--only=face` alone): every face piece of the catalogue
   (placeholders aside) follows the face: per pose, its vertices within 6 mm of the skin, paired
   with the nearest skin vertex, move with that skin by at least half (a rigid piece scores 0); and
-  each pose's close-up differs from neutral in at least 1 % of its pixels.
+  each pose's close-up differs from neutral in at least 1 % of its pixels. On the bare face with
+  bushy brows: the two irises' mean chromaticity at most 0.03 apart; each closed lid, the sun's
+  shadows off, at least 0.8 of the luma of the cheek under it and within 0.035 of its
+  chromaticity; in profile, the jaw fully open changes the silhouette by 3000 pixels or more.
+  Renders: `face_<pose>` (720 px), `face_blink_steps` (native pixels), `face_profile_talk`,
+  `face_*_shadowless`, `face_check_*` (where the checks sampled), the sheet and the game-zoom row.
 
 ```sh
 blender -b --factory-startup -P tools/blender/build_dwarf.py -- --base male_v3   # also face.json
 blender -b --factory-startup -P tools/blender/check_dwarf.py -- --base male_v3
 godot --headless --path godot --import
-tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/face-rig" --only=face
+tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/face-rig/v2" --only=face
 ```
 
 ### Pieces for `male_v3`
@@ -580,8 +602,12 @@ blender -b --factory-startup -P tools/blender/fit_pieces.py -- --finish     # al
 godot --headless --path godot --import
 ```
 
-The fitted scene is saved to `out/fit-pieces/fit_pieces.blend` to look at. A change to the tunic's
-triangles or UVs needs a new retexture pass (10 credits); the finish step refuses a mismatch.
+The fitted scene is saved to `out/fit-pieces/fit_pieces.blend` to look at. The finish step ships
+the retexture's own tunic, belt and buckle meshes (positions mapped back from Tripo's
+normalisation), not a new fit: the fit moves by millimetres when the body's rest moves by 1e-7,
+and a new cut of the belt would not match the texture. A change to the tunic's fit, triangles or
+UVs needs a new retexture pass (10 credits); the finish step refuses a tunic whose triangles or
+UVs are not Tripo's garment's.
 
 ### Identity pieces for `male_v3`
 
@@ -735,7 +761,7 @@ godot --path godot res://creator/creator.tscn
   chunk mesher's own; the lighting is the game's `environment.tres` and `sun.tscn`). Climbs follow their root path from
   `dwarf_clips.json`; ramp clips walk up or down the ramp at the clip's own ground speed with
   foot placement on. Face (a base with a face rig, see "Face rig"): the expression, random
-  blinks (on by default) and talk, over whatever clip plays. Presets: save, load, randomise,
+  blinks (off by default) and talk, over whatever clip plays. Presets: save, load, randomise,
   reset.
 - The game view is at true size only at the game's window height (720 px by default): the UI
   scales up with bigger windows, the 3D view does not.

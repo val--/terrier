@@ -1214,6 +1214,435 @@ def planted(keys_of, base, block, frames):
     return out
 
 
+# --- 4b. Gesture clips (a base with a face rig) -------------------------------------------------
+
+# Standing clips for the creator, in place, looping (first frame = last), built from idle's first
+# frame like the others: three idles, `talk` (the creator layers the face's talk over it) and
+# `listen`. Only on a base with a face rig: they turn the eyeballs, which lead every look (the
+# head follows GESTURE_HEAD_LAG frames later). They must read at the game's zoom, where the
+# dwarf is about 40 pixels tall: big, asymmetric silhouettes (an elbow out, a hand on the hip,
+# the trunk arched or twisted), not small moves.
+#
+# Channels, per frame by monotone interpolation between keys (`channel`), in the base pose's
+# model space (+X forward, +Y left, +Z up; the dwarf stands at y = the hips' y, about 0.08):
+# - "hips": the Hip's offset; the feet stay planted (two-bone IK to their base positions);
+# - a bone's name: its turn in degrees about the model's X (roll: + lifts its left side), Y
+#   (pitch: + forward and down), Z (yaw: + towards his left), on top of what its parents did;
+#   "eyes": (pitch, yaw) of both eyeballs;
+# - "hand_L", "hand_R": the wrist, carried by the chest (Spine02), reached by two-bone IK with
+#   "elbow_L", "elbow_R" (pole directions, carried by the chest);
+# - "palm_L", "palm_R": the hand's fingers' direction and palm normal (6 numbers, carried by the
+#   chest), interpolated as turns from the base pose's hand; the forearm rolls to take the
+#   twist, the hand bends;
+# - "grip_L", "grip_R": the fingers' curl towards a fist (0 to 1, `finger_curls`).
+# Every idle also breathes (BREATH) so it never freezes.
+GESTURE_CHEST = "Spine02"
+GESTURE_HEAD_LAG = 3  # frames the head turns after the eyes
+GESTURE_ARMS = {"L": ("L_Upperarm", "L_Forearm", "L_Hand"), "R": ("R_Upperarm", "R_Forearm", "R_Hand")}
+GESTURE_LEGS = {"L": ("L_Thigh", "L_Calf", "L_Foot"), "R": ("R_Thigh", "R_Calf", "R_Foot")}
+# Breathing: the chest's pitch (degrees) and the hips' sway (model units), whole cycles per loop
+# (chest, sway), so the loop's seam stays smooth; their turning points never coincide.
+BREATH = {"chest": 1.6, "sway": 0.004}
+HIP_CLEAR = 0.035  # a fist on the hip: its grip point this far out from the skin (over a belt)
+HEAD_CLEAR = 0.012  # the scratching fingers' grip point this far out from the scalp
+
+
+def base_surface(arm, mesh):
+    """BVH of the body in the base pose (idle's first frame), model space."""
+    set_action(arm, bpy.data.actions["idle"])
+    bpy.context.scene.frame_set(1)
+    ev = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    me = ev.to_mesh()
+    bvh = BVHTree.FromPolygons([mesh.matrix_world @ v.co for v in me.vertices], [p.vertices[:] for p in me.polygons])
+    ev.to_mesh_clear()
+    return bvh
+
+
+def hand_frame(f, n):
+    """Rotation whose columns are the fingers' direction, the palm's normal and their cross."""
+    f = Vector(f).normalized()
+    n = Vector(n)
+    n = (n - n.dot(f) * f).normalized()
+    return Matrix((f, n, f.cross(n))).transposed()
+
+
+def base_palms(arm, base):
+    """Per side, the base pose's hand: its fingers' direction and palm normal (6 numbers, the
+    palm's side as `palm_normal` finds it at rest), and its grip point (`add_left_fist`)
+    relative to the wrist."""
+    out = {}
+    hold = {"L": "L_Fist", "R": RIGHT_HOLD}
+    for s in "LR":
+        p = {n: base[f"{s}_{n}"].translation for n in ("Hand", "Mid1", "Index1", "Pinky1")}
+        along = p["Mid1"] - p["Hand"]
+        palm = (p["Index1"] - p["Pinky1"]).cross(along)
+        rest = arm.data.bones[f"{s}_Hand"].matrix_local.to_3x3()
+        side = base[f"{s}_Hand"].to_3x3() @ rest.inverted() @ palm_normal(arm, s)
+        palm = palm if palm.dot(side) > 0 else -palm
+        out[s] = (tuple(along.normalized()) + tuple(palm.normalized()), base[hold[s]].translation - p["Hand"])
+    return out
+
+
+def wrist_for(palms, side, grip_at, palm):
+    """Wrist position that puts hand `side`'s grip point at `grip_at` with the hand turned to
+    `palm` (base pose, model space)."""
+    base_palm, grip = palms[side]
+    turn = hand_frame(palm[:3], palm[3:]) @ hand_frame(base_palm[:3], base_palm[3:]).transposed()
+    return tuple(Vector(grip_at) - turn @ grip)
+
+
+def gesture_pose(arm, base, order, c, curls, palms):
+    """Armature-space matrices of every bone for one frame of a gesture clip, from the evaluated
+    channels `c` (see GESTURE_CHEST); `palms` from `base_palms`."""
+    new = {}
+    grips = {s: c.get("grip_" + s, 0.0) for s in "LR"} if curls else None
+    chest = Matrix()
+    aim = {}  # forearm or calf -> (end bone, target)
+    turned = {}  # hand -> its rotation
+    ends = {b[0]: s for s, b in GESTURE_ARMS.items()}
+    legs = {b[0]: s for s, b in GESTURE_LEGS.items()}
+    for name in order:
+        bone = arm.data.bones[name]
+        m = base[name]
+        if bone.parent:
+            p = bone.parent.name
+            m = new[p] @ base[p].inverted() @ m
+            curled = curl_fingers(arm, name, new[p], base, grips, curls) if grips else None
+            if curled is not None:
+                new[name] = curled
+                continue
+        head = m.translation.copy()
+        if name == "Hip":
+            m = Matrix.Translation(c["hips"]) @ m
+            head = m.translation.copy()
+        if name in ("L_Eyeball", "R_Eyeball") and "eyes" in c:
+            pitch, yaw = c["eyes"]
+            m = _rotate_at(m, head, Euler((0.0, math.radians(pitch), math.radians(yaw)), "XYZ").to_quaternion())
+        if name in c:
+            rx, ry, rz = (math.radians(a) for a in c[name])
+            m = _rotate_at(m, head, Euler((rx, ry, rz), "XYZ").to_quaternion())
+        if name in ends or name in legs:
+            s = ends.get(name) or legs[name]
+            mid, end = (GESTURE_ARMS if name in ends else GESTURE_LEGS)[s][1:]
+            if name in ends:
+                target = chest @ Vector(c["hand_" + s])
+                pole = chest.to_3x3() @ Vector(c["elbow_" + s])
+            else:
+                target = base[end].translation
+                pole = c["knee_" + s]
+            l1 = (base[mid].translation - base[name].translation).length
+            l2 = (base[end].translation - base[mid].translation).length
+            elbow, _ = two_bone(head, target, l1, l2, pole)
+            at = m @ base[name].inverted() @ base[mid].translation
+            m = _rotate_at(m, head, (at - head).rotation_difference(elbow - head))
+            aim[mid] = (end, target)
+        elif name in aim:
+            end, target = aim[name]
+            at = m @ base[name].inverted() @ base[end].translation
+            m = _rotate_at(m, head, (at - head).rotation_difference(target - head))
+            s = name[0]
+            if name == GESTURE_ARMS[s][1] and "palm_" + s in c:
+                # The hand turned to its palm channel; the forearm rolls about itself to take the
+                # twist, so the wrist only bends.
+                hand = GESTURE_ARMS[s][2]
+                r = Vector(c["palm_" + s])
+                turn = Quaternion(r.normalized(), r.length) if r.length > 1e-9 else Quaternion()
+                want = chest.to_3x3() @ turn.to_matrix() @ base[hand].to_3x3()
+                carried = (m @ base[name].inverted() @ base[hand]).to_3x3()
+                axis = (target - head).normalized()
+                q = (want @ carried.inverted()).to_quaternion()
+                if q.w < 0:
+                    q = -q
+                m = _rotate_at(m, head, Quaternion(axis, 2 * math.atan2(Vector(q[1:]).dot(axis), q.w)))
+                turned[hand] = want
+        elif name in turned:
+            m = Matrix.Translation(head) @ turned[name].to_4x4()
+        elif name in ("L_Foot", "R_Foot"):
+            m = Matrix.Translation(head) @ base[name].to_3x3().to_4x4()
+        new[name] = m
+        if name == GESTURE_CHEST:
+            chest = m @ base[name].inverted()
+    return new
+
+
+def _rotation_vector(m):
+    q = m.to_quaternion()
+    if q.w < 0:
+        q = -q
+    axis, angle = q.to_axis_angle()
+    return axis * angle
+
+
+def make_gesture(arm, mesh, name, frames, keys_of, breath=None):
+    """Keys every frame of gesture clip `name` from `keys_of(base, palms, surface)`, its channel
+    keys (see GESTURE_CHEST), every channel looping; `breath` (chest, sway) whole cycles of
+    breathing on top (BREATH)."""
+    order = bone_order(arm)
+    surface = base_surface(arm, mesh)
+    base = base_pose(arm)
+    add_tool_base(arm, base)
+    add_left_fist(arm, base)
+    palms = base_palms(arm, base)
+    curls = {s: finger_curls(arm, s) for s in "LR"}
+    keys = keys_of(base, palms, surface)
+    defaults = {"hips": (0.0, 0.0, 0.0)}
+    for s, (_, _, hand) in GESTURE_ARMS.items():
+        defaults["hand_" + s] = tuple(base[hand].translation)
+    defaults.update({k: tuple(v) for k, v in base_poles(base).items()})
+    for k, v in defaults.items():
+        keys.setdefault(k, [(0, v), (frames, v)])
+    for s in "LR":  # palms as turns from the base pose's hand (rotation vectors): no flips between keys
+        if "palm_" + s in keys:
+            was = hand_frame(palms[s][0][:3], palms[s][0][3:]).transposed()
+            keys["palm_" + s] = [(f, tuple(_rotation_vector(hand_frame(v[:3], v[3:]) @ was))) for f, v in keys["palm_" + s]]
+    for k, v in keys.items():
+        ends = [x if isinstance(x, (int, float)) else tuple(x) for x in (v[0][1], v[-1][1])]
+        if v[0][0] != 0 or v[-1][0] != frames or ends[0] != ends[1]:
+            sys.exit(f"build_dwarf: {name}: channel {k} does not loop (keys from 0 to {frames}, first = last)")
+    action = bpy.data.actions.new(name)
+    set_action(arm, action)
+    prev = {}
+    for f in range(frames + 1):
+        c = {k: channel(v, f) for k, v in keys.items()}
+        if breath:
+            t = 2 * math.pi * f / frames
+            chest = BREATH["chest"] * math.sin(breath[0] * t)
+            for b in ("Spine01", "Spine02"):
+                c[b] = tuple(Vector(c.get(b, (0, 0, 0))) + Vector((0.0, -chest / 2, 0.0)))
+            c["hips"] = c["hips"] + Vector((0.0, BREATH["sway"] * math.sin(breath[1] * t + 1.0), 0.0))
+        pose = gesture_pose(arm, base, order, c, curls, palms)
+        for bone in order:
+            pb = arm.pose.bones[bone]
+            loc, rot, scale = local_basis(arm, bone, pose).decompose()
+            if bone in prev and prev[bone].dot(rot) < 0:
+                rot = -rot
+            prev[bone] = rot
+            pb.rotation_mode = "QUATERNION"
+            pb.location, pb.rotation_quaternion, pb.scale = loc, rot, Vector((1, 1, 1))
+            for path in ("location", "rotation_quaternion", "scale"):
+                pb.keyframe_insert(data_path=path, frame=f, group=bone)
+    for fc in fcurves(action):
+        for k in fc.keyframe_points:
+            k.interpolation = "LINEAR"
+        fc.update()
+    log(f"{name}: {frames} frames ({frames / FPS:.2f} s)")
+
+
+def _anchors(base, palms, surface):
+    """Points the gesture keys are built on (base pose, model space): per side the shoulder,
+    the rest wrist and palm; the fist-on-hip wrist and palm; the head-scratch wrist and palm."""
+    a = {"mid": base["Hip"].translation.y}
+    hip_z = base["Spine01"].translation.z - 0.03
+    for s, sign in (("L", 1), ("R", -1)):
+        a["shoulder_" + s] = base[f"{s}_Upperarm"].translation.copy()
+        a["wrist_" + s] = tuple(base[f"{s}_Hand"].translation)
+        a["palm_" + s] = palms[s][0]
+        out = Vector((-0.15, sign, 0.0)).normalized()
+        start = Vector((base["Spine01"].translation.x, a["mid"], hip_z))
+        hit = surface.ray_cast(start, out)[0]
+        if hit is None:
+            sys.exit(f"build_dwarf: no hip under the {s} hand")
+        palm = (0.25, 0.0, -1.0, 0.0, -sign, 0.0)  # fingers down, palm to the body: a fist on the hip
+        a["hip_palm_" + s] = palm
+        a["hip_wrist_" + s] = wrist_for(palms, s, hit + out * HIP_CLEAR, palm)
+    skull = base["Head"].translation + Vector((0.04, 0.0, 0.09))
+    d = Vector((-0.6, 0.7, 0.32)).normalized()  # behind and above the left ear, under a hat's brim
+    hit = surface.ray_cast(skull, d)[0]
+    if hit is None:
+        sys.exit("build_dwarf: no scalp behind the left ear")
+    up = (UP - UP.dot(d) * d).normalized()
+    fingers = (up - 0.4 * FORWARD).normalized()
+    a["scratch_palm"] = tuple(fingers) + tuple(-d)
+    a["scratch_wrist"] = wrist_for(palms, "L", hit + d * HEAD_CLEAR, a["scratch_palm"])
+    a["scratch_along"] = fingers
+    return a
+
+
+def _lag(keys, frames=GESTURE_HEAD_LAG):
+    """The same keys `frames` later (the head after the eyes); the first and last stay put."""
+    out = [keys[0]] + [(f + frames, v) for f, v in keys[1:-1]] + [keys[-1]]
+    return out
+
+
+def idle_scratch_keys(base, palms, surface):
+    """Scratches behind his left ear: eyes up and away, the head tilts to the hand, the elbow
+    goes up and out over the shoulder, weight on the right leg; then a glance to the right."""
+    a = _anchors(base, palms, surface)
+    log("gestures: scratch wrist at", tuple(round(c, 3) for c in a["scratch_wrist"]), "; fists on the hips, wrists at",
+        tuple(round(c, 3) for c in a["hip_wrist_L"]), tuple(round(c, 3) for c in a["hip_wrist_R"]))
+    w, sw = a["scratch_wrist"], Vector(a["scratch_wrist"])
+    along = a["scratch_along"] * 0.012
+    rub = [(26 + 6 * i, tuple(sw + along * (1 if i % 2 else -1))) for i in range(9)]
+    rest_l, palm_l = a["wrist_L"], a["palm_L"]
+    eyes = [(0, (0, 0)), (12, (-16, 16)), (30, (-12, 20)), (56, (-18, 14)), (80, (-6, 8)),
+            (94, (2, -18)), (104, (2, -18)), (110, (0, 0)), (120, (0, 0))]
+    head = [(0, (0, 0, 0)), (12, (-7, -8, 12)), (26, (-8, -6, 13)), (80, (-8, -6, 13)),
+            (92, (0, 0, -4)), (104, (2, 2, -12)), (110, (0, 0, 0)), (120, (0, 0, 0))]
+    return {
+        "eyes": eyes,
+        "Head": _lag(head),
+        "NeckTwist01": _lag([(0, (0, 0, 0)), (12, (-4, 0, 6)), (80, (-4, 0, 6)), (104, (0, 0, -4)), (120, (0, 0, 0))]),
+        "hips": [(0, (0, 0, 0)), (14, (0, -0.03, -0.006)), (84, (0, -0.03, -0.006)), (106, (0, 0, 0)), (120, (0, 0, 0))],
+        "Waist": [(0, (0, 0, 0)), (14, (3, 0, 4)), (84, (3, 0, 4)), (106, (0, 0, 0)), (120, (0, 0, 0))],
+        "Spine01": [(0, (0, 0, 0)), (14, (5, 2, 4)), (84, (5, 2, 4)), (106, (0, 0, 0)), (120, (0, 0, 0))],
+        "L_Clavicle": [(0, (0, 0, 0)), (20, (24, 0, 0)), (80, (24, 0, 0)), (94, (0, 0, 0)), (120, (0, 0, 0))],
+        "hand_L": [(0, rest_l), (10, tuple(Vector(rest_l) + Vector((0.02, 0.03, -0.01)))),
+                   (17, tuple(a["shoulder_L"] + Vector((0.12, 0.05, 0.04)))), (24, w), *rub,
+                   (84, tuple(sw + Vector((0.02, 0.04, -0.03)))), (90, tuple(a["shoulder_L"] + Vector((0.12, 0.05, 0.0)))),
+                   (98, tuple(Vector(rest_l) + Vector((0.01, 0.01, 0.0)))),
+                   (106, rest_l), (120, rest_l)],
+        "palm_L": [(0, palm_l), (8, palm_l), (22, a["scratch_palm"]), (82, a["scratch_palm"]), (98, palm_l), (120, palm_l)],
+        "grip_L": [(0, 0.0), (20, 0.55), (82, 0.55), (98, 0.0), (120, 0.0)],
+        # The elbow's pole turns while the arm is long (it barely moves the elbow then), not
+        # while it is folded (the elbow would swing through the shoulder); on the way up and down
+        # the wrist passes in front of the shoulder, never in line with the pole.
+        "elbow_L": [(0, tuple(base_poles(base)["elbow_L"])), (1, tuple(base_poles(base)["elbow_L"])), (9, (0.1, 1.0, 0.25)),
+                    (96, (0.1, 1.0, 0.25)), (106, tuple(base_poles(base)["elbow_L"])), (120, tuple(base_poles(base)["elbow_L"]))],
+        "hand_R": [(0, a["wrist_R"]), (20, tuple(Vector(a["wrist_R"]) + Vector((0.03, -0.02, 0.01)))),
+                   (84, tuple(Vector(a["wrist_R"]) + Vector((0.03, -0.02, 0.01)))), (106, a["wrist_R"]), (120, a["wrist_R"])],
+    }
+
+
+def idle_stretch_keys(base, palms, surface):
+    """A big stretch: fists up in a V over the head, the back arched and the head thrown back,
+    a shiver at the top, then the arms swept down wide and the shoulders shaken loose."""
+    a = _anchors(base, palms, surface)
+    up = {}
+    for s, sign in (("L", 1), ("R", -1)):
+        sh = a["shoulder_" + s]
+        up[s] = tuple(sh + Vector((-0.05, sign * 0.17, 0.23)))
+        up[s + "2"] = tuple(sh + Vector((-0.06, sign * 0.19, 0.21)))
+        up[s + "bent"] = tuple(sh + Vector((0.06, sign * 0.10, 0.06)))
+        up[s + "wide"] = tuple(sh + Vector((-0.02, sign * 0.25, -0.05)))
+    keys = {
+        "eyes": [(0, (0, 0)), (10, (-14, 0)), (40, (-20, 0)), (62, (-22, 4)), (74, (-4, 0)), (92, (2, -10)),
+                 (100, (2, 8)), (108, (0, 0)), (120, (0, 0))],
+        "Head": _lag([(0, (0, 0, 0)), (10, (0, -6, 0)), (40, (0, -22, 0)), (62, (2, -24, 3)), (76, (0, -4, 0)),
+                      (92, (6, 4, -6)), (100, (-6, 4, 6)), (108, (0, 0, 0)), (120, (0, 0, 0))]),
+        "hips": [(0, (0, 0, 0)), (12, (0, 0, -0.012)), (36, (0.015, 0, 0.0)), (64, (0.015, 0, 0.0)),
+                 (84, (0, 0, -0.008)), (104, (0, 0, 0)), (120, (0, 0, 0))],
+        "Waist": [(0, (0, 0, 0)), (12, (0, 4, 0)), (36, (0, -7, 0)), (64, (0, -8, 0)), (80, (0, 2, 0)), (104, (0, 0, 0)), (120, (0, 0, 0))],
+        "Spine01": [(0, (0, 0, 0)), (12, (0, 4, 0)), (36, (0, -8, 0)), (50, (2, -9, 0)), (58, (-2, -9, 0)),
+                    (64, (0, -9, 0)), (80, (0, 2, 0)), (92, (4, 0, -6)), (100, (-4, 0, 6)), (108, (0, 0, 0)), (120, (0, 0, 0))],
+        "Spine02": [(0, (0, 0, 0)), (12, (0, 3, 0)), (36, (0, -8, 0)), (64, (0, -9, 0)), (80, (0, 2, 0)), (104, (0, 0, 0)), (120, (0, 0, 0))],
+    }
+    for s, sign in (("L", 1), ("R", -1)):
+        rest, palm = a["wrist_" + s], a["palm_" + s]
+        top = (0.0, sign * 0.15, 1.0, 1.0, 0.0, 0.0)  # fingers up, palms forward
+        keys["hand_" + s] = [(0, rest), (12, tuple(Vector(rest) + Vector((0.03, 0, 0.02)))), (24, up[s + "bent"]),
+                             (38, up[s]), (50, up[s + "2"]), (58, up[s]), (64, up[s + "2"]), (80, up[s + "wide"]),
+                             (96, tuple(Vector(rest) + Vector((0, sign * 0.03, 0.02)))), (108, rest), (120, rest)]
+        keys["palm_" + s] = [(0, palm), (14, palm), (34, top), (66, top), (90, palm), (120, palm)]
+        keys["grip_" + s] = [(0, 0.0), (24, 0.3), (38, 1.0), (66, 1.0), (82, 0.0), (120, 0.0)]
+        keys[s + "_Clavicle"] = [(0, (0, 0, 0)), (24, (sign * 6, 0, 0)), (38, (sign * 16, 0, 0)), (66, (sign * 16, 0, 0)),
+                                 (84, (0, 0, 0)), (94, (sign * 6, 0, 0)), (102, (0, 0, 0)), (120, (0, 0, 0))]
+        rest_pole = tuple(base_poles(base)["elbow_" + s])
+        keys["elbow_" + s] = [(0, rest_pole), (14, rest_pole), (26, (-0.4, sign * 1.0, 0.0)), (66, (-0.4, sign * 1.0, 0.0)),
+                              (82, (-0.6, sign * 0.6, -0.4)), (104, rest_pole), (120, rest_pole)]
+    return keys
+
+
+def idle_look_keys(base, palms, surface):
+    """Left fist on the hip, he looks around: far right with the trunk turning after the head,
+    then far left, then up; the eyes lead every turn."""
+    a = _anchors(base, palms, surface)
+    eyes = [(0, (0, 0)), (12, (0, -24)), (22, (2, -16)), (34, (0, -22)), (46, (2, -14)),
+            (54, (-2, 24)), (64, (0, 16)), (76, (-2, 22)), (86, (-20, 10)), (98, (-16, 4)), (106, (0, 0)), (120, (0, 0))]
+    head = [(0, (0, 0, 0)), (12, (0, 0, -20)), (46, (2, 2, -22)), (54, (0, 0, 22)), (82, (-2, 0, 24)),
+            (86, (0, -16, 8)), (100, (0, -16, 6)), (108, (0, 0, 0)), (120, (0, 0, 0))]
+    trunk = [(0, (0, 0, 0)), (12, (0, 0, -14)), (46, (0, 0, -16)), (54, (0, 0, 14)), (82, (0, 0, 16)),
+             (100, (0, -2, 4)), (110, (0, 0, 0)), (120, (0, 0, 0))]
+    hip_l, hip_palm = a["hip_wrist_L"], a["hip_palm_L"]
+    return {
+        "eyes": eyes,
+        "Head": _lag(head),
+        "Spine02": _lag(trunk, 2 * GESTURE_HEAD_LAG),
+        "Spine01": _lag(trunk, 3 * GESTURE_HEAD_LAG),
+        "hips": [(0, (0, 0, 0)), (10, (0, 0.025, -0.004)), (110, (0, 0.025, -0.004)), (120, (0, 0, 0))],
+        "hand_L": [(0, a["wrist_L"]), (4, a["wrist_L"]), (14, hip_l), (108, hip_l), (118, a["wrist_L"]), (120, a["wrist_L"])],
+        "palm_L": [(0, a["palm_L"]), (4, a["palm_L"]), (14, hip_palm), (108, hip_palm), (118, a["palm_L"]), (120, a["palm_L"])],
+        "grip_L": [(0, 0.0), (6, 0.0), (14, 1.0), (108, 1.0), (118, 0.0), (120, 0.0)],
+        "elbow_L": [(0, tuple(base_poles(base)["elbow_L"])), (6, tuple(base_poles(base)["elbow_L"])), (14, (-0.6, 1.0, 0.0)),
+                    (108, (-0.6, 1.0, 0.0)), (118, tuple(base_poles(base)["elbow_L"])), (120, tuple(base_poles(base)["elbow_L"]))],
+        "hand_R": [(0, a["wrist_R"]), (30, tuple(Vector(a["wrist_R"]) + Vector((0.02, -0.02, 0.0)))),
+                   (70, tuple(Vector(a["wrist_R"]) + Vector((-0.02, -0.02, 0.0)))), (120, a["wrist_R"])],
+    }
+
+
+def talk_keys(base, palms, surface):
+    """Left fist on the hip, the right hand does the talking: palm up to the listener, a sweep
+    out to the side, a chop on the accent, an open-handed shrug; the head nods on the beats and
+    the eyes hold the listener, with one look away to think."""
+    a = _anchors(base, palms, surface)
+    sh = a["shoulder_R"]
+    offer = tuple(sh + Vector((0.17, -0.10, -0.12)))
+    sweep = tuple(sh + Vector((0.04, -0.25, -0.02)))
+    chop_up = tuple(sh + Vector((0.10, -0.07, 0.12)))
+    chop = tuple(sh + Vector((0.20, -0.07, -0.13)))
+    shrug = tuple(sh + Vector((0.10, -0.20, -0.14)))
+    palm_up = (1.0, -0.3, 0.1, 0.0, 0.0, 1.0)
+    palm_side = (1.0, 0.0, 0.2, 0.0, 1.0, 0.0)  # a flat hand on edge, for the chop
+    hip_l, hip_palm = a["hip_wrist_L"], a["hip_palm_L"]
+    return {
+        "eyes": [(0, (0, 0)), (40, (0, 0)), (46, (-10, 18)), (58, (-12, 16)), (64, (0, 0)), (96, (0, 0))],
+        "Head": _lag([(0, (0, 4, 0)), (8, (0, 0, -4)), (16, (0, 7, -4)), (28, (2, 0, -8)), (34, (0, 2, 0)),
+                      (40, (0, 9, 0)), (46, (-6, -6, 12)), (58, (-6, -6, 12)), (66, (0, 0, -6)), (76, (4, 6, -8)),
+                      (86, (0, 0, 0)), (92, (0, 4, 0)), (96, (0, 4, 0))]),
+        "Spine02": [(0, (0, 2, 0)), (16, (0, 4, -6)), (28, (0, 2, -10)), (40, (0, 6, -2)), (58, (0, 2, 4)),
+                    (76, (0, 3, -8)), (96, (0, 2, 0))],
+        "Spine01": [(0, (0, 2, 0)), (40, (0, 4, 0)), (76, (0, 2, -4)), (96, (0, 2, 0))],
+        "hips": [(0, (0, 0.02, 0)), (96, (0, 0.02, 0))],
+        "hand_L": [(0, hip_l), (96, hip_l)],
+        "palm_L": [(0, hip_palm), (96, hip_palm)],
+        "grip_L": [(0, 1.0), (96, 1.0)],
+        "elbow_L": [(0, (-0.6, 1.0, 0.0)), (96, (-0.6, 1.0, 0.0))],
+        "hand_R": [(0, offer), (12, offer), (24, sweep), (32, chop_up), (38, chop), (48, chop), (58, offer),
+                   (72, shrug), (84, shrug), (96, offer)],
+        "palm_R": [(0, palm_up), (24, palm_up), (32, palm_side), (48, palm_side), (58, palm_up), (96, palm_up)],
+        "grip_R": [(0, 0.15), (32, 0.15), (38, 0.0), (48, 0.0), (58, 0.15), (96, 0.15)],
+        "elbow_R": [(0, (-0.4, -1.0, -0.6)), (96, (-0.4, -1.0, -0.6))],
+        "R_Clavicle": [(0, (0, 0, 0)), (72, (0, 0, 0)), (78, (-12, 0, 0)), (86, (0, 0, 0)), (96, (0, 0, 0))],
+        "L_Clavicle": [(0, (0, 0, 0)), (72, (0, 0, 0)), (78, (10, 0, 0)), (86, (0, 0, 0)), (96, (0, 0, 0))],
+    }
+
+
+def listen_keys(base, palms, surface):
+    """Both fists on the hips, weight on one leg: two slow nods with the eyes kept on the
+    speaker, then a look towards the speaker at his right (eyes, head, trunk), held, and back."""
+    a = _anchors(base, palms, surface)
+    keys = {
+        "eyes": [(0, (0, 0)), (10, (-6, 0)), (18, (-12, 0)), (26, (-4, 0)), (34, (-10, 0)), (42, (-2, 0)),
+                 (52, (0, -26)), (62, (0, -18)), (92, (2, -18)), (98, (0, 0)), (120, (0, 0))],
+        # The nods bow the chest more than the head: a big beard stays off the chest.
+        "Head": _lag([(0, (0, 0, 0)), (10, (0, -4, 0)), (18, (0, 6, 0)), (26, (0, -3, 0)), (34, (0, 5, 0)),
+                      (42, (0, 0, 0)), (52, (-6, -4, -20)), (92, (-6, -4, -22)), (100, (0, 0, 0)), (120, (0, 0, 0))]),
+        "Spine02": _lag([(0, (0, 0, 0)), (10, (0, -2, 0)), (18, (0, 10, 0)), (26, (0, -2, 0)), (34, (0, 8, 0)), (42, (0, 0, 0)),
+                         (52, (0, 0, -12)), (92, (0, 0, -13)), (104, (0, 0, 0)), (120, (0, 0, 0))], GESTURE_HEAD_LAG + 1),
+        "Spine01": _lag([(0, (0, 0, 0)), (18, (0, 5, 0)), (26, (0, 0, 0)), (34, (0, 4, 0)), (42, (0, 0, 0)), (52, (0, 0, -8)),
+                         (92, (0, 0, -8)), (104, (0, 0, 0)), (120, (0, 0, 0))], 2 * GESTURE_HEAD_LAG),
+        "hips": [(0, (0, -0.025, -0.004)), (60, (0, -0.03, -0.006)), (120, (0, -0.025, -0.004))],
+        "Waist": [(0, (-3, 0, 0)), (120, (-3, 0, 0))],
+    }
+    for s, sign in (("L", 1), ("R", -1)):
+        keys["hand_" + s] = [(0, a["hip_wrist_" + s]), (120, a["hip_wrist_" + s])]
+        keys["palm_" + s] = [(0, a["hip_palm_" + s]), (120, a["hip_palm_" + s])]
+        keys["grip_" + s] = [(0, 1.0), (120, 1.0)]
+        keys["elbow_" + s] = [(0, (-0.6, sign * 1.0, 0.0)), (120, (-0.6, sign * 1.0, 0.0))]
+    return keys
+
+
+# name -> (frames, keys, breathing cycles (chest, sway) or None). Paused (10 December 2026, a
+# ready-made animation library is being tried instead): built only with `--gestures`, so the
+# shipped male_v3.glb has none of them.
+GESTURES = {
+    "idle_scratch": (120, idle_scratch_keys, (3, 1)),
+    "idle_stretch": (120, idle_stretch_keys, (2, 1)),
+    "idle_look": (120, idle_look_keys, (3, 2)),
+    "talk": (96, talk_keys, (2, 1)),
+    "listen": (120, listen_keys, (3, 1)),
+}
+
+
 # --- 5. Walk speed, export ------------------------------------------------------------------------
 
 
@@ -1271,6 +1700,8 @@ def export(arm, clips):
         export_def_bones=False,
         export_skins=True,
         export_influence_nb=4,
+        # face_rig.paint_face repaints the texture of a base with a face: it is encoded anew.
+        **({"export_image_quality": 95} if BASE.get("face") else {}),
         export_image_format="AUTO",
         export_materials="EXPORT",
         export_yup=True,
@@ -1315,6 +1746,13 @@ def main():
         make_climb(arm, name, RAMP_UP_FRAMES if up else RAMP_DOWN_FRAMES, _ramp_cycle(up),
                    root_motion=False)
         ramps[name] = {"ground_speed_heights_per_second": round(walk_ground_speed(arm, name), 4)}
+    gestures = {}
+    if face is not None and "--gestures" in sys.argv:  # paused: see GESTURES
+        for name, (frames, keys_of, breath) in GESTURES.items():
+            make_gesture(arm, mesh, name, frames, keys_of, breath)
+        gestures = {"face_talk": ["talk"],
+                    "_gestures_about": "Standing clips (build_dwarf.py GESTURES); the creator turns the "
+                                       "face's talk on while a clip in face_talk plays."}
     export(arm, {
         "_about": BASE["clips_about"],
         "height_m": DWARF_HEIGHT_M,
@@ -1328,6 +1766,7 @@ def main():
                         "(along its facing, up); planted: frame spans where a hand (hand_L, "
                         "hand_R: the fist) or foot target holds still.",
         "tool_bone": TOOL_BONE,
+        **gestures,
     })
     if face is not None:
         path = os.path.join(ROOT, BASE["face"]["out"])

@@ -24,7 +24,8 @@ pieces, fits them to the male_v3 base and writes them into the creator's catalog
 - Checks: each hair piece against each beard and the moustache, and the beards and the moustache
   against hard hat B, are reported; every clip (fit_pieces.check_clips, only the pieces going into
   the body: the head under an open shell would count as inside it). The run fails when a contact
-  in idle or walk, or in a face pose, goes deeper than fit_pieces.MAX_STILL_DEPTH.
+  in a clip on screen most of the time (all but fit_pieces.ACTION_CLIPS) or in a face pose goes
+  deeper than fit_pieces.MAX_STILL_DEPTH.
 - `--finish`: GLBs in godot/models/parts/<slot>/ with a colour mask (r: the whole piece) and, for
   hair, a region map (README, Head layers), their sidecars, and lossless .import files for both.
 """
@@ -727,7 +728,7 @@ def main():
             F.attach(o, arm, "Head")
     if "--no-check" not in args:
         if check(arm, body, region, pieces) > F.MAX_STILL_DEPTH:
-            sys.exit("fit_identity: FAILED: pieces go through the body in idle or walk (see above)")
+            sys.exit("fit_identity: FAILED: pieces go through the body in a gated clip or face pose (see above)")
         log("checks OK")
     if "--finish" in args:
         finish(arm, body, pieces, cuts)

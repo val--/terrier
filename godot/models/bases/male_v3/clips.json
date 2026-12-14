@@ -485,5 +485,9 @@
     "ground_speed_heights_per_second": 0.9856
   },
   "_climb_about": "root: per frame, the dwarf's offset from the start cell in blocks (along its facing, up); planted: frame spans where a hand (hand_L, hand_R: the fist) or foot target holds still.",
-  "tool_bone": "R_Tool"
+  "tool_bone": "R_Tool",
+  "face_talk": [
+    "talk"
+  ],
+  "_gestures_about": "Standing clips (build_dwarf.py GESTURES); the creator turns the face's talk on while a clip in face_talk plays."
 }

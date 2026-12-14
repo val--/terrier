@@ -1,4 +1,4 @@
-"""Face rig v1 for a creator base (README "Face rig"): bones added to the base's armature, the face
+"""Face rig for a creator base (README "Face rig"): bones added to the base's armature, the face
 weighted to them, and the expression poses written as data for the creator.
 
 build_dwarf.py calls `add_face` for a base with a `face` entry in dwarf_bases.py, before it builds
@@ -21,17 +21,23 @@ the clips; check_dwarf.py, fit_pieces.py, fit_identity.py and make_eyebrows.py u
     over MOUTH_BLEND at the front, the line running back to the pivot over the cheek, blended
     wider there; faded out down the throat;
   - mouth corners: a flat-topped falloff ("football") around each corner;
-  - lids: by elevation about the eyeball's centre, so turning a lid by the angle from its rim to
-    the meeting line (`blink`) closes it. Per column of the opening (its rims are lower towards
-    the corners), the eyeball's own vertices are weighted from 0 at the meeting line up to the
-    rim's share at the rim, so each lands on the meeting line and folds under the lid; the lid
-    skin holds the rim's share up to LID_HOLD past it and fades out above; limited to the eye's
-    width and depth;
-  - eyeballs: 1 inside the eye's opening, fading out at its rim, less what the lids take (a
-    closing lid must carry its full share of the eyeball's vertices);
+  - lower lid: by elevation about the eyeball's centre, so turning it by the angle from its rim
+    to the meeting line (`blink`) closes it. Per column of the opening (its rims are lower
+    towards the corners), the eyeball's own vertices below the rim are weighted from 0 at the
+    meeting line up to the rim's share at the rim; the lid skin holds the rim's share up to
+    LID_HOLD past it and fades out below; limited to the eye's width and depth. The source's
+    upper lid takes no weight: the lid shell is the upper lid (below);
+  - eyeballs: 1 on the eyeball's own sphere (within EYEBALL_REACH of its radius) inside the
+    eye's opening, fading out at its rim, less what the lower lid takes;
   - brows: the brow ridge, inner and outer shares along it, kept off the nose's bridge;
   - an L_ bone takes no weight at y <= 0 and an R_ bone none at y >= 0; at most 4 influences
-    per vertex, normalised.
+    per vertex, normalised; where Head's remainder would take the last place, the face bones
+    take it too when that remainder is at most HEAD_ABSORB of Head's weight.
+- Lid shells (`add_lid_shells`), the upper lids: per eye a grid on a sphere SHELL_GAP outside the
+  eyeball, across the eye's opening, wholly on LidUpper, joined into the body after the source's
+  own vertices. `blink` turns it about the eye's lateral axis down past the meeting line; on its
+  sphere it lights like the eyeball. Its texture is a free patch of the base texture painted
+  here (`shell_patch`): the cheeks' skin, a lash line at its edge, a crease near the turn.
 - Poses (`face_json`): per pose, per bone, `rot` a rotation vector in degrees about the bone's head
   and `move` in model units, both in model axes (+X forward, +Y left, +Z up). Poses blend
   linearly. Lid and mouth-corner poses are authored for the left side and mirrored. Corners follow
@@ -70,47 +76,59 @@ LID_WIDTH = (0.004, 0.009)  # beyond the opening's half-width: full share within
 LID_HOLD = 4.0  # degrees above the upper rim (below the lower one) the lid skin keeps its full share
 LID_FADE = 12.0  # then fades out over this many degrees
 EYEBALL_SHARE = (0.75, 1.0)  # of the opening's normalised radius: full share within, none at the rim
+EYEBALL_REACH = 0.0007  # the eyeball's own vertices, within this of its radius (the rim's skin is 1 mm out)
 BROW_Z = (0.814, 0.826, 0.848, 0.872)  # brow ridge: fades in, full, fades out
 BROW_Y = (0.004, 0.016, 0.105, 0.125)  # off the bridge of the nose, and out to the temple
 BROW_FRONT = 0.05  # only the front of the head
 MAX_INFLUENCES = 4
+HEAD_ABSORB = 0.3
 
 # Poses (README "Face rig"). Degrees and model units; the left side, mirrored for the right.
-JAW_MAX = 5.0  # the most the jaw opens, talk accents and expressions together
+JAW_MAX = 12.0  # the most the jaw opens, talk accents and expressions together
 CORNER_FOLLOW = 0.5  # mouth corners follow the jaw's motion at their point
 LID_FOLLOW = 0.15  # lids follow the eyeballs' turn (applied by the creator)
-MEET_SHARE = 0.45  # the closed lids meet this share of the way up from the lower rim to the upper
-# `blink` turns each lid this much past the meeting line: lid vertices with partial weights move
-# along chords (linear blend skinning) and fall a little short, which left a slit of painted eye.
+MEET_SHARE = 0.3  # the closed lids meet this share of the way up from the lower rim to the upper
+MEET_SAG = 5.0  # degrees the meeting line sags in the middle of the eye: the closed lid's edge is an arc
+# `blink`: the lower lid turns BLINK_OVERLAP of its way to the meeting line (vertices with partial
+# weights move along chords and fall a little short, which left a slit of painted eye). The upper
+# lid is the lid shell (`add_lid_shells`): it turns until its edge is BLINK_OVERSHOOT degrees past
+# the meeting line, behind the lower lid's skin.
 BLINK_OVERLAP = 1.15
+BLINK_OVERSHOOT = 3.0
 EXPRESSIONS = {
     "neutral": {},
-    # Eyes smile first: lower lids up, brows lifted a little, corners up and back.
+    # "UpperClose": that share of the blink's upper lid (the shell comes down over the eye; the
+    # rim's skin does not move, so no expression opens the eye wider).
+    # Each must read on the brows and lids alone (a big moustache hides the mouth): happy lifts
+    # the brows evenly and the lower lids (the cheeks pushing up), upper lids open; sad lifts only
+    # the inner brows; angry pulls them down and in; surprised lifts them all, high.
+    # Eyes smile first: lower lids well up, brows lifted, corners up, out and back.
     "happy": {
-        "BrowInner": {"move": (0.0, 0.0, 0.0025)}, "BrowOuter": {"move": (0.0, 0.0, 0.002)},
-        "LidUpper": {"rot": (0.0, 8.0, 0.0)}, "LidLower": {"rot": (0.0, -18.0, 0.0)},
-        "MouthCorner": {"move": (-0.002, 0.003, 0.0045)},
-        "Jaw": {"rot": (0.0, 1.0, 0.0)},
+        "BrowInner": {"move": (0.0, 0.0, 0.004)}, "BrowOuter": {"move": (0.0, 0.0, 0.004)},
+        "LidLower": {"rot": (0.0, -26.0, 0.0)},
+        "MouthCorner": {"move": (-0.003, 0.004, 0.008)},
+        "Jaw": {"rot": (0.0, 2.0, 0.0)},
     },
-    # Brows high, lids wide, jaw dropped, corners in.
+    # Brows high, lower lids down, jaw dropped, corners in.
     "surprised": {
-        "BrowInner": {"move": (0.001, 0.0, 0.0065)}, "BrowOuter": {"move": (0.001, 0.0, 0.0055)},
-        "LidUpper": {"rot": (0.0, -14.0, 0.0)}, "LidLower": {"rot": (0.0, 6.0, 0.0)},
-        "MouthCorner": {"move": (0.0, -0.004, -0.001)},
-        "Jaw": {"rot": (0.0, 3.5, 0.0)},
+        "BrowInner": {"move": (0.001, 0.0, 0.011)}, "BrowOuter": {"move": (0.001, 0.0, 0.010)},
+        "LidLower": {"rot": (0.0, 6.0, 0.0)},
+        "MouthCorner": {"move": (0.0, -0.004, -0.002)},
+        "Jaw": {"rot": (0.0, 7.0, 0.0)},
     },
     # Inner brows down and together, lids narrowed to a glare, corners down.
     "angry": {
-        "BrowInner": {"move": (0.001, -0.003, -0.005)}, "BrowOuter": {"move": (0.0, 0.0, 0.0015)},
-        "LidUpper": {"rot": (0.0, 18.0, 0.0)}, "LidLower": {"rot": (0.0, -10.0, 0.0)},
-        "MouthCorner": {"move": (0.0, -0.001, -0.003)},
+        "BrowInner": {"move": (0.002, -0.004, -0.007)}, "BrowOuter": {"move": (0.0, 0.0, 0.002)},
+        "UpperClose": 0.3, "LidLower": {"rot": (0.0, -12.0, 0.0)},
+        "MouthCorner": {"move": (0.0, -0.002, -0.005)},
     },
-    # Inner brows up and together, outer ones down, heavy upper lids, corners down.
+    # Inner brows high and together, outer ones down (the brows slant), upper lids a little heavy,
+    # corners well down.
     "sad": {
-        "BrowInner": {"move": (0.0, -0.0015, 0.005)}, "BrowOuter": {"move": (0.0, 0.0, -0.003)},
-        "LidUpper": {"rot": (0.0, 22.0, 0.0)}, "LidLower": {"rot": (0.0, -3.0, 0.0)},
-        "MouthCorner": {"move": (-0.001, 0.0, -0.0045)},
-        "Jaw": {"rot": (0.0, 0.5, 0.0)},
+        "BrowInner": {"move": (0.0, -0.002, 0.009)}, "BrowOuter": {"move": (0.0, 0.0, -0.003)},
+        "UpperClose": 0.2,
+        "MouthCorner": {"move": (-0.001, -0.001, -0.007)},
+        "Jaw": {"rot": (0.0, 1.0, 0.0)},
     },
 }
 TALK_CORNERS = {"MouthCorner": {"move": (0.0, -0.003, 0.0)}}  # in as the jaw opens
@@ -243,7 +261,7 @@ def rim_elevations(lm, dy):
             elev.append(math.degrees(math.atan2(p.z - e.z, p.x - e.x)))
         out.append(np.array(elev).reshape(np.shape(dy)))
     up, low = out
-    return up, low, low + MEET_SHARE * (up - low)
+    return up, low, low + MEET_SHARE * (up - low) - MEET_SAG * s
 
 
 def lid_spans(lm):
@@ -305,20 +323,19 @@ def face_fields(co, lm):
         near *= rel[:, 0] > -0.005
         near *= keep
         # Per column of the opening: the rims' elevations and the line where the lids meet. A
-        # vertex between the meeting line and a rim is weighted so the lid's full turn (`blink`,
-        # the middle column's) brings it onto that line; the rim and the skin past it hold the
-        # rim's share, then fade.
+        # vertex between the meeting line and the lower rim is weighted so the lower lid's full
+        # turn (`blink`, the middle column's) brings it onto that line; the rim and the skin past it
+        # hold the rim's share, then fade. The upper lid is the shell (`add_lid_shells`): the
+        # upper rim's skin takes no lid weight.
         up_c, low_c, meet_c = rim_elevations(lm, sign * (y - ocy))
-        span_up, span_low = lid_spans(lm)
-        upper = np.clip((elev - meet_c) / span_up, 0.0, (up_c - meet_c) / span_up)
-        upper *= 1 - smoothstep(up_c + LID_HOLD, up_c + LID_HOLD + LID_FADE, elev)
+        span_low = lid_spans(lm)[1]
         lower = np.clip((meet_c - elev) / span_low, 0.0, (meet_c - low_c) / span_low)
         lower *= 1 - smoothstep(-low_c + LID_HOLD, -low_c + LID_HOLD + LID_FADE, -elev)
-        out[f"{side}_LidUpper"] = upper * near
+        out[f"{side}_LidUpper"] = np.zeros(len(co))
         out[f"{side}_LidLower"] = lower * near
         norm = np.sqrt(((y - ocy) / oh.y) ** 2 + ((z - oc.z) / oh.z) ** 2)
         out[f"{side}_Eyeball"] = ((1 - smoothstep(EYEBALL_SHARE[0], EYEBALL_SHARE[1], norm)) * (rel[:, 0] > 0)
-                                   * (dist < lm["eye_radius"] + 0.006) * keep)
+                                   * (dist < lm["eye_radius"] + EYEBALL_REACH) * keep)
 
         yy = sign * y
         ridge = smoothstep(BROW_Z[0], BROW_Z[1], z) * (1 - smoothstep(BROW_Z[2], BROW_Z[3], z))
@@ -352,7 +369,10 @@ def weight_face(mesh, lm):
     # neck's under the jaw) are left as they were.
     # At most MAX_INFLUENCES per vertex: the face bones take the places the vertex's own bones
     # leave (Head's too once it has nothing left), largest first; what they cannot take stays
-    # on Head.
+    # on Head. Where Head's remainder would take the last place, the kept face bones take it
+    # too, pro rata, if it is at most HEAD_ABSORB of Head's weight (Tripo left a few thousandths
+    # of the spine and clavicles on the jaw's sides and the mouth's corners: kept off the jaw
+    # there, the skin folded as it opened).
     face = np.stack([fields[n] * on_head for n in FACE_BONES], 1)
     face[face < 1e-4] = 0.0
     # The chin and lower lip go wholly on the jaw: Tripo left a few hundredths of the spine's on
@@ -367,13 +387,18 @@ def weight_face(mesh, lm):
     for i in np.nonzero(face.sum(1) > 0)[0]:
         others = np.count_nonzero(w[i] > 1e-4) - 1  # the vertex's own bones but Head
         order = np.argsort(-face[i])
-        for k in range(len(order) + 1):
-            keep = face[i, order[:k]].sum()
-            places = others + k + (1 if room[i] - keep > 1e-4 else 0)
-            if places > MAX_INFLUENCES:
+        kept, scale = 0, 1.0
+        for k in range(1, np.count_nonzero(face[i]) + 1):
+            if others + k > MAX_INFLUENCES:
                 break
-            kept = k
+            keep = face[i, order[:k]].sum()
+            left = room[i] - keep
+            if left <= 1e-4 or others + k + 1 <= MAX_INFLUENCES:
+                kept, scale = k, 1.0
+            elif left <= HEAD_ABSORB * room[i]:
+                kept, scale = k, room[i] / keep  # Head's small remainder would cost the place
         face[i, order[kept:]] = 0.0
+        face[i, order[:kept]] *= scale
     cols = [names.index(n) for n in FACE_BONES]
     w[:, head] -= face.sum(1)
     w[:, cols] += face
@@ -393,23 +418,309 @@ def weight_face(mesh, lm):
 
 
 def add_face(arm, mesh, spec, bvh):
-    """Bones and weights; returns the landmarks."""
+    """Bones, weights and the eyes' paint; returns the landmarks."""
     lm = landmarks(spec, bvh)
     add_bones(arm, lm)
     weight_face(mesh, lm)
+    paint_face(mesh, lm)
+    add_lid_shells(mesh, lm)
     return lm
+
+
+# --- Lid shells -----------------------------------------------------------------------------------
+
+
+# The upper lid of each eye is a shell added to the mesh (Tripo's lid is a band of skin around a
+# boxy socket: turned over the eye its skin faced the ground and rendered dark; slid down, it closed
+# as a flat panel). The shell lies on a sphere SHELL_GAP outside the eyeball's, across the opening
+# (SHELL_COLUMNS columns from the inner corner out to SHELL_OUTER of its radius: the outer corner
+# is past the eyeball's side), wholly on LidUpper, which turns about the eye's lateral axis: so it
+# stays on its sphere, its normals stay radial and it lights like the eyeball. At rest its edge is
+# SHELL_TUCK degrees above the upper rim, under the rim's skin; the blink's turn brings its edge, in
+# every column, BLINK_OVERSHOOT degrees or more past the meeting line (behind the risen lower lid).
+# Rows SHELL_STEP degrees apart, up to SHELL_TOP past the turn (closed, it still reaches under the
+# rim). Its texture is painted into a free patch of the base texture (SHELL_PATCH texels, SHELL_PAD
+# round it, a column per shell column's share, a row per angle from the edge), in the skin of the
+# cheeks under the eyes (the median of both cheeks' texels in SHELL_CHEEK: model units, y
+# half-width, z from and to below the eye's centre; both, so the two lids match: Tripo painted the
+# cheeks unlike each other, baked a shadow into the socket's own texels, and the forehead's skin
+# is paler):
+# the lash line (that skin at SHELL_LASH_SHADE) over the first SHELL_LASH degrees, then the skin,
+# and back to half the lash's shade over the last SHELL_CREASE degrees below the turn
+# (closed, just under the rim: the crease where the closed lid meets it). Casting the lid's own
+# skin onto it crossed the atlas's islands and patched it.
+SHELL_GAP = 0.0008
+SHELL_COLUMNS = 14
+SHELL_OUTER = 0.94
+SHELL_TUCK = 1.0
+SHELL_STEP = 4.0
+SHELL_TOP = 6.0
+SHELL_PATCH = (8, 128)  # texels across, along
+SHELL_PAD = 8
+SHELL_LASH = (1.5, 5.0)  # degrees from the edge: full lash within, none past
+SHELL_LASH_SHADE = 0.45
+SHELL_CREASE = 12.0
+SHELL_CHEEK = (0.008, 0.037, 0.053)
+
+
+def shell_columns(lm):
+    """The shell's columns (left eye): lateral offsets from the eye's centre, and from the
+    opening's centre (the `dy` of `rim_elevations`)."""
+    e = lm["eye"]
+    oc, oh = lm["opening"]
+    r = lm["eye_radius"] + SHELL_GAP
+    y = np.linspace(oc.y - oh.y - e.y, min(oc.y + oh.y - e.y, SHELL_OUTER * r), SHELL_COLUMNS)
+    return y, y + e.y - oc.y
+
+
+def shell_turn(lm):
+    """Degrees the shell turns to close: enough that every column's edge, from SHELL_TUCK above
+    its upper rim, reaches BLINK_OVERSHOOT past its meeting line."""
+    _, dy = shell_columns(lm)
+    up, _, meet = rim_elevations(lm, dy)
+    return float(np.max(up + SHELL_TUCK - meet)) + BLINK_OVERSHOOT
+
+
+def shell_patch(mesh, lm, turn, top):
+    """Paints the shells' texture into a free patch of the base texture (no triangle's texels
+    within SHELL_PAD); returns uv(column share, degrees from the edge) into it."""
+    from base_masks import triangle_texels
+    img = base_image(mesh)
+    size = img.size[0]
+    me = mesh.data
+    me.calc_loop_triangles()
+    uv = me.uv_layers.active.data
+    used = np.zeros((size, size), bool)
+    for t in me.loop_triangles:
+        r = triangle_texels([uv[l].uv[:] for l in t.loops], size)
+        if r is not None:
+            used[r[0]] |= r[1]
+    w, h = SHELL_PATCH[0] + 2 * SHELL_PAD, SHELL_PATCH[1] + 2 * SHELL_PAD
+    free = next(((x, y) for y in range(0, size - h, 8) for x in range(0, size - w, 8)
+                 if not used[y:y + h, x:x + w].any()), None)
+    if free is None:
+        raise SystemExit(f"face_rig: no free {w} x {h} patch in the base texture for the lid shells")
+    x0, y0 = free
+    px = np.array(img.pixels[:], dtype=np.float32).reshape(size, size, 4)
+    flat = px.reshape(-1, 4)
+    cheeks = []
+    for sign in (1.0, -1.0):
+        ec = np.array(lm["eye"][:]) * (1, sign, 1)
+        cheeks.append(surface_texels(mesh, lambda c: c[0] > ec[0] and abs(c[1] - ec[1]) < SHELL_CHEEK[0]
+                                     and ec[2] - SHELL_CHEEK[2] < c[2] < ec[2] - SHELL_CHEEK[1])[0])
+    skin = np.median(flat[np.concatenate(cheeks), :3], 0)
+    deg = (np.clip(np.arange(h) - SHELL_PAD, 0, SHELL_PATCH[1] - 1) + 0.5) / SHELL_PATCH[1] * top
+    lash = 1 - smoothstep(SHELL_LASH[0], SHELL_LASH[1], deg)
+    crease = 0.5 * smoothstep(turn - SHELL_CREASE, turn, deg)
+    shade = 1 - (1 - SHELL_LASH_SHADE) * np.maximum(lash, crease)
+    px[y0:y0 + h, x0:x0 + w, :3] = (skin * shade[:, None])[:, None, :]
+    px[y0:y0 + h, x0:x0 + w, 3] = 1.0
+    img.pixels.foreach_set(px.ravel())
+    img.update()
+    log(f"lid shells' texture: texels ({x0}, {y0}) to ({x0 + w}, {y0 + h}), skin {tuple(round(float(c), 3) for c in skin)}")
+
+    def at(share, d):
+        return Vector(((x0 + SHELL_PAD + share * (SHELL_PATCH[0] - 1) + 0.5) / size,
+                       (y0 + SHELL_PAD + d / top * SHELL_PATCH[1]) / size))
+    return at
+
+
+def add_lid_shells(mesh, lm):
+    """Joins the two lid shells into `mesh` (model space), weighted wholly to L_/R_LidUpper,
+    textured in the cheeks' skin with a lash line and a crease (`shell_patch`)."""
+    if any(abs(a - b) > 1e-6 for r0, r1 in zip(mesh.matrix_world, Matrix.Identity(4)) for a, b in zip(r0, r1)):
+        raise SystemExit("face_rig: the base's mesh is not at the origin, unrotated")
+    me = mesh.data
+    radius = lm["eye_radius"] + SHELL_GAP
+    co = np.array([v.co[:] for v in me.vertices])
+    ball = np.nonzero(np.array([sum(g.weight for g in v.groups if mesh.vertex_groups[g.group].name.endswith("_Eyeball"))
+                                for v in me.vertices]) > 0.5)[0]
+    eye_l = np.array(lm["eye"][:])
+    reach = max(np.linalg.norm(co[i] - (eye_l if co[i][1] > 0 else eye_l * (1, -1, 1))) for i in ball)
+    if reach >= radius:
+        raise SystemExit(f"face_rig: an eyeball vertex is {reach:.4f} from its centre, through the lid shell at {radius:.4f}")
+    turn = shell_turn(lm)
+    ys, dy = shell_columns(lm)
+    up, _, _ = rim_elevations(lm, dy)
+    edge = up + SHELL_TUCK
+    rows = int(math.ceil((turn + SHELL_TOP) / SHELL_STEP)) + 1
+    uv_at = shell_patch(mesh, lm, turn, (rows - 1) * SHELL_STEP)
+    verts, uvs, faces, groups = [], [], [], {}
+    for side, sign in (("L", 1.0), ("R", -1.0)):
+        e = Vector((eye_l[0], sign * eye_l[1], eye_l[2]))
+        first = len(verts)
+        for i, (y, edge_c) in enumerate(zip(ys, edge)):
+            rho = math.sqrt(radius * radius - y * y)
+            axis = e + Vector((0.0, sign * y, 0.0))
+            for j in range(rows):
+                t = math.radians(edge_c + j * SHELL_STEP)
+                verts.append(axis + rho * Vector((math.cos(t), 0.0, math.sin(t))))
+                uvs.append(uv_at(i / (SHELL_COLUMNS - 1), j * SHELL_STEP))
+        for i in range(SHELL_COLUMNS - 1):
+            for j in range(rows - 1):
+                q = [first + i * rows + j, first + (i + 1) * rows + j, first + (i + 1) * rows + j + 1, first + i * rows + j + 1]
+                faces.append(q if sign > 0 else q[::-1])  # outward, the right side mirrored
+        groups[f"{side}_LidUpper"] = list(range(first, len(verts)))
+    shell = bpy.data.meshes.new("lid_shells")
+    shell.from_pydata([v[:] for v in verts], [], faces)
+    layer = shell.uv_layers.new(name=me.uv_layers.active.name)
+    for poly in shell.polygons:
+        for li, vi in zip(poly.loop_indices, poly.vertices):
+            layer.data[li].uv = uvs[vi]
+    shell.materials.append(me.materials[0])
+    shell.shade_smooth()
+    obj = bpy.data.objects.new("lid_shells", shell)
+    for c in mesh.users_collection:
+        c.objects.link(obj)
+    for name, ids in groups.items():
+        obj.vertex_groups.new(name=name).add(ids, 1.0, "REPLACE")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    mesh.select_set(True)
+    bpy.context.view_layer.objects.active = mesh
+    bpy.ops.object.join()
+    log(f"lid shells: {len(verts)} vertices, radius {radius:.4f} (eyeball's farthest vertex {reach:.4f}), "
+        f"{rows} rows, closing turn {turn:.1f} deg, rest edge {edge.min():.1f} to {edge.max():.1f} deg "
+        f"(upper rim {up.min():.1f} to {up.max():.1f})")
+
+
+# --- Paint ----------------------------------------------------------------------------------------
+
+
+# Tripo painted the two eyes differently (a brown iris on the right, a grey-green one on the left
+# with more white showing): the left eye's paint is the right one's, mirrored, within EYE_MIRROR
+# (model units from the eye's centre; full within the first, blended out to the second). The mesh
+# is symmetric, so the mirror image of a point is on the surface.
+EYE_MIRROR = (0.036, 0.046)
+# The upper lid's skin is painted up to LID_PAINT of the way to the forehead's skin (FOREHEAD: z
+# from, to; |y| at most; x at least): Tripo painted it as dark socket shade, which a closing lid
+# stretched over the eye. Smooth bands, not the lid's weights (whole triangles, hard-edged): in
+# degrees of elevation past the upper rim, from LASH_KEEP (the lash line keeps its paint) up to
+# LID_TOP; across, within LID_ACROSS of the opening's half-width; out to LID_REACH from the eyeball.
+LASH_KEEP = (2.0, 6.0)
+LID_TOP = (16.0, 30.0)
+LID_ACROSS = (0.8, 1.25)
+LID_PAINT = 1.0
+FOREHEAD = (0.86, 0.89, 0.03, 0.09)
+
+
+def base_image(mesh):
+    images = {n.image for m in mesh.data.materials if m and m.node_tree
+              for n in m.node_tree.nodes if n.type == "TEX_IMAGE" and n.image}
+    if len(images) != 1:
+        raise SystemExit(f"face_rig: expected one base texture on {mesh.name}, found {len(images)}")
+    return images.pop()
+
+
+def surface_texels(mesh, keep):
+    """Texels of the base texture on the triangles `keep(centroid)` selects: (flat texel indices,
+    rest positions, triangle index, barycentric weights)."""
+    from base_masks import triangle_texels
+    me = mesh.data
+    me.calc_loop_triangles()
+    size = base_image(mesh).size[0]
+    uv = me.uv_layers.active.data
+    co = np.array([v.co[:] for v in me.vertices])
+    ids, pos, tri_of, bary = [], [], [], []
+    for t in me.loop_triangles:
+        tri = co[list(t.vertices)]
+        if not keep(tri.mean(0)):
+            continue
+        r = triangle_texels([uv[l].uv[:] for l in t.loops], size)
+        if r is None:
+            continue
+        area, inside, l0, l1 = r
+        ys, xs = np.mgrid[area]
+        b = np.stack([l0[inside], l1[inside], 1 - l0[inside] - l1[inside]], 1)
+        ids.append(ys[inside] * size + xs[inside])
+        pos.append(b @ tri)
+        tri_of.append(np.full(len(b), t.index))
+        bary.append(b)
+    return np.concatenate(ids), np.concatenate(pos), np.concatenate(tri_of), np.concatenate(bary)
+
+
+def sample(px, uv):
+    """Bilinear samples of `px` (h x w x c, rows from v = 0) at UV coordinates (n x 2)."""
+    h, w = px.shape[:2]
+    x = np.clip(uv[:, 0] * w - 0.5, 0, w - 1.001)
+    y = np.clip(uv[:, 1] * h - 0.5, 0, h - 1.001)
+    x0, y0 = x.astype(int), y.astype(int)
+    fx, fy = (x - x0)[:, None], (y - y0)[:, None]
+    return ((px[y0, x0] * (1 - fx) + px[y0, x0 + 1] * fx) * (1 - fy)
+            + (px[y0 + 1, x0] * (1 - fx) + px[y0 + 1, x0 + 1] * fx) * fy)
+
+
+def paint_face(mesh, lm):
+    """Repaints the base texture in place (the build exports it): the left eye's region from the
+    right's, mirrored (EYE_MIRROR); then on both sides the upper lid's skin towards the forehead's
+    (LID_PAINT)."""
+    from mathutils.bvhtree import BVHTree
+    from mathutils.interpolate import poly_3d_calc
+    img = base_image(mesh)
+    size = img.size[0]
+    px = np.array(img.pixels[:], dtype=np.float32).reshape(size, size, 4)
+    src = px.copy()
+    flat = px.reshape(-1, 4)
+    me = mesh.data
+    me.calc_loop_triangles()
+    uv = me.uv_layers.active.data
+    co = [v.co.copy() for v in me.vertices]
+    eye_l = np.array(lm["eye"][:])
+
+    # 1. The left eye's region: each texel takes the colour at its mirror image on the right side.
+    right = [t for t in me.loop_triangles if sum(co[i].y for i in t.vertices) < 0]
+    bvh = BVHTree.FromPolygons(co, [t.vertices[:] for t in right])
+    ids, pos, _, _ = surface_texels(mesh, lambda c: c[1] > 0 and np.linalg.norm(c - eye_l) < EYE_MIRROR[1] + 0.01)
+    f = 1 - smoothstep(EYE_MIRROR[0], EYE_MIRROR[1], np.linalg.norm(pos - eye_l, axis=1))
+    on = f > 0
+    ids, pos, f = ids[on], pos[on], f[on]
+    uvs = np.zeros((len(pos), 2))
+    for k, p in enumerate(pos):
+        loc, _, fi, _ = bvh.find_nearest(Vector((p[0], -p[1], p[2])))
+        t = right[fi]
+        b = poly_3d_calc([co[i] for i in t.vertices], loc)
+        uvs[k] = sum(bk * np.array(uv[l].uv[:]) for bk, l in zip(b, t.loops))
+    flat[ids] = flat[ids] * (1 - f[:, None]) + sample(src, uvs) * f[:, None]
+    log(f"paint: left eye from the right one's mirror image, {len(ids)} texels")
+
+    # 2. The upper lids' skin towards the forehead's.
+    ids_f, pos_f, _, _ = surface_texels(mesh, lambda c: FOREHEAD[0] < c[2] < FOREHEAD[1] and abs(c[1]) < FOREHEAD[2]
+                                         and c[0] > FOREHEAD[3])
+    ref = flat[ids_f].mean(0)
+    for side, sign in (("L", 1.0), ("R", -1.0)):
+        e = lm["eye"] if side == "L" else mirrored(lm["eye"])
+        ec = np.array(e[:])
+        ids, pos, _, _ = surface_texels(
+            mesh, lambda c: sign * c[1] > 0 and np.linalg.norm(c - ec) < lm["eye_radius"] + LID_REACH[1] + 0.005)
+        rel = pos - ec
+        elev = np.degrees(np.arctan2(rel[:, 2], rel[:, 0]))
+        dy = sign * (pos[:, 1] - sign * lm["opening"][0].y)
+        up_c, _, _ = rim_elevations(lm, dy)
+        g = (LID_PAINT * smoothstep(LASH_KEEP[0], LASH_KEEP[1], elev - up_c)
+             * (1 - smoothstep(LID_TOP[0], LID_TOP[1], elev - up_c))
+             * (1 - smoothstep(LID_ACROSS[0], LID_ACROSS[1], np.abs(dy) / lm["opening"][1].y))
+             * (1 - smoothstep(lm["eye_radius"] + LID_REACH[0], lm["eye_radius"] + LID_REACH[1],
+                               np.linalg.norm(rel, axis=1))))
+        flat[ids] = flat[ids] * (1 - g[:, None]) + ref * g[:, None]
+        log(f"paint: {side} upper lid towards the forehead's skin {tuple(round(float(c), 3) for c in ref[:3])}, "
+            f"{int((g > 0.05).sum())} texels")
+    img.pixels.foreach_set(px.ravel())
+    img.update()
 
 
 # --- Pieces that follow the face ----------------------------------------------------------------
 
 
 BEARD_BONES = ("Jaw", "L_MouthCorner", "R_MouthCorner")
+HANG = (0.01, 0.06)  # model units off the skin (follow_face)
+HANG_KEEP = 0.35
 # The moustache too: its fringe lies on the lower lip at the corners, and kept off the jaw it stayed
 # put while the lip under it moved (the creator's follow check failed it).
 MOUSTACHE_BONES = BEARD_BONES
-# Brows sit just above the upper lids' fold, which bulges forward as a blink turns it down: they
-# take the lids' share of the skin under them too, so they ride it instead of sinking into it.
-BROW_BONES = ("L_BrowInner", "L_BrowOuter", "R_BrowInner", "R_BrowOuter", "L_LidUpper", "R_LidUpper")
+# Brows follow the brow bones only: the lids close under them and the brows stay, as a real brow
+# does (following the lid's skin, they sagged into the eye).
+BROW_BONES = ("L_BrowInner", "L_BrowOuter", "R_BrowInner", "R_BrowOuter")
 
 
 def follow_face(obj, body, arm, bones):
@@ -417,8 +728,12 @@ def follow_face(obj, body, arm, bones):
     the skin when the face does: each of its vertices takes the body's weights at the nearest
     point of the head's skin (interpolated over that triangle), kept to `bones` (BEARD_BONES,
     MOUSTACHE_BONES, BROW_BONES), the rest of its share on Head; at most MAX_INFLUENCES,
-    normalised. Only the head's skin is a source, so a beard hanging below the chin takes the
-    chin's weights, not the chest's. `obj` and `body` in the base's bind pose (model space);
+    normalised. Only the head's visible skin is a source (not the lid shells under it), so a
+    beard hanging below the chin takes the chin's weights, not the chest's; and it hangs: a
+    vertex off the skin keeps less of the face bones' shares, down to HANG_KEEP from HANG[1] off
+    (all of them within HANG[0]), so the jaw opening does not swing a long beard's tip into the
+    chest while the beard on the skin moves with it. `obj` and `body` in the base's bind pose
+    (model space);
     `obj` is then parented to `arm` with an Armature modifier, ready for a skinned export.
     Returns {bone: vertices it moves}."""
     from mathutils.bvhtree import BVHTree
@@ -427,6 +742,7 @@ def follow_face(obj, body, arm, bones):
     w, names = weight_matrix(body)
     head_cols = [i for i, n in enumerate(names) if n == PARENT or n in FACE_BONES]
     on_head = w[:, head_cols].sum(1) > 0.5
+    on_head &= w[:, [names.index(f"{s}_LidUpper") for s in "LR"]].sum(1) < 0.5
     me = body.data
     me.calc_loop_triangles()
     co = [body.matrix_world @ v.co for v in me.vertices]
@@ -443,6 +759,8 @@ def follow_face(obj, body, arm, bones):
         bary = poly_3d_calc([co[i] for i in tri], loc)
         src = sum(b * w[i] for b, i in zip(bary, tri))
         row = src[keep]
+        if "Jaw" in bones:
+            row[1:] *= 1 - (1 - HANG_KEEP) * smoothstep(HANG[0], HANG[1], (p - loc).length)
         row[0] += max(0.0, 1.0 - row.sum())  # the share of bones not kept goes to Head
         pw[v.index] = row
     order = np.argsort(-pw, axis=1)
@@ -509,11 +827,20 @@ def bake_corner_follow(pose, lm):
     return pose
 
 
+def blink_upper(lm, k):
+    """`k` of the blink's upper lid (left side, sided keys): the shell turns down over the eye."""
+    return {"LidUpper": {"rot": (0.0, k * shell_turn(lm), 0.0)}}
+
+
 def poses(lm):
     """Every pose of the face JSON, both sides, follow baked."""
-    out = {name: bake_corner_follow(expand(p), lm) for name, p in EXPRESSIONS.items()}
-    up, low = (BLINK_OVERLAP * s for s in lid_spans(lm))
-    out["blink"] = expand({"LidUpper": {"rot": (0.0, up, 0.0)}, "LidLower": {"rot": (0.0, -low, 0.0)}})
+    out = {}
+    for name, p in EXPRESSIONS.items():
+        p = dict(p)
+        k = p.pop("UpperClose", 0.0)
+        out[name] = bake_corner_follow(expand({**p, **(blink_upper(lm, k) if k else {})}), lm)
+    low = BLINK_OVERLAP * lid_spans(lm)[1]
+    out["blink"] = expand({**blink_upper(lm, 1.0), "LidLower": {"rot": (0.0, -low, 0.0)}})
     out["talk_jaw"] = bake_corner_follow(expand({"Jaw": {"rot": (0.0, JAW_MAX, 0.0)}}), lm)
     out["talk_corners"] = expand(TALK_CORNERS)
     for p in out.values():
@@ -533,6 +860,7 @@ def face_json(arm, lm, about):
                 "bone's head; move: model units. Poses blend linearly.",
         "bones": {n: {"head": [round(c, 5) for c in bones[n].head_local]} for n in FACE_BONES},
         "parent": PARENT,
+        "eye_radius": lm["eye_radius"],
         "jaw_max_deg": JAW_MAX,
         "lid_follow": LID_FOLLOW,
         "expressions": list(EXPRESSIONS),

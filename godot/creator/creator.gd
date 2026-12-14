@@ -62,9 +62,9 @@ var show_props := true
 var show_placeholders := false
 var shots_dir := ""
 ## The face layer's settings (a base with a face rig; kept across rebuilds): the expression shown,
-## random blinks, talk.
+## random blinks (off by default: the closed lid is the face's weakest frame, see ETUDE.md), talk.
 var expression := "neutral"
-var blinking := true
+var blinking := false
 var talking := false
 
 var _layer: CanvasLayer
@@ -328,7 +328,8 @@ func _apply_face() -> void:
 		expression = "neutral"
 	rig.face.expression = expression
 	rig.face.blink = blinking
-	rig.face.talk = talking
+	# The clips that talk (the clips file's face_talk) talk whatever the Talk box says.
+	rig.face.talk = talking or clip in rig.clips.get("face_talk", [])
 
 
 # --- Animation -----------------------------------------------------------------------------------
@@ -340,6 +341,7 @@ func set_clip(name: String) -> void:
 	var setup: Dictionary = CLIP_SETUPS.get(clip, {})
 	stage.focus = setup.get("focus", Vector3(0, 0.6, 0))
 	_apply_props()
+	_apply_face()
 	if _clip_select != null:
 		var names := rig.clip_names()
 		_clip_select.select(names.find(clip))
