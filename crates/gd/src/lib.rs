@@ -17,6 +17,8 @@ mod view3d;
 use godot::prelude::*;
 use terrier_sim::{Dir, Pos, World};
 
+use crate::bridge::TerrierSim;
+
 struct TerrierExtension;
 
 #[gdextension]
@@ -25,6 +27,33 @@ unsafe impl ExtensionLibrary for TerrierExtension {}
 fn dict(entries: &[(&str, Variant)]) -> VarDictionary {
     let mut d = VarDictionary::new();
     for (k, v) in entries {
+        d.set(&k.to_variant(), v);
+    }
+    d
+}
+
+/// What the views' `pick` gives for a hit on `block`: `{hit: true, block, kind, ramp, order_rise,
+/// dig_error}` (see `TerrierView.pick`) and the view's own `extra` entries.
+fn pick_dict(bridge: &mut TerrierSim, block: Pos, extra: &[(&str, Variant)]) -> VarDictionary {
+    let (order, check) = bridge.tool_order(block);
+    let kind = format!("{:?}", bridge.sim().world().get(block));
+    let ramp = ramp_vector(bridge.sim().world(), block);
+    let error = check.err();
+    let mut d = dict(&[
+        ("hit", true.to_variant()),
+        ("block", to_v3i(block).to_variant()),
+        ("kind", kind.to_variant()),
+        ("ramp", ramp.to_variant()),
+        (
+            "order_rise",
+            order.ramp().map_or(Vector3i::ZERO, dir_vector).to_variant(),
+        ),
+        (
+            "dig_error",
+            error.map_or(String::new(), |e| e.to_string()).to_variant(),
+        ),
+    ]);
+    for (k, v) in extra {
         d.set(&k.to_variant(), v);
     }
     d

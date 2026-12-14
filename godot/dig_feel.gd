@@ -477,7 +477,7 @@ func _map_ack(target: Vector3i, broke: bool) -> void:
 	# Only if the map shows this block (or showed it, for a block just broken): nothing above it
 	# up to the shown level.
 	var seen: Dictionary = slice.pick((Vector2(target.x, target.z) + Vector2(0.5, 0.5)) * cs)
-	if target.y > slice.level() or (seen.hit and seen.block.y > target.y):
+	if target.y > sim.view_level() or (seen.hit and seen.block.y > target.y):
 		return
 	_map_flash.position = Vector2(target.x, target.z) * cs
 	_map_flash_peak = MAP_FLASH_BREAK if broke else MAP_FLASH_HIT

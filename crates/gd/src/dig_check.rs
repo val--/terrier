@@ -1,11 +1,13 @@
 //! Hover feedback asks "can this order be given on this block?" every frame, for a block that
 //! changes whenever the mouse or camera moves. `Sim::check_order` answers with a flood fill per
-//! dwarf of where he can walk (about 4.5 ms unoptimised on the generated world), plus one more of
-//! the world with the order done for the trap rule, so the view keeps the first (`Sim::reaches`)
-//! and the answers for the last block asked about (a ramp tool asks for each of its four
-//! directions), and redoes them only when what they depend on changes: the blocks, the task
-//! list, or which regions hold a dwarf (`Sim::reaches_hold`; a dwarf walking around his region
-//! changes nothing). Engine-free.
+//! group of dwarves of where they can walk (`Sim::reaches`, the costly part; README,
+//! "Performance"), plus, for the trap rule, one of the world with the order done when the check
+//! near the changed blocks cannot clear it. So the view keeps the regions and the answers for the
+//! last block asked about (a ramp tool asks for each of its four directions), and drops them only
+//! when blocks change or are revealed, when a task completes or fails (taking or releasing one
+//! changes no answer), when a dwarf changes region (`Sim::reaches_hold`; a dwarf walking around
+//! his region changes nothing), or when an order is given or the sim replaced (`invalidate`).
+//! Engine-free.
 
 use terrier_sim::path::Reach;
 use terrier_sim::{DigError, Event, OrderKind, Pos, Sim, TickReport};

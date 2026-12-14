@@ -49,7 +49,7 @@ func run() -> bool:
 	kit.key(KEY_TAB)
 	await kit.seconds(0.3)
 	var cs: float = main.slice.cell_size()
-	main.slice.set_level(best.block.y)
+	main.sim.set_view_level(best.block.y)
 	main.map_camera.position = Vector2(at.x, at.z) * cs
 	main.map_camera.set_zoom_level(3.0)
 	await kit.park_mouse()

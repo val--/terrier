@@ -3,9 +3,10 @@
 Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
 
 - `crates/sim` (`terrier-sim`): the simulation, plain Rust, no engine types. World grid,
-  generation, what the colony has seen of it (`known.rs`), dwarves, pathfinding, the task list of
-  dig orders, fixed ticks, save/load. Tested
-  with `cargo test`.
+  generation, what the colony has seen of it (`known.rs`), pathfinding, and the sim itself
+  (`sim.rs`: dwarves and fixed ticks; in `sim/`, the orders, the task list and its assignment to
+  dwarves in `tasks.rs`, the trap rule in `trap.rs`, save/load in `save.rs`). Tested with
+  `cargo test`.
 - `crates/gd` (`terrier-gd`): the Godot extension (godot-rust / gdext), three classes.
   `TerrierSim` (`bridge.rs`) owns the sim and is shared by both views: runs ticks from frame
   time, gives orders, answers dig checks, interpolates dwarf poses, keeps what changed until a
@@ -13,7 +14,8 @@ Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
   move under way carried that far (a move always runs to its end), so the activity and hit timer
   never run ahead of the pose. `TerrierView` (`view3d.rs`) is the 3D view: one mesh per 16³ chunk, rebuilt only
   for changed chunks and only while shown, plus ray picking. `TerrierSlice` (`view2d.rs`, logic
-  in `slice.rs`) is the 2D map of one level. GDScript gets coarse data only.
+  in `slice.rs`) is the 2D map of one level. Both views' picks give the same dictionary
+  (`pick_dict` in `lib.rs`). GDScript gets coarse data only.
 - `godot/`: the Godot 4.7 project: `main.tscn`, thin GDScript (`main.gd` glue,
   `camera_rig.gd` and `map_camera.gd`, `props.gd` placeholder shapes, `dwarf_view.gd` the 3D
   dwarf, `dig_feel.gd` the dig effects, `debug_shots.gd` scripted screenshots, one script per scenario
@@ -208,8 +210,9 @@ now ("No other way" when there is none). The click orders exactly what is shown.
 In 3D the hover shows the future ramp as it will be: the terrain around the block is meshed from a
 copy of the world with the order done (`TerrierView.set_ramp_preview`: the block turned into the
 ramp, the block above cleared when solid; only the chunks around it and the level caps, again
-whenever the hover or the world changes), and a translucent yellow wedge (`main.gd`
-`_wedge_for`) lies over that ramp. So the ramp sits at its level with a ramp's proportions, in the
+whenever the hover or the world changes), and a translucent yellow wedge lies over that ramp
+(its geometry and level cut rule in Rust, `TerrierView.ramp_wedge` from `mesher::ramp_wedge`,
+which `main.gd` `_wedge_for` only draws). So the ramp sits at its level with a ramp's proportions, in the
 space it will clear, cut by the level like any ramp, and whatever stands in front hides it. A
 queued ramp order leaves the terrain as it is until the dwarves carve it: its marker is an orange
 box on the block above when the order clears it, as for a dig, and an orange wedge where the ramp
@@ -261,25 +264,41 @@ about 30 fps in play. The renderer is the cost, not the settings. Under Mobile: 
 
 Level cut, measured under xvfb (llvmpipe, debug build, 10 Dec 2026; the owner's GPU is the real
 judge): a level change rebuilds no chunk, only the cap mesh, 2.1 to 4.8 ms per change in the debug
-build including the upload (`level_cut` lines of `--bench-levels`; the cap mesh alone 0.7 ms debug,
-0.17 ms release, from the mesh timing test). Cut style B, the default (gated runs at load < 1.5, 10 Dec 2026): cap mesh 0.086 ms release
-and 0.81 ms debug against 0.075 and 0.52 for the current style, plus 0.04 ms release (0.31 debug)
-to find the deep hollows; in the game, `level_cut` 1.7 to 7.0 ms per change (median 3.7) against
-1.1 to 5.4 (median 3.1) for the current style, three alternated runs each. The caps stay one mesh;
-the grid and depth fade are shader settings; the gauge adds about 6 (2D) draw calls. In level mode the caps add one draw call and its
-shadow; on llvmpipe the cut view drew faster than the whole world (GPU 45.6 against 62.8 ms per
-frame, fewer faces left). The whole world is unchanged (GPU 62.8 ms against 62.5 before levels).
-The hover check costs 0.33 ms on average in the debug build (max 1.1 ms; 0.19 ms before levels):
-the trap rule's flood fill of the world after the order runs only when the cells around the
-changed blocks do not stay joined nearby (`joined_nearby` in `sim.rs`). The tool bar adds 11 (2D)
-draw calls.
+build including the upload (`level_cut` lines of `--bench-levels`). Cut style B, the default (gated
+runs at load < 1.5, 10 Dec 2026): in the game, `level_cut` 1.7 to 7.0 ms per change (median 3.7)
+against 1.1 to 5.4 (median 3.1) for the current style, three alternated runs each. The caps stay
+one mesh; the grid and depth fade are shader settings; the gauge adds about 6 (2D) draw calls. In
+level mode the caps add one draw call and its shadow; on llvmpipe the cut view drew faster than
+the whole world (GPU 45.6 against 62.8 ms per frame, fewer faces left). The whole world is
+unchanged (GPU 62.8 ms against 62.5 before levels). The tool bar adds 11 (2D) draw calls.
+
+CPU cost from the timing tests (14 Dec 2026, release build, seed-42 world, one run each with the
+machine's load average at 3 to 4.5 on 14 cores; the commands are under "Build and test", one
+case at a time with `<case> -- --ignored --nocapture --exact`):
+
+- Mesh data, without the Godot upload (`terrier-gd` `chunk_rebuild_timing`): a chunk 0.078 ms on
+  average; the level cut's cap mesh 0.052 ms per level change in the current style, 0.056 in A
+  and B; finding the deep openings B marks, 0.053 ms more per level change.
+- The 2D map (`map_paint_timing`): a full repaint 0.89 ms.
+- The hover check (`hover_query_timing`, on the 11 083 hits of the default camera's rays):
+  `Sim::check_dig` 0.31 ms on average (p99 0.43, max 1.26); `check_dig_with`, given the flood
+  fills of where the dwarves can walk (`Sim::reaches`) as the bridge keeps them (`dig_check.rs`),
+  0.0049 ms (p99 0.017, max 0.37): nearly all of a check is those flood fills. The trap rule's
+  flood fill of the world after the order runs only when the cells around the changed blocks do
+  not stay joined nearby (`joined_nearby` in `crates/sim/src/sim/trap.rs`).
+- Ticks, 600 per case:
+  `tick_timing` (3 dwarves, 10 dig orders) 0.006 ms on average (max 0.56);
+  `crowd_tick_timing_50_orders` (50 dwarves, 50 orders) 0.030 ms (p99 0.55, max 1.6);
+  `crowd_tick_timing_200_orders` (50 dwarves, 200 orders) 0.19 ms (p99 1.3, max 2.7).
 
 The Compatibility renderer (`--rendering-method gl_compatibility`) runs but looks washed out until its colours
 are tuned.
 
 `godot --path godot` always loads `target/debug` (the editor binary has the `debug` feature
-tag; `target/release` is only for release exports). After the hover fix, the debug build costs
-well under a millisecond per frame, so `cargo build` is enough to play.
+tag; `target/release` is only for release exports). In that debug build (the same tests without
+`--release`, 14 Dec 2026): the hover check given the kept regions 0.039 ms on average (p99 0.22,
+max 4.8), the full `check_dig` 3.6 ms; a tick with 50 dwarves and 200 orders 2.0 ms on average
+(p99 11.8, max 26), at 10 ticks a second.
 
 Screenshots without a desktop (3D, then the 2D map, then dwarf close-ups idle (and the same spot
 at the default zoom), walking, digging, and the dwarf at the default zoom after the dig; then quits; exit code 1 on failure, also when the dwarf model faces away
@@ -1100,7 +1119,7 @@ Not in the sim yet. The two parts have different owners:
   2 solid blocks under the surface of its own and its 8 neighbouring columns, 2 blocks from the
   world's sides and above the bedrock layer, so none is known at the start. Seed 42: 8 caverns,
   1 332 blocks, one just south-east of the spawn, 3 levels under the meadow.
-- Saves are JSON (`Sim::save_json` / `Sim::load_json`) with a format number checked on load:
+- Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
   format 5 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction; what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name and job; the task list with priorities; the move

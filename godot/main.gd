@@ -536,72 +536,12 @@ func _wedge(block: Vector3i, rise: Vector3i) -> ArrayMesh:
 	return _wedge_mesh
 
 
-## A wedge over the ramp on `block` rising towards `rise` (or the ramp an order there carves), in
-## world coordinates: the ramp's shape, every face (its slope too) moved out by the highlight
-## box's margin so it lies just over the ramp's. In level mode it follows the ramps' cut rule: a
-## ramp of the shown level is whole (it leads up out of the level), one above it is cut just over
-## the level cut (its slope below the cut, flat at the cut above it; empty when the cut is under
-## the block). Translucent and depth-tested: what stands in front hides it.
+## A wedge over the ramp on `block` rising towards `rise` (or the ramp an order there carves), just
+## over the ramp by the highlight box's margin and cut like the ramps by the level cut
+## (TerrierView.ramp_wedge). Translucent and depth-tested: what stands in front hides it.
 func _wedge_for(block: Vector3i, rise: Vector3i, material: Material) -> ArrayMesh:
-	var m: float = ((_highlight_box as BoxMesh).size.y - 1.0) / 2.0
-	var top := block.y + 1.0 + m
-	if _level_cut() and block.y != sim.view_level():
-		top = minf(top, world.cut_height() + CUT_MARGIN)
-	var mesh := ArrayMesh.new()
-	# In the block's own frame: a along the rise (0 at the ramp's low end, 1 at its high end), b
-	# across it, y up from its bottom; the ramp is y <= a. The wedge: the block grown by m, under
-	# y = a + m * sqrt(2) (the slope moved out by m) and y = h (the top, or the cut).
-	var h := top - block.y
-	var a0 := -m
-	var a1 := 1.0 + m
-	var y0 := -m
-	if h <= y0:
-		return mesh
-	var low := minf(a0 + m * sqrt(2.0), h)  # the slope's height at the low end
-	var a_top := maxf(h - m * sqrt(2.0), a0)  # where the slope reaches the top
-	var r := Vector3(rise)
-	var l := Vector3(-rise.z, 0, rise.x)
-	var c := Vector3(block) + Vector3.ONE * 0.5
-	var at := func(a: float, b: float, y: float) -> Vector3:
-		return c + (a - 0.5) * r + (b - 0.5) * l + Vector3(0, y - 0.5, 0)
-	var faces := []
-	for b in [a0, a1]:  # the sides
-		faces.append([at.call(a0, b, y0), at.call(a1, b, y0), at.call(a1, b, h),
-			at.call(a_top, b, h), at.call(a0, b, low)])
-	faces.append_array([
-		[at.call(a0, a0, y0), at.call(a1, a0, y0), at.call(a1, a1, y0), at.call(a0, a1, y0)],  # bottom
-		[at.call(a0, a0, y0), at.call(a0, a1, y0), at.call(a0, a1, low), at.call(a0, a0, low)],  # low end
-		[at.call(a0, a0, low), at.call(a0, a1, low), at.call(a_top, a1, h), at.call(a_top, a0, h)],  # slope
-		[at.call(a_top, a0, h), at.call(a_top, a1, h), at.call(a1, a1, h), at.call(a1, a0, h)],  # top
-		[at.call(a1, a0, y0), at.call(a1, a1, y0), at.call(a1, a1, h), at.call(a1, a0, h)],  # high end
-	])
-	var inside: Vector3 = at.call(0.75, 0.5, y0 + 0.25 * (h - y0))
-	var verts := PackedVector3Array()
-	var normals := PackedVector3Array()
-	for f: Array in faces:
-		var mid := Vector3.ZERO
-		for v: Vector3 in f:
-			mid += v / f.size()
-		for i in range(1, f.size() - 1):
-			var tri: Array = [f[0], f[i], f[i + 1]]
-			var n: Vector3 = (tri[1] - tri[0]).cross(tri[2] - tri[0])
-			if n.length() < 1e-6:
-				continue  # a degenerate corner (the slope cut off at the low end): no triangle
-			if n.dot(mid - inside) > 0.0:
-				tri.reverse()  # Godot's front faces wind clockwise
-			else:
-				n = -n
-			verts.append_array(PackedVector3Array(tri))
-			for _k in 3:
-				normals.append(n.normalized())
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	if not verts.is_empty():
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		mesh.surface_set_material(0, material)
-	return mesh
+	var margin: float = ((_highlight_box as BoxMesh).size.y - 1.0) / 2.0
+	return world.ramp_wedge(block, rise, margin, CUT_MARGIN, material)
 
 
 ## The compass name of a unit horizontal direction (x east, z south).

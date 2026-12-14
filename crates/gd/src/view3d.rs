@@ -14,8 +14,9 @@
 //! The ramp tools' hover preview (`set_ramp_preview`): the chunks around the hovered block and
 //! the caps are meshed from a copy of the world with the order done (`sim::world_after`), so the
 //! future ramp stands in the space it will occupy, with the walls the order would bare around it,
-//! cut by the level like any ramp; main.gd lays a translucent yellow wedge over it. Queued orders
-//! do not change the terrain: it shows the world as it is (main.gd marks them).
+//! cut by the level like any ramp; main.gd lays a translucent yellow wedge over it (`ramp_wedge`,
+//! as over its queued ramp orders). Queued orders do not change the terrain: it shows the world as
+//! it is (main.gd marks them).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -35,7 +36,7 @@ use terrier_sim::{ChunkPos, Dir, OrderKind, Pos, World};
 use crate::bridge::TerrierSim;
 use crate::cut_style::{self, CutStyle};
 use crate::mesher::{self, CUT_HEIGHT};
-use crate::{dict, dir_vector, ramp_vector, to_v3i};
+use crate::{dict, pick_dict, to_v3i};
 
 /// The chunk material in level mode: `StandardMaterial3D` with sRGB vertex colours and roughness
 /// 0.95 (the whole-world material), plus the cut, and the cut style's floor grid and depth fade
@@ -329,6 +330,53 @@ impl TerrierView {
         }
     }
 
+    /// The wedge main.gd lays over the ramp on `block` rising towards `rise` (a unit horizontal
+    /// Vector3i), or over the ramp an order there carves: `mesher::ramp_wedge`, every face moved
+    /// out by `margin`, in `material`. In level mode it follows the ramps' cut rule: a ramp of
+    /// the shown level is whole (it leads up out of the level), one above it is cut `cut_margin`
+    /// over the level cut (its slope below the cut, flat at the cut above it; empty when the cut
+    /// is under the block). An empty mesh for another `rise`.
+    #[func]
+    fn ramp_wedge(
+        &self,
+        block: Vector3i,
+        rise: Vector3i,
+        margin: f32,
+        cut_margin: f32,
+        material: Gd<Material>,
+    ) -> Gd<ArrayMesh> {
+        let mut mesh = ArrayMesh::new_gd();
+        let Some(d) = Dir::ALL.into_iter().find(|d| d.delta() == (rise.x, rise.z)) else {
+            return mesh;
+        };
+        let mut top = block.y as f32 + 1.0 + margin;
+        if self.level_mode && block.y != self.sim.bind().view_level() {
+            top = top.min(self.cut_height() + cut_margin);
+        }
+        let p = Pos::new(block.x, block.y, block.z);
+        let (positions, normals) = mesher::ramp_wedge(p, d, margin, top);
+        if positions.is_empty() {
+            return mesh;
+        }
+        let v3 = |v: Vec<[f32; 3]>| {
+            PackedVector3Array::from(
+                v.into_iter()
+                    .map(|p| Vector3::new(p[0], p[1], p[2]))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let mut arrays = VarArray::new();
+        arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+        arrays.set(
+            ArrayType::VERTEX.ord() as usize,
+            &v3(positions).to_variant(),
+        );
+        arrays.set(ArrayType::NORMAL.ord() as usize, &v3(normals).to_variant());
+        mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+        mesh.surface_set_material(0, &material);
+        mesh
+    }
+
     /// First block under a ray (in level mode, the first one not cut away), with what the current
     /// tool would do there: `{hit, block: Vector3i, normal: Vector3i, kind, ramp, order_rise,
     /// dig_error}`. `ramp`: the direction the block rises towards if it is a ramp, as a unit
@@ -347,26 +395,11 @@ impl TerrierView {
         let Some(hit) = bridge.sim().world().raycast_below(o, d, 1000.0, ceiling) else {
             return dict(&[("hit", false.to_variant())]);
         };
-        let b = hit.block;
-        let (order, check) = bridge.tool_order(b);
-        let kind = format!("{:?}", bridge.sim().world().get(b));
-        let ramp = ramp_vector(bridge.sim().world(), b);
-        let error = check.err();
-        dict(&[
-            ("hit", true.to_variant()),
-            ("block", to_v3i(b).to_variant()),
-            ("normal", to_v3i(hit.normal).to_variant()),
-            ("kind", kind.to_variant()),
-            ("ramp", ramp.to_variant()),
-            (
-                "order_rise",
-                order.ramp().map_or(Vector3i::ZERO, dir_vector).to_variant(),
-            ),
-            (
-                "dig_error",
-                error.map_or(String::new(), |e| e.to_string()).to_variant(),
-            ),
-        ])
+        pick_dict(
+            &mut bridge,
+            hit.block,
+            &[("normal", to_v3i(hit.normal).to_variant())],
+        )
     }
 }
 

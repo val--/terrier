@@ -78,7 +78,7 @@ func _feel_map_shots() -> bool:
 		return kit.fail("feel shots: Tab did not switch to the 2D map")
 	var cs: float = main.slice.cell_size()
 	var dwarf_cell: Vector3i = main.sim.dwarf_cell(0)
-	main.slice.set_level(dwarf_cell.y)
+	main.sim.set_view_level(dwarf_cell.y)
 	var size: Vector3i = main.sim.world_size()
 	var target := {}
 	var best := INF

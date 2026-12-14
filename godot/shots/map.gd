@@ -25,7 +25,7 @@ func run() -> bool:
 		return kit.fail("the sim stopped ticking on the map")
 	var cs: float = main.slice.cell_size()
 	var ground := kit.spawn_level
-	if main.slice.level() != ground:
+	if main.sim.view_level() != ground:
 		return kit.fail("the map does not open on the dwarf's starting level")
 	main.map_camera.position = Vector2(size.x, size.z) * cs / 2.0
 	main.map_camera.set_zoom_level(1.7)
@@ -35,27 +35,27 @@ func run() -> bool:
 	for i in 5:
 		kit.key(KEY_PAGEUP)
 	await kit.seconds(0.3)
-	if main.slice.level() != ground + 5:
+	if main.sim.view_level() != ground + 5:
 		return kit.fail("PgUp did not raise the level")
 	await kit.shot("07_map_mountain")
 
 	for i in 5:
 		kit.key(KEY_PAGEDOWN)
 	await kit.seconds(0.2)
-	if main.slice.level() != ground:
+	if main.sim.view_level() != ground:
 		return kit.fail("PgDn did not lower the level")
 	# AZERTY: the key labelled A sits where QWERTY has Q, the one labelled Q where it has A.
 	# Keys act by position, so each press does exactly one thing.
 	var cam_at: Vector2 = main.map_camera.position
 	await kit.hold_key(KEY_A, KEY_Q)
-	if main.slice.level() != ground - 1 or main.map_camera.position != cam_at:
+	if main.sim.view_level() != ground - 1 or main.map_camera.position != cam_at:
 		return kit.fail("key labelled A at the Q position must only lower the level")
 	await kit.hold_key(KEY_Q, KEY_A)
-	if main.slice.level() != ground - 1 or main.map_camera.position.x >= cam_at.x:
+	if main.sim.view_level() != ground - 1 or main.map_camera.position.x >= cam_at.x:
 		return kit.fail("key labelled Q at the A position must only pan left")
 	kit.key(KEY_PAGEUP)
 	await kit.seconds(0.1)
-	if main.slice.level() != ground:
+	if main.sim.view_level() != ground:
 		return kit.fail("PgUp did not raise the level back")
 	# A wall on the dwarf's level, a few cells away, that can be dug.
 	var dwarf_cell: Vector3i = main.sim.dwarf_cell(0)

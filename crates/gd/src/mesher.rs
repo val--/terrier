@@ -405,16 +405,9 @@ fn add_ramp_walls(mesh: &mut MeshData, layer: &Layer, p: Pos, kind: BlockKind, d
         let l = shade * (RAMP_LOW + (RAMP_HIGH - RAMP_LOW) * a);
         [base[0] * l, base[1] * l, base[2] * l, 1.0]
     };
-    // A point of the cell from (a along the rise, 0 to 1; b across it, 0 to 1; height y).
     let (dx, dz) = d.delta();
     let (lx, lz) = (-dz, dx);
-    let at = |a: f32, b: f32, y: f32| {
-        [
-            p.x as f32 + 0.5 + (a - 0.5) * dx as f32 + (b - 0.5) * lx as f32,
-            y,
-            p.z as f32 + 0.5 + (a - 0.5) * dz as f32 + (b - 0.5) * lz as f32,
-        ]
-    };
+    let at = |a: f32, b: f32, y: f32| ramp_point(p, d, a, b, y);
     let cut_cube = |side: Dir| {
         let (sx, sz) = side.delta();
         layer
@@ -452,6 +445,113 @@ fn add_ramp_walls(mesh: &mut MeshData, layer: &Layer, p: Pos, kind: BlockKind, d
             p.y,
         );
     }
+}
+
+/// A point of the ramp `p` rising towards `d`, in its own frame: `a` along the rise (0 at its low
+/// end, 1 at its high end), `b` across it (0 to 1), at height `y` (world units).
+fn ramp_point(p: Pos, d: Dir, a: f32, b: f32, y: f32) -> [f32; 3] {
+    let (dx, dz) = d.delta();
+    let (lx, lz) = (-dz, dx);
+    [
+        p.x as f32 + 0.5 + (a - 0.5) * dx as f32 + (b - 0.5) * lx as f32,
+        y,
+        p.z as f32 + 0.5 + (a - 0.5) * dz as f32 + (b - 0.5) * lz as f32,
+    ]
+}
+
+/// A wedge over the ramp on `p` rising towards `d` (or the ramp an order there carves), in world
+/// coordinates, for the 3D view's hover highlight and ramp order markers: the ramp's shape, every
+/// face (its slope too) moved out by `margin` so it lies just over the ramp's, and flat at height
+/// `top` where that is lower (the level cut, `TerrierView::ramp_wedge`). Triangles, clockwise from
+/// outside (Godot's front faces), as (positions, normals), one normal per vertex; none when `top`
+/// is under the block.
+pub fn ramp_wedge(p: Pos, d: Dir, margin: f32, top: f32) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    let (mut positions, mut normals) = (Vec::new(), Vec::new());
+    let m = margin;
+    // In the ramp's frame (`ramp_point`), y up from its bottom; the ramp is y <= a. The wedge:
+    // the block grown by m, under y = a + m * sqrt(2) (the slope moved out by m) and y = h (the
+    // top, or the cut).
+    let h = top - p.y as f32;
+    let (a0, a1, y0) = (-m, 1.0 + m, -m);
+    if h <= y0 {
+        return (positions, normals);
+    }
+    let low = (a0 + m * std::f32::consts::SQRT_2).min(h); // the slope's height at the low end
+    let a_top = (h - m * std::f32::consts::SQRT_2).max(a0); // where the slope reaches the top
+    let at = |a: f32, b: f32, y: f32| ramp_point(p, d, a, b, p.y as f32 + y);
+    let mut faces: Vec<Vec<[f32; 3]>> = [a0, a1]
+        .into_iter()
+        .map(|b| {
+            // The sides.
+            vec![
+                at(a0, b, y0),
+                at(a1, b, y0),
+                at(a1, b, h),
+                at(a_top, b, h),
+                at(a0, b, low),
+            ]
+        })
+        .collect();
+    faces.extend([
+        // Bottom, low end, slope, top, high end.
+        vec![
+            at(a0, a0, y0),
+            at(a1, a0, y0),
+            at(a1, a1, y0),
+            at(a0, a1, y0),
+        ],
+        vec![
+            at(a0, a0, y0),
+            at(a0, a1, y0),
+            at(a0, a1, low),
+            at(a0, a0, low),
+        ],
+        vec![
+            at(a0, a0, low),
+            at(a0, a1, low),
+            at(a_top, a1, h),
+            at(a_top, a0, h),
+        ],
+        vec![
+            at(a_top, a0, h),
+            at(a_top, a1, h),
+            at(a1, a1, h),
+            at(a1, a0, h),
+        ],
+        vec![at(a1, a0, y0), at(a1, a1, y0), at(a1, a1, h), at(a1, a0, h)],
+    ]);
+    let inside = at(0.75, 0.5, y0 + 0.25 * (h - y0));
+    let sub = |u: [f32; 3], v: [f32; 3]| [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
+    for f in &faces {
+        let mut mid = [0.0; 3];
+        for v in f {
+            for i in 0..3 {
+                mid[i] += v[i] / f.len() as f32;
+            }
+        }
+        for i in 1..f.len() - 1 {
+            let mut tri = [f[0], f[i], f[i + 1]];
+            let (e1, e2) = (sub(tri[1], tri[0]), sub(tri[2], tri[0]));
+            let mut n = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if length < 1e-6 {
+                continue; // a degenerate corner (the slope cut off at the low end): no triangle
+            }
+            let out = sub(mid, inside);
+            if n[0] * out[0] + n[1] * out[1] + n[2] * out[2] > 0.0 {
+                tri.reverse(); // Godot's front faces wind clockwise
+            } else {
+                n = n.map(|c| -c);
+            }
+            positions.extend(tri);
+            normals.extend([n.map(|c| c / length); 3]);
+        }
+    }
+    (positions, normals)
 }
 
 /// The contour of the cube `p`'s cap `(a, b)` (see `build_caps`); `open_beside` false when no
@@ -1003,6 +1103,36 @@ mod tests {
                 let dot: f32 = (0..3).map(|i| cross[i] * n[i]).sum();
                 assert!(dot < 0.0, "{d:?}: clockwise seen from outside");
             }
+        }
+    }
+
+    /// The hover and order wedge: clockwise from outside, inside the block grown by the margin and
+    /// under its top; cut flat at a lower top, gone when that is under the block.
+    #[test]
+    fn a_ramp_wedge_winds_outward_and_stops_at_its_top() {
+        let (p, m) = (Pos::new(3, 5, 3), 0.02);
+        for d in Dir::ALL {
+            for top in [6.0 + m, 5.43] {
+                let (positions, normals) = ramp_wedge(p, d, m, top);
+                assert!(!positions.is_empty() && positions.len() % 3 == 0);
+                for (tri, n) in positions.chunks(3).zip(normals.chunks(3)) {
+                    let e1: [f32; 3] = std::array::from_fn(|i| tri[1][i] - tri[0][i]);
+                    let e2: [f32; 3] = std::array::from_fn(|i| tri[2][i] - tri[0][i]);
+                    let cross = [
+                        e1[1] * e2[2] - e1[2] * e2[1],
+                        e1[2] * e2[0] - e1[0] * e2[2],
+                        e1[0] * e2[1] - e1[1] * e2[0],
+                    ];
+                    let dot: f32 = (0..3).map(|i| cross[i] * n[0][i]).sum();
+                    assert!(dot < 0.0, "{d:?}: clockwise seen from outside");
+                }
+                for v in &positions {
+                    let lo = [3.0 - m, 5.0 - m, 3.0 - m];
+                    let hi = [4.0 + m, top, 4.0 + m];
+                    assert!((0..3).all(|i| v[i] >= lo[i] - 1e-5 && v[i] <= hi[i] + 1e-5));
+                }
+            }
+            assert!(ramp_wedge(p, d, m, 4.9).0.is_empty());
         }
     }
 

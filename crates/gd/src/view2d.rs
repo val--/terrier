@@ -14,7 +14,7 @@ use terrier_sim::{Activity, Dir, ObjectKind, Pos};
 
 use crate::bridge::TerrierSim;
 use crate::slice::{self, CELL_PX};
-use crate::{dict, dir_vector, ramp_vector, to_v3i};
+use crate::{dict, pick_dict};
 
 const CELL: f32 = CELL_PX as f32;
 const MARKER: Color = Color::from_rgba(1.0, 0.5, 0.05, 0.55);
@@ -198,18 +198,6 @@ impl TerrierSlice {
         CELL
     }
 
-    /// The shown level: `TerrierSim.view_level`, which both views share.
-    #[func]
-    fn level(&self) -> i32 {
-        self.sim.bind().view_level()
-    }
-
-    /// Shows another level (in both views), clamped to the world's height.
-    #[func]
-    fn set_level(&mut self, level: i32) {
-        self.sim.bind_mut().set_view_level(level);
-    }
-
     /// The cell under a point in this node's coordinates and what the current tool would do
     /// there: `{hit, cell: Vector2i, block: Vector3i, kind, ramp, order_rise, depth, dig_error}`.
     /// The block is the one a click there orders on: the cell's wall, else the block below it.
@@ -224,26 +212,14 @@ impl TerrierSlice {
         let Some(block) = slice::seen_block(bridge.sim().world(), level, cell.x, cell.y) else {
             return dict(&[("hit", false.to_variant())]);
         };
-        let (order, check) = bridge.tool_order(block);
-        let kind = format!("{:?}", bridge.sim().world().get(block));
-        let ramp = ramp_vector(bridge.sim().world(), block);
-        let error = check.err();
-        dict(&[
-            ("hit", true.to_variant()),
-            ("cell", cell.to_variant()),
-            ("block", to_v3i(block).to_variant()),
-            ("kind", kind.to_variant()),
-            ("ramp", ramp.to_variant()),
-            (
-                "order_rise",
-                order.ramp().map_or(Vector3i::ZERO, dir_vector).to_variant(),
-            ),
-            ("depth", (level - block.y).to_variant()),
-            (
-                "dig_error",
-                error.map_or(String::new(), |e| e.to_string()).to_variant(),
-            ),
-        ])
+        pick_dict(
+            &mut bridge,
+            block,
+            &[
+                ("cell", cell.to_variant()),
+                ("depth", (level - block.y).to_variant()),
+            ],
+        )
     }
 
     /// Highlights a cell in `color`, or nothing when `on` is false; with a wedge pointing up the

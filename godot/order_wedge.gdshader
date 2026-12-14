@@ -1,10 +1,11 @@
-// A queued ramp order's marker (main.gd _refresh_markers): the wedge of the ramp to come, over the
-// real world, where the block it is carved from still stands. Plain depth testing would hide it
-// inside that block, and drawing it on top of everything would show it through the terrain in
-// front. So each fragment is depth-tested where its view ray enters the cells the order clears
-// (`box_min` to `box_max`: the target, and the block above when the order clears it): those
-// cells' own faces no longer hide it, anything in front of them still does. The camera is
-// orthographic, so every view ray runs along the camera's axis. Unshaded, no depth write.
+// A queued ramp order's marker (main.gd _refresh_markers): the wedge of the ramp to come
+// (TerrierView.ramp_wedge), over the real world, where the block it is carved from still stands.
+// Plain depth testing would hide it inside that block, and drawing it on top of everything would
+// show it through the terrain in front. So each fragment is depth-tested where its view ray
+// enters the cells the order clears (`box_min` to `box_max`: the target, and the block above when
+// the order clears it): those cells' own faces no longer hide it, anything in front of them still
+// does. The camera is orthographic, so every view ray runs along the camera's axis. Unshaded, no
+// depth write.
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
 

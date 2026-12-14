@@ -116,7 +116,7 @@ func run() -> bool:
 	main.map_camera.position = (Vector2(floor_block.x, floor_block.z) + Vector2(0.5, 0.5)) * main.slice.cell_size()
 	main.map_camera.set_zoom_level(4.0)
 	await kit.park_mouse()
-	if main.slice.level() != tunnel:
+	if main.sim.view_level() != tunnel:
 		return kit.fail("level shots: the map does not show the 3D view's level")
 	await kit.shot("29g_map_same_level")
 	if not await kit.pick_tool(KEY_2):

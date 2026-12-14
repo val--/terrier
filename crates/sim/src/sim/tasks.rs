@@ -1,0 +1,618 @@
+//! Orders and the colony's task list: the rules an order must pass (`Sim::check_order`), and
+//! the assignment of free tasks to idle dwarves (`Sim::assign`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use super::trap::{changes, do_orders, joined_after, stays_joined, undo_orders, world_after};
+use super::{DigJob, DigStage, DwarfId, Event, Idle, OrderId, Sim, TickReport};
+use crate::path::{MoveKind, PathSearch, Reach, move_between};
+use crate::world::{Block, Dir, HORIZONTAL, Pos, World};
+
+/// What an order does to its target block. Every kind is dug with the pickaxe from a cell a dwarf
+/// can walk to, hit by hit, each block taking its material's hits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OrderKind {
+    /// Removes the block, from a cell next to it where it is at floor, foot or head level.
+    Dig,
+    /// The same, for a floor block only (open air above it): a hole or a channel. A dwarf digs it
+    /// from a neighbouring cell, never from the cell on it (blocks and dwarves do not fall).
+    DigDown,
+    /// Turns a block at a dwarf's foot level into a ramp of its material (`BlockKind::cut_into`:
+    /// grass gives dirt) rising towards the direction, away from him: he works from its low end,
+    /// on the same level (or from a ramp leading up to it), and walks up it afterwards. The block
+    /// above it is dug out first (headroom), as part of the same order.
+    RampUp(Dir),
+    /// Turns a block at a dwarf's floor level into a ramp of its material (`cut_into`) rising
+    /// towards the direction, towards him: he works from its high end, one level up (or from a
+    /// ramp leading down to it), and walks down it afterwards. The block above it is dug out
+    /// first.
+    RampDown(Dir),
+}
+
+impl OrderKind {
+    /// The direction the ramp the order carves rises towards, `None` for digs.
+    pub const fn ramp(self) -> Option<Dir> {
+        match self {
+            OrderKind::RampUp(d) | OrderKind::RampDown(d) => Some(d),
+            OrderKind::Dig | OrderKind::DigDown => None,
+        }
+    }
+}
+
+/// How urgent a task is: 1 (most) to 7 (least), Dwarf Fortress's scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Priority(u8);
+
+impl Priority {
+    pub const MOST: Priority = Priority(1);
+    pub const LEAST: Priority = Priority(7);
+    /// New orders get it.
+    pub const DEFAULT: Priority = Priority(4);
+
+    /// `None` outside 1 to 7.
+    pub const fn new(level: u8) -> Option<Self> {
+        if level >= Self::MOST.0 && level <= Self::LEAST.0 {
+            Some(Self(level))
+        } else {
+            None
+        }
+    }
+
+    pub const fn level(self) -> u8 {
+        self.0
+    }
+}
+
+/// An order in the colony's task list, from when it is given until it is done or fails. A dwarf
+/// reserves it by taking it as his job (`Sim::reserved_by`); at most one dwarf has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Task {
+    pub id: OrderId,
+    pub target: Pos,
+    pub kind: OrderKind,
+    pub priority: Priority,
+}
+
+/// Why a dig order is refused (when given) or abandoned (when started).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DigError {
+    OutOfBounds,
+    NotSolid,
+    /// The bottom layer (y = 0) is bedrock.
+    Undiggable,
+    /// A tree or boulder rests on the block.
+    SupportsObject,
+    /// A ramp rests on the block: dig the ramp first.
+    SupportsRamp,
+    AlreadyOrdered,
+    /// No dwarf can reach a cell next to the block (when taking a task: this dwarf cannot).
+    Unreachable,
+    /// Ramp orders: the block is a ramp already.
+    AlreadyRamp,
+    /// Ramp orders: no cube under the block for the ramp to rest on.
+    NoSupport,
+    /// Ramp orders: the block above (dug out for headroom) carries a tree, a boulder or a ramp.
+    HeadroomBlocked,
+    /// Dig down: the block has no open air above it.
+    NotFloor,
+    /// Ramp orders: no dwarf can stand at the end of the ramp it is carved from (the low end
+    /// for a ramp up, the high end for a ramp down).
+    NoRampSide,
+    /// The order would cut a dwarf off from ground he can walk to now (see `Sim::check_order`).
+    WouldTrap,
+}
+
+impl fmt::Display for DigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            DigError::OutOfBounds => "outside the world",
+            DigError::NotSolid => "nothing to dig there",
+            DigError::Undiggable => "bedrock cannot be dug",
+            DigError::SupportsObject => "something rests on this block",
+            DigError::SupportsRamp => "a ramp rests on this block",
+            DigError::AlreadyOrdered => "already ordered",
+            DigError::Unreachable => "no dwarf can reach it",
+            DigError::AlreadyRamp => "it is a ramp already",
+            DigError::NoSupport => "a ramp needs a solid block under it",
+            DigError::HeadroomBlocked => "something rests on the block above it",
+            DigError::NotFloor => "dig down takes a floor block, with open air above",
+            DigError::NoRampSide => "no dwarf can stand at the end it is carved from",
+            DigError::WouldTrap => "a dwarf would be cut off from ground he can reach now",
+        })
+    }
+}
+
+impl std::error::Error for DigError {}
+
+/// What `plan` reuses from one call to the next within one assignment pass (or one re-plan),
+/// where neither the world, the dwarves' cells nor the task list change, except for tasks that
+/// fail.
+struct Planning {
+    /// A copy of the world: orders are done on it for a check, then undone.
+    scratch: World,
+    /// By task target (no two tasks share one): why its blocks refuse it (`check_blocks`), or
+    /// whether it has `order_spots`, and those not on a block a task changes. Redone when a
+    /// task fails.
+    spots: BTreeMap<Pos, Result<(bool, Vec<Pos>), DigError>>,
+    /// `Sim::designated_blocks`, for `spots`.
+    designated: BTreeSet<Pos>,
+    /// The blocks the orders of the last trap check that passed change, and what they become
+    /// (`changes`): the world with them done traps nobody.
+    safe: Option<BTreeMap<Pos, Block>>,
+    path: PathSearch,
+}
+
+impl Planning {
+    fn new(sim: &Sim) -> Self {
+        Self {
+            designated: sim.designated_blocks().collect(),
+            scratch: sim.world.clone(),
+            spots: BTreeMap::new(),
+            safe: None,
+            path: PathSearch::default(),
+        }
+    }
+
+    /// Why the order's blocks refuse it (`check_blocks`), or whether it has `order_spots`, and
+    /// those free: not on a block a task changes, nor on top of one (he would stand on it while
+    /// it is dug).
+    fn spots(
+        &mut self,
+        world: &World,
+        target: Pos,
+        kind: OrderKind,
+    ) -> Result<(bool, &[Pos]), DigError> {
+        let Self {
+            scratch,
+            designated,
+            ..
+        } = self;
+        let spots = self.spots.entry(target).or_insert_with(|| {
+            check_blocks(world, target, kind)?;
+            let mut undo = Vec::new();
+            do_orders(scratch, &[(target, kind)], &mut undo);
+            let spots = order_spots(world, scratch, target, kind);
+            undo_orders(scratch, &mut undo);
+            let free = (spots.iter().copied())
+                .filter(|q| !designated.contains(q) && !designated.contains(&q.down()))
+                .collect();
+            Ok((!spots.is_empty(), free))
+        });
+        match spots {
+            Ok((any, free)) => Ok((*any, free)),
+            Err(e) => Err(*e),
+        }
+    }
+
+    /// After a task failed: its blocks are free again.
+    fn task_failed(&mut self, sim: &Sim) {
+        self.designated = sim.designated_blocks().collect();
+        self.spots.clear();
+    }
+
+    /// True when doing `others` (the other dwarves' jobs, in dwarf order), then the order, would
+    /// trap a dwarf: the trap rule of `Sim::check_order` over `reaches`. When the world with
+    /// `others` done is the last one found safe, as it is after each task taken, `joined_after`
+    /// looks at the order's own blocks only; the whole check runs when that proves nothing.
+    fn traps(
+        &mut self,
+        others: &[(Pos, OrderKind)],
+        target: Pos,
+        kind: OrderKind,
+        reaches: &[Reach],
+    ) -> bool {
+        let scratch = &mut self.scratch;
+        let mut undo = Vec::new();
+        do_orders(scratch, others, &mut undo);
+        let known_safe = (self.safe.as_ref()).is_some_and(|safe| *safe == changes(scratch, &undo));
+        let own_blocks = match check_blocks(scratch, target, kind) {
+            Ok(()) => order_blocks(scratch, target, kind),
+            Err(_) => Vec::new(),
+        };
+        let touched: Vec<(Pos, bool)> = (own_blocks.iter())
+            .flat_map(|&b| [b.down(), b, b.up()])
+            .map(|t| (t, scratch.is_standable(t)))
+            .collect();
+        do_orders(scratch, &[(target, kind)], &mut undo);
+        let joined = (known_safe && joined_after(scratch, &own_blocks, &touched, reaches)) || {
+            let changed: Vec<Pos> = undo.iter().map(|&(p, _)| p).collect();
+            reaches.iter().all(|r| stays_joined(scratch, &changed, r))
+        };
+        if joined {
+            self.safe = Some(changes(scratch, &undo));
+        }
+        undo_orders(scratch, &mut undo);
+        !joined
+    }
+}
+
+impl Sim {
+    /// The dwarf who took the task, if any.
+    pub fn reserved_by(&self, order: OrderId) -> Option<DwarfId> {
+        self.dwarves
+            .iter()
+            .find(|d| d.job.as_ref().is_some_and(|j| j.order == order))
+            .map(|d| d.id)
+    }
+
+    /// Sets a task's priority; false when there is no such task (done or failed). A dwarf who
+    /// took it keeps it.
+    pub fn set_priority(&mut self, order: OrderId, priority: Priority) -> bool {
+        match self.tasks.iter_mut().find(|t| t.id == order) {
+            Some(task) => {
+                task.priority = priority;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Every block a task will change, reserved or not, with the direction of the ramp it
+    /// becomes (`None` when it is dug out): a ramp order's target, and the block above it while
+    /// that is solid.
+    pub fn designations(&self) -> impl Iterator<Item = (Pos, Option<Dir>)> + '_ {
+        self.tasks.iter().flat_map(move |t| {
+            order_blocks(&self.world, t.target, t.kind)
+                .into_iter()
+                .map(move |p| (p, if p == t.target { t.kind.ramp() } else { None }))
+        })
+    }
+
+    /// Every block with a task, reserved or not.
+    pub fn designated_blocks(&self) -> impl Iterator<Item = Pos> + '_ {
+        self.designations().map(|(p, _)| p)
+    }
+
+    /// Checks a dig order without giving it.
+    pub fn check_dig(&self, target: Pos) -> Result<(), DigError> {
+        self.check_order(target, OrderKind::Dig)
+    }
+
+    /// Checks an order without giving it. Besides the rules of each kind, an order is refused
+    /// when it would trap a dwarf (`DigError::WouldTrap`): for every dwarf, the world after it
+    /// must still let him walk between all the cells he can walk between now that are still
+    /// ground to stand on. That covers "he could not get back to where he is now", digging
+    /// himself into a pocket he already stands in, and digging away the only ground a dwarf has.
+    /// It costs a flood fill of the world with the order done per group of dwarves the order
+    /// touches, usually none (see `joined_nearby`).
+    pub fn check_order(&self, target: Pos, kind: OrderKind) -> Result<(), DigError> {
+        self.check_order_with(target, kind, &self.reaches())
+    }
+
+    /// Same answer as `check_dig`, given `self.reaches()` of this same state.
+    pub fn check_dig_with(&self, target: Pos, reaches: &[Reach]) -> Result<(), DigError> {
+        self.check_order_with(target, OrderKind::Dig, reaches)
+    }
+
+    /// Same answer as `check_order`, given `self.reaches()` of this same state: many checks (hover
+    /// feedback every frame) then cost no path search, and a flood fill only for orders that
+    /// pass every other rule and that `joined_nearby` cannot clear.
+    pub fn check_order_with(
+        &self,
+        target: Pos,
+        kind: OrderKind,
+        reaches: &[Reach],
+    ) -> Result<(), DigError> {
+        check_blocks(&self.world, target, kind)?;
+        let designated: BTreeSet<Pos> = self.designated_blocks().collect();
+        if order_blocks(&self.world, target, kind)
+            .iter()
+            .any(|p| designated.contains(p))
+        {
+            return Err(DigError::AlreadyOrdered);
+        }
+        let (after, changed) = world_after(&self.world, &[(target, kind)]);
+        let spots = order_spots(&self.world, &after, target, kind);
+        if spots.is_empty() && kind.ramp().is_some() {
+            return Err(DigError::NoRampSide);
+        }
+        if !reaches.iter().any(|r| spots.iter().any(|&q| r.contains(q))) {
+            return Err(DigError::Unreachable);
+        }
+        if reaches.iter().all(|r| stays_joined(&after, &changed, r)) {
+            Ok(())
+        } else {
+            Err(DigError::WouldTrap)
+        }
+    }
+
+    /// Queues a dig order, or says why it cannot be done.
+    pub fn order_dig(&mut self, target: Pos) -> Result<OrderId, DigError> {
+        self.order(target, OrderKind::Dig)
+    }
+
+    /// Adds an order to the task list at `Priority::DEFAULT`, or says why it cannot be done
+    /// (`check_order`).
+    pub fn order(&mut self, target: Pos, kind: OrderKind) -> Result<OrderId, DigError> {
+        self.check_order(target, kind)?;
+        let id = OrderId(self.next_order);
+        self.next_order += 1;
+        self.tasks.push(Task {
+            id,
+            target,
+            kind,
+            priority: Priority::DEFAULT,
+        });
+        Ok(id)
+    }
+
+    /// The path dwarf `i` takes to do a task, or why he cannot. `Unreachable` is his alone (no
+    /// free spot to work from where he can walk; another dwarf may have one); any other error
+    /// means nobody can do it now. The task's blocks are checked again (the world may have
+    /// changed since it was ordered). A spot on a block a task changes is not free: he would
+    /// stand on it while it is dug. The trap rule (`check_order`) is checked for every dwarf with
+    /// the other dwarves' jobs done too: they run at the same time, and two orders each harmless
+    /// alone can trap together. `planning` is `Planning::new(self)`, or one kept from an earlier
+    /// call on this same state.
+    fn plan(
+        &self,
+        i: usize,
+        target: Pos,
+        kind: OrderKind,
+        reaches: &[Reach],
+        planning: &mut Planning,
+    ) -> Result<Vec<Pos>, DigError> {
+        let (any_spot, free) = planning.spots(&self.world, target, kind)?;
+        let at = self.dwarves[i].pos;
+        let region = reaches
+            .iter()
+            .find(|r| r.contains(at))
+            .expect("the regions hold every dwarf's cell");
+        // Every spot is beside the target, one level up or down at most: a task he is nowhere near
+        // is out of his reach, whatever its spots.
+        let mut beside = HORIZONTAL
+            .iter()
+            .flat_map(|&(dx, dz)| [-1, 0, 1].map(|dy| target.offset(dx, dy, dz)));
+        if !beside.any(|q| region.contains(q)) {
+            return Err(DigError::Unreachable);
+        }
+        if !any_spot && kind.ramp().is_some() {
+            return Err(DigError::NoRampSide);
+        }
+        let free: Vec<Pos> = (free.iter().copied())
+            .filter(|&q| region.contains(q))
+            .collect();
+        if free.is_empty() {
+            return Err(DigError::Unreachable);
+        }
+        let others: Vec<(Pos, OrderKind)> = (self.dwarves.iter().enumerate())
+            .filter(|&(j, _)| j != i)
+            .filter_map(|(_, d)| d.job.as_ref().map(|job| (job.target, job.kind)))
+            .collect();
+        if planning.traps(&others, target, kind, reaches) {
+            return Err(DigError::WouldTrap);
+        }
+        (planning.path.find(&self.world, at, &free)).ok_or(DigError::Unreachable)
+    }
+
+    /// `plan` outside an assignment pass.
+    pub(super) fn plan_alone(
+        &mut self,
+        i: usize,
+        target: Pos,
+        kind: OrderKind,
+    ) -> Result<Vec<Pos>, DigError> {
+        let reaches = self.take_reaches();
+        let planned = self.plan(i, target, kind, &reaches, &mut Planning::new(self));
+        self.keep_reaches(reaches);
+        planned
+    }
+
+    /// Gives idle dwarves free tasks. Every (idle dwarf, free task) pair is a candidate; they are
+    /// taken in order of priority, then distance, then task and dwarf id (a total order, so the
+    /// same state always gives the same choice), each dwarf and task once. A pair whose dwarf
+    /// cannot reach the task is skipped, so it goes to the next nearest dwarf; a task nobody can
+    /// do any more fails. Needs (sleep, hunger) will add their own candidates for a dwarf, with a
+    /// priority, to the same list.
+    ///
+    /// Distance is the Manhattan distance in blocks from the dwarf's cell to the task's block:
+    /// constant time per pair (50 dwarves by 100 tasks is 5 000 subtractions), where the walking
+    /// cost would take a path search per pair. It never exceeds the walk in moves (a move changes
+    /// x + z by one and y by at most one) and ignores detours; only the pair taken pays for a
+    /// path.
+    pub(super) fn assign(&mut self, report: &mut TickReport) {
+        let idle: Vec<usize> = (0..self.dwarves.len())
+            .filter(|&i| self.dwarves[i].job.is_none() && self.dwarves[i].step.is_none())
+            .collect();
+        if idle.is_empty() {
+            return;
+        }
+        let reserved: BTreeSet<OrderId> = (self.dwarves.iter())
+            .filter_map(|d| d.job.as_ref().map(|j| j.order))
+            .collect();
+        let mut candidates: Vec<(Priority, u32, OrderId, usize, Pos, OrderKind)> = Vec::new();
+        for task in self.tasks.iter().filter(|t| !reserved.contains(&t.id)) {
+            for &i in &idle {
+                let distance = manhattan(self.dwarves[i].pos, task.target);
+                candidates.push((task.priority, distance, task.id, i, task.target, task.kind));
+            }
+        }
+        candidates.sort_unstable_by_key(|&(priority, distance, order, i, ..)| {
+            (priority, distance, order, i)
+        });
+        let mut reaches = None;
+        let mut planning = None;
+        let mut busy = vec![false; self.dwarves.len()];
+        let mut settled = BTreeSet::new();
+        for (priority, distance, order, i, target, kind) in candidates {
+            if busy[i] || settled.contains(&order) {
+                continue;
+            }
+            if reaches.is_none() {
+                reaches = Some(self.take_reaches());
+            }
+            let reaches = reaches.as_deref().expect("set just above");
+            let planning = planning.get_or_insert_with(|| Planning::new(self));
+            match self.plan(i, target, kind, reaches, planning) {
+                Ok(path) => {
+                    busy[i] = true;
+                    settled.insert(order);
+                    let dwarf = &mut self.dwarves[i];
+                    report.events.push(Event::OrderStarted {
+                        order,
+                        dwarf: dwarf.id,
+                    });
+                    dwarf.job = Some(DigJob {
+                        order,
+                        target,
+                        kind,
+                        priority,
+                        distance,
+                        stage: DigStage::Walking { path: path.into() },
+                    });
+                }
+                Err(DigError::Unreachable) => {}
+                Err(reason) => {
+                    settled.insert(order);
+                    self.fail_task(order, reason, report);
+                    planning.task_failed(self);
+                }
+            }
+        }
+        if let Some(reaches) = reaches {
+            self.keep_reaches(reaches);
+        }
+        let free_left = (self.tasks.iter()).any(|t| self.reserved_by(t.id).is_none());
+        for i in idle.into_iter().filter(|&i| !busy[i]) {
+            self.dwarves[i].idle = if free_left {
+                Idle::NoneReachable
+            } else {
+                Idle::NoTask
+            };
+        }
+    }
+
+    fn task(&self, order: OrderId) -> &Task {
+        (self.tasks.iter())
+            .find(|t| t.id == order)
+            .expect("a reserved or candidate task is in the list")
+    }
+
+    /// Takes a task off the list as failed.
+    pub(super) fn fail_task(&mut self, order: OrderId, reason: DigError, report: &mut TickReport) {
+        let target = self.task(order).target;
+        self.tasks.retain(|t| t.id != order);
+        report.events.push(Event::OrderFailed {
+            order,
+            target,
+            reason,
+        });
+    }
+}
+
+fn manhattan(a: Pos, b: Pos) -> u32 {
+    a.x.abs_diff(b.x) + a.y.abs_diff(b.y) + a.z.abs_diff(b.z)
+}
+
+/// The rules on the blocks an order changes, whoever does it.
+pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Result<(), DigError> {
+    match kind {
+        OrderKind::Dig => check_target(world, target),
+        OrderKind::DigDown => {
+            check_target(world, target)?;
+            if world.is_air(target.up()) {
+                Ok(())
+            } else {
+                Err(DigError::NotFloor)
+            }
+        }
+        OrderKind::RampUp(_) | OrderKind::RampDown(_) => {
+            if !world.in_bounds(target) {
+                return Err(DigError::OutOfBounds);
+            }
+            let block = world.block(target);
+            if !block.kind().is_solid() {
+                return Err(DigError::NotSolid);
+            }
+            if block.ramp_dir().is_some() {
+                return Err(DigError::AlreadyRamp);
+            }
+            if target.y == 0 || block.kind().dig_hits().is_none() {
+                return Err(DigError::Undiggable);
+            }
+            if !world.is_full(target.down()) {
+                return Err(DigError::NoSupport);
+            }
+            if world.object_at(target.up()).is_some() {
+                return Err(DigError::SupportsObject);
+            }
+            let head = target.up();
+            if world.get(head).is_solid()
+                && (world.object_at(head.up()).is_some() || world.ramp(head.up()).is_some())
+            {
+                return Err(DigError::HeadroomBlocked);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn check_target(world: &World, target: Pos) -> Result<(), DigError> {
+    if !world.in_bounds(target) {
+        return Err(DigError::OutOfBounds);
+    }
+    let kind = world.get(target);
+    if !kind.is_solid() {
+        return Err(DigError::NotSolid);
+    }
+    if target.y == 0 || kind.dig_hits().is_none() {
+        return Err(DigError::Undiggable);
+    }
+    if world.object_at(target.up()).is_some() {
+        return Err(DigError::SupportsObject);
+    }
+    if world.ramp(target.up()).is_some() {
+        return Err(DigError::SupportsRamp);
+    }
+    Ok(())
+}
+
+/// Cells a dwarf can dig `target` from: horizontally next to it, with the target at
+/// floor level, foot level or head level.
+pub fn dig_spots(world: &World, target: Pos) -> Vec<Pos> {
+    let mut spots = Vec::new();
+    for (dx, dz) in HORIZONTAL {
+        for dy in [0, 1, -1] {
+            let p = target.offset(dx, dy, dz);
+            if world.is_standable(p) {
+                spots.push(p);
+            }
+        }
+    }
+    spots
+}
+
+/// The blocks an order changes, in the order they are worked: a ramp order's headroom (the block
+/// above its target, while solid), then its target.
+pub(super) fn order_blocks(world: &World, target: Pos, kind: OrderKind) -> Vec<Pos> {
+    let mut blocks = Vec::with_capacity(2);
+    if kind.ramp().is_some() && world.get(target.up()).is_solid() {
+        blocks.push(target.up());
+    }
+    blocks.push(target);
+    blocks
+}
+
+/// Cells a dwarf can do an order from, standing there now and still in `after`, the world with
+/// the order done. Digs: `dig_spots`. Ramps: the cell next to the target from which he walks
+/// onto the new ramp afterwards, by its low end for a ramp up (onto it, going up) and by its
+/// high end for a ramp down (onto it, going down); a floor, or a ramp leading on in the same line.
+pub fn order_spots(world: &World, after: &World, target: Pos, kind: OrderKind) -> Vec<Pos> {
+    let (side, onto) = match kind {
+        OrderKind::Dig | OrderKind::DigDown => return dig_spots(world, target),
+        OrderKind::RampUp(rise) => (rise.opposite(), MoveKind::RampUp),
+        OrderKind::RampDown(rise) => (rise, MoveKind::RampDown),
+    };
+    [0, 1, -1]
+        .into_iter()
+        .map(|dy| side.step(target, dy))
+        .filter(|&q| {
+            world.is_standable(q)
+                && after.is_standable(q)
+                && move_between(after, q, target) == Some(onto)
+        })
+        .collect()
+}

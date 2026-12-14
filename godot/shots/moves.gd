@@ -291,6 +291,6 @@ func _plain_floor(cell: Vector3i, objects: Dictionary) -> bool:
 	var size: Vector3i = main.sim.world_size()
 	if cell.x < 1 or cell.z < 1 or cell.x >= size.x - 1 or cell.z >= size.z - 1 or objects.has(cell):
 		return false
-	main.slice.set_level(cell.y)
+	main.sim.set_view_level(cell.y)
 	var hit: Dictionary = main.slice.pick((Vector2(cell.x, cell.z) + Vector2(0.5, 0.5)) * main.slice.cell_size())
 	return hit.hit and hit.depth == 1 and hit.ramp == Vector3i.ZERO
