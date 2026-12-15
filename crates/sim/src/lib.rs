@@ -12,8 +12,8 @@ pub use path::{
     CLIMB_DOWN_TICKS, CLIMB_UP_TICKS, MoveKind, RAMP_DOWN_TICKS, RAMP_UP_TICKS, STEP_TICKS,
 };
 pub use sim::{
-    Activity, BlockChange, DIG_HIT_TICKS, DigError, Dwarf, DwarfId, Event, FixedClock, LoadError,
-    Movement, OrderId, OrderKind, Pastime, Priority, SAVE_FORMAT, START_DWARVES, Sim,
+    Activity, BlockChange, ChatPose, DIG_HIT_TICKS, DigError, Dwarf, DwarfId, Event, FixedClock,
+    LoadError, Movement, OrderId, OrderKind, Pastime, Priority, SAVE_FORMAT, START_DWARVES, Sim,
     TICKS_PER_SECOND, Task, TickReport, Why,
 };
 pub use world::{

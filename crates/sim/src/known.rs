@@ -4,12 +4,15 @@
 //! The reveal rule. A block is "open" when it is not a full cube (air or a ramp).
 //! - At the start the colony knows the open space joined to the sky (the top layer) or to a
 //!   dwarf's cell, and every block around it (the 26 neighbours of each of its cells).
-//! - When a block is dug or carved, it and the 26 blocks around it become known. An open block
+//! - When a dwarf swings at an order for the first time, and when a block is dug or carved, the
+//!   order's blocks (or the block) and the 26 blocks around each become known. An open block
 //!   among them that was unknown opens onto space nobody had seen (a cavern): all the open space
 //!   joined to it, and the blocks around that space, become known at once (`look_around`).
 //!
 //! So every known open cell has its 26 neighbours known: a dwarf, who only walks known open
-//! cells, never stands next to the unknown, and every block he can work on is known.
+//! cells, never stands next to the unknown, and every block he can work on is known. And from
+//! an order's first swing on, the blocks around it are known too: the block under a ramp, for
+//! one, which may be unknown when it is ordered (the order is then checked again, `Sim`).
 
 use serde::{Deserialize, Serialize};
 

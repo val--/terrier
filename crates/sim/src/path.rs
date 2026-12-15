@@ -1,6 +1,6 @@
 //! Movement on the block grid: which moves a dwarf can make from a cell, what kind each is and
-//! how long it takes, and A* over those durations. Four horizontal directions; a move changes
-//! the level by at most one.
+//! how long it takes, what it costs the path search (`MoveKind::cost`), and A* over those costs.
+//! Four horizontal directions; a move changes the level by at most one.
 //!
 //! - Walk: between two cells whose surfaces meet at the same height (flat floor, or across a
 //!   ramp from side to side).
@@ -26,15 +26,10 @@ pub const RAMP_DOWN_TICKS: u32 = 6;
 /// A one-block climb: reach, pull up, knee on the edge, stand (2 s), and the hop down (1.2 s).
 pub const CLIMB_UP_TICKS: u32 = 20;
 pub const CLIMB_DOWN_TICKS: u32 = 12;
-/// The quickest move of all, for the path search's lower bound.
-const MIN_MOVE_TICKS: u32 = min(
-    min(STEP_TICKS, RAMP_UP_TICKS),
-    min(RAMP_DOWN_TICKS, min(CLIMB_UP_TICKS, CLIMB_DOWN_TICKS)),
-);
-
-const fn min(a: u32, b: u32) -> u32 {
-    if a < b { a } else { b }
-}
+/// What a whole-block climb or drop costs the path search on top of its duration: four flat
+/// steps. A dwarf walks round one, by flat ground or a ramp, when that is at most about four
+/// cells longer, and climbs when it is the only way (`MoveKind::cost`).
+pub const CLIMB_PENALTY: u32 = 4 * STEP_TICKS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MoveKind {
@@ -46,7 +41,15 @@ pub enum MoveKind {
 }
 
 impl MoveKind {
-    /// Duration in ticks, also the move's cost for path finding.
+    pub const ALL: [MoveKind; 5] = [
+        MoveKind::Walk,
+        MoveKind::RampUp,
+        MoveKind::RampDown,
+        MoveKind::ClimbUp,
+        MoveKind::ClimbDown,
+    ];
+
+    /// Duration in ticks.
     pub const fn ticks(self) -> u32 {
         match self {
             MoveKind::Walk => STEP_TICKS,
@@ -59,6 +62,13 @@ impl MoveKind {
 
     pub const fn is_climb(self) -> bool {
         matches!(self, MoveKind::ClimbUp | MoveKind::ClimbDown)
+    }
+
+    /// What the move costs the path search, for every walk (work and free time): its duration,
+    /// plus `CLIMB_PENALTY` for a whole-block climb or drop. So a dwarf takes flat ground first,
+    /// then a ramp (slower uphill than the flat), then a climb.
+    pub const fn cost(self) -> u32 {
+        self.ticks() + if self.is_climb() { CLIMB_PENALTY } else { 0 }
     }
 }
 
@@ -162,8 +172,8 @@ fn standing_height(world: &World, cell: Pos) -> f32 {
     world.feet_height(cell, 0.5, 0.5)
 }
 
-/// Quickest path (in ticks) from `start` to any of `goals`, excluding `start`. `Some(vec![])` if
-/// already there.
+/// Cheapest path (by `MoveKind::cost`) from `start` to any of `goals`, excluding `start`.
+/// `Some(vec![])` if already there.
 pub fn find_path(world: &World, start: Pos, goals: &[Pos]) -> Option<Vec<Pos>> {
     PathSearch::default().find(world, start, goals)
 }
@@ -182,6 +192,18 @@ pub struct PathSearch {
 impl PathSearch {
     /// `find_path`, on these arrays.
     pub fn find(&mut self, world: &World, start: Pos, goals: &[Pos]) -> Option<Vec<Pos>> {
+        self.find_by(world, start, goals, MoveKind::cost)
+    }
+
+    /// `find`, with each move costing `cost` (`MoveKind::ticks` gives the routes chosen before
+    /// `MoveKind::cost`; see `Sim::set_route_preference`).
+    pub fn find_by(
+        &mut self,
+        world: &World,
+        start: Pos,
+        goals: &[Pos],
+        cost: fn(MoveKind) -> u32,
+    ) -> Option<Vec<Pos>> {
         if goals.is_empty() || !world.in_bounds(start) {
             return None;
         }
@@ -201,19 +223,24 @@ impl PathSearch {
         }
         self.round += 1;
         let round = self.round;
+        let cheapest = MoveKind::ALL
+            .map(cost)
+            .into_iter()
+            .min()
+            .expect("five kinds");
         let heuristic = |p: Pos| {
             goals
                 .iter()
                 .map(|g| {
-                    // Each move changes x+z by exactly one and y by at most one, and takes at
-                    // least MIN_MOVE_TICKS: admissible.
+                    // Each move changes x+z by exactly one and y by at most one, and costs at
+                    // least `cheapest`: admissible.
                     let horizontal = (g.x - p.x).abs() + (g.z - p.z).abs();
-                    horizontal.max((g.y - p.y).abs()) as u32 * MIN_MOVE_TICKS
+                    horizontal.max((g.y - p.y).abs()) as u32 * cheapest
                 })
                 .min()
                 .expect("goals is not empty")
         };
-        let cost = |s: &Self, i: usize| {
+        let cost_to = |s: &Self, i: usize| {
             if s.rounds[i] == round {
                 s.cost[i]
             } else {
@@ -236,7 +263,7 @@ impl PathSearch {
         )));
 
         while let Some(Reverse((_, g, _, p))) = open.pop() {
-            if g > cost(self, index(p)) {
+            if g > cost_to(self, index(p)) {
                 continue;
             }
             if goals.contains(&p) {
@@ -250,9 +277,9 @@ impl PathSearch {
                 return Some(path);
             }
             for (n, kind) in moves(world, p) {
-                let ng = g + kind.ticks();
+                let ng = g + cost(kind);
                 let ni = index(n);
-                if ng < cost(self, ni) {
+                if ng < cost_to(self, ni) {
                     set(self, ni, ng, index(p) as u32);
                     open.push(Reverse((ng + heuristic(n), ng, ni as u32, n)));
                 }

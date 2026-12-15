@@ -390,10 +390,12 @@ fn mixed_orders(sim: &mut Sim, n: usize) -> Vec<OrderId> {
 }
 
 /// One scripted game: mixed orders at ticks 0 and 200, a third of the second batch made most
-/// urgent, 500 ticks. The hash of every event and of the final save.
-fn scripted_game(seed: u64, dwarves: usize, free_time: bool) -> u64 {
+/// urgent, 500 ticks. The hash of every event and of the final save. `routes`: route
+/// preference on (`Sim::set_route_preference`).
+fn scripted_game(seed: u64, dwarves: usize, free_time: bool, routes: bool) -> u64 {
     let mut sim = Sim::with_dwarves(seed, dwarves);
     sim.set_free_time(free_time);
+    sim.set_route_preference(routes);
     let mut h = 0xcbf2_9ce4_8422_2325;
     for t in 0..500 {
         if t == 0 || t == 200 {
@@ -428,43 +430,75 @@ fn as_format_5(save: &str) -> String {
 
 const SCRIPTED: [(u64, usize); 6] = [(1, 1), (7, 3), (42, 3), (5, 12), (42, 20), (99, 50)];
 
-/// Work logic is what it was before free time: with free time off, these scripted games end in
-/// the state and events recorded at bbfb32d (unchanged since: the assignment rework that came
-/// after it changed no outcome). The hashes include dwarf names: the last four were re-recorded
-/// once when the first name changed from "Urist" to "Halvar" (a2795f2 passes with the bbfb32d
-/// values). Never update these otherwise: they pin the work rules.
+/// Work logic is what it was before free time and route preference: with both off, these
+/// scripted games end in the state and events recorded at bbfb32d (unchanged since: the
+/// assignment rework that came after it changed no outcome). The hashes include dwarf names: the
+/// last four were re-recorded once when the first name changed from "Urist" to "Halvar"
+/// (a2795f2 passes with the bbfb32d values). The fifth, (42, 20), was re-recorded once more when
+/// an order's first swing began to reveal what is around it: a plain dig at (12, 4, 25), on a
+/// corner of seed 42's cavern, finds it at its first swing (tick 218) instead of its last (tick
+/// 230), and nothing else in that game changes; no other game touches a cavern. Never update
+/// these otherwise: they pin the work rules, and that route preference changed which way a dwarf
+/// walks and nothing else.
 #[test]
-fn with_free_time_off_assignment_outcomes_match_the_ones_recorded_before_it() {
+fn with_free_time_and_route_preference_off_outcomes_match_the_ones_recorded_before_them() {
     let got: Vec<u64> = SCRIPTED
         .iter()
-        .map(|&(s, n)| scripted_game(s, n, false))
+        .map(|&(s, n)| scripted_game(s, n, false, false))
         .collect();
     let recorded: [u64; 6] = [
         0x0bc4_2dba_db4d_81e6,
         0x8c2c_8862_3e36_f38c,
         0xc268_9be9_2a3e_2e44,
         0x13c4_e6e8_6a47_42a2,
-        0x3929_624b_8c7d_cce6,
+        0xa4c9_e5ba_c305_b124,
         0xfd8c_6486_c0dc_f918,
     ];
     assert_eq!(got, recorded, "{got:#x?}");
 }
 
-/// The same games with free time on (the game's setting), recorded when free time came. A
-/// deliberate change to what dwarves do updates the hashes.
+/// The same games with free time off and route preference on (the game's setting): recorded
+/// when walks began to prefer flat ground, then ramps, over whole-block climbs (route
+/// preference, the change after bc27d3e); (42, 20) re-recorded when an order's first swing began
+/// to reveal what is around it, for the cavern found earlier (see above). A deliberate change to
+/// work or routes updates them.
+#[test]
+fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
+    let got: Vec<u64> = SCRIPTED
+        .iter()
+        .map(|&(s, n)| scripted_game(s, n, false, true))
+        .collect();
+    let recorded: [u64; 6] = [
+        0x99e3_04d3_997a_6889,
+        0x1675_7601_3083_bcc0,
+        0x04b5_f46b_2b05_2803,
+        0xe0ab_653c_8a5f_d3a5,
+        0x3e4a_a961_e2a8_39de,
+        0x0ced_1f2c_a247_2d91,
+    ];
+    assert_eq!(got, recorded, "{got:#x?}");
+}
+
+/// The same games with free time and route preference on (the game's setting). Recorded when
+/// free time came, re-recorded for route preference and the free-time rules that came with it
+/// (flat spots only, chats side by side in a pose; the change after bc27d3e): before those
+/// rules, with route preference off, the earlier values still came out); (42, 20) re-recorded
+/// when an order's first swing began to reveal what is around it: a plain dig at (12, 4, 24)
+/// finds seed 42's cavern at its first swing (tick 234) instead of its last (tick 246), nothing
+/// else changes. A deliberate change to what dwarves do updates the hashes.
 #[test]
 fn assignment_outcomes_match_the_recorded_ones() {
     let got: Vec<u64> = SCRIPTED
         .iter()
-        .map(|&(s, n)| scripted_game(s, n, true))
+        .map(|&(s, n)| scripted_game(s, n, true, true))
         .collect();
     let recorded: [u64; 6] = [
-        0x1d7e_acf7_bb5e_cd8b,
-        0xf716_9ad9_f931_552a,
-        0x8181_3cde_39f3_eb0d,
-        0xa08a_7325_a469_fb0d,
-        0xd4a3_246f_1644_5097,
-        0x76f6_5c27_b4fa_8ffd,
+        0xdabe_3ee3_0781_f31d,
+        0xbac5_cc03_c698_afd3,
+        0xd536_370b_da4e_2481,
+        0xdcdd_93c2_a4d7_0df8,
+        0x1fed_fad3_3f6e_9721,
+        0x405a_efcf_1c08_46fd,
     ];
     assert_eq!(got, recorded, "{got:#x?}");
 }

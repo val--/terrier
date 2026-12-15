@@ -3,15 +3,18 @@ extends RefCounted
 ## on the untouched seed-42 world), at the play zoom (the dwarf about 80 px tall): the surface at
 ## game start, whole world (c); a trench one block deep is dug by a cavern that lies three levels
 ## under the meadow (seed 42: its top at y = 3 under (13..15, 27..29)); the level cut at y = 3,
-## across the cavern, before it is found (a, plain rock); then the trench's floor is dug down,
-## the dig opens onto the cavern, and the same view right after (b, with the HUD message). Saved
-## as `<name>.png` and all of them on `sheet.png`. Fails if the cavern is not found by that dig.
+## across the cavern, before it is found (a, plain rock); then a ramp down is ordered into the
+## trench's floor, over the cavern: its first swing finds the cavern, and the order is dropped,
+## nothing solid under it; the same view right after (b, with the HUD message). Saved as
+## `<name>.png` and all of them on `sheet.png`. Fails if the cavern is not found by that order
+## or the order is not dropped for it.
 
 const ShotKit := preload("res://shots/kit.gd")
 const PLAY_ZOOM := 10.4
 const FAST := 4.0
 ## Seed 42: the trench cells' floor blocks (surface level 6), and the block under the first,
-## whose dig opens onto the cavern below it.
+## the cavern under it: the ramp down is carved there, rising towards the second (+x), from where
+## the dwarf works it.
 const TRENCH: Array[Vector3i] = [Vector3i(15, 5, 28), Vector3i(14, 5, 28)]
 const OPENING := Vector3i(14, 4, 28)
 const CAVERN_LEVEL := 3
@@ -46,23 +49,25 @@ func run() -> bool:
 	await _centre(CENTRE)
 	await _shot("a_cut_before_discovery")
 
-	if not await kit.pick_tool(KEY_4):
+	if not await kit.pick_tool(KEY_2):
 		return false
-	var error: String = main.sim.order(OPENING, Vector3i.ZERO)
+	var error: String = main.sim.order(OPENING, Vector3i(1, 0, 0))
 	if not error.is_empty():
-		return kit.fail("unknown shots: dig down at %s refused: %s" % [OPENING, error])
+		return kit.fail("unknown shots: ramp down at %s refused: %s" % [OPENING, error])
 	main._refresh_markers()
 	await kit.park_mouse()
 	Engine.time_scale = FAST
 	var start := Time.get_ticks_msec()
-	while not main.message.text.begins_with("Discovery: "):
+	while not main.message.text.begins_with("Order dropped: "):
 		if Time.get_ticks_msec() - start > 60000:
 			Engine.time_scale = 1.0
-			return kit.fail("unknown shots: no cavern found by the dig at %s (message: %s)" % [
+			return kit.fail("unknown shots: the ramp down at %s was not dropped (message: %s)" % [
 				OPENING, main.message.text])
 		await kit.node.get_tree().process_frame
 	Engine.time_scale = 1.0
 	print("shots: unknown, %s" % main.message.text)
+	if not main.message.text.ends_with("a cavern below") or main.sim.ramp_at(OPENING) != Vector3i.ZERO:
+		return kit.fail("unknown shots: the ramp down at %s was not dropped for the cavern" % OPENING)
 	await kit.seconds(0.5)  # the rebuilt chunks and caps, the message still up
 	await _shot("b_cut_after_discovery")
 	await _level(-1)

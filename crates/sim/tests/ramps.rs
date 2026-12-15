@@ -224,7 +224,7 @@ fn ramps_cut_off_no_ground() {
 }
 
 #[test]
-fn paths_are_the_quickest_in_ticks() {
+fn paths_are_the_cheapest_by_move_cost() {
     // Plain Dijkstra over the same moves: the search's answer costs exactly as much.
     let g = generate(42, DEFAULT_SIZE);
     let w = &g.world;
@@ -234,7 +234,7 @@ fn paths_are_the_quickest_in_ticks() {
             .map(|&n| {
                 let k = move_between(w, at, n).unwrap();
                 at = n;
-                k.ticks()
+                k.cost()
             })
             .sum()
     };
@@ -247,7 +247,7 @@ fn paths_are_the_quickest_in_ticks() {
         best.insert(p, c);
         for (n, k) in moves(w, p) {
             if !best.contains_key(&n) {
-                open.push(Reverse((c + k.ticks(), n)));
+                open.push(Reverse((c + k.cost(), n)));
             }
         }
     }
@@ -259,7 +259,7 @@ fn paths_are_the_quickest_in_ticks() {
         assert_eq!(
             cost_of(g.spawn, &path),
             c,
-            "path to {goal:?} is not the quickest"
+            "path to {goal:?} is not the cheapest"
         );
         ramp_paths += kinds(w, g.spawn, &path)
             .iter()
@@ -372,7 +372,7 @@ fn one_block_steps_are_climbed_without_a_ramp_and_walked_with_one() {
 }
 
 #[test]
-fn ramp_is_taken_when_cheaper_than_climbing_and_not_when_it_is_far() {
+fn a_ramp_is_preferred_over_a_climb_unless_it_is_far() {
     let w = ramp_world(0);
     // In front of the ramp: up it (2 ramp moves) beats going round to climb the step beside it.
     let start = Pos::new(4, 3, 0);
@@ -381,10 +381,91 @@ fn ramp_is_taken_when_cheaper_than_climbing_and_not_when_it_is_far() {
         kinds(&w, start, &path),
         vec![MoveKind::RampUp, MoveKind::RampUp]
     );
-    // Beside it: one climb beats walking round onto the ramp's foot and back along the top.
+    // Beside it: round by the ramp's foot and back along the top (48 ticks), not the quicker
+    // climb straight up (20 ticks), and the same way down.
     let start = Pos::new(5, 3, 1);
+    let up = vec![
+        MoveKind::Walk,
+        MoveKind::Walk,
+        MoveKind::RampUp,
+        MoveKind::RampUp,
+        MoveKind::Walk,
+    ];
     let path = find_path(&w, start, &[Pos::new(6, 4, 1)]).unwrap();
+    assert_eq!(kinds(&w, start, &path), up);
+    let back = find_path(&w, Pos::new(6, 4, 1), &[start]).unwrap();
+    assert_eq!(
+        kinds(&w, Pos::new(6, 4, 1), &back),
+        vec![
+            MoveKind::Walk,
+            MoveKind::RampDown,
+            MoveKind::RampDown,
+            MoveKind::Walk,
+            MoveKind::Walk
+        ]
+    );
+    // Seven rows from it, the detour is too long: he climbs.
+    let start = Pos::new(5, 3, 7);
+    let path = find_path(&w, start, &[Pos::new(6, 4, 7)]).unwrap();
     assert_eq!(kinds(&w, start, &path), vec![MoveKind::ClimbUp]);
+}
+
+/// 16 x 8 x 16, floor at y = 3, and a one-block ridge on it at x = 8 over rows 0 to `last`.
+fn ridge_world(last: i32) -> World {
+    let mut w = step_world();
+    for z in 0..16 {
+        for x in 6..16 {
+            w.set(Pos::new(x, 3, z), BlockKind::Air);
+        }
+    }
+    for z in 0..=last {
+        w.set(Pos::new(8, 3, z), BlockKind::Rock);
+    }
+    w
+}
+
+#[test]
+fn a_flat_detour_is_preferred_over_a_climb_when_not_much_longer() {
+    // Over the ridge is 4 moves (48 ticks, two of them climbs); round its end, 8 flat moves (64
+    // ticks): the flat way.
+    let w = ridge_world(1);
+    let (start, goal) = (Pos::new(6, 3, 0), Pos::new(10, 3, 0));
+    let path = find_path(&w, start, &[goal]).unwrap();
+    assert_eq!(path.len(), 8);
+    assert!(kinds(&w, start, &path).iter().all(|&k| k == MoveKind::Walk));
+    // Round a longer ridge, 16 moves: over it.
+    let w = ridge_world(5);
+    let path = find_path(&w, start, &[goal]).unwrap();
+    assert_eq!(
+        kinds(&w, start, &path),
+        vec![
+            MoveKind::Walk,
+            MoveKind::ClimbUp,
+            MoveKind::ClimbDown,
+            MoveKind::Walk
+        ]
+    );
+}
+
+#[test]
+fn a_climb_is_taken_when_it_is_the_only_way() {
+    // The ridge spans the world: the only way across climbs it, up and down.
+    let w = ridge_world(15);
+    let (start, goal) = (Pos::new(6, 3, 4), Pos::new(10, 3, 4));
+    let path = find_path(&w, start, &[goal]).unwrap();
+    assert_eq!(
+        kinds(&w, start, &path),
+        vec![
+            MoveKind::Walk,
+            MoveKind::ClimbUp,
+            MoveKind::ClimbDown,
+            MoveKind::Walk
+        ]
+    );
+    // And a step with no ramp is climbed.
+    let w = step_world();
+    let path = find_path(&w, Pos::new(5, 3, 4), &[Pos::new(6, 4, 4)]).unwrap();
+    assert_eq!(kinds(&w, Pos::new(5, 3, 4), &path), vec![MoveKind::ClimbUp]);
 }
 
 #[test]

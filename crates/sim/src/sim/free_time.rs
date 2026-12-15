@@ -8,6 +8,11 @@
 //!    with the weights of `PASTIMES` from the colony's own random stream. Everything to tune
 //!    is in the constants below.
 //!
+//! A dwarf on free time keeps off slopes: he walks to, rests and chats on flat cells only, and
+//! one who becomes free on a ramp first walks off it to the nearest flat cell (he stays when
+//! there is none nearby). Two free dwarves side by side, on flat ground on one level, nearly
+//! always chat, face to face or shoulder to shoulder (`ChatPose`).
+//!
 //! Choosing costs a walk over the few cells around the dwarf, a few times a minute per dwarf;
 //! nothing here searches a path every tick.
 
@@ -15,17 +20,19 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
-use super::{DwarfId, Event, Sim, Step, TickReport};
-use crate::path::{move_between, moves};
-use crate::world::{Pos, World};
+use super::{Dwarf, DwarfId, Event, Sim, Step, TickReport};
+use crate::path::{MoveKind, move_between, moves};
+use crate::world::{Dir, Pos, World};
 use crate::worldgen::Rng;
 
 /// How often each pastime is drawn, among those he can do now: chat needs a free dwarf next to
-/// him, join one within `WANDER_STEPS` cells. A wander or a join with nowhere to go rests.
+/// him (`Sim::can_chat`), join one within `WANDER_STEPS` cells. A wander or a join with nowhere
+/// to go rests. Chat outweighs the others together three times over: two free dwarves side by
+/// side nearly always chat.
 const PASTIMES: [(Kind, u32); 4] = [
     (Kind::Wander, 4),
     (Kind::Join, 2),
-    (Kind::Chat, 3),
+    (Kind::Chat, 27),
     (Kind::Rest, 3),
 ];
 /// A wander or a join walks this many moves at most.
@@ -60,6 +67,16 @@ pub enum Pastime {
     Rest,
 }
 
+/// How two chatting dwarves stand, drawn when the chat starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChatPose {
+    /// Each looks at the other.
+    FaceToFace,
+    /// Shoulder to shoulder: both look the same way, across the line joining them, as if at
+    /// something together.
+    SideBySide,
+}
+
 /// A dwarf's free time and his progress in it. Saved with him.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) enum Doing {
@@ -73,10 +90,13 @@ pub(super) enum Doing {
         with: DwarfId,
         path: VecDeque<Pos>,
     },
-    /// Stands facing `with`, who chats with him too, `left` ticks more.
+    /// Stands next to `with`, who chats with him too, `left` ticks more, both in `pose`; he
+    /// looks towards `look`.
     Chat {
         with: DwarfId,
         left: u32,
+        pose: ChatPose,
+        look: Dir,
     },
     Rest {
         left: u32,
@@ -90,6 +110,13 @@ impl Doing {
             Doing::Join { with, .. } => Pastime::Join(with),
             Doing::Chat { with, .. } => Pastime::Chat(with),
             Doing::Rest { .. } => Pastime::Rest,
+        }
+    }
+
+    pub(super) fn chat_pose(&self) -> Option<(ChatPose, Dir)> {
+        match *self {
+            Doing::Chat { pose, look, .. } => Some((pose, look)),
+            _ => None,
         }
     }
 }
@@ -184,9 +211,16 @@ impl Sim {
                 let j = with.0 as usize;
                 self.can_chat(i, j).then(|| self.start_chat(i, j, report))
             }
-            Some(Doing::Chat { with, left }) if left > 1 => Some(Doing::Chat {
+            Some(Doing::Chat {
+                with,
+                left,
+                pose,
+                look,
+            }) if left > 1 => Some(Doing::Chat {
                 with,
                 left: left - 1,
+                pose,
+                look,
             }),
             Some(chat @ Doing::Chat { .. }) => {
                 self.dwarves[i].doing = Some(chat);
@@ -218,10 +252,17 @@ impl Sim {
     /// they exist, go here, before free time.
     fn choose(&mut self, i: usize, report: &mut TickReport) -> Doing {
         let at = self.dwarves[i].pos;
+        if !self.flat(at) {
+            // Off the slope first, to the nearest flat cell; with none nearby, he stays.
+            if let Some(path) = self.walk_to(i, |_, _| true) {
+                return Doing::Wander { path, pause: 1 };
+            }
+        }
         let others = || (0..self.dwarves.len()).filter(move |&j| j != i);
         let next_door: Vec<usize> = others().filter(|&j| self.can_chat(i, j)).collect();
         let farther: Vec<usize> = others()
             .filter(|&j| self.settled(j) && !next_door.contains(&j))
+            .filter(|&j| self.flat(self.dwarves[j].pos))
             .filter(|&j| chebyshev(at, self.dwarves[j].pos) <= WANDER_STEPS)
             .collect();
         let can = |kind: Kind| match kind {
@@ -247,9 +288,7 @@ impl Sim {
             Kind::Join => {
                 let j = farther[self.free.below(farther.len())];
                 let goal = self.dwarves[j].pos;
-                if let Some(path) =
-                    self.walk_to(i, |p, world| move_between(world, p, goal).is_some())
-                {
+                if let Some(path) = self.walk_to(i, |p, _| side_by_side(p, goal).is_some()) {
                     let with = self.dwarves[j].id;
                     return Doing::Join { with, path };
                 }
@@ -280,22 +319,54 @@ impl Sim {
             }
     }
 
-    /// True when dwarf `j` is settled and one move away from dwarf `i`.
+    /// True when dwarf `j` is settled and next to dwarf `i`: on the next cell along x or z, on
+    /// the same level, both cells flat.
     fn can_chat(&self, i: usize, j: usize) -> bool {
         let (a, b) = (self.dwarves[i].pos, self.dwarves[j].pos);
-        let beside = (a.x - b.x).abs() + (a.z - b.z).abs() == 1 && (a.y - b.y).abs() <= 1;
-        i != j && beside && self.settled(j) && move_between(&self.world, a, b).is_some()
+        i != j && side_by_side(a, b).is_some() && self.flat(a) && self.flat(b) && self.settled(j)
     }
 
-    /// Dwarves `i` and `j` chat, `j` leaving what he did; counted, and told as an event.
+    /// A cell with no ramp in it: where a free dwarf stands.
+    fn flat(&self, p: Pos) -> bool {
+        self.world.ramp(p).is_none()
+    }
+
+    /// Dwarves `i` and `j`, side by side (`can_chat`), chat, `j` leaving what he did; counted,
+    /// and told as an event. The pose, and for a side-by-side one the way both look, are drawn.
     /// Returns `i`'s side of it.
     fn start_chat(&mut self, i: usize, j: usize, report: &mut TickReport) -> Doing {
         let left = self.free.ticks(CHAT_TICKS);
         let (a, b) = (self.dwarves[i].id, self.dwarves[j].id);
-        self.dwarves[j].doing = Some(Doing::Chat { with: a, left });
+        let towards = side_by_side(self.dwarves[i].pos, self.dwarves[j].pos)
+            .expect("chatting dwarves stand side by side");
+        let (pose, mine, theirs) = if self.free.below(2) == 0 {
+            (ChatPose::FaceToFace, towards, towards.opposite())
+        } else {
+            let across = match towards {
+                Dir::PlusX | Dir::MinusX => Dir::PlusZ,
+                Dir::PlusZ | Dir::MinusZ => Dir::PlusX,
+            };
+            let look = if self.free.below(2) == 0 {
+                across
+            } else {
+                across.opposite()
+            };
+            (ChatPose::SideBySide, look, look)
+        };
+        self.dwarves[j].doing = Some(Doing::Chat {
+            with: a,
+            left,
+            pose,
+            look: theirs,
+        });
         *self.free.chats.entry((a.min(b), a.max(b))).or_insert(0) += 1;
         report.events.push(Event::ChatStarted { a, b });
-        Doing::Chat { with: b, left }
+        Doing::Chat {
+            with: b,
+            left,
+            pose,
+            look: mine,
+        }
     }
 
     /// A walk to a random cell near dwarf `i` that stays near the group: within `GROUP_RADIUS`
@@ -312,35 +383,46 @@ impl Sim {
         }
         let group = |p: Pos| anchors.iter().map(|&a| chebyshev(p, a)).min();
         let here = group(at);
-        let cells = nearby(&self.world, at);
+        let near = self.nearby(at);
         let taken = self.taken_cells();
-        let fits: Vec<usize> = (1..cells.len())
-            .filter(|&k| self.free_spot(cells[k].0, &taken))
+        let fits: Vec<usize> = (1..near.cells.len())
+            .filter(|&k| self.free_spot(near.cells[k], &taken))
             .filter(|&k| {
-                let near = group(cells[k].0);
-                near <= Some(GROUP_RADIUS) || near < here
+                let close = group(near.cells[k]);
+                close <= Some(GROUP_RADIUS) || close < here
             })
             .collect();
         if fits.is_empty() {
             return None;
         }
         let k = fits[self.free.below(fits.len())];
-        Some(path_to(&cells, k))
+        Some(near.path_to(k))
     }
 
     /// A walk to the nearest free spot (`free_spot`) near dwarf `i` that passes `goal`.
     fn walk_to(&self, i: usize, goal: impl Fn(Pos, &World) -> bool) -> Option<VecDeque<Pos>> {
-        let cells = nearby(&self.world, self.dwarves[i].pos);
+        let near = self.nearby(self.dwarves[i].pos);
         let taken = self.taken_cells();
-        (1..cells.len())
-            .find(|&k| self.free_spot(cells[k].0, &taken) && goal(cells[k].0, &self.world))
-            .map(|k| path_to(&cells, k))
+        (1..near.cells.len())
+            .find(|&k| self.free_spot(near.cells[k], &taken) && goal(near.cells[k], &self.world))
+            .map(|k| near.path_to(k))
     }
 
-    /// A cell a free dwarf may walk to: it and the block under it known, neither changed by a
-    /// task (he would have to step off), and not `taken`.
+    /// `Nearby` `at`, its walks weighed as every walk is (`Sim::set_route_preference`).
+    fn nearby(&self, at: Pos) -> Nearby {
+        let cost: fn(MoveKind) -> u32 = if self.plain_routes {
+            |_| 1
+        } else {
+            MoveKind::cost
+        };
+        Nearby::new(&self.world, at, cost)
+    }
+
+    /// A cell a free dwarf may walk to: flat, it and the block under it known, neither changed
+    /// by a task (he would have to step off), and not `taken`.
     fn free_spot(&self, p: Pos, taken: &Taken) -> bool {
-        self.known.contains(p)
+        self.flat(p)
+            && self.known.contains(p)
             && self.known.contains(p.down())
             && !taken.designated.contains(&p)
             && !taken.designated.contains(&p.down())
@@ -367,42 +449,85 @@ struct Taken {
 
 /// The cells at most `WANDER_STEPS` moves from `start`, breadth first in `moves` order, `start`
 /// first: the pathing's own moves, so never a drop or a climb it would not take, and never into
-/// unknown blocks (they are rock in the colony's world). Each comes with the index of the cell
-/// it is reached from (`usize::MAX` for `start`).
-fn nearby(world: &World, start: Pos) -> Vec<(Pos, usize)> {
-    const SIDE: usize = 2 * WANDER_STEPS as usize + 1;
-    let mut seen = [false; SIDE * SIDE * SIDE];
-    let offset = |d: i32| (d + WANDER_STEPS) as usize;
-    let index = |p: Pos| {
-        (offset(p.y - start.y) * SIDE + offset(p.z - start.z)) * SIDE + offset(p.x - start.x)
-    };
-    seen[index(start)] = true;
-    let mut cells = vec![(start, usize::MAX)];
-    let mut depth = vec![0];
-    let mut next = 0;
-    while next < cells.len() {
-        if depth[next] < WANDER_STEPS {
-            for (q, _) in moves(world, cells[next].0) {
-                // A move changes each coordinate by one at most: q is in `seen`.
-                if !std::mem::replace(&mut seen[index(q)], true) {
-                    cells.push((q, next));
-                    depth.push(depth[next] + 1);
+/// unknown blocks (they are rock in the colony's world). The walk to each (`path_to`) is the
+/// cheapest by the move costs given among those of at most `WANDER_STEPS` moves.
+struct Nearby {
+    cells: Vec<Pos>,
+    /// For each move of the walks, `WANDER_STEPS` rows of one entry per cell: in row `r`, the
+    /// cell the cheapest walk of at most `r + 1` moves comes from, `STAY` when it is the one of
+    /// at most `r` moves.
+    came: Vec<u16>,
+}
+
+/// In `Nearby::came`, no cell; also a cell not seen yet while `Nearby::new` looks around.
+const STAY: u16 = u16::MAX;
+
+impl Nearby {
+    fn new(world: &World, start: Pos, cost: fn(MoveKind) -> u32) -> Self {
+        const SIDE: usize = 2 * WANDER_STEPS as usize + 1;
+        // Each cell's index in `cells` (they are fewer than SIDE^3 < STAY).
+        let mut seen = [STAY; SIDE * SIDE * SIDE];
+        let offset = |d: i32| (d + WANDER_STEPS) as usize;
+        let index = |p: Pos| {
+            (offset(p.y - start.y) * SIDE + offset(p.z - start.z)) * SIDE + offset(p.x - start.x)
+        };
+        seen[index(start)] = 0;
+        let mut cells = vec![start];
+        let mut depth = vec![0];
+        // Every move a walk of at most WANDER_STEPS moves can make: (from, to, cost).
+        let mut links = Vec::new();
+        let mut next = 0;
+        while next < cells.len() {
+            if depth[next] < WANDER_STEPS {
+                for (q, kind) in moves(world, cells[next]) {
+                    // A move changes each coordinate by one at most: q is in `seen`.
+                    let slot = &mut seen[index(q)];
+                    if *slot == STAY {
+                        *slot = cells.len() as u16;
+                        cells.push(q);
+                        depth.push(depth[next] + 1);
+                    }
+                    links.push((next as u16, *slot, cost(kind)));
+                }
+            }
+            next += 1;
+        }
+        // One round per move (Bellman-Ford): after row r, `best` holds the cheapest walks of at
+        // most r + 1 moves. Ties keep the walk found first, as the breadth-first order does.
+        let n = cells.len();
+        let mut best = vec![u32::MAX; n];
+        best[0] = 0;
+        let mut came = vec![STAY; WANDER_STEPS as usize * n];
+        for row in came.chunks_mut(n) {
+            let before = best.clone();
+            for &(a, b, c) in &links {
+                let through = before[a as usize].saturating_add(c);
+                if through < best[b as usize] {
+                    best[b as usize] = through;
+                    row[b as usize] = a;
                 }
             }
         }
-        next += 1;
+        Self { cells, came }
     }
-    cells
+
+    /// The walk from the start to cell `k`, the start left out.
+    fn path_to(&self, mut k: usize) -> VecDeque<Pos> {
+        let mut path = VecDeque::new();
+        for row in self.came.chunks(self.cells.len()).rev() {
+            if row[k] != STAY {
+                path.push_front(self.cells[k]);
+                k = row[k] as usize;
+            }
+        }
+        debug_assert_eq!(k, 0, "every cell is reached from the start");
+        path
+    }
 }
 
-/// The walk from `nearby`'s start to its cell `k`, the start left out.
-fn path_to(cells: &[(Pos, usize)], mut k: usize) -> VecDeque<Pos> {
-    let mut path = VecDeque::new();
-    while k != 0 {
-        path.push_front(cells[k].0);
-        k = cells[k].1;
-    }
-    path
+/// The way from `a` to `b` when `b` is the next cell along x or z on the same level.
+fn side_by_side(a: Pos, b: Pos) -> Option<Dir> {
+    Dir::ALL.into_iter().find(|d| d.step(a, 0) == b)
 }
 
 fn chebyshev(a: Pos, b: Pos) -> i32 {
@@ -436,21 +561,46 @@ pub(super) fn check_save(sim: &Sim) -> Result<(), &'static str> {
         let ok = match doing {
             Doing::Wander { path, pause } => path_ok(path) && in_range(*pause, PAUSE_TICKS),
             Doing::Join { with, path } => path_ok(path) && partner_ok(*with),
-            Doing::Chat { with, left } => {
+            Doing::Chat {
+                with,
+                left,
+                pose,
+                look,
+            } => {
                 partner_ok(*with)
                     && in_range(*left, CHAT_TICKS)
                     && sim.dwarves[with.0 as usize].chatting_with() == Some(d.id)
+                    && pose_fits(d.pos, *pose, *look, &sim.dwarves[with.0 as usize])
             }
             Doing::Rest { left } => in_range(*left, REST_TICKS),
         };
         if !ok {
             return Err(
                 "free time out of its bounds: a walk too long or off the world, a duration \
-                 outside its range, or a partner who is not another dwarf chatting back",
+                 outside its range, or a partner who is not another dwarf chatting back, \
+                 side by side in the same pose, the two looks fitting it",
             );
         }
     }
     Ok(())
+}
+
+/// True when a chat of the dwarf at `at` in `pose`, looking towards `look`, fits his partner
+/// `other`'s: side by side, the same pose, and face to face each looking at the other, side by
+/// side both looking the same way across the line joining them.
+fn pose_fits(at: Pos, pose: ChatPose, look: Dir, other: &Dwarf) -> bool {
+    let (Some(towards), Some((other_pose, other_look))) =
+        (side_by_side(at, other.pos), other.chat_pose())
+    else {
+        return false;
+    };
+    other_pose == pose
+        && match pose {
+            ChatPose::FaceToFace => look == towards && other_look == towards.opposite(),
+            ChatPose::SideBySide => {
+                other_look == look && look != towards && look != towards.opposite()
+            }
+        }
 }
 
 /// The chat counts as a list of `[a, b, count]`: JSON keys are strings.

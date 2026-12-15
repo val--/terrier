@@ -10,7 +10,8 @@ extends Node
 ## order tools carving a staircase and a tunnel (carve.gd, 28), then the level cut on them, with
 ## picks through it, a refused trap order and the 2D map on the same level (levels.gd, 29).
 ## Those scenarios film work with free time off (the dwarf stays where his work left him); last,
-## a new game with 3 dwarves on free time, two of them chatting on the 2D map (free_time.gd, 30).
+## a new game with 3 dwarves on free time, two of them chatting, close up in 3D face to face and
+## side by side, then on the 2D map (free_time.gd, 30a, 30b, 30).
 ## Before all of them, on the untouched world, the readability of the level cut in each cut style
 ## (readability.gd, 00); with `--cut-style-sheets=<dir>`, after them, the cut style comparison
 ## scenes (cut_styles.gd). With `--ramp-preview-shots=<dir>`, only the ramp review shots

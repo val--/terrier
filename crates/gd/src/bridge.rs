@@ -406,7 +406,8 @@ impl TerrierSim {
         self.dwarf(index).map_or(Vector3i::ZERO, |d| to_v3i(d.pos))
     }
 
-    /// Horizontal unit direction the dwarf looks at (walking direction or dig target).
+    /// Horizontal unit direction the dwarf looks at (walking direction, dig target, or the way
+    /// the sim has him look in a chat).
     #[func]
     pub fn dwarf_facing(&self, index: i64) -> Vector3 {
         self.dwarf(index)
@@ -654,14 +655,17 @@ impl TerrierSim {
         for (i, d) in dwarves.iter().enumerate() {
             let cur = d.visual_pos(world);
             let v3 = |p: [f32; 3]| Vector3::new(p[0], p[1], p[2]);
-            let look = match (d.job_target(), d.movement(), d.chatting_with()) {
+            let look = match (d.job_target(), d.movement(), d.chat_pose()) {
                 (Some(t), _, _) if d.activity() == Activity::Digging => floor_centre(t) - v3(cur),
                 // Along the move under way; standing, the last facing stays.
                 (_, Some(m), _) => {
                     Vector3::new((m.to.x - m.from.x) as f32, 0.0, (m.to.z - m.from.z) as f32)
                 }
-                // Chatting: towards the other.
-                (_, None, Some(with)) => v3(dwarves[with.0 as usize].visual_pos(world)) - v3(cur),
+                // Chatting: the way the sim has him look, at the other or beside him.
+                (_, None, Some((_, look))) => {
+                    let (dx, dz) = look.delta();
+                    Vector3::new(dx as f32, 0.0, dz as f32)
+                }
                 _ => Vector3::ZERO,
             };
             let flat = Vector3::new(look.x, 0.0, look.z);

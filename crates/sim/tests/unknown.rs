@@ -1,5 +1,6 @@
 //! The hidden underground: what the colony knows, cavern discovery, planning on the known world
-//! only, generated caverns, and the known blocks in saves.
+//! only, orders checked again when their first swing finds a cavern, generated caverns, and the
+//! known blocks in saves.
 
 use std::collections::BTreeSet;
 
@@ -94,16 +95,26 @@ fn a_dig_into_a_cavern_reveals_it_at_once_with_its_cause_and_tasks_reevaluate() 
             order,
         }]
     );
-    let last = reports.last().unwrap();
+    // Found at the first swing, before the hole is dug: the swing looks around the block.
+    let first_swing = reports
+        .iter()
+        .find(|r| r.events.iter().any(|e| matches!(e, Event::DigHit { .. })))
+        .unwrap();
+    assert!(first_swing.events.contains(&found[0]));
+    assert!(matches!(
+        first_swing.events[..],
+        [Event::CavernFound { .. }, Event::DigHit { hit: 1, .. }]
+    ));
     for p in POCKET {
         assert!(sim.known().contains(p));
         assert!(sim.world().is_air(p), "the pocket shows as it is");
-        assert!(last.revealed.contains(&p), "reported for the view");
-        assert!(last.changed_chunks.contains(&World::chunk_of(p)));
+        assert!(first_swing.revealed.contains(&p), "reported for the view");
+        assert!(first_swing.changed_chunks.contains(&World::chunk_of(p)));
     }
     // Its walls are known too (they were rock in the colony's eyes already: not reported).
     assert!(sim.known().contains(Pos::new(10, 3, 2)));
-    assert!(!last.revealed.contains(&Pos::new(10, 4, 2)));
+    assert!(!first_swing.revealed.contains(&Pos::new(10, 4, 2)));
+    assert!(sim.world().is_air(hole), "and the dig went on");
 
     // Tasks see the pocket now. Open its roof, and its far wall is reached through it.
     let roof = sim.order_dig(POCKET[0].up()).unwrap();
@@ -195,4 +206,303 @@ fn saves_keep_what_the_colony_knows() {
         Sim::load_json(&bad.to_string()),
         Err(LoadError::Inconsistent(_))
     ));
+}
+
+/// 16 x 10 x 16, rock up to y = 5 (dwarves stand at y = 6), a plateau two blocks high (y = 6
+/// and 7) from x = 11 on, and open blocks at `caverns`, all two blocks or more from open ground:
+/// unknown at the start, and rock to the planner.
+fn hidden_world(caverns: &[Pos]) -> World {
+    let mut w = World::new(Pos::new(16, 10, 16));
+    for y in 0..8 {
+        for z in 0..16 {
+            for x in 0..16 {
+                if y < 6 || x >= 11 {
+                    w.set(Pos::new(x, y, z), BlockKind::Rock);
+                }
+            }
+        }
+    }
+    for &p in caverns {
+        w.set(p, BlockKind::Air);
+    }
+    w
+}
+
+/// Every block of the box from `a` to `b`, both included.
+fn cuboid(a: Pos, b: Pos) -> Vec<Pos> {
+    (a.y..=b.y)
+        .flat_map(|y| (a.z..=b.z).flat_map(move |z| (a.x..=b.x).map(move |x| Pos::new(x, y, z))))
+        .collect()
+}
+
+const ON_FLAT: Pos = Pos::new(4, 6, 8);
+
+/// Ticks until the task list is empty, at most 1000.
+fn run_tasks(sim: &mut Sim) -> Vec<TickReport> {
+    let mut reports = Vec::new();
+    while !sim.tasks().is_empty() {
+        assert!(reports.len() < 1000, "tasks not done after 1000 ticks");
+        reports.push(sim.tick());
+    }
+    reports
+}
+
+fn all_events(reports: &[TickReport]) -> Vec<Event> {
+    reports
+        .iter()
+        .flat_map(|r| r.events.iter().copied())
+        .collect()
+}
+
+/// The first report with a `CavernFound` or a `DigHit`: the order's first swing.
+fn first_swing(reports: &[TickReport]) -> &TickReport {
+    reports
+        .iter()
+        .find(|r| {
+            (r.events.iter()).any(|e| matches!(e, Event::CavernFound { .. } | Event::DigHit { .. }))
+        })
+        .expect("a swing")
+}
+
+#[test]
+fn a_ramp_down_over_a_hidden_cavern_fails_at_its_first_swing_with_the_cavern_found() {
+    let cavern = cuboid(Pos::new(5, 3, 8), Pos::new(6, 4, 8));
+    let mut sim = Sim::with_world(1, hidden_world(&cavern), &[ON_FLAT]);
+    // The floor block beside the dwarf, rising towards him: two levels under his cell, the
+    // block it would rest on is unknown, so rock to the order's check.
+    let target = Pos::new(5, 5, 8);
+    assert!(!sim.known().contains(target.down()));
+    let order = sim.order(target, OrderKind::RampDown(Dir::MinusX)).unwrap();
+    let reports = run_tasks(&mut sim);
+    let swing = first_swing(&reports);
+    assert_eq!(
+        swing.events,
+        [
+            Event::CavernFound {
+                at: target.down(),
+                blocks: 4,
+                dwarf: DwarfId(0),
+                order,
+            },
+            Event::OrderFailed {
+                order,
+                target,
+                reason: DigError::CavernBelow,
+            },
+        ]
+    );
+    assert_eq!(
+        DigError::CavernBelow.to_string(),
+        "nothing solid under it: a cavern below"
+    );
+    // No hit, no block changed: the block is as it was, the cavern shows.
+    assert!(reports.iter().all(|r| r.changed_blocks.is_empty()));
+    assert_eq!(sim.world().block(target), Block::cube(BlockKind::Rock));
+    assert!(cavern.iter().all(|&p| sim.world().is_air(p)));
+    assert!(sim.dwarves()[0].job_target().is_none());
+    // Known now, the same order is refused when given.
+    assert_eq!(
+        sim.order(target, OrderKind::RampDown(Dir::MinusX)),
+        Err(DigError::NoSupport)
+    );
+}
+
+#[test]
+fn a_ramp_up_over_a_hidden_cavern_is_carved_and_finds_it_at_its_first_swing() {
+    // The ramp's block is at the dwarf's foot level, so the block it rests on is beside his
+    // floor: always known when ordered, never a cavern. The cavern lies under that block and
+    // under the ramp's far end, which the first swing (at the headroom) shows.
+    let mut cavern = cuboid(Pos::new(11, 3, 8), Pos::new(12, 4, 8));
+    cavern.push(Pos::new(12, 5, 8));
+    let mut sim = Sim::with_world(1, hidden_world(&cavern), &[Pos::new(10, 6, 8)]);
+    let target = Pos::new(11, 6, 8);
+    assert!(sim.known().contains(target.down()));
+    assert!(cavern.iter().all(|&p| !sim.known().contains(p)));
+    let order = sim.order(target, OrderKind::RampUp(Dir::PlusX)).unwrap();
+    let reports = run_tasks(&mut sim);
+    let swing = first_swing(&reports);
+    assert!(matches!(
+        swing.events[..],
+        [
+            Event::CavernFound { blocks: 5, .. },
+            Event::DigHit { hit: 1, target: t, .. }
+        ] if t == target.up()
+    ));
+    assert!(all_events(&reports).contains(&Event::OrderCompleted {
+        order,
+        dwarf: DwarfId(0),
+        target
+    }));
+    assert_eq!(
+        sim.world().block(target),
+        Block::ramp(BlockKind::Rock, Dir::PlusX)
+    );
+    assert!(cavern.iter().all(|&p| sim.world().is_air(p)));
+}
+
+#[test]
+fn a_dig_down_into_a_hidden_cavern_opens_it_when_that_traps_nobody() {
+    let cavern = cuboid(Pos::new(5, 3, 8), Pos::new(6, 4, 8));
+    let mut sim = Sim::with_world(1, hidden_world(&cavern), &[ON_FLAT]);
+    let target = Pos::new(5, 5, 8);
+    let order = sim.order(target, OrderKind::DigDown).unwrap();
+    let reports = run_tasks(&mut sim);
+    let swing = first_swing(&reports);
+    assert!(matches!(
+        swing.events[..],
+        [
+            Event::CavernFound { blocks: 4, .. },
+            Event::DigHit { hit: 1, .. }
+        ]
+    ));
+    assert!(all_events(&reports).contains(&Event::OrderCompleted {
+        order,
+        dwarf: DwarfId(0),
+        target
+    }));
+    assert!(sim.world().is_air(target), "a hole into the cavern");
+}
+
+#[test]
+fn a_dig_down_that_would_open_a_trap_over_a_hidden_cavern_fails_at_its_first_swing() {
+    // A wall two blocks high across the world at x = 8, but for a gap at z = 8. Dug down, the
+    // gap's floor would still let the dwarf through (down a block and up again) if rock were
+    // under it, as it looks; it is a cavern, so the hole would cut the world in two.
+    let cavern = cuboid(Pos::new(8, 3, 8), Pos::new(9, 4, 8));
+    let mut w = hidden_world(&cavern);
+    for z in (0..16).filter(|&z| z != 8) {
+        w.set(Pos::new(8, 6, z), BlockKind::Rock);
+        w.set(Pos::new(8, 7, z), BlockKind::Rock);
+    }
+    let mut sim = Sim::with_world(1, w, &[ON_FLAT]);
+    let target = Pos::new(8, 5, 8);
+    let order = sim.order(target, OrderKind::DigDown).unwrap();
+    let reports = run_tasks(&mut sim);
+    assert!(matches!(
+        first_swing(&reports).events[..],
+        [
+            Event::CavernFound { blocks: 4, .. },
+            Event::OrderFailed { order: o, reason: DigError::WouldTrap, .. }
+        ] if o == order
+    ));
+    assert!(reports.iter().all(|r| r.changed_blocks.is_empty()));
+    assert_eq!(sim.world().block(target), Block::cube(BlockKind::Rock));
+}
+
+#[test]
+fn a_dig_next_to_a_hidden_cavern_finds_it_at_its_first_swing_and_opens_into_it() {
+    // Into the plateau's side at foot level; the cavern is behind the block.
+    let cavern = cuboid(Pos::new(12, 6, 7), Pos::new(13, 6, 9));
+    let mut sim = Sim::with_world(1, hidden_world(&cavern), &[ON_FLAT]);
+    let target = Pos::new(11, 6, 8);
+    let order = sim.order_dig(target).unwrap();
+    let reports = run_tasks(&mut sim);
+    assert!(matches!(
+        first_swing(&reports).events[..],
+        [
+            Event::CavernFound { at, blocks: 6, .. },
+            Event::DigHit { hit: 1, .. }
+        ] if at == Pos::new(12, 6, 7)
+    ));
+    assert!(all_events(&reports).contains(&Event::OrderCompleted {
+        order,
+        dwarf: DwarfId(0),
+        target
+    }));
+    assert!(sim.reaches()[0].contains(Pos::new(13, 6, 9)), "walked into");
+}
+
+#[test]
+fn a_save_after_an_order_failed_over_a_cavern_loads_back_the_same() {
+    let cavern = cuboid(Pos::new(5, 3, 8), Pos::new(6, 4, 8));
+    let mut sim = Sim::with_world(1, hidden_world(&cavern), &[ON_FLAT]);
+    let target = Pos::new(5, 5, 8);
+    sim.order(target, OrderKind::RampDown(Dir::MinusX)).unwrap();
+    let failed = all_events(&run_tasks(&mut sim));
+    assert!(failed.iter().any(|e| matches!(
+        e,
+        Event::OrderFailed {
+            reason: DigError::CavernBelow,
+            ..
+        }
+    )));
+
+    let json = sim.save_json();
+    let mut loaded = Sim::load_json(&json).unwrap();
+    assert_eq!(loaded, sim);
+    assert!(cavern.iter().all(|&p| loaded.known().contains(p)));
+    assert_eq!(loaded.save_json(), json);
+    // Both go on the same, and a dig down there now opens the known cavern.
+    for s in [&mut sim, &mut loaded] {
+        s.order(target, OrderKind::DigDown).unwrap();
+    }
+    assert_eq!(run_tasks(&mut sim), run_tasks(&mut loaded));
+    assert_eq!(loaded, sim);
+    assert!(sim.world().is_air(target));
+}
+
+/// Every order of every kind the planner accepts on and around hidden caverns, each in a new
+/// game, done by one dwarf: none panics (a ramp left on nothing, a ramp's support dug away),
+/// one that fails does so for a cavern found and before its first hit, and the world saved
+/// after it is consistent. With the unknown judged as rock when ordered, some of these orders
+/// are wrong about the world; each is checked again once its first swing has shown what is
+/// around it.
+#[test]
+fn no_order_accepted_on_the_known_world_breaks_the_real_one() {
+    let mut caverns = cuboid(Pos::new(4, 3, 6), Pos::new(6, 4, 10));
+    caverns.extend(cuboid(Pos::new(8, 3, 8), Pos::new(9, 4, 8)));
+    caverns.extend(cuboid(Pos::new(11, 3, 3), Pos::new(12, 4, 5)));
+    caverns.extend(cuboid(Pos::new(12, 5, 4), Pos::new(12, 5, 5)));
+    caverns.extend(cuboid(Pos::new(12, 6, 10), Pos::new(13, 6, 12)));
+    let mut world = hidden_world(&caverns);
+    for z in (0..16).filter(|&z| z != 8) {
+        world.set(Pos::new(8, 6, z), BlockKind::Rock);
+        world.set(Pos::new(8, 7, z), BlockKind::Rock);
+    }
+    let kinds = [OrderKind::Dig, OrderKind::DigDown]
+        .into_iter()
+        .chain(Dir::ALL.map(OrderKind::RampUp))
+        .chain(Dir::ALL.map(OrderKind::RampDown));
+    let kinds: Vec<OrderKind> = kinds.collect();
+    let fresh = Sim::with_world(1, world, &[ON_FLAT]);
+    let reaches = fresh.reaches();
+    let (mut given, mut found, mut done_after_found) = (0, 0, 0);
+    let mut failed = Vec::new();
+    for target in cuboid(Pos::new(2, 4, 2), Pos::new(14, 7, 13)) {
+        for &kind in &kinds {
+            if fresh.check_order_with(target, kind, &reaches).is_err() {
+                continue;
+            }
+            let mut sim = fresh.clone();
+            let order = sim.order(target, kind).unwrap();
+            given += 1;
+            let events = all_events(&run_tasks(&mut sim));
+            let cavern = events
+                .iter()
+                .any(|e| matches!(e, Event::CavernFound { .. }));
+            found += usize::from(cavern);
+            match events.last() {
+                Some(Event::OrderCompleted { order: o, .. }) if *o == order => {
+                    done_after_found += usize::from(cavern);
+                }
+                Some(&Event::OrderFailed {
+                    order: o, reason, ..
+                }) if o == order => {
+                    assert!(cavern, "{kind:?} at {target:?} failed with no cavern found");
+                    assert!(
+                        !events.iter().any(|e| matches!(e, Event::DigHit { .. })),
+                        "{kind:?} at {target:?} failed after a hit"
+                    );
+                    failed.push(reason);
+                }
+                last => panic!("{kind:?} at {target:?} ended with {last:?}"),
+            }
+            let loaded = Sim::load_json(&sim.save_json()).expect("a consistent world");
+            assert_eq!(loaded, sim);
+        }
+    }
+    assert!(given > 100, "{given} orders");
+    assert!(done_after_found > 0 && found > done_after_found);
+    assert!(failed.contains(&DigError::CavernBelow), "{failed:?}");
+    assert!(failed.contains(&DigError::WouldTrap), "{failed:?}");
 }

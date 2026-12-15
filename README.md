@@ -408,8 +408,9 @@ tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots" --ramp-preview-s
 With `--unknown-shots=<dir>` instead, the run shoots only the hidden underground for review
 (`shots/unknown.gd`, seed 42, play zoom): the surface at game start (`c`), the level cut across
 the cavern south-east of the spawn before it is found (`a`, plain rock), and the same view right
-after a dig down from a trench opens onto it (`b`, with the HUD message), and `sheet.png`. It
-fails if that dig finds no cavern:
+after a ramp down ordered into a trench's floor, over it, finds it at its first swing and is
+dropped (`b`, with the HUD message `Order dropped: nothing solid under it: a cavern below`), and
+`sheet.png`. It fails if that order finds no cavern or is not dropped for it:
 
 ```sh
 tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots" --unknown-shots="$PWD/out/unknown"
@@ -1096,7 +1097,12 @@ Not in the sim yet. The two parts have different owners:
   half a block of rise, so walking up a ramp row is 2 moves: 0.83 blocks per second up, 1.67
   down, 1.25 on the level); climb up a one-block step without a ramp 20, climb down one 12. Climbs need open floor on both sides and headroom. Rises or drops
   of two or more are not traversable, so a one-block hole never traps a dwarf, a two-block one
-  does. Paths take the cheapest route in ticks, so a nearby ramp beats a climb.
+  does. Every walk, work and free time, takes the cheapest route by `MoveKind::cost` (`path.rs`):
+  a move's ticks, plus 32 (`CLIMB_PENALTY`, four flat steps) for a whole-block climb or drop. So
+  a dwarf keeps to flat ground, then ramps, and walks round a climb when that is at most about
+  four cells longer; he climbs when it is the only way. Reachability is unchanged.
+  `Sim::set_route_preference(false)` gives the routes chosen before (by ticks alone, free-time
+  walks by moves): a test checks the scripted games recorded before it still end the same.
 - `Dwarf::movement` gives a dwarf's move under way (kind, from, to, elapsed ticks): the views
   draw from it, through the bridge's `TerrierSim.dwarf_move`.
 - Orders (`OrderKind`): dig, dig down, ramp up, ramp down (see "Levels and the order tools").
@@ -1131,26 +1137,37 @@ Not in the sim yet. The two parts have different owners:
   chooses, in order: work (assignment, unchanged, always first: it takes a resting or chatting
   dwarf at once, a walking one between two cells), urgent needs (none yet: sleep and hunger will
   be more kinds of `Doing`, chosen before free time), then free time, drawn with weights among
-  what he can do: wander (4: a walk of up to 6 moves to a known cell, by the pathing's own moves,
+  what he can do: wander (4: a walk of up to 6 moves to a known flat cell, the cheapest such walk,
   ending within 8 cells of another dwarf, or of the colony's start for a dwarf alone, then a
-  pause of 2 to 5 s), join (2: walk next to a free dwarf within 6 cells; a chat starts there),
-  chat (3: with a free dwarf one move away, both standing for 4 to 8 s; `Event::ChatStarted`)
-  and rest (3: 3 to 8 s). Taking a task ends a chat for both. Every draw comes from free time's
+  pause of 2 to 5 s), join (2: walk to a flat cell beside a free dwarf within 6 cells, along x or
+  z on his level; a chat starts there), chat (27: with a free dwarf on the next cell along x or
+  z, same level, both cells flat, so two dwarves side by side nearly always chat; both stand for
+  4 to 8 s, face to face or side by side looking the same way across the pair, drawn:
+  `Dwarf::chat_pose`; `Event::ChatStarted`) and rest (3: 3 to 8 s). Free time keeps off slopes:
+  walks end, rests and chats happen on flat cells, and a dwarf who becomes free on a ramp first
+  walks off it to the nearest flat cell (he stays when none is near). Taking a task ends a chat
+  for both. Every draw comes from free time's
   own random stream of the seed. `Sim::chats_between` counts the chats of each pair (nothing
   reads it yet). `Sim::set_free_time(false)` gives the game as it was before free time: a test
   checks that the scripted games recorded before it still end the same (`tests/tasks.rs`). The
   HUD's journal (bottom right) shows the last 6 lines: discoveries, and chats, one line per pair
-  a minute at most; chatting dwarves face each other in 3D.
+  a minute at most; in 3D a chatting dwarf turns to the way the sim has him look.
 - The hidden underground (`crates/sim/src/known.rs`). The colony, not each dwarf, knows a block
   or not (`Sim::known`, one bit per block). A block is open when it is not a full cube. At the
   start it knows the open space joined to the sky or to a dwarf, and the 26 blocks around each of
-  its cells. When a block is dug or carved, it and the 26 around it become known; an open block
-  among them that was unknown opens onto a cavern, and the cavern's whole open space and the
-  blocks around it become known at once, with an `Event::CavernFound` (its block next to the dig,
-  its open blocks, the dwarf and the order: the seed of the "why it happened" journal; the HUD
-  says `Discovery: a cavern (N blocks)`). So a dwarf never stands next to the unknown and every
-  block he can work on is known; no rule refuses an order on an unknown block, but none can be
-  reached. `Sim::world` is the world as the colony knows it, every unknown block a rock cube:
+  its cells. When a dwarf swings at an order for the first time, its blocks (a ramp's and the
+  block above it) and the 26 around each become known, and the same when a block is dug or
+  carved; an open block among them that was unknown opens onto a cavern, and the cavern's whole
+  open space and the blocks around it become known at once, with an `Event::CavernFound` (its
+  block next to the order's, its open blocks, the dwarf and the order: the seed of the "why it
+  happened" journal; the HUD says `Discovery: a cavern (N blocks)`). So a dwarf never stands next
+  to the unknown and every block he can work on is known; no rule refuses an order on an unknown
+  block, but none can be reached. An order is checked on the world as known, so the blocks
+  around it may hide a cavern (two levels under a ramp-down's dwarf, the block it would rest on):
+  when its first swing finds one, the order is checked again, every rule, and fails before any
+  block changes if it no longer holds (`OrderFailed`: `nothing solid under it: a cavern below`
+  for a ramp whose block below is the cavern, `WouldTrap` for a dig down whose hole would cut a
+  way). A dig or dig down that opens into the cavern and traps nobody goes on. `Sim::world` is the world as the colony knows it, every unknown block a rock cube:
   path search, reachability, task assignment and the trap rule plan on it, and the 3D view, the
   level caps and the 2D map draw it, so nothing shows of a cavern until it is found (dirt deeper
   than one block under open ground shows as rock too, until it is seen). The true world is kept
@@ -1172,5 +1189,6 @@ Not in the sim yet. The two parts have different owners:
   `free`; the world as known is rebuilt on load). Older formats are refused with
   `UnsupportedFormat`, as are air ramps, ramps on nothing, a known bitset of the wrong size, a job
   whose task is missing, a task reserved twice, and free time out of its bounds (a chat not
-  answered, a duration or a walk out of range, free time with a job). `TickReport.changed_blocks` gives each change as the block before and
+  answered, or not beside his partner in the same pose with looks that fit it, a duration or a
+  walk out of range, free time with a job). `TickReport.changed_blocks` gives each change as the block before and
   after, so a carved ramp reports its material and shape.

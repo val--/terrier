@@ -103,6 +103,9 @@ pub enum DigError {
     NoRampSide,
     /// The order would cut a dwarf off from ground he can walk to now (see `Sim::check_order`).
     WouldTrap,
+    /// Ramp orders, when started: the first swing found that the block under it, unknown when
+    /// it was ordered, is open space, a cavern (`NoSupport` once known).
+    CavernBelow,
 }
 
 impl fmt::Display for DigError {
@@ -121,6 +124,7 @@ impl fmt::Display for DigError {
             DigError::NotFloor => "dig down takes a floor block, with open air above",
             DigError::NoRampSide => "no dwarf can stand at the end it is carved from",
             DigError::WouldTrap => "a dwarf would be cut off from ground he can reach now",
+            DigError::CavernBelow => "nothing solid under it: a cavern below",
         })
     }
 }
@@ -385,7 +389,10 @@ impl Sim {
         if planning.traps(&others, target, kind, reaches) {
             return Err(DigError::WouldTrap);
         }
-        (planning.path.find(&self.world, at, &free)).ok_or(DigError::Unreachable)
+        (planning
+            .path
+            .find_by(&self.world, at, &free, self.work_move_cost()))
+        .ok_or(DigError::Unreachable)
     }
 
     /// `plan` outside an assignment pass.

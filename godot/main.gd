@@ -110,22 +110,7 @@ func _ready() -> void:
 		node.position = o.position
 		$Props.add_child(node)
 		i += 1
-	for index in sim.dwarf_count():
-		var view := DwarfView.new()
-		view.sim = sim
-		view.index = index
-		add_child(view)
-		dwarves.append(view)
-		var effects := DigFeel.new()
-		effects.sim = sim
-		effects.dwarf = view
-		effects.camera = camera
-		effects.slice = slice
-		effects.shakes_camera = index == 0
-		add_child(effects)
-		view.impact.connect(effects.on_impact)
-		if index == 0:
-			feel = effects
+	add_dwarf_views()
 	dwarf = dwarves[0]
 	var size := sim.world_size()
 	rig.position = Vector3(size.x / 2.0, size.y / 3.0, size.z / 2.0)
@@ -301,6 +286,27 @@ func _unhandled_input(event: InputEvent) -> void:
 				step_level(-1)
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		order_dig_at(event.position)
+
+
+## A 3D view, with its dig effects, for each dwarf of the sim that has none yet (a new game
+## with more dwarves, as the free time shots start).
+func add_dwarf_views() -> void:
+	for index in range(dwarves.size(), sim.dwarf_count()):
+		var view := DwarfView.new()
+		view.sim = sim
+		view.index = index
+		add_child(view)
+		dwarves.append(view)
+		var effects := DigFeel.new()
+		effects.sim = sim
+		effects.dwarf = view
+		effects.camera = camera
+		effects.slice = slice
+		effects.shakes_camera = index == 0
+		add_child(effects)
+		view.impact.connect(effects.on_impact)
+		if index == 0:
+			feel = effects
 
 
 ## Shows the 2D map or the 3D view. Nothing in the simulation changes; the other view's

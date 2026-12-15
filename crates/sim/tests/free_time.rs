@@ -1,6 +1,7 @@
 //! Free time: what dwarves with no task do (wander, join, chat, rest). Work always comes first;
-//! walks stay on known ground the pathing would take, near the group; chats are counted; the
-//! same seed and orders give the same game, through saves too.
+//! walks stay on known ground the pathing would take, near the group, and end on flat cells;
+//! dwarves side by side chat, in a pose; chats are counted; the same seed and orders give the
+//! same game, through saves too.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,6 +19,54 @@ fn flat_world() -> World {
         }
     }
     w
+}
+
+/// `flat_world` with a step one block higher from x = 11 on (floor at y = 4 there) and a ramp up
+/// it on row 8, so a walk has a slope to cross.
+fn sloped_world() -> World {
+    let mut w = flat_world();
+    for z in 0..16 {
+        for x in 11..16 {
+            w.set(Pos::new(x, 3, z), BlockKind::Rock);
+        }
+    }
+    w.set_ramp(Pos::new(10, 3, 8), BlockKind::Rock, Dir::PlusX);
+    w
+}
+
+/// The way from `a` to `b` when `b` is the next cell along x or z on the same level.
+fn towards(a: Pos, b: Pos) -> Option<Dir> {
+    Dir::ALL.into_iter().find(|d| d.step(a, 0) == b)
+}
+
+/// Checks the chat of every chatting dwarf: his partner is beside him, both on flat cells, in the
+/// same pose, face to face each looking at the other, side by side both looking the same way
+/// across the line joining them. Returns the poses seen.
+fn check_chats(sim: &Sim) -> Vec<ChatPose> {
+    let world = sim.world();
+    let mut poses = Vec::new();
+    for d in sim.dwarves() {
+        let Some(with) = d.chatting_with() else {
+            continue;
+        };
+        let other = &sim.dwarves()[with.0 as usize];
+        let (pose, look) = d.chat_pose().expect("a chatting dwarf has a pose");
+        let (other_pose, other_look) = other.chat_pose().expect("his partner too");
+        let way = towards(d.pos, other.pos).expect("side by side, on one level");
+        assert!(world.ramp(d.pos).is_none() && world.ramp(other.pos).is_none());
+        assert_eq!(pose, other_pose);
+        match pose {
+            ChatPose::FaceToFace => {
+                assert_eq!((look, other_look), (way, way.opposite()));
+            }
+            ChatPose::SideBySide => {
+                assert_eq!(look, other_look);
+                assert!(look != way && look != way.opposite(), "across the pair");
+            }
+        }
+        poses.push(pose);
+    }
+    poses
 }
 
 /// Ticks until `done` holds, at most `max` ticks.
@@ -280,14 +329,39 @@ fn load_rejects_bad_free_time() {
         change(&mut bad["sim"]);
         Sim::load_json(&bad.to_string())
     };
-    let chat = |s: &mut serde_json::Value, with: u32, left: u32| {
-        s["dwarves"][0]["doing"] = serde_json::json!({"Chat": {"with": with, "left": left}})
-    };
-    let sound = edit(&|s| chat(s, 1, 3));
-    assert!(sound.is_ok(), "the edits are well formed: {sound:?}");
-
     type Change<'a> = &'a dyn Fn(&mut serde_json::Value);
-    let unreadable: [(&str, Change); 4] = [
+    let chat = |s: &mut serde_json::Value, with: u32, left: u32| {
+        let c = &mut s["dwarves"][0]["doing"]["Chat"];
+        c["with"] = serde_json::json!(with);
+        c["left"] = serde_json::json!(left);
+    };
+    let (a, b) = (sim.dwarves()[0].pos, sim.dwarves()[1].pos);
+    let way = towards(a, b).expect("chatting side by side");
+    let across = Dir::ALL
+        .into_iter()
+        .find(|&d| d != way && d != way.opposite())
+        .unwrap();
+    // Sets both dwarves' pose and look.
+    let poses = |s: &mut serde_json::Value, mine: (ChatPose, Dir), theirs: (ChatPose, Dir)| {
+        for (k, (pose, look)) in [(0, mine), (1, theirs)] {
+            let c = &mut s["dwarves"][k]["doing"]["Chat"];
+            c["pose"] = serde_json::json!(pose);
+            c["look"] = serde_json::json!(look);
+        }
+    };
+    let (face, side) = (ChatPose::FaceToFace, ChatPose::SideBySide);
+    let sound: [Change; 4] = [
+        &|s| chat(s, 1, 3),
+        &|s| poses(s, (face, way), (face, way.opposite())),
+        &|s| poses(s, (side, across), (side, across)),
+        &|s| poses(s, (side, across.opposite()), (side, across.opposite())),
+    ];
+    for change in sound {
+        let loaded = edit(change);
+        assert!(loaded.is_ok(), "the edits are well formed: {loaded:?}");
+    }
+
+    let unreadable: [(&str, Change); 6] = [
         ("no free time", &|s| {
             s.as_object_mut().unwrap().remove("free");
         }),
@@ -300,6 +374,15 @@ fn load_rejects_bad_free_time() {
         ("an unknown pastime", &|s| {
             s["dwarves"][0]["doing"] = serde_json::json!({"Dance": {"left": 3}})
         }),
+        ("an unknown pose", &|s| {
+            s["dwarves"][0]["doing"]["Chat"]["pose"] = serde_json::json!("BackToBack")
+        }),
+        ("a chat with no look", &|s| {
+            s["dwarves"][0]["doing"]["Chat"]
+                .as_object_mut()
+                .unwrap()
+                .remove("look");
+        }),
     ];
     for (what, change) in unreadable {
         assert!(matches!(edit(change), Err(LoadError::Json(_))), "{what}");
@@ -311,7 +394,7 @@ fn load_rejects_bad_free_time() {
                 .collect::<Vec<_>>()
         )
     };
-    let inconsistent: [(&str, Change); 15] = [
+    let inconsistent: [(&str, Change); 21] = [
         ("the start outside the world", &|s| {
             s["free"]["home"] = serde_json::json!({"x": 99, "y": 3, "z": 8})
         }),
@@ -331,6 +414,23 @@ fn load_rejects_bad_free_time() {
         ("a chat with no such dwarf", &|s| chat(s, 9, 3)),
         ("a chat over", &|s| chat(s, 1, 0)),
         ("a chat far too long", &|s| chat(s, 1, 100_000)),
+        ("two poses", &|s| poses(s, (face, way), (side, across))),
+        ("face to face, both looking across", &|s| {
+            poses(s, (face, across), (face, across))
+        }),
+        ("face to face, one looking away", &|s| {
+            poses(s, (face, way), (face, way))
+        }),
+        ("side by side, looking two ways", &|s| {
+            poses(s, (side, across), (side, across.opposite()))
+        }),
+        ("side by side, looking along the pair", &|s| {
+            poses(s, (side, way), (side, way))
+        }),
+        ("partners two cells apart", &|s| {
+            let far = way.step(b, 0);
+            s["dwarves"][1]["pos"] = serde_json::json!({"x": far.x, "y": far.y, "z": far.z})
+        }),
         ("a chat not answered", &|s| {
             s["dwarves"][1]["doing"] = serde_json::json!({"Rest": {"left": 3}})
         }),
@@ -363,5 +463,111 @@ fn load_rejects_bad_free_time() {
             "{what}: {:?}",
             edit(change)
         );
+    }
+}
+
+#[test]
+fn free_dwarves_side_by_side_chat() {
+    // Two free dwarves next to each other: the first to choose nearly always chats.
+    let first_tick_chats = |spawns: &[Pos]| {
+        (0..20)
+            .filter(|&seed| {
+                let mut sim = Sim::with_world(seed, flat_world(), spawns);
+                let chatted =
+                    (sim.tick().events.iter()).any(|e| matches!(e, Event::ChatStarted { .. }));
+                check_chats(&sim);
+                chatted
+            })
+            .count()
+    };
+    let beside = first_tick_chats(&[Pos::new(8, 3, 8), Pos::new(9, 3, 8)]);
+    println!("{beside} of 20 games chat on the first tick");
+    assert!(beside >= 16, "{beside} of 20 games");
+    // Diagonal, they are not next to each other: one walks up first, no chat at once.
+    let diagonal = first_tick_chats(&[Pos::new(8, 3, 8), Pos::new(9, 3, 9)]);
+    assert_eq!(diagonal, 0);
+}
+
+#[test]
+fn free_time_keeps_off_slopes() {
+    // Two dwarves start on the ramp and its foot, four on the flat and the step around it.
+    let spawns = [
+        Pos::new(10, 3, 8),
+        Pos::new(9, 3, 8),
+        Pos::new(8, 3, 6),
+        Pos::new(12, 4, 9),
+        Pos::new(6, 3, 10),
+        Pos::new(13, 4, 7),
+    ];
+    let mut sim = Sim::with_world(11, sloped_world(), &spawns);
+    let ramp = Pos::new(10, 3, 8);
+    // On the ramp, free, he walks off it first, to the nearest flat cell; nobody chats with him
+    // there.
+    let report = sim.tick();
+    assert_eq!(sim.dwarves()[0].pastime(), Some(Pastime::Wander));
+    assert!(
+        !(report.events.iter()).any(|e| matches!(e, Event::ChatStarted { a, b }
+        if *a == DwarfId(0) || *b == DwarfId(0)))
+    );
+    tick_until(&mut sim, 100, |s| {
+        s.dwarves()[0].pos != ramp && s.dwarves()[0].movement().is_none()
+    });
+    assert!(sim.world().ramp(sim.dwarves()[0].pos).is_none());
+    let (mut chats, mut ramp_moves, mut poses) = (0, 0, BTreeSet::new());
+    for _ in 0..4000 {
+        let report = sim.tick();
+        chats += (report.events.iter())
+            .filter(|e| matches!(e, Event::ChatStarted { .. }))
+            .count();
+        poses.extend(check_chats(&sim).into_iter().map(|p| format!("{p:?}")));
+        for d in sim.dwarves() {
+            match d.movement() {
+                Some(m) => ramp_moves += usize::from(m.to == ramp),
+                // Standing on free time (resting, chatting, at a wander's end): on the flat.
+                None => assert!(sim.world().ramp(d.pos).is_none(), "{} on a slope", d.name),
+            }
+        }
+    }
+    assert!(chats >= 10, "{chats} chats");
+    assert!(ramp_moves > 0, "walks still cross the ramp");
+    assert_eq!(poses.len(), 2, "both poses: {poses:?}");
+}
+
+#[test]
+fn on_a_ramp_with_no_flat_cell_nearby_he_stays() {
+    // A ramp in a pit: walled on three sides and above its top, so no move leads anywhere.
+    let mut w = flat_world();
+    let ramp = Pos::new(8, 3, 8);
+    w.set_ramp(ramp, BlockKind::Rock, Dir::PlusX);
+    for p in [
+        Pos::new(7, 3, 8),
+        Pos::new(9, 3, 8),
+        Pos::new(8, 3, 7),
+        Pos::new(8, 3, 9),
+        Pos::new(9, 4, 8),
+    ] {
+        w.set(p, BlockKind::Rock);
+    }
+    let mut sim = Sim::with_world(4, w, &[ramp]);
+    for _ in 0..600 {
+        sim.tick();
+        let d = &sim.dwarves()[0];
+        assert_eq!((d.pos, d.movement()), (ramp, None));
+        // Resting, or between two rests.
+        assert!(matches!(d.pastime(), Some(Pastime::Rest) | None));
+    }
+}
+
+#[test]
+fn save_load_round_trip_mid_chat_keeps_the_pose() {
+    for want in [ChatPose::FaceToFace, ChatPose::SideBySide] {
+        let mut sim = Sim::with_dwarves(42, 3);
+        tick_until(&mut sim, 6000, |s| {
+            (s.dwarves().iter()).any(|d| d.chat_pose().is_some_and(|(p, _)| p == want))
+        });
+        let loaded = Sim::load_json(&sim.save_json()).unwrap();
+        let poses = |s: &Sim| s.dwarves().iter().map(Dwarf::chat_pose).collect::<Vec<_>>();
+        assert_eq!(poses(&loaded), poses(&sim));
+        round_trip(sim);
     }
 }

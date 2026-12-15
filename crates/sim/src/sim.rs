@@ -14,14 +14,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::known::Known;
 use crate::path::{MoveKind, Reach, feet_position, move_between, moves, standing_position};
-use crate::world::{Block, ChunkPos, Pos, World};
+use crate::world::{Block, ChunkPos, Dir, Pos, World};
 use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
 
-pub use free_time::Pastime;
+pub use free_time::{ChatPose, Pastime};
 use free_time::{Doing, FreeTime};
 pub use save::{LoadError, SAVE_FORMAT};
-use tasks::check_blocks;
 pub use tasks::{DigError, OrderKind, Priority, Task, dig_spots, order_spots};
+use tasks::{check_blocks, order_blocks};
 pub use trap::world_after;
 
 pub const TICKS_PER_SECOND: u32 = 10;
@@ -265,6 +265,11 @@ impl Dwarf {
         }
     }
 
+    /// How he stands in his chat and the way he looks, if he chats.
+    pub fn chat_pose(&self) -> Option<(ChatPose, Dir)> {
+        self.doing.as_ref().and_then(Doing::chat_pose)
+    }
+
     /// Block being worked on (walked to or dug), if any.
     pub fn job_target(&self) -> Option<Pos> {
         self.job.as_ref().map(|j| j.target)
@@ -314,9 +319,9 @@ pub enum Event {
         target: Pos,
         reason: DigError,
     },
-    /// A dig opened onto space nobody had seen, a cavern: it and the blocks around it are known
-    /// now (see `known`). `at` is its block next to the dug one, `blocks` its open blocks; the
-    /// dwarf and his order are the cause.
+    /// A dig opened onto space nobody had seen, a cavern, from its first swing on: it and the
+    /// blocks around it are known now (see `known`). `at` is its block next to the order's block,
+    /// `blocks` its open blocks; the dwarf and his order are the cause.
     CavernFound {
         at: Pos,
         blocks: u32,
@@ -371,6 +376,9 @@ pub struct Sim {
     /// the world changes. Not saved.
     #[serde(skip)]
     reach_cache: ReachCache,
+    /// Routes chosen as before `MoveKind::cost` (`set_route_preference`). Not saved.
+    #[serde(skip)]
+    plain_routes: bool,
 }
 
 /// A cached `Sim::reaches()`: derived state, so two sims that differ only in it are equal.
@@ -438,6 +446,25 @@ impl Sim {
             next_order: 0,
             free: FreeTime::new(seed, home),
             reach_cache: ReachCache::default(),
+            plain_routes: false,
+        }
+    }
+
+    /// On (the default), every walk, work and free time, takes the cheapest route by
+    /// `MoveKind::cost`: flat ground, then ramps, then whole-block climbs. Off, routes are chosen
+    /// as before that (work walks by duration alone, free-time walks by number of moves), so a
+    /// test can pin that it changed which route a dwarf takes and nothing else. Not saved: a
+    /// loaded game has it on.
+    pub fn set_route_preference(&mut self, on: bool) {
+        self.plain_routes = !on;
+    }
+
+    /// What a move costs a work walk's path search (`set_route_preference`).
+    fn work_move_cost(&self) -> fn(MoveKind) -> u32 {
+        if self.plain_routes {
+            MoveKind::ticks
+        } else {
+            MoveKind::cost
         }
     }
 
@@ -639,6 +666,38 @@ impl Sim {
             } => {
                 *until_next -= 1;
                 if *until_next == 0 {
+                    // The first swing at the order makes its blocks and the blocks around them
+                    // known, as a finished dig does (later swings find nothing new): orders are
+                    // checked on the world as known, where the unknown is rock, and a cavern the
+                    // swing opens onto may change the verdict. Then the order is checked again,
+                    // every rule of `check_order`; one that no longer holds fails before any
+                    // block changes. So a block is only ever dug or carved when its order holds
+                    // on the world as it is around it.
+                    let hidden_below = !self.known.contains(job.target.down());
+                    let mut found = false;
+                    for b in order_blocks(&self.world, job.target, job.kind) {
+                        found |= self.reveal_around(b, (id, job.order), report);
+                    }
+                    if found {
+                        match self.plan_alone(i, job.target, job.kind) {
+                            Ok(_) => {}
+                            Err(DigError::Unreachable) => {
+                                report.events.push(Event::TaskReleased {
+                                    order: job.order,
+                                    dwarf: id,
+                                });
+                                return;
+                            }
+                            Err(reason) => {
+                                let reason = match reason {
+                                    DigError::NoSupport if hidden_below => DigError::CavernBelow,
+                                    reason => reason,
+                                };
+                                self.fail_task(job.order, reason, report);
+                                return;
+                            }
+                        }
+                    }
                     // Another dwarf's work may have changed the blocks since this one was taken.
                     if let Err(reason) = check_blocks(&self.world, job.target, job.kind) {
                         self.fail_task(job.order, reason, report);
@@ -693,13 +752,12 @@ impl Sim {
     }
 
     /// Digs or carves `pos` (the dwarf's work, `cause`), then applies the reveal rule around it
-    /// (`Known::look_around`): what the colony sees for the first time is copied into `world`,
-    /// and each unseen space it opens onto is a `CavernFound`.
+    /// (`reveal_around`).
     fn set_block(
         &mut self,
         pos: Pos,
         to: Block,
-        (dwarf, order): (DwarfId, OrderId),
+        cause: (DwarfId, OrderId),
         report: &mut TickReport,
     ) {
         let from = self.truth.block(pos);
@@ -714,6 +772,20 @@ impl Sim {
         set_block(&mut self.world, pos, to);
         self.reach_cache = ReachCache::default();
         report.changed_blocks.push(BlockChange { pos, from, to });
+        self.reveal_around(pos, cause, report);
+    }
+
+    /// The reveal rule around `pos`, worked by a dwarf (`cause`; `Known::look_around`): what the
+    /// colony sees for the first time is copied into `world`, and each unseen space it opens onto
+    /// is a `CavernFound`. True when it found one: the only blocks seen for the first time that
+    /// can change an order's verdict are open ones (a cube of dirt is judged as the rock it
+    /// looked like), and an unknown open block is always part of a cavern.
+    fn reveal_around(
+        &mut self,
+        pos: Pos,
+        (dwarf, order): (DwarfId, OrderId),
+        report: &mut TickReport,
+    ) -> bool {
         let mut newly = Vec::new();
         let found = self.known.look_around(&self.truth, pos, &mut newly);
         for p in newly {
@@ -723,6 +795,10 @@ impl Sim {
                 report.revealed.push(p);
             }
         }
+        if found.is_empty() {
+            return false;
+        }
+        self.reach_cache = ReachCache::default();
         report
             .events
             .extend(found.into_iter().map(|(at, blocks)| Event::CavernFound {
@@ -731,6 +807,7 @@ impl Sim {
                 dwarf,
                 order,
             }));
+        true
     }
 }
 

@@ -30,10 +30,12 @@ func run() -> bool:
 	var top: Vector3i = main.sim.dwarf_cell(0)
 	var size: Vector3i = main.sim.world_size()
 	# The first way with room for the staircase and tunnel whose first floor block takes a ramp
-	# rising back towards the dwarf, as proposed: its entrance is his cell.
+	# rising back towards the dwarf, as proposed: its entrance is his cell. +z first: on seed 42
+	# the scenarios before leave him at (19, 7, 19), and +x from there runs over a cavern, unknown
+	# to the colony, that would drop the third ramp (nothing solid under it); +z has none under it.
 	var d := Vector3i.ZERO
 	var pos := Vector2.ZERO
-	for dir in [Vector3i(1, 0, 0), Vector3i(0, 0, 1), Vector3i(-1, 0, 0), Vector3i(0, 0, -1)]:
+	for dir in [Vector3i(0, 0, 1), Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, -1)]:
 		var end: Vector3i = top + dir * (STEPS + TUNNEL + 3)
 		if end.x < 1 or end.z < 1 or end.x > size.x - 2 or end.z > size.z - 2:
 			continue
@@ -70,7 +72,8 @@ func run() -> bool:
 	await kit.shot("28c_ramp_down_carved")
 
 	for k in range(1, STEPS):
-		var error: String = main.sim.order(top + d * (k + 1) + Vector3i.DOWN * (k + 1), -d)
+		var ramp: Vector3i = top + d * (k + 1) + Vector3i.DOWN * (k + 1)
+		var error: String = main.sim.order(ramp, -d)
 		if not error.is_empty():
 			return kit.fail("carve shots: ramp %d refused: %s" % [k + 1, error])
 		main._refresh_markers()
@@ -89,6 +92,9 @@ func run() -> bool:
 			await kit.shot("28d_walk_ramp_down")
 		if not await _wait_done("ramp %d" % (k + 1)):
 			return false
+		if main.sim.ramp_at(ramp) != -d:
+			return kit.fail("carve shots: ramp %d at %s not carved (message: %s)" % [
+				k + 1, ramp, main.message.text])
 
 	if not await kit.pick_tool(KEY_1):
 		return false
