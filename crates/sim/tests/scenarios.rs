@@ -1527,6 +1527,89 @@ fn orders_made_impossible_while_under_way() {
     each(&[1, 2, 9], &[1, 3, 12], undermined);
 }
 
+/// The corners (x, z) of the area `area` orders: 4 by 3 blocks.
+const AREA: [(i32, i32); 2] = [(6, 6), (9, 8)];
+
+/// A rock outcrop one block high over `AREA`, on a flat rock floor (y = 4, so dwarves stand at
+/// y = 5 and the outcrop is a wall on their level, as on the map), ordered dug all at once: every
+/// block of the rectangle the sim accepts, row by row, as a drag of the dig tool orders it
+/// (`TerrierSim.order_area`). Its middle blocks are dug from the cells of the blocks around them
+/// once those are gone. Gives the outcome, the tick the last task went and the most dwarves seen
+/// digging (each his own block: a task has one dwarf) in one tick.
+fn area(seed: u64, dwarves: usize) -> (Outcome, u64, usize) {
+    let mut world = rock_world(Pos::new(16, 8, 16), 4);
+    let blocks: Vec<Pos> = (AREA[0].1..=AREA[1].1)
+        .flat_map(|z| (AREA[0].0..=AREA[1].0).map(move |x| Pos::new(x, 5, z)))
+        .collect();
+    for &b in &blocks {
+        world.set(b, BlockKind::Rock);
+    }
+    let done_at = std::cell::Cell::new(None);
+    let most = std::cell::Cell::new(0);
+    let out = play(Scenario {
+        name: format!("area, seed {seed}, {dwarves} dwarves"),
+        sim: Sim::with_world(
+            seed,
+            world.clone(),
+            &spawns(&world, Pos::new(3, 5, 7), dwarves),
+        ),
+        orders: &|sim, t| {
+            if t == 0 {
+                return (blocks.iter())
+                    .filter_map(|&b| sim.order(b, OrderKind::Dig).ok())
+                    .collect();
+            }
+            let digging = (sim.dwarves().iter())
+                .filter(|d| d.activity() == Activity::Digging)
+                .count();
+            most.set(most.get().max(digging));
+            if sim.tasks().is_empty() && done_at.get().is_none() {
+                done_at.set(Some(t));
+            }
+            Vec::new()
+        },
+        ticks: 2400,
+        drain: 0,
+    });
+    let name = format!("seed {seed}, {dwarves} dwarves");
+    assert_eq!(out.given, blocks.len(), "{name}: the whole area ordered");
+    assert_eq!(out.completed, out.given, "{name}: {:?} failed", out.failed);
+    assert!(
+        blocks
+            .iter()
+            .all(|&b| out.sim.world().get(b) == BlockKind::Air),
+        "{name}: every block dug"
+    );
+    // `Watch` checks the trap rule as they dig; at the end, everyone can still walk to everyone.
+    assert_eq!(out.sim.reaches().len(), 1, "{name}: a dwarf cut off");
+    let done_at = done_at
+        .get()
+        .unwrap_or_else(|| panic!("{name}: not done in time"));
+    (out, done_at, most.get())
+}
+
+#[test]
+fn several_dwarves_dig_an_ordered_area_at_once() {
+    for seed in [1, 42] {
+        let (_, alone, _) = area(seed, 1);
+        for dwarves in [3, 4] {
+            let (_, together, most) = area(seed, dwarves);
+            println!(
+                "seed {seed}: 1 dwarf {alone} ticks, {dwarves} dwarves {together} ticks, \
+                 at most {most} digging at once"
+            );
+            assert!(
+                most >= 2,
+                "seed {seed}, {dwarves} dwarves: never two digging at once"
+            );
+            assert!(
+                together * 2 < alone,
+                "seed {seed}, {dwarves} dwarves: {together} ticks against {alone} alone"
+            );
+        }
+    }
+}
+
 /// The hand-built scenarios over more seeds (names and free-time draws change with the seed).
 #[test]
 #[ignore = "long: more seeds"]

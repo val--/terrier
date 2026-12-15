@@ -56,6 +56,8 @@ const STOCKPILE_BG: Rgb = [94, 60, 110];
 /// mauve edge; taking out (a drag from a stockpile cell), a dark veil and a grey mauve edge.
 pub const AREA_ADD: [Rgb; 2] = [STOCKPILE_BG, [214, 160, 240]];
 pub const AREA_REMOVE: [Rgb; 2] = [[8, 6, 10], [150, 132, 158]];
+/// A dig tool's drag on the map: the queued orders' orange and a light orange edge.
+pub const AREA_ORDER: [Rgb; 2] = [ORDER_BG, [255, 196, 120]];
 /// A stack's count: a digit this much brighter than the items' sign (so dimmed with it below
 /// the level), on a near-black plate that reads over the sign and over any fill.
 const COUNT_LIFT: f32 = 1.4;

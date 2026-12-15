@@ -64,7 +64,7 @@ holding only `terrier.gdextension`. Run the import a second time: it exits clean
 Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
 and the orders are the same and the sim keeps ticking. Left click gives the current tool's
 order (the highlight is yellow when it is possible, red with a message when refused; in 3D, over
-a ramp it is a wedge, and so is a dig marker). Keys 1 to 5 pick the tool, shown lit in the bar bottom
+a ramp it is a wedge, and so is a dig marker); with 1 or 4, a drag gives it over a rectangle. Keys 1 to 5 pick the tool, shown lit in the bar bottom
 left, for both views: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
 the order tools"), 5 stockpile: drag a rectangle (see "Rules in this version", stockpile); R
 turns the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
@@ -291,6 +291,22 @@ The tools (keys 1 to 5, same in both views; `crates/gd/src/tool.rs`):
   cells were laid out or taken out, or, when none could be, "Stockpile dropped:" and why
   (`StockpileError`, the first corner's reason). The hover is yellow where a drag may start.
 
+Dig and Dig down also take a drag: press on a block, drag, release on another: the tool's order
+goes on every block of the rectangle between the two, on the first one's level, that the sim
+accepts, each as a click on it would (`TerrierSim::order_area`); the others are skipped, with no
+message each. So only blocks some dwarf can reach now are ordered: a drag over a rock mass orders
+its face, and the next drag over it, once that is dug, the next layer. On the map a drag from a
+wall orders the walls on the level, one from a floor cell the floor blocks under it. While
+dragging, once the cursor has left the first block, a rectangle shows it in the orders' orange
+(on the map their fill with a light edge; in 3D a box over the blocks, cut like the hover box).
+The HUD says how many blocks were ordered, "of" how many when some were skipped, or, when none
+could be, "Can't dig:" and the first block's reason. A release on the block pressed is a click:
+the order there, as before. There is no cancel: a drag over queued blocks skips them, as a click
+on one refuses it ("already ordered"). The ramp tools stay click only: each ramp has its own
+direction. Dwarves spread over such an area by the usual assignment, each on his own block
+(`several_dwarves_dig_an_ordered_area_at_once` in `crates/sim/tests/scenarios.rs`: a 4 by 3
+rock outcrop, 460 ticks for one dwarf, 180 for three digging at once, 189 for four).
+
 Direction rule: a ramp's entrance is the side a dwarf walks onto it from, its high end for a ramp
 down (he comes from one level up), its low end for a ramp up. On a block, a ramp tool proposes,
 among the directions the sim accepts there (so the entrance is on a side some dwarf can reach),
@@ -471,7 +487,13 @@ tile. The dwarf, with nothing to dig, hauls the stones there: caught carrying on
 in 3D (`35a_haul_3d`) and on the map, plain (`35b`) and lively (`35c`); then, once free time has
 walked him off them, the stacks on the map (`36a_stacks_map`), in 3D (`36b`) and on the lively
 map (`36c`); last a drag from a stockpile cell, which takes cells out, mid-drag (`36d`); it fails
-unless he carries one and all four end up stacked. It fails when an effect does not
+unless he carries one and all four end up stacked. Last an area dug by dragging the dig tool
+(`shots/area.gd`, `37*.png` to `39*.png`; `--area-only` runs it alone), a new game with 4
+dwarves: on the map a drag over the meadow's floor, mid-drag (`37a`) and queued (`37b`), failing
+unless all 12 blocks are ordered; in 3D, the level cut on, a drag over the mountain's west face and
+two blocks into it, mid-drag (`37c`) and queued (`37d`), failing unless only some are (the face);
+then at least 3 dwarves caught digging at once, time stopped, in 3D (`38a`) and on the map
+(`38b`); then all dug, on the map (`39a`) and in 3D (`39b`). It fails when an effect does not
 happen:
 
 ```sh

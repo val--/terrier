@@ -164,6 +164,51 @@ impl TerrierSim {
         self.give(Pos::new(block.x, block.y, block.z), kind)
     }
 
+    /// A dig tool's drag, from the block picked at its start to the one picked at its end: the
+    /// tool's order on every block of the rectangle between them, on the start's level, that the
+    /// sim accepts, each as a click there would give it; the others are skipped. `{ok, text}`:
+    /// whether any order was given, and the HUD's line (when none was, "Can't ..." and why not on
+    /// the start block, as a click there would say).
+    #[func]
+    fn order_area(&mut self, from: Vector3i, to: Vector3i) -> VarDictionary {
+        let Some(kind) = self.tool.order(Dir::PlusX).filter(|k| k.ramp().is_none()) else {
+            godot_error!("{} orders no area", self.tool.name());
+            return dict(&[("ok", false.to_variant()), ("text", "".to_variant())]);
+        };
+        let start = Pos::new(from.x, from.y, from.z);
+        // The regions where the dwarves walk hold while orders are given (they change no block and
+        // move nobody): one flood fill for the whole rectangle.
+        let reaches = self.sim.reaches();
+        let (mut given, mut blocks, mut why_not) = (0, 0, None);
+        for z in from.z.min(to.z)..=from.z.max(to.z) {
+            for x in from.x.min(to.x)..=from.x.max(to.x) {
+                let p = Pos::new(x, from.y, z);
+                blocks += 1;
+                match self.sim.check_order_with(p, kind, &reaches) {
+                    Ok(()) => {
+                        self.sim.order(p, kind).expect("checked just now");
+                        given += 1;
+                    }
+                    Err(e) if p == start => why_not = Some(e),
+                    Err(_) => {}
+                }
+            }
+        }
+        let name = self.tool.name();
+        let text = match (given, why_not) {
+            (0, Some(e)) => format!("Can't {}: {e}", self.tool.verb()),
+            _ if given == blocks => format!("{name} ordered on {given} blocks"),
+            _ => format!("{name} ordered on {given} of {blocks} blocks"),
+        };
+        if given > 0 {
+            self.dig_check.invalidate();
+        }
+        dict(&[
+            ("ok", (given > 0).to_variant()),
+            ("text", text.to_variant()),
+        ])
+    }
+
     /// Blocks with an order, queued or in progress.
     #[func]
     fn designated_blocks(&self) -> Array<Vector3i> {
@@ -297,8 +342,8 @@ impl TerrierSim {
     }
 
     /// Per tool, in key order: `{name, verb, ramp, drag}`; the verb completes "Can't ...", `ramp`
-    /// is "down" or "up" for the ramp tools, empty for the others; `drag` is true for the tool
-    /// used by dragging a rectangle (the stockpile's, `stockpile`) instead of clicking.
+    /// is "down" or "up" for the ramp tools, empty for the others; `drag` is what a drag does
+    /// (`Tool::drag`): "orders" (`order_area`), "stockpile" (`stockpile`) or "" (none).
     #[func]
     fn tool_info() -> Array<VarDictionary> {
         Tool::ALL
@@ -313,7 +358,7 @@ impl TerrierSim {
                     ("name", t.name().to_variant()),
                     ("verb", t.verb().to_variant()),
                     ("ramp", ramp.to_variant()),
-                    ("drag", (t == Tool::Stockpile).to_variant()),
+                    ("drag", t.drag().to_variant()),
                 ])
             })
             .collect()

@@ -40,7 +40,7 @@ const FONT_SIZE: i32 = 8;
 const COUNT_PLATE: [Vector2; 2] = [Vector2::new(0.21, 0.09), Vector2::new(0.45, 0.45)];
 const COUNT_AT: Vector2 = Vector2::new(0.33, 0.31);
 const COUNT_SCALE: f32 = 0.36;
-/// The stockpile drag's fill opacity on the map (its colours: `slice::AREA_ADD`, `AREA_REMOVE`).
+/// A drag's fill opacity on the map (its colours: `slice::AREA_ADD`, `AREA_REMOVE`, `AREA_ORDER`).
 const AREA_ALPHA: f32 = 0.75;
 /// A found cavern's cells flash this colour as its wave reaches them.
 const WAVE_FLASH: Color = Color::from_rgba(1.0, 0.93, 0.75, 1.0);
@@ -71,8 +71,8 @@ pub struct TerrierSlice {
     painted: Option<(i32, u64)>,
     /// The hovered cell, its colour, and whether a ramp tool previews its ramp there.
     highlight: Option<(Vector2i, Color, bool)>,
-    /// The stockpile tool's drag: the rectangle between two cells, and whether it takes cells out.
-    area: Option<(Vector2i, Vector2i, bool)>,
+    /// A drag under way: the rectangle between two cells, and its (fill, edge) colours.
+    area: Option<(Vector2i, Vector2i, [Rgb; 2])>,
     /// The lively look (on by default) or the plain one; scanlines and vignette over the lively
     /// look (off by default).
     #[var]
@@ -272,14 +272,9 @@ impl INode2D for TerrierSlice {
             }
         }
 
-        if let Some((a, b, remove)) = self.area {
+        if let Some((a, b, [fill, edge])) = self.area {
             let r =
                 cell_rect(a.x.min(b.x), a.y.min(b.y)).merge(cell_rect(a.x.max(b.x), a.y.max(b.y)));
-            let [fill, edge] = if remove {
-                slice::AREA_REMOVE
-            } else {
-                slice::AREA_ADD
-            };
             let mut canvas = self.base_mut();
             canvas.draw_rect(r, color(fill).with_alpha(AREA_ALPHA));
             canvas
@@ -379,11 +374,22 @@ impl TerrierSlice {
         self.highlight = on.then_some((cell, color, rise != Vector3i::ZERO));
     }
 
-    /// The stockpile tool's drag: the rectangle from cell `from` to cell `to`, laying cells out or
-    /// taking them out (`remove`), or nothing when `on` is false.
+    /// A drag: the rectangle from cell `from` to cell `to`, or nothing when `on` is false. `look`
+    /// is what it does: "add" lays stockpile cells out, "remove" takes them out, "orders" gives a
+    /// dig tool's orders.
     #[func]
-    fn set_area(&mut self, on: bool, from: Vector2i, to: Vector2i, remove: bool) {
-        self.area = on.then_some((from, to, remove));
+    fn set_area(&mut self, on: bool, from: Vector2i, to: Vector2i, look: GString) {
+        let colours = match look.to_string().as_str() {
+            "add" => slice::AREA_ADD,
+            "remove" => slice::AREA_REMOVE,
+            "orders" => slice::AREA_ORDER,
+            other => {
+                godot_error!("no area look '{other}': add, remove or orders");
+                self.area = None;
+                return;
+            }
+        };
+        self.area = on.then_some((from, to, colours));
     }
 
     /// A dig hit the map shows (dig_feel.gd): in the lively look, dwarf `dwarf` jolts and sparks

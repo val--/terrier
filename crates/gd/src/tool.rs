@@ -1,6 +1,7 @@
 //! The tools the player picks from (keys 1 to 5): four orders and the stockpile, and which way a
 //! carved ramp faces, engine-free. Both views use them: the hover preview and the click give the
-//! same order. The stockpile tool lays out a rectangle by dragging instead (main.gd).
+//! same order. The stockpile tool lays out a rectangle by dragging instead, and the digs take a
+//! drag too, for their order over a rectangle (`Tool::drag`, main.gd).
 //!
 //! Direction rule: a ramp tool proposes, among the directions the sim accepts on the block, the
 //! one whose entrance (the side a dwarf walks onto the ramp from: its high end for a ramp down,
@@ -56,6 +57,17 @@ impl Tool {
 
     pub const fn is_ramp(self) -> bool {
         matches!(self, Tool::RampDown | Tool::RampUp)
+    }
+
+    /// What a drag with this tool does: "orders" for the digs (their order on the blocks of a
+    /// rectangle, `TerrierSim::order_area`), "stockpile" for the stockpile tool (its cells), ""
+    /// for the ramp tools, which click only: each ramp has its own direction.
+    pub const fn drag(self) -> &'static str {
+        match self {
+            Tool::Dig | Tool::DigDown => "orders",
+            Tool::Stockpile => "stockpile",
+            Tool::RampDown | Tool::RampUp => "",
+        }
     }
 
     /// The order this tool gives on a block, `None` for the stockpile tool; `rise`, for the ramp
