@@ -189,6 +189,10 @@ impl INode2D for TerrierSlice {
             .filter(|&(p, _)| slice::seen_block(world, level, p.x, p.z) == Some(p))
             .map(|(p, _)| (p.x, p.z))
             .collect();
+        // Items lying on the ground, an order's orange under them: over the terrain, under the
+        // dwarves. With more than one there, how many, small in the cell's top right corner.
+        let items = slice::shown_items(world, level, bridge.sim().loose_items());
+        let lying = |x, z| items.get(&(x, z)).map(|&(kind, _)| Thing::Item(kind));
         for &(x, z) in &orders {
             put(
                 &mut rs,
@@ -197,8 +201,18 @@ impl INode2D for TerrierSlice {
                 origin,
                 x,
                 z,
-                slice::glyph(cell(x, z, None, true)),
+                slice::glyph(cell(x, z, lying(x, z), true)),
             );
+        }
+        for (&(x, z), &(kind, n)) in &items {
+            let ordered = orders.contains(&(x, z));
+            let g = slice::glyph(cell(x, z, Some(Thing::Item(kind)), ordered));
+            if !ordered {
+                put(&mut rs, item, &font, origin, x, z, g);
+            }
+            if n > 1 {
+                draw_count(&mut rs, item, &font, origin, x, z, n, g.fg);
+            }
         }
         let mut glows = Vec::new();
         if lively {
@@ -646,6 +660,25 @@ fn draw_glyph(item: Rid, font: &Gd<Font>, origin: Vector2, x: i32, z: i32, g: Gl
             .modulate(color(g.fg))
             .done();
     }
+}
+
+/// How many items lie in a cell, `n` (more than one; `+` past 9), small in its top right corner,
+/// in `fg`.
+#[allow(clippy::too_many_arguments)]
+fn draw_count(
+    rs: &mut Gd<RenderingServer>,
+    item: Rid,
+    font: &Gd<Font>,
+    origin: Vector2,
+    x: i32,
+    z: i32,
+    n: u32,
+    fg: Rgb,
+) {
+    let ch = char::from_digit(n, 10).unwrap_or('+');
+    let corner = cell_rect(x, z).center() + Vector2::new(0.3, -0.28) * CELL;
+    let xf = Transform2D::from_angle_scale_skew_origin(0.0, Vector2::splat(0.45), 0.0, corner);
+    draw_glyph_xf(rs, item, font, origin, ch, xf, color(fg));
 }
 
 /// A glyph drawn through `xf` from its cell's centre (scaled, turned, moved).

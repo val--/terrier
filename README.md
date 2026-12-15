@@ -5,8 +5,8 @@ Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
 - `crates/sim` (`terrier-sim`): the simulation, plain Rust, no engine types. World grid,
   generation, what the colony has seen of it (`known.rs`), pathfinding, and the sim itself
   (`sim.rs`: dwarves and fixed ticks; in `sim/`, the orders, the task list and its assignment to
-  dwarves in `tasks.rs`, the trap rule in `trap.rs`, save/load in `save.rs`). Tested with
-  `cargo test`.
+  dwarves in `tasks.rs`, the trap rule in `trap.rs`, what digging leaves on the ground in
+  `items.rs`, save/load in `save.rs`). Tested with `cargo test`.
 - `crates/gd` (`terrier-gd`): the Godot extension (godot-rust / gdext), three classes.
   `TerrierSim` (`bridge.rs`) owns the sim and is shared by both views: runs ticks from frame
   time, gives orders, answers dig checks, interpolates dwarf poses, keeps what changed until a
@@ -103,6 +103,7 @@ while the map is shown, lists the signs.
 | `▼` | an open cell over a ramp one level down: the way down; on the floor's faint fill |
 | `☺` | a dwarf, each in his own bright colour; one per cell: the digging dwarf there, else the lowest index (`slice::shown_dwarves`), and the hover names every dwarf on the cell with what he does |
 | `♣` / `•` | a tree / a boulder |
+| `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, small in the cell's top right corner (`+` past 9) |
 | blank, black | unknown to the colony |
 | orange background | a queued order on the block the cell shows; its glyph stays on top |
 
@@ -119,13 +120,13 @@ while the map is shown, lists the signs.
   reasons and feedback as in 3D. The hover highlights the cell (yellow when the order is
   possible, red when it is refused); a ramp tool shows the ramp its order would carve there, `▲`
   or `▼` in yellow. A dig hit flashes the cell (see "Dig feel").
-- Dwarves, trees and boulders show on their cell when they stand on the level, or lower down on
-  ground seen through open cells (darker with depth: dwarves from 70% one level down to a floor of 50%, trees and boulders from
+- Dwarves, trees, boulders and items show on their cell when they stand on the level, or lower down on
+  ground seen through open cells (darker with depth: dwarves from 70% one level down to a floor of 50%, trees, boulders and items from
   60% to 30%; a dwarf is also drawn smaller, 80% one level down and 65% two or more, centred in his cell; on the level, full brightness, so a dwarf seen from above does not look on-level). Under a wall or
   an overhang, or above the level, they are hidden.
 - While the map is shown, 3D rendering is off (`Viewport.disable_3d`) and chunk meshes are not
   rebuilt; changes made meanwhile are rebuilt when you switch back. The terrain (blocks, trees,
-  boulders) is one canvas item, repainted only when the level or a block changes; orders,
+  boulders) is one canvas item, repainted only when the level or a block changes; orders, items,
   dwarves and the hover are drawn over it each frame
   (`cargo test --release -p terrier-gd map_paint_timing -- --ignored --nocapture`, see
   "Performance").
@@ -450,7 +451,10 @@ plain then lively (`32l`), two dwarves passing (`32e`), a chat (`32f`), dwarves 
 one and two levels below, plain then lively (`32j`), a north-south chat face to face (`32k`), one
 with no other dwarf next to it (`32m`, the sign above) and one with a dwarf north of it (`32n`, the
 sign beside), the glow, plain and lively frames alternated (`32g`) and the scanlines (`32h`); and the map's cost
-with 50 dwarves, plain against lively (printed). It fails when an effect does not
+with 50 dwarves, plain against lively (printed). Then the items (`shots/items.gd`, `33*.png`;
+`--items-only` runs it alone): one dwarf digs four rock blocks of the mountain foot one at a time,
+and the run fails unless four stones lie loose with one grey box each in 3D; the stones in 3D
+(`33a_stones_3d`) and on the map, plain (`33b`) and lively (`33c`). It fails when an effect does not
 happen:
 
 ```sh
@@ -1292,15 +1296,34 @@ Not in the sim yet. The two parts have different owners:
   2 solid blocks under the surface of its own and its 8 neighbouring columns, 2 blocks from the
   world's sides and above the bedrock layer, so none is known at the start. Seed 42: 8 caverns,
   1 332 blocks, one just south-east of the spawn, 3 levels under the meadow.
+- Items (`crates/sim/src/sim/items.rs`). Every rock block a dwarf finishes with the pickaxe,
+  dug out or carved into a ramp, by any order kind (dig, dig down, ramp up or down, a ramp's
+  headroom included), leaves exactly one stone (`ItemKind::from_dug`); dirt and grass leave
+  nothing. The stone lands on the cell the digger stands on as the block goes, whatever the
+  order kind: a cell he walked to, so always one a dwarf can walk to again, never the block
+  itself (nobody stands on a block when it goes). Loose items lie in a cell, any number of any
+  kind, and block nothing (walks, digs, free time). A cell holds items when it is a floor (open
+  air on a cube) or a ramp (`holds_items`); when the ground under items goes (their floor dug
+  out, or carved into a ramp), they all fall straight down to the first cell below that holds
+  them (`rest_cell`): onto the floor below, into the ramp's cell. So no item is ever lost,
+  doubled, inside a block or in the air, and only the cell above a changed block can lose its
+  ground (a ramp's own cell keeps the cube under it). Items only lie in cells the colony knows:
+  they appear at a dwarf's feet and fall through space the dig that moved them has just revealed.
+  The map shows them as `▪`; the 3D view as small grey boxes on the floor, one per item up to 5
+  a cell (`TerrierSim.item_pebbles`, `main.gd` `_refresh_pebbles`), cut away above the level
+  cut. With no stockpile, nothing else changes: the scripted games of `tests/tasks.rs` end as
+  recorded before items, their save read as format 6 wrote it.
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 6 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  format 7 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction; what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
   none); the task list with priorities; the move in progress is saved with its kind and elapsed
   ticks; free time's setting, random stream, the colony's start and the chats per pair under
-  `free`; the world as known is rebuilt on load). Older formats are refused with
+  `free`; the items under `items`, last: the loose ones as `[[cell, kind], count]`; the world as
+  known is rebuilt on load). Older formats (6 had no items) are refused with
   `UnsupportedFormat`, as are air ramps, ramps on nothing, a known bitset of the wrong size, a job
   whose task is missing, a task reserved twice, and free time out of its bounds (a chat not
   answered, or not beside his partner in the same pose with looks that fit it, a duration or a
-  walk out of range, free time with a job). `TickReport.changed_blocks` gives each change as the block before and
+  walk out of range, free time with a job), and loose items counted zero or lying in a cell that
+  is not known ground. `TickReport.changed_blocks` gives each change as the block before and
   after, so a carved ramp reports its material and shape.

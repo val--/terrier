@@ -1,8 +1,10 @@
 //! The simulation: world + dwarves + the colony's task list, advanced one fixed tick at a time.
 //! Orders, the task list and assignment are in `tasks`, the trap rule in `trap`, what a dwarf
-//! with no task does in `free_time`, saves in `save`.
+//! with no task does in `free_time`, what digging leaves on the ground in `items`, saves in
+//! `save`.
 
 mod free_time;
+mod items;
 mod save;
 mod stops;
 mod tasks;
@@ -19,6 +21,8 @@ use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
 
 pub use free_time::{ChatPose, Pastime};
 use free_time::{Doing, FreeTime};
+use items::Items;
+pub use items::{ItemKind, holds_items, rest_cell};
 pub use save::{LoadError, SAVE_FORMAT};
 use stops::{Room, Stops};
 pub use tasks::{DigError, OrderKind, Priority, Task, dig_spots, order_spots};
@@ -306,6 +310,8 @@ pub struct TickReport {
     /// Blocks seen for the first time that look different now (unknown blocks look like rock):
     /// a cavern and its walls when one is found.
     pub revealed: Vec<Pos>,
+    /// Items appeared, moved or were taken (the views redraw them).
+    pub items_changed: bool,
     /// Chunks whose mesh must be rebuilt: the changed and revealed blocks' chunks and any chunk touching them
     /// (face culling and corner shading look one block across chunk borders). Sorted, unique.
     pub changed_chunks: Vec<ChunkPos>,
@@ -327,8 +333,10 @@ pub struct Sim {
     /// Every task not done or failed yet, reserved or not, oldest first.
     tasks: Vec<Task>,
     next_order: u64,
-    /// Free time's setting, random stream and chat counts. The last field saved.
+    /// Free time's setting, random stream and chat counts.
     free: FreeTime,
+    /// What lies on the ground. The last field saved.
+    items: Items,
     /// `reaches()` as assignment last used it, kept while it holds (`reaches_hold`); dropped when
     /// the world changes. Not saved.
     #[serde(skip)]
@@ -413,6 +421,7 @@ impl Sim {
             tasks: Vec::new(),
             next_order: 0,
             free: FreeTime::new(seed, home),
+            items: Items::default(),
             reach_cache: ReachCache::default(),
             plain_routes: false,
             stops: Stops::default(),
@@ -827,7 +836,9 @@ impl Sim {
     }
 
     /// Digs or carves `pos` (the dwarf's work, `cause`), then applies the reveal rule around it
-    /// (`reveal_around`).
+    /// (`reveal_around`). Items lying on it fall (`Items::settle`: only the cell above it can lose
+    /// its ground, a ramp's own cell keeps the cube under it), and rock leaves a stone at the
+    /// digger's feet (`items`).
     fn change_block(
         &mut self,
         pos: Pos,
@@ -848,6 +859,12 @@ impl Sim {
         self.reach_cache = ReachCache::default();
         report.changed_blocks.push(BlockChange { pos, from, to });
         self.reveal_around(pos, cause, report);
+        report.items_changed |= self.items.settle(&self.world, pos.up()).is_some();
+        if let Some(kind) = ItemKind::from_dug(from.kind()) {
+            let feet = self.dwarves[cause.0.0 as usize].pos;
+            self.items.add_loose(feet, kind);
+            report.items_changed = true;
+        }
     }
 
     /// The reveal rule around `pos`, worked by a dwarf (`cause`; `Known::look_around`): what the

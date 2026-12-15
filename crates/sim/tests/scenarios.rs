@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
 use terrier_sim::path::{move_between, moves};
-use terrier_sim::sim::{order_spots, world_after};
+use terrier_sim::sim::{holds_items, order_spots, world_after};
 use terrier_sim::*;
 
 // ---------------------------------------------------------------------------------------------
@@ -18,7 +18,7 @@ use terrier_sim::*;
 
 /// What the signs of `level_text` mean.
 const LEGEND: &str = "# wall  . floor  _ lower ground  ▲ ramp up  ▼ ramp down  ♣ tree  • boulder  \
-                      x a block with an order  (blank) unknown  a-z A-Z a dwarf, by id";
+                      ▪ items  x a block with an order  (blank) unknown  a-z A-Z a dwarf, by id";
 
 /// A dwarf's sign: his id as a letter, a to z then A to Z, `☺` past those.
 fn dwarf_sign(id: DwarfId) -> char {
@@ -31,7 +31,7 @@ fn dwarf_sign(id: DwarfId) -> char {
 
 /// The sign of cell `p` on its level, as the 2D map draws it where a character can say it:
 /// what a dwarf standing at that height sees.
-fn cell_sign(sim: &Sim, p: Pos, ordered: &BTreeSet<Pos>) -> char {
+fn cell_sign(sim: &Sim, p: Pos, ordered: &BTreeSet<Pos>, items: &BTreeSet<Pos>) -> char {
     let (world, known) = (sim.world(), sim.known());
     if let Some(d) = sim.dwarves().iter().find(|d| d.pos == p) {
         return dwarf_sign(d.id);
@@ -51,6 +51,9 @@ fn cell_sign(sim: &Sim, p: Pos, ordered: &BTreeSet<Pos>) -> char {
             ObjectKind::Boulder => '•',
         };
     }
+    if items.contains(&p) {
+        return '▪';
+    }
     match (block.is_full(), block.ramp_dir(), world.block(p.down())) {
         (true, _, _) => '#',
         (_, Some(_), _) => '▲',
@@ -64,6 +67,7 @@ fn cell_sign(sim: &Sim, p: Pos, ordered: &BTreeSet<Pos>) -> char {
 /// with the x of every tenth column on top.
 fn level_text(sim: &Sim, y: i32, min: (i32, i32), max: (i32, i32)) -> String {
     let ordered: BTreeSet<Pos> = sim.designated_blocks().collect();
+    let items: BTreeSet<Pos> = sim.loose_items().map(|(p, ..)| p).collect();
     let mut out = format!("level {y}, tick {}\n     ", sim.tick_count());
     for x in min.0..=max.0 {
         out.push(if x % 10 == 0 {
@@ -76,7 +80,7 @@ fn level_text(sim: &Sim, y: i32, min: (i32, i32), max: (i32, i32)) -> String {
     for z in min.1..=max.1 {
         let _ = write!(out, "{z:>4} ");
         for x in min.0..=max.0 {
-            out.push(cell_sign(sim, Pos::new(x, y, z), &ordered));
+            out.push(cell_sign(sim, Pos::new(x, y, z), &ordered, &items));
         }
         out.push('\n');
     }
@@ -276,6 +280,8 @@ fn job_of(d: &Dwarf) -> Option<OrderId> {
 /// - The trap rule: the dwarves can all walk to each other and to a cell open to the sky.
 /// - Every order ends: at the end every order was done, or failed with a reason, or waits with
 ///   no dwarf able to reach a spot to work it from.
+/// - Items: as many as rock blocks were worked out (one stone each), every tick; each loose one
+///   in a known cell that holds items (a floor or a ramp: not in a block, not in the air).
 struct Watch {
     name: String,
     tracks: Vec<Track>,
@@ -291,6 +297,8 @@ struct Watch {
     /// A block changed since the last trap check.
     changed: bool,
     trap_checked: u64,
+    /// Rock blocks worked out so far: one stone each.
+    rock_worked: u32,
 }
 
 impl Watch {
@@ -316,6 +324,7 @@ impl Watch {
             waiting: BTreeMap::new(),
             changed: true,
             trap_checked: 0,
+            rock_worked: 0,
         };
         watch.positions(sim);
         watch.one_per_cell(sim);
@@ -366,6 +375,10 @@ impl Watch {
             }
         }
         self.changed |= !report.changed_blocks.is_empty();
+        self.rock_worked += (report.changed_blocks.iter())
+            .filter(|c| c.from.kind() == BlockKind::Rock)
+            .count() as u32;
+        self.items(sim);
         self.positions(sim);
         self.one_per_cell(sim);
         self.chats(sim);
@@ -376,6 +389,31 @@ impl Watch {
         if self.changed && now >= self.trap_checked + TRAP_EVERY {
             self.trap_rule(sim);
             (self.changed, self.trap_checked) = (false, now);
+        }
+    }
+
+    /// Items: one per rock block worked out, none lost or doubled; loose ones on known ground.
+    fn items(&self, sim: &Sim) {
+        let (world, known) = (sim.world(), sim.known());
+        let total: u32 = sim.loose_items().map(|(_, _, n)| n).sum();
+        if total != self.rock_worked {
+            self.fail(
+                sim,
+                &[],
+                format!(
+                    "{total} items for {} rock blocks worked out",
+                    self.rock_worked
+                ),
+            );
+        }
+        for (p, kind, n) in sim.loose_items() {
+            if n == 0 || !holds_items(world, p) || !known.contains(p) {
+                self.fail(
+                    sim,
+                    &[],
+                    format!("{n} {kind:?} lie at {p:?}, not on known ground"),
+                );
+            }
         }
     }
 

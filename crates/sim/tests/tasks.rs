@@ -390,9 +390,9 @@ fn mixed_orders(sim: &mut Sim, n: usize) -> Vec<OrderId> {
 }
 
 /// One scripted game: mixed orders at ticks 0 and 200, a third of the second batch made most
-/// urgent, 500 ticks. The hash of every event and of the final save. `routes`: route
-/// preference on (`Sim::set_route_preference`).
-fn scripted_game(seed: u64, dwarves: usize, free_time: bool, routes: bool) -> u64 {
+/// urgent, 500 ticks. The hash of every event, and the final save. `routes`: route preference on
+/// (`Sim::set_route_preference`).
+fn scripted_game(seed: u64, dwarves: usize, free_time: bool, routes: bool) -> (u64, String) {
     let mut sim = Sim::with_dwarves(seed, dwarves);
     sim.set_free_time(free_time);
     sim.set_route_preference(routes);
@@ -410,22 +410,30 @@ fn scripted_game(seed: u64, dwarves: usize, free_time: bool, routes: bool) -> u6
             h = fnv(format!("{t} {e:?}\n").as_bytes(), h);
         }
     }
-    let save = sim.save_json();
-    fnv(
-        if free_time { save } else { as_format_5(&save) }.as_bytes(),
-        h,
-    )
+    (h, sim.save_json())
 }
 
 /// A save of a sim with free time off as format 5 wrote it: the same text but for the format
-/// number and free time's own state, saved last (a dwarf with no free time has no `doing`).
+/// number, free time's own state and the items, saved last (a dwarf with no free time has no
+/// `doing`).
 fn as_format_5(save: &str) -> String {
     let body = save
-        .strip_prefix(r#"{"format":6,"#)
-        .expect("a format 6 save");
+        .strip_prefix(r#"{"format":7,"#)
+        .expect("a format 7 save");
     let free = body.rfind(r#","free":"#).expect("free time is saved");
     assert!(body.ends_with("}}") && !body[free..].contains(r#""doing""#));
     format!(r#"{{"format":5,{}}}}}"#, &body[..free])
+}
+
+/// A save as format 6 wrote it: the same text but for the format number and the items, saved
+/// last.
+fn as_format_6(save: &str) -> String {
+    let body = save
+        .strip_prefix(r#"{"format":7,"#)
+        .expect("a format 7 save");
+    let items = body.rfind(r#","items":"#).expect("the items are saved");
+    assert!(body.ends_with("}}"));
+    format!(r#"{{"format":6,{}}}}}"#, &body[..items])
 }
 
 const SCRIPTED: [(u64, usize); 6] = [(1, 1), (7, 3), (42, 3), (5, 12), (42, 20), (99, 50)];
@@ -443,12 +451,16 @@ const SCRIPTED: [(u64, usize); 6] = [(1, 1), (7, 3), (42, 3), (5, 12), (42, 20),
 /// same tick, and an idle dwarf steps off a held cell; in the first three no two dwarves ever
 /// stopped on one cell, so they still match bbfb32d. So these pin the work rules as they are
 /// since then, one stopped dwarf per cell included, and that route preference changed which way
-/// a dwarf walks and nothing else. Never update them otherwise.
+/// a dwarf walks and nothing else. Never update them otherwise. They hash the save as format 5
+/// wrote it (`as_format_5`), so the items (format 7) are not in them, nor in the next test's.
 #[test]
 fn with_free_time_and_route_preference_off_outcomes_match_the_recorded_ones() {
     let got: Vec<u64> = SCRIPTED
         .iter()
-        .map(|&(s, n)| scripted_game(s, n, false, false))
+        .map(|&(s, n)| {
+            let (h, save) = scripted_game(s, n, false, false);
+            fnv(as_format_5(&save).as_bytes(), h)
+        })
         .collect();
     let recorded: [u64; 6] = [
         0x0bc4_2dba_db4d_81e6,
@@ -471,7 +483,10 @@ fn with_free_time_and_route_preference_off_outcomes_match_the_recorded_ones() {
 fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
     let got: Vec<u64> = SCRIPTED
         .iter()
-        .map(|&(s, n)| scripted_game(s, n, false, true))
+        .map(|&(s, n)| {
+            let (h, save) = scripted_game(s, n, false, true);
+            fnv(as_format_5(&save).as_bytes(), h)
+        })
         .collect();
     let recorded: [u64; 6] = [
         0x99e3_04d3_997a_6889,
@@ -496,12 +511,19 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
 /// with free time off above are unchanged. The last five re-recorded again when one stopped
 /// dwarf per cell came (see above): free-time walks end on cells no other dwarf holds, and a
 /// free dwarf steps aside for one who stops on his cell or works there. A deliberate change to
-/// what dwarves do updates the hashes.
+/// what dwarves do updates the hashes. `recorded` hashes the save as format 6 wrote it
+/// (`as_format_6`), `with_items` the whole save.
 #[test]
 fn assignment_outcomes_match_the_recorded_ones() {
-    let got: Vec<u64> = SCRIPTED
+    let games: Vec<(u64, String)> = SCRIPTED
         .iter()
         .map(|&(s, n)| scripted_game(s, n, true, true))
+        .collect();
+    let as_6: Vec<u64> = (games.iter())
+        .map(|(h, save)| fnv(as_format_6(save).as_bytes(), *h))
+        .collect();
+    let got: Vec<u64> = (games.iter())
+        .map(|(h, save)| fnv(save.as_bytes(), *h))
         .collect();
     let recorded: [u64; 6] = [
         0xdabe_3ee3_0781_f31d,
@@ -511,5 +533,17 @@ fn assignment_outcomes_match_the_recorded_ones() {
         0x6681_8893_ea68_be32,
         0x8e2c_beee_a004_b79b,
     ];
-    assert_eq!(got, recorded, "{got:#x?}");
+    assert_eq!(as_6, recorded, "{as_6:#x?}");
+    // The same games with the items in the save (format 7), recorded when digging rock began to
+    // leave stones: the save without them (`as_format_6`) still gives the values above, so the
+    // stones changed nothing else, and with no stockpile nothing hauls them.
+    let with_items: [u64; 6] = [
+        0xbb28_abb5_5cdb_3daa,
+        0x120d_e180_398f_e332,
+        0x7415_e95e_4808_f116,
+        0x6aa5_7ec1_5b40_112c,
+        0x2205_42ac_c333_cdfb,
+        0xa60c_a716_f07e_00ac,
+    ];
+    assert_eq!(got, with_items, "{got:#x?}");
 }

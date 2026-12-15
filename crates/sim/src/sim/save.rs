@@ -5,15 +5,16 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{DIG_HIT_TICKS, DigJob, DigStage, DwarfId, OrderId, Priority, Sim, free_time};
+use super::{DIG_HIT_TICKS, DigJob, DigStage, DwarfId, OrderId, Priority, Sim, free_time, items};
 use crate::world::{Pos, World};
 
 /// 2: blocks are numbers with a shape (ramps), steps have a move kind. 3: orders and jobs have a
 /// kind (dig, dig down, ramp up, ramp down). 4: several dwarves with a name; orders are tasks
 /// with a priority, reserved by a dwarf's job. 5: what the colony has seen (`known`, a bitset)
 /// beside the true world (`truth`). 6: free time (`free`: its setting, random stream, the
-/// colony's start and the chats per pair; each dwarf's `doing`, left out when he has none).
-pub const SAVE_FORMAT: u32 = 6;
+/// colony's start and the chats per pair; each dwarf's `doing`, left out when he has none). 7:
+/// items (`items`, saved last: the loose ones, as `[[cell, kind], count]`).
+pub const SAVE_FORMAT: u32 = 7;
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {
@@ -72,6 +73,7 @@ impl Sim {
         check_dwarves(&sim).map_err(LoadError::Inconsistent)?;
         check_tasks(&sim).map_err(LoadError::Inconsistent)?;
         free_time::check_save(&sim).map_err(LoadError::Inconsistent)?;
+        items::check_save(&sim).map_err(LoadError::Inconsistent)?;
         Ok(sim)
     }
 }

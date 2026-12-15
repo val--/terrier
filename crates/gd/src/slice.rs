@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use terrier_sim::{BlockKind, Known, ObjectKind, Pos, World};
+use terrier_sim::{BlockKind, ItemKind, Known, ObjectKind, Pos, World};
 
 /// Map units per cell.
 pub const CELL_PX: usize = 8;
@@ -27,6 +27,8 @@ const DIRT_WALL_BG: Rgb = [40, 33, 27];
 const GRASS: Rgb = [92, 160, 70];
 const TREE: Rgb = [40, 215, 70];
 const BOULDER: Rgb = [222, 222, 216];
+/// A loose stone: a quiet grey, dimmer than the boulder.
+const STONE: Rgb = [168, 165, 158];
 /// How much brighter than the floor a wall's and a ramp's glyph are.
 const WALL_LIFT: f32 = 1.15;
 const RAMP_LIFT: f32 = 1.08;
@@ -75,6 +77,8 @@ pub enum Thing {
     /// The dwarf's index, which picks his colour.
     Dwarf(usize),
     Object(ObjectKind),
+    /// Items lying there (the first kind, if several).
+    Item(ItemKind),
 }
 
 /// Everything the glyph table reads for one cell.
@@ -137,6 +141,10 @@ pub fn glyph(cell: Cell) -> Glyph {
                 Some(Thing::Object(ObjectKind::Boulder)) => (
                     '•',
                     scale(BOULDER, thing_share(below, THING_FIRST, THING_MIN)),
+                ),
+                Some(Thing::Item(ItemKind::Stone)) => (
+                    '▪',
+                    scale(STONE, thing_share(below, THING_FIRST, THING_MIN)),
                 ),
                 _ => (ground_char(ground), ground_color(ground)),
             };
@@ -283,6 +291,23 @@ pub fn shown_dwarves(seen: impl IntoIterator<Item = (usize, Pos, bool)>) -> Vec<
     shown.into_values().map(|(i, p, _)| (i, p)).collect()
 }
 
+/// The items the map shows on `level`, by column (x, z): the first kind lying in the one cell
+/// of that column a viewer on `level` sees (`visible_depth`), and how many items lie there in
+/// all. `items`: every cell's items as (cell, kind, count), in cell order.
+pub fn shown_items(
+    world: &World,
+    level: i32,
+    items: impl IntoIterator<Item = (Pos, ItemKind, u32)>,
+) -> BTreeMap<(i32, i32), (ItemKind, u32)> {
+    let mut shown: BTreeMap<(i32, i32), (ItemKind, u32)> = BTreeMap::new();
+    for (p, kind, n) in items {
+        if visible_depth(world, level, p).is_some() {
+            shown.entry((p.x, p.z)).or_insert((kind, 0)).1 += n;
+        }
+    }
+    shown
+}
+
 /// The glyph of every cell of `level` with what does not move (blocks, trees and boulders), row
 /// by row: x to the right, z downward. Orders, dwarves and the hover are drawn over it.
 pub fn paint(world: &World, known: &Known, level: i32) -> Vec<Glyph> {
@@ -354,6 +379,13 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
                 Some(Thing::Object(ObjectKind::Boulder)),
             ),
             "boulder",
+        ),
+        (
+            cell(
+                at(BlockKind::Rock, 1, false),
+                Some(Thing::Item(ItemKind::Stone)),
+            ),
+            "stone (a small number: how many)",
         ),
         (cell(None, None), "unknown"),
         (
@@ -553,14 +585,48 @@ mod tests {
         assert_eq!(lower(1), DWARVES[3], "on the level: full");
         let tree = glyph(with(Thing::Object(ObjectKind::Tree), 1));
         let boulder = glyph(with(Thing::Object(ObjectKind::Boulder), 1));
+        let stone = glyph(with(Thing::Item(ItemKind::Stone), 1));
         assert_eq!((tree.ch, tree.fg), ('♣', TREE));
         assert_eq!((boulder.ch, boulder.fg), ('•', BOULDER));
+        assert_eq!((stone.ch, stone.fg, stone.bg), ('▪', STONE, fill));
+        assert!(luma(STONE) < luma(BOULDER), "quieter than a boulder");
+        let (sat_max, sat_min) = (*STONE.iter().max().unwrap(), *STONE.iter().min().unwrap());
+        assert!(sat_max - sat_min < 16, "a grey");
+        let low_stone = glyph(with(Thing::Item(ItemKind::Stone), 3)).fg;
+        assert_eq!(
+            low_stone,
+            scale(STONE, thing_share(2, THING_FIRST, THING_MIN))
+        );
         let low = glyph(with(Thing::Object(ObjectKind::Tree), 3));
         assert!(luma(low.fg) < luma(TREE), "a lower tree is darker");
         let dwarf_low = glyph(with(Thing::Dwarf(3), 3));
         let tree_ratio = luma(low.fg) as f32 / luma(TREE) as f32;
         let dwarf_ratio = luma(dwarf_low.fg) as f32 / luma(DWARVES[3]) as f32;
         assert!(dwarf_ratio > tree_ratio, "dwarves dim less than the rest");
+    }
+
+    #[test]
+    fn items_show_where_a_thing_standing_there_would() {
+        // (1, 1) open down to bedrock; (3, 3) under a roof at y = 4.
+        let w = world(&[(3, 4, 3)]);
+        let stone = ItemKind::Stone;
+        let items = [
+            (Pos::new(1, 1, 1), stone, 2),
+            (Pos::new(3, 1, 3), stone, 1),
+            (Pos::new(3, 5, 3), stone, 3),
+        ];
+        let at = |level| {
+            shown_items(&w, level, items)
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(at(1), vec![((1, 1), (stone, 2)), ((3, 3), (stone, 1))]);
+        assert_eq!(
+            at(6),
+            vec![((1, 1), (stone, 2)), ((3, 3), (stone, 3))],
+            "the lower stone is under the roof"
+        );
+        assert_eq!(at(0), vec![], "above the level");
     }
 
     #[test]
@@ -627,7 +693,7 @@ mod tests {
     fn the_legend_lists_each_sign_once() {
         let legend = legend();
         let chars: String = legend.iter().map(|(g, _)| g.ch).collect();
-        assert_eq!(chars, "##..,▲▼.☺♣• #");
+        assert_eq!(chars, "##..,▲▼.☺♣•▪ #");
         let floor = legend
             .iter()
             .find(|(_, n)| *n == "dirt floor on this level")

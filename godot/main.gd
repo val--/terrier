@@ -23,6 +23,8 @@ const HELP_3D := "Left click: use the tool   1-4: tool   {R}: turn ramp   {Q} / 
 const HELP_2D := "Left click: use the tool on the block the cell shows   1-4: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: 3D view   F3: performance   F6: lively / plain map   F7: scanlines"
 ## Markers and the hover box stop this far above the level cut (they would hide it).
 const CUT_MARGIN := 0.03
+## A loose item in 3D: a small grey box on the floor, one per pebble (_refresh_pebbles).
+const PEBBLE_SIZE := Vector3(0.2, 0.13, 0.17)
 
 @onready var sim: TerrierSim = $Sim
 @onready var world: TerrierView = $World
@@ -84,6 +86,10 @@ var _tools: Array = []
 var _markers := {}
 ## The journal, bottom right (journal.gd).
 var journal: Journal
+## Loose items in 3D: a small grey box per pebble (TerrierSim.item_pebbles), and what they were
+## last built for: [items version, level cut, level].
+var _pebbles: MultiMeshInstance3D
+var _pebbles_key := []
 
 
 func _ready() -> void:
@@ -125,6 +131,17 @@ func _ready() -> void:
 	_order_wedge_material.shader = preload("res://order_wedge.gdshader")
 	_order_wedge_material.set_shader_parameter("tint", m.albedo_color)
 	_highlight_box = highlight.mesh
+	_pebbles = MultiMeshInstance3D.new()
+	_pebbles.multimesh = MultiMesh.new()
+	_pebbles.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	var pebble := BoxMesh.new()
+	pebble.size = PEBBLE_SIZE
+	var grey := StandardMaterial3D.new()
+	grey.albedo_color = Color(0.56, 0.55, 0.52)
+	grey.roughness = 1.0
+	pebble.material = grey
+	_pebbles.multimesh.mesh = pebble
+	add_child(_pebbles)
 	_tools = sim.tool_info()
 	_build_tool_hud()
 	_build_map_legend()
@@ -181,6 +198,7 @@ func _process(delta: float) -> void:
 		sim.set_view_level(sim.dwarf_cell(0).y)  # follow mode: the cut follows the dwarf
 		_on_level_changed()
 	if not view_2d:
+		_refresh_pebbles()
 		var rebuilt := world.sync_terrain()
 		if rebuilt.chunks > 0:
 			print("terrain_rebuilt chunks=%d usec=%d" % [rebuilt.chunks, rebuilt.usec])
@@ -651,6 +669,22 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 		_fit_under_cut(marker, mark.block)
 	$Markers.add_child(marker)
 	return marker
+
+
+## The pebbles of the loose items, rebuilt when the items or the level cut change; those above
+## the cut are left out. Each turned its own way, by where it lies.
+func _refresh_pebbles() -> void:
+	var key := [sim.items_version(), _level_cut(), sim.view_level()]
+	if key == _pebbles_key:
+		return
+	_pebbles_key = key
+	var top: float = world.cut_height() if _level_cut() else INF
+	var feet := Array(sim.item_pebbles()).filter(func(p: Vector3): return p.y < top)
+	var mm := _pebbles.multimesh
+	mm.instance_count = feet.size()
+	for i in feet.size():
+		var basis := Basis(Vector3.UP, fposmod(3.1 * feet[i].x + 5.3 * feet[i].z, TAU))
+		mm.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, PEBBLE_SIZE.y / 2.0, 0)))
 
 
 ## The 2D map's legend: one row per sign of the map (TerrierSlice.legend: the glyph table's own

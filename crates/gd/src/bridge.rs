@@ -45,6 +45,8 @@ pub struct TerrierSim {
     /// Bumped on every block change and every reveal (a found cavern changes no block), for views
     /// that redraw a whole area (the 2D map).
     world_version: u64,
+    /// Bumped whenever items appear, move or go, for the 3D view's pebbles (`item_pebbles`).
+    items_version: u64,
     /// The level both views show: what a dwarf standing at this height sees (see `slice`). The
     /// 2D map always shows it; the 3D view cuts the world there in level mode.
     view_level: i32,
@@ -68,6 +70,7 @@ impl INode for TerrierSim {
             dig_check: DigCheckCache::default(),
             changed_chunks: BTreeSet::new(),
             world_version: 0,
+            items_version: 0,
             view_level: 0,
             tool: Tool::Dig,
             ramp_choice: None,
@@ -115,6 +118,9 @@ impl TerrierSim {
             self.dig_check.note_tick(&report, &self.sim);
             if !report.changed_blocks.is_empty() || !report.revealed.is_empty() {
                 self.world_version += 1;
+            }
+            if report.items_changed {
+                self.items_version += 1;
             }
             self.changed_chunks.extend(report.changed_chunks);
             for event in &report.events {
@@ -327,6 +333,29 @@ impl TerrierSim {
                     ("position", floor_centre(o.pos).to_variant()),
                 ])
             })
+            .collect()
+    }
+
+    /// Changes whenever items appear, move or go.
+    #[func]
+    fn items_version(&self) -> i64 {
+        self.items_version as i64
+    }
+
+    /// How many items there are: `{loose}`, those lying loose.
+    #[func]
+    fn item_counts(&self) -> VarDictionary {
+        let loose: u32 = self.sim.loose_items().map(|(_, _, n)| n).sum();
+        dict(&[("loose", (loose as i64).to_variant())])
+    }
+
+    /// Where the 3D view draws a pebble: one per item lying in a cell, `PEBBLES_MAX` a cell at
+    /// most, around its centre on its floor or slope (`pebbles`).
+    #[func]
+    fn item_pebbles(&self) -> PackedVector3Array {
+        let world = self.sim.world();
+        (self.sim.loose_items())
+            .flat_map(|(cell, _, n)| pebbles(world, cell, n))
             .collect()
     }
 
@@ -631,6 +660,7 @@ impl TerrierSim {
         self.ramp_choice = None;
         self.changed_chunks = self.sim.world().all_chunks().into_iter().collect();
         self.world_version += 1;
+        self.items_version += 1;
         self.view_level = self.sim.dwarves().first().map_or(0, |d| d.pos.y);
     }
 
@@ -659,6 +689,32 @@ impl TerrierSim {
             }
         }
     }
+}
+
+/// Where in a cell its pebbles lie, from its centre (x, z, in blocks): the first `n` of them.
+const PEBBLE_SPOTS: [[f32; 2]; 5] = [
+    [0.0, 0.0],
+    [0.2, 0.12],
+    [-0.17, 0.16],
+    [0.12, -0.19],
+    [-0.15, -0.14],
+];
+/// A cell shows this many pebbles at most, whatever lies there.
+const PEBBLES_MAX: u32 = PEBBLE_SPOTS.len() as u32;
+
+/// The pebbles of `n` items lying in `cell` (`PEBBLES_MAX` at most): their feet, on the cell's
+/// floor or slope.
+fn pebbles(world: &World, cell: Pos, n: u32) -> impl Iterator<Item = Vector3> + '_ {
+    PEBBLE_SPOTS[..n.min(PEBBLES_MAX) as usize]
+        .iter()
+        .map(move |&[dx, dz]| {
+            let (fx, fz) = (0.5 + dx, 0.5 + dz);
+            Vector3::new(
+                cell.x as f32 + fx,
+                world.feet_height(cell, fx, fz),
+                cell.z as f32 + fz,
+            )
+        })
 }
 
 /// The dwarf's feet `alpha` of a tick after the sim's latest tick: along the move under way, or

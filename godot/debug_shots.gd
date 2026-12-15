@@ -15,8 +15,8 @@ extends Node
 ## dwarf per cell: two dwarves crossing in a one-cell corridor, and 12 dwarves just after the
 ## spawn in 3D and on the 2D map (cells.gd, 31a to 31c); last the map's lively look, in strips of
 ## frames, and its cost with 50 dwarves (lively.gd, 32). Every map shot before it is in the plain
-## look, comparable with the shots from before the lively look. With `--lively-only`, only
-## lively.gd.
+## look, comparable with the shots from before the lively look. Last the items (items.gd, 33):
+## stones left by digs. With `--lively-only`, only lively.gd; with `--items-only`, only items.gd.
 ## Before all of them, on the untouched world, the readability of the level cut in each cut style
 ## (readability.gd, 00); with `--cut-style-sheets=<dir>`, after them, the cut style comparison
 ## scenes (cut_styles.gd). With `--ramp-preview-shots=<dir>`, only the ramp review shots
@@ -85,8 +85,11 @@ func _run() -> void:
 		scenarios.append(load("res://shots/free_time.gd"))  # a new game: after every other one
 		scenarios.append(load("res://shots/cells.gd"))  # new games too, after free time
 		scenarios.append(load("res://shots/lively.gd"))  # new games, the map's lively look
+		scenarios.append(load("res://shots/items.gd"))  # a new game: stones
 	if "--lively-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/lively.gd")]
+	if "--items-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/items.gd")]
 	main.sim.set_free_time(false)
 	main.slice.lively = false  # the plain map, until lively.gd
 	for scenario in scenarios:

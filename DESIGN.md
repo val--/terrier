@@ -1,7 +1,7 @@
 # Terrier : document de conception
 
 Une page. Ce qui est tranché, ce qui ne l'est pas, ce qu'on ne fait pas.
-Dernière mise à jour : 14 décembre 2026.
+Dernière mise à jour : 15 décembre 2026.
 
 ## L'idée
 
@@ -104,9 +104,28 @@ donnent déjà envie de jouer :
 Pas de nouveau travail sur l'éditeur de personnage, les visages ou le multijoueur avant que ce
 jalon tourne.
 
+## Ressources : la première boucle
+
+Tranché le 15 décembre 2026 :
+
+- Chaque bloc de roche creusé donne exactement une pierre ; la terre ne donne rien.
+- Les rochers et les arbres restent du décor.
+
+Règles choisies :
+
+- La pierre tombe sur la case où se tient le nain quand le bloc part, quel que soit l'ordre
+  (creuser, creuser vers le bas, rampe montante ou descendante, la hauteur libre d'une rampe
+  comprise) : une case où il a marché, donc atteignable, jamais le bloc lui-même.
+- Les objets posés ne bloquent rien, et une case en porte autant qu'on veut.
+- Quand le sol sous des objets disparaît, ils tombent tous jusqu'à la première case en dessous
+  qui les porte (un sol ou une rampe) : rien ne se perd, rien ne se double, rien ne flotte.
+- Les objets ne sont que dans des cases connues : ils naissent aux pieds d'un nain et tombent
+  dans ce que le creusage vient de révéler.
+- Format de sauvegarde 7 ; le 6 est refusé, comme les anciens formats avant lui.
+
 ## Questions ouvertes
 
 - Le moral : il a besoin de relations entre nains et d'événements. C'est le cœur de
   l'attachement, à concevoir après le prototype.
-- Objets, stocks et transport au-delà du stock de nourriture : quand et sous quelle forme ?
+- Objets et stocks au-delà des pierres et du stock de nourriture : quand et sous quelle forme ?
 - Une version web : faut-il garder `crates/sim` compilable en WASM dès maintenant ?

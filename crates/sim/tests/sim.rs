@@ -461,9 +461,9 @@ fn load_rejects_bad_saves() {
         Sim::load_json(&json.to_string()),
         Err(LoadError::UnsupportedFormat(999))
     ));
-    // Formats 2 (orders without a kind), 3 (one dwarf, an order queue) and 4 (no known blocks)
-    // are refused by their number, before anything else is read.
-    for old in [2, 3, 4] {
+    // Formats 2 (orders without a kind), 3 (one dwarf, an order queue), 4 (no known blocks) and
+    // 6 (no items) are refused by their number, before anything else is read.
+    for old in [2, 3, 4, 6] {
         json["format"] = serde_json::json!(old);
         assert!(matches!(
             Sim::load_json(&json.to_string()),
