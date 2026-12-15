@@ -104,7 +104,7 @@ while the map is shown, lists the signs.
 | `▼` | an open cell over a ramp one level down: the way down; on the floor's faint fill |
 | `☺` | a dwarf, each in his own bright colour; one per cell: the digging dwarf there, else the lowest index (`slice::shown_dwarves`), and the hover names every dwarf on the cell with what he does |
 | `♣` / `•` | a tree / a boulder |
-| `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, small in the cell's top right corner (`+` past 9); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
+| `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, a small light digit on a dark plate in the cell's bottom right corner (`+` past 9); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
 | blank, black | unknown to the colony |
 | orange background | a queued order on the block the cell shows; its glyph stays on top |
 | mauve background | a stockpile cell on this level (its floor sign, or its stack's `▪` and count, on top); stockpile cells further down are not marked |
@@ -284,10 +284,11 @@ The tools (keys 1 to 5, same in both views; `crates/gd/src/tool.rs`):
   in 3D it keeps a stray click from taking a wall.
 - 5 Stockpile: press on a floor, drag, release: the rectangle between the cells on the two blocks
   picked, on the first one's level, becomes stockpile where it is known flat floor (the rest is
-  skipped); a yellow rectangle shows it while dragging. A drag that starts on a stockpile cell
-  takes the rectangle's stockpile cells out instead (grey-blue while dragging): there is no
-  cancel tool for orders to copy, and this needs no other key. The HUD says how many cells were
-  laid out or taken out, or, when none could be, "Stockpile dropped:" and why
+  skipped); while dragging, a rectangle shows it (on the map in the stockpile's mauve with a light
+  edge, in 3D yellow). A drag that starts on a stockpile cell takes the rectangle's stockpile
+  cells out instead (while dragging, on the map a dark veil with a grey edge, in 3D grey-blue):
+  there is no cancel tool for orders to copy, and this needs no other key. The HUD says how many
+  cells were laid out or taken out, or, when none could be, "Stockpile dropped:" and why
   (`StockpileError`, the first corner's reason). The hover is yellow where a drag may start.
 
 Direction rule: a ramp's entrance is the side a dwarf walks onto it from, its high end for a ramp
@@ -468,7 +469,8 @@ drag on the map over the meadow, as a player does: the drag's rectangle (`34a`),
 on the map (`34b`) and in 3D (`34c`); it fails unless the drag lays cells out and each gets a
 tile. The dwarf, with nothing to dig, hauls the stones there: caught carrying one, time stopped,
 in 3D (`35a_haul_3d`) and on the map, plain (`35b`) and lively (`35c`); then, once free time has
-walked him off them, the stacks on the map (`36a_stacks_map`) and in 3D (`36b`); it fails
+walked him off them, the stacks on the map (`36a_stacks_map`), in 3D (`36b`) and on the lively
+map (`36c`); last a drag from a stockpile cell, which takes cells out, mid-drag (`36d`); it fails
 unless he carries one and all four end up stacked. It fails when an effect does not
 happen:
 

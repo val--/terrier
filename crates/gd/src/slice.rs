@@ -49,9 +49,17 @@ const THING_STEP: f32 = 0.1;
 const THING_MIN: f32 = 0.3;
 const DWARF_FIRST: f32 = 0.7;
 const DWARF_MIN: f32 = 0.5;
-/// A stockpile cell's fill: a quiet mauve, apart from the floors' fills, the orders' orange and
-/// the dwarves' blue.
-const STOCKPILE_BG: Rgb = [62, 45, 70];
+/// A stockpile cell's fill: a mauve, apart from the floors' fills, the orders' orange and the
+/// dwarves' blue; lighter than the floors' fills, so an empty zone shows, still a background.
+const STOCKPILE_BG: Rgb = [94, 60, 110];
+/// The stockpile tool's drag on the map, (fill, outline): laying out, the zone's mauve and a light
+/// mauve edge; taking out (a drag from a stockpile cell), a dark veil and a grey mauve edge.
+pub const AREA_ADD: [Rgb; 2] = [STOCKPILE_BG, [214, 160, 240]];
+pub const AREA_REMOVE: [Rgb; 2] = [[8, 6, 10], [150, 132, 158]];
+/// A stack's count: a digit this much brighter than the items' sign (so dimmed with it below
+/// the level), on a near-black plate that reads over the sign and over any fill.
+const COUNT_LIFT: f32 = 1.4;
+const COUNT_PLATE: Rgb = [12, 10, 14];
 /// Queued orders: the only orange on the map.
 const ORDER_BG: Rgb = [205, 100, 20];
 const ORDER_FG: Rgb = [24, 10, 0];
@@ -167,6 +175,11 @@ pub fn item_sign(kind: ItemKind, below: i32) -> (char, Rgb) {
             scale(STONE, thing_share(below, THING_FIRST, THING_MIN)),
         ),
     }
+}
+
+/// A stack's count colours, (digit, plate), from its items' sign colour `sign`.
+pub fn count_colors(sign: Rgb) -> (Rgb, Rgb) {
+    (scale(sign, COUNT_LIFT), COUNT_PLATE)
 }
 
 /// Ground a dwarf walks on at this level: the floor one level down, or a ramp on the level or
@@ -741,13 +754,19 @@ mod tests {
         let fills =
             [BlockKind::Rock, BlockKind::Dirt, BlockKind::Grass].map(|k| glyph(on(k, 1, false)).bg);
         assert!(!fills.contains(&STOCKPILE_BG) && STOCKPILE_BG != ORDER_BG);
-        let [r, g, b] = STOCKPILE_BG.map(u32::from);
-        assert!(b < r + 20 && r + g + b < 200, "not blue, quiet");
+        let [r, _, b] = STOCKPILE_BG.map(u32::from);
+        assert!(b < r + 20, "not blue");
+        let brightest_fill = fills.map(luma).into_iter().max().unwrap();
+        assert!(luma(STOCKPILE_BG) >= 2 * brightest_fill, "zone shows");
+        assert!(luma(STOCKPILE_BG) < luma(ORDER_BG), "quieter than an order");
         let stacked = Cell {
             thing: Some(Thing::Item(ItemKind::Stone)),
             ..zoned
         };
         assert_eq!((glyph(stacked).ch, glyph(stacked).bg), ('▪', STOCKPILE_BG));
+        let (digit, plate) = count_colors(glyph(stacked).fg);
+        assert!(luma(digit) > luma(glyph(stacked).fg), "over its sign");
+        assert!(luma(digit) > 2 * luma(STOCKPILE_BG) && luma(plate) < luma(digit) / 10);
         let ordered = Cell {
             order: true,
             ..zoned

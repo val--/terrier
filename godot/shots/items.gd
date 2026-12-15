@@ -9,7 +9,8 @@ extends RefCounted
 ## unless the drag lays cells out and the 3D view tiles each. The dwarf, with nothing to dig, then
 ## hauls the stones there: caught carrying one, time stopped (35a in 3D, 35b on the plain map, 35c
 ## on the lively one), then the stones stacked, once free time has walked him off them (36a on the
-## map, 36b in 3D). Fails unless he carries one and every stone ends up stacked.
+## map, 36b in 3D, 36c on the lively map); last a drag from a stockpile cell, which takes cells
+## out, mid-drag (36d). Fails unless he carries one and every stone ends up stacked.
 
 const ShotKit := preload("res://shots/kit.gd")
 const FAST := 4.0
@@ -181,6 +182,22 @@ func _haul() -> bool:
 	main.rig.set_zoom(7.0)
 	await kit.seconds(0.8)
 	await kit.shot("36b_stacks_3d")
+	main.set_view_2d(true)
+	_look_at(AT - Vector2(2.0, 0.0), 4.0)
+	main.slice.lively = true
+	await kit.seconds(0.3)
+	await kit.shot("36c_stacks_map_lively")
+	main.slice.lively = false
+	# A drag from a stockpile cell (PILE's top right corner), which takes cells out: its preview.
+	var from := _cell_on_screen(Vector2i(PILE[1].x, PILE[0].y))
+	if not main.sim.stockpile_at(Vector3i(PILE[1].x, 6, PILE[0].y)):
+		return kit.fail("item shots: no stockpile cell to start the take-out drag on")
+	_press(from, true)
+	await kit.seconds(0.2)
+	kit.hover(_cell_on_screen(PILE[0]))
+	await kit.seconds(0.3)
+	await kit.shot("36d_stockpile_remove_drag_map")
+	_press(_cell_on_screen(PILE[0]), false)
 	return true
 
 

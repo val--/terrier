@@ -635,14 +635,16 @@ func _update_hover(screen_pos: Vector2) -> void:
 	var rise: Vector3i = hover.get("order_rise", Vector3i.ZERO)
 	if (rise != Vector3i.ZERO and not ok) or _refused_flash > 0.0:
 		color = REFUSED_COLOR
-	# A stockpile drag shows its rectangle: yellow to lay out, grey-blue to take out.
+	# A stockpile drag shows its rectangle: on the map in the zone's mauve to lay out, veiled to take
+	# out (TerrierSlice.set_area); in 3D yellow to lay out, grey-blue to take out.
 	var dragging := not _drag.is_empty()
-	var area_color := NOPE_COLOR if dragging and sim.stockpile_at(_drag.block) else OK_COLOR
+	var removing: bool = dragging and sim.stockpile_at(_drag.block)
+	var area_color := NOPE_COLOR if removing else OK_COLOR
 	if view_2d:
 		# A ramp tool previews the ramp it would carve as a wedge, rising the way it would.
 		slice.set_highlight(hover.hit and not dragging, hover.get("cell", Vector2i.ZERO), color, rise)
 		var start: Vector2i = _drag.get("cell", Vector2i.ZERO)
-		slice.set_area(dragging, start, hover.cell if hover.hit else start, area_color)
+		slice.set_area(dragging, start, hover.cell if hover.hit else start, removing)
 		return
 	if dragging:
 		_show_drag_3d(hover.block if hover.hit else _drag.block, area_color)

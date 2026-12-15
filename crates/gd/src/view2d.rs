@@ -34,6 +34,14 @@ use crate::{dict, pick_dict};
 const CELL: f32 = CELL_PX as f32;
 /// Glyph size in map units (a cell is `CELL` units square).
 const FONT_SIZE: i32 = 8;
+/// A stack's count, in cells from the cell's centre: its plate's corners (bottom right, beside
+/// the item's sign and wholly inside the cell, so it belongs to no neighbour), its digit's centre
+/// (a digit's ink sits a little above its glyph's centre) and scale.
+const COUNT_PLATE: [Vector2; 2] = [Vector2::new(0.21, 0.09), Vector2::new(0.45, 0.45)];
+const COUNT_AT: Vector2 = Vector2::new(0.33, 0.31);
+const COUNT_SCALE: f32 = 0.36;
+/// The stockpile drag's fill opacity on the map (its colours: `slice::AREA_ADD`, `AREA_REMOVE`).
+const AREA_ALPHA: f32 = 0.75;
 /// A found cavern's cells flash this colour as its wave reaches them.
 const WAVE_FLASH: Color = Color::from_rgba(1.0, 0.93, 0.75, 1.0);
 /// Scanlines (one screen row in three darkened this much) and the vignette's darkest corner.
@@ -63,8 +71,8 @@ pub struct TerrierSlice {
     painted: Option<(i32, u64)>,
     /// The hovered cell, its colour, and whether a ramp tool previews its ramp there.
     highlight: Option<(Vector2i, Color, bool)>,
-    /// The stockpile tool's drag: the rectangle between two cells, and its colour.
-    area: Option<(Vector2i, Vector2i, Color)>,
+    /// The stockpile tool's drag: the rectangle between two cells, and whether it takes cells out.
+    area: Option<(Vector2i, Vector2i, bool)>,
     /// The lively look (on by default) or the plain one; scanlines and vignette over the lively
     /// look (off by default).
     #[var]
@@ -196,7 +204,7 @@ impl INode2D for TerrierSlice {
             .map(|(p, _)| (p.x, p.z))
             .collect();
         // Items on the ground (loose or stacked), an order's orange under them: over the terrain,
-        // under the dwarves. With more than one there, how many, small in the cell's top right
+        // under the dwarves. With more than one there, how many, small in the cell's bottom right
         // corner.
         let items = slice::shown_items(world, level, bridge.sim().items_on_ground());
         let lying = |x, z| items.get(&(x, z)).map(|&(kind, _)| Thing::Item(kind));
@@ -264,13 +272,18 @@ impl INode2D for TerrierSlice {
             }
         }
 
-        if let Some((a, b, tint)) = self.area {
+        if let Some((a, b, remove)) = self.area {
             let r =
                 cell_rect(a.x.min(b.x), a.y.min(b.y)).merge(cell_rect(a.x.max(b.x), a.y.max(b.y)));
+            let [fill, edge] = if remove {
+                slice::AREA_REMOVE
+            } else {
+                slice::AREA_ADD
+            };
             let mut canvas = self.base_mut();
-            canvas.draw_rect(r, tint);
+            canvas.draw_rect(r, color(fill).with_alpha(AREA_ALPHA));
             canvas
-                .draw_rect_ex(r, tint.with_alpha(1.0))
+                .draw_rect_ex(r, color(edge))
                 .filled(false)
                 .width(1.0)
                 .done();
@@ -366,11 +379,11 @@ impl TerrierSlice {
         self.highlight = on.then_some((cell, color, rise != Vector3i::ZERO));
     }
 
-    /// The stockpile tool's drag: the rectangle from cell `from` to cell `to` in `color`, or
-    /// nothing when `on` is false.
+    /// The stockpile tool's drag: the rectangle from cell `from` to cell `to`, laying cells out or
+    /// taking them out (`remove`), or nothing when `on` is false.
     #[func]
-    fn set_area(&mut self, on: bool, from: Vector2i, to: Vector2i, color: Color) {
-        self.area = on.then_some((from, to, color));
+    fn set_area(&mut self, on: bool, from: Vector2i, to: Vector2i, remove: bool) {
+        self.area = on.then_some((from, to, remove));
     }
 
     /// A dig hit the map shows (dig_feel.gd): in the lively look, dwarf `dwarf` jolts and sparks
@@ -705,8 +718,8 @@ fn draw_glyph(item: Rid, font: &Gd<Font>, origin: Vector2, x: i32, z: i32, g: Gl
     }
 }
 
-/// How many items lie in a cell, `n` (more than one; `+` past 9), small in its top right corner,
-/// in `fg`.
+/// How many items lie in a cell, `n` (more than one; `+` past 9), small on a plate in its bottom
+/// right corner (`COUNT_PLATE`), in colours from the items' sign colour `fg`.
 #[allow(clippy::too_many_arguments)]
 fn draw_count(
     rs: &mut Gd<RenderingServer>,
@@ -719,9 +732,14 @@ fn draw_count(
     fg: Rgb,
 ) {
     let ch = char::from_digit(n, 10).unwrap_or('+');
-    let corner = cell_rect(x, z).center() + Vector2::new(0.3, -0.28) * CELL;
-    let xf = Transform2D::from_angle_scale_skew_origin(0.0, Vector2::splat(0.45), 0.0, corner);
-    draw_glyph_xf(rs, item, font, origin, ch, xf, color(fg));
+    let (digit, plate) = slice::count_colors(fg);
+    let centre = cell_rect(x, z).center();
+    let [a, b] = COUNT_PLATE.map(|c| centre + c * CELL);
+    rs.canvas_item_add_rect(item, Rect2::from_position_end(a, b), color(plate));
+    let corner = centre + COUNT_AT * CELL;
+    let xf =
+        Transform2D::from_angle_scale_skew_origin(0.0, Vector2::splat(COUNT_SCALE), 0.0, corner);
+    draw_glyph_xf(rs, item, font, origin, ch, xf, color(digit));
 }
 
 /// The item a dwarf carries: its sign, small at the bottom right of his glyph centred on `at` and
