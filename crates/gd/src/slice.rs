@@ -222,6 +222,15 @@ pub fn dwarf_share(below: i32) -> f32 {
     thing_share(below, DWARF_FIRST, DWARF_MIN)
 }
 
+/// A dwarf drawn this much smaller on the level (index 0), one level down (1), two or more down
+/// (2), centred in his cell: both looks read it.
+pub const DEPTH_SIZE: [f32; 3] = [1.0, 0.8, 0.65];
+
+/// A dwarf's size `below` levels under the viewed one (`DEPTH_SIZE`).
+pub fn dwarf_size(below: i32) -> f32 {
+    DEPTH_SIZE[below.clamp(0, 2) as usize]
+}
+
 fn scale(c: Rgb, k: f32) -> Rgb {
     c.map(|v| (v as f32 * k).round().min(255.0) as u8)
 }
@@ -506,6 +515,15 @@ mod tests {
                 bg: [0, 0, 0]
             }
         );
+    }
+
+    #[test]
+    fn a_dwarf_is_smaller_the_lower_he_is_and_never_below_two_levels_size() {
+        assert_eq!(
+            [0, 1, 2, 3, 30].map(dwarf_size),
+            [1.0, 0.8, 0.65, 0.65, 0.65]
+        );
+        assert_eq!(dwarf_size(-1), 1.0, "above the level counts as on it");
     }
 
     #[test]

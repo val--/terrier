@@ -121,7 +121,7 @@ while the map is shown, lists the signs.
   or `▼` in yellow. A dig hit flashes the cell (see "Dig feel").
 - Dwarves, trees and boulders show on their cell when they stand on the level, or lower down on
   ground seen through open cells (darker with depth: dwarves from 70% one level down to a floor of 50%, trees and boulders from
-  60% to 30%; on the level, full brightness, so a dwarf seen from above does not look on-level). Under a wall or
+  60% to 30%; a dwarf is also drawn smaller, 80% one level down and 65% two or more, centred in his cell; on the level, full brightness, so a dwarf seen from above does not look on-level). Under a wall or
   an overhang, or above the level, they are hidden.
 - While the map is shown, 3D rendering is off (`Viewport.disable_3d`) and chunk meshes are not
   rebuilt; changes made meanwhile are rebuilt when you switch back. The terrain (blocks, trees,
@@ -148,10 +148,9 @@ with nothing going on, is drawn exactly as in the plain look, still. The state a
   the two cells'. All dwarves are drawn, diggers on top; hover, picks and clicks still act on the
   cells, never on where a dwarf is drawn.
 - Below the level: a dwarf seen on lower ground is dimmed as in the plain look, drawn smaller
-  (80 % one level down, 65 % two or more, centred in his cell, the motion on top) and gives no
-  glow, so the glow marks the dwarves on the shown level. His chat signs, sparks and dust are as
-  small and as dim as he is. The plain look keeps its full-size `☺` (it stays the map as drawn
-  before).
+  (80 % one level down, 65 % two or more, centred in his cell, the motion on top; the plain look
+  draws him as small too) and gives no glow, so the glow marks the dwarves on the shown level.
+  His chat signs, sparks and dust are as small and as dim as he is.
 - Squash and stretch, bounce: walking, up to 14 % longer along the move (thinner across) and a
   0.8 unit hop per cell (a cell is 8 units: about 1.5 px at the default zoom); stopping, a 12 %
   squash that wobbles out in 0.35 s. A dig hit jolts him 1.2 units towards the block, with a

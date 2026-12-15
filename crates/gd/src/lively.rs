@@ -14,11 +14,9 @@ use crate::slice::{self, CELL_PX, Rgb};
 const CELL: f32 = CELL_PX as f32;
 
 // --- Below the shown level --------------------------------------------------------------------
-/// A dwarf seen below the shown level is drawn this much smaller one level down (index 1) and two
-/// or more down (index 2), centred in his cell, and gives no glow: glow says "on this level". He
-/// is dimmed as on the plain map (`slice::dwarf_share`); his chat signs, sparks and dust follow
-/// the same rule.
-const DEPTH_SIZE: [f32; 3] = [1.0, 0.8, 0.65];
+// A dwarf seen below the shown level is drawn smaller (`slice::DEPTH_SIZE`, as on the plain
+// map), centred in his cell, and gives no glow: glow says "on this level". He is dimmed as on the
+// plain map (`slice::dwarf_share`); his chat signs, sparks and dust follow the same rule.
 
 // --- Glow -------------------------------------------------------------------------------------
 /// Soft sprites of added light: radius in cells, and strength (opacity of the added light at the
@@ -212,7 +210,7 @@ struct Bit {
     age: f32,
     life: f32,
     color: Rgb,
-    /// Levels below the shown level of the dwarf it comes from (see DEPTH_SIZE).
+    /// Levels below the shown level of the dwarf it comes from (see slice::DEPTH_SIZE).
     below: i32,
     /// A north–south pair's sign: the centre of the northern one's cell (`at` is the notch).
     north: Option<[f32; 2]>,
@@ -426,7 +424,7 @@ impl Lively {
         };
         // Below the shown level: smaller, and no glow (blended like his colours on a ramp).
         let blend = |[a, b]: [f32; 2]| a + (b - a) * mix;
-        let size = blend(now.below.map(depth_size));
+        let size = blend(now.below.map(slice::dwarf_size));
         let on_level = blend(now.below.map(|b| f32::from(b == 0)));
         look.below = now.below[usize::from(mix >= 0.5)];
         let shrink = (1.0 - FADE_SHRINK * (1.0 - alpha)) * size;
@@ -609,7 +607,7 @@ impl Lively {
             BitDraw {
                 ch: b.ch,
                 at: [at[0], at[1] - b.h],
-                scale: scale * depth_size(b.below),
+                scale: scale * slice::dwarf_size(b.below),
                 alpha,
                 color: b
                     .color
@@ -725,11 +723,6 @@ impl Lively {
     fn range(&mut self, (lo, hi): (f32, f32)) -> f32 {
         lo + (hi - lo) * self.unit()
     }
-}
-
-/// A dwarf's size `below` levels under the shown one (DEPTH_SIZE).
-fn depth_size(below: i32) -> f32 {
-    DEPTH_SIZE[below.clamp(0, 2) as usize]
 }
 
 fn smoothstep(t: f32) -> f32 {
@@ -1343,7 +1336,7 @@ mod tests {
             fx.frame(&now, DT);
         }
         let sign = fx.bits().next().unwrap();
-        assert_eq!(sign.scale, SIGN_SIZE * DEPTH_SIZE[2]);
+        assert_eq!(sign.scale, SIGN_SIZE * slice::DEPTH_SIZE[2]);
         assert_eq!(sign.color, dim(SIGN_COLOR, 2));
         assert_ne!(sign.color, SIGN_COLOR);
 
@@ -1353,7 +1346,7 @@ mod tests {
         fx.pose_after(&now, DT);
         fx.dig_hit(0, [4.0, 4.0], [12.0, 4.0], false, [140, 140, 150]);
         for b in fx.bits() {
-            assert_eq!(b.scale, SPARK_SIZE * DEPTH_SIZE[1]);
+            assert_eq!(b.scale, SPARK_SIZE * slice::DEPTH_SIZE[1]);
             assert!(b.color.iter().all(|&v| v < 255), "dimmed: {b:?}");
         }
     }

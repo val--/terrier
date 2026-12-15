@@ -216,7 +216,22 @@ impl INode2D for TerrierSlice {
                 Some(Thing::Dwarf(i)),
                 orders.contains(&(p.x, p.z)),
             );
-            put(&mut rs, item, &font, origin, p.x, p.z, slice::glyph(on));
+            let g = slice::glyph(on);
+            let below = slice::visible_depth(world, level, p).unwrap_or(0);
+            if below == 0 {
+                put(&mut rs, item, &font, origin, p.x, p.z, g);
+            } else {
+                // Lower dwarf: smaller, about his cell's centre (the font draws at one size).
+                rs.canvas_item_add_rect(item, cell_rect(p.x, p.z), color(g.bg));
+                let centre = cell_rect(p.x, p.z).center();
+                let xf = Transform2D::from_angle_scale_skew_origin(
+                    0.0,
+                    Vector2::splat(slice::dwarf_size(below)),
+                    0.0,
+                    centre,
+                );
+                draw_glyph_xf(&mut rs, item, &font, origin, g.ch, xf, color(g.fg));
+            }
         }
 
         if let Some((at, tint, preview)) = highlight {
