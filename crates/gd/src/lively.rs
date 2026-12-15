@@ -66,16 +66,24 @@ const LEAN_SKEW: f32 = 0.3;
 const LEAN_STRETCH: f32 = 0.18;
 const LEAN_SHIFT: f32 = 0.7;
 const LEAN_RATE: f32 = 6.0;
-/// One sign per chatting pair, a `…` or `♪` (SIGN_GLYPHS), on the border between the two: halfway
-/// between where both are drawn, so it shows who talks to whom and never lies on a third dwarf's
-/// cell. Drawn over the dwarves, the first this many seconds into the chat, then every
-/// SIGN_EVERY (min, max), fading in and out over SIGN_LIFE seconds, at SIGN_SIZE.
+/// One sign per chatting pair, a `…` or `♪` (SIGN_GLYPHS), so it shows who talks to whom. An
+/// east–west pair's sits on the border between the two, halfway between where both are drawn, at
+/// SIGN_SIZE. Drawn over the dwarves, the first this many seconds into the chat, then every
+/// SIGN_EVERY (min, max), fading in and out over SIGN_LIFE seconds.
 const SIGN_FIRST: (f32, f32) = (0.3, 1.2);
 const SIGN_EVERY: (f32, f32) = (2.2, 4.5);
 const SIGN_LIFE: f32 = 1.3;
 const SIGN_SIZE: f32 = 0.5;
-/// A north–south pair stretch towards each other and their rims nearly touch where the sign
-/// would sit: it moves this far east (map units) into the notch between the rims.
+/// A north–south pair stretch towards each other and their rims nearly touch between them. Their
+/// sign goes, chosen each frame from the cells the map shows a dwarf in: above the northern one,
+/// SIGN_ABOVE (map units) north of his cell's centre, when the cell north of him holds no dwarf;
+/// else beside the pair at the height of the border between them, SIGN_BESIDE east (or west) of
+/// their column, when neither cell on that side holds one, east first; both at SIGN_ROOM_SIZE,
+/// clear of the rims. Else halfway between the two moved SIGN_NS_SHIFT east, into the notch
+/// between the rims, at SIGN_SIZE.
+const SIGN_ABOVE: f32 = 7.5;
+const SIGN_BESIDE: f32 = 8.0;
+const SIGN_ROOM_SIZE: f32 = 0.75;
 const SIGN_NS_SHIFT: f32 = 1.3;
 pub const SIGN_GLYPHS: [char; 2] = ['…', '♪'];
 const SIGN_COLOR: Rgb = [240, 232, 200];
@@ -199,6 +207,8 @@ struct Bit {
     color: Rgb,
     /// Levels below the shown level of the dwarf it comes from (see DEPTH_SIZE).
     below: i32,
+    /// A north–south pair's sign: the centre of the northern one's cell (`at` is the notch).
+    north: Option<[f32; 2]>,
 }
 
 /// One dwarf's effect state.
@@ -218,6 +228,9 @@ struct Look {
     glyph: [f32; 2],
     /// Levels below the shown level where he was last drawn, for his signs and sparks.
     below: i32,
+    /// Centres of the cells the map shows him in this frame (the one he leaves, the one he
+    /// reaches), for where a north–south pair's sign has room.
+    cells: [Option<[f32; 2]>; 2],
 }
 
 impl Default for Look {
@@ -233,6 +246,7 @@ impl Default for Look {
             next_sign: 0.0,
             glyph: [0.0, 0.0],
             below: 0,
+            cells: [None, None],
         }
     }
 }
@@ -396,8 +410,11 @@ impl Lively {
                     let ch = SIGN_GLYPHS[usize::from(self.unit() < 0.5)];
                     let other = self.looks[now.partner].glyph;
                     let mut at = lerp2(glyph, other, 0.5);
+                    let mut north = None;
                     if (other[1] - glyph[1]).abs() > (other[0] - glyph[0]).abs() {
                         at[0] += SIGN_NS_SHIFT;
+                        let top = if glyph[1] < other[1] { glyph } else { other };
+                        north = Some(top.map(|v| ((v / CELL).floor() + 0.5) * CELL));
                     }
                     self.push(Bit {
                         kind: Kind::Sign(i),
@@ -410,12 +427,14 @@ impl Lively {
                         life: SIGN_LIFE,
                         color: SIGN_COLOR,
                         below: look.below,
+                        north,
                     });
                 }
             }
         }
         look.chatting = now.look.is_some();
         look.glyph = glyph;
+        look.cells = [0, 1].map(|k| now.seen[k].then_some([now.from, now.to][k]));
         self.looks[i] = look;
         Pose {
             tiles,
@@ -470,6 +489,7 @@ impl Lively {
                 life: 2.0, // until it lands, see `step`
                 color: whiten(color, white),
                 below,
+                north: None,
             });
         }
         if broke {
@@ -489,6 +509,7 @@ impl Lively {
                     life: DUST_LIFE * life,
                     color: whiten(color, DUST_WHITEN),
                     below,
+                    north: None,
                 });
             }
         }
@@ -511,21 +532,29 @@ impl Lively {
     }
 
     /// The signs to draw (sparks, dust, chat signs), smaller and dimmer when their dwarf is below
-    /// the shown level.
+    /// the shown level. Call after this frame's `pose`s: a north–south pair's sign goes where the
+    /// dwarves posed this frame leave room.
     pub fn bits(&self) -> impl Iterator<Item = BitDraw> + '_ {
         self.bits.iter().filter(|b| b.age >= 0.0).map(|b| {
             let k = b.age / b.life;
+            let mut at = b.at;
             let (scale, alpha) = match b.kind {
                 Kind::Spark => (SPARK_SIZE, ((b.life - b.age) / SPARK_REST).min(1.0)),
                 Kind::Dust => (
                     DUST_SIZE * (1.0 + (DUST_GROW - 1.0) * (1.0 - (1.0 - k).powi(2))),
                     DUST_ALPHA * (1.0 - k),
                 ),
-                Kind::Sign(_) => (SIGN_SIZE, (k / 0.15).min(1.0) * ((1.0 - k) / 0.35).min(1.0)),
+                Kind::Sign(_) => {
+                    let mut size = SIGN_SIZE;
+                    if let Some(north) = b.north {
+                        (at, size) = self.north_south_sign(north, b.at);
+                    }
+                    (size, (k / 0.15).min(1.0) * ((1.0 - k) / 0.35).min(1.0))
+                }
             };
             BitDraw {
                 ch: b.ch,
-                at: [b.at[0], b.at[1] - b.h],
+                at: [at[0], at[1] - b.h],
                 scale: scale * depth_size(b.below),
                 alpha,
                 color: b
@@ -569,6 +598,28 @@ impl Lively {
             ],
             signs,
         )
+    }
+
+    /// Where a north–south pair's sign goes this frame and its size (see SIGN_ABOVE): `north` is
+    /// the centre of the northern one's cell, `notch` the place left when there is no room.
+    fn north_south_sign(&self, north: [f32; 2], notch: [f32; 2]) -> ([f32; 2], f32) {
+        // Whether the cell `dx`, `dz` cells from the northern one's shows a dwarf.
+        let held = |dx: f32, dz: f32| {
+            let cell = add(north, [dx * CELL, dz * CELL]);
+            (self.looks.iter().flat_map(|l| l.cells).flatten())
+                .any(|c| length(sub(c, cell)) < CELL / 2.0)
+        };
+        let free = |side: f32| !held(side, 0.0) && !held(side, 1.0);
+        let beside = |side: f32| [north[0] + side * SIGN_BESIDE, north[1] + CELL / 2.0];
+        if !held(0.0, -1.0) {
+            ([north[0], north[1] - SIGN_ABOVE], SIGN_ROOM_SIZE)
+        } else if free(1.0) {
+            (beside(1.0), SIGN_ROOM_SIZE)
+        } else if free(-1.0) {
+            (beside(-1.0), SIGN_ROOM_SIZE)
+        } else {
+            (notch, SIGN_SIZE)
+        }
     }
 
     fn push(&mut self, b: Bit) {
@@ -775,17 +826,15 @@ mod tests {
         assert_eq!(fx.bits().count(), 0);
     }
 
-    /// A chatting pair shows one sign (owned by dwarf 1, never two at once), halfway between
-    /// where the two are drawn (north–south: SIGN_NS_SHIFT east of that), east–west or north–south, face to face or side by side; it stays
-    /// within the pair's two cells, so it never lies on a third dwarf's cell.
+    /// An east–west chatting pair shows one sign (owned by dwarf 1, never two at once), halfway
+    /// between where the two are drawn, face to face or side by side; it stays within the pair's
+    /// two cells, so it never lies on a third dwarf's cell.
     #[test]
     fn a_pair_shows_one_sign_on_the_border_between_them() {
         let half = SIGN_SIZE * CELL / 2.0; // the font's em box at the sign's size
         let pairs = [
             ([4.0, 4.0], [12.0, 4.0], [1.0, 0.0], [-1.0, 0.0]),
             ([4.0, 4.0], [12.0, 4.0], [0.0, 1.0], [0.0, 1.0]),
-            ([4.0, 4.0], [4.0, 12.0], [0.0, 1.0], [0.0, -1.0]),
-            ([4.0, 4.0], [4.0, 12.0], [1.0, 0.0], [1.0, 0.0]),
         ];
         for (a, b, look_a, look_b) in pairs {
             let mut fx = Lively::default();
@@ -804,10 +853,7 @@ mod tests {
                 );
                 if count[2] > before {
                     shown += 1;
-                    let mut mid = lerp2(pose[0].glyph, pose[1].glyph, 0.5);
-                    if a[0] == b[0] {
-                        mid[0] += SIGN_NS_SHIFT; // north–south: east, into the notch
-                    }
+                    let mid = lerp2(pose[0].glyph, pose[1].glyph, 0.5);
                     let at = fx.bits().next().unwrap().at;
                     assert!(length(sub(at, mid)) < 1e-4, "{a:?} {b:?}: {at:?} {mid:?}");
                 }
@@ -822,6 +868,111 @@ mod tests {
             }
             assert!(shown > 10, "{a:?} {b:?}: {shown} signs");
         }
+    }
+
+    /// A north–south pair (0 north, in the cell centred on [20, 20], and 1 south of him, looking
+    /// `look_0` and `look_1`), and three dwarves standing at `others`: frames until the first sign
+    /// shows, then that sign and the frame's poses.
+    fn north_south_sign(
+        fx: &mut Lively,
+        look_0: [f32; 2],
+        look_1: [f32; 2],
+        others: [[f32; 2]; 3],
+    ) -> (BitDraw, [Pose; 5]) {
+        let [a, b] = chat([20.0, 20.0], [20.0, 28.0], look_0, look_1);
+        let now = [
+            a,
+            b,
+            standing(others[0]),
+            standing(others[1]),
+            standing(others[2]),
+        ];
+        loop {
+            let pose = fx.frame(&now, DT);
+            if let Some(sign) = fx.bits().next() {
+                return (sign, pose);
+            }
+        }
+    }
+
+    /// The em box (min, max) of a glyph drawn on `at` at `scale` (x, y).
+    fn em_box(at: [f32; 2], scale: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+        let half = [scale[0] * CELL / 2.0, scale[1] * CELL / 2.0];
+        (sub(at, half), add(at, half))
+    }
+
+    fn overlap(a: ([f32; 2], [f32; 2]), b: ([f32; 2], [f32; 2])) -> bool {
+        (0..2).all(|k| a.0[k] < b.1[k] && b.0[k] < a.1[k])
+    }
+
+    /// A north–south pair's sign goes, chosen every frame from the cells dwarves stand in: above
+    /// the northern one if the cell north of him is free, else beside the pair at the height of
+    /// the border between them where both cells on that side are free (east, then west), both at
+    /// SIGN_ROOM_SIZE, clear of the pair's rims and off any other dwarf's cell; else into the
+    /// notch, SIGN_NS_SHIFT east of halfway, at SIGN_SIZE.
+    #[test]
+    fn a_north_south_pairs_sign_goes_where_there_is_room() {
+        let far = [[100.0, 100.0], [116.0, 100.0], [132.0, 100.0]];
+        let (north, east, west) = ([20.0, 12.0], [28.0, 28.0], [12.0, 28.0]);
+        let cases = [
+            (far, [20.0, 20.0 - SIGN_ABOVE], SIGN_ROOM_SIZE),
+            (
+                [north, far[1], far[2]],
+                [20.0 + SIGN_BESIDE, 24.0],
+                SIGN_ROOM_SIZE,
+            ),
+            (
+                [north, east, far[2]],
+                [20.0 - SIGN_BESIDE, 24.0],
+                SIGN_ROOM_SIZE,
+            ),
+            ([north, [28.0, 20.0], west], [f32::NAN; 2], SIGN_SIZE),
+        ];
+        for (look_0, look_1) in [([0.0, 1.0], [0.0, -1.0]), ([1.0, 0.0], [1.0, 0.0])] {
+            for (others, want, size) in cases {
+                let mut fx = Lively::default();
+                let (sign, pose) = north_south_sign(&mut fx, look_0, look_1, others);
+                let want = if want[0].is_nan() {
+                    add(
+                        lerp2(pose[0].glyph, pose[1].glyph, 0.5),
+                        [SIGN_NS_SHIFT, 0.0],
+                    )
+                } else {
+                    want
+                };
+                let case = format!("{look_0:?} {others:?}: {sign:?}");
+                assert!(length(sub(sign.at, want)) < 1e-4, "{case}");
+                assert_eq!(sign.scale, size, "{case}");
+                if size == SIGN_SIZE {
+                    continue;
+                }
+                let em = em_box(sign.at, [size; 2]);
+                for p in &pose[..2] {
+                    assert!(!overlap(em, em_box(p.glyph, p.scale)), "{case}: {p:?}");
+                }
+                for o in others {
+                    assert!(!overlap(em, em_box(o, [1.0; 2])), "{case}: on {o:?}");
+                }
+                if others == far {
+                    // In the cell north of him and the top half of his.
+                    assert!(em.0[1] >= 20.0 - 1.5 * CELL && em.1[1] <= 20.0, "{case}");
+                    assert!(em.0[0] >= 20.0 - CELL / 2.0 && em.1[0] <= 20.0 + CELL / 2.0);
+                }
+            }
+        }
+
+        // Every frame: a dwarf coming north of the pair once the sign is up moves it east.
+        let mut fx = Lively::default();
+        let (sign, _) = north_south_sign(&mut fx, [0.0, 1.0], [0.0, -1.0], far);
+        assert_eq!(sign.at, [20.0, 20.0 - SIGN_ABOVE]);
+        let [a, b] = chat([20.0, 20.0], [20.0, 28.0], [0.0, 1.0], [0.0, -1.0]);
+        fx.frame(
+            &[a, b, standing(north), standing(far[1]), standing(far[2])],
+            DT,
+        );
+        let sign = fx.bits().next().unwrap();
+        assert_eq!(fx.counts().0[2], 1);
+        assert_eq!(sign.at, [20.0 + SIGN_BESIDE, 24.0]);
     }
 
     /// Chatting with one north or south of him, he stretches towards him (no slant): the pair

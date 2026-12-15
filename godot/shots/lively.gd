@@ -8,9 +8,10 @@ extends RefCounted
 ## the cavern's level (32d: the wave). Then a group of 8 adjacent dwarves (32l, a new game,
 ## free time off). Then 50 dwarves on free time: the map's cost, plain against lively (printed),
 ## two dwarves passing (32e: on edge), a chat (32f: lean, sign between the two), dwarves on the level and
-## one and two levels below (32j), a north-south chat face to face (32k), the glow close up, plain
-## and lively frames alternated, game time stopped (32g), and the scanlines (32h: a corner and the
-## centre). F6 must switch the look, F7 the scanlines. Fails when an effect does not happen in
+## one and two levels below (32j), a north-south chat face to face (32k), one with no other dwarf
+## next to it (32m: sign above) and one with a dwarf north of it (32n: sign beside), the glow close
+## up, plain and lively frames alternated, game time stopped (32g), and the scanlines (32h: a corner
+## and the centre). F6 must switch the look, F7 the scanlines. Fails when an effect does not happen in
 ## time.
 
 const ShotKit := preload("res://shots/kit.gd")
@@ -69,11 +70,17 @@ func run() -> bool:
 	await _cost()
 	if not await _crossing():
 		return false
-	if not await _chat():
+	if not await _chat("32f_chat_lean_sign"):
 		return false
 	if not await _depths():
 		return false
-	if not await _chat(true):
+	if not await _chat("32k_chat_north_south", true):
+		return false
+	if not await _chat("32m_chat_north_south_alone", true, _alone):
+		return false
+	var north_held := func(n: Vector3i, _s: Vector3i, pair: Array) -> bool:
+		return _shown_on(n.x, n.z - 1, pair)
+	if not await _chat("32n_chat_north_south_dwarf_north", true, north_held):
 		return false
 	if not await _glow():
 		return false
@@ -314,24 +321,31 @@ func _crossing() -> bool:
 	return true
 
 
-## 32f: two dwarves chatting on the shown level, from their first sign up; 32k: the same for a
-## pair standing north and south of each other, face to face (`north_south`).
-func _chat(north_south := false) -> bool:
+## Two dwarves chatting on the shown level, filmed from their first sign up as `name`: 32f any
+## pair; with `north_south`, a pair standing north and south of each other, face to face: 32k the
+## first, 32m and 32n the first for which `around` (the northern and southern cell, the pair) is
+## true.
+func _chat(name: String, north_south := false, around := Callable()) -> bool:
 	var pair := []
 	var find := func() -> bool:
 		for i in main.sim.dwarf_count():
 			var j: int = main.sim.dwarf_chat_partner(i)
-			if j >= 0 and main.sim.dwarf_cell(i).y == main.sim.view_level() \
-					and main.sim.dwarf_cell(j).y == main.sim.view_level() \
-					and (not north_south or (main.sim.dwarf_cell(i).x == main.sim.dwarf_cell(j).x \
-						and absf(main.sim.dwarf_facing(i).z) > 0.5)):
-				pair.assign([i, j])
-				return true
+			if j < 0 or main.sim.dwarf_cell(i).y != main.sim.view_level() \
+					or main.sim.dwarf_cell(j).y != main.sim.view_level():
+				continue
+			var a: Vector3i = main.sim.dwarf_cell(i)
+			var b: Vector3i = main.sim.dwarf_cell(j)
+			if north_south and (a.x != b.x or absf(main.sim.dwarf_facing(i).z) <= 0.5):
+				continue
+			if around.is_valid() and not around.call(a if a.z < b.z else b, b if a.z < b.z else a, [i, j]):
+				continue
+			pair.assign([i, j])
+			return true
 		return false
 	Engine.time_scale = FAST
 	if not await _until(find, 240.0 if north_south else 120.0):
 		Engine.time_scale = 1.0
-		return kit.fail("lively shots: no %schat on the shown level" % ("north-south " if north_south else ""))
+		return kit.fail("lively shots: no chat on the shown level for %s" % name)
 	Engine.time_scale = 1.0
 	var a: Vector3i = main.sim.dwarf_cell(pair[0])
 	var b: Vector3i = main.sim.dwarf_cell(pair[1])
@@ -345,9 +359,26 @@ func _chat(north_south := false) -> bool:
 	print("shots: lively, dwarves %d and %d chat at %s and %s, looking %s and %s" % [pair[0], pair[1],
 		a, b, main.sim.dwarf_facing(pair[0]), main.sim.dwarf_facing(pair[1])])
 	Engine.time_scale = 0.5
-	var name := "32k_chat_north_south" if north_south else "32f_chat_lean_sign"
 	await _strip(name, _crop_at(mid, Vector2i(336, 252)), 5, 0.28)
 	Engine.time_scale = 1.0
+	return true
+
+
+## Whether the map shows a dwarf other than those in `skip` on cell (x, z).
+func _shown_on(x: int, z: int, skip: Array) -> bool:
+	for k in main.sim.dwarf_count():
+		var c: Vector3i = main.sim.dwarf_cell(k)
+		if c.x == x and c.z == z and k not in skip and _depth(k) >= 0:
+			return true
+	return false
+
+
+## No other dwarf the map shows next to the north-south pair `pair` on `n` and `s`, nor north of it.
+func _alone(n: Vector3i, s: Vector3i, pair: Array) -> bool:
+	for z in range(n.z - 1, s.z + 2):
+		for x in range(n.x - 1, n.x + 2):
+			if _shown_on(x, z, pair):
+				return false
 	return true
 
 

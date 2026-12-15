@@ -162,10 +162,15 @@ with nothing going on, is drawn exactly as in the plain look, still. The state a
 - Chat: each leans the way the sim has him look (moved 0.7 units, eased in and out; looking east
   or west slanted 0.3 rad, north or south 18 % taller), so face to face they lean in, side by
   side the same way. Each pair shows one sign, a `…` (three round dots: the font's are square)
-  or `♪` at half size, on the border between the two (halfway between where both are drawn, a north–south pair's a little east, clear of the rims), so
-  it shows who talks to whom and never lies on a third dwarf's cell; it fades in and out over
-  1.3 s, 0.3 to 1.2 s into the chat, then every 2.2 to 4.5 s, drawn over the dwarves. Sparks
-  and dust are drawn under the dwarves, so they never hide one.
+  or `♪`, so it shows who talks to whom; it fades in and out over 1.3 s, 0.3 to 1.2 s into the
+  chat, then every 2.2 to 4.5 s, drawn over the dwarves. An east–west pair's is at half size on
+  the border between the two (halfway between where both are drawn), so it never lies on a third
+  dwarf's cell. A north–south pair's rims nearly touch there, so theirs goes, chosen each frame
+  from the cells the map shows a dwarf in: above the northern one if the cell north of him is
+  free, else beside the pair at the height of the border between them where both cells on that
+  side are free (east, then west), both at three-quarter size, clear of the rims;
+  else at half size a little east of halfway, in the notch between the rims. Sparks and dust are
+  drawn under the dwarves, so they never hide one.
 - Dig sparks: on each hit, 4 sparks (`·`, `'`, `*`, the block's colour whitened) fly from the
   struck face out to either side of the digger, arc and fall (gone in under 0.7 s); on the break 7,
   with the cell's flash (`dig_feel.gd`) and a `░` dust puff of 5 that shows 0.2 s later, as the
@@ -438,8 +443,9 @@ look. Last, the lively map (`shots/lively.gd`, `lively/32*.png`; `--lively-only`
 strips of frames a few frames apart, slowed down, of a walk and its stop (`32a`), dig sparks
 (`32b`), the break's puff (`32c`), a found cavern's wave (`32d`), a group of 8 adjacent dwarves,
 plain then lively (`32l`), two dwarves passing (`32e`), a chat (`32f`), dwarves on the level and
-one and two levels below, plain then lively (`32j`), a north-south chat face to face (`32k`), the
-glow, plain and lively frames alternated (`32g`) and the scanlines (`32h`); and the map's cost
+one and two levels below, plain then lively (`32j`), a north-south chat face to face (`32k`), one
+with no other dwarf next to it (`32m`, the sign above) and one with a dwarf north of it (`32n`, the
+sign beside), the glow, plain and lively frames alternated (`32g`) and the scanlines (`32h`); and the map's cost
 with 50 dwarves, plain against lively (printed). It fails when an effect does not
 happen:
 

@@ -450,8 +450,7 @@ impl TerrierSlice {
                 }
             }
         }
-        // Sparks and dust under the dwarves, so they never hide one; chat signs over them, on the
-        // border between the two who chat.
+        // Sparks and dust under the dwarves, so they never hide one; chat signs over them.
         let (signs, under): (Vec<_>, Vec<_>) =
             (self.fx.bits()).partition(|b| lively::SIGN_GLYPHS.contains(&b.ch));
         let draw_bit = |rs: &mut Gd<RenderingServer>, b: &lively::BitDraw| {
