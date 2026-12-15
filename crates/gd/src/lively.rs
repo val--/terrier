@@ -77,9 +77,9 @@ const SIGN_SIZE: f32 = 0.5;
 /// A north–south pair stretch towards each other and their rims nearly touch between them. Their
 /// sign goes, chosen each frame from the cells the map shows a dwarf in: above the northern one,
 /// SIGN_ABOVE (map units) north of his cell's centre, when the cell north of him is on the map and
-/// holds no dwarf; else beside the pair at the height of the border between them, SIGN_BESIDE east
-/// (or west) of their column, when neither cell on that side is off the map or holds a dwarf, east
-/// first; both at SIGN_ROOM_SIZE, clear of the rims. Else halfway between the two moved SIGN_NS_SHIFT east, into the notch
+/// holds no dwarf and the sign is wholly on screen; else beside the pair at the height of the border between them, SIGN_BESIDE east
+/// (or west) of their column, when neither cell on that side is off the map or holds a dwarf and
+/// the sign is wholly on screen, east first; both at SIGN_ROOM_SIZE, clear of the rims. Else halfway between the two moved SIGN_NS_SHIFT east, into the notch
 /// between the rims, at SIGN_SIZE.
 const SIGN_ABOVE: f32 = 7.5;
 const SIGN_BESIDE: f32 = 8.0;
@@ -265,6 +265,8 @@ pub struct Lively {
     waves: Vec<Wave>,
     /// The map's far edge (x, z) in map units, its first row and column starting at 0.
     map_end: [f32; 2],
+    /// The part of the map on screen (min, max) in map units.
+    view: ([f32; 2], [f32; 2]),
     rng: u32,
 }
 
@@ -275,6 +277,7 @@ impl Default for Lively {
             bits: Vec::new(),
             waves: Vec::new(),
             map_end: [f32::INFINITY; 2],
+            view: ([f32::NEG_INFINITY; 2], [f32::INFINITY; 2]),
             rng: 0x9E37_79B9,
         }
     }
@@ -292,6 +295,12 @@ impl Lively {
     /// to a cell outside it. Unset, the map has no edge.
     pub fn set_map_size(&mut self, [x, z]: [i32; 2]) {
         self.map_end = [x, z].map(|n| n as f32 * CELL);
+    }
+
+    /// The part of the map on screen, (min, max) in map units; call once a frame. A north–south
+    /// pair's sign never goes where it would be cut by the view's edge. Unset, the view has none.
+    pub fn set_view(&mut self, min: [f32; 2], max: [f32; 2]) {
+        self.view = (min, max);
     }
 
     /// Ages the signs and waves by `dt` seconds; call once a frame, before `pose`.
@@ -620,10 +629,16 @@ impl Lively {
                 || (self.looks.iter().flat_map(|l| l.cells).flatten())
                     .any(|c| length(sub(c, cell)) < CELL / 2.0)
         };
-        let free = |side: f32| !held(side, 0.0) && !held(side, 1.0);
+        // Whether the sign drawn at `at` would reach past the view's edge.
+        let cut = |at: [f32; 2]| {
+            let half = SIGN_ROOM_SIZE * CELL / 2.0;
+            (0..2).any(|k| at[k] - half < self.view.0[k] || at[k] + half > self.view.1[k])
+        };
+        let above = [north[0], north[1] - SIGN_ABOVE];
         let beside = |side: f32| [north[0] + side * SIGN_BESIDE, north[1] + CELL / 2.0];
-        if !held(0.0, -1.0) {
-            ([north[0], north[1] - SIGN_ABOVE], SIGN_ROOM_SIZE)
+        let free = |side: f32| !held(side, 0.0) && !held(side, 1.0) && !cut(beside(side));
+        if !held(0.0, -1.0) && !cut(above) {
+            (above, SIGN_ROOM_SIZE)
         } else if free(1.0) {
             (beside(1.0), SIGN_ROOM_SIZE)
         } else if free(-1.0) {
@@ -998,6 +1013,37 @@ mod tests {
                 return sign.at;
             }
         }
+    }
+
+    /// A north–south pair, the northern one in the cell centred on `north`, nobody else about, the
+    /// view `view`: the first
+    /// sign's place.
+    fn sign_in_view(north: [f32; 2], view: ([f32; 2], [f32; 2])) -> [f32; 2] {
+        let mut fx = Lively::default();
+        fx.set_view(view.0, view.1);
+        let now = chat(north, add(north, [0.0, CELL]), [0.0, 1.0], [0.0, -1.0]);
+        loop {
+            fx.frame(&now, DT);
+            if let Some(sign) = fx.bits().next() {
+                return sign.at;
+            }
+        }
+    }
+
+    /// A place where the sign would be cut by the view's edge counts as taken, like one off the
+    /// map: with the northern one in the top visible row there is no room above, so the sign goes
+    /// east; in the top-right corner, west; a view holding it all changes nothing.
+    #[test]
+    fn a_north_south_pairs_sign_stays_in_the_view() {
+        let (c, top) = (CELL / 2.0, 3.5 * CELL);
+        let view = ([0.0, 3.0 * CELL], [10.0 * CELL, 20.0 * CELL]);
+        let at = sign_in_view([5.5 * CELL, top], view);
+        assert_eq!(at, [5.5 * CELL + SIGN_BESIDE, top + c]);
+        let at = sign_in_view([9.5 * CELL, top], view);
+        assert_eq!(at, [9.5 * CELL - SIGN_BESIDE, top + c]);
+        let all = ([-1e4; 2], [1e4; 2]);
+        let at = sign_in_view([5.5 * CELL, top], all);
+        assert_eq!(at, [5.5 * CELL, top - SIGN_ABOVE]);
     }
 
     /// A place outside the map counts as taken, like a cell holding a dwarf: on the first row

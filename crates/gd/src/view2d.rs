@@ -396,6 +396,14 @@ impl TerrierSlice {
         let mut rs = RenderingServer::singleton();
         let dt = self.dt;
         self.fx.set_map_size([world.size().x, world.size().z]);
+        // The part of the map on screen, in this node's units (map units).
+        let to_local = (self.base())
+            .get_global_transform_with_canvas()
+            .affine_inverse();
+        let view = self.base().get_viewport_rect();
+        let (a, b) = (to_local * view.position, to_local * view.end());
+        let (min, max) = (a.coord_min(b), a.coord_max(b));
+        self.fx.set_view([min.x, min.y], [max.x, max.y]);
         self.fx.step(dwarves.len(), dt);
         for (c, cover) in self.fx.covers() {
             let tint = match cover {

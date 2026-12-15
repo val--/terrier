@@ -82,6 +82,8 @@ func run() -> bool:
 		return _shown_on(n.x, n.z - 1, pair)
 	if not await _chat("32n_chat_north_south_dwarf_north", true, north_held):
 		return false
+	if not await _chat("32o_chat_north_south_screen_edge", true, Callable(), true):
+		return false
 	if not await _glow():
 		return false
 	if not await _scanlines():
@@ -324,8 +326,8 @@ func _crossing() -> bool:
 ## Two dwarves chatting on the shown level, filmed from their first sign up as `name`: 32f any
 ## pair; with `north_south`, a pair standing north and south of each other, face to face: 32k the
 ## first, 32m and 32n the first for which `around` (the northern and southern cell, the pair) is
-## true.
-func _chat(name: String, north_south := false, around := Callable()) -> bool:
+## true; 32o: the first, the view panned so the northern one stands in its top row (`at_top`).
+func _chat(name: String, north_south := false, around := Callable(), at_top := false) -> bool:
 	var pair := []
 	var find := func() -> bool:
 		for i in main.sim.dwarf_count():
@@ -351,6 +353,11 @@ func _chat(name: String, north_south := false, around := Callable()) -> bool:
 	var b: Vector3i = main.sim.dwarf_cell(pair[1])
 	var mid := Vector2(a.x + b.x + 1, a.z + b.z + 1) / 2.0
 	_look_at(mid, 7.0)
+	if at_top:
+		# The camera's centre half a view height below the top edge of the northern one's row.
+		var px: float = main.slice.get_global_transform_with_canvas().get_scale().y * main.slice.cell_size()
+		var north_z := mini(a.z, b.z)
+		_look_at(Vector2(mid.x, north_z + kit.node.get_viewport().get_visible_rect().size.y / px / 2.0), 7.0)
 	var signed := func() -> bool:
 		var over: PackedInt32Array = main.slice.effect_counts().signs_over
 		return pair[0] in over or pair[1] in over
@@ -359,7 +366,10 @@ func _chat(name: String, north_south := false, around := Callable()) -> bool:
 	print("shots: lively, dwarves %d and %d chat at %s and %s, looking %s and %s" % [pair[0], pair[1],
 		a, b, main.sim.dwarf_facing(pair[0]), main.sim.dwarf_facing(pair[1])])
 	Engine.time_scale = 0.5
+	if at_top:
+		main.get_node("HUD").visible = false  # the help panel would cover the top row
 	await _strip(name, _crop_at(mid, Vector2i(336, 252)), 5, 0.28)
+	main.get_node("HUD").visible = true
 	Engine.time_scale = 1.0
 	return true
 
