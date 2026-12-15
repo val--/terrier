@@ -76,10 +76,10 @@ const SIGN_LIFE: f32 = 1.3;
 const SIGN_SIZE: f32 = 0.5;
 /// A north–south pair stretch towards each other and their rims nearly touch between them. Their
 /// sign goes, chosen each frame from the cells the map shows a dwarf in: above the northern one,
-/// SIGN_ABOVE (map units) north of his cell's centre, when the cell north of him holds no dwarf;
-/// else beside the pair at the height of the border between them, SIGN_BESIDE east (or west) of
-/// their column, when neither cell on that side holds one, east first; both at SIGN_ROOM_SIZE,
-/// clear of the rims. Else halfway between the two moved SIGN_NS_SHIFT east, into the notch
+/// SIGN_ABOVE (map units) north of his cell's centre, when the cell north of him is on the map and
+/// holds no dwarf; else beside the pair at the height of the border between them, SIGN_BESIDE east
+/// (or west) of their column, when neither cell on that side is off the map or holds a dwarf, east
+/// first; both at SIGN_ROOM_SIZE, clear of the rims. Else halfway between the two moved SIGN_NS_SHIFT east, into the notch
 /// between the rims, at SIGN_SIZE.
 const SIGN_ABOVE: f32 = 7.5;
 const SIGN_BESIDE: f32 = 8.0;
@@ -263,6 +263,8 @@ pub struct Lively {
     looks: Vec<Look>,
     bits: Vec<Bit>,
     waves: Vec<Wave>,
+    /// The map's far edge (x, z) in map units, its first row and column starting at 0.
+    map_end: [f32; 2],
     rng: u32,
 }
 
@@ -272,6 +274,7 @@ impl Default for Lively {
             looks: Vec::new(),
             bits: Vec::new(),
             waves: Vec::new(),
+            map_end: [f32::INFINITY; 2],
             rng: 0x9E37_79B9,
         }
     }
@@ -283,6 +286,12 @@ impl Lively {
         self.looks.clear();
         self.bits.clear();
         self.waves.clear();
+    }
+
+    /// The map's size in cells (x, z); call once a frame. A north–south pair's sign never goes
+    /// to a cell outside it. Unset, the map has no edge.
+    pub fn set_map_size(&mut self, [x, z]: [i32; 2]) {
+        self.map_end = [x, z].map(|n| n as f32 * CELL);
     }
 
     /// Ages the signs and waves by `dt` seconds; call once a frame, before `pose`.
@@ -603,11 +612,13 @@ impl Lively {
     /// Where a north–south pair's sign goes this frame and its size (see SIGN_ABOVE): `north` is
     /// the centre of the northern one's cell, `notch` the place left when there is no room.
     fn north_south_sign(&self, north: [f32; 2], notch: [f32; 2]) -> ([f32; 2], f32) {
-        // Whether the cell `dx`, `dz` cells from the northern one's shows a dwarf.
+        // Whether the cell `dx`, `dz` cells from the northern one's is off the map or shows a
+        // dwarf.
         let held = |dx: f32, dz: f32| {
             let cell = add(north, [dx * CELL, dz * CELL]);
-            (self.looks.iter().flat_map(|l| l.cells).flatten())
-                .any(|c| length(sub(c, cell)) < CELL / 2.0)
+            (0..2).any(|k| cell[k] < 0.0 || cell[k] > self.map_end[k])
+                || (self.looks.iter().flat_map(|l| l.cells).flatten())
+                    .any(|c| length(sub(c, cell)) < CELL / 2.0)
         };
         let free = |side: f32| !held(side, 0.0) && !held(side, 1.0);
         let beside = |side: f32| [north[0] + side * SIGN_BESIDE, north[1] + CELL / 2.0];
@@ -973,6 +984,47 @@ mod tests {
         let sign = fx.bits().next().unwrap();
         assert_eq!(fx.counts().0[2], 1);
         assert_eq!(sign.at, [20.0 + SIGN_BESIDE, 24.0]);
+    }
+
+    /// A north–south pair at `north` (cell centre) and 8 units south of it, on a map 5 cells wide
+    /// and 5 tall, nobody else about: the first sign's place.
+    fn sign_on_small_map(north: [f32; 2]) -> [f32; 2] {
+        let mut fx = Lively::default();
+        fx.set_map_size([5, 5]);
+        let now = chat(north, add(north, [0.0, CELL]), [0.0, 1.0], [0.0, -1.0]);
+        loop {
+            fx.frame(&now, DT);
+            if let Some(sign) = fx.bits().next() {
+                return sign.at;
+            }
+        }
+    }
+
+    /// A place outside the map counts as taken, like a cell holding a dwarf: on the first row
+    /// there is no room above, so the sign goes east; in the north-east corner, west.
+    #[test]
+    fn a_north_south_pairs_sign_stays_on_the_map() {
+        let (c, last) = (CELL / 2.0, 4.5 * CELL);
+        // Row 0, column 2: above is off the map, east is free.
+        let at = sign_on_small_map([2.5 * CELL, c]);
+        assert_eq!(at, [2.5 * CELL + SIGN_BESIDE, c + CELL / 2.0]);
+        // Row 0, last column: above and east are off the map, west is free.
+        let at = sign_on_small_map([last, c]);
+        assert_eq!(at, [last - SIGN_BESIDE, c + CELL / 2.0]);
+        // Row 1: there is room above.
+        let at = sign_on_small_map([2.5 * CELL, 1.5 * CELL]);
+        assert_eq!(at, [2.5 * CELL, 1.5 * CELL - SIGN_ABOVE]);
+        // A one-column map, pair on its first row: no side, so the notch.
+        let mut fx = Lively::default();
+        fx.set_map_size([1, 5]);
+        let now = chat([c, c], [c, c + CELL], [0.0, 1.0], [0.0, -1.0]);
+        let sign = loop {
+            fx.frame(&now, DT);
+            if let Some(sign) = fx.bits().next() {
+                break sign;
+            }
+        };
+        assert_eq!(sign.scale, SIGN_SIZE);
     }
 
     /// Chatting with one north or south of him, he stretches towards him (no slant): the pair

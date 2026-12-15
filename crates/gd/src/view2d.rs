@@ -395,6 +395,7 @@ impl TerrierSlice {
         let item = self.base().get_canvas_item();
         let mut rs = RenderingServer::singleton();
         let dt = self.dt;
+        self.fx.set_map_size([world.size().x, world.size().z]);
         self.fx.step(dwarves.len(), dt);
         for (c, cover) in self.fx.covers() {
             let tint = match cover {
