@@ -166,10 +166,12 @@ with nothing going on, is drawn exactly as in the plain look, still. The state a
   chat, then every 2.2 to 4.5 s, drawn over the dwarves. An east–west pair's is at half size on
   the border between the two (halfway between where both are drawn), so it never lies on a third
   dwarf's cell. A north–south pair's rims nearly touch there, so theirs goes, chosen each frame
-  from the cells the map shows a dwarf in: above the northern one if the cell north of him is
-  free (on the map, no dwarf), else beside the pair at the height of the border between them where both cells on that
-  side are free in that sense (east, then west), both at three-quarter size, clear of the rims;
-  else at half size a little east of halfway, in the notch between the rims. Sparks and dust are
+  from where the map shows the other dwarves: above the northern one if the cell north of him is
+  on the map and no dwarf outside the pair is drawn within 1.2 cells (centre of the cell he is in,
+  start and end of a move) of the sign, else beside the pair at the height of the border between
+  them where both cells on that side are on the map and no outsider is within 1.2 cells of the
+  sign (east, then west), both at three-quarter size, clear of the rims, so the sign never sits
+  next to a dwarf of another pair; else at half size a little east of halfway, in the notch between the rims. Sparks and dust are
   drawn under the dwarves, so they never hide one.
 - Dig sparks: on each hit, 4 sparks (`·`, `'`, `*`, the block's colour whitened) fly from the
   struck face out to either side of the digger, arc and fall (gone in under 0.7 s); on the break 7,

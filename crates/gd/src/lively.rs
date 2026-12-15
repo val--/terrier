@@ -76,13 +76,18 @@ const SIGN_LIFE: f32 = 1.3;
 const SIGN_SIZE: f32 = 0.5;
 /// A north–south pair stretch towards each other and their rims nearly touch between them. Their
 /// sign goes, chosen each frame from the cells the map shows a dwarf in: above the northern one,
-/// SIGN_ABOVE (map units) north of his cell's centre, when the cell north of him is on the map and
-/// holds no dwarf and the sign is wholly on screen; else beside the pair at the height of the border between them, SIGN_BESIDE east
-/// (or west) of their column, when neither cell on that side is off the map or holds a dwarf and
-/// the sign is wholly on screen, east first; both at SIGN_ROOM_SIZE, clear of the rims. Else halfway between the two moved SIGN_NS_SHIFT east, into the notch
-/// between the rims, at SIGN_SIZE.
+/// SIGN_ABOVE (map units) north of his cell's centre, when the cell north of him
+/// is on the map, no dwarf outside the pair is within SIGN_CLEAR cells of the sign and it is wholly
+/// on screen; else beside the pair at the height of the border between them, SIGN_BESIDE east
+/// (or west) of their column, when neither cell on that side is off the map, no outsider is
+/// within SIGN_CLEAR cells and the sign is wholly on screen, east first; both at SIGN_ROOM_SIZE,
+/// clear of the rims. Else halfway between the two moved SIGN_NS_SHIFT east, into the notch
+/// between the rims, at SIGN_SIZE. Outsiders count by the centres of the cells they are drawn in
+/// (start and end of a move), so the sign never reads as theirs.
 const SIGN_ABOVE: f32 = 7.5;
 const SIGN_BESIDE: f32 = 8.0;
+/// How far (cells) a sign keeps from the centre of any cell a dwarf outside the pair is drawn in.
+const SIGN_CLEAR: f32 = 1.2;
 const SIGN_ROOM_SIZE: f32 = 0.75;
 const SIGN_NS_SHIFT: f32 = 1.3;
 pub const SIGN_GLYPHS: [char; 2] = ['…', '♪'];
@@ -234,6 +239,8 @@ struct Look {
     /// Centres of the cells the map shows him in this frame (the one he leaves, the one he
     /// reaches), for where a north–south pair's sign has room.
     cells: [Option<[f32; 2]>; 2],
+    /// The dwarf he chats with (kept while he does), whom a sign's clearance leaves out.
+    partner: usize,
 }
 
 impl Default for Look {
@@ -250,6 +257,7 @@ impl Default for Look {
             glyph: [0.0, 0.0],
             below: 0,
             cells: [None, None],
+            partner: 0,
         }
     }
 }
@@ -457,6 +465,7 @@ impl Lively {
         look.chatting = now.look.is_some();
         look.glyph = glyph;
         look.cells = [0, 1].map(|k| now.seen[k].then_some([now.from, now.to][k]));
+        look.partner = now.partner;
         self.looks[i] = look;
         Pose {
             tiles,
@@ -566,7 +575,7 @@ impl Lively {
             if let (Kind::Sign(i), Some(north), true) = (b.kind, b.north, b.age >= 0.0)
                 && (self.looks[i].chatting || b.placed.is_none())
             {
-                self.bits[n].placed = Some(self.north_south_sign(north, b.at));
+                self.bits[n].placed = Some(self.north_south_sign(i, north, b.at));
             }
         }
         self.bits.iter().filter(|b| b.age >= 0.0).map(|b| {
@@ -636,14 +645,22 @@ impl Lively {
 
     /// Where a north–south pair's sign goes this frame and its size (see SIGN_ABOVE): `north` is
     /// the centre of the northern one's cell, `notch` the place left when there is no room.
-    fn north_south_sign(&self, north: [f32; 2], notch: [f32; 2]) -> ([f32; 2], f32) {
-        // Whether the cell `dx`, `dz` cells from the northern one's is off the map or shows a
-        // dwarf.
-        let held = |dx: f32, dz: f32| {
+    fn north_south_sign(&self, owner: usize, north: [f32; 2], notch: [f32; 2]) -> ([f32; 2], f32) {
+        // Whether the cell `dx`, `dz` cells from the northern one's is off the map.
+        let off_map = |dx: f32, dz: f32| {
             let cell = add(north, [dx * CELL, dz * CELL]);
             (0..2).any(|k| cell[k] < 0.0 || cell[k] > self.map_end[k])
-                || (self.looks.iter().flat_map(|l| l.cells).flatten())
-                    .any(|c| length(sub(c, cell)) < CELL / 2.0)
+        };
+        // Whether a dwarf outside the pair (`owner` and his partner) is drawn in a cell whose
+        // centre is nearer than SIGN_CLEAR to a sign at `at`.
+        let crowded = |at: [f32; 2]| {
+            let pair = [owner, self.looks[owner].partner];
+            let outsiders = (self.looks.iter().enumerate())
+                .filter(|(i, _)| !pair.contains(i))
+                .flat_map(|(_, l)| l.cells)
+                .flatten();
+            let mut near = outsiders.filter(|&c| length(sub(c, at)) < SIGN_CLEAR * CELL);
+            near.next().is_some()
         };
         // Whether the sign drawn at `at` would reach past the view's edge.
         let cut = |at: [f32; 2]| {
@@ -652,8 +669,11 @@ impl Lively {
         };
         let above = [north[0], north[1] - SIGN_ABOVE];
         let beside = |side: f32| [north[0] + side * SIGN_BESIDE, north[1] + CELL / 2.0];
-        let free = |side: f32| !held(side, 0.0) && !held(side, 1.0) && !cut(beside(side));
-        if !held(0.0, -1.0) && !cut(above) {
+        let free = |side: f32| {
+            let at = beside(side);
+            !off_map(side, 0.0) && !off_map(side, 1.0) && !crowded(at) && !cut(at)
+        };
+        if !off_map(0.0, -1.0) && !crowded(above) && !cut(above) {
             (above, SIGN_ROOM_SIZE)
         } else if free(1.0) {
             (beside(1.0), SIGN_ROOM_SIZE)
@@ -1015,6 +1035,39 @@ mod tests {
         let sign = fx.bits().next().unwrap();
         assert_eq!(fx.counts().0[2], 1);
         assert_eq!(sign.at, [20.0 + SIGN_BESIDE, 24.0]);
+    }
+
+    /// A place is taken when a dwarf outside the pair is nearer than SIGN_CLEAR cells to the sign.
+    /// The pair is at [20, 20] / [20, 28]: the sign is above at [20, 12.5], beside at [28, 24]
+    /// (east) or [12, 24] (west).
+    #[test]
+    fn a_north_south_pairs_sign_keeps_clear_of_outsiders() {
+        let far = [100.0, 100.0];
+        let place = |outsiders: [[f32; 2]; 2]| {
+            let mut fx = Lively::default();
+            let all = [outsiders[0], outsiders[1], far];
+            let (sign, _) = north_south_sign(&mut fx, [0.0, 1.0], [0.0, -1.0], all);
+            sign.at
+        };
+        let above = [20.0, 20.0 - SIGN_ABOVE];
+        let east = [20.0 + SIGN_BESIDE, 24.0];
+        let west = [20.0 - SIGN_BESIDE, 24.0];
+        // Next to the "above" sign, NE or NW of the northern one (1.0 cell): above is taken. The
+        // NE one is also 1.5 cells north of the east place, which stays free.
+        assert_eq!(place([[28.0, 12.0], far]), east);
+        assert_eq!(place([[12.0, 12.0], far]), east);
+        // Directly east of the northern one (1.37 cells): above stays free.
+        assert_eq!(place([[28.0, 20.0], far]), above);
+        // With the cell north of the pair taken as well: an outsider beside the pair on the east
+        // side, in either row (0.5), or two columns east in either row (1.12), takes that side.
+        let north = [20.0, 12.0];
+        for cell in [[28.0, 20.0], [28.0, 28.0], [36.0, 20.0], [36.0, 28.0]] {
+            assert_eq!(place([north, cell]), west, "{cell:?}");
+        }
+        // The same on the west side.
+        for cell in [[12.0, 28.0], [4.0, 20.0]] {
+            assert_eq!(place([north, cell]), east, "{cell:?}");
+        }
     }
 
     /// Once the chat has ended a north–south pair's sign fades where it last was, however the
