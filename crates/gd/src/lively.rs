@@ -75,14 +75,16 @@ const SIGN_EVERY: (f32, f32) = (2.2, 4.5);
 const SIGN_LIFE: f32 = 1.3;
 const SIGN_SIZE: f32 = 0.5;
 /// A north–south pair stretch towards each other and their rims nearly touch between them. Their
-/// sign goes, chosen each frame from the cells the map shows a dwarf in: above the northern one,
+/// sign goes, from the cells the map shows a dwarf in: above the northern one,
 /// SIGN_ABOVE (map units) north of his cell's centre, when the cell north of him
 /// is on the map, no dwarf outside the pair is within SIGN_CLEAR cells of the sign and it is wholly
 /// on screen; else beside the pair at the height of the border between them, SIGN_BESIDE east
 /// (or west) of their column, when neither cell on that side is off the map, no outsider is
 /// within SIGN_CLEAR cells and the sign is wholly on screen, east first; both at SIGN_ROOM_SIZE,
 /// clear of the rims. Else halfway between the two moved SIGN_NS_SHIFT east, into the notch
-/// between the rims, at SIGN_SIZE. Outsiders count by the centres of the cells they are drawn in
+/// between the rims, at SIGN_SIZE. While the chat is live the sign keeps its place as long as that
+/// place is free; only when it is taken is a new one chosen, in the order above. The notch, a last
+/// resort, is not kept: a roomy place is taken as soon as one is free. Outsiders count by the centres of the cells they are drawn in
 /// (start and end of a move), so the sign never reads as theirs.
 const SIGN_ABOVE: f32 = 7.5;
 const SIGN_BESIDE: f32 = 8.0;
@@ -241,6 +243,9 @@ struct Look {
     cells: [Option<[f32; 2]>; 2],
     /// The dwarf he chats with (kept while he does), whom a sign's clearance leaves out.
     partner: usize,
+    /// The place (0 above, 1 east, 2 west, 3 notch) of the north–south pair's sign he owns, for the
+    /// whole chat: tried first by every sign of it. Cleared when the chat ends.
+    place: Option<usize>,
 }
 
 impl Default for Look {
@@ -258,6 +263,7 @@ impl Default for Look {
             below: 0,
             cells: [None, None],
             partner: 0,
+            place: None,
         }
     }
 }
@@ -463,6 +469,9 @@ impl Lively {
             }
         }
         look.chatting = now.look.is_some();
+        if !look.chatting {
+            look.place = None;
+        }
         look.glyph = glyph;
         look.cells = [0, 1].map(|k| now.seen[k].then_some([now.from, now.to][k]));
         look.partner = now.partner;
@@ -568,14 +577,16 @@ impl Lively {
     /// the shown level. Call after this frame's `pose`s: a north–south pair's sign goes where the
     /// dwarves posed this frame leave room.
     pub fn bits(&mut self) -> impl Iterator<Item = BitDraw> + '_ {
-        // A north–south pair's sign is placed afresh every frame while the chat is live; once it
-        // has ended it fades where it last was.
+        // A north–south pair's sign keeps its place (`Look::place`) while the chat is live and it is free (the notch is left as soon as a roomy place is),
+        // else is placed by the usual order; once the chat has ended it fades where it last was.
         for n in 0..self.bits.len() {
             let b = self.bits[n];
             if let (Kind::Sign(i), Some(north), true) = (b.kind, b.north, b.age >= 0.0)
                 && (self.looks[i].chatting || b.placed.is_none())
             {
-                self.bits[n].placed = Some(self.north_south_sign(i, north, b.at));
+                let (at, size, place) = self.north_south_sign(i, north, b.at, self.looks[i].place);
+                self.bits[n].placed = Some((at, size));
+                self.looks[i].place = Some(place);
             }
         }
         self.bits.iter().filter(|b| b.age >= 0.0).map(|b| {
@@ -644,8 +655,16 @@ impl Lively {
     }
 
     /// Where a north–south pair's sign goes this frame and its size (see SIGN_ABOVE): `north` is
-    /// the centre of the northern one's cell, `notch` the place left when there is no room.
-    fn north_south_sign(&self, owner: usize, north: [f32; 2], notch: [f32; 2]) -> ([f32; 2], f32) {
+    /// the centre of the northern one's cell, `notch` the place left when there is no room,
+    /// `kept` the place (index in the order, returned with it) the chat's sign was in: tried first,
+    /// unless it is the notch (a last resort, left for a roomy place as soon as one is free).
+    fn north_south_sign(
+        &self,
+        owner: usize,
+        north: [f32; 2],
+        notch: [f32; 2],
+        kept: Option<usize>,
+    ) -> ([f32; 2], f32, usize) {
         // Whether the cell `dx`, `dz` cells from the northern one's is off the map.
         let off_map = |dx: f32, dz: f32| {
             let cell = add(north, [dx * CELL, dz * CELL]);
@@ -673,15 +692,17 @@ impl Lively {
             let at = beside(side);
             !off_map(side, 0.0) && !off_map(side, 1.0) && !crowded(at) && !cut(at)
         };
-        if !off_map(0.0, -1.0) && !crowded(above) && !cut(above) {
-            (above, SIGN_ROOM_SIZE)
-        } else if free(1.0) {
-            (beside(1.0), SIGN_ROOM_SIZE)
-        } else if free(-1.0) {
-            (beside(-1.0), SIGN_ROOM_SIZE)
-        } else {
-            (notch, SIGN_SIZE)
-        }
+        // The places in order: above, east, west, the notch (never taken).
+        let take = |place: usize| match place {
+            0 => (!off_map(0.0, -1.0) && !crowded(above) && !cut(above))
+                .then_some((above, SIGN_ROOM_SIZE)),
+            1 => free(1.0).then(|| (beside(1.0), SIGN_ROOM_SIZE)),
+            2 => free(-1.0).then(|| (beside(-1.0), SIGN_ROOM_SIZE)),
+            _ => Some((notch, SIGN_SIZE)),
+        };
+        let mut order = kept.filter(|&p| p < 3).into_iter().chain(0..4);
+        let (place, (at, size)) = order.find_map(|p| take(p).map(|t| (p, t))).unwrap();
+        (at, size, place)
     }
 
     fn push(&mut self, b: Bit) {
@@ -967,7 +988,7 @@ mod tests {
         (0..2).all(|k| a.0[k] < b.1[k] && b.0[k] < a.1[k])
     }
 
-    /// A north–south pair's sign goes, chosen every frame from the cells dwarves stand in: above
+    /// A north–south pair's sign goes, from the cells dwarves stand in: above
     /// the northern one if the cell north of him is free, else beside the pair at the height of
     /// the border between them where both cells on that side are free (east, then west), both at
     /// SIGN_ROOM_SIZE, clear of the pair's rims and off any other dwarf's cell; else into the
@@ -1067,6 +1088,110 @@ mod tests {
         // The same on the west side.
         for cell in [[12.0, 28.0], [4.0, 20.0]] {
             assert_eq!(place([north, cell]), east, "{cell:?}");
+        }
+    }
+
+    /// One frame of a north–south pair at [20, 20] / [20, 28] chatting with two dwarves standing
+    /// at `others`: the first sign's place, if one shows.
+    fn sign_frame(fx: &mut Lively, others: [[f32; 2]; 2]) -> Option<[f32; 2]> {
+        let [a, b] = chat([20.0, 20.0], [20.0, 28.0], [0.0, 1.0], [0.0, -1.0]);
+        fx.frame(&[a, b, standing(others[0]), standing(others[1])], DT);
+        fx.bits().next().map(|sign| sign.at)
+    }
+
+    /// The sign keeps its place while it stays free and moves only when it is taken, by the usual
+    /// order, never back to a better place that has become free.
+    #[test]
+    fn a_north_south_pairs_sign_moves_only_when_its_place_is_taken() {
+        let (above, east, west) = (
+            [20.0, 20.0 - SIGN_ABOVE],
+            [20.0 + SIGN_BESIDE, 24.0],
+            [20.0 - SIGN_BESIDE, 24.0],
+        );
+        let far = [100.0, 100.0];
+        let first = |fx: &mut Lively, others| loop {
+            if let Some(at) = sign_frame(fx, others) {
+                break at;
+            }
+        };
+        // Above; an outsider arrives next to it: east; he leaves: still east.
+        let mut fx = Lively::default();
+        assert_eq!(first(&mut fx, [far, far]), above);
+        assert_eq!(sign_frame(&mut fx, [[12.0, 12.0], far]), Some(east));
+        for _ in 0..5 {
+            assert_eq!(sign_frame(&mut fx, [far, far]), Some(east));
+        }
+        // East; a dwarf arrives beside it on the east: the usual order, above first.
+        assert_eq!(sign_frame(&mut fx, [[36.0, 20.0], far]), Some(above));
+        // East with the north cell taken; a dwarf arrives beside it on the east: west.
+        let mut fx = Lively::default();
+        assert_eq!(first(&mut fx, [[20.0, 12.0], far]), east);
+        assert_eq!(
+            sign_frame(&mut fx, [[20.0, 12.0], [36.0, 20.0]]),
+            Some(west)
+        );
+        // Nothing around changes: the place is the same frame after frame.
+        for _ in 0..30 {
+            assert_eq!(
+                sign_frame(&mut fx, [[20.0, 12.0], [36.0, 20.0]]),
+                Some(west)
+            );
+        }
+    }
+
+    /// The place is the chat's, not one sign's: a sign forced east expires, the outsider leaves,
+    /// and the chat's next sign starts east.
+    #[test]
+    fn a_north_south_chats_next_sign_starts_where_the_last_one_was() {
+        let far = [100.0, 100.0];
+        let mut fx = Lively::default();
+        let east = [20.0 + SIGN_BESIDE, 24.0];
+        let mut others = [[12.0, 12.0], far];
+        let mut signs = 0;
+        let mut seen = 0;
+        for _ in 0..4000 {
+            let now = sign_frame(&mut fx, others);
+            let n = fx.counts().0[2];
+            if n > seen {
+                // A new sign: the outsider has left since the first.
+                signs += 1;
+                others = [far, far];
+            }
+            seen = n;
+            if let Some(at) = now {
+                assert_eq!(at, east, "sign {signs}");
+            }
+            if signs == 2 && now.is_some() {
+                return;
+            }
+        }
+        panic!("no second sign: {signs}");
+    }
+
+    /// The notch is a last resort: the sign leaves it for the first free roomy place, then keeps
+    /// that one.
+    #[test]
+    fn a_north_south_pairs_sign_leaves_the_notch_for_a_roomy_place() {
+        let far = [100.0, 100.0];
+        // One outsider takes above and west, the other east: nothing roomy is free.
+        let (a, b) = ([12.0, 16.0], [28.0, 20.0]);
+        let mut fx = Lively::default();
+        let notch = loop {
+            if let Some(at) = sign_frame(&mut fx, [a, b]) {
+                break at;
+            }
+        };
+        assert!(
+            notch[0] > 20.0 && notch[0] < 20.0 + SIGN_BESIDE,
+            "{notch:?}"
+        );
+        assert_eq!(sign_frame(&mut fx, [a, b]), Some(notch));
+        // The east one leaves: east is free, the sign goes there.
+        let east = [20.0 + SIGN_BESIDE, 24.0];
+        assert_eq!(sign_frame(&mut fx, [a, far]), Some(east));
+        // Then above frees up too: the sign stays east.
+        for _ in 0..5 {
+            assert_eq!(sign_frame(&mut fx, [far, far]), Some(east));
         }
     }
 
