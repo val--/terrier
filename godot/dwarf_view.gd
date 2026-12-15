@@ -4,7 +4,9 @@ extends Node3D
 ## placeholder shapes from Props when that file is missing (fresh checkout without the binary).
 ## main.gd turns this node, calls `follow_sim` every frame and forwards the sim's dig hits; the
 ## sim's activity and current move pick the clip. A soft ring on the ground marks the dwarf when
-## zoomed out; it lies on the slope on a ramp.
+## zoomed out; it lies on the slope on a ramp. A dwarf sharing a cell with another, or passing
+## through one, is drawn a little aside (TerrierSim.dwarf_offsets), eased, so the two brush past
+## instead of merging; the ring and the dig effects follow him there.
 ##
 ## Walking up or down a ramp plays the ramp_up or ramp_down clip (leaning in and pushing, or
 ## weight back and careful), at the rate where its stride matches the move's speed. Every clip
@@ -39,6 +41,9 @@ const MARKER_SIZE := 0.9
 const RAMPS := ["ramp_up", "ramp_down"]
 ## How fast foot placement fades out into a climb and back in after it, per second.
 const FEET_FADE := 8.0
+## How fast the drawn offset aside follows the sim's (TerrierSim.dwarf_offsets), per second: the
+## offset eases in and out with the distance between the dwarves, this smooths a turn.
+const SIDE_EASE := 10.0
 
 ## The TerrierSim, set by main.gd before this node enters the tree.
 var sim: TerrierSim
@@ -67,6 +72,8 @@ var _move := {"kind": "", "progress": 0.0, "seconds": 0.0}
 ## "climb_up" / "climb_down" -> {length, fps, root: [[along, up], ...] per clip frame, in blocks}.
 var _climbs := {}
 var _marker: MeshInstance3D
+## The offset aside drawn now, in blocks (see `follow_sim`).
+var _side := Vector3.ZERO
 
 
 func _ready() -> void:
@@ -161,19 +168,20 @@ func _add_marker() -> void:
 	_marker = marker
 
 
-## Places the dwarf where the sim shows it this frame and picks its clip: call once per frame,
-## before this node's own _process.
-func follow_sim() -> void:
+## Places the dwarf where the sim shows it this frame, `side` aside (TerrierSim.dwarf_offsets),
+## and picks its clip: call once per frame, before this node's own _process.
+func follow_sim(side := Vector3.ZERO) -> void:
 	_move = sim.dwarf_move(index)
 	var kind: String = _move.kind
 	var climbing := kind.begins_with("climb")
+	_side = _side.lerp(side, 1.0 - exp(-SIDE_EASE * get_process_delta_time()))
 	if climbing:
 		var r := _climb_root(kind, _move.progress)
 		var along: Vector3 = _move.to - _move.from
 		along.y = 0.0
-		position = _move.from + along * r.x + Vector3.UP * r.y
+		position = _move.from + along * r.x + Vector3.UP * r.y + _side
 	else:
-		position = sim.dwarf_position(index)
+		position = sim.dwarf_position(index) + _side
 	var activity: String = kind if climbing else sim.dwarf_activity(index)
 	if activity == "walking" and kind in RAMPS:
 		activity = kind

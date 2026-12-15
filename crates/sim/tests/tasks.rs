@@ -430,18 +430,22 @@ fn as_format_5(save: &str) -> String {
 
 const SCRIPTED: [(u64, usize); 6] = [(1, 1), (7, 3), (42, 3), (5, 12), (42, 20), (99, 50)];
 
-/// Work logic is what it was before free time and route preference: with both off, these
-/// scripted games end in the state and events recorded at bbfb32d (unchanged since: the
-/// assignment rework that came after it changed no outcome). The hashes include dwarf names: the
-/// last four were re-recorded once when the first name changed from "Urist" to "Halvar"
-/// (a2795f2 passes with the bbfb32d values). The fifth, (42, 20), was re-recorded once more when
-/// an order's first swing began to reveal what is around it: a plain dig at (12, 4, 25), on a
-/// corner of seed 42's cavern, finds it at its first swing (tick 218) instead of its last (tick
-/// 230), and nothing else in that game changes; no other game touches a cavern. Never update
-/// these otherwise: they pin the work rules, and that route preference changed which way a dwarf
-/// walks and nothing else.
+/// The work rules alone: with free time and route preference off, these scripted games end in
+/// the state and events recorded at bbfb32d (the assignment rework that came after it changed no
+/// outcome), with these re-records. The hashes include dwarf names: the last four were
+/// re-recorded once when the first name changed from "Urist" to "Halvar" (a2795f2 passes with
+/// the bbfb32d values). The fifth, (42, 20), was re-recorded once more when an order's first
+/// swing began to reveal what is around it: a plain dig at (12, 4, 25), on a corner of seed 42's
+/// cavern, finds it at its first swing (tick 218) instead of its last (tick 230), and nothing
+/// else in that game changes; no other game touches a cavern. The last three were re-recorded
+/// when one stopped dwarf per cell came (`stops`, after 0775ed3): two workers no longer share a
+/// work spot (the second waits or takes another spot), a dwarf whose way changed walks on the
+/// same tick, and an idle dwarf steps off a held cell; in the first three no two dwarves ever
+/// stopped on one cell, so they still match bbfb32d. So these pin the work rules as they are
+/// since then, one stopped dwarf per cell included, and that route preference changed which way
+/// a dwarf walks and nothing else. Never update them otherwise.
 #[test]
-fn with_free_time_and_route_preference_off_outcomes_match_the_ones_recorded_before_them() {
+fn with_free_time_and_route_preference_off_outcomes_match_the_recorded_ones() {
     let got: Vec<u64> = SCRIPTED
         .iter()
         .map(|&(s, n)| scripted_game(s, n, false, false))
@@ -450,9 +454,9 @@ fn with_free_time_and_route_preference_off_outcomes_match_the_ones_recorded_befo
         0x0bc4_2dba_db4d_81e6,
         0x8c2c_8862_3e36_f38c,
         0xc268_9be9_2a3e_2e44,
-        0x13c4_e6e8_6a47_42a2,
-        0xa4c9_e5ba_c305_b124,
-        0xfd8c_6486_c0dc_f918,
+        0x4fe7_5298_249e_14c1,
+        0xe237_3496_4011_bbee,
+        0xd350_964e_eb58_5971,
     ];
     assert_eq!(got, recorded, "{got:#x?}");
 }
@@ -460,8 +464,9 @@ fn with_free_time_and_route_preference_off_outcomes_match_the_ones_recorded_befo
 /// The same games with free time off and route preference on (the game's setting): recorded
 /// when walks began to prefer flat ground, then ramps, over whole-block climbs (route
 /// preference, the change after bc27d3e); (42, 20) re-recorded when an order's first swing began
-/// to reveal what is around it, for the cavern found earlier (see above). A deliberate change to
-/// work or routes updates them.
+/// to reveal what is around it, for the cavern found earlier (see above). The last four
+/// re-recorded when one stopped dwarf per cell came (see above); the first two are unchanged. A
+/// deliberate change to work or routes updates them.
 #[test]
 fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
     let got: Vec<u64> = SCRIPTED
@@ -471,10 +476,10 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
     let recorded: [u64; 6] = [
         0x99e3_04d3_997a_6889,
         0x1675_7601_3083_bcc0,
-        0x04b5_f46b_2b05_2803,
-        0xe0ab_653c_8a5f_d3a5,
-        0x3e4a_a961_e2a8_39de,
-        0x0ced_1f2c_a247_2d91,
+        0xc7e6_c0c6_0659_364f,
+        0x2bfb_1f37_1773_a85f,
+        0x6159_4c29_486b_2694,
+        0x70a9_72db_1ced_e37c,
     ];
     assert_eq!(got, recorded, "{got:#x?}");
 }
@@ -488,8 +493,10 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
 /// else changes. The last five re-recorded when free-time walks stopped crossing blocks a task
 /// changes (`Taken::clear_way`, after a88f2d9; the scenario tests found dwarves walking out of a
 /// pocket over a dig down and stepping back in, so its last hit waited forever): the two games
-/// with free time off above are unchanged. A deliberate change to what dwarves do updates the
-/// hashes.
+/// with free time off above are unchanged. The last five re-recorded again when one stopped
+/// dwarf per cell came (see above): free-time walks end on cells no other dwarf holds, and a
+/// free dwarf steps aside for one who stops on his cell or works there. A deliberate change to
+/// what dwarves do updates the hashes.
 #[test]
 fn assignment_outcomes_match_the_recorded_ones() {
     let got: Vec<u64> = SCRIPTED
@@ -498,11 +505,11 @@ fn assignment_outcomes_match_the_recorded_ones() {
         .collect();
     let recorded: [u64; 6] = [
         0xdabe_3ee3_0781_f31d,
-        0xacfd_8347_2261_e486,
-        0xc039_6b4d_2877_73f7,
-        0x4d99_136b_3eba_5c77,
-        0xc922_e50c_8b9b_094a,
-        0x0b88_0cc1_8489_e83c,
+        0xce80_e7ef_ace4_9365,
+        0x4ae8_07c9_a08c_0cb7,
+        0x9379_e4d3_4569_cda5,
+        0x6681_8893_ea68_be32,
+        0x8e2c_beee_a004_b79b,
     ];
     assert_eq!(got, recorded, "{got:#x?}");
 }

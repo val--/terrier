@@ -206,8 +206,10 @@ func _process(delta: float) -> void:
 	if marks_changed:
 		_refresh_markers()
 	if not view_2d:
+		# Dwarves sharing or crossing a cell are drawn aside, so they brush past (3D only).
+		var offsets := sim.dwarf_offsets()
 		for view in dwarves:
-			view.follow_sim()
+			view.follow_sim(offsets[view.index])
 			var f := sim.dwarf_facing(view.index)
 			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, 12.0 * delta))
 			# Above the cut (on a higher level, or climbing onto one), a dwarf is cut away too.
@@ -215,12 +217,11 @@ func _process(delta: float) -> void:
 	start = Time.get_ticks_usec()
 	_update_hover(get_viewport().get_mouse_position())
 	hover_usec = Time.get_ticks_usec() - start
-	# A hovered dwarf: what he does and why, under the level line (alone in 3D without the cut).
+	# The hovered dwarf: what he does and why, under the level line (alone in 3D without the cut);
+	# several on one cell: each with his activity.
 	var who := ""
 	if hover.get("hit", false):
-		var index: int = sim.dwarf_on(hover.block)
-		if index >= 0:
-			who = sim.dwarf_why(index)
+		who = sim.who_on(hover.block)
 	var lines: Array[String] = []
 	if view_2d:
 		lines.append(_level_text())

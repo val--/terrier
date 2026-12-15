@@ -258,6 +258,8 @@ fn job_of(d: &Dwarf) -> Option<OrderId> {
 ///
 /// - Every dwarf stands on a standable, known cell (and the block under it is known), and a move
 ///   under way goes to such a cell by a move the world allows.
+/// - One stopped dwarf per cell: no two dwarves out of a move share a cell, at any tick (walking
+///   through a cell another stands in is allowed).
 /// - No dwarf is stuck: one with a task makes progress within `NO_PROGRESS` ticks and holds it at
 ///   most `JOB_MAX`; a free dwarf always has free time (or a move) after a tick without, and
 ///   each pastime ends within its longest duration.
@@ -269,8 +271,8 @@ fn job_of(d: &Dwarf) -> Option<OrderId> {
 /// - Free time: a wander and a rest stay off slopes (a dwarf on a ramp rests there only when no
 ///   free flat cell is within `NEAR_MOVES` moves), and a wander ends near the group.
 /// - Work first: a free task that a free dwarf could reach (a spot to work it from, not on a
-///   block another task changes, in his region) is taken or fails: it is not still free and
-///   reachable `WORK_FIRST` ticks after being seen so (`Wait`).
+///   block another task changes nor held by a dwarf at work, in his region) is taken or fails:
+///   it is not still free and reachable `WORK_FIRST` ticks after being seen so (`Wait`).
 /// - The trap rule: the dwarves can all walk to each other and to a cell open to the sky.
 /// - Every order ends: at the end every order was done, or failed with a reason, or waits with
 ///   no dwarf able to reach a spot to work it from.
@@ -316,6 +318,7 @@ impl Watch {
             trap_checked: 0,
         };
         watch.positions(sim);
+        watch.one_per_cell(sim);
         watch.trap_rule(sim);
         watch
     }
@@ -364,6 +367,7 @@ impl Watch {
         }
         self.changed |= !report.changed_blocks.is_empty();
         self.positions(sim);
+        self.one_per_cell(sim);
         self.chats(sim);
         for i in 0..sim.dwarves().len() {
             self.dwarf(sim, i, hit_by.contains(&DwarfId(i as u32)));
@@ -392,6 +396,26 @@ impl Watch {
                     format!("{} moves where he cannot: {m:?}", d.name),
                 );
             }
+        }
+    }
+
+    /// No two stopped dwarves (out of a move) on one cell.
+    fn one_per_cell(&self, sim: &Sim) {
+        let mut stopped: BTreeMap<Pos, DwarfId> = BTreeMap::new();
+        for d in sim.dwarves().iter().filter(|d| d.movement().is_none()) {
+            if let Some(&other) = stopped.get(&d.pos) {
+                self.fail(
+                    sim,
+                    &[other, d.id],
+                    format!(
+                        "{} and {} both stopped on {:?}",
+                        sim.dwarves()[other.0 as usize].name,
+                        d.name,
+                        d.pos
+                    ),
+                );
+            }
+            stopped.insert(d.pos, d.id);
         }
     }
 
@@ -677,9 +701,11 @@ impl Watch {
 }
 
 /// A dwarf who could work `task`: the first, among those with no task (`free_only`) or all, with
-/// a spot to work it from in his region, not on a block a task changes nor on one (`free_only`
-/// only: a task on the way of another waits for it). A task whose blocks no longer allow it can
-/// be done by nobody, but must fail: such a task is reported with the first free dwarf.
+/// a spot to work it from in his region, not on a block a task changes nor on one, nor held by a
+/// dwarf at work, stopped on it or walking to stop there (`free_only` only: a task on the way of
+/// another, or whose spots are all taken by workers, waits for them). A task whose blocks no
+/// longer allow it can be done by nobody, but must fail: such a task is reported with the first
+/// free dwarf.
 fn who_could_do(sim: &Sim, task: &Task, free_only: bool) -> Option<DwarfId> {
     let world = sim.world();
     let candidates: Vec<&Dwarf> = (sim.dwarves().iter())
@@ -690,8 +716,18 @@ fn who_could_do(sim: &Sim, task: &Task, free_only: bool) -> Option<DwarfId> {
         return candidates.first().map(|d| d.id);
     }
     let designated: BTreeSet<Pos> = sim.designated_blocks().collect();
+    let at_work: BTreeSet<Pos> = (sim.dwarves().iter())
+        .filter(|d| job_of(d).is_some())
+        .flat_map(|d| [Some(d.stop()), d.movement().is_none().then_some(d.pos)])
+        .flatten()
+        .collect();
     let spots: Vec<Pos> = (order_spots(world, &after, task.target, task.kind).into_iter())
-        .filter(|q| !free_only || !(designated.contains(q) || designated.contains(&q.down())))
+        .filter(|q| {
+            !free_only
+                || !(designated.contains(q)
+                    || designated.contains(&q.down())
+                    || at_work.contains(q))
+        })
         .collect();
     let regions = sim.reaches();
     candidates
@@ -704,14 +740,15 @@ fn who_could_do(sim: &Sim, task: &Task, free_only: bool) -> Option<DwarfId> {
         .map(|d| d.id)
 }
 
-/// A flat cell within `NEAR_MOVES` moves of `d`, known with the block under it, with no dwarf in
-/// it or moving there, by a walk that crosses no block a task changes: where he would rest
-/// instead of a slope.
+/// A flat cell within `NEAR_MOVES` moves of `d`, known with the block under it, held by no other
+/// dwarf (stopped in it, or walking to stop there), by a walk that crosses no block a task
+/// changes: where he would rest instead of a slope.
 fn free_flat_cell_near(sim: &Sim, d: &Dwarf) -> Option<Pos> {
     let (world, known) = (sim.world(), sim.known());
     let designated: BTreeSet<Pos> = sim.designated_blocks().collect();
     let taken: BTreeSet<Pos> = (sim.dwarves().iter())
-        .flat_map(|o| [Some(o.pos), o.movement().map(|m| m.to)])
+        .filter(|o| o.id != d.id)
+        .flat_map(|o| [Some(o.stop()), o.movement().is_none().then_some(o.pos)])
         .flatten()
         .collect();
     let on_task = |p: Pos| designated.contains(&p) || designated.contains(&p.down());

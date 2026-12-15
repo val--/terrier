@@ -8,6 +8,8 @@
 //! deeper. A ramp is
 //! not a wall: on the level it is a ramp going up, one level down a ramp going down.
 
+use std::collections::BTreeMap;
+
 use terrier_sim::{BlockKind, Known, ObjectKind, Pos, World};
 
 /// Map units per cell.
@@ -254,6 +256,20 @@ pub fn ground(world: &World, known: &Known, level: i32, x: i32, z: i32) -> Optio
 pub fn visible_depth(world: &World, level: i32, p: Pos) -> Option<i32> {
     let ground = if world.ramp(p).is_some() { p } else { p.down() };
     (p.y <= level && seen_block(world, level, p.x, p.z) == Some(ground)).then_some(level - p.y)
+}
+
+/// The one dwarf each map cell shows (one `☺` a cell), among the dwarves seen on the level, each
+/// given as (index, cell, digging) in index order: the one digging, else the lowest index. A map
+/// cell is a column (x, z). `(dwarf index, cell)`, by column.
+pub fn shown_dwarves(seen: impl IntoIterator<Item = (usize, Pos, bool)>) -> Vec<(usize, Pos)> {
+    let mut shown: BTreeMap<(i32, i32), (usize, Pos, bool)> = BTreeMap::new();
+    for (i, p, digging) in seen {
+        let slot = shown.entry((p.x, p.z)).or_insert((i, p, digging));
+        if digging && !slot.2 {
+            *slot = (i, p, digging);
+        }
+    }
+    shown.into_values().map(|(i, p, _)| (i, p)).collect()
 }
 
 /// The glyph of every cell of `level` with what does not move (blocks, trees and boulders), row
@@ -525,6 +541,27 @@ mod tests {
         let tree_ratio = luma(low.fg) as f32 / luma(TREE) as f32;
         let dwarf_ratio = luma(dwarf_low.fg) as f32 / luma(DWARVES[3]) as f32;
         assert!(dwarf_ratio > tree_ratio, "dwarves dim less than the rest");
+    }
+
+    #[test]
+    fn a_shared_cell_shows_the_digging_dwarf_else_the_lowest_index() {
+        let (a, b, c) = (Pos::new(1, 2, 3), Pos::new(4, 2, 3), Pos::new(7, 2, 7));
+        // Dwarf 0 alone; 1 and 2 share a cell, nobody digging: 1 shows.
+        assert_eq!(
+            shown_dwarves([(0, a, false), (1, b, false), (2, b, false)]),
+            vec![(0, a), (1, b)]
+        );
+        // 2 digs there: 2 shows, whatever his index.
+        assert_eq!(
+            shown_dwarves([(0, b, false), (1, c, false), (2, b, true)]),
+            vec![(2, b), (1, c)]
+        );
+        assert_eq!(
+            shown_dwarves([(3, b, true), (5, b, false)]),
+            vec![(3, b)],
+            "the digger, listed first"
+        );
+        assert_eq!(shown_dwarves([]), vec![]);
     }
 
     #[test]

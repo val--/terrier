@@ -413,22 +413,38 @@ impl TerrierSim {
             .map_or(Vector3::ZERO, |d| self.facing[d.id.0 as usize])
     }
 
-    /// The first dwarf standing on `block` (in the cell above it, or in it when it is a ramp),
-    /// -1 when there is none: the hovered dwarf.
+    /// The hover line for the dwarves standing on `block` (in the cell above it, or in it when it
+    /// is a ramp), "" when there are none: `who_line`.
     #[func]
-    fn dwarf_on(&self, block: Vector3i) -> i64 {
+    fn who_on(&self, block: Vector3i) -> GString {
         let block = Pos::new(block.x, block.y, block.z);
-        (self.sim.dwarves().iter())
-            .find(|d| d.pos == block.up() || d.pos == block)
-            .map_or(-1, |d| d.id.0 as i64)
+        let on: Vec<(&str, String, Activity)> = (self.sim.dwarves().iter())
+            .filter(|d| d.pos == block.up() || d.pos == block)
+            .map(|d| (d.name.as_str(), self.sim.why_text(d.why()), d.activity()))
+            .collect();
+        GString::from(who_line(&on).as_str())
     }
 
-    /// "Name: what he does and why", for the hover.
+    /// How far each dwarf is drawn aside from his feet in the 3D view (`side_offsets`), by
+    /// index, at the same moment as `dwarf_position`: horizontal, in blocks.
     #[func]
-    fn dwarf_why(&self, index: i64) -> GString {
-        self.dwarf(index).map_or_else(GString::new, |d| {
-            GString::from(format!("{}: {}", d.name, self.sim.why_text(d.why())).as_str())
-        })
+    fn dwarf_offsets(&self) -> PackedVector3Array {
+        let world = self.sim.world();
+        let alpha = self.clock.alpha();
+        let dwarves = self.sim.dwarves();
+        let feet: Vec<[f32; 3]> = dwarves
+            .iter()
+            .map(|d| shown_feet(world, d, alpha))
+            .collect();
+        let heading: Vec<[f32; 2]> = (dwarves.iter().zip(&self.facing))
+            .map(|(d, f)| match d.movement() {
+                Some(m) => [(m.to.x - m.from.x) as f32, (m.to.z - m.from.z) as f32],
+                None => [f.x, f.z],
+            })
+            .collect();
+        (side_offsets(&feet, &heading).into_iter())
+            .map(|[x, z]| Vector3::new(x, 0.0, z))
+            .collect()
     }
 
     /// The dwarf he chats with, -1 when he does not chat.
@@ -655,6 +671,69 @@ fn shown_move(d: &Dwarf, alpha: f32) -> Option<(Movement, f32)> {
     })
 }
 
+/// "Name: what he does and why" for one dwarf; for several on one cell, each "Name: activity",
+/// joined by " · ". `on`: (name, why text, activity) of each.
+fn who_line(on: &[(&str, String, Activity)]) -> String {
+    match on {
+        [(name, why, _)] => format!("{name}: {why}"),
+        _ => (on.iter())
+            .map(|(name, _, activity)| {
+                let what = match activity {
+                    Activity::Idle => "idle",
+                    Activity::Walking => "walking",
+                    Activity::Digging => "digging",
+                };
+                format!("{name}: {what}")
+            })
+            .collect::<Vec<_>>()
+            .join(" · "),
+    }
+}
+
+/// How far, in blocks, each dwarf is drawn aside, so that two dwarves in one cell, passing
+/// through one or swapping two, brush past each other instead of merging (the 3D view only: the
+/// sim is unchanged). `feet`: each one's shown feet; `heading`: the way he moves or, standing,
+/// looks (x, z). Each pair on one level closer than a cell pushes both apart: the lower index to
+/// one side, the other to the other, across each one's own heading (a side fixed by the axis he
+/// moves along, so two walking head on pass on opposite sides). The push eases in from a cell
+/// apart to full at `SIDE_FULL`, and out the same way; several pushes add up to at most
+/// `SIDE_STEP` either side.
+fn side_offsets(feet: &[[f32; 3]], heading: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    /// The offset at full push, in blocks: about a quarter of a cell.
+    const SIDE_STEP: f32 = 0.25;
+    /// Distances (horizontal, in blocks): no push from a cell apart, full push from here in.
+    const SIDE_FULL: f32 = 0.35;
+    const SIDE_NONE: f32 = 1.0;
+    /// Feet further apart than this in height are on different levels.
+    const SAME_LEVEL: f32 = 0.75;
+    let smoothstep = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    (0..feet.len())
+        .map(|i| {
+            let push: f32 = (0..feet.len())
+                .filter(|&j| j != i && (feet[j][1] - feet[i][1]).abs() < SAME_LEVEL)
+                .map(|j| {
+                    let apart = (feet[j][0] - feet[i][0]).hypot(feet[j][2] - feet[i][2]);
+                    let weight = 1.0 - smoothstep(SIDE_FULL, SIDE_NONE, apart);
+                    if i < j { weight } else { -weight }
+                })
+                .sum::<f32>()
+                .clamp(-1.0, 1.0);
+            // Across the heading, on the side of the axis's positive end: +z for a move along x,
+            // +x for one along z.
+            let [hx, hz] = heading[i];
+            let across = if hx.abs() >= hz.abs() {
+                [0.0, 1.0]
+            } else {
+                [1.0, 0.0]
+            };
+            [across[0] * push * SIDE_STEP, across[1] * push * SIDE_STEP]
+        })
+        .collect()
+}
+
 /// The horizontal direction of a unit vector, if it is one.
 fn vector_dir(v: Vector3i) -> Option<Dir> {
     Dir::ALL
@@ -735,6 +814,61 @@ fn event_dict(event: &Event, sim: &Sim, changed: &[BlockChange]) -> Option<VarDi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hover_names_every_dwarf_on_the_cell() {
+        let halvar = (
+            "Halvar",
+            "digging (priority 4, the nearest: 1 blocks)".to_owned(),
+        );
+        let dagna = ("Dagna", "wandering".to_owned());
+        assert_eq!(who_line(&[]), "");
+        assert_eq!(
+            who_line(&[(halvar.0, halvar.1.clone(), Activity::Digging)]),
+            "Halvar: digging (priority 4, the nearest: 1 blocks)"
+        );
+        assert_eq!(
+            who_line(&[
+                (halvar.0, halvar.1, Activity::Digging),
+                (dagna.0, dagna.1, Activity::Walking)
+            ]),
+            "Halvar: digging · Dagna: walking"
+        );
+    }
+
+    /// Two dwarves walking head on along x through one cell: aside along z, on opposite sides,
+    /// a quarter of a cell each when their feet meet, easing in from a cell apart; none for a
+    /// dwarf alone or two a cell apart (chatting, say). Three in one cell spread over both
+    /// sides and the middle. Two crossing at right angles each step across his own way.
+    #[test]
+    fn dwarves_sharing_or_crossing_a_cell_are_drawn_apart() {
+        let east = [1.0, 0.0];
+        let west = [-1.0, 0.0];
+        let at = |x: f32, z: f32| [x, 3.0, z];
+        let side = |a: f32, b: f32| side_offsets(&[at(a, 0.5), at(b, 0.5)], &[east, west]);
+        assert_eq!(side_offsets(&[at(0.5, 0.5)], &[east]), vec![[0.0, 0.0]]);
+        assert_eq!(side(0.5, 1.5), vec![[0.0, 0.0], [0.0, 0.0]], "a cell apart");
+        let met = side(1.0, 1.0);
+        assert_eq!(met, vec![[0.0, 0.25], [0.0, -0.25]], "opposite sides");
+        let mut last = 0.0;
+        for k in 0..=20 {
+            let gap = 1.0 - k as f32 / 20.0;
+            let o = side(1.0 - gap / 2.0, 1.0 + gap / 2.0);
+            assert_eq!(o[0][0], 0.0, "across the way only");
+            assert!(
+                o[0][1] >= last && o[0][1] <= 0.25,
+                "eases in: {o:?} at {gap}"
+            );
+            assert_eq!(o[1][1], -o[0][1]);
+            last = o[0][1];
+        }
+        let three = side_offsets(&[at(1.0, 1.0); 3], &[east, east, east]);
+        assert_eq!(three, vec![[0.0, 0.25], [0.0, 0.0], [0.0, -0.25]]);
+        let other_level = side_offsets(&[at(1.0, 1.0), [1.0, 4.0, 1.0]], &[east, east]);
+        assert_eq!(other_level, vec![[0.0, 0.0], [0.0, 0.0]]);
+        let crossing = side_offsets(&[at(1.0, 1.0), at(1.0, 1.0)], &[east, [0.0, 1.0]]);
+        assert_eq!(crossing, vec![[0.0, 0.25], [-0.25, 0.0]]);
+    }
 
     /// The shown moment is one moment: the dig (activity and hit timer) never shows while the walk
     /// to it does, and the shown feet move continuously across ticks, onto the dig spot.

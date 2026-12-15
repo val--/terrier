@@ -100,7 +100,7 @@ while the map is shown, lists the signs.
 | `,` | grass floor, green, filled like the other floors |
 | `▲` | a ramp on this level, going up to the next; on the floor's faint fill |
 | `▼` | an open cell over a ramp one level down: the way down; on the floor's faint fill |
-| `☺` | a dwarf, each in his own bright colour |
+| `☺` | a dwarf, each in his own bright colour; one per cell: the digging dwarf there, else the lowest index (`slice::shown_dwarves`), and the hover names every dwarf on the cell with what he does |
 | `♣` / `•` | a tree / a boulder |
 | blank, black | unknown to the colony |
 | orange background | a queued order on the block the cell shows; its glyph stays on top |
@@ -370,7 +370,12 @@ at the tunnel's end (`29i` preview, `29j`, `29k` from the level above), follow m
 level to the dwarf (`29l`), then L back to the whole world. Those scenarios film work with free
 time off; the last one (`shots/free_time.gd`) starts a new game with 3 dwarves on free time and
 shoots the 2D map while two of them chat, the journal telling it and the cursor on one of them
-(`30_map_free_time_chat`), failing unless a chat starts and the journal and the hover line say so:
+(`30_map_free_time_chat`), failing unless a chat starts and the journal and the hover line say so.
+Then new games with free time off for one stopped dwarf per cell (`shots/cells.gd`): two dwarves
+crossing in a one-cell corridor dug at the foot of a two-ramp staircase, close up at the moment
+they share a cell (`31a_cross_in_corridor`, failing unless their models are drawn at least 0.3 m
+apart), and 12 dwarves just after the spawn in 3D (`31b_spawn_12`) and on the map
+(`31c_map_spawn_12`), failing if two stand on one cell:
 
 ```sh
 tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots"
@@ -450,6 +455,15 @@ keyed on a 45° slope alone could not keep both feet on the ground; this one fix
 clip, which is why no foot sinks into a ramp. If the file is missing, the placeholder dwarf from
 `props.gd` is shown instead (no foot placement), swinging its pickaxe on each hit. A soft ring under the dwarf (`dwarf_marker.gdshader`) keeps him easy to
 find zoomed out.
+
+Dwarves never stop on one cell (see "Rules in this version"), but they walk through each other.
+When two or more share a cell, pass through the same cell or swap two cells, each is drawn about
+a quarter of a block aside, across his move (`TerrierSim.dwarf_offsets`, `side_offsets` in
+`crates/gd/src/bridge.rs`): the side is fixed by the move's axis and the pair's order of index,
+weighted by how close they are, eased in and out (`SIDE_EASE`); ring and dig effects follow the
+model. The sim is unchanged by it. The hover line names every dwarf on the hovered cell
+(`TerrierSim.who_on`: one dwarf gives his "why" line, several give each one's activity, as
+`Halvar: digging · Dagna: walking`).
 
 What the build script does to Tripo's download (`assets/characters/dwarf/source/04-retarget/model.glb`,
 kept untouched):
@@ -1107,7 +1121,8 @@ Not in the sim yet. The two parts have different owners:
   a dwarf keeps to flat ground, then ramps, and walks round a climb when that is at most about
   four cells longer; he climbs when it is the only way. Reachability is unchanged.
   `Sim::set_route_preference(false)` gives the routes chosen before (by ticks alone, free-time
-  walks by moves): a test checks the scripted games recorded before it still end the same.
+  walks by moves): a test checks that with it the scripted games end as recorded before it
+  (re-recorded once since, when one stopped dwarf per cell came; `tests/tasks.rs`).
 - `Dwarf::movement` gives a dwarf's move under way (kind, from, to, elapsed ticks): the views
   draw from it, through the bridge's `TerrierSim.dwarf_move`.
 - Orders (`OrderKind`): dig, dig down, ramp up, ramp down (see "Levels and the order tools").
@@ -1139,6 +1154,18 @@ Not in the sim yet. The two parts have different owners:
   blocks)`, `idle, no task he can reach`, `chatting with Dagna`), which the hover shows under the
   level line. Same seed and
   same orders at the same ticks give the same state.
+- One stopped dwarf per cell (`crates/sim/src/sim/stops.rs`). A dwarf holds the cell he stands
+  on while stopped and the cell his walk under way ends on; no dwarf stops on a cell another
+  holds. Walking dwarves still pass through each other (a one-cell corridor never blocks, no
+  queues). Free-time walks, chats, joins and rests choose free cells; a task's work spot held by
+  another dwarf is skipped for a free one, and with none free it is taken only if every dwarf
+  holding it is idle and has room to step aside, else the task waits. A dwarf with no job who
+  ends up stopped where another dwarf is stopped, or on a worker's cell, steps aside
+  (`stepping aside`): to the nearest free neighbouring cell, flat first, else along a walk of up
+  to 12 moves (`ROOM_MOVES`) through held cells to the nearest free flat cell; a worker never
+  yields, and a dwarf whose way changed mid-walk walks on the same tick. The index of held cells
+  is derived state, kept up to date move by move, never saved. A new game's dwarves start on
+  distinct cells; `Sim::with_world` refuses a spawn given twice.
 - Free time (`crates/sim/src/sim/free_time.rs`, its tuning in the constants at its top). A dwarf
   chooses, in order: work (assignment, unchanged, always first: it takes a resting or chatting
   dwarf at once, a walking one between two cells), urgent needs (none yet: sleep and hunger will
@@ -1155,8 +1182,10 @@ Not in the sim yet. The two parts have different owners:
   block a task changes: its digger would hold his last hit for him. Taking a task ends a chat
   for both. Every draw comes from free time's
   own random stream of the seed. `Sim::chats_between` counts the chats of each pair (nothing
-  reads it yet). `Sim::set_free_time(false)` gives the game as it was before free time: a test
-  checks that the scripted games recorded before it still end the same (`tests/tasks.rs`). The
+  reads it yet). `Sim::set_free_time(false)` gives the game as it was before free time, one
+  stopped dwarf per cell included: a test checks that the scripted games end as recorded
+  (`tests/tasks.rs`, recorded before free time, re-recorded once when one stopped dwarf per cell
+  came). The
   HUD's journal (bottom right) shows the last 6 lines: discoveries, and chats, one line per pair
   a minute at most; in 3D a chatting dwarf turns to the way the sim has him look.
 - The hidden underground (`crates/sim/src/known.rs`). The colony, not each dwarf, knows a block

@@ -4,6 +4,7 @@
 
 mod free_time;
 mod save;
+mod stops;
 mod tasks;
 mod trap;
 
@@ -19,6 +20,7 @@ use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
 pub use free_time::{ChatPose, Pastime};
 use free_time::{Doing, FreeTime};
 pub use save::{LoadError, SAVE_FORMAT};
+use stops::{Room, Stops};
 pub use tasks::{DigError, OrderKind, Priority, Task, dig_spots, order_spots};
 use tasks::{block_after, check_blocks, order_blocks};
 pub use trap::world_after;
@@ -108,7 +110,8 @@ impl DigJob {
     }
 }
 
-/// Why an idle dwarf is idle (last assignment), or that he steps off a block to be dug.
+/// Why an idle dwarf is idle (last assignment), or that he steps aside: off a block to be dug,
+/// or off a cell another dwarf holds (`stops`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum Idle {
     #[default]
@@ -124,7 +127,8 @@ pub enum Why {
     NoTask,
     /// Free tasks wait, but he has no free spot to work any of them from.
     NoneReachable,
-    /// Steps off a block a task changes, so its digger does not wait on him.
+    /// Steps off a block a task changes, so its digger does not wait on him, or off a cell
+    /// another dwarf holds (one stopped dwarf per cell, see `stops`).
     StepAside,
     /// Walks to or works on the task he took: the most urgent he could, then the nearest.
     Task {
@@ -333,6 +337,9 @@ pub struct Sim {
     /// saved.
     #[serde(skip)]
     plain_routes: bool,
+    /// The cells the dwarves hold (`stops`), built on the first tick. Not saved.
+    #[serde(skip)]
+    stops: Stops,
 }
 
 /// A cached `Sim::reaches()`: derived state, so two sims that differ only in it are equal.
@@ -361,8 +368,15 @@ impl Sim {
     }
 
     /// A sim over a hand-built world (tests, scenarios), one dwarf per spawn, named from the seed.
-    /// The colony knows what `Known::at_start` gives. Panics on a non-standable spawn.
+    /// The colony knows what `Known::at_start` gives. Panics on a non-standable spawn, or a spawn
+    /// given twice (one dwarf per cell).
     pub fn with_world(seed: u64, world: World, spawns: &[Pos]) -> Self {
+        let distinct: BTreeSet<Pos> = spawns.iter().copied().collect();
+        assert_eq!(
+            distinct.len(),
+            spawns.len(),
+            "two dwarves spawn on one cell"
+        );
         let first_name = (Rng::new(seed ^ NAME_SALT).next_u64() % NAMES.len() as u64) as usize;
         let dwarves = spawns
             .iter()
@@ -401,6 +415,7 @@ impl Sim {
             free: FreeTime::new(seed, home),
             reach_cache: ReachCache::default(),
             plain_routes: false,
+            stops: Stops::default(),
         }
     }
 
@@ -466,7 +481,7 @@ impl Sim {
         match why {
             Why::NoTask => "idle, no task".to_owned(),
             Why::NoneReachable => "idle, no task he can reach".to_owned(),
-            Why::StepAside => "stepping off a block to be dug".to_owned(),
+            Why::StepAside => "stepping aside".to_owned(),
             Why::Task {
                 priority,
                 distance,
@@ -537,16 +552,21 @@ impl Sim {
     }
 
     /// Advances one fixed tick: idle dwarves take tasks, then each dwarf moves, works or spends
-    /// his free time.
+    /// his free time. The cells the dwarves hold (`stops`) are kept up to date as they go, so
+    /// each sees the choices of those before him.
     pub fn tick(&mut self) -> TickReport {
         self.tick += 1;
         let mut report = TickReport {
             tick: self.tick,
             ..TickReport::default()
         };
+        if !self.stops.built_for(self.dwarves.len()) {
+            self.stops = Stops::new(&self.dwarves);
+        }
         self.assign(&mut report);
         for i in 0..self.dwarves.len() {
             self.update_dwarf(i, &mut report);
+            self.stops.sync(i, &self.dwarves[i]);
         }
         report.changed_chunks = self.chunks_to_remesh(&report);
         report
@@ -579,10 +599,11 @@ impl Sim {
     }
 
     /// An idle dwarf on a block a task changes steps off it, so its digger never waits on him
-    /// for long; that ends his free time. He steps onto flat ground if he can, as free time
-    /// keeps off slopes: from a slope (a ramp whose only way out is the block being dug, say)
-    /// his free time would walk him back over the block. He stays when every move leads onto
-    /// such a block too.
+    /// for long; that ends his free time. He steps aside to a cell no other dwarf holds
+    /// (`room_for`), onto flat ground if he can, as free time keeps off slopes: from a slope (a
+    /// ramp whose only way out is the block being dug, say) his free time would walk him back
+    /// over the block. With none and free time off (a test switch), he steps onto any cell off
+    /// such a block, held or not. He stays when every move leads onto such a block too.
     fn step_aside(&mut self, i: usize) {
         if self.tasks.is_empty() {
             return;
@@ -593,38 +614,39 @@ impl Sim {
         if !on_task(at) {
             return;
         }
-        let off = moves(&self.world, at)
-            .filter(|&(q, _)| !on_task(q))
-            .min_by_key(|&(q, _)| self.world.ramp(q).is_some());
-        if let Some((to, kind)) = off {
-            self.end_free_time(i);
-            let dwarf = &mut self.dwarves[i];
-            dwarf.step = Some(Step {
-                to,
-                kind,
-                elapsed: 0,
-            });
-            dwarf.idle = Idle::StepAside;
+        let free_off = !self.free.on();
+        let room = self.room_for(i).or_else(|| {
+            (moves(&self.world, at).filter(|&(q, _)| free_off && !on_task(q)))
+                .min_by_key(|&(q, _)| self.world.ramp(q).is_some())
+                .map(|(to, kind)| Room::Step(to, kind))
+        });
+        if let Some(room) = room {
+            self.go_to_room(i, room);
         }
     }
 
     /// One tick of dwarf `i`: the move under way, then his job (the walk to it or the digging),
-    /// or, with none, stepping off a block a task changes, then free time.
+    /// or, with none, stepping off a block a task changes, then free time. Then, with no job and
+    /// stopped on a cell another dwarf holds, he steps off it (`make_room`).
     fn update_dwarf(&mut self, i: usize, report: &mut TickReport) {
         if !self.finish_step(i, report) {
             return;
         }
-        let Some(job) = self.dwarves[i].job.take() else {
-            self.step_aside(i);
-            if self.free.on() && self.dwarves[i].step.is_none() {
-                self.update_free_time(i, report);
+        match self.dwarves[i].job.take() {
+            None => {
+                self.step_aside(i);
+                if self.free.on() && self.dwarves[i].step.is_none() {
+                    self.update_free_time(i, report);
+                }
             }
-            return;
-        };
-        self.dwarves[i].job = match job.stage {
-            DigStage::Walking { .. } => self.walk_to_work(i, job, report),
-            DigStage::Digging { .. } => self.dig(i, job, report),
-        };
+            Some(job) => {
+                self.dwarves[i].job = match job.stage {
+                    DigStage::Walking { .. } => self.walk_to_work(i, job, report),
+                    DigStage::Digging { .. } => self.dig(i, job, report),
+                };
+            }
+        }
+        self.make_room(i);
     }
 
     /// Carries dwarf `i`'s move under way one tick on. True when he has none left: it ended now
@@ -675,10 +697,12 @@ impl Sim {
                     elapsed: 0,
                 });
             }
-            // The way changed under his feet: plan again from here.
+            // The way changed under his feet: plan again from here, and go on at once (he does not
+            // stop on a cell he may share).
             None => {
                 let path = self.plan_again(i, &job, false, report)?;
                 job.stage = DigStage::Walking { path: path.into() };
+                return self.walk_to_work(i, job, report);
             }
         }
         Some(job)

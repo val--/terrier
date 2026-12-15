@@ -10,8 +10,9 @@
 //!
 //! A dwarf on free time keeps off slopes: he walks to, rests and chats on flat cells only, and
 //! one who becomes free on a ramp first walks off it to the nearest flat cell (he stays when
-//! there is none nearby). Two free dwarves side by side, on flat ground on one level, nearly
-//! always chat, face to face or shoulder to shoulder (`ChatPose`).
+//! there is none nearby). Every walk ends on a cell no other dwarf holds (`stops`). Two free
+//! dwarves side by side, on flat ground on one level, nearly always chat, face to face or
+//! shoulder to shoulder (`ChatPose`).
 //!
 //! Choosing costs a walk over the few cells around the dwarf, a few times a minute per dwarf;
 //! nothing here searches a path every tick.
@@ -163,13 +164,17 @@ impl Sim {
     /// Turns free time on (the default) or off: a switch for scripted runs, the screenshots that
     /// film work (`debug_shots.gd`) and the recorded games of `tests/tasks.rs`; the game keeps
     /// it on. Off, a dwarf with no task stands still, as before free time existed, and draws
-    /// nothing from the random stream: the same orders give the same game as then.
+    /// nothing from the random stream: the same orders give the same game as then, but for one
+    /// stopped dwarf per cell (`stops`), which holds with free time off too (he still steps
+    /// aside for a dwarf who stops on his cell or works there).
     pub fn set_free_time(&mut self, on: bool) {
         self.free.on = on;
         if !on {
             for d in &mut self.dwarves {
                 d.doing = None;
             }
+            // A walk dropped: each holds the end of his move under way now (`stops`).
+            self.stops = Default::default();
         }
     }
 
@@ -234,7 +239,7 @@ impl Sim {
     }
 
     /// Starts the move to the front of `path`; false when the way changed and it is no move.
-    fn step_along(&mut self, i: usize, path: &mut VecDeque<Pos>) -> bool {
+    pub(super) fn step_along(&mut self, i: usize, path: &mut VecDeque<Pos>) -> bool {
         let at = self.dwarves[i].pos;
         let next = *path.front().expect("a walk left to do");
         let Some(kind) = move_between(&self.world, at, next) else {
@@ -387,7 +392,7 @@ impl Sim {
         let near = self.nearby(at);
         let taken = self.taken_cells();
         let fits: Vec<usize> = (1..near.cells.len())
-            .filter(|&k| self.free_spot(near.cells[k], &taken))
+            .filter(|&k| self.free_spot(near.cells[k], &taken, i))
             .filter(|&k| {
                 let close = group(near.cells[k]);
                 close <= Some(GROUP_RADIUS) || close < here
@@ -402,11 +407,17 @@ impl Sim {
     }
 
     /// A walk to the nearest free spot (`free_spot`) near dwarf `i` that passes `goal`.
-    fn walk_to(&self, i: usize, goal: impl Fn(Pos, &World) -> bool) -> Option<VecDeque<Pos>> {
+    pub(super) fn walk_to(
+        &self,
+        i: usize,
+        goal: impl Fn(Pos, &World) -> bool,
+    ) -> Option<VecDeque<Pos>> {
         let near = self.nearby(self.dwarves[i].pos);
         let taken = self.taken_cells();
         (1..near.cells.len())
-            .filter(|&k| self.free_spot(near.cells[k], &taken) && goal(near.cells[k], &self.world))
+            .filter(|&k| {
+                self.free_spot(near.cells[k], &taken, i) && goal(near.cells[k], &self.world)
+            })
             .map(|k| near.path_to(k))
             .find(|path| taken.clear_way(path))
     }
@@ -416,41 +427,40 @@ impl Sim {
         Nearby::new(&self.world, at, self.free_move_cost())
     }
 
-    /// A cell a free dwarf may walk to: flat, it and the block under it known, neither changed
-    /// by a task (he would have to step off), and not `taken`.
-    fn free_spot(&self, p: Pos, taken: &Taken) -> bool {
+    /// A cell free dwarf `i` may walk to: flat, it and the block under it known, neither changed
+    /// by a task (he would have to step off), and held by no other dwarf (`stops`).
+    pub(super) fn free_spot(&self, p: Pos, taken: &Taken, i: usize) -> bool {
         self.flat(p)
             && self.known.contains(p)
             && self.known.contains(p.down())
-            && !taken.designated.contains(&p)
-            && !taken.designated.contains(&p.down())
-            && !taken.dwarves.contains(&p)
+            && !taken.on_task(p)
+            && !self.stops.held_by_other(p, i)
     }
 
-    /// The blocks tasks change, and the cells dwarves stand in or move into.
-    fn taken_cells(&self) -> Taken {
-        let dwarves = self.dwarves.iter();
+    /// The blocks tasks change.
+    pub(super) fn taken_cells(&self) -> Taken {
         Taken {
             designated: self.designated_blocks().collect(),
-            dwarves: (dwarves.flat_map(|d| [Some(d.pos), d.step.as_ref().map(|s| s.to)]))
-                .flatten()
-                .collect(),
         }
     }
 }
 
 /// See `Sim::taken_cells`.
-struct Taken {
+pub(super) struct Taken {
     designated: BTreeSet<Pos>,
-    dwarves: BTreeSet<Pos>,
 }
 
 impl Taken {
+    /// True when cell `p` is a block a task changes, or on one.
+    pub(super) fn on_task(&self, p: Pos) -> bool {
+        self.designated.contains(&p) || self.designated.contains(&p.down())
+    }
+
     /// True when no cell of `path` is on a block a task changes: a free walk never crosses one,
     /// or its digger would hold his last hit for it, and a dwarf whose only way out of a pocket
     /// crosses one would step off it back into the pocket and try again, and again.
     fn clear_way(&self, path: &VecDeque<Pos>) -> bool {
-        (path.iter()).all(|p| !self.designated.contains(p) && !self.designated.contains(&p.down()))
+        path.iter().all(|&p| !self.on_task(p))
     }
 }
 

@@ -12,6 +12,7 @@ use godot::classes::canvas_item::TextureFilter;
 use godot::classes::image::Format;
 use godot::classes::{CanvasTexture, Font, INode2D, Image, ImageTexture, Node2D, RenderingServer};
 use godot::prelude::*;
+use terrier_sim::Activity;
 
 use crate::bridge::TerrierSim;
 use crate::slice::{self, CELL_PX, Cell, Glyph, Rgb, Thing};
@@ -114,12 +115,18 @@ impl INode2D for TerrierSlice {
                 slice::glyph(cell(x, z, None, true)),
             );
         }
-        for (i, d) in bridge.sim().dwarves().iter().enumerate() {
-            if slice::visible_depth(world, level, d.pos).is_some() {
-                let (x, z) = (d.pos.x, d.pos.z);
-                let on = cell(x, z, Some(Thing::Dwarf(i)), orders.contains(&(x, z)));
-                put(&mut rs, item, &font, origin, x, z, slice::glyph(on));
-            }
+        // One `☺` a cell: the dwarf digging there, else the lowest index.
+        let seen = (bridge.sim().dwarves().iter().enumerate())
+            .filter(|(_, d)| slice::visible_depth(world, level, d.pos).is_some())
+            .map(|(i, d)| (i, d.pos, d.activity() == Activity::Digging));
+        for (i, p) in slice::shown_dwarves(seen) {
+            let on = cell(
+                p.x,
+                p.z,
+                Some(Thing::Dwarf(i)),
+                orders.contains(&(p.x, p.z)),
+            );
+            put(&mut rs, item, &font, origin, p.x, p.z, slice::glyph(on));
         }
 
         if let Some((at, tint, preview)) = highlight {

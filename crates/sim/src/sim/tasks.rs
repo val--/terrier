@@ -347,10 +347,13 @@ impl Sim {
     /// free spot to work from where he can walk; another dwarf may have one); any other error
     /// means nobody can do it now. The task's blocks are checked again (the world may have
     /// changed since it was ordered). A spot on a block a task changes is not free: he would
-    /// stand on it while it is dug. The trap rule (`check_order`) is checked for every dwarf with
-    /// the other dwarves' jobs done too: they run at the same time, and two orders each harmless
-    /// alone can trap together. `planning` is `Planning::new(self)`, or one kept from an earlier
-    /// call on this same state.
+    /// stand on it while it is dug. Nor is one another dwarf holds (`stops`): he takes the
+    /// nearest of the others, and only when there is none, one held by dwarves with no job who
+    /// would make room for him (`would_make_room`) before he gets there (not the cell he stands
+    /// in); a spot a worker holds, the task waits for or goes to another dwarf. The trap rule
+    /// (`check_order`) is checked for every dwarf with the other dwarves' jobs done too: they run
+    /// at the same time, and two orders each harmless alone can trap together. `planning` is
+    /// `Planning::new(self)`, or one kept from an earlier call on this same state.
     fn plan(
         &self,
         i: usize,
@@ -376,10 +379,20 @@ impl Sim {
         if !any_spot && kind.ramp().is_some() {
             return Err(DigError::NoRampSide);
         }
-        let free: Vec<Pos> = (free.iter().copied())
+        // In his region, so a walk to each exists. Held spots are left out before the trap check
+        // (a flood fill at worst): a task whose spots are all held waits, and idle dwarves ask
+        // again every tick.
+        let (open, held): (Vec<Pos>, Vec<Pos>) = (free.iter().copied())
             .filter(|&q| region.contains(q))
-            .collect();
-        if free.is_empty() {
+            .partition(|&q| !self.stops.held_by_other(q, i));
+        let spots: Vec<Pos> = if open.is_empty() {
+            (held.into_iter())
+                .filter(|&q| q != at && self.would_make_room(q, i))
+                .collect()
+        } else {
+            open
+        };
+        if spots.is_empty() {
             return Err(DigError::Unreachable);
         }
         let others: Vec<(Pos, OrderKind)> = (self.dwarves.iter().enumerate())
@@ -391,7 +404,7 @@ impl Sim {
         }
         (planning
             .path
-            .find_by(&self.world, at, &free, self.work_move_cost()))
+            .find_by(&self.world, at, &spots, self.work_move_cost()))
         .ok_or(DigError::Unreachable)
     }
 
@@ -474,6 +487,7 @@ impl Sim {
                         distance,
                         stage: DigStage::Walking { path: path.into() },
                     });
+                    self.stops.sync(i, &self.dwarves[i]);
                 }
                 Err(DigError::Unreachable) => {}
                 Err(reason) => {
