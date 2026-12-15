@@ -542,6 +542,12 @@ impl TerrierSim {
         (self.dwarf(index).and_then(Dwarf::chatting_with)).map_or(-1, |id| id.0 as i64)
     }
 
+    /// The item the dwarf carries, by name ("stone"), or "" when his hands are free.
+    #[func]
+    fn dwarf_carrying(&self, index: i64) -> GString {
+        (self.dwarf(index).and_then(Dwarf::carrying)).map_or(GString::new(), |k| k.name().into())
+    }
+
     #[func]
     fn dwarf_activity(&self, index: i64) -> GString {
         let Some(d) = self.dwarf(index) else {
@@ -951,6 +957,10 @@ fn event_dict(event: &Event, sim: &Sim, changed: &[BlockChange]) -> Option<VarDi
                 ("b_name", name(b)),
             ])
         }
+        Event::StockpileFull { loose, .. } => dict(&[
+            ("type", "stockpile_full".to_variant()),
+            ("loose", (loose as i64).to_variant()),
+        ]),
         Event::OrderStarted { .. } | Event::TaskReleased { .. } => {
             return None;
         }

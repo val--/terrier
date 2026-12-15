@@ -129,6 +129,22 @@ Règles choisies :
 - Les ordres de creusage restent permis sur le sol d'une case de zone. Quand ce sol est creusé
   ou taillé, la case quitte la zone et sa pile redevient des objets posés, qui tombent par la
   règle ci-dessus. Les objets posés sur une case qui entre dans la zone restent posés.
+- Transport : un nain sans tâche, une fois toutes les tâches offertes, prend un transport (il
+  quitte son temps libre). Il réserve dès le départ un objet posé qu'il peut atteindre et une
+  place libre dans une pile de la zone qu'il peut atteindre, le plus proche de lui puis la place
+  la plus proche de l'objet. Creuser passe toujours avant, le temps libre après ; un porteur
+  finit son transport avant de prendre une tâche. C'est un travail à part, pas une tâche de la
+  liste : la liste et ses priorités restent celles du creusage, et rien ne change sans zone.
+- Un objet à la fois, à la vitesse de marche. Les cases de ramassage et de dépôt sont les fins
+  de ses marches, tenues comme celles de tout marcheur ; il ne s'arrête jamais avec ce travail,
+  et compte comme travailleur (un nain libre arrêté là s'écarte).
+- Une pierre déjà dans la zone n'est jamais transportée de nouveau. Sans place libre, personne
+  ne transporte : le reste demeure posé et les nains retournent au temps libre. La livraison qui
+  remplit la dernière place alors qu'il reste des objets posés le dit une fois au journal.
+- Quand la case de dépôt quitte la zone, se remplit ou devient inatteignable, il va vers une
+  autre place libre ; sans place, il pose l'objet sur sa propre case (avant le ramassage, il
+  renonce). Un objet tombé avec son sol, il le suit ; un objet devenu inatteignable, il y
+  renonce. Une partie sauvegardée en plein transport reprend à l'identique.
 - Format de sauvegarde 7 ; le 6 est refusé, comme les anciens formats avant lui.
 
 ## Questions ouvertes

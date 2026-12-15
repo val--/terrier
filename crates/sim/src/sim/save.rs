@@ -5,7 +5,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{DIG_HIT_TICKS, DigJob, DigStage, DwarfId, OrderId, Priority, Sim, free_time, items};
+use super::{
+    DIG_HIT_TICKS, DigJob, DigStage, DwarfId, Job, OrderId, Priority, Sim, free_time, haul, items,
+};
 use crate::world::{Pos, World};
 
 /// 2: blocks are numbers with a shape (ramps), steps have a move kind. 3: orders and jobs have a
@@ -14,7 +16,8 @@ use crate::world::{Pos, World};
 /// beside the true world (`truth`). 6: free time (`free`: its setting, random stream, the
 /// colony's start and the chats per pair; each dwarf's `doing`, left out when he has none). 7:
 /// items (`items`, saved last: the loose ones, as `[[cell, kind], count]`, and the stockpile's
-/// cells, as `[cell, [kind, count] or null]`, left out when there is none).
+/// cells, as `[cell, [kind, count] or null]`, left out when there is none; a dwarf's job is a
+/// dig job as before or a haul, `{kind, from, to, carrying, path}`).
 pub const SAVE_FORMAT: u32 = 7;
 
 #[derive(Serialize, Deserialize)]
@@ -75,6 +78,7 @@ impl Sim {
         check_tasks(&sim).map_err(LoadError::Inconsistent)?;
         free_time::check_save(&sim).map_err(LoadError::Inconsistent)?;
         items::check_save(&sim).map_err(LoadError::Inconsistent)?;
+        haul::check_save(&sim).map_err(LoadError::Inconsistent)?;
         Ok(sim)
     }
 }
@@ -96,10 +100,10 @@ fn check_dwarves(sim: &Sim) -> Result<(), &'static str> {
                 return Err("a move under way to a cell not next to the dwarf, or past its end");
             }
         }
-        if let Some(DigJob {
+        if let Some(Job::Dig(DigJob {
             stage: DigStage::Digging { until_next, .. },
             ..
-        }) = &d.job
+        })) = &d.job
             && !(1..=DIG_HIT_TICKS).contains(until_next)
         {
             return Err("ticks to the next hit outside 1 to DIG_HIT_TICKS");
@@ -121,7 +125,7 @@ fn check_tasks(sim: &Sim) -> Result<(), &'static str> {
         return Err("task priority outside 1 to 7");
     }
     let mut reserved = BTreeSet::new();
-    for job in sim.dwarves.iter().filter_map(|d| d.job.as_ref()) {
+    for job in (sim.dwarves.iter()).filter_map(|d| d.job.as_ref().and_then(Job::dig)) {
         if !task_ids.contains(&job.order) || !reserved.insert(job.order) {
             return Err("a job without its task, or a task reserved twice");
         }

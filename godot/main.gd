@@ -26,8 +26,11 @@ const HELP_2D := "Left click: use the tool on the block the cell shows (5, stock
 const CUT_MARGIN := 0.03
 ## An item in 3D: a small grey box on the floor, one per pebble (_refresh_items).
 const PEBBLE_SIZE := Vector3(0.2, 0.13, 0.17)
+## Where a dwarf holds the item he carries: a pebble on his right shoulder, seen from any side
+## (his feet at the origin, facing +z).
+const CARRIED_AT := Vector3(-0.2, 0.9, 0.0)
 ## A stockpile cell in 3D: a flat tile of this tint on its floor (the map's quiet mauve, lighter).
-const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.6)
+const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.85)
 
 @onready var sim: TerrierSim = $Sim
 @onready var world: TerrierView = $World
@@ -93,6 +96,8 @@ var journal: Journal
 ## (TerrierSim.stockpile_tiles), and what they were last built for: [items version, level cut,
 ## level].
 var _pebbles: MultiMeshInstance3D
+## By dwarf index, the pebble he holds while he carries an item.
+var _carried: Array[MeshInstance3D] = []
 var _tiles: MultiMeshInstance3D
 var _items_key := []
 ## The stockpile tool's drag under way: the pick where it started, empty when there is none.
@@ -118,8 +123,6 @@ func _ready() -> void:
 		node.position = o.position
 		$Props.add_child(node)
 		i += 1
-	add_dwarf_views()
-	dwarf = dwarves[0]
 	var size := sim.world_size()
 	rig.position = Vector3(size.x / 2.0, size.y / 3.0, size.z / 2.0)
 
@@ -149,6 +152,8 @@ func _ready() -> void:
 	pebble.material = grey
 	_pebbles.multimesh.mesh = pebble
 	add_child(_pebbles)
+	add_dwarf_views()
+	dwarf = dwarves[0]
 	_tiles = MultiMeshInstance3D.new()
 	_tiles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_tiles.multimesh = MultiMesh.new()
@@ -245,6 +250,8 @@ func _process(delta: float) -> void:
 				journal.tell("Discovery: a cavern (%d blocks)" % e.blocks)
 			"chat_started":
 				journal.tell_chat(e, sim.tick_count())
+			"stockpile_full":
+				journal.tell("Stockpile full: %d left loose" % e.loose)
 	if marks_changed:
 		_refresh_markers()
 	if not view_2d:
@@ -256,6 +263,7 @@ func _process(delta: float) -> void:
 			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, 12.0 * delta))
 			# Above the cut (on a higher level, or climbing onto one), a dwarf is cut away too.
 			view.visible = not _level_cut() or view.position.y < sim.view_level() + 0.99
+			_carried[view.index].visible = sim.dwarf_carrying(view.index) != ""
 	start = Time.get_ticks_usec()
 	_update_hover(get_viewport().get_mouse_position())
 	hover_usec = Time.get_ticks_usec() - start
@@ -334,15 +342,31 @@ func _unhandled_input(event: InputEvent) -> void:
 			end_drag(event.position)
 
 
-## A 3D view, with its dig effects, for each dwarf of the sim that has none yet (a new game
-## with more dwarves, as the free time shots start).
+## A 3D view, with its dig effects and carried pebble, for each dwarf of the sim that has none
+## yet (a new game with more dwarves, as the free time shots start); the views of dwarves the sim
+## no longer has are freed (a new game with fewer, as the item shots start).
 func add_dwarf_views() -> void:
+	while dwarves.size() > sim.dwarf_count():
+		var gone: DwarfView = dwarves.pop_back()
+		_carried.pop_back()
+		for node in get_children():
+			if node is DigFeel and node.dwarf == gone:
+				remove_child(node)
+				node.queue_free()
+		remove_child(gone)
+		gone.queue_free()
 	for index in range(dwarves.size(), sim.dwarf_count()):
 		var view := DwarfView.new()
 		view.sim = sim
 		view.index = index
 		add_child(view)
 		dwarves.append(view)
+		var carried := MeshInstance3D.new()
+		carried.mesh = _pebbles.multimesh.mesh
+		carried.position = CARRIED_AT
+		carried.visible = false
+		view.add_child(carried)
+		_carried.append(carried)
 		var effects := DigFeel.new()
 		effects.sim = sim
 		effects.dwarf = view

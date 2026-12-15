@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::free_time::{Doing, Taken};
-use super::{DigJob, DigStage, Dwarf, Idle, Sim, Step};
+use super::{DigJob, DigStage, Dwarf, Idle, Job, Sim, Step};
 use crate::path::{MoveKind, moves};
 use crate::world::Pos;
 
@@ -84,8 +84,9 @@ impl Stops {
 }
 
 impl Dwarf {
-    /// The cell he stops in next: where his walk under way ends (his work spot, a free-time
-    /// walk's last cell, or the cell his move goes to), or his own cell when he is not walking.
+    /// The cell he stops in next: where his walk under way ends (his work spot, the item or the
+    /// stockpile cell of his haul, a free-time walk's last cell, or the cell his move goes to), or
+    /// his own cell when he is not walking.
     pub fn stop(&self) -> Pos {
         self.walk_end().unwrap_or(self.pos)
     }
@@ -93,12 +94,13 @@ impl Dwarf {
     fn walk_end(&self) -> Option<Pos> {
         let path = match (&self.job, &self.doing) {
             (
-                Some(DigJob {
+                Some(Job::Dig(DigJob {
                     stage: DigStage::Walking { path },
                     ..
-                }),
+                })),
                 _,
             ) => Some(path),
+            (Some(Job::Haul(haul)), _) => Some(haul.path()),
             (None, Some(Doing::Wander { path, .. } | Doing::Join { path, .. })) => Some(path),
             _ => None,
         };

@@ -13,8 +13,8 @@ pub use path::{
 };
 pub use sim::{
     Activity, BlockChange, ChatPose, DIG_HIT_TICKS, DigError, Dwarf, DwarfId, Event, FixedClock,
-    ItemKind, LoadError, Movement, OrderId, OrderKind, Pastime, Priority, SAVE_FORMAT, STACK_MAX,
-    START_DWARVES, Sim, Stack, StockpileError, TICKS_PER_SECOND, Task, TickReport, Why,
+    HaulJob, ItemKind, LoadError, Movement, OrderId, OrderKind, Pastime, Priority, SAVE_FORMAT,
+    STACK_MAX, START_DWARVES, Sim, Stack, StockpileError, TICKS_PER_SECOND, Task, TickReport, Why,
 };
 pub use world::{
     Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, ObjectKind, Pos, RayHit, Shape, World, WorldObject,

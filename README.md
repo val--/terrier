@@ -104,7 +104,7 @@ while the map is shown, lists the signs.
 | `▼` | an open cell over a ramp one level down: the way down; on the floor's faint fill |
 | `☺` | a dwarf, each in his own bright colour; one per cell: the digging dwarf there, else the lowest index (`slice::shown_dwarves`), and the hover names every dwarf on the cell with what he does |
 | `♣` / `•` | a tree / a boulder |
-| `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, small in the cell's top right corner (`+` past 9) |
+| `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, small in the cell's top right corner (`+` past 9); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
 | blank, black | unknown to the colony |
 | orange background | a queued order on the block the cell shows; its glyph stays on top |
 | mauve background | a stockpile cell on this level (its floor sign, or its stack's `▪` and count, on top); stockpile cells further down are not marked |
@@ -460,13 +460,16 @@ plain then lively (`32l`), two dwarves passing (`32e`), a chat (`32f`), dwarves 
 one and two levels below, plain then lively (`32j`), a north-south chat face to face (`32k`), one
 with no other dwarf next to it (`32m`, the sign above) and one with a dwarf north of it (`32n`, the
 sign beside), the glow, plain and lively frames alternated (`32g`) and the scanlines (`32h`); and the map's cost
-with 50 dwarves, plain against lively (printed). Then the items (`shots/items.gd`, `33*.png` and
-`34*.png`; `--items-only` runs it alone): one dwarf digs four rock blocks of the mountain foot one
+with 50 dwarves, plain against lively (printed). Then the items (`shots/items.gd`, `33*.png` to
+`36*.png`; `--items-only` runs it alone): one dwarf digs four rock blocks of the mountain foot one
 at a time, and the run fails unless four stones lie loose with one grey box each in 3D; the
 stones in 3D (`33a_stones_3d`) and on the map, plain (`33b`) and lively (`33c`). Then key 5 and a
 drag on the map over the meadow, as a player does: the drag's rectangle (`34a`), the stockpile
 on the map (`34b`) and in 3D (`34c`); it fails unless the drag lays cells out and each gets a
-tile. It fails when an effect does not
+tile. The dwarf, with nothing to dig, hauls the stones there: caught carrying one, time stopped,
+in 3D (`35a_haul_3d`) and on the map, plain (`35b`) and lively (`35c`); then, once free time has
+walked him off them, the stacks on the map (`36a_stacks_map`) and in 3D (`36b`); it fails
+unless he carries one and all four end up stacked. It fails when an effect does not
 happen:
 
 ```sh
@@ -1278,8 +1281,8 @@ Not in the sim yet. The two parts have different owners:
   stopped dwarf per cell included: a test checks that the scripted games end as recorded
   (`tests/tasks.rs`, recorded before free time, re-recorded once when one stopped dwarf per cell
   came). The
-  HUD's journal (bottom right) shows the last 6 lines: discoveries, and chats, one line per pair
-  a minute at most; in 3D a chatting dwarf turns to the way the sim has him look.
+  HUD's journal (bottom right) shows the last 6 lines: discoveries, a full stockpile, and chats,
+  one line per pair a minute at most; in 3D a chatting dwarf turns to the way the sim has him look.
 - The hidden underground (`crates/sim/src/known.rs`). The colony, not each dwarf, knows a block
   or not (`Sim::known`, one bit per block). A block is open when it is not a full cube. At the
   start it knows the open space joined to the sky or to a dwarf, and the 26 blocks around each of
@@ -1336,11 +1339,29 @@ Not in the sim yet. The two parts have different owners:
   sign (`slice::STOCKPILE_BG`, part of the terrain layer, repainted when the stockpile changes);
   the 3D view a flat translucent mauve tile on its floor (`main.gd` `STOCKPILE_TINT`,
   `TerrierSim.stockpile_tiles`), the stack's pebbles on it.
+- Hauling (`crates/sim/src/sim/haul.rs`, whose module doc holds the rules). A dwarf with no task
+  once every task has been offered (idle or on free time, which he leaves) takes a haul: one loose item he
+  can walk to and one place in a stockpile stack he can walk to, both his alone from the start
+  (derived from the haulers' jobs, never stored); the pair is the nearest item to a hauler, then
+  the free place nearest that item. So digging always comes first and hauling before free time,
+  and a hauler finishes his carry before he takes a task. He carries one item at a time at
+  walking speed: he walks to the item's cell, picks it up on arrival, walks on at once to the
+  stockpile cell and puts it on the stack on arrival. The item's cell and the stockpile cell are
+  the ends of his walks, held as any walk's end (one stopped dwarf per cell); he never stops with
+  the job, and he counts as a worker, so a free dwarf stopped there steps aside. Items in a
+  stack are never hauled again; with no free place nobody hauls, and the rest stays loose. When
+  the stockpile cell is taken out, dug, filled or out of reach, he takes the item to another free
+  place he can reach, else puts it down loose on his own cell (before pickup he just lets it
+  be); an item that fell with its floor he follows; one he can no longer reach he lets be. The
+  delivery that fills the last place while items still lie loose tells the journal once
+  (`Event::StockpileFull`, `Stockpile full: N left loose`). The hover line says `going to fetch
+  a stone for the stockpile` or `carrying a stone to the stockpile`; the 3D view puts a pebble
+  on the carrier's shoulder (`main.gd` `CARRIED_AT`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
   format 7 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction; what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
-  none); the task list with priorities; the move in progress is saved with its kind and elapsed
+  none; a haul as `{kind, from, to, carrying, path}`); the task list with priorities; the move in progress is saved with its kind and elapsed
   ticks; free time's setting, random stream, the colony's start and the chats per pair under
   `free`; the items under `items`, last: the loose ones as `[[cell, kind], count]`, then the
   stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
@@ -1349,6 +1370,7 @@ Not in the sim yet. The two parts have different owners:
   whose task is missing, a task reserved twice, and free time out of its bounds (a chat not
   answered, or not beside his partner in the same pose with looks that fit it, a duration or a
   walk out of range, free time with a job), loose items counted zero or lying in a cell that
-  is not known ground, and a stockpile cell that is not known flat floor or holds a stack of 0 or
-  more than `STACK_MAX`. `TickReport.changed_blocks` gives each change as the block before and
+  is not known ground, a stockpile cell that is not known flat floor or holds a stack of 0 or
+  more than `STACK_MAX`, and hauls that fetch more items than lie there, go to a cell off the
+  stockpile, or overfill or mix a stack. `TickReport.changed_blocks` gives each change as the block before and
   after, so a carved ramp reports its material and shape.

@@ -18,7 +18,8 @@ use terrier_sim::*;
 
 /// What the signs of `level_text` mean.
 const LEGEND: &str = "# wall  . floor  _ lower ground  ▲ ramp up  ▼ ramp down  ♣ tree  • boulder  \
-                      ▪ items  x a block with an order  (blank) unknown  a-z A-Z a dwarf, by id";
+                      ▪ items  = stockpile  x a block with an order  (blank) unknown  \
+                      a-z A-Z a dwarf, by id";
 
 /// A dwarf's sign: his id as a letter, a to z then A to Z, `☺` past those.
 fn dwarf_sign(id: DwarfId) -> char {
@@ -54,6 +55,9 @@ fn cell_sign(sim: &Sim, p: Pos, ordered: &BTreeSet<Pos>, items: &BTreeSet<Pos>) 
     if items.contains(&p) {
         return '▪';
     }
+    if sim.in_stockpile(p) {
+        return '=';
+    }
     match (block.is_full(), block.ramp_dir(), world.block(p.down())) {
         (true, _, _) => '#',
         (_, Some(_), _) => '▲',
@@ -67,7 +71,7 @@ fn cell_sign(sim: &Sim, p: Pos, ordered: &BTreeSet<Pos>, items: &BTreeSet<Pos>) 
 /// with the x of every tenth column on top.
 fn level_text(sim: &Sim, y: i32, min: (i32, i32), max: (i32, i32)) -> String {
     let ordered: BTreeSet<Pos> = sim.designated_blocks().collect();
-    let items: BTreeSet<Pos> = sim.loose_items().map(|(p, ..)| p).collect();
+    let items: BTreeSet<Pos> = sim.items_on_ground().map(|(p, ..)| p).collect();
     let mut out = format!("level {y}, tick {}\n     ", sim.tick_count());
     for x in min.0..=max.0 {
         out.push(if x % 10 == 0 {
@@ -220,12 +224,19 @@ impl Free {
     }
 }
 
+/// What a dwarf works on: a task, or a haul to the stockpile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Work {
+    Task(OrderId),
+    Haul,
+}
+
 /// What `Watch` remembers of a dwarf from one tick to the next.
 #[derive(Clone, Debug)]
 struct Track {
     pos: Pos,
-    /// His task and since when he has it.
-    job: Option<(OrderId, u64)>,
+    /// His work and since when he has it.
+    job: Option<(Work, u64)>,
     /// When he last moved, swung or changed task.
     progress: u64,
     /// His free time and since when it goes on.
@@ -258,13 +269,46 @@ fn job_of(d: &Dwarf) -> Option<OrderId> {
     }
 }
 
+/// His work, from what he says he does: his task, or a haul.
+fn work_of(d: &Dwarf) -> Option<Work> {
+    match d.why() {
+        Why::Haul { .. } => Some(Work::Haul),
+        _ => job_of(d).map(Work::Task),
+    }
+}
+
+fn hauling(sim: &Sim) -> bool {
+    sim.dwarves().iter().any(|d| d.haul_job().is_some())
+}
+
+/// A loose stone some dwarf can walk to, and a stockpile cell with room in the same region (no
+/// hauler on his way to either), if there is one: work left.
+fn stone_to_haul(sim: &Sim) -> Option<(Pos, Pos)> {
+    let room: Vec<Pos> = (sim.stockpile())
+        .filter(|&(c, s)| {
+            let bound = (sim.dwarves().iter()).filter(|d| d.haul_job().is_some_and(|h| h.to == c));
+            s.map_or(0, |(_, n)| n) + (bound.count() as u32) < STACK_MAX
+        })
+        .map(|(c, _)| c)
+        .collect();
+    if room.is_empty() || sim.loose_items().next().is_none() {
+        return None;
+    }
+    sim.reaches().into_iter().find_map(|region| {
+        let stone = sim.loose_items().find(|&(p, ..)| region.contains(p))?.0;
+        let free = room.iter().find(|&&c| region.contains(c))?;
+        Some((stone, *free))
+    })
+}
+
 /// Watches a game tick after tick and fails it, with a picture, as soon as an invariant breaks:
 ///
+/// - A hauler counts as at work, as a dwarf with a task does, for every rule below.
 /// - Every dwarf stands on a standable, known cell (and the block under it is known), and a move
 ///   under way goes to such a cell by a move the world allows.
 /// - One stopped dwarf per cell: no two dwarves out of a move share a cell, at any tick (walking
 ///   through a cell another stands in is allowed).
-/// - No dwarf is stuck: one with a task makes progress within `NO_PROGRESS` ticks and holds it at
+/// - No dwarf is stuck: one with a task or a haul makes progress within `NO_PROGRESS` ticks and holds it at
 ///   most `JOB_MAX`; a free dwarf always has free time (or a move) after a tick without, and
 ///   each pastime ends within its longest duration.
 /// - No livelock: no walk goes back and forth between two cells `SWAP_MOVES` times, and no task
@@ -280,8 +324,10 @@ fn job_of(d: &Dwarf) -> Option<OrderId> {
 /// - The trap rule: the dwarves can all walk to each other and to a cell open to the sky.
 /// - Every order ends: at the end every order was done, or failed with a reason, or waits with
 ///   no dwarf able to reach a spot to work it from.
-/// - Items: as many as rock blocks were worked out (one stone each), every tick; each loose one
-///   in a known cell that holds items (a floor or a ramp: not in a block, not in the air).
+/// - Items: as many as rock blocks were worked out (one stone each), every tick, loose, stacked
+///   or carried; each loose one in a known cell that holds items (a floor or a ramp: not in a
+///   block, not in the air); stockpile cells on known flat floor, stacks of 1 to `STACK_MAX` of
+///   one kind; hauls counting on no item or stack place twice, and only on stockpile cells.
 struct Watch {
     name: String,
     tracks: Vec<Track>,
@@ -396,7 +442,12 @@ impl Watch {
     /// stockpile cells on known flat floor, each stack 1 to `STACK_MAX` of one kind.
     fn items(&self, sim: &Sim) {
         let (world, known) = (sim.world(), sim.known());
-        let total: u32 = sim.items_on_ground().map(|(_, _, n)| n).sum();
+        let carried = sim
+            .dwarves()
+            .iter()
+            .filter(|d| d.carrying().is_some())
+            .count() as u32;
+        let total: u32 = carried + sim.items_on_ground().map(|(_, _, n)| n).sum::<u32>();
         if total != self.rock_worked {
             self.fail(
                 sim,
@@ -423,6 +474,55 @@ impl Watch {
                     sim,
                     &[],
                     format!("stockpile cell {p:?} holds {stack:?}, or is not flat floor"),
+                );
+            }
+        }
+        self.reservations(sim);
+    }
+
+    /// Hauls: no loose item fetched by more haulers than lie there, every haul bound for a
+    /// stockpile cell whose stack, with the items on their way to it, holds at most `STACK_MAX`
+    /// of the haul's kind.
+    fn reservations(&self, sim: &Sim) {
+        let hauls: Vec<(DwarfId, &HaulJob)> = (sim.dwarves().iter())
+            .filter_map(|d| d.haul_job().map(|h| (d.id, h)))
+            .collect();
+        for &(id, h) in &hauls {
+            let fetching = (hauls.iter())
+                .filter(|(_, o)| !o.carrying && (o.from, o.kind) == (h.from, h.kind))
+                .count() as u32;
+            let lying = (sim.loose_items())
+                .find(|&(c, k, _)| (c, k) == (h.from, h.kind))
+                .map_or(0, |(_, _, n)| n);
+            if !h.carrying && fetching > lying {
+                self.fail(
+                    sim,
+                    &[id],
+                    format!("{fetching} haulers fetch {lying} items at {:?}", h.from),
+                );
+            }
+            let Some((_, stack)) = sim.stockpile().find(|&(c, _)| c == h.to) else {
+                self.fail(
+                    sim,
+                    &[id],
+                    format!("a haul to {:?}, off the stockpile", h.to),
+                );
+            };
+            let bound: Vec<ItemKind> = (hauls.iter())
+                .filter(|(_, o)| o.to == h.to)
+                .map(|(_, o)| o.kind)
+                .collect();
+            let n = stack.map_or(0, |(_, n)| n) + bound.len() as u32;
+            let one_kind = stack
+                .iter()
+                .map(|&(k, _)| k)
+                .chain(bound)
+                .all(|k| k == h.kind);
+            if n > STACK_MAX || !one_kind {
+                self.fail(
+                    sim,
+                    &[id],
+                    format!("stack at {:?} promised {n} items", h.to),
                 );
             }
         }
@@ -509,9 +609,9 @@ impl Watch {
         let now = sim.tick_count();
         let d = &sim.dwarves()[i];
         let mut track = self.tracks[i].clone();
-        let job = job_of(d);
+        let job = work_of(d);
 
-        // Progress on a task.
+        // Progress on a task or a haul.
         let moved = d.pos != track.pos;
         let same_job = job.is_some() && job == track.job.map(|j| j.0);
         if moved || d.movement().is_some() || swung || !same_job {
@@ -520,22 +620,19 @@ impl Watch {
         if !same_job {
             track.job = job.map(|o| (o, now));
         }
-        if let Some((order, since)) = track.job {
+        if let Some((work, since)) = track.job {
             if now - track.progress > NO_PROGRESS {
                 self.fail(
                     sim,
                     &[d.id],
-                    format!(
-                        "{} stuck on {order:?} since tick {}",
-                        d.name, track.progress
-                    ),
+                    format!("{} stuck on {work:?} since tick {}", d.name, track.progress),
                 );
             }
             if now - since > JOB_MAX {
                 self.fail(
                     sim,
                     &[d.id],
-                    format!("{} on {order:?} since {since}", d.name),
+                    format!("{} on {work:?} since {since}", d.name),
                 );
             }
         }
@@ -662,7 +759,7 @@ impl Watch {
     /// Work first: a free task a free dwarf can reach does not wait.
     fn work_first(&mut self, sim: &Sim) {
         let now = sim.tick_count();
-        let free_dwarves = sim.dwarves().iter().any(|d| job_of(d).is_none());
+        let free_dwarves = sim.dwarves().iter().any(|d| work_of(d).is_none());
         let open: Vec<&Task> = (sim.tasks().iter())
             .filter(|t| sim.reserved_by(t.id).is_none())
             .collect();
@@ -721,9 +818,17 @@ impl Watch {
         }
     }
 
-    /// The trap check now, and that every order given ended or cannot be reached.
+    /// The trap check now, that every order given ended or cannot be reached, and that no stone
+    /// a dwarf can walk to lies loose while the stockpile has room he can walk to.
     fn end(&mut self, sim: &Sim) {
         self.trap_rule(sim);
+        if let Some((stone, room)) = stone_to_haul(sim) {
+            self.fail(
+                sim,
+                &[],
+                format!("a stone at {stone:?} left loose, room at {room:?}"),
+            );
+        }
         for &order in &self.given {
             if self.completed.contains(&order) || self.failed.contains_key(&order) {
                 continue;
@@ -758,7 +863,7 @@ impl Watch {
 fn who_could_do(sim: &Sim, task: &Task, free_only: bool) -> Option<DwarfId> {
     let world = sim.world();
     let candidates: Vec<&Dwarf> = (sim.dwarves().iter())
-        .filter(|d| !free_only || job_of(d).is_none())
+        .filter(|d| !free_only || work_of(d).is_none())
         .collect();
     let (after, changed) = world_after(world, &[(task.target, task.kind)]);
     if changed.is_empty() {
@@ -766,7 +871,7 @@ fn who_could_do(sim: &Sim, task: &Task, free_only: bool) -> Option<DwarfId> {
     }
     let designated: BTreeSet<Pos> = sim.designated_blocks().collect();
     let at_work: BTreeSet<Pos> = (sim.dwarves().iter())
-        .filter(|d| job_of(d).is_some())
+        .filter(|d| work_of(d).is_some())
         .flat_map(|d| [Some(d.stop()), d.movement().is_none().then_some(d.pos)])
         .flatten()
         .collect();
@@ -836,7 +941,7 @@ struct Scenario<'a> {
     name: String,
     sim: Sim,
     orders: Orders<'a>,
-    /// Ticks with orders coming; then up to `drain` more, until no task is left.
+    /// Ticks with orders coming; then up to `drain` more, until no task is left and nobody hauls.
     ticks: u64,
     drain: u64,
 }
@@ -847,6 +952,8 @@ struct Outcome {
     given: usize,
     completed: usize,
     failed: BTreeMap<OrderId, DigError>,
+    /// Someone carried an item when the game was saved halfway.
+    carrying_at_save: bool,
 }
 
 /// Plays a scenario under `Watch`, saves and loads it at half its ticks and plays the loaded copy
@@ -861,12 +968,15 @@ fn play(s: Scenario) -> Outcome {
     } = s;
     let mut watch = Watch::new(name.clone(), &sim);
     let mut twin: Option<Sim> = None;
+    let mut carrying_at_save = false;
     let mut t = 0;
-    while t < ticks || (t < ticks + drain && !sim.tasks().is_empty()) {
+    let mut working = true;
+    while t < ticks || (t < ticks + drain && working) {
         if t == ticks / 2 {
             let json = sim.save_json();
             let loaded = Sim::load_json(&json).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(loaded, sim, "{name}: the loaded save is the game");
+            carrying_at_save = sim.dwarves().iter().any(|d| d.carrying().is_some());
             twin = Some(loaded);
         }
         if t < ticks {
@@ -882,6 +992,7 @@ fn play(s: Scenario) -> Outcome {
         }
         let report = sim.tick();
         watch.tick(&sim, &report);
+        working = !sim.tasks().is_empty() || hauling(&sim) || stone_to_haul(&sim).is_some();
         if let Some(twin) = &mut twin
             && twin.tick() != report
         {
@@ -900,6 +1011,7 @@ fn play(s: Scenario) -> Outcome {
         given: watch.given.len(),
         completed: watch.completed.len(),
         failed: watch.failed,
+        carrying_at_save,
     }
 }
 
@@ -1107,6 +1219,79 @@ fn more_dwarves_than_tasks_and_more_tasks_than_dwarves() {
         burst(seed, 1, 30);
         burst(seed, 3, 60);
     }
+}
+
+/// Lays out `n` stockpile cells, those nearest `at` on its level (within 12 cells) that can
+/// be; how many it could.
+fn stockpile_near(sim: &mut Sim, at: Pos, n: usize) -> usize {
+    let mut cells: Vec<(i32, Pos)> = (-12..=12)
+        .flat_map(|dz| (-12..=12).map(move |dx| at.offset(dx, 0, dz)))
+        .map(|p| ((p.x - at.x).abs() + (p.z - at.z).abs(), p))
+        .collect();
+    cells.sort();
+    let mut laid = 0;
+    for (_, c) in cells {
+        if laid < n && sim.designate_stockpile(c, c).is_ok() {
+            laid += 1;
+        }
+    }
+    laid
+}
+
+/// On a flat rock world (floor at y = 5, so every block dug is a stone), a burst of orders near
+/// the first dwarf with a stockpile of `cells` cells laid out 4 cells east of him at the start
+/// (some orders may dig its floor away): the stones are hauled to it as they come,
+/// digging first. At the end nobody hauls, and `Watch::end` checks that no stone a dwarf can
+/// walk to lies loose while the stockpile has room he can walk to: with enough room every such
+/// stone is in it; with too little it is full and the rest stays loose.
+fn stockpile(seed: u64, dwarves: usize, orders: usize, cells: usize) -> Outcome {
+    let world = rock_world(Pos::new(24, 10, 24), 4);
+    let start = Pos::new(12, 5, 12);
+    let out = play(Scenario {
+        name: format!(
+            "stockpile of {cells} cells, {orders} orders, seed {seed}, {dwarves} dwarves"
+        ),
+        sim: Sim::with_world(seed, world.clone(), &spawns(&world, start, dwarves)),
+        orders: &|sim, t| {
+            if t > 0 {
+                return Vec::new();
+            }
+            let at = sim.dwarves()[0].pos;
+            let laid = stockpile_near(sim, at.offset(4, 0, 0), cells);
+            assert_eq!(laid, cells, "room for the stockpile");
+            orders_near(sim, at, orders, &KINDS)
+        },
+        ticks: 400,
+        drain: 8000,
+    });
+    let sim = &out.sim;
+    assert!(!hauling(sim), "still hauling at the end");
+    let stacked: u32 = (sim.stockpile())
+        .filter_map(|(_, s)| s.map(|(_, n)| n))
+        .sum();
+    assert!(
+        stacked > 0,
+        "seed {seed}, {dwarves} dwarves: nothing hauled"
+    );
+    out
+}
+
+#[test]
+fn stones_are_hauled_to_the_stockpile_as_they_are_dug() {
+    let mid_carry = std::cell::Cell::new(0);
+    each(&[7, 42], &[1, 3, 12, 50], |s, n| {
+        let out = stockpile(s, n, (2 * n + 8).min(40), 12);
+        mid_carry.set(mid_carry.get() + usize::from(out.carrying_at_save));
+        out
+    });
+    let mid_carry = mid_carry.get();
+    assert!(mid_carry > 0, "some game saved mid-carry");
+    println!("{mid_carry} of 8 games saved mid-carry");
+}
+
+#[test]
+fn a_stockpile_too_small_fills_and_the_rest_stays_loose() {
+    each(&[7, 42], &[1, 3, 12], |s, n| stockpile(s, n, 20, 1));
 }
 
 /// Two rooms open to the sky joined by a corridor one cell wide, walled two blocks high so

@@ -22,7 +22,7 @@ use godot::classes::{
     Shader, ShaderMaterial,
 };
 use godot::prelude::*;
-use terrier_sim::{Activity, Pos};
+use terrier_sim::{Activity, ItemKind, Pos};
 
 use crate::bridge::TerrierSim;
 use crate::lively::{
@@ -239,6 +239,11 @@ impl INode2D for TerrierSlice {
             );
             let g = slice::glyph(on);
             let below = slice::visible_depth(world, level, p).unwrap_or(0);
+            let size = if below == 0 {
+                1.0
+            } else {
+                slice::dwarf_size(below)
+            };
             if below == 0 {
                 put(&mut rs, item, &font, origin, p.x, p.z, g);
             } else {
@@ -247,11 +252,15 @@ impl INode2D for TerrierSlice {
                 let centre = cell_rect(p.x, p.z).center();
                 let xf = Transform2D::from_angle_scale_skew_origin(
                     0.0,
-                    Vector2::splat(slice::dwarf_size(below)),
+                    Vector2::splat(size),
                     0.0,
                     centre,
                 );
                 draw_glyph_xf(&mut rs, item, &font, origin, g.ch, xf, color(g.fg));
+            }
+            if let Some(kind) = bridge.sim().dwarves()[i].carrying() {
+                let centre = cell_rect(p.x, p.z).center();
+                draw_carried(&mut rs, item, &font, origin, kind, below, centre, size, 1.0);
             }
         }
 
@@ -504,11 +513,13 @@ impl TerrierSlice {
                 let digging = d.activity() == Activity::Digging;
                 let fg = mix(a.fg, b.fg, pose.mix).with_alpha(pose.alpha);
                 let tiles = [(from, a.bg, pose.tiles[0]), (to, b.bg, pose.tiles[1])];
-                shown.push((digging, i, pose, fg, tiles));
+                let below = now.below[usize::from(pose.mix >= 0.5)];
+                let carried = d.carrying().map(|kind| (kind, below));
+                shown.push((digging, i, pose, fg, tiles, carried));
             }
         }
         shown.sort_by_key(|&(digging, i, ..)| (digging, i));
-        for (_, _, _, _, tiles) in &shown {
+        for (_, _, _, _, tiles, _) in &shown {
             for &(p, bg, alpha) in tiles {
                 if alpha > 0.0 {
                     rs.canvas_item_add_rect(item, cell_rect(p.x, p.z), color(bg).with_alpha(alpha));
@@ -536,7 +547,7 @@ impl TerrierSlice {
         for b in &under {
             draw_bit(&mut rs, b);
         }
-        for &(_, _, pose, fg, _) in &shown {
+        for &(_, _, pose, fg, _, carried) in &shown {
             let [sx, sy] = pose.scale;
             let xf = Transform2D::from_angle_scale_skew_origin(
                 0.0,
@@ -545,6 +556,10 @@ impl TerrierSlice {
                 Vector2::new(pose.glyph[0], pose.glyph[1]),
             );
             draw_glyph_xf(&mut rs, item, font, origin, '☺', xf, fg);
+            if let Some((kind, below)) = carried {
+                let at = Vector2::new(pose.glyph[0], pose.glyph[1]);
+                draw_carried(&mut rs, item, font, origin, kind, below, at, sy, pose.alpha);
+            }
             if pose.glow > 0.0 {
                 let at = Vector2::new(pose.glyph[0], pose.glyph[1]);
                 glows.push((at, fg.with_alpha(1.0), DWARF_GLOW * pose.glow));
@@ -707,6 +722,26 @@ fn draw_count(
     let corner = cell_rect(x, z).center() + Vector2::new(0.3, -0.28) * CELL;
     let xf = Transform2D::from_angle_scale_skew_origin(0.0, Vector2::splat(0.45), 0.0, corner);
     draw_glyph_xf(rs, item, font, origin, ch, xf, color(fg));
+}
+
+/// The item a dwarf carries: its sign, small at the bottom right of his glyph centred on `at` and
+/// drawn at `size`.
+#[allow(clippy::too_many_arguments)]
+fn draw_carried(
+    rs: &mut Gd<RenderingServer>,
+    item: Rid,
+    font: &Gd<Font>,
+    origin: Vector2,
+    kind: ItemKind,
+    below: i32,
+    at: Vector2,
+    size: f32,
+    alpha: f32,
+) {
+    let (ch, fg) = slice::item_sign(kind, below);
+    let side = at + Vector2::new(0.32, 0.3) * CELL * size;
+    let xf = Transform2D::from_angle_scale_skew_origin(0.0, Vector2::splat(0.6 * size), 0.0, side);
+    draw_glyph_xf(rs, item, font, origin, ch, xf, color(fg).with_alpha(alpha));
 }
 
 /// A glyph drawn through `xf` from its cell's centre (scaled, turned, moved).

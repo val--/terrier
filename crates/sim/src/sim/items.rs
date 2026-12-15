@@ -123,6 +123,39 @@ impl Items {
         Some(landing)
     }
 
+    /// How many `kind` lie loose in `cell`.
+    pub(super) fn loose_count(&self, cell: Pos, kind: ItemKind) -> u32 {
+        self.loose.get(&(cell, kind)).copied().unwrap_or(0)
+    }
+
+    /// Picks one `kind` up from `cell`, where one lies.
+    pub(super) fn take_loose(&mut self, cell: Pos, kind: ItemKind) {
+        let n = self
+            .loose
+            .get_mut(&(cell, kind))
+            .expect("an item to pick up");
+        *n -= 1;
+        if *n == 0 {
+            self.loose.remove(&(cell, kind));
+        }
+    }
+
+    /// The stack of stockpile cell `cell`; `None` when it is not one.
+    pub(super) fn stack(&self, cell: Pos) -> Option<Stack> {
+        self.zone.get(&cell).copied()
+    }
+
+    /// Puts one `kind` on the stack of stockpile cell `cell`, which has room for it.
+    pub(super) fn put_on_stack(&mut self, cell: Pos, kind: ItemKind) {
+        let stack = self.zone.get_mut(&cell).expect("a stockpile cell");
+        let n = stack.map_or(0, |(k, n)| {
+            assert_eq!(k, kind, "one kind a stack");
+            n
+        });
+        assert!(n < STACK_MAX, "a stack with room");
+        *stack = Some((kind, n + 1));
+    }
+
     /// Takes `cell` out of the stockpile, if it is in it: its stack lies loose there. True when
     /// it was in it.
     pub(super) fn unzone(&mut self, cell: Pos) -> bool {
@@ -235,19 +268,32 @@ impl Sim {
     }
 
     /// Takes every stockpile cell of the rectangle from `a` to `b`, on `a`'s level, out of the
-    /// stockpile: their stacks lie loose there. How many left it.
+    /// stockpile: their stacks lie loose there, and haulers bound for them go elsewhere
+    /// (`left_stockpile`). How many left it.
     pub fn remove_stockpile(&mut self, a: Pos, b: Pos) -> usize {
-        rectangle(a, b).filter(|&c| self.items.unzone(c)).count()
+        let out: Vec<Pos> = rectangle(a, b).filter(|&c| self.items.unzone(c)).collect();
+        for &c in &out {
+            self.left_stockpile(c);
+        }
+        out.len()
     }
 
     /// After `pos` was dug or carved: a stockpile cell on it whose floor it was leaves the
-    /// stockpile, and items on it whose ground it was fall (`Items::settle`). True when items
-    /// moved or the stockpile changed.
+    /// stockpile, and items on it whose ground it was fall (`Items::settle`), the haulers on
+    /// their way to pick them up after them (`items_fell`). True when items moved or the
+    /// stockpile changed.
     pub(super) fn items_after_change(&mut self, pos: Pos) -> bool {
         let cell = pos.up();
         let left =
             stockpile_ground(&self.world, &self.known, cell).is_err() && self.items.unzone(cell);
-        self.items.settle(&self.world, cell).is_some() || left
+        if left {
+            self.left_stockpile(cell);
+        }
+        let fell = self.items.settle(&self.world, cell);
+        if let Some(landing) = fell {
+            self.items_fell(cell, landing);
+        }
+        fell.is_some() || left
     }
 }
 

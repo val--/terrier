@@ -203,6 +203,12 @@ func _ready() -> void:
 	slice.add_child(_map_flash)
 
 
+## The map flash lives under the map: it goes with the effects (a dwarf's view freed).
+func _exit_tree() -> void:
+	if is_instance_valid(_map_flash):
+		_map_flash.queue_free()
+
+
 ## One draw call each, no shadow; instances are written in world space every frame they live.
 func _pool(node_name: String, mesh: Mesh, count: int) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()

@@ -149,16 +149,24 @@ pub fn glyph(cell: Cell) -> Glyph {
                     '•',
                     scale(BOULDER, thing_share(below, THING_FIRST, THING_MIN)),
                 ),
-                Some(Thing::Item(ItemKind::Stone)) => (
-                    '▪',
-                    scale(STONE, thing_share(below, THING_FIRST, THING_MIN)),
-                ),
+                Some(Thing::Item(kind)) => item_sign(kind, below),
                 _ => (ground_char(ground), ground_color(ground)),
             };
             (ch, if cell.order { ORDER_FG } else { fg })
         }
     };
     Glyph { ch, fg, bg }
+}
+
+/// An item's sign and colour, `below` levels under the viewed one: lying on the ground, or small
+/// at the side of the dwarf carrying it.
+pub fn item_sign(kind: ItemKind, below: i32) -> (char, Rgb) {
+    match kind {
+        ItemKind::Stone => (
+            '▪',
+            scale(STONE, thing_share(below, THING_FIRST, THING_MIN)),
+        ),
+    }
 }
 
 /// Ground a dwarf walks on at this level: the floor one level down, or a ramp on the level or
@@ -410,7 +418,7 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
                 at(BlockKind::Rock, 1, false),
                 Some(Thing::Item(ItemKind::Stone)),
             ),
-            "stone (a small number: how many)",
+            "stone (a small number: how many; small at a dwarf's side: carried)",
         ),
         (
             Cell {

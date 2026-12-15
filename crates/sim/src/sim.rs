@@ -1,9 +1,10 @@
 //! The simulation: world + dwarves + the colony's task list, advanced one fixed tick at a time.
 //! Orders, the task list and assignment are in `tasks`, the trap rule in `trap`, what a dwarf
-//! with no task does in `free_time`, what digging leaves on the ground in `items`, saves in
-//! `save`.
+//! with no task does in `free_time`, what digging leaves on the ground and the stockpile in
+//! `items`, carrying items to the stockpile in `haul`, saves in `save`.
 
 mod free_time;
+mod haul;
 mod items;
 mod save;
 mod stops;
@@ -21,6 +22,7 @@ use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
 
 pub use free_time::{ChatPose, Pastime};
 use free_time::{Doing, FreeTime};
+pub use haul::HaulJob;
 use items::Items;
 pub use items::{ItemKind, STACK_MAX, Stack, StockpileError, holds_items, rest_cell};
 pub use save::{LoadError, SAVE_FORMAT};
@@ -114,6 +116,31 @@ impl DigJob {
     }
 }
 
+/// What a dwarf with a job does: a task of the list, or hauling an item to the stockpile (a job
+/// of its own, not a task). Saved as the job itself, so a dig job reads as it always has.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Job {
+    Dig(DigJob),
+    Haul(HaulJob),
+}
+
+impl Job {
+    fn dig(&self) -> Option<&DigJob> {
+        match self {
+            Job::Dig(job) => Some(job),
+            Job::Haul(_) => None,
+        }
+    }
+
+    fn haul(&self) -> Option<&HaulJob> {
+        match self {
+            Job::Haul(job) => Some(job),
+            Job::Dig(_) => None,
+        }
+    }
+}
+
 /// Why an idle dwarf is idle (last assignment), or that he steps aside: off a block to be dug,
 /// or off a cell another dwarf holds (`stops`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +161,8 @@ pub enum Why {
     /// Steps off a block a task changes, so its digger does not wait on him, or off a cell
     /// another dwarf holds (one stopped dwarf per cell, see `stops`).
     StepAside,
+    /// Hauls an item of `kind` to the stockpile: walks to it, or `carrying` it, to the stockpile.
+    Haul { kind: ItemKind, carrying: bool },
     /// Walks to or works on the task he took: the most urgent he could, then the nearest.
     Task {
         order: OrderId,
@@ -161,7 +190,7 @@ pub struct Dwarf {
     /// Cell the dwarf stands in (feet in this cell, on the block below).
     pub pos: Pos,
     step: Option<Step>,
-    job: Option<DigJob>,
+    job: Option<Job>,
     idle: Idle,
     /// What he does with no job, if anything; never set with a job. Not written when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -173,14 +202,12 @@ impl Dwarf {
         match &self.job {
             None if self.step.is_some() => Activity::Walking,
             None => Activity::Idle,
-            Some(DigJob {
-                stage: DigStage::Walking { .. },
-                ..
-            }) => Activity::Walking,
-            Some(DigJob {
+            Some(Job::Dig(DigJob {
                 stage: DigStage::Digging { .. },
                 ..
-            }) => Activity::Digging,
+            })) => Activity::Digging,
+            // A hauler never stands still with his job: he picks up and puts down on arrival.
+            Some(Job::Dig(_) | Job::Haul(_)) => Activity::Walking,
         }
     }
 
@@ -188,28 +215,25 @@ impl Dwarf {
     /// times its swing on it.
     pub fn ticks_to_next_hit(&self) -> Option<u32> {
         match &self.job {
-            Some(DigJob {
+            Some(Job::Dig(DigJob {
                 stage: DigStage::Digging { until_next, .. },
                 ..
-            }) => Some(*until_next),
+            })) => Some(*until_next),
             _ => None,
         }
     }
 
     /// What he does now and why.
     pub fn why(&self) -> Why {
-        let Some(job) = &self.job else {
-            if let Some(doing) = &self.doing {
-                return Why::FreeTime {
-                    pastime: doing.pastime(),
-                    out_of_reach: self.idle == Idle::NoneReachable,
+        let job = match &self.job {
+            Some(Job::Dig(job)) => job,
+            Some(Job::Haul(h)) => {
+                return Why::Haul {
+                    kind: h.kind,
+                    carrying: h.carrying,
                 };
             }
-            return match self.idle {
-                Idle::NoTask => Why::NoTask,
-                Idle::NoneReachable => Why::NoneReachable,
-                Idle::StepAside => Why::StepAside,
-            };
+            None => return self.why_idle(),
         };
         match job.stage {
             DigStage::Digging { waiting: true, .. } => Why::Waiting { order: job.order },
@@ -219,6 +243,21 @@ impl Dwarf {
                 distance: job.distance,
                 digging: matches!(stage, DigStage::Digging { .. }),
             },
+        }
+    }
+
+    /// `why` with no job.
+    fn why_idle(&self) -> Why {
+        if let Some(doing) = &self.doing {
+            return Why::FreeTime {
+                pastime: doing.pastime(),
+                out_of_reach: self.idle == Idle::NoneReachable,
+            };
+        }
+        match self.idle {
+            Idle::NoTask => Why::NoTask,
+            Idle::NoneReachable => Why::NoneReachable,
+            Idle::StepAside => Why::StepAside,
         }
     }
 
@@ -240,9 +279,19 @@ impl Dwarf {
         self.doing.as_ref().and_then(Doing::chat_pose)
     }
 
-    /// Block being worked on (walked to or dug), if any.
+    /// Block of the task he took (walked to or dug), if any.
     pub fn job_target(&self) -> Option<Pos> {
-        self.job.as_ref().map(|j| j.target)
+        self.job.as_ref().and_then(Job::dig).map(|j| j.target)
+    }
+
+    /// His haul, if he hauls an item to the stockpile.
+    pub fn haul_job(&self) -> Option<&HaulJob> {
+        self.job.as_ref().and_then(Job::haul)
+    }
+
+    /// The item he carries, if any.
+    pub fn carrying(&self) -> Option<ItemKind> {
+        self.haul_job().filter(|h| h.carrying).map(|h| h.kind)
     }
 
     /// The move under way, if any.
@@ -291,6 +340,10 @@ pub enum Event {
     },
     /// Two free dwarves next to each other started chatting; `a` began it.
     ChatStarted { a: DwarfId, b: DwarfId },
+    /// `dwarf` put the last item the stockpile had room for in it: it is full, and `loose` items
+    /// it has no room for still lie loose. Once per filling: at the delivery that leaves no room
+    /// and no other hauler on his way.
+    StockpileFull { dwarf: DwarfId, loose: u32 },
 }
 
 /// A block that changed: dug out (to air) or carved (a cube to a ramp of the same material).
@@ -502,6 +555,13 @@ impl Sim {
                 priority.level()
             ),
             Why::Waiting { .. } => "waiting for a dwarf to step off the block".to_owned(),
+            Why::Haul { kind, carrying } => {
+                if carrying {
+                    format!("carrying a {} to the stockpile", kind.name())
+                } else {
+                    format!("going to fetch a {} for the stockpile", kind.name())
+                }
+            }
             Why::FreeTime {
                 pastime,
                 out_of_reach,
@@ -634,8 +694,8 @@ impl Sim {
         }
     }
 
-    /// One tick of dwarf `i`: the move under way, then his job (the walk to it or the digging),
-    /// or, with none, stepping off a block a task changes, then free time. Then, with no job and
+    /// One tick of dwarf `i`: the move under way, then his job (the walk to it or the digging, or
+    /// his haul), or, with none, stepping off a block a task changes, then free time. Then, with no job and
     /// stopped on a cell another dwarf holds, he steps off it (`make_room`).
     fn update_dwarf(&mut self, i: usize, report: &mut TickReport) {
         if !self.finish_step(i, report) {
@@ -648,11 +708,15 @@ impl Sim {
                     self.update_free_time(i, report);
                 }
             }
-            Some(job) => {
+            Some(Job::Dig(job)) => {
                 self.dwarves[i].job = match job.stage {
                     DigStage::Walking { .. } => self.walk_to_work(i, job, report),
                     DigStage::Digging { .. } => self.dig(i, job, report),
-                };
+                }
+                .map(Job::Dig);
+            }
+            Some(Job::Haul(job)) => {
+                self.dwarves[i].job = self.haul(i, job, report).map(Job::Haul);
             }
         }
         self.make_room(i);
@@ -838,7 +902,8 @@ impl Sim {
     /// Digs or carves `pos` (the dwarf's work, `cause`), then applies the reveal rule around it
     /// (`reveal_around`). A stockpile cell on it leaves the stockpile and items lying on it fall
     /// (`items_after_change`: only the cell above it can lose its ground, a ramp's own cell keeps
-    /// the cube under it), and rock leaves a stone at the digger's feet (`items`).
+    /// the cube under it; haulers on their way to them follow), and rock leaves a stone at the
+    /// digger's feet (`items`).
     fn change_block(
         &mut self,
         pos: Pos,

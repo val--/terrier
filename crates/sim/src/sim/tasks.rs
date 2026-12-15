@@ -7,7 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::trap::{changes, do_orders, joined_after, stays_joined, undo_orders, world_after};
-use super::{DigJob, DigStage, DwarfId, Event, Idle, OrderId, Sim, TickReport};
+use super::{DigJob, DigStage, DwarfId, Event, Idle, Job, OrderId, Sim, TickReport};
 use crate::path::{MoveKind, PathSearch, Reach, move_between};
 use crate::world::{Block, Dir, HORIZONTAL, Pos, World};
 
@@ -238,7 +238,7 @@ impl Sim {
     pub fn reserved_by(&self, order: OrderId) -> Option<DwarfId> {
         self.dwarves
             .iter()
-            .find(|d| d.job.as_ref().is_some_and(|j| j.order == order))
+            .find(|d| (d.job.as_ref().and_then(Job::dig)).is_some_and(|j| j.order == order))
             .map(|d| d.id)
     }
 
@@ -397,7 +397,8 @@ impl Sim {
         }
         let others: Vec<(Pos, OrderKind)> = (self.dwarves.iter().enumerate())
             .filter(|&(j, _)| j != i)
-            .filter_map(|(_, d)| d.job.as_ref().map(|job| (job.target, job.kind)))
+            .filter_map(|(_, d)| d.job.as_ref().and_then(Job::dig))
+            .map(|job| (job.target, job.kind))
             .collect();
         if planning.traps(&others, target, kind, reaches) {
             return Err(DigError::WouldTrap);
@@ -435,6 +436,8 @@ impl Sim {
     /// path.
     ///
     /// A dwarf on free time counts as idle, and taking a task ends it (and his partner's chat).
+    /// Those left idle once every task has been offered are offered a haul (`haul`): digging
+    /// first, then hauling, then free time.
     pub(super) fn assign(&mut self, report: &mut TickReport) {
         let idle: Vec<usize> = (0..self.dwarves.len())
             .filter(|&i| self.dwarves[i].job.is_none() && self.dwarves[i].step.is_none())
@@ -449,7 +452,7 @@ impl Sim {
             return;
         }
         let reserved: BTreeSet<OrderId> = (self.dwarves.iter())
-            .filter_map(|d| d.job.as_ref().map(|j| j.order))
+            .filter_map(|d| d.job.as_ref().and_then(Job::dig).map(|j| j.order))
             .collect();
         let mut candidates: Vec<(u32, usize, Task)> = Vec::new();
         for &task in self.tasks.iter().filter(|t| !reserved.contains(&t.id)) {
@@ -479,14 +482,14 @@ impl Sim {
                         order: task.id,
                         dwarf: dwarf.id,
                     });
-                    dwarf.job = Some(DigJob {
+                    dwarf.job = Some(Job::Dig(DigJob {
                         order: task.id,
                         target: task.target,
                         kind: task.kind,
                         priority: task.priority,
                         distance,
                         stage: DigStage::Walking { path: path.into() },
-                    });
+                    }));
                     self.stops.sync(i, &self.dwarves[i]);
                 }
                 Err(DigError::Unreachable) => {}
@@ -496,6 +499,15 @@ impl Sim {
                     planning.task_failed(self);
                 }
             }
+        }
+        // Then hauls, for those still idle, with a stockpile to haul to (`haul`).
+        let still: Vec<usize> = idle.iter().copied().filter(|&i| !busy[i]).collect();
+        if !still.is_empty() && self.stockpile().next().is_some() {
+            let regions = reaches.take().unwrap_or_else(|| self.take_reaches());
+            for i in self.assign_hauls(&still, &regions) {
+                busy[i] = true;
+            }
+            reaches = Some(regions);
         }
         if let Some(reaches) = reaches {
             self.keep_reaches(reaches);
@@ -528,7 +540,7 @@ impl Sim {
     }
 }
 
-fn manhattan(a: Pos, b: Pos) -> u32 {
+pub(super) fn manhattan(a: Pos, b: Pos) -> u32 {
     a.x.abs_diff(b.x) + a.y.abs_diff(b.y) + a.z.abs_diff(b.z)
 }
 

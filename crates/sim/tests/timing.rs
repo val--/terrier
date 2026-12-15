@@ -162,3 +162,43 @@ fn free_time_tick_timing_50_dwarves() {
     );
     report("tick with 50 dwarves on free time", ticks);
 }
+
+/// 50 dwarves and no order, a stockpile of up to 100 cells next to the first dwarf and 400 loose
+/// stones on the known floor nearest him, 2 per cell: 600 ticks of hauling.
+#[test]
+#[ignore = "timing, run on demand"]
+fn haul_tick_timing_50_dwarves_400_stones() {
+    let sim = Sim::with_dwarves(42, 50);
+    let d = sim.dwarves()[0].pos;
+    let s = sim.world().size();
+    let mut floor: Vec<Pos> = (1..s.y)
+        .flat_map(|y| (0..s.z).flat_map(move |z| (0..s.x).map(move |x| Pos::new(x, y, z))))
+        .filter(|&p| sim.check_stockpile(p).is_ok())
+        .collect();
+    floor.sort_by_key(|p| {
+        (
+            (p.x - d.x).abs() + (p.z - d.z).abs() + (p.y - d.y).abs(),
+            *p,
+        )
+    });
+    let mut value: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+    value["sim"]["items"]["loose"] = (floor.iter().take(200))
+        .map(|&p| serde_json::json!([[p, "Stone"], 2]))
+        .collect();
+    let mut sim = Sim::load_json(&value.to_string()).expect("stones on known floor");
+    let cells = sim
+        .designate_stockpile(d.offset(-12, 0, 6), d.offset(-3, 0, 15))
+        .expect("a stockpile");
+    let ticks: Vec<Duration> = (0..600)
+        .map(|_| {
+            let start = Instant::now();
+            sim.tick();
+            start.elapsed()
+        })
+        .collect();
+    let stacked: u32 = (sim.stockpile())
+        .filter_map(|(_, s)| s.map(|(_, n)| n))
+        .sum();
+    println!("haul: {cells} stockpile cells, {stacked} of 400 stones stacked after 600 ticks");
+    report("tick with 50 dwarves hauling 400 stones", ticks);
+}
