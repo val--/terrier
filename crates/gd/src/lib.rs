@@ -7,6 +7,7 @@ mod bridge;
 mod cut_style;
 mod dig_check;
 mod hit;
+mod lively;
 mod mesher;
 mod palette;
 mod slice;

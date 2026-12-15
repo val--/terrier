@@ -1,0 +1,969 @@
+//! The 2D map's lively look: motion and light over the glyph grid, which stays as it is. Engine
+//! free: `Lively` keeps the effects' state and says where and how each dwarf's `☺` is drawn, and
+//! which short-lived signs (dig sparks, dust, chat signs) and reveal covers to draw;
+//! `TerrierSlice` (view2d.rs) paints them and adds the glow and the scanlines. View-side only:
+//! it reads what the sim shows (moves, chats, dig hits, a found cavern), draws with its own
+//! randomness and never touches the sim. Nothing moves without a cause: a dwarf standing alone
+//! is drawn exactly in his cell, every frame the same.
+//! Units: map units (`CELL` a cell), x to the right, y downward (the world's z).
+
+use std::f32::consts::{PI, TAU};
+
+use crate::slice::{self, CELL_PX, Rgb};
+
+const CELL: f32 = CELL_PX as f32;
+
+// --- Below the shown level --------------------------------------------------------------------
+/// A dwarf seen below the shown level is drawn this much smaller one level down (index 1) and two
+/// or more down (index 2), centred in his cell, and gives no glow: glow says "on this level". He
+/// is dimmed as on the plain map (`slice::dwarf_share`); his chat signs, sparks and dust follow
+/// the same rule.
+const DEPTH_SIZE: [f32; 3] = [1.0, 0.8, 0.65];
+
+// --- Glow -------------------------------------------------------------------------------------
+/// Soft sprites of added light: radius in cells, and strength (opacity of the added light at the
+/// centre) for a dwarf on the shown level, a queued order and the hover. A small radius keeps a
+/// group of dwarves from merging into a fog: a neighbour's halo ends at the next cell's centre.
+pub const GLOW_RADIUS: f32 = 1.0;
+pub const DWARF_GLOW: f32 = 0.26;
+pub const ORDER_GLOW: f32 = 0.2;
+pub const HOVER_GLOW: f32 = 0.22;
+
+// --- Glide, squash and stretch, bounce --------------------------------------------------------
+/// Share of a smoothstep mixed into each move's progress: the glide slows a little into and out
+/// of each cell (speed from half to 1.25 times the sim's).
+const EASE: f32 = 0.5;
+/// Hop at mid-move, in map units (a cell is 8): about 1.5 px at the default zoom.
+const BOB: f32 = 0.8;
+/// Stretch along the move at the glide's top speed (0.14 = 14 %); across, thinner by as much.
+const STRETCH: f32 = 0.14;
+/// Stopping: height lost at first, then a damped wobble (Hz, decay seconds) over SETTLE_TIME.
+const SETTLE: f32 = 0.12;
+const SETTLE_HZ: f32 = 4.0;
+const SETTLE_DECAY: f32 = 0.08;
+const SETTLE_TIME: f32 = 0.35;
+/// A dig hit: a lunge towards the block (map units) and a squash, gone after JOLT_TIME.
+const JOLT: f32 = 1.2;
+const JOLT_SQUASH: f32 = 0.12;
+const JOLT_TIME: f32 = 0.14;
+/// The background of the cell he reaches hides its glyph over the first 1 / TILE_FADE of the
+/// move, the one he leaves shows its glyph again over the last: his glyph covers neither.
+const TILE_FADE: f32 = 3.0;
+/// Leaving or reaching the shown level (a ramp, a climb): faded out, this much smaller.
+const FADE_SHRINK: f32 = 0.3;
+
+// --- Crossing on edge -------------------------------------------------------------------------
+/// Width lost at the thinnest, when two dwarves overlap fully: a coin seen on its edge.
+const EDGE_THIN: f32 = 0.65;
+/// The side offset (map units) where the glyph is thinnest: `side_offsets`' full push.
+const EDGE_FULL: f32 = 0.25 * CELL;
+
+// --- Chat -------------------------------------------------------------------------------------
+/// Lean towards the way he looks: slant (skew, radians: the top goes that way, for a look along
+/// x), stretch (for a look along z: this much longer, so a north–south pair reaches for each
+/// other) and shift (map units), eased in and out at LEAN_RATE per second.
+const LEAN_SKEW: f32 = 0.3;
+const LEAN_STRETCH: f32 = 0.18;
+const LEAN_SHIFT: f32 = 0.7;
+const LEAN_RATE: f32 = 6.0;
+/// A `…` or `♪` over a chatting dwarf (above the pair, so it never covers the other; none while
+/// another dwarf stands in the cell it would show over): the first this many seconds into the
+/// chat, then every SIGN_EVERY (min, max); each rises SIGN_RISE map units over SIGN_LIFE seconds,
+/// at SIGN_SIZE.
+const SIGN_FIRST: (f32, f32) = (0.3, 1.2);
+const SIGN_EVERY: (f32, f32) = (2.2, 4.5);
+const SIGN_LIFE: f32 = 1.3;
+const SIGN_RISE: f32 = 5.0;
+const SIGN_SIZE: f32 = 0.75;
+const SIGN_COLOR: Rgb = [240, 232, 200];
+/// The `…` is drawn as three round dots (the font's are square): their spacing and radius in map
+/// units at full size, scaled with the sign.
+pub const DOTS_GAP: f32 = 2.4;
+pub const DOTS_RADIUS: f32 = 0.75;
+
+// --- Dig --------------------------------------------------------------------------------------
+/// Glyph sparks from the struck face (`·`, `'`, `*`): how many, speed across the map and up
+/// (map units per second), gravity, size, how long they lie once landed.
+const SPARKS_HIT: usize = 4;
+const SPARKS_BREAK: usize = 7;
+/// Their way: this far (radians) from straight back at the digger, either side, give or take
+/// half of SPARK_FAN.
+const SPARK_SIDE: f32 = 1.2;
+const SPARK_FAN: f32 = 0.8;
+const SPARK_SPEED: (f32, f32) = (10.0, 22.0);
+const SPARK_UP: (f32, f32) = (8.0, 14.0);
+const SPARK_GRAVITY: f32 = 90.0;
+const SPARK_SIZE: f32 = 0.75;
+const SPARK_REST: f32 = 0.12;
+const SPARK_GLYPHS: [char; 3] = ['·', '\'', '*'];
+/// A break's `░` puff: puffs, delay (seconds: it shows as the cell's break flash fades, which
+/// would hide it; dig_feel.gd's MAP_FLASH_BREAK_TIME is 0.3 s), seconds, size, start opacity,
+/// growth, spread (cells), drift (map units per second), and how far the block's colour is
+/// whitened.
+const DUST: usize = 5;
+const DUST_DELAY: f32 = 0.2;
+const DUST_LIFE: f32 = 0.45;
+const DUST_SIZE: f32 = 0.6;
+const DUST_ALPHA: f32 = 0.4;
+const DUST_GROW: f32 = 1.6;
+const DUST_SPREAD: f32 = 0.55;
+const DUST_DRIFT: f32 = 6.0;
+const DUST_WHITEN: f32 = 0.55;
+/// The oldest bit is dropped beyond this many.
+const MAX_BITS: usize = 200;
+
+// --- Discovery --------------------------------------------------------------------------------
+/// A found cavern's cells show in a wave from the breach: all of them within WAVE_TIME seconds,
+/// at WAVE_MIN_SPEED cells per second at least; each cell flashes as it shows.
+const WAVE_TIME: f32 = 1.0;
+const WAVE_MIN_SPEED: f32 = 6.0;
+const WAVE_FLASH: f32 = 0.25;
+pub const WAVE_FLASH_ALPHA: f32 = 0.5;
+
+/// What the map shows of one dwarf this frame, read from the sim.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DwarfNow {
+    /// Centres of the cell he moves from and the one he moves to (both his cell when standing).
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+    /// The move's progress (0 to 1), `None` standing.
+    pub progress: Option<f32>,
+    /// Whether the map shows him in each of the two cells (on the level, or seen below it).
+    pub seen: [bool; 2],
+    /// How many levels below the shown level he stands in each of the two cells (where seen).
+    pub below: [i32; 2],
+    /// How far he is drawn aside (`TerrierSim::dwarf_offsets`), map units.
+    pub side: [f32; 2],
+    /// Chatting: the way he looks (a unit step), and where the one he chats with stands.
+    pub look: Option<[f32; 2]>,
+    pub partner: [f32; 2],
+    /// Another dwarf stands in the cell over the pair, where his chat sign would show.
+    pub crowded: bool,
+}
+
+/// How to draw a dwarf: the background of the cell he leaves and of the one he reaches as tiles
+/// at `tiles` opacity (they hide the floor's glyphs under him: the one he leaves shows again as
+/// he leaves it, the other fades out as he comes), his glyph centred on `glyph`,
+/// scaled by `scale` (x, y) and slanted by `skew` (radians, the top to the right when positive),
+/// at `alpha`; his colours `mix` of the way from those of the cell he leaves to those of the one
+/// he reaches; his glow at `glow` of its strength (none below the shown level).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose {
+    pub tiles: [f32; 2],
+    pub glyph: [f32; 2],
+    pub scale: [f32; 2],
+    pub skew: f32,
+    pub alpha: f32,
+    pub mix: f32,
+    pub glow: f32,
+}
+
+/// A short-lived sign to draw: `ch` centred on `at`, scaled by `scale`, at `alpha`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BitDraw {
+    pub ch: char,
+    pub at: [f32; 2],
+    pub scale: f32,
+    pub alpha: f32,
+    pub color: Rgb,
+}
+
+/// A cell of a found cavern during its wave: still hidden, or showing with a flash this strong.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cover {
+    Hidden,
+    Flash(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Spark,
+    Dust,
+    /// Above this dwarf's chat.
+    Sign(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Bit {
+    kind: Kind,
+    ch: char,
+    at: [f32; 2],
+    vel: [f32; 2],
+    /// Height above the ground (drawn upward on the map) and its speed.
+    h: f32,
+    vh: f32,
+    /// Negative: not shown yet.
+    age: f32,
+    life: f32,
+    color: Rgb,
+    /// Levels below the shown level of the dwarf it comes from (see DEPTH_SIZE).
+    below: i32,
+}
+
+/// One dwarf's effect state.
+#[derive(Clone, Copy, Debug)]
+struct Look {
+    moving: bool,
+    /// Seconds since he stopped, and since his last dig hit (`INFINITY`: long ago).
+    settle: f32,
+    jolt: f32,
+    jolt_dir: [f32; 2],
+    /// How far he leans (0 to 1), and which way (kept while the lean eases out).
+    lean: f32,
+    lean_dir: [f32; 2],
+    chatting: bool,
+    next_sign: f32,
+    /// Levels below the shown level where he was last drawn, for his signs and sparks.
+    below: i32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            moving: false,
+            settle: f32::INFINITY,
+            jolt: f32::INFINITY,
+            jolt_dir: [0.0, 0.0],
+            lean: 0.0,
+            lean_dir: [0.0, 0.0],
+            chatting: false,
+            next_sign: 0.0,
+            below: 0,
+        }
+    }
+}
+
+struct Wave {
+    /// Cells (x, z) and the seconds before each shows.
+    cells: Vec<([i32; 2], f32)>,
+    age: f32,
+    end: f32,
+}
+
+/// The effects' state; see the module doc.
+pub struct Lively {
+    looks: Vec<Look>,
+    bits: Vec<Bit>,
+    waves: Vec<Wave>,
+    rng: u32,
+}
+
+impl Default for Lively {
+    fn default() -> Self {
+        Self {
+            looks: Vec::new(),
+            bits: Vec::new(),
+            waves: Vec::new(),
+            rng: 0x9E37_79B9,
+        }
+    }
+}
+
+impl Lively {
+    /// Forgets every effect (the plain look is on, or a new game started).
+    pub fn clear(&mut self) {
+        self.looks.clear();
+        self.bits.clear();
+        self.waves.clear();
+    }
+
+    /// Ages the signs and waves by `dt` seconds; call once a frame, before `pose`.
+    pub fn step(&mut self, dwarves: usize, dt: f32) {
+        if self.looks.len() != dwarves {
+            self.clear();
+            self.looks.resize(dwarves, Look::default());
+        }
+        for b in &mut self.bits {
+            b.age += dt;
+            if b.age < 0.0 {
+                continue;
+            }
+            b.at = add(b.at, scale(b.vel, dt));
+            match b.kind {
+                Kind::Spark => {
+                    b.vh -= SPARK_GRAVITY * dt;
+                    b.h += b.vh * dt;
+                    if b.h <= 0.0 && b.vh < 0.0 {
+                        // Landed: lies still a moment, then goes.
+                        b.h = 0.0;
+                        b.vh = 0.0;
+                        b.vel = [0.0, 0.0];
+                        b.life = b.life.min(b.age + SPARK_REST);
+                    }
+                }
+                Kind::Dust => b.vel = scale(b.vel, (-4.0 * dt).exp()),
+                Kind::Sign(_) => b.h += b.vh * dt,
+            }
+        }
+        self.bits.retain(|b| b.age < b.life);
+        for w in &mut self.waves {
+            w.age += dt;
+        }
+        self.waves.retain(|w| w.age < w.end);
+    }
+
+    /// Where and how dwarf `i` is drawn this frame, `dt` seconds after the last; starts his chat
+    /// signs. Call once a frame for every dwarf (seen or not), after `step`.
+    pub fn pose(&mut self, i: usize, now: &DwarfNow, dt: f32) -> Pose {
+        let mut look = self.looks[i];
+        let moving = now.progress.is_some();
+        if look.moving && !moving {
+            look.settle = 0.0;
+        }
+        look.moving = moving;
+
+        let p = now.progress.unwrap_or(0.0);
+        let eased = p + EASE * (smoothstep(p) - p);
+        let mut glyph = add(lerp2(now.from, now.to, eased), now.side);
+        let (mut sx, mut sy) = (1.0, 1.0);
+        let along = sub(now.to, now.from);
+        if moving {
+            glyph[1] -= BOB * (PI * p).sin();
+            // The glide's speed against the sim's: 1 - EASE at the ends, 1 + EASE / 2 midway.
+            let speed = 1.0 + EASE * (6.0 * p * (1.0 - p) - 1.0);
+            let s = 1.0 + STRETCH * ((speed - (1.0 - EASE)) / (1.5 * EASE)).clamp(0.0, 1.0);
+            if along[0].abs() >= along[1].abs() {
+                (sx, sy) = (s, 1.0 / s);
+            } else {
+                (sx, sy) = (1.0 / s, s);
+            }
+        }
+        if look.settle < SETTLE_TIME {
+            let t = look.settle;
+            let k = SETTLE * (-t / SETTLE_DECAY).exp() * (TAU * SETTLE_HZ * t).cos();
+            sy *= 1.0 - k;
+            sx *= 1.0 + k;
+            look.settle += dt;
+        }
+        if look.jolt < JOLT_TIME {
+            let k = (1.0 - look.jolt / JOLT_TIME).powi(2);
+            glyph = add(glyph, scale(look.jolt_dir, JOLT * k));
+            sy *= 1.0 - JOLT_SQUASH * k;
+            sx *= 1.0 + JOLT_SQUASH * k;
+            look.jolt += dt;
+        }
+        // Passing another: thin as a coin on its edge, the most where the push aside is full.
+        let edge = (length(now.side) / EDGE_FULL).min(1.0);
+        sx *= 1.0 - EDGE_THIN * edge;
+
+        let target = if let Some(dir) = now.look {
+            look.lean_dir = dir;
+            1.0
+        } else {
+            0.0
+        };
+        look.lean += (target - look.lean) * (1.0 - (-LEAN_RATE * dt).exp());
+        if look.lean < 1e-3 {
+            look.lean = 0.0;
+        }
+        glyph = add(glyph, scale(look.lean_dir, LEAN_SHIFT * look.lean));
+        let skew = LEAN_SKEW * look.lean_dir[0] * look.lean;
+        sy *= 1.0 + LEAN_STRETCH * look.lean_dir[1].abs() * look.lean;
+
+        let [from_seen, to_seen] = now.seen.map(f32::from);
+        let alpha = from_seen + (to_seen - from_seen) * eased;
+        let tiles = [
+            from_seen * (TILE_FADE * (1.0 - eased)).min(1.0),
+            to_seen * (TILE_FADE * eased).min(1.0) * f32::from(moving),
+        ];
+        let mix = match now.seen {
+            [true, true] => eased,
+            [false, true] => 1.0,
+            _ => 0.0,
+        };
+        // Below the shown level: smaller, and no glow (blended like his colours on a ramp).
+        let blend = |[a, b]: [f32; 2]| a + (b - a) * mix;
+        let size = blend(now.below.map(depth_size));
+        let on_level = blend(now.below.map(|b| f32::from(b == 0)));
+        look.below = now.below[usize::from(mix >= 0.5)];
+        let shrink = (1.0 - FADE_SHRINK * (1.0 - alpha)) * size;
+        (sx, sy) = (sx * shrink, sy * shrink);
+
+        if now.look.is_some() {
+            if !look.chatting {
+                look.next_sign = self.range(SIGN_FIRST);
+            }
+            look.next_sign -= dt;
+            if look.next_sign <= 0.0 {
+                look.next_sign = self.range(SIGN_EVERY);
+                if alpha > 0.0 && !now.crowded {
+                    let ch = if self.unit() < 0.5 { '…' } else { '♪' };
+                    let x = glyph[0] + (self.unit() - 0.5) * 0.3 * CELL;
+                    self.push(Bit {
+                        kind: Kind::Sign(i),
+                        ch,
+                        at: [x, glyph[1].min(now.partner[1]) - 0.7 * CELL],
+                        vel: [0.0, 0.0],
+                        h: 0.0,
+                        vh: SIGN_RISE / SIGN_LIFE,
+                        age: 0.0,
+                        life: SIGN_LIFE,
+                        color: SIGN_COLOR,
+                        below: look.below,
+                    });
+                }
+            }
+        }
+        look.chatting = now.look.is_some();
+        self.looks[i] = look;
+        Pose {
+            tiles,
+            glyph,
+            scale: [sx, sy],
+            skew,
+            alpha,
+            mix,
+            glow: alpha * on_level,
+        }
+    }
+
+    /// A dig hit by dwarf `i` (standing centred on `at`) on the block whose cell is centred on
+    /// `block`, of colour `color`: he jolts, sparks fly from the struck side, and on the breaking
+    /// hit (`broke`) dust puffs.
+    pub fn dig_hit(&mut self, i: usize, at: [f32; 2], block: [f32; 2], broke: bool, color: Rgb) {
+        let towards = sub(block, at);
+        let dir = if length(towards) > 1e-3 {
+            scale(towards, 1.0 / length(towards))
+        } else {
+            [0.0, 0.0] // digging down: under his feet
+        };
+        let mut below = 0;
+        if let Some(look) = self.looks.get_mut(i) {
+            look.jolt = 0.0;
+            look.jolt_dir = dir;
+            below = look.below;
+        }
+        // Out to either side of the struck face, a little back towards the digger, so they
+        // clear his glyph; all around when he digs under himself.
+        let face = sub(block, scale(dir, 0.4 * CELL));
+        let back = (-dir[1]).atan2(-dir[0]);
+        for _ in 0..if broke { SPARKS_BREAK } else { SPARKS_HIT } {
+            let a = if dir == [0.0, 0.0] {
+                self.unit() * TAU
+            } else {
+                let side = if self.unit() < 0.5 { 1.0 } else { -1.0 };
+                back + side * (SPARK_SIDE + (self.unit() - 0.5) * SPARK_FAN)
+            };
+            let speed = self.range(SPARK_SPEED);
+            let ch = SPARK_GLYPHS[(self.unit() * 3.0) as usize % 3];
+            let white = 0.3 + 0.4 * self.unit();
+            let vh = self.range(SPARK_UP);
+            self.push(Bit {
+                kind: Kind::Spark,
+                ch,
+                at: face,
+                vel: [a.cos() * speed, a.sin() * speed],
+                h: 0.0,
+                vh,
+                age: 0.0,
+                life: 2.0, // until it lands, see `step`
+                color: whiten(color, white),
+                below,
+            });
+        }
+        if broke {
+            for k in 0..DUST {
+                let a = TAU * (k as f32 + self.unit() * 0.5) / DUST as f32;
+                let out = [a.cos(), a.sin()];
+                let r = if k == 0 { 0.0 } else { DUST_SPREAD * CELL };
+                let (spread, life) = (0.6 + 0.4 * self.unit(), 0.8 + 0.4 * self.unit());
+                self.push(Bit {
+                    kind: Kind::Dust,
+                    ch: '░',
+                    at: add(block, scale(out, r * spread)),
+                    vel: scale(out, DUST_DRIFT),
+                    h: 0.0,
+                    vh: 0.0,
+                    age: -DUST_DELAY,
+                    life: DUST_LIFE * life,
+                    color: whiten(color, DUST_WHITEN),
+                    below,
+                });
+            }
+        }
+    }
+
+    /// Cells (x, z) the map shows for the first time, a cavern's, found from `origin`: they show
+    /// in a wave from there.
+    pub fn reveal(&mut self, origin: [i32; 2], cells: &[[i32; 2]]) {
+        let dist = |c: &[i32; 2]| ((c[0] - origin[0]) as f32).hypot((c[1] - origin[1]) as f32);
+        let far = cells.iter().map(dist).fold(0.0, f32::max);
+        let speed = (far / WAVE_TIME).max(WAVE_MIN_SPEED);
+        let cells: Vec<_> = cells.iter().map(|c| (*c, dist(c) / speed)).collect();
+        if !cells.is_empty() {
+            self.waves.push(Wave {
+                cells,
+                age: 0.0,
+                end: far / speed + WAVE_FLASH,
+            });
+        }
+    }
+
+    /// The signs to draw (sparks, dust, chat signs), smaller and dimmer when their dwarf is below
+    /// the shown level.
+    pub fn bits(&self) -> impl Iterator<Item = BitDraw> + '_ {
+        self.bits.iter().filter(|b| b.age >= 0.0).map(|b| {
+            let k = b.age / b.life;
+            let (scale, alpha) = match b.kind {
+                Kind::Spark => (SPARK_SIZE, ((b.life - b.age) / SPARK_REST).min(1.0)),
+                Kind::Dust => (
+                    DUST_SIZE * (1.0 + (DUST_GROW - 1.0) * (1.0 - (1.0 - k).powi(2))),
+                    DUST_ALPHA * (1.0 - k),
+                ),
+                Kind::Sign(_) => (SIGN_SIZE, (k / 0.15).min(1.0) * ((1.0 - k) / 0.35).min(1.0)),
+            };
+            BitDraw {
+                ch: b.ch,
+                at: [b.at[0], b.at[1] - b.h],
+                scale: scale * depth_size(b.below),
+                alpha,
+                color: b
+                    .color
+                    .map(|v| (v as f32 * slice::dwarf_share(b.below)).round() as u8),
+            }
+        })
+    }
+
+    /// The cells of found caverns still to show, or showing now.
+    pub fn covers(&self) -> impl Iterator<Item = ([i32; 2], Cover)> + '_ {
+        self.waves.iter().flat_map(|w| {
+            w.cells.iter().filter_map(move |&(c, delay)| {
+                if w.age < delay {
+                    Some((c, Cover::Hidden))
+                } else if w.age < delay + WAVE_FLASH {
+                    Some((c, Cover::Flash(1.0 - (w.age - delay) / WAVE_FLASH)))
+                } else {
+                    None
+                }
+            })
+        })
+    }
+
+    /// Counts for the scripted shots: (sparks, dust, chat signs, waves), and the dwarves with a
+    /// chat sign up.
+    pub fn counts(&self) -> ([usize; 4], Vec<usize>) {
+        let count = |k: Kind| self.bits.iter().filter(|b| b.kind == k).count();
+        let signs: Vec<usize> = (self.bits.iter())
+            .filter_map(|b| match b.kind {
+                Kind::Sign(i) => Some(i),
+                _ => None,
+            })
+            .collect();
+        (
+            [
+                count(Kind::Spark),
+                count(Kind::Dust),
+                signs.len(),
+                self.waves.len(),
+            ],
+            signs,
+        )
+    }
+
+    fn push(&mut self, b: Bit) {
+        if self.bits.len() >= MAX_BITS {
+            self.bits.remove(0);
+        }
+        self.bits.push(b);
+    }
+
+    /// The view's own random numbers, 0 to 1 (xorshift; the sim's are never drawn from).
+    fn unit(&mut self) -> f32 {
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        (x >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    fn range(&mut self, (lo, hi): (f32, f32)) -> f32 {
+        lo + (hi - lo) * self.unit()
+    }
+}
+
+/// A dwarf's size `below` levels under the shown one (DEPTH_SIZE).
+fn depth_size(below: i32) -> f32 {
+    DEPTH_SIZE[below.clamp(0, 2) as usize]
+}
+
+fn smoothstep(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn add(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+    [a[0] + b[0], a[1] + b[1]]
+}
+
+fn sub(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+fn scale(a: [f32; 2], k: f32) -> [f32; 2] {
+    [a[0] * k, a[1] * k]
+}
+
+fn length(a: [f32; 2]) -> f32 {
+    a[0].hypot(a[1])
+}
+
+fn lerp2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
+    add(a, scale(sub(b, a), t))
+}
+
+fn whiten(c: Rgb, k: f32) -> Rgb {
+    c.map(|v| (v as f32 + (255.0 - v as f32) * k).round() as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    fn standing(at: [f32; 2]) -> DwarfNow {
+        DwarfNow {
+            from: at,
+            to: at,
+            seen: [true, true],
+            ..DwarfNow::default()
+        }
+    }
+
+    fn walking(p: f32) -> DwarfNow {
+        DwarfNow {
+            from: [4.0, 4.0],
+            to: [12.0, 4.0],
+            progress: Some(p),
+            seen: [true, true],
+            ..DwarfNow::default()
+        }
+    }
+
+    fn still(pose: Pose, at: [f32; 2]) -> bool {
+        pose == Pose {
+            tiles: [1.0, 0.0],
+            glyph: at,
+            scale: [1.0, 1.0],
+            skew: 0.0,
+            alpha: 1.0,
+            mix: 0.0,
+            glow: 1.0,
+        }
+    }
+
+    /// A dwarf standing alone is drawn exactly in his cell, the same every frame, and nothing
+    /// else is drawn: the map can sit still.
+    #[test]
+    fn a_standing_dwarf_sits_still() {
+        let mut fx = Lively::default();
+        for _ in 0..120 {
+            fx.step(1, DT);
+            let pose = fx.pose(0, &standing([4.0, 4.0]), DT);
+            assert!(still(pose, [4.0, 4.0]), "{pose:?}");
+        }
+        assert_eq!(fx.bits().count() + fx.covers().count(), 0);
+    }
+
+    /// The glide goes from cell to cell without a jump, slower at the ends than the sim's
+    /// straight line, hops by at most BOB, and stretches along the move (x) while walking.
+    #[test]
+    fn the_glide_eases_hops_and_stretches_along_the_move() {
+        let mut fx = Lively::default();
+        fx.step(1, DT);
+        assert_eq!(fx.pose(0, &walking(0.0), DT).glyph, [4.0, 4.0]);
+        let mut last = 4.0;
+        for k in 1..=20 {
+            let p = k as f32 / 20.0;
+            let pose = fx.pose(0, &walking(p), DT);
+            let x = pose.glyph[0];
+            assert!(x >= last && x - last < 0.8, "{p}: {pose:?}");
+            assert!(pose.glyph[1] <= 4.0 && pose.glyph[1] >= 4.0 - BOB - 1e-4);
+            assert!(
+                pose.scale[0] >= 1.0 && pose.scale[1] <= 1.0,
+                "stretched along x"
+            );
+            assert!(pose.scale[0] <= 1.0 + STRETCH + 1e-4);
+            last = x;
+            // The cell he reaches is hidden by mid-move, the one he leaves shows from then on.
+            assert!(p > 0.5 || pose.tiles[0] == 1.0, "{p}: {pose:?}");
+            assert!(p < 0.5 || pose.tiles[1] == 1.0, "{p}: {pose:?}");
+            assert!(p < 1.0 || pose.tiles[0] == 0.0, "{p}: {pose:?}");
+        }
+        assert!((last - 12.0).abs() < 1e-4);
+        let early = fx.pose(0, &walking(0.1), DT).glyph[0] - 4.0;
+        assert!(early < 0.1 * 8.0, "eases in: {early}");
+    }
+
+    /// Stopping squashes the glyph a little, then it settles back to exactly its cell and size.
+    #[test]
+    fn stopping_squashes_then_settles() {
+        let mut fx = Lively::default();
+        fx.step(1, DT);
+        fx.pose(0, &walking(0.99), DT);
+        let stop = fx.pose(0, &standing([12.0, 4.0]), DT);
+        assert!(
+            stop.scale[1] < 1.0 - SETTLE / 2.0 && stop.scale[0] > 1.0,
+            "{stop:?}"
+        );
+        let mut pose = stop;
+        for _ in 0..30 {
+            pose = fx.pose(0, &standing([12.0, 4.0]), DT);
+        }
+        assert!(still(pose, [12.0, 4.0]), "{pose:?}");
+    }
+
+    /// Two dwarves passing: each drawn aside by his side offset and thinned as a coin on its
+    /// edge, the most at the full push; their shape back once apart.
+    #[test]
+    fn passing_dwarves_turn_on_their_edge() {
+        let mut fx = Lively::default();
+        fx.step(1, DT);
+        let mut now = walking(0.5);
+        now.side = [0.0, EDGE_FULL];
+        let pose = fx.pose(0, &now, DT);
+        assert!((pose.glyph[1] - (4.0 - BOB + EDGE_FULL)).abs() < 1e-4);
+        assert!((pose.scale[0] - (1.0 - EDGE_THIN) * (1.0 + STRETCH)).abs() < 1e-3);
+        now.side = [0.0, EDGE_FULL / 2.0];
+        assert!(fx.pose(0, &now, DT).scale[0] > pose.scale[0]);
+        now.side = [0.0, 0.0];
+        assert!((fx.pose(0, &now, DT).scale[0] - (1.0 + STRETCH)).abs() < 1e-3);
+    }
+
+    /// Chatting, he leans the way he looks (eased in), signs float above now and then, each
+    /// gone after its life; the chat over, he stands straight again.
+    #[test]
+    fn chatting_dwarves_lean_and_signs_float_up() {
+        let mut fx = Lively::default();
+        let mut now = standing([4.0, 4.0]);
+        now.look = Some([1.0, 0.0]);
+        now.partner = [12.0, 4.0];
+        let mut signs = 0;
+        let mut pose = fx.pose_after(&now, 0.0);
+        for _ in 0..(10.0 / DT) as usize {
+            let before = fx.counts().0[2];
+            pose = fx.pose_after(&now, DT);
+            signs += fx.counts().0[2].saturating_sub(before);
+            for b in fx.bits() {
+                assert!(b.at[1] < 4.0 - 0.5 * CELL, "above him: {b:?}");
+            }
+        }
+        assert!(pose.skew > 0.9 * LEAN_SKEW && pose.glyph[0] > 4.0 + 0.9 * LEAN_SHIFT);
+        assert!((2..=5).contains(&signs), "{signs} signs in 10 s");
+        assert_eq!(fx.counts().1.iter().filter(|&&i| i != 0).count(), 0);
+        now.look = None;
+        for _ in 0..(3.0 / DT) as usize {
+            pose = fx.pose_after(&now, DT);
+        }
+        assert!(still(pose, [4.0, 4.0]), "{pose:?}");
+        assert_eq!(fx.bits().count(), 0);
+    }
+
+    /// Chatting with one north or south of him, he stretches towards him (no slant): the pair
+    /// does not look like two idle dwarves.
+    #[test]
+    fn a_north_south_chat_stretches_towards_the_other() {
+        let mut fx = Lively::default();
+        let mut now = standing([4.0, 4.0]);
+        now.look = Some([0.0, 1.0]);
+        now.partner = [4.0, 12.0];
+        let mut pose = fx.pose_after(&now, 0.0);
+        for _ in 0..60 {
+            pose = fx.pose_after(&now, DT);
+        }
+        assert_eq!(pose.skew, 0.0);
+        assert!(pose.scale[1] > 1.0 + 0.9 * LEAN_STRETCH, "{pose:?}");
+        assert!(pose.glyph[1] > 4.0 + 0.9 * LEAN_SHIFT, "{pose:?}");
+    }
+
+    /// No chat sign while another dwarf stands where it would show.
+    #[test]
+    fn no_chat_sign_over_a_neighbour() {
+        let mut fx = Lively::default();
+        let mut now = standing([4.0, 4.0]);
+        now.look = Some([1.0, 0.0]);
+        now.partner = [12.0, 4.0];
+        now.crowded = true;
+        for _ in 0..(10.0 / DT) as usize {
+            fx.pose_after(&now, DT);
+            assert_eq!(fx.counts().0[2], 0);
+        }
+    }
+
+    /// Below the shown level a dwarf is drawn smaller, still centred in his cell, with no glow:
+    /// 80 % one level down, 65 % two or more; on the level, full size and glow.
+    #[test]
+    fn dwarves_below_the_level_are_smaller_and_do_not_glow() {
+        for (below, size, glow) in [(0, 1.0, 1.0), (1, 0.8, 0.0), (2, 0.65, 0.0), (6, 0.65, 0.0)] {
+            let mut fx = Lively::default();
+            let mut now = standing([4.0, 4.0]);
+            now.below = [below; 2];
+            let pose = fx.pose_after(&now, DT);
+            assert_eq!(pose.glyph, [4.0, 4.0], "{below}");
+            assert_eq!((pose.scale, pose.glow), ([size; 2], glow), "{below}");
+        }
+        // Walking down a ramp, seen in both cells: the size and the glow go with his colours.
+        let mut fx = Lively::default();
+        let mut now = walking(0.5);
+        now.below = [0, 1];
+        let pose = fx.pose_after(&now, DT);
+        assert!(pose.glow > 0.0 && pose.glow < 1.0, "{pose:?}");
+        assert!((pose.glow - (1.0 - pose.mix)).abs() < 1e-5, "{pose:?}");
+    }
+
+    /// The chat signs and dig sparks and dust of a dwarf below the level are as small and as dim
+    /// as he is (`slice::dwarf_share`, the plain map's rule).
+    #[test]
+    fn a_lower_dwarfs_signs_and_sparks_follow_him() {
+        let dim = |c: Rgb, below| c.map(|v| (v as f32 * slice::dwarf_share(below)).round() as u8);
+        let mut fx = Lively::default();
+        let mut now = standing([4.0, 4.0]);
+        now.below = [2, 2];
+        now.look = Some([1.0, 0.0]);
+        now.partner = [12.0, 4.0];
+        fx.pose_after(&now, DT);
+        while fx.bits().count() == 0 {
+            fx.pose_after(&now, DT);
+        }
+        let sign = fx.bits().next().unwrap();
+        assert_eq!(sign.scale, SIGN_SIZE * DEPTH_SIZE[2]);
+        assert_eq!(sign.color, dim(SIGN_COLOR, 2));
+        assert_ne!(sign.color, SIGN_COLOR);
+
+        let mut fx = Lively::default();
+        let mut now = standing([4.0, 4.0]);
+        now.below = [1, 1];
+        fx.pose_after(&now, DT);
+        fx.dig_hit(0, [4.0, 4.0], [12.0, 4.0], false, [140, 140, 150]);
+        for b in fx.bits() {
+            assert_eq!(b.scale, SPARK_SIZE * DEPTH_SIZE[1]);
+            assert!(b.color.iter().all(|&v| v < 255), "dimmed: {b:?}");
+        }
+    }
+
+    /// A hit jolts the digger towards the block and sends a few sparks that fall and go; the
+    /// breaking hit adds a dust puff. All gone within a second.
+    #[test]
+    fn dig_hits_spark_and_a_break_puffs() {
+        let mut fx = Lively::default();
+        fx.step(1, DT);
+        fx.dig_hit(0, [4.0, 4.0], [12.0, 4.0], false, [140, 140, 150]);
+        assert_eq!(fx.counts().0, [SPARKS_HIT, 0, 0, 0]);
+        let pose = fx.pose(0, &standing([4.0, 4.0]), DT);
+        assert!(
+            pose.glyph[0] > 4.0 && pose.scale[1] < 1.0,
+            "jolts: {pose:?}"
+        );
+        for b in fx.bits() {
+            assert!(b.at[0] < 12.0, "from the struck side: {b:?}");
+        }
+        for _ in 0..6 {
+            fx.step(1, DT);
+        }
+        for b in fx.bits() {
+            let off = [b.at[0] - 4.0, b.at[1] - 4.0];
+            assert!(length(off) > 0.4 * CELL, "they clear the digger: {b:?}");
+        }
+        fx.dig_hit(0, [4.0, 4.0], [12.0, 4.0], true, [140, 140, 150]);
+        assert_eq!(fx.counts().0, [SPARKS_HIT + SPARKS_BREAK, DUST, 0, 0]);
+        // The dust shows only as the cell's flash fades.
+        let dust = |fx: &Lively| fx.bits().filter(|b| b.ch == '░').count();
+        assert_eq!(dust(&fx), 0);
+        for _ in 0..(DUST_DELAY / DT) as usize + 1 {
+            fx.pose_after(&standing([4.0, 4.0]), DT);
+        }
+        assert_eq!(dust(&fx), DUST);
+        let mut pose = pose;
+        for _ in 0..60 {
+            pose = fx.pose_after(&standing([4.0, 4.0]), DT);
+        }
+        assert_eq!(fx.bits().count(), 0);
+        assert!(still(pose, [4.0, 4.0]), "{pose:?}");
+    }
+
+    /// A found cavern shows in a wave from the breach: at first all hidden but the breach, the
+    /// nearer cells first, all shown within WAVE_TIME and the flash over soon after.
+    #[test]
+    fn a_found_cavern_shows_in_a_wave() {
+        let mut fx = Lively::default();
+        let cells: Vec<[i32; 2]> = (0..30).map(|x| [x, 5]).collect();
+        fx.reveal([0, 5], &cells);
+        fx.step(0, DT / 10.0);
+        let hidden = |fx: &Lively| {
+            (fx.covers())
+                .filter(|(_, c)| *c == Cover::Hidden)
+                .map(|(c, _)| c[0])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(hidden(&fx), (1..30).collect::<Vec<_>>());
+        for _ in 0..(WAVE_TIME / 2.0 / DT) as usize {
+            fx.step(0, DT);
+        }
+        let half = hidden(&fx);
+        assert!(half.len() > 5 && half.len() < 25 && half[0] > 5, "{half:?}");
+        for _ in 0..((WAVE_TIME / 2.0 + WAVE_FLASH) / DT) as usize + 2 {
+            fx.step(0, DT);
+        }
+        assert_eq!(fx.covers().count(), 0);
+    }
+
+    /// Leaving the shown level (a climb up past it), he fades out and shrinks a little.
+    #[test]
+    fn leaving_the_level_fades_out() {
+        let mut fx = Lively::default();
+        fx.step(1, DT);
+        let mut now = walking(0.25);
+        now.seen = [true, false];
+        let a = fx.pose(0, &now, DT);
+        now.progress = Some(0.75);
+        let b = fx.pose(0, &now, DT);
+        assert!(a.alpha > b.alpha && b.alpha > 0.0 && b.scale[1] < a.scale[1]);
+        assert_eq!(
+            (a.mix, b.mix),
+            (0.0, 0.0),
+            "his colours stay those of the shown cell"
+        );
+    }
+
+    /// 50 dwarves walking and chatting, with sparks flying, a frame of the effects' state (not
+    /// their drawing): `cargo test --release -p terrier-gd lively_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing, run on demand"]
+    fn lively_timing() {
+        let mut fx = Lively::default();
+        let frames = 2000;
+        let start = std::time::Instant::now();
+        for f in 0..frames {
+            fx.step(50, DT);
+            for i in 0..50 {
+                let mut now = walking(((f + i) % 48) as f32 / 48.0);
+                now.side = [0.0, (i % 3) as f32];
+                now.look = (i % 5 == 0).then_some([0.0, 1.0]);
+                std::hint::black_box(fx.pose(i, &now, DT));
+            }
+            if f % 6 == 0 {
+                fx.dig_hit(
+                    f % 50,
+                    [4.0, 4.0],
+                    [12.0, 4.0],
+                    f % 36 == 0,
+                    [140, 140, 150],
+                );
+            }
+            std::hint::black_box(fx.bits().count());
+        }
+        println!(
+            "{:?} per frame (50 dwarves, {} signs up at the end)",
+            start.elapsed() / frames as u32,
+            fx.bits().count()
+        );
+    }
+
+    impl Lively {
+        /// One frame for a lone dwarf 0.
+        fn pose_after(&mut self, now: &DwarfNow, dt: f32) -> Pose {
+            self.step(1, dt);
+            self.pose(0, now, dt)
+        }
+    }
+}

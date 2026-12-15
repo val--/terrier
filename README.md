@@ -68,7 +68,8 @@ a ramp it is a wedge, and so is a dig marker). Keys 1 to 4 pick the tool, shown 
 left, for both views: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
 the order tools"); R turns the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
-off), F5 the style of the 3D level cut (see "Levels and the order tools"). In 3D, Q / E rotate the camera by 90° and F follows the first dwarf (the view glides after him;
+off), F5 the style of the 3D level cut (see "Levels and the order tools"), F6 the map's look
+(lively or plain) and F7 its scanlines (see "Lively map"). In 3D, Q / E rotate the camera by 90° and F follows the first dwarf (the view glides after him;
 panning stops it, rotating and zooming do not). The view opens at zoom 24 (`camera_rig.gd`
 `ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
 map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
@@ -128,6 +129,56 @@ while the map is shown, lists the signs.
   dwarves and the hover are drawn over it each frame
   (`cargo test --release -p terrier-gd map_paint_timing -- --ignored --nocapture`, see
   "Performance").
+
+### Lively map
+
+The map opens in its lively look: the glyph grid stays as it is and as readable, and motion and
+light are drawn over it. F6 switches to the plain look (the map exactly as drawn before) and
+back; F7 adds scanlines and a vignette to the lively look (off by default). Everything is
+view-only, driven by what the sim shows (moves, chats, dig hits, a found cavern), with the view's
+own random numbers: the sim never sees it. A dwarf standing alone on the shown level, and a map
+with nothing going on, is drawn exactly as in the plain look, still. The state and every tuning value are in
+`crates/gd/src/lively.rs` (engine-free, tested); `view2d.rs` paints it.
+
+- Glide: the `☺` moves between cells with the move's progress, a little slower into and out of
+  each cell (half a smoothstep mixed in), over the backgrounds of the two cells: the floor glyph
+  he reaches hides over the first third of the move, the one he leaves shows again over the
+  last, so his glyph never covers half a sign. Leaving or reaching the
+  shown level (a ramp, a climb), he fades and shrinks by up to 30 %, his colour blending between
+  the two cells'. All dwarves are drawn, diggers on top; hover, picks and clicks still act on the
+  cells, never on where a dwarf is drawn.
+- Below the level: a dwarf seen on lower ground is dimmed as in the plain look, drawn smaller
+  (80 % one level down, 65 % two or more, centred in his cell, the motion on top) and gives no
+  glow, so the glow marks the dwarves on the shown level. His chat signs, sparks and dust are as
+  small and as dim as he is. The plain look keeps its full-size `☺` (it stays the map as drawn
+  before).
+- Squash and stretch, bounce: walking, up to 14 % longer along the move (thinner across) and a
+  0.8 unit hop per cell (a cell is 8 units: about 1.5 px at the default zoom); stopping, a 12 %
+  squash that wobbles out in 0.35 s. A dig hit jolts him 1.2 units towards the block, with a
+  12 % squash, for 0.14 s.
+- Crossing: two dwarves passing through one cell or swapping two are drawn aside as in 3D
+  (`TerrierSim.dwarf_offsets`, a quarter cell at most) and thin like a coin on its edge, to 35 %
+  of their width at the full offset, then regain their shape.
+- Chat: each leans the way the sim has him look (moved 0.7 units, eased in and out; looking east
+  or west slanted 0.3 rad, north or south 18 % taller), so face to face they lean in, side by
+  side the same way; a `…` (three round dots: the font's are square) or `♪` floats up over the
+  pair (1.3 s, rising 5 units), 0.3 to 1.2 s into the chat, then every 2.2 to 4.5 s, except
+  while another dwarf stands in the cell over the pair. Signs, sparks and dust are drawn under
+  the dwarves, so they never hide one.
+- Dig sparks: on each hit, 4 sparks (`·`, `'`, `*`, the block's colour whitened) fly from the
+  struck face out to either side of the digger, arc and fall (gone in under 0.7 s); on the break 7,
+  with the cell's flash (`dig_feel.gd`) and a `░` dust puff of 5 that shows 0.2 s later, as the
+  flash fades (it would hide it), then spreads, grows and fades in about 0.45 s.
+- Discovery: the cells a found cavern shows on the level appear in a wave from the breach, all
+  within 1 s (6 cells a second at least), each flashing as it shows (0.25 s). The map now also
+  repaints when a reveal changes no block (the bridge bumps `world_version` on reveals), which a
+  found cavern never did before.
+- Glow: dwarves on the shown level, queued orders and the hover add light around them like an
+  old screen, soft additive sprites (1 cell of radius, so a group of dwarves does not merge into
+  a fog) on a canvas item over the map; floors and walls give none. One more canvas item and a 32 px sprite, no post-processing, so it works on Mobile,
+  Compatibility and under xvfb.
+- Scanlines (F7): one screen row in three darkened by 22 % and a vignette to 50 % in the corners,
+  a canvas shader on one rectangle over the view.
 
 ## Levels and the order tools
 
@@ -264,7 +315,7 @@ from the sky (`Sim::change_traps` in `trap.rs`); otherwise the task fails with t
 ## Performance
 
 F3 toggles a readout: FPS, frame time, GPU and render CPU time, the bridge's sim and hover
-times, draw calls, primitives, renderer, GPU name and the quality settings in effect.
+times (on the map also its draw time and look), draw calls, primitives, renderer, GPU name and the quality settings in effect.
 
 Benchmark (fixed 10 s camera path with vsync off, then a summary on stdout; it moves the mouse
 to the window centre):
@@ -309,6 +360,12 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
   release, load average 4.8). In the game (debug build, under xvfb) a repaint including the Godot
   draw calls of every glyph logs `map_repainted` at 1.1 to 2.2 ms, up to 9 ms the first time
   a level shows new glyphs (the font builds them).
+- The map's lively look (`lively_timing`: the effects' state for 50 dwarves walking, some
+  chatting, sparks flying, without the drawing): 0.002 ms a frame in release, 0.011 in debug
+  (15 Dec 2026). In the game (debug build, under xvfb, 50 dwarves, 21 on the shown level, zoom
+  3; `shots/lively.gd` prints it, and F3 shows the map's draw time): the map's draw 0.23 ms
+  plain against 0.44 ms lively, frame time within the run's noise (14 to 16 ms either way),
+  render CPU unchanged (0.22 ms).
 - The hover check (`hover_query_timing`, on the 11 083 hits of the default camera's rays):
   `Sim::check_dig` 0.31 ms on average (p99 0.43, max 1.26); `check_dig_with`, given the flood
   fills of where the dwarves can walk (`Sim::reaches`) as the bridge keeps them (`dig_check.rs`),
@@ -375,7 +432,15 @@ Then new games with free time off for one stopped dwarf per cell (`shots/cells.g
 crossing in a one-cell corridor dug at the foot of a two-ramp staircase, close up at the moment
 they share a cell (`31a_cross_in_corridor`, failing unless their models are drawn at least 0.3 m
 apart), and 12 dwarves just after the spawn in 3D (`31b_spawn_12`) and on the map
-(`31c_map_spawn_12`), failing if two stand on one cell:
+(`31c_map_spawn_12`), failing if two stand on one cell. Every map shot so far is in the plain
+look. Last, the lively map (`shots/lively.gd`, `lively/32*.png`; `--lively-only` runs it alone):
+strips of frames a few frames apart, slowed down, of a walk and its stop (`32a`), dig sparks
+(`32b`), the break's puff (`32c`), a found cavern's wave (`32d`), a group of 8 adjacent dwarves,
+plain then lively (`32l`), two dwarves passing (`32e`), a chat (`32f`), dwarves on the level and
+one and two levels below, plain then lively (`32j`), a north-south chat face to face (`32k`), the
+glow, plain and lively frames alternated (`32g`) and the scanlines (`32h`); and the map's cost
+with 50 dwarves, plain against lively (printed). It fails when an effect does not
+happen:
 
 ```sh
 tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots"

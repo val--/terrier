@@ -126,13 +126,9 @@ pub fn glyph(cell: Cell) -> Glyph {
             }),
             color,
         ),
-        (None, Some(Thing::Dwarf(i))) => (
-            '☺',
-            scale(
-                DWARVES[i % DWARVES.len()],
-                thing_share(below, DWARF_FIRST, DWARF_MIN),
-            ),
-        ),
+        (None, Some(Thing::Dwarf(i))) => {
+            ('☺', scale(DWARVES[i % DWARVES.len()], dwarf_share(below)))
+        }
         (None, thing) => {
             let (ch, fg) = match thing {
                 Some(Thing::Object(ObjectKind::Tree)) => {
@@ -218,6 +214,12 @@ fn thing_share(below: i32, first: f32, min: f32) -> f32 {
     } else {
         (first - THING_STEP * (below - 1) as f32).max(min)
     }
+}
+
+/// Brightness of a dwarf standing `below` levels under the viewed one (the lively look dims his
+/// signs and sparks by as much).
+pub fn dwarf_share(below: i32) -> f32 {
+    thing_share(below, DWARF_FIRST, DWARF_MIN)
 }
 
 fn scale(c: Rgb, k: f32) -> Rgb {

@@ -4,23 +4,47 @@
 //! only when the level or the blocks change; queued orders, dwarves and the hover are drawn over
 //! it every frame. Reads the shared `TerrierSim`, including the level it shows
 //! (`TerrierSim.view_level`, shared with the 3D cutaway).
+//! In the lively look (`lively`, on by default; F6 in main.gd) dwarves glide, hop and squash, dig
+//! hits spark, a found cavern shows in a wave (lively.rs keeps that state), and bright things
+//! glow: soft additive sprites on a canvas item over the map. With `scanlines` (F7) a shader adds
+//! scanlines and a vignette over the view. Off (the plain look), the map is drawn as before.
 //! Node units: one cell is `CELL_PX` units, x to the right, z downward.
 
 use std::time::Instant;
 
 use godot::classes::canvas_item::TextureFilter;
+use godot::classes::canvas_item_material::BlendMode;
 use godot::classes::image::Format;
-use godot::classes::{CanvasTexture, Font, INode2D, Image, ImageTexture, Node2D, RenderingServer};
+use godot::classes::rendering_server::CanvasItemTextureFilter;
+use godot::classes::{
+    CanvasItemMaterial, CanvasTexture, Font, INode2D, Image, ImageTexture, Node2D, RenderingServer,
+    Shader, ShaderMaterial,
+};
 use godot::prelude::*;
-use terrier_sim::Activity;
+use terrier_sim::{Activity, Pos};
 
 use crate::bridge::TerrierSim;
+use crate::lively::{
+    self, Cover, DWARF_GLOW, DwarfNow, GLOW_RADIUS, HOVER_GLOW, Lively, ORDER_GLOW,
+};
 use crate::slice::{self, CELL_PX, Cell, Glyph, Rgb, Thing};
 use crate::{dict, pick_dict};
 
 const CELL: f32 = CELL_PX as f32;
 /// Glyph size in map units (a cell is `CELL` units square).
 const FONT_SIZE: i32 = 8;
+/// A found cavern's cells flash this colour as its wave reaches them.
+const WAVE_FLASH: Color = Color::from_rgba(1.0, 0.93, 0.75, 1.0);
+/// Scanlines (one screen row in three darkened this much) and the vignette's darkest corner.
+const CRT_SHADER: &str = "shader_type canvas_item;
+uniform float scan = 0.22;
+uniform float vignette = 0.5;
+void fragment() {
+\tfloat line = mod(floor(FRAGCOORD.y), 3.0) < 1.0 ? scan : 0.0;
+\tfloat edge = smoothstep(0.3, 0.8, length((SCREEN_UV - 0.5) * vec2(1.0, 0.8))) * vignette;
+\tCOLOR = vec4(0.0, 0.0, 0.0, 1.0 - (1.0 - line) * (1.0 - edge));
+}
+";
 
 #[derive(GodotClass)]
 #[class(base=Node2D)]
@@ -38,6 +62,30 @@ pub struct TerrierSlice {
     painted: Option<(i32, u64)>,
     /// The hovered cell, its colour, and whether a ramp tool previews its ramp there.
     highlight: Option<(Vector2i, Color, bool)>,
+    /// The lively look (on by default) or the plain one; scanlines and vignette over the lively
+    /// look (off by default).
+    #[var]
+    lively: bool,
+    #[var]
+    scanlines: bool,
+    /// Microseconds the last `draw` took, for the F3 readout.
+    #[var]
+    draw_usec: i64,
+    /// The lively look's effects, and the seconds of the frame they are drawn for.
+    fx: Lively,
+    dt: f32,
+    /// Canvas items over the map: the glow (added light) and the scanlines; whether either holds
+    /// anything; their material, the glow's sprite.
+    glow: Rid,
+    crt: Rid,
+    lit: bool,
+    glow_material: Option<Gd<CanvasItemMaterial>>,
+    crt_material: Option<Gd<ShaderMaterial>>,
+    glow_sprite: Option<Gd<ImageTexture>>,
+    /// Which cells of the painted level show known ground, and where a cavern was just found
+    /// (x, z), for its wave at the next repaint.
+    known_cells: Vec<bool>,
+    cavern_at: Option<[i32; 2]>,
     base: Base<Node2D>,
 }
 
@@ -51,6 +99,19 @@ impl INode2D for TerrierSlice {
             backgrounds: None,
             painted: None,
             highlight: None,
+            lively: true,
+            scanlines: false,
+            draw_usec: 0,
+            fx: Lively::default(),
+            dt: 0.0,
+            glow: Rid::Invalid,
+            crt: Rid::Invalid,
+            lit: false,
+            glow_material: None,
+            crt_material: None,
+            glow_sprite: None,
+            known_cells: Vec::new(),
+            cavern_at: None,
             base,
         }
     }
@@ -60,9 +121,31 @@ impl INode2D for TerrierSlice {
         self.terrain = rs.canvas_item_create();
         rs.canvas_item_set_parent(self.terrain, self.base().get_canvas_item());
         rs.canvas_item_set_draw_behind_parent(self.terrain, true);
+
+        // Over the map's own drawing: the glow, added, then the scanlines.
+        let parent = self.base().get_canvas_item();
+        self.glow = rs.canvas_item_create();
+        rs.canvas_item_set_parent(self.glow, parent);
+        rs.canvas_item_set_z_index(self.glow, 1);
+        rs.canvas_item_set_default_texture_filter(self.glow, CanvasItemTextureFilter::LINEAR);
+        let mut add = CanvasItemMaterial::new_gd();
+        add.set_blend_mode(BlendMode::ADD);
+        rs.canvas_item_set_material(self.glow, add.get_rid());
+        self.glow_material = Some(add);
+        self.glow_sprite = ImageTexture::create_from_image(&glow_image());
+        self.crt = rs.canvas_item_create();
+        rs.canvas_item_set_parent(self.crt, parent);
+        rs.canvas_item_set_z_index(self.crt, 2);
+        let mut shader = Shader::new_gd();
+        shader.set_code(CRT_SHADER);
+        let mut crt = ShaderMaterial::new_gd();
+        crt.set_shader(&shader);
+        rs.canvas_item_set_material(self.crt, crt.get_rid());
+        self.crt_material = Some(crt);
     }
 
-    fn process(&mut self, _delta: f64) {
+    fn process(&mut self, delta: f64) {
+        self.dt = delta as f32;
         // Dwarves and orders change every tick; the terrain layer is kept.
         if self.base().is_visible_in_tree() {
             self.base_mut().queue_redraw();
@@ -70,6 +153,7 @@ impl INode2D for TerrierSlice {
     }
 
     fn draw(&mut self) {
+        let start = Instant::now();
         self.repaint_if_stale();
         let sim = self.sim.clone();
         let bridge = sim.bind();
@@ -79,6 +163,7 @@ impl INode2D for TerrierSlice {
         let font = self.font.clone();
         let item = self.base().get_canvas_item();
         let highlight = self.highlight;
+        let lively = self.lively;
         let mut rs = RenderingServer::singleton();
         let origin = glyph_origin(&font);
         let cell = |x, z, thing, order| Cell {
@@ -115,8 +200,13 @@ impl INode2D for TerrierSlice {
                 slice::glyph(cell(x, z, None, true)),
             );
         }
+        let mut glows = Vec::new();
+        if lively {
+            self.draw_lively_dwarves(&bridge, &font, origin, &orders, &mut glows);
+        }
         // One `☺` a cell: the dwarf digging there, else the lowest index.
         let seen = (bridge.sim().dwarves().iter().enumerate())
+            .filter(|_| !lively)
             .filter(|(_, d)| slice::visible_depth(world, level, d.pos).is_some())
             .map(|(i, d)| (i, d.pos, d.activity() == Activity::Digging));
         for (i, p) in slice::shown_dwarves(seen) {
@@ -152,14 +242,30 @@ impl INode2D for TerrierSlice {
             if let Some(g) = ramp {
                 draw_glyph(item, &font, origin, at.x, at.y, g);
             }
+            if lively {
+                glows.push((cell_rect(at.x, at.y).center(), tint, HOVER_GLOW));
+            }
         }
+        if lively {
+            for &(x, z) in &orders {
+                let order = color(slice::glyph(cell(x, z, None, true)).bg);
+                glows.push((cell_rect(x, z).center(), order, ORDER_GLOW));
+            }
+        } else {
+            self.fx.clear();
+        }
+        drop(bridge);
+        self.light(&glows);
+        self.draw_usec = start.elapsed().as_micros() as i64;
     }
 }
 
 impl Drop for TerrierSlice {
     fn drop(&mut self) {
-        if self.terrain.is_valid() {
-            RenderingServer::singleton().free_rid(self.terrain);
+        for rid in [self.terrain, self.glow, self.crt] {
+            if rid.is_valid() {
+                RenderingServer::singleton().free_rid(rid);
+            }
         }
     }
 }
@@ -204,6 +310,55 @@ impl TerrierSlice {
         self.highlight = on.then_some((cell, color, rise != Vector3i::ZERO));
     }
 
+    /// A dig hit the map shows (dig_feel.gd): in the lively look, dwarf `dwarf` jolts and sparks
+    /// fly from `target`'s cell; on the breaking hit (`broke`) dust puffs. `color`: the block's.
+    #[func]
+    fn dig_ack(&mut self, dwarf: i64, target: Vector3i, broke: bool, color: Color) {
+        if !self.lively {
+            return;
+        }
+        let sim = self.sim.clone();
+        let bridge = sim.bind();
+        let Ok(i) = usize::try_from(dwarf) else {
+            return;
+        };
+        if i < bridge.sim().dwarves().len() {
+            let feet = bridge.dwarf_position(dwarf);
+            let block = cell_rect(target.x, target.z).center();
+            self.fx.dig_hit(
+                i,
+                [feet.x * CELL, feet.z * CELL],
+                [block.x, block.y],
+                broke,
+                rgb8(color),
+            );
+        }
+    }
+
+    /// A cavern was found from `at` (the `cavern_found` event) while the map is shown: in the
+    /// lively look, the cells it reveals on the level show in a wave from there.
+    #[func]
+    fn cavern_found(&mut self, at: Vector3i) {
+        if self.lively {
+            self.cavern_at = Some([at.x, at.z]);
+        }
+    }
+
+    /// The lively look's live effects, for the scripted shots: `{sparks, dust, signs, waves}`
+    /// counts and `signs_over`, the dwarves with a chat sign up.
+    #[func]
+    fn effect_counts(&self) -> VarDictionary {
+        let ([sparks, dust, signs, waves], over) = self.fx.counts();
+        let over: PackedInt32Array = over.into_iter().map(|i| i as i32).collect();
+        dict(&[
+            ("sparks", (sparks as i64).to_variant()),
+            ("dust", (dust as i64).to_variant()),
+            ("signs", (signs as i64).to_variant()),
+            ("waves", (waves as i64).to_variant()),
+            ("signs_over", over.to_variant()),
+        ])
+    }
+
     /// The map legend, one entry per sign: `{glyph: String, fg: Color, bg: Color, name}`.
     #[func]
     fn legend() -> Array<VarDictionary> {
@@ -222,6 +377,159 @@ impl TerrierSlice {
 }
 
 impl TerrierSlice {
+    /// The lively look's dwarves (see lively.rs): every one the map shows, gliding between cells
+    /// over their backgrounds, fading as he leaves or reaches the level; diggers on top. Under
+    /// them the reveal covers, and the sparks, dust and chat signs.
+    /// Adds the glow of those on the shown level to `glows`.
+    fn draw_lively_dwarves(
+        &mut self,
+        bridge: &TerrierSim,
+        font: &Gd<Font>,
+        origin: Vector2,
+        orders: &[(i32, i32)],
+        glows: &mut Vec<(Vector2, Color, f32)>,
+    ) {
+        let (world, known) = (bridge.sim().world(), bridge.sim().known());
+        let level = bridge.view_level();
+        let dwarves = bridge.sim().dwarves();
+        let item = self.base().get_canvas_item();
+        let mut rs = RenderingServer::singleton();
+        let dt = self.dt;
+        self.fx.step(dwarves.len(), dt);
+        for (c, cover) in self.fx.covers() {
+            let tint = match cover {
+                Cover::Hidden => color(slice::glyph(Cell::default()).bg),
+                Cover::Flash(k) => WAVE_FLASH.with_alpha(k * lively::WAVE_FLASH_ALPHA),
+            };
+            rs.canvas_item_add_rect(item, cell_rect(c[0], c[1]), tint);
+        }
+        let side = bridge.dwarf_offsets();
+        let centre = |p: Pos| [(p.x as f32 + 0.5) * CELL, (p.z as f32 + 0.5) * CELL];
+        // The cells (x, z) where the map shows a dwarf: no chat sign over them.
+        let taken: Vec<(i32, i32)> = (dwarves.iter())
+            .filter(|d| slice::visible_depth(world, level, d.pos).is_some())
+            .map(|d| (d.pos.x, d.pos.z))
+            .collect();
+        let mut shown = Vec::new();
+        for (i, d) in dwarves.iter().enumerate() {
+            let (from, to, progress) = match bridge.shown_move_now(d) {
+                Some((m, p)) => (m.from, m.to, Some(p)),
+                None => (d.pos, d.pos, None),
+            };
+            let depth = [from, to].map(|p| slice::visible_depth(world, level, p));
+            let partner = (d.chatting_with()).and_then(|id| dwarves.get(id.0 as usize));
+            let now = DwarfNow {
+                from: centre(from),
+                to: centre(to),
+                progress,
+                seen: depth.map(|b| b.is_some()),
+                below: depth.map(|b| b.unwrap_or(0)),
+                side: side.get(i).map_or([0.0; 2], |v| [v.x * CELL, v.z * CELL]),
+                look: d.chat_pose().map(|(_, look)| {
+                    let (dx, dz) = look.delta();
+                    [dx as f32, dz as f32]
+                }),
+                partner: partner.map_or([0.0; 2], |p| centre(p.pos)),
+                crowded: partner
+                    .is_some_and(|p| taken.contains(&(d.pos.x, d.pos.z.min(p.pos.z) - 1))),
+            };
+            let pose = self.fx.pose(i, &now, dt);
+            if pose.alpha > 0.0 {
+                let glyph = |p: Pos| {
+                    slice::glyph(Cell {
+                        ground: slice::ground(world, known, level, p.x, p.z),
+                        thing: Some(Thing::Dwarf(i)),
+                        order: orders.contains(&(p.x, p.z)),
+                        preview: None,
+                    })
+                };
+                let (a, b) = (glyph(from), glyph(to));
+                let digging = d.activity() == Activity::Digging;
+                let fg = mix(a.fg, b.fg, pose.mix).with_alpha(pose.alpha);
+                let tiles = [(from, a.bg, pose.tiles[0]), (to, b.bg, pose.tiles[1])];
+                shown.push((digging, i, pose, fg, tiles));
+            }
+        }
+        shown.sort_by_key(|&(digging, i, ..)| (digging, i));
+        for (_, _, _, _, tiles) in &shown {
+            for &(p, bg, alpha) in tiles {
+                if alpha > 0.0 {
+                    rs.canvas_item_add_rect(item, cell_rect(p.x, p.z), color(bg).with_alpha(alpha));
+                }
+            }
+        }
+        // Sparks, dust and chat signs under the dwarves: they never hide one.
+        for b in self.fx.bits() {
+            let c = color(b.color).with_alpha(b.alpha);
+            let at = Vector2::new(b.at[0], b.at[1]);
+            if b.ch == '…' {
+                // Round dots: the font's are square.
+                for k in [-1.0, 0.0, 1.0] {
+                    let dot = at + Vector2::new(k * lively::DOTS_GAP * b.scale, 0.0);
+                    rs.canvas_item_add_circle(item, dot, lively::DOTS_RADIUS * b.scale, c);
+                }
+                continue;
+            }
+            let xf =
+                Transform2D::from_angle_scale_skew_origin(0.0, Vector2::splat(b.scale), 0.0, at);
+            draw_glyph_xf(&mut rs, item, font, origin, b.ch, xf, c);
+        }
+        for &(_, _, pose, fg, _) in &shown {
+            let [sx, sy] = pose.scale;
+            let xf = Transform2D::from_angle_scale_skew_origin(
+                0.0,
+                Vector2::new(sx, sy),
+                pose.skew,
+                Vector2::new(pose.glyph[0], pose.glyph[1]),
+            );
+            draw_glyph_xf(&mut rs, item, font, origin, '☺', xf, fg);
+            if pose.glow > 0.0 {
+                let at = Vector2::new(pose.glyph[0], pose.glyph[1]);
+                glows.push((at, fg.with_alpha(1.0), DWARF_GLOW * pose.glow));
+            }
+        }
+    }
+
+    /// The glow (soft sprites of added light, `(centre, colour, strength)`) and the scanlines,
+    /// redrawn each frame they show; emptied once when they stop.
+    fn light(&mut self, glows: &[(Vector2, Color, f32)]) {
+        let crt = self.lively && self.scanlines;
+        if !self.lit && glows.is_empty() && !crt {
+            return;
+        }
+        let mut rs = RenderingServer::singleton();
+        rs.canvas_item_clear(self.glow);
+        rs.canvas_item_clear(self.crt);
+        let sprite = self.glow_sprite.as_ref().map(|t| t.get_rid());
+        if let Some(sprite) = sprite {
+            let half = Vector2::splat(GLOW_RADIUS * CELL);
+            for &(at, c, strength) in glows {
+                rs.canvas_item_add_texture_rect_ex(
+                    self.glow,
+                    Rect2::new(at - half, half * 2.0),
+                    sprite,
+                )
+                .modulate(c.with_alpha(strength))
+                .done();
+            }
+        }
+        if crt {
+            // The whole view, in this node's units.
+            let to_local = self
+                .base()
+                .get_global_transform_with_canvas()
+                .affine_inverse();
+            let view = self.base().get_viewport_rect();
+            let (a, b) = (to_local * view.position, to_local * view.end());
+            rs.canvas_item_add_rect(
+                self.crt,
+                Rect2::from_position_end(a.coord_min(b), a.coord_max(b)),
+                Color::WHITE,
+            );
+        }
+        self.lit = !glows.is_empty() || crt;
+    }
+
     fn repaint_if_stale(&mut self) {
         let sim = self.sim.clone();
         let bridge = sim.bind();
@@ -246,6 +554,19 @@ impl TerrierSlice {
             &PackedByteArray::from(rgba),
         )
         .expect("background image from matching size and format");
+        // A cavern just found: the cells shown for the first time on this level show in a wave.
+        let shown: Vec<bool> = glyphs.iter().map(|g| g.ch != ' ').collect();
+        if let Some(origin) = self.cavern_at.take()
+            && self.painted.map(|(l, _)| l) == Some(level)
+            && shown.len() == self.known_cells.len()
+        {
+            let cells: Vec<[i32; 2]> = (0..shown.len())
+                .filter(|&i| shown[i] && !self.known_cells[i])
+                .map(|i| [i as i32 % size.x, i as i32 / size.x])
+                .collect();
+            self.fx.reveal(origin, &cells);
+        }
+        self.known_cells = shown;
         let backgrounds = self.backgrounds.get_or_insert_with(|| {
             let mut t = CanvasTexture::new_gd();
             t.set_texture_filter(TextureFilter::NEAREST);
@@ -301,6 +622,48 @@ fn draw_glyph(item: Rid, font: &Gd<Font>, origin: Vector2, x: i32, z: i32, g: Gl
             .modulate(color(g.fg))
             .done();
     }
+}
+
+/// A glyph drawn through `xf` from its cell's centre (scaled, turned, moved).
+fn draw_glyph_xf(
+    rs: &mut Gd<RenderingServer>,
+    item: Rid,
+    font: &Gd<Font>,
+    origin: Vector2,
+    ch: char,
+    xf: Transform2D,
+    fg: Color,
+) {
+    rs.canvas_item_add_set_transform(item, xf);
+    font.draw_char_ex(
+        item,
+        origin - Vector2::splat(CELL / 2.0),
+        ch as u32,
+        FONT_SIZE,
+    )
+    .modulate(fg)
+    .done();
+    rs.canvas_item_add_set_transform(item, Transform2D::IDENTITY);
+}
+
+/// The glow's sprite: white, its opacity falling from the centre to nothing at the edge.
+fn glow_image() -> Gd<Image> {
+    const SIZE: i32 = 32;
+    let mut image = Image::create_empty(SIZE, SIZE, false, Format::RGBA8).expect("glow image");
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let d =
+                Vector2::new(x as f32 + 0.5, y as f32 + 0.5) - Vector2::splat(SIZE as f32 / 2.0);
+            let k = (1.0 - d.length() / (SIZE as f32 / 2.0)).max(0.0);
+            image.set_pixel(x, y, Color::from_rgba(1.0, 1.0, 1.0, k * k));
+        }
+    }
+    image
+}
+
+/// `k` of the way from `a` to `b`.
+fn mix(a: Rgb, b: Rgb, k: f32) -> Color {
+    color(a).lerp(color(b), k as f64)
 }
 
 /// Where a glyph's origin (left end of its baseline) sits in its cell to be centred: the font is

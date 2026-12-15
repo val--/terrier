@@ -10,7 +10,8 @@ extends Node3D
 ## colours flying from the struck face, squash and stretch on the dwarf, and on the block a
 ## flash, a slight bulge and cracks that spread as hits land. When the block breaks: the same,
 ## stronger, with more chips, a dust puff and a fading "pop" of the block. On the 2D map: a flash
-## of the cell, stronger and growing on a break.
+## of the cell, stronger and growing on a break; in the map's lively look also sparks, a jolt of
+## the dwarf and on a break a dust puff (TerrierSlice.dig_ack).
 ##
 ## Every tuning value is a constant below. Shake: SHAKE_STEPS, cycled in game by F4 (main.gd).
 
@@ -233,7 +234,7 @@ func on_impact(e: Dictionary) -> void:
 	var broke: bool = e.hit >= e.hits_needed
 	var target: Vector3i = e.target
 	if get_viewport().disable_3d:  # the 2D map is shown
-		_map_ack(target, broke)
+		_map_ack(target, broke, e.color)
 		return
 	if target != _block or not broke:  # a broken ramp is no longer there to ask about
 		_block_rise = sim.ramp_at(target)
@@ -472,13 +473,14 @@ func _draw_shake() -> void:
 	camera.h_offset = units * 0.5 * sin(0.77 * w + _shake_phase)
 
 
-func _map_ack(target: Vector3i, broke: bool) -> void:
+func _map_ack(target: Vector3i, broke: bool, color: Color) -> void:
 	var cs := slice.cell_size()
 	# Only if the map shows this block (or showed it, for a block just broken): nothing above it
 	# up to the shown level.
 	var seen: Dictionary = slice.pick((Vector2(target.x, target.z) + Vector2(0.5, 0.5)) * cs)
 	if target.y > sim.view_level() or (seen.hit and seen.block.y > target.y):
 		return
+	slice.dig_ack(dwarf.index, target, broke, color)
 	_map_flash.position = Vector2(target.x, target.z) * cs
 	_map_flash_peak = MAP_FLASH_BREAK if broke else MAP_FLASH_HIT
 	_map_flash_time = MAP_FLASH_BREAK_TIME if broke else MAP_FLASH_HIT_TIME

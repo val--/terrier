@@ -1,6 +1,7 @@
 extends CanvasLayer
 ## F3 performance readout from Godot's built-in monitors, plus the bridge's own timings
-## (`sim_usec`, `hover_usec` on main.gd). Refreshed four times a second.
+## (`sim_usec`, `hover_usec` on main.gd; on the map, its draw, `TerrierSlice.draw_usec`).
+## Refreshed four times a second.
 
 const REFRESH := 0.25
 
@@ -45,7 +46,8 @@ func _process(delta: float) -> void:
 			RenderingServer.viewport_get_measured_render_time_cpu(vp)],
 		"process %.1f ms   sim advance %d us   hover pick %d us   view %s" % [
 			Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, main.sim_usec, main.hover_usec,
-			"2D map" if main.view_2d else "3D"],
+			"2D map (draw %d us, %s)" % [main.slice.draw_usec, "lively" if main.slice.lively else "plain"]
+				if main.view_2d else "3D"],
 		"draw calls %d   primitives %d   objects %d" % [
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),

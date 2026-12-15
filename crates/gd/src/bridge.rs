@@ -42,7 +42,8 @@ pub struct TerrierSim {
     dig_check: DigCheckCache,
     /// Chunks changed since the 3D view last took them (all of them for a new world).
     changed_chunks: BTreeSet<ChunkPos>,
-    /// Bumped on every block change, for views that redraw a whole area (the 2D map).
+    /// Bumped on every block change and every reveal (a found cavern changes no block), for views
+    /// that redraw a whole area (the 2D map).
     world_version: u64,
     /// The level both views show: what a dwarf standing at this height sees (see `slice`). The
     /// 2D map always shows it; the 3D view cuts the world there in level mode.
@@ -112,7 +113,7 @@ impl TerrierSim {
         for _ in 0..self.clock.advance(delta, MAX_TICKS_PER_FRAME) {
             let report = self.sim.tick();
             self.dig_check.note_tick(&report, &self.sim);
-            if !report.changed_blocks.is_empty() {
+            if !report.changed_blocks.is_empty() || !report.revealed.is_empty() {
                 self.world_version += 1;
             }
             self.changed_chunks.extend(report.changed_chunks);
@@ -428,7 +429,7 @@ impl TerrierSim {
     /// How far each dwarf is drawn aside from his feet in the 3D view (`side_offsets`), by
     /// index, at the same moment as `dwarf_position`: horizontal, in blocks.
     #[func]
-    fn dwarf_offsets(&self) -> PackedVector3Array {
+    pub fn dwarf_offsets(&self) -> PackedVector3Array {
         let world = self.sim.world();
         let alpha = self.clock.alpha();
         let dwarves = self.sim.dwarves();
@@ -610,6 +611,12 @@ impl TerrierSim {
             godot_error!("no dwarf {index}: there are {}", dwarves.len());
         }
         d
+    }
+
+    /// The move dwarf `d` is shown in, with its progress (0 to 1), at the same moment as
+    /// `dwarf_position`: for the map's lively look.
+    pub fn shown_move_now(&self, d: &Dwarf) -> Option<(Movement, f32)> {
+        shown_move(d, self.clock.alpha())
     }
 
     /// Changes whenever a block changes.

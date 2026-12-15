@@ -13,7 +13,10 @@ extends Node
 ## a new game with 3 dwarves on free time, two of them chatting, close up in 3D face to face and
 ## side by side, then on the 2D map (free_time.gd, 30a, 30b, 30); then new games for one stopped
 ## dwarf per cell: two dwarves crossing in a one-cell corridor, and 12 dwarves just after the
-## spawn in 3D and on the 2D map (cells.gd, 31a to 31c).
+## spawn in 3D and on the 2D map (cells.gd, 31a to 31c); last the map's lively look, in strips of
+## frames, and its cost with 50 dwarves (lively.gd, 32). Every map shot before it is in the plain
+## look, comparable with the shots from before the lively look. With `--lively-only`, only
+## lively.gd.
 ## Before all of them, on the untouched world, the readability of the level cut in each cut style
 ## (readability.gd, 00); with `--cut-style-sheets=<dir>`, after them, the cut style comparison
 ## scenes (cut_styles.gd). With `--ramp-preview-shots=<dir>`, only the ramp review shots
@@ -81,7 +84,11 @@ func _run() -> void:
 	if ramp_dir.is_empty() and unknown_dir.is_empty():
 		scenarios.append(load("res://shots/free_time.gd"))  # a new game: after every other one
 		scenarios.append(load("res://shots/cells.gd"))  # new games too, after free time
+		scenarios.append(load("res://shots/lively.gd"))  # new games, the map's lively look
+	if "--lively-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/lively.gd")]
 	main.sim.set_free_time(false)
+	main.slice.lively = false  # the plain map, until lively.gd
 	for scenario in scenarios:
 		var s: RefCounted = scenario.new(kit)
 		_kept.append(s)

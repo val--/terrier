@@ -8,6 +8,8 @@ extends Node3D
 ## F5 (or `--cut-style=B|A|current`) picks how the cut is drawn (TerrierView.set_cut_style; B by
 ## default); in A and B the level line also says where the level is against the surface at the
 ## view centre, with a gauge.
+## F6 switches the map between its lively look (motion and light, the default) and the plain one;
+## F7 adds scanlines and a vignette to the lively look (TerrierSlice, lively.rs).
 
 const OK_COLOR := Color(1, 0.86, 0.3, 0.4)
 const NOPE_COLOR := Color(0.6, 0.7, 0.85, 0.22)
@@ -18,7 +20,7 @@ const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
 const HELP_3D := "Left click: use the tool   1-4: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: 2D map   F3: performance   F4: camera shake   F5: cut style"
-const HELP_2D := "Left click: use the tool on the block the cell shows   1-4: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: 3D view   F3: performance"
+const HELP_2D := "Left click: use the tool on the block the cell shows   1-4: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: 3D view   F3: performance   F6: lively / plain map   F7: scanlines"
 ## Markers and the hover box stop this far above the level cut (they would hide it).
 const CUT_MARGIN := 0.03
 
@@ -200,6 +202,8 @@ func _process(delta: float) -> void:
 				marks_changed = true
 			"cavern_found":
 				_say("Discovery: a cavern (%d blocks)" % e.blocks, true)
+				if view_2d:
+					slice.cavern_found(e.at)
 				journal.tell("Discovery: a cavern (%d blocks)" % e.blocks)
 			"chat_started":
 				journal.tell_chat(e, sim.tick_count())
@@ -264,6 +268,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				set_level_cut(not world.level_mode())
 			KEY_F5 when not event.echo:
 				set_cut_style(world.next_cut_style())
+			KEY_F6 when not event.echo:
+				slice.lively = not slice.lively
+				_say("Map look: %s" % ("lively" if slice.lively else "plain"), true)
+			KEY_F7 when not event.echo:
+				slice.scanlines = not slice.scanlines
+				_say("Scanlines: %s%s" % ["on" if slice.scanlines else "off",
+					"" if slice.lively else " (with the lively look, F6)"], true)
 			KEY_1, KEY_2, KEY_3, KEY_4 when not event.echo:
 				set_tool(event.physical_keycode - KEY_1)
 			KEY_R when not event.echo:
