@@ -209,6 +209,9 @@ struct Bit {
     below: i32,
     /// A north–south pair's sign: the centre of the northern one's cell (`at` is the notch).
     north: Option<[f32; 2]>,
+    /// A north–south pair's sign: where `bits` last put it and its size, while the chat was live
+    /// (kept for the fade after the chat ends).
+    placed: Option<([f32; 2], f32)>,
 }
 
 /// One dwarf's effect state.
@@ -446,6 +449,7 @@ impl Lively {
                         color: SIGN_COLOR,
                         below: look.below,
                         north,
+                        placed: None,
                     });
                 }
             }
@@ -508,6 +512,7 @@ impl Lively {
                 color: whiten(color, white),
                 below,
                 north: None,
+                placed: None,
             });
         }
         if broke {
@@ -528,6 +533,7 @@ impl Lively {
                     color: whiten(color, DUST_WHITEN),
                     below,
                     north: None,
+                    placed: None,
                 });
             }
         }
@@ -552,7 +558,17 @@ impl Lively {
     /// The signs to draw (sparks, dust, chat signs), smaller and dimmer when their dwarf is below
     /// the shown level. Call after this frame's `pose`s: a north–south pair's sign goes where the
     /// dwarves posed this frame leave room.
-    pub fn bits(&self) -> impl Iterator<Item = BitDraw> + '_ {
+    pub fn bits(&mut self) -> impl Iterator<Item = BitDraw> + '_ {
+        // A north–south pair's sign is placed afresh every frame while the chat is live; once it
+        // has ended it fades where it last was.
+        for n in 0..self.bits.len() {
+            let b = self.bits[n];
+            if let (Kind::Sign(i), Some(north), true) = (b.kind, b.north, b.age >= 0.0)
+                && (self.looks[i].chatting || b.placed.is_none())
+            {
+                self.bits[n].placed = Some(self.north_south_sign(north, b.at));
+            }
+        }
         self.bits.iter().filter(|b| b.age >= 0.0).map(|b| {
             let k = b.age / b.life;
             let mut at = b.at;
@@ -564,8 +580,8 @@ impl Lively {
                 ),
                 Kind::Sign(_) => {
                     let mut size = SIGN_SIZE;
-                    if let Some(north) = b.north {
-                        (at, size) = self.north_south_sign(north, b.at);
+                    if let Some(placed) = b.placed {
+                        (at, size) = placed;
                     }
                     (size, (k / 0.15).min(1.0) * ((1.0 - k) / 0.35).min(1.0))
                 }
@@ -1001,6 +1017,32 @@ mod tests {
         assert_eq!(sign.at, [20.0 + SIGN_BESIDE, 24.0]);
     }
 
+    /// Once the chat has ended a north–south pair's sign fades where it last was, however the
+    /// dwarves move: here the north one's cell is taken so it is east, then the southern one
+    /// walks east (his end cell takes the east place) and the chat is over.
+    #[test]
+    fn a_north_south_pairs_sign_stays_put_while_it_fades() {
+        let mut fx = Lively::default();
+        let [a, b] = chat([20.0, 20.0], [20.0, 28.0], [0.0, 1.0], [0.0, -1.0]);
+        let now = [a, b, standing([20.0, 12.0])];
+        let live = loop {
+            fx.frame(&now, DT);
+            if let Some(sign) = fx.bits().next() {
+                break sign;
+            }
+        };
+        assert_eq!(live.at, [20.0 + SIGN_BESIDE, 24.0]);
+        let (mut a, mut b) = (standing([20.0, 20.0]), standing([20.0, 28.0]));
+        (b.from, b.to, b.progress) = ([20.0, 28.0], [28.0, 28.0], Some(0.5));
+        a.partner = 1;
+        let now = [a, b, standing([20.0, 12.0])];
+        for _ in 0..8 {
+            fx.frame(&now, DT);
+            let sign = fx.bits().next().unwrap();
+            assert_eq!((sign.at, sign.scale), (live.at, live.scale));
+        }
+    }
+
     /// A north–south pair at `north` (cell centre) and 8 units south of it, on a map 5 cells wide
     /// and 5 tall, nobody else about: the first sign's place.
     fn sign_on_small_map(north: [f32; 2]) -> [f32; 2] {
@@ -1164,12 +1206,12 @@ mod tests {
         fx.dig_hit(0, [4.0, 4.0], [12.0, 4.0], true, [140, 140, 150]);
         assert_eq!(fx.counts().0, [SPARKS_HIT + SPARKS_BREAK, DUST, 0, 0]);
         // The dust shows only as the cell's flash fades.
-        let dust = |fx: &Lively| fx.bits().filter(|b| b.ch == '░').count();
-        assert_eq!(dust(&fx), 0);
+        let dust = |fx: &mut Lively| fx.bits().filter(|b| b.ch == '░').count();
+        assert_eq!(dust(&mut fx), 0);
         for _ in 0..(DUST_DELAY / DT) as usize + 1 {
             fx.pose_after(&standing([4.0, 4.0]), DT);
         }
-        assert_eq!(dust(&fx), DUST);
+        assert_eq!(dust(&mut fx), DUST);
         let mut pose = pose;
         for _ in 0..60 {
             pose = fx.pose_after(&standing([4.0, 4.0]), DT);
