@@ -66,17 +66,18 @@ const LEAN_SKEW: f32 = 0.3;
 const LEAN_STRETCH: f32 = 0.18;
 const LEAN_SHIFT: f32 = 0.7;
 const LEAN_RATE: f32 = 6.0;
-/// A `…` or `♪` over a chatting dwarf (above the pair, so it never covers the other; none while
-/// another dwarf stands in the cell it would show over): the first this many seconds into the
-/// chat, then every SIGN_EVERY (min, max); each rises SIGN_RISE map units over SIGN_LIFE seconds,
-/// at SIGN_SIZE, SIGN_APART map units to the side away from the one he chats with (for a
-/// north–south pair, the upper one's to the west), so a pair's two signs never overlap.
+/// One sign per chatting pair, a `…` or `♪` (SIGN_GLYPHS), on the border between the two: halfway
+/// between where both are drawn, so it shows who talks to whom and never lies on a third dwarf's
+/// cell. Drawn over the dwarves, the first this many seconds into the chat, then every
+/// SIGN_EVERY (min, max), fading in and out over SIGN_LIFE seconds, at SIGN_SIZE.
 const SIGN_FIRST: (f32, f32) = (0.3, 1.2);
 const SIGN_EVERY: (f32, f32) = (2.2, 4.5);
 const SIGN_LIFE: f32 = 1.3;
-const SIGN_RISE: f32 = 5.0;
-const SIGN_SIZE: f32 = 0.75;
-const SIGN_APART: f32 = 0.5 * CELL;
+const SIGN_SIZE: f32 = 0.5;
+/// A north–south pair stretch towards each other and their rims nearly touch where the sign
+/// would sit: it moves this far east (map units) into the notch between the rims.
+const SIGN_NS_SHIFT: f32 = 1.3;
+pub const SIGN_GLYPHS: [char; 2] = ['…', '♪'];
 const SIGN_COLOR: Rgb = [240, 232, 200];
 /// The `…` is drawn as three round dots (the font's are square): their spacing and radius in map
 /// units at full size, scaled with the sign.
@@ -136,11 +137,9 @@ pub struct DwarfNow {
     pub below: [i32; 2],
     /// How far he is drawn aside (`TerrierSim::dwarf_offsets`), map units.
     pub side: [f32; 2],
-    /// Chatting: the way he looks (a unit step), and where the one he chats with stands.
+    /// Chatting: the way he looks (a unit step), and the index of the one he chats with.
     pub look: Option<[f32; 2]>,
-    pub partner: [f32; 2],
-    /// Another dwarf stands in the cell over the pair, where his chat sign would show.
-    pub crowded: bool,
+    pub partner: usize,
 }
 
 /// How to draw a dwarf: the background of the cell he leaves and of the one he reaches as tiles
@@ -181,7 +180,7 @@ pub enum Cover {
 enum Kind {
     Spark,
     Dust,
-    /// Above this dwarf's chat.
+    /// Between this dwarf and the one he chats with.
     Sign(usize),
 }
 
@@ -215,6 +214,8 @@ struct Look {
     lean_dir: [f32; 2],
     chatting: bool,
     next_sign: f32,
+    /// Where he was last drawn, for the chat sign between him and his partner.
+    glyph: [f32; 2],
     /// Levels below the shown level where he was last drawn, for his signs and sparks.
     below: i32,
 }
@@ -230,6 +231,7 @@ impl Default for Look {
             lean_dir: [0.0, 0.0],
             chatting: false,
             next_sign: 0.0,
+            glyph: [0.0, 0.0],
             below: 0,
         }
     }
@@ -294,7 +296,7 @@ impl Lively {
                     }
                 }
                 Kind::Dust => b.vel = scale(b.vel, (-4.0 * dt).exp()),
-                Kind::Sign(_) => b.h += b.vh * dt,
+                Kind::Sign(_) => {}
             }
         }
         self.bits.retain(|b| b.age < b.life);
@@ -381,30 +383,29 @@ impl Lively {
         let shrink = (1.0 - FADE_SHRINK * (1.0 - alpha)) * size;
         (sx, sy) = (sx * shrink, sy * shrink);
 
-        if now.look.is_some() {
+        // A pair's sign is owned by the one posed second (the higher index), when his partner is
+        // already drawn this frame.
+        if now.look.is_some() && now.partner < i {
             if !look.chatting {
                 look.next_sign = self.range(SIGN_FIRST);
             }
             look.next_sign -= dt;
             if look.next_sign <= 0.0 {
                 look.next_sign = self.range(SIGN_EVERY);
-                if alpha > 0.0 && !now.crowded {
-                    let ch = if self.unit() < 0.5 { '…' } else { '♪' };
-                    let dx = glyph[0] - now.partner[0];
-                    let west = if dx.abs() > 1.0 {
-                        dx < 0.0
-                    } else {
-                        glyph[1] < now.partner[1]
-                    };
-                    let apart = if west { -SIGN_APART } else { SIGN_APART };
-                    let x = glyph[0] + apart + (self.unit() - 0.5) * 0.3 * CELL;
+                if alpha > 0.0 {
+                    let ch = SIGN_GLYPHS[usize::from(self.unit() < 0.5)];
+                    let other = self.looks[now.partner].glyph;
+                    let mut at = lerp2(glyph, other, 0.5);
+                    if (other[1] - glyph[1]).abs() > (other[0] - glyph[0]).abs() {
+                        at[0] += SIGN_NS_SHIFT;
+                    }
                     self.push(Bit {
                         kind: Kind::Sign(i),
                         ch,
-                        at: [x, glyph[1].min(now.partner[1]) - 0.7 * CELL],
+                        at,
                         vel: [0.0, 0.0],
                         h: 0.0,
-                        vh: SIGN_RISE / SIGN_LIFE,
+                        vh: 0.0,
                         age: 0.0,
                         life: SIGN_LIFE,
                         color: SIGN_COLOR,
@@ -414,6 +415,7 @@ impl Lively {
             }
         }
         look.chatting = now.look.is_some();
+        look.glyph = glyph;
         self.looks[i] = look;
         Pose {
             tiles,
@@ -739,33 +741,87 @@ mod tests {
         assert!((fx.pose(0, &now, DT).scale[0] - (1.0 + STRETCH)).abs() < 1e-3);
     }
 
-    /// Chatting, he leans the way he looks (eased in), signs float above now and then, each
-    /// gone after its life; the chat over, he stands straight again.
+    /// Dwarves 0 at `a` and 1 at `b`, chatting with each other, looking `look_a` and `look_b`.
+    fn chat(a: [f32; 2], b: [f32; 2], look_a: [f32; 2], look_b: [f32; 2]) -> [DwarfNow; 2] {
+        let (mut na, mut nb) = (standing(a), standing(b));
+        (na.look, na.partner) = (Some(look_a), 1);
+        (nb.look, nb.partner) = (Some(look_b), 0);
+        [na, nb]
+    }
+
+    /// Chatting, he leans the way he looks (eased in), a sign shows now and then, each gone after
+    /// its life; the chat over, he stands straight again.
     #[test]
-    fn chatting_dwarves_lean_and_signs_float_up() {
+    fn chatting_dwarves_lean_and_signs_come_and_go() {
         let mut fx = Lively::default();
-        let mut now = standing([4.0, 4.0]);
-        now.look = Some([1.0, 0.0]);
-        now.partner = [12.0, 4.0];
+        let mut now = chat([4.0, 4.0], [12.0, 4.0], [1.0, 0.0], [-1.0, 0.0]);
         let mut signs = 0;
-        let mut pose = fx.pose_after(&now, 0.0);
+        let mut pose = fx.frame(&now, 0.0);
         for _ in 0..(10.0 / DT) as usize {
             let before = fx.counts().0[2];
-            pose = fx.pose_after(&now, DT);
+            pose = fx.frame(&now, DT);
             signs += fx.counts().0[2].saturating_sub(before);
-            for b in fx.bits() {
-                assert!(b.at[1] < 4.0 - 0.5 * CELL, "above him: {b:?}");
-            }
         }
-        assert!(pose.skew > 0.9 * LEAN_SKEW && pose.glyph[0] > 4.0 + 0.9 * LEAN_SHIFT);
+        assert!(pose[0].skew > 0.9 * LEAN_SKEW && pose[0].glyph[0] > 4.0 + 0.9 * LEAN_SHIFT);
         assert!((2..=5).contains(&signs), "{signs} signs in 10 s");
-        assert_eq!(fx.counts().1.iter().filter(|&&i| i != 0).count(), 0);
-        now.look = None;
-        for _ in 0..(3.0 / DT) as usize {
-            pose = fx.pose_after(&now, DT);
+        for n in &mut now {
+            n.look = None;
         }
-        assert!(still(pose, [4.0, 4.0]), "{pose:?}");
+        for _ in 0..(3.0 / DT) as usize {
+            pose = fx.frame(&now, DT);
+        }
+        assert!(still(pose[0], [4.0, 4.0]), "{pose:?}");
+        assert!(still(pose[1], [12.0, 4.0]), "{pose:?}");
         assert_eq!(fx.bits().count(), 0);
+    }
+
+    /// A chatting pair shows one sign (owned by dwarf 1, never two at once), halfway between
+    /// where the two are drawn (north–south: SIGN_NS_SHIFT east of that), east–west or north–south, face to face or side by side; it stays
+    /// within the pair's two cells, so it never lies on a third dwarf's cell.
+    #[test]
+    fn a_pair_shows_one_sign_on_the_border_between_them() {
+        let half = SIGN_SIZE * CELL / 2.0; // the font's em box at the sign's size
+        let pairs = [
+            ([4.0, 4.0], [12.0, 4.0], [1.0, 0.0], [-1.0, 0.0]),
+            ([4.0, 4.0], [12.0, 4.0], [0.0, 1.0], [0.0, 1.0]),
+            ([4.0, 4.0], [4.0, 12.0], [0.0, 1.0], [0.0, -1.0]),
+            ([4.0, 4.0], [4.0, 12.0], [1.0, 0.0], [1.0, 0.0]),
+        ];
+        for (a, b, look_a, look_b) in pairs {
+            let mut fx = Lively::default();
+            let now = chat(a, b, look_a, look_b);
+            // The two cells' union: they are next to each other.
+            let min = [0, 1].map(|k| a[k].min(b[k]) - CELL / 2.0);
+            let max = [0, 1].map(|k| a[k].max(b[k]) + CELL / 2.0);
+            let mut shown = 0;
+            for _ in 0..(60.0 / DT) as usize {
+                let before = fx.counts().0[2];
+                let pose = fx.frame(&now, DT);
+                let (count, owners) = fx.counts();
+                assert!(
+                    count[2] <= 1 && owners.iter().all(|&i| i == 1),
+                    "{owners:?}"
+                );
+                if count[2] > before {
+                    shown += 1;
+                    let mut mid = lerp2(pose[0].glyph, pose[1].glyph, 0.5);
+                    if a[0] == b[0] {
+                        mid[0] += SIGN_NS_SHIFT; // north–south: east, into the notch
+                    }
+                    let at = fx.bits().next().unwrap().at;
+                    assert!(length(sub(at, mid)) < 1e-4, "{a:?} {b:?}: {at:?} {mid:?}");
+                }
+                for s in fx.bits() {
+                    for k in 0..2 {
+                        assert!(
+                            s.at[k] - half >= min[k] && s.at[k] + half <= max[k],
+                            "{s:?}"
+                        );
+                    }
+                }
+            }
+            assert!(shown > 10, "{a:?} {b:?}: {shown} signs");
+        }
     }
 
     /// Chatting with one north or south of him, he stretches towards him (no slant): the pair
@@ -775,7 +831,6 @@ mod tests {
         let mut fx = Lively::default();
         let mut now = standing([4.0, 4.0]);
         now.look = Some([0.0, 1.0]);
-        now.partner = [4.0, 12.0];
         let mut pose = fx.pose_after(&now, 0.0);
         for _ in 0..60 {
             pose = fx.pose_after(&now, DT);
@@ -783,59 +838,6 @@ mod tests {
         assert_eq!(pose.skew, 0.0);
         assert!(pose.scale[1] > 1.0 + 0.9 * LEAN_STRETCH, "{pose:?}");
         assert!(pose.glyph[1] > 4.0 + 0.9 * LEAN_SHIFT, "{pose:?}");
-    }
-
-    /// The two signs of a pair never overlap: their x differ by at least a sign's width, whatever
-    /// the pair's orientation and pose (face to face, or side by side).
-    #[test]
-    fn a_pairs_two_signs_do_not_overlap() {
-        let width = SIGN_SIZE * (2.0 * DOTS_GAP + 2.0 * DOTS_RADIUS);
-        let pairs = [
-            ([4.0, 4.0], [12.0, 4.0], [1.0, 0.0], [-1.0, 0.0]),
-            ([4.0, 4.0], [12.0, 4.0], [0.0, 1.0], [0.0, 1.0]),
-            ([4.0, 4.0], [4.0, 12.0], [0.0, 1.0], [0.0, -1.0]),
-            ([4.0, 4.0], [4.0, 12.0], [1.0, 0.0], [1.0, 0.0]),
-        ];
-        for (a, b, look_a, look_b) in pairs {
-            let mut fx = Lively::default();
-            let (mut na, mut nb) = (standing(a), standing(b));
-            (na.look, na.partner) = (Some(look_a), b);
-            (nb.look, nb.partner) = (Some(look_b), a);
-            let mut xs = [Vec::new(), Vec::new()];
-            for _ in 0..(60.0 / DT) as usize {
-                fx.step(2, DT);
-                fx.pose(0, &na, DT);
-                fx.pose(1, &nb, DT);
-                for bit in &fx.bits {
-                    if let Kind::Sign(i) = bit.kind {
-                        xs[i].push(bit.at[0]);
-                    }
-                }
-            }
-            assert!(
-                xs.iter().all(|v| v.len() > 10),
-                "signs for both: {a:?} {b:?}"
-            );
-            for &xa in &xs[0] {
-                for &xb in &xs[1] {
-                    assert!((xa - xb).abs() >= width, "{a:?} {b:?}: {xa} {xb}");
-                }
-            }
-        }
-    }
-
-    /// No chat sign while another dwarf stands where it would show.
-    #[test]
-    fn no_chat_sign_over_a_neighbour() {
-        let mut fx = Lively::default();
-        let mut now = standing([4.0, 4.0]);
-        now.look = Some([1.0, 0.0]);
-        now.partner = [12.0, 4.0];
-        now.crowded = true;
-        for _ in 0..(10.0 / DT) as usize {
-            fx.pose_after(&now, DT);
-            assert_eq!(fx.counts().0[2], 0);
-        }
     }
 
     /// Below the shown level a dwarf is drawn smaller, still centred in his cell, with no glow:
@@ -860,18 +862,16 @@ mod tests {
     }
 
     /// The chat signs and dig sparks and dust of a dwarf below the level are as small and as dim
-    /// as he is (`slice::dwarf_share`, the plain map's rule).
+    /// as he is (`slice::dwarf_share`, the plain map's rule); a pair's sign, as its owner (dwarf 1).
     #[test]
     fn a_lower_dwarfs_signs_and_sparks_follow_him() {
         let dim = |c: Rgb, below| c.map(|v| (v as f32 * slice::dwarf_share(below)).round() as u8);
         let mut fx = Lively::default();
-        let mut now = standing([4.0, 4.0]);
-        now.below = [2, 2];
-        now.look = Some([1.0, 0.0]);
-        now.partner = [12.0, 4.0];
-        fx.pose_after(&now, DT);
+        let mut now = chat([4.0, 4.0], [12.0, 4.0], [1.0, 0.0], [-1.0, 0.0]);
+        now[1].below = [2, 2];
+        fx.frame(&now, DT);
         while fx.bits().count() == 0 {
-            fx.pose_after(&now, DT);
+            fx.frame(&now, DT);
         }
         let sign = fx.bits().next().unwrap();
         assert_eq!(sign.scale, SIGN_SIZE * DEPTH_SIZE[2]);
@@ -1012,6 +1012,12 @@ mod tests {
         fn pose_after(&mut self, now: &DwarfNow, dt: f32) -> Pose {
             self.step(1, dt);
             self.pose(0, now, dt)
+        }
+
+        /// One frame for dwarves 0, 1, … posed in order.
+        fn frame<const N: usize>(&mut self, now: &[DwarfNow; N], dt: f32) -> [Pose; N] {
+            self.step(N, dt);
+            std::array::from_fn(|i| self.pose(i, &now[i], dt))
         }
     }
 }

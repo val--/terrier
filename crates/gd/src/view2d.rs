@@ -379,7 +379,7 @@ impl TerrierSlice {
 impl TerrierSlice {
     /// The lively look's dwarves (see lively.rs): every one the map shows, gliding between cells
     /// over their backgrounds, fading as he leaves or reaches the level; diggers on top. Under
-    /// them the reveal covers, and the sparks, dust and chat signs.
+    /// them the reveal covers, sparks and dust; over them the chat signs.
     /// Adds the glow of those on the shown level to `glows`.
     fn draw_lively_dwarves(
         &mut self,
@@ -405,11 +405,6 @@ impl TerrierSlice {
         }
         let side = bridge.dwarf_offsets();
         let centre = |p: Pos| [(p.x as f32 + 0.5) * CELL, (p.z as f32 + 0.5) * CELL];
-        // The cells (x, z) where the map shows a dwarf: no chat sign over them.
-        let taken: Vec<(i32, i32)> = (dwarves.iter())
-            .filter(|d| slice::visible_depth(world, level, d.pos).is_some())
-            .map(|d| (d.pos.x, d.pos.z))
-            .collect();
         let mut shown = Vec::new();
         for (i, d) in dwarves.iter().enumerate() {
             let (from, to, progress) = match bridge.shown_move_now(d) {
@@ -417,7 +412,6 @@ impl TerrierSlice {
                 None => (d.pos, d.pos, None),
             };
             let depth = [from, to].map(|p| slice::visible_depth(world, level, p));
-            let partner = (d.chatting_with()).and_then(|id| dwarves.get(id.0 as usize));
             let now = DwarfNow {
                 from: centre(from),
                 to: centre(to),
@@ -429,9 +423,7 @@ impl TerrierSlice {
                     let (dx, dz) = look.delta();
                     [dx as f32, dz as f32]
                 }),
-                partner: partner.map_or([0.0; 2], |p| centre(p.pos)),
-                crowded: partner
-                    .is_some_and(|p| taken.contains(&(d.pos.x, d.pos.z.min(p.pos.z) - 1))),
+                partner: d.chatting_with().map_or(i, |id| id.0 as usize),
             };
             let pose = self.fx.pose(i, &now, dt);
             if pose.alpha > 0.0 {
@@ -458,8 +450,11 @@ impl TerrierSlice {
                 }
             }
         }
-        // Sparks, dust and chat signs under the dwarves: they never hide one.
-        for b in self.fx.bits() {
+        // Sparks and dust under the dwarves, so they never hide one; chat signs over them, on the
+        // border between the two who chat.
+        let (signs, under): (Vec<_>, Vec<_>) =
+            (self.fx.bits()).partition(|b| lively::SIGN_GLYPHS.contains(&b.ch));
+        let draw_bit = |rs: &mut Gd<RenderingServer>, b: &lively::BitDraw| {
             let c = color(b.color).with_alpha(b.alpha);
             let at = Vector2::new(b.at[0], b.at[1]);
             if b.ch == '…' {
@@ -468,11 +463,14 @@ impl TerrierSlice {
                     let dot = at + Vector2::new(k * lively::DOTS_GAP * b.scale, 0.0);
                     rs.canvas_item_add_circle(item, dot, lively::DOTS_RADIUS * b.scale, c);
                 }
-                continue;
+                return;
             }
             let xf =
                 Transform2D::from_angle_scale_skew_origin(0.0, Vector2::splat(b.scale), 0.0, at);
-            draw_glyph_xf(&mut rs, item, font, origin, b.ch, xf, c);
+            draw_glyph_xf(rs, item, font, origin, b.ch, xf, c);
+        };
+        for b in &under {
+            draw_bit(&mut rs, b);
         }
         for &(_, _, pose, fg, _) in &shown {
             let [sx, sy] = pose.scale;
@@ -487,6 +485,9 @@ impl TerrierSlice {
                 let at = Vector2::new(pose.glyph[0], pose.glyph[1]);
                 glows.push((at, fg.with_alpha(1.0), DWARF_GLOW * pose.glow));
             }
+        }
+        for b in &signs {
+            draw_bit(&mut rs, b);
         }
     }
 

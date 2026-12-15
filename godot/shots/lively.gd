@@ -7,7 +7,7 @@ extends RefCounted
 ## and ramp down of unknown.gd, whose first swing finds the cavern three levels down, filmed on
 ## the cavern's level (32d: the wave). Then a group of 8 adjacent dwarves (32l, a new game,
 ## free time off). Then 50 dwarves on free time: the map's cost, plain against lively (printed),
-## two dwarves passing (32e: on edge), a chat (32f: lean, floating sign), dwarves on the level and
+## two dwarves passing (32e: on edge), a chat (32f: lean, sign between the two), dwarves on the level and
 ## one and two levels below (32j), a north-south chat face to face (32k), the glow close up, plain
 ## and lively frames alternated, game time stopped (32g), and the scanlines (32h: a corner and the
 ## centre). F6 must switch the look, F7 the scanlines. Fails when an effect does not happen in

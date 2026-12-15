@@ -161,10 +161,11 @@ with nothing going on, is drawn exactly as in the plain look, still. The state a
   of their width at the full offset, then regain their shape.
 - Chat: each leans the way the sim has him look (moved 0.7 units, eased in and out; looking east
   or west slanted 0.3 rad, north or south 18 % taller), so face to face they lean in, side by
-  side the same way; a `…` (three round dots: the font's are square) or `♪` floats up over the
-  pair (1.3 s, rising 5 units), 0.3 to 1.2 s into the chat, then every 2.2 to 4.5 s, except
-  while another dwarf stands in the cell over the pair. Signs, sparks and dust are drawn under
-  the dwarves, so they never hide one.
+  side the same way. Each pair shows one sign, a `…` (three round dots: the font's are square)
+  or `♪` at half size, on the border between the two (halfway between where both are drawn, a north–south pair's a little east, clear of the rims), so
+  it shows who talks to whom and never lies on a third dwarf's cell; it fades in and out over
+  1.3 s, 0.3 to 1.2 s into the chat, then every 2.2 to 4.5 s, drawn over the dwarves. Sparks
+  and dust are drawn under the dwarves, so they never hide one.
 - Dig sparks: on each hit, 4 sparks (`·`, `'`, `*`, the block's colour whitened) fly from the
   struck face out to either side of the digger, arc and fall (gone in under 0.7 s); on the break 7,
   with the cell's flash (`dig_feel.gd`) and a `░` dust puff of 5 that shows 0.2 s later, as the
