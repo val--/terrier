@@ -1,6 +1,8 @@
 //! The simulation: world + dwarves + the colony's task list, advanced one fixed tick at a time.
-//! Orders, the task list and assignment are in `tasks`, the trap rule in `trap`, saves in `save`.
+//! Orders, the task list and assignment are in `tasks`, the trap rule in `trap`, what a dwarf
+//! with no task does in `free_time`, saves in `save`.
 
+mod free_time;
 mod save;
 mod tasks;
 mod trap;
@@ -15,6 +17,8 @@ use crate::path::{MoveKind, Reach, feet_position, move_between, moves, standing_
 use crate::world::{Block, ChunkPos, Pos, World};
 use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
 
+pub use free_time::Pastime;
+use free_time::{Doing, FreeTime};
 pub use save::{LoadError, SAVE_FORMAT};
 use tasks::check_blocks;
 pub use tasks::{DigError, OrderKind, Priority, Task, dig_spots, order_spots};
@@ -132,6 +136,12 @@ pub enum Why {
     },
     /// The block's last hit is held: a dwarf stands on it.
     Waiting { order: OrderId },
+    /// No task for him: free time (see `free_time`). `out_of_reach`: free tasks wait, but he has
+    /// no free spot to work any of them from.
+    FreeTime {
+        pastime: Pastime,
+        out_of_reach: bool,
+    },
 }
 
 impl fmt::Display for Why {
@@ -152,6 +162,21 @@ impl fmt::Display for Why {
                 priority.level()
             ),
             Why::Waiting { .. } => f.write_str("attend qu'un nain s'écarte du bloc"),
+            Why::FreeTime {
+                pastime,
+                out_of_reach,
+            } => {
+                match pastime {
+                    Pastime::Wander => f.write_str("se promène")?,
+                    Pastime::Join(with) => write!(f, "va bavarder avec le nain {}", with.0)?,
+                    Pastime::Chat(with) => write!(f, "bavarde avec le nain {}", with.0)?,
+                    Pastime::Rest => f.write_str("se repose")?,
+                }
+                if out_of_reach {
+                    f.write_str(" (aucune tâche accessible)")?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -168,6 +193,9 @@ pub struct Dwarf {
     step: Option<Step>,
     job: Option<DigJob>,
     idle: Idle,
+    /// What he does with no job, if anything; never set with a job. Not written when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    doing: Option<Doing>,
 }
 
 impl Dwarf {
@@ -201,6 +229,12 @@ impl Dwarf {
     /// What he does now and why.
     pub fn why(&self) -> Why {
         let Some(job) = &self.job else {
+            if let Some(doing) = &self.doing {
+                return Why::FreeTime {
+                    pastime: doing.pastime(),
+                    out_of_reach: self.idle == Idle::NoneReachable,
+                };
+            }
             return match self.idle {
                 Idle::NoTask => Why::NoTask,
                 Idle::NoneReachable => Why::NoneReachable,
@@ -215,6 +249,19 @@ impl Dwarf {
                 distance: job.distance,
                 digging: matches!(stage, DigStage::Digging { .. }),
             },
+        }
+    }
+
+    /// What he does on free time, if he is on it.
+    pub fn pastime(&self) -> Option<Pastime> {
+        self.doing.as_ref().map(Doing::pastime)
+    }
+
+    /// The dwarf he chats with, if he does.
+    pub fn chatting_with(&self) -> Option<DwarfId> {
+        match self.pastime() {
+            Some(Pastime::Chat(with)) => Some(with),
+            _ => None,
         }
     }
 
@@ -276,6 +323,8 @@ pub enum Event {
         dwarf: DwarfId,
         order: OrderId,
     },
+    /// Two free dwarves next to each other started chatting; `a` began it.
+    ChatStarted { a: DwarfId, b: DwarfId },
 }
 
 /// A block that changed: dug out (to air) or carved (a cube to a ramp of the same material).
@@ -316,6 +365,8 @@ pub struct Sim {
     /// Every task not done or failed yet, reserved or not, oldest first.
     tasks: Vec<Task>,
     next_order: u64,
+    /// Free time's setting, random stream and chat counts. The last field saved.
+    free: FreeTime,
     /// `reaches()` as assignment last used it, kept while it holds (`reaches_hold`); dropped when
     /// the world changes. Not saved.
     #[serde(skip)]
@@ -370,9 +421,11 @@ impl Sim {
                     step: None,
                     job: None,
                     idle: Idle::NoTask,
+                    doing: None,
                 }
             })
             .collect();
+        let home = *spawns.first().expect("a colony needs a dwarf");
         let known = Known::at_start(&world, spawns);
         Self {
             seed,
@@ -383,6 +436,7 @@ impl Sim {
             dwarves,
             tasks: Vec::new(),
             next_order: 0,
+            free: FreeTime::new(seed, home),
             reach_cache: ReachCache::default(),
         }
     }
@@ -453,7 +507,8 @@ impl Sim {
         self.reach_cache.0 = Some(reaches);
     }
 
-    /// Advances one fixed tick: idle dwarves take tasks, then each dwarf moves or works.
+    /// Advances one fixed tick: idle dwarves take tasks, then each dwarf moves, works or spends
+    /// his free time.
     pub fn tick(&mut self) -> TickReport {
         self.tick += 1;
         let mut report = TickReport {
@@ -492,7 +547,7 @@ impl Sim {
     }
 
     /// An idle dwarf on a block a task changes steps off it, so its digger never waits on him
-    /// for long. He stays when every move leads onto such a block too.
+    /// for long; that ends his free time. He stays when every move leads onto such a block too.
     fn step_aside(&mut self, i: usize) {
         if self.tasks.is_empty() {
             return;
@@ -503,7 +558,9 @@ impl Sim {
         if !on_task(at) {
             return;
         }
-        if let Some((to, kind)) = moves(&self.world, at).find(|&(q, _)| !on_task(q)) {
+        let off = moves(&self.world, at).find(|&(q, _)| !on_task(q));
+        if let Some((to, kind)) = off {
+            self.end_free_time(i);
             let dwarf = &mut self.dwarves[i];
             dwarf.step = Some(Step {
                 to,
@@ -524,10 +581,17 @@ impl Sim {
             }
             dwarf.pos = step.to;
             dwarf.step = None;
+            // Between two cells of a free-time walk, work comes first, as for an idle dwarf.
+            if dwarf.doing.is_some() {
+                self.assign_among(vec![i], report);
+            }
         }
 
         let Some(mut job) = self.dwarves[i].job.take() else {
             self.step_aside(i);
+            if self.free.on() && self.dwarves[i].step.is_none() {
+                self.update_free_time(i, report);
+            }
             return;
         };
         let (id, pos) = (self.dwarves[i].id, self.dwarves[i].pos);

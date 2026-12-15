@@ -414,7 +414,9 @@ fn a_one_block_hole_never_traps_the_dwarf() {
 fn each_move_kind_takes_its_own_number_of_ticks() {
     // Up the ramp to dig a floor block on the upper level, then a climb down and back up to dig
     // one in a pit.
+    // The moves of the work alone: free time off, so the dwarf stands still once done.
     let mut sim = Sim::with_world(1, ramp_world(0), &[Pos::new(3, 3, 0)]);
+    sim.set_free_time(false);
     sim.order_dig(Pos::new(9, 3, 0)).unwrap(); // stands at (8, 4, 0) to dig it
     let log = move_log(&mut sim, 200);
     let expect = |kind: MoveKind| kind.ticks() as u64;
@@ -435,6 +437,7 @@ fn each_move_kind_takes_its_own_number_of_ticks() {
     w.set(Pos::new(10, 3, 10), BlockKind::Air); // a pit, floor at y = 3
     w.set(Pos::new(11, 3, 10), BlockKind::Air);
     let mut sim = Sim::with_world(1, w, &[Pos::new(8, 4, 10)]);
+    sim.set_free_time(false);
     sim.order_dig(Pos::new(11, 2, 10)).unwrap(); // its floor, dug from inside the pit
     let log = move_log(&mut sim, 300);
     let seen: Vec<(MoveKind, u64)> = log.iter().map(|m| (m.0, m.3)).collect();

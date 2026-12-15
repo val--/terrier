@@ -9,6 +9,8 @@ extends Node
 ## 24-26), walks over ramps and climbs (moves.gd, 20-23), follow mode (follow.gd, 27), the
 ## order tools carving a staircase and a tunnel (carve.gd, 28), then the level cut on them, with
 ## picks through it, a refused trap order and the 2D map on the same level (levels.gd, 29).
+## Those scenarios film work with free time off (the dwarf stays where his work left him); last,
+## a new game with 3 dwarves on free time, two of them chatting on the 2D map (free_time.gd, 30).
 ## Before all of them, on the untouched world, the readability of the level cut in each cut style
 ## (readability.gd, 00); with `--cut-style-sheets=<dir>`, after them, the cut style comparison
 ## scenes (cut_styles.gd). With `--ramp-preview-shots=<dir>`, only the ramp review shots
@@ -73,6 +75,9 @@ func _run() -> void:
 	if not unknown_dir.is_empty():
 		DirAccess.make_dir_recursive_absolute(unknown_dir)
 		scenarios = [load("res://shots/unknown.gd")]
+	if ramp_dir.is_empty() and unknown_dir.is_empty():
+		scenarios.append(load("res://shots/free_time.gd"))  # a new game: after every other one
+	main.sim.set_free_time(false)
 	for scenario in scenarios:
 		var s: RefCounted = scenario.new(kit)
 		_kept.append(s)

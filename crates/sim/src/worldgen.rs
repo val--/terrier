@@ -4,6 +4,8 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use serde::{Deserialize, Serialize};
+
 use crate::path::moves;
 
 use crate::world::{BlockKind, Dir, HORIZONTAL, ObjectKind, Pos, World};
@@ -11,7 +13,7 @@ use crate::world::{BlockKind, Dir, HORIZONTAL, ObjectKind, Pos, World};
 pub const DEFAULT_SIZE: Pos = Pos::new(48, 24, 48);
 
 /// SplitMix64: tiny, fast, and stable across crate versions, so saves and tests stay reproducible.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rng(u64);
 
 impl Rng {

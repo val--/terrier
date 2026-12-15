@@ -413,10 +413,18 @@ impl Sim {
     /// cost would take a path search per pair. It never exceeds the walk in moves (a move changes
     /// x + z by one and y by at most one) and ignores detours; only the pair taken pays for a
     /// path.
+    ///
+    /// A dwarf on free time counts as idle, and taking a task ends it (and his partner's chat).
     pub(super) fn assign(&mut self, report: &mut TickReport) {
         let idle: Vec<usize> = (0..self.dwarves.len())
             .filter(|&i| self.dwarves[i].job.is_none() && self.dwarves[i].step.is_none())
             .collect();
+        self.assign_among(idle, report);
+    }
+
+    /// `assign` over the dwarves `idle` only, all without a job or a move under way: a walk on
+    /// free time asks between two cells.
+    pub(super) fn assign_among(&mut self, idle: Vec<usize>, report: &mut TickReport) {
         if idle.is_empty() {
             return;
         }
@@ -450,6 +458,7 @@ impl Sim {
                 Ok(path) => {
                     busy[i] = true;
                     settled.insert(order);
+                    self.end_free_time(i);
                     let dwarf = &mut self.dwarves[i];
                     report.events.push(Event::OrderStarted {
                         order,

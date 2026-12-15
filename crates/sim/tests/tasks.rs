@@ -63,7 +63,9 @@ fn started(evs: &[Event]) -> Vec<(OrderId, DwarfId)> {
 
 #[test]
 fn a_task_is_reserved_by_one_dwarf_the_nearest() {
+    // Free time off in the tests of work rules where a dwarf without a task must stay put.
     let mut sim = Sim::with_world(1, rock_world(2), &[Pos::new(2, 3, 2), Pos::new(12, 3, 2)]);
+    sim.set_free_time(false);
     let order = sim.order_dig(Pos::new(10, 2, 2)).unwrap();
     assert_eq!(sim.reserved_by(order), None);
     let first = sim.tick();
@@ -140,6 +142,7 @@ fn each_task_goes_to_its_nearest_idle_dwarf() {
 #[test]
 fn a_task_out_of_a_dwarfs_reach_goes_to_one_who_can_reach_it() {
     let mut sim = Sim::with_world(1, island_world(), &[Pos::new(12, 3, 2), ISLAND]);
+    sim.set_free_time(false);
     // Both nearer the island dwarf, who cannot get down.
     let a = sim.order_dig(Pos::new(4, 2, 2)).unwrap();
     let b = sim.order_dig(Pos::new(5, 2, 5)).unwrap();
@@ -158,6 +161,7 @@ fn a_task_out_of_a_dwarfs_reach_goes_to_one_who_can_reach_it() {
 #[test]
 fn a_dwarf_who_can_no_longer_reach_his_task_releases_it() {
     let mut sim = Sim::with_world(1, island_world(), &[Pos::new(9, 3, 2), Pos::new(14, 3, 9)]);
+    sim.set_free_time(false);
     let order = sim.order_dig(Pos::new(12, 2, 2)).unwrap();
     sim.tick();
     assert_eq!(sim.reserved_by(order), Some(DwarfId(0)));
@@ -228,6 +232,7 @@ fn the_last_hit_waits_until_no_dwarf_stands_on_the_block() {
     // The island dwarf stands on the grass block dug from below; he cannot take the task, so he
     // steps off onto PEAK (a 20-tick climb), and the digger holds his last hit until he is off.
     let mut sim = Sim::with_world(1, island_world(), &[Pos::new(4, 3, 2), ISLAND]);
+    sim.set_free_time(false);
     let order = sim.order_dig(PILLAR_TOP).unwrap();
     let mut waited = false;
     for _ in 0..60 {
@@ -384,31 +389,54 @@ fn mixed_orders(sim: &mut Sim, n: usize) -> Vec<OrderId> {
     given
 }
 
-/// The assignment rework (a shortcut for the trap rule, cached reach and per-pass world copies)
-/// changes no outcome: these scripted games end in the state and events recorded at bbfb32d,
-/// before it. A deliberate change to what dwarves do updates the hashes.
-#[test]
-fn assignment_outcomes_match_the_recorded_ones() {
-    let play = |seed: u64, dwarves: usize| {
-        let mut sim = Sim::with_dwarves(seed, dwarves);
-        let mut h = 0xcbf2_9ce4_8422_2325;
-        for t in 0..500 {
-            if t == 0 || t == 200 {
-                let ids = mixed_orders(&mut sim, 2 * dwarves + 4);
-                if t == 200 {
-                    for id in ids.iter().step_by(3) {
-                        sim.set_priority(*id, Priority::MOST);
-                    }
+/// One scripted game: mixed orders at ticks 0 and 200, a third of the second batch made most
+/// urgent, 500 ticks. The hash of every event and of the final save.
+fn scripted_game(seed: u64, dwarves: usize, free_time: bool) -> u64 {
+    let mut sim = Sim::with_dwarves(seed, dwarves);
+    sim.set_free_time(free_time);
+    let mut h = 0xcbf2_9ce4_8422_2325;
+    for t in 0..500 {
+        if t == 0 || t == 200 {
+            let ids = mixed_orders(&mut sim, 2 * dwarves + 4);
+            if t == 200 {
+                for id in ids.iter().step_by(3) {
+                    sim.set_priority(*id, Priority::MOST);
                 }
             }
-            for e in sim.tick().events {
-                h = fnv(format!("{t} {e:?}\n").as_bytes(), h);
-            }
         }
-        fnv(sim.save_json().as_bytes(), h)
-    };
-    let cases = [(1, 1), (7, 3), (42, 3), (5, 12), (42, 20), (99, 50)];
-    let got: Vec<u64> = cases.iter().map(|&(s, n)| play(s, n)).collect();
+        for e in sim.tick().events {
+            h = fnv(format!("{t} {e:?}\n").as_bytes(), h);
+        }
+    }
+    let save = sim.save_json();
+    fnv(
+        if free_time { save } else { as_format_5(&save) }.as_bytes(),
+        h,
+    )
+}
+
+/// A save of a sim with free time off as format 5 wrote it: the same text but for the format
+/// number and free time's own state, saved last (a dwarf with no free time has no `doing`).
+fn as_format_5(save: &str) -> String {
+    let body = save
+        .strip_prefix(r#"{"format":6,"#)
+        .expect("a format 6 save");
+    let free = body.rfind(r#","free":"#).expect("free time is saved");
+    assert!(body.ends_with("}}") && !body[free..].contains(r#""doing""#));
+    format!(r#"{{"format":5,{}}}}}"#, &body[..free])
+}
+
+const SCRIPTED: [(u64, usize); 6] = [(1, 1), (7, 3), (42, 3), (5, 12), (42, 20), (99, 50)];
+
+/// Work logic is what it was before free time: with free time off, these scripted games end in
+/// the state and events recorded at bbfb32d (unchanged since: the assignment rework that came
+/// after it changed no outcome). Never update these: they pin the work rules.
+#[test]
+fn with_free_time_off_assignment_outcomes_match_the_ones_recorded_before_it() {
+    let got: Vec<u64> = SCRIPTED
+        .iter()
+        .map(|&(s, n)| scripted_game(s, n, false))
+        .collect();
     let recorded: [u64; 6] = [
         0x0bc4_2dba_db4d_81e6,
         0x8c2c_8862_3e36_f38c,
@@ -416,6 +444,25 @@ fn assignment_outcomes_match_the_recorded_ones() {
         0xfe14_4355_dd11_bec9,
         0x9d45_9eea_3ff8_77cc,
         0x70f9_62b8_a34b_d3d0,
+    ];
+    assert_eq!(got, recorded, "{got:#x?}");
+}
+
+/// The same games with free time on (the game's setting), recorded when free time came. A
+/// deliberate change to what dwarves do updates the hashes.
+#[test]
+fn assignment_outcomes_match_the_recorded_ones() {
+    let got: Vec<u64> = SCRIPTED
+        .iter()
+        .map(|&(s, n)| scripted_game(s, n, true))
+        .collect();
+    let recorded: [u64; 6] = [
+        0x1d7e_acf7_bb5e_cd8b,
+        0xf716_9ad9_f931_552a,
+        0xb3b2_d755_b365_93c2,
+        0x0a06_7535_39da_9d76,
+        0xb550_f3b4_e639_a54f,
+        0x0f91_4462_1ca0_b1f3,
     ];
     assert_eq!(got, recorded, "{got:#x?}");
 }

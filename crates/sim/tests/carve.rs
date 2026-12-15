@@ -410,7 +410,11 @@ fn saves_keep_ramp_orders_and_jobs_and_continue_identically() {
         "saved mid-dig"
     );
     let json = sim.save_json();
-    assert!(json.contains("\"format\":5") && json.contains("RampUp") && json.contains("RampDown"));
+    assert!(
+        json.contains(&format!("\"format\":{SAVE_FORMAT}"))
+            && json.contains("RampUp")
+            && json.contains("RampDown")
+    );
     let mut loaded = Sim::load_json(&json).unwrap();
     assert_eq!(loaded, sim);
     assert_eq!(loaded.save_json(), json);

@@ -14,8 +14,9 @@ use std::collections::BTreeSet;
 use godot::prelude::*;
 use terrier_sim::path::standing_position;
 use terrier_sim::{
-    Activity, BlockChange, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, Event,
-    FixedClock, MoveKind, Movement, ObjectKind, OrderKind, Pos, STEP_TICKS, Sim, World,
+    Activity, BlockChange, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId,
+    Event, FixedClock, MoveKind, Movement, ObjectKind, OrderKind, Pastime, Pos, STEP_TICKS, Sim,
+    Why, World,
 };
 
 use crate::dig_check::DigCheckCache;
@@ -102,7 +103,8 @@ impl TerrierSim {
     }
 
     /// Runs the ticks due for `delta` seconds and returns their events as dictionaries with a
-    /// `type` key: `dig_hit`, `order_completed`, `order_failed`, `cavern_found` (`at`, `blocks`). A `dig_hit` also says how to
+    /// `type` key: `dig_hit`, `order_completed`, `order_failed`, `cavern_found` (`at`, `blocks`),
+    /// `chat_started` (dwarves `a` and `b`, `a_name`, `b_name`). A `dig_hit` also says how to
     /// show it: the struck `face` (outward normal), the block's `kind` and its side and top
     /// `color` / `top_color` (sRGB), known even when that hit broke the block.
     #[func]
@@ -124,6 +126,13 @@ impl TerrierSim {
             self.update_facing();
         }
         out
+    }
+
+    /// Free time on (the game's default) or off: off, dwarves with no task stand still (the
+    /// scripted shots of work).
+    #[func]
+    fn set_free_time(&mut self, on: bool) {
+        self.sim.set_free_time(on);
     }
 
     /// Gives a dig order. Returns an empty string on success, else the reason it was refused.
@@ -404,6 +413,30 @@ impl TerrierSim {
             .map_or(Vector3::ZERO, |d| self.facing[d.id.0 as usize])
     }
 
+    /// The first dwarf standing on `block` (in the cell above it, or in it when it is a ramp),
+    /// -1 when there is none: the hovered dwarf.
+    #[func]
+    fn dwarf_on(&self, block: Vector3i) -> i64 {
+        let block = Pos::new(block.x, block.y, block.z);
+        (self.sim.dwarves().iter())
+            .find(|d| d.pos == block.up() || d.pos == block)
+            .map_or(-1, |d| d.id.0 as i64)
+    }
+
+    /// "Name: what he does and why", for the hover.
+    #[func]
+    fn dwarf_why(&self, index: i64) -> GString {
+        self.dwarf(index).map_or_else(GString::new, |d| {
+            GString::from(format!("{}: {}", d.name, self.why_text(d.why())).as_str())
+        })
+    }
+
+    /// The dwarf he chats with, -1 when he does not chat.
+    #[func]
+    fn dwarf_chat_partner(&self, index: i64) -> i64 {
+        (self.dwarf(index).and_then(Dwarf::chatting_with)).map_or(-1, |id| id.0 as i64)
+    }
+
     #[func]
     fn dwarf_activity(&self, index: i64) -> GString {
         let Some(d) = self.dwarf(index) else {
@@ -563,6 +596,43 @@ impl TerrierSim {
         d
     }
 
+    /// `why` in the HUD's words.
+    fn why_text(&self, why: Why) -> String {
+        let name = |id: DwarfId| self.sim.dwarves()[id.0 as usize].name.as_str();
+        match why {
+            Why::NoTask => "idle, no task".to_owned(),
+            Why::NoneReachable => "idle, no task he can reach".to_owned(),
+            Why::StepAside => "stepping off a block to be dug".to_owned(),
+            Why::Task {
+                priority,
+                distance,
+                digging,
+                ..
+            } => format!(
+                "{} (priority {}, the nearest: {distance} blocks)",
+                if digging { "digging" } else { "going to dig" },
+                priority.level()
+            ),
+            Why::Waiting { .. } => "waiting for a dwarf to step off the block".to_owned(),
+            Why::FreeTime {
+                pastime,
+                out_of_reach,
+            } => {
+                let what = match pastime {
+                    Pastime::Wander => "wandering".to_owned(),
+                    Pastime::Join(with) => format!("going to chat with {}", name(with)),
+                    Pastime::Chat(with) => format!("chatting with {}", name(with)),
+                    Pastime::Rest => "resting".to_owned(),
+                };
+                if out_of_reach {
+                    what + " (no task he can reach)"
+                } else {
+                    what
+                }
+            }
+        }
+    }
+
     /// Changes whenever a block changes.
     pub fn world_version(&self) -> u64 {
         self.world_version
@@ -580,16 +650,18 @@ impl TerrierSim {
 
     fn update_facing(&mut self) {
         let world = self.sim.world();
-        for (i, d) in self.sim.dwarves().iter().enumerate() {
+        let dwarves = self.sim.dwarves();
+        for (i, d) in dwarves.iter().enumerate() {
             let cur = d.visual_pos(world);
-            let look = match (d.job_target(), d.movement()) {
-                (Some(t), _) if d.activity() == Activity::Digging => {
-                    floor_centre(t) - Vector3::new(cur[0], cur[1], cur[2])
-                }
+            let v3 = |p: [f32; 3]| Vector3::new(p[0], p[1], p[2]);
+            let look = match (d.job_target(), d.movement(), d.chatting_with()) {
+                (Some(t), _, _) if d.activity() == Activity::Digging => floor_centre(t) - v3(cur),
                 // Along the move under way; standing, the last facing stays.
-                (_, Some(m)) => {
+                (_, Some(m), _) => {
                     Vector3::new((m.to.x - m.from.x) as f32, 0.0, (m.to.z - m.from.z) as f32)
                 }
+                // Chatting: towards the other.
+                (_, None, Some(with)) => v3(dwarves[with.0 as usize].visual_pos(world)) - v3(cur),
                 _ => Vector3::ZERO,
             };
             let flat = Vector3::new(look.x, 0.0, look.z);
@@ -678,6 +750,16 @@ fn event_dict(event: &Event, sim: &Sim, changed: &[BlockChange]) -> Option<VarDi
             ("at", to_v3i(at).to_variant()),
             ("blocks", (blocks as i64).to_variant()),
         ]),
+        Event::ChatStarted { a, b } => {
+            let name = |id: DwarfId| sim.dwarves()[id.0 as usize].name.to_variant();
+            dict(&[
+                ("type", "chat_started".to_variant()),
+                ("a", (a.0 as i64).to_variant()),
+                ("b", (b.0 as i64).to_variant()),
+                ("a_name", name(a)),
+                ("b_name", name(b)),
+            ])
+        }
         Event::OrderStarted { .. } | Event::TaskReleased { .. } => {
             return None;
         }

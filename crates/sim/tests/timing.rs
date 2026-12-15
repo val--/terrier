@@ -131,3 +131,34 @@ fn crowd_tick_timing_200_orders() {
 fn crowd_tick_timing_50_orders() {
     crowd_tick_timing(50, 50);
 }
+
+/// 50 dwarves and no order: all of them on free time (wandering, joining, chatting, resting)
+/// for 600 ticks, the first one included, where every dwarf chooses at once.
+#[test]
+#[ignore = "timing, run on demand"]
+fn free_time_tick_timing_50_dwarves() {
+    let mut sim = Sim::with_dwarves(42, 50);
+    let mut chats = 0;
+    let ticks: Vec<Duration> = (0..600)
+        .map(|_| {
+            let start = Instant::now();
+            let report = sim.tick();
+            let took = start.elapsed();
+            chats += (report.events.iter())
+                .filter(|e| matches!(e, Event::ChatStarted { .. }))
+                .count();
+            took
+        })
+        .collect();
+    let moving = sim
+        .dwarves()
+        .iter()
+        .filter(|d| d.movement().is_some())
+        .count();
+    let slowest = (0..ticks.len()).max_by_key(|&t| ticks[t]).unwrap_or(0);
+    println!(
+        "free time: {chats} chats started, {moving} dwarves walking at the end, slowest tick {}",
+        slowest + 1
+    );
+    report("tick with 50 dwarves on free time", ticks);
+}

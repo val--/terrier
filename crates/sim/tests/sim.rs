@@ -157,7 +157,9 @@ fn climbing_needs_headroom_and_objects_block() {
 
 #[test]
 fn dig_order_walks_digs_in_discrete_hits_and_removes_the_block() {
+    // Free time off: once done, he stays where he dug.
     let mut sim = flat_sim();
+    sim.set_free_time(false);
     let target = Pos::new(8, 2, 2); // floor block 6 cells east
     let order = sim.order_dig(target).unwrap();
     let mut activities = vec![sim.dwarves()[0].activity()];

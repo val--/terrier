@@ -313,7 +313,9 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
 - Ticks, 600 per case:
   `tick_timing` (3 dwarves, 10 dig orders) 0.006 ms on average (max 0.56);
   `crowd_tick_timing_50_orders` (50 dwarves, 50 orders) 0.030 ms (p99 0.55, max 1.6);
-  `crowd_tick_timing_200_orders` (50 dwarves, 200 orders) 0.19 ms (p99 1.3, max 2.7).
+  `crowd_tick_timing_200_orders` (50 dwarves, 200 orders) 0.19 ms (p99 1.3, max 2.7);
+  `free_time_tick_timing_50_dwarves` (50 dwarves, no order, all on free time) 0.013 ms (p99 0.07,
+  max 0.6 to 0.8 on the first tick, where all 50 choose at once).
 
 The Compatibility renderer (`--rendering-method gl_compatibility`) runs but looks washed out until its colours
 are tuned.
@@ -360,7 +362,10 @@ floor hovered through the cut and dug down (`29d`), one level lower the hole wit
 who is above the cut (`29e`), digging out the staircase's last ramp refused as a trap with its
 message (`29f`), the map on the same level (`29g`) with a ramp preview (`29h`), a ramp up carved
 at the tunnel's end (`29i` preview, `29j`, `29k` from the level above), follow mode taking the
-level to the dwarf (`29l`), then L back to the whole world:
+level to the dwarf (`29l`), then L back to the whole world. Those scenarios film work with free
+time off; the last one (`shots/free_time.gd`) starts a new game with 3 dwarves on free time and
+shoots the 2D map while two of them chat, the journal telling it and the cursor on one of them
+(`30_map_free_time_chat`), failing unless a chat starts and the journal and the hover line say so:
 
 ```sh
 tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots"
@@ -1119,8 +1124,23 @@ Not in the sim yet. The two parts have different owners:
   spot on a block another task changes is not free. Nobody stands on a block when it goes: the
   digger holds the last hit while a dwarf stands on it or moves onto it, and an idle dwarf on such
   a block steps off. `Dwarf::why` says what he does and why, as data with a French line
-  (`creuse (priorité 4, la plus proche : 3 blocs)`, `inactif : aucune tâche accessible`); the view
-  does not show it yet. Same seed and same orders at the same ticks give the same state.
+  (`creuse (priorité 4, la plus proche : 3 blocs)`, `inactif : aucune tâche accessible`); the
+  hover shows it in English under the level line (`Brokk: chatting with Dagna`). Same seed and
+  same orders at the same ticks give the same state.
+- Free time (`crates/sim/src/sim/free_time.rs`, its tuning in the constants at its top). A dwarf
+  chooses, in order: work (assignment, unchanged, always first: it takes a resting or chatting
+  dwarf at once, a walking one between two cells), urgent needs (none yet: sleep and hunger will
+  be more kinds of `Doing`, chosen before free time), then free time, drawn with weights among
+  what he can do: wander (4: a walk of up to 6 moves to a known cell, by the pathing's own moves,
+  ending within 8 cells of another dwarf, or of the colony's start for a dwarf alone, then a
+  pause of 2 to 5 s), join (2: walk next to a free dwarf within 6 cells; a chat starts there),
+  chat (3: with a free dwarf one move away, both standing for 4 to 8 s; `Event::ChatStarted`)
+  and rest (3: 3 to 8 s). Taking a task ends a chat for both. Every draw comes from free time's
+  own random stream of the seed. `Sim::chats_between` counts the chats of each pair (nothing
+  reads it yet). `Sim::set_free_time(false)` gives the game as it was before free time: a test
+  checks that the scripted games recorded before it still end the same (`tests/tasks.rs`). The
+  HUD's journal (bottom right) shows the last 6 lines: discoveries, and chats, one line per pair
+  a minute at most; chatting dwarves face each other in 3D.
 - The hidden underground (`crates/sim/src/known.rs`). The colony, not each dwarf, knows a block
   or not (`Sim::known`, one bit per block). A block is open when it is not a full cube. At the
   start it knows the open space joined to the sky or to a dwarf, and the 26 blocks around each of
@@ -1144,10 +1164,13 @@ Not in the sim yet. The two parts have different owners:
   world's sides and above the bedrock layer, so none is known at the start. Seed 42: 8 caverns,
   1 332 blocks, one just south-east of the spawn, 3 levels under the meadow.
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 5 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  format 6 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction; what the colony knows, `known`, a bitset of
-  64-bit words; the dwarves, each with his name and job; the task list with priorities; the move
-  in progress is saved with its kind and elapsed ticks; the world as known is rebuilt on load).
-  Older formats are refused with `UnsupportedFormat`, as are air ramps, ramps on nothing, a known
-  bitset of the wrong size, a job whose task is missing and a task reserved twice. `TickReport.changed_blocks` gives each change as the block before and
+  64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
+  none); the task list with priorities; the move in progress is saved with its kind and elapsed
+  ticks; free time's setting, random stream, the colony's start and the chats per pair under
+  `free`; the world as known is rebuilt on load). Older formats are refused with
+  `UnsupportedFormat`, as are air ramps, ramps on nothing, a known bitset of the wrong size, a job
+  whose task is missing, a task reserved twice, and free time out of its bounds (a chat not
+  answered, a duration or a walk out of range, free time with a job). `TickReport.changed_blocks` gives each change as the block before and
   after, so a carved ramp reports its material and shape.

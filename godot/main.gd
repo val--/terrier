@@ -45,6 +45,10 @@ const CUT_STYLES := {
 }
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := Color(0.08, 0.1, 0.13)
+## The journal, bottom right: its last lines, and the ticks (one minute of game time) before a
+## pair of dwarves' next chat gets a line again.
+const JOURNAL_LINES := 6
+const CHAT_LINE_GAP_TICKS := 600
 
 ## One view per sim dwarf, by index. The first is `dwarf`: the camera follows him (F).
 var dwarves: Array[DwarfView] = []
@@ -79,6 +83,12 @@ var _wedge_key := []
 var _tools: Array = []
 ## The order markers under $Markers, by what they show (_refresh_markers).
 var _markers := {}
+## The journal panel and its text (_journal), and by pair of dwarves ("a-b", lower index first)
+## the tick of the last chat it told.
+var journal: PanelContainer
+var journal_text: Label
+var _journal_lines: Array[String] = []
+var _chat_told := {}
 
 
 func _ready() -> void:
@@ -138,6 +148,7 @@ func _ready() -> void:
 	_tools = sim.tool_info()
 	_build_tool_hud()
 	_build_map_legend()
+	_build_journal()
 	gauge = LevelGauge.new()
 	gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$HUD.add_child(gauge)
@@ -210,6 +221,12 @@ func _process(delta: float) -> void:
 				marks_changed = true
 			"cavern_found":
 				_say("Discovery: a cavern (%d blocks)" % e.blocks, true)
+				_journal("Discovery: a cavern (%d blocks)" % e.blocks)
+			"chat_started":
+				var pair := "%d-%d" % [mini(e.a, e.b), maxi(e.a, e.b)]
+				if sim.tick_count() - _chat_told.get(pair, -CHAT_LINE_GAP_TICKS) >= CHAT_LINE_GAP_TICKS:
+					_chat_told[pair] = sim.tick_count()
+					_journal("%s and %s are chatting" % [e.a_name, e.b_name])
 	if marks_changed:
 		_refresh_markers()
 	if not view_2d:
@@ -222,10 +239,22 @@ func _process(delta: float) -> void:
 	start = Time.get_ticks_usec()
 	_update_hover(get_viewport().get_mouse_position())
 	hover_usec = Time.get_ticks_usec() - start
+	# A hovered dwarf: what he does and why, under the level line (alone in 3D without the cut).
+	var who := ""
+	if hover.get("hit", false):
+		var index: int = sim.dwarf_on(hover.block)
+		if index >= 0:
+			who = sim.dwarf_why(index)
+	var lines: Array[String] = []
 	if view_2d:
-		level_label.text = _level_text()
+		lines.append(_level_text())
 	elif _level_cut():
-		level_label.text = _level_cut_text()
+		lines.append(_level_cut_text())
+	if not who.is_empty():
+		lines.append(who)
+	level_label.visible = not lines.is_empty()
+	if level_label.visible:
+		level_label.text = "\n".join(lines)
 	_layout_hud()
 	_update_gauge()
 	_refused_flash = maxf(0.0, _refused_flash - delta)
@@ -378,6 +407,9 @@ func _layout_hud() -> void:
 	message.position = Vector2((view.x - message.size.x) / 2.0, view.y - 24.0 - message.size.y)
 	map_legend.size = Vector2.ZERO
 	map_legend.position = Vector2(view.x - map_legend.size.x - 12.0, help.position.y + help.size.y + 8.0)
+	journal.visible = not _journal_lines.is_empty()
+	journal.size = Vector2.ZERO
+	journal.position = view - journal.size - Vector2(12.0, 64.0)
 
 
 func _update_gauge() -> void:
@@ -647,6 +679,32 @@ func _build_map_legend() -> void:
 		row.add_child(label)
 		rows.add_child(row)
 	$HUD.add_child(map_legend)
+
+
+## The journal, bottom right: the last JOURNAL_LINES lines told (_journal), oldest first.
+func _build_journal() -> void:
+	journal = PanelContainer.new()
+	journal.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = HUD_PANEL
+	panel.bg_color.a = 0.85
+	panel.set_corner_radius_all(6)
+	panel.set_content_margin_all(8.0)
+	journal.add_theme_stylebox_override("panel", panel)
+	journal_text = Label.new()
+	journal_text.add_theme_font_size_override("font_size", 14)
+	journal_text.add_theme_color_override("font_color", Color("e8e4da"))
+	journal.add_child(journal_text)
+	journal.visible = false
+	$HUD.add_child(journal)
+
+
+## Adds a line to the journal, dropping the oldest past JOURNAL_LINES.
+func _journal(line: String) -> void:
+	_journal_lines.append(line)
+	if _journal_lines.size() > JOURNAL_LINES:
+		_journal_lines.pop_front()
+	journal_text.text = "\n".join(_journal_lines)
 
 
 func _build_tool_hud() -> void:
