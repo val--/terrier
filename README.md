@@ -64,9 +64,10 @@ holding only `terrier.gdextension`. Run the import a second time: it exits clean
 Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
 and the orders are the same and the sim keeps ticking. Left click gives the current tool's
 order (the highlight is yellow when it is possible, red with a message when refused; in 3D, over
-a ramp it is a wedge, and so is a dig marker). Keys 1 to 4 pick the tool, shown lit in the bar bottom
+a ramp it is a wedge, and so is a dig marker). Keys 1 to 5 pick the tool, shown lit in the bar bottom
 left, for both views: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
-the order tools"); R turns the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
+the order tools"), 5 stockpile: drag a rectangle (see "Rules in this version", stockpile); R
+turns the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off), F5 the style of the 3D level cut (see "Levels and the order tools"), F6 the map's look
 (lively or plain) and F7 its scanlines (see "Lively map"). In 3D, Q / E rotate the camera by 90° and F follows the first dwarf (the view glides after him;
@@ -74,8 +75,8 @@ panning stops it, rotating and zooming do not). The view opens at zoom 24 (`came
 `ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
 map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
 views (on the map E / Q too; in 3D they rotate). Letter keys are read by position, named here
-after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, 1 to 4 are the keys of
-& é " '), and the on-screen help
+after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, 1 to 5 are the keys of
+& é " ' (), and the on-screen help
 shows the labels of the active layout. Clicks and hover do not go through the help text.
 
 In 3D a ramp is shaded dark at its low end and light at its high end, on its slope and on its
@@ -106,6 +107,7 @@ while the map is shown, lists the signs.
 | `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, small in the cell's top right corner (`+` past 9) |
 | blank, black | unknown to the colony |
 | orange background | a queued order on the block the cell shows; its glyph stays on top |
+| mauve background | a stockpile cell on this level (its floor sign, or its stack's `▪` and count, on top); stockpile cells further down are not marked |
 
 - One table decides each cell's character and colours (`slice::glyph` in
   `crates/gd/src/slice.rs`), from the block at the level or the first block below and its
@@ -269,7 +271,7 @@ close together the two labels are pushed apart in order, and on the same level t
 (`level 6 = surface`). The help, level line and gauge sit on opaque dark panels. The 2D map's
 line is unchanged.
 
-The order tools (keys 1 to 4, same in both views; `crates/gd/src/tool.rs`):
+The tools (keys 1 to 5, same in both views; `crates/gd/src/tool.rs`):
 
 - 1 Dig: the block becomes air (as before).
 - 2 Ramp down: a floor block becomes a ramp of its material, its high end on the dwarf's side; he
@@ -280,6 +282,13 @@ The order tools (keys 1 to 4, same in both views; `crates/gd/src/tool.rs`):
 - 4 Dig down: like Dig, but only a floor block with open air above it. On the map a click picks
   the wall cut by the level when there is one, so digging the floor under it needs this tool;
   in 3D it keeps a stray click from taking a wall.
+- 5 Stockpile: press on a floor, drag, release: the rectangle between the cells on the two blocks
+  picked, on the first one's level, becomes stockpile where it is known flat floor (the rest is
+  skipped); a yellow rectangle shows it while dragging. A drag that starts on a stockpile cell
+  takes the rectangle's stockpile cells out instead (grey-blue while dragging): there is no
+  cancel tool for orders to copy, and this needs no other key. The HUD says how many cells were
+  laid out or taken out, or, when none could be, "Stockpile dropped:" and why
+  (`StockpileError`, the first corner's reason). The hover is yellow where a drag may start.
 
 Direction rule: a ramp's entrance is the side a dwarf walks onto it from, its high end for a ramp
 down (he comes from one level up), its low end for a ramp up. On a block, a ramp tool proposes,
@@ -451,10 +460,13 @@ plain then lively (`32l`), two dwarves passing (`32e`), a chat (`32f`), dwarves 
 one and two levels below, plain then lively (`32j`), a north-south chat face to face (`32k`), one
 with no other dwarf next to it (`32m`, the sign above) and one with a dwarf north of it (`32n`, the
 sign beside), the glow, plain and lively frames alternated (`32g`) and the scanlines (`32h`); and the map's cost
-with 50 dwarves, plain against lively (printed). Then the items (`shots/items.gd`, `33*.png`;
-`--items-only` runs it alone): one dwarf digs four rock blocks of the mountain foot one at a time,
-and the run fails unless four stones lie loose with one grey box each in 3D; the stones in 3D
-(`33a_stones_3d`) and on the map, plain (`33b`) and lively (`33c`). It fails when an effect does not
+with 50 dwarves, plain against lively (printed). Then the items (`shots/items.gd`, `33*.png` and
+`34*.png`; `--items-only` runs it alone): one dwarf digs four rock blocks of the mountain foot one
+at a time, and the run fails unless four stones lie loose with one grey box each in 3D; the
+stones in 3D (`33a_stones_3d`) and on the map, plain (`33b`) and lively (`33c`). Then key 5 and a
+drag on the map over the meadow, as a player does: the drag's rectangle (`34a`), the stockpile
+on the map (`34b`) and in 3D (`34c`); it fails unless the drag lays cells out and each gets a
+tile. It fails when an effect does not
 happen:
 
 ```sh
@@ -1310,20 +1322,33 @@ Not in the sim yet. The two parts have different owners:
   ground (a ramp's own cell keeps the cube under it). Items only lie in cells the colony knows:
   they appear at a dwarf's feet and fall through space the dig that moved them has just revealed.
   The map shows them as `▪`; the 3D view as small grey boxes on the floor, one per item up to 5
-  a cell (`TerrierSim.item_pebbles`, `main.gd` `_refresh_pebbles`), cut away above the level
+  a cell (`TerrierSim.item_pebbles`, `main.gd` `_refresh_items`), cut away above the level
   cut. With no stockpile, nothing else changes: the scripted games of `tests/tasks.rs` end as
   recorded before items, their save read as format 6 wrote it.
+- The stockpile (`items.rs`). A set of cells, each holding one stack of up to `STACK_MAX` (5)
+  items of one kind. A stockpile cell is known flat floor: open air on a known cube, no ramp, no
+  tree or boulder (`Sim::check_stockpile`); laying out a rectangle takes its cells that are and
+  skips the others (`Sim::designate_stockpile`). Loose items on a cell when it joins stay loose.
+  Dig orders may target a stockpile cell's floor; when its floor is dug or carved, the cell
+  leaves the stockpile and its stack becomes loose items there, which fall by the rule above
+  (`Sim::items_after_change`); taking cells out (`Sim::remove_stockpile`) leaves their stacks
+  loose in place. The map gives a stockpile cell on the shown level a quiet mauve fill under its
+  sign (`slice::STOCKPILE_BG`, part of the terrain layer, repainted when the stockpile changes);
+  the 3D view a flat translucent mauve tile on its floor (`main.gd` `STOCKPILE_TINT`,
+  `TerrierSim.stockpile_tiles`), the stack's pebbles on it.
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
   format 7 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction; what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
   none); the task list with priorities; the move in progress is saved with its kind and elapsed
   ticks; free time's setting, random stream, the colony's start and the chats per pair under
-  `free`; the items under `items`, last: the loose ones as `[[cell, kind], count]`; the world as
-  known is rebuilt on load). Older formats (6 had no items) are refused with
+  `free`; the items under `items`, last: the loose ones as `[[cell, kind], count]`, then the
+  stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
+  as known is rebuilt on load). Older formats (6 had no items) are refused with
   `UnsupportedFormat`, as are air ramps, ramps on nothing, a known bitset of the wrong size, a job
   whose task is missing, a task reserved twice, and free time out of its bounds (a chat not
   answered, or not beside his partner in the same pose with looks that fit it, a duration or a
-  walk out of range, free time with a job), and loose items counted zero or lying in a cell that
-  is not known ground. `TickReport.changed_blocks` gives each change as the block before and
+  walk out of range, free time with a job), loose items counted zero or lying in a cell that
+  is not known ground, and a stockpile cell that is not known flat floor or holds a stack of 0 or
+  more than `STACK_MAX`. `TickReport.changed_blocks` gives each change as the block before and
   after, so a carved ramp reports its material and shape.

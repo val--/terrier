@@ -3,8 +3,9 @@ extends Node3D
 ## screen (TerrierView in 3D, TerrierSlice on the 2D map), places props, shows feedback.
 ## Tab switches views; the simulation ticks the same way in both. Logic lives in Rust.
 ## Both views show one level (TerrierSim.view_level): the map always, the 3D view in level mode
-## (L), where everything above it is cut away. Keys 1 to 4 pick the order tool, for both views;
-## R turns the ramp a ramp tool would carve.
+## (L), where everything above it is cut away. Keys 1 to 5 pick the tool, for both views: four
+## orders, given by a click, and the stockpile, laid out by dragging a rectangle (a drag that
+## starts on a stockpile cell takes cells out). R turns the ramp a ramp tool would carve.
 ## F5 (or `--cut-style=B|A|current`) picks how the cut is drawn (TerrierView.set_cut_style; B by
 ## default); in A and B the level line also says where the level is against the surface at the
 ## view centre, with a gauge.
@@ -19,12 +20,14 @@ const NOPE_COLOR := Color(0.6, 0.7, 0.85, 0.22)
 const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
-const HELP_3D := "Left click: use the tool   1-4: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: 2D map   F3: performance   F4: camera shake   F5: cut style"
-const HELP_2D := "Left click: use the tool on the block the cell shows   1-4: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: 3D view   F3: performance   F6: lively / plain map   F7: scanlines"
+const HELP_3D := "Left click: use the tool (5, stockpile: drag)   1-5: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: 2D map   F3: performance   F4: camera shake   F5: cut style"
+const HELP_2D := "Left click: use the tool on the block the cell shows (5, stockpile: drag)   1-5: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: 3D view   F3: performance   F6: lively / plain map   F7: scanlines"
 ## Markers and the hover box stop this far above the level cut (they would hide it).
 const CUT_MARGIN := 0.03
-## A loose item in 3D: a small grey box on the floor, one per pebble (_refresh_pebbles).
+## An item in 3D: a small grey box on the floor, one per pebble (_refresh_items).
 const PEBBLE_SIZE := Vector3(0.2, 0.13, 0.17)
+## A stockpile cell in 3D: a flat tile of this tint on its floor (the map's quiet mauve, lighter).
+const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.6)
 
 @onready var sim: TerrierSim = $Sim
 @onready var world: TerrierView = $World
@@ -80,16 +83,20 @@ var _highlight_box: Mesh
 ## The hover's last wedge, and what it was built for: [block, rise, level cut, level].
 var _wedge_mesh: ArrayMesh
 var _wedge_key := []
-## Per tool, in key order: {name, verb, ramp} (TerrierSim.tool_info).
+## Per tool, in key order: {name, verb, ramp, drag} (TerrierSim.tool_info).
 var _tools: Array = []
 ## The order markers under $Markers, by what they show (_refresh_markers).
 var _markers := {}
 ## The journal, bottom right (journal.gd).
 var journal: Journal
-## Loose items in 3D: a small grey box per pebble (TerrierSim.item_pebbles), and what they were
-## last built for: [items version, level cut, level].
+## Items in 3D: a small grey box per pebble (TerrierSim.item_pebbles), the stockpile's tiles
+## (TerrierSim.stockpile_tiles), and what they were last built for: [items version, level cut,
+## level].
 var _pebbles: MultiMeshInstance3D
-var _pebbles_key := []
+var _tiles: MultiMeshInstance3D
+var _items_key := []
+## The stockpile tool's drag under way: the pick where it started, empty when there is none.
+var _drag := {}
 
 
 func _ready() -> void:
@@ -142,6 +149,19 @@ func _ready() -> void:
 	pebble.material = grey
 	_pebbles.multimesh.mesh = pebble
 	add_child(_pebbles)
+	_tiles = MultiMeshInstance3D.new()
+	_tiles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_tiles.multimesh = MultiMesh.new()
+	_tiles.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	var tile := PlaneMesh.new()
+	tile.size = Vector2(0.94, 0.94)
+	var tint := StandardMaterial3D.new()
+	tint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tint.albedo_color = STOCKPILE_TINT
+	tile.material = tint
+	_tiles.multimesh.mesh = tile
+	add_child(_tiles)
 	_tools = sim.tool_info()
 	_build_tool_hud()
 	_build_map_legend()
@@ -198,7 +218,7 @@ func _process(delta: float) -> void:
 		sim.set_view_level(sim.dwarf_cell(0).y)  # follow mode: the cut follows the dwarf
 		_on_level_changed()
 	if not view_2d:
-		_refresh_pebbles()
+		_refresh_items()
 		var rebuilt := world.sync_terrain()
 		if rebuilt.chunks > 0:
 			print("terrain_rebuilt chunks=%d usec=%d" % [rebuilt.chunks, rebuilt.usec])
@@ -293,7 +313,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				slice.scanlines = not slice.scanlines
 				_say("Scanlines: %s%s" % ["on" if slice.scanlines else "off",
 					"" if slice.lively else " (with the lively look, F6)"], true)
-			KEY_1, KEY_2, KEY_3, KEY_4 when not event.echo:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5 when not event.echo:
 				set_tool(event.physical_keycode - KEY_1)
 			KEY_R when not event.echo:
 				turn_ramp()
@@ -305,8 +325,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				step_level(1)
 			KEY_Q when view_2d:
 				step_level(-1)
-	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		order_dig_at(event.position)
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed and _tools[sim.tool()].drag:
+			start_drag(event.position)
+		elif event.pressed:
+			order_dig_at(event.position)
+		elif not _drag.is_empty():
+			end_drag(event.position)
 
 
 ## A 3D view, with its dig effects, for each dwarf of the sim that has none yet (a new game
@@ -514,9 +539,10 @@ func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
 	node.position.y = (top + bottom) / 2.0
 
 
-## Picks the order tool (0 to 3, keys 1 to 4), for both views.
+## Picks the tool (0 to 4, keys 1 to 5), for both views.
 func set_tool(index: int) -> void:
 	sim.set_tool(index)
+	_drag = {}
 	_update_tool_hud()
 	_say("Tool: %s" % _tools[sim.tool()].name, true)
 
@@ -549,6 +575,27 @@ func order_dig_at(screen_pos: Vector2) -> void:
 		_refused_flash = 0.6
 
 
+## The stockpile tool: a drag starts on the block under a screen position (also used by
+## debug_shots.gd).
+func start_drag(screen_pos: Vector2) -> void:
+	_update_hover(screen_pos)
+	_drag = hover.duplicate() if hover.hit else {}
+
+
+## The stockpile tool: the drag ends over a screen position (where it started when nothing is
+## there), laying out or taking out the rectangle between (TerrierSim.stockpile).
+func end_drag(screen_pos: Vector2) -> void:
+	_update_hover(screen_pos)
+	var from: Vector3i = _drag.block
+	var to: Vector3i = hover.block if hover.hit else from
+	_drag = {}
+	var done: Dictionary = sim.stockpile(from, to)
+	_say(done.text, done.ok)
+	if not done.ok:
+		_refused_flash = 0.6
+	_update_hover(screen_pos)
+
+
 ## What is under a screen position in the current view: `{hit, block, kind, dig_error, ...}`.
 func pick_at(screen_pos: Vector2) -> Dictionary:
 	if view_2d:
@@ -564,9 +611,17 @@ func _update_hover(screen_pos: Vector2) -> void:
 	var rise: Vector3i = hover.get("order_rise", Vector3i.ZERO)
 	if (rise != Vector3i.ZERO and not ok) or _refused_flash > 0.0:
 		color = REFUSED_COLOR
+	# A stockpile drag shows its rectangle: yellow to lay out, grey-blue to take out.
+	var dragging := not _drag.is_empty()
+	var area_color := NOPE_COLOR if dragging and sim.stockpile_at(_drag.block) else OK_COLOR
 	if view_2d:
 		# A ramp tool previews the ramp it would carve as a wedge, rising the way it would.
-		slice.set_highlight(hover.hit, hover.get("cell", Vector2i.ZERO), color, rise)
+		slice.set_highlight(hover.hit and not dragging, hover.get("cell", Vector2i.ZERO), color, rise)
+		var start: Vector2i = _drag.get("cell", Vector2i.ZERO)
+		slice.set_area(dragging, start, hover.cell if hover.hit else start, area_color)
+		return
+	if dragging:
+		_show_drag_3d(hover.block if hover.hit else _drag.block, area_color)
 		return
 	# In 3D a ramp tool shows the ramp its order would carve as it will be: the terrain around the
 	# block shows the world with the order done (TerrierView.set_ramp_preview: the block turned
@@ -583,11 +638,26 @@ func _update_hover(screen_pos: Vector2) -> void:
 	if rise == Vector3i.ZERO:
 		highlight.mesh = _highlight_box
 		highlight.position = Vector3(hover.block) + Vector3.ONE * 0.5
+		highlight.scale = Vector3.ONE
 		_fit_under_cut(highlight, hover.block)
 	else:
 		highlight.mesh = _wedge(hover.block, rise)
 		highlight.position = Vector3.ZERO
 		highlight.scale = Vector3.ONE
+
+
+## The stockpile drag in 3D: the hover box, flattened over the rectangle from the drag's start to
+## `to`, on the floor of the start's level.
+func _show_drag_3d(to: Vector3i, tint: Color) -> void:
+	var from: Vector3i = _drag.block
+	var low := Vector3(mini(from.x, to.x), from.y + 1, mini(from.z, to.z))
+	var high := Vector3(maxi(from.x, to.x) + 1, from.y + 1, maxi(from.z, to.z) + 1)
+	var box := _highlight_box as BoxMesh
+	(box.material as StandardMaterial3D).albedo_color = tint
+	highlight.mesh = box
+	highlight.visible = true
+	highlight.position = (low + high) / 2.0 + Vector3(0, 0.03, 0)
+	highlight.scale = Vector3(high.x - low.x, 0.06, high.z - low.z) / box.size
 
 
 ## The hover's wedge (_wedge_for in the highlight's material), kept while nothing it depends on
@@ -671,20 +741,26 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 	return marker
 
 
-## The pebbles of the loose items, rebuilt when the items or the level cut change; those above
-## the cut are left out. Each turned its own way, by where it lies.
-func _refresh_pebbles() -> void:
+## The pebbles of the items on the ground and the stockpile's tiles, rebuilt when the items, the
+## stockpile or the level cut change; those above the cut are left out. Each pebble turned its
+## own way, by where it lies.
+func _refresh_items() -> void:
 	var key := [sim.items_version(), _level_cut(), sim.view_level()]
-	if key == _pebbles_key:
+	if key == _items_key:
 		return
-	_pebbles_key = key
+	_items_key = key
 	var top: float = world.cut_height() if _level_cut() else INF
-	var feet := Array(sim.item_pebbles()).filter(func(p: Vector3): return p.y < top)
+	var under_cut := func(p: Vector3): return p.y < top
+	var feet := Array(sim.item_pebbles()).filter(under_cut)
 	var mm := _pebbles.multimesh
 	mm.instance_count = feet.size()
 	for i in feet.size():
 		var basis := Basis(Vector3.UP, fposmod(3.1 * feet[i].x + 5.3 * feet[i].z, TAU))
 		mm.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, PEBBLE_SIZE.y / 2.0, 0)))
+	var floors := Array(sim.stockpile_tiles()).filter(under_cut)
+	_tiles.multimesh.instance_count = floors.size()
+	for i in floors.size():
+		_tiles.multimesh.set_instance_transform(i, Transform3D(Basis(), floors[i] + Vector3(0, 0.012, 0)))
 
 
 ## The 2D map's legend: one row per sign of the map (TerrierSlice.legend: the glyph table's own

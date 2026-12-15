@@ -1,5 +1,6 @@
 //! What digging leaves on the ground: a stone for every rock block worked out, on the digger's
-//! cell; nothing for dirt; stones that fall when their floor goes; items in saves.
+//! cell; nothing for dirt; stones that fall when their floor goes; the stockpile's cells; items
+//! in saves.
 
 use terrier_sim::*;
 
@@ -198,4 +199,110 @@ fn saves_keep_the_items_and_refuse_impossible_ones() {
         matches!(edit(twice), Err(LoadError::Json(_))),
         "a cell listed twice"
     );
+}
+
+#[test]
+fn a_stockpile_takes_the_flat_floor_of_a_rectangle_and_skips_the_rest() {
+    let wall = Pos::new(5, 3, 5);
+    let mut sim = sim_on_rock(&[(wall, BlockKind::Rock)], &[Pos::new(2, 3, 2)]);
+    // 4 x 4 on level 3, the wall in it; the corner given second's height plays no part.
+    assert_eq!(
+        sim.designate_stockpile(Pos::new(6, 3, 6), Pos::new(3, 9, 3)),
+        Ok(15)
+    );
+    assert!(sim.in_stockpile(Pos::new(3, 3, 3)) && !sim.in_stockpile(wall));
+    assert_eq!(
+        sim.designate_stockpile(Pos::new(3, 3, 3), Pos::new(4, 3, 4)),
+        Err(StockpileError::Already)
+    );
+    assert_eq!(
+        sim.designate_stockpile(wall, wall),
+        Err(StockpileError::NotFloor),
+        "nothing joins: why the first corner could not"
+    );
+    assert_eq!(
+        sim.designate_stockpile(Pos::new(14, 3, 14), Pos::new(20, 3, 20)),
+        Ok(4),
+        "the part inside the world"
+    );
+    assert_eq!(
+        sim.designate_stockpile(Pos::new(8, 2, 8), Pos::new(9, 2, 9)),
+        Err(StockpileError::NotFloor),
+        "inside the rock (unknown, so rock as far as the colony knows)"
+    );
+    assert_eq!(
+        sim.remove_stockpile(Pos::new(3, 3, 3), Pos::new(4, 3, 4)),
+        4
+    );
+    assert_eq!(sim.stockpile().count(), 15);
+    assert_eq!(
+        sim.remove_stockpile(Pos::new(3, 3, 3), Pos::new(3, 3, 3)),
+        0
+    );
+}
+
+/// `sim` saved and loaded with the stockpile set to `zone` (`[cell, stack]` pairs).
+fn with_zone(sim: &Sim, zone: serde_json::Value) -> Result<Sim, LoadError> {
+    let mut value: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+    value["sim"]["items"]["zone"] = zone;
+    Sim::load_json(&value.to_string())
+}
+
+fn cell(x: i32, y: i32, z: i32) -> serde_json::Value {
+    serde_json::json!({"x": x, "y": y, "z": z})
+}
+
+#[test]
+fn a_stockpile_cell_whose_floor_is_dug_leaves_it_and_its_stack_falls() {
+    let mut sim = sim_on_rock(&[], &[Pos::new(2, 3, 4)]);
+    let (a, b) = (Pos::new(4, 3, 4), Pos::new(5, 3, 4));
+    sim.designate_stockpile(a, b).unwrap();
+    let zone = serde_json::json!([[cell(4, 3, 4), ["Stone", 3]], [cell(5, 3, 4), ["Stone", 1]]]);
+    let mut sim = with_zone(&sim, zone).unwrap();
+    // Dig orders may target a stockpile cell's floor.
+    sim.order(a.down(), OrderKind::DigDown).unwrap();
+    let changes = run(&mut sim);
+    let feet = changes[0].1;
+    assert!(!sim.in_stockpile(a), "its floor went");
+    assert_eq!(
+        sim.stockpile().collect::<Vec<_>>(),
+        vec![(b, Some((ItemKind::Stone, 1)))]
+    );
+    assert_eq!(
+        loose(&sim),
+        vec![(feet, ItemKind::Stone, 1), (a.down(), ItemKind::Stone, 3)],
+        "the stack fell into the hole, the dug rock lies at the digger's feet"
+    );
+}
+
+#[test]
+fn saves_keep_the_stockpile_and_refuse_impossible_ones() {
+    let mut sim = sim_on_rock(&[], &[Pos::new(2, 3, 4)]);
+    let json = sim.save_json();
+    assert!(!json.contains("zone"), "left out while there is none");
+    sim.designate_stockpile(Pos::new(4, 3, 4), Pos::new(5, 3, 4))
+        .unwrap();
+    let stacked = with_zone(
+        &sim,
+        serde_json::json!([[cell(4, 3, 4), ["Stone", 5]], [cell(5, 3, 4), null]]),
+    )
+    .unwrap();
+    assert_eq!(Sim::load_json(&stacked.save_json()).unwrap(), stacked);
+    for (what, zone) in [
+        ("a wall", serde_json::json!([[cell(4, 2, 4), null]])),
+        ("in the air", serde_json::json!([[cell(4, 5, 4), null]])),
+        (
+            "an empty stack",
+            serde_json::json!([[cell(4, 3, 4), ["Stone", 0]]]),
+        ),
+        (
+            "over STACK_MAX",
+            serde_json::json!([[cell(4, 3, 4), ["Stone", 6]]]),
+        ),
+    ] {
+        assert!(
+            matches!(with_zone(&sim, zone), Err(LoadError::Inconsistent(_))),
+            "{what}"
+        );
+    }
 }

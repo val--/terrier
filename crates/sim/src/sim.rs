@@ -22,7 +22,7 @@ use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
 pub use free_time::{ChatPose, Pastime};
 use free_time::{Doing, FreeTime};
 use items::Items;
-pub use items::{ItemKind, holds_items, rest_cell};
+pub use items::{ItemKind, STACK_MAX, Stack, StockpileError, holds_items, rest_cell};
 pub use save::{LoadError, SAVE_FORMAT};
 use stops::{Room, Stops};
 pub use tasks::{DigError, OrderKind, Priority, Task, dig_spots, order_spots};
@@ -836,9 +836,9 @@ impl Sim {
     }
 
     /// Digs or carves `pos` (the dwarf's work, `cause`), then applies the reveal rule around it
-    /// (`reveal_around`). Items lying on it fall (`Items::settle`: only the cell above it can lose
-    /// its ground, a ramp's own cell keeps the cube under it), and rock leaves a stone at the
-    /// digger's feet (`items`).
+    /// (`reveal_around`). A stockpile cell on it leaves the stockpile and items lying on it fall
+    /// (`items_after_change`: only the cell above it can lose its ground, a ramp's own cell keeps
+    /// the cube under it), and rock leaves a stone at the digger's feet (`items`).
     fn change_block(
         &mut self,
         pos: Pos,
@@ -859,7 +859,7 @@ impl Sim {
         self.reach_cache = ReachCache::default();
         report.changed_blocks.push(BlockChange { pos, from, to });
         self.reveal_around(pos, cause, report);
-        report.items_changed |= self.items.settle(&self.world, pos.up()).is_some();
+        report.items_changed |= self.items_after_change(pos);
         if let Some(kind) = ItemKind::from_dug(from.kind()) {
             let feet = self.dwarves[cause.0.0 as usize].pos;
             self.items.add_loose(feet, kind);

@@ -9,13 +9,14 @@
 //! runs to its end, so that is exactly where the next tick puts it). One moment for all of them, so
 //! the dig clip never starts while the walk to the dig is still shown.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use godot::prelude::*;
 use terrier_sim::path::standing_position;
 use terrier_sim::{
     Activity, BlockChange, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId,
-    Event, FixedClock, MoveKind, Movement, ObjectKind, OrderKind, Pos, STEP_TICKS, Sim, World,
+    Event, FixedClock, MoveKind, Movement, ObjectKind, OrderKind, Pos, STEP_TICKS, Sim,
+    StockpileError, World,
 };
 
 use crate::dig_check::DigCheckCache;
@@ -157,6 +158,7 @@ impl TerrierSim {
             (Tool::DigDown, _) => OrderKind::DigDown,
             (Tool::RampUp, Some(d)) => OrderKind::RampUp(d),
             (Tool::RampDown, Some(d)) => OrderKind::RampDown(d),
+            (Tool::Stockpile, _) => return GString::from("drag to lay out a stockpile"),
             (_, None) => return GString::from("no direction for the ramp"),
         };
         self.give(Pos::new(block.x, block.y, block.z), kind)
@@ -216,7 +218,50 @@ impl TerrierSim {
             .unwrap_or(-1)
     }
 
-    /// The order tool, 0 to 3 (keys 1 to 4), in `tool_info` order.
+    /// The stockpile tool's drag, from the block picked at its start to the one picked at its
+    /// end, on the cells on those blocks: the rectangle between them, on the start's level. A drag
+    /// that starts on a stockpile cell takes the rectangle's stockpile cells out of it; any other
+    /// lays its known flat floor out as stockpile and skips the rest (`Sim::designate_stockpile`).
+    /// `{ok, text}`: whether the stockpile changed, and the HUD's line.
+    #[func]
+    fn stockpile(&mut self, from: Vector3i, to: Vector3i) -> VarDictionary {
+        let cell = |b: Vector3i| Pos::new(b.x, b.y, b.z).up();
+        let (a, b) = (cell(from), cell(to));
+        let cells = |n: usize| format!("{n} cell{}", if n == 1 { "" } else { "s" });
+        let (ok, text) = if self.sim.in_stockpile(a) {
+            let n = self.sim.remove_stockpile(a, b);
+            (true, format!("Stockpile: {} taken out", cells(n)))
+        } else {
+            match self.sim.designate_stockpile(a, b) {
+                Ok(n) => (true, format!("Stockpile: {} laid out", cells(n))),
+                Err(e) => (false, format!("Stockpile dropped: {e}")),
+            }
+        };
+        if ok {
+            // The map draws the stockpile with the ground; the 3D view with the items.
+            self.world_version += 1;
+            self.items_version += 1;
+        }
+        dict(&[("ok", ok.to_variant()), ("text", text.to_variant())])
+    }
+
+    /// True when the cell on `block` is a stockpile cell: a drag from there takes cells out.
+    #[func]
+    fn stockpile_at(&self, block: Vector3i) -> bool {
+        self.sim
+            .in_stockpile(Pos::new(block.x, block.y, block.z).up())
+    }
+
+    /// The stockpile's cells: where the 3D view lays a tile (each cell's floor centre).
+    #[func]
+    fn stockpile_tiles(&self) -> PackedVector3Array {
+        self.sim
+            .stockpile()
+            .map(|(cell, _)| floor_centre(cell))
+            .collect()
+    }
+
+    /// The tool, 0 to 4 (keys 1 to 5), in `tool_info` order.
     #[func]
     fn tool(&self) -> i64 {
         Tool::ALL.iter().position(|&t| t == self.tool).unwrap_or(0) as i64
@@ -251,8 +296,9 @@ impl TerrierSim {
         }
     }
 
-    /// Per tool, in key order: `{name, verb, ramp}`; the verb completes "Can't ...", `ramp` is
-    /// "down" or "up" for the ramp tools, empty for the others.
+    /// Per tool, in key order: `{name, verb, ramp, drag}`; the verb completes "Can't ...", `ramp`
+    /// is "down" or "up" for the ramp tools, empty for the others; `drag` is true for the tool
+    /// used by dragging a rectangle (the stockpile's, `stockpile`) instead of clicking.
     #[func]
     fn tool_info() -> Array<VarDictionary> {
         Tool::ALL
@@ -261,12 +307,13 @@ impl TerrierSim {
                 let ramp = match t {
                     Tool::RampDown => "down",
                     Tool::RampUp => "up",
-                    Tool::Dig | Tool::DigDown => "",
+                    Tool::Dig | Tool::DigDown | Tool::Stockpile => "",
                 };
                 dict(&[
                     ("name", t.name().to_variant()),
                     ("verb", t.verb().to_variant()),
                     ("ramp", ramp.to_variant()),
+                    ("drag", (t == Tool::Stockpile).to_variant()),
                 ])
             })
             .collect()
@@ -336,26 +383,38 @@ impl TerrierSim {
             .collect()
     }
 
-    /// Changes whenever items appear, move or go.
+    /// Changes whenever items appear, move or go, or the stockpile changes.
     #[func]
     fn items_version(&self) -> i64 {
         self.items_version as i64
     }
 
-    /// How many items there are: `{loose}`, those lying loose.
+    /// How many items there are: `{loose, stacked}`, those lying loose and those in the
+    /// stockpile's stacks.
     #[func]
     fn item_counts(&self) -> VarDictionary {
         let loose: u32 = self.sim.loose_items().map(|(_, _, n)| n).sum();
-        dict(&[("loose", (loose as i64).to_variant())])
+        let stacked: u32 = (self.sim.stockpile())
+            .filter_map(|(_, stack)| stack.map(|(_, n)| n))
+            .sum();
+        dict(&[
+            ("loose", (loose as i64).to_variant()),
+            ("stacked", (stacked as i64).to_variant()),
+        ])
     }
 
-    /// Where the 3D view draws a pebble: one per item lying in a cell, `PEBBLES_MAX` a cell at
-    /// most, around its centre on its floor or slope (`pebbles`).
+    /// Where the 3D view draws a pebble: one per item on the ground in a cell (loose or
+    /// stacked), `PEBBLES_MAX` a cell at most, around its centre on its floor or slope
+    /// (`pebbles`).
     #[func]
     fn item_pebbles(&self) -> PackedVector3Array {
         let world = self.sim.world();
-        (self.sim.loose_items())
-            .flat_map(|(cell, _, n)| pebbles(world, cell, n))
+        let mut per_cell: BTreeMap<Pos, u32> = BTreeMap::new();
+        for (cell, _, n) in self.sim.items_on_ground() {
+            *per_cell.entry(cell).or_insert(0) += n;
+        }
+        (per_cell.into_iter())
+            .flat_map(|(cell, n)| pebbles(world, cell, n))
             .collect()
     }
 
@@ -581,15 +640,24 @@ impl TerrierSim {
         self.dig_check.check(&self.sim, block, kind)
     }
 
-    /// The order the current tool gives on `block`, and the check's answer. A ramp tool's
-    /// direction is the one proposed there (`tool::default_rise`: among those the sim accepts,
-    /// the entrance nearest a dwarf), kept while the cursor stays on the block (see
-    /// `ramp_choice`). When the sim accepts none, the default among all four, for the reason.
-    pub fn tool_order(&mut self, block: Pos) -> (OrderKind, Result<(), DigError>) {
+    /// What the current tool would do on `block`: the direction of the ramp a ramp tool would
+    /// carve (`None` for the other tools), and whether it can, or why not. An order is checked
+    /// by the sim (`check_order`); the stockpile tool on the cell on `block`, where a drag would
+    /// start (`stockpile_check`). A ramp tool's direction is the one proposed there
+    /// (`tool::default_rise`: among those the sim accepts, the entrance nearest a dwarf), kept
+    /// while the cursor stays on the block (see `ramp_choice`). When the sim accepts none, the
+    /// default among all four, for the reason.
+    pub fn tool_order(&mut self, block: Pos) -> (Option<Dir>, Result<(), String>) {
         let tool = self.tool;
+        let Some(kind) = tool.order(Dir::PlusX) else {
+            let check = self.stockpile_check(block.up());
+            return (None, check.map_err(|e| e.to_string()));
+        };
         if !tool.is_ramp() {
-            let kind = tool.order(Dir::PlusX);
-            return (kind, self.check_order(block, kind));
+            return (
+                None,
+                self.check_order(block, kind).map_err(|e| e.to_string()),
+            );
         }
         let accepted = self.accepted_rises(block);
         let kept = self
@@ -604,15 +672,30 @@ impl TerrierSim {
             .or_else(|| default_rise(tool, block, &Dir::ALL, &cells))
             .expect("a ramp tool has an entrance on every side");
         self.ramp_choice = Some((block, tool, rise));
-        let kind = tool.order(rise);
-        (kind, self.check_order(block, kind))
+        let kind = tool.order(rise).expect("a ramp tool gives an order");
+        (
+            Some(rise),
+            self.check_order(block, kind).map_err(|e| e.to_string()),
+        )
+    }
+
+    /// The stockpile tool on `cell`: a drag from there takes stockpile cells out when it is one,
+    /// lays one out when it can be one.
+    fn stockpile_check(&self, cell: Pos) -> Result<(), StockpileError> {
+        if self.sim.in_stockpile(cell) {
+            return Ok(());
+        }
+        self.sim.check_stockpile(cell)
     }
 
     /// The directions the sim accepts the current ramp tool's order on `block` in.
     fn accepted_rises(&mut self, block: Pos) -> Vec<Dir> {
         let tool = self.tool;
         TURN.into_iter()
-            .filter(|&d| self.check_order(block, tool.order(d)).is_ok())
+            .filter(|&d| {
+                tool.order(d)
+                    .is_some_and(|kind| self.check_order(block, kind).is_ok())
+            })
             .collect()
     }
 

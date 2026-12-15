@@ -1,5 +1,6 @@
-//! The order tools the player picks from (keys 1 to 4), and which way a carved ramp faces,
-//! engine-free. Both views use them: the hover preview and the click give the same order.
+//! The tools the player picks from (keys 1 to 5): four orders and the stockpile, and which way a
+//! carved ramp faces, engine-free. Both views use them: the hover preview and the click give the
+//! same order. The stockpile tool lays out a rectangle by dragging instead (main.gd).
 //!
 //! Direction rule: a ramp tool proposes, among the directions the sim accepts on the block, the
 //! one whose entrance (the side a dwarf walks onto the ramp from: its high end for a ramp down,
@@ -15,6 +16,7 @@ pub enum Tool {
     RampDown,
     RampUp,
     DigDown,
+    Stockpile,
 }
 
 /// The four directions a quarter turn apart, clockwise seen from above (x east, z south): the
@@ -22,8 +24,14 @@ pub enum Tool {
 pub const TURN: [Dir; 4] = [Dir::PlusX, Dir::PlusZ, Dir::MinusX, Dir::MinusZ];
 
 impl Tool {
-    /// In key order: 1 to 4.
-    pub const ALL: [Tool; 4] = [Tool::Dig, Tool::RampDown, Tool::RampUp, Tool::DigDown];
+    /// In key order: 1 to 5.
+    pub const ALL: [Tool; 5] = [
+        Tool::Dig,
+        Tool::RampDown,
+        Tool::RampUp,
+        Tool::DigDown,
+        Tool::Stockpile,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
@@ -31,6 +39,7 @@ impl Tool {
             Tool::RampDown => "Ramp down",
             Tool::RampUp => "Ramp up",
             Tool::DigDown => "Dig down",
+            Tool::Stockpile => "Stockpile",
         }
     }
 
@@ -41,6 +50,7 @@ impl Tool {
             Tool::RampDown => "carve a ramp down",
             Tool::RampUp => "carve a ramp up",
             Tool::DigDown => "dig down",
+            Tool::Stockpile => "lay out a stockpile",
         }
     }
 
@@ -48,15 +58,16 @@ impl Tool {
         matches!(self, Tool::RampDown | Tool::RampUp)
     }
 
-    /// The order this tool gives on a block; `rise`, for the ramp tools, is the direction the
-    /// carved ramp rises towards.
-    pub const fn order(self, rise: Dir) -> OrderKind {
-        match self {
+    /// The order this tool gives on a block, `None` for the stockpile tool; `rise`, for the ramp
+    /// tools, is the direction the carved ramp rises towards.
+    pub const fn order(self, rise: Dir) -> Option<OrderKind> {
+        Some(match self {
             Tool::Dig => OrderKind::Dig,
             Tool::DigDown => OrderKind::DigDown,
             Tool::RampUp => OrderKind::RampUp(rise),
             Tool::RampDown => OrderKind::RampDown(rise),
-        }
+            Tool::Stockpile => return None,
+        })
     }
 
     /// The cell a dwarf walks onto the ramp from, for the ramp this tool carves on `target`
@@ -67,7 +78,7 @@ impl Tool {
         match self {
             Tool::RampDown => Some(rise.step(target, 1)),
             Tool::RampUp => Some(rise.opposite().step(target, 0)),
-            Tool::Dig | Tool::DigDown => None,
+            Tool::Dig | Tool::DigDown | Tool::Stockpile => None,
         }
     }
 }
@@ -112,14 +123,15 @@ mod tests {
     fn the_order_rises_the_way_given() {
         assert_eq!(
             Tool::RampUp.order(Dir::PlusX),
-            OrderKind::RampUp(Dir::PlusX)
+            Some(OrderKind::RampUp(Dir::PlusX))
         );
         assert_eq!(
             Tool::RampDown.order(Dir::MinusX),
-            OrderKind::RampDown(Dir::MinusX)
+            Some(OrderKind::RampDown(Dir::MinusX))
         );
-        assert_eq!(Tool::Dig.order(Dir::PlusZ), OrderKind::Dig);
-        assert_eq!(Tool::DigDown.order(Dir::PlusZ), OrderKind::DigDown);
+        assert_eq!(Tool::Dig.order(Dir::PlusZ), Some(OrderKind::Dig));
+        assert_eq!(Tool::DigDown.order(Dir::PlusZ), Some(OrderKind::DigDown));
+        assert_eq!(Tool::Stockpile.order(Dir::PlusZ), None);
     }
 
     #[test]

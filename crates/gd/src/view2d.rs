@@ -1,8 +1,8 @@
 //! The 2D view: one horizontal level of the world as a Dwarf Fortress-style character map. The
 //! glyph table (`slice::glyph`) decides each cell's character and colours; this is its painter.
-//! The terrain layer (blocks, trees, boulders) is a canvas item kept between frames and repainted
-//! only when the level or the blocks change; queued orders, dwarves and the hover are drawn over
-//! it every frame. Reads the shared `TerrierSim`, including the level it shows
+//! The terrain layer (blocks, trees, boulders, the stockpile's cells) is a canvas item kept
+//! between frames and repainted only when the level, the blocks or the stockpile change; queued
+//! orders, items, dwarves and the hover are drawn over it every frame. Reads the shared `TerrierSim`, including the level it shows
 //! (`TerrierSim.view_level`, shared with the 3D cutaway).
 //! In the lively look (`lively`, on by default; F6 in main.gd) dwarves glide, hop and squash, dig
 //! hits spark, a found cavern shows in a wave (lively.rs keeps that state), and bright things
@@ -10,6 +10,7 @@
 //! scanlines and a vignette over the view. Off (the plain look), the map is drawn as before.
 //! Node units: one cell is `CELL_PX` units, x to the right, z downward.
 
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 use godot::classes::canvas_item::TextureFilter;
@@ -62,6 +63,8 @@ pub struct TerrierSlice {
     painted: Option<(i32, u64)>,
     /// The hovered cell, its colour, and whether a ramp tool previews its ramp there.
     highlight: Option<(Vector2i, Color, bool)>,
+    /// The stockpile tool's drag: the rectangle between two cells, and its colour.
+    area: Option<(Vector2i, Vector2i, Color)>,
     /// The lively look (on by default) or the plain one; scanlines and vignette over the lively
     /// look (off by default).
     #[var]
@@ -99,6 +102,7 @@ impl INode2D for TerrierSlice {
             backgrounds: None,
             painted: None,
             highlight: None,
+            area: None,
             lively: true,
             scanlines: false,
             draw_usec: 0,
@@ -166,10 +170,12 @@ impl INode2D for TerrierSlice {
         let lively = self.lively;
         let mut rs = RenderingServer::singleton();
         let origin = glyph_origin(&font);
+        let zoned = slice::on_level(level, bridge.sim().stockpile().map(|(c, _)| c));
         let cell = |x, z, thing, order| Cell {
             ground: slice::ground(world, known, level, x, z),
             thing,
             order,
+            stockpile: zoned.contains(&(x, z)),
             preview: None,
         };
 
@@ -189,9 +195,10 @@ impl INode2D for TerrierSlice {
             .filter(|&(p, _)| slice::seen_block(world, level, p.x, p.z) == Some(p))
             .map(|(p, _)| (p.x, p.z))
             .collect();
-        // Items lying on the ground, an order's orange under them: over the terrain, under the
-        // dwarves. With more than one there, how many, small in the cell's top right corner.
-        let items = slice::shown_items(world, level, bridge.sim().loose_items());
+        // Items on the ground (loose or stacked), an order's orange under them: over the terrain,
+        // under the dwarves. With more than one there, how many, small in the cell's top right
+        // corner.
+        let items = slice::shown_items(world, level, bridge.sim().items_on_ground());
         let lying = |x, z| items.get(&(x, z)).map(|&(kind, _)| Thing::Item(kind));
         for &(x, z) in &orders {
             put(
@@ -216,7 +223,7 @@ impl INode2D for TerrierSlice {
         }
         let mut glows = Vec::new();
         if lively {
-            self.draw_lively_dwarves(&bridge, &font, origin, &orders, &mut glows);
+            self.draw_lively_dwarves(&bridge, &font, origin, &orders, &zoned, &mut glows);
         }
         // One `☺` a cell: the dwarf digging there, else the lowest index.
         let seen = (bridge.sim().dwarves().iter().enumerate())
@@ -248,6 +255,17 @@ impl INode2D for TerrierSlice {
             }
         }
 
+        if let Some((a, b, tint)) = self.area {
+            let r =
+                cell_rect(a.x.min(b.x), a.y.min(b.y)).merge(cell_rect(a.x.max(b.x), a.y.max(b.y)));
+            let mut canvas = self.base_mut();
+            canvas.draw_rect(r, tint);
+            canvas
+                .draw_rect_ex(r, tint.with_alpha(1.0))
+                .filled(false)
+                .width(1.0)
+                .done();
+        }
         if let Some((at, tint, preview)) = highlight {
             // A ramp preview: the cell's background, the highlight, then the ramp glyph on top.
             let ramp = preview.then(|| {
@@ -339,6 +357,13 @@ impl TerrierSlice {
         self.highlight = on.then_some((cell, color, rise != Vector3i::ZERO));
     }
 
+    /// The stockpile tool's drag: the rectangle from cell `from` to cell `to` in `color`, or
+    /// nothing when `on` is false.
+    #[func]
+    fn set_area(&mut self, on: bool, from: Vector2i, to: Vector2i, color: Color) {
+        self.area = on.then_some((from, to, color));
+    }
+
     /// A dig hit the map shows (dig_feel.gd): in the lively look, dwarf `dwarf` jolts and sparks
     /// fly from `target`'s cell; on the breaking hit (`broke`) dust puffs. `color`: the block's.
     #[func]
@@ -416,6 +441,7 @@ impl TerrierSlice {
         font: &Gd<Font>,
         origin: Vector2,
         orders: &[(i32, i32)],
+        zoned: &BTreeSet<(i32, i32)>,
         glows: &mut Vec<(Vector2, Color, f32)>,
     ) {
         let (world, known) = (bridge.sim().world(), bridge.sim().known());
@@ -470,6 +496,7 @@ impl TerrierSlice {
                         ground: slice::ground(world, known, level, p.x, p.z),
                         thing: Some(Thing::Dwarf(i)),
                         order: orders.contains(&(p.x, p.z)),
+                        stockpile: zoned.contains(&(p.x, p.z)),
                         preview: None,
                     })
                 };
@@ -579,7 +606,8 @@ impl TerrierSlice {
         let start = Instant::now();
         let world = bridge.sim().world();
         let size = world.size();
-        let glyphs = slice::paint(world, bridge.sim().known(), level);
+        let stockpile = bridge.sim().stockpile().map(|(c, _)| c);
+        let glyphs = slice::paint(world, bridge.sim().known(), level, stockpile);
         let rgba: Vec<u8> = glyphs
             .iter()
             .flat_map(|g| [g.bg[0], g.bg[1], g.bg[2], 255])

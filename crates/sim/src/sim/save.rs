@@ -13,7 +13,8 @@ use crate::world::{Pos, World};
 /// with a priority, reserved by a dwarf's job. 5: what the colony has seen (`known`, a bitset)
 /// beside the true world (`truth`). 6: free time (`free`: its setting, random stream, the
 /// colony's start and the chats per pair; each dwarf's `doing`, left out when he has none). 7:
-/// items (`items`, saved last: the loose ones, as `[[cell, kind], count]`).
+/// items (`items`, saved last: the loose ones, as `[[cell, kind], count]`, and the stockpile's
+/// cells, as `[cell, [kind, count] or null]`, left out when there is none).
 pub const SAVE_FORMAT: u32 = 7;
 
 #[derive(Serialize, Deserialize)]

@@ -8,7 +8,7 @@
 //! deeper. A ramp is
 //! not a wall: on the level it is a ramp going up, one level down a ramp going down.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use terrier_sim::{BlockKind, ItemKind, Known, ObjectKind, Pos, World};
 
@@ -49,6 +49,9 @@ const THING_STEP: f32 = 0.1;
 const THING_MIN: f32 = 0.3;
 const DWARF_FIRST: f32 = 0.7;
 const DWARF_MIN: f32 = 0.5;
+/// A stockpile cell's fill: a quiet mauve, apart from the floors' fills, the orders' orange and
+/// the dwarves' blue.
+const STOCKPILE_BG: Rgb = [62, 45, 70];
 /// Queued orders: the only orange on the map.
 const ORDER_BG: Rgb = [205, 100, 20];
 const ORDER_FG: Rgb = [24, 10, 0];
@@ -89,6 +92,8 @@ pub struct Cell {
     pub thing: Option<Thing>,
     /// A queued order targets the block the cell shows.
     pub order: bool,
+    /// The cell is a stockpile cell on the shown level (`on_level`).
+    pub stockpile: bool,
     /// A ramp tool's hover preview in this colour: the block the cell shows, turned into a ramp.
     pub preview: Option<Rgb>,
 }
@@ -113,6 +118,8 @@ pub fn glyph(cell: Cell) -> Glyph {
     let wall = ground.depth == 0 && !ground.ramp && cell.preview.is_none();
     let bg = if cell.order {
         ORDER_BG
+    } else if cell.stockpile {
+        STOCKPILE_BG
     } else if wall {
         wall_bg(ground.kind)
     } else if walkable(ground) && cell.preview.is_none() {
@@ -308,9 +315,24 @@ pub fn shown_items(
     shown
 }
 
-/// The glyph of every cell of `level` with what does not move (blocks, trees and boulders), row
-/// by row: x to the right, z downward. Orders, dwarves and the hover are drawn over it.
-pub fn paint(world: &World, known: &Known, level: i32) -> Vec<Glyph> {
+/// The columns (x, z) of the stockpile cells the map marks on `level`: those on the level
+/// itself, whose floor is the level's. Stockpile cells further down are not marked.
+pub fn on_level(level: i32, stockpile: impl IntoIterator<Item = Pos>) -> BTreeSet<(i32, i32)> {
+    (stockpile.into_iter())
+        .filter(|c| c.y == level)
+        .map(|c| (c.x, c.z))
+        .collect()
+}
+
+/// The glyph of every cell of `level` with what does not move (blocks, trees, boulders and the
+/// stockpile's cells), row by row: x to the right, z downward. Orders, items, dwarves and the
+/// hover are drawn over it.
+pub fn paint(
+    world: &World,
+    known: &Known,
+    level: i32,
+    stockpile: impl IntoIterator<Item = Pos>,
+) -> Vec<Glyph> {
     let size = world.size();
     let mut cells: Vec<Cell> = (0..size.z)
         .flat_map(|z| (0..size.x).map(move |x| (x, z)))
@@ -319,6 +341,9 @@ pub fn paint(world: &World, known: &Known, level: i32) -> Vec<Glyph> {
             ..Cell::default()
         })
         .collect();
+    for (x, z) in on_level(level, stockpile) {
+        cells[(z * size.x + x) as usize].stockpile = true;
+    }
     for o in world.objects() {
         if visible_depth(world, level, o.pos).is_some() {
             cells[(o.pos.z * size.x + o.pos.x) as usize].thing = Some(Thing::Object(o.kind));
@@ -386,6 +411,13 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
                 Some(Thing::Item(ItemKind::Stone)),
             ),
             "stone (a small number: how many)",
+        ),
+        (
+            Cell {
+                stockpile: true,
+                ..cell(at(BlockKind::Rock, 1, false), None)
+            },
+            "stockpile",
         ),
         (cell(None, None), "unknown"),
         (
@@ -690,10 +722,38 @@ mod tests {
     }
 
     #[test]
+    fn a_stockpile_cell_keeps_its_floor_sign_on_a_quiet_fill_of_its_own() {
+        let floor = on(BlockKind::Grass, 1, false);
+        let zoned = Cell {
+            stockpile: true,
+            ..floor
+        };
+        assert_eq!(glyph(zoned).ch, glyph(floor).ch);
+        assert_eq!(glyph(zoned).bg, STOCKPILE_BG);
+        let fills =
+            [BlockKind::Rock, BlockKind::Dirt, BlockKind::Grass].map(|k| glyph(on(k, 1, false)).bg);
+        assert!(!fills.contains(&STOCKPILE_BG) && STOCKPILE_BG != ORDER_BG);
+        let [r, g, b] = STOCKPILE_BG.map(u32::from);
+        assert!(b < r + 20 && r + g + b < 200, "not blue, quiet");
+        let stacked = Cell {
+            thing: Some(Thing::Item(ItemKind::Stone)),
+            ..zoned
+        };
+        assert_eq!((glyph(stacked).ch, glyph(stacked).bg), ('▪', STOCKPILE_BG));
+        let ordered = Cell {
+            order: true,
+            ..zoned
+        };
+        assert_eq!(glyph(ordered).bg, ORDER_BG, "an order on its floor shows");
+        let cells = [Pos::new(1, 3, 2), Pos::new(4, 2, 5)];
+        assert_eq!(on_level(3, cells), BTreeSet::from([(1, 2)]));
+    }
+
+    #[test]
     fn the_legend_lists_each_sign_once() {
         let legend = legend();
         let chars: String = legend.iter().map(|(g, _)| g.ch).collect();
-        assert_eq!(chars, "##..,▲▼.☺♣•▪ #");
+        assert_eq!(chars, "##..,▲▼.☺♣•▪. #");
         let floor = legend
             .iter()
             .find(|(_, n)| *n == "dirt floor on this level")
@@ -782,7 +842,7 @@ mod tests {
         let mut sim = Sim::with_world(1, w, &[Pos::new(2, 2, 3)]);
         let target = seen_block(sim.world(), 2, 4, 3).expect("the wall");
         assert_eq!(target, Pos::new(4, 2, 3));
-        assert_eq!(paint(sim.world(), sim.known(), 2)[3 * 8 + 4].ch, '#');
+        assert_eq!(paint(sim.world(), sim.known(), 2, [])[3 * 8 + 4].ch, '#');
         sim.order_dig(target)
             .expect("a wall next to the dwarf can be dug");
         for _ in 0..500 {
@@ -791,7 +851,7 @@ mod tests {
         let now = seen_block(sim.world(), 2, 4, 3).expect("the ground");
         assert_eq!(2 - now.y, 1, "the cell now shows floor");
         assert!(sim.world().is_standable(now.up()));
-        assert_eq!(paint(sim.world(), sim.known(), 2)[3 * 8 + 4].ch, '.');
+        assert_eq!(paint(sim.world(), sim.known(), 2, [])[3 * 8 + 4].ch, '.');
     }
 
     #[test]
@@ -836,7 +896,7 @@ mod tests {
         let rounds = 200;
         let start = std::time::Instant::now();
         for level in 0..rounds {
-            std::hint::black_box(paint(sim.world(), sim.known(), 4 + level % 12));
+            std::hint::black_box(paint(sim.world(), sim.known(), 4 + level % 12, []));
         }
         println!("{:?} per full map repaint", start.elapsed() / rounds as u32);
     }

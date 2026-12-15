@@ -121,6 +121,14 @@ Règles choisies :
   qui les porte (un sol ou une rampe) : rien ne se perd, rien ne se double, rien ne flotte.
 - Les objets ne sont que dans des cases connues : ils naissent aux pieds d'un nain et tombent
   dans ce que le creusage vient de révéler.
+- Zone de stock : des cases posées par le joueur (touche 5, un rectangle tiré sur un niveau),
+  chacune avec une pile de 5 objets d'un seul type au plus. Une case de zone est un sol plat
+  connu, sans rampe, arbre ni rocher ; les autres cases du rectangle sont ignorées. Un glisser
+  qui part d'une case de zone retire les cases du rectangle : il n'existe pas d'annulation
+  d'ordre à imiter, et cela évite une touche de plus.
+- Les ordres de creusage restent permis sur le sol d'une case de zone. Quand ce sol est creusé
+  ou taillé, la case quitte la zone et sa pile redevient des objets posés, qui tombent par la
+  règle ci-dessus. Les objets posés sur une case qui entre dans la zone restent posés.
 - Format de sauvegarde 7 ; le 6 est refusé, comme les anciens formats avant lui.
 
 ## Questions ouvertes

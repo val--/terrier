@@ -392,10 +392,11 @@ impl Watch {
         }
     }
 
-    /// Items: one per rock block worked out, none lost or doubled; loose ones on known ground.
+    /// Items: one per rock block worked out, none lost or doubled; loose ones on known ground;
+    /// stockpile cells on known flat floor, each stack 1 to `STACK_MAX` of one kind.
     fn items(&self, sim: &Sim) {
         let (world, known) = (sim.world(), sim.known());
-        let total: u32 = sim.loose_items().map(|(_, _, n)| n).sum();
+        let total: u32 = sim.items_on_ground().map(|(_, _, n)| n).sum();
         if total != self.rock_worked {
             self.fail(
                 sim,
@@ -412,6 +413,16 @@ impl Watch {
                     sim,
                     &[],
                     format!("{n} {kind:?} lie at {p:?}, not on known ground"),
+                );
+            }
+        }
+        for (p, stack) in sim.stockpile() {
+            let ground = sim.check_stockpile(p) == Err(StockpileError::Already);
+            if !ground || stack.is_some_and(|(_, n)| !(1..=STACK_MAX).contains(&n)) {
+                self.fail(
+                    sim,
+                    &[],
+                    format!("stockpile cell {p:?} holds {stack:?}, or is not flat floor"),
                 );
             }
         }

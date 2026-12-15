@@ -1,9 +1,12 @@
 extends RefCounted
-## Shots 33, items, last of the run (`--items-only` runs it alone), on a new game of the seed-42
-## world with one dwarf, free time off. He digs the foot of the mountain's west face east of
-## the spawn, and a notch into it: every rock block leaves a stone at his feet, on the meadow at
-## the foot of the face and in the notch (33a in 3D, 33b on the plain map, 33c on the lively one).
-## Fails unless the sim counts one stone per block and the 3D view draws a pebble for each.
+## Shots 33 and 34, items, last of the run (`--items-only` runs it alone), on a new game of the
+## seed-42 world with one dwarf, free time off. He digs the foot of the mountain's west face east
+## of the spawn, and a notch into it: every rock block leaves a stone at his feet, on the meadow
+## at the foot of the face and in the notch (33a in 3D, 33b on the plain map, 33c on the lively
+## one). Fails unless the sim counts one stone per block and the 3D view draws a pebble for each.
+## Then the stockpile tool (key 5) drags a rectangle over the meadow on the map, as a player
+## does: the drag's preview (34a), the cells laid out on the map (34b) and in 3D (34c). Fails
+## unless the drag lays cells out and the 3D view tiles each.
 
 const ShotKit := preload("res://shots/kit.gd")
 const FAST := 4.0
@@ -13,6 +16,9 @@ const FACE: Array[Vector3i] = [Vector3i(22, 7, 21), Vector3i(22, 7, 24), Vector3
 	Vector3i(23, 7, 24)]
 ## Where the shots look: the foot of the face, on the map and in 3D.
 const AT := Vector2(21.5, 23.0)
+## The stockpile's rectangle on the meadow west of the face: two corner cells (x, z), on the
+## level of the spawn.
+const PILE := [Vector2i(16, 21), Vector2i(19, 24)]
 
 var kit: ShotKit
 var main: Node3D
@@ -28,7 +34,7 @@ func run() -> bool:
 		return kit.fail("item shots: made for seed 42, not %d" % main.sim.seed)
 	_new_game(1)
 	await kit.park_mouse()
-	return await _stones()
+	return await _stones() and await _stockpile()
 
 
 ## A new game on the same seed with `count` dwarves, free time off, the plain map, the level cut
@@ -75,6 +81,56 @@ func _stones() -> bool:
 	main.slice.lively = false
 	main.set_view_2d(false)
 	return true
+
+
+## Key 5, then a drag over PILE on the map: the preview mid-drag, the cells laid out, on the map
+## and in 3D.
+func _stockpile() -> bool:
+	main.set_view_2d(true)
+	_look_at(AT - Vector2(2.0, 0.0), 4.0)
+	await kit.seconds(0.3)
+	if not await kit.pick_tool(KEY_5):
+		return false
+	var a := _cell_on_screen(PILE[0])
+	var b := _cell_on_screen(PILE[1])
+	_press(a, true)
+	await kit.seconds(0.2)
+	kit.hover(b)
+	await kit.seconds(0.3)
+	await kit.shot("34a_stockpile_drag_map")
+	_press(b, false)
+	await kit.seconds(0.3)
+	var cells: int = main.sim.stockpile_tiles().size()
+	if cells == 0:
+		return kit.fail("item shots: the drag laid out no stockpile (%s)" % main.message.text)
+	print("stockpile_laid_out cells=%d message='%s'" % [cells, main.message.text])
+	await kit.park_mouse()
+	await kit.seconds(0.3)
+	await kit.shot("34b_stockpile_map")
+	main.set_view_2d(false)
+	main.rig.position = Vector3(AT.x - 2.0, 7.0, AT.y)
+	await kit.seconds(0.8)
+	if main._tiles.multimesh.instance_count != cells:
+		return kit.fail("item shots: %d tiles drawn for %d stockpile cells" % [
+			main._tiles.multimesh.instance_count, cells])
+	await kit.shot("34c_stockpile_3d")
+	return true
+
+
+## Where cell `c` (x, z) of the map is on screen: its centre.
+func _cell_on_screen(c: Vector2i) -> Vector2:
+	var local: Vector2 = (Vector2(c) + Vector2(0.5, 0.5)) * main.slice.cell_size()
+	return main.slice.get_global_transform_with_canvas() * local
+
+
+## Presses (`down`) or releases the left button at `pos`, as the mouse does.
+func _press(pos: Vector2, down: bool) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = down
+	ev.position = pos
+	ev.global_position = pos
+	Input.parse_input_event(ev)
 
 
 ## Waits, the game sped up, until no order is left; false after `limit` real seconds.
