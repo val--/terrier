@@ -430,7 +430,9 @@ const SCRIPTED: [(u64, usize); 6] = [(1, 1), (7, 3), (42, 3), (5, 12), (42, 20),
 
 /// Work logic is what it was before free time: with free time off, these scripted games end in
 /// the state and events recorded at bbfb32d (unchanged since: the assignment rework that came
-/// after it changed no outcome). Never update these: they pin the work rules.
+/// after it changed no outcome). The hashes include dwarf names: the last four were re-recorded
+/// once when the first name changed from "Urist" to "Halvar" (a2795f2 passes with the bbfb32d
+/// values). Never update these otherwise: they pin the work rules.
 #[test]
 fn with_free_time_off_assignment_outcomes_match_the_ones_recorded_before_it() {
     let got: Vec<u64> = SCRIPTED
@@ -440,10 +442,10 @@ fn with_free_time_off_assignment_outcomes_match_the_ones_recorded_before_it() {
     let recorded: [u64; 6] = [
         0x0bc4_2dba_db4d_81e6,
         0x8c2c_8862_3e36_f38c,
-        0x7c6c_658f_91ac_6961,
-        0xfe14_4355_dd11_bec9,
-        0x9d45_9eea_3ff8_77cc,
-        0x70f9_62b8_a34b_d3d0,
+        0xc268_9be9_2a3e_2e44,
+        0x13c4_e6e8_6a47_42a2,
+        0x3929_624b_8c7d_cce6,
+        0xfd8c_6486_c0dc_f918,
     ];
     assert_eq!(got, recorded, "{got:#x?}");
 }
@@ -459,10 +461,10 @@ fn assignment_outcomes_match_the_recorded_ones() {
     let recorded: [u64; 6] = [
         0x1d7e_acf7_bb5e_cd8b,
         0xf716_9ad9_f931_552a,
-        0xb3b2_d755_b365_93c2,
-        0x0a06_7535_39da_9d76,
-        0xb550_f3b4_e639_a54f,
-        0x0f91_4462_1ca0_b1f3,
+        0x8181_3cde_39f3_eb0d,
+        0xa08a_7325_a469_fb0d,
+        0xd4a3_246f_1644_5097,
+        0x76f6_5c27_b4fa_8ffd,
     ];
     assert_eq!(got, recorded, "{got:#x?}");
 }

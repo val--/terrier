@@ -736,7 +736,7 @@ impl Sim {
 
 /// Names for new dwarves, drawn from the seed.
 const NAMES: [&str; 16] = [
-    "Urist", "Brokk", "Dagna", "Hilda", "Odvar", "Grimma", "Torvald", "Ingrid", "Rurik", "Sigrun",
+    "Halvar", "Brokk", "Dagna", "Hilda", "Odvar", "Grimma", "Torvald", "Ingrid", "Rurik", "Sigrun",
     "Kadol", "Helga", "Orsik", "Bera", "Ragna", "Mira",
 ];
 const NAME_SALT: u64 = 0x6e61_6d65;
