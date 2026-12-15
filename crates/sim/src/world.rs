@@ -27,6 +27,34 @@ impl Pos {
     pub const fn down(self) -> Self {
         self.offset(0, -1, 0)
     }
+
+    /// Inside the box from the origin to `size` (excluded).
+    pub const fn is_within(self, size: Pos) -> bool {
+        self.x >= 0
+            && self.y >= 0
+            && self.z >= 0
+            && self.x < size.x
+            && self.y < size.y
+            && self.z < size.z
+    }
+}
+
+/// Number of cells in a grid of `size`.
+pub(crate) const fn grid_volume(size: Pos) -> usize {
+    (size.x * size.y * size.z) as usize
+}
+
+/// Where cell `p`, inside `size`, is in a grid stored layer by layer from the bottom, each layer
+/// row by row along x: the order of `World`'s blocks, `Known`'s bits and the path searches'
+/// arrays.
+pub(crate) const fn grid_index(size: Pos, p: Pos) -> usize {
+    ((p.y * size.z + p.z) * size.x + p.x) as usize
+}
+
+/// The cell at `index` in the order of `grid_index`.
+pub(crate) const fn grid_cell(size: Pos, index: usize) -> Pos {
+    let i = index as i32;
+    Pos::new(i % size.x, i / (size.x * size.z), (i / size.x) % size.z)
 }
 
 /// The four horizontal directions, as (dx, dz).
@@ -236,10 +264,44 @@ pub struct RayHit {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "WorldData")]
 pub struct World {
     size: Pos,
     blocks: Vec<Block>,
     objects: Vec<WorldObject>,
+    /// One bit per block, in `blocks`' order, set where an object stands: `object_at` runs for
+    /// every cell a walk or a flood fill looks at, and most hold none. Derived from `objects`, not
+    /// saved.
+    #[serde(skip)]
+    object_cells: Vec<u64>,
+}
+
+/// What a save holds of a `World`; loading derives the rest.
+#[derive(Deserialize)]
+struct WorldData {
+    size: Pos,
+    blocks: Vec<Block>,
+    objects: Vec<WorldObject>,
+}
+
+impl From<WorldData> for World {
+    /// Never panics: a save's world is checked after (`is_consistent`), so its bits cover its
+    /// blocks, whatever its size says.
+    fn from(data: WorldData) -> Self {
+        let mut world = World {
+            size: data.size,
+            object_cells: vec![0; data.blocks.len().div_ceil(64)],
+            blocks: data.blocks,
+            objects: Vec::new(),
+        };
+        for o in &data.objects {
+            if world.in_bounds(o.pos) && world.index(o.pos) < world.blocks.len() {
+                world.mark_object(o.pos);
+            }
+        }
+        world.objects = data.objects;
+        world
+    }
 }
 
 impl World {
@@ -249,11 +311,11 @@ impl World {
             size.x > 0 && size.y > 0 && size.z > 0,
             "world size must be positive, got {size:?}"
         );
-        let volume = (size.x * size.y * size.z) as usize;
         Self {
             size,
-            blocks: vec![Block::AIR; volume],
+            blocks: vec![Block::AIR; grid_volume(size)],
             objects: Vec::new(),
+            object_cells: vec![0; grid_volume(size).div_ceil(64)],
         }
     }
 
@@ -268,32 +330,23 @@ impl World {
         s.x > 0
             && s.y > 0
             && s.z > 0
-            && self.blocks.len() == (s.x * s.y * s.z) as usize
+            && self.blocks.len() == grid_volume(s)
             && self.objects.iter().all(|o| self.in_bounds(o.pos))
             && self.ramps().all(|(p, _)| self.is_full(p.down()))
     }
 
     /// Every ramp and the direction it rises towards, in storage order.
     pub fn ramps(&self) -> impl Iterator<Item = (Pos, Dir)> + '_ {
-        let s = self.size;
-        self.blocks.iter().enumerate().filter_map(move |(i, b)| {
-            let i = i as i32;
-            b.ramp_dir()
-                .map(|d| (Pos::new(i % s.x, i / (s.x * s.z), (i / s.x) % s.z), d))
-        })
+        (self.blocks.iter().enumerate())
+            .filter_map(|(i, b)| b.ramp_dir().map(|d| (grid_cell(self.size, i), d)))
     }
 
     pub fn in_bounds(&self, p: Pos) -> bool {
-        p.x >= 0
-            && p.y >= 0
-            && p.z >= 0
-            && p.x < self.size.x
-            && p.y < self.size.y
-            && p.z < self.size.z
+        p.is_within(self.size)
     }
 
     fn index(&self, p: Pos) -> usize {
-        ((p.y * self.size.z + p.z) * self.size.x + p.x) as usize
+        grid_index(self.size, p)
     }
 
     /// Block at `p`; outside the world is air.
@@ -336,6 +389,14 @@ impl World {
         self.blocks[i] = Block::cube(kind);
     }
 
+    /// Sets `p` to `block`: a cube, air or a ramp (`set` or `set_ramp`, and their panics).
+    pub fn set_block(&mut self, p: Pos, block: Block) {
+        match block.ramp_dir() {
+            Some(d) => self.set_ramp(p, block.kind(), d),
+            None => self.set(p, block.kind()),
+        }
+    }
+
     /// Puts a ramp of `kind` rising towards `dir` at `p`. Panics outside the world, for air,
     /// and unless it rests on a cube.
     pub fn set_ramp(&mut self, p: Pos, kind: BlockKind, dir: Dir) {
@@ -366,7 +427,19 @@ impl World {
     }
 
     pub fn object_at(&self, p: Pos) -> Option<&WorldObject> {
+        if !self.in_bounds(p) {
+            return None;
+        }
+        let i = self.index(p);
+        if self.object_cells[i / 64] & (1 << (i % 64)) == 0 {
+            return None;
+        }
         self.objects.iter().find(|o| o.pos == p)
+    }
+
+    fn mark_object(&mut self, p: Pos) {
+        let i = self.index(p);
+        self.object_cells[i / 64] |= 1 << (i % 64);
     }
 
     /// Panics if the cell is not free floor: objects rest on cubes, not on ramps.
@@ -376,6 +449,7 @@ impl World {
             "object {kind:?} placed on a cell that is not free floor {pos:?}"
         );
         self.objects.push(WorldObject { kind, pos });
+        self.mark_object(pos);
     }
 
     /// The surface level of the column at `(x, z)`: the level just above its highest block (a

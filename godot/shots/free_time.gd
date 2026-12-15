@@ -62,8 +62,8 @@ func run() -> bool:
 				pair = [i, j]
 				break
 	Engine.time_scale = 1.0
-	if not main.journal.visible or not main.journal_text.text.contains(" are chatting"):
-		return kit.fail("free time shots: the journal tells no chat (%s)" % main.journal_text.text)
+	if not main.journal.visible or not main.journal.label.text.contains(" are chatting"):
+		return kit.fail("free time shots: the journal tells no chat (%s)" % main.journal.label.text)
 	var cell: Vector3i = main.sim.dwarf_cell(pair[0])
 	var other: Vector3i = main.sim.dwarf_cell(pair[1])
 	if main.sim.view_level() != cell.y:
@@ -79,7 +79,7 @@ func run() -> bool:
 		return kit.fail("free time shots: the hover does not say the dwarf chats (%s)" % main.level_label.text)
 	await kit.shot("30_map_free_time_chat")
 	print("shots: free time, dwarves %d and %d chat at tick %d; journal: %s; hover: %s" % [
-		pair[0], pair[1], main.sim.tick_count(), main.journal_text.text.replace("\n", " | "),
+		pair[0], pair[1], main.sim.tick_count(), main.journal.label.text.replace("\n", " | "),
 		main.level_label.text.replace("\n", " | ")])
 	return true
 

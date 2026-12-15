@@ -1,0 +1,1297 @@
+//! Scenario tests: whole games run headless while `Watch` checks the dwarves' invariants every
+//! tick (see its doc). Each game is also saved and loaded halfway, and the loaded copy must end
+//! in the same state as the game played straight through. A failure prints the levels involved
+//! as text, with the 2D map's signs (`level_text`).
+//!
+//! The long variants are ignored: `cargo test --release -p terrier-sim --test scenarios --
+//! --ignored`.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt::Write as _;
+
+use terrier_sim::path::{move_between, moves};
+use terrier_sim::sim::{order_spots, world_after};
+use terrier_sim::*;
+
+// ---------------------------------------------------------------------------------------------
+// A level as text.
+
+/// What the signs of `level_text` mean.
+const LEGEND: &str = "# wall  . floor  _ lower ground  ▲ ramp up  ▼ ramp down  ♣ tree  • boulder  \
+                      x a block with an order  (blank) unknown  a-z A-Z a dwarf, by id";
+
+/// A dwarf's sign: his id as a letter, a to z then A to Z, `☺` past those.
+fn dwarf_sign(id: DwarfId) -> char {
+    match id.0 {
+        n @ 0..=25 => (b'a' + n as u8) as char,
+        n @ 26..=51 => (b'A' + (n - 26) as u8) as char,
+        _ => '☺',
+    }
+}
+
+/// The sign of cell `p` on its level, as the 2D map draws it where a character can say it:
+/// what a dwarf standing at that height sees.
+fn cell_sign(sim: &Sim, p: Pos, ordered: &BTreeSet<Pos>) -> char {
+    let (world, known) = (sim.world(), sim.known());
+    if let Some(d) = sim.dwarves().iter().find(|d| d.pos == p) {
+        return dwarf_sign(d.id);
+    }
+    if !known.contains(p) {
+        return ' ';
+    }
+    let block = world.block(p);
+    // The block the cell shows: the wall cut by the level, else the floor under the cell.
+    let shown = if block.kind().is_solid() { p } else { p.down() };
+    if ordered.contains(&shown) {
+        return 'x';
+    }
+    if let Some(o) = world.object_at(p) {
+        return match o.kind {
+            ObjectKind::Tree => '♣',
+            ObjectKind::Boulder => '•',
+        };
+    }
+    match (block.is_full(), block.ramp_dir(), world.block(p.down())) {
+        (true, _, _) => '#',
+        (_, Some(_), _) => '▲',
+        (_, _, below) if below.is_full() => '.',
+        (_, _, below) if below.ramp_dir().is_some() => '▼',
+        _ => '_',
+    }
+}
+
+/// Level `y` of `sim` between `min` and `max` (x and z, inclusive) as text, one line per z,
+/// with the x of every tenth column on top.
+fn level_text(sim: &Sim, y: i32, min: (i32, i32), max: (i32, i32)) -> String {
+    let ordered: BTreeSet<Pos> = sim.designated_blocks().collect();
+    let mut out = format!("level {y}, tick {}\n     ", sim.tick_count());
+    for x in min.0..=max.0 {
+        out.push(if x % 10 == 0 {
+            char::from_digit((x / 10 % 10) as u32, 10).unwrap_or('?')
+        } else {
+            ' '
+        });
+    }
+    out.push('\n');
+    for z in min.1..=max.1 {
+        let _ = write!(out, "{z:>4} ");
+        for x in min.0..=max.0 {
+            out.push(cell_sign(sim, Pos::new(x, y, z), &ordered));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// The levels the dwarves `who` stand on, around them, then every dwarf: what `sim` looks like
+/// where something went wrong.
+fn picture(sim: &Sim, who: &[DwarfId]) -> String {
+    let size = sim.world().size();
+    let dwarves = sim.dwarves();
+    let who: Vec<&Dwarf> = if who.is_empty() {
+        dwarves.iter().take(1).collect()
+    } else {
+        who.iter().map(|id| &dwarves[id.0 as usize]).collect()
+    };
+    let mut out = format!("{LEGEND}\n");
+    let levels: BTreeSet<i32> = who.iter().map(|d| d.pos.y).collect();
+    for y in levels {
+        let on = who.iter().filter(|d| d.pos.y == y).map(|d| d.pos);
+        let (x0, x1, z0, z1) = on.fold((i32::MAX, i32::MIN, i32::MAX, i32::MIN), |b, p| {
+            (b.0.min(p.x), b.1.max(p.x), b.2.min(p.z), b.3.max(p.z))
+        });
+        let min = ((x0 - 8).max(0), (z0 - 8).max(0));
+        let max = ((x1 + 8).min(size.x - 1), (z1 + 8).min(size.z - 1));
+        out += &level_text(sim, y, min, max);
+    }
+    for d in dwarves {
+        let _ = writeln!(
+            out,
+            "{} {} at {:?}, move {:?}, {:?}: {}",
+            dwarf_sign(d.id),
+            d.name,
+            d.pos,
+            d.movement().map(|m| (m.kind, m.to, m.elapsed)),
+            d.activity(),
+            sim.why_text(d.why())
+        );
+    }
+    for t in sim.tasks() {
+        let _ = writeln!(
+            out,
+            "task {:?} {:?} at {:?}, priority {}, reserved by {:?}",
+            t.id,
+            t.kind,
+            t.target,
+            t.priority.level(),
+            sim.reserved_by(t.id)
+        );
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
+// The invariants.
+
+/// A dwarf with a task moves, swings or lets it go within this many ticks (the longest move is a
+/// 20-tick climb; a held last hit waits for a dwarf stepping off, one move).
+const NO_PROGRESS: u64 = 100;
+/// The longest a dwarf may hold one task: a walk across the 48-block world and a rock dig.
+const JOB_MAX: u64 = 2400;
+/// A free task some free dwarf can reach is taken (or fails) within this many ticks: a dwarf
+/// walking on free time is asked between two cells, so after his move ends (20 ticks at most).
+/// The watch looks twice that far apart (`Wait`).
+const WORK_FIRST: u64 = 25;
+/// When a task waits that no free dwarf can reach, look again this many ticks later.
+const RECHECK: u64 = 200;
+/// Back-and-forth moves between the same two cells, in one walk, that make a livelock.
+const SWAP_MOVES: usize = 8;
+/// Releases of one task in a row, with no hit landing on it, that make a livelock.
+const RELEASES_MAX: u32 = 5;
+/// The trap rule's check (one flood fill) runs this often while blocks change, and at the end.
+const TRAP_EVERY: u64 = 100;
+/// The longest each free-time pastime may last, in ticks, from free_time.rs's constants: a rest
+/// and a chat at most 80 ticks; a wander at most 6 moves (a 20-tick climb each), then a pause of
+/// at most 50 ticks; a join at most 6 moves and the tick the chat starts.
+const REST_MAX: u64 = 80;
+const CHAT_MAX: u64 = 80;
+const WANDER_MAX: u64 = 6 * 20 + 50;
+const JOIN_MAX: u64 = 6 * 20 + 1;
+/// A wander ends within this many cells of another dwarf (of the colony's start for a dwarf
+/// alone), or closer than where it began; a walk of the others during the tick it is chosen is
+/// allowed for.
+const GROUP_RADIUS: i32 = 8 + 1;
+/// How far, in moves, a dwarf on free time looks for a flat cell.
+const NEAR_MOVES: usize = 6;
+
+/// A dwarf's free time as the save writes it (`Dwarf` is serialized; its free time is not
+/// public): the pastime, the partner, the cells left to walk and the ticks left (a rest's or a
+/// chat's, a wander's pause).
+#[derive(Clone, Debug, PartialEq)]
+struct Free {
+    kind: String,
+    with: Option<u64>,
+    path: Vec<Pos>,
+    left: u64,
+}
+
+impl Free {
+    fn of(d: &Dwarf) -> Option<Free> {
+        d.pastime()?;
+        let json = serde_json::to_value(d).expect("a dwarf serializes");
+        let (kind, body) = json["doing"].as_object()?.iter().next()?;
+        let pos = |v: &serde_json::Value| {
+            let c = |k: &str| v[k].as_i64().expect("a coordinate") as i32;
+            Pos::new(c("x"), c("y"), c("z"))
+        };
+        Some(Free {
+            kind: kind.clone(),
+            with: body["with"].as_u64(),
+            path: (body["path"].as_array())
+                .map(|cells| cells.iter().map(pos).collect())
+                .unwrap_or_default(),
+            left: body["left"]
+                .as_u64()
+                .or(body["pause"].as_u64())
+                .unwrap_or(0),
+        })
+    }
+
+    fn max_ticks(&self) -> u64 {
+        match self.kind.as_str() {
+            "Rest" => REST_MAX,
+            "Chat" => CHAT_MAX,
+            "Wander" => WANDER_MAX,
+            "Join" => JOIN_MAX,
+            other => panic!("unknown pastime {other}"),
+        }
+    }
+
+    /// True when `self`, a tick later than `before`, is the same pastime going on: the same kind
+    /// and partner, with no more cells to walk and no more ticks left.
+    fn goes_on(&self, before: &Free) -> bool {
+        self.kind == before.kind
+            && self.with == before.with
+            && (self.path.len(), self.left) <= (before.path.len(), before.left)
+    }
+}
+
+/// What `Watch` remembers of a dwarf from one tick to the next.
+#[derive(Clone, Debug)]
+struct Track {
+    pos: Pos,
+    /// His task and since when he has it.
+    job: Option<(OrderId, u64)>,
+    /// When he last moved, swung or changed task.
+    progress: u64,
+    /// His free time and since when it goes on.
+    free: Option<(Free, u64)>,
+    /// Since when he has had neither a task, nor free time, nor a move.
+    idle: Option<u64>,
+    /// The cells of the walk under way, from where it began: moves that follow each other with no
+    /// stop.
+    walk: Vec<Pos>,
+}
+
+/// How long a free task waits while some dwarf is free (`Watch::work_first`).
+#[derive(Clone, Copy, Debug)]
+enum Wait {
+    /// Free since this tick; looked at `WORK_FIRST` ticks later.
+    Open(u64),
+    /// A free dwarf could reach it at this tick: still free and so `WORK_FIRST` ticks later, it
+    /// waits for nothing. (Two looks, as it may have become reachable just before the first:
+    /// the spot freed by another task done that tick.)
+    Reachable(u64),
+    /// Nobody free could reach it: look again at this tick.
+    Later(u64),
+}
+
+/// The job's order, from what he says he does.
+fn job_of(d: &Dwarf) -> Option<OrderId> {
+    match d.why() {
+        Why::Task { order, .. } | Why::Waiting { order } => Some(order),
+        _ => None,
+    }
+}
+
+/// Watches a game tick after tick and fails it, with a picture, as soon as an invariant breaks:
+///
+/// - Every dwarf stands on a standable, known cell (and the block under it is known), and a move
+///   under way goes to such a cell by a move the world allows.
+/// - No dwarf is stuck: one with a task makes progress within `NO_PROGRESS` ticks and holds it at
+///   most `JOB_MAX`; a free dwarf always has free time (or a move) after a tick without, and
+///   each pastime ends within its longest duration.
+/// - No livelock: no walk goes back and forth between two cells `SWAP_MOVES` times, and no task
+///   is released more than `RELEASES_MAX` times in a row with no hit on it.
+/// - Chats: partners point to each other, side by side along x or z on one level, both on flat
+///   cells, standing, in the same pose, their looks fitting it (face to face each at the other,
+///   side by side the same way across the pair).
+/// - Free time: a wander and a rest stay off slopes (a dwarf on a ramp rests there only when no
+///   free flat cell is within `NEAR_MOVES` moves), and a wander ends near the group.
+/// - Work first: a free task that a free dwarf could reach (a spot to work it from, not on a
+///   block another task changes, in his region) is taken or fails: it is not still free and
+///   reachable `WORK_FIRST` ticks after being seen so (`Wait`).
+/// - The trap rule: the dwarves can all walk to each other and to a cell open to the sky.
+/// - Every order ends: at the end every order was done, or failed with a reason, or waits with
+///   no dwarf able to reach a spot to work it from.
+struct Watch {
+    name: String,
+    tracks: Vec<Track>,
+    /// Where the colony started: a dwarf alone wanders around it.
+    home: Pos,
+    given: BTreeSet<OrderId>,
+    completed: BTreeSet<OrderId>,
+    failed: BTreeMap<OrderId, DigError>,
+    /// Releases of each task since a hit last landed on it.
+    releases: BTreeMap<OrderId, u32>,
+    /// Free tasks while some dwarf is free, and how long they wait.
+    waiting: BTreeMap<OrderId, Wait>,
+    /// A block changed since the last trap check.
+    changed: bool,
+    trap_checked: u64,
+}
+
+impl Watch {
+    fn new(name: String, sim: &Sim) -> Self {
+        let tracks = (sim.dwarves().iter())
+            .map(|d| Track {
+                pos: d.pos,
+                job: None,
+                progress: 0,
+                free: None,
+                idle: None,
+                walk: vec![d.pos],
+            })
+            .collect();
+        let watch = Self {
+            name,
+            tracks,
+            home: sim.dwarves()[0].pos,
+            given: BTreeSet::new(),
+            completed: BTreeSet::new(),
+            failed: BTreeMap::new(),
+            releases: BTreeMap::new(),
+            waiting: BTreeMap::new(),
+            changed: true,
+            trap_checked: 0,
+        };
+        watch.positions(sim);
+        watch.trap_rule(sim);
+        watch
+    }
+
+    fn fail(&self, sim: &Sim, who: &[DwarfId], what: String) -> ! {
+        panic!(
+            "{}, tick {}: {what}\n{}",
+            self.name,
+            sim.tick_count(),
+            picture(sim, who)
+        );
+    }
+
+    /// Checks the tick that gave `report`.
+    fn tick(&mut self, sim: &Sim, report: &TickReport) {
+        let now = sim.tick_count();
+        let mut hit_by = BTreeSet::new();
+        for e in &report.events {
+            match *e {
+                Event::DigHit { order, dwarf, .. } => {
+                    hit_by.insert(dwarf);
+                    self.releases.remove(&order);
+                }
+                Event::TaskReleased { order, dwarf } => {
+                    let n = *self
+                        .releases
+                        .entry(order)
+                        .and_modify(|n| *n += 1)
+                        .or_insert(1);
+                    if n > RELEASES_MAX {
+                        self.fail(
+                            sim,
+                            &[dwarf],
+                            format!("{order:?} released {n} times with no hit on it"),
+                        );
+                    }
+                }
+                Event::OrderCompleted { order, .. } => {
+                    self.completed.insert(order);
+                }
+                Event::OrderFailed { order, reason, .. } => {
+                    self.failed.insert(order, reason);
+                }
+                _ => {}
+            }
+        }
+        self.changed |= !report.changed_blocks.is_empty();
+        self.positions(sim);
+        self.chats(sim);
+        for i in 0..sim.dwarves().len() {
+            self.dwarf(sim, i, hit_by.contains(&DwarfId(i as u32)));
+        }
+        self.work_first(sim);
+        if self.changed && now >= self.trap_checked + TRAP_EVERY {
+            self.trap_rule(sim);
+            (self.changed, self.trap_checked) = (false, now);
+        }
+    }
+
+    /// Every dwarf on a standable known cell, and his move to one, by a move the world allows.
+    fn positions(&self, sim: &Sim) {
+        let (world, known) = (sim.world(), sim.known());
+        let fits = |p: Pos| world.is_standable(p) && known.contains(p) && known.contains(p.down());
+        for d in sim.dwarves() {
+            if !fits(d.pos) {
+                self.fail(sim, &[d.id], format!("{} stands on no ground", d.name));
+            }
+            if let Some(m) = d.movement()
+                && (!fits(m.to) || move_between(world, m.from, m.to) != Some(m.kind))
+            {
+                self.fail(
+                    sim,
+                    &[d.id],
+                    format!("{} moves where he cannot: {m:?}", d.name),
+                );
+            }
+        }
+    }
+
+    /// Every chat: partners, side by side, flat, standing, in one pose with looks that fit it.
+    fn chats(&self, sim: &Sim) {
+        let (world, dwarves) = (sim.world(), sim.dwarves());
+        for d in dwarves {
+            let Some(with) = d.chatting_with() else {
+                continue;
+            };
+            let other = &dwarves[with.0 as usize];
+            let way = Dir::ALL.into_iter().find(|w| w.step(d.pos, 0) == other.pos);
+            let wrong = match (way, d.chat_pose(), other.chat_pose()) {
+                _ if other.chatting_with() != Some(d.id) => Some("his partner chats with another"),
+                (None, ..) => Some("not side by side on one level"),
+                _ if world.ramp(d.pos).is_some() => Some("on a slope"),
+                _ if d.movement().is_some() => Some("walking"),
+                (Some(way), Some((pose, look)), Some((other_pose, other_look))) => {
+                    let fits = pose == other_pose
+                        && match pose {
+                            ChatPose::FaceToFace => look == way && other_look == way.opposite(),
+                            ChatPose::SideBySide => {
+                                look == other_look && look != way && look != way.opposite()
+                            }
+                        };
+                    (!fits).then_some("poses or looks that do not fit")
+                }
+                _ => Some("no pose"),
+            };
+            if let Some(wrong) = wrong {
+                self.fail(
+                    sim,
+                    &[d.id, with],
+                    format!("{} chats with {}: {wrong}", d.name, other.name),
+                );
+            }
+        }
+    }
+
+    /// One dwarf's progress, free time and walk.
+    fn dwarf(&mut self, sim: &Sim, i: usize, swung: bool) {
+        let now = sim.tick_count();
+        let d = &sim.dwarves()[i];
+        let mut track = self.tracks[i].clone();
+        let job = job_of(d);
+
+        // Progress on a task.
+        let moved = d.pos != track.pos;
+        let same_job = job.is_some() && job == track.job.map(|j| j.0);
+        if moved || d.movement().is_some() || swung || !same_job {
+            track.progress = now;
+        }
+        if !same_job {
+            track.job = job.map(|o| (o, now));
+        }
+        if let Some((order, since)) = track.job {
+            if now - track.progress > NO_PROGRESS {
+                self.fail(
+                    sim,
+                    &[d.id],
+                    format!(
+                        "{} stuck on {order:?} since tick {}",
+                        d.name, track.progress
+                    ),
+                );
+            }
+            if now - since > JOB_MAX {
+                self.fail(
+                    sim,
+                    &[d.id],
+                    format!("{} on {order:?} since {since}", d.name),
+                );
+            }
+        }
+
+        // Free time.
+        let free = if job.is_none() { Free::of(d) } else { None };
+        track.idle = match (&free, job, d.movement()) {
+            (None, None, None) => track.idle.or(Some(now)),
+            _ => None,
+        };
+        if track.idle.is_some_and(|since| now - since > 1) {
+            self.fail(sim, &[d.id], format!("{} has nothing to do", d.name));
+        }
+        track.free = match free {
+            None => None,
+            Some(f) => match track.free.take() {
+                Some((before, since)) if f.goes_on(&before) => Some((f, since)),
+                _ => {
+                    self.pastime_starts(sim, d, &f);
+                    Some((f, now))
+                }
+            },
+        };
+        if let Some((f, since)) = &track.free {
+            if now - since > f.max_ticks() {
+                self.fail(
+                    sim,
+                    &[d.id],
+                    format!("{} on {} since tick {since}", d.name, f.kind),
+                );
+            }
+            if f.kind == "Wander"
+                && f.path.is_empty()
+                && d.movement().is_none()
+                && sim.world().ramp(d.pos).is_some()
+            {
+                self.fail(sim, &[d.id], format!("{} pauses on a slope", d.name));
+            }
+        }
+
+        // The walk under way: no back and forth between two cells.
+        if moved {
+            track.walk.push(d.pos);
+            let w = &track.walk;
+            if w.len() > SWAP_MOVES + 1 {
+                let last = &w[w.len() - SWAP_MOVES - 1..];
+                if last.windows(3).all(|s| s[0] == s[2] && s[0] != s[1]) {
+                    self.fail(
+                        sim,
+                        &[d.id],
+                        format!("{} goes back and forth: {last:?}", d.name),
+                    );
+                }
+            }
+        }
+        if d.movement().is_none() {
+            track.walk = vec![d.pos];
+        }
+        track.pos = d.pos;
+        self.tracks[i] = track;
+    }
+
+    /// The rules on a pastime's choice: a wander ends on a flat cell near the group; a rest is on
+    /// a flat cell unless there is no free one near.
+    fn pastime_starts(&self, sim: &Sim, d: &Dwarf, f: &Free) {
+        let world = sim.world();
+        let on_slope = world.ramp(d.pos).is_some();
+        match f.kind.as_str() {
+            "Wander" => {
+                let end = *f.path.last().unwrap_or(&d.pos);
+                if world.ramp(end).is_some() {
+                    self.fail(sim, &[d.id], format!("{} wanders to a slope", d.name));
+                }
+                // Off a slope first, to the nearest flat cell: not a wander near the group.
+                if on_slope {
+                    return;
+                }
+                let group = |p: Pos| {
+                    let others = (sim.dwarves().iter())
+                        .filter(|o| o.id != d.id)
+                        .map(|o| o.pos);
+                    let anchors: Vec<Pos> = if sim.dwarves().len() == 1 {
+                        vec![self.home]
+                    } else {
+                        others.collect()
+                    };
+                    (anchors.iter())
+                        .map(|a| {
+                            (a.x - p.x)
+                                .abs()
+                                .max((a.y - p.y).abs())
+                                .max((a.z - p.z).abs())
+                        })
+                        .min()
+                        .expect("an anchor")
+                };
+                // His walk so far is part of the path; `d.pos` may be its second cell.
+                let start = self.tracks[d.id.0 as usize].pos;
+                let (here, there) = (group(start), group(end));
+                if there > GROUP_RADIUS && there >= here {
+                    self.fail(
+                        sim,
+                        &[d.id],
+                        format!(
+                            "{} wanders {there} cells from the group (was {here})",
+                            d.name
+                        ),
+                    );
+                }
+            }
+            "Rest" if on_slope => {
+                if let Some(flat) = free_flat_cell_near(sim, d) {
+                    self.fail(
+                        sim,
+                        &[d.id],
+                        format!("{} rests on a slope with {flat:?} free nearby", d.name),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Work first: a free task a free dwarf can reach does not wait.
+    fn work_first(&mut self, sim: &Sim) {
+        let now = sim.tick_count();
+        let free_dwarves = sim.dwarves().iter().any(|d| job_of(d).is_none());
+        let open: Vec<&Task> = (sim.tasks().iter())
+            .filter(|t| sim.reserved_by(t.id).is_none())
+            .collect();
+        if !free_dwarves || open.is_empty() {
+            self.waiting.clear();
+            return;
+        }
+        self.waiting.retain(|o, _| open.iter().any(|t| t.id == *o));
+        for t in open {
+            let wait = *self.waiting.entry(t.id).or_insert(Wait::Open(now));
+            let (Wait::Open(since) | Wait::Reachable(since) | Wait::Later(since)) = wait;
+            if now
+                < since
+                    + if matches!(wait, Wait::Later(_)) {
+                        0
+                    } else {
+                        WORK_FIRST
+                    }
+            {
+                continue;
+            }
+            let who = who_could_do(sim, t, true);
+            self.waiting.insert(
+                t.id,
+                match (wait, who) {
+                    (Wait::Reachable(since), Some(who)) => self.fail(
+                        sim,
+                        &[who],
+                        format!(
+                            "{:?} free since tick {since} though {} is free and can reach it",
+                            t.id,
+                            sim.dwarves()[who.0 as usize].name
+                        ),
+                    ),
+                    (_, Some(_)) => Wait::Reachable(now),
+                    (_, None) => Wait::Later(now + RECHECK),
+                },
+            );
+        }
+    }
+
+    /// The dwarves all walk to each other and to a cell open to the sky.
+    fn trap_rule(&self, sim: &Sim) {
+        let world = sim.world();
+        let regions = sim.reaches();
+        if regions.len() != 1 {
+            let apart: Vec<DwarfId> = (sim.dwarves().iter())
+                .filter(|d| !regions[0].contains(d.pos))
+                .map(|d| d.id)
+                .collect();
+            self.fail(sim, &apart, "dwarves cut off from each other".to_owned());
+        }
+        let sky = |c: Pos| world.is_floor(c) && world.surface_level(c.x, c.z) == Some(c.y);
+        if !regions[0].cells().any(sky) {
+            self.fail(sim, &[], "no way to the surface".to_owned());
+        }
+    }
+
+    /// The trap check now, and that every order given ended or cannot be reached.
+    fn end(&mut self, sim: &Sim) {
+        self.trap_rule(sim);
+        for &order in &self.given {
+            if self.completed.contains(&order) || self.failed.contains_key(&order) {
+                continue;
+            }
+            let Some(task) = sim.tasks().iter().find(|t| t.id == order) else {
+                self.fail(
+                    sim,
+                    &[],
+                    format!("{order:?} vanished, neither done nor failed"),
+                );
+            };
+            if let Some(d) = sim.reserved_by(order) {
+                self.fail(sim, &[d], format!("{order:?} still under way at the end"));
+            }
+            if let Some(d) = who_could_do(sim, task, false) {
+                self.fail(
+                    sim,
+                    &[d],
+                    format!("{order:?} waits forever though a dwarf can reach a spot for it"),
+                );
+            }
+        }
+    }
+}
+
+/// A dwarf who could work `task`: the first, among those with no task (`free_only`) or all, with
+/// a spot to work it from in his region, not on a block a task changes nor on one (`free_only`
+/// only: a task on the way of another waits for it). A task whose blocks no longer allow it can
+/// be done by nobody, but must fail: such a task is reported with the first free dwarf.
+fn who_could_do(sim: &Sim, task: &Task, free_only: bool) -> Option<DwarfId> {
+    let world = sim.world();
+    let candidates: Vec<&Dwarf> = (sim.dwarves().iter())
+        .filter(|d| !free_only || job_of(d).is_none())
+        .collect();
+    let (after, changed) = world_after(world, &[(task.target, task.kind)]);
+    if changed.is_empty() {
+        return candidates.first().map(|d| d.id);
+    }
+    let designated: BTreeSet<Pos> = sim.designated_blocks().collect();
+    let spots: Vec<Pos> = (order_spots(world, &after, task.target, task.kind).into_iter())
+        .filter(|q| !free_only || !(designated.contains(q) || designated.contains(&q.down())))
+        .collect();
+    let regions = sim.reaches();
+    candidates
+        .into_iter()
+        .find(|d| {
+            (regions.iter())
+                .find(|r| r.contains(d.pos))
+                .is_some_and(|r| spots.iter().any(|&q| r.contains(q)))
+        })
+        .map(|d| d.id)
+}
+
+/// A flat cell within `NEAR_MOVES` moves of `d`, known with the block under it, with no dwarf in
+/// it or moving there, by a walk that crosses no block a task changes: where he would rest
+/// instead of a slope.
+fn free_flat_cell_near(sim: &Sim, d: &Dwarf) -> Option<Pos> {
+    let (world, known) = (sim.world(), sim.known());
+    let designated: BTreeSet<Pos> = sim.designated_blocks().collect();
+    let taken: BTreeSet<Pos> = (sim.dwarves().iter())
+        .flat_map(|o| [Some(o.pos), o.movement().map(|m| m.to)])
+        .flatten()
+        .collect();
+    let on_task = |p: Pos| designated.contains(&p) || designated.contains(&p.down());
+    let free = |p: Pos| {
+        world.ramp(p).is_none()
+            && known.contains(p)
+            && known.contains(p.down())
+            && !taken.contains(&p)
+    };
+    let mut seen = BTreeSet::from([d.pos]);
+    let mut queue = VecDeque::from([(d.pos, 0)]);
+    while let Some((p, n)) = queue.pop_front() {
+        if p != d.pos && free(p) {
+            return Some(p);
+        }
+        if n < NEAR_MOVES {
+            for (q, _) in moves(world, p) {
+                if !on_task(q) && seen.insert(q) {
+                    queue.push_back((q, n + 1));
+                }
+            }
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------------------------
+// Playing a scenario.
+
+/// The orders of a scenario: called before each tick with the tick about to run (0 first), it
+/// gives the orders due then. It must depend on the sim and the tick only: it is played again on
+/// the loaded copy.
+type Orders<'a> = &'a dyn Fn(&mut Sim, u64) -> Vec<OrderId>;
+
+struct Scenario<'a> {
+    name: String,
+    sim: Sim,
+    orders: Orders<'a>,
+    /// Ticks with orders coming; then up to `drain` more, until no task is left.
+    ticks: u64,
+    drain: u64,
+}
+
+/// How a scenario ended.
+struct Outcome {
+    sim: Sim,
+    given: usize,
+    completed: usize,
+    failed: BTreeMap<OrderId, DigError>,
+}
+
+/// Plays a scenario under `Watch`, saves and loads it at half its ticks and plays the loaded copy
+/// alongside: both must give the same reports and end in the same state.
+fn play(s: Scenario) -> Outcome {
+    let Scenario {
+        name,
+        mut sim,
+        orders,
+        ticks,
+        drain,
+    } = s;
+    let mut watch = Watch::new(name.clone(), &sim);
+    let mut twin: Option<Sim> = None;
+    let mut t = 0;
+    while t < ticks || (t < ticks + drain && !sim.tasks().is_empty()) {
+        if t == ticks / 2 {
+            let json = sim.save_json();
+            let loaded = Sim::load_json(&json).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(loaded, sim, "{name}: the loaded save is the game");
+            twin = Some(loaded);
+        }
+        if t < ticks {
+            let given = orders(&mut sim, t);
+            if let Some(twin) = &mut twin {
+                assert_eq!(
+                    orders(twin, t),
+                    given,
+                    "{name}: the copy took the same orders"
+                );
+            }
+            watch.given.extend(given);
+        }
+        let report = sim.tick();
+        watch.tick(&sim, &report);
+        if let Some(twin) = &mut twin
+            && twin.tick() != report
+        {
+            panic!("{name}, tick {t}: the loaded copy went another way");
+        }
+        t += 1;
+    }
+    watch.end(&sim);
+    let twin = twin.expect("saved halfway");
+    assert!(
+        twin == sim && twin.save_json() == sim.save_json(),
+        "{name}: the loaded copy ended elsewhere"
+    );
+    Outcome {
+        sim,
+        given: watch.given.len(),
+        completed: watch.completed.len(),
+        failed: watch.failed,
+    }
+}
+
+fn no_orders(_: &mut Sim, _: u64) -> Vec<OrderId> {
+    Vec::new()
+}
+
+/// Every order kind, in turn.
+const KINDS: [OrderKind; 6] = [
+    OrderKind::Dig,
+    OrderKind::DigDown,
+    OrderKind::RampUp(Dir::PlusX),
+    OrderKind::RampDown(Dir::MinusZ),
+    OrderKind::RampUp(Dir::MinusZ),
+    OrderKind::RampDown(Dir::PlusX),
+];
+
+/// Up to `n` orders the sim accepts on the blocks nearest `at` (within 8 cells across, 3 down
+/// and 1 up), the `kinds` in turn, as a player would give them.
+fn orders_near(sim: &mut Sim, at: Pos, n: usize, kinds: &[OrderKind]) -> Vec<OrderId> {
+    let s = sim.world().size();
+    let mut cells: Vec<(i32, Pos)> = Vec::new();
+    for y in (at.y - 3).max(1)..=(at.y + 1).min(s.y - 1) {
+        for z in (at.z - 8).max(0)..=(at.z + 8).min(s.z - 1) {
+            for x in (at.x - 8).max(0)..=(at.x + 8).min(s.x - 1) {
+                let p = Pos::new(x, y, z);
+                let d = (p.x - at.x).abs() + (p.y - at.y).abs() + (p.z - at.z).abs();
+                cells.push((d, p));
+            }
+        }
+    }
+    cells.sort();
+    let reaches = sim.reaches();
+    let mut given = Vec::new();
+    for (_, p) in cells {
+        if given.len() == n {
+            break;
+        }
+        for k in 0..kinds.len() {
+            let kind = kinds[(given.len() + k) % kinds.len()];
+            if sim.check_order_with(p, kind, &reaches).is_ok() {
+                given.push(sim.order(p, kind).expect("checked just now"));
+                break;
+            }
+        }
+    }
+    given
+}
+
+/// A box of rock up to `top` (dwarves stand at `top + 1`), open above.
+fn rock_world(size: Pos, top: i32) -> World {
+    let mut w = World::new(size);
+    for y in 0..=top {
+        for z in 0..size.z {
+            for x in 0..size.x {
+                w.set(Pos::new(x, y, z), BlockKind::Rock);
+            }
+        }
+    }
+    w
+}
+
+/// The `n` cells a walk from `start` reaches first, breadth first: where `n` dwarves start.
+fn spawns(world: &World, start: Pos, n: usize) -> Vec<Pos> {
+    let mut cells = vec![start];
+    let mut next = 0;
+    while cells.len() < n {
+        let at = *cells.get(next).expect("room for every dwarf");
+        for (q, _) in moves(world, at) {
+            if cells.len() < n && !cells.contains(&q) {
+                cells.push(q);
+            }
+        }
+        next += 1;
+    }
+    cells
+}
+
+/// Plays `scenario(seed, dwarves)` for every pair.
+fn each(seeds: &[u64], counts: &[usize], scenario: impl Fn(u64, usize) -> Outcome) {
+    for &seed in seeds {
+        for &n in counts {
+            scenario(seed, n);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The scenarios.
+
+/// Free time only, on the generated world: `ticks` of wandering, joining, chatting and resting.
+fn free_time_only(seed: u64, dwarves: usize, ticks: u64) -> Outcome {
+    let out = play(Scenario {
+        name: format!("free time, seed {seed}, {dwarves} dwarves"),
+        sim: Sim::with_dwarves(seed, dwarves),
+        orders: &no_orders,
+        ticks,
+        drain: 0,
+    });
+    if dwarves > 1 {
+        assert!(
+            out.sim.dwarves().iter().any(|d| {
+                (out.sim.dwarves().iter()).any(|o| out.sim.chats_between(d.id, o.id) > 0)
+            }),
+            "seed {seed}, {dwarves} dwarves: nobody chatted"
+        );
+    }
+    out
+}
+
+#[test]
+fn free_time_only_for_two_minutes() {
+    each(&[1, 42], &[1, 3, 12, 50], |s, n| free_time_only(s, n, 1200));
+}
+
+#[test]
+#[ignore = "long: ten game minutes"]
+fn free_time_only_for_ten_minutes() {
+    each(&[1, 2, 3, 7, 42, 99], &[1, 3, 12, 50], |s, n| {
+        free_time_only(s, n, 6000)
+    });
+}
+
+/// Many orders of every kind at once near the first dwarf, then until they are all done.
+fn burst(seed: u64, dwarves: usize, orders: usize) -> Outcome {
+    let out = play(Scenario {
+        name: format!("burst of {orders} orders, seed {seed}, {dwarves} dwarves"),
+        sim: Sim::with_dwarves(seed, dwarves),
+        orders: &|sim, t| {
+            if t == 0 {
+                let at = sim.dwarves()[0].pos;
+                orders_near(sim, at, orders, &KINDS)
+            } else {
+                Vec::new()
+            }
+        },
+        ticks: 1,
+        drain: 8000,
+    });
+    assert!(
+        out.given >= orders.min(10) && out.completed > 0,
+        "{} given, {} done",
+        out.given,
+        out.completed
+    );
+    out
+}
+
+#[test]
+fn a_burst_of_orders() {
+    each(&[7, 42], &[1, 3, 12, 50], |s, n| {
+        burst(s, n, (2 * n + 8).min(40))
+    });
+}
+
+#[test]
+#[ignore = "long: more seeds, more orders"]
+fn a_burst_of_orders_long() {
+    each(&[1, 2, 3, 5, 7, 42, 99], &[1, 3, 12, 50], |s, n| {
+        burst(s, n, (3 * n + 10).min(120))
+    });
+}
+
+/// Orders over time while the others chat and wander: every `every` ticks, a few near one dwarf
+/// in turn.
+fn orders_over_time(seed: u64, dwarves: usize, ticks: u64, every: u64) -> Outcome {
+    play(Scenario {
+        name: format!("orders over time, seed {seed}, {dwarves} dwarves"),
+        sim: Sim::with_dwarves(seed, dwarves),
+        orders: &|sim, t| {
+            if t % every != every / 2 {
+                return Vec::new();
+            }
+            let round = (t / every) as usize;
+            let at = sim.dwarves()[round % sim.dwarves().len()].pos;
+            let kinds = [KINDS[round % KINDS.len()], OrderKind::Dig];
+            orders_near(sim, at, 3, &kinds)
+        },
+        ticks,
+        drain: 8000,
+    })
+}
+
+#[test]
+fn orders_arrive_while_dwarves_chat_and_wander() {
+    each(&[5, 42], &[1, 3, 12, 50], |s, n| {
+        orders_over_time(s, n, 1500, 150)
+    });
+}
+
+#[test]
+#[ignore = "long: ten game minutes"]
+fn orders_arrive_while_dwarves_chat_and_wander_long() {
+    each(&[1, 2, 3, 5, 7, 42, 99], &[1, 3, 12, 50], |s, n| {
+        orders_over_time(s, n, 6000, 100)
+    });
+}
+
+/// More dwarves than tasks, and more tasks than dwarves.
+#[test]
+fn more_dwarves_than_tasks_and_more_tasks_than_dwarves() {
+    for seed in [3, 42] {
+        burst(seed, 50, 3);
+        burst(seed, 12, 1);
+        burst(seed, 1, 30);
+        burst(seed, 3, 60);
+    }
+}
+
+/// Two rooms open to the sky joined by a corridor one cell wide, walled two blocks high so
+/// nobody climbs over: the west room x 1 to 6, the east room x 17 to 22, both z 2 to 9; the
+/// corridor along z = 5. Floor at y = 3.
+fn corridor_world() -> World {
+    let mut w = rock_world(Pos::new(24, 8, 12), 4);
+    let mut open = |x: i32, z: i32| {
+        w.set(Pos::new(x, 4, z), BlockKind::Air);
+        w.set(Pos::new(x, 3, z), BlockKind::Air);
+    };
+    for z in 2..=9 {
+        for x in (1..=6).chain(17..=22) {
+            open(x, z);
+        }
+    }
+    for x in 7..=16 {
+        open(x, 5);
+    }
+    w
+}
+
+/// Half the dwarves in each room; orders in the east room for everyone, then in the west room
+/// at the top priority while the first walk is under way: they cross in both directions.
+fn corridor(seed: u64, dwarves: usize) -> Outcome {
+    let world = corridor_world();
+    let west = spawns(&world, Pos::new(3, 3, 5), dwarves.div_ceil(2));
+    let east = spawns(&world, Pos::new(20, 3, 5), dwarves / 2);
+    let all: Vec<Pos> = west.into_iter().chain(east).collect();
+    // The north wall of a room, at foot level, from x0 on: dug from the room.
+    let wall = |sim: &mut Sim, x0: i32, n: usize| {
+        let mut given = Vec::new();
+        for x in x0..x0 + 6 {
+            if given.len() < n
+                && let Ok(id) = sim.order(Pos::new(x, 3, 1), OrderKind::Dig)
+            {
+                given.push(id);
+            }
+        }
+        given
+    };
+    let out = play(Scenario {
+        name: format!("corridor, seed {seed}, {dwarves} dwarves"),
+        sim: Sim::with_world(seed, world, &all),
+        orders: &|sim, t| match t {
+            0 => wall(sim, 17, dwarves.min(6)),
+            60 => {
+                let given = wall(sim, 1, dwarves.min(6));
+                for &id in &given {
+                    sim.set_priority(id, Priority::MOST);
+                }
+                given
+            }
+            _ => Vec::new(),
+        },
+        ticks: 400,
+        drain: 4000,
+    });
+    assert_eq!(out.completed, out.given, "every wall block dug");
+    out
+}
+
+#[test]
+fn dwarves_cross_in_a_one_cell_corridor() {
+    each(&[1, 2], &[2, 6, 12], corridor);
+}
+
+/// A staircase of ramps down `DEPTH` levels, each ordered when the one before is carved, then
+/// digs at its foot as long as orders come; for 1 to 12 dwarves.
+fn staircase(seed: u64, dwarves: usize) -> Outcome {
+    const DEPTH: i32 = 6;
+    const TOP: i32 = 12;
+    let world = rock_world(Pos::new(20, 16, 12), TOP);
+    let start = Pos::new(2, TOP + 1, 6);
+    let ramps: Vec<Pos> = (0..DEPTH).map(|k| Pos::new(4 + k, TOP - k, 6)).collect();
+    let foot = Pos::new(4 + DEPTH, TOP + 1 - DEPTH, 6);
+    let out = play(Scenario {
+        name: format!("staircase, seed {seed}, {dwarves} dwarves"),
+        sim: Sim::with_world(seed, world.clone(), &spawns(&world, start, dwarves)),
+        orders: &|sim, _| {
+            if !sim.tasks().is_empty() {
+                return Vec::new();
+            }
+            match ramps.iter().find(|&&r| sim.world().ramp(r).is_none()) {
+                Some(&r) => vec![
+                    sim.order(r, OrderKind::RampDown(Dir::MinusX))
+                        .unwrap_or_else(|e| panic!("ramp at {r:?}: {e}")),
+                ],
+                None => orders_near(sim, foot, 4, &[OrderKind::Dig]),
+            }
+        },
+        ticks: 2500,
+        drain: 4000,
+    });
+    assert!(
+        ramps
+            .iter()
+            .all(|&r| out.sim.world().ramp(r) == Some(Dir::MinusX)),
+        "the staircase is carved"
+    );
+    assert!(out.completed > ramps.len(), "digs at its foot");
+    out
+}
+
+#[test]
+fn a_staircase_dug_down_then_orders_at_its_foot() {
+    each(&[1, 2], &[1, 3, 12], staircase);
+}
+
+/// A flat rock world, floor at y = 9, over a sealed cavern three levels down (y 4 to 6, x 9 to
+/// 13, z 4 to 8) that nobody knows.
+fn cavern_world() -> World {
+    let mut w = rock_world(Pos::new(20, 14, 14), 8);
+    for y in 4..=6 {
+        for z in 4..=8 {
+            for x in 9..=13 {
+                w.set(Pos::new(x, y, z), BlockKind::Air);
+            }
+        }
+    }
+    w
+}
+
+/// Ramps down towards the cavern, a dig down over it, digs around: some find it at their first
+/// swing and fail, some open onto it; then orders near its mouth once it is found.
+fn cavern(seed: u64, dwarves: usize) -> Outcome {
+    let start = Pos::new(3, 9, 6);
+    let out = play(Scenario {
+        name: format!("cavern, seed {seed}, {dwarves} dwarves"),
+        sim: Sim::with_world(
+            seed,
+            cavern_world(),
+            &spawns(&cavern_world(), start, dwarves),
+        ),
+        orders: &|sim, t| {
+            let mut given = Vec::new();
+            let mut order = |sim: &mut Sim, p: Pos, kind: OrderKind| {
+                if let Ok(id) = sim.order(p, kind) {
+                    given.push(id);
+                }
+            };
+            match t {
+                0 => {
+                    // A staircase heading for the cavern's west wall, and a dig down onto its roof.
+                    order(sim, Pos::new(6, 8, 6), OrderKind::RampDown(Dir::MinusX));
+                    order(sim, Pos::new(11, 8, 6), OrderKind::DigDown);
+                    order(sim, Pos::new(11, 8, 7), OrderKind::DigDown);
+                }
+                _ if t % 100 == 50 && t < 1500 => {
+                    // Down the staircase as far as it goes, then the cavern's ceiling and walls.
+                    for k in 1..4 {
+                        let r = Pos::new(6 + k, 8 - k, 6);
+                        if sim.world().ramp(r.offset(-1, 1, 0)).is_some() {
+                            order(sim, r, OrderKind::RampDown(Dir::MinusX));
+                        }
+                    }
+                    let at = sim.dwarves()[(t / 100) as usize % dwarves].pos;
+                    given.extend(orders_near(sim, at, 2, &KINDS));
+                }
+                _ => {}
+            }
+            given
+        },
+        ticks: 1600,
+        drain: 4000,
+    });
+    let found = out.sim.known().contains(Pos::new(11, 5, 6));
+    assert!(found, "the cavern was found");
+    out
+}
+
+#[test]
+fn digging_into_a_hidden_cavern() {
+    each(&[1, 2], &[1, 3, 12], cavern);
+}
+
+/// Orders that another order makes impossible while they are under way: a ramp down whose high
+/// end (where it is carved from) another dwarf digs out, a wall whose only spot at the end of a
+/// trench another dwarf digs down, a ramp up whose low end goes.
+fn undermined(seed: u64, dwarves: usize) -> Outcome {
+    // Rock up to y = 4, floor at y = 5; a trench one deep along z = 8 from x = 4 to 9, its east
+    // end a wall at (10, 4, 8) reached only from the trench's last cell (9, 4, 8).
+    let mut world = rock_world(Pos::new(20, 10, 14), 4);
+    for x in 4..=9 {
+        world.set(Pos::new(x, 4, 8), BlockKind::Air);
+    }
+    let start = Pos::new(3, 5, 4);
+    let out = play(Scenario {
+        name: format!("undermined, seed {seed}, {dwarves} dwarves"),
+        sim: Sim::with_world(seed, world.clone(), &spawns(&world, start, dwarves)),
+        orders: &|sim, t| {
+            let mut given = Vec::new();
+            let mut order = |sim: &mut Sim, p: Pos, kind: OrderKind| {
+                if let Ok(id) = sim.order(p, kind) {
+                    given.push(id);
+                }
+            };
+            match t {
+                0 => {
+                    order(sim, Pos::new(10, 4, 3), OrderKind::RampDown(Dir::MinusX));
+                    order(sim, Pos::new(10, 3, 8), OrderKind::Dig);
+                    order(sim, Pos::new(12, 4, 11), OrderKind::RampDown(Dir::PlusZ));
+                    order(sim, Pos::new(14, 5, 5), OrderKind::Dig);
+                }
+                // While those are walked to or dug: their spots' ground goes.
+                12 => {
+                    order(sim, Pos::new(9, 4, 3), OrderKind::DigDown);
+                    order(sim, Pos::new(9, 3, 8), OrderKind::DigDown);
+                    order(sim, Pos::new(12, 4, 12), OrderKind::DigDown);
+                    order(sim, Pos::new(13, 4, 5), OrderKind::DigDown);
+                }
+                40 => {
+                    order(sim, Pos::new(8, 3, 8), OrderKind::DigDown);
+                    order(sim, Pos::new(14, 4, 4), OrderKind::RampDown(Dir::MinusZ));
+                    order(sim, Pos::new(13, 4, 4), OrderKind::DigDown);
+                }
+                _ => {}
+            }
+            given
+        },
+        ticks: 300,
+        drain: 4000,
+    });
+    assert!(out.given >= 8, "{} orders given", out.given);
+    assert!(!out.failed.is_empty() || out.completed == out.given);
+    out
+}
+
+#[test]
+fn orders_made_impossible_while_under_way() {
+    // Seed 1 with 12 dwarves found a trap, seed 2 and seed 9 a livelock (see the README's trap
+    // rule and free time).
+    each(&[1, 2, 9], &[1, 3, 12], undermined);
+}
+
+/// The hand-built scenarios over more seeds (names and free-time draws change with the seed).
+#[test]
+#[ignore = "long: more seeds"]
+fn hand_built_scenarios_over_more_seeds() {
+    let seeds: Vec<u64> = (3..=12).collect();
+    each(&seeds, &[2, 6, 12], corridor);
+    each(&seeds, &[1, 3, 12], staircase);
+    each(&seeds, &[1, 3, 12], cavern);
+    each(&seeds, &[1, 3, 6, 12], undermined);
+}
+
+/// A dwarf alone, through each kind of scenario.
+#[test]
+fn a_dwarf_alone() {
+    free_time_only(3, 1, 1200);
+    burst(3, 1, 12);
+    orders_over_time(3, 1, 900, 100);
+    staircase(3, 1);
+    cavern(3, 1);
+    undermined(3, 1);
+}
+
+#[test]
+fn the_level_as_text_uses_the_maps_signs() {
+    let mut sim = Sim::with_world(
+        1,
+        corridor_world(),
+        &[Pos::new(3, 3, 5), Pos::new(20, 3, 5)],
+    );
+    sim.order(Pos::new(4, 3, 1), OrderKind::Dig).unwrap();
+    let text = level_text(&sim, 3, (0, 0), (8, 6));
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "level 3, tick 0");
+    assert_eq!(lines[1], "     0        ");
+    // (8, 3, 1) is unknown: no open cell is next to it.
+    assert_eq!(lines[3], "   1 ####x### ");
+    assert_eq!(lines[7], "   5 #..a.....");
+    assert_eq!(lines[8], "   6 #......##");
+}

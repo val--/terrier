@@ -16,7 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::world::{BlockKind, Pos, World};
+use crate::world::{BlockKind, Pos, World, grid_index, grid_volume};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Known {
@@ -30,7 +30,7 @@ impl Known {
     pub fn new(size: Pos) -> Self {
         Self {
             size,
-            bits: vec![0; volume(size).div_ceil(64)],
+            bits: vec![0; grid_volume(size).div_ceil(64)],
         }
     }
 
@@ -50,7 +50,7 @@ impl Known {
 
     /// Made for a world of this size (checked on load).
     pub fn fits(&self, world: &World) -> bool {
-        self.size == world.size() && self.bits.len() == volume(self.size).div_ceil(64)
+        self.size == world.size() && self.bits.len() == grid_volume(self.size).div_ceil(64)
     }
 
     /// False outside the world.
@@ -129,14 +129,8 @@ impl Known {
     }
 
     fn index(&self, p: Pos) -> Option<usize> {
-        let s = self.size;
-        (p.x >= 0 && p.y >= 0 && p.z >= 0 && p.x < s.x && p.y < s.y && p.z < s.z)
-            .then(|| ((p.y * s.z + p.z) * s.x + p.x) as usize)
+        p.is_within(self.size).then(|| grid_index(self.size, p))
     }
-}
-
-fn volume(size: Pos) -> usize {
-    (size.x * size.y * size.z) as usize
 }
 
 /// `p` and its 26 neighbours, in a fixed order.

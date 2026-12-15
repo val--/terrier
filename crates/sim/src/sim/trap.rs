@@ -3,10 +3,69 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use super::set_block;
-use super::tasks::{OrderKind, check_blocks, order_blocks};
+use super::Sim;
+use super::tasks::{OrderKind, block_after, check_blocks, order_blocks};
 use crate::path::{Reach, moves};
-use crate::world::{Block, HORIZONTAL, Pos, World};
+use crate::world::{Block, HORIZONTAL, Pos, World, grid_index, grid_volume};
+
+impl Sim {
+    /// The trap rule once more for one block of an order about to change, `pos` to `to`, as the
+    /// world and the dwarves are now. The order passed the rule when it was given and taken, but
+    /// what happened since can make the change a trap: another order done meanwhile opened ground
+    /// (a ramp) that this change cuts off again, and a dwarf walked onto it. True when the change
+    /// would cut a dwarf off from the others of his group, or from the sky.
+    ///
+    /// The full rule (`stays_joined`) answers first. When it refuses, the change may only cut off
+    /// ground nobody stands on: ground the order's own first block opened (a ramp up's headroom
+    /// opens the top of the wall it is carved into, and its carving closes it again), or another
+    /// order's. That is no trap, so the dwarves themselves decide then (`dwarves_stay_joined`).
+    ///
+    /// Most changes are far from any dwarf's feet and leave the ground around them joined: then
+    /// `joined_nearby` holds for every region, which needs no region to tell (`ground_stays_joined`).
+    pub(super) fn change_traps(&mut self, pos: Pos, to: Block) -> bool {
+        let mut after = self.world.clone();
+        after.set_block(pos, to);
+        if self.ground_stays_joined(&after, pos) {
+            return false;
+        }
+        let reaches = self.take_reaches();
+        let cells: Vec<Pos> = self.dwarves.iter().map(|d| d.pos).collect();
+        let traps = reaches.iter().any(|r| {
+            !stays_joined(&after, &[pos], r) && !dwarves_stay_joined(&self.world, &after, r, &cells)
+        });
+        self.keep_reaches(reaches);
+        traps
+    }
+}
+
+impl Sim {
+    /// `joined_nearby` for every region at once, `after` being the world with `changed` changed:
+    /// every dwarf still has ground under his feet, and paths near the change join all the cells
+    /// around it still standable. Then in each region, its cells around the change are joined
+    /// (moves are two-way, so all those cells are one group), or none is left and the region
+    /// keeps its dwarves' cells, away from the change. False proves nothing.
+    fn ground_stays_joined(&self, after: &World, changed: Pos) -> bool {
+        self.dwarves.iter().all(|d| after.is_standable(d.pos))
+            && ends_joined(after, &[changed], |_| true).2
+    }
+}
+
+/// True when the dwarves among `cells` who stand in `region` (of `before`) still stand on ground
+/// in `after`, can all walk to each other there, and to a cell open to the sky if they could in
+/// `before`. One flood fill of `after`, and a scan of the region for the sky.
+fn dwarves_stay_joined(before: &World, after: &World, region: &Reach, cells: &[Pos]) -> bool {
+    let mut group = cells.iter().copied().filter(|&c| region.contains(c));
+    let Some(first) = group.next() else {
+        return true;
+    };
+    if !after.is_standable(first) {
+        return false;
+    }
+    let reach = Reach::new(after, &[first]);
+    let sky = |world: &World, c: Pos| world.surface_level(c.x, c.z) == Some(c.y);
+    group.all(|c| reach.contains(c))
+        && (!region.cells().any(|c| sky(before, c)) || reach.cells().any(|c| sky(after, c)))
+}
 
 /// A copy of `world` with orders done one after another, and the blocks they changed. An order
 /// its block rules (`check_blocks`) no longer allow by its turn is left out: it would fail.
@@ -29,12 +88,9 @@ pub(super) fn do_orders(
             continue;
         }
         for p in order_blocks(world, target, kind) {
-            let to = match kind.ramp() {
-                Some(rise) if p == target => Block::ramp(world.get(p).cut_into(), rise),
-                _ => Block::AIR,
-            };
+            let to = block_after(world, p, target, kind);
             undo.push((p, world.block(p)));
-            set_block(world, p, to);
+            world.set_block(p, to);
         }
     }
 }
@@ -48,7 +104,7 @@ pub(super) fn changes(world: &World, undo: &[(Pos, Block)]) -> BTreeMap<Pos, Blo
 /// Puts back the blocks `do_orders` changed, last first, and empties `undo`.
 pub(super) fn undo_orders(world: &mut World, undo: &mut Vec<(Pos, Block)>) {
     while let Some((p, was)) = undo.pop() {
-        set_block(world, p, was);
+        world.set_block(p, was);
     }
 }
 
@@ -193,7 +249,7 @@ impl Cells {
         let mut cells = Self {
             min,
             size,
-            flags: vec![0; (size.x * size.y * size.z) as usize],
+            flags: vec![0; grid_volume(size)],
         };
         for b in blocks {
             for y in b.y - v..=b.y + v {
@@ -210,10 +266,7 @@ impl Cells {
 
     fn index(&self, p: Pos) -> Option<usize> {
         let d = p.offset(-self.min.x, -self.min.y, -self.min.z);
-        ((0..self.size.x).contains(&d.x)
-            && (0..self.size.y).contains(&d.y)
-            && (0..self.size.z).contains(&d.z))
-        .then(|| ((d.y * self.size.z + d.z) * self.size.x + d.x) as usize)
+        d.is_within(self.size).then(|| grid_index(self.size, d))
     }
 
     fn has(&self, p: Pos, flag: u8) -> bool {

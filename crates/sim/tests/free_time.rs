@@ -172,7 +172,10 @@ fn a_chat_ends_for_both_when_one_takes_a_task() {
             out_of_reach: false
         }
     );
-    assert_eq!(why.to_string(), format!("bavarde avec le nain {}", other.0));
+    assert_eq!(
+        sim.why_text(why),
+        format!("chatting with {}", sim.dwarves()[other.0 as usize].name)
+    );
     assert!(sim.chats_between(DwarfId(0), other) >= 1);
 
     let target = dig_near(&sim, 0);

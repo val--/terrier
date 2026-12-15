@@ -160,9 +160,10 @@ impl FreeTime {
 }
 
 impl Sim {
-    /// Turns free time on (the default) or off. Off, a dwarf with no task stands still, as
-    /// before free time existed, and draws nothing from the random stream: the same orders
-    /// give the same game as then.
+    /// Turns free time on (the default) or off: a switch for scripted runs, the screenshots that
+    /// film work (`debug_shots.gd`) and the recorded games of `tests/tasks.rs`; the game keeps
+    /// it on. Off, a dwarf with no task stands still, as before free time existed, and draws
+    /// nothing from the random stream: the same orders give the same game as then.
     pub fn set_free_time(&mut self, on: bool) {
         self.free.on = on;
         if !on {
@@ -391,6 +392,7 @@ impl Sim {
                 let close = group(near.cells[k]);
                 close <= Some(GROUP_RADIUS) || close < here
             })
+            .filter(|&k| taken.clear_way(&near.path_to(k)))
             .collect();
         if fits.is_empty() {
             return None;
@@ -404,18 +406,14 @@ impl Sim {
         let near = self.nearby(self.dwarves[i].pos);
         let taken = self.taken_cells();
         (1..near.cells.len())
-            .find(|&k| self.free_spot(near.cells[k], &taken) && goal(near.cells[k], &self.world))
+            .filter(|&k| self.free_spot(near.cells[k], &taken) && goal(near.cells[k], &self.world))
             .map(|k| near.path_to(k))
+            .find(|path| taken.clear_way(path))
     }
 
-    /// `Nearby` `at`, its walks weighed as every walk is (`Sim::set_route_preference`).
+    /// `Nearby` `at`, its walks weighed as every free-time walk is.
     fn nearby(&self, at: Pos) -> Nearby {
-        let cost: fn(MoveKind) -> u32 = if self.plain_routes {
-            |_| 1
-        } else {
-            MoveKind::cost
-        };
-        Nearby::new(&self.world, at, cost)
+        Nearby::new(&self.world, at, self.free_move_cost())
     }
 
     /// A cell a free dwarf may walk to: flat, it and the block under it known, neither changed
@@ -445,6 +443,15 @@ impl Sim {
 struct Taken {
     designated: BTreeSet<Pos>,
     dwarves: BTreeSet<Pos>,
+}
+
+impl Taken {
+    /// True when no cell of `path` is on a block a task changes: a free walk never crosses one,
+    /// or its digger would hold his last hit for it, and a dwarf whose only way out of a pocket
+    /// crosses one would step off it back into the pocket and try again, and again.
+    fn clear_way(&self, path: &VecDeque<Pos>) -> bool {
+        (path.iter()).all(|p| !self.designated.contains(p) && !self.designated.contains(&p.down()))
+    }
 }
 
 /// The cells at most `WANDER_STEPS` moves from `start`, breadth first in `moves` order, `start`

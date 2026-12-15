@@ -438,52 +438,47 @@ impl Sim {
         let reserved: BTreeSet<OrderId> = (self.dwarves.iter())
             .filter_map(|d| d.job.as_ref().map(|j| j.order))
             .collect();
-        let mut candidates: Vec<(Priority, u32, OrderId, usize, Pos, OrderKind)> = Vec::new();
-        for task in self.tasks.iter().filter(|t| !reserved.contains(&t.id)) {
+        let mut candidates: Vec<(u32, usize, Task)> = Vec::new();
+        for &task in self.tasks.iter().filter(|t| !reserved.contains(&t.id)) {
             for &i in &idle {
-                let distance = manhattan(self.dwarves[i].pos, task.target);
-                candidates.push((task.priority, distance, task.id, i, task.target, task.kind));
+                candidates.push((manhattan(self.dwarves[i].pos, task.target), i, task));
             }
         }
-        candidates.sort_unstable_by_key(|&(priority, distance, order, i, ..)| {
-            (priority, distance, order, i)
-        });
+        candidates
+            .sort_unstable_by_key(|&(distance, i, task)| (task.priority, distance, task.id, i));
         let mut reaches = None;
         let mut planning = None;
         let mut busy = vec![false; self.dwarves.len()];
         let mut settled = BTreeSet::new();
-        for (priority, distance, order, i, target, kind) in candidates {
-            if busy[i] || settled.contains(&order) {
+        for (distance, i, task) in candidates {
+            if busy[i] || settled.contains(&task.id) {
                 continue;
             }
-            if reaches.is_none() {
-                reaches = Some(self.take_reaches());
-            }
-            let reaches = reaches.as_deref().expect("set just above");
+            let reaches = &*reaches.get_or_insert_with(|| self.take_reaches());
             let planning = planning.get_or_insert_with(|| Planning::new(self));
-            match self.plan(i, target, kind, reaches, planning) {
+            match self.plan(i, task.target, task.kind, reaches, planning) {
                 Ok(path) => {
                     busy[i] = true;
-                    settled.insert(order);
+                    settled.insert(task.id);
                     self.end_free_time(i);
                     let dwarf = &mut self.dwarves[i];
                     report.events.push(Event::OrderStarted {
-                        order,
+                        order: task.id,
                         dwarf: dwarf.id,
                     });
                     dwarf.job = Some(DigJob {
-                        order,
-                        target,
-                        kind,
-                        priority,
+                        order: task.id,
+                        target: task.target,
+                        kind: task.kind,
+                        priority: task.priority,
                         distance,
                         stage: DigStage::Walking { path: path.into() },
                     });
                 }
                 Err(DigError::Unreachable) => {}
                 Err(reason) => {
-                    settled.insert(order);
-                    self.fail_task(order, reason, report);
+                    settled.insert(task.id);
+                    self.fail_task(task.id, reason, report);
                     planning.task_failed(self);
                 }
             }
@@ -526,9 +521,13 @@ fn manhattan(a: Pos, b: Pos) -> u32 {
 /// The rules on the blocks an order changes, whoever does it.
 pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Result<(), DigError> {
     match kind {
-        OrderKind::Dig => check_target(world, target),
+        OrderKind::Dig => {
+            check_diggable(world, target)?;
+            check_nothing_on(world, target)
+        }
         OrderKind::DigDown => {
-            check_target(world, target)?;
+            check_diggable(world, target)?;
+            check_nothing_on(world, target)?;
             if world.is_air(target.up()) {
                 Ok(())
             } else {
@@ -536,19 +535,11 @@ pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Resul
             }
         }
         OrderKind::RampUp(_) | OrderKind::RampDown(_) => {
-            if !world.in_bounds(target) {
-                return Err(DigError::OutOfBounds);
-            }
-            let block = world.block(target);
-            if !block.kind().is_solid() {
-                return Err(DigError::NotSolid);
-            }
-            if block.ramp_dir().is_some() {
+            // A ramp is always inside the world and solid: this comes first, as it always has.
+            if world.ramp(target).is_some() {
                 return Err(DigError::AlreadyRamp);
             }
-            if target.y == 0 || block.kind().dig_hits().is_none() {
-                return Err(DigError::Undiggable);
-            }
+            check_diggable(world, target)?;
             if !world.is_full(target.down()) {
                 return Err(DigError::NoSupport);
             }
@@ -566,7 +557,8 @@ pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Resul
     }
 }
 
-fn check_target(world: &World, target: Pos) -> Result<(), DigError> {
+/// Every order's target: inside the world, solid, above the bedrock layer.
+fn check_diggable(world: &World, target: Pos) -> Result<(), DigError> {
     if !world.in_bounds(target) {
         return Err(DigError::OutOfBounds);
     }
@@ -577,6 +569,11 @@ fn check_target(world: &World, target: Pos) -> Result<(), DigError> {
     if target.y == 0 || kind.dig_hits().is_none() {
         return Err(DigError::Undiggable);
     }
+    Ok(())
+}
+
+/// A dug block goes: nothing may rest on it.
+fn check_nothing_on(world: &World, target: Pos) -> Result<(), DigError> {
     if world.object_at(target.up()).is_some() {
         return Err(DigError::SupportsObject);
     }
@@ -610,6 +607,15 @@ pub(super) fn order_blocks(world: &World, target: Pos, kind: OrderKind) -> Vec<P
     }
     blocks.push(target);
     blocks
+}
+
+/// What block `p`, one of `order_blocks`, becomes when the order is done: the ramp for a ramp
+/// order's target (`BlockKind::cut_into` its material), air otherwise.
+pub(super) fn block_after(world: &World, p: Pos, target: Pos, kind: OrderKind) -> Block {
+    match kind.ramp() {
+        Some(rise) if p == target => Block::ramp(world.get(p).cut_into(), rise),
+        _ => Block::AIR,
+    }
 }
 
 /// Cells a dwarf can do an order from, standing there now and still in `after`, the world with

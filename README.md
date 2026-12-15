@@ -255,6 +255,11 @@ leaves a dwarf stranded). Dwarves who can walk to each other share one check (`S
 one region per such group). It is checked when the order is given, and again when a dwarf takes
 the task, then with every task other dwarves are working on done too: they dig at the same time,
 and two orders each harmless alone can trap together (the task then fails with the same reason).
+It is checked once more just before each block of an order changes, as the world and the dwarves
+are then: an order done meanwhile can open ground (a ramp) that this one cuts off again, with a
+dwarf on it. There ground nobody stands on may be cut off (a ramp up's headroom opens the top of
+the wall it is carved into, and its carving closes it again), but no dwarf from the others or
+from the sky (`Sim::change_traps` in `trap.rs`); otherwise the task fails with the same reason.
 
 ## Performance
 
@@ -1129,9 +1134,10 @@ Not in the sim yet. The two parts have different owners:
   (`OrderFailed`). A dwarf who finds his way cut mid-walk releases his task (`TaskReleased`). A
   spot on a block another task changes is not free. Nobody stands on a block when it goes: the
   digger holds the last hit while a dwarf stands on it or moves onto it, and an idle dwarf on such
-  a block steps off. `Dwarf::why` says what he does and why, as data with a French line
-  (`creuse (priorité 4, la plus proche : 3 blocs)`, `inactif : aucune tâche accessible`); the
-  hover shows it in English under the level line (`Brokk: chatting with Dagna`). Same seed and
+  a block steps off, onto flat ground when he can. `Dwarf::why` says what he does and why, as
+  data; `Sim::why_text` is its one English line (`going to dig (priority 4, the nearest: 3
+  blocks)`, `idle, no task he can reach`, `chatting with Dagna`), which the hover shows under the
+  level line. Same seed and
   same orders at the same ticks give the same state.
 - Free time (`crates/sim/src/sim/free_time.rs`, its tuning in the constants at its top). A dwarf
   chooses, in order: work (assignment, unchanged, always first: it takes a resting or chatting
@@ -1145,7 +1151,8 @@ Not in the sim yet. The two parts have different owners:
   4 to 8 s, face to face or side by side looking the same way across the pair, drawn:
   `Dwarf::chat_pose`; `Event::ChatStarted`) and rest (3: 3 to 8 s). Free time keeps off slopes:
   walks end, rests and chats happen on flat cells, and a dwarf who becomes free on a ramp first
-  walks off it to the nearest flat cell (he stays when none is near). Taking a task ends a chat
+  walks off it to the nearest flat cell (he stays when none is near). No free walk crosses a
+  block a task changes: its digger would hold his last hit for him. Taking a task ends a chat
   for both. Every draw comes from free time's
   own random stream of the seed. `Sim::chats_between` counts the chats of each pair (nothing
   reads it yet). `Sim::set_free_time(false)` gives the game as it was before free time: a test

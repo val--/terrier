@@ -15,8 +15,7 @@ use godot::prelude::*;
 use terrier_sim::path::standing_position;
 use terrier_sim::{
     Activity, BlockChange, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId,
-    Event, FixedClock, MoveKind, Movement, ObjectKind, OrderKind, Pastime, Pos, STEP_TICKS, Sim,
-    Why, World,
+    Event, FixedClock, MoveKind, Movement, ObjectKind, OrderKind, Pos, STEP_TICKS, Sim, World,
 };
 
 use crate::dig_check::DigCheckCache;
@@ -428,7 +427,7 @@ impl TerrierSim {
     #[func]
     fn dwarf_why(&self, index: i64) -> GString {
         self.dwarf(index).map_or_else(GString::new, |d| {
-            GString::from(format!("{}: {}", d.name, self.why_text(d.why())).as_str())
+            GString::from(format!("{}: {}", d.name, self.sim.why_text(d.why())).as_str())
         })
     }
 
@@ -597,43 +596,6 @@ impl TerrierSim {
         d
     }
 
-    /// `why` in the HUD's words.
-    fn why_text(&self, why: Why) -> String {
-        let name = |id: DwarfId| self.sim.dwarves()[id.0 as usize].name.as_str();
-        match why {
-            Why::NoTask => "idle, no task".to_owned(),
-            Why::NoneReachable => "idle, no task he can reach".to_owned(),
-            Why::StepAside => "stepping off a block to be dug".to_owned(),
-            Why::Task {
-                priority,
-                distance,
-                digging,
-                ..
-            } => format!(
-                "{} (priority {}, the nearest: {distance} blocks)",
-                if digging { "digging" } else { "going to dig" },
-                priority.level()
-            ),
-            Why::Waiting { .. } => "waiting for a dwarf to step off the block".to_owned(),
-            Why::FreeTime {
-                pastime,
-                out_of_reach,
-            } => {
-                let what = match pastime {
-                    Pastime::Wander => "wandering".to_owned(),
-                    Pastime::Join(with) => format!("going to chat with {}", name(with)),
-                    Pastime::Chat(with) => format!("chatting with {}", name(with)),
-                    Pastime::Rest => "resting".to_owned(),
-                };
-                if out_of_reach {
-                    what + " (no task he can reach)"
-                } else {
-                    what
-                }
-            }
-        }
-    }
-
     /// Changes whenever a block changes.
     pub fn world_version(&self) -> u64 {
         self.world_version
@@ -653,7 +615,7 @@ impl TerrierSim {
         let world = self.sim.world();
         let dwarves = self.sim.dwarves();
         for (i, d) in dwarves.iter().enumerate() {
-            let cur = d.visual_pos(world);
+            let cur = shown_feet(world, d, 0.0);
             let v3 = |p: [f32; 3]| Vector3::new(p[0], p[1], p[2]);
             let look = match (d.job_target(), d.movement(), d.chat_pose()) {
                 (Some(t), _, _) if d.activity() == Activity::Digging => floor_centre(t) - v3(cur),

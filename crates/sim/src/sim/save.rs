@@ -69,59 +69,61 @@ impl Sim {
             return Err(LoadError::Inconsistent("known blocks do not fit the world"));
         }
         sim.world = sim.known.masked(&sim.truth);
-        if !sim.dwarves.iter().all(|d| sim.world.in_bounds(d.pos)) {
-            return Err(LoadError::Inconsistent("dwarf outside the world"));
-        }
-        // The views find a dwarf by his id as an index.
-        if !(sim.dwarves.iter().enumerate()).all(|(i, d)| d.id == DwarfId(i as u32)) {
-            return Err(LoadError::Inconsistent(
-                "a dwarf's id is not his place in the list",
-            ));
-        }
-        for d in &sim.dwarves {
-            if let Some(step) = &d.step {
-                let (dx, dz) = (step.to.x - d.pos.x, step.to.z - d.pos.z);
-                let next = dx.abs() + dz.abs() == 1 && (step.to.y - d.pos.y).abs() <= 1;
-                if !next || !sim.world.in_bounds(step.to) || step.elapsed >= step.kind.ticks() {
-                    return Err(LoadError::Inconsistent(
-                        "a move under way to a cell not next to the dwarf, or past its end",
-                    ));
-                }
-            }
-            if let Some(DigJob {
-                stage: DigStage::Digging { until_next, .. },
-                ..
-            }) = &d.job
-                && !(1..=DIG_HIT_TICKS).contains(until_next)
-            {
-                return Err(LoadError::Inconsistent(
-                    "ticks to the next hit outside 1 to DIG_HIT_TICKS",
-                ));
-            }
-        }
-        let task_ids: BTreeSet<OrderId> = sim.tasks.iter().map(|t| t.id).collect();
-        if task_ids.len() != sim.tasks.len() {
-            return Err(LoadError::Inconsistent("two tasks with one id"));
-        }
-        if task_ids.last().is_some_and(|id| id.0 >= sim.next_order) {
-            return Err(LoadError::Inconsistent(
-                "a task id not given yet (the next order would take it again)",
-            ));
-        }
-        if !(sim.tasks.iter()).all(|t| Priority::new(t.priority.level()).is_some()) {
-            return Err(LoadError::Inconsistent("task priority outside 1 to 7"));
-        }
-        let mut reserved = BTreeSet::new();
-        for job in sim.dwarves.iter().filter_map(|d| d.job.as_ref()) {
-            if !task_ids.contains(&job.order) || !reserved.insert(job.order) {
-                return Err(LoadError::Inconsistent(
-                    "a job without its task, or a task reserved twice",
-                ));
-            }
-        }
+        check_dwarves(&sim).map_err(LoadError::Inconsistent)?;
+        check_tasks(&sim).map_err(LoadError::Inconsistent)?;
         free_time::check_save(&sim).map_err(LoadError::Inconsistent)?;
         Ok(sim)
     }
+}
+
+/// The dwarves of a loaded save: inside the world, in id order, moves and hits in range.
+fn check_dwarves(sim: &Sim) -> Result<(), &'static str> {
+    if !sim.dwarves.iter().all(|d| sim.world.in_bounds(d.pos)) {
+        return Err("dwarf outside the world");
+    }
+    // The views find a dwarf by his id as an index.
+    if !(sim.dwarves.iter().enumerate()).all(|(i, d)| d.id == DwarfId(i as u32)) {
+        return Err("a dwarf's id is not his place in the list");
+    }
+    for d in &sim.dwarves {
+        if let Some(step) = &d.step {
+            let (dx, dz) = (step.to.x - d.pos.x, step.to.z - d.pos.z);
+            let next = dx.abs() + dz.abs() == 1 && (step.to.y - d.pos.y).abs() <= 1;
+            if !next || !sim.world.in_bounds(step.to) || step.elapsed >= step.kind.ticks() {
+                return Err("a move under way to a cell not next to the dwarf, or past its end");
+            }
+        }
+        if let Some(DigJob {
+            stage: DigStage::Digging { until_next, .. },
+            ..
+        }) = &d.job
+            && !(1..=DIG_HIT_TICKS).contains(until_next)
+        {
+            return Err("ticks to the next hit outside 1 to DIG_HIT_TICKS");
+        }
+    }
+    Ok(())
+}
+
+/// The tasks of a loaded save: unique ids already given, valid priorities, each reserved once.
+fn check_tasks(sim: &Sim) -> Result<(), &'static str> {
+    let task_ids: BTreeSet<OrderId> = sim.tasks.iter().map(|t| t.id).collect();
+    if task_ids.len() != sim.tasks.len() {
+        return Err("two tasks with one id");
+    }
+    if task_ids.last().is_some_and(|id| id.0 >= sim.next_order) {
+        return Err("a task id not given yet (the next order would take it again)");
+    }
+    if !(sim.tasks.iter()).all(|t| Priority::new(t.priority.level()).is_some()) {
+        return Err("task priority outside 1 to 7");
+    }
+    let mut reserved = BTreeSet::new();
+    for job in sim.dwarves.iter().filter_map(|d| d.job.as_ref()) {
+        if !task_ids.contains(&job.order) || !reserved.insert(job.order) {
+            return Err("a job without its task, or a task reserved twice");
+        }
+    }
+    Ok(())
 }
 
 /// Stands in for `Sim::world` while a save is read; `load_json` rebuilds it.

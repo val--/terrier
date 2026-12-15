@@ -72,7 +72,7 @@ fn a_task_is_reserved_by_one_dwarf_the_nearest() {
     assert_eq!(started(&first.events), vec![(order, DwarfId(1))]);
     assert_eq!(sim.reserved_by(order), Some(DwarfId(1)));
     assert_eq!(sim.dwarves()[0].why(), Why::NoTask);
-    assert_eq!(sim.dwarves()[0].why().to_string(), "inactif : aucune tâche");
+    assert_eq!(sim.why_text(sim.dwarves()[0].why()), "idle, no task");
 
     let evs = events(&run_until_done(&mut sim, 200));
     assert!(started(&evs).is_empty(), "taken once");
@@ -107,8 +107,8 @@ fn priority_comes_before_proximity() {
         }
     );
     assert_eq!(
-        why.to_string(),
-        "va creuser (priorité 1, la plus proche : 11 blocs)"
+        sim.why_text(why),
+        "going to dig (priority 1, the nearest: 11 blocks)"
     );
 
     let mut evs = events(&run_until_done(&mut sim, 400));
@@ -151,8 +151,8 @@ fn a_task_out_of_a_dwarfs_reach_goes_to_one_who_can_reach_it() {
     assert_eq!(sim.reserved_by(b), None);
     assert_eq!(sim.dwarves()[1].why(), Why::NoneReachable);
     assert_eq!(
-        sim.dwarves()[1].why().to_string(),
-        "inactif : aucune tâche accessible"
+        sim.why_text(sim.dwarves()[1].why()),
+        "idle, no task he can reach"
     );
     run_until_done(&mut sim, 800);
     assert_eq!(sim.dwarves()[1].pos, ISLAND);
@@ -485,7 +485,11 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
 /// rules, with route preference off, the earlier values still came out); (42, 20) re-recorded
 /// when an order's first swing began to reveal what is around it: a plain dig at (12, 4, 24)
 /// finds seed 42's cavern at its first swing (tick 234) instead of its last (tick 246), nothing
-/// else changes. A deliberate change to what dwarves do updates the hashes.
+/// else changes. The last five re-recorded when free-time walks stopped crossing blocks a task
+/// changes (`Taken::clear_way`, after a88f2d9; the scenario tests found dwarves walking out of a
+/// pocket over a dig down and stepping back in, so its last hit waited forever): the two games
+/// with free time off above are unchanged. A deliberate change to what dwarves do updates the
+/// hashes.
 #[test]
 fn assignment_outcomes_match_the_recorded_ones() {
     let got: Vec<u64> = SCRIPTED
@@ -494,11 +498,11 @@ fn assignment_outcomes_match_the_recorded_ones() {
         .collect();
     let recorded: [u64; 6] = [
         0xdabe_3ee3_0781_f31d,
-        0xbac5_cc03_c698_afd3,
-        0xd536_370b_da4e_2481,
-        0xdcdd_93c2_a4d7_0df8,
-        0x1fed_fad3_3f6e_9721,
-        0x405a_efcf_1c08_46fd,
+        0xacfd_8347_2261_e486,
+        0xc039_6b4d_2877_73f7,
+        0x4d99_136b_3eba_5c77,
+        0xc922_e50c_8b9b_094a,
+        0x0b88_0cc1_8489_e83c,
     ];
     assert_eq!(got, recorded, "{got:#x?}");
 }

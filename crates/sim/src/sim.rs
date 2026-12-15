@@ -8,12 +8,11 @@ mod tasks;
 mod trap;
 
 use std::collections::{BTreeSet, VecDeque};
-use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 use crate::known::Known;
-use crate::path::{MoveKind, Reach, feet_position, move_between, moves, standing_position};
+use crate::path::{MoveKind, Reach, feet_position, move_between, moves};
 use crate::world::{Block, ChunkPos, Dir, Pos, World};
 use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
 
@@ -21,7 +20,7 @@ pub use free_time::{ChatPose, Pastime};
 use free_time::{Doing, FreeTime};
 pub use save::{LoadError, SAVE_FORMAT};
 pub use tasks::{DigError, OrderKind, Priority, Task, dig_spots, order_spots};
-use tasks::{check_blocks, order_blocks};
+use tasks::{block_after, check_blocks, order_blocks};
 pub use trap::world_after;
 
 pub const TICKS_PER_SECOND: u32 = 10;
@@ -118,7 +117,7 @@ enum Idle {
     StepAside,
 }
 
-/// What a dwarf does and why, for a "why" panel: plain data; `Display` gives the line.
+/// What a dwarf does and why, for a "why" panel: plain data; `Sim::why_text` gives the line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     /// No free task.
@@ -142,43 +141,6 @@ pub enum Why {
         pastime: Pastime,
         out_of_reach: bool,
     },
-}
-
-impl fmt::Display for Why {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Why::NoTask => f.write_str("inactif : aucune tâche"),
-            Why::NoneReachable => f.write_str("inactif : aucune tâche accessible"),
-            Why::StepAside => f.write_str("s'écarte d'un bloc à creuser"),
-            Why::Task {
-                priority,
-                distance,
-                digging,
-                ..
-            } => write!(
-                f,
-                "{} (priorité {}, la plus proche : {distance} blocs)",
-                if digging { "creuse" } else { "va creuser" },
-                priority.level()
-            ),
-            Why::Waiting { .. } => f.write_str("attend qu'un nain s'écarte du bloc"),
-            Why::FreeTime {
-                pastime,
-                out_of_reach,
-            } => {
-                match pastime {
-                    Pastime::Wander => f.write_str("se promène")?,
-                    Pastime::Join(with) => write!(f, "va bavarder avec le nain {}", with.0)?,
-                    Pastime::Chat(with) => write!(f, "bavarde avec le nain {}", with.0)?,
-                    Pastime::Rest => f.write_str("se repose")?,
-                }
-                if out_of_reach {
-                    f.write_str(" (aucune tâche accessible)")?;
-                }
-                Ok(())
-            }
-        }
-    }
 }
 
 /// One dwarf: everything about him lives here, so he can later leave one game for another (his
@@ -284,15 +246,6 @@ impl Dwarf {
             elapsed: s.elapsed,
         })
     }
-
-    /// Feet position in world units: the cell centre on its floor or slope, or along the move
-    /// under way (see `path::feet_position`).
-    pub fn visual_pos(&self, world: &World) -> [f32; 3] {
-        match self.movement() {
-            Some(m) => m.feet_at(world, 0.0),
-            None => standing_position(world, self.pos),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -376,7 +329,8 @@ pub struct Sim {
     /// the world changes. Not saved.
     #[serde(skip)]
     reach_cache: ReachCache,
-    /// Routes chosen as before `MoveKind::cost` (`set_route_preference`). Not saved.
+    /// Routes chosen as before `MoveKind::cost`: a test switch (`set_route_preference`). Not
+    /// saved.
     #[serde(skip)]
     plain_routes: bool,
 }
@@ -450,7 +404,8 @@ impl Sim {
         }
     }
 
-    /// On (the default), every walk, work and free time, takes the cheapest route by
+    /// A test switch, for the recorded games of `tests/tasks.rs` only; the game never turns it
+    /// off. On (the default), every walk, work and free time, takes the cheapest route by
     /// `MoveKind::cost`: flat ground, then ramps, then whole-block climbs. Off, routes are chosen
     /// as before that (work walks by duration alone, free-time walks by number of moves), so a
     /// test can pin that it changed which route a dwarf takes and nothing else. Not saved: a
@@ -463,6 +418,15 @@ impl Sim {
     fn work_move_cost(&self) -> fn(MoveKind) -> u32 {
         if self.plain_routes {
             MoveKind::ticks
+        } else {
+            MoveKind::cost
+        }
+    }
+
+    /// What a move costs a free-time walk (`set_route_preference`).
+    fn free_move_cost(&self) -> fn(MoveKind) -> u32 {
+        if self.plain_routes {
+            |_| 1
         } else {
             MoveKind::cost
         }
@@ -493,6 +457,44 @@ impl Sim {
     /// The task list: every order not done or failed yet, reserved or not, oldest first.
     pub fn tasks(&self) -> &[Task] {
         &self.tasks
+    }
+
+    /// `why` in the HUD's words, the dwarves by name: `chatting with Dagna`, `digging (priority 4,
+    /// the nearest: 3 blocks)`.
+    pub fn why_text(&self, why: Why) -> String {
+        let name = |id: DwarfId| self.dwarves[id.0 as usize].name.as_str();
+        match why {
+            Why::NoTask => "idle, no task".to_owned(),
+            Why::NoneReachable => "idle, no task he can reach".to_owned(),
+            Why::StepAside => "stepping off a block to be dug".to_owned(),
+            Why::Task {
+                priority,
+                distance,
+                digging,
+                ..
+            } => format!(
+                "{} (priority {}, the nearest: {distance} blocks)",
+                if digging { "digging" } else { "going to dig" },
+                priority.level()
+            ),
+            Why::Waiting { .. } => "waiting for a dwarf to step off the block".to_owned(),
+            Why::FreeTime {
+                pastime,
+                out_of_reach,
+            } => {
+                let what = match pastime {
+                    Pastime::Wander => "wandering".to_owned(),
+                    Pastime::Join(with) => format!("going to chat with {}", name(with)),
+                    Pastime::Chat(with) => format!("chatting with {}", name(with)),
+                    Pastime::Rest => "resting".to_owned(),
+                };
+                if out_of_reach {
+                    what + " (no task he can reach)"
+                } else {
+                    what
+                }
+            }
+        }
     }
 
     /// Where the dwarves can walk in the current state, for `check_order_with`: one region per
@@ -546,22 +548,25 @@ impl Sim {
         for i in 0..self.dwarves.len() {
             self.update_dwarf(i, &mut report);
         }
-        let mut chunks = BTreeSet::new();
-        let changed = report.changed_blocks.iter().map(|c| c.pos);
-        for pos in changed.chain(report.revealed.iter().copied()) {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    for dx in -1..=1 {
-                        let p = pos.offset(dx, dy, dz);
-                        if self.world.in_bounds(p) {
-                            chunks.insert(World::chunk_of(p));
-                        }
-                    }
-                }
-            }
-        }
-        report.changed_chunks = chunks.into_iter().collect();
+        report.changed_chunks = self.chunks_to_remesh(&report);
         report
+    }
+
+    /// `TickReport::changed_chunks` for the changed and revealed blocks of `report`.
+    fn chunks_to_remesh(&self, report: &TickReport) -> Vec<ChunkPos> {
+        let changed = report.changed_blocks.iter().map(|c| c.pos);
+        let around = changed
+            .chain(report.revealed.iter().copied())
+            .flat_map(|pos| {
+                (-1..=1).flat_map(move |dy| {
+                    (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| pos.offset(dx, dy, dz)))
+                })
+            });
+        let chunks: BTreeSet<ChunkPos> = around
+            .filter(|&p| self.world.in_bounds(p))
+            .map(World::chunk_of)
+            .collect();
+        chunks.into_iter().collect()
     }
 
     /// True when a dwarf other than `i` stands on `block` (in its cell, a ramp, or on top of it)
@@ -574,7 +579,10 @@ impl Sim {
     }
 
     /// An idle dwarf on a block a task changes steps off it, so its digger never waits on him
-    /// for long; that ends his free time. He stays when every move leads onto such a block too.
+    /// for long; that ends his free time. He steps onto flat ground if he can, as free time
+    /// keeps off slopes: from a slope (a ramp whose only way out is the block being dug, say)
+    /// his free time would walk him back over the block. He stays when every move leads onto
+    /// such a block too.
     fn step_aside(&mut self, i: usize) {
         if self.tasks.is_empty() {
             return;
@@ -585,7 +593,9 @@ impl Sim {
         if !on_task(at) {
             return;
         }
-        let off = moves(&self.world, at).find(|&(q, _)| !on_task(q));
+        let off = moves(&self.world, at)
+            .filter(|&(q, _)| !on_task(q))
+            .min_by_key(|&(q, _)| self.world.ramp(q).is_some());
         if let Some((to, kind)) = off {
             self.end_free_time(i);
             let dwarf = &mut self.dwarves[i];
@@ -598,162 +608,203 @@ impl Sim {
         }
     }
 
+    /// One tick of dwarf `i`: the move under way, then his job (the walk to it or the digging),
+    /// or, with none, stepping off a block a task changes, then free time.
     fn update_dwarf(&mut self, i: usize, report: &mut TickReport) {
-        // Finish the step in progress; the next one starts in the same tick for smooth motion.
-        let dwarf = &mut self.dwarves[i];
-        if let Some(step) = &mut dwarf.step {
-            step.elapsed += 1;
-            if step.elapsed < step.kind.ticks() {
-                return;
-            }
-            dwarf.pos = step.to;
-            dwarf.step = None;
-            // Between two cells of a free-time walk, work comes first, as for an idle dwarf.
-            if dwarf.doing.is_some() {
-                self.assign_among(vec![i], report);
-            }
+        if !self.finish_step(i, report) {
+            return;
         }
-
-        let Some(mut job) = self.dwarves[i].job.take() else {
+        let Some(job) = self.dwarves[i].job.take() else {
             self.step_aside(i);
             if self.free.on() && self.dwarves[i].step.is_none() {
                 self.update_free_time(i, report);
             }
             return;
         };
-        let (id, pos) = (self.dwarves[i].id, self.dwarves[i].pos);
-        let block = job.worked_block(&self.world);
-        match &mut job.stage {
-            DigStage::Walking { path } => match path
-                .front()
-                .map(|&next| (next, move_between(&self.world, pos, next)))
-            {
-                None => {
-                    job.stage = DigStage::Digging {
-                        hits: 0,
-                        until_next: DIG_HIT_TICKS,
-                        waiting: false,
-                    }
+        self.dwarves[i].job = match job.stage {
+            DigStage::Walking { .. } => self.walk_to_work(i, job, report),
+            DigStage::Digging { .. } => self.dig(i, job, report),
+        };
+    }
+
+    /// Carries dwarf `i`'s move under way one tick on. True when he has none left: it ended now
+    /// (the next one starts in the same tick, for smooth motion) or he had none.
+    fn finish_step(&mut self, i: usize, report: &mut TickReport) -> bool {
+        let dwarf = &mut self.dwarves[i];
+        let Some(step) = &mut dwarf.step else {
+            return true;
+        };
+        step.elapsed += 1;
+        if step.elapsed < step.kind.ticks() {
+            return false;
+        }
+        dwarf.pos = step.to;
+        dwarf.step = None;
+        // Between two cells of a free-time walk, work comes first, as for an idle dwarf.
+        if dwarf.doing.is_some() {
+            self.assign_among(vec![i], report);
+        }
+        true
+    }
+
+    /// One tick of dwarf `i`'s walk to the spot of his job: the next move, or at the spot the
+    /// digging starts. `None` once the task is released or failed (the way was cut).
+    fn walk_to_work(
+        &mut self,
+        i: usize,
+        mut job: DigJob,
+        report: &mut TickReport,
+    ) -> Option<DigJob> {
+        let DigStage::Walking { path } = &mut job.stage else {
+            unreachable!("a walking job");
+        };
+        let Some(&next) = path.front() else {
+            job.stage = DigStage::Digging {
+                hits: 0,
+                until_next: DIG_HIT_TICKS,
+                waiting: false,
+            };
+            return Some(job);
+        };
+        match move_between(&self.world, self.dwarves[i].pos, next) {
+            Some(kind) => {
+                path.pop_front();
+                self.dwarves[i].step = Some(Step {
+                    to: next,
+                    kind,
+                    elapsed: 0,
+                });
+            }
+            // The way changed under his feet: plan again from here.
+            None => {
+                let path = self.plan_again(i, &job, false, report)?;
+                job.stage = DigStage::Walking { path: path.into() };
+            }
+        }
+        Some(job)
+    }
+
+    /// One tick of dwarf `i` digging. Every `DIG_HIT_TICKS` the pickaxe swings: the order is
+    /// checked again (`holds_at_swing`); the last hit of a block is held while a dwarf stands on
+    /// it, and fails the task when it would trap one (`change_traps`); then the hit lands. A
+    /// block's last hit digs or carves it; the target's completes the order. `None` once the
+    /// task is done, released or failed.
+    fn dig(&mut self, i: usize, mut job: DigJob, report: &mut TickReport) -> Option<DigJob> {
+        let DigStage::Digging {
+            mut hits,
+            mut until_next,
+            mut waiting,
+        } = job.stage
+        else {
+            unreachable!("a digging job");
+        };
+        until_next -= 1;
+        if until_next == 0 {
+            let block = job.worked_block(&self.world);
+            if !self.holds_at_swing(i, &job, report) {
+                return None;
+            }
+            let hits_needed = (self.world.get(block).dig_hits())
+                .expect("an order's blocks were checked diggable just now");
+            let last = hits + 1 >= hits_needed;
+            waiting = last && self.someone_on(block, i);
+            if waiting {
+                // Blocks and dwarves do not fall: hold the last hit until he is off.
+                until_next = 1;
+            } else {
+                let to = block_after(&self.world, block, job.target, job.kind);
+                if last && self.change_traps(block, to) {
+                    self.fail_task(job.order, DigError::WouldTrap, report);
+                    return None;
                 }
-                Some((next, Some(kind))) => {
-                    path.pop_front();
-                    self.dwarves[i].step = Some(Step {
-                        to: next,
-                        kind,
-                        elapsed: 0,
-                    });
-                }
-                // The way changed under our feet: plan again from here.
-                Some((_, None)) => match self.plan_alone(i, job.target, job.kind) {
-                    Ok(new_path) => *path = new_path.into(),
-                    Err(DigError::Unreachable) => {
-                        report.events.push(Event::TaskReleased {
+                let dwarf = self.dwarves[i].id;
+                hits += 1;
+                until_next = DIG_HIT_TICKS;
+                report.events.push(Event::DigHit {
+                    order: job.order,
+                    dwarf,
+                    target: block,
+                    hit: hits,
+                    hits_needed,
+                });
+                if hits >= hits_needed {
+                    self.change_block(block, to, (dwarf, job.order), report);
+                    if block == job.target {
+                        self.tasks.retain(|t| t.id != job.order);
+                        report.events.push(Event::OrderCompleted {
                             order: job.order,
-                            dwarf: id,
+                            dwarf,
+                            target: job.target,
                         });
-                        return;
+                        return None;
                     }
-                    Err(reason) => {
-                        self.fail_task(job.order, reason, report);
-                        return;
-                    }
-                },
-            },
-            DigStage::Digging {
-                hits,
-                until_next,
-                waiting,
-            } => {
-                *until_next -= 1;
-                if *until_next == 0 {
-                    // The first swing at the order makes its blocks and the blocks around them
-                    // known, as a finished dig does (later swings find nothing new): orders are
-                    // checked on the world as known, where the unknown is rock, and a cavern the
-                    // swing opens onto may change the verdict. Then the order is checked again,
-                    // every rule of `check_order`; one that no longer holds fails before any
-                    // block changes. So a block is only ever dug or carved when its order holds
-                    // on the world as it is around it.
-                    let hidden_below = !self.known.contains(job.target.down());
-                    let mut found = false;
-                    for b in order_blocks(&self.world, job.target, job.kind) {
-                        found |= self.reveal_around(b, (id, job.order), report);
-                    }
-                    if found {
-                        match self.plan_alone(i, job.target, job.kind) {
-                            Ok(_) => {}
-                            Err(DigError::Unreachable) => {
-                                report.events.push(Event::TaskReleased {
-                                    order: job.order,
-                                    dwarf: id,
-                                });
-                                return;
-                            }
-                            Err(reason) => {
-                                let reason = match reason {
-                                    DigError::NoSupport if hidden_below => DigError::CavernBelow,
-                                    reason => reason,
-                                };
-                                self.fail_task(job.order, reason, report);
-                                return;
-                            }
-                        }
-                    }
-                    // Another dwarf's work may have changed the blocks since this one was taken.
-                    if let Err(reason) = check_blocks(&self.world, job.target, job.kind) {
-                        self.fail_task(job.order, reason, report);
-                        return;
-                    }
-                    let hits_needed = self
-                        .world
-                        .get(block)
-                        .dig_hits()
-                        .expect("an order's blocks were checked diggable just now");
-                    *waiting = *hits + 1 >= hits_needed && self.someone_on(block, i);
-                    if *waiting {
-                        // Blocks and dwarves do not fall: hold the last hit until he is off.
-                        *until_next = 1;
-                        self.dwarves[i].job = Some(job);
-                        return;
-                    }
-                    *hits += 1;
-                    *until_next = DIG_HIT_TICKS;
-                    report.events.push(Event::DigHit {
-                        order: job.order,
-                        dwarf: id,
-                        target: block,
-                        hit: *hits,
-                        hits_needed,
-                    });
-                    if *hits >= hits_needed {
-                        let cause = (id, job.order);
-                        if block != job.target {
-                            // The headroom is clear; the ramp is carved next, from hit 1.
-                            self.set_block(block, Block::AIR, cause, report);
-                            *hits = 0;
-                        } else {
-                            let to = match job.kind.ramp() {
-                                Some(rise) => Block::ramp(self.world.get(block).cut_into(), rise),
-                                None => Block::AIR,
-                            };
-                            self.set_block(block, to, cause, report);
-                            self.tasks.retain(|t| t.id != job.order);
-                            report.events.push(Event::OrderCompleted {
-                                order: job.order,
-                                dwarf: id,
-                                target: job.target,
-                            });
-                            return;
-                        }
-                    }
+                    // The headroom is clear; the ramp is carved next, from hit 1.
+                    hits = 0;
                 }
             }
         }
-        self.dwarves[i].job = Some(job);
+        job.stage = DigStage::Digging {
+            hits,
+            until_next,
+            waiting,
+        };
+        Some(job)
+    }
+
+    /// The checks at each swing of dwarf `i` at his job. The first swing makes the order's blocks
+    /// and the blocks around them known, as a finished dig does (later swings find nothing new):
+    /// orders are checked on the world as known, where the unknown is rock, and a cavern the
+    /// swing opens onto may change the verdict, so the order is then planned again, every rule of
+    /// `check_order`. Then its blocks' own rules, which another dwarf's work may have broken since
+    /// it was taken. False once the task is released or failed: a block is only ever dug or
+    /// carved when its order holds on the world as it is around it.
+    fn holds_at_swing(&mut self, i: usize, job: &DigJob, report: &mut TickReport) -> bool {
+        let cause = (self.dwarves[i].id, job.order);
+        let hidden_below = !self.known.contains(job.target.down());
+        let mut found = false;
+        for b in order_blocks(&self.world, job.target, job.kind) {
+            found |= self.reveal_around(b, cause, report);
+        }
+        if found && self.plan_again(i, job, hidden_below, report).is_none() {
+            return false;
+        }
+        if let Err(reason) = check_blocks(&self.world, job.target, job.kind) {
+            self.fail_task(job.order, reason, report);
+            return false;
+        }
+        true
+    }
+
+    /// Plans dwarf `i`'s job again, the world having changed: the new path, or `None` once the
+    /// task is released (he can no longer reach it; another dwarf may) or failed (nobody can do
+    /// it). `hidden_below`: the block under the target was unknown before this swing, so a
+    /// missing support is a cavern found below.
+    fn plan_again(
+        &mut self,
+        i: usize,
+        job: &DigJob,
+        hidden_below: bool,
+        report: &mut TickReport,
+    ) -> Option<Vec<Pos>> {
+        let reason = match self.plan_alone(i, job.target, job.kind) {
+            Ok(path) => return Some(path),
+            Err(DigError::Unreachable) => {
+                report.events.push(Event::TaskReleased {
+                    order: job.order,
+                    dwarf: self.dwarves[i].id,
+                });
+                return None;
+            }
+            Err(DigError::NoSupport) if hidden_below => DigError::CavernBelow,
+            Err(reason) => reason,
+        };
+        self.fail_task(job.order, reason, report);
+        None
     }
 
     /// Digs or carves `pos` (the dwarf's work, `cause`), then applies the reveal rule around it
     /// (`reveal_around`).
-    fn set_block(
+    fn change_block(
         &mut self,
         pos: Pos,
         to: Block,
@@ -768,8 +819,8 @@ impl Sim {
             self.known.contains(pos),
             "a dwarf works on known blocks only"
         );
-        set_block(&mut self.truth, pos, to);
-        set_block(&mut self.world, pos, to);
+        self.truth.set_block(pos, to);
+        self.world.set_block(pos, to);
         self.reach_cache = ReachCache::default();
         report.changed_blocks.push(BlockChange { pos, from, to });
         self.reveal_around(pos, cause, report);
@@ -791,7 +842,7 @@ impl Sim {
         for p in newly {
             let block = self.truth.block(p);
             if self.world.block(p) != block {
-                set_block(&mut self.world, p, block);
+                self.world.set_block(p, block);
                 report.revealed.push(p);
             }
         }
@@ -832,14 +883,6 @@ fn nearest_cells(world: &World, start: Pos, n: usize) -> Vec<Pos> {
         next += 1;
     }
     cells
-}
-
-/// Sets `p` to `to`, a cube, air or a ramp.
-fn set_block(world: &mut World, p: Pos, to: Block) {
-    match to.ramp_dir() {
-        Some(d) => world.set_ramp(p, to.kind(), d),
-        None => world.set(p, to.kind()),
-    }
 }
 
 /// Turns frame time into a whole number of fixed ticks.

@@ -14,7 +14,7 @@ use std::collections::BinaryHeap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::world::{Dir, Pos, World};
+use crate::world::{Dir, Pos, World, grid_cell, grid_index, grid_volume};
 
 /// Ticks to walk from one cell to the next on the flat: 1.25 blocks per second, a dwarf's amble.
 /// The 3D view plays the walk clip at the rate whose stride matches this speed.
@@ -211,8 +211,8 @@ impl PathSearch {
             return Some(Vec::new());
         }
         let size = world.size();
-        let index = |p: Pos| ((p.y * size.z + p.z) * size.x + p.x) as usize;
-        let volume = (size.x * size.y * size.z) as usize;
+        let index = |p: Pos| grid_index(size, p);
+        let volume = grid_volume(size);
         if self.rounds.len() != volume || self.round == u32::MAX {
             *self = Self {
                 round: 0,
@@ -271,7 +271,7 @@ impl PathSearch {
                 let mut i = index(p);
                 while self.came_from[i] != u32::MAX && self.came_from[i] as usize != index(start) {
                     i = self.came_from[i] as usize;
-                    path.push(pos_of(i, size));
+                    path.push(grid_cell(size, i));
                 }
                 path.reverse();
                 return Some(path);
@@ -301,8 +301,8 @@ pub struct Reach {
 impl Reach {
     pub fn new(world: &World, starts: &[Pos]) -> Self {
         let size = world.size();
-        let index = |p: Pos| ((p.y * size.z + p.z) * size.x + p.x) as usize;
-        let mut cells = vec![false; (size.x * size.y * size.z) as usize];
+        let index = |p: Pos| grid_index(size, p);
+        let mut cells = vec![false; grid_volume(size)];
         let mut stack: Vec<Pos> = starts
             .iter()
             .copied()
@@ -341,25 +341,10 @@ impl Reach {
             .iter()
             .enumerate()
             .filter(|&(_, &reached)| reached)
-            .map(|(i, _)| pos_of(i, self.size))
+            .map(|(i, _)| grid_cell(self.size, i))
     }
 
     pub fn contains(&self, p: Pos) -> bool {
-        let s = self.size;
-        p.x >= 0
-            && p.y >= 0
-            && p.z >= 0
-            && p.x < s.x
-            && p.y < s.y
-            && p.z < s.z
-            && self.cells[((p.y * s.z + p.z) * s.x + p.x) as usize]
+        p.is_within(self.size) && self.cells[grid_index(self.size, p)]
     }
-}
-
-fn pos_of(i: usize, size: Pos) -> Pos {
-    let i = i as i32;
-    let x = i % size.x;
-    let z = (i / size.x) % size.z;
-    let y = i / (size.x * size.z);
-    Pos::new(x, y, z)
 }
