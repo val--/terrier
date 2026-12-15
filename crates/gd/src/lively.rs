@@ -69,12 +69,14 @@ const LEAN_RATE: f32 = 6.0;
 /// A `…` or `♪` over a chatting dwarf (above the pair, so it never covers the other; none while
 /// another dwarf stands in the cell it would show over): the first this many seconds into the
 /// chat, then every SIGN_EVERY (min, max); each rises SIGN_RISE map units over SIGN_LIFE seconds,
-/// at SIGN_SIZE.
+/// at SIGN_SIZE, SIGN_APART map units to the side away from the one he chats with (for a
+/// north–south pair, the upper one's to the west), so a pair's two signs never overlap.
 const SIGN_FIRST: (f32, f32) = (0.3, 1.2);
 const SIGN_EVERY: (f32, f32) = (2.2, 4.5);
 const SIGN_LIFE: f32 = 1.3;
 const SIGN_RISE: f32 = 5.0;
 const SIGN_SIZE: f32 = 0.75;
+const SIGN_APART: f32 = 0.5 * CELL;
 const SIGN_COLOR: Rgb = [240, 232, 200];
 /// The `…` is drawn as three round dots (the font's are square): their spacing and radius in map
 /// units at full size, scaled with the sign.
@@ -388,7 +390,14 @@ impl Lively {
                 look.next_sign = self.range(SIGN_EVERY);
                 if alpha > 0.0 && !now.crowded {
                     let ch = if self.unit() < 0.5 { '…' } else { '♪' };
-                    let x = glyph[0] + (self.unit() - 0.5) * 0.3 * CELL;
+                    let dx = glyph[0] - now.partner[0];
+                    let west = if dx.abs() > 1.0 {
+                        dx < 0.0
+                    } else {
+                        glyph[1] < now.partner[1]
+                    };
+                    let apart = if west { -SIGN_APART } else { SIGN_APART };
+                    let x = glyph[0] + apart + (self.unit() - 0.5) * 0.3 * CELL;
                     self.push(Bit {
                         kind: Kind::Sign(i),
                         ch,
@@ -774,6 +783,45 @@ mod tests {
         assert_eq!(pose.skew, 0.0);
         assert!(pose.scale[1] > 1.0 + 0.9 * LEAN_STRETCH, "{pose:?}");
         assert!(pose.glyph[1] > 4.0 + 0.9 * LEAN_SHIFT, "{pose:?}");
+    }
+
+    /// The two signs of a pair never overlap: their x differ by at least a sign's width, whatever
+    /// the pair's orientation and pose (face to face, or side by side).
+    #[test]
+    fn a_pairs_two_signs_do_not_overlap() {
+        let width = SIGN_SIZE * (2.0 * DOTS_GAP + 2.0 * DOTS_RADIUS);
+        let pairs = [
+            ([4.0, 4.0], [12.0, 4.0], [1.0, 0.0], [-1.0, 0.0]),
+            ([4.0, 4.0], [12.0, 4.0], [0.0, 1.0], [0.0, 1.0]),
+            ([4.0, 4.0], [4.0, 12.0], [0.0, 1.0], [0.0, -1.0]),
+            ([4.0, 4.0], [4.0, 12.0], [1.0, 0.0], [1.0, 0.0]),
+        ];
+        for (a, b, look_a, look_b) in pairs {
+            let mut fx = Lively::default();
+            let (mut na, mut nb) = (standing(a), standing(b));
+            (na.look, na.partner) = (Some(look_a), b);
+            (nb.look, nb.partner) = (Some(look_b), a);
+            let mut xs = [Vec::new(), Vec::new()];
+            for _ in 0..(60.0 / DT) as usize {
+                fx.step(2, DT);
+                fx.pose(0, &na, DT);
+                fx.pose(1, &nb, DT);
+                for bit in &fx.bits {
+                    if let Kind::Sign(i) = bit.kind {
+                        xs[i].push(bit.at[0]);
+                    }
+                }
+            }
+            assert!(
+                xs.iter().all(|v| v.len() > 10),
+                "signs for both: {a:?} {b:?}"
+            );
+            for &xa in &xs[0] {
+                for &xb in &xs[1] {
+                    assert!((xa - xb).abs() >= width, "{a:?} {b:?}: {xa} {xb}");
+                }
+            }
+        }
     }
 
     /// No chat sign while another dwarf stands where it would show.
