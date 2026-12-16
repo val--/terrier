@@ -172,16 +172,10 @@ impl TerrierSim {
     /// the start block, as a click there would say).
     #[func]
     fn order_area(&mut self, from: Vector3i, to: Vector3i) -> VarDictionary {
-        let Some(kind) = self.tool.order(Dir::PlusX).filter(|k| k.ramp().is_none()) else {
-            godot_error!("{} orders no area", self.tool.name());
+        let Some((kind, targets)) = self.area(from, to) else {
             return dict(&[("ok", false.to_variant()), ("text", "".to_variant())]);
         };
         let start = Pos::new(from.x, from.y, from.z);
-        let targets: Vec<Pos> = (from.z.min(to.z)..=from.z.max(to.z))
-            .flat_map(|z| {
-                (from.x.min(to.x)..=from.x.max(to.x)).map(move |x| Pos::new(x, from.y, z))
-            })
-            .collect();
         let results = self.sim.order_area(&targets, kind);
         let blocks = targets.len();
         let given = results.iter().filter(|r| r.is_ok()).count();
@@ -199,6 +193,50 @@ impl TerrierSim {
         }
         dict(&[
             ("ok", (given > 0).to_variant()),
+            ("text", text.to_variant()),
+        ])
+    }
+
+    /// A dig tool's drag under way: what `order_area` would give over the same rectangle, on a
+    /// copy of the sim, so nothing is ordered. For the drag's preview, `{given, low, high, text}`:
+    /// how many blocks would take the order, the corners of the box around them (both the start
+    /// block when none would), and the HUD's line, "Dig: 1 × 4, 4 blocks to dig" or "Dig: 2 × 3,
+    /// nothing to dig here" (x by z). Like the release's count, it reads the unknown as the rock
+    /// it looks like, so it tells nothing a click does not.
+    #[func]
+    fn check_area(&self, from: Vector3i, to: Vector3i) -> VarDictionary {
+        let Some((kind, targets)) = self.area(from, to) else {
+            return dict(&[("given", 0.to_variant()), ("text", "".to_variant())]);
+        };
+        let results = self.sim.clone().order_area(&targets, kind);
+        let taken: Vec<Pos> = (targets.iter().zip(&results))
+            .filter(|(_, r)| r.is_ok())
+            .map(|(&p, _)| p)
+            .collect();
+        let (mut low, mut high) = (from, from);
+        if let Some(&first) = taken.first() {
+            (low, high) = (to_v3i(first), to_v3i(first));
+            for p in &taken {
+                low = Vector3i::new(low.x.min(p.x), low.y, low.z.min(p.z));
+                high = Vector3i::new(high.x.max(p.x), high.y, high.z.max(p.z));
+            }
+        }
+        let size = format!(
+            "{}: {} × {}",
+            self.tool.name(),
+            (to.x - from.x).abs() + 1,
+            (to.z - from.z).abs() + 1
+        );
+        let verb = self.tool.verb();
+        let text = match taken.len() {
+            0 => format!("{size}, nothing to {verb} here"),
+            1 => format!("{size}, 1 block to {verb}"),
+            n => format!("{size}, {n} blocks to {verb}"),
+        };
+        dict(&[
+            ("given", (taken.len() as i64).to_variant()),
+            ("low", low.to_variant()),
+            ("high", high.to_variant()),
             ("text", text.to_variant()),
         ])
     }
@@ -683,6 +721,21 @@ impl TerrierSim {
     /// Same answer as `Sim::check_order`, cheap enough for hover feedback every frame.
     pub fn check_order(&mut self, block: Pos, kind: OrderKind) -> Result<(), DigError> {
         self.dig_check.check(&self.sim, block, kind)
+    }
+
+    /// A dig tool's order over an area and the blocks of the rectangle from `from` to `to`, on
+    /// `from`'s level; `None`, with an error, for a tool that orders no area.
+    fn area(&self, from: Vector3i, to: Vector3i) -> Option<(OrderKind, Vec<Pos>)> {
+        let Some(kind) = self.tool.order(Dir::PlusX).filter(|k| k.ramp().is_none()) else {
+            godot_error!("{} orders no area", self.tool.name());
+            return None;
+        };
+        let targets = (from.z.min(to.z)..=from.z.max(to.z))
+            .flat_map(|z| {
+                (from.x.min(to.x)..=from.x.max(to.x)).map(move |x| Pos::new(x, from.y, z))
+            })
+            .collect();
+        Some((kind, targets))
     }
 
     /// What the current tool would do on `block`: the direction of the ramp a ramp tool would

@@ -291,6 +291,15 @@ The tools (keys 1 to 5, same in both views; `crates/gd/src/tool.rs`):
   cells were laid out or taken out, or, when none could be, "Stockpile dropped:" and why
   (`StockpileError`, the first corner's reason). The hover is yellow where a drag may start.
 
+In 3D a drag's second corner (stockpile or dig tool) is, over a block above the first one's level
+(a cliff face, a rise), that block's column, as it is over a block of that level when the drag was
+pressed on a side face (a drag along a wall's faces); otherwise it is the cell under the cursor on
+the horizontal plane through the press point (for a press on a top, that top as drawn), not the
+block the cursor ray meets: past that plane (ground dipping a level, a slope, a cliff's rock under
+the ground at its foot) that block lies a row or more aside, and a drag along a row gave a
+rectangle two rows wide (`_drag_end` in `main.gd`). A wall that steps back (a concave corner)
+still gives a wider rectangle when the drag follows it: a rectangle cannot follow it.
+
 Dig and Dig down also take a drag: press on a block, drag, release on another: the tool's order
 goes on every block of the rectangle between the two, on the first one's level, that the sim
 accepts as an area (`Sim::order_area`, through `TerrierSim::order_area`); the others are skipped,
@@ -309,9 +318,14 @@ is a queued task like any other (its marker shows; on the map an unknown one is 
 cell): no dwarf takes it until a block next to it is dug, and it costs idle dwarves nothing per
 tick (`assign` skips tasks next to no region a dwarf walks in). On the map a drag from a wall
 orders the walls on the level, one from a floor cell the floor blocks under it. While dragging,
-once the cursor has left the first block, a rectangle shows it in the orders' orange (on the map
-their fill with a light edge; in 3D a translucent box over the blocks, a deeper orange than the
-queued markers, with a strong edge, cut like the hover box: `drag_box.gdshader`).
+once the cursor has left the first block, a rectangle shows the blocks the order would take, in
+the orders' orange (on the map their fill with a light edge; in 3D a translucent box over the
+blocks, a deeper orange than the queued markers, with a strong edge, cut like the hover box:
+`drag_box.gdshader`): the box around them, asked of a copy of the sim (`TerrierSim.check_area`,
+again only when the rectangle changes), so air or refused blocks at its edges are left out; when
+there are none, the whole rectangle veiled on the map, grey-blue in 3D. The HUD says the
+rectangle's size and that count while dragging: "Dig: 1 × 4, 4 blocks to dig", or "Dig: 5 × 1,
+nothing to dig here". Like the count on release, it reads the unknown as the rock it looks like.
 The HUD says how many blocks were ordered, "of" how many when some were skipped, or, when none
 could be, "Can't dig:" and the first block's reason. A release on the block pressed is a click:
 the order there, as before. There is no cancel: a drag over queued blocks skips them, as a click
@@ -515,7 +529,12 @@ the mountain's west face (only its face in reach), mid-drag with the translucent
 and queued (`37d`), failing unless all 16 blocks are ordered; then at least 3 dwarves caught
 digging the room from its face inward, time stopped, in 3D (`38a`) and on the map (`38b`, the
 unknown blocks ordered as blank orange cells); then all dug, on the map (`39a`) and in 3D
-(`39b`). It fails when an effect does not
+(`39b`); last, the level cut off, drags along one row each by mouse moves on a straight screen
+line, shot mid-drag, along the mountain's tall west face: at its foot with Dig down (`39c`), on its
+bottom row with Dig drifting half a block up the face (`39d`), on it past the face's end over open
+meadow, the box on the 4 rock blocks only (`39e`), from it over open meadow only, "nothing to dig
+here" and no order (`39f`), then over the meadow where it dips (`39g`); each fails unless its
+orders stay on the row, and the HUD's line and the orders given match. It fails when an effect does not
 happen:
 
 ```sh

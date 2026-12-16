@@ -376,15 +376,16 @@ impl TerrierSlice {
 
     /// A drag: the rectangle from cell `from` to cell `to`, or nothing when `on` is false. `look`
     /// is what it does: "add" lays stockpile cells out, "remove" takes them out, "orders" gives a
-    /// dig tool's orders.
+    /// dig tool's orders, "nothing" gives none (a dig tool's over nothing its order would take:
+    /// veiled as "remove").
     #[func]
     fn set_area(&mut self, on: bool, from: Vector2i, to: Vector2i, look: GString) {
         let colours = match look.to_string().as_str() {
             "add" => slice::AREA_ADD,
-            "remove" => slice::AREA_REMOVE,
+            "remove" | "nothing" => slice::AREA_REMOVE,
             "orders" => slice::AREA_ORDER,
             other => {
-                godot_error!("no area look '{other}': add, remove or orders");
+                godot_error!("no area look '{other}': add, remove, orders or nothing");
                 self.area = None;
                 return;
             }

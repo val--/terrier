@@ -41,6 +41,10 @@ const ORDER_COLOR := Color(1, 0.5, 0.05, 0.6)
 ## tint over the cap and over grass alike.
 const DRAG_FILL := Color(1, 0.36, 0, 0.1)
 const DRAG_EDGE := Color(1, 0.36, 0, 0.95)
+## The same when the drag's rectangle has nothing the tool's order would take: the grey-blue of a
+## refused hover.
+const DRAG_NOTHING_FILL := Color(0.6, 0.7, 0.85, 0.1)
+const DRAG_NOTHING_EDGE := Color(0.6, 0.7, 0.85, 0.95)
 
 @onready var sim: TerrierSim = $Sim
 @onready var world: TerrierView = $World
@@ -114,7 +118,8 @@ var _carried: Array[MeshInstance3D] = []
 var _tiles: MultiMeshInstance3D
 var _items_key := []
 ## The drag under way (stockpile or dig tool): the pick where it started, with `at` its screen
-## position; empty when there is none.
+## position, in 3D `on_top`, `plane_y` and `inward` (_press_plane) and, for a dig tool, `area`
+## (_check_area); empty when there is none.
 var _drag := {}
 
 
@@ -628,6 +633,8 @@ func start_drag(screen_pos: Vector2) -> void:
 	_drag = hover.duplicate() if hover.hit else {}
 	if hover.hit:
 		_drag.at = screen_pos
+		if not view_2d:
+			_drag.merge(_press_plane(screen_pos))
 
 
 ## The drag ends over a screen position (where it started when nothing is there). The stockpile
@@ -637,7 +644,7 @@ func start_drag(screen_pos: Vector2) -> void:
 func end_drag(screen_pos: Vector2) -> void:
 	_update_hover(screen_pos)
 	var from: Vector3i = _drag.block
-	var to: Vector3i = hover.block if hover.hit else from
+	var to := _drag_end(screen_pos)
 	var at: Vector2 = _drag.at
 	_drag = {}
 	var orders: bool = _tools[sim.tool()].drag == "orders"
@@ -651,6 +658,56 @@ func end_drag(screen_pos: Vector2) -> void:
 	elif orders:
 		_refresh_markers()
 	_update_hover(screen_pos)
+
+
+## The block a drag under way ends on at a screen position, on its start's level; the start block
+## while nothing is under the cursor. On the map the hovered cell's. In 3D the column of the block
+## under the cursor when it is above the start's level (a cliff or a rise, seen from the side) or
+## on it and the drag was pressed on a side face (it runs along a wall's faces); otherwise the
+## cell under the cursor on the horizontal plane through the press point (_press_plane: for a
+## press on a top, that top as drawn), as the block the ray meets past that plane (ground dipping
+## a level, a slope, a cliff's rock under the ground at its foot) is a row or more aside.
+func _drag_end(screen_pos: Vector2) -> Vector3i:
+	var from: Vector3i = _drag.block
+	if not hover.hit:
+		return from
+	if view_2d:
+		return hover.block
+	var cell := Vector2i(hover.block.x, hover.block.z)
+	if hover.block.y < from.y or (hover.block.y == from.y and _drag.on_top):
+		var at: Vector3 = Plane(Vector3.UP, _drag.plane_y).intersects_ray(
+			camera.project_ray_origin(screen_pos), camera.project_ray_normal(screen_pos))
+		at += _drag.inward
+		var size: Vector3i = sim.world_size()
+		cell = Vector2i(floori(at.x), floori(at.z)).clamp(Vector2i.ZERO, Vector2i(size.x - 1, size.z - 1))
+	return Vector3i(cell.x, from.y, cell.y)
+
+
+## For _drag_end, where a drag pressed in 3D at a screen position met its start block (the drag's
+## hover): `on_top`, on its top as drawn (cut by the level cut; a ramp's slope counts as its top),
+## else on a side face; `plane_y`, that point's height; `inward`, a nudge from there into the block
+## (a point on a face lies on the border between two cells).
+func _press_plane(screen_pos: Vector2) -> Dictionary:
+	var block: Vector3i = _drag.block
+	var n: Vector3i = _drag.get("normal", Vector3i.UP)
+	if n == Vector3i.UP:
+		return {"on_top": true, "plane_y": minf(block.y + 1.0, world.cut_height()),
+			"inward": Vector3.ZERO}
+	var o := camera.project_ray_origin(screen_pos)
+	var d := camera.project_ray_normal(screen_pos)
+	var axis := 0 if n.x != 0 else 2
+	var face: float = block[axis] + (1.0 if n[axis] > 0 else 0.0)
+	return {"on_top": false, "plane_y": o.y + d.y * (face - o[axis]) / d[axis],
+		"inward": -Vector3(n) * 0.01}
+
+
+## What a dig tool's drag under way would order up to `to` (TerrierSim.check_area), asked again
+## only when the rectangle changes.
+func _check_area(to: Vector3i) -> Dictionary:
+	if not _drag.has("area") or _drag.checked_to != to:
+		_drag.checked_to = to
+		_drag.area = sim.check_area(_drag.block, to)
+	return _drag.area
 
 
 ## What is under a screen position in the current view: `{hit, block, kind, dig_error, ...}`.
@@ -671,19 +728,31 @@ func _update_hover(screen_pos: Vector2) -> void:
 	# A drag shows its rectangle (TerrierSlice.set_area on the map). The stockpile's: on the map in
 	# the zone's mauve to lay out, veiled to take out; in 3D yellow to lay out, grey-blue to take
 	# out. A dig tool's, once it leaves the block it started on (until then the hover is the
-	# click's): orange, as the orders it gives (in 3D a translucent box with a strong edge).
+	# click's): orange, as the orders it gives (in 3D a translucent box with a strong edge), and
+	# only around the blocks its order would take (_check_area), the HUD saying its size and how
+	# many; when none would, the whole rectangle veiled on the map, grey-blue in 3D.
 	var orders: bool = _tools[sim.tool()].drag == "orders"
-	var dragging: bool = not _drag.is_empty() and (not orders or (hover.hit and hover.block != _drag.block))
+	var to: Vector3i = Vector3i.ZERO if _drag.is_empty() else _drag_end(screen_pos)
+	var dragging: bool = not _drag.is_empty() and (not orders or to != _drag.block)
 	var look: String = "orders" if orders else ("remove" if dragging and sim.stockpile_at(_drag.block) else "add")
 	var area_color: Color = NOPE_COLOR if look == "remove" else OK_COLOR
+	var low: Vector3i = _drag.get("block", Vector3i.ZERO)
+	var high := to
+	if dragging and orders:
+		var area := _check_area(to)
+		_say(area.text, area.given > 0)
+		if area.given > 0:
+			low = area.low
+			high = area.high
+		else:
+			look = "nothing"
 	if view_2d:
 		# A ramp tool previews the ramp it would carve as a wedge, rising the way it would.
 		slice.set_highlight(hover.hit and not dragging, hover.get("cell", Vector2i.ZERO), color, rise)
-		var start: Vector2i = _drag.get("cell", Vector2i.ZERO)
-		slice.set_area(dragging, start, hover.cell if hover.hit else start, look)
+		slice.set_area(dragging, Vector2i(low.x, low.z), Vector2i(high.x, high.z), look)
 		return
 	if dragging:
-		_show_drag_3d(hover.block if hover.hit else _drag.block, area_color, orders)
+		_show_drag_3d(low, high, area_color, orders, look == "nothing")
 		return
 	# In 3D a ramp tool shows the ramp its order would carve as it will be: the terrain around the
 	# block shows the world with the order done (TerrierView.set_ramp_preview: the block turned
@@ -708,11 +777,12 @@ func _update_hover(screen_pos: Vector2) -> void:
 		highlight.scale = Vector3.ONE
 
 
-## A drag in 3D: the hover box over the rectangle from the drag's start to `to`, on the start's
-## level. The stockpile's flattened on its floor, in `tint`; a dig tool's (`blocks`) over the
-## blocks it orders, with the hover box's margin and cut like it, in its own look (_drag_box).
-func _show_drag_3d(to: Vector3i, tint: Color, blocks: bool) -> void:
-	var from: Vector3i = _drag.block
+## A drag in 3D: the hover box over the rectangle from `from` to `to`, on the drag start's level.
+## The stockpile's flattened on its floor, in `tint`; a dig tool's (`blocks`) over the blocks it
+## orders, with the hover box's margin and cut like it, in its own look (_drag_box), grey-blue
+## when it orders `nothing`.
+func _show_drag_3d(from: Vector3i, to: Vector3i, tint: Color, blocks: bool, nothing: bool) -> void:
+	from.y = _drag.block.y
 	var low := Vector3(mini(from.x, to.x), from.y + 1, mini(from.z, to.z))
 	var high := Vector3(maxi(from.x, to.x) + 1, from.y + 1, maxi(from.z, to.z) + 1)
 	var box: BoxMesh = _drag_box if blocks else _highlight_box as BoxMesh
@@ -723,6 +793,9 @@ func _show_drag_3d(to: Vector3i, tint: Color, blocks: bool) -> void:
 	highlight.position = (low + high) / 2.0 + Vector3(0, 0.03, 0)
 	highlight.scale = Vector3(high.x - low.x, 0.06, high.z - low.z) / box.size
 	if blocks:
+		var shader := box.material as ShaderMaterial
+		shader.set_shader_parameter("fill", DRAG_NOTHING_FILL if nothing else DRAG_FILL)
+		shader.set_shader_parameter("edge", DRAG_NOTHING_EDGE if nothing else DRAG_EDGE)
 		var margin := box.size - Vector3.ONE
 		highlight.scale.x = (high.x - low.x + margin.x) / box.size.x
 		highlight.scale.z = (high.z - low.z + margin.z) / box.size.z
