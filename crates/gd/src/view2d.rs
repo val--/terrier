@@ -23,7 +23,7 @@ use godot::classes::{
     Shader, ShaderMaterial,
 };
 use godot::prelude::*;
-use terrier_sim::{Activity, ItemKind, Pos};
+use terrier_sim::{Activity, ItemKind, ObjectKind, OrderKind, Pos};
 
 use crate::bridge::TerrierSim;
 use crate::lively::{
@@ -213,8 +213,13 @@ impl INode2D for TerrierSlice {
         let orders: Vec<(i32, i32)> = bridge
             .sim()
             .designations()
-            .filter(|&(p, _)| slice::seen_block(world, level, p.x, p.z) == Some(p))
+            .filter(|&(p, _)| slice::shown_order(world, level, p))
             .map(|(p, _)| (p.x, p.z))
+            .collect();
+        // Trees to fell: their sign stays on the order's orange.
+        let felling: BTreeSet<(i32, i32)> = (bridge.sim().tasks().iter())
+            .filter(|t| t.kind == OrderKind::Fell && orders.contains(&(t.target.x, t.target.z)))
+            .map(|t| (t.target.x, t.target.z))
             .collect();
         // Items on the ground (loose or stacked), an order's orange under them: over the terrain,
         // under the dwarves. With more than one there, how many, small in the cell's bottom right
@@ -233,7 +238,10 @@ impl INode2D for TerrierSlice {
             }
         };
         for &(x, z) in &orders {
-            let g = look(cell(x, z, lying(x, z), true), x, z);
+            let tree = felling
+                .contains(&(x, z))
+                .then_some(Thing::Object(ObjectKind::Tree));
+            let g = look(cell(x, z, lying(x, z).or(tree), true), x, z);
             put(&mut rs, item, &font, origin, x, z, g);
         }
         for (&(x, z), &(kind, n)) in &items {

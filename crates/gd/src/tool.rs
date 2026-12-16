@@ -1,7 +1,7 @@
-//! The tools the player picks from (keys 1 to 5): four orders and the stockpile, and which way a
+//! The tools the player picks from (keys 1 to 6): five orders and the stockpile, and which way a
 //! carved ramp faces, engine-free. Both views use them: the hover preview and the click give the
-//! same order. The stockpile tool lays out a rectangle by dragging instead, and the digs take a
-//! drag too, for their order over a rectangle (`Tool::drag`, main.gd).
+//! same order. The stockpile tool lays out a rectangle by dragging instead, and the digs and
+//! felling take a drag too, for their order over a rectangle (`Tool::drag`, main.gd).
 //!
 //! Direction rule: a ramp tool proposes, among the directions the sim accepts on the block, the
 //! one whose entrance (the side a dwarf walks onto the ramp from: its high end for a ramp down,
@@ -18,6 +18,7 @@ pub enum Tool {
     RampUp,
     DigDown,
     Stockpile,
+    Fell,
 }
 
 /// The four directions a quarter turn apart, clockwise seen from above (x east, z south): the
@@ -25,13 +26,14 @@ pub enum Tool {
 pub const TURN: [Dir; 4] = [Dir::PlusX, Dir::PlusZ, Dir::MinusX, Dir::MinusZ];
 
 impl Tool {
-    /// In key order: 1 to 5.
-    pub const ALL: [Tool; 5] = [
+    /// In key order: 1 to 6.
+    pub const ALL: [Tool; 6] = [
         Tool::Dig,
         Tool::RampDown,
         Tool::RampUp,
         Tool::DigDown,
         Tool::Stockpile,
+        Tool::Fell,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -41,6 +43,7 @@ impl Tool {
             Tool::RampUp => "Ramp up",
             Tool::DigDown => "Dig down",
             Tool::Stockpile => "Stockpile",
+            Tool::Fell => "Fell",
         }
     }
 
@@ -52,6 +55,26 @@ impl Tool {
             Tool::RampUp => "carve a ramp up",
             Tool::DigDown => "dig down",
             Tool::Stockpile => "lay out a stockpile",
+            Tool::Fell => "fell",
+        }
+    }
+
+    /// What its order is given on, as in "5 trees to fell": "tree" for felling, "block" for the
+    /// others.
+    pub const fn unit(self) -> &'static str {
+        match self {
+            Tool::Fell => "tree",
+            _ => "block",
+        }
+    }
+
+    /// Where its order goes for a pick on `block` (the block a map cell shows, or the one a 3D
+    /// ray meets): the cell on it for felling (a tree stands in the cell over its ground), the
+    /// block itself for the others.
+    pub const fn target(self, block: Pos) -> Pos {
+        match self {
+            Tool::Fell => block.up(),
+            _ => block,
         }
     }
 
@@ -59,12 +82,12 @@ impl Tool {
         matches!(self, Tool::RampDown | Tool::RampUp)
     }
 
-    /// What a drag with this tool does: "orders" for the digs (their order on the blocks of a
-    /// rectangle, `TerrierSim::order_area`), "stockpile" for the stockpile tool (its cells), ""
-    /// for the ramp tools, which click only: each ramp has its own direction.
+    /// What a drag with this tool does: "orders" for the digs and felling (their order on the
+    /// blocks or trees of a rectangle, `TerrierSim::order_area`), "stockpile" for the stockpile
+    /// tool (its cells), "" for the ramp tools, which click only: each ramp has its own direction.
     pub const fn drag(self) -> &'static str {
         match self {
-            Tool::Dig | Tool::DigDown => "orders",
+            Tool::Dig | Tool::DigDown | Tool::Fell => "orders",
             Tool::Stockpile => "stockpile",
             Tool::RampDown | Tool::RampUp => "",
         }
@@ -78,6 +101,7 @@ impl Tool {
             Tool::DigDown => OrderKind::DigDown,
             Tool::RampUp => OrderKind::RampUp(rise),
             Tool::RampDown => OrderKind::RampDown(rise),
+            Tool::Fell => OrderKind::Fell,
             Tool::Stockpile => return None,
         })
     }
@@ -90,7 +114,7 @@ impl Tool {
         match self {
             Tool::RampDown => Some(rise.step(target, 1)),
             Tool::RampUp => Some(rise.opposite().step(target, 0)),
-            Tool::Dig | Tool::DigDown | Tool::Stockpile => None,
+            Tool::Dig | Tool::DigDown | Tool::Stockpile | Tool::Fell => None,
         }
     }
 }
@@ -144,6 +168,21 @@ mod tests {
         assert_eq!(Tool::Dig.order(Dir::PlusZ), Some(OrderKind::Dig));
         assert_eq!(Tool::DigDown.order(Dir::PlusZ), Some(OrderKind::DigDown));
         assert_eq!(Tool::Stockpile.order(Dir::PlusZ), None);
+        assert_eq!(Tool::Fell.order(Dir::PlusZ), Some(OrderKind::Fell));
+    }
+
+    /// Key 6 fells: its order goes on the cell over the block picked (where a tree stands on
+    /// it), over a rectangle by a drag, counted in trees.
+    #[test]
+    fn felling_is_key_6_on_the_cell_over_the_block_picked() {
+        assert_eq!(Tool::ALL[5], Tool::Fell);
+        let b = Pos::new(5, 3, 5);
+        assert_eq!(Tool::Fell.target(b), Pos::new(5, 4, 5));
+        assert_eq!(Tool::Dig.target(b), b);
+        assert_eq!((Tool::Fell.name(), Tool::Fell.verb()), ("Fell", "fell"));
+        assert_eq!((Tool::Fell.unit(), Tool::Dig.unit()), ("tree", "block"));
+        assert_eq!(Tool::Fell.drag(), "orders");
+        assert_eq!(Tool::Fell.entrance(b, Dir::PlusX), None);
     }
 
     #[test]

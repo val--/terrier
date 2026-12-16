@@ -452,6 +452,16 @@ impl World {
         self.mark_object(pos);
     }
 
+    /// Takes away the object at `pos` (a felled tree), keeping the others in their order. Panics
+    /// when there is none.
+    pub fn remove_object(&mut self, pos: Pos) {
+        let at = (self.objects.iter().position(|o| o.pos == pos))
+            .unwrap_or_else(|| panic!("no object to remove at {pos:?}"));
+        self.objects.remove(at);
+        let i = self.index(pos);
+        self.object_cells[i / 64] &= !(1 << (i % 64));
+    }
+
     /// The surface level of the column at `(x, z)`: the level just above its highest block (a
     /// dwarf on top of that column stands there), 0 for an empty column; `None` outside the world.
     pub fn surface_level(&self, x: i32, z: i32) -> Option<i32> {

@@ -34,6 +34,13 @@ pub use trap::world_after;
 pub const TICKS_PER_SECOND: u32 = 10;
 /// Ticks between two pickaxe hits; the hit lands at the end of the interval.
 pub const DIG_HIT_TICKS: u32 = 6;
+/// Hits to fell a tree (`OrderKind::Fell`), at the same pace as the pickaxe: 5, as a rock block
+/// takes (`BlockKind::dig_hits`), 3 seconds of work. A tree is about a block of wood, and rock is
+/// the hardest block, so felling is as long as the longest dig, never longer: it shares the dig
+/// orders' class and should not hold a dwarf longer than any of them.
+pub const FELL_HITS: u32 = 5;
+/// Logs a felled tree leaves on its cell.
+pub const LOGS_PER_TREE: u32 = 2;
 /// Dwarves in a new game.
 pub const START_DWARVES: usize = 3;
 
@@ -164,11 +171,13 @@ pub enum Why {
     /// Hauls an item of `kind` to the stockpile: walks to it, or `carrying` it, to the stockpile.
     Haul { kind: ItemKind, carrying: bool },
     /// Walks to or works on the task he took: the most urgent he could, then the nearest.
+    /// `digging`: he works on it (swings at it); `felling`: it is a tree to fell.
     Task {
         order: OrderId,
         priority: Priority,
         distance: u32,
         digging: bool,
+        felling: bool,
     },
     /// The block's last hit is held: a dwarf stands on it.
     Waiting { order: OrderId },
@@ -242,6 +251,7 @@ impl Dwarf {
                 priority: job.priority,
                 distance: job.distance,
                 digging: matches!(stage, DigStage::Digging { .. }),
+                felling: job.kind == OrderKind::Fell,
             },
         }
     }
@@ -365,6 +375,8 @@ pub struct TickReport {
     pub revealed: Vec<Pos>,
     /// Items appeared, moved or were taken (the views redraw them).
     pub items_changed: bool,
+    /// The cells of the trees felled this tick: gone from the world (the views take them away).
+    pub felled: Vec<Pos>,
     /// Chunks whose mesh must be rebuilt: the changed and revealed blocks' chunks and any chunk touching them
     /// (face culling and corner shading look one block across chunk borders). Sorted, unique.
     pub changed_chunks: Vec<ChunkPos>,
@@ -557,7 +569,7 @@ impl Sim {
     }
 
     /// `why` in the HUD's words, the dwarves by name: `chatting with Dagna`, `digging (priority 4,
-    /// the nearest: 3 blocks)`.
+    /// the nearest: 3 blocks)`, `felling a tree (priority 4, the nearest: 2 blocks)`.
     pub fn why_text(&self, why: Why) -> String {
         let name = |id: DwarfId| self.dwarves[id.0 as usize].name.as_str();
         match why {
@@ -568,10 +580,16 @@ impl Sim {
                 priority,
                 distance,
                 digging,
+                felling,
                 ..
             } => format!(
                 "{} (priority {}, the nearest: {distance} blocks)",
-                if digging { "digging" } else { "going to dig" },
+                match (felling, digging) {
+                    (false, true) => "digging",
+                    (false, false) => "going to dig",
+                    (true, true) => "felling a tree",
+                    (true, false) => "going to fell a tree",
+                },
                 priority.level()
             ),
             Why::Waiting { .. } => "waiting for a dwarf to step off the block".to_owned(),
@@ -821,8 +839,13 @@ impl Sim {
             if !self.holds_at_swing(i, &job, report) {
                 return None;
             }
-            let hits_needed = (self.world.get(block).dig_hits())
-                .expect("an order's blocks were checked diggable just now");
+            let felling = job.kind == OrderKind::Fell;
+            let hits_needed = if felling {
+                FELL_HITS
+            } else {
+                (self.world.get(block).dig_hits())
+                    .expect("an order's blocks were checked diggable just now")
+            };
             let last = hits + 1 >= hits_needed;
             waiting = last && self.someone_on(block, i);
             if waiting {
@@ -830,7 +853,8 @@ impl Sim {
                 until_next = 1;
             } else {
                 let to = block_after(&self.world, block, job.target, job.kind);
-                if last && self.change_traps(block, to) {
+                // Felling changes no block: it only adds ground, and traps nobody.
+                if last && !felling && self.change_traps(block, to) {
                     self.fail_task(job.order, DigError::WouldTrap, report);
                     return None;
                 }
@@ -845,7 +869,11 @@ impl Sim {
                     hits_needed,
                 });
                 if hits >= hits_needed {
-                    self.change_block(block, to, (dwarf, job.order), report);
+                    if felling {
+                        self.fell_tree(block, report);
+                    } else {
+                        self.change_block(block, to, (dwarf, job.order), report);
+                    }
                     if block == job.target {
                         self.tasks.retain(|t| t.id != job.order);
                         report.events.push(Event::OrderCompleted {
@@ -950,6 +978,20 @@ impl Sim {
             self.items.add_loose(feet, kind);
             report.items_changed = true;
         }
+    }
+
+    /// Fells the tree in cell `pos`: it is gone from the world (the cell is ordinary ground of
+    /// what is under it, a dwarf may stand there now) and `LOGS_PER_TREE` logs lie in the cell.
+    /// No block changes, so nothing is revealed and no item falls.
+    fn fell_tree(&mut self, pos: Pos, report: &mut TickReport) {
+        self.truth.remove_object(pos);
+        self.world.remove_object(pos);
+        self.reach_cache = ReachCache::default();
+        report.felled.push(pos);
+        for _ in 0..LOGS_PER_TREE {
+            self.items.add_loose(pos, ItemKind::Log);
+        }
+        report.items_changed = true;
     }
 
     /// The reveal rule around `pos`, worked by a dwarf (`cause`; `Known::look_around`): what the

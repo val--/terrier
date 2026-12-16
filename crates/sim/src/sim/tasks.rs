@@ -9,10 +9,11 @@ use serde::{Deserialize, Serialize};
 use super::trap::{changes, do_orders, joined_after, stays_joined, undo_orders, world_after};
 use super::{DigJob, DigStage, DwarfId, Event, Idle, Job, OrderId, Sim, TickReport};
 use crate::path::{MoveKind, PathSearch, Reach, move_between};
-use crate::world::{Block, Dir, HORIZONTAL, Pos, World};
+use crate::world::{Block, Dir, HORIZONTAL, ObjectKind, Pos, World};
 
 /// What an order does to its target block. Every kind is dug with the pickaxe from a cell a dwarf
-/// can walk to, hit by hit, each block taking its material's hits.
+/// can walk to, hit by hit, each block taking its material's hits; a tree is felled the same way,
+/// in `FELL_HITS` hits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum OrderKind {
     /// Removes the block, from a cell next to it where it is at floor, foot or head level.
@@ -30,6 +31,11 @@ pub enum OrderKind {
     /// ramp leading down to it), and walks down it afterwards. The block above it is dug out
     /// first.
     RampDown(Dir),
+    /// Fells the tree standing in the target cell (open air: the order's "block" is the tree's
+    /// cell), from a cell next to it as for a dig. The tree is gone, its cell ordinary ground of
+    /// what is under it, and `LOGS_PER_TREE` logs lie there. It changes no block, so it can trap
+    /// nobody: taking a tree away only adds ground to stand on.
+    Fell,
 }
 
 impl OrderKind {
@@ -37,7 +43,7 @@ impl OrderKind {
     pub const fn ramp(self) -> Option<Dir> {
         match self {
             OrderKind::RampUp(d) | OrderKind::RampDown(d) => Some(d),
-            OrderKind::Dig | OrderKind::DigDown => None,
+            OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => None,
         }
     }
 }
@@ -106,6 +112,8 @@ pub enum DigError {
     /// Ramp orders, when started: the first swing found that the block under it, unknown when
     /// it was ordered, is open space, a cavern (`NoSupport` once known).
     CavernBelow,
+    /// Fell: no tree stands in the cell.
+    NoTree,
 }
 
 impl fmt::Display for DigError {
@@ -125,6 +133,7 @@ impl fmt::Display for DigError {
             DigError::NoRampSide => "no dwarf can stand at the end it is carved from",
             DigError::WouldTrap => "a dwarf would be cut off from ground he can reach now",
             DigError::CavernBelow => "nothing solid under it: a cavern below",
+            DigError::NoTree => "no tree to fell there",
         })
     }
 }
@@ -664,6 +673,15 @@ pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Resul
                 Err(DigError::NotFloor)
             }
         }
+        OrderKind::Fell => {
+            if !world.in_bounds(target) {
+                return Err(DigError::OutOfBounds);
+            }
+            match world.object_at(target) {
+                Some(o) if o.kind == ObjectKind::Tree => Ok(()),
+                _ => Err(DigError::NoTree),
+            }
+        }
         OrderKind::RampUp(_) | OrderKind::RampDown(_) => {
             // A ramp is always inside the world and solid: this comes first, as it always has.
             if world.ramp(target).is_some() {
@@ -740,7 +758,8 @@ pub(super) fn order_blocks(world: &World, target: Pos, kind: OrderKind) -> Vec<P
 }
 
 /// What block `p`, one of `order_blocks`, becomes when the order is done: the ramp for a ramp
-/// order's target (`BlockKind::cut_into` its material), air otherwise.
+/// order's target (`BlockKind::cut_into` its material), air otherwise (a felled tree's cell is air
+/// already: the order changes no block).
 pub(super) fn block_after(world: &World, p: Pos, target: Pos, kind: OrderKind) -> Block {
     match kind.ramp() {
         Some(rise) if p == target => Block::ramp(world.get(p).cut_into(), rise),
@@ -749,12 +768,12 @@ pub(super) fn block_after(world: &World, p: Pos, target: Pos, kind: OrderKind) -
 }
 
 /// Cells a dwarf can do an order from, standing there now and still in `after`, the world with
-/// the order done. Digs: `dig_spots`. Ramps: the cell next to the target from which he walks
+/// the order done. Digs and felling: `dig_spots` (a tree's cell is the target). Ramps: the cell next to the target from which he walks
 /// onto the new ramp afterwards, by its low end for a ramp up (onto it, going up) and by its
 /// high end for a ramp down (onto it, going down); a floor, or a ramp leading on in the same line.
 pub fn order_spots(world: &World, after: &World, target: Pos, kind: OrderKind) -> Vec<Pos> {
     let (side, onto) = match kind {
-        OrderKind::Dig | OrderKind::DigDown => return dig_spots(world, target),
+        OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return dig_spots(world, target),
         OrderKind::RampUp(rise) => (rise.opposite(), MoveKind::RampUp),
         OrderKind::RampDown(rise) => (rise, MoveKind::RampDown),
     };

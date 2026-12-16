@@ -220,6 +220,44 @@ fn haul_tick_timing_50_dwarves_400_stones() {
     report("tick with 50 dwarves hauling 400 stones", ticks);
 }
 
+/// 50 dwarves on a 128 by 128 world (seed 42), a felling order on the 100 trees nearest the first
+/// dwarf, given at once (`Sim::order_area`; those no dwarf reaches are refused), and no stockpile:
+/// 600 ticks of felling.
+#[test]
+#[ignore = "timing, run on demand"]
+fn fell_tick_timing_50_dwarves_100_trees() {
+    let mut sim = Sim::with_size(42, Pos::new(128, worldgen::DEFAULT_SIZE.y, 128), 50);
+    let d = sim.dwarves()[0].pos;
+    let mut trees: Vec<Pos> = (sim.world().objects().iter())
+        .filter(|o| o.kind == ObjectKind::Tree)
+        .map(|o| o.pos)
+        .collect();
+    trees.sort_by_key(|p| {
+        (
+            (p.x - d.x).abs() + (p.z - d.z).abs() + (p.y - d.y).abs(),
+            *p,
+        )
+    });
+    trees.truncate(100);
+    let start = Instant::now();
+    let given = (sim.order_area(&trees, OrderKind::Fell).iter())
+        .filter(|r| r.is_ok())
+        .count();
+    println!(
+        "order_area over the {} nearest trees, {given} ordered: {:?}",
+        trees.len(),
+        start.elapsed()
+    );
+    let times = ticks(&mut sim);
+    let logs: u32 = sim.loose_items().map(|(_, _, n)| n).sum();
+    println!(
+        "felling: {} trees felled ({logs} logs), {} tasks left after 600 ticks",
+        logs / LOGS_PER_TREE,
+        sim.tasks().len()
+    );
+    report("tick with 50 dwarves felling 100 trees", times);
+}
+
 /// `sim` with a stockpile of up to 100 cells next to its first dwarf and 400 loose stones on the
 /// known floor nearest him, 2 per cell, then 600 ticks: the stockpile's cells, the stones stacked
 /// and each tick's time.

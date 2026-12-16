@@ -114,7 +114,7 @@ jalon tourne.
 Tranché le 15 décembre 2026 :
 
 - Chaque bloc de roche creusé donne exactement une pierre ; la terre ne donne rien.
-- Les rochers et les arbres restent du décor.
+- Les rochers et les arbres restent du décor (les arbres jusqu'à l'abattage, ci-dessous).
 
 Règles choisies :
 
@@ -150,7 +150,21 @@ Règles choisies :
   autre place libre ; sans place, il pose l'objet sur sa propre case (avant le ramassage, il
   renonce). Un objet tombé avec son sol, il le suit ; un objet devenu inatteignable, il y
   renonce. Une partie sauvegardée en plein transport reprend à l'identique.
-- Format de sauvegarde 7 ; le 6 est refusé, comme les anciens formats avant lui.
+- Format de sauvegarde 8 (l'ordre d'abattage et les bûches, ci-dessous) ; le 7, qui n'a ni l'un
+  ni l'autre, se lit tel quel ; le 6 est refusé, comme les anciens formats avant lui.
+
+Abattage, 16 décembre 2026 :
+
+- Outil 6, « Fell » : un clic sur un arbre l'ordonne abattu ; un glisser ordonne tous les arbres
+  que la carte montre dans le rectangle. Arbre inatteignable refusé ; pas d'annulation.
+- Un ordre d'abattage est une tâche comme un creusage, de la même classe : même priorité, classée
+  avec les creusages par distance puis ancienneté, un nain par tâche et par case de travail.
+- Le nain frappe 5 coups (3 s), autant qu'un bloc de roche, le creusage le plus long : un vrai
+  travail, jamais plus long que le bloc le plus dur. L'arbre disparaît, sa case devient un sol
+  ordinaire ; aucun bloc ne change, donc l'abattage n'enferme personne.
+- Deux bûches par arbre, posées sur sa case, un nouveau type d'objet : elles tombent, s'empilent
+  par 5 et se transportent comme les pierres ; une pile ne mélange jamais pierres et bûches.
+- Hors champ : repousse, souches, essences, usages du bois, rochers, filtres de zone.
 
 ## Questions ouvertes
 

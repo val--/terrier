@@ -29,6 +29,9 @@ const TREE: Rgb = [40, 215, 70];
 const BOULDER: Rgb = [222, 222, 216];
 /// A loose stone: a quiet grey, dimmer than the boulder.
 const STONE: Rgb = [168, 165, 158];
+/// A log: a warm wood brown, its own sign (`=`, a log lying), apart from the stone's grey `▪`,
+/// the dirt's greyer brown and the orders' orange fill.
+const LOG: Rgb = [214, 146, 80];
 /// How much brighter than the floor a wall's and a ramp's glyph are.
 const WALL_LIFT: f32 = 1.15;
 const RAMP_LIFT: f32 = 1.08;
@@ -104,7 +107,7 @@ pub struct Cell {
     /// `None` when the colony does not know the block (or the column is open to the bottom).
     pub ground: Option<Ground>,
     pub thing: Option<Thing>,
-    /// A queued order targets the block the cell shows.
+    /// A queued order targets the block the cell shows, or the tree standing there (`shown_order`).
     pub order: bool,
     /// The cell is a stockpile cell on the shown level (`on_level`).
     pub stockpile: bool,
@@ -186,17 +189,26 @@ pub fn blink(cell: Cell, k: f32) -> Glyph {
     }
 }
 
+/// Whether the map shows the order on `p` (a block an order changes, or a tree's cell for
+/// felling) on `level`: the block a cell shows (`seen_block`), or a tree standing where a viewer
+/// on `level` sees it (`visible_depth`), its sign on the order's orange.
+pub fn shown_order(world: &World, level: i32, p: Pos) -> bool {
+    seen_block(world, level, p.x, p.z) == Some(p)
+        || (world.object_at(p).is_some() && visible_depth(world, level, p).is_some())
+}
+
 /// The columns (x, z) of `level` whose target a dwarf has taken and is on his way to; they blink
-/// on the map. The queued block a cell shows (`seen_block`) of a task a dwarf took, until he
-/// starts digging it (the hit flash takes over: dig_feel.gd), and the cell of a loose stone a
-/// hauler walks to (`visible_depth`), until he picks it up or lets it be (one under his feet he
-/// picks up as he takes the haul). A haul's place in a stockpile stack does not blink.
+/// on the map. The queued block a cell shows (`shown_order`, a tree to fell too) of a task a
+/// dwarf took, until he starts digging or chopping it (the hit flash takes over: dig_feel.gd),
+/// and the cell of a loose item a hauler walks to (`visible_depth`), until he picks it up or
+/// lets it be (one under his feet he picks up as he takes the haul). A haul's place in a
+/// stockpile stack does not blink.
 pub fn taken(sim: &Sim, level: i32) -> BTreeSet<(i32, i32)> {
     let (world, dwarves) = (sim.world(), sim.dwarves());
     let digs = (sim.taken_blocks())
         .filter(|&(_, i)| dwarves[i].activity() != Activity::Digging)
         .map(|(p, _)| p)
-        .filter(|p| seen_block(world, level, p.x, p.z) == Some(*p));
+        .filter(|&p| shown_order(world, level, p));
     let stones = (dwarves.iter())
         .filter_map(|d| Some((d.pos, d.haul_job()?)))
         .filter(|&(at, h)| !h.carrying && h.from != at)
@@ -218,6 +230,7 @@ pub fn item_sign(kind: ItemKind, below: i32) -> (char, Rgb) {
             '▪',
             scale(STONE, thing_share(below, THING_FIRST, THING_MIN)),
         ),
+        ItemKind::Log => ('=', scale(LOG, thing_share(below, THING_FIRST, THING_MIN))),
     }
 }
 
@@ -478,6 +491,13 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
             "stone (a small number: how many; small at a dwarf's side: carried)",
         ),
         (
+            cell(
+                at(BlockKind::Grass, 1, false),
+                Some(Thing::Item(ItemKind::Log)),
+            ),
+            "log, from a felled tree (counted and carried as stones are)",
+        ),
+        (
             Cell {
                 stockpile: true,
                 ..cell(at(BlockKind::Rock, 1, false), None)
@@ -491,6 +511,16 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
                 ..cell(at(BlockKind::Rock, 0, false), None)
             },
             "order queued",
+        ),
+        (
+            Cell {
+                order: true,
+                ..cell(
+                    at(BlockKind::Grass, 1, false),
+                    Some(Thing::Object(ObjectKind::Tree)),
+                )
+            },
+            "tree to fell",
         ),
     ]
     .into_iter()
@@ -847,7 +877,7 @@ mod tests {
     fn the_legend_lists_each_sign_once() {
         let legend = legend();
         let chars: String = legend.iter().map(|(g, _)| g.ch).collect();
-        assert_eq!(chars, "##..,▲▼.☺♣•▪. ##");
+        assert_eq!(chars, "##..,▲▼.☺♣•▪=. #♣#");
         let floor = legend
             .iter()
             .find(|(_, n)| *n == "dirt floor on this level")
@@ -871,10 +901,11 @@ mod tests {
             OPEN_BG,
             "no fill"
         );
-        let [.., queued, taken] = legend.as_slice() else {
-            unreachable!("more than two signs")
+        let [.., queued, tree, taken] = legend.as_slice() else {
+            unreachable!("more than three signs")
         };
         assert_eq!(queued.0.bg, ORDER_BG);
+        assert_eq!((tree.0.ch, tree.0.fg, tree.0.bg), ('♣', ORDER_FG, ORDER_BG));
         assert_eq!(
             taken.0.bg,
             scale(ORDER_BG, TAKEN_DIM),
@@ -915,6 +946,115 @@ mod tests {
             assert_eq!(dim.bg, lit.bg, "a stone's floor stays");
             assert_eq!(dim.fg, scale(lit.fg, TAKEN_DIM), "its sign dims");
         }
+    }
+
+    /// A log is its own sign, `=`, in a warm wood brown: apart at a glance from the stone's grey
+    /// `▪`, the dirt's greyer brown and the orders' orange; dimmed below the level as a stone is;
+    /// its count and its carried sign come from the same colour (`item_sign`).
+    #[test]
+    fn a_log_is_a_brown_bar_apart_from_the_stone() {
+        let fill = scale(GRASS, FLOOR_FILL);
+        let with = |kind, depth| {
+            glyph(Cell {
+                thing: Some(Thing::Item(kind)),
+                ..on(BlockKind::Grass, depth, false)
+            })
+        };
+        let (log, stone) = (with(ItemKind::Log, 1), with(ItemKind::Stone, 1));
+        assert_eq!((log.ch, log.fg, log.bg), ('=', LOG, fill));
+        assert_ne!(log.ch, stone.ch);
+        assert_eq!(item_sign(ItemKind::Log, 0), ('=', LOG));
+        assert!(LOG[0] > LOG[1] && LOG[1] > LOG[2], "a warm brown");
+        let apart = |a: Rgb, b: Rgb| {
+            a.iter()
+                .zip(b)
+                .map(|(&x, y)| x.abs_diff(y) as u32)
+                .sum::<u32>()
+        };
+        for other in [STONE, DIRT, ORDER_BG, TREE] {
+            assert!(apart(LOG, other) >= 60, "{LOG:?} too near {other:?}");
+        }
+        for bg in [
+            fill,
+            STOCKPILE_BG,
+            scale(DIRT, FLOOR_FILL),
+            scale(ROCK, FLOOR_FILL),
+        ] {
+            assert!(luma(LOG) >= luma(bg) + 150, "reads over {bg:?}");
+        }
+        assert_eq!(
+            with(ItemKind::Log, 3).fg,
+            scale(LOG, thing_share(2, THING_FIRST, THING_MIN)),
+            "dimmed below the level as a stone is"
+        );
+        assert_eq!(count_colors(LOG).0, scale(LOG, COUNT_LIFT));
+    }
+
+    /// A tree to fell keeps its `♣` on the orders' orange, dark like any order's sign, and its
+    /// order shows where the map shows the tree: on the level, or seen through open cells below
+    /// it, never under a roof.
+    #[test]
+    fn a_tree_to_fell_is_its_sign_on_the_orders_orange() {
+        let tree = Cell {
+            thing: Some(Thing::Object(ObjectKind::Tree)),
+            order: true,
+            ..on(BlockKind::Grass, 1, false)
+        };
+        let g = glyph(tree);
+        assert_eq!((g.ch, g.fg, g.bg), ('♣', ORDER_FG, ORDER_BG));
+        let dim = blink(tree, 1.0);
+        assert_eq!((dim.ch, dim.bg), ('♣', scale(ORDER_BG, TAKEN_DIM)));
+        // A tree on the bedrock at (1, 1, 1), one under a roof at (3, 1, 3) (rock at y = 3).
+        let mut w = world(&[(3, 3, 3)]);
+        w.add_object(ObjectKind::Tree, Pos::new(1, 1, 1));
+        w.add_object(ObjectKind::Tree, Pos::new(3, 1, 3));
+        assert!(shown_order(&w, 1, Pos::new(1, 1, 1)), "on the level");
+        assert!(shown_order(&w, 4, Pos::new(1, 1, 1)), "seen from above");
+        assert!(!shown_order(&w, 0, Pos::new(1, 1, 1)), "above the level");
+        assert!(
+            shown_order(&w, 2, Pos::new(3, 1, 3)),
+            "under the roof's level"
+        );
+        assert!(!shown_order(&w, 4, Pos::new(3, 1, 3)), "the roof hides it");
+        assert!(
+            !shown_order(&w, 1, Pos::new(2, 1, 2)),
+            "no tree: an open cell"
+        );
+    }
+
+    #[test]
+    fn a_tree_to_fell_blinks_until_its_dwarf_chops_it() {
+        let mut w = world(&[]);
+        for z in 0..8 {
+            for x in 0..8 {
+                w.set(Pos::new(x, 1, z), BlockKind::Dirt);
+            }
+        }
+        let tree = Pos::new(5, 2, 3);
+        w.add_object(ObjectKind::Tree, tree);
+        let mut sim = Sim::with_world(1, w, &[Pos::new(1, 2, 3)]);
+        sim.set_free_time(false);
+        sim.order(tree, terrier_sim::OrderKind::Fell).unwrap();
+        assert_eq!(taken(&sim, 2), BTreeSet::new(), "queued, nobody on his way");
+        sim.tick();
+        assert_eq!(taken(&sim, 2), BTreeSet::from([(5, 3)]));
+        assert_eq!(taken(&sim, 5), taken(&sim, 2), "seen from above");
+        tick_until(&mut sim, 200, |s| {
+            s.dwarves()[0].activity() == Activity::Digging
+        });
+        assert_eq!(
+            taken(&sim, 2),
+            BTreeSet::new(),
+            "chopping: the hit flash takes over"
+        );
+        tick_until(&mut sim, 200, |s| s.tasks().is_empty());
+        assert!(sim.world().object_at(tree).is_none());
+        let items = shown_items(sim.world(), 2, sim.items_on_ground());
+        assert_eq!(
+            items.get(&(5, 3)),
+            Some(&(ItemKind::Log, 2)),
+            "its logs, counted"
+        );
     }
 
     /// Flat dirt ground at y = 1 (dwarves stand at y = 2), with rock walls at `walls` on level 2.

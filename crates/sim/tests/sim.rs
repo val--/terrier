@@ -515,6 +515,9 @@ fn load_rejects_bad_saves() {
             Err(LoadError::UnsupportedFormat(v)) if v == old
         ));
     }
+    // Format 7 (no tree to fell, no log: the rest as in 8) is read as it is.
+    json["format"] = serde_json::json!(7);
+    assert_eq!(Sim::load_json(&json.to_string()).unwrap(), sim);
     json["format"] = serde_json::json!(SAVE_FORMAT);
     json["sim"]["truth"]["blocks"].as_array_mut().unwrap().pop();
     assert!(matches!(

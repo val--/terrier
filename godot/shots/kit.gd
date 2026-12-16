@@ -111,7 +111,7 @@ func hold_key(label: Key, physical: Key) -> void:
 		await seconds(0.25)
 
 
-## Presses a tool's key (1 to 5) and checks that the tool and the tool bar follow.
+## Presses a tool's key (1 to 6) and checks that the tool and the tool bar follow.
 func pick_tool(code: Key) -> bool:
 	key(code)
 	var index := code - KEY_1

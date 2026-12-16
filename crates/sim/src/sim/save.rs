@@ -17,8 +17,13 @@ use crate::world::{Pos, World};
 /// colony's start and the chats per pair; each dwarf's `doing`, left out when he has none). 7:
 /// items (`items`, saved last: the loose ones, as `[[cell, kind], count]`, and the stockpile's
 /// cells, as `[cell, [kind, count] or null]`, left out when there is none; a dwarf's job is a
-/// dig job as before or a haul, `{kind, from, to, carrying, path}`).
-pub const SAVE_FORMAT: u32 = 7;
+/// dig job as before or a haul, `{kind, from, to, carrying, path}`). 8: trees to fell (an order
+/// kind, `Fell`) and logs (an item kind, `Log`); nothing else changed, so a format 7 save is read
+/// as it is (`READS_FORMAT`).
+pub const SAVE_FORMAT: u32 = 8;
+/// The older format `load_json` still reads: every format 7 save is a format 8 save with no tree
+/// ordered and no log.
+pub const READS_FORMAT: u32 = 7;
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {
@@ -40,7 +45,7 @@ impl fmt::Display for LoadError {
             LoadError::UnsupportedFormat(v) => {
                 write!(
                     f,
-                    "save format {v} is not supported (expected {SAVE_FORMAT})"
+                    "save format {v} is not supported (expected {SAVE_FORMAT} or {READS_FORMAT})"
                 )
             }
             LoadError::Inconsistent(what) => write!(f, "inconsistent save: {what}"),
@@ -61,7 +66,7 @@ impl Sim {
 
     pub fn load_json(json: &str) -> Result<Sim, LoadError> {
         let save: SaveFile = serde_json::from_str(json).map_err(LoadError::Json)?;
-        if save.format != SAVE_FORMAT {
+        if save.format != SAVE_FORMAT && save.format != READS_FORMAT {
             return Err(LoadError::UnsupportedFormat(save.format));
         }
         let mut sim = save.sim;

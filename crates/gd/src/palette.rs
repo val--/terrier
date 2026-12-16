@@ -2,6 +2,19 @@
 
 use terrier_sim::{BlockKind, Pos};
 
+/// sRGB colours of a tree, as `props.gd` draws one: its trunk's bark and its crown's leaves (a
+/// felling hit's chips and sparks).
+pub const TREE_BARK: [f32; 3] = [
+    0x7a as f32 / 255.0,
+    0x52 as f32 / 255.0,
+    0x36 as f32 / 255.0,
+];
+pub const TREE_LEAVES: [f32; 3] = [
+    0x4f as f32 / 255.0,
+    0x9a as f32 / 255.0,
+    0x43 as f32 / 255.0,
+];
+
 /// sRGB colour of a block face; `top` for the face seen from above.
 pub fn block_color(kind: BlockKind, top: bool) -> [f32; 3] {
     let hex = match (kind, top) {

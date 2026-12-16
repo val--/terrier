@@ -67,9 +67,9 @@ The game opens in the map-first layout, a prototype (see "Map first (prototype)"
 opens the old one). Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
 and the orders are the same and the sim keeps ticking. Left click gives the current tool's
 order (the highlight is yellow when it is possible, red with a message when refused; in 3D, over
-a ramp it is a wedge, and so is a dig marker); with 1 or 4, a drag gives it over a rectangle. Keys 1 to 5 pick the tool, shown lit in the bar bottom
+a ramp it is a wedge, and so is a dig marker); with 1, 4 or 6, a drag gives it over a rectangle. Keys 1 to 6 pick the tool, shown lit in the bar bottom
 left, for both views: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
-the order tools"), 5 stockpile: drag a rectangle (see "Rules in this version", stockpile); R
+the order tools"), 5 stockpile: drag a rectangle (see "Rules in this version", stockpile), 6 fell trees; R
 turns the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off), F5 the style of the 3D level cut (see "Levels and the order tools"), F6 the map's look
@@ -78,8 +78,8 @@ panning stops it, rotating and zooming do not). The view opens at zoom 24 (`came
 `ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
 map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
 views (on the map E / Q too; in 3D they rotate). Letter keys are read by position, named here
-after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, 1 to 5 are the keys of
-& é " ' (), and the on-screen help
+after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, 1 to 6 are the keys of
+& é " ' ( -), and the on-screen help
 shows the labels of the active layout. Clicks and hover do not go through the help text.
 
 In 3D a ramp is shaded dark at its low end and light at its high end, on its slope and on its
@@ -109,9 +109,10 @@ one); K hides it and shows it again.
 | `☺` | a dwarf, each in his own bright colour; one per cell: the digging dwarf there, else the lowest index (`slice::shown_dwarves`), and the hover names every dwarf on the cell with what he does |
 | `♣` / `•` | a tree / a boulder |
 | `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, a small light digit on a dark plate in the cell's bottom right corner (`+` past 9); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
+| `=` | logs lying there, from a felled tree, in a warm brown; counted and carried as stones are |
 | blank, black | unknown to the colony |
-| orange background | a queued order on the block the cell shows; its glyph stays on top (blank on a block still unknown, ordered by a drag into the rock) |
-| blinking | a target a dwarf has taken and walks to: the orange cell of the block he goes to dig, or the `▪` of the stone he goes to haul. It fades to 45 % of its brightness and back, a smooth pulse once a second in the lively look, on and dim every 1.4 s in the plain one, every such cell in phase; it stops when he starts digging (the hit flash takes over), picks the stone up, or drops the task. The stockpile place a hauler is bound for does not blink |
+| orange background | a queued order on the block the cell shows; its glyph stays on top (blank on a block still unknown, ordered by a drag into the rock). A tree ordered felled: its `♣`, dark, on the same orange |
+| blinking | a target a dwarf has taken and walks to: the orange cell of the block he goes to dig or the tree he goes to fell, or the `▪` / `=` of the item he goes to haul. It fades to 45 % of its brightness and back, a smooth pulse once a second in the lively look, on and dim every 1.4 s in the plain one, every such cell in phase; it stops when he starts digging (the hit flash takes over), picks the item up, or drops the task. The stockpile place a hauler is bound for does not blink |
 | mauve background | a stockpile cell on this level (its floor sign, or its stack's `▪` and count, on top); stockpile cells further down are not marked |
 
 - One table decides each cell's character and colours (`slice::glyph` in
@@ -341,7 +342,7 @@ close together the two labels are pushed apart in order, and on the same level t
 (`level 6 = surface`). The help, level line and gauge sit on opaque dark panels. The 2D map's
 line is unchanged.
 
-The tools (keys 1 to 5, same in both views; `crates/gd/src/tool.rs`):
+The tools (keys 1 to 6, same in both views; `crates/gd/src/tool.rs`):
 
 - 1 Dig: the block becomes air (as before).
 - 2 Ramp down: a floor block becomes a ramp of its material, its high end on the dwarf's side; he
@@ -360,6 +361,11 @@ The tools (keys 1 to 5, same in both views; `crates/gd/src/tool.rs`):
   there is no cancel tool for orders to copy, and this needs no other key. The HUD says how many
   cells were laid out or taken out, or, when none could be, "Stockpile dropped:" and why
   (`StockpileError`, the first corner's reason). The hover is yellow where a drag may start.
+- 6 Fell: a click on the ground a tree stands on (on the map, the tree's cell) orders the tree
+  felled; a drag orders every tree in the rectangle (below). A dwarf walks next to it and chops it
+  down like a dig, `FELL_HITS` hits (see "Rules in this version", felling); the tree goes, its cell
+  is ordinary ground, and its logs lie there. Refused where there is no tree ("no tree to fell
+  there") or no dwarf can reach it ("no dwarf can reach it"). No cancel, as for digs.
 
 In 3D a drag's second corner (stockpile or dig tool) is, over a block above the first one's level
 (a cliff face, a rise), that block's column, as it is over a block of that level when the drag was
@@ -370,7 +376,7 @@ the ground at its foot) that block lies a row or more aside, and a drag along a 
 rectangle two rows wide (`_drag_end` in `main.gd`). A wall that steps back (a concave corner)
 still gives a wider rectangle when the drag follows it: a rectangle cannot follow it.
 
-Dig and Dig down also take a drag: press on a block, drag, release on another: the tool's order
+Dig, Dig down and Fell also take a drag: press on a block, drag, release on another: the tool's order
 goes on every block of the rectangle between the two, on the first one's level, that the sim
 accepts as an area (`Sim::order_area`, through `TerrierSim::order_area`); the others are skipped,
 with no message each. A block a click would take is taken; so is one no dwarf can reach now that
@@ -400,7 +406,10 @@ The HUD says how many blocks were ordered, "of" how many when some were skipped,
 could be, "Can't dig:" and the first block's reason. A release on the block pressed is a click:
 the order there, as before. There is no cancel: a drag over queued blocks skips them, as a click
 on one refuses it ("already ordered"). The ramp tools stay click only: each ramp has its own
-direction. Dwarves spread over such an area by the usual assignment, each on his own block
+direction. Fell's drag takes the trees the map shows in the rectangle's columns at the shown
+level (on it or below it, as their `♣` is drawn), whatever their height; one no dwarf can reach is
+skipped, and the HUD counts trees: "Fell: 4 × 3, 5 trees to fell", "Fell: 2 × 2, nothing to fell
+here", "Fell ordered on 5 trees". Dwarves spread over such an area by the usual assignment, each on his own block
 (`several_dwarves_dig_an_ordered_area_at_once` in `crates/sim/tests/scenarios.rs`: a 4 by 3
 rock outcrop, 460 ticks for one dwarf, 180 for three digging at once, 189 for four;
 `a_room_dragged_into_a_rock_face_is_ordered_and_dug_whole`: a 3 by 3 room into a cliff, 359 ticks
@@ -635,7 +644,17 @@ back, lively map, F3 on (`40j`), Tab to the full-screen 3D view (`40k`), and a n
 the split's map half by the 3D half (`40l`); it fails when two parts of the HUD overlap or one
 covers the 3D view, the 3D view takes a hover, an order or the map's zoom, does not follow the
 map's level or centre (or overshoots it), the split's map is not centred in its half or its view
-bounds are not that half, or Q over the 3D view changes the level. It fails when an effect does not
+bounds are not that half, or Q over the 3D view changes the level. Last tree felling
+(`shots/felling.gd`, `43*.png` to `47*.png`; `--felling-only` runs it alone), a new game with one
+dwarf: two blocks of the west face dug for two stones, then a Fell drag (key 6) on the map over
+the 5 by 5 square holding the most trees of his level: its preview and readout (`43a`), the trees
+queued, time stopped, plain, lively and with scanlines (`43b` to `43d`) and in 3D (`43e`); the
+dwarf just after a hit, in 3D and on the lively map (`44a`, `44b`), a tree falling (`44c`); the
+logs on the ground in 3D and on the map (`45a`, `45b`); a stockpile laid out, the dwarf carrying
+a log (`46a`, `46b`), then stones and logs stacked on separate cells, on the map, in 3D and on the
+lively map (`47a` to `47c`). It fails unless the readout counts the trees and the release orders
+them, two logs lie per tree felled with one drawn each in 3D, he carries a log and every item ends
+up stacked. The run fails when an effect does not
 happen:
 
 ```sh
@@ -1457,7 +1476,7 @@ Not in the sim yet. The two parts have different owners:
   (re-recorded once since, when one stopped dwarf per cell came; `tests/tasks.rs`).
 - `Dwarf::movement` gives a dwarf's move under way (kind, from, to, elapsed ticks): the views
   draw from it, through the bridge's `TerrierSim.dwarf_move`.
-- Orders (`OrderKind`): dig, dig down, ramp up, ramp down (see "Levels and the order tools").
+- Orders (`OrderKind`): dig, dig down, ramp up, ramp down, fell (see "Levels and the order tools").
   A dig order needs a solid block above the bottom layer, with nothing resting on it (a tree, a
   boulder or a ramp: dig the ramp first), next to a cell a dwarf can reach (target at the dwarf's
   floor, foot or head level). Refusals say why. A ramp digs like a block of its material.
@@ -1469,6 +1488,20 @@ Not in the sim yet. The two parts have different owners:
   (a hit count per block, one `OrderCompleted`). Any order that would leave the dwarf unable to
   reach ground he reaches now is refused (`WouldTrap`, see "Trap rule").
 - Hits land every 6 ticks; grass takes 2, dirt 3, rock 5. Blocks do not fall.
+- Felling (`OrderKind::Fell`, its target the tree's own cell). A fell order needs a tree there
+  (`no tree to fell there`) and a cell next to it a dwarf can reach, found as for a dig of that
+  cell (`dig_spots`). It is a task like a dig, in the same class: same priority (4), ranked with
+  the digs by distance, then task id, one dwarf per task and per work spot (a dig and a fell order
+  at the same distance go to the older one first). The dwarf chops it `FELL_HITS` (5) hits, 3 s,
+  as long as a rock block, the longest dig, so a tree is real work but no longer than the
+  hardest block. Then the tree goes (`World::remove_object`), its cell is ordinary ground, and
+  `LOGS_PER_TREE` (2) logs lie on that cell (`TickReport.felled`), where a dwarf can always walk;
+  no block changes, so felling never traps anybody and runs no trap check. The hover line says
+  `felling a tree (priority 4, the nearest: 3 blocks)` or `going to fell a tree (…)`. In 3D the
+  tree's prop topples and goes (`main.gd` `_fell_prop`); the hits throw chips off its trunk in
+  bark and leaf colours, with no crack box, and its fall raises dust (`dig_feel.gd`); on the map
+  each hit flashes its cell as a dig does. No regrowth, stumps or species yet, and nothing uses
+  the wood.
 - Dwarves and tasks: a new game has 3 dwarves (`START_DWARVES`) on the cells nearest the spawn,
   each with an id and a name drawn from the seed; everything about a dwarf is in his `Dwarf`
   (so he can later leave for another game). An order becomes a task in the colony's list
@@ -1561,10 +1594,13 @@ Not in the sim yet. The two parts have different owners:
   doubled, inside a block or in the air, and only the cell above a changed block can lose its
   ground (a ramp's own cell keeps the cube under it). Items only lie in cells the colony knows:
   they appear at a dwarf's feet and fall through space the dig that moved them has just revealed.
-  The map shows them as `▪`; the 3D view as small grey boxes on the floor, one per item up to 5
-  a cell (`TerrierSim.item_pebbles`, `main.gd` `_refresh_items`), cut away above the level
-  cut. With no stockpile, nothing else changes: the scripted games of `tests/tasks.rs` end as
-  recorded before items, their save read as format 6 wrote it.
+  A felled tree leaves its logs (`ItemKind::Log`) on its own cell, which fall, stack and are
+  hauled as stones are. The map shows stones as `▪`, logs as `=`; the 3D view a stone as a small
+  grey box on the floor, a log as a short brown log on its side, the logs of a cell side by side,
+  up to 5 a cell of each (`TerrierSim.item_pebbles(kind)`, `main.gd` `_refresh_items`), cut
+  away above the level cut. With no stockpile, nothing else changes: the scripted games of `tests/tasks.rs` end as
+  recorded before items, their save read as format 6 wrote it (and as format 7 did: format 8
+  changed only the number in them).
 - The stockpile (`items.rs`). A set of cells, each holding one stack of up to `STACK_MAX` (5)
   items of one kind. A stockpile cell is known flat floor: open air on a known cube, no ramp, no
   tree or boulder (`Sim::check_stockpile`); laying out a rectangle takes its cells that are and
@@ -1592,18 +1628,21 @@ Not in the sim yet. The two parts have different owners:
   be); an item that fell with its floor he follows; one he can no longer reach he lets be. The
   delivery that fills the last place while items still lie loose tells the journal once
   (`Event::StockpileFull`, `Stockpile full: N left loose`). The hover line says `going to fetch
-  a stone for the stockpile` or `carrying a stone to the stockpile`; the 3D view puts a pebble
-  on the carrier's shoulder (`main.gd` `CARRIED_AT`).
+  a stone for the stockpile` or `carrying a log to the stockpile`; the 3D view puts a pebble or a
+  log on the carrier's shoulder (`main.gd` `CARRIED_AT`). A stack holds one kind only, so stones
+  and logs go to separate cells (`logs_are_hauled_and_stack_apart_from_stones` in
+  `tests/scenarios.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 7 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  format 8 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction; what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
   none; a haul as `{kind, from, to, carrying, path}`); the task list with priorities; the move in progress is saved with its kind and elapsed
   ticks; free time's setting, random stream, the colony's start and the chats per pair under
   `free`; the items under `items`, last: the loose ones as `[[cell, kind], count]`, then the
   stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
-  as known is rebuilt on load). Older formats (6 had no items) are refused with
-  `UnsupportedFormat`, as are air ramps, ramps on nothing, a known bitset of the wrong size, a job
+  as known is rebuilt on load). Format 8 added the fell order and logs (`"Fell"`, `"Log"`);
+  format 7 (`READS_FORMAT`), which has neither, loads as is. Older formats (6 had no items) are
+  refused with `UnsupportedFormat`, as are air ramps, ramps on nothing, a known bitset of the wrong size, a job
   whose task is missing, a task reserved twice, and free time out of its bounds (a chat not
   answered, or not beside his partner in the same pose with looks that fit it, a duration or a
   walk out of range, free time with a job), loose items counted zero or lying in a cell that

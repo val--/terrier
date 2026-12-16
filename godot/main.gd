@@ -3,10 +3,10 @@ extends Node3D
 ## screen (TerrierView in 3D, TerrierSlice on the 2D map), places props, shows feedback.
 ## Tab switches views; the simulation ticks the same way in both. Logic lives in Rust.
 ## Both views show one level (TerrierSim.view_level): the map always, the 3D view in level mode
-## (L), where everything above it is cut away. Keys 1 to 5 pick the tool, for both views: four
-## orders, given by a click (the two digs also over a rectangle, by dragging), and the stockpile,
-## laid out by dragging a rectangle (a drag that starts on a stockpile cell takes cells out). R
-## turns the ramp a ramp tool would carve.
+## (L), where everything above it is cut away. Keys 1 to 6 pick the tool, for both views: five
+## orders, given by a click (the two digs and the felling also over a rectangle, by dragging), and
+## the stockpile, laid out by dragging a rectangle (a drag that starts on a stockpile cell takes
+## cells out). R turns the ramp a ramp tool would carve.
 ## F5 (or `--cut-style=B|A|current`) picks how the cut is drawn (TerrierView.set_cut_style; B by
 ## default); in A and B the level line also says where the level is against the surface at the
 ## view centre, with a gauge.
@@ -24,8 +24,8 @@ const NOPE_COLOR := Color(0.6, 0.7, 0.85, 0.22)
 const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
-const HELP_3D := "Left click: use the tool (1, 4, 5: drag for an area)   1-5: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F5: cut style"
-const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5: drag for an area)   1-5: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend"
+const HELP_3D := "Left click: use the tool (1, 4, 5, 6: drag for an area)   1-6: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F5: cut style"
+const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5, 6: drag for an area)   1-6: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend"
 ## The map-first layout's third help line, for the 3D view.
 const HELP_INSET := "\n3D view, to look only: {V}: small / split / hidden   pointer over it: wheel or +/- zoom, {Q} / {E} rotate, middle drag pan (the map follows)"
 ## inset_size's states, in V's order: the small inset, the split, hidden.
@@ -53,6 +53,13 @@ const PEBBLE_SIZE := Vector3(0.2, 0.13, 0.17)
 ## Where a dwarf holds the item he carries: a pebble on his right shoulder, seen from any side
 ## (his feet at the origin, facing +z).
 const CARRIED_AT := Vector3(-0.2, 0.9, 0.0)
+## A log in 3D: a short brown cylinder lying on the floor, one per log of a stack (_refresh_items);
+## a carried one lies across the same shoulder.
+const LOG_RADIUS := 0.06
+const LOG_LENGTH := 0.3
+const LOG_COLOR := Color("8a5a32")
+## A felled tree's prop topples over this long (seconds) before it goes (_fell_prop).
+const FELL_TIME := 0.45
 ## A stockpile cell in 3D: a flat tile of this tint on its floor (the map's quiet mauve, lighter).
 const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.85)
 ## Queued orders in 3D: their markers.
@@ -138,12 +145,15 @@ var _tools: Array = []
 var _markers := {}
 ## The journal, bottom right (journal.gd).
 var journal: Journal
-## Items in 3D: a small grey box per pebble (TerrierSim.item_pebbles), the stockpile's tiles
-## (TerrierSim.stockpile_tiles), and what they were last built for: [items version, level cut,
-## level].
+## Items in 3D: a small grey box per pebble, a brown log per log (TerrierSim.item_pebbles), the
+## stockpile's tiles (TerrierSim.stockpile_tiles), and what they were last built for: [items
+## version, level cut, level].
 var _pebbles: MultiMeshInstance3D
-## By dwarf index, the pebble he holds while he carries an item.
+## By dwarf index, the pebble he holds while he carries a stone.
 var _carried: Array[MeshInstance3D] = []
+## Logs in 3D, as the pebbles, and by dwarf index the log he holds while he carries one.
+var _logs: MultiMeshInstance3D
+var _carried_logs: Array[MeshInstance3D] = []
 var _tiles: MultiMeshInstance3D
 var _items_key := []
 ## The map-first layout (prototype; README "Map first"): on the map, a 3D inset (inset_size) shows
@@ -254,6 +264,22 @@ func _ready() -> void:
 	XRay.apply(grey, XRay.stone_pass)  # the carried ones too
 	_pebbles.multimesh.mesh = pebble
 	add_child(_pebbles)
+	_logs = MultiMeshInstance3D.new()
+	_logs.multimesh = MultiMesh.new()
+	_logs.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	var log_mesh := CylinderMesh.new()
+	log_mesh.top_radius = LOG_RADIUS
+	log_mesh.bottom_radius = LOG_RADIUS
+	log_mesh.height = LOG_LENGTH
+	log_mesh.radial_segments = 8
+	log_mesh.rings = 1
+	var brown := StandardMaterial3D.new()
+	brown.albedo_color = LOG_COLOR
+	brown.roughness = 1.0
+	log_mesh.material = brown
+	XRay.apply(brown, XRay.stone_pass)  # seen through terrain as the stones are
+	_logs.multimesh.mesh = log_mesh
+	add_child(_logs)
 	add_dwarf_views()
 	dwarf = dwarves[0]
 	_tiles = MultiMeshInstance3D.new()
@@ -360,6 +386,8 @@ func _process(delta: float) -> void:
 				journal.tell_chat(e, sim.tick_count())
 			"stockpile_full":
 				journal.tell("Stockpile full: %d left loose" % e.loose)
+			"tree_felled":
+				_fell_prop(e.position)
 	if marks_changed:
 		_refresh_markers()
 	if _inset_on():
@@ -373,7 +401,9 @@ func _process(delta: float) -> void:
 			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, 12.0 * delta))
 			# Above the cut (on a higher level, or climbing onto one), a dwarf is cut away too.
 			view.visible = not _level_cut() or view.position.y < sim.view_level() + 0.99
-			_carried[view.index].visible = sim.dwarf_carrying(view.index) != ""
+			var carrying := sim.dwarf_carrying(view.index)
+			_carried[view.index].visible = carrying == "stone"
+			_carried_logs[view.index].visible = carrying == "log"
 	start = Time.get_ticks_usec()
 	_update_hover(get_viewport().get_mouse_position())
 	hover_usec = Time.get_ticks_usec() - start
@@ -431,7 +461,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				slice.scanlines = not slice.scanlines
 				_say("Scanlines: %s%s" % ["on" if slice.scanlines else "off",
 					"" if slice.lively else " (with the lively look, F6)"], true)
-			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5 when not event.echo:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6 when not event.echo:
 				set_tool(event.physical_keycode - KEY_1)
 			KEY_R when not event.echo:
 				turn_ramp()
@@ -478,6 +508,7 @@ func add_dwarf_views() -> void:
 	while dwarves.size() > sim.dwarf_count():
 		var gone: DwarfView = dwarves.pop_back()
 		_carried.pop_back()
+		_carried_logs.pop_back()
 		for node in get_children():
 			if node is DigFeel and node.dwarf == gone:
 				remove_child(node)
@@ -497,6 +528,13 @@ func add_dwarf_views() -> void:
 		carried.visible = false
 		view.add_child(carried)
 		_carried.append(carried)
+		var carried_log := MeshInstance3D.new()
+		carried_log.mesh = _logs.multimesh.mesh
+		carried_log.position = CARRIED_AT
+		carried_log.rotation.z = PI / 2.0
+		carried_log.visible = false
+		view.add_child(carried_log)
+		_carried_logs.append(carried_log)
 		var effects := DigFeel.new()
 		effects.sim = sim
 		effects.dwarf = view
@@ -881,7 +919,7 @@ func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
 	node.position.y = (top + bottom) / 2.0
 
 
-## Picks the tool (0 to 4, keys 1 to 5), for both views.
+## Picks the tool (0 to 5, keys 1 to 6), for both views.
 func set_tool(index: int) -> void:
 	sim.set_tool(index)
 	_drag = {}
@@ -1176,9 +1214,23 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 	return marker
 
 
-## The pebbles of the items on the ground and the stockpile's tiles, rebuilt when the items, the
+## A felled tree's prop, the one standing at `foot`: it topples over (FELL_TIME), shrinks
+## away and goes.
+func _fell_prop(foot: Vector3) -> void:
+	for prop in $Props.get_children():
+		if prop.position.is_equal_approx(foot) and not prop.has_meta("felled"):
+			prop.set_meta("felled", true)
+			var fall := create_tween()
+			fall.tween_property(prop, "rotation:x", PI / 2.0, FELL_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			fall.tween_property(prop, "scale", Vector3.ONE * 0.01, 0.15)
+			fall.tween_callback(prop.queue_free)
+			return
+	push_error("no tree prop at %s to fell" % foot)
+
+
+## The pebbles and logs of the items on the ground and the stockpile's tiles, rebuilt when the items, the
 ## stockpile or the level cut change; those above the cut are left out. Each pebble turned its
-## own way, by where it lies.
+## own way, by where it lies; the logs of a cell all one way, by the cell.
 func _refresh_items() -> void:
 	var key := [sim.items_version(), _level_cut(), sim.view_level()]
 	if key == _items_key:
@@ -1186,12 +1238,19 @@ func _refresh_items() -> void:
 	_items_key = key
 	var top: float = world.cut_height() if _level_cut() else INF
 	var under_cut := func(p: Vector3): return p.y < top
-	var feet := Array(sim.item_pebbles()).filter(under_cut)
-	var mm := _pebbles.multimesh
-	mm.instance_count = feet.size()
-	for i in feet.size():
-		var basis := Basis(Vector3.UP, fposmod(3.1 * feet[i].x + 5.3 * feet[i].z, TAU))
-		mm.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, PEBBLE_SIZE.y / 2.0, 0)))
+	for kind in ["stone", "log"]:
+		var feet := Array(sim.item_pebbles(kind)).filter(under_cut)
+		var mm := (_pebbles if kind == "stone" else _logs).multimesh
+		mm.instance_count = feet.size()
+		for i in feet.size():
+			var basis := Basis(Vector3.UP, fposmod(3.1 * feet[i].x + 5.3 * feet[i].z, TAU))
+			var lift := PEBBLE_SIZE.y / 2.0
+			if kind == "log":  # on its side, the logs of a cell side by side, turned by the cell
+				var cell: Vector3 = feet[i].floor()
+				basis = Basis(Vector3.UP, fposmod(3.1 * cell.x + 5.3 * cell.z, PI)) \
+					* Basis(Vector3.FORWARD, PI / 2.0)
+				lift = LOG_RADIUS
+			mm.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, lift, 0)))
 	var floors := Array(sim.stockpile_tiles()).filter(under_cut)
 	_tiles.multimesh.instance_count = floors.size()
 	for i in floors.size():

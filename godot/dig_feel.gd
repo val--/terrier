@@ -235,7 +235,8 @@ func cycle_shake() -> float:
 	return shake_scale
 
 
-## Connected to the dwarf view's `impact`: one sim dig_hit event.
+## Connected to the dwarf view's `impact`: one sim dig_hit event. On a tree (`tree`), the chips fly
+## off its trunk in its bark and leaf colours, with no crack box, and its fall raises dust.
 func on_impact(e: Dictionary) -> void:
 	var broke: bool = e.hit >= e.hits_needed
 	var target: Vector3i = e.target
@@ -247,7 +248,10 @@ func on_impact(e: Dictionary) -> void:
 	var n := Vector3(e.face)
 	var centre := Vector3(target) + Vector3.ONE * 0.5
 	var face := centre + n * 0.5
-	if _block_rise != Vector3i.ZERO:
+	var tree: bool = e.get("tree", false)
+	if tree:  # the trunk, thin and low in its cell: chips fly off it, no crack box on the cell
+		face = Vector3(target) + Vector3(0.5, 0.4, 0.5) + n * 0.1
+	elif _block_rise != Vector3i.ZERO:
 		var rise := Vector3(_block_rise)
 		if n == Vector3.UP:  # the slope, through the cell's centre
 			n = (Vector3.UP - rise).normalized()
@@ -262,7 +266,12 @@ func on_impact(e: Dictionary) -> void:
 	_spawn_chips(face, n, e.color, e.top_color, CHIPS_BREAK if broke else CHIPS_HIT,
 		CHIP_BREAK_SCALE if broke else 1.0)
 	_block = target
-	if broke:
+	if tree:
+		if broke:
+			_spawn_dust(centre - Vector3.UP * 0.2, e.top_color)
+		_block_dug = false
+		_pop_t = INF
+	elif broke:
 		_spawn_dust(centre - Vector3.UP * (0.2 if _block_rise != Vector3i.ZERO else 0.0), e.color)
 		_block_dug = false
 		_pop_t = 0.0

@@ -18,7 +18,7 @@ use terrier_sim::*;
 
 /// What the signs of `level_text` mean.
 const LEGEND: &str = "# wall  . floor  _ lower ground  ▲ ramp up  ▼ ramp down  ♣ tree  • boulder  \
-                      ▪ items  = stockpile  x a block with an order  (blank) unknown  \
+                      ▪ items  = stockpile  x a block or tree with an order  (blank) unknown  \
                       a-z A-Z a dwarf, by id";
 
 /// A dwarf's sign: his id as a letter, a to z then A to Z, `☺` past those.
@@ -43,7 +43,7 @@ fn cell_sign(sim: &Sim, p: Pos, ordered: &BTreeSet<Pos>, items: &BTreeSet<Pos>) 
     let block = world.block(p);
     // The block the cell shows: the wall cut by the level, else the floor under the cell.
     let shown = if block.kind().is_solid() { p } else { p.down() };
-    if ordered.contains(&shown) {
+    if ordered.contains(&shown) || ordered.contains(&p) {
         return 'x';
     }
     if let Some(o) = world.object_at(p) {
@@ -281,23 +281,29 @@ fn hauling(sim: &Sim) -> bool {
     sim.dwarves().iter().any(|d| d.haul_job().is_some())
 }
 
-/// A loose stone some dwarf can walk to, and a stockpile cell with room in the same region (no
-/// hauler on his way to either), if there is one: work left.
-fn stone_to_haul(sim: &Sim) -> Option<(Pos, Pos)> {
-    let room: Vec<Pos> = (sim.stockpile())
-        .filter(|&(c, s)| {
-            let bound = (sim.dwarves().iter()).filter(|d| d.haul_job().is_some_and(|h| h.to == c));
-            s.map_or(0, |(_, n)| n) + (bound.count() as u32) < STACK_MAX
-        })
-        .map(|(c, _)| c)
-        .collect();
-    if room.is_empty() || sim.loose_items().next().is_none() {
+/// A loose item some dwarf can walk to, and a stockpile cell with room for its kind in the same
+/// region (an empty stack, or one of that kind, with the items haulers bring it, under
+/// `STACK_MAX`), if there is one: work left.
+fn item_to_haul(sim: &Sim) -> Option<(Pos, Pos)> {
+    let room = |c: Pos, s: Stack, kind: ItemKind| {
+        let bound: Vec<ItemKind> = (sim.dwarves().iter())
+            .filter_map(|d| d.haul_job().filter(|h| h.to == c).map(|h| h.kind))
+            .collect();
+        let one_kind =
+            (s.map(|(k, _)| k).into_iter().chain(bound.iter().copied())).all(|k| k == kind);
+        one_kind && s.map_or(0, |(_, n)| n) + (bound.len() as u32) < STACK_MAX
+    };
+    if sim.stockpile().next().is_none() || sim.loose_items().next().is_none() {
         return None;
     }
     sim.reaches().into_iter().find_map(|region| {
-        let stone = sim.loose_items().find(|&(p, ..)| region.contains(p))?.0;
-        let free = room.iter().find(|&&c| region.contains(c))?;
-        Some((stone, *free))
+        sim.loose_items()
+            .filter(|&(p, ..)| region.contains(p))
+            .find_map(|(p, kind, _)| {
+                let free =
+                    (sim.stockpile()).find(|&(c, s)| region.contains(c) && room(c, s, kind))?;
+                Some((p, free.0))
+            })
     })
 }
 
@@ -324,7 +330,8 @@ fn stone_to_haul(sim: &Sim) -> Option<(Pos, Pos)> {
 /// - The trap rule: the dwarves can all walk to each other and to a cell open to the sky.
 /// - Every order ends: at the end every order was done, or failed with a reason, or waits with
 ///   no dwarf able to reach a spot to work it from.
-/// - Items: as many as rock blocks were worked out (one stone each), every tick, loose, stacked
+/// - Items: as many as rock blocks were worked out (one stone each) and `LOGS_PER_TREE` per tree
+///   felled, every tick, loose, stacked
 ///   or carried; each loose one in a known cell that holds items (a floor or a ramp: not in a
 ///   block, not in the air); stockpile cells on known flat floor, stacks of 1 to `STACK_MAX` of
 ///   one kind; hauls counting on no item or stack place twice, and only on stockpile cells.
@@ -345,6 +352,8 @@ struct Watch {
     trap_checked: u64,
     /// Rock blocks worked out so far: one stone each.
     rock_worked: u32,
+    /// Trees felled so far: `LOGS_PER_TREE` logs each.
+    felled: u32,
 }
 
 impl Watch {
@@ -371,6 +380,7 @@ impl Watch {
             changed: true,
             trap_checked: 0,
             rock_worked: 0,
+            felled: 0,
         };
         watch.positions(sim);
         watch.one_per_cell(sim);
@@ -424,6 +434,7 @@ impl Watch {
         self.rock_worked += (report.changed_blocks.iter())
             .filter(|c| c.from.kind() == BlockKind::Rock)
             .count() as u32;
+        self.felled += report.felled.len() as u32;
         self.items(sim);
         self.positions(sim);
         self.one_per_cell(sim);
@@ -438,7 +449,8 @@ impl Watch {
         }
     }
 
-    /// Items: one per rock block worked out, none lost or doubled; loose ones on known ground;
+    /// Items: one per rock block worked out and `LOGS_PER_TREE` per tree felled, none lost or
+    /// doubled; loose ones on known ground;
     /// stockpile cells on known flat floor, each stack 1 to `STACK_MAX` of one kind.
     fn items(&self, sim: &Sim) {
         let (world, known) = (sim.world(), sim.known());
@@ -448,13 +460,13 @@ impl Watch {
             .filter(|d| d.carrying().is_some())
             .count() as u32;
         let total: u32 = carried + sim.items_on_ground().map(|(_, _, n)| n).sum::<u32>();
-        if total != self.rock_worked {
+        if total != self.rock_worked + LOGS_PER_TREE * self.felled {
             self.fail(
                 sim,
                 &[],
                 format!(
-                    "{total} items for {} rock blocks worked out",
-                    self.rock_worked
+                    "{total} items for {} rock blocks worked out and {} trees felled",
+                    self.rock_worked, self.felled
                 ),
             );
         }
@@ -818,15 +830,15 @@ impl Watch {
         }
     }
 
-    /// The trap check now, that every order given ended or cannot be reached, and that no stone
-    /// a dwarf can walk to lies loose while the stockpile has room he can walk to.
+    /// The trap check now, that every order given ended or cannot be reached, and that no item
+    /// a dwarf can walk to lies loose while the stockpile has room for it he can walk to.
     fn end(&mut self, sim: &Sim) {
         self.trap_rule(sim);
-        if let Some((stone, room)) = stone_to_haul(sim) {
+        if let Some((item, room)) = item_to_haul(sim) {
             self.fail(
                 sim,
                 &[],
-                format!("a stone at {stone:?} left loose, room at {room:?}"),
+                format!("an item at {item:?} left loose, room at {room:?}"),
             );
         }
         for &order in &self.given {
@@ -992,7 +1004,7 @@ fn play(s: Scenario) -> Outcome {
         }
         let report = sim.tick();
         watch.tick(&sim, &report);
-        working = !sim.tasks().is_empty() || hauling(&sim) || stone_to_haul(&sim).is_some();
+        working = !sim.tasks().is_empty() || hauling(&sim) || item_to_haul(&sim).is_some();
         if let Some(twin) = &mut twin
             && twin.tick() != report
         {
@@ -1842,6 +1854,485 @@ fn several_dwarves_dig_an_ordered_area_at_once() {
             );
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Felling.
+
+/// Trees on a flat rock floor (`rock_world`, 16 by 16, floor at y = 4: dwarves and trees stand at
+/// y = 5), at `cells` (x, z).
+fn grove(cells: &[(i32, i32)]) -> World {
+    let mut w = rock_world(Pos::new(16, 8, 16), 4);
+    for &(x, z) in cells {
+        w.add_object(ObjectKind::Tree, Pos::new(x, 5, z));
+    }
+    w
+}
+
+/// Six trees, none next to another (as generated worlds place them).
+const TREES: [(i32, i32); 6] = [(6, 4), (9, 4), (12, 4), (6, 9), (9, 9), (12, 9)];
+/// Where the dwarves start in the grove, west of the trees.
+const MEADOW: Pos = Pos::new(3, 5, 7);
+
+fn tree_cell((x, z): (i32, i32)) -> Pos {
+    Pos::new(x, 5, z)
+}
+
+/// Fell orders on each of `trees`, one at a time as clicks give them.
+fn fell(sim: &mut Sim, trees: &[(i32, i32)]) -> Vec<OrderId> {
+    (trees.iter())
+        .map(|&t| {
+            sim.order(tree_cell(t), OrderKind::Fell)
+                .expect("a tree in reach")
+        })
+        .collect()
+}
+
+/// A tree ordered felled: a dwarf walks to it, chops it in `FELL_HITS` hits `DIG_HIT_TICKS`
+/// apart (as long as a rock block), and it is gone: its cell is ground to stand on, with
+/// `LOGS_PER_TREE` logs lying in it. What he says he does, on the way and chopping.
+#[test]
+fn a_tree_ordered_is_felled_into_logs_on_its_cell() {
+    let tree = tree_cell(TREES[1]);
+    let world = grove(&TREES);
+    let mut sim = Sim::with_world(1, world.clone(), &spawns(&world, MEADOW, 1));
+    sim.set_free_time(false);
+    let order = sim.order(tree, OrderKind::Fell).unwrap();
+    let mut hits = Vec::new();
+    let mut said = BTreeSet::new();
+    let mut felled = Vec::new();
+    while sim.tasks().iter().any(|t| t.id == order) {
+        assert!(sim.tick_count() < 400, "never felled");
+        let report = sim.tick();
+        felled.extend(report.felled);
+        for e in report.events {
+            if let Event::DigHit {
+                hit, hits_needed, ..
+            } = e
+            {
+                hits.push((sim.tick_count(), hit, hits_needed));
+            }
+        }
+        let why = sim.dwarves()[0].why();
+        if matches!(why, Why::Task { .. }) {
+            said.insert(sim.why_text(why).split(" (").next().unwrap().to_owned());
+        }
+    }
+    assert_eq!(felled, vec![tree]);
+    assert_eq!(hits.len() as u32, FELL_HITS, "{hits:?}");
+    assert!(hits.iter().all(|&(_, _, n)| n == FELL_HITS));
+    assert!(
+        hits.windows(2)
+            .all(|w| w[1].0 - w[0].0 == DIG_HIT_TICKS as u64)
+    );
+    assert_eq!(
+        said,
+        BTreeSet::from([
+            "going to fell a tree".to_owned(),
+            "felling a tree".to_owned()
+        ])
+    );
+    assert!(sim.world().object_at(tree).is_none(), "the tree is gone");
+    assert!(sim.world().is_standable(tree), "its cell is ground now");
+    assert_eq!(sim.world().objects().len(), TREES.len() - 1);
+    assert_eq!(
+        sim.loose_items().collect::<Vec<_>>(),
+        vec![(tree, ItemKind::Log, LOGS_PER_TREE)]
+    );
+    // The same under `Watch`, with more dwarves on free time around, saved and loaded halfway.
+    for (seed, dwarves) in [(1, 1), (42, 3), (7, 12)] {
+        let out = play(Scenario {
+            name: format!("one tree, seed {seed}, {dwarves} dwarves"),
+            sim: Sim::with_world(seed, world.clone(), &spawns(&world, MEADOW, dwarves)),
+            orders: &|sim, t| {
+                if t == 0 {
+                    fell(sim, &[TREES[1]])
+                } else {
+                    Vec::new()
+                }
+            },
+            ticks: 60,
+            drain: 2000,
+        });
+        assert_eq!((out.given, out.completed), (1, 1));
+        let logs: Vec<_> = out.sim.loose_items().collect();
+        assert_eq!(logs, vec![(tree, ItemKind::Log, LOGS_PER_TREE)]);
+    }
+}
+
+/// A tree no dwarf can reach is refused as an unreachable dig is; a cell with no tree (bare
+/// ground, a boulder, the block under a tree) has nothing to fell; a tree ordered already is
+/// refused again; the block under a standing tree cannot be dug.
+#[test]
+fn a_tree_no_dwarf_can_reach_is_refused() {
+    let mut world = cliff_world(false);
+    let on_top = Pos::new(12, 8, 7); // on the cliff's top, four levels over the ledge
+    let on_ledge = Pos::new(4, 4, 3);
+    let boulder = Pos::new(4, 4, 11);
+    world.add_object(ObjectKind::Tree, on_top);
+    world.add_object(ObjectKind::Tree, on_ledge);
+    world.add_object(ObjectKind::Boulder, boulder);
+    let mut sim = Sim::with_world(1, world.clone(), &spawns(&world, LEDGE, 2));
+    assert!(sim.known().contains(on_top), "the cliff's top is in sight");
+    assert_eq!(
+        sim.order(on_top, OrderKind::Fell),
+        Err(DigError::Unreachable)
+    );
+    assert_eq!(sim.order(boulder, OrderKind::Fell), Err(DigError::NoTree));
+    assert_eq!(
+        sim.order(Pos::new(5, 4, 7), OrderKind::Fell),
+        Err(DigError::NoTree)
+    );
+    assert_eq!(
+        sim.order(on_ledge.down(), OrderKind::Fell),
+        Err(DigError::NoTree)
+    );
+    assert_eq!(
+        sim.order(on_ledge.down(), OrderKind::Dig),
+        Err(DigError::SupportsObject)
+    );
+    assert_eq!(
+        sim.order(Pos::new(4, 40, 3), OrderKind::Fell),
+        Err(DigError::OutOfBounds)
+    );
+    assert!(sim.tasks().is_empty());
+    sim.order(on_ledge, OrderKind::Fell).unwrap();
+    assert_eq!(
+        sim.order(on_ledge, OrderKind::Fell),
+        Err(DigError::AlreadyOrdered)
+    );
+    // In an area too: the one on top stays out of reach, digging nothing brings it in.
+    let area = sim.clone().order_area(&[on_top, boulder], OrderKind::Fell);
+    assert_eq!(
+        area,
+        vec![Err(DigError::Unreachable), Err(DigError::NoTree)]
+    );
+}
+
+/// An area order over the grove and a boulder takes the trees and nothing else; several dwarves
+/// fell them at once, each his own tree, sooner than one alone.
+#[test]
+fn an_area_order_takes_only_trees_and_several_dwarves_fell_them_at_once() {
+    let mut world = grove(&TREES);
+    world.add_object(ObjectKind::Boulder, Pos::new(3, 5, 12));
+    let cells = rectangle(5, (2, 2), (13, 12));
+    let sim = Sim::with_world(1, world.clone(), &spawns(&world, MEADOW, 3));
+    for (c, r) in cells
+        .iter()
+        .zip(sim.clone().order_area(&cells, OrderKind::Fell))
+    {
+        if TREES.contains(&(c.x, c.z)) {
+            assert!(r.is_ok(), "{c:?}: {r:?}");
+        } else {
+            assert_eq!(r, Err(DigError::NoTree), "{c:?}");
+        }
+    }
+    for seed in [1, 42] {
+        let grove_area = |dwarves| {
+            let (out, ordered, done_at, most) = dig_area(
+                "grove",
+                (seed, dwarves),
+                (&world, MEADOW),
+                (&cells, OrderKind::Fell),
+                600,
+            );
+            let trees: Vec<Pos> = TREES.iter().map(|&t| tree_cell(t)).collect();
+            assert_eq!(ordered, trees);
+            let left: Vec<ObjectKind> = out.sim.world().objects().iter().map(|o| o.kind).collect();
+            assert_eq!(left, vec![ObjectKind::Boulder], "every tree felled");
+            let logs: u32 = (out.sim.loose_items())
+                .map(|(p, k, n)| {
+                    assert!(k == ItemKind::Log && trees.contains(&p), "{p:?} {k:?}");
+                    n
+                })
+                .sum();
+            assert_eq!(logs, LOGS_PER_TREE * trees.len() as u32);
+            (done_at, most)
+        };
+        let (alone, _) = grove_area(1);
+        for dwarves in [3, 4] {
+            let (together, most) = grove_area(dwarves);
+            println!(
+                "grove, seed {seed}: 1 dwarf {alone} ticks, {dwarves} dwarves {together} ticks, \
+                 at most {most} felling at once"
+            );
+            assert!(
+                most >= 2,
+                "seed {seed}, {dwarves} dwarves: never two at once"
+            );
+            assert!(
+                together * 2 < alone,
+                "seed {seed}, {dwarves} dwarves: {together} ticks against {alone} alone"
+            );
+        }
+    }
+}
+
+/// Dig orders and fell orders are one class: the same task list, priority, then the nearest,
+/// then the oldest. A tree nearer than a block to dig goes first though ordered later, and the
+/// other way round; at the same distance the older order goes first.
+#[test]
+fn dig_and_fell_orders_are_taken_nearest_first_whatever_their_kind() {
+    let started = |near_tree: bool, tree_first: bool| {
+        let (tree, pillar) = if near_tree {
+            ((5, 7), Pos::new(3, 5, 12))
+        } else {
+            ((12, 7), Pos::new(3, 5, 9))
+        };
+        let mut world = grove(&[tree]);
+        world.set(pillar, BlockKind::Rock);
+        let mut sim = Sim::with_world(1, world.clone(), &[MEADOW]);
+        let (t, d) = if tree_first {
+            let t = sim.order(tree_cell(tree), OrderKind::Fell).unwrap();
+            (t, sim.order(pillar, OrderKind::Dig).unwrap())
+        } else {
+            let d = sim.order(pillar, OrderKind::Dig).unwrap();
+            (sim.order(tree_cell(tree), OrderKind::Fell).unwrap(), d)
+        };
+        let mut order = Vec::new();
+        while !sim.tasks().is_empty() {
+            assert!(sim.tick_count() < 1000);
+            for e in sim.tick().events {
+                if let Event::OrderStarted { order: o, .. } = e {
+                    order.push(if o == t { "fell" } else { "dig" });
+                }
+            }
+        }
+        let _ = d;
+        order
+    };
+    assert_eq!(
+        started(true, false),
+        ["fell", "dig"],
+        "the nearer tree first"
+    );
+    assert_eq!(
+        started(false, true),
+        ["dig", "fell"],
+        "the nearer block first"
+    );
+    // A tree and a block both 2 blocks away: the older order first.
+    for tree_first in [true, false] {
+        let mut world = grove(&[(5, 7)]);
+        world.set(Pos::new(3, 5, 9), BlockKind::Rock);
+        let mut sim = Sim::with_world(1, world, &[MEADOW]);
+        let fell_order = |sim: &mut Sim| sim.order(Pos::new(5, 5, 7), OrderKind::Fell).unwrap();
+        let dig_order = |sim: &mut Sim| sim.order(Pos::new(3, 5, 9), OrderKind::Dig).unwrap();
+        let first = if tree_first {
+            let f = fell_order(&mut sim);
+            dig_order(&mut sim);
+            f
+        } else {
+            let d = dig_order(&mut sim);
+            fell_order(&mut sim);
+            d
+        };
+        let took = (sim.tick().events.into_iter())
+            .find_map(|e| match e {
+                Event::OrderStarted { order, .. } => Some(order),
+                _ => None,
+            })
+            .expect("a task taken");
+        assert_eq!(took, first, "tree first: {tree_first}");
+    }
+}
+
+/// One dwarf, a stockpile, trees to fell and blocks to dig, all ordered at once: he hauls no log
+/// while an order is left (orders come first, as for stones), then hauls every item.
+#[test]
+fn hauling_waits_while_orders_remain() {
+    let mut world = grove(&TREES[..3]);
+    for x in [5, 7] {
+        world.set(Pos::new(x, 5, 12), BlockKind::Rock);
+    }
+    for seed in [1, 42] {
+        let out = play(Scenario {
+            name: format!("orders before hauling, seed {seed}"),
+            sim: Sim::with_world(seed, world.clone(), &[MEADOW]),
+            orders: &|sim, t| {
+                if t == 0 {
+                    sim.designate_stockpile(Pos::new(1, 5, 1), Pos::new(2, 5, 4))
+                        .unwrap();
+                    let mut given = fell(sim, &TREES[..3]);
+                    for x in [5, 7] {
+                        given.push(sim.order(Pos::new(x, 5, 12), OrderKind::Dig).unwrap());
+                    }
+                    return given;
+                }
+                assert!(
+                    !(hauling(sim) && !sim.tasks().is_empty()),
+                    "tick {t}: hauling while orders are left"
+                );
+                Vec::new()
+            },
+            ticks: 1500,
+            drain: 4000,
+        });
+        assert_eq!(out.completed, 5);
+        assert!(out.sim.loose_items().next().is_none(), "everything hauled");
+    }
+}
+
+/// Stones and logs to one stockpile: every stack holds one kind, so a zone with both ends up
+/// with each kind in its own cells. Room enough (8 cells for 2 stones and 6 logs): all stacked,
+/// the logs in two cells, the stones in one. One cell short of that (2 cells): each cell takes
+/// one kind, the rest stays loose (`Watch::end`: none left with room for its kind).
+#[test]
+fn logs_are_hauled_and_stack_apart_from_stones() {
+    let mut world = grove(&TREES[..3]);
+    for x in [5, 7] {
+        world.set(Pos::new(x, 5, 12), BlockKind::Rock);
+    }
+    for (cells, b) in [(8, Pos::new(2, 5, 4)), (2, Pos::new(1, 5, 2))] {
+        for (seed, dwarves) in [(1, 1), (42, 3), (7, 12)] {
+            let out = play(Scenario {
+                name: format!("stones and logs, {cells} cells, seed {seed}, {dwarves} dwarves"),
+                sim: Sim::with_world(seed, world.clone(), &spawns(&world, MEADOW, dwarves)),
+                orders: &|sim, t| {
+                    if t > 0 {
+                        return Vec::new();
+                    }
+                    assert_eq!(sim.designate_stockpile(Pos::new(1, 5, 1), b), Ok(cells));
+                    let mut given = fell(sim, &TREES[..3]);
+                    for x in [5, 7] {
+                        given.push(sim.order(Pos::new(x, 5, 12), OrderKind::Dig).unwrap());
+                    }
+                    given
+                },
+                ticks: 400,
+                drain: 6000,
+            });
+            let sim = &out.sim;
+            let name = format!("{cells} cells, seed {seed}, {dwarves} dwarves");
+            assert_eq!(out.completed, 5, "{name}");
+            let stacks: Vec<(ItemKind, u32)> = sim.stockpile().filter_map(|(_, s)| s).collect();
+            let count = |kind| -> (u32, usize) {
+                let of: Vec<u32> = (stacks.iter())
+                    .filter(|s| s.0 == kind)
+                    .map(|s| s.1)
+                    .collect();
+                (of.iter().sum(), of.len())
+            };
+            let loose = |kind| -> u32 {
+                (sim.loose_items())
+                    .filter(|i| i.1 == kind)
+                    .map(|i| i.2)
+                    .sum()
+            };
+            let (stones, logs) = (count(ItemKind::Stone), count(ItemKind::Log));
+            if cells == 8 {
+                assert_eq!((stones, logs), ((2, 1), (6, 2)), "{name}");
+                assert!(sim.loose_items().next().is_none(), "{name}");
+            } else {
+                assert_eq!(stones.1 + logs.1, 2, "{name}: both cells used");
+                let total = stones.0 + logs.0 + loose(ItemKind::Stone) + loose(ItemKind::Log);
+                assert_eq!(total, 8, "{name}");
+            }
+        }
+    }
+}
+
+/// A game saved while a dwarf chops a tree (after its second hit), and again while one carries a
+/// log, then loaded: each copy goes on exactly as the game itself, to the same end.
+#[test]
+fn a_game_saved_mid_fell_or_mid_carry_goes_on_the_same() {
+    let world = grove(&TREES[..2]);
+    for (seed, dwarves) in [(1, 1), (42, 3)] {
+        let mut sim = Sim::with_world(seed, world.clone(), &spawns(&world, MEADOW, dwarves));
+        sim.designate_stockpile(Pos::new(1, 5, 1), Pos::new(2, 5, 2))
+            .unwrap();
+        fell(&mut sim, &TREES[..2]);
+        let (mut mid_fell, mut mid_carry) = (false, false);
+        let mut copies: Vec<Sim> = Vec::new();
+        let mut last_hit = 0;
+        for _ in 0..3000 {
+            let carrying = (sim.dwarves().iter()).any(|d| d.carrying() == Some(ItemKind::Log));
+            if (last_hit == 2 && !mid_fell) || (carrying && !mid_carry) {
+                mid_fell |= last_hit == 2;
+                mid_carry |= carrying;
+                let loaded = Sim::load_json(&sim.save_json()).expect("loads");
+                assert_eq!(loaded, sim);
+                copies.push(loaded);
+            }
+            let report = sim.tick();
+            for copy in &mut copies {
+                assert_eq!(copy.tick(), report, "tick {}", sim.tick_count());
+            }
+            last_hit = (report.events.iter())
+                .find_map(|e| match e {
+                    Event::DigHit { hit, .. } => Some(*hit),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            if sim.tasks().is_empty() && !hauling(&sim) && sim.loose_items().next().is_none() {
+                break;
+            }
+        }
+        assert!(
+            mid_fell && mid_carry,
+            "seed {seed}: saved mid-fell {mid_fell}, mid-carry {mid_carry}"
+        );
+        assert!(sim.loose_items().next().is_none(), "every log stacked");
+        assert!(
+            copies
+                .iter()
+                .all(|c| *c == sim && c.save_json() == sim.save_json())
+        );
+    }
+}
+
+/// On the generated world: the trees nearest the first dwarf ordered felled (up to `trees`), a
+/// stockpile of 12 cells beside him and a few dig orders of every kind near him, all at once.
+/// Every tree ordered is felled and its logs hauled with the stones (`Watch` and `Watch::end`).
+fn forest(seed: u64, dwarves: usize, trees: usize) -> Outcome {
+    let out = play(Scenario {
+        name: format!("forest, seed {seed}, {dwarves} dwarves"),
+        sim: Sim::with_dwarves(seed, dwarves),
+        orders: &|sim, t| {
+            if t > 0 {
+                return Vec::new();
+            }
+            let at = sim.dwarves()[0].pos;
+            stockpile_near(sim, at, 12);
+            let mut near: Vec<Pos> = (sim.world().objects().iter())
+                .filter(|o| o.kind == ObjectKind::Tree)
+                .map(|o| o.pos)
+                .collect();
+            near.sort_by_key(|p| ((p.x - at.x).abs() + (p.z - at.z).abs(), *p));
+            let mut given: Vec<OrderId> = (near.into_iter())
+                .filter_map(|p| sim.order(p, OrderKind::Fell).ok())
+                .take(trees)
+                .collect();
+            given.extend(orders_near(sim, at, 6, &KINDS));
+            given
+        },
+        ticks: 600,
+        drain: 8000,
+    });
+    let felled = (out.sim.world().objects().iter()).filter(|o| o.kind == ObjectKind::Tree);
+    let before = (Sim::with_dwarves(seed, 1).world().objects().iter())
+        .filter(|o| o.kind == ObjectKind::Tree)
+        .count();
+    assert!(
+        before - felled.count() >= trees.min(4),
+        "seed {seed}, {dwarves} dwarves: too few trees felled"
+    );
+    out
+}
+
+#[test]
+fn trees_on_the_generated_world_are_felled_and_hauled() {
+    each(&[7, 42], &[1, 3, 12, 50], |s, n| {
+        forest(s, n, (n + 4).min(12))
+    });
+}
+
+#[test]
+#[ignore = "long: more seeds, more trees"]
+fn trees_on_the_generated_world_are_felled_and_hauled_long() {
+    each(&[1, 2, 3, 5, 7, 42, 99], &[1, 3, 12, 50], |s, n| {
+        forest(s, n, (2 * n + 6).min(40))
+    });
 }
 
 /// The hand-built scenarios over more seeds (names and free-time draws change with the seed).

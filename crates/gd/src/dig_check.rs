@@ -4,9 +4,10 @@
 //! "Performance"), plus, for the trap rule, one of the world with the order done when the check
 //! near the changed blocks cannot clear it. So the view keeps the regions and the answers for the
 //! last block asked about (a ramp tool asks for each of its four directions), and drops them only
-//! when blocks change or are revealed, when a task completes or fails (taking or releasing one
-//! changes no answer), when a dwarf changes region (`Sim::reaches_hold`; a dwarf walking around
-//! his region changes nothing), or when an order is given or the sim replaced (`invalidate`).
+//! when blocks change or are revealed, when a tree is felled, when a task completes or fails
+//! (taking or releasing one changes no answer), when a dwarf changes region (`Sim::reaches_hold`;
+//! a dwarf walking around his region changes nothing), or when an order is given or the sim
+//! replaced (`invalidate`).
 //! Engine-free.
 
 use terrier_sim::path::Reach;
@@ -46,7 +47,9 @@ impl DigCheckCache {
             .events
             .iter()
             .any(|e| matches!(e, Event::OrderCompleted { .. } | Event::OrderFailed { .. }));
-        let world_changed = !report.changed_blocks.is_empty() || !report.revealed.is_empty();
+        let world_changed = !report.changed_blocks.is_empty()
+            || !report.revealed.is_empty()
+            || !report.felled.is_empty();
         let regions_changed = (self.reaches.as_ref()).is_some_and(|r| !sim.reaches_hold(r));
         if world_changed || tasks_changed || regions_changed {
             self.invalidate();

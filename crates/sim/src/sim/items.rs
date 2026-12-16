@@ -1,7 +1,9 @@
-//! Items: what digging leaves on the ground. Every rock block a dwarf finishes with the pickaxe
-//! (dug out, or carved into a ramp) leaves one stone on the cell he dug it from, the cell he
-//! stands on (`Sim::change_block`): a cell he walked to, so one a dwarf can walk to again. Dirt
-//! and grass leave nothing.
+//! Items: what digging and felling leave on the ground. Every rock block a dwarf finishes with
+//! the pickaxe (dug out, or carved into a ramp) leaves one stone on the cell he dug it from, the
+//! cell he stands on (`Sim::change_block`): a cell he walked to, so one a dwarf can walk to again.
+//! Dirt and grass leave nothing. A felled tree leaves `LOGS_PER_TREE` logs in its own cell
+//! (`Sim::fell_tree`), ground a dwarf can stand on once the tree is gone. Every rule below holds
+//! for every kind alike.
 //!
 //! Loose items lie in cells (any number, of any kind, on one cell) and block nothing: not a walk,
 //! not a dig, not a free-time choice. A cell holds items when it is ground: open air on a cube,
@@ -27,14 +29,15 @@ use serde::{Deserialize, Serialize};
 use super::Sim;
 use crate::world::{BlockKind, Pos, World};
 
-/// Something a dwarf can pick up. Stone only for now; wood comes next.
+/// Something a dwarf can pick up: a stone (from rock) or a log (from a felled tree).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ItemKind {
     Stone,
+    Log,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 1] = [ItemKind::Stone];
+    pub const ALL: [ItemKind; 2] = [ItemKind::Stone, ItemKind::Log];
 
     /// What finishing a block of `kind` with the pickaxe leaves: a stone for rock, nothing for
     /// dirt or grass.
@@ -45,10 +48,11 @@ impl ItemKind {
         }
     }
 
-    /// Its name in the HUD's words: "stone".
+    /// Its name in the HUD's words: "stone", "log".
     pub fn name(self) -> &'static str {
         match self {
             ItemKind::Stone => "stone",
+            ItemKind::Log => "log",
         }
     }
 }

@@ -15,15 +15,16 @@ use godot::prelude::*;
 use terrier_sim::path::standing_position;
 use terrier_sim::worldgen::check_size;
 use terrier_sim::{
-    Activity, BlockChange, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId,
-    Event, FixedClock, MoveKind, Movement, ObjectKind, OrderKind, Pos, START_DWARVES, STEP_TICKS,
-    Sim, StockpileError, World,
+    Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
+    ItemKind, MoveKind, Movement, ObjectKind, OrderKind, Pos, START_DWARVES, STEP_TICKS, Sim,
+    StockpileError, TickReport, World,
 };
 
 use crate::dig_check::DigCheckCache;
 use crate::hit;
 use crate::mesher::{RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
-use crate::palette::{block_color, jitter};
+use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter};
+use crate::slice;
 use crate::tool::{TURN, Tool, default_rise, next_rise};
 use crate::{dict, dir_vector, floor_centre, ramp_vector, to_v3i};
 
@@ -44,8 +45,8 @@ pub struct TerrierSim {
     dig_check: DigCheckCache,
     /// Chunks changed since the 3D view last took them (all of them for a new world).
     changed_chunks: BTreeSet<ChunkPos>,
-    /// Bumped on every block change and every reveal (a found cavern changes no block), for views
-    /// that redraw a whole area (the 2D map).
+    /// Bumped on every block change, every reveal (a found cavern changes no block) and every
+    /// tree felled, for views that redraw a whole area (the 2D map).
     world_version: u64,
     /// Bumped whenever items appear, move or go, for the 3D view's pebbles (`item_pebbles`).
     items_version: u64,
@@ -130,26 +131,39 @@ impl TerrierSim {
 
     /// Runs the ticks due for `delta` seconds and returns their events as dictionaries with a
     /// `type` key: `dig_hit`, `order_completed`, `order_failed`, `cavern_found` (`at`, `blocks`),
-    /// `chat_started` (dwarves `a` and `b`, `a_name`, `b_name`). A `dig_hit` also says how to
-    /// show it: the struck `face` (outward normal), the block's `kind` and its side and top
-    /// `color` / `top_color` (sRGB), known even when that hit broke the block.
+    /// `chat_started` (dwarves `a` and `b`, `a_name`, `b_name`), `tree_felled` (`at`, its cell,
+    /// and `position`, its floor centre, where the 3D view placed it). A `dig_hit` also says how
+    /// to show it: the struck `face` (outward normal), the block's `kind` and its side and top
+    /// `color` / `top_color` (sRGB), known even when that hit broke the block; on a tree (`tree`
+    /// true), its `kind` is "Tree" and its colours the bark's and the leaves'.
     #[func]
     fn advance(&mut self, delta: f64) -> Array<VarDictionary> {
         let mut out = Array::new();
         for _ in 0..self.clock.advance(delta, MAX_TICKS_PER_FRAME) {
             let report = self.sim.tick();
             self.dig_check.note_tick(&report, &self.sim);
-            if !report.changed_blocks.is_empty() || !report.revealed.is_empty() {
+            if !report.changed_blocks.is_empty()
+                || !report.revealed.is_empty()
+                || !report.felled.is_empty()
+            {
                 self.world_version += 1;
             }
             if report.items_changed {
                 self.items_version += 1;
             }
-            self.changed_chunks.extend(report.changed_chunks);
+            self.changed_chunks
+                .extend(report.changed_chunks.iter().copied());
             for event in &report.events {
-                if let Some(d) = event_dict(event, &self.sim, &report.changed_blocks) {
+                if let Some(d) = event_dict(event, &self.sim, &report) {
                     out.push(&d);
                 }
+            }
+            for &at in &report.felled {
+                out.push(&dict(&[
+                    ("type", "tree_felled".to_variant()),
+                    ("at", to_v3i(at).to_variant()),
+                    ("position", floor_centre(at).to_variant()),
+                ]));
             }
             // Every tick, so a move that starts and ends within one frame still turns the dwarf.
             self.update_facing();
@@ -170,45 +184,48 @@ impl TerrierSim {
         self.give(Pos::new(block.x, block.y, block.z), OrderKind::Dig)
     }
 
-    /// Gives the current tool's order on `block`; `rise`, for the ramp tools, is the direction the
-    /// ramp rises towards (a pick's `order_rise`). Empty on success, else the reason it was
-    /// refused.
+    /// Gives the current tool's order on `block` (felling: on the tree in the cell over it,
+    /// `Tool::target`); `rise`, for the ramp tools, is the direction the ramp rises towards (a
+    /// pick's `order_rise`). Empty on success, else the reason it was refused.
     #[func]
     fn order(&mut self, block: Vector3i, rise: Vector3i) -> GString {
         let kind = match (self.tool, vector_dir(rise)) {
             (Tool::Dig, _) => OrderKind::Dig,
             (Tool::DigDown, _) => OrderKind::DigDown,
+            (Tool::Fell, _) => OrderKind::Fell,
             (Tool::RampUp, Some(d)) => OrderKind::RampUp(d),
             (Tool::RampDown, Some(d)) => OrderKind::RampDown(d),
             (Tool::Stockpile, _) => return GString::from("drag to lay out a stockpile"),
             (_, None) => return GString::from("no direction for the ramp"),
         };
-        self.give(Pos::new(block.x, block.y, block.z), kind)
+        self.give(self.tool.target(Pos::new(block.x, block.y, block.z)), kind)
     }
 
-    /// A dig tool's drag, from the block picked at its start to the one picked at its end: the
-    /// tool's order on every block of the rectangle between them, on the start's level, that the
-    /// sim accepts as an area (`Sim::order_area`: a click's rules, but a block out of reach now is
-    /// taken when digging the rest makes it reachable); the others are skipped. `{ok, text}`:
-    /// whether any order was given, and the HUD's line (when none was, "Can't ..." and why not on
-    /// the start block, as a click there would say).
+    /// A dig tool's drag (or the felling tool's), from the block picked at its start to the one
+    /// picked at its end: the tool's order on every block of the rectangle between them, on the
+    /// start's level (felling: on every tree the map shows in it, `area`), that the sim accepts
+    /// as an area (`Sim::order_area`: a click's rules, but a block out of reach now is taken when
+    /// digging the rest makes it reachable); the others are skipped. `{ok, text}`: whether any
+    /// order was given, and the HUD's line (when none was, "Can't ..." and why not on the start
+    /// block, as a click there would say, or that there is nothing to fell).
     #[func]
     fn order_area(&mut self, from: Vector3i, to: Vector3i) -> VarDictionary {
         let Some((kind, targets)) = self.area(from, to) else {
             return dict(&[("ok", false.to_variant()), ("text", "".to_variant())]);
         };
-        let start = Pos::new(from.x, from.y, from.z);
+        let start = self.tool.target(Pos::new(from.x, from.y, from.z));
         let results = self.sim.order_area(&targets, kind);
         let blocks = targets.len();
         let given = results.iter().filter(|r| r.is_ok()).count();
         let why_not = (targets.iter().zip(&results))
             .find(|&(&p, _)| p == start)
             .and_then(|(_, r)| r.err());
-        let name = self.tool.name();
+        let (name, verb, unit) = (self.tool.name(), self.tool.verb(), self.tool.unit());
         let text = match (given, why_not) {
-            (0, Some(e)) => format!("Can't {}: {e}", self.tool.verb()),
-            _ if given == blocks => format!("{name} ordered on {given} blocks"),
-            _ => format!("{name} ordered on {given} of {blocks} blocks"),
+            (0, Some(e)) => format!("Can't {verb}: {e}"),
+            (0, None) if blocks == 0 => format!("Can't {verb}: nothing to {verb} here"),
+            _ if given == blocks => format!("{name} ordered on {given} {unit}s"),
+            _ => format!("{name} ordered on {given} of {blocks} {unit}s"),
         };
         if given > 0 {
             self.dig_check.invalidate();
@@ -223,8 +240,9 @@ impl TerrierSim {
     /// copy of the sim, so nothing is ordered. For the drag's preview, `{given, low, high, text}`:
     /// how many blocks would take the order, the corners of the box around them (both the start
     /// block when none would), and the HUD's line, "Dig: 1 × 4, 4 blocks to dig" or "Dig: 2 × 3,
-    /// nothing to dig here" (x by z). Like the release's count, it reads the unknown as the rock
-    /// it looks like, so it tells nothing a click does not.
+    /// nothing to dig here" (x by z); felling counts trees, "Fell: 4 × 3, 5 trees to fell". Like
+    /// the release's count, it reads the unknown as the rock it looks like, so it tells nothing a
+    /// click does not.
     #[func]
     fn check_area(&self, from: Vector3i, to: Vector3i) -> VarDictionary {
         let Some((kind, targets)) = self.area(from, to) else {
@@ -249,11 +267,11 @@ impl TerrierSim {
             (to.x - from.x).abs() + 1,
             (to.z - from.z).abs() + 1
         );
-        let verb = self.tool.verb();
+        let (verb, unit) = (self.tool.verb(), self.tool.unit());
         let text = match taken.len() {
             0 => format!("{size}, nothing to {verb} here"),
-            1 => format!("{size}, 1 block to {verb}"),
-            n => format!("{size}, {n} blocks to {verb}"),
+            1 => format!("{size}, 1 {unit} to {verb}"),
+            n => format!("{size}, {n} {unit}s to {verb}"),
         };
         dict(&[
             ("given", (taken.len() as i64).to_variant()),
@@ -360,7 +378,7 @@ impl TerrierSim {
             .collect()
     }
 
-    /// The tool, 0 to 4 (keys 1 to 5), in `tool_info` order.
+    /// The tool, 0 to 5 (keys 1 to 6), in `tool_info` order.
     #[func]
     fn tool(&self) -> i64 {
         Tool::ALL.iter().position(|&t| t == self.tool).unwrap_or(0) as i64
@@ -406,7 +424,7 @@ impl TerrierSim {
                 let ramp = match t {
                     Tool::RampDown => "down",
                     Tool::RampUp => "up",
-                    Tool::Dig | Tool::DigDown | Tool::Stockpile => "",
+                    Tool::Dig | Tool::DigDown | Tool::Stockpile | Tool::Fell => "",
                 };
                 dict(&[
                     ("name", t.name().to_variant()),
@@ -502,18 +520,28 @@ impl TerrierSim {
         ])
     }
 
-    /// Where the 3D view draws a pebble: one per item on the ground in a cell (loose or
-    /// stacked), `PEBBLES_MAX` a cell at most, around its centre on its floor or slope
-    /// (`pebbles`).
+    /// Where the 3D view draws the pebbles of `kind` ("stone" or "log"): one per item on the
+    /// ground in a cell (loose or stacked), `PEBBLES_MAX` a cell at most whatever their kinds,
+    /// around its centre on its floor or slope (`pebbles`). An unknown kind gives none, and an
+    /// error.
     #[func]
-    fn item_pebbles(&self) -> PackedVector3Array {
+    fn item_pebbles(&self, kind: GString) -> PackedVector3Array {
+        let name = kind.to_string();
+        let Some(kind) = ItemKind::ALL.into_iter().find(|k| k.name() == name) else {
+            godot_error!("no item kind '{name}'");
+            return PackedVector3Array::new();
+        };
         let world = self.sim.world();
-        let mut per_cell: BTreeMap<Pos, u32> = BTreeMap::new();
-        for (cell, _, n) in self.sim.items_on_ground() {
-            *per_cell.entry(cell).or_insert(0) += n;
+        let mut per_cell: BTreeMap<Pos, Vec<ItemKind>> = BTreeMap::new();
+        for (cell, k, n) in self.sim.items_on_ground() {
+            per_cell.entry(cell).or_default().extend((0..n).map(|_| k));
         }
         (per_cell.into_iter())
-            .flat_map(|(cell, n)| pebbles(world, cell, n))
+            .flat_map(|(cell, kinds)| {
+                let n = kinds.len() as u32;
+                (pebbles(world, cell, n).zip(kinds))
+                    .filter_map(move |(at, k)| (k == kind).then_some(at))
+            })
             .collect()
     }
 
@@ -641,7 +669,7 @@ impl TerrierSim {
         (self.dwarf(index).and_then(Dwarf::chatting_with)).map_or(-1, |id| id.0 as i64)
     }
 
-    /// The item the dwarf carries, by name ("stone"), or "" when his hands are free.
+    /// The item the dwarf carries, by name ("stone", "log"), or "" when his hands are free.
     #[func]
     fn dwarf_carrying(&self, index: i64) -> GString {
         (self.dwarf(index).and_then(Dwarf::carrying)).map_or(GString::new(), |k| k.name().into())
@@ -746,16 +774,32 @@ impl TerrierSim {
     }
 
     /// A dig tool's order over an area and the blocks of the rectangle from `from` to `to`, on
-    /// `from`'s level; `None`, with an error, for a tool that orders no area.
+    /// `from`'s level; for felling, the cells of the trees the map shows in the rectangle's
+    /// columns at the shown level (`slice::visible_depth`: on the level or on lower ground seen
+    /// from it, whatever its height), row by row. `None`, with an error, for a tool that orders
+    /// no area.
     fn area(&self, from: Vector3i, to: Vector3i) -> Option<(OrderKind, Vec<Pos>)> {
         let Some(kind) = self.tool.order(Dir::PlusX).filter(|k| k.ramp().is_none()) else {
             godot_error!("{} orders no area", self.tool.name());
             return None;
         };
-        let targets = (from.z.min(to.z)..=from.z.max(to.z))
-            .flat_map(|z| {
-                (from.x.min(to.x)..=from.x.max(to.x)).map(move |x| Pos::new(x, from.y, z))
-            })
+        let (xs, zs) = (
+            from.x.min(to.x)..=from.x.max(to.x),
+            from.z.min(to.z)..=from.z.max(to.z),
+        );
+        if kind == OrderKind::Fell {
+            let world = self.sim.world();
+            let mut trees: Vec<Pos> = (world.objects().iter())
+                .filter(|o| o.kind == ObjectKind::Tree)
+                .map(|o| o.pos)
+                .filter(|p| xs.contains(&p.x) && zs.contains(&p.z))
+                .filter(|&p| slice::visible_depth(world, self.view_level, p).is_some())
+                .collect();
+            trees.sort_by_key(|p| (p.z, p.x));
+            return Some((kind, trees));
+        }
+        let targets = zs
+            .flat_map(|z| xs.clone().map(move |x| Pos::new(x, from.y, z)))
             .collect();
         Some((kind, targets))
     }
@@ -774,9 +818,10 @@ impl TerrierSim {
             return (None, check.map_err(|e| e.to_string()));
         };
         if !tool.is_ramp() {
+            let target = tool.target(block);
             return (
                 None,
-                self.check_order(block, kind).map_err(|e| e.to_string()),
+                self.check_order(target, kind).map_err(|e| e.to_string()),
             );
         }
         let accepted = self.accepted_rises(block);
@@ -1018,8 +1063,9 @@ fn ground_normal(world: &terrier_sim::World, cell: Pos) -> Vector3 {
     }
 }
 
-/// `sim` and `changed` are the state and block changes right after the tick that reported it.
-fn event_dict(event: &Event, sim: &Sim, changed: &[BlockChange]) -> Option<VarDictionary> {
+/// `sim` is the state right after the tick that reported it, `report` that tick's report (its
+/// block changes and felled trees).
+fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictionary> {
     Some(match *event {
         Event::DigHit {
             dwarf,
@@ -1030,7 +1076,18 @@ fn event_dict(event: &Event, sim: &Sim, changed: &[BlockChange]) -> Option<VarDi
         } => {
             let world = sim.world();
             let cell = sim.dwarves()[dwarf.0 as usize].pos;
-            let kind = hit::struck_kind(world, changed, target);
+            // A tree's cell is open air: the tree is what is struck, standing or felled by this hit.
+            let tree = world.object_at(target).is_some() || report.felled.contains(&target);
+            let (kind, color, top_color) = if tree {
+                ("Tree".to_owned(), TREE_BARK, TREE_LEAVES)
+            } else {
+                let kind = hit::struck_kind(world, &report.changed_blocks, target);
+                (
+                    format!("{kind:?}"),
+                    block_color(kind, false),
+                    block_color(kind, true),
+                )
+            };
             let srgb = |c: [f32; 3]| Color::from_rgba(c[0], c[1], c[2], 1.0);
             dict(&[
                 ("type", "dig_hit".to_variant()),
@@ -1042,9 +1099,10 @@ fn event_dict(event: &Event, sim: &Sim, changed: &[BlockChange]) -> Option<VarDi
                     "face",
                     to_v3i(hit::struck_face(world, cell, target)).to_variant(),
                 ),
-                ("kind", format!("{kind:?}").to_variant()),
-                ("color", srgb(block_color(kind, false)).to_variant()),
-                ("top_color", srgb(block_color(kind, true)).to_variant()),
+                ("kind", kind.to_variant()),
+                ("tree", tree.to_variant()),
+                ("color", srgb(color).to_variant()),
+                ("top_color", srgb(top_color).to_variant()),
             ])
         }
         Event::OrderCompleted { target, .. } => dict(&[

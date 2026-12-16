@@ -103,7 +103,8 @@ fn priority_comes_before_proximity() {
             order: far,
             priority: Priority::MOST,
             distance: 11,
-            digging: false
+            digging: false,
+            felling: false
         }
     );
     assert_eq!(
@@ -424,13 +425,24 @@ fn scripted_game(seed: u64, dwarves: usize, free_time: bool, routes: bool) -> (u
     (h, sim.save_json())
 }
 
+/// The body of a save as this build writes it (format 8), after its format number.
+fn body_of(save: &str) -> &str {
+    save.strip_prefix(r#"{"format":8,"#)
+        .expect("a format 8 save")
+}
+
+/// A save with no tree felled and no log as format 7 wrote it: the same text but for the format
+/// number (format 8 only added an order kind and an item kind, which such a game never writes).
+fn as_format_7(save: &str) -> String {
+    assert!(!save.contains(r#""Fell""#) && !save.contains(r#""Log""#));
+    format!(r#"{{"format":7,{}"#, body_of(save))
+}
+
 /// A save of a sim with free time off as format 5 wrote it: the same text but for the format
 /// number, free time's own state and the items, saved last (a dwarf with no free time has no
 /// `doing`).
 fn as_format_5(save: &str) -> String {
-    let body = save
-        .strip_prefix(r#"{"format":7,"#)
-        .expect("a format 7 save");
+    let body = body_of(save);
     let free = body.rfind(r#","free":"#).expect("free time is saved");
     assert!(body.ends_with("}}") && !body[free..].contains(r#""doing""#));
     format!(r#"{{"format":5,{}}}}}"#, &body[..free])
@@ -439,9 +451,7 @@ fn as_format_5(save: &str) -> String {
 /// A save as format 6 wrote it: the same text but for the format number and the items, saved
 /// last.
 fn as_format_6(save: &str) -> String {
-    let body = save
-        .strip_prefix(r#"{"format":7,"#)
-        .expect("a format 7 save");
+    let body = body_of(save);
     let items = body.rfind(r#","items":"#).expect("the items are saved");
     assert!(body.ends_with("}}"));
     format!(r#"{{"format":6,{}}}}}"#, &body[..items])
@@ -534,7 +544,7 @@ fn assignment_outcomes_match_the_recorded_ones() {
         .map(|(h, save)| fnv(as_format_6(save).as_bytes(), *h))
         .collect();
     let got: Vec<u64> = (games.iter())
-        .map(|(h, save)| fnv(save.as_bytes(), *h))
+        .map(|(h, save)| fnv(as_format_7(save).as_bytes(), *h))
         .collect();
     let recorded: [u64; 6] = [
         0xdabe_3ee3_0781_f31d,
@@ -547,7 +557,10 @@ fn assignment_outcomes_match_the_recorded_ones() {
     assert_eq!(as_6, recorded, "{as_6:#x?}");
     // The same games with the items in the save (format 7), recorded when digging rock began to
     // leave stones: the save without them (`as_format_6`) still gives the values above, so the
-    // stones changed nothing else, and with no stockpile nothing hauls them.
+    // stones changed nothing else, and with no stockpile nothing hauls them. Format 8 (trees to
+    // fell, logs) changed the save's format number and nothing else in these games, which fell no
+    // tree: hashed as format 7 wrote it (`as_format_7`), the whole save still gives these values,
+    // so felling changed nothing in a game without it. Not re-recorded.
     let with_items: [u64; 6] = [
         0xbb28_abb5_5cdb_3daa,
         0x120d_e180_398f_e332,
