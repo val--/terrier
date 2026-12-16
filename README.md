@@ -49,9 +49,9 @@ cargo test --release -p terrier-gd world_size_ -- --ignored --nocapture      # b
 ```sh
 cargo build
 godot --headless --path godot --import   # first time, or after adding a class_name script
-godot --path godot                       # play
+godot --path godot                       # play (128 x 128 cells; see "World size")
 godot --path godot -- --dwarves=50       # play with 50 dwarves (3 by default)
-godot --path godot -- --world=128        # a larger world: 128 x 128 cells (see "World size")
+godot --path godot -- --world=48         # another world size: the old 48 x 48 here (see "World size")
 godot --path godot -e                    # editor
 ```
 
@@ -695,8 +695,11 @@ xvfb the renderer is llvmpipe (software), so frame rates there say nothing about
 ### World size
 
 `--world=N` starts on a world N by N cells across, `--world=XxZ` on one X cells east by Z south
-(48 by 48 by default, 24 levels at any size); from 24 x 16 to 256 x 256 (`worldgen::check_size`),
-and anything else quits with an error. It is the same mountainside at any size, not a stretched
+(24 levels at any size), from 24 x 16 to 256 x 256 (`worldgen::check_size`); anything else quits
+with an error. Without it, a normal game starts on 128 by 128 (`GAME_WORLD_SIDE` in
+`godot/main.gd`; `--world=48` brings back the old size), `--old-layout` included (a normal game in
+the other layout). The sim's own default, 48 by 48, stays for its tests, the shots (`--shots`,
+every `--*-only`) and the benchmarks (`--bench*`). It is the same mountainside at any size, not a stretched
 one: the noise keeps its scale, so a larger world has more meadow, hills and slope, not bigger
 ones, and as many trees, boulders and caverns per area (cavern tries grow with the area, 40 on
 the default world). The mountain rises 0.4 levels per cell east of the cliff, in the middle of the

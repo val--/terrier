@@ -40,6 +40,10 @@ const INSET_TRACK_RATE := 10.0
 ## The split's first 3D zoom shows this much more ground than the map half, never less.
 const SPLIT_FIT_MARGIN := 1.05
 const INSET_BORDER := Color(0.85, 0.82, 0.74, 0.9)
+## A normal game (no --shots, no --bench*) starts on a world this many cells across; --world=N
+## overrides it. The sim's own default (48) is untouched: the shots, the benches and the tests
+## keep it.
+const GAME_WORLD_SIDE := 128
 ## At the start, the map shows the first dwarf at least this many cells inside its edges (_ready).
 const START_MARGIN := 8.0
 ## Markers and the hover box stop this far above the level cut (they would hide it).
@@ -172,9 +176,11 @@ func _ready() -> void:
 	var filming := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--shots="))
 	var dwarf_count := 1 if filming else 0
 	# The shots and the benches start in the old layout (some switch to map first themselves).
-	map_first = not (filming or Array(OS.get_cmdline_user_args()).any(
-		func(a): return a.begins_with("--bench") or a == "--old-layout"))
+	var benching := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--bench"))
+	map_first = not (filming or benching or "--old-layout" in OS.get_cmdline_user_args())
 	legend_on = not map_first  # the map-first layout starts without the legend (K shows it)
+	if not (filming or benching):  # --old-layout is still a normal game
+		sim.set_world_size(GAME_WORLD_SIDE, GAME_WORLD_SIDE)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--dwarves="):
 			dwarf_count = arg.trim_prefix("--dwarves=").to_int()
@@ -182,8 +188,8 @@ func _ready() -> void:
 				printerr("--dwarves takes a number of dwarves, 1 or more")
 				get_tree().quit(1)
 				return
-		# --world=N (N x N cells) or --world=XxZ (X east, Z south): another world size (48 x 48
-		# by default); the levels stay as they are.
+		# --world=N (N x N cells) or --world=XxZ (X east, Z south): another world size (128 x 128
+		# in a normal game, 48 x 48 in the shots and benches); the levels stay as they are.
 		elif arg.begins_with("--world="):
 			var sides := arg.trim_prefix("--world=").split("x")
 			if sides.size() > 2 or not Array(sides).all(func(s): return s.is_valid_int()):
