@@ -493,8 +493,9 @@ The Compatibility renderer (`--rendering-method gl_compatibility`) runs but look
 are tuned.
 
 `godot --path godot` always loads `target/debug` (the editor binary has the `debug` feature
-tag; `target/release` is only for release exports). In that debug build (the same tests without
-`--release`, 14 Dec 2026): the hover check given the kept regions 0.039 ms on average (p99 0.22,
+tag; `target/release` is only for release exports). Since 16 Dec 2026 the dev profile builds
+`terrier-sim` and `terrier-gd` optimised (see "World size"). In the unoptimised debug build before
+that (the same tests without `--release`, 14 Dec 2026): the hover check given the kept regions 0.039 ms on average (p99 0.22,
 max 4.8), the full `check_dig` 3.6 ms; a tick with 50 dwarves and 200 orders 2.0 ms on average
 (p99 11.8, max 26), at 10 ticks a second.
 
@@ -652,45 +653,54 @@ dwarves start a quarter of the way across, halfway north to south; the view open
 centre, moved just enough for the map to show the first dwarf 8 cells or more inside its edges.
 `--shots=<dir> --big-world-only --world=128` shoots it (`shots/big_world.gd`).
 
-Cost by size (16 Dec 2026, seed 42, one run each, load average 1 to 2.5): `world_size_timing`,
+Cost by size (16 Dec 2026, seed 42, one run each): `world_size_timing`,
 `world_size_mesh_timing` and `world_size_map_paint_timing` (commands under "Build and test"),
 and in the game under xvfb `--bench-layout --world=N` with its `terrain_rebuilt`, `level_cut` and
-`map_repainted` lines. The game runs the debug build, so its sim numbers are the debug ones;
-release in brackets. Ticks: mean / max over 600, in ms.
+`map_repainted` lines (load average 5 to 8; two runs at 48 and 128). The game runs the dev build,
+which optimises `terrier-sim` and `terrier-gd` (below), so its numbers are that build's; release
+in brackets. Ticks: mean / max over 600, in ms. The frame row is from the unoptimised build.
 
 | | 48 | 96 | 128 | 192 | 256 |
 |---|---|---|---|---|---|
-| generation | 115 ms (8) | 311 (21) | 508 (34) | 1046 (73) | 1755 (120) |
+| generation | 14 ms (8) | 39 (21) | 66 (34) | 154 (73) | 269 (120) |
 | blocks in memory | 0.1 MB | 0.4 | 0.8 | 1.8 | 3.1 |
-| a dig order (`order_dig`) | 2.6 ms (0.18) | 9.7 (0.7) | 16.5 (1.2) | 37 (2.9) | 69 (5.7) |
-| tick, 3 dwarves, 10 orders | 0.06 / 3.4 | 0.17 / 12 | 0.23 / 19 | 0.54 / 41 | 0.86 / 74 (0.08 / 7) |
-| tick, 50 dwarves, 200 orders | 2.1 / 31 | 3.8 / 52 | 5.0 / 62 | 11 / 132 | 15 / 233 (1.6 / 20) |
-| tick, 50 dwarves hauling | 0.27 / 29 | 0.27 / 43 | 0.59 / 43 | 0.28 / 59 | 0.57 / 102 (0.04 / 11) |
-| save, 50 dwarves: size, save / load | 135 KB, 6 / 8 ms | 510 KB, 21 / 27 | 887 KB, 33 / 45 | 2.0 MB, 74 / 102 | 3.5 MB, 131 / 181 |
-| every chunk's mesh, in game (release, no upload) | 28 ms (1.3) | 106 (4.4) | 189 (7.0) | 427 (15) | 729 (26) |
-| a 3D level change, in game | 21 ms | 26 | 33 | 58 | 92 |
-| a map repaint, in game | 1.7 ms | 8.9 | 11.7 | 29 | 51 |
+| a dig order (`order_dig`) | 0.34 ms (0.18) | 1.1 (0.7) | 1.9 (1.2) | 4.5 (2.9) | 9.1 (5.7) |
+| tick, 3 dwarves, 10 orders | 0.008 / 0.7 | 0.018 / 1.4 | 0.027 / 2.5 | 0.07 / 5.7 | 0.12 / 11 (0.08 / 7) |
+| tick, 50 dwarves, 200 orders | 0.30 / 5.2 | 0.48 / 5.8 | 0.80 / 9.6 | 1.7 / 17 | 2.4 / 31 (1.6 / 20) |
+| tick, 50 dwarves hauling | 0.04 / 4.0 | 0.03 / 5.6 | 0.05 / 6.6 | 0.05 / 10 | 0.06 / 16 (0.04 / 11) |
+| save, 50 dwarves: size, save / load | 135 KB, 0.5 / 0.9 ms | 510 KB, 1.6 / 2.9 | 887 KB, 3.0 / 5.8 | 2.0 MB, 8 / 15 | 3.5 MB, 11 / 22 |
+| every chunk's mesh, in game (release, no upload) | 10 to 14 ms (1.3) | 42 (4.4) | 43 to 52 (7.0) | 113 (15) | 211 (26) |
+| a 3D level change, in game | 21 to 34 ms | 27 | 22 to 28 | 43 | 73 |
+| a map repaint, in game | 1.5 to 2.1 ms | 5.6 | 7.9 to 9.9 | 13 | 38 |
 | frame, map + small inset / old 3D, against 48 (llvmpipe) | 1 / 1 | 1.2 / 1.2 | 1.5 / 1.4 | 2.0 / 1.8 | 2.5 / 1.9 |
 
-Free time (50 dwarves, 0.08 ms a tick at any size) does not grow with the world, and the hover
-check (given the bridge's kept walk regions, 0.011 ms on average at 48, 0.065 at 256) hardly: they
-look near the dwarves. Everything else that
+Before that, unoptimised (same day): a dig order 2.6 ms at 48, 16.5 at 128, 69 at 256; the worst
+tick with 50 dwarves and 200 orders 31, 62 and 233 ms; generation 115, 508 and 1755 ms; every
+chunk's mesh in game 28 and 189 ms at 48 and 128, a map repaint 1.7 and 11.7 ms. The 3D level
+change is mostly Godot's (its caps' upload and labels) and hardly moved. The optimised crates
+cost the player an incremental `cargo build` of 3 to 8 s after editing a sim file (1.2 to 1.5
+unoptimised) and 1.7 to 3 s after a bridge file (0.8 to 1), and a clean build of 131 s (114).
+`[profile.dev.package.<name>]` only changes the opt-level: debug assertions and overflow checks
+stay on (cargo passes `-C debug-assertions=on`, which keeps overflow checks), so the sim takes 1.3 to
+1.9 times its release time rather than the same. A debugger shows optimised code there.
+
+Free time (50 dwarves, 0.01 to 0.02 ms a tick at any size) does not grow with the world, and the
+hover check (given the bridge's kept walk regions, 0.002 ms on average at 48, 0.06 at 256) hardly:
+they look near the dwarves. Everything else that
 grows does so with the world's volume, from the flood fills of where the dwarves can walk
-(`Sim::reaches`, 17 ms at 128 in debug) and of the trap rule, redone after a block changes and
+(`Sim::reaches`, 2.0 ms at 128, 16 unoptimised) and of the trap rule, redone after a block changes and
 for each order: a dig order costs about one. The map repaint (the whole level, on each block
 change) and the 3D level cut's caps (the whole world) grow the same way. Rendering frames grow
 less (the view shows as many cells); xvfb is software rendering, so only those ratios mean
 anything.
 
-Recommended: `--world=128`, the largest that stays comfortable in the debug build: at its opening
-zoom the map is 1741 px square, so it fills a 1280 x 720 window and nearly a 1846 x 1160 one, a
-new game takes under a second, a dig order 17 ms and the worst tick about 60 ms (50 dwarves with
-200 orders queued). At 192 orders, block changes and the
-worst ticks double (130 ms), at 256 again (230 ms, and about 2.5 s to start). The limit is the
-whole-world flood fills in the unoptimised sim. Not done: building `terrier-sim` optimised in the
-dev profile (`[profile.dev.package.terrier-sim] opt-level = 2`, untested here) would bring the
-game close to the release numbers; bounding those flood fills to where the change is, or
-repainting only the changed map cells, are bigger changes.
+Recommended: `--world=128`: at its opening zoom the map is 1741 px square, so it fills a
+1280 x 720 window and nearly a 1846 x 1160 one; a new game's world takes about 0.12 s (generation and meshes), a dig
+order 2 ms and the worst tick about 10 ms (50 dwarves with 200 orders queued; 17 and 60 ms
+unoptimised, which set this limit). At 192 orders, block changes and the worst ticks double
+(17 ms), at 256 again (31 ms, and a map repaint 38 ms). What grows is the whole-world flood fills
+and repaints; bounding those flood fills to where the change is, or repainting only the changed
+map cells, are bigger changes.
 
 The haul's path search used to start from new arrays the size of the world for every walk (its
 first tick, where every idle dwarf takes a haul, took 151 ms at 256 in release); `Sim` now keeps

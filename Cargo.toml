@@ -15,3 +15,10 @@ godot = { version = "=0.5.6", features = ["api-4-7"] }
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# Godot loads target/debug: optimise our crates there too (sim 6-8x, bridge 4-6x faster; debug checks kept; README "World size").
+[profile.dev.package.terrier-sim]
+opt-level = 3
+
+[profile.dev.package.terrier-gd]
+opt-level = 3
