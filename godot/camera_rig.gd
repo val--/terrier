@@ -9,7 +9,9 @@ extends Node3D
 const PITCH := -35.264  # true isometric
 const DISTANCE := 90.0
 const ZOOM_MIN := 8.0
-const ZOOM_MAX := 80.0
+## 100: the map-first split's fit (main.gd) needs 90 at 1846 x 1160. Up to about 127 the near
+## corner of the view stays in front of the camera (DISTANCE 90, far 400).
+const ZOOM_MAX := 100.0
 const ZOOM_STEP := 1.15  # per wheel notch or zoom key press
 ## The view is this many metres tall at start. At 24 the dwarf (1.15 m) is about 35 px tall in the
 ## 720 px window, against 20 px at the old 42, and the view still spans about 40 blocks across;

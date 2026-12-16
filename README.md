@@ -155,7 +155,8 @@ three states, V going from one to the next:
 - small inset (the start): the map fills the screen, the 3D view a quarter of its width in the
   top right corner;
 - split: the map in the left half, the 3D view in the right half, full height, a thin line
-  between them; neither covers the other;
+  between them; neither covers the other; the legend is hidden there (K shows it, for the split
+  only), and the 3D view is zoomed out to show about the ground of the map half;
 - hidden: the map alone.
 
 Tab: the old full-screen 3D view with its tools and picking, to compare; Tab again: back to the
@@ -164,7 +165,11 @@ full-screen views, no 3D beside the map).
 
 - The 3D view shows the map's level (the 3D level cut is turned on at it; PgUp / PgDn on the map
   move both) and looks at the centre of what the map shows, gliding after it when the map pans.
-  Its zoom and turn are its own (and the full-screen 3D view's).
+  Its zoom and turn are its own (and the full-screen 3D view's). The small inset and the split
+  keep their own zoom: entering the split the first time sets the 3D zoom to the map half's
+  ground (the map's visible height in metres, 5 % more, within the rig's limits 8 to 100; it
+  reaches 90 at 1846 x 1160 and the map's start zoom, and is not fitted again as the map zooms),
+  then the zoom the player chose there comes back each time; the small inset gets back its own.
 - The map's hover box and drag preview (dig area, stockpile) show in 3D too; orders, dwarves,
   stones and stockpiles are the same 3D scene.
 - The 3D view takes no order and shows no hover. With the pointer over it: the wheel or + / -
@@ -179,7 +184,8 @@ full-screen views, no 3D beside the map).
   all of it inside the map's part of the screen: the help top left, wrapped clear of the small
   inset; the level line under it, then the F3 readout; the tool bar bottom left; the message bottom
   centre; the journal bottom right, lifted above the tool bar when there is no room beside it (the
-  split at 1280 x 720); the legend bottom left above the tool bar. The legend is left out while it
+  split at 1280 x 720); the legend bottom left above the tool bar. The legend is off in the split by default (K turns it
+  on there; the choice for the other states comes back on leaving), and left out while it
   would cover another part (the F3 readout, or the lifted journal at 1280 x 720 in the split: K
   then says there is no room); at 1846 x 1160 it fits in every state. The shots
   (`shots/map_first.gd`) fail when two parts overlap or one covers the 3D view.

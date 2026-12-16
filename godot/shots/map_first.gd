@@ -35,8 +35,14 @@ const CROWD := 50
 const FAST := 4.0
 const CHAT_ZOOM := 7.0
 
+## The map's start zoom (main.tscn), and the 3D zooms the shots remember: the small inset's, the
+## one the player chose in the split.
+const DEFAULT_MAP_ZOOM := 1.7
+
 var kit: ShotKit
 var main: Node3D
+var inset_zoom := NAN
+var split_zoom := NAN
 
 
 func _init(shot_kit: ShotKit) -> void:
@@ -131,6 +137,8 @@ func _hover_and_drag() -> bool:
 ## (after a zoom too), the lively look's view bounds that half; the 3D view on the map's centre.
 ## A hover and a drag, in 3D too; the drag released over the 3D half orders nothing. A level down.
 func _split() -> bool:
+	inset_zoom = main.camera.size
+	main.map_camera.set_zoom_level(DEFAULT_MAP_ZOOM)  # the map's start zoom, for the split's first fit
 	kit.key(KEY_V)
 	await kit.seconds(1.0)
 	var view: Vector2 = main.get_viewport().get_visible_rect().size
@@ -150,13 +158,30 @@ func _split() -> bool:
 		return kit.fail("map-first shots: the map's centre is at %s, not its half's centre %s" % [centre, map.get_center()])
 	if Vector2(main.rig.position.x, main.rig.position.z).distance_to(CENTRE) > 0.05:
 		return kit.fail("map-first shots: the split's 3D view looks at %s, not the map's centre" % main.rig.position)
+	# The legend is hidden in the split, the 3D half fitted to the map's.
+	if main.legend_on or main.map_legend.visible:
+		return kit.fail("map-first shots: the split does not hide the legend")
+	if not _split_fits("start zoom"):
+		return false
 	_button(map.get_center(), MOUSE_BUTTON_WHEEL_DOWN)
 	await kit.seconds(0.2)
 	centre = main.slice.get_global_transform_with_canvas() * main.map_camera.position
 	print("map_first split zoomed=%.2f map_centre_at=%s" % [main.map_camera.zoom.x, centre])
 	if centre.distance_to(map.get_center()) > 1.0:
 		return kit.fail("map-first shots: zoomed, the map's centre leaves its half's centre (%s)" % centre)
+	# A first fit at the shots' map zoom: out of the split, back to the small inset (its zoom is
+	# back), into the split again with no zoom chosen yet.
 	_look_at(CENTRE)
+	for state in [main.INSET_HIDDEN, main.INSET_SMALL]:
+		kit.key(KEY_V)
+		await kit.seconds(0.3)
+		main._split_zoom = NAN  # as if the player had not chosen one
+	if absf(main.camera.size - inset_zoom) > 0.01:
+		return kit.fail("map-first shots: the small inset's zoom %.2f is not back (%.2f)" % [main.camera.size, inset_zoom])
+	kit.key(KEY_V)
+	await kit.seconds(0.5)
+	if main.legend_on or not _split_fits("map zoom %.1f" % MAP_ZOOM):
+		return kit.fail("map-first shots: the split's second entry: legend hidden and 3D fit expected")
 	if not await _hover_shows(HOVER, "40e_map_first_split"):
 		return false
 	if not await _drag_shows(SPLIT_PIT, "40f_map_first_split_drag"):
@@ -182,6 +207,44 @@ func _split() -> bool:
 	if not await _shot("40g_map_first_split_level_down"):
 		return false
 	kit.key(KEY_PAGEUP)
+	# K shows the legend in the split (where there is room: at 1280 x 720 the lifted journal
+	# leaves none), K again hides it.
+	kit.key(KEY_K)
+	await kit.seconds(0.3)
+	print("map_first split legend_on=%s visible=%s" % [main.legend_on, main.map_legend.visible])
+	if not main.legend_on or (view.x > 1500.0 and not main.map_legend.visible):
+		return kit.fail("map-first shots: K does not show the legend in the split")
+	if view.x > 1500.0 and not await _shot("40m_map_first_split_legend"):
+		return false
+	kit.key(KEY_K)
+	await kit.seconds(0.3)
+	if main.legend_on or main.map_legend.visible:
+		return kit.fail("map-first shots: K does not hide the legend in the split again")
+	# The wheel over the 3D half zooms it alone; the zoom is kept for the next split.
+	var map_zoom: float = main.map_camera.zoom.x
+	var fitted: float = main.camera.size
+	_button(inset.get_center(), MOUSE_BUTTON_WHEEL_UP)
+	await kit.seconds(0.2)
+	split_zoom = main.camera.size
+	if main.map_camera.zoom.x != map_zoom or split_zoom >= fitted - 0.01:
+		return kit.fail("map-first shots: the wheel over the 3D half does not zoom it alone")
+	return true
+
+
+## The 3D half's visible ground width is at least the map half's, or the rig's zoom limit stops
+## it (reported). `what` names the case in the print.
+func _split_fits(what: String) -> bool:
+	var map: Rect2 = main._map_rect()
+	var map_width: float = map.size.x / (main.slice.cell_size() * main.map_camera.zoom.x)
+	var view_3d: Rect2 = main.inset.get_global_rect()
+	var width_3d: float = main.camera.size * view_3d.size.x / view_3d.size.y
+	var clamped: bool = main.camera.size >= main.rig.ZOOM_MAX - 0.01
+	print("map_first split fit (%s) map_zoom=%.2f map_width=%.1f 3d_size=%.2f 3d_width=%.1f ratio=%.3f clamped=%s" % [
+		what, main.map_camera.zoom.x, map_width, main.camera.size, width_3d, width_3d / map_width, clamped])
+	if width_3d < map_width - 0.05 and not clamped:
+		return kit.fail("map-first shots: the 3D half shows %.1f m across, the map half %.1f" % [width_3d, map_width])
+	if width_3d > map_width * 1.2:
+		return kit.fail("map-first shots: the 3D half shows %.1f m across, far more than the map half's %.1f" % [width_3d, map_width])
 	return true
 
 
@@ -220,8 +283,8 @@ func _hidden_and_legend() -> bool:
 	if main.inset.visible or main.rig.can_process() or not main.get_viewport().disable_3d \
 			or main.slice.view_rect.size != main.get_viewport().get_visible_rect().size:
 		return kit.fail("map-first shots: V does not hide the 3D view, stop it and give the map the screen")
-	if not main.map_legend.visible:
-		return kit.fail("map-first shots: no legend on the map alone")
+	if not main.legend_on or not main.map_legend.visible:
+		return kit.fail("map-first shots: leaving the split does not give back the legend, or none on the map alone")
 	if not await _shot("40h_map_first_hidden"):
 		return false
 	kit.key(KEY_K)
@@ -230,6 +293,19 @@ func _hidden_and_legend() -> bool:
 		return kit.fail("map-first shots: K does not hide the legend")
 	if not await _shot("40i_map_first_no_legend"):
 		return false
+	# The legend off before the split stays off after it, the player's K in the split is forgotten,
+	# and the split zoom the player chose comes back.
+	for state in [main.INSET_SMALL, main.INSET_SPLIT]:
+		kit.key(KEY_V)
+		await kit.seconds(0.3)
+	if main.legend_on or absf(main.camera.size - split_zoom) > 0.01:
+		return kit.fail("map-first shots: re-entering the split: legend %s, zoom %.2f not %.2f" % [
+			main.legend_on, main.camera.size, split_zoom])
+	kit.key(KEY_K)
+	kit.key(KEY_V)
+	await kit.seconds(0.3)
+	if main.legend_on:
+		return kit.fail("map-first shots: the legend turned on in the split stays on after it")
 	kit.key(KEY_K)
 	kit.key(KEY_V)
 	kit.key(KEY_F6)
@@ -239,6 +315,8 @@ func _hidden_and_legend() -> bool:
 	if main.inset_size != main.INSET_SMALL or not main.slice.lively or not main.highlight.visible \
 			or not main.legend_on:
 		return kit.fail("map-first shots: V does not bring the small inset back, F6 the lively look or K the legend")
+	if absf(main.camera.size - inset_zoom) > 0.01:
+		return kit.fail("map-first shots: the small inset's zoom is not back")
 	print("map_first lively legend=%s f3=%s" % [main.map_legend.visible, main.perf.rect()])
 	var shot := await _shot("40j_map_first_lively")
 	kit.key(KEY_F3)

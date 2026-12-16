@@ -37,6 +37,8 @@ const INSET_SPLIT := 2
 const INSET_SMALL_WIDTH := 0.25
 ## How fast the inset's view closes on the map's centre, per second (exponential, as follow mode).
 const INSET_TRACK_RATE := 10.0
+## The split's first 3D zoom shows this much more ground than the map half, never less.
+const SPLIT_FIT_MARGIN := 1.05
 const INSET_BORDER := Color(0.85, 0.82, 0.74, 0.9)
 ## At the start, the map shows the first dwarf at least this many cells inside its edges (_ready).
 const START_MARGIN := 8.0
@@ -145,6 +147,11 @@ var _items_key := []
 var map_first := true
 ## The 3D view's state (INSET_HIDDEN, INSET_SMALL, INSET_SPLIT); V steps through them.
 var inset_size := INSET_SMALL
+## The rig's zoom in the small inset and in the split, kept apart (NAN: not chosen yet), and the
+## legend's state before the split hid it (_swap_inset_state).
+var _inset_zoom := NAN
+var _split_zoom := NAN
+var _legend_before_split := true
 ## The 3D view's frame (in the split, its left border is the divider), the SubViewport drawing the
 ## main scene's 3D world in it, and its camera, a copy of the rig's made just before each draw
 ## (_sync_inset_camera).
@@ -574,9 +581,32 @@ func _over_inset() -> bool:
 
 ## The 3D view's state: INSET_HIDDEN, INSET_SMALL or INSET_SPLIT.
 func set_inset(size: int) -> void:
+	var was := inset_size
 	inset_size = size
+	if size != was:
+		_swap_inset_state(was, size)
 	_apply_view()
 	_layout_hud()  # in its new place before the next pointer event
+
+
+## What a change of the 3D view's state keeps apart: the zoom of the small inset and of the split
+## (the rig's zoom is one; each state gets back its own), and the legend, hidden in the split
+## whatever it was (K shows it there) and back as it was on leaving it.
+func _swap_inset_state(was: int, now: int) -> void:
+	if was == INSET_SMALL:
+		_inset_zoom = rig.camera.size
+	elif was == INSET_SPLIT:
+		_split_zoom = rig.camera.size
+		legend_on = _legend_before_split
+	if now == INSET_SMALL and not is_nan(_inset_zoom):
+		rig.set_zoom(_inset_zoom)
+	elif now == INSET_SPLIT:
+		_legend_before_split = legend_on
+		legend_on = false
+		# Chosen by the player before, else the ground of the map half (same shape as the 3D half,
+		# so the same height in metres: a cell is a metre), a little more, within the rig's limits.
+		rig.set_zoom(_split_zoom if not is_nan(_split_zoom)
+			else _map_rect().size.y / (slice.cell_size() * map_camera.zoom.x) * SPLIT_FIT_MARGIN)
 
 
 ## The inset follows the map: the rig's look-at point glides to the map's centre (its height is the
