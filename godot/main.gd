@@ -81,6 +81,7 @@ const DwarfView := preload("res://dwarf_view.gd")
 const DigFeel := preload("res://dig_feel.gd")
 const LevelGauge := preload("res://level_gauge.gd")
 const Journal := preload("res://journal.gd")
+const XRay := preload("res://xray.gd")
 ## What each cut style adds, for the F5 message.
 const CUT_STYLES := {
 	"current": "caps in the map's wall colours",
@@ -217,6 +218,7 @@ func _ready() -> void:
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.albedo_color = ORDER_COLOR
+	m.next_pass = XRay.order_pass  # seen through terrain (xray.gd); a ramp order's wedge is not
 	_marker_mesh.material = m
 	_marker_wedge = PrismMesh.new()
 	_marker_wedge.left_to_right = 0.0
@@ -243,6 +245,7 @@ func _ready() -> void:
 	grey.albedo_color = Color(0.56, 0.55, 0.52)
 	grey.roughness = 1.0
 	pebble.material = grey
+	XRay.apply(grey, XRay.stone_pass)  # the carried ones too
 	_pebbles.multimesh.mesh = pebble
 	add_child(_pebbles)
 	add_dwarf_views()
@@ -479,6 +482,7 @@ func add_dwarf_views() -> void:
 		var view := DwarfView.new()
 		view.sim = sim
 		view.index = index
+		view.tint = TerrierSlice.dwarf_color(index)
 		add_child(view)
 		dwarves.append(view)
 		var carried := MeshInstance3D.new()
@@ -824,11 +828,13 @@ func _on_level_changed() -> void:
 
 
 ## Hides what the level cut takes away (props, markers; the dwarf in _process) and fits markers
-## under the cut. Props under the level's floor darken with the depth fade of the floor they
-## stand on (TerrierView.depth_fade_color; cut style B), by an overlay that multiplies what is
-## drawn (the terrain's fade multiplies its colour the same way).
+## under the cut; nothing under the level's floor shows through the terrain (xray.gd). Props under
+## the level's floor darken with the depth fade of the floor they stand on
+## (TerrierView.depth_fade_color; cut style B), by an overlay that multiplies what is drawn (the
+## terrain's fade multiplies its colour the same way).
 func _apply_cut() -> void:
 	var top: float = world.cut_height() if _level_cut() else INF
+	XRay.set_floor(sim.view_level() if _level_cut() else -INF)
 	var fades := [null]
 	if _level_cut():
 		for depth in range(1, 4):

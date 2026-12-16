@@ -1,0 +1,57 @@
+// The see-through pass (xray.gd): what terrain hides of a dwarf (and his ground ring), a stone or
+// an order marker's top, drawn over that terrain as a flat hatched silhouette. A second pass on the object's material, after
+// every opaque object: it draws only where the object is behind what is already drawn (inverted
+// depth test), and only where the stencil is still clear, so never over a dwarf or a stone that
+// shows (their own pass writes the stencil, xray.gd) nor twice on one pixel (it writes it too).
+// The fragment is first moved `margin` towards the camera, so what lies less than that in front
+// (a foot sunk in the floor) does not count as hiding it. The camera is orthographic: every view
+// ray runs along its axis. In level mode, objects under the shown level's floor (`floor_y`) stay
+// hidden, as everything under the floor does.
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, depth_test_inverted, cull_back, shadows_disabled, fog_disabled;
+stencil_mode read, write, compare_greater, 1;
+
+uniform vec4 tint : source_color = vec4(1.0, 0.94, 0.66, 0.8);
+// The object's own colour, when it has one (a dwarf's, set on his meshes): replaces tint's.
+instance uniform vec4 own_tint : source_color = vec4(0.0);
+uniform float margin = 0.12;
+uniform float floor_y = -1e6;
+// Only the faces looking up (an order marker: its sides lie in the blocks around its own).
+uniform bool tops_only = false;
+// Only the light ring of a dwarf's ground marker (dwarf_marker.gdshader, same radii), on its quad.
+uniform bool ring = false;
+
+varying vec3 world_pos;
+varying float origin_y;
+varying float up;
+
+void vertex() {
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	origin_y = MODEL_MATRIX[3].y;
+	up = normalize(mat3(MODEL_MATRIX) * NORMAL).y;
+}
+
+void fragment() {
+	if (origin_y < floor_y - 0.25 || (tops_only && up < 0.9)) {
+		discard;
+	}
+	vec3 toward = normalize(INV_VIEW_MATRIX[2].xyz);
+	vec4 clip = PROJECTION_MATRIX * VIEW_MATRIX * vec4(world_pos + toward * margin, 1.0);
+	DEPTH = clip.z / clip.w;
+	// Shaded by how much the surface faces the camera, so the figure keeps its shape; diagonal
+	// stripes 3 px apart say "behind the wall".
+	float facing = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float stripe = step(0.5, fract((FRAGCOORD.x + FRAGCOORD.y) / 6.0));
+	float alpha = tint.a * mix(0.55, 1.0, stripe);
+	if (ring) {
+		float r = length(UV - 0.5) * 2.0;
+		float aa = fwidth(r) * 1.5;
+		alpha *= smoothstep(0.66 - aa, 0.7 + aa, r) * (1.0 - smoothstep(0.8 - aa, 0.84 + aa, r));
+		facing = 1.0;
+		if (alpha < 0.02) {
+			discard; // the stencil stays clear off the ring
+		}
+	}
+	ALBEDO = (own_tint.a > 0.0 ? own_tint.rgb : tint.rgb) * mix(0.55, 1.0, facing);
+	ALPHA = alpha;
+}

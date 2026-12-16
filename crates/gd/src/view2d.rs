@@ -470,6 +470,12 @@ impl TerrierSlice {
             .collect()
     }
 
+    /// Dwarf `index`'s colour on the map (sRGB), his see-through colour in 3D (xray.gd).
+    #[func]
+    fn dwarf_color(index: i64) -> Color {
+        color(slice::dwarf_color(index.max(0) as usize))
+    }
+
     /// The map legend, one entry per sign: `{glyph: String, fg: Color, bg: Color, name}`.
     #[func]
     fn legend() -> Array<VarDictionary> {

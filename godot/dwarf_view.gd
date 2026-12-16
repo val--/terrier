@@ -30,6 +30,7 @@ const MODEL_PATH := "res://models/dwarf.glb"
 ## climb root paths.
 const CLIPS_PATH := "res://models/dwarf_clips.json"
 const MARKER_SHADER := preload("res://dwarf_marker.gdshader")
+const XRay := preload("res://xray.gd")
 ## Metres from the feet to the top of the helmet. A 1 m block is the scale; a bit over one
 ## block reads better zoomed out, and stays under the trees (about 1.4 m) and in 1-block gaps.
 const HEIGHT := 1.15
@@ -49,6 +50,9 @@ const SIDE_EASE := 10.0
 var sim: TerrierSim
 ## Which sim dwarf this shows.
 var index := 0
+## His own colour (the map's, TerrierSlice.dwarf_color), set by main.gd before this node enters the
+## tree: his see-through silhouette's (xray.gd).
+var tint := Color.WHITE
 ## Pivot at the feet holding the model (or placeholder), not the ground ring: dig_feel.gd scales
 ## it for squash and stretch.
 var body: Node3D
@@ -88,6 +92,13 @@ func _ready() -> void:
 		var placeholder := Props.dwarf()
 		body.add_child(placeholder)
 		_pickaxe = placeholder.get_node("Pickaxe")
+	# Seen through the terrain that hides him (xray.gd), in his colour. The model's materials are
+	# shared by every dwarf: the first one sets them up.
+	for mesh in body.find_children("*", "MeshInstance3D", true, false):
+		for i in mesh.mesh.get_surface_count():
+			XRay.apply(mesh.get_active_material(i), XRay.dwarf_pass)
+		mesh.set_instance_shader_parameter("own_tint", tint)
+	_marker.set_instance_shader_parameter("own_tint", tint)
 	set_activity("idle")
 
 
@@ -158,6 +169,7 @@ func _add_marker() -> void:
 	quad.orientation = PlaneMesh.FACE_Y
 	var m := ShaderMaterial.new()
 	m.shader = MARKER_SHADER
+	m.next_pass = XRay.ring_pass  # its ring seen through the terrain (xray.gd)
 	quad.material = m
 	var marker := MeshInstance3D.new()
 	marker.name = "Marker"

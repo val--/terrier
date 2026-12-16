@@ -26,10 +26,12 @@ pub struct MeshData {
 }
 
 /// How far into the shown level the 3D cutaway cuts, in blocks: the blocks of that level are
-/// walls cut this high, the floor a dwarf walks on below them. Low enough that the iso camera
-/// (35° down) sees the floor of a one-wide tunnel past the cut wall on its side (it hides this
-/// much of the floor's width), high enough that walls still read in relief.
-pub const CUT_HEIGHT: f32 = 0.4;
+/// walls cut this high, the floor a dwarf walks on below them. Full height, so a room's walls
+/// stand as high as the 1 m dwarves; what they hide of the dwarves, the stones and the orders
+/// shows through them (main.gd, `xray.gd`); the floor behind a wall stays hidden (the iso camera,
+/// 35° down, does not see a one-wide tunnel's floor past the wall on its side). Just under 1: at
+/// exactly 1 the caps would lie in the plane of the cut blocks' own tops and fight with them.
+pub const CUT_HEIGHT: f32 = 0.999;
 
 /// (normal, u, v) with u x v = normal, so (o, o+u, o+u+v, o+v) is counter-clockwise from outside.
 const FACES: [([i32; 3], [i32; 3], [i32; 3]); 6] = [
@@ -1613,8 +1615,8 @@ mod tests {
             // The mass's outside (open ground at level 1) is outlined too.
             assert!(covered(3.0 - e, 0.5) && covered(0.5, 3.0 - e));
             assert!(!covered(0.5, 0.5) && !covered(1.5, 0.5 + 2.0 * rim.width));
-            // The ramp is not cut: no contour on it.
-            assert!(!covered(4.0 + CUT_HEIGHT + e, 6.5) && !covered(4.2, 6.5));
+            // The ramp is not cut: no contour on it, low end or high end.
+            assert!(!covered(4.2, 6.5) && !covered(4.8, 6.5));
         }
         // A ramp rising towards a cut block: no contour between them.
         let mut w = world_with(&[Pos::new(3, 1, 3), Pos::new(4, 0, 3)]);
@@ -1635,7 +1637,8 @@ mod tests {
         assert!(!rim_at(4.3, 3.02), "the ramp, not cut, has none");
 
         // Two ramps side by side rising +x, and a cube beside them: no contour on the ramps, and
-        // on the cube only along the ramp's low end.
+        // on the cube only along the ramp's low end, where its slope is under the cut: from x = 3
+        // to 3 + CUT_HEIGHT.
         let mut w = world_with(&[Pos::new(3, 0, 3), Pos::new(3, 0, 4), Pos::new(3, 1, 5)]);
         w.set_ramp(Pos::new(3, 1, 3), BlockKind::Rock, Dir::PlusX);
         w.set_ramp(Pos::new(3, 1, 4), BlockKind::Rock, Dir::PlusX);
@@ -1655,8 +1658,17 @@ mod tests {
         };
         assert!(!at(3.7, 4.0), "between the parallel ramps");
         assert!(at(3.2, 5.02), "the cube's side beside the slope");
-        assert!(
-            !at(3.7, 5.02),
+        // The strips along the cube's side on z = 5 (its east and west sides' strips run from
+        // z = 5 to 6): one, ending where the slope rises above the cut.
+        let beside: Vec<_> = rims
+            .iter()
+            .filter(|r| r.0[1] == 5.0 && r.1[1] < 5.5)
+            .collect();
+        assert_eq!(beside.len(), 1, "{beside:?}");
+        assert_eq!(beside[0].0[0], 3.0);
+        assert_eq!(
+            beside[0].1[0],
+            3.0 + CUT_HEIGHT,
             "the cube's side beside the ramp's high part"
         );
         assert!(!at(3.42, 3.5) && !at(3.42, 4.5), "the ramps are not cut");
@@ -1678,11 +1690,16 @@ mod tests {
         }
         assert!(m.ramps.contains(&1.0));
         // Walls above the cut: the high end on x = 4, the triangle side on z = 3; not on the
-        // open z = 4 side (the chunk mesh has that face), nor on another level.
+        // open z = 4 side (the chunk mesh has that face), nor on another level. They fill what
+        // the cut cubes no longer show, from the cut to the ramp's top (a sliver with the cut
+        // just under the top).
         let walls = build_ramp_walls(&w, 1);
         let y0 = 1.0 + CUT_HEIGHT;
         let normals = &walls.normals;
         assert!(walls.positions.iter().all(|p| p[1] >= y0 && p[1] <= 2.0));
+        let heights = walls.positions.iter().map(|p| p[1]);
+        assert_eq!(heights.clone().fold(f32::MAX, f32::min), y0);
+        assert_eq!(heights.fold(f32::MIN, f32::max), 2.0);
         assert_eq!(walls.positions.len(), 4 + 3);
         assert!(normals.contains(&[1.0, 0.0, 0.0]) && normals.contains(&[0.0, 0.0, -1.0]));
         assert!(!normals.contains(&[0.0, 0.0, 1.0]));

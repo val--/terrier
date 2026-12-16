@@ -268,9 +268,14 @@ The view glides to the level's height on every change. PgUp / PgDn (T / G) step 
 world the first press only turns the cut on at the current level. In follow mode (F) the level
 follows the dwarf; changing it by hand turns follow off.
 
-- The cut is at `l + 0.4` (`mesher::CUT_HEIGHT`), not at the top of the cut blocks: from the
-  isometric camera a cut wall hides a strip of the floor in front of it as deep as the wall
-  stands above that floor, and at `l + 1` a one-wide tunnel's floor was entirely hidden. The
+- The cut is at `l + 0.999` (`mesher::CUT_HEIGHT`): the walls stand full height, as tall as the
+  dwarves (just under 1: at exactly 1 the caps fought with the cut blocks' own tops). From the
+  isometric camera a wall hides the floor behind it (all of a one-wide tunnel's floor); what it
+  hides of a dwarf (his ground ring too), a stone or an order marker's top shows through it as a
+  hatched silhouette, a dwarf in his map colour (`xray.gd`, `xray.gdshader`: a second pass drawn
+  only where the object is hidden, never over a dwarf or a stone that shows). The same goes for
+  any terrain in the whole world (a dwarf in a tunnel shows through the mountain); in level mode
+  what is under the level's floor stays hidden. The floor itself does not show through. The
   level's own ramps are not cut: their low end is on the level's floor and they lead up out of
   it, so they stand whole, up to the level above, uncapped (the chunk meshes flag a ramp's faces
   in UV.y and the cut shader keeps those of the shown level; where a cut cube beside the ramp hid
@@ -296,7 +301,8 @@ B. Every style leaves the whole world (L off) and the 2D map as they are. All of
   grass; a first near black-brown made deep levels, mostly cap, look like mud), and a white
   contour (0.1 block wide, about 2 px) on each cap along every side that borders open space at
   the level, plus a square in a room's inner corner. A cube beside a ramp rising along it gets
-  it only along the ramp's lower 0.4; none towards a ramp's high end. The
+  it only along the ramp's lower `CUT_HEIGHT` (where its slope is under the cut); none towards a
+  ramp's high end. The
   contour is part of the cap mesh, lifted 0.003 over the caps (`mesher::RIM_LIFT`), so caps stay
   one draw call. Their material is the chunks' plain one receiving no shadow: nothing above the
   cut is left to cast one, and the caps' own shadow banded them across the screen at a shadow

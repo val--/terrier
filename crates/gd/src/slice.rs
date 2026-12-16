@@ -154,9 +154,7 @@ pub fn glyph(cell: Cell) -> Glyph {
             }),
             color,
         ),
-        (None, Some(Thing::Dwarf(i))) => {
-            ('☺', scale(DWARVES[i % DWARVES.len()], dwarf_share(below)))
-        }
+        (None, Some(Thing::Dwarf(i))) => ('☺', scale(dwarf_color(i), dwarf_share(below))),
         (None, thing) => {
             let (ch, fg) = match thing {
                 Some(Thing::Object(ObjectKind::Tree)) => {
@@ -205,6 +203,11 @@ pub fn taken(sim: &Sim, level: i32) -> BTreeSet<(i32, i32)> {
         .map(|(_, h)| h.from)
         .filter(|&p| visible_depth(world, level, p).is_some());
     digs.chain(stones).map(|p| (p.x, p.z)).collect()
+}
+
+/// Dwarf `index`'s own colour (`DWARVES`), on the map and in the 3D view's see-through.
+pub fn dwarf_color(index: usize) -> Rgb {
+    DWARVES[index % DWARVES.len()]
 }
 
 /// An item's sign and colour, `below` levels under the viewed one: lying on the ground, or small
