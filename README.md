@@ -152,11 +152,11 @@ A prototype for the player to try, not the final interface: play on the map only
 view beside it to look at. The map takes every tool; the 3D view shows the same place, in one of
 three states, V going from one to the next:
 
-- small inset (the start): the map fills the screen, the 3D view a quarter of its width in the
-  top right corner;
+- small inset (the start): the map fills the screen, the 3D view a third of its width in the
+  top right corner (`INSET_SMALL_WIDTH`; its zoom is in metres, so it frames the same ground as
+  before, larger);
 - split: the map in the left half, the 3D view in the right half, full height, a thin line
-  between them; neither covers the other; the legend is hidden there (K shows it, for the split
-  only), and the 3D view is zoomed out to show about the ground of the map half;
+  between them; neither covers the other, and the 3D view is zoomed out to show about the ground of the map half;
 - hidden: the map alone.
 
 Tab: the old full-screen 3D view with its tools and picking, to compare; Tab again: back to the
@@ -184,10 +184,10 @@ full-screen views, no 3D beside the map).
   all of it inside the map's part of the screen: the help top left, wrapped clear of the small
   inset; the level line under it, then the F3 readout; the tool bar bottom left; the message bottom
   centre; the journal bottom right, lifted above the tool bar when there is no room beside it (the
-  split at 1280 x 720); the legend bottom left above the tool bar. The legend is off in the split by default (K turns it
-  on there; the choice for the other states comes back on leaving), and left out while it
-  would cover another part (the F3 readout, or the lifted journal at 1280 x 720 in the split: K
-  then says there is no room); at 1846 x 1160 it fits in every state. The shots
+  split at 1280 x 720); the legend bottom left above the tool bar. The legend is off at the
+  start, in every state (K shows and hides it, whatever V does; the old layout keeps it on), and
+  left out while it would cover another part (the F3 readout, or the lifted journal at 1280 x 720
+  in the split: K then says there is no room); at 1846 x 1160 it fits in every state. The shots
   (`shots/map_first.gd`) fail when two parts overlap or one covers the 3D view.
 - The 3D view is a `SubViewport` sharing the main scene's 3D world, with its own camera copied from
   the rig's just before each draw (`main.gd`, `map_first`); the 3D tool and picking code is
@@ -630,7 +630,7 @@ blinking cells. Last the map-first layout
 the old layout): the small inset top right (`40a`), a map hover and a map dig drag with their
 boxes in the inset (`40b`, `40c`) and the orders' markers (`40d`), the split with a hover
 (`40e`) and a drag (`40f`) shown in 3D, the drag released over the 3D half dropped, a level down
-followed by the 3D cut (`40g`), the map alone (`40h`), without its legend (`40i`), the small inset
+followed by the 3D cut (`40g`), the map alone (`40h`), with its legend (`40i`), the small inset
 back, lively map, F3 on (`40j`), Tab to the full-screen 3D view (`40k`), and a north-south chat in
 the split's map half by the 3D half (`40l`); it fails when two parts of the HUD overlap or one
 covers the 3D view, the 3D view takes a hover, an order or the map's zoom, does not follow the

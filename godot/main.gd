@@ -34,7 +34,7 @@ const INSET_SMALL := 1
 const INSET_SPLIT := 2
 ## The small inset's width, a share of the view's width; its height keeps the view's aspect, so a
 ## zoom frames the same as full screen.
-const INSET_SMALL_WIDTH := 0.25
+const INSET_SMALL_WIDTH := 1.0 / 3.0
 ## How fast the inset's view closes on the map's centre, per second (exponential, as follow mode).
 const INSET_TRACK_RATE := 10.0
 ## The split's first 3D zoom shows this much more ground than the map half, never less.
@@ -99,6 +99,7 @@ var gauge: LevelGauge
 ## The 2D map's legend, while the map is shown and `legend_on` (K), where _layout_hud puts it
 ## (_build_map_legend).
 var map_legend: PanelContainer
+## Off at the start of the map-first layout, on in the old one.
 var legend_on := true
 ## The F3 readout (perf_overlay.gd), placed by _layout_hud.
 var perf: CanvasLayer
@@ -148,11 +149,9 @@ var _items_key := []
 var map_first := true
 ## The 3D view's state (INSET_HIDDEN, INSET_SMALL, INSET_SPLIT); V steps through them.
 var inset_size := INSET_SMALL
-## The rig's zoom in the small inset and in the split, kept apart (NAN: not chosen yet), and the
-## legend's state before the split hid it (_swap_inset_state).
+## The rig's zoom in the small inset and in the split, kept apart (NAN: not chosen yet).
 var _inset_zoom := NAN
 var _split_zoom := NAN
-var _legend_before_split := true
 ## The 3D view's frame (in the split, its left border is the divider), the SubViewport drawing the
 ## main scene's 3D world in it, and its camera, a copy of the rig's made just before each draw
 ## (_sync_inset_camera).
@@ -175,6 +174,7 @@ func _ready() -> void:
 	# The shots and the benches start in the old layout (some switch to map first themselves).
 	map_first = not (filming or Array(OS.get_cmdline_user_args()).any(
 		func(a): return a.begins_with("--bench") or a == "--old-layout"))
+	legend_on = not map_first  # the map-first layout starts without the legend (K shows it)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--dwarves="):
 			dwarf_count = arg.trim_prefix("--dwarves=").to_int()
@@ -594,19 +594,15 @@ func set_inset(size: int) -> void:
 
 
 ## What a change of the 3D view's state keeps apart: the zoom of the small inset and of the split
-## (the rig's zoom is one; each state gets back its own), and the legend, hidden in the split
-## whatever it was (K shows it there) and back as it was on leaving it.
+## (the rig's zoom is one; each state gets back its own).
 func _swap_inset_state(was: int, now: int) -> void:
 	if was == INSET_SMALL:
 		_inset_zoom = rig.camera.size
 	elif was == INSET_SPLIT:
 		_split_zoom = rig.camera.size
-		legend_on = _legend_before_split
 	if now == INSET_SMALL and not is_nan(_inset_zoom):
 		rig.set_zoom(_inset_zoom)
 	elif now == INSET_SPLIT:
-		_legend_before_split = legend_on
-		legend_on = false
 		# Chosen by the player before, else the ground of the map half (same shape as the 3D half,
 		# so the same height in metres: a cell is a metre), a little more, within the rig's limits.
 		rig.set_zoom(_split_zoom if not is_nan(_split_zoom)
