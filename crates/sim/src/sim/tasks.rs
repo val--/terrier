@@ -270,6 +270,16 @@ impl Sim {
         self.designations().map(|(p, _)| p)
     }
 
+    /// The blocks of every task a dwarf has taken (as `designations` lists them), each with the
+    /// index of that dwarf, from when he takes it until it is done, failed or released.
+    pub fn taken_blocks(&self) -> impl Iterator<Item = (Pos, usize)> + '_ {
+        (self.dwarves.iter().enumerate())
+            .filter_map(|(i, d)| Some((i, d.job.as_ref().and_then(Job::dig)?)))
+            .flat_map(move |(i, j)| {
+                (order_blocks(&self.world, j.target, j.kind).into_iter()).map(move |p| (p, i))
+            })
+    }
+
     /// Checks a dig order without giving it.
     pub fn check_dig(&self, target: Pos) -> Result<(), DigError> {
         self.check_order(target, OrderKind::Dig)

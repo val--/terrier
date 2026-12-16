@@ -6,7 +6,8 @@
 //! (`TerrierSim.view_level`, shared with the 3D cutaway).
 //! In the lively look (`lively`, on by default; F6 in main.gd) dwarves glide, hop and squash, dig
 //! hits spark, a found cavern shows in a wave (lively.rs keeps that state), and bright things
-//! glow: soft additive sprites on a canvas item over the map. With `scanlines` (F7) a shader adds
+//! glow: soft additive sprites on a canvas item over the map. In both looks a target a dwarf
+//! has taken blinks (`slice::taken`, `lively::blink`). With `scanlines` (F7) a shader adds
 //! scanlines and a vignette over the view. Off (the plain look), the map is drawn as before.
 //! Node units: one cell is `CELL_PX` units, x to the right, z downward.
 
@@ -87,6 +88,10 @@ pub struct TerrierSlice {
     /// Microseconds the last `draw` took, for the F3 readout.
     #[var]
     draw_usec: i64,
+    /// Seconds of game time (stopped with `Engine.time_scale` 0) the taken targets' blink is at
+    /// (`lively::blink`); the shots set it to catch a phase.
+    #[var]
+    blink_clock: f64,
     /// The lively look's effects, and the seconds of the frame they are drawn for.
     fx: Lively,
     dt: f32,
@@ -120,6 +125,7 @@ impl INode2D for TerrierSlice {
             scanlines: false,
             view_rect: Rect2::default(),
             draw_usec: 0,
+            blink_clock: 0.0,
             fx: Lively::default(),
             dt: 0.0,
             glow: Rid::Invalid,
@@ -164,6 +170,7 @@ impl INode2D for TerrierSlice {
 
     fn process(&mut self, delta: f64) {
         self.dt = delta as f32;
+        self.blink_clock += delta;
         // Dwarves and orders change every tick; the terrain layer is kept.
         if self.base().is_visible_in_tree() {
             self.base_mut().queue_redraw();
@@ -212,22 +219,26 @@ impl INode2D for TerrierSlice {
         // Items on the ground (loose or stacked), an order's orange under them: over the terrain,
         // under the dwarves. With more than one there, how many, small in the cell's bottom right
         // corner.
+        // A target a dwarf has taken blinks (the queued block, the stone he fetches): drawn here
+        // each frame anyway, so the blink costs no repaint of the terrain layer.
         let items = slice::shown_items(world, level, bridge.sim().items_on_ground());
         let lying = |x, z| items.get(&(x, z)).map(|&(kind, _)| Thing::Item(kind));
+        let taken = slice::taken(bridge.sim(), level);
+        let k = lively::blink(self.blink_clock, lively);
+        let look = |c: Cell, x, z| {
+            if taken.contains(&(x, z)) {
+                slice::blink(c, k)
+            } else {
+                slice::glyph(c)
+            }
+        };
         for &(x, z) in &orders {
-            put(
-                &mut rs,
-                item,
-                &font,
-                origin,
-                x,
-                z,
-                slice::glyph(cell(x, z, lying(x, z), true)),
-            );
+            let g = look(cell(x, z, lying(x, z), true), x, z);
+            put(&mut rs, item, &font, origin, x, z, g);
         }
         for (&(x, z), &(kind, n)) in &items {
             let ordered = orders.contains(&(x, z));
-            let g = slice::glyph(cell(x, z, Some(Thing::Item(kind)), ordered));
+            let g = look(cell(x, z, Some(Thing::Item(kind)), ordered), x, z);
             if !ordered {
                 put(&mut rs, item, &font, origin, x, z, g);
             }
@@ -446,6 +457,17 @@ impl TerrierSlice {
             ("waves", (waves as i64).to_variant()),
             ("signs_over", over.to_variant()),
         ])
+    }
+
+    /// The cells (x, z) blinking now on the shown level: targets dwarves have taken
+    /// (`slice::taken`).
+    #[func]
+    fn taken_cells(&self) -> Array<Vector2i> {
+        let bridge = self.sim.bind();
+        slice::taken(bridge.sim(), bridge.view_level())
+            .into_iter()
+            .map(|(x, z)| Vector2i::new(x, z))
+            .collect()
     }
 
     /// The map legend, one entry per sign: `{glyph: String, fg: Color, bg: Color, name}`.

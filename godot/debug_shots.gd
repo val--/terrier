@@ -18,8 +18,9 @@ extends Node
 ## look, comparable with the shots from before the lively look. Last the items (items.gd, 33 to
 ## 36): stones left by digs, a stockpile laid out, a stone hauled there and stacked. Last an area
 ## ordered by dragging the dig tool, on the map and in 3D, and 4 dwarves digging it (area.gd, 37
-## to 39). Last the map-first layout's 3D inset (map_first.gd, 40). With `--lively-only`, only
-## lively.gd; with `--items-only`, only items.gd; with `--area-only`, only area.gd; with
+## to 39). Then the blink of what a dwarf has taken (blink.gd, 42). Last the map-first layout's
+## 3D inset (map_first.gd, 40). With `--lively-only`, only lively.gd; with `--items-only`, only
+## items.gd; with `--area-only`, only area.gd; with `--blink-only`, only blink.gd; with
 ## `--map-first-only`, only map_first.gd; with `--big-world-only`, only big_world.gd (41), for a
 ## world started larger with `--world`. Every scenario before map_first.gd runs in the old layout
 ## (main.gd starts the shots there).
@@ -93,6 +94,7 @@ func _run() -> void:
 		scenarios.append(load("res://shots/lively.gd"))  # new games, the map's lively look
 		scenarios.append(load("res://shots/items.gd"))  # a new game: stones
 		scenarios.append(load("res://shots/area.gd"))  # 4 dwarves on a dragged area
+		scenarios.append(load("res://shots/blink.gd"))  # 2 dwarves: what they took blinks
 		scenarios.append(load("res://shots/map_first.gd"))  # a new game: the map-first layout
 	if "--lively-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/lively.gd")]
@@ -104,6 +106,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/map_first.gd")]
 	if "--big-world-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/big_world.gd")]
+	if "--blink-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/blink.gd")]
 	main.sim.set_free_time(false)
 	main.slice.lively = false  # the plain map, until lively.gd
 	for scenario in scenarios:

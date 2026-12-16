@@ -111,6 +111,7 @@ one); K hides it and shows it again.
 | `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, a small light digit on a dark plate in the cell's bottom right corner (`+` past 9); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
 | blank, black | unknown to the colony |
 | orange background | a queued order on the block the cell shows; its glyph stays on top (blank on a block still unknown, ordered by a drag into the rock) |
+| blinking | a target a dwarf has taken and walks to: the orange cell of the block he goes to dig, or the `▪` of the stone he goes to haul. It fades to 45 % of its brightness and back, a smooth pulse once a second in the lively look, on and dim every 1.4 s in the plain one, every such cell in phase; it stops when he starts digging (the hit flash takes over), picks the stone up, or drops the task. The stockpile place a hauler is bound for does not blink |
 | mauve background | a stockpile cell on this level (its floor sign, or its stack's `▪` and count, on top); stockpile cells further down are not marked |
 
 - One table decides each cell's character and colours (`slice::glyph` in
@@ -137,6 +138,13 @@ one); K hides it and shows it again.
   dwarves and the hover are drawn over it each frame
   (`cargo test --release -p terrier-gd map_paint_timing -- --ignored --nocapture`, see
   "Performance").
+- The blink (table above) is drawn in that per-frame pass, so it repaints nothing more: which
+  cells blink is `slice::taken` (from `Sim::taken_blocks` and the haulers' jobs), how deep
+  `slice::TAKEN_DIM`, the rhythm `lively::blink` from the map's clock (`TerrierSlice.blink_clock`,
+  game time). Measured with `--world=128 --dwarves=50` and 410 queued orders, 23 to 30 of them
+  taken (16 Dec 2026, xvfb, llvmpipe, debug build): the map's draw time stays within the
+  run-to-run spread (plain about 0.46 to 0.65 ms, lively 0.67 to 0.76 ms, median, before and
+  after alike). The 3D view's order markers do not pulse. Shots: `--blink-only` (`shots/blink.gd`).
 
 ### Map first (prototype)
 
@@ -599,7 +607,13 @@ line, shot mid-drag, along the mountain's tall west face: at its foot with Dig d
 bottom row with Dig drifting half a block up the face (`39d`), on it past the face's end over open
 meadow, the box on the 4 rock blocks only (`39e`), from it over open meadow only, "nothing to dig
 here" and no order (`39f`), then over the meadow where it dips (`39g`); each fails unless its
-orders stay on the row, and the HUD's line and the orders given match. Last the map-first layout
+orders stay on the row, and the HUD's line and the orders given match. Then the blink of what a
+dwarf has taken (`shots/blink.gd`, `42*.png`; `--blink-only` runs it alone), a new game with 2
+dwarves, time stopped while they walk: a room ordered into the mountain's west face, the taken
+blocks on and dim in the plain look (`42a`, `42b`) and at the top and bottom of the lively pulse
+with the scanlines (`42c`, `42d`); then the room dug, a stockpile laid out, the stone a hauler
+walks to on and dim (`42e`, `42f`); each pair fails unless its images differ, and only in the
+blinking cells. Last the map-first layout
 (`shots/map_first.gd`, `40*.png`; `--map-first-only` runs it alone; every scenario before it runs in
 the old layout): the small inset top right (`40a`), a map hover and a map dig drag with their
 boxes in the inset (`40b`, `40c`) and the orders' markers (`40d`), the split with a hover

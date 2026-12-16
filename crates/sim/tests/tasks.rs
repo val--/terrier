@@ -163,8 +163,13 @@ fn a_dwarf_who_can_no_longer_reach_his_task_releases_it() {
     let mut sim = Sim::with_world(1, island_world(), &[Pos::new(9, 3, 2), Pos::new(14, 3, 9)]);
     sim.set_free_time(false);
     let order = sim.order_dig(Pos::new(12, 2, 2)).unwrap();
+    assert_eq!(sim.taken_blocks().count(), 0, "queued, not taken yet");
     sim.tick();
     assert_eq!(sim.reserved_by(order), Some(DwarfId(0)));
+    assert_eq!(
+        sim.taken_blocks().collect::<Vec<_>>(),
+        vec![(Pos::new(12, 2, 2), 0)]
+    );
     // He finds himself on the island mid-walk (through a save edit: the trap rule keeps it from
     // happening in play).
     let mut json: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
@@ -177,9 +182,15 @@ fn a_dwarf_who_can_no_longer_reach_his_task_releases_it() {
         dwarf: DwarfId(0)
     }));
     assert_eq!(sim.reserved_by(order), None);
+    assert_eq!(sim.taken_blocks().count(), 0, "released, not taken");
     assert_eq!(sim.tasks().len(), 1, "the task stays");
     assert_eq!(started(&sim.tick().events), vec![(order, DwarfId(1))]);
+    assert_eq!(
+        sim.taken_blocks().collect::<Vec<_>>(),
+        vec![(Pos::new(12, 2, 2), 1)]
+    );
     run_until_done(&mut sim, 400);
+    assert_eq!(sim.taken_blocks().count(), 0, "done");
 }
 
 #[test]

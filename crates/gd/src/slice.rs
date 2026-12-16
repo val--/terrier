@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use terrier_sim::{BlockKind, ItemKind, Known, ObjectKind, Pos, World};
+use terrier_sim::{Activity, BlockKind, ItemKind, Known, ObjectKind, Pos, Sim, World};
 
 /// Map units per cell.
 pub const CELL_PX: usize = 8;
@@ -65,6 +65,10 @@ const COUNT_PLATE: Rgb = [12, 10, 14];
 /// Queued orders: the only orange on the map.
 const ORDER_BG: Rgb = [205, 100, 20];
 const ORDER_FG: Rgb = [24, 10, 0];
+/// A target a dwarf has taken (`taken`) blinks between its colours and this share of their
+/// brightness (`blink`), in both looks; its rhythm is `lively::BLINK_PERIOD` and
+/// `BLINK_PLAIN_PERIOD`.
+const TAKEN_DIM: f32 = 0.45;
 /// One bright colour per dwarf, by index, repeating past the last.
 const DWARVES: [Rgb; 6] = [
     [255, 80, 80],
@@ -169,6 +173,38 @@ pub fn glyph(cell: Cell) -> Glyph {
         }
     };
     Glyph { ch, fg, bg }
+}
+
+/// A taken cell's glyph `k` of the way into its blink (0 as `glyph` draws it, 1 the dimmest):
+/// what marks it fades towards `TAKEN_DIM` of its brightness, an order's orange fill and the
+/// sign on it, else the sign of the stone lying there.
+pub fn blink(cell: Cell, k: f32) -> Glyph {
+    let g = glyph(cell);
+    let share = 1.0 - (1.0 - TAKEN_DIM) * k.clamp(0.0, 1.0);
+    Glyph {
+        fg: scale(g.fg, share),
+        bg: if cell.order { scale(g.bg, share) } else { g.bg },
+        ..g
+    }
+}
+
+/// The columns (x, z) of `level` whose target a dwarf has taken and is on his way to; they blink
+/// on the map. The queued block a cell shows (`seen_block`) of a task a dwarf took, until he
+/// starts digging it (the hit flash takes over: dig_feel.gd), and the cell of a loose stone a
+/// hauler walks to (`visible_depth`), until he picks it up or lets it be (one under his feet he
+/// picks up as he takes the haul). A haul's place in a stockpile stack does not blink.
+pub fn taken(sim: &Sim, level: i32) -> BTreeSet<(i32, i32)> {
+    let (world, dwarves) = (sim.world(), sim.dwarves());
+    let digs = (sim.taken_blocks())
+        .filter(|&(_, i)| dwarves[i].activity() != Activity::Digging)
+        .map(|(p, _)| p)
+        .filter(|p| seen_block(world, level, p.x, p.z) == Some(*p));
+    let stones = (dwarves.iter())
+        .filter_map(|d| Some((d.pos, d.haul_job()?)))
+        .filter(|&(at, h)| !h.carrying && h.from != at)
+        .map(|(_, h)| h.from)
+        .filter(|&p| visible_depth(world, level, p).is_some());
+    digs.chain(stones).map(|p| (p.x, p.z)).collect()
 }
 
 /// An item's sign and colour, `below` levels under the viewed one: lying on the ground, or small
@@ -456,6 +492,16 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
     ]
     .into_iter()
     .map(|(c, name)| (glyph(c), name))
+    .chain([(
+        blink(
+            Cell {
+                order: true,
+                ..cell(at(BlockKind::Rock, 0, false), None)
+            },
+            1.0,
+        ),
+        "blinking: a dwarf is on his way to it",
+    )])
     .collect()
 }
 
@@ -798,7 +844,7 @@ mod tests {
     fn the_legend_lists_each_sign_once() {
         let legend = legend();
         let chars: String = legend.iter().map(|(g, _)| g.ch).collect();
-        assert_eq!(chars, "##..,▲▼.☺♣•▪. #");
+        assert_eq!(chars, "##..,▲▼.☺♣•▪. ##");
         let floor = legend
             .iter()
             .find(|(_, n)| *n == "dirt floor on this level")
@@ -822,7 +868,160 @@ mod tests {
             OPEN_BG,
             "no fill"
         );
-        assert_eq!(legend.last().unwrap().0.bg, ORDER_BG);
+        let [.., queued, taken] = legend.as_slice() else {
+            unreachable!("more than two signs")
+        };
+        assert_eq!(queued.0.bg, ORDER_BG);
+        assert_eq!(
+            taken.0.bg,
+            scale(ORDER_BG, TAKEN_DIM),
+            "the blink at its dimmest"
+        );
+    }
+
+    #[test]
+    fn a_taken_cell_blinks_what_marks_it_and_keeps_the_rest() {
+        let k0 = |c: Cell| blink(c, 0.0);
+        let ordered = |c: Cell| Cell { order: true, ..c };
+        let wall = ordered(on(BlockKind::Rock, 0, false));
+        let unknown = ordered(Cell::default());
+        let low_floor = ordered(on(BlockKind::Dirt, 3, false));
+        let stone = |depth| Cell {
+            thing: Some(Thing::Item(ItemKind::Stone)),
+            ..on(BlockKind::Rock, depth, false)
+        };
+        for c in [wall, unknown, low_floor, stone(1), stone(4)] {
+            assert_eq!(k0(c), glyph(c), "as drawn at the start of its blink");
+            assert_eq!(blink(c, 2.0), blink(c, 1.0), "never dimmer than TAKEN_DIM");
+        }
+        for c in [wall, unknown, low_floor] {
+            let (lit, dim) = (glyph(c), blink(c, 1.0));
+            assert_eq!(dim.bg, scale(ORDER_BG, TAKEN_DIM), "the orange fill dims");
+            assert_eq!(dim.ch, lit.ch);
+            assert!(
+                luma(dim.bg) > luma(UNKNOWN_BG) + 60,
+                "still an order, over black"
+            );
+            assert!(
+                luma(blink(c, 0.5).bg) < luma(lit.bg),
+                "a pulse goes through between"
+            );
+        }
+        for depth in [1, 4] {
+            let (lit, dim) = (glyph(stone(depth)), blink(stone(depth), 1.0));
+            assert_eq!(dim.bg, lit.bg, "a stone's floor stays");
+            assert_eq!(dim.fg, scale(lit.fg, TAKEN_DIM), "its sign dims");
+        }
+    }
+
+    /// Flat dirt ground at y = 1 (dwarves stand at y = 2), with rock walls at `walls` on level 2.
+    fn dug_sim(walls: &[(i32, i32)], dwarf: Pos) -> Sim {
+        let mut w = world(&[]);
+        for z in 0..8 {
+            for x in 0..8 {
+                w.set(Pos::new(x, 1, z), BlockKind::Dirt);
+            }
+        }
+        for &(x, z) in walls {
+            w.set(Pos::new(x, 2, z), BlockKind::Rock);
+        }
+        let mut sim = Sim::with_world(1, w, &[dwarf]);
+        sim.set_free_time(false);
+        sim
+    }
+
+    /// Ticks until `done`, at most `max` ticks.
+    fn tick_until(sim: &mut Sim, max: u32, done: impl Fn(&Sim) -> bool) {
+        for _ in 0..max {
+            if done(sim) {
+                return;
+            }
+            sim.tick();
+        }
+        panic!("not reached in {max} ticks");
+    }
+
+    #[test]
+    fn a_taken_dig_target_blinks_until_its_dwarf_digs_it_and_a_waiting_one_does_not() {
+        let mut sim = dug_sim(&[(5, 3), (6, 6)], Pos::new(1, 2, 3));
+        let (near, far) = (Pos::new(5, 2, 3), Pos::new(6, 2, 6));
+        sim.order_dig(near).unwrap();
+        sim.order_dig(far).unwrap();
+        assert_eq!(taken(&sim, 2), BTreeSet::new(), "queued, nobody on his way");
+        sim.tick();
+        assert_eq!(
+            taken(&sim, 2),
+            BTreeSet::from([(5, 3)]),
+            "the far one waits"
+        );
+        assert_eq!(
+            taken(&sim, 3),
+            taken(&sim, 2),
+            "where its orange shows: its top, a level up"
+        );
+        assert_eq!(
+            taken(&sim, 1),
+            BTreeSet::new(),
+            "level 1 shows the ground under it"
+        );
+        tick_until(&mut sim, 200, |s| {
+            s.dwarves()[0].activity() == Activity::Digging
+        });
+        assert_eq!(
+            taken(&sim, 2),
+            BTreeSet::new(),
+            "digging: the hit flash takes over"
+        );
+        tick_until(&mut sim, 500, |s| s.world().is_air(near));
+        tick_until(&mut sim, 5, |s| s.dwarves()[0].job_target() == Some(far));
+        assert_eq!(
+            taken(&sim, 2),
+            BTreeSet::from([(6, 6)]),
+            "dug: on to the next"
+        );
+        tick_until(&mut sim, 900, |s| s.tasks().is_empty());
+        assert_eq!(taken(&sim, 2), BTreeSet::new());
+    }
+
+    #[test]
+    fn a_stone_a_hauler_walks_to_blinks_until_he_picks_it_up_or_lets_it_be() {
+        // Two rock walls dug: a stone at each digger's spot, then a stockpile in the corner.
+        let mut sim = dug_sim(&[(5, 1), (5, 6)], Pos::new(3, 2, 3));
+        sim.order_dig(Pos::new(5, 2, 1)).unwrap();
+        sim.order_dig(Pos::new(5, 2, 6)).unwrap();
+        tick_until(&mut sim, 1500, |s| s.tasks().is_empty());
+        let stones: Vec<Pos> = sim.loose_items().map(|(p, _, _)| p).collect();
+        assert_eq!(stones.len(), 2, "{stones:?}");
+        let pile = (Pos::new(0, 2, 0), Pos::new(1, 2, 7));
+        let for_haul = |sim: &mut Sim| {
+            sim.designate_stockpile(pile.0, pile.1).unwrap();
+            // He hauls the stone under his feet first (picked up at once: it never blinks), then
+            // walks back for the other.
+            tick_until(sim, 400, |s| !taken(s, 2).is_empty());
+            let d = &sim.dwarves()[0];
+            let fetched = d.haul_job().expect("a haul").from;
+            assert_ne!(d.pos, fetched, "on his way to it");
+            assert_eq!(taken(sim, 2), BTreeSet::from([(fetched.x, fetched.z)]));
+            fetched
+        };
+        let mut lets_be = sim.clone();
+        for_haul(&mut sim);
+        tick_until(&mut sim, 400, |s| s.dwarves()[0].carrying().is_some());
+        assert_eq!(
+            taken(&sim, 2),
+            BTreeSet::new(),
+            "picked up: it goes with him"
+        );
+        // The stockpile taken out while he walks to the stone: he lets it be.
+        let fetched = for_haul(&mut lets_be);
+        lets_be.remove_stockpile(pile.0, pile.1);
+        lets_be.tick();
+        assert!(lets_be.dwarves()[0].haul_job().is_none());
+        assert_eq!(
+            taken(&lets_be, 2),
+            BTreeSet::new(),
+            "let be, at {fetched:?}"
+        );
     }
 
     #[test]

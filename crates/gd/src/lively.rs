@@ -136,6 +136,28 @@ const WAVE_MIN_SPEED: f32 = 6.0;
 const WAVE_FLASH: f32 = 0.25;
 pub const WAVE_FLASH_ALPHA: f32 = 0.5;
 
+// --- Taken targets ----------------------------------------------------------------------------
+/// A target a dwarf has taken (`slice::taken`) blinks (how deep: `slice::TAKEN_DIM`). In the
+/// lively look a smooth pulse, BLINK_PERIOD seconds a cycle; in the plain look on, then dim,
+/// BLINK_PLAIN_PERIOD seconds a cycle. Every taken cell in phase, from the map's one clock: a
+/// room being dug by several dwarves pulses as one, and reads as one signal, not a twinkle.
+pub const BLINK_PERIOD: f64 = 1.0;
+pub const BLINK_PLAIN_PERIOD: f64 = 1.4;
+
+/// How far into its blink a taken target is at `t` seconds of the map's blink clock: 0 as drawn,
+/// 1 the dimmest (`slice::blink`). Lively: a cosine from 0 at the start of each cycle to 1
+/// halfway; plain: 0 for the first half of each cycle, 1 for the second.
+pub fn blink(t: f64, lively: bool) -> f32 {
+    if lively {
+        let phase = (t / BLINK_PERIOD).rem_euclid(1.0) as f32;
+        (1.0 - (TAU * phase).cos()) / 2.0
+    } else if (t / BLINK_PLAIN_PERIOD).rem_euclid(1.0) < 0.5 {
+        0.0
+    } else {
+        1.0
+    }
+}
+
 /// What the map shows of one dwarf this frame, read from the sim.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DwarfNow {
@@ -758,6 +780,33 @@ mod tests {
     use super::*;
 
     const DT: f32 = 1.0 / 60.0;
+
+    #[test]
+    fn a_taken_target_pulses_smoothly_when_lively_and_blinks_on_and_off_when_plain() {
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        let p = BLINK_PERIOD;
+        assert!(
+            close(blink(0.0, true), 0.0) && close(blink(p, true), 0.0),
+            "as drawn"
+        );
+        assert!(close(blink(p / 2.0, true), 1.0), "dimmest halfway");
+        assert!(close(blink(p / 4.0, true), 0.5) && close(blink(-p / 4.0, true), 0.5));
+        assert!((0..100).all(|i| {
+            let t = i as f64 * p / 100.0;
+            (blink(t + p / 100.0, true) - blink(t, true)).abs() < 0.04
+        }));
+        let q = BLINK_PLAIN_PERIOD;
+        assert!(q > p, "calmer than the pulse");
+        for (t, k) in [
+            (0.0, 0.0),
+            (q * 0.49, 0.0),
+            (q * 0.51, 1.0),
+            (q * 0.99, 1.0),
+            (q, 0.0),
+        ] {
+            assert_eq!(blink(t, false), k, "t = {t}");
+        }
+    }
 
     fn standing(at: [f32; 2]) -> DwarfNow {
         DwarfNow {
