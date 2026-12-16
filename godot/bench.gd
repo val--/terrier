@@ -38,17 +38,17 @@ const CONFIGS := [
 	["defaults again", {}],  # drift check (heat, clocks) against the first line
 ]
 const FILTERS := ["hard", "very low", "low", "medium", "high", "ultra"]
-## [name, map first, map shown, inset size (main.set_inset), a lever on the inset: its 3D `scale`,
-## or drawn `every` n-th frame]. The map in its lively look.
+## [name, map first, map shown, 3D view state (main.set_inset: 1 small inset, 2 split), a lever on
+## the 3D view: its 3D `scale`, or drawn `every` n-th frame]. The map in its lively look.
 const LAYOUTS := [
 	["old 3D", false, false, 0, {}],
 	["old map", false, true, 0, {}],
 	["map + small inset", true, true, 1, {}],
-	["map + large inset", true, true, 2, {}],
+	["map + split", true, true, 2, {}],
 	["small, 3D scale 0.5", true, true, 1, {scale = 0.5}],
-	["large, 3D scale 0.5", true, true, 2, {scale = 0.5}],
+	["split, 3D scale 0.5", true, true, 2, {scale = 0.5}],
 	["small, every 2nd frame", true, true, 1, {every = 2}],
-	["large, every 2nd frame", true, true, 2, {every = 2}],
+	["split, every 2nd frame", true, true, 2, {every = 2}],
 	["old 3D again", false, false, 0, {}],  # drift check against the first line
 ]
 

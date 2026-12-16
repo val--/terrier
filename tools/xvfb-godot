@@ -5,6 +5,9 @@
 # libwayland then tries "wayland-0").
 # Usage: tools/xvfb-godot [godot args...]
 #   tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots"
+# XVFB_SCREEN sets the virtual screen (1280x720x24 by default); a larger window (Godot's
+# --resolution) needs a screen as large, or the shots' pointer is held inside the screen:
+#   XVFB_SCREEN=1846x1160x24 tools/xvfb-godot --path godot --resolution 1846x1160 -- --shots=...
 set -eu
-exec env WAYLAND_DISPLAY=terrier-no-wayland xvfb-run -a -s "-screen 0 1280x720x24" \
+exec env WAYLAND_DISPLAY=terrier-no-wayland xvfb-run -a -s "-screen 0 ${XVFB_SCREEN:-1280x720x24}" \
 	"${GODOT:-godot}" --display-driver x11 "$@"

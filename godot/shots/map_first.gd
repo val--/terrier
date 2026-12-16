@@ -1,16 +1,21 @@
 extends RefCounted
-## Shots 40a to 40h, the map-first layout (a prototype, main.map_first; `--map-first-only` runs it
+## Shots 40a to 40l, the map-first layout (a prototype, main.map_first; `--map-first-only` runs it
 ## alone), last of the run, on a new game of the seed-42 world with 4 dwarves, free time off, on
-## the dwarves' level, the map on the meadow west of the mountain. The small inset (40a), the wheel
-## over it zooming the inset only and a click on it ordering nothing; a map hover on the mountain's
-## west face, its box in the inset (40b); a dig drag on the meadow, mid-drag with its box in the
-## inset (40c), then the orders' markers there (40d); V to the large inset with the hover (40e);
-## a level down on the map, the inset's cut following (40f); the map panned, the inset gliding
-## after it without overshoot; V to hidden (the 3D view not drawn) and back to small, in the
-## lively look, the hover and the F3 readout on (40g); a middle drag over the inset panning the map,
-## Q over it turning the 3D camera, not the level; Tab to the full-screen 3D view with its tools
-## (40h) and back. Each shot fails when the inset touches the help, level line, legend, tool bar,
-## journal or message.
+## the dwarves' level, the map on the meadow west of the mountain, at the window's size (1280 x
+## 720, or Godot's `--resolution`). The small inset top right (40a), the wheel over it zooming the
+## inset only and a click on it ordering nothing; a map hover on the mountain's west face, its box
+## in the inset (40b); a dig drag on the meadow, mid-drag with its box in the inset (40c), then the
+## orders' markers there (40d). V to the split: the map in the left half, centred there at any
+## zoom, the 3D view the right half, the hover in both (40e); a dig drag mid-drag with its box in
+## 3D (40f), released over the 3D half: dropped, no order; a level down on the map, the 3D cut
+## following (40g); the map panned, the 3D view gliding after it without overshoot. V to hidden (the
+## 3D view not drawn, 40h), K hiding the legend (40i) and showing it again; V to the small inset, in
+## the lively look, the hover and the F3 readout on (40j); a middle drag over the inset panning the
+## map, Q over it turning the 3D camera, not the level; Tab to the full-screen 3D view with its
+## tools (40k) and back. Last, V to the split and a new game of 50 dwarves on free time, lively: a
+## north-south chat framed in the map half's top right corner, where its sign has no room above
+## (the view's top edge) nor east (the 3D half), so it goes west, inside the map half (40l).
+## Each shot fails when two parts of the HUD overlap, or one covers the 3D view or leaves the window.
 
 const ShotKit := preload("res://shots/kit.gd")
 ## The dwarves' level (area.gd).
@@ -20,10 +25,15 @@ const CENTRE := Vector2(20.0, 22.0)
 const MAP_ZOOM := 3.0
 ## The hovered cell: the mountain's west face, rock on the level.
 const HOVER := Vector2i(22, 21)
-## The drag's corner cells on the meadow's floor (area.gd's PIT).
+## The drag's corner cells on the meadow's floor (area.gd's PIT), and the split's drag's.
 const PIT := [Vector2i(14, 18), Vector2i(17, 20)]
+const SPLIT_PIT := [Vector2i(14, 24), Vector2i(16, 25)]
 ## Wheel notches over the inset: 24 m of view height to about 14 (camera_rig.gd ZOOM_STEP).
 const INSET_NOTCHES := 4
+## The chat: dwarves, game speed while waiting for one, the map's zoom on it.
+const CROWD := 50
+const FAST := 4.0
+const CHAT_ZOOM := 7.0
 
 var kit: ShotKit
 var main: Node3D
@@ -37,6 +47,7 @@ func _init(shot_kit: ShotKit) -> void:
 func run() -> bool:
 	if main.sim.seed != 42:
 		return kit.fail("map-first shots: made for seed 42, not %d" % main.sim.seed)
+	print("map_first window %s" % main.get_viewport().get_visible_rect().size)
 	main.sim.set_dwarf_count(4)
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
@@ -47,29 +58,34 @@ func run() -> bool:
 	main.map_first = true
 	main.set_view_2d(true)
 	_look_at(CENTRE)  # after the switch, which centres the map on the 3D view
-	main.set_inset(1)
+	main.set_inset(main.INSET_SMALL)
 	main.journal.tell("Shots: the journal, beside the inset")
 	await kit.park_mouse()
 	if not await kit.pick_tool(KEY_1):
 		return false
-	return await _small() and await _hover_and_drag() and await _large() and await _pan() \
-		and await _inset_input() and await _tab()
+	return await _small() and await _hover_and_drag() and await _split() and await _pan() \
+		and await _hidden_and_legend() and await _inset_input() and await _tab() and await _chat()
 
 
-## The small inset on the map's centre and level, then the wheel and a click over it.
+## The small inset top right on the map's centre and level, then the wheel and a click over it.
 func _small() -> bool:
 	await kit.seconds(1.0)
 	var at := Vector2(main.rig.position.x, main.rig.position.z)
-	print("map_first small inset=%s rig=%s level_mode=%s disable_3d=%s" % [main.inset.get_global_rect(),
+	var view: Vector2 = main.get_viewport().get_visible_rect().size
+	var inset: Rect2 = main.inset.get_global_rect()
+	print("map_first small inset=%s rig=%s level_mode=%s disable_3d=%s" % [inset,
 		main.rig.position, main.world.level_mode(), main.get_viewport().disable_3d])
 	if not main.inset.visible or not main.world.level_mode() or not main.get_viewport().disable_3d:
 		return kit.fail("map-first shots: no inset, or no level cut in it, or the 3D drawn full screen")
+	if absf(inset.end.x - (view.x - 12.0)) > 1.0 or absf(inset.position.y - 8.0) > 1.0 \
+			or absf(inset.size.x - 4.0 - view.x / 4.0) > 1.0:
+		return kit.fail("map-first shots: the small inset is not a quarter wide in the top right corner")
 	if at.distance_to(CENTRE) > 0.05 or absf(main.rig.position.y - (LEVEL + 0.6)) > 0.05:
 		return kit.fail("map-first shots: the inset looks at %s, not the map's centre %s on level %d" % [
 			main.rig.position, CENTRE, LEVEL])
 	if not await _shot("40a_map_first_small"):
 		return false
-	var middle: Vector2 = main.inset.get_global_rect().get_center()
+	var middle: Vector2 = inset.get_center()
 	kit.hover(middle)
 	await kit.seconds(0.3)
 	var map_zoom: float = main.map_camera.zoom.x
@@ -92,34 +108,15 @@ func _small() -> bool:
 
 ## A map hover and a dig drag, their boxes in the inset; the drag's orders and their markers.
 func _hover_and_drag() -> bool:
-	kit.hover(_cell_on_screen(HOVER))
-	await kit.seconds(0.5)
-	print("map_first hover block=%s highlight=%s at %s" % [main.hover.get("block"),
-		main.highlight.visible, main.highlight.position])
-	if not main.hover.hit or Vector2i(main.hover.block.x, main.hover.block.z) != HOVER \
-			or not main.highlight.visible or main.highlight.mesh != main._highlight_box \
-			or Vector2(main.highlight.position.x, main.highlight.position.z).distance_to(Vector2(HOVER) + Vector2(0.5, 0.5)) > 0.01:
-		return kit.fail("map-first shots: the map's hover on %s has no box over it in the inset" % HOVER)
-	if not await _shot("40b_map_first_hover"):
+	if not await _hover_shows(HOVER, "40b_map_first_hover"):
 		return false
-	var a := _cell_on_screen(PIT[0])
+	if not await _drag_shows(PIT, "40c_map_first_drag"):
+		return false
 	var b := _cell_on_screen(PIT[1])
-	kit.hover(a)
-	await kit.seconds(0.2)
-	_button(a, MOUSE_BUTTON_LEFT, true)
-	await kit.seconds(0.2)
-	kit.hover(b)
-	await kit.seconds(0.4)
-	var box: Vector3 = main.highlight.scale * (main._drag_box as BoxMesh).size
-	print("map_first drag highlight=%s mesh_is_drag_box=%s box=%s at %s say='%s'" % [main.highlight.visible,
-		main.highlight.mesh == main._drag_box, box, main.highlight.position, main.message.text])
-	if not main.highlight.visible or main.highlight.mesh != main._drag_box:
-		return kit.fail("map-first shots: the map's drag shows no preview box in the inset")
-	if not await _shot("40c_map_first_drag"):
-		return false
+	var before: int = main.sim.designated_blocks().size()
 	_button(b, MOUSE_BUTTON_LEFT, false)
 	await kit.seconds(0.3)
-	var ordered: int = main.sim.designated_blocks().size()
+	var ordered: int = main.sim.designated_blocks().size() - before
 	var cells: int = (PIT[1].x - PIT[0].x + 1) * (PIT[1].y - PIT[0].y + 1)
 	await kit.park_mouse()
 	print("map_first drag_released ordered=%d cells=%d markers=%d" % [ordered, cells,
@@ -130,32 +127,66 @@ func _hover_and_drag() -> bool:
 	return await _shot("40d_map_first_queued")
 
 
-## V to the large inset, the hover on; a level down on the map.
-func _large() -> bool:
+## V to the split: the 3D view the right half, full height; the map in the left half, centred there
+## (after a zoom too), the lively look's view bounds that half; the 3D view on the map's centre.
+## A hover and a drag, in 3D too; the drag released over the 3D half orders nothing. A level down.
+func _split() -> bool:
 	kit.key(KEY_V)
-	await kit.seconds(0.4)
+	await kit.seconds(1.0)
 	var view: Vector2 = main.get_viewport().get_visible_rect().size
-	print("map_first large inset=%s" % main.inset.get_global_rect())
-	if main.inset_size != 2 or absf(main.inset.size.x - 4.0 - view.x / 2.0) > 1.0:
-		return kit.fail("map-first shots: V does not make the inset half the view wide (%s)" % main.inset.size)
-	kit.hover(_cell_on_screen(HOVER))
-	await kit.seconds(0.5)
-	if not main.highlight.visible:
-		return kit.fail("map-first shots: no hover box in the large inset")
-	if not await _shot("40e_map_first_large"):
+	var map: Rect2 = main._map_rect()
+	var inset: Rect2 = main.inset.get_global_rect()
+	var centre: Vector2 = main.slice.get_global_transform_with_canvas() * main.map_camera.position
+	print("map_first split map=%s view_rect=%s 3d=%s map_centre_at=%s rig=%s" % [map,
+		main.slice.view_rect, inset, centre, main.rig.position])
+	if main.inset_size != main.INSET_SPLIT or not main.inset.visible:
+		return kit.fail("map-first shots: V does not go from the small inset to the split")
+	if absf(map.size.x - floorf(view.x / 2.0)) > 0.5 or map.size.y != view.y \
+			or not inset.is_equal_approx(Rect2(map.end.x, 0.0, view.x - map.end.x, view.y)):
+		return kit.fail("map-first shots: the split is not map left half, 3D right half (%s, %s)" % [map, inset])
+	if not main.slice.view_rect.is_equal_approx(map):
+		return kit.fail("map-first shots: the map's view bounds %s are not its half %s" % [main.slice.view_rect, map])
+	if centre.distance_to(map.get_center()) > 1.0:
+		return kit.fail("map-first shots: the map's centre is at %s, not its half's centre %s" % [centre, map.get_center()])
+	if Vector2(main.rig.position.x, main.rig.position.z).distance_to(CENTRE) > 0.05:
+		return kit.fail("map-first shots: the split's 3D view looks at %s, not the map's centre" % main.rig.position)
+	_button(map.get_center(), MOUSE_BUTTON_WHEEL_DOWN)
+	await kit.seconds(0.2)
+	centre = main.slice.get_global_transform_with_canvas() * main.map_camera.position
+	print("map_first split zoomed=%.2f map_centre_at=%s" % [main.map_camera.zoom.x, centre])
+	if centre.distance_to(map.get_center()) > 1.0:
+		return kit.fail("map-first shots: zoomed, the map's centre leaves its half's centre (%s)" % centre)
+	_look_at(CENTRE)
+	if not await _hover_shows(HOVER, "40e_map_first_split"):
 		return false
+	if not await _drag_shows(SPLIT_PIT, "40f_map_first_split_drag"):
+		return false
+	var over := inset.get_center()
+	var before: int = main.sim.designated_blocks().size()
+	kit.hover(over)
+	await kit.seconds(0.3)
+	_button(over, MOUSE_BUTTON_LEFT, false)
+	await kit.seconds(0.3)
+	print("map_first split drag_over_3d orders=%d->%d drag=%s hover=%s say='%s'" % [before,
+		main.sim.designated_blocks().size(), main._drag, main.hover.hit, main.message.text])
+	if main.sim.designated_blocks().size() != before or not main._drag.is_empty() or main.hover.hit:
+		return kit.fail("map-first shots: a map drag released over the 3D half gives an order or stays")
+	await kit.park_mouse()
 	kit.key(KEY_PAGEDOWN)
 	await kit.seconds(1.0)
-	print("map_first level_down level=%d cut=%.2f rig_y=%.3f" % [main.sim.view_level(),
+	print("map_first split level_down level=%d cut=%.2f rig_y=%.3f" % [main.sim.view_level(),
 		main.world.cut_height(), main.rig.position.y])
 	if main.sim.view_level() != LEVEL - 1 or not main.world.level_mode() \
 			or absf(main.rig.position.y - (LEVEL - 1 + 0.6)) > 0.02:
-		return kit.fail("map-first shots: the inset's cut does not follow the map one level down")
-	return await _shot("40f_map_first_level_down")
+		return kit.fail("map-first shots: the split's cut does not follow the map one level down")
+	if not await _shot("40g_map_first_split_level_down"):
+		return false
+	kit.key(KEY_PAGEUP)
+	return true
 
 
-## The map panned: the inset glides after it, every frame closer, never past it; then the map
-## panned by a key, the inset following; the lively look.
+## The map panned: the 3D view glides after it, every frame closer, never past it; then the map
+## panned by a key, the 3D view following.
 func _pan() -> bool:
 	var target := CENTRE + Vector2(6.0, 0.0)
 	_look_at(target)
@@ -168,28 +199,48 @@ func _pan() -> bool:
 		steady = steady and xs[i] >= xs[i - 1] - 1e-4 and xs[i] <= target.x + 1e-4
 	print("map_first pan rig_x %s" % ", ".join(xs.map(func(x): return "%.2f" % x)))
 	if not steady or absf(xs[-1] - target.x) > 0.05:
-		return kit.fail("map-first shots: the inset does not glide steadily to the panned map")
+		return kit.fail("map-first shots: the 3D view does not glide steadily to the panned map")
 	await kit.hold_key(KEY_D, KEY_D)
 	await kit.seconds(1.0)
 	var centre: Vector2 = main.map_camera.position / main.slice.cell_size()
 	print("map_first key_pan map=%s rig=%s" % [centre, main.rig.position])
 	if centre.x <= target.x + 0.5 or Vector2(main.rig.position.x, main.rig.position.z).distance_to(centre) > 0.05:
-		return kit.fail("map-first shots: the inset does not follow a key pan of the map")
+		return kit.fail("map-first shots: the 3D view does not follow a key pan of the map")
 	_look_at(CENTRE)
+	return true
+
+
+## V from the split to hidden, the map alone; K hides the legend and shows it again; V to the
+## small inset, in the lively look with the hover and the F3 readout.
+func _hidden_and_legend() -> bool:
 	kit.key(KEY_V)
 	await kit.seconds(0.3)
-	print("map_first hidden inset=%s rig_processing=%s disable_3d=%s" % [main.inset.visible,
-		main.rig.can_process(), main.get_viewport().disable_3d])
-	if main.inset.visible or main.rig.can_process() or not main.get_viewport().disable_3d:
-		return kit.fail("map-first shots: V does not hide the inset and stop the 3D view")
+	print("map_first hidden inset=%s rig_processing=%s disable_3d=%s view_rect=%s" % [main.inset.visible,
+		main.rig.can_process(), main.get_viewport().disable_3d, main.slice.view_rect])
+	if main.inset.visible or main.rig.can_process() or not main.get_viewport().disable_3d \
+			or main.slice.view_rect.size != main.get_viewport().get_visible_rect().size:
+		return kit.fail("map-first shots: V does not hide the 3D view, stop it and give the map the screen")
+	if not main.map_legend.visible:
+		return kit.fail("map-first shots: no legend on the map alone")
+	if not await _shot("40h_map_first_hidden"):
+		return false
+	kit.key(KEY_K)
+	await kit.seconds(0.3)
+	if main.map_legend.visible or main.legend_on:
+		return kit.fail("map-first shots: K does not hide the legend")
+	if not await _shot("40i_map_first_no_legend"):
+		return false
+	kit.key(KEY_K)
 	kit.key(KEY_V)
 	kit.key(KEY_F6)
 	kit.key(KEY_F3)
 	kit.hover(_cell_on_screen(HOVER))
 	await kit.seconds(1.0)
-	if main.inset_size != 1 or not main.slice.lively or not main.highlight.visible:
-		return kit.fail("map-first shots: V does not bring the small inset back, or F6 the lively look")
-	var shot := await _shot("40g_map_first_lively")
+	if main.inset_size != main.INSET_SMALL or not main.slice.lively or not main.highlight.visible \
+			or not main.legend_on:
+		return kit.fail("map-first shots: V does not bring the small inset back, F6 the lively look or K the legend")
+	print("map_first lively legend=%s f3=%s" % [main.map_legend.visible, main.perf.rect()])
+	var shot := await _shot("40j_map_first_lively")
 	kit.key(KEY_F3)
 	return shot
 
@@ -235,26 +286,137 @@ func _tab() -> bool:
 	if main.view_2d or main.inset.visible or main.get_viewport().disable_3d or main.rig.steered \
 			or not main.help.text.contains("Tab: map with 3D inset"):
 		return kit.fail("map-first shots: Tab does not give the full-screen 3D view with its tools")
-	await kit.shot("40h_map_first_tab_3d")
+	await kit.shot("40k_map_first_tab_3d")
 	kit.key(KEY_TAB)
 	await kit.seconds(0.5)
 	if not main.view_2d or not main.inset.visible:
 		return kit.fail("map-first shots: Tab does not come back to the map and its inset")
-	main.slice.lively = false
-	main.map_first = false
-	main.set_view_2d(false)
-	main.set_level_cut(false)
 	return true
 
 
-## A shot, failing first when the inset touches the HUD.
+## The split, a new game of CROWD dwarves on free time, lively: the first north-south chat on one
+## level, the map on that level, the pair's column a cell from the 3D half and the northern one's
+## row at the top edge. The sign has no room above nor east, so it goes west, inside the map half.
+## The help and level line are made see-through for the shot (they cover the top rows).
+func _chat() -> bool:
+	kit.key(KEY_V)
+	main.sim.set_dwarf_count(CROWD)
+	main.sim.set_free_time(true)
+	main.add_dwarf_views()
+	main._refresh_markers()
+	var pair := []
+	var find := func() -> bool:
+		for i in main.sim.dwarf_count():
+			var j: int = main.sim.dwarf_chat_partner(i)
+			var a: Vector3i = main.sim.dwarf_cell(i)
+			var b: Vector3i = main.sim.dwarf_cell(j) if j >= 0 else a
+			if j >= 0 and a.y == b.y and a.x == b.x and absf(main.sim.dwarf_facing(i).z) > 0.5:
+				pair.assign([i, j])
+				return true
+		return false
+	Engine.time_scale = FAST
+	var found: bool = await _until(find, 240.0)
+	Engine.time_scale = 1.0
+	if not found:
+		return kit.fail("map-first shots: no north-south chat in the split")
+	var a: Vector3i = main.sim.dwarf_cell(pair[0])
+	var b: Vector3i = main.sim.dwarf_cell(pair[1])
+	main.sim.set_view_level(a.y)
+	main._on_level_changed()
+	main.map_camera.set_zoom_level(CHAT_ZOOM)
+	await kit.node.get_tree().process_frame
+	var map: Rect2 = main._map_rect()
+	var px: float = main.slice.get_global_transform_with_canvas().get_scale().x * main.slice.cell_size()
+	var at := Vector2(a.x + 1.5, mini(a.z, b.z)) + (map.size / 2.0) * Vector2(-1.0, 1.0) / px
+	main.map_camera.position = at * main.slice.cell_size()
+	await kit.seconds(0.2)  # the map drawn at its new place: the sign placed against its new view
+	var signed := func() -> bool:
+		var over: PackedInt32Array = main.slice.effect_counts().signs_over
+		return pair[0] in over or pair[1] in over
+	if not await _until(signed, 30.0):
+		return kit.fail("map-first shots: no sign over the chat of %d and %d" % pair)
+	var column := _cell_on_screen(Vector2i(a.x, a.z)).x
+	if absf(column - (map.end.x - px)) > 1.0:
+		return kit.fail("map-first shots: the chat's column is at x=%.0f, not a cell from the 3D half" % column)
+	print("map_first split chat dwarves %d and %d at %s and %s, column at x=%.0f, map half ends at %.0f" % [
+		pair[0], pair[1], a, b, column, map.end.x])
+	for c in [main.help, main.level_label]:
+		c.modulate.a = 0.0
+	var ok := await _shot("40l_map_first_split_chat")
+	for c in [main.help, main.level_label]:
+		c.modulate.a = 1.0
+	main.slice.lively = false
+	main.sim.set_free_time(false)
+	main.map_first = false
+	main.set_view_2d(false)
+	main.set_level_cut(false)
+	return ok
+
+
+## A map hover on `cell`: its box in the 3D view; shot `name`.
+func _hover_shows(cell: Vector2i, name: String) -> bool:
+	kit.hover(_cell_on_screen(cell))
+	await kit.seconds(0.5)
+	print("map_first hover block=%s highlight=%s at %s" % [main.hover.get("block"),
+		main.highlight.visible, main.highlight.position])
+	if not main.hover.hit or Vector2i(main.hover.block.x, main.hover.block.z) != cell \
+			or not main.highlight.visible or main.highlight.mesh != main._highlight_box \
+			or Vector2(main.highlight.position.x, main.highlight.position.z).distance_to(Vector2(cell) + Vector2(0.5, 0.5)) > 0.01:
+		return kit.fail("map-first shots: %s, the map's hover on %s has no box over it in 3D" % [name, cell])
+	return await _shot(name)
+
+
+## A dig drag on the map from `pit[0]` to `pit[1]`, left pressed: its preview box in the 3D view;
+## shot `name`.
+func _drag_shows(pit: Array, name: String) -> bool:
+	var a := _cell_on_screen(pit[0])
+	var b := _cell_on_screen(pit[1])
+	kit.hover(a)
+	await kit.seconds(0.2)
+	_button(a, MOUSE_BUTTON_LEFT, true)
+	await kit.seconds(0.2)
+	kit.hover(b)
+	await kit.seconds(0.4)
+	var box: Vector3 = main.highlight.scale * (main._drag_box as BoxMesh).size
+	print("map_first drag highlight=%s mesh_is_drag_box=%s box=%s at %s say='%s'" % [main.highlight.visible,
+		main.highlight.mesh == main._drag_box, box, main.highlight.position, main.message.text])
+	if not main.highlight.visible or main.highlight.mesh != main._drag_box:
+		return kit.fail("map-first shots: %s, the map's drag shows no preview box in 3D" % name)
+	return await _shot(name)
+
+
+## A shot, failing first when two shown parts of the HUD overlap, one covers the 3D view (the
+## inset or the split's half), or one leaves the window.
 func _shot(name: String) -> bool:
-	var inset: Rect2 = main.inset.get_global_rect()
-	for c in [main.help, main.level_label, main.map_legend, main.tools, main.journal, main.message]:
-		if c.visible and c.get_global_rect().intersects(inset):
-			return kit.fail("map-first shots: %s, the inset %s covers %s %s" % [name, inset, c.name,
-				c.get_global_rect()])
+	var parts := {"help": main.help, "level line": main.level_label, "legend": main.map_legend,
+		"tool bar": main.tools, "journal": main.journal, "message": main.message, "3D view": main.inset}
+	var rects := {}
+	for part in parts:
+		if parts[part].visible:
+			rects[part] = parts[part].get_global_rect()
+	if main.perf.visible:
+		rects["F3 readout"] = main.perf.rect()
+	var window := Rect2(Vector2.ZERO, main.get_viewport().get_visible_rect().size)
+	var names := rects.keys()
+	for i in names.size():
+		if not window.encloses(rects[names[i]]):
+			return kit.fail("map-first shots: %s, the %s %s leaves the window" % [name, names[i], rects[names[i]]])
+		for j in range(i + 1, names.size()):
+			if rects[names[i]].intersects(rects[names[j]]):
+				return kit.fail("map-first shots: %s, the %s %s and the %s %s overlap" % [name, names[i],
+					rects[names[i]], names[j], rects[names[j]]])
+	print("map_first %s hud %s" % [name, rects])
 	await kit.shot(name)
+	return true
+
+
+## Waits (real seconds at most `limit`) until `done` is true, checked every frame.
+func _until(done: Callable, limit: float) -> bool:
+	var start := Time.get_ticks_msec()
+	while not done.call():
+		if Time.get_ticks_msec() - start > limit * 1000.0:
+			return false
+		await kit.node.get_tree().process_frame
 	return true
 
 

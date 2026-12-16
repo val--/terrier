@@ -95,8 +95,9 @@ quad is split along the diagonal that keeps the shading symmetric.
 The 2D map shows one level as a Dwarf Fortress-style character map: what a dwarf standing at
 that height sees, one character a cell in DejaVu Sans Mono (`godot/fonts/`, with its licence).
 It is the level the 3D cut shows too (one value, `TerrierSim.view_level`); it starts on the
-dwarf's starting level and is shown top left with what the cursor is over. A legend, top right
-while the map is shown, lists the signs.
+dwarf's starting level and is shown top left with what the cursor is over. A legend lists the
+signs while the map is shown (top right in the old layout; see "Map first" for the map-first
+one); K hides it and shows it again.
 
 | Sign | Meaning |
 |---|---|
@@ -140,23 +141,47 @@ while the map is shown, lists the signs.
 ### Map first (prototype)
 
 A prototype for the player to try, not the final interface: play on the map only, with the 3D
-view beside it to look at. The 2D map fills the screen and takes every tool; a 3D inset bottom
-left (over the tool bar, clear of the legend, journal and message) shows the same place.
+view beside it to look at. The map takes every tool; the 3D view shows the same place, in one of
+three states, V going from one to the next:
 
-- V: the inset small (a quarter of the screen's width), large (half) or hidden. Tab: the old
-  full-screen 3D view with its tools and picking, to compare; Tab again: back to the map and its
-  inset. `-- --old-layout` starts in the old layout (Tab between two full-screen views, no inset).
-- The inset shows the map's level (the 3D level cut is turned on at it; PgUp / PgDn on the map move
-  both) and looks at the map's centre, gliding after it when the map pans. Its zoom and turn are its
-  own (and the full-screen 3D view's).
-- The map's hover box and drag preview (dig area, stockpile) show in the inset too, as in 3D;
-  orders, dwarves, stones and stockpiles are the same 3D scene.
-- The inset takes no order and shows no hover. With the pointer over it: the wheel or + / - zoom
-  it, Q / E turn it, a middle or right drag pans it and the map follows. A map drag released over
-  it is dropped.
-- It is a `SubViewport` sharing the main scene's 3D world, with its own camera copied from the
-  rig's just before each draw (`main.gd`, `map_first`); the 3D tool and picking code is unchanged
-  and reached only through Tab. Cost: `--bench-layout` under "Performance".
+- small inset (the start): the map fills the screen, the 3D view a quarter of its width in the
+  top right corner;
+- split: the map in the left half, the 3D view in the right half, full height, a thin line
+  between them; neither covers the other;
+- hidden: the map alone.
+
+Tab: the old full-screen 3D view with its tools and picking, to compare; Tab again: back to the
+map in the state it was in. `-- --old-layout` starts in the old layout (Tab between two
+full-screen views, no 3D beside the map).
+
+- The 3D view shows the map's level (the 3D level cut is turned on at it; PgUp / PgDn on the map
+  move both) and looks at the centre of what the map shows, gliding after it when the map pans.
+  Its zoom and turn are its own (and the full-screen 3D view's).
+- The map's hover box and drag preview (dig area, stockpile) show in 3D too; orders, dwarves,
+  stones and stockpiles are the same 3D scene.
+- The 3D view takes no order and shows no hover. With the pointer over it: the wheel or + / -
+  zoom it, Q / E turn it, a middle or right drag pans it and the map follows. A map drag released
+  over it is dropped.
+- In the split the map's view is the left half: the map camera shows its centre there (its
+  `offset`, `map_camera.gd` `set_view_shift`), so zoom, pan, hover, picking and drags work on that
+  half as on a full screen, and the lively look is told that half (`TerrierSlice.view_rect`): chat
+  signs stay inside it, the scanlines and vignette cover it. At the start, the map keeps the first
+  dwarf inside the map's part of the screen (`main.gd` `_map_rect`).
+- Where the HUD goes (`main.gd` `_layout_hud`, every frame, so a window resize keeps it right),
+  all of it inside the map's part of the screen: the help top left, wrapped clear of the small
+  inset; the level line under it, then the F3 readout; the tool bar bottom left; the message bottom
+  centre; the journal bottom right, lifted above the tool bar when there is no room beside it (the
+  split at 1280 x 720); the legend bottom left above the tool bar. The legend is left out while it
+  would cover another part (the F3 readout, or the lifted journal at 1280 x 720 in the split: K
+  then says there is no room); at 1846 x 1160 it fits in every state. The shots
+  (`shots/map_first.gd`) fail when two parts overlap or one covers the 3D view.
+- The 3D view is a `SubViewport` sharing the main scene's 3D world, with its own camera copied from
+  the rig's just before each draw (`main.gd`, `map_first`); the 3D tool and picking code is
+  unchanged and reached only through Tab. Cost: `--bench-layout` under "Performance" (measured with
+  the large inset this split replaced; not measured again).
+- The shots run at the window's size: 1280 x 720 by default; for the player's 1846 x 1160,
+  `XVFB_SCREEN=1846x1160x24 tools/xvfb-godot --path godot --resolution 1846x1160 -- --shots=<dir>
+  --map-first-only` (the virtual screen must be as large, or the pointer is held inside it).
 
 ### Lively map
 
@@ -419,7 +444,7 @@ godot --path godot --rendering-method forward_plus -- --bench     # to compare
 godot --path godot -- --bench-matrix   # ~1 min: one line per setting changed alone (bench.gd CONFIGS)
 godot --path godot --rendering-method forward_plus -- --bench-matrix  # same under Forward+
 godot --path godot -- --bench-levels   # the same path with the level cut on, one level lower each turn
-godot --path godot -- --bench-layout   # ~40 s, camera still: old 3D, old map, map + inset (small, large, levers)
+godot --path godot -- --bench-layout   # ~40 s, camera still: old 3D, old map, map + 3D (small inset, split, levers)
 godot --path godot -- --bench-layout --dwarves=50
 ```
 
@@ -576,12 +601,15 @@ meadow, the box on the 4 rock blocks only (`39e`), from it over open meadow only
 here" and no order (`39f`), then over the meadow where it dips (`39g`); each fails unless its
 orders stay on the row, and the HUD's line and the orders given match. Last the map-first layout
 (`shots/map_first.gd`, `40*.png`; `--map-first-only` runs it alone; every scenario before it runs in
-the old layout): the small inset (`40a`), a map hover and a map dig drag with their boxes in the
-inset (`40b`, `40c`) and the orders' markers (`40d`), the large inset (`40e`), a level down
-followed by the inset's cut (`40f`), the small inset back after V hid it, lively map (`40g`), and
-Tab to the full-screen 3D view (`40h`); it fails when the inset touches the HUD, takes a hover, an
-order or the map's zoom, does not follow the map's level or centre (or overshoots it), or Q over it
-changes the level. It fails when an effect does not
+the old layout): the small inset top right (`40a`), a map hover and a map dig drag with their
+boxes in the inset (`40b`, `40c`) and the orders' markers (`40d`), the split with a hover
+(`40e`) and a drag (`40f`) shown in 3D, the drag released over the 3D half dropped, a level down
+followed by the 3D cut (`40g`), the map alone (`40h`), without its legend (`40i`), the small inset
+back, lively map, F3 on (`40j`), Tab to the full-screen 3D view (`40k`), and a north-south chat in
+the split's map half by the 3D half (`40l`); it fails when two parts of the HUD overlap or one
+covers the 3D view, the 3D view takes a hover, an order or the map's zoom, does not follow the
+map's level or centre (or overshoots it), the split's map is not centred in its half or its view
+bounds are not that half, or Q over the 3D view changes the level. It fails when an effect does not
 happen:
 
 ```sh

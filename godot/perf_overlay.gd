@@ -48,9 +48,6 @@ func _process(delta: float) -> void:
 		inset_line = "3D inset %dx%d: GPU %.1f ms   render CPU %.1f ms\n" % [main.inset_view.size.x,
 			main.inset_view.size.y, RenderingServer.viewport_get_measured_render_time_gpu(inset),
 			RenderingServer.viewport_get_measured_render_time_cpu(inset)]
-	# Under the level line, which the map-first layout's third help line pushes down.
-	_label.position.y = maxf(88.0, main.level_label.get_global_rect().end.y + 4.0) \
-		if main.view_2d and main.map_first else 88.0
 	_label.text = "\n".join([
 		"FPS %d   frame %.1f ms   GPU %.1f ms   render CPU %.1f ms" % [
 			fps, 1000.0 / maxf(fps, 1.0),
@@ -68,6 +65,20 @@ func _process(delta: float) -> void:
 		setup_line(),
 		RenderingServer.get_video_adapter_name(),
 	])
+
+
+## Puts the readout's top left at `at`, wrapped to `width` (0: unwrapped); main.gd's _layout_hud
+## calls it every frame.
+func place(at: Vector2, width: float) -> void:
+	_label.position = at
+	_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if width > 0.0 else TextServer.AUTOWRAP_OFF
+	_label.custom_minimum_size.x = width
+	_label.size = Vector2.ZERO
+
+
+## Where the readout is on screen; empty while it is off.
+func rect() -> Rect2:
+	return _label.get_global_rect() if visible else Rect2()
 
 
 ## Renderer, driver, resolution and quality settings in effect (shared with bench.gd).

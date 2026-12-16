@@ -12,8 +12,9 @@ extends Node3D
 ## view centre, with a gauge.
 ## F6 switches the map between its lively look (motion and light, the default) and the plain one;
 ## F7 adds scanlines and a vignette to the lively look (TerrierSlice, lively.rs).
-## Map first (`map_first`, a prototype; README "Map first"): the map fills the screen and takes the
-## tools, and an inset in the bottom left corner shows the same place in 3D, for the eye only.
+## Map first (`map_first`, a prototype; README "Map first"): the map takes the tools, and a 3D view
+## shows the same place for the eye only: an inset in the top right corner, or the right half of
+## the screen beside the map (the split).
 
 const OK_COLOR := Color(1, 0.86, 0.3, 0.4)
 const NOPE_COLOR := Color(0.6, 0.7, 0.85, 0.22)
@@ -24,12 +25,16 @@ const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
 const HELP_3D := "Left click: use the tool (1, 4, 5: drag for an area)   1-5: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F5: cut style"
-const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5: drag for an area)   1-5: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines"
-## The map-first layout's third help line, for the 3D inset.
-const HELP_INSET := "\n3D inset, to look only: {V}: small / large / hidden   pointer over it: wheel or +/- zoom, {Q} / {E} rotate, middle drag pan (the map follows)"
-## The inset's width by size (inset_size: hidden, small, large), a share of the view's width; its
-## height keeps the view's aspect, so a zoom frames the same as full screen.
-const INSET_WIDTH := [0.0, 0.25, 0.5]
+const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5: drag for an area)   1-5: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend"
+## The map-first layout's third help line, for the 3D view.
+const HELP_INSET := "\n3D view, to look only: {V}: small / split / hidden   pointer over it: wheel or +/- zoom, {Q} / {E} rotate, middle drag pan (the map follows)"
+## inset_size's states, in V's order: the small inset, the split, hidden.
+const INSET_HIDDEN := 0
+const INSET_SMALL := 1
+const INSET_SPLIT := 2
+## The small inset's width, a share of the view's width; its height keeps the view's aspect, so a
+## zoom frames the same as full screen.
+const INSET_SMALL_WIDTH := 0.25
 ## How fast the inset's view closes on the map's centre, per second (exponential, as follow mode).
 const INSET_TRACK_RATE := 10.0
 const INSET_BORDER := Color(0.85, 0.82, 0.74, 0.9)
@@ -88,8 +93,12 @@ var dwarves: Array[DwarfView] = []
 var dwarf: DwarfView
 ## The level gauge under the level line (cut styles A and B, level cut on).
 var gauge: LevelGauge
-## The 2D map's legend, top right while the map is shown (_build_map_legend).
+## The 2D map's legend, while the map is shown and `legend_on` (K), where _layout_hud puts it
+## (_build_map_legend).
 var map_legend: PanelContainer
+var legend_on := true
+## The F3 readout (perf_overlay.gd), placed by _layout_hud.
+var perf: CanvasLayer
 ## Hit and break effects (dig_feel.gd: where they are tuned), one per dwarf; this one is the first
 ## dwarf's, the only one that shakes the camera.
 var feel: DigFeel
@@ -134,13 +143,17 @@ var _items_key := []
 ## order; Tab still switches to the full-screen 3D view and its tools. Off (`--old-layout`, the
 ## shots and the benches but `--bench-layout`): the 3D view and the map take turns full screen.
 var map_first := true
-## The inset: 0 hidden, 1 small, 2 large (INSET_WIDTH); V steps through them.
-var inset_size := 1
-## The inset's frame, the SubViewport drawing the main scene's 3D world in it, and its camera, a
-## copy of the rig's made just before each draw (_sync_inset_camera).
+## The 3D view's state (INSET_HIDDEN, INSET_SMALL, INSET_SPLIT); V steps through them.
+var inset_size := INSET_SMALL
+## The 3D view's frame (in the split, its left border is the divider), the SubViewport drawing the
+## main scene's 3D world in it, and its camera, a copy of the rig's made just before each draw
+## (_sync_inset_camera).
 var inset: PanelContainer
+var _inset_frame: StyleBoxFlat
 var inset_view: SubViewport
 var _inset_camera: Camera3D
+## By label, the [text, width] _fit last fitted it to.
+var _fitted := {}
 ## The drag under way (stockpile or dig tool): the pick where it started, with `at` its screen
 ## position, in 3D `on_top`, `plane_y` and `inward` (_press_plane) and, for a dig tool, `area`
 ## (_check_area); empty when there is none.
@@ -185,7 +198,7 @@ func _ready() -> void:
 	# The view opens on the world's centre, moved on a larger world (--world) just enough for the
 	# map to show the first dwarf at least START_MARGIN cells inside its edges.
 	var size := sim.world_size()
-	var half := get_viewport().get_visible_rect().size / (slice.cell_size() * map_camera.zoom.x * 2.0)
+	var half := _map_rect(map_first).size / (slice.cell_size() * map_camera.zoom.x * 2.0)
 	var first := Vector2(sim.dwarf_cell(0).x, sim.dwarf_cell(0).z) + Vector2(0.5, 0.5)
 	var leeway := (half - Vector2.ONE * START_MARGIN).max(Vector2.ZERO)
 	var centre := (Vector2(size.x, size.z) / 2.0).clamp(first - leeway, first + leeway)
@@ -270,7 +283,8 @@ func _ready() -> void:
 	else:
 		_apply_view()
 
-	add_child(load("res://perf_overlay.gd").new())
+	perf = load("res://perf_overlay.gd").new()
+	add_child(perf)
 	for arg in OS.get_cmdline_user_args():
 		if arg == "--bench" or arg == "--bench-matrix":
 			var bench: Node = load("res://bench.gd").new()
@@ -410,8 +424,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_PAGEDOWN, KEY_G:
 				step_level(-1)
 			KEY_V when not event.echo and view_2d and map_first:
-				set_inset((inset_size + 1) % INSET_WIDTH.size())
-				_say("3D inset: %s" % ["hidden", "small", "large"][inset_size], true)
+				set_inset((inset_size + 1) % 3)
+				_say("3D view: %s" % ["hidden", "small inset", "split, half and half"][inset_size], true)
+			KEY_K when not event.echo and view_2d:
+				legend_on = not legend_on
+				_layout_hud()
+				_say("Legend: %s" % ("off" if not legend_on else "on" if map_legend.visible
+					else "on, but no room for it here now"), true)
 			KEY_E when view_2d and _over_inset():
 				if not event.echo:
 					rig.rotate_step(1)
@@ -431,7 +450,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			order_dig_at(event.position)
 		elif not _drag.is_empty() and _over_inset():
 			_drag = {}
-			_say("Drag dropped over the 3D inset", false)
+			_say("Drag dropped over the 3D view", false)
 		elif not _drag.is_empty():
 			end_drag(event.position)
 
@@ -495,6 +514,11 @@ func _apply_view() -> void:
 	inset.visible = _inset_on()
 	inset_view.render_target_update_mode = (SubViewport.UPDATE_ALWAYS if inset.visible
 		else SubViewport.UPDATE_DISABLED)
+	var split := inset_size == INSET_SPLIT
+	_inset_frame.set_border_width_all(0 if split else 2)
+	_inset_frame.border_width_left = 2
+	_inset_frame.set_content_margin_all(0.0 if split else 2.0)
+	_inset_frame.content_margin_left = 2.0
 	if inset.visible and not world.level_mode():
 		world.set_level_mode(true)
 	if inset.visible and not was_on:
@@ -513,9 +537,8 @@ func _apply_view() -> void:
 	world.set_ramp_preview(false, Vector3i.ZERO, Vector3i.ZERO)
 	slice.set_highlight(false, Vector2i.ZERO, Color(), Vector3i.ZERO)
 	level_label.visible = view_2d or world.level_mode()
-	map_legend.visible = view_2d
 	var labels := {}
-	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_V]:
+	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_V, KEY_K]:
 		labels[OS.get_keycode_string(key)] = _key_label(key)
 	if view_2d:
 		labels.tab = "full 3D view with tools" if map_first else "3D view"
@@ -525,9 +548,18 @@ func _apply_view() -> void:
 	_apply_cut()
 
 
-## The map-first layout's 3D inset is shown (on the map, not hidden).
+## The map-first layout's 3D view is shown (on the map, not hidden): the inset or the split.
 func _inset_on() -> bool:
-	return map_first and view_2d and inset_size > 0
+	return map_first and view_2d and inset_size != INSET_HIDDEN
+
+
+## Where the map is seen on screen: the whole view, or its left half in the split (the 3D view
+## takes the right half). `on_map`: for the map shown (_ready asks before it is).
+func _map_rect(on_map := view_2d) -> Rect2:
+	var view := get_viewport().get_visible_rect().size
+	if map_first and on_map and inset_size == INSET_SPLIT:
+		view.x = floorf(view.x / 2.0)
+	return Rect2(Vector2.ZERO, view)
 
 
 ## The 3D world is drawn: full screen, or in the inset.
@@ -535,15 +567,16 @@ func _shows_3d() -> bool:
 	return not view_2d or _inset_on()
 
 
-## The pointer is over the inset.
+## The pointer is over the 3D view (the inset or the split's right half).
 func _over_inset() -> bool:
 	return _inset_on() and inset.get_global_rect().has_point(get_viewport().get_mouse_position())
 
 
-## The inset's size: 0 hidden, 1 small, 2 large (INSET_WIDTH).
+## The 3D view's state: INSET_HIDDEN, INSET_SMALL or INSET_SPLIT.
 func set_inset(size: int) -> void:
 	inset_size = size
 	_apply_view()
+	_layout_hud()  # in its new place before the next pointer event
 
 
 ## The inset follows the map: the rig's look-at point glides to the map's centre (its height is the
@@ -555,17 +588,15 @@ func _track_map(delta: float) -> void:
 	rig.position.z = lerpf(rig.position.z, at.y, t)
 
 
-## The map-first layout's 3D inset (placed by _layout_hud): a thin frame around a SubViewport that
+## The map-first layout's 3D view (placed by _layout_hud): a thin frame around a SubViewport that
 ## shares the main viewport's 3D world, through a camera of its own (_sync_inset_camera). It
 ## takes every mouse event over it (_on_inset_input), so nothing behind it is hovered or ordered.
 func _build_inset() -> void:
 	inset = PanelContainer.new()
-	var frame := StyleBoxFlat.new()
-	frame.bg_color = HUD_PANEL
-	frame.border_color = INSET_BORDER
-	frame.set_border_width_all(2)
-	frame.set_content_margin_all(2.0)
-	inset.add_theme_stylebox_override("panel", frame)
+	_inset_frame = StyleBoxFlat.new()
+	_inset_frame.bg_color = HUD_PANEL
+	_inset_frame.border_color = INSET_BORDER
+	inset.add_theme_stylebox_override("panel", _inset_frame)
 	inset.visible = false
 	inset.gui_input.connect(_on_inset_input)
 	var box := SubViewportContainer.new()
@@ -665,36 +696,75 @@ func _level_cut_text() -> String:
 	return "Level %d · %s at the view centre   %s" % [sim.view_level(), where, whole]
 
 
-## Fits the help and level lines' panels to their text, the level line under the help and the
-## gauge under it, and the message's panel to its text at the bottom centre (wrapped when it is
-## wider than the view).
+## Lays the HUD out, every frame (the window may be resized). The map's part of the screen
+## (_map_rect: the whole view, or the left half in the split) holds every part of the HUD but the
+## small inset, and the map camera and the lively look are told it, so the map centres in it
+## and its chat signs stay inside it. Top left the help, wrapped clear of the small inset, the level
+## line under it and the gauge (3D) or the F3 readout (map first, on the map) under that; the
+## tool bar bottom left; the message bottom centre; the journal bottom right, lifted above the
+## tool bar when beside it there is no room. The legend top right under the help in the old
+## layout; in the map-first layout bottom left above the tool bar, left out while it would cover
+## another part. The small inset top right; the split's 3D view the right half, full height.
 func _layout_hud() -> void:
-	help.size = Vector2.ZERO
-	level_label.size = Vector2.ZERO
+	var view := get_viewport().get_visible_rect().size
+	var map := _map_rect()
+	map_camera.set_view_shift(map.get_center() - view / 2.0)
+	slice.view_rect = map
+	var small := inset.visible and inset_size == INSET_SMALL
+	if inset.visible and not small:
+		inset.position = Vector2(map.end.x, 0.0)
+		inset.size = Vector2(view.x - map.end.x, view.y)
+	elif small:
+		inset.size = (view * INSET_SMALL_WIDTH).floor() + Vector2(4.0, 4.0)
+		inset.position = Vector2(view.x - inset.size.x - 12.0, 8.0)
+	var column := (inset.position.x if small else map.end.x) - help.position.x - 12.0
+	_fit(help, column)
+	_fit(level_label, column)
 	level_label.position.y = help.position.y + help.size.y + 4.0
 	gauge.position = Vector2(help.position.x, level_label.position.y + level_label.size.y + 6.0)
-	var view := get_viewport().get_visible_rect().size
+	if view_2d and map_first:
+		perf.place(Vector2(help.position.x, level_label.get_global_rect().end.y + 4.0), column)
+	else:
+		perf.place(Vector2(12.0, 88.0), 0.0)
 	message.visible = not message.text.is_empty()
-	message.autowrap_mode = TextServer.AUTOWRAP_OFF
-	message.size = Vector2.ZERO
-	if message.size.x > view.x - 24.0:
-		message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		message.size = Vector2(view.x - 24.0, 0.0)
-	message.position = Vector2((view.x - message.size.x) / 2.0, view.y - 24.0 - message.size.y)
-	map_legend.size = Vector2.ZERO
-	map_legend.position = Vector2(view.x - map_legend.size.x - 12.0, help.position.y + help.size.y + 8.0)
+	_fit(message, map.size.x - 24.0)
+	message.position = Vector2(map.position.x + (map.size.x - message.size.x) / 2.0,
+		view.y - 24.0 - message.size.y)
+	tools.size = Vector2(0.0, tools.size.y)
+	var bar := tools.get_global_rect()
 	journal.size = Vector2.ZERO
-	journal.position = view - journal.size - Vector2(12.0, 64.0)
-	# The inset bottom left, over the tool bar, at most up to the level line; the legend is top
-	# right, the journal bottom right and the message bottom centre, under the tool bar's top.
-	if inset.visible:
-		var bottom := tools.position.y - 8.0
-		var room := bottom - (level_label.position.y + level_label.size.y + 12.0)
-		var content: Vector2 = view * INSET_WIDTH[inset_size]
-		if content.y > room:
-			content = Vector2(room * view.x / view.y, room)
-		inset.size = content + Vector2(4.0, 4.0)
-		inset.position = Vector2(12.0, bottom - inset.size.y)
+	journal.position = Vector2(map.end.x, view.y) - journal.size - Vector2(12.0, 64.0)
+	if journal.position.x < bar.end.x + 12.0:
+		journal.position.y = bar.position.y - 8.0 - journal.size.y
+	map_legend.visible = view_2d and legend_on
+	map_legend.size = Vector2.ZERO
+	if not map_first:
+		map_legend.position = Vector2(view.x - map_legend.size.x - 12.0, help.position.y + help.size.y + 8.0)
+		return
+	map_legend.position = Vector2(help.position.x, bar.position.y - 8.0 - map_legend.size.y)
+	var legend := map_legend.get_global_rect().grow(4.0)
+	for other: Rect2 in [help.get_global_rect(), level_label.get_global_rect() if level_label.visible
+			else Rect2(), journal.get_global_rect() if journal.visible else Rect2(), perf.rect(),
+			inset.get_global_rect() if inset.visible else Rect2()]:
+		if other.has_area() and legend.intersects(other):
+			map_legend.visible = false
+
+
+## Fits a label's panel to its text, wrapped to `width` when wider; again only when the text or
+## the width changed. The width is measured with the label's font: a Label's own minimum size lags
+## behind a wrap change, and a control never shrinks by itself.
+func _fit(label: Label, width: float) -> void:
+	if _fitted.get(label, []) == [label.text, width]:
+		return
+	_fitted[label] = [label.text, width]
+	var natural := label.get_theme_font("font").get_multiline_string_size(label.text,
+		HORIZONTAL_ALIGNMENT_LEFT, -1.0, label.get_theme_font_size("font_size")).x
+	natural = ceilf(natural) + 1.0 + label.get_theme_stylebox("normal").get_minimum_size().x
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.custom_minimum_size = Vector2(minf(natural, width), 0.0)
+	label.size = Vector2.ZERO
+	label.update_minimum_size()  # shaped again at the new width, so the height follows now
+	label.size = Vector2.ZERO
 
 
 func _update_gauge() -> void:

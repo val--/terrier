@@ -50,7 +50,7 @@ uniform float scan = 0.22;
 uniform float vignette = 0.5;
 void fragment() {
 \tfloat line = mod(floor(FRAGCOORD.y), 3.0) < 1.0 ? scan : 0.0;
-\tfloat edge = smoothstep(0.3, 0.8, length((SCREEN_UV - 0.5) * vec2(1.0, 0.8))) * vignette;
+\tfloat edge = smoothstep(0.3, 0.8, length((UV - 0.5) * vec2(1.0, 0.8))) * vignette;
 \tCOLOR = vec4(0.0, 0.0, 0.0, 1.0 - (1.0 - line) * (1.0 - edge));
 }
 ";
@@ -79,6 +79,11 @@ pub struct TerrierSlice {
     lively: bool,
     #[var]
     scanlines: bool,
+    /// The part of the viewport the map is seen in, in screen pixels (the map-first layout's
+    /// split gives it the left half); empty: the whole viewport. The lively look keeps its chat
+    /// signs inside it, and the scanlines and vignette cover it.
+    #[var]
+    view_rect: Rect2,
     /// Microseconds the last `draw` took, for the F3 readout.
     #[var]
     draw_usec: i64,
@@ -113,6 +118,7 @@ impl INode2D for TerrierSlice {
             area: None,
             lively: true,
             scanlines: false,
+            view_rect: Rect2::default(),
             draw_usec: 0,
             fx: Lively::default(),
             dt: 0.0,
@@ -460,6 +466,15 @@ impl TerrierSlice {
 }
 
 impl TerrierSlice {
+    /// The part of the viewport the map is seen in (`view_rect`, or the whole viewport).
+    fn map_view(&self) -> Rect2 {
+        if self.view_rect.size.x > 0.0 && self.view_rect.size.y > 0.0 {
+            self.view_rect
+        } else {
+            self.base().get_viewport_rect()
+        }
+    }
+
     /// The lively look's dwarves (see lively.rs): every one the map shows, gliding between cells
     /// over their backgrounds, fading as he leaves or reaches the level; diggers on top. Under
     /// them the reveal covers, sparks and dust; over them the chat signs.
@@ -484,7 +499,7 @@ impl TerrierSlice {
         let to_local = (self.base())
             .get_global_transform_with_canvas()
             .affine_inverse();
-        let view = self.base().get_viewport_rect();
+        let view = self.map_view();
         let (a, b) = (to_local * view.position, to_local * view.end());
         let (min, max) = (a.coord_min(b), a.coord_max(b));
         self.fx.set_view([min.x, min.y], [max.x, max.y]);
@@ -614,12 +629,12 @@ impl TerrierSlice {
             }
         }
         if crt {
-            // The whole view, in this node's units.
+            // The map's view (map_view), in this node's units.
             let to_local = self
                 .base()
                 .get_global_transform_with_canvas()
                 .affine_inverse();
-            let view = self.base().get_viewport_rect();
+            let view = self.map_view();
             let (a, b) = (to_local * view.position, to_local * view.end());
             rs.canvas_item_add_rect(
                 self.crt,
