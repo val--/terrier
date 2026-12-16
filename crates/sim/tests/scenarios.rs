@@ -1530,33 +1530,43 @@ fn orders_made_impossible_while_under_way() {
 /// The corners (x, z) of the area `area` orders: 4 by 3 blocks.
 const AREA: [(i32, i32); 2] = [(6, 6), (9, 8)];
 
-/// A rock outcrop one block high over `AREA`, on a flat rock floor (y = 4, so dwarves stand at
-/// y = 5 and the outcrop is a wall on their level, as on the map), ordered dug all at once: every
-/// block of the rectangle the sim accepts, row by row, as a drag of the dig tool orders it
-/// (`TerrierSim.order_area`). Its middle blocks are dug from the cells of the blocks around them
-/// once those are gone. Gives the outcome, the tick the last task went and the most dwarves seen
-/// digging (each his own block: a task has one dwarf) in one tick.
-fn area(seed: u64, dwarves: usize) -> (Outcome, u64, usize) {
-    let mut world = rock_world(Pos::new(16, 8, 16), 4);
-    let blocks: Vec<Pos> = (AREA[0].1..=AREA[1].1)
-        .flat_map(|z| (AREA[0].0..=AREA[1].0).map(move |x| Pos::new(x, 5, z)))
+/// The blocks of the rectangle between `a` and `b` (x and z, inclusive) on level `y`, row by row,
+/// as a drag orders them.
+fn rectangle(y: i32, a: (i32, i32), b: (i32, i32)) -> Vec<Pos> {
+    (a.1..=b.1)
+        .flat_map(|z| (a.0..=b.0).map(move |x| Pos::new(x, y, z)))
+        .collect()
+}
+
+/// `blocks` ordered all at once with `kind`, as a drag of the dig tools orders them
+/// (`Sim::order_area`, through `TerrierSim.order_area`), in `world` with `dwarves` dwarves
+/// around `start`, then played for `ticks` at least (saved and loaded halfway: 100 lands while
+/// they dig), until every task went. Every block ordered is dug, nothing fails, and nobody is cut
+/// off (`Watch` checks the trap rule as they dig; at the end, everyone can still walk to
+/// everyone). Gives the outcome, the blocks ordered, the tick the last task went and the most
+/// dwarves seen digging (each his own block: a task has one dwarf) in one tick of the first
+/// `ticks`.
+fn dig_area(
+    name: &str,
+    (seed, dwarves): (u64, usize),
+    (world, start): (&World, Pos),
+    (blocks, kind): (&[Pos], OrderKind),
+    ticks: u64,
+) -> (Outcome, Vec<Pos>, u64, usize) {
+    let sim = Sim::with_world(seed, world.clone(), &spawns(world, start, dwarves));
+    let ordered: Vec<Pos> = (blocks.iter().zip(sim.clone().order_area(blocks, kind)))
+        .filter_map(|(&b, r)| r.is_ok().then_some(b))
         .collect();
-    for &b in &blocks {
-        world.set(b, BlockKind::Rock);
-    }
     let done_at = std::cell::Cell::new(None);
     let most = std::cell::Cell::new(0);
+    let name = format!("{name}, seed {seed}, {dwarves} dwarves");
     let out = play(Scenario {
-        name: format!("area, seed {seed}, {dwarves} dwarves"),
-        sim: Sim::with_world(
-            seed,
-            world.clone(),
-            &spawns(&world, Pos::new(3, 5, 7), dwarves),
-        ),
+        name: name.clone(),
+        sim,
         orders: &|sim, t| {
             if t == 0 {
-                return (blocks.iter())
-                    .filter_map(|&b| sim.order(b, OrderKind::Dig).ok())
+                return (sim.order_area(blocks, kind).into_iter())
+                    .filter_map(Result::ok)
                     .collect();
             }
             let digging = (sim.dwarves().iter())
@@ -1568,32 +1578,216 @@ fn area(seed: u64, dwarves: usize) -> (Outcome, u64, usize) {
             }
             Vec::new()
         },
-        ticks: 2400,
-        drain: 0,
+        ticks,
+        drain: 4000,
     });
-    let name = format!("seed {seed}, {dwarves} dwarves");
-    assert_eq!(out.given, blocks.len(), "{name}: the whole area ordered");
+    assert_eq!(out.given, ordered.len(), "{name}");
     assert_eq!(out.completed, out.given, "{name}: {:?} failed", out.failed);
     assert!(
-        blocks
-            .iter()
-            .all(|&b| out.sim.world().get(b) == BlockKind::Air),
-        "{name}: every block dug"
+        (ordered.iter()).all(|&b| out.sim.world().get(b) == BlockKind::Air),
+        "{name}: every block ordered dug"
     );
-    // `Watch` checks the trap rule as they dig; at the end, everyone can still walk to everyone.
     assert_eq!(out.sim.reaches().len(), 1, "{name}: a dwarf cut off");
-    let done_at = done_at
-        .get()
-        .unwrap_or_else(|| panic!("{name}: not done in time"));
-    (out, done_at, most.get())
+    // Done during the drain: the game ended the tick the last task went.
+    let done_at = done_at.get().unwrap_or(out.sim.tick_count());
+    (out, ordered, done_at, most.get())
+}
+
+/// A rock outcrop one block high over `AREA`, on a flat rock floor (y = 4, so dwarves stand at
+/// y = 5 and the outcrop is a wall on their level, as on the map), ordered dug all at once. Its
+/// middle blocks are dug from the cells of the blocks around them once those are gone. Gives the
+/// tick the last task went and the most dwarves seen digging in one tick.
+fn area(seed: u64, dwarves: usize) -> (u64, usize) {
+    let mut world = rock_world(Pos::new(16, 8, 16), 4);
+    let blocks = rectangle(5, AREA[0], AREA[1]);
+    for &b in &blocks {
+        world.set(b, BlockKind::Rock);
+    }
+    let start = Pos::new(3, 5, 7);
+    let (_, ordered, done_at, most) = dig_area(
+        "area",
+        (seed, dwarves),
+        (&world, start),
+        (&blocks, OrderKind::Dig),
+        2400,
+    );
+    assert_eq!(ordered, blocks, "the whole area ordered");
+    (done_at, most)
+}
+
+/// A cliff: rock up to y = 3 for x < 8 (a ledge: dwarves stand at y = 4) and up to y = 7 from
+/// x = 8 on (its face along x = 8, its top four levels up, out of reach). Inside it the colony
+/// knows only the face. With `chasm`, a cleft two blocks wide across the cliff at x = 13 and 14,
+/// open from the bedrock to the sky: nobody gets down into it, nor across it.
+fn cliff_world(chasm: bool) -> World {
+    let size = Pos::new(24, 10, 16);
+    let mut w = rock_world(size, 3);
+    for y in 1..=7 {
+        for z in 0..size.z {
+            for x in 8..size.x {
+                let cleft = chasm && (13..=14).contains(&x);
+                if y >= 4 && !cleft {
+                    w.set(Pos::new(x, y, z), BlockKind::Rock);
+                } else if cleft {
+                    w.set(Pos::new(x, y, z), BlockKind::Air);
+                }
+            }
+        }
+    }
+    w
+}
+
+/// Where the dwarves start on the cliff's ledge.
+const LEDGE: Pos = Pos::new(3, 4, 7);
+
+/// A room `wide` blocks along the cliff's face and `deep` into it, on the dwarves' level, ordered
+/// in one drag: only its face is in reach when it is ordered.
+fn room(seed: u64, dwarves: usize, (wide, deep): (i32, i32)) -> (u64, usize) {
+    let blocks = rectangle(4, (8, 5), (8 + deep - 1, 5 + wide - 1));
+    let (_, ordered, done_at, most) = dig_area(
+        &format!("room {wide} by {deep}"),
+        (seed, dwarves),
+        (&cliff_world(false), LEDGE),
+        (&blocks, OrderKind::Dig),
+        2400,
+    );
+    assert_eq!(ordered, blocks, "the whole room ordered");
+    (done_at, most)
+}
+
+#[test]
+fn a_room_dragged_into_a_rock_face_is_ordered_and_dug_whole() {
+    for (wide, deep) in [(3, 3), (5, 4)] {
+        for seed in [1, 42] {
+            let (alone, _) = room(seed, 1, (wide, deep));
+            for dwarves in [3, 4] {
+                let (together, most) = room(seed, dwarves, (wide, deep));
+                println!(
+                    "room {wide} by {deep}, seed {seed}: 1 dwarf {alone} ticks, {dwarves} dwarves \
+                     {together} ticks, at most {most} digging at once"
+                );
+                assert!(
+                    most >= 2,
+                    "seed {seed}, {dwarves} dwarves: never two at once"
+                );
+                assert!(
+                    together * 2 < alone,
+                    "seed {seed}, {dwarves} dwarves: {together} ticks against {alone} alone"
+                );
+            }
+        }
+    }
+}
+
+/// Only the face of the cliff is in reach: a click deeper in is refused as before. A drag from
+/// the face across the chasm orders the blocks digging the rest opens up, up to the chasm's
+/// edge, and refuses those beyond it, which no digging of the area brings in reach.
+#[test]
+fn an_area_skips_the_blocks_it_does_not_open_up() {
+    let world = cliff_world(true);
+    let mut sim = Sim::with_world(1, world.clone(), &spawns(&world, LEDGE, 3));
+    assert_eq!(
+        sim.order(Pos::new(9, 4, 7), OrderKind::Dig),
+        Err(DigError::Unreachable)
+    );
+    assert!(sim.tasks().is_empty());
+    let blocks = rectangle(4, (8, 6), (16, 8));
+    let results = sim.clone().order_area(&blocks, OrderKind::Dig);
+    for (b, r) in blocks.iter().zip(&results) {
+        match b.x {
+            8..=12 => assert!(r.is_ok(), "{b:?}: {r:?}"),
+            13 | 14 => assert_eq!(*r, Err(DigError::NotSolid), "{b:?}"),
+            _ => assert_eq!(*r, Err(DigError::Unreachable), "{b:?}"),
+        }
+    }
+    for seed in [1, 42] {
+        for dwarves in [1, 3] {
+            let (_, ordered, ..) = dig_area(
+                "past the chasm",
+                (seed, dwarves),
+                (&world, LEDGE),
+                (&blocks, OrderKind::Dig),
+                200,
+            );
+            assert_eq!(ordered.len(), 15);
+        }
+    }
+}
+
+/// The unknown is rock to an area as to a click: a room drawn over a hidden pocket of air is
+/// ordered as over plain rock (the same answer, nothing revealed); digging finds it as a cavern,
+/// and the orders on its open blocks fail ("nothing to dig there"), the rest are dug.
+#[test]
+fn an_area_over_hidden_space_tells_nothing_until_dug() {
+    let plain = cliff_world(false);
+    let mut hollow = plain.clone();
+    for z in 6..=7 {
+        hollow.set(Pos::new(10, 4, z), BlockKind::Air);
+    }
+    let blocks = rectangle(4, (8, 5), (11, 9));
+    let answer = |world: &World| {
+        let mut sim = Sim::with_world(1, world.clone(), &spawns(world, LEDGE, 3));
+        let known = sim.known().clone();
+        let results = sim.order_area(&blocks, OrderKind::Dig);
+        assert_eq!(*sim.known(), known, "ordering revealed something");
+        results
+    };
+    let results = answer(&hollow);
+    assert!(results.iter().all(Result::is_ok));
+    assert_eq!(results, answer(&plain));
+    for (seed, dwarves) in [(1, 1), (42, 3)] {
+        let sim = Sim::with_world(seed, hollow.clone(), &spawns(&hollow, LEDGE, dwarves));
+        let out = play(Scenario {
+            name: format!("hidden pocket, seed {seed}, {dwarves} dwarves"),
+            sim,
+            orders: &|sim, t| match t {
+                0 => (sim.order_area(&blocks, OrderKind::Dig).into_iter())
+                    .filter_map(Result::ok)
+                    .collect(),
+                _ => Vec::new(),
+            },
+            ticks: 200,
+            drain: 4000,
+        });
+        assert_eq!(out.given, blocks.len());
+        assert_eq!(out.failed.len(), 2, "{:?}", out.failed);
+        assert!((out.failed.values()).all(|&r| r == DigError::NotSolid));
+        assert_eq!(out.completed, blocks.len() - 2);
+        assert!(
+            blocks
+                .iter()
+                .all(|&b| out.sim.world().get(b) == BlockKind::Air)
+        );
+    }
+}
+
+/// Dig down on an area: a 3 by 3 and a 5 by 4 hole one block deep in a flat rock floor. Its
+/// middle blocks are in reach from on top of the others when ordered, and dug from inside the
+/// hole once those are gone.
+#[test]
+fn a_dig_down_area_is_dug_whole() {
+    let world = rock_world(Pos::new(16, 8, 16), 4);
+    for (wide, deep) in [(3, 3), (5, 4)] {
+        let blocks = rectangle(4, (6, 5), (6 + deep - 1, 5 + wide - 1));
+        for (seed, dwarves) in [(1, 1), (42, 3), (1, 4)] {
+            let (_, ordered, ..) = dig_area(
+                &format!("dig down {wide} by {deep}"),
+                (seed, dwarves),
+                (&world, Pos::new(3, 5, 7)),
+                (&blocks, OrderKind::DigDown),
+                200,
+            );
+            assert_eq!(ordered, blocks);
+        }
+    }
 }
 
 #[test]
 fn several_dwarves_dig_an_ordered_area_at_once() {
     for seed in [1, 42] {
-        let (_, alone, _) = area(seed, 1);
+        let (alone, _) = area(seed, 1);
         for dwarves in [3, 4] {
-            let (_, together, most) = area(seed, dwarves);
+            let (together, most) = area(seed, dwarves);
             println!(
                 "seed {seed}: 1 dwarf {alone} ticks, {dwarves} dwarves {together} ticks, \
                  at most {most} digging at once"
@@ -1619,6 +1813,12 @@ fn hand_built_scenarios_over_more_seeds() {
     each(&seeds, &[1, 3, 12], staircase);
     each(&seeds, &[1, 3, 12], cavern);
     each(&seeds, &[1, 3, 6, 12], undermined);
+    let room = rectangle(4, (8, 5), (11, 9));
+    each(&seeds, &[1, 4, 12], |seed, dwarves| {
+        let world = cliff_world(false);
+        let at = (&world, LEDGE);
+        dig_area("room", (seed, dwarves), at, (&room, OrderKind::Dig), 200).0
+    });
 }
 
 /// A dwarf alone, through each kind of scenario.

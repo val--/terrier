@@ -119,10 +119,13 @@ pub struct Glyph {
 /// The glyph table: the one place that decides how a cell looks.
 pub fn glyph(cell: Cell) -> Glyph {
     let Some(ground) = cell.ground else {
+        // An order on a block the colony does not know (an area dragged into the rock): its
+        // fill and nothing else, as the block is still unknown.
+        let bg = if cell.order { ORDER_BG } else { UNKNOWN_BG };
         return Glyph {
             ch: ' ',
-            fg: UNKNOWN_BG,
-            bg: UNKNOWN_BG,
+            fg: bg,
+            bg,
         };
     };
     let wall = ground.depth == 0 && !ground.ramp && cell.preview.is_none();
@@ -601,6 +604,19 @@ mod tests {
                 fg: UNKNOWN_BG,
                 bg: [0, 0, 0]
             }
+        );
+        let ordered = Cell {
+            order: true,
+            ..Cell::default()
+        };
+        assert_eq!(
+            glyph(ordered),
+            Glyph {
+                ch: ' ',
+                fg: ORDER_BG,
+                bg: ORDER_BG
+            },
+            "an order on an unknown block (an area dragged into the rock) shows, blank"
         );
     }
 

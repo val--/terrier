@@ -106,7 +106,7 @@ while the map is shown, lists the signs.
 | `♣` / `•` | a tree / a boulder |
 | `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, a small light digit on a dark plate in the cell's bottom right corner (`+` past 9); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
 | blank, black | unknown to the colony |
-| orange background | a queued order on the block the cell shows; its glyph stays on top |
+| orange background | a queued order on the block the cell shows; its glyph stays on top (blank on a block still unknown, ordered by a drag into the rock) |
 | mauve background | a stockpile cell on this level (its floor sign, or its stack's `▪` and count, on top); stockpile cells further down are not marked |
 
 - One table decides each cell's character and colours (`slice::glyph` in
@@ -293,19 +293,35 @@ The tools (keys 1 to 5, same in both views; `crates/gd/src/tool.rs`):
 
 Dig and Dig down also take a drag: press on a block, drag, release on another: the tool's order
 goes on every block of the rectangle between the two, on the first one's level, that the sim
-accepts, each as a click on it would (`TerrierSim::order_area`); the others are skipped, with no
-message each. So only blocks some dwarf can reach now are ordered: a drag over a rock mass orders
-its face, and the next drag over it, once that is dug, the next layer. On the map a drag from a
-wall orders the walls on the level, one from a floor cell the floor blocks under it. While
-dragging, once the cursor has left the first block, a rectangle shows it in the orders' orange
-(on the map their fill with a light edge; in 3D a box over the blocks, cut like the hover box).
+accepts as an area (`Sim::order_area`, through `TerrierSim::order_area`); the others are skipped,
+with no message each. A block a click would take is taken; so is one no dwarf can reach now that
+a dwarf can reach once the rectangle's other blocks and the orders already queued are dug, so a
+room drawn into a rock face is ordered whole in one drag and dug from its face inward. A block
+that stays out of reach even then (beyond a chasm, say) is skipped, and a click on a block out of
+reach is still refused ("no dwarf can reach it"). The sim takes them in waves: first what a click
+takes now, then, on the world as the colony knows it with every queued order done, each block
+left out whose cells around it a dwarf's region reaches there and that passes the trap rule
+there, again with those done, until a wave takes none (about 7 ms for a 20 by 20 room, release
+build). It reads the unknown as the rock it looks like, as a click does, so the count tells
+nothing about what is hidden; a cavern the digging opens shows as any cavern does, and an order
+on a block it turns out to be open space fails ("nothing to dig there"). A block waiting this way
+is a queued task like any other (its marker shows; on the map an unknown one is a blank orange
+cell): no dwarf takes it until a block next to it is dug, and it costs idle dwarves nothing per
+tick (`assign` skips tasks next to no region a dwarf walks in). On the map a drag from a wall
+orders the walls on the level, one from a floor cell the floor blocks under it. While dragging,
+once the cursor has left the first block, a rectangle shows it in the orders' orange (on the map
+their fill with a light edge; in 3D a translucent box over the blocks, a deeper orange than the
+queued markers, with a strong edge, cut like the hover box: `drag_box.gdshader`).
 The HUD says how many blocks were ordered, "of" how many when some were skipped, or, when none
 could be, "Can't dig:" and the first block's reason. A release on the block pressed is a click:
 the order there, as before. There is no cancel: a drag over queued blocks skips them, as a click
 on one refuses it ("already ordered"). The ramp tools stay click only: each ramp has its own
 direction. Dwarves spread over such an area by the usual assignment, each on his own block
 (`several_dwarves_dig_an_ordered_area_at_once` in `crates/sim/tests/scenarios.rs`: a 4 by 3
-rock outcrop, 460 ticks for one dwarf, 180 for three digging at once, 189 for four).
+rock outcrop, 460 ticks for one dwarf, 180 for three digging at once, 189 for four;
+`a_room_dragged_into_a_rock_face_is_ordered_and_dug_whole`: a 3 by 3 room into a cliff, 359 ticks
+for one, 165 for three or four, and a 5 wide, 4 deep one, 788 for one, 330 for three, 242 for
+four).
 
 Direction rule: a ramp's entrance is the side a dwarf walks onto it from, its high end for a ramp
 down (he comes from one level up), its low end for a ramp up. On a block, a ramp tool proposes,
@@ -414,7 +430,11 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
   `crowd_tick_timing_50_orders` (50 dwarves, 50 orders) 0.030 ms (p99 0.55, max 1.6);
   `crowd_tick_timing_200_orders` (50 dwarves, 200 orders) 0.19 ms (p99 1.3, max 2.7);
   `free_time_tick_timing_50_dwarves` (50 dwarves, no order, all on free time) 0.013 ms (p99 0.07,
-  max 0.6 to 0.8 on the first tick, where all 50 choose at once).
+  max 0.6 to 0.8 on the first tick, where all 50 choose at once);
+  `waiting_area_tick_timing_50_dwarves` (50 dwarves at the foot of a cliff, a 20 by 20 room
+  dragged into it: 20 blocks in reach, 380 waiting) 0.25 ms (p99 0.54, max 1.2; 15 Dec 2026,
+  load average 0.3), and the drag itself 4.5 to 7 ms. Without skipping the tasks out of every
+  dwarf's reach when pairing them with idle dwarves, the same case took 0.99 ms a tick.
 
 The Compatibility renderer (`--rendering-method gl_compatibility`) runs but looks washed out until its colours
 are tuned.
@@ -490,10 +510,12 @@ map (`36c`); last a drag from a stockpile cell, which takes cells out, mid-drag 
 unless he carries one and all four end up stacked. Last an area dug by dragging the dig tool
 (`shots/area.gd`, `37*.png` to `39*.png`; `--area-only` runs it alone), a new game with 4
 dwarves: on the map a drag over the meadow's floor, mid-drag (`37a`) and queued (`37b`), failing
-unless all 12 blocks are ordered; in 3D, the level cut on, a drag over the mountain's west face and
-two blocks into it, mid-drag (`37c`) and queued (`37d`), failing unless only some are (the face);
-then at least 3 dwarves caught digging at once, time stopped, in 3D (`38a`) and on the map
-(`38b`); then all dug, on the map (`39a`) and in 3D (`39b`). It fails when an effect does not
+unless all 12 blocks are ordered; in 3D, the level cut on, a 4 by 4 room drawn in one drag into
+the mountain's west face (only its face in reach), mid-drag with the translucent preview (`37c`; over the meadow, `37e`)
+and queued (`37d`), failing unless all 16 blocks are ordered; then at least 3 dwarves caught
+digging the room from its face inward, time stopped, in 3D (`38a`) and on the map (`38b`, the
+unknown blocks ordered as blank orange cells); then all dug, on the map (`39a`) and in 3D
+(`39b`). It fails when an effect does not
 happen:
 
 ```sh

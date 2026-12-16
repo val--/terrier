@@ -166,7 +166,8 @@ impl TerrierSim {
 
     /// A dig tool's drag, from the block picked at its start to the one picked at its end: the
     /// tool's order on every block of the rectangle between them, on the start's level, that the
-    /// sim accepts, each as a click there would give it; the others are skipped. `{ok, text}`:
+    /// sim accepts as an area (`Sim::order_area`: a click's rules, but a block out of reach now is
+    /// taken when digging the rest makes it reachable); the others are skipped. `{ok, text}`:
     /// whether any order was given, and the HUD's line (when none was, "Can't ..." and why not on
     /// the start block, as a click there would say).
     #[func]
@@ -176,24 +177,17 @@ impl TerrierSim {
             return dict(&[("ok", false.to_variant()), ("text", "".to_variant())]);
         };
         let start = Pos::new(from.x, from.y, from.z);
-        // The regions where the dwarves walk hold while orders are given (they change no block and
-        // move nobody): one flood fill for the whole rectangle.
-        let reaches = self.sim.reaches();
-        let (mut given, mut blocks, mut why_not) = (0, 0, None);
-        for z in from.z.min(to.z)..=from.z.max(to.z) {
-            for x in from.x.min(to.x)..=from.x.max(to.x) {
-                let p = Pos::new(x, from.y, z);
-                blocks += 1;
-                match self.sim.check_order_with(p, kind, &reaches) {
-                    Ok(()) => {
-                        self.sim.order(p, kind).expect("checked just now");
-                        given += 1;
-                    }
-                    Err(e) if p == start => why_not = Some(e),
-                    Err(_) => {}
-                }
-            }
-        }
+        let targets: Vec<Pos> = (from.z.min(to.z)..=from.z.max(to.z))
+            .flat_map(|z| {
+                (from.x.min(to.x)..=from.x.max(to.x)).map(move |x| Pos::new(x, from.y, z))
+            })
+            .collect();
+        let results = self.sim.order_area(&targets, kind);
+        let blocks = targets.len();
+        let given = results.iter().filter(|r| r.is_ok()).count();
+        let why_not = (targets.iter().zip(&results))
+            .find(|&(&p, _)| p == start)
+            .and_then(|(_, r)| r.err());
         let name = self.tool.name();
         let text = match (given, why_not) {
             (0, Some(e)) => format!("Can't {}: {e}", self.tool.verb()),

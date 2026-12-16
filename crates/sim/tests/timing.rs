@@ -163,6 +163,53 @@ fn free_time_tick_timing_50_dwarves() {
     report("tick with 50 dwarves on free time", ticks);
 }
 
+/// 50 dwarves on a ledge at the foot of a cliff (the generated world's size), and a 20 by 20 room
+/// dragged into the cliff at once (`Sim::order_area`): 20 blocks of its face in reach, 380
+/// waiting for the digging to reach them, while most dwarves are idle. The order itself, then 600
+/// ticks.
+#[test]
+#[ignore = "timing, run on demand"]
+fn waiting_area_tick_timing_50_dwarves() {
+    let size = Pos::new(48, 24, 48);
+    let mut world = World::new(size);
+    for y in 0..=20 {
+        for z in 0..size.z {
+            for x in 0..size.x {
+                if y <= 9 || x >= 16 {
+                    world.set(Pos::new(x, y, z), BlockKind::Rock);
+                }
+            }
+        }
+    }
+    let spawns: Vec<Pos> = (0..50)
+        .map(|i| Pos::new(2 + i % 10, 10, 12 + i / 10))
+        .collect();
+    let mut sim = Sim::with_world(42, world, &spawns);
+    let targets: Vec<Pos> = (14..34)
+        .flat_map(|z| (16..36).map(move |x| Pos::new(x, 10, z)))
+        .collect();
+    let start = Instant::now();
+    let given = (sim.order_area(&targets, OrderKind::Dig).iter())
+        .filter(|r| r.is_ok())
+        .count();
+    println!(
+        "order_area over 20 by 20 blocks, {given} ordered: {:?}",
+        start.elapsed()
+    );
+    let ticks: Vec<Duration> = (0..600)
+        .map(|_| {
+            let start = Instant::now();
+            sim.tick();
+            start.elapsed()
+        })
+        .collect();
+    println!("{} tasks left after 600 ticks", sim.tasks().len());
+    report(
+        "tick with 50 dwarves and a 20 by 20 area waiting in the rock",
+        ticks,
+    );
+}
+
 /// 50 dwarves and no order, a stockpile of up to 100 cells next to the first dwarf and 400 loose
 /// stones on the known floor nearest him, 2 per cell: 600 ticks of hauling.
 #[test]

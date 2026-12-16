@@ -332,6 +332,10 @@ impl Sim {
     /// (`check_order`).
     pub fn order(&mut self, target: Pos, kind: OrderKind) -> Result<OrderId, DigError> {
         self.check_order(target, kind)?;
+        Ok(self.push_task(target, kind))
+    }
+
+    fn push_task(&mut self, target: Pos, kind: OrderKind) -> OrderId {
         let id = OrderId(self.next_order);
         self.next_order += 1;
         self.tasks.push(Task {
@@ -340,7 +344,81 @@ impl Sim {
             kind,
             priority: Priority::DEFAULT,
         });
-        Ok(id)
+        id
+    }
+
+    /// Orders `kind`, a dig or a dig down, on each of `targets` (an area the player dragged), as
+    /// `order` would one by one, with one more rule: a block no dwarf can reach now is ordered
+    /// too when a dwarf can reach it once every task is done, the area's own included. So a room
+    /// drawn into a rock face is ordered whole, and dug from its open face inward; a block that
+    /// stays out of reach even then is refused (`Unreachable`), as a click on it is.
+    ///
+    /// It goes in waves: first every block as `check_order_with` takes it now; then, on the world
+    /// as the colony knows it (the unknown is the rock it looks like, so this tells nothing a
+    /// click does not) with every task done, a block left out for reach is taken when a dwarf's
+    /// region there reaches a spot to dig it from and the trap rule passes there; again with
+    /// those done, until a wave takes none. A task taken so waits in the list like one whose way
+    /// was cut: idle dwarves pass it by (`plan` finds it out of their reach in constant time)
+    /// until a block next to it is dug. Each target's order, or why it was refused, in order; the
+    /// targets are distinct.
+    pub fn order_area(
+        &mut self,
+        targets: &[Pos],
+        kind: OrderKind,
+    ) -> Vec<Result<OrderId, DigError>> {
+        assert!(kind.ramp().is_none(), "an area takes digs only");
+        debug_assert_eq!(
+            targets.iter().collect::<BTreeSet<_>>().len(),
+            targets.len(),
+            "distinct targets"
+        );
+        let reaches = self.reaches();
+        let mut results: Vec<Result<OrderId, DigError>> = Vec::with_capacity(targets.len());
+        for &p in targets {
+            let result = self.check_order_with(p, kind, &reaches);
+            results.push(result.map(|()| self.push_task(p, kind)));
+        }
+        loop {
+            let tasks: Vec<(Pos, OrderKind)> =
+                (self.tasks.iter()).map(|t| (t.target, t.kind)).collect();
+            let (mut later, _) = world_after(&self.world, &tasks);
+            let mut regions: Vec<Reach> = Vec::new();
+            for d in &self.dwarves {
+                if later.is_standable(d.pos) && !regions.iter().any(|r| r.contains(d.pos)) {
+                    regions.push(Reach::new(&later, &[d.pos]));
+                }
+            }
+            let mut wave = Vec::new();
+            for (i, &p) in targets.iter().enumerate() {
+                if results[i] != Err(DigError::Unreachable) {
+                    continue;
+                }
+                if let Err(reason) = check_blocks(&later, p, kind) {
+                    results[i] = Err(reason);
+                    continue;
+                }
+                let spots = dig_spots(&later, p);
+                if !regions.iter().any(|r| spots.iter().any(|&q| r.contains(q))) {
+                    continue;
+                }
+                let mut undo = Vec::new();
+                do_orders(&mut later, &[(p, kind)], &mut undo);
+                let changed: Vec<Pos> = undo.iter().map(|&(q, _)| q).collect();
+                let joined = regions.iter().all(|r| stays_joined(&later, &changed, r));
+                undo_orders(&mut later, &mut undo);
+                if joined {
+                    wave.push(i);
+                } else {
+                    results[i] = Err(DigError::WouldTrap);
+                }
+            }
+            if wave.is_empty() {
+                return results;
+            }
+            for i in wave {
+                results[i] = Ok(self.push_task(targets[i], kind));
+            }
+        }
     }
 
     /// The path dwarf `i` takes to do a task, or why he cannot. `Unreachable` is his alone (no
@@ -370,10 +448,7 @@ impl Sim {
             .expect("the regions hold every dwarf's cell");
         // Every spot is beside the target, one level up or down at most: a task he is nowhere near
         // is out of his reach, whatever its spots.
-        let mut beside = HORIZONTAL
-            .iter()
-            .flat_map(|&(dx, dz)| [-1, 0, 1].map(|dy| target.offset(dx, dy, dz)));
-        if !beside.any(|q| region.contains(q)) {
+        if !beside(target).any(|q| region.contains(q)) {
             return Err(DigError::Unreachable);
         }
         if !any_spot && kind.ramp().is_some() {
@@ -454,15 +529,27 @@ impl Sim {
         let reserved: BTreeSet<OrderId> = (self.dwarves.iter())
             .filter_map(|d| d.job.as_ref().and_then(Job::dig).map(|j| j.order))
             .collect();
+        let free: Vec<Task> = (self.tasks.iter())
+            .filter(|t| !reserved.contains(&t.id))
+            .copied()
+            .collect();
+        let mut reaches = (!free.is_empty()).then(|| self.take_reaches());
         let mut candidates: Vec<(u32, usize, Task)> = Vec::new();
-        for &task in self.tasks.iter().filter(|t| !reserved.contains(&t.id)) {
+        for task in free {
+            // Beside no region (an area's block waiting for the digging to reach it), a task
+            // whose blocks still allow it is out of every dwarf's reach (`plan`): no pair for it.
+            let regions = reaches.as_deref().unwrap_or_default();
+            if !beside(task.target).any(|q| regions.iter().any(|r| r.contains(q)))
+                && check_blocks(&self.world, task.target, task.kind).is_ok()
+            {
+                continue;
+            }
             for &i in &idle {
                 candidates.push((manhattan(self.dwarves[i].pos, task.target), i, task));
             }
         }
         candidates
             .sort_unstable_by_key(|&(distance, i, task)| (task.priority, distance, task.id, i));
-        let mut reaches = None;
         let mut planning = None;
         let mut busy = vec![false; self.dwarves.len()];
         let mut settled = BTreeSet::new();
@@ -470,7 +557,7 @@ impl Sim {
             if busy[i] || settled.contains(&task.id) {
                 continue;
             }
-            let reaches = &*reaches.get_or_insert_with(|| self.take_reaches());
+            let reaches = reaches.as_deref().expect("taken with the free tasks");
             let planning = planning.get_or_insert_with(|| Planning::new(self));
             match self.plan(i, task.target, task.kind, reaches, planning) {
                 Ok(path) => {
@@ -538,6 +625,13 @@ impl Sim {
             reason,
         });
     }
+}
+
+/// The cells next to `target`, one level up or down at most: every spot to work it from is one.
+fn beside(target: Pos) -> impl Iterator<Item = Pos> {
+    HORIZONTAL
+        .iter()
+        .flat_map(move |&(dx, dz)| [-1, 0, 1].map(|dy| target.offset(dx, dy, dz)))
 }
 
 pub(super) fn manhattan(a: Pos, b: Pos) -> u32 {

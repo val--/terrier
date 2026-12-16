@@ -32,8 +32,15 @@ const PEBBLE_SIZE := Vector3(0.2, 0.13, 0.17)
 const CARRIED_AT := Vector3(-0.2, 0.9, 0.0)
 ## A stockpile cell in 3D: a flat tile of this tint on its floor (the map's quiet mauve, lighter).
 const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.85)
-## Queued orders in 3D: their markers, and a dig tool's drag over the blocks it orders.
+## Queued orders in 3D: their markers.
 const ORDER_COLOR := Color(1, 0.5, 0.05, 0.6)
+## A dig tool's drag in 3D (drag_box.gdshader): a deeper orange than the markers, a thin fill
+## that leaves the blocks it selects in sight, and a strong edge. Transparent surfaces blend in
+## linear light, before the tonemap and the sRGB encoding, which lift what a bright colour adds
+## to dark ground: alpha 0.2 turned the dark rock cap a solid red-brown. 0.1 reads as a light
+## tint over the cap and over grass alike.
+const DRAG_FILL := Color(1, 0.36, 0, 0.1)
+const DRAG_EDGE := Color(1, 0.36, 0, 0.95)
 
 @onready var sim: TerrierSim = $Sim
 @onready var world: TerrierView = $World
@@ -86,6 +93,8 @@ var _marker_wedge: PrismMesh
 var _order_wedge_material: ShaderMaterial
 ## The hover highlight: the scene's box over a cube, a wedge over a ramp (_wedge, same material).
 var _highlight_box: Mesh
+## The hover box's shape for a dig tool's drag, with its own look (DRAG_FILL, DRAG_EDGE).
+var _drag_box: BoxMesh
 ## The hover's last wedge, and what it was built for: [block, rise, level cut, level].
 var _wedge_mesh: ArrayMesh
 var _wedge_key := []
@@ -146,6 +155,14 @@ func _ready() -> void:
 	_order_wedge_material.shader = preload("res://order_wedge.gdshader")
 	_order_wedge_material.set_shader_parameter("tint", m.albedo_color)
 	_highlight_box = highlight.mesh
+	_drag_box = BoxMesh.new()
+	_drag_box.size = (_highlight_box as BoxMesh).size
+	var drag_material := ShaderMaterial.new()
+	drag_material.shader = preload("res://drag_box.gdshader")
+	drag_material.set_shader_parameter("fill", DRAG_FILL)
+	drag_material.set_shader_parameter("edge", DRAG_EDGE)
+	drag_material.set_shader_parameter("half_size", _drag_box.size / 2.0)
+	_drag_box.material = drag_material
 	_pebbles = MultiMeshInstance3D.new()
 	_pebbles.multimesh = MultiMesh.new()
 	_pebbles.multimesh.transform_format = MultiMesh.TRANSFORM_3D
@@ -654,11 +671,11 @@ func _update_hover(screen_pos: Vector2) -> void:
 	# A drag shows its rectangle (TerrierSlice.set_area on the map). The stockpile's: on the map in
 	# the zone's mauve to lay out, veiled to take out; in 3D yellow to lay out, grey-blue to take
 	# out. A dig tool's, once it leaves the block it started on (until then the hover is the
-	# click's): orange, as the orders it gives.
+	# click's): orange, as the orders it gives (in 3D a translucent box with a strong edge).
 	var orders: bool = _tools[sim.tool()].drag == "orders"
 	var dragging: bool = not _drag.is_empty() and (not orders or (hover.hit and hover.block != _drag.block))
 	var look: String = "orders" if orders else ("remove" if dragging and sim.stockpile_at(_drag.block) else "add")
-	var area_color: Color = {"orders": ORDER_COLOR, "remove": NOPE_COLOR, "add": OK_COLOR}[look]
+	var area_color: Color = NOPE_COLOR if look == "remove" else OK_COLOR
 	if view_2d:
 		# A ramp tool previews the ramp it would carve as a wedge, rising the way it would.
 		slice.set_highlight(hover.hit and not dragging, hover.get("cell", Vector2i.ZERO), color, rise)
@@ -692,14 +709,15 @@ func _update_hover(screen_pos: Vector2) -> void:
 
 
 ## A drag in 3D: the hover box over the rectangle from the drag's start to `to`, on the start's
-## level. The stockpile's flattened on its floor; a dig tool's (`blocks`) over the blocks it
-## orders, with the hover box's margin and cut like it.
+## level. The stockpile's flattened on its floor, in `tint`; a dig tool's (`blocks`) over the
+## blocks it orders, with the hover box's margin and cut like it, in its own look (_drag_box).
 func _show_drag_3d(to: Vector3i, tint: Color, blocks: bool) -> void:
 	var from: Vector3i = _drag.block
 	var low := Vector3(mini(from.x, to.x), from.y + 1, mini(from.z, to.z))
 	var high := Vector3(maxi(from.x, to.x) + 1, from.y + 1, maxi(from.z, to.z) + 1)
-	var box := _highlight_box as BoxMesh
-	(box.material as StandardMaterial3D).albedo_color = tint
+	var box: BoxMesh = _drag_box if blocks else _highlight_box as BoxMesh
+	if not blocks:
+		(box.material as StandardMaterial3D).albedo_color = tint
 	highlight.mesh = box
 	highlight.visible = true
 	highlight.position = (low + high) / 2.0 + Vector3(0, 0.03, 0)

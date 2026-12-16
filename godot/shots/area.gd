@@ -4,12 +4,16 @@ extends RefCounted
 ## On the map, on the dwarves' level, a drag over the meadow west of the mountain (PIT, floor
 ## cells: their floor blocks are ordered dug), as a player does: its preview mid-drag (37a), then
 ## the queued area (37b); fails unless every block of it is ordered. In 3D, the level cut on the
-## same level, a drag over the mountain's west face and the rock behind it (FACE): its preview
-## (37c), then the orders it gave (37d): only the face, the blocks a dwarf can reach now, as a
-## click on each would give them (the HUD says how many of the rectangle's blocks); fails unless
-## some but not all are ordered. Then the dwarves dig: caught when at least 3 dig at once, time
-## stopped (38a in 3D, 38b on the map); fails unless that happens. Last everything dug (39a on the
-## map, 39b in 3D); fails unless every ordered block is.
+## same level, a room drawn in one drag into the mountain's west face (FACE, 4 by 4 blocks: only
+## its face is in a dwarf's reach now): its preview, translucent with a strong edge, over the
+## blocks it selects (37c), then the orders it gave (37d): the whole room, as digging its face
+## brings the rest in reach (Sim::order_area); fails unless every block of it is ordered. Then a
+## drag preview over the dwarves' raised strip of meadow (GROUND: grass tiles, a tree, ramps, the
+## dwarves), the grass and what stands on it showing through the fill (37e); the drag is dropped
+## without ordering (the tool picked again), and fails when a corner is not in sight. Then
+## the dwarves dig it from its face inward: caught when at least 3 dig at once, time stopped (38a
+## in 3D, 38b on the map); fails unless that happens. Last everything dug (39a on the map, 39b in
+## 3D); fails unless every ordered block is.
 
 const ShotKit := preload("res://shots/kit.gd")
 const FAST := 4.0
@@ -17,9 +21,12 @@ const FAST := 4.0
 const LEVEL := 7
 ## The map's drag: corner cells (x, z) on the meadow, clear of trees and boulders.
 const PIT := [Vector2i(14, 18), Vector2i(17, 20)]
-## The 3D drag: corner blocks on the level, the mountain's west face (x = 22) and two blocks into
-## it.
-const FACE := [Vector3i(22, LEVEL, 21), Vector3i(24, LEVEL, 23)]
+## The 3D drag: corner blocks on the level of a room four blocks along the mountain's west face
+## (x = 22) and four deep into it.
+const FACE := [Vector3i(22, LEVEL, 21), Vector3i(25, LEVEL, 24)]
+## The preview shot over the meadow: corner blocks on the floor level of the dwarves' raised
+## strip (y = 6), a tree at (20, 7, 20), ramps along z = 23 and x = 14, lower ground east of x = 14.
+const GROUND := [Vector3i(21, LEVEL - 1, 20), Vector3i(12, LEVEL - 1, 25)]
 ## Dwarves digging at once for the 38 shots.
 const AT_ONCE := 3
 
@@ -45,7 +52,7 @@ func run() -> bool:
 	await kit.park_mouse()
 	if not await kit.pick_tool(KEY_1):
 		return false
-	return await _map_drag() and await _drag_3d() and await _dig()
+	return await _map_drag() and await _drag_3d() and await _preview_on_ground() and await _dig()
 
 
 ## The drag over PIT on the map: its preview, then every block of it queued.
@@ -73,7 +80,8 @@ func _map_drag() -> bool:
 	return true
 
 
-## The drag over FACE in 3D, the level cut on: its preview, then the orders it gave.
+## The drag over FACE in 3D, the level cut on: its preview, then the orders it gave (the whole
+## room).
 func _drag_3d() -> bool:
 	main.set_view_2d(false)
 	main.set_level_cut(true)
@@ -95,11 +103,37 @@ func _drag_3d() -> bool:
 	var given: int = main.sim.designated_blocks().size() - before
 	var blocks: int = (FACE[1].x - FACE[0].x + 1) * (FACE[1].z - FACE[0].z + 1)
 	print("area_3d_drag ordered=%d blocks=%d message='%s'" % [given, blocks, main.message.text])
-	if given == 0 or given == blocks:
-		return kit.fail("area shots: the 3D drag ordered %d blocks of %d, expected only the face (%s)" % [
+	if given != blocks:
+		return kit.fail("area shots: the 3D drag ordered %d blocks of %d, expected the whole room (%s)" % [
 			given, blocks, main.message.text])
 	await kit.park_mouse()
 	await kit.shot("37d_area_queued_3d")
+	return true
+
+
+## A drag preview over GROUND in 3D, shot mid-drag, then dropped: picking the tool again ends a
+## drag without an order.
+func _preview_on_ground() -> bool:
+	var was: Vector3 = main.rig.position
+	main.rig.position = Vector3(17.0, LEVEL, 22.5)
+	await kit.seconds(1.0)
+	var a := _block_on_screen(GROUND[0])
+	var b := _block_on_screen(GROUND[1])
+	if a.is_empty() or b.is_empty():
+		return kit.fail("area shots: a corner of GROUND is not in sight in 3D")
+	var before: int = main.sim.designated_blocks().size()
+	_press(a.screen, true)
+	await kit.seconds(0.2)
+	kit.hover(b.screen)
+	await kit.seconds(0.3)
+	await kit.shot("37e_area_drag_ground_3d")
+	main.set_tool(0)
+	_press(b.screen, false)
+	await kit.park_mouse()
+	main.rig.position = was
+	await kit.seconds(1.0)
+	if main.sim.designated_blocks().size() > before:
+		return kit.fail("area shots: the dropped preview gave orders")
 	return true
 
 
@@ -122,7 +156,7 @@ func _dig() -> bool:
 	await _frames(20)
 	await kit.shot("38a_area_digging_3d")
 	main.set_view_2d(true)
-	_look_at(Vector2(18.5, 21.0), 4.0)
+	_look_at(Vector2(22.5, 21.0), 4.0)
 	await _frames(5)
 	await kit.shot("38b_area_digging_map")
 	Engine.time_scale = FAST

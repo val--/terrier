@@ -76,8 +76,10 @@ donnent déjà envie de jouer :
    - Les ordres de creusage deviennent des tâches, et chaque tâche est réservée par un seul nain.
    - Les tâches sont attribuées automatiquement, par proximité et par priorité.
    - Creuser et creuser vers le bas se donnent aussi sur un rectangle, par un glisser : chaque
-     bloc qu'un clic aurait accepté devient une tâche, les autres sont ignorés, et plusieurs nains
-     s'y répartissent, chacun sur son bloc.
+     bloc qu'un clic aurait accepté devient une tâche, et aussi chaque bloc qu'un nain atteindra
+     une fois creusés les autres blocs du rectangle et les ordres déjà donnés (une salle tracée
+     dans la roche se commande d'un seul geste) ; les autres sont ignorés. Un clic sur un bloc
+     hors d'atteinte reste refusé. Plusieurs nains s'y répartissent, chacun sur son bloc.
    - La règle anti-piège s'applique à chaque nain.
    - Un test de déterminisme vérifie que la même partie se rejoue à l'identique.
 2. **Le sous-sol inconnu.**
