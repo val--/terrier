@@ -18,8 +18,10 @@ extends Node
 ## look, comparable with the shots from before the lively look. Last the items (items.gd, 33 to
 ## 36): stones left by digs, a stockpile laid out, a stone hauled there and stacked. Last an area
 ## ordered by dragging the dig tool, on the map and in 3D, and 4 dwarves digging it (area.gd, 37
-## to 39). With `--lively-only`, only lively.gd; with `--items-only`, only items.gd; with
-## `--area-only`, only area.gd.
+## to 39). Last the map-first layout's 3D inset (map_first.gd, 40). With `--lively-only`, only
+## lively.gd; with `--items-only`, only items.gd; with `--area-only`, only area.gd; with
+## `--map-first-only`, only map_first.gd. Every scenario before map_first.gd runs in the old layout
+## (main.gd starts the shots there).
 ## Before all of them, on the untouched world, the readability of the level cut in each cut style
 ## (readability.gd, 00); with `--cut-style-sheets=<dir>`, after them, the cut style comparison
 ## scenes (cut_styles.gd). With `--ramp-preview-shots=<dir>`, only the ramp review shots
@@ -90,12 +92,15 @@ func _run() -> void:
 		scenarios.append(load("res://shots/lively.gd"))  # new games, the map's lively look
 		scenarios.append(load("res://shots/items.gd"))  # a new game: stones
 		scenarios.append(load("res://shots/area.gd"))  # 4 dwarves on a dragged area
+		scenarios.append(load("res://shots/map_first.gd"))  # a new game: the map-first layout
 	if "--lively-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/lively.gd")]
 	if "--items-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/items.gd")]
 	if "--area-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/area.gd")]
+	if "--map-first-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/map_first.gd")]
 	main.sim.set_free_time(false)
 	main.slice.lively = false  # the plain map, until lively.gd
 	for scenario in scenarios:

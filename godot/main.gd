@@ -12,6 +12,8 @@ extends Node3D
 ## view centre, with a gauge.
 ## F6 switches the map between its lively look (motion and light, the default) and the plain one;
 ## F7 adds scanlines and a vignette to the lively look (TerrierSlice, lively.rs).
+## Map first (`map_first`, a prototype; README "Map first"): the map fills the screen and takes the
+## tools, and an inset in the bottom left corner shows the same place in 3D, for the eye only.
 
 const OK_COLOR := Color(1, 0.86, 0.3, 0.4)
 const NOPE_COLOR := Color(0.6, 0.7, 0.85, 0.22)
@@ -21,8 +23,16 @@ const NOPE_COLOR := Color(0.6, 0.7, 0.85, 0.22)
 const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
-const HELP_3D := "Left click: use the tool (1, 4, 5: drag for an area)   1-5: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: 2D map   F3: performance   F4: camera shake   F5: cut style"
-const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5: drag for an area)   1-5: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: 3D view   F3: performance   F6: lively / plain map   F7: scanlines"
+const HELP_3D := "Left click: use the tool (1, 4, 5: drag for an area)   1-5: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F5: cut style"
+const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5: drag for an area)   1-5: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines"
+## The map-first layout's third help line, for the 3D inset.
+const HELP_INSET := "\n3D inset, to look only: {V}: small / large / hidden   pointer over it: wheel or +/- zoom, {Q} / {E} rotate, middle drag pan (the map follows)"
+## The inset's width by size (inset_size: hidden, small, large), a share of the view's width; its
+## height keeps the view's aspect, so a zoom frames the same as full screen.
+const INSET_WIDTH := [0.0, 0.25, 0.5]
+## How fast the inset's view closes on the map's centre, per second (exponential, as follow mode).
+const INSET_TRACK_RATE := 10.0
+const INSET_BORDER := Color(0.85, 0.82, 0.74, 0.9)
 ## Markers and the hover box stop this far above the level cut (they would hide it).
 const CUT_MARGIN := 0.03
 ## An item in 3D: a small grey box on the floor, one per pebble (_refresh_items).
@@ -117,6 +127,18 @@ var _pebbles: MultiMeshInstance3D
 var _carried: Array[MeshInstance3D] = []
 var _tiles: MultiMeshInstance3D
 var _items_key := []
+## The map-first layout (prototype; README "Map first"): on the map, a 3D inset (inset_size) shows
+## the map's level around the map's centre, with the map's hover and drag preview, and takes no
+## order; Tab still switches to the full-screen 3D view and its tools. Off (`--old-layout`, the
+## shots and the benches but `--bench-layout`): the 3D view and the map take turns full screen.
+var map_first := true
+## The inset: 0 hidden, 1 small, 2 large (INSET_WIDTH); V steps through them.
+var inset_size := 1
+## The inset's frame, the SubViewport drawing the main scene's 3D world in it, and its camera, a
+## copy of the rig's made just before each draw (_sync_inset_camera).
+var inset: PanelContainer
+var inset_view: SubViewport
+var _inset_camera: Camera3D
 ## The drag under way (stockpile or dig tool): the pick where it started, with `at` its screen
 ## position, in 3D `on_top`, `plane_y` and `inward` (_press_plane) and, for a dig tool, `area`
 ## (_check_area); empty when there is none.
@@ -127,6 +149,9 @@ func _ready() -> void:
 	# --dwarves=N starts with N dwarves (3 by default); the scripted shots film one.
 	var filming := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--shots="))
 	var dwarf_count := 1 if filming else 0
+	# The shots and the benches start in the old layout (some switch to map first themselves).
+	map_first = not (filming or Array(OS.get_cmdline_user_args()).any(
+		func(a): return a.begins_with("--bench") or a == "--old-layout"))
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--dwarves="):
 			dwarf_count = arg.trim_prefix("--dwarves=").to_int()
@@ -197,6 +222,7 @@ func _ready() -> void:
 	_tools = sim.tool_info()
 	_build_tool_hud()
 	_build_map_legend()
+	_build_inset()
 	journal = Journal.new(HUD_PANEL)
 	$HUD.add_child(journal)
 	gauge = LevelGauge.new()
@@ -218,7 +244,10 @@ func _ready() -> void:
 				printerr("unknown cut style '%s': B, A or current" % style)
 				get_tree().quit(1)
 				return
-	_apply_view()
+	if map_first:
+		set_view_2d(true)
+	else:
+		_apply_view()
 
 	add_child(load("res://perf_overlay.gd").new())
 	for arg in OS.get_cmdline_user_args():
@@ -226,9 +255,10 @@ func _ready() -> void:
 			var bench: Node = load("res://bench.gd").new()
 			bench.matrix = arg == "--bench-matrix"
 			add_child(bench)
-		elif arg == "--bench-levels":
+		elif arg == "--bench-levels" or arg == "--bench-layout":
 			var bench: Node = load("res://bench.gd").new()
-			bench.levels = true
+			bench.levels = arg == "--bench-levels"
+			bench.layout = arg == "--bench-layout"
 			add_child(bench)
 		elif arg.begins_with("--shots="):
 			var shots: Node = load("res://debug_shots.gd").new()
@@ -249,7 +279,7 @@ func _process(delta: float) -> void:
 	if _level_cut() and rig.follow != null and sim.dwarf_cell(0).y != sim.view_level():
 		sim.set_view_level(sim.dwarf_cell(0).y)  # follow mode: the cut follows the dwarf
 		_on_level_changed()
-	if not view_2d:
+	if _shows_3d():
 		_refresh_items()
 		var rebuilt := world.sync_terrain()
 		if rebuilt.chunks > 0:
@@ -281,7 +311,9 @@ func _process(delta: float) -> void:
 				journal.tell("Stockpile full: %d left loose" % e.loose)
 	if marks_changed:
 		_refresh_markers()
-	if not view_2d:
+	if _inset_on():
+		_track_map(delta)
+	if _shows_3d():
 		# Dwarves sharing or crossing a cell are drawn aside, so they brush past (3D only).
 		var offsets := sim.dwarf_offsets()
 		for view in dwarves:
@@ -324,7 +356,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_PLUS, KEY_EQUAL, KEY_KP_ADD: zoom = 1
 			KEY_MINUS, KEY_KP_SUBTRACT: zoom = -1
 		if zoom != 0:
-			if view_2d:
+			if view_2d and not _over_inset():
 				map_camera.zoom_step(zoom)
 			else:
 				rig.zoom_step(zoom)
@@ -356,15 +388,29 @@ func _unhandled_input(event: InputEvent) -> void:
 				step_level(1)
 			KEY_PAGEDOWN, KEY_G:
 				step_level(-1)
+			KEY_V when not event.echo and view_2d and map_first:
+				set_inset((inset_size + 1) % INSET_WIDTH.size())
+				_say("3D inset: %s" % ["hidden", "small", "large"][inset_size], true)
+			KEY_E when view_2d and _over_inset():
+				if not event.echo:
+					rig.rotate_step(1)
+			KEY_Q when view_2d and _over_inset():
+				if not event.echo:
+					rig.rotate_step(-1)
 			KEY_E when view_2d:
 				step_level(1)
 			KEY_Q when view_2d:
 				step_level(-1)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		# Presses over the inset never come here (it takes them: _on_inset_input); a drag released
+		# over it is dropped, with no order.
 		if event.pressed and not _tools[sim.tool()].drag.is_empty():
 			start_drag(event.position)
 		elif event.pressed:
 			order_dig_at(event.position)
+		elif not _drag.is_empty() and _over_inset():
+			_drag = {}
+			_say("Drag dropped over the 3D inset", false)
 		elif not _drag.is_empty():
 			end_drag(event.position)
 
@@ -422,22 +468,128 @@ func set_view_2d(on: bool) -> void:
 
 
 func _apply_view() -> void:
-	# The 3D scene is not rendered, nor its terrain rebuilt, while the map is shown.
+	# The inset shows the map's level from where the map is (the rig put there at once, then kept
+	# there by _track_map); the map keeps the tools.
+	var was_on := inset.visible
+	inset.visible = _inset_on()
+	inset_view.render_target_update_mode = (SubViewport.UPDATE_ALWAYS if inset.visible
+		else SubViewport.UPDATE_DISABLED)
+	if inset.visible and not world.level_mode():
+		world.set_level_mode(true)
+	if inset.visible and not was_on:
+		rig.follow = null
+		var at := map_camera.position / slice.cell_size()
+		rig.position = Vector3(at.x, sim.view_level() + rig.FOLLOW_OFFSET.y, at.y)
+	rig.steered = view_2d
+	# The 3D scene is not rendered full screen, nor its terrain rebuilt unless the inset shows it,
+	# while the map is shown.
 	get_viewport().disable_3d = view_2d
 	slice.visible = view_2d
 	map_camera.enabled = view_2d
 	map_camera.process_mode = Node.PROCESS_MODE_INHERIT if view_2d else Node.PROCESS_MODE_DISABLED
-	rig.process_mode = Node.PROCESS_MODE_DISABLED if view_2d else Node.PROCESS_MODE_INHERIT
+	rig.process_mode = Node.PROCESS_MODE_INHERIT if _shows_3d() else Node.PROCESS_MODE_DISABLED
 	highlight.visible = false
 	world.set_ramp_preview(false, Vector3i.ZERO, Vector3i.ZERO)
 	slice.set_highlight(false, Vector2i.ZERO, Color(), Vector3i.ZERO)
 	level_label.visible = view_2d or world.level_mode()
 	map_legend.visible = view_2d
 	var labels := {}
-	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R]:
+	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_V]:
 		labels[OS.get_keycode_string(key)] = _key_label(key)
-	help.text = (HELP_2D if view_2d else HELP_3D).format(labels)
+	if view_2d:
+		labels.tab = "full 3D view with tools" if map_first else "3D view"
+	else:
+		labels.tab = "map with 3D inset" if map_first else "2D map"
+	help.text = (HELP_2D + (HELP_INSET if map_first else "") if view_2d else HELP_3D).format(labels)
 	_apply_cut()
+
+
+## The map-first layout's 3D inset is shown (on the map, not hidden).
+func _inset_on() -> bool:
+	return map_first and view_2d and inset_size > 0
+
+
+## The 3D world is drawn: full screen, or in the inset.
+func _shows_3d() -> bool:
+	return not view_2d or _inset_on()
+
+
+## The pointer is over the inset.
+func _over_inset() -> bool:
+	return _inset_on() and inset.get_global_rect().has_point(get_viewport().get_mouse_position())
+
+
+## The inset's size: 0 hidden, 1 small, 2 large (INSET_WIDTH).
+func set_inset(size: int) -> void:
+	inset_size = size
+	_apply_view()
+
+
+## The inset follows the map: the rig's look-at point glides to the map's centre (its height is the
+## level's, glide_height on a level change).
+func _track_map(delta: float) -> void:
+	var at := map_camera.position / slice.cell_size()
+	var t := 1.0 - exp(-INSET_TRACK_RATE * delta)
+	rig.position.x = lerpf(rig.position.x, at.x, t)
+	rig.position.z = lerpf(rig.position.z, at.y, t)
+
+
+## The map-first layout's 3D inset (placed by _layout_hud): a thin frame around a SubViewport that
+## shares the main viewport's 3D world, through a camera of its own (_sync_inset_camera). It
+## takes every mouse event over it (_on_inset_input), so nothing behind it is hovered or ordered.
+func _build_inset() -> void:
+	inset = PanelContainer.new()
+	var frame := StyleBoxFlat.new()
+	frame.bg_color = HUD_PANEL
+	frame.border_color = INSET_BORDER
+	frame.set_border_width_all(2)
+	frame.set_content_margin_all(2.0)
+	inset.add_theme_stylebox_override("panel", frame)
+	inset.visible = false
+	inset.gui_input.connect(_on_inset_input)
+	var box := SubViewportContainer.new()
+	box.stretch = true
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inset.add_child(box)
+	inset_view = SubViewport.new()
+	inset_view.msaa_3d = get_viewport().msaa_3d
+	box.add_child(inset_view)
+	_inset_camera = Camera3D.new()
+	_inset_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	inset_view.add_child(_inset_camera)
+	$HUD.add_child(inset)
+	RenderingServer.frame_pre_draw.connect(_sync_inset_camera)
+
+
+## The mouse over the inset: the 3D camera only. The wheel zooms it; a middle or right drag pans
+## it, the map following (a drag of the ground in the inset moves both views).
+func _on_inset_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			rig.zoom_step(1)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			rig.zoom_step(-1)
+	elif event is InputEventMouseMotion and event.button_mask & (MOUSE_BUTTON_MASK_MIDDLE | MOUSE_BUTTON_MASK_RIGHT):
+		# The rig pans by the main view's pixels: the inset's are bigger.
+		rig._pan(event.relative * get_viewport().get_visible_rect().size.y / inset_view.size.y)
+		map_camera.position = Vector2(rig.position.x, rig.position.z) * slice.cell_size()
+	# Not passed on: the map camera would zoom and pan too, and main.gd order.
+	inset.accept_event()
+
+
+## The inset's camera takes the rig camera's place, zoom and shake once everything has moved this
+## frame (the rotation tween too), just before the draw. Forced now: a transform change would
+## otherwise reach the renderer only next frame.
+func _sync_inset_camera() -> void:
+	if not inset.visible:
+		return
+	_inset_camera.global_transform = camera.global_transform
+	_inset_camera.force_update_transform()
+	_inset_camera.size = camera.size
+	_inset_camera.h_offset = camera.h_offset
+	_inset_camera.v_offset = camera.v_offset
+	_inset_camera.near = camera.near
+	_inset_camera.far = camera.far
 
 
 ## The label of the key at the position of `key` (named after US QWERTY) on the active layout.
@@ -446,9 +598,9 @@ func _key_label(key: Key) -> String:
 	return OS.get_keycode_string(label if label != KEY_NONE else key)
 
 
-## True when the 3D view is shown cut at the level.
+## True when the 3D view (full screen or the inset) is shown cut at the level.
 func _level_cut() -> bool:
-	return not view_2d and world.level_mode()
+	return _shows_3d() and world.level_mode()
 
 
 ## Level mode in 3D: the world cut at the shared level, or the whole world. The view glides to
@@ -512,10 +664,20 @@ func _layout_hud() -> void:
 	map_legend.position = Vector2(view.x - map_legend.size.x - 12.0, help.position.y + help.size.y + 8.0)
 	journal.size = Vector2.ZERO
 	journal.position = view - journal.size - Vector2(12.0, 64.0)
+	# The inset bottom left, over the tool bar, at most up to the level line; the legend is top
+	# right, the journal bottom right and the message bottom centre, under the tool bar's top.
+	if inset.visible:
+		var bottom := tools.position.y - 8.0
+		var room := bottom - (level_label.position.y + level_label.size.y + 12.0)
+		var content: Vector2 = view * INSET_WIDTH[inset_size]
+		if content.y > room:
+			content = Vector2(room * view.x / view.y, room)
+		inset.size = content + Vector2(4.0, 4.0)
+		inset.position = Vector2(12.0, bottom - inset.size.y)
 
 
 func _update_gauge() -> void:
-	gauge.visible = _level_cut() and world.cut_style() != "current"
+	gauge.visible = not view_2d and _level_cut() and world.cut_style() != "current"
 	if gauge.visible:
 		gauge.show_levels(sim.world_size().y, sim.surface_level(rig.position.x, rig.position.z),
 			sim.view_level())
@@ -750,7 +912,9 @@ func _update_hover(screen_pos: Vector2) -> void:
 		# A ramp tool previews the ramp it would carve as a wedge, rising the way it would.
 		slice.set_highlight(hover.hit and not dragging, hover.get("cell", Vector2i.ZERO), color, rise)
 		slice.set_area(dragging, Vector2i(low.x, low.z), Vector2i(high.x, high.z), look)
-		return
+		if not _inset_on():
+			return
+		# The inset shows the same hover and drag as 3D does, below.
 	if dragging:
 		_show_drag_3d(low, high, area_color, orders, look == "nothing")
 		return

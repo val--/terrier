@@ -31,6 +31,9 @@ var _yaw := -45.0
 var follow: Node3D = null
 ## The height the look-at point glides to, or NAN.
 var _glide_y := NAN
+## Set by main.gd while the rig frames the map-first layout's 3D inset: main.gd moves it after the
+## map and passes it the inset's input, so it takes no key or mouse input of its own.
+var steered := false
 
 
 func _ready() -> void:
@@ -85,6 +88,8 @@ func _process(delta: float) -> void:
 		if absf(position.y - _glide_y) < 0.001:
 			position.y = _glide_y
 			_glide_y = NAN
+	if steered:
+		return
 	var move := Vector2(
 		Input.get_axis(&"ui_left", &"ui_right") + float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		Input.get_axis(&"ui_up", &"ui_down") + float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
@@ -94,6 +99,8 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if steered:
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_Q:
 			rotate_step(-1)

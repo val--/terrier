@@ -61,7 +61,8 @@ Known issue: on a fresh checkout (no `godot/.godot/`), the first `--import` fini
 then segfaults inside Godot while exiting (exit code 134). It also happens with an empty project
 holding only `terrier.gdextension`. Run the import a second time: it exits cleanly.
 
-Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
+The game opens in the map-first layout, a prototype (see "Map first (prototype)" below; `-- --old-layout`
+opens the old one). Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
 and the orders are the same and the sim keeps ticking. Left click gives the current tool's
 order (the highlight is yellow when it is possible, red with a message when refused; in 3D, over
 a ramp it is a wedge, and so is a dig marker); with 1 or 4, a drag gives it over a rectangle. Keys 1 to 5 pick the tool, shown lit in the bar bottom
@@ -127,11 +128,33 @@ while the map is shown, lists the signs.
   60% to 30%; a dwarf is also drawn smaller, 80% one level down and 65% two or more, centred in his cell; on the level, full brightness, so a dwarf seen from above does not look on-level). Under a wall or
   an overhang, or above the level, they are hidden.
 - While the map is shown, 3D rendering is off (`Viewport.disable_3d`) and chunk meshes are not
-  rebuilt; changes made meanwhile are rebuilt when you switch back. The terrain (blocks, trees,
+  rebuilt; changes made meanwhile are rebuilt when you switch back (unless the map-first inset
+  shows the 3D world, below). The terrain (blocks, trees,
   boulders) is one canvas item, repainted only when the level or a block changes; orders, items,
   dwarves and the hover are drawn over it each frame
   (`cargo test --release -p terrier-gd map_paint_timing -- --ignored --nocapture`, see
   "Performance").
+
+### Map first (prototype)
+
+A prototype for the player to try, not the final interface: play on the map only, with the 3D
+view beside it to look at. The 2D map fills the screen and takes every tool; a 3D inset bottom
+left (over the tool bar, clear of the legend, journal and message) shows the same place.
+
+- V: the inset small (a quarter of the screen's width), large (half) or hidden. Tab: the old
+  full-screen 3D view with its tools and picking, to compare; Tab again: back to the map and its
+  inset. `-- --old-layout` starts in the old layout (Tab between two full-screen views, no inset).
+- The inset shows the map's level (the 3D level cut is turned on at it; PgUp / PgDn on the map move
+  both) and looks at the map's centre, gliding after it when the map pans. Its zoom and turn are its
+  own (and the full-screen 3D view's).
+- The map's hover box and drag preview (dig area, stockpile) show in the inset too, as in 3D;
+  orders, dwarves, stones and stockpiles are the same 3D scene.
+- The inset takes no order and shows no hover. With the pointer over it: the wheel or + / - zoom
+  it, Q / E turn it, a middle or right drag pans it and the map follows. A map drag released over
+  it is dropped.
+- It is a `SubViewport` sharing the main scene's 3D world, with its own camera copied from the
+  rig's just before each draw (`main.gd`, `map_first`); the 3D tool and picking code is unchanged
+  and reached only through Tab. Cost: `--bench-layout` under "Performance".
 
 ### Lively map
 
@@ -394,7 +417,21 @@ godot --path godot --rendering-method forward_plus -- --bench     # to compare
 godot --path godot -- --bench-matrix   # ~1 min: one line per setting changed alone (bench.gd CONFIGS)
 godot --path godot --rendering-method forward_plus -- --bench-matrix  # same under Forward+
 godot --path godot -- --bench-levels   # the same path with the level cut on, one level lower each turn
+godot --path godot -- --bench-layout   # ~40 s, camera still: old 3D, old map, map + inset (small, large, levers)
+godot --path godot -- --bench-layout --dwarves=50
 ```
+
+Map-first layout (`--bench-layout`, 16 Dec 2026, under xvfb: llvmpipe, debug build, a loaded
+machine; software rendering, so only the ratios mean anything, and the owner's Intel laptop is the
+judge). Frame time against the old full-screen 3D view (level cut on, camera still; the mean of
+its first and last rows, which drift up to 30 %), with 3 dwarves (two runs): the old map 0.16 to
+0.18, the map with the small inset 0.53, with the large one 0.63 to 0.73; with 50 dwarves 0.18,
+0.64 and 0.81. Nearly all of the inset's cost is its draw (render CPU 0.3 to 0.7 ms). Levers on
+the inset alone, against the same inset without: 3D scale 0.5 saves 0 to 7 % of the frame on the
+small inset and 20 to 30 % on the large one (blurrier); drawing it every other frame saves 29 to
+52 %, but halves its frame rate, so its glide after the map steps. Neither is applied: under
+software rendering neither gain says what a GPU would see, and the bench keeps both rows to
+judge on the laptop.
 
 Settings: Mobile renderer, no SSAO (Mobile has none), MSAA 2x (Godot's docs warn MSAA can be
 significantly slower on integrated graphics), sun shadows in four splits of a 4096 px map with
@@ -534,7 +571,14 @@ line, shot mid-drag, along the mountain's tall west face: at its foot with Dig d
 bottom row with Dig drifting half a block up the face (`39d`), on it past the face's end over open
 meadow, the box on the 4 rock blocks only (`39e`), from it over open meadow only, "nothing to dig
 here" and no order (`39f`), then over the meadow where it dips (`39g`); each fails unless its
-orders stay on the row, and the HUD's line and the orders given match. It fails when an effect does not
+orders stay on the row, and the HUD's line and the orders given match. Last the map-first layout
+(`shots/map_first.gd`, `40*.png`; `--map-first-only` runs it alone; every scenario before it runs in
+the old layout): the small inset (`40a`), a map hover and a map dig drag with their boxes in the
+inset (`40b`, `40c`) and the orders' markers (`40d`), the large inset (`40e`), a level down
+followed by the inset's cut (`40f`), the small inset back after V hid it, lively map (`40g`), and
+Tab to the full-screen 3D view (`40h`); it fails when the inset touches the HUD, takes a hover, an
+order or the map's zoom, does not follow the map's level or centre (or overshoots it), or Q over it
+changes the level. It fails when an effect does not
 happen:
 
 ```sh
