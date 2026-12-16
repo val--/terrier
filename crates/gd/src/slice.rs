@@ -945,4 +945,24 @@ mod tests {
         }
         println!("{:?} per full map repaint", start.elapsed() / rounds as u32);
     }
+
+    /// `map_paint_timing` against the world's size (`--world`), on the dwarves' level.
+    #[test]
+    #[ignore = "timing, run on demand"]
+    fn world_size_map_paint_timing() {
+        for side in [48, 96, 128, 192, 256] {
+            let size = Pos::new(side, terrier_sim::worldgen::DEFAULT_SIZE.y, side);
+            let sim = Sim::with_size(42, size, 3);
+            let level = sim.dwarves()[0].pos.y;
+            let rounds = 20;
+            let start = std::time::Instant::now();
+            for _ in 0..rounds {
+                std::hint::black_box(paint(sim.world(), sim.known(), level, []));
+            }
+            println!(
+                "{side} x {side}: {:?} per full map repaint",
+                start.elapsed() / rounds
+            );
+        }
+    }
 }

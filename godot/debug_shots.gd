@@ -20,7 +20,8 @@ extends Node
 ## ordered by dragging the dig tool, on the map and in 3D, and 4 dwarves digging it (area.gd, 37
 ## to 39). Last the map-first layout's 3D inset (map_first.gd, 40). With `--lively-only`, only
 ## lively.gd; with `--items-only`, only items.gd; with `--area-only`, only area.gd; with
-## `--map-first-only`, only map_first.gd. Every scenario before map_first.gd runs in the old layout
+## `--map-first-only`, only map_first.gd; with `--big-world-only`, only big_world.gd (41), for a
+## world started larger with `--world`. Every scenario before map_first.gd runs in the old layout
 ## (main.gd starts the shots there).
 ## Before all of them, on the untouched world, the readability of the level cut in each cut style
 ## (readability.gd, 00); with `--cut-style-sheets=<dir>`, after them, the cut style comparison
@@ -101,6 +102,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/area.gd")]
 	if "--map-first-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/map_first.gd")]
+	if "--big-world-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/big_world.gd")]
 	main.sim.set_free_time(false)
 	main.slice.lively = false  # the plain map, until lively.gd
 	for scenario in scenarios:

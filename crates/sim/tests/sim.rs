@@ -60,9 +60,18 @@ fn generation_is_deterministic_per_seed() {
     assert_ne!(a.world, c.world);
 }
 
+/// A world larger than the default one (`--world=128x96`), not square.
+const LARGER: Pos = Pos::new(128, DEFAULT_SIZE.y, 96);
+
 #[test]
 fn generated_mountainside_has_every_block_kind_a_cliff_and_props() {
-    let g = generate(42, DEFAULT_SIZE);
+    for size in [DEFAULT_SIZE, LARGER] {
+        generated_mountainside(size);
+    }
+}
+
+fn generated_mountainside(size: Pos) {
+    let g = generate(42, size);
     let w = &g.world;
     let s = w.size();
     let mut counts = [0usize; 4];
@@ -90,6 +99,15 @@ fn generated_mountainside_has_every_block_kind_a_cliff_and_props() {
     );
     let top = heights.iter().flatten().max().unwrap();
     assert!(*top < s.y, "terrain leaves air on top");
+    // Caverns as many per area on any size: under 22 % of the columns on the default world.
+    let hollow = (0..s.z)
+        .flat_map(|z| (0..s.x).map(move |x| (x, z)))
+        .filter(|&(x, z)| (0..heights[x as usize][z as usize]).any(|y| w.is_air(Pos::new(x, y, z))))
+        .count();
+    assert!(
+        hollow * 100 >= (s.x * s.z) as usize * 15,
+        "{size:?}: caverns under {hollow} columns"
+    );
 
     let objs = w.objects();
     assert!(objs.iter().any(|o| o.kind == ObjectKind::Tree));
@@ -98,6 +116,33 @@ fn generated_mountainside_has_every_block_kind_a_cliff_and_props() {
         assert!(w.is_floor(o.pos), "{o:?} not resting on ground");
     }
     assert!(w.is_standable(g.spawn));
+}
+
+/// On a larger world the dwarves start as on the default one: on the meadow, west of the cliff,
+/// all on ground the first one can walk to, which reaches as far across the meadow:
+/// 811 of its 960 columns on the default world (trees and boulders stand on some).
+#[test]
+fn a_larger_world_starts_like_the_default_one() {
+    for size in [DEFAULT_SIZE, LARGER] {
+        let sim = Sim::with_size(42, size, 50);
+        let reaches = sim.reaches();
+        assert_eq!(reaches.len(), 1, "{size:?}: the dwarves start apart");
+        let first = sim.dwarves()[0].pos;
+        assert!(first.x < size.x / 2 && first.y < 10, "{size:?}: {first:?}");
+        // The meadow's top: every column west of the cliff's leftmost point.
+        let meadow = (0..size.z)
+            .flat_map(|z| (0..size.x / 2 - 4).map(move |x| (x, z)))
+            .filter(|&(x, z)| {
+                let p = Pos::new(x, sim.world().surface_level(x, z).unwrap(), z);
+                reaches[0].contains(p)
+            })
+            .count();
+        let columns = (size.x / 2 - 4) * size.z;
+        assert!(
+            meadow * 4 >= columns as usize * 3,
+            "{size:?}: {meadow} of {columns} meadow columns reached"
+        );
+    }
 }
 
 // --- pathfinding --------------------------------------------------------------

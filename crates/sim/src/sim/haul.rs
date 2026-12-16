@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use super::tasks::manhattan;
 use super::{Event, ItemKind, Job, STACK_MAX, Sim, Step, TickReport};
-use crate::path::{PathSearch, Reach, move_between};
+use crate::path::{Reach, move_between};
 use crate::world::Pos;
 
 /// Hauling one item to the stockpile: the walk to it, then, carrying it, the walk to the
@@ -100,14 +100,10 @@ impl Sim {
     }
 
     /// The walk from dwarf `i`'s cell to `goal`, `None` when there is none.
-    fn haul_walk(&self, i: usize, goal: Pos) -> Option<VecDeque<Pos>> {
-        (PathSearch::default())
-            .find_by(
-                &self.world,
-                self.dwarves[i].pos,
-                &[goal],
-                self.work_move_cost(),
-            )
+    fn haul_walk(&mut self, i: usize, goal: Pos) -> Option<VecDeque<Pos>> {
+        let cost = self.work_move_cost();
+        (self.haul_paths.0)
+            .find_by(&self.world, self.dwarves[i].pos, &[goal], cost)
             .map(VecDeque::from)
     }
 

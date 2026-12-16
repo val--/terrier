@@ -67,11 +67,34 @@ pub struct Generated {
     pub spawn: Pos,
 }
 
+/// The widest and deepest world a new game may have (`check_size`): the largest measured
+/// (README "Performance", world size).
+pub const MAX_SIDE: i32 = 256;
+
+/// Whether `generate` takes this size, and why not in the player's words: at least 24 by 16
+/// across and 16 levels for a mountainside to fit, at most `MAX_SIDE` across.
+pub fn check_size(size: Pos) -> Result<(), String> {
+    if size.x < 24 || size.z < 16 || size.y < 16 {
+        Err(format!(
+            "world {} x {} with {} levels is too small for a mountainside: at least 24 x 16 \
+             with 16 levels",
+            size.x, size.z, size.y
+        ))
+    } else if size.x > MAX_SIDE || size.z > MAX_SIDE {
+        Err(format!(
+            "world {} x {} is too large: at most {MAX_SIDE} x {MAX_SIDE}",
+            size.x, size.z
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Panics on a size `check_size` refuses.
 pub fn generate(seed: u64, size: Pos) -> Generated {
-    assert!(
-        size.x >= 24 && size.z >= 16 && size.y >= 16,
-        "world too small for a mountainside: {size:?}"
-    );
+    if let Err(e) = check_size(size) {
+        panic!("{e}");
+    }
     let mut world = World::new(size);
     let max_h = size.y - 4;
     let cliff_base = size.x / 2;
@@ -266,8 +289,9 @@ fn place_ramps(world: &mut World, heights: &[i32]) {
     }
 }
 
-/// Cavern seeds tried per world; most are dropped (too shallow, or by the depth roll).
-const CAVERN_TRIES: u32 = 40;
+/// Cavern seeds tried on a world of `DEFAULT_SIZE`'s area, and as many per area on any other;
+/// most are dropped (too shallow, or by the depth roll).
+const CAVERN_TRIES: i64 = 40;
 /// Solid blocks kept between a cavern and the surface above it and beside it.
 const CAVERN_ROOF: i32 = 2;
 
@@ -296,7 +320,8 @@ fn carve_caverns(world: &mut World, heights: &[i32], seed: u64) {
     };
     let mut rng = Rng::new(seed ^ 0xCA7E_2025);
     let mut below = |n: i32| (rng.next_u64() % n as u64) as i32;
-    for _ in 0..CAVERN_TRIES {
+    let area = |s: Pos| i64::from(s.x) * i64::from(s.z);
+    for _ in 0..CAVERN_TRIES * area(size) / area(DEFAULT_SIZE) {
         let (x, z) = (2 + below(size.x - 4), 2 + below(size.z - 4));
         let Some(top) = ceiling(x, z) else {
             continue;

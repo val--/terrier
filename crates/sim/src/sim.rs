@@ -16,7 +16,7 @@ use std::collections::{BTreeSet, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use crate::known::Known;
-use crate::path::{MoveKind, Reach, feet_position, move_between, moves};
+use crate::path::{MoveKind, PathSearch, Reach, feet_position, move_between, moves};
 use crate::world::{Block, ChunkPos, Dir, Pos, World};
 use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
 
@@ -394,6 +394,10 @@ pub struct Sim {
     /// the world changes. Not saved.
     #[serde(skip)]
     reach_cache: ReachCache,
+    /// The path search arrays of the hauls' walks (`haul_walk`), kept from one to the next: new
+    /// ones cost the size of the world each time. Not saved.
+    #[serde(skip)]
+    haul_paths: PathCache,
     /// Routes chosen as before `MoveKind::cost`: a test switch (`set_route_preference`). Not
     /// saved.
     #[serde(skip)]
@@ -413,6 +417,16 @@ impl PartialEq for ReachCache {
     }
 }
 
+/// A kept `PathSearch`: scratch space, so two sims that differ only in it are equal.
+#[derive(Clone, Debug, Default)]
+struct PathCache(PathSearch);
+
+impl PartialEq for PathCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 impl Sim {
     /// A generated mountainside with `START_DWARVES` dwarves around its spawn point.
     pub fn new(seed: u64) -> Self {
@@ -422,8 +436,13 @@ impl Sim {
     /// A generated mountainside with `count` dwarves (at least one) on the cells nearest its
     /// spawn point.
     pub fn with_dwarves(seed: u64, count: usize) -> Self {
+        Self::with_size(seed, DEFAULT_SIZE, count)
+    }
+
+    /// `with_dwarves` on a world of `size` (`worldgen::check_size` says which sizes generate).
+    pub fn with_size(seed: u64, size: Pos, count: usize) -> Self {
         assert!(count > 0, "a colony needs a dwarf");
-        let generated = generate(seed, DEFAULT_SIZE);
+        let generated = generate(seed, size);
         let spawns = nearest_cells(&generated.world, generated.spawn, count);
         Self::with_world(seed, generated.world, &spawns)
     }
@@ -476,6 +495,7 @@ impl Sim {
             free: FreeTime::new(seed, home),
             items: Items::default(),
             reach_cache: ReachCache::default(),
+            haul_paths: PathCache::default(),
             plain_routes: false,
             stops: Stops::default(),
         }

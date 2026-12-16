@@ -33,6 +33,8 @@ const INSET_WIDTH := [0.0, 0.25, 0.5]
 ## How fast the inset's view closes on the map's centre, per second (exponential, as follow mode).
 const INSET_TRACK_RATE := 10.0
 const INSET_BORDER := Color(0.85, 0.82, 0.74, 0.9)
+## At the start, the map shows the first dwarf at least this many cells inside its edges (_ready).
+const START_MARGIN := 8.0
 ## Markers and the hover box stop this far above the level cut (they would hide it).
 const CUT_MARGIN := 0.03
 ## An item in 3D: a small grey box on the floor, one per pebble (_refresh_items).
@@ -159,6 +161,19 @@ func _ready() -> void:
 				printerr("--dwarves takes a number of dwarves, 1 or more")
 				get_tree().quit(1)
 				return
+		# --world=N (N x N cells) or --world=XxZ (X east, Z south): another world size (48 x 48
+		# by default); the levels stay as they are.
+		elif arg.begins_with("--world="):
+			var sides := arg.trim_prefix("--world=").split("x")
+			if sides.size() > 2 or not Array(sides).all(func(s): return s.is_valid_int()):
+				printerr("--world takes a size in cells: N or XxZ (--world=128, --world=128x96)")
+				get_tree().quit(1)
+				return
+			var refused := sim.set_world_size(sides[0].to_int(), sides[-1].to_int())
+			if refused != "":
+				printerr("--world: %s" % refused)
+				get_tree().quit(1)
+				return
 	if dwarf_count > 0:
 		sim.set_dwarf_count(dwarf_count)
 	var i := 0
@@ -167,8 +182,14 @@ func _ready() -> void:
 		node.position = o.position
 		$Props.add_child(node)
 		i += 1
+	# The view opens on the world's centre, moved on a larger world (--world) just enough for the
+	# map to show the first dwarf at least START_MARGIN cells inside its edges.
 	var size := sim.world_size()
-	rig.position = Vector3(size.x / 2.0, size.y / 3.0, size.z / 2.0)
+	var half := get_viewport().get_visible_rect().size / (slice.cell_size() * map_camera.zoom.x * 2.0)
+	var first := Vector2(sim.dwarf_cell(0).x, sim.dwarf_cell(0).z) + Vector2(0.5, 0.5)
+	var leeway := (half - Vector2.ONE * START_MARGIN).max(Vector2.ZERO)
+	var centre := (Vector2(size.x, size.z) / 2.0).clamp(first - leeway, first + leeway)
+	rig.position = Vector3(centre.x, size.y / 3.0, centre.y)
 
 	_marker_mesh = BoxMesh.new()
 	_marker_mesh.size = Vector3.ONE * 1.03

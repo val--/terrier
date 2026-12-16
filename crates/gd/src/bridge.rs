@@ -13,10 +13,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use godot::prelude::*;
 use terrier_sim::path::standing_position;
+use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Activity, BlockChange, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId,
-    Event, FixedClock, MoveKind, Movement, ObjectKind, OrderKind, Pos, STEP_TICKS, Sim,
-    StockpileError, World,
+    Event, FixedClock, MoveKind, Movement, ObjectKind, OrderKind, Pos, START_DWARVES, STEP_TICKS,
+    Sim, StockpileError, World,
 };
 
 use crate::dig_check::DigCheckCache;
@@ -88,22 +89,43 @@ impl TerrierSim {
     fn set_seed(&mut self, seed: i64) {
         if seed != self.seed {
             self.seed = seed;
-            self.sim = Sim::new(seed as u64);
+            let size = self.sim.world().size();
+            self.sim = Sim::with_size(seed as u64, size, START_DWARVES);
             self.reset_view_state();
         }
     }
 
-    /// Starts a new game on the same seed with `count` dwarves (at least one; otherwise an
-    /// error, and nothing changes).
+    /// Starts a new game on the same seed and world size with `count` dwarves (at least one;
+    /// otherwise an error, and nothing changes).
     #[func]
     fn set_dwarf_count(&mut self, count: i64) {
         match usize::try_from(count) {
             Ok(count) if count > 0 => {
-                self.sim = Sim::with_dwarves(self.seed as u64, count);
+                let size = self.sim.world().size();
+                self.sim = Sim::with_size(self.seed as u64, size, count);
                 self.reset_view_state();
             }
             _ => godot_error!("a game needs 1 dwarf or more, not {count}"),
         }
+    }
+
+    /// Starts a new game on the same seed with as many dwarves, on a world `x` cells wide (east)
+    /// and `z` deep (south), as many levels as before. Returns an empty string, or why the size
+    /// is refused (`worldgen::check_size`), and then nothing changes.
+    #[func]
+    fn set_world_size(&mut self, x: i64, z: i64) -> GString {
+        let levels = self.sim.world().size().y;
+        let (Ok(x), Ok(z)) = (i32::try_from(x), i32::try_from(z)) else {
+            return GString::from(format!("world {x} x {z} is out of range").as_str());
+        };
+        let size = Pos::new(x, levels, z);
+        if let Err(e) = check_size(size) {
+            return GString::from(e.as_str());
+        }
+        let count = self.sim.dwarves().len();
+        self.sim = Sim::with_size(self.seed as u64, size, count);
+        self.reset_view_state();
+        GString::new()
     }
 
     /// Runs the ticks due for `delta` seconds and returns their events as dictionaries with a

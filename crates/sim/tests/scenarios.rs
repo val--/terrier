@@ -1294,6 +1294,46 @@ fn a_stockpile_too_small_fills_and_the_rest_stays_loose() {
     each(&[7, 42], &[1, 3, 12], |s, n| stockpile(s, n, 20, 1));
 }
 
+/// On a generated world larger than the default one (`--world=128`), a stockpile of 12 cells
+/// beside the first dwarf and 20 dig orders on the rock nearest the first rock east of him on his
+/// level (the cliff, some 30 cells across the meadow): dug, and the stones hauled back.
+fn larger_world(seed: u64, dwarves: usize) -> Outcome {
+    let size = Pos::new(128, worldgen::DEFAULT_SIZE.y, 128);
+    let out = play(Scenario {
+        name: format!("larger world, seed {seed}, {dwarves} dwarves"),
+        sim: Sim::with_size(seed, size, dwarves),
+        orders: &|sim, t| {
+            if t > 0 {
+                return Vec::new();
+            }
+            let at = sim.dwarves()[0].pos;
+            assert_eq!(stockpile_near(sim, at, 12), 12, "room for the stockpile");
+            let face = (at.x..size.x)
+                .map(|x| Pos::new(x, at.y, at.z))
+                .find(|&p| sim.world().get(p) == BlockKind::Rock)
+                .expect("rock east of the dwarves");
+            orders_near(sim, face, 20, &[OrderKind::Dig])
+        },
+        ticks: 400,
+        drain: 8000,
+    });
+    let stacked: u32 = (out.sim.stockpile())
+        .filter_map(|(_, s)| s.map(|(_, n)| n))
+        .sum();
+    assert!(
+        out.given == 20 && out.completed > 0 && stacked > 0,
+        "seed {seed}, {dwarves} dwarves: {} given, {} done, {stacked} stacked",
+        out.given,
+        out.completed
+    );
+    out
+}
+
+#[test]
+fn a_larger_world_is_dug_and_hauled() {
+    each(&[42], &[3, 12], larger_world);
+}
+
 /// Two rooms open to the sky joined by a corridor one cell wide, walled two blocks high so
 /// nobody climbs over: the west room x 1 to 6, the east room x 17 to 22, both z 2 to 9; the
 /// corridor along z = 5. Floor at y = 3.

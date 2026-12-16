@@ -41,6 +41,7 @@ cargo clippy --all-targets
 cargo fmt --check
 cargo test --release -p terrier-gd -- --ignored --nocapture   # chunk and level cap mesh timing
 cargo test --release -p terrier-sim --test timing -- --ignored --nocapture   # hover check, tick timing
+cargo test --release -p terrier-gd world_size_ -- --ignored --nocapture      # by world size (see "World size")
 ```
 
 ## Run
@@ -50,6 +51,7 @@ cargo build
 godot --headless --path godot --import   # first time, or after adding a class_name script
 godot --path godot                       # play
 godot --path godot -- --dwarves=50       # play with 50 dwarves (3 by default)
+godot --path godot -- --world=128        # a larger world: 128 x 128 cells (see "World size")
 godot --path godot -e                    # editor
 ```
 
@@ -634,6 +636,65 @@ tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots" --unknown-shots=
 unreachable `WAYLAND_DISPLAY`: with the Wayland default, a plain `xvfb-run godot ...` would open
 a real window on a Wayland desktop. `--shots` also refuses to run on any display but X11. Under
 xvfb the renderer is llvmpipe (software), so frame rates there say nothing about the GPU.
+
+### World size
+
+`--world=N` starts on a world N by N cells across, `--world=XxZ` on one X cells east by Z south
+(48 by 48 by default, 24 levels at any size); from 24 x 16 to 256 x 256 (`worldgen::check_size`),
+and anything else quits with an error. It is the same mountainside at any size, not a stretched
+one: the noise keeps its scale, so a larger world has more meadow, hills and slope, not bigger
+ones, and as many trees, boulders and caverns per area (cavern tries grow with the area, 40 on
+the default world). The mountain rises 0.4 levels per cell east of the cliff, in the middle of the
+world, up to its cap 4 levels under the sky (level 20), within about 25 cells of the cliff: further
+east it is a high plateau of rock with grass patches, a strip on the default world, a third of
+the world at 128 and over two fifths at 256 (the levels do not grow with the world). The
+dwarves start a quarter of the way across, halfway north to south; the view opens on the world's
+centre, moved just enough for the map to show the first dwarf 8 cells or more inside its edges.
+`--shots=<dir> --big-world-only --world=128` shoots it (`shots/big_world.gd`).
+
+Cost by size (16 Dec 2026, seed 42, one run each, load average 1 to 2.5): `world_size_timing`,
+`world_size_mesh_timing` and `world_size_map_paint_timing` (commands under "Build and test"),
+and in the game under xvfb `--bench-layout --world=N` with its `terrain_rebuilt`, `level_cut` and
+`map_repainted` lines. The game runs the debug build, so its sim numbers are the debug ones;
+release in brackets. Ticks: mean / max over 600, in ms.
+
+| | 48 | 96 | 128 | 192 | 256 |
+|---|---|---|---|---|---|
+| generation | 115 ms (8) | 311 (21) | 508 (34) | 1046 (73) | 1755 (120) |
+| blocks in memory | 0.1 MB | 0.4 | 0.8 | 1.8 | 3.1 |
+| a dig order (`order_dig`) | 2.6 ms (0.18) | 9.7 (0.7) | 16.5 (1.2) | 37 (2.9) | 69 (5.7) |
+| tick, 3 dwarves, 10 orders | 0.06 / 3.4 | 0.17 / 12 | 0.23 / 19 | 0.54 / 41 | 0.86 / 74 (0.08 / 7) |
+| tick, 50 dwarves, 200 orders | 2.1 / 31 | 3.8 / 52 | 5.0 / 62 | 11 / 132 | 15 / 233 (1.6 / 20) |
+| tick, 50 dwarves hauling | 0.27 / 29 | 0.27 / 43 | 0.59 / 43 | 0.28 / 59 | 0.57 / 102 (0.04 / 11) |
+| save, 50 dwarves: size, save / load | 135 KB, 6 / 8 ms | 510 KB, 21 / 27 | 887 KB, 33 / 45 | 2.0 MB, 74 / 102 | 3.5 MB, 131 / 181 |
+| every chunk's mesh, in game (release, no upload) | 28 ms (1.3) | 106 (4.4) | 189 (7.0) | 427 (15) | 729 (26) |
+| a 3D level change, in game | 21 ms | 26 | 33 | 58 | 92 |
+| a map repaint, in game | 1.7 ms | 8.9 | 11.7 | 29 | 51 |
+| frame, map + small inset / old 3D, against 48 (llvmpipe) | 1 / 1 | 1.2 / 1.2 | 1.5 / 1.4 | 2.0 / 1.8 | 2.5 / 1.9 |
+
+Free time (50 dwarves, 0.08 ms a tick at any size) does not grow with the world, and the hover
+check (given the bridge's kept walk regions, 0.011 ms on average at 48, 0.065 at 256) hardly: they
+look near the dwarves. Everything else that
+grows does so with the world's volume, from the flood fills of where the dwarves can walk
+(`Sim::reaches`, 17 ms at 128 in debug) and of the trap rule, redone after a block changes and
+for each order: a dig order costs about one. The map repaint (the whole level, on each block
+change) and the 3D level cut's caps (the whole world) grow the same way. Rendering frames grow
+less (the view shows as many cells); xvfb is software rendering, so only those ratios mean
+anything.
+
+Recommended: `--world=128`, the largest that stays comfortable in the debug build: at its opening
+zoom the map is 1741 px square, so it fills a 1280 x 720 window and nearly a 1846 x 1160 one, a
+new game takes under a second, a dig order 17 ms and the worst tick about 60 ms (50 dwarves with
+200 orders queued). At 192 orders, block changes and the
+worst ticks double (130 ms), at 256 again (230 ms, and about 2.5 s to start). The limit is the
+whole-world flood fills in the unoptimised sim. Not done: building `terrier-sim` optimised in the
+dev profile (`[profile.dev.package.terrier-sim] opt-level = 2`, untested here) would bring the
+game close to the release numbers; bounding those flood fills to where the change is, or
+repainting only the changed map cells, are bigger changes.
+
+The haul's path search used to start from new arrays the size of the world for every walk (its
+first tick, where every idle dwarf takes a haul, took 151 ms at 256 in release); `Sim` now keeps
+them (`haul_paths`), as assignment does within a pass: 11 ms. At 48 nothing changes but the time.
 
 ## Dwarf model
 

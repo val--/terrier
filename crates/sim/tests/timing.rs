@@ -215,7 +215,15 @@ fn waiting_area_tick_timing_50_dwarves() {
 #[test]
 #[ignore = "timing, run on demand"]
 fn haul_tick_timing_50_dwarves_400_stones() {
-    let sim = Sim::with_dwarves(42, 50);
+    let (cells, stacked, ticks) = haul_ticks(Sim::with_dwarves(42, 50));
+    println!("haul: {cells} stockpile cells, {stacked} of 400 stones stacked after 600 ticks");
+    report("tick with 50 dwarves hauling 400 stones", ticks);
+}
+
+/// `sim` with a stockpile of up to 100 cells next to its first dwarf and 400 loose stones on the
+/// known floor nearest him, 2 per cell, then 600 ticks: the stockpile's cells, the stones stacked
+/// and each tick's time.
+fn haul_ticks(sim: Sim) -> (usize, u32, Vec<Duration>) {
     let d = sim.dwarves()[0].pos;
     let s = sim.world().size();
     let mut floor: Vec<Pos> = (1..s.y)
@@ -236,16 +244,149 @@ fn haul_tick_timing_50_dwarves_400_stones() {
     let cells = sim
         .designate_stockpile(d.offset(-12, 0, 6), d.offset(-3, 0, 15))
         .expect("a stockpile");
-    let ticks: Vec<Duration> = (0..600)
+    let times = ticks(&mut sim);
+    let stacked: u32 = (sim.stockpile())
+        .filter_map(|(_, s)| s.map(|(_, n)| n))
+        .sum();
+    (cells, stacked, times)
+}
+
+/// Generation, memory, the hover check, ticks and saves against the world's size (`--world`),
+/// seed 42: one line per size, then each case as mean / p99 / max in ms. `reach` is one flood
+/// fill of where the dwarves can walk (`Sim::reaches`), which the bridge redoes when the world
+/// changes; the hover check is `check_dig_with` given it, as the bridge asks it, on every block
+/// within 16 cells across and 3 levels of the first dwarf. The ticks (600 each): `orders` dig
+/// orders on the blocks nearest the first dwarf that the sim takes, as a player gives them,
+/// one at a time (`order_dig` with them is timed too); 50 dwarves on free time
+/// (`free_time_tick_timing_50_dwarves`); 50 hauling (`haul_ticks`).
+#[test]
+#[ignore = "timing, run on demand"]
+fn world_size_timing() {
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let stats = |mut t: Vec<Duration>| {
+        t.sort();
+        let mean = t.iter().sum::<Duration>() / t.len() as u32;
+        format!(
+            "{:.3} / {:.2} / {:.2}",
+            ms(mean),
+            ms(t[t.len() * 99 / 100]),
+            ms(t[t.len() - 1])
+        )
+    };
+    for side in [48, 96, 128, 192, 256] {
+        let size = Pos::new(side, worldgen::DEFAULT_SIZE.y, side);
+        let start = Instant::now();
+        let rounds = 5;
+        for _ in 0..rounds {
+            std::hint::black_box(worldgen::generate(42, size));
+        }
+        let generation = start.elapsed() / rounds;
+        let sim = Sim::with_size(42, size, 3);
+        let cells = (size.x * size.y * size.z) as usize;
+        let start = Instant::now();
+        let reach = sim.reaches();
+        let reach_time = start.elapsed();
+        let start = Instant::now();
+        let json = sim.save_json();
+        let save_time = start.elapsed();
+        let start = Instant::now();
+        let loaded = Sim::load_json(&json).expect("loads");
+        let load_time = start.elapsed();
+        assert!(loaded == sim);
+        println!(
+            "{side} x {side}: generate {:.1} ms, {cells} cells, blocks {:.1} MB, reach {:.2} ms, \
+             save {} KB in {:.1} ms, load {:.1} ms",
+            ms(generation),
+            (cells * std::mem::size_of::<Block>()) as f64 / 1e6,
+            ms(reach_time),
+            json.len() / 1000,
+            ms(save_time),
+            ms(load_time),
+        );
+        let d = sim.dwarves()[0].pos;
+        let hover: Vec<Duration> = near(&sim, d, 16, 3)
+            .into_iter()
+            .map(|p| {
+                let start = Instant::now();
+                std::hint::black_box(sim.check_dig_with(p, &reach)).ok();
+                start.elapsed()
+            })
+            .collect();
+        println!("  hover check: {}", stats(hover));
+        for (dwarves, orders) in [(3, 10), (50, 50), (50, 200)] {
+            let mut sim = Sim::with_size(42, size, dwarves);
+            let (given, ordering) = order_nearest(&mut sim, orders);
+            println!(
+                "  {dwarves} dwarves, {given} orders: order_dig {}; ticks {}",
+                stats(ordering),
+                stats(ticks(&mut sim))
+            );
+        }
+        let mut free = Sim::with_size(42, size, 50);
+        println!("  50 dwarves on free time: {}", stats(ticks(&mut free)));
+        let (cells, stacked, t) = haul_ticks(Sim::with_size(42, size, 50));
+        println!(
+            "  50 dwarves hauling, {cells} cells, {stacked} stacked: {}",
+            stats(t)
+        );
+        // A played game's save: the 50 dwarves after their 600 ticks of free time.
+        let start = Instant::now();
+        let json = free.save_json();
+        let save_time = start.elapsed();
+        let start = Instant::now();
+        Sim::load_json(&json).expect("loads");
+        println!(
+            "  save after free time: {} KB in {:.1} ms, load {:.1} ms",
+            json.len() / 1000,
+            ms(save_time),
+            ms(start.elapsed())
+        );
+    }
+}
+
+/// The time of each of 600 ticks.
+fn ticks(sim: &mut Sim) -> Vec<Duration> {
+    (0..600)
         .map(|_| {
             let start = Instant::now();
             sim.tick();
             start.elapsed()
         })
+        .collect()
+}
+
+/// The blocks within `across` cells (x and z) and `levels` levels of `at`, nearest first.
+fn near(sim: &Sim, at: Pos, across: i32, levels: i32) -> Vec<Pos> {
+    let s = sim.world().size();
+    let mut cells: Vec<Pos> = ((at.y - levels).max(1)..=(at.y + levels).min(s.y - 1))
+        .flat_map(|y| {
+            ((at.z - across).max(0)..=(at.z + across).min(s.z - 1)).flat_map(move |z| {
+                ((at.x - across).max(0)..=(at.x + across).min(s.x - 1))
+                    .map(move |x| Pos::new(x, y, z))
+            })
+        })
         .collect();
-    let stacked: u32 = (sim.stockpile())
-        .filter_map(|(_, s)| s.map(|(_, n)| n))
-        .sum();
-    println!("haul: {cells} stockpile cells, {stacked} of 400 stones stacked after 600 ticks");
-    report("tick with 50 dwarves hauling 400 stones", ticks);
+    cells.sort_by_key(|p| ((p.x - at.x).abs() + (p.z - at.z).abs(), *p));
+    cells
+}
+
+/// Up to `orders` dig orders, one at a time, on the blocks nearest the first dwarf that the sim
+/// takes: how many, and each `order_dig`'s time.
+fn order_nearest(sim: &mut Sim, orders: usize) -> (usize, Vec<Duration>) {
+    let at = sim.dwarves()[0].pos;
+    let reaches = sim.reaches();
+    let mut times = Vec::new();
+    for p in near(sim, at, 24, 3) {
+        if times.len() == orders {
+            break;
+        }
+        if sim.check_dig_with(p, &reaches).is_ok() {
+            let start = Instant::now();
+            let ok = sim.order_dig(p).is_ok();
+            if ok {
+                times.push(start.elapsed());
+            }
+        }
+    }
+    (times.len(), times)
 }

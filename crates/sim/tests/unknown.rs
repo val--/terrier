@@ -135,9 +135,14 @@ fn a_dig_into_a_cavern_reveals_it_at_once_with_its_cause_and_tasks_reevaluate() 
 
 #[test]
 fn generated_caverns_are_unknown_at_start_and_sealed_from_the_surface() {
-    for seed in [42, 1, 7, 1234] {
-        let truth = generate(seed, DEFAULT_SIZE).world;
-        let sim = Sim::new(seed);
+    let larger = Pos::new(128, DEFAULT_SIZE.y, 96);
+    for (seed, size) in [42, 1, 7, 1234]
+        .map(|s| (s, DEFAULT_SIZE))
+        .into_iter()
+        .chain([(42, larger)])
+    {
+        let truth = generate(seed, size).world;
+        let sim = Sim::with_size(seed, size, START_DWARVES);
         let s = truth.size();
         // Generation makes no overhangs: open blocks under a column's surface are caverns.
         let mut caverns = BTreeSet::new();

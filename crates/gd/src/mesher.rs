@@ -1520,6 +1520,36 @@ mod tests {
         );
     }
 
+    /// Against the world's size (`--world`, seed 42): every chunk's mesh, as a new game builds
+    /// them all, and a level change in style B (the caps, then the deep openings), on the
+    /// dwarves' level.
+    #[test]
+    #[ignore = "timing, run on demand"]
+    fn world_size_mesh_timing() {
+        for side in [48, 96, 128, 192, 256] {
+            let size = Pos::new(side, terrier_sim::worldgen::DEFAULT_SIZE.y, side);
+            let sim = terrier_sim::Sim::with_size(42, size, 3);
+            let (world, level) = (sim.world(), sim.dwarves()[0].pos.y);
+            let chunks = world.all_chunks();
+            let start = std::time::Instant::now();
+            let faces: usize = (chunks.iter())
+                .map(|&c| build_chunk(world, c).indices.len() / 6)
+                .sum();
+            let all = start.elapsed();
+            let rounds = 10;
+            let start = std::time::Instant::now();
+            for _ in 0..rounds {
+                std::hint::black_box(build_caps(world, level, CutStyle::B));
+                std::hint::black_box(deep_openings(world, level));
+            }
+            println!(
+                "{side} x {side}: {} chunks, {faces} faces, all built in {all:?}; a level change {:?}",
+                chunks.len(),
+                start.elapsed() / rounds
+            );
+        }
+    }
+
     #[test]
     fn variant_caps_are_dark_with_a_contour_along_open_space() {
         // As in the test above: a 3 x 3 rock mass two high, a one-block room in its middle at
