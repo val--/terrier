@@ -51,6 +51,11 @@ const DUST_SIZE := Vector2(0.35, 0.95)  # metres, at birth / at the end
 const DUST_ALPHA := 0.7
 const DUST_RISE := 0.35  # m/s
 const DUST_WHITEN := 0.75  # block colour faded this far towards white
+## A hit on a tree: chips of fresh pale wood and bark, thrown out to both sides of the cut (the
+## dwarf stands in front of it and would hide them), a few more than off a block, as many and as
+## big on the breaking hit (the fall is the show).
+const WOOD_CHIP := Color("f2d8a0")
+const CHIPS_TREE := 8
 ## Readable at game zoom: when the smallest chip (CHIP_SIZE.x) or a newborn puff (DUST_SIZE.x)
 ## would draw under this many px of a 720 px tall view, all of them are drawn bigger by the same
 ## factor (sizes keep their spread; close up nothing changes). Break chips are also bigger.
@@ -236,7 +241,8 @@ func cycle_shake() -> float:
 
 
 ## Connected to the dwarf view's `impact`: one sim dig_hit event. On a tree (`tree`), the chips fly
-## off its trunk in its bark and leaf colours, with no crack box, and its fall raises dust.
+## off its trunk to both sides, in fresh wood and bark, with no crack box; its fall raises dust
+## where it lands (`thud`, from main.gd).
 func on_impact(e: Dictionary) -> void:
 	var broke: bool = e.hit >= e.hits_needed
 	var target: Vector3i = e.target
@@ -263,12 +269,20 @@ func on_impact(e: Dictionary) -> void:
 	_squash_amp = SQUASH_BREAK if broke else SQUASH_HIT
 	if shakes_camera and camera.is_position_in_frustum(face):
 		_start_shake(SHAKE_BREAK_PX if broke else SHAKE_HIT_PX, SHAKE_BREAK_TIME if broke else SHAKE_HIT_TIME)
-	_spawn_chips(face, n, e.color, e.top_color, CHIPS_BREAK if broke else CHIPS_HIT,
-		CHIP_BREAK_SCALE if broke else 1.0)
+	var count := CHIPS_BREAK if broke else CHIPS_HIT
+	var size_scale := CHIP_BREAK_SCALE if broke else 1.0
+	if tree:  # the same on the breaking hit: more would hide the fall's start
+		count = CHIPS_TREE
+		size_scale = 1.0
+		var side := n.cross(Vector3.UP).normalized()
+		if side == Vector3.ZERO:  # struck from above
+			side = Vector3.RIGHT
+		for out in [side, -side]:
+			_spawn_chips(face, out, WOOD_CHIP, e.color, count / 2, size_scale)
+	else:
+		_spawn_chips(face, n, e.color, e.top_color, count, size_scale)
 	_block = target
 	if tree:
-		if broke:
-			_spawn_dust(centre - Vector3.UP * 0.2, e.top_color)
 		_block_dug = false
 		_pop_t = INF
 	elif broke:
@@ -339,6 +353,11 @@ func _spawn_chips(face: Vector3, n: Vector3, side_color: Color, top_color: Color
 		p.color.a = 1.0
 		p.floor_y = dwarf.position.y  # the ground the dwarf stands on
 		_add(_chips, p, MAX_CHIPS)
+
+
+## A felled tree's crown hits the ground at `at`: dust in its leaves' colour (`color`), faded.
+func thud(at: Vector3, color: Color) -> void:
+	_spawn_dust(at, color)
 
 
 func _spawn_dust(centre: Vector3, color: Color) -> void:

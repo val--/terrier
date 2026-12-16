@@ -53,13 +53,28 @@ const PEBBLE_SIZE := Vector3(0.2, 0.13, 0.17)
 ## Where a dwarf holds the item he carries: a pebble on his right shoulder, seen from any side
 ## (his feet at the origin, facing +z).
 const CARRIED_AT := Vector3(-0.2, 0.9, 0.0)
-## A log in 3D: a short brown cylinder lying on the floor, one per log of a stack (_refresh_items);
-## a carried one lies across the same shoulder.
-const LOG_RADIUS := 0.06
-const LOG_LENGTH := 0.3
+## A log in 3D: a brown cylinder with pale cut ends, about as thick as a tree's trunk (props.gd)
+## and two thirds of a block long, lying on the floor (_refresh_items).
+const LOG_RADIUS := 0.1
+const LOG_LENGTH := 0.65
 const LOG_COLOR := Color("8a5a32")
-## A felled tree's prop topples over this long (seconds) before it goes (_fell_prop).
+const LOG_END_COLOR := Color("e8cf9c")
+## Where the logs of a cell lie, in the order they come, in log radii from the cell's centre:
+## across the pile, and up. Two lie side by side, five make a pile of three with two on top, all
+## inside the cell whichever way the pile is turned.
+const LOG_PILE: Array[Vector2] = [Vector2(0, 0), Vector2(-2.05, 0), Vector2(2.05, 0),
+	Vector2(-1.03, 1.78), Vector2(1.03, 1.78)]
+## A carried log on his right shoulder, along his facing, so it sticks out before and behind him,
+## clear of his head (the model's is 0.2 m either side of its middle, from 0.85 m up).
+const CARRIED_LOG_AT := Vector3(-0.29, 0.79, 0.0)
+## A felled tree's prop tips over this long (seconds), away from the dwarf who felled it, down to
+## FELL_ANGLE; it lies there FELL_REST, then shrinks away and goes (_fell_prop).
 const FELL_TIME := 0.45
+const FELL_ANGLE := PI * 84.0 / 180.0
+const FELL_REST := 0.25
+## A queued fell order's marker: a sleeve of the markers' orange around the tree's trunk, up to its
+## crown, so the dwarf chopping it beside the trunk stays in sight.
+const FELL_MARKER_SIZE := Vector3(0.4, 0.6, 0.4)
 ## A stockpile cell in 3D: a flat tile of this tint on its floor (the map's quiet mauve, lighter).
 const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.85)
 ## Queued orders in 3D: their markers.
@@ -128,6 +143,11 @@ var _refused_flash := 0.0
 var _fades: Array[StandardMaterial3D] = []
 var _marker_mesh: BoxMesh
 var _marker_wedge: PrismMesh
+var _fell_marker: BoxMesh
+## The standing trees' props, by their cell.
+var _tree_props := {}
+## Cells whose logs wait for their tree's fall to end before they show (_fell_prop).
+var _falling := {}
 ## A queued ramp order's wedge: the markers' orange, seen through the block it is carved from
 ## (order_wedge.gdshader).
 var _order_wedge_material: ShaderMaterial
@@ -218,6 +238,8 @@ func _ready() -> void:
 		var node := Props.tree(i) if o.kind == "tree" else Props.boulder(i)
 		node.position = o.position
 		$Props.add_child(node)
+		if o.kind == "tree":
+			_tree_props[Vector3i(o.position.floor())] = node
 		i += 1
 	# The view opens on the world's centre, moved on a larger world (--world) just enough for the
 	# map to show the first dwarf at least START_MARGIN cells inside its edges.
@@ -240,6 +262,9 @@ func _ready() -> void:
 	_marker_wedge.left_to_right = 0.0
 	_marker_wedge.size = _marker_mesh.size
 	_marker_wedge.material = m
+	_fell_marker = BoxMesh.new()
+	_fell_marker.size = FELL_MARKER_SIZE
+	_fell_marker.material = m
 	_order_wedge_material = ShaderMaterial.new()
 	_order_wedge_material.shader = preload("res://order_wedge.gdshader")
 	_order_wedge_material.set_shader_parameter("tint", m.albedo_color)
@@ -267,17 +292,26 @@ func _ready() -> void:
 	_logs = MultiMeshInstance3D.new()
 	_logs.multimesh = MultiMesh.new()
 	_logs.multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	var log_mesh := CylinderMesh.new()
-	log_mesh.top_radius = LOG_RADIUS
-	log_mesh.bottom_radius = LOG_RADIUS
-	log_mesh.height = LOG_LENGTH
-	log_mesh.radial_segments = 8
-	log_mesh.rings = 1
-	var brown := StandardMaterial3D.new()
-	brown.albedo_color = LOG_COLOR
-	brown.roughness = 1.0
-	log_mesh.material = brown
-	XRay.apply(brown, XRay.stone_pass)  # seen through terrain as the stones are
+	var cylinder := CylinderMesh.new()
+	cylinder.top_radius = LOG_RADIUS
+	cylinder.bottom_radius = LOG_RADIUS
+	cylinder.height = LOG_LENGTH
+	cylinder.radial_segments = 8
+	cylinder.rings = 1
+	# Bark on the side, the pale cut wood on the two ends (the faces looking along the axis).
+	var arrays := cylinder.get_mesh_arrays()
+	var colors := PackedColorArray()
+	for normal in arrays[Mesh.ARRAY_NORMAL]:
+		colors.append(LOG_END_COLOR if absf(normal.y) > 0.9 else LOG_COLOR)
+	arrays[Mesh.ARRAY_COLOR] = colors
+	var log_mesh := ArrayMesh.new()
+	log_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var wood := StandardMaterial3D.new()
+	wood.vertex_color_use_as_albedo = true
+	wood.vertex_color_is_srgb = true
+	wood.roughness = 1.0
+	log_mesh.surface_set_material(0, wood)
+	XRay.apply(wood, XRay.stone_pass)  # seen through terrain as the stones are
 	_logs.multimesh.mesh = log_mesh
 	add_child(_logs)
 	add_dwarf_views()
@@ -369,11 +403,14 @@ func _process(delta: float) -> void:
 	# The marks follow the orders and the world: a ramp order's headroom is cleared before its
 	# ramp is carved, and every block change is a breaking hit.
 	var marks_changed := false
+	var breaking := {}  # the hits that felled a tree (before its tree_felled), by its cell
 	for e in events:
 		match e.type:
 			"dig_hit":
 				dwarves[e.dwarf].on_dig_hit(e)
 				marks_changed = marks_changed or e.hit >= e.hits_needed
+				if e.tree and e.hit >= e.hits_needed:
+					breaking[e.target] = e
 			"order_failed":
 				_say("Order dropped: %s" % e.reason, false)
 				marks_changed = true
@@ -387,7 +424,7 @@ func _process(delta: float) -> void:
 			"stockpile_full":
 				journal.tell("Stockpile full: %d left loose" % e.loose)
 			"tree_felled":
-				_fell_prop(e.position)
+				_fell_prop(e.at, breaking.get(e.at, {}))
 	if marks_changed:
 		_refresh_markers()
 	if _inset_on():
@@ -431,11 +468,17 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed:
 		# Zoom keys go by the character on the key, not its position: "+" (or "=" on the same
-		# key), "-", and the keypad's. Held keys repeat through echo events.
+		# key), "-", and the keypad's. Held keys repeat through echo events. The tool keys go by
+		# position and come first: on an AZERTY layout the key of tool 6 types "-". There, the key
+		# left of "=" (the "-" position) zooms out instead.
 		var zoom := 0
-		match event.keycode:
-			KEY_PLUS, KEY_EQUAL, KEY_KP_ADD: zoom = 1
-			KEY_MINUS, KEY_KP_SUBTRACT: zoom = -1
+		var tool_key: bool = event.physical_keycode >= KEY_1 and event.physical_keycode <= KEY_6
+		if not tool_key:
+			match event.keycode:
+				KEY_PLUS, KEY_EQUAL, KEY_KP_ADD: zoom = 1
+				KEY_MINUS, KEY_KP_SUBTRACT: zoom = -1
+			if zoom == 0 and event.physical_keycode == KEY_MINUS:
+				zoom = -1
 		if zoom != 0:
 			if view_2d and not _over_inset():
 				map_camera.zoom_step(zoom)
@@ -530,8 +573,8 @@ func add_dwarf_views() -> void:
 		_carried.append(carried)
 		var carried_log := MeshInstance3D.new()
 		carried_log.mesh = _logs.multimesh.mesh
-		carried_log.position = CARRIED_AT
-		carried_log.rotation.z = PI / 2.0
+		carried_log.position = CARRIED_LOG_AT
+		carried_log.rotation.x = PI / 2.0  # its axis along his facing
 		carried_log.visible = false
 		view.add_child(carried_log)
 		_carried_logs.append(carried_log)
@@ -906,12 +949,12 @@ func _fade_overlay(depth: int, factor: Color) -> StandardMaterial3D:
 	return _fades[depth]
 
 
-## Squashes a box or wedge of the size of a block, over `block`, so it ends just above the level
-## cut; hides it when its block is cut away.
+## Squashes a box or wedge of the size of a block, over `block` (a fell order's sleeve: standing on
+## its floor), so it ends just above the level cut; hides it when its block is cut away.
 func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
 	var size: float = node.mesh.get("size").y
-	var bottom := block.y + 0.5 - size / 2.0
-	var top := block.y + 0.5 + size / 2.0
+	var bottom := block.y + (0.0 if node.mesh == _fell_marker else 0.5 - size / 2.0)
+	var top := bottom + size
 	if _level_cut():
 		top = minf(top, world.cut_height() + CUT_MARGIN)
 	node.visible = top > bottom
@@ -1207,6 +1250,8 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 		marker.set_instance_shader_parameter("box_max", Vector3(mark.block) + Vector3(1, cleared, 1))
 	else:
 		marker.mesh = _marker_mesh if rise == Vector3i.ZERO else _marker_wedge
+		if _tree_props.has(mark.block):  # a fell order: the tree's cell
+			marker.mesh = _fell_marker
 		marker.rotation.y = atan2(rise.z, -rise.x)
 		marker.position = Vector3(mark.block) + Vector3.ONE * 0.5
 		_fit_under_cut(marker, mark.block)
@@ -1214,23 +1259,48 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 	return marker
 
 
-## A felled tree's prop, the one standing at `foot`: it topples over (FELL_TIME), shrinks
-## away and goes.
-func _fell_prop(foot: Vector3) -> void:
-	for prop in $Props.get_children():
-		if prop.position.is_equal_approx(foot) and not prop.has_meta("felled"):
-			prop.set_meta("felled", true)
-			var fall := create_tween()
-			fall.tween_property(prop, "rotation:x", PI / 2.0, FELL_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-			fall.tween_property(prop, "scale", Vector3.ONE * 0.01, 0.15)
-			fall.tween_callback(prop.queue_free)
-			return
-	push_error("no tree prop at %s to fell" % foot)
+## A felled tree's prop, the one standing on cell `at`, felled by `hit` (the breaking dig_hit;
+## empty: unknown, it falls towards +z): it tips over from its foot away from that dwarf, faster and
+## faster (FELL_TIME, down to FELL_ANGLE), its crown raising dust where it lands (DigFeel.thud),
+## lies there FELL_REST, then shrinks away and goes; its logs show only then (_refresh_items).
+func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
+	var prop: Node3D = _tree_props.get(at)
+	if prop == null:
+		push_error("no tree prop at %s to fell" % at)
+		return
+	_tree_props.erase(at)
+	prop.set_meta("felled", true)
+	var away := Vector3.BACK
+	var effects: DigFeel = null
+	if not hit.is_empty():
+		var from: Vector3 = dwarves[hit.dwarf].position
+		var flat := Vector3(prop.position.x - from.x, 0.0, prop.position.z - from.z)
+		if flat.length() > 1e-3:
+			away = flat.normalized()
+		for node in get_children():
+			if node is DigFeel and node.dwarf == dwarves[hit.dwarf]:
+				effects = node
+	var axis := Vector3.UP.cross(away)
+	var standing := prop.basis
+	_falling[at] = true
+	_items_key = []
+	var fall := create_tween()
+	fall.tween_method(func(angle: float): prop.basis = Basis(axis, angle) * standing, 0.0, FELL_ANGLE,
+		FELL_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	if effects != null:
+		fall.tween_callback(effects.thud.bind(prop.position + away * 0.9 + Vector3.UP * 0.15, hit.top_color))
+	fall.tween_interval(FELL_REST)
+	fall.tween_property(prop, "scale", Vector3.ONE * 0.01, 0.15)
+	fall.tween_callback(func():
+		prop.queue_free()
+		_falling.erase(at)
+		_items_key = [])
 
 
 ## The pebbles and logs of the items on the ground and the stockpile's tiles, rebuilt when the items, the
-## stockpile or the level cut change; those above the cut are left out. Each pebble turned its
-## own way, by where it lies; the logs of a cell all one way, by the cell.
+## stockpile or the level cut change (or a tree's fall ends); those above the cut are left out, and
+## the logs of a tree still falling. Each pebble turned its own way, by where it lies; the logs of
+## a cell piled on its centre (LOG_PILE), the pile along a side of the cell, a little askew.
 func _refresh_items() -> void:
 	var key := [sim.items_version(), _level_cut(), sim.view_level()]
 	if key == _items_key:
@@ -1238,19 +1308,28 @@ func _refresh_items() -> void:
 	_items_key = key
 	var top: float = world.cut_height() if _level_cut() else INF
 	var under_cut := func(p: Vector3): return p.y < top
-	for kind in ["stone", "log"]:
-		var feet := Array(sim.item_pebbles(kind)).filter(under_cut)
-		var mm := (_pebbles if kind == "stone" else _logs).multimesh
-		mm.instance_count = feet.size()
-		for i in feet.size():
-			var basis := Basis(Vector3.UP, fposmod(3.1 * feet[i].x + 5.3 * feet[i].z, TAU))
-			var lift := PEBBLE_SIZE.y / 2.0
-			if kind == "log":  # on its side, the logs of a cell side by side, turned by the cell
-				var cell: Vector3 = feet[i].floor()
-				basis = Basis(Vector3.UP, fposmod(3.1 * cell.x + 5.3 * cell.z, PI)) \
-					* Basis(Vector3.FORWARD, PI / 2.0)
-				lift = LOG_RADIUS
-			mm.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, lift, 0)))
+	var feet := Array(sim.item_pebbles("stone")).filter(under_cut)
+	_pebbles.multimesh.instance_count = feet.size()
+	for i in feet.size():
+		var basis := Basis(Vector3.UP, fposmod(3.1 * feet[i].x + 5.3 * feet[i].z, TAU))
+		_pebbles.multimesh.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, PEBBLE_SIZE.y / 2.0, 0)))
+	feet = Array(sim.item_pebbles("log")).filter(func(p: Vector3):
+		return under_cut.call(p) and not _falling.has(Vector3i(p.floor())))
+	_logs.multimesh.instance_count = feet.size()
+	var piles := {}  # by cell: [logs so far, the pile's floor centre, its turn]
+	for i in feet.size():
+		var cell := Vector3i(feet[i].floor())
+		if not piles.has(cell):
+			var askew := fposmod(3.1 * cell.x + 5.3 * cell.z, 1.0) - 0.5
+			var turn := Basis(Vector3.UP, PI / 2.0 * ((cell.x + cell.z) & 1) + 0.3 * askew)
+			piles[cell] = [0, Vector3(cell.x + 0.5, feet[i].y, cell.z + 0.5), turn]
+		var pile: Array = piles[cell]
+		var slot: Vector2 = LOG_PILE[pile[0] % LOG_PILE.size()] * LOG_RADIUS
+		pile[0] += 1
+		# On its side, along the pile's x; the pile's logs side by side along its z.
+		var basis: Basis = pile[2] * Basis(Vector3.FORWARD, PI / 2.0)
+		var at: Vector3 = pile[1] + pile[2] * Vector3(0, LOG_RADIUS + slot.y, slot.x)
+		_logs.multimesh.set_instance_transform(i, Transform3D(basis, at))
 	var floors := Array(sim.stockpile_tiles()).filter(under_cut)
 	_tiles.multimesh.instance_count = floors.size()
 	for i in floors.size():

@@ -649,12 +649,15 @@ bounds are not that half, or Q over the 3D view changes the level. Last tree fel
 dwarf: two blocks of the west face dug for two stones, then a Fell drag (key 6) on the map over
 the 5 by 5 square holding the most trees of his level: its preview and readout (`43a`), the trees
 queued, time stopped, plain, lively and with scanlines (`43b` to `43d`) and in 3D (`43e`); the
-dwarf just after a hit, in 3D and on the lively map (`44a`, `44b`), a tree falling (`44c`); the
-logs on the ground in 3D and on the map (`45a`, `45b`); a stockpile laid out, the dwarf carrying
-a log (`46a`, `46b`), then stones and logs stacked on separate cells, on the map, in 3D and on the
-lively map (`47a` to `47c`). It fails unless the readout counts the trees and the release orders
-them, two logs lie per tree felled with one drawn each in 3D, he carries a log and every item ends
-up stacked. The run fails when an effect does not
+dwarf just after a hit, its chips in the air, in 3D and on the lively map (`44a`, `44b`); in slow
+motion, frames and a contact sheet under `feel/`, a hit at the default zoom (`44d`) and a tree's
+breaking hit and fall (`44e`), its frame mid-fall whole (`44c`); the logs on the ground in 3D,
+close up and at the default zoom, and on the map (`45a`, `45c`, `45b`); a stockpile laid out, the
+dwarf carrying a log, from two sides and on the map (`46a`, `46c`, `46b`), then stones and logs
+stacked on separate cells, on the map, in 3D and on the lively map (`47a` to `47c`). It fails
+unless the readout counts the trees and the release orders them, a hit throws chips, the tree
+tips over away from the dwarf and goes, two logs lie per tree felled with one drawn each in 3D,
+he carries a log and every item ends up stacked. The run fails when an effect does not
 happen:
 
 ```sh
@@ -1498,8 +1501,10 @@ Not in the sim yet. The two parts have different owners:
   `LOGS_PER_TREE` (2) logs lie on that cell (`TickReport.felled`), where a dwarf can always walk;
   no block changes, so felling never traps anybody and runs no trap check. The hover line says
   `felling a tree (priority 4, the nearest: 3 blocks)` or `going to fell a tree (…)`. In 3D the
-  tree's prop topples and goes (`main.gd` `_fell_prop`); the hits throw chips off its trunk in
-  bark and leaf colours, with no crack box, and its fall raises dust (`dig_feel.gd`); on the map
+  order's marker is an orange sleeve around the trunk, and the tree's prop tips over away from
+  the dwarf, lies a moment and goes (`main.gd` `_fell_prop`); the hits throw chips of pale wood
+  and bark to both sides of the trunk, with no crack box, and its crown raises dust where it
+  lands (`dig_feel.gd`); on the map
   each hit flashes its cell as a dig does. No regrowth, stumps or species yet, and nothing uses
   the wood.
 - Dwarves and tasks: a new game has 3 dwarves (`START_DWARVES`) on the cells nearest the spawn,
@@ -1596,8 +1601,9 @@ Not in the sim yet. The two parts have different owners:
   they appear at a dwarf's feet and fall through space the dig that moved them has just revealed.
   A felled tree leaves its logs (`ItemKind::Log`) on its own cell, which fall, stack and are
   hauled as stones are. The map shows stones as `▪`, logs as `=`; the 3D view a stone as a small
-  grey box on the floor, a log as a short brown log on its side, the logs of a cell side by side,
-  up to 5 a cell of each (`TerrierSim.item_pebbles(kind)`, `main.gd` `_refresh_items`), cut
+  grey box on the floor, a log as a brown log with pale ends on its side, about as thick as a
+  trunk and two thirds of a block long, the logs of a cell piled (three, then two on top), up to
+  5 a cell of each (`TerrierSim.item_pebbles(kind)`, `main.gd` `_refresh_items`), cut
   away above the level cut. With no stockpile, nothing else changes: the scripted games of `tests/tasks.rs` end as
   recorded before items, their save read as format 6 wrote it (and as format 7 did: format 8
   changed only the number in them).
@@ -1629,7 +1635,8 @@ Not in the sim yet. The two parts have different owners:
   delivery that fills the last place while items still lie loose tells the journal once
   (`Event::StockpileFull`, `Stockpile full: N left loose`). The hover line says `going to fetch
   a stone for the stockpile` or `carrying a log to the stockpile`; the 3D view puts a pebble or a
-  log on the carrier's shoulder (`main.gd` `CARRIED_AT`). A stack holds one kind only, so stones
+  log on the carrier's shoulder (`main.gd` `CARRIED_AT`, `CARRIED_LOG_AT`; a log along his
+  facing). A stack holds one kind only, so stones
   and logs go to separate cells (`logs_are_hauled_and_stack_apart_from_stones` in
   `tests/scenarios.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:

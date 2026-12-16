@@ -6,15 +6,20 @@ extends RefCounted
 ## square found from TerrierSim.objects, clear of the stockpile's cells): the drag's preview and
 ## its readout (43a), then the trees queued, time stopped, on the plain map, the lively one and
 ## the lively one with scanlines (43b to 43d), and their markers in 3D (43e). Fails unless the
-## readout counts the trees and the release orders them. The dwarf caught felling, just after a
-## hit: in 3D (44a), then on the lively map (44b); then a tree caught falling in 3D (44c). The
-## logs on the ground once every tree is down, in 3D and on the map (45a, 45b); fails unless the
-## sim counts two logs a tree and the 3D view draws each. Then the stockpile tool (key 5) lays out
-## PILE, and the dwarf hauls: caught carrying a log, time stopped (46a in 3D, 46b on the map);
-## last every item stacked, stones and logs side by side, once free time has walked him off them
-## (47a on the plain map, 47b in 3D, 47c on the lively map). Fails unless he carries a log and
-## every item ends up stacked. Last, in the full-screen 3D view, key 6 over the ground at the foot
-## of the tree nearest him (47d), then the click's order (47e); fails unless the tree is ordered.
+## readout counts the trees and the release orders them. The dwarf caught felling, a few frames
+## after a hit, its chips in the air: in 3D (44a; fails without chips), then on the lively map
+## (44b). In slow motion in 3D, saved as frames and a contact sheet under feel/: a hit on the next
+## tree at the default zoom (44d), then its breaking hit and fall close up (44e), whose frame
+## mid-fall is kept whole (44c); fails unless the tree tilts over from its foot away from the
+## dwarf and is gone at the end. The logs on the ground once every tree is down, in 3D close up
+## and at the default zoom, and on the map (45a, 45c, 45b); fails unless the sim counts two logs a
+## tree and the 3D view draws each. Then the stockpile tool (key 5) lays out PILE, and the dwarf
+## hauls: caught carrying a log, time stopped (46a in 3D, 46c from the other side, 46b on the
+## map); last every item stacked, stones and logs side by side, once free time has walked him off
+## them (47a on the plain map, 47b in 3D, 47c on the lively map). Fails unless he carries a log
+## and every item ends up stacked. Last, in the full-screen 3D view, key 6 over the ground at the
+## foot of the tree nearest him (47d), then the click's order (47e); fails unless the tree is
+## ordered.
 
 const ShotKit := preload("res://shots/kit.gd")
 const FAST := 4.0
@@ -30,6 +35,13 @@ const PILE := [Vector2i(16, 21), Vector2i(19, 24)]
 const SIDE := 5
 ## Logs per felled tree (the sim's LOGS_PER_TREE).
 const LOGS_PER_TREE := 2
+## The close-up 3D shots' zoom (the camera's closest).
+const CLOSE := 8.0
+## A chopping shot is taken this long (game seconds) after the hit: the chips in the air.
+const CHIPS_AGE := 0.2
+## The fall's frames: this many, this far apart (game seconds) from just before the breaking hit.
+const FALL_FRAMES := 24
+const FALL_DT := 0.05
 
 var kit: ShotKit
 var main: Node3D
@@ -151,15 +163,20 @@ func _order(square: Dictionary) -> bool:
 	return true
 
 
-## The dwarf caught just after a hit on a tree, in 3D then on the lively map; then a tree caught
-## falling in 3D.
+## The dwarf caught just after a hit on a tree, in 3D then on the lively map; then, in slow
+## motion, a hit at the default zoom and a tree's fall close up.
 func _felling() -> bool:
+	kit.track_impacts()
+	DirAccess.make_dir_recursive_absolute(kit.out_dir.path_join("feel"))
+	main.rig.set_zoom(CLOSE)
 	if not await _just_hit(30.0):
 		return kit.fail("felling shots: the dwarf hit no tree in 30 s")
-	print("felling_caught dwarf_cell=%s why='%s'" % [main.sim.dwarf_cell(0),
+	var chips: int = main.feel._chips.size()
+	print("felling_caught dwarf_cell=%s chips=%d why='%s'" % [main.sim.dwarf_cell(0), chips,
 		main.sim.who_on(main.sim.dwarf_cell(0) - Vector3i(0, 1, 0))])
+	if chips == 0:
+		return kit.fail("felling shots: no chips in the air %.2f s after a hit on a tree" % CHIPS_AGE)
 	main.rig.position = main.sim.dwarf_position(0)
-	main.rig.set_zoom(6.0)
 	await _frames(5)
 	await kit.shot("44a_felling_3d")
 	main.set_view_2d(true)
@@ -172,15 +189,97 @@ func _felling() -> bool:
 	await kit.shot("44b_felling_map_lively")
 	main.slice.lively = false
 	main.set_view_2d(false)
-	main.rig.position = main.sim.dwarf_position(0)
-	Engine.time_scale = 1.0
+	# The next tree, its first hit landed: its second hit at the default zoom, then its fall.
+	Engine.time_scale = FAST
 	var start := Time.get_ticks_msec()
-	while not main.get_node("Props").get_children().any(func(p): return p.has_meta("felled")):
+	while kit.last_hit.get("hit", 0) != 1:
 		if Time.get_ticks_msec() - start > 30000:
-			return kit.fail("felling shots: no tree fell in 30 s")
+			Engine.time_scale = 1.0
+			return kit.fail("felling shots: the dwarf started no other tree in 30 s")
 		await kit.node.get_tree().process_frame
-	await kit.seconds(main.FELL_TIME * 0.6)
-	await kit.shot("44c_tree_falling_3d")
+	var tree: Vector3i = kit.last_hit.target
+	main.rig.position = main.sim.dwarf_position(0)
+	main.rig.set_zoom(main.rig.ZOOM_DEFAULT)
+	Engine.time_scale = ShotKit.BURST_SLOW
+	var ok: bool = await kit.burst("44d_fell_hit_game", tree, 2, 0.1, 16, 240, 0.05)
+	Engine.time_scale = 1.0
+	return ok and await _fall(tree)
+
+
+## The breaking hit on `tree` and its fall, in slow motion, close up: FALL_FRAMES crops saved
+## under feel/ with a contact sheet, each frame's time from the hit and the tree's tilt printed;
+## the first frame tilted 35 to 60 degrees also whole (44c). False unless it tilts past 80 degrees
+## from its foot, away from the dwarf, and is gone by the last frame.
+func _fall(tree: Vector3i) -> bool:
+	var foot := Vector3(tree.x + 0.5, tree.y, tree.z + 0.5)
+	var prop: Node3D = null
+	for p in main.get_node("Props").get_children():
+		if p.position.is_equal_approx(foot):
+			prop = p
+	if prop == null:
+		return kit.fail("felling shots: no tree prop at %s" % foot)
+	var away: Vector3 = foot - main.sim.dwarf_position(0)
+	away.y = 0.0
+	away = away.normalized()
+	main.rig.position = foot + away * 0.6
+	main.rig.set_zoom(CLOSE)
+	var needed: int = kit.last_hit.hits_needed
+	Engine.time_scale = FAST
+	var start := Time.get_ticks_msec()
+	while kit.last_hit.target != tree or kit.last_hit.hit < needed - 1:
+		if Time.get_ticks_msec() - start > 30000:
+			Engine.time_scale = 1.0
+			return kit.fail("felling shots: hit %d on the tree at %s not reached in 30 s" % [needed - 1, tree])
+		await kit.node.get_tree().process_frame
+	Engine.time_scale = ShotKit.BURST_SLOW
+	while kit.last_hit.hit < needed and main.sim.dwarf_next_hit_in(0) > 0.1:
+		await kit.node.get_tree().process_frame
+	var centre := Vector2i(main.camera.unproject_position(foot + away * 0.6 + Vector3.UP * 0.5))
+	var crop := Rect2i(centre - Vector2i(240, 180), Vector2i(480, 360)).intersection(
+		Rect2i(Vector2i.ZERO, Vector2i(kit.node.get_viewport().get_visible_rect().size)))
+	var frames: Array[Image] = []
+	var labels := []
+	var clock := 0.0
+	var fell_at := -1.0
+	var next := 0.0
+	var most := 0.0
+	var lean := 0.0
+	var mid_saved := false
+	while frames.size() < FALL_FRAMES:
+		await RenderingServer.frame_post_draw
+		clock += kit.node.get_process_delta_time()
+		if fell_at < 0.0 and (not is_instance_valid(prop) or prop.has_meta("felled")):
+			fell_at = clock
+		if clock + 1e-6 < next:
+			continue
+		next += FALL_DT
+		var image := kit.node.get_viewport().get_texture().get_image()
+		frames.append(image.get_region(crop))
+		var tilt := -1.0
+		if is_instance_valid(prop) and not prop.is_queued_for_deletion():
+			var up: Vector3 = prop.global_basis.y.normalized()
+			tilt = rad_to_deg(up.angle_to(Vector3.UP))
+			if tilt > most:
+				most = tilt
+				lean = Vector3(up.x, 0.0, up.z).normalized().dot(away)
+			if not mid_saved and tilt >= 35.0 and tilt <= 60.0:
+				mid_saved = true
+				image.save_png(kit.out_dir.path_join("44c_tree_falling_3d.png"))
+				print("shots: saved 44c_tree_falling_3d.png, tilt %.0f deg" % tilt)
+		var since := "before" if fell_at < 0.0 else "%+.0fms" % ((clock - fell_at) * 1000.0)
+		labels.append("%d:%s %s" % [frames.size() - 1, since, "gone" if tilt < 0.0 else "%.0fdeg" % tilt])
+	Engine.time_scale = 1.0
+	for i in frames.size():
+		frames[i].save_png(kit.out_dir.path_join("feel/44e_fall_%02d.png" % i))
+	kit.save_sheet("44e_fall", frames, -1)
+	print("shots: 44e_fall, %d frames (index: time from the fell event, tilt) %s; most %.0f deg, lean away %.2f" % [
+		frames.size(), ", ".join(labels), most, lean])
+	if most < 80.0 or lean < 0.7:
+		return kit.fail("felling shots: the tree tilted at most %.0f degrees, leaning %.2f away from the dwarf" % [most, lean])
+	if is_instance_valid(prop) and not prop.is_queued_for_deletion():
+		return kit.fail("felling shots: the felled tree is still there %.2f s after its last hit" % clock)
+	if not mid_saved:
+		return kit.fail("felling shots: no frame caught the tree mid-fall")
 	return true
 
 
@@ -194,12 +293,15 @@ func _logs(square: Dictionary) -> bool:
 	print("logs_on_ground loose=%d logs=%d" % [loose, logs])
 	var mid := Vector2(square.from + square.to) / 2.0 + Vector2(0.5, 0.5)
 	main.rig.position = Vector3(mid.x, LEVEL, mid.y)
-	main.rig.set_zoom(8.0)
-	await kit.seconds(0.8)
+	main.rig.set_zoom(CLOSE)
+	await kit.seconds(1.2)  # the last tree's fall over: its logs show
 	var drawn: int = main._logs.multimesh.instance_count
 	if drawn != logs or logs != LOGS_PER_TREE * trees:
 		return kit.fail("felling shots: %d logs loose, %d drawn, for %d trees felled" % [logs, drawn, trees])
 	await kit.shot("45a_logs_3d")
+	main.rig.set_zoom(main.rig.ZOOM_DEFAULT)
+	await kit.seconds(0.2)
+	await kit.shot("45c_logs_3d_default_zoom")
 	main.set_view_2d(true)
 	_look_at(mid, 5.0)
 	await kit.seconds(0.4)
@@ -240,9 +342,13 @@ func _haul() -> bool:
 	print("log_carried dwarf_cell=%s why='%s'" % [cell, main.sim.who_on(cell - Vector3i(0, 1, 0))])
 	main.set_view_2d(false)
 	main.rig.position = main.sim.dwarf_position(0)
-	main.rig.set_zoom(6.0)
+	main.rig.set_zoom(CLOSE)
 	await _frames(20)
 	await kit.shot("46a_log_carried_3d")
+	main.rig._set_yaw(main.rig._yaw + 180.0)  # the other side, time still stopped
+	await _frames(5)
+	await kit.shot("46c_log_carried_3d_other_side")
+	main.rig._set_yaw(main.rig._yaw - 180.0)
 	main.set_view_2d(true)
 	_look_at(Vector2(cell.x + 0.5, cell.z + 0.5), 5.0)
 	await _frames(5)
@@ -273,7 +379,7 @@ func _haul() -> bool:
 	await kit.shot("47a_stacks_map")
 	main.set_view_2d(false)
 	main.rig.position = Vector3(pile_mid.x, LEVEL, pile_mid.y)
-	main.rig.set_zoom(6.0)
+	main.rig.set_zoom(CLOSE)
 	await kit.seconds(0.8)
 	await kit.shot("47b_stacks_3d")
 	main.set_view_2d(true)
@@ -316,16 +422,28 @@ func _click_3d() -> bool:
 	return true
 
 
-## Sped up until the dwarf's pick has just landed (his next hit more than half a hit away), then
-## time stopped; false after `limit` real seconds.
+## Sped up until the dwarf chops with his next hit near, then in slow motion until a hit has
+## landed and CHIPS_AGE game seconds more (its chips in the air), then time stopped; false after
+## `limit` real seconds.
 func _just_hit(limit: float) -> bool:
 	Engine.time_scale = FAST
 	var start := Time.get_ticks_msec()
-	while main.sim.dwarf_activity(0) != "digging" or main.sim.dwarf_next_hit_in(0) < 0.45:
+	while main.sim.dwarf_activity(0) != "digging" or main.sim.dwarf_next_hit_in(0) > 0.45:
 		if Time.get_ticks_msec() - start > limit * 1000.0:
 			Engine.time_scale = 1.0
 			return false
 		await kit.node.get_tree().process_frame
+	Engine.time_scale = ShotKit.BURST_SLOW
+	var before: Dictionary = kit.last_hit
+	while is_same(kit.last_hit, before):
+		if Time.get_ticks_msec() - start > limit * 1000.0:
+			Engine.time_scale = 1.0
+			return false
+		await kit.node.get_tree().process_frame
+	var since := 0.0
+	while since < CHIPS_AGE:
+		await kit.node.get_tree().process_frame
+		since += kit.node.get_process_delta_time()
 	Engine.time_scale = 0.0
 	return true
 
