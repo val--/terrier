@@ -12,6 +12,8 @@ extends Node3D
 ## view centre, with a gauge.
 ## F6 switches the map between its lively look (motion and light, the default) and the plain one;
 ## F7 adds scanlines and a vignette to the lively look (TerrierSlice, lively.rs).
+## F8 (or `--ghost-terrain`) shows the terrain above the level cut as a ghost outdoors (a trial,
+## off by default; _update_ghost).
 ## Map first (`map_first`, a prototype; README "Map first"): the map takes the tools, and a 3D view
 ## shows the same place for the eye only: an inset in the top right corner, or the right half of
 ## the screen beside the map (the split).
@@ -24,10 +26,10 @@ const NOPE_COLOR := Color(0.6, 0.7, 0.85, 0.22)
 const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
-const HELP_3D := "Left click: use the tool (1, 4, 5, 6: drag for an area)   1-6: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F5: cut style"
+const HELP_3D := "Left click: use the tool (1, 4, 5, 6: drag for an area)   1-6: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F5: cut style   F8: ghost terrain"
 const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5, 6: drag for an area)   1-6: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend"
 ## The map-first layout's third help line, for the 3D view.
-const HELP_INSET := "\n3D view, to look only: {V}: small / split / hidden   pointer over it: wheel or +/- zoom, {Q} / {E} rotate, middle drag pan (the map follows)"
+const HELP_INSET := "\n3D view, to look only: {V}: small / split / hidden   pointer over it: wheel or +/- zoom, {Q} / {E} rotate, middle drag pan (the map follows)   F8: ghost terrain"
 ## inset_size's states, in V's order: the small inset, the split, hidden.
 const INSET_HIDDEN := 0
 const INSET_SMALL := 1
@@ -134,6 +136,11 @@ var gauge: LevelGauge
 var map_legend: PanelContainer
 ## Off at the start of the map-first layout, on in the old one.
 var legend_on := true
+## The ghost terrain asked for (F8, `--ghost-terrain`), whether it shows (_update_ghost), and its
+## material (ghost.gdshader).
+var ghost_terrain := false
+var _ghost_shown := false
+var _ghost_material: ShaderMaterial
 ## The F3 readout (perf_overlay.gd), placed by _layout_hud.
 var perf: CanvasLayer
 ## Hit and break effects (dig_feel.gd: where they are tuned), one per dwarf; this one is the first
@@ -223,6 +230,9 @@ func _ready() -> void:
 	var benching := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--bench"))
 	map_first = not (filming or benching or "--old-layout" in OS.get_cmdline_user_args())
 	legend_on = not map_first  # the map-first layout starts without the legend (K shows it)
+	ghost_terrain = "--ghost-terrain" in OS.get_cmdline_user_args()
+	_ghost_material = ShaderMaterial.new()
+	_ghost_material.shader = preload("res://ghost.gdshader")
 	if not (filming or benching):  # --old-layout is still a normal game
 		sim.set_world_size(GAME_WORLD_SIDE, GAME_WORLD_SIDE)
 	for arg in OS.get_cmdline_user_args():
@@ -409,6 +419,7 @@ func _process(delta: float) -> void:
 		sim.set_view_level(sim.dwarf_cell(0).y)  # follow mode: the cut follows the dwarf
 		_on_level_changed()
 	if _shows_3d():
+		_update_ghost()
 		_refresh_items()
 		var rebuilt := world.sync_terrain()
 		if rebuilt.chunks > 0:
@@ -523,6 +534,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				slice.scanlines = not slice.scanlines
 				_say("Scanlines: %s%s" % ["on" if slice.scanlines else "off",
 					"" if slice.lively else " (with the lively look, F6)"], true)
+			KEY_F8 when not event.echo:
+				set_ghost_terrain(not ghost_terrain)
+				_say("Ghost terrain above the level cut: %s" % ("on (outdoors only)" if ghost_terrain else "off"), true)
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6 when not event.echo:
 				set_tool(event.physical_keycode - KEY_1)
 			KEY_R when not event.echo:
@@ -800,6 +814,24 @@ func set_level_cut(on: bool) -> void:
 	_on_level_changed()
 
 
+## The ghost terrain on or off (F8; _update_ghost).
+func set_ghost_terrain(on: bool) -> void:
+	ghost_terrain = on
+	_update_ghost()
+
+
+## With the ghost terrain on, the level cut on and outdoors (the shown level at or above the
+## surface at the view centre, as the level line says), the terrain above the cut shows as a grey,
+## thinned ghost over the caps (ghost.gdshader); underground, none. Checked each frame the 3D view
+## is drawn: the view centre moves.
+func _update_ghost() -> void:
+	var on := ghost_terrain and _level_cut() \
+		and sim.view_level() >= sim.surface_level(rig.position.x, rig.position.z)
+	if on != _ghost_shown:
+		_ghost_shown = on
+		world.set_ghost(_ghost_material if on else null)
+
+
 ## How the 3D level cut is drawn: "B", "A" or "current" (see CUT_STYLES). `quiet`: no message
 ## (the shots' comparisons).
 func set_cut_style(style: String, quiet := false) -> void:
@@ -930,9 +962,9 @@ func _on_level_changed() -> void:
 
 
 ## Hides what the level cut takes away (props, markers; the dwarf in _process) and fits markers
-## under the cut; nothing under the level's floor shows through the terrain (xray.gd). Trees are
-## cut like terrain (TerrierView.tree_clip, tree.gdshader): hidden when they stand above the
-## level, else nothing of them above the cut, and they darken by the depth fade as terrain does.
+## under the cut; nothing under the level's floor shows through the terrain (xray.gd). Trees
+## (TerrierView.tree_clip, tree.gdshader) are hidden when they stand above the level, else whole,
+## greyed above the cut, and they darken by the depth fade as terrain does.
 ## Boulders under the level's floor darken with the depth fade of the floor they stand on
 ## (TerrierView.depth_fade_color; cut style B), by an overlay that multiplies what is drawn (the
 ## terrain's fade multiplies its colour the same way).
@@ -946,6 +978,7 @@ func _apply_cut() -> void:
 		factors.append(factor)
 		fades.append(null if factor == Color.WHITE else _fade_overlay(depth, factor))
 	Props.fade_trees(float(sim.view_level()) if _level_cut() else -INF, factors)
+	_ghost_material.set_shader_parameter("level", float(sim.view_level()))
 	for prop in $Props.get_children():
 		if prop.has_meta("height"):
 			var clip: float = world.tree_clip(Vector3i(prop.position.floor()), prop.get_meta("height"))

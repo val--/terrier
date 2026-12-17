@@ -9,11 +9,6 @@ class_name Props
 const ROUND_SEGMENTS := 16
 const SPHERE_RINGS := 8
 
-## A tree's cut faces (tree.gdshader): pale wood in the trunk (a log's end), dark in the crown.
-const TRUNK_CAP := Color("e8cf9c")
-const LEAVES_CAP := Color("2c5a2e")
-## How far (m) the trunk's cut face lies over the crown's, so it shows in it, never fights it.
-const TRUNK_LIFT := 0.005
 ## How deep a felled tree's crown may sink into the ground where it comes to rest (rest_angle):
 ## its leaves give, so it lies a little further over than its round crown alone would let it.
 const FELL_SINK := 0.15
@@ -29,11 +24,11 @@ static var _tree_shader := preload("res://tree.gdshader")
 
 
 ## One shared mesh per shape, size and colour. `dims`: (radius, height) for sphere, cone and
-## cylinder (z: a cylinder's top radius, when not 0), the box size for box. With a `cap` colour,
-## a tree's part, cut by the level (tree.gdshader).
+## cylinder (z: a cylinder's top radius, when not 0), the box size for box. `tree`: a tree's part,
+## greyed above the level cut (tree.gdshader).
 static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3,
-		cap := Color.TRANSPARENT) -> MeshInstance3D:
-	var key := "%s %s %s %s" % [kind, dims, color.to_html(), cap.to_html()]
+		tree := false) -> MeshInstance3D:
+	var key := "%s %s %s %s" % [kind, dims, color.to_html(), tree]
 	if not _meshes.has(key):
 		var mesh: PrimitiveMesh
 		match kind:
@@ -45,7 +40,7 @@ static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3,
 				mesh.rings = SPHERE_RINGS
 			"cone", "cylinder":
 				mesh = CylinderMesh.new()
-				mesh.top_radius = _top_radius(kind, dims)
+				mesh.top_radius = 0.0 if kind == "cone" else (dims.z if dims.z > 0.0 else dims.x)
 				mesh.bottom_radius = dims.x
 				mesh.height = dims.y
 				mesh.radial_segments = ROUND_SEGMENTS
@@ -55,14 +50,10 @@ static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3,
 				mesh.size = dims
 			_:
 				assert(false, "unknown prop part %s" % kind)
-		if cap.a > 0.0:
+		if tree:
 			var t := ShaderMaterial.new()
 			t.shader = _tree_shader
 			t.set_shader_parameter("albedo", color)
-			t.set_shader_parameter("cap", cap)
-			t.set_shader_parameter("ball", kind == "sphere")
-			t.set_shader_parameter("dims", Vector3(dims.x, dims.y, _top_radius(kind, dims)))
-			t.set_shader_parameter("lift", TRUNK_LIFT if cap == TRUNK_CAP else 0.0)
 			_tree_materials.append(t)
 			mesh.material = t
 		else:
@@ -77,11 +68,6 @@ static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3,
 	return node
 
 
-## A cone's (0) or cylinder's top radius, `dims` as _part takes them.
-static func _top_radius(kind: String, dims: Vector3) -> float:
-	return 0.0 if kind == "cone" else (dims.z if dims.z > 0.0 else dims.x)
-
-
 ## A tree `height` levels (metres) tall, its foot at the origin: a trunk 0.26 to 0.3 m across at
 ## its foot, narrowing up, under a crown that fills about the 3x3 cells around it on its top two
 ## levels (World::crown), from about `height` - 1.95 m up to its top. Its look (even `variant`: a round
@@ -91,22 +77,22 @@ static func tree(variant: int, height: int) -> Node3D:
 	var h := float(height)
 	if variant % 2 == 0:
 		root.add_child(_part("cylinder", Vector3(0.15, h - 0.6, 0.09), Color("7a5236"),
-			Vector3(0, (h - 0.6) / 2.0, 0), TRUNK_CAP))
+			Vector3(0, (h - 0.6) / 2.0, 0), true))
 		root.add_child(_part("sphere", Vector3(1.3, 1.5, 0), Color("4f9a43"),
-			Vector3(0, h - 1.05, 0), LEAVES_CAP))
+			Vector3(0, h - 1.05, 0), true))
 		root.add_child(_part("sphere", Vector3(0.8, 0.9, 0), Color("5fae4e"),
-			Vector3(0.25, h - 0.5, 0.15), LEAVES_CAP))
+			Vector3(0.25, h - 0.5, 0.15), true))
 		root.add_child(_part("sphere", Vector3(0.65, 0.8, 0), Color("5fae4e"),
-			Vector3(-0.6, h - 1.25, -0.45), LEAVES_CAP))
+			Vector3(-0.6, h - 1.25, -0.45), true))
 	else:
 		root.add_child(_part("cylinder", Vector3(0.13, h - 0.4, 0.06), Color("7a5236"),
-			Vector3(0, (h - 0.4) / 2.0, 0), TRUNK_CAP))
+			Vector3(0, (h - 0.4) / 2.0, 0), true))
 		root.add_child(_part("cone", Vector3(1.25, 1.1, 0), Color("3f7f4a"),
-			Vector3(0, h - 1.4, 0), LEAVES_CAP))
+			Vector3(0, h - 1.4, 0), true))
 		root.add_child(_part("cone", Vector3(0.95, 1.0, 0), Color("4a8f55"),
-			Vector3(0, h - 0.95, 0), LEAVES_CAP))
+			Vector3(0, h - 0.95, 0), true))
 		root.add_child(_part("cone", Vector3(0.55, 0.85, 0), Color("57a063"),
-			Vector3(0, h - 0.45, 0), LEAVES_CAP))
+			Vector3(0, h - 0.45, 0), true))
 	root.rotation.y = fmod(variant * 1.3, TAU)
 	return root
 

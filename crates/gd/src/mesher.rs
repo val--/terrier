@@ -40,18 +40,22 @@ pub enum TreeClip {
     Hidden,
     /// Whole: its top cell is on the shown level or under it.
     Whole,
-    /// Up to this height (the level's cut): above it, nothing of the tree (main.gd,
-    /// tree.gdshader); its trunk and crown show their cut faces there.
-    At(f32),
+    /// Whole, greyed above this height (the level's cut; main.gd, tree.gdshader): it rises
+    /// through the cut.
+    GreyedAbove(f32),
 }
 
 /// The cut rule of a tree on `base` (its trunk's foot), `height` levels tall, at the shown level
-/// `level` (`None`: the whole world shows): like terrain, its cells on the shown level and under
-/// it show, cut `CUT_HEIGHT` into the shown level, and those above it do not.
+/// `level` (`None`: the whole world shows): a tree standing on the shown level or under it shows
+/// whole, what rises above the level's cut (`CUT_HEIGHT` into it) greyed, so trees keep their
+/// shape outdoors; one standing above the level is hidden, as the terrain it stands on. Under the
+/// surface, the trees above stand on terrain above the level: hidden too.
 pub fn tree_clip(base: i32, height: i32, level: Option<i32>) -> TreeClip {
     match level {
         Some(level) if base > level => TreeClip::Hidden,
-        Some(level) if base + height - 1 > level => TreeClip::At(level as f32 + CUT_HEIGHT),
+        Some(level) if base + height - 1 > level => {
+            TreeClip::GreyedAbove(level as f32 + CUT_HEIGHT)
+        }
         _ => TreeClip::Whole,
     }
 }
@@ -1791,13 +1795,12 @@ mod tests {
         assert!(deep_openings(&w, 0).is_empty() && deep_openings(&w, 16).is_empty());
     }
 
-    /// The cut rule of a tree's cells is terrain's: at every shown level, each trunk and crown
-    /// cell of a tree shows exactly when it lies on that level or under it, cut `CUT_HEIGHT`
-    /// into the level (the clip height is over every shown cell's floor and under every hidden
-    /// one's); a tree standing above the level is hidden whole, one whose top is on the level or
-    /// under it is whole, and the whole world shows every tree whole.
+    /// At every shown level, a tree standing on that level or under it shows all its trunk and
+    /// crown cells, greyed exactly those above the level (the grey starts `CUT_HEIGHT` into it:
+    /// over every cell on the level or under it, under every one above); a tree standing above
+    /// the level is hidden whole, and the whole world shows every tree whole, nothing greyed.
     #[test]
-    fn a_level_cuts_a_tree_like_terrain() {
+    fn a_level_greys_what_a_tree_raises_above_it() {
         for h in terrier_sim::TREE_HEIGHTS {
             let base = (1..15)
                 .map(|x| Pos::new(x, 5, 8))
@@ -1821,16 +1824,18 @@ mod tests {
                 } else if level >= base.y + h - 1 {
                     TreeClip::Whole
                 } else {
-                    TreeClip::At(level as f32 + CUT_HEIGHT)
+                    TreeClip::GreyedAbove(level as f32 + CUT_HEIGHT)
                 };
                 assert_eq!(clip, expected, "height {h}, level {level}");
                 for &c in &cells {
-                    let shown = match clip {
-                        TreeClip::Hidden => false,
-                        TreeClip::Whole => true,
-                        TreeClip::At(y) => (c.y as f32) < y,
+                    let (shown, greyed) = match clip {
+                        TreeClip::Hidden => (false, false),
+                        TreeClip::Whole => (true, false),
+                        TreeClip::GreyedAbove(y) => (true, c.y as f32 >= y),
                     };
-                    assert_eq!(shown, c.y <= level, "cell {c:?}, height {h}, level {level}");
+                    let at = format!("cell {c:?}, height {h}, level {level}");
+                    assert_eq!(shown, level >= base.y, "{at}");
+                    assert_eq!(greyed, shown && c.y > level, "{at}");
                 }
             }
         }

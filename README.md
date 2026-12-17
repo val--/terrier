@@ -73,7 +73,8 @@ the order tools"), 5 stockpile: drag a rectangle (see "Rules in this version", s
 turns the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off), F5 the style of the 3D level cut (see "Levels and the order tools"), F6 the map's look
-(lively or plain) and F7 its scanlines (see "Lively map"). In 3D, Q / E rotate the camera by 90° and F follows the first dwarf (the view glides after him;
+(lively or plain) and F7 its scanlines (see "Lively map"), F8 the ghost terrain over the 3D level
+cut outdoors (see "Levels and the order tools"). In 3D, Q / E rotate the camera by 90° and F follows the first dwarf (the view glides after him;
 panning stops it, rotating and zooming do not). The view opens at zoom 24 (`camera_rig.gd`
 `ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
 map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
@@ -284,21 +285,25 @@ with nothing going on, is drawn exactly as in the plain look, still. The state a
 
 In 3D the whole world shows by default. L cuts it at the shared level: level `l` shows what a
 dwarf standing at height `l` sees, as on the map. Everything above the level is gone (terrain,
-ramps, trees and boulders, dig markers, the dwarf when he is higher), the blocks the level cuts
+ramps, boulders, dig markers, the dwarf when he is higher; trees greyed, below), the blocks the level cuts
 (those at height `l`) are capped with a dark top (in the cut style's colour, below), and the
 floor (height `l - 1`) and anything lower shows (darkened by depth in the default style).
 The view glides to the level's height on every change. PgUp / PgDn (T / G) step it; in the whole
 world the first press only turns the cut on at the current level. In follow mode (F) the level
 follows the dwarf; changing it by hand turns follow off.
 
-- Trees are cut like terrain (`mesher::tree_clip`, `TerrierView.tree_clip`, `tree.gdshader`): a
-  tree standing above the level is hidden, one whose top is on the level or under it shows whole,
-  and of the others nothing above the cut is drawn; through the cut, a trunk shows its section in
-  pale wood and a crown a solid slice of dark green, flat in the cut's plane (each part's back
-  faces drawn where the view ray crosses that plane inside the part, so the trunk inside the
-  crown stays under it and shows as a ring of wood). So at a tree's own level only its trunk's
-  foot shows, cut about 1 m up, and from two levels up the 4-level trees show the lower half of
-  their crowns.
+- Trees are not cut (`mesher::tree_clip`, `TerrierView.tree_clip`, `tree.gdshader`): a tree
+  standing above the level is hidden, as the ground it stands on; one standing on the level or
+  under it shows whole, what rises above the cut greyed (desaturated, a little lighter, still lit;
+  `above_cut.gdshaderinc`), so outdoors the trees keep their shape. The rule is in the shader (a
+  height per tree), so any tree mesh follows it. Underground, the trees on the surface above stand
+  above the level: hidden.
+- Ghost terrain (F8 or `--ghost-terrain`; a trial, off by default): outdoors (the level at or
+  above the surface at the view centre, as the level line says) the terrain above the cut shows as
+  a grey ghost, 60 % of its pixels left out in a fixed pattern (`ghost.gdshader`, a second pass on
+  the chunk meshes, `TerrierView.set_ghost`), over the caps, which stay; underground, none. It casts
+  and receives no shadow and is not picked; a dwarf or an order it hides shows on it as its
+  see-through silhouette. It costs a second terrain pass (`shots/outdoor.gd`, `--outdoor-only`).
 - A crown between the camera and a dwarf, an item or an order is thinned (`main.gd`
   `_thin_crowns`: 60 % of its pixels left out in a fixed pattern, its shadow whole), so the player
   sees who chops under it and what lies there.

@@ -330,16 +330,24 @@ impl TerrierView {
         }
     }
 
-    /// How high the level cut lets a tree standing on `base`, `height` levels tall, be drawn
-    /// (`mesher::tree_clip`): -INF when it is hidden, INF when it is whole, else the cut's height.
+    /// How the level cut draws a tree standing on `base`, `height` levels tall
+    /// (`mesher::tree_clip`): -INF when it is hidden, INF when it is whole, else the height
+    /// above which it is greyed (the cut's).
     #[func]
     fn tree_clip(&self, base: Vector3i, height: i32) -> f32 {
         let level = self.level_mode.then(|| self.sim.bind().view_level());
         match mesher::tree_clip(base.y, height, level) {
             TreeClip::Hidden => f32::NEG_INFINITY,
             TreeClip::Whole => f32::INFINITY,
-            TreeClip::At(y) => y,
+            TreeClip::GreyedAbove(y) => y,
         }
+    }
+
+    /// The ghost terrain (main.gd `_update_ghost`): `material` drawn over the chunks as a second
+    /// pass in level mode (the cut material's next pass), or none.
+    #[func]
+    fn set_ghost(&mut self, material: Option<Gd<Material>>) {
+        self.cut_material.set_next_pass(material.as_ref());
     }
 
     /// The wedge main.gd lays over the ramp on `block` rising towards `rise` (a unit horizontal

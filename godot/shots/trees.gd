@@ -11,10 +11,10 @@ extends RefCounted
 ## crowns (48l plain, 48m lively). Fails without such a square, a cell for the stockpile, the
 ## stone stacked or the dwarf chopping.
 ## Shots 49, the same in 3D: the square whole (49a), then cut by the level at LEVEL (through the
-## trunks: their cut faces, no crown), one and two levels up (through the crowns of the 3- and
-## 4-level trees) and four up (above them all), 49b to 49e; fails unless the trees are all hidden
-## a level under LEVEL, and from LEVEL up show, each cut at the level's cut height unless its top
-## is on the level or under it (whole). The dwarf's walk to the tree he fells, followed (49f,
+## trunks: the trees whole, greyed above the cut), one and two levels up (through the crowns of the
+## 3- and 4-level trees) and four up (above them all), 49b to 49e; fails unless the trees are all
+## hidden a level under LEVEL, and from LEVEL up show, each greyed above the level's cut height
+## unless its top is on the level or under it (not greyed). The dwarf's walk to the tree he fells, followed (49f,
 ## a sheet; his cells beside a trunk printed), then chopping, time stopped, seen whole (49g) and
 ## from behind the tree (49h: his see-through silhouette); last, the map-first layout's small
 ## inset at the default zoom on the square (49i). Last a tree of each look and height (round and
@@ -123,11 +123,11 @@ func _cut(grove: Dictionary) -> bool:
 		main._on_level_changed()
 		await kit.seconds(0.4)
 		var level: int = LEVEL + shot[1]
-		for p in props:  # cut at the level's cut height unless its top is on the level or under
+		for p in props:  # greyed above the level's cut unless its top is on the level or under
 			var whole: bool = LEVEL + p.get_meta("height") - 1 <= level
 			var cut: float = p.get_child(0).get_instance_shader_parameter("cut_y")
 			if not p.visible or (cut < 1e8) == whole or (not whole and absf(cut - level - 0.999) > 1e-4):
-				return kit.fail("tree shots: the tree at %s, %d tall, drawn up to %.3f at level %d" % [
+				return kit.fail("tree shots: the tree at %s, %d tall, greyed above %.3f at level %d" % [
 					p.position, p.get_meta("height"), cut, level])
 		await kit.shot(shot[0])
 		if shot[1] == 2:
