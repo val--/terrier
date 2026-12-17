@@ -26,6 +26,13 @@ const DIRT: Rgb = [140, 114, 90];
 const DIRT_WALL_BG: Rgb = [40, 33, 27];
 const GRASS: Rgb = [92, 160, 70];
 const TREE: Rgb = [40, 215, 70];
+/// A tree's top on the level above its own (`seen_object`). The 3D prop (props.gd `tree`, both
+/// variants) stands 1.45 to 1.53 m tall from its floor, its crown 0.84 to 0.88 m across: it
+/// reaches into the `TREE_TOP_LEVELS` level above its base, inside its own cell, so that level
+/// shows `♧` on the tree's cell: an outline, so lighter than the `♣`, in a paler green, brighter
+/// than the `♣` seen from further up, dimmed like anything lower. One shape for both props.
+const TREE_TOP_LEVELS: i32 = 1;
+const TREE_TOP: Rgb = [100, 205, 125];
 const BOULDER: Rgb = [222, 222, 216];
 /// A loose stone: a quiet grey, dimmer than the boulder.
 const STONE: Rgb = [168, 165, 158];
@@ -97,6 +104,8 @@ pub enum Thing {
     /// The dwarf's index, which picks his colour.
     Dwarf(usize),
     Object(ObjectKind),
+    /// The top of a tree standing lower in this column (`seen_object`).
+    TreeTop,
     /// Items lying there (the first kind, if several).
     Item(ItemKind),
 }
@@ -167,6 +176,7 @@ pub fn glyph(cell: Cell) -> Glyph {
                     '•',
                     scale(BOULDER, thing_share(below, THING_FIRST, THING_MIN)),
                 ),
+                Some(Thing::TreeTop) => ('♧', TREE_TOP),
                 Some(Thing::Item(kind)) => item_sign(kind, below),
                 _ => (ground_char(ground), ground_color(ground)),
             };
@@ -423,11 +433,23 @@ pub fn paint(
         cells[(z * size.x + x) as usize].stockpile = true;
     }
     for o in world.objects() {
-        if visible_depth(world, level, o.pos).is_some() {
-            cells[(o.pos.z * size.x + o.pos.x) as usize].thing = Some(Thing::Object(o.kind));
+        if let Some(below) = visible_depth(world, level, o.pos) {
+            cells[(o.pos.z * size.x + o.pos.x) as usize].thing = Some(seen_object(o.kind, below));
         }
     }
     cells.into_iter().map(glyph).collect()
+}
+
+/// What a viewer sees of an object standing `below` levels under the shown one (`visible_depth`):
+/// a tree's top on the `TREE_TOP_LEVELS` levels above its own, else the object. Only through
+/// open air down to its floor, so never on a cell the level shows as its own (a wall, a ramp,
+/// its floor, a stockpile cell); dwarves, items and orders are drawn over it each frame.
+pub fn seen_object(kind: ObjectKind, below: i32) -> Thing {
+    if kind == ObjectKind::Tree && (1..=TREE_TOP_LEVELS).contains(&below) {
+        Thing::TreeTop
+    } else {
+        Thing::Object(kind)
+    }
 }
 
 /// The map legend: each sign with its name, drawn by the glyph table.
@@ -475,6 +497,10 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
                 Some(Thing::Object(ObjectKind::Tree)),
             ),
             "tree",
+        ),
+        (
+            cell(at(BlockKind::Grass, 2, false), Some(Thing::TreeTop)),
+            "tree top: a tree's crown, one level above the tree",
         ),
         (
             cell(
@@ -877,7 +903,7 @@ mod tests {
     fn the_legend_lists_each_sign_once() {
         let legend = legend();
         let chars: String = legend.iter().map(|(g, _)| g.ch).collect();
-        assert_eq!(chars, "##..,▲▼.☺♣•▪=. #♣#");
+        assert_eq!(chars, "##..,▲▼.☺♣♧•▪=. #♣#");
         let floor = legend
             .iter()
             .find(|(_, n)| *n == "dirt floor on this level")
@@ -1271,6 +1297,79 @@ mod tests {
         w.set_ramp(Pos::new(5, 2, 5), BlockKind::Rock, terrier_sim::Dir::PlusX);
         assert_eq!(visible_depth(&w, 2, Pos::new(5, 2, 5)), Some(0));
         assert_eq!(visible_depth(&w, 4, Pos::new(5, 2, 5)), Some(2));
+    }
+
+    /// A tree shows `♣` on its own level, its top `♧` one level up (where the 3D prop's crown
+    /// reaches), and from higher up the `♣` dimmed like anything lower; terrain over it wins, and
+    /// once felled it is gone from every level.
+    #[test]
+    fn a_tree_shows_its_top_one_level_above_it_and_terrain_wins() {
+        // Dirt ground at y = 1; trees stand at y = 2. Over (5, 5) a rock block at y = 3.
+        let mut w = world(&[(5, 3, 5)]);
+        for z in 0..8 {
+            for x in 0..8 {
+                w.set(Pos::new(x, 1, z), BlockKind::Dirt);
+            }
+        }
+        let known = Known::at_start(&w, &[]);
+        let (open, roofed) = (Pos::new(2, 2, 2), Pos::new(5, 2, 5));
+        w.add_object(ObjectKind::Tree, open);
+        w.add_object(ObjectKind::Tree, roofed);
+        let at = |w: &World, level, p: Pos| paint(w, &known, level, [])[(p.z * 8 + p.x) as usize];
+        let base = at(&w, 2, open);
+        assert_eq!((base.ch, base.fg), ('♣', TREE), "its own level: as before");
+        assert_eq!(base.bg, scale(DIRT, FLOOR_FILL));
+        let top = at(&w, 3, open);
+        assert_eq!((top.ch, top.fg, top.bg), ('♧', TREE_TOP, OPEN_BG));
+        let above = at(&w, 4, open);
+        let seen = scale(TREE, thing_share(2, THING_FIRST, THING_MIN));
+        assert_eq!((above.ch, above.fg), ('♣', seen), "seen from above");
+        assert!(luma(TREE_TOP) > luma(seen) && TREE_TOP != TREE && TREE_TOP != GRASS);
+        assert_eq!(at(&w, 3, roofed).ch, '#', "the block over it wins");
+        assert_eq!(at(&w, 4, roofed), glyph(on(BlockKind::Rock, 1, false)));
+        assert_eq!(at(&w, 2, roofed).ch, '♣', "under the roof, on its level");
+        w.remove_object(open);
+        for level in 2..8 {
+            let g = at(&w, level, open);
+            assert!(g.ch == '.', "felled: gone on level {level}, {g:?}");
+        }
+    }
+
+    /// The tree top is only ever drawn over open air seen down to its tree: never on a wall, a
+    /// ramp, the level's own floor or a stockpile cell; and a dwarf or an item, drawn over it each
+    /// frame from their own `Cell`, is never a tree top.
+    #[test]
+    fn a_tree_top_never_takes_a_cell_the_level_shows_as_its_own() {
+        let sim = Sim::new(42);
+        let (w, known) = (sim.world(), sim.known());
+        let mut tops = 0;
+        for level in 0..w.size().y {
+            for (i, g) in paint(w, known, level, []).into_iter().enumerate() {
+                if g.ch == '♧' {
+                    let (x, z) = (i as i32 % w.size().x, i as i32 / w.size().x);
+                    let below = ground(w, known, level, x, z).expect("known ground");
+                    assert!(
+                        below.depth >= 2 && !below.ramp,
+                        "{level} {x} {z}: {below:?}"
+                    );
+                    tops += 1;
+                }
+            }
+        }
+        assert!(tops > 0, "seed 42 has trees");
+        let trees = (w.objects().iter()).filter(|o| o.kind == ObjectKind::Tree);
+        assert!(tops <= trees.count(), "one level, one cell a tree");
+        for thing in [Thing::Dwarf(0), Thing::Item(ItemKind::Stone)] {
+            let c = Cell {
+                thing: Some(thing),
+                ..on(BlockKind::Grass, 2, false)
+            };
+            assert_ne!(glyph(c).ch, '♧');
+        }
+        assert_eq!(
+            seen_object(ObjectKind::Boulder, 1),
+            Thing::Object(ObjectKind::Boulder)
+        );
     }
 
     /// Cost of a full map repaint's glyph table pass (on a level change or a dug block), in the

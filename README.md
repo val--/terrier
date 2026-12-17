@@ -108,6 +108,7 @@ one); K hides it and shows it again.
 | `▼` | an open cell over a ramp one level down: the way down; on the floor's faint fill |
 | `☺` | a dwarf, each in his own bright colour; one per cell: the digging dwarf there, else the lowest index (`slice::shown_dwarves`), and the hover names every dwarf on the cell with what he does |
 | `♣` / `•` | a tree / a boulder |
+| `♧` | a tree's top, on the level above the tree: the 3D props (`props.gd` `tree`) stand 1.45 to 1.53 m tall and 0.84 to 0.88 m wide, so their crown reaches into that level within the tree's own cell (`slice::seen_object`, `TREE_TOP_LEVELS`); an outline in a pale green. Higher up the tree is its `♣` seen from above, dimmed |
 | `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, a small light digit on a dark plate in the cell's bottom right corner (`+` past 9); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
 | `=` | logs lying there, from a felled tree, in a warm brown; counted and carried as stones are |
 | blank, black | unknown to the colony |
@@ -132,6 +133,12 @@ one); K hides it and shows it again.
   ground seen through open cells (darker with depth: dwarves from 70% one level down to a floor of 50%, trees, boulders and items from
   60% to 30%; a dwarf is also drawn smaller, 80% one level down and 65% two or more, centred in his cell; on the level, full brightness, so a dwarf seen from above does not look on-level). Under a wall or
   an overhang, or above the level, they are hidden.
+- A tree's top `♧` takes the place of its dimmed `♣` and follows the same rule: only where the
+  column is open down to the tree, so a block in the way wins, and never on a cell the level
+  shows as its own (its floor, a ramp, a stockpile cell are not open down two levels). Dwarves,
+  items and orders are drawn over it each frame, as over the `♣`: a dwarf seen in that cell
+  covers it; a tree ordered felled shows its `♣` on the orange there too. A felled tree's top goes
+  with it (the terrain is repainted). Shots: `--treetops-only` (`shots/treetops.gd`, `48*.png`).
 - While the map is shown, 3D rendering is off (`Viewport.disable_3d`) and chunk meshes are not
   rebuilt; changes made meanwhile are rebuilt when you switch back (unless the map-first inset
   shows the 3D world, below). The terrain (blocks, trees,
@@ -657,8 +664,12 @@ dwarf carrying a log, from two sides and on the map (`46a`, `46c`, `46b`), then 
 stacked on separate cells, on the map, in 3D and on the lively map (`47a` to `47c`). It fails
 unless the readout counts the trees and the release orders them, a hit throws chips, the tree
 tips over away from the dwarf and goes, two logs lie per tree felled with one drawn each in 3D,
-he carries a log and every item ends up stacked. The run fails when an effect does not
-happen:
+he carries a log and every item ends up stacked. `--treetops-only` runs only the tree tops
+(`shots/treetops.gd`, `48*.png`, in no other run): the 5 by 5 square with the most trees of the
+dwarf's level seen from it, one, two and four levels up, plain and lively (`48a` to `48h`), one
+up with scanlines (`48i`), then a stone stacked next to one of them and the dwarf chopping
+another, time stopped, from one level up (`48j` plain, `48k` lively). The run fails when an
+effect does not happen:
 
 ```sh
 tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots"
