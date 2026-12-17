@@ -1,0 +1,37 @@
+{
+  "subject": "basic low-poly deciduous tree (trial: the round trees' model in game, godot/models/tree_a.glb)",
+  "date": "2026-12-17",
+  "tool": "tripo-cli 0.11.2, API https://openapi.tripo3d.ai/v3",
+  "price_reference": "https://developers.tripo3d.ai/en/pricing (read 2026-12-17): H3.1 text to 3D 0.10 USD without texture, 0.20 with standard texture, smart low-poly +0.10; 1 credit = 0.01 USD",
+  "balance_before_credits": 2460,
+  "balance_after_credits": 2430,
+  "total_credits": 30,
+  "steps": [
+    {
+      "step": "text-to-model",
+      "dir": "source/01-text-to-model",
+      "task_id": "816b254c-ef6a-4e41-8695-704ad4a39c2e",
+      "command": "tripo make \"a simple low poly stylized deciduous tree for a strategy game, one straight thick brown trunk, one big rounded green leafy crown made of a few chunky flat-shaded facets, no ground, no base, isolated\" --model H3.1 -p smart_low_poly=true -p face_limit=2000 -p texture=true -p pbr=false",
+      "dry_run_estimate_credits": 30,
+      "options": {
+        "model_version": "v3.1-20260211",
+        "smart_low_poly": true,
+        "face_limit": 2000,
+        "texture": true,
+        "pbr": false,
+        "texture_version": "v3.5-20260815 (server default)",
+        "delight": false,
+        "geometry_quality": "standard",
+        "texture_alignment": "geometry"
+      },
+      "result": "1840 triangles, 1494 vertices, one 2048x2048 base-colour texture; Tripo also returned its own concept image (generated_image.jpeg) and previews",
+      "credits": 30
+    }
+  ],
+  "build": {
+    "script": "tools/blender/build_tree.py",
+    "command": "blender -b --factory-startup -P tools/blender/build_tree.py -- --src assets/props/tree/source/01-text-to-model/model.glb --out godot/models/tree_a.glb",
+    "output": "godot/models/tree_a.glb",
+    "result": "3.5 m tall, foot centre at the origin; two meshes: trunk (210 triangles, the download's, narrowed x0.528 to a 0.3 m foot, material bark 7a5236) and crown (320 triangles, rebuilt calm from the download's 1630: an icosphere pushed out to its outer surface, smoothed, lumps x3; materials leaves 5fae4e and leaves_dark 4f9a43, the game's procedural albedos); crown base raised from 1.12 m to 1.7 m (trunk stretched x1.51, crown squashed x0.76 in height), about 2.8 m across; no texture, no UVs"
+  }
+}

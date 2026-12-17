@@ -1,0 +1,32 @@
+── Plan ──────────────────────────
+input: a simple low poly stylized deciduous tree for a strategy game, one straight thick brown trunk, one big rounded green leafy crown made of a few chunky flat-shaded facets, no ground, no base, isolated
+model: v3.1-20260211 — explicit --model
+steps:
+  1. text-to-model  POST /v3/generation/text-to-model — generate a 3D model from text
+     smart_low_poly=true face_limit=2000 texture=true pbr=false model="v3.1-20260211"
+deliverables: GLB
+cost impact:
+  · estimated generation cost: 30 credits (official list price)
+──────────────────────────────────
+model: v3.1-20260211 (explicit --model)
+task created 816b254c-ef6a-4e41-8695-704ad4a39c2e (@tree-a)
+text_to_model · queued
+text_to_model · running 12% · 816b254c
+text_to_model · running 21% · 816b254c
+text_to_model · running 33% · 816b254c
+text_to_model · running 52% · 816b254c
+text_to_model · running 80% · 816b254c
+text_to_model · running 99% · 816b254c
+text_to_model · running 99% · 816b254c
+text_to_model · running 99% · 816b254c
+text_to_model · running 99% · 816b254c
+text_to_model · running 99% · 816b254c
+text_to_model · running 99% · 816b254c
+text_to_model · running 99% · 816b254c
+text_to_model · running 99% · 816b254c
+text_to_model · running 99% · 816b254c
+text_to_model · running 99% · 816b254c
+text_to_model · success 100% · 816b254c
+✓ text_to_model · 816b254c-ef6a-4e41-8695-704ad4a39c2e · 30 credits
+downloading artifacts…
+✓ artifacts saved to assets/props/tree/source/01-text-to-model/tripo-out/tree-a-816b254c

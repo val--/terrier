@@ -1549,9 +1549,10 @@ Not in the sim yet. The two parts have different owners:
   wide (`World::trunk_at`); its crown the 8 cells around the trunk on its top two levels
   (`CROWN_LEVELS`), where the world is air and no trunk stands (`World::crown`: terrain and other
   trunks win, and a block dug there joins it). Both are derived, never stored. In 3D
-  (`props.gd`) a tree is as many metres tall, its trunk 0.26 to 0.3 m across at its foot, its
-  crown about 2.6 m across from about 1.9 m under its top: a round crown of leaves or a conifer
-  narrowing up, by `tree_variant`, as is its turn. The base blocks
+  (`props.gd`) a tree is as many metres tall, its trunk 0.26 to 0.3 m across at its foot, by
+  `tree_variant` a round crown of leaves (the model `godot/models/tree_a.glb`, scaled to its
+  height: about 2.4 to 3.2 m across, from about half its height up) or a conifer narrowing up
+  (about 2.6 m across from about 1.9 m under its top), as is its turn. The base blocks
   walking as an object always has (`World::is_standable`); above it a trunk cell is open air
   over open air, never ground, so no walk, stop, chat, haul drop or falling item ever reaches it:
   no rule of its own is needed (`Watch` in `tests/scenarios.rs` checks every tick that no dwarf

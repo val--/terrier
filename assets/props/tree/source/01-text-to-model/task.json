@@ -1,0 +1,32 @@
+{
+  "task_id": "816b254c-ef6a-4e41-8695-704ad4a39c2e",
+  "type": "text_to_model",
+  "status": "success",
+  "input": {
+    "pbr": false,
+    "prompt": "a simple low poly stylized deciduous tree for a strategy game, one straight thick brown trunk, one big rounded green leafy crown made of a few chunky flat-shaded facets, no ground, no base, isolated",
+    "delight": false,
+    "texture": true,
+    "export_uv": true,
+    "face_limit": 2000,
+    "model_version": "v3.1-20260211",
+    "smart_low_poly": true,
+    "texture_version": "v3.5-20260815",
+    "geometry_quality": "standard",
+    "texture_alignment": "geometry"
+  },
+  "output_fields": [
+    "model_url",
+    "rendered_image_url",
+    "generated_image_url"
+  ],
+  "credits_consumed": 30,
+  "created_at": "2026-12-17T18:18:06.693501Z",
+  "completed_at": "2026-12-17T18:24:10.984449Z",
+  "files": [
+    "model.glb",
+    "rendered_image.webp",
+    "generated_image.jpeg",
+    "preview.png"
+  ]
+}

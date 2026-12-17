@@ -1364,7 +1364,7 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 		fall.tween_method(func(a: float): prop.basis = Basis(axis, a) * standing, 0.0, angle,
 			FELL_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	if effects != null:
-		var crown := prop.position + side * Props.crown_reach(height, angle) + Vector3.UP * 0.15
+		var crown := prop.position + side * Props.crown_reach(prop.get_meta("variant"), height, angle) + Vector3.UP * 0.15
 		fall.tween_callback(effects.thud.bind(crown, hit.top_color))
 	fall.tween_interval(FELL_REST)
 	fall.tween_property(prop, "scale", Vector3.ONE * 0.01, 0.15)

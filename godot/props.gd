@@ -15,12 +15,17 @@ const FELL_SINK := 0.15
 ## A felled tree lies at least this far over (radians from upright): a crown that would prop it
 ## higher (a small conifer's wide lowest cone held it at 45 degrees) gives and sinks deeper.
 const FELL_LIE := PI * 76.0 / 180.0
+## The round trees' model (tools/blender/build_tree.py): its meshes "trunk" and "crown", its foot
+## at the origin, scaled to each tree's height.
+const ROUND_MODEL := "res://models/tree_a.glb"
 
 static var _meshes := {}
 ## The trees' materials (tree.gdshader), one per colour, for main.gd to set the level and the
 ## depth fade on (fade_trees).
 static var _tree_materials: Array[ShaderMaterial] = []
 static var _tree_shader := preload("res://tree.gdshader")
+## The round model's trunk and crown meshes, their surfaces on tree materials (_round_meshes).
+static var _round: Array[Mesh] = []
 
 
 ## One shared mesh per shape, size and colour. `dims`: (radius, height) for sphere, cone and
@@ -51,11 +56,7 @@ static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3,
 			_:
 				assert(false, "unknown prop part %s" % kind)
 		if tree:
-			var t := ShaderMaterial.new()
-			t.shader = _tree_shader
-			t.set_shader_parameter("albedo", color)
-			_tree_materials.append(t)
-			mesh.material = t
+			mesh.material = _tree_material(color)
 		else:
 			var m := StandardMaterial3D.new()
 			m.albedo_color = color
@@ -68,22 +69,59 @@ static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3,
 	return node
 
 
+static func _tree_material(color: Color) -> ShaderMaterial:
+	var t := ShaderMaterial.new()
+	t.shader = _tree_shader
+	t.set_shader_parameter("albedo", color)
+	_tree_materials.append(t)
+	return t
+
+
+## The round model's trunk and crown, loaded once; each surface's colour (its glTF material's)
+## on a tree material.
+static func _round_meshes() -> Array[Mesh]:
+	if _round.is_empty():
+		var scene: Node = load(ROUND_MODEL).instantiate()
+		for part in ["trunk", "crown"]:
+			var node: MeshInstance3D = scene.find_child(part)
+			assert(node != null, "%s has no mesh %s" % [ROUND_MODEL, part])
+			var mesh := node.mesh
+			for i in mesh.get_surface_count():
+				var m: BaseMaterial3D = mesh.surface_get_material(i)
+				mesh.surface_set_material(i, _tree_material(m.albedo_color))
+			_round.append(mesh)
+		scene.free()
+	return _round
+
+
+## The round model's scale for a tree `height` metres tall (its crown's top at `height`).
+static func _round_scale(height: int) -> float:
+	return height / _round_meshes()[1].get_aabb().end.y
+
+
+## The round model's crown's box, scaled for a tree `height` metres tall.
+static func _round_crown(height: int) -> AABB:
+	var crown := _round_meshes()[1].get_aabb()
+	return AABB(crown.position * _round_scale(height), crown.size * _round_scale(height))
+
+
 ## A tree `height` levels (metres) tall, its foot at the origin: a trunk 0.26 to 0.3 m across at
 ## its foot, narrowing up, under a crown that fills about the 3x3 cells around it on its top two
-## levels (World::crown), from about `height` - 1.95 m up to its top. Its look (even `variant`: a round
-## crown of leaves; odd: a conifer, cones narrowing up) and turn come from `variant`.
+## levels (World::crown). Its look (even `variant`: the round model, ROUND_MODEL, its crown from
+## about half its height up; odd: a conifer, cones narrowing up, from about `height` - 1.95 m up)
+## and turn come from `variant`. Its trunk is its first child, its crown the others.
 static func tree(variant: int, height: int) -> Node3D:
 	var root := Node3D.new()
 	var h := float(height)
 	if variant % 2 == 0:
-		root.add_child(_part("cylinder", Vector3(0.15, h - 0.6, 0.09), Color("7a5236"),
-			Vector3(0, (h - 0.6) / 2.0, 0), true))
-		root.add_child(_part("sphere", Vector3(1.3, 1.5, 0), Color("4f9a43"),
-			Vector3(0, h - 1.05, 0), true))
-		root.add_child(_part("sphere", Vector3(0.8, 0.9, 0), Color("5fae4e"),
-			Vector3(0.25, h - 0.5, 0.15), true))
-		root.add_child(_part("sphere", Vector3(0.65, 0.8, 0), Color("5fae4e"),
-			Vector3(-0.6, h - 1.25, -0.45), true))
+		var s := _round_scale(height)
+		for mesh in _round_meshes():
+			var part := MeshInstance3D.new()
+			part.mesh = mesh
+			# On the parts (a fall scales the root); the trunk no wider than the model's 0.3 m foot.
+			var across := s if mesh == _round[1] else minf(s, 1.0)
+			part.scale = Vector3(across, s, across)
+			root.add_child(part)
 	else:
 		root.add_child(_part("cylinder", Vector3(0.13, h - 0.4, 0.06), Color("7a5236"),
 			Vector3(0, (h - 0.4) / 2.0, 0), true))
@@ -98,13 +136,16 @@ static func tree(variant: int, height: int) -> Node3D:
 
 
 ## How far (radians from upright) a felled tree tips before its crown rests on the ground, its
-## leaves sunk FELL_SINK: the lowest point of its widest crown part (the round crown's main
-## ball, the conifer's lowest cone's rim) meets the ground there; FELL_LIE at least.
+## leaves sunk FELL_SINK: the lowest point of its widest crown part (the round crown, taken as the
+## ellipsoid in its box; the conifer's lowest cone's rim) meets the ground there; FELL_LIE at least.
 static func rest_angle(variant: int, height: int) -> float:
 	var h := float(height)
+	var crown := _round_crown(height) if variant % 2 == 0 else AABB()
+	var across := maxf(crown.size.x, crown.size.z) / 2.0
 	var lowest := func(a: float) -> float:
-		if variant % 2 == 0:  # the ball: centre h - 1.05, radius 1.3 across, 0.75 up
-			return (h - 1.05) * cos(a) - sqrt(pow(1.3 * sin(a), 2) + pow(0.75 * cos(a), 2))
+		if variant % 2 == 0:
+			return crown.get_center().y * cos(a) - sqrt(pow(across * sin(a), 2)
+				+ pow(crown.size.y / 2.0 * cos(a), 2))
 		return (h - 1.95) * cos(a) - 1.25 * sin(a)  # the lowest cone's rim
 	var lo := 0.0
 	var hi := PI / 2.0
@@ -118,8 +159,9 @@ static func rest_angle(variant: int, height: int) -> float:
 
 
 ## How far out from its foot a fallen tree's crown lies (its middle), tipped `angle`.
-static func crown_reach(height: int, angle: float) -> float:
-	return (height - 1.2) * sin(angle)
+static func crown_reach(variant: int, height: int, angle: float) -> float:
+	var middle := _round_crown(height).get_center().y if variant % 2 == 0 else height - 1.2
+	return middle * sin(angle)
 
 
 ## The level cut's level (-INF: no cut) and the depth fade's factors (`fades`, one, two and three
