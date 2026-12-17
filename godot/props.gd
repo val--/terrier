@@ -12,9 +12,14 @@ const SPHERE_RINGS := 8
 ## A tree's cut faces (tree.gdshader): pale wood in the trunk (a log's end), dark in the crown.
 const TRUNK_CAP := Color("e8cf9c")
 const LEAVES_CAP := Color("2c5a2e")
+## How far (m) the trunk's cut face lies over the crown's, so it shows in it, never fights it.
+const TRUNK_LIFT := 0.005
 ## How deep a felled tree's crown may sink into the ground where it comes to rest (rest_angle):
 ## its leaves give, so it lies a little further over than its round crown alone would let it.
 const FELL_SINK := 0.15
+## A felled tree lies at least this far over (radians from upright): a crown that would prop it
+## higher (a small conifer's wide lowest cone held it at 45 degrees) gives and sinks deeper.
+const FELL_LIE := PI * 76.0 / 180.0
 
 static var _meshes := {}
 ## The trees' materials (tree.gdshader), one per colour, for main.gd to set the level and the
@@ -40,7 +45,7 @@ static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3,
 				mesh.rings = SPHERE_RINGS
 			"cone", "cylinder":
 				mesh = CylinderMesh.new()
-				mesh.top_radius = 0.0 if kind == "cone" else (dims.z if dims.z > 0.0 else dims.x)
+				mesh.top_radius = _top_radius(kind, dims)
 				mesh.bottom_radius = dims.x
 				mesh.height = dims.y
 				mesh.radial_segments = ROUND_SEGMENTS
@@ -55,6 +60,9 @@ static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3,
 			t.shader = _tree_shader
 			t.set_shader_parameter("albedo", color)
 			t.set_shader_parameter("cap", cap)
+			t.set_shader_parameter("ball", kind == "sphere")
+			t.set_shader_parameter("dims", Vector3(dims.x, dims.y, _top_radius(kind, dims)))
+			t.set_shader_parameter("lift", TRUNK_LIFT if cap == TRUNK_CAP else 0.0)
 			_tree_materials.append(t)
 			mesh.material = t
 		else:
@@ -67,6 +75,11 @@ static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3,
 	node.mesh = _meshes[key]
 	node.position = pos
 	return node
+
+
+## A cone's (0) or cylinder's top radius, `dims` as _part takes them.
+static func _top_radius(kind: String, dims: Vector3) -> float:
+	return 0.0 if kind == "cone" else (dims.z if dims.z > 0.0 else dims.x)
 
 
 ## A tree `height` levels (metres) tall, its foot at the origin: a trunk 0.26 to 0.3 m across at
@@ -100,7 +113,7 @@ static func tree(variant: int, height: int) -> Node3D:
 
 ## How far (radians from upright) a felled tree tips before its crown rests on the ground, its
 ## leaves sunk FELL_SINK: the lowest point of its widest crown part (the round crown's main
-## ball, the conifer's lowest cone's rim) meets the ground there.
+## ball, the conifer's lowest cone's rim) meets the ground there; FELL_LIE at least.
 static func rest_angle(variant: int, height: int) -> float:
 	var h := float(height)
 	var lowest := func(a: float) -> float:
@@ -115,7 +128,7 @@ static func rest_angle(variant: int, height: int) -> float:
 			lo = mid
 		else:
 			hi = mid
-	return lo
+	return maxf(lo, FELL_LIE)
 
 
 ## How far out from its foot a fallen tree's crown lies (its middle), tipped `angle`.

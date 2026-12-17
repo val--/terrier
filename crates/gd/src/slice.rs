@@ -34,9 +34,11 @@ const TREE: Rgb = [40, 215, 70];
 /// above (the font's `O` reads as a zero), in a bark brown, apart from
 /// the logs' warmer, lighter brown `=`, the dirt's greyer one and the orders' orange.
 const TRUNK: Rgb = [176, 112, 58];
-/// A tree's crown (`Thing::Leaves`): `♧`, an outline, so lighter than the `♣`, in a paler
-/// green, over the cells around the trunk on its top levels (`World::crown`).
-const LEAVES: Rgb = [100, 205, 125];
+/// A tree's crown (`Thing::Leaves`): `♧`, an outline, so lighter than the `♣`, over the cells
+/// around the trunk on its top levels (`World::crown`), in a shaded green: dimmer than every sign
+/// of the level's own (its floors, walls, trunks, items), so a grove recedes behind them, yet over
+/// the lower ground it covers.
+const LEAVES: Rgb = [60, 125, 78];
 const BOULDER: Rgb = [222, 222, 216];
 /// A loose stone: a quiet grey, dimmer than the boulder.
 const STONE: Rgb = [168, 165, 158];
@@ -1452,6 +1454,50 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Leaves recede: on the level itself (the brightest they get) they are dimmer than any sign
+    /// of the level's own ground (floor, wall, ramp, of every material), a trunk, an item or a
+    /// dwarf, and brighter than the lower ground they cover.
+    #[test]
+    fn leaves_are_dimmer_than_the_levels_own_signs() {
+        let leaves = glyph(Cell {
+            thing: Some(Thing::Leaves(0)),
+            ..on(BlockKind::Grass, 2, false)
+        });
+        assert_eq!(leaves.ch, '♧');
+        let kinds = [BlockKind::Rock, BlockKind::Dirt, BlockKind::Grass];
+        let own = (kinds.iter())
+            .flat_map(|&k| {
+                [
+                    on(k, 0, false),
+                    on(k, 0, true),
+                    on(k, 1, false),
+                    on(k, 1, true),
+                ]
+            })
+            .chain(
+                [
+                    Thing::Trunk(0),
+                    Thing::Item(ItemKind::Stone),
+                    Thing::Item(ItemKind::Log),
+                ]
+                .map(|t| Cell {
+                    thing: Some(t),
+                    ..on(BlockKind::Grass, 2, false)
+                }),
+            )
+            .chain((0..DWARVES.len()).map(|i| Cell {
+                thing: Some(Thing::Dwarf(i)),
+                ..on(BlockKind::Grass, 1, false)
+            }));
+        for cell in own {
+            let g = glyph(cell);
+            assert!(luma(leaves.fg) < luma(g.fg), "{g:?}");
+        }
+        for k in kinds {
+            assert!(luma(leaves.fg) > luma(glyph(on(k, 2, false)).fg), "{k:?}");
         }
     }
 

@@ -180,7 +180,8 @@ Arbres hauts, 17 décembre 2026 :
   change pas.
 - Carte : `♣` au niveau de l'arbre, son tronc `○` aux niveaux au-dessus, ses feuilles `♧` sur sa
   couronne. Ce qui appartient au niveau (sol, rampe, mur, zone) l'emporte ; nains, objets et
-  ordres sont dessinés par-dessus les feuilles : retrouver un nain compte plus qu'elles.
+  ordres sont dessinés par-dessus les feuilles : retrouver un nain compte plus qu'elles. Les
+  feuilles sont d'un vert ombré, plus sombre que tout signe du niveau : un bosquet passe derrière.
 - Creuser le bloc sous un arbre est refusé (« abattre l'arbre d'abord ») ; à côté du tronc, on
   creuse comme partout.
 - 3D : l'arbre fait 3 ou 4 m, deux allures (feuillu rond, conifère). La coupe de niveau le

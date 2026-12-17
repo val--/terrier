@@ -77,6 +77,11 @@ const FELL_REST := 0.25
 ## bare part in its own cell (the crowns start higher), so the dwarf chopping it beside the trunk
 ## stays in sight.
 const FELL_MARKER_SIZE := Vector3(0.42, 0.9, 0.42)
+## A crown between the camera and a dwarf, an item or an order is thinned (tree.gdshader `thin`:
+## this share of its pixels left out), so the player sees who works under it and what lies there:
+## its middle passing within CROWN_REACH metres of the thing, across the view (_thin_crowns).
+const CROWN_THIN := 0.6
+const CROWN_REACH := 1.6
 ## A stockpile cell in 3D: a flat tile of this tint on its floor (the map's quiet mauve, lighter).
 const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.85)
 ## Queued orders in 3D: their markers.
@@ -148,6 +153,13 @@ var _marker_wedge: PrismMesh
 var _fell_marker: BoxMesh
 ## The standing trees' props, by their cell.
 var _tree_props := {}
+## The standing trees' props by column (x, z), for _thin_crowns.
+var _tree_columns := {}
+## The crowns thinned (_thin_crowns), those hiding an item or an order, and what that was found
+## for: [items key, the view's direction]; emptied when the orders or the trees change.
+var _thinned := {}
+var _thin_static := {}
+var _thin_key := []
 ## Cells whose logs wait for their tree's fall to end before they show (_fell_prop).
 var _falling := {}
 ## A queued ramp order's wedge: the markers' orange, seen through the block it is carved from
@@ -243,7 +255,9 @@ func _ready() -> void:
 		if o.kind == "tree":
 			node.set_meta("height", o.height)
 			node.set_meta("variant", o.variant)
-			_tree_props[Vector3i(o.position.floor())] = node
+			var cell := Vector3i(o.position.floor())
+			_tree_props[cell] = node
+			_tree_columns[Vector2i(cell.x, cell.z)] = _tree_columns.get(Vector2i(cell.x, cell.z), []) + [node]
 		i += 1
 	# The view opens on the world's centre, moved on a larger world (--world) just enough for the
 	# map to show the first dwarf at least START_MARGIN cells inside its edges.
@@ -445,6 +459,7 @@ func _process(delta: float) -> void:
 			var carrying := sim.dwarf_carrying(view.index)
 			_carried[view.index].visible = carrying == "stone"
 			_carried_logs[view.index].visible = carrying == "log"
+		_thin_crowns()
 	start = Time.get_ticks_usec()
 	_update_hover(get_viewport().get_mouse_position())
 	hover_usec = Time.get_ticks_usec() - start
@@ -1250,6 +1265,7 @@ func _refresh_markers() -> void:
 		if not kept.has(key):
 			_markers[key].queue_free()
 	_markers = kept
+	_thin_key = []
 
 
 func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
@@ -1286,6 +1302,8 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 		push_error("no tree prop at %s to fell" % at)
 		return
 	_tree_props.erase(at)
+	_tree_columns[Vector2i(at.x, at.z)].erase(prop)
+	_thin_key = []
 	prop.set_meta("felled", true)
 	var away := Vector3.BACK
 	var effects: DigFeel = null
@@ -1321,6 +1339,46 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 		prop.queue_free()
 		_falling.erase(at)
 		_items_key = [])
+
+
+## Thins the crowns between the camera and a dwarf, an item or an order (CROWN_THIN), and draws
+## the others whole; those hiding items or orders are found again only when these or the view's
+## turn change, those hiding dwarves each frame.
+func _thin_crowns() -> void:
+	var toward := camera.global_basis.z
+	var key := [_items_key, toward.snapped(Vector3.ONE * 0.01)]
+	if key != _thin_key:
+		_thin_key = key
+		var points: Array = Array(sim.item_pebbles("stone")) + Array(sim.item_pebbles("log"))
+		points = points.map(func(p: Vector3): return p + Vector3.UP * 0.1)
+		for marker in _markers.values():
+			points.append(Vector3(marker.get_meta("block")) + Vector3.ONE * 0.5)
+		_thin_static = _crowns_hiding(points, toward)
+	var thin := _crowns_hiding(dwarves.filter(func(v: DwarfView): return v.visible).map(
+		func(v: DwarfView): return v.position + Vector3.UP * 0.5), toward)
+	thin.merge(_thin_static)
+	for prop in _thinned.keys() + thin.keys():
+		if is_instance_valid(prop) and _thinned.has(prop) != thin.has(prop):
+			for part in prop.get_children().slice(1):  # its crown, over its trunk
+				part.set_instance_shader_parameter("thin", CROWN_THIN if thin.has(prop) else 0.0)
+	_thinned = thin
+
+
+## The standing trees whose crown hides one of `points` from a camera looking along -`toward`
+## (CROWN_REACH), as keys.
+func _crowns_hiding(points: Array, toward: Vector3) -> Dictionary:
+	var out := {}
+	var ahead := Vector2(toward.x, toward.z).normalized() * 2.5  # crowns stand up towards the camera
+	for p: Vector3 in points:
+		var from := Vector2i((Vector2(p.x, p.z) + ahead).floor()) - Vector2i(4, 4)
+		for x in 9:
+			for z in 9:
+				for prop: Node3D in _tree_columns.get(from + Vector2i(x, z), []):
+					var d: Vector3 = prop.position + Vector3.UP * (prop.get_meta("height") - 1.1) - p
+					var along := d.dot(toward)
+					if along > 0.0 and (d - toward * along).length() < CROWN_REACH:
+						out[prop] = true
+	return out
 
 
 ## The pebbles and logs of the items on the ground and the stockpile's tiles, rebuilt when the items, the

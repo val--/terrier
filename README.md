@@ -109,7 +109,7 @@ one); K hides it and shows it again.
 | `☺` | a dwarf, each in his own bright colour; one per cell: the digging dwarf there, else the lowest index (`slice::shown_dwarves`), and the hover names every dwarf on the cell with what he does |
 | `♣` / `•` | a tree / a boulder |
 | `○` | a tree's trunk, on the levels above the tree up to its top (trees are 3 or 4 levels tall, see "Rules in this version", felling), in a bark brown; from higher up its top, dimmed like anything lower |
-| `♧` | leaves: a tree's crown, on the 8 cells around its trunk on its top two levels where there is air, in a pale green; from higher up dimmed like anything lower |
+| `♧` | leaves: a tree's crown, on the 8 cells around its trunk on its top two levels where there is air, in a shaded green dimmer than every sign of the level's own, so a grove recedes behind them; from higher up dimmed like anything lower |
 | `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, a small light digit on a dark plate in the cell's bottom right corner (`+` past 9); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
 | `=` | logs lying there, from a felled tree, in a warm brown; counted and carried as stones are |
 | blank, black | unknown to the colony |
@@ -138,7 +138,8 @@ one); K hides it and shows it again.
   its trunk `○` on each level above up to its top, and from higher up the top of its trunk,
   dimmed like anything lower (one rule for both heights). Its leaves `♧` cover the cells of its
   crown (`World::crown`): in each column around the trunk, the crown cell nearest under the
-  level, on the level itself in full colour, lower down dimmed by its own depth like a thing
+  level, on the level itself in its shaded green (dimmer than any floor, wall, trunk or item
+  sign, brighter than the lower ground it covers), lower down dimmed by its own depth like a thing
   standing there (a crown is higher than the ground under it, so brighter). All of it only where
   the column is open down to it, so a block in the way wins, and never on a cell the level shows
   as its own: a wall, its floor or a ramp on it or one level down, a stockpile cell (a step up
@@ -289,9 +290,14 @@ follows the dwarf; changing it by hand turns follow off.
 - Trees are cut like terrain (`mesher::tree_clip`, `TerrierView.tree_clip`, `tree.gdshader`): a
   tree standing above the level is hidden, one whose top is on the level or under it shows whole,
   and of the others nothing above the cut is drawn; through the cut, a trunk shows its section in
-  pale wood and a crown its inside in dark green (each part's back faces, lit as a flat top). So
-  at a tree's own level only its trunk's foot shows, cut about 1 m up, and from two levels up the
-  4-level trees show the lower half of their crowns.
+  pale wood and a crown a solid slice of dark green, flat in the cut's plane (each part's back
+  faces drawn where the view ray crosses that plane inside the part, so the trunk inside the
+  crown stays under it and shows as a ring of wood). So at a tree's own level only its trunk's
+  foot shows, cut about 1 m up, and from two levels up the 4-level trees show the lower half of
+  their crowns.
+- A crown between the camera and a dwarf, an item or an order is thinned (`main.gd`
+  `_thin_crowns`: 60 % of its pixels left out in a fixed pattern, its shadow whole), so the player
+  sees who chops under it and what lies there.
 - The cut is at `l + 0.999` (`mesher::CUT_HEIGHT`): the walls stand full height, as tall as the
   dwarves (just under 1: at exactly 1 the caps fought with the cut blocks' own tops). From the
   isometric camera a wall hides the floor behind it (all of a one-wide tunnel's floor); what it
@@ -690,8 +696,9 @@ scanlines (`48k`), then a stone stacked next to one of them and the dwarf choppi
 time stopped, from two levels up under the crowns (`48l` plain, `48m` lively). In 3D (`49*`):
 the square whole, then cut at its level (through the trunks), one, two and four levels up
 (through the crowns, above them) (`49a` to `49e`), the dwarf's walk to the tree followed (a
-sheet, `49f`), him chopping (`49g`) and seen from behind the tree, as a silhouette (`49h`), and
-the map-first layout's small inset on the square at its default zoom (`49i`). The run fails
+sheet, `49f`), him chopping (`49g`) and seen from behind the tree, through its thinned crown
+(`49h`), the map-first layout's small inset on the square at its default zoom (`49i`), and a
+tree of each look and height felled in view, side on, a row of frames each (`49j`). The run fails
 when an effect does not happen:
 
 ```sh
@@ -1564,7 +1571,8 @@ Not in the sim yet. The two parts have different owners:
   tree's prop tips over away from the dwarf, or to the open side across when a block stands where
   it would sweep or land (`TerrierSim.tree_fall`: never through terrain, never back on him; with
   no side open it sinks into its foot), in 0.6 s, until its crown rests on the ground
-  (`Props.rest_angle`: 45 to 68 degrees from upright, by look and height), lies a moment and
+  (`Props.rest_angle`: at least 76 degrees from upright; its crown, wider than its bare trunk
+  is tall, sinks into the ground rather than prop it up at 45 to 68 degrees), lies a moment and
   goes (`main.gd` `_fell_prop`); the hits throw chips of pale wood
   and bark to both sides of the trunk, with no crack box, and its crown raises dust where it
   lands (`dig_feel.gd`); on the map

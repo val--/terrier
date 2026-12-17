@@ -17,7 +17,11 @@ extends RefCounted
 ## is on the level or under it (whole). The dwarf's walk to the tree he fells, followed (49f,
 ## a sheet; his cells beside a trunk printed), then chopping, time stopped, seen whole (49g) and
 ## from behind the tree (49h: his see-through silhouette); last, the map-first layout's small
-## inset at the default zoom on the square (49i).
+## inset at the default zoom on the square (49i). Last a tree of each look and height (round and
+## conifer, 3 and 4 m: the nearest to the square that can fall, not to fell) felled in view, no
+## dwarf by (main.gd _fell_prop: towards +z or an open side across), seen side on, the level cut
+## off and the other trees hidden, a row of frames each across its fall and rest (FALL_AT; 49j,
+## its rest angles printed); fails unless each tilts and is gone after.
 
 const ShotKit := preload("res://shots/kit.gd")
 const FAST := 4.0
@@ -34,6 +38,10 @@ const ZOOM_3D := 12.0
 ## The walk sheet: a frame each WALK_DT seconds of game time, at most WALK_FRAMES.
 const WALK_DT := 0.35
 const WALK_FRAMES := 12
+## The fall sheet's frames: game seconds from the fell (its fall takes main.FELL_TIME, then it
+## rests main.FELL_REST), and their size.
+const FALL_AT := [0.0, 0.2, 0.35, 0.45, 0.55, 0.62, 0.8]
+const FALL_CROP := Vector2i(360, 360)
 
 var kit: ShotKit
 var main: Node3D
@@ -64,7 +72,8 @@ func run() -> bool:
 		grove.trees.map(func(t): return trees[t])])
 	if not await _map(grove) or not await _cut(grove):
 		return false
-	return await _dwarf_and_stone(grove.trees, trees) and await _inset(grove)
+	return await _dwarf_and_stone(grove.trees, trees) and await _inset(grove) \
+		and await _fall_sheet(Vector2(grove.from) + Vector2(SIDE, SIDE) / 2.0)
 
 
 ## The grove on the map, level by level, plain then lively, and with the scanlines.
@@ -121,6 +130,8 @@ func _cut(grove: Dictionary) -> bool:
 				return kit.fail("tree shots: the tree at %s, %d tall, drawn up to %.3f at level %d" % [
 					p.position, p.get_meta("height"), cut, level])
 		await kit.shot(shot[0])
+		if shot[1] == 2:
+			await _frame_ms("cut_crowns_up2")
 	main.set_level_cut(false)
 	main.sim.set_view_level(LEVEL)
 	main.set_view_2d(true)
@@ -147,6 +158,70 @@ func _inset(grove: Dictionary) -> bool:
 	await kit.shot("49i_trees_map_first_inset")
 	main.set_inset(main.INSET_HIDDEN)
 	main.map_first = false
+	return true
+
+
+## A tree of each look and height felled in view, a row of frames each (49j).
+func _fall_sheet(near: Vector2) -> bool:
+	main.set_view_2d(false)
+	main.set_level_cut(false)
+	main.rig.follow = null
+	main.rig.set_zoom(ZOOM_3D * 0.75)
+	var yaw: float = main.rig._yaw
+	var rows: Array = []
+	var ordered: Array = main.sim.order_marks().map(func(m): return m.block)  # the dwarf fells those
+	for look in [[0, 3], [0, 4], [1, 3], [1, 4]]:
+		var at := Vector3i.ZERO
+		var side := Vector3i.ZERO
+		for cell: Vector3i in main._tree_props:
+			var p: Node3D = main._tree_props[cell]
+			var s: Vector3i = main.sim.tree_fall(cell, look[1], Vector3.BACK)
+			if p.get_meta("variant") % 2 == look[0] and p.get_meta("height") == look[1] \
+					and s != Vector3i.ZERO and not ordered.has(cell) and (side == Vector3i.ZERO
+					or near.distance_to(Vector2(cell.x, cell.z)) < near.distance_to(Vector2(at.x, at.z))):
+				at = cell
+				side = s
+		if side == Vector3i.ZERO:
+			return kit.fail("tree shots: no %s tree %d m tall that can fall" % [["round", "conifer"][look[0]], look[1]])
+		var prop: Node3D = main._tree_props[at]
+		# Side on: the view's right along the fall.
+		for k in 4:
+			if Vector2(cos(PI / 2.0 * k), -sin(PI / 2.0 * k)).dot(Vector2(side.x, side.z)) > 0.5:
+				main.rig._set_yaw(90.0 * k)
+		main.rig.position = prop.position + Vector3(side) * look[1] * 0.5 + Vector3.UP * 0.8
+		for other: Node3D in main._tree_props.values():  # nothing stands in front of it
+			other.visible = other == prop
+		await _frames(5)
+		var frames: Array[Image] = []
+		var clock := 0.0
+		main._fell_prop(at, {})
+		if Vector3(prop.get_meta("fall", Vector3.ZERO)).length() < 0.5:
+			return kit.fail("tree shots: the tree at %s does not tip over" % at)
+		print("trees_fall %s at=%s height=%d side=%s rest=%.0f deg" % [["round", "conifer"][look[0]],
+			at, look[1], side, rad_to_deg(Props.rest_angle(prop.get_meta("variant"), look[1]))])
+		Engine.time_scale = 0.25
+		while frames.size() < FALL_AT.size():
+			if clock >= FALL_AT[frames.size()]:
+				await RenderingServer.frame_post_draw
+				var image := kit.node.get_viewport().get_texture().get_image()
+				frames.append(image.get_region(Rect2i(image.get_size() / 2 - FALL_CROP / 2, FALL_CROP)))
+			await kit.node.get_tree().process_frame
+			clock += kit.node.get_process_delta_time()
+		Engine.time_scale = 1.0
+		await kit.seconds(0.5)
+		if is_instance_valid(prop) or main._tree_props.has(at):
+			return kit.fail("tree shots: the tree at %s still stands after its fall" % at)
+		rows.append(frames)
+	main.rig._set_yaw(yaw)
+	main._apply_cut()
+	var sheet := Image.create_empty(FALL_AT.size() * (FALL_CROP.x + 4) + 4, rows.size() * (FALL_CROP.y + 4) + 4,
+		false, rows[0][0].get_format())
+	sheet.fill(Color(0.1, 0.1, 0.12))
+	for r in rows.size():
+		for c in FALL_AT.size():
+			sheet.blit_rect(rows[r][c], Rect2i(Vector2i.ZERO, FALL_CROP), Vector2i(4 + c * (FALL_CROP.x + 4), 4 + r * (FALL_CROP.y + 4)))
+	var path := kit.out_dir.path_join("49j_trees_fall_sheet.png")
+	print("shots: saved %s (%s)" % [path, error_string(sheet.save_png(path))])
 	return true
 
 
@@ -218,6 +293,7 @@ func _dwarf_and_stone(grove: Array, trees: Dictionary) -> bool:
 	main.rig.set_zoom(ZOOM_3D * 0.75)
 	await _frames(5)
 	await kit.shot("49g_trees_chopping_3d")
+	await _frame_ms("chopping")
 	var behind := Vector2(other.x + 0.5 - (at.x + 0.5), other.y + 0.5 - (at.z + 0.5))
 	var yaw: float = main.rig._yaw
 	# Of the game's four views (-45 + 90k degrees), one with the camera on the tree's side, not
@@ -288,6 +364,17 @@ func _until(done: Callable, limit: float) -> bool:
 		await kit.node.get_tree().process_frame
 	Engine.time_scale = 1.0
 	return true
+
+
+## Prints the mean frame time over 120 frames of the view as it stands, vsync off.
+func _frame_ms(label: String) -> void:
+	var vsync := DisplayServer.window_get_vsync_mode()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	await _frames(10)
+	var start := Time.get_ticks_usec()
+	await _frames(120)
+	DisplayServer.window_set_vsync_mode(vsync)
+	print("trees_frame %s ms=%.2f" % [label, (Time.get_ticks_usec() - start) / 120000.0])
 
 
 func _frames(n: int) -> void:
