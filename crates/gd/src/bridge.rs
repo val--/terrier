@@ -17,7 +17,7 @@ use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
     ItemKind, MoveKind, Movement, ObjectKind, OrderKind, Pos, START_DWARVES, STEP_TICKS, Sim,
-    StockpileError, TickReport, World,
+    StockpileError, TickReport, World, tree_height, tree_variant,
 };
 
 use crate::dig_check::DigCheckCache;
@@ -480,7 +480,10 @@ impl TerrierSim {
         near
     }
 
-    /// Trees and boulders: `{kind: "tree"|"boulder", position: Vector3}` (floor centre).
+    /// Trees and boulders: `{kind: "tree"|"boulder", position: Vector3, height, variant}`
+    /// (position: the floor centre; height: a tree's in levels, `tree_height`, 1 for a boulder;
+    /// variant: a number by its position, which the views pick its look and turn from,
+    /// `tree_variant`).
     #[func]
     fn objects(&self) -> Array<VarDictionary> {
         self.sim
@@ -488,13 +491,15 @@ impl TerrierSim {
             .objects()
             .iter()
             .map(|o| {
-                let kind = match o.kind {
-                    ObjectKind::Tree => "tree",
-                    ObjectKind::Boulder => "boulder",
+                let (kind, height) = match o.kind {
+                    ObjectKind::Tree => ("tree", tree_height(o.pos)),
+                    ObjectKind::Boulder => ("boulder", 1),
                 };
                 dict(&[
                     ("kind", kind.to_variant()),
                     ("position", floor_centre(o.pos).to_variant()),
+                    ("height", height.to_variant()),
+                    ("variant", i64::from(tree_variant(o.pos)).to_variant()),
                 ])
             })
             .collect()

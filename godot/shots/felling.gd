@@ -12,8 +12,8 @@ extends RefCounted
 ## tree at the default zoom (44d), then its breaking hit and fall close up (44e), whose frame
 ## mid-fall is kept whole (44c); fails unless the tree tilts over from its foot away from the
 ## dwarf and is gone at the end. The logs on the ground once every tree is down, in 3D close up
-## and at the default zoom, and on the map (45a, 45c, 45b); fails unless the sim counts two logs a
-## tree and the 3D view draws each. Then the stockpile tool (key 5) lays out PILE, and the dwarf
+## and at the default zoom, and on the map (45a, 45c, 45b); fails unless the sim counts three logs
+## a tree and the 3D view draws each. Then the stockpile tool (key 5) lays out PILE, and the dwarf
 ## hauls: caught carrying a log, time stopped (46a in 3D, 46c from the other side, 46b on the
 ## map); last every item stacked, stones and logs side by side, once free time has walked him off
 ## them (47a on the plain map, 47b in 3D, 47c on the lively map). Fails unless he carries a log
@@ -34,7 +34,7 @@ const PILE := [Vector2i(16, 21), Vector2i(19, 24)]
 ## The felling drag's square: this many cells a side.
 const SIDE := 5
 ## Logs per felled tree (the sim's LOGS_PER_TREE).
-const LOGS_PER_TREE := 2
+const LOGS_PER_TREE := 3
 ## The close-up 3D shots' zoom (the camera's closest).
 const CLOSE := 8.0
 ## A chopping shot is taken this long (game seconds) after the hit: the chips in the air.
@@ -356,9 +356,9 @@ func _haul() -> bool:
 	Engine.time_scale = FAST
 	start = Time.get_ticks_msec()
 	while main.sim.item_counts().loose > 0 or not main.sim.dwarf_carrying(0).is_empty():
-		if Time.get_ticks_msec() - start > 120000:
+		if Time.get_ticks_msec() - start > 180000:
 			Engine.time_scale = 1.0
-			return kit.fail("felling shots: items still loose after 120 s")
+			return kit.fail("felling shots: items still loose after 180 s: %s" % main.sim.item_counts())
 		await kit.node.get_tree().process_frame
 	var counts: Dictionary = main.sim.item_counts()
 	print("stacked items=%d of %d" % [counts.stacked, total])

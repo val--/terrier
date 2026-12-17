@@ -39,8 +39,9 @@ pub const DIG_HIT_TICKS: u32 = 6;
 /// the hardest block, so felling is as long as the longest dig, never longer: it shares the dig
 /// orders' class and should not hold a dwarf longer than any of them.
 pub const FELL_HITS: u32 = 5;
-/// Logs a felled tree leaves on its cell.
-pub const LOGS_PER_TREE: u32 = 2;
+/// Logs a felled tree leaves on its cell: 3, from a trunk 3 or 4 levels tall (`tree_height`),
+/// within one stack (`STACK_MAX`).
+pub const LOGS_PER_TREE: u32 = 3;
 /// Dwarves in a new game.
 pub const START_DWARVES: usize = 3;
 
@@ -980,8 +981,9 @@ impl Sim {
         }
     }
 
-    /// Fells the tree in cell `pos`: it is gone from the world (the cell is ordinary ground of
-    /// what is under it, a dwarf may stand there now) and `LOGS_PER_TREE` logs lie in the cell.
+    /// Fells the tree in cell `pos`: it is gone from the world, its trunk and crown with it (they
+    /// are derived from it; the cell is ordinary ground of what is under it, a dwarf may stand
+    /// there now) and `LOGS_PER_TREE` logs lie in the cell.
     /// No block changes, so nothing is revealed and no item falls.
     fn fell_tree(&mut self, pos: Pos, report: &mut TickReport) {
         self.truth.remove_object(pos);

@@ -145,6 +145,115 @@ fn a_larger_world_starts_like_the_default_one() {
     }
 }
 
+// --- trees --------------------------------------------------------------------
+
+/// A tree's height comes from its cell alone (`tree_height`), 3 or 4 levels, both on a world.
+/// Its trunk fills its cell and the cells above it to its top, one cell wide; its crown the
+/// cells around the trunk on its top `CROWN_LEVELS` levels where the world is air. Above its
+/// base a trunk cell is open air over open air: no dwarf can stand there, so a trunk blocks
+/// walking on every level it fills with no rule of its own. A felled tree takes both with it.
+#[test]
+fn a_tree_fills_its_trunk_cells_and_crowns_the_cells_around_its_top() {
+    for size in [DEFAULT_SIZE, LARGER] {
+        let w = generate(42, size).world;
+        let trees: Vec<Pos> = (w.objects().iter())
+            .filter(|o| o.kind == ObjectKind::Tree)
+            .map(|o| o.pos)
+            .collect();
+        let heights: std::collections::BTreeSet<i32> =
+            trees.iter().map(|&t| tree_height(t)).collect();
+        assert_eq!(heights, TREE_HEIGHTS.into_iter().collect(), "{size:?}");
+        let mut crowns = 0;
+        for &t in &trees {
+            let top = t.y + tree_height(t) - 1;
+            for y in t.y..=top {
+                let p = Pos::new(t.x, y, t.z);
+                assert_eq!(w.trunk_at(p), Some(t), "{p:?}");
+                assert!(!w.is_standable(p), "{p:?}: a dwarf could stand in a trunk");
+                if y > t.y {
+                    assert!(w.is_air(p) && w.is_air(p.down()), "{p:?}");
+                }
+            }
+            assert_eq!(w.trunk_at(Pos::new(t.x, top + 1, t.z)), None);
+            for (dx, dz) in terrier_sim::world::HORIZONTAL {
+                assert_eq!(w.trunk_at(t.offset(dx, 1, dz)), None, "one cell wide");
+            }
+            for c in w.crown(t) {
+                assert!(w.is_air(c) && (c.x, c.z) != (t.x, t.z), "{c:?}");
+                assert!((c.x - t.x).abs() <= 1 && (c.z - t.z).abs() <= 1, "{c:?}");
+                assert!(c.y > top - CROWN_LEVELS && c.y <= top, "{c:?}");
+                crowns += 1;
+            }
+            let around_top = (-1..=1)
+                .flat_map(|dz| (-1..=1).map(move |dx| t.offset(dx, top - t.y, dz)))
+                .filter(|&c| c != Pos::new(t.x, top, t.z) && w.in_bounds(c) && w.is_air(c));
+            assert!(around_top.into_iter().all(|c| w.crown(t).any(|k| k == c)));
+        }
+        assert!(crowns > 8 * trees.len(), "{size:?}: most crowns are whole");
+        let mut felled = w.clone();
+        felled.remove_object(trees[0]);
+        for y in 0..size.y {
+            assert_eq!(felled.trunk_at(Pos::new(trees[0].x, y, trees[0].z)), None);
+        }
+        assert_eq!(felled.crown(trees[0]).count(), 0);
+    }
+}
+
+/// The trees never shut the dwarves in at the start: no trunk on a cell a dwarf starts on, and
+/// every cell within `START_AREA` columns of the first dwarf that the dwarves could walk to with
+/// no tree at all, they walk to with the trees (the trees' own cells aside). Generation keeps
+/// trees off the 5 by 5 cells around the spawn and off the cells next to another tree, a boulder
+/// or a ramp's ends, and a trunk is one cell wide, as a tree was before it grew taller: no rule
+/// of its own is needed, and none is removed (`generate`, unchanged).
+fn trees_leave_the_start_open(side: i32, seeds: std::ops::Range<u64>) {
+    const START_AREA: i32 = 12;
+    let size = Pos::new(side, DEFAULT_SIZE.y, side);
+    for seed in seeds {
+        let sim = Sim::with_size(seed, size, 50);
+        let w = sim.world();
+        let starts: Vec<Pos> = sim.dwarves().iter().map(|d| d.pos).collect();
+        let trees: Vec<Pos> = (w.objects().iter())
+            .filter(|o| o.kind == ObjectKind::Tree)
+            .map(|o| o.pos)
+            .collect();
+        for s in &starts {
+            assert_eq!(
+                w.trunk_at(*s),
+                None,
+                "{side}, seed {seed}: a trunk on {s:?}"
+            );
+        }
+        let with = terrier_sim::path::Reach::new(w, &starts);
+        let mut bare = w.clone();
+        for &t in &trees {
+            bare.remove_object(t);
+        }
+        let first = starts[0];
+        let shut: Vec<Pos> = terrier_sim::path::Reach::new(&bare, &starts)
+            .cells()
+            .filter(|c| (c.x - first.x).abs() <= START_AREA && (c.z - first.z).abs() <= START_AREA)
+            .filter(|c| !trees.contains(c) && !with.contains(*c))
+            .collect();
+        assert!(
+            shut.is_empty(),
+            "{side}, seed {seed}: trees shut off {shut:?}"
+        );
+    }
+}
+
+#[test]
+fn trees_never_shut_the_dwarves_in_at_the_start() {
+    trees_leave_the_start_open(48, 0..40);
+    trees_leave_the_start_open(128, 0..6);
+}
+
+#[test]
+#[ignore = "long: more seeds"]
+fn trees_never_shut_the_dwarves_in_at_the_start_long() {
+    trees_leave_the_start_open(48, 0..400);
+    trees_leave_the_start_open(128, 0..100);
+}
+
 // --- pathfinding --------------------------------------------------------------
 
 #[test]
@@ -362,10 +471,7 @@ fn invalid_dig_orders_fail_explicitly() {
     }
     w.set(Pos::new(11, 3, 11), BlockKind::Dirt);
     let mut sim = Sim::with_world(1, w, &[Pos::new(2, 3, 2)]);
-    assert_eq!(
-        sim.order_dig(Pos::new(6, 2, 6)),
-        Err(DigError::SupportsObject)
-    );
+    assert_eq!(sim.order_dig(Pos::new(6, 2, 6)), Err(DigError::UnderTree));
     assert_eq!(
         sim.order_dig(Pos::new(11, 3, 11)),
         Err(DigError::Unreachable)

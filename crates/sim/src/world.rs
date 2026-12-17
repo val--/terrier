@@ -249,11 +249,41 @@ pub enum ObjectKind {
     Boulder,
 }
 
-/// Something standing in an air cell on top of a solid block. Blocks walking.
+/// Something standing in an air cell on top of a solid block. Blocks walking. A tree is taller
+/// than its cell: see `tree_height`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorldObject {
     pub kind: ObjectKind,
     pub pos: Pos,
+}
+
+/// The heights a tree may have, in levels: its trunk fills its own cell (its base, where the
+/// object stands) and the cells above it up to its top, one cell wide (`World::trunk_at`); its
+/// crown the cells around the trunk on its top `CROWN_LEVELS` levels (`World::crown`).
+pub const TREE_HEIGHTS: [i32; 2] = [3, 4];
+/// Levels of a tree's crown, counted down from its top.
+pub const CROWN_LEVELS: i32 = 2;
+
+/// A number drawn from a tree's cell alone, so the trees of a seed are the same with or without
+/// it (it takes nothing from the world generator's random streams) and need not be saved.
+fn tree_hash(base: Pos) -> u64 {
+    crate::worldgen::mix(
+        (base.x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (base.y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+            ^ (base.z as u64).wrapping_mul(0x1656_67B1_9E37_79F9)
+            ^ 0x7EE5,
+    )
+}
+
+/// How tall the tree standing at `base` is, in levels (`TREE_HEIGHTS`), by its position.
+pub fn tree_height(base: Pos) -> i32 {
+    TREE_HEIGHTS[(tree_hash(base) % TREE_HEIGHTS.len() as u64) as usize]
+}
+
+/// A number for the views, by the tree's position as its height: they pick its look and turn
+/// from it.
+pub fn tree_variant(base: Pos) -> u32 {
+    (tree_hash(base) >> 32) as u32
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -435,6 +465,40 @@ impl World {
             return None;
         }
         self.objects.iter().find(|o| o.pos == p)
+    }
+
+    /// The base of the tree whose trunk fills cell `p`: a tree standing in `p` or in one of the
+    /// cells under it, tall enough to reach it (`tree_height`). Above its base a trunk cell is
+    /// always open air over open air, never ground, so no dwarf stands or walks there (walls are
+    /// never built: `is_standable` needs no check of its own); the map and the 3D view draw it.
+    pub fn trunk_at(&self, p: Pos) -> Option<Pos> {
+        let tallest = TREE_HEIGHTS.iter().max().copied().unwrap_or(1);
+        (0..tallest).map(|k| p.offset(0, -k, 0)).find(|&b| {
+            self.object_at(b)
+                .is_some_and(|o| o.kind == ObjectKind::Tree && tree_height(b) > p.y - b.y)
+        })
+    }
+
+    /// The crown of the tree standing at `base`: the 8 cells around its trunk on its top
+    /// `CROWN_LEVELS` levels, inside the world, where the world is air and no trunk stands
+    /// (terrain and other trunks win); none when no tree stands there (a felled one's goes with
+    /// it). Display only: a crown blocks nothing.
+    pub fn crown(&self, base: Pos) -> impl Iterator<Item = Pos> + '_ {
+        let tree = (self.object_at(base)).is_some_and(|o| o.kind == ObjectKind::Tree);
+        let top = base.y + tree_height(base) - 1;
+        let levels = (top + 1 - CROWN_LEVELS..=top).filter(move |_| tree);
+        levels
+            .flat_map(move |y| {
+                (-1..=1).flat_map(move |dz| {
+                    (-1..=1).map(move |dx| Pos::new(base.x + dx, y, base.z + dz))
+                })
+            })
+            .filter(move |&c| {
+                (c.x, c.z) != (base.x, base.z)
+                    && self.in_bounds(c)
+                    && self.is_air(c)
+                    && self.trunk_at(c).is_none()
+            })
     }
 
     fn mark_object(&mut self, p: Pos) {

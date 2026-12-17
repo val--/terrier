@@ -23,8 +23,8 @@ extends Node
 ## (felling.gd, 43 to 47). With `--lively-only`, only lively.gd; with `--items-only`, only
 ## items.gd; with `--felling-only`, only felling.gd; with `--area-only`, only area.gd; with `--blink-only`, only blink.gd; with
 ## `--map-first-only`, only map_first.gd; with `--big-world-only`, only big_world.gd (41), for a
-## world started larger with `--world`; with `--treetops-only`, only treetops.gd (48, tree tops
-## on the map; in no other run). Every scenario before map_first.gd runs in the old layout
+## world started larger with `--world`; with `--trees-only`, only trees.gd (48, trees several
+## levels tall; in no other run). Every scenario before map_first.gd runs in the old layout
 ## (main.gd starts the shots there).
 ## Before all of them, on the untouched world, the readability of the level cut in each cut style
 ## (readability.gd, 00); with `--cut-style-sheets=<dir>`, after them, the cut style comparison
@@ -113,8 +113,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/big_world.gd")]
 	if "--blink-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/blink.gd")]
-	if "--treetops-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/treetops.gd")]
+	if "--trees-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/trees.gd")]
 	main.sim.set_free_time(false)
 	main.slice.lively = false  # the plain map, until lively.gd
 	for scenario in scenarios:

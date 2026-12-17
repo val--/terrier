@@ -1,7 +1,7 @@
 # Terrier : document de conception
 
 Une page. Ce qui est tranché, ce qui ne l'est pas, ce qu'on ne fait pas.
-Dernière mise à jour : 15 décembre 2026.
+Dernière mise à jour : 17 décembre 2026.
 
 ## L'idée
 
@@ -162,9 +162,27 @@ Abattage, 16 décembre 2026 :
 - Le nain frappe 5 coups (3 s), autant qu'un bloc de roche, le creusage le plus long : un vrai
   travail, jamais plus long que le bloc le plus dur. L'arbre disparaît, sa case devient un sol
   ordinaire ; aucun bloc ne change, donc l'abattage n'enferme personne.
-- Deux bûches par arbre, posées sur sa case, un nouveau type d'objet : elles tombent, s'empilent
-  par 5 et se transportent comme les pierres ; une pile ne mélange jamais pierres et bûches.
+- Trois bûches par arbre (deux avant les arbres hauts, ci-dessous), posées sur sa case, un nouveau
+  type d'objet : elles tombent, s'empilent par 5 et se transportent comme les pierres ; une pile
+  ne mélange jamais pierres et bûches.
 - Hors champ : repousse, souches, essences, usages du bois, rochers, filtres de zone.
+
+Arbres hauts, 17 décembre 2026 :
+
+- Un arbre est un vrai objet de plusieurs niveaux, d'une seule taille : 3 ou 4 niveaux, tirés de
+  sa position (jamais du hasard de la génération : terrain, cavernes et arbres d'une graine
+  restent les mêmes). Un tronc d'une case de large, une couronne sur les 8 cases autour du tronc
+  à ses deux niveaux du haut, là où il y a de l'air. Rien de cela n'est sauvegardé : tout se
+  déduit de la case de l'arbre.
+- Le tronc bloque la marche à chaque niveau qu'il occupe ; la couronne ne bloque rien et n'a
+  aucun effet de jeu.
+- Abattre un arbre enlève tronc et couronne à tous les niveaux d'un coup ; le temps d'abattage ne
+  change pas.
+- Carte : `♣` au niveau de l'arbre, son tronc `○` aux niveaux au-dessus, ses feuilles `♧` sur sa
+  couronne. Ce qui appartient au niveau (sol, rampe, mur, zone) l'emporte ; nains, objets et
+  ordres sont dessinés par-dessus les feuilles : retrouver un nain compte plus qu'elles.
+- Creuser le bloc sous un arbre est refusé (« abattre l'arbre d'abord ») ; à côté du tronc, on
+  creuse comme partout.
 
 ## Questions ouvertes
 

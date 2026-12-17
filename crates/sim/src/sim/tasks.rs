@@ -32,9 +32,10 @@ pub enum OrderKind {
     /// first.
     RampDown(Dir),
     /// Fells the tree standing in the target cell (open air: the order's "block" is the tree's
-    /// cell), from a cell next to it as for a dig. The tree is gone, its cell ordinary ground of
-    /// what is under it, and `LOGS_PER_TREE` logs lie there. It changes no block, so it can trap
-    /// nobody: taking a tree away only adds ground to stand on.
+    /// base), from a cell next to it as for a dig. The tree is gone, trunk and crown on every
+    /// level at once, its cell ordinary ground of what is under it, and `LOGS_PER_TREE` logs lie
+    /// there. It changes no block, so it can trap nobody: taking a tree away only adds ground to
+    /// stand on.
     Fell,
 }
 
@@ -89,8 +90,10 @@ pub enum DigError {
     NotSolid,
     /// The bottom layer (y = 0) is bedrock.
     Undiggable,
-    /// A tree or boulder rests on the block.
+    /// A boulder rests on the block.
     SupportsObject,
+    /// A tree stands on the block: felling it comes first (its trunk and crown go with it).
+    UnderTree,
     /// A ramp rests on the block: dig the ramp first.
     SupportsRamp,
     AlreadyOrdered,
@@ -123,6 +126,7 @@ impl fmt::Display for DigError {
             DigError::NotSolid => "nothing to dig there",
             DigError::Undiggable => "bedrock cannot be dug",
             DigError::SupportsObject => "something rests on this block",
+            DigError::UnderTree => "a tree stands on it: fell the tree first",
             DigError::SupportsRamp => "a ramp rests on this block",
             DigError::AlreadyOrdered => "already ordered",
             DigError::Unreachable => "no dwarf can reach it",
@@ -691,9 +695,7 @@ pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Resul
             if !world.is_full(target.down()) {
                 return Err(DigError::NoSupport);
             }
-            if world.object_at(target.up()).is_some() {
-                return Err(DigError::SupportsObject);
-            }
+            check_no_object_on(world, target)?;
             let head = target.up();
             if world.get(head).is_solid()
                 && (world.object_at(head.up()).is_some() || world.ramp(head.up()).is_some())
@@ -702,6 +704,15 @@ pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Resul
             }
             Ok(())
         }
+    }
+}
+
+/// No tree or boulder stands on `target`: a tree is felled first (`UnderTree`, which says so).
+fn check_no_object_on(world: &World, target: Pos) -> Result<(), DigError> {
+    match world.object_at(target.up()) {
+        Some(o) if o.kind == ObjectKind::Tree => Err(DigError::UnderTree),
+        Some(_) => Err(DigError::SupportsObject),
+        None => Ok(()),
     }
 }
 
@@ -722,9 +733,7 @@ fn check_diggable(world: &World, target: Pos) -> Result<(), DigError> {
 
 /// A dug block goes: nothing may rest on it.
 fn check_nothing_on(world: &World, target: Pos) -> Result<(), DigError> {
-    if world.object_at(target.up()).is_some() {
-        return Err(DigError::SupportsObject);
-    }
+    check_no_object_on(world, target)?;
     if world.ramp(target.up()).is_some() {
         return Err(DigError::SupportsRamp);
     }

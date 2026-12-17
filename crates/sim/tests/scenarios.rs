@@ -319,6 +319,7 @@ fn item_to_haul(sim: &Sim) -> Option<(Pos, Pos)> {
 ///   each pastime ends within its longest duration.
 /// - No livelock: no walk goes back and forth between two cells `SWAP_MOVES` times, and no task
 ///   is released more than `RELEASES_MAX` times in a row with no hit on it.
+/// - No dwarf stands in a tree's trunk or moves into one, on any level it fills.
 /// - Chats: partners point to each other, side by side along x or z on one level, both on flat
 ///   cells, standing, in the same pose, their looks fitting it (face to face each at the other,
 ///   side by side the same way across the pair).
@@ -547,6 +548,16 @@ impl Watch {
         for d in sim.dwarves() {
             if !fits(d.pos) {
                 self.fail(sim, &[d.id], format!("{} stands on no ground", d.name));
+            }
+            if let Some(tree) = world
+                .trunk_at(d.pos)
+                .or(d.movement().and_then(|m| world.trunk_at(m.to)))
+            {
+                self.fail(
+                    sim,
+                    &[d.id],
+                    format!("{} in the trunk of the tree at {tree:?}", d.name),
+                );
             }
             if let Some(m) = d.movement()
                 && (!fits(m.to) || move_between(world, m.from, m.to) != Some(m.kind))
@@ -1860,9 +1871,9 @@ fn several_dwarves_dig_an_ordered_area_at_once() {
 // Felling.
 
 /// Trees on a flat rock floor (`rock_world`, 16 by 16, floor at y = 4: dwarves and trees stand at
-/// y = 5), at `cells` (x, z).
+/// y = 5, their tops at 7 or 8 under the sky at 11), at `cells` (x, z).
 fn grove(cells: &[(i32, i32)]) -> World {
-    let mut w = rock_world(Pos::new(16, 8, 16), 4);
+    let mut w = rock_world(Pos::new(16, 12, 16), 4);
     for &(x, z) in cells {
         w.add_object(ObjectKind::Tree, Pos::new(x, 5, z));
     }
@@ -1897,6 +1908,22 @@ fn a_tree_ordered_is_felled_into_logs_on_its_cell() {
     let world = grove(&TREES);
     let mut sim = Sim::with_world(1, world.clone(), &spawns(&world, MEADOW, 1));
     sim.set_free_time(false);
+    let top = tree.y + tree_height(tree) - 1;
+    let trunk = |sim: &Sim| {
+        (tree.y..=top)
+            .filter(|&y| sim.world().trunk_at(Pos::new(tree.x, y, tree.z)) == Some(tree))
+            .count() as i32
+    };
+    assert_eq!(
+        trunk(&sim),
+        tree_height(tree),
+        "its trunk, from its base to its top"
+    );
+    assert_eq!(
+        sim.world().crown(tree).count(),
+        16,
+        "a whole crown over open ground"
+    );
     let order = sim.order(tree, OrderKind::Fell).unwrap();
     let mut hits = Vec::new();
     let mut said = BTreeSet::new();
@@ -1933,11 +1960,14 @@ fn a_tree_ordered_is_felled_into_logs_on_its_cell() {
         ])
     );
     assert!(sim.world().object_at(tree).is_none(), "the tree is gone");
+    assert_eq!(trunk(&sim), 0, "its trunk off every level at once");
+    assert_eq!(sim.world().crown(tree).count(), 0, "its crown with it");
     assert!(sim.world().is_standable(tree), "its cell is ground now");
     assert_eq!(sim.world().objects().len(), TREES.len() - 1);
     assert_eq!(
         sim.loose_items().collect::<Vec<_>>(),
-        vec![(tree, ItemKind::Log, LOGS_PER_TREE)]
+        vec![(tree, ItemKind::Log, 3)],
+        "three logs, one stack's room (`STACK_MAX`)"
     );
     // The same under `Watch`, with more dwarves on free time around, saved and loaded halfway.
     for (seed, dwarves) in [(1, 1), (42, 3), (7, 12)] {
@@ -1989,7 +2019,11 @@ fn a_tree_no_dwarf_can_reach_is_refused() {
     );
     assert_eq!(
         sim.order(on_ledge.down(), OrderKind::Dig),
-        Err(DigError::SupportsObject)
+        Err(DigError::UnderTree)
+    );
+    assert_eq!(
+        DigError::UnderTree.to_string(),
+        "a tree stands on it: fell the tree first"
     );
     assert_eq!(
         sim.order(Pos::new(4, 40, 3), OrderKind::Fell),
@@ -2007,6 +2041,115 @@ fn a_tree_no_dwarf_can_reach_is_refused() {
         area,
         vec![Err(DigError::Unreachable), Err(DigError::NoTree)]
     );
+}
+
+/// A tree of height `h` in a grove of one, east of `MEADOW` on its row: its cell.
+fn tree_of_height(h: i32) -> Pos {
+    (7..12)
+        .map(|x| Pos::new(x, 5, MEADOW.z))
+        .find(|&p| tree_height(p) == h)
+        .expect("both heights among 5 cells")
+}
+
+/// A dwarf walks round a trunk, never through it, whatever its height; under its crown he walks
+/// and stands as anywhere: the cells around the trunk are ground as before, and so is a raised
+/// floor in a crown cell (a step up beside a short tree, its lower crown level at the dwarf's
+/// height). `Watch` holds it for every walk: no dwarf in a trunk cell.
+#[test]
+fn a_dwarf_walks_round_a_trunk_and_under_its_crown() {
+    for h in TREE_HEIGHTS {
+        let tree = tree_of_height(h);
+        let mut world = grove(&[(tree.x, tree.z)]);
+        let step = Pos::new(tree.x + 1, 5, tree.z + 1);
+        world.set(step, BlockKind::Rock);
+        let (from, to) = (
+            Pos::new(tree.x - 3, 5, tree.z),
+            Pos::new(tree.x + 3, 5, tree.z),
+        );
+        let path = terrier_sim::path::find_path(&world, from, &[to]).expect("a way round");
+        assert!(
+            path.iter().all(|&p| world.trunk_at(p).is_none()),
+            "h {h}: {path:?}"
+        );
+        assert_eq!(path.len(), 6 + 2, "h {h}: one step aside and back");
+        for (dx, dz) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1)] {
+            assert!(
+                world.is_standable(tree.offset(dx, 0, dz)),
+                "h {h}: under the crown"
+            );
+        }
+        let terrace = step.up();
+        assert!(world.is_standable(terrace));
+        assert_eq!(
+            world.crown(tree).any(|c| c == terrace),
+            h == 3,
+            "h {h}: a short tree's crown fills the raised floor's cell"
+        );
+        // A block to dig on the far side: the dwarves walk round the trunk to it, then wander.
+        let far = Pos::new(to.x + 1, 5, to.z);
+        world.set(far, BlockKind::Rock);
+        let out = play(Scenario {
+            name: format!("round a trunk {h} tall"),
+            sim: Sim::with_world(7, world.clone(), &spawns(&world, from, 3)),
+            orders: &|sim, t| {
+                if t == 0 {
+                    vec![sim.order(far, OrderKind::Dig).expect("in reach")]
+                } else {
+                    Vec::new()
+                }
+            },
+            ticks: 600,
+            drain: 600,
+        });
+        assert_eq!(out.completed, 1);
+        assert!(out.sim.dwarves().iter().all(|d| d.pos != tree));
+    }
+}
+
+/// Beside a tree. A stockpile dragged over it skips the tree's cell ("a tree or boulder stands
+/// there") and takes the ground around it, under the crown. The block under the tree is refused,
+/// "fell the tree first": the tree stands on it, and digging it would leave the tree on nothing.
+/// A block beside the trunk, on any level, is dug as any other: the tree stands on its own
+/// block only, and its crown, which blocks nothing, takes the cell dug out (as the map shows).
+#[test]
+fn beside_a_tree_a_stockpile_skips_it_and_digs_go_on_but_under_it() {
+    let tree = tree_of_height(3);
+    let mut world = grove(&[(tree.x, tree.z)]);
+    let wall = Pos::new(tree.x + 1, 6, tree.z); // beside the trunk, on its crown's lower level
+    for y in 5..=7 {
+        world.set(Pos::new(wall.x, y, wall.z), BlockKind::Rock);
+    }
+    let mut sim = Sim::with_world(1, world.clone(), &spawns(&world, MEADOW, 1));
+    sim.set_free_time(false);
+    assert_eq!(sim.check_stockpile(tree), Err(StockpileError::Object));
+    let corner = |d: i32| Pos::new(tree.x + d, 5, tree.z + d);
+    assert_eq!(
+        sim.designate_stockpile(corner(-1), corner(1)),
+        Ok(7),
+        "9, less the tree and the wall"
+    );
+    assert!(sim.stockpile().all(|(c, _)| c != tree));
+    assert_eq!(
+        sim.order(tree.down(), OrderKind::Dig),
+        Err(DigError::UnderTree)
+    );
+    assert_eq!(
+        sim.order(tree.down(), OrderKind::DigDown),
+        Err(DigError::UnderTree)
+    );
+    assert!(!sim.world().crown(tree).any(|c| c == wall));
+    sim.order(wall, OrderKind::Dig)
+        .expect("a block beside the trunk");
+    while !sim.tasks().is_empty() {
+        assert!(sim.tick_count() < 600, "not dug");
+        sim.tick();
+    }
+    assert!(sim.world().is_air(wall));
+    assert!(
+        sim.world().crown(tree).any(|c| c == wall),
+        "the crown takes the cell"
+    );
+    assert!(sim.world().object_at(tree).is_some(), "the tree stands");
 }
 
 /// An area order over the grove and a boulder takes the trees and nothing else; several dwarves
@@ -2174,7 +2317,7 @@ fn hauling_waits_while_orders_remain() {
 }
 
 /// Stones and logs to one stockpile: every stack holds one kind, so a zone with both ends up
-/// with each kind in its own cells. Room enough (8 cells for 2 stones and 6 logs): all stacked,
+/// with each kind in its own cells. Room enough (8 cells for 2 stones and 9 logs): all stacked,
 /// the logs in two cells, the stones in one. One cell short of that (2 cells): each cell takes
 /// one kind, the rest stays loose (`Watch::end`: none left with room for its kind).
 #[test]
@@ -2221,12 +2364,12 @@ fn logs_are_hauled_and_stack_apart_from_stones() {
             };
             let (stones, logs) = (count(ItemKind::Stone), count(ItemKind::Log));
             if cells == 8 {
-                assert_eq!((stones, logs), ((2, 1), (6, 2)), "{name}");
+                assert_eq!((stones, logs), ((2, 1), (9, 2)), "{name}");
                 assert!(sim.loose_items().next().is_none(), "{name}");
             } else {
                 assert_eq!(stones.1 + logs.1, 2, "{name}: both cells used");
                 let total = stones.0 + logs.0 + loose(ItemKind::Stone) + loose(ItemKind::Log);
-                assert_eq!(total, 8, "{name}");
+                assert_eq!(total, 11, "{name}");
             }
         }
     }

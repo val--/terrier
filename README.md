@@ -108,11 +108,12 @@ one); K hides it and shows it again.
 | `▼` | an open cell over a ramp one level down: the way down; on the floor's faint fill |
 | `☺` | a dwarf, each in his own bright colour; one per cell: the digging dwarf there, else the lowest index (`slice::shown_dwarves`), and the hover names every dwarf on the cell with what he does |
 | `♣` / `•` | a tree / a boulder |
-| `♧` | a tree's top, on the level above the tree: the 3D props (`props.gd` `tree`) stand 1.45 to 1.53 m tall and 0.84 to 0.88 m wide, so their crown reaches into that level within the tree's own cell (`slice::seen_object`, `TREE_TOP_LEVELS`); an outline in a pale green. Higher up the tree is its `♣` seen from above, dimmed |
+| `○` | a tree's trunk, on the levels above the tree up to its top (trees are 3 or 4 levels tall, see "Rules in this version", felling), in a bark brown; from higher up its top, dimmed like anything lower |
+| `♧` | leaves: a tree's crown, on the 8 cells around its trunk on its top two levels where there is air, in a pale green; from higher up dimmed like anything lower |
 | `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, a small light digit on a dark plate in the cell's bottom right corner (`+` past 9); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
 | `=` | logs lying there, from a felled tree, in a warm brown; counted and carried as stones are |
 | blank, black | unknown to the colony |
-| orange background | a queued order on the block the cell shows; its glyph stays on top (blank on a block still unknown, ordered by a drag into the rock). A tree ordered felled: its `♣`, dark, on the same orange |
+| orange background | a queued order on the block the cell shows; its glyph stays on top (blank on a block still unknown, ordered by a drag into the rock). A tree ordered felled: its `♣` (its `○` on the levels above), dark, on the same orange |
 | blinking | a target a dwarf has taken and walks to: the orange cell of the block he goes to dig or the tree he goes to fell, or the `▪` / `=` of the item he goes to haul. It fades to 45 % of its brightness and back, a smooth pulse once a second in the lively look, on and dim every 1.4 s in the plain one, every such cell in phase; it stops when he starts digging (the hit flash takes over), picks the item up, or drops the task. The stockpile place a hauler is bound for does not blink |
 | mauve background | a stockpile cell on this level (its floor sign, or its stack's `▪` and count, on top); stockpile cells further down are not marked |
 
@@ -133,12 +134,21 @@ one); K hides it and shows it again.
   ground seen through open cells (darker with depth: dwarves from 70% one level down to a floor of 50%, trees, boulders and items from
   60% to 30%; a dwarf is also drawn smaller, 80% one level down and 65% two or more, centred in his cell; on the level, full brightness, so a dwarf seen from above does not look on-level). Under a wall or
   an overhang, or above the level, they are hidden.
-- A tree's top `♧` takes the place of its dimmed `♣` and follows the same rule: only where the
-  column is open down to the tree, so a block in the way wins, and never on a cell the level
-  shows as its own (its floor, a ramp, a stockpile cell are not open down two levels). Dwarves,
-  items and orders are drawn over it each frame, as over the `♣`: a dwarf seen in that cell
-  covers it; a tree ordered felled shows its `♣` on the orange there too. A felled tree's top goes
-  with it (the terrain is repainted). Shots: `--treetops-only` (`shots/treetops.gd`, `48*.png`).
+- A tree is several levels tall (`slice::tree_sign`, `slice::paint`): its `♣` on its own level,
+  its trunk `○` on each level above up to its top, and from higher up the top of its trunk,
+  dimmed like anything lower (one rule for both heights). Its leaves `♧` cover the cells of its
+  crown (`World::crown`): in each column around the trunk, the crown cell nearest under the
+  level, on the level itself in full colour, lower down dimmed by its own depth like a thing
+  standing there (a crown is higher than the ground under it, so brighter). All of it only where
+  the column is open down to it, so a block in the way wins, and never on a cell the level shows
+  as its own: a wall, its floor or a ramp on it or one level down, a stockpile cell (a step up
+  beside a short tree, in its crown's cell, shows its floor). Dwarves, items and orders are drawn
+  over trunks and leaves each frame from their own cell: a dwarf under the leaves is drawn there,
+  smaller and dimmed with his depth as anywhere, and covers them (finding dwarves matters more);
+  an order on the ground under the leaves shows that ground on the orange. A tree ordered felled
+  shows its sign on the orange on every level from its base up (its `♣`, then its `○`). A felled
+  tree goes from every level at once (the terrain is repainted). Shots: `--trees-only`
+  (`shots/trees.gd`, `48*.png`).
 - While the map is shown, 3D rendering is off (`Viewport.disable_3d`) and chunk meshes are not
   rebuilt; changes made meanwhile are rebuilt when you switch back (unless the map-first inset
   shows the 3D world, below). The terrain (blocks, trees,
@@ -414,7 +424,7 @@ could be, "Can't dig:" and the first block's reason. A release on the block pres
 the order there, as before. There is no cancel: a drag over queued blocks skips them, as a click
 on one refuses it ("already ordered"). The ramp tools stay click only: each ramp has its own
 direction. Fell's drag takes the trees the map shows in the rectangle's columns at the shown
-level (on it or below it, as their `♣` is drawn), whatever their height; one no dwarf can reach is
+level (on it or below it, as their `♣` or trunk `○` is drawn), whatever their height; one no dwarf can reach is
 skipped, and the HUD counts trees: "Fell: 4 × 3, 5 trees to fell", "Fell: 2 × 2, nothing to fell
 here", "Fell ordered on 5 trees". Dwarves spread over such an area by the usual assignment, each on his own block
 (`several_dwarves_dig_an_ordered_area_at_once` in `crates/sim/tests/scenarios.rs`: a 4 by 3
@@ -663,13 +673,14 @@ close up and at the default zoom, and on the map (`45a`, `45c`, `45b`); a stockp
 dwarf carrying a log, from two sides and on the map (`46a`, `46c`, `46b`), then stones and logs
 stacked on separate cells, on the map, in 3D and on the lively map (`47a` to `47c`). It fails
 unless the readout counts the trees and the release orders them, a hit throws chips, the tree
-tips over away from the dwarf and goes, two logs lie per tree felled with one drawn each in 3D,
-he carries a log and every item ends up stacked. `--treetops-only` runs only the tree tops
-(`shots/treetops.gd`, `48*.png`, in no other run): the 5 by 5 square with the most trees of the
-dwarf's level seen from it, one, two and four levels up, plain and lively (`48a` to `48h`), one
-up with scanlines (`48i`), then a stone stacked next to one of them and the dwarf chopping
-another, time stopped, from one level up (`48j` plain, `48k` lively). The run fails when an
-effect does not happen:
+tips over away from the dwarf and goes, three logs lie per tree felled with one drawn each in
+3D, he carries a log and every item ends up stacked. `--trees-only` runs only the trees several
+levels tall (`shots/trees.gd`, `48*.png`, in no other run): the 5 by 5 square with the most trees
+of the dwarf's level seen from it, one, two, three and four levels up (through trunks and
+crowns, then above them), plain and lively (`48a` to `48j`, the legend on `48c`), two up with
+scanlines (`48k`), then a stone stacked next to one of them and the dwarf chopping another,
+time stopped, from two levels up under the crowns (`48l` plain, `48m` lively). The run fails
+when an effect does not happen:
 
 ```sh
 tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots"
@@ -1491,8 +1502,8 @@ Not in the sim yet. The two parts have different owners:
 - `Dwarf::movement` gives a dwarf's move under way (kind, from, to, elapsed ticks): the views
   draw from it, through the bridge's `TerrierSim.dwarf_move`.
 - Orders (`OrderKind`): dig, dig down, ramp up, ramp down, fell (see "Levels and the order tools").
-  A dig order needs a solid block above the bottom layer, with nothing resting on it (a tree, a
-  boulder or a ramp: dig the ramp first), next to a cell a dwarf can reach (target at the dwarf's
+  A dig order needs a solid block above the bottom layer, with nothing resting on it (a tree:
+  `a tree stands on it: fell the tree first`; a boulder; a ramp: dig the ramp first), next to a cell a dwarf can reach (target at the dwarf's
   floor, foot or head level). Refusals say why. A ramp digs like a block of its material.
   Removing a ramp's support directly through `World::set` panics.
 - A ramp order needs a cube that is not a ramp already, on a solid block, with nothing resting on
@@ -1502,14 +1513,36 @@ Not in the sim yet. The two parts have different owners:
   (a hit count per block, one `OrderCompleted`). Any order that would leave the dwarf unable to
   reach ground he reaches now is refused (`WouldTrap`, see "Trap rule").
 - Hits land every 6 ticks; grass takes 2, dirt 3, rock 5. Blocks do not fall.
+- Trees (`world.rs`). A tree stands in one cell (its base, a `WorldObject`, saved as before) and
+  is 3 or 4 levels tall (`TREE_HEIGHTS`, `tree_height`): a number drawn from its cell alone
+  (`tree_variant`, which the views also pick its look from), never from the world generator's
+  random streams, so terrain, caverns and tree positions of a seed are what they were, and
+  nothing new is saved. Its trunk fills its base and the cells above it to its top, one cell
+  wide (`World::trunk_at`); its crown the 8 cells around the trunk on its top two levels
+  (`CROWN_LEVELS`), where the world is air and no trunk stands (`World::crown`: terrain and other
+  trunks win, and a block dug there joins it). Both are derived, never stored. The base blocks
+  walking as an object always has (`World::is_standable`); above it a trunk cell is open air
+  over open air, never ground, so no walk, stop, chat, haul drop or falling item ever reaches it:
+  no rule of its own is needed (`Watch` in `tests/scenarios.rs` checks every tick that no dwarf
+  is in a trunk). The crown blocks nothing: the ground under it, and a raised floor in one of
+  its cells, is walked and stood on as anywhere. Generation is unchanged: no tree within 2 cells
+  of the spawn, none next to another tree, a boulder or a ramp's ends; so no trunk is on a start
+  cell and the trees never shut the dwarves off from ground near them
+  (`trees_never_shut_the_dwarves_in_at_the_start` in `tests/sim.rs`, 40 seeds at 48 by 48 and 6
+  at 128, 400 and 100 in its long variant: no tree had to be removed). A stockpile laid out over
+  a tree skips its cell (`a tree or boulder stands there`) and takes the ground under its crown.
+  Digging the block under a tree is refused (`a tree stands on it: fell the tree first`: the tree
+  would rest on nothing, and felling it is one order away); a block beside its trunk, on any
+  level, is dug as any other (the tree stands on its own block only).
 - Felling (`OrderKind::Fell`, its target the tree's own cell). A fell order needs a tree there
   (`no tree to fell there`) and a cell next to it a dwarf can reach, found as for a dig of that
   cell (`dig_spots`). It is a task like a dig, in the same class: same priority (4), ranked with
   the digs by distance, then task id, one dwarf per task and per work spot (a dig and a fell order
   at the same distance go to the older one first). The dwarf chops it `FELL_HITS` (5) hits, 3 s,
   as long as a rock block, the longest dig, so a tree is real work but no longer than the
-  hardest block. Then the tree goes (`World::remove_object`), its cell is ordinary ground, and
-  `LOGS_PER_TREE` (2) logs lie on that cell (`TickReport.felled`), where a dwarf can always walk;
+  hardest block. Then the tree goes (`World::remove_object`), its trunk and crown off every level
+  at once, its cell is ordinary ground, and `LOGS_PER_TREE` (3, one stack's room) logs lie on that
+  cell (`TickReport.felled`), where a dwarf can always walk;
   no block changes, so felling never traps anybody and runs no trap check. The hover line says
   `felling a tree (priority 4, the nearest: 3 blocks)` or `going to fell a tree (…)`. In 3D the
   order's marker is an orange sleeve around the trunk, and the tree's prop tips over away from

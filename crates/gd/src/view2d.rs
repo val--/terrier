@@ -11,7 +11,7 @@
 //! scanlines and a vignette over the view. Off (the plain look), the map is drawn as before.
 //! Node units: one cell is `CELL_PX` units, x to the right, z downward.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use godot::classes::canvas_item::TextureFilter;
@@ -23,7 +23,7 @@ use godot::classes::{
     Shader, ShaderMaterial,
 };
 use godot::prelude::*;
-use terrier_sim::{Activity, ItemKind, ObjectKind, OrderKind, Pos};
+use terrier_sim::{Activity, ItemKind, OrderKind, Pos};
 
 use crate::bridge::TerrierSim;
 use crate::lively::{
@@ -216,10 +216,11 @@ impl INode2D for TerrierSlice {
             .filter(|&(p, _)| slice::shown_order(world, level, p))
             .map(|(p, _)| (p.x, p.z))
             .collect();
-        // Trees to fell: their sign stays on the order's orange.
-        let felling: BTreeSet<(i32, i32)> = (bridge.sim().tasks().iter())
+        // Trees to fell: their sign on this level (`♣` on its own, the trunk above) stays on the
+        // order's orange.
+        let felling: BTreeMap<(i32, i32), Thing> = (bridge.sim().tasks().iter())
             .filter(|t| t.kind == OrderKind::Fell && orders.contains(&(t.target.x, t.target.z)))
-            .map(|t| (t.target.x, t.target.z))
+            .map(|t| ((t.target.x, t.target.z), slice::tree_sign(t.target, level)))
             .collect();
         // Items on the ground (loose or stacked), an order's orange under them: over the terrain,
         // under the dwarves. With more than one there, how many, small in the cell's bottom right
@@ -238,9 +239,7 @@ impl INode2D for TerrierSlice {
             }
         };
         for &(x, z) in &orders {
-            let tree = felling
-                .contains(&(x, z))
-                .then_some(Thing::Object(ObjectKind::Tree));
+            let tree = felling.get(&(x, z)).copied();
             let g = look(cell(x, z, lying(x, z).or(tree), true), x, z);
             put(&mut rs, item, &font, origin, x, z, g);
         }
