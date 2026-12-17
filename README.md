@@ -109,7 +109,7 @@ one); K hides it and shows it again.
 | `☺` | a dwarf, each in his own bright colour; one per cell: the digging dwarf there, else the lowest index (`slice::shown_dwarves`), and the hover names every dwarf on the cell with what he does |
 | `♣` / `•` | a tree / a boulder |
 | `○` | a tree's trunk, on the levels above the tree up to its top (trees are 3 or 4 levels tall, see "Rules in this version", felling), in a bark brown; from higher up its top, dimmed like anything lower |
-| `♧` | leaves: a tree's crown, on the 8 cells around its trunk on its top two levels where there is air, in a shaded green dimmer than every sign of the level's own, so a grove recedes behind them; from higher up dimmed like anything lower |
+| `♧` | leaves: a tree's crown, on the 8 cells around its trunk on its top two levels where there is air, only at its edge (inside a grove, the ground under it), in a shaded green dimmer than every sign of the level's own, so a grove recedes behind them; from higher up dimmed like anything lower |
 | `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, a small light digit on a dark plate in the cell's bottom right corner (`+` past 9); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
 | `=` | logs lying there, from a felled tree, in a warm brown; counted and carried as stones are |
 | blank, black | unknown to the colony |
@@ -140,7 +140,11 @@ one); K hides it and shows it again.
   crown (`World::crown`): in each column around the trunk, the crown cell nearest under the
   level, on the level itself in its shaded green (dimmer than any floor, wall, trunk or item
   sign, brighter than the lower ground it covers), lower down dimmed by its own depth like a thing
-  standing there (a crown is higher than the ground under it, so brighter). All of it only where
+  standing there (a crown is higher than the ground under it, so brighter). Only a crown's edge
+  shows them: a crown cell whose 4 side neighbours on its level are all foliage or trunks (where
+  crowns merge in a grove) shows the ground under it, so a grove is outlined, not filled, and a
+  lone tree's crown is all edge (4 neighbours, not 8: the outline still joins through corners and
+  more of a grove opens up). All of it only where
   the column is open down to it, so a block in the way wins, and never on a cell the level shows
   as its own: a wall, its floor or a ramp on it or one level down, a stockpile cell (a step up
   beside a short tree, in its crown's cell, shows its floor). Dwarves, items and orders are drawn

@@ -8,7 +8,8 @@
 //! deeper. A ramp is
 //! not a wall: on the level it is a ramp going up, one level down a ramp going down. A tree is
 //! several levels tall (`tree_height`): its `♣` on its own level, its trunk `○` on the levels
-//! above, its crown's leaves `♧` around the trunk on its top levels (`tree_sign`, `paint`).
+//! above, its crown's leaves `♧` around the trunk on its top levels, at the crown's edge
+//! (`tree_sign`, `paint`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,9 +36,9 @@ const TREE: Rgb = [40, 215, 70];
 /// the logs' warmer, lighter brown `=`, the dirt's greyer one and the orders' orange.
 const TRUNK: Rgb = [176, 112, 58];
 /// A tree's crown (`Thing::Leaves`): `♧`, an outline, so lighter than the `♣`, over the cells
-/// around the trunk on its top levels (`World::crown`), in a shaded green: dimmer than every sign
-/// of the level's own (its floors, walls, trunks, items), so a grove recedes behind them, yet over
-/// the lower ground it covers.
+/// around the trunk on its top levels (`World::crown`) at the crown's edge (`CROWN_EDGE`), in a
+/// shaded green: dimmer than every sign of the level's own (its floors, walls, trunks, items), so
+/// a grove recedes behind them, yet over the lower ground it covers.
 const LEAVES: Rgb = [60, 125, 78];
 const BOULDER: Rgb = [222, 222, 216];
 /// A loose stone: a quiet grey, dimmer than the boulder.
@@ -457,29 +458,66 @@ pub fn paint(
     }
     // Leaves: the crown cell nearest under the level in each column around a trunk, seen down open
     // air (the ground the cell shows lies under it), never on the level's own ground (a floor or
-    // ramp one level down, a wall: depth 2 or more). Dwarves, items and orders are drawn over them
-    // each frame: leaves hide nothing that matters.
-    for o in (world.objects().iter()).filter(|o| o.kind == ObjectKind::Tree) {
-        let top = o.pos.y + tree_height(o.pos) - 1;
-        let crown_level = level.min(top);
-        if crown_level <= top - CROWN_LEVELS {
+    // ramp one level down, a wall: depth 2 or more). Only a crown's edge shows them: a crown cell
+    // with all its `CROWN_EDGE` neighbours foliage or trunks on its level (inside a grove) shows
+    // what lies under it. Dwarves, items and orders are drawn over them each frame: leaves hide
+    // nothing that matters.
+    let trees: Vec<(Pos, i32)> = (world.objects().iter())
+        .filter(|o| o.kind == ObjectKind::Tree)
+        .map(|o| (o.pos, o.pos.y + tree_height(o.pos) - 1))
+        .collect();
+    let crown_level = |top: i32| Some(level.min(top)).filter(|&y| y > top - CROWN_LEVELS);
+    // The levels leaves are drawn from, each with its cells taken by foliage or a trunk.
+    let ys: BTreeSet<i32> = trees
+        .iter()
+        .filter_map(|&(_, top)| crown_level(top))
+        .collect();
+    let mut covered: BTreeMap<i32, Vec<bool>> = (ys.into_iter())
+        .map(|y| (y, vec![false; cells.len()]))
+        .collect();
+    for &(base, top) in &trees {
+        for (_, taken) in covered.range_mut(base.y..=top) {
+            taken[at(base.x, base.z)] = true;
+        }
+    }
+    let mut leaves = Vec::new();
+    for &(base, top) in &trees {
+        let Some(y) = crown_level(top) else { continue };
+        for c in world.crown(base) {
+            if let Some(taken) = covered.get_mut(&c.y) {
+                taken[at(c.x, c.z)] = true;
+            }
+            if c.y == y {
+                leaves.push(c);
+            }
+        }
+    }
+    for c in leaves {
+        let taken = &covered[&c.y];
+        let inner = CROWN_EDGE.iter().all(|&(dx, dz)| {
+            let (x, z) = (c.x + dx, c.z + dz);
+            (0..size.x).contains(&x) && (0..size.z).contains(&z) && taken[at(x, z)]
+        });
+        if inner {
             continue;
         }
-        for c in world.crown(o.pos).filter(|c| c.y == crown_level) {
-            let cell = &mut cells[at(c.x, c.z)];
-            let k = level - c.y;
-            let under = cell
-                .ground
-                .is_some_and(|g| g.depth >= 2 && level - g.depth < c.y);
-            match cell.thing {
-                None if under => cell.thing = Some(Thing::Leaves(k)),
-                Some(Thing::Leaves(j)) if under && k < j => cell.thing = Some(Thing::Leaves(k)),
-                _ => {}
-            }
+        let cell = &mut cells[at(c.x, c.z)];
+        let k = level - c.y;
+        let under = cell
+            .ground
+            .is_some_and(|g| g.depth >= 2 && level - g.depth < c.y);
+        match cell.thing {
+            None if under => cell.thing = Some(Thing::Leaves(k)),
+            Some(Thing::Leaves(j)) if under && k < j => cell.thing = Some(Thing::Leaves(k)),
+            _ => {}
         }
     }
     cells.into_iter().map(glyph).collect()
 }
+
+/// The neighbours a crown cell is checked against (`paint`): it shows its leaves only when one of
+/// them, on its level, is neither foliage nor a trunk (the crown's edge).
+const CROWN_EDGE: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 /// What the map shows on `level` of the tree standing at `base`, when it shows it
 /// (`visible_depth`: its column open down to it): its `♣` on its own level, its trunk on the
@@ -545,7 +583,7 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
         ),
         (
             cell(at(BlockKind::Grass, 3, false), Some(Thing::Leaves(0))),
-            "leaves: a tree's crown, around its trunk on its top two levels",
+            "leaves: a tree's crown edge, around its trunk on its top two levels",
         ),
         (
             cell(
@@ -1454,6 +1492,40 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Only a crown's edge shows its leaves: a lone tree's crown is all edge; between two trees
+    /// side by side, the crown cell with foliage or a trunk all around it on its level shows the
+    /// ground under it, the cells on the grove's rim `♧`.
+    #[test]
+    fn leaves_show_only_on_a_crowns_edge() {
+        let level = 4; // in the crown of a tree of either height standing on level 2
+        let at = |x: i32, z: i32| (z * 8 + x) as usize;
+        let mut w = meadow(&[]);
+        w.add_object(ObjectKind::Tree, Pos::new(2, 2, 3));
+        let lone = paint(&w, &Known::at_start(&w, &[]), level, []);
+        for (dx, dz) in [
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+            (-1, 0),
+            (1, 0),
+            (-1, 1),
+            (0, 1),
+            (1, 1),
+        ] {
+            assert_eq!(lone[at(2 + dx, 3 + dz)].ch, '♧', "lone tree, {dx} {dz}");
+        }
+        w.add_object(ObjectKind::Tree, Pos::new(4, 2, 3));
+        let grove = paint(&w, &Known::at_start(&w, &[]), level, []);
+        assert_eq!(
+            grove[at(3, 3)],
+            glyph(on(BlockKind::Dirt, 3, false)),
+            "inside the grove: the ground under it"
+        );
+        for (x, z) in [(1, 3), (3, 2), (3, 4), (5, 3), (1, 2), (5, 4)] {
+            assert_eq!(grove[at(x, z)].ch, '♧', "the grove's rim, {x} {z}");
         }
     }
 
