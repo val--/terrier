@@ -255,8 +255,8 @@ func on_impact(e: Dictionary) -> void:
 	var centre := Vector3(target) + Vector3.ONE * 0.5
 	var face := centre + n * 0.5
 	var tree: bool = e.get("tree", false)
-	if tree:  # the trunk, thin and low in its cell: chips fly off it, no crack box on the cell
-		face = Vector3(target) + Vector3(0.5, 0.4, 0.5) + n * 0.1
+	if tree:  # the trunk (radius about 0.14 m where he strikes): chips fly off it, no crack box
+		face = Vector3(target) + Vector3(0.5, 0.4, 0.5) + n * 0.15
 	elif _block_rise != Vector3i.ZERO:
 		var rise := Vector3(_block_rise)
 		if n == Vector3.UP:  # the slope, through the cell's centre

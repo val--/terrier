@@ -67,14 +67,16 @@ const LOG_PILE: Array[Vector2] = [Vector2(0, 0), Vector2(-2.05, 0), Vector2(2.05
 ## A carried log on his right shoulder, along his facing, so it sticks out before and behind him,
 ## clear of his head (the model's is 0.2 m either side of its middle, from 0.85 m up).
 const CARRIED_LOG_AT := Vector3(-0.29, 0.79, 0.0)
-## A felled tree's prop tips over this long (seconds), away from the dwarf who felled it, down to
-## FELL_ANGLE; it lies there FELL_REST, then shrinks away and goes (_fell_prop).
-const FELL_TIME := 0.45
-const FELL_ANGLE := PI * 84.0 / 180.0
+## A felled tree's prop tips over this long (seconds), away from the dwarf who felled it or the
+## open side across (TerrierSim.tree_fall), until its crown rests on the ground (Props.rest_angle);
+## it lies there FELL_REST, then shrinks away and goes. With no side open it sinks where it
+## stands, as long (_fell_prop).
+const FELL_TIME := 0.6
 const FELL_REST := 0.25
-## A queued fell order's marker: a sleeve of the markers' orange around the tree's trunk, up to its
-## crown, so the dwarf chopping it beside the trunk stays in sight.
-const FELL_MARKER_SIZE := Vector3(0.4, 0.6, 0.4)
+## A queued fell order's marker: a sleeve of the markers' orange around the tree's trunk, up its
+## bare part in its own cell (the crowns start higher), so the dwarf chopping it beside the trunk
+## stays in sight.
+const FELL_MARKER_SIZE := Vector3(0.42, 0.9, 0.42)
 ## A stockpile cell in 3D: a flat tile of this tint on its floor (the map's quiet mauve, lighter).
 const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.85)
 ## Queued orders in 3D: their markers.
@@ -235,10 +237,12 @@ func _ready() -> void:
 		sim.set_dwarf_count(dwarf_count)
 	var i := 0
 	for o in sim.objects():
-		var node := Props.tree(i) if o.kind == "tree" else Props.boulder(i)
+		var node := Props.tree(o.variant, o.height) if o.kind == "tree" else Props.boulder(i)
 		node.position = o.position
 		$Props.add_child(node)
 		if o.kind == "tree":
+			node.set_meta("height", o.height)
+			node.set_meta("variant", o.variant)
 			_tree_props[Vector3i(o.position.floor())] = node
 		i += 1
 	# The view opens on the world's centre, moved on a larger world (--world) just enough for the
@@ -911,19 +915,29 @@ func _on_level_changed() -> void:
 
 
 ## Hides what the level cut takes away (props, markers; the dwarf in _process) and fits markers
-## under the cut; nothing under the level's floor shows through the terrain (xray.gd). Props under
-## the level's floor darken with the depth fade of the floor they stand on
+## under the cut; nothing under the level's floor shows through the terrain (xray.gd). Trees are
+## cut like terrain (TerrierView.tree_clip, tree.gdshader): hidden when they stand above the
+## level, else nothing of them above the cut, and they darken by the depth fade as terrain does.
+## Boulders under the level's floor darken with the depth fade of the floor they stand on
 ## (TerrierView.depth_fade_color; cut style B), by an overlay that multiplies what is drawn (the
 ## terrain's fade multiplies its colour the same way).
 func _apply_cut() -> void:
 	var top: float = world.cut_height() if _level_cut() else INF
 	XRay.set_floor(sim.view_level() if _level_cut() else -INF)
 	var fades := [null]
-	if _level_cut():
-		for depth in range(1, 4):
-			var factor: Color = world.depth_fade_color(depth)
-			fades.append(null if factor == Color.WHITE else _fade_overlay(depth, factor))
+	var factors := []
+	for depth in range(1, 4):
+		var factor: Color = world.depth_fade_color(depth) if _level_cut() else Color.WHITE
+		factors.append(factor)
+		fades.append(null if factor == Color.WHITE else _fade_overlay(depth, factor))
+	Props.fade_trees(float(sim.view_level()) if _level_cut() else -INF, factors)
 	for prop in $Props.get_children():
+		if prop.has_meta("height"):
+			var clip: float = world.tree_clip(Vector3i(prop.position.floor()), prop.get_meta("height"))
+			prop.visible = clip > prop.position.y
+			for part in prop.get_children():
+				part.set_instance_shader_parameter("cut_y", minf(clip, 1e9))
+			continue
 		prop.visible = prop.position.y < top
 		var depth := clampi(roundi(sim.view_level() - prop.position.y), 0, 3) if _level_cut() else 0
 		for part in prop.get_children():
@@ -1260,9 +1274,12 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 
 
 ## A felled tree's prop, the one standing on cell `at`, felled by `hit` (the breaking dig_hit;
-## empty: unknown, it falls towards +z): it tips over from its foot away from that dwarf, faster and
-## faster (FELL_TIME, down to FELL_ANGLE), its crown raising dust where it lands (DigFeel.thud),
-## lies there FELL_REST, then shrinks away and goes; its logs show only then (_refresh_items).
+## empty: unknown, it falls towards +z): it tips over from its foot away from that dwarf, or to
+## the open side across (TerrierSim.tree_fall: never through terrain), faster and faster
+## (FELL_TIME), until its crown rests on the ground (Props.rest_angle; meta "fall": that side
+## times that angle, zero when it sinks in place), its crown raising dust where it lands
+## (DigFeel.thud); it lies there FELL_REST, then shrinks away and goes; its logs show only then
+## (_refresh_items).
 func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 	var prop: Node3D = _tree_props.get(at)
 	if prop == null:
@@ -1280,15 +1297,24 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 		for node in get_children():
 			if node is DigFeel and node.dwarf == dwarves[hit.dwarf]:
 				effects = node
-	var axis := Vector3.UP.cross(away)
+	var height: int = prop.get_meta("height")
+	var side := Vector3(sim.tree_fall(at, height, away))
+	var angle := Props.rest_angle(prop.get_meta("variant"), height) if side != Vector3.ZERO else 0.0
+	prop.set_meta("fall", side * angle)
+	var axis := Vector3.UP.cross(side) if side != Vector3.ZERO else Vector3.RIGHT
 	var standing := prop.basis
 	_falling[at] = true
 	_items_key = []
 	var fall := create_tween()
-	fall.tween_method(func(angle: float): prop.basis = Basis(axis, angle) * standing, 0.0, FELL_ANGLE,
-		FELL_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	if side == Vector3.ZERO:  # nowhere to fall: it sinks into its foot
+		fall.tween_property(prop, "scale", Vector3(1.0, 0.01, 1.0), FELL_TIME).set_trans(
+			Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	else:
+		fall.tween_method(func(a: float): prop.basis = Basis(axis, a) * standing, 0.0, angle,
+			FELL_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	if effects != null:
-		fall.tween_callback(effects.thud.bind(prop.position + away * 0.9 + Vector3.UP * 0.15, hit.top_color))
+		var crown := prop.position + side * Props.crown_reach(height, angle) + Vector3.UP * 0.15
+		fall.tween_callback(effects.thud.bind(crown, hit.top_color))
 	fall.tween_interval(FELL_REST)
 	fall.tween_property(prop, "scale", Vector3.ONE * 0.01, 0.15)
 	fall.tween_callback(func():

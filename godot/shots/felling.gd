@@ -10,8 +10,9 @@ extends RefCounted
 ## after a hit, its chips in the air: in 3D (44a; fails without chips), then on the lively map
 ## (44b). In slow motion in 3D, saved as frames and a contact sheet under feel/: a hit on the next
 ## tree at the default zoom (44d), then its breaking hit and fall close up (44e), whose frame
-## mid-fall is kept whole (44c); fails unless the tree tilts over from its foot away from the
-## dwarf and is gone at the end. The logs on the ground once every tree is down, in 3D close up
+## mid-fall is kept whole (44c); fails unless the tree tilts over from its foot as planned (away
+## from the dwarf or to an open side, never back on him; until its crown rests on the ground) and
+## is gone at the end. The logs on the ground once every tree is down, in 3D close up
 ## and at the default zoom, and on the map (45a, 45c, 45b); fails unless the sim counts three logs
 ## a tree and the 3D view draws each. Then the stockpile tool (key 5) lays out PILE, and the dwarf
 ## hauls: caught carrying a log, time stopped (46a in 3D, 46c from the other side, 46b on the
@@ -208,8 +209,9 @@ func _felling() -> bool:
 
 ## The breaking hit on `tree` and its fall, in slow motion, close up: FALL_FRAMES crops saved
 ## under feel/ with a contact sheet, each frame's time from the hit and the tree's tilt printed;
-## the first frame tilted 35 to 60 degrees also whole (44c). False unless it tilts past 80 degrees
-## from its foot, away from the dwarf, and is gone by the last frame.
+## the first frame tilted 25 to 45 degrees also whole (44c). False unless it tilts from its foot
+## the way main.gd planned (meta "fall": TerrierSim.tree_fall's side, never back towards the
+## dwarf, times Props.rest_angle), as far as planned, and is gone by the last frame.
 func _fall(tree: Vector3i) -> bool:
 	var foot := Vector3(tree.x + 0.5, tree.y, tree.z + 0.5)
 	var prop: Node3D = null
@@ -245,6 +247,8 @@ func _fall(tree: Vector3i) -> bool:
 	var most := 0.0
 	var lean := 0.0
 	var mid_saved := false
+	var plan := Vector3.ZERO
+	var up_at_most := Vector3.UP
 	while frames.size() < FALL_FRAMES:
 		await RenderingServer.frame_post_draw
 		clock += kit.node.get_process_delta_time()
@@ -257,12 +261,14 @@ func _fall(tree: Vector3i) -> bool:
 		frames.append(image.get_region(crop))
 		var tilt := -1.0
 		if is_instance_valid(prop) and not prop.is_queued_for_deletion():
+			plan = prop.get_meta("fall", plan)
 			var up: Vector3 = prop.global_basis.y.normalized()
 			tilt = rad_to_deg(up.angle_to(Vector3.UP))
 			if tilt > most:
 				most = tilt
+				up_at_most = up
 				lean = Vector3(up.x, 0.0, up.z).normalized().dot(away)
-			if not mid_saved and tilt >= 35.0 and tilt <= 60.0:
+			if not mid_saved and tilt >= 25.0 and tilt <= 45.0:
 				mid_saved = true
 				image.save_png(kit.out_dir.path_join("44c_tree_falling_3d.png"))
 				print("shots: saved 44c_tree_falling_3d.png, tilt %.0f deg" % tilt)
@@ -272,10 +278,14 @@ func _fall(tree: Vector3i) -> bool:
 	for i in frames.size():
 		frames[i].save_png(kit.out_dir.path_join("feel/44e_fall_%02d.png" % i))
 	kit.save_sheet("44e_fall", frames, -1)
-	print("shots: 44e_fall, %d frames (index: time from the fell event, tilt) %s; most %.0f deg, lean away %.2f" % [
-		frames.size(), ", ".join(labels), most, lean])
-	if most < 80.0 or lean < 0.7:
-		return kit.fail("felling shots: the tree tilted at most %.0f degrees, leaning %.2f away from the dwarf" % [most, lean])
+	var side := plan.normalized()
+	var planned := rad_to_deg(plan.length())
+	print("shots: 44e_fall, %d frames (index: time from the fell event, tilt) %s; most %.0f deg (planned %.0f, side %s), lean away %.2f" % [
+		frames.size(), ", ".join(labels), most, planned, side, lean])
+	if planned < 40.0 or side.dot(away) < -0.5:
+		return kit.fail("felling shots: the tree was to fall %.0f degrees towards %s, the dwarf's side being %s" % [planned, side, -away])
+	if absf(most - planned) > 2.0 or Vector3(up_at_most.x, 0.0, up_at_most.z).normalized().dot(side) < 0.95:
+		return kit.fail("felling shots: the tree tilted at most %.0f degrees, not %.0f towards %s" % [most, planned, side])
 	if is_instance_valid(prop) and not prop.is_queued_for_deletion():
 		return kit.fail("felling shots: the felled tree is still there %.2f s after its last hit" % clock)
 	if not mid_saved:

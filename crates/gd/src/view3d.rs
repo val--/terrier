@@ -35,7 +35,7 @@ use terrier_sim::{ChunkPos, Dir, OrderKind, Pos, World};
 
 use crate::bridge::TerrierSim;
 use crate::cut_style::{self, CutStyle};
-use crate::mesher::{self, CUT_HEIGHT};
+use crate::mesher::{self, CUT_HEIGHT, TreeClip};
 use crate::{dict, pick_dict, to_v3i};
 
 /// The chunk material in level mode: `StandardMaterial3D` with sRGB vertex colours and roughness
@@ -327,6 +327,18 @@ impl TerrierView {
             bridge.view_level() as f32 + CUT_HEIGHT
         } else {
             bridge.sim().world().size().y as f32
+        }
+    }
+
+    /// How high the level cut lets a tree standing on `base`, `height` levels tall, be drawn
+    /// (`mesher::tree_clip`): -INF when it is hidden, INF when it is whole, else the cut's height.
+    #[func]
+    fn tree_clip(&self, base: Vector3i, height: i32) -> f32 {
+        let level = self.level_mode.then(|| self.sim.bind().view_level());
+        match mesher::tree_clip(base.y, height, level) {
+            TreeClip::Hidden => f32::NEG_INFINITY,
+            TreeClip::Whole => f32::INFINITY,
+            TreeClip::At(y) => y,
         }
     }
 

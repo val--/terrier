@@ -505,6 +505,16 @@ impl TerrierSim {
             .collect()
     }
 
+    /// The way a felled tree on `base`, `height` levels tall, falls in 3D (`fall_direction`)
+    /// from `away` (away from the dwarf who felled it): a unit horizontal Vector3i, zero when no
+    /// way is open.
+    #[func]
+    fn tree_fall(&self, base: Vector3i, height: i32, away: Vector3) -> Vector3i {
+        let base = Pos::new(base.x, base.y, base.z);
+        fall_direction(self.sim.world(), base, height, [away.x, away.z])
+            .map_or(Vector3i::ZERO, dir_vector)
+    }
+
     /// Changes whenever items appear, move or go, or the stockpile changes.
     #[func]
     fn items_version(&self) -> i64 {
@@ -1050,6 +1060,31 @@ fn side_offsets(feet: &[[f32; 3]], heading: &[[f32; 2]]) -> Vec<[f32; 2]> {
         .collect()
 }
 
+/// Which way a felled tree on `base`, `height` levels tall, falls (main.gd tips its prop over that
+/// way): the side `away` (x, z) points to most, else the two across it, the nearer to `away`
+/// first; never back towards the dwarf who felled it. A side is open when no block stands where
+/// the tree sweeps through and comes to rest: a band three cells wide, `k` = 1 to `height` - 1
+/// cells out, from its base's level up `height` - 1 - `k` levels (at most). `None` when no side is
+/// open: it sinks where it stands.
+fn fall_direction(world: &World, base: Pos, height: i32, away: [f32; 2]) -> Option<Dir> {
+    let along = |d: Dir| {
+        let (dx, dz) = d.delta();
+        dx as f32 * away[0] + dz as f32 * away[1]
+    };
+    let mut sides = Dir::ALL;
+    sides.sort_by(|a, b| along(*b).total_cmp(&along(*a)));
+    let open = |d: Dir| {
+        let (dx, dz) = d.delta();
+        (1..height).all(|k| {
+            (-1..=1).all(|s| {
+                (0..height - k)
+                    .all(|j| world.is_air(base.offset(dx * k + dz * s, j, dz * k + dx * s)))
+            })
+        })
+    };
+    sides[..3].iter().copied().find(|&d| open(d))
+}
+
 /// The horizontal direction of a unit vector, if it is one.
 fn vector_dir(v: Vector3i) -> Option<Dir> {
     Dir::ALL
@@ -1147,6 +1182,51 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A felled tree falls away from the dwarf when nothing stands in its way; a block in its
+    /// band (beside it too) turns it to a side across, the open one; with both sides across shut
+    /// too it sinks in place, never falling back on the dwarf. A block over its sweep (k cells
+    /// out, height - k levels up or higher) is no obstacle.
+    #[test]
+    fn a_felled_tree_falls_where_no_block_stands() {
+        let base = Pos::new(8, 2, 8);
+        let ground = || {
+            let mut w = World::new(Pos::new(16, 10, 16));
+            for z in 0..16 {
+                for x in 0..16 {
+                    w.set(Pos::new(x, 1, z), BlockKind::Dirt);
+                }
+            }
+            w
+        };
+        let east = [1.0, 0.2];
+        for h in terrier_sim::TREE_HEIGHTS {
+            let mut w = ground();
+            assert_eq!(fall_direction(&w, base, h, east), Some(Dir::PlusX));
+            assert_eq!(fall_direction(&w, base, h, [-0.1, -1.0]), Some(Dir::MinusZ));
+            w.set(base.offset(1, h - 1, 0), BlockKind::Rock);
+            w.set(base.offset(h - 1, 1, 1), BlockKind::Rock);
+            assert_eq!(
+                fall_direction(&w, base, h, east),
+                Some(Dir::PlusX),
+                "over its sweep"
+            );
+            w.set(base.offset(h - 1, 0, -1), BlockKind::Rock);
+            assert_eq!(
+                fall_direction(&w, base, h, east),
+                Some(Dir::PlusZ),
+                "beside its band"
+            );
+            w.set(base.offset(0, h - 2, 1), BlockKind::Rock);
+            assert_eq!(fall_direction(&w, base, h, east), Some(Dir::MinusZ));
+            w.set(base.offset(-1, 0, -2), BlockKind::Rock);
+            assert_eq!(
+                fall_direction(&w, base, h, east),
+                None,
+                "never back on the dwarf"
+            );
+        }
+    }
 
     #[test]
     fn the_hover_names_every_dwarf_on_the_cell() {

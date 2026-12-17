@@ -10,6 +10,14 @@ extends RefCounted
 ## stopped, the stone stacked and the dwarf next to the trees seen two levels up, under the
 ## crowns (48l plain, 48m lively). Fails without such a square, a cell for the stockpile, the
 ## stone stacked or the dwarf chopping.
+## Shots 49, the same in 3D: the square whole (49a), then cut by the level at LEVEL (through the
+## trunks: their cut faces, no crown), one and two levels up (through the crowns of the 3- and
+## 4-level trees) and four up (above them all), 49b to 49e; fails unless the trees are all hidden
+## a level under LEVEL, and from LEVEL up show, each cut at the level's cut height unless its top
+## is on the level or under it (whole). The dwarf's walk to the tree he fells, followed (49f,
+## a sheet; his cells beside a trunk printed), then chopping, time stopped, seen whole (49g) and
+## from behind the tree (49h: his see-through silhouette); last, the map-first layout's small
+## inset at the default zoom on the square (49i).
 
 const ShotKit := preload("res://shots/kit.gd")
 const FAST := 4.0
@@ -21,6 +29,11 @@ const UPS := [0, 1, 2, 3, 4]
 const FACE := Vector3i(22, LEVEL, 21)
 const SIDE := 5
 const ZOOM := 5.0
+## The 3D view's height (metres) on the square.
+const ZOOM_3D := 12.0
+## The walk sheet: a frame each WALK_DT seconds of game time, at most WALK_FRAMES.
+const WALK_DT := 0.35
+const WALK_FRAMES := 12
 
 var kit: ShotKit
 var main: Node3D
@@ -49,9 +62,9 @@ func run() -> bool:
 		return kit.fail("tree shots: no %d x %d square with 3 trees or more on level %d" % [SIDE, SIDE, LEVEL])
 	print("trees_square from=%s trees=%s heights=%s" % [grove.from, grove.trees,
 		grove.trees.map(func(t): return trees[t])])
-	if not await _map(grove):
+	if not await _map(grove) or not await _cut(grove):
 		return false
-	return await _dwarf_and_stone(grove.trees, trees)
+	return await _dwarf_and_stone(grove.trees, trees) and await _inset(grove)
 
 
 ## The grove on the map, level by level, plain then lively, and with the scanlines.
@@ -75,6 +88,65 @@ func _map(grove: Dictionary) -> bool:
 	await kit.shot("48k_trees_up2_scanlines")
 	main.slice.scanlines = false
 	main.slice.lively = false
+	return true
+
+
+## The square in 3D, whole then cut by the level, through the trunks, the crowns and above.
+func _cut(grove: Dictionary) -> bool:
+	main.set_view_2d(false)
+	main.rig.follow = null
+	var centre := Vector2(grove.from) + Vector2(SIDE, SIDE) / 2.0
+	main.rig.position = Vector3(centre.x, LEVEL + 1, centre.y)
+	main.rig.set_zoom(ZOOM_3D)
+	main.sim.set_view_level(LEVEL)
+	await kit.seconds(0.4)
+	await kit.shot("49a_trees_3d_whole")
+	main.set_level_cut(true)
+	main.sim.set_view_level(LEVEL - 1)
+	main._on_level_changed()
+	await kit.seconds(0.2)
+	var props := _props(grove.trees)
+	if props.any(func(p): return p.visible):
+		return kit.fail("tree shots: a tree of the square shows with the level under its foot")
+	for shot in [["49b_trees_cut_trunks", 0], ["49c_trees_cut_up1", 1], ["49d_trees_cut_crowns_up2", 2],
+			["49e_trees_cut_above_up4", 4]]:
+		main.sim.set_view_level(LEVEL + shot[1])
+		main._on_level_changed()
+		await kit.seconds(0.4)
+		var level: int = LEVEL + shot[1]
+		for p in props:  # cut at the level's cut height unless its top is on the level or under
+			var whole: bool = LEVEL + p.get_meta("height") - 1 <= level
+			var cut: float = p.get_child(0).get_instance_shader_parameter("cut_y")
+			if not p.visible or (cut < 1e8) == whole or (not whole and absf(cut - level - 0.999) > 1e-4):
+				return kit.fail("tree shots: the tree at %s, %d tall, drawn up to %.3f at level %d" % [
+					p.position, p.get_meta("height"), cut, level])
+		await kit.shot(shot[0])
+	main.set_level_cut(false)
+	main.sim.set_view_level(LEVEL)
+	main.set_view_2d(true)
+	return true
+
+
+## The tree props standing on `cells` (x, z) at LEVEL.
+func _props(cells: Array) -> Array:
+	return main.get_node("Props").get_children().filter(func(p):
+		return p.has_meta("height") and int(p.position.y) == LEVEL \
+			and cells.has(Vector2i(floori(p.position.x), floori(p.position.z))))
+
+
+## The map-first layout's small inset on the square, at its default zoom.
+func _inset(grove: Dictionary) -> bool:
+	main.map_first = true
+	main.set_view_2d(true)
+	_look_at(Vector2(grove.from) + Vector2(SIDE, SIDE) / 2.0)
+	main.set_inset(main.INSET_SMALL)
+	main.sim.set_view_level(LEVEL)
+	main._on_level_changed()
+	await kit.seconds(1.0)
+	print("trees_inset zoom=%.1f" % main.rig.camera.size)
+	await kit.shot("49i_trees_map_first_inset")
+	main.set_inset(main.INSET_HIDDEN)
+	main.map_first = false
 	return true
 
 
@@ -135,10 +207,34 @@ func _dwarf_and_stone(grove: Array, trees: Dictionary) -> bool:
 	if not error.is_empty():
 		return kit.fail("tree shots: fell at %s refused: %s" % [other, error])
 	main._refresh_markers()
-	if not await _until(func(): return main.sim.dwarf_activity(0) == "digging", 60.0):
+	if not await _walk(trees):
 		return kit.fail("tree shots: the dwarf did not start chopping in 60 s")
 	Engine.time_scale = 0.0
-	print("trees_dwarf cell=%s pile=%s fell=%s" % [main.sim.dwarf_cell(0), pile, other])
+	var at: Vector3i = main.sim.dwarf_cell(0)
+	print("trees_dwarf cell=%s pile=%s fell=%s" % [at, pile, other])
+	main.set_view_2d(false)
+	main.rig.follow = null
+	main.rig.position = main.sim.dwarf_position(0)
+	main.rig.set_zoom(ZOOM_3D * 0.75)
+	await _frames(5)
+	await kit.shot("49g_trees_chopping_3d")
+	var behind := Vector2(other.x + 0.5 - (at.x + 0.5), other.y + 0.5 - (at.z + 0.5))
+	var yaw: float = main.rig._yaw
+	# Of the game's four views (-45 + 90k degrees), one with the camera on the tree's side, not
+	# the one of 49g when another does as well (a tree beside him has two).
+	var best := yaw
+	var best_dot := -INF
+	for k in 4:
+		var y := -45.0 + 90.0 * k
+		var dot := Vector2(sin(deg_to_rad(y)), cos(deg_to_rad(y))).dot(behind)
+		if dot > best_dot + 1e-3 or (dot > best_dot - 1e-3 and is_equal_approx(fposmod(best - yaw, 360.0), 0.0)):
+			best = y
+			best_dot = dot
+	main.rig._set_yaw(best)
+	await _frames(5)
+	await kit.shot("49h_trees_dwarf_behind_tree")
+	main.rig._set_yaw(yaw)
+	main.set_view_2d(true)
 	main.sim.set_view_level(LEVEL + 2)
 	await _frames(5)
 	await kit.shot("48l_trees_dwarf_stone_up2_plain")
@@ -147,6 +243,37 @@ func _dwarf_and_stone(grove: Array, trees: Dictionary) -> bool:
 	await kit.shot("48m_trees_dwarf_stone_up2_lively")
 	main.slice.lively = false
 	Engine.time_scale = 1.0
+	return true
+
+
+## The dwarf's walk to the tree he is to fell, in 3D, the view on him: a frame each WALK_DT s of
+## game time (the sheet 49f); his cells beside a trunk (of `trees`) printed. False unless he
+## starts chopping within 60 s.
+func _walk(trees: Dictionary) -> bool:
+	main.set_view_2d(false)
+	main.rig.set_zoom(ZOOM_3D * 0.75)
+	var frames: Array[Image] = []
+	var beside := {}
+	var clock := 0.0
+	var start := Time.get_ticks_msec()
+	while main.sim.dwarf_activity(0) != "digging":
+		if Time.get_ticks_msec() - start > 60000:
+			return false
+		await kit.node.get_tree().process_frame
+		clock += kit.node.get_process_delta_time()
+		main.rig.position = main.sim.dwarf_position(0)
+		var cell: Vector3i = main.sim.dwarf_cell(0)
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			if trees.has(Vector2i(cell.x, cell.z) + d) and cell.y == LEVEL:
+				beside[cell] = true
+		if clock >= WALK_DT * frames.size() and frames.size() < WALK_FRAMES:
+			await RenderingServer.frame_post_draw
+			var image := kit.node.get_viewport().get_texture().get_image()
+			var size := image.get_size()
+			frames.append(image.get_region(Rect2i(size / 2 - Vector2i(240, 180), Vector2i(480, 360))))
+	print("trees_walk frames=%d cells_beside_a_trunk=%s" % [frames.size(), beside.keys()])
+	if not frames.is_empty():
+		kit.save_sheet("49f_trees_walk", frames, -1)
 	return true
 
 

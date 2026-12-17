@@ -9,13 +9,26 @@ class_name Props
 const ROUND_SEGMENTS := 16
 const SPHERE_RINGS := 8
 
+## A tree's cut faces (tree.gdshader): pale wood in the trunk (a log's end), dark in the crown.
+const TRUNK_CAP := Color("e8cf9c")
+const LEAVES_CAP := Color("2c5a2e")
+## How deep a felled tree's crown may sink into the ground where it comes to rest (rest_angle):
+## its leaves give, so it lies a little further over than its round crown alone would let it.
+const FELL_SINK := 0.15
+
 static var _meshes := {}
+## The trees' materials (tree.gdshader), one per colour, for main.gd to set the level and the
+## depth fade on (fade_trees).
+static var _tree_materials: Array[ShaderMaterial] = []
+static var _tree_shader := preload("res://tree.gdshader")
 
 
 ## One shared mesh per shape, size and colour. `dims`: (radius, height) for sphere, cone and
-## cylinder, the box size for box.
-static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3) -> MeshInstance3D:
-	var key := "%s %s %s" % [kind, dims, color.to_html()]
+## cylinder (z: a cylinder's top radius, when not 0), the box size for box. With a `cap` colour,
+## a tree's part, cut by the level (tree.gdshader).
+static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3,
+		cap := Color.TRANSPARENT) -> MeshInstance3D:
+	var key := "%s %s %s %s" % [kind, dims, color.to_html(), cap.to_html()]
 	if not _meshes.has(key):
 		var mesh: PrimitiveMesh
 		match kind:
@@ -27,7 +40,7 @@ static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3) -> Me
 				mesh.rings = SPHERE_RINGS
 			"cone", "cylinder":
 				mesh = CylinderMesh.new()
-				mesh.top_radius = 0.0 if kind == "cone" else dims.x
+				mesh.top_radius = 0.0 if kind == "cone" else (dims.z if dims.z > 0.0 else dims.x)
 				mesh.bottom_radius = dims.x
 				mesh.height = dims.y
 				mesh.radial_segments = ROUND_SEGMENTS
@@ -37,10 +50,18 @@ static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3) -> Me
 				mesh.size = dims
 			_:
 				assert(false, "unknown prop part %s" % kind)
-		var m := StandardMaterial3D.new()
-		m.albedo_color = color
-		m.roughness = 0.85
-		mesh.material = m
+		if cap.a > 0.0:
+			var t := ShaderMaterial.new()
+			t.shader = _tree_shader
+			t.set_shader_parameter("albedo", color)
+			t.set_shader_parameter("cap", cap)
+			_tree_materials.append(t)
+			mesh.material = t
+		else:
+			var m := StandardMaterial3D.new()
+			m.albedo_color = color
+			m.roughness = 0.85
+			mesh.material = m
 		_meshes[key] = mesh
 	var node := MeshInstance3D.new()
 	node.mesh = _meshes[key]
@@ -48,17 +69,67 @@ static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3) -> Me
 	return node
 
 
-static func tree(variant: int) -> Node3D:
+## A tree `height` levels (metres) tall, its foot at the origin: a trunk 0.26 to 0.3 m across at
+## its foot, narrowing up, under a crown that fills about the 3x3 cells around it on its top two
+## levels (World::crown), from about `height` - 1.95 m up to its top. Its look (even `variant`: a round
+## crown of leaves; odd: a conifer, cones narrowing up) and turn come from `variant`.
+static func tree(variant: int, height: int) -> Node3D:
 	var root := Node3D.new()
-	root.add_child(_part("cylinder", Vector3(0.09, 0.6, 0), Color("7a5236"), Vector3(0, 0.3, 0)))
+	var h := float(height)
 	if variant % 2 == 0:
-		root.add_child(_part("sphere", Vector3(0.42, 0.8, 0), Color("4f9a43"), Vector3(0, 0.95, 0)))
-		root.add_child(_part("sphere", Vector3(0.26, 0.5, 0), Color("5fae4e"), Vector3(0.18, 1.28, 0.08)))
+		root.add_child(_part("cylinder", Vector3(0.15, h - 0.6, 0.09), Color("7a5236"),
+			Vector3(0, (h - 0.6) / 2.0, 0), TRUNK_CAP))
+		root.add_child(_part("sphere", Vector3(1.3, 1.5, 0), Color("4f9a43"),
+			Vector3(0, h - 1.05, 0), LEAVES_CAP))
+		root.add_child(_part("sphere", Vector3(0.8, 0.9, 0), Color("5fae4e"),
+			Vector3(0.25, h - 0.5, 0.15), LEAVES_CAP))
+		root.add_child(_part("sphere", Vector3(0.65, 0.8, 0), Color("5fae4e"),
+			Vector3(-0.6, h - 1.25, -0.45), LEAVES_CAP))
 	else:
-		root.add_child(_part("cone", Vector3(0.42, 0.7, 0), Color("3f7f4a"), Vector3(0, 0.8, 0)))
-		root.add_child(_part("cone", Vector3(0.32, 0.6, 0), Color("4a8f55"), Vector3(0, 1.15, 0)))
-	root.rotation.y = variant * 1.3
+		root.add_child(_part("cylinder", Vector3(0.13, h - 0.4, 0.06), Color("7a5236"),
+			Vector3(0, (h - 0.4) / 2.0, 0), TRUNK_CAP))
+		root.add_child(_part("cone", Vector3(1.25, 1.1, 0), Color("3f7f4a"),
+			Vector3(0, h - 1.4, 0), LEAVES_CAP))
+		root.add_child(_part("cone", Vector3(0.95, 1.0, 0), Color("4a8f55"),
+			Vector3(0, h - 0.95, 0), LEAVES_CAP))
+		root.add_child(_part("cone", Vector3(0.55, 0.85, 0), Color("57a063"),
+			Vector3(0, h - 0.45, 0), LEAVES_CAP))
+	root.rotation.y = fmod(variant * 1.3, TAU)
 	return root
+
+
+## How far (radians from upright) a felled tree tips before its crown rests on the ground, its
+## leaves sunk FELL_SINK: the lowest point of its widest crown part (the round crown's main
+## ball, the conifer's lowest cone's rim) meets the ground there.
+static func rest_angle(variant: int, height: int) -> float:
+	var h := float(height)
+	var lowest := func(a: float) -> float:
+		if variant % 2 == 0:  # the ball: centre h - 1.05, radius 1.3 across, 0.75 up
+			return (h - 1.05) * cos(a) - sqrt(pow(1.3 * sin(a), 2) + pow(0.75 * cos(a), 2))
+		return (h - 1.95) * cos(a) - 1.25 * sin(a)  # the lowest cone's rim
+	var lo := 0.0
+	var hi := PI / 2.0
+	for i in 24:
+		var mid := (lo + hi) / 2.0
+		if lowest.call(mid) > -FELL_SINK:
+			lo = mid
+		else:
+			hi = mid
+	return lo
+
+
+## How far out from its foot a fallen tree's crown lies (its middle), tipped `angle`.
+static func crown_reach(height: int, angle: float) -> float:
+	return (height - 1.2) * sin(angle)
+
+
+## The level cut's level (-INF: no cut) and the depth fade's factors (`fades`, one, two and three
+## levels down: linear colours) on every tree material (tree.gdshader).
+static func fade_trees(level: float, fades: Array) -> void:
+	for m in _tree_materials:
+		m.set_shader_parameter("level", maxf(level, -1e9))
+		for i in 3:
+			m.set_shader_parameter("fade%d" % (i + 1), Vector3(fades[i].r, fades[i].g, fades[i].b))
 
 
 static func boulder(variant: int) -> Node3D:

@@ -183,6 +183,10 @@ Arbres hauts, 17 décembre 2026 :
   ordres sont dessinés par-dessus les feuilles : retrouver un nain compte plus qu'elles.
 - Creuser le bloc sous un arbre est refusé (« abattre l'arbre d'abord ») ; à côté du tronc, on
   creuse comme partout.
+- 3D : l'arbre fait 3 ou 4 m, deux allures (feuillu rond, conifère). La coupe de niveau le
+  tranche comme le terrain : rien au-dessus de la coupe, tronc et couronne coupés montrent leur
+  coupe, un arbre dont le pied est au-dessus du niveau disparaît. Abattu, il tombe loin du nain,
+  ou sur un côté libre, jamais à travers le terrain.
 
 ## Questions ouvertes
 

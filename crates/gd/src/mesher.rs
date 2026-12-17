@@ -33,6 +33,29 @@ pub struct MeshData {
 /// exactly 1 the caps would lie in the plane of the cut blocks' own tops and fight with them.
 pub const CUT_HEIGHT: f32 = 0.999;
 
+/// How the level cut draws a tree.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TreeClip {
+    /// Not at all: it stands above the shown level.
+    Hidden,
+    /// Whole: its top cell is on the shown level or under it.
+    Whole,
+    /// Up to this height (the level's cut): above it, nothing of the tree (main.gd,
+    /// tree.gdshader); its trunk and crown show their cut faces there.
+    At(f32),
+}
+
+/// The cut rule of a tree on `base` (its trunk's foot), `height` levels tall, at the shown level
+/// `level` (`None`: the whole world shows): like terrain, its cells on the shown level and under
+/// it show, cut `CUT_HEIGHT` into the shown level, and those above it do not.
+pub fn tree_clip(base: i32, height: i32, level: Option<i32>) -> TreeClip {
+    match level {
+        Some(level) if base > level => TreeClip::Hidden,
+        Some(level) if base + height - 1 > level => TreeClip::At(level as f32 + CUT_HEIGHT),
+        _ => TreeClip::Whole,
+    }
+}
+
 /// (normal, u, v) with u x v = normal, so (o, o+u, o+u+v, o+v) is counter-clockwise from outside.
 const FACES: [([i32; 3], [i32; 3], [i32; 3]); 6] = [
     ([1, 0, 0], [0, 1, 0], [0, 0, 1]),
@@ -1766,5 +1789,50 @@ mod tests {
         w.set(Pos::new(5, 5, 1), BlockKind::Rock);
         assert!(!deep_openings(&w, 5).iter().any(|o| o.x == 5.5));
         assert!(deep_openings(&w, 0).is_empty() && deep_openings(&w, 16).is_empty());
+    }
+
+    /// The cut rule of a tree's cells is terrain's: at every shown level, each trunk and crown
+    /// cell of a tree shows exactly when it lies on that level or under it, cut `CUT_HEIGHT`
+    /// into the level (the clip height is over every shown cell's floor and under every hidden
+    /// one's); a tree standing above the level is hidden whole, one whose top is on the level or
+    /// under it is whole, and the whole world shows every tree whole.
+    #[test]
+    fn a_level_cuts_a_tree_like_terrain() {
+        for h in terrier_sim::TREE_HEIGHTS {
+            let base = (1..15)
+                .map(|x| Pos::new(x, 5, 8))
+                .find(|&p| terrier_sim::tree_height(p) == h)
+                .expect("both heights along a row");
+            let mut w = world_with(&[base.offset(0, -1, 0)]);
+            w.add_object(terrier_sim::ObjectKind::Tree, base);
+            let trunk = (0..h).map(|k| base.offset(0, k, 0));
+            assert!(trunk.clone().all(|c| w.trunk_at(c) == Some(base)));
+            let cells: Vec<Pos> = trunk.chain(w.crown(base)).collect();
+            assert_eq!(
+                cells.len() as i32,
+                h + 2 * 8,
+                "the crown fills 3x3 on two levels"
+            );
+            assert_eq!(tree_clip(base.y, h, None), TreeClip::Whole);
+            for level in 0..16 {
+                let clip = tree_clip(base.y, h, Some(level));
+                let expected = if level < base.y {
+                    TreeClip::Hidden
+                } else if level >= base.y + h - 1 {
+                    TreeClip::Whole
+                } else {
+                    TreeClip::At(level as f32 + CUT_HEIGHT)
+                };
+                assert_eq!(clip, expected, "height {h}, level {level}");
+                for &c in &cells {
+                    let shown = match clip {
+                        TreeClip::Hidden => false,
+                        TreeClip::Whole => true,
+                        TreeClip::At(y) => (c.y as f32) < y,
+                    };
+                    assert_eq!(shown, c.y <= level, "cell {c:?}, height {h}, level {level}");
+                }
+            }
+        }
     }
 }

@@ -286,6 +286,12 @@ The view glides to the level's height on every change. PgUp / PgDn (T / G) step 
 world the first press only turns the cut on at the current level. In follow mode (F) the level
 follows the dwarf; changing it by hand turns follow off.
 
+- Trees are cut like terrain (`mesher::tree_clip`, `TerrierView.tree_clip`, `tree.gdshader`): a
+  tree standing above the level is hidden, one whose top is on the level or under it shows whole,
+  and of the others nothing above the cut is drawn; through the cut, a trunk shows its section in
+  pale wood and a crown its inside in dark green (each part's back faces, lit as a flat top). So
+  at a tree's own level only its trunk's foot shows, cut about 1 m up, and from two levels up the
+  4-level trees show the lower half of their crowns.
 - The cut is at `l + 0.999` (`mesher::CUT_HEIGHT`): the walls stand full height, as tall as the
   dwarves (just under 1: at exactly 1 the caps fought with the cut blocks' own tops). From the
   isometric camera a wall hides the floor behind it (all of a one-wide tunnel's floor); what it
@@ -337,9 +343,10 @@ step also cooled (less red and green), walls going from step to step (`cut_style
 and its constants, which the shader gets as uniforms). It only ever darkens: every factor is at
 most 1, and the specular reflection fades with it (left alone, the sky's reflection lifted the
 darkened floors into a pale haze, which is why the first version's fade, which also greyed the
-colours, read lighter than the floor). Trees and boulders fade with the floor they stand on: an
+colours, read lighter than the floor). Boulders fade with the floor they stand on: an
 overlay material multiplying what is drawn by the same factor (`main.gd` `_apply_cut`; the dwarf
-does not, his model is left alone). Each hollow (open cells side by side whose bottom is under
+does not, his model is left alone). Trees fade in their shader by height, as terrain does, each
+part as deep as it is (`tree.gdshader`, the factors from `TerrierView.depth_fade_color`). Each hollow (open cells side by side whose bottom is under
 the level's floor) at least three levels deep, counted from the level, gets one depth badge,
 `↓3`, over its deepest cell nearest the middle of its deepest cells (`mesher::deep_openings`):
 white on a dark backing, drawn over everything. One and two levels down read by the fade's steps
@@ -673,13 +680,18 @@ close up and at the default zoom, and on the map (`45a`, `45c`, `45b`); a stockp
 dwarf carrying a log, from two sides and on the map (`46a`, `46c`, `46b`), then stones and logs
 stacked on separate cells, on the map, in 3D and on the lively map (`47a` to `47c`). It fails
 unless the readout counts the trees and the release orders them, a hit throws chips, the tree
-tips over away from the dwarf and goes, three logs lie per tree felled with one drawn each in
+tips over as planned (away from the dwarf or to an open side, as far as its crown lets it) and
+goes, three logs lie per tree felled with one drawn each in
 3D, he carries a log and every item ends up stacked. `--trees-only` runs only the trees several
 levels tall (`shots/trees.gd`, `48*.png`, in no other run): the 5 by 5 square with the most trees
 of the dwarf's level seen from it, one, two, three and four levels up (through trunks and
 crowns, then above them), plain and lively (`48a` to `48j`, the legend on `48c`), two up with
 scanlines (`48k`), then a stone stacked next to one of them and the dwarf chopping another,
-time stopped, from two levels up under the crowns (`48l` plain, `48m` lively). The run fails
+time stopped, from two levels up under the crowns (`48l` plain, `48m` lively). In 3D (`49*`):
+the square whole, then cut at its level (through the trunks), one, two and four levels up
+(through the crowns, above them) (`49a` to `49e`), the dwarf's walk to the tree followed (a
+sheet, `49f`), him chopping (`49g`) and seen from behind the tree, as a silhouette (`49h`), and
+the map-first layout's small inset on the square at its default zoom (`49i`). The run fails
 when an effect does not happen:
 
 ```sh
@@ -1520,7 +1532,10 @@ Not in the sim yet. The two parts have different owners:
   nothing new is saved. Its trunk fills its base and the cells above it to its top, one cell
   wide (`World::trunk_at`); its crown the 8 cells around the trunk on its top two levels
   (`CROWN_LEVELS`), where the world is air and no trunk stands (`World::crown`: terrain and other
-  trunks win, and a block dug there joins it). Both are derived, never stored. The base blocks
+  trunks win, and a block dug there joins it). Both are derived, never stored. In 3D
+  (`props.gd`) a tree is as many metres tall, its trunk 0.26 to 0.3 m across at its foot, its
+  crown about 2.6 m across from about 1.9 m under its top: a round crown of leaves or a conifer
+  narrowing up, by `tree_variant`, as is its turn. The base blocks
   walking as an object always has (`World::is_standable`); above it a trunk cell is open air
   over open air, never ground, so no walk, stop, chat, haul drop or falling item ever reaches it:
   no rule of its own is needed (`Watch` in `tests/scenarios.rs` checks every tick that no dwarf
@@ -1545,8 +1560,12 @@ Not in the sim yet. The two parts have different owners:
   cell (`TickReport.felled`), where a dwarf can always walk;
   no block changes, so felling never traps anybody and runs no trap check. The hover line says
   `felling a tree (priority 4, the nearest: 3 blocks)` or `going to fell a tree (…)`. In 3D the
-  order's marker is an orange sleeve around the trunk, and the tree's prop tips over away from
-  the dwarf, lies a moment and goes (`main.gd` `_fell_prop`); the hits throw chips of pale wood
+  order's marker is an orange sleeve around the trunk, up its bare part in its own cell, and the
+  tree's prop tips over away from the dwarf, or to the open side across when a block stands where
+  it would sweep or land (`TerrierSim.tree_fall`: never through terrain, never back on him; with
+  no side open it sinks into its foot), in 0.6 s, until its crown rests on the ground
+  (`Props.rest_angle`: 45 to 68 degrees from upright, by look and height), lies a moment and
+  goes (`main.gd` `_fell_prop`); the hits throw chips of pale wood
   and bark to both sides of the trunk, with no crack box, and its crown raises dust where it
   lands (`dig_feel.gd`); on the map
   each hit flashes its cell as a dig does. No regrowth, stumps or species yet, and nothing uses

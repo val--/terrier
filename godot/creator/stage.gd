@@ -80,8 +80,8 @@ func _ready() -> void:
 		_props[kind].visible = false
 		add_child(_props[kind])
 	# Scale references, as the game places them (props.gd).
-	for spec in [[Vector3(3, 0, -2), 0], [Vector3(-4, 0, 3), 1], [Vector3(-3, 0, -4), 2]]:
-		var tree := Props.tree(spec[1])
+	for spec in [[Vector3(3, 0, -2), 0, 4], [Vector3(-4, 0, 3), 1, 3], [Vector3(-3, 0, -4), 2, 3]]:
+		var tree := Props.tree(spec[1], spec[2])
 		tree.position = spec[0]
 		add_child(tree)
 	var boulder := Props.boulder(1)
