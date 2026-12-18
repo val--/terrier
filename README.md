@@ -865,7 +865,10 @@ colour (`TerrierSlice.dwarf_color`, as his see-through silhouette), keeps him ea
 zoomed out and tells the dwarves apart (`shots/carry_ring.gd`, `--carry-ring-only`). Needs
 have their own shots (`shots/needs.gd`, `52*.png` to `55*.png`, `--needs-only`, in no other run):
 the starting food in 3D and on the map, a dwarf eating, one asleep in 3D and on both maps, then
-hovered with the journal's lines.
+hovered with the journal's lines. A dwarf hurrying (see "Rules in this version") plays the walk
+clip faster, as fast as his shorter step, and leans forward a little (`HURRY_LEAN`); the 2D map's
+lively glide follows the shorter step too. Its shot is a sheet of a hurried walk beside an amble
+(`shots/pace.gd`, `57_paces_walk_sheet.png`, `--pace-only`, in no other run).
 
 Dwarves never stop on one cell (see "Rules in this version"), but they walk through each other.
 When two or more share a cell, pass through the same cell or swap two cells, each is drawn about
@@ -927,7 +930,8 @@ kept untouched):
   0.615 and 0.966 model heights per second), the climbs' length, root path and planted spans, and
   the dwarf height the clips were built for (the view asserts it matches). The view plays each
   walk clip at the move's horizontal speed divided by its ground speed, so the feet do not slide:
-  `walk` about 3.1x, `ramp_up` 1.18x (1.2 s per move), `ramp_down` 1.5x (0.6 s per move).
+  `walk` about 3.1x (5x hurrying), `ramp_up` 1.18x (1.2 s per move), `ramp_down` 1.8x (0.5 s per
+  move).
 
 To rebuild after changing the script (Blender 5.3.1, headless only, installed user-level as
 `~/.local/opt/blender-5.3.1` with `blender` linked from `~/.local/bin`; the official Linux tarball
@@ -1524,7 +1528,15 @@ Not in the sim yet. The two parts have different owners:
 ## Rules in this version
 
 - 10 ticks per second. Moves go to one of the 4 neighbouring cells. Walking on the level takes 8
-  ticks per block (1.25 blocks per second).
+  ticks per block (1.25 blocks per second), or 5 hurrying (2 blocks per second, `Pace` in
+  `path.rs`, chosen in `sim/pace.rs`). A dwarf hurries on his way to the work spot of an order
+  (dig, dig down, ramp, fell), to an item he goes to haul, empty-handed, or to eat with his hunger
+  urgent; he walks carrying an item, going to sleep, going to eat when only hungry, in his free
+  time (wander, chat, rest, stepping aside), and whenever he is tired (sleep below its low mark).
+  The pace is chosen as each step starts, from why he walks and how he is then: a hauler who picks
+  up his item walks from his next step on. `Sim::set_fast_walk(false)` (a test switch) walks
+  every step as before (a ramp down in 6 ticks too): a test checks that the scripted games then
+  end as recorded before.
 - Ramps are blocks (Dwarf Fortress style): a wedge of grass, dirt or rock rising towards one of
   the 4 directions, resting on a full block. A dwarf stands in the ramp's cell, on its slope
   (feet half a block up at the centre). Generation puts them on one-block steps of the ground,
@@ -1536,9 +1548,11 @@ Not in the sim yet. The two parts have different owners:
   cell its neighbours could reach without it (a ramp's sides are walls). Seed 42: 346 ramps, 128
   of them rock (471 and 191 before this thinning); the tests check that every column reachable
   without ramps still is with them.
-- Moves and their cost in ticks: walk 8; onto or off a ramp going up 12, going down 6 (each is
-  half a block of rise, so walking up a ramp row is 2 moves: 0.83 blocks per second up, 1.67
-  down, 1.25 on the level); climb up a one-block step without a ramp 20, climb down one 12. Climbs need open floor on both sides and headroom. Rises or drops
+- Moves and their ticks: walk 8 (5 hurrying); onto or off a ramp going up 12, going down 5, at
+  either pace (each is half a block of rise, so walking up a ramp row is 2 moves: 0.83 blocks per
+  second up, 2 down, 1.25 on the level); climb up a one-block step without a ramp 20, climb down
+  one 12. The path search counts each at its ticks before two paces (a ramp down 6, the same at
+  both paces), so the routes did not change with them. Climbs need open floor on both sides and headroom. Rises or drops
   of two or more are not traversable, so a one-block hole never traps a dwarf, a two-block one
   does. Every walk, work and free time, takes the cheapest route by `MoveKind::cost` (`path.rs`):
   a move's ticks, plus 32 (`CLIMB_PENALTY`, four flat steps) for a whole-block climb or drop. So
@@ -1737,8 +1751,8 @@ Not in the sim yet. The two parts have different owners:
   the free place in a stack begun (of that kind, or promised it by a hauler) nearest that item,
   else the empty cell nearest it: stacks fill up before new ones start
   (`hauled_items_top_up_a_begun_stack_before_starting_another` in `tests/haul.rs`). So digging always comes first and hauling before free time,
-  and a hauler finishes his carry before he takes a task. He carries one item at a time at
-  walking speed: he walks to the item's cell, picks it up on arrival, walks on at once to the
+  and a hauler finishes his carry before he takes a task. He carries one item at a time: he
+  hurries to the item's cell, picks it up on arrival, walks on with it at once to the
   stockpile cell and puts it on the stack on arrival. The item's cell and the stockpile cell are
   the ends of his walks, held as any walk's end (one stopped dwarf per cell); he never stops with
   the job, and he counts as a worker, so a free dwarf stopped there steps aside. Items in a

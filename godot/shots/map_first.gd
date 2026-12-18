@@ -190,14 +190,17 @@ func _split() -> bool:
 	if not await _drag_shows(SPLIT_PIT, "40f_map_first_split_drag"):
 		return false
 	var over := inset.get_center()
-	var before: int = main.sim.designated_blocks().size()
+	# The dwarves dig on meanwhile (hurrying to their blocks, they may finish one): no new block.
+	var before: Array = main.sim.designated_blocks()
 	kit.hover(over)
 	await kit.seconds(0.3)
 	_button(over, MOUSE_BUTTON_LEFT, false)
 	await kit.seconds(0.3)
-	print("map_first split drag_over_3d orders=%d->%d drag=%s hover=%s say='%s'" % [before,
-		main.sim.designated_blocks().size(), main._drag, main.hover.hit, main.message.text])
-	if main.sim.designated_blocks().size() != before or not main._drag.is_empty() or main.hover.hit:
+	var after: Array = main.sim.designated_blocks()
+	var added := after.filter(func(b): return not before.has(b))
+	print("map_first split drag_over_3d orders=%d->%d added=%d drag=%s hover=%s say='%s'" % [
+		before.size(), after.size(), added.size(), main._drag, main.hover.hit, main.message.text])
+	if not added.is_empty() or not main._drag.is_empty() or main.hover.hit:
 		return kit.fail("map-first shots: a map drag released over the 3D half gives an order or stays")
 	await kit.park_mouse()
 	kit.key(KEY_PAGEDOWN)

@@ -8,6 +8,8 @@ extends Node3D
 ## through one, is drawn a little aside (TerrierSim.dwarf_offsets), eased, so the two brush past
 ## instead of merging; the ring and the dig effects follow him there.
 ##
+## Walking plays the walk clip at the rate where its stride matches the move's speed: faster when
+## he hurries (TerrierSim.dwarf_move's `hurry`, a shorter step), leaning forward a little.
 ## Walking up or down a ramp plays the ramp_up or ramp_down clip (leaning in and pushing, or
 ## weight back and careful), at the rate where its stride matches the move's speed. Every clip
 ## is made on flat ground; foot_placement.gd then puts each foot on the ground under it (the
@@ -59,6 +61,9 @@ const CARRY := {
 const LIE_LIFT := 0.18
 const LIE_EASE := 2.5
 const SLEEP_Z_AT := Vector3(0.0, 0.75, 0.0)
+## Hurrying, he leans forward this much (radians, about the feet), eased at LEAN_EASE a second.
+const HURRY_LEAN := 0.1
+const LEAN_EASE := 1.0
 
 ## The TerrierSim, set by main.gd before this node enters the tree.
 var sim: TerrierSim
@@ -76,7 +81,8 @@ var clip_lag := 0.0
 var _player: AnimationPlayer
 var _pickaxe: Node3D
 var _activity := ""
-var _walk_rate := 1.0
+## The walk clip's ground speed in metres per clip second.
+var _walk_speed := 1.0
 ## "ramp_up" / "ramp_down" -> the clip's ground speed in metres per clip second.
 var _ramp_speed := {}
 ## Per-foot ground placement on the model's skeleton (null for the placeholder).
@@ -92,7 +98,7 @@ var _dig_impact := 0.0
 var _dig_rate := 1.0
 var _pickaxe_hide_in := -1.0
 ## The shown sim move (TerrierSim.dwarf_move), refreshed by `follow_sim`.
-var _move := {"kind": "", "progress": 0.0, "seconds": 0.0}
+var _move := {"kind": "", "progress": 0.0, "seconds": 0.0, "hurry": false}
 ## "climb_up" / "climb_down" -> {length, fps, root: [[along, up], ...] per clip frame, in blocks}.
 var _climbs := {}
 var _marker: MeshInstance3D
@@ -198,9 +204,9 @@ func _add_model(model: Node3D) -> void:
 	_feet.ground = sim.ground_height
 	skeleton.add_child(_feet)
 
-	# The walk clip is in place: play it at the rate where its planted foot moves back exactly as
-	# fast as the sim moves the dwarf forward.
-	_walk_rate = TerrierSim.walk_speed() / (clips.walk.ground_speed_heights_per_second * HEIGHT)
+	# The walk clip is in place: played at the rate where its planted foot moves back exactly as
+	# fast as the sim moves the dwarf forward (`_walk_rate`).
+	_walk_speed = clips.walk.ground_speed_heights_per_second * HEIGHT
 	_dig_length = clips.dig.length
 	_dig_impact = clips.dig.impact
 	# One loop per hit. The build script makes them equal; if the sim's interval changes, the clip
@@ -247,7 +253,11 @@ func follow_sim(side := Vector3.ZERO) -> void:
 	var activity: String = kind if climbing else sim.dwarf_activity(index)
 	if activity == "walking" and kind in RAMPS:
 		activity = kind
+	elif activity == "walking" and _move.hurry:
+		activity = "hurrying"
 	set_activity(activity)
+	var lean := HURRY_LEAN if activity == "hurrying" else 0.0
+	body.rotation.x = move_toward(body.rotation.x, lean, LEAN_EASE * get_process_delta_time())
 	if _carry != null:
 		var carried := CARRY.get(sim.dwarf_carrying(index), {}) as Dictionary
 		# Not followed last frame (the 2D map was shown): he has held it all along, no blend.
@@ -305,8 +315,9 @@ func _place_marker(climbing: bool) -> void:
 	_marker.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, normal)), ground + normal * 0.03)
 
 
-## "idle", "walking" or "digging", as reported by TerrierSim.dwarf_activity, or the shown move's
-## kind ("ramp_up", "ramp_down", "climb_up", "climb_down") while walking a ramp or climbing.
+## "idle", "walking" or "digging", as reported by TerrierSim.dwarf_activity, "hurrying" for a
+## hurried flat step, or the shown move's kind ("ramp_up", "ramp_down", "climb_up", "climb_down")
+## while walking a ramp or climbing.
 func set_activity(activity: String) -> void:
 	if activity == _activity:
 		return
@@ -315,8 +326,8 @@ func set_activity(activity: String) -> void:
 	if _player == null:
 		return
 	match activity:
-		"walking":
-			_player.play("walk", DIG_BLEND_OUT if was_digging else BLEND, _walk_rate)
+		"walking", "hurrying":
+			_player.play("walk", DIG_BLEND_OUT if was_digging else BLEND, _walk_rate())
 		"digging":
 			_player.play("dig", DIG_BLEND_IN, _dig_rate)
 			_place_dig(0.0)
@@ -362,6 +373,13 @@ func _place_dig(ahead: float) -> void:
 	var since_hit := interval - left + ahead - clip_lag
 	var at := fposmod(_dig_impact + since_hit * _dig_rate, _dig_length)
 	_player.seek(at, false)
+
+
+## Clip seconds per sim second for the shown walk: its stride at the move's speed (the amble's when
+## standing, `TerrierSim.walk_speed`).
+func _walk_rate() -> float:
+	var speed: float = 1.0 / _move.seconds if _move.seconds > 0.0 else TerrierSim.walk_speed()
+	return speed / _walk_speed
 
 
 ## Clip seconds per sim second for the shown climb: the clip spans the whole move.

@@ -141,7 +141,8 @@ Règles choisies :
   complètent avant qu'une autre commence (18 décembre 2026). Creuser passe toujours avant, le temps libre après ; un porteur
   finit son transport avant de prendre une tâche. C'est un travail à part, pas une tâche de la
   liste : la liste et ses priorités restent celles du creusage, et rien ne change sans zone.
-- Un objet à la fois, à la vitesse de marche. Les cases de ramassage et de dépôt sont les fins
+- Un objet à la fois : il presse le pas vers l'objet, marche en le portant (deux allures,
+  ci-dessous). Les cases de ramassage et de dépôt sont les fins
   de ses marches, tenues comme celles de tout marcheur ; il ne s'arrête jamais avec ce travail,
   et compte comme travailleur (un nain libre arrêté là s'écarte).
 - Une pierre déjà dans la zone n'est jamais transportée de nouveau. Sans place libre, personne
@@ -190,6 +191,19 @@ Arbres hauts, 17 décembre 2026 :
   tranche comme le terrain : rien au-dessus de la coupe, tronc et couronne coupés montrent leur
   coupe, un arbre dont le pied est au-dessus du niveau disparaît. Abattu, il tombe loin du nain,
   ou sur un côté libre, jamais à travers le terrain.
+
+Deux allures, 18 décembre 2026 :
+
+- Sur le plat, un nain marche (8 ticks par case) ou presse le pas (5 ticks). Il presse le pas
+  vers la case de travail d'un ordre (creuser, creuser vers le bas, rampes, abattage), vers un
+  objet qu'il va transporter, les mains vides, et vers la nourriture quand sa faim est urgente.
+  Il marche en portant un objet, fatigué (sommeil sous son seuil bas), sur son temps libre, pour
+  aller dormir et pour aller manger quand il n'a que faim.
+- Les pentes ne dépendent pas de l'allure : descendre une rampe prend 5 ticks, la monter 12 ;
+  les escalades ne changent pas. Les chemins ne changent pas non plus : aucun détour pour
+  profiter d'une pente rapide.
+- L'allure se décide au début de chaque pas : un nain qui ramasse un objet ralentit au pas
+  suivant.
 
 ## Questions ouvertes
 
