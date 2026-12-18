@@ -52,10 +52,10 @@ const START_MARGIN := 8.0
 const CUT_MARGIN := 0.03
 ## An item in 3D: a small grey box on the floor, one per pebble (_refresh_items).
 const PEBBLE_SIZE := Vector3(0.2, 0.13, 0.17)
-## Where a dwarf holds the item he carries: a pebble sitting on his right shoulder, where the
-## carried log rests (CARRIED_LOG_AT: its underside 0.69 m up), seen from any side (his feet at
-## the origin, facing +z).
-const CARRIED_AT := Vector3(-0.27, 0.69 + PEBBLE_SIZE.y / 2.0, 0.0)
+## Where a dwarf holds the item he carries: a pebble sitting on top of his right shoulder, as far
+## out as the carried log (CARRIED_LOG_AT) and a little behind, clear of his beard and face from
+## every side, its top under his helmet's brim (0.86 m up there) (his feet at the origin, facing +z).
+const CARRIED_AT := Vector3(-0.29, 0.72 + PEBBLE_SIZE.y / 2.0, -0.13)
 ## A log in 3D: a brown cylinder with pale cut ends, about as thick as a tree's trunk (props.gd)
 ## and two thirds of a block long, lying on the floor (_refresh_items).
 const LOG_RADIUS := 0.1

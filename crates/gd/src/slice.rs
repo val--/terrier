@@ -67,7 +67,7 @@ const THING_MIN: f32 = 0.3;
 const DWARF_FIRST: f32 = 0.7;
 const DWARF_MIN: f32 = 0.5;
 /// A stockpile cell's fill: a mauve, apart from the floors' fills, the orders' orange and the
-/// dwarves' blue; lighter than the floors' fills, so an empty zone shows, still a background.
+/// dwarves' colours; lighter than the floors' fills, so an empty zone shows, still a background.
 const STOCKPILE_BG: Rgb = [94, 60, 110];
 /// The stockpile tool's drag on the map, (fill, outline): laying out, the zone's mauve and a light
 /// mauve edge; taking out (a drag from a stockpile cell), a dark veil and a grey mauve edge.
@@ -86,14 +86,17 @@ const ORDER_FG: Rgb = [24, 10, 0];
 /// brightness (`blink`), in both looks; its rhythm is `lively::BLINK_PERIOD` and
 /// `BLINK_PLAIN_PERIOD`.
 const TAKEN_DIM: f32 = 0.45;
-/// One bright colour per dwarf, by index, repeating past the last.
+/// One bright colour per dwarf, by index, repeating past the last: apart from each other and from
+/// every other colour that means something, on the map and on the 3D view's grass (his ring):
+/// no yellow (hover, selection), orange or red (orders), white or cream (signs, boulders, the old
+/// ring), green (grass, trees) or brown (dirt, trunks, logs).
 const DWARVES: [Rgb; 6] = [
-    [255, 80, 80],
-    [80, 205, 255],
-    [255, 110, 255],
-    [255, 255, 255],
-    [255, 232, 50],
-    [150, 255, 150],
+    [70, 200, 255],  // cyan
+    [255, 90, 240],  // magenta
+    [100, 130, 255], // blue
+    [60, 250, 200],  // aquamarine
+    [175, 120, 255], // violet
+    [255, 150, 200], // pink
 ];
 
 /// The block a cell shows: its material, how many levels below the shown level it is (0 a wall
