@@ -7,8 +7,10 @@
 //! cell he can walk to, both his from the start: no other hauler counts on them (`fetching`,
 //! `room`, derived from the haulers' jobs, never stored). A place is free in a stockpile cell
 //! whose stack, with the items haulers are bringing, is under `STACK_MAX` and of the item's kind
-//! (or empty). With no free place, nobody hauls. Items in the stockpile are never hauled again;
-//! loose items lying on a stockpile cell are, like any others.
+//! (or empty) and with no loose item of another kind lying in it. The place is in a stack begun
+//! (of that kind, or promised it) if one has room, the nearest, else in the nearest empty cell:
+//! stacks fill up before new ones start. With no free place, nobody hauls. Items in the
+//! stockpile are never hauled again; loose items lying on a stockpile cell are, like any others.
 //!
 //! The hauler walks to the item's cell, picks it up as he arrives and walks on at once to the
 //! stockpile cell, where he puts it on the stack as he arrives: he never stops with his job, so
@@ -73,11 +75,15 @@ impl Sim {
     }
 
     /// How many more `kind` the stack of `cell` has room for, counting the items haulers bring
-    /// it: 0 when it is not a stockpile cell, or holds (or is promised) another kind.
+    /// it: 0 when it is not a stockpile cell, or holds (or is promised) another kind, loose or
+    /// stacked: a cell holds one kind of item.
     pub(super) fn room(&self, cell: Pos, kind: ItemKind) -> u32 {
         let Some(stack) = self.items.stack(cell) else {
             return 0;
         };
+        if self.items.other_kind_at(cell, kind) {
+            return 0;
+        }
         let bound: Vec<ItemKind> = (self.hauls())
             .filter(|h| h.to == cell)
             .map(|h| h.kind)
@@ -90,13 +96,16 @@ impl Sim {
         STACK_MAX.saturating_sub(n + bound.len() as u32)
     }
 
-    /// The stockpile cell in `region` with room for a `kind`, nearest `near` (Manhattan
-    /// distance, then cell order).
+    /// The stockpile cell in `region` with room for a `kind`: a stack begun (items of that kind
+    /// on it, or on their way to it) nearest `near`, else the empty cell nearest it (Manhattan
+    /// distance, then cell order). So stacks fill up before a new one starts.
     fn free_place(&self, kind: ItemKind, near: Pos, region: &Reach) -> Option<Pos> {
+        let begun =
+            |c: Pos| self.items.stack(c).flatten().is_some() || self.hauls().any(|h| h.to == c);
         (self.stockpile())
             .map(|(c, _)| c)
             .filter(|&c| region.contains(c) && self.room(c, kind) > 0)
-            .min_by_key(|&c| (manhattan(near, c), c))
+            .min_by_key(|&c| (!begun(c), manhattan(near, c), c))
     }
 
     /// The walk from dwarf `i`'s cell to `goal`, `None` when there is none.
@@ -261,7 +270,8 @@ impl Sim {
     /// puts it down loose on his cell (the one he leaves, in the middle of a move).
     fn give_up(&mut self, i: usize, job: HaulJob, report: &mut TickReport) -> Option<HaulJob> {
         if job.carrying {
-            self.items.add_loose(self.dwarves[i].pos, job.kind);
+            self.items
+                .drop_at(&self.world, self.dwarves[i].pos, job.kind);
             report.items_changed = true;
         }
         None
@@ -300,19 +310,22 @@ impl Sim {
                     }
                     self.dwarves[i].job = Some(Job::Haul(job));
                 }
-                None if job.carrying => self.items.add_loose(self.dwarves[i].pos, job.kind),
+                None if job.carrying => {
+                    self.items
+                        .drop_at(&self.world, self.dwarves[i].pos, job.kind);
+                }
                 None => {}
             }
             self.stops.sync(i, &self.dwarves[i]);
         }
     }
 
-    /// The loose items of `cell` fell to `landing`: haulers on their way to pick them up go there.
-    pub(super) fn items_fell(&mut self, cell: Pos, landing: Pos) {
+    /// The loose `kind` of `cell` fell to `landing`: haulers on their way to pick them up go there.
+    pub(super) fn items_fell(&mut self, cell: Pos, kind: ItemKind, landing: Pos) {
         for d in &mut self.dwarves {
             if let Some(Job::Haul(h)) = &mut d.job
                 && !h.carrying
-                && h.from == cell
+                && (h.from, h.kind) == (cell, kind)
             {
                 h.from = landing;
                 h.path.clear();

@@ -21,12 +21,13 @@
 //! floor is dug or carved (a dig order may target it): its stack is then loose items in the cell,
 //! and falls by the rule above.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 use super::Sim;
+use crate::path::moves;
 use crate::world::{BlockKind, Pos, World};
 
 /// Something a dwarf can pick up: a stone (from rock) or a log (from a felled tree).
@@ -112,19 +113,63 @@ impl Items {
             .filter_map(move |kind| self.loose.get(&(cell, kind)).map(|&n| (kind, n)))
     }
 
-    /// The items in `cell` fall to `rest_cell` if the cell no longer holds them (its ground was
-    /// just dug or carved). The cell they land in, if they moved.
-    pub(super) fn settle(&mut self, world: &World, cell: Pos) -> Option<Pos> {
+    /// True when an item of another kind than `kind` lies in `cell`, loose or stacked.
+    pub(super) fn other_kind_at(&self, cell: Pos, kind: ItemKind) -> bool {
+        self.loose_at(cell).any(|(k, _)| k != kind)
+            || self.stack(cell).flatten().is_some_and(|(k, _)| k != kind)
+    }
+
+    /// Where a `kind` put down or falling in `cell` comes to rest: the first cell that holds
+    /// items below it (`rest_cell`) if a `kind` fits there, else the cell nearest it, by walking
+    /// moves, where one does (`fits`); `rest_cell` itself when none does.
+    pub(super) fn landing(&self, world: &World, cell: Pos, kind: ItemKind) -> Pos {
+        let start = rest_cell(world, cell);
+        let mut seen = BTreeSet::from([start]);
+        let mut queue = VecDeque::from([start]);
+        while let Some(p) = queue.pop_front() {
+            if self.fits(world, p, kind) {
+                return p;
+            }
+            if world.is_standable(p) {
+                queue.extend(moves(world, p).map(|(q, _)| q).filter(|&q| seen.insert(q)));
+            }
+        }
+        start
+    }
+
+    /// Whether a loose `kind` may lie in `cell`: flat floor (not a ramp) with no tree or boulder,
+    /// not a stockpile cell (its stack is all it holds), and no item of another kind there.
+    fn fits(&self, world: &World, cell: Pos, kind: ItemKind) -> bool {
+        world.is_floor(cell)
+            && world.object_at(cell).is_none()
+            && !self.zone.contains_key(&cell)
+            && !self.other_kind_at(cell, kind)
+    }
+
+    /// One `kind` comes to rest from `cell` (`landing`); where it lies.
+    pub(super) fn drop_at(&mut self, world: &World, cell: Pos, kind: ItemKind) -> Pos {
+        let at = self.landing(world, cell, kind);
+        self.add_loose(at, kind);
+        at
+    }
+
+    /// The items in `cell` fall if the cell no longer holds them (its ground was just dug or
+    /// carved), each kind to its `landing`. Each kind that moved and where it landed.
+    pub(super) fn settle(&mut self, world: &World, cell: Pos) -> Vec<(ItemKind, Pos)> {
         let here: Vec<(ItemKind, u32)> = self.loose_at(cell).collect();
         if here.is_empty() || holds_items(world, cell) {
-            return None;
+            return Vec::new();
         }
-        let landing = rest_cell(world, cell);
-        for (kind, n) in here {
+        for &(kind, _) in &here {
             self.loose.remove(&(cell, kind));
-            *self.loose.entry((landing, kind)).or_insert(0) += n;
         }
-        Some(landing)
+        let mut landed = Vec::new();
+        for (kind, n) in here {
+            let at = self.landing(world, cell, kind);
+            *self.loose.entry((at, kind)).or_insert(0) += n;
+            landed.push((kind, at));
+        }
+        landed
     }
 
     /// How many `kind` lie loose in `cell`.
@@ -294,10 +339,10 @@ impl Sim {
             self.left_stockpile(cell);
         }
         let fell = self.items.settle(&self.world, cell);
-        if let Some(landing) = fell {
-            self.items_fell(cell, landing);
+        for &(kind, landing) in &fell {
+            self.items_fell(cell, kind, landing);
         }
-        fell.is_some() || left
+        !fell.is_empty() || left
     }
 }
 
@@ -403,21 +448,46 @@ mod tests {
     fn items_whose_ground_goes_fall_together_and_none_is_lost() {
         let mut w = world();
         let mut items = Items::default();
-        let on = Pos::new(1, 3, 1);
+        let on = Pos::new(4, 2, 4);
+        w.set(Pos::new(4, 1, 4), BlockKind::Rock);
         items.add_loose(on, ItemKind::Stone);
         items.add_loose(on, ItemKind::Stone);
-        assert_eq!(items.settle(&w, on), None, "still on its ground");
-        // Carved into a ramp: they slide into the ramp's cell.
-        w.set_ramp(Pos::new(1, 2, 1), BlockKind::Rock, Dir::PlusX);
-        assert_eq!(items.settle(&w, on), Some(Pos::new(1, 2, 1)));
-        // The ramp dug out: its cell is a floor now, they stay.
-        w.set(Pos::new(1, 2, 1), BlockKind::Air);
-        assert_eq!(items.settle(&w, Pos::new(1, 2, 1)), None);
-        // Its floor dug out: one level down.
-        w.set(Pos::new(1, 1, 1), BlockKind::Air);
-        assert_eq!(items.settle(&w, Pos::new(1, 2, 1)), Some(Pos::new(1, 1, 1)));
+        assert_eq!(items.settle(&w, on), vec![], "still on its ground");
+        // Its floor dug out: one level down, together.
+        w.set(Pos::new(4, 1, 4), BlockKind::Air);
+        let down = Pos::new(4, 1, 4);
+        assert_eq!(items.settle(&w, on), vec![(ItemKind::Stone, down)]);
         let all: Vec<_> = items.loose.iter().map(|(&k, &n)| (k, n)).collect();
-        assert_eq!(all, vec![((Pos::new(1, 1, 1), ItemKind::Stone), 2)]);
+        assert_eq!(all, vec![((down, ItemKind::Stone), 2)]);
+    }
+
+    /// Items rest on flat floor only, one kind a cell, never on a stockpile cell: where they
+    /// would land otherwise (a ramp, a cell holding another kind, a stockpile cell), they go to
+    /// the nearest cell by walking moves where they fit.
+    #[test]
+    fn items_never_rest_on_a_ramp_nor_beside_another_kind() {
+        let mut w = world();
+        let mut items = Items::default();
+        let on = Pos::new(1, 3, 1);
+        items.add_loose(on, ItemKind::Log);
+        // Carved into a ramp under them: they do not stay on its slope.
+        w.set_ramp(Pos::new(1, 2, 1), BlockKind::Rock, Dir::PlusX);
+        let landed = items.settle(&w, on);
+        let [(ItemKind::Log, at)] = landed[..] else {
+            panic!("{landed:?}");
+        };
+        assert!(w.is_floor(at) && w.ramp(at).is_none(), "{at:?}");
+        assert!(at != Pos::new(1, 2, 1));
+        // A stone put down on the logs goes beside them; another log joins them.
+        let stone = items.drop_at(&w, at, ItemKind::Stone);
+        assert!(stone != at && w.is_floor(stone), "{stone:?}");
+        assert_eq!(items.drop_at(&w, at, ItemKind::Log), at);
+        // A stone put down on the ramp, or on a stockpile cell, rests on flat floor off it.
+        assert!(w.is_floor(items.drop_at(&w, Pos::new(3, 1, 1), ItemKind::Stone)));
+        let pile = Pos::new(4, 1, 4);
+        items.zone.insert(pile, None);
+        let off = items.drop_at(&w, pile, ItemKind::Stone);
+        assert!(off != pile && w.is_floor(off), "{off:?}");
     }
 
     #[test]

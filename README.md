@@ -1673,16 +1673,19 @@ Not in the sim yet. The two parts have different owners:
   headroom included), leaves exactly one stone (`ItemKind::from_dug`); dirt and grass leave
   nothing. The stone lands on the cell the digger stands on as the block goes, whatever the
   order kind: a cell he walked to, so always one a dwarf can walk to again, never the block
-  itself (nobody stands on a block when it goes). Loose items lie in a cell, any number of any
-  kind, and block nothing (walks, digs, free time). A cell holds items when it is a floor (open
-  air on a cube) or a ramp (`holds_items`); when the ground under items goes (their floor dug
-  out, or carved into a ramp), they all fall straight down to the first cell below that holds
-  them (`rest_cell`): onto the floor below, into the ramp's cell. So no item is ever lost,
-  doubled, inside a block or in the air, and only the cell above a changed block can lose its
-  ground (a ramp's own cell keeps the cube under it). Items only lie in cells the colony knows:
+  itself (nobody stands on a block when it goes). Loose items lie in a cell, any number of one
+  kind, and block nothing (walks, digs, free time). They rest on flat floor only: open air on a
+  cube, no ramp, tree or boulder, not a stockpile cell, and no item of another kind there,
+  loose or stacked (`Items::landing`). An item put down (a dig's stone, a felled tree's logs, a
+  hauler's load set down) or falling where it does not fit (when the ground under items goes,
+  their floor dug out or carved into a ramp, they fall straight down to the first cell below
+  that holds them, `rest_cell`) goes to the nearest cell, by walking moves, where it fits. So no
+  item is ever lost, doubled, inside a block, in the air, on a slope or among another kind, and
+  only the cell above a changed block can lose its ground (a ramp's own cell keeps the cube
+  under it); a save with items on a ramp (before this rule) still loads. Items only lie in cells the colony knows:
   they appear at a dwarf's feet and fall through space the dig that moved them has just revealed.
   A felled tree leaves its logs (`ItemKind::Log`) on its own cell, which fall, stack and are
-  hauled as stones are. The map shows stones as `▪`, logs as `=`; the 3D view a stone as a small
+  hauled as stones are, beside any stone already in that cell. The map shows stones as `▪`, logs as `=`; the 3D view a stone as a small
   grey box on the floor, a log as a brown log with pale ends on its side, about as thick as a
   trunk and two thirds of a block long, the logs of a cell piled (three, then two on top), up to
   5 a cell of each (`TerrierSim.item_pebbles(kind)`, `main.gd` `_refresh_items`), cut
@@ -1704,7 +1707,9 @@ Not in the sim yet. The two parts have different owners:
   once every task has been offered (idle or on free time, which he leaves) takes a haul: one loose item he
   can walk to and one place in a stockpile stack he can walk to, both his alone from the start
   (derived from the haulers' jobs, never stored); the pair is the nearest item to a hauler, then
-  the free place nearest that item. So digging always comes first and hauling before free time,
+  the free place in a stack begun (of that kind, or promised it by a hauler) nearest that item,
+  else the empty cell nearest it: stacks fill up before new ones start
+  (`hauled_items_top_up_a_begun_stack_before_starting_another` in `tests/haul.rs`). So digging always comes first and hauling before free time,
   and a hauler finishes his carry before he takes a task. He carries one item at a time at
   walking speed: he walks to the item's cell, picks it up on arrival, walks on at once to the
   stockpile cell and puts it on the stack on arrival. The item's cell and the stockpile cell are

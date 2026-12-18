@@ -107,8 +107,21 @@ fn every_order_kind_leaves_one_stone_per_rock_block_it_works() {
     );
 }
 
+/// Every loose item of `sim` lies on flat floor, one kind a cell.
+fn on_flat_floor_one_kind_a_cell(sim: &Sim) {
+    let all = loose(sim);
+    for &(p, kind, _) in &all {
+        assert!(sim.world().is_floor(p), "{kind:?} at {p:?}, not flat floor");
+        assert_eq!(
+            all.iter().filter(|l| l.0 == p).count(),
+            1,
+            "two kinds at {p:?}"
+        );
+    }
+}
+
 #[test]
-fn stones_fall_with_their_floor_and_slide_onto_a_carved_ramp() {
+fn stones_fall_with_their_floor_and_never_rest_on_a_carved_ramp() {
     // A rock wall at (5, 3, 4), dug from the west: its stone lies at (4, 3, 4).
     let wall = Pos::new(5, 3, 4);
     let mut sim = sim_on_rock(&[(wall, BlockKind::Rock)], &[Pos::new(2, 3, 4)]);
@@ -118,30 +131,64 @@ fn stones_fall_with_their_floor_and_slide_onto_a_carved_ramp() {
         panic!("one stone: {:?}", loose(&sim));
     };
     assert_eq!(at, Pos::new(4, 3, 4));
-    // The floor under it carved into a ramp: the stone slides into the ramp's cell.
+    // The floor under it carved into a ramp: the stone does not stay on the slope (it used to
+    // slide into the ramp's cell), it rests on the nearest flat floor.
     sim.order(at.down(), OrderKind::RampDown(Dir::MinusX))
         .unwrap();
     run(&mut sim);
     assert_eq!(sim.world().ramp(at.down()), Some(Dir::MinusX));
-    let on_ramp: Vec<_> = loose(&sim)
-        .into_iter()
-        .filter(|l| l.0 == at.down())
-        .collect();
-    assert_eq!(on_ramp, vec![(at.down(), ItemKind::Stone, 1)]);
-    // The ramp dug out: the stone stays in its cell, now a floor one level down.
+    assert!(loose(&sim).iter().all(|l| l.0 != at.down() && l.0 != at));
+    on_flat_floor_one_kind_a_cell(&sim);
+    // The ramp dug out: its cell is a floor one level down, and nothing lies loose off flat floor.
     sim.order_dig(at.down()).unwrap();
     run(&mut sim);
     assert!(sim.world().is_floor(at.down()));
-    assert!(
-        loose(&sim).iter().any(|l| l.0 == at.down()),
-        "{:?}",
-        loose(&sim)
-    );
+    on_flat_floor_one_kind_a_cell(&sim);
     let total: u32 = loose(&sim).iter().map(|l| l.2).sum();
     assert_eq!(
         total, 3,
         "the wall, the ramp, the ramp dug out: three rock blocks"
     );
+}
+
+/// A stone dug out by a dwarf standing on the logs of a felled tree lies beside them, not among
+/// them: a cell holds one kind of item.
+#[test]
+fn a_stone_never_lands_among_logs() {
+    let mut w = World::new(Pos::new(16, 12, 16));
+    for y in 0..=2 {
+        for z in 0..16 {
+            for x in 0..16 {
+                w.set(Pos::new(x, y, z), BlockKind::Rock);
+            }
+        }
+    }
+    let tree = Pos::new(6, 3, 4);
+    w.add_object(ObjectKind::Tree, tree);
+    // A rock block east of the tree, walled in two high on its other sides and above.
+    for p in [
+        (7, 3, 4),
+        (7, 4, 4),
+        (7, 3, 3),
+        (7, 4, 3),
+        (7, 3, 5),
+        (7, 4, 5),
+        (8, 3, 4),
+        (8, 4, 4),
+    ] {
+        w.set(Pos::new(p.0, p.1, p.2), BlockKind::Rock);
+    }
+    let mut sim = Sim::with_world(1, w, &[Pos::new(2, 3, 4)]);
+    sim.set_free_time(false);
+    sim.order(tree, OrderKind::Fell).unwrap();
+    run(&mut sim);
+    assert_eq!(loose(&sim), vec![(tree, ItemKind::Log, LOGS_PER_TREE)]);
+    // The rock east of the logs, dug from their cell, the only spot beside it.
+    sim.order_dig(Pos::new(7, 3, 4)).unwrap();
+    let changes = run(&mut sim);
+    assert_eq!(changes[0].1, tree, "dug from the logs' cell");
+    on_flat_floor_one_kind_a_cell(&sim);
+    assert!(loose(&sim).contains(&(tree, ItemKind::Log, LOGS_PER_TREE)));
 }
 
 #[test]

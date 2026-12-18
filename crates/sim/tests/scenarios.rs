@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
 use terrier_sim::path::{move_between, moves};
-use terrier_sim::sim::{holds_items, order_spots, world_after};
+use terrier_sim::sim::{order_spots, world_after};
 use terrier_sim::*;
 
 // ---------------------------------------------------------------------------------------------
@@ -283,14 +283,18 @@ fn hauling(sim: &Sim) -> bool {
 
 /// A loose item some dwarf can walk to, and a stockpile cell with room for its kind in the same
 /// region (an empty stack, or one of that kind, with the items haulers bring it, under
-/// `STACK_MAX`), if there is one: work left.
+/// `STACK_MAX`, and no loose item of another kind on its cell), if there is one: work left.
 fn item_to_haul(sim: &Sim) -> Option<(Pos, Pos)> {
     let room = |c: Pos, s: Stack, kind: ItemKind| {
         let bound: Vec<ItemKind> = (sim.dwarves().iter())
             .filter_map(|d| d.haul_job().filter(|h| h.to == c).map(|h| h.kind))
             .collect();
-        let one_kind =
-            (s.map(|(k, _)| k).into_iter().chain(bound.iter().copied())).all(|k| k == kind);
+        let lying = (sim.loose_items())
+            .filter(|&(p, ..)| p == c)
+            .map(|(_, k, _)| k);
+        let one_kind = (s.map(|(k, _)| k).into_iter().chain(bound.iter().copied()))
+            .chain(lying)
+            .all(|k| k == kind);
         one_kind && s.map_or(0, |(_, n)| n) + (bound.len() as u32) < STACK_MAX
     };
     if sim.stockpile().next().is_none() || sim.loose_items().next().is_none() {
@@ -333,8 +337,8 @@ fn item_to_haul(sim: &Sim) -> Option<(Pos, Pos)> {
 ///   no dwarf able to reach a spot to work it from.
 /// - Items: as many as rock blocks were worked out (one stone each) and `LOGS_PER_TREE` per tree
 ///   felled, every tick, loose, stacked
-///   or carried; each loose one in a known cell that holds items (a floor or a ramp: not in a
-///   block, not in the air); stockpile cells on known flat floor, stacks of 1 to `STACK_MAX` of
+///   or carried; each loose one on known flat floor (not a ramp, not in a block or the air), off
+///   the stockpile, one kind of item a cell, loose or stacked; stockpile cells on known flat floor, stacks of 1 to `STACK_MAX` of
 ///   one kind; hauls counting on no item or stack place twice, and only on stockpile cells.
 struct Watch {
     name: String,
@@ -472,12 +476,19 @@ impl Watch {
             );
         }
         for (p, kind, n) in sim.loose_items() {
-            if n == 0 || !holds_items(world, p) || !known.contains(p) {
+            let flat = world.is_floor(p) && world.object_at(p).is_none();
+            if n == 0 || !flat || !known.contains(p) || sim.in_stockpile(p) {
                 self.fail(
                     sim,
                     &[],
-                    format!("{n} {kind:?} lie at {p:?}, not on known ground"),
+                    format!("{n} {kind:?} lie at {p:?}, not on known flat floor off the stockpile"),
                 );
+            }
+        }
+        let mut kinds: BTreeMap<Pos, ItemKind> = BTreeMap::new();
+        for (p, kind, _) in sim.items_on_ground() {
+            if kinds.insert(p, kind).is_some_and(|k| k != kind) {
+                self.fail(sim, &[], format!("two kinds of item at {p:?}"));
             }
         }
         for (p, stack) in sim.stockpile() {
@@ -1841,6 +1852,110 @@ fn a_dig_down_area_is_dug_whole() {
                 200,
             );
             assert_eq!(ordered, blocks);
+        }
+    }
+}
+
+/// Idle dwarves and a room: 5 dwarves, a 6 by 6 room dragged in the cliff behind a corridor 3
+/// blocks long and one wide (two drags at once), a stockpile on the ledge or none. Every tick,
+/// under `Watch` (whose work-first rule fails the game if a free task a free dwarf could reach
+/// waits `WORK_FIRST` ticks), it counts the dwarves digging, on their way to a task, hauling and
+/// idle, the faces (tasks some dwarf has a spot to work from, `who_could_do`) and the free tasks
+/// a free dwarf could reach. Prints the means and gives the longest stretch of ticks with an
+/// idle dwarf while such a free task waited.
+fn room_behind_a_corridor(seed: u64, stockpile: bool) -> u64 {
+    let world = cliff_world(false);
+    let corridor = rectangle(4, (8, 7), (10, 7));
+    let room = rectangle(4, (11, 5), (16, 10));
+    let mut sim = Sim::with_world(seed, world.clone(), &spawns(&world, LEDGE, 5));
+    if stockpile {
+        sim.designate_stockpile(Pos::new(1, 4, 11), Pos::new(4, 4, 13))
+            .unwrap();
+    }
+    let given: Vec<OrderId> = (sim.order_area(&corridor, OrderKind::Dig).into_iter())
+        .chain(sim.order_area(&room, OrderKind::Dig))
+        .map(|r| r.expect("the whole room is ordered"))
+        .collect();
+    assert_eq!(given.len(), 39);
+    let name = format!("room behind a corridor, seed {seed}, stockpile {stockpile}");
+    let mut watch = Watch::new(name.clone(), &sim);
+    watch.given.extend(given);
+    // Dwarf-ticks while tasks remain: digging, on the way to a task, hauling, idle; faces.
+    let mut counts = [0u64; 5];
+    let mut digging_hist = [0u64; 6];
+    let (mut ticks, mut idle_beside_a_face, mut longest, mut run) = (0u64, 0u64, 0u64, 0u64);
+    loop {
+        assert!(ticks < 6000, "{name}: the room not dug in 6000 ticks");
+        let report = sim.tick();
+        watch.tick(&sim, &report);
+        ticks += 1;
+        if sim.tasks().is_empty() {
+            break;
+        }
+        let mut c = [0u64; 5];
+        for d in sim.dwarves() {
+            let k = match (d.activity(), work_of(d)) {
+                (Activity::Digging, _) => 0,
+                (_, Some(Work::Task(_))) => 1,
+                (_, Some(Work::Haul)) => 2,
+                (_, None) => 3,
+            };
+            c[k] += 1;
+        }
+        c[4] = (sim.tasks().iter())
+            .filter(|t| who_could_do(&sim, t, false).is_some())
+            .count() as u64;
+        digging_hist[c[0] as usize] += 1;
+        let free_face = (sim.tasks().iter())
+            .filter(|t| sim.reserved_by(t.id).is_none())
+            .any(|t| who_could_do(&sim, t, true).is_some());
+        if c[3] > 0 && free_face {
+            idle_beside_a_face += c[3];
+            run += 1;
+            longest = longest.max(run);
+        } else {
+            run = 0;
+        }
+        for k in 0..5 {
+            counts[k] += c[k];
+        }
+    }
+    // The stones still loose are hauled before the end checks.
+    for _ in 0..4000 {
+        if !hauling(&sim) && item_to_haul(&sim).is_none() {
+            break;
+        }
+        let report = sim.tick();
+        watch.tick(&sim, &report);
+    }
+    watch.end(&sim);
+    let mean = |k: usize| counts[k] as f64 / ticks as f64;
+    println!(
+        "{name}: dug in {ticks} ticks; mean faces {:.2}, dwarves digging {:.2}, on the way to a \
+         task {:.2}, hauling {:.2}, idle {:.2}; ticks with 0..5 digging {digging_hist:?}; idle \
+         dwarf-ticks while a free task was in reach {idle_beside_a_face}, longest stretch \
+         {longest} ticks",
+        mean(4),
+        mean(0),
+        mean(1),
+        mean(2),
+        mean(3),
+    );
+    longest
+}
+
+/// Dwarves left idle in a room order wait for a face: never more than a move's end
+/// (`WORK_FIRST`, a free-time walk ends its move before he takes a task) while a free task is in
+/// reach. Run with `--nocapture` for the numbers.
+#[test]
+fn idle_dwarves_wait_for_a_face_not_while_one_is_free() {
+    for seed in [7, 42] {
+        for stockpile in [true, false] {
+            let longest = room_behind_a_corridor(seed, stockpile);
+            assert!(
+                longest <= WORK_FIRST,
+                "seed {seed}: idle beside a free face"
+            );
         }
     }
 }

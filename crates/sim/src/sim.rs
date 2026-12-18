@@ -952,7 +952,7 @@ impl Sim {
     /// (`reveal_around`). A stockpile cell on it leaves the stockpile and items lying on it fall
     /// (`items_after_change`: only the cell above it can lose its ground, a ramp's own cell keeps
     /// the cube under it; haulers on their way to them follow), and rock leaves a stone at the
-    /// digger's feet (`items`).
+    /// digger's feet, or the nearest cell where it fits (`Items::landing`).
     fn change_block(
         &mut self,
         pos: Pos,
@@ -976,14 +976,14 @@ impl Sim {
         report.items_changed |= self.items_after_change(pos);
         if let Some(kind) = ItemKind::from_dug(from.kind()) {
             let feet = self.dwarves[cause.0.0 as usize].pos;
-            self.items.add_loose(feet, kind);
+            self.items.drop_at(&self.world, feet, kind);
             report.items_changed = true;
         }
     }
 
     /// Fells the tree in cell `pos`: it is gone from the world, its trunk and crown with it (they
     /// are derived from it; the cell is ordinary ground of what is under it, a dwarf may stand
-    /// there now) and `LOGS_PER_TREE` logs lie in the cell.
+    /// there now) and `LOGS_PER_TREE` logs lie in the cell (or where they fit, `Items::landing`).
     /// No block changes, so nothing is revealed and no item falls.
     fn fell_tree(&mut self, pos: Pos, report: &mut TickReport) {
         self.truth.remove_object(pos);
@@ -991,7 +991,7 @@ impl Sim {
         self.reach_cache = ReachCache::default();
         report.felled.push(pos);
         for _ in 0..LOGS_PER_TREE {
-            self.items.add_loose(pos, ItemKind::Log);
+            self.items.drop_at(&self.world, pos, ItemKind::Log);
         }
         report.items_changed = true;
     }

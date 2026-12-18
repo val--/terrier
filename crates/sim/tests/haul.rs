@@ -115,6 +115,30 @@ fn an_idle_dwarf_carries_a_loose_stone_to_the_stockpile_at_walking_speed() {
     assert_eq!(sim.dwarves()[0].why(), Why::NoTask);
 }
 
+/// Haulers top up a stack begun before they start a new one, the nearest begun stack first,
+/// and two haulers at once never promise a stack more than `STACK_MAX`: 6 stones from three
+/// places, by two dwarves, into a row of 4 stockpile cells fill one stack and begin one more,
+/// where taking the place nearest each stone spread them over three.
+#[test]
+fn hauled_items_top_up_a_begun_stack_before_starting_another() {
+    let sim = sim_on_rock(&[], &[Pos::new(10, 3, 6), Pos::new(9, 3, 6)], false);
+    let lying = [
+        (Pos::new(6, 3, 2), 2),
+        (Pos::new(13, 3, 2), 2),
+        (Pos::new(10, 3, 0), 2),
+    ];
+    let mut sim = with_stones(&sim, &lying);
+    sim.designate_stockpile(Pos::new(8, 3, 2), Pos::new(11, 3, 2))
+        .unwrap();
+    run_until(&mut sim, 2000, |s| loose(s) == 0 && !hauling(s));
+    let stacks: Vec<u32> = (sim.stockpile())
+        .filter_map(|(_, s)| s.map(|(_, n)| n))
+        .collect();
+    assert_eq!(stacks.iter().sum::<u32>(), 6);
+    assert_eq!(stacks.len(), 2, "{:?}", sim.stockpile().collect::<Vec<_>>());
+    assert!(stacks.contains(&STACK_MAX));
+}
+
 #[test]
 fn digging_comes_first_and_a_hauler_finishes_his_carry_before_he_digs() {
     let walls = [Pos::new(2, 3, 6), Pos::new(8, 3, 9)];

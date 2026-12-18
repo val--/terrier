@@ -1,7 +1,7 @@
 # Terrier : document de conception
 
 Une page. Ce qui est tranché, ce qui ne l'est pas, ce qu'on ne fait pas.
-Dernière mise à jour : 17 décembre 2026.
+Dernière mise à jour : 18 décembre 2026.
 
 ## L'idée
 
@@ -121,7 +121,10 @@ Règles choisies :
 - La pierre tombe sur la case où se tient le nain quand le bloc part, quel que soit l'ordre
   (creuser, creuser vers le bas, rampe montante ou descendante, la hauteur libre d'une rampe
   comprise) : une case où il a marché, donc atteignable, jamais le bloc lui-même.
-- Les objets posés ne bloquent rien, et une case en porte autant qu'on veut.
+- Les objets posés ne bloquent rien, et une case en porte autant qu'on veut, d'un seul type.
+  Ils ne reposent que sur un sol plat (pas une rampe, ni une case de zone, ni à côté d'un autre
+  type) : posés ou tombés là où ils ne vont pas, ils vont à la case la plus proche où ils vont
+  (18 décembre 2026).
 - Quand le sol sous des objets disparaît, ils tombent tous jusqu'à la première case en dessous
   qui les porte (un sol ou une rampe) : rien ne se perd, rien ne se double, rien ne flotte.
 - Les objets ne sont que dans des cases connues : ils naissent aux pieds d'un nain et tombent
@@ -137,7 +140,8 @@ Règles choisies :
 - Transport : un nain sans tâche, une fois toutes les tâches offertes, prend un transport (il
   quitte son temps libre). Il réserve dès le départ un objet posé qu'il peut atteindre et une
   place libre dans une pile de la zone qu'il peut atteindre, le plus proche de lui puis la place
-  la plus proche de l'objet. Creuser passe toujours avant, le temps libre après ; un porteur
+  la plus proche de l'objet dans une pile commencée, sinon dans une case vide : les piles se
+  complètent avant qu'une autre commence (18 décembre 2026). Creuser passe toujours avant, le temps libre après ; un porteur
   finit son transport avant de prendre une tâche. C'est un travail à part, pas une tâche de la
   liste : la liste et ses priorités restent celles du creusage, et rien ne change sans zone.
 - Un objet à la fois, à la vitesse de marche. Les cases de ramassage et de dépôt sont les fins
