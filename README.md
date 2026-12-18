@@ -908,9 +908,10 @@ kept untouched):
   short steps with bent knees and low feet, arms held out for balance, head down to the footing.
   Keyed like the climbs (hips, lean, spine, head, fists, feet, two-bone IK), on flat ground; foot
   placement puts them on the slope in the game.
-- `carry_stone`, `carry_log`: held poses for haulers, the item on the right shoulder and the
-  right fist holding it (under the stone's outer half, under the log in front of the shoulder),
-  keyed like the climbs; the rest is idle's first pose. `Carry_Stone` and `Carry_Log`, bones
+- `carry_stone`, `carry_log`: held poses for haulers, the item resting on the right shoulder and
+  the right fist holding it (behind under the stone, under the log in front of the shoulder),
+  keyed like the climbs; Tripo skinned the right arm below the shoulder to one bone, so it stays
+  straight and the stone's fist reaches back rather than up; the rest is idle's first pose. `Carry_Stone` and `Carry_Log`, bones
   without skin weights carried by the right forearm, sit at the item's centre in that pose: the
   view hangs the item on them (`DwarfView.hold_point`), so it stays in the hand. A two-handed hold
   in front of the belly was the first aim, but this dwarf's arms are too short for it: shoulder to
@@ -945,7 +946,7 @@ included), or if more than 40 body vertices go over 1 cm inside the step on a fr
 print each frame's IK misses. For `ramp_up` and `ramp_down` it fails if the loop does not close
 within 2 mm or a planted foot slips once carried at the clip's ground speed. For the carry poses
 it fails if the item (game size, on its carry bone) or the right forearm and hand go more than
-1 cm into the body. `render_climb.py`
+1 cm into the body, or the item comes within 2 cm of the head, helmet or beard. `render_climb.py`
 writes `climb_up_side.png`, `climb_up_iso.png` and the same for `climb_down`, with the step drawn,
 and `ramp_up_side.png` / `ramp_down_side.png` (a loop, moved at the clip's ground speed). `render_dig.py` writes `dig_iso.png` (a row per camera turn, every frame)
 and `dig_side.png`, with a block where the dwarf digs.

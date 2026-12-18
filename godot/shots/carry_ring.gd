@@ -4,9 +4,9 @@ extends RefCounted
 ## at the default zoom (51a), close up (51b), with the level cut on at their level (51c). Then one
 ## of them digs a rock block of the mountain's west face, a stockpile is laid out on the meadow
 ## and the nearest dwarf hauls the stone: caught carrying it, time stopped, close up from three
-## sides (51d; 51e, behind the cliff: his see-through silhouette and ring; 51f), the stone held in
-## both hands in front of his belly; then sheets of him from the four turns and over one walk
-## cycle (51g, kit.carry_sheets). Fails unless one carries the stone.
+## sides (51d; 51e, behind the cliff: his see-through silhouette and ring; 51f), the stone on his
+## right shoulder; then sheets of him from the four turns and over one walk cycle (51g,
+## kit.carry_sheets). Fails unless one carries the stone.
 
 const ShotKit := preload("res://shots/kit.gd")
 const FAST := 4.0

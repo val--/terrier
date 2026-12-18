@@ -21,7 +21,8 @@
   are planted, and stay out of the step they climb: per frame, the body vertices more than
   1 cm inside the ground, printed, and a failure above MAX_IN_GROUND;
 - on a base with `carry`, the haulers' poses keep the item out of the body and the forearms and
-  hands out of the rest of it (`check_carries`);
+  hands out of the rest of it, and the item CARRY_CLEAR from the head, helmet and beard
+  (`check_carries`);
 - on a base that holds the handle in its open palm (dwarf_bases.py `grip` "palm"): through `dig`
   the right hand's fingers wrap the handle and the thumb closes over it (`check_dig_grip`);
 - on a base whose fingers curl (`finger_curl`): while `climb_up` holds the ledge every
@@ -71,6 +72,7 @@ LEDGE_TIP = (-0.02, 0.04)  # a fingertip holding the ledge: this far below / abo
 CURLED = ("Index", "Mid", "Ring", "Pinky")
 CARRY_DEPTH = 0.01  # model units a carried item or an arm may sink into the body (cloth, beard)
 CARRY_FIST = 0.06  # model units round the holding fist where the item is meant to touch it
+CARRY_CLEAR = 0.02  # metres (game size) a carried item keeps from the head, helmet and beard
 
 
 def fail(msg):
@@ -295,7 +297,10 @@ def check_carries(arm, mesh, actions):
     surface on its carry bone (the stone's box, the log's cylinder), has no point more than
     CARRY_DEPTH inside the body away from the fist that holds it (within CARRY_FIST), and no
     right forearm or hand vertex (the arm the pose moves) goes more than CARRY_DEPTH inside the
-    rest of the body (torso, beard, head, legs)."""
+    rest of the body (torso, beard, head, legs). And the item keeps CARRY_CLEAR from the head
+    (the vertices skinned mostly to Head or the face rig: face, helmet, beard), measured both
+    ways: from each head vertex to the item's exact shape, from each item point to the head's
+    faces."""
     if "carry" not in BASE:
         return
     height = max(v.co.z for v in mesh.data.vertices) - min(v.co.z for v in mesh.data.vertices)
@@ -306,6 +311,7 @@ def check_carries(arm, mesh, actions):
     names = {g.index: g.name for g in mesh.vertex_groups}
     limb = [names[max(v.groups, key=lambda e: e.weight).group] if len(v.groups) else "" for v in mesh.data.vertices]
     is_arm = [any(k in n for k in ("Forearm", "Hand", "Upperarm", "Clavicle")) for n in limb]
+    is_head = [n == "Head" or n in face_rig.FACE_BONES for n in limb]
     hands = [i for i, n in enumerate(limb) if n.startswith("R_") and ("Forearm" in n or "Hand" in n)]
     rings = [(math.cos(2 * math.pi * k / 12), math.sin(2 * math.pi * k / 12)) for k in range(12)]
     for kind, bone in (("stone", "Carry_Stone"), ("log", "Carry_Log")):
@@ -350,6 +356,20 @@ def check_carries(arm, mesh, actions):
               f"vertices more than {CARRY_DEPTH * 1000:.0f} mm inside the body")
         if item or arms:
             fail(f"carry_{kind}: the {kind if item else 'arms'} go into the body")
+        to_item = at.inverted()
+
+        def off_item(v):
+            """Distance from `v` (item frame) to the item: the box, or the log's cylinder."""
+            if kind == "stone":
+                return Vector((max(abs(v.x) - d, 0), max(abs(v.y) - h, 0), max(abs(v.z) - w, 0))).length
+            return math.hypot(max(abs(v.x) - half, 0), max(Vector((v.y, v.z)).length - r, 0))
+        head = BVHTree.FromPolygons(co, [p.vertices[:] for p in mesh.data.polygons
+                                         if all(is_head[i] for i in p.vertices)])
+        near = min(min(off_item(to_item @ co[i]) for i, x in enumerate(is_head) if x),
+                   min(head.find_nearest(at @ p)[3] for p in pts))
+        print(f"check_dwarf: carry_{kind}: {near / b * 100:.1f} cm from the head, helmet or beard")
+        if near < CARRY_CLEAR * b:
+            fail(f"carry_{kind}: the {kind} comes within {CARRY_CLEAR * 100:.0f} cm of the head")
 
 
 def check_face(src_arm, arm, mesh):

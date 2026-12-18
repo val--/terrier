@@ -255,9 +255,10 @@ func turn_ramp_to(rise: Vector3i, what: String) -> bool:
 
 
 ## Dwarf `who` caught carrying, time stopped: his crop from the four camera turns at the default
-## zoom (top row) and close up (`<name>_turns_sheet.png`), then, close up with the camera following
-## and time slowed, 8 frames over one cycle of his walk clip (`<name>_walk_sheet.png`). Leaves time
-## stopped, the camera turned and zoomed as it found it.
+## zoom (top row) and close up (`<name>_turns_sheet.png`), then, close up, his walk clip put at 8
+## points over one cycle with time still stopped (`<name>_walk_sheet.png`): the sim does not
+## move, so he holds what he carries in every frame (with time running he reaches the stockpile
+## and drops it within the cycle). Leaves time stopped, the camera turned and zoomed as it found it.
 func carry_sheets(name: String, who: int) -> void:
 	var rig: Node3D = main.rig
 	var yaw: float = rig._yaw
@@ -273,19 +274,16 @@ func carry_sheets(name: String, who: int) -> void:
 			frames.append(_crop_dwarf(who, 1.6))
 	save_sheet(name + "_turns", frames, -1, "", 4)
 	rig._set_yaw(yaw)
-	var view: Node3D = main.dwarves[who]
-	var cycle: float = view._player.get_animation("walk").length / view._walk_rate
+	var player: AnimationPlayer = main.dwarves[who]._player
+	var clip: String = player.current_animation
+	var cycle: float = player.get_animation(clip).length
 	frames.clear()
-	var clock := 0.0
-	Engine.time_scale = BURST_SLOW
-	while frames.size() < 8:
-		rig.position = main.sim.dwarf_position(who) + Vector3.UP * 0.6
-		await RenderingServer.frame_post_draw
-		clock += node.get_process_delta_time()
-		if clock + 1e-6 >= frames.size() * cycle / 8.0:
-			frames.append(_crop_dwarf(who, 1.6))
-	Engine.time_scale = 0.0
-	print("shots: %s walk sheet: one %.2f s cycle, carrying %s at its end" % [name, cycle, main.sim.dwarf_carrying(who)])
+	for k in 8:
+		player.seek(cycle * k / 8.0, true)
+		for i in 2:
+			await RenderingServer.frame_post_draw
+		frames.append(_crop_dwarf(who, 1.6))
+	print("shots: %s walk sheet: 8 points of one %s cycle, carrying %s" % [name, clip, main.sim.dwarf_carrying(who)])
 	save_sheet(name + "_walk", frames, -1, "", 4)
 	rig.camera.size = size
 
