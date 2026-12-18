@@ -306,7 +306,9 @@ follows the dwarf; changing it by hand turns follow off.
   see-through silhouette. It costs a second terrain pass (`shots/outdoor.gd`, `--outdoor-only`).
 - A crown between the camera and a dwarf, an item or an order is thinned (`main.gd`
   `_thin_crowns`: 60 % of its pixels left out in a fixed pattern, its shadow whole), so the player
-  sees who chops under it and what lies there.
+  sees who chops under it and what lies there. The check takes a dwarf's head and the crown's
+  axis from where crowns start (half the tree's height) to its middle: a fir's low tier
+  overhangs a dwarf beside its trunk while its middle is far above him.
 - The cut is at `l + 0.999` (`mesher::CUT_HEIGHT`): the walls stand full height, as tall as the
   dwarves (just under 1: at exactly 1 the caps fought with the cut blocks' own tops). From the
   isometric camera a wall hides the floor behind it (all of a one-wide tunnel's floor); what it
@@ -857,8 +859,9 @@ faded out during climbs, whose clips place the feet on the step themselves. Ever
 crosses from a floor to a slope (and walks along a ramp row tilt the ground sideways), so clips
 keyed on a 45° slope alone could not keep both feet on the ground; this one fix covers every
 clip, which is why no foot sinks into a ramp. If the file is missing, the placeholder dwarf from
-`props.gd` is shown instead (no foot placement), swinging its pickaxe on each hit. A soft ring under the dwarf (`dwarf_marker.gdshader`) keeps him easy to
-find zoomed out.
+`props.gd` is shown instead (no foot placement), swinging its pickaxe on each hit. A soft ring under the dwarf (`dwarf_marker.gdshader`), in his map
+colour (`TerrierSlice.dwarf_color`, as his see-through silhouette), keeps him easy to find
+zoomed out and tells the dwarves apart (`shots/carry_ring.gd`, `--carry-ring-only`).
 
 Dwarves never stop on one cell (see "Rules in this version"), but they walk through each other.
 When two or more share a cell, pass through the same cell or swap two cells, each is drawn about
@@ -1584,7 +1587,9 @@ Not in the sim yet. The two parts have different owners:
   no side open it sinks into its foot), in 0.6 s, until its crown rests on the ground
   (`Props.rest_angle`: at least 76 degrees from upright; its crown, wider than its bare trunk
   is tall, sinks into the ground rather than prop it up at 45 to 68 degrees), lies a moment and
-  goes (`main.gd` `_fell_prop`); the hits throw chips of pale wood
+  goes (`main.gd` `_fell_prop`; its crown receives no shadow while it falls,
+  `tree_falling.gdshader`: tipped, its tiers' soft shadows on each other showed as a dithered
+  comb); the hits throw chips of pale wood
   and bark to both sides of the trunk, with no crack box, and its crown raises dust where it
   lands (`dig_feel.gd`); on the map
   each hit flashes its cell as a dig does. No regrowth, stumps or species yet, and nothing uses
@@ -1687,8 +1692,8 @@ Not in the sim yet. The two parts have different owners:
   A felled tree leaves its logs (`ItemKind::Log`) on its own cell, which fall, stack and are
   hauled as stones are, beside any stone already in that cell. The map shows stones as `▪`, logs as `=`; the 3D view a stone as a small
   grey box on the floor, a log as a brown log with pale ends on its side, about as thick as a
-  trunk and two thirds of a block long, the logs of a cell piled (three, then two on top), up to
-  5 a cell of each (`TerrierSim.item_pebbles(kind)`, `main.gd` `_refresh_items`), cut
+  trunk and two thirds of a block long, the stones and the logs of a cell piled (three, then two
+  on top, well inside the cell: `pebbles_stay_inside_their_cell` in `bridge.rs`), up to 5 a cell (`TerrierSim.item_pebbles(kind)`, `main.gd` `_refresh_items`), cut
   away above the level cut. With no stockpile, nothing else changes: the scripted games of `tests/tasks.rs` end as
   recorded before items, their save read as format 6 wrote it (and as format 7 did: format 8
   changed only the number in them).
@@ -1722,8 +1727,8 @@ Not in the sim yet. The two parts have different owners:
   delivery that fills the last place while items still lie loose tells the journal once
   (`Event::StockpileFull`, `Stockpile full: N left loose`). The hover line says `going to fetch
   a stone for the stockpile` or `carrying a log to the stockpile`; the 3D view puts a pebble or a
-  log on the carrier's shoulder (`main.gd` `CARRIED_AT`, `CARRIED_LOG_AT`; a log along his
-  facing). A stack holds one kind only, so stones
+  log on the carrier's right shoulder, where it rests (`main.gd` `CARRIED_AT`, `CARRIED_LOG_AT`;
+  a log along his facing). A stack holds one kind only, so stones
   and logs go to separate cells (`logs_are_hauled_and_stack_apart_from_stones` in
   `tests/scenarios.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:

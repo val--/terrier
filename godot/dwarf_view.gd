@@ -3,7 +3,7 @@ extends Node3D
 ## tools/blender/build_dwarf.py, see README "Dwarf model") playing idle, walk or dig, or the
 ## placeholder shapes from Props when that file is missing (fresh checkout without the binary).
 ## main.gd turns this node, calls `follow_sim` every frame and forwards the sim's dig hits; the
-## sim's activity and current move pick the clip. A soft ring on the ground marks the dwarf when
+## sim's activity and current move pick the clip. A soft ring on the ground, in his map colour, marks the dwarf when
 ## zoomed out; it lies on the slope on a ramp. A dwarf sharing a cell with another, or passing
 ## through one, is drawn a little aside (TerrierSim.dwarf_offsets), eased, so the two brush past
 ## instead of merging; the ring and the dig effects follow him there.
@@ -161,7 +161,7 @@ func _add_model(model: Node3D) -> void:
 			_dig_length, TerrierSim.dig_hit_interval(), _dig_rate])
 
 
-## A soft disc with a light ring under the feet: cheap (one quad, unshaded, no shadow, no depth
+## A soft disc with a ring in his colour (`tint`) under the feet: cheap (one quad, unshaded, no shadow, no depth
 ## write) and lifted off the ground so it never fights with it.
 func _add_marker() -> void:
 	var quad := QuadMesh.new()

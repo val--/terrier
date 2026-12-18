@@ -25,6 +25,9 @@ static var _meshes := {}
 ## depth fade on (fade_trees).
 static var _tree_materials: Array[ShaderMaterial] = []
 static var _tree_shader := preload("res://tree.gdshader")
+## Each tree material's falling twin (tree_falling.gdshader: receives no shadow), made on demand.
+static var _falling_twins := {}
+static var _falling_shader := preload("res://tree_falling.gdshader")
 ## Each look's model's trunk and crown meshes, their surfaces on tree materials (_model).
 static var _models := {}
 
@@ -71,6 +74,23 @@ static func _tree_material(color: Color) -> ShaderMaterial:
 	t.set_shader_parameter("albedo", color)
 	_tree_materials.append(t)
 	return t
+
+
+## Puts the crown of `prop`, a tree that starts to fall, on its materials' falling twins
+## (tree_falling.gdshader), kept with the others for the level and the depth fade. Its trunk
+## keeps the crown's shadow, as it stood.
+static func falling(prop: Node3D) -> void:
+	for part: MeshInstance3D in prop.get_children().slice(1):  # its crown, over its trunk
+		for i in part.mesh.get_surface_count():
+			var m := part.mesh.surface_get_material(i)
+			if not m is ShaderMaterial or (m as ShaderMaterial).shader != _tree_shader:
+				continue
+			if not _falling_twins.has(m):
+				var twin: ShaderMaterial = m.duplicate()
+				twin.shader = _falling_shader
+				_tree_materials.append(twin)
+				_falling_twins[m] = twin
+			part.set_surface_override_material(i, _falling_twins[m])
 
 
 ## The trunk and crown of the model of `variant`'s look (MODELS), loaded once; each surface's

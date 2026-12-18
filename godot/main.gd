@@ -52,9 +52,10 @@ const START_MARGIN := 8.0
 const CUT_MARGIN := 0.03
 ## An item in 3D: a small grey box on the floor, one per pebble (_refresh_items).
 const PEBBLE_SIZE := Vector3(0.2, 0.13, 0.17)
-## Where a dwarf holds the item he carries: a pebble on his right shoulder, seen from any side
-## (his feet at the origin, facing +z).
-const CARRIED_AT := Vector3(-0.2, 0.9, 0.0)
+## Where a dwarf holds the item he carries: a pebble sitting on his right shoulder, where the
+## carried log rests (CARRIED_LOG_AT: its underside 0.69 m up), seen from any side (his feet at
+## the origin, facing +z).
+const CARRIED_AT := Vector3(-0.27, 0.69 + PEBBLE_SIZE.y / 2.0, 0.0)
 ## A log in 3D: a brown cylinder with pale cut ends, about as thick as a tree's trunk (props.gd)
 ## and two thirds of a block long, lying on the floor (_refresh_items).
 const LOG_RADIUS := 0.1
@@ -81,9 +82,13 @@ const FELL_REST := 0.25
 const FELL_MARKER_SIZE := Vector3(0.42, 0.9, 0.42)
 ## A crown between the camera and a dwarf, an item or an order is thinned (tree.gdshader `thin`:
 ## this share of its pixels left out), so the player sees who works under it and what lies there:
-## its middle passing within CROWN_REACH metres of the thing, across the view (_thin_crowns).
+## its axis, from CROWN_FROM of the tree's height (where the crowns start) up to its middle
+## (1.1 m under the top), passing within CROWN_REACH metres of the thing, across the view
+## (_thin_crowns). A dwarf is looked at by his head (DWARF_LOOK up), what a low tier hides first.
 const CROWN_THIN := 0.6
 const CROWN_REACH := 1.6
+const CROWN_FROM := 0.5
+const DWARF_LOOK := 0.9
 ## A stockpile cell in 3D: a flat tile of this tint on its floor (the map's quiet mauve, lighter).
 const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.85)
 ## Queued orders in 3D: their markers.
@@ -1356,6 +1361,7 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 	var standing := prop.basis
 	_falling[at] = true
 	_items_key = []
+	Props.falling(prop)
 	var fall := create_tween()
 	if side == Vector3.ZERO:  # nowhere to fall: it sinks into its foot
 		fall.tween_property(prop, "scale", Vector3(1.0, 0.01, 1.0), FELL_TIME).set_trans(
@@ -1388,7 +1394,7 @@ func _thin_crowns() -> void:
 			points.append(Vector3(marker.get_meta("block")) + Vector3.ONE * 0.5)
 		_thin_static = _crowns_hiding(points, toward)
 	var thin := _crowns_hiding(dwarves.filter(func(v: DwarfView): return v.visible).map(
-		func(v: DwarfView): return v.position + Vector3.UP * 0.5), toward)
+		func(v: DwarfView): return v.position + Vector3.UP * DWARF_LOOK), toward)
 	thin.merge(_thin_static)
 	for prop in _thinned.keys() + thin.keys():
 		if is_instance_valid(prop) and _thinned.has(prop) != thin.has(prop):
@@ -1398,18 +1404,26 @@ func _thin_crowns() -> void:
 
 
 ## The standing trees whose crown hides one of `points` from a camera looking along -`toward`
-## (CROWN_REACH), as keys.
+## (CROWN_REACH), as keys. A crown is its axis, a segment (CROWN_FROM up to its middle), not its
+## middle alone: a tall crown's low tier overhangs a dwarf by its trunk, its middle far above him.
 func _crowns_hiding(points: Array, toward: Vector3) -> Dictionary:
 	var out := {}
 	var ahead := Vector2(toward.x, toward.z).normalized() * 2.5  # crowns stand up towards the camera
+	var up_across := Vector3.UP - toward * toward.y  # the axis's direction, across the view
 	for p: Vector3 in points:
 		var from := Vector2i((Vector2(p.x, p.z) + ahead).floor()) - Vector2i(4, 4)
 		for x in 9:
 			for z in 9:
 				for prop: Node3D in _tree_columns.get(from + Vector2i(x, z), []):
-					var d: Vector3 = prop.position + Vector3.UP * (prop.get_meta("height") - 1.1) - p
-					var along := d.dot(toward)
-					if along > 0.0 and (d - toward * along).length() < CROWN_REACH:
+					var height: float = prop.get_meta("height")
+					var low := CROWN_FROM * height
+					var d: Vector3 = prop.position + Vector3.UP * low - p
+					var across := d - toward * d.dot(toward)
+					# The point of the axis nearest the view line through p, across the view.
+					var s := clampf(-across.dot(up_across) / up_across.length_squared(), 0.0,
+						maxf(height - 1.1 - low, 0.0))
+					var along := (d + Vector3.UP * s).dot(toward)
+					if along > 0.0 and (across + up_across * s).length() < CROWN_REACH:
 						out[prop] = true
 	return out
 

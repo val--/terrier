@@ -25,7 +25,8 @@ extends Node
 ## `--map-first-only`, only map_first.gd; with `--big-world-only`, only big_world.gd (41), for a
 ## world started larger with `--world`; with `--trees-only`, only trees.gd (48, trees several
 ## levels tall; in no other run); with `--outdoor-only`, only outdoor.gd (50, the level cut at
-## the surface: trees whole, the ghost terrain; in no other run). Every scenario before map_first.gd runs in the old layout
+## the surface: trees whole, the ghost terrain; in no other run); with `--carry-ring-only`, only carry_ring.gd (51, the
+## dwarves' coloured rings and a stone carried on the shoulder; in no other run). Every scenario before map_first.gd runs in the old layout
 ## (main.gd starts the shots there).
 ## Before all of them, on the untouched world, the readability of the level cut in each cut style
 ## (readability.gd, 00); with `--cut-style-sheets=<dir>`, after them, the cut style comparison
@@ -118,6 +119,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/trees.gd")]
 	if "--outdoor-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/outdoor.gd")]
+	if "--carry-ring-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/carry_ring.gd")]
 	main.sim.set_free_time(false)
 	main.slice.lively = false  # the plain map, until lively.gd
 	for scenario in scenarios:

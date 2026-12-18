@@ -46,7 +46,7 @@ void fragment() {
 	if (ring) {
 		float r = length(UV - 0.5) * 2.0;
 		float aa = fwidth(r) * 1.5;
-		alpha *= smoothstep(0.66 - aa, 0.7 + aa, r) * (1.0 - smoothstep(0.8 - aa, 0.84 + aa, r));
+		alpha *= smoothstep(0.56 - aa, 0.6 + aa, r) * (1.0 - smoothstep(0.8 - aa, 0.84 + aa, r));
 		facing = 1.0;
 		if (alpha < 0.02) {
 			discard; // the stencil stays clear off the ring

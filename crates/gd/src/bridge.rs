@@ -954,27 +954,32 @@ impl TerrierSim {
     }
 }
 
-/// Where in a cell its pebbles lie, from its centre (x, z, in blocks): the first `n` of them.
-const PEBBLE_SPOTS: [[f32; 2]; 5] = [
-    [0.0, 0.0],
-    [0.2, 0.12],
-    [-0.17, 0.16],
-    [0.12, -0.19],
-    [-0.15, -0.14],
+/// Where in a cell its pebbles lie, from its centre (x, z, in blocks) and in which layer: the
+/// first `n` of them, a pile of three with two on top, kept well inside the cell whatever way
+/// each pebble is turned (`pebbles_stay_inside_their_cell`).
+const PEBBLE_SPOTS: [[f32; 3]; 5] = [
+    [-0.1, -0.06, 0.0],
+    [0.1, -0.06, 0.0],
+    [0.0, 0.11, 0.0],
+    [-0.05, 0.01, 1.0],
+    [0.06, 0.03, 1.0],
 ];
 /// A cell shows this many pebbles at most, whatever lies there.
 const PEBBLES_MAX: u32 = PEBBLE_SPOTS.len() as u32;
+/// How much higher a pebble on top lies than one under it: a little under a pebble's height
+/// (main.gd `PEBBLE_SIZE`, 0.13 m), so the pile settles into itself.
+const PEBBLE_LAYER: f32 = 0.11;
 
 /// The pebbles of `n` items lying in `cell` (`PEBBLES_MAX` at most): their feet, on the cell's
-/// floor or slope.
+/// floor or slope, or on the pebbles under them.
 fn pebbles(world: &World, cell: Pos, n: u32) -> impl Iterator<Item = Vector3> + '_ {
     PEBBLE_SPOTS[..n.min(PEBBLES_MAX) as usize]
         .iter()
-        .map(move |&[dx, dz]| {
+        .map(move |&[dx, dz, layer]| {
             let (fx, fz) = (0.5 + dx, 0.5 + dz);
             Vector3::new(
                 cell.x as f32 + fx,
-                world.feet_height(cell, fx, fz),
+                world.feet_height(cell, fx, fz) + layer * PEBBLE_LAYER,
                 cell.z as f32 + fz,
             )
         })
@@ -1182,6 +1187,28 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every pebble of a full cell, turned any way, stays inside the cell with a margin: its
+    /// footprint (main.gd `PEBBLE_SIZE`, 0.2 by 0.17 m) reaches at most half its diagonal from
+    /// its spot.
+    #[test]
+    fn pebbles_stay_inside_their_cell() {
+        let mut w = World::new(Pos::new(4, 4, 4));
+        for z in 0..4 {
+            for x in 0..4 {
+                w.set(Pos::new(x, 0, z), BlockKind::Rock);
+            }
+        }
+        let cell = Pos::new(1, 1, 2);
+        let reach = (0.1f32.powi(2) + 0.085f32.powi(2)).sqrt();
+        let spots: Vec<Vector3> = pebbles(&w, cell, PEBBLES_MAX).collect();
+        assert_eq!(spots.len(), 5);
+        for p in spots {
+            let off = Vector2::new(p.x - 1.5, p.z - 2.5);
+            assert!(off.length() + reach <= 0.3, "{p:?}");
+            assert!((1.0..1.0 + 2.0 * PEBBLE_LAYER).contains(&p.y), "{p:?}");
+        }
+    }
 
     /// A felled tree falls away from the dwarf when nothing stands in its way; a block in its
     /// band (beside it too) turns it to a side across, the open one; with both sides across shut
