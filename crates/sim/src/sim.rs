@@ -489,17 +489,19 @@ impl Sim {
     }
 
     /// A generated mountainside with `count` dwarves (at least one) on the cells nearest its
-    /// spawn point.
+    /// spawn point, their gauges staggered (`stagger_gauges`), the starting food beside them.
     pub fn with_dwarves(seed: u64, count: usize) -> Self {
         Self::with_size(seed, DEFAULT_SIZE, count)
     }
 
     /// `with_dwarves` on a world of `size` (`worldgen::check_size` says which sizes generate).
+    /// A sim over a hand-built world (`with_world`) keeps full gauges.
     pub fn with_size(seed: u64, size: Pos, count: usize) -> Self {
         assert!(count > 0, "a colony needs a dwarf");
         let generated = generate(seed, size);
         let spawns = nearest_cells(&generated.world, generated.spawn, count);
         let mut sim = Self::with_world(seed, generated.world, &spawns);
+        sim.stagger_gauges();
         sim.place_start_food(generated.spawn, count);
         sim
     }
@@ -849,8 +851,15 @@ impl Sim {
             unreachable!("a walking job");
         };
         let Some(&next) = path.front() else {
+            // He goes on from the hits a dwarf before him left on the block (`Task::progress`).
+            let block = job.worked_block(&self.world);
+            let kept = (self.tasks.iter_mut())
+                .find(|t| t.id == job.order)
+                .and_then(|t| t.progress.take());
             job.stage = DigStage::Digging {
-                hits: 0,
+                hits: kept
+                    .filter(|&(b, _)| b == block)
+                    .map_or(0, |(_, hits)| hits),
                 until_next: self.swing_ticks(i),
                 waiting: false,
             };
@@ -897,12 +906,8 @@ impl Sim {
                 return None;
             }
             let felling = job.kind == OrderKind::Fell;
-            let hits_needed = if felling {
-                FELL_HITS
-            } else {
-                (self.world.get(block).dig_hits())
-                    .expect("an order's blocks were checked diggable just now")
-            };
+            let hits_needed = hits_needed(&self.world, block, job.kind)
+                .expect("an order's blocks were checked diggable just now");
             let last = hits + 1 >= hits_needed;
             waiting = last && self.someone_on(block, i);
             if waiting {
@@ -991,6 +996,7 @@ impl Sim {
         let reason = match self.plan_alone(i, job.target, job.kind) {
             Ok(path) => return Some(path),
             Err(DigError::Unreachable) => {
+                self.keep_progress(job);
                 report.events.push(Event::TaskReleased {
                     order: job.order,
                     dwarf: self.dwarves[i].id,
@@ -1002,6 +1008,21 @@ impl Sim {
         };
         self.fail_task(job.order, reason, report);
         None
+    }
+
+    /// A dwarf leaves `job`, his task, undone: the hits he landed on its block stay with the task
+    /// (`Task::progress`), for whoever takes it next.
+    fn keep_progress(&mut self, job: &DigJob) {
+        let DigStage::Digging { hits, .. } = job.stage else {
+            return;
+        };
+        if hits == 0 {
+            return;
+        }
+        let block = job.worked_block(&self.world);
+        if let Some(task) = self.tasks.iter_mut().find(|t| t.id == job.order) {
+            task.progress = Some((block, hits));
+        }
     }
 
     /// Digs or carves `pos` (the dwarf's work, `cause`), then applies the reveal rule around it
@@ -1085,6 +1106,15 @@ impl Sim {
                 order,
             }));
         true
+    }
+}
+
+/// Hits to take `block`, one of an order's blocks (`order_blocks`): its material's, or
+/// `FELL_HITS` for a tree. `None` for a block no pickaxe takes.
+fn hits_needed(world: &World, block: Pos, kind: OrderKind) -> Option<u32> {
+    match kind {
+        OrderKind::Fell => Some(FELL_HITS),
+        _ => world.get(block).dig_hits(),
     }
 }
 

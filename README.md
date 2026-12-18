@@ -1621,7 +1621,10 @@ Not in the sim yet. The two parts have different owners:
   no free spot to work from where he can walk skips the task, which goes to the next dwarf or
   waits; a task whose blocks no longer allow it, or that would trap a dwarf, fails
   (`OrderFailed`). A dwarf who finds his way cut mid-walk releases his task (`TaskReleased`). A
-  spot on a block another task changes is not free. Nobody stands on a block when it goes: the
+  spot on a block another task changes is not free; only when a pass gives nobody a task and
+  nobody works on one may a task with no free spot be worked from the block of a task nobody has
+  taken (two digs each worked only from the other's block would otherwise wait forever; tasks
+  with a free spot come first). Nobody stands on a block when it goes: the
   digger holds the last hit while a dwarf stands on it or moves onto it, and an idle dwarf on such
   a block steps off, onto flat ground when he can. `Dwarf::why` says what he does and why, as
   data; `Sim::why_text` is its one English line (`going to dig (priority 4, the nearest: 3
@@ -1701,7 +1704,9 @@ Not in the sim yet. The two parts have different owners:
   loose or stacked (`Items::landing`). An item put down (a dig's stone, a felled tree's logs, a
   hauler's load set down) or falling where it does not fit (when the ground under items goes,
   their floor dug out or carved into a ramp, they fall straight down to the first cell below
-  that holds them, `rest_cell`) goes to the nearest cell, by walking moves, where it fits. So no
+  that holds them, `rest_cell`) goes to the nearest cell, by walking moves, where it fits; when
+  none does that way (they fell into a pit with no way out, onto another kind), to the nearest
+  through open space, up the pit and over its rim. So no
   item is ever lost, doubled, inside a block, in the air, on a slope or among another kind, and
   only the cell above a changed block can lose its ground (a ramp's own cell keeps the cube
   under it); a save with items on a ramp (before this rule) still loads. Items only lie in cells the colony knows:
@@ -1753,15 +1758,20 @@ Not in the sim yet. The two parts have different owners:
   has two gauges, hunger and sleep, full when fine, falling one a tick (10 a second; a day is
   `DAY_TICKS`, 10 minutes): about three meals and one sleep a day. Below its low mark a need takes
   the free-time slot, before any pastime; below its urgent mark it comes before work: a worker
-  leaves his task between two swings (never mid-swing), its reservation released
-  (`Event::TaskLeft`), a hauler puts his item down where he stands. Urgent sleep comes first, even
+  leaves his task between two swings (never mid-swing; holding his last hit for a dwarf on the
+  block is not mid-swing), its reservation released
+  (`Event::TaskLeft`) and the hits he landed kept on the task (`Task::progress`, for a block or a
+  tree; also when a digger loses his way to it): whoever takes it next goes on from there. A
+  hauler puts his item down where he stands. Urgent sleep comes first, even
   on the way to eat (hunger stops while he sleeps). Hungry, he walks to the nearest ration he can
   reach and nobody else counts on (loose or stacked; two dwarves never go for the same one), eats
   it there for `EAT_TICKS` and is full; with none in reach the journal says so once
   (`is hungry and can reach no food`), and he looks again every 2 s. Tired, he lies down where
   he stands, else on the nearest flat cell off the stockpile, off tasks' blocks and with no food
   on it, until full (4 a tick); a task come to change his block gets him up to lie down
-  elsewhere. Eating or asleep he is never given work. An empty gauge kills nobody: he digs 1.5
+  elsewhere. Eating or asleep he is never given work. A new game's dwarves start with staggered
+  gauges (`stagger_gauges`: spread over the first half of the way to low, none low), so they do
+  not all eat, then sleep, on one tick. An empty gauge kills nobody: he digs 1.5
   times slower (`SLOW_SWING_TICKS`) and the journal says so. No food is produced yet: a new game
   puts `START_FOOD_DAYS` days of rations (3 a dwarf a day, piles of 5) on the nearest cells
   around the start, a third item kind (`Ration`, `%` on the map, sacks in 3D), hauled and
@@ -1776,7 +1786,7 @@ Not in the sim yet. The two parts have different owners:
   times the shape: 0 a cube, 1 to 4 a ramp's direction; what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
   none; a haul as `{kind, from, to, carrying, path}`); the task list with priorities; the move in progress is saved with its kind and elapsed
-  ticks; free time's setting, random stream, the colony's start and the chats per pair under
+  ticks; a task's kept hits as `progress`, `[block, hits]`, left out when none; free time's setting, random stream, the colony's start and the chats per pair under
   `free`; the items under `items`, last: the loose ones as `[[cell, kind], count]`, then the
   stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
   as known is rebuilt on load). Format 9 added needs: a dwarf's gauges under `needs` (left out

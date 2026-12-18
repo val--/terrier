@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Sim;
 use crate::path::moves;
-use crate::world::{BlockKind, Pos, World};
+use crate::world::{BlockKind, Dir, Pos, World};
 
 /// Something a dwarf can pick up: a stone (from rock), a log (from a felled tree) or a ration
 /// of food (the starting stock, `needs`; eaten, never made yet).
@@ -124,20 +124,24 @@ impl Items {
 
     /// Where a `kind` put down or falling in `cell` comes to rest: the first cell that holds
     /// items below it (`rest_cell`) if a `kind` fits there, else the cell nearest it, by walking
-    /// moves, where one does (`fits`); `rest_cell` itself when none does.
+    /// moves, where one does (`fits`). When none does that way (they fell into a pit with no
+    /// way out, onto another kind), the nearest through open space: up the pit and over its rim.
+    /// `rest_cell` itself only when no open cell joined to it fits.
     pub(super) fn landing(&self, world: &World, cell: Pos, kind: ItemKind) -> Pos {
         let start = rest_cell(world, cell);
-        let mut seen = BTreeSet::from([start]);
-        let mut queue = VecDeque::from([start]);
-        while let Some(p) = queue.pop_front() {
-            if self.fits(world, p, kind) {
-                return p;
-            }
-            if world.is_standable(p) {
-                queue.extend(moves(world, p).map(|(q, _)| q).filter(|&q| seen.insert(q)));
-            }
-        }
-        start
+        let fits = |p: Pos| self.fits(world, p, kind);
+        let walking = |p: Pos| {
+            let standable = world.is_standable(p);
+            moves(world, p).filter(move |_| standable).map(|(q, _)| q)
+        };
+        let open = |p: Pos| {
+            let sides = Dir::ALL.map(|d| d.step(p, 0));
+            (sides.into_iter().chain([p.up(), p.down()]))
+                .filter(|&q| world.in_bounds(q) && !world.is_full(q))
+        };
+        nearest(start, fits, walking)
+            .or_else(|| nearest(start, fits, open))
+            .unwrap_or(start)
     }
 
     /// Whether a loose `kind` may lie in `cell`: flat floor (not a ramp) with no tree or boulder,
@@ -238,6 +242,23 @@ impl Items {
             None => false,
         }
     }
+}
+
+/// The first cell from `start`, breadth first through `next`, where `fits`.
+fn nearest<I: Iterator<Item = Pos>>(
+    start: Pos,
+    fits: impl Fn(Pos) -> bool,
+    next: impl Fn(Pos) -> I,
+) -> Option<Pos> {
+    let mut seen = BTreeSet::from([start]);
+    let mut queue = VecDeque::from([start]);
+    while let Some(p) = queue.pop_front() {
+        if fits(p) {
+            return Some(p);
+        }
+        queue.extend(next(p).filter(|&q| seen.insert(q)));
+    }
+    None
 }
 
 /// True when items can lie in `p`: open air on a cube (a floor), or a ramp (on its slope).
@@ -511,6 +532,30 @@ mod tests {
         items.zone.insert(pile, None);
         let off = items.drop_at(&w, pile, ItemKind::Stone);
         assert!(off != pile && w.is_floor(off), "{off:?}");
+    }
+
+    /// Items falling into a pit with no walking way out, onto another kind at its bottom, do
+    /// not join it: they go to the nearest cell through open space where they fit, up the pit
+    /// and over its rim.
+    #[test]
+    fn items_falling_into_a_closed_pit_onto_another_kind_land_over_its_rim() {
+        let mut w = world();
+        // A pit two deep in the rock at (1, 4), walled on every side: no walking move out.
+        let (bottom, top) = (Pos::new(1, 1, 4), Pos::new(1, 3, 4));
+        w.set(bottom, BlockKind::Air);
+        assert!(w.is_standable(bottom) && moves(&w, bottom).next().is_none());
+        let mut items = Items::default();
+        items.add_loose(bottom, ItemKind::Stone);
+        items.add_loose(top, ItemKind::Log);
+        // The rock under the log dug out: the log falls onto the stone, and goes elsewhere.
+        w.set(Pos::new(1, 2, 4), BlockKind::Air);
+        let landed = items.settle(&w, top);
+        let [(ItemKind::Log, at)] = landed[..] else {
+            panic!("{landed:?}");
+        };
+        assert!(at != bottom && items.fits(&w, at, ItemKind::Log), "{at:?}");
+        assert_eq!(at.y, top.y, "over the rim: {at:?}");
+        assert_eq!(items.loose_count(bottom, ItemKind::Log), 0);
     }
 
     #[test]

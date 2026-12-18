@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     DigJob, DigStage, DwarfId, Job, OrderId, Priority, SLOW_SWING_TICKS, Sim, free_time, haul,
-    items, needs,
+    items, needs, order_blocks,
 };
 use crate::world::{Pos, World};
 
@@ -23,7 +23,8 @@ use crate::world::{Pos, World};
 /// as it is. 9: needs (a dwarf's `needs`, left out when full; a job may be a meal or a sleep,
 /// `{"Eat": {food, path, left}}` or `{"Sleep": {path, asleep}}`) and rations (an item kind,
 /// `Ration`); nothing else changed, so formats 7 and 8 are read as they are (`READS_FORMATS`):
-/// their dwarves have full gauges.
+/// their dwarves have full gauges. Format 9 later added a task's kept hits (`progress`,
+/// `[block, hits]`, left out when none), with no new number: a save without them reads as before.
 pub const SAVE_FORMAT: u32 = 9;
 /// The older formats `load_json` still reads: every format 8 save is a format 9 save with full
 /// gauges, no meal or sleep and no ration; every format 7 save, also with no tree ordered and no
@@ -135,6 +136,16 @@ fn check_tasks(sim: &Sim) -> Result<(), &'static str> {
     }
     if !(sim.tasks.iter()).all(|t| Priority::new(t.priority.level()).is_some()) {
         return Err("task priority outside 1 to 7");
+    }
+    for t in &sim.tasks {
+        if let Some((block, hits)) = t.progress {
+            let needed = super::hits_needed(&sim.world, block, t.kind);
+            if !order_blocks(&sim.world, t.target, t.kind).contains(&block)
+                || !needed.is_some_and(|n| (1..n).contains(&hits))
+            {
+                return Err("a task's kept hits not on its block, or not between 1 and its last");
+            }
+        }
     }
     let mut reserved = BTreeSet::new();
     for job in (sim.dwarves.iter()).filter_map(|d| d.job.as_ref().and_then(Job::dig)) {

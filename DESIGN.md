@@ -92,18 +92,15 @@ donnent déjà envie de jouer :
    - La poche d'eau : des blocs humides visibles avant de la percer.
    - Pour les deux, le journal donne la cause.
 4. **Deux besoins : le sommeil et la faim.**
-   - La fatigue monte en travaillant. Un nain fatigué finit sa tâche et dort par terre, faute de
-     lit.
-   - La colonie a un seul stock de nourriture, un nombre : le chariot de départ à la surface. Les
-     champignons des cavernes se récoltent pour le remplir.
-   - Les paliers sont visibles et les sanctions progressives :
-     1. ça va ;
-     2. fatigué ou affamé : une icône, et le nain travaille plus lentement ;
-     3. épuisé ou affamé depuis longtemps : il refuse les ordres et ne s'occupe que de son
-        besoin ;
-     4. la mort, seulement après plusieurs jours de manque ignoré, avec sa cause dans le
-        journal.
-   - Ces besoins entrent en concurrence avec les ordres dans le système de tâches.
+   - Fait : chaque nain a deux jauges. Basse, le besoin prend son temps libre ; urgente, il passe
+     avant les ordres : le nain quitte sa tâche entre deux coups, la tâche garde les coups donnés.
+   - Fatigué, il dort par terre, faute de lit, hors des blocs à creuser.
+   - La nourriture : des rations en vrac, en tas près du départ (cinq jours de vivres), qui se
+     transportent comme les pierres. Rien n'en produit encore.
+   - Une seule sanction : jauge vide, il creuse plus lentement. Pas de mort pour l'instant.
+   - Plus tard : le chariot de départ comme stock, les champignons des cavernes, des sanctions
+     par paliers (refus des ordres, puis la mort après plusieurs jours de manque, sa cause dans
+     le journal).
    - Le moral, la soif, les lits, la cuisine et l'agriculture viennent après le prototype.
 
 Pas de nouveau travail sur l'éditeur de personnage, les visages ou le multijoueur avant que ce

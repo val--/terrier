@@ -595,8 +595,11 @@ fn assignment_outcomes_match_the_recorded_ones() {
 /// The same games with needs on (the game's setting), recorded when needs came (format 9). In
 /// their 500 ticks no gauge gets low (hunger is low after 1 500), so every event is the one of
 /// the game with needs off (`assignment_outcomes_match_the_recorded_ones`) and only the save
-/// differs: the gauges and the starting rations, which change where no stone lands. A deliberate
-/// change to what dwarves do, or to the starting food, updates them.
+/// differs: the gauges and the starting rations, which change where no stone lands. The last five
+/// re-recorded when a new colony's gauges came staggered (`Sim::with_size`): only their saved
+/// gauges changed (the events still match, nobody gets low in 500 ticks); the first game has one
+/// dwarf, whose gauges start full as before. A deliberate change to what dwarves do, or to the
+/// starting food, updates them.
 #[test]
 fn with_needs_on_outcomes_match_the_recorded_ones() {
     let mut got = Vec::new();
@@ -611,11 +614,11 @@ fn with_needs_on_outcomes_match_the_recorded_ones() {
     }
     let recorded: [u64; 6] = [
         0xd117_8410_61da_41bd,
-        0x4e6e_d5be_8ad8_38db,
-        0x4009_506d_cafe_f70f,
-        0x7d43_b9f6_8d41_cceb,
-        0x5407_ddc1_dd19_141d,
-        0xf23d_e9bb_0112_9a30,
+        0x9b2f_7248_0c24_78d6,
+        0x13f5_3080_4e29_421c,
+        0xb3e5_e557_ab52_c8b2,
+        0x47a3_9b36_ac5e_55b4,
+        0x2774_6a57_42a5_44b8,
     ];
     assert_eq!(got, recorded, "{got:#x?}");
 }

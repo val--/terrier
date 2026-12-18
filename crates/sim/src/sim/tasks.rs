@@ -81,6 +81,12 @@ pub struct Task {
     pub target: Pos,
     pub kind: OrderKind,
     pub priority: Priority,
+    /// The hits already landed on one of its blocks (the tree, for a felling) by a dwarf who
+    /// left it before the block went (for a need, or it went out of his reach): whoever digs it
+    /// next goes on from there. Kept here while no dwarf digs it, in his job while one does.
+    /// Saved, left out when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<(Pos, u32)>,
 }
 
 /// Why a dig order is refused (when given) or abandoned (when started).
@@ -144,6 +150,13 @@ impl fmt::Display for DigError {
 
 impl std::error::Error for DigError {}
 
+/// The cells an order can be worked from (`order_spots`), split by whether they stand on a
+/// block a task changes.
+struct Spots {
+    free: Vec<Pos>,
+    on_task: Vec<Pos>,
+}
+
 /// What `plan` reuses from one call to the next within one assignment pass (or one re-plan),
 /// where neither the world, the dwarves' cells nor the task list change, except for tasks that
 /// fail.
@@ -151,9 +164,9 @@ struct Planning {
     /// A copy of the world: orders are done on it for a check, then undone.
     scratch: World,
     /// By task target (no two tasks share one): why its blocks refuse it (`check_blocks`), or
-    /// whether it has `order_spots`, and those not on a block a task changes. Redone when a
-    /// task fails.
-    spots: BTreeMap<Pos, Result<(bool, Vec<Pos>), DigError>>,
+    /// whether it has `order_spots`, those not on a block a task changes and those on one.
+    /// Redone when a task fails.
+    spots: BTreeMap<Pos, Result<Spots, DigError>>,
     /// `Sim::designated_blocks`, for `spots`.
     designated: BTreeSet<Pos>,
     /// The blocks the orders of the last trap check that passed change, and what they become
@@ -173,15 +186,10 @@ impl Planning {
         }
     }
 
-    /// Why the order's blocks refuse it (`check_blocks`), or whether it has `order_spots`, and
-    /// those free: not on a block a task changes, nor on top of one (he would stand on it while
-    /// it is dug).
-    fn spots(
-        &mut self,
-        world: &World,
-        target: Pos,
-        kind: OrderKind,
-    ) -> Result<(bool, &[Pos]), DigError> {
+    /// Why the order's blocks refuse it (`check_blocks`), or its `order_spots`: those free, not
+    /// on a block a task changes nor on top of one (he would stand on it while it is dug), and
+    /// those on one.
+    fn spots(&mut self, world: &World, target: Pos, kind: OrderKind) -> Result<&Spots, DigError> {
         let Self {
             scratch,
             designated,
@@ -193,15 +201,11 @@ impl Planning {
             do_orders(scratch, &[(target, kind)], &mut undo);
             let spots = order_spots(world, scratch, target, kind);
             undo_orders(scratch, &mut undo);
-            let free = (spots.iter().copied())
-                .filter(|q| !designated.contains(q) && !designated.contains(&q.down()))
-                .collect();
-            Ok((!spots.is_empty(), free))
+            let (on_task, free) = (spots.into_iter())
+                .partition(|q| designated.contains(q) || designated.contains(&q.down()));
+            Ok(Spots { free, on_task })
         });
-        match spots {
-            Ok((any, free)) => Ok((*any, free)),
-            Err(e) => Err(*e),
-        }
+        spots.as_ref().map_err(|e| *e)
     }
 
     /// After a task failed: its blocks are free again.
@@ -366,6 +370,7 @@ impl Sim {
             target,
             kind,
             priority: Priority::DEFAULT,
+            progress: None,
         });
         id
     }
@@ -451,10 +456,16 @@ impl Sim {
     /// stand on it while it is dug. Nor is one another dwarf holds (`stops`): he takes the
     /// nearest of the others, and only when there is none, one held by dwarves with no job who
     /// would make room for him (`would_make_room`) before he gets there (not the cell he stands
-    /// in); a spot a worker holds, the task waits for or goes to another dwarf. The trap rule
-    /// (`check_order`) is checked for every dwarf with the other dwarves' jobs done too: they run
-    /// at the same time, and two orders each harmless alone can trap together. `planning` is
-    /// `Planning::new(self)`, or one kept from an earlier call on this same state.
+    /// in); a spot a worker holds, the task waits for or goes to another dwarf. With `stuck`
+    /// (nobody works on any task: no free spot is left to dig from) and no free spot in his
+    /// region, he may stand on the block of a task nobody has taken, else two tasks each worked
+    /// only from the other's block (or from the block of one nobody can work) wait forever. That
+    /// task's digger then holds its last hit until he is done and steps off (`someone_on`); a
+    /// dwarf never stands on a taken task's block, so a digger only ever waits for one who took
+    /// his task earlier: no two wait for each other. The trap rule (`check_order`) is checked for
+    /// every dwarf with the other dwarves' jobs done too: they run at the same time, and two
+    /// orders each harmless alone can trap together. `planning` is `Planning::new(self)`, or one
+    /// kept from an earlier call on this same state.
     fn plan(
         &self,
         i: usize,
@@ -462,8 +473,10 @@ impl Sim {
         kind: OrderKind,
         reaches: &[Reach],
         planning: &mut Planning,
+        stuck: bool,
     ) -> Result<Vec<Pos>, DigError> {
-        let (any_spot, free) = planning.spots(&self.world, target, kind)?;
+        let Spots { free, on_task } = planning.spots(&self.world, target, kind)?;
+        let any_spot = !free.is_empty() || !on_task.is_empty();
         let at = self.dwarves[i].pos;
         let region = reaches
             .iter()
@@ -483,13 +496,23 @@ impl Sim {
         let (open, held): (Vec<Pos>, Vec<Pos>) = (free.iter().copied())
             .filter(|&q| region.contains(q))
             .partition(|&q| !self.stops.held_by_other(q, i));
-        let spots: Vec<Pos> = if open.is_empty() {
+        let none_free = open.is_empty() && held.is_empty();
+        let mut spots: Vec<Pos> = if open.is_empty() {
             (held.into_iter())
                 .filter(|&q| q != at && self.would_make_room(q, i))
                 .collect()
         } else {
             open
         };
+        if none_free && stuck {
+            let taken: BTreeSet<Pos> = (self.taken_blocks())
+                .filter_map(|(b, j)| (j != i).then_some(b))
+                .collect();
+            spots = (on_task.iter().copied())
+                .filter(|&q| region.contains(q) && !self.stops.held_by_other(q, i))
+                .filter(|q| !taken.contains(q) && !taken.contains(&q.down()))
+                .collect();
+        }
         if spots.is_empty() {
             return Err(DigError::Unreachable);
         }
@@ -507,7 +530,8 @@ impl Sim {
         .ok_or(DigError::Unreachable)
     }
 
-    /// `plan` outside an assignment pass.
+    /// `plan` outside an assignment pass, for dwarf `i` with his job out of his record: `stuck`
+    /// when no other dwarf works on a task.
     pub(super) fn plan_alone(
         &mut self,
         i: usize,
@@ -515,7 +539,8 @@ impl Sim {
         kind: OrderKind,
     ) -> Result<Vec<Pos>, DigError> {
         let reaches = self.take_reaches();
-        let planned = self.plan(i, target, kind, &reaches, &mut Planning::new(self));
+        let stuck = !self.anyone_digs();
+        let planned = self.plan(i, target, kind, &reaches, &mut Planning::new(self), stuck);
         self.keep_reaches(reaches);
         planned
     }
@@ -524,7 +549,11 @@ impl Sim {
     /// taken in order of priority, then distance, then task and dwarf id (a total order, so the
     /// same state always gives the same choice), each dwarf and task once. A pair whose dwarf
     /// cannot reach the task is skipped, so it goes to the next nearest dwarf; a task nobody can
-    /// do any more fails. A dwarf whose need is urgent is left out (`needs_first`).
+    /// do any more fails. A dwarf whose need is urgent is left out (`needs_first`). When that
+    /// gives nobody a task and nobody works on one, the pairs are offered again, each task now
+    /// allowed a spot on the block of a task nobody has taken (`plan`, `stuck`): the tasks with a
+    /// free spot are done first, and those worked only from each other's blocks are not left
+    /// waiting forever.
     ///
     /// Distance is the Manhattan distance in blocks from the dwarf's cell to the task's block:
     /// constant time per pair (50 dwarves by 100 tasks is 5 000 subtractions), where the walking
@@ -577,37 +606,42 @@ impl Sim {
         let mut planning = None;
         let mut busy = vec![false; self.dwarves.len()];
         let mut settled = BTreeSet::new();
-        for (distance, i, task) in candidates {
-            if busy[i] || settled.contains(&task.id) {
-                continue;
+        for stuck in [false, true] {
+            if stuck && self.anyone_digs() {
+                break;
             }
-            let reaches = reaches.as_deref().expect("taken with the free tasks");
-            let planning = planning.get_or_insert_with(|| Planning::new(self));
-            match self.plan(i, task.target, task.kind, reaches, planning) {
-                Ok(path) => {
-                    busy[i] = true;
-                    settled.insert(task.id);
-                    self.end_free_time(i);
-                    let dwarf = &mut self.dwarves[i];
-                    report.events.push(Event::OrderStarted {
-                        order: task.id,
-                        dwarf: dwarf.id,
-                    });
-                    dwarf.job = Some(Job::Dig(DigJob {
-                        order: task.id,
-                        target: task.target,
-                        kind: task.kind,
-                        priority: task.priority,
-                        distance,
-                        stage: DigStage::Walking { path: path.into() },
-                    }));
-                    self.stops.sync(i, &self.dwarves[i]);
+            for &(distance, i, task) in &candidates {
+                if busy[i] || settled.contains(&task.id) {
+                    continue;
                 }
-                Err(DigError::Unreachable) => {}
-                Err(reason) => {
-                    settled.insert(task.id);
-                    self.fail_task(task.id, reason, report);
-                    planning.task_failed(self);
+                let reaches = reaches.as_deref().expect("taken with the free tasks");
+                let planning = planning.get_or_insert_with(|| Planning::new(self));
+                match self.plan(i, task.target, task.kind, reaches, planning, stuck) {
+                    Ok(path) => {
+                        busy[i] = true;
+                        settled.insert(task.id);
+                        self.end_free_time(i);
+                        let dwarf = &mut self.dwarves[i];
+                        report.events.push(Event::OrderStarted {
+                            order: task.id,
+                            dwarf: dwarf.id,
+                        });
+                        dwarf.job = Some(Job::Dig(DigJob {
+                            order: task.id,
+                            target: task.target,
+                            kind: task.kind,
+                            priority: task.priority,
+                            distance,
+                            stage: DigStage::Walking { path: path.into() },
+                        }));
+                        self.stops.sync(i, &self.dwarves[i]);
+                    }
+                    Err(DigError::Unreachable) => {}
+                    Err(reason) => {
+                        settled.insert(task.id);
+                        self.fail_task(task.id, reason, report);
+                        planning.task_failed(self);
+                    }
                 }
             }
         }
@@ -631,6 +665,11 @@ impl Sim {
                 Idle::NoTask
             };
         }
+    }
+
+    /// True when a dwarf has a task (walks to it or works on it).
+    fn anyone_digs(&self) -> bool {
+        (self.dwarves.iter()).any(|d| d.job.as_ref().and_then(Job::dig).is_some())
     }
 
     fn task(&self, order: OrderId) -> &Task {

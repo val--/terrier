@@ -273,6 +273,93 @@ fn an_urgent_need_takes_a_dwarf_off_his_task_between_two_swings() {
     assert_eq!(sim.dwarves()[0].needs().level(Need::Sleep), NeedLevel::Fine);
 }
 
+/// A digger holding his last hit while a dwarf eats on the block is not mid-swing: very tired,
+/// he leaves at once, the hits kept with the task, and does not wait for the meal to end.
+#[test]
+fn a_digger_holding_his_last_hit_leaves_for_an_urgent_need() {
+    let block = Pos::new(5, 2, 4);
+    let sim = Sim::with_world(1, flat_world(), &[cell(4, 4), cell(6, 4)]);
+    let mut sim = edited(&sim, |s| {
+        set_gauges(s, 1, HUNGER_URGENT - 1, SLEEP_FULL);
+        put_rations(s, block.up(), 1);
+    });
+    sim.set_free_time(false);
+    let order = sim.order_dig(block).unwrap();
+    while sim.dwarves()[0].why() != (Why::Waiting { order }) {
+        sim.tick();
+    }
+    assert_eq!(sim.dwarves()[1].why(), Why::Eat { eating: true });
+    let mut sim = edited(&sim, |s| set_gauges(s, 0, HUNGER_FULL, SLEEP_URGENT));
+    let left = sim.tick();
+    assert!(
+        left.events.contains(&Event::TaskLeft {
+            order,
+            dwarf: DwarfId(0),
+            need: Need::Sleep
+        }),
+        "{:?}",
+        sim.dwarves()[0].why()
+    );
+    assert_eq!(sim.dwarves()[1].why(), Why::Eat { eating: true });
+    let needed = BlockKind::Rock.dig_hits().unwrap();
+    assert_eq!(sim.tasks()[0].progress, Some((block, needed - 1)));
+}
+
+/// A dwarf who leaves a half-dug block, or a half-felled tree, for a need leaves its hits with
+/// the task (saved with it): the dwarf who takes it next goes on from there.
+#[test]
+fn a_task_left_for_a_need_keeps_the_hits_landed() {
+    for kind in [OrderKind::Dig, OrderKind::Fell] {
+        let mut world = flat_world();
+        let target = match kind {
+            OrderKind::Fell => {
+                world.add_object(ObjectKind::Tree, cell(5, 4));
+                cell(5, 4)
+            }
+            _ => Pos::new(5, 2, 4),
+        };
+        let mut sim = Sim::with_world(1, world, &[cell(4, 4), cell(20, 20)]);
+        sim.set_free_time(false);
+        let order = sim.order(target, kind).unwrap();
+        let hit = |r: &TickReport| {
+            (r.events.iter()).find_map(|e| match *e {
+                Event::DigHit {
+                    order: o,
+                    dwarf,
+                    hit,
+                    hits_needed,
+                    ..
+                } if o == order => Some((dwarf, hit, hits_needed)),
+                _ => None,
+            })
+        };
+        while hit(&sim.tick()).is_none_or(|(_, n, _)| n < 2) {}
+        let mut sim = edited(&sim, |s| set_gauges(s, 0, HUNGER_FULL, SLEEP_URGENT));
+        let left = sim.tick();
+        assert!(
+            left.events
+                .iter()
+                .any(|e| matches!(e, Event::TaskLeft { .. }))
+        );
+        assert_eq!(sim.tasks()[0].progress, Some((target, 2)), "{kind:?}");
+        let mut save: Value = serde_json::from_str(&sim.save_json()).unwrap();
+        assert_eq!(Sim::load_json(&save.to_string()).unwrap(), sim);
+        // Every hit of rock (5) or of a tree (`FELL_HITS`): it would be gone already.
+        save["sim"]["tasks"][0]["progress"][1] = json!(FELL_HITS);
+        let all_hits = Sim::load_json(&save.to_string());
+        assert!(matches!(all_hits, Err(LoadError::Inconsistent(_))));
+        let mut hits = Vec::new();
+        for _ in 0..1000 {
+            hits.extend(hit(&sim.tick()));
+        }
+        let needed = hits[0].2;
+        let by_the_other: Vec<(DwarfId, u32, u32)> =
+            (3..=needed).map(|n| (DwarfId(1), n, needed)).collect();
+        assert_eq!(hits, by_the_other, "{kind:?}: on from the third hit");
+        assert!(sim.tasks().is_empty());
+    }
+}
+
 /// A hauler carrying a stone puts it down where he stands to eat: nothing lost.
 #[test]
 fn a_hauler_called_away_puts_his_item_down() {
@@ -338,6 +425,27 @@ fn load_refuses_impossible_needs() {
     for bad in [over, twice, long_meal] {
         assert!(matches!(bad, Err(LoadError::Inconsistent(_))), "{bad:?}");
     }
+}
+
+/// A new colony's dwarves start with gauges spread out, none low: they get hungry, and tired,
+/// one after the other, not all on one tick. The same seed gives the same gauges.
+#[test]
+fn a_new_colony_starts_with_staggered_gauges() {
+    let sim = Sim::with_dwarves(42, 4);
+    let gauges: Vec<(u32, u32)> = (sim.dwarves().iter())
+        .map(|d| (d.needs().hunger, d.needs().sleep))
+        .collect();
+    assert_eq!(gauges[0].0, HUNGER_FULL);
+    assert_eq!(gauges[3].1, SLEEP_FULL);
+    for w in gauges.windows(2) {
+        assert!(w[0].0 > w[1].0 && w[0].1 < w[1].1, "{gauges:?}");
+    }
+    for d in sim.dwarves() {
+        assert_eq!(d.needs().level(Need::Hunger), NeedLevel::Fine);
+        assert_eq!(d.needs().level(Need::Sleep), NeedLevel::Fine);
+    }
+    let again = Sim::with_dwarves(42, 4);
+    assert!((again.dwarves().iter().zip(sim.dwarves())).all(|(a, b)| a.needs() == b.needs()));
 }
 
 /// Needs off (a test switch): no ration, gauges full, nobody eats or sleeps.

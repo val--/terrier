@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
 use terrier_sim::path::{move_between, moves};
-use terrier_sim::sim::{order_spots, world_after};
+use terrier_sim::sim::{dig_spots, order_spots, world_after};
 use terrier_sim::*;
 
 // ---------------------------------------------------------------------------------------------
@@ -1353,9 +1353,10 @@ fn orders_over_time(seed: u64, dwarves: usize, ticks: u64, every: u64) -> Outcom
 
 /// Days of play with food and orders coming all the time: each dwarf eats about three times
 /// and sleeps once a day, nobody starves or drops from exhaustion, busy dwarves leave tasks for
-/// their needs and the tasks are done all the same (the Watch checks every tick).
-fn days_of_needs(seed: u64, dwarves: usize, days: u32, every: u64) -> Outcome {
-    let out = orders_over_time(seed, dwarves, (days * DAY_TICKS) as u64, every);
+/// their needs and the tasks are done all the same (the Watch checks every tick). Orders every
+/// 90 ticks.
+fn days_of_needs(seed: u64, dwarves: usize, days: u32) -> Outcome {
+    let out = orders_over_time(seed, dwarves, (days * DAY_TICKS) as u64, 90);
     let (n, days) = (dwarves as u32, days);
     assert!(
         (n * days * 2..=n * days * 4).contains(&out.eaten),
@@ -1381,19 +1382,17 @@ fn days_of_needs(seed: u64, dwarves: usize, days: u32, every: u64) -> Outcome {
 
 #[test]
 fn dwarves_eat_and_sleep_through_three_days_of_work() {
-    days_of_needs(42, 3, 3, 90);
+    days_of_needs(42, 3, 3);
 }
 
 #[test]
 #[ignore = "long: more seeds and dwarves, five days"]
 fn dwarves_eat_and_sleep_through_five_days_of_work() {
-    // Seed 1 with 12 dwarves meets a free-time gap older than needs (tick 5492): a dwarf rests on
-    // a ramp when the cheapest walk to the flat cell beside him crosses a task's block, as
-    // `walk_to` tries no other way. Orders come less often than in the three days (every 90):
-    // denser, they meet the order rule's gap where each stuck task's only spot is on another
-    // task's block.
-    each(&[7, 99], &[3, 12], |s, n| days_of_needs(s, n, 5, 150));
-    days_of_needs(1, 3, 5, 150);
+    // Seed 1 with 12 dwarves met a free-time gap older than needs (tick 5492, before gauges were
+    // staggered): a dwarf rests on a ramp when the cheapest walk to the flat cell beside him
+    // crosses a task's block, as `walk_to` tries no other way.
+    each(&[7, 99], &[3, 12], |s, n| days_of_needs(s, n, 5));
+    days_of_needs(1, 3, 5);
 }
 
 /// The same with no food at all (`set_needs` off then on takes the starting stock away): the
@@ -1668,6 +1667,50 @@ fn staircase(seed: u64, dwarves: usize) -> Outcome {
 #[test]
 fn a_staircase_dug_down_then_orders_at_its_foot() {
     each(&[1, 2], &[1, 3, 12], staircase);
+}
+
+/// Two digs side by side at the floor of a two-cell pocket one step below the ground: each
+/// block's only spot is the cell on the other. Before, neither was ever taken (a spot on a
+/// task's block was never free) and both waited forever. Now a dwarf stands on the second
+/// block, nobody's task yet, to dig the first; the second is then left one spot, in the pit the
+/// first leaves, from which it would trap its digger: it fails. Nothing waits.
+fn digs_worked_from_each_others_block(seed: u64, dwarves: usize) -> Outcome {
+    let mut world = rock_world(Pos::new(14, 10, 14), 5);
+    let (a, b) = (Pos::new(7, 4, 7), Pos::new(8, 4, 7));
+    world.set(a.up(), BlockKind::Air);
+    world.set(b.up(), BlockKind::Air);
+    let start = Pos::new(3, 6, 7);
+    let given = std::cell::RefCell::new(Vec::new());
+    let out = play(Scenario {
+        name: format!("digs from each other's block, seed {seed}, {dwarves} dwarves"),
+        sim: Sim::with_world(seed, world.clone(), &spawns(&world, start, dwarves)),
+        orders: &|sim, t| {
+            if t > 0 {
+                return Vec::new();
+            }
+            for (block, spot) in [(a, b.up()), (b, a.up())] {
+                assert_eq!(dig_spots(sim.world(), block), vec![spot]);
+            }
+            let ids: Vec<OrderId> = [a, b].map(|p| sim.order_dig(p).unwrap()).into();
+            given.borrow_mut().clone_from(&ids);
+            ids
+        },
+        ticks: 1,
+        drain: 2000,
+    });
+    let [first, second] = given.borrow()[..] else {
+        panic!("two orders")
+    };
+    assert_eq!(out.completed, 1, "the first is dug");
+    assert!(out.sim.world().is_air(a));
+    assert_eq!(out.failed.get(&second), Some(&DigError::WouldTrap));
+    assert!(!out.failed.contains_key(&first));
+    out
+}
+
+#[test]
+fn digs_worked_only_from_each_others_block_do_not_wait_forever() {
+    each(&[1, 2], &[1, 3], digs_worked_from_each_others_block);
 }
 
 /// A flat rock world, floor at y = 9, over a sealed cavern three levels down (y 4 to 6, x 9 to

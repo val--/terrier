@@ -2,7 +2,8 @@
 //! while he is awake (hunger does not fall while he sleeps or eats). Below a gauge's low mark the need
 //! takes his free-time slot: with no job, before any pastime (work still comes first). Below
 //! its urgent mark it comes before work: he leaves his task or haul once his move or swing is
-//! done (never mid-swing; the task is free again, a carried item is put down where he is), and
+//! done (never mid-swing; the task is free again and keeps the hits he landed, `Task::progress`;
+//! a carried item is put down where he is), and
 //! assignment passes him by. Hunger is served before sleep. A dwarf eating or asleep keeps at it
 //! until done. At empty he is starving or exhausted: no death yet, but he swings at
 //! `SLOW_SWING_TICKS` instead of `DIG_HIT_TICKS` until it is served.
@@ -15,8 +16,8 @@
 //! a task ordered on his block later gets him up to lie down off it.
 //!
 //! The colony starts with `START_FOOD_DAYS` days of rations per dwarf (`place_start_food`), in
-//! piles of `STACK_MAX` around where it arrives. Nothing makes more yet. Nothing here draws from
-//! a random stream.
+//! piles of `STACK_MAX` around where it arrives, its dwarves' gauges staggered (`stagger_gauges`).
+//! Nothing makes more food yet. Nothing here draws from a random stream.
 
 use std::collections::VecDeque;
 
@@ -217,6 +218,19 @@ impl Sim {
         carried + lying
     }
 
+    /// Staggers a new colony's gauges, so its dwarves do not all get hungry, then tired, on one
+    /// tick: of `n` dwarves, dwarf `i` starts `i / n` of the way down the first half of each
+    /// gauge's way to low (hunger in id order, sleep the other way round, so the first hungry is
+    /// the last tired). Nobody is low at the start; the first dwarf starts full. No random draw.
+    pub(super) fn stagger_gauges(&mut self) {
+        let n = self.dwarves.len() as u32;
+        for (i, d) in self.dwarves.iter_mut().enumerate() {
+            let i = i as u32;
+            d.needs.hunger = HUNGER_FULL - (HUNGER_FULL - HUNGER_LOW) / 2 * i / n;
+            d.needs.sleep = SLEEP_FULL - (SLEEP_FULL - SLEEP_LOW) / 2 * (n - 1 - i) / n;
+        }
+    }
+
     /// Puts the starting food stock down: `START_FOOD_DAYS` days of meals for `dwarves`, in piles
     /// of `STACK_MAX` on the cells nearest `at` (walking moves, breadth first) where a ration may
     /// lie, off the dwarves' cells. No random draw: the same world gives the same piles.
@@ -304,7 +318,8 @@ impl Sim {
 
     /// Dwarf `i`, between two moves or swings, turns to a need when one calls: below low with no
     /// job and no pastime under way, below urgent whatever he does (unless he serves a need
-    /// already, or his pickaxe is up). Urgent sleep first, even on his way to eat (hunger stops
+    /// already, or his pickaxe is up: mid-swing, not holding his last hit while a dwarf is on the
+    /// block, which may last a meal). Urgent sleep first, even on his way to eat (hunger stops
     /// while he sleeps: a long walk to the food never empties his sleep); then hunger, when he
     /// finds a ration to eat; then sleep.
     pub(super) fn need_now(&mut self, i: usize, report: &mut TickReport) {
@@ -317,7 +332,12 @@ impl Sim {
             Some(Job::Need(NeedJob::Eat { left: 0, .. })) if sleep_first => false,
             Some(Job::Need(_)) => return,
             Some(Job::Dig(DigJob {
-                stage: DigStage::Digging { until_next, .. },
+                stage:
+                    DigStage::Digging {
+                        until_next,
+                        waiting: false,
+                        ..
+                    },
                 ..
             })) if *until_next < DIG_HIT_TICKS => return,
             Some(_) => false,
@@ -345,11 +365,14 @@ impl Sim {
         let Some((need, job)) = job else { return };
         let dwarf = self.dwarves[i].id;
         match self.dwarves[i].job.take() {
-            Some(Job::Dig(dig)) => report.events.push(Event::TaskLeft {
-                order: dig.order,
-                dwarf,
-                need,
-            }),
+            Some(Job::Dig(dig)) => {
+                self.keep_progress(&dig);
+                report.events.push(Event::TaskLeft {
+                    order: dig.order,
+                    dwarf,
+                    need,
+                });
+            }
             Some(Job::Haul(haul)) if haul.carrying => {
                 self.items
                     .drop_at(&self.world, self.dwarves[i].pos, haul.kind);
