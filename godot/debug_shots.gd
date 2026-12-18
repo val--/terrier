@@ -26,8 +26,11 @@ extends Node
 ## world started larger with `--world`; with `--trees-only`, only trees.gd (48, trees several
 ## levels tall; in no other run); with `--outdoor-only`, only outdoor.gd (50, the level cut at
 ## the surface: trees whole, the ghost terrain; in no other run); with `--carry-ring-only`, only carry_ring.gd (51, the
-## dwarves' coloured rings and a stone carried on the shoulder; in no other run). Every scenario before map_first.gd runs in the old layout
-## (main.gd starts the shots there).
+## dwarves' coloured rings and a stone carried on the shoulder; in no other run); with
+## `--needs-only`, only needs.gd (52 to 56, food, a dwarf eating, one asleep and a ration
+## carried; in no other run). Every scenario but needs.gd runs with needs off (`set_needs`: no
+## food, nobody eats or sleeps), the world it was made for. Every scenario before map_first.gd
+## runs in the old layout (main.gd starts the shots there).
 ## Before all of them, on the untouched world, the readability of the level cut in each cut style
 ## (readability.gd, 00); with `--cut-style-sheets=<dir>`, after them, the cut style comparison
 ## scenes (cut_styles.gd). With `--ramp-preview-shots=<dir>`, only the ramp review shots
@@ -121,7 +124,12 @@ func _run() -> void:
 		scenarios = [load("res://shots/outdoor.gd")]
 	if "--carry-ring-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/carry_ring.gd")]
+	if "--needs-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/needs.gd")]
 	main.sim.set_free_time(false)
+	# Needs off, for this game and every new one: no food stock, nobody stops to eat or sleep,
+	# the world every scenario but needs.gd (which turns them back on) was made for.
+	main.sim.set_needs(false)
 	main.slice.lively = false  # the plain map, until lively.gd
 	for scenario in scenarios:
 		var s: RefCounted = scenario.new(kit)

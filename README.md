@@ -862,7 +862,10 @@ keyed on a 45° slope alone could not keep both feet on the ground; this one fix
 clip, which is why no foot sinks into a ramp. If the file is missing, the placeholder dwarf from
 `props.gd` is shown instead (no foot placement), swinging its pickaxe on each hit. A soft ring under the dwarf (`dwarf_marker.gdshader`), in his map
 colour (`TerrierSlice.dwarf_color`, as his see-through silhouette), keeps him easy to find
-zoomed out and tells the dwarves apart (`shots/carry_ring.gd`, `--carry-ring-only`).
+zoomed out and tells the dwarves apart (`shots/carry_ring.gd`, `--carry-ring-only`). Needs
+have their own shots (`shots/needs.gd`, `52*.png` to `55*.png`, `--needs-only`, in no other run):
+the starting food in 3D and on the map, a dwarf eating, one asleep in 3D and on both maps, then
+hovered with the journal's lines.
 
 Dwarves never stop on one cell (see "Rules in this version"), but they walk through each other.
 When two or more share a cell, pass through the same cell or swap two cells, each is drawn about
@@ -1639,8 +1642,8 @@ Not in the sim yet. The two parts have different owners:
   distinct cells; `Sim::with_world` refuses a spawn given twice.
 - Free time (`crates/sim/src/sim/free_time.rs`, its tuning in the constants at its top). A dwarf
   chooses, in order: work (assignment, unchanged, always first: it takes a resting or chatting
-  dwarf at once, a walking one between two cells), urgent needs (none yet: sleep and hunger will
-  be more kinds of `Doing`, chosen before free time), then free time, drawn with weights among
+  dwarf at once, a walking one between two cells), needs (see Needs: below their low mark they
+  take this slot), then free time, drawn with weights among
   what he can do: wander (4: a walk of up to 6 moves to a known flat cell, the cheapest such walk,
   ending within 8 cells of another dwarf, or of the colony's start for a dwarf alone, then a
   pause of 2 to 5 s), join (2: walk to a flat cell beside a free dwarf within 6 cells, along x or
@@ -1746,16 +1749,40 @@ Not in the sim yet. The two parts have different owners:
   his facing). A stack holds one kind only, so stones
   and logs go to separate cells (`logs_are_hauled_and_stack_apart_from_stones` in
   `tests/scenarios.rs`).
+- Needs (`crates/sim/src/sim/needs.rs`, every number a named constant at its top). Each dwarf
+  has two gauges, hunger and sleep, full when fine, falling one a tick (10 a second; a day is
+  `DAY_TICKS`, 10 minutes): about three meals and one sleep a day. Below its low mark a need takes
+  the free-time slot, before any pastime; below its urgent mark it comes before work: a worker
+  leaves his task between two swings (never mid-swing), its reservation released
+  (`Event::TaskLeft`), a hauler puts his item down where he stands. Urgent sleep comes first, even
+  on the way to eat (hunger stops while he sleeps). Hungry, he walks to the nearest ration he can
+  reach and nobody else counts on (loose or stacked; two dwarves never go for the same one), eats
+  it there for `EAT_TICKS` and is full; with none in reach the journal says so once
+  (`is hungry and can reach no food`), and he looks again every 2 s. Tired, he lies down where
+  he stands, else on the nearest flat cell off the stockpile, off tasks' blocks and with no food
+  on it, until full (4 a tick); a task come to change his block gets him up to lie down
+  elsewhere. Eating or asleep he is never given work. An empty gauge kills nobody: he digs 1.5
+  times slower (`SLOW_SWING_TICKS`) and the journal says so. No food is produced yet: a new game
+  puts `START_FOOD_DAYS` days of rations (3 a dwarf a day, piles of 5) on the nearest cells
+  around the start, a third item kind (`Ration`, `%` on the map, sacks in 3D), hauled and
+  stacked as stones are. The journal tells a need gone urgent or empty, food running low (one
+  day left) and food run out; the hover line adds `hungry`, `very tired`, `starving` and so on,
+  and says `eating`, `going to eat`, `sleeping`. A sleeper lies on his side in 3D with a `z`
+  over him, and has a small `z` by his sign on the map. `Sim::set_needs(false)` (a test switch,
+  not saved) takes the food away and keeps the gauges full: the recorded games play as before
+  needs (`tests/tasks.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 8 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  format 9 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction; what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
   none; a haul as `{kind, from, to, carrying, path}`); the task list with priorities; the move in progress is saved with its kind and elapsed
   ticks; free time's setting, random stream, the colony's start and the chats per pair under
   `free`; the items under `items`, last: the loose ones as `[[cell, kind], count]`, then the
   stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
-  as known is rebuilt on load). Format 8 added the fell order and logs (`"Fell"`, `"Log"`);
-  format 7 (`READS_FORMAT`), which has neither, loads as is. Older formats (6 had no items) are
+  as known is rebuilt on load). Format 9 added needs: a dwarf's gauges under `needs` (left out
+  when both are full), meals and sleeps as jobs (`{"Eat": ...}`, `{"Sleep": ...}`) and rations
+  (`"Ration"`); format 8 added the fell order and logs (`"Fell"`, `"Log"`); formats 7 and 8
+  (`READS_FORMATS`) load as they are, their dwarves full. Older formats (6 had no items) are
   refused with `UnsupportedFormat`, as are air ramps, ramps on nothing, a known bitset of the wrong size, a job
   whose task is missing, a task reserved twice, and free time out of its bounds (a chat not
   answered, or not beside his partner in the same pose with looks that fit it, a duration or a

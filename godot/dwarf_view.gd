@@ -51,7 +51,14 @@ const SIDE_EASE := 10.0
 const CARRY := {
 	"stone": {"clip": "carry_stone", "roots": ["R_Clavicle"], "bone": "Carry_Stone"},
 	"log": {"clip": "carry_log", "roots": ["R_Clavicle"], "bone": "Carry_Log"},
+	"ration": {"clip": "carry_stone", "roots": ["R_Clavicle"], "bone": "Carry_Stone"},
 }
+## Asleep (TerrierSim.dwarf_need), he lies on his side: the body turned a quarter about his
+## facing, raised so his shoulder rests on the floor, eased in and out at LIE_EASE turns a second;
+## the idle clip breathes on, a "z" floats over him. Eating is the idle clip, standing.
+const LIE_LIFT := 0.18
+const LIE_EASE := 2.5
+const SLEEP_Z_AT := Vector3(0.0, 0.75, 0.0)
 
 ## The TerrierSim, set by main.gd before this node enters the tree.
 var sim: TerrierSim
@@ -91,6 +98,9 @@ var _climbs := {}
 var _marker: MeshInstance3D
 ## The offset aside drawn now, in blocks (see `follow_sim`).
 var _side := Vector3.ZERO
+## How far he lies down, 0 (standing) to 1 (asleep on his side), and his "z".
+var _lie := 0.0
+var _z: Label3D
 
 
 func _ready() -> void:
@@ -112,6 +122,16 @@ func _ready() -> void:
 			XRay.apply(mesh.get_active_material(i), XRay.dwarf_pass)
 		mesh.set_instance_shader_parameter("own_tint", tint)
 	_marker.set_instance_shader_parameter("own_tint", tint)
+	_z = Label3D.new()
+	_z.text = "z"
+	_z.font_size = 48
+	_z.pixel_size = 0.006
+	_z.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_z.modulate = Color("dfe8ff")
+	_z.outline_size = 8
+	_z.position = SLEEP_Z_AT
+	_z.visible = false
+	add_child(_z)
 	set_activity("idle")
 
 
@@ -234,9 +254,14 @@ func follow_sim(side := Vector3.ZERO) -> void:
 		var shown := Engine.get_process_frames() - 1 == _followed_frame
 		_carry.hold(carried.get("clip", ""), carried.get("roots", []), not shown)
 		_followed_frame = Engine.get_process_frames()
+	var asleep: bool = sim.dwarf_need(index) == "sleeping"
+	_lie = move_toward(_lie, 1.0 if asleep else 0.0, LIE_EASE * get_process_delta_time())
+	body.rotation.z = _lie * PI / 2.0
+	body.position.y = _lie * LIE_LIFT
+	_z.visible = asleep and _lie > 0.99
 	if _feet != null:
 		_feet.body_y = global_position.y
-		var on := 0.0 if climbing else 1.0
+		var on := 0.0 if climbing or _lie > 0.0 else 1.0
 		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * get_process_delta_time())
 	_place_marker(climbing)
 

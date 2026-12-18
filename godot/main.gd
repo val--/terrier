@@ -57,6 +57,10 @@ const PEBBLE_SIZE := Vector3(0.2, 0.13, 0.17)
 ## out as the carried log (CARRIED_LOG_AT) and a little behind, clear of his beard and face from
 ## every side, its top under his helmet's brim (0.86 m up there) (his feet at the origin, facing +z).
 const CARRIED_AT := Vector3(-0.29, 0.72 + PEBBLE_SIZE.y / 2.0, -0.13)
+## A ration in 3D: a squat burlap sack, flat pale tan (apart from the stones' grey and the logs'
+## brown), one per ration as the pebbles (_refresh_items); a carried one sits as a pebble does.
+const SACK_SIZE := Vector3(0.2, 0.15, 0.2)
+const SACK_COLOR := Color("c9ae78")
 ## A log in 3D: a brown cylinder with pale cut ends, about as thick as a tree's trunk (props.gd)
 ## and two thirds of a block long, lying on the floor (_refresh_items).
 const LOG_RADIUS := 0.1
@@ -200,6 +204,7 @@ var _pebbles: MultiMeshInstance3D
 var _carried: Array[MeshInstance3D] = []
 ## Logs in 3D, as the pebbles, and by dwarf index the log he holds while he carries one.
 var _logs: MultiMeshInstance3D
+var _rations: MultiMeshInstance3D
 var _carried_logs: Array[MeshInstance3D] = []
 var _tiles: MultiMeshInstance3D
 var _items_key := []
@@ -348,6 +353,21 @@ func _ready() -> void:
 	XRay.apply(wood, XRay.stone_pass)  # seen through terrain as the stones are
 	_logs.multimesh.mesh = log_mesh
 	add_child(_logs)
+	_rations = MultiMeshInstance3D.new()
+	_rations.multimesh = MultiMesh.new()
+	_rations.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	var sack := SphereMesh.new()
+	sack.radius = SACK_SIZE.x / 2.0
+	sack.height = SACK_SIZE.y
+	sack.radial_segments = 8
+	sack.rings = 3
+	var burlap := StandardMaterial3D.new()
+	burlap.albedo_color = SACK_COLOR
+	burlap.roughness = 1.0
+	sack.material = burlap
+	XRay.apply(burlap, XRay.stone_pass)
+	_rations.multimesh.mesh = sack
+	add_child(_rations)
 	add_dwarf_views()
 	dwarf = dwarves[0]
 	_tiles = MultiMeshInstance3D.new()
@@ -460,6 +480,8 @@ func _process(delta: float) -> void:
 				journal.tell("Stockpile full: %d left loose" % e.loose)
 			"tree_felled":
 				_fell_prop(e.at, breaking.get(e.at, {}))
+			"journal":  # needs: urgent, empty, no food in reach, food low or gone
+				journal.tell(e.text)
 	if marks_changed:
 		_refresh_markers()
 	if _inset_on():
@@ -474,7 +496,10 @@ func _process(delta: float) -> void:
 			# Above the cut (on a higher level, or climbing onto one), a dwarf is cut away too.
 			view.visible = not _level_cut() or view.position.y < sim.view_level() + 0.99
 			var carrying := sim.dwarf_carrying(view.index)
-			_carried[view.index].visible = carrying == "stone"
+			_carried[view.index].visible = carrying == "stone" or carrying == "ration"
+			var held: Mesh = _rations.multimesh.mesh if carrying == "ration" else _pebbles.multimesh.mesh
+			if _carried[view.index].mesh != held:
+				_carried[view.index].mesh = held
 			_carried_logs[view.index].visible = carrying == "log"
 		_thin_crowns()
 	start = Time.get_ticks_usec()
@@ -492,6 +517,9 @@ func _process(delta: float) -> void:
 		lines.append(_level_cut_text())
 	if not who.is_empty():
 		lines.append(who)
+	elif rig.follow != null:  # the followed dwarf: what he does, and his needs
+		var followed: Dictionary = sim.dwarf_needs(0)
+		lines.append("%s: %s" % [followed.name, followed.text])
 	level_label.visible = not lines.is_empty()
 	if level_label.visible:
 		level_label.text = "\n".join(lines)
@@ -1397,7 +1425,8 @@ func _thin_crowns() -> void:
 	var key := [_items_key, toward.snapped(Vector3.ONE * 0.01)]
 	if key != _thin_key:
 		_thin_key = key
-		var points: Array = Array(sim.item_pebbles("stone")) + Array(sim.item_pebbles("log"))
+		var points: Array = Array(sim.item_pebbles("stone")) + Array(sim.item_pebbles("log")) \
+			+ Array(sim.item_pebbles("ration"))
 		points = points.map(func(p: Vector3): return p + Vector3.UP * 0.1)
 		for marker in _markers.values():
 			points.append(Vector3(marker.get_meta("block")) + Vector3.ONE * 0.5)
@@ -1437,7 +1466,7 @@ func _crowns_hiding(points: Array, toward: Vector3) -> Dictionary:
 	return out
 
 
-## The pebbles and logs of the items on the ground and the stockpile's tiles, rebuilt when the items, the
+## The pebbles, sacks and logs of the items on the ground and the stockpile's tiles, rebuilt when the items, the
 ## stockpile or the level cut change (or a tree's fall ends); those above the cut are left out, and
 ## the logs of a tree still falling. Each pebble turned its own way, by where it lies; the logs of
 ## a cell piled on its centre (LOG_PILE), the pile along a side of the cell, a little askew.
@@ -1453,6 +1482,11 @@ func _refresh_items() -> void:
 	for i in feet.size():
 		var basis := Basis(Vector3.UP, fposmod(3.1 * feet[i].x + 5.3 * feet[i].z, TAU))
 		_pebbles.multimesh.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, PEBBLE_SIZE.y / 2.0, 0)))
+	feet = Array(sim.item_pebbles("ration")).filter(under_cut)
+	_rations.multimesh.instance_count = feet.size()
+	for i in feet.size():
+		var basis := Basis(Vector3.UP, fposmod(2.3 * feet[i].x + 4.1 * feet[i].z, TAU))
+		_rations.multimesh.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, SACK_SIZE.y / 2.0, 0)))
 	feet = Array(sim.item_pebbles("log")).filter(func(p: Vector3):
 		return under_cut.call(p) and not _falling.has(Vector3i(p.floor())))
 	_logs.multimesh.instance_count = feet.size()
