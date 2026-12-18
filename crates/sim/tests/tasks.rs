@@ -403,11 +403,18 @@ fn mixed_orders(sim: &mut Sim, n: usize) -> Vec<OrderId> {
 
 /// One scripted game: mixed orders at ticks 0 and 200, a third of the second batch made most
 /// urgent, 500 ticks. The hash of every event, and the final save. `routes`: route preference on
-/// (`Sim::set_route_preference`).
-fn scripted_game(seed: u64, dwarves: usize, free_time: bool, routes: bool) -> (u64, String) {
+/// (`Sim::set_route_preference`); `needs`: needs on (`Sim::set_needs`).
+fn scripted_game(
+    seed: u64,
+    dwarves: usize,
+    free_time: bool,
+    routes: bool,
+    needs: bool,
+) -> (u64, String) {
     let mut sim = Sim::with_dwarves(seed, dwarves);
     sim.set_free_time(free_time);
     sim.set_route_preference(routes);
+    sim.set_needs(needs);
     let mut h = 0xcbf2_9ce4_8422_2325;
     for t in 0..500 {
         if t == 0 || t == 200 {
@@ -425,32 +432,45 @@ fn scripted_game(seed: u64, dwarves: usize, free_time: bool, routes: bool) -> (u
     (h, sim.save_json())
 }
 
-/// The body of a save as this build writes it (format 8), after its format number.
+/// The body of a save as this build writes it (format 9), after its format number.
 fn body_of(save: &str) -> &str {
-    save.strip_prefix(r#"{"format":8,"#)
-        .expect("a format 8 save")
+    save.strip_prefix(r#"{"format":9,"#)
+        .expect("a format 9 save")
+}
+
+/// A save with full gauges, no meal or sleep and no ration, as format 8 wrote it: the same text
+/// but for the format number (format 9 only added the gauges, left out when full, two jobs and
+/// an item kind, which such a game never writes).
+fn as_format_8(save: &str) -> String {
+    for new in [r#""needs""#, r#""Eat""#, r#""Sleep""#, r#""Ration""#] {
+        assert!(!save.contains(new), "{new} in a format 8 save");
+    }
+    format!(r#"{{"format":8,{}"#, body_of(save))
 }
 
 /// A save with no tree felled and no log as format 7 wrote it: the same text but for the format
 /// number (format 8 only added an order kind and an item kind, which such a game never writes).
 fn as_format_7(save: &str) -> String {
+    let save = as_format_8(save);
     assert!(!save.contains(r#""Fell""#) && !save.contains(r#""Log""#));
-    format!(r#"{{"format":7,{}"#, body_of(save))
+    format!(r#"{{"format":7,{}"#, &save[r#"{"format":8,"#.len()..])
 }
 
-/// A save of a sim with free time off as format 5 wrote it: the same text but for the format
-/// number, free time's own state and the items, saved last (a dwarf with no free time has no
-/// `doing`).
+/// A save of a sim with free time and needs off as format 5 wrote it: the same text but for the
+/// format number, free time's own state and the items, saved last (a dwarf with no free time has
+/// no `doing`, one with no needs no `needs`).
 fn as_format_5(save: &str) -> String {
+    assert!(!save.contains(r#""needs""#));
     let body = body_of(save);
     let free = body.rfind(r#","free":"#).expect("free time is saved");
     assert!(body.ends_with("}}") && !body[free..].contains(r#""doing""#));
     format!(r#"{{"format":5,{}}}}}"#, &body[..free])
 }
 
-/// A save as format 6 wrote it: the same text but for the format number and the items, saved
-/// last.
+/// A save of a sim with needs off as format 6 wrote it: the same text but for the format number
+/// and the items, saved last.
 fn as_format_6(save: &str) -> String {
+    assert!(!save.contains(r#""needs""#));
     let body = body_of(save);
     let items = body.rfind(r#","items":"#).expect("the items are saved");
     assert!(body.ends_with("}}"));
@@ -479,7 +499,7 @@ fn with_free_time_and_route_preference_off_outcomes_match_the_recorded_ones() {
     let got: Vec<u64> = SCRIPTED
         .iter()
         .map(|&(s, n)| {
-            let (h, save) = scripted_game(s, n, false, false);
+            let (h, save) = scripted_game(s, n, false, false, false);
             fnv(as_format_5(&save).as_bytes(), h)
         })
         .collect();
@@ -505,7 +525,7 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
     let got: Vec<u64> = SCRIPTED
         .iter()
         .map(|&(s, n)| {
-            let (h, save) = scripted_game(s, n, false, true);
+            let (h, save) = scripted_game(s, n, false, true, false);
             fnv(as_format_5(&save).as_bytes(), h)
         })
         .collect();
@@ -538,7 +558,7 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
 fn assignment_outcomes_match_the_recorded_ones() {
     let games: Vec<(u64, String)> = SCRIPTED
         .iter()
-        .map(|&(s, n)| scripted_game(s, n, true, true))
+        .map(|&(s, n)| scripted_game(s, n, true, true, false))
         .collect();
     let as_6: Vec<u64> = (games.iter())
         .map(|(h, save)| fnv(as_format_6(save).as_bytes(), *h))
@@ -570,4 +590,32 @@ fn assignment_outcomes_match_the_recorded_ones() {
         0xa60c_a716_f07e_00ac,
     ];
     assert_eq!(got, with_items, "{got:#x?}");
+}
+
+/// The same games with needs on (the game's setting), recorded when needs came (format 9). In
+/// their 500 ticks no gauge gets low (hunger is low after 1 500), so every event is the one of
+/// the game with needs off (`assignment_outcomes_match_the_recorded_ones`) and only the save
+/// differs: the gauges and the starting rations, which change where no stone lands. A deliberate
+/// change to what dwarves do, or to the starting food, updates them.
+#[test]
+fn with_needs_on_outcomes_match_the_recorded_ones() {
+    let mut got = Vec::new();
+    for &(s, n) in &SCRIPTED {
+        let (h, save) = scripted_game(s, n, true, true, true);
+        assert_eq!(
+            h,
+            scripted_game(s, n, true, true, false).0,
+            "events of ({s}, {n})"
+        );
+        got.push(fnv(save.as_bytes(), h));
+    }
+    let recorded: [u64; 6] = [
+        0xd117_8410_61da_41bd,
+        0x4e6e_d5be_8ad8_38db,
+        0x4009_506d_cafe_f70f,
+        0x7d43_b9f6_8d41_cceb,
+        0x5407_ddc1_dd19_141d,
+        0xf23d_e9bb_0112_9a30,
+    ];
+    assert_eq!(got, recorded, "{got:#x?}");
 }

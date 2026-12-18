@@ -101,6 +101,7 @@ impl Dwarf {
                 _,
             ) => Some(path),
             (Some(Job::Haul(haul)), _) => Some(haul.path()),
+            (Some(Job::Need(need)), _) => Some(need.path()),
             (None, Some(Doing::Wander { path, .. } | Doing::Join { path, .. })) => Some(path),
             _ => None,
         };

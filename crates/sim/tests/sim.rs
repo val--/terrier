@@ -621,9 +621,12 @@ fn load_rejects_bad_saves() {
             Err(LoadError::UnsupportedFormat(v)) if v == old
         ));
     }
-    // Format 7 (no tree to fell, no log: the rest as in 8) is read as it is.
-    json["format"] = serde_json::json!(7);
-    assert_eq!(Sim::load_json(&json.to_string()).unwrap(), sim);
+    // Formats 7 (no tree to fell, no log) and 8 (no needs, no ration: the rest as in 9) are read
+    // as they are.
+    for older in [7, 8] {
+        json["format"] = serde_json::json!(older);
+        assert_eq!(Sim::load_json(&json.to_string()).unwrap(), sim);
+    }
     json["format"] = serde_json::json!(SAVE_FORMAT);
     json["sim"]["truth"]["blocks"].as_array_mut().unwrap().pop();
     assert!(matches!(
@@ -667,10 +670,13 @@ fn load_rejects_impossible_dwarves_and_tasks() {
         ("no tick to the next hit", &|s| {
             s["dwarves"][0]["job"]["stage"]["Digging"]["until_next"] = serde_json::json!(0)
         }),
-        ("a hit further than one interval", &|s| {
-            s["dwarves"][0]["job"]["stage"]["Digging"]["until_next"] =
-                serde_json::json!(DIG_HIT_TICKS + 1)
-        }),
+        (
+            "a hit further than the slowest interval (a starving dwarf's)",
+            &|s| {
+                s["dwarves"][0]["job"]["stage"]["Digging"]["until_next"] =
+                    serde_json::json!(SLOW_SWING_TICKS + 1)
+            },
+        ),
         ("a move past its end", &|s| {
             s["dwarves"][1]["step"] = step(1, STEP_TICKS)
         }),

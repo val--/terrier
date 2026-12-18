@@ -258,6 +258,38 @@ fn fell_tick_timing_50_dwarves_100_trees() {
     report("tick with 50 dwarves felling 100 trees", times);
 }
 
+/// 50 dwarves on a 128 by 128 world (seed 42), 100 dig orders on the blocks nearest the first
+/// dwarf every 500 ticks (`order_nearest`, untimed), 5 000 ticks: before tick 1 500 nobody is
+/// hungry yet; after, the dwarves eat (from the starting food, which a build with needs places)
+/// and from tick 4 200 they sleep. Each window's ticks, and the whole run's. The same file runs on
+/// a build before needs, to compare.
+#[test]
+#[ignore = "timing, run on demand"]
+fn needs_tick_timing_50_dwarves_128_world() {
+    let mut sim = Sim::with_size(42, Pos::new(128, worldgen::DEFAULT_SIZE.y, 128), 50);
+    let mut given = 0;
+    let times: Vec<Duration> = (0..5000)
+        .map(|t| {
+            if t % 500 == 0 {
+                given += order_nearest(&mut sim, 100).0;
+            }
+            let start = Instant::now();
+            sim.tick();
+            start.elapsed()
+        })
+        .collect();
+    println!(
+        "{given} orders, {} left after 5 000 ticks",
+        sim.tasks().len()
+    );
+    report("ticks 1 to 1 500 (no need yet)", times[..1500].to_vec());
+    report(
+        "ticks 1 500 to 5 000 (meals, then sleeps)",
+        times[1500..].to_vec(),
+    );
+    report("all 5 000 ticks", times);
+}
+
 /// `sim` with a stockpile of up to 100 cells next to its first dwarf and 400 loose stones on the
 /// known floor nearest him, 2 per cell, then 600 ticks: the stockpile's cells, the stones stacked
 /// and each tick's time.

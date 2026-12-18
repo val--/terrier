@@ -290,9 +290,12 @@ impl INode2D for TerrierSlice {
                 );
                 draw_glyph_xf(&mut rs, item, &font, origin, g.ch, xf, color(g.fg));
             }
+            let centre = cell_rect(p.x, p.z).center();
             if let Some(kind) = bridge.sim().dwarves()[i].carrying() {
-                let centre = cell_rect(p.x, p.z).center();
                 draw_carried(&mut rs, item, &font, origin, kind, below, centre, size, 1.0);
+            }
+            if slice::asleep(&bridge.sim().dwarves()[i]) {
+                draw_sleep_z(&mut rs, item, &font, origin, centre, size, 1.0);
             }
         }
 
@@ -617,7 +620,7 @@ impl TerrierSlice {
         for b in &under {
             draw_bit(&mut rs, b);
         }
-        for &(_, _, pose, fg, _, carried) in &shown {
+        for &(_, i, pose, fg, _, carried) in &shown {
             let [sx, sy] = pose.scale;
             let xf = Transform2D::from_angle_scale_skew_origin(
                 0.0,
@@ -629,6 +632,10 @@ impl TerrierSlice {
             if let Some((kind, below)) = carried {
                 let at = Vector2::new(pose.glyph[0], pose.glyph[1]);
                 draw_carried(&mut rs, item, font, origin, kind, below, at, sy, pose.alpha);
+            }
+            if slice::asleep(&dwarves[i]) {
+                let at = Vector2::new(pose.glyph[0], pose.glyph[1]);
+                draw_sleep_z(&mut rs, item, font, origin, at, sy, pose.alpha);
             }
             if pose.glow > 0.0 {
                 let at = Vector2::new(pose.glyph[0], pose.glyph[1]);
@@ -817,6 +824,23 @@ fn draw_carried(
     let side = at + Vector2::new(0.32, 0.3) * CELL * size;
     let xf = Transform2D::from_angle_scale_skew_origin(0.0, Vector2::splat(0.6 * size), 0.0, side);
     draw_glyph_xf(rs, item, font, origin, ch, xf, color(fg).with_alpha(alpha));
+}
+
+/// A sleeping dwarf's `z`: small and pale at the top right of his glyph centred on `at`, drawn
+/// at `size` (what he carries sits at the bottom right).
+fn draw_sleep_z(
+    rs: &mut Gd<RenderingServer>,
+    item: Rid,
+    font: &Gd<Font>,
+    origin: Vector2,
+    at: Vector2,
+    size: f32,
+    alpha: f32,
+) {
+    let side = at + Vector2::new(0.34, -0.32) * CELL * size;
+    let xf = Transform2D::from_angle_scale_skew_origin(0.0, Vector2::splat(0.55 * size), 0.0, side);
+    let fg = color(slice::SLEEP_Z).with_alpha(alpha);
+    draw_glyph_xf(rs, item, font, origin, 'z', xf, fg);
 }
 
 /// A glyph drawn through `xf` from its cell's centre (scaled, turned, moved).

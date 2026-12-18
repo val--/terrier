@@ -12,10 +12,12 @@ pub use path::{
     CLIMB_DOWN_TICKS, CLIMB_UP_TICKS, MoveKind, RAMP_DOWN_TICKS, RAMP_UP_TICKS, STEP_TICKS,
 };
 pub use sim::{
-    Activity, BlockChange, ChatPose, DIG_HIT_TICKS, DigError, Dwarf, DwarfId, Event, FELL_HITS,
-    FixedClock, HaulJob, ItemKind, LOGS_PER_TREE, LoadError, Movement, OrderId, OrderKind, Pastime,
-    Priority, SAVE_FORMAT, STACK_MAX, START_DWARVES, Sim, Stack, StockpileError, TICKS_PER_SECOND,
-    Task, TickReport, Why,
+    Activity, BlockChange, ChatPose, DAY_TICKS, DIG_HIT_TICKS, DigError, Dwarf, DwarfId, EAT_TICKS,
+    Event, FELL_HITS, FOOD_LOW_DAYS, FixedClock, HUNGER_FULL, HUNGER_LOW, HUNGER_URGENT, HaulJob,
+    ItemKind, LOGS_PER_TREE, LoadError, MEALS_PER_DAY, Movement, Need, NeedLevel, Needs, NoFood,
+    OrderId, OrderKind, Pastime, Priority, SAVE_FORMAT, SLEEP_FULL, SLEEP_GAIN, SLEEP_LOW,
+    SLEEP_URGENT, SLOW_SWING_TICKS, STACK_MAX, START_DWARVES, START_FOOD_DAYS, Sim, Stack,
+    StockpileError, TICKS_PER_SECOND, Task, TickReport, Why,
 };
 pub use world::{
     Block, BlockKind, CHUNK_SIZE, CROWN_LEVELS, ChunkPos, Dir, ObjectKind, Pos, RayHit, Shape,

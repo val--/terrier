@@ -16,8 +16,9 @@ use terrier_sim::path::standing_position;
 use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
-    ItemKind, MoveKind, Movement, ObjectKind, OrderKind, Pos, START_DWARVES, STEP_TICKS, Sim,
-    StockpileError, TickReport, World, tree_height, tree_variant,
+    HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderKind, Pos, SLEEP_FULL,
+    START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World, tree_height,
+    tree_variant,
 };
 
 use crate::dig_check::DigCheckCache;
@@ -55,6 +56,8 @@ pub struct TerrierSim {
     view_level: i32,
     /// The order a click gives, in both views.
     tool: Tool,
+    /// Needs on (the game's default), or off for this game and every new one (`set_needs`).
+    needs: bool,
     /// For the ramp tools: the block last asked about (`tool_order`), the tool, and the direction
     /// proposed there. Kept while the cursor stays on that block and the sim accepts it, so the
     /// preview does not turn under a still cursor as dwarves walk; R turns it (`turn_ramp`).
@@ -76,6 +79,7 @@ impl INode for TerrierSim {
             items_version: 0,
             view_level: 0,
             tool: Tool::Dig,
+            needs: true,
             ramp_choice: None,
             base,
         };
@@ -91,8 +95,7 @@ impl TerrierSim {
         if seed != self.seed {
             self.seed = seed;
             let size = self.sim.world().size();
-            self.sim = Sim::with_size(seed as u64, size, START_DWARVES);
-            self.reset_view_state();
+            self.start(new_sim(seed, size, START_DWARVES, self.needs));
         }
     }
 
@@ -103,8 +106,7 @@ impl TerrierSim {
         match usize::try_from(count) {
             Ok(count) if count > 0 => {
                 let size = self.sim.world().size();
-                self.sim = Sim::with_size(self.seed as u64, size, count);
-                self.reset_view_state();
+                self.start(new_sim(self.seed, size, count, self.needs));
             }
             _ => godot_error!("a game needs 1 dwarf or more, not {count}"),
         }
@@ -124,8 +126,7 @@ impl TerrierSim {
             return GString::from(e.as_str());
         }
         let count = self.sim.dwarves().len();
-        self.sim = Sim::with_size(self.seed as u64, size, count);
-        self.reset_view_state();
+        self.start(new_sim(self.seed, size, count, self.needs));
         GString::new()
     }
 
@@ -176,6 +177,17 @@ impl TerrierSim {
     #[func]
     fn set_free_time(&mut self, on: bool) {
         self.sim.set_free_time(on);
+    }
+
+    /// Needs on (the game's default) or off, for this game and every new game after it (seed,
+    /// dwarf count, world size): off, nobody eats or sleeps and no food lies anywhere
+    /// (`Sim::set_needs`), so the debug shots of anything else run in the world they were made
+    /// for. Turned back on, the next new game has its starting food again.
+    #[func]
+    fn set_needs(&mut self, on: bool) {
+        self.needs = on;
+        self.sim.set_needs(on);
+        self.items_version += 1;
     }
 
     /// Gives a dig order. Returns an empty string on success, else the reason it was refused.
@@ -651,7 +663,7 @@ impl TerrierSim {
         let block = Pos::new(block.x, block.y, block.z);
         let on: Vec<(&str, String, Activity)> = (self.sim.dwarves().iter())
             .filter(|d| d.pos == block.up() || d.pos == block)
-            .map(|d| (d.name.as_str(), self.sim.why_text(d.why()), d.activity()))
+            .map(|d| (d.name.as_str(), self.dwarf_line(d), d.activity()))
             .collect();
         GString::from(who_line(&on).as_str())
     }
@@ -682,6 +694,46 @@ impl TerrierSim {
     #[func]
     fn dwarf_chat_partner(&self, index: i64) -> i64 {
         (self.dwarf(index).and_then(Dwarf::chatting_with)).map_or(-1, |id| id.0 as i64)
+    }
+
+    /// What the dwarf does for a need, standing: "eating", "sleeping", or "" (walking to eat or
+    /// to sleep is "": he walks).
+    #[func]
+    fn dwarf_need(&self, index: i64) -> GString {
+        match self.dwarf(index).map(Dwarf::why) {
+            Some(Why::Eat { eating: true }) => "eating".into(),
+            Some(Why::Sleep { asleep: true }) => "sleeping".into(),
+            _ => GString::new(),
+        }
+    }
+
+    /// The dwarf's gauges for the HUD: `{name, hunger, sleep, text}`, the gauges from 0 (empty)
+    /// to 1 (full), `text` his line (`dwarf_line`); empty for no such dwarf.
+    #[func]
+    fn dwarf_needs(&self, index: i64) -> VarDictionary {
+        let Some(d) = self.dwarf(index) else {
+            return VarDictionary::new();
+        };
+        let n = d.needs();
+        dict(&[
+            ("name", d.name.to_variant()),
+            (
+                "hunger",
+                (n.hunger as f32 / HUNGER_FULL as f32).to_variant(),
+            ),
+            ("sleep", (n.sleep as f32 / SLEEP_FULL as f32).to_variant()),
+            ("text", self.dwarf_line(d).to_variant()),
+        ])
+    }
+
+    /// Sets the dwarf's gauges, from 0 (empty) to 1 (full): for the debug shots (`Sim::set_gauges`).
+    #[func]
+    fn set_dwarf_needs(&mut self, index: i64, hunger: f64, sleep: f64) {
+        let Some(id) = self.dwarf(index).map(|d| d.id) else {
+            return;
+        };
+        let gauge = |f: f64, full: u32| (f.clamp(0.0, 1.0) * full as f64).round() as u32;
+        (self.sim).set_gauges(id, gauge(hunger, HUNGER_FULL), gauge(sleep, SLEEP_FULL));
     }
 
     /// The item the dwarf carries, by name ("stone", "log"), or "" when his hands are free.
@@ -896,6 +948,16 @@ impl TerrierSim {
 
     /// The dwarf at `index` (his id), or `None` and an error in Godot's log when there is none:
     /// the dwarf getters then return a neutral value (zero, "", -1 or an empty dictionary).
+    /// What a dwarf does and why, then how his needs stand when one is low: `digging (priority
+    /// 4, the nearest: 3 blocks); very hungry, no food he can reach`.
+    fn dwarf_line(&self, d: &Dwarf) -> String {
+        let why = self.sim.why_text(d.why());
+        match self.sim.needs_text(d) {
+            Some(needs) => format!("{why}; {needs}"),
+            None => why,
+        }
+    }
+
     fn dwarf(&self, index: i64) -> Option<&Dwarf> {
         let dwarves = self.sim.dwarves();
         let d = usize::try_from(index).ok().and_then(|i| dwarves.get(i));
@@ -914,6 +976,12 @@ impl TerrierSim {
     /// Changes whenever a block changes.
     pub fn world_version(&self) -> u64 {
         self.world_version
+    }
+
+    /// Plays `sim` from now on, a new game.
+    fn start(&mut self, sim: Sim) {
+        self.sim = sim;
+        self.reset_view_state();
     }
 
     fn reset_view_state(&mut self) {
@@ -1178,15 +1246,48 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
             ("type", "stockpile_full".to_variant()),
             ("loose", (loose as i64).to_variant()),
         ]),
-        Event::OrderStarted { .. } | Event::TaskReleased { .. } => {
+        // Needs and food: the sim's own line (`Sim::journal_line`).
+        Event::NeedUrgent { .. }
+        | Event::NeedEmpty { .. }
+        | Event::NoFood { .. }
+        | Event::FoodLow { .. } => dict(&[
+            ("type", "journal".to_variant()),
+            ("text", sim.journal_line(event)?.to_variant()),
+        ]),
+        Event::OrderStarted { .. }
+        | Event::TaskReleased { .. }
+        | Event::TaskLeft { .. }
+        | Event::Eating { .. } => {
             return None;
         }
     })
 }
 
+/// A new game: `count` dwarves on a world of `size` from `seed`, needs off unless `needs`.
+fn new_sim(seed: i64, size: Pos, count: usize, needs: bool) -> Sim {
+    let mut sim = Sim::with_size(seed as u64, size, count);
+    if !needs {
+        sim.set_needs(false);
+    }
+    sim
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use terrier_sim::worldgen::DEFAULT_SIZE;
+
+    /// A new game started with needs off has them off and no food; with them on, its starting
+    /// food and needs on.
+    #[test]
+    fn a_new_game_keeps_needs_off() {
+        let off = new_sim(42, DEFAULT_SIZE, 3, false);
+        assert!(!off.needs_on());
+        assert_eq!(off.rations(), 0);
+        let on = new_sim(42, DEFAULT_SIZE, 3, true);
+        assert!(on.needs_on());
+        assert!(on.rations() > 0);
+    }
 
     /// Every pebble of a full cell, turned any way, stays inside the cell with a margin: its
     /// footprint (main.gd `PEBBLE_SIZE`, 0.2 by 0.17 m) reaches at most half its diagonal from

@@ -14,7 +14,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use terrier_sim::{
-    Activity, BlockKind, CROWN_LEVELS, ItemKind, Known, ObjectKind, Pos, Sim, World, tree_height,
+    Activity, BlockKind, CROWN_LEVELS, Dwarf, ItemKind, Known, ObjectKind, Pos, Sim, Why, World,
+    tree_height,
 };
 
 /// Map units per cell.
@@ -46,6 +47,12 @@ const STONE: Rgb = [168, 165, 158];
 /// A log: a warm wood brown, its own sign (`=`, a log lying), apart from the stone's grey `▪`,
 /// the dirt's greyer brown and the orders' orange fill.
 const LOG: Rgb = [214, 146, 80];
+/// A ration: `%`, food as Dwarf Fortress draws it, in a pale crust pink, apart from the stone's
+/// grey, the log's brown, the orders' orange and the hover's yellow.
+const RATION: Rgb = [236, 180, 168];
+/// A sleeping dwarf's small `z` beside his glyph (`view2d`): a pale night blue, apart from the
+/// hover's yellow and the orders' orange.
+pub const SLEEP_Z: Rgb = [200, 214, 255];
 /// How much brighter than the floor a wall's and a ramp's glyph are.
 const WALL_LIFT: f32 = 1.15;
 const RAMP_LIFT: f32 = 1.08;
@@ -245,6 +252,11 @@ pub fn taken(sim: &Sim, level: i32) -> BTreeSet<(i32, i32)> {
     digs.chain(stones).map(|p| (p.x, p.z)).collect()
 }
 
+/// True when the dwarf sleeps (not on his way to): the map draws his `z`.
+pub fn asleep(d: &Dwarf) -> bool {
+    d.why() == (Why::Sleep { asleep: true })
+}
+
 /// Dwarf `index`'s own colour (`DWARVES`), on the map and in the 3D view's see-through.
 pub fn dwarf_color(index: usize) -> Rgb {
     DWARVES[index % DWARVES.len()]
@@ -259,6 +271,10 @@ pub fn item_sign(kind: ItemKind, below: i32) -> (char, Rgb) {
             scale(STONE, thing_share(below, THING_FIRST, THING_MIN)),
         ),
         ItemKind::Log => ('=', scale(LOG, thing_share(below, THING_FIRST, THING_MIN))),
+        ItemKind::Ration => (
+            '%',
+            scale(RATION, thing_share(below, THING_FIRST, THING_MIN)),
+        ),
     }
 }
 
@@ -608,6 +624,13 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
                 Some(Thing::Item(ItemKind::Log)),
             ),
             "log, from a felled tree (counted and carried as stones are)",
+        ),
+        (
+            cell(
+                at(BlockKind::Grass, 1, false),
+                Some(Thing::Item(ItemKind::Ration)),
+            ),
+            "ration, food (counted and carried as stones are; a z by a dwarf: asleep)",
         ),
         (
             Cell {
@@ -989,7 +1012,7 @@ mod tests {
     fn the_legend_lists_each_sign_once() {
         let legend = legend();
         let chars: String = legend.iter().map(|(g, _)| g.ch).collect();
-        assert_eq!(chars, "##..,▲▼.☺♣○♧•▪=. #♣#");
+        assert_eq!(chars, "##..,▲▼.☺♣○♧•▪=%. #♣#");
         let floor = legend
             .iter()
             .find(|(_, n)| *n == "dirt floor on this level")
@@ -1100,6 +1123,26 @@ mod tests {
             "dimmed below the level as a stone is"
         );
         assert_eq!(count_colors(LOG).0, scale(LOG, COUNT_LIFT));
+    }
+
+    #[test]
+    fn a_ration_is_a_pale_percent_apart_from_the_other_signs() {
+        let fill = scale(GRASS, FLOOR_FILL);
+        let ration = glyph(Cell {
+            thing: Some(Thing::Item(ItemKind::Ration)),
+            ..on(BlockKind::Grass, 1, false)
+        });
+        assert_eq!((ration.ch, ration.fg, ration.bg), ('%', RATION, fill));
+        let apart = |a: Rgb, b: Rgb| {
+            a.iter()
+                .zip(b)
+                .map(|(&x, y)| x.abs_diff(y) as u32)
+                .sum::<u32>()
+        };
+        for other in [STONE, LOG, ORDER_BG, TREE, DIRT] {
+            assert!(apart(RATION, other) >= 60, "{RATION:?} too near {other:?}");
+        }
+        assert!(luma(RATION) >= luma(fill) + 150, "reads over the grass");
     }
 
     /// A tree to fell keeps its `♣` on the orders' orange, dark like any order's sign, and its

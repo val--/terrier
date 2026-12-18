@@ -6,7 +6,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    DIG_HIT_TICKS, DigJob, DigStage, DwarfId, Job, OrderId, Priority, Sim, free_time, haul, items,
+    DigJob, DigStage, DwarfId, Job, OrderId, Priority, SLOW_SWING_TICKS, Sim, free_time, haul,
+    items, needs,
 };
 use crate::world::{Pos, World};
 
@@ -19,11 +20,15 @@ use crate::world::{Pos, World};
 /// cells, as `[cell, [kind, count] or null]`, left out when there is none; a dwarf's job is a
 /// dig job as before or a haul, `{kind, from, to, carrying, path}`). 8: trees to fell (an order
 /// kind, `Fell`) and logs (an item kind, `Log`); nothing else changed, so a format 7 save is read
-/// as it is (`READS_FORMAT`).
-pub const SAVE_FORMAT: u32 = 8;
-/// The older format `load_json` still reads: every format 7 save is a format 8 save with no tree
-/// ordered and no log.
-pub const READS_FORMAT: u32 = 7;
+/// as it is. 9: needs (a dwarf's `needs`, left out when full; a job may be a meal or a sleep,
+/// `{"Eat": {food, path, left}}` or `{"Sleep": {path, asleep}}`) and rations (an item kind,
+/// `Ration`); nothing else changed, so formats 7 and 8 are read as they are (`READS_FORMATS`):
+/// their dwarves have full gauges.
+pub const SAVE_FORMAT: u32 = 9;
+/// The older formats `load_json` still reads: every format 8 save is a format 9 save with full
+/// gauges, no meal or sleep and no ration; every format 7 save, also with no tree ordered and no
+/// log.
+pub const READS_FORMATS: [u32; 2] = [7, 8];
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {
@@ -45,7 +50,8 @@ impl fmt::Display for LoadError {
             LoadError::UnsupportedFormat(v) => {
                 write!(
                     f,
-                    "save format {v} is not supported (expected {SAVE_FORMAT} or {READS_FORMAT})"
+                    "save format {v} is not supported (expected {SAVE_FORMAT}, or one of \
+                     {READS_FORMATS:?})"
                 )
             }
             LoadError::Inconsistent(what) => write!(f, "inconsistent save: {what}"),
@@ -66,7 +72,7 @@ impl Sim {
 
     pub fn load_json(json: &str) -> Result<Sim, LoadError> {
         let save: SaveFile = serde_json::from_str(json).map_err(LoadError::Json)?;
-        if save.format != SAVE_FORMAT && save.format != READS_FORMAT {
+        if save.format != SAVE_FORMAT && !READS_FORMATS.contains(&save.format) {
             return Err(LoadError::UnsupportedFormat(save.format));
         }
         let mut sim = save.sim;
@@ -84,6 +90,7 @@ impl Sim {
         free_time::check_save(&sim).map_err(LoadError::Inconsistent)?;
         items::check_save(&sim).map_err(LoadError::Inconsistent)?;
         haul::check_save(&sim).map_err(LoadError::Inconsistent)?;
+        needs::check_save(&sim).map_err(LoadError::Inconsistent)?;
         Ok(sim)
     }
 }
@@ -109,9 +116,9 @@ fn check_dwarves(sim: &Sim) -> Result<(), &'static str> {
             stage: DigStage::Digging { until_next, .. },
             ..
         })) = &d.job
-            && !(1..=DIG_HIT_TICKS).contains(until_next)
+            && !(1..=SLOW_SWING_TICKS).contains(until_next)
         {
-            return Err("ticks to the next hit outside 1 to DIG_HIT_TICKS");
+            return Err("ticks to the next hit outside 1 to SLOW_SWING_TICKS");
         }
     }
     Ok(())

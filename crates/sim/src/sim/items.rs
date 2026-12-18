@@ -30,15 +30,17 @@ use super::Sim;
 use crate::path::moves;
 use crate::world::{BlockKind, Pos, World};
 
-/// Something a dwarf can pick up: a stone (from rock) or a log (from a felled tree).
+/// Something a dwarf can pick up: a stone (from rock), a log (from a felled tree) or a ration
+/// of food (the starting stock, `needs`; eaten, never made yet).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ItemKind {
     Stone,
     Log,
+    Ration,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 2] = [ItemKind::Stone, ItemKind::Log];
+    pub const ALL: [ItemKind; 3] = [ItemKind::Stone, ItemKind::Log, ItemKind::Ration];
 
     /// What finishing a block of `kind` with the pickaxe leaves: a stone for rock, nothing for
     /// dirt or grass.
@@ -49,11 +51,12 @@ impl ItemKind {
         }
     }
 
-    /// Its name in the HUD's words: "stone", "log".
+    /// Its name in the HUD's words: "stone", "log", "ration".
     pub fn name(self) -> &'static str {
         match self {
             ItemKind::Stone => "stone",
             ItemKind::Log => "log",
+            ItemKind::Ration => "ration",
         }
     }
 }
@@ -139,7 +142,7 @@ impl Items {
 
     /// Whether a loose `kind` may lie in `cell`: flat floor (not a ramp) with no tree or boulder,
     /// not a stockpile cell (its stack is all it holds), and no item of another kind there.
-    fn fits(&self, world: &World, cell: Pos, kind: ItemKind) -> bool {
+    pub(super) fn fits(&self, world: &World, cell: Pos, kind: ItemKind) -> bool {
         world.is_floor(cell)
             && world.object_at(cell).is_none()
             && !self.zone.contains_key(&cell)
@@ -186,6 +189,23 @@ impl Items {
         *n -= 1;
         if *n == 0 {
             self.loose.remove(&(cell, kind));
+        }
+    }
+
+    /// Takes one item off the stack of stockpile cell `cell`, which holds one.
+    pub(super) fn take_from_stack(&mut self, cell: Pos) {
+        let stack = self.zone.get_mut(&cell).expect("a stockpile cell");
+        let (kind, n) = stack.expect("an item on the stack");
+        *stack = (n > 1).then_some((kind, n - 1));
+    }
+
+    /// Takes every `kind` away, loose or stacked.
+    pub(super) fn remove_kind(&mut self, kind: ItemKind) {
+        self.loose.retain(|&(_, k), _| k != kind);
+        for stack in self.zone.values_mut() {
+            if stack.is_some_and(|(k, _)| k == kind) {
+                *stack = None;
+            }
         }
     }
 
@@ -341,6 +361,9 @@ impl Sim {
         let fell = self.items.settle(&self.world, cell);
         for &(kind, landing) in &fell {
             self.items_fell(cell, kind, landing);
+            if kind == ItemKind::Ration {
+                self.rations_fell(cell);
+            }
         }
         !fell.is_empty() || left
     }

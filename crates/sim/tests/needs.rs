@@ -1,0 +1,355 @@
+//! Needs: hunger and sleep, the rations, and how they come before or after work.
+
+use serde_json::{Value, json};
+use terrier_sim::*;
+
+/// 24 x 8 x 24, rock up to y = 2: dwarves stand at y = 3.
+fn flat_world() -> World {
+    let mut w = World::new(Pos::new(24, 8, 24));
+    for y in 0..3 {
+        for z in 0..24 {
+            for x in 0..24 {
+                w.set(Pos::new(x, y, z), BlockKind::Rock);
+            }
+        }
+    }
+    w
+}
+
+fn cell(x: i32, z: i32) -> Pos {
+    Pos::new(x, 3, z)
+}
+
+/// `sim` saved, changed by `edit` and loaded again.
+fn edited(sim: &Sim, edit: impl FnOnce(&mut Value)) -> Sim {
+    let mut v: Value = serde_json::from_str(&sim.save_json()).unwrap();
+    edit(&mut v["sim"]);
+    Sim::load_json(&v.to_string()).unwrap()
+}
+
+/// Dwarf `i`'s gauges set.
+fn set_gauges(sim: &mut Value, i: usize, hunger: u32, sleep: u32) {
+    sim["dwarves"][i]["needs"] = json!({"hunger": hunger, "sleep": sleep});
+}
+
+/// `n` rations put down loose in `at`.
+fn put_rations(sim: &mut Value, at: Pos, n: u32) {
+    let at = json!({"x": at.x, "y": at.y, "z": at.z});
+    let loose = sim["items"]["loose"].as_array_mut().unwrap();
+    loose.push(json!([[at, "Ration"], n]));
+}
+
+fn eaten(reports: &[TickReport]) -> Vec<(DwarfId, Pos)> {
+    (reports.iter().flat_map(|r| &r.events))
+        .filter_map(|e| match *e {
+            Event::Eating { dwarf, at } => Some((dwarf, at)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn run(sim: &mut Sim, ticks: u32) -> Vec<TickReport> {
+    (0..ticks).map(|_| sim.tick()).collect()
+}
+
+#[test]
+fn a_hungry_dwarf_eats_the_nearest_ration_and_is_full_again() {
+    let sim = Sim::with_world(1, flat_world(), &[cell(4, 4)]);
+    let mut sim = edited(&sim, |s| {
+        set_gauges(s, 0, HUNGER_LOW - 1, SLEEP_FULL);
+        put_rations(s, cell(7, 4), 2);
+        put_rations(s, cell(15, 15), 5);
+    });
+    assert_eq!(sim.rations(), 7);
+    sim.tick();
+    let d = &sim.dwarves()[0];
+    assert_eq!(d.why(), Why::Eat { eating: false });
+    assert_eq!(sim.why_text(d.why()), "going to eat");
+    assert_eq!(sim.needs_text(d).as_deref(), Some("hungry"));
+    let reports = run(&mut sim, 40);
+    assert_eq!(
+        eaten(&reports),
+        vec![(DwarfId(0), cell(7, 4))],
+        "the nearest"
+    );
+    assert_eq!(sim.dwarves()[0].pos, cell(7, 4));
+    assert_eq!(sim.why_text(sim.dwarves()[0].why()), "eating");
+    assert_eq!(sim.rations(), 6);
+    run(&mut sim, EAT_TICKS);
+    let d = &sim.dwarves()[0];
+    assert!(
+        d.needs().hunger > HUNGER_FULL - EAT_TICKS,
+        "{:?}",
+        d.needs()
+    );
+    assert_eq!(sim.needs_text(d), None);
+    assert!(!matches!(d.why(), Why::Eat { .. }));
+}
+
+/// One ration, two hungry dwarves: one eats it, the other learns there is none left for him.
+#[test]
+fn two_dwarves_never_eat_the_same_ration() {
+    let sim = Sim::with_world(1, flat_world(), &[cell(4, 4), cell(10, 4)]);
+    let mut sim = edited(&sim, |s| {
+        set_gauges(s, 0, HUNGER_URGENT - 1, SLEEP_FULL);
+        set_gauges(s, 1, HUNGER_URGENT - 1, SLEEP_FULL);
+        put_rations(s, cell(7, 4), 1);
+    });
+    let first = sim.tick();
+    let going = (sim.dwarves().iter())
+        .filter(|d| d.why() == (Why::Eat { eating: false }))
+        .count();
+    assert_eq!(going, 1, "one ration, one eater on his way");
+    // Mid-race, the save keeps who counts on it.
+    assert_eq!(Sim::load_json(&sim.save_json()).unwrap(), sim);
+    let mut reports = vec![first];
+    reports.extend(run(&mut sim, 200));
+    let meals = eaten(&reports);
+    assert_eq!(meals.len(), 1, "{meals:?}");
+    assert_eq!(sim.rations(), 0);
+    let other = &sim.dwarves()[1 - meals[0].0.0 as usize];
+    assert_eq!(other.needs().no_food(), Some(NoFood::Unreachable));
+    let told: Vec<&Event> = (reports.iter().flat_map(|r| &r.events))
+        .filter(|e| matches!(e, Event::NoFood { .. } | Event::FoodLow { .. }))
+        .collect();
+    assert_eq!(
+        told,
+        vec![
+            &Event::FoodLow { rations: 0 },
+            &Event::NoFood { dwarf: other.id }
+        ]
+    );
+    assert_eq!(
+        sim.journal_line(told[1]).unwrap(),
+        format!("{} is hungry and can reach no food", other.name)
+    );
+}
+
+/// The stock is told low as it falls to a day's meals for the colony, then gone.
+#[test]
+fn the_journal_warns_of_low_food_then_says_it_ran_out() {
+    let spawns = [cell(4, 4), cell(5, 4), cell(6, 4)];
+    let sim = Sim::with_world(1, flat_world(), &spawns);
+    let mark = 3 * MEALS_PER_DAY * FOOD_LOW_DAYS;
+    let mut sim = edited(&sim, |s| {
+        for i in 0..3 {
+            set_gauges(s, i, HUNGER_LOW - 1, SLEEP_FULL);
+        }
+        put_rations(s, cell(10, 10), 5);
+        put_rations(s, cell(12, 10), mark - 5 + 1);
+    });
+    let mut told = Vec::new();
+    for _ in 0..4 * DAY_TICKS {
+        for e in sim.tick().events {
+            if let Event::FoodLow { .. } = e {
+                told.push(sim.journal_line(&e).unwrap());
+            }
+        }
+    }
+    assert_eq!(
+        told,
+        vec![
+            format!("Food running low: {mark} rations left"),
+            "The food has run out".to_owned()
+        ]
+    );
+}
+
+/// No food at all: he goes on working, slower once starving, and the journal says why.
+#[test]
+fn a_starving_dwarf_keeps_digging_slower() {
+    let mut sim = Sim::with_world(1, flat_world(), &[cell(4, 4)]);
+    sim.set_free_time(false);
+    let mut sim = edited(&sim, |s| set_gauges(s, 0, HUNGER_URGENT, SLEEP_FULL));
+    let orders: Vec<OrderId> = [4, 6, 8]
+        .into_iter()
+        .flat_map(|z| (5..22).map(move |x| Pos::new(x, 2, z)))
+        .filter_map(|p| sim.order_dig(p).ok())
+        .collect();
+    let mut hits = Vec::new();
+    let mut lines = Vec::new();
+    let mut starving = None;
+    for _ in 0..HUNGER_URGENT + 300 {
+        let r = sim.tick();
+        for e in &r.events {
+            match e {
+                Event::DigHit { .. } if starving.is_some() => hits.push(r.tick),
+                Event::NeedEmpty { .. } => starving = Some(r.tick),
+                _ => {}
+            }
+            lines.extend(sim.journal_line(e));
+        }
+    }
+    let name = &sim.dwarves()[0].name;
+    assert_eq!(
+        lines,
+        vec![
+            format!("{name} is very hungry"),
+            format!("{name} is hungry and can reach no food"),
+            format!("{name} is starving: he works slower"),
+        ]
+    );
+    let done = orders
+        .iter()
+        .filter(|o| sim.tasks().iter().all(|t| t.id != **o));
+    assert!(done.count() > 2, "dug all the same");
+    // Starving: every swing at a block, after the first, waits `SLOW_SWING_TICKS`.
+    let gaps: Vec<u64> = hits.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(gaps.len() > 10, "{gaps:?}");
+    let slow = gaps
+        .iter()
+        .filter(|&&g| g == SLOW_SWING_TICKS as u64)
+        .count();
+    assert!(
+        slow * 2 > gaps.len() && gaps.iter().all(|&g| g >= SLOW_SWING_TICKS as u64),
+        "{gaps:?}"
+    );
+    let d = &sim.dwarves()[0];
+    assert_eq!(
+        sim.needs_text(d).as_deref(),
+        Some("starving, no food he can reach, works slower")
+    );
+}
+
+/// Very tired at the pickaxe: he swings until the hit lands, then leaves the task (free again,
+/// the other dwarf takes it) and sleeps nearby, off the blocks to dig, until rested.
+#[test]
+fn an_urgent_need_takes_a_dwarf_off_his_task_between_two_swings() {
+    let mut sim = Sim::with_world(1, flat_world(), &[cell(4, 4), cell(14, 14)]);
+    sim.set_free_time(false);
+    let order = sim.order_dig(Pos::new(5, 2, 4)).unwrap();
+    while sim.dwarves()[0].ticks_to_next_hit() != Some(DIG_HIT_TICKS - 2) {
+        sim.tick();
+    }
+    let mut sim = edited(&sim, |s| set_gauges(s, 0, HUNGER_FULL, SLEEP_URGENT));
+    let first = sim.tick();
+    assert!(first.events.contains(&Event::NeedUrgent {
+        dwarf: DwarfId(0),
+        need: Need::Sleep
+    }));
+    // Mid-swing: the hit lands first.
+    let mut left_at = None;
+    let mut hit_at = None;
+    for _ in 0..DIG_HIT_TICKS {
+        let r = sim.tick();
+        for e in &r.events {
+            match *e {
+                Event::DigHit {
+                    dwarf: DwarfId(0), ..
+                } => hit_at = Some(r.tick),
+                Event::TaskLeft {
+                    order: o,
+                    dwarf,
+                    need,
+                } => {
+                    assert_eq!((o, dwarf, need), (order, DwarfId(0), Need::Sleep));
+                    left_at = Some(r.tick);
+                }
+                _ => {}
+            }
+        }
+    }
+    let (hit_at, left_at) = (hit_at.expect("the hit landed"), left_at.expect("he left"));
+    assert!(hit_at < left_at, "after the swing");
+    assert_ne!(sim.reserved_by(order), Some(DwarfId(0)));
+    let mut slept = 0u32;
+    for _ in 0..2000 {
+        sim.tick();
+        let d = &sim.dwarves()[0];
+        if d.why() == (Why::Sleep { asleep: true }) {
+            slept += 1;
+            assert!(
+                sim.designated_blocks()
+                    .all(|b| b != d.pos && b != d.pos.down())
+            );
+        }
+    }
+    assert!(sim.tasks().is_empty(), "the other dwarf dug it");
+    let wanted = (SLEEP_FULL - SLEEP_URGENT).div_ceil(SLEEP_GAIN);
+    assert!(
+        slept.abs_diff(wanted) <= 2,
+        "{slept} ticks asleep, {wanted} wanted"
+    );
+    assert_eq!(sim.dwarves()[0].needs().level(Need::Sleep), NeedLevel::Fine);
+}
+
+/// A hauler carrying a stone puts it down where he stands to eat: nothing lost.
+#[test]
+fn a_hauler_called_away_puts_his_item_down() {
+    let mut sim = Sim::with_world(1, flat_world(), &[cell(4, 4)]);
+    sim.set_free_time(false);
+    sim.designate_stockpile(cell(16, 4), cell(16, 4)).unwrap();
+    sim.order_dig(Pos::new(5, 2, 4)).unwrap();
+    while sim.dwarves()[0].carrying().is_none() {
+        sim.tick();
+    }
+    let mut sim = edited(&sim, |s| {
+        set_gauges(s, 0, HUNGER_URGENT, SLEEP_FULL);
+        put_rations(s, cell(4, 10), 1);
+    });
+    run(&mut sim, 10);
+    assert_eq!(sim.dwarves()[0].why(), Why::Eat { eating: false });
+    let stones: u32 = (sim.items_on_ground())
+        .filter(|i| i.1 == ItemKind::Stone)
+        .map(|i| i.2)
+        .sum();
+    assert_eq!(stones, 1, "the stone lies where he left it");
+}
+
+#[test]
+fn a_meal_and_a_sleep_go_on_the_same_after_a_load() {
+    let sim = Sim::with_world(1, flat_world(), &[cell(4, 4), cell(12, 12)]);
+    let mut sim = edited(&sim, |s| {
+        set_gauges(s, 0, HUNGER_LOW - 1, SLEEP_FULL);
+        set_gauges(s, 1, HUNGER_FULL, SLEEP_LOW - 1);
+        put_rations(s, cell(6, 4), 3);
+    });
+    while sim.dwarves()[0].why() != (Why::Eat { eating: true })
+        || sim.dwarves()[1].why() != (Why::Sleep { asleep: true })
+    {
+        sim.tick();
+    }
+    let json = sim.save_json();
+    assert!(json.contains(r#""Eat""#) && json.contains(r#""Sleep""#));
+    let mut loaded = Sim::load_json(&json).unwrap();
+    assert_eq!(loaded, sim);
+    assert_eq!(run(&mut loaded, 300), run(&mut sim, 300));
+    assert_eq!(loaded.save_json(), sim.save_json());
+}
+
+#[test]
+fn load_refuses_impossible_needs() {
+    let sim = Sim::with_world(1, flat_world(), &[cell(4, 4), cell(5, 4)]);
+    let mut sim = edited(&sim, |s| {
+        set_gauges(s, 0, HUNGER_URGENT - 1, SLEEP_FULL);
+        put_rations(s, cell(8, 4), 1);
+    });
+    sim.tick();
+    let json: Value = serde_json::from_str(&sim.save_json()).unwrap();
+    let load = |edit: &dyn Fn(&mut Value)| {
+        let mut bad = json.clone();
+        edit(&mut bad["sim"]);
+        Sim::load_json(&bad.to_string())
+    };
+    assert!(load(&|_| {}).is_ok());
+    let over = load(&|s| set_gauges(s, 1, HUNGER_FULL + 1, SLEEP_FULL));
+    let twice = load(&|s| s["dwarves"][1]["job"] = s["dwarves"][0]["job"].clone());
+    let long_meal = load(&|s| s["dwarves"][0]["job"]["Eat"]["left"] = json!(EAT_TICKS + 1));
+    for bad in [over, twice, long_meal] {
+        assert!(matches!(bad, Err(LoadError::Inconsistent(_))), "{bad:?}");
+    }
+}
+
+/// Needs off (a test switch): no ration, gauges full, nobody eats or sleeps.
+#[test]
+fn needs_off_takes_the_food_away_and_keeps_the_gauges_full() {
+    let mut sim = Sim::with_dwarves(42, 3);
+    assert_eq!(sim.rations(), 3 * MEALS_PER_DAY * START_FOOD_DAYS);
+    let piles: Vec<u32> = (sim.loose_items()).map(|(_, _, n)| n).collect();
+    assert_eq!(piles, vec![STACK_MAX; 9], "in piles of a stack");
+    sim.set_needs(false);
+    assert_eq!(sim.rations(), 0);
+    run(&mut sim, HUNGER_FULL + 10);
+    assert!(sim.dwarves().iter().all(|d| d.needs() == &Needs::default()));
+    assert!(!sim.save_json().contains(r#""needs""#));
+}

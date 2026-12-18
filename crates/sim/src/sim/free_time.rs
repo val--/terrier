@@ -2,8 +2,8 @@
 //!
 //! 1. Work. `assign` runs first every tick and takes a dwarf on free time as it takes an idle
 //!    one; a walk on free time asks it again between two cells (`Sim::update_dwarf`).
-//! 2. Urgent needs (sleep, hunger), not yet: they will be more kinds of `Doing`, chosen in
-//!    `Sim::choose` before free time.
+//! 2. Needs (hunger, sleep), a job of their own (`needs`): below their low mark, they take the
+//!    free-time slot before any pastime (`Sim::need_now`); below urgent, they come before work.
 //! 3. Free time: wander nearby, join a free dwarf, chat with one next to him, or rest, drawn
 //!    with the weights of `PASTIMES` from the colony's own random stream. Everything to tune
 //!    is in the constants below.
@@ -254,8 +254,8 @@ impl Sim {
         true
     }
 
-    /// What dwarf `i`, with no job, does next. Work came first (`assign`); urgent needs, when
-    /// they exist, go here, before free time.
+    /// What dwarf `i`, with no job, does next. Work came first (`assign`), then needs
+    /// (`need_now`).
     fn choose(&mut self, i: usize, report: &mut TickReport) -> Doing {
         let at = self.dwarves[i].pos;
         if !self.flat(at) {
@@ -333,7 +333,7 @@ impl Sim {
     }
 
     /// A cell with no ramp in it: where a free dwarf stands.
-    fn flat(&self, p: Pos) -> bool {
+    pub(super) fn flat(&self, p: Pos) -> bool {
         self.world.ramp(p).is_none()
     }
 

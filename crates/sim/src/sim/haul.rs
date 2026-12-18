@@ -68,7 +68,7 @@ impl Sim {
     }
 
     /// How many `kind` in `cell` haulers are on their way to pick up.
-    fn fetching(&self, cell: Pos, kind: ItemKind) -> u32 {
+    pub(super) fn fetching(&self, cell: Pos, kind: ItemKind) -> u32 {
         (self.hauls())
             .filter(|h| !h.carrying && h.from == cell && h.kind == kind)
             .count() as u32
@@ -109,7 +109,7 @@ impl Sim {
     }
 
     /// The walk from dwarf `i`'s cell to `goal`, `None` when there is none.
-    fn haul_walk(&mut self, i: usize, goal: Pos) -> Option<VecDeque<Pos>> {
+    pub(super) fn haul_walk(&mut self, i: usize, goal: Pos) -> Option<VecDeque<Pos>> {
         let cost = self.work_move_cost();
         (self.haul_paths.0)
             .find_by(&self.world, self.dwarves[i].pos, &[goal], cost)
@@ -133,14 +133,10 @@ impl Sim {
         if !kinds.iter().any(room_for) {
             return taken;
         }
-        // Loose items no hauler is on his way to, by (cell, kind), with their region.
-        let mut on_way: BTreeMap<(Pos, ItemKind), u32> = BTreeMap::new();
-        for h in self.hauls().filter(|h| !h.carrying) {
-            *on_way.entry((h.from, h.kind)).or_insert(0) += 1;
-        }
+        // Loose items nobody counts on (`haulable`), by (cell, kind), with their region.
         let region_of = |p: Pos| reaches.iter().position(|r| r.contains(p));
         let mut left: BTreeMap<(Pos, ItemKind), (u32, Option<usize>)> = (self.loose_items())
-            .map(|(c, k, n)| ((c, k), n - on_way.get(&(c, k)).copied().unwrap_or(0)))
+            .map(|(c, k, _)| ((c, k), self.haulable(c, k)))
             .filter(|&(_, n)| n > 0)
             .map(|(key, n)| (key, (n, region_of(key.0))))
             .collect();
@@ -191,9 +187,7 @@ impl Sim {
         mut job: HaulJob,
         report: &mut TickReport,
     ) -> Option<HaulJob> {
-        if !job.carrying
-            && self.items.loose_count(job.from, job.kind) <= self.fetching(job.from, job.kind)
-        {
+        if !job.carrying && self.haulable(job.from, job.kind) == 0 {
             // Nothing left there for him (never, while the reservations hold).
             return None;
         }

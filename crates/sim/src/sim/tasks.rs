@@ -524,8 +524,7 @@ impl Sim {
     /// taken in order of priority, then distance, then task and dwarf id (a total order, so the
     /// same state always gives the same choice), each dwarf and task once. A pair whose dwarf
     /// cannot reach the task is skipped, so it goes to the next nearest dwarf; a task nobody can
-    /// do any more fails. Needs (sleep, hunger) will add their own candidates for a dwarf, with a
-    /// priority, to the same list.
+    /// do any more fails. A dwarf whose need is urgent is left out (`needs_first`).
     ///
     /// Distance is the Manhattan distance in blocks from the dwarf's cell to the task's block:
     /// constant time per pair (50 dwarves by 100 tasks is 5 000 subtractions), where the walking
@@ -545,7 +544,9 @@ impl Sim {
 
     /// `assign` over the dwarves `idle` only, all without a job or a move under way: a walk on
     /// free time asks between two cells.
-    pub(super) fn assign_among(&mut self, idle: Vec<usize>, report: &mut TickReport) {
+    pub(super) fn assign_among(&mut self, mut idle: Vec<usize>, report: &mut TickReport) {
+        // An urgent need comes first (`needs`).
+        idle.retain(|&i| !self.needs_first(i));
         if idle.is_empty() {
             return;
         }

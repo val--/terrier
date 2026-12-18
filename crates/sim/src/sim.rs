@@ -1,11 +1,12 @@
 //! The simulation: world + dwarves + the colony's task list, advanced one fixed tick at a time.
 //! Orders, the task list and assignment are in `tasks`, the trap rule in `trap`, what a dwarf
 //! with no task does in `free_time`, what digging leaves on the ground and the stockpile in
-//! `items`, carrying items to the stockpile in `haul`, saves in `save`.
+//! `items`, carrying items to the stockpile in `haul`, hunger and sleep in `needs`, saves in `save`.
 
 mod free_time;
 mod haul;
 mod items;
+mod needs;
 mod save;
 mod stops;
 mod tasks;
@@ -25,6 +26,12 @@ use free_time::{Doing, FreeTime};
 pub use haul::HaulJob;
 use items::Items;
 pub use items::{ItemKind, STACK_MAX, Stack, StockpileError, holds_items, rest_cell};
+use needs::NeedJob;
+pub use needs::{
+    DAY_TICKS, EAT_TICKS, FOOD_LOW_DAYS, HUNGER_FULL, HUNGER_LOW, HUNGER_URGENT, MEALS_PER_DAY,
+    Need, NeedLevel, Needs, NoFood, SLEEP_FULL, SLEEP_GAIN, SLEEP_LOW, SLEEP_URGENT,
+    SLOW_SWING_TICKS, START_FOOD_DAYS,
+};
 pub use save::{LoadError, SAVE_FORMAT};
 use stops::{Room, Stops};
 pub use tasks::{DigError, OrderKind, Priority, Task, dig_spots, order_spots};
@@ -124,27 +131,29 @@ impl DigJob {
     }
 }
 
-/// What a dwarf with a job does: a task of the list, or hauling an item to the stockpile (a job
-/// of its own, not a task). Saved as the job itself, so a dig job reads as it always has.
+/// What a dwarf with a job does: a task of the list, hauling an item to the stockpile (a job
+/// of its own, not a task), or serving a need (eating, sleeping). Saved as the job itself, so a
+/// dig job reads as it always has; a need's is `{"Eat": ...}` or `{"Sleep": ...}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 enum Job {
     Dig(DigJob),
     Haul(HaulJob),
+    Need(NeedJob),
 }
 
 impl Job {
     fn dig(&self) -> Option<&DigJob> {
         match self {
             Job::Dig(job) => Some(job),
-            Job::Haul(_) => None,
+            Job::Haul(_) | Job::Need(_) => None,
         }
     }
 
     fn haul(&self) -> Option<&HaulJob> {
         match self {
             Job::Haul(job) => Some(job),
-            Job::Dig(_) => None,
+            Job::Dig(_) | Job::Need(_) => None,
         }
     }
 }
@@ -182,6 +191,10 @@ pub enum Why {
     },
     /// The block's last hit is held: a dwarf stands on it.
     Waiting { order: OrderId },
+    /// Walks to a ration to eat it, or eats it (`eating`).
+    Eat { eating: bool },
+    /// Walks to where he sleeps, or sleeps (`asleep`).
+    Sleep { asleep: bool },
     /// No task for him: free time (see `free_time`). `out_of_reach`: free tasks wait, but he has
     /// no free spot to work any of them from.
     FreeTime {
@@ -191,8 +204,7 @@ pub enum Why {
 }
 
 /// One dwarf: everything about him lives here, so he can later leave one game for another (his
-/// job is the one part tied to this colony). Needs, mood and thoughts will be fields next to
-/// `job`.
+/// job is the one part tied to this colony). Mood and thoughts will be fields next to `needs`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Dwarf {
     pub id: DwarfId,
@@ -205,6 +217,9 @@ pub struct Dwarf {
     /// What he does with no job, if anything; never set with a job. Not written when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     doing: Option<Doing>,
+    /// His hunger and sleep. Not written when both are full (a save before needs reads so).
+    #[serde(default, skip_serializing_if = "Needs::is_full")]
+    needs: Needs,
 }
 
 impl Dwarf {
@@ -218,6 +233,9 @@ impl Dwarf {
             })) => Activity::Digging,
             // A hauler never stands still with his job: he picks up and puts down on arrival.
             Some(Job::Dig(_) | Job::Haul(_)) => Activity::Walking,
+            // Eating or asleep, he stands still.
+            Some(Job::Need(_)) if self.step.is_none() => Activity::Idle,
+            Some(Job::Need(_)) => Activity::Walking,
         }
     }
 
@@ -242,6 +260,10 @@ impl Dwarf {
                     kind: h.kind,
                     carrying: h.carrying,
                 };
+            }
+            Some(Job::Need(NeedJob::Eat { left, .. })) => return Why::Eat { eating: *left > 0 },
+            Some(Job::Need(NeedJob::Sleep { asleep, .. })) => {
+                return Why::Sleep { asleep: *asleep };
             }
             None => return self.why_idle(),
         };
@@ -355,6 +377,23 @@ pub enum Event {
     /// it has no room for still lie loose. Once per filling: at the delivery that leaves no room
     /// and no other hauler on his way.
     StockpileFull { dwarf: DwarfId, loose: u32 },
+    /// `dwarf`'s `need` fell below its urgent mark: it comes before his work now.
+    NeedUrgent { dwarf: DwarfId, need: Need },
+    /// `dwarf`'s `need` is empty: starving or exhausted, he swings slower until it is served.
+    NeedEmpty { dwarf: DwarfId, need: Need },
+    /// `dwarf` left the task he took for his urgent `need`: it is free again.
+    TaskLeft {
+        order: OrderId,
+        dwarf: DwarfId,
+        need: Need,
+    },
+    /// `dwarf` is hungry and no ration lies where he can walk (once, until he finds one).
+    NoFood { dwarf: DwarfId },
+    /// `dwarf` took a ration in cell `at` and eats it.
+    Eating { dwarf: DwarfId, at: Pos },
+    /// A ration taken left `rations` in the colony: as many as its dwarves eat in
+    /// `FOOD_LOW_DAYS` (told as it falls there), or none.
+    FoodLow { rations: u32 },
 }
 
 /// A block that changed: dug out (to air) or carved (a cube to a ramp of the same material).
@@ -418,6 +457,9 @@ pub struct Sim {
     /// The cells the dwarves hold (`stops`), built on the first tick. Not saved.
     #[serde(skip)]
     stops: Stops,
+    /// Needs turned off: a test switch (`set_needs`). Not saved.
+    #[serde(skip)]
+    needs_off: bool,
 }
 
 /// A cached `Sim::reaches()`: derived state, so two sims that differ only in it are equal.
@@ -457,7 +499,9 @@ impl Sim {
         assert!(count > 0, "a colony needs a dwarf");
         let generated = generate(seed, size);
         let spawns = nearest_cells(&generated.world, generated.spawn, count);
-        Self::with_world(seed, generated.world, &spawns)
+        let mut sim = Self::with_world(seed, generated.world, &spawns);
+        sim.place_start_food(generated.spawn, count);
+        sim
     }
 
     /// A sim over a hand-built world (tests, scenarios), one dwarf per spawn, named from the seed.
@@ -491,6 +535,7 @@ impl Sim {
                     job: None,
                     idle: Idle::NoTask,
                     doing: None,
+                    needs: Needs::default(),
                 }
             })
             .collect();
@@ -511,6 +556,7 @@ impl Sim {
             haul_paths: PathCache::default(),
             plain_routes: false,
             stops: Stops::default(),
+            needs_off: false,
         }
     }
 
@@ -594,6 +640,10 @@ impl Sim {
                 priority.level()
             ),
             Why::Waiting { .. } => "waiting for a dwarf to step off the block".to_owned(),
+            Why::Eat { eating: true } => "eating".to_owned(),
+            Why::Eat { eating: false } => "going to eat".to_owned(),
+            Why::Sleep { asleep: true } => "sleeping".to_owned(),
+            Why::Sleep { asleep: false } => "going to sleep".to_owned(),
             Why::Haul { kind, carrying } => {
                 if carrying {
                     format!("carrying a {} to the stockpile", kind.name())
@@ -659,8 +709,8 @@ impl Sim {
         self.reach_cache.0 = Some(reaches);
     }
 
-    /// Advances one fixed tick: idle dwarves take tasks, then each dwarf moves, works or spends
-    /// his free time. The cells the dwarves hold (`stops`) are kept up to date as they go, so
+    /// Advances one fixed tick: the dwarves' needs grow, idle dwarves take tasks, then each dwarf
+    /// moves, works, eats or sleeps, or spends his free time. The cells the dwarves hold (`stops`) are kept up to date as they go, so
     /// each sees the choices of those before him.
     pub fn tick(&mut self) -> TickReport {
         self.tick += 1;
@@ -671,6 +721,7 @@ impl Sim {
         if !self.stops.built_for(self.dwarves.len()) {
             self.stops = Stops::new(&self.dwarves);
         }
+        self.update_needs(&mut report);
         self.assign(&mut report);
         for i in 0..self.dwarves.len() {
             self.update_dwarf(i, &mut report);
@@ -733,13 +784,15 @@ impl Sim {
         }
     }
 
-    /// One tick of dwarf `i`: the move under way, then his job (the walk to it or the digging, or
-    /// his haul), or, with none, stepping off a block a task changes, then free time. Then, with no job and
-    /// stopped on a cell another dwarf holds, he steps off it (`make_room`).
+    /// One tick of dwarf `i`: the move under way, then a need that calls (`need_now`), then his
+    /// job (the walk to it or the digging, his haul, his meal or sleep), or, with none, stepping
+    /// off a block a task changes, then free time. Then, with no job and stopped on a cell
+    /// another dwarf holds, he steps off it (`make_room`).
     fn update_dwarf(&mut self, i: usize, report: &mut TickReport) {
         if !self.finish_step(i, report) {
             return;
         }
+        self.need_now(i, report);
         match self.dwarves[i].job.take() {
             None => {
                 self.step_aside(i);
@@ -756,6 +809,9 @@ impl Sim {
             }
             Some(Job::Haul(job)) => {
                 self.dwarves[i].job = self.haul(i, job, report).map(Job::Haul);
+            }
+            Some(Job::Need(job)) => {
+                self.dwarves[i].job = self.need(i, job, report).map(Job::Need);
             }
         }
         self.make_room(i);
@@ -795,7 +851,7 @@ impl Sim {
         let Some(&next) = path.front() else {
             job.stage = DigStage::Digging {
                 hits: 0,
-                until_next: DIG_HIT_TICKS,
+                until_next: self.swing_ticks(i),
                 waiting: false,
             };
             return Some(job);
@@ -820,7 +876,7 @@ impl Sim {
         Some(job)
     }
 
-    /// One tick of dwarf `i` digging. Every `DIG_HIT_TICKS` the pickaxe swings: the order is
+    /// One tick of dwarf `i` digging. Every `swing_ticks` the pickaxe swings: the order is
     /// checked again (`holds_at_swing`); the last hit of a block is held while a dwarf stands on
     /// it, and fails the task when it would trap one (`change_traps`); then the hit lands. A
     /// block's last hit digs or carves it; the target's completes the order. `None` once the
@@ -861,7 +917,7 @@ impl Sim {
                 }
                 let dwarf = self.dwarves[i].id;
                 hits += 1;
-                until_next = DIG_HIT_TICKS;
+                until_next = self.swing_ticks(i);
                 report.events.push(Event::DigHit {
                     order: job.order,
                     dwarf,

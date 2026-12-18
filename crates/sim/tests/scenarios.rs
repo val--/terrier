@@ -171,6 +171,12 @@ const JOIN_MAX: u64 = 6 * 20 + 1;
 const GROUP_RADIUS: i32 = 8 + 1;
 /// How far, in moves, a dwarf on free time looks for a flat cell.
 const NEAR_MOVES: usize = 6;
+/// The longest a dwarf may serve one need: a walk across the 48-block world (as `JOB_MAX`) and
+/// the longest sleep, from empty to full.
+const NEED_MAX: u64 = JOB_MAX + (SLEEP_FULL / SLEEP_GAIN) as u64;
+/// A dwarf whose sleep is urgent leaves his work within this many ticks: once his move (20 ticks
+/// at most) or swing is done.
+const LEAVE_MAX: u64 = 25;
 
 /// A dwarf's free time as the save writes it (`Dwarf` is serialized; its free time is not
 /// public): the pastime, the partner, the cells left to walk and the ticks left (a rest's or a
@@ -224,11 +230,12 @@ impl Free {
     }
 }
 
-/// What a dwarf works on: a task, or a haul to the stockpile.
+/// What a dwarf works on: a task, a haul to the stockpile, or a need (eating, sleeping).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Work {
     Task(OrderId),
     Haul,
+    Need,
 }
 
 /// What `Watch` remembers of a dwarf from one tick to the next.
@@ -243,6 +250,12 @@ struct Track {
     free: Option<(Free, u64)>,
     /// Since when he has had neither a task, nor free time, nor a move.
     idle: Option<u64>,
+    /// Since when he has worked (a task or a haul) with his sleep urgent.
+    tired_at_work: Option<u64>,
+    /// Where and since when he eats or sleeps.
+    still: Option<(Pos, u64)>,
+    /// He was asleep at the last tick.
+    asleep: bool,
     /// The cells of the walk under way, from where it began: moves that follow each other with no
     /// stop.
     walk: Vec<Pos>,
@@ -273,6 +286,7 @@ fn job_of(d: &Dwarf) -> Option<OrderId> {
 fn work_of(d: &Dwarf) -> Option<Work> {
     match d.why() {
         Why::Haul { .. } => Some(Work::Haul),
+        Why::Eat { .. } | Why::Sleep { .. } => Some(Work::Need),
         _ => job_of(d).map(Work::Task),
     }
 }
@@ -359,6 +373,24 @@ struct Watch {
     rock_worked: u32,
     /// Trees felled so far: `LOGS_PER_TREE` logs each.
     felled: u32,
+    /// Rations at the start, and those taken to be eaten since: `Event::Eating` each.
+    rations: u32,
+    eaten: u32,
+    /// The loose items of the last tick, by cell and kind: those lying on a cell as it joins the
+    /// stockpile stay there, and may only go.
+    loose: BTreeMap<(Pos, ItemKind), u32>,
+    /// Stockpile cells whose loose items went on their own stack this tick: a dwarf standing
+    /// there hauled one from his cell to it, a haul begun and done in the tick.
+    restacked: BTreeSet<Pos>,
+    /// The blocks tasks change as the tick began: a dwarf chooses his pastime with those of
+    /// his turn, and a dig later in the tick may end one.
+    designated: BTreeSet<Pos>,
+    /// Nights slept by each dwarf (wake-ups), tasks left for a need, gauges that ran empty, and
+    /// of those the ones with food at hand: sleep, or hunger with rations left.
+    sleeps: Vec<u32>,
+    left_work: u32,
+    emptied: u32,
+    emptied_with_food: u32,
 }
 
 impl Watch {
@@ -370,6 +402,9 @@ impl Watch {
                 progress: 0,
                 free: None,
                 idle: None,
+                tired_at_work: None,
+                still: None,
+                asleep: false,
                 walk: vec![d.pos],
             })
             .collect();
@@ -386,6 +421,15 @@ impl Watch {
             trap_checked: 0,
             rock_worked: 0,
             felled: 0,
+            rations: sim.rations(),
+            eaten: 0,
+            loose: (sim.loose_items()).map(|(p, k, n)| ((p, k), n)).collect(),
+            restacked: BTreeSet::new(),
+            designated: sim.designated_blocks().collect(),
+            sleeps: vec![0; sim.dwarves().len()],
+            left_work: 0,
+            emptied: 0,
+            emptied_with_food: 0,
         };
         watch.positions(sim);
         watch.one_per_cell(sim);
@@ -432,6 +476,12 @@ impl Watch {
                 Event::OrderFailed { order, reason, .. } => {
                     self.failed.insert(order, reason);
                 }
+                Event::Eating { .. } => self.eaten += 1,
+                Event::TaskLeft { .. } => self.left_work += 1,
+                Event::NeedEmpty { need, .. } => {
+                    self.emptied += 1;
+                    self.emptied_with_food += u32::from(need == Need::Sleep || sim.rations() > 0);
+                }
                 _ => {}
             }
         }
@@ -457,14 +507,27 @@ impl Watch {
     /// Items: one per rock block worked out and `LOGS_PER_TREE` per tree felled, none lost or
     /// doubled; loose ones on known ground;
     /// stockpile cells on known flat floor, each stack 1 to `STACK_MAX` of one kind.
-    fn items(&self, sim: &Sim) {
+    fn items(&mut self, sim: &Sim) {
         let (world, known) = (sim.world(), sim.known());
         let carried = sim
             .dwarves()
             .iter()
-            .filter(|d| d.carrying().is_some())
+            .filter(|d| d.carrying().is_some_and(|k| k != ItemKind::Ration))
             .count() as u32;
-        let total: u32 = carried + sim.items_on_ground().map(|(_, _, n)| n).sum::<u32>();
+        let lying = (sim.items_on_ground()).filter(|&(_, k, _)| k != ItemKind::Ration);
+        let total: u32 = carried + lying.map(|(_, _, n)| n).sum::<u32>();
+        if sim.rations() + self.eaten != self.rations {
+            self.fail(
+                sim,
+                &[],
+                format!(
+                    "{} rations and {} eaten, of {} at the start",
+                    sim.rations(),
+                    self.eaten,
+                    self.rations
+                ),
+            );
+        }
         if total != self.rock_worked + LOGS_PER_TREE * self.felled {
             self.fail(
                 sim,
@@ -475,9 +538,18 @@ impl Watch {
                 ),
             );
         }
+        let before = std::mem::take(&mut self.loose);
+        let now: BTreeMap<(Pos, ItemKind), u32> =
+            (sim.loose_items()).map(|(p, k, n)| ((p, k), n)).collect();
+        self.restacked = (before.iter())
+            .filter(|&(&(p, k), &n)| sim.in_stockpile(p) && now.get(&(p, k)).is_none_or(|&m| m < n))
+            .map(|(&(p, _), _)| p)
+            .collect();
         for (p, kind, n) in sim.loose_items() {
             let flat = world.is_floor(p) && world.object_at(p).is_none();
-            if n == 0 || !flat || !known.contains(p) || sim.in_stockpile(p) {
+            let stayed = n <= before.get(&(p, kind)).copied().unwrap_or(0);
+            self.loose.insert((p, kind), n);
+            if n == 0 || !flat || !known.contains(p) || (sim.in_stockpile(p) && !stayed) {
                 self.fail(
                     sim,
                     &[],
@@ -654,15 +726,53 @@ impl Watch {
         if !same_job {
             track.job = job.map(|o| (o, now));
         }
+        // Needs: one urgent leaves work at once; eating or asleep, he stays put, each for at most
+        // its length.
+        let tired = d.needs().level(Need::Sleep) >= NeedLevel::Urgent;
+        let at_work = matches!(job, Some(Work::Task(_) | Work::Haul));
+        track.tired_at_work = (tired && at_work).then(|| track.tired_at_work.unwrap_or(now));
+        if let Some(since) = track.tired_at_work
+            && now - since > LEAVE_MAX
+        {
+            self.fail(sim, &[d.id], format!("{} works on, very tired", d.name));
+        }
+        let still = matches!(
+            d.why(),
+            Why::Eat { eating: true } | Why::Sleep { asleep: true }
+        );
+        track.still = match (still, track.still) {
+            (false, _) => None,
+            (true, Some((at, since))) => {
+                let longest = match d.why() {
+                    Why::Eat { .. } => EAT_TICKS as u64,
+                    _ => (SLEEP_FULL / SLEEP_GAIN) as u64 + 1,
+                };
+                if at != d.pos || d.movement().is_some() || now - since > longest {
+                    self.fail(
+                        sim,
+                        &[d.id],
+                        format!("{} eats or sleeps on the move or too long", d.name),
+                    );
+                }
+                Some((at, since))
+            }
+            (true, None) => Some((d.pos, now)),
+        };
+        // A night ends when he wakes: asleep, then no longer serving his sleep (getting up to lie
+        // down off a task's block is the same night).
+        let sleeping = matches!(d.why(), Why::Sleep { .. });
+        self.sleeps[i] += u32::from(track.asleep && !sleeping);
+        track.asleep = d.why() == (Why::Sleep { asleep: true }) || (track.asleep && sleeping);
         if let Some((work, since)) = track.job {
-            if now - track.progress > NO_PROGRESS {
+            let need = work == Work::Need;
+            if !need && now - track.progress > NO_PROGRESS {
                 self.fail(
                     sim,
                     &[d.id],
                     format!("{} stuck on {work:?} since tick {}", d.name, track.progress),
                 );
             }
-            if now - since > JOB_MAX {
+            if now - since > if need { NEED_MAX } else { JOB_MAX } {
                 self.fail(
                     sim,
                     &[d.id],
@@ -674,7 +784,7 @@ impl Watch {
         // Free time.
         let free = if job.is_none() { Free::of(d) } else { None };
         track.idle = match (&free, job, d.movement()) {
-            (None, None, None) => track.idle.or(Some(now)),
+            (None, None, None) if !self.restacked.contains(&d.pos) => track.idle.or(Some(now)),
             _ => None,
         };
         if track.idle.is_some_and(|since| now - since > 1) {
@@ -778,7 +888,7 @@ impl Watch {
                 }
             }
             "Rest" if on_slope => {
-                if let Some(flat) = free_flat_cell_near(sim, d) {
+                if let Some(flat) = free_flat_cell_near(sim, d, &self.designated) {
                     self.fail(
                         sim,
                         &[d.id],
@@ -931,9 +1041,8 @@ fn who_could_do(sim: &Sim, task: &Task, free_only: bool) -> Option<DwarfId> {
 /// A flat cell within `NEAR_MOVES` moves of `d`, known with the block under it, held by no other
 /// dwarf (stopped in it, or walking to stop there), by a walk that crosses no block a task
 /// changes: where he would rest instead of a slope.
-fn free_flat_cell_near(sim: &Sim, d: &Dwarf) -> Option<Pos> {
+fn free_flat_cell_near(sim: &Sim, d: &Dwarf, designated: &BTreeSet<Pos>) -> Option<Pos> {
     let (world, known) = (sim.world(), sim.known());
-    let designated: BTreeSet<Pos> = sim.designated_blocks().collect();
     let taken: BTreeSet<Pos> = (sim.dwarves().iter())
         .filter(|o| o.id != d.id)
         .flat_map(|o| [Some(o.stop()), o.movement().is_none().then_some(o.pos)])
@@ -988,6 +1097,13 @@ struct Outcome {
     failed: BTreeMap<OrderId, DigError>,
     /// Someone carried an item when the game was saved halfway.
     carrying_at_save: bool,
+    /// Rations taken to be eaten, nights slept by each dwarf, tasks left for a need, gauges that
+    /// ran empty.
+    eaten: u32,
+    sleeps: Vec<u32>,
+    left_work: u32,
+    emptied: u32,
+    emptied_with_food: u32,
 }
 
 /// Plays a scenario under `Watch`, saves and loads it at half its ticks and plays the loaded copy
@@ -1024,6 +1140,7 @@ fn play(s: Scenario) -> Outcome {
             }
             watch.given.extend(given);
         }
+        watch.designated = sim.designated_blocks().collect();
         let report = sim.tick();
         watch.tick(&sim, &report);
         working = !sim.tasks().is_empty() || hauling(&sim) || item_to_haul(&sim).is_some();
@@ -1046,6 +1163,11 @@ fn play(s: Scenario) -> Outcome {
         completed: watch.completed.len(),
         failed: watch.failed,
         carrying_at_save,
+        eaten: watch.eaten,
+        sleeps: watch.sleeps,
+        left_work: watch.left_work,
+        emptied: watch.emptied,
+        emptied_with_food: watch.emptied_with_food,
     }
 }
 
@@ -1227,6 +1349,79 @@ fn orders_over_time(seed: u64, dwarves: usize, ticks: u64, every: u64) -> Outcom
         ticks,
         drain: 8000,
     })
+}
+
+/// Days of play with food and orders coming all the time: each dwarf eats about three times
+/// and sleeps once a day, nobody starves or drops from exhaustion, busy dwarves leave tasks for
+/// their needs and the tasks are done all the same (the Watch checks every tick).
+fn days_of_needs(seed: u64, dwarves: usize, days: u32, every: u64) -> Outcome {
+    let out = orders_over_time(seed, dwarves, (days * DAY_TICKS) as u64, every);
+    let (n, days) = (dwarves as u32, days);
+    assert!(
+        (n * days * 2..=n * days * 4).contains(&out.eaten),
+        "{} meals for {n} dwarves in {days} days",
+        out.eaten
+    );
+    // The orders end within the drain, played too: days and a part.
+    let played = (out.sim.tick_count()).div_ceil(DAY_TICKS as u64) as u32;
+    assert!(
+        out.sleeps
+            .iter()
+            .all(|&s| (days - 1..=played + 1).contains(&s)),
+        "sleeps {:?} in {days} days and the drain",
+        out.sleeps
+    );
+    assert_eq!(
+        out.emptied_with_food, 0,
+        "a gauge ran empty with food at hand"
+    );
+    assert!(out.left_work > 0, "nobody left a task for a need");
+    out
+}
+
+#[test]
+fn dwarves_eat_and_sleep_through_three_days_of_work() {
+    days_of_needs(42, 3, 3, 90);
+}
+
+#[test]
+#[ignore = "long: more seeds and dwarves, five days"]
+fn dwarves_eat_and_sleep_through_five_days_of_work() {
+    // Seed 1 with 12 dwarves meets a free-time gap older than needs (tick 5492): a dwarf rests on
+    // a ramp when the cheapest walk to the flat cell beside him crosses a task's block, as
+    // `walk_to` tries no other way. Orders come less often than in the three days (every 90):
+    // denser, they meet the order rule's gap where each stuck task's only spot is on another
+    // task's block.
+    each(&[7, 99], &[3, 12], |s, n| days_of_needs(s, n, 5, 150));
+    days_of_needs(1, 3, 5, 150);
+}
+
+/// The same with no food at all (`set_needs` off then on takes the starting stock away): the
+/// dwarves starve and keep working; the orders end as with food.
+#[test]
+fn without_food_dwarves_starve_and_keep_working() {
+    let mut sim = Sim::with_dwarves(7, 3);
+    sim.set_needs(false);
+    sim.set_needs(true);
+    let out = play(Scenario {
+        name: "no food, seed 7, 3 dwarves".to_owned(),
+        sim,
+        orders: &|sim, t| {
+            if t % 300 != 150 {
+                return Vec::new();
+            }
+            let at = sim.dwarves()[(t / 300) as usize % 3].pos;
+            orders_near(sim, at, 3, &[OrderKind::Dig])
+        },
+        ticks: 2 * DAY_TICKS as u64,
+        drain: 8000,
+    });
+    assert_eq!(out.eaten, 0);
+    assert!(out.emptied >= 3, "{} gauges ran empty", out.emptied);
+    assert!(out.completed > 10, "{} orders done", out.completed);
+    for d in out.sim.dwarves() {
+        assert_eq!(d.needs().no_food(), Some(NoFood::Unreachable), "{}", d.name);
+    }
 }
 
 #[test]
@@ -1898,7 +2093,7 @@ fn room_behind_a_corridor(seed: u64, stockpile: bool) -> u64 {
                 (Activity::Digging, _) => 0,
                 (_, Some(Work::Task(_))) => 1,
                 (_, Some(Work::Haul)) => 2,
-                (_, None) => 3,
+                (_, None | Some(Work::Need)) => 3,
             };
             c[k] += 1;
         }

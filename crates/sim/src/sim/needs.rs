@@ -1,0 +1,692 @@
+//! Needs: hunger and sleep. Each dwarf has two gauges, full when he is fine, falling one a tick
+//! while he is awake (hunger does not fall while he sleeps or eats). Below a gauge's low mark the need
+//! takes his free-time slot: with no job, before any pastime (work still comes first). Below
+//! its urgent mark it comes before work: he leaves his task or haul once his move or swing is
+//! done (never mid-swing; the task is free again, a carried item is put down where he is), and
+//! assignment passes him by. Hunger is served before sleep. A dwarf eating or asleep keeps at it
+//! until done. At empty he is starving or exhausted: no death yet, but he swings at
+//! `SLOW_SWING_TICKS` instead of `DIG_HIT_TICKS` until it is served.
+//!
+//! Eating: he walks to the nearest ration he can reach (loose or stacked; one ration on a cell
+//! is his from the start, `edible`, so two dwarves never count on one), stands on its cell, takes
+//! it and eats `EAT_TICKS`, then his hunger is full. With none to reach, he says so (`NoFood`)
+//! and goes on working; he looks again every `FOOD_LOOK_TICKS`. Sleeping: on the spot, or on the
+//! nearest flat cell off the stockpile and off any task's blocks, until his gauge is full again;
+//! a task ordered on his block later gets him up to lie down off it.
+//!
+//! The colony starts with `START_FOOD_DAYS` days of rations per dwarf (`place_start_food`), in
+//! piles of `STACK_MAX` around where it arrives. Nothing makes more yet. Nothing here draws from
+//! a random stream.
+
+use std::collections::VecDeque;
+
+use serde::{Deserialize, Serialize};
+
+use super::stops::Room;
+use super::tasks::manhattan;
+use super::{
+    DIG_HIT_TICKS, DigJob, DigStage, Dwarf, DwarfId, Event, ItemKind, Job, STACK_MAX, Sim,
+    TickReport,
+};
+use crate::path::moves;
+use crate::world::Pos;
+
+/// One in-game day: 10 minutes at 10 ticks a second. The rates below are set on it: about three
+/// meals and one sleep a day.
+pub const DAY_TICKS: u32 = 6000;
+/// Hunger: full after a meal, empty this many awake ticks later. Low, a free dwarf eats (every
+/// 1 500 awake ticks, three meals in the 4 800 awake ticks of a day); urgent, he leaves work for
+/// it (a busy dwarf eats every 1 800 ticks), with time to walk about 75 flat cells before empty.
+pub const HUNGER_FULL: u32 = 2400;
+pub const HUNGER_LOW: u32 = 900;
+pub const HUNGER_URGENT: u32 = 600;
+/// Sleep: full on waking, empty this many awake ticks later; asleep it rises `SLEEP_GAIN` a tick
+/// (a night of about 1 100 ticks, a fifth of a day). Low after 4 200 awake ticks, urgent after
+/// 4 560: one sleep a day.
+pub const SLEEP_FULL: u32 = 4800;
+pub const SLEEP_LOW: u32 = 600;
+pub const SLEEP_URGENT: u32 = 240;
+pub const SLEEP_GAIN: u32 = 4;
+/// Ticks a meal takes, standing on the ration's cell.
+pub const EAT_TICKS: u32 = 50;
+/// Ticks between two swings with a gauge empty: half as slow again as `DIG_HIT_TICKS`.
+pub const SLOW_SWING_TICKS: u32 = DIG_HIT_TICKS * 3 / 2;
+/// Meals a dwarf eats in a day, for food stocks counted in days.
+pub const MEALS_PER_DAY: u32 = 3;
+/// The starting food stock, in days for each starting dwarf.
+pub const START_FOOD_DAYS: u32 = 5;
+/// The journal warns when the food left falls to this many days for the colony.
+pub const FOOD_LOW_DAYS: u32 = 1;
+/// A hungry dwarf who found no ration to eat looks again this often.
+const FOOD_LOOK_TICKS: u64 = 20;
+/// A look for food plans a walk to the nearest of this many ration cells (by Manhattan
+/// distance): the path search weighs every goal at every cell it opens.
+const FOOD_GOALS: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Need {
+    Hunger,
+    Sleep,
+}
+
+/// How a gauge stands, from fine to empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NeedLevel {
+    Fine,
+    /// Below the low mark: served in his free time.
+    Low,
+    /// Below the urgent mark: served before work.
+    Urgent,
+    /// Starving or exhausted: he swings slower.
+    Empty,
+}
+
+/// Why a hungry dwarf's last look found no ration to eat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NoFood {
+    /// Rations lie where he can walk, but each is someone else's (or its cell is held).
+    Taken,
+    /// No ration lies where he can walk.
+    Unreachable,
+}
+
+/// A dwarf's gauges, full when fine. Saved with him, left out when both are full.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Needs {
+    pub hunger: u32,
+    pub sleep: u32,
+    /// What his last look for food found, when it found nothing to eat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    no_food: Option<NoFood>,
+}
+
+impl Default for Needs {
+    fn default() -> Self {
+        Self {
+            hunger: HUNGER_FULL,
+            sleep: SLEEP_FULL,
+            no_food: None,
+        }
+    }
+}
+
+impl Needs {
+    pub fn level(&self, need: Need) -> NeedLevel {
+        let (gauge, low, urgent) = match need {
+            Need::Hunger => (self.hunger, HUNGER_LOW, HUNGER_URGENT),
+            Need::Sleep => (self.sleep, SLEEP_LOW, SLEEP_URGENT),
+        };
+        match gauge {
+            0 => NeedLevel::Empty,
+            g if g < urgent => NeedLevel::Urgent,
+            g if g < low => NeedLevel::Low,
+            _ => NeedLevel::Fine,
+        }
+    }
+
+    pub fn no_food(&self) -> Option<NoFood> {
+        self.no_food
+    }
+
+    pub(super) fn is_full(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// A gauge is empty: he swings slower.
+    fn spent(&self) -> bool {
+        self.hunger == 0 || self.sleep == 0
+    }
+}
+
+/// Serving a need: a job, so nobody reassigns him while he eats or sleeps.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) enum NeedJob {
+    /// Walks `path` to `food`, a cell where one ration is his, then eats it there `left` more
+    /// ticks (0 while he walks).
+    Eat {
+        food: Pos,
+        path: VecDeque<Pos>,
+        left: u32,
+    },
+    /// Walks `path` to where he sleeps, then sleeps (`asleep`) until his gauge is full.
+    Sleep { path: VecDeque<Pos>, asleep: bool },
+}
+
+impl NeedJob {
+    pub(super) fn path(&self) -> &VecDeque<Pos> {
+        match self {
+            NeedJob::Eat { path, .. } | NeedJob::Sleep { path, .. } => path,
+        }
+    }
+}
+
+impl Dwarf {
+    pub fn needs(&self) -> &Needs {
+        &self.needs
+    }
+
+    fn eating_at(&self) -> Option<(Pos, bool)> {
+        match &self.job {
+            Some(Job::Need(NeedJob::Eat { food, left, .. })) => Some((*food, *left > 0)),
+            _ => None,
+        }
+    }
+}
+
+impl Sim {
+    /// Turns needs on (the default) or off: a switch for the recorded games of `tests/tasks.rs`;
+    /// the game keeps them on. Off, gauges stay full, nobody eats or sleeps, and no ration lies
+    /// anywhere (the starting stock is taken away): the same orders give the same game as before
+    /// needs existed. Not saved: a loaded game has them on.
+    pub fn set_needs(&mut self, on: bool) {
+        self.needs_off = !on;
+        if on {
+            return;
+        }
+        for d in &mut self.dwarves {
+            d.needs = Needs::default();
+            if matches!(d.job, Some(Job::Need(_))) {
+                d.job = None;
+            }
+        }
+        self.items.remove_kind(ItemKind::Ration);
+        self.stops = Default::default();
+    }
+
+    pub fn needs_on(&self) -> bool {
+        !self.needs_off
+    }
+
+    /// Sets dwarf `id`'s gauges, each at most full: for scripted runs (the debug shots); the game
+    /// never calls it.
+    pub fn set_gauges(&mut self, id: DwarfId, hunger: u32, sleep: u32) {
+        let n = &mut self.dwarves[id.0 as usize].needs;
+        n.hunger = hunger.min(HUNGER_FULL);
+        n.sleep = sleep.min(SLEEP_FULL);
+    }
+
+    /// Rations in the colony: on the ground, loose or stacked, and carried to the stockpile.
+    pub fn rations(&self) -> u32 {
+        let carried = (self.dwarves.iter())
+            .filter(|d| d.carrying() == Some(ItemKind::Ration))
+            .count() as u32;
+        let lying: u32 = (self.items_on_ground())
+            .filter(|&(_, k, _)| k == ItemKind::Ration)
+            .map(|(_, _, n)| n)
+            .sum();
+        carried + lying
+    }
+
+    /// Puts the starting food stock down: `START_FOOD_DAYS` days of meals for `dwarves`, in piles
+    /// of `STACK_MAX` on the cells nearest `at` (walking moves, breadth first) where a ration may
+    /// lie, off the dwarves' cells. No random draw: the same world gives the same piles.
+    pub(super) fn place_start_food(&mut self, at: Pos, dwarves: usize) {
+        let mut left = dwarves as u32 * MEALS_PER_DAY * START_FOOD_DAYS;
+        let mut cells = vec![at];
+        let mut next = 0;
+        while left > 0 && next < cells.len() {
+            let c = cells[next];
+            next += 1;
+            let known = self.known.contains(c) && self.known.contains(c.down());
+            let fits = self.items.fits(&self.world, c, ItemKind::Ration);
+            if known && fits && !self.dwarves.iter().any(|d| d.pos == c) {
+                for _ in 0..left.min(STACK_MAX) {
+                    self.items.add_loose(c, ItemKind::Ration);
+                }
+                left = left.saturating_sub(STACK_MAX);
+            }
+            for (q, _) in moves(&self.world, c) {
+                if !cells.contains(&q) {
+                    cells.push(q);
+                }
+            }
+        }
+    }
+
+    /// Each dwarf's gauges, one tick on, and the events of those that fell past urgent or to
+    /// empty.
+    pub(super) fn update_needs(&mut self, report: &mut TickReport) {
+        if self.needs_off {
+            return;
+        }
+        for d in &mut self.dwarves {
+            let before = d.needs;
+            let n = &mut d.needs;
+            match &d.job {
+                Some(Job::Need(NeedJob::Sleep { asleep: true, .. })) => {
+                    n.sleep = (n.sleep + SLEEP_GAIN).min(SLEEP_FULL);
+                }
+                Some(Job::Need(NeedJob::Eat { left: 1.., .. })) => {
+                    n.sleep = n.sleep.saturating_sub(1);
+                }
+                _ => {
+                    n.hunger = n.hunger.saturating_sub(1);
+                    n.sleep = n.sleep.saturating_sub(1);
+                }
+            }
+            for need in [Need::Hunger, Need::Sleep] {
+                let dwarf = d.id;
+                match (before.level(need), d.needs.level(need)) {
+                    (NeedLevel::Fine | NeedLevel::Low, NeedLevel::Urgent) => {
+                        report.events.push(Event::NeedUrgent { dwarf, need });
+                    }
+                    (NeedLevel::Urgent, NeedLevel::Empty) => {
+                        report.events.push(Event::NeedEmpty { dwarf, need });
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// True when assignment must pass dwarf `i` by: a need of his is urgent and he can serve it,
+    /// as far as he knows (or he looks for food again this tick).
+    pub(super) fn needs_first(&self, i: usize) -> bool {
+        let n = &self.dwarves[i].needs;
+        !self.needs_off
+            && (n.level(Need::Sleep) >= NeedLevel::Urgent
+                || (n.level(Need::Hunger) >= NeedLevel::Urgent
+                    && (n.no_food.is_none() || self.food_look_due(i))))
+    }
+
+    fn food_look_due(&self, i: usize) -> bool {
+        (self.tick + i as u64).is_multiple_of(FOOD_LOOK_TICKS)
+    }
+
+    /// Ticks between dwarf `i`'s swings: slower when a gauge of his is empty.
+    pub(super) fn swing_ticks(&self, i: usize) -> u32 {
+        if self.dwarves[i].needs.spent() {
+            SLOW_SWING_TICKS
+        } else {
+            DIG_HIT_TICKS
+        }
+    }
+
+    /// Dwarf `i`, between two moves or swings, turns to a need when one calls: below low with no
+    /// job and no pastime under way, below urgent whatever he does (unless he serves a need
+    /// already, or his pickaxe is up). Urgent sleep first, even on his way to eat (hunger stops
+    /// while he sleeps: a long walk to the food never empties his sleep); then hunger, when he
+    /// finds a ration to eat; then sleep.
+    pub(super) fn need_now(&mut self, i: usize, report: &mut TickReport) {
+        if self.needs_off {
+            return;
+        }
+        let d = &self.dwarves[i];
+        let sleep_first = d.needs.level(Need::Sleep) >= NeedLevel::Urgent;
+        let free = match &d.job {
+            Some(Job::Need(NeedJob::Eat { left: 0, .. })) if sleep_first => false,
+            Some(Job::Need(_)) => return,
+            Some(Job::Dig(DigJob {
+                stage: DigStage::Digging { until_next, .. },
+                ..
+            })) if *until_next < DIG_HIT_TICKS => return,
+            Some(_) => false,
+            None => d.doing.is_none(),
+        };
+        let calls = |level: NeedLevel| {
+            level
+                >= if free {
+                    NeedLevel::Low
+                } else {
+                    NeedLevel::Urgent
+                }
+        };
+        let hungry = calls(d.needs.level(Need::Hunger));
+        let tired = calls(d.needs.level(Need::Sleep));
+        let mut job = None;
+        if sleep_first {
+            job = Some((Need::Sleep, self.plan_sleep(i)));
+        } else if hungry && (d.needs.no_food.is_none() || self.food_look_due(i)) {
+            job = self.plan_meal(i, report).map(|j| (Need::Hunger, j));
+        }
+        if job.is_none() && tired {
+            job = Some((Need::Sleep, self.plan_sleep(i)));
+        }
+        let Some((need, job)) = job else { return };
+        let dwarf = self.dwarves[i].id;
+        match self.dwarves[i].job.take() {
+            Some(Job::Dig(dig)) => report.events.push(Event::TaskLeft {
+                order: dig.order,
+                dwarf,
+                need,
+            }),
+            Some(Job::Haul(haul)) if haul.carrying => {
+                self.items
+                    .drop_at(&self.world, self.dwarves[i].pos, haul.kind);
+                report.items_changed = true;
+            }
+            _ => {}
+        }
+        self.end_free_time(i);
+        self.dwarves[i].job = Some(Job::Need(job));
+        self.stops.sync(i, &self.dwarves[i]);
+    }
+
+    /// How many rations lie in `cell`, loose or stacked.
+    fn rations_at(&self, cell: Pos) -> u32 {
+        let stacked = match self.items.stack(cell).flatten() {
+            Some((ItemKind::Ration, n)) => n,
+            _ => 0,
+        };
+        self.items.loose_count(cell, ItemKind::Ration) + stacked
+    }
+
+    /// Rations of `cell` nobody counts on: neither a hauler on his way to it nor a dwarf on his
+    /// way to eat it.
+    fn edible(&self, cell: Pos) -> u32 {
+        let eaters = (self.dwarves.iter())
+            .filter(|d| d.eating_at() == Some((cell, false)))
+            .count() as u32;
+        self.rations_at(cell)
+            .saturating_sub(self.fetching(cell, ItemKind::Ration) + eaters)
+    }
+
+    /// How many loose `kind` in `cell` a new haul may count on: those no hauler fetches, and for
+    /// rations, none a dwarf on his way to eat counts on (haulers take loose ones, eaters take
+    /// from the stack first).
+    pub(super) fn haulable(&self, cell: Pos, kind: ItemKind) -> u32 {
+        let loose = (self.items.loose_count(cell, kind)).saturating_sub(self.fetching(cell, kind));
+        match kind {
+            ItemKind::Ration => loose.min(self.edible(cell)),
+            _ => loose,
+        }
+    }
+
+    /// The walk of dwarf `i` to the nearest ration he can eat: one nobody counts on, in his
+    /// region, on a cell no other dwarf holds. `None`, and why (`NoFood`, told once when none
+    /// lies within his reach), when there is none.
+    fn plan_meal(&mut self, i: usize, report: &mut TickReport) -> Option<NeedJob> {
+        let at = self.dwarves[i].pos;
+        let reaches = self.take_reaches();
+        let region = reaches.iter().find(|r| r.contains(at));
+        let mut cells: Vec<Pos> = (self.items_on_ground())
+            .filter(|&(c, k, _)| k == ItemKind::Ration && region.is_some_and(|r| r.contains(c)))
+            .map(|(c, ..)| c)
+            .collect();
+        self.keep_reaches(reaches);
+        let lying = !cells.is_empty();
+        cells.retain(|&c| self.edible(c) > 0 && !self.stops.held_by_other(c, i));
+        cells.sort_unstable_by_key(|&c| (manhattan(at, c), c));
+        cells.dedup();
+        cells.truncate(FOOD_GOALS);
+        let cost = self.work_move_cost();
+        let path = (self.haul_paths.0).find_by(&self.world, at, &cells, cost);
+        let dwarf = self.dwarves[i].id;
+        let needs = &mut self.dwarves[i].needs;
+        let Some(path) = path else {
+            let why = if lying {
+                NoFood::Taken
+            } else {
+                NoFood::Unreachable
+            };
+            if why == NoFood::Unreachable && needs.no_food != Some(why) {
+                report.events.push(Event::NoFood { dwarf });
+            }
+            needs.no_food = Some(why);
+            return None;
+        };
+        needs.no_food = None;
+        Some(NeedJob::Eat {
+            food: path.last().copied().unwrap_or(at),
+            path: path.into(),
+            left: 0,
+        })
+    }
+
+    /// Where dwarf `i` sleeps: his own cell when it is flat, off the stockpile, off any task's
+    /// blocks, with no food on it (a sleeper holds his cell all night: the others could not eat
+    /// there) and no other dwarf on his way to stop there; else the nearest such cell within a
+    /// free-time walk; with none, where he stands.
+    fn plan_sleep(&self, i: usize) -> NeedJob {
+        let at = self.dwarves[i].pos;
+        let taken = self.taken_cells();
+        let bed = |p: Pos| !self.in_stockpile(p) && self.rations_at(p) == 0;
+        let here =
+            self.flat(at) && !taken.on_task(at) && bed(at) && !self.stops.held_by_other(at, i);
+        // On a task's block with no free walk out (every way crosses such blocks), he steps
+        // aside as an idle dwarf would (`room_for`), so its digger never waits out his night.
+        let aside = || match self.room_for(i)? {
+            Room::Step(to, _) => Some(VecDeque::from([to])),
+            Room::Walk(path) => Some(path),
+        };
+        let path = if here {
+            VecDeque::new()
+        } else {
+            (self.walk_to(i, |p, _| bed(p)))
+                .or_else(|| taken.on_task(at).then(aside).flatten())
+                .unwrap_or_default()
+        };
+        NeedJob::Sleep {
+            path,
+            asleep: false,
+        }
+    }
+
+    /// One tick of dwarf `i` serving a need, `job` (out of his record): the next move, taking the
+    /// ration as he arrives on its cell, eating, falling asleep at the end of his walk, sleeping.
+    /// `None` once done, or given up (the way was cut, the ration is gone): he looks again.
+    pub(super) fn need(
+        &mut self,
+        i: usize,
+        job: NeedJob,
+        report: &mut TickReport,
+    ) -> Option<NeedJob> {
+        let at = self.dwarves[i].pos;
+        match job {
+            NeedJob::Eat { food, path, left } if left > 0 => {
+                if left > 1 {
+                    return Some(NeedJob::Eat {
+                        food,
+                        path,
+                        left: left - 1,
+                    });
+                }
+                self.dwarves[i].needs.hunger = HUNGER_FULL;
+                None
+            }
+            NeedJob::Eat { food, path, .. } if at == food => {
+                self.take_ration(food)?;
+                report.items_changed = true;
+                let dwarf = self.dwarves[i].id;
+                report.events.push(Event::Eating { dwarf, at: food });
+                let left = self.rations();
+                let mark = self.dwarves.len() as u32 * MEALS_PER_DAY * FOOD_LOW_DAYS;
+                if left == 0 || (left + 1 > mark && left <= mark) {
+                    report.events.push(Event::FoodLow { rations: left });
+                }
+                Some(NeedJob::Eat {
+                    food,
+                    path,
+                    left: EAT_TICKS,
+                })
+            }
+            NeedJob::Eat { food, mut path, .. } => {
+                if path.is_empty() || !self.step_along(i, &mut path) {
+                    path = self.haul_walk(i, food)?;
+                    if !self.step_along(i, &mut path) {
+                        return None;
+                    }
+                }
+                Some(NeedJob::Eat {
+                    food,
+                    path,
+                    left: 0,
+                })
+            }
+            // A task come to change the block he lies on: he gets up and lies down off it, as an
+            // idle dwarf steps aside, so its digger does not wait out his night (with nowhere
+            // to go, he sleeps on).
+            NeedJob::Sleep { asleep: true, .. } => {
+                if self.designated_blocks().any(|b| b == at || b == at.down()) {
+                    let elsewhere = self.plan_sleep(i);
+                    if !elsewhere.path().is_empty() {
+                        return Some(elsewhere);
+                    }
+                }
+                (self.dwarves[i].needs.sleep < SLEEP_FULL).then_some(NeedJob::Sleep {
+                    path: VecDeque::new(),
+                    asleep: true,
+                })
+            }
+            NeedJob::Sleep { mut path, .. } => {
+                let asleep = path.is_empty();
+                if !asleep && !self.step_along(i, &mut path) {
+                    return None;
+                }
+                Some(NeedJob::Sleep { path, asleep })
+            }
+        }
+    }
+
+    /// Takes a ration from `cell`, from its stack first: `None` when there is none.
+    fn take_ration(&mut self, cell: Pos) -> Option<()> {
+        if let Some(Some((ItemKind::Ration, _))) = self.items.stack(cell) {
+            self.items.take_from_stack(cell);
+        } else if self.items.loose_count(cell, ItemKind::Ration) > 0 {
+            self.items.take_loose(cell, ItemKind::Ration);
+        } else {
+            return None;
+        }
+        Some(())
+    }
+
+    /// The rations of `cell` fell: dwarves on their way to eat them look again (`need_now`), as
+    /// the cell they landed in may be another dwarf's stop.
+    pub(super) fn rations_fell(&mut self, cell: Pos) {
+        for i in 0..self.dwarves.len() {
+            if let Some(Job::Need(NeedJob::Eat { food, left: 0, .. })) = &self.dwarves[i].job
+                && *food == cell
+            {
+                self.dwarves[i].job = None;
+                self.stops.sync(i, &self.dwarves[i]);
+            }
+        }
+    }
+
+    /// What dwarf `d`'s gauges say, in the HUD's words, when one is low: `hungry`, `very tired`,
+    /// `starving, no food he can reach, works slower`. `None` when he is fine.
+    pub fn needs_text(&self, d: &Dwarf) -> Option<String> {
+        let n = &d.needs;
+        let mut parts: Vec<&str> = Vec::new();
+        for (need, words) in [
+            (Need::Hunger, ["hungry", "very hungry", "starving"]),
+            (Need::Sleep, ["tired", "very tired", "exhausted"]),
+        ] {
+            match n.level(need) {
+                NeedLevel::Fine => {}
+                NeedLevel::Low => parts.push(words[0]),
+                NeedLevel::Urgent => parts.push(words[1]),
+                NeedLevel::Empty => parts.push(words[2]),
+            }
+            if need == Need::Hunger && n.level(need) > NeedLevel::Fine {
+                match n.no_food {
+                    Some(NoFood::Unreachable) => parts.push("no food he can reach"),
+                    Some(NoFood::Taken) => parts.push("the food in reach is taken"),
+                    None => {}
+                }
+            }
+        }
+        if n.spent() {
+            parts.push("works slower");
+        }
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+
+    /// The journal's line for an event about needs or food, `None` for the others.
+    pub fn journal_line(&self, event: &Event) -> Option<String> {
+        let name = |id: DwarfId| self.dwarves[id.0 as usize].name.as_str();
+        Some(match *event {
+            Event::NeedUrgent { dwarf, need } => match need {
+                Need::Hunger => format!("{} is very hungry", name(dwarf)),
+                Need::Sleep => format!("{} is very tired", name(dwarf)),
+            },
+            Event::NeedEmpty { dwarf, need } => match need {
+                Need::Hunger => format!("{} is starving: he works slower", name(dwarf)),
+                Need::Sleep => format!("{} is exhausted: he works slower", name(dwarf)),
+            },
+            Event::NoFood { dwarf } => format!("{} is hungry and can reach no food", name(dwarf)),
+            Event::FoodLow { rations: 0 } => "The food has run out".to_owned(),
+            Event::FoodLow { rations } => format!("Food running low: {rations} rations left"),
+            _ => return None,
+        })
+    }
+}
+
+/// What `load_json` checks of the needs: gauges and meals within their bounds, and no ration
+/// counted on twice (by haulers fetching loose ones, eaters on their way).
+pub(super) fn check_save(sim: &Sim) -> Result<(), &'static str> {
+    for d in &sim.dwarves {
+        let n = &d.needs;
+        if n.hunger > HUNGER_FULL || n.sleep > SLEEP_FULL {
+            return Err("a need gauge above full");
+        }
+        if let Some(Job::Need(job)) = &d.job {
+            let world = &sim.world;
+            let ok = job.path().iter().all(|&p| world.in_bounds(p))
+                && match job {
+                    NeedJob::Eat { food, left, .. } => *left <= EAT_TICKS && world.in_bounds(*food),
+                    NeedJob::Sleep { path, asleep } => !asleep || path.is_empty(),
+                };
+            if !ok {
+                return Err("a meal or a sleep out of its bounds");
+            }
+        }
+        // `edible` leaves out the eaters and haulers counting on a cell's rations.
+        if let Some((food, false)) = d.eating_at() {
+            let eaters = (sim.dwarves.iter())
+                .filter(|o| o.eating_at() == Some((food, false)))
+                .count() as u32;
+            if eaters + sim.fetching(food, ItemKind::Ration) > sim.rations_at(food) {
+                return Err("rations counted on by more dwarves than lie there");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gauges(hunger: u32, sleep: u32) -> Needs {
+        Needs {
+            hunger,
+            sleep,
+            no_food: None,
+        }
+    }
+
+    #[test]
+    fn each_mark_starts_its_level() {
+        let h = |g| gauges(g, SLEEP_FULL).level(Need::Hunger);
+        assert_eq!(h(HUNGER_FULL), NeedLevel::Fine);
+        assert_eq!(h(HUNGER_LOW), NeedLevel::Fine);
+        assert_eq!(h(HUNGER_LOW - 1), NeedLevel::Low);
+        assert_eq!(h(HUNGER_URGENT), NeedLevel::Low);
+        assert_eq!(h(HUNGER_URGENT - 1), NeedLevel::Urgent);
+        assert_eq!(h(1), NeedLevel::Urgent);
+        assert_eq!(h(0), NeedLevel::Empty);
+        let s = |g| gauges(HUNGER_FULL, g).level(Need::Sleep);
+        assert_eq!(s(SLEEP_LOW), NeedLevel::Fine);
+        assert_eq!(s(SLEEP_LOW - 1), NeedLevel::Low);
+        assert_eq!(s(SLEEP_URGENT - 1), NeedLevel::Urgent);
+        assert_eq!(s(0), NeedLevel::Empty);
+        assert!(gauges(0, SLEEP_FULL).spent() && gauges(HUNGER_FULL, 0).spent());
+        assert!(!gauges(1, 1).spent() && Needs::default().is_full());
+    }
+
+    /// The day the rates are set on: about three meals and one sleep, for a dwarf who serves
+    /// his needs when they get low (free) or urgent (busy). Walks to the food are left out.
+    #[test]
+    fn a_day_holds_about_three_meals_and_one_sleep() {
+        for (low, urgent) in [(HUNGER_LOW, SLEEP_LOW), (HUNGER_URGENT, SLEEP_URGENT)] {
+            let awake = SLEEP_FULL - urgent;
+            let night = (SLEEP_FULL - urgent).div_ceil(SLEEP_GAIN);
+            let sleeps = DAY_TICKS as f32 / (awake + night) as f32;
+            let awake_a_day = DAY_TICKS as f32 * awake as f32 / (awake + night) as f32;
+            let meals = awake_a_day / (HUNGER_FULL - low + EAT_TICKS) as f32;
+            assert!((0.9..1.3).contains(&sleeps), "{sleeps} sleeps a day");
+            assert!((2.4..3.5).contains(&meals), "{meals} meals a day");
+        }
+    }
+}
