@@ -694,7 +694,8 @@ dwarf just after a hit, its chips in the air, in 3D and on the lively map (`44a`
 motion, frames and a contact sheet under `feel/`, a hit at the default zoom (`44d`) and a tree's
 breaking hit and fall (`44e`), its frame mid-fall whole (`44c`); the logs on the ground in 3D,
 close up and at the default zoom, and on the map (`45a`, `45c`, `45b`); a stockpile laid out, the
-dwarf carrying a log, from two sides and on the map (`46a`, `46c`, `46b`), then stones and logs
+dwarf carrying a log, from two sides, sheets of him from the four turns and over a walk cycle,
+and on the map (`46a`, `46c`, `46d`, `46b`), then stones and logs
 stacked on separate cells, on the map, in 3D and on the lively map (`47a` to `47c`). It fails
 unless the readout counts the trees and the release orders them, a hit throws chips, the tree
 tips over as planned (away from the dwarf or to an open side, as far as its crown lets it) and
@@ -844,7 +845,7 @@ from the concept `assets/concept/dwarf/miner-a.png`, then finished in Blender by
 `tools/blender/build_dwarf.py`: about 4,900 triangles, one 2048 px base-colour texture, Tripo's
 78-bone biped skeleton plus `R_Tool` (see below), a 112-triangle pickaxe, and seven in-place
 clips: `idle`, `walk` (Tripo's), `dig`, `ramp_up`, `ramp_down`, `climb_up` and `climb_down`
-(hand-keyed). `dwarf_view.gd` scales it to 1.15 m (a block is 1 m), turns it to face its walk or
+(hand-keyed), plus two held carry poses. `dwarf_view.gd` scales it to 1.15 m (a block is 1 m), turns it to face its walk or
 its dig target, and plays `walk` while the sim reports `walking`, `dig` while `digging` and `idle`
 otherwise (0.2 s blends, 0.15 s into the dig, 0.3 s out of it). Walking onto or off a ramp plays
 `ramp_up` or `ramp_down` at the rate where its stride matches the move; a climb plays `climb_up`
@@ -907,6 +908,16 @@ kept untouched):
   short steps with bent knees and low feet, arms held out for balance, head down to the footing.
   Keyed like the climbs (hips, lean, spine, head, fists, feet, two-bone IK), on flat ground; foot
   placement puts them on the slope in the game.
+- `carry_stone`, `carry_log`: held poses for haulers, the item on the right shoulder and the
+  right fist holding it (under the stone's outer half, under the log in front of the shoulder),
+  keyed like the climbs; the rest is idle's first pose. `Carry_Stone` and `Carry_Log`, bones
+  without skin weights carried by the right forearm, sit at the item's centre in that pose: the
+  view hangs the item on them (`DwarfView.hold_point`), so it stays in the hand. A two-handed hold
+  in front of the belly was the first aim, but this dwarf's arms are too short for it: shoulder to
+  fist is 0.32 model units, and a stone clear of the belly and beard needs its fists about 0.4
+  from the shoulders. `godot/carry_pose.gd`, a `SkeletonModifier3D` before foot placement, lays
+  the pose over whatever clip plays on `R_Clavicle` and the bones under it only (legs, hips, head
+  and the left arm's swing stay the clip's), blended in and out over 0.2 s at pickup and drop.
 - `godot/models/dwarf_clips.json`: the dig length and impact time, the ground speeds of `walk`,
   `ramp_up` and `ramp_down`, measured from each clip (the planted foot slides back at 0.346,
   0.615 and 0.966 model heights per second), the climbs' length, root path and planted spans, and
@@ -932,12 +943,14 @@ idle's first pose, if a planted fist or foot moves more than 2 mm in the world (
 included), or if more than 40 body vertices go over 1 cm inside the step on a frame (up to about
 30 brush the edge's corner); `CLIMB_DEBUG=1` names the bones inside, and makes `build_dwarf.py`
 print each frame's IK misses. For `ramp_up` and `ramp_down` it fails if the loop does not close
-within 2 mm or a planted foot slips once carried at the clip's ground speed. `render_climb.py`
+within 2 mm or a planted foot slips once carried at the clip's ground speed. For the carry poses
+it fails if the item (game size, on its carry bone) or the right forearm and hand go more than
+1 cm into the body. `render_climb.py`
 writes `climb_up_side.png`, `climb_up_iso.png` and the same for `climb_down`, with the step drawn,
 and `ramp_up_side.png` / `ramp_down_side.png` (a loop, moved at the clip's ground speed). `render_dig.py` writes `dig_iso.png` (a row per camera turn, every frame)
 and `dig_side.png`, with a block where the dwarf digs.
 
-The GLB is tracked in git (1.4 MB): Tripo deletes outputs after 7 days, and a new generation
+The GLB is tracked in git (1.8 MB): Tripo deletes outputs after 7 days, and a new generation
 costs credits and gives a different model. The texture the import extracts next to it is
 ignored and recreated by `--import`. Task ids, options and costs (85 credits, 0.85 USD) are in
 `assets/characters/dwarf/manifest.json`, with the downloads under `assets/characters/dwarf/source/`.
@@ -1727,8 +1740,9 @@ Not in the sim yet. The two parts have different owners:
   delivery that fills the last place while items still lie loose tells the journal once
   (`Event::StockpileFull`, `Stockpile full: N left loose`). The hover line says `going to fetch
   a stone for the stockpile` or `carrying a log to the stockpile`; the 3D view puts a pebble or a
-  log on the carrier's right shoulder, where it rests (`main.gd` `CARRIED_AT`, `CARRIED_LOG_AT`;
-  a log along his facing). A stack holds one kind only, so stones
+  log on the carrier's right shoulder, held up by his right fist (`DwarfView.hold_point`, see
+  "Dwarf model"; on the placeholder dwarf `main.gd` `CARRIED_AT`, `CARRIED_LOG_AT`; a log along
+  his facing). A stack holds one kind only, so stones
   and logs go to separate cells (`logs_are_hauled_and_stack_apart_from_stones` in
   `tests/scenarios.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:

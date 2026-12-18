@@ -32,6 +32,16 @@ BASES = {
         "ramp_stride": {"up": 0.30, "down": 0.28},
         # check_dwarf: the hand region of the rest mesh (|y| above, z below), for the printout.
         "check_hands": {"abs_y_above": 0.33, "z_below": 0.52},
+        # Haulers (build_dwarf.carry_keys), model units: the item's centre on the right shoulder
+        # (forward, out to his right from the body's middle, up), just over the shoulder's top
+        # (0.635 up at rest, 0.22 to 0.24 out; the raised arm lifts it to about 0.68) and clear of
+        # the head (0.19 out at 0.68 up, 0.17 above; check_dwarf tests both); the
+        # right fist from it (forward, out, up: under the stone's outer half, under the log in
+        # front of the shoulder) and the elbow's bend direction.
+        "carry": {
+            "stone": {"at": (-0.08, 0.29, 0.74), "fist": (0.0, 0.05, -0.085), "elbow": (0.3, -0.6, -1)},
+            "log": {"at": (-0.09, 0.27, 0.72), "fist": (0.12, 0.0, -0.114), "elbow": (0.2, -0.5, -1)},
+        },
     },
     # Modular male base v3 (assets/characters/dwarf-male-v3): bald, briefs, bare open hands with
     # five weighted fingers; godot/models/bases/male_v3/base.json puts it in the creator.

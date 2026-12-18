@@ -20,6 +20,8 @@
   keep each hand and foot still in the world (pose plus root path) over the spans the JSON says
   are planted, and stay out of the step they climb: per frame, the body vertices more than
   1 cm inside the ground, printed, and a failure above MAX_IN_GROUND;
+- on a base with `carry`, the haulers' poses keep the item out of the body and the forearms and
+  hands out of the rest of it (`check_carries`);
 - on a base that holds the handle in its open palm (dwarf_bases.py `grip` "palm"): through `dig`
   the right hand's fingers wrap the handle and the thumb closes over it (`check_dig_grip`);
 - on a base whose fingers curl (`finger_curl`): while `climb_up` holds the ledge every
@@ -67,6 +69,8 @@ MIN_WRAP = 80
 MIN_THUMB_WRAP = 45
 LEDGE_TIP = (-0.02, 0.04)  # a fingertip holding the ledge: this far below / above its top
 CURLED = ("Index", "Mid", "Ring", "Pinky")
+CARRY_DEPTH = 0.01  # model units a carried item or an arm may sink into the body (cloth, beard)
+CARRY_FIST = 0.06  # model units round the holding fist where the item is meant to touch it
 
 
 def fail(msg):
@@ -281,8 +285,71 @@ def main():
         check_dig_grip(out_arm, dig)
     check_climbs(out_arm, out_mesh, out_actions)
     check_ramp_walks(out_arm, out_mesh, out_actions)
+    check_carries(out_arm, out_mesh, out_actions)
     if "face" in BASE:
         check_face(src_arm, out_arm, out_mesh)
+
+
+def check_carries(arm, mesh, actions):
+    """The carry poses (build_dwarf.make_carries) on a base with `carry`: each item, sampled on its
+    surface on its carry bone (the stone's box, the log's cylinder), has no point more than
+    CARRY_DEPTH inside the body away from the fist that holds it (within CARRY_FIST), and no
+    right forearm or hand vertex (the arm the pose moves) goes more than CARRY_DEPTH inside the
+    rest of the body (torso, beard, head, legs)."""
+    if "carry" not in BASE:
+        return
+    height = max(v.co.z for v in mesh.data.vertices) - min(v.co.z for v in mesh.data.vertices)
+    b = height / json.load(open(CLIPS_JSON))["height_m"]
+    rest = arm.data.bones
+    hold = build_dwarf.right_hold(arm)
+    fist = rest[build_dwarf.TOOL_PARENT].matrix_local.inverted() @ hold
+    names = {g.index: g.name for g in mesh.vertex_groups}
+    limb = [names[max(v.groups, key=lambda e: e.weight).group] if len(v.groups) else "" for v in mesh.data.vertices]
+    is_arm = [any(k in n for k in ("Forearm", "Hand", "Upperarm", "Clavicle")) for n in limb]
+    hands = [i for i, n in enumerate(limb) if n.startswith("R_") and ("Forearm" in n or "Hand" in n)]
+    rings = [(math.cos(2 * math.pi * k / 12), math.sin(2 * math.pi * k / 12)) for k in range(12)]
+    for kind, bone in (("stone", "Carry_Stone"), ("log", "Carry_Log")):
+        action = actions.get("carry_" + kind)
+        if action is None or bone not in arm.pose.bones:
+            fail(f"no carry_{kind} clip or {bone} bone in the built GLB")
+        set_action(arm, action)
+        bpy.context.scene.frame_set(round(action.frame_range[0]))
+        # The bone's place; its axes are CARRY_AXES by build (the import may turn bone axes).
+        at = Matrix.Translation(arm.matrix_world @ arm.pose.bones[bone].head) @ build_dwarf.CARRY_AXES.to_4x4()
+        if kind == "stone":
+            d, w, h = (v * b / 2 for v in build_dwarf.STONE_M)
+            steps = [i / 4 - 1 for i in range(9)]
+            pts = [Vector((x * d, y * h, z * w)) for x in steps for y in steps for z in steps
+                   if max(abs(x), abs(y), abs(z)) == 1]
+        else:
+            r, half = build_dwarf.LOG_RADIUS_M * b, build_dwarf.LOG_LENGTH_M * b / 2
+            pts = [Vector((half * (i / 6 - 1), r * c, r * s)) for i in range(13) for c, s in rings]
+        grip = arm.matrix_world @ (arm.pose.bones[build_dwarf.TOOL_PARENT].matrix @ fist)
+        dg = bpy.context.evaluated_depsgraph_get()
+        ev = mesh.evaluated_get(dg)
+        co = [mesh.matrix_world @ v.co for v in ev.data.vertices]
+        whole = BVHTree.FromPolygons(co, [p.vertices[:] for p in mesh.data.polygons])
+        body = BVHTree.FromPolygons(co, [p.vertices[:] for p in mesh.data.polygons
+                                         if not any(is_arm[i] for i in p.vertices)])
+
+        def inside(tree, p):
+            """More than CARRY_DEPTH from the surface, which faces away along at least 5 of 6
+            axis rays from `p` (the nearest face's normal alone misleads far from it)."""
+            loc, _, _, dist = tree.find_nearest(p)
+            if loc is None or dist < CARRY_DEPTH:
+                return False
+            exits = 0
+            for ray in (Vector((1, 0, 0)), Vector((-1, 0, 0)), Vector((0, 1, 0)), Vector((0, -1, 0)),
+                        Vector((0, 0, 1)), Vector((0, 0, -1))):
+                hit, normal, _, _ = tree.ray_cast(p, ray)
+                exits += hit is not None and normal.dot(ray) > 0
+            return exits >= 5
+        item = sum(inside(whole, at @ p) for p in pts if (at @ p - grip).length > CARRY_FIST)
+        arms = sum(inside(body, co[i]) for i in hands)
+        print(f"check_dwarf: carry_{kind}: {item} of {len(pts)} item points and {arms} forearm or hand "
+              f"vertices more than {CARRY_DEPTH * 1000:.0f} mm inside the body")
+        if item or arms:
+            fail(f"carry_{kind}: the {kind if item else 'arms'} go into the body")
 
 
 def check_face(src_arm, arm, mesh):

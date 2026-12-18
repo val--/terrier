@@ -15,8 +15,8 @@ extends RefCounted
 ## is gone at the end. The logs on the ground once every tree is down, in 3D close up
 ## and at the default zoom, and on the map (45a, 45c, 45b); fails unless the sim counts three logs
 ## a tree and the 3D view draws each. Then the stockpile tool (key 5) lays out PILE, and the dwarf
-## hauls: caught carrying a log, time stopped (46a in 3D, 46c from the other side, 46b on the
-## map); last every item stacked, stones and logs side by side, once free time has walked him off
+## hauls: caught carrying a log, time stopped (46a in 3D, 46c from the other side, 46d sheets
+## from the four turns and over one walk cycle, 46b on the map); last every item stacked, stones and logs side by side, once free time has walked him off
 ## them (47a on the plain map, 47b in 3D, 47c on the lively map). Fails unless he carries a log
 ## and every item ends up stacked. Last, in the full-screen 3D view, key 6 over the ground at the
 ## foot of the tree nearest him (47d), then the click's order (47e); fails unless the tree is
@@ -359,6 +359,7 @@ func _haul() -> bool:
 	await _frames(5)
 	await kit.shot("46c_log_carried_3d_other_side")
 	main.rig._set_yaw(main.rig._yaw - 180.0)
+	await kit.carry_sheets("46d_log_carried", 0)
 	main.set_view_2d(true)
 	_look_at(Vector2(cell.x + 0.5, cell.z + 0.5), 5.0)
 	await _frames(5)

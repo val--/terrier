@@ -45,6 +45,13 @@ const FEET_FADE := 8.0
 ## How fast the drawn offset aside follows the sim's (TerrierSim.dwarf_offsets), per second: the
 ## offset eases in and out with the distance between the dwarves, this smooths a turn.
 const SIDE_EASE := 10.0
+## What a hauler carries (TerrierSim.dwarf_carrying) -> his carry clip (carry_pose.gd), the bones
+## that take it (and all under them) and the zero-weight bone in his hands the item hangs on
+## (`hold_point`); all from build_dwarf.py. Both on the right shoulder, held by the right fist.
+const CARRY := {
+	"stone": {"clip": "carry_stone", "roots": ["R_Clavicle"], "bone": "Carry_Stone"},
+	"log": {"clip": "carry_log", "roots": ["R_Clavicle"], "bone": "Carry_Log"},
+}
 
 ## The TerrierSim, set by main.gd before this node enters the tree.
 var sim: TerrierSim
@@ -67,6 +74,12 @@ var _walk_rate := 1.0
 var _ramp_speed := {}
 ## Per-foot ground placement on the model's skeleton (null for the placeholder).
 var _feet: SkeletonModifier3D
+## The carry pose over the playing clip (null for the placeholder), and per carried kind the node
+## the item hangs on.
+var _carry: SkeletonModifier3D
+var _holds := {}
+## Engine.get_process_frames() of the last `follow_sim`.
+var _followed_frame := -2
 var _dig_length := 0.0
 var _dig_impact := 0.0
 var _dig_rate := 1.0
@@ -143,6 +156,23 @@ func _add_model(model: Node3D) -> void:
 	_pickaxe = model.find_child("Pickaxe", true, false)  # on the R_Tool bone, from the GLB
 	assert(_pickaxe != null, "%s has no Pickaxe" % MODEL_PATH)
 	_pickaxe.visible = false
+	_carry = preload("res://carry_pose.gd").new(_player)
+	_carry.name = "CarryPose"
+	_carry.blend = BLEND
+	skeleton.add_child(_carry)  # before foot placement
+	for kind in CARRY:
+		assert(_player.has_animation(CARRY[kind].clip) and skeleton.find_bone(CARRY[kind].bone) >= 0,
+			"%s has no %s clip or %s bone: run tools/blender/build_dwarf.py" % [MODEL_PATH, CARRY[kind].clip, CARRY[kind].bone])
+		var attach := BoneAttachment3D.new()
+		attach.bone_name = CARRY[kind].bone
+		skeleton.add_child(attach)
+		# The bone has the skeleton's axes in the carry pose: undo the model's turn and scale, so
+		# the item hangs on it as on this node (+Z his facing, metres).
+		var hold := Node3D.new()
+		hold.transform = model.transform.affine_inverse()
+		hold.transform.origin = Vector3.ZERO
+		attach.add_child(hold)
+		_holds[kind] = hold
 	_feet = preload("res://foot_placement.gd").new()
 	_feet.name = "FootPlacement"
 	_feet.ground = sim.ground_height
@@ -198,6 +228,12 @@ func follow_sim(side := Vector3.ZERO) -> void:
 	if activity == "walking" and kind in RAMPS:
 		activity = kind
 	set_activity(activity)
+	if _carry != null:
+		var carried := CARRY.get(sim.dwarf_carrying(index), {}) as Dictionary
+		# Not followed last frame (the 2D map was shown): he has held it all along, no blend.
+		var shown := Engine.get_process_frames() - 1 == _followed_frame
+		_carry.hold(carried.get("clip", ""), carried.get("roots", []), not shown)
+		_followed_frame = Engine.get_process_frames()
 	if _feet != null:
 		_feet.body_y = global_position.y
 		var on := 0.0 if climbing else 1.0
@@ -271,6 +307,12 @@ func set_activity(activity: String) -> void:
 			_player.play("idle", DIG_BLEND_OUT if was_digging else BLEND)
 	if was_digging:
 		_pickaxe_hide_in = DIG_BLEND_OUT  # put away once the last strike has settled
+
+
+## The node a carried item of `kind` ("stone", "log") hangs on, centred where the carry pose holds
+## it, axes and scale as this node's; null for the placeholder (main.gd places it on this node).
+func hold_point(kind: String) -> Node3D:
+	return _holds.get(kind)
 
 
 ## False when the model file is missing and the placeholder stands in.

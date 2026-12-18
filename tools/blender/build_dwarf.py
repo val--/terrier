@@ -17,8 +17,12 @@ the base's 04-retarget/model.glb (left untouched), then:
    ramp walk cycles; on a base with open hands, the right hand's fingers wrap the pickaxe's
    handle through `dig` (see `wrap_curls`) and the hands close on the ledge in `climb_up` (see
    `finger_curls`);
-5. exports one GLB with the clips `idle`, `walk`, `dig`, `climb_up`, `climb_down`, `ramp_up`,
-   `ramp_down`, and writes the clips JSON: the dig clip's length and impact time, the walk
+5. on a base with `carry`, adds `carry_stone` and `carry_log`, held right-arm poses for haulers
+   (the item on the right shoulder, the right fist holding it), and the zero-weight bones
+   `Carry_Stone` and `Carry_Log` the items hang on, carried by that fist (see
+   `make_carries`);
+6. exports one GLB with the clips `idle`, `walk`, `dig`, `climb_up`, `climb_down`, `ramp_up`,
+   `ramp_down` (and the carries), and writes the clips JSON: the dig clip's length and impact time, the walk
    clip's ground speed (measured from its feet), and each climb's length, root path and planted
    frames.
 """
@@ -1214,6 +1218,82 @@ def planted(keys_of, base, block, frames):
     return out
 
 
+# --- Carry poses ------------------------------------------------------------------------------------
+
+# What a hauler holds, as the game draws it (godot/main.gd PEBBLE_SIZE, LOG_RADIUS, LOG_LENGTH),
+# in metres: the stone's depth (along his facing), width and height; the log's radius and length.
+# check_dwarf.py tests the items, so sized, against the body.
+STONE_M = (0.17, 0.2, 0.13)
+LOG_RADIUS_M = 0.1
+LOG_LENGTH_M = 0.65
+# A held pose: two equal keys. The view lays it over walk or idle on the right arm only
+# (godot/carry_pose.gd), so the legs walk and the walk's hips still carry the bob and sway.
+CARRY_FRAMES = 1
+# A carry bone's armature-space axes in its clip's pose: X forward, Y up, Z to his right. The glTF
+# export turns these into the Godot skeleton's own axes, so the view hangs the item on the bone
+# unturned (dwarf_view.gd `hold_point`).
+CARRY_AXES = Matrix(((1, 0, 0), (0, 0, -1), (0, 1, 0)))
+
+
+def carry_keys(kind, held):
+    """`keys_of` for make_climb: the pose holding `kind` on the right shoulder (BASE["carry"]):
+    the item's centre `at` (forward, out to his right from the body's middle, up), the right fist
+    `fist` from it (forward, out, up) and the elbow's bend direction. The rest is idle's first
+    pose. Puts the item's centre in `held[kind]`. (A two-handed hold in front of the belly is out
+    of reach of this dwarf's arms: see README "Dwarf model".)"""
+    spec = BASE["carry"][kind]
+
+    def keys_of(base, b):
+        p = _carried(base)
+        mid = p["Hip"].y
+        c = Vector((spec["at"][0], mid - spec["at"][1], spec["at"][2]))
+        fist = c + Vector((spec["fist"][0], -spec["fist"][1], spec["fist"][2]))
+        held[kind] = c
+        const = lambda v: [(0, v), (CARRY_FRAMES, v)]  # noqa: E731
+        keys = {"hips": const((0, 0, 0)), "lean": const(0), "spine": const(0), "head": const(0),
+                "hand_L": const(tuple(p["L_Fist"])), "hand_R": const(tuple(fist)),
+                "elbow_L": const(None), "elbow_R": const(spec["elbow"]), "foot_L": const((0, 0, 0)), "foot_R": const((0, 0, 0)),
+                "toe_L": const(0), "toe_R": const(0)}
+        return _finish_keys(keys, base, p)
+    return keys_of
+
+
+def add_carry_bone(arm, name, parent, action, centre):
+    """A zero-weight bone on `parent` that sits at `centre` with CARRY_AXES when `action` holds its
+    pose: the view hangs the carried item on it, so the item stays in the hands, also while the
+    pose blends in and out."""
+    set_action(arm, action)
+    bpy.context.scene.frame_set(0)
+    posed = arm.pose.bones[parent].matrix.copy()
+    rest = arm.data.bones[parent].matrix_local.copy()
+    want = Matrix.Translation(centre) @ CARRY_AXES.to_4x4()
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = arm.data.edit_bones.new(name)
+    eb.parent = arm.data.edit_bones[parent]
+    eb.use_deform = False
+    eb.head, eb.tail = Vector(), Vector((0, 0.05, 0))
+    eb.matrix = rest @ posed.inverted() @ want
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.context.view_layer.update()
+    error = max(abs(a - w) for ra, rw in zip(arm.pose.bones[name].matrix, want) for a, w in zip(ra, rw))
+    if error > 1e-4:
+        sys.exit(f"build_dwarf: {name} is off its place in {action.name} by {error}")
+    log(f"{action.name}: holds {name} at {tuple(round(v, 3) for v in centre)} on {parent}")
+
+
+def make_carries(arm):
+    """`carry_stone` and `carry_log`, held poses, with the bones their items hang on, carried by
+    the right fist's carrier (TOOL_PARENT) like R_Tool."""
+    if "carry" not in BASE:
+        return
+    held, carries = {}, (("stone", "Carry_Stone", TOOL_PARENT), ("log", "Carry_Log", TOOL_PARENT))
+    for kind, _, _ in carries:
+        make_climb(arm, "carry_" + kind, CARRY_FRAMES, carry_keys(kind, held), root_motion=False)
+    for kind, bone, parent in carries:
+        add_carry_bone(arm, bone, parent, bpy.data.actions["carry_" + kind], held[kind])
+
+
 # --- 5. Walk speed, export ------------------------------------------------------------------------
 
 
@@ -1315,6 +1395,7 @@ def main():
         make_climb(arm, name, RAMP_UP_FRAMES if up else RAMP_DOWN_FRAMES, _ramp_cycle(up),
                    root_motion=False)
         ramps[name] = {"ground_speed_heights_per_second": round(walk_ground_speed(arm, name), 4)}
+    make_carries(arm)
     export(arm, {
         "_about": BASE["clips_about"],
         "height_m": DWARF_HEIGHT_M,

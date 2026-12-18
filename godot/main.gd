@@ -52,7 +52,8 @@ const START_MARGIN := 8.0
 const CUT_MARGIN := 0.03
 ## An item in 3D: a small grey box on the floor, one per pebble (_refresh_items).
 const PEBBLE_SIZE := Vector3(0.2, 0.13, 0.17)
-## Where a dwarf holds the item he carries: a pebble sitting on top of his right shoulder, as far
+## Where the placeholder dwarf (no model file) holds the item he carries; the model holds it in
+## his hands (DwarfView.hold_point): a pebble sitting on top of his right shoulder, as far
 ## out as the carried log (CARRIED_LOG_AT) and a little behind, clear of his beard and face from
 ## every side, its top under his helmet's brim (0.86 m up there) (his feet at the origin, facing +z).
 const CARRIED_AT := Vector3(-0.29, 0.72 + PEBBLE_SIZE.y / 2.0, -0.13)
@@ -67,7 +68,7 @@ const LOG_END_COLOR := Color("e8cf9c")
 ## inside the cell whichever way the pile is turned.
 const LOG_PILE: Array[Vector2] = [Vector2(0, 0), Vector2(-2.05, 0), Vector2(2.05, 0),
 	Vector2(-1.03, 1.78), Vector2(1.03, 1.78)]
-## A carried log on his right shoulder, along his facing, so it sticks out before and behind him,
+## A carried log on the placeholder's right shoulder (the model's: DwarfView.hold_point), along his facing, so it sticks out before and behind him,
 ## clear of his head (the model's is 0.2 m either side of its middle, from 0.85 m up).
 const CARRIED_LOG_AT := Vector3(-0.29, 0.79, 0.0)
 ## A felled tree's prop tips over this long (seconds), away from the dwarf who felled it or the
@@ -605,16 +606,14 @@ func add_dwarf_views() -> void:
 		dwarves.append(view)
 		var carried := MeshInstance3D.new()
 		carried.mesh = _pebbles.multimesh.mesh
-		carried.position = CARRIED_AT
 		carried.visible = false
-		view.add_child(carried)
+		_hang_carried(view, "stone", carried, CARRIED_AT)
 		_carried.append(carried)
 		var carried_log := MeshInstance3D.new()
 		carried_log.mesh = _logs.multimesh.mesh
-		carried_log.position = CARRIED_LOG_AT
 		carried_log.rotation.x = PI / 2.0  # its axis along his facing
 		carried_log.visible = false
-		view.add_child(carried_log)
+		_hang_carried(view, "log", carried_log, CARRIED_LOG_AT)
 		_carried_logs.append(carried_log)
 		var effects := DigFeel.new()
 		effects.sim = sim
@@ -626,6 +625,16 @@ func add_dwarf_views() -> void:
 		view.impact.connect(effects.on_impact)
 		if index == 0:
 			feel = effects
+
+
+## Puts a carried item of `kind` in the dwarf's hands (DwarfView.hold_point, where his carry pose
+## holds it), or at `fallback` on the placeholder dwarf, which has no hands.
+func _hang_carried(view: DwarfView, kind: String, item: Node3D, fallback: Vector3) -> void:
+	var hold := view.hold_point(kind)
+	if hold == null:
+		item.position = fallback
+		hold = view
+	hold.add_child(item)
 
 
 ## Shows the 2D map or the 3D view. Nothing in the simulation changes; the other view's

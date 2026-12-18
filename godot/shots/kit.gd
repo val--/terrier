@@ -254,14 +254,60 @@ func turn_ramp_to(rise: Vector3i, what: String) -> bool:
 		main.hover.get("order_rise"), main.hover.get("dig_error")])
 
 
+## Dwarf `who` caught carrying, time stopped: his crop from the four camera turns at the default
+## zoom (top row) and close up (`<name>_turns_sheet.png`), then, close up with the camera following
+## and time slowed, 8 frames over one cycle of his walk clip (`<name>_walk_sheet.png`). Leaves time
+## stopped, the camera turned and zoomed as it found it.
+func carry_sheets(name: String, who: int) -> void:
+	var rig: Node3D = main.rig
+	var yaw: float = rig._yaw
+	var size: float = rig.camera.size
+	var frames: Array[Image] = []
+	for zoom in [rig.ZOOM_DEFAULT, 3.0]:
+		for turn in 4:
+			rig._set_yaw(yaw + 90.0 * turn)
+			rig.camera.size = zoom
+			rig.position = main.sim.dwarf_position(who) + Vector3.UP * 0.6
+			for i in 5:
+				await RenderingServer.frame_post_draw
+			frames.append(_crop_dwarf(who, 1.6))
+	save_sheet(name + "_turns", frames, -1, "", 4)
+	rig._set_yaw(yaw)
+	var view: Node3D = main.dwarves[who]
+	var cycle: float = view._player.get_animation("walk").length / view._walk_rate
+	frames.clear()
+	var clock := 0.0
+	Engine.time_scale = BURST_SLOW
+	while frames.size() < 8:
+		rig.position = main.sim.dwarf_position(who) + Vector3.UP * 0.6
+		await RenderingServer.frame_post_draw
+		clock += node.get_process_delta_time()
+		if clock + 1e-6 >= frames.size() * cycle / 8.0:
+			frames.append(_crop_dwarf(who, 1.6))
+	Engine.time_scale = 0.0
+	print("shots: %s walk sheet: one %.2f s cycle, carrying %s at its end" % [name, cycle, main.sim.dwarf_carrying(who)])
+	save_sheet(name + "_walk", frames, -1, "", 4)
+	rig.camera.size = size
+
+
+## A 4:3 crop `metres` wide around dwarf `who`'s middle.
+func _crop_dwarf(who: int, metres: float) -> Image:
+	var view := Vector2i(node.get_viewport().get_visible_rect().size)
+	var w := int(metres * view.y / main.camera.size)
+	var c := Vector2i(main.camera.unproject_position(main.dwarves[who].global_position + Vector3.UP * 0.6))
+	var crop := Rect2i(c - Vector2i(w / 2, w * 3 / 8), Vector2i(w, w * 3 / 4)).intersection(Rect2i(Vector2i.ZERO, view))
+	return node.get_viewport().get_texture().get_image().get_region(crop)
+
+
 ## Frames left to right, top to bottom, 4 px apart, small crops enlarged (nearest) to at least
 ## 480 px wide; frame `mark` framed in orange. Saved as `<name>_sheet.png` in the output folder,
-## or at `path`.
-func save_sheet(name: String, frames: Array[Image], mark: int, path := "") -> void:
+## or at `path`; `cols` frames a row (0: as many as fit 1800 px, 3 to 9).
+func save_sheet(name: String, frames: Array[Image], mark: int, path := "", cols := 0) -> void:
 	var zoom := maxi(1, ceili(480.0 / frames[0].get_width()))
 	var w := frames[0].get_width() * zoom
 	var h := frames[0].get_height() * zoom
-	var cols := clampi(int(1800.0 / w), 3, 9)
+	if cols <= 0:
+		cols = clampi(int(1800.0 / w), 3, 9)
 	var rows := ceili(frames.size() / float(cols))
 	var gap := 4
 	var sheet := Image.create_empty(cols * (w + gap) + gap, rows * (h + gap) + gap, false, frames[0].get_format())
