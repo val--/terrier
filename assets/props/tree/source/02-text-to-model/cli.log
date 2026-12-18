@@ -1,0 +1,24 @@
+── Plan ──────────────────────────
+input: a simple low poly stylized conifer fir tree for a strategy game, one straight brown trunk, three stacked chunky green cone-shaped tiers of foliage with large flat-shaded facets, no needles, no ground, no base, isolated
+model: v3.1-20260211 — explicit --model
+steps:
+  1. text-to-model  POST /v3/generation/text-to-model — generate a 3D model from text
+     smart_low_poly=true face_limit=2000 texture=true pbr=false model="v3.1-20260211"
+deliverables: GLB
+cost impact:
+  · estimated generation cost: 30 credits (official list price)
+──────────────────────────────────
+model: v3.1-20260211 (explicit --model)
+task created e93b6264-eca6-4047-9435-9d780b914b2d (@tree-b)
+text_to_model · queued
+text_to_model · running 7% · e93b6264
+text_to_model · running 13% · e93b6264
+text_to_model · running 22% · e93b6264
+text_to_model · running 33% · e93b6264
+text_to_model · running 51% · e93b6264
+text_to_model · running 78% · e93b6264
+text_to_model · running 99% · e93b6264
+text_to_model · success 100% · e93b6264
+✓ text_to_model · e93b6264-eca6-4047-9435-9d780b914b2d · 30 credits
+downloading artifacts…
+✓ artifacts saved to assets/props/tree/source/02-text-to-model/tripo-out/tripo-out/tree-b-e93b6264

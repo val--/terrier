@@ -1,0 +1,32 @@
+{
+  "task_id": "e93b6264-eca6-4047-9435-9d780b914b2d",
+  "type": "text_to_model",
+  "status": "success",
+  "input": {
+    "pbr": false,
+    "prompt": "a simple low poly stylized conifer fir tree for a strategy game, one straight brown trunk, three stacked chunky green cone-shaped tiers of foliage with large flat-shaded facets, no needles, no ground, no base, isolated",
+    "delight": false,
+    "texture": true,
+    "export_uv": true,
+    "face_limit": 2000,
+    "model_version": "v3.1-20260211",
+    "smart_low_poly": true,
+    "texture_version": "v3.5-20260815",
+    "geometry_quality": "standard",
+    "texture_alignment": "geometry"
+  },
+  "output_fields": [
+    "model_url",
+    "rendered_image_url",
+    "generated_image_url"
+  ],
+  "credits_consumed": 30,
+  "created_at": "2026-12-18T09:43:22.900533Z",
+  "completed_at": "2026-12-18T09:45:04.163090Z",
+  "files": [
+    "model.glb",
+    "rendered_image.webp",
+    "generated_image.jpeg",
+    "preview.png"
+  ]
+}

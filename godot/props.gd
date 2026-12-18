@@ -1,5 +1,5 @@
 class_name Props
-## Placeholder shapes for things the sim places: dwarf, trees, boulders.
+## Placeholder shapes for things the sim places: dwarf, boulders; the trees from models (MODELS).
 ## Real models replace these later; positions are feet/floor centres.
 ##
 ## Low-poly on purpose: Godot's default SphereMesh / CylinderMesh (64 segments) made ~100
@@ -13,27 +13,26 @@ const SPHERE_RINGS := 8
 ## its leaves give, so it lies a little further over than its round crown alone would let it.
 const FELL_SINK := 0.15
 ## A felled tree lies at least this far over (radians from upright): a crown that would prop it
-## higher (a small conifer's wide lowest cone held it at 45 degrees) gives and sinks deeper.
+## higher (a conifer's wide lowest tier holds it at about 60 degrees) gives and sinks deeper.
 const FELL_LIE := PI * 76.0 / 180.0
-## The round trees' model (tools/blender/build_tree.py): its meshes "trunk" and "crown", its foot
-## at the origin, scaled to each tree's height.
-const ROUND_MODEL := "res://models/tree_a.glb"
+## The trees' models (tools/blender/build_tree.py) by look (`variant` % 2: a round crown of leaves,
+## a conifer): their meshes "trunk" and "crown", their foot at the origin, scaled to each tree's
+## height.
+const MODELS := ["res://models/tree_a.glb", "res://models/tree_b.glb"]
 
 static var _meshes := {}
 ## The trees' materials (tree.gdshader), one per colour, for main.gd to set the level and the
 ## depth fade on (fade_trees).
 static var _tree_materials: Array[ShaderMaterial] = []
 static var _tree_shader := preload("res://tree.gdshader")
-## The round model's trunk and crown meshes, their surfaces on tree materials (_round_meshes).
-static var _round: Array[Mesh] = []
+## Each look's model's trunk and crown meshes, their surfaces on tree materials (_model).
+static var _models := {}
 
 
 ## One shared mesh per shape, size and colour. `dims`: (radius, height) for sphere, cone and
-## cylinder (z: a cylinder's top radius, when not 0), the box size for box. `tree`: a tree's part,
-## greyed above the level cut (tree.gdshader).
-static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3,
-		tree := false) -> MeshInstance3D:
-	var key := "%s %s %s %s" % [kind, dims, color.to_html(), tree]
+## cylinder, the box size for box.
+static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3) -> MeshInstance3D:
+	var key := "%s %s %s" % [kind, dims, color.to_html()]
 	if not _meshes.has(key):
 		var mesh: PrimitiveMesh
 		match kind:
@@ -45,7 +44,7 @@ static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3,
 				mesh.rings = SPHERE_RINGS
 			"cone", "cylinder":
 				mesh = CylinderMesh.new()
-				mesh.top_radius = 0.0 if kind == "cone" else (dims.z if dims.z > 0.0 else dims.x)
+				mesh.top_radius = 0.0 if kind == "cone" else dims.x
 				mesh.bottom_radius = dims.x
 				mesh.height = dims.y
 				mesh.radial_segments = ROUND_SEGMENTS
@@ -55,13 +54,10 @@ static func _part(kind: String, dims: Vector3, color: Color, pos: Vector3,
 				mesh.size = dims
 			_:
 				assert(false, "unknown prop part %s" % kind)
-		if tree:
-			mesh.material = _tree_material(color)
-		else:
-			var m := StandardMaterial3D.new()
-			m.albedo_color = color
-			m.roughness = 0.85
-			mesh.material = m
+		var m := StandardMaterial3D.new()
+		m.albedo_color = color
+		m.roughness = 0.85
+		mesh.material = m
 		_meshes[key] = mesh
 	var node := MeshInstance3D.new()
 	node.mesh = _meshes[key]
@@ -77,76 +73,70 @@ static func _tree_material(color: Color) -> ShaderMaterial:
 	return t
 
 
-## The round model's trunk and crown, loaded once; each surface's colour (its glTF material's)
-## on a tree material.
-static func _round_meshes() -> Array[Mesh]:
-	if _round.is_empty():
-		var scene: Node = load(ROUND_MODEL).instantiate()
+## The trunk and crown of the model of `variant`'s look (MODELS), loaded once; each surface's
+## colour (its glTF material's) on a tree material.
+static func _model(variant: int) -> Array[Mesh]:
+	var look := variant % 2
+	if not _models.has(look):
+		var meshes: Array[Mesh] = []
+		var scene: Node = load(MODELS[look]).instantiate()
 		for part in ["trunk", "crown"]:
 			var node: MeshInstance3D = scene.find_child(part)
-			assert(node != null, "%s has no mesh %s" % [ROUND_MODEL, part])
+			assert(node != null, "%s has no mesh %s" % [MODELS[look], part])
 			var mesh := node.mesh
 			for i in mesh.get_surface_count():
 				var m: BaseMaterial3D = mesh.surface_get_material(i)
 				mesh.surface_set_material(i, _tree_material(m.albedo_color))
-			_round.append(mesh)
+			meshes.append(mesh)
 		scene.free()
-	return _round
+		_models[look] = meshes
+	return _models[look]
 
 
-## The round model's scale for a tree `height` metres tall (its crown's top at `height`).
-static func _round_scale(height: int) -> float:
-	return height / _round_meshes()[1].get_aabb().end.y
+## The model's scale for a tree of `variant`, `height` metres tall (its crown's top at `height`).
+static func _model_scale(variant: int, height: int) -> float:
+	return height / _model(variant)[1].get_aabb().end.y
 
 
-## The round model's crown's box, scaled for a tree `height` metres tall.
-static func _round_crown(height: int) -> AABB:
-	var crown := _round_meshes()[1].get_aabb()
-	return AABB(crown.position * _round_scale(height), crown.size * _round_scale(height))
+## The model's crown's box, scaled for a tree of `variant`, `height` metres tall.
+static func _model_crown(variant: int, height: int) -> AABB:
+	var crown := _model(variant)[1].get_aabb()
+	var s := _model_scale(variant, height)
+	return AABB(crown.position * s, crown.size * s)
 
 
 ## A tree `height` levels (metres) tall, its foot at the origin: a trunk 0.26 to 0.3 m across at
 ## its foot, narrowing up, under a crown that fills about the 3x3 cells around it on its top two
-## levels (World::crown). Its look (even `variant`: the round model, ROUND_MODEL, its crown from
-## about half its height up; odd: a conifer, cones narrowing up, from about `height` - 1.95 m up)
-## and turn come from `variant`. Its trunk is its first child, its crown the others.
+## levels (World::crown), from about half its height up. Its look (MODELS: even `variant` a round
+## crown of leaves, odd a conifer) and turn come from `variant`. Its trunk is its first child, its
+## crown the other.
 static func tree(variant: int, height: int) -> Node3D:
 	var root := Node3D.new()
-	var h := float(height)
-	if variant % 2 == 0:
-		var s := _round_scale(height)
-		for mesh in _round_meshes():
-			var part := MeshInstance3D.new()
-			part.mesh = mesh
-			# On the parts (a fall scales the root); the trunk no wider than the model's 0.3 m foot.
-			var across := s if mesh == _round[1] else minf(s, 1.0)
-			part.scale = Vector3(across, s, across)
-			root.add_child(part)
-	else:
-		root.add_child(_part("cylinder", Vector3(0.13, h - 0.4, 0.06), Color("7a5236"),
-			Vector3(0, (h - 0.4) / 2.0, 0), true))
-		root.add_child(_part("cone", Vector3(1.25, 1.1, 0), Color("3f7f4a"),
-			Vector3(0, h - 1.4, 0), true))
-		root.add_child(_part("cone", Vector3(0.95, 1.0, 0), Color("4a8f55"),
-			Vector3(0, h - 0.95, 0), true))
-		root.add_child(_part("cone", Vector3(0.55, 0.85, 0), Color("57a063"),
-			Vector3(0, h - 0.45, 0), true))
+	var s := _model_scale(variant, height)
+	var meshes := _model(variant)
+	for mesh in meshes:
+		var part := MeshInstance3D.new()
+		part.mesh = mesh
+		# On the parts (a fall scales the root); the trunk no wider than the model's 0.3 m foot.
+		var across := s if mesh == meshes[1] else minf(s, 1.0)
+		part.scale = Vector3(across, s, across)
+		root.add_child(part)
 	root.rotation.y = fmod(variant * 1.3, TAU)
 	return root
 
 
 ## How far (radians from upright) a felled tree tips before its crown rests on the ground, its
-## leaves sunk FELL_SINK: the lowest point of its widest crown part (the round crown, taken as the
-## ellipsoid in its box; the conifer's lowest cone's rim) meets the ground there; FELL_LIE at least.
+## leaves sunk FELL_SINK: the lowest point of its crown (the round crown, taken as the ellipsoid in
+## its box; the conifer's bottom tier's rim, the widest, at the box's foot) meets the ground there;
+## FELL_LIE at least.
 static func rest_angle(variant: int, height: int) -> float:
-	var h := float(height)
-	var crown := _round_crown(height) if variant % 2 == 0 else AABB()
+	var crown := _model_crown(variant, height)
 	var across := maxf(crown.size.x, crown.size.z) / 2.0
 	var lowest := func(a: float) -> float:
 		if variant % 2 == 0:
 			return crown.get_center().y * cos(a) - sqrt(pow(across * sin(a), 2)
 				+ pow(crown.size.y / 2.0 * cos(a), 2))
-		return (h - 1.95) * cos(a) - 1.25 * sin(a)  # the lowest cone's rim
+		return crown.position.y * cos(a) - across * sin(a)
 	var lo := 0.0
 	var hi := PI / 2.0
 	for i in 24:
@@ -160,8 +150,7 @@ static func rest_angle(variant: int, height: int) -> float:
 
 ## How far out from its foot a fallen tree's crown lies (its middle), tipped `angle`.
 static func crown_reach(variant: int, height: int, angle: float) -> float:
-	var middle := _round_crown(height).get_center().y if variant % 2 == 0 else height - 1.2
-	return middle * sin(angle)
+	return _model_crown(variant, height).get_center().y * sin(angle)
 
 
 ## The level cut's level (-INF: no cut) and the depth fade's factors (`fades`, one, two and three

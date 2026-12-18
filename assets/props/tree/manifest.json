@@ -1,11 +1,11 @@
 {
-  "subject": "basic low-poly deciduous tree (trial: the round trees' model in game, godot/models/tree_a.glb)",
-  "date": "2026-12-17",
+  "subject": "basic low-poly trees: the round trees' model in game (godot/models/tree_a.glb, step 01) and the conifers' (godot/models/tree_b.glb, step 02)",
+  "date": "2026-12-17 (01), 2026-12-18 (02)",
   "tool": "tripo-cli 0.11.2, API https://openapi.tripo3d.ai/v3",
   "price_reference": "https://developers.tripo3d.ai/en/pricing (read 2026-12-17): H3.1 text to 3D 0.10 USD without texture, 0.20 with standard texture, smart low-poly +0.10; 1 credit = 0.01 USD",
   "balance_before_credits": 2460,
-  "balance_after_credits": 2430,
-  "total_credits": 30,
+  "balance_after_credits": 2400,
+  "total_credits": 60,
   "steps": [
     {
       "step": "text-to-model",
@@ -25,13 +25,45 @@
         "texture_alignment": "geometry"
       },
       "result": "1840 triangles, 1494 vertices, one 2048x2048 base-colour texture; Tripo also returned its own concept image (generated_image.jpeg) and previews",
+      "balance_before_credits": 2460,
+      "balance_after_credits": 2430,
+      "credits": 30
+    },
+    {
+      "step": "text-to-model",
+      "dir": "source/02-text-to-model",
+      "task_id": "e93b6264-eca6-4047-9435-9d780b914b2d",
+      "command": "tripo make \"a simple low poly stylized conifer fir tree for a strategy game, one straight brown trunk, three stacked chunky green cone-shaped tiers of foliage with large flat-shaded facets, no needles, no ground, no base, isolated\" --model H3.1 -p smart_low_poly=true -p face_limit=2000 -p texture=true -p pbr=false --name tree-b --no-open -o assets/props/tree/source/02-text-to-model/tripo-out",
+      "dry_run_estimate_credits": 30,
+      "options": {
+        "model_version": "v3.1-20260211",
+        "smart_low_poly": true,
+        "face_limit": 2000,
+        "texture": true,
+        "pbr": false,
+        "texture_version": "v3.5-20260815 (server default)",
+        "delight": false,
+        "geometry_quality": "standard",
+        "texture_alignment": "geometry"
+      },
+      "result": "2090 triangles, 1639 vertices, one 2048x2048 base-colour texture: a trunk under three stacked tiers of jagged branch tips; Tripo also returned its own concept image (generated_image.jpeg) and previews; the files moved up from tripo-out/",
+      "balance_before_credits": 2430,
+      "balance_after_credits": 2400,
       "credits": 30
     }
   ],
-  "build": {
-    "script": "tools/blender/build_tree.py",
-    "command": "blender -b --factory-startup -P tools/blender/build_tree.py -- --src assets/props/tree/source/01-text-to-model/model.glb --out godot/models/tree_a.glb",
-    "output": "godot/models/tree_a.glb",
-    "result": "3.5 m tall, foot centre at the origin; two meshes: trunk (210 triangles, the download's, narrowed x0.528 to a 0.3 m foot, material bark 7a5236) and crown (320 triangles, rebuilt calm from the download's 1630: an icosphere pushed out to its outer surface, smoothed, lumps x3; materials leaves 5fae4e and leaves_dark 4f9a43, the game's procedural albedos); crown base raised from 1.12 m to 1.7 m (trunk stretched x1.51, crown squashed x0.76 in height), about 2.8 m across; no texture, no UVs"
-  }
+  "build": [
+    {
+      "script": "tools/blender/build_tree.py",
+      "command": "blender -b --factory-startup -P tools/blender/build_tree.py -- --src assets/props/tree/source/01-text-to-model/model.glb --out godot/models/tree_a.glb",
+      "output": "godot/models/tree_a.glb",
+      "result": "3.5 m tall, foot centre at the origin; two meshes: trunk (210 triangles, the download's, narrowed x0.528 to a 0.3 m foot, material bark 7a5236) and crown (320 triangles, rebuilt calm from the download's 1630: an icosphere pushed out to its outer surface, smoothed, lumps x3; materials leaves 5fae4e and leaves_dark 4f9a43, the game's procedural albedos); crown base raised from 1.12 m to 1.7 m (trunk stretched x1.51, crown squashed x0.76 in height), about 2.8 m across; no texture, no UVs"
+    },
+    {
+      "script": "tools/blender/build_tree.py",
+      "command": "blender -b --factory-startup -P tools/blender/build_tree.py -- --kind conifer --src assets/props/tree/source/02-text-to-model/model.glb --out godot/models/tree_b.glb",
+      "output": "godot/models/tree_b.glb",
+      "result": "3.5 m tall, foot centre at the origin; two meshes: trunk (116 triangles, the download's, 3 dark leaf faces under the crown moved off it, narrowed x0.554 to a 0.3 m foot, stretched up into the crown to 2.15 m, material bark 7a5236) and crown (252 triangles, rebuilt from the download's 1974 as a faceted surface of revolution along its 3 tiers, 14 sides, rings turned half a side in turn, radius by angle within 12 % following the download, necks pinched x0.8, rings tapered up to 40 % towards the top so it reads as a cone; materials leaves 57a063, leaves_mid 4a8f55, leaves_dark 3f7f4a, the game's procedural conifer albedos, by texture brightness terciles); crown base raised from 1.03 m to 1.7 m (trunk stretched x1.64, crown squashed x0.73 in height), narrowed x0.724 to 2.3 m across; no texture, no UVs"
+    }
+  ]
 }
