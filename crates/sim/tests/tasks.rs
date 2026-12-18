@@ -410,11 +410,13 @@ fn scripted_game(
     free_time: bool,
     routes: bool,
     needs: bool,
+    fast: bool,
 ) -> (u64, String) {
     let mut sim = Sim::with_dwarves(seed, dwarves);
     sim.set_free_time(free_time);
     sim.set_route_preference(routes);
     sim.set_needs(needs);
+    sim.set_fast_walk(fast);
     let mut h = 0xcbf2_9ce4_8422_2325;
     for t in 0..500 {
         if t == 0 || t == 200 {
@@ -479,7 +481,8 @@ fn as_format_6(save: &str) -> String {
 
 const SCRIPTED: [(u64, usize); 6] = [(1, 1), (7, 3), (42, 3), (5, 12), (42, 20), (99, 50)];
 
-/// The work rules alone: with free time and route preference off, these scripted games end in
+/// The work rules alone: with free time, route preference and two paces off (`set_fast_walk`;
+/// these values came out unchanged when two paces came), these scripted games end in
 /// the state and events recorded at bbfb32d (the assignment rework that came after it changed no
 /// outcome), with these re-records. The hashes include dwarf names: the last four were
 /// re-recorded once when the first name changed from "Urist" to "Halvar" (a2795f2 passes with
@@ -499,7 +502,7 @@ fn with_free_time_and_route_preference_off_outcomes_match_the_recorded_ones() {
     let got: Vec<u64> = SCRIPTED
         .iter()
         .map(|&(s, n)| {
-            let (h, save) = scripted_game(s, n, false, false, false);
+            let (h, save) = scripted_game(s, n, false, false, false, false);
             fnv(as_format_5(&save).as_bytes(), h)
         })
         .collect();
@@ -519,17 +522,12 @@ fn with_free_time_and_route_preference_off_outcomes_match_the_recorded_ones() {
 /// preference, the change after bc27d3e); (42, 20) re-recorded when an order's first swing began
 /// to reveal what is around it, for the cavern found earlier (see above). The last four
 /// re-recorded when one stopped dwarf per cell came (see above); the first two are unchanged. A
-/// deliberate change to work or routes updates them.
+/// deliberate change to work or routes updates them. Each is recorded with two paces off
+/// (`set_fast_walk`: the values above still come out) and on (the game's setting, recorded when
+/// two paces came).
 #[test]
 fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
-    let got: Vec<u64> = SCRIPTED
-        .iter()
-        .map(|&(s, n)| {
-            let (h, save) = scripted_game(s, n, false, true, false);
-            fnv(as_format_5(&save).as_bytes(), h)
-        })
-        .collect();
-    let recorded: [u64; 6] = [
+    let one_pace: [u64; 6] = [
         0x99e3_04d3_997a_6889,
         0x1675_7601_3083_bcc0,
         0xc7e6_c0c6_0659_364f,
@@ -537,7 +535,24 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
         0x6159_4c29_486b_2694,
         0x70a9_72db_1ced_e37c,
     ];
-    assert_eq!(got, recorded, "{got:#x?}");
+    let two_paces: [u64; 6] = [
+        0x3733_000a_9f6e_d194,
+        0xc023_be6b_94a3_c2fe,
+        0x0bc1_74fc_23bb_edea,
+        0x5bf9_f1b6_578f_8927,
+        0x2fca_88f7_6cc9_32c0,
+        0x7aad_931b_857b_bf6f,
+    ];
+    for (fast, recorded) in [(false, one_pace), (true, two_paces)] {
+        let got: Vec<u64> = SCRIPTED
+            .iter()
+            .map(|&(s, n)| {
+                let (h, save) = scripted_game(s, n, false, true, false, fast);
+                fnv(as_format_5(&save).as_bytes(), h)
+            })
+            .collect();
+        assert_eq!(got, recorded, "fast walk {fast}: {got:#x?}");
+    }
 }
 
 /// The same games with free time and route preference on (the game's setting). Recorded when
@@ -553,19 +568,25 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
 /// dwarf per cell came (see above): free-time walks end on cells no other dwarf holds, and a
 /// free dwarf steps aside for one who stops on his cell or works there. A deliberate change to
 /// what dwarves do updates the hashes. `recorded` hashes the save as format 6 wrote it
-/// (`as_format_6`), `with_items` the whole save.
+/// (`as_format_6`), `with_items` the whole save. Both with two paces off (`set_fast_walk`: these
+/// values still come out); `two_paces` records the same with them on (the game's setting), when
+/// two paces came.
 #[test]
 fn assignment_outcomes_match_the_recorded_ones() {
-    let games: Vec<(u64, String)> = SCRIPTED
-        .iter()
-        .map(|&(s, n)| scripted_game(s, n, true, true, false))
-        .collect();
-    let as_6: Vec<u64> = (games.iter())
-        .map(|(h, save)| fnv(as_format_6(save).as_bytes(), *h))
-        .collect();
-    let got: Vec<u64> = (games.iter())
-        .map(|(h, save)| fnv(as_format_7(save).as_bytes(), *h))
-        .collect();
+    let games = |fast: bool| -> Vec<(u64, String)> {
+        SCRIPTED
+            .iter()
+            .map(|&(s, n)| scripted_game(s, n, true, true, false, fast))
+            .collect()
+    };
+    let hashes = |games: &[(u64, String)], format: fn(&str) -> String| -> Vec<u64> {
+        (games.iter())
+            .map(|(h, save)| fnv(format(save).as_bytes(), *h))
+            .collect()
+    };
+    let one_pace = games(false);
+    let as_6 = hashes(&one_pace, as_format_6);
+    let got = hashes(&one_pace, as_format_7);
     let recorded: [u64; 6] = [
         0xdabe_3ee3_0781_f31d,
         0xce80_e7ef_ace4_9365,
@@ -590,6 +611,16 @@ fn assignment_outcomes_match_the_recorded_ones() {
         0xa60c_a716_f07e_00ac,
     ];
     assert_eq!(got, with_items, "{got:#x?}");
+    let two_paces: [u64; 6] = [
+        0x31eb_da6b_ea33_5695,
+        0x25a2_a69d_62b5_cf05,
+        0x0116_0f03_d26b_98df,
+        0xf082_7f91_2fcf_3551,
+        0xf3e2_9bb6_a7b1_dc65,
+        0x0253_411c_5e65_1c23,
+    ];
+    let got = hashes(&games(true), as_format_7);
+    assert_eq!(got, two_paces, "{got:#x?}");
 }
 
 /// The same games with needs on (the game's setting), recorded when needs came (format 9). In
@@ -599,20 +630,12 @@ fn assignment_outcomes_match_the_recorded_ones() {
 /// re-recorded when a new colony's gauges came staggered (`Sim::with_size`): only their saved
 /// gauges changed (the events still match, nobody gets low in 500 ticks); the first game has one
 /// dwarf, whose gauges start full as before. A deliberate change to what dwarves do, or to the
-/// starting food, updates them.
+/// starting food, updates them. Each with two paces off (`set_fast_walk`: the values above still
+/// come out) and on (the game's setting, recorded when two paces came; nobody is tired in 500
+/// ticks, so the events are again those of the game with needs off).
 #[test]
 fn with_needs_on_outcomes_match_the_recorded_ones() {
-    let mut got = Vec::new();
-    for &(s, n) in &SCRIPTED {
-        let (h, save) = scripted_game(s, n, true, true, true);
-        assert_eq!(
-            h,
-            scripted_game(s, n, true, true, false).0,
-            "events of ({s}, {n})"
-        );
-        got.push(fnv(save.as_bytes(), h));
-    }
-    let recorded: [u64; 6] = [
+    let one_pace: [u64; 6] = [
         0xd117_8410_61da_41bd,
         0x9b2f_7248_0c24_78d6,
         0x13f5_3080_4e29_421c,
@@ -620,5 +643,65 @@ fn with_needs_on_outcomes_match_the_recorded_ones() {
         0x47a3_9b36_ac5e_55b4,
         0x2774_6a57_42a5_44b8,
     ];
-    assert_eq!(got, recorded, "{got:#x?}");
+    let two_paces: [u64; 6] = [
+        0x728b_f69f_b8ab_8196,
+        0xc26d_df71_ba6e_be31,
+        0xf957_9bb7_a3c0_4c79,
+        0x1dba_ac5e_a676_bc69,
+        0x49bf_9ff4_6311_c43d,
+        0xddef_73fb_4626_e42a,
+    ];
+    for (fast, recorded) in [(false, one_pace), (true, two_paces)] {
+        let mut got = Vec::new();
+        for &(s, n) in &SCRIPTED {
+            let (h, save) = scripted_game(s, n, true, true, true, fast);
+            assert_eq!(
+                h,
+                scripted_game(s, n, true, true, false, fast).0,
+                "events of ({s}, {n}), fast walk {fast}"
+            );
+            got.push(fnv(save.as_bytes(), h));
+        }
+        assert_eq!(got, recorded, "fast walk {fast}: {got:#x?}");
+    }
+}
+
+/// Two paces (`Pace`): a dwarf hurries to his work, so an order is dug sooner. Alone on the flat,
+/// 12 cells from his work spot, he is there `12 * (STEP_TICKS - FAST_STEP_TICKS)` ticks earlier
+/// and the dig itself takes as long. On seed 42's mountainside with the game's settings (free
+/// time and needs on), the same orders are all done sooner.
+#[test]
+fn with_two_paces_an_order_is_dug_sooner() {
+    let alone = |fast: bool| {
+        let mut sim = Sim::with_world(1, rock_world(2), &[Pos::new(1, 3, 1)]);
+        sim.set_fast_walk(fast);
+        sim.order_dig(Pos::new(14, 2, 1)).unwrap(); // dug from (13, 3, 1): 12 cells
+        let reports = run_until_done(&mut sim, 400);
+        reports.last().unwrap().tick
+    };
+    assert_eq!(
+        alone(false) - alone(true),
+        12 * u64::from(STEP_TICKS - FAST_STEP_TICKS)
+    );
+    let colony = |fast: bool| {
+        let mut sim = Sim::with_dwarves(42, 3);
+        sim.set_fast_walk(fast);
+        let given = mixed_orders(&mut sim, 10).len();
+        while !sim.tasks().is_empty() {
+            assert!(
+                sim.tick_count() < 3000,
+                "orders left: {}",
+                sim.tasks().len()
+            );
+            sim.tick();
+        }
+        (given, sim.tick_count())
+    };
+    let (given, plain) = colony(false);
+    let (_, fast) = colony(true);
+    assert_eq!(given, 10);
+    assert!(
+        fast < plain,
+        "done at tick {fast} hurrying, {plain} at one pace"
+    );
 }

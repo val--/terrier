@@ -11,7 +11,9 @@
 //! Eating: he walks to the nearest ration he can reach (loose or stacked; one ration on a cell
 //! is his from the start, `edible`, so two dwarves never count on one), stands on its cell, takes
 //! it and eats `EAT_TICKS`, then his hunger is full. With none to reach, he says so (`NoFood`)
-//! and goes on working; he looks again every `FOOD_LOOK_TICKS`. Sleeping: on the spot, or on the
+//! and goes on working; he looks again every `FOOD_LOOK_TICKS`. With rations in reach but all
+//! taken, a very hungry dwarf waits his turn: he looks again every tick, and nobody less hungry
+//! takes a ration he could take (`plan_meal`). Sleeping: on the spot, or on the
 //! nearest flat cell off the stockpile and off any task's blocks, until his gauge is full again;
 //! a task ordered on his block later gets him up to lie down off it.
 //!
@@ -26,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use super::stops::Room;
 use super::tasks::manhattan;
 use super::{
-    DIG_HIT_TICKS, DigJob, DigStage, Dwarf, DwarfId, Event, ItemKind, Job, STACK_MAX, Sim,
+    DIG_HIT_TICKS, DigJob, DigStage, Dwarf, DwarfId, Errand, Event, ItemKind, Job, STACK_MAX, Sim,
     TickReport,
 };
 use crate::path::moves;
@@ -294,7 +296,9 @@ impl Sim {
     }
 
     /// True when assignment must pass dwarf `i` by: a need of his is urgent and he can serve it,
-    /// as far as he knows (or he looks for food again this tick).
+    /// as far as he knows (or he looks for food again this tick). One waiting his turn at the
+    /// food (`waits_for_food`) is given work between his `FOOD_LOOK_TICKS` looks: he leaves it
+    /// when the food is his.
     pub(super) fn needs_first(&self, i: usize) -> bool {
         let n = &self.dwarves[i].needs;
         !self.needs_off
@@ -305,6 +309,23 @@ impl Sim {
 
     fn food_look_due(&self, i: usize) -> bool {
         (self.tick + i as u64).is_multiple_of(FOOD_LOOK_TICKS)
+    }
+
+    /// True when dwarf `i`, hungry, looks for food now: when his last look found some, every
+    /// tick while he waits his turn (`waits_for_food`: the food may be his on any tick, and the
+    /// less hungry leave it to him), else every `FOOD_LOOK_TICKS`.
+    fn looks_for_food(&self, i: usize) -> bool {
+        self.dwarves[i].needs.no_food.is_none() || self.waits_for_food(i) || self.food_look_due(i)
+    }
+
+    /// True when dwarf `j` waits his turn at the food: very hungry, his last look found rations
+    /// in reach but none for him (`NoFood::Taken`), and he is not eating or asleep. A hungrier
+    /// waiter comes first (`plan_meal`).
+    fn waits_for_food(&self, j: usize) -> bool {
+        let d = &self.dwarves[j];
+        d.needs.no_food == Some(NoFood::Taken)
+            && d.needs.level(Need::Hunger) >= NeedLevel::Urgent
+            && !matches!(d.job, Some(Job::Need(_)))
     }
 
     /// Ticks between dwarf `i`'s swings: slower when a gauge of his is empty.
@@ -356,7 +377,7 @@ impl Sim {
         let mut job = None;
         if sleep_first {
             job = Some((Need::Sleep, self.plan_sleep(i)));
-        } else if hungry && (d.needs.no_food.is_none() || self.food_look_due(i)) {
+        } else if hungry && self.looks_for_food(i) {
             job = self.plan_meal(i, report).map(|j| (Need::Hunger, j));
         }
         if job.is_none() && tired {
@@ -416,8 +437,13 @@ impl Sim {
     }
 
     /// The walk of dwarf `i` to the nearest ration he can eat: one nobody counts on, in his
-    /// region, on a cell no other dwarf holds. `None`, and why (`NoFood`, told once when none
-    /// lies within his reach), when there is none.
+    /// region, on a cell no other dwarf holds but idle ones, who make room when he arrives
+    /// (`would_make_room`, as for a worker's spot: a dwarf lingering on the last pile after his
+    /// meal does not keep it from the others), and that no hungrier dwarf waiting his turn in his
+    /// region (`waits_for_food`; hungrier: a lower gauge, then a lower id) could take instead. So
+    /// the hungriest waiter eats first, and the merely hungry, who look whenever their free time
+    /// allows, never beat a very hungry one to the last pile. `None`, and why (`NoFood`, told
+    /// once when none lies within his reach), when there is none.
     fn plan_meal(&mut self, i: usize, report: &mut TickReport) -> Option<NeedJob> {
         let at = self.dwarves[i].pos;
         let reaches = self.take_reaches();
@@ -426,9 +452,22 @@ impl Sim {
             .filter(|&(c, k, _)| k == ItemKind::Ration && region.is_some_and(|r| r.contains(c)))
             .map(|(c, ..)| c)
             .collect();
+        let me = (self.dwarves[i].needs.hunger, i);
+        let first: Vec<usize> = (0..self.dwarves.len())
+            .filter(|&j| {
+                j != i
+                    && (self.dwarves[j].needs.hunger, j) < me
+                    && self.waits_for_food(j)
+                    && region.is_some_and(|r| r.contains(self.dwarves[j].pos))
+            })
+            .collect();
         self.keep_reaches(reaches);
         let lying = !cells.is_empty();
-        cells.retain(|&c| self.edible(c) > 0 && !self.stops.held_by_other(c, i));
+        cells.retain(|&c| {
+            self.edible(c) > 0
+                && self.would_make_room(c, i)
+                && first.iter().all(|&j| !self.would_make_room(c, j))
+        });
         cells.sort_unstable_by_key(|&c| (manhattan(at, c), c));
         cells.dedup();
         cells.truncate(FOOD_GOALS);
@@ -524,9 +563,9 @@ impl Sim {
                 })
             }
             NeedJob::Eat { food, mut path, .. } => {
-                if path.is_empty() || !self.step_along(i, &mut path) {
+                if path.is_empty() || !self.step_along(i, &mut path, Errand::Eat) {
                     path = self.haul_walk(i, food)?;
-                    if !self.step_along(i, &mut path) {
+                    if !self.step_along(i, &mut path, Errand::Eat) {
                         return None;
                     }
                 }
@@ -553,7 +592,7 @@ impl Sim {
             }
             NeedJob::Sleep { mut path, .. } => {
                 let asleep = path.is_empty();
-                if !asleep && !self.step_along(i, &mut path) {
+                if !asleep && !self.step_along(i, &mut path, Errand::Sleep) {
                     return None;
                 }
                 Some(NeedJob::Sleep { path, asleep })

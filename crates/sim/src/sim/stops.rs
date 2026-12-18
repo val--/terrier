@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::free_time::{Doing, Taken};
-use super::{DigJob, DigStage, Dwarf, Idle, Job, Sim, Step};
+use super::{DigJob, DigStage, Dwarf, Errand, Idle, Job, Sim};
 use crate::path::{MoveKind, moves};
 use crate::world::Pos;
 
@@ -152,15 +152,9 @@ impl Sim {
         self.end_free_time(i);
         self.dwarves[i].idle = Idle::StepAside;
         match room {
-            Room::Step(to, kind) => {
-                self.dwarves[i].step = Some(Step {
-                    to,
-                    kind,
-                    elapsed: 0,
-                });
-            }
+            Room::Step(to, kind) => self.start_step(i, to, kind, Errand::Free),
             Room::Walk(mut path) => {
-                if self.step_along(i, &mut path) {
+                if self.step_along(i, &mut path, Errand::Free) {
                     self.dwarves[i].doing = Some(Doing::Wander { path, pause: 1 });
                 }
             }

@@ -142,7 +142,7 @@ fn work_preempts_wander_rest_and_chat() {
     });
     let order = sim.order_dig(dig_near(&sim, 0)).unwrap();
     let to = sim.dwarves()[0].movement().unwrap().to;
-    let left = sim.dwarves()[0].movement().unwrap().kind.ticks();
+    let left = sim.dwarves()[0].movement().unwrap().ticks();
     let reports: Vec<TickReport> = (0..left).map(|_| sim.tick()).collect();
     assert!(started(&reports[..reports.len() - 1]).is_empty());
     assert_eq!(started(&reports), vec![(order, DwarfId(0))]);

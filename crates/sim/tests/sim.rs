@@ -398,15 +398,19 @@ fn dig_order_walks_digs_in_discrete_hits_and_removes_the_block() {
     );
 }
 
+/// On his way to work he hurries (`Pace`); with two paces off, he ambles.
 #[test]
-fn walking_takes_step_ticks_per_cell() {
-    let mut sim = flat_sim();
-    sim.order_dig(Pos::new(6, 3, 2).down()).unwrap(); // floor at x = 6: stand at x = 5, 3 steps
-    while sim.dwarves()[0].activity() != Activity::Digging {
-        assert!(sim.tick_count() < 3 * STEP_TICKS as u64 + 10, "never dug");
-        sim.tick();
+fn walking_to_work_takes_fast_step_ticks_per_cell() {
+    for (fast, step) in [(true, FAST_STEP_TICKS), (false, STEP_TICKS)] {
+        let mut sim = flat_sim();
+        sim.set_fast_walk(fast);
+        sim.order_dig(Pos::new(6, 3, 2).down()).unwrap(); // floor at x = 6: stand at x = 5, 3 steps
+        while sim.dwarves()[0].activity() != Activity::Digging {
+            assert!(sim.tick_count() < 3 * step as u64 + 10, "never dug");
+            sim.tick();
+        }
+        assert_eq!(sim.tick_count(), 3 * step as u64 + 1);
     }
-    assert_eq!(sim.tick_count(), 3 * STEP_TICKS as u64 + 1);
 }
 
 #[test]

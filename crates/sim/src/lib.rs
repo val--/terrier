@@ -9,7 +9,8 @@ pub mod worldgen;
 
 pub use known::Known;
 pub use path::{
-    CLIMB_DOWN_TICKS, CLIMB_UP_TICKS, MoveKind, RAMP_DOWN_TICKS, RAMP_UP_TICKS, STEP_TICKS,
+    CLIMB_DOWN_TICKS, CLIMB_UP_TICKS, FAST_STEP_TICKS, MoveKind, PLAIN_RAMP_DOWN_TICKS, Pace,
+    RAMP_DOWN_TICKS, RAMP_UP_TICKS, STEP_TICKS,
 };
 pub use sim::{
     Activity, BlockChange, ChatPose, DAY_TICKS, DIG_HIT_TICKS, DigError, Dwarf, DwarfId, EAT_TICKS,

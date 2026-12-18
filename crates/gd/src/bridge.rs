@@ -16,7 +16,7 @@ use terrier_sim::path::standing_position;
 use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
-    HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderKind, Pos, SLEEP_FULL,
+    HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderKind, Pace, Pos, SLEEP_FULL,
     START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World, tree_height,
     tree_variant,
 };
@@ -590,8 +590,9 @@ impl TerrierSim {
     }
 
     /// The move the dwarf is shown in, at the same moment as `dwarf_position`: `{kind, progress,
-    /// seconds, from, to, normal}`. `kind` is "walk", "ramp_up", "ramp_down", "climb_up",
-    /// "climb_down", or "" when standing; `progress` runs from 0 to 1 over `seconds`; `from` and
+    /// seconds, hurry, from, to, normal}`. `kind` is "walk", "ramp_up", "ramp_down", "climb_up",
+    /// "climb_down", or "" when standing; `progress` runs from 0 to 1 over `seconds`, the move's
+    /// own length (a flat step is shorter hurrying, `hurry`, see `Pace`); `from` and
     /// `to` are the feet positions standing in the two cells; `normal` is the ground's under the
     /// shown position (up, or a ramp's slope).
     #[func]
@@ -608,6 +609,7 @@ impl TerrierSim {
                 ("kind", "".to_variant()),
                 ("progress", 0.0.to_variant()),
                 ("seconds", 0.0.to_variant()),
+                ("hurry", false.to_variant()),
                 ("from", v3(standing_position(world, cell)).to_variant()),
                 ("to", v3(standing_position(world, cell)).to_variant()),
                 ("normal", ground_normal(world, cell).to_variant()),
@@ -626,8 +628,9 @@ impl TerrierSim {
             ("progress", progress.to_variant()),
             (
                 "seconds",
-                (m.kind.ticks() as f64 * FixedClock::TICK_SECONDS).to_variant(),
+                (m.ticks() as f64 * FixedClock::TICK_SECONDS).to_variant(),
             ),
+            ("hurry", (m.pace == Pace::Hurry).to_variant()),
             ("from", v3(standing_position(world, m.from)).to_variant()),
             ("to", v3(standing_position(world, m.to)).to_variant()),
             (
@@ -774,7 +777,7 @@ impl TerrierSim {
         DIG_HIT_TICKS as f64 * FixedClock::TICK_SECONDS
     }
 
-    /// Walking speed in blocks per second.
+    /// Walking speed in blocks per second, at the amble (`Pace::Walk`).
     #[func]
     fn walk_speed() -> f64 {
         1.0 / (STEP_TICKS as f64 * FixedClock::TICK_SECONDS)
@@ -1065,7 +1068,7 @@ fn shown_feet(world: &World, d: &Dwarf, alpha: f32) -> [f32; 3] {
 /// The move under way `alpha` of a tick after the sim's latest tick, with its progress (0 to 1).
 fn shown_move(d: &Dwarf, alpha: f32) -> Option<(Movement, f32)> {
     d.movement().map(|m| {
-        let progress = ((m.elapsed as f32 + alpha) / m.kind.ticks() as f32).min(1.0);
+        let progress = ((m.elapsed as f32 + alpha) / m.ticks() as f32).min(1.0);
         (m, progress)
     })
 }
@@ -1439,7 +1442,9 @@ mod tests {
                     let jump = (0..3)
                         .map(|i| (feet[i] - prev[i]).abs())
                         .fold(0.0, f32::max);
-                    assert!(jump < 0.04, "tick {}: feet jump {jump}", sim.tick_count());
+                    // A quarter of a tick, hurrying to work: a quarter of a fifth of a block.
+                    let most = 0.3 / terrier_sim::FAST_STEP_TICKS as f32;
+                    assert!(jump < most, "tick {}: feet jump {jump}", sim.tick_count());
                 }
                 last = Some(feet);
                 match (shown_move(d, alpha), d.activity()) {

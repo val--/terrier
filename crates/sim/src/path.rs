@@ -1,5 +1,6 @@
 //! Movement on the block grid: which moves a dwarf can make from a cell, what kind each is and
-//! how long it takes, what it costs the path search (`MoveKind::cost`), and A* over those costs.
+//! how long it takes at each pace (`MoveKind::ticks`), what it costs the path search
+//! (`MoveKind::cost`), and A* over those costs.
 //! Four horizontal directions; a move changes the level by at most one.
 //!
 //! - Walk: between two cells whose surfaces meet at the same height (flat floor, or across a
@@ -17,12 +18,16 @@ use serde::{Deserialize, Serialize};
 use crate::world::{Dir, Pos, World, grid_cell, grid_index, grid_volume};
 
 /// Ticks to walk from one cell to the next on the flat: 1.25 blocks per second, a dwarf's amble.
-/// The 3D view plays the walk clip at the rate whose stride matches this speed.
+/// The 3D view plays the walk clip at the rate whose stride matches the step's speed.
 pub const STEP_TICKS: u32 = 8;
-/// Onto a ramp from its foot or off its top (half a block of rise each): uphill at two thirds of
-/// the flat speed, downhill at 4/3 of it, so both read at a glance.
+/// The same, hurrying (`Pace::Hurry`): 2 blocks per second.
+pub const FAST_STEP_TICKS: u32 = 5;
+/// Onto a ramp from its foot or off its top (half a block of rise each), at any pace: uphill
+/// slower than the amble, downhill as fast as a hurry, so both read at a glance.
 pub const RAMP_UP_TICKS: u32 = 12;
-pub const RAMP_DOWN_TICKS: u32 = 6;
+pub const RAMP_DOWN_TICKS: u32 = FAST_STEP_TICKS;
+/// A ramp down at `Pace::Plain`, as before there were two paces.
+pub const PLAIN_RAMP_DOWN_TICKS: u32 = 6;
 /// A one-block climb: reach, pull up, knee on the edge, stand (2 s), and the hop down (1.2 s).
 pub const CLIMB_UP_TICKS: u32 = 20;
 pub const CLIMB_DOWN_TICKS: u32 = 12;
@@ -30,6 +35,29 @@ pub const CLIMB_DOWN_TICKS: u32 = 12;
 /// steps. A dwarf walks round one, by flat ground or a ramp, when that is at most about four
 /// cells longer, and climbs when it is the only way (`MoveKind::cost`).
 pub const CLIMB_PENALTY: u32 = 4 * STEP_TICKS;
+
+/// How fast a dwarf takes a step, chosen as it starts (`Sim` decides it from why he walks and
+/// how he is). Only a flat step depends on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Pace {
+    /// The amble: `STEP_TICKS` on the flat.
+    #[default]
+    Walk,
+    /// Hurrying to work or to a meal: `FAST_STEP_TICKS` on the flat.
+    Hurry,
+    /// One pace for every walk, as before there were two: the amble, and a ramp down in
+    /// `PLAIN_RAMP_DOWN_TICKS`. Only behind a test switch (`Sim::set_fast_walk`); the path search
+    /// counts every move at it.
+    Plain,
+}
+
+impl Pace {
+    /// Written in a save only when hurrying: a step saved before there were two paces reads as
+    /// a walk, and `Plain`, a test switch's, is not saved (a loaded game walks at two paces).
+    pub(crate) fn unsaved(&self) -> bool {
+        *self != Pace::Hurry
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MoveKind {
@@ -49,26 +77,36 @@ impl MoveKind {
         MoveKind::ClimbDown,
     ];
 
-    /// Duration in ticks.
-    pub const fn ticks(self) -> u32 {
-        match self {
-            MoveKind::Walk => STEP_TICKS,
-            MoveKind::RampUp => RAMP_UP_TICKS,
-            MoveKind::RampDown => RAMP_DOWN_TICKS,
-            MoveKind::ClimbUp => CLIMB_UP_TICKS,
-            MoveKind::ClimbDown => CLIMB_DOWN_TICKS,
+    /// Duration in ticks at `pace`.
+    pub const fn ticks(self, pace: Pace) -> u32 {
+        match (self, pace) {
+            (MoveKind::Walk, Pace::Hurry) => FAST_STEP_TICKS,
+            (MoveKind::Walk, Pace::Walk | Pace::Plain) => STEP_TICKS,
+            (MoveKind::RampUp, _) => RAMP_UP_TICKS,
+            (MoveKind::RampDown, Pace::Plain) => PLAIN_RAMP_DOWN_TICKS,
+            (MoveKind::RampDown, Pace::Walk | Pace::Hurry) => RAMP_DOWN_TICKS,
+            (MoveKind::ClimbUp, _) => CLIMB_UP_TICKS,
+            (MoveKind::ClimbDown, _) => CLIMB_DOWN_TICKS,
         }
+    }
+
+    /// Duration at `Pace::Plain`: what the path search counted before `cost` (see
+    /// `Sim::set_route_preference`).
+    pub const fn plain_ticks(self) -> u32 {
+        self.ticks(Pace::Plain)
     }
 
     pub const fn is_climb(self) -> bool {
         matches!(self, MoveKind::ClimbUp | MoveKind::ClimbDown)
     }
 
-    /// What the move costs the path search, for every walk (work and free time): its duration,
-    /// plus `CLIMB_PENALTY` for a whole-block climb or drop. So a dwarf takes flat ground first,
-    /// then a ramp (slower uphill than the flat), then a climb.
+    /// What the move costs the path search, for every walk (work and free time): its duration
+    /// at `Pace::Plain`, plus `CLIMB_PENALTY` for a whole-block climb or drop. So a dwarf takes
+    /// flat ground first, then a ramp (slower uphill than the flat), then a climb. The same at
+    /// every pace: a hurried dwarf takes the route he would amble, and the faster ramp down
+    /// draws nobody off the flat.
     pub const fn cost(self) -> u32 {
-        self.ticks() + if self.is_climb() { CLIMB_PENALTY } else { 0 }
+        self.plain_ticks() + if self.is_climb() { CLIMB_PENALTY } else { 0 }
     }
 }
 
@@ -195,8 +233,8 @@ impl PathSearch {
         self.find_by(world, start, goals, MoveKind::cost)
     }
 
-    /// `find`, with each move costing `cost` (`MoveKind::ticks` gives the routes chosen before
-    /// `MoveKind::cost`; see `Sim::set_route_preference`).
+    /// `find`, with each move costing `cost` (`MoveKind::plain_ticks` gives the routes chosen
+    /// before `MoveKind::cost`; see `Sim::set_route_preference`).
     pub fn find_by(
         &mut self,
         world: &World,

@@ -103,10 +103,13 @@ fn an_idle_dwarf_carries_a_loose_stone_to_the_stockpile_at_walking_speed() {
         vec![(pile, Some((ItemKind::Stone, 1)))]
     );
     assert_eq!(sim.dwarves()[0].pos, pile, "put down where he stands");
-    // From the tick he took it, four moves each way at walking speed: the pick-up and the
-    // put-down take no time.
-    let walk = 4 * u64::from(STEP_TICKS);
-    assert_eq!((fetch, deliver), (walk, walk));
+    // From the tick he took it, four moves each way: hurrying to it empty-handed, walking with
+    // it from the step after the pick-up (`Pace`). The pick-up and the put-down take no time.
+    let moves = |ticks: u32| 4 * u64::from(ticks);
+    assert_eq!(
+        (fetch, deliver),
+        (moves(FAST_STEP_TICKS), moves(STEP_TICKS))
+    );
     // Nothing is hauled out of the stockpile again.
     for _ in 0..100 {
         sim.tick();

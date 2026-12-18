@@ -184,31 +184,33 @@ fn two_spawns_on_one_cell_are_refused() {
     Sim::with_world(1, rock_world(Pos::new(8, 8, 8), 2), &[p, p]);
 }
 
-/// Two rooms joined by a corridor one cell wide, walled two blocks high: one dwarf in each.
+/// Two rooms joined by a corridor one cell wide, walled two blocks high: one dwarf in each. The
+/// corridor is long enough that the west dwarf, hurrying to work (`Pace`), is still in it when
+/// the east one comes.
 /// The west dwarf goes to work in the east room while the east dwarf, his first dig done,
 /// goes to work in the west room: they cross in the corridor, walking through each other's
 /// cell, and both get there as fast as alone (no queue, no detour).
 #[test]
 fn dwarves_cross_in_a_one_cell_corridor() {
-    let mut world = rock_world(Pos::new(24, 8, 12), 4);
+    let mut world = rock_world(Pos::new(28, 8, 12), 4);
     let mut open = |x: i32, z: i32| {
         world.set(Pos::new(x, 4, z), BlockKind::Air);
         world.set(Pos::new(x, 3, z), BlockKind::Air);
     };
     for z in 2..=9 {
-        for x in (1..=6).chain(17..=22) {
+        for x in (1..=6).chain(21..=26) {
             open(x, z);
         }
     }
-    for x in 7..=16 {
+    for x in 7..=20 {
         open(x, 5);
     }
-    let (west, east) = (Pos::new(3, 3, 5), Pos::new(20, 3, 5));
+    let (west, east) = (Pos::new(3, 3, 5), Pos::new(24, 3, 5));
     let mut sim = Sim::with_world(1, world, &[west, east]);
     sim.set_free_time(false);
     // Two walls in the east room: the east dwarf digs the nearer, the west dwarf walks over.
-    sim.order_dig(Pos::new(20, 3, 1)).unwrap();
-    sim.order_dig(Pos::new(22, 3, 1)).unwrap();
+    sim.order_dig(Pos::new(24, 3, 1)).unwrap();
+    sim.order_dig(Pos::new(26, 3, 1)).unwrap();
     let mut crossed = false;
     let mut west_order = None;
     for _ in 0..800 {
@@ -220,7 +222,7 @@ fn dwarves_cross_in_a_one_cell_corridor() {
             west_order = Some(sim.order_dig(Pos::new(3, 3, 1)).unwrap());
             continue;
         }
-        let in_corridor = |p: Pos| p.z == 5 && (7..=16).contains(&p.x);
+        let in_corridor = |p: Pos| p.z == 5 && (7..=20).contains(&p.x);
         crossed |= in_corridor(a.pos) && in_corridor(b.pos) && a.pos.x >= b.pos.x;
         if sim.tasks().is_empty() {
             break;

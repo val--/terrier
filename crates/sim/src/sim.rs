@@ -1,12 +1,14 @@
 //! The simulation: world + dwarves + the colony's task list, advanced one fixed tick at a time.
 //! Orders, the task list and assignment are in `tasks`, the trap rule in `trap`, what a dwarf
 //! with no task does in `free_time`, what digging leaves on the ground and the stockpile in
-//! `items`, carrying items to the stockpile in `haul`, hunger and sleep in `needs`, saves in `save`.
+//! `items`, carrying items to the stockpile in `haul`, hunger and sleep in `needs`, how fast a
+//! step goes in `pace`, saves in `save`.
 
 mod free_time;
 mod haul;
 mod items;
 mod needs;
+mod pace;
 mod save;
 mod stops;
 mod tasks;
@@ -17,7 +19,7 @@ use std::collections::{BTreeSet, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use crate::known::Known;
-use crate::path::{MoveKind, PathSearch, Reach, feet_position, move_between, moves};
+use crate::path::{MoveKind, Pace, PathSearch, Reach, feet_position, move_between, moves};
 use crate::world::{Block, ChunkPos, Dir, Pos, World};
 use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
 
@@ -32,6 +34,7 @@ pub use needs::{
     Need, NeedLevel, Needs, NoFood, SLEEP_FULL, SLEEP_GAIN, SLEEP_LOW, SLEEP_URGENT,
     SLOW_SWING_TICKS, START_FOOD_DAYS,
 };
+use pace::Errand;
 pub use save::{LoadError, SAVE_FORMAT};
 use stops::{Room, Stops};
 pub use tasks::{DigError, OrderKind, Priority, Task, dig_spots, order_spots};
@@ -70,26 +73,35 @@ struct Step {
     to: Pos,
     kind: MoveKind,
     elapsed: u32,
+    /// Chosen as the step starts (`Sim::start_step`). Written only when hurrying.
+    #[serde(default, skip_serializing_if = "Pace::unsaved")]
+    pace: Pace,
 }
 
-/// A move in progress: from the dwarf's cell to the next, `elapsed` of `kind.ticks()` ticks done.
+/// A move in progress: from the dwarf's cell to the next, `elapsed` of `ticks()` ticks done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Movement {
     pub kind: MoveKind,
     pub from: Pos,
     pub to: Pos,
     pub elapsed: u32,
+    pub pace: Pace,
 }
 
 impl Movement {
+    /// How long the whole move takes, in ticks.
+    pub fn ticks(&self) -> u32 {
+        self.kind.ticks(self.pace)
+    }
+
     /// Fraction done, 0 when it starts, 1 when it ends.
     pub fn progress(&self) -> f32 {
-        self.elapsed as f32 / self.kind.ticks() as f32
+        self.elapsed as f32 / self.ticks() as f32
     }
 
     /// Feet position `extra_ticks` (fractional) after now, clamped to the move's end.
     pub fn feet_at(&self, world: &World, extra_ticks: f32) -> [f32; 3] {
-        let t = (self.elapsed as f32 + extra_ticks) / self.kind.ticks() as f32;
+        let t = (self.elapsed as f32 + extra_ticks) / self.ticks() as f32;
         feet_position(world, self.from, self.to, self.kind, t)
     }
 }
@@ -334,6 +346,7 @@ impl Dwarf {
             from: self.pos,
             to: s.to,
             elapsed: s.elapsed,
+            pace: s.pace,
         })
     }
 }
@@ -460,6 +473,9 @@ pub struct Sim {
     /// Needs turned off: a test switch (`set_needs`). Not saved.
     #[serde(skip)]
     needs_off: bool,
+    /// Every step at `Pace::Plain`: a test switch (`set_fast_walk`). Not saved.
+    #[serde(skip)]
+    one_pace: bool,
 }
 
 /// A cached `Sim::reaches()`: derived state, so two sims that differ only in it are equal.
@@ -559,6 +575,7 @@ impl Sim {
             plain_routes: false,
             stops: Stops::default(),
             needs_off: false,
+            one_pace: false,
         }
     }
 
@@ -575,7 +592,7 @@ impl Sim {
     /// What a move costs a work walk's path search (`set_route_preference`).
     fn work_move_cost(&self) -> fn(MoveKind) -> u32 {
         if self.plain_routes {
-            MoveKind::ticks
+            MoveKind::plain_ticks
         } else {
             MoveKind::cost
         }
@@ -827,7 +844,7 @@ impl Sim {
             return true;
         };
         step.elapsed += 1;
-        if step.elapsed < step.kind.ticks() {
+        if step.elapsed < step.kind.ticks(step.pace) {
             return false;
         }
         dwarf.pos = step.to;
@@ -868,11 +885,7 @@ impl Sim {
         match move_between(&self.world, self.dwarves[i].pos, next) {
             Some(kind) => {
                 path.pop_front();
-                self.dwarves[i].step = Some(Step {
-                    to: next,
-                    kind,
-                    elapsed: 0,
-                });
+                self.start_step(i, next, kind, Errand::Order);
             }
             // The way changed under his feet: plan again from here, and go on at once (he does not
             // stop on a cell he may share).

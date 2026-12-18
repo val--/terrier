@@ -125,6 +125,44 @@ fn two_dwarves_never_eat_the_same_ration() {
     );
 }
 
+/// The last pile, one cell, one eater at a time: a very hungry dwarf who found it taken eats
+/// next, before the merely hungry around it, who get hungry one after the other and look for food
+/// whenever their free time allows; nor does one lingering on it after his meal keep it from him.
+#[test]
+fn the_hungriest_dwarf_eats_first_at_the_last_pile() {
+    // Eight merely hungry dwarves around the pile, one getting hungry every 7 ticks; the very
+    // hungry one further off, last in turn order. A ration each.
+    const HUNGRY: usize = 8;
+    const STAGGER: u32 = 7;
+    let pile = cell(12, 12);
+    let around: Vec<Pos> = (10..15)
+        .flat_map(|z| (10..15).map(move |x| cell(x, z)))
+        .filter(|&c| c != pile)
+        .take(HUNGRY)
+        .collect();
+    let spawns: Vec<Pos> = around.into_iter().chain([cell(3, 3)]).collect();
+    let sim = Sim::with_world(1, flat_world(), &spawns);
+    let very_hungry = DwarfId(HUNGRY as u32);
+    let mut sim = edited(&sim, |s| {
+        for i in 0..HUNGRY {
+            set_gauges(s, i, HUNGER_LOW - 1 + STAGGER * i as u32, SLEEP_FULL);
+        }
+        set_gauges(s, HUNGRY, HUNGER_URGENT / 2, SLEEP_FULL);
+        put_rations(s, pile, HUNGRY as u32 + 1);
+    });
+    let mut reports = run(&mut sim, 1);
+    // A merely hungry dwarf near the pile took it first: the very hungry one waits his turn.
+    let d = &sim.dwarves()[HUNGRY];
+    assert_eq!(d.needs().no_food(), Some(NoFood::Taken));
+    reports.extend(run(&mut sim, HUNGER_URGENT));
+    let meals: Vec<DwarfId> = eaten(&reports).into_iter().map(|(d, _)| d).collect();
+    assert!(meals.len() >= 2, "{meals:?}");
+    assert_eq!(meals[1], very_hungry, "next after the first: {meals:?}");
+    let starved = (reports.iter().flat_map(|r| &r.events))
+        .any(|e| matches!(e, Event::NeedEmpty { dwarf, .. } if *dwarf == very_hungry));
+    assert!(!starved, "starved beside the food: {meals:?}");
+}
+
 /// The stock is told low as it falls to a day's meals for the colony, then gone.
 #[test]
 fn the_journal_warns_of_low_food_then_says_it_ran_out() {
@@ -460,4 +498,57 @@ fn needs_off_takes_the_food_away_and_keeps_the_gauges_full() {
     run(&mut sim, HUNGER_FULL + 10);
     assert!(sim.dwarves().iter().all(|d| d.needs() == &Needs::default()));
     assert!(!sim.save_json().contains(r#""needs""#));
+}
+
+/// The pace each first step starts at (`Pace`): to eat, a hurry only with hunger urgent; to
+/// work, a hurry unless tired; in free time, a walk. Each a dwarf alone, a ration and a block to
+/// dig far off.
+#[test]
+fn hunger_and_tiredness_set_the_pace_of_a_walk() {
+    let first_pace = |hunger: u32, sleep: u32, order: bool, free_time: bool| {
+        let sim = Sim::with_world(1, flat_world(), &[cell(4, 4)]);
+        let mut sim = edited(&sim, |s| put_rations(s, cell(14, 4), 1));
+        sim.set_free_time(free_time);
+        sim.set_gauges(DwarfId(0), hunger, sleep);
+        if order {
+            sim.order_dig(cell(4, 16).down()).unwrap();
+        }
+        for _ in 0..200 {
+            sim.tick();
+            if let Some(m) = sim.dwarves()[0].movement() {
+                return (sim.dwarves()[0].why(), m.pace);
+            }
+        }
+        panic!("he never walked");
+    };
+    let to_eat = Why::Eat { eating: false };
+    let urgent = HUNGER_URGENT - 1;
+    assert_eq!(
+        first_pace(urgent, SLEEP_FULL, false, false),
+        (to_eat, Pace::Hurry)
+    );
+    assert_eq!(
+        first_pace(HUNGER_LOW - 1, SLEEP_FULL, false, false),
+        (to_eat, Pace::Walk)
+    );
+    assert_eq!(
+        first_pace(urgent, SLEEP_LOW - 1, false, false),
+        (to_eat, Pace::Walk)
+    );
+    let (why, pace) = first_pace(HUNGER_FULL, SLEEP_FULL, true, false);
+    assert!(
+        matches!(why, Why::Task { .. }) && pace == Pace::Hurry,
+        "{why:?}"
+    );
+    // Tired: low, not urgent, so he still works, at a walk.
+    let (why, pace) = first_pace(HUNGER_FULL, SLEEP_LOW - 1, true, false);
+    assert!(
+        matches!(why, Why::Task { .. }) && pace == Pace::Walk,
+        "{why:?}"
+    );
+    let (why, pace) = first_pace(HUNGER_FULL, SLEEP_FULL, false, true);
+    assert!(
+        matches!(why, Why::FreeTime { .. }) && pace == Pace::Walk,
+        "{why:?}"
+    );
 }

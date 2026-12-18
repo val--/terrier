@@ -1,7 +1,8 @@
-//! Hauling: a dwarf with no task carries loose items to the stockpile, one at a time, at walking
-//! speed. A haul is a job of its own, not a task of the list: assignment offers one to a dwarf
-//! still idle once every task has been offered (`Sim::assign_among`), so digging always comes
-//! first and hauling before free time. A hauler finishes his haul before he takes a task.
+//! Hauling: a dwarf with no task carries loose items to the stockpile, one at a time: he hurries
+//! to the item and walks with it (`pace`). A haul is a job of its own, not a task of the list:
+//! assignment offers one to a dwarf still idle once every task has been offered
+//! (`Sim::assign_among`), so digging always comes first and hauling before free time. A hauler
+//! finishes his haul before he takes a task.
 //!
 //! A haul takes one loose item the hauler can walk to and one place in the stack of a stockpile
 //! cell he can walk to, both his from the start: no other hauler counts on them (`fetching`,
@@ -30,7 +31,7 @@ use std::collections::{BTreeMap, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use super::tasks::manhattan;
-use super::{Event, ItemKind, Job, STACK_MAX, Sim, Step, TickReport};
+use super::{Errand, Event, ItemKind, Job, STACK_MAX, Sim, TickReport};
 use crate::path::{Reach, move_between};
 use crate::world::Pos;
 
@@ -221,11 +222,12 @@ impl Sim {
             next.and_then(|n| move_between(&self.world, at, n).map(|k| (n, k)))
         {
             job.path.pop_front();
-            self.dwarves[i].step = Some(Step {
-                to,
-                kind,
-                elapsed: 0,
-            });
+            let errand = if job.carrying {
+                Errand::Carry
+            } else {
+                Errand::Fetch
+            };
+            self.start_step(i, to, kind, errand);
             return Some(job);
         }
         // No walk yet, or the way changed under his feet: plan again from here.

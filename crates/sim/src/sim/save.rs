@@ -9,6 +9,7 @@ use super::{
     DigJob, DigStage, DwarfId, Job, OrderId, Priority, SLOW_SWING_TICKS, Sim, free_time, haul,
     items, needs, order_blocks,
 };
+use crate::path::Pace;
 use crate::world::{Pos, World};
 
 /// 2: blocks are numbers with a shape (ramps), steps have a move kind. 3: orders and jobs have a
@@ -25,6 +26,8 @@ use crate::world::{Pos, World};
 /// `Ration`); nothing else changed, so formats 7 and 8 are read as they are (`READS_FORMATS`):
 /// their dwarves have full gauges. Format 9 later added a task's kept hits (`progress`,
 /// `[block, hits]`, left out when none), with no new number: a save without them reads as before.
+/// So did a step's pace (`pace`, written only for `Hurry`): a step without it is a walk, and a
+/// ramp down saved past its new end (it took `PLAIN_RAMP_DOWN_TICKS`) ends on the next tick.
 pub const SAVE_FORMAT: u32 = 9;
 /// The older formats `load_json` still reads: every format 8 save is a format 9 save with full
 /// gauges, no meal or sleep and no ration; every format 7 save, also with no tree ordered and no
@@ -109,7 +112,12 @@ fn check_dwarves(sim: &Sim) -> Result<(), &'static str> {
         if let Some(step) = &d.step {
             let (dx, dz) = (step.to.x - d.pos.x, step.to.z - d.pos.z);
             let next = dx.abs() + dz.abs() == 1 && (step.to.y - d.pos.y).abs() <= 1;
-            if !next || !sim.world.in_bounds(step.to) || step.elapsed >= step.kind.ticks() {
+            // An older save's walk is at `Pace::Plain`'s ticks: its ramp down took longer.
+            let pace = match step.pace {
+                Pace::Walk => Pace::Plain,
+                pace => pace,
+            };
+            if !next || !sim.world.in_bounds(step.to) || step.elapsed >= step.kind.ticks(pace) {
                 return Err("a move under way to a cell not next to the dwarf, or past its end");
             }
         }

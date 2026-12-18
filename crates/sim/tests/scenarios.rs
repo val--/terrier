@@ -259,6 +259,8 @@ struct Track {
     /// The cells of the walk under way, from where it began: moves that follow each other with no
     /// stop.
     walk: Vec<Pos>,
+    /// The cells he held after the last tick (`held`).
+    held: Vec<Pos>,
 }
 
 /// How long a free task waits while some dwarf is free (`Watch::work_first`).
@@ -406,6 +408,7 @@ impl Watch {
                 still: None,
                 asleep: false,
                 walk: vec![d.pos],
+                held: held(d),
             })
             .collect();
         let watch = Self {
@@ -836,6 +839,7 @@ impl Watch {
             track.walk = vec![d.pos];
         }
         track.pos = d.pos;
+        track.held = held(d);
         self.tracks[i] = track;
     }
 
@@ -888,7 +892,11 @@ impl Watch {
                 }
             }
             "Rest" if on_slope => {
-                if let Some(flat) = free_flat_cell_near(sim, d, &self.designated) {
+                // He chose before the dwarves after him moved this tick: they held then what
+                // they held after the last one.
+                let later = self.tracks[d.id.0 as usize + 1..].iter();
+                let held_then: BTreeSet<Pos> = later.flat_map(|t| t.held.clone()).collect();
+                if let Some(flat) = free_flat_cell_near(sim, d, &self.designated, &held_then) {
                     self.fail(
                         sim,
                         &[d.id],
@@ -1038,16 +1046,29 @@ fn who_could_do(sim: &Sim, task: &Task, free_only: bool) -> Option<DwarfId> {
         .map(|d| d.id)
 }
 
-/// A flat cell within `NEAR_MOVES` moves of `d`, known with the block under it, held by no other
-/// dwarf (stopped in it, or walking to stop there), by a walk that crosses no block a task
-/// changes: where he would rest instead of a slope.
-fn free_flat_cell_near(sim: &Sim, d: &Dwarf, designated: &BTreeSet<Pos>) -> Option<Pos> {
-    let (world, known) = (sim.world(), sim.known());
-    let taken: BTreeSet<Pos> = (sim.dwarves().iter())
-        .filter(|o| o.id != d.id)
-        .flat_map(|o| [Some(o.stop()), o.movement().is_none().then_some(o.pos)])
+/// The cells dwarf `d` holds: where he stops next, and his own while standing (`Sim`'s `stops`).
+fn held(d: &Dwarf) -> Vec<Pos> {
+    [Some(d.stop()), d.movement().is_none().then_some(d.pos)]
+        .into_iter()
         .flatten()
+        .collect()
+}
+
+/// A flat cell within `NEAR_MOVES` moves of `d`, known with the block under it, held by no other
+/// dwarf (stopped in it, or walking to stop there) nor in `held_then`, by a walk that crosses no
+/// block a task changes: where he would rest instead of a slope.
+fn free_flat_cell_near(
+    sim: &Sim,
+    d: &Dwarf,
+    designated: &BTreeSet<Pos>,
+    held_then: &BTreeSet<Pos>,
+) -> Option<Pos> {
+    let (world, known) = (sim.world(), sim.known());
+    let mut taken: BTreeSet<Pos> = (sim.dwarves().iter())
+        .filter(|o| o.id != d.id)
+        .flat_map(held)
         .collect();
+    taken.extend(held_then);
     let on_task = |p: Pos| designated.contains(&p) || designated.contains(&p.down());
     let free = |p: Pos| {
         world.ramp(p).is_none()

@@ -500,7 +500,8 @@ fn each_move_kind_takes_its_own_number_of_ticks() {
     sim.set_free_time(false);
     sim.order_dig(Pos::new(9, 3, 0)).unwrap(); // stands at (8, 4, 0) to dig it
     let log = move_log(&mut sim, 200);
-    let expect = |kind: MoveKind| kind.ticks() as u64;
+    // A walk to work: he hurries (`Pace`).
+    let expect = |kind: MoveKind| kind.ticks(Pace::Hurry) as u64;
     let seen: Vec<(MoveKind, u64)> = log.iter().map(|m| (m.0, m.3)).collect();
     assert_eq!(
         seen,
@@ -525,7 +526,7 @@ fn each_move_kind_takes_its_own_number_of_ticks() {
     assert_eq!(
         seen,
         vec![
-            (MoveKind::Walk, STEP_TICKS as u64),
+            (MoveKind::Walk, FAST_STEP_TICKS as u64),
             (MoveKind::ClimbDown, CLIMB_DOWN_TICKS as u64),
         ]
     );
@@ -647,6 +648,68 @@ fn save_load_round_trip_mid_climb_continues_identically() {
     let b: Vec<TickReport> = (0..200).map(|_| loaded.tick()).collect();
     assert_eq!(a, b);
     assert_eq!(sim.save_json(), loaded.save_json());
+}
+
+/// A step's pace is saved with it (`Pace`): a game saved mid-hurry goes on identically. A walk's
+/// step is saved as before two paces, so an older save's ramp down, 5 ticks into the 6 it took
+/// then (`PLAIN_RAMP_DOWN_TICKS`), loads and ends on the next tick; 6 in is past its end.
+#[test]
+fn a_save_keeps_the_pace_of_the_step_under_way() {
+    // From the top of the step down the ramp, to a floor block below: hurrying.
+    let mut sim = Sim::with_world(1, ramp_world(0), &[Pos::new(8, 4, 0)]);
+    sim.set_free_time(false);
+    sim.order_dig(Pos::new(1, 2, 0)).unwrap();
+    sim.tick();
+    let m = sim.dwarves()[0].movement().unwrap();
+    assert_eq!(
+        (m.kind, m.pace, m.ticks()),
+        (MoveKind::Walk, Pace::Hurry, FAST_STEP_TICKS)
+    );
+    let json = sim.save_json();
+    assert!(json.contains(r#""pace":"Hurry""#));
+    let mut loaded = Sim::load_json(&json).unwrap();
+    assert_eq!(loaded, sim);
+    let a: Vec<TickReport> = (0..100).map(|_| sim.tick()).collect();
+    let b: Vec<TickReport> = (0..100).map(|_| loaded.tick()).collect();
+    assert_eq!(a, b);
+
+    // An older save mid ramp down, at a walk.
+    let mut sim = Sim::with_world(1, ramp_world(0), &[Pos::new(6, 4, 0)]);
+    sim.set_free_time(false);
+    sim.set_fast_walk(false);
+    sim.order_dig(Pos::new(1, 2, 0)).unwrap();
+    while sim.dwarves()[0].movement().is_none_or(|m| m.elapsed != 4) {
+        sim.tick();
+    }
+    let m = sim.dwarves()[0].movement().unwrap();
+    assert_eq!(
+        (m.kind, m.ticks()),
+        (MoveKind::RampDown, PLAIN_RAMP_DOWN_TICKS)
+    );
+    let mut json: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+    assert!(json["sim"]["dwarves"][0]["step"].get("pace").is_none());
+    let at = |json: &serde_json::Value, elapsed: u32| {
+        let mut json = json.clone();
+        json["sim"]["dwarves"][0]["step"]["elapsed"] = serde_json::json!(elapsed);
+        Sim::load_json(&json.to_string())
+    };
+    let mut loaded = at(&json, 5).unwrap();
+    assert_eq!(
+        loaded.dwarves()[0].movement().unwrap().ticks(),
+        RAMP_DOWN_TICKS
+    );
+    loaded.tick();
+    assert_ne!(
+        loaded.dwarves()[0].movement().unwrap().from,
+        m.from,
+        "ended"
+    );
+    assert!(at(&json, PLAIN_RAMP_DOWN_TICKS).is_err());
+    json["sim"]["dwarves"][0]["step"]["pace"] = serde_json::json!("Hurry");
+    assert!(
+        at(&json, RAMP_DOWN_TICKS).is_err(),
+        "a hurried step has no such past"
+    );
 }
 
 #[test]

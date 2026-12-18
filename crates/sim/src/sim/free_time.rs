@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Dwarf, DwarfId, Event, Sim, Step, TickReport};
+use super::{Dwarf, DwarfId, Errand, Event, Sim, TickReport};
 use crate::path::{MoveKind, move_between, moves};
 use crate::world::{Dir, Pos, World};
 use crate::worldgen::Rng;
@@ -204,14 +204,14 @@ impl Sim {
         let doing = match self.dwarves[i].doing.take() {
             None => Some(self.choose(i, report)),
             Some(Doing::Wander { mut path, pause }) if !path.is_empty() => self
-                .step_along(i, &mut path)
+                .step_along(i, &mut path, Errand::Free)
                 .then_some(Doing::Wander { path, pause }),
             Some(Doing::Wander { path, pause }) => (pause > 1).then_some(Doing::Wander {
                 path,
                 pause: pause - 1,
             }),
             Some(Doing::Join { with, mut path }) if !path.is_empty() => self
-                .step_along(i, &mut path)
+                .step_along(i, &mut path, Errand::Free)
                 .then_some(Doing::Join { with, path }),
             Some(Doing::Join { with, .. }) => {
                 let j = with.0 as usize;
@@ -238,19 +238,21 @@ impl Sim {
         self.dwarves[i].doing = doing;
     }
 
-    /// Starts the move to the front of `path`; false when the way changed and it is no move.
-    pub(super) fn step_along(&mut self, i: usize, path: &mut VecDeque<Pos>) -> bool {
+    /// Starts the move to the front of `path`, walked for `errand`; false when the way changed
+    /// and it is no move.
+    pub(super) fn step_along(
+        &mut self,
+        i: usize,
+        path: &mut VecDeque<Pos>,
+        errand: Errand,
+    ) -> bool {
         let at = self.dwarves[i].pos;
         let next = *path.front().expect("a walk left to do");
         let Some(kind) = move_between(&self.world, at, next) else {
             return false;
         };
         path.pop_front();
-        self.dwarves[i].step = Some(Step {
-            to: next,
-            kind,
-            elapsed: 0,
-        });
+        self.start_step(i, next, kind, errand);
         true
     }
 
