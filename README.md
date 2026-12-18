@@ -67,10 +67,11 @@ The game opens in the map-first layout, a prototype (see "Map first (prototype)"
 opens the old one). Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
 and the orders are the same and the sim keeps ticking. Left click gives the current tool's
 order (the highlight is yellow when it is possible, red with a message when refused; in 3D, over
-a ramp it is a wedge, and so is a dig marker); with 1, 4 or 6, a drag gives it over a rectangle. Keys 1 to 6 pick the tool, shown lit in the bar bottom
+a ramp it is a wedge, and so is a dig marker); with 1, 4 or 6, a drag gives it over a rectangle. Keys 1 to 7 pick the tool, shown lit in the bar bottom
 left, for both views: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
-the order tools"), 5 stockpile: drag a rectangle (see "Rules in this version", stockpile), 6 fell trees; R
-turns the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
+the order tools"), 5 stockpile: drag a rectangle (see "Rules in this version", stockpile), 6 fell trees, 7 stair:
+drag a line (below); R turns the ramp a ramp tool would carve, and the stair tool's stairs down
+or up. Key 8 is kept for a spiral stair, next. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off), F5 the style of the 3D level cut (see "Levels and the order tools"), F6 the map's look
 (lively or plain) and F7 its scanlines (see "Lively map"), F8 the ghost terrain over the 3D level
@@ -79,8 +80,8 @@ panning stops it, rotating and zooming do not). The view opens at zoom 24 (`came
 `ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
 map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
 views (on the map E / Q too; in 3D they rotate). Letter keys are read by position, named here
-after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, 1 to 6 are the keys of
-& é " ' ( -), and the on-screen help
+after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, 1 to 7 are the keys of
+& é " ' ( - è; 8 never zooms), and the on-screen help
 shows the labels of the active layout. Clicks and hover do not go through the help text.
 
 In 3D a ramp is shaded dark at its low end and light at its high end, on its slope and on its
@@ -383,7 +384,7 @@ close together the two labels are pushed apart in order, and on the same level t
 (`level 6 = surface`). The help, level line and gauge sit on opaque dark panels. The 2D map's
 line is unchanged.
 
-The tools (keys 1 to 6, same in both views; `crates/gd/src/tool.rs`):
+The tools (keys 1 to 7, same in both views; `crates/gd/src/tool.rs`):
 
 - 1 Dig: the block becomes air (as before).
 - 2 Ramp down: a floor block becomes a ramp of its material, its high end on the dwarf's side; he
@@ -407,6 +408,11 @@ The tools (keys 1 to 6, same in both views; `crates/gd/src/tool.rs`):
   down like a dig, `FELL_HITS` hits (see "Rules in this version", felling); the tree goes, its cell
   is ordinary ground, and its logs lie there. Refused where there is no tree ("no tree to fell
   there") or no dwarf can reach it ("no dwarf can reach it"). No cancel, as for digs.
+- 7 Stair: press on a block, drag, release: a straight stair of ramps from that block along the
+  axis (x or z) the drag goes furthest on, one step per column up to the release's (below). Down
+  by default; R turns the tool to stairs up and back, the tool bar and the HUD saying "Stair
+  down" or "Stair up". A click alone orders nothing ("drag along the stair to carve"); the hover
+  is yellow where a stair can start (its first ramp, any way it faces).
 
 In 3D a drag's second corner (stockpile or dig tool) is, over a block above the first one's level
 (a cliff face, a rise), that block's column, as it is over a block of that level when the drag was
@@ -456,6 +462,40 @@ rock outcrop, 460 ticks for one dwarf, 180 for three digging at once, 189 for fo
 `a_room_dragged_into_a_rock_face_is_ordered_and_dug_whole`: a 3 by 3 room into a cliff, 359 ticks
 for one, 165 for three or four, and a 5 wide, 4 deep one, 788 for one, 330 for three, 242 for
 four).
+
+Stair (tool 7): each step is a ramp order as the ramp tools give it (`OrderKind::stair_step`,
+`tool::straight_stair`), all facing the drag. Going down from block `s` along `d`, step `i` is
+the ramp down on `s + i·d` one level lower each step (`s.y - i`), rising back towards the start:
+its high end meets the low end of the step before, and its order clears the block above it (the
+one beside the previous step's low end), the headroom a dwarf walks down under. So the first
+step is entered from the floor beside the start, and once all are dug a dwarf walks from there
+down every ramp and off the last one's low end, and back up. Going up, step `i` is the ramp up
+on `s + i·d` one level higher each step, rising away from the start, its headroom cleared: from
+the cell before the start's face up to the last ramp's high end (out on top of a cliff when the
+stair reaches it). Every step but the first is worked from the ramp before it, so no dwarf can
+reach it now: as for an area, a step is ordered when a dwarf can reach it once every queued
+order, the stair's earlier steps included, is dug (`Sim::order_stair`, `order_area`'s rule;
+`a_stair_down_is_ordered_whole_and_walked_from_top_to_bottom`,
+`a_stair_up_climbs_a_cliff_from_its_foot_to_its_top` in `crates/sim/tests/carve.rs`). The
+stair stops at its first step refused, for any reason a click gives (outside the world, the
+bedrock, open air the colony knows, a ramp there already, a tree or boulder on the headroom's
+floor, a dwarf it would trap): the steps before it are ordered, none after
+(`a_stair_stops_at_its_first_step_refused`). As for areas, the unknown reads as the rock it
+looks like: a stair over a hidden cavern is ordered whole, and the steps the cavern opens fail
+when dug. While dragging, once the cursor has left the first block's column, the HUD says what
+the release would order (`TerrierSim.check_stair`, on a copy of the sim): "Stair down: 6 steps,
+to level 4", or "Stair down: 2 of 6 steps, to level 6; stair stops: open air at level 5" (the
+level a stair goes to: its last ramp's for a stair down, the one over it for a stair up). On
+the map each step shows its `▼` or `▲`, dark on the orders' orange, with a small `-1`, `-2`
+(`+1`... going up) for how many levels from the shown one it reads as that sign
+(`slice::stair_offset`); the step it stops on is veiled with a `×`. In 3D (and the map-first
+inset) a translucent orange wedge lies over each step as its ramp will be, drawn over the
+terrain so the steps under the level's floor show, and a grey-blue one over the step it stops on;
+like the hover's, the level cut cuts the steps above the shown level away. On release the HUD
+says "Stair down ordered: 6 steps, to level 4" (with the stop when there is one), or, when no
+step could be ordered, "Can't carve a stair:" and the first step's reason. Straight lines only;
+key 8 is kept for a spiral stair, another chain of ramp orders through the same order and
+preview path. Shots: `shots/stair.gd`, `--stair-only` (58 to 61).
 
 Direction rule: a ramp's entrance is the side a dwarf walks onto it from, its high end for a ramp
 down (he comes from one level up), its low end for a ramp up. On a block, a ramp tool proposes,
@@ -868,7 +908,11 @@ the starting food in 3D and on the map, a dwarf eating, one asleep in 3D and on 
 hovered with the journal's lines. A dwarf hurrying (see "Rules in this version") plays the walk
 clip faster, as fast as his shorter step, and leans forward a little (`HURRY_LEAN`); the 2D map's
 lively glide follows the shorter step too. Its shot is a sheet of a hurried walk beside an amble
-(`shots/pace.gd`, `57_paces_walk_sheet.png`, `--pace-only`, in no other run).
+(`shots/pace.gd`, `57_paces_walk_sheet.png`, `--pace-only`, in no other run). The stair tool
+(see "Levels and the order tools") has its own (`shots/stair.gd`, `58*.png` to `61*.png`,
+`--stair-only`, in no other run): a stair down previewed in 3D, a stair up (R) into the
+mountain previewed on the map and in 3D, the stair down previewed on the map, queued, dug, and
+done, the level cut at its bottom and top, then the dwarf walking up it.
 
 Dwarves never stop on one cell (see "Rules in this version"), but they walk through each other.
 When two or more share a cell, pass through the same cell or swap two cells, each is drawn about

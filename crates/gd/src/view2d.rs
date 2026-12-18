@@ -41,6 +41,8 @@ const FONT_SIZE: i32 = 8;
 const COUNT_PLATE: [Vector2; 2] = [Vector2::new(0.21, 0.09), Vector2::new(0.45, 0.45)];
 const COUNT_AT: Vector2 = Vector2::new(0.33, 0.31);
 const COUNT_SCALE: f32 = 0.36;
+/// A label of several characters (`draw_label`): each this far left of the next, in cells.
+const LABEL_ADVANCE: f32 = 0.2;
 /// A drag's fill opacity on the map (its colours: `slice::AREA_ADD`, `AREA_REMOVE`, `AREA_ORDER`).
 const AREA_ALPHA: f32 = 0.75;
 /// A found cavern's cells flash this colour as its wave reaches them.
@@ -74,6 +76,9 @@ pub struct TerrierSlice {
     highlight: Option<(Vector2i, Color, bool)>,
     /// A drag under way: the rectangle between two cells, and its (fill, edge) colours.
     area: Option<(Vector2i, Vector2i, [Rgb; 2])>,
+    /// A ramp tool's drag under way (`set_stair`): the steps it would order, the step it stops
+    /// on, and whether it goes down.
+    stair: Option<(Vec<Pos>, Option<Pos>, bool)>,
     /// The lively look (on by default) or the plain one; scanlines and vignette over the lively
     /// look (off by default).
     #[var]
@@ -121,6 +126,7 @@ impl INode2D for TerrierSlice {
             painted: None,
             highlight: None,
             area: None,
+            stair: None,
             lively: true,
             scanlines: false,
             view_rect: Rect2::default(),
@@ -310,6 +316,35 @@ impl INode2D for TerrierSlice {
                 .width(1.0)
                 .done();
         }
+        if let Some((steps, stop, down)) = self.stair.clone() {
+            // Each step's ramp sign on the orders' orange, its level offset when not on this
+            // level; where the stair stops, the veil and a cross.
+            let [fill, edge] = slice::AREA_ORDER;
+            for p in steps {
+                let r = cell_rect(p.x, p.z);
+                rs.canvas_item_add_rect(item, r, color(fill).with_alpha(AREA_ALPHA));
+                let g = slice::stair_step(down);
+                draw_glyph(item, &font, origin, p.x, p.z, g);
+                let offset = slice::stair_offset(down, p, level);
+                if offset != 0 {
+                    let digit = char::from_digit(offset.unsigned_abs(), 10).unwrap_or('+');
+                    let label = [if offset < 0 { '-' } else { '+' }, digit];
+                    let colours = (edge, slice::count_colors(edge).1);
+                    draw_label(&mut rs, item, &font, origin, (p.x, p.z), &label, colours);
+                }
+            }
+            if let Some(p) = stop {
+                let [veil, rim] = slice::AREA_REMOVE;
+                let r = cell_rect(p.x, p.z);
+                rs.canvas_item_add_rect(item, r, color(veil).with_alpha(AREA_ALPHA));
+                let cross = Glyph {
+                    ch: '×',
+                    fg: rim,
+                    bg: veil,
+                };
+                draw_glyph(item, &font, origin, p.x, p.z, cross);
+            }
+        }
         if let Some((at, tint, preview)) = highlight {
             // A ramp preview: the cell's background, the highlight, then the ramp glyph on top.
             let ramp = preview.then(|| {
@@ -418,6 +453,20 @@ impl TerrierSlice {
             }
         };
         self.area = on.then_some((from, to, colours));
+    }
+
+    /// The stair tool's drag: the stair `stair` (`TerrierSim.check_stair`) would order, or
+    /// nothing when `on` is false: each step's `▼` or `▲` on the orders' orange, with how many
+    /// levels it is from the shown one, and the step where it stops veiled with a `×`.
+    #[func]
+    fn set_stair(&mut self, on: bool, stair: VarDictionary) {
+        let pos = |v: Vector3i| Pos::new(v.x, v.y, v.z);
+        self.stair = on.then(|| {
+            let steps: Array<Vector3i> = stair.get_or_nil("steps").try_to().unwrap_or_default();
+            let stop = stair.get("stop").and_then(|v| v.try_to::<Vector3i>().ok());
+            let down = stair.get_or_nil("down").try_to().unwrap_or(true);
+            (steps.iter_shared().map(pos).collect(), stop.map(pos), down)
+        });
     }
 
     /// A dig hit the map shows (dig_feel.gd): in the lively look, dwarf `dwarf` jolts and sparks
@@ -796,14 +845,43 @@ fn draw_count(
     fg: Rgb,
 ) {
     let ch = char::from_digit(n, 10).unwrap_or('+');
-    let (digit, plate) = slice::count_colors(fg);
+    draw_label(
+        rs,
+        item,
+        font,
+        origin,
+        (x, z),
+        &[ch],
+        slice::count_colors(fg),
+    );
+}
+
+/// Small characters on a plate in a cell's bottom right corner, (character, plate) colours: a
+/// stack's count (`COUNT_PLATE` for one), a stair step's level offset (the plate grows left).
+fn draw_label(
+    rs: &mut Gd<RenderingServer>,
+    item: Rid,
+    font: &Gd<Font>,
+    origin: Vector2,
+    (x, z): (i32, i32),
+    label: &[char],
+    (ink, plate): (Rgb, Rgb),
+) {
     let centre = cell_rect(x, z).center();
+    let wider = Vector2::new(LABEL_ADVANCE * (label.len() as f32 - 1.0), 0.0);
     let [a, b] = COUNT_PLATE.map(|c| centre + c * CELL);
+    let a = a - wider * CELL;
     rs.canvas_item_add_rect(item, Rect2::from_position_end(a, b), color(plate));
-    let corner = centre + COUNT_AT * CELL;
-    let xf =
-        Transform2D::from_angle_scale_skew_origin(0.0, Vector2::splat(COUNT_SCALE), 0.0, corner);
-    draw_glyph_xf(rs, item, font, origin, ch, xf, color(digit));
+    for (k, &ch) in label.iter().rev().enumerate() {
+        let corner = centre + (COUNT_AT - Vector2::new(LABEL_ADVANCE * k as f32, 0.0)) * CELL;
+        let xf = Transform2D::from_angle_scale_skew_origin(
+            0.0,
+            Vector2::splat(COUNT_SCALE),
+            0.0,
+            corner,
+        );
+        draw_glyph_xf(rs, item, font, origin, ch, xf, color(ink));
+    }
 }
 
 /// The item a dwarf carries: its sign, small at the bottom right of his glyph centred on `at` and

@@ -47,6 +47,20 @@ impl OrderKind {
             OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => None,
         }
     }
+
+    /// Step `i` of a stair of this ramp order started on `start` (step 0), `None` for digs. A
+    /// ramp down's steps go one block on against its rise and one level down each: each ramp's
+    /// high end meets the low end of the one before, so the stair leads down from the side the
+    /// first is entered from. A ramp up's go one block on along its rise and one level up.
+    pub const fn stair_step(self, start: Pos, i: i32) -> Option<Pos> {
+        let (along, dy) = match self {
+            OrderKind::RampDown(rise) => (rise.opposite(), -1),
+            OrderKind::RampUp(rise) => (rise, 1),
+            OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return None,
+        };
+        let (dx, dz) = along.delta();
+        Some(start.offset(dx * i, dy * i, dz * i))
+    }
 }
 
 /// How urgent a task is: 1 (most) to 7 (least), Dwarf Fortress's scale.
@@ -407,37 +421,16 @@ impl Sim {
             results.push(result.map(|()| self.push_task(p, kind)));
         }
         loop {
-            let tasks: Vec<(Pos, OrderKind)> =
-                (self.tasks.iter()).map(|t| (t.target, t.kind)).collect();
-            let (mut later, _) = world_after(&self.world, &tasks);
-            let mut regions: Vec<Reach> = Vec::new();
-            for d in &self.dwarves {
-                if later.is_standable(d.pos) && !regions.iter().any(|r| r.contains(d.pos)) {
-                    regions.push(Reach::new(&later, &[d.pos]));
-                }
-            }
+            let (mut later, regions) = self.later();
             let mut wave = Vec::new();
             for (i, &p) in targets.iter().enumerate() {
                 if results[i] != Err(DigError::Unreachable) {
                     continue;
                 }
-                if let Err(reason) = check_blocks(&later, p, kind) {
-                    results[i] = Err(reason);
-                    continue;
-                }
-                let spots = dig_spots(&later, p);
-                if !regions.iter().any(|r| spots.iter().any(|&q| r.contains(q))) {
-                    continue;
-                }
-                let mut undo = Vec::new();
-                do_orders(&mut later, &[(p, kind)], &mut undo);
-                let changed: Vec<Pos> = undo.iter().map(|&(q, _)| q).collect();
-                let joined = regions.iter().all(|r| stays_joined(&later, &changed, r));
-                undo_orders(&mut later, &mut undo);
-                if joined {
-                    wave.push(i);
-                } else {
-                    results[i] = Err(DigError::WouldTrap);
+                match takes_later(&mut later, &regions, p, kind) {
+                    Ok(true) => wave.push(i),
+                    Ok(false) => {}
+                    Err(reason) => results[i] = Err(reason),
                 }
             }
             if wave.is_empty() {
@@ -447,6 +440,60 @@ impl Sim {
                 results[i] = Ok(self.push_task(targets[i], kind));
             }
         }
+    }
+
+    /// Orders a stair (the stair tool's drag): a chain of ramp orders, `steps` (block and ramp
+    /// order, each carved from the one before: `OrderKind::stair_step` lays out a straight one),
+    /// in turn, each as `order` would, with `order_area`'s rule added: a step no dwarf can reach
+    /// now (`Unreachable`, or `NoRampSide`, as the ramp before it, which it is worked from, is not
+    /// carved yet) is taken when a dwarf can reach it once every task is done, the stair's earlier
+    /// steps included. Stops at the first step refused: each step tried, with its order or why it
+    /// was refused (the last one, when it stopped).
+    pub fn order_stair(
+        &mut self,
+        steps: &[(Pos, OrderKind)],
+    ) -> Vec<(Pos, Result<OrderId, DigError>)> {
+        assert!(
+            steps.iter().all(|(_, k)| k.ramp().is_some()),
+            "a stair takes ramp orders"
+        );
+        let reaches = self.reaches();
+        let mut tried = Vec::with_capacity(steps.len());
+        for &(p, kind) in steps {
+            let result = match self.check_order_with(p, kind, &reaches) {
+                Err(refused @ (DigError::Unreachable | DigError::NoRampSide)) => {
+                    let (mut later, regions) = self.later();
+                    match takes_later(&mut later, &regions, p, kind) {
+                        Ok(true) => Ok(()),
+                        Ok(false) => Err(refused),
+                        Err(reason) => Err(reason),
+                    }
+                }
+                checked => checked,
+            };
+            let result = result.map(|()| self.push_task(p, kind));
+            let stop = result.is_err();
+            tried.push((p, result));
+            if stop {
+                break;
+            }
+        }
+        tried
+    }
+
+    /// The world as the colony knows it with every task done, and the regions the dwarves walk
+    /// in there, one per group who can walk to each other.
+    fn later(&self) -> (World, Vec<Reach>) {
+        let tasks: Vec<(Pos, OrderKind)> =
+            (self.tasks.iter()).map(|t| (t.target, t.kind)).collect();
+        let (later, _) = world_after(&self.world, &tasks);
+        let mut regions: Vec<Reach> = Vec::new();
+        for d in &self.dwarves {
+            if later.is_standable(d.pos) && !regions.iter().any(|r| r.contains(d.pos)) {
+                regions.push(Reach::new(&later, &[d.pos]));
+            }
+        }
+        (later, regions)
     }
 
     /// The path dwarf `i` takes to do a task, or why he cannot. `Unreachable` is his alone (no
@@ -695,6 +742,37 @@ fn beside(target: Pos) -> impl Iterator<Item = Pos> {
     HORIZONTAL
         .iter()
         .flat_map(move |&(dx, dz)| [-1, 0, 1].map(|dy| target.offset(dx, dy, dz)))
+}
+
+/// `order_area`'s later rule for `kind` on `p`, on `later` (`Sim::later`: the world with every
+/// task done, given back unchanged) and its dwarves' `regions`: why its blocks refuse it there,
+/// or whether a dwarf there reaches a spot to work it from (`order_spots`) and the trap rule
+/// passes (`WouldTrap` when not).
+fn takes_later(
+    later: &mut World,
+    regions: &[Reach],
+    p: Pos,
+    kind: OrderKind,
+) -> Result<bool, DigError> {
+    check_blocks(later, p, kind)?;
+    let before: Vec<Pos> = beside(p).filter(|&q| later.is_standable(q)).collect();
+    let mut undo = Vec::new();
+    do_orders(later, &[(p, kind)], &mut undo);
+    let spots: Vec<Pos> = match kind.ramp() {
+        None => before,
+        Some(_) => (order_spots(later, later, p, kind).into_iter())
+            .filter(|q| before.contains(q))
+            .collect(),
+    };
+    let reached = regions.iter().any(|r| spots.iter().any(|&q| r.contains(q)));
+    let changed: Vec<Pos> = undo.iter().map(|&(q, _)| q).collect();
+    let joined = !reached || regions.iter().all(|r| stays_joined(later, &changed, r));
+    undo_orders(later, &mut undo);
+    if joined {
+        Ok(reached)
+    } else {
+        Err(DigError::WouldTrap)
+    }
 }
 
 pub(super) fn manhattan(a: Pos, b: Pos) -> u32 {

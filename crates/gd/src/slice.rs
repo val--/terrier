@@ -211,6 +211,23 @@ pub fn glyph(cell: Cell) -> Glyph {
     Glyph { ch, fg, bg }
 }
 
+/// A stair drag's step on the map (`view2d`): `▼` for a ramp down, `▲` for a ramp up, dark on
+/// the orders' orange, as a queued order; with the drag's light orange edge for its level offset
+/// (`stair_offset`).
+pub fn stair_step(down: bool) -> Glyph {
+    Glyph {
+        ch: if down { '▼' } else { '▲' },
+        fg: ORDER_FG,
+        bg: ORDER_BG,
+    }
+}
+
+/// How many levels above `level` (below when negative) a stair's step on block `p` reads as its
+/// ramp on the map: `▼` one level over a ramp down's block, `▲` on a ramp up's. 0: on `level`.
+pub fn stair_offset(down: bool, p: Pos, level: i32) -> i32 {
+    p.y + i32::from(down) - level
+}
+
 /// A taken cell's glyph `k` of the way into its blink (0 as `glyph` draws it, 1 the dimmest):
 /// what marks it fades towards `TAKEN_DIM` of its brightness, an order's orange fill and the
 /// sign on it, else the sign of the stone lying there.
@@ -952,6 +969,21 @@ mod tests {
             ..on(BlockKind::Dirt, 1, false)
         });
         assert_eq!((dwarf.ch, dwarf.fg, dwarf.bg), ('☺', DWARVES[1], ORDER_BG));
+    }
+
+    /// A stair drag from the floor of level 8 (its block at 7): the first ramp down reads `▼` on
+    /// the shown level, the next ones 1, 2 levels down; a stair up from a wall of level 8 reads
+    /// `▲` there, then 1 level up. Each on the orders' orange, as a queued order.
+    #[test]
+    fn a_stair_step_shows_its_ramp_sign_and_how_far_its_level_is() {
+        let down: Vec<i32> = (0..3)
+            .map(|i| stair_offset(true, Pos::new(3 + i, 7 - i, 5), 8))
+            .collect();
+        assert_eq!(down, [0, -1, -2]);
+        assert_eq!(stair_offset(false, Pos::new(3, 8, 5), 8), 0);
+        assert_eq!(stair_offset(false, Pos::new(4, 9, 5), 8), 1);
+        assert_eq!((stair_step(true).ch, stair_step(false).ch), ('▼', '▲'));
+        assert_eq!(stair_step(true).bg, AREA_ORDER[0]);
     }
 
     #[test]

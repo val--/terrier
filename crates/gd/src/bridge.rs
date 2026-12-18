@@ -16,9 +16,9 @@ use terrier_sim::path::standing_position;
 use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
-    HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderKind, Pace, Pos, SLEEP_FULL,
-    START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World, tree_height,
-    tree_variant,
+    HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind, Pace, Pos,
+    SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World,
+    tree_height, tree_variant,
 };
 
 use crate::dig_check::DigCheckCache;
@@ -26,7 +26,7 @@ use crate::hit;
 use crate::mesher::{RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
 use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter};
 use crate::slice;
-use crate::tool::{TURN, Tool, default_rise, next_rise};
+use crate::tool::{TURN, Tool, default_rise, next_rise, straight_stair};
 use crate::{dict, dir_vector, floor_centre, ramp_vector, to_v3i};
 
 /// At most this many ticks per frame; a longer stall drops time instead of bursting.
@@ -62,6 +62,8 @@ pub struct TerrierSim {
     /// proposed there. Kept while the cursor stays on that block and the sim accepts it, so the
     /// preview does not turn under a still cursor as dwarves walk; R turns it (`turn_ramp`).
     ramp_choice: Option<(Pos, Tool, Dir)>,
+    /// The stair tool lays out stairs going up (R), else down.
+    stair_up: bool,
     base: Base<Node>,
 }
 
@@ -81,6 +83,7 @@ impl INode for TerrierSim {
             tool: Tool::Dig,
             needs: true,
             ramp_choice: None,
+            stair_up: false,
             base,
         };
         this.reset_view_state();
@@ -208,6 +211,7 @@ impl TerrierSim {
             (Tool::RampUp, Some(d)) => OrderKind::RampUp(d),
             (Tool::RampDown, Some(d)) => OrderKind::RampDown(d),
             (Tool::Stockpile, _) => return GString::from("drag to lay out a stockpile"),
+            (Tool::Stair, _) => return GString::from("drag along the stair to carve"),
             (_, None) => return GString::from("no direction for the ramp"),
         };
         self.give(self.tool.target(Pos::new(block.x, block.y, block.z)), kind)
@@ -291,6 +295,81 @@ impl TerrierSim {
             ("high", high.to_variant()),
             ("text", text.to_variant()),
         ])
+    }
+
+    /// The stair tool's drag, from the block picked at its start to the one picked at its end: a
+    /// stair (`stair`): a ramp on each step in turn, up to the first the sim refuses
+    /// (`Sim::order_stair`: a click's rules, but a step out of reach now is taken when the steps
+    /// before it make it reachable). `{ok, text}`: whether any step was ordered, and the HUD's
+    /// line (when none was, "Can't carve a stair: " and why, as a click on the start would say).
+    #[func]
+    fn order_stair(&mut self, from: Vector3i, to: Vector3i) -> VarDictionary {
+        let Some(steps) = self.stair(from, to) else {
+            return dict(&[("ok", false.to_variant()), ("text", "".to_variant())]);
+        };
+        let tried = self.sim.order_stair(&steps);
+        let text = match &tried[..] {
+            [(_, Err(e))] => format!("Can't {}: {e}", self.tool.verb()),
+            _ => format!(
+                "{} ordered: {}",
+                self.stair_name(),
+                stair_text(&steps, &tried)
+            ),
+        };
+        let ok = tried[0].1.is_ok();
+        if ok {
+            self.dig_check.invalidate();
+        }
+        dict(&[("ok", ok.to_variant()), ("text", text.to_variant())])
+    }
+
+    /// The stair tool's drag under way: what `order_stair` would give, on a copy of the sim. For
+    /// the drag's preview, `{given, steps, rises, down, stop, stop_rise, text}`: how many steps
+    /// would be ordered, their blocks and the way each one's ramp rises, whether the stair goes
+    /// down, the step where it stops and its ramp's way (only when it stops), and the HUD's line,
+    /// "Stair down: 6 steps, to level 4" or "Stair down: 2 of 6 steps, to level 6; stair stops:
+    /// open air at level 5". The level a stair goes to is the one its last ramp leads to: that
+    /// ramp's own going down, the one over it going up.
+    #[func]
+    fn check_stair(&self, from: Vector3i, to: Vector3i) -> VarDictionary {
+        let Some(steps) = self.stair(from, to) else {
+            return dict(&[("given", 0.to_variant()), ("text", "".to_variant())]);
+        };
+        let tried = self.sim.clone().order_stair(&steps);
+        let rise = |i: usize| steps[i].1.ramp().map_or(Vector3i::ZERO, dir_vector);
+        let ordered = tried.iter().take_while(|(_, r)| r.is_ok()).count();
+        let blocks: Array<Vector3i> = steps[..ordered].iter().map(|&(p, _)| to_v3i(p)).collect();
+        let rises: Array<Vector3i> = (0..ordered).map(rise).collect();
+        let text = format!("{}: {}", self.stair_name(), stair_text(&steps, &tried));
+        let mut d = dict(&[
+            ("given", (ordered as i64).to_variant()),
+            ("steps", blocks.to_variant()),
+            ("rises", rises.to_variant()),
+            ("down", (!self.stair_up).to_variant()),
+            ("text", text.to_variant()),
+        ]);
+        if let Some(&(p, Err(_))) = tried.last() {
+            d.set("stop", to_v3i(p));
+            d.set("stop_rise", rise(ordered));
+        }
+        d
+    }
+
+    /// R with the stair tool: its stairs go up instead of down, or back. The new way, true for up.
+    #[func]
+    fn turn_stair(&mut self) -> bool {
+        self.stair_up = !self.stair_up;
+        self.stair_up
+    }
+
+    /// "Stair down" or "Stair up": the stair tool's name for the way its stairs go now (R).
+    #[func]
+    fn stair_name(&self) -> GString {
+        GString::from(if self.stair_up {
+            "Stair up"
+        } else {
+            "Stair down"
+        })
     }
 
     /// Blocks with an order, queued or in progress.
@@ -427,7 +506,8 @@ impl TerrierSim {
 
     /// Per tool, in key order: `{name, verb, ramp, drag}`; the verb completes "Can't ...", `ramp`
     /// is "down" or "up" for the ramp tools, empty for the others; `drag` is what a drag does
-    /// (`Tool::drag`): "orders" (`order_area`), "stockpile" (`stockpile`) or "" (none).
+    /// (`Tool::drag`): "orders" (`order_area`), "stockpile" (`stockpile`) or "stair"
+    /// (`order_stair`).
     #[func]
     fn tool_info() -> Array<VarDictionary> {
         Tool::ALL
@@ -436,7 +516,7 @@ impl TerrierSim {
                 let ramp = match t {
                     Tool::RampDown => "down",
                     Tool::RampUp => "up",
-                    Tool::Dig | Tool::DigDown | Tool::Stockpile | Tool::Fell => "",
+                    Tool::Dig | Tool::DigDown | Tool::Stockpile | Tool::Fell | Tool::Stair => "",
                 };
                 dict(&[
                     ("name", t.name().to_variant()),
@@ -874,6 +954,15 @@ impl TerrierSim {
         Some((kind, targets))
     }
 
+    /// The stair tool's stair for a drag from `from` to `to` (`tool::straight_stair`, going the
+    /// way R set): each step's block and ramp order. `None` for another tool and for a click.
+    fn stair(&self, from: Vector3i, to: Vector3i) -> Option<Vec<(Pos, OrderKind)>> {
+        if self.tool != Tool::Stair {
+            return None;
+        }
+        straight_stair(self.stair_up, to_pos(from), to_pos(to))
+    }
+
     /// What the current tool would do on `block`: the direction of the ramp a ramp tool would
     /// carve (`None` for the other tools), and whether it can, or why not. An order is checked
     /// by the sim (`check_order`); the stockpile tool on the cell on `block`, where a drag would
@@ -883,6 +972,17 @@ impl TerrierSim {
     /// default among all four, for the reason.
     pub fn tool_order(&mut self, block: Pos) -> (Option<Dir>, Result<(), String>) {
         let tool = self.tool;
+        if tool == Tool::Stair {
+            // Where a stair can start: its first ramp, the way it goes, facing any way.
+            let up = self.stair_up;
+            let ramp = |d| match up {
+                true => OrderKind::RampUp(d),
+                false => OrderKind::RampDown(d),
+            };
+            let checks: Vec<_> = TURN.map(|d| self.check_order(block, ramp(d))).into();
+            let check = checks.iter().find(|c| c.is_ok()).unwrap_or(&checks[0]);
+            return (None, check.map_err(|e| e.to_string()));
+        }
         let Some(kind) = tool.order(Dir::PlusX) else {
             let check = self.stockpile_check(block.up());
             return (None, check.map_err(|e| e.to_string()));
@@ -1159,6 +1259,38 @@ fn fall_direction(world: &World, base: Pos, height: i32, away: [f32; 2]) -> Opti
         })
     };
     sides[..3].iter().copied().find(|&d| open(d))
+}
+
+fn to_pos(v: Vector3i) -> Pos {
+    Pos::new(v.x, v.y, v.z)
+}
+
+/// A stair, `steps`, `tried` as `Sim::order_stair` gives: "6 steps, to level 4", or how many of
+/// them and why it stops, "2 of 6 steps, to level 6; stair stops: open air at level 5".
+fn stair_text(steps: &[(Pos, OrderKind)], tried: &[(Pos, Result<OrderId, DigError>)]) -> String {
+    let given = tried.iter().filter(|(_, r)| r.is_ok()).count();
+    let steps_n = steps.len();
+    let mut text = match steps[..given].last() {
+        None => "nothing to carve".to_owned(),
+        Some(&(last, kind)) => {
+            let to = last.y + i32::from(matches!(kind, OrderKind::RampUp(_)));
+            let count = if given == steps_n {
+                format!("{given} step{}", if given == 1 { "" } else { "s" })
+            } else {
+                format!("{given} of {steps_n} steps")
+            };
+            format!("{count}, to level {to}")
+        }
+    };
+    if let Some(&(p, Err(e))) = tried.last() {
+        let why = match e {
+            DigError::NotSolid => "open air".to_owned(),
+            DigError::NoSupport | DigError::CavernBelow => "open air below".to_owned(),
+            e => e.to_string(),
+        };
+        text += &format!("; stair stops: {why} at level {}", p.y);
+    }
+    text
 }
 
 /// The horizontal direction of a unit vector, if it is one.

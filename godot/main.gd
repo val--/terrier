@@ -3,10 +3,11 @@ extends Node3D
 ## screen (TerrierView in 3D, TerrierSlice on the 2D map), places props, shows feedback.
 ## Tab switches views; the simulation ticks the same way in both. Logic lives in Rust.
 ## Both views show one level (TerrierSim.view_level): the map always, the 3D view in level mode
-## (L), where everything above it is cut away. Keys 1 to 6 pick the tool, for both views: five
-## orders, given by a click (the two digs and the felling also over a rectangle, by dragging), and
-## the stockpile, laid out by dragging a rectangle (a drag that starts on a stockpile cell takes
-## cells out). R turns the ramp a ramp tool would carve.
+## (L), where everything above it is cut away. Keys 1 to 7 pick the tool, for both views: five
+## orders, given by a click (the two digs and the felling also over a rectangle, by dragging), the
+## stockpile, laid out by dragging a rectangle (a drag that starts on a stockpile cell takes
+## cells out), and the stair, a line of ramps down (or up) along a drag. R turns the ramp a ramp
+## tool would carve, and the stair tool's stairs up or down. Key 8 is kept for a spiral stair.
 ## F5 (or `--cut-style=B|A|current`) picks how the cut is drawn (TerrierView.set_cut_style; B by
 ## default); in A and B the level line also says where the level is against the surface at the
 ## view centre, with a gauge.
@@ -26,8 +27,8 @@ const NOPE_COLOR := Color(0.6, 0.7, 0.85, 0.22)
 const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
-const HELP_3D := "Left click: use the tool (1, 4, 5, 6: drag for an area)   1-6: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F5: cut style   F8: ghost terrain"
-const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5, 6: drag for an area)   1-6: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend"
+const HELP_3D := "Left click: use the tool (1, 4, 5, 6: drag for an area, 7 a stair)   1-7: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F5: cut style   F8: ghost terrain"
+const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5, 6: drag for an area, 7 a stair)   1-7: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend"
 ## The map-first layout's third help line, for the 3D view.
 const HELP_INSET := "\n3D view, to look only: {V}: small / split / hidden   pointer over it: wheel or +/- zoom, {Q} / {E} rotate, middle drag pan (the map follows)   F8: ghost terrain"
 ## inset_size's states, in V's order: the small inset, the split, hidden.
@@ -109,6 +110,11 @@ const DRAG_EDGE := Color(1, 0.36, 0, 0.95)
 ## refused hover.
 const DRAG_NOTHING_FILL := Color(0.6, 0.7, 0.85, 0.1)
 const DRAG_NOTHING_EDGE := Color(0.6, 0.7, 0.85, 0.95)
+## The stair tool's drag in 3D: the wedges of the stair it would order, in the drag's orange, and of
+## the step it stops on, grey-blue; seen through the terrain (the steps under the level's floor
+## too: _show_stair_3d).
+const STAIR_FILL := Color(1, 0.36, 0, 0.5)
+const STAIR_STOP := Color(0.6, 0.7, 0.85, 0.5)
 
 @onready var sim: TerrierSim = $Sim
 @onready var world: TerrierView = $World
@@ -227,10 +233,15 @@ var inset_view: SubViewport
 var _inset_camera: Camera3D
 ## By label, the [text, width] _fit last fitted it to.
 var _fitted := {}
-## The drag under way (stockpile or dig tool): the pick where it started, with `at` its screen
-## position, in 3D `on_top`, `plane_y` and `inward` (_press_plane) and, for a dig tool, `area`
-## (_check_area); empty when there is none.
+## The drag under way (stockpile, dig or stair tool): the pick where it started, with `at` its
+## screen position, in 3D `on_top`, `plane_y` and `inward` (_press_plane) and, for a dig tool,
+## `area` (_check_area; the stair tool's stair there); empty when there is none.
 var _drag := {}
+## The stair tool's drag in 3D: the stair's wedges (_show_stair_3d), their materials (STAIR_FILL,
+## STAIR_STOP) and what they were built for.
+var _stair_preview: Node3D
+var _stair_materials: Array[StandardMaterial3D] = []
+var _stair_key := []
 
 
 func _ready() -> void:
@@ -316,6 +327,15 @@ func _ready() -> void:
 	drag_material.set_shader_parameter("edge", DRAG_EDGE)
 	drag_material.set_shader_parameter("half_size", _drag_box.size / 2.0)
 	_drag_box.material = drag_material
+	for tint in [STAIR_FILL, STAIR_STOP]:
+		var see := StandardMaterial3D.new()
+		see.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		see.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		see.no_depth_test = true
+		see.albedo_color = tint
+		_stair_materials.append(see)
+	_stair_preview = Node3D.new()
+	add_child(_stair_preview)
 	_pebbles = MultiMeshInstance3D.new()
 	_pebbles.multimesh = MultiMesh.new()
 	_pebbles.multimesh.transform_format = MultiMesh.TRANSFORM_3D
@@ -536,7 +556,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		# position and come first: on an AZERTY layout the key of tool 6 types "-". There, the key
 		# left of "=" (the "-" position) zooms out instead.
 		var zoom := 0
-		var tool_key: bool = event.physical_keycode >= KEY_1 and event.physical_keycode <= KEY_6
+		# 8 is kept for a spiral stair tool: never a zoom either.
+		var tool_key: bool = event.physical_keycode >= KEY_1 and event.physical_keycode <= KEY_8
 		if not tool_key:
 			match event.keycode:
 				KEY_PLUS, KEY_EQUAL, KEY_KP_ADD: zoom = 1
@@ -571,7 +592,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F8 when not event.echo:
 				set_ghost_terrain(not ghost_terrain)
 				_say("Ghost terrain above the level cut: %s" % ("on (outdoors only)" if ghost_terrain else "off"), true)
-			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6 when not event.echo:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7 when not event.echo:
 				set_tool(event.physical_keycode - KEY_1)
 			KEY_R when not event.echo:
 				turn_ramp()
@@ -1066,16 +1087,23 @@ func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
 	node.position.y = (top + bottom) / 2.0
 
 
-## Picks the tool (0 to 5, keys 1 to 6), for both views.
+## Picks the tool (0 to 6, keys 1 to 7), for both views.
 func set_tool(index: int) -> void:
 	sim.set_tool(index)
 	_drag = {}
 	_update_tool_hud()
-	_say("Tool: %s" % _tools[sim.tool()].name, true)
+	_say("Tool: %s" % _tool_name(sim.tool()), true)
 
 
-## R: a ramp tool's ramp on the hovered block turns to the next direction the sim accepts there.
+## R: a ramp tool's ramp on the hovered block turns to the next direction the sim accepts there;
+## the stair tool's stairs go up instead of down, or back (also while dragging one).
 func turn_ramp() -> void:
+	if _tools[sim.tool()].drag == "stair":
+		sim.turn_stair()
+		_drag.erase("area")  # asked again for the other way
+		_update_tool_hud()
+		_say("Tool: %s" % sim.stair_name(), true)
+		return
 	if _tools[sim.tool()].ramp.is_empty() or not hover.get("hit", false):
 		return
 	if not sim.turn_ramp():
@@ -1102,8 +1130,8 @@ func order_dig_at(screen_pos: Vector2) -> void:
 		_refused_flash = 0.6
 
 
-## The stockpile and dig tools: a drag starts on the block under a screen position (also used by
-## debug_shots.gd).
+## The stockpile, dig and stair tools: a drag starts on the block under a screen position (also
+## used by debug_shots.gd).
 func start_drag(screen_pos: Vector2) -> void:
 	_update_hover(screen_pos)
 	_drag = hover.duplicate() if hover.hit else {}
@@ -1115,19 +1143,24 @@ func start_drag(screen_pos: Vector2) -> void:
 
 ## The drag ends over a screen position (where it started when nothing is there). The stockpile
 ## tool lays out or takes out the rectangle between (TerrierSim.stockpile). A dig tool gives its
-## order over it (TerrierSim.order_area), or, ending on the block it started on, the click's
-## order there (order_dig_at, as pressed).
+## order over it (TerrierSim.order_area), the stair tool a stair along it (TerrierSim.order_stair),
+## or, ending on the block it started on, the click's order there (order_dig_at, as pressed).
 func end_drag(screen_pos: Vector2) -> void:
 	_update_hover(screen_pos)
 	var from: Vector3i = _drag.block
 	var to := _drag_end(screen_pos)
 	var at: Vector2 = _drag.at
 	_drag = {}
-	var orders: bool = _tools[sim.tool()].drag == "orders"
+	var kind: String = _tools[sim.tool()].drag
+	var orders: bool = kind != "stockpile"
 	if orders and to == from:
 		order_dig_at(at)
 		return
-	var done: Dictionary = sim.order_area(from, to) if orders else sim.stockpile(from, to)
+	var done: Dictionary
+	match kind:
+		"stair": done = sim.order_stair(from, to)
+		"orders": done = sim.order_area(from, to)
+		_: done = sim.stockpile(from, to)
 	_say(done.text, done.ok)
 	if not done.ok:
 		_refused_flash = 0.6
@@ -1177,12 +1210,13 @@ func _press_plane(screen_pos: Vector2) -> Dictionary:
 		"inward": -Vector3(n) * 0.01}
 
 
-## What a dig tool's drag under way would order up to `to` (TerrierSim.check_area), asked again
-## only when the rectangle changes.
+## What a dig tool's drag under way would order up to `to` (TerrierSim.check_area; the stair's:
+## TerrierSim.check_stair), asked again only when its end changes.
 func _check_area(to: Vector3i) -> Dictionary:
 	if not _drag.has("area") or _drag.checked_to != to:
 		_drag.checked_to = to
-		_drag.area = sim.check_area(_drag.block, to)
+		var stair: bool = _tools[sim.tool()].drag == "stair"
+		_drag.area = sim.check_stair(_drag.block, to) if stair else sim.check_area(_drag.block, to)
 	return _drag.area
 
 
@@ -1206,10 +1240,13 @@ func _update_hover(screen_pos: Vector2) -> void:
 	# out. A dig tool's, once it leaves the block it started on (until then the hover is the
 	# click's): orange, as the orders it gives (in 3D a translucent box with a strong edge), and
 	# only around the blocks its order would take (_check_area), the HUD saying its size and how
-	# many; when none would, the whole rectangle veiled on the map, grey-blue in 3D.
+	# many; when none would, the whole rectangle veiled on the map, grey-blue in 3D. The stair tool's,
+	# once it leaves its block, the stair it would order (_check_area): each step on the map,
+	# translucent wedges in 3D, the HUD saying how many and where it stops.
 	var orders: bool = _tools[sim.tool()].drag == "orders"
+	var stair: bool = _tools[sim.tool()].drag == "stair"
 	var to: Vector3i = Vector3i.ZERO if _drag.is_empty() else _drag_end(screen_pos)
-	var dragging: bool = not _drag.is_empty() and (not orders or to != _drag.block)
+	var dragging: bool = not _drag.is_empty() and (not (orders or stair) or to != _drag.block)
 	var look: String = "orders" if orders else ("remove" if dragging and sim.stockpile_at(_drag.block) else "add")
 	var area_color: Color = NOPE_COLOR if look == "remove" else OK_COLOR
 	var low: Vector3i = _drag.get("block", Vector3i.ZERO)
@@ -1222,13 +1259,23 @@ func _update_hover(screen_pos: Vector2) -> void:
 			high = area.high
 		else:
 			look = "nothing"
+	var steps := {}
+	if dragging and stair:
+		steps = _check_area(to)
+		_say(steps.text, steps.given > 0)
+	_show_stair_3d(steps)
 	if view_2d:
 		# A ramp tool previews the ramp it would carve as a wedge, rising the way it would.
 		slice.set_highlight(hover.hit and not dragging, hover.get("cell", Vector2i.ZERO), color, rise)
-		slice.set_area(dragging, Vector2i(low.x, low.z), Vector2i(high.x, high.z), look)
+		slice.set_area(dragging and not stair, Vector2i(low.x, low.z), Vector2i(high.x, high.z), look)
+		slice.set_stair(dragging and stair, steps)
 		if not _inset_on():
 			return
 		# The inset shows the same hover and drag as 3D does, below.
+	if dragging and stair:
+		highlight.visible = false
+		world.set_ramp_preview(false, Vector3i.ZERO, Vector3i.ZERO)
+		return
 	if dragging:
 		_show_drag_3d(low, high, area_color, orders, look == "nothing")
 		return
@@ -1278,6 +1325,31 @@ func _show_drag_3d(from: Vector3i, to: Vector3i, tint: Color, blocks: bool, noth
 		highlight.scale.x = (high.x - low.x + margin.x) / box.size.x
 		highlight.scale.z = (high.z - low.z + margin.z) / box.size.z
 		_fit_under_cut(highlight, from)
+
+
+## The stair tool's drag in 3D: a wedge over each step of `stair` (TerrierSim.check_stair; empty:
+## none) as its ramp will be, in STAIR_FILL, and over the step it stops on in STAIR_STOP, cut by
+## the level cut like the hover's but drawn over the terrain, so the steps under the level's floor
+## show. Rebuilt when the stair, the cut or the level change.
+func _show_stair_3d(stair: Dictionary) -> void:
+	var key := [stair.get("steps", []), stair.get("rises", []), stair.get("stop"), _level_cut(),
+		sim.view_level()]
+	if key == _stair_key:
+		return
+	_stair_key = key
+	for child in _stair_preview.get_children():
+		child.queue_free()
+	var blocks: Array = stair.get("steps", []).duplicate()
+	var rises: Array = stair.get("rises", []).duplicate()
+	if stair.has("stop"):
+		blocks.append(stair.stop)
+		rises.append(stair.stop_rise)
+	for i in blocks.size():
+		var wedge := MeshInstance3D.new()
+		wedge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var stop: bool = stair.has("stop") and i == blocks.size() - 1
+		wedge.mesh = _wedge_for(blocks[i], rises[i], _stair_materials[1 if stop else 0])
+		_stair_preview.add_child(wedge)
 
 
 ## The hover's wedge (_wedge_for in the highlight's material), kept while nothing it depends on
@@ -1550,12 +1622,17 @@ func _build_tool_hud() -> void:
 	for i in _tools.size():
 		var cell := PanelContainer.new()
 		var label := Label.new()
-		label.text = "%d  %s" % [i + 1, _tools[i].name]
+		label.text = "%d  %s" % [i + 1, _tool_name(i)]
 		label.add_theme_font_size_override("font_size", 15)
 		label.add_theme_color_override("font_outline_color", Color(0.13, 0.17, 0.22, 0.85))
 		cell.add_child(label)
 		tools.add_child(cell)
 	_update_tool_hud()
+
+
+## A tool's name on the tool bar and in messages: the stair tool's says which way it goes.
+func _tool_name(i: int) -> String:
+	return sim.stair_name() if _tools[i].drag == "stair" else _tools[i].name
 
 
 func _update_tool_hud() -> void:
@@ -1565,12 +1642,14 @@ func _update_tool_hud() -> void:
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color(1, 0.86, 0.3, 0.85) if on else Color(0.1, 0.12, 0.16, 0.45)
 		style.set_corner_radius_all(4)
-		style.content_margin_left = 8
-		style.content_margin_right = 8
+		# Narrow enough for seven tools in the map half of the split at 1280 px wide.
+		style.content_margin_left = 5
+		style.content_margin_right = 5
 		style.content_margin_top = 2
 		style.content_margin_bottom = 2
 		cell.add_theme_stylebox_override("panel", style)
 		var label: Label = cell.get_child(0)
+		label.text = "%d  %s" % [i + 1, _tool_name(i)]
 		label.add_theme_color_override("font_color", Color("1d232c") if on else Color("f4f1ea"))
 		label.add_theme_constant_override("outline_size", 0 if on else 5)
 
