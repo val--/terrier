@@ -103,7 +103,7 @@ one); K hides it and shows it again.
 
 | Sign | Meaning |
 |---|---|
-| `#` | a wall: a block cut by the level, grey for rock, brown for dirt, on a dark tint of its colour |
+| `#` | a wall: a block cut by the level, grey for rock, brown for dirt, on a dark tint of its colour; the tint lighter when dug-out space lies just over it (`slice::open_above`: known air under cover, a tunnel or room, or a ramp cut in with full blocks on two facing sides, a stair's step), so a tunnel or stair one level up shows through from below. Natural ramps in a one-block notch read the same (5 cells in the seed-42 world) |
 | `.` | floor on this level (the ground one level down, which a dwarf walks on): brown dirt, grey rock, in full colour on a faint fill of the same colour. Lower ground (2 or more levels down) keeps the sign on the plain near-black background: 45% of full colour 2 levels down, then 20% darker per level, down to 20% |
 | `,` | grass floor, green, filled like the other floors |
 | `▲` | a ramp on this level, going up to the next; on the floor's faint fill |
@@ -116,6 +116,7 @@ one); K hides it and shows it again.
 | `=` | logs lying there, from a felled tree, in a warm brown; counted and carried as stones are |
 | blank, black | unknown to the colony |
 | orange background | a queued order on the block the cell shows; its glyph stays on top (blank on a block still unknown, ordered by a drag into the rock). A tree ordered felled: its `♣` (its `○` on the levels above), dark, on the same orange |
+| dim orange, `-2` | a queued order given from another level, up to 4 levels up or down (`slice::ORDER_REACH`), on a column showing none of its own: the orders' orange dimmed as anything that far below is, a ramp order's `▼` or `▲` (else the cell's sign), and a small `-2` or `+1` for the level it is given from (`slice::order_offset`: a dig's, a ramp up's and a felling's own level, one over the block for a dig down and a ramp down); the nearest one per column, the higher on a tie |
 | blinking | a target a dwarf has taken and walks to: the orange cell of the block he goes to dig or the tree he goes to fell, or the `▪` / `=` of the item he goes to haul. It fades to 45 % of its brightness and back, a smooth pulse once a second in the lively look, on and dim every 1.4 s in the plain one, every such cell in phase; it stops when he starts digging (the hit flash takes over), picks the item up, or drops the task. The stockpile place a hauler is bound for does not blink |
 | mauve background | a stockpile cell on this level (its floor sign, or its stack's `▪` and count, on top); stockpile cells further down are not marked |
 
@@ -488,7 +489,11 @@ to level 4", or "Stair down: 2 of 6 steps, to level 6; stair stops: open air at 
 level a stair goes to: its last ramp's for a stair down, the one over it for a stair up). On
 the map each step shows its `▼` or `▲`, dark on the orders' orange, with a small `-1`, `-2`
 (`+1`... going up) for how many levels from the shown one it reads as that sign
-(`slice::stair_offset`); the step it stops on is veiled with a `×`. In 3D (and the map-first
+(`slice::stair_offset`); the step it stops on is veiled with a `×`. Once ordered, the steps off
+the shown level stay on the map, dimmed, with the same offsets (the orange row above, up to 4
+levels away). Dug, underground, each step shows from the level below: a light grey-blue outline on
+the 3D cut's caps under it (`mesher::build_open_above`, the same `slice::open_above` as the map's
+lighter wall), so the way up reads as one path. In 3D (and the map-first
 inset) a translucent orange wedge lies over each step as its ramp will be, drawn over the
 terrain so the steps under the level's floor show, and a grey-blue one over the step it stops on;
 like the hover's, the level cut cuts the steps above the shown level away. On release the HUD

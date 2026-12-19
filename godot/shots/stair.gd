@@ -15,7 +15,9 @@ extends RefCounted
 ## is a ramp facing the start): in 3D, the level cut at the stair's bottom (61a) and its top
 ## (61b); then a dig down ordered on the meadow past the top makes the dwarf walk up from the
 ## bottom: caught mid-stair, time stopped, at his level in 3D and on the map (61c, 61d); fails
-## unless he walks up it.
+## unless he walks up it with his feet on the ramp's slope. The map (59a) shows the queued steps
+## below the level dimmed with their offset; underground (60a, 61a, 61c, the maps) the step above
+## shows through as an outline on the caps, a lighter wall on the map.
 
 const ShotKit := preload("res://shots/kit.gd")
 const FAST := 4.0
@@ -163,7 +165,8 @@ func _preview_up() -> bool:
 		return kit.fail("stair shots: the up stair's end column is not in sight in 3D")
 	kit.hover(b.screen)
 	await kit.seconds(0.4)
-	print("stair_up_preview_3d say='%s' wedges=%d" % [main.message.text,
+	# Not 58b's drag: this one ends on the furthest column in sight, so it has fewer steps.
+	print("stair_up_preview_3d to=%s say='%s' wedges=%d" % [b.block, main.message.text,
 		main._stair_preview.get_child_count()])
 	await kit.shot("58c_stair_up_drag_3d")
 	return await _drop(KEY_7, b.screen, "58c") and await _stair_way("Stair down")
@@ -271,7 +274,14 @@ func _walk_up(down: Dictionary) -> bool:
 		await kit.node.get_tree().process_frame
 	Engine.time_scale = 0.0
 	var at: Vector3i = main.sim.dwarf_cell(0)
-	print("stair_walking from=%s at=%s" % [from, at])
+	# His feet on the stair's slope where he is shown (not over or under it).
+	var feet: Vector3 = main.sim.dwarf_position(0)
+	var ground: float = main.sim.ground_height(feet.x, feet.z, feet.y)
+	var move: Dictionary = main.sim.dwarf_move(0)
+	print("stair_walking from=%s at=%s feet=%s ground=%.3f move=%s progress=%.2f" % [from, at,
+		feet, ground, move.kind, move.progress])
+	if absf(feet.y - ground) > 0.02:
+		return kit.fail("stair shots: his feet are %.2f off the stair's slope" % (feet.y - ground))
 	await _at_level(at, "61c_stair_walk_up_3d", "61d_stair_walk_up_map")
 	Engine.time_scale = 1.0
 	await kit.seconds(0.2)

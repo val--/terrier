@@ -31,11 +31,12 @@ use godot::classes::{
 };
 use godot::prelude::*;
 use terrier_sim::sim::world_after;
-use terrier_sim::{ChunkPos, Dir, OrderKind, Pos, World};
+use terrier_sim::{ChunkPos, Dir, Known, OrderKind, Pos, World};
 
 use crate::bridge::TerrierSim;
 use crate::cut_style::{self, CutStyle};
 use crate::mesher::{self, CUT_HEIGHT, TreeClip};
+use crate::slice;
 use crate::{dict, pick_dict, to_v3i};
 
 /// The chunk material in level mode: `StandardMaterial3D` with sRGB vertex colours and roughness
@@ -246,7 +247,7 @@ impl TerrierView {
         let (mut cut_usec, mut caps) = (-1, 0);
         if wanted_cut != self.shown_cut {
             let start = Instant::now();
-            caps = self.show_cut(world, wanted_cut);
+            caps = self.show_cut(world, bridge.sim().known(), wanted_cut);
             cut_usec = start.elapsed().as_micros() as i64;
         }
         dict(&[
@@ -429,7 +430,7 @@ impl TerrierView {
     }
 
     /// Shows `cut` (see `shown_cut`) of `world`; returns the number of caps.
-    fn show_cut(&mut self, world: &World, cut: Option<Cut>) -> i64 {
+    fn show_cut(&mut self, world: &World, known: &Known, cut: Option<Cut>) -> i64 {
         if cut.is_some() != self.shown_cut.is_some() {
             let material = self.override_material();
             for node in self.chunk_nodes.values_mut() {
@@ -460,6 +461,8 @@ impl TerrierView {
             .filter(|c| c[3] == 1.0)
             .count() as i64;
         data.append(mesher::build_ramp_walls(world, level));
+        let open = |x, z| slice::open_above(world, known, level, x, z);
+        data.append(mesher::build_open_above(world, level, open));
         let material: Gd<Material> = if style == CutStyle::Current {
             self.material.clone().upcast()
         } else {

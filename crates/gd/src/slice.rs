@@ -14,8 +14,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use terrier_sim::{
-    Activity, BlockKind, CROWN_LEVELS, Dwarf, ItemKind, Known, ObjectKind, Pos, Sim, Why, World,
-    tree_height,
+    Activity, BlockKind, CROWN_LEVELS, Dwarf, ItemKind, Known, ObjectKind, OrderKind, Pos, Sim,
+    Why, World, tree_height,
 };
 
 /// Map units per cell.
@@ -82,6 +82,13 @@ pub const AREA_ADD: [Rgb; 2] = [STOCKPILE_BG, [214, 160, 240]];
 pub const AREA_REMOVE: [Rgb; 2] = [[8, 6, 10], [150, 132, 158]];
 /// A dig tool's drag on the map: the queued orders' orange and a light orange edge.
 pub const AREA_ORDER: [Rgb; 2] = [ORDER_BG, [255, 196, 120]];
+/// A wall with dug-out space just over it, under cover (`open_above`): its dark tint this much
+/// lighter, faint, so a tunnel or stair one level up shows through from below.
+const OPEN_ABOVE_LIFT: f32 = 1.6;
+/// How many levels up or down the map still shows a queued order off the shown level
+/// (`off_level_orders`), with its level offset: as far as things below dim (`thing_share`, down
+/// to `THING_MIN` 4 levels down), so each offset has its own shade.
+pub const ORDER_REACH: i32 = 4;
 /// A stack's count: a digit this much brighter than the items' sign (so dimmed with it below
 /// the level), on a near-black plate that reads over the sign and over any fill.
 const COUNT_LIFT: f32 = 1.4;
@@ -142,6 +149,8 @@ pub struct Cell {
     pub stockpile: bool,
     /// A ramp tool's hover preview in this colour: the block the cell shows, turned into a ramp.
     pub preview: Option<Rgb>,
+    /// The cell's wall has dug-out space just over it, under cover (`open_above`).
+    pub open_above: bool,
 }
 
 /// What a cell looks like: a character in `fg` on `bg`. A space draws nothing.
@@ -169,6 +178,8 @@ pub fn glyph(cell: Cell) -> Glyph {
         ORDER_BG
     } else if cell.stockpile {
         STOCKPILE_BG
+    } else if wall && cell.open_above {
+        scale(wall_bg(ground.kind), OPEN_ABOVE_LIFT)
     } else if wall {
         wall_bg(ground.kind)
     } else if walkable(ground) && cell.preview.is_none() {
@@ -226,6 +237,78 @@ pub fn stair_step(down: bool) -> Glyph {
 /// ramp on the map: `▼` one level over a ramp down's block, `▲` on a ramp up's. 0: on `level`.
 pub fn stair_offset(down: bool, p: Pos, level: i32) -> i32 {
     p.y + i32::from(down) - level
+}
+
+/// How many levels above `level` (below when negative) an order of `kind` on block `p` reads on
+/// the map: where it is given from. A dig's wall, a ramp up's `▲` and a tree to fell on the
+/// block's own level, a dig down's floor and a ramp down's `▼` one level over it (`stair_offset`).
+pub fn order_offset(kind: OrderKind, p: Pos, level: i32) -> i32 {
+    stair_offset(
+        matches!(kind, OrderKind::DigDown | OrderKind::RampDown(_)),
+        p,
+        level,
+    )
+}
+
+/// The queued orders, `tasks` (target and kind), the map shows on `level` though they are given
+/// from another level (`order_offset`), `ORDER_REACH` levels up or down at most: per column not
+/// showing an order of its own (`shown`, `shown_order`), the nearest one's offset (the higher on
+/// a tie) and kind.
+pub fn off_level_orders(
+    level: i32,
+    tasks: impl IntoIterator<Item = (Pos, OrderKind)>,
+    shown: &[(i32, i32)],
+) -> BTreeMap<(i32, i32), (i32, OrderKind)> {
+    let shown: BTreeSet<&(i32, i32)> = shown.iter().collect();
+    let mut off: BTreeMap<(i32, i32), (i32, OrderKind)> = BTreeMap::new();
+    for (p, kind) in tasks {
+        let offset = order_offset(kind, p, level);
+        if offset == 0 || offset.abs() > ORDER_REACH || shown.contains(&(p.x, p.z)) {
+            continue;
+        }
+        let slot = off.entry((p.x, p.z)).or_insert((offset, kind));
+        if (offset.abs(), -offset) < (slot.0.abs(), -slot.0) {
+            *slot = (offset, kind);
+        }
+    }
+    off
+}
+
+/// An order `offset` levels off the shown one (`off_level_orders`) over its cell, `under` (the
+/// cell's own glyph): on the orders' orange dimmed as something that far below is (`thing_share`),
+/// a ramp order's `▼` or `▲` (`stair_step`), else the cell's sign. Its offset is drawn beside.
+pub fn off_level_order(under: Glyph, offset: i32, kind: OrderKind) -> Glyph {
+    let share = thing_share(offset.abs(), THING_FIRST, THING_MIN);
+    let bg = scale(ORDER_BG, share);
+    match kind {
+        OrderKind::RampDown(_) | OrderKind::RampUp(_) => Glyph {
+            ch: stair_step(matches!(kind, OrderKind::RampDown(_))).ch,
+            fg: scale(AREA_ORDER[1], share),
+            bg,
+        },
+        OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => Glyph { bg, ..under },
+    }
+}
+
+/// Whether column `(x, z)` has dug-out space just over `level`, as the map and the 3D cut mark
+/// it from below: the block over the level known to the colony and either air under cover
+/// (something higher in its column: a tunnel, a room) or a ramp cut into the ground (full blocks
+/// on two sides facing each other: a stair's step), not the open air over the ground nor a
+/// hillside's ramps.
+pub fn open_above(world: &World, known: &Known, level: i32, x: i32, z: i32) -> bool {
+    let above = Pos::new(x, level + 1, z);
+    if !known.contains(above) {
+        return false;
+    }
+    let full = |dx: i32, dz: i32| world.is_full(above.offset(dx, 0, dz));
+    if world.ramp(above).is_some() {
+        (full(1, 0) && full(-1, 0)) || (full(0, 1) && full(0, -1))
+    } else {
+        world.is_air(above)
+            && world
+                .surface_level(x, z)
+                .is_some_and(|top| top > above.y + 1)
+    }
 }
 
 /// A taken cell's glyph `k` of the way into its blink (0 as `glyph` draws it, 1 the dimmest):
@@ -475,9 +558,14 @@ pub fn paint(
     let size = world.size();
     let mut cells: Vec<Cell> = (0..size.z)
         .flat_map(|z| (0..size.x).map(move |x| (x, z)))
-        .map(|(x, z)| Cell {
-            ground: ground(world, known, level, x, z),
-            ..Cell::default()
+        .map(|(x, z)| {
+            let ground = ground(world, known, level, x, z);
+            let wall = ground.is_some_and(|g| g.depth == 0 && !g.ramp);
+            Cell {
+                ground,
+                open_above: wall && open_above(world, known, level, x, z),
+                ..Cell::default()
+            }
         })
         .collect();
     for (x, z) in on_level(level, stockpile) {
@@ -984,6 +1072,103 @@ mod tests {
         assert_eq!(stair_offset(false, Pos::new(4, 9, 5), 8), 1);
         assert_eq!((stair_step(true).ch, stair_step(false).ch), ('▼', '▲'));
         assert_eq!(stair_step(true).bg, AREA_ORDER[0]);
+    }
+
+    /// A stair down queued from level 8 (its first ramp's block at 7), a dig up at 9 and one more
+    /// in the second step's column: seen from level 8, each column not showing its own order on
+    /// the level shows the nearest one dimmed with its offset (the higher on a tie), up to
+    /// `ORDER_REACH` levels away; a ramp order its `▼` or `▲`, a dig the cell's sign.
+    #[test]
+    fn orders_a_few_levels_off_show_dimmed_with_their_offset() {
+        use terrier_sim::Dir;
+        let down = OrderKind::RampDown(Dir::MinusX);
+        let mut tasks: Vec<(Pos, OrderKind)> =
+            (0..6).map(|i| (Pos::new(3 + i, 7 - i, 5), down)).collect();
+        tasks.push((Pos::new(2, 9, 5), OrderKind::Dig));
+        tasks.push((Pos::new(4, 9, 5), OrderKind::Dig));
+        let off = off_level_orders(8, tasks, &[(3, 5)]);
+        let offsets: Vec<(i32, i32)> = off.iter().map(|(&(x, _), &(k, _))| (x, k)).collect();
+        assert_eq!(offsets, [(2, 1), (4, 1), (5, -2), (6, -3), (7, -4)]);
+        assert_eq!(
+            order_offset(OrderKind::RampUp(Dir::PlusX), Pos::new(4, 9, 5), 8),
+            1
+        );
+        assert_eq!(order_offset(OrderKind::DigDown, Pos::new(4, 6, 5), 8), -1);
+        let under = glyph(on(BlockKind::Rock, 0, false));
+        let shades: Vec<u32> = (1..=ORDER_REACH)
+            .map(|k| luma(off_level_order(under, -k, down).bg))
+            .collect();
+        assert!(shades.windows(2).all(|w| w[0] > w[1]), "{shades:?}");
+        assert!(shades[0] < luma(ORDER_BG));
+        assert_eq!(off_level_order(under, -2, down).ch, '▼');
+        assert_eq!(
+            off_level_order(under, 1, OrderKind::RampUp(Dir::PlusX)).ch,
+            '▲'
+        );
+        let dig = off_level_order(under, 1, OrderKind::Dig);
+        assert_eq!((dig.ch, dig.fg), (under.ch, under.fg));
+    }
+
+    /// Rock up to level 5, all known. From below, the map marks a wall with dug-out space just
+    /// over it: a ramp cut into the ground (a stair's step), a tunnel under the rock; not the
+    /// open air over the ground, nor a ramp of a hillside (its sides not full).
+    #[test]
+    fn dug_out_space_one_level_up_shows_through_from_below() {
+        use terrier_sim::Dir;
+        let mut w = World::new(Pos::new(8, 8, 8));
+        for (x, y, z) in
+            (0..8).flat_map(|x| (0..6).flat_map(move |y| (0..8).map(move |z| (x, y, z))))
+        {
+            w.set(Pos::new(x, y, z), BlockKind::Rock);
+        }
+        // A stair's step: the next one's headroom on its low side, full blocks on z's sides.
+        for p in [Pos::new(3, 5, 3), Pos::new(2, 5, 3), Pos::new(2, 4, 3)] {
+            w.set(p, BlockKind::Air);
+        }
+        w.set_ramp(Pos::new(3, 4, 3), BlockKind::Rock, Dir::PlusX);
+        w.set(Pos::new(5, 3, 5), BlockKind::Air); // a tunnel, rock over it
+        // A hillside: two ramps side by side up from open ground at level 4.
+        for z in 6..8 {
+            for p in [Pos::new(0, 5, z), Pos::new(0, 4, z), Pos::new(1, 5, z)] {
+                w.set(p, BlockKind::Air);
+            }
+            w.set_ramp(Pos::new(1, 4, z), BlockKind::Rock, Dir::PlusX);
+        }
+        let mut known = Known::new(w.size());
+        for i in 0..8 * 8 * 8 {
+            known.insert(Pos::new(i % 8, i / 64, i / 8 % 8));
+        }
+        let open = |level, x, z| open_above(&w, &known, level, x, z);
+        assert!(open(3, 3, 3) && open(2, 5, 5));
+        assert!(!open(5, 0, 0) && !open(3, 1, 6) && !open(3, 0, 0));
+        assert!(!open_above(&w, &Known::new(w.size()), 3, 3, 3), "unknown");
+        let marked = |level| -> Vec<(usize, Rgb)> {
+            let cells = paint(&w, &known, level, []);
+            (cells.iter().enumerate())
+                .filter(|(_, g)| g.ch == '#' && g.bg != ROCK_WALL_BG)
+                .map(|(i, g)| (i, g.bg))
+                .collect()
+        };
+        let lighter = scale(ROCK_WALL_BG, OPEN_ABOVE_LIFT);
+        assert_eq!(marked(3), [(3 * 8 + 3, lighter)]);
+        assert_eq!(marked(2), [(5 * 8 + 5, lighter)]);
+    }
+
+    /// Nothing dug yet: on the seed-42 world, of the walls of every level only the 5 under a
+    /// natural ramp in a one-block notch (which reads as a stair's step) show dug-out space over
+    /// them; the open air over the ground and the hillsides' ramps none.
+    #[test]
+    fn a_new_world_has_almost_nothing_dug_out_to_show_from_below() {
+        let sim = Sim::new(42);
+        let size = sim.world().size();
+        let marked: Vec<Pos> = (0..size.y)
+            .flat_map(|y| {
+                (0..size.z).flat_map(move |z| (0..size.x).map(move |x| Pos::new(x, y, z)))
+            })
+            .filter(|p| open_above(sim.world(), sim.known(), p.y, p.x, p.z))
+            .collect();
+        assert_eq!(marked.len(), 5, "{marked:?}");
+        assert!(marked.iter().all(|p| sim.world().ramp(p.up()).is_some()));
     }
 
     #[test]
@@ -1737,14 +1922,30 @@ mod tests {
         for side in [48, 96, 128, 192, 256] {
             let size = Pos::new(side, terrier_sim::worldgen::DEFAULT_SIZE.y, side);
             let sim = Sim::with_size(42, size, 3);
-            let level = sim.dwarves()[0].pos.y;
             let rounds = 20;
+            // The dwarves' level, and the one under it: the ground they walk on, all walls with
+            // the open air over them (`open_above`'s most checks).
+            for level in [0, -1].map(|k| sim.dwarves()[0].pos.y + k) {
+                let start = std::time::Instant::now();
+                for _ in 0..rounds {
+                    std::hint::black_box(paint(sim.world(), sim.known(), level, []));
+                }
+                println!(
+                    "{side} x {side}, level {level}: {:?} per full map repaint",
+                    start.elapsed() / rounds
+                );
+            }
+            // A frame's orders off the level (`off_level_orders`): 400 stair steps down.
+            let down = OrderKind::RampDown(terrier_sim::Dir::MinusX);
+            let tasks: Vec<(Pos, OrderKind)> = (0..400)
+                .map(|i| (Pos::new(i % side, 8 - i % 8, i / side), down))
+                .collect();
             let start = std::time::Instant::now();
             for _ in 0..rounds {
-                std::hint::black_box(paint(sim.world(), sim.known(), level, []));
+                std::hint::black_box(off_level_orders(8, tasks.iter().copied(), &[]));
             }
             println!(
-                "{side} x {side}: {:?} per full map repaint",
+                "{side} x {side}: {:?} per frame for 400 orders off the level",
                 start.elapsed() / rounds
             );
         }

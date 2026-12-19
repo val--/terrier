@@ -41,6 +41,10 @@ const FONT_SIZE: i32 = 8;
 const COUNT_PLATE: [Vector2; 2] = [Vector2::new(0.21, 0.09), Vector2::new(0.45, 0.45)];
 const COUNT_AT: Vector2 = Vector2::new(0.33, 0.31);
 const COUNT_SCALE: f32 = 0.36;
+/// A stair step's level offset (`draw_offset`): larger than a count, light on a dark plate.
+const OFFSET_SCALE: f32 = 0.5;
+const OFFSET_INK: Rgb = [255, 236, 205];
+const OFFSET_PLATE: Rgb = [22, 14, 8];
 /// A label of several characters (`draw_label`): each this far left of the next, in cells.
 const LABEL_ADVANCE: f32 = 0.2;
 /// A drag's fill opacity on the map (its colours: `slice::AREA_ADD`, `AREA_REMOVE`, `AREA_ORDER`).
@@ -203,7 +207,7 @@ impl INode2D for TerrierSlice {
             thing,
             order,
             stockpile: zoned.contains(&(x, z)),
-            preview: None,
+            ..Cell::default()
         };
 
         let map = Rect2::new(
@@ -248,6 +252,13 @@ impl INode2D for TerrierSlice {
             let tree = felling.get(&(x, z)).copied();
             let g = look(cell(x, z, lying(x, z).or(tree), true), x, z);
             put(&mut rs, item, &font, origin, x, z, g);
+        }
+        // Orders given from a few levels up or down (a stair's lower steps): dimmed, with how far.
+        let tasks = (bridge.sim().tasks().iter()).map(|t| (t.target, t.kind));
+        for ((x, z), (offset, kind)) in slice::off_level_orders(level, tasks, &orders) {
+            let g = slice::off_level_order(slice::glyph(cell(x, z, None, false)), offset, kind);
+            put(&mut rs, item, &font, origin, x, z, g);
+            draw_offset(&mut rs, item, &font, origin, (x, z), offset);
         }
         for (&(x, z), &(kind, n)) in &items {
             let ordered = orders.contains(&(x, z));
@@ -319,19 +330,14 @@ impl INode2D for TerrierSlice {
         if let Some((steps, stop, down)) = self.stair.clone() {
             // Each step's ramp sign on the orders' orange, its level offset when not on this
             // level; where the stair stops, the veil and a cross.
-            let [fill, edge] = slice::AREA_ORDER;
+            let fill = slice::AREA_ORDER[0];
             for p in steps {
                 let r = cell_rect(p.x, p.z);
                 rs.canvas_item_add_rect(item, r, color(fill).with_alpha(AREA_ALPHA));
                 let g = slice::stair_step(down);
                 draw_glyph(item, &font, origin, p.x, p.z, g);
                 let offset = slice::stair_offset(down, p, level);
-                if offset != 0 {
-                    let digit = char::from_digit(offset.unsigned_abs(), 10).unwrap_or('+');
-                    let label = [if offset < 0 { '-' } else { '+' }, digit];
-                    let colours = (edge, slice::count_colors(edge).1);
-                    draw_label(&mut rs, item, &font, origin, (p.x, p.z), &label, colours);
-                }
+                draw_offset(&mut rs, item, &font, origin, (p.x, p.z), offset);
             }
             if let Some(p) = stop {
                 let [veil, rim] = slice::AREA_REMOVE;
@@ -628,7 +634,7 @@ impl TerrierSlice {
                         thing: Some(Thing::Dwarf(i)),
                         order: orders.contains(&(p.x, p.z)),
                         stockpile: zoned.contains(&(p.x, p.z)),
-                        preview: None,
+                        ..Cell::default()
                     })
                 };
                 let (a, b) = (glyph(from), glyph(to));
@@ -853,11 +859,41 @@ fn draw_count(
         (x, z),
         &[ch],
         slice::count_colors(fg),
+        COUNT_SCALE,
+    );
+}
+
+/// An order's level offset, `-2` or `+1`, on its cell (`draw_label`), pale on a dark plate so it
+/// reads on the dimmed orange and on the dark map alike; nothing for 0 (on the shown level).
+fn draw_offset(
+    rs: &mut Gd<RenderingServer>,
+    item: Rid,
+    font: &Gd<Font>,
+    origin: Vector2,
+    at: (i32, i32),
+    offset: i32,
+) {
+    if offset == 0 {
+        return;
+    }
+    let digit = char::from_digit(offset.unsigned_abs(), 10).unwrap_or('+');
+    let label = [if offset < 0 { '-' } else { '+' }, digit];
+    draw_label(
+        rs,
+        item,
+        font,
+        origin,
+        at,
+        &label,
+        (OFFSET_INK, OFFSET_PLATE),
+        OFFSET_SCALE,
     );
 }
 
 /// Small characters on a plate in a cell's bottom right corner, (character, plate) colours: a
-/// stack's count (`COUNT_PLATE` for one), a stair step's level offset (the plate grows left).
+/// stack's count (`COUNT_PLATE` for one), a stair step's level offset (the plate grows left and
+/// up); `scale` sizes the characters, the plate and their spacing alike.
+#[allow(clippy::too_many_arguments)]
 fn draw_label(
     rs: &mut Gd<RenderingServer>,
     item: Rid,
@@ -866,20 +902,19 @@ fn draw_label(
     (x, z): (i32, i32),
     label: &[char],
     (ink, plate): (Rgb, Rgb),
+    scale: f32,
 ) {
+    let k = scale / COUNT_SCALE;
+    let advance = LABEL_ADVANCE * k;
     let centre = cell_rect(x, z).center();
-    let wider = Vector2::new(LABEL_ADVANCE * (label.len() as f32 - 1.0), 0.0);
+    let wider = Vector2::new(advance * (label.len() as f32 - 1.0), 0.0);
     let [a, b] = COUNT_PLATE.map(|c| centre + c * CELL);
-    let a = a - wider * CELL;
+    let a = b - (b - a) * k - wider * CELL;
     rs.canvas_item_add_rect(item, Rect2::from_position_end(a, b), color(plate));
-    for (k, &ch) in label.iter().rev().enumerate() {
-        let corner = centre + (COUNT_AT - Vector2::new(LABEL_ADVANCE * k as f32, 0.0)) * CELL;
-        let xf = Transform2D::from_angle_scale_skew_origin(
-            0.0,
-            Vector2::splat(COUNT_SCALE),
-            0.0,
-            corner,
-        );
+    for (i, &ch) in label.iter().rev().enumerate() {
+        let at = COUNT_PLATE[1] - (COUNT_PLATE[1] - COUNT_AT) * k;
+        let corner = centre + (at - Vector2::new(advance * i as f32, 0.0)) * CELL;
+        let xf = Transform2D::from_angle_scale_skew_origin(0.0, Vector2::splat(scale), 0.0, corner);
         draw_glyph_xf(rs, item, font, origin, ch, xf, color(ink));
     }
 }

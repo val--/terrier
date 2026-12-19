@@ -402,6 +402,48 @@ pub fn build_caps(world: &World, level: i32, style: CutStyle) -> MeshData {
     mesh
 }
 
+/// The outline `build_open_above` draws on the caps: its width and its light grey-blue, quieter
+/// than the contour (`CutStyle::rim`).
+pub const OPEN_ABOVE_EDGE: (f32, [f32; 3]) = (0.06, [0.62, 0.68, 0.8]);
+
+/// The dug-out space one level over the cut at `level`, as a light outline on the caps under it:
+/// on each cap (a cube of the level) whose cell `open` says is dug out just above
+/// (`slice::open_above`), a strip along each side bordering a cell that is not, so a tunnel or a
+/// stair one level up reads as one path with the level's own. Contour quads (alpha 0), just under
+/// the contour. Underground only, as `open` is: the caps under the open sky get none.
+pub fn build_open_above(world: &World, level: i32, open: impl Fn(i32, i32) -> bool) -> MeshData {
+    let mut mesh = MeshData::default();
+    let size = world.size();
+    if level < 0 || level >= size.y {
+        return mesh;
+    }
+    let y = level as f32 + CUT_HEIGHT + RIM_LIFT / 2.0;
+    let (w, c) = OPEN_ABOVE_EDGE;
+    let color = [c[0], c[1], c[2], 0.0];
+    for z in 0..size.z {
+        for x in 0..size.x {
+            if !world.is_full(Pos::new(x, level, z)) || !open(x, z) {
+                continue;
+            }
+            let (a, b) = ([x as f32, z as f32], [x as f32 + 1.0, z as f32 + 1.0]);
+            for d in Dir::ALL {
+                let (dx, dz) = d.delta();
+                if open(x + dx, z + dz) {
+                    continue;
+                }
+                let (lo, hi) = match d {
+                    Dir::PlusX => ([b[0] - w, a[1]], b),
+                    Dir::MinusX => (a, [a[0] + w, b[1]]),
+                    Dir::PlusZ => ([a[0], b[1] - w], b),
+                    Dir::MinusZ => (a, [b[0], a[1] + w]),
+                };
+                push_flat(&mut mesh, lo, hi, y, color, level);
+            }
+        }
+    }
+    mesh
+}
+
 /// The level cutaway's ramp walls at `level`: the level's own ramps stand whole over the cut
 /// (`build_caps`), so where a cube beside one, cut, hid one of its triangle sides or its high end
 /// in the chunk mesh, that face's part above the cut, shaded as the chunk mesh shades a ramp's
@@ -1550,8 +1592,8 @@ mod tests {
     }
 
     /// Against the world's size (`--world`, seed 42): every chunk's mesh, as a new game builds
-    /// them all, and a level change in style B (the caps, then the deep openings), on the
-    /// dwarves' level.
+    /// them all, and a level change in style B (the caps, the deep openings, the outline of the
+    /// dug-out space over the level), on the dwarves' level.
     #[test]
     #[ignore = "timing, run on demand"]
     fn world_size_mesh_timing() {
@@ -1570,6 +1612,8 @@ mod tests {
             for _ in 0..rounds {
                 std::hint::black_box(build_caps(world, level, CutStyle::B));
                 std::hint::black_box(deep_openings(world, level));
+                let open = |x, z| crate::slice::open_above(world, sim.known(), level, x, z);
+                std::hint::black_box(build_open_above(world, level, open));
             }
             println!(
                 "{side} x {side}: {} chunks, {faces} faces, all built in {all:?}; a level change {:?}",
@@ -1577,6 +1621,41 @@ mod tests {
                 start.elapsed() / rounds
             );
         }
+    }
+
+    /// Two caps side by side with dug-out space over them, and a cell open over the level's own
+    /// open floor: one outline around the pair (three sides each, none between them), on the caps
+    /// just under the contour, as contour quads; nothing where no cap is.
+    #[test]
+    fn open_space_one_level_up_is_outlined_on_the_caps_under_it() {
+        let blocks: Vec<Pos> = (0..8)
+            .flat_map(|x| (0..8).map(move |z| Pos::new(x, 1, z)))
+            .filter(|&p| p != Pos::new(5, 1, 5))
+            .collect();
+        let w = world_with(&blocks);
+        let open = |x, z| [(2, 2), (3, 2), (5, 5)].contains(&(x, z));
+        let m = build_open_above(&w, 1, open);
+        assert_eq!(m.indices.len(), 6 * 6, "six strips, two triangles each");
+        assert!(m.colors.iter().all(|c| c[3] == 0.0));
+        let y = 1.0 + CUT_HEIGHT + RIM_LIFT / 2.0;
+        assert!(m.positions.iter().all(|p| p[1] == y));
+        let (w0, _) = OPEN_ABOVE_EDGE;
+        assert!(
+            m.positions
+                .iter()
+                .all(|p| (2.0..=4.0).contains(&p[0]) && (2.0..=3.0).contains(&p[2]))
+        );
+        let between = |p: &&[f32; 3]| p[0] == 3.0 - w0 || p[0] == 3.0 + w0;
+        assert_eq!(
+            m.positions.iter().filter(between).count(),
+            0,
+            "none between them"
+        );
+        assert_eq!(
+            m.positions.iter().filter(|p| p[0] == 2.0 + w0).count(),
+            2,
+            "west side"
+        );
     }
 
     #[test]
