@@ -26,7 +26,7 @@
 //! be too; a stockpile cell he can no longer walk to, he takes it to another, or puts it down.
 //! Saves keep the haul; loading checks that no item or place is counted on twice.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -85,16 +85,27 @@ impl Sim {
         if self.items.other_kind_at(cell, kind) {
             return 0;
         }
-        let bound: Vec<ItemKind> = (self.hauls())
-            .filter(|h| h.to == cell)
-            .map(|h| h.kind)
-            .collect();
-        let held = stack.map(|(k, _)| k).or(bound.first().copied());
+        let (mut bound, mut promised) = (0, None);
+        for h in self.hauls().filter(|h| h.to == cell) {
+            bound += 1;
+            promised.get_or_insert(h.kind);
+        }
+        let held = stack.map(|(k, _)| k).or(promised);
         if held.is_some_and(|k| k != kind) {
             return 0;
         }
         let n = stack.map_or(0, |(_, n)| n);
-        STACK_MAX.saturating_sub(n + bound.len() as u32)
+        STACK_MAX.saturating_sub(n + bound)
+    }
+
+    /// The stockpile cells in `region` with room for a `kind`, in cell order: every search for a
+    /// place goes through here (counted in tests: `place_searches`).
+    fn places<'a>(&'a self, kind: ItemKind, region: &'a Reach) -> impl Iterator<Item = Pos> + 'a {
+        #[cfg(test)]
+        PLACE_SEARCHES.with(|n| n.set(n.get() + 1));
+        (self.stockpile())
+            .map(|(c, _)| c)
+            .filter(move |&c| region.contains(c) && self.room(c, kind) > 0)
     }
 
     /// The stockpile cell in `region` with room for a `kind`: a stack begun (items of that kind
@@ -103,10 +114,7 @@ impl Sim {
     fn free_place(&self, kind: ItemKind, near: Pos, region: &Reach) -> Option<Pos> {
         let begun =
             |c: Pos| self.items.stack(c).flatten().is_some() || self.hauls().any(|h| h.to == c);
-        (self.stockpile())
-            .map(|(c, _)| c)
-            .filter(|&c| region.contains(c) && self.room(c, kind) > 0)
-            .min_by_key(|&c| (!begun(c), manhattan(near, c), c))
+        (self.places(kind, region)).min_by_key(|&c| (!begun(c), manhattan(near, c), c))
     }
 
     /// The walk from dwarf `i`'s cell to `goal`, `None` when there is none.
@@ -121,7 +129,10 @@ impl Sim {
     /// pairs (dwarf, loose item in his region) nearest first, then by cell, kind and dwarf, each
     /// dwarf and item once: a pair whose item has a free place in his region becomes his haul, to
     /// the place nearest the item. Nothing to do, and nothing computed, while the stockpile has no
-    /// room for anything. The dwarves who took one.
+    /// room for anything. Whether a kind has a place in a region is decided once, before pairing,
+    /// and once more only when a pair finds none: a haul taken only uses up places, so a (kind,
+    /// region) without one stays without one for the rest of the call, and its items are never
+    /// paired. The dwarves who took one.
     pub(super) fn assign_hauls(&mut self, idle: &[usize], reaches: &[Reach]) -> Vec<usize> {
         let mut taken = Vec::new();
         if idle.is_empty() || self.stockpile().next().is_none() {
@@ -141,6 +152,14 @@ impl Sim {
             .filter(|&(_, n)| n > 0)
             .map(|(key, n)| (key, (n, region_of(key.0))))
             .collect();
+        // (kind, region) pairs with no place: their items are left out of the pairing.
+        let kinds_in: BTreeSet<(ItemKind, usize)> = (left.iter())
+            .filter_map(|(&(_, kind), &(_, r))| Some((kind, r?)))
+            .collect();
+        let mut placeless: BTreeSet<(ItemKind, usize)> = (kinds_in.into_iter())
+            .filter(|&(kind, r)| self.places(kind, &reaches[r]).next().is_none())
+            .collect();
+        left.retain(|&(_, kind), &mut (_, r)| r.is_some_and(|r| !placeless.contains(&(kind, r))));
         let mut pairs: Vec<(u32, Pos, ItemKind, usize)> = Vec::new();
         for &i in idle {
             let at = self.dwarves[i].pos;
@@ -154,17 +173,18 @@ impl Sim {
         pairs.sort_unstable();
         for (_, cell, kind, i) in pairs {
             let (n, r) = left[&(cell, kind)];
-            if n == 0 || taken.contains(&i) {
+            let r = r.expect("paired in a region");
+            if n == 0 || taken.contains(&i) || placeless.contains(&(kind, r)) {
                 continue;
             }
-            let region = &reaches[r.expect("paired in a region")];
-            let Some(to) = self.free_place(kind, cell, region) else {
+            let Some(to) = self.free_place(kind, cell, &reaches[r]) else {
+                placeless.insert((kind, r));
                 continue;
             };
             let Some(path) = self.haul_walk(i, cell) else {
                 continue;
             };
-            left.insert((cell, kind), (n - 1, r));
+            left.insert((cell, kind), (n - 1, Some(r)));
             taken.push(i);
             self.end_free_time(i);
             self.dwarves[i].job = Some(Job::Haul(HaulJob {
@@ -330,6 +350,12 @@ impl Sim {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many searches for a place (`Sim::places`) this thread made: a test's own count.
+    static PLACE_SEARCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// What `load_json` checks of the hauls: each item and stack place counted on once, each haul
 /// bound for a stockpile cell whose stack is of its kind.
 pub(super) fn check_save(sim: &Sim) -> Result<(), &'static str> {
@@ -349,4 +375,60 @@ pub(super) fn check_save(sim: &Sim) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::world::{BlockKind, World};
+
+    fn p(x: i32, y: i32, z: i32) -> Pos {
+        Pos::new(x, y, z)
+    }
+
+    /// Audit 20 Dec 2026, C1: stones lie loose everywhere with no place for them (every stone
+    /// stack full), logs have room but the only loose log lies where nobody walks. No pair can
+    /// become a haul, so the place searches of a tick must not grow with idle dwarves x loose
+    /// items: once per (kind, region) at most, not once per pair (10 x 40 here, before the fix).
+    #[test]
+    fn a_kind_with_no_place_costs_one_place_search_a_tick_not_one_per_pair() {
+        let mut world = World::new(p(32, 8, 32));
+        for z in 0..32 {
+            for x in 0..32 {
+                for y in 0..=2 {
+                    world.set(p(x, y, z), BlockKind::Rock);
+                }
+            }
+        }
+        // A pit two deep: no move leads into it.
+        world.set(p(30, 2, 30), BlockKind::Air);
+        world.set(p(30, 1, 30), BlockKind::Air);
+        let spawns: Vec<Pos> = (0..10).map(|i| p(2 + i, 3, 2)).collect();
+        let sim = Sim::with_world(42, world, &spawns);
+        let mut save: Value = serde_json::from_str(&sim.save_json()).unwrap();
+        let mut zone: Vec<Value> = (0..10)
+            .map(|i| json!([p(20 + i, 3, 20), ["Stone", STACK_MAX]]))
+            .collect();
+        zone.push(json!([p(20, 3, 22), ["Log", 1]]));
+        let mut loose: Vec<Value> = (0..40)
+            .map(|i| json!([[p(i % 20, 3, 6 + i / 20), "Stone"], 1]))
+            .collect();
+        loose.push(json!([[p(30, 1, 30), "Log"], 1]));
+        save["sim"]["items"]["zone"] = json!(zone);
+        save["sim"]["items"]["loose"] = json!(loose);
+        let mut sim = Sim::load_json(&save.to_string()).unwrap();
+        for _ in 0..20 {
+            let before = PLACE_SEARCHES.with(|n| n.get());
+            sim.tick();
+            let searches = PLACE_SEARCHES.with(|n| n.get()) - before;
+            assert!(
+                searches <= 4,
+                "tick {}: {searches} place searches for nothing",
+                sim.tick_count()
+            );
+        }
+        assert!(sim.dwarves().iter().all(|d| d.haul_job().is_none()));
+    }
 }

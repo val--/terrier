@@ -626,8 +626,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.pressed:
 			order_dig_at(event.position)
 		elif not _drag.is_empty() and _over_inset():
-			_drag = {}
-			_say("Drag dropped over the 3D view", false)
+			cancel_drag("Drag dropped over the 3D view")
 		elif not _drag.is_empty():
 			end_drag(event.position)
 
@@ -691,6 +690,7 @@ func _hang_carried(view: DwarfView, kind: String, item: Node3D, fallback: Vector
 func set_view_2d(on: bool) -> void:
 	if on == view_2d:
 		return
+	cancel_drag()
 	view_2d = on
 	var cell := slice.cell_size()
 	if view_2d:
@@ -768,6 +768,7 @@ func _over_inset() -> bool:
 
 ## The 3D view's state: INSET_HIDDEN, INSET_SMALL or INSET_SPLIT.
 func set_inset(size: int) -> void:
+	cancel_drag()
 	var was := inset_size
 	inset_size = size
 	if size != was:
@@ -871,6 +872,7 @@ func _level_cut() -> bool:
 ## Level mode in 3D: the world cut at the shared level, or the whole world. The view glides to
 ## the level's height.
 func set_level_cut(on: bool) -> void:
+	cancel_drag()
 	world.set_level_mode(on)
 	level_label.visible = view_2d or on
 	_say("Level %d (%s: whole world)" % [sim.view_level(), _key_label(KEY_L)] if on else "Whole world", true)
@@ -1008,6 +1010,7 @@ func _update_gauge() -> void:
 ## One level up or down, in both views. In 3D, the first press out of the whole world only turns
 ## the cut on, at the current level; a manual change stops follow mode (as panning does).
 func step_level(delta: int) -> void:
+	cancel_drag()
 	if not view_2d and not world.level_mode():
 		set_level_cut(true)
 		return
@@ -1090,9 +1093,9 @@ func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
 ## Picks the tool (0 to 7, keys 1 to 8), for both views.
 func set_tool(index: int) -> void:
 	sim.set_tool(index)
-	_drag = {}
+	var cancelled := cancel_drag("")
 	_update_tool_hud()
-	_say("Tool: %s" % _tool_name(sim.tool()), true)
+	_say("Tool: %s%s" % [_tool_name(sim.tool()), " (drag cancelled)" if cancelled else ""], true)
 
 
 ## R: a ramp tool's ramp on the hovered block turns to the next direction the sim accepts there;
@@ -1141,6 +1144,21 @@ func start_drag(screen_pos: Vector2) -> void:
 			_drag.merge(_press_plane(screen_pos))
 
 
+## Drops the drag under way, with no order: its previews go, the HUD's readout of it gives way to
+## `why` ("" says nothing). The one place a drag is cancelled, called by whatever changes the frame
+## its rectangle is laid in: the view (Tab), the 3D view's state (V), the level (PgUp/PgDn, T/G,
+## E/Q on the map), the level cut (L), the tool (1 to 8); and a drag released over the 3D view.
+## Whether there was one.
+func cancel_drag(why := "Drag cancelled") -> bool:
+	if _drag.is_empty():
+		return false
+	_drag = {}
+	_update_hover(get_viewport().get_mouse_position())
+	if not why.is_empty():
+		_say(why, false)
+	return true
+
+
 ## The drag ends over a screen position (where it started when nothing is there). The stockpile
 ## tool lays out or takes out the rectangle between (TerrierSim.stockpile). A dig tool gives its
 ## order over it (TerrierSim.order_area), the stair tool a stair along it (TerrierSim.order_stair),
@@ -1183,10 +1201,12 @@ func _drag_end(screen_pos: Vector2) -> Vector3i:
 	if view_2d:
 		return hover.block
 	var cell := Vector2i(hover.block.x, hover.block.z)
-	if hover.block.y < from.y or (hover.block.y == from.y and _drag.on_top):
-		var at: Vector3 = Plane(Vector3.UP, _drag.plane_y).intersects_ray(
+	# A drag pressed on the map has no press plane (cancel_drag drops it as the view changes): its
+	# start block's top stands in.
+	if hover.block.y < from.y or (hover.block.y == from.y and _drag.get("on_top", true)):
+		var at: Vector3 = Plane(Vector3.UP, _drag.get("plane_y", from.y + 1.0)).intersects_ray(
 			camera.project_ray_origin(screen_pos), camera.project_ray_normal(screen_pos))
-		at += _drag.inward
+		at += _drag.get("inward", Vector3.ZERO)
 		var size: Vector3i = sim.world_size()
 		cell = Vector2i(floori(at.x), floori(at.z)).clamp(Vector2i.ZERO, Vector2i(size.x - 1, size.z - 1))
 	return Vector3i(cell.x, from.y, cell.y)
