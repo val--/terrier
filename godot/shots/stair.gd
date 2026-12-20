@@ -315,7 +315,7 @@ func _stair_way(name: String) -> bool:
 	await kit.seconds(0.2)
 	var label: Label = main.tools.get_child(6).get_child(0)
 	print("stair_way say='%s' tool_bar='%s'" % [main.message.text, label.text])
-	if label.text != "7  %s" % name or main.sim.stair_name() != name:
+	if label.text != "7 %s" % name or main.sim.stair_name() != name:
 		return kit.fail("stair shots: R left the tool bar at '%s', not '%s'" % [label.text, name])
 	return true
 

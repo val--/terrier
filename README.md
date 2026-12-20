@@ -67,11 +67,11 @@ The game opens in the map-first layout, a prototype (see "Map first (prototype)"
 opens the old one). Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
 and the orders are the same and the sim keeps ticking. Left click gives the current tool's
 order (the highlight is yellow when it is possible, red with a message when refused; in 3D, over
-a ramp it is a wedge, and so is a dig marker); with 1, 4 or 6, a drag gives it over a rectangle. Keys 1 to 7 pick the tool, shown lit in the bar bottom
+a ramp it is a wedge, and so is a dig marker); with 1, 4 or 6, a drag gives it over a rectangle. Keys 1 to 8 pick the tool, shown lit in the bar bottom
 left, for both views: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
 the order tools"), 5 stockpile: drag a rectangle (see "Rules in this version", stockpile), 6 fell trees, 7 stair:
-drag a line (below); R turns the ramp a ramp tool would carve, and the stair tool's stairs down
-or up. Key 8 is kept for a spiral stair, next. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
+drag a line (below), 8 spiral stair: drag its levels (below); R turns the ramp a ramp tool would
+carve, and the stair tools' stairs down or up. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off), F5 the style of the 3D level cut (see "Levels and the order tools"), F6 the map's look
 (lively or plain) and F7 its scanlines (see "Lively map"), F8 the ghost terrain over the 3D level
@@ -80,8 +80,8 @@ panning stops it, rotating and zooming do not). The view opens at zoom 24 (`came
 `ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
 map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
 views (on the map E / Q too; in 3D they rotate). Letter keys are read by position, named here
-after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, 1 to 7 are the keys of
-& é " ' ( - è; 8 never zooms), and the on-screen help
+after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, 1 to 8 are the keys of
+& é " ' ( - è _; 8 never zooms), and the on-screen help
 shows the labels of the active layout. Clicks and hover do not go through the help text.
 
 In 3D a ramp is shaded dark at its low end and light at its high end, on its slope and on its
@@ -385,7 +385,7 @@ close together the two labels are pushed apart in order, and on the same level t
 (`level 6 = surface`). The help, level line and gauge sit on opaque dark panels. The 2D map's
 line is unchanged.
 
-The tools (keys 1 to 7, same in both views; `crates/gd/src/tool.rs`):
+The tools (keys 1 to 8, same in both views; `crates/gd/src/tool.rs`):
 
 - 1 Dig: the block becomes air (as before).
 - 2 Ramp down: a floor block becomes a ramp of its material, its high end on the dwarf's side; he
@@ -414,6 +414,9 @@ The tools (keys 1 to 7, same in both views; `crates/gd/src/tool.rs`):
   by default; R turns the tool to stairs up and back, the tool bar and the HUD saying "Stair
   down" or "Stair up". A click alone orders nothing ("drag along the stair to carve"); the hover
   is yellow where a stair can start (its first ramp, any way it faces).
+- 8 Spiral: the same drag gives a spiral stair: as many levels as the drag covers columns along
+  its longer axis, its first ramp the straight stair's (below). R and the HUD as for 7
+  ("Spiral down: 6 levels, to level 1").
 
 In 3D a drag's second corner (stockpile or dig tool) is, over a block above the first one's level
 (a cliff face, a rise), that block's column, as it is over a block of that level when the drag was
@@ -498,9 +501,28 @@ inset) a translucent orange wedge lies over each step as its ramp will be, drawn
 terrain so the steps under the level's floor show, and a grey-blue one over the step it stops on;
 like the hover's, the level cut cuts the steps above the shown level away. On release the HUD
 says "Stair down ordered: 6 steps, to level 4" (with the stop when there is one), or, when no
-step could be ordered, "Can't carve a stair:" and the first step's reason. Straight lines only;
-key 8 is kept for a spiral stair, another chain of ramp orders through the same order and
-preview path. Shots: `shots/stair.gd`, `--stair-only` (58 to 61).
+step could be ordered, "Can't carve a stair:" and the first step's reason. Shots:
+`shots/stair.gd`, `--stair-only` (58 to 61).
+
+Spiral (tool 8): the same chain through the same order and preview path (`OrderKind::spiral`,
+`tool::spiral_stair`). The drag sets the levels (the columns it covers along its longer axis, as
+many as a straight stair's steps, so it reaches the same level) and the first ramp (on the start,
+facing the drag, as a straight stair's); the stair then turns clockwise seen from above, a
+quarter turn and a level down (R: up) a step, round a one-block pillar on a 3 x 3 footprint: a
+ramp along each side, corner to corner, and on each corner between two ramps a dug landing (a
+dig order). Not 2 x 2: a ramp is walked only end to end (its sides are slopes, which meet only a
+ramp beside it rising alike), and in a 2 x 2 a cell's two neighbours in it lie on sides at right
+angles, so every ramp's other end would open outside it; no way round a 2 x 2 helix is walked,
+whichever way its ramps rise (`a_two_by_two_helix_of_ramps_cannot_be_walked`). Steps are
+ordered, stopped and taken out of reach as a straight stair's, landings included
+(`a_spiral_down_is_ordered_whole_and_walked_from_top_to_bottom`,
+`a_spiral_up_climbs_from_deep_rock_to_the_surface`, `a_spiral_stops_at_its_first_step_refused`
+in `crates/sim/tests/carve.rs`); the HUD counts levels ("Spiral down: 2 of 6 levels, to level 5;
+stops: open air at level 4"). On the map a spiral comes round over its columns: each shows its
+step nearest the shown level, a landing as a dug wall's `#`; in 3D a landing is a box. Going up,
+the ring's side behind the start (its third landing, fourth ramp) is three levels up: from a
+cliff's foot it is open air and the stair stops there; from a tunnel into the rock it climbs whole. Shots: `shots/spiral.gd`,
+`--spiral-only` (62 and 63).
 
 Direction rule: a ramp's entrance is the side a dwarf walks onto it from, its high end for a ramp
 down (he comes from one level up), its low end for a ramp up. On a block, a ramp tool proposes,
@@ -917,7 +939,10 @@ lively glide follows the shorter step too. Its shot is a sheet of a hurried walk
 (see "Levels and the order tools") has its own (`shots/stair.gd`, `58*.png` to `61*.png`,
 `--stair-only`, in no other run): a stair down previewed in 3D, a stair up (R) into the
 mountain previewed on the map and in 3D, the stair down previewed on the map, queued, dug, and
-done, the level cut at its bottom and top, then the dwarf walking up it.
+done, the level cut at its bottom and top, then the dwarf walking up it. The spiral tool's are
+`shots/spiral.gd` (`62*.png`, `63*.png`, `--spiral-only`, in no other run): a spiral down
+previewed on the map and in 3D, queued, done (the level cut at its bottom and middle, the map at
+its middle), then the dwarf walking up it.
 
 Dwarves never stop on one cell (see "Rules in this version"), but they walk through each other.
 When two or more share a cell, pass through the same cell or swap two cells, each is drawn about

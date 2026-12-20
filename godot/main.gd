@@ -3,11 +3,12 @@ extends Node3D
 ## screen (TerrierView in 3D, TerrierSlice on the 2D map), places props, shows feedback.
 ## Tab switches views; the simulation ticks the same way in both. Logic lives in Rust.
 ## Both views show one level (TerrierSim.view_level): the map always, the 3D view in level mode
-## (L), where everything above it is cut away. Keys 1 to 7 pick the tool, for both views: five
+## (L), where everything above it is cut away. Keys 1 to 8 pick the tool, for both views: five
 ## orders, given by a click (the two digs and the felling also over a rectangle, by dragging), the
 ## stockpile, laid out by dragging a rectangle (a drag that starts on a stockpile cell takes
-## cells out), and the stair, a line of ramps down (or up) along a drag. R turns the ramp a ramp
-## tool would carve, and the stair tool's stairs up or down. Key 8 is kept for a spiral stair.
+## cells out), the stair, a line of ramps down (or up) along a drag, and the spiral stair, as many
+## levels as the drag covers cells. R turns the ramp a ramp tool would carve, and the stair tools'
+## stairs up or down.
 ## F5 (or `--cut-style=B|A|current`) picks how the cut is drawn (TerrierView.set_cut_style; B by
 ## default); in A and B the level line also says where the level is against the surface at the
 ## view centre, with a gauge.
@@ -27,8 +28,8 @@ const NOPE_COLOR := Color(0.6, 0.7, 0.85, 0.22)
 const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
-const HELP_3D := "Left click: use the tool (1, 4, 5, 6: drag for an area, 7 a stair)   1-7: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F5: cut style   F8: ghost terrain"
-const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5, 6: drag for an area, 7 a stair)   1-7: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend"
+const HELP_3D := "Left click: use the tool (1, 4, 5, 6: drag for an area, 7, 8 a stair)   1-8: tool   {R}: turn ramp   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F5: cut style   F8: ghost terrain"
+const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5, 6: drag for an area, 7, 8 a stair)   1-8: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend"
 ## The map-first layout's third help line, for the 3D view.
 const HELP_INSET := "\n3D view, to look only: {V}: small / split / hidden   pointer over it: wheel or +/- zoom, {Q} / {E} rotate, middle drag pan (the map follows)   F8: ghost terrain"
 ## inset_size's states, in V's order: the small inset, the split, hidden.
@@ -556,7 +557,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		# position and come first: on an AZERTY layout the key of tool 6 types "-". There, the key
 		# left of "=" (the "-" position) zooms out instead.
 		var zoom := 0
-		# 8 is kept for a spiral stair tool: never a zoom either.
 		var tool_key: bool = event.physical_keycode >= KEY_1 and event.physical_keycode <= KEY_8
 		if not tool_key:
 			match event.keycode:
@@ -592,7 +592,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F8 when not event.echo:
 				set_ghost_terrain(not ghost_terrain)
 				_say("Ghost terrain above the level cut: %s" % ("on (outdoors only)" if ghost_terrain else "off"), true)
-			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7 when not event.echo:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8 when not event.echo:
 				set_tool(event.physical_keycode - KEY_1)
 			KEY_R when not event.echo:
 				turn_ramp()
@@ -1087,7 +1087,7 @@ func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
 	node.position.y = (top + bottom) / 2.0
 
 
-## Picks the tool (0 to 6, keys 1 to 7), for both views.
+## Picks the tool (0 to 7, keys 1 to 8), for both views.
 func set_tool(index: int) -> void:
 	sim.set_tool(index)
 	_drag = {}
@@ -1096,7 +1096,7 @@ func set_tool(index: int) -> void:
 
 
 ## R: a ramp tool's ramp on the hovered block turns to the next direction the sim accepts there;
-## the stair tool's stairs go up instead of down, or back (also while dragging one).
+## the stair tools' stairs go up instead of down, or back (also while dragging one).
 func turn_ramp() -> void:
 	if _tools[sim.tool()].drag == "stair":
 		sim.turn_stair()
@@ -1327,10 +1327,11 @@ func _show_drag_3d(from: Vector3i, to: Vector3i, tint: Color, blocks: bool, noth
 		_fit_under_cut(highlight, from)
 
 
-## The stair tool's drag in 3D: a wedge over each step of `stair` (TerrierSim.check_stair; empty:
-## none) as its ramp will be, in STAIR_FILL, and over the step it stops on in STAIR_STOP, cut by
-## the level cut like the hover's but drawn over the terrain, so the steps under the level's floor
-## show. Rebuilt when the stair, the cut or the level change.
+## The stair tools' drag in 3D: a wedge over each step of `stair` (TerrierSim.check_stair; empty:
+## none) as its ramp will be (a box over a spiral's landing, no rise), in STAIR_FILL, and over the
+## step it stops on in STAIR_STOP, cut by the level cut like the hover's but drawn over the
+## terrain, so the steps under the level's floor show. Rebuilt when the stair, the cut or the
+## level change.
 func _show_stair_3d(stair: Dictionary) -> void:
 	var key := [stair.get("steps", []), stair.get("rises", []), stair.get("stop"), _level_cut(),
 		sim.view_level()]
@@ -1348,8 +1349,15 @@ func _show_stair_3d(stair: Dictionary) -> void:
 		var wedge := MeshInstance3D.new()
 		wedge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var stop: bool = stair.has("stop") and i == blocks.size() - 1
-		wedge.mesh = _wedge_for(blocks[i], rises[i], _stair_materials[1 if stop else 0])
+		var material: Material = _stair_materials[1 if stop else 0]
 		_stair_preview.add_child(wedge)
+		if rises[i] != Vector3i.ZERO:
+			wedge.mesh = _wedge_for(blocks[i], rises[i], material)
+			continue
+		wedge.mesh = _highlight_box
+		wedge.material_override = material
+		wedge.position = Vector3(blocks[i]) + Vector3.ONE * 0.5
+		_fit_under_cut(wedge, blocks[i])
 
 
 ## The hover's wedge (_wedge_for in the highlight's material), kept while nothing it depends on
@@ -1622,17 +1630,17 @@ func _build_tool_hud() -> void:
 	for i in _tools.size():
 		var cell := PanelContainer.new()
 		var label := Label.new()
-		label.text = "%d  %s" % [i + 1, _tool_name(i)]
-		label.add_theme_font_size_override("font_size", 15)
+		label.text = "%d %s" % [i + 1, _tool_name(i)]
+		label.add_theme_font_size_override("font_size", 13)
 		label.add_theme_color_override("font_outline_color", Color(0.13, 0.17, 0.22, 0.85))
 		cell.add_child(label)
 		tools.add_child(cell)
 	_update_tool_hud()
 
 
-## A tool's name on the tool bar and in messages: the stair tool's says which way it goes.
+## A tool's name on the tool bar and in messages: the stair tools' say which way they go.
 func _tool_name(i: int) -> String:
-	return sim.stair_name() if _tools[i].drag == "stair" else _tools[i].name
+	return "%s %s" % [_tools[i].name, sim.stair_way()] if _tools[i].drag == "stair" else _tools[i].name
 
 
 func _update_tool_hud() -> void:
@@ -1642,14 +1650,15 @@ func _update_tool_hud() -> void:
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color(1, 0.86, 0.3, 0.85) if on else Color(0.1, 0.12, 0.16, 0.45)
 		style.set_corner_radius_all(4)
-		# Narrow enough for seven tools in the map half of the split at 1280 px wide.
+		# Narrow enough, with the 13 px labels, for eight tools in the map half of the split at
+		# 1280 px wide.
 		style.content_margin_left = 5
 		style.content_margin_right = 5
 		style.content_margin_top = 2
 		style.content_margin_bottom = 2
 		cell.add_theme_stylebox_override("panel", style)
 		var label: Label = cell.get_child(0)
-		label.text = "%d  %s" % [i + 1, _tool_name(i)]
+		label.text = "%d %s" % [i + 1, _tool_name(i)]
 		label.add_theme_color_override("font_color", Color("1d232c") if on else Color("f4f1ea"))
 		label.add_theme_constant_override("outline_size", 0 if on else 5)
 

@@ -61,6 +61,35 @@ impl OrderKind {
         let (dx, dz) = along.delta();
         Some(start.offset(dx * i, dy * i, dz * i))
     }
+
+    /// A spiral stair of `levels` ramps, the first this order on `start`, `None` for digs: a helix
+    /// round a one-block pillar on a 3 x 3 footprint, turning clockwise seen from above. Each ramp
+    /// lies along a side of the ring, corner to corner, one level down (a ramp up: up) and a
+    /// quarter turn on from the one before; between two, the corner the first leads onto is dug
+    /// (`Dig`), a landing to turn on. A ramp is walked only end to end (its sides are slopes that
+    /// meet only a ramp beside it rising alike), so a stair turns on flat floor, and on a 2 x 2
+    /// footprint, where every cell's two neighbours in it lie on sides at right angles, each
+    /// ramp's other end would open outside it. The blocks and orders in the order they are dug.
+    pub fn spiral(self, start: Pos, levels: i32) -> Option<Vec<(Pos, OrderKind)>> {
+        let (mut along, dy) = match self {
+            OrderKind::RampDown(rise) => (rise.opposite(), -1),
+            OrderKind::RampUp(rise) => (rise, 1),
+            OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return None,
+        };
+        let mut steps = vec![(start, self)];
+        for _ in 1..levels {
+            // The landing: at the ramp's low end going down, its high end going up.
+            let landing = along.step(steps[steps.len() - 1].0, dy.max(0));
+            along = along.clockwise();
+            let ramp = match dy {
+                -1 => OrderKind::RampDown(along.opposite()),
+                _ => OrderKind::RampUp(along),
+            };
+            steps.push((landing, OrderKind::Dig));
+            steps.push((along.step(landing, dy.min(0)), ramp));
+        }
+        Some(steps)
+    }
 }
 
 /// How urgent a task is: 1 (most) to 7 (least), Dwarf Fortress's scale.
@@ -443,7 +472,8 @@ impl Sim {
     }
 
     /// Orders a stair (the stair tool's drag): a chain of ramp orders, `steps` (block and ramp
-    /// order, each carved from the one before: `OrderKind::stair_step` lays out a straight one),
+    /// order, each carved from the one before: `OrderKind::stair_step` lays out a straight one,
+    /// `OrderKind::spiral` a spiral, with digs for its landings),
     /// in turn, each as `order` would, with `order_area`'s rule added: a step no dwarf can reach
     /// now (`Unreachable`, or `NoRampSide`, as the ramp before it, which it is worked from, is not
     /// carved yet) is taken when a dwarf can reach it once every task is done, the stair's earlier
@@ -454,8 +484,8 @@ impl Sim {
         steps: &[(Pos, OrderKind)],
     ) -> Vec<(Pos, Result<OrderId, DigError>)> {
         assert!(
-            steps.iter().all(|(_, k)| k.ramp().is_some()),
-            "a stair takes ramp orders"
+            (steps.iter()).all(|&(_, k)| k.ramp().is_some() || k == OrderKind::Dig),
+            "a stair takes ramp orders and digs (landings)"
         );
         let reaches = self.reaches();
         let mut tried = Vec::with_capacity(steps.len());

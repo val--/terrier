@@ -49,6 +49,9 @@ const OFFSET_PLATE: Rgb = [22, 14, 8];
 const LABEL_ADVANCE: f32 = 0.2;
 /// A drag's fill opacity on the map (its colours: `slice::AREA_ADD`, `AREA_REMOVE`, `AREA_ORDER`).
 const AREA_ALPHA: f32 = 0.75;
+/// A stair tool's drag (`TerrierSlice::set_stair`): its steps, each with whether it is a ramp
+/// (else a spiral's landing), the step it stops on, and whether it goes down.
+type StairDrag = (Vec<(Pos, bool)>, Option<Pos>, bool);
 /// A found cavern's cells flash this colour as its wave reaches them.
 const WAVE_FLASH: Color = Color::from_rgba(1.0, 0.93, 0.75, 1.0);
 /// Scanlines (one screen row in three darkened this much) and the vignette's darkest corner.
@@ -80,9 +83,8 @@ pub struct TerrierSlice {
     highlight: Option<(Vector2i, Color, bool)>,
     /// A drag under way: the rectangle between two cells, and its (fill, edge) colours.
     area: Option<(Vector2i, Vector2i, [Rgb; 2])>,
-    /// A ramp tool's drag under way (`set_stair`): the steps it would order, the step it stops
-    /// on, and whether it goes down.
-    stair: Option<(Vec<Pos>, Option<Pos>, bool)>,
+    /// A stair tool's drag under way (`set_stair`), the steps it would order.
+    stair: Option<StairDrag>,
     /// The lively look (on by default) or the plain one; scanlines and vignette over the lively
     /// look (off by default).
     #[var]
@@ -328,16 +330,25 @@ impl INode2D for TerrierSlice {
                 .done();
         }
         if let Some((steps, stop, down)) = self.stair.clone() {
-            // Each step's ramp sign on the orders' orange, its level offset when not on this
-            // level; where the stair stops, the veil and a cross.
+            // Each step's ramp sign (a spiral's landing: a wall's `#`, dug) on the orders'
+            // orange, its level offset when not on this level; a spiral comes round over its
+            // columns, each showing its step nearest the shown level (the higher on a tie).
+            // Where the stair stops, the veil and a cross.
             let fill = slice::AREA_ORDER[0];
-            for p in steps {
-                let r = cell_rect(p.x, p.z);
-                rs.canvas_item_add_rect(item, r, color(fill).with_alpha(AREA_ALPHA));
+            let mut near: BTreeMap<(i32, i32), (i32, bool)> = BTreeMap::new();
+            for (p, ramp) in steps {
+                let offset = slice::stair_offset(down && ramp, p, level);
+                let slot = near.entry((p.x, p.z)).or_insert((offset, ramp));
+                if (offset.abs(), -offset) < (slot.0.abs(), -slot.0) {
+                    *slot = (offset, ramp);
+                }
+            }
+            for ((x, z), (offset, ramp)) in near {
+                rs.canvas_item_add_rect(item, cell_rect(x, z), color(fill).with_alpha(AREA_ALPHA));
                 let g = slice::stair_step(down);
-                draw_glyph(item, &font, origin, p.x, p.z, g);
-                let offset = slice::stair_offset(down, p, level);
-                draw_offset(&mut rs, item, &font, origin, (p.x, p.z), offset);
+                let g = if ramp { g } else { Glyph { ch: '#', ..g } };
+                draw_glyph(item, &font, origin, x, z, g);
+                draw_offset(&mut rs, item, &font, origin, (x, z), offset);
             }
             if let Some(p) = stop {
                 let [veil, rim] = slice::AREA_REMOVE;
@@ -461,17 +472,23 @@ impl TerrierSlice {
         self.area = on.then_some((from, to, colours));
     }
 
-    /// The stair tool's drag: the stair `stair` (`TerrierSim.check_stair`) would order, or
-    /// nothing when `on` is false: each step's `▼` or `▲` on the orders' orange, with how many
-    /// levels it is from the shown one, and the step where it stops veiled with a `×`.
+    /// A stair tool's drag: the stair `stair` (`TerrierSim.check_stair`) would order, or
+    /// nothing when `on` is false: each step's `▼` or `▲` (a landing, no rise: `#`) on the
+    /// orders' orange, with how many levels it is from the shown one, and the step where it stops
+    /// veiled with a `×`.
     #[func]
     fn set_stair(&mut self, on: bool, stair: VarDictionary) {
         let pos = |v: Vector3i| Pos::new(v.x, v.y, v.z);
+        let list =
+            |key: &str| -> Array<Vector3i> { stair.get_or_nil(key).try_to().unwrap_or_default() };
         self.stair = on.then(|| {
-            let steps: Array<Vector3i> = stair.get_or_nil("steps").try_to().unwrap_or_default();
+            let (steps, rises) = (list("steps"), list("rises"));
             let stop = stair.get("stop").and_then(|v| v.try_to::<Vector3i>().ok());
             let down = stair.get_or_nil("down").try_to().unwrap_or(true);
-            (steps.iter_shared().map(pos).collect(), stop.map(pos), down)
+            let steps = (steps.iter_shared().zip(rises.iter_shared()))
+                .map(|(p, rise)| (pos(p), rise != Vector3i::ZERO))
+                .collect();
+            (steps, stop.map(pos), down)
         });
     }
 

@@ -86,6 +86,16 @@ impl Dir {
         }
     }
 
+    /// A quarter turn clockwise seen from above (x east, z south): east, south, west, north.
+    pub const fn clockwise(self) -> Dir {
+        match self {
+            Dir::PlusX => Dir::PlusZ,
+            Dir::PlusZ => Dir::MinusX,
+            Dir::MinusX => Dir::MinusZ,
+            Dir::MinusZ => Dir::PlusX,
+        }
+    }
+
     /// `p` moved one cell this way, `dy` levels up.
     pub const fn step(self, p: Pos, dy: i32) -> Pos {
         let (dx, dz) = self.delta();
