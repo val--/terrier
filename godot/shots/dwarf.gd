@@ -1,6 +1,6 @@
 extends RefCounted
 ## Shots 12 to 15, dwarf close-ups in 3D: idle (camera turned to its face) and at the default zoom,
-## mid-walk (checks the model faces its direction of travel and its planted foot does not slide)
+## mid-walk (checks the model faces its direction of travel; its feet are checked in feet.gd)
 ## and digging, for a dig ordered a few blocks away: the dig must not show before the walk ends,
 ## the dig clip must sit on its impact frame when each hit lands, and raise, strike, impact and
 ## recover are shot in slow motion from two opposite sides. Then the dwarf and its ground marker
@@ -78,8 +78,6 @@ func run() -> bool:
 	if not _check_animation("walk"):
 		return false
 	await kit.shot("13_dwarf_walk")
-	if main.dwarf.has_model() and not await _check_foot_slide():
-		return false
 	if not await _wait_activity("digging"):
 		return false
 	if main.dwarf.has_model() and not await _dig_shots(target.block):
@@ -100,65 +98,6 @@ func run() -> bool:
 		await kit.seconds(0.4)
 	await kit.shot("15_dwarf_zoomed_out")
 	print("shots: %d primitives in the zoomed-out view" % Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
-	return true
-
-
-## While walking: how fast a planted foot (ankle within 8 mm of its lowest, as the build script
-## measures the clip) moves over the ground, against the walking speed (0 = no sliding). Measured
-## in slow motion so each step spans many frames. Fails above a quarter of the walking speed (the
-## old 3x walk covered a third of the sim's speed: the feet slid at two thirds of it).
-func _check_foot_slide() -> bool:
-	var skel: Skeleton3D = main.dwarf.find_children("*", "Skeleton3D", true, false)[0]
-	var feet := [skel.find_bone("L_Foot"), skel.find_bone("R_Foot")]
-	var prev := []
-	var samples := []  # [height above the floor, horizontal move, dt]
-	var time := 0.0
-	var facing: Vector3 = main.sim.dwarf_facing(0)
-	var floor_y: float = main.dwarf.position.y
-	var clock := Time.get_ticks_usec()
-	Engine.time_scale = 0.1
-	while time < 0.8 and main.sim.dwarf_activity(0) == "walking":
-		main.camera.size = 3.0
-		main.rig.position = main.dwarf.position + Vector3(0, 0.6, 0)
-		await kit.node.get_tree().process_frame
-		var now := Time.get_ticks_usec()
-		var dt := (now - clock) / 1e6 * Engine.time_scale
-		clock = now
-		var at := []
-		for f in feet:
-			at.append(skel.global_transform * skel.get_bone_global_pose(f).origin)
-		# Only straight, level stretches: a turn swings the feet around the body, a step up or
-		# down lifts them.
-		var steady: bool = main.sim.dwarf_facing(0).dot(facing) > 0.99 \
-			and absf(main.dwarf.position.y - floor_y) < 1e-3
-		facing = main.sim.dwarf_facing(0)
-		floor_y = main.dwarf.position.y
-		if prev.size() == 2 and steady:
-			for i in 2:
-				var d: Vector3 = at[i] - prev[i]
-				samples.append([at[i].y - floor_y, Vector2(d.x, d.z).length(), dt])
-			time += dt
-		prev = at
-	Engine.time_scale = 1.0
-	if samples.is_empty():
-		print("shots: walk too short to measure foot sliding")
-		return true
-	var lowest: float = samples.map(func(x): return x[0]).min()
-	var moved := 0.0
-	var planted := 0.0
-	for x in samples:
-		if x[0] < lowest + 0.008:
-			moved += x[1]
-			planted += x[2]
-	var speed: float = TerrierSim.walk_speed()
-	if planted < 0.1:
-		print("shots: too little planted-foot time to measure sliding (%.2f s)" % planted)
-		return true
-	print("shots: a planted foot moves %.2f m/s over the ground while walking at %.2f m/s (%d%%, %.2f s planted)" % [
-		moved / planted, speed, roundi(100.0 * moved / planted / speed), planted])
-	if moved / planted > 0.25 * speed:
-		kit.fail("dwarf shots: the feet slide")
-		return false
 	return true
 
 

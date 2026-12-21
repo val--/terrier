@@ -237,12 +237,13 @@ func _add_marker() -> void:
 
 
 ## Places the dwarf where the sim shows it this frame, `side` aside (TerrierSim.dwarf_offsets),
-## and picks its clip: call once per frame, before this node's own _process.
-func follow_sim(side := Vector3.ZERO) -> void:
+## and picks its clip: call once per frame, `delta` game seconds after the last, before this
+## node's own _process.
+func follow_sim(side: Vector3, delta: float) -> void:
 	_move = sim.dwarf_move(index)
 	var kind: String = _move.kind
 	var climbing := kind.begins_with("climb")
-	_side = _side.lerp(side, 1.0 - exp(-SIDE_EASE * get_process_delta_time()))
+	_side = _side.lerp(side, 1.0 - exp(-SIDE_EASE * delta))
 	if climbing:
 		var r := _climb_root(kind, _move.progress)
 		var along: Vector3 = _move.to - _move.from
@@ -257,7 +258,7 @@ func follow_sim(side := Vector3.ZERO) -> void:
 		activity = "hurrying"
 	set_activity(activity)
 	var lean := HURRY_LEAN if activity == "hurrying" else 0.0
-	body.rotation.x = move_toward(body.rotation.x, lean, LEAN_EASE * get_process_delta_time())
+	body.rotation.x = move_toward(body.rotation.x, lean, LEAN_EASE * delta)
 	if _carry != null:
 		var carried := CARRY.get(sim.dwarf_carrying(index), {}) as Dictionary
 		# Not followed last frame (the 2D map was shown): he has held it all along, no blend.
@@ -265,14 +266,14 @@ func follow_sim(side := Vector3.ZERO) -> void:
 		_carry.hold(carried.get("clip", ""), carried.get("roots", []), not shown)
 		_followed_frame = Engine.get_process_frames()
 	var asleep: bool = sim.dwarf_need(index) == "sleeping"
-	_lie = move_toward(_lie, 1.0 if asleep else 0.0, LIE_EASE * get_process_delta_time())
+	_lie = move_toward(_lie, 1.0 if asleep else 0.0, LIE_EASE * delta)
 	body.rotation.z = _lie * PI / 2.0
 	body.position.y = _lie * LIE_LIFT
 	_z.visible = asleep and _lie > 0.99
 	if _feet != null:
 		_feet.body_y = global_position.y
 		var on := 0.0 if climbing or _lie > 0.0 else 1.0
-		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * get_process_delta_time())
+		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * delta)
 	_place_marker(climbing)
 
 

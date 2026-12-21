@@ -513,7 +513,7 @@ func _process(delta: float) -> void:
 		# Dwarves sharing or crossing a cell are drawn aside, so they brush past (3D only).
 		var offsets := sim.dwarf_offsets()
 		for view in dwarves:
-			view.follow_sim(offsets[view.index])
+			view.follow_sim(offsets[view.index], delta)
 			var f := sim.dwarf_facing(view.index)
 			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, 12.0 * delta))
 			# Above the cut (on a higher level, or climbing onto one), a dwarf is cut away too.

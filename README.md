@@ -663,7 +663,7 @@ max 4.8), the full `check_dig` 3.6 ms; a tick with 50 dwarves and 200 orders 2.0
 
 Screenshots without a desktop (3D, then the 2D map, then dwarf close-ups idle (and the same spot
 at the default zoom), walking, digging, and the dwarf at the default zoom after the dig; then quits; exit code 1 on failure, also when the dwarf model faces away
-from its walk, plays the wrong clip, slides its planted foot by more than half the walking speed,
+from its walk, plays the wrong clip,
 shows the dig before the walk to it ends, or is not on the dig clip's impact frame when a hit
 lands). The dig is shot in slow motion at
 raise, strike, impact and recover (`14a_*`), then from the opposite side (`14b_*`, skipped with a
@@ -706,8 +706,17 @@ Then new games with free time off for one stopped dwarf per cell (`shots/cells.g
 crossing in a one-cell corridor dug at the foot of a two-ramp staircase, close up at the moment
 they share a cell (`31a_cross_in_corridor`, failing unless their models are drawn at least 0.3 m
 apart), and 12 dwarves just after the spawn in 3D (`31b_spawn_12`) and on the map
-(`31c_map_spawn_12`), failing if two stand on one cell. Every map shot so far is in the plain
-look. Last, the lively map (`shots/lively.gd`, `lively/32*.png`; `--lively-only` runs it alone):
+(`31c_map_spawn_12`), failing if two stand on one cell. Then the feet (`shots/feet.gd`,
+`65a_feet_paces` to `65c`; `--feet-only` runs it alone): a new game with two dwarves sent to dig
+the mountain's west face, one made tired, so one hurries and one ambles; game time stands still
+and the game is run by hand in steps of 1/240 s, so the result does not depend on the frame rate
+(xvfb draws slowly). Per pace, a planted foot (ankle within 8 mm of the lowest seen, in the body's
+own frame, as the build script measures the clip) must move over the ground at most a quarter of
+the pace's speed, counted on flat steps with the model turned to its facing and 0.3 s after the
+clip or its rate changes; the run fails above that, and when a pace has under 0.5 s of
+planted-foot time to measure. On 21 Dec 2026 both paces gave 14 % (0.28 m/s hurrying at 2 m/s,
+0.17 m/s ambling at 1.25 m/s), the same at every run; the walk clip's own planted foot sways
+sideways and drifts about 5 % forward. Every map shot so far is in the plain look. Last, the lively map (`shots/lively.gd`, `lively/32*.png`; `--lively-only` runs it alone):
 strips of frames a few frames apart, slowed down, of a walk and its stop (`32a`), dig sparks
 (`32b`), the break's puff (`32c`), a found cavern's wave (`32d`), a group of 8 adjacent dwarves,
 plain then lively (`32l`), two dwarves passing (`32e`), a chat (`32f`), dwarves on the level and

@@ -1,0 +1,164 @@
+extends RefCounted
+## Shots 65a to 65c and the foot-slide check, on a new game of the seed-42 world with two
+## dwarves, free time off: each sent to dig a rock block of the mountain's west face (pace.gd's
+## setup), dwarf 1 made tired first, so dwarf 0 hurries there and dwarf 1 ambles (sim Pace).
+## Game time stands still (Engine.time_scale 0) and the game is run by hand in fixed steps
+## (`_step`), so the check sees the same walks whatever the frame rate. Per pace, how fast a
+## planted foot moves over the ground against the pace's speed (0 = no sliding). Fails above
+## SLIDE_LIMIT, and when a pace has under MIN_PLANTED of planted-foot time to measure. Three
+## frames of the two walking, close up (65a to 65c).
+##
+## Counted: flat steps only (a ramp or a climb lifts the feet, its clips are made on flat ground
+## and foot_placement.gd puts them on the slope), the model turned to its facing (main.gd eases a
+## turn: the body pivots over the planted foot), and from SETTLE after the clip or its rate
+## changes (a cross-fade mixes two strides). A foot is planted when its ankle is within
+## PLANTED_BAND of the lowest seen at that pace, as the build script measures the clip's ground
+## speed; heights are taken in the body's own frame, the clip's (the hurry's lean tilts the
+## world ones).
+
+const ShotKit := preload("res://shots/kit.gd")
+const Pace := preload("res://shots/pace.gd")  # its FACE blocks, TIRED gauge and crop WIDTH
+## Game seconds per step.
+const STEP := 1.0 / 240.0
+## Most game seconds the two walks may take.
+const MOST := 20.0
+const SLIDE_LIMIT := 0.25
+const PLANTED_BAND := 0.008
+const MIN_PLANTED := 0.5
+## Radians: the model this close to its facing counts as turned.
+const TURNED := 0.02
+## The longest cross-fade (dwarf_view.gd's DIG_BLEND_OUT), in game seconds.
+const SETTLE := 0.3
+## Game seconds into the walks of the close-ups 65a, 65b, 65c.
+const SHOTS_AT := [1.0, 1.6, 2.2]
+
+var kit: ShotKit
+var main: Node3D
+
+
+func _init(shot_kit: ShotKit) -> void:
+	kit = shot_kit
+	main = kit.main
+
+
+func run() -> bool:
+	if main.sim.seed != 42:
+		return kit.fail("feet shots: made for seed 42, not %d" % main.sim.seed)
+	main.sim.set_dwarf_count(2)
+	main.sim.set_free_time(false)
+	main.add_dwarf_views()
+	main._refresh_markers()
+	if main.world.level_mode():
+		main.set_level_cut(false)
+	main.set_tool(0)
+	main.set_view_2d(false)
+	main.rig.follow = null
+	await kit.park_mouse()
+	if not main.dwarf.has_model():
+		print("shots: no dwarf model, no foot-slide check")
+		return true
+	var gauges: Dictionary = main.sim.dwarf_needs(1)
+	main.sim.set_dwarf_needs(1, 1.0, Pace.TIRED)
+	main.rig.set_zoom(Pace.WIDTH)
+	await kit.seconds(0.5)
+	Engine.time_scale = 0.0
+	var ok := await _walks()
+	Engine.time_scale = 1.0
+	main.sim.set_dwarf_needs(1, gauges.hunger, gauges.sleep)
+	return ok
+
+
+## Orders the two digs and runs the game in steps until both walks end, measuring each dwarf's
+## planted foot per pace. False after failing.
+func _walks() -> bool:
+	for block in Pace.FACE:
+		var error: String = main.sim.order(block, Vector3i.ZERO)
+		if not error.is_empty():
+			return kit.fail("feet shots: dig at %s refused: %s" % [block, error])
+	main._refresh_markers()
+	var samples := {"hurry": [], "walk": []}  # per pace: [ankle height, horizontal move]
+	var speeds := {}
+	var state := []  # per dwarf: {prev, clip, since, walked}
+	for view in main.dwarves:
+		state.append({"prev": [], "clip": [], "since": 0.0, "walked": false})
+	var t := 0.0
+	var shots := 0
+	while range(state.size()).any(func(i): return not state[i].walked or main.sim.dwarf_activity(i) == "walking"):
+		if t > MOST:
+			return kit.fail("feet shots: the walks took over %.0f s" % MOST)
+		_step(STEP)
+		t += STEP
+		for view in main.dwarves:
+			_measure(view, state[view.index], samples, speeds)
+		if shots < SHOTS_AT.size() and t >= SHOTS_AT[shots]:
+			main.rig.position = (main.dwarves[0].position + main.dwarves[1].position) / 2.0 + Vector3(0, 0.6, 0)
+			await kit.shot("65%s_feet_paces" % "abc"[shots])
+			shots += 1
+	print("shots: both walks done in %.2f game seconds" % t)
+	var ok := true
+	for pace in samples:
+		ok = _judge(pace, samples[pace], speeds.get(pace, 0.0)) and ok
+	if not ok:
+		return kit.fail("feet shots: foot sliding (see above)")
+	return true
+
+
+## One game step of `h` seconds, run as a frame with that delta runs it: the sim and the views
+## following it (main.gd), then their clips (dwarf_view.gd). Only with Engine.time_scale at 0,
+## so frames add no game time of their own.
+func _step(h: float) -> void:
+	main._process(h)
+	for view in main.dwarves:
+		view._process(h)
+
+
+## Adds this step's samples of `view`'s feet to `samples` when the step counts (see the top).
+func _measure(view: Node3D, s: Dictionary, samples: Dictionary, speeds: Dictionary) -> void:
+	var i: int = view.index
+	var skel: Skeleton3D = view.find_children("*", "Skeleton3D", true, false)[0]
+	var player: AnimationPlayer = view.find_children("*", "AnimationPlayer", true, false)[0]
+	s.walked = s.walked or main.sim.dwarf_activity(i) == "walking"
+	s.since += STEP
+	var clip := [player.current_animation, player.get_playing_speed()]
+	if clip != s.clip:
+		s.clip = clip
+		s.since = 0.0
+	var at := []
+	for bone in ["L_Foot", "R_Foot"]:
+		at.append(skel.global_transform * skel.get_bone_global_pose(skel.find_bone(bone)).origin)
+	var move: Dictionary = main.sim.dwarf_move(i)
+	var facing: Vector3 = main.sim.dwarf_facing(i)
+	var turned := absf(angle_difference(view.rotation.y, atan2(facing.x, facing.z)))
+	if s.prev.size() == 2 and move.kind == "walk" and s.since >= SETTLE and turned < TURNED:
+		var pace := "hurry" if move.hurry else "walk"
+		var body: Transform3D = view.body.global_transform.affine_inverse()
+		for k in 2:
+			var d: Vector3 = at[k] - s.prev[k]
+			samples[pace].append([(body * at[k]).y, Vector2(d.x, d.z).length()])
+		speeds[pace] = 1.0 / move.seconds
+	s.prev = at
+
+
+## Prints the planted foot's speed over the ground at `pace` (moving at `speed`); false when it
+## slides or there is too little to measure.
+func _judge(pace: String, s: Array, speed: float) -> bool:
+	if s.is_empty():
+		print("shots: no counted %s steps to measure foot sliding" % pace)
+		return false
+	var lowest: float = s.map(func(x): return x[0]).min()
+	var moved := 0.0
+	var planted := 0.0
+	for x in s:
+		if x[0] < lowest + PLANTED_BAND:
+			moved += x[1]
+			planted += STEP
+	print("shots: %s: a planted foot moves %.2f m/s over the ground at %.2f m/s (%d%%; %.2f s planted-foot time of %.2f s counted)" % [
+		pace, moved / planted, speed, roundi(100.0 * moved / planted / speed), planted, s.size() * STEP])
+	if planted < MIN_PLANTED:
+		print("shots: too little planted-foot time at %s to measure sliding (%.2f s, %.2f s needed)" % [
+			pace, planted, MIN_PLANTED])
+		return false
+	if moved / planted > SLIDE_LIMIT * speed:
+		print("shots: the feet slide at %s" % pace)
+		return false
+	return true

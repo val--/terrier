@@ -14,7 +14,9 @@ extends Node
 ## a new game with 3 dwarves on free time, two of them chatting, close up in 3D face to face and
 ## side by side, then on the 2D map (free_time.gd, 30a, 30b, 30); then new games for one stopped
 ## dwarf per cell: two dwarves crossing in a one-cell corridor, and 12 dwarves just after the
-## spawn in 3D and on the 2D map (cells.gd, 31a to 31c); last the map's lively look, in strips of
+## spawn in 3D and on the 2D map (cells.gd, 31a to 31c); then a new game where one dwarf hurries
+## and one ambles, stepped at fixed game steps, failing if a planted foot slides at either pace
+## (feet.gd, 65a to 65c); last the map's lively look, in strips of
 ## frames, and its cost with 50 dwarves (lively.gd, 32). Every map shot before it is in the plain
 ## look, comparable with the shots from before the lively look. Last the items (items.gd, 33 to
 ## 36): stones left by digs, a stockpile laid out, a stone hauled there and stacked. Last areas
@@ -28,8 +30,8 @@ extends Node
 ## the surface: trees whole, the ghost terrain; in no other run); with `--carry-ring-only`, only carry_ring.gd (51, the
 ## dwarves' coloured rings and a stone carried on the shoulder; in no other run); with
 ## `--needs-only`, only needs.gd (52 to 56, food, a dwarf eating, one asleep and a ration
-## carried; in no other run); with `--pace-only`, only pace.gd (57, a hurried walk beside an
-## amble; in no other run); with `--stair-only`, only stair.gd (58 to 61, stairs dragged with the
+## carried; in no other run); with `--feet-only`, only feet.gd; with `--pace-only`, only pace.gd
+## (57, a hurried walk beside an amble; in no other run); with `--stair-only`, only stair.gd (58 to 61, stairs dragged with the
 ## stair tool, dug and walked; in no other run); with `--spiral-only`, only spiral.gd (62 and
 ## 63, a spiral stair dragged with the spiral tool, dug and walked; in no other run); with
 ## `--drag-guard-only`, only drag_guard.gd (64, a drag under way dropped by Tab, V, a level change,
@@ -89,6 +91,7 @@ func _run() -> void:
 	if unknown_dir.is_empty():
 		scenarios.append(load("res://shots/free_time.gd"))  # a new game: after every other one
 		scenarios.append(load("res://shots/cells.gd"))  # new games too, after free time
+		scenarios.append(load("res://shots/feet.gd"))  # a new game: the foot-slide check
 		scenarios.append(load("res://shots/lively.gd"))  # new games, the map's lively look
 		scenarios.append(load("res://shots/items.gd"))  # a new game: stones
 		scenarios.append(load("res://shots/area.gd"))  # 4 dwarves on a dragged area
@@ -123,6 +126,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/stair.gd")]
 	if "--spiral-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/spiral.gd")]
+	if "--feet-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/feet.gd")]
 	if "--drag-guard-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/drag_guard.gd")]
 	main.sim.set_free_time(false)
