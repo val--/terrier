@@ -71,7 +71,7 @@ impl DigCheckCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use terrier_sim::BlockKind;
+    use terrier_sim::{BlockKind, ObjectKind};
 
     /// Drives a sim the way the bridge does, comparing the cached answer with a fresh
     /// `check_dig` after every tick of a walk-and-dig order.
@@ -150,6 +150,52 @@ mod tests {
         assert_eq!(
             cache.check(&sim, target, OrderKind::Dig),
             Err(DigError::NotSolid)
+        );
+    }
+
+    /// A fell order, from the order to the tree gone: the cached answers for the tree's cell and
+    /// the cells round it match a fresh check after every tick (a felled tree changes no block,
+    /// only the world's objects), and once it is down the cell has no tree to fell.
+    #[test]
+    fn cached_answer_follows_a_felled_tree() {
+        let mut sim = Sim::new(42);
+        let tree = (sim.world().objects().iter())
+            .filter(|o| o.kind == ObjectKind::Tree)
+            .map(|o| o.pos)
+            .find(|&p| sim.check_order(p, OrderKind::Fell).is_ok())
+            .expect("a tree a dwarf can fell");
+        let probes: Vec<Pos> = (-1..=1)
+            .flat_map(|y| (-1..=1).flat_map(move |z| (-1..=1).map(move |x| tree.offset(x, y, z))))
+            .collect();
+        let mut cache = DigCheckCache::default();
+        let agree = |sim: &Sim, cache: &mut DigCheckCache, when: &str| {
+            for &p in &probes {
+                for kind in [OrderKind::Fell, OrderKind::Dig, OrderKind::DigDown] {
+                    assert_eq!(
+                        cache.check(sim, p, kind),
+                        sim.check_order(p, kind),
+                        "{p:?} {kind:?} {when}"
+                    );
+                }
+            }
+        };
+        agree(&sim, &mut cache, "at start");
+        sim.order(tree, OrderKind::Fell).unwrap();
+        cache.invalidate();
+        let mut ticks = 0;
+        loop {
+            let report = sim.tick();
+            cache.note_tick(&report, &sim);
+            ticks += 1;
+            agree(&sim, &mut cache, &format!("after tick {ticks}"));
+            if report.felled.contains(&tree) {
+                break;
+            }
+            assert!(ticks < 2000, "the tree was never felled");
+        }
+        assert_eq!(
+            cache.check(&sim, tree, OrderKind::Fell),
+            Err(DigError::NoTree)
         );
     }
 }

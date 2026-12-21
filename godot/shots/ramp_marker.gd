@@ -1,5 +1,5 @@
 extends RefCounted
-## Shots 24 to 26: the hover highlight and the dig marker on a ramp, and a burst of a hit on it.
+## Shots 25 and 26: the dig marker on a ramp, and a burst of a hit on it.
 
 const ShotKit := preload("res://shots/kit.gd")
 
@@ -12,10 +12,10 @@ func _init(shot_kit: ShotKit) -> void:
 	main = kit.main
 
 
-## A ramp near the dwarf (rock if one is close, for more hits), from two of the four views: the
-## cursor on the middle of its slope must highlight that ramp with the wedge (24); a click orders
-## the dig, whose marker is the same wedge (25, cursor away). Then a burst close up on its second
-## hit (or its only one): cracks, flash and dust on the slope (26). False after failing.
+## A ramp near the dwarf (rock if one is close, for more hits), dug (ordered on the map:
+## kit.order_on_map): from two of the four views where its slope is in sight, its marker must be
+## the ramp's wedge (25). Then a burst close up on its second hit (or its only one): cracks, flash
+## and dust on the slope (26). False after failing.
 func run() -> bool:
 	main.camera.near = 0.1
 	main.rig.set_zoom(12.0)
@@ -35,23 +35,18 @@ func run() -> bool:
 	var views := 0
 	for turn in 4:
 		await kit.seconds(0.5)
-		var pos: Vector2 = main.camera.unproject_position(slope)
-		if main.pick_at(pos).get("block") == block:
-			kit.hover(pos)
-			await kit.seconds(0.3)
-			var wedge: bool = main.highlight.mesh is ArrayMesh  # main._wedge
-			print("shots: yaw %.0f, the cursor on the slope highlights %s with the %s" % [
-				main.rig._yaw, main.hover.get("block"), "wedge" if wedge else "box"])
-			if main.hover.get("block") != block or not wedge or not main.highlight.visible:
-				return kit.fail("ramp marker shots: hovering the slope does not highlight the ramp with the wedge")
-			await kit.shot("24_ramp_hover_r%d" % views)
+		if kit.pick_3d(main.camera.unproject_position(slope)).get("block") == block:
 			if views == 0:
-				kit.click(pos)
-				await kit.node.get_tree().process_frame
+				if (await kit.order_on_map(block)).is_empty():
+					return false
 				if not main.sim.designated_blocks().has(block):
-					return kit.fail("ramp marker shots: the click did not order the dig")
+					return kit.fail("ramp marker shots: the map click did not order the dig")
 				Engine.time_scale = 0.1  # the marker must still be there in the second view
-			await kit.park_mouse()
+				await kit.park_mouse()
+			var wedge: bool = main._markers.values().any(func(m): return m.get_meta("block") == block \
+				and m.mesh == main._marker_wedge)
+			if not wedge:
+				return kit.fail("ramp marker shots: the dig marker on the ramp is not its wedge")
 			await kit.shot("25_ramp_marker_r%d" % views)
 			views += 1
 			if views == 2:

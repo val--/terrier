@@ -490,7 +490,7 @@ impl TerrierSim {
             .collect()
     }
 
-    /// The tool, 0 to 5 (keys 1 to 6), in `tool_info` order.
+    /// The tool, 0 to 7 (keys 1 to 8), in `tool_info` order.
     #[func]
     fn tool(&self) -> i64 {
         Tool::ALL.iter().position(|&t| t == self.tool).unwrap_or(0) as i64
@@ -649,7 +649,7 @@ impl TerrierSim {
         ])
     }
 
-    /// Where the 3D view draws the pebbles of `kind` ("stone" or "log"): one per item on the
+    /// Where the 3D view draws the pebbles of `kind` ("stone", "log" or "ration"): one per item on the
     /// ground in a cell (loose or stacked), `PEBBLES_MAX` a cell at most whatever their kinds,
     /// around its centre on its floor or slope (`pebbles`). An unknown kind gives none, and an
     /// error.
@@ -841,7 +841,7 @@ impl TerrierSim {
         (self.sim).set_gauges(id, gauge(hunger, HUNGER_FULL), gauge(sleep, SLEEP_FULL));
     }
 
-    /// The item the dwarf carries, by name ("stone", "log"), or "" when his hands are free.
+    /// The item the dwarf carries, by name ("stone", "log", "ration"), or "" when his hands are free.
     #[func]
     fn dwarf_carrying(&self, index: i64) -> GString {
         (self.dwarf(index).and_then(Dwarf::carrying)).map_or(GString::new(), |k| k.name().into())
@@ -1634,5 +1634,56 @@ mod tests {
             }
         }
         assert!(walked > 0 && dug > 0, "walked {walked}, dug {dug}");
+    }
+
+    /// The HUD line of a stair drag: how many steps (a spiral's levels) would be ordered or
+    /// were, the level the last ramp leads to, and where and why the stair stops.
+    #[test]
+    fn stair_text_counts_the_steps_and_says_where_the_stair_stops() {
+        let down = |y: i32| (Pos::new(4, y, 4), OrderKind::RampDown(Dir::PlusX));
+        let up = |y: i32| (Pos::new(4, y, 4), OrderKind::RampUp(Dir::PlusX));
+        let landing = |y: i32| (Pos::new(4, y, 5), OrderKind::Dig);
+        let ok = |s: &[(Pos, OrderKind)]| -> Vec<(Pos, Result<(), DigError>)> {
+            s.iter().map(|&(p, _)| (p, Ok(()))).collect()
+        };
+        let stop = |s: &[(Pos, OrderKind)], given: usize, e: DigError| {
+            let mut tried = ok(&s[..given]);
+            tried.push((s[given].0, Err(e)));
+            tried
+        };
+
+        let stair = [down(6), down(5), down(4)];
+        assert_eq!(
+            stair_text(Tool::Stair, &stair, &ok(&stair)),
+            "3 steps, to level 4"
+        );
+        assert_eq!(
+            stair_text(Tool::Stair, &stair, &stop(&stair, 2, DigError::NotSolid)),
+            "2 of 3 steps, to level 5; stair stops: open air at level 4"
+        );
+        assert_eq!(
+            stair_text(Tool::Stair, &stair, &stop(&stair, 0, DigError::Unreachable)),
+            format!(
+                "nothing to carve; stair stops: {} at level 6",
+                DigError::Unreachable
+            )
+        );
+        // Going up, the last ramp leads to the level over it.
+        assert_eq!(
+            stair_text(Tool::Stair, &[up(3)], &ok(&[up(3)])),
+            "1 step, to level 4"
+        );
+        // A spiral counts levels, and its landings (digs) are no steps.
+        let spiral = [down(6), landing(5), down(5), landing(4)];
+        assert_eq!(
+            stair_text(Tool::Spiral, &spiral, &ok(&spiral)),
+            "2 levels, to level 5"
+        );
+        for e in [DigError::NoSupport, DigError::CavernBelow] {
+            assert_eq!(
+                stair_text(Tool::Spiral, &spiral, &stop(&spiral, 2, e)),
+                "1 of 2 levels, to level 6; stops: open air below at level 5"
+            );
+        }
     }
 }

@@ -18,9 +18,9 @@ extends RefCounted
 ## hauls: caught carrying a log, time stopped (46a in 3D, 46c from the other side, 46d sheets
 ## from the four turns and over one walk cycle, 46b on the map); last every item stacked, stones and logs side by side, once free time has walked him off
 ## them (47a on the plain map, 47b in 3D, 47c on the lively map). Fails unless he carries a log
-## and every item ends up stacked. Last, in the full-screen 3D view, key 6 over the ground at the
-## foot of the tree nearest him (47d), then the click's order (47e); fails unless the tree is
-## ordered.
+## and every item ends up stacked. Last, key 6 and the tree nearest him ordered on the map
+## (kit.order_on_map), its marker in 3D (47e); fails unless the tree is ordered and the thinned
+## crowns are those a fresh look finds.
 
 const ShotKit := preload("res://shots/kit.gd")
 const FAST := 4.0
@@ -75,7 +75,7 @@ func run() -> bool:
 			SIDE, SIDE, LEVEL])
 	print("fell_square from=%s to=%s trees=%d" % [square.from, square.to, square.trees])
 	return await _order(square) and await _felling() and await _logs(square) \
-		and await _haul() and await _click_3d()
+		and await _haul() and await _order_tree()
 
 
 ## The two face blocks dug, one order at a time: two stones.
@@ -409,9 +409,9 @@ func _haul() -> bool:
 	return true
 
 
-## In the full-screen 3D view, key 6 and a click on the ground at a tree's foot (the pick ray goes
-## through props): the hover on it, then the tree ordered.
-func _click_3d() -> bool:
+## Key 6 and the tree nearest the dwarf ordered on the map, by its ground block (as a click on its
+## cell picks), then its marker in 3D.
+func _order_tree() -> bool:
 	var foot := Vector3.INF
 	for o in main.sim.objects():
 		if o.kind == "tree" and int(o.position.y) == LEVEL and (foot == Vector3.INF \
@@ -425,20 +425,16 @@ func _click_3d() -> bool:
 	await kit.seconds(0.6)
 	if not await kit.pick_tool(KEY_6):
 		return false
-	var at: Vector2 = main.camera.unproject_position(foot)
-	kit.hover(at)
-	await kit.seconds(0.3)
-	await kit.shot("47d_fell_hover_3d")
-	kit.click(at)
-	await kit.seconds(0.3)
 	var tree := Vector3i(floori(foot.x), LEVEL, floori(foot.z))
-	print("fell_click_3d tree=%s message='%s'" % [tree, main.message.text])
+	if (await kit.order_on_map(tree + Vector3i.DOWN)).is_empty():
+		return false
+	print("fell_order tree=%s message='%s'" % [tree, main.message.text])
 	if not tree in main.sim.designated_blocks():
-		return kit.fail("felling shots: a 3D click at the foot of %s ordered nothing (%s)" % [
+		return kit.fail("felling shots: the map click under %s ordered nothing (%s)" % [
 			tree, main.message.text])
 	await kit.park_mouse()
 	await kit.shot("47e_fell_queued_3d")
-	return kit.crowns_agree("felling shots, a tree ordered in 3D")
+	return kit.crowns_agree("felling shots, a tree ordered")
 
 
 ## Sped up until the dwarf chops with his next hit near, then in slow motion until a hit has

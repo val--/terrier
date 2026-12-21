@@ -63,17 +63,19 @@ Known issue: on a fresh checkout (no `godot/.godot/`), the first `--import` fini
 then segfaults inside Godot while exiting (exit code 134). It also happens with an empty project
 holding only `terrier.gdextension`. Run the import a second time: it exits cleanly.
 
-The game opens in the map-first layout, a prototype (see "Map first (prototype)" below; `-- --old-layout`
-opens the old one). Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
-and the orders are the same and the sim keeps ticking. Left click gives the current tool's
-order (the highlight is yellow when it is possible, red with a message when refused; in 3D, over
-a ramp it is a wedge, and so is a dig marker); with 1, 4 or 6, a drag gives it over a rectangle. Keys 1 to 8 pick the tool, shown lit in the bar bottom
-left, for both views: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
+The game opens in the map-first layout, a prototype (see "Map first (prototype)" below).
+Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
+and the orders are the same and the sim keeps ticking. Orders are given on the map only: left
+click there gives the current tool's order (the highlight is yellow when it is possible, red with
+a message when refused); with 1, 4 or 6, a drag gives it over a rectangle. The full-screen 3D
+view is for looking (camera, level, cut): a click there gives no order and says "Orders are given
+on the map (Tab)"; a dig marker over a ramp is a wedge. Keys 1 to 8 pick the map's tool, shown lit
+in the bar bottom left: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
 the order tools"), 5 stockpile: drag a rectangle (see "Rules in this version", stockpile), 6 fell trees, 7 stair:
 drag a line (below), 8 spiral stair: drag its levels (below); R turns the ramp a ramp tool would
 carve, and the stair tools' stairs down or up. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
-off), F5 the style of the 3D level cut (see "Levels and the order tools"), F6 the map's look
+off), F6 the map's look
 (lively or plain) and F7 its scanlines (see "Lively map"), F8 the ghost terrain over the 3D level
 cut outdoors (see "Levels and the order tools"). In 3D, Q / E rotate the camera by 90° and F follows the first dwarf (the view glides after him;
 panning stops it, rotating and zooming do not). The view opens at zoom 24 (`camera_rig.gd`
@@ -98,8 +100,7 @@ The 2D map shows one level as a Dwarf Fortress-style character map: what a dwarf
 that height sees, one character a cell in DejaVu Sans Mono (`godot/fonts/`, with its licence).
 It is the level the 3D cut shows too (one value, `TerrierSim.view_level`); it starts on the
 dwarf's starting level and is shown top left with what the cursor is over. A legend lists the
-signs while the map is shown (top right in the old layout; see "Map first" for the map-first
-one); K hides it and shows it again.
+signs while the map is shown (see "Map first"); K hides it and shows it again.
 
 | Sign | Meaning |
 |---|---|
@@ -185,9 +186,10 @@ three states, V going from one to the next:
   between them; neither covers the other, and the 3D view is zoomed out to show about the ground of the map half;
 - hidden: the map alone.
 
-Tab: the old full-screen 3D view with its tools and picking, to compare; Tab again: back to the
-map in the state it was in. `-- --old-layout` starts in the old layout (Tab between two
-full-screen views, no 3D beside the map).
+Tab: the full-screen 3D view, to look only (camera, level, level cut; it takes no order); Tab
+again: back to the map in the state it was in. The shots and benches still start in the old
+layout (Tab between two full-screen views, no 3D beside the map; `map_first` off in
+`godot/main.gd`).
 
 - The 3D view shows the map's level (the 3D level cut is turned on at it; PgUp / PgDn on the map
   move both) and looks at the centre of what the map shows, gliding after it when the map pans.
@@ -211,7 +213,7 @@ full-screen views, no 3D beside the map).
   inset; the level line under it, then the F3 readout; the tool bar bottom left; the message bottom
   centre; the journal bottom right, lifted above the tool bar when there is no room beside it (the
   split at 1280 x 720); the legend bottom left above the tool bar. The legend is off at the
-  start, in every state (K shows and hides it, whatever V does; the old layout keeps it on), and
+  start, in every state (K shows and hides it, whatever V does), and
   left out while it would cover another part (the F3 readout, or the lifted journal at 1280 x 720
   in the split: K then says there is no room); at 1846 x 1160 it fits in every state. The shots
   (`shots/map_first.gd`) fail when two parts overlap or one covers the 3D view.
@@ -288,8 +290,8 @@ with nothing going on, is drawn exactly as in the plain look, still. The state a
 In 3D the whole world shows by default. L cuts it at the shared level: level `l` shows what a
 dwarf standing at height `l` sees, as on the map. Everything above the level is gone (terrain,
 ramps, boulders, dig markers, the dwarf when he is higher; trees greyed, below), the blocks the level cuts
-(those at height `l`) are capped with a dark top (in the cut style's colour, below), and the
-floor (height `l - 1`) and anything lower shows (darkened by depth in the default style).
+(those at height `l`) are capped with a dark top (below), and the floor (height `l - 1`) and
+anything lower shows (darkened by depth).
 The view glides to the level's height on every change. PgUp / PgDn (T / G) step it; in the whole
 world the first press only turns the cut on at the current level. In follow mode (F) the level
 follows the dwarf; changing it by hand turns follow off.
@@ -329,17 +331,11 @@ follows the dwarf; changing it by hand turns follow off.
   the level and discards fragments above the cut. The caps are one mesh built for the level
   (`mesher::build_caps`), one extra draw call (plus its shadow). In the whole world the chunks keep
   their original material, so that view is unchanged.
-- Hover and clicks go through what is cut away (`World::raycast_below`): a tunnel floor under the
-  rock is picked and dug like any other.
 
-Cut styles: how the cut is drawn is a setting. F5 steps through them in game (B, `current`, A;
-a message names the style), and `--cut-style=B|A|current` (any case) starts with one:
-`godot --path godot -- --cut-style=current`; an unknown name quits with an error. The default is
-B. Every style leaves the whole world (L off) and the 2D map as they are. All of it lives in
-`crates/gd/src/cut_style.rs`:
+The cut's look (`crates/gd/src/cut_style.rs`; the whole world, L off, and the 2D map are as they
+are):
 
-- B (the default): A, plus the floor grid, the depth steps and the depth badges below.
-- A, dark caps and a contour: every cap in one cool dark grey "inside the rock" colour
+- dark caps and a contour: every cap in one cool dark grey "inside the rock" colour
   (`cut_style::CAP`, sRGB 0.155, 0.16, 0.175, the same for every material, so no cap reads as
   grass; a first near black-brown made deep levels, mostly cap, look like mud), and a white
   contour (0.1 block wide, about 2 px) on each cap along every side that borders open space at
@@ -350,11 +346,9 @@ B. Every style leaves the whole world (L off) and the 2D map as they are. All of
   one draw call. Their material is the chunks' plain one receiving no shadow: nothing above the
   cut is left to cast one, and the caps' own shadow banded them across the screen at a shadow
   split.
-- `current`: the look before the cut styles: caps in the old 2D map's wall colour
-  (`palette::cut_color`: dark green over grass, brown over dirt, grey over rock), lighter beside
-  open ground, no contour. The level line reads `Level 5 (L: whole world)`.
+- the floor grid, the depth steps and the depth badges below.
 
-B's floor grid and depth steps are in the chunks' cut shader (`view3d.rs` `CUT_SHADER`, level
+The floor grid and depth steps are in the chunks' cut shader (`view3d.rs` `CUT_SHADER`, level
 mode only): faint tile lines (16 % darker, about 2 px, from the world position) on the tops of
 the blocks at and under the level's floor, and under that floor a fade by steps, so one, two and
 three or more levels down read apart: 70, 50 and 34 % of the perceived brightness, the deepest
@@ -385,7 +379,7 @@ close together the two labels are pushed apart in order, and on the same level t
 (`level 6 = surface`). The help, level line and gauge sit on opaque dark panels. The 2D map's
 line is unchanged.
 
-The tools (keys 1 to 8, same in both views; `crates/gd/src/tool.rs`):
+The tools (keys 1 to 8, on the map; `crates/gd/src/tool.rs`):
 
 - 1 Dig: the block becomes air (as before).
 - 2 Ramp down: a floor block becomes a ramp of its material, its high end on the dwarf's side; he
@@ -536,7 +530,8 @@ while the cursor stays on the block, even as dwarves walk (`TerrierSim::tool_ord
 to the next accepted direction, a quarter turn clockwise or more, and says where the entrance is
 now ("No other way" when there is none). The click orders exactly what is shown.
 
-In 3D the hover shows the future ramp as it will be: the terrain around the block is meshed from a
+In the map-first layout's 3D view the map's hover shows the future ramp as it will be (the
+full-screen 3D view hovers nothing): the terrain around the block is meshed from a
 copy of the world with the order done (`TerrierView.set_ramp_preview`: the block turned into the
 ramp, the block above cleared when solid; only the chunks around it and the level caps, again
 whenever the hover or the world changes), and a translucent yellow wedge lies over that ramp
@@ -613,9 +608,10 @@ about 30 fps in play. The renderer is the cost, not the settings. Under Mobile: 
 
 Level cut, measured under xvfb (llvmpipe, debug build, 10 Dec 2026; the owner's GPU is the real
 judge): a level change rebuilds no chunk, only the cap mesh, 2.1 to 4.8 ms per change in the debug
-build including the upload (`level_cut` lines of `--bench-levels`). Cut style B, the default (gated
-runs at load < 1.5, 10 Dec 2026): in the game, `level_cut` 1.7 to 7.0 ms per change (median 3.7)
-against 1.1 to 5.4 (median 3.1) for the current style, three alternated runs each. The caps stay
+build including the upload (`level_cut` lines of `--bench-levels`). The cut's look (gated runs at
+load < 1.5, 10 Dec 2026): in the game, `level_cut` 1.7 to 7.0 ms per change (median 3.7) against
+1.1 to 5.4 (median 3.1) for the plain caps used before it (since removed), three alternated runs
+each. The caps stay
 one mesh; the grid and depth fade are shader settings; the gauge adds about 6 (2D) draw calls. In
 level mode the caps add one draw call and its shadow; on llvmpipe the cut view drew faster than
 the whole world (GPU 45.6 against 62.8 ms per frame, fewer faces left). The whole world is
@@ -678,9 +674,9 @@ each is a contact sheet `<name>_sheet.png` (the first frame showing the impact f
 plus the crops in `feel/`, and the frame times from the impact are printed. The run fails if the
 camera keeps a shake offset or debris is still alive a second later. Then ramps and climbs: the
 sloped terrain zoomed out (`18_terrain_ramps`), the mountain from four sides (`18b_mountain_r0`
-to `r3`, at a fixed seed-42 spot) and on the map (`19_map_ramps`); the hover highlight and the dig
-marker on a ramp from two camera turns (`24_ramp_hover_r*`, `25_ramp_marker_r*`, failing unless
-the cursor on the slope highlights that ramp with the wedge) and a burst of its second hit
+to `r3`, at a fixed seed-42 spot) and on the map (`19_map_ramps`); the dig marker on a ramp from
+two camera turns (`25_ramp_marker_r*`, failing unless it is the ramp's wedge) and a burst of its
+second hit
 (`26_ramp_hit_close_sheet`); then, in slow motion, the dwarf walking down a ramp
 (`20_ramp_down`), up one (`21_ramp_up`), climbing down into a one-block hole it dug
 (`22_climb_down`) and back out (`23_climb_up`), each as `<name>_game_sheet.png` (game camera, zoom
@@ -692,16 +688,17 @@ climbing, plus 2 cm; `shots/moves.gd`), a climb does not start
 where the dwarf stood, or the dwarf digs or the model plays another clip than the move's while a
 move is shown. Then follow mode (`27a_follow`, `27b_follow`): F with the view off to one side,
 failing unless the dwarf, walking to a dig, is kept within 6 % of the view height of the centre
-and a pan key turns it off. Then the tools (`shots/carve.gd`, digs at 4x speed): key 2 and the
-ramp-down preview on the floor next to the dwarf (`28a`), the order by a click (`28b`), the ramp
-(`28c`), the dwarf walking down it (`28d`), and two more ramps and a four-block tunnel at their
+and a pan key turns it off. Then the tools (`shots/carve.gd`, digs at 4x speed): key 2 and a
+ramp down on the floor next to the dwarf, ordered (`28b`), the ramp (`28c`), the dwarf walking down it (`28d`), and two more ramps and a four-block tunnel at their
 foot (`28e_staircase`). Last the level cut on them (`shots/levels.gd`): L at the surface (`29a`),
 one level down with the caps (`29b`), the tunnel level with the dwarf in it (`29c`), the tunnel
-floor hovered through the cut and dug down (`29d`), one level lower the hole without the dwarf,
-who is above the cut (`29e`), digging out the staircase's last ramp refused as a trap with its
-message (`29f`), the map on the same level (`29g`) with a ramp preview (`29h`), a ramp up carved
-at the tunnel's end (`29i` preview, `29j`, `29k` from the level above), follow mode taking the
-level to the dwarf (`29l`), then L back to the whole world. Those scenarios film work with free
+floor dug down, one level lower the hole without the dwarf, who is above the cut (`29e`), digging
+out the staircase's last ramp refused as a trap with its message (`29f`), the map on the same
+level (`29g`) with a ramp preview (`29h`), a ramp up carved at the tunnel's end (`29i` ordered,
+`29j`, `29k` from the level above), follow mode taking the
+level to the dwarf (`29l`), then L back to the whole world. The 3D view takes no order: these
+scenarios give theirs on the map, Tab and back (`kit.order_on_map`), and `terrain.gd` fails unless
+a click in 3D gives none and says so. Those scenarios film work with free
 time off; the last one (`shots/free_time.gd`) starts a new game with 3 dwarves on free time and
 shoots the 2D map while two of them chat, the journal telling it and the cursor on one of them
 (`30_map_free_time_chat`), failing unless a chat starts and the journal and the hover line say so.
@@ -730,17 +727,12 @@ map (`36c`); last a drag from a stockpile cell, which takes cells out, mid-drag 
 unless he carries one and all four end up stacked. Last an area dug by dragging the dig tool
 (`shots/area.gd`, `37*.png` to `39*.png`; `--area-only` runs it alone), a new game with 4
 dwarves: on the map a drag over the meadow's floor, mid-drag (`37a`) and queued (`37b`), failing
-unless all 12 blocks are ordered; in 3D, the level cut on, a 4 by 4 room drawn in one drag into
-the mountain's west face (only its face in reach), mid-drag with the translucent preview (`37c`; over the meadow, `37e`)
-and queued (`37d`), failing unless all 16 blocks are ordered; then at least 3 dwarves caught
+unless all 12 blocks are ordered; on the map too, a 4 by 4 room drawn in one drag into the
+mountain's west face (only its face in reach), mid-drag (`37c`) and queued, in 3D with the level
+cut on (`37d`), failing unless all 16 blocks are ordered; then at least 3 dwarves caught
 digging the room from its face inward, time stopped, in 3D (`38a`) and on the map (`38b`, the
 unknown blocks ordered as blank orange cells); then all dug, on the map (`39a`) and in 3D
-(`39b`); last, the level cut off, drags along one row each by mouse moves on a straight screen
-line, shot mid-drag, along the mountain's tall west face: at its foot with Dig down (`39c`), on its
-bottom row with Dig drifting half a block up the face (`39d`), on it past the face's end over open
-meadow, the box on the 4 rock blocks only (`39e`), from it over open meadow only, "nothing to dig
-here" and no order (`39f`), then over the meadow where it dips (`39g`); each fails unless its
-orders stay on the row, and the HUD's line and the orders given match. Then the blink of what a
+(`39b`). Then the blink of what a
 dwarf has taken (`shots/blink.gd`, `42*.png`; `--blink-only` runs it alone), a new game with 2
 dwarves, time stopped while they walk: a room ordered into the mountain's west face, the taken
 blocks on and dim in the plain look (`42a`, `42b`) and at the top and bottom of the lively pulse
@@ -790,37 +782,17 @@ tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots"
 
 The shots film one dwarf, so `--shots` starts the game with one (`--dwarves=N` overrides it).
 
-Before all of these, on the untouched world, the run shoots the level cut at the opening view in
-each cut style (`shots/readability.gd`: `00_readability_level5_<style>` two levels under the
-spawn, the level of the owner's screenshot, and `00_readability_level6_<style>` one level under
-it) and measures level 6 on the pixels. It fails unless the default style is B and B and A each
-give a contrast of at least 3 (relative luminance, WCAG's minimum for graphics) between the
-darkest floor of the level (10th percentile over block interiors found by picking, away from the
-help, level line and gauge) and the brightest caps (90th percentile), and a contour (a point just
-inside an open cap edge at least 3 times as bright as the cap's middle) on at least 60 % of the
-open edges on screen. The current style prints its numbers and fails both (on 10 Dec 2026:
-contrast 2.08, contour on none of 33 edges; B 5.82 and 25 of 33, A 6.82 and 25). It then checks
-that B's level line says how far below the surface at the view centre it is, with the gauge, and
-that F5 steps to the current style (no surface, no gauge), and puts everything back.
-
-With `--cut-style-sheets=<dir>` as well, the run ends with the cut style comparison
-(`shots/cut_styles.gd`): on the staircase and tunnel, each in every style at the default zoom,
-one level into the ground, the tunnel level with the dwarf, a ramp at the cut, then (after digging
-out the two levels of rock over the tunnel) the shaft from the surface (`4b_dug_shaft`), and the
-mountain cut three levels above the spawn, looking down to the plain (`4a_drop_from_mountain`,
-where the depth fade shows most); the opening views of `readability.gd` are saved there too, as
-`<scene>_<style>.png`.
-
-With `--ramp-preview-shots=<dir>` instead, the run shoots only the ramps for review, on the
-untouched world at the play zoom (the dwarf about 80 px tall, zoom 10.4; `shots/ramp_preview.gd`),
-each at the surface and cut one level down: the ramp-up preview at the end of a trench one block
-deep (`c`), the ramp-down preview on the surface (`d`), both ramps carved (`a`, `b`), a refused ramp
-down with its message (`e`), and `sheet.png`. It fails if a preview does not show or the message
-runs off the screen:
-
-```sh
-tools/xvfb-godot --path godot -- --shots="$PWD/out/screenshots" --ramp-preview-shots="$PWD/out/ramp-simple"
-```
+Before all of these, on the untouched world, the run shoots the level cut at the opening view
+(`shots/readability.gd`: `00_readability_level5` two levels under the spawn, the level of the
+owner's screenshot, and `00_readability_level6` one level under it) and measures level 6 on the
+pixels. It fails unless the cut gives a contrast of at least 3 (relative luminance, WCAG's
+minimum for graphics) between the darkest floor of the level (10th percentile over block
+interiors found by picking, away from the help, level line and gauge) and the brightest caps
+(90th percentile), and a contour (a point just inside an open cap edge at least 3 times as bright
+as the cap's middle) on at least 60 % of the open edges on screen, at least 6 of them. A cap side
+towards the high end of a ramp is no open edge: no contour is drawn there. On 21 Dec 2026: contrast
+3.62, contour on 7 of 8 edges. It then checks that the level line says how far below the surface
+at the view centre it is, with the gauge, and puts everything back.
 
 With `--unknown-shots=<dir>` instead, the run shoots only the hidden underground for review
 (`shots/unknown.gd`, seed 42, play zoom): the surface at game start (`c`), the level cut across
@@ -843,8 +815,7 @@ xvfb the renderer is llvmpipe (software), so frame rates there say nothing about
 `--world=N` starts on a world N by N cells across, `--world=XxZ` on one X cells east by Z south
 (24 levels at any size), from 24 x 16 to 256 x 256 (`worldgen::check_size`); anything else quits
 with an error. Without it, a normal game starts on 128 by 128 (`GAME_WORLD_SIDE` in
-`godot/main.gd`; `--world=48` brings back the old size), `--old-layout` included (a normal game in
-the other layout). The sim's own default, 48 by 48, stays for its tests, the shots (`--shots`,
+`godot/main.gd`; `--world=48` brings back the old size). The sim's own default, 48 by 48, stays for its tests, the shots (`--shots`,
 every `--*-only`) and the benchmarks (`--bench*`). It is the same mountainside at any size, not a stretched
 one: the noise keeps its scale, so a larger world has more meadow, hills and slope, not bigger
 ones, and as many trees, boulders and caverns per area (cavern tries grow with the area, 40 on
@@ -941,15 +912,18 @@ clip faster, as fast as his shorter step, and leans forward a little (`HURRY_LEA
 lively glide follows the shorter step too. Its shot is a sheet of a hurried walk beside an amble
 (`shots/pace.gd`, `57_paces_walk_sheet.png`, `--pace-only`, in no other run). The stair tool
 (see "Levels and the order tools") has its own (`shots/stair.gd`, `58*.png` to `61*.png`,
-`--stair-only`, in no other run): a stair down previewed in 3D, a stair up (R) into the
-mountain previewed on the map and in 3D, the stair down previewed on the map, queued, dug, and
+`--stair-only`, in no other run): a stair down dragged on the map, previewed in the split's 3D
+half (map-first layout), a stair up (R) into the mountain previewed on the map, the stair down
+previewed on the map, queued, dug, and
 done, the level cut at its bottom and top, then the dwarf walking up it. The spiral tool's are
 `shots/spiral.gd` (`62*.png`, `63*.png`, `--spiral-only`, in no other run): a spiral down
-previewed on the map and in 3D, queued, done (the level cut at its bottom and middle, the map at
+previewed on the map and in the split's 3D half, queued, done (the level cut at its bottom and middle, the map at
 its middle), then the dwarf walking up it. The drag guard is `shots/drag_guard.gd` (`64*.png`,
-`--drag-guard-only`, in no other run): a map drag under way, then Tab (and a release in 3D), V, a
-level down, tool 2, a release over the tool bar and over the help; each fails unless the drag is
-gone, no block was ordered, no `SCRIPT ERROR` was printed and the HUD says the drag was dropped.
+`--drag-guard-only`, in no other run): a map drag under way, then Tab (and a release in 3D), Tab
+and a press, drag and release in 3D (no drag starts there), V, a level down, tool 2, a release
+over the tool bar and over the help; each fails unless the drag is gone, no block was ordered, no
+`SCRIPT ERROR` was printed and the HUD says the drag was dropped (in 3D, that orders are given on
+the map).
 
 Dwarves never stop on one cell (see "Rules in this version"), but they walk through each other.
 When two or more share a cell, pass through the same cell or swap two cells, each is drawn about

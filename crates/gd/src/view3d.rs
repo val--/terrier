@@ -8,9 +8,9 @@
 //! and cap meshes close the cut blocks with a dark top (`mesher::build_caps`), one per tile of
 //! columns (`tiles`), rebuilt only when a change can show in it (all of them on a level change).
 //! Whole-world mode (the default) is the plain material, as before.
-//! The cut style (`cut_style.rs`, `set_cut_style`) picks the caps' colour and contour, the floor
-//! grid and depth fade of the cut shader, and the depth marks written over
-//! narrow deep openings (`mesher::deep_openings`, one `Label3D` each).
+//! The cut's look (`cut_style.rs`): the caps' colour and contour, the floor grid and depth fade of
+//! the cut shader, and the depth marks written over narrow deep openings
+//! (`mesher::deep_openings`, one `Label3D` each).
 //!
 //! The ramp tools' hover preview (`set_ramp_preview`): the chunks around the hovered block and
 //! the caps are meshed from a copy of the world with the order done (`sim::world_after`), so the
@@ -35,15 +35,15 @@ use terrier_sim::sim::world_after;
 use terrier_sim::{ChunkPos, Dir, Known, OrderKind, Pos, World};
 
 use crate::bridge::TerrierSim;
-use crate::cut_style::{self, CutStyle};
+use crate::cut_style;
 use crate::mesher::{self, CUT_HEIGHT, TreeClip};
 use crate::slice;
 use crate::tiles::TileStamps;
 use crate::{dict, pick_dict, to_v3i};
 
 /// The chunk material in level mode: `StandardMaterial3D` with sRGB vertex colours and roughness
-/// 0.95 (the whole-world material), plus the cut, and the cut style's floor grid and depth fade
-/// (`CutStyle::grid`, `CutStyle::depth_fade`; both off in the current style). `UV.x` is the
+/// 0.95 (the whole-world material), plus the cut, its floor grid and depth fade
+/// (`cut_style::GRID`, `cut_style::depth_factor`). `UV.x` is the
 /// vertex's block level, `UV.y` 1 on a ramp's faces (`mesher::MeshData::ramps`).
 const CUT_SHADER: &str = r#"
 shader_type spatial;
@@ -64,7 +64,6 @@ uniform float grid = 0.0;
 // brightness (sRGB), cooled with depth. Every factor is at most 1 and the specular reflection
 // fades as much (the sky's reflection would otherwise lift the dark floors to a pale haze): the
 // fade only ever darkens.
-uniform bool depth_fade = false;
 uniform vec3 steps = vec3(1.0);
 uniform vec3 cool = vec3(1.0);
 
@@ -97,7 +96,7 @@ void fragment() {
 	}
 	float keep = 1.0;
 	float depth = clamp(level - world_pos.y, 0.0, 3.0);
-	if (depth_fade && depth > 0.0) {
+	if (depth > 0.0) {
 		float b = depth < 1.0 ? mix(1.0, steps.x, depth)
 				: depth < 2.0 ? mix(steps.x, steps.y, depth - 1.0)
 				: mix(steps.y, steps.z, depth - 2.0);
@@ -113,9 +112,9 @@ void fragment() {
 /// Ramp orders shown done, as (target, rise): the hover preview's, if any.
 type Carves = Vec<(Pos, Dir)>;
 
-/// What the caps show in level mode: (level, cut style, carves). Each tile shows it as the world
-/// was at its stamp (`TerrierSim::tile_stamps`).
-type Cut = (i32, CutStyle, Carves);
+/// What the caps show in level mode: (level, carves). Each tile shows it as the world was at its
+/// stamp (`TerrierSim::tile_stamps`).
+type Cut = (i32, Carves);
 
 #[derive(GodotClass)]
 #[class(base=Node3D)]
@@ -125,17 +124,16 @@ pub struct TerrierView {
     chunk_nodes: HashMap<ChunkPos, Gd<MeshInstance3D>>,
     material: Gd<StandardMaterial3D>,
     cut_material: Gd<ShaderMaterial>,
-    /// The caps' material in A and B: `material`, but receiving no shadow. Nothing above the cut
-    /// is left to cast one; the caps' own (they cast onto the floor) banded them across the screen
+    /// The caps' material: `material`, but receiving no shadow. Nothing above the cut is left to
+    /// cast one; the caps' own (they cast onto the floor) banded them across the screen
     /// at a shadow split.
     cap_material: Gd<StandardMaterial3D>,
     /// The caps, one mesh per tile, with each one's cap count and stamp as built.
     cap_tiles: Vec<(Gd<MeshInstance3D>, i64, u64)>,
-    /// The depth badges over deep hollows (`CutStyle::depth_marks`), kept for reuse; the unused
+    /// The depth badges over deep hollows (`mesher::deep_openings`), kept for reuse; the unused
     /// ones hidden.
     depth_marks: Vec<DepthBadge>,
     level_mode: bool,
-    cut_style: CutStyle,
     /// What the caps show: `None` the whole world, else the cut.
     shown_cut: Option<Cut>,
     /// The ramp preview asked for (`set_ramp_preview`): the block a ramp order would carve and
@@ -171,6 +169,7 @@ impl INode3D for TerrierView {
         ] {
             cut_material.set_shader_parameter(name, &Vector3::from_array(value).to_variant());
         }
+        cut_material.set_shader_parameter("grid", &cut_style::GRID.to_variant());
         Self {
             sim: OnEditor::default(),
             chunk_nodes: HashMap::new(),
@@ -180,7 +179,6 @@ impl INode3D for TerrierView {
             cap_tiles: Vec::new(),
             depth_marks: Vec::new(),
             level_mode: false,
-            cut_style: CutStyle::default(),
             shown_cut: None,
             preview: None,
             shown_carves: (Vec::new(), 0),
@@ -207,7 +205,7 @@ impl TerrierView {
         let carves: Carves = self.preview.into_iter().collect();
         let wanted_cut = self
             .level_mode
-            .then(|| (bridge.view_level(), self.cut_style, carves.clone()));
+            .then(|| (bridge.view_level(), carves.clone()));
         let carves_changed = (&carves, version) != (&self.shown_carves.0, self.shown_carves.1);
         let cut_tiles = self.stale_cut_tiles(bridge.tile_stamps(), &wanted_cut);
         // The world as the chunks and caps show it: with the carves done. Copied only when
@@ -289,41 +287,13 @@ impl TerrierView {
         self.level_mode
     }
 
-    /// How level mode draws the cut (`cut_style.rs`): "B" (the default), "A" or "current", any
-    /// case. Applied at the next `sync_terrain`. False, and nothing changes, for another name.
-    #[func]
-    fn set_cut_style(&mut self, name: GString) -> bool {
-        match CutStyle::parse(&name.to_string()) {
-            Some(style) => {
-                self.cut_style = style;
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// The cut style's name (see `set_cut_style`).
-    #[func]
-    fn cut_style(&self) -> GString {
-        self.cut_style.name().into()
-    }
-
-    /// The depth fade's factor `depth` whole levels under the shown level's floor, in the current
-    /// style (`cut_style::depth_factor`; white without a fade, 0 and less at the floor), as a
-    /// linear colour to multiply by: main.gd darkens the props standing there with it.
+    /// The depth fade's factor `depth` whole levels under the shown level's floor
+    /// (`cut_style::depth_factor`; white at the floor and above), as a linear colour to multiply
+    /// by: main.gd darkens the props standing there with it.
     #[func]
     fn depth_fade_color(&self, depth: i32) -> Color {
-        if !self.cut_style.depth_fade() {
-            return Color::WHITE;
-        }
         let [r, g, b] = cut_style::depth_factor(depth as f32);
         Color::from_rgb(r, g, b)
-    }
-
-    /// The name of the style after the current one (the F5 cycle).
-    #[func]
-    fn next_cut_style(&self) -> GString {
-        self.cut_style.next().name().into()
     }
 
     /// Height of the cut in level mode, in world units; the world's height otherwise.
@@ -437,7 +407,7 @@ impl TerrierView {
 
     /// The tiles of the cut to build again for `wanted` (see `shown_cut`): those whose stamp moved
     /// since they were built and those around the carves shown or to show, or all of them for
-    /// another level, cut style or world; any, to hide them, when the cut goes. None when the cut
+    /// another level or world; any, to hide them, when the cut goes. None when the cut
     /// shown is up to date.
     fn stale_cut_tiles(&self, stamps: &TileStamps, wanted: &Option<Cut>) -> Vec<usize> {
         let all = || (0..stamps.stamps().len()).collect();
@@ -448,7 +418,7 @@ impl TerrierView {
                 Vec::new()
             };
         };
-        if (w.0, w.1) != (shown.0, shown.1) || self.cap_tiles.len() != stamps.stamps().len() {
+        if w.0 != shown.0 || self.cap_tiles.len() != stamps.stamps().len() {
             return all();
         }
         let mut stale: BTreeSet<usize> = (self.cap_tiles.iter().zip(stamps.stamps()))
@@ -456,8 +426,8 @@ impl TerrierView {
             .filter(|(_, ((_, _, built), stamp))| built != *stamp)
             .map(|(i, _)| i)
             .collect();
-        if w.2 != shown.2 {
-            for &(p, _) in w.2.iter().chain(&shown.2) {
+        if w.1 != shown.1 {
+            for &(p, _) in w.1.iter().chain(&shown.1) {
                 stale.extend(stamps.near(p.x, p.z));
             }
         }
@@ -465,7 +435,7 @@ impl TerrierView {
     }
 
     /// Shows `cut` (see `shown_cut`) of `world`, building the caps of its `tiles` again (all of
-    /// them when it changes level or style); returns the number of caps.
+    /// them when it changes level); returns the number of caps.
     fn show_cut(
         &mut self,
         world: &World,
@@ -481,7 +451,7 @@ impl TerrierView {
             }
         }
         self.shown_cut = cut.clone();
-        let Some((level, style, _)) = cut else {
+        let Some((level, _)) = cut else {
             for (node, _, _) in &mut self.cap_tiles {
                 node.set_visible(false);
             }
@@ -491,8 +461,6 @@ impl TerrierView {
         for (name, value) in [
             ("level", (level as f32).to_variant()),
             ("cut_y", (level as f32 + CUT_HEIGHT).to_variant()),
-            ("grid", style.grid().to_variant()),
-            ("depth_fade", style.depth_fade().to_variant()),
         ] {
             self.cut_material.set_shader_parameter(name, &value);
         }
@@ -506,15 +474,11 @@ impl TerrierView {
         for (mut node, _, _) in self.cap_tiles.drain(count..) {
             node.queue_free();
         }
-        let material: Gd<Material> = if style == CutStyle::Current {
-            self.material.clone().upcast()
-        } else {
-            self.cap_material.clone().upcast()
-        };
+        let material: Gd<Material> = self.cap_material.clone().upcast();
         let open = |x, z| slice::open_above(world, known, level, x, z);
         for &i in tiles {
             let area = stamps.area(i);
-            let mut data = mesher::build_caps(world, level, style, area);
+            let mut data = mesher::build_caps(world, level, area);
             // Every item is a quad; caps have alpha 1, the contour 0.
             let caps = (data.colors.iter().step_by(4))
                 .filter(|c| c[3] == 1.0)
@@ -529,12 +493,7 @@ impl TerrierView {
             node.set_visible(true);
             (*built_caps, *built) = (caps, stamps.stamps()[i]);
         }
-        let openings = if style.depth_marks() {
-            mesher::deep_openings(world, level)
-        } else {
-            Vec::new()
-        };
-        self.show_depth_marks(&openings, level);
+        self.show_depth_marks(&mesher::deep_openings(world, level), level);
         self.cap_tiles.iter().map(|&(_, caps, _)| caps).sum()
     }
 

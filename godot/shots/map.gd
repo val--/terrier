@@ -146,7 +146,7 @@ func run() -> bool:
 	await kit.seconds(0.5)
 	if main.view_2d:
 		return kit.fail("Tab did not switch back to 3D")
-	var seen3d: Dictionary = main.pick_at(main.camera.unproject_position(Vector3(target.block) + Vector3.ONE * 0.5))
+	var seen3d: Dictionary = kit.pick_3d(main.camera.unproject_position(Vector3(target.block) + Vector3.ONE * 0.5))
 	print("shots: back in 3D, the ray through the map-dug block now hits %s" % [seen3d.get("block")])
 	if seen3d.get("block") == target.block:
 		return kit.fail("map-dug block still there in 3D")

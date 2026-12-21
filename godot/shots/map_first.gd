@@ -353,7 +353,7 @@ func _inset_input() -> bool:
 	return true
 
 
-## Tab to the full-screen 3D view, its tools and level cut; Tab back to the map and its inset.
+## Tab to the full-screen 3D view and its level cut; Tab back to the map and its inset.
 func _tab() -> bool:
 	_look_at(CENTRE)
 	await kit.park_mouse()
@@ -363,7 +363,7 @@ func _tab() -> bool:
 		main.inset.visible, main.get_viewport().disable_3d, main.rig.steered])
 	if main.view_2d or main.inset.visible or main.get_viewport().disable_3d or main.rig.steered \
 			or not main.help.text.contains("Tab: map with 3D inset"):
-		return kit.fail("map-first shots: Tab does not give the full-screen 3D view with its tools")
+		return kit.fail("map-first shots: Tab does not give the full-screen 3D view")
 	await kit.shot("40k_map_first_tab_3d")
 	kit.key(KEY_TAB)
 	await kit.seconds(0.5)

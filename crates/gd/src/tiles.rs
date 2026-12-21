@@ -132,14 +132,13 @@ impl TileStamps {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cut_style::CutStyle;
     use crate::mesher::{MeshData, build_caps, build_open_above, build_ramp_walls};
     use crate::slice::{self, Glyph, paint};
     use terrier_sim::{Dir, ObjectKind, OrderKind, Sim, World};
 
     /// The cut's caps of one tile (or of all the level), as `TerrierView::show_cut` builds them.
     fn cut(world: &World, sim: &Sim, level: i32, area: Area) -> MeshData {
-        let mut data = build_caps(world, level, CutStyle::B, area);
+        let mut data = build_caps(world, level, area);
         data.append(build_ramp_walls(world, level, area));
         let open = |x, z| slice::open_above(world, sim.known(), level, x, z);
         data.append(build_open_above(world, level, area, open));
@@ -375,5 +374,58 @@ mod tests {
             "{changes} blocks, {fell} trees, {items}"
         );
         assert!(partial > 0, "some refreshes draw only part of the tiles");
+    }
+
+    /// Whatever the world's size, a multiple of `TILE` or not, every column lies in exactly one
+    /// tile.
+    #[test]
+    fn tiles_cover_every_column_once() {
+        for (x, z) in [(16, 16), (24, 16), (40, 33), (48, 48), (1, 17)] {
+            let size = Pos::new(x, 8, z);
+            let stamps = TileStamps::new(size, 0);
+            let mut seen = vec![0; (x * z) as usize];
+            for i in 0..stamps.stamps().len() {
+                for (cx, cz) in stamps.area(i).columns() {
+                    seen[(cz * x + cx) as usize] += 1;
+                }
+            }
+            assert!(seen.iter().all(|&n| n == 1), "world {x} by {z}");
+        }
+    }
+
+    /// A change of a column marks exactly the tiles holding a column within `REACH` of it, at
+    /// the world's edges too, and stamps them, and only them, with the change's version.
+    #[test]
+    fn a_change_marks_the_tiles_within_reach_and_no_other() {
+        let size = Pos::new(40, 8, 33);
+        let whole = Area::whole(size);
+        for (x, z) in whole.columns() {
+            let mut stamps = TileStamps::new(size, 1);
+            let reach = Area {
+                x0: x,
+                z0: z,
+                x1: x + 1,
+                z1: z + 1,
+            }
+            .grown(REACH, whole);
+            let want: Vec<usize> = (0..stamps.stamps().len())
+                .filter(|&i| {
+                    stamps
+                        .area(i)
+                        .columns()
+                        .any(|(cx, cz)| reach.contains(cx, cz))
+                })
+                .collect();
+            assert_eq!(
+                stamps.near(x, z).collect::<Vec<_>>(),
+                want,
+                "column {x}, {z}"
+            );
+            stamps.mark([(x, z)], 2);
+            let marked: Vec<usize> = (0..stamps.stamps().len())
+                .filter(|&i| stamps.stamps()[i] == 2)
+                .collect();
+            assert_eq!(marked, want, "column {x}, {z}");
+        }
     }
 }

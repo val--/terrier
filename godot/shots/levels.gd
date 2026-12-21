@@ -1,9 +1,9 @@
 extends RefCounted
 ## Shots 29a to 29l, the level cut, on the staircase and tunnel carve.gd made: L cuts the 3D view
 ## at the surface, PgDn one level into the ground (dark caps on every cut block), then the tunnel
-## level with the dwarf in it. The tunnel floor is hovered and picked through the cut (dig down,
-## tool 4), the level below shows the hole without the dwarf (above the cut), digging out the
-## staircase's last ramp is refused as a trap, the 2D map shows the same level and a ramp
+## level with the dwarf in it. The tunnel floor is dug down (tool 4, ordered on the map:
+## kit.order_on_map), the level below shows the hole without the dwarf (above the cut), digging
+## out the staircase's last ramp is refused as a trap, the 2D map shows the same level and a ramp
 ## preview, a ramp up is carved at the tunnel's end, follow mode takes the level along with the
 ## dwarf, and L brings the whole world back.
 
@@ -56,20 +56,13 @@ func run() -> bool:
 		return kit.fail("level shots: the dwarf is not shown in the tunnel")
 	await kit.shot("29c_level_tunnel_dwarf")
 
-	# The tunnel floor, picked through the rock the cut takes away, and dug down (tool 4).
+	# The tunnel floor dug down (tool 4).
 	if not await kit.pick_tool(KEY_4):
 		return false
 	var floor_block: Vector3i = top + d * 5
 	floor_block.y = tunnel - 1
-	var pos: Vector2 = main.camera.unproject_position(Vector3(floor_block) + Vector3(0.5, 1.0, 0.5))
-	kit.hover(pos)
-	await kit.seconds(0.4)
-	print("shots: levels, tunnel floor %s, hovered %s (%s)" % [floor_block, main.hover.get("block"), main.hover.get("dig_error")])
-	if main.hover.get("block") != floor_block or not main.hover.dig_error.is_empty():
-		return kit.fail("level shots: the tunnel floor cannot be hovered and dug down")
-	await kit.shot("29d_hover_tunnel_floor")
-	kit.click(pos)
-	await kit.seconds(0.3)
+	if (await kit.order_on_map(floor_block)).is_empty():
+		return false
 	if not floor_block in main.sim.designated_blocks():
 		return kit.fail("level shots: the click did not order the dig down (message: %s)" % main.message.text)
 	if not await _wait_done("the dig down"):
@@ -78,13 +71,7 @@ func run() -> bool:
 	# One level down the hole's floor shows, and the dwarf, above the cut, does not.
 	kit.key(KEY_PAGEDOWN)
 	await kit.seconds(1.0)
-	var below: Vector3i = floor_block + Vector3i.DOWN
-	pos = main.camera.unproject_position(Vector3(below) + Vector3(0.5, 1.0, 0.5))
-	kit.hover(pos)
-	await kit.seconds(0.4)
-	print("shots: levels, hole floor %s, hovered %s, dwarf shown: %s" % [below, main.hover.get("block"), main.dwarf.visible])
-	if main.hover.get("block") != below:
-		return kit.fail("level shots: the hole's floor cannot be hovered")
+	print("shots: levels, hole floor %s, dwarf shown: %s" % [floor_block + Vector3i.DOWN, main.dwarf.visible])
 	if main.dwarf.visible:
 		return kit.fail("level shots: the dwarf, above the cut, is still shown")
 	await kit.shot("29e_level_below_hole")
@@ -97,16 +84,9 @@ func run() -> bool:
 	await kit.seconds(0.8)
 	var last_ramp: Vector3i = top + d * 3
 	last_ramp.y = tunnel
-	pos = main.camera.unproject_position(Vector3(last_ramp) + Vector3(0.5, main.world.cut_height() - tunnel, 0.5) - Vector3(d) * 0.25)
-	kit.hover(pos)
-	await kit.seconds(0.4)
-	print("shots: levels, last ramp %s, hovered %s (%s)" % [last_ramp, main.hover.get("block"), main.hover.get("dig_error")])
-	if main.hover.get("block") != last_ramp:
-		return kit.fail("level shots: the staircase's last ramp cannot be hovered")
-	kit.click(pos)
-	await kit.seconds(0.2)
-	print("shots: levels, trap: %s" % main.message.text)
-	if main.message.text != "Can't dig: a dwarf would be cut off from ground he can reach now":
+	var said: String = await kit.order_on_map(last_ramp)
+	print("shots: levels, trap: %s" % said)
+	if said != "Can't dig: a dwarf would be cut off from ground he can reach now":
 		return kit.fail("level shots: the trap order was not refused with its reason")
 	await kit.shot("29f_trap_refused")
 
@@ -124,7 +104,7 @@ func run() -> bool:
 	var tunnel_floor: Vector3i = top + d * 4  # the dwarf is further on
 	tunnel_floor.y = tunnel - 1
 	var local: Vector2 = (Vector2(tunnel_floor.x, tunnel_floor.z) + Vector2(0.5, 0.5) - Vector2(d.x, d.z) * 0.35) * main.slice.cell_size()
-	pos = main.slice.get_global_transform_with_canvas() * local
+	var pos: Vector2 = main.slice.get_global_transform_with_canvas() * local
 	kit.hover(pos)
 	await kit.seconds(0.4)
 	print("shots: levels, map ramp preview on %s, rise %s (%s)" % [main.hover.get("block"), main.hover.get("order_rise"), main.hover.get("dig_error")])
@@ -146,17 +126,10 @@ func run() -> bool:
 	wall.y = tunnel
 	main.rig.position = Vector3(wall - d * 2) + Vector3(0.5, main.rig.FOLLOW_OFFSET.y, 0.5)
 	await kit.seconds(0.5)
-	pos = main.camera.unproject_position(Vector3(wall) + Vector3(0.5, main.world.cut_height() - wall.y, 0.5) - Vector3(d) * 0.35)
-	kit.hover(pos)
-	await kit.seconds(0.4)
-	print("shots: levels, ramp up on %s: hovered %s, rise %s (%s)" % [wall, main.hover.get("block"), main.hover.get("order_rise"), main.hover.get("dig_error")])
-	if main.hover.get("block") == wall and not await kit.turn_ramp_to(d, "level shots, ramp up"):
+	if (await kit.order_on_map(wall, d)).is_empty():
 		return false
-	if main.hover.get("block") != wall or main.hover.get("order_rise") != d or not main.hover.dig_error.is_empty():
-		return kit.fail("level shots: the tunnel's end wall does not take a ramp up rising away")
-	await kit.shot("29i_ramp_up_preview")
-	kit.click(pos)
-	await kit.seconds(0.2)
+	await kit.park_mouse()
+	await kit.shot("29i_ramp_up_ordered")
 	if not wall in main.sim.designated_blocks():
 		return kit.fail("level shots: the click did not order the ramp up (message: %s)" % main.message.text)
 	if not await _wait_done("the ramp up"):

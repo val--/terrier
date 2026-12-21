@@ -2,7 +2,8 @@ extends Node
 ## Fixed 10 s camera path, then a summary on stdout and quit:
 ##   godot --path godot -- --bench
 ## Vsync is turned off for the run so the numbers show what the machine can do, not the
-## screen's refresh rate. The mouse is moved to the window centre so the hover pick runs.
+## screen's refresh rate. The mouse is moved to the window centre, where the map's hover pick
+## runs (the full-screen 3D view, which takes no order, picks nothing: hover pick 0 there).
 ##
 ## With `matrix` set (`-- --bench-matrix`), runs the same short path once per entry of CONFIGS,
 ## each changing one setting from the project defaults, and prints one line per entry.

@@ -3,12 +3,13 @@ extends Node
 ##   godot --path godot --display-driver x11 -- --shots=<absolute dir>
 ## Drives the real input path (simulated clicks and keys) and saves PNGs. Runs the scenarios in
 ## shots/ in order, on one world (each starts where the last left the dwarf, camera and orders):
-## the 3D view and its digs (terrain.gd, 01-05), the 2D map (map.gd, 06-11), dwarf close-ups
+## the 3D view and its digs, ordered on the map (terrain.gd, 01-05), the 2D map (map.gd, 06-11), dwarf close-ups
 ## walking and digging (dwarf.gd, 12-15), the dig effects (feel.gd, 16-17), ramps on the terrain
-## and the mountain (mountain.gd, 18-19), hover, marker and hits on a ramp (ramp_marker.gd,
-## 24-26), walks over ramps and climbs (moves.gd, 20-23), follow mode (follow.gd, 27), the
+## and the mountain (mountain.gd, 18-19), the marker and hits on a ramp (ramp_marker.gd,
+## 25-26), walks over ramps and climbs (moves.gd, 20-23), follow mode (follow.gd, 27), the
 ## order tools carving a staircase and a tunnel (carve.gd, 28), then the level cut on them, with
-## picks through it, a refused trap order and the 2D map on the same level (levels.gd, 29).
+## a refused trap order and the 2D map on the same level (levels.gd, 29). The 3D view takes no
+## order: the scenarios give theirs on the map (kit.order_on_map).
 ## Those scenarios film work with free time off (the dwarf stays where his work left him); last,
 ## a new game with 3 dwarves on free time, two of them chatting, close up in 3D face to face and
 ## side by side, then on the 2D map (free_time.gd, 30a, 30b, 30); then new games for one stopped
@@ -16,9 +17,8 @@ extends Node
 ## spawn in 3D and on the 2D map (cells.gd, 31a to 31c); last the map's lively look, in strips of
 ## frames, and its cost with 50 dwarves (lively.gd, 32). Every map shot before it is in the plain
 ## look, comparable with the shots from before the lively look. Last the items (items.gd, 33 to
-## 36): stones left by digs, a stockpile laid out, a stone hauled there and stacked. Last an area
-## ordered by dragging the dig tool, on the map and in 3D, and 4 dwarves digging it (area.gd, 37
-## to 39). Then the blink of what a dwarf has taken (blink.gd, 42). Last the map-first layout's
+## 36): stones left by digs, a stockpile laid out, a stone hauled there and stacked. Last areas
+## ordered by dragging the dig tool on the map, and 4 dwarves digging them (area.gd, 37 to 39). Then the blink of what a dwarf has taken (blink.gd, 42). Last the map-first layout's
 ## 3D inset (map_first.gd, 40). Last tree felling, logs hauled and stacked beside stones
 ## (felling.gd, 43 to 47). With `--lively-only`, only lively.gd; with `--items-only`, only
 ## items.gd; with `--felling-only`, only felling.gd; with `--area-only`, only area.gd; with `--blink-only`, only blink.gd; with
@@ -33,14 +33,12 @@ extends Node
 ## stair tool, dug and walked; in no other run); with `--spiral-only`, only spiral.gd (62 and
 ## 63, a spiral stair dragged with the spiral tool, dug and walked; in no other run); with
 ## `--drag-guard-only`, only drag_guard.gd (64, a drag under way dropped by Tab, V, a level change,
-## a tool change or a release over the HUD; in no other run). Every scenario but needs.gd runs with needs off (`set_needs`: no
+## a tool change or a release over the HUD, and no drag in the 3D view; in no other run). Every scenario but needs.gd runs with needs off (`set_needs`: no
 ## food, nobody eats or sleeps), the world it was made for. Every scenario before map_first.gd
 ## runs in the old layout (main.gd starts the shots there).
-## Before all of them, on the untouched world, the readability of the level cut in each cut style
-## (readability.gd, 00); with `--cut-style-sheets=<dir>`, after them, the cut style comparison
-## scenes (cut_styles.gd). With `--ramp-preview-shots=<dir>`, only the ramp review shots
-## (ramp_preview.gd), on the untouched world; with `--unknown-shots=<dir>`, only the hidden
-## underground review shots (unknown.gd). Shared helpers are in shots/kit.gd.
+## Before all of them, on the untouched world, the readability of the level cut (readability.gd,
+## 00). With `--unknown-shots=<dir>`, only the hidden underground review shots (unknown.gd).
+## Shared helpers are in shots/kit.gd.
 ## Quits with code 1 on failure. Refuses to run on a display other than X11, so it cannot open
 ## a window on a Wayland desktop by accident.
 
@@ -60,10 +58,6 @@ const SCENARIOS: Array[GDScript] = [
 ]
 
 var out_dir := ""
-## `--cut-style-sheets=<dir>`: also shoot the cut style comparison scenes there.
-var style_dir := ""
-## `--ramp-preview-shots=<dir>`: shoot only the ramp review shots there.
-var ramp_dir := ""
 ## `--unknown-shots=<dir>`: shoot only the hidden underground review shots there.
 var unknown_dir := ""
 ## The kit and every scenario run so far, kept alive until the run quits: signal handlers they
@@ -86,21 +80,13 @@ func _ready() -> void:
 
 func _run() -> void:
 	var kit := ShotKit.new(self, main, out_dir)
-	kit.style_dir = style_dir
 	_kept.append(kit)
 	var scenarios := SCENARIOS.duplicate()
-	kit.ramp_dir = ramp_dir
 	kit.unknown_dir = unknown_dir
-	if not style_dir.is_empty():
-		DirAccess.make_dir_recursive_absolute(style_dir)
-		scenarios.append(load("res://shots/cut_styles.gd"))
-	if not ramp_dir.is_empty():
-		DirAccess.make_dir_recursive_absolute(ramp_dir)
-		scenarios = [load("res://shots/ramp_preview.gd")]
 	if not unknown_dir.is_empty():
 		DirAccess.make_dir_recursive_absolute(unknown_dir)
 		scenarios = [load("res://shots/unknown.gd")]
-	if ramp_dir.is_empty() and unknown_dir.is_empty():
+	if unknown_dir.is_empty():
 		scenarios.append(load("res://shots/free_time.gd"))  # a new game: after every other one
 		scenarios.append(load("res://shots/cells.gd"))  # new games too, after free time
 		scenarios.append(load("res://shots/lively.gd"))  # new games, the map's lively look

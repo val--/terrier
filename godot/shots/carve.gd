@@ -1,8 +1,7 @@
 extends RefCounted
-## Shots 28a to 28e, carving: key 2 picks the ramp-down tool (lit in the tool bar), the hover
-## preview on the floor block next to the dwarf, rising back towards him (the entrance nearest
-## him: the proposed direction), the ramp ordered by a
-## click and carved, the dwarf walking down it, then two more ramps (a staircase three levels
+## Shots 28b to 28e, carving: key 2 picks the ramp-down tool (lit in the tool bar), the floor block
+## next to the dwarf takes a ramp rising back towards him (the entrance nearest him: the proposed
+## direction), the ramp ordered on the map (kit.order_on_map) and carved, the dwarf walking down it, then two more ramps (a staircase three levels
 ## down) and a short tunnel dug at its foot with the dig tool. levels.gd looks at them with the
 ## level cut. Digs run at FAST times the normal speed.
 
@@ -43,7 +42,7 @@ func run() -> bool:
 		main.rig.position = Vector3(top + dir * 2) + Vector3(0.5, 0.0, 0.5)
 		await kit.seconds(0.3)
 		pos = main.camera.unproject_position(Vector3(floor_block) + Vector3(0.5, 1.0, 0.5) - Vector3(dir) * 0.35)
-		var hit: Dictionary = main.pick_at(pos)
+		var hit: Dictionary = kit.pick_3d(pos)
 		print("shots: carve, way %s: %s, %s" % [dir, hit.get("block"), hit.get("dig_error")])
 		if hit.hit and hit.block == floor_block and hit.dig_error.is_empty() and hit.order_rise == -dir:
 			d = dir
@@ -52,14 +51,9 @@ func run() -> bool:
 		return kit.fail("carve shots: no way down from the dwarf at %s" % top)
 	kit.stairs_top = top
 	kit.stairs_dir = d
-	kit.hover(pos)
-	await kit.seconds(0.4)
-	if main.hover.get("order_rise") != -d:
-		return kit.fail("carve shots: the hover preview does not rise towards the dwarf")
-	await kit.shot("28a_ramp_down_preview")
-	kit.click(pos)
-	await kit.seconds(0.3)
 	var first: Vector3i = top + d + Vector3i.DOWN
+	if (await kit.order_on_map(first, -d)).is_empty():
+		return false
 	if not first in main.sim.designated_blocks():
 		return kit.fail("carve shots: the click did not order the ramp (message: %s)" % main.message.text)
 	print("shots: carve, %s" % main.message.text)

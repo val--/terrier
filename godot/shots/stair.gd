@@ -3,12 +3,12 @@ extends RefCounted
 ## up and back, the tool bar saying which); `--stair-only` runs it alone (in no other run), on a
 ## new game of the seed-42 world with one dwarf, free time off, the map's legend off, on his
 ## level (LEVEL). A stair down over the meadow (the first start and way from the floor blocks of
-## the area shots' pit whose stair of STEPS steps the sim takes whole): its preview mid-drag in
-## 3D (58a: translucent wedges seen through the ground), dropped (the tool picked again). R: a
-## stair up into the mountain's west face (the first wall in FACE whose stair east, UP_LEN
-## columns, takes 3 steps or more): its preview on the map (58b: `▲`, `+1`, `+2`... and the step
-## where it stops veiled with a `×`) and in 3D, the level cut off, from the side the face shows
-## (58c), dropped; R again. Then the stair down dragged on the map: its preview (58d: `▼`, `-1`,
+## the area shots' pit whose stair of STEPS steps the sim takes whole): its preview mid-drag on
+## the map in the map-first layout's split, its 3D half showing it (58a: translucent wedges seen
+## through the ground), dropped (the tool picked again). R: a stair up into the mountain's west
+## face (the first wall in FACE whose stair east, UP_LEN columns, takes 3 steps or more): its
+## preview on the map (58b: `▲`, `+1`, `+2`... and the step where it stops veiled with a `×`),
+## dropped; R again. Then the stair down dragged on the map: its preview (58d: `▼`, `-1`,
 ## `-2`...), released: the queued stair on the map (59a) and in 3D (59b); fails unless all STEPS
 ## steps are ordered and the HUD said so. The dwarf digs it: caught on its third step or lower,
 ## time stopped, in 3D and on the map at his level (60a, 60b), and in 3D from the top (60c). All dug (fails unless every step
@@ -60,7 +60,7 @@ func run() -> bool:
 	if down.is_empty():
 		return kit.fail("stair shots: no %d-step stair down from the pit's floor" % STEPS)
 	print("stair_down from=%s to=%s steps=%s" % [down.from, down.to, down.check.steps])
-	return await _preview_3d(down) and await _preview_up() and await _order_down(down) \
+	return await _down_in_split(down) and await _preview_up() and await _order_down(down) \
 		and await _dig(down) and await _walk_up(down)
 
 
@@ -78,34 +78,37 @@ func _down_start() -> Dictionary:
 	return {}
 
 
-## The ramp down drag in 3D, the level cut on: shot mid-drag, dropped.
-func _preview_3d(down: Dictionary) -> bool:
-	main.set_view_2d(false)
-	main.set_level_cut(true)
-	main.rig.position = _middle(down.check.steps) + Vector3(0, 2, 0)
-	main.rig.set_zoom(12.0)
+## The ramp down drag on the map, shown in the split's 3D half: shot mid-drag, dropped.
+func _down_in_split(down: Dictionary) -> bool:
+	return await _drag_in_split(down.from, down.to, "58a_stair_down_drag_split", STEPS, KEY_7)
+
+
+## A drag from `from` to `to` on the map in the map-first layout's split, whose 3D half (the level
+## cut on) shows its stair: `want` wedges and boxes there, shot mid-drag as `name`, dropped (`tool`
+## picked again). Then back to the old layout's 3D view.
+func _drag_in_split(from: Vector3i, to: Vector3i, name: String, want: int, tool: Key) -> bool:
+	main.map_first = true
+	main.set_view_2d(true)
+	main.set_inset(main.INSET_SPLIT)
+	_look_at((Vector2(from.x, from.z) + Vector2(to.x, to.z)) / 2.0 + Vector2(0.5, 0.5), 4.0)
 	await kit.seconds(1.0)
-	var a := _block_on_screen(down.from)
-	# The end: any block of its column (the drag ends on the column, main._drag_end).
-	var to: Vector3i = down.to
-	var aim: Vector2 = main.camera.unproject_position(Vector3(to) + Vector3(0.5, 1.0, 0.5))
-	var b := kit.find_block(func(h): return h.block.x == to.x and h.block.z == to.z,
-		func(h): return h.screen.distance_to(aim))
-	if a.is_empty() or b.is_empty():
-		return kit.fail("stair shots: the down stair's start (%s) or end (%s) is not in sight in 3D" % [
-			not a.is_empty(), not b.is_empty()])
-	_press(a.screen, true)
+	_press(_cell_on_screen(from), true)
 	await kit.seconds(0.2)
-	kit.hover(b.screen)
+	kit.hover(_cell_on_screen(to))
 	await kit.seconds(0.4)
-	print("stair_down_preview_3d say='%s' wedges=%d" % [main.message.text,
-		main._stair_preview.get_child_count()])
-	await kit.shot("58a_stair_down_drag_3d")
-	return await _drop(KEY_7, b.screen, "58a")
+	var shown: int = main._stair_preview.get_child_count()
+	print("%s say='%s' shown=%d inset=%s" % [name, main.message.text, shown, main.inset.visible])
+	if shown != want or not main.inset.visible:
+		return kit.fail("stair shots: %s: %d wedges and boxes in the 3D half, not %d" % [name, shown, want])
+	await kit.shot(name)
+	var dropped := await _drop(tool, _cell_on_screen(to), name)
+	main.set_inset(main.INSET_SMALL)
+	main.map_first = false
+	main.set_view_2d(false)
+	return dropped
 
 
-## The ramp up drag into the face, on the map then in 3D with the level cut off: shot mid-drag,
-## dropped.
+## The ramp up drag into the face, on the map: shot mid-drag, dropped.
 func _preview_up() -> bool:
 	if not await _stair_way("Stair up"):
 		return false
@@ -134,42 +137,7 @@ func _preview_up() -> bool:
 	await kit.shot("58b_stair_up_drag_map")
 	if not await _drop(KEY_7, _cell_on_screen(to), "58b"):
 		return false
-	main.set_view_2d(false)
-	main.set_level_cut(false)
-	main.rig.position = Vector3(up_from.x + 4.0, LEVEL + 4.0, up_from.z)
-	main.rig.set_zoom(20.0)
-	var a := {}
-	for turn in 4:  # turned until the face shows
-		await kit.seconds(1.0)
-		var aim: Vector2 = main.camera.unproject_position(Vector3(up_from) + Vector3(0.5, 0.5, 0.5))
-		a = kit.find_block(func(h): return h.block == up_from,
-			func(h): return h.screen.distance_to(aim))
-		if not a.is_empty():
-			break
-		main.rig.rotate_step(1)
-	if a.is_empty():
-		return kit.fail("stair shots: the up stair's start is not in sight in 3D")
-	_press(a.screen, true)
-	await kit.seconds(0.2)
-	# Up the face onto the mountain: the column of the block under the cursor (main._drag_end);
-	# the furthest column in sight.
-	var b := {}
-	for k in range(UP_LEN - 1, 1, -1):
-		var end := up_from + Vector3i(k, 0, 0)
-		var aim: Vector2 = main.camera.unproject_position(Vector3(end.x + 0.5, 14.0, end.z + 0.5))
-		b = kit.find_block(func(h): return h.block.x == end.x and h.block.z == end.z \
-			and h.block.y >= LEVEL, func(h): return h.screen.distance_to(aim) if _clear(h.screen) else INF)
-		if not b.is_empty():
-			break
-	if b.is_empty():
-		return kit.fail("stair shots: the up stair's end column is not in sight in 3D")
-	kit.hover(b.screen)
-	await kit.seconds(0.4)
-	# Not 58b's drag: this one ends on the furthest column in sight, so it has fewer steps.
-	print("stair_up_preview_3d to=%s say='%s' wedges=%d" % [b.block, main.message.text,
-		main._stair_preview.get_child_count()])
-	await kit.shot("58c_stair_up_drag_3d")
-	return await _drop(KEY_7, b.screen, "58c") and await _stair_way("Stair down")
+	return await _stair_way("Stair down")
 
 
 ## The ramp down drag on the map: its preview, released: every step queued.
@@ -306,11 +274,6 @@ func _at_level(cell: Vector3i, name_3d: String, name_map: String) -> void:
 	await kit.shot(name_map)
 
 
-## A screen point clear of the help panel (top) and the tool bar (bottom), where a hover picks.
-func _clear(at: Vector2) -> bool:
-	return at.y > 130.0 and at.y < main.get_viewport().get_visible_rect().size.y - 100.0
-
-
 ## R with the stair tool: its stairs go the other way; fails unless the tool bar then says `name`.
 func _stair_way(name: String) -> bool:
 	kit.key(KEY_R)
@@ -340,15 +303,6 @@ func _middle(blocks: Array) -> Vector3:
 	for b in blocks:
 		sum += Vector3(b) + Vector3(0.5, 1.0, 0.5)
 	return sum / blocks.size()
-
-
-## The pick of `block` in 3D nearest the centre of its top as drawn (cut at the level), with its
-## "screen" point; empty when it is not in sight.
-func _block_on_screen(block: Vector3i) -> Dictionary:
-	var at: Vector3 = Vector3(block) + Vector3(0.5, minf(1.0, main.world.cut_height() - block.y), 0.5)
-	var centre: Vector2 = main.camera.unproject_position(at)
-	return kit.find_block(func(h): return h.block == block,
-		func(h): return h.screen.distance_to(centre))
 
 
 func _frames(n: int) -> void:

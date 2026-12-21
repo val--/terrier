@@ -1,7 +1,7 @@
 extends RefCounted
 ## Shared helpers for the scripted screenshot run (debug_shots.gd runs the scenarios in shots/):
-## waiting, shots and failing, input simulation, picking and framing, and bursts of frames saved
-## as contact sheets.
+## waiting, shots and failing, input simulation, orders given on the map, picking and framing,
+## and bursts of frames saved as contact sheets.
 
 ## Bursts run at this time scale (llvmpipe draws a frame in about 0.1 s) and keep a frame every
 ## BURST_DT of game time.
@@ -19,10 +19,6 @@ var spawn_level := 0
 ## way the staircase and the tunnel at its foot go (a unit step along x or z).
 var stairs_top := Vector3i.ZERO
 var stairs_dir := Vector3i.ZERO
-## Where cut_styles.gd saves the cut style comparison (`--cut-style-sheets=<dir>`); empty: none.
-var style_dir := ""
-## Where ramp_preview.gd saves the ramp review shots (`--ramp-preview-shots=<dir>`); empty: none.
-var ramp_dir := ""
 ## Where unknown.gd saves the hidden underground review shots (`--unknown-shots=<dir>`); empty: none.
 var unknown_dir := ""
 ## Feel bursts: the last dig_hit event, game seconds since the burst began, and when the first
@@ -55,23 +51,6 @@ func shot(name: String) -> void:
 	var path := out_dir.path_join(name + ".png")
 	var err := node.get_viewport().get_texture().get_image().save_png(path)
 	print("shots: saved %s (%s)" % [path, error_string(err)])
-
-
-## The view in each cut style (main.set_cut_style, quiet: no message shows), saved as
-## `<name>_<style>.png` in `dir`. Returns {style: Image}; leaves the style as it was.
-func cut_style_shots(dir: String, name: String) -> Dictionary:
-	var was: String = main.world.cut_style()
-	var images := {}
-	for style in ["current", "A", "B"]:
-		main.set_cut_style(style, true)
-		await seconds(0.5)  # the next frame's sync_terrain rebuilds the caps, the one after shows them
-		await RenderingServer.frame_post_draw
-		var image := node.get_viewport().get_texture().get_image()
-		images[style] = image
-		var path := dir.path_join("%s_%s.png" % [name, style])
-		print("shots: saved %s (%s)" % [path, error_string(image.save_png(path))])
-	main.set_cut_style(was, true)
-	return images
 
 
 ## Quits with code 1; returns false so callers can `return kit.fail(...)`.
@@ -183,15 +162,61 @@ func park_mouse() -> void:
 	await seconds(0.6)
 
 
-## Among blocks picked on a screen grid and passing `accept`, the one with the lowest
-## `cost`; the result carries its "screen" point. Empty if none.
+## What the full-screen 3D view shows at a screen point (TerrierView.pick: `{hit, block, normal,
+## kind, ramp, order_rise, dig_error}`), for framing and measuring: the game hovers and orders on
+## the map only.
+func pick_3d(pos: Vector2) -> Dictionary:
+	return main.world.pick(main.camera.project_ray_origin(pos), main.camera.project_ray_normal(pos))
+
+
+## Where cell (x, z) of `block` is on the map's screen: its centre.
+func cell_on_screen(block: Vector3i) -> Vector2:
+	var local: Vector2 = (Vector2(block.x, block.z) + Vector2(0.5, 0.5)) * main.slice.cell_size()
+	return main.slice.get_global_transform_with_canvas() * local
+
+
+## Gives the current tool's order on `block` as the player does, the 3D view taking none: Tab to
+## the map, the block's level (a solid block shows there as itself), the cursor on its cell
+## (a ramp tool turned by R until its ramp rises towards `rise`), a click; then Tab back to the 3D
+## view with its camera and level as they were. Returns the HUD message, "" after failing.
+func order_on_map(block: Vector3i, rise := Vector3i.ZERO) -> String:
+	var rig_at: Vector3 = main.rig.position
+	var level: int = main.sim.view_level()
+	key(KEY_TAB)
+	await node.get_tree().process_frame
+	main.sim.set_view_level(block.y)
+	main._on_level_changed()
+	main.map_camera.position = (Vector2(block.x, block.z) + Vector2(0.5, 0.5)) * main.slice.cell_size()
+	await seconds(0.2)
+	var at := cell_on_screen(block)
+	hover(at)
+	await seconds(0.2)
+	if main.hover.get("block") != block:
+		fail("order on the map: the cell of %s shows %s" % [block, main.hover.get("block")])
+		return ""
+	if rise != Vector3i.ZERO and not await turn_ramp_to(rise, "order on the map"):
+		return ""
+	click(at)
+	await seconds(0.2)
+	var said: String = main.message.text
+	print("shots: ordered %s on the map: %s" % [block, said])
+	key(KEY_TAB)
+	await node.get_tree().process_frame
+	main.rig.position = rig_at
+	main.sim.set_view_level(level)
+	main._on_level_changed()
+	return said
+
+
+## Among blocks picked on a screen grid of the 3D view and passing `accept`, the one with the
+## lowest `cost`; the result carries its "screen" point. Empty if none.
 func find_block(accept: Callable, cost: Callable) -> Dictionary:
 	var size := node.get_viewport().get_visible_rect().size
 	var best := {}
 	var best_cost := INF
 	for y in range(40, int(size.y) - 40, 12):
 		for x in range(40, int(size.x) - 40, 12):
-			var hit: Dictionary = main.pick_at(Vector2(x, y))
+			var hit: Dictionary = pick_3d(Vector2(x, y))
 			if not hit.hit or not accept.call(hit):
 				continue
 			hit.screen = Vector2(x, y)
@@ -204,7 +229,7 @@ func find_block(accept: Callable, cost: Callable) -> Dictionary:
 
 ## No block between the camera and `point` (on screen).
 func in_sight(point: Vector3) -> bool:
-	var hit: Dictionary = main.pick_at(main.camera.unproject_position(point))
+	var hit: Dictionary = pick_3d(main.camera.unproject_position(point))
 	if not hit.hit:
 		return true
 	var block_at := Vector3(hit.block) + Vector3.ONE * 0.5

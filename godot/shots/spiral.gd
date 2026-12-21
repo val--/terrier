@@ -3,7 +3,8 @@ extends RefCounted
 ## runs it alone (in no other run), set up as stair.gd (seed 42, one dwarf, on his level LEVEL),
 ## whose helpers it borrows. A spiral down of LEVELS levels from FROM, dragged WAY: its preview
 ## mid-drag on the map (62a: `▼` on the ramps, `#` on the landings, each column's nearest step with
-## its level offset) and in 3D (62b: wedges and landing boxes), dropped; dragged again on the map
+## its level offset) and in the 3D half of the map-first layout's split (62b: wedges and landing
+## boxes), dropped; dragged again on the map
 ## and released: queued on the map (62c) and in 3D (62d); fails unless the HUD said "Spiral down: N
 ## levels" and "Spiral down ordered: N levels" and N ramps are queued. All dug (fails unless every
 ## ramp rises as ordered): in 3D from above, the level cut at its last landing (63a: the last turn,
@@ -71,7 +72,7 @@ func _start() -> Dictionary:
 		"centre": Vector3(pillar) + Vector3(0.5, 1.0, 0.5)}
 
 
-## The drag on the map, then in 3D with the level cut on: shot mid-drag, dropped.
+## The drag on the map, then again shown in the split's 3D half: shot mid-drag, dropped.
 func _preview(down: Dictionary) -> bool:
 	main.set_view_2d(true)
 	stair._look_at(Vector2(down.centre.x, down.centre.z), 4.0)
@@ -87,30 +88,8 @@ func _preview(down: Dictionary) -> bool:
 	await kit.shot("62a_spiral_down_drag_map")
 	if not await stair._drop(KEY_8, stair._cell_on_screen(down.to), "62a"):
 		return false
-	main.set_view_2d(false)
-	main.set_level_cut(true)
-	# A cell and a half nearer than its middle (the level cut sets the height): its foot clears the
-	# tool bar.
-	var basis: Basis = main.rig.global_basis
-	var nearer := Vector3(basis.z.x, 0, basis.z.z).normalized() * 1.5
-	main.rig.position = stair._middle(down.check.steps) + Vector3(0, 2, 0) + nearer
-	main.rig.set_zoom(12.0)
-	await kit.seconds(1.0)
-	var a: Dictionary = stair._block_on_screen(down.from)
-	# The end: the centre of its top, on the press plane (main._drag_end).
-	var b: Vector2 = main.camera.unproject_position(Vector3(down.to) + Vector3(0.5, 1.0, 0.5))
-	if a.is_empty() or not main.pick_at(b).hit:
-		return kit.fail("spiral shots: the drag's start or end is not in sight in 3D")
-	stair._press(a.screen, true)
-	await kit.seconds(0.2)
-	kit.hover(b)
-	await kit.seconds(0.4)
-	var shown: int = main._stair_preview.get_child_count()
-	print("spiral_preview_3d say='%s' shown=%d" % [main.message.text, shown])
-	if shown != 2 * down.levels - 1:
-		return kit.fail("spiral shots: %d wedges and boxes in 3D, not %d" % [shown, 2 * down.levels - 1])
-	await kit.shot("62b_spiral_down_drag_3d")
-	return await stair._drop(KEY_8, b, "62b")
+	return await stair._drag_in_split(down.from, down.to, "62b_spiral_down_drag_split",
+		2 * down.levels - 1, KEY_8)
 
 
 ## The drag on the map, released: every level queued.

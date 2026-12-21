@@ -1719,6 +1719,60 @@ fn a_crowd_on_a_dead_end_stair_makes_room_for_a_dig() {
     each(&[1, 2], &[11], |s, n| crowded_dead_end(s, n, 1));
 }
 
+/// Six dwarves shut in a pit of 3 by 4 cells (walls three blocks high: nobody climbs out) for
+/// two days, with nothing to do but live: two days of rations lie loose in piles of
+/// `STACK_MAX` on most cells, two cells are stockpile. A crowd where every walk aside is long,
+/// every free cell holds a pile, nobody finds a bed and the rations are hauled to the stockpile
+/// between meals (audit of 20 Dec 2026, T3: where C2 and I1 lived). Each eats two to four times a
+/// day and sleeps, no gauge runs empty with food at hand, and `Watch` holds every tick.
+fn narrow_room(seed: u64, dwarves: usize) -> Outcome {
+    const DAYS: u32 = 2;
+    let mut world = rock_world(Pos::new(7, 10, 8), 7);
+    let room = rectangle(5, (2, 2), (4, 5));
+    for &p in &room {
+        for y in 5..=7 {
+            world.set(Pos::new(p.x, y, p.z), BlockKind::Air);
+        }
+    }
+    let (stockpile, rest) = (&room[room.len() - 2..], &room[..room.len() - 2]);
+    let sim = Sim::with_world(seed, world, &rest[..dwarves]);
+    let rations = (dwarves as u32 * MEALS_PER_DAY * DAYS).div_ceil(STACK_MAX) + 1;
+    let mut save: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+    let loose = save["sim"]["items"]["loose"].as_array_mut().unwrap();
+    for at in rest.iter().rev().take(rations as usize) {
+        loose.push(serde_json::json!([[at, "Ration"], STACK_MAX]));
+    }
+    let mut sim = Sim::load_json(&save.to_string()).unwrap();
+    for &c in stockpile {
+        sim.designate_stockpile(c, c).unwrap();
+    }
+    let out = play(Scenario {
+        name: format!("narrow room, seed {seed}, {dwarves} dwarves"),
+        sim,
+        orders: &no_orders,
+        ticks: (DAYS * DAY_TICKS) as u64,
+        drain: 2000,
+    });
+    let n = dwarves as u32;
+    assert!(
+        (n * DAYS * 2..=n * DAYS * 4).contains(&out.eaten),
+        "{} meals for {n} dwarves in {DAYS} days",
+        out.eaten
+    );
+    assert!(
+        out.sleeps.iter().all(|&s| s >= 1),
+        "sleeps {:?}",
+        out.sleeps
+    );
+    assert_eq!(out.emptied, 0, "a gauge ran empty");
+    out
+}
+
+#[test]
+fn six_dwarves_live_two_days_in_a_narrow_room() {
+    each(&[1, 2], &[6], narrow_room);
+}
+
 /// A staircase of ramps down `DEPTH` levels, each ordered when the one before is carved, then
 /// digs at its foot as long as orders come; for 1 to 12 dwarves.
 fn staircase(seed: u64, dwarves: usize) -> Outcome {

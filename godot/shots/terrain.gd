@@ -1,6 +1,7 @@
 extends RefCounted
-## Shots 01 to 05, the 3D view: initial, rotated, a dig ordered by a simulated click on a cliff-side
-## rock, the block dug, and an order refused.
+## Shots 01 to 05, the 3D view: initial, rotated, a click on a cliff-side rock giving no order (the
+## 3D view is for looking: a hint says so), the dig ordered on the map instead (kit.order_on_map),
+## the block dug, and an order refused.
 
 const ShotKit := preload("res://shots/kit.gd")
 
@@ -43,13 +44,23 @@ func run() -> bool:
 	main.rig.set_zoom(16.0)
 	await kit.seconds(0.3)
 	var pos: Vector2 = main.camera.unproject_position(face_centre)
-	var before: Dictionary = main.pick_at(pos)
+	var before: Dictionary = kit.pick_3d(pos)
 	print("shots: dig target %s, block under click %s (%s)" % [block, before.get("block"), before.get("kind")])
 	if before.get("block") != block:
 		return kit.fail("click position does not pick the target")
-	Input.warp_mouse(pos)
+	kit.hover(pos)
 	kit.click(pos)
-	await kit.seconds(0.6)
+	await kit.seconds(0.3)
+	print("shots: a click in 3D: %s, hover %s, highlight %s" % [main.message.text, main.hover.hit,
+		main.highlight.visible])
+	if not main.sim.designated_blocks().is_empty() or main.hover.hit or main.highlight.visible \
+			or not "on the map" in main.message.text:
+		return kit.fail("a click in the 3D view gave an order, or hovered, or gave no hint")
+	if (await kit.order_on_map(block)).is_empty():
+		return false
+	if not block in main.sim.designated_blocks():
+		return kit.fail("the map click did not order the dig (message: %s)" % main.message.text)
+	await kit.park_mouse()
 	await kit.shot("03_dig_ordered")
 
 	var start := Time.get_ticks_msec()
@@ -60,7 +71,7 @@ func run() -> bool:
 		await kit.node.get_tree().process_frame
 	print("shots: dig completed %.1f s after the click, %d sim ticks" % [(Time.get_ticks_msec() - start) / 1000.0, main.sim.tick_count() - start_tick])
 	await kit.park_mouse()
-	var after: Dictionary = main.pick_at(pos)
+	var after: Dictionary = kit.pick_3d(pos)
 	print("shots: block under the same screen point now %s (%s)" % [after.get("block"), after.get("kind")])
 	if after.get("block") == block:
 		return kit.fail("dug block still there")
@@ -76,9 +87,9 @@ func run() -> bool:
 		func(h): return centre.distance_to(h.screen))
 	if refused.is_empty():
 		return kit.fail("no refusable block on screen")
-	print("shots: clicking %s, expected refusal: %s" % [refused.block, refused.dig_error])
-	Input.warp_mouse(refused.screen)
-	kit.click(refused.screen)
-	await kit.seconds(0.15)
+	print("shots: ordering %s, expected refusal: %s" % [refused.block, refused.dig_error])
+	var said: String = await kit.order_on_map(refused.block)
+	if not said.begins_with("Can't"):
+		return kit.fail("the refused order was not refused (%s)" % said)
 	await kit.shot("05_refused")
 	return true

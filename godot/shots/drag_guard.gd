@@ -3,10 +3,12 @@ extends RefCounted
 ## with no order and no script error, by whatever changes the frame its rectangle is laid in, or
 ## by a release where there is no block. Set up as map_first.gd (seed 42, the map-first layout, the
 ## small inset, the map on the dwarves' level), whose helpers it borrows. For each case a dig drag
-## on the meadow, left held, then: Tab to the 3D view, the pointer moved there and released; V; a
-## level down (PgDn); tool 2; a release over the tool bar; a release over the help text. Each fails
-## unless the drag is gone, no block was ordered, no SCRIPT ERROR was printed, and the HUD's
-## readout says the drag was dropped. Shot 64: the readout after the release over the tool bar.
+## on the meadow, left held, then: Tab to the 3D view (it cancels the map's drag), the pointer moved
+## there and released; Tab, then a press, a drag and a release in the 3D view (which takes no
+## order: no drag starts there, a hint says so); V; a level down (PgDn); tool 2; a release over
+## the tool bar; a release over the help text. Each fails unless the drag is gone, no block was
+## ordered, no SCRIPT ERROR was printed, and the HUD's readout says the drag was dropped (or, in
+## 3D, where orders are given). Shot 64: the readout after the release over the tool bar.
 
 const ShotKit := preload("res://shots/kit.gd")
 const MapFirst := preload("res://shots/map_first.gd")
@@ -63,6 +65,7 @@ func run() -> bool:
 		return false
 	OS.add_logger(errors)
 	var ok: bool = await _case("Tab", _tab, "Drag cancelled") \
+		and await _case("a drag in the 3D view", _drag_in_3d, "Orders are given on the map (Tab)") \
 		and await _case("V", _v, "3D view: split, half and half (drag cancelled)") \
 		and await _case("level down", _level_down, "Drag cancelled") \
 		and await _case("tool 2", _tool_2, "Tool: %s (drag cancelled)" % main._tool_name(1)) \
@@ -114,7 +117,7 @@ func _case(what: String, act: Callable, says: String, shot := "") -> bool:
 
 
 ## Tab to the full-screen 3D view, the pointer moved over it and the left button released there
-## (the map's drag has no press plane in 3D: audit 20 Dec 2026, C1), then Tab back.
+## (a map drag carried into 3D gave a giant order: audit 20 Dec 2026, C1).
 func _tab() -> void:
 	kit.key(KEY_TAB)
 	await kit.seconds(0.6)
@@ -123,6 +126,21 @@ func _tab() -> void:
 		kit.hover(middle + Vector2(x, 40.0))
 		await kit.seconds(0.15)
 	map_first._button(middle, MOUSE_BUTTON_LEFT, false)
+
+
+## Tab to the full-screen 3D view, then a press there, the pointer moved and released: no drag
+## starts, no order.
+func _drag_in_3d() -> void:
+	kit.key(KEY_TAB)
+	await kit.seconds(0.6)
+	var middle: Vector2 = main.get_viewport().get_visible_rect().get_center()
+	map_first._button(middle, MOUSE_BUTTON_LEFT, false)  # the map drag's button let go
+	map_first._button(middle, MOUSE_BUTTON_LEFT, true)
+	await kit.seconds(0.15)
+	for x in [-80.0, 0.0, 80.0]:
+		kit.hover(middle + Vector2(x, 40.0))
+		await kit.seconds(0.15)
+	map_first._button(middle + Vector2(80.0, 40.0), MOUSE_BUTTON_LEFT, false)
 
 
 func _v() -> void:

@@ -1,5 +1,5 @@
 extends Control
-## The level gauge of the 3D level cut (cut styles A and B), under the level line, on an opaque
+## The level gauge of the 3D level cut, under the level line, on an opaque
 ## dark panel: the world's height as a column, one notch per level and a number every NUMBER_EVERY
 ## levels on its left, sky above the surface at the view centre and ground below it; on its right
 ## a pointer to the shown level ("level N") and one to the surface level ("surface"). Close
