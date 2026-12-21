@@ -324,9 +324,13 @@ fn saves_refuse_hauls_counting_twice_or_going_nowhere() {
     twice["sim"]["dwarves"][1]["job"] = job.clone();
     let mut nowhere = value.clone();
     nowhere["sim"]["dwarves"][0]["job"]["to"] = serde_json::json!({"x": 5, "y": 3, "z": 5});
+    // Audit of 20 Dec 2026 (I3): this one loaded before.
+    let mut off_world = value.clone();
+    off_world["sim"]["dwarves"][0]["job"]["path"][0] = serde_json::json!({"x": 99, "y": 3, "z": 2});
     for (what, bad) in [
         ("one stone fetched twice", twice),
         ("not to the stockpile", nowhere),
+        ("walking off the world", off_world),
     ] {
         assert!(
             matches!(

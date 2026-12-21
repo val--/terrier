@@ -311,8 +311,9 @@ fn an_urgent_need_takes_a_dwarf_off_his_task_between_two_swings() {
     assert_eq!(sim.dwarves()[0].needs().level(Need::Sleep), NeedLevel::Fine);
 }
 
-/// A digger holding his last hit while a dwarf eats on the block is not mid-swing: very tired,
-/// he leaves at once, the hits kept with the task, and does not wait for the meal to end.
+/// A digger holding his last hit while a dwarf eats on the block (ordered under his meal: nobody
+/// starts one on a task's block) is not mid-swing: very tired, he leaves at once, the hits kept
+/// with the task, and does not wait for the meal to end.
 #[test]
 fn a_digger_holding_his_last_hit_leaves_for_an_urgent_need() {
     let block = Pos::new(5, 2, 4);
@@ -322,8 +323,13 @@ fn a_digger_holding_his_last_hit_leaves_for_an_urgent_need() {
         put_rations(s, block.up(), 1);
     });
     sim.set_free_time(false);
+    while sim.dwarves()[1].why() != (Why::Eat { eating: true }) {
+        assert!(sim.tick_count() < 50, "he eats");
+        sim.tick();
+    }
     let order = sim.order_dig(block).unwrap();
     while sim.dwarves()[0].why() != (Why::Waiting { order }) {
+        assert!(sim.tick_count() < 100, "the digger waits for the eater");
         sim.tick();
     }
     assert_eq!(sim.dwarves()[1].why(), Why::Eat { eating: true });
@@ -442,6 +448,68 @@ fn a_meal_and_a_sleep_go_on_the_same_after_a_load() {
     assert_eq!(loaded.save_json(), sim.save_json());
 }
 
+/// A dwarf never eats on a block a task changes: its digger would hold his last hit through the
+/// meal (the five days of seed 1 with 12 dwarves: a worker whose spot was ordered dug under him
+/// ate there 50 ticks, and the digger waited 100). He eats the next ration instead.
+#[test]
+fn a_dwarf_never_eats_on_a_block_being_dug() {
+    let sim = Sim::with_world(1, flat_world(), &[cell(4, 4), cell(4, 8)]);
+    let mut sim = edited(&sim, |s| {
+        set_gauges(s, 0, HUNGER_URGENT - 1, SLEEP_FULL);
+        put_rations(s, cell(5, 4), 1);
+        put_rations(s, cell(9, 4), 1);
+    });
+    sim.set_free_time(false);
+    sim.order_dig(Pos::new(5, 2, 4)).unwrap();
+    let reports = run(&mut sim, 120);
+    assert_eq!(eaten(&reports), vec![(DwarfId(0), cell(9, 4))]);
+}
+
+/// One stopped dwarf per cell holds for needs too: a cell a dwarf walks to, to eat, is his, and
+/// nobody lies down on it. A pocket of three cells, rations on two, a dig down under the first:
+/// the very hungry dwarf there walks to the nearest ration, on the cell of a very tired one, who
+/// has no bed in reach (rations on one cell, the dig on the other). He steps aside to sleep, so
+/// the eater does not eat on his cell (audit of 20 Dec 2026, I1).
+#[test]
+fn a_dwarf_never_eats_on_the_cell_where_another_sleeps() {
+    let mut world = flat_world();
+    for z in 0..24 {
+        for x in 0..24 {
+            if z != 1 || !(1..=3).contains(&x) {
+                world.set(Pos::new(x, 3, z), BlockKind::Rock);
+                world.set(Pos::new(x, 4, z), BlockKind::Rock);
+            }
+        }
+    }
+    let (a, b, c) = (cell(1, 1), cell(2, 1), cell(3, 1));
+    let sim = Sim::with_world(1, world, &[a, b]);
+    let mut sim = edited(&sim, |s| {
+        set_gauges(s, 0, HUNGER_URGENT - 1, SLEEP_FULL);
+        set_gauges(s, 1, HUNGER_FULL, SLEEP_URGENT - 1);
+        put_rations(s, b, 1);
+        put_rations(s, c, 1);
+    });
+    sim.order(Pos::new(1, 2, 1), OrderKind::DigDown).unwrap();
+    let mut slept = false;
+    let mut reports = Vec::new();
+    for _ in 0..80 {
+        reports.push(sim.tick());
+        let d = sim.dwarves();
+        let both_stopped = d.iter().all(|d| d.movement().is_none());
+        assert!(
+            !(both_stopped && d[0].pos == d[1].pos),
+            "tick {}: both dwarves stopped on {:?}: {} / {}",
+            sim.tick_count(),
+            d[0].pos,
+            sim.why_text(d[0].why()),
+            sim.why_text(d[1].why()),
+        );
+        slept |= d[1].why() == (Why::Sleep { asleep: true });
+    }
+    assert_eq!(eaten(&reports), vec![(DwarfId(0), b)]);
+    assert!(slept, "the tired dwarf sleeps all the same");
+}
+
 #[test]
 fn load_refuses_impossible_needs() {
     let sim = Sim::with_world(1, flat_world(), &[cell(4, 4), cell(5, 4)]);
@@ -462,6 +530,63 @@ fn load_refuses_impossible_needs() {
     let long_meal = load(&|s| s["dwarves"][0]["job"]["Eat"]["left"] = json!(EAT_TICKS + 1));
     for bad in [over, twice, long_meal] {
         assert!(matches!(bad, Err(LoadError::Inconsistent(_))), "{bad:?}");
+    }
+}
+
+/// A dwarf eats standing on his ration's cell and sleeps lying down, and his walk to eat ends on
+/// that cell (it holds it, `stops`): saves where one does not are refused (audit of 20 Dec 2026,
+/// I3; they loaded before).
+#[test]
+fn load_refuses_meals_and_sleeps_out_of_place() {
+    let sim = Sim::with_world(1, flat_world(), &[cell(4, 4), cell(12, 12)]);
+    let mut sim = edited(&sim, |s| {
+        set_gauges(s, 0, HUNGER_URGENT - 1, SLEEP_FULL);
+        set_gauges(s, 1, HUNGER_FULL, SLEEP_URGENT - 1);
+        put_rations(s, cell(8, 4), 1);
+    });
+    let walking: Value = {
+        sim.tick();
+        assert_eq!(sim.dwarves()[0].why(), Why::Eat { eating: false });
+        serde_json::from_str(&sim.save_json()).unwrap()
+    };
+    while sim.dwarves()[0].why() != (Why::Eat { eating: true })
+        || sim.dwarves()[1].why() != (Why::Sleep { asleep: true })
+    {
+        sim.tick();
+    }
+    let still: Value = serde_json::from_str(&sim.save_json()).unwrap();
+    let load = |json: &Value, edit: &dyn Fn(&mut Value)| {
+        let mut bad = json.clone();
+        edit(&mut bad["sim"]);
+        Sim::load_json(&bad.to_string()).map(|_| "loaded")
+    };
+    let pos = |p: Pos| json!({"x": p.x, "y": p.y, "z": p.z});
+    let step = |to: Pos| json!({"to": pos(to), "kind": "Walk", "elapsed": 0});
+    assert!(load(&walking, &|_| {}).is_ok() && load(&still, &|_| {}).is_ok());
+    let cases = [
+        load(&walking, &|s| {
+            let path = s["dwarves"][0]["job"]["Eat"]["path"]
+                .as_array_mut()
+                .unwrap();
+            *path.last_mut().unwrap() = pos(cell(8, 5));
+        }),
+        load(&still, &|s| s["dwarves"][0]["pos"] = pos(cell(9, 4))),
+        load(&still, &|s| s["dwarves"][0]["step"] = step(cell(8, 5))),
+        load(&still, &|s| s["dwarves"][1]["step"] = step(cell(12, 13))),
+    ];
+    for (what, got) in [
+        "a walk to eat ending elsewhere",
+        "eating off the ration's cell",
+        "eating on the move",
+        "asleep on the move",
+    ]
+    .into_iter()
+    .zip(cases)
+    {
+        assert!(
+            matches!(got, Err(LoadError::Inconsistent(e)) if e.contains("meal or a sleep")),
+            "{what}: {got:?}"
+        );
     }
 }
 

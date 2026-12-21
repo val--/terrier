@@ -562,12 +562,15 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
 /// when an order's first swing began to reveal what is around it: a plain dig at (12, 4, 24)
 /// finds seed 42's cavern at its first swing (tick 234) instead of its last (tick 246), nothing
 /// else changes. The last five re-recorded when free-time walks stopped crossing blocks a task
-/// changes (`Taken::clear_way`, after a88f2d9; the scenario tests found dwarves walking out of a
+/// changes (then `Taken::clear_way`, after a88f2d9; the scenario tests found dwarves walking out of a
 /// pocket over a dig down and stepping back in, so its last hit waited forever): the two games
 /// with free time off above are unchanged. The last five re-recorded again when one stopped
 /// dwarf per cell came (see above): free-time walks end on cells no other dwarf holds, and a
-/// free dwarf steps aside for one who stops on his cell or works there. A deliberate change to
-/// what dwarves do updates the hashes. `recorded` hashes the save as format 6 wrote it
+/// free dwarf steps aside for one who stops on his cell or works there. The last five re-recorded
+/// again when free-time walks began to go round those blocks instead of giving up the cells
+/// whose cheapest walk crosses one (`Sim::nearby`, audit of 20 Dec 2026, I4): with that change
+/// alone switched off, the earlier values came out. A deliberate change to what dwarves do
+/// updates the hashes. `recorded` hashes the save as format 6 wrote it
 /// (`as_format_6`), `with_items` the whole save. Both with two paces off (`set_fast_walk`: these
 /// values still come out); `two_paces` records the same with them on (the game's setting), when
 /// two paces came.
@@ -589,11 +592,11 @@ fn assignment_outcomes_match_the_recorded_ones() {
     let got = hashes(&one_pace, as_format_7);
     let recorded: [u64; 6] = [
         0xdabe_3ee3_0781_f31d,
-        0xce80_e7ef_ace4_9365,
-        0x4ae8_07c9_a08c_0cb7,
-        0x9379_e4d3_4569_cda5,
-        0x6681_8893_ea68_be32,
-        0x8e2c_beee_a004_b79b,
+        0xdb82_8cec_7a62_20c6,
+        0xde37_0639_882a_7868,
+        0xceaf_186b_dca2_a02a,
+        0x54c4_4e14_27de_e5fc,
+        0x490a_babe_8cc5_9a87,
     ];
     assert_eq!(as_6, recorded, "{as_6:#x?}");
     // The same games with the items in the save (format 7), recorded when digging rock began to
@@ -601,23 +604,24 @@ fn assignment_outcomes_match_the_recorded_ones() {
     // stones changed nothing else, and with no stockpile nothing hauls them. Format 8 (trees to
     // fell, logs) changed the save's format number and nothing else in these games, which fell no
     // tree: hashed as format 7 wrote it (`as_format_7`), the whole save still gives these values,
-    // so felling changed nothing in a game without it. Not re-recorded.
+    // so felling changed nothing in a game without it. Re-recorded only with the values above,
+    // for free-time walks going round blocks a task changes (I4).
     let with_items: [u64; 6] = [
         0xbb28_abb5_5cdb_3daa,
-        0x120d_e180_398f_e332,
-        0x7415_e95e_4808_f116,
-        0x6aa5_7ec1_5b40_112c,
-        0x2205_42ac_c333_cdfb,
-        0xa60c_a716_f07e_00ac,
+        0xeb89_59a7_84c9_dd93,
+        0x440b_a9a9_5401_f923,
+        0xd2a9_c39a_98fe_7af1,
+        0x4946_d3f9_0dc7_4445,
+        0xc41a_2ef1_34ee_f4cc,
     ];
     assert_eq!(got, with_items, "{got:#x?}");
     let two_paces: [u64; 6] = [
         0x31eb_da6b_ea33_5695,
-        0x25a2_a69d_62b5_cf05,
-        0x0116_0f03_d26b_98df,
-        0xf082_7f91_2fcf_3551,
-        0xf3e2_9bb6_a7b1_dc65,
-        0x0253_411c_5e65_1c23,
+        0xb691_9249_7928_deac,
+        0xe64c_6ebe_ddad_a4bd,
+        0x06c2_5a6d_d0ff_dcb6,
+        0x8577_e1a5_4cd4_288c,
+        0x442b_32e4_6d8c_7bca,
     ];
     let got = hashes(&games(true), as_format_7);
     assert_eq!(got, two_paces, "{got:#x?}");
@@ -629,7 +633,8 @@ fn assignment_outcomes_match_the_recorded_ones() {
 /// differs: the gauges and the starting rations, which change where no stone lands. The last five
 /// re-recorded when a new colony's gauges came staggered (`Sim::with_size`): only their saved
 /// gauges changed (the events still match, nobody gets low in 500 ticks); the first game has one
-/// dwarf, whose gauges start full as before. A deliberate change to what dwarves do, or to the
+/// dwarf, whose gauges start full as before. The last five re-recorded for free-time walks
+/// going round blocks a task changes (see above). A deliberate change to what dwarves do, or to the
 /// starting food, updates them. Each with two paces off (`set_fast_walk`: the values above still
 /// come out) and on (the game's setting, recorded when two paces came; nobody is tired in 500
 /// ticks, so the events are again those of the game with needs off).
@@ -637,19 +642,19 @@ fn assignment_outcomes_match_the_recorded_ones() {
 fn with_needs_on_outcomes_match_the_recorded_ones() {
     let one_pace: [u64; 6] = [
         0xd117_8410_61da_41bd,
-        0x9b2f_7248_0c24_78d6,
-        0x13f5_3080_4e29_421c,
-        0xb3e5_e557_ab52_c8b2,
-        0x47a3_9b36_ac5e_55b4,
-        0x2774_6a57_42a5_44b8,
+        0x7338_a0c7_d7c2_d9f4,
+        0x4592_cf5c_6ebc_1bb3,
+        0x21c8_9288_392f_d871,
+        0x5d96_e918_39f8_0887,
+        0x03b6_5700_6264_530b,
     ];
     let two_paces: [u64; 6] = [
         0x728b_f69f_b8ab_8196,
-        0xc26d_df71_ba6e_be31,
-        0xf957_9bb7_a3c0_4c79,
-        0x1dba_ac5e_a676_bc69,
-        0x49bf_9ff4_6311_c43d,
-        0xddef_73fb_4626_e42a,
+        0x1eac_b055_1aab_413d,
+        0x03d8_ad4f_d457_1def,
+        0xfa17_cd49_33c7_d256,
+        0x0998_c8d4_7918_ac6a,
+        0xdb8a_c033_633c_649a,
     ];
     for (fast, recorded) in [(false, one_pace), (true, two_paces)] {
         let mut got = Vec::new();

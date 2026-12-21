@@ -1,7 +1,7 @@
 //! One stopped dwarf per cell. A dwarf holds the cell he stands in while he is stopped (not in
 //! the middle of a move) and the cell his walk under way ends in (`Dwarf::stop`). Nobody chooses
-//! to stop on a cell another dwarf holds: free-time walks, work spots, stepping off a block to be
-//! dug and stepping off a held cell all skip them. Walking through one is allowed, so a one-cell
+//! to stop on a cell another dwarf holds: free-time walks, work spots, meals, beds, stepping off a
+//! block to be dug and stepping off a held cell all skip them. Walking through one is allowed, so a one-cell
 //! corridor never blocks.
 //!
 //! A dwarf with no job can still find himself stopped on a cell another dwarf stops in: his walk

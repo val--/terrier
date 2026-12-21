@@ -561,6 +561,41 @@ fn on_a_ramp_with_no_flat_cell_nearby_he_stays() {
     }
 }
 
+/// A free dwarf on a ramp walks off it by a walk that crosses no block a task changes, when the
+/// cheapest walk to the flat cell crosses one and a longer one does not (audit of 20 Dec 2026,
+/// I4: he used to rest on the slope). A pocket of six cells, (7..=9, 3, 8..=9), and a ramp out of
+/// it whose only way off is (9, 3, 8); dwarves hold every cell but (7, 3, 8), and a dig of the
+/// floor of (8, 3, 8) lies on its cheapest walk.
+#[test]
+fn a_free_dwarf_walks_off_a_ramp_around_a_task_block() {
+    let mut w = flat_world();
+    let ramp = Pos::new(10, 3, 8);
+    for z in 0..16 {
+        for x in 0..16 {
+            let pocket = (7..=9).contains(&x) && (8..=9).contains(&z);
+            if !pocket && Pos::new(x, 3, z) != ramp {
+                w.set(Pos::new(x, 3, z), BlockKind::Rock);
+                w.set(Pos::new(x, 4, z), BlockKind::Rock);
+            }
+        }
+    }
+    w.set_ramp(ramp, BlockKind::Rock, Dir::PlusX);
+    let held = [(9, 8), (9, 9), (8, 9), (7, 9)].map(|(x, z)| Pos::new(x, 3, z));
+    let mut sim = Sim::with_world(4, w, &[&[ramp][..], &held].concat());
+    sim.order_dig(Pos::new(8, 2, 8)).unwrap();
+    sim.tick();
+    let d = &sim.dwarves()[0];
+    assert_eq!(
+        d.pastime(),
+        Some(Pastime::Wander),
+        "{}",
+        sim.why_text(d.why())
+    );
+    sim.tick();
+    assert_eq!(sim.dwarves()[0].movement().map(|m| m.to), Some(held[0]));
+    tick_until(&mut sim, 200, |s| s.dwarves()[0].pos == Pos::new(7, 3, 8));
+}
+
 #[test]
 fn save_load_round_trip_mid_chat_keeps_the_pose() {
     for want in [ChatPose::FaceToFace, ChatPose::SideBySide] {

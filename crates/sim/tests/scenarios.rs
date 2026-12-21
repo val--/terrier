@@ -11,7 +11,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
 use terrier_sim::path::{move_between, moves};
-use terrier_sim::sim::{dig_spots, order_spots, world_after};
+use terrier_sim::sim::{
+    CHAT_TICKS, GROUP_RADIUS, LONGEST_WALK, PAUSE_TICKS, REST_TICKS, WANDER_STEPS, dig_spots,
+    order_spots, world_after,
+};
 use terrier_sim::*;
 
 // ---------------------------------------------------------------------------------------------
@@ -162,25 +165,26 @@ const TRAP_EVERY: u64 = 100;
 /// The save is loaded back this often: the shortest move, so any state that lasts a move is
 /// saved at least once. Every tick costs some 50 s more on this file, this some 10 s.
 const RELOAD_EVERY: u64 = FAST_STEP_TICKS as u64;
-/// The longest each free-time pastime may last, in ticks, from free_time.rs's constants: a rest
-/// and a chat at most 80 ticks; a wander at most 6 moves (a 20-tick climb each), then a pause of
-/// at most 50 ticks; a join at most 6 moves and the tick the chat starts.
-const REST_MAX: u64 = 80;
-const CHAT_MAX: u64 = 80;
-const WANDER_MAX: u64 = 6 * 20 + 50;
-const JOIN_MAX: u64 = 6 * 20 + 1;
 /// A wander ends within this many cells of another dwarf (of the colony's start for a dwarf
 /// alone), or closer than where it began; a walk of the others during the tick it is chosen is
 /// allowed for.
-const GROUP_RADIUS: i32 = 8 + 1;
+const GROUP_REACH: i32 = GROUP_RADIUS + 1;
 /// How far, in moves, a dwarf on free time looks for a flat cell.
-const NEAR_MOVES: usize = 6;
+const NEAR_MOVES: usize = WANDER_STEPS as usize;
 /// The longest a dwarf may serve one need: a walk across the 48-block world (as `JOB_MAX`) and
 /// the longest sleep, from empty to full.
 const NEED_MAX: u64 = JOB_MAX + (SLEEP_FULL / SLEEP_GAIN) as u64;
 /// A dwarf whose sleep is urgent leaves his work within this many ticks: once his move (20 ticks
 /// at most) or swing is done.
 const LEAVE_MAX: u64 = 25;
+
+/// The ticks of the slowest move there is, at any pace (a climb).
+fn slowest_move() -> u64 {
+    (MoveKind::ALL.into_iter())
+        .flat_map(|k| [Pace::Walk, Pace::Hurry, Pace::Plain].map(|p| k.ticks(p)))
+        .max()
+        .expect("moves") as u64
+}
 
 /// A dwarf's free time as the save writes it (`Dwarf` is serialized; its free time is not
 /// public): the pastime, the partner, the cells left to walk and the ticks left (a rest's or a
@@ -215,12 +219,17 @@ impl Free {
         })
     }
 
+    /// The longest the pastime may last, in ticks, from the sim's own bounds: a rest and a chat
+    /// their longest; a wander its longest walk (a step aside, kept as a wander, walks further
+    /// than a wander of free time's own: `LONGEST_WALK`), each move the slowest there is, then
+    /// its longest pause; a join `WANDER_STEPS` such moves and the tick the chat starts.
     fn max_ticks(&self) -> u64 {
+        let walk = |moves: u64| moves * slowest_move();
         match self.kind.as_str() {
-            "Rest" => REST_MAX,
-            "Chat" => CHAT_MAX,
-            "Wander" => WANDER_MAX,
-            "Join" => JOIN_MAX,
+            "Rest" => REST_TICKS.1 as u64,
+            "Chat" => CHAT_TICKS.1 as u64,
+            "Wander" => walk(LONGEST_WALK as u64) + PAUSE_TICKS.1 as u64,
+            "Join" => walk(WANDER_STEPS as u64) + 1,
             other => panic!("unknown pastime {other}"),
         }
     }
@@ -900,7 +909,7 @@ impl Watch {
                 // His walk so far is part of the path; `d.pos` may be its second cell.
                 let start = self.tracks[d.id.0 as usize].pos;
                 let (here, there) = (group(start), group(end));
-                if there > GROUP_RADIUS && there >= here {
+                if there > GROUP_REACH && there >= here {
                     self.fail(
                         sim,
                         &[d.id],
@@ -1429,11 +1438,10 @@ fn dwarves_eat_and_sleep_through_three_days_of_work() {
 #[test]
 #[ignore = "long: more seeds and dwarves, five days"]
 fn dwarves_eat_and_sleep_through_five_days_of_work() {
-    // Seed 1 with 12 dwarves met a free-time gap older than needs (tick 5492, before gauges were
-    // staggered): a dwarf rests on a ramp when the cheapest walk to the flat cell beside him
-    // crosses a task's block, as `walk_to` tries no other way.
-    each(&[7, 99], &[3, 12], |s, n| days_of_needs(s, n, 5));
-    days_of_needs(1, 3, 5);
+    // Seed 1 with 12 dwarves once rested on a ramp (tick 5492, before gauges were staggered):
+    // the cheapest walk to the flat cell beside him crossed a task's block, and free-time walks
+    // tried no other way (audit of 20 Dec 2026, I4).
+    each(&[1, 7, 99], &[3, 12], |s, n| days_of_needs(s, n, 5));
 }
 
 /// The same with no food at all (`set_needs` off then on takes the starting stock away): the
@@ -1668,24 +1676,31 @@ fn dwarves_cross_in_a_one_cell_corridor() {
     each(&[1, 2], &[2, 6, 12], corridor);
 }
 
-/// Nine dwarves in the first nine cells of a dead-end corridor, one cell wide, and a dig down
-/// under the first: his neighbour makes room for the digger, and the nearest free cell is eight
-/// moves on, a longer walk than free time's own (stepping aside, `ROOM_MOVES`).
-fn crowded_dead_end(seed: u64, dwarves: usize) -> Outcome {
-    let mut world = rock_world(Pos::new(16, 8, 3), 4);
+/// Dwarves in the first cells of a dead-end corridor, one cell wide, and a dig down under the
+/// first: his neighbour makes room for the digger, and with nine the nearest free cell is eight
+/// moves on, a longer walk than free time's own (stepping aside, `ROOM_MOVES`). With `rise`, the
+/// corridor climbs that many blocks a cell from its second cell on.
+fn crowded_dead_end(seed: u64, dwarves: usize, rise: i32) -> Outcome {
+    let floor = |x: i32| 2 + rise * (x - 1).max(0);
+    let top = floor(15) + 2;
+    let mut world = rock_world(Pos::new(16, top + 4, 3), top);
     for x in 0..16 {
-        world.set(Pos::new(x, 3, 1), BlockKind::Air);
-        world.set(Pos::new(x, 4, 1), BlockKind::Air);
+        for y in floor(x) + 1..=top {
+            world.set(Pos::new(x, y, 1), BlockKind::Air);
+        }
     }
-    let all: Vec<Pos> = (0..dwarves as i32).map(|x| Pos::new(x, 3, 1)).collect();
+    let all: Vec<Pos> = (0..dwarves as i32)
+        .map(|x| Pos::new(x, floor(x) + 1, 1))
+        .collect();
     let out = play(Scenario {
-        name: format!("crowded dead end, seed {seed}, {dwarves} dwarves"),
+        name: format!("crowded dead end rising {rise}, seed {seed}, {dwarves} dwarves"),
         sim: Sim::with_world(seed, world, &all),
         orders: &|sim, t| match t {
             0 => vec![sim.order(Pos::new(0, 2, 1), OrderKind::DigDown).unwrap()],
             _ => Vec::new(),
         },
-        ticks: 200,
+        // Up the stair, long enough to watch the whole walk aside.
+        ticks: if rise == 0 { 200 } else { 400 },
         drain: 2000,
     });
     assert_eq!(out.completed, out.given, "the dig down done");
@@ -1694,7 +1709,14 @@ fn crowded_dead_end(seed: u64, dwarves: usize) -> Outcome {
 
 #[test]
 fn a_crowd_in_a_dead_end_makes_room_for_a_dig() {
-    each(&[1, 2], &[9], crowded_dead_end);
+    each(&[1, 2], &[9], |s, n| crowded_dead_end(s, n, 0));
+}
+
+/// The same up a stair of whole-block steps, eleven dwarves: the walk aside is ten climbs,
+/// longer than any wander of free time's own (`Free::max_ticks`).
+#[test]
+fn a_crowd_on_a_dead_end_stair_makes_room_for_a_dig() {
+    each(&[1, 2], &[11], |s, n| crowded_dead_end(s, n, 1));
 }
 
 /// A staircase of ramps down `DEPTH` levels, each ordered when the one before is carved, then

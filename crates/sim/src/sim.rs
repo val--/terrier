@@ -23,7 +23,10 @@ use crate::path::{MoveKind, Pace, PathSearch, Reach, feet_position, move_between
 use crate::world::{Block, ChunkPos, Dir, Pos, World};
 use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
 
-pub use free_time::{ChatPose, Pastime};
+pub use free_time::{
+    CHAT_TICKS, ChatPose, GROUP_RADIUS, LONGEST_WALK, PAUSE_TICKS, Pastime, REST_TICKS,
+    WANDER_STEPS,
+};
 use free_time::{Doing, FreeTime};
 pub use haul::HaulJob;
 use items::Items;

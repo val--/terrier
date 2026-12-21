@@ -8,8 +8,9 @@
 //! until done. At empty he is starving or exhausted: no death yet, but he swings at
 //! `SLOW_SWING_TICKS` instead of `DIG_HIT_TICKS` until it is served.
 //!
-//! Eating: he walks to the nearest ration he can reach (loose or stacked; one ration on a cell
-//! is his from the start, `edible`, so two dwarves never count on one), stands on its cell, takes
+//! Eating: he walks to the nearest ration he can reach (loose or stacked, off any task's blocks;
+//! one ration on a cell is his from the start, `edible`, so two dwarves never count on one),
+//! stands on its cell, takes
 //! it and eats `EAT_TICKS`, then his hunger is full. With none to reach, he says so (`NoFood`)
 //! and goes on working; he looks again every `FOOD_LOOK_TICKS`. With rations in reach but all
 //! taken, a very hungry dwarf waits his turn: he looks again every tick, and nobody less hungry
@@ -376,12 +377,12 @@ impl Sim {
         let tired = calls(d.needs.level(Need::Sleep));
         let mut job = None;
         if sleep_first {
-            job = Some((Need::Sleep, self.plan_sleep(i)));
+            job = self.plan_sleep(i).map(|j| (Need::Sleep, j));
         } else if hungry && self.looks_for_food(i) {
             job = self.plan_meal(i, report).map(|j| (Need::Hunger, j));
         }
-        if job.is_none() && tired {
-            job = Some((Need::Sleep, self.plan_sleep(i)));
+        if job.is_none() && tired && !sleep_first {
+            job = self.plan_sleep(i).map(|j| (Need::Sleep, j));
         }
         let Some((need, job)) = job else { return };
         let dwarf = self.dwarves[i].id;
@@ -437,7 +438,8 @@ impl Sim {
     }
 
     /// The walk of dwarf `i` to the nearest ration he can eat: one nobody counts on, in his
-    /// region, on a cell no other dwarf holds but idle ones, who make room when he arrives
+    /// region, off any task's blocks (as a bed: its digger would hold his last hit through the
+    /// meal), on a cell no other dwarf holds but idle ones, who make room when he arrives
     /// (`would_make_room`, as for a worker's spot: a dwarf lingering on the last pile after his
     /// meal does not keep it from the others), and that no hungrier dwarf waiting his turn in his
     /// region (`waits_for_food`; hungrier: a lower gauge, then a lower id) could take instead. So
@@ -463,8 +465,10 @@ impl Sim {
             .collect();
         self.keep_reaches(reaches);
         let lying = !cells.is_empty();
+        let taken = self.taken_cells();
         cells.retain(|&c| {
-            self.edible(c) > 0
+            !taken.on_task(c)
+                && self.edible(c) > 0
                 && self.would_make_room(c, i)
                 && first.iter().all(|&j| !self.would_make_room(c, j))
         });
@@ -498,15 +502,16 @@ impl Sim {
     /// Where dwarf `i` sleeps: his own cell when it is flat, off the stockpile, off any task's
     /// blocks, with no food on it (a sleeper holds his cell all night: the others could not eat
     /// there) and no other dwarf on his way to stop there; else the nearest such cell within a
-    /// free-time walk; with none, where he stands.
-    fn plan_sleep(&self, i: usize) -> NeedJob {
+    /// free-time walk; with none, where he stands. Never on a cell another dwarf holds (`stops`:
+    /// one walking to eat there, say): from one, as from a task's block, he steps aside as an
+    /// idle dwarf would (`room_for`), so neither the eater nor a digger waits out his night.
+    /// `None` when he stands on a cell another holds with nowhere to step to: he stays awake.
+    fn plan_sleep(&self, i: usize) -> Option<NeedJob> {
         let at = self.dwarves[i].pos;
         let taken = self.taken_cells();
         let bed = |p: Pos| !self.in_stockpile(p) && self.rations_at(p) == 0;
-        let here =
-            self.flat(at) && !taken.on_task(at) && bed(at) && !self.stops.held_by_other(at, i);
-        // On a task's block with no free walk out (every way crosses such blocks), he steps
-        // aside as an idle dwarf would (`room_for`), so its digger never waits out his night.
+        let held = self.stops.held_by_other(at, i);
+        let here = self.flat(at) && !taken.on_task(at) && bed(at) && !held;
         let aside = || match self.room_for(i)? {
             Room::Step(to, _) => Some(VecDeque::from([to])),
             Room::Walk(path) => Some(path),
@@ -514,14 +519,18 @@ impl Sim {
         let path = if here {
             VecDeque::new()
         } else {
-            (self.walk_to(i, |p, _| bed(p)))
-                .or_else(|| taken.on_task(at).then(aside).flatten())
-                .unwrap_or_default()
+            let found = (self.walk_to(i, |p, _| bed(p)))
+                .or_else(|| (held || taken.on_task(at)).then(aside).flatten());
+            match found {
+                Some(path) => path,
+                None if held => return None,
+                None => VecDeque::new(),
+            }
         };
-        NeedJob::Sleep {
+        Some(NeedJob::Sleep {
             path,
             asleep: false,
-        }
+        })
     }
 
     /// One tick of dwarf `i` serving a need, `job` (out of his record): the next move, taking the
@@ -579,11 +588,11 @@ impl Sim {
             // idle dwarf steps aside, so its digger does not wait out his night (with nowhere
             // to go, he sleeps on).
             NeedJob::Sleep { asleep: true, .. } => {
-                if self.designated_blocks().any(|b| b == at || b == at.down()) {
-                    let elsewhere = self.plan_sleep(i);
-                    if !elsewhere.path().is_empty() {
-                        return Some(elsewhere);
-                    }
+                if self.designated_blocks().any(|b| b == at || b == at.down())
+                    && let Some(elsewhere) = self.plan_sleep(i)
+                    && !elsewhere.path().is_empty()
+                {
+                    return Some(elsewhere);
                 }
                 (self.dwarves[i].needs.sleep < SLEEP_FULL).then_some(NeedJob::Sleep {
                     path: VecDeque::new(),
@@ -674,8 +683,9 @@ impl Sim {
     }
 }
 
-/// What `load_json` checks of the needs: gauges and meals within their bounds, and no ration
-/// counted on twice (by haulers fetching loose ones, eaters on their way).
+/// What `load_json` checks of the needs: gauges and meals within their bounds, a meal eaten
+/// standing on its ration's cell, the walk to it ending there, a sleep slept lying still, and no
+/// ration counted on twice (by haulers fetching loose ones, eaters on their way).
 pub(super) fn check_save(sim: &Sim) -> Result<(), &'static str> {
     for d in &sim.dwarves {
         let n = &d.needs;
@@ -691,6 +701,22 @@ pub(super) fn check_save(sim: &Sim) -> Result<(), &'static str> {
                 };
             if !ok {
                 return Err("a meal or a sleep out of its bounds");
+            }
+            let still = d.step.is_none();
+            let in_place = match job {
+                NeedJob::Eat {
+                    food,
+                    path,
+                    left: 0,
+                } => path.back().is_none_or(|b| b == food),
+                NeedJob::Eat { food, .. } => still && d.pos == *food,
+                NeedJob::Sleep { asleep, .. } => still || !asleep,
+            };
+            if !in_place {
+                return Err(
+                    "a meal or a sleep out of place: eating off the ration's cell or on the \
+                     move, a walk to eat ending elsewhere, asleep on the move",
+                );
             }
         }
         // `edible` leaves out the eaters and haulers counting on a cell's rations.

@@ -9,7 +9,7 @@ use super::{
     DigJob, DigStage, DwarfId, Job, OrderId, Priority, SLOW_SWING_TICKS, Sim, free_time, haul,
     items, needs, order_blocks,
 };
-use crate::path::Pace;
+use crate::path::{Pace, move_between};
 use crate::world::{Pos, World};
 
 /// 2: blocks are numbers with a shape (ramps), steps have a move kind. 3: orders and jobs have a
@@ -82,7 +82,8 @@ impl Sim {
         let mut sim = save.sim;
         if !sim.truth.is_consistent() {
             return Err(LoadError::Inconsistent(
-                "world size and blocks disagree, or a ramp is unsupported",
+                "world size and blocks disagree, a ramp is unsupported, or an object is not \
+                 alone on flat ground",
             ));
         }
         if !sim.known.fits(&sim.truth) {
@@ -99,8 +100,12 @@ impl Sim {
     }
 }
 
-/// The dwarves of a loaded save: inside the world, in id order, moves and hits in range.
+/// The dwarves of a loaded save: at least one, in id order, each on known ground he can stand
+/// on, no two at work on one cell, moves the world allows, hits in range.
 fn check_dwarves(sim: &Sim) -> Result<(), &'static str> {
+    if sim.dwarves.is_empty() {
+        return Err("a colony with no dwarf");
+    }
     if !sim.dwarves.iter().all(|d| sim.world.in_bounds(d.pos)) {
         return Err("dwarf outside the world");
     }
@@ -108,17 +113,28 @@ fn check_dwarves(sim: &Sim) -> Result<(), &'static str> {
     if !(sim.dwarves.iter().enumerate()).all(|(i, d)| d.id == DwarfId(i as u32)) {
         return Err("a dwarf's id is not his place in the list");
     }
+    // Where a dwarf stands, as the sim keeps it: blocks do not fall, nor does he.
+    let ground =
+        |p: Pos| sim.world.is_standable(p) && sim.known.contains(p) && sim.known.contains(p.down());
+    // One stopped dwarf per cell (`stops`): a dwarf with no job may stand where another stops
+    // (he steps aside when he can), two with one never do.
+    let mut at_work = BTreeSet::new();
     for d in &sim.dwarves {
+        if !ground(d.pos) {
+            return Err("a dwarf not on known ground he can stand on (in rock, in the air)");
+        }
+        if d.step.is_none() && d.job.is_some() && !at_work.insert(d.pos) {
+            return Err("two dwarves at work, eating or asleep, stopped on one cell");
+        }
         if let Some(step) = &d.step {
-            let (dx, dz) = (step.to.x - d.pos.x, step.to.z - d.pos.z);
-            let next = dx.abs() + dz.abs() == 1 && (step.to.y - d.pos.y).abs() <= 1;
             // An older save's walk is at `Pace::Plain`'s ticks: its ramp down took longer.
             let pace = match step.pace {
                 Pace::Walk => Pace::Plain,
                 pace => pace,
             };
-            if !next || !sim.world.in_bounds(step.to) || step.elapsed >= step.kind.ticks(pace) {
-                return Err("a move under way to a cell not next to the dwarf, or past its end");
+            let allowed = move_between(&sim.world, d.pos, step.to) == Some(step.kind);
+            if !allowed || !ground(step.to) || step.elapsed >= step.kind.ticks(pace) {
+                return Err("a move under way the world does not allow, or past its end");
             }
         }
         if let Some(Job::Dig(DigJob {
@@ -133,7 +149,9 @@ fn check_dwarves(sim: &Sim) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The tasks of a loaded save: unique ids already given, valid priorities, each reserved once.
+/// The tasks of a loaded save and the dig jobs on them: unique ids already given, valid
+/// priorities, targets inside the world, each reserved once by a job that has its target and
+/// kind, hits short of the block's last, kept by the task only while nobody digs it.
 fn check_tasks(sim: &Sim) -> Result<(), &'static str> {
     let task_ids: BTreeSet<OrderId> = sim.tasks.iter().map(|t| t.id).collect();
     if task_ids.len() != sim.tasks.len() {
@@ -144,6 +162,9 @@ fn check_tasks(sim: &Sim) -> Result<(), &'static str> {
     }
     if !(sim.tasks.iter()).all(|t| Priority::new(t.priority.level()).is_some()) {
         return Err("task priority outside 1 to 7");
+    }
+    if !sim.tasks.iter().all(|t| sim.world.in_bounds(t.target)) {
+        return Err("a task's target outside the world");
     }
     for t in &sim.tasks {
         if let Some((block, hits)) = t.progress {
@@ -157,8 +178,34 @@ fn check_tasks(sim: &Sim) -> Result<(), &'static str> {
     }
     let mut reserved = BTreeSet::new();
     for job in (sim.dwarves.iter()).filter_map(|d| d.job.as_ref().and_then(Job::dig)) {
-        if !task_ids.contains(&job.order) || !reserved.insert(job.order) {
+        let task = sim.tasks.iter().find(|t| t.id == job.order);
+        let Some(task) = task.filter(|_| reserved.insert(job.order)) else {
             return Err("a job without its task, or a task reserved twice");
+        };
+        // Its priority is the task's when he took it: the task's may have changed since.
+        if (job.target, job.kind) != (task.target, task.kind)
+            || Priority::new(job.priority.level()).is_none()
+        {
+            return Err(
+                "a job off its task: another target or kind than the task's, or a priority \
+                 outside 1 to 7",
+            );
+        }
+        match &job.stage {
+            DigStage::Walking { path } if !path.iter().all(|&p| sim.world.in_bounds(p)) => {
+                return Err("a walk to work through a cell outside the world");
+            }
+            DigStage::Digging { hits, .. } => {
+                let block = job.worked_block(&sim.world);
+                let last = super::hits_needed(&sim.world, block, job.kind);
+                if last.is_some_and(|n| *hits >= n) || task.progress.is_some() {
+                    return Err(
+                        "a dig with all the hits its block takes, or a task keeping hits while \
+                         a dwarf digs it",
+                    );
+                }
+            }
+            DigStage::Walking { .. } => {}
         }
     }
     Ok(())

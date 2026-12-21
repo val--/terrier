@@ -360,6 +360,9 @@ thread_local! {
 /// bound for a stockpile cell whose stack is of its kind.
 pub(super) fn check_save(sim: &Sim) -> Result<(), &'static str> {
     for h in sim.hauls() {
+        if !(h.path.iter()).all(|&p| sim.world.in_bounds(p)) || !sim.world.in_bounds(h.from) {
+            return Err("a haul from or through a cell outside the world");
+        }
         if !h.carrying && sim.items.loose_count(h.from, h.kind) < sim.fetching(h.from, h.kind) {
             return Err("haulers on their way to more items than lie there");
         }

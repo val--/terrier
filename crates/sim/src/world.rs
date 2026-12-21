@@ -2,6 +2,8 @@
 //! Block `p` fills the unit cube `[p, p + 1)` in world units, or, for a ramp, the wedge of it
 //! under a slope rising from the floor on one side to the top on the opposite side.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -363,16 +365,17 @@ impl World {
         self.size
     }
 
-    /// Checks the invariants serde cannot express (used on load): sizes agree, objects are
-    /// inside, every ramp rests on a cube.
+    /// Checks the invariants serde cannot express (used on load): sizes agree, every ramp rests
+    /// on a cube, each object stands alone on flat ground (`add_object`).
     pub fn is_consistent(&self) -> bool {
         let s = self.size;
+        let mut cells = BTreeSet::new();
         s.x > 0
             && s.y > 0
             && s.z > 0
             && self.blocks.len() == grid_volume(s)
-            && self.objects.iter().all(|o| self.in_bounds(o.pos))
             && self.ramps().all(|(p, _)| self.is_full(p.down()))
+            && (self.objects.iter()).all(|o| self.is_floor(o.pos) && cells.insert(o.pos))
     }
 
     /// Every ramp and the direction it rises towards, in storage order.

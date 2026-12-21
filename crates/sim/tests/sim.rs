@@ -640,25 +640,53 @@ fn load_rejects_bad_saves() {
     assert!(matches!(Sim::load_json("{"), Err(LoadError::Json(_))));
 }
 
-/// Saves the sim never writes, whose state would panic or break the views later, are refused on
-/// load, without a panic.
-#[test]
-fn load_rejects_impossible_dwarves_and_tasks() {
+type Change<'a> = &'a dyn Fn(&mut serde_json::Value);
+
+/// A save of two dwarves at work on a flat world: dwarf 0 digs (4, 2, 2), dwarf 1 walks to his
+/// task, (12, 2, 12); a third task, (7, 2, 13), waits. Each dwarf has a task; the third waits, so
+/// giving it the first's id breaks no job.
+fn mid_dig_save() -> serde_json::Value {
     let mut sim = Sim::with_world(7, flat_world(), &[Pos::new(2, 3, 2), Pos::new(9, 3, 9)]);
-    let first = sim.order_dig(Pos::new(4, 2, 2)).unwrap();
+    sim.order_dig(Pos::new(4, 2, 2)).unwrap();
     sim.order_dig(Pos::new(12, 2, 12)).unwrap();
     sim.order_dig(Pos::new(7, 2, 13)).unwrap();
     while sim.dwarves()[0].ticks_to_next_hit().is_none() {
         sim.tick();
     }
-    // Each dwarf has a task; the third waits, so giving it the first's id breaks no job.
+    assert!(sim.dwarves()[1].job_target().is_some() && sim.dwarves()[1].movement().is_some());
     assert_eq!(sim.reserved_by(OrderId(2)), None);
-    let json: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
-    let edit = |change: &dyn Fn(&mut serde_json::Value)| {
-        let mut bad = json.clone();
-        change(&mut bad["sim"]);
-        Sim::load_json(&bad.to_string())
-    };
+    serde_json::from_str(&sim.save_json()).unwrap()
+}
+
+/// The save `json` with `change` made to its sim, loaded.
+fn load_edited(json: &serde_json::Value, change: Change) -> Result<Sim, LoadError> {
+    let mut bad = json.clone();
+    change(&mut bad["sim"]);
+    Sim::load_json(&bad.to_string())
+}
+
+/// Each of `cases`, a change to the save `json`, is refused on load with an error that says
+/// `why`.
+fn refused(json: &serde_json::Value, why: &str, cases: &[(&str, Change)]) {
+    for (what, change) in cases {
+        match load_edited(json, *change) {
+            Err(LoadError::Inconsistent(e)) if e.contains(why) => {}
+            other => panic!("{what}: {:?}", other.map(|_| "loaded")),
+        }
+    }
+}
+
+fn pos(x: i32, y: i32, z: i32) -> serde_json::Value {
+    serde_json::json!({"x": x, "y": y, "z": z})
+}
+
+/// Saves the sim never writes, whose state would panic or break the views later, are refused on
+/// load, without a panic.
+#[test]
+fn load_rejects_impossible_dwarves_and_tasks() {
+    let json = mid_dig_save();
+    let first = OrderId(0);
+    let edit = |change: Change| load_edited(&json, change);
     let at = json["sim"]["dwarves"][1]["pos"].clone();
     let step = |dx: i64, elapsed: u32| {
         let mut to = at.clone();
@@ -669,7 +697,6 @@ fn load_rejects_impossible_dwarves_and_tasks() {
     let sound = edit(&|s| s["dwarves"][1]["step"] = step(1, STEP_TICKS - 1));
     assert!(sound.is_ok(), "{sound:?}");
 
-    type Change<'a> = &'a dyn Fn(&mut serde_json::Value);
     let bad: [(&str, Change); 8] = [
         ("no tick to the next hit", &|s| {
             s["dwarves"][0]["job"]["stage"]["Digging"]["until_next"] = serde_json::json!(0)
@@ -707,6 +734,177 @@ fn load_rejects_impossible_dwarves_and_tasks() {
             "{what}"
         );
     }
+}
+
+// The load checks of the audit of 20 Dec 2026 (I3), one test per class of state the sim never
+// makes: each change below loaded before them.
+
+#[test]
+fn load_rejects_dwarves_off_known_ground() {
+    let json = mid_dig_save();
+    let (x, z) = (9, 9);
+    let stopped_at = |y: i32| {
+        move |s: &mut serde_json::Value| {
+            s["dwarves"][1]["pos"] = pos(x, y, z);
+            s["dwarves"][1]["step"] = serde_json::Value::Null;
+        }
+    };
+    assert!(load_edited(&json, &stopped_at(3)).is_ok());
+    refused(
+        &json,
+        "ground he can stand on",
+        &[
+            ("a dwarf in the rock", &stopped_at(2)),
+            ("a dwarf in the air", &stopped_at(5)),
+        ],
+    );
+    refused(
+        &json,
+        "no dwarf",
+        &[("a colony with no dwarf", &|s| {
+            s["dwarves"] = serde_json::json!([])
+        })],
+    );
+}
+
+/// A dwarf with no job may stand where another stops (he steps aside when he can: `stops`); two
+/// at work, eating or asleep never do.
+#[test]
+fn load_rejects_two_dwarves_at_work_stopped_on_one_cell() {
+    let json = mid_dig_save();
+    let on_digger = |s: &mut serde_json::Value| {
+        s["dwarves"][1]["pos"] = s["dwarves"][0]["pos"].clone();
+        s["dwarves"][1]["step"] = serde_json::Value::Null;
+    };
+    let free = load_edited(&json, &|s| {
+        on_digger(s);
+        s["dwarves"][1]["job"] = serde_json::Value::Null;
+    });
+    assert!(free.is_ok(), "a free dwarf on a worker's cell");
+    refused(
+        &json,
+        "two dwarves at work",
+        &[("two workers stopped on one cell", &on_digger)],
+    );
+}
+
+#[test]
+fn load_rejects_moves_the_world_does_not_allow() {
+    let json = mid_dig_save();
+    let at = &json["sim"]["dwarves"][1]["pos"];
+    let (x, z) = (
+        at["x"].as_i64().unwrap() as i32,
+        at["z"].as_i64().unwrap() as i32,
+    );
+    let step = |to: serde_json::Value, kind: &str| serde_json::json!({"to": to, "kind": kind, "elapsed": 0});
+    let walk = step(pos(x + 1, 3, z), "Walk");
+    assert!(load_edited(&json, &|s| s["dwarves"][1]["step"] = walk.clone()).is_ok());
+    refused(
+        &json,
+        "the world does not allow",
+        &[
+            ("a move into the rock", &|s| {
+                s["dwarves"][1]["step"] = step(pos(x + 1, 2, z), "ClimbDown")
+            }),
+            ("a move up into the air", &|s| {
+                s["dwarves"][1]["step"] = step(pos(x + 1, 4, z), "ClimbUp")
+            }),
+            ("a walk saved as a climb", &|s| {
+                s["dwarves"][1]["step"] = step(pos(x + 1, 3, z), "ClimbUp")
+            }),
+        ],
+    );
+}
+
+#[test]
+fn load_rejects_jobs_off_their_task() {
+    let json = mid_dig_save();
+    refused(
+        &json,
+        "a job off its task",
+        &[
+            ("another target", &|s| {
+                s["dwarves"][0]["job"]["target"] = pos(12, 2, 12)
+            }),
+            ("another kind", &|s| {
+                s["dwarves"][0]["job"]["kind"] = serde_json::json!("DigDown")
+            }),
+            ("a priority outside 1 to 7", &|s| {
+                s["dwarves"][0]["job"]["priority"] = serde_json::json!(0)
+            }),
+        ],
+    );
+}
+
+#[test]
+fn load_rejects_hits_past_their_block() {
+    let json = mid_dig_save();
+    let rock = BlockKind::Rock.dig_hits().unwrap();
+    let hits = |n: u32| {
+        move |s: &mut serde_json::Value| {
+            s["dwarves"][0]["job"]["stage"]["Digging"]["hits"] = serde_json::json!(n)
+        }
+    };
+    assert!(load_edited(&json, &hits(rock - 1)).is_ok());
+    refused(
+        &json,
+        "hits",
+        &[
+            ("all the hits the block takes", &hits(rock)),
+            ("more", &hits(rock + 1)),
+            ("a task keeping hits while its digger digs", &|s| {
+                s["tasks"][0]["progress"] = serde_json::json!([pos(4, 2, 2), 1])
+            }),
+        ],
+    );
+}
+
+#[test]
+fn load_rejects_cells_outside_the_world() {
+    let json = mid_dig_save();
+    let Some(path) = json["sim"]["dwarves"][1]["job"]["stage"]["Walking"]["path"].as_array() else {
+        panic!("dwarf 1 walks to his task");
+    };
+    assert!(!path.is_empty());
+    refused(
+        &json,
+        "outside the world",
+        &[
+            ("a task's target", &|s| {
+                s["tasks"][2]["target"] = pos(99, 2, 13)
+            }),
+            ("a walk to work", &|s| {
+                s["dwarves"][1]["job"]["stage"]["Walking"]["path"][0] = pos(99, 3, 9)
+            }),
+        ],
+    );
+}
+
+#[test]
+fn load_rejects_world_objects_sharing_a_cell_or_off_the_ground() {
+    let json: serde_json::Value = serde_json::from_str(&flat_sim().save_json()).unwrap();
+    let tree = |x: i32, y: i32| serde_json::json!({"kind": "Tree", "pos": pos(x, y, 12)});
+    let on_floor = tree(12, 3);
+    assert!(
+        load_edited(&json, &|s| s["truth"]["objects"] =
+            serde_json::json!([on_floor]))
+        .is_ok()
+    );
+    refused(
+        &json,
+        "object",
+        &[
+            ("two trees in one cell", &|s| {
+                s["truth"]["objects"] = serde_json::json!([tree(12, 3), tree(12, 3)])
+            }),
+            ("a tree in the air", &|s| {
+                s["truth"]["objects"] = serde_json::json!([tree(12, 5)])
+            }),
+            ("a tree in the rock", &|s| {
+                s["truth"]["objects"] = serde_json::json!([tree(12, 2)])
+            }),
+        ],
+    );
 }
 
 #[test]

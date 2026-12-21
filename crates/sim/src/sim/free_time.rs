@@ -38,22 +38,22 @@ const PASTIMES: [(Kind, u32); 4] = [
     (Kind::Rest, 3),
 ];
 /// A wander or a join walks this many moves at most.
-const WANDER_STEPS: i32 = 6;
+pub const WANDER_STEPS: i32 = 6;
 /// The longest walk free time holds, from each walk it is given: a wander or a join
 /// (`WANDER_STEPS`), or a walk off a held cell, kept as a wander (`stops::ROOM_MOVES`).
 /// `check_save` accepts a saved walk up to it.
-const LONGEST_WALK: usize = {
+pub const LONGEST_WALK: usize = {
     let (wander, room) = (WANDER_STEPS as usize, ROOM_MOVES as usize);
     if wander > room { wander } else { room }
 };
 /// A wander ends within this many cells (on each axis) of another dwarf, or of the colony's
 /// start for a dwarf alone; from farther, it ends closer.
-const GROUP_RADIUS: i32 = 8;
+pub const GROUP_RADIUS: i32 = 8;
 /// Durations in ticks, drawn between the two bounds: the pause at the end of a wander, a rest,
 /// a chat.
-const PAUSE_TICKS: (u32, u32) = (20, 50);
-const REST_TICKS: (u32, u32) = (30, 80);
-const CHAT_TICKS: (u32, u32) = (40, 80);
+pub const PAUSE_TICKS: (u32, u32) = (20, 50);
+pub const REST_TICKS: (u32, u32) = (30, 80);
+pub const CHAT_TICKS: (u32, u32) = (40, 80);
 /// Sets the free-time stream apart from the world's.
 const RNG_SALT: u64 = 0x6672_6565;
 
@@ -399,15 +399,14 @@ impl Sim {
         }
         let group = |p: Pos| anchors.iter().map(|&a| chebyshev(p, a)).min();
         let here = group(at);
-        let near = self.nearby(at);
         let taken = self.taken_cells();
+        let near = self.nearby(at, &taken);
         let fits: Vec<usize> = (1..near.cells.len())
             .filter(|&k| self.free_spot(near.cells[k], &taken, i))
             .filter(|&k| {
                 let close = group(near.cells[k]);
                 close <= Some(GROUP_RADIUS) || close < here
             })
-            .filter(|&k| taken.clear_way(&near.path_to(k)))
             .collect();
         if fits.is_empty() {
             return None;
@@ -422,19 +421,21 @@ impl Sim {
         i: usize,
         goal: impl Fn(Pos, &World) -> bool,
     ) -> Option<VecDeque<Pos>> {
-        let near = self.nearby(self.dwarves[i].pos);
         let taken = self.taken_cells();
+        let near = self.nearby(self.dwarves[i].pos, &taken);
         (1..near.cells.len())
-            .filter(|&k| {
-                self.free_spot(near.cells[k], &taken, i) && goal(near.cells[k], &self.world)
-            })
+            .find(|&k| self.free_spot(near.cells[k], &taken, i) && goal(near.cells[k], &self.world))
             .map(|k| near.path_to(k))
-            .find(|path| taken.clear_way(path))
     }
 
-    /// `Nearby` `at`, its walks weighed as every free-time walk is.
-    fn nearby(&self, at: Pos) -> Nearby {
-        Nearby::new(&self.world, at, self.free_move_cost())
+    /// `Nearby` `at`, its walks weighed as every free-time walk is. They never cross a block a
+    /// task changes (`taken`): its digger would hold his last hit for the walker, and a dwarf
+    /// whose only way out of a pocket crosses one would step off it back into the pocket and try
+    /// again, and again. A cell is lost only when every walk to it crosses one.
+    fn nearby(&self, at: Pos, taken: &Taken) -> Nearby {
+        Nearby::new(&self.world, at, self.free_move_cost(), |q| {
+            !taken.on_task(q)
+        })
     }
 
     /// A cell free dwarf `i` may walk to: flat, it and the block under it known, neither changed
@@ -465,19 +466,13 @@ impl Taken {
     pub(super) fn on_task(&self, p: Pos) -> bool {
         self.designated.contains(&p) || self.designated.contains(&p.down())
     }
-
-    /// True when no cell of `path` is on a block a task changes: a free walk never crosses one,
-    /// or its digger would hold his last hit for it, and a dwarf whose only way out of a pocket
-    /// crosses one would step off it back into the pocket and try again, and again.
-    fn clear_way(&self, path: &VecDeque<Pos>) -> bool {
-        path.iter().all(|&p| !self.on_task(p))
-    }
 }
 
-/// The cells at most `WANDER_STEPS` moves from `start`, breadth first in `moves` order, `start`
-/// first: the pathing's own moves, so never a drop or a climb it would not take, and never into
-/// unknown blocks (they are rock in the colony's world). The walk to each (`path_to`) is the
-/// cheapest by the move costs given among those of at most `WANDER_STEPS` moves.
+/// The cells at most `WANDER_STEPS` moves from `start` through cells `pass` accepts, breadth
+/// first in `moves` order, `start` first: the pathing's own moves, so never a drop or a climb it
+/// would not take, and never into unknown blocks (they are rock in the colony's world). The walk
+/// to each (`path_to`) is the cheapest by the move costs given among those of at most
+/// `WANDER_STEPS` moves through such cells.
 struct Nearby {
     cells: Vec<Pos>,
     /// For each move of the walks, `WANDER_STEPS` rows of one entry per cell: in row `r`, the
@@ -490,7 +485,12 @@ struct Nearby {
 const STAY: u16 = u16::MAX;
 
 impl Nearby {
-    fn new(world: &World, start: Pos, cost: fn(MoveKind) -> u32) -> Self {
+    fn new(
+        world: &World,
+        start: Pos,
+        cost: fn(MoveKind) -> u32,
+        pass: impl Fn(Pos) -> bool,
+    ) -> Self {
         const SIDE: usize = 2 * WANDER_STEPS as usize + 1;
         // Each cell's index in `cells` (they are fewer than SIDE^3 < STAY).
         let mut seen = [STAY; SIDE * SIDE * SIDE];
@@ -506,7 +506,7 @@ impl Nearby {
         let mut next = 0;
         while next < cells.len() {
             if depth[next] < WANDER_STEPS {
-                for (q, kind) in moves(world, cells[next]) {
+                for (q, kind) in moves(world, cells[next]).filter(|&(q, _)| pass(q)) {
                     // A move changes each coordinate by one at most: q is in `seen`.
                     let slot = &mut seen[index(q)];
                     if *slot == STAY {
