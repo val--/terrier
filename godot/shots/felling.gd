@@ -160,6 +160,8 @@ func _order(square: Dictionary) -> bool:
 	main.rig.set_zoom(9.0)
 	await _frames(20)
 	await kit.shot("43e_fell_queued_3d")
+	if not kit.crowns_agree("felling shots, trees ordered"):
+		return false
 	Engine.time_scale = 1.0
 	return true
 
@@ -309,6 +311,8 @@ func _logs(square: Dictionary) -> bool:
 	if drawn != logs or logs != LOGS_PER_TREE * trees:
 		return kit.fail("felling shots: %d logs loose, %d drawn, for %d trees felled" % [logs, drawn, trees])
 	await kit.shot("45a_logs_3d")
+	if not kit.crowns_agree("felling shots, trees felled"):
+		return false
 	main.rig.set_zoom(main.rig.ZOOM_DEFAULT)
 	await kit.seconds(0.2)
 	await kit.shot("45c_logs_3d_default_zoom")
@@ -355,6 +359,8 @@ func _haul() -> bool:
 	main.rig.set_zoom(CLOSE)
 	await _frames(20)
 	await kit.shot("46a_log_carried_3d")
+	if not kit.crowns_agree("felling shots, a log carried"):
+		return false
 	main.rig._set_yaw(main.rig._yaw + 180.0)  # the other side, time still stopped
 	await _frames(5)
 	await kit.shot("46c_log_carried_3d_other_side")
@@ -393,6 +399,8 @@ func _haul() -> bool:
 	main.rig.set_zoom(CLOSE)
 	await kit.seconds(0.8)
 	await kit.shot("47b_stacks_3d")
+	if not kit.crowns_agree("felling shots, items stacked"):
+		return false
 	main.set_view_2d(true)
 	main.slice.lively = true
 	await kit.seconds(0.3)
@@ -430,7 +438,7 @@ func _click_3d() -> bool:
 			tree, main.message.text])
 	await kit.park_mouse()
 	await kit.shot("47e_fell_queued_3d")
-	return true
+	return kit.crowns_agree("felling shots, a tree ordered in 3D")
 
 
 ## Sped up until the dwarf chops with his next hit near, then in slow motion until a hit has

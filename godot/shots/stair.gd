@@ -247,6 +247,8 @@ func _dig(down: Dictionary) -> bool:
 		main._on_level_changed()
 		await kit.seconds(1.2)
 		await kit.shot(shot[0])
+		if not kit.crowns_agree("stair shots, " + shot[0]):
+			return false
 	return true
 
 

@@ -11,12 +11,20 @@ extends Node
 ## With `layout` set (`-- --bench-layout`), the camera still on the start view with the level cut
 ## on, one line per entry of LAYOUTS: the map-first prototype's 3D inset against the old
 ## full-screen views (`--dwarves=N` for a crowd).
+## With `busy` set (`-- --bench-busy --dwarves=50 --world=128`), a game under load in the map-first
+## layout (map, small 3D inset), the camera still: dig-down orders over 25 x 25 around the first
+## dwarf, every tree the map shows within 30 cells felled, a stockpile beside them; after
+## BUSY_WARMUP, BUSY_DURATION measured: main.gd's _process and its crown thinning per frame, the
+## map's draw. The map's repaints (`map_repainted`) and the level cut's rebuilds (`level_cut`)
+## print on their own lines between "busy: measuring" and "busy: done".
 
 const WARMUP := 1.0
 const DURATION := 10.0
 const MATRIX_WARMUP := 1.0  # after each switch: buffers reallocate, pipelines compile
 const MATRIX_WARMUP_FRAMES := 10  # and at least this many frames, in case a switch hitches
 const MATRIX_DURATION := 3.0
+const BUSY_WARMUP := 2.0
+const BUSY_DURATION := 30.0
 
 ## Overrides of the defaults read at start (keys of _defaults): Mobile renderer, SSAO off, four
 ## splits of a 4096 px shadow map, soft filter low, MSAA 2x, 3D scale 1. The renderer is not here:
@@ -57,6 +65,7 @@ const LAYOUTS := [
 var matrix := false
 var levels := false
 var layout := false
+var busy := false
 
 var _t := 0.0  # wall-clock seconds since start (frame deltas are capped on slow frames)
 var _start_usec := 0
@@ -77,7 +86,9 @@ func _ready() -> void:
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	Input.warp_mouse(get_viewport().get_visible_rect().size / 2.0)
 	_start_usec = Time.get_ticks_usec()
-	if layout:
+	if busy:
+		_busy_header()
+	elif layout:
 		_layout_header()
 	elif matrix:
 		_matrix_header()
@@ -90,6 +101,9 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	var now := Time.get_ticks_usec()
 	_t = (now - _start_usec) / 1e6
+	if busy:
+		_busy_step()
+		return
 	if layout:
 		_layout_step(now)
 		return
@@ -312,3 +326,58 @@ func _layout_row() -> void:
 		inset = ["%.2f" % (_sums.inset_gpu_ms[0] / n), "%.2f" % (_sums.inset_cpu_ms[0] / n)]
 	print("layout: %-24s %7.1f %7.1f %8.2f %8.2f %9s %9s %6d" % [LAYOUTS[_config][0], fs[0], fs[1],
 		fs[2], _sums.gpu_ms[0] / n, inset[0], inset[1], n])
+
+
+func _busy_header() -> void:
+	main.map_first = true
+	main.set_view_2d(true)
+	main.set_inset(main.INSET_SMALL)
+	main.slice.lively = true
+	# Over the map, clear of the inset (bottom left) and the HUD.
+	Input.warp_mouse(get_viewport().get_visible_rect().size * Vector2(0.75, 0.3))
+	var sim: Node = main.sim
+	var at: Vector3i = sim.dwarf_cell(0)
+	var floor := at + Vector3i.DOWN
+	var said := []
+	for order in [[3, floor + Vector3i(-12, 0, -12), floor + Vector3i(12, 0, 12)],
+			[5, floor + Vector3i(-30, 0, -30), floor + Vector3i(30, 0, 30)]]:
+		sim.set_tool(order[0])
+		said.append(sim.order_area(order[1], order[2]).text)
+	said.append(sim.stockpile(floor + Vector3i(14, 0, -3), floor + Vector3i(19, 0, 3)).text)
+	sim.set_tool(0)
+	main._refresh_markers()
+	print("busy: world %s, %d dwarves, level %d; %s" % [sim.world_size(), sim.dwarf_count(),
+		sim.view_level(), "; ".join(said)])
+	print("busy: warming up %.0f s, then measuring %.0f s" % [BUSY_WARMUP, BUSY_DURATION])
+
+
+## [process, crowns, map draw] in microseconds, per measured frame.
+var _busy := [PackedInt64Array(), PackedInt64Array(), PackedInt64Array()]
+var _busy_measuring := false
+
+
+func _busy_step() -> void:
+	if _t < BUSY_WARMUP:
+		return
+	if not _busy_measuring:
+		_busy_measuring = true
+		print("busy: measuring")
+		return  # this frame's numbers are the warm-up's
+	_busy[0].append(main.process_usec)
+	_busy[1].append(main.crowns_usec)
+	_busy[2].append(main.slice.draw_usec)
+	if _t >= BUSY_WARMUP + BUSY_DURATION:
+		print("busy: done")
+		var n: int = _busy[0].size()
+		print("busy: %d frames, %d ticks run, %d tasks left" % [n, main.sim.tick_count(),
+			main.sim.designated_blocks().size()])
+		for i in 3:
+			var sorted: PackedInt64Array = _busy[i].duplicate()
+			sorted.sort()
+			var total := 0
+			for v in sorted:
+				total += v
+			print("busy: %-14s ms mean %.2f, p95 %.2f, max %.2f" % [
+				["main _process", "_thin_crowns", "map draw"][i], total / 1000.0 / n,
+				sorted[n * 95 / 100] / 1000.0, sorted[n - 1] / 1000.0])
+		get_tree().quit(0)

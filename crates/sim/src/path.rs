@@ -385,4 +385,18 @@ impl Reach {
     pub fn contains(&self, p: Pos) -> bool {
         p.is_within(self.size) && self.cells[grid_index(self.size, p)]
     }
+
+    /// Adds or removes cell `p` (in the world): for a region kept up to date as the world
+    /// changes (`Sim`'s cache of its regions).
+    pub(crate) fn set(&mut self, p: Pos, reached: bool) {
+        let i = grid_index(self.size, p);
+        if self.cells[i] != reached {
+            self.cells[i] = reached;
+            self.count = if reached {
+                self.count + 1
+            } else {
+                self.count - 1
+            };
+        }
+    }
 }

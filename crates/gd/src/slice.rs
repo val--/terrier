@@ -18,6 +18,8 @@ use terrier_sim::{
     Why, World, tree_height,
 };
 
+use crate::tiles::Area;
+
 /// Map units per cell.
 pub const CELL_PX: usize = 8;
 
@@ -546,18 +548,20 @@ pub fn on_level(level: i32, stockpile: impl IntoIterator<Item = Pos>) -> BTreeSe
         .collect()
 }
 
-/// The glyph of every cell of `level` with what does not move (blocks, trees, boulders and the
-/// stockpile's cells), row by row: x to the right, z downward. Orders, items, dwarves and the
-/// hover are drawn over it.
+/// The glyph of every cell of `area` (a tile of the map, or all of it) on `level` with what does
+/// not move (blocks, trees, boulders and the stockpile's cells), row by row: x to the right, z
+/// downward. Orders, items, dwarves and the hover are drawn over it. A cell's glyph is the same
+/// whatever area it is painted in.
 pub fn paint(
     world: &World,
     known: &Known,
     level: i32,
     stockpile: impl IntoIterator<Item = Pos>,
+    area: Area,
 ) -> Vec<Glyph> {
     let size = world.size();
-    let mut cells: Vec<Cell> = (0..size.z)
-        .flat_map(|z| (0..size.x).map(move |x| (x, z)))
+    let mut cells: Vec<Cell> = area
+        .columns()
         .map(|(x, z)| {
             let ground = ground(world, known, level, x, z);
             let wall = ground.is_some_and(|g| g.depth == 0 && !g.ramp);
@@ -568,12 +572,14 @@ pub fn paint(
             }
         })
         .collect();
+    let at = |x: i32, z: i32| ((z - area.z0) * area.width() + x - area.x0) as usize;
     for (x, z) in on_level(level, stockpile) {
-        cells[(z * size.x + x) as usize].stockpile = true;
+        if area.contains(x, z) {
+            cells[at(x, z)].stockpile = true;
+        }
     }
-    let at = |x: i32, z: i32| (z * size.x + x) as usize;
     for o in world.objects() {
-        if visible_depth(world, level, o.pos).is_some() {
+        if area.contains(o.pos.x, o.pos.z) && visible_depth(world, level, o.pos).is_some() {
             cells[at(o.pos.x, o.pos.z)].thing = Some(match o.kind {
                 ObjectKind::Tree => tree_sign(o.pos, level),
                 kind => Thing::Object(kind),
@@ -585,33 +591,44 @@ pub fn paint(
     // ramp one level down, a wall: depth 2 or more). Only a crown's edge shows them: a crown cell
     // with all its `CROWN_EDGE` neighbours foliage or trunks on its level (inside a grove) shows
     // what lies under it. Dwarves, items and orders are drawn over them each frame: leaves hide
-    // nothing that matters.
+    // nothing that matters. The edge test looks one column round the area (`edge`), where the
+    // trees two columns round it reach (a crown spans one column round its trunk).
+    let edge = area.grown(1, Area::whole(size));
     let trees: Vec<(Pos, i32)> = (world.objects().iter())
         .filter(|o| o.kind == ObjectKind::Tree)
+        .filter(|o| edge.grown(1, Area::whole(size)).contains(o.pos.x, o.pos.z))
         .map(|o| (o.pos, o.pos.y + tree_height(o.pos) - 1))
         .collect();
     let crown_level = |top: i32| Some(level.min(top)).filter(|&y| y > top - CROWN_LEVELS);
-    // The levels leaves are drawn from, each with its cells taken by foliage or a trunk.
+    // The levels leaves are drawn from, each with its cells of `edge` taken by foliage or a trunk.
     let ys: BTreeSet<i32> = trees
         .iter()
         .filter_map(|&(_, top)| crown_level(top))
         .collect();
+    let on_edge = |x: i32, z: i32| ((z - edge.z0) * edge.width() + x - edge.x0) as usize;
+    let edge_cells = (edge.width() * (edge.z1 - edge.z0)) as usize;
     let mut covered: BTreeMap<i32, Vec<bool>> = (ys.into_iter())
-        .map(|y| (y, vec![false; cells.len()]))
+        .map(|y| (y, vec![false; edge_cells]))
         .collect();
     for &(base, top) in &trees {
+        if !edge.contains(base.x, base.z) {
+            continue;
+        }
         for (_, taken) in covered.range_mut(base.y..=top) {
-            taken[at(base.x, base.z)] = true;
+            taken[on_edge(base.x, base.z)] = true;
         }
     }
     let mut leaves = Vec::new();
     for &(base, top) in &trees {
         let Some(y) = crown_level(top) else { continue };
         for c in world.crown(base) {
-            if let Some(taken) = covered.get_mut(&c.y) {
-                taken[at(c.x, c.z)] = true;
+            if !edge.contains(c.x, c.z) {
+                continue;
             }
-            if c.y == y {
+            if let Some(taken) = covered.get_mut(&c.y) {
+                taken[on_edge(c.x, c.z)] = true;
+            }
+            if c.y == y && area.contains(c.x, c.z) {
                 leaves.push(c);
             }
         }
@@ -620,7 +637,7 @@ pub fn paint(
         let taken = &covered[&c.y];
         let inner = CROWN_EDGE.iter().all(|&(dx, dz)| {
             let (x, z) = (c.x + dx, c.z + dz);
-            (0..size.x).contains(&x) && (0..size.z).contains(&z) && taken[at(x, z)]
+            (0..size.x).contains(&x) && (0..size.z).contains(&z) && taken[on_edge(x, z)]
         });
         if inner {
             continue;
@@ -1143,7 +1160,7 @@ mod tests {
         assert!(!open(5, 0, 0) && !open(3, 1, 6) && !open(3, 0, 0));
         assert!(!open_above(&w, &Known::new(w.size()), 3, 3, 3), "unknown");
         let marked = |level| -> Vec<(usize, Rgb)> {
-            let cells = paint(&w, &known, level, []);
+            let cells = paint(&w, &known, level, [], Area::whole(w.size()));
             (cells.iter().enumerate())
                 .filter(|(_, g)| g.ch == '#' && g.bg != ROCK_WALL_BG)
                 .map(|(i, g)| (i, g.bg))
@@ -1601,7 +1618,17 @@ mod tests {
         let mut sim = Sim::with_world(1, w, &[Pos::new(2, 2, 3)]);
         let target = seen_block(sim.world(), 2, 4, 3).expect("the wall");
         assert_eq!(target, Pos::new(4, 2, 3));
-        assert_eq!(paint(sim.world(), sim.known(), 2, [])[3 * 8 + 4].ch, '#');
+        assert_eq!(
+            paint(
+                sim.world(),
+                sim.known(),
+                2,
+                [],
+                Area::whole(sim.world().size())
+            )[3 * 8 + 4]
+                .ch,
+            '#'
+        );
         sim.order_dig(target)
             .expect("a wall next to the dwarf can be dug");
         for _ in 0..500 {
@@ -1610,7 +1637,17 @@ mod tests {
         let now = seen_block(sim.world(), 2, 4, 3).expect("the ground");
         assert_eq!(2 - now.y, 1, "the cell now shows floor");
         assert!(sim.world().is_standable(now.up()));
-        assert_eq!(paint(sim.world(), sim.known(), 2, [])[3 * 8 + 4].ch, '.');
+        assert_eq!(
+            paint(
+                sim.world(),
+                sim.known(),
+                2,
+                [],
+                Area::whole(sim.world().size())
+            )[3 * 8 + 4]
+                .ch,
+            '.'
+        );
     }
 
     #[test]
@@ -1684,7 +1721,7 @@ mod tests {
             w.add_object(ObjectKind::Tree, base);
             let known = Known::at_start(&w, &[]);
             let at = |w: &World, level, x: i32, z: i32| {
-                paint(w, &known, level, [])[(z * 8 + x) as usize]
+                paint(w, &known, level, [], Area::whole(w.size()))[(z * 8 + x) as usize]
             };
             let base_glyph = at(&w, 2, base.x, base.z);
             assert_eq!(
@@ -1767,7 +1804,13 @@ mod tests {
         let at = |x: i32, z: i32| (z * 8 + x) as usize;
         let mut w = meadow(&[]);
         w.add_object(ObjectKind::Tree, Pos::new(2, 2, 3));
-        let lone = paint(&w, &Known::at_start(&w, &[]), level, []);
+        let lone = paint(
+            &w,
+            &Known::at_start(&w, &[]),
+            level,
+            [],
+            Area::whole(w.size()),
+        );
         for (dx, dz) in [
             (-1, -1),
             (0, -1),
@@ -1781,7 +1824,13 @@ mod tests {
             assert_eq!(lone[at(2 + dx, 3 + dz)].ch, '♧', "lone tree, {dx} {dz}");
         }
         w.add_object(ObjectKind::Tree, Pos::new(4, 2, 3));
-        let grove = paint(&w, &Known::at_start(&w, &[]), level, []);
+        let grove = paint(
+            &w,
+            &Known::at_start(&w, &[]),
+            level,
+            [],
+            Area::whole(w.size()),
+        );
         assert_eq!(
             grove[at(3, 3)],
             glyph(on(BlockKind::Dirt, 3, false)),
@@ -1851,7 +1900,10 @@ mod tests {
             .collect();
         let (mut leaves, mut trunks) = (0, 0);
         for level in 0..w.size().y {
-            for (i, g) in paint(w, known, level, []).into_iter().enumerate() {
+            for (i, g) in paint(w, known, level, [], Area::whole(w.size()))
+                .into_iter()
+                .enumerate()
+            {
                 let (x, z) = (i as i32 % w.size().x, i as i32 / w.size().x);
                 if g.ch == '♧' || g.ch == '○' {
                     let below = ground(w, known, level, x, z).expect("known ground");
@@ -1910,7 +1962,13 @@ mod tests {
         let rounds = 200;
         let start = std::time::Instant::now();
         for level in 0..rounds {
-            std::hint::black_box(paint(sim.world(), sim.known(), 4 + level % 12, []));
+            std::hint::black_box(paint(
+                sim.world(),
+                sim.known(),
+                4 + level % 12,
+                [],
+                Area::whole(sim.world().size()),
+            ));
         }
         println!("{:?} per full map repaint", start.elapsed() / rounds as u32);
     }
@@ -1928,7 +1986,13 @@ mod tests {
             for level in [0, -1].map(|k| sim.dwarves()[0].pos.y + k) {
                 let start = std::time::Instant::now();
                 for _ in 0..rounds {
-                    std::hint::black_box(paint(sim.world(), sim.known(), level, []));
+                    std::hint::black_box(paint(
+                        sim.world(),
+                        sim.known(),
+                        level,
+                        [],
+                        Area::whole(sim.world().size()),
+                    ));
                 }
                 println!(
                     "{side} x {side}, level {level}: {:?} per full map repaint",

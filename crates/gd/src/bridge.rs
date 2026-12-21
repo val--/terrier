@@ -16,9 +16,9 @@ use terrier_sim::path::standing_position;
 use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
-    HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind, Pace, Pos,
-    SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World,
-    tree_height, tree_variant,
+    HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderKind, Pace, Pos, SLEEP_FULL,
+    START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World, tree_height,
+    tree_variant,
 };
 
 use crate::dig_check::DigCheckCache;
@@ -26,6 +26,7 @@ use crate::hit;
 use crate::mesher::{RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
 use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter};
 use crate::slice;
+use crate::tiles::{Area, TileStamps};
 use crate::tool::{TURN, Tool, default_rise, next_rise, spiral_stair, straight_stair};
 use crate::{dict, dir_vector, floor_centre, ramp_vector, to_v3i};
 
@@ -46,9 +47,12 @@ pub struct TerrierSim {
     dig_check: DigCheckCache,
     /// Chunks changed since the 3D view last took them (all of them for a new world).
     changed_chunks: BTreeSet<ChunkPos>,
-    /// Bumped on every block change, every reveal (a found cavern changes no block) and every
-    /// tree felled, for views that redraw a whole area (the 2D map).
+    /// Bumped on every block change, every reveal (a found cavern changes no block), every tree
+    /// felled and every stockpile change.
     world_version: u64,
+    /// Per tile of map columns, the `world_version` of the last change that can show in it: the
+    /// 2D map and the 3D level cut redraw the tiles whose stamp moved (`tiles`).
+    tiles: TileStamps,
     /// Bumped whenever items appear, move or go, for the 3D view's pebbles (`item_pebbles`).
     items_version: u64,
     /// The level both views show: what a dwarf standing at this height sees (see `slice`). The
@@ -78,6 +82,7 @@ impl INode for TerrierSim {
             dig_check: DigCheckCache::default(),
             changed_chunks: BTreeSet::new(),
             world_version: 0,
+            tiles: TileStamps::new(Pos::new(0, 0, 0), 0), // reset_view_state sizes it
             items_version: 0,
             view_level: 0,
             tool: Tool::Dig,
@@ -151,6 +156,7 @@ impl TerrierSim {
                 || !report.felled.is_empty()
             {
                 self.world_version += 1;
+                self.tiles.mark_report(&report, self.world_version);
             }
             if report.items_changed {
                 self.items_version += 1;
@@ -253,19 +259,19 @@ impl TerrierSim {
         ])
     }
 
-    /// A dig tool's drag under way: what `order_area` would give over the same rectangle, on a
-    /// copy of the sim, so nothing is ordered. For the drag's preview, `{given, low, high, text}`:
-    /// how many blocks would take the order, the corners of the box around them (both the start
-    /// block when none would), and the HUD's line, "Dig: 1 × 4, 4 blocks to dig" or "Dig: 2 × 3,
-    /// nothing to dig here" (x by z); felling counts trees, "Fell: 4 × 3, 5 trees to fell". Like
-    /// the release's count, it reads the unknown as the rock it looks like, so it tells nothing a
-    /// click does not.
+    /// A dig tool's drag under way: what `order_area` would give over the same rectangle
+    /// (`Sim::check_area`, the same rule ordering nothing). For the drag's preview, `{given, low,
+    /// high, text}`: how many blocks would take the order, the corners of the box around them
+    /// (both the start block when none would), and the HUD's line, "Dig: 1 × 4, 4 blocks to dig"
+    /// or "Dig: 2 × 3, nothing to dig here" (x by z); felling counts trees, "Fell: 4 × 3, 5 trees
+    /// to fell". Like the release's count, it reads the unknown as the rock it looks like, so it
+    /// tells nothing a click does not.
     #[func]
-    fn check_area(&self, from: Vector3i, to: Vector3i) -> VarDictionary {
+    fn check_area(&mut self, from: Vector3i, to: Vector3i) -> VarDictionary {
         let Some((kind, targets)) = self.area(from, to) else {
             return dict(&[("given", 0.to_variant()), ("text", "".to_variant())]);
         };
-        let results = self.sim.clone().order_area(&targets, kind);
+        let results = (self.sim).check_area(&targets, kind, self.dig_check.reaches(&self.sim));
         let taken: Vec<Pos> = (targets.iter().zip(&results))
             .filter(|(_, r)| r.is_ok())
             .map(|(&p, _)| p)
@@ -324,7 +330,7 @@ impl TerrierSim {
         dict(&[("ok", ok.to_variant()), ("text", text.to_variant())])
     }
 
-    /// The stair tool's drag under way: what `order_stair` would give, on a copy of the sim. For
+    /// The stair tool's drag under way: what `order_stair` would give (`Sim::check_stair`). For
     /// the drag's preview, `{given, steps, rises, down, stop, stop_rise, text}`: how many steps
     /// would be ordered, their blocks and the way each one's ramp rises, whether the stair goes
     /// down, the step where it stops and its ramp's way (only when it stops), and the HUD's line,
@@ -332,11 +338,11 @@ impl TerrierSim {
     /// open air at level 5". The level a stair goes to is the one its last ramp leads to: that
     /// ramp's own going down, the one over it going up. A spiral's landings (digs) have no rise.
     #[func]
-    fn check_stair(&self, from: Vector3i, to: Vector3i) -> VarDictionary {
+    fn check_stair(&mut self, from: Vector3i, to: Vector3i) -> VarDictionary {
         let Some(steps) = self.stair(from, to) else {
             return dict(&[("given", 0.to_variant()), ("text", "".to_variant())]);
         };
-        let tried = self.sim.clone().order_stair(&steps);
+        let tried = (self.sim).check_stair(&steps, self.dig_check.reaches(&self.sim));
         let rise = |i: usize| steps[i].1.ramp().map_or(Vector3i::ZERO, dir_vector);
         let ordered = tried.iter().take_while(|(_, r)| r.is_ok()).count();
         let blocks: Array<Vector3i> = steps[..ordered].iter().map(|&(p, _)| to_v3i(p)).collect();
@@ -456,6 +462,13 @@ impl TerrierSim {
         if ok {
             // The map draws the stockpile with the ground; the 3D view with the items.
             self.world_version += 1;
+            let columns = Area {
+                x0: a.x.min(b.x),
+                z0: a.z.min(b.z),
+                x1: a.x.max(b.x) + 1,
+                z1: a.z.max(b.z) + 1,
+            };
+            self.tiles.mark(columns.columns(), self.world_version);
             self.items_version += 1;
         }
         dict(&[("ok", ok.to_variant()), ("text", text.to_variant())])
@@ -1093,6 +1106,11 @@ impl TerrierSim {
         self.world_version
     }
 
+    /// See the field.
+    pub fn tile_stamps(&self) -> &TileStamps {
+        &self.tiles
+    }
+
     /// Plays `sim` from now on, a new game.
     fn start(&mut self, sim: Sim) {
         self.sim = sim;
@@ -1106,6 +1124,7 @@ impl TerrierSim {
         self.ramp_choice = None;
         self.changed_chunks = self.sim.world().all_chunks().into_iter().collect();
         self.world_version += 1;
+        self.tiles = TileStamps::new(self.sim.world().size(), self.world_version);
         self.items_version += 1;
         self.view_level = self.sim.dwarves().first().map_or(0, |d| d.pos.y);
     }
@@ -1280,10 +1299,10 @@ fn to_pos(v: Vector3i) -> Pos {
 /// A stair of `tool`, `steps`, `tried` as `Sim::order_stair` gives: "6 steps, to level 4", or how
 /// many of them and why it stops, "2 of 6 steps, to level 6; stair stops: open air at level 5". A
 /// spiral counts its ramps as levels (its landings apart), "8 levels, to level 2; stops: ...".
-fn stair_text(
+fn stair_text<T>(
     tool: Tool,
     steps: &[(Pos, OrderKind)],
-    tried: &[(Pos, Result<OrderId, DigError>)],
+    tried: &[(Pos, Result<T, DigError>)],
 ) -> String {
     let given = tried.iter().filter(|(_, r)| r.is_ok()).count();
     let ramps = |s: &[(Pos, OrderKind)]| s.iter().filter(|(_, k)| k.ramp().is_some()).count();

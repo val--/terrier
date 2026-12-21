@@ -809,3 +809,101 @@ fn a_spiral_stops_at_its_first_step_refused() {
         assert_eq!(sim.tasks().len(), stop, "{what}");
     }
 }
+
+// --- drag previews (`Sim::check_area`, `Sim::check_stair`) --------------------------------------
+
+/// A drag's preview answers what releasing it orders: over random rectangles of each dig tool
+/// and random stairs and spirals, near the dwarves and at their levels, on a mountainside whose
+/// colony digs some of them out between rounds, `check_area` and `check_stair` give exactly what
+/// `order_area` and `order_stair` give on a copy of the sim. An area's first wave is a click on
+/// each block in turn: its tasks start with those `order` gives one by one, in the same order.
+#[test]
+fn drag_previews_answer_what_the_orders_give() {
+    let mut sim = Sim::with_dwarves(11, 3);
+    let size = sim.world().size();
+    let mut seed: u64 = 0x5eed;
+    let mut next = |n: i32| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((seed >> 33) % n as u64) as i32
+    };
+    let (mut areas, mut stairs, mut given) = (0, 0, 0);
+    for round in 0..8 {
+        let reaches = sim.reaches();
+        for _ in 0..12 {
+            let d = sim.dwarves()[next(3) as usize].pos;
+            let kind = [OrderKind::Dig, OrderKind::DigDown, OrderKind::Fell][next(3) as usize];
+            let y = match kind {
+                OrderKind::DigDown => d.y - 1,
+                _ => d.y + next(3) - 1,
+            };
+            let (x0, z0) = (d.x + next(17) - 8, d.z + next(17) - 8);
+            let (w, h) = (1 + next(10), 1 + next(10));
+            let targets: Vec<Pos> = (z0..z0 + h)
+                .flat_map(|z| (x0..x0 + w).map(move |x| Pos::new(x, y, z)))
+                .filter(|&p| sim.world().in_bounds(p))
+                .collect();
+            let checked = sim.check_area(&targets, kind, &reaches);
+            let mut ordered = sim.clone();
+            let results: Vec<Result<(), DigError>> = (ordered.order_area(&targets, kind))
+                .into_iter()
+                .map(|r| r.map(|_| ()))
+                .collect();
+            let when = format!("round {round}, {kind:?} over {w} x {h} at {x0},{y},{z0}");
+            assert_eq!(checked, results, "{when}");
+            let mut clicked = sim.clone();
+            for (&p, area) in targets.iter().zip(&results) {
+                match clicked.order(p, kind) {
+                    Ok(_) => assert_eq!(*area, Ok(()), "{when}, {p:?}"),
+                    Err(DigError::Unreachable) => {}
+                    Err(e) => assert_eq!(*area, Err(e), "{when}, {p:?}"),
+                }
+            }
+            let first = |s: &Sim| -> Vec<(Pos, OrderKind)> {
+                (s.tasks().iter()).map(|t| (t.target, t.kind)).collect()
+            };
+            let clicks = first(&clicked);
+            assert_eq!(first(&ordered)[..clicks.len()], clicks[..], "{when}");
+            areas += targets.len();
+        }
+        for _ in 0..8 {
+            let d = sim.dwarves()[next(3) as usize].pos;
+            let rise = Dir::ALL[next(4) as usize];
+            let (kind, y) = match next(2) {
+                0 => (OrderKind::RampDown(rise), d.y - 1),
+                _ => (OrderKind::RampUp(rise), d.y),
+            };
+            let start = Pos::new(d.x + next(9) - 4, y, d.z + next(9) - 4);
+            let steps = match next(2) {
+                0 => (0..2 + next(6))
+                    .map(|i| (kind.stair_step(start, i).unwrap(), kind))
+                    .collect(),
+                _ => kind.spiral(start, 2 + next(4)).unwrap(),
+            };
+            if !steps.iter().all(|&(p, _)| sim.world().in_bounds(p)) {
+                continue;
+            }
+            let checked = sim.check_stair(&steps, &reaches);
+            let ordered = sim.clone().order_stair(&steps);
+            assert_eq!(checked, tried(&ordered), "round {round}, {steps:?}");
+            stairs += 1;
+        }
+        // Give some of it for real, and let the colony dig a while.
+        let d = sim.dwarves()[0].pos;
+        let room: Vec<Pos> = (-3..=3)
+            .flat_map(|z| (-3..=3).map(move |x| Pos::new(d.x + 4 + x, d.y - 1, d.z + z)))
+            .filter(|&p| p.x < size.x && p.z < size.z && p.x >= 0 && p.z >= 0)
+            .collect();
+        given += (sim.order_area(&room, OrderKind::DigDown).iter())
+            .filter(|r| r.is_ok())
+            .count();
+        for _ in 0..300 {
+            sim.tick();
+        }
+    }
+    assert!(
+        areas > 1000 && stairs > 20 && given > 0,
+        "{areas} {stairs} {given}"
+    );
+}

@@ -5,8 +5,9 @@
 //! `mesher::CUT_HEIGHT` into it, as the 2D map shows it. A level change rebuilds nothing but one
 //! small mesh: the chunk meshes switch to a shader that drops the faces of blocks above the level
 //! (each vertex carries its block's level) and cuts the level's own blocks at the cut height,
-//! and a cap mesh closes the cut blocks with a dark top (`mesher::build_caps`). One extra draw
-//! call (plus its shadow). Whole-world mode (the default) is the plain material, as before.
+//! and cap meshes close the cut blocks with a dark top (`mesher::build_caps`), one per tile of
+//! columns (`tiles`), rebuilt only when a change can show in it (all of them on a level change).
+//! Whole-world mode (the default) is the plain material, as before.
 //! The cut style (`cut_style.rs`, `set_cut_style`) picks the caps' colour and contour, the floor
 //! grid and depth fade of the cut shader, and the depth marks written over
 //! narrow deep openings (`mesher::deep_openings`, one `Label3D` each).
@@ -18,7 +19,7 @@
 //! as over its queued ramp orders). Queued orders do not change the terrain: it shows the world as
 //! it is (main.gd marks them).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
 use godot::classes::base_material_3d::{BillboardMode, Flags, ShadingMode, Transparency};
@@ -37,6 +38,7 @@ use crate::bridge::TerrierSim;
 use crate::cut_style::{self, CutStyle};
 use crate::mesher::{self, CUT_HEIGHT, TreeClip};
 use crate::slice;
+use crate::tiles::TileStamps;
 use crate::{dict, pick_dict, to_v3i};
 
 /// The chunk material in level mode: `StandardMaterial3D` with sRGB vertex colours and roughness
@@ -111,8 +113,9 @@ void fragment() {
 /// Ramp orders shown done, as (target, rise): the hover preview's, if any.
 type Carves = Vec<(Pos, Dir)>;
 
-/// What the caps show in level mode: (level, world version, cut style, carves).
-type Cut = (i32, u64, CutStyle, Carves);
+/// What the caps show in level mode: (level, cut style, carves). Each tile shows it as the world
+/// was at its stamp (`TerrierSim::tile_stamps`).
+type Cut = (i32, CutStyle, Carves);
 
 #[derive(GodotClass)]
 #[class(base=Node3D)]
@@ -126,7 +129,8 @@ pub struct TerrierView {
     /// is left to cast one; the caps' own (they cast onto the floor) banded them across the screen
     /// at a shadow split.
     cap_material: Gd<StandardMaterial3D>,
-    caps: Option<Gd<MeshInstance3D>>,
+    /// The caps, one mesh per tile, with each one's cap count and stamp as built.
+    cap_tiles: Vec<(Gd<MeshInstance3D>, i64, u64)>,
     /// The depth badges over deep hollows (`CutStyle::depth_marks`), kept for reuse; the unused
     /// ones hidden.
     depth_marks: Vec<DepthBadge>,
@@ -173,7 +177,7 @@ impl INode3D for TerrierView {
             material,
             cut_material,
             cap_material,
-            caps: None,
+            cap_tiles: Vec::new(),
             depth_marks: Vec::new(),
             level_mode: false,
             cut_style: CutStyle::default(),
@@ -203,11 +207,12 @@ impl TerrierView {
         let carves: Carves = self.preview.into_iter().collect();
         let wanted_cut = self
             .level_mode
-            .then(|| (bridge.view_level(), version, self.cut_style, carves.clone()));
+            .then(|| (bridge.view_level(), self.cut_style, carves.clone()));
         let carves_changed = (&carves, version) != (&self.shown_carves.0, self.shown_carves.1);
+        let cut_tiles = self.stale_cut_tiles(bridge.tile_stamps(), &wanted_cut);
         // The world as the chunks and caps show it: with the carves done. Copied only when
         // something is to be meshed.
-        let needed = !chunks.is_empty() || carves_changed || wanted_cut != self.shown_cut;
+        let needed = !chunks.is_empty() || carves_changed || !cut_tiles.is_empty();
         // A ramp up and a ramp down rising the same way carve the same blocks.
         let after = (needed && !carves.is_empty()).then(|| {
             let orders: Vec<(Pos, OrderKind)> = (carves.iter())
@@ -245,9 +250,10 @@ impl TerrierView {
         }
         let usec = start.elapsed().as_micros() as i64;
         let (mut cut_usec, mut caps) = (-1, 0);
-        if wanted_cut != self.shown_cut {
+        if !cut_tiles.is_empty() {
             let start = Instant::now();
-            caps = self.show_cut(world, bridge.sim().known(), wanted_cut);
+            let stamps = bridge.tile_stamps();
+            caps = self.show_cut(world, bridge.sim().known(), stamps, wanted_cut, &cut_tiles);
             cut_usec = start.elapsed().as_micros() as i64;
         }
         dict(&[
@@ -429,8 +435,45 @@ impl TerrierView {
         self.level_mode.then(|| self.cut_material.clone())
     }
 
-    /// Shows `cut` (see `shown_cut`) of `world`; returns the number of caps.
-    fn show_cut(&mut self, world: &World, known: &Known, cut: Option<Cut>) -> i64 {
+    /// The tiles of the cut to build again for `wanted` (see `shown_cut`): those whose stamp moved
+    /// since they were built and those around the carves shown or to show, or all of them for
+    /// another level, cut style or world; any, to hide them, when the cut goes. None when the cut
+    /// shown is up to date.
+    fn stale_cut_tiles(&self, stamps: &TileStamps, wanted: &Option<Cut>) -> Vec<usize> {
+        let all = || (0..stamps.stamps().len()).collect();
+        let (Some(w), Some(shown)) = (wanted, &self.shown_cut) else {
+            return if wanted.is_some() != self.shown_cut.is_some() {
+                all()
+            } else {
+                Vec::new()
+            };
+        };
+        if (w.0, w.1) != (shown.0, shown.1) || self.cap_tiles.len() != stamps.stamps().len() {
+            return all();
+        }
+        let mut stale: BTreeSet<usize> = (self.cap_tiles.iter().zip(stamps.stamps()))
+            .enumerate()
+            .filter(|(_, ((_, _, built), stamp))| built != *stamp)
+            .map(|(i, _)| i)
+            .collect();
+        if w.2 != shown.2 {
+            for &(p, _) in w.2.iter().chain(&shown.2) {
+                stale.extend(stamps.near(p.x, p.z));
+            }
+        }
+        stale.into_iter().collect()
+    }
+
+    /// Shows `cut` (see `shown_cut`) of `world`, building the caps of its `tiles` again (all of
+    /// them when it changes level or style); returns the number of caps.
+    fn show_cut(
+        &mut self,
+        world: &World,
+        known: &Known,
+        stamps: &TileStamps,
+        cut: Option<Cut>,
+        tiles: &[usize],
+    ) -> i64 {
         if cut.is_some() != self.shown_cut.is_some() {
             let material = self.override_material();
             for node in self.chunk_nodes.values_mut() {
@@ -438,9 +481,10 @@ impl TerrierView {
             }
         }
         self.shown_cut = cut.clone();
-        let mut caps = self.caps_node();
-        let Some((level, _, style, _)) = cut else {
-            caps.set_visible(false);
+        let Some((level, style, _)) = cut else {
+            for (node, _, _) in &mut self.cap_tiles {
+                node.set_visible(false);
+            }
             self.show_depth_marks(&[], 0);
             return 0;
         };
@@ -452,34 +496,46 @@ impl TerrierView {
         ] {
             self.cut_material.set_shader_parameter(name, &value);
         }
-        let mut data = mesher::build_caps(world, level, style);
-        // Every item is a quad; caps have alpha 1, the contour 0.
-        let count = data
-            .colors
-            .iter()
-            .step_by(4)
-            .filter(|c| c[3] == 1.0)
-            .count() as i64;
-        data.append(mesher::build_ramp_walls(world, level));
-        let open = |x, z| slice::open_above(world, known, level, x, z);
-        data.append(mesher::build_open_above(world, level, open));
+        let count = stamps.stamps().len();
+        while self.cap_tiles.len() < count {
+            let mut node = MeshInstance3D::new_alloc();
+            node.set_name(&format!("level_caps_{}", self.cap_tiles.len()));
+            self.base_mut().add_child(&node);
+            self.cap_tiles.push((node, 0, 0));
+        }
+        for (mut node, _, _) in self.cap_tiles.drain(count..) {
+            node.queue_free();
+        }
         let material: Gd<Material> = if style == CutStyle::Current {
             self.material.clone().upcast()
         } else {
             self.cap_material.clone().upcast()
         };
-        match to_array_mesh(&data, &material) {
-            Some(mesh) => caps.set_mesh(&mesh),
-            None => caps.set_mesh(Option::<&Gd<ArrayMesh>>::None),
+        let open = |x, z| slice::open_above(world, known, level, x, z);
+        for &i in tiles {
+            let area = stamps.area(i);
+            let mut data = mesher::build_caps(world, level, style, area);
+            // Every item is a quad; caps have alpha 1, the contour 0.
+            let caps = (data.colors.iter().step_by(4))
+                .filter(|c| c[3] == 1.0)
+                .count() as i64;
+            data.append(mesher::build_ramp_walls(world, level, area));
+            data.append(mesher::build_open_above(world, level, area, open));
+            let (node, built_caps, built) = &mut self.cap_tiles[i];
+            match to_array_mesh(&data, &material) {
+                Some(mesh) => node.set_mesh(&mesh),
+                None => node.set_mesh(Option::<&Gd<ArrayMesh>>::None),
+            }
+            node.set_visible(true);
+            (*built_caps, *built) = (caps, stamps.stamps()[i]);
         }
-        caps.set_visible(true);
         let openings = if style.depth_marks() {
             mesher::deep_openings(world, level)
         } else {
             Vec::new()
         };
         self.show_depth_marks(&openings, level);
-        count
+        self.cap_tiles.iter().map(|&(_, caps, _)| caps).sum()
     }
 
     /// Puts a depth badge ("↓3": three levels down) on each hollow, just over the cut at `level`:
@@ -498,17 +554,6 @@ impl TerrierView {
             let at = Vector3::new(o.x, level as f32 + CUT_HEIGHT + 0.05, o.z);
             badge.show(at, &format!("\u{2193}{}", o.depth));
         }
-    }
-
-    fn caps_node(&mut self) -> Gd<MeshInstance3D> {
-        if let Some(node) = &self.caps {
-            return node.clone();
-        }
-        let mut node = MeshInstance3D::new_alloc();
-        node.set_name("level_caps");
-        self.base_mut().add_child(&node);
-        self.caps = Some(node.clone());
-        node
     }
 }
 

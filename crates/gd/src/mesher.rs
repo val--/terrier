@@ -8,8 +8,9 @@ use terrier_sim::{Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, Pos, Shape, World
 
 use crate::cut_style::{CutStyle, Rim};
 use crate::palette::{block_color, jitter};
+use crate::tiles::Area;
 
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq)]
 pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -363,12 +364,12 @@ pub const RIM_LIFT: f32 = 0.003;
 /// covers its cell. With a contour (`CutStyle::rim`), each cap also gets a strip along every side
 /// that borders open space (`open_span`), and a square in a corner it touches open space by only
 /// (an inner corner of a room). In sRGB vertex colours: caps with alpha 1, the contour alpha 0
-/// (so caps can be counted). One mesh, rebuilt per level.
+/// (so caps can be counted). Over the columns of `area`: a tile of the cut (`tiles`), or all of it.
 ///
 /// A ramp of the level itself is not cut (its low end is on the level's floor: it is the way up
 /// out of it; the cut shader leaves its faces whole, `MeshData::ramps`): no cap (see
 /// `build_ramp_walls`).
-pub fn build_caps(world: &World, level: i32, style: CutStyle) -> MeshData {
+pub fn build_caps(world: &World, level: i32, style: CutStyle, area: Area) -> MeshData {
     let mut mesh = MeshData::default();
     let size = world.size();
     if level < 0 || level >= size.y {
@@ -376,27 +377,25 @@ pub fn build_caps(world: &World, level: i32, style: CutStyle) -> MeshData {
     }
     let y = level as f32 + CUT_HEIGHT;
     let rim = style.rim();
-    let layer = Layer::new(world, level);
-    for z in 0..size.z {
-        for x in 0..size.x {
-            let p = Pos::new(x, level, z);
-            let block = layer.blocks[layer.index(x, z)];
-            if block.kind() == BlockKind::Air {
-                continue;
-            }
-            if block.ramp_dir().is_some() {
-                continue;
-            }
-            let (x0, z0) = (x as f32, z as f32);
-            let (a, b) = ([x0, z0], [x0 + 1.0, z0 + 1.0]);
-            let open_beside = HORIZONTAL
-                .iter()
-                .any(|&(dx, dz)| layer.get(x + dx, z + dz).is_some_and(|n| !n.is_full()));
-            let c = style.cap_color(block.kind(), p, open_beside);
-            push_flat(&mut mesh, a, b, y, [c[0], c[1], c[2], 1.0], level);
-            if let Some(rim) = rim {
-                add_rims(&mut mesh, &layer, p, (a, b), open_beside, rim, y + RIM_LIFT);
-            }
+    let layer = Layer::new(world, level, area);
+    for (x, z) in area.columns() {
+        let p = Pos::new(x, level, z);
+        let block = layer.blocks[layer.index(x, z)];
+        if block.kind() == BlockKind::Air {
+            continue;
+        }
+        if block.ramp_dir().is_some() {
+            continue;
+        }
+        let (x0, z0) = (x as f32, z as f32);
+        let (a, b) = ([x0, z0], [x0 + 1.0, z0 + 1.0]);
+        let open_beside = HORIZONTAL
+            .iter()
+            .any(|&(dx, dz)| layer.get(x + dx, z + dz).is_some_and(|n| !n.is_full()));
+        let c = style.cap_color(block.kind(), p, open_beside);
+        push_flat(&mut mesh, a, b, y, [c[0], c[1], c[2], 1.0], level);
+        if let Some(rim) = rim {
+            add_rims(&mut mesh, &layer, p, (a, b), open_beside, rim, y + RIM_LIFT);
         }
     }
     mesh
@@ -411,7 +410,12 @@ pub const OPEN_ABOVE_EDGE: (f32, [f32; 3]) = (0.06, [0.62, 0.68, 0.8]);
 /// (`slice::open_above`), a strip along each side bordering a cell that is not, so a tunnel or a
 /// stair one level up reads as one path with the level's own. Contour quads (alpha 0), just under
 /// the contour. Underground only, as `open` is: the caps under the open sky get none.
-pub fn build_open_above(world: &World, level: i32, open: impl Fn(i32, i32) -> bool) -> MeshData {
+pub fn build_open_above(
+    world: &World,
+    level: i32,
+    area: Area,
+    open: impl Fn(i32, i32) -> bool,
+) -> MeshData {
     let mut mesh = MeshData::default();
     let size = world.size();
     if level < 0 || level >= size.y {
@@ -420,25 +424,23 @@ pub fn build_open_above(world: &World, level: i32, open: impl Fn(i32, i32) -> bo
     let y = level as f32 + CUT_HEIGHT + RIM_LIFT / 2.0;
     let (w, c) = OPEN_ABOVE_EDGE;
     let color = [c[0], c[1], c[2], 0.0];
-    for z in 0..size.z {
-        for x in 0..size.x {
-            if !world.is_full(Pos::new(x, level, z)) || !open(x, z) {
+    for (x, z) in area.columns() {
+        if !world.is_full(Pos::new(x, level, z)) || !open(x, z) {
+            continue;
+        }
+        let (a, b) = ([x as f32, z as f32], [x as f32 + 1.0, z as f32 + 1.0]);
+        for d in Dir::ALL {
+            let (dx, dz) = d.delta();
+            if open(x + dx, z + dz) {
                 continue;
             }
-            let (a, b) = ([x as f32, z as f32], [x as f32 + 1.0, z as f32 + 1.0]);
-            for d in Dir::ALL {
-                let (dx, dz) = d.delta();
-                if open(x + dx, z + dz) {
-                    continue;
-                }
-                let (lo, hi) = match d {
-                    Dir::PlusX => ([b[0] - w, a[1]], b),
-                    Dir::MinusX => (a, [a[0] + w, b[1]]),
-                    Dir::PlusZ => ([a[0], b[1] - w], b),
-                    Dir::MinusZ => (a, [b[0], a[1] + w]),
-                };
-                push_flat(&mut mesh, lo, hi, y, color, level);
-            }
+            let (lo, hi) = match d {
+                Dir::PlusX => ([b[0] - w, a[1]], b),
+                Dir::MinusX => (a, [a[0] + w, b[1]]),
+                Dir::PlusZ => ([a[0], b[1] - w], b),
+                Dir::MinusZ => (a, [b[0], a[1] + w]),
+            };
+            push_flat(&mut mesh, lo, hi, y, color, level);
         }
     }
     mesh
@@ -448,19 +450,17 @@ pub fn build_open_above(world: &World, level: i32, open: impl Fn(i32, i32) -> bo
 /// (`build_caps`), so where a cube beside one, cut, hid one of its triangle sides or its high end
 /// in the chunk mesh, that face's part above the cut, shaded as the chunk mesh shades a ramp's
 /// sides (`SIDE_SHADE`, darker towards the low end), without ambient occlusion. Drawn with the caps.
-pub fn build_ramp_walls(world: &World, level: i32) -> MeshData {
+pub fn build_ramp_walls(world: &World, level: i32, area: Area) -> MeshData {
     let mut mesh = MeshData::default();
     let size = world.size();
     if level < 0 || level >= size.y {
         return mesh;
     }
-    let layer = Layer::new(world, level);
-    for z in 0..size.z {
-        for x in 0..size.x {
-            let block = layer.blocks[layer.index(x, z)];
-            if let Some(d) = block.ramp_dir() {
-                add_ramp_walls(&mut mesh, &layer, Pos::new(x, level, z), block.kind(), d);
-            }
+    let layer = Layer::new(world, level, area);
+    for (x, z) in area.columns() {
+        let block = layer.blocks[layer.index(x, z)];
+        if let Some(d) = block.ramp_dir() {
+            add_ramp_walls(&mut mesh, &layer, Pos::new(x, level, z), block.kind(), d);
         }
     }
     mesh
@@ -722,34 +722,33 @@ fn open_span(layer: &Layer, p: Pos, d: Dir) -> Option<[f32; 2]> {
     }
 }
 
-/// One level of the world, copied out once per cap build: its many neighbour lookups are then
-/// plain indexing (they were most of the caps' cost in the debug build).
+/// One level of the world over an area and the columns round it, copied out once per cap build:
+/// its many neighbour lookups (one column away at most) are then plain indexing (they were most
+/// of the caps' cost in the debug build).
 struct Layer {
-    width: i32,
-    depth: i32,
+    /// The columns copied, `None` outside the world.
+    area: Area,
     blocks: Vec<Block>,
 }
 
 impl Layer {
-    fn new(world: &World, level: i32) -> Layer {
-        let size = world.size();
-        let blocks = (0..size.z)
-            .flat_map(|z| (0..size.x).map(move |x| world.block(Pos::new(x, level, z))))
+    fn new(world: &World, level: i32, area: Area) -> Layer {
+        let area = area.grown(1, Area::whole(world.size()));
+        let blocks = (area.columns())
+            .map(|(x, z)| world.block(Pos::new(x, level, z)))
             .collect();
-        Layer {
-            width: size.x,
-            depth: size.z,
-            blocks,
-        }
+        Layer { area, blocks }
     }
 
     fn index(&self, x: i32, z: i32) -> usize {
-        (z * self.width + x) as usize
+        debug_assert!(self.area.contains(x, z), "({x}, {z}) is not in the layer");
+        ((z - self.area.z0) * self.area.width() + x - self.area.x0) as usize
     }
 
     /// The block at (x, z), `None` outside the world.
     fn get(&self, x: i32, z: i32) -> Option<Block> {
-        (x >= 0 && z >= 0 && x < self.width && z < self.depth)
+        self.area
+            .contains(x, z)
             .then(|| self.blocks[self.index(x, z)])
     }
 }
@@ -1453,7 +1452,7 @@ mod tests {
 
     /// The caps at `level` as (corner min, corner max, colour), sorted.
     fn caps(w: &World, level: i32) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
-        let m = build_caps(w, level, CutStyle::Current);
+        let m = build_caps(w, level, CutStyle::Current, Area::whole(w.size()));
         assert_eq!(m.positions.len(), m.levels.len());
         let mut out: Vec<_> = (0..m.positions.len() / 4)
             .map(|q| {
@@ -1526,7 +1525,7 @@ mod tests {
         // Nothing to cut above the world or on an empty level.
         assert!(caps(&w, 3).is_empty() && caps(&w, 16).is_empty() && caps(&w, -1).is_empty());
         // Caps wind clockwise seen from above, like every face of the chunk meshes.
-        let m = build_caps(&w, 1, CutStyle::Current);
+        let m = build_caps(&w, 1, CutStyle::Current, Area::whole(w.size()));
         for tri in m.indices.chunks(3) {
             let [a, b, c] = [0, 1, 2].map(|i| m.positions[tri[i] as usize]);
             let cross_y = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
@@ -1564,7 +1563,10 @@ mod tests {
             let mut caps = 0;
             for _ in 0..rounds {
                 for level in 0..world.size().y {
-                    caps += build_caps(world, level, style).indices.len() / 6;
+                    caps += build_caps(world, level, style, Area::whole(world.size()))
+                        .indices
+                        .len()
+                        / 6;
                 }
             }
             println!(
@@ -1610,10 +1612,20 @@ mod tests {
             let rounds = 10;
             let start = std::time::Instant::now();
             for _ in 0..rounds {
-                std::hint::black_box(build_caps(world, level, CutStyle::B));
+                std::hint::black_box(build_caps(
+                    world,
+                    level,
+                    CutStyle::B,
+                    Area::whole(world.size()),
+                ));
                 std::hint::black_box(deep_openings(world, level));
                 let open = |x, z| crate::slice::open_above(world, sim.known(), level, x, z);
-                std::hint::black_box(build_open_above(world, level, open));
+                std::hint::black_box(build_open_above(
+                    world,
+                    level,
+                    Area::whole(world.size()),
+                    open,
+                ));
             }
             println!(
                 "{side} x {side}: {} chunks, {faces} faces, all built in {all:?}; a level change {:?}",
@@ -1634,7 +1646,7 @@ mod tests {
             .collect();
         let w = world_with(&blocks);
         let open = |x, z| [(2, 2), (3, 2), (5, 5)].contains(&(x, z));
-        let m = build_open_above(&w, 1, open);
+        let m = build_open_above(&w, 1, Area::whole(w.size()), open);
         assert_eq!(m.indices.len(), 6 * 6, "six strips, two triangles each");
         assert!(m.colors.iter().all(|c| c[3] == 0.0));
         let y = 1.0 + CUT_HEIGHT + RIM_LIFT / 2.0;
@@ -1674,10 +1686,15 @@ mod tests {
         w.set(Pos::new(1, 1, 1), BlockKind::Air);
         w.set_ramp(Pos::new(4, 1, 6), BlockKind::Rock, Dir::PlusX);
         // The current style has no contour: one quad per cut block.
-        assert_eq!(build_caps(&w, 1, CutStyle::Current).indices.len(), 8 * 6);
+        assert_eq!(
+            build_caps(&w, 1, CutStyle::Current, Area::whole(w.size()))
+                .indices
+                .len(),
+            8 * 6
+        );
         for style in [CutStyle::A, CutStyle::B] {
             let rim = style.rim().unwrap();
-            let m = build_caps(&w, 1, style);
+            let m = build_caps(&w, 1, style, Area::whole(w.size()));
             assert_eq!(m.positions.len(), m.levels.len());
             let quads: Vec<([f32; 3], [f32; 3], [f32; 4])> = (0..m.positions.len() / 4)
                 .map(|q| {
@@ -1727,7 +1744,7 @@ mod tests {
         // A ramp rising towards a cut block: no contour between them.
         let mut w = world_with(&[Pos::new(3, 1, 3), Pos::new(4, 0, 3)]);
         w.set_ramp(Pos::new(4, 1, 3), BlockKind::Rock, Dir::MinusX);
-        let m = build_caps(&w, 1, CutStyle::A);
+        let m = build_caps(&w, 1, CutStyle::A, Area::whole(w.size()));
         let rim_at = |x: f32, z: f32| {
             (0..m.positions.len() / 4).any(|q| {
                 let quad = &m.positions[4 * q..4 * q + 4];
@@ -1748,7 +1765,7 @@ mod tests {
         let mut w = world_with(&[Pos::new(3, 0, 3), Pos::new(3, 0, 4), Pos::new(3, 1, 5)]);
         w.set_ramp(Pos::new(3, 1, 3), BlockKind::Rock, Dir::PlusX);
         w.set_ramp(Pos::new(3, 1, 4), BlockKind::Rock, Dir::PlusX);
-        let m = build_caps(&w, 1, CutStyle::A);
+        let m = build_caps(&w, 1, CutStyle::A, Area::whole(w.size()));
         let rims: Vec<([f32; 2], [f32; 2])> = (0..m.positions.len() / 4)
             .filter(|&q| m.colors[4 * q][3] == 0.0)
             .map(|q| {
@@ -1799,7 +1816,7 @@ mod tests {
         // open z = 4 side (the chunk mesh has that face), nor on another level. They fill what
         // the cut cubes no longer show, from the cut to the ramp's top (a sliver with the cut
         // just under the top).
-        let walls = build_ramp_walls(&w, 1);
+        let walls = build_ramp_walls(&w, 1, Area::whole(w.size()));
         let y0 = 1.0 + CUT_HEIGHT;
         let normals = &walls.normals;
         assert!(walls.positions.iter().all(|p| p[1] >= y0 && p[1] <= 2.0));
@@ -1809,7 +1826,11 @@ mod tests {
         assert_eq!(walls.positions.len(), 4 + 3);
         assert!(normals.contains(&[1.0, 0.0, 0.0]) && normals.contains(&[0.0, 0.0, -1.0]));
         assert!(!normals.contains(&[0.0, 0.0, 1.0]));
-        assert!(build_ramp_walls(&w, 2).positions.is_empty());
+        assert!(
+            build_ramp_walls(&w, 2, Area::whole(w.size()))
+                .positions
+                .is_empty()
+        );
         // Outward: clockwise seen from outside, like every face.
         for tri in walls.indices.chunks(3) {
             let [a, b, c] = [0, 1, 2].map(|i| walls.positions[tri[i] as usize]);

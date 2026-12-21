@@ -372,25 +372,44 @@ impl Sim {
     ) -> Result<(), DigError> {
         check_blocks(&self.world, target, kind)?;
         let designated: BTreeSet<Pos> = self.designated_blocks().collect();
+        self.check_order_in(&mut None, &designated, target, kind, reaches)
+    }
+
+    /// `check_order_with`, `designated` being every block with a task (`designated_blocks`), with
+    /// these not ordered yet as if they were. `scratch` is `None`, or a copy of `self.world` kept
+    /// from an earlier check (each check does the order on it and undoes it): many checks then
+    /// copy the world once.
+    fn check_order_in(
+        &self,
+        scratch: &mut Option<World>,
+        designated: &BTreeSet<Pos>,
+        target: Pos,
+        kind: OrderKind,
+        reaches: &[Reach],
+    ) -> Result<(), DigError> {
+        check_blocks(&self.world, target, kind)?;
         if order_blocks(&self.world, target, kind)
             .iter()
             .any(|p| designated.contains(p))
         {
             return Err(DigError::AlreadyOrdered);
         }
-        let (after, changed) = world_after(&self.world, &[(target, kind)]);
-        let spots = order_spots(&self.world, &after, target, kind);
-        if spots.is_empty() && kind.ramp().is_some() {
-            return Err(DigError::NoRampSide);
-        }
-        if !reaches.iter().any(|r| spots.iter().any(|&q| r.contains(q))) {
-            return Err(DigError::Unreachable);
-        }
-        if reaches.iter().all(|r| stays_joined(&after, &changed, r)) {
+        let after = scratch.get_or_insert_with(|| self.world.clone());
+        let mut undo = Vec::new();
+        do_orders(after, &[(target, kind)], &mut undo);
+        let changed: Vec<Pos> = undo.iter().map(|&(p, _)| p).collect();
+        let spots = order_spots(&self.world, after, target, kind);
+        let result = if spots.is_empty() && kind.ramp().is_some() {
+            Err(DigError::NoRampSide)
+        } else if !reaches.iter().any(|r| spots.iter().any(|&q| r.contains(q))) {
+            Err(DigError::Unreachable)
+        } else if reaches.iter().all(|r| stays_joined(after, &changed, r)) {
             Ok(())
         } else {
             Err(DigError::WouldTrap)
-        }
+        };
+        undo_orders(after, &mut undo);
+        result
     }
 
     /// Queues a dig order, or says why it cannot be done.
@@ -437,38 +456,85 @@ impl Sim {
         targets: &[Pos],
         kind: OrderKind,
     ) -> Vec<Result<OrderId, DigError>> {
+        let reaches = self.reaches();
+        let waves = self.area_waves(targets, kind, &reaches);
+        // The tasks in the order the waves take them, each wave's in the targets' order.
+        let mut taken: Vec<(usize, usize)> = (waves.iter().enumerate())
+            .filter_map(|(i, w)| Some((*w.as_ref().ok()?, i)))
+            .collect();
+        taken.sort();
+        let mut results: Vec<Result<OrderId, DigError>> = (waves.into_iter())
+            .map(|w| w.map(|_| OrderId(u64::MAX)))
+            .collect();
+        for (_, i) in taken {
+            results[i] = Ok(self.push_task(targets[i], kind));
+        }
+        results
+    }
+
+    /// What `order_area` would answer for each of `targets`, ordering nothing: `Ok` where it
+    /// would order, else why not. `reaches` is `self.reaches()` of this state. For a drag's
+    /// preview: the same rule, without a copy of the sim.
+    pub fn check_area(
+        &self,
+        targets: &[Pos],
+        kind: OrderKind,
+        reaches: &[Reach],
+    ) -> Vec<Result<(), DigError>> {
+        (self.area_waves(targets, kind, reaches).into_iter())
+            .map(|w| w.map(|_| ()))
+            .collect()
+    }
+
+    /// `order_area`'s rule, ordering nothing: for each target, the wave that takes it (0: now,
+    /// as a click would; 1 and on: once the tasks and the waves before are done), or why not.
+    fn area_waves(
+        &self,
+        targets: &[Pos],
+        kind: OrderKind,
+        reaches: &[Reach],
+    ) -> Vec<Result<usize, DigError>> {
         assert!(kind.ramp().is_none(), "an area takes digs only");
         debug_assert_eq!(
             targets.iter().collect::<BTreeSet<_>>().len(),
             targets.len(),
             "distinct targets"
         );
-        let reaches = self.reaches();
-        let mut results: Vec<Result<OrderId, DigError>> = Vec::with_capacity(targets.len());
+        let mut scratch = None;
+        let mut designated: BTreeSet<Pos> = self.designated_blocks().collect();
+        // The orders taken so far, in the order they would be given.
+        let mut taken: Vec<(Pos, OrderKind)> = Vec::new();
+        let mut results: Vec<Result<usize, DigError>> = Vec::with_capacity(targets.len());
         for &p in targets {
-            let result = self.check_order_with(p, kind, &reaches);
-            results.push(result.map(|()| self.push_task(p, kind)));
+            let result = self.check_order_in(&mut scratch, &designated, p, kind, reaches);
+            if result.is_ok() {
+                designated.extend(order_blocks(&self.world, p, kind));
+                taken.push((p, kind));
+            }
+            results.push(result.map(|()| 0));
         }
-        loop {
-            let (mut later, regions) = self.later();
-            let mut wave = Vec::new();
+        for wave in 1.. {
+            let (mut later, regions) = self.later(&taken);
+            let mut took = Vec::new();
             for (i, &p) in targets.iter().enumerate() {
                 if results[i] != Err(DigError::Unreachable) {
                     continue;
                 }
                 match takes_later(&mut later, &regions, p, kind) {
-                    Ok(true) => wave.push(i),
+                    Ok(true) => took.push(i),
                     Ok(false) => {}
                     Err(reason) => results[i] = Err(reason),
                 }
             }
-            if wave.is_empty() {
-                return results;
+            if took.is_empty() {
+                break;
             }
-            for i in wave {
-                results[i] = Ok(self.push_task(targets[i], kind));
+            for i in took {
+                results[i] = Ok(wave);
+                taken.push((targets[i], kind));
             }
         }
+        results
     }
 
     /// Orders a stair (the stair tool's drag): a chain of ramp orders, `steps` (block and ramp
@@ -483,16 +549,32 @@ impl Sim {
         &mut self,
         steps: &[(Pos, OrderKind)],
     ) -> Vec<(Pos, Result<OrderId, DigError>)> {
+        let reaches = self.reaches();
+        let tried = self.check_stair(steps, &reaches);
+        (tried.into_iter().zip(steps))
+            .map(|((p, result), &(_, kind))| (p, result.map(|()| self.push_task(p, kind))))
+            .collect()
+    }
+
+    /// What `order_stair` would answer, ordering nothing: each step tried, `Ok` where it would
+    /// order. `reaches` is `self.reaches()` of this state. For a drag's preview, as `check_area`.
+    pub fn check_stair(
+        &self,
+        steps: &[(Pos, OrderKind)],
+        reaches: &[Reach],
+    ) -> Vec<(Pos, Result<(), DigError>)> {
         assert!(
             (steps.iter()).all(|&(_, k)| k.ramp().is_some() || k == OrderKind::Dig),
             "a stair takes ramp orders and digs (landings)"
         );
-        let reaches = self.reaches();
+        let mut scratch = None;
+        let mut designated: BTreeSet<Pos> = self.designated_blocks().collect();
+        let mut taken: Vec<(Pos, OrderKind)> = Vec::new();
         let mut tried = Vec::with_capacity(steps.len());
         for &(p, kind) in steps {
-            let result = match self.check_order_with(p, kind, &reaches) {
+            let result = match self.check_order_in(&mut scratch, &designated, p, kind, reaches) {
                 Err(refused @ (DigError::Unreachable | DigError::NoRampSide)) => {
-                    let (mut later, regions) = self.later();
+                    let (mut later, regions) = self.later(&taken);
                     match takes_later(&mut later, &regions, p, kind) {
                         Ok(true) => Ok(()),
                         Ok(false) => Err(refused),
@@ -501,8 +583,11 @@ impl Sim {
                 }
                 checked => checked,
             };
-            let result = result.map(|()| self.push_task(p, kind));
             let stop = result.is_err();
+            if !stop {
+                designated.extend(order_blocks(&self.world, p, kind));
+                taken.push((p, kind));
+            }
             tried.push((p, result));
             if stop {
                 break;
@@ -511,11 +596,13 @@ impl Sim {
         tried
     }
 
-    /// The world as the colony knows it with every task done, and the regions the dwarves walk
-    /// in there, one per group who can walk to each other.
-    fn later(&self) -> (World, Vec<Reach>) {
-        let tasks: Vec<(Pos, OrderKind)> =
-            (self.tasks.iter()).map(|t| (t.target, t.kind)).collect();
+    /// The world as the colony knows it with every task done, then `more` orders, and the
+    /// regions the dwarves walk in there, one per group who can walk to each other.
+    fn later(&self, more: &[(Pos, OrderKind)]) -> (World, Vec<Reach>) {
+        let tasks: Vec<(Pos, OrderKind)> = (self.tasks.iter())
+            .map(|t| (t.target, t.kind))
+            .chain(more.iter().copied())
+            .collect();
         let (later, _) = world_after(&self.world, &tasks);
         let mut regions: Vec<Reach> = Vec::new();
         for d in &self.dwarves {

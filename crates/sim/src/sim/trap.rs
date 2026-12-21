@@ -138,6 +138,56 @@ fn joined_nearby(after: &World, changed: &[Pos], region: &Reach) -> bool {
     joined
 }
 
+/// Brings `regions` (`Sim::reaches()` before the blocks `changed` changed, to what `world` has
+/// now) up to date without a flood fill of the world, or says it cannot. Only the cells at,
+/// under and over a changed block can stop or start being ground to stand on, and every move
+/// that changed has an end among them and the other next to them. So a region drops those of
+/// these cells that are no ground any more; if the rest are still joined (`joined_nearby`, the
+/// trap rule's own proof), it is what it was minus them, plus what a flood fill from its cells
+/// next to the change reaches through new moves. False (and `regions` half done) when
+/// `joined_nearby` cannot tell, or a region grows into another: the caller drops them.
+pub(super) fn update_regions(world: &World, changed: &[Pos], regions: &mut [Reach]) -> bool {
+    let touched: Vec<Pos> = (changed.iter())
+        .flat_map(|&b| [b.down(), b, b.up()])
+        .filter(|&p| world.in_bounds(p))
+        .collect();
+    let near: Vec<Pos> = (touched.iter())
+        .flat_map(|&t| {
+            HORIZONTAL
+                .iter()
+                .flat_map(move |&(dx, dz)| [-1, 0, 1].map(|dy| t.offset(dx, dy, dz)))
+                .chain([t])
+        })
+        .filter(|&p| world.in_bounds(p))
+        .collect();
+    for i in 0..regions.len() {
+        for &t in &touched {
+            if regions[i].contains(t) && !world.is_standable(t) {
+                regions[i].set(t, false);
+            }
+        }
+        if !joined_nearby(world, changed, &regions[i]) {
+            return false;
+        }
+        let mut stack: Vec<Pos> = (near.iter().copied())
+            .filter(|&c| regions[i].contains(c))
+            .collect();
+        while let Some(p) = stack.pop() {
+            for (q, _) in moves(world, p) {
+                if regions[i].contains(q) {
+                    continue;
+                }
+                if regions.iter().any(|r| r.contains(q)) {
+                    return false;
+                }
+                regions[i].set(q, true);
+                stack.push(q);
+            }
+        }
+    }
+    true
+}
+
 /// `stays_joined` for every region of `reaches`, given that `after` is a world where they all
 /// stay joined (`before`) with one more order done, which changed `changed`; `touched` holds the
 /// blocks at, under and over them, with whether each was standable in `before`. The proof of
@@ -368,6 +418,69 @@ mod tests {
         assert!(
             shortcut > 0 && shortcut < checked,
             "{shortcut} of {checked}"
+        );
+    }
+
+    /// The regions kept up to date change by change (`Sim::update_reaches`, after each block dug
+    /// or carved and each tree felled) are exactly the ones a full `reaches()` finds, over a
+    /// fixed-seed random sequence of digs, ramps and fellings around the dwarves of a generated
+    /// world, the cache refilled only when a change dropped it; most changes keep it.
+    #[test]
+    fn regions_kept_up_to_date_are_the_full_flood_fill() {
+        use crate::sim::{DwarfId, OrderId, TickReport};
+        use crate::world::{BlockKind, ObjectKind};
+        let mut sim = Sim::with_dwarves(5, 4);
+        let mut seed: u64 = 0x1234_5678;
+        let mut next = |n: i32| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) % n as u64) as i32
+        };
+        let (mut kept, mut dropped, mut fellings) = (0, 0, 0);
+        for step in 0..1500 {
+            if sim.reach_cache.0.is_none() {
+                let reaches = sim.reaches();
+                sim.keep_reaches(reaches);
+            }
+            let d = sim.dwarves[next(sim.dwarves.len() as i32) as usize].pos;
+            let p = d.offset(next(13) - 6, next(5) - 3, next(13) - 6);
+            let under_a_dwarf = (sim.dwarves.iter()).any(|d| p == d.pos || p == d.pos.down());
+            if !sim.world.in_bounds(p) || !sim.known.contains(p) || under_a_dwarf {
+                continue;
+            }
+            let mut report = TickReport::default();
+            let tree = (sim.world.object_at(p)).is_some_and(|o| o.kind == ObjectKind::Tree);
+            let block = sim.truth.block(p);
+            if tree {
+                sim.fell_tree(p, &mut report);
+                fellings += 1;
+            } else if block.kind().is_solid() && sim.world.ramp(p.up()).is_none() {
+                let to = match next(3) {
+                    0 if sim.world.is_full(p.down()) => {
+                        Block::ramp(block.kind(), Dir::ALL[next(4) as usize])
+                    }
+                    _ => Block::cube(BlockKind::Air),
+                };
+                sim.change_block(p, to, (DwarfId(0), OrderId(0)), &mut report);
+            } else {
+                continue;
+            }
+            let Some(regions) = &sim.reach_cache.0 else {
+                dropped += 1;
+                continue;
+            };
+            let full = sim.reaches();
+            assert_eq!(regions.len(), full.len(), "step {step}, {p:?}");
+            for (a, b) in regions.iter().zip(&full) {
+                assert_eq!(a.len(), b.len(), "step {step}, {p:?}");
+                assert!(a.cells().eq(b.cells()), "step {step}, {p:?}");
+            }
+            kept += 1;
+        }
+        assert!(
+            kept > 5 * dropped && dropped > 0 && fellings > 0,
+            "{kept} kept, {dropped} dropped, {fellings} fellings"
         );
     }
 }

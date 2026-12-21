@@ -728,6 +728,37 @@ impl Sim {
         self.reach_cache.0 = Some(reaches);
     }
 
+    /// Brings the cached `reaches()` up to date after the blocks `changed` changed (a block dug
+    /// or carved, blocks revealed, a tree felled), with no flood fill of the world when the
+    /// change is local (`trap::update_regions`); else drops it, for a full `reaches()` when next
+    /// needed. Kept only when it is `self.reaches()` exactly, regions in the same order: every
+    /// dwarf still stands on ground in one, the first dwarf's region first, and so on.
+    fn update_reaches(&mut self, changed: &[Pos]) {
+        let Some(mut regions) = self.reach_cache.0.take() else {
+            return;
+        };
+        if trap::update_regions(&self.world, changed, &mut regions) && self.in_order(&regions) {
+            self.reach_cache.0 = Some(regions);
+        }
+    }
+
+    /// True when every dwarf stands on ground in one of `regions`, and the regions come in the
+    /// order of their first dwarf, each holding one (the order `reaches()` gives).
+    fn in_order(&self, regions: &[Reach]) -> bool {
+        let mut seen = 0;
+        for d in &self.dwarves {
+            if !self.world.is_standable(d.pos) {
+                return false;
+            }
+            match regions.iter().position(|r| r.contains(d.pos)) {
+                Some(i) if i < seen => {}
+                Some(i) if i == seen => seen += 1,
+                _ => return false,
+            }
+        }
+        seen == regions.len()
+    }
+
     /// Advances one fixed tick: the dwarves' needs grow, idle dwarves take tasks, then each dwarf
     /// moves, works, eats or sleeps, or spends his free time. The cells the dwarves hold (`stops`) are kept up to date as they go, so
     /// each sees the choices of those before him.
@@ -1060,9 +1091,14 @@ impl Sim {
         );
         self.truth.set_block(pos, to);
         self.world.set_block(pos, to);
-        self.reach_cache = ReachCache::default();
         report.changed_blocks.push(BlockChange { pos, from, to });
+        let revealed = report.revealed.len();
         self.reveal_around(pos, cause, report);
+        let changed: Vec<Pos> = [pos]
+            .into_iter()
+            .chain(report.revealed[revealed..].iter().copied())
+            .collect();
+        self.update_reaches(&changed);
         report.items_changed |= self.items_after_change(pos);
         if let Some(kind) = ItemKind::from_dug(from.kind()) {
             let feet = self.dwarves[cause.0.0 as usize].pos;
@@ -1078,7 +1114,7 @@ impl Sim {
     fn fell_tree(&mut self, pos: Pos, report: &mut TickReport) {
         self.truth.remove_object(pos);
         self.world.remove_object(pos);
-        self.reach_cache = ReachCache::default();
+        self.update_reaches(&[pos]);
         report.felled.push(pos);
         for _ in 0..LOGS_PER_TREE {
             self.items.drop_at(&self.world, pos, ItemKind::Log);

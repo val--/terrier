@@ -448,7 +448,7 @@ orders the walls on the level, one from a floor cell the floor blocks under it. 
 once the cursor has left the first block, a rectangle shows the blocks the order would take, in
 the orders' orange (on the map their fill with a light edge; in 3D a translucent box over the
 blocks, a deeper orange than the queued markers, with a strong edge, cut like the hover box:
-`drag_box.gdshader`): the box around them, asked of a copy of the sim (`TerrierSim.check_area`,
+`drag_box.gdshader`): the box around them, asked of the sim without ordering (`TerrierSim.check_area`,
 again only when the rectangle changes), so air or refused blocks at its edges are left out; when
 there are none, the whole rectangle veiled on the map, grey-blue in 3D. The HUD says the
 rectangle's size and that count while dragging: "Dig: 1 × 4, 4 blocks to dig", or "Dig: 5 × 1,
@@ -490,7 +490,7 @@ floor, a dwarf it would trap): the steps before it are ordered, none after
 (`a_stair_stops_at_its_first_step_refused`). As for areas, the unknown reads as the rock it
 looks like: a stair over a hidden cavern is ordered whole, and the steps the cavern opens fail
 when dug. While dragging, once the cursor has left the first block's column, the HUD says what
-the release would order (`TerrierSim.check_stair`, on a copy of the sim): "Stair down: 6 steps,
+the release would order (`TerrierSim.check_stair`, ordering nothing): "Stair down: 6 steps,
 to level 4", or "Stair down: 2 of 6 steps, to level 6; stair stops: open air at level 5" (the
 level a stair goes to: its last ramp's for a stair down, the one over it for a stair up). On
 the map each step shows its `▼` or `▲`, dark on the orders' orange, with a small `-1`, `-2`
@@ -586,6 +586,7 @@ godot --path godot --rendering-method forward_plus -- --bench-matrix  # same und
 godot --path godot -- --bench-levels   # the same path with the level cut on, one level lower each turn
 godot --path godot -- --bench-layout   # ~40 s, camera still: old 3D, old map, map + 3D (small inset, split, levers)
 godot --path godot -- --bench-layout --dwarves=50
+godot --path godot -- --bench-busy --dwarves=50 --world=256  # ~35 s: a colony digging, felling, hauling; CPU ms per frame
 ```
 
 Map-first layout (`--bench-layout`, 16 Dec 2026, under xvfb: llvmpipe, debug build, a loaded

@@ -11,6 +11,7 @@ mod lively;
 mod mesher;
 mod palette;
 mod slice;
+mod tiles;
 mod tool;
 mod view2d;
 mod view3d;

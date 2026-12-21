@@ -81,6 +81,42 @@ func fail(reason: String) -> bool:
 	return false
 
 
+## The crowns main.gd thins (_thin_crowns: kept from frame to frame, looked up square by square)
+## are those a fresh look finds: every standing tree against every dwarf in sight, item and order
+## (_crown_hides), from the view's direction now. With the 3D view drawn, the camera still. Fails
+## and returns false when they differ.
+func crowns_agree(where: String) -> bool:
+	main._refresh_items()
+	main._thin_crowns()
+	var toward: Vector3 = main.camera.global_basis.z
+	var ahead: Vector2 = Vector2(toward.x, toward.z).normalized() * main.CROWN_AHEAD
+	var up_across: Vector3 = Vector3.UP - toward * toward.y
+	var points: Array[Vector3] = []
+	for kind in ["stone", "log", "ration"]:
+		for p in main.sim.item_pebbles(kind):
+			points.append(p + Vector3.UP * 0.1)
+	for marker in main._markers.values():
+		points.append(Vector3(marker.get_meta("block")) + Vector3.ONE * 0.5)
+	for view in main.dwarves:
+		if view.visible:
+			points.append(view.position + Vector3.UP * (main.DWARF_LOOK as float))
+	var want := {}
+	for cell: Vector3i in main._tree_props:
+		var prop: Node3D = main._tree_props[cell]
+		for p in points:
+			var window := Rect2i(main._crown_columns(p, ahead) as Vector2i, Vector2i(9, 9))
+			if window.has_point(Vector2i(cell.x, cell.z)) and main._crown_hides(prop, p, toward, up_across):
+				want[prop] = true
+				break
+	var got: Dictionary = main._thinned
+	if want.size() != got.size() or not want.keys().all(func(k): return got.has(k)):
+		return fail("%s: %d crowns thinned, a fresh look at every tree finds %d" % [where,
+			got.size(), want.size()])
+	print("crowns_agree %s: %d thinned, %d points, %d trees" % [where, got.size(), points.size(),
+		main._tree_props.size()])
+	return true
+
+
 func click(pos: Vector2) -> void:
 	for pressed in [true, false]:
 		var ev := InputEventMouseButton.new()

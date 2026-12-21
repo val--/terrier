@@ -1,8 +1,9 @@
 //! The 2D view: one horizontal level of the world as a Dwarf Fortress-style character map. The
 //! glyph table (`slice::glyph`) decides each cell's character and colours; this is its painter.
-//! The terrain layer (blocks, trees, boulders, the stockpile's cells) is a canvas item kept
-//! between frames and repainted only when the level, the blocks or the stockpile change; queued
-//! orders, items, dwarves and the hover are drawn over it every frame. Reads the shared `TerrierSim`, including the level it shows
+//! The terrain layer (blocks, trees, boulders, the stockpile's cells) is kept between frames, in
+//! tiles (`tiles`): a tile is repainted only when a change of the blocks or the stockpile can show
+//! in it, all of them when the level changes; queued orders, items, dwarves and the hover are
+//! drawn over it every frame. Reads the shared `TerrierSim`, including the level it shows
 //! (`TerrierSim.view_level`, shared with the 3D cutaway).
 //! In the lively look (`lively`, on by default; F6 in main.gd) dwarves glide, hop and squash, dig
 //! hits spark, a found cavern shows in a wave (lively.rs keeps that state), and bright things
@@ -73,12 +74,18 @@ pub struct TerrierSlice {
     /// The map's monospace font (godot/fonts/, DejaVu Sans Mono).
     #[export]
     font: OnEditor<Gd<Font>>,
-    /// The terrain layer: a canvas item drawn behind this node's own drawing.
+    /// The terrain layer: a canvas item drawn behind this node's own drawing, with the cells'
+    /// backgrounds, and one child canvas item per tile with its glyphs.
     terrain: Rid,
-    /// The cells' backgrounds, one pixel per cell, drawn stretched without filtering.
+    tile_items: Vec<Rid>,
+    /// The cells' backgrounds, one pixel per cell (`rgba`, row by row), drawn stretched without
+    /// filtering.
     backgrounds: Option<Gd<CanvasTexture>>,
-    /// (level, world version) the terrain layer shows.
-    painted: Option<(i32, u64)>,
+    rgba: Vec<u8>,
+    /// The level the terrain layer shows, and the stamp (`TerrierSim::tile_stamps`) of each tile
+    /// as painted.
+    painted_level: Option<i32>,
+    painted: Vec<u64>,
     /// The hovered cell, its colour, and whether a ramp tool previews its ramp there.
     highlight: Option<(Vector2i, Color, bool)>,
     /// A drag under way: the rectangle between two cells, and its (fill, edge) colours.
@@ -128,8 +135,11 @@ impl INode2D for TerrierSlice {
             sim: OnEditor::default(),
             font: OnEditor::default(),
             terrain: Rid::Invalid,
+            tile_items: Vec::new(),
             backgrounds: None,
-            painted: None,
+            rgba: Vec::new(),
+            painted_level: None,
+            painted: Vec::new(),
             highlight: None,
             area: None,
             stair: None,
@@ -405,7 +415,11 @@ impl INode2D for TerrierSlice {
 
 impl Drop for TerrierSlice {
     fn drop(&mut self) {
-        for rid in [self.terrain, self.glow, self.crt] {
+        for &rid in self
+            .tile_items
+            .iter()
+            .chain(&[self.terrain, self.glow, self.crt])
+        {
             if rid.is_valid() {
                 RenderingServer::singleton().free_rid(rid);
             }
@@ -759,73 +773,104 @@ impl TerrierSlice {
         self.lit = !glows.is_empty() || crt;
     }
 
+    /// Repaints the tiles of the terrain layer whose stamp moved since they were painted, every
+    /// tile on another level or a new world.
     fn repaint_if_stale(&mut self) {
         let sim = self.sim.clone();
         let bridge = sim.bind();
         let level = bridge.view_level();
-        let state = (level, bridge.world_version());
-        if self.painted == Some(state) {
+        let stamps = bridge.tile_stamps();
+        let world = bridge.sim().world();
+        let size = world.size();
+        let cells = (size.x * size.z) as usize;
+        let whole = self.painted_level != Some(level)
+            || self.painted.len() != stamps.stamps().len()
+            || self.known_cells.len() != cells;
+        let stale: Vec<usize> = (0..stamps.stamps().len())
+            .filter(|&i| whole || self.painted[i] != stamps.stamps()[i])
+            .collect();
+        if stale.is_empty() {
             return;
         }
         let start = Instant::now();
-        let world = bridge.sim().world();
-        let size = world.size();
-        let stockpile = bridge.sim().stockpile().map(|(c, _)| c);
-        let glyphs = slice::paint(world, bridge.sim().known(), level, stockpile);
-        let rgba: Vec<u8> = glyphs
-            .iter()
-            .flat_map(|g| [g.bg[0], g.bg[1], g.bg[2], 255])
-            .collect();
+        let mut rs = RenderingServer::singleton();
+        let resized = self.rgba.len() != cells * 4;
+        if whole {
+            self.rgba.resize(cells * 4, 0);
+            self.known_cells = vec![false; cells];
+            self.painted = vec![0; stale.len()];
+            while self.tile_items.len() < stale.len() {
+                let item = rs.canvas_item_create();
+                rs.canvas_item_set_parent(item, self.terrain);
+                self.tile_items.push(item);
+            }
+            for item in self.tile_items.drain(stale.len()..) {
+                rs.free_rid(item);
+            }
+        }
+        // A cavern just found: the cells shown for the first time on this level show in a wave.
+        let cavern = self.cavern_at.take().filter(|_| !whole);
+        let mut revealed = Vec::new();
+        let stockpile: Vec<Pos> = bridge.sim().stockpile().map(|(c, _)| c).collect();
+        let font = self.font.clone();
+        let origin = glyph_origin(&font);
+        for &i in &stale {
+            let area = stamps.area(i);
+            let glyphs = slice::paint(
+                world,
+                bridge.sim().known(),
+                level,
+                stockpile.iter().copied(),
+                area,
+            );
+            let item = self.tile_items[i];
+            rs.canvas_item_clear(item);
+            for ((x, z), g) in area.columns().zip(glyphs) {
+                let at = (z * size.x + x) as usize;
+                self.rgba[at * 4..at * 4 + 4].copy_from_slice(&[g.bg[0], g.bg[1], g.bg[2], 255]);
+                let shown = g.ch != ' ';
+                if shown && !self.known_cells[at] {
+                    revealed.push([x, z]);
+                }
+                self.known_cells[at] = shown;
+                draw_glyph(item, &font, origin, x, z, g);
+            }
+            self.painted[i] = stamps.stamps()[i];
+        }
+        if let Some(origin) = cavern {
+            revealed.sort_by_key(|c| (c[1], c[0])); // row by row, as the map
+            self.fx.reveal(origin, &revealed);
+        }
         let image = Image::create_from_data(
             size.x,
             size.z,
             false,
             Format::RGBA8,
-            &PackedByteArray::from(rgba),
+            &PackedByteArray::from(self.rgba.as_slice()),
         )
         .expect("background image from matching size and format");
-        // A cavern just found: the cells shown for the first time on this level show in a wave.
-        let shown: Vec<bool> = glyphs.iter().map(|g| g.ch != ' ').collect();
-        if let Some(origin) = self.cavern_at.take()
-            && self.painted.map(|(l, _)| l) == Some(level)
-            && shown.len() == self.known_cells.len()
-        {
-            let cells: Vec<[i32; 2]> = (0..shown.len())
-                .filter(|&i| shown[i] && !self.known_cells[i])
-                .map(|i| [i as i32 % size.x, i as i32 / size.x])
-                .collect();
-            self.fx.reveal(origin, &cells);
-        }
-        self.known_cells = shown;
         let backgrounds = self.backgrounds.get_or_insert_with(|| {
             let mut t = CanvasTexture::new_gd();
             t.set_texture_filter(TextureFilter::NEAREST);
             t
         });
         match backgrounds.get_diffuse_texture() {
-            Some(t) => t.cast::<ImageTexture>().update(&image),
-            None => {
-                backgrounds.set_diffuse_texture(ImageTexture::create_from_image(&image).as_ref())
-            }
+            Some(t) if !resized => t.cast::<ImageTexture>().update(&image),
+            _ => backgrounds.set_diffuse_texture(ImageTexture::create_from_image(&image).as_ref()),
         }
-
-        let font = self.font.clone();
-        let origin = glyph_origin(&font);
-        let mut rs = RenderingServer::singleton();
-        rs.canvas_item_clear(self.terrain);
-        let map = Rect2::new(
-            Vector2::ZERO,
-            Vector2::new(size.x as f32 * CELL, size.z as f32 * CELL),
-        );
-        rs.canvas_item_add_texture_rect(self.terrain, map, backgrounds.get_rid());
-        for (i, g) in glyphs.into_iter().enumerate() {
-            let (x, z) = (i as i32 % size.x, i as i32 / size.x);
-            draw_glyph(self.terrain, &font, origin, x, z, g);
+        if whole {
+            rs.canvas_item_clear(self.terrain);
+            let map = Rect2::new(
+                Vector2::ZERO,
+                Vector2::new(size.x as f32 * CELL, size.z as f32 * CELL),
+            );
+            rs.canvas_item_add_texture_rect(self.terrain, map, backgrounds.get_rid());
         }
-        self.painted = Some(state);
+        self.painted_level = Some(level);
         godot_print!(
-            "map_repainted level={} usec={}",
+            "map_repainted level={} tiles={} usec={}",
             level,
+            stale.len(),
             start.elapsed().as_micros()
         );
     }

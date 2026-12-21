@@ -39,6 +39,11 @@ impl DigCheckCache {
         answer
     }
 
+    /// `sim.reaches()`, kept until it may change.
+    pub fn reaches(&mut self, sim: &Sim) -> &[Reach] {
+        self.reaches.get_or_insert_with(|| sim.reaches())
+    }
+
     /// Call after each tick.
     pub fn note_tick(&mut self, report: &TickReport, sim: &Sim) {
         // Taking or releasing a task changes no answer: the checks count every task, reserved

@@ -96,6 +96,11 @@ const CROWN_THIN := 0.6
 const CROWN_REACH := 1.6
 const CROWN_FROM := 0.5
 const DWARF_LOOK := 0.9
+## Crowns stand up towards the camera: the columns looked in for a point's are this far ahead of
+## it along the view.
+const CROWN_AHEAD := 2.5
+## _tree_squares' squares: this many columns a side.
+const TREE_SQUARE := 8
 ## A stockpile cell in 3D: a flat tile of this tint on its floor (the map's quiet mauve, lighter).
 const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.85)
 ## Queued orders in 3D: their markers.
@@ -169,6 +174,10 @@ var view_2d := false
 ## pick last frame, for the F3 readout and --bench.
 var sim_usec := 0
 var hover_usec := 0
+## The whole of _process and its crown thinning (_thin_crowns, 0 when the 3D view is not drawn)
+## last frame, for --bench-busy.
+var process_usec := 0
+var crowns_usec := 0
 var _refused_flash := 0.0
 ## The props' depth fade overlays, by depth (_fade_overlay).
 var _fades: Array[StandardMaterial3D] = []
@@ -177,13 +186,17 @@ var _marker_wedge: PrismMesh
 var _fell_marker: BoxMesh
 ## The standing trees' props, by their cell.
 var _tree_props := {}
-## The standing trees' props by column (x, z), for _thin_crowns.
-var _tree_columns := {}
+## The standing trees' props by square of TREE_SQUARE x TREE_SQUARE columns, each as [its column
+## (x, z), the prop], for _thin_crowns.
+var _tree_squares := {}
 ## The crowns thinned (_thin_crowns), those hiding an item or an order, and what that was found
 ## for: [items key, the view's direction]; emptied when the orders or the trees change.
 var _thinned := {}
 var _thin_static := {}
 var _thin_key := []
+## Per dwarf view, the crowns hiding him and what that was found for: [the point looked at, the
+## view's direction, the crowns]; emptied when the trees change.
+var _thin_dwarves := {}
 ## Cells whose logs wait for their tree's fall to end before they show (_fell_prop).
 var _falling := {}
 ## A queued ramp order's wedge: the markers' orange, seen through the block it is carved from
@@ -290,7 +303,8 @@ func _ready() -> void:
 			node.set_meta("variant", o.variant)
 			var cell := Vector3i(o.position.floor())
 			_tree_props[cell] = node
-			_tree_columns[Vector2i(cell.x, cell.z)] = _tree_columns.get(Vector2i(cell.x, cell.z), []) + [node]
+			var square := Vector2i(cell.x, cell.z) / TREE_SQUARE
+			_tree_squares[square] = _tree_squares.get(square, []) + [[Vector2i(cell.x, cell.z), node]]
 		i += 1
 	# The view opens on the world's centre, moved on a larger world (--world) just enough for the
 	# map to show the first dwarf at least START_MARGIN cells inside its edges.
@@ -441,10 +455,11 @@ func _ready() -> void:
 			var bench: Node = load("res://bench.gd").new()
 			bench.matrix = arg == "--bench-matrix"
 			add_child(bench)
-		elif arg == "--bench-levels" or arg == "--bench-layout":
+		elif arg == "--bench-levels" or arg == "--bench-layout" or arg == "--bench-busy":
 			var bench: Node = load("res://bench.gd").new()
 			bench.levels = arg == "--bench-levels"
 			bench.layout = arg == "--bench-layout"
+			bench.busy = arg == "--bench-busy"
 			add_child(bench)
 		elif arg.begins_with("--shots="):
 			var shots: Node = load("res://debug_shots.gd").new()
@@ -461,6 +476,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	var start := Time.get_ticks_usec()
+	var frame_start := start
 	var events := sim.advance(delta)
 	if _level_cut() and rig.follow != null and sim.dwarf_cell(0).y != sim.view_level():
 		sim.set_view_level(sim.dwarf_cell(0).y)  # follow mode: the cut follows the dwarf
@@ -522,7 +538,11 @@ func _process(delta: float) -> void:
 			if _carried[view.index].mesh != held:
 				_carried[view.index].mesh = held
 			_carried_logs[view.index].visible = carrying == "log"
+		start = Time.get_ticks_usec()
 		_thin_crowns()
+		crowns_usec = Time.get_ticks_usec() - start
+	else:
+		crowns_usec = 0
 	start = Time.get_ticks_usec()
 	_update_hover(get_viewport().get_mouse_position())
 	hover_usec = Time.get_ticks_usec() - start
@@ -548,6 +568,7 @@ func _process(delta: float) -> void:
 	_update_gauge()
 	_refused_flash = maxf(0.0, _refused_flash - delta)
 	message.modulate.a = maxf(0.0, message.modulate.a - delta * 0.4)
+	process_usec = Time.get_ticks_usec() - frame_start
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -639,6 +660,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func add_dwarf_views() -> void:
 	while dwarves.size() > sim.dwarf_count():
 		var gone: DwarfView = dwarves.pop_back()
+		_thin_dwarves.erase(gone)
 		_carried.pop_back()
 		_carried_logs.pop_back()
 		for node in get_children():
@@ -1489,8 +1511,10 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 		push_error("no tree prop at %s to fell" % at)
 		return
 	_tree_props.erase(at)
-	_tree_columns[Vector2i(at.x, at.z)].erase(prop)
+	var column := Vector2i(at.x, at.z)
+	_tree_squares[column / TREE_SQUARE].erase([column, prop])
 	_thin_key = []
+	_thin_dwarves.clear()
 	prop.set_meta("felled", true)
 	var away := Vector3.BACK
 	var effects: DigFeel = null
@@ -1531,7 +1555,7 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 
 ## Thins the crowns between the camera and a dwarf, an item or an order (CROWN_THIN), and draws
 ## the others whole; those hiding items or orders are found again only when these or the view's
-## turn change, those hiding dwarves each frame.
+## turn change, those hiding a dwarf when he moves or the view turns.
 func _thin_crowns() -> void:
 	var toward := camera.global_basis.z
 	var key := [_items_key, toward.snapped(Vector3.ONE * 0.01)]
@@ -1543,8 +1567,16 @@ func _thin_crowns() -> void:
 		for marker in _markers.values():
 			points.append(Vector3(marker.get_meta("block")) + Vector3.ONE * 0.5)
 		_thin_static = _crowns_hiding(points, toward)
-	var thin := _crowns_hiding(dwarves.filter(func(v: DwarfView): return v.visible).map(
-		func(v: DwarfView): return v.position + Vector3.UP * DWARF_LOOK), toward)
+	var thin := {}
+	for view in dwarves:
+		if not view.visible:
+			continue
+		var at := view.position + Vector3.UP * DWARF_LOOK
+		var kept: Array = _thin_dwarves.get(view, [])
+		if kept.is_empty() or kept[0] != at or kept[1] != toward:
+			kept = [at, toward, _crowns_hiding([at], toward)]
+			_thin_dwarves[view] = kept
+		thin.merge(kept[2])
 	thin.merge(_thin_static)
 	for prop in _thinned.keys() + thin.keys():
 		if is_instance_valid(prop) and _thinned.has(prop) != thin.has(prop):
@@ -1554,28 +1586,45 @@ func _thin_crowns() -> void:
 
 
 ## The standing trees whose crown hides one of `points` from a camera looking along -`toward`
-## (CROWN_REACH), as keys. A crown is its axis, a segment (CROWN_FROM up to its middle), not its
-## middle alone: a tall crown's low tier overhangs a dwarf by its trunk, its middle far above him.
+## (_crown_hides), as keys: those in the squares of _tree_squares under each point's columns.
 func _crowns_hiding(points: Array, toward: Vector3) -> Dictionary:
 	var out := {}
-	var ahead := Vector2(toward.x, toward.z).normalized() * 2.5  # crowns stand up towards the camera
-	var up_across := Vector3.UP - toward * toward.y  # the axis's direction, across the view
+	var ahead := Vector2(toward.x, toward.z).normalized() * CROWN_AHEAD
+	var up_across := Vector3.UP - toward * toward.y
 	for p: Vector3 in points:
-		var from := Vector2i((Vector2(p.x, p.z) + ahead).floor()) - Vector2i(4, 4)
-		for x in 9:
-			for z in 9:
-				for prop: Node3D in _tree_columns.get(from + Vector2i(x, z), []):
-					var height: float = prop.get_meta("height")
-					var low := CROWN_FROM * height
-					var d: Vector3 = prop.position + Vector3.UP * low - p
-					var across := d - toward * d.dot(toward)
-					# The point of the axis nearest the view line through p, across the view.
-					var s := clampf(-across.dot(up_across) / up_across.length_squared(), 0.0,
-						maxf(height - 1.1 - low, 0.0))
-					var along := (d + Vector3.UP * s).dot(toward)
-					if along > 0.0 and (across + up_across * s).length() < CROWN_REACH:
-						out[prop] = true
+		var from := _crown_columns(p, ahead)
+		var low := Vector2i((Vector2(from) / TREE_SQUARE).floor())
+		var high := Vector2i((Vector2(from + Vector2i(8, 8)) / TREE_SQUARE).floor())
+		for x in range(low.x, high.x + 1):
+			for z in range(low.y, high.y + 1):
+				for entry: Array in _tree_squares.get(Vector2i(x, z), []):
+					var c: Vector2i = entry[0]
+					if c.x >= from.x and c.y >= from.y and c.x < from.x + 9 and c.y < from.y + 9 \
+							and _crown_hides(entry[1], p, toward, up_across):
+						out[entry[1]] = true
 	return out
+
+
+## The first corner of the 9 x 9 columns whose trees' crowns can hide point `p` (they stand up
+## towards the camera: `ahead`, CROWN_AHEAD along the view).
+func _crown_columns(p: Vector3, ahead: Vector2) -> Vector2i:
+	return Vector2i((Vector2(p.x, p.z) + ahead).floor()) - Vector2i(4, 4)
+
+
+## Whether the crown of the tree `prop` hides `p` from a camera looking along -`toward`
+## (CROWN_REACH; `up_across`, the crown's axis across the view). A crown is its axis, a segment
+## (CROWN_FROM up to its middle), not its middle alone: a tall crown's low tier overhangs a dwarf
+## by its trunk, its middle far above him.
+func _crown_hides(prop: Node3D, p: Vector3, toward: Vector3, up_across: Vector3) -> bool:
+	var height: float = prop.get_meta("height")
+	var low := CROWN_FROM * height
+	var d: Vector3 = prop.position + Vector3.UP * low - p
+	var across := d - toward * d.dot(toward)
+	# The point of the axis nearest the view line through p, across the view.
+	var s := clampf(-across.dot(up_across) / up_across.length_squared(), 0.0,
+		maxf(height - 1.1 - low, 0.0))
+	var along := (d + Vector3.UP * s).dot(toward)
+	return along > 0.0 and (across + up_across * s).length() < CROWN_REACH
 
 
 ## The pebbles, sacks and logs of the items on the ground and the stockpile's tiles, rebuilt when the items, the
