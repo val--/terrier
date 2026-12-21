@@ -601,8 +601,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_PAGEDOWN, KEY_G:
 				step_level(-1)
 			KEY_V when not event.echo and view_2d and map_first:
+				var cancelled := cancel_drag("")
 				set_inset((inset_size + 1) % 3)
-				_say("3D view: %s" % ["hidden", "small inset", "split, half and half"][inset_size], true)
+				_say(_noting_cancel("3D view: %s" % ["hidden", "small inset", "split, half and half"][inset_size],
+					cancelled), true)
 			KEY_K when not event.echo and view_2d:
 				legend_on = not legend_on
 				_layout_hud()
@@ -872,10 +874,11 @@ func _level_cut() -> bool:
 ## Level mode in 3D: the world cut at the shared level, or the whole world. The view glides to
 ## the level's height.
 func set_level_cut(on: bool) -> void:
-	cancel_drag()
+	var cancelled := cancel_drag("")
 	world.set_level_mode(on)
 	level_label.visible = view_2d or on
-	_say("Level %d (%s: whole world)" % [sim.view_level(), _key_label(KEY_L)] if on else "Whole world", true)
+	_say(_noting_cancel("Level %d (%s: whole world)" % [sim.view_level(), _key_label(KEY_L)] if on
+		else "Whole world", cancelled), true)
 	_on_level_changed()
 
 
@@ -1010,13 +1013,13 @@ func _update_gauge() -> void:
 ## One level up or down, in both views. In 3D, the first press out of the whole world only turns
 ## the cut on, at the current level; a manual change stops follow mode (as panning does).
 func step_level(delta: int) -> void:
-	cancel_drag()
 	if not view_2d and not world.level_mode():
-		set_level_cut(true)
+		set_level_cut(true)  # drops the drag under way, saying so
 		return
+	var cancelled := cancel_drag()
 	if not view_2d and rig.follow != null:
 		rig.follow = null
-		_say("Follow dwarf: off (the level was changed)", true)
+		_say(_noting_cancel("Follow dwarf: off (the level was changed)", cancelled), true)
 	sim.set_view_level(sim.view_level() + delta)
 	_on_level_changed()
 
@@ -1095,7 +1098,7 @@ func set_tool(index: int) -> void:
 	sim.set_tool(index)
 	var cancelled := cancel_drag("")
 	_update_tool_hud()
-	_say("Tool: %s%s" % [_tool_name(sim.tool()), " (drag cancelled)" if cancelled else ""], true)
+	_say(_noting_cancel("Tool: %s" % _tool_name(sim.tool()), cancelled), true)
 
 
 ## R: a ramp tool's ramp on the hovered block turns to the next direction the sim accepts there;
@@ -1145,10 +1148,10 @@ func start_drag(screen_pos: Vector2) -> void:
 
 
 ## Drops the drag under way, with no order: its previews go, the HUD's readout of it gives way to
-## `why` ("" says nothing). The one place a drag is cancelled, called by whatever changes the frame
-## its rectangle is laid in: the view (Tab), the 3D view's state (V), the level (PgUp/PgDn, T/G,
-## E/Q on the map), the level cut (L), the tool (1 to 8); and a drag released over the 3D view.
-## Whether there was one.
+## `why` ("" says nothing: the caller says what it did, _noting_cancel). The one place a drag is
+## cancelled, called by whatever changes the frame its rectangle is laid in: the view (Tab), the 3D
+## view's state (V), the level (PgUp/PgDn, T/G, E/Q on the map), the level cut (L), the tool (1 to
+## 8); and a drag released over the 3D view or the HUD. Whether there was one.
 func cancel_drag(why := "Drag cancelled") -> bool:
 	if _drag.is_empty():
 		return false
@@ -1159,11 +1162,20 @@ func cancel_drag(why := "Drag cancelled") -> bool:
 	return true
 
 
+## `text` for the HUD, saying a drag was cancelled too (`cancelled`, from cancel_drag("")).
+func _noting_cancel(text: String, cancelled: bool) -> String:
+	return text + (" (drag cancelled)" if cancelled else "")
+
+
 ## The drag ends over a screen position (where it started when nothing is there). The stockpile
 ## tool lays out or takes out the rectangle between (TerrierSim.stockpile). A dig tool gives its
 ## order over it (TerrierSim.order_area), the stair tool a stair along it (TerrierSim.order_stair),
 ## or, ending on the block it started on, the click's order there (order_dig_at, as pressed).
+## Released over the HUD (the tool bar, the help), it is dropped, as over the 3D view.
 func end_drag(screen_pos: Vector2) -> void:
+	if get_viewport().gui_get_hovered_control():
+		cancel_drag("Drag dropped over the HUD")
+		return
 	_update_hover(screen_pos)
 	var from: Vector3i = _drag.block
 	var to := _drag_end(screen_pos)

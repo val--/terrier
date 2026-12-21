@@ -177,6 +177,40 @@ fn spawn_cells_are_distinct() {
     }
 }
 
+/// A dwarf stepping aside keeps his walk as a wander, up to `ROOM_MOVES` (12) moves, longer
+/// than a wander's own (6): a game saved on any tick of it loads, and saves to the same bytes.
+/// Nine dwarves in the first nine cells of a dead-end corridor; a dig down under the first, so
+/// the second makes room for its digger, and the nearest free cell is eight moves on.
+#[test]
+fn a_game_saved_while_a_dwarf_steps_aside_on_a_long_walk_loads() {
+    let mut world = rock_world(Pos::new(16, 8, 3), 4);
+    for x in 0..16 {
+        world.set(Pos::new(x, 3, 1), BlockKind::Air);
+        world.set(Pos::new(x, 4, 1), BlockKind::Air);
+    }
+    let spawns: Vec<Pos> = (0..9).map(|x| Pos::new(x, 3, 1)).collect();
+    let mut sim = Sim::with_world(1, world, &spawns);
+    sim.order(Pos::new(0, 2, 1), OrderKind::DigDown).unwrap();
+    let mut long_walk = false;
+    for _ in 0..20 {
+        sim.tick();
+        long_walk |= (sim.dwarves().iter())
+            .any(|d| d.pastime() == Some(Pastime::Wander) && d.stop().x - d.pos.x > 6);
+        let json = sim.save_json();
+        let loaded = Sim::load_json(&json).unwrap_or_else(|e| {
+            panic!(
+                "tick {}: the game's own save does not load: {e}",
+                sim.tick_count()
+            )
+        });
+        assert_eq!(loaded.save_json(), json, "tick {}", sim.tick_count());
+    }
+    assert!(
+        long_walk,
+        "a dwarf stepped aside on a walk of more than 6 moves"
+    );
+}
+
 #[test]
 #[should_panic(expected = "two dwarves spawn on one cell")]
 fn two_spawns_on_one_cell_are_refused() {

@@ -1,6 +1,7 @@
 //! Scenario tests: whole games run headless while `Watch` checks the dwarves' invariants every
 //! tick (see its doc). Each game is also saved and loaded halfway, and the loaded copy must end
-//! in the same state as the game played straight through. A failure prints the levels involved
+//! in the same state as the game played straight through; `Watch` reloads its save every few
+//! ticks too. A failure prints the levels involved
 //! as text, with the 2D map's signs (`level_text`).
 //!
 //! The long variants are ignored: `cargo test --release -p terrier-sim --test scenarios --
@@ -158,6 +159,9 @@ const SWAP_MOVES: usize = 8;
 const RELEASES_MAX: u32 = 5;
 /// The trap rule's check (one flood fill) runs this often while blocks change, and at the end.
 const TRAP_EVERY: u64 = 100;
+/// The save is loaded back this often: the shortest move, so any state that lasts a move is
+/// saved at least once. Every tick costs some 50 s more on this file, this some 10 s.
+const RELOAD_EVERY: u64 = FAST_STEP_TICKS as u64;
 /// The longest each free-time pastime may last, in ticks, from free_time.rs's constants: a rest
 /// and a chat at most 80 ticks; a wander at most 6 moves (a 20-tick climb each), then a pause of
 /// at most 50 ticks; a join at most 6 moves and the tick the chat starts.
@@ -356,6 +360,8 @@ fn item_to_haul(sim: &Sim) -> Option<(Pos, Pos)> {
 ///   or carried; each loose one on known flat floor (not a ramp, not in a block or the air), off
 ///   the stockpile, one kind of item a cell, loose or stacked; stockpile cells on known flat floor, stacks of 1 to `STACK_MAX` of
 ///   one kind; hauls counting on no item or stack place twice, and only on stockpile cells.
+/// - Saves: every `RELOAD_EVERY` ticks, the game's save loads as the same game, which saves to
+///   the same bytes.
 struct Watch {
     name: String,
     tracks: Vec<Track>,
@@ -504,6 +510,20 @@ impl Watch {
         if self.changed && now >= self.trap_checked + TRAP_EVERY {
             self.trap_rule(sim);
             (self.changed, self.trap_checked) = (false, now);
+        }
+        if now.is_multiple_of(RELOAD_EVERY) {
+            self.reloads(sim);
+        }
+    }
+
+    /// The game saved on this tick loads as the same game, which saves to the same bytes: the
+    /// load checks accept every state the sim makes.
+    fn reloads(&self, sim: &Sim) {
+        let json = sim.save_json();
+        let loaded = (Sim::load_json(&json))
+            .unwrap_or_else(|e| self.fail(sim, &[], format!("the save does not load: {e}")));
+        if loaded != *sim || loaded.save_json() != json {
+            self.fail(sim, &[], "the loaded save is another game".to_owned());
         }
     }
 
@@ -1646,6 +1666,35 @@ fn corridor(seed: u64, dwarves: usize) -> Outcome {
 #[test]
 fn dwarves_cross_in_a_one_cell_corridor() {
     each(&[1, 2], &[2, 6, 12], corridor);
+}
+
+/// Nine dwarves in the first nine cells of a dead-end corridor, one cell wide, and a dig down
+/// under the first: his neighbour makes room for the digger, and the nearest free cell is eight
+/// moves on, a longer walk than free time's own (stepping aside, `ROOM_MOVES`).
+fn crowded_dead_end(seed: u64, dwarves: usize) -> Outcome {
+    let mut world = rock_world(Pos::new(16, 8, 3), 4);
+    for x in 0..16 {
+        world.set(Pos::new(x, 3, 1), BlockKind::Air);
+        world.set(Pos::new(x, 4, 1), BlockKind::Air);
+    }
+    let all: Vec<Pos> = (0..dwarves as i32).map(|x| Pos::new(x, 3, 1)).collect();
+    let out = play(Scenario {
+        name: format!("crowded dead end, seed {seed}, {dwarves} dwarves"),
+        sim: Sim::with_world(seed, world, &all),
+        orders: &|sim, t| match t {
+            0 => vec![sim.order(Pos::new(0, 2, 1), OrderKind::DigDown).unwrap()],
+            _ => Vec::new(),
+        },
+        ticks: 200,
+        drain: 2000,
+    });
+    assert_eq!(out.completed, out.given, "the dig down done");
+    out
+}
+
+#[test]
+fn a_crowd_in_a_dead_end_makes_room_for_a_dig() {
+    each(&[1, 2], &[9], crowded_dead_end);
 }
 
 /// A staircase of ramps down `DEPTH` levels, each ordered when the one before is carved, then

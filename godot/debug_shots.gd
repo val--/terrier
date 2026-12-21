@@ -31,7 +31,9 @@ extends Node
 ## carried; in no other run); with `--pace-only`, only pace.gd (57, a hurried walk beside an
 ## amble; in no other run); with `--stair-only`, only stair.gd (58 to 61, stairs dragged with the
 ## stair tool, dug and walked; in no other run); with `--spiral-only`, only spiral.gd (62 and
-## 63, a spiral stair dragged with the spiral tool, dug and walked; in no other run). Every scenario but needs.gd runs with needs off (`set_needs`: no
+## 63, a spiral stair dragged with the spiral tool, dug and walked; in no other run); with
+## `--drag-guard-only`, only drag_guard.gd (64, a drag under way dropped by Tab, V, a level change,
+## a tool change or a release over the HUD; in no other run). Every scenario but needs.gd runs with needs off (`set_needs`: no
 ## food, nobody eats or sleeps), the world it was made for. Every scenario before map_first.gd
 ## runs in the old layout (main.gd starts the shots there).
 ## Before all of them, on the untouched world, the readability of the level cut in each cut style
@@ -135,6 +137,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/stair.gd")]
 	if "--spiral-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/spiral.gd")]
+	if "--drag-guard-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/drag_guard.gd")]
 	main.sim.set_free_time(false)
 	# Needs off, for this game and every new one: no food stock, nobody stops to eat or sleep,
 	# the world every scenario but needs.gd (which turns them back on) was made for.

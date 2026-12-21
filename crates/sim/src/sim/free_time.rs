@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+use super::stops::ROOM_MOVES;
 use super::{Dwarf, DwarfId, Errand, Event, Sim, TickReport};
 use crate::path::{MoveKind, move_between, moves};
 use crate::world::{Dir, Pos, World};
@@ -38,6 +39,13 @@ const PASTIMES: [(Kind, u32); 4] = [
 ];
 /// A wander or a join walks this many moves at most.
 const WANDER_STEPS: i32 = 6;
+/// The longest walk free time holds, from each walk it is given: a wander or a join
+/// (`WANDER_STEPS`), or a walk off a held cell, kept as a wander (`stops::ROOM_MOVES`).
+/// `check_save` accepts a saved walk up to it.
+const LONGEST_WALK: usize = {
+    let (wander, room) = (WANDER_STEPS as usize, ROOM_MOVES as usize);
+    if wander > room { wander } else { room }
+};
 /// A wander ends within this many cells (on each axis) of another dwarf, or of the colony's
 /// start for a dwarf alone; from farther, it ends closer.
 const GROUP_RADIUS: i32 = 8;
@@ -574,7 +582,7 @@ pub(super) fn check_save(sim: &Sim) -> Result<(), &'static str> {
         // Durations count down to 1, from at most their range's top.
         let in_range = |n: u32, (_, high): (u32, u32)| (1..=high).contains(&n);
         let path_ok = |path: &VecDeque<Pos>| {
-            path.len() <= WANDER_STEPS as usize && path.iter().all(|&p| world.in_bounds(p))
+            path.len() <= LONGEST_WALK && path.iter().all(|&p| world.in_bounds(p))
         };
         let partner_ok = |with: DwarfId| with.0 < count && with != d.id;
         let ok = match doing {

@@ -18,7 +18,9 @@ use crate::path::{MoveKind, moves};
 use crate::world::Pos;
 
 /// How far, in moves, a dwarf stepping aside looks for a free cell when no neighbour is free.
-const ROOM_MOVES: u32 = 12;
+/// His walk is kept as a wander (`go_to_room`), so it bounds a saved one too
+/// (`free_time::LONGEST_WALK`).
+pub(super) const ROOM_MOVES: u32 = 12;
 
 /// The cells each dwarf holds, indexed by cell: a lookup costs a search in a sorted set, not a
 /// scan of every dwarf. Derived from the dwarves: built on the first tick of a new or loaded

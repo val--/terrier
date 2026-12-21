@@ -456,7 +456,10 @@ nothing to dig here". Like the count on release, it reads the unknown as the roc
 The HUD says how many blocks were ordered, "of" how many when some were skipped, or, when none
 could be, "Can't dig:" and the first block's reason. A release on the block pressed is a click:
 the order there, as before. There is no cancel: a drag over queued blocks skips them, as a click
-on one refuses it ("already ordered"). The ramp tools stay click only: each ramp has its own
+on one refuses it ("already ordered"). A drag under way is dropped, with no order, when the view
+(Tab), the 3D view's state (V), the level, the level cut or the tool changes, or when it is
+released over the HUD or the map-first 3D view; the HUD says so ("Drag cancelled", "Drag dropped
+over the HUD"). The ramp tools stay click only: each ramp has its own
 direction. Fell's drag takes the trees the map shows in the rectangle's columns at the shown
 level (on it or below it, as their `♣` or trunk `○` is drawn), whatever their height; one no dwarf can reach is
 skipped, and the HUD counts trees: "Fell: 4 × 3, 5 trees to fell", "Fell: 2 × 2, nothing to fell
@@ -942,7 +945,10 @@ mountain previewed on the map and in 3D, the stair down previewed on the map, qu
 done, the level cut at its bottom and top, then the dwarf walking up it. The spiral tool's are
 `shots/spiral.gd` (`62*.png`, `63*.png`, `--spiral-only`, in no other run): a spiral down
 previewed on the map and in 3D, queued, done (the level cut at its bottom and middle, the map at
-its middle), then the dwarf walking up it.
+its middle), then the dwarf walking up it. The drag guard is `shots/drag_guard.gd` (`64*.png`,
+`--drag-guard-only`, in no other run): a map drag under way, then Tab (and a release in 3D), V, a
+level down, tool 2, a release over the tool bar and over the help; each fails unless the drag is
+gone, no block was ordered, no `SCRIPT ERROR` was printed and the HUD says the drag was dropped.
 
 Dwarves never stop on one cell (see "Rules in this version"), but they walk through each other.
 When two or more share a cell, pass through the same cell or swap two cells, each is drawn about

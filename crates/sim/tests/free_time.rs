@@ -441,9 +441,9 @@ fn load_rejects_bad_free_time() {
             s["dwarves"][1]["doing"] = serde_json::json!({"Rest": {"left": 0}});
             s["dwarves"][0]["doing"] = serde_json::Value::Null;
         }),
-        ("a walk longer than a wander", &|s| {
+        ("a walk longer than any free-time walk", &|s| {
             s["dwarves"][1]["doing"] =
-                serde_json::json!({"Wander": {"path": path(12), "pause": 5}});
+                serde_json::json!({"Wander": {"path": path(13), "pause": 5}});
             s["dwarves"][0]["doing"] = serde_json::Value::Null;
         }),
         ("a join off the world", &|s| {
