@@ -402,6 +402,12 @@ func _process(delta: float) -> void:
 	elif _activity.begins_with("climb"):
 		_place_climb(-delta)
 	_player.advance(delta)
+	if _activity.begins_with("climb") and not _player.is_playing():
+		# A frame at least as long as the climb (a stall: the sim runs at most 8 ticks of it) ran
+		# the clip, which does not loop, to its end, and that stops it: on again where the move is.
+		_player.play(_activity, 0.0, _climb_rate())
+		_place_climb(0.0)
+		_player.advance(0.0)
 	if _pickaxe_hide_in >= 0.0:
 		_pickaxe_hide_in -= delta
 		if _pickaxe_hide_in < 0.0 and _activity != "digging":

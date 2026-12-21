@@ -69,18 +69,13 @@ func _carry() -> bool:
 	if not laid.ok:
 		Engine.time_scale = 1.0
 		return kit.fail("carry/ring shots: no stockpile: %s" % laid.text)
-	var who := -1
-	start = Time.get_ticks_msec()
-	while who < 0:
-		for i in main.sim.dwarf_count():
-			if main.sim.dwarf_carrying(i) == "stone":
-				who = i
-		if Time.get_ticks_msec() - start > 30000:
-			Engine.time_scale = 1.0
-			return kit.fail("carry/ring shots: nobody carried the stone in 30 s")
-		await kit.node.get_tree().process_frame
-	await kit.seconds(0.3)  # a step or two on his way
-	Engine.time_scale = 0.0
+	# Run by hand (time stopped) to the pickup, then a step or two on his way: no frame runs past
+	# the carry.
+	if not await kit.step_until(func(): return _carrier() >= 0, 120.0):
+		Engine.time_scale = 1.0
+		return kit.fail("carry/ring shots: nobody carried the stone in 120 game seconds")
+	var who := _carrier()
+	await kit.step_for(0.3)
 	if main.sim.dwarf_carrying(who) != "stone":
 		Engine.time_scale = 1.0
 		return kit.fail("carry/ring shots: the stone was put down within 0.3 s")
@@ -107,3 +102,11 @@ func _carry() -> bool:
 func _frames(n: int) -> void:
 	for i in n:
 		await kit.node.get_tree().process_frame
+
+
+## The first dwarf carrying a stone, or -1.
+func _carrier() -> int:
+	for i in main.sim.dwarf_count():
+		if main.sim.dwarf_carrying(i) == "stone":
+			return i
+	return -1

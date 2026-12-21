@@ -125,16 +125,12 @@ func _stockpile() -> bool:
 ## lies in the stockpile, its stacks on the map and in 3D.
 func _haul() -> bool:
 	await kit.park_mouse()
-	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
-	while main.sim.dwarf_carrying(0).is_empty():
-		if Time.get_ticks_msec() - start > 30000:
-			Engine.time_scale = 1.0
-			return kit.fail("item shots: the dwarf carried nothing in 30 s")
-		await kit.node.get_tree().process_frame
-	# A few steps on his way, so the stone shows away from where it lay.
-	await kit.seconds(1.2)
-	Engine.time_scale = 0.0
+	# Run by hand (time stopped) to the pickup, then a few steps on his way, so the stone shows
+	# away from where it lay: no frame runs past the carry.
+	if not await kit.step_until(func(): return not main.sim.dwarf_carrying(0).is_empty(), 120.0):
+		Engine.time_scale = 1.0
+		return kit.fail("item shots: the dwarf carried nothing in 120 game seconds")
+	await kit.step_for(1.2)
 	if main.sim.dwarf_carrying(0).is_empty():
 		Engine.time_scale = 1.0
 		return kit.fail("item shots: the dwarf put the stone down within 1.2 s of game time")
@@ -154,7 +150,7 @@ func _haul() -> bool:
 	await kit.shot("35c_haul_map_lively")
 	main.slice.lively = false
 	Engine.time_scale = FAST
-	start = Time.get_ticks_msec()
+	var start := Time.get_ticks_msec()
 	while main.sim.item_counts().loose > 0 or not main.sim.dwarf_carrying(0).is_empty():
 		if Time.get_ticks_msec() - start > 60000:
 			Engine.time_scale = 1.0

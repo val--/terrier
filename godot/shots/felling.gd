@@ -43,6 +43,11 @@ const CHIPS_AGE := 0.2
 ## The fall's frames: this many, this far apart (game seconds) from just before the breaking hit.
 const FALL_FRAMES := 24
 const FALL_DT := 0.05
+## The slow-motion hit (44d) and fall (44e) start this many game seconds before their hit.
+const LEAD := 0.1
+## Game seconds per step run by hand to them (kit.step), and the most it runs.
+const STEP := ShotKit.TICK / 4.0
+const MOST := 60.0
 
 var kit: ShotKit
 var main: Node3D
@@ -192,19 +197,17 @@ func _felling() -> bool:
 	await kit.shot("44b_felling_map_lively")
 	main.slice.lively = false
 	main.set_view_2d(false)
-	# The next tree, its first hit landed: its second hit at the default zoom, then its fall.
-	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
-	while kit.last_hit.get("hit", 0) != 1:
-		if Time.get_ticks_msec() - start > 30000:
-			Engine.time_scale = 1.0
-			return kit.fail("felling shots: the dwarf started no other tree in 30 s")
-		await kit.node.get_tree().process_frame
+	# The next tree, its first hit landed and its second LEAD away: that hit at the default zoom,
+	# then its fall. Run by hand (time stopped) to there, so no frame runs past the second hit.
+	if not await kit.step_until(func(): return kit.last_hit.get("hit", 0) == 1 \
+			and _hit_due(kit.last_hit.target), MOST, STEP):
+		Engine.time_scale = 1.0
+		return kit.fail("felling shots: the dwarf started no other tree in %.0f game seconds" % MOST)
 	var tree: Vector3i = kit.last_hit.target
 	main.rig.position = main.sim.dwarf_position(0)
 	main.rig.set_zoom(main.rig.ZOOM_DEFAULT)
 	Engine.time_scale = ShotKit.BURST_SLOW
-	var ok: bool = await kit.burst("44d_fell_hit_game", tree, 2, 0.1, 16, 240, 0.05)
+	var ok: bool = await kit.burst("44d_fell_hit_game", tree, 2, LEAD, 16, 240, 0.05)
 	Engine.time_scale = 1.0
 	return ok and await _fall(tree)
 
@@ -228,16 +231,14 @@ func _fall(tree: Vector3i) -> bool:
 	main.rig.position = foot + away * 0.6
 	main.rig.set_zoom(CLOSE)
 	var needed: int = kit.last_hit.hits_needed
-	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
-	while kit.last_hit.target != tree or kit.last_hit.hit < needed - 1:
-		if Time.get_ticks_msec() - start > 30000:
-			Engine.time_scale = 1.0
-			return kit.fail("felling shots: hit %d on the tree at %s not reached in 30 s" % [needed - 1, tree])
-		await kit.node.get_tree().process_frame
+	# Run by hand (time stopped) to the hit before the breaking one, the breaking hit LEAD away:
+	# no frame runs past it.
+	if not await kit.step_until(func(): return kit.last_hit.target == tree and kit.last_hit.hit == needed - 1 \
+			and _hit_due(tree), MOST, STEP):
+		Engine.time_scale = 1.0
+		return kit.fail("felling shots: hit %d on the tree at %s not reached in %.0f game seconds (at hit %d on %s)" % [
+			needed - 1, tree, MOST, kit.last_hit.hit, kit.last_hit.target])
 	Engine.time_scale = ShotKit.BURST_SLOW
-	while kit.last_hit.hit < needed and main.sim.dwarf_next_hit_in(0) > 0.1:
-		await kit.node.get_tree().process_frame
 	var centre := Vector2i(main.camera.unproject_position(foot + away * 0.6 + Vector3.UP * 0.5))
 	var crop := Rect2i(centre - Vector2i(240, 180), Vector2i(480, 360)).intersection(
 		Rect2i(Vector2i.ZERO, Vector2i(kit.node.get_viewport().get_visible_rect().size)))
@@ -340,15 +341,12 @@ func _haul() -> bool:
 	if main.sim.stockpile_tiles().is_empty():
 		return kit.fail("felling shots: the drag laid out no stockpile (%s)" % main.message.text)
 	await kit.park_mouse()
-	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
-	while main.sim.dwarf_carrying(0) != "log":
-		if Time.get_ticks_msec() - start > 60000:
-			Engine.time_scale = 1.0
-			return kit.fail("felling shots: the dwarf carried no log in 60 s")
-		await kit.node.get_tree().process_frame
-	await kit.seconds(1.0)
-	Engine.time_scale = 0.0
+	# Run by hand (time stopped) to the log picked up, then 1 game second on: no frame runs past
+	# the carry.
+	if not await kit.step_until(func(): return main.sim.dwarf_carrying(0) == "log", 240.0):
+		Engine.time_scale = 1.0
+		return kit.fail("felling shots: the dwarf carried no log in 240 game seconds")
+	await kit.step_for(1.0)
 	if main.sim.dwarf_carrying(0) != "log":
 		Engine.time_scale = 1.0
 		return kit.fail("felling shots: the dwarf put the log down within 1 s of game time")
@@ -371,7 +369,7 @@ func _haul() -> bool:
 	await _frames(5)
 	await kit.shot("46b_log_carried_map")
 	Engine.time_scale = FAST
-	start = Time.get_ticks_msec()
+	var start := Time.get_ticks_msec()
 	while main.sim.item_counts().loose > 0 or not main.sim.dwarf_carrying(0).is_empty():
 		if Time.get_ticks_msec() - start > 180000:
 			Engine.time_scale = 1.0
@@ -461,6 +459,12 @@ func _just_hit(limit: float) -> bool:
 		since += kit.node.get_process_delta_time()
 	Engine.time_scale = 0.0
 	return true
+
+
+## The dwarf's next hit, on `tree`, is at most LEAD game seconds away.
+func _hit_due(tree: Vector3i) -> bool:
+	var left: float = main.sim.dwarf_next_hit_in(0)
+	return kit.last_hit.get("target") == tree and left >= 0.0 and left <= LEAD
 
 
 ## Whether `cell` lies within PILE's rectangle (x, z).

@@ -1,7 +1,7 @@
 extends RefCounted
-## Shots 20 to 23, in slow motion: the dwarf walking down and up a ramp, then climbing down into
-## a one-block hole it dug and back out, each from the game camera and close up (frames in
-## `ramp/`, contact sheets beside them).
+## Shots 20 to 23, in slow motion (game time stopped, run by hand in fixed steps): the dwarf
+## walking down and up a ramp, then climbing down into a one-block hole it dug and back out, each
+## from the game camera and close up (frames in `ramp/`, contact sheets beside them).
 
 const ShotKit := preload("res://shots/kit.gd")
 ## The jump check: the most the dwarf may move in one frame is a speed limit times the frame
@@ -12,6 +12,9 @@ const ShotKit := preload("res://shots/kit.gd")
 const WALK_SPEED_LIMIT := 5.0
 const CLIMB_MARGIN := 1.5
 const JUMP_SLACK := 0.02
+## Game seconds per step of a move's capture (kit.step), and the most it waits for the move.
+const STEP := 1.0 / 240.0
+const MOST := 60.0
 
 var kit: ShotKit
 var main: Node3D
@@ -62,8 +65,10 @@ func _ramp_walk_shots(ramps: Array) -> bool:
 		for leg in [["20_ramp_down", p - 2 * d - up], ["21_ramp_up", p + 2 * d], ["20_ramp_down", p - 3 * d - up]]:
 			if done.has(leg[0]):
 				continue
+			await kit.stop_time()  # before the order: no frame runs past the move's start
 			var error: String = main.sim.order_dig(leg[1])
 			if not error.is_empty():
+				Engine.time_scale = 1.0
 				print("shots: dig %s refused: %s" % [leg[1], error])
 				break
 			var kinds := ["ramp_down"] if leg[0] == "20_ramp_down" else ["ramp_up"]
@@ -116,8 +121,10 @@ func _climb_shots() -> bool:
 		return false
 	for leg in [["22_climb_down", p + 2 * e + 2 * Vector3i.DOWN, "climb_down", 1.0 / 12.0],
 			["23_climb_up", p - e + Vector3i.DOWN, "climb_up", 1.0 / 8.0]]:
+		await kit.stop_time()  # before the order: no frame runs past the move's start
 		error = main.sim.order_dig(leg[1])
 		if not error.is_empty():
+			Engine.time_scale = 1.0
 			return kit.fail("climb shots: dig %s refused: %s" % [leg[1], error])
 		var got := await _capture_moves(leg[0], [leg[2]], leg[3], 1.0)
 		if got == "failed":
@@ -130,33 +137,31 @@ func _climb_shots() -> bool:
 
 
 ## Follows the current dig order until the dwarf's shown move is one of `kinds` (or the order
-## is reached without one: "missed"). Then, in slow motion, keeps a frame every `dt` game
-## seconds from the game camera (zoom 12) and a close-up (3.5 m tall, terrain more than `clip` m
-## in front of the dwarf cut away), taken alternately, both held still on the move, until a
-## moment after the dwarf leaves those moves. On every frame, checks that the shown position does
-## not jump, that a climb starts where the dwarf stood and that the model plays the move's clip.
-## Saves `ramp/<name>_<camera>_NN.png` and `<name>_<camera>_sheet.png`. "ok", "missed", or
-## "failed" after failing. With a ramp's `rise`, the close-up looks at the slope square from the
-## side (a debug-only yaw between two of the player's diagonal views), the dwarf in profile.
+## is reached without one: "missed"). Then keeps a frame every `dt` game seconds from the game
+## camera (zoom 12) and a close-up (3.5 m tall, terrain more than `clip` m in front of the dwarf
+## cut away), both of one moment and held still on the move, until a moment after the dwarf
+## leaves those moves. Game time stands still and the game runs by hand in steps of STEP
+## (`kit.step`), so the checks see the same moves whatever the frame rate. After every step,
+## checks that the shown position does not jump, that a climb starts where the dwarf stood and
+## that the model plays the move's clip. Saves `ramp/<name>_<camera>_NN.png` and
+## `<name>_<camera>_sheet.png`. "ok", "missed", or "failed" after failing. With a ramp's `rise`,
+## the close-up looks at the slope square from the side (a debug-only yaw between two of the
+## player's diagonal views), the dwarf in profile.
 func _capture_moves(name: String, kinds: Array, dt: float, clip: float, rise := Vector3i.ZERO) -> String:
 	var iso_yaw: float = main.rig._yaw
 	var side_yaw := iso_yaw
 	for y in [iso_yaw - 45.0, iso_yaw + 45.0]:
 		if rise != Vector3i.ZERO and absf(Vector3(-sin(deg_to_rad(y)), 0, -cos(deg_to_rad(y))).dot(Vector3(rise))) < 0.01:
 			side_yaw = y
-	var start := Time.get_ticks_msec()
-	Engine.time_scale = 0.3  # the move is caught at most a few hundredths of a second in
+	# The move is caught at most a step in.
+	var caught := func() -> bool:
+		return main.sim.dwarf_move(0).kind in kinds or main.sim.dwarf_activity(0) == "digging" \
+			or main.sim.designated_blocks().is_empty()
+	if not await kit.step_until(caught, MOST, STEP) or not main.sim.dwarf_move(0).kind in kinds:
+		Engine.time_scale = 1.0
+		print("shots: %s: no %s on the way (now %s)" % [name, kinds, main.sim.dwarf_activity(0)])
+		return "missed"
 	var mv: Dictionary = main.sim.dwarf_move(0)
-	while not mv.kind in kinds:
-		var activity: String = main.sim.dwarf_activity(0)
-		if activity == "digging" or main.sim.designated_blocks().is_empty() \
-				or Time.get_ticks_msec() - start > 120000:
-			Engine.time_scale = 1.0
-			print("shots: %s: no %s on the way (now %s)" % [name, kinds, activity])
-			return "missed"
-		await kit.node.get_tree().process_frame
-		mv = main.sim.dwarf_move(0)
-	Engine.time_scale = 0.1
 	# Held on the climb's middle, or on the ramp cell (a walk over a ramp is two moves).
 	var centre: Vector3 = (mv.from + mv.to) / 2.0 if mv.kind.begins_with("climb") else mv.to
 	centre += Vector3(0, 0.6, 0)
@@ -170,7 +175,6 @@ func _capture_moves(name: String, kinds: Array, dt: float, clip: float, rise := 
 	var game_frames: Array[Image] = []
 	var close_frames: Array[Image] = []
 	var frames := {"game": game_frames, "close": close_frames}
-	var drawn := ""  # the camera of the frame being drawn
 	var clock := 0.0
 	var next := 0.0
 	var after := -1.0  # game seconds since the dwarf left `kinds`
@@ -179,33 +183,27 @@ func _capture_moves(name: String, kinds: Array, dt: float, clip: float, rise := 
 	var worst := 0.0  # the largest step, as a fraction of its limit
 	print("shots: %s: %s from %s to %s caught at %.0f%%" % [name, mv.kind, mv.from, mv.to, 100.0 * mv.progress])
 	while true:
-		var view := ""
-		if drawn == "game":
-			view = "close"
-		elif clock + 1e-6 >= next:
-			view = "game"
+		if clock + 1e-6 >= next:
 			next += dt
-		if view != "":
-			main.camera.size = zoom[view]
-			main.camera.near = main.rig.DISTANCE - clip if view == "close" else 0.1
-			main.rig._set_yaw(side_yaw if view == "close" else iso_yaw)
-		main.rig.position = centre
-		drawn = view
-		await RenderingServer.frame_post_draw
-		if drawn != "":
-			frames[drawn].append(kit.node.get_viewport().get_texture().get_image().get_region(crops[drawn]))
-		var frame_dt := kit.node.get_process_delta_time()
-		clock += frame_dt
+			for view in frames:
+				main.camera.size = zoom[view]
+				main.camera.near = main.rig.DISTANCE - clip if view == "close" else 0.1
+				main.rig._set_yaw(side_yaw if view == "close" else iso_yaw)
+				main.rig.position = centre
+				await RenderingServer.frame_post_draw
+				frames[view].append(kit.node.get_viewport().get_texture().get_image().get_region(crops[view]))
+		kit.step(STEP)
+		clock += STEP
 		var pos: Vector3 = main.dwarf.position
 		mv = main.sim.dwarf_move(0)
-		# The frame may end one move and start the next: the faster of the two bounds it.
+		# The step may end one move and start the next: the faster of the two bounds it.
 		var speed_limit := _speed_limit(mv)
-		var limit := maxf(prev_limit, speed_limit) * frame_dt + JUMP_SLACK
+		var limit := maxf(prev_limit, speed_limit) * STEP + JUMP_SLACK
 		worst = maxf(worst, pos.distance_to(prev) / limit)
 		if pos.distance_to(prev) > limit:
 			Engine.time_scale = 1.0
-			kit.fail("%s: the dwarf jumped %.3f m in one frame of %.4f s, over the %.3f m limit (%s to %s)" % [
-				name, pos.distance_to(prev), frame_dt, limit, prev, pos])
+			kit.fail("%s: the dwarf jumped %.3f m in one step of %.4f s, over the %.3f m limit (%s to %s)" % [
+				name, pos.distance_to(prev), STEP, limit, prev, pos])
 			return "failed"
 		prev = pos
 		prev_limit = speed_limit
@@ -222,13 +220,15 @@ func _capture_moves(name: String, kinds: Array, dt: float, clip: float, rise := 
 				return "failed"
 			if player != null and player.current_animation != mv.kind:
 				Engine.time_scale = 1.0
-				kit.fail("%s: the model plays %s during %s" % [name, player.current_animation, mv.kind])
+				kit.fail("%s: the model plays %s during %s (%.0f%% in; clip %s at %.3f s, playing %s)" % [
+					name, player.current_animation, mv.kind, 100.0 * mv.progress, player.assigned_animation,
+					player.current_animation_position, player.is_playing()])
 				return "failed"
 		elif after < 0.0:
 			after = 0.0
 		else:
-			after += frame_dt
-		if after >= 0.3 and drawn != "game":
+			after += STEP
+		if after >= 0.3:
 			break
 	Engine.time_scale = 1.0
 	main.camera.near = 0.1

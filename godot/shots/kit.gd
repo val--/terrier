@@ -248,12 +248,41 @@ func in_sight(point: Vector3) -> bool:
 
 ## One game step of `h` seconds, run as a frame with that delta runs it: the sim and the views
 ## following it (main.gd), then their clips (dwarf_view.gd). Only with Engine.time_scale at 0,
-## so frames add no game time of their own. The map's lively look moves only with the frames'
-## time: a step leaves it as it was.
+## so frames add no game time of their own. The map's lively look, the dig effects (dig_feel.gd)
+## and tweens (a tree's fall) move only with the frames' time: a step leaves them as they were.
 func step(h: float) -> void:
 	main._process(h)
 	for view in main.dwarves:
 		view._process(h)
+
+
+## Stops game time (Engine.time_scale 0) for running the game by hand (`step`): after a frame, as
+## the frame under way may have counted its time at the old scale (a script resumed by
+## `process_frame` runs before main.gd's _process).
+func stop_time() -> void:
+	Engine.time_scale = 0.0
+	await node.get_tree().process_frame
+
+
+## Runs the game by hand in steps of `h` game seconds (`step`; game time stopped, and left so)
+## until `done` is true, so no frame, however long, runs past the state a shot waits for; false
+## when it is still false after `limit` game seconds.
+func step_until(done: Callable, limit: float, h := TICK) -> bool:
+	await stop_time()
+	var t := 0.0
+	while not done.call():
+		if t > limit:
+			return false
+		step(h)
+		t += h
+	return true
+
+
+## Runs the game by hand for `s` game seconds, in steps of `h` (game time stopped, and left so).
+func step_for(s: float, h := TICK) -> void:
+	await stop_time()
+	for i in roundi(s / h):
+		step(h)
 
 
 ## Runs the game by hand, a tick at a time (`step`, game time stopped), until a chat is on for
@@ -261,7 +290,7 @@ func step(h: float) -> void:
 ## least (looked ahead, TerrierSim.dwarf_chat_ticks_left); returns the two, or [] after `limit`
 ## game seconds. The same chat is found whatever the frame rate.
 func lasting_chat(accept: Callable, limit: float) -> Array:
-	Engine.time_scale = 0.0
+	await stop_time()
 	var lasts := roundi(LASTS / TICK)
 	var first: int = main.sim.tick_count()
 	while (main.sim.tick_count() - first) * TICK <= limit:
@@ -280,7 +309,7 @@ func lasting_chat(accept: Callable, limit: float) -> Array:
 ## and the sign must be up within SIGN_DUE, counted in sim ticks: the chat lasts longer (LASTS).
 ## Returns the two, at normal speed; [] after failing as `who`.
 func chat_with_sign(who: String, accept: Callable, framed: Callable, limit: float) -> Array:
-	var pair := lasting_chat(accept, limit)
+	var pair: Array = await lasting_chat(accept, limit)
 	if pair.is_empty():
 		Engine.time_scale = 1.0
 		fail("%s: no chat in %.0f game seconds" % [who, limit])

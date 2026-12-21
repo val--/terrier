@@ -18,6 +18,9 @@ const OFF_AXIS := 25.0
 ## Two dwarves share a cell when their sim feet are closer than this (blocks, horizontally); their
 ## models must then be drawn at least `APART` apart.
 const SHARED := 0.3
+## Game seconds per step while waiting for the two to cross (kit.step), and the most it waits.
+const CROSS_STEP := 1.0 / 120.0
+const CROSS_MOST := 30.0
 const APART := 0.3
 ## How far (cells, along x and z) from dwarf 0 the corridor may start.
 const NEAR := 10
@@ -183,28 +186,30 @@ func _cross(top: Vector3i, d: Vector3i) -> bool:
 	main.rig._set_yaw(rad_to_deg(atan2(from.x, from.z)))
 	main.camera.near = main.rig.DISTANCE - 1.5
 	main.camera.size = CLOSE_UP
-	Engine.time_scale = 0.25
-	start = Time.get_ticks_msec()
+	# Game time stopped, run by hand in steps of CROSS_STEP (kit.step): no frame runs past the
+	# moment they cross.
+	await kit.stop_time()
 	var b := -1
+	var t := 0.0
 	while true:
-		if Time.get_ticks_msec() - start > 120000:
+		if t > CROSS_MOST:
 			Engine.time_scale = 1.0
 			for i in main.sim.dwarf_count():
 				print("shots: cells, dwarf %d at %s %s" % [i, main.sim.dwarf_cell(i), main.sim.dwarf_activity(i)])
-			return kit.fail("cell shots: no two dwarves crossed in the corridor (%d at %s, %d at %s)" % [
-				a, main.sim.dwarf_cell(a), b, main.sim.dwarf_cell(b) if b >= 0 else Vector3i.ZERO])
-		await kit.node.get_tree().process_frame
+			return kit.fail("cell shots: no two dwarves crossed in the corridor in %.0f game seconds (%d at %s, %d at %s)" % [
+				CROSS_MOST, a, main.sim.dwarf_cell(a), b, main.sim.dwarf_cell(b) if b >= 0 else Vector3i.ZERO])
+		kit.step(CROSS_STEP)
+		t += CROSS_STEP
 		if b < 0:
 			for i in main.sim.dwarf_count():
 				if i != a and main.sim.dwarf_activity(i) == "walking":
 					b = i
-			main.rig.position = Vector3(far) + Vector3(0.5, 0.6, 0.5)
 			continue
 		var pa: Vector3 = main.sim.dwarf_position(a)
 		var pb: Vector3 = main.sim.dwarf_position(b)
-		main.rig.position = (pa + pb) / 2.0 + Vector3(0, 0.6, 0)
-		main.camera.size = CLOSE_UP
 		if Vector2(pa.x - pb.x, pa.z - pb.z).length() < SHARED and absf(pa.y - pb.y) < 0.75:
+			main.rig.position = (pa + pb) / 2.0 + Vector3(0, 0.6, 0)
+			main.camera.size = CLOSE_UP
 			break
 	var drawn := Vector2(main.dwarves[a].position.x - main.dwarves[b].position.x,
 		main.dwarves[a].position.z - main.dwarves[b].position.z).length()

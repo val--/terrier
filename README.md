@@ -677,12 +677,13 @@ sloped terrain zoomed out (`18_terrain_ramps`), the mountain from four sides (`1
 to `r3`, at a fixed seed-42 spot) and on the map (`19_map_ramps`); the dig marker on a ramp from
 two camera turns (`25_ramp_marker_r*`, failing unless it is the ramp's wedge) and a burst of its
 second hit
-(`26_ramp_hit_close_sheet`); then, in slow motion, the dwarf walking down a ramp
+(`26_ramp_hit_close_sheet`); then, game time stopped and run by hand in 1/240 s steps (the same
+moves whatever the frame rate), the dwarf walking down a ramp
 (`20_ramp_down`), up one (`21_ramp_up`), climbing down into a one-block hole it dug
 (`22_climb_down`) and back out (`23_climb_up`), each as `<name>_game_sheet.png` (game camera, zoom
 12, for ramps a turn where the slope faces the camera) and `<name>_close_sheet.png` (3.5 m view,
 terrain in front cut away; for ramps square from the side, between two of the player's views),
-frames in `ramp/`. It fails if the dwarf's position jumps between frames (moves further in a frame
+frames in `ramp/`. It fails if the dwarf's position jumps between steps (moves further in a step
 than its move allows: 5 m/s while walking, 1.5 times the climb path's own peak speed while
 climbing, plus 2 cm; `shots/moves.gd`), a climb does not start
 where the dwarf stood, or the dwarf digs or the model plays another clip than the move's while a
@@ -766,7 +767,8 @@ the 5 by 5 square holding the most trees of his level: its preview and readout (
 queued, time stopped, plain, lively and with scanlines (`43b` to `43d`) and in 3D (`43e`); the
 dwarf just after a hit, its chips in the air, in 3D and on the lively map (`44a`, `44b`); in slow
 motion, frames and a contact sheet under `feel/`, a hit at the default zoom (`44d`) and a tree's
-breaking hit and fall (`44e`), its frame mid-fall whole (`44c`); the logs on the ground in 3D,
+breaking hit and fall (`44e`), each reached with the game run by hand (time stopped) to 0.1 game
+seconds before its hit, so no frame runs past it (`kit.step_until`), its frame mid-fall whole (`44c`); the logs on the ground in 3D,
 close up and at the default zoom, and on the map (`45a`, `45c`, `45b`); a stockpile laid out, the
 dwarf carrying a log, from two sides, sheets of him from the four turns and over a walk cycle,
 and on the map (`46a`, `46c`, `46d`, `46b`), then stones and logs
@@ -974,7 +976,9 @@ kept untouched):
 - The view does not run the climb clips free either: every frame it puts the clip where the sim's
   progress through the move is, and moves the dwarf along the clip's `root` path from the start
   cell, so the planted hands and feet stay put in the world and the dwarf ends exactly in the
-  next cell. The placeholder goes up then over (or over then down) on a smooth curve.
+  next cell. The placeholder goes up then over (or over then down) on a smooth curve. A frame
+  as long as the climb (a stall) runs the clip, which does not loop, to its end, which stops it:
+  the view then plays it again where the move is.
 - `ramp_up` (26 frames, a loop of two steps): assertive, the torso leaning in about 13°, long
   pushing steps with high knees, fists pumping. `ramp_down` (16 frames): careful, weight back,
   short steps with bent knees and low feet, arms held out for balance, head down to the footing.

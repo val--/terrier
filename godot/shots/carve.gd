@@ -72,18 +72,16 @@ func run() -> bool:
 			return kit.fail("carve shots: ramp %d refused: %s" % [k + 1, error])
 		main._refresh_markers()
 		if k == 1:
-			# The dwarf walks down the first ramp to carve the next one from it.
-			Engine.time_scale = 0.25
-			var start := Time.get_ticks_msec()
-			while true:
+			# The dwarf walks down the first ramp to carve the next one from it: run by hand (time
+			# stopped) to there, so no frame runs past it.
+			var down := func() -> bool:
 				var move: Dictionary = main.sim.dwarf_move(0)
-				if move.kind == "ramp_down" and move.progress >= 0.4:
-					break
-				if Time.get_ticks_msec() - start > 60000:
-					Engine.time_scale = 1.0
-					return kit.fail("carve shots: the dwarf did not walk down the ramp")
-				await kit.node.get_tree().process_frame
+				return move.kind == "ramp_down" and move.progress >= 0.4
+			if not await kit.step_until(down, 30.0, 1.0 / 120.0):
+				Engine.time_scale = 1.0
+				return kit.fail("carve shots: the dwarf did not walk down the ramp in 30 game seconds")
 			await kit.shot("28d_walk_ramp_down")
+			Engine.time_scale = 1.0
 		if not await _wait_done("ramp %d" % (k + 1)):
 			return false
 		if main.sim.ramp_at(ramp) != -d:

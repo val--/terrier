@@ -134,12 +134,14 @@ func _carry() -> bool:
 		Vector3i(PILE[1].x, level, PILE[1].y))
 	if not laid.ok:
 		return kit.fail("needs shots: no stockpile: %s" % laid.text)
-	if not await _until(func(): return _carrier() >= 0, 30.0):
-		return kit.fail("needs shots: nobody carried a ration in 30 s")
+	# Run by hand (time stopped) to the pickup, then a step or two on his way: no frame runs past
+	# the carry.
+	if not await kit.step_until(func(): return _carrier() >= 0, 120.0):
+		Engine.time_scale = 1.0
+		return kit.fail("needs shots: nobody carried a ration in 120 game seconds")
 	var who := _carrier()
 	main.set_view_2d(false)
-	await kit.seconds(0.3)  # a step or two on his way
-	Engine.time_scale = 0.0
+	await kit.step_for(0.3)
 	if main.sim.dwarf_carrying(who) != "ration":
 		Engine.time_scale = 1.0
 		return kit.fail("needs shots: the ration was put down within 0.3 s")

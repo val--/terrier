@@ -49,7 +49,7 @@ func run() -> bool:
 	# After SETTLE of free time, the first chat that lasts past the hover below (`kit.lasting_chat`).
 	var settled := func(_i: int, _j: int) -> bool:
 		return (main.sim.tick_count() - start_tick) * kit.TICK >= SETTLE
-	var pair := kit.lasting_chat(settled, 120.0)
+	var pair: Array = await kit.lasting_chat(settled, 120.0)
 	Engine.time_scale = 1.0
 	if pair.is_empty():
 		return kit.fail("free time shots: no chat after 120 s")
