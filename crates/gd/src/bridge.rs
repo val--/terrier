@@ -801,6 +801,20 @@ impl TerrierSim {
         (self.dwarf(index).and_then(Dwarf::chatting_with)).map_or(-1, |id| id.0 as i64)
     }
 
+    /// Ticks until the dwarf no longer chats with his partner, at most `most` (`chat_ticks_left`);
+    /// 0 when he does not chat. For the scripted shots: they film a chat that lasts.
+    #[func]
+    fn dwarf_chat_ticks_left(&self, index: i64, most: i64) -> i64 {
+        if self.dwarf(index).is_none() {
+            return 0;
+        }
+        i64::from(chat_ticks_left(
+            &self.sim,
+            index as usize,
+            most.max(0) as u32,
+        ))
+    }
+
     /// What the dwarf does for a need, standing: "eating", "sleeping", or "" (walking to eat or
     /// to sleep is "": he walks).
     #[func]
@@ -1440,6 +1454,24 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
     })
 }
 
+/// Ticks until dwarf `i` no longer chats with his partner, at most `most`; 0 when he does not
+/// chat. Looked ahead on a copy of `sim`, so true while no order changes its course. A new chat
+/// with the same partner started in the same tick counts as the same: the map's lively look sees
+/// no end either.
+fn chat_ticks_left(sim: &Sim, i: usize, most: u32) -> u32 {
+    let Some(partner) = sim.dwarves()[i].chatting_with() else {
+        return 0;
+    };
+    let mut ahead = sim.clone();
+    for t in 1..=most {
+        ahead.tick();
+        if ahead.dwarves()[i].chatting_with() != Some(partner) {
+            return t;
+        }
+    }
+    most
+}
+
 /// A new game: `count` dwarves on a world of `size` from `seed`, needs off unless `needs`.
 fn new_sim(seed: i64, size: Pos, count: usize, needs: bool) -> Sim {
     let mut sim = Sim::with_size(seed as u64, size, count);
@@ -1453,6 +1485,34 @@ fn new_sim(seed: i64, size: Pos, count: usize, needs: bool) -> Sim {
 mod tests {
     use super::*;
     use terrier_sim::worldgen::DEFAULT_SIZE;
+
+    /// The ticks a chat has left, looked ahead, are the ticks it goes on for.
+    #[test]
+    fn a_chats_ticks_left_are_when_it_ends() {
+        let mut sim = new_sim(42, DEFAULT_SIZE, 12, false);
+        let mut checked = 0;
+        while checked < 5 {
+            sim.tick();
+            assert!(sim.tick_count() < 5000, "too few chats");
+            let Some(i) = (0..12).find(|&i| sim.dwarves()[i].chatting_with().is_some()) else {
+                continue;
+            };
+            let partner = sim.dwarves()[i].chatting_with();
+            let left = chat_ticks_left(&sim, i, 1000);
+            assert!(left > 0 && left < 1000);
+            for _ in 1..left {
+                sim.tick();
+                assert_eq!(sim.dwarves()[i].chatting_with(), partner);
+            }
+            sim.tick();
+            assert_ne!(sim.dwarves()[i].chatting_with(), partner);
+            assert_eq!(
+                chat_ticks_left(&sim, i, 1000) == 0,
+                sim.dwarves()[i].chatting_with().is_none()
+            );
+            checked += 1;
+        }
+    }
 
     /// A new game started with needs off has them off and no food; with them on, its starting
     /// food and needs on.

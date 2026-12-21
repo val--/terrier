@@ -722,7 +722,9 @@ strips of frames a few frames apart, slowed down, of a walk and its stop (`32a`)
 plain then lively (`32l`), two dwarves passing (`32e`), a chat (`32f`), dwarves on the level and
 one and two levels below, plain then lively (`32j`), a north-south chat face to face (`32k`), one
 with no other dwarf next to it (`32m`, the sign above) and one with a dwarf north of it (`32n`, the
-sign beside), the glow, plain and lively frames alternated (`32g`) and the scanlines (`32h`); and the map's cost
+sign beside), each found while the game is run by hand a tick at a time among chats that go on
+2 s more at least (looked ahead on a copy of the sim), failing unless its first sign is up within
+1.5 game seconds, whatever the frame rate (`kit.chat_with_sign`), the glow, plain and lively frames alternated (`32g`) and the scanlines (`32h`); and the map's cost
 with 50 dwarves, plain against lively (printed). Then the items (`shots/items.gd`, `33*.png` to
 `36*.png`; `--items-only` runs it alone): one dwarf digs four rock blocks of the mountain foot one
 at a time, and the run fails unless four stones lie loose with one grey box each in 3D; the

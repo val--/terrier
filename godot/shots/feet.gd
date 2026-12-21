@@ -3,7 +3,7 @@ extends RefCounted
 ## dwarves, free time off: each sent to dig a rock block of the mountain's west face (pace.gd's
 ## setup), dwarf 1 made tired first, so dwarf 0 hurries there and dwarf 1 ambles (sim Pace).
 ## Game time stands still (Engine.time_scale 0) and the game is run by hand in fixed steps
-## (`_step`), so the check sees the same walks whatever the frame rate. Per pace, how fast a
+## (`kit.step`), so the check sees the same walks whatever the frame rate. Per pace, how fast a
 ## planted foot moves over the ground against the pace's speed (0 = no sliding). Fails above
 ## SLIDE_LIMIT, and when a pace has under MIN_PLANTED of planted-foot time to measure. Three
 ## frames of the two walking, close up (65a to 65c).
@@ -86,7 +86,7 @@ func _walks() -> bool:
 	while range(state.size()).any(func(i): return not state[i].walked or main.sim.dwarf_activity(i) == "walking"):
 		if t > MOST:
 			return kit.fail("feet shots: the walks took over %.0f s" % MOST)
-		_step(STEP)
+		kit.step(STEP)
 		t += STEP
 		for view in main.dwarves:
 			_measure(view, state[view.index], samples, speeds)
@@ -101,15 +101,6 @@ func _walks() -> bool:
 	if not ok:
 		return kit.fail("feet shots: foot sliding (see above)")
 	return true
-
-
-## One game step of `h` seconds, run as a frame with that delta runs it: the sim and the views
-## following it (main.gd), then their clips (dwarf_view.gd). Only with Engine.time_scale at 0,
-## so frames add no game time of their own.
-func _step(h: float) -> void:
-	main._process(h)
-	for view in main.dwarves:
-		view._process(h)
 
 
 ## Adds this step's samples of `view`'s feet to `samples` when the step counts (see the top).

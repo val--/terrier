@@ -7,6 +7,14 @@ extends RefCounted
 ## BURST_DT of game time.
 const BURST_SLOW := 0.04
 const BURST_DT := 1.0 / 60.0
+## One sim tick, in game seconds (sim.rs TICKS_PER_SECOND).
+const TICK := 0.1
+## Game seconds `chat_with_sign` gives the map's first sign over a chat: it comes within 1.2 s of
+## the map drawing the chat (lively.rs SIGN_FIRST), the margin a tick and a frame.
+const SIGN_DUE := 1.5
+## A chat `lasting_chat` finds goes on this many game seconds more at least: its first sign comes
+## while it lasts.
+const LASTS := 2.0
 
 ## The node running the shots (for the tree, the viewport and frame times), main.gd, and the
 ## output folder.
@@ -236,6 +244,64 @@ func in_sight(point: Vector3) -> bool:
 	var cam: Vector3 = main.camera.global_position
 	var forward: Vector3 = -main.camera.global_basis.z
 	return forward.dot(block_at - cam) > forward.dot(point - cam) - 0.5
+
+
+## One game step of `h` seconds, run as a frame with that delta runs it: the sim and the views
+## following it (main.gd), then their clips (dwarf_view.gd). Only with Engine.time_scale at 0,
+## so frames add no game time of their own. The map's lively look moves only with the frames'
+## time: a step leaves it as it was.
+func step(h: float) -> void:
+	main._process(h)
+	for view in main.dwarves:
+		view._process(h)
+
+
+## Runs the game by hand, a tick at a time (`step`, game time stopped), until a chat is on for
+## which `accept` (the two dwarves' indices, the lower first) is true and that goes on LASTS more at
+## least (looked ahead, TerrierSim.dwarf_chat_ticks_left); returns the two, or [] after `limit`
+## game seconds. The same chat is found whatever the frame rate.
+func lasting_chat(accept: Callable, limit: float) -> Array:
+	Engine.time_scale = 0.0
+	var lasts := roundi(LASTS / TICK)
+	var first: int = main.sim.tick_count()
+	while (main.sim.tick_count() - first) * TICK <= limit:
+		for i in main.sim.dwarf_count():
+			var j: int = main.sim.dwarf_chat_partner(i)
+			if j > i and accept.call(i, j) and main.sim.dwarf_chat_ticks_left(i, lasts) >= lasts:
+				return [i, j]
+		step(TICK)
+	return []
+
+
+## The first chat found by `lasting_chat` (`accept`, `limit`), with its first chat sign up. The map's
+## effects are dropped first, so no sign of an earlier chat is up and no dwarf's next sign is due
+## later than a new chat's first (switching to the plain look drops them, lively.rs `clear`); then
+## the game runs at normal speed again, `framed` (the two) is awaited (to put the camera on them),
+## and the sign must be up within SIGN_DUE, counted in sim ticks: the chat lasts longer (LASTS).
+## Returns the two, at normal speed; [] after failing as `who`.
+func chat_with_sign(who: String, accept: Callable, framed: Callable, limit: float) -> Array:
+	var pair := lasting_chat(accept, limit)
+	if pair.is_empty():
+		Engine.time_scale = 1.0
+		fail("%s: no chat in %.0f game seconds" % [who, limit])
+		return []
+	print("shots: %s, dwarves %d and %d chat at tick %d" % [who, pair[0], pair[1], main.sim.tick_count()])
+	main.slice.lively = false
+	await node.get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	main.slice.lively = true
+	var start: int = main.sim.tick_count()
+	Engine.time_scale = 1.0
+	await framed.call(pair)
+	while true:
+		var over: PackedInt32Array = main.slice.effect_counts().signs_over
+		if pair[0] in over or pair[1] in over:
+			return pair
+		if (main.sim.tick_count() - start) * TICK > SIGN_DUE:
+			fail("%s: no sign over the chat of %d and %d" % [who, pair[0], pair[1]])
+			return []
+		await node.get_tree().process_frame
+	return []
 
 
 ## Waits (at normal speed) until no dig order is left.

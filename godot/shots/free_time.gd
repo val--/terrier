@@ -46,22 +46,13 @@ func run() -> bool:
 	main.rig.rotate_step(0)  # back to the isometric yaw
 
 	main.set_view_2d(true)
-	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
-	var pair := []
-	while pair.is_empty():
-		if Time.get_ticks_msec() - start > 120000:
-			Engine.time_scale = 1.0
-			return kit.fail("free time shots: no chat after 120 s")
-		await kit.node.get_tree().process_frame
-		if main.sim.tick_count() - start_tick < SETTLE * 10:
-			continue
-		for i in main.sim.dwarf_count():
-			var j: int = main.sim.dwarf_chat_partner(i)
-			if j >= 0:
-				pair = [i, j]
-				break
+	# After SETTLE of free time, the first chat that lasts past the hover below (`kit.lasting_chat`).
+	var settled := func(_i: int, _j: int) -> bool:
+		return (main.sim.tick_count() - start_tick) * kit.TICK >= SETTLE
+	var pair := kit.lasting_chat(settled, 120.0)
 	Engine.time_scale = 1.0
+	if pair.is_empty():
+		return kit.fail("free time shots: no chat after 120 s")
 	if not main.journal.visible or not main.journal.label.text.contains(" are chatting"):
 		return kit.fail("free time shots: the journal tells no chat (%s)" % main.journal.label.text)
 	var cell: Vector3i = main.sim.dwarf_cell(pair[0])

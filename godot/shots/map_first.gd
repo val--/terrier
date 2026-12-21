@@ -30,9 +30,8 @@ const PIT := [Vector2i(14, 18), Vector2i(17, 20)]
 const SPLIT_PIT := [Vector2i(14, 24), Vector2i(16, 25)]
 ## Wheel notches over the inset: 24 m of view height to about 14 (camera_rig.gd ZOOM_STEP).
 const INSET_NOTCHES := 4
-## The chat: dwarves, game speed while waiting for one, the map's zoom on it.
+## The chat: dwarves, the map's zoom on it.
 const CROWD := 50
-const FAST := 4.0
 const CHAT_ZOOM := 7.0
 
 ## The map's start zoom (main.tscn), and the 3D zooms the shots remember: the small inset's, the
@@ -372,47 +371,40 @@ func _tab() -> bool:
 	return true
 
 
-## The split, a new game of CROWD dwarves on free time, lively: the first north-south chat on one
-## level, the map on that level, the pair's column a cell from the 3D half and the northern one's
-## row at the top edge. The sign has no room above nor east, so it goes west, inside the map half.
-## The help and level line are made see-through for the shot (they cover the top rows).
+## The split, a new game of CROWD dwarves on free time, lively: the first north-south chat to start
+## on one level, with its sign (`kit.chat_with_sign`), the map on that level, the pair's
+## column a cell from the 3D half and the northern one's row at the top edge. The sign has no room
+## above nor east, so it goes west, inside the map half. The help and level line are made
+## see-through for the shot (they cover the top rows).
 func _chat() -> bool:
 	kit.key(KEY_V)
 	main.sim.set_dwarf_count(CROWD)
 	main.sim.set_free_time(true)
 	main.add_dwarf_views()
 	main._refresh_markers()
-	var pair := []
-	var find := func() -> bool:
-		for i in main.sim.dwarf_count():
-			var j: int = main.sim.dwarf_chat_partner(i)
-			var a: Vector3i = main.sim.dwarf_cell(i)
-			var b: Vector3i = main.sim.dwarf_cell(j) if j >= 0 else a
-			if j >= 0 and a.y == b.y and a.x == b.x and absf(main.sim.dwarf_facing(i).z) > 0.5:
-				pair.assign([i, j])
-				return true
+	var accept := func(i: int, j: int) -> bool:
+		var a: Vector3i = main.sim.dwarf_cell(i)
+		var b: Vector3i = main.sim.dwarf_cell(j)
+		return a.y == b.y and a.x == b.x and absf(main.sim.dwarf_facing(i).z) > 0.5
+	var framed := func(pair: Array) -> void:
+		var a: Vector3i = main.sim.dwarf_cell(pair[0])
+		var b: Vector3i = main.sim.dwarf_cell(pair[1])
+		main.sim.set_view_level(a.y)
+		main._on_level_changed()
+		main.map_camera.set_zoom_level(CHAT_ZOOM)
+		await kit.node.get_tree().process_frame
+		var px: float = main.slice.get_global_transform_with_canvas().get_scale().x * main.slice.cell_size()
+		var map: Rect2 = main._map_rect()
+		var at := Vector2(a.x + 1.5, mini(a.z, b.z)) + (map.size / 2.0) * Vector2(-1.0, 1.0) / px
+		main.map_camera.position = at * main.slice.cell_size()
+		await kit.seconds(0.2)  # the map drawn at its new place: the sign placed against its new view
+	var pair := await kit.chat_with_sign("map-first shots, the split's chat", accept, framed, 240.0)
+	if pair.is_empty():
 		return false
-	Engine.time_scale = FAST
-	var found: bool = await _until(find, 240.0)
-	Engine.time_scale = 1.0
-	if not found:
-		return kit.fail("map-first shots: no north-south chat in the split")
 	var a: Vector3i = main.sim.dwarf_cell(pair[0])
 	var b: Vector3i = main.sim.dwarf_cell(pair[1])
-	main.sim.set_view_level(a.y)
-	main._on_level_changed()
-	main.map_camera.set_zoom_level(CHAT_ZOOM)
-	await kit.node.get_tree().process_frame
 	var map: Rect2 = main._map_rect()
 	var px: float = main.slice.get_global_transform_with_canvas().get_scale().x * main.slice.cell_size()
-	var at := Vector2(a.x + 1.5, mini(a.z, b.z)) + (map.size / 2.0) * Vector2(-1.0, 1.0) / px
-	main.map_camera.position = at * main.slice.cell_size()
-	await kit.seconds(0.2)  # the map drawn at its new place: the sign placed against its new view
-	var signed := func() -> bool:
-		var over: PackedInt32Array = main.slice.effect_counts().signs_over
-		return pair[0] in over or pair[1] in over
-	if not await _until(signed, 30.0):
-		return kit.fail("map-first shots: no sign over the chat of %d and %d" % pair)
 	var column := _cell_on_screen(Vector2i(a.x, a.z)).x
 	if absf(column - (map.end.x - px)) > 1.0:
 		return kit.fail("map-first shots: the chat's column is at x=%.0f, not a cell from the 3D half" % column)
@@ -485,16 +477,6 @@ func _shot(name: String) -> bool:
 					rects[names[i]], names[j], rects[names[j]]])
 	print("map_first %s hud %s" % [name, rects])
 	await kit.shot(name)
-	return true
-
-
-## Waits (real seconds at most `limit`) until `done` is true, checked every frame.
-func _until(done: Callable, limit: float) -> bool:
-	var start := Time.get_ticks_msec()
-	while not done.call():
-		if Time.get_ticks_msec() - start > limit * 1000.0:
-			return false
-		await kit.node.get_tree().process_frame
 	return true
 
 

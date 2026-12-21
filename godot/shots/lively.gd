@@ -323,46 +323,35 @@ func _crossing() -> bool:
 	return true
 
 
-## Two dwarves chatting on the shown level, filmed from their first sign up as `name`: 32f any
-## pair; with `north_south`, a pair standing north and south of each other, face to face: 32k the
-## first, 32m and 32n the first for which `around` (the northern and southern cell, the pair) is
-## true; 32o: the first, the view panned so the northern one stands in its top row (`at_top`).
+## Two dwarves chatting on the shown level, in a chat that goes on, filmed from their first sign up
+## as `name` (`kit.chat_with_sign`: game time stopped while it looks, fails when the sign is
+## late). 32f any pair; with `north_south`, a pair standing north and south of each other, face to
+## face: 32k the first, 32m and 32n the first for which `around` (the northern and southern cell,
+## the pair) is true; 32o: the first, the view panned so the northern one stands in its top row
+## (`at_top`).
 func _chat(name: String, north_south := false, around := Callable(), at_top := false) -> bool:
-	var pair := []
-	var find := func() -> bool:
-		for i in main.sim.dwarf_count():
-			var j: int = main.sim.dwarf_chat_partner(i)
-			if j < 0 or main.sim.dwarf_cell(i).y != main.sim.view_level() \
-					or main.sim.dwarf_cell(j).y != main.sim.view_level():
-				continue
-			var a: Vector3i = main.sim.dwarf_cell(i)
-			var b: Vector3i = main.sim.dwarf_cell(j)
-			if north_south and (a.x != b.x or absf(main.sim.dwarf_facing(i).z) <= 0.5):
-				continue
-			if around.is_valid() and not around.call(a if a.z < b.z else b, b if a.z < b.z else a, [i, j]):
-				continue
-			pair.assign([i, j])
-			return true
+	var accept := func(i: int, j: int) -> bool:
+		var a: Vector3i = main.sim.dwarf_cell(i)
+		var b: Vector3i = main.sim.dwarf_cell(j)
+		if a.y != main.sim.view_level() or b.y != main.sim.view_level():
+			return false
+		if north_south and (a.x != b.x or absf(main.sim.dwarf_facing(i).z) <= 0.5):
+			return false
+		return not around.is_valid() or around.call(a if a.z < b.z else b, b if a.z < b.z else a, [i, j])
+	var framed := func(pair: Array) -> void:
+		var mid := _between(pair)
+		_look_at(mid, 7.0)
+		if at_top:
+			# The camera's centre half a view height below the top edge of the northern one's row.
+			var px: float = main.slice.get_global_transform_with_canvas().get_scale().y * main.slice.cell_size()
+			var north_z := mini(main.sim.dwarf_cell(pair[0]).z, main.sim.dwarf_cell(pair[1]).z)
+			_look_at(Vector2(mid.x, north_z + kit.node.get_viewport().get_visible_rect().size.y / px / 2.0), 7.0)
+	var pair := await kit.chat_with_sign("lively shots, %s" % name, accept, framed, 240.0 if north_south else 120.0)
+	if pair.is_empty():
 		return false
-	Engine.time_scale = FAST
-	if not await _until(find, 240.0 if north_south else 120.0):
-		Engine.time_scale = 1.0
-		return kit.fail("lively shots: no chat on the shown level for %s" % name)
-	Engine.time_scale = 1.0
 	var a: Vector3i = main.sim.dwarf_cell(pair[0])
 	var b: Vector3i = main.sim.dwarf_cell(pair[1])
-	var mid := Vector2(a.x + b.x + 1, a.z + b.z + 1) / 2.0
-	_look_at(mid, 7.0)
-	if at_top:
-		# The camera's centre half a view height below the top edge of the northern one's row.
-		var px: float = main.slice.get_global_transform_with_canvas().get_scale().y * main.slice.cell_size()
-		var north_z := mini(a.z, b.z)
-		_look_at(Vector2(mid.x, north_z + kit.node.get_viewport().get_visible_rect().size.y / px / 2.0), 7.0)
-	var signed := func() -> bool:
-		var over: PackedInt32Array = main.slice.effect_counts().signs_over
-		return pair[0] in over or pair[1] in over
-	if not await _until(signed, 30.0):
-		return kit.fail("lively shots: no sign over the chat of %d and %d" % pair)
+	var mid := _between(pair)
 	print("shots: lively, dwarves %d and %d chat at %s and %s, looking %s and %s" % [pair[0], pair[1],
 		a, b, main.sim.dwarf_facing(pair[0]), main.sim.dwarf_facing(pair[1])])
 	Engine.time_scale = 0.5
@@ -372,6 +361,13 @@ func _chat(name: String, north_south := false, around := Callable(), at_top := f
 	main.get_node("HUD").visible = true
 	Engine.time_scale = 1.0
 	return true
+
+
+## The point halfway between the cells of dwarves `pair` (cell coordinates, x and z).
+func _between(pair: Array) -> Vector2:
+	var a: Vector3i = main.sim.dwarf_cell(pair[0])
+	var b: Vector3i = main.sim.dwarf_cell(pair[1])
+	return Vector2(a.x + b.x + 1, a.z + b.z + 1) / 2.0
 
 
 ## Whether the map shows a dwarf other than those in `skip` on cell (x, z).
