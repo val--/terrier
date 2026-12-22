@@ -9,9 +9,9 @@ extends RefCounted
 ## the tool bar; a release over the help text. Each fails unless the drag is gone, no block was
 ## ordered, no SCRIPT ERROR was printed, and the HUD's readout says the drag was dropped (or, in
 ## 3D, where orders are given). Shot 64: the readout after the release over the tool bar. Then the
-## one drag a level change keeps: the stair tool's (key 7), whose depth follows the drag; fails
-## unless it is still under way after a level down, its readout still the stair's, with nothing
-## ordered and no script error.
+## ladder tool (key 7), which is no drag: placed by a click, a level down sets its depth; fails
+## unless it is still placed after a level down, its readout the ladder's, with nothing ordered
+## and no script error, and unless Esc drops it.
 
 const ShotKit := preload("res://shots/kit.gd")
 const MapFirst := preload("res://shots/map_first.gd")
@@ -76,7 +76,7 @@ func run() -> bool:
 			"Drag dropped over the HUD", "64_drag_dropped_over_hud") \
 		and await _case("release over the help text", _release_over.bind(main.help),
 			"Drag dropped over the HUD") \
-		and await _stair_keeps()
+		and await _ladder_keeps()
 	OS.remove_logger(errors)
 	main.map_first = false
 	main.set_view_2d(false)
@@ -84,41 +84,46 @@ func run() -> bool:
 	return ok
 
 
-## A stair drag (tool 7) pressed on the meadow, held along the pit's first row, then a level down
-## (PgDn): the drag goes on. Then dropped (tool 7 picked again, the button released) and the
-## start put back.
-func _stair_keeps() -> bool:
+## The ladder tool (tool 7) placed by a click on the first cell of the pit's area where a ladder a
+## level down can start, then a level down (PgDn): it stays placed, one level deep, nothing
+## ordered. Then dropped by Esc and the start put back.
+func _ladder_keeps() -> bool:
 	if not await kit.pick_tool(KEY_7):
 		return false
-	var a: Vector2 = map_first._cell_on_screen(MapFirst.PIT[0])
-	var b: Vector2 = map_first._cell_on_screen(Vector2i(MapFirst.PIT[1].x, MapFirst.PIT[0].y))
+	var start := Vector2i(-1, -1)
+	for z in range(MapFirst.PIT[0].y, MapFirst.PIT[1].y + 1):
+		for x in range(MapFirst.PIT[0].x, MapFirst.PIT[1].x + 1):
+			var check: Dictionary = main.sim.check_ladder(Vector3i(x, MapFirst.LEVEL, z), MapFirst.LEVEL - 1)
+			if start.x < 0 and check.given > 0 and not check.has("stop"):
+				start = Vector2i(x, z)
+	if start.x < 0:
+		return kit.fail("drag guard: no ladder a level down starts in the pit's area")
+	var a: Vector2 = map_first._cell_on_screen(start)
 	kit.hover(a)
 	await kit.seconds(0.2)
-	map_first._button(a, MOUSE_BUTTON_LEFT, true)
+	kit.click(a)
 	await kit.seconds(0.2)
-	kit.hover(b)
-	await kit.seconds(0.4)
-	if main._drag.is_empty() or not main.message.text.begins_with("Stair down:"):
-		return kit.fail("drag guard: no stair drag under way (readout '%s')" % main.message.text)
+	if main._ladder.is_empty():
+		return kit.fail("drag guard: the ladder tool's click placed nothing (readout '%s')" % main.message.text)
 	var before: Array = main.sim.designated_blocks()
 	var errors_before := errors.count
 	kit.key(KEY_PAGEDOWN)
 	await kit.seconds(0.4)
 	var said: String = main.message.text
 	var ordered: int = main.sim.designated_blocks().size() - before.size()
-	print("drag_guard stair drag, level down: drag=%s level=%d ordered=%d script_errors=%d readout='%s'" % [
-		main._drag, main.sim.view_level(), ordered, errors.count - errors_before, said])
-	if main._drag.is_empty() or main.sim.view_level() != MapFirst.LEVEL - 1:
-		return kit.fail("drag guard: a level down dropped the stair drag (level %d)" % main.sim.view_level())
-	if ordered != 0 or errors.count != errors_before or not said.begins_with("Stair down:"):
-		return kit.fail("drag guard: stair drag, level down: %d ordered, %d script errors, readout '%s'" % [
+	print("drag_guard ladder, level down: ladder=%s level=%d ordered=%d script_errors=%d readout='%s'" % [
+		main._ladder.get("cell"), main.sim.view_level(), ordered, errors.count - errors_before, said])
+	if main._ladder.is_empty() or main.sim.view_level() != MapFirst.LEVEL - 1:
+		return kit.fail("drag guard: a level down dropped the placed ladder (level %d)" % main.sim.view_level())
+	if ordered != 0 or errors.count != errors_before or not said.begins_with("Ladder · level"):
+		return kit.fail("drag guard: ladder, level down: %d ordered, %d script errors, readout '%s'" % [
 			ordered, errors.count - errors_before, said])
-	await kit.pick_tool(KEY_7)
-	map_first._button(b, MOUSE_BUTTON_LEFT, false)
+	kit.key(KEY_ESCAPE)
 	await kit.seconds(0.2)
-	if not main._drag.is_empty() or main.sim.designated_blocks().size() != before.size():
-		return kit.fail("drag guard: the stair drag was not dropped by picking its tool again")
-	return await _back_to_start("the stair drag")
+	if not main._ladder.is_empty() or main.message.text != "Ladder dropped" \
+			or main.sim.designated_blocks().size() != before.size():
+		return kit.fail("drag guard: Esc did not drop the placed ladder ('%s')" % main.message.text)
+	return await _back_to_start("the ladder")
 
 
 ## A dig drag pressed on the meadow, held over its far corner, then `act`; fails unless the drag

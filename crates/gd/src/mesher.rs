@@ -80,12 +80,12 @@ const UP: usize = 2;
 /// give 0.84000003 for 0.84).
 const AO_STRENGTH: f64 = 0.48;
 
-/// A spiral stair block's placeholder (`add_stair_step`): its cell is an open shaft (no face of
-/// its own, no cap), with a grey-blue post up its middle (`STAIR_POST` wide, the stair's mark
+/// A ladder block's placeholder (`add_ladder_step`): its cell is an open shaft (no face of
+/// its own, no cap), with a grey-blue post up its middle (`LADDER_POST` wide, the ladder's mark
 /// down the shaft, seen from above too) and one grey-blue step a quarter of the cell, half a
 /// level up, turning a quarter round each level. In sRGB, as the vertex colours.
-pub const STAIR_STEP: [f32; 4] = [0.5, 0.58, 0.72, 1.0];
-const STAIR_POST: f32 = 0.16;
+pub const LADDER_STEP: [f32; 4] = [0.5, 0.58, 0.72, 1.0];
+const LADDER_POST: f32 = 0.16;
 /// Sides are a little darker than tops so block edges read whatever the sun angle.
 pub(crate) const SIDE_SHADE: f32 = 0.86;
 /// A ramp's faces darken towards its low end and lighten towards its high end: baked into the
@@ -113,7 +113,7 @@ fn cover(block: Block, n: [i32; 3]) -> Cover {
     match block.shape() {
         _ if block.kind() == BlockKind::Air => Cover::None,
         Shape::Cube => Cover::Full,
-        Shape::Stair => Cover::None,
+        Shape::Ladder => Cover::None,
         Shape::Ramp(d) => match dir_of(n) {
             None if n[1] == -1 => Cover::Full,
             None => Cover::None,
@@ -140,7 +140,7 @@ fn occludes(world: &World, cell: Pos, corner: [i32; 3]) -> bool {
     match block.shape() {
         _ if block.kind() == BlockKind::Air => false,
         Shape::Cube => true,
-        Shape::Stair => false,
+        Shape::Ladder => false,
         Shape::Ramp(d) => along(d, cell, corner) == 1,
     }
 }
@@ -210,8 +210,8 @@ pub fn build_chunk(world: &World, chunk: ChunkPos) -> MeshData {
                 if let Some(d) = block.ramp_dir() {
                     add_slope(&mut mesh, world, p, block.kind(), d);
                 }
-                if block.is_stair() {
-                    add_stair_step(&mut mesh, p);
+                if block.is_ladder() {
+                    add_ladder_step(&mut mesh, p);
                 }
             }
         }
@@ -219,23 +219,23 @@ pub fn build_chunk(world: &World, chunk: ChunkPos) -> MeshData {
     mesh
 }
 
-/// The step of the spiral stair block `p` (`STAIR_STEP`): the quarter of its cell at the corner
+/// The step of the ladder block `p` (`LADDER_STEP`): the quarter of its cell at the corner
 /// `p.y mod 4` turns to, clockwise seen from above, half a level up; and the post up its middle,
 /// the whole level high (its four sides shaded as block sides, `SIDE_SHADE`, and its top).
-fn add_stair_step(mesh: &mut MeshData, p: Pos) {
+fn add_ladder_step(mesh: &mut MeshData, p: Pos) {
     let (qx, qz) = [(0.0, 0.0), (0.5, 0.0), (0.5, 0.5), (0.0, 0.5)][p.y.rem_euclid(4) as usize];
     let a = [p.x as f32 + qx, p.z as f32 + qz];
     let b = [a[0] + 0.5, a[1] + 0.5];
-    push_flat(mesh, a, b, p.y as f32 + 0.5, STAIR_STEP, p.y);
-    let (low, high) = ((1.0 - STAIR_POST) / 2.0, (1.0 + STAIR_POST) / 2.0);
+    push_flat(mesh, a, b, p.y as f32 + 0.5, LADDER_STEP, p.y);
+    let (low, high) = ((1.0 - LADDER_POST) / 2.0, (1.0 + LADDER_POST) / 2.0);
     let (x0, x1) = (p.x as f32 + low, p.x as f32 + high);
     let (z0, z1) = (p.z as f32 + low, p.z as f32 + high);
     let (y0, y1) = (p.y as f32, p.y as f32 + 1.0);
-    push_flat(mesh, [x0, z0], [x1, z1], y1, STAIR_STEP, p.y);
+    push_flat(mesh, [x0, z0], [x1, z1], y1, LADDER_STEP, p.y);
     let side = [
-        STAIR_STEP[0] * SIDE_SHADE,
-        STAIR_STEP[1] * SIDE_SHADE,
-        STAIR_STEP[2] * SIDE_SHADE,
+        LADDER_STEP[0] * SIDE_SHADE,
+        LADDER_STEP[1] * SIDE_SHADE,
+        LADDER_STEP[2] * SIDE_SHADE,
         1.0,
     ];
     for (normal, [(ax, az), (bx, bz)]) in [
@@ -409,7 +409,7 @@ pub const RIM_LIFT: f32 = 0.003;
 ///
 /// A ramp of the level itself is not cut (its low end is on the level's floor: it is the way up
 /// out of it; the cut shader leaves its faces whole, `MeshData::ramps`): no cap (see
-/// `build_ramp_walls`). Nor is a spiral stair block: an open shaft.
+/// `build_ramp_walls`). Nor is a ladder block: an open shaft.
 pub fn build_caps(world: &World, level: i32, area: Area) -> MeshData {
     let mut mesh = MeshData::default();
     let size = world.size();
@@ -424,7 +424,7 @@ pub fn build_caps(world: &World, level: i32, area: Area) -> MeshData {
         if block.kind() == BlockKind::Air {
             continue;
         }
-        if block.ramp_dir().is_some() || block.is_stair() {
+        if block.ramp_dir().is_some() || block.is_ladder() {
             continue;
         }
         let (x0, z0) = (x as f32, z as f32);
@@ -961,15 +961,15 @@ mod tests {
     }
 
     #[test]
-    fn a_spiral_stair_block_is_an_open_shaft_with_a_post_and_a_turning_step() {
-        // Two stair blocks on a cube: no face of their own, so the cube's top shows under them.
+    fn a_ladder_block_is_an_open_shaft_with_a_post_and_a_turning_step() {
+        // Two ladder blocks on a cube: no face of their own, so the cube's top shows under them.
         let mut w = world_with(&[Pos::new(3, 2, 3)]);
         for y in [3, 4] {
-            w.set_stair(Pos::new(3, y, 3), BlockKind::Rock);
+            w.set_ladder(Pos::new(3, y, 3), BlockKind::Rock);
         }
         let m = build_chunk(&w, World::chunk_of(Pos::new(3, 3, 3)));
-        let side = STAIR_STEP.map(|c| c * SIDE_SHADE);
-        let mark = |c: &[f32; 4]| c[..3] == STAIR_STEP[..3] || c[..3] == side[..3];
+        let side = LADDER_STEP.map(|c| c * SIDE_SHADE);
+        let mark = |c: &[f32; 4]| c[..3] == LADDER_STEP[..3] || c[..3] == side[..3];
         let marked = |y: i32| -> Vec<[f32; 3]> {
             (m.positions.iter().zip(&m.colors).zip(&m.levels))
                 .filter(|((_, c), level)| **level == y as f32 && mark(c))

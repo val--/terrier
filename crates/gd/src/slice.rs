@@ -6,9 +6,10 @@
 //! the level. An open cell shows the first solid block below it: one level down, that is the
 //! floor a dwarf on this level walks on; further down it is a drop, shown as that floor, darker the
 //! deeper. A ramp is
-//! not a wall: on the level it is a ramp going up, one level down a ramp going down. A spiral
-//! stair's block is not a wall either: `↕` on a level it links up and down, `↑` at its foot,
-//! `↓` one level over its top block, all on a grey-blue fill. A tree is
+//! not a wall: on the level it is a ramp going up, one level down a ramp going down. A ladder's
+//! block is not a wall either: `↕` on a level it links up and down, `↑` at its foot, `↓` one
+//! level over its top block, all on a grey-blue fill; a ladder still to dig shows the same signs
+//! as a queued order (`queued_ladder_sign`). A tree is
 //! several levels tall (`tree_height`): its `♣` on its own level, its trunk `○` on the levels
 //! above, its crown's leaves `♧` around the trunk on its top levels, at the crown's edge
 //! (`tree_sign`, `paint`).
@@ -16,8 +17,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use terrier_sim::{
-    Activity, BlockKind, CROWN_LEVELS, Dir, Dwarf, ItemKind, Known, ObjectKind, OrderKind, Pos,
-    Sim, Why, World, tree_height,
+    Activity, BlockKind, CROWN_LEVELS, Dwarf, ItemKind, Known, ObjectKind, OrderKind, Pos, Sim,
+    Why, World, tree_height,
 };
 
 use crate::tiles::Area;
@@ -60,11 +61,11 @@ pub const SLEEP_Z: Rgb = [200, 214, 255];
 /// How much brighter than the floor a wall's and a ramp's glyph are.
 const WALL_LIFT: f32 = 1.15;
 const RAMP_LIFT: f32 = 1.08;
-/// A stair's fill on the map, the spiral's `↓ ↕ ↑` and the straight stair's arrows: a grey-blue,
-/// apart from the floors' material tints, the orders' orange and the stockpile's mauve.
-pub const STAIR_BG: Rgb = [50, 62, 88];
-/// A stair's sign on its fill.
-const STAIR_FG: Rgb = [196, 212, 240];
+/// A ladder's fill on the map, under its `↓ ↕ ↑`: a grey-blue, apart from the floors' material
+/// tints, the orders' orange and the stockpile's mauve.
+pub const LADDER_BG: Rgb = [50, 62, 88];
+/// A ladder's sign on its fill.
+const LADDER_FG: Rgb = [196, 212, 240];
 /// A ramp down is seen over whole hillsides, so it is only a little brighter than the floor.
 const RAMP_DOWN_LIFT: f32 = 1.03;
 /// The floor a dwarf walks on at this level (and a ramp on or just under it) gets a faint fill
@@ -124,13 +125,13 @@ const DWARVES: [Rgb; 6] = [
 
 /// The block a cell shows: its material, how many levels below the shown level it is (0 a wall
 /// or a ramp on the level, 1 the floor, more a drop), whether it is a ramp, and whether it is a
-/// spiral stair's block (`Some`, with whether the stair goes on down under it).
+/// ladder block (`Some`, with whether the ladder goes on down under it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ground {
     pub kind: BlockKind,
     pub depth: i32,
     pub ramp: bool,
-    pub stair: Option<bool>,
+    pub ladder: Option<bool>,
 }
 
 /// Something standing on the ground a cell shows.
@@ -185,13 +186,13 @@ pub fn glyph(cell: Cell) -> Glyph {
         };
     };
     let wall =
-        ground.depth == 0 && !ground.ramp && ground.stair.is_none() && cell.preview.is_none();
+        ground.depth == 0 && !ground.ramp && ground.ladder.is_none() && cell.preview.is_none();
     let bg = if cell.order {
         ORDER_BG
     } else if cell.stockpile {
         STOCKPILE_BG
-    } else if stair_sign(ground).is_some() && cell.preview.is_none() {
-        STAIR_BG
+    } else if ladder_sign(ground).is_some() && cell.preview.is_none() {
+        LADDER_BG
     } else if wall && cell.open_above {
         scale(wall_bg(ground.kind), OPEN_ABOVE_LIFT)
     } else if wall {
@@ -228,7 +229,7 @@ pub fn glyph(cell: Cell) -> Glyph {
                     ('♧', scale(LEAVES, thing_share(k, THING_FIRST, THING_MIN)))
                 }
                 Some(Thing::Item(kind)) => item_sign(kind, below),
-                _ if stair_sign(ground).is_some() => (ground_char(ground), STAIR_FG),
+                _ if ladder_sign(ground).is_some() => (ground_char(ground), LADDER_FG),
                 _ => (ground_char(ground), ground_color(ground)),
             };
             (ch, if cell.order { ORDER_FG } else { fg })
@@ -237,19 +238,13 @@ pub fn glyph(cell: Cell) -> Glyph {
     Glyph { ch, fg, bg }
 }
 
-/// A sign `ch` dark on the orders' orange, as a queued order: a stair's preview or queued step.
+/// A sign `ch` dark on the orders' orange, as a queued order: a ladder's preview or queued level.
 pub fn order_sign(ch: char) -> Glyph {
     Glyph {
         ch,
         fg: ORDER_FG,
         bg: ORDER_BG,
     }
-}
-
-/// A straight stair's step ordered, queued or in the stair tool's drag (`view2d`): the arrow it
-/// will have once built (`climb_arrow`), as a queued order (`order_sign`), on every step alike.
-pub fn stair_order(rise: Dir) -> Glyph {
-    order_sign(climb_arrow(rise).ch)
 }
 
 /// How many levels above `level` (below when negative) a ramp order on block `p` is given from:
@@ -294,15 +289,15 @@ pub fn off_level_orders(
 }
 
 /// An order `offset` levels off the shown one (`off_level_orders`) over its cell: a ramp order's
-/// `▼` or `▲`, a spiral's `↕`, on the orders' orange dimmed as something that far below is
+/// `▼` or `▲`, a ladder level's `↕`, on the orders' orange dimmed as something that far below is
 /// (`thing_share`). `None` for a dig, a dig down or a tree to fell: the cell keeps its own sign,
-/// only outlined (`off_level_rim`), as a fill with no sign reads as part of whatever is beside it
-/// (a stair's flight). Its offset is drawn beside either.
+/// only outlined (`off_level_rim`), as a fill with no sign reads as part of whatever is beside it.
+/// Its offset is drawn beside either.
 pub fn off_level_order(offset: i32, kind: OrderKind) -> Option<Glyph> {
     let ch = match kind {
         OrderKind::RampDown(_) => '▼',
         OrderKind::RampUp(_) => '▲',
-        OrderKind::Spiral => '↕',
+        OrderKind::Ladder => '↕',
         OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return None,
     };
     Some(Glyph {
@@ -321,58 +316,23 @@ pub fn off_level_rim(offset: i32) -> Rgb {
     )
 }
 
-/// A straight stair's sign on the map (`view2d`): an arrow the way its ramps rise, the way up it
-/// (x east, z south on the map), on the stairs' grey-blue.
-pub fn climb_arrow(rise: Dir) -> Glyph {
-    Glyph {
-        ch: match rise {
-            Dir::PlusX => '⇒',
-            Dir::MinusX => '⇐',
-            Dir::PlusZ => '⇓',
-            Dir::MinusZ => '⇑',
-        },
-        fg: STAIR_FG,
-        bg: STAIR_BG,
-    }
-}
-
-/// How many levels above `level` (below when negative) a stair's block `p` is walked from: 0 on
-/// either level it links (its own and the one over it, for a ramp or a spiral's block alike).
-pub fn stair_cell_offset(p: Pos, level: i32) -> i32 {
-    if level < p.y {
-        p.y - level
-    } else if level > p.y + 1 {
-        p.y + 1 - level
+/// How many levels above `level` (below when negative) the nearest level a ladder of blocks
+/// `low` to `high` links is (from its foot's to the one over its top): 0 on one of them. The
+/// ladder hover's offset (`view2d`).
+pub fn ladder_offset_from(low: i32, high: i32, level: i32) -> i32 {
+    if level < low {
+        low - level
+    } else if level > high + 1 {
+        high + 1 - level
     } else {
         0
     }
 }
 
-/// The blocks of a stair, `cells`, by column, each column's nearest to `level` (`ORDER_REACH`
-/// levels off at most; the higher on a tie) with how far it is (`stair_cell_offset`): what the
-/// map draws of a straight stair's arrows and of a stair's hover.
-pub fn stair_columns(
-    cells: impl IntoIterator<Item = Pos>,
-    level: i32,
-) -> BTreeMap<(i32, i32), (i32, Pos)> {
-    let mut near: BTreeMap<(i32, i32), (i32, Pos)> = BTreeMap::new();
-    for p in cells {
-        let offset = stair_cell_offset(p, level);
-        if offset.abs() > ORDER_REACH {
-            continue;
-        }
-        let slot = near.entry((p.x, p.z)).or_insert((offset, p));
-        if (offset.abs(), -offset) < (slot.0.abs(), -slot.0) {
-            *slot = (offset, p);
-        }
-    }
-    near
-}
-
-/// A spiral stair's sign at the level `y` of the column it fills from `low` to `high` (its
-/// blocks; it leads up to `high + 1`): `↑` at its foot, `↕` on its blocks above, `↓` over its top.
-/// The same as the map shows once it is dug (`glyph`), for a preview and a hover.
-pub fn spiral_sign(low: i32, high: i32, y: i32) -> char {
+/// A ladder's sign at the level `y` of the column it fills from `low` to `high` (its blocks; it
+/// leads up to `high + 1`): `↑` at its foot, `↕` on its blocks above, `↓` over its top. The same
+/// as the map shows once it is dug (`glyph`), for a preview and a queued ladder.
+pub fn ladder_level_sign(low: i32, high: i32, y: i32) -> char {
     if y > high {
         '↓'
     } else if y > low {
@@ -478,23 +438,33 @@ pub fn count_colors(sign: Rgb) -> (Rgb, Rgb) {
 /// Ground a dwarf walks on at this level: the floor one level down, or a ramp on the level or
 /// one level down.
 fn walkable(g: Ground) -> bool {
-    g.depth == 1 || ((g.ramp || g.stair.is_some()) && g.depth == 0)
+    g.depth == 1 || ((g.ramp || g.ladder.is_some()) && g.depth == 0)
 }
 
-/// A spiral stair's sign as the map shows it on `ground` (`glyph`, no order nor thing over it),
+/// A dug ladder's sign as the map shows it on `ground` (`glyph`, no order nor thing over it),
 /// `None` when the cell shows none: what a dwarf standing there keeps in his cell's corner.
-pub fn spiral_glyph(ground: Option<Ground>) -> Option<Glyph> {
+pub fn ladder_glyph(ground: Option<Ground>) -> Option<Glyph> {
     Some(Glyph {
-        ch: stair_sign(ground?)?,
-        fg: STAIR_FG,
-        bg: STAIR_BG,
+        ch: ladder_sign(ground?)?,
+        fg: LADDER_FG,
+        bg: LADDER_BG,
     })
 }
 
-/// A spiral stair's sign when the cell shows one of its blocks on the level (`↕`, or `↑` at its
+/// The sign of a ladder still to dig on column (x, z) of `level`, for a cell showing a queued
+/// order there: the ladder through that cell or under it (`Sim::ladder_at`, its levels built or
+/// ordered) as it will show there once dug (`ladder_level_sign`), as a queued order
+/// (`order_sign`). `None` when no ladder passes there.
+pub fn queued_ladder_sign(sim: &Sim, level: i32, x: i32, z: i32) -> Option<Glyph> {
+    let cells = sim.ladder_at(Pos::new(x, level, z))?;
+    let (low, high) = (cells[0].y, cells[cells.len() - 1].y);
+    Some(order_sign(ladder_level_sign(low, high, level)))
+}
+
+/// A ladder's sign when the cell shows one of its blocks on the level (`↕`, or `↑` at its
 /// foot) or one level down (`↓`, its open top); `None` otherwise.
-fn stair_sign(g: Ground) -> Option<char> {
-    match (g.depth, g.stair?) {
+fn ladder_sign(g: Ground) -> Option<char> {
+    match (g.depth, g.ladder?) {
         (0, true) => Some('↕'),
         (0, false) => Some('↑'),
         (1, _) => Some('↓'),
@@ -505,7 +475,7 @@ fn stair_sign(g: Ground) -> Option<char> {
 /// `#` a wall, `▲` a ramp on the level, `▼` a ramp one level down, `.` or `,` (grass) the floor,
 /// the same floor sign for ground further down (its colour says how far).
 fn ground_char(g: Ground) -> char {
-    if let Some(sign) = stair_sign(g) {
+    if let Some(sign) = ladder_sign(g) {
         return sign;
     }
     match (g.depth, g.ramp) {
@@ -610,16 +580,16 @@ pub fn ground(world: &World, known: &Known, level: i32, x: i32, z: i32) -> Optio
         kind: world.get(b),
         depth: level - b.y,
         ramp: world.ramp(b).is_some(),
-        stair: world.is_stair(b).then(|| world.is_stair(b.down())),
+        ladder: world.is_ladder(b).then(|| world.is_ladder(b.down())),
     })
 }
 
 /// For something standing in cell `p` (a dwarf, tree or boulder), how many levels below `level`
 /// it stands if a viewer on `level` can see it: 0 on the level itself, more when it stands on
 /// the ground seen through an open cell. `None` above the level or under a wall or overhang.
-/// Standing on a ramp or in a spiral stair's block, it stands in that block's own cell.
+/// Standing on a ramp or in a ladder block, it stands in that block's own cell.
 pub fn visible_depth(world: &World, level: i32, p: Pos) -> Option<i32> {
-    let ground = if world.ramp(p).is_some() || world.is_stair(p) {
+    let ground = if world.ramp(p).is_some() || world.is_ladder(p) {
         p
     } else {
         p.down()
@@ -683,7 +653,7 @@ pub fn paint(
         .columns()
         .map(|(x, z)| {
             let ground = ground(world, known, level, x, z);
-            let wall = ground.is_some_and(|g| g.depth == 0 && !g.ramp && g.stair.is_none());
+            let wall = ground.is_some_and(|g| g.depth == 0 && !g.ramp && g.ladder.is_none());
             Cell {
                 ground,
                 open_above: wall && open_above(world, known, level, x, z),
@@ -798,7 +768,7 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
             kind,
             depth,
             ramp,
-            stair: None,
+            ladder: None,
         })
     };
     let cell = |ground, thing| Cell {
@@ -806,11 +776,11 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
         thing,
         ..Cell::default()
     };
-    let stair = Some(Ground {
+    let ladder = Some(Ground {
         kind: BlockKind::Rock,
         depth: 0,
         ramp: false,
-        stair: Some(true),
+        ladder: Some(true),
     });
     [
         (cell(at(BlockKind::Rock, 0, false), None), "rock wall"),
@@ -840,8 +810,8 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
             "lower ground (darker = deeper)",
         ),
         (
-            cell(stair, None),
-            "spiral stair, up and down (↓ its top, ↑ its foot)",
+            cell(ladder, None),
+            "ladder, up and down (↓ its top, ↑ its foot)",
         ),
         (
             cell(at(BlockKind::Dirt, 1, false), Some(Thing::Dwarf(0))),
@@ -928,10 +898,7 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
         ),
         "blinking: a dwarf is on his way to it",
     )])
-    .chain([(
-        climb_arrow(Dir::PlusX),
-        "straight stair, the way up (small: levels away)",
-    )])
+    .chain([(order_sign('↕'), "ladder to dig")])
     .collect()
 }
 
@@ -960,7 +927,7 @@ mod tests {
                 kind,
                 depth,
                 ramp,
-                stair: None,
+                ladder: None,
             }),
             ..Cell::default()
         }
@@ -1221,11 +1188,11 @@ mod tests {
         assert_eq!((dwarf.ch, dwarf.fg, dwarf.bg), ('☺', DWARVES[1], ORDER_BG));
     }
 
-    /// A spiral stair of three blocks, levels 1 to 3, in rock up to 4: `↑` at its foot, `↕` above,
-    /// `↓` one level over its top, each on the stairs' grey-blue, never a wall; a dwarf in one of
-    /// its blocks is seen on that level. A preview reads the same signs (`spiral_sign`).
+    /// A ladder of three blocks, levels 1 to 3, in rock up to 4: `↑` at its foot, `↕` above, `↓`
+    /// one level over its top, each on the ladders' grey-blue, never a wall; a dwarf in one of its
+    /// blocks is seen on that level. A preview reads the same signs (`ladder_level_sign`).
     #[test]
-    fn a_spiral_shows_up_down_and_both_on_a_grey_blue_fill() {
+    fn a_ladder_shows_up_down_and_both_on_a_grey_blue_fill() {
         let mut w = world(&[]);
         for y in 1..=4 {
             for z in 0..8 {
@@ -1236,7 +1203,7 @@ mod tests {
         }
         w.set(Pos::new(3, 4, 3), BlockKind::Air);
         for y in 1..=3 {
-            w.set_stair(Pos::new(3, y, 3), BlockKind::Rock);
+            w.set_ladder(Pos::new(3, y, 3), BlockKind::Rock);
         }
         let known = Known::at_start(&w, &[]);
         let sign = |level| {
@@ -1246,62 +1213,54 @@ mod tests {
             });
             (g.ch, g.bg)
         };
-        assert_eq!(sign(1), ('↑', STAIR_BG));
-        assert_eq!(sign(2), ('↕', STAIR_BG));
-        assert_eq!(sign(3), ('↕', STAIR_BG));
-        assert_eq!(sign(4), ('↓', STAIR_BG));
-        let kept = |level| spiral_glyph(ground(&w, &known, level, 3, 3)).map(|g| (g.ch, g.bg));
-        assert_eq!(kept(4), Some(('↓', STAIR_BG)), "a dwarf there keeps it");
+        assert_eq!(sign(1), ('↑', LADDER_BG));
+        assert_eq!(sign(2), ('↕', LADDER_BG));
+        assert_eq!(sign(3), ('↕', LADDER_BG));
+        assert_eq!(sign(4), ('↓', LADDER_BG));
+        let kept = |level| ladder_glyph(ground(&w, &known, level, 3, 3)).map(|g| (g.ch, g.bg));
+        assert_eq!(kept(4), Some(('↓', LADDER_BG)), "a dwarf there keeps it");
         assert_eq!(kept(5), None, "two levels over its top");
         assert_eq!(
-            spiral_glyph(ground(&w, &known, 3, 4, 3)),
+            ladder_glyph(ground(&w, &known, 3, 4, 3)),
             None,
-            "not a stair"
+            "not a ladder"
         );
         assert_eq!(
-            [1, 2, 3, 4].map(|y| spiral_sign(1, 3, y)),
+            [1, 2, 3, 4].map(|y| ladder_level_sign(1, 3, y)),
             ['↑', '↕', '↕', '↓']
         );
         assert_eq!(visible_depth(&w, 2, Pos::new(3, 2, 3)), Some(0));
         assert_eq!(visible_depth(&w, 4, Pos::new(3, 4, 3)), Some(0));
     }
 
-    /// A straight stair reads as one: an arrow the way up each ramp (x east, z south), on each
-    /// column its block nearest the shown level, with how far: 0 on either level a ramp links.
+    /// A ladder still to dig shows, on each level it will link, the sign it will have there once
+    /// dug, as a queued order; its hover's offset is how far its nearest linked level is. A ramp
+    /// order off the level is given from one level over a ramp down's block, from a ramp up's own.
     #[test]
-    fn a_straight_stair_shows_arrows_with_how_far_each_level_is() {
-        use terrier_sim::Dir;
-        let arrows = Dir::ALL.map(|d| climb_arrow(d).ch);
-        assert_eq!(arrows, ['⇒', '⇐', '⇓', '⇑']);
-        assert_eq!(climb_arrow(Dir::PlusX).bg, STAIR_BG);
-        let ramp = Pos::new(4, 5, 4);
+    fn a_queued_ladder_shows_its_signs_to_be_as_an_order() {
+        let mut w = world(&[]);
+        for y in 1..=5 {
+            for z in 0..8 {
+                for x in 0..8 {
+                    w.set(Pos::new(x, y, z), BlockKind::Rock);
+                }
+            }
+        }
+        let mut sim = Sim::with_world(1, w, &[Pos::new(1, 6, 1)]);
+        let steps = terrier_sim::ladder_steps(sim.world(), Pos::new(4, 6, 4), 3, false);
+        assert!(sim.order_ladder(&steps).iter().all(|(_, r)| r.is_ok()));
+        let sign = |level| queued_ladder_sign(&sim, level, 4, 4).map(|g| (g.ch, g.fg, g.bg));
+        let order = |ch| Some((ch, ORDER_FG, ORDER_BG));
         assert_eq!(
-            [4, 5, 6, 7, 2].map(|l| stair_cell_offset(ramp, l)),
-            [1, 0, 0, -1, 3]
+            [6, 5, 4, 3].map(sign),
+            [order('↓'), order('↕'), order('↕'), order('↑')]
         );
-        // Four ramps down east from level 8; seen from level 7.
-        let cells = (0..4).map(|i| Pos::new(2 + i, 7 - i, 1));
-        let near = stair_columns(cells, 7);
+        assert_eq!(sign(7), None, "two levels over its top");
+        assert_eq!(queued_ladder_sign(&sim, 5, 3, 4), None, "beside it");
         assert_eq!(
-            near.values().map(|&(o, _)| o).collect::<Vec<_>>(),
-            [0, 0, -1, -2]
+            [1, 3, 6, 7, 9].map(|l| ladder_offset_from(3, 5, l)),
+            [2, 0, 0, -1, -3]
         );
-        // A spiral's column: one sign, on the level when it links it.
-        let spiral = (1..=6).map(|y| Pos::new(1, y, 1));
-        assert_eq!(stair_columns(spiral.clone(), 3)[&(1, 1)].0, 0);
-        assert_eq!(stair_columns(spiral.clone(), 9)[&(1, 1)].0, -2);
-        assert_eq!(stair_columns(spiral, 12).get(&(1, 1)), None, "too far");
-    }
-
-    /// A stair drag or a queued stair reads as the built one: each step the arrow up it, on the
-    /// orders' orange (its level offsets as a built stair's, `stair_cell_offset`). A ramp order
-    /// off the level is given from one level over a ramp down's block, from a ramp up's own.
-    #[test]
-    fn a_stair_ordered_shows_the_built_stairs_arrows_on_the_orders_orange() {
-        use terrier_sim::Dir;
-        let step = stair_order(Dir::MinusX);
-        assert_eq!((step.ch, step.fg, step.bg), ('⇐', ORDER_FG, AREA_ORDER[0]));
-        assert_eq!(step.ch, climb_arrow(Dir::MinusX).ch);
         let down: Vec<i32> = (0..3)
             .map(|i| stair_offset(true, Pos::new(3 + i, 7 - i, 5), 8))
             .collect();
@@ -1310,8 +1269,8 @@ mod tests {
         assert_eq!(stair_offset(false, Pos::new(4, 9, 5), 8), 1);
     }
 
-    /// A stair down queued from level 8 (its first ramp's block at 7), a dig up at 9 and one more
-    /// in the second step's column: seen from level 8, each column not showing its own order on
+    /// Ramps down queued from level 8 (the first one's block at 7), each a level lower and a
+    /// column east, a dig up at 9 and one more in the second ramp's column: seen from level 8, each column not showing its own order on
     /// the level shows the nearest one dimmed with its offset (the higher on a tie), up to
     /// `ORDER_REACH` levels away; a ramp order its `▼` or `▲`, a dig only an outline.
     #[test]
@@ -1461,7 +1420,13 @@ mod tests {
     fn the_legend_lists_each_sign_once() {
         let legend = legend();
         let chars: String = legend.iter().map(|(g, _)| g.ch).collect();
-        assert_eq!(chars, "##..,▲▼.↕☺♣○♧•▪=%. #♣#⇒");
+        assert_eq!(chars, "##..,▲▼.↕☺♣○♧•▪=%. #♣#↕");
+        let to_dig = legend.last().unwrap().0;
+        assert_eq!(
+            (to_dig.fg, to_dig.bg),
+            (ORDER_FG, ORDER_BG),
+            "a ladder to dig: an order"
+        );
         let floor = legend
             .iter()
             .find(|(_, n)| *n == "dirt floor on this level")
@@ -1818,7 +1783,7 @@ mod tests {
                 kind,
                 depth,
                 ramp,
-                stair: None,
+                ladder: None,
             })
         };
         assert_eq!(ground(&w, &known, 2, 1, 1), at(BlockKind::Rock, 0, false));

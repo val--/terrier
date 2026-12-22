@@ -158,15 +158,15 @@ pub enum Shape {
     /// A wedge rising towards the direction: full height on that side, nothing on the opposite
     /// side, a full square underneath. A dwarf walks on its slope; it rests on a cube below.
     Ramp(Dir),
-    /// One level of a spiral stair: a shaft cell a dwarf stands in and climbs, one level per
-    /// move, to the stair cell (or the open floor) right above it, or down to the stair right
-    /// under it. It rests on a cube or another stair. Not flat floor: nothing is laid on it.
-    Stair,
+    /// One level of a ladder: a shaft cell a dwarf stands in and climbs, one level per move, to
+    /// the ladder cell (or the open floor) right above it, or down to the ladder right under it.
+    /// It rests on a cube or another ladder. Not flat floor: nothing is laid on it.
+    Ladder,
 }
 
 /// One cell of the grid: what it is made of and its shape. Air is always a "cube" of nothing.
 /// Saved as one number (`kind + 4 * shape`, shape 0 for a cube, 1 + `Dir` for a ramp, 5 for a
-/// stair), so a save cannot hold an air ramp or an air stair.
+/// ladder), so a save cannot hold an air ramp or an air ladder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(into = "u8", try_from = "u8")]
 pub struct Block {
@@ -196,12 +196,12 @@ impl Block {
         }
     }
 
-    /// Panics on an air stair.
-    pub fn stair(kind: BlockKind) -> Self {
-        assert!(kind.is_solid(), "a stair must be made of something");
+    /// Panics on an air ladder.
+    pub fn ladder(kind: BlockKind) -> Self {
+        assert!(kind.is_solid(), "a ladder must be made of something");
         Self {
             kind,
-            shape: Shape::Stair,
+            shape: Shape::Ladder,
         }
     }
 
@@ -217,13 +217,13 @@ impl Block {
     pub const fn ramp_dir(self) -> Option<Dir> {
         match self.shape {
             Shape::Ramp(d) => Some(d),
-            Shape::Cube | Shape::Stair => None,
+            Shape::Cube | Shape::Ladder => None,
         }
     }
 
-    /// A spiral stair block.
-    pub fn is_stair(self) -> bool {
-        self.shape == Shape::Stair
+    /// A ladder block.
+    pub fn is_ladder(self) -> bool {
+        self.shape == Shape::Ladder
     }
 
     /// A non-air cube: fills the cell, supports what stands on it, blocks the way.
@@ -237,7 +237,7 @@ impl From<Block> for u8 {
         let shape = match b.shape {
             Shape::Cube => 0,
             Shape::Ramp(d) => 1 + d as u8,
-            Shape::Stair => 5,
+            Shape::Ladder => 5,
         };
         b.kind as u8 + 4 * shape
     }
@@ -259,7 +259,7 @@ impl TryFrom<u8> for Block {
                 kind,
                 shape: Shape::Ramp(Dir::ALL[s as usize - 1]),
             }),
-            5 if kind.is_solid() => Ok(Block::stair(kind)),
+            5 if kind.is_solid() => Ok(Block::ladder(kind)),
             _ => Err(format!("invalid block code {v}")),
         }
     }
@@ -386,7 +386,7 @@ impl World {
     }
 
     /// Checks the invariants serde cannot express (used on load): sizes agree, every ramp rests
-    /// on a cube, every stair on a cube or a stair, each object stands alone on flat ground
+    /// on a cube, every ladder on a cube or a ladder, each object stands alone on flat ground
     /// (`add_object`).
     pub fn is_consistent(&self) -> bool {
         let s = self.size;
@@ -398,8 +398,8 @@ impl World {
             && self.ramps().all(|(p, _)| self.is_full(p.down()))
             && (0..self.blocks.len())
                 .map(|i| grid_cell(s, i))
-                .filter(|&p| self.is_stair(p))
-                .all(|p| self.holds_stair(p.down()))
+                .filter(|&p| self.is_ladder(p))
+                .all(|p| self.holds_ladder(p.down()))
             && (self.objects.iter()).all(|o| self.is_floor(o.pos) && cells.insert(o.pos))
     }
 
@@ -445,18 +445,18 @@ impl World {
         self.block(p).ramp_dir()
     }
 
-    /// A spiral stair block at `p`.
-    pub fn is_stair(&self, p: Pos) -> bool {
-        self.block(p).is_stair()
+    /// A ladder block at `p`.
+    pub fn is_ladder(&self, p: Pos) -> bool {
+        self.block(p).is_ladder()
     }
 
-    /// What a stair block rests on: a cube or another stair.
-    fn holds_stair(&self, p: Pos) -> bool {
-        self.is_full(p) || self.is_stair(p)
+    /// What a ladder block rests on: a cube or another ladder.
+    fn holds_ladder(&self, p: Pos) -> bool {
+        self.is_full(p) || self.is_ladder(p)
     }
 
     /// Sets a cube of `kind` (or air). Panics outside the world, and when it would take the
-    /// support from under a ramp or a stair: callers remove those first.
+    /// support from under a ramp or a ladder: callers remove those first.
     pub fn set(&mut self, p: Pos, kind: BlockKind) {
         assert!(self.in_bounds(p), "set_block out of bounds: {p:?}");
         assert!(
@@ -464,37 +464,37 @@ impl World {
             "removing {p:?} would leave the ramp above it unsupported"
         );
         assert!(
-            kind.is_solid() || !self.is_stair(p.up()),
-            "removing {p:?} would leave the stair above it unsupported"
+            kind.is_solid() || !self.is_ladder(p.up()),
+            "removing {p:?} would leave the ladder above it unsupported"
         );
         let i = self.index(p);
         self.blocks[i] = Block::cube(kind);
     }
 
-    /// Sets `p` to `block`: a cube, air, a ramp or a stair (`set`, `set_ramp` or `set_stair`,
+    /// Sets `p` to `block`: a cube, air, a ramp or a ladder (`set`, `set_ramp` or `set_ladder`,
     /// and their panics).
     pub fn set_block(&mut self, p: Pos, block: Block) {
         match block.shape() {
             Shape::Ramp(d) => self.set_ramp(p, block.kind(), d),
-            Shape::Stair => self.set_stair(p, block.kind()),
+            Shape::Ladder => self.set_ladder(p, block.kind()),
             Shape::Cube => self.set(p, block.kind()),
         }
     }
 
-    /// Puts a stair block of `kind` at `p`. Panics outside the world, for air, unless it rests
-    /// on a cube or a stair, and under a ramp.
-    pub fn set_stair(&mut self, p: Pos, kind: BlockKind) {
-        assert!(self.in_bounds(p), "set_stair out of bounds: {p:?}");
+    /// Puts a ladder block of `kind` at `p`. Panics outside the world, for air, unless it rests
+    /// on a cube or a ladder, and under a ramp.
+    pub fn set_ladder(&mut self, p: Pos, kind: BlockKind) {
+        assert!(self.in_bounds(p), "set_ladder out of bounds: {p:?}");
         assert!(
-            self.holds_stair(p.down()),
-            "a stair rests on a cube or a stair, nothing under {p:?}"
+            self.holds_ladder(p.down()),
+            "a ladder rests on a cube or a ladder, nothing under {p:?}"
         );
         assert!(
             self.ramp(p.up()).is_none(),
-            "the ramp above {p:?} would rest on a stair"
+            "the ramp above {p:?} would rest on a ladder"
         );
         let i = self.index(p);
-        self.blocks[i] = Block::stair(kind);
+        self.blocks[i] = Block::ladder(kind);
     }
 
     /// Puts a ramp of `kind` rising towards `dir` at `p`. Panics outside the world, for air,
@@ -616,14 +616,14 @@ impl World {
     }
 
     /// A cell a dwarf can occupy: free floor, a ramp with air above it (the dwarf stands on the
-    /// slope, half a block up, its head in the cell above), a stair block (he stands in its
-    /// shaft), or the air over a stair (its top, where he steps off). No object.
+    /// slope, half a block up, its head in the cell above), a ladder block (he stands in its
+    /// shaft), or the air over a ladder (its top, where he steps off). No object.
     pub fn is_standable(&self, p: Pos) -> bool {
         let inside = self.in_bounds(p);
         let ground = self.is_floor(p)
             || (inside && self.ramp(p).is_some() && self.is_air(p.up()))
-            || (inside && self.is_stair(p))
-            || (inside && self.is_air(p) && self.is_stair(p.down()));
+            || (inside && self.is_ladder(p))
+            || (inside && self.is_air(p) && self.is_ladder(p.down()));
         ground && self.object_at(p).is_none()
     }
 

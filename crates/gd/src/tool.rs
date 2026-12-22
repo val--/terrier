@@ -1,10 +1,9 @@
-//! The tools the player picks from (keys 1 to 8): five orders, the stockpile and two stairs, and
+//! The tools the player picks from (keys 1 to 7): five orders, the stockpile and the ladder, and
 //! which way a carved ramp faces, engine-free. Both views use them: the hover preview and the click give the
 //! same order. The stockpile tool lays out a rectangle by dragging instead, and the digs and
-//! felling take a drag too, for their order over a rectangle (`Tool::drag`, main.gd). The stair
-//! tool takes a drag only: ramps down (or up, R) in a line along it (`straight_stair`). The
-//! spiral tool is armed on a cell by a click, its depth set by changing the level (PgDn, PgUp),
-//! and the next click orders it (`spiral_levels`).
+//! felling take a drag too, for their order over a rectangle (`Tool::drag`, main.gd). The ladder
+//! tool is armed on a cell by a click, its depth set by changing the level (PgDn, PgUp), and the
+//! next click orders it (`ladder_levels`).
 //!
 //! Direction rule: a ramp tool proposes, among the directions the sim accepts on the block, the
 //! one whose entrance (the side a dwarf walks onto the ramp from: its high end for a ramp down,
@@ -22,8 +21,7 @@ pub enum Tool {
     DigDown,
     Stockpile,
     Fell,
-    Stair,
-    Spiral,
+    Ladder,
 }
 
 /// The four directions a quarter turn apart, clockwise seen from above (x east, z south): the
@@ -31,16 +29,15 @@ pub enum Tool {
 pub const TURN: [Dir; 4] = [Dir::PlusX, Dir::PlusZ, Dir::MinusX, Dir::MinusZ];
 
 impl Tool {
-    /// In key order: 1 to 8.
-    pub const ALL: [Tool; 8] = [
+    /// In key order: 1 to 7.
+    pub const ALL: [Tool; 7] = [
         Tool::Dig,
         Tool::RampDown,
         Tool::RampUp,
         Tool::DigDown,
         Tool::Stockpile,
         Tool::Fell,
-        Tool::Stair,
-        Tool::Spiral,
+        Tool::Ladder,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -51,8 +48,7 @@ impl Tool {
             Tool::DigDown => "Dig down",
             Tool::Stockpile => "Stockpile",
             Tool::Fell => "Fell",
-            Tool::Stair => "Stair",
-            Tool::Spiral => "Spiral",
+            Tool::Ladder => "Ladder",
         }
     }
 
@@ -65,8 +61,7 @@ impl Tool {
             Tool::DigDown => "dig down",
             Tool::Stockpile => "lay out a stockpile",
             Tool::Fell => "fell",
-            Tool::Stair => "carve a stair",
-            Tool::Spiral => "carve a spiral stair",
+            Tool::Ladder => "carve a ladder",
         }
     }
 
@@ -95,21 +90,20 @@ impl Tool {
 
     /// What a drag with this tool does: "orders" for the digs and felling (their order on the
     /// blocks or trees of a rectangle, `TerrierSim::order_area`), "stockpile" for the stockpile
-    /// tool (its cells), "stair" for the stair tool (`straight_stair`), "spiral" for the spiral
-    /// tool (no drag: a click arms it, the level sets its depth, `spiral_levels`), "" for the ramp
-    /// tools, which click only: each ramp has its own direction.
+    /// tool (its cells), "ladder" for the ladder tool (no drag: a click arms it, the level sets its
+    /// depth, `ladder_levels`), "" for the ramp tools, which click only: each ramp has its own
+    /// direction.
     pub const fn drag(self) -> &'static str {
         match self {
             Tool::Dig | Tool::DigDown | Tool::Fell => "orders",
             Tool::Stockpile => "stockpile",
-            Tool::Stair => "stair",
-            Tool::Spiral => "spiral",
+            Tool::Ladder => "ladder",
             Tool::RampDown | Tool::RampUp => "",
         }
     }
 
-    /// The order this tool gives on a block, `None` for the stockpile and stair tools (a drag
-    /// only); `rise`, for the ramp tools, is the direction the carved ramp rises towards.
+    /// The order this tool gives on a block, `None` for the stockpile (a drag only) and the ladder
+    /// (`TerrierSim::order_ladder`); `rise`, for the ramp tools, is the direction the carved ramp rises towards.
     pub const fn order(self, rise: Dir) -> Option<OrderKind> {
         Some(match self {
             Tool::Dig => OrderKind::Dig,
@@ -117,7 +111,7 @@ impl Tool {
             Tool::RampUp => OrderKind::RampUp(rise),
             Tool::RampDown => OrderKind::RampDown(rise),
             Tool::Fell => OrderKind::Fell,
-            Tool::Stockpile | Tool::Stair | Tool::Spiral => return None,
+            Tool::Stockpile | Tool::Ladder => return None,
         })
     }
 
@@ -129,49 +123,16 @@ impl Tool {
         match self {
             Tool::RampDown => Some(rise.step(target, 1)),
             Tool::RampUp => Some(rise.opposite().step(target, 0)),
-            Tool::Dig | Tool::DigDown | Tool::Stockpile | Tool::Fell => None,
-            Tool::Stair | Tool::Spiral => None,
+            Tool::Dig | Tool::DigDown | Tool::Stockpile | Tool::Fell | Tool::Ladder => None,
         }
     }
 }
 
-/// The stair tool's drag from block `from` to the column of `to`: a straight line from `from`
-/// along the axis (x or z) the drag goes furthest on (x on a tie), one step per column up to
-/// `to`'s on that axis, every ramp facing the drag, going down (`up` false: each rising back
-/// towards the start) or up (rising away from it); `OrderKind::stair_step`. Each step's block
-/// and ramp order, in the order they are dug; `None` for a drag that stays in `from`'s column on
-/// that axis (a click).
-pub fn straight_stair(up: bool, from: Pos, to: Pos) -> Option<Vec<(Pos, OrderKind)>> {
-    let (kind, columns) = first_step(up, from, to)?;
-    Some(
-        (0..columns)
-            .map(|i| (kind.stair_step(from, i).expect("a ramp order"), kind))
-            .collect(),
-    )
-}
-
-/// The spiral tool armed on the map at level `armed` and the map shown at level `shown`: how
-/// many levels the spiral links and whether it goes up from the armed level (`shown` above it)
+/// The ladder tool armed on the map at level `armed` and the map shown at level `shown`: how
+/// many levels the ladder links and whether it goes up from the armed level (`shown` above it)
 /// or down. 0 levels while both are the same level.
-pub const fn spiral_levels(armed: i32, shown: i32) -> (i32, bool) {
+pub const fn ladder_levels(armed: i32, shown: i32) -> (i32, bool) {
     ((shown - armed).abs(), shown > armed)
-}
-
-/// A stair drag's first ramp order (on `from`), and how many columns the drag covers along its
-/// longer axis; `None` for a drag that stays in `from`'s column on that axis.
-fn first_step(up: bool, from: Pos, to: Pos) -> Option<(OrderKind, i32)> {
-    let (dx, dz) = (to.x - from.x, to.z - from.z);
-    let (len, along) = if dx.abs() >= dz.abs() {
-        (dx.abs(), if dx > 0 { Dir::PlusX } else { Dir::MinusX })
-    } else {
-        (dz.abs(), if dz > 0 { Dir::PlusZ } else { Dir::MinusZ })
-    };
-    let kind = if up {
-        OrderKind::RampUp(along)
-    } else {
-        OrderKind::RampDown(along.opposite())
-    };
-    (len > 0).then_some((kind, len + 1))
 }
 
 /// The direction a ramp tool proposes on `target`: among `accepted` (the rises the sim accepts
@@ -240,63 +201,17 @@ mod tests {
         assert_eq!(Tool::Fell.entrance(b, Dir::PlusX), None);
     }
 
-    /// Key 8: the spiral tool takes no drag; its depth and way come from the level shown
+    /// Key 7: the ladder tool takes no drag; its depth and way come from the level shown
     /// against the one it was armed on.
     #[test]
-    fn a_spiral_links_the_armed_level_to_the_shown_one() {
-        assert_eq!(Tool::ALL[7], Tool::Spiral);
-        assert_eq!(Tool::Spiral.drag(), "spiral");
-        assert_eq!(Tool::Spiral.order(Dir::PlusX), None);
-        assert_eq!(spiral_levels(7, 3), (4, false));
-        assert_eq!(spiral_levels(3, 7), (4, true));
-        assert_eq!(spiral_levels(5, 5), (0, false));
-    }
-
-    #[test]
-    fn a_stair_drag_is_a_line_of_ramps_along_its_longer_axis() {
-        assert_eq!(Tool::ALL[6], Tool::Stair);
-        assert_eq!((Tool::Stair.drag(), Tool::RampDown.drag()), ("stair", ""));
-        assert_eq!(Tool::Stair.order(Dir::PlusX), None);
-        let from = Pos::new(5, 7, 5);
-        let shape = |up, to| {
-            let steps = straight_stair(up, from, to)?;
-            Some((steps[0].1, steps.len()))
-        };
-        // East 4 and south 1: along x, 5 steps; the level of `to` plays no part.
-        assert_eq!(
-            shape(false, Pos::new(9, 2, 6)),
-            Some((OrderKind::RampDown(Dir::MinusX), 5))
-        );
-        assert_eq!(
-            shape(true, Pos::new(9, 7, 6)),
-            Some((OrderKind::RampUp(Dir::PlusX), 5))
-        );
-        // North 3, west 1: along z.
-        assert_eq!(
-            shape(false, Pos::new(4, 7, 2)),
-            Some((OrderKind::RampDown(Dir::PlusZ), 4))
-        );
-        // A tie goes along x.
-        assert_eq!(
-            shape(true, Pos::new(3, 7, 7)),
-            Some((OrderKind::RampUp(Dir::MinusX), 3))
-        );
-        // Down one level and one column on each step, the first on `from`, all facing alike.
-        let steps = straight_stair(false, from, Pos::new(8, 7, 5)).unwrap();
-        let blocks: Vec<Pos> = steps.iter().map(|&(p, _)| p).collect();
-        assert_eq!(
-            blocks,
-            [(5, 7), (6, 6), (7, 5), (8, 4)].map(|(x, y)| Pos::new(x, y, 5))
-        );
-        assert!(steps.iter().all(|&(_, k)| k == steps[0].1));
-        let up: Vec<i32> = (straight_stair(true, from, Pos::new(5, 7, 7))
-            .unwrap()
-            .iter())
-        .map(|&(p, _)| p.y)
-        .collect();
-        assert_eq!(up, [7, 8, 9]);
-        // Staying in the start's column is a click.
-        assert_eq!(straight_stair(false, from, Pos::new(5, 7, 5)), None);
+    fn a_ladder_links_the_armed_level_to_the_shown_one() {
+        assert_eq!(Tool::ALL.len(), 7);
+        assert_eq!(Tool::ALL[6], Tool::Ladder);
+        assert_eq!((Tool::Ladder.drag(), Tool::RampDown.drag()), ("ladder", ""));
+        assert_eq!(Tool::Ladder.order(Dir::PlusX), None);
+        assert_eq!(ladder_levels(7, 3), (4, false));
+        assert_eq!(ladder_levels(3, 7), (4, true));
+        assert_eq!(ladder_levels(5, 5), (0, false));
     }
 
     #[test]

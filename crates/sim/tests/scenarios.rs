@@ -21,7 +21,7 @@ use terrier_sim::*;
 // A level as text.
 
 /// What the signs of `level_text` mean.
-const LEGEND: &str = "# wall  . floor  _ lower ground  ▲ ramp up  ▼ ramp down  ↕ spiral stair  \
+const LEGEND: &str = "# wall  . floor  _ lower ground  ▲ ramp up  ▼ ramp down  ↕ ladder  \
                       ↓ its open top  ♣ tree  • boulder  \
                       ▪ items  = stockpile  x a block or tree with an order  (blank) unknown  \
                       a-z A-Z a dwarf, by id";
@@ -66,8 +66,8 @@ fn cell_sign(sim: &Sim, p: Pos, ordered: &BTreeSet<Pos>, items: &BTreeSet<Pos>) 
     match (block.is_full(), block.ramp_dir(), world.block(p.down())) {
         (true, _, _) => '#',
         (_, Some(_), _) => '▲',
-        _ if block.is_stair() => '↕',
-        (_, _, below) if below.is_stair() => '↓',
+        _ if block.is_ladder() => '↕',
+        (_, _, below) if below.is_ladder() => '↓',
         (_, _, below) if below.is_full() => '.',
         (_, _, below) if below.ramp_dir().is_some() => '▼',
         _ => '_',
@@ -1086,9 +1086,9 @@ fn held(d: &Dwarf) -> Vec<Pos> {
         .collect()
 }
 
-/// A cell free time keeps off: a ramp, a spiral stair or its open top.
+/// A cell free time keeps off: a ramp, a ladder or its open top.
 fn slope(world: &World, p: Pos) -> bool {
-    world.ramp(p).is_some() || world.is_stair(p) || world.is_stair(p.down())
+    world.ramp(p).is_some() || world.is_ladder(p) || world.is_ladder(p.down())
 }
 
 /// A flat cell within `NEAR_MOVES` moves of `d`, known with the block under it, held by no other
@@ -1820,10 +1820,10 @@ fn a_staircase_dug_down_then_orders_at_its_foot() {
     each(&[1, 2], &[1, 3, 12], staircase);
 }
 
-/// A spiral stair down `DEPTH` levels, ordered whole at the start (`spiral_steps`), then, once it
+/// A ladder down `DEPTH` levels, ordered whole at the start (`ladder_steps`), then, once it
 /// is carved, a corridor dug from its foot (one area order); every stone hauled to a stockpile
-/// on the surface, those of the corridor up the stair; for 1 to 12 dwarves.
-fn spiral_in_use(seed: u64, dwarves: usize) -> Outcome {
+/// on the surface, those of the corridor up the ladder; for 1 to 12 dwarves.
+fn ladder_in_use(seed: u64, dwarves: usize) -> Outcome {
     const DEPTH: i32 = 6;
     const TOP: i32 = 12;
     let world = rock_world(Pos::new(20, 16, 12), TOP);
@@ -1833,18 +1833,18 @@ fn spiral_in_use(seed: u64, dwarves: usize) -> Outcome {
     let mut sim = Sim::with_world(seed, world.clone(), &spawns(&world, start, dwarves));
     let (a, b) = (Pos::new(1, TOP + 1, 1), Pos::new(4, TOP + 1, 3));
     sim.designate_stockpile(a, b).unwrap();
-    let steps = spiral_steps(sim.world(), top, DEPTH, false);
+    let steps = ladder_steps(sim.world(), top, DEPTH, false);
     let corridor: Vec<Pos> = (1..=6).map(|k| foot.offset(k, 0, 0)).collect();
     let out = play(Scenario {
-        name: format!("spiral in use, seed {seed}, {dwarves} dwarves"),
+        name: format!("ladder in use, seed {seed}, {dwarves} dwarves"),
         sim,
         orders: &|sim, t| {
             if t == 0 {
-                return (sim.order_stair(&steps).into_iter())
-                    .map(|(p, r)| r.unwrap_or_else(|e| panic!("spiral at {p:?}: {e}")))
+                return (sim.order_ladder(&steps).into_iter())
+                    .map(|(p, r)| r.unwrap_or_else(|e| panic!("ladder at {p:?}: {e}")))
                     .collect();
             }
-            if !sim.world().is_stair(foot) || sim.designated_blocks().next().is_some() {
+            if !sim.world().is_ladder(foot) || sim.designated_blocks().next().is_some() {
                 return Vec::new();
             }
             if !sim.world().get(corridor[0]).is_solid() {
@@ -1858,10 +1858,15 @@ fn spiral_in_use(seed: u64, dwarves: usize) -> Outcome {
         drain: 6000,
     });
     assert!(
-        (steps.iter()).all(|&(p, _)| out.sim.world().is_stair(p)),
-        "the spiral is carved"
+        (steps.iter()).all(|&(p, _)| out.sim.world().is_ladder(p)),
+        "the ladder is carved"
     );
-    assert_eq!(out.sim.stairs().len(), 1);
+    let column: Vec<Pos> = (1..=DEPTH).rev().map(|k| top.offset(0, -k, 0)).collect();
+    assert_eq!(
+        out.sim.ladder_at(top),
+        Some(column),
+        "one ladder, foot to top"
+    );
     assert_eq!(out.completed, steps.len() + corridor.len());
     let stacked: u32 = (out.sim.stockpile())
         .filter_map(|(_, s)| s.map(|(_, n)| n))
@@ -1869,14 +1874,14 @@ fn spiral_in_use(seed: u64, dwarves: usize) -> Outcome {
     assert_eq!(
         stacked,
         (steps.len() + corridor.len()) as u32,
-        "every stone hauled, the corridor's up the stair"
+        "every stone hauled, the corridor's up the ladder"
     );
     out
 }
 
 #[test]
-fn a_spiral_dug_down_then_used_to_haul_from_its_foot() {
-    each(&[1, 2], &[1, 3, 12], spiral_in_use);
+fn a_ladder_dug_down_then_used_to_haul_from_its_foot() {
+    each(&[1, 2], &[1, 3, 12], ladder_in_use);
 }
 
 /// Two digs side by side at the floor of a two-cell pocket one step below the ground: each

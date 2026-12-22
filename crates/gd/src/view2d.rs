@@ -24,9 +24,9 @@ use godot::classes::{
     Shader, ShaderMaterial,
 };
 use godot::prelude::*;
-use terrier_sim::{Activity, Dir, ItemKind, OrderKind, Pos};
+use terrier_sim::{Activity, ItemKind, OrderKind, Pos};
 
-use crate::bridge::{TerrierSim, vector_dir};
+use crate::bridge::TerrierSim;
 use crate::lively::{
     self, Cover, DWARF_GLOW, DwarfNow, GLOW_RADIUS, HOVER_GLOW, Lively, ORDER_GLOW,
 };
@@ -42,7 +42,8 @@ const FONT_SIZE: i32 = 8;
 const COUNT_PLATE: [Vector2; 2] = [Vector2::new(0.21, 0.09), Vector2::new(0.45, 0.45)];
 const COUNT_AT: Vector2 = Vector2::new(0.33, 0.31);
 const COUNT_SCALE: f32 = 0.36;
-/// A stair step's level offset (`draw_offset`): larger than a count, light on a dark plate.
+/// An order's or a ladder's level offset (`draw_offset`): larger than a count, light on a dark
+/// plate.
 const OFFSET_SCALE: f32 = 0.5;
 const OFFSET_INK: Rgb = [255, 236, 205];
 const OFFSET_PLATE: Rgb = [22, 14, 8];
@@ -50,29 +51,18 @@ const OFFSET_PLATE: Rgb = [22, 14, 8];
 const LABEL_ADVANCE: f32 = 0.2;
 /// A drag's fill opacity on the map (its colours: `slice::AREA_ADD`, `AREA_REMOVE`, `AREA_ORDER`).
 const AREA_ALPHA: f32 = 0.75;
-/// The stair tool's drag (`TerrierSlice::set_stair`): its steps and the way each one's ramp
-/// rises, and the step it stops on.
-type StairDrag = (Vec<(Pos, Dir)>, Option<Pos>);
-/// The spiral tool armed (`TerrierSlice::set_spiral`): its column (x, z), the lowest and highest
-/// stair block it would have, and the level where it stops, if it does.
-type SpiralPreview = (i32, i32, i32, i32, Option<i32>);
-/// The stair signs the map draws this frame, by column (x, z): what a dwarf there keeps.
-type StairSigns = BTreeMap<(i32, i32), Glyph>;
-/// A straight stair's level offsets (built, queued or previewed) show from this cell size on
-/// screen (pixels; the map's zoom 2.5), its arrows then this much smaller and shifted this far
-/// (in cells) from the cell's centre, clear of the offset in its bottom right corner.
-const STAIR_OFFSET_PX: f32 = 20.0;
-const STAIR_ARROW_SCALE: f32 = 0.7;
-const STAIR_ARROW_SHIFT: Vector2 = Vector2::new(-0.18, -0.2);
-/// A dwarf on a stair's cell (a straight stair's step, built or queued, or a spiral's level):
-/// drawn this much smaller and shifted this far (in cells) towards the bottom right, the stair's
+/// The ladder tool armed (`TerrierSlice::set_ladder`): its column (x, z), the lowest and highest
+/// ladder block it would have, and the level where it stops, if it does.
+type LadderPreview = (i32, i32, i32, i32, Option<i32>);
+/// A dwarf on a dug ladder's cell (`slice::ladder_glyph`, not under an order): drawn this much
+/// smaller and shifted this far (in cells) towards the bottom right, the ladder's
 /// sign (`draw_under_dwarf`) this small in the cell's top left corner, so both read (at full size
 /// the dwarf covers all but the edges).
-const ON_STAIR: (f32, Vector2) = (0.72, Vector2::new(0.12, 0.12));
+const ON_LADDER: (f32, Vector2) = (0.72, Vector2::new(0.12, 0.12));
 const UNDER_DWARF_SCALE: f32 = 0.55;
 const UNDER_DWARF_SHIFT: Vector2 = Vector2::new(-0.24, -0.24);
-/// The hovered stair's outline on the map (`TerrierSlice::set_stair_hover`).
-const STAIR_HOVER: Color = Color::from_rgba(0.75, 0.84, 1.0, 1.0);
+/// The hovered ladder's outline on the map (`TerrierSlice::set_ladder_hover`).
+const LADDER_HOVER: Color = Color::from_rgba(0.75, 0.84, 1.0, 1.0);
 /// A found cavern's cells flash this colour as its wave reaches them.
 const WAVE_FLASH: Color = Color::from_rgba(1.0, 0.93, 0.75, 1.0);
 /// Scanlines (one screen row in three darkened this much) and the vignette's darkest corner.
@@ -110,14 +100,10 @@ pub struct TerrierSlice {
     highlight: Option<(Vector2i, Color, bool)>,
     /// A drag under way: the rectangle between two cells, and its (fill, edge) colours.
     area: Option<(Vector2i, Vector2i, [Rgb; 2])>,
-    /// A stair tool's drag under way (`set_stair`), the steps it would order.
-    stair: Option<StairDrag>,
-    /// The spiral tool armed (`set_spiral`), and the blocks of the stair under the cursor
-    /// (`set_stair_hover`).
-    spiral: Option<SpiralPreview>,
-    stair_hover: Vec<Pos>,
-    /// The stair signs drawn last frame, by column: built, queued or previewed (`stair_signs`).
-    shown_stairs: BTreeMap<(i32, i32), char>,
+    /// The ladder tool armed (`set_ladder`), and the blocks of the ladder under the cursor
+    /// (`set_ladder_hover`).
+    ladder: Option<LadderPreview>,
+    ladder_hover: Vec<Pos>,
     /// The lively look (on by default) or the plain one; scanlines and vignette over the lively
     /// look (off by default).
     #[var]
@@ -168,10 +154,8 @@ impl INode2D for TerrierSlice {
             painted: Vec::new(),
             highlight: None,
             area: None,
-            stair: None,
-            spiral: None,
-            stair_hover: Vec::new(),
-            shown_stairs: BTreeMap::new(),
+            ladder: None,
+            ladder_hover: Vec::new(),
             lively: true,
             scanlines: false,
             view_rect: Rect2::default(),
@@ -289,36 +273,25 @@ impl INode2D for TerrierSlice {
                 slice::glyph(c)
             }
         };
+        // A ladder still to dig shows, on each level it will link, the sign it will have there
+        // once dug, as a queued order (`slice::queued_ladder_sign`).
+        let ladder_columns: BTreeSet<(i32, i32)> = (bridge.sim().tasks().iter())
+            .filter(|t| t.kind == OrderKind::Ladder)
+            .map(|t| (t.target.x, t.target.z))
+            .collect();
         for &(x, z) in &orders {
             let tree = felling.get(&(x, z)).copied();
-            let g = look(cell(x, z, lying(x, z).or(tree), true), x, z);
+            let mut g = look(cell(x, z, lying(x, z).or(tree), true), x, z);
+            if ladder_columns.contains(&(x, z))
+                && let Some(s) = slice::queued_ladder_sign(bridge.sim(), level, x, z)
+            {
+                g.ch = s.ch;
+            }
             put(&mut rs, item, &font, origin, x, z, g);
         }
-        // Straight stairs, queued or built: an arrow the way up each step, on the orders' orange
-        // while its ramp is queued (`slice::stair_order`), else on the stairs' grey-blue
-        // (`slice::climb_arrow`); zoomed in (a cell at least `STAIR_OFFSET_PX` on screen), how far
-        // its level is (`slice::stair_columns`, `draw_stair_sign`). A built step under another
-        // order shows that order. A spiral's blocks show in the terrain layer (`slice::glyph`).
-        let zoomed_in =
-            self.base().get_global_transform_with_canvas().a.length() * CELL >= STAIR_OFFSET_PX;
-        let queued: BTreeMap<Pos, Dir> = (bridge.sim().tasks().iter())
-            .filter_map(|t| Some((t.target, t.kind.ramp()?)))
-            .collect();
-        let straight: BTreeMap<Pos, (Glyph, bool)> = (bridge.sim().stairs().iter())
-            .filter(|s| !s.spiral)
-            .flat_map(|s| s.cells.iter().copied())
-            .filter_map(|p| match queued.get(&p) {
-                Some(&rise) => Some((p, (slice::stair_order(rise), true))),
-                None => world
-                    .ramp(p)
-                    .map(|rise| (p, (slice::climb_arrow(rise), false))),
-            })
-            .collect();
-        // Orders given from a few levels up or down: a ramp's or a spiral's sign on dimmed orange,
-        // a dig only outlined; with how far. A straight stair's queued steps show as its arrows.
-        let tasks = (bridge.sim().tasks().iter())
-            .filter(|t| !straight.contains_key(&t.target))
-            .map(|t| (t.target, t.kind));
+        // Orders given from a few levels up or down: a ramp's or a ladder level's sign on dimmed
+        // orange, a dig only outlined; with how far.
+        let tasks = (bridge.sim().tasks().iter()).map(|t| (t.target, t.kind));
         for ((x, z), (offset, kind)) in slice::off_level_orders(level, tasks, &orders) {
             match slice::off_level_order(offset, kind) {
                 Some(g) => put(&mut rs, item, &font, origin, x, z, g),
@@ -333,25 +306,13 @@ impl INode2D for TerrierSlice {
             }
             draw_offset(&mut rs, item, &font, origin, (x, z), offset);
         }
-        let mut stairs = StairSigns::new();
-        for ((x, z), (offset, p)) in slice::stair_columns(straight.keys().copied(), level) {
-            let (g, ordered) = straight[&p];
-            if !ordered && orders.contains(&(x, z)) {
-                continue;
+        // The dug ladder a dwarf on a cell stands on: its sign, kept small in his cell's corner.
+        let ladder_under = |p: Pos| -> Option<Glyph> {
+            if orders.contains(&(p.x, p.z)) {
+                return None;
             }
-            draw_stair_sign(&mut rs, item, &font, origin, (x, z), g, offset, zoomed_in);
-            stairs.insert((x, z), g);
-        }
-        // A spiral's sign on the level, for a dwarf standing on it (`draw_under_dwarf`).
-        let spirals = (bridge.sim().stairs().iter())
-            .filter(|s| s.spiral)
-            .flat_map(|s| s.cells.iter().copied());
-        for ((x, z), (offset, _)) in slice::stair_columns(spirals, level) {
-            let shown = slice::spiral_glyph(slice::ground(world, known, level, x, z));
-            if let Some(g) = shown.filter(|_| offset == 0 && !orders.contains(&(x, z))) {
-                stairs.insert((x, z), g);
-            }
-        }
+            slice::ladder_glyph(slice::ground(world, known, level, p.x, p.z))
+        };
         for (&(x, z), &(kind, n)) in &items {
             let ordered = orders.contains(&(x, z));
             let g = look(cell(x, z, Some(Thing::Item(kind)), ordered), x, z);
@@ -364,11 +325,19 @@ impl INode2D for TerrierSlice {
         }
         let mut glows = Vec::new();
         if lively {
-            self.draw_lively_dwarves(&bridge, &font, origin, &orders, &zoned, &stairs, &mut glows);
+            self.draw_lively_dwarves(
+                &bridge,
+                &font,
+                origin,
+                &orders,
+                &zoned,
+                &ladder_under,
+                &mut glows,
+            );
         }
-        // One `☺` a cell: the dwarf digging there, else the lowest index. On a stair, the stair's
+        // One `☺` a cell: the dwarf digging there, else the lowest index. On a ladder, the ladder's
         // fill, he smaller towards the bottom right and its sign in the top left corner
-        // (`ON_STAIR`, `draw_under_dwarf`).
+        // (`ON_LADDER`, `draw_under_dwarf`).
         let seen = (bridge.sim().dwarves().iter().enumerate())
             .filter(|_| !lively)
             .filter(|(_, d)| slice::visible_depth(world, level, d.pos).is_some())
@@ -380,10 +349,10 @@ impl INode2D for TerrierSlice {
                 Some(Thing::Dwarf(i)),
                 orders.contains(&(p.x, p.z)),
             );
-            let stair = stairs.get(&(p.x, p.z)).copied();
+            let ladder = ladder_under(p);
             let g = slice::glyph(on);
             let g = Glyph {
-                bg: stair.map_or(g.bg, |s| s.bg),
+                bg: ladder.map_or(g.bg, |s| s.bg),
                 ..g
             };
             let below = slice::visible_depth(world, level, p).unwrap_or(0);
@@ -391,14 +360,14 @@ impl INode2D for TerrierSlice {
             if below > 0 {
                 size = slice::dwarf_size(below);
             }
-            if stair.is_some() {
-                size *= ON_STAIR.0;
-                centre += ON_STAIR.1 * CELL;
+            if ladder.is_some() {
+                size *= ON_LADDER.0;
+                centre += ON_LADDER.1 * CELL;
             }
-            if below == 0 && stair.is_none() {
+            if below == 0 && ladder.is_none() {
                 put(&mut rs, item, &font, origin, p.x, p.z, g);
             } else {
-                // Lower dwarf, or on a stair: smaller (the font draws at one size).
+                // Lower dwarf, or on a ladder: smaller (the font draws at one size).
                 rs.canvas_item_add_rect(item, cell_rect(p.x, p.z), color(g.bg));
                 let xf = Transform2D::from_angle_scale_skew_origin(
                     0.0,
@@ -408,7 +377,7 @@ impl INode2D for TerrierSlice {
                 );
                 draw_glyph_xf(&mut rs, item, &font, origin, g.ch, xf, color(g.fg));
             }
-            if let Some(s) = stair {
+            if let Some(s) = ladder {
                 draw_under_dwarf(&mut rs, item, &font, origin, (p.x, p.z), s, 1.0);
             }
             if let Some(kind) = bridge.sim().dwarves()[i].carrying() {
@@ -430,43 +399,13 @@ impl INode2D for TerrierSlice {
                 .width(1.0)
                 .done();
         }
-        if let Some((steps, stop)) = self.stair.clone() {
-            // Each step as the stair will show once ordered (`slice::stair_order`, its level
-            // offsets as a built stair's). Where the stair stops, the veil and a cross.
-            for (p, rise) in steps {
-                let g = slice::stair_order(rise);
-                let offset = slice::stair_cell_offset(p, level);
-                draw_stair_sign(
-                    &mut rs,
-                    item,
-                    &font,
-                    origin,
-                    (p.x, p.z),
-                    g,
-                    offset,
-                    zoomed_in,
-                );
-                stairs.insert((p.x, p.z), g);
-            }
-            if let Some(p) = stop {
-                let [veil, rim] = slice::AREA_REMOVE;
-                let r = cell_rect(p.x, p.z);
-                rs.canvas_item_add_rect(item, r, color(veil).with_alpha(AREA_ALPHA));
-                let cross = Glyph {
-                    ch: '×',
-                    fg: rim,
-                    bg: veil,
-                };
-                draw_glyph(item, &font, origin, p.x, p.z, cross);
-            }
-        }
-        if let Some((x, z, low, high, stop)) = self.spiral {
-            // The spiral tool armed: on each level, the sign the stair will have there on the
+        if let Some((x, z, low, high, stop)) = self.ladder {
+            // The ladder tool armed: on each level, the sign the ladder will have there on the
             // orders' orange (its nearest level's, with how far, off its levels); a level where it
             // stops, veiled with a cross.
             if low <= high {
                 let y = level.clamp(low, high + 1);
-                let g = slice::order_sign(slice::spiral_sign(low, high, y));
+                let g = slice::order_sign(slice::ladder_level_sign(low, high, y));
                 let fill = slice::AREA_ORDER[0];
                 rs.canvas_item_add_rect(item, cell_rect(x, z), color(fill).with_alpha(AREA_ALPHA));
                 draw_glyph(item, &font, origin, x, z, g);
@@ -483,16 +422,17 @@ impl INode2D for TerrierSlice {
                 draw_glyph(item, &font, origin, x, z, cross);
             }
         }
-        // The stair under the cursor: every column of it outlined, with how far its nearest
-        // block's level is when not on this one.
-        for ((x, z), (offset, _)) in slice::stair_columns(self.stair_hover.iter().copied(), level) {
-            let r = cell_rect(x, z);
+        // The ladder under the cursor (one column, lowest block first): outlined, with how far
+        // its nearest linked level is when not this one.
+        if let (Some(&low), Some(&high)) = (self.ladder_hover.first(), self.ladder_hover.last()) {
+            let r = cell_rect(low.x, low.z);
             self.base_mut()
-                .draw_rect_ex(r.grow(-0.5), STAIR_HOVER)
+                .draw_rect_ex(r.grow(-0.5), LADDER_HOVER)
                 .filled(false)
                 .width(1.0)
                 .done();
-            draw_offset(&mut rs, item, &font, origin, (x, z), offset);
+            let offset = slice::ladder_offset_from(low.y, high.y, level);
+            draw_offset(&mut rs, item, &font, origin, (low.x, low.z), offset);
         }
         if let Some((at, tint, preview)) = highlight {
             // A ramp preview: the cell's background, the highlight, then the ramp glyph on top.
@@ -530,7 +470,6 @@ impl INode2D for TerrierSlice {
             self.fx.clear();
         }
         drop(bridge);
-        self.shown_stairs = stairs.into_iter().map(|(c, g)| (c, g.ch)).collect();
         self.light(&glows);
         self.draw_usec = start.elapsed().as_micros() as i64;
     }
@@ -609,43 +548,31 @@ impl TerrierSlice {
         self.area = on.then_some((from, to, colours));
     }
 
-    /// A stair tool's drag: the stair `stair` (`TerrierSim.check_stair`) would order, or
-    /// nothing when `on` is false: each step as it will show once ordered, its arrow up the
-    /// stair on the orders' orange with how many levels it is from the shown one (zoomed in),
-    /// and the step where it stops veiled with a `×`.
+    /// The ladder sign the map shows on column `cell` of the shown level: a dug ladder's, or a
+    /// ladder's still to dig where the cell shows its queued order (`slice::queued_ladder_sign`);
+    /// "" for none (for the shots).
     #[func]
-    fn set_stair(&mut self, on: bool, stair: VarDictionary) {
-        let pos = |v: Vector3i| Pos::new(v.x, v.y, v.z);
-        self.stair = on.then(|| {
-            let steps: Array<Vector3i> = stair.get_or_nil("steps").try_to().unwrap_or_default();
-            let rises: Array<Vector3i> = stair.get_or_nil("rises").try_to().unwrap_or_default();
-            let stop = stair.get("stop").and_then(|v| v.try_to::<Vector3i>().ok());
-            let steps = (steps.iter_shared().zip(rises.iter_shared()))
-                .filter_map(|(p, r)| Some((pos(p), vector_dir(r)?)))
-                .collect();
-            (steps, stop.map(pos))
-        });
+    fn ladder_sign(&self, cell: Vector2i) -> GString {
+        let bridge = self.sim.bind();
+        let (sim, level) = (bridge.sim(), bridge.view_level());
+        let (world, (x, z)) = (sim.world(), (cell.x, cell.y));
+        let ordered = (sim.designations())
+            .any(|(p, _)| (p.x, p.z) == (x, z) && slice::shown_order(world, level, p));
+        let sign = if ordered {
+            slice::queued_ladder_sign(sim, level, x, z)
+        } else {
+            slice::ladder_glyph(slice::ground(world, sim.known(), level, x, z))
+        };
+        sign.map_or_else(GString::new, |g| GString::from(&g.ch.to_string()))
     }
 
-    /// The stair signs the map drew last frame, by column (x, z): a straight stair's arrows,
-    /// built, queued or previewed, and a spiral's sign on the shown level, `{Vector2i: String}`
-    /// (for the shots).
+    /// The ladder tool armed on the map cell `cell` (`TerrierSim.check_ladder`'s `ladder`), or
+    /// nothing when `on` is false: on each level, the sign the ladder will have there.
     #[func]
-    fn stair_signs(&self) -> VarDictionary {
-        let mut d = VarDictionary::new();
-        for (&(x, z), ch) in &self.shown_stairs {
-            d.set(Vector2i::new(x, z), ch.to_string());
-        }
-        d
-    }
-
-    /// The spiral tool armed on the map cell `cell` (`TerrierSim.check_spiral`'s `spiral`), or
-    /// nothing when `on` is false: on each level, the sign the stair will have there.
-    #[func]
-    fn set_spiral(&mut self, on: bool, cell: Vector3i, spiral: VarDictionary) {
-        let get = |key: &str| spiral.get(key).and_then(|v| v.try_to::<i32>().ok());
-        let stop = spiral.get("stop").and_then(|v| v.try_to::<Vector3i>().ok());
-        self.spiral = on.then(|| {
+    fn set_ladder(&mut self, on: bool, cell: Vector3i, ladder: VarDictionary) {
+        let get = |key: &str| ladder.get(key).and_then(|v| v.try_to::<i32>().ok());
+        let stop = ladder.get("stop").and_then(|v| v.try_to::<Vector3i>().ok());
+        self.ladder = on.then(|| {
             (
                 cell.x,
                 cell.z,
@@ -656,10 +583,11 @@ impl TerrierSlice {
         });
     }
 
-    /// Outlines the stair whose blocks are `cells` (a pick's `stair_cells`); none when empty.
+    /// Outlines the ladder whose blocks are `cells` (a pick's `ladder_cells`, one column, lowest
+    /// first); none when empty.
     #[func]
-    fn set_stair_hover(&mut self, cells: Array<Vector3i>) {
-        self.stair_hover = (cells.iter_shared())
+    fn set_ladder_hover(&mut self, cells: Array<Vector3i>) {
+        self.ladder_hover = (cells.iter_shared())
             .map(|v| Pos::new(v.x, v.y, v.z))
             .collect();
     }
@@ -758,8 +686,8 @@ impl TerrierSlice {
     }
 
     /// The lively look's dwarves (see lively.rs): every one the map shows, gliding between cells
-    /// over their backgrounds (a stair's fill on a stair, its sign small in a corner over him:
-    /// `draw_under_dwarf`), fading as he leaves or reaches the level; diggers on top. Under
+    /// over their backgrounds (a dug ladder's fill on its cell, `ladder_under`, its sign small in a
+    /// corner over him: `draw_under_dwarf`), fading as he leaves or reaches the level; diggers on top. Under
     /// them the reveal covers, sparks and dust; over them the chat signs.
     /// Adds the glow of those on the shown level to `glows`.
     #[allow(clippy::too_many_arguments)]
@@ -770,7 +698,7 @@ impl TerrierSlice {
         origin: Vector2,
         orders: &[(i32, i32)],
         zoned: &BTreeSet<(i32, i32)>,
-        stairs: &StairSigns,
+        ladder_under: &dyn Fn(Pos) -> Option<Glyph>,
         glows: &mut Vec<(Vector2, Color, f32)>,
     ) {
         let (world, known) = (bridge.sim().world(), bridge.sim().known());
@@ -828,7 +756,7 @@ impl TerrierSlice {
                         stockpile: zoned.contains(&(p.x, p.z)),
                         ..Cell::default()
                     });
-                    let bg = stairs.get(&(p.x, p.z)).map_or(g.bg, |s| s.bg);
+                    let bg = ladder_under(p).map_or(g.bg, |s| s.bg);
                     Glyph { bg, ..g }
                 };
                 let (a, b) = (glyph(from), glyph(to));
@@ -837,10 +765,10 @@ impl TerrierSlice {
                 let tiles = [(from, a.bg, pose.tiles[0]), (to, b.bg, pose.tiles[1])];
                 let below = now.below[usize::from(pose.mix >= 0.5)];
                 let carried = d.carrying().map(|kind| (kind, below));
-                // On a stair (`ON_STAIR`): as much as he is in its cell, gliding in or out.
-                let on = |p: Pos| f32::from(u8::from(stairs.contains_key(&(p.x, p.z))));
-                let stair = on(from) + (on(to) - on(from)) * pose.mix;
-                shown.push((digging, i, pose, fg, tiles, carried, stair));
+                // On a ladder (`ON_LADDER`): as much as he is in its cell, gliding in or out.
+                let on = |p: Pos| f32::from(u8::from(ladder_under(p).is_some()));
+                let ladder = on(from) + (on(to) - on(from)) * pose.mix;
+                shown.push((digging, i, pose, fg, tiles, carried, ladder));
             }
         }
         shown.sort_by_key(|&(digging, i, ..)| (digging, i));
@@ -872,10 +800,10 @@ impl TerrierSlice {
         for b in &under {
             draw_bit(&mut rs, b);
         }
-        for &(_, i, pose, fg, _, carried, stair) in &shown {
-            let k = 1.0 + (ON_STAIR.0 - 1.0) * stair;
+        for &(_, i, pose, fg, _, carried, ladder) in &shown {
+            let k = 1.0 + (ON_LADDER.0 - 1.0) * ladder;
             let [sx, sy] = pose.scale.map(|s| s * k);
-            let at = Vector2::new(pose.glyph[0], pose.glyph[1]) + ON_STAIR.1 * CELL * stair;
+            let at = Vector2::new(pose.glyph[0], pose.glyph[1]) + ON_LADDER.1 * CELL * ladder;
             let xf =
                 Transform2D::from_angle_scale_skew_origin(0.0, Vector2::new(sx, sy), pose.skew, at);
             draw_glyph_xf(&mut rs, item, font, origin, '☺', xf, fg);
@@ -891,7 +819,7 @@ impl TerrierSlice {
         }
         for (_, _, _, _, tiles, _, _) in &shown {
             for &(p, _, alpha) in tiles {
-                if let Some(&s) = stairs.get(&(p.x, p.z)).filter(|_| alpha > 0.0) {
+                if let Some(s) = ladder_under(p).filter(|_| alpha > 0.0) {
                     draw_under_dwarf(&mut rs, item, font, origin, (p.x, p.z), s, alpha);
                 }
             }
@@ -1044,35 +972,9 @@ impl TerrierSlice {
     }
 }
 
-/// A straight stair's step on column `at`, `g` (`slice::climb_arrow`, or `slice::stair_order`
-/// while ordered): its sign alone on the level or zoomed out, else zoomed in (`zoomed_in`) its
-/// arrow smaller in the cell's top left with its level offset (`draw_offset`).
-#[allow(clippy::too_many_arguments)]
-fn draw_stair_sign(
-    rs: &mut Gd<RenderingServer>,
-    item: Rid,
-    font: &Gd<Font>,
-    origin: Vector2,
-    (x, z): (i32, i32),
-    g: Glyph,
-    offset: i32,
-    zoomed_in: bool,
-) {
-    if offset == 0 || !zoomed_in {
-        put(rs, item, font, origin, x, z, g);
-        return;
-    }
-    rs.canvas_item_add_rect(item, cell_rect(x, z), color(g.bg));
-    let at = cell_rect(x, z).center() + STAIR_ARROW_SHIFT * CELL;
-    let scale = Vector2::splat(STAIR_ARROW_SCALE);
-    let xf = Transform2D::from_angle_scale_skew_origin(0.0, scale, 0.0, at);
-    draw_glyph_xf(rs, item, font, origin, g.ch, xf, color(g.fg));
-    draw_offset(rs, item, font, origin, (x, z), offset);
-}
-
-/// The sign of the stair a dwarf stands on, `g`, small in his cell's top left corner, clear of
-/// him (`ON_STAIR`), at opacity `alpha`: the stair still reads under him (his cell keeps the
-/// stair's fill).
+/// The sign of the ladder a dwarf stands on, `g`, small in his cell's top left corner, clear of
+/// him (`ON_LADDER`), at opacity `alpha`: the ladder still reads under him (his cell keeps the
+/// ladder's fill).
 fn draw_under_dwarf(
     rs: &mut Gd<RenderingServer>,
     item: Rid,
@@ -1173,7 +1075,7 @@ fn draw_offset(
 }
 
 /// Small characters on a plate in a cell's bottom right corner, (character, plate) colours: a
-/// stack's count (`COUNT_PLATE` for one), a stair step's level offset (the plate grows left and
+/// stack's count (`COUNT_PLATE` for one), an order's or a ladder's level offset (the plate grows left and
 /// up); `scale` sizes the characters, the plate and their spacing alike.
 #[allow(clippy::too_many_arguments)]
 fn draw_label(

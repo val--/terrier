@@ -89,8 +89,8 @@ pub enum StockpileError {
     Object,
     /// It is a stockpile cell already.
     Already,
-    /// A spiral stair's block or its open top: the stair passes there.
-    Stair,
+    /// A ladder's block or its open top: the ladder passes there.
+    Ladder,
 }
 
 impl fmt::Display for StockpileError {
@@ -100,7 +100,7 @@ impl fmt::Display for StockpileError {
             StockpileError::NotFloor => "a stockpile needs flat floor, not a wall, drop or ramp",
             StockpileError::Object => "a tree or boulder stands there",
             StockpileError::Already => "it is a stockpile already",
-            StockpileError::Stair => "a stair passes there",
+            StockpileError::Ladder => "a ladder passes there",
         })
     }
 }
@@ -265,10 +265,10 @@ fn nearest<I: Iterator<Item = Pos>>(
 }
 
 /// True when items can lie in `p`: open air on a cube (a floor), or a ramp (on its slope). Items
-/// falling down a spiral stair stop on its blocks too, and are laid on the nearest floor from
-/// there (`Items::landing`): no item rests on a stair.
+/// falling down a ladder stop on its blocks too, and are laid on the nearest floor from
+/// there (`Items::landing`): no item rests on a ladder.
 pub fn holds_items(world: &World, p: Pos) -> bool {
-    world.in_bounds(p) && (world.ramp(p).is_some() || world.is_floor(p) || world.is_stair(p))
+    world.in_bounds(p) && (world.ramp(p).is_some() || world.is_floor(p) || world.is_ladder(p))
 }
 
 /// Where items in `p` come to rest: `p` if it holds them, else the first cell below it that
@@ -292,8 +292,8 @@ fn stockpile_ground(
     if !world.in_bounds(cell) || !world.in_bounds(cell.down()) {
         return Err(StockpileError::NotFloor);
     }
-    if world.is_stair(cell) || world.is_stair(cell.down()) {
-        return Err(StockpileError::Stair);
+    if world.is_ladder(cell) || world.is_ladder(cell.down()) {
+        return Err(StockpileError::Ladder);
     }
     // The unknown looks like rock in `world`: a cell the colony has not seen is never a floor
     // there, but the block under a seen cell may be unknown.

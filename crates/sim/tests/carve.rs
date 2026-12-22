@@ -498,176 +498,17 @@ fn raycast_below_ignores_blocks_above_the_level() {
     assert_eq!(w.raycast_below(above(9.2, 4.5), down, 100.0, 0.0), None);
 }
 
-// --- stairs (a ramp tool's drag) ----------------------------------------------------------------
-
-/// Runs the orders out like `run_orders`, and gives the lowest and highest level a dwarf stood on.
-fn run_stair(sim: &mut Sim, max: u32) -> (i32, i32) {
-    let (mut low, mut high) = (i32::MAX, i32::MIN);
-    while sim.designated_blocks().next().is_some() {
-        assert!(
-            sim.tick_count() < u64::from(max),
-            "orders not done after {max} ticks"
-        );
-        sim.tick();
-        for d in sim.dwarves() {
-            (low, high) = (low.min(d.pos.y), high.max(d.pos.y));
-        }
-    }
-    (low, high)
-}
-
-/// A straight stair of `n` steps of `kind` from `start` (`OrderKind::stair_step`).
-fn line(start: Pos, kind: OrderKind, n: i32) -> Vec<(Pos, OrderKind)> {
-    (0..n)
-        .map(|i| (kind.stair_step(start, i).unwrap(), kind))
-        .collect()
-}
-
-/// The blocks a stair's steps were tried on, and whether each was ordered.
+/// The blocks a ladder's steps were tried on, and whether each was ordered.
 fn tried(results: &[(Pos, Result<OrderId, DigError>)]) -> Vec<(Pos, Result<(), DigError>)> {
     (results.iter()).map(|&(p, r)| (p, r.map(|_| ()))).collect()
 }
 
-/// Five ramps down into solid rock from the surface, ordered in one go (the stair tool): each one level lower and
-/// one block further east, rising west (towards the start). Only the first is in reach now: the
-/// others are worked from the ramp before them, so a click on them is refused, and the stair
-/// takes them all. Dug out, a dwarf walks from the floor at the top down every ramp to the last,
-/// and back up.
-#[test]
-fn a_stair_down_is_ordered_whole_and_walked_from_top_to_bottom() {
-    let mut sim = Sim::with_world(1, rock_world(7), &[Pos::new(1, 8, 5)]);
-    let kind = OrderKind::RampDown(Dir::MinusX);
-    let start = Pos::new(3, 7, 5);
-    let steps: Vec<Pos> = (0..5).map(|i| Pos::new(3 + i, 7 - i, 5)).collect();
-    assert_eq!(sim.check_order(steps[1], kind), Err(DigError::NoRampSide));
-    let results = sim.order_stair(&line(start, kind, 5));
-    assert_eq!(
-        tried(&results),
-        steps.iter().map(|&p| (p, Ok(()))).collect::<Vec<_>>()
-    );
-    let (low, _) = run_stair(&mut sim, 4000);
-    for &p in &steps {
-        assert_eq!(sim.world().ramp(p), Some(Dir::MinusX), "{p:?}");
-        assert!(sim.world().is_air(p.up()), "{p:?} has headroom");
-    }
-    assert_eq!(
-        low, 4,
-        "the dwarf carved the last ramp from the one before it"
-    );
-    let (top, bottom) = (Pos::new(2, 8, 5), steps[4]);
-    assert_eq!(walk(sim.world(), top, bottom), vec![MoveKind::RampDown; 5]);
-    assert_eq!(walk(sim.world(), bottom, top), vec![MoveKind::RampUp; 5]);
-}
+// --- previews (`Sim::check_area`, `Sim::check_ladder`) -------------------------------------------
 
-/// Five ramps up into a cliff five blocks high, from its foot: each one level higher and one block
-/// further in, rising east. The last one's high end is the cliff's top: a dwarf walks from the
-/// foot up the stair onto the top, and back down. A sixth step would be open air: the stair stops
-/// there.
-#[test]
-fn a_stair_up_climbs_a_cliff_from_its_foot_to_its_top() {
-    let mut w = rock_world(2);
-    for x in 6..16 {
-        for z in 0..16 {
-            for y in 3..=7 {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
-    let kind = OrderKind::RampUp(Dir::PlusX);
-    let start = Pos::new(6, 3, 5);
-    let steps: Vec<Pos> = (0..5).map(|i| Pos::new(6 + i, 3 + i, 5)).collect();
-    let mut sim = Sim::with_world(1, w, &[Pos::new(2, 3, 5)]);
-    let six = sim.clone().order_stair(&line(start, kind, 6));
-    assert_eq!(six.len(), 6);
-    assert_eq!(
-        tried(&six)[5],
-        (Pos::new(11, 8, 5), Err(DigError::NotSolid))
-    );
-    let results = sim.order_stair(&line(start, kind, 5));
-    assert_eq!(
-        tried(&results),
-        steps.iter().map(|&p| (p, Ok(()))).collect::<Vec<_>>()
-    );
-    let (_, high) = run_stair(&mut sim, 6000);
-    for &p in &steps {
-        assert_eq!(sim.world().ramp(p), Some(Dir::PlusX), "{p:?}");
-        assert!(sim.world().is_air(p.up()), "{p:?} has headroom");
-    }
-    assert_eq!(
-        high, 6,
-        "the dwarf carved the last ramp from the one before it"
-    );
-    let (foot, top) = (Pos::new(5, 3, 5), Pos::new(11, 8, 5));
-    assert_eq!(walk(sim.world(), foot, top), vec![MoveKind::RampUp; 6]);
-    assert_eq!(walk(sim.world(), top, foot), vec![MoveKind::RampDown; 6]);
-}
-
-/// A stair stops at its first step refused, whatever comes after: the steps before it are
-/// ordered, none after it is tried. Open air the colony knows (a shaft from the surface), a ramp
-/// there already, a tree on the headroom's floor, the bottom of the world, its edge.
-#[test]
-fn a_stair_stops_at_its_first_step_refused() {
-    let kind = OrderKind::RampDown(Dir::MinusX);
-    let step = |i: i32| Pos::new(3 + i, 7 - i, 5);
-    let shaft = |w: &mut World, bottom: i32| {
-        for y in bottom..=7 {
-            w.set(Pos::new(6, y, 5), BlockKind::Air);
-        }
-    };
-    let mut open = rock_world(7);
-    shaft(&mut open, 4);
-    let mut ramp = rock_world(7);
-    shaft(&mut ramp, 5);
-    ramp.set_ramp(step(3), BlockKind::Rock, Dir::PlusX);
-    let mut tree = rock_world(7);
-    tree.add_object(ObjectKind::Tree, Pos::new(4, 8, 5));
-    let cases = [
-        ("open air", open, Pos::new(3, 7, 5), 3, DigError::NotSolid),
-        ("a ramp", ramp, Pos::new(3, 7, 5), 3, DigError::AlreadyRamp),
-        (
-            "a tree",
-            tree,
-            Pos::new(3, 7, 5),
-            1,
-            DigError::HeadroomBlocked,
-        ),
-        (
-            "the bottom",
-            rock_world(3),
-            Pos::new(3, 3, 5),
-            3,
-            DigError::Undiggable,
-        ),
-        (
-            "the edge",
-            rock_world(7),
-            Pos::new(13, 7, 5),
-            3,
-            DigError::OutOfBounds,
-        ),
-    ];
-    for (what, world, start, stop, reason) in cases {
-        let mut sim = Sim::with_world(1, world, &[Pos::new(1, start.y + 1, 5)]);
-        let results = sim.order_stair(&line(start, kind, 6));
-        let expected: Vec<(Pos, Result<(), DigError>)> = (0..=stop)
-            .map(|i| {
-                (
-                    start.offset(i, -i, 0),
-                    if i == stop { Err(reason) } else { Ok(()) },
-                )
-            })
-            .collect();
-        assert_eq!(tried(&results), expected, "{what}");
-        assert_eq!(sim.tasks().len(), stop as usize, "{what}");
-    }
-}
-
-// --- drag previews (`Sim::check_area`, `Sim::check_stair`) --------------------------------------
-
-/// A drag's preview answers what releasing it orders: over random rectangles of each dig tool
-/// and random stairs and spirals, near the dwarves and at their levels, on a mountainside whose
-/// colony digs some of them out between rounds, `check_area` and `check_stair` give exactly what
-/// `order_area` and `order_stair` give on a copy of the sim. An area's first wave is a click on
+/// A preview answers what its order gives: over random rectangles of each dig tool and random
+/// ladders, near the dwarves and at their levels, on a mountainside whose
+/// colony digs some of them out between rounds, `check_area` and `check_ladder` give exactly what
+/// `order_area` and `order_ladder` give on a copy of the sim. An area's first wave is a click on
 /// each block in turn: its tasks start with those `order` gives one by one, in the same order.
 #[test]
 fn drag_previews_answer_what_the_orders_give() {
@@ -680,7 +521,7 @@ fn drag_previews_answer_what_the_orders_give() {
             .wrapping_add(1_442_695_040_888_963_407);
         ((seed >> 33) % n as u64) as i32
     };
-    let (mut areas, mut stairs, mut given) = (0, 0, 0);
+    let (mut areas, mut ladders, mut given) = (0, 0, 0);
     for round in 0..8 {
         let reaches = sim.reaches();
         for _ in 0..12 {
@@ -721,30 +562,16 @@ fn drag_previews_answer_what_the_orders_give() {
         }
         for _ in 0..8 {
             let d = sim.dwarves()[next(3) as usize].pos;
-            let rise = Dir::ALL[next(4) as usize];
-            let (kind, y) = match next(2) {
-                0 => (OrderKind::RampDown(rise), d.y - 1),
-                _ => (OrderKind::RampUp(rise), d.y),
-            };
-            let start = Pos::new(d.x + next(9) - 4, y, d.z + next(9) - 4);
-            let steps = match next(2) {
-                0 => (0..2 + next(6))
-                    .map(|i| (kind.stair_step(start, i).unwrap(), kind))
-                    .collect(),
-                // A spiral on the same column, from the dwarf's level.
-                _ => {
-                    let up = matches!(kind, OrderKind::RampUp(_));
-                    let cell = Pos::new(start.x, d.y, start.z);
-                    spiral_steps(sim.world(), cell, 2 + next(4), up)
-                }
-            };
+            let up = next(2) == 1;
+            let cell = Pos::new(d.x + next(9) - 4, d.y, d.z + next(9) - 4);
+            let steps = ladder_steps(sim.world(), cell, 2 + next(4), up);
             if !steps.iter().all(|&(p, _)| sim.world().in_bounds(p)) {
                 continue;
             }
-            let checked = sim.check_stair(&steps, &reaches);
-            let ordered = sim.clone().order_stair(&steps);
+            let checked = sim.check_ladder(&steps, &reaches);
+            let ordered = sim.clone().order_ladder(&steps);
             assert_eq!(checked, tried(&ordered), "round {round}, {steps:?}");
-            stairs += 1;
+            ladders += 1;
         }
         // Give some of it for real, and let the colony dig a while.
         let d = sim.dwarves()[0].pos;
@@ -760,7 +587,7 @@ fn drag_previews_answer_what_the_orders_give() {
         }
     }
     assert!(
-        areas > 1000 && stairs > 20 && given > 0,
-        "{areas} {stairs} {given}"
+        areas > 1000 && ladders > 20 && given > 0,
+        "{areas} {ladders} {given}"
     );
 }

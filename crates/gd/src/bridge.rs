@@ -17,7 +17,7 @@ use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
     HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderKind, Pace, Pos, SLEEP_FULL,
-    START_DWARVES, STEP_TICKS, Sim, Stair, StockpileError, TickReport, Why, World, spiral_steps,
+    START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World, ladder_steps,
     tree_height, tree_variant,
 };
 
@@ -27,7 +27,7 @@ use crate::mesher::{RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
 use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter};
 use crate::slice;
 use crate::tiles::{Area, TileStamps};
-use crate::tool::{TURN, Tool, default_rise, next_rise, spiral_levels, straight_stair};
+use crate::tool::{TURN, Tool, default_rise, ladder_levels, next_rise};
 use crate::{dict, dir_vector, floor_centre, ramp_vector, to_v3i};
 
 /// At most this many ticks per frame; a longer stall drops time instead of bursting.
@@ -66,8 +66,6 @@ pub struct TerrierSim {
     /// proposed there. Kept while the cursor stays on that block and the sim accepts it, so the
     /// preview does not turn under a still cursor as dwarves walk; R turns it (`turn_ramp`).
     ramp_choice: Option<(Pos, Tool, Dir)>,
-    /// The stair tool lays out stairs going up (R), else down.
-    stair_up: bool,
     base: Base<Node>,
 }
 
@@ -88,7 +86,6 @@ impl INode for TerrierSim {
             tool: Tool::Dig,
             needs: true,
             ramp_choice: None,
-            stair_up: false,
             base,
         };
         this.reset_view_state();
@@ -217,8 +214,7 @@ impl TerrierSim {
             (Tool::RampUp, Some(d)) => OrderKind::RampUp(d),
             (Tool::RampDown, Some(d)) => OrderKind::RampDown(d),
             (Tool::Stockpile, _) => return GString::from("drag to lay out a stockpile"),
-            (Tool::Stair, _) => return GString::from("drag along the stair to carve"),
-            (Tool::Spiral, _) => {
+            (Tool::Ladder, _) => {
                 return GString::from("click to place it, PgDn / PgUp to set its depth");
             }
             (_, None) => return GString::from("no direction for the ramp"),
@@ -306,137 +302,56 @@ impl TerrierSim {
         ])
     }
 
-    /// The stair tool's drag, from the block picked at its start to the one picked at its end: a
-    /// stair (`stair`): a ramp on each step in turn, up to the first the sim refuses
-    /// (`Sim::order_stair`: a click's rules, but a step out of reach now is taken when the steps
-    /// before it make it reachable). `{ok, text}`: whether any step was ordered, and the HUD's
-    /// line (when none was, "Can't carve a stair: " and why, as a click on the start would say).
+    /// The ladder tool armed on the map cell `cell` (at the level it was armed on), the map shown
+    /// at `level`: what a click would order (`Sim::check_ladder` of `ladder_steps`, linking the two
+    /// levels, `tool::ladder_levels`). For the preview and the readout, `{given, steps, low, high,
+    /// stop, text}`: how many steps would be ordered (levels and the dig at one end) and their
+    /// blocks (the 3D preview draws a box over each), the lowest and highest ladder block it would
+    /// have (`low` over `high` when none), the block where it stops (only when it stops) and the
+    /// HUD's line (`ladder_text`).
     #[func]
-    fn order_stair(&mut self, from: Vector3i, to: Vector3i) -> VarDictionary {
-        let Some(steps) = self.stair(from, to) else {
-            return dict(&[("ok", false.to_variant()), ("text", "".to_variant())]);
-        };
-        let tried = self.sim.order_stair(&steps);
-        let text = match &tried[..] {
-            [(_, Err(e))] => format!("Can't {}: {e}", self.tool.verb()),
-            _ => format!(
-                "{} ordered: {}",
-                self.stair_name(),
-                stair_text(&steps, &tried)
-            ),
-        };
-        let ok = tried[0].1.is_ok();
-        if ok {
-            self.dig_check.invalidate();
-        }
-        dict(&[("ok", ok.to_variant()), ("text", text.to_variant())])
-    }
-
-    /// The stair tool's drag under way: what `order_stair` would give (`Sim::check_stair`). For
-    /// the drag's preview, `{given, steps, rises, down, stop, stop_rise, text}`: how many steps
-    /// would be ordered, their blocks and the way each one's ramp rises, whether the stair goes
-    /// down, the step where it stops and its ramp's way (only when it stops), and the HUD's line,
-    /// "Stair down: 6 steps, to level 4" or "Stair down: 2 of 6 steps, to level 6; stair stops:
-    /// open air at level 5". The level a stair goes to is the one its last ramp leads to: that
-    /// ramp's own going down, the one over it going up.
-    #[func]
-    fn check_stair(&mut self, from: Vector3i, to: Vector3i) -> VarDictionary {
-        let Some(steps) = self.stair(from, to) else {
-            return dict(&[("given", 0.to_variant()), ("text", "".to_variant())]);
-        };
-        let tried = (self.sim).check_stair(&steps, self.dig_check.reaches(&self.sim));
-        let rise = |i: usize| steps[i].1.ramp().map_or(Vector3i::ZERO, dir_vector);
-        let ordered = tried.iter().take_while(|(_, r)| r.is_ok()).count();
-        let blocks: Array<Vector3i> = steps[..ordered].iter().map(|&(p, _)| to_v3i(p)).collect();
-        let rises: Array<Vector3i> = (0..ordered).map(rise).collect();
-        let text = format!("{}: {}", self.stair_name(), stair_text(&steps, &tried));
-        let mut d = dict(&[
-            ("given", (ordered as i64).to_variant()),
-            ("steps", blocks.to_variant()),
-            ("rises", rises.to_variant()),
-            ("down", (!self.stair_up).to_variant()),
-            ("text", text.to_variant()),
-        ]);
-        if let Some(&(p, Err(_))) = tried.last() {
-            d.set("stop", to_v3i(p));
-            d.set("stop_rise", rise(ordered));
-        }
-        d
-    }
-
-    /// The spiral tool armed on the map cell `cell` (at the level it was armed on), the map shown
-    /// at `level`: what a click would order (`Sim::check_stair` of `spiral_steps`, linking the two
-    /// levels, `tool::spiral_levels`). For the preview and the readout, `{given, steps, rises,
-    /// low, high, stop, stop_rise, text}`: how many steps would be ordered (levels and the digs
-    /// at its ends) and their blocks (`rises` all zero: none is a ramp; the 3D preview draws a
-    /// box over each, as `check_stair`'s), the lowest and highest stair block it would have
-    /// (`low` over `high` when none), the block where it stops (only when it stops) and the HUD's
-    /// line (`spiral_text`).
-    #[func]
-    fn check_spiral(&mut self, cell: Vector3i, level: i32) -> VarDictionary {
-        let (steps, tried) = self.spiral(cell, level, false);
+    fn check_ladder(&mut self, cell: Vector3i, level: i32) -> VarDictionary {
+        let (steps, tried) = self.ladder(cell, level, false);
         let carved = || {
             (steps.iter().zip(&tried))
-                .filter(|((_, k), (_, r))| *k == OrderKind::Spiral && r.is_ok())
+                .filter(|((_, k), (_, r))| *k == OrderKind::Ladder && r.is_ok())
                 .map(|((p, _), _)| p.y)
         };
         let given: Array<Vector3i> = (tried.iter())
             .filter(|(_, r)| r.is_ok())
             .map(|&(p, _)| to_v3i(p))
             .collect();
-        let rises: Array<Vector3i> = given.iter_shared().map(|_| Vector3i::ZERO).collect();
         let mut d = dict(&[
             ("given", (given.len() as i64).to_variant()),
             ("steps", given.to_variant()),
-            ("rises", rises.to_variant()),
             ("low", carved().min().unwrap_or(1).to_variant()),
             ("high", carved().max().unwrap_or(0).to_variant()),
             (
                 "text",
-                spiral_text(cell.y, level, &steps, &tried).to_variant(),
+                ladder_text(cell.y, level, &steps, &tried).to_variant(),
             ),
         ]);
         if let Some(&(p, Err(_))) = tried.last() {
             d.set("stop", to_v3i(p));
-            d.set("stop_rise", Vector3i::ZERO);
         }
         d
     }
 
-    /// The spiral tool's click once armed (see `check_spiral`): orders the spiral
-    /// (`Sim::order_stair`). `{ok, text}`: whether any step was ordered, and the HUD's line.
+    /// The ladder tool's click once armed (see `check_ladder`): orders the ladder
+    /// (`Sim::order_ladder`). `{ok, text}`: whether any step was ordered, and the HUD's line.
     #[func]
-    fn order_spiral(&mut self, cell: Vector3i, level: i32) -> VarDictionary {
-        let (steps, tried) = self.spiral(cell, level, true);
+    fn order_ladder(&mut self, cell: Vector3i, level: i32) -> VarDictionary {
+        let (steps, tried) = self.ladder(cell, level, true);
         let ok = tried.first().is_some_and(|(_, r)| r.is_ok());
         let text = match &tried[..] {
-            [] => spiral_text(cell.y, level, &steps, &tried),
-            [(_, Err(e))] => format!("Can't {}: {e}", self.tool.verb()),
-            _ => format!("Ordered: {}", spiral_text(cell.y, level, &steps, &tried)),
+            [] => ladder_text(cell.y, level, &steps, &tried),
+            [(_, Err(e))] => format!("Can't {}: {e}", Tool::Ladder.verb()),
+            _ => format!("Ordered: {}", ladder_text(cell.y, level, &steps, &tried)),
         };
         if ok {
             self.dig_check.invalidate();
         }
         dict(&[("ok", ok.to_variant()), ("text", text.to_variant())])
-    }
-
-    /// R with the stair tool: its stairs go up instead of down, or back. The new way, true for up.
-    #[func]
-    fn turn_stair(&mut self) -> bool {
-        self.stair_up = !self.stair_up;
-        self.stair_up
-    }
-
-    /// "Stair down" or "Stair up": the stair tool's name for the way its stairs go now (R).
-    #[func]
-    fn stair_name(&self) -> GString {
-        GString::from(&format!("{} {}", self.tool.name(), self.stair_way()))
-    }
-
-    /// "down" or "up": the way the stair tool's stairs go now (R).
-    #[func]
-    fn stair_way(&self) -> GString {
-        GString::from(if self.stair_up { "up" } else { "down" })
     }
 
     /// Blocks with an order, queued or in progress.
@@ -580,8 +495,8 @@ impl TerrierSim {
 
     /// Per tool, in key order: `{name, verb, ramp, drag}`; the verb completes "Can't ...", `ramp`
     /// is "down" or "up" for the ramp tools, empty for the others; `drag` is what a drag does
-    /// (`Tool::drag`): "orders" (`order_area`), "stockpile" (`stockpile`) or "stair"
-    /// (`order_stair`).
+    /// (`Tool::drag`): "orders" (`order_area`), "stockpile" (`stockpile`), "ladder" (no drag: a
+    /// click arms it, `check_ladder`, `order_ladder`) or "".
     #[func]
     fn tool_info() -> Array<VarDictionary> {
         Tool::ALL
@@ -590,8 +505,7 @@ impl TerrierSim {
                 let ramp = match t {
                     Tool::RampDown => "down",
                     Tool::RampUp => "up",
-                    Tool::Dig | Tool::DigDown | Tool::Stockpile | Tool::Fell => "",
-                    Tool::Stair | Tool::Spiral => "",
+                    Tool::Dig | Tool::DigDown | Tool::Stockpile | Tool::Fell | Tool::Ladder => "",
                 };
                 dict(&[
                     ("name", t.name().to_variant()),
@@ -777,8 +691,8 @@ impl TerrierSim {
             MoveKind::RampDown => "ramp_down",
             MoveKind::ClimbUp => "climb_up",
             MoveKind::ClimbDown => "climb_down",
-            MoveKind::StairUp => "stair_up",
-            MoveKind::StairDown => "stair_down",
+            MoveKind::LadderUp => "ladder_up",
+            MoveKind::LadderDown => "ladder_down",
         };
         dict(&[
             ("kind", kind.to_variant()),
@@ -792,7 +706,7 @@ impl TerrierSim {
             ("to", v3(standing_position(world, m.to)).to_variant()),
             (
                 "normal",
-                if m.kind.is_climb() || m.kind.is_stair() {
+                if m.kind.is_climb() || m.kind.is_ladder() {
                     up
                 } else {
                     ground_normal(world, under)
@@ -1045,57 +959,40 @@ impl TerrierSim {
         Some((kind, targets))
     }
 
-    /// The stair tool's stair for a drag from `from` to `to` (`tool::straight_stair`, going the
-    /// way R set): each step's block and ramp order. `None` for another tool and for a click.
-    fn stair(&self, from: Vector3i, to: Vector3i) -> Option<Vec<(Pos, OrderKind)>> {
-        match self.tool {
-            Tool::Stair => straight_stair(self.stair_up, to_pos(from), to_pos(to)),
-            _ => None,
-        }
-    }
-
-    /// The spiral on map cell `cell` linking its level to `level` (`check_spiral`): its steps,
-    /// and each one tried (`Sim::check_stair`, or `Sim::order_stair` when `order`; nothing tried
+    /// The ladder on map cell `cell` linking its level to `level` (`check_ladder`): its steps,
+    /// and each one tried (`Sim::check_ladder`, or `Sim::order_ladder` when `order`; nothing tried
     /// for 0 levels).
     #[allow(clippy::type_complexity)]
-    fn spiral(
+    fn ladder(
         &mut self,
         cell: Vector3i,
         level: i32,
         order: bool,
     ) -> (Vec<(Pos, OrderKind)>, Vec<(Pos, Result<(), DigError>)>) {
-        let (levels, up) = spiral_levels(cell.y, level);
+        let (levels, up) = ladder_levels(cell.y, level);
         if levels == 0 {
             return (Vec::new(), Vec::new());
         }
-        let steps = spiral_steps(self.sim.world(), to_pos(cell), levels, up);
+        let steps = ladder_steps(self.sim.world(), to_pos(cell), levels, up);
         let tried = if order {
-            (self.sim.order_stair(&steps).into_iter())
+            (self.sim.order_ladder(&steps).into_iter())
                 .map(|(p, r)| (p, r.map(|_| ())))
                 .collect()
         } else {
-            (self.sim).check_stair(&steps, self.dig_check.reaches(&self.sim))
+            (self.sim).check_ladder(&steps, self.dig_check.reaches(&self.sim))
         };
         (steps, tried)
     }
 
-    /// The stair `block` is part of, for the hover (`Sim::stair_at`): its blocks, and the HUD's
-    /// line naming the levels it links and how far it climbs, as the stair tools count it when
-    /// placing it: "Spiral stair · levels 3 ↔ 7 · 4 levels", "Straight stair · levels 2 ↔ 7 · 5
-    /// steps".
-    pub fn stair_hover(&self, block: Pos) -> Option<(Vec<Pos>, String)> {
-        let stair: &Stair = self.sim.stair_at(block)?;
-        let (low, high) = stair.levels();
-        let (name, n, unit) = if stair.spiral {
-            ("Spiral stair", high - low, "level")
-        } else {
-            ("Straight stair", stair.cells.len() as i32, "step")
-        };
-        let s = if n == 1 { "" } else { "s" };
-        Some((
-            stair.cells.clone(),
-            format!("{name} · levels {low} ↔ {high} · {n} {unit}{s}"),
-        ))
+    /// The ladder `block` is part of, for the hover (`Sim::ladder_at`): its blocks, and the HUD's
+    /// line naming the levels it links (its foot's, and the one over its top) and how many it
+    /// climbs, as the ladder tool counts them when placing it: "Ladder · levels 3 ↔ 7 · 4 levels".
+    pub fn ladder_hover(&self, block: Pos) -> Option<(Vec<Pos>, String)> {
+        let cells = self.sim.ladder_at(block)?;
+        let (low, high) = (cells[0].y, cells[cells.len() - 1].y + 1);
+        let s = if high - low == 1 { "" } else { "s" };
+        let text = format!("Ladder · levels {low} ↔ {high} · {} level{s}", high - low);
+        Some((cells, text))
     }
 
     /// What the current tool would do on `block`: the direction of the ramp a ramp tool would
@@ -1107,30 +1004,19 @@ impl TerrierSim {
     /// default among all four, for the reason.
     pub fn tool_order(&mut self, block: Pos) -> (Option<Dir>, Result<(), String>) {
         let tool = self.tool;
-        if tool == Tool::Spiral {
-            // Where a spiral can be placed: one level down or up from the cell on the shown level.
+        if tool == Tool::Ladder {
+            // Where a ladder can be placed: one level down or up from the cell on the shown level.
             let cell = Pos::new(block.x, self.view_level, block.z);
             let reaches = self.dig_check.reaches(&self.sim).to_vec();
             let check = |up| {
-                let steps = spiral_steps(self.sim.world(), cell, 1, up);
-                let tried = self.sim.check_stair(&steps, &reaches);
+                let steps = ladder_steps(self.sim.world(), cell, 1, up);
+                let tried = self.sim.check_ladder(&steps, &reaches);
                 match tried.last() {
                     Some(&(_, Err(e))) => Err(e),
                     _ => Ok(()),
                 }
             };
             let check = check(false).or_else(|e| check(true).map_err(|_| e));
-            return (None, check.map_err(|e| e.to_string()));
-        }
-        if tool.drag() == "stair" {
-            // Where a stair can start: its first ramp, the way it goes, facing any way.
-            let up = self.stair_up;
-            let ramp = |d| match up {
-                true => OrderKind::RampUp(d),
-                false => OrderKind::RampDown(d),
-            };
-            let checks: Vec<_> = TURN.map(|d| self.check_order(block, ramp(d))).into();
-            let check = checks.iter().find(|c| c.is_ok()).unwrap_or(&checks[0]);
             return (None, check.map_err(|e| e.to_string()));
         }
         let Some(kind) = tool.order(Dir::PlusX) else {
@@ -1421,32 +1307,7 @@ fn to_pos(v: Vector3i) -> Pos {
     Pos::new(v.x, v.y, v.z)
 }
 
-/// A stair, `steps`, `tried` as `Sim::order_stair` gives: "6 steps, to level 4", or how many of
-/// them and why it stops, "2 of 6 steps, to level 6; stair stops: open air at level 5".
-fn stair_text<T>(steps: &[(Pos, OrderKind)], tried: &[(Pos, Result<T, DigError>)]) -> String {
-    let given = tried.iter().filter(|(_, r)| r.is_ok()).count();
-    let ramps = |s: &[(Pos, OrderKind)]| s.iter().filter(|(_, k)| k.ramp().is_some()).count();
-    let (ramps_given, ramps_n) = (ramps(&steps[..given]), ramps(steps));
-    let mut text = match steps[..given].iter().rfind(|(_, k)| k.ramp().is_some()) {
-        None => "nothing to carve".to_owned(),
-        Some(&(last, kind)) => {
-            let to = last.y + i32::from(matches!(kind, OrderKind::RampUp(_)));
-            let count = if ramps_given == ramps_n {
-                let s = if ramps_given == 1 { "" } else { "s" };
-                format!("{ramps_given} step{s}")
-            } else {
-                format!("{ramps_given} of {ramps_n} steps")
-            };
-            format!("{count}, to level {to}")
-        }
-    };
-    if let Some(&(p, Err(e))) = tried.last() {
-        text += &format!("; stair stops: {} at level {}", why_stops(e), p.y);
-    }
-    text
-}
-
-/// Why a stair stops, in the HUD's words.
+/// Why a ladder stops, in the HUD's words.
 fn why_stops(e: DigError) -> String {
     match e {
         DigError::NotSolid => "open air".to_owned(),
@@ -1455,22 +1316,22 @@ fn why_stops(e: DigError) -> String {
     }
 }
 
-/// The spiral tool's readout, armed at level `armed` with the map at `shown` (`steps`, `tried`
-/// as `Sim::check_stair` gives them): "Spiral stair · level 7 → 3 · 4 levels", or how many of them
-/// and why it stops, "Spiral stair · level 7 → 5 · 2 of 4 levels; stops: open air below at
-/// level 4"; at its own level, how to set the depth.
-fn spiral_text<T>(
+/// The ladder tool's readout, armed at level `armed` with the map at `shown` (`steps`, `tried`
+/// as `Sim::check_ladder` gives them): "Ladder · level 7 → 3 · 4 levels", or how many of them and
+/// why it stops, "Ladder · level 7 → 5 · 2 of 4 levels; stops: open air below at level 4"; at its
+/// own level, how to set the depth.
+fn ladder_text<T>(
     armed: i32,
     shown: i32,
     steps: &[(Pos, OrderKind)],
     tried: &[(Pos, Result<T, DigError>)],
 ) -> String {
-    let (levels, up) = spiral_levels(armed, shown);
+    let (levels, up) = ladder_levels(armed, shown);
     if levels == 0 {
-        return format!("Spiral stair · level {armed}: PgDn / PgUp to set the depth");
+        return format!("Ladder · level {armed}: PgDn / PgUp to set the depth");
     }
     let given = (steps.iter().zip(tried))
-        .filter(|((_, k), (_, r))| *k == OrderKind::Spiral && r.is_ok())
+        .filter(|((_, k), (_, r))| *k == OrderKind::Ladder && r.is_ok())
         .count() as i32;
     let reach = if up { armed + given } else { armed - given };
     let count = if given == levels {
@@ -1478,7 +1339,7 @@ fn spiral_text<T>(
     } else {
         format!("{given} of {levels} levels")
     };
-    let mut text = format!("Spiral stair · level {armed} → {reach} · {count}");
+    let mut text = format!("Ladder · level {armed} → {reach} · {count}");
     if let Some(&(p, Err(e))) = tried.last() {
         text += &format!("; stops: {} at level {}", why_stops(e), p.y);
     }
@@ -1832,68 +1693,36 @@ mod tests {
         assert!(walked > 0 && dug > 0, "walked {walked}, dug {dug}");
     }
 
-    /// The HUD line of a stair drag: how many steps (a spiral's levels) would be ordered or
-    /// were, the level the last ramp leads to, and where and why the stair stops.
+    /// The ladder tool's readout: the levels it links, how many it would carve, where it stops.
     #[test]
-    fn stair_text_counts_the_steps_and_says_where_the_stair_stops() {
-        let down = |y: i32| (Pos::new(4, y, 4), OrderKind::RampDown(Dir::PlusX));
-        let up = |y: i32| (Pos::new(4, y, 4), OrderKind::RampUp(Dir::PlusX));
-        let ok = |s: &[(Pos, OrderKind)]| -> Vec<(Pos, Result<(), DigError>)> {
-            s.iter().map(|&(p, _)| (p, Ok(()))).collect()
-        };
-        let stop = |s: &[(Pos, OrderKind)], given: usize, e: DigError| {
-            let mut tried = ok(&s[..given]);
-            tried.push((s[given].0, Err(e)));
-            tried
-        };
-
-        let stair = [down(6), down(5), down(4)];
-        assert_eq!(stair_text(&stair, &ok(&stair)), "3 steps, to level 4");
-        assert_eq!(
-            stair_text(&stair, &stop(&stair, 2, DigError::NotSolid)),
-            "2 of 3 steps, to level 5; stair stops: open air at level 4"
-        );
-        assert_eq!(
-            stair_text(&stair, &stop(&stair, 0, DigError::Unreachable)),
-            format!(
-                "nothing to carve; stair stops: {} at level 6",
-                DigError::Unreachable
-            )
-        );
-        // Going up, the last ramp leads to the level over it.
-        assert_eq!(stair_text(&[up(3)], &ok(&[up(3)])), "1 step, to level 4");
-    }
-
-    /// The spiral tool's readout: the levels it links, how many it would carve, where it stops.
-    #[test]
-    fn spiral_text_names_the_levels_it_links_and_where_it_stops() {
+    fn ladder_text_names_the_levels_it_links_and_where_it_stops() {
         let cell = Pos::new(4, 7, 4);
         let steps = |up| {
             let w = World::new(Pos::new(8, 12, 8));
-            spiral_steps(&w, cell, 4, up)
+            ladder_steps(&w, cell, 4, up)
         };
         let ok = |s: &[(Pos, OrderKind)]| -> Vec<(Pos, Result<(), DigError>)> {
             s.iter().map(|&(p, _)| (p, Ok(()))).collect()
         };
         let down = steps(false);
         assert_eq!(
-            spiral_text(7, 3, &down, &ok(&down)),
-            "Spiral stair · level 7 → 3 · 4 levels"
+            ladder_text(7, 3, &down, &ok(&down)),
+            "Ladder · level 7 → 3 · 4 levels"
         );
         let mut stopped = ok(&down[..2]);
         stopped.push((down[2].0, Err(DigError::NoSupport)));
         assert_eq!(
-            spiral_text(7, 3, &down, &stopped),
-            "Spiral stair · level 7 → 5 · 2 of 4 levels; stops: open air below at level 4"
+            ladder_text(7, 3, &down, &stopped),
+            "Ladder · level 7 → 5 · 2 of 4 levels; stops: open air below at level 4"
         );
         let up = steps(true);
         assert_eq!(
-            spiral_text(7, 8, &up[..1], &ok(&up[..1])),
-            "Spiral stair · level 7 → 8 · 1 level"
+            ladder_text(7, 8, &up[..1], &ok(&up[..1])),
+            "Ladder · level 7 → 8 · 1 level"
         );
         assert_eq!(
-            spiral_text::<()>(7, 7, &[], &[]),
-            "Spiral stair · level 7: PgDn / PgUp to set the depth"
+            ladder_text::<()>(7, 7, &[], &[]),
+            "Ladder · level 7: PgDn / PgUp to set the depth"
         );
     }
 }
