@@ -71,7 +71,7 @@ func run() -> bool:
 		and await _case("a drag in the 3D view", _drag_in_3d, "Orders are given on the map (Tab)") \
 		and await _case("V", _v, "3D view: split, half and half (drag cancelled)") \
 		and await _case("level down", _level_down, "Drag cancelled") \
-		and await _case("another tool", _other_tool, "Tool: %s (drag cancelled)" % main._tool_name(main.tool_index("dig_down"))) \
+		and await _case("another tool", _other_tool, "Drag cancelled") \
 		and await _case("release over the tool bar", _release_over.bind(main.tools),
 			"Drag dropped over the HUD", "64_drag_dropped_over_hud") \
 		and await _case("release over the help text", _release_over.bind(main.help),

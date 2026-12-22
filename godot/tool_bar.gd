@@ -4,10 +4,10 @@ extends PanelContainer
 ## crates/gd/src/tool.rs, the one table: a tool's key is its position + 1), its icon
 ## (ui/icons/<id>.svg) with the key digit clear of it, a separator between two groups, the selected
 ## tool's name at the end. A hovered cell names its tool and how it is used in `tip`, above it.
-## Greyed (the full-screen 3D view, look-only): dim, the selected cell outlined in gold, and `line`
-## above the bar says why and how to go back; over a cell, `line` names that tool instead (no tip
-## covers it). A click on a cell emits `picked`, greyed or not. The backing is opaque: the map's
-## glyphs do not show through.
+## Greyed (the full-screen 3D view, look-only): dim, the selected cell outlined and tinted gold, its
+## name gold too, and `line` above the bar says why and how to go back; over a cell, `line` names
+## that tool instead (no tip covers it). A click on a cell emits `picked`, greyed or not. The
+## backing is opaque: the map's glyphs do not show through.
 
 signal picked(index: int)
 
@@ -20,9 +20,12 @@ const GOLD := Color(1, 0.86, 0.3)
 const CELL := Vector2(44, 36)
 const ICON := 28
 const DIGIT_W := 14
-const DIGIT_SIZE := 14
+const DIGIT_SIZE := 16
 const LABEL_SIZE := 13
 const LINE_SIZE := 14
+## Between two groups: a gap of SEP_GAP each side of a SEP_W px rule.
+const SEP_GAP := 6
+const SEP_W := 2
 
 ## The sim's tools (TerrierSim.tool_info), the selected one's index, whether greyed (3D view), the
 ## hovered cell's index (-1: none).
@@ -77,13 +80,13 @@ func _init(tool_info: Array, panel: Color) -> void:
 	for i in tools.size():
 		if i > 0 and tools[i].group != tools[i - 1].group:
 			var sep := ColorRect.new()
-			sep.color = Color(PALE, 0.3)
-			sep.custom_minimum_size = Vector2(1, 26)
+			sep.color = Color(PALE, 0.55)
+			sep.custom_minimum_size = Vector2(SEP_W, 30)
 			sep.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			var gap := MarginContainer.new()
-			gap.add_theme_constant_override("margin_left", 4)
-			gap.add_theme_constant_override("margin_right", 4)
+			gap.add_theme_constant_override("margin_left", SEP_GAP)
+			gap.add_theme_constant_override("margin_right", SEP_GAP)
 			gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			gap.add_child(sep)
 			row.add_child(gap)
@@ -197,14 +200,15 @@ func refresh() -> void:
 		style.set_corner_radius_all(4)
 		style.bg_color = Color(0, 0, 0, 0)
 		var ink := PALE
-		var digit := Color(PALE, 0.85)
+		var digit := PALE
 		if greyed:
 			ink = Color(PALE, 0.8 if over else 0.34)
-			digit = ink
+			digit = Color(PALE, 0.8 if over else 0.55)
 			if on:
-				style.border_color = Color(GOLD, 0.8)
+				style.bg_color = Color(GOLD, 0.2)
+				style.border_color = Color(GOLD, 0.9)
 				style.set_border_width_all(2)
-				ink = Color(GOLD, 0.9 if over else 0.65)
+				ink = Color(GOLD, 1.0 if over else 0.9)
 				digit = ink
 			elif over:
 				style.border_color = Color(PALE, 0.4)
@@ -221,7 +225,7 @@ func refresh() -> void:
 		_icons[i].modulate = ink
 		_digits[i].add_theme_color_override("font_color", digit)
 	_name.text = tools[selected].name
-	_name.add_theme_color_override("font_color", Color(PALE, 0.34) if greyed else GOLD)
+	_name.add_theme_color_override("font_color", Color(GOLD, 0.8) if greyed else GOLD)
 	tip.visible = hovered >= 0 and not greyed
 	if tip.visible:
 		_tip_label.text = "%d  %s: %s" % [hovered + 1, tools[hovered].name, how(tools[hovered])]

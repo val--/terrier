@@ -1052,8 +1052,8 @@ func _layout_hud() -> void:
 	if not map_first:
 		map_legend.position = Vector2(view.x - map_legend.size.x - 12.0, help.position.y + help.size.y + 8.0)
 		return
-	# Above the bar itself: a tip shown over it covers its foot a moment (the tip draws on top).
-	map_legend.position = Vector2(help.position.x, tools.position.y - 8.0 - map_legend.size.y)
+	# Above the bar and the room of its tip: a tip never covers the legend's foot.
+	map_legend.position = Vector2(help.position.x, bar.position.y - 8.0 - map_legend.size.y)
 	var legend := map_legend.get_global_rect().grow(4.0)
 	for other: Rect2 in [help.get_global_rect(), level_label.get_global_rect() if level_label.visible
 			else Rect2(), journal.get_global_rect() if journal.visible else Rect2(), perf.rect(),
@@ -1195,9 +1195,10 @@ func tool_index(id: String) -> int:
 ## Picks the map's tool by its index on the bar (its key is index + 1).
 func set_tool(index: int) -> void:
 	sim.set_tool(index)
-	var cancelled := cancel_drag("")
+	# No message naming the tool: the bar names the selected one. A drag under way is cancelled
+	# ("Drag cancelled").
+	cancel_drag()
 	_update_tool_hud()
-	_say(_noting_cancel("Tool: %s" % _tool_name(sim.tool()), cancelled), true)
 
 
 ## R: a ramp tool's ramp on the hovered block turns to the next direction the sim accepts there.
@@ -1783,7 +1784,9 @@ func _build_map_legend() -> void:
 	panel.set_content_margin_all(8.0)
 	map_legend.add_theme_stylebox_override("panel", panel)
 	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 0)  # its rows fit 1280 x 720 above the tool bar
+	# Rows packed (no gap, 18 px each: 13 px text): at 1280 x 720 the legend fits between the
+	# level line and the room of the tool bar's tip.
+	rows.add_theme_constant_override("separation", 0)
 	map_legend.add_child(rows)
 	for entry in slice.legend():
 		var row := HBoxContainer.new()
@@ -1801,16 +1804,11 @@ func _build_map_legend() -> void:
 		glyph.add_theme_stylebox_override("normal", cell)
 		var label := Label.new()
 		label.text = entry.name
-		label.add_theme_font_size_override("font_size", 14)
+		label.add_theme_font_size_override("font_size", 13)
 		row.add_child(glyph)
 		row.add_child(label)
 		rows.add_child(row)
 	$HUD.add_child(map_legend)
-
-
-## A tool's name on the tool bar and in messages.
-func _tool_name(i: int) -> String:
-	return _tools[i].name
 
 
 ## The tool bar lights the sim's tool.

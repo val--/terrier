@@ -9,7 +9,8 @@ extends RefCounted
 ## zoom, the 3D view the right half, the hover in both (40e); a dig drag mid-drag with its box in
 ## 3D (40f), released over the 3D half: dropped, no order; a level down on the map, the 3D cut
 ## following (40g); the map panned, the 3D view gliding after it without overshoot. V to hidden (the
-## 3D view not drawn, 40h), K showing the legend (40i); V to the small inset, in
+## 3D view not drawn, 40h), K showing the legend (40i; fails unless 8 px clear of the level line
+## and of the tool bar's tip room); V to the small inset, in
 ## the lively look, the hover and the F3 readout on (40j); a middle drag over the inset panning the
 ## map, Q over it turning the 3D camera, not the level; Tab to the full-screen 3D view, its tool
 ## bar greyed under its look-only line (40k), and back. Last, V to the split and a new game of 50 dwarves on free time, lively: a
@@ -296,6 +297,15 @@ func _hidden_and_legend() -> bool:
 	await kit.seconds(0.3)
 	if not main.map_legend.visible or not main.legend_on:
 		return kit.fail("map-first shots: K does not show the legend")
+	# Clear of the tool bar's tip room (a tip never covers its foot) and of the level line.
+	var legend: Rect2 = main.map_legend.get_global_rect()
+	var room_below: float = main.tools.reserved_rect().position.y - legend.end.y
+	var room_above: float = legend.position.y - main.level_label.get_global_rect().end.y
+	print("map_first legend %s: %.0f px above the bar's tip room, %.0f px below the level line" % [
+		legend, room_below, room_above])
+	if room_below < 8.0 or room_above < 8.0:
+		return kit.fail("map-first shots: the legend has %.0f px above the tool bar's tip room and %.0f px below the level line, not 8" % [
+			room_below, room_above])
 	if not await _shot("40i_map_first_legend"):
 		return false
 	# The legend, now on, stays on through V, and the split zoom the player chose comes back.
