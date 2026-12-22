@@ -23,7 +23,7 @@ use terrier_sim::{
 
 use crate::dig_check::DigCheckCache;
 use crate::hit;
-use crate::mesher::{RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
+use crate::mesher::{self, RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
 use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter};
 use crate::slice;
 use crate::tiles::{Area, TileStamps};
@@ -160,6 +160,9 @@ impl TerrierSim {
             }
             self.changed_chunks
                 .extend(report.changed_chunks.iter().copied());
+            let reshaped = (report.changed_blocks.iter().map(|c| c.pos))
+                .chain(report.revealed.iter().copied());
+            (self.changed_chunks).extend(mesher::ladder_chunks(self.sim.world(), reshaped));
             for event in &report.events {
                 if let Some(d) = event_dict(event, &self.sim, &report) {
                     out.push(&d);
@@ -663,7 +666,9 @@ impl TerrierSim {
     /// "climb_down", or "" when standing; `progress` runs from 0 to 1 over `seconds`, the move's
     /// own length (a flat step is shorter hurrying, `hurry`, see `Pace`); `from` and
     /// `to` are the feet positions standing in the two cells; `normal` is the ground's under the
-    /// shown position (up, or a ramp's slope).
+    /// shown position (up, or a ramp's slope); `ladder`, on a ladder ("ladder_up",
+    /// "ladder_down", or standing in a ladder block's cell), the way to the wall its ladder stands
+    /// against, as long as how far on the ladder he is (`ladder_hold`), else zero.
     #[func]
     fn dwarf_move(&self, index: i64) -> VarDictionary {
         let world = self.sim.world();
@@ -682,6 +687,10 @@ impl TerrierSim {
                 ("from", v3(standing_position(world, cell)).to_variant()),
                 ("to", v3(standing_position(world, cell)).to_variant()),
                 ("normal", ground_normal(world, cell).to_variant()),
+                (
+                    "ladder",
+                    ladder_hold(world, cell, cell.y as f32).to_variant(),
+                ),
             ]);
         };
         let under = if progress < 0.5 { m.from } else { m.to };
@@ -712,6 +721,14 @@ impl TerrierSim {
                     ground_normal(world, under)
                 }
                 .to_variant(),
+            ),
+            (
+                "ladder",
+                ladder_move(&m)
+                    .map_or(Vector3::ZERO, |column| {
+                        ladder_hold(world, column, shown_feet(world, d, self.clock.alpha())[1])
+                    })
+                    .to_variant(),
             ),
         ])
     }
@@ -1148,9 +1165,17 @@ impl TerrierSim {
             let v3 = |p: [f32; 3]| Vector3::new(p[0], p[1], p[2]);
             let look = match (d.job_target(), d.movement(), d.chat_pose()) {
                 (Some(t), _, _) if d.activity() == Activity::Digging => floor_centre(t) - v3(cur),
+                // On a ladder: at it.
+                (_, Some(m), _) if m.kind.is_ladder() => (ladder_move(&m))
+                    .and_then(|column| mesher::ladder_wall(world, column))
+                    .map_or(Vector3::ZERO, |d| dir_vector(d).to_vector3()),
                 // Along the move under way; standing, the last facing stays.
                 (_, Some(m), _) => {
                     Vector3::new((m.to.x - m.from.x) as f32, 0.0, (m.to.z - m.from.z) as f32)
+                }
+                // Standing on a ladder, off its foot's floor: at it.
+                (_, None, _) if ladder_hold(world, d.pos, cur[1]).length() > 0.0 => {
+                    ladder_hold(world, d.pos, cur[1])
                 }
                 // Chatting: the way the sim has him look, at the other or beside him.
                 (_, None, Some((_, look))) => {
@@ -1196,6 +1221,38 @@ fn pebbles(world: &World, cell: Pos, n: u32) -> impl Iterator<Item = Vector3> + 
                 cell.z as f32 + fz,
             )
         })
+}
+
+/// How far into a ladder's levels a climber's feet go before he is drawn against it, from its
+/// foot's floor up and from its top (the way out) down (`ladder_hold`), in levels.
+const LADDER_STEP_ON: f32 = 0.4;
+
+/// The ladder block a ladder move `m` climbs in: the lower of its two cells (the higher one may
+/// be the way out over the ladder's top); `None` for any other move.
+fn ladder_move(m: &Movement) -> Option<Pos> {
+    let lower = if m.from.y < m.to.y { m.from } else { m.to };
+    m.kind.is_ladder().then_some(lower)
+}
+
+/// Where the 3D view draws a dwarf whose feet are at height `feet` in the column of the ladder
+/// block `column` (on a ladder move, `ladder_move`, or standing in its cell), against its ladder:
+/// the horizontal unit vector from the column's middle to the ladder's wall
+/// (`mesher::ladder_wall`), as long as how far on the ladder he is: 0 on its foot's floor and on
+/// its top (the way out), 1 from `LADDER_STEP_ON` in, eased between, so he steps onto it and off
+/// it with no jump; zero when `column` is no ladder block.
+fn ladder_hold(world: &World, column: Pos, feet: f32) -> Vector3 {
+    let (Some(wall), Some((low, high))) = (
+        mesher::ladder_wall(world, column),
+        mesher::ladder_span(world, column),
+    ) else {
+        return Vector3::ZERO;
+    };
+    let ease = |x: f32| {
+        let t = (x / LADDER_STEP_ON).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let on = ease(feet - low as f32) * ease((high + 1) as f32 - feet);
+    dir_vector(wall).to_vector3() * on
 }
 
 /// The dwarf's feet `alpha` of a tick after the sim's latest tick: along the move under way, or
@@ -1482,6 +1539,37 @@ fn new_sim(seed: i64, size: Pos, count: usize, needs: bool) -> Sim {
 mod tests {
     use super::*;
     use terrier_sim::worldgen::DEFAULT_SIZE;
+
+    /// A climber is drawn against the ladder (towards its wall) all along it but on its foot's
+    /// floor and on its top, where he steps on and off, with no jump between.
+    #[test]
+    fn a_climber_is_held_against_the_ladder_between_its_foot_and_its_top() {
+        // Ladder blocks 3 to 6 on a cube, the east cubes holding it: its top (the way out) is 7.
+        let mut w = World::new(Pos::new(16, 16, 16));
+        w.set(Pos::new(3, 2, 3), BlockKind::Rock);
+        for y in 3..=6 {
+            w.set(Pos::new(4, y, 3), BlockKind::Rock);
+            w.set_ladder(Pos::new(3, y, 3), BlockKind::Rock);
+        }
+        let column = |y| Pos::new(3, y, 3);
+        let on = |feet: f32| ladder_hold(&w, column(feet.floor().min(6.0) as i32), feet);
+        assert_eq!(on(3.0), Vector3::ZERO, "on the foot's floor");
+        assert_eq!(on(7.0), Vector3::ZERO, "on the top");
+        for feet in [3.4, 4.0, 5.5, 6.6] {
+            assert_eq!(on(feet), Vector3::new(1.0, 0.0, 0.0), "feet at {feet}");
+        }
+        // A hundredth of a level apart, never more apart than the eased step's steepest (1.5 /
+        // LADDER_STEP_ON a level).
+        let mut last = Vector3::ZERO;
+        for k in 0..=400 {
+            let now = on(3.0 + k as f32 / 100.0);
+            assert!(now.distance_to(last) < 0.04, "a jump at {k}");
+            last = now;
+        }
+        // Over its top, or off the ladder: none.
+        assert_eq!(ladder_hold(&w, Pos::new(3, 7, 3), 7.0), Vector3::ZERO);
+        assert_eq!(ladder_hold(&w, Pos::new(5, 3, 3), 3.5), Vector3::ZERO);
+    }
 
     /// The ticks a chat has left, looked ahead, are the ticks it goes on for.
     #[test]

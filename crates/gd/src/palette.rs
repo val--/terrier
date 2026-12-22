@@ -15,6 +15,14 @@ pub const TREE_LEAVES: [f32; 3] = [
     0x43 as f32 / 255.0,
 ];
 
+/// sRGB colour of a ladder's rungs (`mesher::add_ladder`; its rails are `TREE_BARK`): peeled wood,
+/// paler than the bark, so the rungs read against a dirt wall as well as a rock one.
+pub const RUNG_WOOD: [f32; 3] = [
+    0xc8 as f32 / 255.0,
+    0xa0 as f32 / 255.0,
+    0x6c as f32 / 255.0,
+];
+
 /// sRGB colour of a block face; `top` for the face seen from above.
 pub fn block_color(kind: BlockKind, top: bool) -> [f32; 3] {
     let hex = match (kind, top) {

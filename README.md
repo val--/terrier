@@ -471,11 +471,20 @@ several levels: a dwarf moves in place, one level a move, to the ladder block ab
 cheapest route by `MoveKind::cost` picks it over a longer way round by ramps). A ladder block
 rests on a cube or another ladder block (`World::set` panics on taking its support away); the
 air over the top one is where it leads. A level of it is the top (`↓` on the map, it leads
-down), the middle (`↕`) or the foot (`↑`), on a grey-blue fill; the hover line names it ("rock
-ladder on this level"). A dwarf on a ladder's cell is drawn smaller towards its bottom right,
-on the ladder's fill, its sign small in the top left corner (`view2d` `ON_LADDER`). In 3D a
-ladder cell is open, a placeholder for now: a thin grey-blue post up its middle and a grey-blue
-quarter plate turning a quarter each level (`mesher::add_ladder_step`). Placed on a cell of
+down), the middle (`↕`) or the foot (`↑`), on a grey-blue fill. The hover line names it and,
+as a ladder takes no order, says the tool's refusal as a click would ("Can't dig: a ladder passes
+there (ladder in rock on this level, block …)", "…, its top" over its top block). A dwarf on a
+ladder's cell hides its sign, as he does a ramp's or an item's, and the cell keeps the ladder's
+grey-blue fill. In 3D a ladder cell is an open shaft, uncapped by the level cut and outlined by
+the cut's contour like any open cell, with a wooden ladder up it (`mesher::add_ladder`): two
+bark-brown rails (the trunks' `TREE_BARK`) and six paler rungs a level (`RUNG_WOOD`, a step of
+1/6 m, under the dwarf's knee), against one wall of the shaft from its foot to its top, where
+its rails stick out 0.45 over the way out, so the mouth shows from the surface. The wall is read
+from the world, nothing saved (`mesher::ladder_wall`): the side with a cube beside the ladder on
+the most of its levels, ties going east, north, south, west (east and north are the far sides
+from the starting camera, so it shows down the shaft); a block changed in or beside a ladder
+remeshes all of it (`mesher::ladder_chunks`), so a room dug beside it may move it to another
+wall. A dwarf on it faces it and is drawn against it (see "Dwarf model"). Placed on a cell of
 level `a` and the map shown at `b`, the ladder links the two (`tool::ladder_levels`,
 `sim::ladder_steps`): down, the cell's block dug when solid, then each block under it carved
 into a ladder block (`OrderKind::Ladder`, a dig task: a rock block gives its stone), down to
@@ -496,7 +505,7 @@ ladder is the column of ladder blocks and ladder orders it is part of, read from
 (`Sim::ladder_at`), so two ladders one over the other with a level between them are two, and one
 once joined. The hover over a ladder outlines it, with how far its nearest level is, and names
 its levels and how many it climbs, as placing it said ("Ladder · levels 3 ↔ 7 · 4 levels",
-`TerrierSim::ladder_hover`). Shots: `shots/ladder.gd`, `--ladder-only` (58 and 59).
+`TerrierSim::ladder_hover`). Shots: `shots/ladder.gd`, `--ladder-only` (58 to 61).
 
 Direction rule: a ramp's entrance is the side a dwarf walks onto it from, its high end for a ramp
 down (he comes from one level up), its low end for a ramp up. On a block, a ramp tool proposes,
@@ -880,8 +889,14 @@ clips: `idle`, `walk` (Tripo's), `dig`, `ramp_up`, `ramp_down`, `climb_up` and `
 (hand-keyed), plus two held carry poses. `dwarf_view.gd` scales it to 1.15 m (a block is 1 m), turns it to face its walk or
 its dig target, and plays `walk` while the sim reports `walking`, `dig` while `digging` and `idle`
 otherwise (0.2 s blends, 0.15 s into the dig, 0.3 s out of it). Walking onto or off a ramp plays
-`ramp_up` or `ramp_down` at the rate where its stride matches the move, as does a level of a
-ladder (no clip of its own yet); a climb plays `climb_up` or `climb_down` (below). The ground ring lies on the slope.
+`ramp_up` or `ramp_down` at the rate where its stride matches the move; a climb plays `climb_up`
+or `climb_down` (below), and so does a level of a ladder (no clip of its own), one clip a level,
+placed by the move's progress, while he goes straight up or down with the sim, facing the
+ladder's wall (the sim's facing), 0.2 from his cell's middle towards it (`LADDER_REACH`) as far
+as he is on the ladder: none on its foot's floor and on its top, eased in over 0.4 of a level
+(`TerrierSim.dwarf_move`'s `ladder`, `bridge::ladder_hold`), so he steps on and off with no jump;
+standing or digging in a ladder cell off its foot he stays against it. The ground ring lies on
+the slope; on a ladder it shrinks away.
 
 Every clip is made on flat ground. `godot/foot_placement.gd`, a `SkeletonModifier3D` on the
 skeleton, then puts each foot on the ground under it (`TerrierSim.ground_height`: the slope, or
@@ -901,14 +916,21 @@ hovered with the journal's lines. A dwarf hurrying (see "Rules in this version")
 clip faster, as fast as his shorter step, and leans forward a little (`HURRY_LEAN`); the 2D map's
 lively glide follows the shorter step too. Its shot is a sheet of a hurried walk beside an amble
 (`shots/pace.gd`, `57_paces_walk_sheet.png`, `--pace-only`, in no other run). The ladder tool
-(see "Levels and the order tools") has its own (`shots/ladder.gd`, `58*.png`, `59*.png`,
+(see "Levels and the order tools") has its own (`shots/ladder.gd`, `58*.png` to `61*.png`,
 `--ladder-only`, in no other run), in the map-first split: first, the split's help (fails unless
 two lines, more after H) and the tool bar's `7 Ladder`; a ladder placed and dropped (Esc, a
 right click), placed again and taken four levels down (its preview on the map and in 3D),
 ordered (fails unless the map shows the signs it will have, `↓` `↕` `↑`, on its levels), dug (its
 middle, its foot and its top, the same signs; failing when L's message names another level),
-hovered, the dwarf climbing it (59e fails unless the ladder's sign shows under him), and last a
-ladder up two levels into the mountain's face, dug, its top shown on the level above (`59h`).
+hovered (fails unless the level line says "Can't dig: a ladder passes there" on its middle and
+its top), the dwarf climbing it (59e, the dwarf full size on the ladder's fill; fails unless his cell is a ladder's), close in
+the full-screen 3D view (59f), off its top (61a); the ladder alone in 3D cut at its middle, its
+foot and from the surface (60a to 60c: each fails unless its rungs' wood shows round the shaft);
+the dwarf climbing down (61b), digging beside the foot from the ladder (61c), then up from the
+foot after a walk to it (61d). Those climbs run by hand in steps of 1/60 s and fail when the
+drawn dwarf moves more than 5 cm in a step, or, wholly on the ladder, is not 0.2 from his
+column's middle towards its wall or (climbing) not facing it. Last a ladder up two levels into
+the mountain's face, dug, its top shown on the level above (`59h`).
 It runs the game by hand once ordered (kit.gd `step_until`). The drag guard is `shots/drag_guard.gd` (`64*.png`,
 `--drag-guard-only`, in no other run): a map drag under way, then Tab (and a release in 3D), Tab
 and a press, drag and release in 3D (no drag starts there), V, a level down, tool 2, a release

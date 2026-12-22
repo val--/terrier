@@ -54,13 +54,6 @@ const AREA_ALPHA: f32 = 0.75;
 /// The ladder tool armed (`TerrierSlice::set_ladder`): its column (x, z), the lowest and highest
 /// ladder block it would have, and the level where it stops, if it does.
 type LadderPreview = (i32, i32, i32, i32, Option<i32>);
-/// A dwarf on a dug ladder's cell (`slice::ladder_glyph`, not under an order): drawn this much
-/// smaller and shifted this far (in cells) towards the bottom right, the ladder's
-/// sign (`draw_under_dwarf`) this small in the cell's top left corner, so both read (at full size
-/// the dwarf covers all but the edges).
-const ON_LADDER: (f32, Vector2) = (0.72, Vector2::new(0.12, 0.12));
-const UNDER_DWARF_SCALE: f32 = 0.55;
-const UNDER_DWARF_SHIFT: Vector2 = Vector2::new(-0.24, -0.24);
 /// The hovered ladder's outline on the map (`TerrierSlice::set_ladder_hover`).
 const LADDER_HOVER: Color = Color::from_rgba(0.75, 0.84, 1.0, 1.0);
 /// A found cavern's cells flash this colour as its wave reaches them.
@@ -306,7 +299,8 @@ impl INode2D for TerrierSlice {
             }
             draw_offset(&mut rs, item, &font, origin, (x, z), offset);
         }
-        // The dug ladder a dwarf on a cell stands on: its sign, kept small in his cell's corner.
+        // The dug ladder a dwarf on a cell stands on: he hides its sign, as he does a ramp's or an
+        // item's, and his cell keeps its fill, the ladder's grey-blue.
         let ladder_under = |p: Pos| -> Option<Glyph> {
             if orders.contains(&(p.x, p.z)) {
                 return None;
@@ -335,9 +329,8 @@ impl INode2D for TerrierSlice {
                 &mut glows,
             );
         }
-        // One `☺` a cell: the dwarf digging there, else the lowest index. On a ladder, the ladder's
-        // fill, he smaller towards the bottom right and its sign in the top left corner
-        // (`ON_LADDER`, `draw_under_dwarf`).
+        // One `☺` a cell: the dwarf digging there, else the lowest index. On a ladder, on the
+        // ladder's fill.
         let seen = (bridge.sim().dwarves().iter().enumerate())
             .filter(|_| !lively)
             .filter(|(_, d)| slice::visible_depth(world, level, d.pos).is_some())
@@ -356,18 +349,14 @@ impl INode2D for TerrierSlice {
                 ..g
             };
             let below = slice::visible_depth(world, level, p).unwrap_or(0);
-            let (mut size, mut centre) = (1.0, cell_rect(p.x, p.z).center());
+            let (mut size, centre) = (1.0, cell_rect(p.x, p.z).center());
             if below > 0 {
                 size = slice::dwarf_size(below);
             }
-            if ladder.is_some() {
-                size *= ON_LADDER.0;
-                centre += ON_LADDER.1 * CELL;
-            }
-            if below == 0 && ladder.is_none() {
+            if below == 0 {
                 put(&mut rs, item, &font, origin, p.x, p.z, g);
             } else {
-                // Lower dwarf, or on a ladder: smaller (the font draws at one size).
+                // Lower dwarf: smaller (the font draws at one size).
                 rs.canvas_item_add_rect(item, cell_rect(p.x, p.z), color(g.bg));
                 let xf = Transform2D::from_angle_scale_skew_origin(
                     0.0,
@@ -376,9 +365,6 @@ impl INode2D for TerrierSlice {
                     centre,
                 );
                 draw_glyph_xf(&mut rs, item, &font, origin, g.ch, xf, color(g.fg));
-            }
-            if let Some(s) = ladder {
-                draw_under_dwarf(&mut rs, item, &font, origin, (p.x, p.z), s, 1.0);
             }
             if let Some(kind) = bridge.sim().dwarves()[i].carrying() {
                 draw_carried(&mut rs, item, &font, origin, kind, below, centre, size, 1.0);
@@ -765,14 +751,11 @@ impl TerrierSlice {
                 let tiles = [(from, a.bg, pose.tiles[0]), (to, b.bg, pose.tiles[1])];
                 let below = now.below[usize::from(pose.mix >= 0.5)];
                 let carried = d.carrying().map(|kind| (kind, below));
-                // On a ladder (`ON_LADDER`): as much as he is in its cell, gliding in or out.
-                let on = |p: Pos| f32::from(u8::from(ladder_under(p).is_some()));
-                let ladder = on(from) + (on(to) - on(from)) * pose.mix;
-                shown.push((digging, i, pose, fg, tiles, carried, ladder));
+                shown.push((digging, i, pose, fg, tiles, carried));
             }
         }
         shown.sort_by_key(|&(digging, i, ..)| (digging, i));
-        for (_, _, _, _, tiles, _, _) in &shown {
+        for (_, _, _, _, tiles, _) in &shown {
             for &(p, bg, alpha) in tiles {
                 if alpha > 0.0 {
                     rs.canvas_item_add_rect(item, cell_rect(p.x, p.z), color(bg).with_alpha(alpha));
@@ -800,10 +783,9 @@ impl TerrierSlice {
         for b in &under {
             draw_bit(&mut rs, b);
         }
-        for &(_, i, pose, fg, _, carried, ladder) in &shown {
-            let k = 1.0 + (ON_LADDER.0 - 1.0) * ladder;
-            let [sx, sy] = pose.scale.map(|s| s * k);
-            let at = Vector2::new(pose.glyph[0], pose.glyph[1]) + ON_LADDER.1 * CELL * ladder;
+        for &(_, i, pose, fg, _, carried) in &shown {
+            let [sx, sy] = pose.scale;
+            let at = Vector2::new(pose.glyph[0], pose.glyph[1]);
             let xf =
                 Transform2D::from_angle_scale_skew_origin(0.0, Vector2::new(sx, sy), pose.skew, at);
             draw_glyph_xf(&mut rs, item, font, origin, '☺', xf, fg);
@@ -815,13 +797,6 @@ impl TerrierSlice {
             }
             if pose.glow > 0.0 {
                 glows.push((at, fg.with_alpha(1.0), DWARF_GLOW * pose.glow));
-            }
-        }
-        for (_, _, _, _, tiles, _, _) in &shown {
-            for &(p, _, alpha) in tiles {
-                if let Some(s) = ladder_under(p).filter(|_| alpha > 0.0) {
-                    draw_under_dwarf(&mut rs, item, font, origin, (p.x, p.z), s, alpha);
-                }
             }
         }
         for b in &signs {
@@ -970,32 +945,6 @@ impl TerrierSlice {
             start.elapsed().as_micros()
         );
     }
-}
-
-/// The sign of the ladder a dwarf stands on, `g`, small in his cell's top left corner, clear of
-/// him (`ON_LADDER`), at opacity `alpha`: the ladder still reads under him (his cell keeps the
-/// ladder's fill).
-fn draw_under_dwarf(
-    rs: &mut Gd<RenderingServer>,
-    item: Rid,
-    font: &Gd<Font>,
-    origin: Vector2,
-    (x, z): (i32, i32),
-    g: Glyph,
-    alpha: f32,
-) {
-    let at = cell_rect(x, z).center() + UNDER_DWARF_SHIFT * CELL;
-    let scale = Vector2::splat(UNDER_DWARF_SCALE);
-    let xf = Transform2D::from_angle_scale_skew_origin(0.0, scale, 0.0, at);
-    draw_glyph_xf(
-        rs,
-        item,
-        font,
-        origin,
-        g.ch,
-        xf,
-        color(g.fg).with_alpha(alpha),
-    );
 }
 
 /// A cell's background and glyph.

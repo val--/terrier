@@ -1458,13 +1458,20 @@ func _level_text() -> String:
 		if rise != Vector3i.ZERO:
 			what += " ramp rising %s," % _compass(rise)
 		elif ladder:
-			what += " ladder"
+			what = "ladder in " + what  # a wooden ladder, in a shaft dug in that
 		match hover.depth:
 			0: what += " on this level" if rise != Vector3i.ZERO or ladder else " wall on this level"
-			1: what += " floor"
+			1: what += ", its top" if ladder else " floor"  # a ladder block under an open cell is its top
 			2: what += ", 1 level down"
 			_: what += ", %d levels down" % (hover.depth - 1)
-		text += "      %s: %s (block %d, %d, %d)" % [_tools[sim.tool()].name, what, b.x, b.y, b.z]
+		var tool: Dictionary = _tools[sim.tool()]
+		var refused: String = hover.get("dig_error", "")
+		if ladder and not refused.is_empty():
+			# A ladder takes no order ("a ladder passes there"): the line says so, as the click would,
+			# not "Dig: ladder" as if the tool would dig it.
+			text += "      Can't %s: %s (%s, block %d, %d, %d)" % [tool.verb, refused, what, b.x, b.y, b.z]
+		else:
+			text += "      %s: %s (block %d, %d, %d)" % [tool.name, what, b.x, b.y, b.z]
 	return text
 
 

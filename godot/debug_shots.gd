@@ -32,7 +32,7 @@ extends Node
 ## `--needs-only`, only needs.gd (52 to 56, food, a dwarf eating, one asleep and a ration
 ## carried; in no other run); with `--feet-only`, only feet.gd; with `--pace-only`, only pace.gd
 ## (57, a hurried walk beside an amble; in no other run); with `--ladder-only`, only ladder.gd (58
-## and 59, ladders given with the ladder tool, dug and climbed; in no other run); with
+## to 61, ladders given with the ladder tool, dug and climbed; in no other run); with
 ## `--drag-guard-only`, only drag_guard.gd (64, a drag under way dropped by Tab, V, a level change,
 ## a tool change or a release over the HUD, and no drag in the 3D view; in no other run). Every scenario but needs.gd runs with needs off (`set_needs`: no
 ## food, nobody eats or sleeps), the world it was made for. Every scenario before map_first.gd

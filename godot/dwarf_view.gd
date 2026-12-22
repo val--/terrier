@@ -16,7 +16,12 @@ extends Node3D
 ## slope, or the floor at either end), so no foot sinks into a ramp. A climb (a one-block step without a ramp) plays the
 ## climb_up or climb_down clip, placed by the sim's progress through the move like the dig clip
 ## below; the clip is in place and this node carries it along the clip's own root path (from
-## the clips file), so hands and feet stay where the clip plants them.
+## the clips file), so hands and feet stay where the clip plants them. A level up or down a
+## ladder plays the same clips, one a level, placed by the move's progress, but goes straight up
+## or down with the sim (TerrierSim.dwarf_position) against the ladder, facing it (the sim's
+## facing is its wall, TerrierSim.dwarf_facing): drawn LADDER_REACH from his cell's middle towards
+## the wall as far as he is on it (dwarf_move's `ladder`: none on its foot's floor and on its
+## top, so he steps on and off), eased, his ring shrinking away while he is on it.
 ##
 ## The dig clip is not free-running: every frame it is placed where the sim's hit timer says, so
 ## its impact frame lands on each hit (`dwarf_next_hit_in`). Each hit also emits `impact`, which
@@ -42,9 +47,17 @@ const DIG_BLEND_IN := 0.15
 const DIG_BLEND_OUT := 0.3
 const MARKER_SIZE := 0.9
 const RAMPS := ["ramp_up", "ramp_down"]
-## One level up or down a ladder, in place: the ramp clips stand in for its own (a later lot),
-## and the feet are not placed (no floor under them in the shaft).
-const LADDERS := {"ladder_up": "ramp_up", "ladder_down": "ramp_down"}
+## One level up or down a ladder: the climb clips, one a level (no clip of its own), and the feet
+## are not placed (no floor under them in the shaft).
+const LADDERS := {"ladder_up": "climb_up", "ladder_down": "climb_down"}
+## On a ladder, how far his feet are drawn from his cell's middle towards the ladder's wall, in
+## blocks: his front a hand off the rungs (the ladder stands mesher.rs LADDER_DEPTH, 0.11, out
+## from the wall, 0.39 from the middle), clear of the ladder and the rock behind it.
+const LADDER_REACH := 0.2
+## How fast the drawn offset towards a ladder follows dwarf_move's `ladder`, per second: a
+## smoothing (that offset is already continuous along a climb); it takes up a climb started from
+## a ladder cell he walked into from the side.
+const LADDER_EASE := 10.0
 ## How fast foot placement fades out into a climb and back in after it, per second.
 const FEET_FADE := 8.0
 ## How fast the drawn offset aside follows the sim's (TerrierSim.dwarf_offsets), per second: the
@@ -107,6 +120,8 @@ var _climbs := {}
 var _marker: MeshInstance3D
 ## The offset aside drawn now, in blocks (see `follow_sim`).
 var _side := Vector3.ZERO
+## The offset towards a ladder drawn now, in blocks (see `follow_sim`).
+var _ladder := Vector3.ZERO
 ## How far he lies down, 0 (standing) to 1 (asleep on his side), and his "z".
 var _lie := 0.0
 var _z: Label3D
@@ -247,13 +262,15 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	var kind: String = _move.kind
 	var climbing := kind.begins_with("climb")
 	_side = _side.lerp(side, 1.0 - exp(-SIDE_EASE * delta))
+	var hold: Vector3 = _move.get("ladder", Vector3.ZERO)
+	_ladder = _ladder.lerp(hold * LADDER_REACH, 1.0 - exp(-LADDER_EASE * delta))
 	if climbing:
 		var r := _climb_root(kind, _move.progress)
 		var along: Vector3 = _move.to - _move.from
 		along.y = 0.0
 		position = _move.from + along * r.x + Vector3.UP * r.y + _side
 	else:
-		position = sim.dwarf_position(index) + _side
+		position = sim.dwarf_position(index) + _side + _ladder
 	var activity: String = kind if climbing else sim.dwarf_activity(index)
 	if activity == "walking" and kind in RAMPS:
 		activity = kind
@@ -311,14 +328,20 @@ func climb_peak_speed(kind: String, seconds: float) -> float:
 
 
 ## The ring lies on the ground under the dwarf: on the slope of a ramp, and during a climb on
-## the floor below until the body is past the edge, then on the one above.
+## the floor below until the body is past the edge, then on the one above. On a ladder there is no
+## ground under him: it shrinks away as he goes against the ladder, and comes back as he steps off.
 func _place_marker(climbing: bool) -> void:
 	var normal: Vector3 = _move.get("normal", Vector3.UP)
 	var ground := position
 	if climbing:
 		var past_edge := _climb_root(_move.kind, _move.progress).x >= 0.5
 		ground.y = (_move.to as Vector3).y if past_edge else (_move.from as Vector3).y
-	_marker.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, normal)), ground + normal * 0.03)
+	elif _move.kind in LADDERS:
+		ground.y = roundf(ground.y)  # the foot's floor, or the top's way out: where he steps off
+	var size := 1.0 - clampf(_ladder.length() / LADDER_REACH, 0.0, 1.0)
+	_marker.visible = size > 0.05
+	_marker.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, normal)).scaled(Vector3.ONE * maxf(size, 0.05)),
+		ground + normal * 0.03)
 
 
 ## "idle", "walking" or "digging", as reported by TerrierSim.dwarf_activity, "hurrying" for a
