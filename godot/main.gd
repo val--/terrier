@@ -4,8 +4,9 @@ extends Node3D
 ## way in both. Logic lives in Rust. Orders are given on the map only: the full-screen 3D view is
 ## for looking (camera, level, cut), and a click there only says so.
 ## Both views show one level (TerrierSim.view_level): the map always, the 3D view in level mode
-## (L), where everything above it is cut away. Keys 1 to 8 pick the map's tool: five
-## orders, given by a click (the two digs and the felling also over a rectangle, by dragging), the
+## (L), where everything above it is cut away. The digit keys pick the map's tool, a key being the
+## tool's place on the tool bar (tool_bar.gd; the order is `Tool::ALL` in tool.rs): five orders,
+## given by a click (the two digs and the felling also over a rectangle, by dragging), the
 ## stockpile, laid out by dragging a rectangle (a drag that starts on a stockpile cell takes
 ## cells out), the ladder: a click places it on a cell, PgDn / PgUp set its depth and way (from
 ## the level it was placed on to the level shown), the next click orders it, Esc or a right click
@@ -33,13 +34,16 @@ const NOPE_COLOR := Color(GREY_BLUE, 0.22)
 const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
-const HELP_3D := "3D view, to look only (orders: on the map, Tab)   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F8: ghost terrain"
-const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5, 6, 8: drag for an area)   1-8: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend   7: click, PgDn / PgUp, click"
+## The full-screen 3D view's: the line above its greyed tool bar says it is look-only
+## (tool_bar.gd `line`). In every help, {tool_keys}, {drag_keys} and {ladder_how} come from the
+## tools (_update_help).
+const HELP_3D := "{Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F8: ghost terrain"
+const HELP_2D := "Left click: use the tool on the block the cell shows ({drag_keys}: drag for an area)   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend   {ladder_how}"
 ## The map-first layout's third help line, for the 3D view.
 const HELP_INSET := "\n3D view, to look only: {V}: small / split / hidden   pointer over it: wheel or +/- zoom, {Q} / {E} rotate, middle drag pan (the map follows)   F8: ghost terrain"
 ## The map's help in the split, whose half has room for two lines: the main keys, and {H} for
 ## all of them (help_full); in the full help there, {H} for this one again.
-const HELP_SPLIT := "Left click: use the tool   1-8: tool   {R}: turn ramp   PgUp / PgDn: level\nWheel: zoom   {W}{A}{S}{D}: pan   {V}: 3D small / split / hidden   {H}: all keys"
+const HELP_SPLIT := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level\nWheel: zoom   {W}{A}{S}{D}: pan   {V}: 3D small / split / hidden   {H}: all keys"
 const HELP_SPLIT_BACK := "   {H}: fewer keys"
 ## inset_size's states, in V's order: the small inset, the split, hidden.
 const INSET_HIDDEN := 0
@@ -145,12 +149,14 @@ const LADDER_STOP := Color(GREY_BLUE, 0.5)
 @onready var help: Label = $HUD/Help
 @onready var level_label: Label = $HUD/Level
 @onready var message: Label = $HUD/Message
-@onready var tools: HBoxContainer = $HUD/Tools
+## The tool bar, bottom left (tool_bar.gd): shown in every view, greyed in the full-screen 3D view.
+var tools: ToolBar
 
 const DwarfView := preload("res://dwarf_view.gd")
 const DigFeel := preload("res://dig_feel.gd")
 const LevelGauge := preload("res://level_gauge.gd")
 const Journal := preload("res://journal.gd")
+const ToolBar := preload("res://tool_bar.gd")
 const XRay := preload("res://xray.gd")
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := Color(0.08, 0.1, 0.13)
@@ -218,8 +224,8 @@ var _drag_box: BoxMesh
 ## The hover's last wedge, and what it was built for: [block, rise, level cut, level].
 var _wedge_mesh: ArrayMesh
 var _wedge_key := []
-## Per tool, in key order: {name, verb, ramp, drag} (TerrierSim.tool_info; drag: "orders",
-## "stockpile" or "").
+## Per tool, in the tool bar's order (key = index + 1): {id, name, verb, group, ramp, drag}
+## (TerrierSim.tool_info, from tool.rs `Tool::ALL`, the one table of tools).
 var _tools: Array = []
 ## The order markers under $Markers, by what they show (_refresh_markers).
 var _markers := {}
@@ -437,7 +443,10 @@ func _ready() -> void:
 	_tiles.multimesh.mesh = tile
 	add_child(_tiles)
 	_tools = sim.tool_info()
-	_build_tool_hud()
+	tools = ToolBar.new(_tools, HUD_PANEL)
+	tools.picked.connect(pick_tool)
+	$HUD.add_child(tools)
+	_update_tool_hud()
 	_build_map_legend()
 	_build_inset()
 	journal = Journal.new(HUD_PANEL)
@@ -580,18 +589,21 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed:
-		# Zoom keys go by the character on the key, not its position: "+" (or "=" on the same
-		# key), "-", and the keypad's. Held keys repeat through echo events. The tool keys go by
-		# position and come first: on an AZERTY layout the key of tool 6 types "-". There, the key
-		# left of "=" (the "-" position) zooms out instead.
+		# The tool keys, a digit per tool (its place on the bar), by position, come first: on an
+		# AZERTY layout the 6 key types "-". Zoom keys go by the character on the key, not its
+		# position: "+" (or "=" on the same key), "-", and the keypad's; held keys repeat through
+		# echo events. On AZERTY the key left of "=" (the "-" position) zooms out instead.
+		var tool: int = event.physical_keycode - KEY_1
+		if tool >= 0 and tool < _tools.size():
+			if not event.echo:
+				pick_tool(tool)
+			return
 		var zoom := 0
-		var tool_key: bool = event.physical_keycode >= KEY_1 and event.physical_keycode <= KEY_8
-		if not tool_key:
-			match event.keycode:
-				KEY_PLUS, KEY_EQUAL, KEY_KP_ADD: zoom = 1
-				KEY_MINUS, KEY_KP_SUBTRACT: zoom = -1
-			if zoom == 0 and event.physical_keycode == KEY_MINUS:
-				zoom = -1
+		match event.keycode:
+			KEY_PLUS, KEY_EQUAL, KEY_KP_ADD: zoom = 1
+			KEY_MINUS, KEY_KP_SUBTRACT: zoom = -1
+		if zoom == 0 and event.physical_keycode == KEY_MINUS:
+			zoom = -1
 		if zoom != 0:
 			if view_2d and not _over_inset():
 				map_camera.zoom_step(zoom)
@@ -618,8 +630,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F8 when not event.echo:
 				set_ghost_terrain(not ghost_terrain)
 				_say("Ghost terrain above the level cut: %s" % ("on (outdoors only)" if ghost_terrain else "off"), true)
-			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8 when not event.echo:
-				set_tool(event.physical_keycode - KEY_1)
 			KEY_R when not event.echo:
 				turn_ramp()
 			KEY_ESCAPE when not event.echo and not _ladder.is_empty():
@@ -745,9 +755,10 @@ func set_view_2d(on: bool) -> void:
 
 func _apply_view() -> void:
 	# The inset shows the map's level from where the map is (the rig put there at once, then kept
-	# there by _track_map); the map keeps the tools, and so the tool bar, hidden in the 3D view
-	# (its keys still pick a tool there, silently).
-	tools.visible = view_2d
+	# there by _track_map). The tools are the map's: the full-screen 3D view shows their bar
+	# greyed, and a tool key or a click on a tool there goes back to the map (pick_tool).
+	tools.greyed = not view_2d
+	tools.refresh()
 	var was_on := inset.visible
 	inset.visible = _inset_on()
 	inset_view.render_target_update_mode = (SubViewport.UPDATE_ALWAYS if inset.visible
@@ -784,6 +795,10 @@ func _update_help() -> void:
 	var labels := {}
 	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_V, KEY_K, KEY_H]:
 		labels[OS.get_keycode_string(key)] = _key_label(key)
+	labels.tool_keys = ToolBar.key_range(_tools.size())
+	labels.drag_keys = ", ".join(_tool_keys(func(t): return t.drag in ["orders", "stockpile", "cancel"]))
+	labels.ladder_how = "   ".join(_tool_keys(func(t): return t.drag == "ladder").map(
+		func(k): return "%s: %s" % [k, ToolBar.how(_tools[int(k) - 1])]))
 	if view_2d:
 		labels.tab = "full 3D view" if map_first else "3D view"
 	else:
@@ -794,6 +809,11 @@ func _update_help() -> void:
 	elif view_2d:
 		text = HELP_2D + (HELP_INSET if map_first else "") + (HELP_SPLIT_BACK if _split_on() else "")
 	help.text = text.format(labels)
+
+
+## The keys of the tools for which `pred` (a tool_info entry) is true, in bar order.
+func _tool_keys(pred: Callable) -> Array:
+	return range(_tools.size()).filter(func(i): return pred.call(_tools[i])).map(func(i): return str(i + 1))
 
 
 ## The map-first layout's split is shown: the map half, the 3D half.
@@ -987,8 +1007,9 @@ func _level_cut_text() -> String:
 ## small inset, and the map camera and the lively look are told it, so the map centres in it
 ## and its chat signs stay inside it. Top left the help, wrapped clear of the small inset, the level
 ## line under it and the gauge (3D) or the F3 readout (map first, on the map) under that; the
-## tool bar bottom left (on the map only); the message bottom centre; the journal bottom right,
-## lifted above the tool bar when beside it there is no room. The legend top right under the help in the old
+## tool bar bottom left (greyed in the full-screen 3D view, its line above it); the message bottom
+## centre; the journal bottom right, lifted above the tool bar (and the room of its tip or line)
+## when beside it there is no room. The legend top right under the help in the old
 ## layout; in the map-first layout bottom left above the tool bar, left out while it would cover
 ## another part. The small inset top right; the split's 3D view the right half, full height.
 func _layout_hud() -> void:
@@ -1016,18 +1037,23 @@ func _layout_hud() -> void:
 	_fit(message, map.size.x - 24.0)
 	message.position = Vector2(map.position.x + (map.size.x - message.size.x) / 2.0,
 		view.y - 24.0 - message.size.y)
-	tools.size = Vector2(0.0, tools.size.y)
-	var bar := tools.get_global_rect()
+	tools.reset_size()
+	tools.position = Vector2(map.position.x + 12.0, view.y - 64.0 - tools.size.y)
+	tools.place_popups(map.end.x)
+	var bar := tools.reserved_rect()  # the bar, and above it the room of its tip or 3D line
+	if tools.line.visible:
+		bar = bar.merge(tools.line.get_global_rect())
 	journal.size = Vector2.ZERO
 	journal.position = Vector2(map.end.x, view.y) - journal.size - Vector2(12.0, 64.0)
-	if tools.visible and journal.position.x < bar.end.x + 12.0:
+	if journal.position.x < bar.end.x + 12.0:
 		journal.position.y = bar.position.y - 8.0 - journal.size.y
 	map_legend.visible = view_2d and legend_on
 	map_legend.size = Vector2.ZERO
 	if not map_first:
 		map_legend.position = Vector2(view.x - map_legend.size.x - 12.0, help.position.y + help.size.y + 8.0)
 		return
-	map_legend.position = Vector2(help.position.x, bar.position.y - 8.0 - map_legend.size.y)
+	# Above the bar itself: a tip shown over it covers its foot a moment (the tip draws on top).
+	map_legend.position = Vector2(help.position.x, tools.position.y - 8.0 - map_legend.size.y)
 	var legend := map_legend.get_global_rect().grow(4.0)
 	for other: Rect2 in [help.get_global_rect(), level_label.get_global_rect() if level_label.visible
 			else Rect2(), journal.get_global_rect() if journal.visible else Rect2(), perf.rect(),
@@ -1148,7 +1174,25 @@ func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
 	node.position.y = (top + bottom) / 2.0
 
 
-## Picks the map's tool (0 to 7, keys 1 to 8).
+## A tool key or a click on the tool bar: the map with that tool (from the full-screen 3D view,
+## which is look-only, back to the map first).
+func pick_tool(index: int) -> void:
+	if not view_2d:
+		set_view_2d(true)
+	set_tool(index)
+
+
+## The index of the tool `id` (tool.rs `Tool::id`) on the bar, for the shots and benches; fails
+## loudly on an unknown id.
+func tool_index(id: String) -> int:
+	for i in _tools.size():
+		if _tools[i].id == id:
+			return i
+	push_error("no tool '%s'" % id)
+	return -1
+
+
+## Picks the map's tool by its index on the bar (its key is index + 1).
 func set_tool(index: int) -> void:
 	sim.set_tool(index)
 	var cancelled := cancel_drag("")
@@ -1197,9 +1241,9 @@ func start_drag(screen_pos: Vector2) -> void:
 ## `why` ("" says nothing: the caller says what it did, _noting_cancel). The one place a drag is
 ## cancelled, called by whatever changes the frame its rectangle is laid in: the view (Tab), the 3D
 ## view's state (V), the level (PgUp/PgDn, T/G, E/Q on the map), the level cut (L), the tool
-## (1 to 8); and a drag released over the 3D view or the HUD. The ladder tool placed is dropped
-## the same way (but by a level change, which sets its depth), and by Esc or a right click.
-## Whether there was one.
+## (its key, or a click on the bar); and a drag released over the 3D view or the HUD. The ladder
+## tool placed is dropped the same way (but by a level change, which sets its depth), and by Esc or
+## a right click. Whether there was one.
 func cancel_drag(why := "Drag cancelled") -> bool:
 	if _drag.is_empty() and _ladder.is_empty():
 		return false
@@ -1764,42 +1808,15 @@ func _build_map_legend() -> void:
 	$HUD.add_child(map_legend)
 
 
-## The tool bar, bottom left: one cell per tool, the current one lit.
-func _build_tool_hud() -> void:
-	for i in _tools.size():
-		var cell := PanelContainer.new()
-		var label := Label.new()
-		label.text = "%d %s" % [i + 1, _tool_name(i)]
-		label.add_theme_font_size_override("font_size", 13)
-		label.add_theme_color_override("font_outline_color", Color(0.13, 0.17, 0.22, 0.85))
-		cell.add_child(label)
-		tools.add_child(cell)
-	_update_tool_hud()
-
-
 ## A tool's name on the tool bar and in messages.
 func _tool_name(i: int) -> String:
 	return _tools[i].name
 
 
+## The tool bar lights the sim's tool.
 func _update_tool_hud() -> void:
-	for i in tools.get_child_count():
-		var on := i == sim.tool()
-		var cell: PanelContainer = tools.get_child(i)
-		var style := StyleBoxFlat.new()
-		style.bg_color = Color(1, 0.86, 0.3, 0.85) if on else Color(0.1, 0.12, 0.16, 0.45)
-		style.set_corner_radius_all(4)
-		# Narrow enough, with the 13 px labels, for eight tools in the map half of the split at
-		# 1280 px wide.
-		style.content_margin_left = 5
-		style.content_margin_right = 5
-		style.content_margin_top = 2
-		style.content_margin_bottom = 2
-		cell.add_theme_stylebox_override("panel", style)
-		var label: Label = cell.get_child(0)
-		label.text = "%d %s" % [i + 1, _tool_name(i)]
-		label.add_theme_color_override("font_color", Color("1d232c") if on else Color("f4f1ea"))
-		label.add_theme_constant_override("outline_size", 0 if on else 5)
+	tools.selected = sim.tool()
+	tools.refresh()
 
 
 func _say(text: String, good: bool) -> void:

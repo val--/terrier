@@ -340,12 +340,12 @@ func _busy_header() -> void:
 	var at: Vector3i = sim.dwarf_cell(0)
 	var floor := at + Vector3i.DOWN
 	var said := []
-	for order in [[3, floor + Vector3i(-12, 0, -12), floor + Vector3i(12, 0, 12)],
-			[5, floor + Vector3i(-30, 0, -30), floor + Vector3i(30, 0, 30)]]:
-		sim.set_tool(order[0])
+	for order in [["dig_down", floor + Vector3i(-12, 0, -12), floor + Vector3i(12, 0, 12)],
+			["fell", floor + Vector3i(-30, 0, -30), floor + Vector3i(30, 0, 30)]]:
+		sim.set_tool(main.tool_index(order[0]))
 		said.append(sim.order_area(order[1], order[2]).text)
 	said.append(sim.stockpile(floor + Vector3i(14, 0, -3), floor + Vector3i(19, 0, 3)).text)
-	sim.set_tool(0)
+	sim.set_tool(main.tool_index("dig"))
 	main._refresh_markers()
 	print("busy: world %s, %d dwarves, level %d; %s" % [sim.world_size(), sim.dwarf_count(),
 		sim.view_level(), "; ".join(said)])

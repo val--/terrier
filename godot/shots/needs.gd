@@ -40,7 +40,7 @@ func run() -> bool:
 	main.slice.lively = false
 	if main.world.level_mode():
 		main.set_level_cut(false)
-	main.set_tool(0)
+	main.set_tool(main.tool_index("dig"))
 	await kit.park_mouse()
 	return await _food() and await _eat() and await _sleep() and await _carry()
 

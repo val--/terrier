@@ -137,18 +137,33 @@ func hold_key(label: Key, physical: Key) -> void:
 		await seconds(0.25)
 
 
-## Presses a tool's key (1 to 7) and checks that the tool and the tool bar follow.
-func pick_tool(code: Key) -> bool:
-	key(code)
-	var index := code - KEY_1
-	var start := Time.get_ticks_msec()
-	while main.sim.tool() != index:
-		if Time.get_ticks_msec() - start > 3000:
-			return fail("key %d did not pick tool %d (tool %d)" % [index + 1, index, main.sim.tool()])
+## Presses the key of tool `id` (tool.rs `Tool::id`; its key is its place on the bar, main.gd
+## tool_index) and checks that the tool and the tool bar follow. In the full-screen 3D view the key
+## goes back to the map with the tool (main.gd pick_tool): checked, then Tab goes back to the 3D
+## view, its camera where it was, for the scenario to go on there.
+func pick_tool(id: String) -> bool:
+	var index: int = main.tool_index(id)
+	if index < 0:
+		return fail("no tool '%s'" % id)
+	var in_3d: bool = not main.view_2d
+	var rig_at: Vector3 = main.rig.position
+	key(KEY_1 + index)
+	for i in 10:  # the key is handled within a frame or two
+		if main.sim.tool() == index and (not in_3d or main.view_2d):
+			break
 		await node.get_tree().process_frame
-	var lit: StyleBoxFlat = main.tools.get_child(index).get_theme_stylebox("panel")
-	if lit.bg_color.a < 0.8:
-		return fail("the tool bar does not light tool %d" % [index + 1])
+	if main.sim.tool() != index:
+		return fail("key %d did not pick %s (tool %d)" % [index + 1, id, main.sim.tool()])
+	if in_3d:
+		if not main.view_2d:
+			return fail("key %d in the 3D view did not go back to the map" % [index + 1])
+		key(KEY_TAB)
+		await node.get_tree().process_frame
+		if main.view_2d:
+			return fail("Tab did not go back to the 3D view after key %d" % [index + 1])
+		main.rig.position = rig_at
+	if not main.tools.is_lit(index):
+		return fail("the tool bar does not light %s (key %d)" % [id, index + 1])
 	return true
 
 

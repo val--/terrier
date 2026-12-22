@@ -50,7 +50,7 @@ func run() -> bool:
 	main._refresh_markers()
 	if main.world.level_mode():
 		main.set_level_cut(false)
-	main.set_tool(0)
+	main.set_tool(main.tool_index("dig"))
 	main.set_view_2d(false)
 	main.rig.follow = null
 	await kit.park_mouse()

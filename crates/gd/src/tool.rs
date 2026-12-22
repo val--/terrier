@@ -1,5 +1,6 @@
-//! The tools the player picks from (keys 1 to 8): five orders, the stockpile, the ladder and the
-//! cancel tool, and which way a carved ramp faces, engine-free. Both views use them: the hover
+//! The tools the player picks from: five orders, the stockpile, the ladder and the cancel tool, in
+//! the tool bar's order (`Tool::ALL`, the one table the bar, the keys, the help and the shots
+//! derive from), and which way a carved ramp faces, engine-free. Both views use them: the hover
 //! preview and the click give the same order. The stockpile tool lays out a rectangle by dragging
 //! instead, and the digs and felling take a drag too, for their order over a rectangle
 //! (`Tool::drag`, main.gd), as the cancel tool does to cancel the orders in one. The ladder
@@ -17,12 +18,12 @@ use terrier_sim::{Dir, OrderKind, Pos};
 pub enum Tool {
     #[default]
     Dig,
+    DigDown,
     RampDown,
     RampUp,
-    DigDown,
-    Stockpile,
-    Fell,
     Ladder,
+    Fell,
+    Stockpile,
     Cancel,
 }
 
@@ -31,17 +32,46 @@ pub enum Tool {
 pub const TURN: [Dir; 4] = [Dir::PlusX, Dir::PlusZ, Dir::MinusX, Dir::MinusZ];
 
 impl Tool {
-    /// In key order: 1 to 8.
+    /// The tool bar, left to right, grouped by intent (`group`): a tool's key is its digit,
+    /// position + 1, and main.gd derives the bar, the keys, the help and the hints from this
+    /// order (`TerrierSim.tool_info`); the shots pick tools by `id`. Adding a tool is one entry
+    /// here plus its arms below (the compiler asks for each). Next: the fireman pole, after
+    /// Ladder in group 1 (its icon, `godot/ui/icons/pole.svg`, is ready); the keys after it shift.
     pub const ALL: [Tool; 8] = [
         Tool::Dig,
+        Tool::DigDown,
         Tool::RampDown,
         Tool::RampUp,
-        Tool::DigDown,
-        Tool::Stockpile,
-        Tool::Fell,
         Tool::Ladder,
+        Tool::Fell,
+        Tool::Stockpile,
         Tool::Cancel,
     ];
+
+    /// Its id: the shots pick it by this, and its icon is `godot/ui/icons/<id>.svg`.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Tool::Dig => "dig",
+            Tool::DigDown => "dig_down",
+            Tool::RampDown => "ramp_down",
+            Tool::RampUp => "ramp_up",
+            Tool::Ladder => "ladder",
+            Tool::Fell => "fell",
+            Tool::Stockpile => "stockpile",
+            Tool::Cancel => "cancel",
+        }
+    }
+
+    /// Its group on the tool bar, a separator between two: 0 digging, 1 between levels, 2 wood
+    /// and stone, 3 undo.
+    pub const fn group(self) -> u8 {
+        match self {
+            Tool::Dig | Tool::DigDown => 0,
+            Tool::RampDown | Tool::RampUp | Tool::Ladder => 1,
+            Tool::Fell | Tool::Stockpile => 2,
+            Tool::Cancel => 3,
+        }
+    }
 
     pub const fn name(self) -> &'static str {
         match self {
@@ -200,11 +230,10 @@ mod tests {
         assert_eq!(Tool::Fell.order(Dir::PlusZ), Some(OrderKind::Fell));
     }
 
-    /// Key 6 fells: its order goes on the cell over the block picked (where a tree stands on
-    /// it), over a rectangle by a drag, counted in trees.
+    /// Felling: its order goes on the cell over the block picked (where a tree stands on it),
+    /// over a rectangle by a drag, counted in trees.
     #[test]
-    fn felling_is_key_6_on_the_cell_over_the_block_picked() {
-        assert_eq!(Tool::ALL[5], Tool::Fell);
+    fn felling_goes_on_the_cell_over_the_block_picked() {
         let b = Pos::new(5, 3, 5);
         assert_eq!(Tool::Fell.target(b), Pos::new(5, 4, 5));
         assert_eq!(Tool::Dig.target(b), b);
@@ -214,11 +243,10 @@ mod tests {
         assert_eq!(Tool::Fell.entrance(b, Dir::PlusX), None);
     }
 
-    /// Key 7: the ladder tool takes no drag; its depth and way come from the level shown
-    /// against the one it was armed on.
+    /// The ladder tool takes no drag; its depth and way come from the level shown against the
+    /// one it was armed on.
     #[test]
     fn a_ladder_links_the_armed_level_to_the_shown_one() {
-        assert_eq!(Tool::ALL[6], Tool::Ladder);
         assert_eq!((Tool::Ladder.drag(), Tool::RampDown.drag()), ("ladder", ""));
         assert_eq!(Tool::Ladder.order(Dir::PlusX), None);
         assert_eq!(ladder_levels(7, 3), (4, false));
@@ -226,12 +254,9 @@ mod tests {
         assert_eq!(ladder_levels(5, 5), (0, false));
     }
 
-    /// Key 8, the last: the cancel tool gives no order; its drag (or click) cancels orders,
-    /// counted as such.
+    /// The cancel tool gives no order; its drag (or click) cancels orders, counted as such.
     #[test]
-    fn cancel_is_key_8_and_gives_no_order() {
-        assert_eq!(Tool::ALL.len(), 8);
-        assert_eq!(Tool::ALL[7], Tool::Cancel);
+    fn cancel_gives_no_order() {
         assert_eq!(Tool::Cancel.order(Dir::PlusX), None);
         assert_eq!(Tool::Cancel.drag(), "cancel");
         assert_eq!(
@@ -240,6 +265,38 @@ mod tests {
         );
         let b = Pos::new(5, 3, 5);
         assert_eq!(Tool::Cancel.target(b), b);
+    }
+
+    /// The bar: every tool once, ids unique, groups in bar order with no gap and no group split
+    /// (a separator goes between two groups), Cancel last, apart.
+    #[test]
+    fn the_bar_lists_each_tool_once_in_contiguous_groups() {
+        for (i, t) in Tool::ALL.iter().enumerate() {
+            assert!(
+                Tool::ALL[..i].iter().all(|o| o != t && o.id() != t.id()),
+                "{t:?} twice"
+            );
+        }
+        for pair in Tool::ALL.windows(2) {
+            let (a, b) = (pair[0].group(), pair[1].group());
+            assert!(
+                b == a || b == a + 1,
+                "{:?} then {:?}: groups out of order",
+                pair[0],
+                pair[1]
+            );
+        }
+        assert_eq!(Tool::ALL[0].group(), 0);
+        let last = Tool::ALL[Tool::ALL.len() - 1];
+        assert_eq!(last, Tool::Cancel);
+        assert_eq!(
+            Tool::ALL
+                .iter()
+                .filter(|t| t.group() == last.group())
+                .count(),
+            1
+        );
+        assert!(Tool::ALL.len() <= 9, "one digit key per tool");
     }
 
     #[test]

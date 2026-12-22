@@ -1,7 +1,7 @@
 extends RefCounted
 ## Shots 29a to 29l, the level cut, on the staircase and tunnel carve.gd made: L cuts the 3D view
 ## at the surface, PgDn one level into the ground (dark caps on every cut block), then the tunnel
-## level with the dwarf in it. The tunnel floor is dug down (tool 4, ordered on the map:
+## level with the dwarf in it. The tunnel floor is dug down (Dig down, ordered on the map:
 ## kit.order_on_map), the level below shows the hole without the dwarf (above the cut), digging
 ## out the staircase's last ramp is refused as a trap, the 2D map shows the same level and a ramp
 ## preview, a ramp up is carved at the tunnel's end, follow mode takes the level along with the
@@ -56,8 +56,8 @@ func run() -> bool:
 		return kit.fail("level shots: the dwarf is not shown in the tunnel")
 	await kit.shot("29c_level_tunnel_dwarf")
 
-	# The tunnel floor dug down (tool 4).
-	if not await kit.pick_tool(KEY_4):
+	# The tunnel floor dug down (Dig down).
+	if not await kit.pick_tool("dig_down"):
 		return false
 	var floor_block: Vector3i = top + d * 5
 	floor_block.y = tunnel - 1
@@ -79,7 +79,7 @@ func run() -> bool:
 	# Back on the tunnel level, digging out the staircase's last ramp would leave the dwarf in
 	# the tunnel under a step he cannot climb: refused, with the reason.
 	kit.key(KEY_PAGEUP)
-	if not await kit.pick_tool(KEY_1):
+	if not await kit.pick_tool("dig"):
 		return false
 	await kit.seconds(0.8)
 	var last_ramp: Vector3i = top + d * 3
@@ -99,7 +99,7 @@ func run() -> bool:
 	if main.sim.view_level() != tunnel:
 		return kit.fail("level shots: the map does not show the 3D view's level")
 	await kit.shot("29g_map_same_level")
-	if not await kit.pick_tool(KEY_2):
+	if not await kit.pick_tool("ramp_down"):
 		return false
 	var tunnel_floor: Vector3i = top + d * 4  # the dwarf is further on
 	tunnel_floor.y = tunnel - 1
@@ -120,7 +120,7 @@ func run() -> bool:
 
 	# A ramp up at the tunnel's end, in the cut wall: it rises away from the tunnel (the only side
 	# to work from), and the block above it is cleared.
-	if not await kit.pick_tool(KEY_3):
+	if not await kit.pick_tool("ramp_up"):
 		return false
 	var wall: Vector3i = top + d * (4 + 4)
 	wall.y = tunnel
@@ -150,7 +150,7 @@ func run() -> bool:
 		return kit.fail("level shots: in follow mode the level does not follow the dwarf")
 	await kit.shot("29l_follow_level")
 	kit.key(KEY_F)
-	if not await kit.pick_tool(KEY_1):
+	if not await kit.pick_tool("dig"):
 		return false
 
 	kit.key(KEY_L)

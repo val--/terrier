@@ -5,11 +5,11 @@ extends RefCounted
 ## small inset, the map on the dwarves' level), whose helpers it borrows. For each case a dig drag
 ## on the meadow, left held, then: Tab to the 3D view (it cancels the map's drag), the pointer moved
 ## there and released; Tab, then a press, a drag and a release in the 3D view (which takes no
-## order: no drag starts there, a hint says so); V; a level down (PgDn); tool 2; a release over
-## the tool bar; a release over the help text. Each fails unless the drag is gone, no block was
+## order: no drag starts there, a hint says so); V; a level down (PgDn); another tool's key (Dig
+## down); a release over the tool bar; a release over the help text. Each fails unless the drag is gone, no block was
 ## ordered, no SCRIPT ERROR was printed, and the HUD's readout says the drag was dropped (or, in
 ## 3D, where orders are given). Shot 64: the readout after the release over the tool bar. Then the
-## ladder tool (key 7), which is no drag: placed by a click, a level down sets its depth; fails
+## ladder tool, which is no drag: placed by a click, a level down sets its depth; fails
 ## unless it is still placed after a level down, its readout the ladder's, with nothing ordered
 ## and no script error, and unless Esc drops it.
 
@@ -64,14 +64,14 @@ func run() -> bool:
 	map_first._look_at(MapFirst.CENTRE)
 	main.set_inset(main.INSET_SMALL)
 	await kit.park_mouse()
-	if not await kit.pick_tool(KEY_1):
+	if not await kit.pick_tool("dig"):
 		return false
 	OS.add_logger(errors)
 	var ok: bool = await _case("Tab", _tab, "Drag cancelled") \
 		and await _case("a drag in the 3D view", _drag_in_3d, "Orders are given on the map (Tab)") \
 		and await _case("V", _v, "3D view: split, half and half (drag cancelled)") \
 		and await _case("level down", _level_down, "Drag cancelled") \
-		and await _case("tool 2", _tool_2, "Tool: %s (drag cancelled)" % main._tool_name(1)) \
+		and await _case("another tool", _other_tool, "Tool: %s (drag cancelled)" % main._tool_name(main.tool_index("dig_down"))) \
 		and await _case("release over the tool bar", _release_over.bind(main.tools),
 			"Drag dropped over the HUD", "64_drag_dropped_over_hud") \
 		and await _case("release over the help text", _release_over.bind(main.help),
@@ -84,11 +84,11 @@ func run() -> bool:
 	return ok
 
 
-## The ladder tool (tool 7) placed by a click on the first cell of the pit's area where a ladder a
+## The ladder tool placed by a click on the first cell of the pit's area where a ladder a
 ## level down can start, then a level down (PgDn): it stays placed, one level deep, nothing
 ## ordered. Then dropped by Esc and the start put back.
 func _ladder_keeps() -> bool:
-	if not await kit.pick_tool(KEY_7):
+	if not await kit.pick_tool("ladder"):
 		return false
 	var start := Vector2i(-1, -1)
 	for z in range(MapFirst.PIT[0].y, MapFirst.PIT[1].y + 1):
@@ -128,7 +128,7 @@ func _ladder_keeps() -> bool:
 
 ## A dig drag pressed on the meadow, held over its far corner, then `act`; fails unless the drag
 ## is gone, no block was ordered, no script error was printed and the readout `says` it. Puts back
-## the map-first start (the map on its level, the small inset, tool 1) and shoots `shot` if given.
+## the map-first start (the map on its level, the small inset, Dig) and shoots `shot` if given.
 func _case(what: String, act: Callable, says: String, shot := "") -> bool:
 	var a: Vector2 = map_first._cell_on_screen(MapFirst.PIT[0])
 	var b: Vector2 = map_first._cell_on_screen(MapFirst.PIT[1])
@@ -197,8 +197,9 @@ func _level_down() -> void:
 	kit.key(KEY_PAGEDOWN)
 
 
-func _tool_2() -> void:
-	kit.key(KEY_2)
+## Dig down's key (its place on the bar).
+func _other_tool() -> void:
+	kit.key(KEY_1 + main.tool_index("dig_down"))
 
 
 ## The pointer over `control`'s middle, and the left button released there.
@@ -209,7 +210,7 @@ func _release_over(control: Control) -> void:
 	map_first._button(over, MOUSE_BUTTON_LEFT, false)
 
 
-## Back to the map on its level, the small inset and tool 1, the pointer parked.
+## Back to the map on its level, the small inset and Dig, the pointer parked.
 func _back_to_start(what: String) -> bool:
 	if not main.view_2d:
 		kit.key(KEY_TAB)
@@ -221,7 +222,7 @@ func _back_to_start(what: String) -> bool:
 		main._on_level_changed()
 	map_first._look_at(MapFirst.CENTRE)
 	await kit.park_mouse()
-	if main.sim.tool() != 0 and not await kit.pick_tool(KEY_1):
+	if main.sim.tool() != main.tool_index("dig") and not await kit.pick_tool("dig"):
 		return false
 	if not main.view_2d:
 		return kit.fail("drag guard: after %s, Tab does not come back to the map" % what)

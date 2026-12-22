@@ -67,13 +67,16 @@ The game opens in the map-first layout, a prototype (see "Map first (prototype)"
 Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
 and the orders are the same and the sim keeps ticking. Orders are given on the map only: left
 click there gives the current tool's order (the highlight is yellow when it is possible, red with
-a message when refused); with 1, 4, 6 or 8, a drag gives it over a rectangle. The full-screen 3D
-view is for looking (camera, level, cut): a click there gives no order and says "Orders are given
-on the map (Tab)"; a dig marker over a ramp is a wedge. Keys 1 to 8 pick the map's tool, shown lit
-in the bar bottom left: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
-the order tools"), 5 stockpile: drag a rectangle (see "Rules in this version", stockpile), 6 fell trees, 7 ladder:
-click a cell, PgDn / PgUp to its depth, click (below), 8 cancel: click or drag over orders to
-take them off (below); R turns
+a message when refused); with Dig, Dig down, Fell and Cancel a drag gives it over a rectangle.
+The full-screen 3D view is for looking (camera, level, cut): a click there gives no order and
+says "Orders are given on the map (Tab)", and the tool bar stays, greyed, under the line "3D view
+is look-only: press a tool key (1-8) or click a tool to go back to the map"; a tool key or a
+click on a tool there goes back to the map with that tool. A dig marker over a ramp is a wedge.
+The digit keys pick the map's tool, a key being the tool's place on the tool bar, bottom left
+(see "Tool bar"): 1 dig (the default), 2 dig down, 3 ramp down, 4 ramp up (see "Levels and the
+order tools"), 5 ladder: click a cell, PgDn / PgUp to its depth, click (below), 6 fell trees, 7
+stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 cancel: click or drag over
+orders to take them off (below); R turns
 the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off), F6 the map's look
@@ -83,8 +86,8 @@ panning stops it, rotating and zooming do not). The view opens at zoom 24 (`came
 `ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
 map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
 views (on the map E / Q too; in 3D they rotate). Letter keys are read by position, named here
-after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, 1 to 8 are the keys of
-& é " ' ( - è _), and the on-screen help
+after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, the tool keys are
+& é " ' ( - è _ …), and the on-screen help
 shows the labels of the active layout. Clicks and hover do not go through the help text. In
 the map-first split, where the map half has room for two lines, the help shows the main keys
 and "H: all keys"; H toggles the whole help there (`main.gd` `HELP_SPLIT`, `help_full`). L's
@@ -215,9 +218,10 @@ layout (Tab between two full-screen views, no 3D beside the map; `map_first` off
   dwarf inside the map's part of the screen (`main.gd` `_map_rect`).
 - Where the HUD goes (`main.gd` `_layout_hud`, every frame, so a window resize keeps it right),
   all of it inside the map's part of the screen: the help top left, wrapped clear of the small
-  inset; the level line under it, then the F3 readout; the tool bar bottom left; the message bottom
-  centre; the journal bottom right, lifted above the tool bar when there is no room beside it (the
-  split at 1280 x 720); the legend bottom left above the tool bar. The legend is off at the
+  inset; the level line under it, then the F3 readout; the tool bar bottom left (greyed in the
+  full-screen 3D view, its line above it); the message bottom centre; the journal bottom right,
+  lifted above the tool bar and the room its tip or line takes when there is no room beside it
+  (the split at 1280 x 720); the legend bottom left above the tool bar. The legend is off at the
   start, in every state (K shows and hides it, whatever V does), and
   left out while it would cover another part (the F3 readout, or the lifted journal at 1280 x 720
   in the split: K then says there is no room); at 1846 x 1160 it fits in every state. The shots
@@ -229,6 +233,41 @@ layout (Tab between two full-screen views, no 3D beside the map; `map_first` off
 - The shots run at the window's size: 1280 x 720 by default; for the player's 1846 x 1160,
   `XVFB_SCREEN=1846x1160x24 tools/xvfb-godot --path godot --resolution 1846x1160 -- --shots=<dir>
   --map-first-only` (the virtual screen must be as large, or the pointer is held inside it).
+
+### Tool bar
+
+Bottom left of the map's part of the screen (`godot/tool_bar.gd`, placed by `main.gd`
+`_layout_hud`): one cell per tool, left to right in the order of `Tool::ALL` in
+`crates/gd/src/tool.rs`, the one table of tools (`TerrierSim.tool_info` gives each one's id,
+name, verb, group, ramp and drag), in groups split by a thin line: Dig, Dig down | Ramp down,
+Ramp up, Ladder | Fell, Stockpile | Cancel. A tool's key is its place on the bar. The bar, the
+keys (`main.gd` `_unhandled_input`), the help's key lists (`_update_help`), the tips' "how"
+(`tool_bar.gd` `how`, from what the tool's drag does) and the shots (`main.gd` `tool_index`, by
+id) all come from it: a new tool is one entry in `Tool::ALL` and its arms in `tool.rs`. The
+fireman pole (next) goes after Ladder, and the keys after it shift by one; its icon
+(`godot/ui/icons/pole.svg`) is ready, unused.
+
+- A cell: the tool's icon (`godot/ui/icons/<id>.svg`, solid white shapes the bar tints, 28 px
+  for a 24-unit viewBox, imported at scale 1: drawn 1:1, never scaled), and its key digit in a
+  column of its own left of it, clear of the drawing. The selected tool's cell is gold, its name
+  at the bar's end (the bar keeps its width whichever is selected). A hovered cell is outlined
+  and a tip above it gives its key, name and use ("4  Ramp up: click (R turns the ramp)").
+  The backing is the HUD's opaque panel: the map's glyphs do not show through.
+- In the full-screen 3D view (Tab) the bar stays, greyed, the selected cell outlined in gold, under
+  the line "3D view is look-only: press a tool key (1-8) or click a tool to go back to the map";
+  over a cell that line names it instead ("3 Ramp down: click to go back to the map with this
+  tool"), no tip covering it. A tool key or a click on a cell there goes back to the map with that
+  tool; orders are still given only on the map. In the split the bar is the map half's, active.
+- At 1280 x 720 the bar is 511 by 44 px, from x 12 (the map's left edge plus 12), its bottom 64
+  px above the window's: inside the split's 640 px map half with a margin.
+- Shots: `--toolbar-only` (`shots/toolbar.gd`, `67*.png`, in no other run): on the map, Dig
+  (`67a`, failing unless the backing over the map is the panel's colour), Fell picked by its key
+  (`67b`), the tip over Ramp up (`67c`); the split (`67d`, failing unless the bar ends 12 px or
+  more inside the map half); the 3D view, greyed with its line (`67e`) and over Ramp down (`67f`);
+  Ladder's key there and a click on Cancel's cell, each back on the map with that tool (`67g`,
+  `67h`); a sheet of the bar with each tool selected by its key (`67i_bar_each_tool_sheet.png`).
+  Each fails when two parts of the HUD overlap (`map_first.gd` `_shot`, which checks the bar, its
+  line and its tip too).
 
 ### Lively map
 
@@ -384,36 +423,37 @@ close together the two labels are pushed apart in order, and on the same level t
 (`level 6 = surface`). The help, level line and gauge sit on opaque dark panels. The 2D map's
 line is unchanged.
 
-The tools (keys 1 to 8, on the map; `crates/gd/src/tool.rs`):
+The tools, in the tool bar's order (a tool's key is its place on the bar, see "Tool bar";
+`Tool::ALL` in `crates/gd/src/tool.rs`):
 
 - 1 Dig: the block becomes air (as before).
-- 2 Ramp down: a floor block becomes a ramp of its material, its high end on the dwarf's side; he
-  walks down it from the level above. Ordered again from the new ramp, it makes a sloped tunnel
-  one level down per block, with the way back up built in.
-- 3 Ramp up: a wall at the dwarf's feet becomes a ramp rising away from him, and the block above
-  it is cleared in the same job (headroom: otherwise the ramp would lead into rock).
-- 4 Dig down: like Dig, but only a floor block with open air above it. On the map a click picks
+- 2 Dig down: like Dig, but only a floor block with open air above it. On the map a click picks
   the wall cut by the level when there is one, so digging the floor under it needs this tool;
   in 3D it keeps a stray click from taking a wall.
-- 5 Stockpile: press on a floor, drag, release: the rectangle between the cells on the two blocks
-  picked, on the first one's level, becomes stockpile where it is known flat floor (the rest is
-  skipped); while dragging, a rectangle shows it (on the map in the stockpile's mauve with a light
-  edge, in 3D yellow). A drag that starts on a stockpile cell takes the rectangle's stockpile
-  cells out instead (while dragging, on the map a dark veil with a grey edge, in 3D grey-blue):
-  the cancel tool (8) takes off orders only, and this needs no other key. The HUD says how many
-  cells were laid out or taken out, or, when none could be, "Stockpile dropped:" and why
-  (`StockpileError`, the first corner's reason). The hover is yellow where a drag may start.
+- 3 Ramp down: a floor block becomes a ramp of its material, its high end on the dwarf's side; he
+  walks down it from the level above. Ordered again from the new ramp, it makes a sloped tunnel
+  one level down per block, with the way back up built in.
+- 4 Ramp up: a wall at the dwarf's feet becomes a ramp rising away from him, and the block above
+  it is cleared in the same job (headroom: otherwise the ramp would lead into rock).
+- 5 Ladder: a click places a ladder on the cell (the HUD: "Ladder · level 7: PgDn / PgUp to set
+  the depth"), PgDn / PgUp take it down or up to the shown level ("Ladder · level 7 → 3 · 4
+  levels"), the next click orders it; Esc or a right click drops it ("Ladder dropped"), as does
+  a change of tool or view. It is no drag: a level change sets its depth. The hover is yellow
+  where one can be placed (below).
 - 6 Fell: a click on the ground a tree stands on (on the map, the tree's cell) orders the tree
   felled; a drag orders every tree in the rectangle (below). A dwarf walks next to it and chops it
   down like a dig, `FELL_HITS` hits (see "Rules in this version", felling); the tree goes, its cell
   is ordinary ground, and its logs lie there. Refused where there is no tree ("no tree to fell
   there"); a tree no dwarf can reach yet is ordered and waits, as a dig does (see the drags
-  below). The cancel tool (8) takes it off, as a dig.
-- 7 Ladder: a click places a ladder on the cell (the HUD: "Ladder · level 7: PgDn / PgUp to set
-  the depth"), PgDn / PgUp take it down or up to the shown level ("Ladder · level 7 → 3 · 4
-  levels"), the next click orders it; Esc or a right click drops it ("Ladder dropped"), as does
-  a change of tool or view. It is no drag: a level change sets its depth. The hover is yellow
-  where one can be placed (below).
+  below). The cancel tool takes it off, as a dig.
+- 7 Stockpile: press on a floor, drag, release: the rectangle between the cells on the two blocks
+  picked, on the first one's level, becomes stockpile where it is known flat floor (the rest is
+  skipped); while dragging, a rectangle shows it (on the map in the stockpile's mauve with a light
+  edge, in 3D yellow). A drag that starts on a stockpile cell takes the rectangle's stockpile
+  cells out instead (while dragging, on the map a dark veil with a grey edge, in 3D grey-blue):
+  the cancel tool takes off orders only, and this needs no other key. The HUD says how many
+  cells were laid out or taken out, or, when none could be, "Stockpile dropped:" and why
+  (`StockpileError`, the first corner's reason). The hover is yellow where a drag may start.
 - 8 Cancel: a click takes off the orders the map shows in the cell, on the shown level (its
   orange, or a ladder's sign still to dig there); a drag those in the rectangle, the preview a dark
   veil around them, as the stockpile's taking out, the HUD counting them ("Cancel: 4 × 4, 16
@@ -473,7 +513,7 @@ nothing to dig here". Like the count on release, it reads the unknown as the roc
 The HUD says how many blocks were ordered, "of" how many when some were skipped, or, when none
 could be, "Can't dig:" and the first block's reason. A release on the block pressed is a click:
 the order there, as before. A drag over queued blocks skips them, as a click on one refuses it
-("already ordered"); the cancel tool (8) takes them off. A drag under way is dropped, with no order, when the view
+("already ordered"); the cancel tool takes them off. A drag under way is dropped, with no order, when the view
 (Tab), the 3D view's state (V), the level, the level cut or the tool changes, or when it is
 released over the HUD or the map-first 3D view; the HUD says so ("Drag cancelled", "Drag dropped
 over the HUD"). The ramp tools stay click only: each ramp has its own
@@ -487,7 +527,7 @@ rock outcrop, 460 ticks for one dwarf, 180 for three digging at once, 189 for fo
 for one, 165 for three or four, and a 5 wide, 4 deep one, 788 for one, 330 for three, 242 for
 four).
 
-Ladder (tool 7): a ladder block (`Shape::Ladder`, `Block::ladder`), one cell stacked over
+Ladder (the ladder tool): a ladder block (`Shape::Ladder`, `Block::ladder`), one cell stacked over
 several levels: a dwarf moves in place, one level a move, to the ladder block above or below
 (`MoveKind::LadderUp`, `LadderDown`, `LADDER_STEP_TICKS` 12 both ways at either pace; the
 cheapest route by `MoveKind::cost` picks it over a longer way round by ramps). A ladder block
@@ -636,7 +676,8 @@ each. The caps stay
 one mesh; the grid and depth fade are shader settings; the gauge adds about 6 (2D) draw calls. In
 level mode the caps add one draw call and its shadow; on llvmpipe the cut view drew faster than
 the whole world (GPU 45.6 against 62.8 ms per frame, fewer faces left). The whole world is
-unchanged (GPU 62.8 ms against 62.5 before levels). The tool bar adds 11 (2D) draw calls.
+unchanged (GPU 62.8 ms against 62.5 before levels). The old text tool bar added 11 (2D) draw calls; the icon bar (22 Dec 2026)
+was not measured.
 
 CPU cost from the timing tests (14 Dec 2026, release build, seed-42 world, one run each with the
 machine's load average at 3 to 4.5 on 14 cores; the commands are under "Build and test", one
@@ -724,7 +765,7 @@ climbing, plus 2 cm; `shots/moves.gd`), a climb does not start
 where the dwarf stood, or the dwarf digs or the model plays another clip than the move's while a
 move is shown. Then follow mode (`27a_follow`, `27b_follow`): F with the view off to one side,
 failing unless the dwarf, walking to a dig, is kept within 6 % of the view height of the centre
-and a pan key turns it off. Then the tools (`shots/carve.gd`, digs at 4x speed): key 2 and a
+and a pan key turns it off. Then the tools (`shots/carve.gd`, digs at 4x speed): the ramp-down tool's key and a
 ramp down on the floor next to the dwarf, ordered (`28b`), the ramp (`28c`), the dwarf walking down it (`28d`), and two more ramps and a four-block tunnel at their
 foot (`28e_staircase`). Last the level cut on them (`shots/levels.gd`): L at the surface (`29a`),
 one level down with the caps (`29b`), the tunnel level with the dwarf in it (`29c`), the tunnel
@@ -764,7 +805,7 @@ sign beside), each found while the game is run by hand a tick at a time among ch
 with 50 dwarves, plain against lively (printed). Then the items (`shots/items.gd`, `33*.png` to
 `36*.png`; `--items-only` runs it alone): one dwarf digs four rock blocks of the mountain foot one
 at a time, and the run fails unless four stones lie loose with one grey box each in 3D; the
-stones in 3D (`33a_stones_3d`) and on the map, plain (`33b`) and lively (`33c`). Then key 5 and a
+stones in 3D (`33a_stones_3d`) and on the map, plain (`33b`) and lively (`33c`). Then the stockpile tool's key and a
 drag on the map over the meadow, as a player does: the drag's rectangle (`34a`), the stockpile
 on the map (`34b`) and in 3D (`34c`); it fails unless the drag lays cells out and each gets a
 tile. The dwarf, with nothing to dig, hauls the stones there: caught carrying one, time stopped,
@@ -797,7 +838,7 @@ covers the 3D view, the 3D view takes a hover, an order or the map's zoom, does 
 map's level or centre (or overshoots it), the split's map is not centred in its half or its view
 bounds are not that half, or Q over the 3D view changes the level. Last tree felling
 (`shots/felling.gd`, `43*.png` to `47*.png`; `--felling-only` runs it alone), a new game with one
-dwarf: two blocks of the west face dug for two stones, then a Fell drag (key 6) on the map over
+dwarf: two blocks of the west face dug for two stones, then a Fell drag on the map over
 the 5 by 5 square holding the most trees of his level: its preview and readout (`43a`), the trees
 queued, time stopped, plain, lively and with scanlines (`43b` to `43d`) and in 3D (`43e`); the
 dwarf just after a hit, its chips in the air, in 3D and on the lively map (`44a`, `44b`); in slow
@@ -969,7 +1010,8 @@ lively glide follows the shorter step too. Its shot is a sheet of a hurried walk
 (`shots/pace.gd`, `57_paces_walk_sheet.png`, `--pace-only`, in no other run). The ladder tool
 (see "Levels and the order tools") has its own (`shots/ladder.gd`, `58*.png` to `61*.png`,
 `--ladder-only`, in no other run), in the map-first split: first, the split's help (fails unless
-two lines, more after H) and the tool bar's `7 Ladder`, its 8 tools within the map half; a ladder placed and dropped (Esc, a
+two lines, more after H) and the tool bar naming Ladder, one cell per tool, within the map half
+less 12 px; a ladder placed and dropped (Esc, a
 right click), placed again and taken four levels down (its preview on the map and in 3D),
 ordered (fails unless the map shows the signs it will have, `↓` `↕` `↑`, on its levels), dug (its
 middle, its foot and its top, the same signs; failing when L's message names another level),
@@ -988,10 +1030,10 @@ column's middle towards its wall or (climbing) not facing it. Last a ladder up t
 the mountain's face, dug, its top shown on the level above (`59h`).
 It runs the game by hand once ordered (kit.gd `step_until`). The drag guard is `shots/drag_guard.gd` (`64*.png`,
 `--drag-guard-only`, in no other run): a map drag under way, then Tab (and a release in 3D), Tab
-and a press, drag and release in 3D (no drag starts there), V, a level down, tool 2, a release
+and a press, drag and release in 3D (no drag starts there), V, a level down, another tool's key, a release
 over the tool bar and over the help; each fails unless the drag is gone, no block was ordered, no
 `SCRIPT ERROR` was printed and the HUD says the drag was dropped (in 3D, that orders are given on
-the map). Then the ladder tool (tool 7), placed by a click, and a level down: it fails unless
+the map). Then the ladder tool, placed by a click, and a level down: it fails unless
 the ladder is still placed, one level deep, nothing ordered, and unless Esc drops it.
 The room drawn before its entrance is `shots/sealed_room.gd` (`66*.png`, `--sealed-room-only`, in
 no other run; game time run by hand once the tool is picked): on the seed-42 map, a 4 by 4 room
@@ -1003,7 +1045,7 @@ orders went; the face block in front of it clicked (`66c`: "Dig ordered", no wai
 cursor away so the one ordered cell shows plain orange); a pocket ordered two levels under the
 room's block behind the entrance, then on level 6 a click on the block between them, refused at
 once (`66f`: fails unless the HUD gives the trap rule's reason and nothing was ordered); the
-cancel tool (key 8) over the waiting room: the level line (`66g`), the drag (`66h`: fails unless
+cancel tool over the waiting room: the level line (`66g`), the drag (`66h`: fails unless
 the HUD counts 16 orders to cancel), released (`66i`: fails unless the HUD says "Cancelled 16
 orders" and only the entrance and the pocket are left), then a click on the pocket on level 5
 ("Cancelled 1 order"); the room drawn again; run until every order is done, the room dug whole

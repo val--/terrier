@@ -475,7 +475,7 @@ impl TerrierSim {
             .collect()
     }
 
-    /// The tool, 0 to 7 (keys 1 to 8), in `tool_info` order.
+    /// The tool: its index in `tool_info` (the bar's order, `Tool::ALL`; its key is index + 1).
     #[func]
     fn tool(&self) -> i64 {
         Tool::ALL.iter().position(|&t| t == self.tool).unwrap_or(0) as i64
@@ -510,10 +510,12 @@ impl TerrierSim {
         }
     }
 
-    /// Per tool, in key order: `{name, verb, ramp, drag}`; the verb completes "Can't ...", `ramp`
-    /// is "down" or "up" for the ramp tools, empty for the others; `drag` is what a drag does
-    /// (`Tool::drag`): "orders" (`order_area`), "stockpile" (`stockpile`), "ladder" (no drag: a
-    /// click arms it, `check_ladder`, `order_ladder`) or "".
+    /// Per tool, in the tool bar's order (`Tool::ALL`; key = index + 1): `{id, name, verb, group,
+    /// ramp, drag}`; `id` names its icon and the shots pick it by it (`Tool::id`), the verb
+    /// completes "Can't ...", `group` is its group on the bar (`Tool::group`), `ramp` is "down" or
+    /// "up" for the ramp tools, empty for the others; `drag` is what a drag does (`Tool::drag`):
+    /// "orders" (`order_area`), "stockpile" (`stockpile`), "ladder" (no drag: a click arms it,
+    /// `check_ladder`, `order_ladder`), "cancel" or "".
     #[func]
     fn tool_info() -> Array<VarDictionary> {
         Tool::ALL
@@ -530,8 +532,10 @@ impl TerrierSim {
                     | Tool::Cancel => "",
                 };
                 dict(&[
+                    ("id", t.id().to_variant()),
                     ("name", t.name().to_variant()),
                     ("verb", t.verb().to_variant()),
+                    ("group", i64::from(t.group()).to_variant()),
                     ("ramp", ramp.to_variant()),
                     ("drag", t.drag().to_variant()),
                 ])

@@ -1,7 +1,7 @@
 extends RefCounted
 ## Shots 43 to 47, tree felling, last of the run (`--felling-only` runs it alone), on a new game
 ## of the seed-42 world with one dwarf, free time off, on his level (LEVEL). He first digs two
-## blocks of the mountain's west face (FACE), for two stones. Then the Fell tool (key 6) drags a
+## blocks of the mountain's west face (FACE), for two stones. Then the Fell tool drags a
 ## square of SIDE cells on the map, as a player does, over the most trees of that level (the
 ## square found from TerrierSim.objects, clear of the stockpile's cells): the drag's preview and
 ## its readout (43a), then the trees queued, time stopped, on the plain map, the lively one and
@@ -14,11 +14,11 @@ extends RefCounted
 ## from the dwarf or to an open side, never back on him; until its crown rests on the ground) and
 ## is gone at the end. The logs on the ground once every tree is down, in 3D close up
 ## and at the default zoom, and on the map (45a, 45c, 45b); fails unless the sim counts three logs
-## a tree and the 3D view draws each. Then the stockpile tool (key 5) lays out PILE, and the dwarf
+## a tree and the 3D view draws each. Then the stockpile tool lays out PILE, and the dwarf
 ## hauls: caught carrying a log, time stopped (46a in 3D, 46c from the other side, 46d sheets
 ## from the four turns and over one walk cycle, 46b on the map); last every item stacked, stones and logs side by side, once free time has walked him off
 ## them (47a on the plain map, 47b in 3D, 47c on the lively map). Fails unless he carries a log
-## and every item ends up stacked. Last, key 6 and the tree nearest him ordered on the map
+## and every item ends up stacked. Last, Fell's key and the tree nearest him ordered on the map
 ## (kit.order_on_map), its marker in 3D (47e); fails unless the tree is ordered and the thinned
 ## crowns are those a fresh look finds.
 
@@ -70,7 +70,7 @@ func run() -> bool:
 	if main.world.level_mode():
 		main.set_level_cut(false)
 	main.sim.set_view_level(LEVEL)
-	main.set_tool(0)
+	main.set_tool(main.tool_index("dig"))
 	await kit.park_mouse()
 	if not await _stones():
 		return false
@@ -125,7 +125,7 @@ func _order(square: Dictionary) -> bool:
 	var mid := Vector2(square.from + square.to) / 2.0 + Vector2(0.5, 0.5)
 	_look_at(mid, 4.0)
 	await kit.seconds(0.3)
-	if not await kit.pick_tool(KEY_6):
+	if not await kit.pick_tool("fell"):
 		return false
 	var a := _cell_on_screen(square.from)
 	var b := _cell_on_screen(square.to)
@@ -330,7 +330,7 @@ func _haul() -> bool:
 	var pile_mid := Vector2(PILE[0] + PILE[1]) / 2.0 + Vector2(0.5, 0.5)
 	_look_at(pile_mid, 4.0)
 	await kit.seconds(0.3)
-	if not await kit.pick_tool(KEY_5):
+	if not await kit.pick_tool("stockpile"):
 		return false
 	_press(_cell_on_screen(PILE[0]), true)
 	await kit.seconds(0.2)
@@ -421,7 +421,7 @@ func _order_tree() -> bool:
 	main.rig.position = foot
 	main.rig.set_zoom(8.0)
 	await kit.seconds(0.6)
-	if not await kit.pick_tool(KEY_6):
+	if not await kit.pick_tool("fell"):
 		return false
 	var tree := Vector3i(floori(foot.x), LEVEL, floori(foot.z))
 	if (await kit.order_on_map(tree + Vector3i.DOWN)).is_empty():

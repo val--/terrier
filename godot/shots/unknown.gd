@@ -42,14 +42,14 @@ func run() -> bool:
 	await _shot("c_surface_at_start")
 
 	for block in TRENCH:
-		if not await _order(KEY_1, block, "trench"):
+		if not await _order("dig", block, "trench"):
 			return false
 	await kit.park_mouse()
 	await _level(CAVERN_LEVEL)
 	await _centre(CENTRE)
 	await _shot("a_cut_before_discovery")
 
-	if not await kit.pick_tool(KEY_2):
+	if not await kit.pick_tool("ramp_down"):
 		return false
 	var error: String = main.sim.order(OPENING, Vector3i(1, 0, 0))
 	if not error.is_empty():
@@ -74,12 +74,12 @@ func run() -> bool:
 
 	kit.save_sheet("unknown", frames, -1, dir.path_join("sheet.png"))
 	main.rig.set_zoom(main.rig.ZOOM_DEFAULT)
-	return await kit.pick_tool(KEY_1)
+	return await kit.pick_tool("dig")
 
 
-## Gives an order with the tool of `key` and waits until it is done. False after failing.
-func _order(key: Key, block: Vector3i, what: String) -> bool:
-	if not await kit.pick_tool(key):
+## Gives an order with tool `id` and waits until it is done. False after failing.
+func _order(id: String, block: Vector3i, what: String) -> bool:
+	if not await kit.pick_tool(id):
 		return false
 	var error: String = main.sim.order(block, Vector3i.ZERO)
 	if not error.is_empty():

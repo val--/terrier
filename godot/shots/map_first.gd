@@ -11,8 +11,8 @@ extends RefCounted
 ## following (40g); the map panned, the 3D view gliding after it without overshoot. V to hidden (the
 ## 3D view not drawn, 40h), K showing the legend (40i); V to the small inset, in
 ## the lively look, the hover and the F3 readout on (40j); a middle drag over the inset panning the
-## map, Q over it turning the 3D camera, not the level; Tab to the full-screen 3D view with its
-## tools (40k) and back. Last, V to the split and a new game of 50 dwarves on free time, lively: a
+## map, Q over it turning the 3D camera, not the level; Tab to the full-screen 3D view, its tool
+## bar greyed under its look-only line (40k), and back. Last, V to the split and a new game of 50 dwarves on free time, lively: a
 ## north-south chat framed in the map half's top right corner, where its sign has no room above
 ## (the view's top edge) nor east (the 3D half), so it goes west, inside the map half (40l).
 ## Each shot fails when two parts of the HUD overlap, or one covers the 3D view or leaves the window.
@@ -67,7 +67,7 @@ func run() -> bool:
 	main.set_inset(main.INSET_SMALL)
 	main.journal.tell("Shots: the journal, beside the inset")
 	await kit.park_mouse()
-	if not await kit.pick_tool(KEY_1):
+	if not await kit.pick_tool("dig"):
 		return false
 	return await _small() and await _hover_and_drag() and await _split() and await _pan() \
 		and await _hidden_and_legend() and await _inset_input() and await _tab() and await _chat()
@@ -363,7 +363,8 @@ func _tab() -> bool:
 	if main.view_2d or main.inset.visible or main.get_viewport().disable_3d or main.rig.steered \
 			or not main.help.text.contains("Tab: map with 3D inset"):
 		return kit.fail("map-first shots: Tab does not give the full-screen 3D view")
-	await kit.shot("40k_map_first_tab_3d")
+	if not await _shot("40k_map_first_tab_3d"):
+		return false
 	kit.key(KEY_TAB)
 	await kit.seconds(0.5)
 	if not main.view_2d or not main.inset.visible:
@@ -459,7 +460,8 @@ func _drag_shows(pit: Array, name: String) -> bool:
 ## inset or the split's half), or one leaves the window.
 func _shot(name: String) -> bool:
 	var parts := {"help": main.help, "level line": main.level_label, "legend": main.map_legend,
-		"tool bar": main.tools, "journal": main.journal, "message": main.message, "3D view": main.inset}
+		"tool bar": main.tools, "tool bar's line": main.tools.line, "tool tip": main.tools.tip,
+		"level gauge": main.gauge, "journal": main.journal, "message": main.message, "3D view": main.inset}
 	var rects := {}
 	for part in parts:
 		if parts[part].visible:

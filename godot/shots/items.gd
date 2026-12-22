@@ -4,7 +4,7 @@ extends RefCounted
 ## of the spawn, and a notch into it: every rock block leaves a stone at his feet, on the meadow
 ## at the foot of the face and in the notch (33a in 3D, 33b on the plain map, 33c on the lively
 ## one). Fails unless the sim counts one stone per block and the 3D view draws a pebble for each.
-## Then the stockpile tool (key 5) drags a rectangle over the meadow on the map, as a player
+## Then the stockpile tool drags a rectangle over the meadow on the map, as a player
 ## does: the drag's preview (34a), the cells laid out on the map (34b) and in 3D (34c). Fails
 ## unless the drag lays cells out and the 3D view tiles each. The dwarf, with nothing to dig, then
 ## hauls the stones there: caught carrying one, time stopped (35a in 3D, 35b on the plain map, 35c
@@ -51,7 +51,7 @@ func _new_game(count: int) -> void:
 	main.slice.lively = false
 	if main.world.level_mode():
 		main.set_level_cut(false)
-	main.set_tool(0)
+	main.set_tool(main.tool_index("dig"))
 
 
 ## The face dug, one order at a time; then the stones in 3D and on both maps.
@@ -93,7 +93,7 @@ func _stockpile() -> bool:
 	main.set_view_2d(true)
 	_look_at(AT - Vector2(2.0, 0.0), 4.0)
 	await kit.seconds(0.3)
-	if not await kit.pick_tool(KEY_5):
+	if not await kit.pick_tool("stockpile"):
 		return false
 	var a := _cell_on_screen(PILE[0])
 	var b := _cell_on_screen(PILE[1])

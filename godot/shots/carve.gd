@@ -1,5 +1,5 @@
 extends RefCounted
-## Shots 28b to 28e, carving: key 2 picks the ramp-down tool (lit in the tool bar), the floor block
+## Shots 28b to 28e, carving: its key picks the ramp-down tool (lit in the tool bar), the floor block
 ## next to the dwarf takes a ramp rising back towards him (the entrance nearest him: the proposed
 ## direction), the ramp ordered on the map (kit.order_on_map) and carved, the dwarf walking down it, then two more ramps (a staircase three levels
 ## down) and a short tunnel dug at its foot with the dig tool. levels.gd looks at them with the
@@ -24,7 +24,7 @@ func run() -> bool:
 	main.rig.follow = null
 	main.rig.set_zoom(12.0)
 	await kit.park_mouse()
-	if not await kit.pick_tool(KEY_2):
+	if not await kit.pick_tool("ramp_down"):
 		return false
 	var top: Vector3i = main.sim.dwarf_cell(0)
 	var size: Vector3i = main.sim.world_size()
@@ -89,7 +89,7 @@ func run() -> bool:
 			return kit.fail("carve shots: ramp %d at %s not carved (message: %s)" % [
 				k + 1, ramp, main.message.text])
 
-	if not await kit.pick_tool(KEY_1):
+	if not await kit.pick_tool("dig"):
 		return false
 	var level: int = top.y - STEPS
 	for j in TUNNEL:

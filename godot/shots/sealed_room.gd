@@ -2,7 +2,7 @@ extends RefCounted
 ## Shots 66, a room drawn before its entrance; `--sealed-room-only` runs it alone (in no other
 ## run), on a new game of the seed-42 world with 3 dwarves, free time off, the map's legend off. Game time stands still
 ## once the tool is picked: the game runs only by hand (kit.gd `step_until`). On the map, on the
-## dwarves' level, a 4 by 4 room drawn in one drag of the dig tool (key 1) one block behind the
+## dwarves' level, a 4 by 4 room drawn in one drag of the dig tool one block behind the
 ## mountain's west face (ROOM), where no dwarf can reach a block of it nor will once the rest is
 ## dug: the level line over it before (fails unless it says the order would wait), its preview
 ## (66a: fails unless the HUD counts its 16 blocks), then queued (66b: fails
@@ -15,7 +15,7 @@ extends RefCounted
 ## on the block between them (TRAP), out of reach too, refused at once: dug with the rest, it would
 ## leave a two-deep hole behind the entrance, cutting the room off (66f: fails unless the HUD says
 ## "Can't dig: a dwarf would be cut off from ground he can reach now", the drag's reason, and
-## nothing was ordered). The cancel tool (key 8): the level line over the waiting room (66g: fails
+## nothing was ordered). The cancel tool: the level line over the waiting room (66g: fails
 ## unless it says the order waits), the drag over it (66h: fails unless the HUD counts 16 orders to
 ## cancel), released (66i: fails unless the HUD says "Cancelled 16 orders" and only the entrance is
 ## left, the cursor parked); a click on the pocket on level 5 cancels it ("Cancelled 1 order"). The
@@ -59,7 +59,7 @@ func run() -> bool:
 	main._on_level_changed()
 	main.set_view_2d(true)
 	await kit.park_mouse()
-	if not await kit.pick_tool(KEY_1):
+	if not await kit.pick_tool("dig"):
 		return false
 	await kit.stop_time()
 	var ok: bool = (await _draw() and await _wait() and await _entrance() and await _trap()
@@ -155,7 +155,7 @@ func _trap() -> bool:
 ## on the pocket. The room drawn again with the dig tool, as at first.
 func _cancel() -> bool:
 	_level(LEVEL)
-	if not await kit.pick_tool(KEY_8):
+	if not await kit.pick_tool("cancel"):
 		return false
 	await kit.stop_time()
 	if not await _line_over(ROOM[0], WAITS):
@@ -182,7 +182,7 @@ func _cancel() -> bool:
 	if said != "Cancelled 1 order" or left != [ENTRANCE]:
 		return kit.fail("sealed room shots: the pocket's cancel says '%s', %s left" % [said, left])
 	_level(LEVEL)
-	if not await kit.pick_tool(KEY_1):
+	if not await kit.pick_tool("dig"):
 		return false
 	await kit.stop_time()
 	if not await _drag_room("Dig: 4 × 4, 16 blocks to dig", ""):

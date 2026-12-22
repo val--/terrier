@@ -1,10 +1,10 @@
 extends RefCounted
-## Shots 58 to 61, ladders given with the ladder tool (key 7); `--ladder-only` runs it alone (in
+## Shots 58 to 61, ladders given with the ladder tool; `--ladder-only` runs it alone (in
 ## no other run), on a new game of the seed-42 world with one dwarf, free time off, the map's
 ## legend off, on his level LEVEL, in the map-first layout's split (the map, and the 3D half beside
 ## it). Game time stands still from the start: the game runs only by hand (kit.gd `step_until`).
 ## First the split's help: two lines (fails unless, and unless H shows more and H again the two),
-## and the tool bar's `7 Ladder`, its 8 tools within the map half. On the meadow cell nearest the dwarf whose ladder of DEPTH levels
+## and the tool bar naming Ladder once its key is pressed, one cell per tool, within the map half. On the meadow cell nearest the dwarf whose ladder of DEPTH levels
 ## down the sim takes whole: a click places it (fails unless the readout says to set the depth),
 ## Esc drops it, placed again a right click drops it (fails unless each says "Ladder dropped");
 ## placed again, DEPTH levels down (PgDn): its preview on the map and in the 3D half (58a: on the
@@ -15,7 +15,7 @@ extends RefCounted
 ## at its foot, in order styling). All dug (fails when the bottom message tells the cavern found:
 ## the journal does): the middle, the foot and the top on LEVEL (59a, 59b, 59c: fails unless the
 ## map shows `↕`, `↑`, `↓` there, and unless the level cut's message names the level shown); the
-## hover on the middle level with tool 1 (59d: the ladder's cells outlined; fails unless the
+## hover on the middle level with Dig (59d: the ladder's cells outlined; fails unless the
 ## readout names levels LEVEL - DEPTH ↔ LEVEL and DEPTH levels, and the ladder has DEPTH cells,
 ## all dug; and unless the level line says the dig is refused, "a ladder passes there", there and
 ## over its top). A dig ordered on the meadow makes the dwarf climb out: caught halfway up a level,
@@ -94,17 +94,17 @@ func run() -> bool:
 	await kit.park_mouse()
 	if not await _help_lines():
 		return false
-	if not await kit.pick_tool(KEY_7):
+	if not await kit.pick_tool("ladder"):
 		return false
-	var label: String = main.tools.get_child(6).get_child(0).text
-	if label != "7 Ladder" or main.tools.get_child_count() != 8:
+	var label: String = main.tools.shown_name()
+	if label != "Ladder" or main.tools.cell_count() != main._tools.size():
 		return kit.fail("ladder shots: the tool bar says '%s' with %d tools" % [label,
-			main.tools.get_child_count()])
-	# The whole bar, 8 Cancel last, within the split's map half.
-	var bar_end: float = main.tools.get_child(7).get_global_rect().end.x
+			main.tools.cell_count()])
+	# The whole bar, its name included, within the split's map half with a margin.
+	var bar_end: float = main.tools.get_global_rect().end.x
 	print("ladder_tool_bar end=%.0f half=%.0f" % [bar_end, kit.node.get_viewport().get_visible_rect().size.x / 2.0])
-	if bar_end > kit.node.get_viewport().get_visible_rect().size.x / 2.0:
-		return kit.fail("ladder shots: the tool bar ends at x %.0f, past the map half" % bar_end)
+	if bar_end > kit.node.get_viewport().get_visible_rect().size.x / 2.0 - 12.0:
+		return kit.fail("ladder shots: the tool bar ends at x %.0f, past the map half's margin" % bar_end)
 	await kit.stop_time()
 	var cell := _start(LEVEL - DEPTH, DEPTH, false, NEAR)
 	if cell.x < 0:
@@ -240,7 +240,7 @@ func _dig(cell: Vector3i) -> bool:
 ## Tool 1 over the ladder on its middle level: the whole ladder outlined, the readout naming the
 ## levels it links.
 func _hover(cell: Vector3i) -> bool:
-	if not await kit.pick_tool(KEY_1):
+	if not await kit.pick_tool("dig"):
 		return false
 	_frame(LEVEL - DEPTH / 2, cell)
 	kit.hover(kit.cell_on_screen(cell))
@@ -342,7 +342,7 @@ func _climb(cell: Vector3i) -> bool:
 ## The first block on the meadow a dig down takes, 3 to 7 cells from the ladder's column along x or
 ## z (with the dig down tool); x -1 when none.
 func _meadow_dig(cell: Vector3i) -> Vector3i:
-	main.sim.set_tool(3)
+	main.sim.set_tool(main.tool_index("dig_down"))
 	for k in range(3, 8):
 		for way in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]:
 			var block: Vector3i = Vector3i(cell.x, LEVEL - 1, cell.z) + way * k
@@ -376,7 +376,7 @@ func _cut_views(cell: Vector3i) -> bool:
 ## (61c, against the ladder); then the block past it, from the foot's floor: he steps off the
 ## ladder into the alcove dug.
 func _down(cell: Vector3i) -> bool:
-	main.sim.set_tool(0)
+	main.sim.set_tool(main.tool_index("dig"))
 	var foot := Vector3i(cell.x, LEVEL - DEPTH, cell.z)
 	var given := Vector3i(-1, -1, -1)
 	for way in [-_wall, Vector3(_wall.z, 0, -_wall.x), Vector3(-_wall.z, 0, _wall.x)]:
@@ -581,7 +581,7 @@ func _rung_pixels(rect: Rect2i) -> int:
 ## A ladder up UP levels into a wall near the dwarf: placed on LEVEL, PgUp, ordered, dug; its top
 ## shot on the level above.
 func _up() -> bool:
-	if not await kit.pick_tool(KEY_7):
+	if not await kit.pick_tool("ladder"):
 		return false
 	var cell := _start(LEVEL + UP, UP, true, FAR)
 	if cell.x < 0:

@@ -1,5 +1,5 @@
 extends RefCounted
-## Shots 37 to 39, an area ordered by a drag of the dig tool (key 1), last of the run
+## Shots 37 to 39, an area ordered by a drag of the dig tool, last of the run
 ## (`--area-only` runs it alone), on a new game of the seed-42 world with 4 dwarves, free time off.
 ## On the map, on the dwarves' level, a drag over the meadow west of the mountain (PIT, floor
 ## cells: their floor blocks are ordered dug), as a player does: its preview mid-drag (37a), then
@@ -43,7 +43,7 @@ func run() -> bool:
 	main.rig.follow = null
 	main.sim.set_view_level(LEVEL)
 	await kit.park_mouse()
-	if not await kit.pick_tool(KEY_1):
+	if not await kit.pick_tool("dig"):
 		return false
 	return await _map_drag() and await _face_drag() and await _dig()
 

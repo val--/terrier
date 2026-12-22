@@ -62,7 +62,7 @@ func run() -> bool:
 	main.slice.lively = false
 	if main.world.level_mode():
 		main.set_level_cut(false)
-	main.set_tool(0)
+	main.set_tool(main.tool_index("dig"))
 	await kit.park_mouse()
 	var trees := _trees()
 	var grove := _grove(trees)
@@ -276,9 +276,9 @@ func _dwarf_and_stone(grove: Array, trees: Dictionary) -> bool:
 	if not await _until(func(): return main.sim.item_counts().stacked == 1, 90.0):
 		return kit.fail("tree shots: the stone was not stacked in 90 s")
 	var other: Vector2i = grove.filter(func(t): return t != by)[0]
-	main.set_tool(5)  # Fell: on the tree over the floor block given
+	main.set_tool(main.tool_index("fell"))  # on the tree over the floor block given
 	error = main.sim.order(Vector3i(other.x, LEVEL - 1, other.y), Vector3i.ZERO)
-	main.set_tool(0)
+	main.set_tool(main.tool_index("dig"))
 	if not error.is_empty():
 		return kit.fail("tree shots: fell at %s refused: %s" % [other, error])
 	main._refresh_markers()

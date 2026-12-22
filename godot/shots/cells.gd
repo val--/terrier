@@ -64,7 +64,7 @@ func _new_game(count: int) -> void:
 ## and z) with a way `d` over flat ground whose first ramp down is accepted. Returns [top, d], or
 ## [] after failing.
 func _carve_corridor() -> Array:
-	if not await kit.pick_tool(KEY_2):
+	if not await kit.pick_tool("ramp_down"):
 		return []
 	var size: Vector3i = main.sim.world_size()
 	var spawn: Vector3i = main.sim.dwarf_cell(0)
@@ -106,7 +106,7 @@ func _carve_corridor() -> Array:
 		main._refresh_markers()
 		if not await _wait_done("ramp %d" % (k + 1)):
 			return []
-	if not await kit.pick_tool(KEY_1):
+	if not await kit.pick_tool("dig"):
 		return []
 	for j in TUNNEL:
 		var block: Vector3i = top + d * (STEPS + 1 + j)

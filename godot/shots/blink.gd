@@ -36,7 +36,7 @@ func run() -> bool:
 	main.sim.set_dwarf_count(2)
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main.set_tool(0)
+	main.set_tool(main.tool_index("dig"))
 	main.rig.follow = null
 	main.sim.set_view_level(LEVEL)
 	main.set_view_2d(true)

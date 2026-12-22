@@ -41,7 +41,7 @@ func run() -> bool:
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
 	main._refresh_markers()
-	main.set_tool(0)
+	main.set_tool(main.tool_index("dig"))
 	await kit.park_mouse()
 	main.sim.set_view_level(LEVEL)
 	# The full 3D view.
