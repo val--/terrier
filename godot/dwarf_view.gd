@@ -42,6 +42,9 @@ const DIG_BLEND_IN := 0.15
 const DIG_BLEND_OUT := 0.3
 const MARKER_SIZE := 0.9
 const RAMPS := ["ramp_up", "ramp_down"]
+## One level up or down a spiral stair, in place: the ramp clips stand in for its own (a later
+## lot), and the feet are not placed (no floor under them in the shaft).
+const STAIRS := {"stair_up": "ramp_up", "stair_down": "ramp_down"}
 ## How fast foot placement fades out into a climb and back in after it, per second.
 const FEET_FADE := 8.0
 ## How fast the drawn offset aside follows the sim's (TerrierSim.dwarf_offsets), per second: the
@@ -254,6 +257,8 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	var activity: String = kind if climbing else sim.dwarf_activity(index)
 	if activity == "walking" and kind in RAMPS:
 		activity = kind
+	elif activity == "walking" and kind in STAIRS:
+		activity = STAIRS[kind]
 	elif activity == "walking" and _move.hurry:
 		activity = "hurrying"
 	set_activity(activity)
@@ -272,7 +277,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	_z.visible = asleep and _lie > 0.99
 	if _feet != null:
 		_feet.body_y = global_position.y
-		var on := 0.0 if climbing or _lie > 0.0 else 1.0
+		var on := 0.0 if climbing or kind in STAIRS or _lie > 0.0 else 1.0
 		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * delta)
 	_place_marker(climbing)
 

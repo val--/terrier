@@ -72,8 +72,8 @@ view is for looking (camera, level, cut): a click there gives no order and says 
 on the map (Tab)"; a dig marker over a ramp is a wedge. Keys 1 to 8 pick the map's tool, shown lit
 in the bar bottom left: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
 the order tools"), 5 stockpile: drag a rectangle (see "Rules in this version", stockpile), 6 fell trees, 7 stair:
-drag a line (below), 8 spiral stair: drag its levels (below); R turns the ramp a ramp tool would
-carve, and the stair tools' stairs down or up. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
+drag a line (below), 8 spiral stair: click a cell, PgDn / PgUp to its depth, click (below); R turns
+the ramp a ramp tool would carve, and the stair tool's stairs down or up. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off), F6 the map's look
 (lively or plain) and F7 its scanlines (see "Lively map"), F8 the ghost terrain over the 3D level
@@ -408,9 +408,11 @@ The tools (keys 1 to 8, on the map; `crates/gd/src/tool.rs`):
   by default; R turns the tool to stairs up and back, the tool bar and the HUD saying "Stair
   down" or "Stair up". A click alone orders nothing ("drag along the stair to carve"); the hover
   is yellow where a stair can start (its first ramp, any way it faces).
-- 8 Spiral: the same drag gives a spiral stair: as many levels as the drag covers columns along
-  its longer axis, its first ramp the straight stair's (below). R and the HUD as for 7
-  ("Spiral down: 6 levels, to level 1").
+- 8 Spiral: a click places a spiral stair on the cell (the HUD: "Spiral stair · level 7: PgDn /
+  PgUp to set the depth"), PgDn / PgUp take it down or up to the shown level ("Spiral stair ·
+  level 7 → 3 · 4 levels"), the next click orders it; Esc or a right click drops it ("Spiral
+  stair dropped"), as does a change of tool or view. The hover is yellow where one can be
+  placed (below).
 
 In 3D a drag's second corner (stockpile or dig tool) is, over a block above the first one's level
 (a cliff face, a rise), that block's column, as it is over a block of that level when the drag was
@@ -451,7 +453,8 @@ The HUD says how many blocks were ordered, "of" how many when some were skipped,
 could be, "Can't dig:" and the first block's reason. A release on the block pressed is a click:
 the order there, as before. There is no cancel: a drag over queued blocks skips them, as a click
 on one refuses it ("already ordered"). A drag under way is dropped, with no order, when the view
-(Tab), the 3D view's state (V), the level, the level cut or the tool changes, or when it is
+(Tab), the 3D view's state (V), the level (but the stair tool's: its depth still follows the
+drag), the level cut or the tool changes, or when it is
 released over the HUD or the map-first 3D view; the HUD says so ("Drag cancelled", "Drag dropped
 over the HUD"). The ramp tools stay click only: each ramp has its own
 direction. Fell's drag takes the trees the map shows in the rectangle's columns at the shown
@@ -498,28 +501,39 @@ inset) a translucent orange wedge lies over each step as its ramp will be, drawn
 terrain so the steps under the level's floor show, and a grey-blue one over the step it stops on;
 like the hover's, the level cut cuts the steps above the shown level away. On release the HUD
 says "Stair down ordered: 6 steps, to level 4" (with the stop when there is one), or, when no
-step could be ordered, "Can't carve a stair:" and the first step's reason. Shots:
-`shots/stair.gd`, `--stair-only` (58 to 61).
+step could be ordered, "Can't carve a stair:" and the first step's reason. The sim keeps the
+stair as one (`Sim::stairs`, a `Stair` with an id and its cells, saved): built, each step shows
+on the map an arrow the way up (`⇒`, `⇐`, `⇓`, `⇑`) on a stair's grey-blue fill, distinct
+from a plain ramp's `▲` / `▼`, and, zoomed in (a cell 20 px or more on screen), how many
+levels from the shown one when it is not on it, the arrow then small in the cell's top left
+(`slice::stair_columns`, `view2d` `STAIR_OFFSET_PX`). Hovering any of its cells outlines the whole stair, with those
+offsets, and the HUD names the levels it links ("Straight stair · levels 2 ↔ 7",
+`TerrierSim::stair_hover`). A cell leaves it when its order fails or its ramp is dug away.
+Shots: `shots/stair.gd`, `--stair-only` (58 to 61).
 
-Spiral (tool 8): the same chain through the same order and preview path (`OrderKind::spiral`,
-`tool::spiral_stair`). The drag sets the levels (the columns it covers along its longer axis, as
-many as a straight stair's steps, so it reaches the same level) and the first ramp (on the start,
-facing the drag, as a straight stair's); the stair then turns clockwise seen from above, a
-quarter turn and a level down (R: up) a step, round a one-block pillar on a 3 x 3 footprint: a
-ramp along each side, corner to corner, and on each corner between two ramps a dug landing (a
-dig order). Not 2 x 2: a ramp is walked only end to end (its sides are slopes, which meet only a
-ramp beside it rising alike), and in a 2 x 2 a cell's two neighbours in it lie on sides at right
-angles, so every ramp's other end would open outside it; no way round a 2 x 2 helix is walked,
-whichever way its ramps rise (`a_two_by_two_helix_of_ramps_cannot_be_walked`). Steps are
-ordered, stopped and taken out of reach as a straight stair's, landings included
-(`a_spiral_down_is_ordered_whole_and_walked_from_top_to_bottom`,
-`a_spiral_up_climbs_from_deep_rock_to_the_surface`, `a_spiral_stops_at_its_first_step_refused`
-in `crates/sim/tests/carve.rs`); the HUD counts levels ("Spiral down: 2 of 6 levels, to level 5;
-stops: open air at level 4"). On the map a spiral comes round over its columns: each shows its
-step nearest the shown level, a landing as a dug wall's `#`; in 3D a landing is a box. Going up,
-the ring's side behind the start (its third landing, fourth ramp) is three levels up: from a
-cliff's foot it is open air and the stair stops there; from a tunnel into the rock it climbs whole. Shots: `shots/spiral.gd`,
-`--spiral-only` (62 and 63).
+Spiral (tool 8): a stair block (`Shape::Stair`, `Block::stair`), one cell stacked over
+several levels: a dwarf moves in place, one level a move, to the stair block above or below
+(`MoveKind::StairUp`, `StairDown`, `SPIRAL_STEP_TICKS` 12 both ways at either pace; the
+cheapest route by `MoveKind::cost` picks it over a longer way round by ramps). A stair block
+rests on a cube or another stair (`World::set` panics on taking its support away); the air
+over the top one is where it leads. A level of it is the top (`↓` on the map, it leads down),
+the middle (`↕`) or the foot (`↑`), on a grey-blue fill; the hover line names it ("rock spiral
+stair on this level"). In 3D a stair cell is open, a placeholder for now: a thin grey-blue post
+up its middle and a grey-blue quarter plate turning a quarter each level
+(`mesher::add_stair_step`). Placed on a
+cell of level `a` and the map shown at `b`, the spiral links the two (`tool::spiral_levels`,
+`sim::spiral_steps`): down, the cell's block dug when solid, then each block under it carved
+into a stair block (`OrderKind::Spiral`, a dig task: a rock block gives its stone), down to
+`b`; up, the cell and the blocks over it carved, then the block over the top dug when solid
+(the way out); an open floor is not carved upward ("nothing to dig there"). Its levels are
+ordered, stopped and taken out of reach as a straight stair's (`Sim::order_stair`;
+`crates/sim/tests/spiral.rs`). The HUD counts levels ("Spiral stair · level 7 → 3 · 4 levels",
+or "2 of 4 levels; stops: open air at level 5"); on each level's map the cell shows the sign the
+stair will have there, on the orders' orange, with how far its nearest level is; in 3D a box
+over each block it would order. A stair cell takes no item, stockpile or other order ("a stair
+passes there"; the block a stair rests on: "a stair rests on this block"), and free time keeps
+off it. The hover over a spiral outlines it and names its levels ("Spiral stair · levels 3 ↔
+7"). Shots: `shots/spiral.gd`, `--spiral-only` (62 and 63).
 
 Direction rule: a ramp's entrance is the side a dwarf walks onto it from, its high end for a ramp
 down (he comes from one level up), its low end for a ramp up. On a block, a ramp tool proposes,
@@ -903,8 +917,8 @@ clips: `idle`, `walk` (Tripo's), `dig`, `ramp_up`, `ramp_down`, `climb_up` and `
 (hand-keyed), plus two held carry poses. `dwarf_view.gd` scales it to 1.15 m (a block is 1 m), turns it to face its walk or
 its dig target, and plays `walk` while the sim reports `walking`, `dig` while `digging` and `idle`
 otherwise (0.2 s blends, 0.15 s into the dig, 0.3 s out of it). Walking onto or off a ramp plays
-`ramp_up` or `ramp_down` at the rate where its stride matches the move; a climb plays `climb_up`
-or `climb_down` (below). The ground ring lies on the slope.
+`ramp_up` or `ramp_down` at the rate where its stride matches the move, as does a level of a
+spiral stair (no clip of its own yet); a climb plays `climb_up` or `climb_down` (below). The ground ring lies on the slope.
 
 Every clip is made on flat ground. `godot/foot_placement.gd`, a `SkeletonModifier3D` on the
 skeleton, then puts each foot on the ground under it (`TerrierSim.ground_height`: the slope, or
@@ -928,15 +942,17 @@ lively glide follows the shorter step too. Its shot is a sheet of a hurried walk
 `--stair-only`, in no other run): a stair down dragged on the map, previewed in the split's 3D
 half (map-first layout), a stair up (R) into the mountain previewed on the map, the stair down
 previewed on the map, queued, dug, and
-done, the level cut at its bottom and top, then the dwarf walking up it. The spiral tool's are
-`shots/spiral.gd` (`62*.png`, `63*.png`, `--spiral-only`, in no other run): a spiral down
-previewed on the map and in the split's 3D half, queued, done (the level cut at its bottom and middle, the map at
-its middle), then the dwarf walking up it. The drag guard is `shots/drag_guard.gd` (`64*.png`,
+done, the level cut at its bottom and top, the hover on a step, then the dwarf walking up it.
+The spiral tool's are `shots/spiral.gd` (`62*.png`, `63*.png`, `--spiral-only`, in no other
+run), in the map-first split: a spiral placed and dropped (Esc, a right click), placed again and
+taken four levels down (its preview on the map and in 3D), ordered, dug (its middle, its foot,
+its mouth in 3D), hovered, then the dwarf climbing it. Both run the game by hand once ordered
+(kit.gd `step_until`). The drag guard is `shots/drag_guard.gd` (`64*.png`,
 `--drag-guard-only`, in no other run): a map drag under way, then Tab (and a release in 3D), Tab
 and a press, drag and release in 3D (no drag starts there), V, a level down, tool 2, a release
 over the tool bar and over the help; each fails unless the drag is gone, no block was ordered, no
 `SCRIPT ERROR` was printed and the HUD says the drag was dropped (in 3D, that orders are given on
-the map).
+the map). Then a stair drag (tool 7) and a level down: it fails unless that drag goes on.
 
 Dwarves never stop on one cell (see "Rules in this version"), but they walk through each other.
 When two or more share a cell, pass through the same cell or swap two cells, each is drawn about
@@ -1620,7 +1636,8 @@ Not in the sim yet. The two parts have different owners:
   without ramps still is with them.
 - Moves and their ticks: walk 8 (5 hurrying); onto or off a ramp going up 12, going down 5, at
   either pace (each is half a block of rise, so walking up a ramp row is 2 moves: 0.83 blocks per
-  second up, 2 down, 1.25 on the level); climb up a one-block step without a ramp 20, climb down
+  second up, 2 down, 1.25 on the level); up or down a level of a spiral stair 12 (`SPIRAL_STEP_TICKS`);
+  climb up a one-block step without a ramp 20, climb down
   one 12. The path search counts each at its ticks before two paces (a ramp down 6, the same at
   both paces), so the routes did not change with them. Climbs need open floor on both sides and headroom. Rises or drops
   of two or more are not traversable, so a one-block hole never traps a dwarf, a two-block one
@@ -1866,17 +1883,20 @@ Not in the sim yet. The two parts have different owners:
   not saved) takes the food away and keeps the gauges full: the recorded games play as before
   needs (`tests/tasks.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 9 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
-  times the shape: 0 a cube, 1 to 4 a ramp's direction; what the colony knows, `known`, a bitset of
+  format 10 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  times the shape: 0 a cube, 1 to 4 a ramp's direction, 5 a stair block; what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
   none; a haul as `{kind, from, to, carrying, path}`); the task list with priorities; the move in progress is saved with its kind and elapsed
   ticks; a task's kept hits as `progress`, `[block, hits]`, left out when none; free time's setting, random stream, the colony's start and the chats per pair under
   `free`; the items under `items`, last: the loose ones as `[[cell, kind], count]`, then the
   stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
-  as known is rebuilt on load). Format 9 added needs: a dwarf's gauges under `needs` (left out
+  as known is rebuilt on load; the stairs given with the stair tools under `stairs`, before
+  `items`, left out when there are none). Format 10 added stair blocks, the spiral order and
+  moves (`"Spiral"`, `"StairUp"`, `"StairDown"`) and `stairs`; formats 7, 8 and 9 load as they
+  are (an old 3 × 3 helix of ramps loads as plain ramps). Format 9 added needs: a dwarf's gauges under `needs` (left out
   when both are full), meals and sleeps as jobs (`{"Eat": ...}`, `{"Sleep": ...}`) and rations
   (`"Ration"`); format 8 added the fell order and logs (`"Fell"`, `"Log"`); formats 7 and 8
-  (`READS_FORMATS`) load as they are, their dwarves full. Older formats (6 had no items) are
+  load with their dwarves full (`READS_FORMATS`: 7, 8, 9). Older formats (6 had no items) are
   refused with `UnsupportedFormat`, as are air ramps, ramps on nothing, a known bitset of the wrong size, a job
   whose task is missing, a task reserved twice, and free time out of its bounds (a chat not
   answered, or not beside his partner in the same pose with looks that fit it, a duration or a

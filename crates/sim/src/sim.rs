@@ -40,7 +40,7 @@ pub use needs::{
 use pace::Errand;
 pub use save::{LoadError, SAVE_FORMAT};
 use stops::{Room, Stops};
-pub use tasks::{DigError, OrderKind, Priority, Task, dig_spots, order_spots};
+pub use tasks::{DigError, OrderKind, Priority, Stair, Task, dig_spots, order_spots, spiral_steps};
 use tasks::{block_after, check_blocks, order_blocks};
 pub use trap::world_after;
 
@@ -456,6 +456,10 @@ pub struct Sim {
     next_order: u64,
     /// Free time's setting, random stream and chat counts.
     free: FreeTime,
+    /// The stairs given with the stair tools, each remembered as one (`Stair`). Left out of a
+    /// save when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    stairs: Vec<Stair>,
     /// What lies on the ground. The last field saved.
     items: Items,
     /// `reaches()` as assignment last used it, kept while it holds (`reaches_hold`); dropped when
@@ -572,6 +576,7 @@ impl Sim {
             tasks: Vec::new(),
             next_order: 0,
             free: FreeTime::new(seed, home),
+            stairs: Vec::new(),
             items: Items::default(),
             reach_cache: ReachCache::default(),
             haul_paths: PathCache::default(),
@@ -829,7 +834,7 @@ impl Sim {
         let free_off = !self.free.on();
         let room = self.room_for(i).or_else(|| {
             (moves(&self.world, at).filter(|&(q, _)| free_off && !on_task(q)))
-                .min_by_key(|&(q, _)| self.world.ramp(q).is_some())
+                .min_by_key(|&(q, _)| !self.flat(q))
                 .map(|(to, kind)| Room::Step(to, kind))
         });
         if let Some(room) = room {
@@ -1094,6 +1099,9 @@ impl Sim {
         );
         self.truth.set_block(pos, to);
         self.world.set_block(pos, to);
+        if to.ramp_dir().is_none() && !to.is_stair() {
+            self.leave_stair(pos);
+        }
         report.changed_blocks.push(BlockChange { pos, from, to });
         let revealed = report.revealed.len();
         self.reveal_around(pos, cause, report);

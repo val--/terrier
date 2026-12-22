@@ -50,9 +50,20 @@ const OFFSET_PLATE: Rgb = [22, 14, 8];
 const LABEL_ADVANCE: f32 = 0.2;
 /// A drag's fill opacity on the map (its colours: `slice::AREA_ADD`, `AREA_REMOVE`, `AREA_ORDER`).
 const AREA_ALPHA: f32 = 0.75;
-/// A stair tool's drag (`TerrierSlice::set_stair`): its steps, each with whether it is a ramp
-/// (else a spiral's landing), the step it stops on, and whether it goes down.
-type StairDrag = (Vec<(Pos, bool)>, Option<Pos>, bool);
+/// The stair tool's drag (`TerrierSlice::set_stair`): its steps, the step it stops on, and
+/// whether it goes down.
+type StairDrag = (Vec<Pos>, Option<Pos>, bool);
+/// The spiral tool armed (`TerrierSlice::set_spiral`): its column (x, z), the lowest and highest
+/// stair block it would have, and the level where it stops, if it does.
+type SpiralPreview = (i32, i32, i32, i32, Option<i32>);
+/// A built straight stair's level offsets show from this cell size on screen (pixels; the map's
+/// zoom 2.5), its arrows then this much smaller and shifted this far (in cells) from the cell's
+/// centre, clear of the offset in its bottom right corner.
+const STAIR_OFFSET_PX: f32 = 20.0;
+const STAIR_ARROW_SCALE: f32 = 0.7;
+const STAIR_ARROW_SHIFT: Vector2 = Vector2::new(-0.18, -0.2);
+/// The hovered stair's outline on the map (`TerrierSlice::set_stair_hover`).
+const STAIR_HOVER: Color = Color::from_rgba(0.75, 0.84, 1.0, 1.0);
 /// A found cavern's cells flash this colour as its wave reaches them.
 const WAVE_FLASH: Color = Color::from_rgba(1.0, 0.93, 0.75, 1.0);
 /// Scanlines (one screen row in three darkened this much) and the vignette's darkest corner.
@@ -92,6 +103,10 @@ pub struct TerrierSlice {
     area: Option<(Vector2i, Vector2i, [Rgb; 2])>,
     /// A stair tool's drag under way (`set_stair`), the steps it would order.
     stair: Option<StairDrag>,
+    /// The spiral tool armed (`set_spiral`), and the blocks of the stair under the cursor
+    /// (`set_stair_hover`).
+    spiral: Option<SpiralPreview>,
+    stair_hover: Vec<Pos>,
     /// The lively look (on by default) or the plain one; scanlines and vignette over the lively
     /// look (off by default).
     #[var]
@@ -143,6 +158,8 @@ impl INode2D for TerrierSlice {
             highlight: None,
             area: None,
             stair: None,
+            spiral: None,
+            stair_hover: Vec::new(),
             lively: true,
             scanlines: false,
             view_rect: Rect2::default(),
@@ -272,6 +289,33 @@ impl INode2D for TerrierSlice {
             put(&mut rs, item, &font, origin, x, z, g);
             draw_offset(&mut rs, item, &font, origin, (x, z), offset);
         }
+        // Straight stairs built: an arrow the way up each, and, zoomed in (a cell at least
+        // `STAIR_OFFSET_PX` on screen), how far its level is (`slice::stair_columns`), the arrow
+        // then small in the cell's top left, clear of the offset. A spiral's blocks show in the
+        // terrain layer (`slice::glyph`).
+        let zoomed_in =
+            self.base().get_global_transform_with_canvas().a.length() * CELL >= STAIR_OFFSET_PX;
+        let ramps = (bridge.sim().stairs().iter())
+            .filter(|s| !s.spiral)
+            .flat_map(|s| s.cells.iter().copied())
+            .filter(|&p| world.ramp(p).is_some());
+        for ((x, z), (offset, p)) in slice::stair_columns(ramps, level) {
+            let rise = world.ramp(p).expect("a built ramp");
+            if orders.contains(&(x, z)) {
+                continue;
+            }
+            let arrow = slice::climb_arrow(rise);
+            if offset == 0 || !zoomed_in {
+                put(&mut rs, item, &font, origin, x, z, arrow);
+                continue;
+            }
+            rs.canvas_item_add_rect(item, cell_rect(x, z), color(arrow.bg));
+            let at = cell_rect(x, z).center() + STAIR_ARROW_SHIFT * CELL;
+            let scale = Vector2::splat(STAIR_ARROW_SCALE);
+            let xf = Transform2D::from_angle_scale_skew_origin(0.0, scale, 0.0, at);
+            draw_glyph_xf(&mut rs, item, &font, origin, arrow.ch, xf, color(arrow.fg));
+            draw_offset(&mut rs, item, &font, origin, (x, z), offset);
+        }
         for (&(x, z), &(kind, n)) in &items {
             let ordered = orders.contains(&(x, z));
             let g = look(cell(x, z, Some(Thing::Item(kind)), ordered), x, z);
@@ -340,25 +384,24 @@ impl INode2D for TerrierSlice {
                 .done();
         }
         if let Some((steps, stop, down)) = self.stair.clone() {
-            // Each step's ramp sign (a spiral's landing: a wall's `#`, dug) on the orders'
-            // orange, its level offset when not on this level; a spiral comes round over its
-            // columns, each showing its step nearest the shown level (the higher on a tie).
-            // Where the stair stops, the veil and a cross.
+            // Each step's ramp sign on the orders' orange, its level offset when not on this
+            // level. Where the stair stops, the veil and a cross.
             let fill = slice::AREA_ORDER[0];
-            let mut near: BTreeMap<(i32, i32), (i32, bool)> = BTreeMap::new();
-            for (p, ramp) in steps {
-                let offset = slice::stair_offset(down && ramp, p, level);
-                let slot = near.entry((p.x, p.z)).or_insert((offset, ramp));
-                if (offset.abs(), -offset) < (slot.0.abs(), -slot.0) {
-                    *slot = (offset, ramp);
-                }
-            }
-            for ((x, z), (offset, ramp)) in near {
-                rs.canvas_item_add_rect(item, cell_rect(x, z), color(fill).with_alpha(AREA_ALPHA));
-                let g = slice::stair_step(down);
-                let g = if ramp { g } else { Glyph { ch: '#', ..g } };
-                draw_glyph(item, &font, origin, x, z, g);
-                draw_offset(&mut rs, item, &font, origin, (x, z), offset);
+            for p in steps {
+                rs.canvas_item_add_rect(
+                    item,
+                    cell_rect(p.x, p.z),
+                    color(fill).with_alpha(AREA_ALPHA),
+                );
+                draw_glyph(item, &font, origin, p.x, p.z, slice::stair_step(down));
+                draw_offset(
+                    &mut rs,
+                    item,
+                    &font,
+                    origin,
+                    (p.x, p.z),
+                    slice::stair_offset(down, p, level),
+                );
             }
             if let Some(p) = stop {
                 let [veil, rim] = slice::AREA_REMOVE;
@@ -371,6 +414,43 @@ impl INode2D for TerrierSlice {
                 };
                 draw_glyph(item, &font, origin, p.x, p.z, cross);
             }
+        }
+        if let Some((x, z, low, high, stop)) = self.spiral {
+            // The spiral tool armed: on each level, the sign the stair will have there on the
+            // orders' orange (its nearest level's, with how far, off its levels); a level where it
+            // stops, veiled with a cross.
+            if low <= high {
+                let y = level.clamp(low, high + 1);
+                let g = Glyph {
+                    ch: slice::spiral_sign(low, high, y),
+                    ..slice::stair_step(true)
+                };
+                let fill = slice::AREA_ORDER[0];
+                rs.canvas_item_add_rect(item, cell_rect(x, z), color(fill).with_alpha(AREA_ALPHA));
+                draw_glyph(item, &font, origin, x, z, g);
+                draw_offset(&mut rs, item, &font, origin, (x, z), y - level);
+            }
+            if stop.is_some_and(|s| (low > high || s < low || s > high + 1) && s == level) {
+                let [veil, rim] = slice::AREA_REMOVE;
+                rs.canvas_item_add_rect(item, cell_rect(x, z), color(veil).with_alpha(AREA_ALPHA));
+                let cross = Glyph {
+                    ch: '×',
+                    fg: rim,
+                    bg: veil,
+                };
+                draw_glyph(item, &font, origin, x, z, cross);
+            }
+        }
+        // The stair under the cursor: every column of it outlined, with how far its nearest
+        // block's level is when not on this one.
+        for ((x, z), (offset, _)) in slice::stair_columns(self.stair_hover.iter().copied(), level) {
+            let r = cell_rect(x, z);
+            self.base_mut()
+                .draw_rect_ex(r.grow(-0.5), STAIR_HOVER)
+                .filled(false)
+                .width(1.0)
+                .done();
+            draw_offset(&mut rs, item, &font, origin, (x, z), offset);
         }
         if let Some((at, tint, preview)) = highlight {
             // A ramp preview: the cell's background, the highlight, then the ramp glyph on top.
@@ -487,23 +567,43 @@ impl TerrierSlice {
     }
 
     /// A stair tool's drag: the stair `stair` (`TerrierSim.check_stair`) would order, or
-    /// nothing when `on` is false: each step's `▼` or `▲` (a landing, no rise: `#`) on the
-    /// orders' orange, with how many levels it is from the shown one, and the step where it stops
-    /// veiled with a `×`.
+    /// nothing when `on` is false: each step's `▼` or `▲` on the orders' orange, with how many
+    /// levels it is from the shown one, and the step where it stops veiled with a `×`.
     #[func]
     fn set_stair(&mut self, on: bool, stair: VarDictionary) {
         let pos = |v: Vector3i| Pos::new(v.x, v.y, v.z);
-        let list =
-            |key: &str| -> Array<Vector3i> { stair.get_or_nil(key).try_to().unwrap_or_default() };
         self.stair = on.then(|| {
-            let (steps, rises) = (list("steps"), list("rises"));
+            let steps: Array<Vector3i> = stair.get_or_nil("steps").try_to().unwrap_or_default();
             let stop = stair.get("stop").and_then(|v| v.try_to::<Vector3i>().ok());
             let down = stair.get_or_nil("down").try_to().unwrap_or(true);
-            let steps = (steps.iter_shared().zip(rises.iter_shared()))
-                .map(|(p, rise)| (pos(p), rise != Vector3i::ZERO))
-                .collect();
+            let steps = steps.iter_shared().map(pos).collect();
             (steps, stop.map(pos), down)
         });
+    }
+
+    /// The spiral tool armed on the map cell `cell` (`TerrierSim.check_spiral`'s `spiral`), or
+    /// nothing when `on` is false: on each level, the sign the stair will have there.
+    #[func]
+    fn set_spiral(&mut self, on: bool, cell: Vector3i, spiral: VarDictionary) {
+        let get = |key: &str| spiral.get(key).and_then(|v| v.try_to::<i32>().ok());
+        let stop = spiral.get("stop").and_then(|v| v.try_to::<Vector3i>().ok());
+        self.spiral = on.then(|| {
+            (
+                cell.x,
+                cell.z,
+                get("low").unwrap_or(1),
+                get("high").unwrap_or(0),
+                stop.map(|p| p.y),
+            )
+        });
+    }
+
+    /// Outlines the stair whose blocks are `cells` (a pick's `stair_cells`); none when empty.
+    #[func]
+    fn set_stair_hover(&mut self, cells: Array<Vector3i>) {
+        self.stair_hover = (cells.iter_shared())
+            .map(|v| Pos::new(v.x, v.y, v.z))
+            .collect();
     }
 
     /// A dig hit the map shows (dig_feel.gd): in the lively look, dwarf `dwarf` jolts and sparks

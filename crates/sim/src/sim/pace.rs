@@ -156,8 +156,16 @@ mod tests {
             MoveKind::RampDown,
             MoveKind::ClimbUp,
             MoveKind::ClimbDown,
+            MoveKind::StairUp,
+            MoveKind::StairDown,
         ] {
             assert_eq!(kind.ticks(Pace::Walk), kind.ticks(Pace::Hurry), "{kind:?}");
+        }
+        // A spiral stair: as long as a ramp up, both ways, at every pace.
+        for kind in [MoveKind::StairUp, MoveKind::StairDown] {
+            for pace in [Pace::Walk, Pace::Hurry, Pace::Plain] {
+                assert_eq!(kind.ticks(pace), MoveKind::RampUp.ticks(pace), "{kind:?}");
+            }
         }
         assert_eq!(MoveKind::RampDown.ticks(Pace::Walk), FAST_STEP_TICKS);
         assert!(MoveKind::RampUp.ticks(Pace::Hurry) > STEP_TICKS);

@@ -16,6 +16,9 @@ const SIGN_DUE := 1.5
 ## while it lasts.
 const LASTS := 2.0
 
+## The dig effects of a dwarf (`settle_effects`).
+const DigFeel := preload("res://dig_feel.gd")
+
 ## The node running the shots (for the tree, the viewport and frame times), main.gd, and the
 ## output folder.
 var node: Node
@@ -276,6 +279,14 @@ func step_until(done: Callable, limit: float, h := TICK) -> bool:
 		step(h)
 		t += h
 	return true
+
+
+## The dig effects (dig_feel.gd) run on to their end, by their own time only (`step` leaves them
+## as they were): no flash of a block dug while the game ran by hand stays lit in a shot.
+func settle_effects() -> void:
+	for view in main.get_children():
+		if view is DigFeel:
+			view._process(5.0)
 
 
 ## Runs the game by hand for `s` game seconds, in steps of `h` (game time stopped, and left so).

@@ -6,7 +6,9 @@
 //! the level. An open cell shows the first solid block below it: one level down, that is the
 //! floor a dwarf on this level walks on; further down it is a drop, shown as that floor, darker the
 //! deeper. A ramp is
-//! not a wall: on the level it is a ramp going up, one level down a ramp going down. A tree is
+//! not a wall: on the level it is a ramp going up, one level down a ramp going down. A spiral
+//! stair's block is not a wall either: `↕` on a level it links up and down, `↑` at its foot,
+//! `↓` one level over its top block, all on a grey-blue fill. A tree is
 //! several levels tall (`tree_height`): its `♣` on its own level, its trunk `○` on the levels
 //! above, its crown's leaves `♧` around the trunk on its top levels, at the crown's edge
 //! (`tree_sign`, `paint`).
@@ -14,8 +16,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use terrier_sim::{
-    Activity, BlockKind, CROWN_LEVELS, Dwarf, ItemKind, Known, ObjectKind, OrderKind, Pos, Sim,
-    Why, World, tree_height,
+    Activity, BlockKind, CROWN_LEVELS, Dir, Dwarf, ItemKind, Known, ObjectKind, OrderKind, Pos,
+    Sim, Why, World, tree_height,
 };
 
 use crate::tiles::Area;
@@ -58,6 +60,11 @@ pub const SLEEP_Z: Rgb = [200, 214, 255];
 /// How much brighter than the floor a wall's and a ramp's glyph are.
 const WALL_LIFT: f32 = 1.15;
 const RAMP_LIFT: f32 = 1.08;
+/// A stair's fill on the map, the spiral's `↓ ↕ ↑` and the straight stair's arrows: a grey-blue,
+/// apart from the floors' material tints, the orders' orange and the stockpile's mauve.
+pub const STAIR_BG: Rgb = [50, 62, 88];
+/// A stair's sign on its fill.
+const STAIR_FG: Rgb = [196, 212, 240];
 /// A ramp down is seen over whole hillsides, so it is only a little brighter than the floor.
 const RAMP_DOWN_LIFT: f32 = 1.03;
 /// The floor a dwarf walks on at this level (and a ramp on or just under it) gets a faint fill
@@ -116,12 +123,14 @@ const DWARVES: [Rgb; 6] = [
 ];
 
 /// The block a cell shows: its material, how many levels below the shown level it is (0 a wall
-/// or a ramp on the level, 1 the floor, more a drop) and whether it is a ramp.
+/// or a ramp on the level, 1 the floor, more a drop), whether it is a ramp, and whether it is a
+/// spiral stair's block (`Some`, with whether the stair goes on down under it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ground {
     pub kind: BlockKind,
     pub depth: i32,
     pub ramp: bool,
+    pub stair: Option<bool>,
 }
 
 /// Something standing on the ground a cell shows.
@@ -175,11 +184,14 @@ pub fn glyph(cell: Cell) -> Glyph {
             bg,
         };
     };
-    let wall = ground.depth == 0 && !ground.ramp && cell.preview.is_none();
+    let wall =
+        ground.depth == 0 && !ground.ramp && ground.stair.is_none() && cell.preview.is_none();
     let bg = if cell.order {
         ORDER_BG
     } else if cell.stockpile {
         STOCKPILE_BG
+    } else if stair_sign(ground).is_some() && cell.preview.is_none() {
+        STAIR_BG
     } else if wall && cell.open_above {
         scale(wall_bg(ground.kind), OPEN_ABOVE_LIFT)
     } else if wall {
@@ -216,6 +228,7 @@ pub fn glyph(cell: Cell) -> Glyph {
                     ('♧', scale(LEAVES, thing_share(k, THING_FIRST, THING_MIN)))
                 }
                 Some(Thing::Item(kind)) => item_sign(kind, below),
+                _ if stair_sign(ground).is_some() => (ground_char(ground), STAIR_FG),
                 _ => (ground_char(ground), ground_color(ground)),
             };
             (ch, if cell.order { ORDER_FG } else { fg })
@@ -288,7 +301,73 @@ pub fn off_level_order(under: Glyph, offset: i32, kind: OrderKind) -> Glyph {
             fg: scale(AREA_ORDER[1], share),
             bg,
         },
+        OrderKind::Spiral => Glyph {
+            ch: '↕',
+            fg: scale(AREA_ORDER[1], share),
+            bg,
+        },
         OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => Glyph { bg, ..under },
+    }
+}
+
+/// A straight stair's sign on the map (`view2d`): an arrow the way its ramps rise, the way up it
+/// (x east, z south on the map), on the stairs' grey-blue.
+pub fn climb_arrow(rise: Dir) -> Glyph {
+    Glyph {
+        ch: match rise {
+            Dir::PlusX => '⇒',
+            Dir::MinusX => '⇐',
+            Dir::PlusZ => '⇓',
+            Dir::MinusZ => '⇑',
+        },
+        fg: STAIR_FG,
+        bg: STAIR_BG,
+    }
+}
+
+/// How many levels above `level` (below when negative) a stair's block `p` is walked from: 0 on
+/// either level it links (its own and the one over it, for a ramp or a spiral's block alike).
+pub fn stair_cell_offset(p: Pos, level: i32) -> i32 {
+    if level < p.y {
+        p.y - level
+    } else if level > p.y + 1 {
+        p.y + 1 - level
+    } else {
+        0
+    }
+}
+
+/// The blocks of a stair, `cells`, by column, each column's nearest to `level` (`ORDER_REACH`
+/// levels off at most; the higher on a tie) with how far it is (`stair_cell_offset`): what the
+/// map draws of a straight stair's arrows and of a stair's hover.
+pub fn stair_columns(
+    cells: impl IntoIterator<Item = Pos>,
+    level: i32,
+) -> BTreeMap<(i32, i32), (i32, Pos)> {
+    let mut near: BTreeMap<(i32, i32), (i32, Pos)> = BTreeMap::new();
+    for p in cells {
+        let offset = stair_cell_offset(p, level);
+        if offset.abs() > ORDER_REACH {
+            continue;
+        }
+        let slot = near.entry((p.x, p.z)).or_insert((offset, p));
+        if (offset.abs(), -offset) < (slot.0.abs(), -slot.0) {
+            *slot = (offset, p);
+        }
+    }
+    near
+}
+
+/// A spiral stair's sign at the level `y` of the column it fills from `low` to `high` (its
+/// blocks; it leads up to `high + 1`): `↑` at its foot, `↕` on its blocks above, `↓` over its top.
+/// The same as the map shows once it is dug (`glyph`), for a preview and a hover.
+pub fn spiral_sign(low: i32, high: i32, y: i32) -> char {
+    if y > high {
+        '↓'
+    } else if y > low {
+        '↕'
+    } else {
+        '↑'
     }
 }
 
@@ -388,12 +467,26 @@ pub fn count_colors(sign: Rgb) -> (Rgb, Rgb) {
 /// Ground a dwarf walks on at this level: the floor one level down, or a ramp on the level or
 /// one level down.
 fn walkable(g: Ground) -> bool {
-    g.depth == 1 || (g.ramp && g.depth == 0)
+    g.depth == 1 || ((g.ramp || g.stair.is_some()) && g.depth == 0)
+}
+
+/// A spiral stair's sign when the cell shows one of its blocks on the level (`↕`, or `↑` at its
+/// foot) or one level down (`↓`, its open top); `None` otherwise.
+fn stair_sign(g: Ground) -> Option<char> {
+    match (g.depth, g.stair?) {
+        (0, true) => Some('↕'),
+        (0, false) => Some('↑'),
+        (1, _) => Some('↓'),
+        _ => None,
+    }
 }
 
 /// `#` a wall, `▲` a ramp on the level, `▼` a ramp one level down, `.` or `,` (grass) the floor,
 /// the same floor sign for ground further down (its colour says how far).
 fn ground_char(g: Ground) -> char {
+    if let Some(sign) = stair_sign(g) {
+        return sign;
+    }
     match (g.depth, g.ramp) {
         (0, false) => '#',
         (0, true) => '▲',
@@ -496,15 +589,20 @@ pub fn ground(world: &World, known: &Known, level: i32, x: i32, z: i32) -> Optio
         kind: world.get(b),
         depth: level - b.y,
         ramp: world.ramp(b).is_some(),
+        stair: world.is_stair(b).then(|| world.is_stair(b.down())),
     })
 }
 
 /// For something standing in cell `p` (a dwarf, tree or boulder), how many levels below `level`
 /// it stands if a viewer on `level` can see it: 0 on the level itself, more when it stands on
 /// the ground seen through an open cell. `None` above the level or under a wall or overhang.
-/// Standing on a ramp, it stands in the ramp's own cell.
+/// Standing on a ramp or in a spiral stair's block, it stands in that block's own cell.
 pub fn visible_depth(world: &World, level: i32, p: Pos) -> Option<i32> {
-    let ground = if world.ramp(p).is_some() { p } else { p.down() };
+    let ground = if world.ramp(p).is_some() || world.is_stair(p) {
+        p
+    } else {
+        p.down()
+    };
     (p.y <= level && seen_block(world, level, p.x, p.z) == Some(ground)).then_some(level - p.y)
 }
 
@@ -564,7 +662,7 @@ pub fn paint(
         .columns()
         .map(|(x, z)| {
             let ground = ground(world, known, level, x, z);
-            let wall = ground.is_some_and(|g| g.depth == 0 && !g.ramp);
+            let wall = ground.is_some_and(|g| g.depth == 0 && !g.ramp && g.stair.is_none());
             Cell {
                 ground,
                 open_above: wall && open_above(world, known, level, x, z),
@@ -674,12 +772,25 @@ pub fn tree_sign(base: Pos, level: i32) -> Thing {
 
 /// The map legend: each sign with its name, drawn by the glyph table.
 pub fn legend() -> Vec<(Glyph, &'static str)> {
-    let at = |kind, depth, ramp| Some(Ground { kind, depth, ramp });
+    let at = |kind, depth, ramp| {
+        Some(Ground {
+            kind,
+            depth,
+            ramp,
+            stair: None,
+        })
+    };
     let cell = |ground, thing| Cell {
         ground,
         thing,
         ..Cell::default()
     };
+    let stair = Some(Ground {
+        kind: BlockKind::Rock,
+        depth: 0,
+        ramp: false,
+        stair: Some(true),
+    });
     [
         (cell(at(BlockKind::Rock, 0, false), None), "rock wall"),
         (cell(at(BlockKind::Dirt, 0, false), None), "dirt wall"),
@@ -706,6 +817,10 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
         (
             cell(at(BlockKind::Dirt, 3, false), None),
             "lower ground (darker = deeper)",
+        ),
+        (
+            cell(stair, None),
+            "spiral stair, up and down (↓ its top, ↑ its foot)",
         ),
         (
             cell(at(BlockKind::Dirt, 1, false), Some(Thing::Dwarf(0))),
@@ -792,6 +907,10 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
         ),
         "blinking: a dwarf is on his way to it",
     )])
+    .chain([(
+        climb_arrow(Dir::PlusX),
+        "straight stair, the way up (small: levels away)",
+    )])
     .collect()
 }
 
@@ -816,7 +935,12 @@ mod tests {
 
     fn on(kind: BlockKind, depth: i32, ramp: bool) -> Cell {
         Cell {
-            ground: Some(Ground { kind, depth, ramp }),
+            ground: Some(Ground {
+                kind,
+                depth,
+                ramp,
+                stair: None,
+            }),
             ..Cell::default()
         }
     }
@@ -1076,6 +1200,70 @@ mod tests {
         assert_eq!((dwarf.ch, dwarf.fg, dwarf.bg), ('☺', DWARVES[1], ORDER_BG));
     }
 
+    /// A spiral stair of three blocks, levels 1 to 3, in rock up to 4: `↑` at its foot, `↕` above,
+    /// `↓` one level over its top, each on the stairs' grey-blue, never a wall; a dwarf in one of
+    /// its blocks is seen on that level. A preview reads the same signs (`spiral_sign`).
+    #[test]
+    fn a_spiral_shows_up_down_and_both_on_a_grey_blue_fill() {
+        let mut w = world(&[]);
+        for y in 1..=4 {
+            for z in 0..8 {
+                for x in 0..8 {
+                    w.set(Pos::new(x, y, z), BlockKind::Rock);
+                }
+            }
+        }
+        w.set(Pos::new(3, 4, 3), BlockKind::Air);
+        for y in 1..=3 {
+            w.set_stair(Pos::new(3, y, 3), BlockKind::Rock);
+        }
+        let known = Known::at_start(&w, &[]);
+        let sign = |level| {
+            let g = glyph(Cell {
+                ground: ground(&w, &known, level, 3, 3),
+                ..Cell::default()
+            });
+            (g.ch, g.bg)
+        };
+        assert_eq!(sign(1), ('↑', STAIR_BG));
+        assert_eq!(sign(2), ('↕', STAIR_BG));
+        assert_eq!(sign(3), ('↕', STAIR_BG));
+        assert_eq!(sign(4), ('↓', STAIR_BG));
+        assert_eq!(
+            [1, 2, 3, 4].map(|y| spiral_sign(1, 3, y)),
+            ['↑', '↕', '↕', '↓']
+        );
+        assert_eq!(visible_depth(&w, 2, Pos::new(3, 2, 3)), Some(0));
+        assert_eq!(visible_depth(&w, 4, Pos::new(3, 4, 3)), Some(0));
+    }
+
+    /// A straight stair reads as one: an arrow the way up each ramp (x east, z south), on each
+    /// column its block nearest the shown level, with how far: 0 on either level a ramp links.
+    #[test]
+    fn a_straight_stair_shows_arrows_with_how_far_each_level_is() {
+        use terrier_sim::Dir;
+        let arrows = Dir::ALL.map(|d| climb_arrow(d).ch);
+        assert_eq!(arrows, ['⇒', '⇐', '⇓', '⇑']);
+        assert_eq!(climb_arrow(Dir::PlusX).bg, STAIR_BG);
+        let ramp = Pos::new(4, 5, 4);
+        assert_eq!(
+            [4, 5, 6, 7, 2].map(|l| stair_cell_offset(ramp, l)),
+            [1, 0, 0, -1, 3]
+        );
+        // Four ramps down east from level 8; seen from level 7.
+        let cells = (0..4).map(|i| Pos::new(2 + i, 7 - i, 1));
+        let near = stair_columns(cells, 7);
+        assert_eq!(
+            near.values().map(|&(o, _)| o).collect::<Vec<_>>(),
+            [0, 0, -1, -2]
+        );
+        // A spiral's column: one sign, on the level when it links it.
+        let spiral = (1..=6).map(|y| Pos::new(1, y, 1));
+        assert_eq!(stair_columns(spiral.clone(), 3)[&(1, 1)].0, 0);
+        assert_eq!(stair_columns(spiral.clone(), 9)[&(1, 1)].0, -2);
+        assert_eq!(stair_columns(spiral, 12).get(&(1, 1)), None, "too far");
+    }
+
     /// A stair drag from the floor of level 8 (its block at 7): the first ramp down reads `▼` on
     /// the shown level, the next ones 1, 2 levels down; a stair up from a wall of level 8 reads
     /// `▲` there, then 1 level up. Each on the orders' orange, as a queued order.
@@ -1246,7 +1434,7 @@ mod tests {
     fn the_legend_lists_each_sign_once() {
         let legend = legend();
         let chars: String = legend.iter().map(|(g, _)| g.ch).collect();
-        assert_eq!(chars, "##..,▲▼.☺♣○♧•▪=%. #♣#");
+        assert_eq!(chars, "##..,▲▼.↕☺♣○♧•▪=%. #♣#⇒");
         let floor = legend
             .iter()
             .find(|(_, n)| *n == "dirt floor on this level")
@@ -1270,7 +1458,7 @@ mod tests {
             OPEN_BG,
             "no fill"
         );
-        let [.., queued, tree, taken] = legend.as_slice() else {
+        let [.., queued, tree, taken, _] = legend.as_slice() else {
             unreachable!("more than three signs")
         };
         assert_eq!(queued.0.bg, ORDER_BG);
@@ -1598,7 +1786,14 @@ mod tests {
         assert_eq!(ground(&w, &known, 2, 1, 1), None);
         known.insert(Pos::new(1, 2, 1));
         known.insert(Pos::new(3, 1, 3));
-        let at = |kind, depth, ramp| Some(Ground { kind, depth, ramp });
+        let at = |kind, depth, ramp| {
+            Some(Ground {
+                kind,
+                depth,
+                ramp,
+                stair: None,
+            })
+        };
         assert_eq!(ground(&w, &known, 2, 1, 1), at(BlockKind::Rock, 0, false));
         assert_eq!(ground(&w, &known, 4, 1, 1), at(BlockKind::Rock, 2, false));
         assert_eq!(ground(&w, &known, 1, 3, 3), at(BlockKind::Dirt, 0, true));

@@ -34,8 +34,9 @@ fn dict(entries: &[(&str, Variant)]) -> VarDictionary {
     d
 }
 
-/// What the views' `pick` gives for a hit on `block`: `{hit: true, block, kind, ramp, order_rise,
-/// dig_error}` (see `TerrierView.pick`) and the view's own `extra` entries.
+/// What the views' `pick` gives for a hit on `block`: `{hit: true, block, kind, ramp, stair,
+/// order_rise, dig_error}` (see `TerrierView.pick`; `stair`: a spiral stair's block), the stair
+/// it is part of if any (`stair_cells`, `stair_text`), and the view's own `extra` entries.
 fn pick_dict(bridge: &mut TerrierSim, block: Pos, extra: &[(&str, Variant)]) -> VarDictionary {
     let (rise, check) = bridge.tool_order(block);
     let kind = format!("{:?}", bridge.sim().world().get(block));
@@ -45,12 +46,19 @@ fn pick_dict(bridge: &mut TerrierSim, block: Pos, extra: &[(&str, Variant)]) -> 
         ("block", to_v3i(block).to_variant()),
         ("kind", kind.to_variant()),
         ("ramp", ramp.to_variant()),
+        ("stair", bridge.sim().world().is_stair(block).to_variant()),
         (
             "order_rise",
             rise.map_or(Vector3i::ZERO, dir_vector).to_variant(),
         ),
         ("dig_error", check.err().unwrap_or_default().to_variant()),
     ]);
+    // The stair under the cursor, if any: its blocks and the levels it links (`stair_hover`).
+    if let Some((cells, text)) = bridge.stair_hover(block) {
+        let cells: Array<Vector3i> = cells.into_iter().map(to_v3i).collect();
+        d.set("stair_cells", &cells.to_variant());
+        d.set("stair_text", &text.to_variant());
+    }
     for (k, v) in extra {
         d.set(&k.to_variant(), v);
     }

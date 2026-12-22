@@ -2,8 +2,9 @@
 //! which way a carved ramp faces, engine-free. Both views use them: the hover preview and the click give the
 //! same order. The stockpile tool lays out a rectangle by dragging instead, and the digs and
 //! felling take a drag too, for their order over a rectangle (`Tool::drag`, main.gd). The stair
-//! tool takes a drag only: ramps down (or up, R) in a line along it (`straight_stair`); the spiral
-//! tool too: as many levels of a spiral stair as the drag covers columns (`spiral_stair`).
+//! tool takes a drag only: ramps down (or up, R) in a line along it (`straight_stair`). The
+//! spiral tool is armed on a cell by a click, its depth set by changing the level (PgDn, PgUp),
+//! and the next click orders it (`spiral_levels`).
 //!
 //! Direction rule: a ramp tool proposes, among the directions the sim accepts on the block, the
 //! one whose entrance (the side a dwarf walks onto the ramp from: its high end for a ramp down,
@@ -94,13 +95,15 @@ impl Tool {
 
     /// What a drag with this tool does: "orders" for the digs and felling (their order on the
     /// blocks or trees of a rectangle, `TerrierSim::order_area`), "stockpile" for the stockpile
-    /// tool (its cells), "stair" for the stair tools (`straight_stair`, `spiral_stair`), "" for the ramp tools,
-    /// which click only: each ramp has its own direction.
+    /// tool (its cells), "stair" for the stair tool (`straight_stair`), "spiral" for the spiral
+    /// tool (no drag: a click arms it, the level sets its depth, `spiral_levels`), "" for the ramp
+    /// tools, which click only: each ramp has its own direction.
     pub const fn drag(self) -> &'static str {
         match self {
             Tool::Dig | Tool::DigDown | Tool::Fell => "orders",
             Tool::Stockpile => "stockpile",
-            Tool::Stair | Tool::Spiral => "stair",
+            Tool::Stair => "stair",
+            Tool::Spiral => "spiral",
             Tool::RampDown | Tool::RampUp => "",
         }
     }
@@ -147,14 +150,11 @@ pub fn straight_stair(up: bool, from: Pos, to: Pos) -> Option<Vec<(Pos, OrderKin
     )
 }
 
-/// The spiral tool's drag from block `from` to the column of `to`: a spiral stair
-/// (`OrderKind::spiral`, turning clockwise seen from above) of as many levels as the drag covers
-/// columns along its longer axis, its first ramp on `from` facing the drag as a straight stair's
-/// (`straight_stair`): the same drag reaches the same level either way. Its ramps and landings in
-/// the order they are dug; `None` for a click.
-pub fn spiral_stair(up: bool, from: Pos, to: Pos) -> Option<Vec<(Pos, OrderKind)>> {
-    let (kind, columns) = first_step(up, from, to)?;
-    kind.spiral(from, columns)
+/// The spiral tool armed on the map at level `armed` and the map shown at level `shown`: how
+/// many levels the spiral links and whether it goes up from the armed level (`shown` above it)
+/// or down. 0 levels while both are the same level.
+pub const fn spiral_levels(armed: i32, shown: i32) -> (i32, bool) {
+    ((shown - armed).abs(), shown > armed)
 }
 
 /// A stair drag's first ramp order (on `from`), and how many columns the drag covers along its
@@ -240,36 +240,16 @@ mod tests {
         assert_eq!(Tool::Fell.entrance(b, Dir::PlusX), None);
     }
 
-    /// Key 7: the stair tool's drag is a straight stair along its longer axis, one step a column,
-    /// its ramps facing the drag: down, each rising back towards the start; up, rising away.
-    /// Key 8: the spiral tool's drag is a spiral stair of as many levels as the drag covers
-    /// columns along its longer axis, its first ramp the straight stair's (same start, same way),
-    /// then a landing and a ramp a quarter turn clockwise on, round a pillar.
+    /// Key 8: the spiral tool takes no drag; its depth and way come from the level shown
+    /// against the one it was armed on.
     #[test]
-    fn a_spiral_drag_sets_its_levels_by_length_and_its_first_step_by_direction() {
+    fn a_spiral_links_the_armed_level_to_the_shown_one() {
         assert_eq!(Tool::ALL[7], Tool::Spiral);
-        assert_eq!(Tool::Spiral.drag(), "stair");
-        let from = Pos::new(5, 7, 5);
-        for (up, to) in [(false, Pos::new(5, 7, 12)), (true, Pos::new(3, 7, 6))] {
-            let spiral = spiral_stair(up, from, to).unwrap();
-            let straight = straight_stair(up, from, to).unwrap();
-            assert_eq!(spiral[0], straight[0]);
-            let ramps = spiral.iter().filter(|(_, k)| k.ramp().is_some()).count();
-            assert_eq!(ramps, straight.len());
-            assert_eq!(spiral.len(), 2 * ramps - 1);
-        }
-        // Down south 3: a ramp rising north on `from`, its low end's corner dug (landing), then
-        // a ramp a level lower heading west (clockwise from south), rising east.
-        let steps = spiral_stair(false, from, Pos::new(5, 7, 8)).unwrap();
-        assert_eq!(
-            steps[..3],
-            [
-                (from, OrderKind::RampDown(Dir::MinusZ)),
-                (Pos::new(5, 7, 6), OrderKind::Dig),
-                (Pos::new(4, 6, 6), OrderKind::RampDown(Dir::PlusX)),
-            ]
-        );
-        assert_eq!(spiral_stair(false, from, from), None);
+        assert_eq!(Tool::Spiral.drag(), "spiral");
+        assert_eq!(Tool::Spiral.order(Dir::PlusX), None);
+        assert_eq!(spiral_levels(7, 3), (4, false));
+        assert_eq!(spiral_levels(3, 7), (4, true));
+        assert_eq!(spiral_levels(5, 5), (0, false));
     }
 
     #[test]

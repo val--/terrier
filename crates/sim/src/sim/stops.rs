@@ -177,7 +177,7 @@ impl Sim {
         };
         let next = moves(&self.world, at)
             .filter(|&(q, _)| fits(q))
-            .min_by_key(|&(q, _)| self.world.ramp(q).is_some());
+            .min_by_key(|&(q, _)| !self.flat(q));
         match next {
             Some((to, kind)) => Some(Room::Step(to, kind)),
             None if self.free.on() => self.walk_to_room(i, &taken).map(Room::Walk),

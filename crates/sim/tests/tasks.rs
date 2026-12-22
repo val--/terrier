@@ -434,10 +434,25 @@ fn scripted_game(
     (h, sim.save_json())
 }
 
-/// The body of a save as this build writes it (format 9), after its format number.
+/// The body of a save as this build writes it (format 10), after its format number.
 fn body_of(save: &str) -> &str {
-    save.strip_prefix(r#"{"format":9,"#)
-        .expect("a format 9 save")
+    save.strip_prefix(r#"{"format":10,"#)
+        .expect("a format 10 save")
+}
+
+/// A save with no spiral stair and no stair record as format 9 wrote it: the same text but for
+/// the format number (format 10 only added a block shape, an order kind, two move kinds and the
+/// stair records, which such a game never writes).
+fn as_format_9(save: &str) -> String {
+    for new in [
+        r#""stairs""#,
+        r#""Spiral""#,
+        r#""StairUp""#,
+        r#""StairDown""#,
+    ] {
+        assert!(!save.contains(new), "{new} in a format 9 save");
+    }
+    format!(r#"{{"format":9,{}"#, body_of(save))
 }
 
 /// A save with full gauges, no meal or sleep and no ration, as format 8 wrote it: the same text
@@ -627,7 +642,8 @@ fn assignment_outcomes_match_the_recorded_ones() {
     assert_eq!(got, two_paces, "{got:#x?}");
 }
 
-/// The same games with needs on (the game's setting), recorded when needs came (format 9). In
+/// The same games with needs on (the game's setting), recorded when needs came (format 9), and
+/// hashed as format 9 wrote them (`as_format_9`: format 10 changed nothing else in them). In
 /// their 500 ticks no gauge gets low (hunger is low after 1 500), so every event is the one of
 /// the game with needs off (`assignment_outcomes_match_the_recorded_ones`) and only the save
 /// differs: the gauges and the starting rations, which change where no stone lands. The last five
@@ -665,7 +681,7 @@ fn with_needs_on_outcomes_match_the_recorded_ones() {
                 scripted_game(s, n, true, true, false, fast).0,
                 "events of ({s}, {n}), fast walk {fast}"
             );
-            got.push(fnv(save.as_bytes(), h));
+            got.push(fnv(as_format_9(&save).as_bytes(), h));
         }
         assert_eq!(got, recorded, "fast walk {fast}: {got:#x?}");
     }

@@ -9,6 +9,8 @@
 //!   it at its high side onto the floor (or the next ramp) one level up, and back.
 //! - Climb up / climb down: between two flat floors one level apart with no ramp, slower. Up needs
 //!   air over the start cell, down needs air over the cell below. Two levels or more: no move.
+//! - Stair up / stair down: in place, from a spiral stair block to the cell right above it (the
+//!   next stair block, or the open top of the stair), and back.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -20,6 +22,8 @@ use crate::world::{Dir, Pos, World, grid_cell, grid_index, grid_volume};
 /// Ticks to walk from one cell to the next on the flat: 1.25 blocks per second, a dwarf's amble.
 /// The 3D view plays the walk clip at the rate whose stride matches the step's speed.
 pub const STEP_TICKS: u32 = 8;
+/// One level up or down a spiral stair, at any pace: as long as a ramp uphill, both ways.
+pub const SPIRAL_STEP_TICKS: u32 = RAMP_UP_TICKS;
 /// The same, hurrying (`Pace::Hurry`): 2 blocks per second.
 pub const FAST_STEP_TICKS: u32 = 5;
 /// Onto a ramp from its foot or off its top (half a block of rise each), at any pace: uphill
@@ -66,15 +70,19 @@ pub enum MoveKind {
     RampDown,
     ClimbUp,
     ClimbDown,
+    StairUp,
+    StairDown,
 }
 
 impl MoveKind {
-    pub const ALL: [MoveKind; 5] = [
+    pub const ALL: [MoveKind; 7] = [
         MoveKind::Walk,
         MoveKind::RampUp,
         MoveKind::RampDown,
         MoveKind::ClimbUp,
         MoveKind::ClimbDown,
+        MoveKind::StairUp,
+        MoveKind::StairDown,
     ];
 
     /// Duration in ticks at `pace`.
@@ -87,6 +95,7 @@ impl MoveKind {
             (MoveKind::RampDown, Pace::Walk | Pace::Hurry) => RAMP_DOWN_TICKS,
             (MoveKind::ClimbUp, _) => CLIMB_UP_TICKS,
             (MoveKind::ClimbDown, _) => CLIMB_DOWN_TICKS,
+            (MoveKind::StairUp | MoveKind::StairDown, _) => SPIRAL_STEP_TICKS,
         }
     }
 
@@ -98,6 +107,11 @@ impl MoveKind {
 
     pub const fn is_climb(self) -> bool {
         matches!(self, MoveKind::ClimbUp | MoveKind::ClimbDown)
+    }
+
+    /// One level up or down a spiral stair.
+    pub const fn is_stair(self) -> bool {
+        matches!(self, MoveKind::StairUp | MoveKind::StairDown)
     }
 
     /// What the move costs the path search, for every walk (work and free time): its duration
@@ -160,10 +174,10 @@ fn move_kind(world: &World, p: Pos, q: Pos, side: Dir) -> Option<MoveKind> {
     }
 }
 
-/// Moves from `p` and their kinds, in a fixed order (keeps paths deterministic). `p` is taken to
-/// be standable.
+/// Moves from `p` and their kinds, in a fixed order (keeps paths deterministic): the horizontal
+/// ones, then up and down a stair. `p` is taken to be standable.
 pub fn moves(world: &World, p: Pos) -> impl Iterator<Item = (Pos, MoveKind)> + '_ {
-    Dir::ALL.into_iter().flat_map(move |side| {
+    let horizontal = Dir::ALL.into_iter().flat_map(move |side| {
         [0, 1, -1].into_iter().filter_map(move |dy| {
             let q = side.step(p, dy);
             if !world.is_standable(q) {
@@ -171,7 +185,12 @@ pub fn moves(world: &World, p: Pos) -> impl Iterator<Item = (Pos, MoveKind)> + '
             }
             move_kind(world, p, q, side).map(|kind| (q, kind))
         })
-    })
+    });
+    let up =
+        (world.is_stair(p) && world.is_standable(p.up())).then_some((p.up(), MoveKind::StairUp));
+    let down = (world.is_stair(p.down()) && world.is_standable(p.down()))
+        .then_some((p.down(), MoveKind::StairDown));
+    horizontal.chain(up).chain(down)
 }
 
 /// The kind of the move from `p` to `q`, if it is one of `moves(world, p)`.
@@ -181,13 +200,13 @@ pub fn move_between(world: &World, p: Pos, q: Pos) -> Option<MoveKind> {
 
 /// Feet position in world units `t` (0 to 1) of the way through a move: the horizontal position
 /// goes straight from cell centre to cell centre; the height follows the walking surface under
-/// it (floors and ramp slopes), except on a climb, where it goes straight from floor to floor
-/// (the 3D view puts the climb clip's own path there).
+/// it (floors and ramp slopes), except on a climb or a stair, where it goes straight from floor
+/// to floor (the 3D view puts the climb clip's own path there).
 pub fn feet_position(world: &World, from: Pos, to: Pos, kind: MoveKind, t: f32) -> [f32; 3] {
     let t = t.clamp(0.0, 1.0);
     let x = from.x as f32 + 0.5 + (to.x - from.x) as f32 * t;
     let z = from.z as f32 + 0.5 + (to.z - from.z) as f32 * t;
-    let y = if kind.is_climb() {
+    let y = if kind.is_climb() || kind.is_stair() {
         let a = standing_height(world, from);
         a + (standing_height(world, to) - a) * t
     } else {
@@ -265,12 +284,12 @@ impl PathSearch {
             .map(cost)
             .into_iter()
             .min()
-            .expect("five kinds");
+            .expect("seven kinds");
         let heuristic = |p: Pos| {
             goals
                 .iter()
                 .map(|g| {
-                    // Each move changes x+z by exactly one and y by at most one, and costs at
+                    // Each move changes x+z by at most one and y by at most one, and costs at
                     // least `cheapest`: admissible.
                     let horizontal = (g.x - p.x).abs() + (g.z - p.z).abs();
                     horizontal.max((g.y - p.y).abs()) as u32 * cheapest

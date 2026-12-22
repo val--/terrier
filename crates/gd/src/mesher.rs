@@ -79,6 +79,13 @@ const UP: usize = 2;
 /// An f64, so a decimal strength gives the f32 nearest to each decimal level (in f32, 0.48 would
 /// give 0.84000003 for 0.84).
 const AO_STRENGTH: f64 = 0.48;
+
+/// A spiral stair block's placeholder (`add_stair_step`): its cell is an open shaft (no face of
+/// its own, no cap), with a grey-blue post up its middle (`STAIR_POST` wide, the stair's mark
+/// down the shaft, seen from above too) and one grey-blue step a quarter of the cell, half a
+/// level up, turning a quarter round each level. In sRGB, as the vertex colours.
+pub const STAIR_STEP: [f32; 4] = [0.5, 0.58, 0.72, 1.0];
+const STAIR_POST: f32 = 0.16;
 /// Sides are a little darker than tops so block edges read whatever the sun angle.
 pub(crate) const SIDE_SHADE: f32 = 0.86;
 /// A ramp's faces darken towards its low end and lighten towards its high end: baked into the
@@ -106,6 +113,7 @@ fn cover(block: Block, n: [i32; 3]) -> Cover {
     match block.shape() {
         _ if block.kind() == BlockKind::Air => Cover::None,
         Shape::Cube => Cover::Full,
+        Shape::Stair => Cover::None,
         Shape::Ramp(d) => match dir_of(n) {
             None if n[1] == -1 => Cover::Full,
             None => Cover::None,
@@ -132,6 +140,7 @@ fn occludes(world: &World, cell: Pos, corner: [i32; 3]) -> bool {
     match block.shape() {
         _ if block.kind() == BlockKind::Air => false,
         Shape::Cube => true,
+        Shape::Stair => false,
         Shape::Ramp(d) => along(d, cell, corner) == 1,
     }
 }
@@ -201,10 +210,43 @@ pub fn build_chunk(world: &World, chunk: ChunkPos) -> MeshData {
                 if let Some(d) = block.ramp_dir() {
                     add_slope(&mut mesh, world, p, block.kind(), d);
                 }
+                if block.is_stair() {
+                    add_stair_step(&mut mesh, p);
+                }
             }
         }
     }
     mesh
+}
+
+/// The step of the spiral stair block `p` (`STAIR_STEP`): the quarter of its cell at the corner
+/// `p.y mod 4` turns to, clockwise seen from above, half a level up; and the post up its middle,
+/// the whole level high (its four sides shaded as block sides, `SIDE_SHADE`, and its top).
+fn add_stair_step(mesh: &mut MeshData, p: Pos) {
+    let (qx, qz) = [(0.0, 0.0), (0.5, 0.0), (0.5, 0.5), (0.0, 0.5)][p.y.rem_euclid(4) as usize];
+    let a = [p.x as f32 + qx, p.z as f32 + qz];
+    let b = [a[0] + 0.5, a[1] + 0.5];
+    push_flat(mesh, a, b, p.y as f32 + 0.5, STAIR_STEP, p.y);
+    let (low, high) = ((1.0 - STAIR_POST) / 2.0, (1.0 + STAIR_POST) / 2.0);
+    let (x0, x1) = (p.x as f32 + low, p.x as f32 + high);
+    let (z0, z1) = (p.z as f32 + low, p.z as f32 + high);
+    let (y0, y1) = (p.y as f32, p.y as f32 + 1.0);
+    push_flat(mesh, [x0, z0], [x1, z1], y1, STAIR_STEP, p.y);
+    let side = [
+        STAIR_STEP[0] * SIDE_SHADE,
+        STAIR_STEP[1] * SIDE_SHADE,
+        STAIR_STEP[2] * SIDE_SHADE,
+        1.0,
+    ];
+    for (normal, [(ax, az), (bx, bz)]) in [
+        ([1.0, 0.0, 0.0], [(x1, z0), (x1, z1)]),
+        ([-1.0, 0.0, 0.0], [(x0, z0), (x0, z1)]),
+        ([0.0, 0.0, 1.0], [(x0, z1), (x1, z1)]),
+        ([0.0, 0.0, -1.0], [(x0, z0), (x1, z0)]),
+    ] {
+        let corners = [[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]];
+        push_polygon(mesh, &corners, normal, &[side; 4], p.y);
+    }
 }
 
 /// One side of block `p` (a square, or for a ramp's side the triangle under its slope).
@@ -367,7 +409,7 @@ pub const RIM_LIFT: f32 = 0.003;
 ///
 /// A ramp of the level itself is not cut (its low end is on the level's floor: it is the way up
 /// out of it; the cut shader leaves its faces whole, `MeshData::ramps`): no cap (see
-/// `build_ramp_walls`).
+/// `build_ramp_walls`). Nor is a spiral stair block: an open shaft.
 pub fn build_caps(world: &World, level: i32, area: Area) -> MeshData {
     let mut mesh = MeshData::default();
     let size = world.size();
@@ -382,7 +424,7 @@ pub fn build_caps(world: &World, level: i32, area: Area) -> MeshData {
         if block.kind() == BlockKind::Air {
             continue;
         }
-        if block.ramp_dir().is_some() {
+        if block.ramp_dir().is_some() || block.is_stair() {
             continue;
         }
         let (x0, z0) = (x as f32, z as f32);
@@ -916,6 +958,43 @@ mod tests {
             w.set(p, BlockKind::Rock);
         }
         w
+    }
+
+    #[test]
+    fn a_spiral_stair_block_is_an_open_shaft_with_a_post_and_a_turning_step() {
+        // Two stair blocks on a cube: no face of their own, so the cube's top shows under them.
+        let mut w = world_with(&[Pos::new(3, 2, 3)]);
+        for y in [3, 4] {
+            w.set_stair(Pos::new(3, y, 3), BlockKind::Rock);
+        }
+        let m = build_chunk(&w, World::chunk_of(Pos::new(3, 3, 3)));
+        let side = STAIR_STEP.map(|c| c * SIDE_SHADE);
+        let mark = |c: &[f32; 4]| c[..3] == STAIR_STEP[..3] || c[..3] == side[..3];
+        let marked = |y: i32| -> Vec<[f32; 3]> {
+            (m.positions.iter().zip(&m.colors).zip(&m.levels))
+                .filter(|((_, c), level)| **level == y as f32 && mark(c))
+                .map(|((p, _), _)| *p)
+                .collect()
+        };
+        for y in [3, 4] {
+            // The quarter step (4 corners), the post's top (4) and sides (16).
+            assert_eq!(marked(y).len(), 24, "level {y}");
+            let step: Vec<[f32; 3]> = (marked(y).into_iter())
+                .filter(|p| p[1] == y as f32 + 0.5)
+                .collect();
+            assert_eq!(step.len(), 4);
+            assert!(
+                step.iter()
+                    .all(|p| p[0] >= 3.0 && p[0] <= 4.0 && p[2] >= 3.0 && p[2] <= 4.0)
+            );
+        }
+        let corner = |y: i32| -> [f32; 2] {
+            let step = (marked(y).into_iter()).filter(|p| p[1] == y as f32 + 0.5);
+            step.fold([f32::MAX; 2], |a, p| [a[0].min(p[0]), a[1].min(p[2])])
+        };
+        assert_ne!(corner(3), corner(4), "the step turns from level to level");
+        // The cube's 5 faces (its bottom off the ground is drawn too: 6), and nothing else.
+        assert_eq!(m.positions.len(), 6 * 4 + 2 * 24);
     }
 
     #[test]

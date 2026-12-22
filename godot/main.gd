@@ -7,9 +7,11 @@ extends Node3D
 ## (L), where everything above it is cut away. Keys 1 to 8 pick the map's tool: five
 ## orders, given by a click (the two digs and the felling also over a rectangle, by dragging), the
 ## stockpile, laid out by dragging a rectangle (a drag that starts on a stockpile cell takes
-## cells out), the stair, a line of ramps down (or up) along a drag, and the spiral stair, as many
-## levels as the drag covers cells. R turns the ramp a ramp tool would carve, and the stair tools'
-## stairs up or down.
+## cells out), the stair, a line of ramps down (or up) along a drag (it survives a level change),
+## and the spiral stair: a click places it on a cell, PgDn / PgUp set its depth and way (from the
+## level it was placed on to the level shown), the next click orders it, Esc or a right click
+## drops it (spiral_click). R turns the ramp a ramp tool would carve, and the stair tool's stairs
+## up or down. Hovering a stair outlines all of it and names the levels it links.
 ## With the cut on, the level line also says where the level is against the surface at the view
 ## centre, with a gauge.
 ## F6 switches the map between its lively look (motion and light, the default) and the plain one;
@@ -32,7 +34,7 @@ const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
 const HELP_3D := "3D view, to look only (orders: on the map, Tab)   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F8: ghost terrain"
-const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5, 6: drag for an area, 7, 8 a stair)   1-8: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend"
+const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5, 6: drag for an area, 7 a stair)   1-8: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend   8: click, PgDn / PgUp, click"
 ## The map-first layout's third help line, for the 3D view.
 const HELP_INSET := "\n3D view, to look only: {V}: small / split / hidden   pointer over it: wheel or +/- zoom, {Q} / {E} rotate, middle drag pan (the map follows)   F8: ghost terrain"
 ## inset_size's states, in V's order: the small inset, the split, hidden.
@@ -254,6 +256,10 @@ var _drag := {}
 var _stair_preview: Node3D
 var _stair_materials: Array[StandardMaterial3D] = []
 var _stair_key := []
+## The spiral tool placed (spiral_click): `cell`, the map cell it was placed on (on the level then
+## shown), and `check`, what a click would order (TerrierSim.check_spiral) with `key`, what it was
+## asked for; empty when it is not placed.
+var _spiral := {}
 
 
 func _ready() -> void:
@@ -544,6 +550,8 @@ func _process(delta: float) -> void:
 		lines.append(_level_cut_text())
 	if not who.is_empty():
 		lines.append(who)
+	elif not hover.get("stair_text", "").is_empty():
+		lines.append(hover.stair_text)
 	elif rig.follow != null:  # the followed dwarf: what he does, and his needs
 		var followed: Dictionary = sim.dwarf_needs(0)
 		lines.append("%s: %s" % [followed.name, followed.text])
@@ -601,6 +609,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				set_tool(event.physical_keycode - KEY_1)
 			KEY_R when not event.echo:
 				turn_ramp()
+			KEY_ESCAPE when not event.echo and not _spiral.is_empty():
+				cancel_drag("Spiral stair dropped")
 			KEY_PAGEUP, KEY_T:
 				step_level(1)
 			KEY_PAGEDOWN, KEY_G:
@@ -625,11 +635,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				step_level(1)
 			KEY_Q when view_2d:
 				step_level(-1)
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		if event.pressed and not _spiral.is_empty():
+			cancel_drag("Spiral stair dropped")
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		# Presses over the inset never come here (it takes them: _on_inset_input); a drag released
 		# over it is dropped, with no order. The full-screen 3D view takes no order.
 		if event.pressed and not view_2d:
 			_say("Orders are given on the map (Tab)", false)
+		elif event.pressed and _tools[sim.tool()].drag == "spiral":
+			spiral_click(event.position)
 		elif event.pressed and not _tools[sim.tool()].drag.is_empty():
 			start_drag(event.position)
 		elif event.pressed:
@@ -1008,12 +1023,15 @@ func _update_gauge() -> void:
 
 
 ## One level up or down, in both views. In 3D, the first press out of the whole world only turns
-## the cut on, at the current level; a manual change stops follow mode (as panning does).
+## the cut on, at the current level; a manual change stops follow mode (as panning does). A stair
+## tool's drag goes on over it (its depth still follows the drag), and the spiral tool placed
+## takes its depth from it; any other drag is dropped.
 func step_level(delta: int) -> void:
 	if not view_2d and not world.level_mode():
 		set_level_cut(true)  # drops the drag under way, saying so
 		return
-	var cancelled := cancel_drag()
+	var keeps: bool = not _spiral.is_empty() or (not _drag.is_empty() and _tools[sim.tool()].drag == "stair")
+	var cancelled := false if keeps else cancel_drag()
 	if not view_2d and rig.follow != null:
 		rig.follow = null
 		_say(_noting_cancel("Follow dwarf: off (the level was changed)", cancelled), true)
@@ -1099,7 +1117,7 @@ func set_tool(index: int) -> void:
 
 
 ## R: a ramp tool's ramp on the hovered block turns to the next direction the sim accepts there;
-## the stair tools' stairs go up instead of down, or back (also while dragging one).
+## the stair tool's stairs go up instead of down, or back (also while dragging one).
 func turn_ramp() -> void:
 	if _tools[sim.tool()].drag == "stair":
 		sim.turn_stair()
@@ -1145,12 +1163,15 @@ func start_drag(screen_pos: Vector2) -> void:
 ## Drops the drag under way, with no order: its previews go, the HUD's readout of it gives way to
 ## `why` ("" says nothing: the caller says what it did, _noting_cancel). The one place a drag is
 ## cancelled, called by whatever changes the frame its rectangle is laid in: the view (Tab), the 3D
-## view's state (V), the level (PgUp/PgDn, T/G, E/Q on the map), the level cut (L), the tool (1 to
-## 8); and a drag released over the 3D view or the HUD. Whether there was one.
+## view's state (V), the level (PgUp/PgDn, T/G, E/Q on the map; not a stair tool's drag), the
+## level cut (L), the tool (1 to 8); and a drag released over the 3D view or the HUD. The spiral
+## tool placed is dropped the same way (but by a level change, which sets its depth), and by Esc
+## or a right click. Whether there was one.
 func cancel_drag(why := "Drag cancelled") -> bool:
-	if _drag.is_empty():
+	if _drag.is_empty() and _spiral.is_empty():
 		return false
 	_drag = {}
+	_spiral = {}
 	_update_hover(get_viewport().get_mouse_position())
 	if not why.is_empty():
 		_say(why, false)
@@ -1192,6 +1213,46 @@ func end_drag(screen_pos: Vector2) -> void:
 	elif orders:
 		_refresh_markers()
 	_update_hover(screen_pos)
+
+
+## The spiral tool's click (also used by the shots): unplaced, it is placed on the cell under the
+## pointer, on the shown level (a wall's block, or the air over a floor), where the hover says it
+## can start; placed, it orders the spiral from that level to the one shown now
+## (TerrierSim.order_spiral), or, still on its own level, says to set the depth.
+func spiral_click(screen_pos: Vector2) -> void:
+	_update_hover(screen_pos)
+	var tool: Dictionary = _tools[sim.tool()]
+	if _spiral.is_empty():
+		if not hover.hit:
+			return
+		if not hover.get("dig_error", "").is_empty():
+			_say("Can't %s: %s" % [tool.verb, hover.dig_error], false)
+			_refused_flash = 0.6
+			return
+		_spiral = {"cell": Vector3i(hover.block.x, sim.view_level(), hover.block.z)}
+		_update_hover(screen_pos)
+		return
+	if _spiral.cell.y == sim.view_level():
+		_say(_check_spiral().text, false)
+		return
+	var done: Dictionary = sim.order_spiral(_spiral.cell, sim.view_level())
+	_spiral = {}
+	_say(done.text, done.ok)
+	if done.ok:
+		_refresh_markers()
+	else:
+		_refused_flash = 0.6
+	_update_hover(screen_pos)
+
+
+## What the spiral tool placed would order from its level to the shown one
+## (TerrierSim.check_spiral), asked again when the level or the sim's tick changes.
+func _check_spiral() -> Dictionary:
+	var key := [sim.view_level(), sim.tick_count()]
+	if _spiral.get("key", []) != key:
+		_spiral.key = key
+		_spiral.check = sim.check_spiral(_spiral.cell, sim.view_level())
+	return _spiral.check
 
 
 ## The block a drag under way ends on, on its start's level: the hovered cell's, the start block
@@ -1254,8 +1315,17 @@ func _update_hover(screen_pos: Vector2) -> void:
 	if dragging and stair:
 		steps = _check_area(to)
 		_say(steps.text, steps.given > 0)
-	_show_stair_3d(steps)
+	# The spiral tool placed: its readout, on the map the sign it will have on this level, in 3D a
+	# box over each block it would order.
+	var spiral := {}
+	if not _spiral.is_empty():
+		spiral = _check_spiral()
+		_say(spiral.text, spiral.given > 0 or _spiral.cell.y == sim.view_level())
+	_show_stair_3d(spiral if steps.is_empty() else steps)
 	if view_2d:
+		slice.set_spiral(not _spiral.is_empty(), _spiral.get("cell", Vector3i.ZERO), spiral)
+		# The stair under the cursor, all of it (TerrierSim.stair_hover).
+		slice.set_stair_hover(hover.get("stair_cells", [] as Array[Vector3i]))
 		# A ramp tool previews the ramp it would carve as a wedge, rising the way it would.
 		slice.set_highlight(hover.hit and not dragging, hover.get("cell", Vector2i.ZERO), color, rise)
 		slice.set_area(dragging and not stair, Vector2i(low.x, low.z), Vector2i(high.x, high.z), look)
@@ -1319,8 +1389,9 @@ func _show_drag_3d(from: Vector3i, to: Vector3i, tint: Color, blocks: bool, noth
 		_fit_under_cut(highlight, from)
 
 
-## The stair tools' drag in 3D: a wedge over each step of `stair` (TerrierSim.check_stair; empty:
-## none) as its ramp will be (a box over a spiral's landing, no rise), in STAIR_FILL, and over the
+## The stair tools' preview in 3D: a wedge over each step of `stair` (TerrierSim.check_stair, or
+## check_spiral; empty: none) as its ramp will be (a box over a block with no rise: a spiral's
+## stair blocks and the digs at its ends), in STAIR_FILL, and over the
 ## step it stops on in STAIR_STOP, cut by the level cut like the hover's but drawn over the
 ## terrain, so the steps under the level's floor show. Rebuilt when the stair, the cut or the
 ## level change.
@@ -1382,10 +1453,13 @@ func _level_text() -> String:
 		var b: Vector3i = hover.block
 		var what: String = hover.kind.to_lower()
 		var rise: Vector3i = hover.ramp
+		var stair: bool = hover.get("stair", false)
 		if rise != Vector3i.ZERO:
 			what += " ramp rising %s," % _compass(rise)
+		elif stair:
+			what += " spiral stair"
 		match hover.depth:
-			0: what += " on this level" if rise != Vector3i.ZERO else " wall on this level"
+			0: what += " on this level" if rise != Vector3i.ZERO or stair else " wall on this level"
 			1: what += " floor"
 			2: what += ", 1 level down"
 			_: what += ", %d levels down" % (hover.depth - 1)
@@ -1619,7 +1693,7 @@ func _build_map_legend() -> void:
 	panel.set_content_margin_all(8.0)
 	map_legend.add_theme_stylebox_override("panel", panel)
 	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 2)
+	rows.add_theme_constant_override("separation", 0)  # its rows fit 1280 x 720 above the tool bar
 	map_legend.add_child(rows)
 	for entry in slice.legend():
 		var row := HBoxContainer.new()
@@ -1657,7 +1731,7 @@ func _build_tool_hud() -> void:
 	_update_tool_hud()
 
 
-## A tool's name on the tool bar and in messages: the stair tools' say which way they go.
+## A tool's name on the tool bar and in messages: the stair tool's says which way its stairs go.
 func _tool_name(i: int) -> String:
 	return "%s %s" % [_tools[i].name, sim.stair_way()] if _tools[i].drag == "stair" else _tools[i].name
 

@@ -21,7 +21,8 @@ use terrier_sim::*;
 // A level as text.
 
 /// What the signs of `level_text` mean.
-const LEGEND: &str = "# wall  . floor  _ lower ground  ▲ ramp up  ▼ ramp down  ♣ tree  • boulder  \
+const LEGEND: &str = "# wall  . floor  _ lower ground  ▲ ramp up  ▼ ramp down  ↕ spiral stair  \
+                      ↓ its open top  ♣ tree  • boulder  \
                       ▪ items  = stockpile  x a block or tree with an order  (blank) unknown  \
                       a-z A-Z a dwarf, by id";
 
@@ -65,6 +66,8 @@ fn cell_sign(sim: &Sim, p: Pos, ordered: &BTreeSet<Pos>, items: &BTreeSet<Pos>) 
     match (block.is_full(), block.ramp_dir(), world.block(p.down())) {
         (true, _, _) => '#',
         (_, Some(_), _) => '▲',
+        _ if block.is_stair() => '↕',
+        (_, _, below) if below.is_stair() => '↓',
         (_, _, below) if below.is_full() => '.',
         (_, _, below) if below.ramp_dir().is_some() => '▼',
         _ => '_',
@@ -718,7 +721,7 @@ impl Watch {
             let wrong = match (way, d.chat_pose(), other.chat_pose()) {
                 _ if other.chatting_with() != Some(d.id) => Some("his partner chats with another"),
                 (None, ..) => Some("not side by side on one level"),
-                _ if world.ramp(d.pos).is_some() => Some("on a slope"),
+                _ if slope(world, d.pos) => Some("on a slope"),
                 _ if d.movement().is_some() => Some("walking"),
                 (Some(way), Some((pose, look)), Some((other_pose, other_look))) => {
                     let fits = pose == other_pose
@@ -843,7 +846,7 @@ impl Watch {
             if f.kind == "Wander"
                 && f.path.is_empty()
                 && d.movement().is_none()
-                && sim.world().ramp(d.pos).is_some()
+                && slope(sim.world(), d.pos)
             {
                 self.fail(sim, &[d.id], format!("{} pauses on a slope", d.name));
             }
@@ -876,11 +879,11 @@ impl Watch {
     /// a flat cell unless there is no free one near.
     fn pastime_starts(&self, sim: &Sim, d: &Dwarf, f: &Free) {
         let world = sim.world();
-        let on_slope = world.ramp(d.pos).is_some();
+        let on_slope = slope(world, d.pos);
         match f.kind.as_str() {
             "Wander" => {
                 let end = *f.path.last().unwrap_or(&d.pos);
-                if world.ramp(end).is_some() {
+                if slope(world, end) {
                     self.fail(sim, &[d.id], format!("{} wanders to a slope", d.name));
                 }
                 // Off a slope first, to the nearest flat cell: not a wander near the group.
@@ -1083,6 +1086,11 @@ fn held(d: &Dwarf) -> Vec<Pos> {
         .collect()
 }
 
+/// A cell free time keeps off: a ramp, a spiral stair or its open top.
+fn slope(world: &World, p: Pos) -> bool {
+    world.ramp(p).is_some() || world.is_stair(p) || world.is_stair(p.down())
+}
+
 /// A flat cell within `NEAR_MOVES` moves of `d`, known with the block under it, held by no other
 /// dwarf (stopped in it, or walking to stop there) nor in `held_then`, by a walk that crosses no
 /// block a task changes: where he would rest instead of a slope.
@@ -1100,10 +1108,7 @@ fn free_flat_cell_near(
     taken.extend(held_then);
     let on_task = |p: Pos| designated.contains(&p) || designated.contains(&p.down());
     let free = |p: Pos| {
-        world.ramp(p).is_none()
-            && known.contains(p)
-            && known.contains(p.down())
-            && !taken.contains(&p)
+        !slope(world, p) && known.contains(p) && known.contains(p.down()) && !taken.contains(&p)
     };
     let mut seen = BTreeSet::from([d.pos]);
     let mut queue = VecDeque::from([(d.pos, 0)]);
@@ -1813,6 +1818,65 @@ fn staircase(seed: u64, dwarves: usize) -> Outcome {
 #[test]
 fn a_staircase_dug_down_then_orders_at_its_foot() {
     each(&[1, 2], &[1, 3, 12], staircase);
+}
+
+/// A spiral stair down `DEPTH` levels, ordered whole at the start (`spiral_steps`), then, once it
+/// is carved, a corridor dug from its foot (one area order); every stone hauled to a stockpile
+/// on the surface, those of the corridor up the stair; for 1 to 12 dwarves.
+fn spiral_in_use(seed: u64, dwarves: usize) -> Outcome {
+    const DEPTH: i32 = 6;
+    const TOP: i32 = 12;
+    let world = rock_world(Pos::new(20, 16, 12), TOP);
+    let start = Pos::new(2, TOP + 1, 6);
+    let top = Pos::new(8, TOP + 1, 6);
+    let foot = Pos::new(8, TOP + 1 - DEPTH, 6);
+    let mut sim = Sim::with_world(seed, world.clone(), &spawns(&world, start, dwarves));
+    let (a, b) = (Pos::new(1, TOP + 1, 1), Pos::new(4, TOP + 1, 3));
+    sim.designate_stockpile(a, b).unwrap();
+    let steps = spiral_steps(sim.world(), top, DEPTH, false);
+    let corridor: Vec<Pos> = (1..=6).map(|k| foot.offset(k, 0, 0)).collect();
+    let out = play(Scenario {
+        name: format!("spiral in use, seed {seed}, {dwarves} dwarves"),
+        sim,
+        orders: &|sim, t| {
+            if t == 0 {
+                return (sim.order_stair(&steps).into_iter())
+                    .map(|(p, r)| r.unwrap_or_else(|e| panic!("spiral at {p:?}: {e}")))
+                    .collect();
+            }
+            if !sim.world().is_stair(foot) || sim.designated_blocks().next().is_some() {
+                return Vec::new();
+            }
+            if !sim.world().get(corridor[0]).is_solid() {
+                return Vec::new();
+            }
+            (sim.order_area(&corridor, OrderKind::Dig).into_iter())
+                .map(|r| r.expect("the corridor is dug from the foot"))
+                .collect()
+        },
+        ticks: 1500,
+        drain: 6000,
+    });
+    assert!(
+        (steps.iter()).all(|&(p, _)| out.sim.world().is_stair(p)),
+        "the spiral is carved"
+    );
+    assert_eq!(out.sim.stairs().len(), 1);
+    assert_eq!(out.completed, steps.len() + corridor.len());
+    let stacked: u32 = (out.sim.stockpile())
+        .filter_map(|(_, s)| s.map(|(_, n)| n))
+        .sum();
+    assert_eq!(
+        stacked,
+        (steps.len() + corridor.len()) as u32,
+        "every stone hauled, the corridor's up the stair"
+    );
+    out
+}
+
+#[test]
+fn a_spiral_dug_down_then_used_to_haul_from_its_foot() {
+    each(&[1, 2], &[1, 3, 12], spiral_in_use);
 }
 
 /// Two digs side by side at the floor of a two-cell pocket one step below the ground: each

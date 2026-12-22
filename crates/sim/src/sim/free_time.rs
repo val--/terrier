@@ -342,9 +342,10 @@ impl Sim {
         i != j && side_by_side(a, b).is_some() && self.flat(a) && self.flat(b) && self.settled(j)
     }
 
-    /// A cell with no ramp in it: where a free dwarf stands.
+    /// A cell with no ramp in it, nor a spiral stair or its open top: where a free dwarf stands.
     pub(super) fn flat(&self, p: Pos) -> bool {
-        self.world.ramp(p).is_none()
+        let w = &self.world;
+        w.ramp(p).is_none() && !w.is_stair(p) && !w.is_stair(p.down())
     }
 
     /// Dwarves `i` and `j`, side by side (`can_chat`), chat, `j` leaving what he did; counted,

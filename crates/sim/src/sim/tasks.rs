@@ -37,6 +37,12 @@ pub enum OrderKind {
     /// there. It changes no block, so it can trap nobody: taking a tree away only adds ground to
     /// stand on.
     Fell,
+    /// Carves a cube into one level of a spiral stair (`Shape::Stair`) of its material
+    /// (`BlockKind::cut_into`): from a cell next to it as for a dig, from on top of it (the
+    /// stair is dug on down from the level above), or from the stair under it (dug on up). A
+    /// rock block gives its stone as a dig does. Every level of a spiral is one such order
+    /// (`spiral_steps`).
+    Spiral,
 }
 
 impl OrderKind {
@@ -44,7 +50,7 @@ impl OrderKind {
     pub const fn ramp(self) -> Option<Dir> {
         match self {
             OrderKind::RampUp(d) | OrderKind::RampDown(d) => Some(d),
-            OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => None,
+            OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell | OrderKind::Spiral => None,
         }
     }
 
@@ -56,39 +62,70 @@ impl OrderKind {
         let (along, dy) = match self {
             OrderKind::RampDown(rise) => (rise.opposite(), -1),
             OrderKind::RampUp(rise) => (rise, 1),
-            OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return None,
+            OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell | OrderKind::Spiral => {
+                return None;
+            }
         };
         let (dx, dz) = along.delta();
         Some(start.offset(dx * i, dy * i, dz * i))
     }
+}
 
-    /// A spiral stair of `levels` ramps, the first this order on `start`, `None` for digs: a helix
-    /// round a one-block pillar on a 3 x 3 footprint, turning clockwise seen from above. Each ramp
-    /// lies along a side of the ring, corner to corner, one level down (a ramp up: up) and a
-    /// quarter turn on from the one before; between two, the corner the first leads onto is dug
-    /// (`Dig`), a landing to turn on. A ramp is walked only end to end (its sides are slopes that
-    /// meet only a ramp beside it rising alike), so a stair turns on flat floor, and on a 2 x 2
-    /// footprint, where every cell's two neighbours in it lie on sides at right angles, each
-    /// ramp's other end would open outside it. The blocks and orders in the order they are dug.
-    pub fn spiral(self, start: Pos, levels: i32) -> Option<Vec<(Pos, OrderKind)>> {
-        let (mut along, dy) = match self {
-            OrderKind::RampDown(rise) => (rise.opposite(), -1),
-            OrderKind::RampUp(rise) => (rise, 1),
-            OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return None,
-        };
-        let mut steps = vec![(start, self)];
-        for _ in 1..levels {
-            // The landing: at the ramp's low end going down, its high end going up.
-            let landing = along.step(steps[steps.len() - 1].0, dy.max(0));
-            along = along.clockwise();
-            let ramp = match dy {
-                -1 => OrderKind::RampDown(along.opposite()),
-                _ => OrderKind::RampUp(along),
-            };
-            steps.push((landing, OrderKind::Dig));
-            steps.push((along.step(landing, dy.min(0)), ramp));
+/// The steps of a spiral stair of `levels` levels on the map cell `cell` (the cell at the level
+/// it was ordered on: a wall there is block `cell`, a floor is the air over a cube), going down
+/// or up, in the order they are given. Down: `cell` is dug first when solid, then each block
+/// under it carved into a stair, down to `levels` levels below; it links `cell.y - levels` to
+/// `cell.y`. Up: `cell` and the blocks above it carved, up to `levels - 1` above, then the
+/// block over the top one dug when solid (the way out); it links `cell.y` to `cell.y + levels`.
+/// An open floor cannot be carved: going up from one is refused (`NotSolid`), as in Dwarf
+/// Fortress, where a stair up is dug into a wall.
+pub fn spiral_steps(world: &World, cell: Pos, levels: i32, up: bool) -> Vec<(Pos, OrderKind)> {
+    let carve = |dy: i32| (cell.offset(0, dy, 0), OrderKind::Spiral);
+    let dig = |p: Pos| world.get(p).is_solid().then_some((p, OrderKind::Dig));
+    if up {
+        (0..levels)
+            .map(carve)
+            .chain(dig(cell.offset(0, levels, 0)))
+            .collect()
+    } else {
+        (dig(cell).into_iter())
+            .chain((1..=levels).map(|k| carve(-k)))
+            .collect()
+    }
+}
+
+/// A stair given with a stair tool, remembered as one (`Sim::stairs`): a straight stair's ramps
+/// or a spiral's stair blocks, each ordered or built. Saved, left out when there is none. A
+/// cell leaves it when its task fails or its block is dug away.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stair {
+    pub id: u32,
+    /// A spiral (stair blocks) or a straight stair (ramps).
+    pub spiral: bool,
+    /// Its ramps or stair blocks, in the order they were given.
+    pub cells: Vec<Pos>,
+}
+
+impl Stair {
+    /// The lowest and highest levels it links: its lowest block's, and one over its highest
+    /// (where the top ramp or stair block leads).
+    pub fn levels(&self) -> (i32, i32) {
+        let ys = self.cells.iter().map(|c| c.y);
+        (ys.clone().min().unwrap_or(0), ys.max().map_or(0, |y| y + 1))
+    }
+
+    /// Whether `cell` is part of it: one of its blocks, or the open top of a spiral.
+    pub fn has(&self, cell: Pos) -> bool {
+        self.cells.contains(&cell) || (self.spiral && self.cells.contains(&cell.down()))
+    }
+
+    /// The order kind each of its cells takes while not built yet.
+    pub(super) fn takes(&self, kind: OrderKind) -> bool {
+        if self.spiral {
+            kind == OrderKind::Spiral
+        } else {
+            kind.ramp().is_some()
         }
-        Some(steps)
     }
 }
 
@@ -166,6 +203,11 @@ pub enum DigError {
     CavernBelow,
     /// Fell: no tree stands in the cell.
     NoTree,
+    /// Any order on a spiral stair's block, or a ramp order whose headroom is one: a stair
+    /// passes there.
+    OnStair,
+    /// Dig, dig down: a spiral stair rests on the block.
+    SupportsStair,
 }
 
 impl fmt::Display for DigError {
@@ -187,6 +229,8 @@ impl fmt::Display for DigError {
             DigError::WouldTrap => "a dwarf would be cut off from ground he can reach now",
             DigError::CavernBelow => "nothing solid under it: a cavern below",
             DigError::NoTree => "no tree to fell there",
+            DigError::OnStair => "a stair passes there",
+            DigError::SupportsStair => "a stair rests on this block",
         })
     }
 }
@@ -244,8 +288,11 @@ impl Planning {
             do_orders(scratch, &[(target, kind)], &mut undo);
             let spots = order_spots(world, scratch, target, kind);
             undo_orders(scratch, &mut undo);
-            let (on_task, free) = (spots.into_iter())
-                .partition(|q| designated.contains(q) || designated.contains(&q.down()));
+            // A spiral's level is carved from on top of it: that spot stays ground.
+            let carved_under = |q: &Pos| kind == OrderKind::Spiral && q.down() == target;
+            let (on_task, free) = (spots.into_iter()).partition(|q| {
+                designated.contains(q) || (designated.contains(&q.down()) && !carved_under(q))
+            });
             Ok(Spots { free, on_task })
         });
         spots.as_ref().map_err(|e| *e)
@@ -314,9 +361,19 @@ impl Sim {
         }
     }
 
+    /// Every stair given with a stair tool (`Stair`), oldest first.
+    pub fn stairs(&self) -> &[Stair] {
+        &self.stairs
+    }
+
+    /// The stair whose block or open top `cell` is (`Stair::has`).
+    pub fn stair_at(&self, cell: Pos) -> Option<&Stair> {
+        self.stairs.iter().find(|s| s.has(cell))
+    }
+
     /// Every block a task will change, reserved or not, with the direction of the ramp it
-    /// becomes (`None` when it is dug out): a ramp order's target, and the block above it while
-    /// that is solid.
+    /// becomes (`None` when it is dug out or carved into a stair): a ramp order's target, and
+    /// the block above it while that is solid.
     pub fn designations(&self) -> impl Iterator<Item = (Pos, Option<Dir>)> + '_ {
         self.tasks.iter().flat_map(move |t| {
             order_blocks(&self.world, t.target, t.kind)
@@ -537,23 +594,44 @@ impl Sim {
         results
     }
 
-    /// Orders a stair (the stair tool's drag): a chain of ramp orders, `steps` (block and ramp
-    /// order, each carved from the one before: `OrderKind::stair_step` lays out a straight one,
-    /// `OrderKind::spiral` a spiral, with digs for its landings),
-    /// in turn, each as `order` would, with `order_area`'s rule added: a step no dwarf can reach
-    /// now (`Unreachable`, or `NoRampSide`, as the ramp before it, which it is worked from, is not
-    /// carved yet) is taken when a dwarf can reach it once every task is done, the stair's earlier
-    /// steps included. Stops at the first step refused: each step tried, with its order or why it
-    /// was refused (the last one, when it stopped).
+    /// Orders a stair (a stair tool's order): `steps` (block and order, each worked from the one
+    /// before: `OrderKind::stair_step` lays out a straight stair of ramps, `spiral_steps` a
+    /// spiral of stair blocks, with digs at its ends) in turn, each as `order` would, with
+    /// `order_area`'s rule added: a step no dwarf can reach now (`Unreachable`, or `NoRampSide`,
+    /// as the ramp before it, which it is worked from, is not carved yet) is taken when a dwarf
+    /// can reach it once every task is done, the stair's earlier steps included. Stops at the
+    /// first step refused: each step tried, with its order or why it was refused (the last one,
+    /// when it stopped). The ramps or stair blocks ordered are remembered as one `Stair`.
     pub fn order_stair(
         &mut self,
         steps: &[(Pos, OrderKind)],
     ) -> Vec<(Pos, Result<OrderId, DigError>)> {
         let reaches = self.reaches();
         let tried = self.check_stair(steps, &reaches);
-        (tried.into_iter().zip(steps))
+        let tried: Vec<(Pos, Result<OrderId, DigError>)> = (tried.into_iter().zip(steps))
             .map(|((p, result), &(_, kind))| (p, result.map(|()| self.push_task(p, kind))))
-            .collect()
+            .collect();
+        let cells: Vec<Pos> = (tried.iter().zip(steps))
+            .filter(|((_, r), (_, kind))| {
+                r.is_ok() && (kind.ramp().is_some() || *kind == OrderKind::Spiral)
+            })
+            .map(|((p, _), _)| *p)
+            .collect();
+        if !cells.is_empty() {
+            let id = self.stairs.iter().map(|s| s.id + 1).max().unwrap_or(0);
+            let spiral = steps.iter().any(|&(_, k)| k == OrderKind::Spiral);
+            self.stairs.push(Stair { id, spiral, cells });
+        }
+        tried
+    }
+
+    /// `cell` is no longer to be one of a stair's: it leaves the stair, and a stair left with
+    /// none goes.
+    pub(super) fn leave_stair(&mut self, cell: Pos) {
+        for s in &mut self.stairs {
+            s.cells.retain(|&c| c != cell);
+        }
+        self.stairs.retain(|s| !s.cells.is_empty());
     }
 
     /// What `order_stair` would answer, ordering nothing: each step tried, `Ok` where it would
@@ -564,8 +642,10 @@ impl Sim {
         reaches: &[Reach],
     ) -> Vec<(Pos, Result<(), DigError>)> {
         assert!(
-            (steps.iter()).all(|&(_, k)| k.ramp().is_some() || k == OrderKind::Dig),
-            "a stair takes ramp orders and digs (landings)"
+            (steps.iter()).all(
+                |&(_, k)| k.ramp().is_some() || matches!(k, OrderKind::Dig | OrderKind::Spiral)
+            ),
+            "a stair takes ramp orders, spiral levels and digs"
         );
         let mut scratch = None;
         let mut designated: BTreeSet<Pos> = self.designated_blocks().collect();
@@ -648,7 +728,7 @@ impl Sim {
             .expect("the regions hold every dwarf's cell");
         // Every spot is beside the target, one level up or down at most: a task he is nowhere near
         // is out of his reach, whatever its spots.
-        if !beside(target).any(|q| region.contains(q)) {
+        if !beside(&self.world, target, kind).any(|q| region.contains(q)) {
             return Err(DigError::Unreachable);
         }
         if !any_spot && kind.ramp().is_some() {
@@ -756,7 +836,8 @@ impl Sim {
             // Beside no region (an area's block waiting for the digging to reach it), a task
             // whose blocks still allow it is out of every dwarf's reach (`plan`): no pair for it.
             let regions = reaches.as_deref().unwrap_or_default();
-            if !beside(task.target).any(|q| regions.iter().any(|r| r.contains(q)))
+            if !beside(&self.world, task.target, task.kind)
+                .any(|q| regions.iter().any(|r| r.contains(q)))
                 && check_blocks(&self.world, task.target, task.kind).is_ok()
             {
                 continue;
@@ -844,8 +925,11 @@ impl Sim {
 
     /// Takes a task off the list as failed.
     pub(super) fn fail_task(&mut self, order: OrderId, reason: DigError, report: &mut TickReport) {
-        let target = self.task(order).target;
+        let Task { target, kind, .. } = *self.task(order);
         self.tasks.retain(|t| t.id != order);
+        if (self.stairs.iter()).any(|s| s.takes(kind) && s.cells.contains(&target)) {
+            self.leave_stair(target);
+        }
         report.events.push(Event::OrderFailed {
             order,
             target,
@@ -854,11 +938,16 @@ impl Sim {
     }
 }
 
-/// The cells next to `target`, one level up or down at most: every spot to work it from is one.
-fn beside(target: Pos) -> impl Iterator<Item = Pos> {
-    HORIZONTAL
+/// The cells next to `target`, one level up or down at most, the stair block under it (dug from
+/// below), and for a spiral level the cell on top of it: every spot to work a `kind` order on
+/// it from in `world` is one (`order_spots`).
+fn beside(world: &World, target: Pos, kind: OrderKind) -> impl Iterator<Item = Pos> {
+    let ring = HORIZONTAL
         .iter()
-        .flat_map(move |&(dx, dz)| [-1, 0, 1].map(|dy| target.offset(dx, dy, dz)))
+        .flat_map(move |&(dx, dz)| [-1, 0, 1].map(|dy| target.offset(dx, dy, dz)));
+    let under = world.is_stair(target.down()).then_some(target.down());
+    let on = (kind == OrderKind::Spiral).then_some(target.up());
+    ring.chain(under).chain(on)
 }
 
 /// `order_area`'s later rule for `kind` on `p`, on `later` (`Sim::later`: the world with every
@@ -872,7 +961,9 @@ fn takes_later(
     kind: OrderKind,
 ) -> Result<bool, DigError> {
     check_blocks(later, p, kind)?;
-    let before: Vec<Pos> = beside(p).filter(|&q| later.is_standable(q)).collect();
+    let before: Vec<Pos> = beside(later, p, kind)
+        .filter(|&q| later.is_standable(q))
+        .collect();
     let mut undo = Vec::new();
     do_orders(later, &[(p, kind)], &mut undo);
     let spots: Vec<Pos> = match kind.ramp() {
@@ -932,10 +1023,29 @@ pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Resul
             }
             check_no_object_on(world, target)?;
             let head = target.up();
+            if world.is_stair(head) {
+                return Err(DigError::OnStair);
+            }
             if world.get(head).is_solid()
-                && (world.object_at(head.up()).is_some() || world.ramp(head.up()).is_some())
+                && (world.object_at(head.up()).is_some()
+                    || world.ramp(head.up()).is_some()
+                    || world.is_stair(head.up()))
             {
                 return Err(DigError::HeadroomBlocked);
+            }
+            Ok(())
+        }
+        OrderKind::Spiral => {
+            if world.ramp(target).is_some() {
+                return Err(DigError::AlreadyRamp);
+            }
+            check_diggable(world, target)?;
+            if !world.is_full(target.down()) && !world.is_stair(target.down()) {
+                return Err(DigError::NoSupport);
+            }
+            check_no_object_on(world, target)?;
+            if world.ramp(target.up()).is_some() {
+                return Err(DigError::SupportsRamp);
             }
             Ok(())
         }
@@ -963,6 +1073,9 @@ fn check_diggable(world: &World, target: Pos) -> Result<(), DigError> {
     if target.y == 0 || kind.dig_hits().is_none() {
         return Err(DigError::Undiggable);
     }
+    if world.is_stair(target) {
+        return Err(DigError::OnStair);
+    }
     Ok(())
 }
 
@@ -972,11 +1085,14 @@ fn check_nothing_on(world: &World, target: Pos) -> Result<(), DigError> {
     if world.ramp(target.up()).is_some() {
         return Err(DigError::SupportsRamp);
     }
+    if world.is_stair(target.up()) {
+        return Err(DigError::SupportsStair);
+    }
     Ok(())
 }
 
 /// Cells a dwarf can dig `target` from: horizontally next to it, with the target at
-/// floor level, foot level or head level.
+/// floor level, foot level or head level; or the stair block under it (over his head).
 pub fn dig_spots(world: &World, target: Pos) -> Vec<Pos> {
     let mut spots = Vec::new();
     for (dx, dz) in HORIZONTAL {
@@ -986,6 +1102,9 @@ pub fn dig_spots(world: &World, target: Pos) -> Vec<Pos> {
                 spots.push(p);
             }
         }
+    }
+    if world.is_stair(target.down()) && world.is_standable(target.down()) {
+        spots.push(target.down());
     }
     spots
 }
@@ -1002,22 +1121,33 @@ pub(super) fn order_blocks(world: &World, target: Pos, kind: OrderKind) -> Vec<P
 }
 
 /// What block `p`, one of `order_blocks`, becomes when the order is done: the ramp for a ramp
-/// order's target (`BlockKind::cut_into` its material), air otherwise (a felled tree's cell is air
-/// already: the order changes no block).
+/// order's target, the stair block for a spiral level (`BlockKind::cut_into` its material), air
+/// otherwise (a felled tree's cell is air already: the order changes no block).
 pub(super) fn block_after(world: &World, p: Pos, target: Pos, kind: OrderKind) -> Block {
-    match kind.ramp() {
-        Some(rise) if p == target => Block::ramp(world.get(p).cut_into(), rise),
+    match (kind, kind.ramp()) {
+        (_, Some(rise)) if p == target => Block::ramp(world.get(p).cut_into(), rise),
+        (OrderKind::Spiral, _) if p == target => Block::stair(world.get(p).cut_into()),
         _ => Block::AIR,
     }
 }
 
 /// Cells a dwarf can do an order from, standing there now and still in `after`, the world with
-/// the order done. Digs and felling: `dig_spots` (a tree's cell is the target). Ramps: the cell next to the target from which he walks
-/// onto the new ramp afterwards, by its low end for a ramp up (onto it, going up) and by its
-/// high end for a ramp down (onto it, going down); a floor, or a ramp leading on in the same line.
+/// the order done. Digs and felling: `dig_spots` (a tree's cell is the target). A spiral level:
+/// those, and the cell on top of it (he carves the stair on down under his feet). Ramps: the
+/// cell next to the target from which he walks onto the new ramp afterwards, by its low end for
+/// a ramp up (onto it, going up) and by its high end for a ramp down (onto it, going down); a
+/// floor, or a ramp leading on in the same line.
 pub fn order_spots(world: &World, after: &World, target: Pos, kind: OrderKind) -> Vec<Pos> {
     let (side, onto) = match kind {
         OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return dig_spots(world, target),
+        OrderKind::Spiral => {
+            let on = target.up();
+            let mut spots = dig_spots(world, target);
+            if world.is_standable(on) && after.is_standable(on) {
+                spots.push(on);
+            }
+            return spots;
+        }
         OrderKind::RampUp(rise) => (rise.opposite(), MoveKind::RampUp),
         OrderKind::RampDown(rise) => (rise, MoveKind::RampDown),
     };

@@ -28,11 +28,16 @@ use crate::world::{Pos, World};
 /// `[block, hits]`, left out when none), with no new number: a save without them reads as before.
 /// So did a step's pace (`pace`, written only for `Hurry`): a step without it is a walk, and a
 /// ramp down saved past its new end (it took `PLAIN_RAMP_DOWN_TICKS`) ends on the next tick.
-pub const SAVE_FORMAT: u32 = 9;
-/// The older formats `load_json` still reads: every format 8 save is a format 9 save with full
-/// gauges, no meal or sleep and no ration; every format 7 save, also with no tree ordered and no
-/// log.
-pub const READS_FORMATS: [u32; 2] = [7, 8];
+/// 10: spiral stairs (a block shape, code `kind + 20`; an order kind, `Spiral`; two move kinds,
+/// `StairUp` and `StairDown`) and the stairs remembered as one (`stairs`, before `items`, left
+/// out when there is none). Nothing else changed, so formats 7 to 9 are read as they are: they
+/// hold no stair block and no stair record (a helix of ramps ordered with the old spiral tool is
+/// plain ramps and digs).
+pub const SAVE_FORMAT: u32 = 10;
+/// The older formats `load_json` still reads: every format 9 save is a format 10 save with no
+/// spiral stair and no stair record; every format 8 save, also with full gauges, no meal or sleep
+/// and no ration; every format 7 save, also with no tree ordered and no log.
+pub const READS_FORMATS: [u32; 3] = [7, 8, 9];
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {
@@ -82,8 +87,8 @@ impl Sim {
         let mut sim = save.sim;
         if !sim.truth.is_consistent() {
             return Err(LoadError::Inconsistent(
-                "world size and blocks disagree, a ramp is unsupported, or an object is not \
-                 alone on flat ground",
+                "world size and blocks disagree, a ramp or a stair is unsupported, or an object \
+                 is not alone on flat ground",
             ));
         }
         if !sim.known.fits(&sim.truth) {
@@ -92,6 +97,7 @@ impl Sim {
         sim.world = sim.known.masked(&sim.truth);
         check_dwarves(&sim).map_err(LoadError::Inconsistent)?;
         check_tasks(&sim).map_err(LoadError::Inconsistent)?;
+        check_stairs(&sim).map_err(LoadError::Inconsistent)?;
         free_time::check_save(&sim).map_err(LoadError::Inconsistent)?;
         items::check_save(&sim).map_err(LoadError::Inconsistent)?;
         haul::check_save(&sim).map_err(LoadError::Inconsistent)?;
@@ -209,6 +215,34 @@ fn check_tasks(sim: &Sim) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+/// The stair records of a loaded save: unique ids, at least one cell each, no cell in two, and
+/// each cell either built (a stair block for a spiral, a ramp for a straight stair) or the target
+/// of a task that builds it.
+fn check_stairs(sim: &Sim) -> Result<(), &'static str> {
+    let ids: BTreeSet<u32> = sim.stairs.iter().map(|s| s.id).collect();
+    let mut cells = BTreeSet::new();
+    let valid = ids.len() == sim.stairs.len()
+        && sim.stairs.iter().all(|s| {
+            !s.cells.is_empty()
+                && s.cells.iter().all(|&c| {
+                    let built = if s.spiral {
+                        sim.world.is_stair(c)
+                    } else {
+                        sim.world.ramp(c).is_some()
+                    };
+                    let queued = (sim.tasks.iter()).any(|t| t.target == c && s.takes(t.kind));
+                    cells.insert(c) && (built || queued)
+                })
+        });
+    if valid {
+        Ok(())
+    } else {
+        Err(
+            "a stair record with a repeated id, no cell, a cell in two, or a cell neither built nor ordered",
+        )
+    }
 }
 
 /// Stands in for `Sim::world` while a save is read; `load_json` rebuilds it.

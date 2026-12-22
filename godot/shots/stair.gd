@@ -10,17 +10,20 @@ extends RefCounted
 ## preview on the map (58b: `▲`, `+1`, `+2`... and the step where it stops veiled with a `×`),
 ## dropped; R again. Then the stair down dragged on the map: its preview (58d: `▼`, `-1`,
 ## `-2`...), released: the queued stair on the map (59a) and in 3D (59b); fails unless all STEPS
-## steps are ordered and the HUD said so. The dwarf digs it: caught on its third step or lower,
-## time stopped, in 3D and on the map at his level (60a, 60b), and in 3D from the top (60c). All dug (fails unless every step
-## is a ramp facing the start): in 3D, the level cut at the stair's bottom (61a) and its top
-## (61b); then a dig down ordered on the meadow past the top makes the dwarf walk up from the
-## bottom: caught mid-stair, time stopped, at his level in 3D and on the map (61c, 61d); fails
-## unless he walks up it with his feet on the ramp's slope. The map (59a) shows the queued steps
-## below the level dimmed with their offset; underground (60a, 61a, 61c, the maps) the step above
-## shows through as an outline on the caps, a lighter wall on the map.
+## steps are ordered and the HUD said so. From the order on game time stands still and the game
+## runs by hand (kit.gd `step_until`). The dwarf digs it: caught on its third step or lower, in 3D and
+## on the map at his level (60a, 60b), and in 3D from the top (60c). All dug (fails unless every
+## step is a ramp facing the start): in 3D, the level cut at the stair's bottom (61a) and its top
+## (61b); the hover on a step, on the map at the stair's middle level (61e: every step outlined,
+## the arrows up the stair with each step's level offset; fails unless the readout names the
+## levels it links). Then a dig down ordered on the meadow past the top makes the dwarf walk up
+## from the bottom: caught mid-stair, at his level in 3D and on the map (61c, 61d); fails unless
+## he walks up it with his feet on the ramp's slope. The map (59a) shows the queued steps below
+## the level dimmed with their offset; underground (60a, 61a, 61c, the maps) the step above shows
+## through as an outline on the caps, a lighter wall on the map; built, each step shows an arrow
+## the way up (`⇒`...) on a grey-blue fill, with its level offset.
 
 const ShotKit := preload("res://shots/kit.gd")
-const FAST := 4.0
 ## The dwarves' level on the meadow (floor blocks at LEVEL - 1).
 const LEVEL := 7
 const STEPS := 5
@@ -61,7 +64,7 @@ func run() -> bool:
 		return kit.fail("stair shots: no %d-step stair down from the pit's floor" % STEPS)
 	print("stair_down from=%s to=%s steps=%s" % [down.from, down.to, down.check.steps])
 	return await _down_in_split(down) and await _preview_up() and await _order_down(down) \
-		and await _dig(down) and await _walk_up(down)
+		and await _dig(down) and await _hover(down) and await _walk_up(down)
 
 
 ## The first start in PIT and way (east, south, west, north) whose stair of STEPS steps down the
@@ -155,7 +158,8 @@ func _order_down(down: Dictionary) -> bool:
 	var readout: String = main.message.text
 	await kit.shot("58d_stair_down_drag_map")
 	_press(b, false)
-	await kit.seconds(0.3)
+	await kit.stop_time()  # the release is taken in that frame: no game time runs after the order
+	await _frames(2)
 	var said: String = main.message.text
 	var ordered: Array = main.sim.order_marks().filter(func(m): return m.carve)
 	print("stair_down_ordered readout='%s' say='%s' ramps=%d" % [readout, said, ordered.size()])
@@ -163,13 +167,14 @@ func _order_down(down: Dictionary) -> bool:
 			or not readout.begins_with("Stair down: %d steps" % STEPS):
 		return kit.fail("stair shots: %d ramps ordered of %d ('%s', '%s')" % [ordered.size(), STEPS,
 			readout, said])
-	await kit.park_mouse()
+	kit.hover(Vector2(24, 20))  # kit.park_mouse without its wait: game time stands still
+	await _frames(3)
 	await kit.shot("59a_stair_queued_map")
 	main.set_view_2d(false)
 	main.set_level_cut(true)
 	main.rig.position = mid + Vector3(0, 2, 0)
 	main.rig.set_zoom(12.0)
-	await kit.seconds(1.0)
+	await _frames(25)
 	await kit.shot("59b_stair_queued_3d")
 	return true
 
@@ -177,14 +182,9 @@ func _order_down(down: Dictionary) -> bool:
 ## The dwarf digs: caught on the third step or lower, then everything dug.
 func _dig(down: Dictionary) -> bool:
 	var steps: Array = down.check.steps
-	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
-	while main.sim.dwarf_cell(0).y > steps[2].y:
-		if Time.get_ticks_msec() - start > 60000:
-			Engine.time_scale = 1.0
-			return kit.fail("stair shots: the dwarf never reached the third step in 60 s")
-		await kit.node.get_tree().process_frame
-	Engine.time_scale = 0.0
+	if not await kit.step_until(func(): return main.sim.dwarf_cell(0).y <= steps[2].y, 240.0):
+		return kit.fail("stair shots: the dwarf never reached the third step in 240 game seconds")
+	kit.settle_effects()
 	var at: Vector3i = main.sim.dwarf_cell(0)
 	print("stair_digging dwarf=%s orders_left=%d" % [at, main.sim.designated_blocks().size()])
 	await _at_level(at, "60a_stair_digging_3d", "60b_stair_digging_map")
@@ -193,14 +193,9 @@ func _dig(down: Dictionary) -> bool:
 	main.set_view_2d(false)
 	await _frames(25)
 	await kit.shot("60c_stair_digging_top_3d")
-	Engine.time_scale = FAST
-	start = Time.get_ticks_msec()
-	while not main.sim.designated_blocks().is_empty():
-		if Time.get_ticks_msec() - start > 120000:
-			Engine.time_scale = 1.0
-			return kit.fail("stair shots: orders left after 120 s")
-		await kit.node.get_tree().process_frame
-	Engine.time_scale = 1.0
+	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), 480.0):
+		return kit.fail("stair shots: orders left after 480 game seconds")
+	kit.settle_effects()
 	for block in steps:
 		if main.sim.ramp_at(block) != down.check.rises[0]:
 			return kit.fail("stair shots: %s is not a ramp rising %s" % [block, down.check.rises[0]])
@@ -213,10 +208,37 @@ func _dig(down: Dictionary) -> bool:
 	for shot in [["61a_stair_done_bottom_3d", steps[-1].y], ["61b_stair_done_top_3d", LEVEL]]:
 		main.sim.set_view_level(shot[1])
 		main._on_level_changed()
-		await kit.seconds(1.2)
+		await _frames(25)
 		await kit.shot(shot[0])
 		if not kit.crowns_agree("stair shots, " + shot[0]):
 			return false
+	return true
+
+
+## Tool 1 over a step of the stair on its middle level: the whole stair outlined, the readout
+## naming the levels it links.
+func _hover(down: Dictionary) -> bool:
+	if not await kit.pick_tool(KEY_1):
+		return false
+	var steps: Array = down.check.steps
+	var mid: Vector3i = steps[steps.size() / 2]
+	main.sim.set_view_level(mid.y)
+	main._on_level_changed()
+	main.set_view_2d(true)
+	_look_at(Vector2(mid.x + 0.5, mid.z + 0.5), 4.0)
+	await _frames(3)
+	kit.hover(_cell_on_screen(mid))
+	await _frames(3)
+	var text: String = main.hover.get("stair_text", "")
+	var cells: Array = main.hover.get("stair_cells", [])
+	var want := "Straight stair · levels %d ↔ %d" % [steps[-1].y, steps[0].y + 1]
+	print("stair_hover at=%s text='%s' cells=%d" % [mid, text, cells.size()])
+	if text != want or cells.size() != steps.size():
+		return kit.fail("stair shots: the hover says '%s' with %d cells, not '%s' with %d" % [text,
+			cells.size(), want, steps.size()])
+	await kit.shot("61e_stair_hover_map")
+	kit.hover(Vector2(24, 20))
+	await _frames(3)
 	return true
 
 
@@ -233,16 +255,14 @@ func _walk_up(down: Dictionary) -> bool:
 			break
 	if not given:
 		return kit.fail("stair shots: no dig down past the stair's top")
-	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
 	var from: Vector3i = main.sim.dwarf_cell(0)
-	while not (main.sim.dwarf_cell(0) in [steps[1], steps[2]] and main.sim.dwarf_cell(0) != from):
-		if Time.get_ticks_msec() - start > 30000:
-			Engine.time_scale = 1.0
-			return kit.fail("stair shots: the dwarf did not walk up the stair (at %s)" % [
-				main.sim.dwarf_cell(0)])
-		await kit.node.get_tree().process_frame
-	Engine.time_scale = 0.0
+	var walking := func() -> bool:
+		var cell: Vector3i = main.sim.dwarf_cell(0)
+		return cell in [steps[1], steps[2]] and cell != from
+	if not await kit.step_until(walking, 120.0):
+		return kit.fail("stair shots: the dwarf did not walk up the stair (at %s)" % [
+			main.sim.dwarf_cell(0)])
+	kit.settle_effects()
 	var at: Vector3i = main.sim.dwarf_cell(0)
 	# His feet on the stair's slope where he is shown (not over or under it).
 	var feet: Vector3 = main.sim.dwarf_position(0)
@@ -254,7 +274,6 @@ func _walk_up(down: Dictionary) -> bool:
 		return kit.fail("stair shots: his feet are %.2f off the stair's slope" % (feet.y - ground))
 	await _at_level(at, "61c_stair_walk_up_3d", "61d_stair_walk_up_map")
 	Engine.time_scale = 1.0
-	await kit.seconds(0.2)
 	return true
 
 

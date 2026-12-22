@@ -662,154 +662,6 @@ fn a_stair_stops_at_its_first_step_refused() {
     }
 }
 
-// --- spiral stairs ------------------------------------------------------------------------------
-
-/// Why a spiral stair goes round a pillar on 3 x 3 and not on 2 x 2: four ramps on a 2 x 2
-/// footprint, each a quarter turn on (clockwise) and one level below the one before, cannot be
-/// walked from the top to the bottom, whichever way each one rises (all 256 ways). A ramp is
-/// walked only end to end (its sides are slopes, which meet only a ramp beside it rising alike),
-/// and in a 2 x 2 a cell's two neighbours in it are on sides at right angles: every ramp's other
-/// end opens on the rock outside.
-#[test]
-fn a_two_by_two_helix_of_ramps_cannot_be_walked() {
-    let cells = [(5, 5), (6, 5), (6, 6), (5, 6)];
-    let (start, top) = (Pos::new(1, 11, 1), Pos::new(5, 10, 5));
-    let mut entered = 0;
-    for ways in 0..256_usize {
-        let mut w = rock_world(10);
-        for (k, &(x, z)) in cells.iter().enumerate() {
-            let p = Pos::new(x, 10 - k as i32, z);
-            w.set_ramp(p, BlockKind::Rock, Dir::ALL[(ways >> (2 * k)) & 3]);
-            w.set(p.up(), BlockKind::Air);
-        }
-        let bottom = Pos::new(5, 7, 6);
-        assert_eq!(find_path(&w, start, &[bottom]), None, "{ways}");
-        entered += usize::from(find_path(&w, start, &[top]).is_some());
-    }
-    assert!(entered > 0, "the top ramp is walked onto, some ways");
-}
-
-/// A spiral of `levels` ramps of `kind` from `start` (`OrderKind::spiral`), split into its ramps
-/// and its landings.
-fn spiral(start: Pos, kind: OrderKind, levels: i32) -> (Vec<(Pos, OrderKind)>, Vec<Pos>, Vec<Pos>) {
-    let steps = kind.spiral(start, levels).unwrap();
-    let (ramps, landings): (Vec<_>, Vec<_>) = steps.iter().partition(|(_, k)| k.ramp().is_some());
-    let blocks = |v: Vec<&(Pos, OrderKind)>| v.into_iter().map(|&(p, _)| p).collect::<Vec<_>>();
-    (steps.clone(), blocks(ramps), blocks(landings))
-}
-
-/// A spiral dug: every ramp a ramp rising the way it was ordered with its headroom clear (no
-/// later step filled it), every landing a floor, all on the 3 x 3 round `pillar`, left whole.
-fn assert_spiral_dug(sim: &Sim, steps: &[(Pos, OrderKind)], pillar: (i32, i32)) {
-    let w = sim.world();
-    for &(p, kind) in steps {
-        match kind.ramp() {
-            Some(rise) => {
-                assert_eq!(w.ramp(p), Some(rise), "{p:?}");
-                assert!(w.is_standable(p), "{p:?} has headroom");
-            }
-            None => assert!(w.is_floor(p), "{p:?} is a landing"),
-        }
-        let (dx, dz) = (p.x - pillar.0, p.z - pillar.1);
-        assert!(
-            dx.abs() <= 1 && dz.abs() <= 1 && (dx, dz) != (0, 0),
-            "{p:?}"
-        );
-        assert!(w.is_full(Pos::new(pillar.0, p.y, pillar.1)), "the pillar");
-    }
-}
-
-/// Eight levels of spiral stair down into solid rock from the surface, ordered in one go: a ramp
-/// down rising west on (5, 10, 5), then a landing and a ramp a quarter turn on, clockwise, one
-/// level lower each, round the pillar at (5, 6). Only the first ramp and its landing are in
-/// reach now; the stair takes the rest as the steps before them make them reachable. Dug, a dwarf
-/// walks from the floor at the top down every ramp and landing to the last ramp, and back up.
-#[test]
-fn a_spiral_down_is_ordered_whole_and_walked_from_top_to_bottom() {
-    let mut sim = Sim::with_world(1, rock_world(10), &[Pos::new(1, 11, 5)]);
-    let (steps, ramps, landings) = spiral(Pos::new(5, 10, 5), OrderKind::RampDown(Dir::MinusX), 8);
-    assert_eq!((ramps.len(), landings.len()), (8, 7));
-    assert_eq!(
-        (ramps.iter().map(|p| p.y)).collect::<Vec<_>>(),
-        [10, 9, 8, 7, 6, 5, 4, 3]
-    );
-    assert_eq!(
-        sim.check_order(steps[2].0, steps[2].1),
-        Err(DigError::NoRampSide)
-    );
-    let results = sim.order_stair(&steps);
-    assert_eq!(
-        tried(&results),
-        steps.iter().map(|&(p, _)| (p, Ok(()))).collect::<Vec<_>>()
-    );
-    let (low, _) = run_stair(&mut sim, 12000);
-    assert_spiral_dug(&sim, &steps, (5, 6));
-    assert_eq!(
-        low, 4,
-        "the dwarf carved the last ramp from the landing before it, one level up"
-    );
-    let (top, bottom) = (Pos::new(4, 11, 5), ramps[7]);
-    assert_eq!(walk(sim.world(), top, bottom), vec![MoveKind::RampDown; 15]);
-    assert_eq!(walk(sim.world(), bottom, top), vec![MoveKind::RampUp; 15]);
-}
-
-/// Eight levels of spiral stair up from a dwarf shut in one cell at level 1, deep in the rock, to
-/// the surface at level 9: a ramp up rising east on (5, 1, 5), then landings and ramps clockwise,
-/// one level higher each; the last ramp's high end is the surface. Dug, a dwarf walks from the
-/// cell at the bottom up onto the surface, and back down.
-#[test]
-fn a_spiral_up_climbs_from_deep_rock_to_the_surface() {
-    let mut w = rock_world(8);
-    let foot = Pos::new(4, 1, 5);
-    w.set(foot, BlockKind::Air);
-    let mut sim = Sim::with_world(1, w, &[foot]);
-    let (steps, ramps, _) = spiral(Pos::new(5, 1, 5), OrderKind::RampUp(Dir::PlusX), 8);
-    let results = sim.order_stair(&steps);
-    assert_eq!(
-        tried(&results),
-        steps.iter().map(|&(p, _)| (p, Ok(()))).collect::<Vec<_>>()
-    );
-    let (_, high) = run_stair(&mut sim, 12000);
-    assert_spiral_dug(&sim, &steps, (5, 6));
-    assert_eq!(ramps[7].y, 8);
-    assert_eq!(
-        high, 8,
-        "the dwarf carved the last ramp from the landing before it"
-    );
-    let top = Pos::new(4, 9, 5);
-    assert_eq!(walk(sim.world(), foot, top), vec![MoveKind::RampUp; 16]);
-    assert_eq!(walk(sim.world(), top, foot), vec![MoveKind::RampDown; 16]);
-}
-
-/// A spiral stops at its first step refused, ramp or landing, as a straight stair: the steps
-/// before it are ordered, none after it is tried. Open air the colony knows (a shaft from the
-/// surface where the second ramp goes), a tree over the first landing, the bottom of the world.
-#[test]
-fn a_spiral_stops_at_its_first_step_refused() {
-    let kind = OrderKind::RampDown(Dir::MinusX);
-    let mut open = rock_world(10);
-    for y in 8..=10 {
-        open.set(Pos::new(6, y, 6), BlockKind::Air);
-    }
-    let mut tree = rock_world(10);
-    tree.add_object(ObjectKind::Tree, Pos::new(6, 11, 5));
-    let cases = [
-        ("open air", open, 10, 2, DigError::NotSolid),
-        ("a tree", tree, 10, 1, DigError::UnderTree),
-        ("the bottom", rock_world(3), 3, 6, DigError::Undiggable),
-    ];
-    for (what, world, y, stop, reason) in cases {
-        let mut sim = Sim::with_world(1, world, &[Pos::new(1, y + 1, 5)]);
-        let (steps, _, _) = spiral(Pos::new(5, y, 5), kind, 8);
-        let results = sim.order_stair(&steps);
-        let expected: Vec<(Pos, Result<(), DigError>)> = (0..=stop)
-            .map(|i| (steps[i].0, if i == stop { Err(reason) } else { Ok(()) }))
-            .collect();
-        assert_eq!(tried(&results), expected, "{what}");
-        assert_eq!(sim.tasks().len(), stop, "{what}");
-    }
-}
-
 // --- drag previews (`Sim::check_area`, `Sim::check_stair`) --------------------------------------
 
 /// A drag's preview answers what releasing it orders: over random rectangles of each dig tool
@@ -879,7 +731,12 @@ fn drag_previews_answer_what_the_orders_give() {
                 0 => (0..2 + next(6))
                     .map(|i| (kind.stair_step(start, i).unwrap(), kind))
                     .collect(),
-                _ => kind.spiral(start, 2 + next(4)).unwrap(),
+                // A spiral on the same column, from the dwarf's level.
+                _ => {
+                    let up = matches!(kind, OrderKind::RampUp(_));
+                    let cell = Pos::new(start.x, d.y, start.z);
+                    spiral_steps(sim.world(), cell, 2 + next(4), up)
+                }
             };
             if !steps.iter().all(|&(p, _)| sim.world().in_bounds(p)) {
                 continue;
