@@ -374,6 +374,29 @@ impl TerrierView {
         mesh
     }
 
+    /// A queued ladder order's ghost (main.gd `_refresh_markers`): the ladder it carves in `block`
+    /// against `wall` (a unit vector), its level's rails and rungs as they will stand once dug
+    /// (`mesher::ladder_level`), in `material` (the ramp orders' wedge material: seen through the
+    /// block it is carved in, not through the terrain in front). Empty in level mode when the block
+    /// is above the shown level (cut away), or for another `wall`.
+    #[func]
+    fn ladder_ghost(
+        &self,
+        block: Vector3i,
+        wall: Vector3i,
+        material: Gd<Material>,
+    ) -> Gd<ArrayMesh> {
+        let wall = Dir::ALL.into_iter().find(|d| d.delta() == (wall.x, wall.z));
+        let above = self.level_mode && block.y > self.sim.bind().view_level();
+        match wall.filter(|_| !above) {
+            Some(d) => {
+                let data = mesher::ladder_level(Pos::new(block.x, block.y, block.z), d);
+                to_array_mesh(&data, &material).unwrap_or_else(ArrayMesh::new_gd)
+            }
+            None => ArrayMesh::new_gd(),
+        }
+    }
+
     /// First block under a ray (in level mode, the first one not cut away), with what the current
     /// tool would do there: `{hit, block: Vector3i, normal: Vector3i, kind, ramp, order_rise,
     /// dig_error}`. `ramp`: the direction the block rises towards if it is a ramp, as a unit
@@ -484,6 +507,7 @@ impl TerrierView {
                 .filter(|c| c[3] == 1.0)
                 .count() as i64;
             data.append(mesher::build_ramp_walls(world, level, area));
+            data.append(mesher::build_ladder_exits(world, level, area));
             data.append(mesher::build_open_above(world, level, area, open));
             let (node, built_caps, built) = &mut self.cap_tiles[i];
             match to_array_mesh(&data, &material) {

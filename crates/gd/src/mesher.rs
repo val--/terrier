@@ -3,13 +3,11 @@
 //! faces; a ramp has a square bottom, a square high side, two right-triangle sides and its slope.
 //! Also the caps of the 3D view's level cutaway (`build_caps`).
 
-use std::collections::BTreeSet;
-
 use terrier_sim::world::HORIZONTAL;
 use terrier_sim::{Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, Pos, Shape, World};
 
 use crate::cut_style::{CAP, RIM, Rim};
-use crate::palette::{RUNG_WOOD, TREE_BARK, block_color, jitter};
+use crate::palette::{LADDER_RAIL_WOOD, RUNG_WOOD, block_color, jitter};
 use crate::tiles::Area;
 
 #[derive(Debug, Default, PartialEq)]
@@ -83,26 +81,24 @@ const UP: usize = 2;
 const AO_STRENGTH: f64 = 0.48;
 
 /// A ladder block's cell is an open shaft (no face of its own, no cap) with a wooden ladder up
-/// it against one of its walls (`ladder_wall`, `add_ladder`): two rails, bark brown as the trees'
-/// trunks (`palette::TREE_BARK`), and `LADDER_RUNGS` paler rungs a level between them
-/// (`palette::RUNG_WOOD`), so the ladder's blocks make one ladder from its foot to its top, whose
-/// rails go on `LADDER_ABOVE` over the way out (its mouth reads from the surface). In blocks (1 m;
-/// the dwarf is 1.15 m tall, his hips 0.34 m up and his knees 0.19 m in the model's rest pose):
-/// the rails' middles `2 * LADDER_HALF_WIDTH` apart, about his shoulders' width, `LADDER_RAIL`
-/// across and deep, `LADDER_GAP` off the wall; rungs every 1/6 m, a step under his knee (closer
-/// would blur into stripes at the play zoom), `LADDER_RUNG` thick.
-const LADDER_HALF_WIDTH: f32 = 0.21;
-const LADDER_RAIL: [f32; 2] = [0.06, 0.07];
+/// it against its wall (the block's, `Shape::Ladder`, fixed when the ladder was ordered;
+/// `add_ladder`): two rails (`palette::LADDER_RAIL`) and `LADDER_RUNGS` paler rungs a level between
+/// them (`palette::RUNG_WOOD`), both lighter than dirt and warmer than rock so they read on either
+/// wall, so the ladder's blocks make one ladder from its foot to its top, whose rails go on
+/// `LADDER_ABOVE` over the way out (its mouth reads from the surface). In blocks (1 m; the dwarf
+/// is 1.15 m tall, his hips 0.34 m up and his knees 0.19 m in the model's rest pose): the rails'
+/// middles `2 * LADDER_HALF_WIDTH` apart, wider than his shoulders so they show on both sides of a
+/// climber seen from behind, `LADDER_RAIL` across and deep, `LADDER_GAP` off the wall; rungs every
+/// 1/6 m, a step under his knee (closer would blur into stripes at the play zoom), `LADDER_RUNG`
+/// thick. The dwarf's ladder clip (tools/blender/build_dwarf.py `LADDER`) is built on these.
+const LADDER_HALF_WIDTH: f32 = 0.3;
+const LADDER_RAIL: [f32; 2] = [0.08, 0.07];
 const LADDER_GAP: f32 = 0.04;
 pub const LADDER_RUNGS: i32 = 6;
-const LADDER_RUNG: f32 = 0.045;
+const LADDER_RUNG: f32 = 0.05;
 pub const LADDER_ABOVE: f32 = 0.45;
 /// How far the ladder's front (its rails' and rungs' face) stands out from its wall, in blocks.
 pub const LADDER_DEPTH: f32 = LADDER_GAP + LADDER_RAIL[1];
-/// The walls a ladder stands against, first to last when several hold it as well
-/// (`ladder_wall`): east and north first, the far sides of its shaft from the 3D view's starting
-/// camera (it looks from the south-west), so a ladder seen down its shaft from there is in sight.
-const LADDER_WALLS: [Dir; 4] = [Dir::PlusX, Dir::MinusZ, Dir::PlusZ, Dir::MinusX];
 /// Sides are a little darker than tops so block edges read whatever the sun angle.
 pub(crate) const SIDE_SHADE: f32 = 0.86;
 /// A ramp's faces darken towards its low end and lighten towards its high end: baked into the
@@ -130,7 +126,7 @@ fn cover(block: Block, n: [i32; 3]) -> Cover {
     match block.shape() {
         _ if block.kind() == BlockKind::Air => Cover::None,
         Shape::Cube => Cover::Full,
-        Shape::Ladder => Cover::None,
+        Shape::Ladder(_) => Cover::None,
         Shape::Ramp(d) => match dir_of(n) {
             None if n[1] == -1 => Cover::Full,
             None => Cover::None,
@@ -157,7 +153,7 @@ fn occludes(world: &World, cell: Pos, corner: [i32; 3]) -> bool {
     match block.shape() {
         _ if block.kind() == BlockKind::Air => false,
         Shape::Cube => true,
-        Shape::Ladder => false,
+        Shape::Ladder(_) => false,
         Shape::Ramp(d) => along(d, cell, corner) == 1,
     }
 }
@@ -253,54 +249,32 @@ pub fn ladder_span(world: &World, p: Pos) -> Option<(i32, i32)> {
     Some((low, high))
 }
 
-/// The wall the ladder of block `p` stands against, the same at each of its levels: the side of
-/// its shaft with a cube beside it on the most of its levels, ties in `LADDER_WALLS` order. Read
-/// from the world each time (nothing saved), so a room dug beside a ladder may move it to
-/// another wall (`ladder_chunks` remeshes it whole). `None` when `p` is no ladder block.
-pub fn ladder_wall(world: &World, p: Pos) -> Option<Dir> {
-    let (low, high) = ladder_span(world, p)?;
-    let held = |d: Dir| {
-        let (dx, dz) = d.delta();
-        (low..=high)
-            .filter(|&y| world.is_full(Pos::new(p.x + dx, y, p.z + dz)))
-            .count()
-    };
-    let mut best = (LADDER_WALLS[0], held(LADDER_WALLS[0]));
-    for d in LADDER_WALLS {
-        let n = held(d);
-        if n > best.1 {
-            best = (d, n);
-        }
-    }
-    Some(best.0)
+/// Which part of a ladder block's ladder `add_ladder_part` adds.
+#[derive(Clone, Copy, PartialEq)]
+enum LadderPart {
+    /// Its level: two rails from its floor to its top and the rungs between them.
+    Level,
+    /// Over the top block of a ladder, on the way out: the rails' ends, `LADDER_ABOVE` high.
+    OverTop,
 }
 
-/// The chunks to mesh again for the ladders a change of the blocks `changed` can reshape, beyond
-/// the chunks the sim names (the changed blocks' and those touching them): a ladder stands
-/// against the wall most of its levels hold (`ladder_wall`) and only its top's rails stick out,
-/// so a block changed in a ladder's column or beside it can move the whole ladder, whose blocks
-/// may lie in chunks the change does not touch.
-pub fn ladder_chunks(world: &World, changed: impl IntoIterator<Item = Pos>) -> BTreeSet<ChunkPos> {
-    let mut chunks = BTreeSet::new();
-    for p in changed {
-        let around = HORIZONTAL.iter().map(|&(dx, dz)| p.offset(dx, 0, dz));
-        for q in std::iter::once(p).chain(around) {
-            if let Some((low, high)) = ladder_span(world, q) {
-                chunks.extend((low..=high).map(|y| World::chunk_of(Pos::new(q.x, y, q.z))));
-            }
-        }
-    }
-    chunks
-}
-
-/// The ladder in the ladder block `p` (see `LADDER_RUNGS`): its two rails up the level and its
-/// rungs, against its wall (`ladder_wall`), and over its top block the rails' ends, on the level
-/// above (the way out). Only the faces the camera can see: no back against the wall, no bottom, a
-/// rung's ends in the rails.
+/// The ladder in the ladder block `p` (see `LADDER_RUNGS`): its level against its wall, and over
+/// its top block the rails' ends, on the level above (the way out).
 fn add_ladder(mesh: &mut MeshData, world: &World, p: Pos) {
-    let Some(wall) = ladder_wall(world, p) else {
+    let Some(wall) = world.ladder_wall(p) else {
         return;
     };
+    add_ladder_part(mesh, p, wall, LadderPart::Level, p.y);
+    if !world.is_ladder(p.up()) {
+        add_ladder_part(mesh, p, wall, LadderPart::OverTop, p.y + 1);
+    }
+}
+
+/// `part` of the ladder of block `p` against `wall`, its faces tagged with `level` (the level cut
+/// drops them above it, `MeshData::levels`). Only the faces the camera can see: a rail's back too
+/// (seen from behind when the ladder stands over the cut, `build_ladder_exits`), no bottom, a
+/// rung's ends in the rails.
+fn add_ladder_part(mesh: &mut MeshData, p: Pos, wall: Dir, part: LadderPart, level: i32) {
     let (dx, dz) = wall.delta();
     let (dx, dz) = (dx as f32, dz as f32);
     // `a` across the ladder from its middle, `b` out from the wall, `y` up.
@@ -309,65 +283,109 @@ fn add_ladder(mesh: &mut MeshData, world: &World, p: Pos) {
     let out = [-dx, 0.0, -dz];
     let across = [-dz, 0.0, dx];
     let shade = |c: [f32; 3], k: f32| [c[0] * k, c[1] * k, c[2] * k, 1.0];
-    let mut bar =
-        |[a0, a1]: [f32; 2], [b0, b1]: [f32; 2], [y0, y1]: [f32; 2], c, sides, top, level| {
-            let side = shade(c, SIDE_SHADE);
-            let front = [
-                at(a0, b1, y0),
-                at(a1, b1, y0),
+    let mut bar = |[a0, a1]: [f32; 2], [b0, b1]: [f32; 2], [y0, y1]: [f32; 2], c, rail, top| {
+        let side = shade(c, SIDE_SHADE);
+        let face = |b: f32| [at(a0, b, y0), at(a1, b, y0), at(a1, b, y1), at(a0, b, y1)];
+        push_polygon(mesh, &face(b1), out, &[side; 4], level);
+        if rail {
+            push_polygon(mesh, &face(b0), out.map(|v| -v), &[side; 4], level);
+            for (a, n) in [(a0, across.map(|v| -v)), (a1, across)] {
+                let face = [at(a, b0, y0), at(a, b1, y0), at(a, b1, y1), at(a, b0, y1)];
+                push_polygon(mesh, &face, n, &[side; 4], level);
+            }
+        }
+        if top {
+            let face = [
+                at(a0, b0, y1),
+                at(a1, b0, y1),
                 at(a1, b1, y1),
                 at(a0, b1, y1),
             ];
-            push_polygon(mesh, &front, out, &[side; 4], level);
-            if sides {
-                for (a, n) in [(a0, across.map(|v| -v)), (a1, across)] {
-                    let face = [at(a, b0, y0), at(a, b1, y0), at(a, b1, y1), at(a, b0, y1)];
-                    push_polygon(mesh, &face, n, &[side; 4], level);
-                }
-            }
-            if top {
-                let face = [
-                    at(a0, b0, y1),
-                    at(a1, b0, y1),
-                    at(a1, b1, y1),
-                    at(a0, b1, y1),
-                ];
-                push_polygon(mesh, &face, [0.0, 1.0, 0.0], &[shade(c, 1.0); 4], level);
-            }
-        };
+            push_polygon(mesh, &face, [0.0, 1.0, 0.0], &[shade(c, 1.0); 4], level);
+        }
+    };
     let y = p.y as f32;
-    let top = !world.is_ladder(p.up());
-    let (rail_b, rung_b) = (
-        [LADDER_GAP, LADDER_DEPTH],
-        [
-            LADDER_GAP + (LADDER_RAIL[1] - LADDER_RUNG) / 2.0,
-            LADDER_GAP + (LADDER_RAIL[1] + LADDER_RUNG) / 2.0,
-        ],
-    );
+    let rail_b = [LADDER_GAP, LADDER_DEPTH];
+    let rung_b = [
+        LADDER_GAP + (LADDER_RAIL[1] - LADDER_RUNG) / 2.0,
+        LADDER_GAP + (LADDER_RAIL[1] + LADDER_RUNG) / 2.0,
+    ];
+    let rails = match part {
+        LadderPart::Level => [y, y + 1.0],
+        LadderPart::OverTop => [y + 1.0, y + 1.0 + LADDER_ABOVE],
+    };
     for s in [-1.0, 1.0] {
         let a = [
             s * LADDER_HALF_WIDTH - LADDER_RAIL[0] / 2.0,
             s * LADDER_HALF_WIDTH + LADDER_RAIL[0] / 2.0,
         ];
-        bar(a, rail_b, [y, y + 1.0], TREE_BARK, true, false, p.y);
-        if top {
-            bar(
-                a,
-                rail_b,
-                [y + 1.0, y + 1.0 + LADDER_ABOVE],
-                TREE_BARK,
-                true,
-                true,
-                p.y + 1,
-            );
+        bar(
+            a,
+            rail_b,
+            rails,
+            LADDER_RAIL_WOOD,
+            true,
+            part == LadderPart::OverTop,
+        );
+    }
+    if part == LadderPart::Level {
+        let inner = LADDER_HALF_WIDTH - LADDER_RAIL[0] / 2.0;
+        for k in 0..LADDER_RUNGS {
+            let mid = y + (k as f32 + 0.5) / LADDER_RUNGS as f32;
+            let ys = [mid - LADDER_RUNG / 2.0, mid + LADDER_RUNG / 2.0];
+            bar([-inner, inner], rung_b, ys, RUNG_WOOD, false, true);
         }
     }
-    let inner = LADDER_HALF_WIDTH - LADDER_RAIL[0] / 2.0;
-    for k in 0..LADDER_RUNGS {
-        let mid = y + (k as f32 + 0.5) / LADDER_RUNGS as f32;
-        let ys = [mid - LADDER_RUNG / 2.0, mid + LADDER_RUNG / 2.0];
-        bar([-inner, inner], rung_b, ys, RUNG_WOOD, false, true, p.y);
+}
+
+/// The ladder a ladder order carves in block `p` against `wall`, its level only (rails and rungs),
+/// as the chunk mesh will show it once dug: the 3D view's ghost of the order
+/// (`TerrierView::ladder_ghost`).
+pub fn ladder_level(p: Pos, wall: Dir) -> MeshData {
+    let mut mesh = MeshData::default();
+    add_ladder_part(&mut mesh, p, wall, LadderPart::Level, p.y);
+    mesh
+}
+
+/// What the level cutaway at `level` shows of its ladders, drawn with the caps: each ladder going
+/// up out of the level stands whole over the cut, as the level's own ramps do (`build_caps`), so
+/// a dwarf climbing out, drawn whole until his feet pass the cut, is seen on it: the ladder block
+/// over a ladder block of the level, its level (rails and rungs), or over the ladder's top, the
+/// rails' ends (`LadderPart::OverTop`). And the mouth of a ladder whose top is one level down (its
+/// way out, an open cell of the level) gets the contour (`cut_style::RIM`, alpha 0, just over the
+/// floor) on the floor cells beside it, as a shaft has on the caps round it on the levels below.
+/// Over the columns of `area`.
+pub fn build_ladder_exits(world: &World, level: i32, area: Area) -> MeshData {
+    let mut mesh = MeshData::default();
+    for (x, z) in area.columns() {
+        let p = Pos::new(x, level, z);
+        if let Some(wall) = world.ladder_wall(p) {
+            match world.ladder_wall(p.up()) {
+                Some(up) => add_ladder_part(&mut mesh, p.up(), up, LadderPart::Level, level),
+                None => add_ladder_part(&mut mesh, p, wall, LadderPart::OverTop, level),
+            }
+        } else if world.is_ladder(p.down()) && !world.get(p).is_solid() {
+            let w = RIM.width;
+            let color = [RIM.color[0], RIM.color[1], RIM.color[2], 0.0];
+            let y = level as f32 + RIM_LIFT;
+            let (x0, z0, x1, z1) = (x as f32, z as f32, x as f32 + 1.0, z as f32 + 1.0);
+            for d in Dir::ALL {
+                let (dx, dz) = d.delta();
+                let n = p.offset(dx, 0, dz);
+                if world.get(n).is_solid() || !world.is_full(n.down()) {
+                    continue; // a wall there has its cap's contour; a drop, no floor to draw on
+                }
+                let (lo, hi) = match d {
+                    Dir::PlusX => ([x1, z0 - w], [x1 + w, z1 + w]),
+                    Dir::MinusX => ([x0 - w, z0 - w], [x0, z1 + w]),
+                    Dir::PlusZ => ([x0 - w, z1], [x1 + w, z1 + w]),
+                    Dir::MinusZ => ([x0 - w, z0 - w], [x1 + w, z0]),
+                };
+                push_flat(&mut mesh, lo, hi, y, color, level);
+            }
+        }
     }
+    mesh
 }
 
 /// One side of block `p` (a square, or for a ramp's side the triangle under its slope).
@@ -1084,79 +1102,40 @@ mod tests {
         w
     }
 
-    /// The ladder `ys` of rock ladder blocks on a cube at (3, ys[0] - 1, 3), with `cubes` round it.
-    fn ladder_world(ys: std::ops::RangeInclusive<i32>, cubes: &[Pos]) -> World {
+    /// The ladder `ys` of rock ladder blocks against `wall` on a cube at (3, ys[0] - 1, 3), with
+    /// `cubes` round it.
+    fn ladder_world(ys: std::ops::RangeInclusive<i32>, wall: Dir, cubes: &[Pos]) -> World {
         let mut w = world_with(&[Pos::new(3, *ys.start() - 1, 3)]);
         for &p in cubes {
             w.set(p, BlockKind::Rock);
         }
         for y in ys {
-            w.set_ladder(Pos::new(3, y, 3), BlockKind::Rock);
+            w.set_ladder(Pos::new(3, y, 3), BlockKind::Rock, wall);
         }
         w
     }
 
-    #[test]
-    fn a_ladder_stands_against_the_wall_most_of_its_levels_hold() {
-        let beside = |d: Dir, ys: &[i32]| -> Vec<Pos> {
-            let (dx, dz) = d.delta();
-            ys.iter().map(|&y| Pos::new(3 + dx, y, 3 + dz)).collect()
-        };
-        // No wall: the first of LADDER_WALLS.
-        let w = ladder_world(3..=5, &[]);
-        assert_eq!(ladder_span(&w, Pos::new(3, 4, 3)), Some((3, 5)));
-        assert_eq!(ladder_wall(&w, Pos::new(3, 4, 3)), Some(Dir::PlusX));
-        assert_eq!(
-            ladder_wall(&w, Pos::new(3, 6, 3)),
-            None,
-            "over its top: no ladder block"
-        );
-        // West held on all three levels, east on two: west, the same at every level.
-        let cubes = [beside(Dir::MinusX, &[3, 4, 5]), beside(Dir::PlusX, &[4, 5])].concat();
-        let w = ladder_world(3..=5, &cubes);
-        for y in 3..=5 {
-            assert_eq!(
-                ladder_wall(&w, Pos::new(3, y, 3)),
-                Some(Dir::MinusX),
-                "level {y}"
-            );
-        }
-        // A tie: in LADDER_WALLS order (north before south and west).
-        let cubes = [
-            beside(Dir::MinusX, &[3, 4, 5]),
-            beside(Dir::PlusZ, &[3, 4, 5]),
-            beside(Dir::MinusZ, &[3, 4, 5]),
-        ]
-        .concat();
-        assert_eq!(
-            ladder_wall(&ladder_world(3..=5, &cubes), Pos::new(3, 3, 3)),
-            Some(Dir::MinusZ)
-        );
+    /// The positions of `m`'s vertices tagged `level` in either colour of `wood` (lit, shaded).
+    fn wood_at(m: &MeshData, wood: [f32; 3], level: i32) -> Vec<[f32; 3]> {
+        let of = [wood, wood.map(|v| v * SIDE_SHADE)];
+        (m.positions.iter().zip(&m.colors).zip(&m.levels))
+            .filter(|((_, c), l)| **l == level as f32 && of.iter().any(|o| c[..3] == o[..]))
+            .map(|((p, _), _)| *p)
+            .collect()
     }
 
     #[test]
     fn a_ladder_has_two_rails_and_its_rungs_against_its_wall_and_sticks_out_over_its_top() {
-        // South held on both levels: the ladder on the cell's south side (z 4).
-        let cubes = [Pos::new(3, 3, 4), Pos::new(3, 4, 4)];
-        let w = ladder_world(3..=4, &cubes);
+        // Against its south side (z 4), whatever stands round it: its block's wall.
+        let cubes = [Pos::new(4, 3, 3), Pos::new(4, 4, 3)];
+        let w = ladder_world(3..=4, Dir::PlusZ, &cubes);
         let m = build_chunk(&w, World::chunk_of(Pos::new(3, 3, 3)));
-        let wood = |c: [f32; 3]| [c, c.map(|v| v * SIDE_SHADE)];
-        let (rails, rungs) = (wood(TREE_BARK), wood(RUNG_WOOD));
-        let parts = |of: [[f32; 3]; 2], level: i32| -> Vec<[f32; 3]> {
-            (m.positions.iter().zip(&m.colors).zip(&m.levels))
-                .filter(|((_, c), l)| **l == level as f32 && of.iter().any(|o| c[..3] == o[..]))
-                .map(|((p, _), _)| *p)
-                .collect()
-        };
         for y in [3, 4] {
-            // Each rung's front and top; each rail's front and two sides.
-            assert_eq!(
-                parts(rungs, y).len(),
-                LADDER_RUNGS as usize * 8,
-                "level {y}"
-            );
-            assert_eq!(parts(rails, y).len(), 2 * 3 * 4, "level {y}");
-            for p in [parts(rungs, y), parts(rails, y)].concat() {
+            // Each rung's front and top; each rail's front, back and two sides.
+            let (rungs, rails) = (wood_at(&m, RUNG_WOOD, y), wood_at(&m, LADDER_RAIL_WOOD, y));
+            assert_eq!(rungs.len(), LADDER_RUNGS as usize * 8, "level {y}");
+            assert_eq!(rails.len(), 2 * 4 * 4, "level {y}");
+            for p in [rungs, rails].concat() {
                 assert!(
                     p[2] >= 4.0 - LADDER_DEPTH - 1e-5 && p[2] <= 4.0,
                     "{p:?} off its wall"
@@ -1165,32 +1144,57 @@ mod tests {
             }
         }
         // Over the top block (4), the rails go on, on the level above (the way out), with tops.
-        let above = parts(rails, 5);
-        assert_eq!(above.len(), 2 * 4 * 4);
+        let above = wood_at(&m, LADDER_RAIL_WOOD, 5);
+        assert_eq!(above.len(), 2 * 5 * 4);
         let high = above.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
         assert_eq!(high, 5.0 + LADDER_ABOVE);
-        assert!(parts(rungs, 5).is_empty());
+        assert!(wood_at(&m, RUNG_WOOD, 5).is_empty());
         // The cube under it, the two beside it (their faces into the shaft), and the ladder.
-        let ladder = 2 * (LADDER_RUNGS as usize * 8 + 24) + 32;
+        let ladder = 2 * (LADDER_RUNGS as usize * 8 + 32) + 40;
         assert_eq!(m.positions.len() - ladder, (6 + 5 + 5) * 4);
     }
 
+    /// The level cut shows the ladder going up out of its level whole over the cut: the next
+    /// level's ladder over a ladder block of the level, the rails' ends over its top; none over a
+    /// level with no ladder block. The mouth (the open cell over its top) gets the contour on the
+    /// floor beside it, where there is floor.
     #[test]
-    fn a_change_beside_a_ladder_remeshes_all_of_it() {
-        // A ladder from level 14 to 18, in a world two chunks high: chunks y 0 and 1.
-        let mut w = World::new(Pos::new(16, 32, 16));
-        w.set(Pos::new(3, 13, 3), BlockKind::Rock);
-        for y in 14..=18 {
-            w.set_ladder(Pos::new(3, y, 3), BlockKind::Rock);
+    fn the_cut_shows_a_ladder_going_up_out_of_its_level_and_outlines_its_mouth() {
+        let mut w = ladder_world(3..=4, Dir::PlusX, &[]);
+        // Floor round the mouth (3, 5, 3) but on its west side.
+        for (x, z) in [(4, 3), (3, 2), (3, 4)] {
+            w.set(Pos::new(x, 4, z), BlockKind::Rock);
         }
-        let both = BTreeSet::from([
-            World::chunk_of(Pos::new(3, 14, 3)),
-            World::chunk_of(Pos::new(3, 18, 3)),
-        ]);
-        assert_eq!(both.len(), 2);
-        assert_eq!(ladder_chunks(&w, [Pos::new(4, 17, 3)]), both);
-        assert_eq!(ladder_chunks(&w, [Pos::new(3, 14, 3)]), both);
-        assert!(ladder_chunks(&w, [Pos::new(5, 17, 3), Pos::new(4, 17, 4)]).is_empty());
+        let all = Area::whole(w.size());
+        let at3 = build_ladder_exits(&w, 3, all);
+        assert_eq!(wood_at(&at3, RUNG_WOOD, 3).len(), LADDER_RUNGS as usize * 8);
+        let (lo, hi) = at3
+            .positions
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), p| {
+                (lo.min(p[1]), hi.max(p[1]))
+            });
+        assert_eq!((lo, hi), (4.0, 5.0), "the level over the cut at 3");
+        let at4 = build_ladder_exits(&w, 4, all);
+        let rails = wood_at(&at4, LADDER_RAIL_WOOD, 4);
+        assert_eq!(rails.len(), 2 * 5 * 4, "the rails' ends over its top");
+        assert!(
+            rails
+                .iter()
+                .all(|p| p[1] >= 5.0 && p[1] <= 5.0 + LADDER_ABOVE)
+        );
+        let at5 = build_ladder_exits(&w, 5, all);
+        assert!(
+            at5.colors.iter().all(|c| c[3] == 0.0),
+            "no wood over its mouth"
+        );
+        assert_eq!(
+            at5.positions.len(),
+            3 * 4,
+            "a strip on each side with floor"
+        );
+        assert!(at5.positions.iter().all(|p| p[1] == 5.0 + RIM_LIFT));
+        assert!(build_ladder_exits(&w, 2, all).positions.is_empty());
     }
 
     #[test]
@@ -1202,7 +1206,7 @@ mod tests {
             .collect();
         let rims = |m: &MeshData| m.colors.iter().filter(|c| c[3] == 0.0).count();
         let ladder = build_caps(
-            &ladder_world(3..=3, &ring),
+            &ladder_world(3..=3, Dir::PlusX, &ring),
             3,
             Area::whole(Pos::new(16, 16, 16)),
         );

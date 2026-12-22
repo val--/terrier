@@ -14,7 +14,8 @@ the base's 04-retarget/model.glb (left untouched), then:
 3. adds `dig`, a hand-keyed pickaxe strike lasting one sim hit interval and looping;
 4. adds `climb_up` and `climb_down`, hand-keyed one-block climbs lasting the sim's climb moves,
    posed by two-bone IK on hand and foot targets around a ledge (see `make_climb`), and the
-   ramp walk cycles; on a base with open hands, the right hand's fingers wrap the pickaxe's
+   ramp walk cycles, and on a base with `ladder`, `ladder`, a loop of climbing the game's ladder
+   hand over hand (see `ladder_keys`); on a base with open hands, the right hand's fingers wrap the pickaxe's
    handle through `dig` (see `wrap_curls`) and the hands close on the ledge in `climb_up` (see
    `finger_curls`);
 5. on a base with `carry`, adds `carry_stone` and `carry_log`, held right-arm poses for haulers
@@ -22,9 +23,9 @@ the base's 04-retarget/model.glb (left untouched), then:
    `Carry_Stone` and `Carry_Log` the items hang on, carried by that fist (see
    `make_carries`);
 6. exports one GLB with the clips `idle`, `walk`, `dig`, `climb_up`, `climb_down`, `ramp_up`,
-   `ramp_down` (and the carries), and writes the clips JSON: the dig clip's length and impact time, the walk
-   clip's ground speed (measured from its feet), and each climb's length, root path and planted
-   frames.
+   `ramp_down` (and `ladder` and the carries where built), and writes the clips JSON: the dig clip's length and impact time, the walk
+   clip's ground speed (measured from its feet), each climb's length, root path and planted
+   frames, and any ladder loop's length, rise, distance from the ladder and planted frames.
 """
 
 import json
@@ -915,8 +916,9 @@ def base_poles(base):
 
 def climb_pose(arm, base, order, c, curls=None):
     """Armature-space matrices of every bone for one frame of a climb, from the evaluated
-    channels `c`: hips offset and lean, spine and head pitch, hand and foot targets with their
-    poles, toe pitch, and on a base with `curls` the hands' grip. In the world of the climb (the
+    channels `c`: hips offset and lean, spine and head pitch (and, when given, the spine's
+    `twist` about the vertical), hand and foot targets with their poles, toe pitch, and on a base
+    with `curls` the hands' grip. In the world of the climb (the
     ledge fixed), not yet in place."""
     new, aim_at, short = {}, {}, {}
     grips = {s: c["grip_" + s] for s in "LR" if "grip_" + s in c} if curls else None
@@ -937,6 +939,8 @@ def climb_pose(arm, base, order, c, curls=None):
             m = _rotate_at(m, head, Quaternion(LEFT, math.radians(c["lean"])))
         elif name in SPINE:
             m = _rotate_at(m, head, Quaternion(LEFT, math.radians(c["spine"] / len(SPINE))))
+            if "twist" in c:  # only the ladder loop turns the shoulders (left forward when > 0)
+                m = _rotate_at(m, head, Quaternion(UP, math.radians(c["twist"] / len(SPINE))))
         elif name == "Head":
             m = _rotate_at(m, head, Quaternion(LEFT, math.radians(c["head"])))
         elif name in CHAINS:
@@ -1207,6 +1211,201 @@ def _finish_keys(keys, base, p):
     return keys
 
 
+# --- Ladder clip ------------------------------------------------------------------------------------
+
+# One loop of climbing a ladder, hand over hand: the left hand moves with the right foot, then the
+# right hand with the left foot, each two rungs a loop. In place: the view moves the dwarf up the
+# ladder with the sim and puts the loop where his height says (`LADDER_LOOP_M` of height a loop,
+# frame 0 with his feet's height on a level's floor), so going down plays it backwards, and his
+# planted feet are on the game's rungs. The ladder as crates/gd/src/mesher.rs draws it, in metres:
+# rungs every 1/6 m (LADDER_RUNGS), the first 1/12 m up, LADDER_RUNG thick, their front 0.01 behind
+# the ladder's front (in the middle of the rails' depth), rails' middles 0.3 out from the ladder's
+# middle (LADDER_HALF_WIDTH), LADDER_RAIL across and deep, LADDER_GAP off the wall.
+LADDER_FRAMES = 24
+LADDER_LOOP_M = 1 / 3
+LADDER_RUNG_M = 1 / 6
+LADDER_RUNG_THICK_M = 0.05
+LADDER_RUNG_BEHIND_M = 0.01
+LADDER_RAIL_M = 0.3
+LADDER_RAIL_SIZE_M = (0.08, 0.07)
+LADDER_GAP_M = 0.04
+# From his feet to the ladder's front, along his facing: dwarf_view.gd draws him LADDER_REACH from
+# his cell's middle towards the wall, whose ladder's front is 0.39 out of the middle (mesher.rs
+# LADDER_DEPTH: 0.5 less LADDER_GAP_M and the rails' depth), and asserts the two add up. Set so his belly just touches the rungs and his
+# straight arms reach the rails (this dwarf has no elbows to bend: shoulder to fist is 0.32 model
+# units, and his belly is 0.33 in front of his shoulders, so the fists hold the rails' front
+# about level with the shoulders, a little above and below).
+LADDER_FRONT_M = 0.25
+# His fists' centres in front of the rails' front, model units: the fist holds the rail's face.
+LADDER_FIST_OUT = 0.012
+# How high over his shoulder a fist catches the rail, model units: it slides down with the rail
+# while planted, half a loop, to just over the shoulder. As high as his straight arms reach it.
+LADDER_FIST_TOP = 0.15
+
+
+def ladder_keys(arm):
+    """`keys_of` for the ladder loop (see LADDER_FRAMES). His body is moved onto the ladder's
+    middle (idle stands 0.086 to the left), raised so his feet reach the rungs, leaning in a
+    little, head up. Each foot is planted for half the loop, its ball on a rung, sliding down in
+    the clip as fast as the view moves him up, then swings up two rungs, out from the ladder and
+    back in. Each fist is planted on a rail for half the loop and swings up the other half with
+    the arm straight (on the sphere of the arm's length round the shoulder, out from the ladder
+    on the way); the hips sway towards and away from the ladder so the planted fist stays exactly
+    one arm's length from its shoulder."""
+    def keys_of(base, b):
+        n = LADDER_FRAMES
+        order = bone_order(arm)
+        p = _carried(base)
+        rise = LADDER_LOOP_M * b  # model units a loop
+        front = LADDER_FRONT_M * b
+        tread = (LADDER_RUNG_M / 2 + LADDER_RUNG_THICK_M / 2) * b  # rung 0's top over a level's floor
+        rung = LADDER_RUNG_M * b
+        centre = -p["Hip"].y
+        hz = 0.04  # body raised: the lower foot is on rung 0 or 1, never on the floor
+        lean, spine, head = -2.0, 6.0, -20.0
+        # Feet: the toes on the rung, the ball of the foot (the toe joint) just short of its front
+        # (his legs are short: the ankle as near the body as that allows).
+        ball = base["L_ToeBase"].translation.x - base["L_Foot"].translation.x
+        ankle_x = front + LADDER_RUNG_BEHIND_M * b - ball - 0.015
+        foot_y = 0.085
+        z_left = tread + rung  # the left foot's plant on rung 1 at frame 0, the root on a floor
+
+        def foot_at(t, start):
+            """(x, z, toe pitch) of a foot planted at `start` (loop fraction) for half the loop
+            at z_left, model units over his root."""
+            s = (t - start) % 1.0
+            if s <= 0.5:
+                return ankle_x, z_left - rise * s, 0.0
+            u = (s - 0.5) / 0.5
+            ease = u * u * u * (u * (6 * u - 15) + 10)
+            z = z_left - rise / 2 + (rise / 2) * ease
+            return ankle_x - 0.06 * math.sin(math.pi * u), z + 0.03 * math.sin(math.pi * u), \
+                -12.0 * math.sin(math.pi * u)
+
+        keys = {k: [] for k in ("hips", "lean", "spine", "twist", "head", "foot_L", "foot_R", "toe_L",
+                                "toe_R", "hand_L", "hand_R")}
+        hips_at = []
+        for f in range(n + 1):
+            t = f / n
+            # The left foot is planted the first half: weight over it, then the right.
+            sway_y = 0.01 * math.cos(2 * math.pi * t)
+            hips_at.append(Vector((-0.02, centre + sway_y, hz + 0.008 * math.cos(4 * math.pi * t))))
+        reach = {}
+        for s, (mid, end) in (("L", ("L_Forearm", "L_Fist")), ("R", ("R_Forearm", RIGHT_HOLD))):
+            root = s + "_Upperarm"
+            reach[s] = ((base[mid].translation - base[root].translation).length
+                        + (base[end].translation - base[mid].translation).length) - 0.0005
+        fist_x = front - LADDER_FIST_OUT
+        rail = {"L": LADDER_RAIL_M * b, "R": -LADDER_RAIL_M * b}
+        # The right fist is planted the first half (with the left foot), the left the second.
+        plant = {"R": 0.0, "L": 0.5}
+        poles = base_poles(base)
+
+        def shoulders_at(f, twist):
+            """Both shoulders at frame `f` with the spine turned `twist` degrees, before the hips'
+            sway towards the ladder."""
+            c = dict(poles, hips=hips_at[f], lean=lean, spine=spine, head=head, twist=twist,
+                     toe_L=0.0, toe_R=0.0, hand_L=p["L_Fist"], hand_R=p[RIGHT_HOLD],
+                     foot_L=p["L_Foot"], foot_R=p["R_Foot"])
+            world, _ = climb_pose(arm, base, order, c)
+            return {s: world[s + "_Upperarm"].translation.copy() for s in "LR"}
+
+        top = {s: shoulders_at(0, 0.0)[s].z + LADDER_FIST_TOP for s in "LR"}
+
+        def planted_fist(s, t):
+            """The planted fist's height at loop fraction `t` (within its half), model units."""
+            return top[s] - rise * ((t - plant[s]) % 1.0)
+
+        def away(s, sh, t):
+            """How far the shoulder `sh` must be from the rail's front plane for the fist planted
+            at `t` to be one straight arm from it."""
+            dy, dz = rail[s] - sh.y, planted_fist(s, t) - sh.z
+            return math.sqrt(reach[s] ** 2 - dy * dy - dz * dz)
+
+        # The fist catching high needs the shoulder nearer the ladder than the one letting go low:
+        # the shoulders turn (spine twist, a cosine over the loop) so that at each hand-over (frames
+        # 0 and n / 2) both fists are one arm from their shoulders, the hips swaying in and out
+        # between.
+        def hand_over(f):
+            """The twist at frame `f` that puts both shoulders as far from the ladder as their
+            fists need, by bisection."""
+            def mismatch(twist):
+                sh = shoulders_at(f, twist)
+                return sum(sign * (away(s, sh[s], f / n) + sh[s].x) for s, sign in (("R", 1), ("L", -1)))
+            lo, hi = -30.0, 30.0
+            for _ in range(40):
+                mid = (lo + hi) / 2
+                if (mismatch(lo) > 0) == (mismatch(mid) > 0):
+                    lo = mid
+                else:
+                    hi = mid
+            return (lo + hi) / 2
+        t0, t1 = hand_over(0), hand_over(n // 2)
+        twists = [(t0 + t1) / 2 + (t0 - t1) / 2 * math.cos(2 * math.pi * f / n) for f in range(n + 1)]
+        shoulders = [shoulders_at(f, twists[f]) for f in range(n + 1)]
+        dx = []
+        for f in range(n + 1):
+            t = f / n
+            s = "R" if t < 0.5 or f == n else "L"
+            sh = shoulders[f][s]
+            dx.append(fist_x - away(s, sh, t) - sh.x)
+        for f in range(n + 1):
+            t = f / n
+            hips = hips_at[f] + Vector((dx[f], 0, 0))
+            keys["hips"].append((f, tuple(hips)))
+            keys["lean"].append((f, lean))
+            keys["spine"].append((f, spine))
+            keys["twist"].append((f, twists[f]))
+            keys["head"].append((f, head))
+            for s, sign, start in (("L", 1, 0.0), ("R", -1, 0.5)):
+                x, z, toe = foot_at(t, start)
+                bone = s + "_Foot"
+                # Offsets from the base ankle (`_finish_keys`); the ankle over the sole as at rest.
+                keys["foot_" + s].append((f, (x - base[bone].translation.x,
+                                              sign * foot_y - base[bone].translation.y, z)))
+                keys["toe_" + s].append((f, toe))
+            for s in "LR":
+                sh = shoulders[f][s] + Vector((dx[f], 0, 0))
+                u = (t - plant[s]) % 1.0
+                if u <= 0.5:
+                    target = Vector((fist_x, rail[s], planted_fist(s, t)))
+                else:
+                    # Swing: from the release (u = 0.5) to the catch (u = 1), straight arm.
+                    a = Vector((fist_x, rail[s], top[s] - rise / 2)) - sh
+                    a_end = Vector((fist_x, rail[s], top[s])) - sh
+                    w = (u - 0.5) / 0.5
+                    ease = w * w * (3 - 2 * w)
+                    d = a.normalized().slerp(a_end.normalized(), ease)
+                    d.x -= 0.6 * math.sin(math.pi * w)  # out from the ladder and up, over the head
+                    d.normalize()
+                    target = sh + d * reach[s]
+                keys["hand_" + s].append((f, tuple(target)))
+        keys["elbow_L"] = keys["elbow_R"] = [(0, None), (n, None)]  # straight arms: no bend
+        return _finish_keys(keys, base, p)
+    return keys_of
+
+
+def ladder_boxes(b, front, root_z):
+    """The game's ladder (LADDER_*) round a dwarf on it whose feet are at `root_z`
+    model units over a level's floor, in his model space (his feet at the origin, facing +X): its
+    two rails, its rungs from a level under him to one over, and the wall behind, as (lo, hi)
+    boxes, model units."""
+    rail, rung, thick = LADDER_RAIL_M * b, LADDER_RUNG_M * b, LADDER_RUNG_THICK_M * b
+    behind = LADDER_RUNG_BEHIND_M * b
+    half, depth = LADDER_RAIL_SIZE_M[0] / 2 * b, LADDER_RAIL_SIZE_M[1] * b
+    boxes = []
+    for s in (-1, 1):
+        lo, hi = sorted((s * (rail - half), s * (rail + half)))
+        boxes.append(("rail", Vector((front, lo, -2 * b)), Vector((front + depth, hi, 2 * b))))
+    first = -int(1.0 / LADDER_RUNG_M) - 1
+    for k in range(first, 2 * int(1.0 / LADDER_RUNG_M) + 1):
+        mid = (k + 0.5) * rung - root_z
+        boxes.append(("rung", Vector((front + behind, -(rail - half), mid - thick / 2)),
+                      Vector((front + behind + thick, rail - half, mid + thick / 2))))
+    boxes.append(("wall", Vector((front + depth + LADDER_GAP_M * b, -b, -2 * b)), Vector((2 * b, b, 2 * b))))
+    return boxes
+
+
 def planted(keys_of, base, block, frames):
     """Frame ranges where each hand or foot target holds still (equal consecutive keys)."""
     keys = keys_of(base, block)
@@ -1395,8 +1594,7 @@ def main():
         make_climb(arm, name, RAMP_UP_FRAMES if up else RAMP_DOWN_FRAMES, _ramp_cycle(up),
                    root_motion=False)
         ramps[name] = {"ground_speed_heights_per_second": round(walk_ground_speed(arm, name), 4)}
-    make_carries(arm)
-    export(arm, {
+    clips = {
         "_about": BASE["clips_about"],
         "height_m": DWARF_HEIGHT_M,
         "dig": {"length": DIG_FRAMES / FPS, "impact": IMPACT_FRAME / FPS},
@@ -1405,6 +1603,26 @@ def main():
         "climb_down": climbs["climb_down"],
         "ramp_up": ramps["ramp_up"],
         "ramp_down": ramps["ramp_down"],
+    }
+    if BASE["ladder"]:
+        make_climb(arm, "ladder", LADDER_FRAMES, ladder_keys(arm), root_motion=False)
+        half = LADDER_FRAMES // 2
+        clips["ladder"] = {
+            "length": LADDER_FRAMES / FPS,
+            "fps": FPS,
+            "loop_rise_m": LADDER_LOOP_M,
+            "front_m": LADDER_FRONT_M,
+            "planted": {"foot_L": [[0, half]], "hand_R": [[0, half]],
+                        "foot_R": [[half, LADDER_FRAMES]], "hand_L": [[half, LADDER_FRAMES]]},
+        }
+        clips["_ladder_about"] = (
+            "ladder: one loop of climbing a ladder, in place; loop_rise_m: his height "
+            "gained a loop (frame 0 with his feet's height on a level's floor); front_m: "
+            "from his feet to the ladder's front; planted: frame spans where a fist or "
+            "foot stays put while he rises loop_rise_m a loop.")
+    make_carries(arm)
+    export(arm, {
+        **clips,
         "_climb_about": "root: per frame, the dwarf's offset from the start cell in blocks "
                         "(along its facing, up); planted: frame spans where a hand (hand_L, "
                         "hand_R: the fist) or foot target holds still.",

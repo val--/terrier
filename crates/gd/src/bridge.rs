@@ -160,9 +160,6 @@ impl TerrierSim {
             }
             self.changed_chunks
                 .extend(report.changed_chunks.iter().copied());
-            let reshaped = (report.changed_blocks.iter().map(|c| c.pos))
-                .chain(report.revealed.iter().copied());
-            (self.changed_chunks).extend(mesher::ladder_chunks(self.sim.world(), reshaped));
             for event in &report.events {
                 if let Some(d) = event_dict(event, &self.sim, &report) {
                     out.push(&d);
@@ -317,7 +314,7 @@ impl TerrierSim {
         let (steps, tried) = self.ladder(cell, level, false);
         let carved = || {
             (steps.iter().zip(&tried))
-                .filter(|((_, k), (_, r))| *k == OrderKind::Ladder && r.is_ok())
+                .filter(|((_, k), (_, r))| k.is_ladder() && r.is_ok())
                 .map(|((p, _), _)| p.y)
         };
         let given: Array<Vector3i> = (tried.iter())
@@ -363,19 +360,26 @@ impl TerrierSim {
         self.sim.designated_blocks().map(to_v3i).collect()
     }
 
-    /// The same as `{block, rise, carve}`: `rise` is the direction of the ramp the block becomes
-    /// (`carve` true), or of the ramp it is if it is dug out, zero for a cube dug out.
+    /// The same as `{block, rise, carve, ladder}`: `rise` is the direction of the ramp the block
+    /// becomes (`carve` true), or of the ramp it is if it is dug out, zero for a cube dug out;
+    /// `ladder`, for a ladder level to carve, the wall its ladder will stand against (a unit
+    /// vector), else zero.
     #[func]
     fn order_marks(&self) -> Array<VarDictionary> {
         let world = self.sim.world();
+        let ladders: BTreeMap<Pos, Dir> = (self.sim.tasks().iter())
+            .filter_map(|t| Some((t.target, t.kind.ladder_wall()?)))
+            .collect();
         self.sim
             .designations()
             .map(|(p, carve)| {
                 let rise = carve.map_or_else(|| ramp_vector(world, p), dir_vector);
+                let ladder = ladders.get(&p).map_or(Vector3i::ZERO, |&d| dir_vector(d));
                 dict(&[
                     ("block", to_v3i(p).to_variant()),
                     ("rise", rise.to_variant()),
                     ("carve", carve.is_some().to_variant()),
+                    ("ladder", ladder.to_variant()),
                 ])
             })
             .collect()
@@ -1167,7 +1171,7 @@ impl TerrierSim {
                 (Some(t), _, _) if d.activity() == Activity::Digging => floor_centre(t) - v3(cur),
                 // On a ladder: at it.
                 (_, Some(m), _) if m.kind.is_ladder() => (ladder_move(&m))
-                    .and_then(|column| mesher::ladder_wall(world, column))
+                    .and_then(|column| world.ladder_wall(column))
                     .map_or(Vector3::ZERO, |d| dir_vector(d).to_vector3()),
                 // Along the move under way; standing, the last facing stays.
                 (_, Some(m), _) => {
@@ -1237,12 +1241,12 @@ fn ladder_move(m: &Movement) -> Option<Pos> {
 /// Where the 3D view draws a dwarf whose feet are at height `feet` in the column of the ladder
 /// block `column` (on a ladder move, `ladder_move`, or standing in its cell), against its ladder:
 /// the horizontal unit vector from the column's middle to the ladder's wall
-/// (`mesher::ladder_wall`), as long as how far on the ladder he is: 0 on its foot's floor and on
+/// (`World::ladder_wall`), as long as how far on the ladder he is: 0 on its foot's floor and on
 /// its top (the way out), 1 from `LADDER_STEP_ON` in, eased between, so he steps onto it and off
 /// it with no jump; zero when `column` is no ladder block.
 fn ladder_hold(world: &World, column: Pos, feet: f32) -> Vector3 {
     let (Some(wall), Some((low, high))) = (
-        mesher::ladder_wall(world, column),
+        world.ladder_wall(column),
         mesher::ladder_span(world, column),
     ) else {
         return Vector3::ZERO;
@@ -1388,7 +1392,7 @@ fn ladder_text<T>(
         return format!("Ladder · level {armed}: PgDn / PgUp to set the depth");
     }
     let given = (steps.iter().zip(tried))
-        .filter(|((_, k), (_, r))| *k == OrderKind::Ladder && r.is_ok())
+        .filter(|((_, k), (_, r))| k.is_ladder() && r.is_ok())
         .count() as i32;
     let reach = if up { armed + given } else { armed - given };
     let count = if given == levels {
@@ -1544,12 +1548,12 @@ mod tests {
     /// floor and on its top, where he steps on and off, with no jump between.
     #[test]
     fn a_climber_is_held_against_the_ladder_between_its_foot_and_its_top() {
-        // Ladder blocks 3 to 6 on a cube, the east cubes holding it: its top (the way out) is 7.
+        // Ladder blocks 3 to 6 on a cube, against its east wall: its top (the way out) is 7.
         let mut w = World::new(Pos::new(16, 16, 16));
         w.set(Pos::new(3, 2, 3), BlockKind::Rock);
         for y in 3..=6 {
             w.set(Pos::new(4, y, 3), BlockKind::Rock);
-            w.set_ladder(Pos::new(3, y, 3), BlockKind::Rock);
+            w.set_ladder(Pos::new(3, y, 3), BlockKind::Rock, Dir::PlusX);
         }
         let column = |y| Pos::new(3, y, 3);
         let on = |feet: f32| ladder_hold(&w, column(feet.floor().min(6.0) as i32), feet);

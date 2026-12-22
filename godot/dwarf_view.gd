@@ -16,12 +16,15 @@ extends Node3D
 ## slope, or the floor at either end), so no foot sinks into a ramp. A climb (a one-block step without a ramp) plays the
 ## climb_up or climb_down clip, placed by the sim's progress through the move like the dig clip
 ## below; the clip is in place and this node carries it along the clip's own root path (from
-## the clips file), so hands and feet stay where the clip plants them. A level up or down a
-## ladder plays the same clips, one a level, placed by the move's progress, but goes straight up
-## or down with the sim (TerrierSim.dwarf_position) against the ladder, facing it (the sim's
+## the clips file), so hands and feet stay where the clip plants them. On a ladder he goes
+## straight up or down with the sim (TerrierSim.dwarf_position) against it, facing it (the sim's
 ## facing is its wall, TerrierSim.dwarf_facing): drawn LADDER_REACH from his cell's middle towards
-## the wall as far as he is on it (dwarf_move's `ladder`: none on its foot's floor and on its
-## top, so he steps on and off), eased, his ring shrinking away while he is on it.
+## the wall as far as he is on it (dwarf_move's `ladder`: none on its foot's floor and on its top,
+## so he steps on and off), eased, his ring shrinking away while he is on it. There he plays the
+## ladder clip, a loop of climbing hand over hand (fists on the rails, feet on the rungs), not run
+## free but put where his height says (`_place_ladder`), so his feet stay on the rungs and going
+## down plays it backwards; where he is less than half on the ladder (stepping on at its foot, off
+## at its top) the walk clip takes over, blended.
 ##
 ## The dig clip is not free-running: every frame it is placed where the sim's hit timer says, so
 ## its impact frame lands on each hit (`dwarf_next_hit_in`). Each hit also emits `impact`, which
@@ -47,13 +50,19 @@ const DIG_BLEND_IN := 0.15
 const DIG_BLEND_OUT := 0.3
 const MARKER_SIZE := 0.9
 const RAMPS := ["ramp_up", "ramp_down"]
-## One level up or down a ladder: the climb clips, one a level (no clip of its own), and the feet
-## are not placed (no floor under them in the shaft).
-const LADDERS := {"ladder_up": "climb_up", "ladder_down": "climb_down"}
+## One level up or down a ladder: the ladder clip (`_place_ladder`), and the feet are not placed
+## (no floor under them in the shaft).
+const LADDERS := ["ladder_up", "ladder_down"]
 ## On a ladder, how far his feet are drawn from his cell's middle towards the ladder's wall, in
-## blocks: his front a hand off the rungs (the ladder stands mesher.rs LADDER_DEPTH, 0.11, out
-## from the wall, 0.39 from the middle), clear of the ladder and the rock behind it.
-const LADDER_REACH := 0.2
+## blocks: as far from the ladder's front (LADDER_FRONT out of the middle) as the ladder clip is
+## built for (the clips file's `front_m`, asserted), his belly at the rungs.
+const LADDER_REACH := 0.14
+## How far the ladder's front stands out of its column's middle, in blocks (mesher.rs: 0.5 less
+## LADDER_DEPTH).
+const LADDER_FRONT := 0.39
+## How far onto a ladder (of LADDER_REACH) the ring is gone: it would lie on the floor far under
+## him.
+const RING_OFF := 0.3
 ## How fast the drawn offset towards a ladder follows dwarf_move's `ladder`, per second: a
 ## smoothing (that offset is already continuous along a climb); it takes up a climb started from
 ## a ladder cell he walked into from the side.
@@ -117,11 +126,18 @@ var _pickaxe_hide_in := -1.0
 var _move := {"kind": "", "progress": 0.0, "seconds": 0.0, "hurry": false}
 ## "climb_up" / "climb_down" -> {length, fps, root: [[along, up], ...] per clip frame, in blocks}.
 var _climbs := {}
+## The ladder clip's facts from the clips file: {length, loop_rise_m, front_m, ...}.
+var _ladder_clip := {}
 var _marker: MeshInstance3D
 ## The offset aside drawn now, in blocks (see `follow_sim`).
 var _side := Vector3.ZERO
 ## The offset towards a ladder drawn now, in blocks (see `follow_sim`).
 var _ladder := Vector3.ZERO
+## His meshes, and the see-through `quiet` set on them (xray.gdshader): as far as he is on a
+## ladder (`_ladder` of LADDER_REACH), so the shaft's rim, the ladder and the cut's floor, which
+## hide bits of him all the way, show him as a faint flat fill, not the hatching.
+var _meshes: Array[MeshInstance3D] = []
+var _quiet := 0.0
 ## How far he lies down, 0 (standing) to 1 (asleep on his side), and his "z".
 var _lie := 0.0
 var _z: Label3D
@@ -145,6 +161,7 @@ func _ready() -> void:
 		for i in mesh.mesh.get_surface_count():
 			XRay.apply(mesh.get_active_material(i), XRay.dwarf_pass)
 		mesh.set_instance_shader_parameter("own_tint", tint)
+		_meshes.append(mesh)
 	_marker.set_instance_shader_parameter("own_tint", tint)
 	_z = Label3D.new()
 	_z.text = "z"
@@ -183,6 +200,13 @@ func _add_model(model: Node3D) -> void:
 			"%s has no %s clip: run tools/blender/build_dwarf.py" % [MODEL_PATH, anim])
 		_player.get_animation(anim).loop_mode = Animation.LOOP_LINEAR
 		_ramp_speed[anim] = clips[anim].ground_speed_heights_per_second * HEIGHT
+	assert(_player.has_animation("ladder") and clips.has("ladder"),
+		"%s has no ladder clip: run tools/blender/build_dwarf.py" % MODEL_PATH)
+	_player.get_animation("ladder").loop_mode = Animation.LOOP_LINEAR
+	_ladder_clip = clips.ladder
+	assert(is_equal_approx(LADDER_REACH + _ladder_clip.front_m, LADDER_FRONT),
+		"%s: the ladder clip is built %.3f from the ladder's front, the view draws him %.3f" % [
+			CLIPS_PATH, _ladder_clip.front_m, LADDER_FRONT - LADDER_REACH])
 	# Advanced by hand in _process, so the dig clip can be put on the sim's hit timer first.
 	_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	var skeleton: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
@@ -264,6 +288,12 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	_side = _side.lerp(side, 1.0 - exp(-SIDE_EASE * delta))
 	var hold: Vector3 = _move.get("ladder", Vector3.ZERO)
 	_ladder = _ladder.lerp(hold * LADDER_REACH, 1.0 - exp(-LADDER_EASE * delta))
+	var quiet := clampf(_ladder.length() / LADDER_REACH, 0.0, 1.0)
+	quiet = 0.0 if quiet < 0.01 else quiet  # off a ladder: today's silhouette, exactly
+	if quiet != _quiet:
+		_quiet = quiet
+		for mesh in _meshes:
+			mesh.set_instance_shader_parameter("quiet", quiet)
 	if climbing:
 		var r := _climb_root(kind, _move.progress)
 		var along: Vector3 = _move.to - _move.from
@@ -274,8 +304,8 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	var activity: String = kind if climbing else sim.dwarf_activity(index)
 	if activity == "walking" and kind in RAMPS:
 		activity = kind
-	elif activity == "walking" and kind in LADDERS:
-		activity = LADDERS[kind]
+	elif activity == "walking" and kind in LADDERS and hold.length() >= 0.5:
+		activity = "ladder"
 	elif activity == "walking" and _move.hurry:
 		activity = "hurrying"
 	set_activity(activity)
@@ -329,7 +359,8 @@ func climb_peak_speed(kind: String, seconds: float) -> float:
 
 ## The ring lies on the ground under the dwarf: on the slope of a ramp, and during a climb on
 ## the floor below until the body is past the edge, then on the one above. On a ladder there is no
-## ground under him: it shrinks away as he goes against the ladder, and comes back as he steps off.
+## ground under him: it shrinks away as he steps onto the ladder (gone RING_OFF of the way on), and
+## comes back as he steps off.
 func _place_marker(climbing: bool) -> void:
 	var normal: Vector3 = _move.get("normal", Vector3.UP)
 	var ground := position
@@ -338,15 +369,15 @@ func _place_marker(climbing: bool) -> void:
 		ground.y = (_move.to as Vector3).y if past_edge else (_move.from as Vector3).y
 	elif _move.kind in LADDERS:
 		ground.y = roundf(ground.y)  # the foot's floor, or the top's way out: where he steps off
-	var size := 1.0 - clampf(_ladder.length() / LADDER_REACH, 0.0, 1.0)
+	var size := 1.0 - clampf(_ladder.length() / (LADDER_REACH * RING_OFF), 0.0, 1.0)
 	_marker.visible = size > 0.05
 	_marker.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, normal)).scaled(Vector3.ONE * maxf(size, 0.05)),
 		ground + normal * 0.03)
 
 
 ## "idle", "walking" or "digging", as reported by TerrierSim.dwarf_activity, "hurrying" for a
-## hurried flat step, or the shown move's kind ("ramp_up", "ramp_down", "climb_up", "climb_down")
-## while walking a ramp or climbing.
+## hurried flat step, the shown move's kind ("ramp_up", "ramp_down", "climb_up", "climb_down")
+## while walking a ramp or climbing, or "ladder" while at least half on a ladder.
 func set_activity(activity: String) -> void:
 	if activity == _activity:
 		return
@@ -365,6 +396,9 @@ func set_activity(activity: String) -> void:
 		"climb_up", "climb_down":
 			_player.play(activity, BLEND, _climb_rate())
 			_place_climb(0.0)
+		"ladder":
+			_player.play("ladder", BLEND, _ladder_rate())
+			_place_ladder(0.0)
 		"ramp_up", "ramp_down":
 			# In place like walk: the planted foot moves back one block per move.
 			_player.play(activity, BLEND, 1.0 / (_move.seconds * _ramp_speed[activity]))
@@ -416,6 +450,22 @@ func _climb_rate() -> float:
 	return _climbs[_activity].length / _move.seconds
 
 
+## Clip seconds per sim second on a ladder: a loop per `loop_rise_m` climbed, backwards going down.
+func _ladder_rate() -> float:
+	var rise: float = (_move.to as Vector3).y - (_move.from as Vector3).y
+	return _ladder_clip.length / _ladder_clip.loop_rise_m * rise / _move.seconds
+
+
+## Puts the ladder clip where his height says, `ahead` seconds from now: a loop per
+## `loop_rise_m`, frame 0 with his feet's height on a level's floor, so his planted feet are on
+## the rungs (mesher.rs LADDER_RUNGS) wherever he is and whichever way he goes. The loop never
+## ends, so no stall stops it (unlike the climb clips, see `_process`).
+func _place_ladder(ahead: float) -> void:
+	var loop: float = _ladder_clip.length
+	var at := fposmod(position.y / _ladder_clip.loop_rise_m, 1.0) * loop + ahead * _ladder_rate()
+	_player.seek(fposmod(at, loop), false)
+
+
 ## Puts the climb clip where the sim's move is, `ahead` seconds from now.
 func _place_climb(ahead: float) -> void:
 	var climb: Dictionary = _climbs[_activity]
@@ -429,6 +479,8 @@ func _process(delta: float) -> void:
 		_place_dig(-delta)  # advance() below moves it the last `delta`, blends included
 	elif _activity.begins_with("climb"):
 		_place_climb(-delta)
+	elif _activity == "ladder":
+		_place_ladder(-delta)
 	_player.advance(delta)
 	if _activity.begins_with("climb") and not _player.is_playing():
 		# A frame at least as long as the climb (a stall: the sim runs at most 8 ticks of it) ran

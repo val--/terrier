@@ -484,6 +484,39 @@
   "ramp_down": {
     "ground_speed_heights_per_second": 0.9658
   },
+  "ladder": {
+    "length": 0.8,
+    "fps": 30,
+    "loop_rise_m": 0.3333333333333333,
+    "front_m": 0.25,
+    "planted": {
+      "foot_L": [
+        [
+          0,
+          12
+        ]
+      ],
+      "hand_R": [
+        [
+          0,
+          12
+        ]
+      ],
+      "foot_R": [
+        [
+          12,
+          24
+        ]
+      ],
+      "hand_L": [
+        [
+          12,
+          24
+        ]
+      ]
+    }
+  },
+  "_ladder_about": "ladder: one loop of climbing a ladder, in place; loop_rise_m: his height gained a loop (frame 0 with his feet's height on a level's floor); front_m: from his feet to the ladder's front; planted: frame spans where a fist or foot stays put while he rises loop_rise_m a loop.",
   "_climb_about": "root: per frame, the dwarf's offset from the start cell in blocks (along its facing, up); planted: frame spans where a hand (hand_L, hand_R: the fist) or foot target holds still.",
   "tool_bone": "R_Tool"
 }

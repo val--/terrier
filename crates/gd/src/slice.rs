@@ -297,7 +297,7 @@ pub fn off_level_order(offset: i32, kind: OrderKind) -> Option<Glyph> {
     let ch = match kind {
         OrderKind::RampDown(_) => '▼',
         OrderKind::RampUp(_) => '▲',
-        OrderKind::Ladder => '↕',
+        OrderKind::Ladder(_) => '↕',
         OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return None,
     };
     Some(Glyph {
@@ -1203,7 +1203,7 @@ mod tests {
         }
         w.set(Pos::new(3, 4, 3), BlockKind::Air);
         for y in 1..=3 {
-            w.set_ladder(Pos::new(3, y, 3), BlockKind::Rock);
+            w.set_ladder(Pos::new(3, y, 3), BlockKind::Rock, terrier_sim::Dir::PlusX);
         }
         let known = Known::at_start(&w, &[]);
         let sign = |level| {

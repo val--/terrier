@@ -20,6 +20,10 @@
   keep each hand and foot still in the world (pose plus root path) over the spans the JSON says
   are planted, and stay out of the step they climb: per frame, the body vertices more than
   1 cm inside the ground, printed, and a failure above MAX_IN_GROUND;
+- on a base with `ladder` (dwarf_bases.py; on any other the GLB and JSON must have none),
+  `ladder` matches dwarf_clips.json, loops, keeps each fist and foot still in the world over its
+  planted spans while carried up `loop_rise_m` a loop, puts each planted sole on a rung's top,
+  and keeps the body out of the game's ladder and its wall (`check_ladder`);
 - on a base with `carry`, the haulers' poses keep the item out of the body and the forearms and
   hands out of the rest of it, and the item CARRY_CLEAR from the head, helmet and beard
   (`check_carries`);
@@ -59,6 +63,7 @@ MAX_SLIDE = 0.002  # model units a planted hand or foot may drift (2 mm)
 MAX_POSE_GAP = 0.002  # model units between a climb's first or last frame and idle's first
 DEBUG = bool(os.environ.get("CLIMB_DEBUG"))  # name the bones whose vertices go inside the step
 MAX_IN_GROUND = 40  # body vertices more than 1 cm inside the step on any climb frame
+MAX_IN_LADDER = 40  # body vertices more than 1 cm inside a rail, rung or the wall on a ladder frame
 MAX_FOOT_SINK = 0.006  # model units a foot vertex may go under the floor in idle and walk (floor_feet)
 # Model units from a curled finger's last joint to the handle's axis: 32 mm at most on male_v3's
 # closed hand, 52 mm with the hand open as in idle.
@@ -287,6 +292,7 @@ def main():
         check_dig_grip(out_arm, dig)
     check_climbs(out_arm, out_mesh, out_actions)
     check_ramp_walks(out_arm, out_mesh, out_actions)
+    check_ladder(out_arm, out_mesh, out_actions)
     check_carries(out_arm, out_mesh, out_actions)
     if "face" in BASE:
         check_face(src_arm, out_arm, out_mesh)
@@ -582,6 +588,91 @@ def check_ramp_walks(arm, mesh, actions):
             fail(f"{name}: does not loop ({gap * 1000:.1f} mm between its first and last frame)")
         if planted_frames < 8 or worst > MAX_SLIDE:
             fail(f"{name}: a planted foot slips {worst * 1000:.1f} mm in a frame")
+
+
+def check_ladder(arm, mesh, actions):
+    """The ladder loop (build_dwarf.ladder_keys): matches dwarf_clips.json, loops, keeps each fist
+    and foot still in the world over its planted span while he rises `loop_rise_m` a loop, puts
+    each planted foot's sole on a rung's top, and keeps the body out of the ladder and its wall:
+    per frame, the body vertices more than 1 cm inside a rail, a rung or the wall (printed;
+    a failure above MAX_IN_LADDER)."""
+    clips = json.load(open(CLIPS_JSON))
+    info, action = clips.get("ladder"), actions.get("ladder")
+    if not BASE["ladder"]:
+        if info is not None or action is not None:
+            fail("ladder: dwarf_bases.py declares no ladder clip for this base, but the built GLB "
+                 "or clips JSON has one: rebuild with tools/blender/build_dwarf.py")
+        print("check_dwarf: ladder: none, as dwarf_bases.py declares", flush=True)
+        return
+    if info is None or action is None:
+        fail("no ladder clip in the built GLB or dwarf_clips.json: run tools/blender/build_dwarf.py")
+    height = max(v.co.z for v in mesh.data.vertices) - min(v.co.z for v in mesh.data.vertices)
+    b = height / clips["height_m"]
+    f0, f1 = map(round, action.frame_range)
+    n = f1 - f0
+    if abs(n / FPS - info["length"]) > 1e-4:
+        fail(f"ladder: {n} frames, dwarf_clips.json says {info['length']} s")
+    rise = info["loop_rise_m"] * b
+    front = info["front_m"] * b
+    rest = arm.data.bones
+    left, right = build_dwarf.LEFT_TOOL_PARENT, build_dwarf.TOOL_PARENT
+    hold = build_dwarf.right_hold(arm)
+    fist_l = rest[left].matrix_local.inverted() @ build_dwarf.mirror(hold)
+    hold_r = rest[right].matrix_local.inverted() @ hold
+    set_action(arm, actions["idle"])  # the pose the clips are built from (build_dwarf.base_pose)
+    bpy.context.scene.frame_set(round(actions["idle"].frame_range[0]))
+    sole = {s: (arm.matrix_world @ arm.pose.bones[s + "_Foot"].head).z for s in "LR"}  # ankle over the sole
+    set_action(arm, action)
+    track, heads, inside, where = [], [], [], {}
+    for f in range(f0, f1 + 1):
+        bpy.context.scene.frame_set(f)
+        pb = arm.pose.bones
+        up = Vector((0, 0, rise * (f - f0) / n))  # the view moves him up the ladder
+        track.append({
+            "hand_L": arm.matrix_world @ (pb[left].matrix @ fist_l) + up,
+            "hand_R": arm.matrix_world @ (pb[right].matrix @ hold_r) + up,
+            "foot_L": arm.matrix_world @ pb["L_Foot"].head + up,
+            "foot_R": arm.matrix_world @ pb["R_Foot"].head + up,
+        })
+        heads.append({p.name: (arm.matrix_world @ p.head).copy() for p in pb})
+        boxes = build_dwarf.ladder_boxes(b, front, rise * (f - f0) / n)
+        ev = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        count = 0
+        for v in ev.data.vertices:
+            p = mesh.matrix_world @ v.co
+            for kind, lo, hi in boxes:
+                if all(lo[i] + 0.01 < p[i] < hi[i] - 0.01 for i in range(3)):
+                    count += 1
+                    where[kind] = where.get(kind, 0) + 1
+                    break
+        inside.append(count)
+    gap = max((heads[0][k] - heads[-1][k]).length for k in heads[0])
+    slides = []
+    for ch, spans in info["planted"].items():
+        for a, c in spans:
+            d = max((track[f][ch] - track[a][ch]).length for f in range(a, c + 1))
+            slides.append((d, ch, a, c))
+    worst = max(slides)
+    treads = []
+    for ch, spans in info["planted"].items():
+        if ch.startswith("foot"):
+            for a, _ in spans:
+                z = (track[a][ch].z - sole[ch[-1]]) / b  # the sole's height, metres over the floor
+                rung = build_dwarf.LADDER_RUNG_M
+                top = (z - build_dwarf.LADDER_RUNG_THICK_M / 2) % rung - rung / 2
+                treads.append(abs(top))
+    print(f"check_dwarf: ladder: {n} frames, loop gap {gap * 1000:.2f} mm, {len(slides)} planted spans, "
+          f"worst drift {worst[0] * 1000:.2f} mm ({worst[1]} frames {worst[2]}-{worst[3]}), "
+          f"planted soles within {max(treads) * 1000:.1f} mm of a rung's top")
+    print(f"check_dwarf: ladder: body vertices inside the ladder or its wall per frame: {inside} {where}")
+    if gap > MAX_POSE_GAP:
+        fail(f"ladder: does not loop ({gap * 1000:.1f} mm between its first and last frame)")
+    if worst[0] > MAX_SLIDE:
+        fail(f"ladder: {worst[1]} slides {worst[0] * 1000:.1f} mm over frames {worst[2]}-{worst[3]}")
+    if max(treads) > 0.005:
+        fail(f"ladder: a planted foot is {max(treads) * 1000:.0f} mm off a rung's top")
+    if max(inside) > MAX_IN_LADDER:
+        fail(f"ladder: {max(inside)} body vertices inside the ladder on frame {inside.index(max(inside))}")
 
 
 def check_climbs(arm, mesh, actions):

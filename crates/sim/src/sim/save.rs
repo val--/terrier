@@ -6,11 +6,11 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    DigJob, DigStage, DwarfId, Job, OrderId, Priority, SLOW_SWING_TICKS, Sim, free_time, haul,
-    items, needs, order_blocks,
+    DigJob, DigStage, DwarfId, Job, OrderId, OrderKind, Priority, SLOW_SWING_TICKS, Sim, free_time,
+    haul, items, ladder_wall_for, needs, order_blocks,
 };
 use crate::path::{Pace, move_between};
-use crate::world::{Pos, World};
+use crate::world::{Block, Pos, World};
 
 /// 2: blocks are numbers with a shape (ramps), steps have a move kind. 3: orders and jobs have a
 /// kind (dig, dig down, ramp up, ramp down). 4: several dwarves with a name; orders are tasks
@@ -34,12 +34,17 @@ use crate::world::{Pos, World};
 /// ordered with the old spiral tool is plain ramps and digs). The first format 10 saves also
 /// listed the stairs given with the stair tools of then (`stairs`, before `items`); a ladder is
 /// now read from its blocks (`Sim::ladder_at`), and that list is ignored on load: a straight
-/// stair's ramps there are plain ramps.
-pub const SAVE_FORMAT: u32 = 10;
-/// The older formats `load_json` still reads: every format 9 save is a format 10 save with no
-/// ladder block; every format 8 save, also with full gauges, no meal or sleep and no ration;
-/// every format 7 save, also with no tree ordered and no log.
-pub const READS_FORMATS: [u32; 3] = [7, 8, 9];
+/// stair's ramps there are plain ramps. 11: a ladder's wall (the side its ladder stands against),
+/// fixed when it is ordered: a ladder block's code is `kind + 4 * (5 + wall)`, a ladder order is
+/// `{"Ladder": wall}`. Nothing else changed. A format 10 save's ladders had no wall (the view read
+/// one from the blocks around them each time): each gets on load the one `ladder_wall_for` gives
+/// its levels, built and ordered, on the world as the colony knows it (`wall_old_ladders`).
+pub const SAVE_FORMAT: u32 = 11;
+/// The older formats `load_json` still reads: every format 10 save is a format 11 save whose
+/// ladders get their wall on load; every format 9 save, also with no ladder block; every format 8
+/// save, also with full gauges, no meal or sleep and no ration; every format 7 save, also with no
+/// tree ordered and no log.
+pub const READS_FORMATS: [u32; 4] = [7, 8, 9, 10];
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {
@@ -97,6 +102,9 @@ impl Sim {
             return Err(LoadError::Inconsistent("known blocks do not fit the world"));
         }
         sim.world = sim.known.masked(&sim.truth);
+        if save.format == 10 {
+            wall_old_ladders(&mut sim);
+        }
         check_dwarves(&sim).map_err(LoadError::Inconsistent)?;
         check_tasks(&sim).map_err(LoadError::Inconsistent)?;
         free_time::check_save(&sim).map_err(LoadError::Inconsistent)?;
@@ -216,6 +224,50 @@ fn check_tasks(sim: &Sim) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+/// A format 10 save's ladders, read against `Dir::PlusX` (their blocks and orders held no wall):
+/// each ladder, the column of ladder blocks and ladder orders it is (`Sim::ladder_at`), stands
+/// against the wall `ladder_wall_for` gives its levels on the world as the colony knows it, its
+/// blocks (true and seen), its orders and the jobs on them alike. The same save always gives the
+/// same walls.
+fn wall_old_ladders(sim: &mut Sim) {
+    let size = sim.truth.size();
+    let mut left: BTreeSet<Pos> = (0..size.y)
+        .flat_map(|y| (0..size.z).flat_map(move |z| (0..size.x).map(move |x| Pos::new(x, y, z))))
+        .filter(|&p| sim.truth.is_ladder(p))
+        .chain(
+            sim.tasks
+                .iter()
+                .filter(|t| t.kind.is_ladder())
+                .map(|t| t.target),
+        )
+        .collect();
+    while let Some(start) = left.pop_first() {
+        let column = sim.ladder_at(start).unwrap_or_else(|| vec![start]);
+        let wall = ladder_wall_for(&sim.world, &column);
+        for &p in &column {
+            left.remove(&p);
+            for world in [&mut sim.truth, &mut sim.world] {
+                if world.is_ladder(p) {
+                    world.set_block(p, Block::ladder(world.get(p), wall));
+                }
+            }
+        }
+        let wall_of = |kind: &mut OrderKind, target: Pos| {
+            if kind.is_ladder() && column.contains(&target) {
+                *kind = OrderKind::Ladder(wall);
+            }
+        };
+        for t in &mut sim.tasks {
+            wall_of(&mut t.kind, t.target);
+        }
+        for d in &mut sim.dwarves {
+            if let Some(Job::Dig(job)) = &mut d.job {
+                wall_of(&mut job.kind, job.target);
+            }
+        }
+    }
 }
 
 /// Stands in for `Sim::world` while a save is read; `load_json` rebuilds it.

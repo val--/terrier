@@ -269,7 +269,7 @@ impl INode2D for TerrierSlice {
         // A ladder still to dig shows, on each level it will link, the sign it will have there
         // once dug, as a queued order (`slice::queued_ladder_sign`).
         let ladder_columns: BTreeSet<(i32, i32)> = (bridge.sim().tasks().iter())
-            .filter(|t| t.kind == OrderKind::Ladder)
+            .filter(|t| t.kind.is_ladder())
             .map(|t| (t.target.x, t.target.z))
             .collect();
         for &(x, z) in &orders {

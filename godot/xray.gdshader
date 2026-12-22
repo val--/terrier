@@ -14,6 +14,11 @@ stencil_mode read, write, compare_greater, 1;
 uniform vec4 tint : source_color = vec4(1.0, 0.94, 0.66, 0.8);
 // The object's own colour, when it has one (a dwarf's, set on his meshes): replaces tint's.
 instance uniform vec4 own_tint : source_color = vec4(0.0);
+// 0 to 1: how far the silhouette fades from hatched to a faint flat fill (QUIET of tint's alpha).
+// A dwarf on a ladder (dwarf_view.gd): in a one-cell shaft the ladder, the rim and the cut's floor
+// hide bits of him all the time, and the hatching there is noise.
+instance uniform float quiet = 0.0;
+const float QUIET = 0.2;
 uniform float margin = 0.12;
 uniform float floor_y = -1e6;
 // Only the faces looking up (an order marker: its sides lie in the blocks around its own).
@@ -43,6 +48,9 @@ void fragment() {
 	float facing = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	float stripe = step(0.5, fract((FRAGCOORD.x + FRAGCOORD.y) / 6.0));
 	float alpha = tint.a * mix(0.55, 1.0, stripe);
+	if (quiet > 0.0) {
+		alpha = mix(alpha, tint.a * QUIET, quiet);
+	}
 	if (ring) {
 		float r = length(UV - 0.5) * 2.0;
 		float aa = fwidth(r) * 1.5;

@@ -113,6 +113,9 @@ const TREE_SQUARE := 8
 const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.85)
 ## Queued orders in 3D: their markers (the orange of their see-through silhouette, xray.gd).
 const ORDER_COLOR := XRay.ORDER
+## A ladder order's ghost ladder (_fit_ghost): the orders' orange made almost white and opaque, so
+## its rails and rungs read over the order's own box.
+const LADDER_GHOST_COLOR := Color(1.0, 0.95, 0.82, 1.0)
 ## A dig tool's drag in 3D (drag_box.gdshader): a deeper orange than the markers, a thin fill
 ## that leaves the blocks it selects in sight, and a strong edge. Transparent surfaces blend in
 ## linear light, before the tonemap and the sRGB encoding, which lift what a bright colour adds
@@ -205,6 +208,8 @@ var _falling := {}
 ## A queued ramp order's wedge: the markers' orange, seen through the block it is carved from
 ## (order_wedge.gdshader).
 var _order_wedge_material: ShaderMaterial
+## A ladder order's ghost ladder (_fit_ghost): the wedge material in LADDER_GHOST_COLOR.
+var _ladder_ghost_material: ShaderMaterial
 ## The hover highlight: the scene's box over a cube, a wedge over a ramp (_wedge, same material).
 var _highlight_box: Mesh
 ## The hover box's shape for a dig tool's drag, with its own look (DRAG_FILL, DRAG_EDGE).
@@ -343,6 +348,8 @@ func _ready() -> void:
 	_order_wedge_material = ShaderMaterial.new()
 	_order_wedge_material.shader = preload("res://order_wedge.gdshader")
 	_order_wedge_material.set_shader_parameter("tint", m.albedo_color)
+	_ladder_ghost_material = _order_wedge_material.duplicate()
+	_ladder_ghost_material.set_shader_parameter("tint", LADDER_GHOST_COLOR)
 	_highlight_box = highlight.mesh
 	_drag_box = BoxMesh.new()
 	_drag_box.size = (_highlight_box as BoxMesh).size
@@ -1110,6 +1117,8 @@ func _apply_cut() -> void:
 			marker.mesh = _wedge_for(marker.get_meta("block"), marker.get_meta("carve"), _order_wedge_material)
 		else:
 			_fit_under_cut(marker, marker.get_meta("block"))
+		if marker.has_node("Ghost"):
+			_fit_ghost(marker.get_node("Ghost"), marker.get_meta("block"))
 
 
 ## The overlay darkening props `depth` levels under the floor by `factor` (linear), one material
@@ -1488,7 +1497,7 @@ func _refresh_markers() -> void:
 	var kept := {}
 	for mark in marks:
 		var cleared := 2 if mark.carve and marked.has(mark.block + Vector3i.UP) else 1
-		var key := "%s %s %s %d" % [mark.block, mark.rise, mark.carve, cleared]
+		var key := "%s %s %s %d %s" % [mark.block, mark.rise, mark.carve, cleared, mark.ladder]
 		kept[key] = _markers[key] if _markers.has(key) else _new_marker(mark, cleared)
 	for key in _markers:
 		if not kept.has(key):
@@ -1514,8 +1523,26 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 		marker.rotation.y = atan2(rise.z, -rise.x)
 		marker.position = Vector3(mark.block) + Vector3.ONE * 0.5
 		_fit_under_cut(marker, mark.block)
+	if mark.ladder != Vector3i.ZERO:
+		# A ladder level to carve: the box, and a ghost of the ladder it will hold, against its wall.
+		var ghost := MeshInstance3D.new()
+		ghost.name = "Ghost"
+		ghost.top_level = true  # in world space, whatever the box's squash
+		ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ghost.set_meta("ladder", mark.ladder)
+		ghost.set_instance_shader_parameter("box_min", Vector3(mark.block))
+		ghost.set_instance_shader_parameter("box_max", Vector3(mark.block) + Vector3.ONE)
+		marker.add_child(ghost)
+		_fit_ghost(ghost, mark.block)
 	$Markers.add_child(marker)
 	return marker
+
+
+## A ladder order's ghost (_new_marker): the ladder to come, over its block (TerrierView.ladder_ghost,
+## gone when the level cut takes the block away), in the ramp orders' wedge material and a lighter
+## orange than the box, so it reads on it.
+func _fit_ghost(ghost: MeshInstance3D, block: Vector3i) -> void:
+	ghost.mesh = world.ladder_ghost(block, ghost.get_meta("ladder"), _ladder_ghost_material)
 
 
 ## A felled tree's prop, the one standing on cell `at`, felled by `hit` (the breaking dig_hit;

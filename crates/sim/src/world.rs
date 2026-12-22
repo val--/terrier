@@ -160,13 +160,17 @@ pub enum Shape {
     Ramp(Dir),
     /// One level of a ladder: a shaft cell a dwarf stands in and climbs, one level per move, to
     /// the ladder cell (or the open floor) right above it, or down to the ladder right under it.
-    /// It rests on a cube or another ladder. Not flat floor: nothing is laid on it.
-    Ladder,
+    /// It rests on a cube or another ladder. Not flat floor: nothing is laid on it. The direction
+    /// is its wall: the side of its cell the wooden ladder stands against, chosen once when the
+    /// ladder is ordered (`ladder_wall_for`) and never changed by what is dug around it.
+    Ladder(Dir),
 }
 
 /// One cell of the grid: what it is made of and its shape. Air is always a "cube" of nothing.
-/// Saved as one number (`kind + 4 * shape`, shape 0 for a cube, 1 + `Dir` for a ramp, 5 for a
-/// ladder), so a save cannot hold an air ramp or an air ladder.
+/// Saved as one number (`kind + 4 * shape`, shape 0 for a cube, 1 + `Dir` for a ramp, 5 + `Dir`
+/// for a ladder against that wall), so a save cannot hold an air ramp or an air ladder. Format 10
+/// saves wrote every ladder as shape 5 with no wall: read as `Dir::PlusX`, then given its wall on
+/// load (`save.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(into = "u8", try_from = "u8")]
 pub struct Block {
@@ -196,12 +200,12 @@ impl Block {
         }
     }
 
-    /// Panics on an air ladder.
-    pub fn ladder(kind: BlockKind) -> Self {
+    /// A ladder block standing against its `wall`. Panics on an air ladder.
+    pub fn ladder(kind: BlockKind, wall: Dir) -> Self {
         assert!(kind.is_solid(), "a ladder must be made of something");
         Self {
             kind,
-            shape: Shape::Ladder,
+            shape: Shape::Ladder(wall),
         }
     }
 
@@ -217,13 +221,21 @@ impl Block {
     pub const fn ramp_dir(self) -> Option<Dir> {
         match self.shape {
             Shape::Ramp(d) => Some(d),
-            Shape::Cube | Shape::Ladder => None,
+            Shape::Cube | Shape::Ladder(_) => None,
         }
     }
 
     /// A ladder block.
     pub fn is_ladder(self) -> bool {
-        self.shape == Shape::Ladder
+        self.ladder_wall().is_some()
+    }
+
+    /// The wall a ladder block's ladder stands against, `None` for any other block.
+    pub const fn ladder_wall(self) -> Option<Dir> {
+        match self.shape {
+            Shape::Ladder(wall) => Some(wall),
+            Shape::Cube | Shape::Ramp(_) => None,
+        }
     }
 
     /// A non-air cube: fills the cell, supports what stands on it, blocks the way.
@@ -237,7 +249,7 @@ impl From<Block> for u8 {
         let shape = match b.shape {
             Shape::Cube => 0,
             Shape::Ramp(d) => 1 + d as u8,
-            Shape::Ladder => 5,
+            Shape::Ladder(wall) => 5 + wall as u8,
         };
         b.kind as u8 + 4 * shape
     }
@@ -259,7 +271,7 @@ impl TryFrom<u8> for Block {
                 kind,
                 shape: Shape::Ramp(Dir::ALL[s as usize - 1]),
             }),
-            5 if kind.is_solid() => Ok(Block::ladder(kind)),
+            s @ 5..=8 if kind.is_solid() => Ok(Block::ladder(kind, Dir::ALL[s as usize - 5])),
             _ => Err(format!("invalid block code {v}")),
         }
     }
@@ -450,6 +462,12 @@ impl World {
         self.block(p).is_ladder()
     }
 
+    /// The wall the ladder block at `p` stands against (`Shape::Ladder`), `None` when `p` is no
+    /// ladder block.
+    pub fn ladder_wall(&self, p: Pos) -> Option<Dir> {
+        self.block(p).ladder_wall()
+    }
+
     /// What a ladder block rests on: a cube or another ladder.
     fn holds_ladder(&self, p: Pos) -> bool {
         self.is_full(p) || self.is_ladder(p)
@@ -476,14 +494,14 @@ impl World {
     pub fn set_block(&mut self, p: Pos, block: Block) {
         match block.shape() {
             Shape::Ramp(d) => self.set_ramp(p, block.kind(), d),
-            Shape::Ladder => self.set_ladder(p, block.kind()),
+            Shape::Ladder(wall) => self.set_ladder(p, block.kind(), wall),
             Shape::Cube => self.set(p, block.kind()),
         }
     }
 
-    /// Puts a ladder block of `kind` at `p`. Panics outside the world, for air, unless it rests
-    /// on a cube or a ladder, and under a ramp.
-    pub fn set_ladder(&mut self, p: Pos, kind: BlockKind) {
+    /// Puts a ladder block of `kind` at `p`, its ladder against `wall`. Panics outside the world,
+    /// for air, unless it rests on a cube or a ladder, and under a ramp.
+    pub fn set_ladder(&mut self, p: Pos, kind: BlockKind, wall: Dir) {
         assert!(self.in_bounds(p), "set_ladder out of bounds: {p:?}");
         assert!(
             self.holds_ladder(p.down()),
@@ -494,7 +512,7 @@ impl World {
             "the ramp above {p:?} would rest on a ladder"
         );
         let i = self.index(p);
-        self.blocks[i] = Block::ladder(kind);
+        self.blocks[i] = Block::ladder(kind, wall);
     }
 
     /// Puts a ramp of `kind` rising towards `dir` at `p`. Panics outside the world, for air,

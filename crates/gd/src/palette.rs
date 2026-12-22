@@ -15,12 +15,19 @@ pub const TREE_LEAVES: [f32; 3] = [
     0x43 as f32 / 255.0,
 ];
 
-/// sRGB colour of a ladder's rungs (`mesher::add_ladder`; its rails are `TREE_BARK`): peeled wood,
-/// paler than the bark, so the rungs read against a dirt wall as well as a rock one.
+/// sRGB colours of a ladder (`mesher::add_ladder`): its rails, a light seasoned wood, and its
+/// rungs, peeled wood paler still. Both lighter than dirt (a87650) and warmer than rock (8b909c),
+/// so the ladder reads against either wall, in the shade of a shaft too, and against the dwarf's
+/// red and brown.
+pub const LADDER_RAIL_WOOD: [f32; 3] = [
+    0xc4 as f32 / 255.0,
+    0x94 as f32 / 255.0,
+    0x5a as f32 / 255.0,
+];
 pub const RUNG_WOOD: [f32; 3] = [
+    0xe6 as f32 / 255.0,
     0xc8 as f32 / 255.0,
-    0xa0 as f32 / 255.0,
-    0x6c as f32 / 255.0,
+    0x92 as f32 / 255.0,
 ];
 
 /// sRGB colour of a block face; `top` for the face seen from above.

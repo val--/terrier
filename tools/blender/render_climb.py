@@ -9,7 +9,9 @@ top to bottom:
 - <clip>_side.png: from his right, level;
 - <clip>_iso.png: from the game camera (orthographic, 35.264 degrees down), from behind on the right so the wall does not hide the dwarf.
 Then `ramp_up_side.png` and `ramp_down_side.png`: one loop of each ramp walk cycle, every frame,
-on flat ground, the dwarf moved at the clip's ground speed (a planted foot stays put).
+on flat ground, the dwarf moved at the clip's ground speed (a planted foot stays put). Last
+`ladder_side.png` and `ladder_iso.png`: the ladder loop over one level, every `step`-th frame, on
+the game's ladder, the dwarf moved up as the game does.
 """
 
 import json
@@ -20,6 +22,9 @@ import sys
 import bpy
 import numpy as np
 from mathutils import Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_dwarf  # noqa: E402  (the ladder's measures)
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 GLB = os.path.join(ROOT, "godot/models/dwarf.glb")
@@ -153,6 +158,35 @@ def main():
             tiles.append(render(os.path.join(out_dir, "frames", f"{name}_side_f{f:02d}.png")))
         save_sheet(tiles, os.path.join(out_dir, f"{name}_side.png"))
         arm.location = Vector()
+    # The ladder loop: one level up (three loops), on the game's ladder (build_dwarf.ladder_boxes),
+    # the dwarf moved up as the game does, every `step`-th frame; from his right and from the game
+    # camera behind him.
+    for o in [o for o in bpy.data.objects if o.name.startswith("Cube")]:
+        bpy.data.objects.remove(o)
+    info = clips["ladder"]
+    front = info["front_m"] * b
+    colours = {"rail": (0.77, 0.58, 0.35, 1), "rung": (0.9, 0.78, 0.57, 1), "wall": (0.45, 0.33, 0.24, 1)}
+    for kind, lo, hi in build_dwarf.ladder_boxes(b, front, 0.0):
+        box(lo, hi, colours[kind])
+    box((-1.5 * b, -1.5 * b, -b), (front + 0.15 * b, 1.5 * b, 0), (0.56, 0.8, 0.45, 1))
+    action = next(a for a in bpy.data.actions if a.name.startswith("ladder"))
+    arm.animation_data.action = action
+    if getattr(action, "slots", None):
+        arm.animation_data.action_slot = action.slots[0]
+    f0, f1 = (round(f) for f in action.frame_range)
+    n = f1 - f0
+    loops = round(1 / info["loop_rise_m"])
+    cam.data.ortho_scale = 1.3  # closer: the camera follows him up
+    for view, yaw, pitch in (("side", -90, 0), ("iso", 180 + 45, 35.264)):
+        tiles = []
+        for g in range(0, loops * n + 1, step):
+            scene.frame_set(f0 + g % n)
+            arm.location = Vector((0, 0, info["loop_rise_m"] * b * g / n))
+            aim(cam, arm.location + Vector((0.1, 0, 0.5)), yaw, pitch)
+            tiles.append(render(os.path.join(out_dir, "frames", f"ladder_{view}_f{g:02d}.png")))
+        save_sheet(tiles, os.path.join(out_dir, f"ladder_{view}.png"))
+    arm.location = Vector()
+    cam.data.ortho_scale = 2.1
 
 
 main()

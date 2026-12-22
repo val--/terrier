@@ -477,14 +477,22 @@ there (ladder in rock on this level, block …)", "…, its top" over its top bl
 ladder's cell hides its sign, as he does a ramp's or an item's, and the cell keeps the ladder's
 grey-blue fill. In 3D a ladder cell is an open shaft, uncapped by the level cut and outlined by
 the cut's contour like any open cell, with a wooden ladder up it (`mesher::add_ladder`): two
-bark-brown rails (the trunks' `TREE_BARK`) and six paler rungs a level (`RUNG_WOOD`, a step of
-1/6 m, under the dwarf's knee), against one wall of the shaft from its foot to its top, where
-its rails stick out 0.45 over the way out, so the mouth shows from the surface. The wall is read
-from the world, nothing saved (`mesher::ladder_wall`): the side with a cube beside the ladder on
-the most of its levels, ties going east, north, south, west (east and north are the far sides
-from the starting camera, so it shows down the shaft); a block changed in or beside a ladder
-remeshes all of it (`mesher::ladder_chunks`), so a room dug beside it may move it to another
-wall. A dwarf on it faces it and is drawn against it (see "Dwarf model"). Placed on a cell of
+light oak rails (`LADDER_RAIL_WOOD`, 0.6 m apart, wider than the dwarf's shoulders so they show
+on both sides of a climber) and six paler rungs a level (`RUNG_WOOD`, a step of 1/6 m, under
+the dwarf's knee), both lighter than dirt and warmer than rock, against one wall of the shaft
+from its foot to its top, where its rails stick out 0.45 over the way out, so the mouth shows
+from the surface. The level cut draws the ladder going up out of the shown level whole over the
+cut, as the level's ramps (`mesher::build_ladder_exits`, with the caps), so a dwarf climbing out
+of the level is drawn on a ladder, and a white rim outlines the way out's floor edges where the
+ground around is open. The wall is the ladder's own, fixed when it is ordered and saved with its
+blocks and orders (`Shape::Ladder(Dir)`, `OrderKind::Ladder(Dir)`): the side with a cube beside
+the ladder's cells on the most of its levels, ties going east, north, south, west (east and north
+are the far sides from the starting camera, so it shows down the shaft;
+`sim::ladder_wall_for`), or the wall of the ladder or ladder order it continues. Whatever is dug
+later, a room beside it or the rock behind it, it stays on that wall. A dwarf on it faces it and
+is drawn against it (see "Dwarf model"). From a camera turned so its wall is near, the shaft's
+near rim hides the ladder of the level shown; the level's ladder over the cut still shows, from
+behind (its rails' backs are drawn). Placed on a cell of
 level `a` and the map shown at `b`, the ladder links the two (`tool::ladder_levels`,
 `sim::ladder_steps`): down, the cell's block dug when solid, then each block under it carved
 into a ladder block (`OrderKind::Ladder`, a dig task: a rock block gives its stone), down to
@@ -498,7 +506,9 @@ for any reason a click gives, the levels before it ordered, none after
 "2 of 4 levels; stops: open air at level 5"); on each level's map the cell shows the sign the
 ladder will have there, on the orders' orange, with how far its nearest level is; in 3D a box
 over each block it would order. Once ordered, until dug, its cell shows on each level the sign
-it will have there, dark on the orders' orange (`slice::queued_ladder_sign`). A ladder cell
+it will have there, dark on the orders' orange (`slice::queued_ladder_sign`), and in 3D each
+level's order box holds a pale ghost of the ladder to come against its wall
+(`TerrierView::ladder_ghost`), up to the level shown. A ladder cell
 takes no item, stockpile or other order ("a ladder passes there"; the block a ladder rests on:
 "a ladder rests on this block"), and free time keeps off it. The sim keeps no list of ladders: a
 ladder is the column of ladder blocks and ladder orders it is part of, read from the world
@@ -506,6 +516,8 @@ ladder is the column of ladder blocks and ladder orders it is part of, read from
 once joined. The hover over a ladder outlines it, with how far its nearest level is, and names
 its levels and how many it climbs, as placing it said ("Ladder · levels 3 ↔ 7 · 4 levels",
 `TerrierSim::ladder_hover`). Shots: `shots/ladder.gd`, `--ladder-only` (58 to 61).
+Saves before format 11 had no wall: on load each ladder (its blocks and orders, column by column)
+gets the wall the rule above gives it in the loaded world, the same on every load.
 
 Direction rule: a ramp's entrance is the side a dwarf walks onto it from, its high end for a ramp
 down (he comes from one level up), its low end for a ramp up. On a block, a ramp tool proposes,
@@ -885,18 +897,20 @@ them (`haul_paths`), as assignment does within a pass: 11 ms. At 48 nothing chan
 from the concept `assets/concept/dwarf/miner-a.png`, then finished in Blender by
 `tools/blender/build_dwarf.py`: about 4,900 triangles, one 2048 px base-colour texture, Tripo's
 78-bone biped skeleton plus `R_Tool` (see below), a 112-triangle pickaxe, and seven in-place
-clips: `idle`, `walk` (Tripo's), `dig`, `ramp_up`, `ramp_down`, `climb_up` and `climb_down`
-(hand-keyed), plus two held carry poses. `dwarf_view.gd` scales it to 1.15 m (a block is 1 m), turns it to face its walk or
+clips: `idle`, `walk` (Tripo's), `dig`, `ramp_up`, `ramp_down`, `climb_up`, `climb_down` and
+`ladder` (hand-keyed), plus two held carry poses. `dwarf_view.gd` scales it to 1.15 m (a block is 1 m), turns it to face its walk or
 its dig target, and plays `walk` while the sim reports `walking`, `dig` while `digging` and `idle`
 otherwise (0.2 s blends, 0.15 s into the dig, 0.3 s out of it). Walking onto or off a ramp plays
 `ramp_up` or `ramp_down` at the rate where its stride matches the move; a climb plays `climb_up`
-or `climb_down` (below), and so does a level of a ladder (no clip of its own), one clip a level,
-placed by the move's progress, while he goes straight up or down with the sim, facing the
-ladder's wall (the sim's facing), 0.2 from his cell's middle towards it (`LADDER_REACH`) as far
-as he is on the ladder: none on its foot's floor and on its top, eased in over 0.4 of a level
-(`TerrierSim.dwarf_move`'s `ladder`, `bridge::ladder_hold`), so he steps on and off with no jump;
-standing or digging in a ladder cell off its foot he stays against it. The ground ring lies on
-the slope; on a ladder it shrinks away.
+or `climb_down` (below). On a ladder he goes straight up or down with the sim, facing the
+ladder's wall (the sim's facing), 0.14 from his cell's middle towards it (`LADDER_REACH`, the
+distance the ladder clip is built for, asserted) as far as he is on the ladder: none on its
+foot's floor and on its top, eased in over 0.4 of a level (`TerrierSim.dwarf_move`'s `ladder`,
+`bridge::ladder_hold`), so he steps on and off with no jump; standing or digging in a ladder cell
+off its foot he stays against it. While at least half on it he plays `ladder` (below), not run
+free but put where his height says, so his feet are on the rungs and going down plays it
+backwards; stepping on and off, the walk clip, blended. The ground ring lies on the slope; on a
+ladder it is gone a third of the way on.
 
 Every clip is made on flat ground. `godot/foot_placement.gd`, a `SkeletonModifier3D` on the
 skeleton, then puts each foot on the ground under it (`TerrierSim.ground_height`: the slope, or
@@ -924,11 +938,15 @@ ordered (fails unless the map shows the signs it will have, `↓` `↕` `↑`, o
 middle, its foot and its top, the same signs; failing when L's message names another level),
 hovered (fails unless the level line says "Can't dig: a ladder passes there" on its middle and
 its top), the dwarf climbing it (59e, the dwarf full size on the ladder's fill; fails unless his cell is a ladder's), close in
-the full-screen 3D view (59f), off its top (61a); the ladder alone in 3D cut at its middle, its
+the full-screen 3D view (59f), the same at the game's normal distance (59i) and close with the
+camera turned half round, the ladder on the near wall (59j), a sheet of the ladder loop across a
+level up (`59k_ladder_up_sheet.png`), off its top (61a); the ladder alone in 3D cut at its middle, its
 foot and from the surface (60a to 60c: each fails unless its rungs' wood shows round the shaft);
-the dwarf climbing down (61b), digging beside the foot from the ladder (61c), then up from the
-foot after a walk to it (61d). Those climbs run by hand in steps of 1/60 s and fail when the
-drawn dwarf moves more than 5 cm in a step, or, wholly on the ladder, is not 0.2 from his
+the dwarf climbing down (61b), a sheet of a level down (`61f_ladder_down_sheet.png`), digging
+beside the foot from the ladder (61c), an alcove past it, then a room dug in the rock behind the
+ladder's foot (61e), then up from the foot after a walk to it (61d: fails unless the ladder kept
+its wall). Those climbs run by hand in steps of 1/60 s and fail when the
+drawn dwarf moves more than 5 cm in a step, or, wholly on the ladder, is not `LADDER_REACH` from his
 column's middle towards its wall or (climbing) not facing it. Last a ladder up two levels into
 the mountain's face, dug, its top shown on the level above (`59h`).
 It runs the game by hand once ordered (kit.gd `step_until`). The drag guard is `shots/drag_guard.gd` (`64*.png`,
@@ -985,6 +1003,21 @@ kept untouched):
   short steps with bent knees and low feet, arms held out for balance, head down to the footing.
   Keyed like the climbs (hips, lean, spine, head, fists, feet, two-bone IK), on flat ground; foot
   placement puts them on the slope in the game.
+- `ladder` (24 frames, a loop of two rungs, 1/3 m; `ladder_keys`): hand over hand, the left fist
+  with the right foot, then the right fist with the left foot, each moving two rungs a loop.
+  Keyed like the climbs, in place, on the game's ladder (`LADDER_*`, mesher.rs's measures): the
+  body moved onto the ladder's middle and raised, leaning back a little, head up; each foot planted
+  half the loop with its toes on a rung, then swung up two rungs, out from the ladder and back in;
+  each fist planted half the loop on a rail's face, from 0.15 model units over the shoulder down
+  to just over it, then swung up on a straight arm, out from the ladder and over. This dwarf has
+  no elbows to bend (shoulder to fist 0.32 model units, his belly 0.33 in front of his
+  shoulders), so a straight arm only reaches the rails near shoulder height: the hips sway in and
+  out and the shoulders turn (a spine `twist`, the ladder's alone) so each planted fist stays one
+  arm from its shoulder, both at each hand-over. Built `LADDER_FRONT_M` (0.25) from the ladder's
+  front, the view's `LADDER_REACH` from the column's middle. The view places it by height:
+  `loop_rise_m` a loop, frame 0 with his feet on a level's floor, so a planted foot is on a rung's
+  top wherever he is, and down plays it backwards. A loop never ends, so the stall that can stop a
+  climb clip (above) cannot stop it.
 - `carry_stone`, `carry_log`: held poses for haulers, the item resting on the right shoulder and
   the right fist holding it (behind under the stone, under the log in front of the shoulder),
   keyed like the climbs; Tripo skinned the right arm below the shoulder to one bone, so it stays
@@ -999,7 +1032,8 @@ kept untouched):
 - `godot/models/dwarf_clips.json`: the dig length and impact time, the ground speeds of `walk`,
   `ramp_up` and `ramp_down`, measured from each clip (the planted foot slides back at 0.346,
   0.615 and 0.966 model heights per second), the climbs' length, root path and planted spans, and
-  the dwarf height the clips were built for (the view asserts it matches). The view plays each
+  the dwarf height the clips were built for (the view asserts it matches), and the ladder loop's
+  length, rise a loop, distance from the ladder's front and planted spans. The view plays each
   walk clip at the move's horizontal speed divided by its ground speed, so the feet do not slide:
   `walk` about 3.1x (5x hurrying), `ramp_up` 1.18x (1.2 s per move), `ramp_down` 1.8x (0.5 s per
   move).
@@ -1021,12 +1055,18 @@ right-arm correction. For the climbs it fails if a clip does not start and end w
 idle's first pose, if a planted fist or foot moves more than 2 mm in the world (root path
 included), or if more than 40 body vertices go over 1 cm inside the step on a frame (up to about
 30 brush the edge's corner); `CLIMB_DEBUG=1` names the bones inside, and makes `build_dwarf.py`
-print each frame's IK misses. For `ramp_up` and `ramp_down` it fails if the loop does not close
+print each frame's IK misses. For `ladder` it fails if the loop does not close within 2 mm, a
+planted fist or foot moves more than 2 mm once carried up at `loop_rise_m` a loop, a planted
+sole is more than 5 mm off a rung's top, or more than 40 body vertices go over 1 cm into a rail,
+a rung or the wall on a frame (about 20 do: the fists holding the rails, the belly brushing the
+rungs). For `ramp_up` and `ramp_down` it fails if the loop does not close
 within 2 mm or a planted foot slips once carried at the clip's ground speed. For the carry poses
 it fails if the item (game size, on its carry bone) or the right forearm and hand go more than
 1 cm into the body, or the item comes within 2 cm of the head, helmet or beard. `render_climb.py`
 writes `climb_up_side.png`, `climb_up_iso.png` and the same for `climb_down`, with the step drawn,
-and `ramp_up_side.png` / `ramp_down_side.png` (a loop, moved at the clip's ground speed). `render_dig.py` writes `dig_iso.png` (a row per camera turn, every frame)
+and `ramp_up_side.png` / `ramp_down_side.png` (a loop, moved at the clip's ground speed), and
+`ladder_side.png` / `ladder_iso.png` (a level of the ladder loop on the game's ladder, the dwarf
+moved up as the game does). `render_dig.py` writes `dig_iso.png` (a row per camera turn, every frame)
 and `dig_side.png`, with a block where the dwarf digs.
 
 The GLB is tracked in git (1.8 MB): Tripo deletes outputs after 7 days, and a new generation
@@ -1055,7 +1095,7 @@ game's miner above. `base_masks.py` writes a creator base's colour zones and bod
 always run with `--base`. The bases, their Tripo downloads, outputs and body-dependent
 settings (grip, climb grab, ramp strides, foot fix) are in `tools/blender/dwarf_bases.py`; the
 clips' timing, poses and IK are shared, so every base gets the same seven clips at the same sim
-timings.
+timings, and `ladder` only where `dwarf_bases.py` declares it (`male_v3` does not).
 
 `male_v3` is the modular male base for the character creator: bald, in briefs, barefoot, with open
 hands and five weighted fingers (Tripo task ids and costs in
@@ -1868,21 +1908,24 @@ Not in the sim yet. The two parts have different owners:
   not saved) takes the food away and keeps the gauges full: the recorded games play as before
   needs (`tests/tasks.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 10 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
-  times the shape: 0 a cube, 1 to 4 a ramp's direction, 5 a ladder block; what the colony knows, `known`, a bitset of
+  format 11 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  times the shape: 0 a cube, 1 to 4 a ramp's direction, 5 to 8 a ladder block by its wall's
+  direction (east, west, south, north); what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
   none; a haul as `{kind, from, to, carrying, path}`); the task list with priorities; the move in progress is saved with its kind and elapsed
   ticks; a task's kept hits as `progress`, `[block, hits]`, left out when none; free time's setting, random stream, the colony's start and the chats per pair under
   `free`; the items under `items`, last: the loose ones as `[[cell, kind], count]`, then the
   stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
-  as known is rebuilt on load). Format 10 added ladder blocks, the ladder order and moves, saved
+  as known is rebuilt on load). Format 11 gave a ladder its wall, on its blocks and on its orders
+  (`{"Ladder": "PlusX"}`); a format-10 save loads with each ladder walled by `ladder_wall_for` in
+  the loaded world (see "Ladder"). Format 10 added ladder blocks, the ladder order and moves, saved
   under their first names (`"Spiral"`, `"StairUp"`, `"StairDown"`); the first format-10 saves
   also listed the stairs given under `stairs`, ignored on load (a straight stair's ramps stay
   plain ramps; a ladder is read from its blocks, `Sim::ladder_at`); formats 7, 8 and 9 load as they
   are (an old 3 × 3 helix of ramps loads as plain ramps). Format 9 added needs: a dwarf's gauges under `needs` (left out
   when both are full), meals and sleeps as jobs (`{"Eat": ...}`, `{"Sleep": ...}`) and rations
   (`"Ration"`); format 8 added the fell order and logs (`"Fell"`, `"Log"`); formats 7 and 8
-  load with their dwarves full (`READS_FORMATS`: 7, 8, 9). Older formats (6 had no items) are
+  load with their dwarves full (`READS_FORMATS`: 7, 8, 9, 10). Older formats (6 had no items) are
   refused with `UnsupportedFormat`, as are air ramps, ramps on nothing, a known bitset of the wrong size, a job
   whose task is missing, a task reserved twice, and free time out of its bounds (a chat not
   answered, or not beside his partner in the same pose with looks that fit it, a duration or a

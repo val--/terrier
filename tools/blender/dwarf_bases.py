@@ -30,6 +30,8 @@ BASES = {
         "climb_grab": {"forward": 0.435, "side": 0.21, "above_top": 0.055},
         # Ramp cycles: how far a planted foot slides back per step, model units.
         "ramp_stride": {"up": 0.30, "down": 0.28},
+        # Builds and checks the `ladder` loop (build_dwarf.ladder_keys).
+        "ladder": True,
         # check_dwarf: the hand region of the rest mesh (|y| above, z below), for the printout.
         "check_hands": {"abs_y_above": 0.33, "z_below": 0.52},
         # Haulers (build_dwarf.carry_keys), model units: the item's centre on the right shoulder
@@ -78,6 +80,10 @@ BASES = {
         "climb_grab": {"forward": 0.445, "side": 0.21, "above_top": 0.03, "grip": 0.5},
         # Shorter legs than the legacy miner: at 0.30 the front foot of ramp_up fell 7 mm short.
         "ramp_stride": {"up": 0.28, "down": 0.28},
+        # No `ladder` loop: it is tuned for the miner's proportions (here a planted foot slides
+        # 34.5 mm and the body goes into the rails), and this base is creator-only; re-tune
+        # build_dwarf.ladder_keys for it before turning this on.
+        "ladder": False,
         "check_hands": {"abs_y_above": 0.33, "z_below": 0.52},
         # The face rig (face_rig.py), measured on this mesh at rest (model units, +X forward,
         # +Y left, +Z up; the left side, mirrored for the right): the jaw's pivot below the ear

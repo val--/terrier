@@ -40,7 +40,10 @@ pub use needs::{
 use pace::Errand;
 pub use save::{LoadError, SAVE_FORMAT};
 use stops::{Room, Stops};
-pub use tasks::{DigError, OrderKind, Priority, Task, dig_spots, ladder_steps, order_spots};
+pub use tasks::{
+    DigError, LADDER_WALLS, OrderKind, Priority, Task, dig_spots, ladder_steps, ladder_wall_for,
+    order_spots,
+};
 use tasks::{block_after, check_blocks, order_blocks};
 pub use trap::world_after;
 

@@ -15,6 +15,7 @@ use crate::world::{Block, Dir, HORIZONTAL, ObjectKind, Pos, World};
 /// can walk to, hit by hit, each block taking its material's hits; a tree is felled the same way,
 /// in `FELL_HITS` hits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "SavedOrderKind")]
 pub enum OrderKind {
     /// Removes the block, from a cell next to it where it is at floor, foot or head level.
     Dig,
@@ -38,12 +39,40 @@ pub enum OrderKind {
     /// stand on.
     Fell,
     /// Carves a cube into one level of a ladder (`Shape::Ladder`) of its material
-    /// (`BlockKind::cut_into`): from a cell next to it as for a dig, from on top of it (the
-    /// ladder is dug on down from the level above), or from the ladder under it (dug on up). A
-    /// rock block gives its stone as a dig does. Every level of a ladder is one such order
-    /// (`ladder_steps`). Saved as "Spiral", its first lot's name.
-    #[serde(rename = "Spiral")]
-    Ladder,
+    /// (`BlockKind::cut_into`), its ladder against the wall the direction names (the same for
+    /// every level of one ladder, `ladder_steps`): from a cell next to it as for a dig, from on top
+    /// of it (the ladder is dug on down from the level above), or from the ladder under it (dug on
+    /// up). A rock block gives its stone as a dig does. Every level of a ladder is one such order
+    /// (`ladder_steps`). Saved as `{"Ladder": wall}`; format 10 saved it as "Spiral" (its first
+    /// lot's name), with no wall: read as `Dir::PlusX`, then given its wall on load (`save.rs`).
+    Ladder(Dir),
+}
+
+/// How an `OrderKind` is read from a save: as it is written, or a format 10 ladder level (no
+/// wall yet, see `OrderKind::Ladder`).
+#[derive(Deserialize)]
+enum SavedOrderKind {
+    Dig,
+    DigDown,
+    RampUp(Dir),
+    RampDown(Dir),
+    Fell,
+    Ladder(Dir),
+    Spiral,
+}
+
+impl From<SavedOrderKind> for OrderKind {
+    fn from(saved: SavedOrderKind) -> Self {
+        match saved {
+            SavedOrderKind::Dig => OrderKind::Dig,
+            SavedOrderKind::DigDown => OrderKind::DigDown,
+            SavedOrderKind::RampUp(d) => OrderKind::RampUp(d),
+            SavedOrderKind::RampDown(d) => OrderKind::RampDown(d),
+            SavedOrderKind::Fell => OrderKind::Fell,
+            SavedOrderKind::Ladder(wall) => OrderKind::Ladder(wall),
+            SavedOrderKind::Spiral => OrderKind::Ladder(Dir::PlusX),
+        }
+    }
 }
 
 impl OrderKind {
@@ -51,9 +80,49 @@ impl OrderKind {
     pub const fn ramp(self) -> Option<Dir> {
         match self {
             OrderKind::RampUp(d) | OrderKind::RampDown(d) => Some(d),
-            OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell | OrderKind::Ladder => None,
+            OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell | OrderKind::Ladder(_) => None,
         }
     }
+
+    /// The wall of the ladder level the order carves, `None` for any other order.
+    pub const fn ladder_wall(self) -> Option<Dir> {
+        match self {
+            OrderKind::Ladder(wall) => Some(wall),
+            _ => None,
+        }
+    }
+
+    /// A ladder level (`OrderKind::Ladder`).
+    pub const fn is_ladder(self) -> bool {
+        self.ladder_wall().is_some()
+    }
+}
+
+/// The walls a ladder may stand against, first to last when several hold it as well
+/// (`ladder_wall_for`): east and north first, the far sides of its shaft from the 3D view's
+/// starting camera (it looks from the south-west), so a ladder seen down its shaft from there is
+/// in sight.
+pub const LADDER_WALLS: [Dir; 4] = [Dir::PlusX, Dir::MinusZ, Dir::PlusZ, Dir::MinusX];
+
+/// The wall for a ladder whose levels are the blocks `cells` (one column), as `world` is: the
+/// side with a cube beside it on the most of them, ties in `LADDER_WALLS` order. Chosen once, when
+/// the ladder is ordered (`ladder_steps`; a format 10 save's ladders on load), so a ladder dug into
+/// a mountain's face stands against the rock, and nothing dug beside it later moves it.
+pub fn ladder_wall_for(world: &World, cells: &[Pos]) -> Dir {
+    let held = |d: Dir| {
+        let (dx, dz) = d.delta();
+        (cells.iter())
+            .filter(|p| world.is_full(p.offset(dx, 0, dz)))
+            .count()
+    };
+    let mut best = (LADDER_WALLS[0], held(LADDER_WALLS[0]));
+    for d in LADDER_WALLS {
+        let n = held(d);
+        if n > best.1 {
+            best = (d, n);
+        }
+    }
+    best.0
 }
 
 /// The steps of a ladder of `levels` levels on the map cell `cell` (the cell at the level
@@ -63,18 +132,34 @@ impl OrderKind {
 /// `cell.y`. Up: `cell` and the blocks above it carved, up to `levels - 1` above, then the
 /// block over the top one dug when solid (the way out); it links `cell.y` to `cell.y + levels`.
 /// An open floor cannot be carved: going up from one is refused (`NotSolid`), as in Dwarf
-/// Fortress, where a way up is dug into a wall.
+/// Fortress, where a way up is dug into a wall. Every level is carved against one wall: that of
+/// the ladder block right under its foot or over its top when it goes on from one, else the one
+/// `ladder_wall_for` gives its levels now (`Sim::order_ladder` also goes on from a ladder ordered
+/// and not yet dug).
 pub fn ladder_steps(world: &World, cell: Pos, levels: i32, up: bool) -> Vec<(Pos, OrderKind)> {
-    let carve = |dy: i32| (cell.offset(0, dy, 0), OrderKind::Ladder);
+    let carved: Vec<Pos> = if up {
+        (0..levels).map(|k| cell.offset(0, k, 0)).collect()
+    } else {
+        (1..=levels).map(|k| cell.offset(0, -k, 0)).collect()
+    };
+    let (low, high) = (
+        carved.iter().map(|p| p.y).min(),
+        carved.iter().map(|p| p.y).max(),
+    );
+    let joined = [low.map(|y| y - 1), high.map(|y| y + 1)]
+        .into_iter()
+        .flatten()
+        .find_map(|y| world.ladder_wall(Pos::new(cell.x, y, cell.z)));
+    let wall = joined.unwrap_or_else(|| ladder_wall_for(world, &carved));
+    let carve = |p: Pos| (p, OrderKind::Ladder(wall));
     let dig = |p: Pos| world.get(p).is_solid().then_some((p, OrderKind::Dig));
     if up {
-        (0..levels)
-            .map(carve)
+        (carved.into_iter().map(carve))
             .chain(dig(cell.offset(0, levels, 0)))
             .collect()
     } else {
         (dig(cell).into_iter())
-            .chain((1..=levels).map(|k| carve(-k)))
+            .chain(carved.into_iter().map(carve))
             .collect()
     }
 }
@@ -239,7 +324,7 @@ impl Planning {
             let spots = order_spots(world, scratch, target, kind);
             undo_orders(scratch, &mut undo);
             // A ladder's level is carved from on top of it: that spot stays ground.
-            let carved_under = |q: &Pos| kind == OrderKind::Ladder && q.down() == target;
+            let carved_under = |q: &Pos| kind.is_ladder() && q.down() == target;
             let (on_task, free) = (spots.into_iter()).partition(|q| {
                 designated.contains(q) || (designated.contains(&q.down()) && !carved_under(q))
             });
@@ -318,7 +403,7 @@ impl Sim {
         let part = |p: Pos| {
             self.world.in_bounds(p)
                 && (self.world.is_ladder(p)
-                    || (self.tasks.iter()).any(|t| t.target == p && t.kind == OrderKind::Ladder))
+                    || (self.tasks.iter()).any(|t| t.target == p && t.kind.is_ladder()))
         };
         let mut low = [cell, cell.down()].into_iter().find(|&p| part(p))?;
         while part(low.down()) {
@@ -562,14 +647,39 @@ impl Sim {
     /// once every task is done, the ladder's earlier steps included. Stops at the first step
     /// refused: each step tried, with its order or why it was refused (the last one, when it
     /// stopped).
+    ///
+    /// Its levels take the wall of a ladder level already ordered right under its foot or over its
+    /// top, when it goes on from one (`ladder_steps` takes that of a dug one): one ladder, one wall.
     pub fn order_ladder(
         &mut self,
         steps: &[(Pos, OrderKind)],
     ) -> Vec<(Pos, Result<OrderId, DigError>)> {
+        let steps = self.join_ordered_ladder(steps);
         let reaches = self.reaches();
-        let tried = self.check_ladder(steps, &reaches);
-        (tried.into_iter().zip(steps))
+        let tried = self.check_ladder(&steps, &reaches);
+        (tried.into_iter().zip(&steps))
             .map(|((p, result), &(_, kind))| (p, result.map(|()| self.push_task(p, kind))))
+            .collect()
+    }
+
+    /// `steps` with their ladder levels against the wall of a ladder level ordered (not dug yet)
+    /// right under the lowest of them or over the highest, if there is one.
+    fn join_ordered_ladder(&self, steps: &[(Pos, OrderKind)]) -> Vec<(Pos, OrderKind)> {
+        let carved = || steps.iter().filter(|(_, k)| k.is_ladder()).map(|&(p, _)| p);
+        let ends = [
+            carved().min_by_key(|p| p.y).map(Pos::down),
+            carved().max_by_key(|p| p.y).map(Pos::up),
+        ];
+        let ordered = ends.into_iter().flatten().find_map(|end| {
+            (self.tasks.iter())
+                .find(|t| t.target == end)
+                .and_then(|t| t.kind.ladder_wall())
+        });
+        (steps.iter())
+            .map(|&(p, k)| match (k, ordered) {
+                (OrderKind::Ladder(_), Some(wall)) => (p, OrderKind::Ladder(wall)),
+                _ => (p, k),
+            })
             .collect()
     }
 
@@ -582,7 +692,7 @@ impl Sim {
         reaches: &[Reach],
     ) -> Vec<(Pos, Result<(), DigError>)> {
         assert!(
-            (steps.iter()).all(|&(_, k)| matches!(k, OrderKind::Dig | OrderKind::Ladder)),
+            (steps.iter()).all(|&(_, k)| matches!(k, OrderKind::Dig | OrderKind::Ladder(_))),
             "a ladder takes ladder levels and digs"
         );
         let mut scratch = None;
@@ -881,7 +991,7 @@ fn beside(world: &World, target: Pos, kind: OrderKind) -> impl Iterator<Item = P
         .iter()
         .flat_map(move |&(dx, dz)| [-1, 0, 1].map(|dy| target.offset(dx, dy, dz)));
     let under = world.is_ladder(target.down()).then_some(target.down());
-    let on = (kind == OrderKind::Ladder).then_some(target.up());
+    let on = kind.is_ladder().then_some(target.up());
     ring.chain(under).chain(on)
 }
 
@@ -970,7 +1080,7 @@ pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Resul
             }
             Ok(())
         }
-        OrderKind::Ladder => {
+        OrderKind::Ladder(_) => {
             if world.ramp(target).is_some() {
                 return Err(DigError::AlreadyRamp);
             }
@@ -1061,7 +1171,7 @@ pub(super) fn order_blocks(world: &World, target: Pos, kind: OrderKind) -> Vec<P
 pub(super) fn block_after(world: &World, p: Pos, target: Pos, kind: OrderKind) -> Block {
     match (kind, kind.ramp()) {
         (_, Some(rise)) if p == target => Block::ramp(world.get(p).cut_into(), rise),
-        (OrderKind::Ladder, _) if p == target => Block::ladder(world.get(p).cut_into()),
+        (OrderKind::Ladder(wall), _) if p == target => Block::ladder(world.get(p).cut_into(), wall),
         _ => Block::AIR,
     }
 }
@@ -1075,7 +1185,7 @@ pub(super) fn block_after(world: &World, p: Pos, target: Pos, kind: OrderKind) -
 pub fn order_spots(world: &World, after: &World, target: Pos, kind: OrderKind) -> Vec<Pos> {
     let (side, onto) = match kind {
         OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return dig_spots(world, target),
-        OrderKind::Ladder => {
+        OrderKind::Ladder(_) => {
             let on = target.up();
             let mut spots = dig_spots(world, target);
             if world.is_standable(on) && after.is_standable(on) {

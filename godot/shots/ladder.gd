@@ -20,12 +20,16 @@ extends RefCounted
 ## all dug; and unless the level line says the dig is refused, "a ladder passes there", there and
 ## over its top). A dig ordered on the meadow makes the dwarf climb out: caught halfway up a level,
 ## on the map and in the 3D half (59e: fails unless the ladder's sign shows under him), close in
-## the full-screen 3D view cut at his level (59f), at the ladder's mouth on the meadow (59g), and
+## the full-screen 3D view cut at his level (59f), the same at the game's normal distance (59i)
+## and close with the camera turned half round, the ladder on the shaft's near wall (59j), at the
+## ladder's mouth on the meadow (59g), a contact sheet of a level up (59k, `_climb_sheet`), and
 ## coming off its top (61a); fails unless his move is a ladder climb, his feet on the column and
 ## he is held against the ladder. The ladder alone, cut at its middle level, at its foot and from
 ## the surface (60a to 60c: each fails unless its rungs show, `_rung_pixels`). A dig beside its
-## foot: he climbs down (61b), digs it from the ladder (61c), then the block past it from the
-## foot's floor; a dig on the meadow again: he walks onto the ladder at its foot and climbs (61d).
+## foot: he climbs down (61b), a contact sheet of a level down (61f), digs it from the ladder
+## (61c), then the block past it from the foot's floor, then a room in the rock behind the
+## ladder's foot (61e); a dig on the meadow again: he walks onto the ladder at its foot and climbs
+## (61d: fails unless the ladder kept the wall it was ordered with).
 ## Those climbs run by hand in steps of RIDE (`_ride`): each fails when the drawn dwarf jumps, or,
 ## held wholly on the ladder, is not against it, facing it (`_against_ladder`). Last a ladder up UP
 ## levels, into the mountain's west face (the wall nearest the dwarf that takes it whole): ordered
@@ -52,11 +56,13 @@ const WIDE := 6.0
 const RIDE := 1.0 / 60.0
 const JUMP := 0.05
 ## The rungs' wood on screen (`_rung_pixels`): its green and blue against its red, lit or shaded
-## (palette.rs RUNG_WOOD, sRGB c8a06c: 0.8 and 0.54), apart from the dirt's and the bark's (about
+## (palette.rs RUNG_WOOD, sRGB e6c892: 0.87 and 0.63), apart from the dirt's and the bark's (about
 ## 0.69 and 0.47), the dwarf's beard and skin; at least this many in a view of the ladder.
 const RUNG_GREEN := Vector2(0.77, 0.92)
 const RUNG_BLUE := Vector2(0.5, 0.7)
 const RUNG_MIN := 60
+## Where across a level the climb sheets (`_climb_sheet`) catch the dwarf: the move's progress.
+const SHEET_AT := [0.0, 0.2, 0.4, 0.6, 0.8]
 
 var kit: ShotKit
 var main: Node3D
@@ -296,12 +302,24 @@ func _climb(cell: Vector3i) -> bool:
 	if not _against_ladder("59f"):
 		return false
 	await kit.shot("59f_ladder_climb_3d")
+	# The same moment at the game's normal distance (camera_rig.gd ZOOM_DEFAULT), then close with
+	# the camera turned half round: the ladder on the shaft's near wall.
+	main.rig.camera.size = main.rig.ZOOM_DEFAULT
+	await _frames(25)
+	await kit.shot("59i_ladder_climb_normal_3d")
+	main.rig._set_yaw(main.rig._yaw + 180.0)
+	main.rig.camera.size = CLOSE
+	await _frames(25)
+	await kit.shot("59j_ladder_climb_near_wall_3d")
+	main.rig._set_yaw(main.rig._yaw - 180.0)
 	main.sim.set_view_level(LEVEL)
 	main.set_level_cut(false)
 	main.rig.position = Vector3(cell.x + 0.5, LEVEL, cell.z + 0.5)
 	main.rig.set_zoom(6.0)
 	await _frames(25)
 	await kit.shot("59g_ladder_mouth_3d")
+	if not await _climb_sheet("59k_ladder_up", "ladder_up", int((move.from as Vector3).y) + 1, cell):
+		return false
 	# Over the top: three quarters up the move from its top block to the way out.
 	var over_top := func() -> bool:
 		var m: Dictionary = main.sim.dwarf_move(0)
@@ -374,6 +392,9 @@ func _down(cell: Vector3i) -> bool:
 	if not _against_ladder("61b"):
 		return false
 	await kit.shot("61b_ladder_climb_down_3d")
+	var below := int((main.sim.dwarf_move(0).from as Vector3).y) - 1
+	if not await _climb_sheet("61f_ladder_down", "ladder_down", below, cell):
+		return false
 	var digging := func() -> bool:
 		return main.sim.dwarf_activity(0) == "digging" and main.sim.dwarf_move(0).kind == ""
 	if not await _ride(digging, 30.0, "down to the dig"):
@@ -392,6 +413,18 @@ func _down(cell: Vector3i) -> bool:
 	if not await _ride(func(): return main.sim.designated_blocks().is_empty(), 120.0, "the alcove"):
 		return false
 	print("ladder_alcove dwarf=%s" % main.sim.dwarf_cell(0))
+	# A room dug on the ladder's own side: the rock it stands against at its foot and the block
+	# beside that. The ladder keeps its wall (checked on the next climb, `_from_foot`), standing
+	# over the new room's mouth (61e).
+	var behind := foot + Vector3i(_wall.round())
+	for block in [behind, behind + Vector3i(Vector3(_wall.z, 0, -_wall.x).round())]:
+		var refused: String = main.sim.order(block, Vector3i.ZERO)
+		if not refused.is_empty():
+			return kit.fail("ladder shots: no dig of the room at %s behind the ladder ('%s')" % [block, refused])
+		if not await _ride(func(): return main.sim.designated_blocks().is_empty(), 120.0, "the room"):
+			return false
+	await _close_3d(LEVEL - DEPTH, Vector3(cell.x + 0.5, LEVEL - DEPTH + 0.5, cell.z + 0.5))
+	await kit.shot("61e_ladder_room_3d")
 	main.set_view_2d(true)
 	return true
 
@@ -409,12 +442,55 @@ func _from_foot(cell: Vector3i) -> bool:
 		return m.kind == "ladder_up" and m.progress >= 0.3 and main.sim.dwarf_cell(0).y == LEVEL - DEPTH
 	if not await _ride(on_foot, 60.0, "to the foot"):
 		return false
+	var hold: Vector3 = main.sim.dwarf_move(0).ladder
+	print("ladder_wall after the room: %s, ordered with %s" % [hold.normalized(), _wall])
+	if hold.normalized().distance_to(_wall) > 0.01:
+		return kit.fail("ladder shots: the room dug behind it moved the ladder to %s from %s" % [
+			hold.normalized(), _wall])
 	await _close_3d(LEVEL - DEPTH, main.sim.dwarf_position(0) + Vector3.UP * 0.6)
 	await kit.shot("61d_ladder_on_foot_3d")
 	if not await _ride(func(): return main.sim.designated_blocks().is_empty(), 120.0, "climbing out again"):
 		return false
 	main.set_view_2d(true)
 	return true
+
+
+## A contact sheet of the dwarf's ladder loop across one level, as `<name>_sheet.png`: the game
+## run by hand (RIDE steps) to the `kind` move ("ladder_up" or "ladder_down") from level `from`,
+## then to each of SHEET_AT of it, the full-screen 3D view still, close, cut at the lower of the
+## move's two levels (the ladder of the level over the cut stands whole, and he is drawn whole
+## while his feet are under it), a crop round the ladder each. Fails after 30 game seconds without that move.
+func _climb_sheet(name: String, kind: String, from: int, cell: Vector3i) -> bool:
+	var on_it := func() -> bool:
+		var m: Dictionary = main.sim.dwarf_move(0)
+		return m.kind == kind and int((m.from as Vector3).y) == from
+	if not await kit.step_until(on_it, 30.0, RIDE):
+		return kit.fail("ladder shots: %s, no %s move from level %d (move %s)" % [name, kind, from,
+			main.sim.dwarf_move(0)])
+	var low := from if kind == "ladder_up" else from - 1
+	var mid := Vector3(cell.x + 0.5, low + 1.0, cell.z + 0.5)
+	await _close_3d(low, mid)
+	var frames: Array[Image] = []
+	for at in SHEET_AT:
+		if not await kit.step_until(func(): return main.sim.dwarf_move(0).progress >= at, 2.0, RIDE):
+			return kit.fail("ladder shots: %s, the move did not reach %.1f" % [name, at])
+		print("ladder_sheet %s at=%.1f progress=%.3f feet=%s clip=%s %.3f" % [name, at,
+			main.sim.dwarf_move(0).progress, main.sim.dwarf_position(0), main.dwarves[0]._activity,
+			main.dwarves[0]._player.current_animation_position])
+		await _frames(2)
+		await RenderingServer.frame_post_draw
+		frames.append(_crop(mid, Vector2(1.5, 2.2)))
+	kit.save_sheet(name, frames, -1, "", SHEET_AT.size())
+	return true
+
+
+## A crop of the screen as last drawn, `metres` (across, up) round the world point `at`.
+func _crop(at: Vector3, metres: Vector2) -> Image:
+	var view := Vector2i(kit.node.get_viewport().get_visible_rect().size)
+	var size := Vector2i(metres * view.y / main.camera.size)
+	var c := Vector2i(main.camera.unproject_position(at))
+	var rect := Rect2i(c - size / 2, size).intersection(Rect2i(Vector2i.ZERO, view))
+	return kit.node.get_viewport().get_texture().get_image().get_region(rect)
 
 
 ## The full-screen 3D view, its level cut on at `level`, close on `focus` (camera size `size`) at

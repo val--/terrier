@@ -1,6 +1,7 @@
 //! Ladders: one ladder block per level, stacked in one column (`OrderKind::Ladder`,
 //! `ladder_steps`), climbed in place one level per move; a ladder read from its blocks
-//! (`Sim::ladder_at`); their orders, walks, hauls, trap rule, refusals and saves.
+//! (`Sim::ladder_at`); its wall, fixed when ordered; their orders, walks, hauls, trap rule,
+//! refusals and saves.
 
 use terrier_sim::path::{find_path, move_between};
 use terrier_sim::*;
@@ -18,12 +19,12 @@ fn rock_world(top: i32) -> World {
     w
 }
 
-/// `rock_world(10)` with a ladder built at (5, 7..=10, 5), its top open at (5, 11, 5), and a
-/// corridor at level 7 from its foot, (5..=12, 7, 6).
+/// `rock_world(10)` with a ladder built at (5, 7..=10, 5) against its east wall, its top open at
+/// (5, 11, 5), and a corridor at level 7 from its foot, (5..=12, 7, 6).
 fn built_ladder_world() -> World {
     let mut w = rock_world(10);
     for y in 7..=10 {
-        w.set_ladder(Pos::new(5, y, 5), BlockKind::Rock);
+        w.set_ladder(Pos::new(5, y, 5), BlockKind::Rock, Dir::PlusX);
     }
     for x in 5..=12 {
         w.set(Pos::new(x, 7, 6), BlockKind::Air);
@@ -87,11 +88,12 @@ fn a_ladder_down_is_carved_from_the_top_one_level_at_a_time() {
         steps,
         levels
             .iter()
-            .map(|&p| (p, OrderKind::Ladder))
-            .collect::<Vec<_>>()
+            .map(|&p| (p, OrderKind::Ladder(Dir::PlusX)))
+            .collect::<Vec<_>>(),
+        "rock on every side: the first wall of LADDER_WALLS, east"
     );
     assert_eq!(
-        sim.check_order(levels[1], OrderKind::Ladder),
+        sim.check_order(levels[1], OrderKind::Ladder(Dir::PlusX)),
         Err(DigError::Unreachable),
         "under rock until the level above is carved"
     );
@@ -116,7 +118,7 @@ fn a_ladder_down_is_carved_from_the_top_one_level_at_a_time() {
     for &p in &levels {
         assert_eq!(
             sim.world().block(p),
-            Block::ladder(BlockKind::Rock),
+            Block::ladder(BlockKind::Rock, Dir::PlusX),
             "{p:?}"
         );
     }
@@ -149,7 +151,12 @@ fn a_ladder_up_climbs_from_deep_rock_to_the_surface() {
     let wall = Pos::new(5, 1, 5);
     let steps = ladder_steps(sim.world(), wall, 8, true);
     assert_eq!(steps.len(), 8, "eight levels, no exit to dig");
-    assert!(steps.iter().all(|&(_, k)| k == OrderKind::Ladder));
+    // Rock all round but west of its foot, where he stands: east, the first tie.
+    assert!(
+        steps
+            .iter()
+            .all(|&(_, k)| k == OrderKind::Ladder(Dir::PlusX))
+    );
     assert!(sim.order_ladder(&steps).iter().all(|(_, r)| r.is_ok()));
     let column: Vec<Pos> = (1..=8).map(|y| Pos::new(5, y, 5)).collect();
     assert_eq!(sim.ladder_at(wall), Some(column));
@@ -175,9 +182,9 @@ fn a_ladder_up_digs_its_way_out_and_starts_in_a_wall() {
     assert_eq!(
         steps,
         vec![
-            (wall, OrderKind::Ladder),
-            (wall.offset(0, 1, 0), OrderKind::Ladder),
-            (wall.offset(0, 2, 0), OrderKind::Ladder),
+            (wall, OrderKind::Ladder(Dir::PlusX)),
+            (wall.offset(0, 1, 0), OrderKind::Ladder(Dir::PlusX)),
+            (wall.offset(0, 2, 0), OrderKind::Ladder(Dir::PlusX)),
             (wall.offset(0, 3, 0), OrderKind::Dig),
         ]
     );
@@ -187,8 +194,8 @@ fn a_ladder_up_digs_its_way_out_and_starts_in_a_wall() {
     assert_eq!(
         down[1..],
         [
-            (wall.offset(0, -1, 0), OrderKind::Ladder),
-            (wall.offset(0, -2, 0), OrderKind::Ladder)
+            (wall.offset(0, -1, 0), OrderKind::Ladder(Dir::PlusX)),
+            (wall.offset(0, -2, 0), OrderKind::Ladder(Dir::PlusX))
         ]
     );
 
@@ -326,7 +333,7 @@ fn a_ladder_that_would_shut_a_dwarf_in_is_refused() {
     w.set(pit, BlockKind::Air);
     let mut sim = Sim::with_world(1, w, &[pit]);
     assert_eq!(
-        sim.check_order(pit.down(), OrderKind::Ladder),
+        sim.check_order(pit.down(), OrderKind::Ladder(Dir::PlusX)),
         Err(DigError::WouldTrap)
     );
     let results = sim.order_ladder(&ladder_steps(sim.world(), pit, 3, false));
@@ -349,7 +356,7 @@ fn a_ladder_refuses_other_orders_on_it_and_under_it() {
         OrderKind::DigDown,
         OrderKind::RampDown(Dir::PlusX),
         OrderKind::RampUp(Dir::PlusX),
-        OrderKind::Ladder,
+        OrderKind::Ladder(Dir::PlusX),
     ] {
         assert_eq!(
             sim.check_order(on, kind),
@@ -400,7 +407,7 @@ fn a_ladder_is_read_from_its_blocks() {
     let column =
         |ys: std::ops::RangeInclusive<i32>| -> Vec<Pos> { ys.map(|y| Pos::new(5, y, 5)).collect() };
     for y in 3..=5 {
-        w.set_ladder(Pos::new(5, y, 5), BlockKind::Rock);
+        w.set_ladder(Pos::new(5, y, 5), BlockKind::Rock, Dir::PlusX);
     }
     // A dwarf in the lower one, so the colony knows it.
     let spawns = [Pos::new(1, 11, 5), Pos::new(5, 4, 5)];
@@ -412,7 +419,7 @@ fn a_ladder_is_read_from_its_blocks() {
         None,
         "the rock it rests on"
     );
-    w.set_ladder(Pos::new(5, 6, 5), BlockKind::Rock);
+    w.set_ladder(Pos::new(5, 6, 5), BlockKind::Rock, Dir::PlusX);
     let joined = Sim::with_world(1, w, &spawns);
     assert_eq!(joined.ladder_at(Pos::new(5, 4, 5)), Some(column(3..=10)));
 }
@@ -432,7 +439,7 @@ fn saves_keep_a_ladder_mid_dig_and_a_dwarf_mid_climb() {
     }
     let same_after = |sim: &Sim| {
         let json = sim.save_json();
-        assert!(json.contains(r#""format":10,"#) && !json.contains(r#""ladders""#));
+        assert!(json.contains(r#""format":11,"#) && !json.contains(r#""ladders""#));
         let mut loaded = Sim::load_json(&json).unwrap();
         assert_eq!(&loaded, sim);
         assert_eq!(loaded.save_json(), json);
@@ -449,8 +456,8 @@ fn saves_keep_a_ladder_mid_dig_and_a_dwarf_mid_climb() {
         Some(column),
         "built and ordered levels alike"
     );
-    // Its orders are saved under their first lot's name, as format 10 saves hold them.
-    assert!(sim.save_json().contains(r#""kind":"Spiral""#));
+    // Its orders are saved with their wall.
+    assert!(sim.save_json().contains(r#""kind":{"Ladder":"PlusX"}"#));
     same_after(&sim);
     run_tasks(&mut sim, 4000);
     // He carved the last level from on top of it; a dig on the surface takes him up.
@@ -503,6 +510,7 @@ fn older_saves_load_their_stairs_as_plain_ramps() {
     // A straight stair down three steps from (5, 10, 5), rising west.
     let steps = [Pos::new(5, 10, 5), Pos::new(6, 9, 5), Pos::new(7, 8, 5)];
     let mut format_10 = with_tasks(&ramps(&steps, Dir::MinusX));
+    format_10["format"] = serde_json::json!(10);
     format_10["sim"]["stairs"] = serde_json::json!([
         {"id": 0, "spiral": false, "cells": steps},
         {"id": 1, "spiral": true, "cells": [Pos::new(9, 9, 9)]},
@@ -533,4 +541,165 @@ fn older_saves_load_their_stairs_as_plain_ramps() {
         }
         assert!(!old.save_json().contains(r#""stairs""#));
     }
+}
+
+/// A ladder's wall is chosen when it is ordered: the side with rock beside the most of its levels
+/// (`ladder_wall_for`), here north, east being open beside its top two levels. Nothing dug beside
+/// it later moves it: a block dug north of its top while it waits to be carved (the rule then
+/// gives south) and one south of its foot once built. A ladder ordered on from it takes its wall.
+#[test]
+fn a_ladder_keeps_the_wall_it_was_ordered_with() {
+    let mut w = rock_world(10);
+    for y in 9..=10 {
+        w.set(Pos::new(6, y, 5), BlockKind::Air);
+    }
+    let mut sim = Sim::with_world(1, w, &[Pos::new(5, 11, 8)]);
+    sim.set_free_time(false);
+    sim.set_needs(false);
+    let column: Vec<Pos> = (7..=10).map(|y| Pos::new(5, y, 5)).collect();
+    assert_eq!(ladder_wall_for(sim.world(), &column), Dir::MinusZ);
+    let steps = ladder_steps(sim.world(), TOP, 4, false);
+    assert!(
+        steps
+            .iter()
+            .all(|&(_, k)| k == OrderKind::Ladder(Dir::MinusZ)),
+        "{steps:?}"
+    );
+    assert!(sim.order_ladder(&steps).iter().all(|(_, r)| r.is_ok()));
+    sim.order(Pos::new(5, 10, 4), OrderKind::Dig).unwrap();
+    run_tasks(&mut sim, 8000);
+    assert_eq!(ladder_wall_for(sim.world(), &column), Dir::PlusZ);
+    let walls = |sim: &Sim| {
+        (column.iter())
+            .map(|&p| sim.world().ladder_wall(p))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        walls(&sim),
+        vec![Some(Dir::MinusZ); 4],
+        "carved against its wall"
+    );
+    sim.order(FOOT.offset(0, 0, 1), OrderKind::Dig).unwrap();
+    run_tasks(&mut sim, 16000);
+    assert!(!sim.world().is_full(FOOT.offset(0, 0, 1)));
+    assert_eq!(
+        walls(&sim),
+        vec![Some(Dir::MinusZ); 4],
+        "dug around, unmoved"
+    );
+    // On up into it from two levels under its foot (rock all round there: east alone).
+    let under = Pos::new(5, 5, 5);
+    assert_eq!(
+        ladder_wall_for(sim.world(), &[under, under.up()]),
+        Dir::PlusX
+    );
+    let on = ladder_steps(sim.world(), under, 2, true);
+    assert_eq!(
+        on[..2],
+        [
+            (under, OrderKind::Ladder(Dir::MinusZ)),
+            (under.up(), OrderKind::Ladder(Dir::MinusZ))
+        ]
+    );
+}
+
+/// A ladder ordered on from one ordered and not dug yet takes its wall too.
+#[test]
+fn a_ladder_ordered_on_from_an_ordered_one_takes_its_wall() {
+    let mut w = rock_world(10);
+    // East open beside the upper ladder's levels (9, 10): north; the lower one alone (7, 8) has
+    // rock all round: east.
+    for y in 9..=10 {
+        w.set(Pos::new(6, y, 5), BlockKind::Air);
+    }
+    let mut sim = Sim::with_world(1, w, &[Pos::new(5, 11, 8)]);
+    let first = ladder_steps(sim.world(), TOP, 2, false);
+    assert_eq!(
+        first,
+        vec![
+            (Pos::new(5, 10, 5), OrderKind::Ladder(Dir::MinusZ)),
+            (Pos::new(5, 9, 5), OrderKind::Ladder(Dir::MinusZ))
+        ]
+    );
+    assert!(sim.order_ladder(&first).iter().all(|(_, r)| r.is_ok()));
+    let lower = [Pos::new(5, 8, 5), Pos::new(5, 7, 5)];
+    assert_eq!(ladder_wall_for(sim.world(), &lower), Dir::PlusX);
+    let alone = lower.map(|p| (p, OrderKind::Ladder(Dir::PlusX)));
+    let results = sim.order_ladder(&alone);
+    assert!(results.iter().all(|(_, r)| r.is_ok()), "{results:?}");
+    let walls: Vec<(i32, Option<Dir>)> = (sim.tasks().iter())
+        .map(|t| (t.target.y, t.kind.ladder_wall()))
+        .collect();
+    assert_eq!(
+        walls,
+        [10, 9, 8, 7].map(|y| (y, Some(Dir::MinusZ))).to_vec()
+    );
+}
+
+/// A format 10 save held no ladder wall (the 3D view read one from the blocks around each time):
+/// its ladders, built and ordered, load against the wall `ladder_wall_for` gives each on the world
+/// as the colony knows it, the same on every load, and go on as before; saved again, they keep it
+/// (format 11).
+#[test]
+fn a_format_10_save_gives_its_ladders_a_wall() {
+    // A ladder of four ordered down from the surface (rock all round: east), its top two levels
+    // carved; then, in the save, the rock east of every level dug away.
+    let mut sim = Sim::with_world(1, rock_world(10), &[Pos::new(1, 11, 5)]);
+    sim.set_free_time(false);
+    sim.set_needs(false);
+    sim.order_ladder(&ladder_steps(sim.world(), TOP, 4, false));
+    while !sim.world().is_ladder(Pos::new(5, 9, 5)) {
+        assert!(sim.tick_count() < 4000);
+        sim.tick();
+    }
+    assert_eq!(
+        sim.world().ladder_wall(Pos::new(5, 10, 5)),
+        Some(Dir::PlusX)
+    );
+    let mut value: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+    let size = sim.world().size();
+    let index = |p: Pos| ((p.y * size.z + p.z) * size.x + p.x) as usize;
+    let blocks = value["sim"]["truth"]["blocks"].as_array_mut().unwrap();
+    // As format 10 wrote them: ladder blocks as `kind + 20`, ladder orders as "Spiral".
+    for b in blocks.iter_mut() {
+        let code = b.as_u64().unwrap();
+        if (20..36).contains(&code) {
+            *b = serde_json::json!(code % 4 + 20);
+        }
+    }
+    for y in 7..=10 {
+        blocks[index(Pos::new(6, y, 5))] = serde_json::json!(0);
+    }
+    value["sim"]["items"]["loose"] = serde_json::json!([]); // none on the blocks taken away
+    let text = value
+        .to_string()
+        .replace(r#"{"Ladder":"PlusX"}"#, r#""Spiral""#);
+    assert!(text.contains(r#""Spiral""#) && !text.contains("Ladder"));
+    let format_10 = text.replace(r#""format":11"#, r#""format":10"#);
+    let mut old = Sim::load_json(&format_10).expect("a format 10 save");
+    // East now open where the colony has seen it (beside the carved levels), so north, the next
+    // wall of LADDER_WALLS with rock beside every level.
+    let column: Vec<Pos> = (7..=10).map(|y| Pos::new(5, y, 5)).collect();
+    assert_eq!(ladder_wall_for(old.world(), &column), Dir::MinusZ);
+    for y in 9..=10 {
+        assert_eq!(
+            old.world().ladder_wall(Pos::new(5, y, 5)),
+            Some(Dir::MinusZ),
+            "level {y}"
+        );
+    }
+    let ordered: Vec<Option<Dir>> = old.tasks().iter().map(|t| t.kind.ladder_wall()).collect();
+    assert_eq!(ordered, vec![Some(Dir::MinusZ); 2]);
+    assert_eq!(
+        Sim::load_json(&format_10).unwrap(),
+        old,
+        "the same walls on every load"
+    );
+    run_tasks(&mut old, 8000);
+    for &p in &column {
+        assert_eq!(old.world().ladder_wall(p), Some(Dir::MinusZ), "{p:?}");
+    }
+    let again = old.save_json();
+    assert!(again.contains(r#""format":11,"#));
+    assert_eq!(Sim::load_json(&again).unwrap().save_json(), again);
 }
