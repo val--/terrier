@@ -1473,6 +1473,11 @@ func _level_text() -> String:
 			1: what += ", its top" if ladder else " floor"  # a ladder block under an open cell is its top
 			2: what += ", 1 level down"
 			_: what += ", %d levels down" % (hover.depth - 1)
+		# An order there that no dwarf can reach yet (a room drawn before its entrance) waits; one
+		# given there would.
+		if hover.get("waits", false):
+			what += ", no way in yet: the order would wait" if hover.get("dig_error", "").is_empty() \
+				else ", ordered, waiting: no way in yet"
 		var tool: Dictionary = _tools[sim.tool()]
 		var refused: String = hover.get("dig_error", "")
 		if ladder and not refused.is_empty():

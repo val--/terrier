@@ -403,7 +403,7 @@ func _glow() -> bool:
 		for x in range(d.x - 6, d.x + 7):
 			var hit: Dictionary = main.slice.pick((Vector2(x, z) + Vector2(0.5, 0.5)) * cs)
 			var far := Vector2(x - d.x, z - d.z).length()
-			if hit.hit and hit.dig_error.is_empty() and far >= 2.0 and far < best:
+			if hit.hit and hit.dig_error.is_empty() and not hit.waits and far >= 2.0 and far < best:
 				best = far
 				target = hit
 	if target.is_empty():

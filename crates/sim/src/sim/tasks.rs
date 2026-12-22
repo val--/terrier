@@ -218,7 +218,9 @@ pub enum DigError {
     /// A ramp rests on the block: dig the ramp first.
     SupportsRamp,
     AlreadyOrdered,
-    /// No dwarf can reach a cell next to the block (when taking a task: this dwarf cannot).
+    /// No dwarf can reach a cell next to the block now (when taking a task: this dwarf cannot).
+    /// When an order is given it refuses nothing (`refuses`): the order is queued and waits until
+    /// digging opens a way in.
     Unreachable,
     /// Ramp orders: the block is a ramp already.
     AlreadyRamp,
@@ -271,6 +273,16 @@ impl fmt::Display for DigError {
 }
 
 impl std::error::Error for DigError {}
+
+impl DigError {
+    /// Whether this answer of a check (`Sim::check_order`) refuses the order: true for every
+    /// reason but `Unreachable`. An order no dwarf can reach now is given all the same
+    /// (`Sim::order`): it waits in the task list, passed by in assignment at no cost (`assign`),
+    /// until a cell to work it from joins ground a dwarf walks on.
+    pub const fn refuses(self) -> bool {
+        !matches!(self, DigError::Unreachable)
+    }
+}
 
 /// The cells an order can be worked from (`order_spots`), split by whether they stand on a
 /// block a task changes.
@@ -433,6 +445,15 @@ impl Sim {
         self.designations().map(|(p, _)| p)
     }
 
+    /// True when a task changes `block` and waits for a way in: no cell next to its target is
+    /// ground a dwarf walks on (`reaches`, `self.reaches()` of this state), so assignment passes
+    /// it by until digging opens one (a room ordered in the rock before its entrance).
+    pub fn waits_for_way_in(&self, block: Pos, reaches: &[Reach]) -> bool {
+        (self.tasks.iter())
+            .filter(|t| order_blocks(&self.world, t.target, t.kind).contains(&block))
+            .any(|t| out_of_reach(&self.world, t.target, t.kind, reaches))
+    }
+
     /// The blocks of every task a dwarf has taken (as `designations` lists them), each with the
     /// index of that dwarf, from when he takes it until it is done, failed or released.
     pub fn taken_blocks(&self) -> impl Iterator<Item = (Pos, usize)> + '_ {
@@ -454,7 +475,9 @@ impl Sim {
     /// ground to stand on. That covers "he could not get back to where he is now", digging
     /// himself into a pocket he already stands in, and digging away the only ground a dwarf has.
     /// It costs a flood fill of the world with the order done per group of dwarves the order
-    /// touches, usually none (see `joined_nearby`).
+    /// touches, usually none (see `joined_nearby`). `Unreachable` (every rule passes, the trap
+    /// rule included, but no dwarf reaches a cell to work it from now) refuses nothing
+    /// (`DigError::refuses`): `order` gives it, and it waits.
     pub fn check_order(&self, target: Pos, kind: OrderKind) -> Result<(), DigError> {
         self.check_order_with(target, kind, &self.reaches())
     }
@@ -502,14 +525,16 @@ impl Sim {
         do_orders(after, &[(target, kind)], &mut undo);
         let changed: Vec<Pos> = undo.iter().map(|&(p, _)| p).collect();
         let spots = order_spots(&self.world, after, target, kind);
+        // The trap rule holds for an order no dwarf reaches too: it is given, to wait
+        // (`DigError::refuses`). Far from every dwarf, `joined_nearby` clears it at once.
         let result = if spots.is_empty() && kind.ramp().is_some() {
             Err(DigError::NoRampSide)
-        } else if !reaches.iter().any(|r| spots.iter().any(|&q| r.contains(q))) {
-            Err(DigError::Unreachable)
-        } else if reaches.iter().all(|r| stays_joined(after, &changed, r)) {
+        } else if !reaches.iter().all(|r| stays_joined(after, &changed, r)) {
+            Err(DigError::WouldTrap)
+        } else if reaches.iter().any(|r| spots.iter().any(|&q| r.contains(q))) {
             Ok(())
         } else {
-            Err(DigError::WouldTrap)
+            Err(DigError::Unreachable)
         };
         undo_orders(after, &mut undo);
         result
@@ -521,10 +546,13 @@ impl Sim {
     }
 
     /// Adds an order to the task list at `Priority::DEFAULT`, or says why it cannot be done
-    /// (`check_order`).
+    /// (`check_order`). One no dwarf can reach now is added too (`DigError::refuses`): it waits
+    /// until digging opens a way to it, as a room drawn in the rock before its entrance is.
     pub fn order(&mut self, target: Pos, kind: OrderKind) -> Result<OrderId, DigError> {
-        self.check_order(target, kind)?;
-        Ok(self.push_task(target, kind))
+        match self.check_order(target, kind) {
+            Err(e) if e.refuses() => Err(e),
+            _ => Ok(self.push_task(target, kind)),
+        }
     }
 
     fn push_task(&mut self, target: Pos, kind: OrderKind) -> OrderId {
@@ -540,20 +568,21 @@ impl Sim {
         id
     }
 
-    /// Orders `kind`, a dig or a dig down, on each of `targets` (an area the player dragged), as
-    /// `order` would one by one, with one more rule: a block no dwarf can reach now is ordered
-    /// too when a dwarf can reach it once every task is done, the area's own included. So a room
-    /// drawn into a rock face is ordered whole, and dug from its open face inward; a block that
-    /// stays out of reach even then is refused (`Unreachable`), as a click on it is.
+    /// Orders `kind`, a dig, a dig down or a felling, on each of `targets` (an area the player
+    /// dragged), as `order` would one by one, with one more rule: a block no dwarf can reach now
+    /// that a dwarf can reach once every task is done, the area's own included, passes the trap
+    /// rule there too. So a room drawn into a rock face is ordered whole, and dug from its open
+    /// face inward; a room drawn in the rock with no way in yet is ordered whole too, and waits
+    /// until its entrance is dug, as a click there does.
     ///
     /// It goes in waves: first every block as `check_order_with` takes it now; then, on the world
     /// as the colony knows it (the unknown is the rock it looks like, so this tells nothing a
     /// click does not) with every task done, a block left out for reach is taken when a dwarf's
     /// region there reaches a spot to dig it from and the trap rule passes there; again with
-    /// those done, until a wave takes none. A task taken so waits in the list like one whose way
-    /// was cut: idle dwarves pass it by (`plan` finds it out of their reach in constant time)
-    /// until a block next to it is dug. Each target's order, or why it was refused, in order; the
-    /// targets are distinct.
+    /// those done, until a wave takes none; then, last, the blocks still out of reach. A task
+    /// taken after the first wave waits in the list like one whose way was cut: idle dwarves pass
+    /// it by (`assign` finds it next to no region in constant time) until a block next to it is
+    /// dug. Each target's order, or why it was refused, in order; the targets are distinct.
     pub fn order_area(
         &mut self,
         targets: &[Pos],
@@ -590,7 +619,8 @@ impl Sim {
     }
 
     /// `order_area`'s rule, ordering nothing: for each target, the wave that takes it (0: now,
-    /// as a click would; 1 and on: once the tasks and the waves before are done), or why not.
+    /// as a click would; 1 and on: once the tasks and the waves before are done; `usize::MAX`:
+    /// out of reach even then, it waits), or why not.
     fn area_waves(
         &self,
         targets: &[Pos],
@@ -637,16 +667,22 @@ impl Sim {
                 taken.push((targets[i], kind));
             }
         }
+        // Out of reach even with every task done: ordered last, to wait for a way in.
+        for r in &mut results {
+            if *r == Err(DigError::Unreachable) {
+                *r = Ok(usize::MAX);
+            }
+        }
         results
     }
 
     /// Orders a ladder (the ladder tool's order): `steps` (block and order, each worked from the
     /// one before: `ladder_steps`, its ladder blocks with a dig at one end) in turn, each as
     /// `order` would, with `order_area`'s rule added: a step no dwarf can reach now
-    /// (`Unreachable`: the level next to it is not carved yet) is taken when a dwarf can reach it
-    /// once every task is done, the ladder's earlier steps included. Stops at the first step
-    /// refused: each step tried, with its order or why it was refused (the last one, when it
-    /// stopped).
+    /// (`Unreachable`: the level next to it is not carved yet) must pass the trap rule once every
+    /// task is done, the ladder's earlier steps included, if a dwarf can reach it then; one out of
+    /// reach even then is taken, to wait for a way in. Stops at the first step refused: each step
+    /// tried, with its order or why it was refused (the last one, when it stopped).
     ///
     /// Its levels take the wall of a ladder level already ordered right under its foot or over its
     /// top, when it goes on from one (`ladder_steps` takes that of a dug one): one ladder, one wall.
@@ -703,11 +739,8 @@ impl Sim {
             let result = match self.check_order_in(&mut scratch, &designated, p, kind, reaches) {
                 Err(DigError::Unreachable) => {
                     let (mut later, regions) = self.later(&taken);
-                    match takes_later(&mut later, &regions, p, kind) {
-                        Ok(true) => Ok(()),
-                        Ok(false) => Err(DigError::Unreachable),
-                        Err(reason) => Err(reason),
-                    }
+                    // Taken whether a dwarf reaches it then or not: out of reach, it waits.
+                    takes_later(&mut later, &regions, p, kind).map(|_| ())
                 }
                 checked => checked,
             };
@@ -767,6 +800,8 @@ impl Sim {
         planning: &mut Planning,
         stuck: bool,
     ) -> Result<Vec<Pos>, DigError> {
+        #[cfg(test)]
+        PLANS.with(|n| n.set(n.get() + 1));
         let Spots { free, on_task } = planning.spots(&self.world, target, kind)?;
         let any_spot = !free.is_empty() || !on_task.is_empty();
         let at = self.dwarves[i].pos;
@@ -881,11 +916,12 @@ impl Sim {
         let mut reaches = (!free.is_empty()).then(|| self.take_reaches());
         let mut candidates: Vec<(u32, usize, Task)> = Vec::new();
         for task in free {
-            // Beside no region (an area's block waiting for the digging to reach it), a task
-            // whose blocks still allow it is out of every dwarf's reach (`plan`): no pair for it.
+            // Beside no region (an order waiting for the digging to reach it), a task whose
+            // blocks still allow it is out of every dwarf's reach (`plan`): no pair for it. That
+            // costs a dozen cell lookups per region and per waiting task, and only while a
+            // dwarf is idle.
             let regions = reaches.as_deref().unwrap_or_default();
-            if !beside(&self.world, task.target, task.kind)
-                .any(|q| regions.iter().any(|r| r.contains(q)))
+            if out_of_reach(&self.world, task.target, task.kind, regions)
                 && check_blocks(&self.world, task.target, task.kind).is_ok()
             {
                 continue;
@@ -993,6 +1029,12 @@ fn beside(world: &World, target: Pos, kind: OrderKind) -> impl Iterator<Item = P
     let under = world.is_ladder(target.down()).then_some(target.down());
     let on = kind.is_ladder().then_some(target.up());
     ring.chain(under).chain(on)
+}
+
+/// True when no cell `beside` an order's target is in one of `regions`: no dwarf is anywhere
+/// near a spot to work it from, so it waits (`Sim::waits_for_way_in`).
+fn out_of_reach(world: &World, target: Pos, kind: OrderKind, regions: &[Reach]) -> bool {
+    !beside(world, target, kind).any(|q| regions.iter().any(|r| r.contains(q)))
 }
 
 /// `order_area`'s later rule for `kind` on `p`, on `later` (`Sim::later`: the world with every
@@ -1205,4 +1247,61 @@ pub fn order_spots(world: &World, after: &World, target: Pos, kind: OrderKind) -
                 && move_between(after, q, target) == Some(onto)
         })
         .collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many plans (`Sim::plan`: a trap check and a path search at worst) this thread made: a
+    /// test's own count.
+    static PLANS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::BlockKind;
+
+    /// A 20 x 20 room drawn in a mountain two blocks behind its face waits at no planning cost:
+    /// with ten dwarves idle every tick, its 400 tasks never reach `plan` (no trap check, no path
+    /// search), only `assign`'s lookup of the cells next to each in the cached regions. Once its
+    /// entrance is ordered, the way in is found and the digging starts.
+    #[test]
+    fn a_large_waiting_room_costs_no_plan_a_tick() {
+        let mut world = World::new(Pos::new(32, 8, 32));
+        for z in 0..32 {
+            for x in 0..32 {
+                for y in 0..=if x >= 8 { 5 } else { 2 } {
+                    world.set(Pos::new(x, y, z), BlockKind::Rock);
+                }
+            }
+        }
+        let spawns: Vec<Pos> = (0..10)
+            .map(|i| Pos::new(1 + i % 5, 3, 13 + i / 5))
+            .collect();
+        let mut sim = Sim::with_world(42, world, &spawns);
+        let room: Vec<Pos> = (6..26)
+            .flat_map(|z| (10..30).map(move |x| Pos::new(x, 3, z)))
+            .collect();
+        assert!(
+            sim.order_area(&room, OrderKind::Dig)
+                .iter()
+                .all(Result::is_ok)
+        );
+        assert_eq!(sim.tasks().len(), 400);
+        for _ in 0..100 {
+            let before = PLANS.with(|n| n.get());
+            sim.tick();
+            assert_eq!(PLANS.with(|n| n.get()), before, "tick {}", sim.tick_count());
+        }
+        assert_eq!(sim.tasks().len(), 400);
+        for x in [8, 9] {
+            sim.order_dig(Pos::new(x, 3, 15)).unwrap();
+        }
+        let before = PLANS.with(|n| n.get());
+        for _ in 0..300 {
+            sim.tick();
+        }
+        assert!(PLANS.with(|n| n.get()) > before);
+        assert!(sim.tasks().len() < 400, "the room's digging began");
+    }
 }

@@ -24,7 +24,7 @@ func run() -> bool:
 	var dwarf_at: Vector3 = main.dwarf.position
 	# A block a few steps away, so the dwarf walks before digging; rock if possible (5 hits, time
 	# for the slow-motion dig shots).
-	var target := kit.find_block(func(h): return h.dig_error.is_empty(),
+	var target := kit.find_block(func(h): return h.dig_error.is_empty() and not h.waits,
 		func(h): return absf(dwarf_at.distance_to(Vector3(h.block) + Vector3(0.5, 0.5, 0.5)) - 7.0) \
 			+ (0.0 if h.kind == "Rock" else 20.0))
 	if target.is_empty():

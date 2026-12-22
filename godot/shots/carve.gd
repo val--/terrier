@@ -44,7 +44,8 @@ func run() -> bool:
 		pos = main.camera.unproject_position(Vector3(floor_block) + Vector3(0.5, 1.0, 0.5) - Vector3(dir) * 0.35)
 		var hit: Dictionary = kit.pick_3d(pos)
 		print("shots: carve, way %s: %s, %s" % [dir, hit.get("block"), hit.get("dig_error")])
-		if hit.hit and hit.block == floor_block and hit.dig_error.is_empty() and hit.order_rise == -dir:
+		if hit.hit and hit.block == floor_block and hit.dig_error.is_empty() and not hit.waits \
+				and hit.order_rise == -dir:
 			d = dir
 			break
 	if d == Vector3i.ZERO:

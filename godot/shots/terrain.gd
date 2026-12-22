@@ -33,7 +33,7 @@ func run() -> bool:
 	var dwarf_at: Vector3 = main.sim.dwarf_position(0)
 	var size: Vector3i = main.sim.world_size()
 	var target := kit.find_block(
-		func(h): return h.kind == "Rock" and h.dig_error.is_empty() and h.normal.y == 0 \
+		func(h): return h.kind == "Rock" and h.dig_error.is_empty() and not h.waits and h.normal.y == 0 \
 			and h.block.x > 0 and h.block.z > 0 and h.block.x < size.x - 1 and h.block.z < size.z - 1,
 		func(h): return dwarf_at.distance_to(Vector3(h.block)))
 	if target.is_empty():

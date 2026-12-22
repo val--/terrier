@@ -399,10 +399,13 @@ impl TerrierView {
 
     /// First block under a ray (in level mode, the first one not cut away), with what the current
     /// tool would do there: `{hit, block: Vector3i, normal: Vector3i, kind, ramp, order_rise,
-    /// dig_error}`. `ramp`: the direction the block rises towards if it is a ramp, as a unit
-    /// Vector3i, zero for a cube. `order_rise`: for the ramp tools, the direction the ramp the
+    /// dig_error, waits}`. `ramp`: the direction the block rises towards if it is a ramp, as a
+    /// unit Vector3i, zero for a cube. `order_rise`: for the ramp tools, the direction the ramp the
     /// order carves would rise towards (proposed by `TerrierSim::tool_order`, turned by R), zero
-    /// otherwise. `dig_error`: empty if the order can be given. Cheap enough to call every frame:
+    /// otherwise. `dig_error`: empty if the order can be given (also when no dwarf can reach it
+    /// yet: it waits). `waits`: the order would wait for a way in (no dwarf can reach it yet), or one given there
+    /// does (`TerrierSim::order_waits`).
+    /// Cheap enough to call every frame:
     /// the checks are cached until the world, the orders or a dwarf's cell change. Picks the
     /// world as it is, not the preview.
     #[func]

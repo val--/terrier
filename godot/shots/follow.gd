@@ -20,7 +20,7 @@ func run() -> bool:
 	main.rig.position = main.dwarf.position
 	await kit.park_mouse()
 	var dwarf_at: Vector3 = main.dwarf.position
-	var target := kit.find_block(func(h): return h.dig_error.is_empty(),
+	var target := kit.find_block(func(h): return h.dig_error.is_empty() and not h.waits,
 		func(h): return absf(dwarf_at.distance_to(Vector3(h.block) + Vector3.ONE * 0.5) - 7.0))
 	if target.is_empty():
 		return kit.fail("follow shots: no diggable block near the dwarf")

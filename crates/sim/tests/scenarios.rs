@@ -2206,37 +2206,90 @@ fn a_room_dragged_into_a_rock_face_is_ordered_and_dug_whole() {
     }
 }
 
-/// Only the face of the cliff is in reach: a click deeper in is refused as before. A drag from
-/// the face across the chasm orders the blocks digging the rest opens up, up to the chasm's
-/// edge, and refuses those beyond it, which no digging of the area brings in reach.
+/// A room drawn in the rock behind the cliff's face, one block in, before its entrance: ordered
+/// whole, it waits, nothing dug, the dwarves on free time; once the entrance block in the face is
+/// ordered (a click, at tick 300) and dug, the room is dug whole by the usual rules.
 #[test]
-fn an_area_skips_the_blocks_it_does_not_open_up() {
+fn a_room_drawn_before_its_entrance_waits_then_is_dug_whole() {
+    let world = cliff_world(false);
+    let room = rectangle(4, (9, 5), (12, 8));
+    let entrance = Pos::new(8, 4, 7);
+    for seed in [1, 42] {
+        for dwarves in [1, 3] {
+            let name = format!("sealed room, seed {seed}, {dwarves} dwarves");
+            let out = play(Scenario {
+                name: name.clone(),
+                sim: Sim::with_world(seed, world.clone(), &spawns(&world, LEDGE, dwarves)),
+                orders: &|sim, t| match t {
+                    0 => (sim.order_area(&room, OrderKind::Dig).into_iter())
+                        .map(|r| r.expect("ordered, to wait"))
+                        .collect(),
+                    300 => {
+                        assert!(
+                            (room.iter()).all(|&b| sim.world().get(b) == BlockKind::Rock),
+                            "dug while sealed"
+                        );
+                        assert!(
+                            (sim.dwarves().iter()).any(|d| d.pastime().is_some()),
+                            "free time while only waiting orders are left"
+                        );
+                        vec![sim.order(entrance, OrderKind::Dig).expect("in reach")]
+                    }
+                    _ => Vec::new(),
+                },
+                ticks: 301,
+                drain: 4000,
+            });
+            assert_eq!((out.given, out.completed), (17, 17), "{name}");
+            assert!(out.failed.is_empty(), "{name}: {:?}", out.failed);
+            assert!(
+                (room.iter().chain([&entrance])).all(|&b| out.sim.world().get(b) == BlockKind::Air),
+                "{name}: the room dug whole"
+            );
+        }
+    }
+}
+
+/// Only the face of the cliff is in reach. A drag from the face across the chasm orders the
+/// blocks digging the rest opens up, up to the chasm's edge, and those beyond it too, which no
+/// digging of the area brings in reach: they wait, their tasks kept, while the near side is dug
+/// and the dwarves go on to free time.
+#[test]
+fn an_area_past_a_chasm_digs_the_near_side_and_the_far_side_waits() {
     let world = cliff_world(true);
-    let mut sim = Sim::with_world(1, world.clone(), &spawns(&world, LEDGE, 3));
-    assert_eq!(
-        sim.order(Pos::new(9, 4, 7), OrderKind::Dig),
-        Err(DigError::Unreachable)
-    );
-    assert!(sim.tasks().is_empty());
     let blocks = rectangle(4, (8, 6), (16, 8));
+    let sim = Sim::with_world(1, world.clone(), &spawns(&world, LEDGE, 3));
     let results = sim.clone().order_area(&blocks, OrderKind::Dig);
     for (b, r) in blocks.iter().zip(&results) {
         match b.x {
-            8..=12 => assert!(r.is_ok(), "{b:?}: {r:?}"),
             13 | 14 => assert_eq!(*r, Err(DigError::NotSolid), "{b:?}"),
-            _ => assert_eq!(*r, Err(DigError::Unreachable), "{b:?}"),
+            _ => assert!(r.is_ok(), "{b:?}: {r:?}"),
         }
     }
+    let far: Vec<Pos> = blocks.iter().copied().filter(|b| b.x > 14).collect();
     for seed in [1, 42] {
         for dwarves in [1, 3] {
-            let (_, ordered, ..) = dig_area(
-                "past the chasm",
-                (seed, dwarves),
-                (&world, LEDGE),
-                (&blocks, OrderKind::Dig),
-                200,
-            );
-            assert_eq!(ordered.len(), 15);
+            let name = format!("past the chasm, seed {seed}, {dwarves} dwarves");
+            let out = play(Scenario {
+                name: name.clone(),
+                sim: Sim::with_world(seed, world.clone(), &spawns(&world, LEDGE, dwarves)),
+                orders: &|sim, t| match t {
+                    0 => (sim.order_area(&blocks, OrderKind::Dig).into_iter())
+                        .filter_map(Result::ok)
+                        .collect(),
+                    _ => Vec::new(),
+                },
+                ticks: 1600,
+                drain: 0,
+            });
+            assert_eq!((out.given, out.completed), (21, 15), "{name}");
+            assert!(out.failed.is_empty(), "{name}: {:?}", out.failed);
+            for b in &blocks {
+                let dug = out.sim.world().get(*b) == BlockKind::Air;
+                assert_eq!(dug, b.x <= 14, "{name}: {b:?}");
+            }
+            let waiting: Vec<Pos> = out.sim.tasks().iter().map(|t| t.target).collect();
+            assert_eq!(waiting, far, "{name}");
         }
     }
 }
@@ -2558,11 +2611,11 @@ fn a_tree_ordered_is_felled_into_logs_on_its_cell() {
     }
 }
 
-/// A tree no dwarf can reach is refused as an unreachable dig is; a cell with no tree (bare
-/// ground, a boulder, the block under a tree) has nothing to fell; a tree ordered already is
-/// refused again; the block under a standing tree cannot be dug.
+/// A tree no dwarf can reach is ordered to wait, as an unreachable dig is; a cell with no tree
+/// (bare ground, a boulder, the block under a tree) has nothing to fell; a tree ordered already
+/// is refused again; the block under a standing tree cannot be dug.
 #[test]
-fn a_tree_no_dwarf_can_reach_is_refused() {
+fn a_tree_no_dwarf_can_reach_waits() {
     let mut world = cliff_world(false);
     let on_top = Pos::new(12, 8, 7); // on the cliff's top, four levels over the ledge
     let on_ledge = Pos::new(4, 4, 3);
@@ -2573,8 +2626,15 @@ fn a_tree_no_dwarf_can_reach_is_refused() {
     let mut sim = Sim::with_world(1, world.clone(), &spawns(&world, LEDGE, 2));
     assert!(sim.known().contains(on_top), "the cliff's top is in sight");
     assert_eq!(
-        sim.order(on_top, OrderKind::Fell),
+        sim.check_order(on_top, OrderKind::Fell),
         Err(DigError::Unreachable)
+    );
+    // In an area as for a click, the one on top is ordered, to wait: digging nothing brings it
+    // in reach.
+    let area = sim.clone().order_area(&[on_top, boulder], OrderKind::Fell);
+    assert!(
+        area[0].is_ok() && area[1] == Err(DigError::NoTree),
+        "{area:?}"
     );
     assert_eq!(sim.order(boulder, OrderKind::Fell), Err(DigError::NoTree));
     assert_eq!(
@@ -2603,12 +2663,20 @@ fn a_tree_no_dwarf_can_reach_is_refused() {
         sim.order(on_ledge, OrderKind::Fell),
         Err(DigError::AlreadyOrdered)
     );
-    // In an area too: the one on top stays out of reach, digging nothing brings it in.
-    let area = sim.clone().order_area(&[on_top, boulder], OrderKind::Fell);
+    let top = sim.order(on_top, OrderKind::Fell).unwrap();
+    let reaches = sim.reaches();
+    assert!(sim.waits_for_way_in(on_top, &reaches));
+    assert!(!sim.waits_for_way_in(on_ledge, &reaches));
+    // The tree on the ledge is felled; the one on top waits, its task kept.
+    for _ in 0..400 {
+        sim.tick();
+    }
+    assert!(sim.world().object_at(on_ledge).is_none(), "felled");
     assert_eq!(
-        area,
-        vec![Err(DigError::Unreachable), Err(DigError::NoTree)]
+        sim.tasks().iter().map(|t| t.id).collect::<Vec<_>>(),
+        vec![top]
     );
+    assert!(sim.world().object_at(on_top).is_some());
 }
 
 /// A tree of height `h` in a grove of one, east of `MEADOW` on its row: its cell.

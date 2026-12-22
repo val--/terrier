@@ -476,10 +476,12 @@ fn invalid_dig_orders_fail_explicitly() {
     w.set(Pos::new(11, 3, 11), BlockKind::Dirt);
     let mut sim = Sim::with_world(1, w, &[Pos::new(2, 3, 2)]);
     assert_eq!(sim.order_dig(Pos::new(6, 2, 6)), Err(DigError::UnderTree));
-    assert_eq!(
-        sim.order_dig(Pos::new(11, 3, 11)),
-        Err(DigError::Unreachable)
-    );
+    // Out of reach is no refusal: the check says so, the order is given and waits.
+    let pillar = Pos::new(11, 3, 11);
+    assert_eq!(sim.check_dig(pillar), Err(DigError::Unreachable));
+    assert!(!DigError::Unreachable.refuses() && DigError::UnderTree.refuses());
+    sim.order_dig(pillar).unwrap();
+    assert_eq!(sim.order_dig(pillar), Err(DigError::AlreadyOrdered));
 
     let ok = Pos::new(4, 2, 4);
     sim.order_dig(ok).unwrap();

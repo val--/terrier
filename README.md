@@ -406,7 +406,8 @@ The tools (keys 1 to 7, on the map; `crates/gd/src/tool.rs`):
   felled; a drag orders every tree in the rectangle (below). A dwarf walks next to it and chops it
   down like a dig, `FELL_HITS` hits (see "Rules in this version", felling); the tree goes, its cell
   is ordinary ground, and its logs lie there. Refused where there is no tree ("no tree to fell
-  there") or no dwarf can reach it ("no dwarf can reach it"). No cancel, as for digs.
+  there"); a tree no dwarf can reach yet is ordered and waits, as a dig does (see the drags
+  below). No cancel, as for digs.
 - 7 Ladder: a click places a ladder on the cell (the HUD: "Ladder · level 7: PgDn / PgUp to set
   the depth"), PgDn / PgUp take it down or up to the shown level ("Ladder · level 7 → 3 · 4
   levels"), the next click orders it; Esc or a right click drops it ("Ladder dropped"), as does
@@ -428,17 +429,25 @@ accepts as an area (`Sim::order_area`, through `TerrierSim::order_area`); the ot
 with no message each. A block a click would take is taken; so is one no dwarf can reach now that
 a dwarf can reach once the rectangle's other blocks and the orders already queued are dug, so a
 room drawn into a rock face is ordered whole in one drag and dug from its face inward. A block
-that stays out of reach even then (beyond a chasm, say) is skipped, and a click on a block out of
-reach is still refused ("no dwarf can reach it"). The sim takes them in waves: first what a click
-takes now, then, on the world as the colony knows it with every queued order done, each block
-left out whose cells around it a dwarf's region reaches there and that passes the trap rule
-there, again with those done, until a wave takes none (about 7 ms for a 20 by 20 room, release
-build). It reads the unknown as the rock it looks like, as a click does, so the count tells
+that stays out of reach even then is ordered too and waits for a way in, as a click on a block
+out of reach is (`DigError::refuses`: "no dwarf can reach it" refuses nothing): so a room drawn in
+the rock before its entrance (or beyond a chasm) is ordered whole, nothing of it is dug, and once
+the player orders its entrance, or anything else opens a way to it (a ramp, a ladder), it is dug
+by the usual rules (`crates/sim/tests/waiting.rs`). The sim takes them in waves: first what a click takes now, then, on the world
+as the colony knows it with every queued order done, each block left out whose cells around it a
+dwarf's region reaches there and that passes the trap rule there, again with those done, until a
+wave takes none, then last the blocks still out of reach (about 7 ms for a 20 by 20 room into a
+face, 1.5 ms for one with no way in, release build). The trap rule holds for an order out of
+reach as for any (checked when given, when taken and at its last hit). It reads the unknown as the rock it looks like, as a click does, so the count tells
 nothing about what is hidden; a cavern the digging opens shows as any cavern does, and an order
 on a block it turns out to be open space fails ("nothing to dig there"). A block waiting this way
 is a queued task like any other (its marker shows; on the map an unknown one is a blank orange
-cell): no dwarf takes it until a block next to it is dug, and it costs idle dwarves nothing per
-tick (`assign` skips tasks next to no region a dwarf walks in). On the map a drag from a wall
+cell), kept however long it waits and saved with the game: no dwarf takes it until a block next to
+it is dug, and it costs idle dwarves no plan and no path search per tick (`assign` skips tasks
+next to no region a dwarf walks in, a dozen cell lookups each in the cached regions); they go on to
+other work, hauls and free time ("no task he can reach"). The hover line over it says so: "Dig:
+rock wall on this level, ordered, waiting: no way in yet"; over a block not ordered yet whose
+order would wait, "…, no way in yet: the order would wait" (the hover stays yellow: it is given). On the map a drag from a wall
 orders the walls on the level, one from a floor cell the floor blocks under it. While dragging,
 once the cursor has left the first block, a rectangle shows the blocks the order would take, in
 the orders' orange (on the map their fill with a light edge; in 3D a translucent box over the
@@ -457,7 +466,7 @@ released over the HUD or the map-first 3D view; the HUD says so ("Drag cancelled
 over the HUD"). The ramp tools stay click only: each ramp has its own
 direction. Fell's drag takes the trees the map shows in the rectangle's columns at the shown
 level (on it or below it, as their `♣` or trunk `○` is drawn), whatever their height; one no dwarf can reach is
-skipped, and the HUD counts trees: "Fell: 4 × 3, 5 trees to fell", "Fell: 2 × 2, nothing to fell
+ordered and waits, and the HUD counts trees: "Fell: 4 × 3, 5 trees to fell", "Fell: 2 × 2, nothing to fell
 here", "Fell ordered on 5 trees". Dwarves spread over such an area by the usual assignment, each on his own block
 (`several_dwarves_dig_an_ordered_area_at_once` in `crates/sim/tests/scenarios.rs`: a 4 by 3
 rock outcrop, 460 ticks for one dwarf, 180 for three digging at once, 189 for four;
@@ -498,9 +507,10 @@ level `a` and the map shown at `b`, the ladder links the two (`tool::ladder_leve
 into a ladder block (`OrderKind::Ladder`, a dig task: a rock block gives its stone), down to
 `b`; up, the cell and the blocks over it carved, then the block over the top dug when solid
 (the way out); an open floor is not carved upward ("nothing to dig there"). Every level but the
-first is worked from the one before it, so no dwarf can reach it now: as for an area, a level is
-ordered when a dwarf can reach it once every queued order, the ladder's earlier levels included,
-is dug (`Sim::order_ladder`, `order_area`'s rule); the ladder stops at its first level refused,
+first is worked from the one before it, so no dwarf can reach it now: as for an area, such a level
+passes the trap rule once every queued order, the ladder's earlier levels included, is dug, if a
+dwarf can reach it then, and is ordered to wait if not (a ladder from a cell nobody reaches yet
+waits whole) (`Sim::order_ladder`, `order_area`'s rule); the ladder stops at its first level refused,
 for any reason a click gives, the levels before it ordered, none after
 (`crates/sim/tests/ladder.rs`). The HUD counts levels ("Ladder · level 7 → 3 · 4 levels", or
 "2 of 4 levels; stops: open air at level 5"); on each level's map the cell shows the sign the
@@ -648,6 +658,11 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
   dragged into it: 20 blocks in reach, 380 waiting) 0.25 ms (p99 0.54, max 1.2; 15 Dec 2026,
   load average 0.3), and the drag itself 4.5 to 7 ms. Without skipping the tasks out of every
   dwarf's reach when pairing them with idle dwarves, the same case took 0.99 ms a tick.
+  `sealed_area_tick_timing_50_dwarves` (the same room drawn two blocks behind the face, no way in:
+  400 waiting, nobody digs) 0.16 ms (p99 0.49; 22 Dec 2026, load average 7, against 0.02 ms with
+  no order on the same machine then), the drag 1.5 ms. Before an idle dwarf's check for a block
+  to step off (`step_aside`) began skipping tasks more than two blocks from him, it gathered every
+  task's blocks each tick: 2.2 ms a tick here.
 
 The Compatibility renderer (`--rendering-method gl_compatibility`) runs but looks washed out until its colours
 are tuned.
@@ -956,6 +971,14 @@ over the tool bar and over the help; each fails unless the drag is gone, no bloc
 `SCRIPT ERROR` was printed and the HUD says the drag was dropped (in 3D, that orders are given on
 the map). Then the ladder tool (tool 7), placed by a click, and a level down: it fails unless
 the ladder is still placed, one level deep, nothing ordered, and unless Esc drops it.
+The room drawn before its entrance is `shots/sealed_room.gd` (`66*.png`, `--sealed-room-only`, in
+no other run; game time run by hand once the tool is picked): on the seed-42 map, a 4 by 4 room
+dragged one block behind the mountain's west face: the level line over it first (fails unless it
+says "no way in yet: the order would wait"), its preview (`66a`: fails unless the HUD counts
+16 blocks) and queued (`66b`: fails unless all 16 are ordered and the level line over one says
+"ordered, waiting: no way in yet"); a minute of game time, failing if any of it was dug or its
+orders went; the face block in front of it clicked (`66c`: "Dig ordered", no waiting there); run
+until every order is done, the room dug whole on the map (`66d`) and in 3D (`66e`).
 
 Dwarves never stop on one cell (see "Rules in this version"), but they walk through each other.
 When two or more share a cell, pass through the same cell or swap two cells, each is drawn about
@@ -1678,10 +1701,13 @@ Not in the sim yet. The two parts have different owners:
 - Orders (`OrderKind`): dig, dig down, ramp up, ramp down, fell (see "Levels and the order tools").
   A dig order needs a solid block above the bottom layer, with nothing resting on it (a tree:
   `a tree stands on it: fell the tree first`; a boulder; a ramp: dig the ramp first), next to a cell a dwarf can reach (target at the dwarf's
-  floor, foot or head level). Refusals say why. A ramp digs like a block of its material.
+  floor, foot or head level), or will once digging opens a way: an order no dwarf can reach yet
+  is given all the same and waits (`DigError::refuses`, `Sim::waits_for_way_in`; every order
+  kind, see the drags in "Levels and the order tools"). Refusals say why. A ramp digs like a
+  block of its material.
   Removing a ramp's support directly through `World::set` panics.
 - A ramp order needs a cube that is not a ramp already, on a solid block, with nothing resting on
-  the block above it, and a spot a dwarf can reach now from which, once it is carved, he walks
+  the block above it, and a spot a dwarf can stand on (reachable now, or it waits) from which, once it is carved, he walks
   onto it the way it faces (`order_spots`: the move rules decide, so a carved ramp is always
   walkable from where it was carved). The block above it, if solid, is dug first in the same job
   (a hit count per block, one `OrderCompleted`). Any order that would leave the dwarf unable to
@@ -1714,7 +1740,7 @@ Not in the sim yet. The two parts have different owners:
   would rest on nothing, and felling it is one order away); a block beside its trunk, on any
   level, is dug as any other (the tree stands on its own block only).
 - Felling (`OrderKind::Fell`, its target the tree's own cell). A fell order needs a tree there
-  (`no tree to fell there`) and a cell next to it a dwarf can reach, found as for a dig of that
+  (`no tree to fell there`) and a cell next to it a dwarf can reach (or it waits), found as for a dig of that
   cell (`dig_spots`). It is a task like a dig, in the same class: same priority (4), ranked with
   the digs by distance, then task id, one dwarf per task and per work spot (a dig and a fell order
   at the same distance go to the older one first). The dwarf chops it `FELL_HITS` (5) hits, 3 s,

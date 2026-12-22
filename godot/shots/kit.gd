@@ -174,7 +174,7 @@ func park_mouse() -> void:
 
 
 ## What the full-screen 3D view shows at a screen point (TerrierView.pick: `{hit, block, normal,
-## kind, ramp, order_rise, dig_error}`), for framing and measuring: the game hovers and orders on
+## kind, ramp, order_rise, dig_error, waits}`), for framing and measuring: the game hovers and orders on
 ## the map only.
 func pick_3d(pos: Vector2) -> Dictionary:
 	return main.world.pick(main.camera.project_ray_origin(pos), main.camera.project_ray_normal(pos))

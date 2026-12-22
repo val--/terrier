@@ -170,6 +170,19 @@ fn free_time_tick_timing_50_dwarves() {
 #[test]
 #[ignore = "timing, run on demand"]
 fn waiting_area_tick_timing_50_dwarves() {
+    cliff_room_ticks(16, "a 20 by 20 area waiting in the rock");
+}
+
+/// The same room drawn two blocks behind the cliff's face, before any entrance: all 400 blocks
+/// wait for a way in, nobody digs, every dwarf is idle or on free time.
+#[test]
+#[ignore = "timing, run on demand"]
+fn sealed_area_tick_timing_50_dwarves() {
+    cliff_room_ticks(18, "a 20 by 20 room with no way in");
+}
+
+/// `waiting_area_tick_timing_50_dwarves`, the room's first column at `x0` (the face is x = 16).
+fn cliff_room_ticks(x0: i32, what: &str) {
     let size = Pos::new(48, 24, 48);
     let mut world = World::new(size);
     for y in 0..=20 {
@@ -186,7 +199,7 @@ fn waiting_area_tick_timing_50_dwarves() {
         .collect();
     let mut sim = Sim::with_world(42, world, &spawns);
     let targets: Vec<Pos> = (14..34)
-        .flat_map(|z| (16..36).map(move |x| Pos::new(x, 10, z)))
+        .flat_map(|z| (x0..x0 + 20).map(move |x| Pos::new(x, 10, z)))
         .collect();
     let start = Instant::now();
     let given = (sim.order_area(&targets, OrderKind::Dig).iter())
@@ -204,10 +217,7 @@ fn waiting_area_tick_timing_50_dwarves() {
         })
         .collect();
     println!("{} tasks left after 600 ticks", sim.tasks().len());
-    report(
-        "tick with 50 dwarves and a 20 by 20 area waiting in the rock",
-        ticks,
-    );
+    report(&format!("tick with 50 dwarves and {what}"), ticks);
 }
 
 /// 50 dwarves and no order, a stockpile of up to 100 cells next to the first dwarf and 400 loose

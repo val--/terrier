@@ -39,6 +39,8 @@ fn dict(entries: &[(&str, Variant)]) -> VarDictionary {
 /// it is part of if any (`ladder_cells`, `ladder_text`), and the view's own `extra` entries.
 fn pick_dict(bridge: &mut TerrierSim, block: Pos, extra: &[(&str, Variant)]) -> VarDictionary {
     let (rise, check) = bridge.tool_order(block);
+    // Its order would wait, or one given there waits (`order_waits`), for a way in.
+    let waits = check == Ok(true) || bridge.order_waits(block);
     let kind = format!("{:?}", bridge.sim().world().get(block));
     let ramp = ramp_vector(bridge.sim().world(), block);
     let mut d = dict(&[
@@ -52,6 +54,7 @@ fn pick_dict(bridge: &mut TerrierSim, block: Pos, extra: &[(&str, Variant)]) -> 
             rise.map_or(Vector3i::ZERO, dir_vector).to_variant(),
         ),
         ("dig_error", check.err().unwrap_or_default().to_variant()),
+        ("waits", waits.to_variant()),
     ]);
     // The ladder under the cursor, if any: its blocks and the levels it links (`ladder_hover`).
     if let Some((cells, text)) = bridge.ladder_hover(block) {

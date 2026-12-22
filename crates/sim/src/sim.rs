@@ -820,12 +820,15 @@ impl Sim {
     /// over the block. With none and free time off (a test switch), he steps onto any cell off
     /// such a block, held or not. He stays when every move leads onto such a block too.
     fn step_aside(&mut self, i: usize) {
-        if self.tasks.is_empty() {
+        // A task's blocks are its target and the block over it (`order_blocks`): only one whose
+        // target is within two blocks of his cell can change his own or the one under it. So
+        // tasks far off (a room waiting for its entrance) cost no set of blocks each tick.
+        let at = self.dwarves[i].pos;
+        if !(self.tasks.iter()).any(|t| tasks::manhattan(t.target, at) <= 2) {
             return;
         }
         let designated: BTreeSet<Pos> = self.designated_blocks().collect();
         let on_task = |c: Pos| designated.contains(&c) || designated.contains(&c.down());
-        let at = self.dwarves[i].pos;
         if !on_task(at) {
             return;
         }

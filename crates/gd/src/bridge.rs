@@ -225,8 +225,9 @@ impl TerrierSim {
     /// A dig tool's drag (or the felling tool's), from the block picked at its start to the one
     /// picked at its end: the tool's order on every block of the rectangle between them, on the
     /// start's level (felling: on every tree the map shows in it, `area`), that the sim accepts
-    /// as an area (`Sim::order_area`: a click's rules, but a block out of reach now is taken when
-    /// digging the rest makes it reachable); the others are skipped. `{ok, text}`: whether any
+    /// as an area (`Sim::order_area`: a click's rules, with the trap rule checked too on a block out
+    /// of reach now once digging the rest makes it reachable; one no digging of it reaches waits);
+    /// the others are skipped. `{ok, text}`: whether any
     /// order was given, and the HUD's line (when none was, "Can't ..." and why not on the start
     /// block, as a click there would say, or that there is nothing to fell).
     #[func]
@@ -944,9 +945,25 @@ impl TerrierSim {
         &self.sim
     }
 
-    /// Same answer as `Sim::check_order`, cheap enough for hover feedback every frame.
-    pub fn check_order(&mut self, block: Pos, kind: OrderKind) -> Result<(), DigError> {
-        self.dig_check.check(&self.sim, block, kind)
+    /// Whether `Sim::order` would give the order, and then whether it would wait for a way in
+    /// (no dwarf can reach it now, `DigError::refuses`), or why not: `Sim::check_order`'s answer,
+    /// cheap enough for hover feedback every frame.
+    pub fn check_order(&mut self, block: Pos, kind: OrderKind) -> Result<bool, DigError> {
+        match self.dig_check.check(&self.sim, block, kind) {
+            Ok(()) => Ok(false),
+            Err(e) if e.refuses() => Err(e),
+            Err(_) => Ok(true),
+        }
+    }
+
+    /// True when an order on `block`, or on the cell over it for the felling tool (`Tool::target`:
+    /// a tree on it), waits for a way in (`Sim::waits_for_way_in`), for the hover line.
+    pub fn order_waits(&mut self, block: Pos) -> bool {
+        let target = self.tool.target(block);
+        let reaches = self.dig_check.reaches(&self.sim);
+        [block, target]
+            .into_iter()
+            .any(|p| self.sim.waits_for_way_in(p, reaches))
     }
 
     /// A dig tool's order over an area and the blocks of the rectangle from `from` to `to`, on
@@ -1017,13 +1034,14 @@ impl TerrierSim {
     }
 
     /// What the current tool would do on `block`: the direction of the ramp a ramp tool would
-    /// carve (`None` for the other tools), and whether it can, or why not. An order is checked
+    /// carve (`None` for the other tools), and whether it can (`true` when its order would wait
+    /// for a way in), or why not. An order is checked
     /// by the sim (`check_order`); the stockpile tool on the cell on `block`, where a drag would
     /// start (`stockpile_check`). A ramp tool's direction is the one proposed there
     /// (`tool::default_rise`: among those the sim accepts, the entrance nearest a dwarf), kept
     /// while the cursor stays on the block (see `ramp_choice`). When the sim accepts none, the
     /// default among all four, for the reason.
-    pub fn tool_order(&mut self, block: Pos) -> (Option<Dir>, Result<(), String>) {
+    pub fn tool_order(&mut self, block: Pos) -> (Option<Dir>, Result<bool, String>) {
         let tool = self.tool;
         if tool == Tool::Ladder {
             // Where a ladder can be placed: one level down or up from the cell on the shown level.
@@ -1038,11 +1056,11 @@ impl TerrierSim {
                 }
             };
             let check = check(false).or_else(|e| check(true).map_err(|_| e));
-            return (None, check.map_err(|e| e.to_string()));
+            return (None, check.map(|()| false).map_err(|e| e.to_string()));
         }
         let Some(kind) = tool.order(Dir::PlusX) else {
             let check = self.stockpile_check(block.up());
-            return (None, check.map_err(|e| e.to_string()));
+            return (None, check.map(|()| false).map_err(|e| e.to_string()));
         };
         if !tool.is_ramp() {
             let target = tool.target(block);

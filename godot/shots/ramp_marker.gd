@@ -23,7 +23,7 @@ func run() -> bool:
 	await kit.park_mouse()
 	var dwarf_at: Vector3 = main.dwarf.position
 	var target := kit.find_block(
-		func(h): return h.ramp != Vector3i.ZERO and h.dig_error.is_empty(),
+		func(h): return h.ramp != Vector3i.ZERO and h.dig_error.is_empty() and not h.waits,
 		func(h): return dwarf_at.distance_to(Vector3(h.block)) + (0.0 if h.kind == "Rock" else 6.0))
 	if target.is_empty():
 		return kit.fail("ramp marker shots: no diggable ramp in view")

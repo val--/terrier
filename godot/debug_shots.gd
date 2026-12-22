@@ -34,7 +34,9 @@ extends Node
 ## (57, a hurried walk beside an amble; in no other run); with `--ladder-only`, only ladder.gd (58
 ## to 61, ladders given with the ladder tool, dug and climbed; in no other run); with
 ## `--drag-guard-only`, only drag_guard.gd (64, a drag under way dropped by Tab, V, a level change,
-## a tool change or a release over the HUD, and no drag in the 3D view; in no other run). Every scenario but needs.gd runs with needs off (`set_needs`: no
+## a tool change or a release over the HUD, and no drag in the 3D view; in no other run); with
+## `--sealed-room-only`, only sealed_room.gd (66, a room drawn before its entrance waits, then is
+## dug once the entrance is ordered; in no other run). Every scenario but needs.gd runs with needs off (`set_needs`: no
 ## food, nobody eats or sleeps), the world it was made for. Every scenario before map_first.gd
 ## runs in the old layout (main.gd starts the shots there).
 ## Before all of them, on the untouched world, the readability of the level cut (readability.gd,
@@ -127,6 +129,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/feet.gd")]
 	if "--drag-guard-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/drag_guard.gd")]
+	if "--sealed-room-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/sealed_room.gd")]
 	main.sim.set_free_time(false)
 	# Needs off, for this game and every new one: no food stock, nobody stops to eat or sleep,
 	# the world every scenario but needs.gd (which turns them back on) was made for.

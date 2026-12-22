@@ -509,7 +509,8 @@ fn tried(results: &[(Pos, Result<OrderId, DigError>)]) -> Vec<(Pos, Result<(), D
 /// ladders, near the dwarves and at their levels, on a mountainside whose
 /// colony digs some of them out between rounds, `check_area` and `check_ladder` give exactly what
 /// `order_area` and `order_ladder` give on a copy of the sim. An area's first wave is a click on
-/// each block in turn: its tasks start with those `order` gives one by one, in the same order.
+/// each block a dwarf can reach now in turn: its tasks start with those `order` gives one by
+/// one, in the same order.
 #[test]
 fn drag_previews_answer_what_the_orders_give() {
     let mut sim = Sim::with_dwarves(11, 3);
@@ -547,9 +548,17 @@ fn drag_previews_answer_what_the_orders_give() {
             assert_eq!(checked, results, "{when}");
             let mut clicked = sim.clone();
             for (&p, area) in targets.iter().zip(&results) {
-                match clicked.order(p, kind) {
-                    Ok(_) => assert_eq!(*area, Ok(()), "{when}, {p:?}"),
-                    Err(DigError::Unreachable) => {}
+                match clicked.check_order(p, kind) {
+                    Ok(()) => {
+                        clicked.order(p, kind).expect("checked just now");
+                        assert_eq!(*area, Ok(()), "{when}, {p:?}");
+                    }
+                    // Out of reach now: a click gives it, to wait; the area gives it in a later
+                    // wave or last, to wait, unless the trap rule refuses it once the rest is dug.
+                    Err(DigError::Unreachable) => assert!(
+                        matches!(area, Ok(()) | Err(DigError::WouldTrap)),
+                        "{when}, {p:?}: {area:?}"
+                    ),
                     Err(e) => assert_eq!(*area, Err(e), "{when}, {p:?}"),
                 }
             }

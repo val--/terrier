@@ -72,7 +72,8 @@ func run() -> bool:
 	await kit.seconds(0.1)
 	if main.sim.view_level() != ground:
 		return kit.fail("PgUp did not raise the level back")
-	# A wall on the dwarf's level, a few cells away, that can be dug.
+	# A wall on the dwarf's level, a few cells away, that can be dug now (not one whose order would
+	# wait for a way in).
 	var dwarf_cell: Vector3i = main.sim.dwarf_cell(0)
 	var target := {}
 	var best := INF
@@ -80,7 +81,8 @@ func run() -> bool:
 		for x in size.x:
 			var hit: Dictionary = main.slice.pick((Vector2(x, z) + Vector2(0.5, 0.5)) * cs)
 			var d := Vector2(x - dwarf_cell.x, z - dwarf_cell.z).length()
-			if hit.hit and hit.depth == 0 and hit.dig_error.is_empty() and d >= 3.0 and d < best:
+			if hit.hit and hit.depth == 0 and hit.dig_error.is_empty() and not hit.waits \
+					and d >= 3.0 and d < best:
 				best = d
 				target = hit
 	if target.is_empty():

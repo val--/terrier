@@ -28,7 +28,7 @@ func run() -> bool:
 	await kit.park_mouse()
 	var dwarf_at: Vector3 = main.dwarf.position
 	var near := func(h): return dwarf_at.distance_to(Vector3(h.block) + Vector3.ONE * 0.5)
-	var rock := kit.find_block(func(h): return h.dig_error.is_empty() and h.kind == "Rock", near)
+	var rock := kit.find_block(func(h): return h.dig_error.is_empty() and not h.waits and h.kind == "Rock", near)
 	if rock.is_empty():
 		return kit.fail("feel shots: no diggable rock near the dwarf")
 	var first: Dictionary = await _order_and_frame(rock.block, main.rig.ZOOM_DEFAULT)
@@ -54,7 +54,7 @@ func run() -> bool:
 	main.rig.position = main.dwarf.position
 	await kit.seconds(0.4)
 	dwarf_at = main.dwarf.position
-	var other := kit.find_block(func(h): return h.dig_error.is_empty(), near)
+	var other := kit.find_block(func(h): return h.dig_error.is_empty() and not h.waits, near)
 	if other.is_empty():
 		return kit.fail("feel shots: no second diggable block")
 	var hit1: Dictionary = await _order_and_frame(other.block, main.rig.ZOOM_DEFAULT)
@@ -88,7 +88,7 @@ func _feel_map_shots() -> bool:
 			# A wall or floor, not grass if possible (two hits leave no hit before the break).
 			var d := Vector2(x - dwarf_cell.x, z - dwarf_cell.z).length() \
 				+ (0.0 if hit.get("depth", 9) <= 1 else 50.0) + (20.0 if hit.get("kind") == "Grass" else 0.0)
-			if hit.hit and hit.dig_error.is_empty() and d < best:
+			if hit.hit and hit.dig_error.is_empty() and not hit.waits and d < best:
 				best = d
 				target = hit
 	if target.is_empty():

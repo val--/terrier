@@ -484,10 +484,12 @@ impl TerrierSlice {
     }
 
     /// The cell under a point in this node's coordinates and what the current tool would do
-    /// there: `{hit, cell: Vector2i, block: Vector3i, kind, ramp, order_rise, depth, dig_error}`.
+    /// there: `{hit, cell: Vector2i, block: Vector3i, kind, ramp, order_rise, depth, dig_error,
+    /// waits}`.
     /// The block is the one a click there orders on: the cell's wall, else the block below it.
     /// `depth` is how many levels below the shown level the block is: 0 a wall (or a ramp on the
-    /// level), 1 the floor, more a drop. `ramp` and `order_rise` as in `TerrierView.pick`.
+    /// level), 1 the floor, more a drop. `ramp`, `order_rise`, `dig_error` and `waits` as in
+    /// `TerrierView.pick`.
     #[func]
     fn pick(&mut self, local: Vector2) -> VarDictionary {
         let at = local / CELL;
