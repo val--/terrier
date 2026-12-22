@@ -4,12 +4,13 @@ extends Node3D
 ## way in both. Logic lives in Rust. Orders are given on the map only: the full-screen 3D view is
 ## for looking (camera, level, cut), and a click there only says so.
 ## Both views show one level (TerrierSim.view_level): the map always, the 3D view in level mode
-## (L), where everything above it is cut away. Keys 1 to 7 pick the map's tool: five
+## (L), where everything above it is cut away. Keys 1 to 8 pick the map's tool: five
 ## orders, given by a click (the two digs and the felling also over a rectangle, by dragging), the
 ## stockpile, laid out by dragging a rectangle (a drag that starts on a stockpile cell takes
-## cells out), and the ladder: a click places it on a cell, PgDn / PgUp set its depth and way (from
+## cells out), the ladder: a click places it on a cell, PgDn / PgUp set its depth and way (from
 ## the level it was placed on to the level shown), the next click orders it, Esc or a right click
-## drops it (ladder_click). R turns the ramp a ramp tool would carve. Hovering a ladder outlines it
+## drops it (ladder_click); and the cancel tool, whose click or drag cancels the orders the map
+## shows in the cell or the rectangle (end_drag). R turns the ramp a ramp tool would carve. Hovering a ladder outlines it
 ## and names the levels it links.
 ## With the cut on, the level line also says where the level is against the surface at the view
 ## centre, with a gauge.
@@ -33,12 +34,12 @@ const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
 const HELP_3D := "3D view, to look only (orders: on the map, Tab)   {Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F8: ghost terrain"
-const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5, 6: drag for an area)   1-7: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend   7: click, PgDn / PgUp, click"
+const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5, 6, 8: drag for an area)   1-8: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend   7: click, PgDn / PgUp, click"
 ## The map-first layout's third help line, for the 3D view.
 const HELP_INSET := "\n3D view, to look only: {V}: small / split / hidden   pointer over it: wheel or +/- zoom, {Q} / {E} rotate, middle drag pan (the map follows)   F8: ghost terrain"
 ## The map's help in the split, whose half has room for two lines: the main keys, and {H} for
 ## all of them (help_full); in the full help there, {H} for this one again.
-const HELP_SPLIT := "Left click: use the tool   1-7: tool   {R}: turn ramp   PgUp / PgDn: level\nWheel: zoom   {W}{A}{S}{D}: pan   {V}: 3D small / split / hidden   {H}: all keys"
+const HELP_SPLIT := "Left click: use the tool   1-8: tool   {R}: turn ramp   PgUp / PgDn: level\nWheel: zoom   {W}{A}{S}{D}: pan   {V}: 3D small / split / hidden   {H}: all keys"
 const HELP_SPLIT_BACK := "   {H}: fewer keys"
 ## inset_size's states, in V's order: the small inset, the split, hidden.
 const INSET_HIDDEN := 0
@@ -584,7 +585,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		# position and come first: on an AZERTY layout the key of tool 6 types "-". There, the key
 		# left of "=" (the "-" position) zooms out instead.
 		var zoom := 0
-		var tool_key: bool = event.physical_keycode >= KEY_1 and event.physical_keycode <= KEY_7
+		var tool_key: bool = event.physical_keycode >= KEY_1 and event.physical_keycode <= KEY_8
 		if not tool_key:
 			match event.keycode:
 				KEY_PLUS, KEY_EQUAL, KEY_KP_ADD: zoom = 1
@@ -617,7 +618,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F8 when not event.echo:
 				set_ghost_terrain(not ghost_terrain)
 				_say("Ghost terrain above the level cut: %s" % ("on (outdoors only)" if ghost_terrain else "off"), true)
-			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7 when not event.echo:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8 when not event.echo:
 				set_tool(event.physical_keycode - KEY_1)
 			KEY_R when not event.echo:
 				turn_ramp()
@@ -1147,7 +1148,7 @@ func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
 	node.position.y = (top + bottom) / 2.0
 
 
-## Picks the map's tool (0 to 6, keys 1 to 7).
+## Picks the map's tool (0 to 7, keys 1 to 8).
 func set_tool(index: int) -> void:
 	sim.set_tool(index)
 	var cancelled := cancel_drag("")
@@ -1196,7 +1197,7 @@ func start_drag(screen_pos: Vector2) -> void:
 ## `why` ("" says nothing: the caller says what it did, _noting_cancel). The one place a drag is
 ## cancelled, called by whatever changes the frame its rectangle is laid in: the view (Tab), the 3D
 ## view's state (V), the level (PgUp/PgDn, T/G, E/Q on the map), the level cut (L), the tool
-## (1 to 7); and a drag released over the 3D view or the HUD. The ladder tool placed is dropped
+## (1 to 8); and a drag released over the 3D view or the HUD. The ladder tool placed is dropped
 ## the same way (but by a level change, which sets its depth), and by Esc or a right click.
 ## Whether there was one.
 func cancel_drag(why := "Drag cancelled") -> bool:
@@ -1218,7 +1219,8 @@ func _noting_cancel(text: String, cancelled: bool) -> String:
 ## The drag ends over a screen position (where it started when nothing is there). The stockpile
 ## tool lays out or takes out the rectangle between (TerrierSim.stockpile). A dig tool gives its
 ## order over it (TerrierSim.order_area), or, ending on the block it started on, the click's
-## order there (order_dig_at, as pressed).
+## order there (order_dig_at, as pressed). The cancel tool cancels the orders the map shows over
+## it, or in the cell of a click (TerrierSim.order_area: "Cancelled 16 orders").
 ## Released over the HUD (the tool bar, the help), it is dropped, as over the 3D view.
 func end_drag(screen_pos: Vector2) -> void:
 	if get_viewport().gui_get_hovered_control():
@@ -1231,12 +1233,12 @@ func end_drag(screen_pos: Vector2) -> void:
 	_drag = {}
 	var kind: String = _tools[sim.tool()].drag
 	var orders: bool = kind != "stockpile"
-	if orders and to == from:
+	if kind == "orders" and to == from:
 		order_dig_at(at)
 		return
 	var done: Dictionary
 	match kind:
-		"orders": done = sim.order_area(from, to)
+		"orders", "cancel": done = sim.order_area(from, to)
 		_: done = sim.stockpile(from, to)
 	_say(done.text, done.ok)
 	if not done.ok:
@@ -1323,11 +1325,15 @@ func _update_hover(screen_pos: Vector2) -> void:
 	# the hover is the click's): orange, as the orders it gives (in 3D a translucent box with a
 	# strong edge), and only around the blocks its order would take (_check_area), the HUD saying
 	# its size and how many; when none would, the whole rectangle veiled on the map, grey-blue in
-	# 3D.
-	var orders: bool = _tools[sim.tool()].drag == "orders"
+	# 3D. The cancel tool's, as the stockpile's taking out: veiled on the map and grey-blue in 3D,
+	# around the orders it would cancel, the HUD counting them.
+	var cancel: bool = _tools[sim.tool()].drag == "cancel"
+	var orders: bool = _tools[sim.tool()].drag == "orders" or cancel
 	var to: Vector3i = Vector3i.ZERO if _drag.is_empty() else _drag_end()
 	var dragging: bool = not _drag.is_empty() and (not orders or to != _drag.block)
 	var look: String = "orders" if orders else ("remove" if dragging and sim.stockpile_at(_drag.block) else "add")
+	if cancel:
+		look = "remove"
 	var area_color: Color = NOPE_COLOR if look == "remove" else OK_COLOR
 	var low: Vector3i = _drag.get("block", Vector3i.ZERO)
 	var high := to
@@ -1358,7 +1364,7 @@ func _update_hover(screen_pos: Vector2) -> void:
 		# The inset shows the same hover and drag in 3D, below (in the full-screen 3D view nothing is
 		# hovered: they hide).
 	if dragging:
-		_show_drag_3d(low, high, area_color, orders, look == "nothing")
+		_show_drag_3d(low, high, area_color, orders, look == "nothing" or cancel)
 		return
 	# In 3D a ramp tool shows the ramp its order would carve as it will be: the terrain around the
 	# block shows the world with the order done (TerrierView.set_ramp_preview: the block turned
@@ -1474,11 +1480,11 @@ func _level_text() -> String:
 			2: what += ", 1 level down"
 			_: what += ", %d levels down" % (hover.depth - 1)
 		# An order there that no dwarf can reach yet (a room drawn before its entrance) waits; one
-		# given there would.
-		if hover.get("waits", false):
-			what += ", no way in yet: the order would wait" if hover.get("dig_error", "").is_empty() \
-				else ", ordered, waiting: no way in yet"
+		# given there would. The cancel tool hovers orders given.
 		var tool: Dictionary = _tools[sim.tool()]
+		if hover.get("waits", false):
+			var given: bool = tool.drag == "cancel" or not hover.get("dig_error", "").is_empty()
+			what += ", ordered, waiting: no way in yet" if given else ", no way in yet: the order would wait"
 		var refused: String = hover.get("dig_error", "")
 		if ladder and not refused.is_empty():
 			# A ladder takes no order ("a ladder passes there"): the line says so, as the click would,
@@ -1783,7 +1789,7 @@ func _update_tool_hud() -> void:
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color(1, 0.86, 0.3, 0.85) if on else Color(0.1, 0.12, 0.16, 0.45)
 		style.set_corner_radius_all(4)
-		# Narrow enough, with the 13 px labels, for seven tools in the map half of the split at
+		# Narrow enough, with the 13 px labels, for eight tools in the map half of the split at
 		# 1280 px wide.
 		style.content_margin_left = 5
 		style.content_margin_right = 5

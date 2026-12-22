@@ -67,12 +67,13 @@ The game opens in the map-first layout, a prototype (see "Map first (prototype)"
 Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
 and the orders are the same and the sim keeps ticking. Orders are given on the map only: left
 click there gives the current tool's order (the highlight is yellow when it is possible, red with
-a message when refused); with 1, 4 or 6, a drag gives it over a rectangle. The full-screen 3D
+a message when refused); with 1, 4, 6 or 8, a drag gives it over a rectangle. The full-screen 3D
 view is for looking (camera, level, cut): a click there gives no order and says "Orders are given
-on the map (Tab)"; a dig marker over a ramp is a wedge. Keys 1 to 7 pick the map's tool, shown lit
+on the map (Tab)"; a dig marker over a ramp is a wedge. Keys 1 to 8 pick the map's tool, shown lit
 in the bar bottom left: 1 dig (the default), 2 ramp down, 3 ramp up, 4 dig down (see "Levels and
 the order tools"), 5 stockpile: drag a rectangle (see "Rules in this version", stockpile), 6 fell trees, 7 ladder:
-click a cell, PgDn / PgUp to its depth, click (below); R turns
+click a cell, PgDn / PgUp to its depth, click (below), 8 cancel: click or drag over orders to
+take them off (below); R turns
 the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off), F6 the map's look
@@ -82,8 +83,8 @@ panning stops it, rotating and zooming do not). The view opens at zoom 24 (`came
 `ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
 map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
 views (on the map E / Q too; in 3D they rotate). Letter keys are read by position, named here
-after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, 1 to 7 are the keys of
-& é " ' ( - è), and the on-screen help
+after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, 1 to 8 are the keys of
+& é " ' ( - è _), and the on-screen help
 shows the labels of the active layout. Clicks and hover do not go through the help text. In
 the map-first split, where the map half has room for two lines, the help shows the main keys
 and "H: all keys"; H toggles the whole help there (`main.gd` `HELP_SPLIT`, `help_full`). L's
@@ -120,7 +121,7 @@ signs while the map is shown (see "Map first"); K hides it and shows it again.
 | `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, a small light digit on a dark plate in the cell's bottom right corner (`+` past 9); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
 | `=` | logs lying there, from a felled tree, in a warm brown; counted and carried as stones are |
 | blank, black | unknown to the colony |
-| orange background | a queued order on the block the cell shows; its glyph stays on top (blank on a block still unknown, ordered by a drag into the rock). A tree ordered felled: its `♣` (its `○` on the levels above), dark, on the same orange |
+| orange background | a queued order on the block the cell shows: plain orange, the ground's own sign (`#`, floor, ramp) dropped, so one ordered cell reads as an order at any zoom; what stands there (a dwarf, an item) keeps its sign on top. A tree ordered felled: its `♣` (its `○` on the levels above), dark, on the same orange |
 | dim orange, `-2` | a queued order given from another level, up to 4 levels up or down (`slice::ORDER_REACH`), on a column showing none of its own, with a small `-2` or `+1` for the level it is given from (`slice::order_offset`: a dig's, a ramp up's and a felling's own level, one over the block for a dig down and a ramp down): a ramp order's `▼` or `▲`, a ladder's `↕`, on the orders' orange dimmed as anything that far below is; a dig, a dig down or a felling only outlined in that dimmed orange, the cell's own sign kept (a sign-less fill read as part of a ladder beside it); the nearest one per column, the higher on a tie. A ladder still to dig shows instead, on each level it links, the sign it will have there (see "Levels and the order tools") |
 | blinking | a target a dwarf has taken and walks to: the orange cell of the block he goes to dig or the tree he goes to fell, or the `▪` / `=` of the item he goes to haul. It fades to 45 % of its brightness and back, a smooth pulse once a second in the lively look, on and dim every 1.4 s in the plain one, every such cell in phase; it stops when he starts digging (the hit flash takes over), picks the item up, or drops the task. The stockpile place a hauler is bound for does not blink |
 | mauve background | a stockpile cell on this level (its floor sign, or its stack's `▪` and count, on top); stockpile cells further down are not marked |
@@ -383,7 +384,7 @@ close together the two labels are pushed apart in order, and on the same level t
 (`level 6 = surface`). The help, level line and gauge sit on opaque dark panels. The 2D map's
 line is unchanged.
 
-The tools (keys 1 to 7, on the map; `crates/gd/src/tool.rs`):
+The tools (keys 1 to 8, on the map; `crates/gd/src/tool.rs`):
 
 - 1 Dig: the block becomes air (as before).
 - 2 Ramp down: a floor block becomes a ramp of its material, its high end on the dwarf's side; he
@@ -399,7 +400,7 @@ The tools (keys 1 to 7, on the map; `crates/gd/src/tool.rs`):
   skipped); while dragging, a rectangle shows it (on the map in the stockpile's mauve with a light
   edge, in 3D yellow). A drag that starts on a stockpile cell takes the rectangle's stockpile
   cells out instead (while dragging, on the map a dark veil with a grey edge, in 3D grey-blue):
-  there is no cancel tool for orders to copy, and this needs no other key. The HUD says how many
+  the cancel tool (8) takes off orders only, and this needs no other key. The HUD says how many
   cells were laid out or taken out, or, when none could be, "Stockpile dropped:" and why
   (`StockpileError`, the first corner's reason). The hover is yellow where a drag may start.
 - 6 Fell: a click on the ground a tree stands on (on the map, the tree's cell) orders the tree
@@ -407,12 +408,21 @@ The tools (keys 1 to 7, on the map; `crates/gd/src/tool.rs`):
   down like a dig, `FELL_HITS` hits (see "Rules in this version", felling); the tree goes, its cell
   is ordinary ground, and its logs lie there. Refused where there is no tree ("no tree to fell
   there"); a tree no dwarf can reach yet is ordered and waits, as a dig does (see the drags
-  below). No cancel, as for digs.
+  below). The cancel tool (8) takes it off, as a dig.
 - 7 Ladder: a click places a ladder on the cell (the HUD: "Ladder · level 7: PgDn / PgUp to set
   the depth"), PgDn / PgUp take it down or up to the shown level ("Ladder · level 7 → 3 · 4
   levels"), the next click orders it; Esc or a right click drops it ("Ladder dropped"), as does
   a change of tool or view. It is no drag: a level change sets its depth. The hover is yellow
   where one can be placed (below).
+- 8 Cancel: a click takes off the orders the map shows in the cell, on the shown level (its
+  orange, or a ladder's sign still to dig there); a drag those in the rectangle, the preview a dark
+  veil around them, as the stockpile's taking out, the HUD counting them ("Cancel: 4 × 4, 16
+  orders to cancel"), then "Cancelled 16 orders", or "Can't cancel: no order here". Waiting or
+  not, taken or not: a dwarf walking to a cancelled block, or digging it, drops it at once (the
+  hits done are lost, the block stays as it is), and goes on to other work. One step of a ladder
+  cancels the whole ladder still to dig: its levels not carved yet, and the dig over its top, so no
+  half ladder is left that leads nowhere; the levels already carved stay (`Sim::cancel`,
+  `crates/sim/tests/waiting.rs`). No undo.
 
 In 3D a drag's second corner (stockpile or dig tool) is, over a block above the first one's level
 (a cliff face, a rise), that block's column, as it is over a block of that level when the drag was
@@ -438,7 +448,10 @@ as the colony knows it with every queued order done, each block left out whose c
 dwarf's region reaches there and that passes the trap rule there, again with those done, until a
 wave takes none, then last the blocks still out of reach (about 7 ms for a 20 by 20 room into a
 face, 1.5 ms for one with no way in, release build). The trap rule holds for an order out of
-reach as for any (checked when given, when taken and at its last hit). It reads the unknown as the rock it looks like, as a click does, so the count tells
+reach as for any (checked when given, when taken and at its last hit); a click on a block out of
+reach is refused at once, as the drag leaves it out, when it would trap a dwarf once a dwarf can
+reach it, with every queued order done (`Sim::check_order`: "a dwarf would be cut off from
+ground he can reach now"). Ordered before its way in is, it is checked when a dwarf takes it. It reads the unknown as the rock it looks like, as a click does, so the count tells
 nothing about what is hidden; a cavern the digging opens shows as any cavern does, and an order
 on a block it turns out to be open space fails ("nothing to dig there"). A block waiting this way
 is a queued task like any other (its marker shows; on the map an unknown one is a blank orange
@@ -459,8 +472,8 @@ rectangle's size and that count while dragging: "Dig: 1 × 4, 4 blocks to dig", 
 nothing to dig here". Like the count on release, it reads the unknown as the rock it looks like.
 The HUD says how many blocks were ordered, "of" how many when some were skipped, or, when none
 could be, "Can't dig:" and the first block's reason. A release on the block pressed is a click:
-the order there, as before. There is no cancel: a drag over queued blocks skips them, as a click
-on one refuses it ("already ordered"). A drag under way is dropped, with no order, when the view
+the order there, as before. A drag over queued blocks skips them, as a click on one refuses it
+("already ordered"); the cancel tool (8) takes them off. A drag under way is dropped, with no order, when the view
 (Tab), the 3D view's state (V), the level, the level cut or the tool changes, or when it is
 released over the HUD or the map-first 3D view; the HUD says so ("Drag cancelled", "Drag dropped
 over the HUD"). The ramp tools stay click only: each ramp has its own
@@ -663,6 +676,15 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
   no order on the same machine then), the drag 1.5 ms. Before an idle dwarf's check for a block
   to step off (`step_aside`) began skipping tasks more than two blocks from him, it gathered every
   task's blocks each tick: 2.2 ms a tick here.
+  `sealed_area_tick_timing_25_asleep` (the same, 25 of the 50 asleep through the 600 ticks)
+  0.086 ms (p99 0.22), against 0.098 ms with none asleep in the same run (22 Dec 2026, load
+  average 2.6). Before a sleeper's check that a task changes the block he lies on or the one
+  under it began with the tasks within two blocks of him, it gathered every task's blocks each
+  tick: 0.32 ms a tick here.
+- `hover_query_timing_with_orders` (128 by 128 world, the hover check over the blocks around the
+  first dwarf): on a block out of reach, the check also runs the trap rule on the world with every
+  queued order done, as a drag does, so that a click refuses what would trap once reachable:
+  0.14 ms with 50 orders queued, 0.076 ms with none; 0.016 to 0.018 ms on the other blocks.
 
 The Compatibility renderer (`--rendering-method gl_compatibility`) runs but looks washed out until its colours
 are tuned.
@@ -947,7 +969,7 @@ lively glide follows the shorter step too. Its shot is a sheet of a hurried walk
 (`shots/pace.gd`, `57_paces_walk_sheet.png`, `--pace-only`, in no other run). The ladder tool
 (see "Levels and the order tools") has its own (`shots/ladder.gd`, `58*.png` to `61*.png`,
 `--ladder-only`, in no other run), in the map-first split: first, the split's help (fails unless
-two lines, more after H) and the tool bar's `7 Ladder`; a ladder placed and dropped (Esc, a
+two lines, more after H) and the tool bar's `7 Ladder`, its 8 tools within the map half; a ladder placed and dropped (Esc, a
 right click), placed again and taken four levels down (its preview on the map and in 3D),
 ordered (fails unless the map shows the signs it will have, `↓` `↕` `↑`, on its levels), dug (its
 middle, its foot and its top, the same signs; failing when L's message names another level),
@@ -977,8 +999,15 @@ dragged one block behind the mountain's west face: the level line over it first 
 says "no way in yet: the order would wait"), its preview (`66a`: fails unless the HUD counts
 16 blocks) and queued (`66b`: fails unless all 16 are ordered and the level line over one says
 "ordered, waiting: no way in yet"); a minute of game time, failing if any of it was dug or its
-orders went; the face block in front of it clicked (`66c`: "Dig ordered", no waiting there); run
-until every order is done, the room dug whole on the map (`66d`) and in 3D (`66e`).
+orders went; the face block in front of it clicked (`66c`: "Dig ordered", no waiting there, the
+cursor away so the one ordered cell shows plain orange); a pocket ordered two levels under the
+room's block behind the entrance, then on level 6 a click on the block between them, refused at
+once (`66f`: fails unless the HUD gives the trap rule's reason and nothing was ordered); the
+cancel tool (key 8) over the waiting room: the level line (`66g`), the drag (`66h`: fails unless
+the HUD counts 16 orders to cancel), released (`66i`: fails unless the HUD says "Cancelled 16
+orders" and only the entrance and the pocket are left), then a click on the pocket on level 5
+("Cancelled 1 order"); the room drawn again; run until every order is done, the room dug whole
+on the map (`66d`) and in 3D (`66e`).
 
 Dwarves never stop on one cell (see "Rules in this version"), but they walk through each other.
 When two or more share a cell, pass through the same cell or swap two cells, each is drawn about

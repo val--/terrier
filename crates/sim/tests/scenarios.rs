@@ -2250,6 +2250,72 @@ fn a_room_drawn_before_its_entrance_waits_then_is_dug_whole() {
     }
 }
 
+/// A 4 by 4 room dragged into the cliff's face, cancelled whole at tick 150 while dwarves walk to
+/// and dig its blocks (`Sim::cancel`, as the cancel tool's drag does), and a room behind it waiting
+/// for a way in, cancelled with it. Its orders are not counted as given (they neither complete
+/// nor fail); the watch checks everything else as the dwarves drop them, at once, for free time,
+/// and as they take a dig given at tick 200. Nothing more of the rooms is dug after the cancel;
+/// the save, made just before it, loads to a copy that cancels and goes on the same way.
+#[test]
+fn a_room_cancelled_while_dwarves_dig_it_is_dropped_at_once() {
+    let world = cliff_world(false);
+    let near = rectangle(4, (8, 5), (11, 8));
+    let sealed = rectangle(4, (14, 5), (16, 8));
+    let other = Pos::new(8, 4, 12);
+    for seed in [1, 42] {
+        for dwarves in [1, 3] {
+            let name = format!("cancelled room, seed {seed}, {dwarves} dwarves");
+            let dug_at_cancel = std::cell::Cell::new(None);
+            let dug = |sim: &Sim| -> Vec<Pos> {
+                (near.iter().chain(&sealed))
+                    .filter(|&&b| sim.world().get(b) == BlockKind::Air)
+                    .copied()
+                    .collect()
+            };
+            let out = play(Scenario {
+                name: name.clone(),
+                sim: Sim::with_world(seed, world.clone(), &spawns(&world, LEDGE, dwarves)),
+                orders: &|sim, t| match t {
+                    0 => {
+                        for blocks in [&near, &sealed] {
+                            let given = sim.order_area(blocks, OrderKind::Dig);
+                            assert!(given.iter().all(Result::is_ok), "{given:?}");
+                        }
+                        Vec::new()
+                    }
+                    150 => {
+                        assert!(
+                            (sim.dwarves().iter()).any(|d| d.job_target().is_some()),
+                            "{name}: someone on the room at the cancel"
+                        );
+                        let picked = sim.orders_on(|p| near.contains(&p) || sealed.contains(&p));
+                        assert_eq!(sim.cancel(&picked).len(), 16 + 12 - dug(sim).len());
+                        assert!(sim.tasks().is_empty(), "{name}");
+                        assert!(sim.dwarves().iter().all(|d| d.job_target().is_none()));
+                        dug_at_cancel.set(Some(dug(sim)));
+                        Vec::new()
+                    }
+                    200 => vec![sim.order(other, OrderKind::Dig).expect("in reach")],
+                    _ => Vec::new(),
+                },
+                ticks: 301,
+                drain: 2000,
+            });
+            let at_cancel = dug_at_cancel.take().expect("cancelled");
+            assert!(!at_cancel.is_empty(), "{name}: some of it dug before");
+            // Done: the blocks dug before the cancel, and the dig given after it.
+            assert_eq!(
+                (out.given, out.completed),
+                (1, at_cancel.len() + 1),
+                "{name}"
+            );
+            assert!(out.failed.is_empty(), "{name}: {:?}", out.failed);
+            assert_eq!(dug(&out.sim), at_cancel, "{name}: nothing dug after");
+            assert_eq!(out.sim.world().get(other), BlockKind::Air);
+        }
+    }
+}
+
 /// Only the face of the cliff is in reach. A drag from the face across the chasm orders the
 /// blocks digging the rest opens up, up to the chasm's edge, and those beyond it too, which no
 /// digging of the area brings in reach: they wait, their tasks kept, while the near side is dug

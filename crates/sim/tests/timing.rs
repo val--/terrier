@@ -66,6 +66,41 @@ fn hover_query_timing() {
     report("check_dig_with(reach)", check_with);
 }
 
+/// The hover check given the kept regions (`check_dig_with`) on the game's 128 by 128 world, with
+/// no order and with 50 dig orders queued near the first dwarf: then a block no dwarf reaches is
+/// checked on the world with every order done too (the trap rule there), a copy of the world and
+/// a flood fill per group of dwarves.
+#[test]
+#[ignore = "timing, run on demand"]
+fn hover_query_timing_with_orders() {
+    let mut sim = Sim::with_size(42, Pos::new(128, worldgen::DEFAULT_SIZE.y, 128), 3);
+    for queued in [0, 50] {
+        if queued > 0 {
+            order_nearest(&mut sim, queued);
+        }
+        let reach = sim.reaches();
+        let d = sim.dwarves()[0].pos;
+        let (mut reachable, mut unreachable) = (Vec::new(), Vec::new());
+        for p in near(&sim, d, 24, 3) {
+            let start = Instant::now();
+            let result = sim.check_dig_with(p, &reach);
+            let took = start.elapsed();
+            match result {
+                Err(DigError::Unreachable) => unreachable.push(took),
+                _ => reachable.push(took),
+            }
+        }
+        report(
+            &format!("{queued} orders: check_dig_with, unreachable blocks"),
+            unreachable,
+        );
+        report(
+            &format!("{queued} orders: check_dig_with, the others"),
+            reachable,
+        );
+    }
+}
+
 #[test]
 #[ignore = "timing, run on demand"]
 fn tick_timing() {
@@ -170,7 +205,7 @@ fn free_time_tick_timing_50_dwarves() {
 #[test]
 #[ignore = "timing, run on demand"]
 fn waiting_area_tick_timing_50_dwarves() {
-    cliff_room_ticks(16, "a 20 by 20 area waiting in the rock");
+    cliff_room_ticks(16, 0, "a 20 by 20 area waiting in the rock");
 }
 
 /// The same room drawn two blocks behind the cliff's face, before any entrance: all 400 blocks
@@ -178,11 +213,21 @@ fn waiting_area_tick_timing_50_dwarves() {
 #[test]
 #[ignore = "timing, run on demand"]
 fn sealed_area_tick_timing_50_dwarves() {
-    cliff_room_ticks(18, "a 20 by 20 room with no way in");
+    cliff_room_ticks(18, 0, "a 20 by 20 room with no way in");
 }
 
-/// `waiting_area_tick_timing_50_dwarves`, the room's first column at `x0` (the face is x = 16).
-fn cliff_room_ticks(x0: i32, what: &str) {
+/// The sealed room again, half the dwarves asleep (their sleep gauge emptied when it is drawn:
+/// they sleep through the 600 ticks): a sleeper checks each tick whether a task changes the block
+/// he lies on.
+#[test]
+#[ignore = "timing, run on demand"]
+fn sealed_area_tick_timing_25_asleep() {
+    cliff_room_ticks(18, 25, "a 20 by 20 room with no way in, 25 asleep");
+}
+
+/// `waiting_area_tick_timing_50_dwarves`, the room's first column at `x0` (the face is x = 16),
+/// the first `asleep` dwarves' sleep gauge emptied once it is drawn.
+fn cliff_room_ticks(x0: i32, asleep: u32, what: &str) {
     let size = Pos::new(48, 24, 48);
     let mut world = World::new(size);
     for y in 0..=20 {
@@ -209,6 +254,9 @@ fn cliff_room_ticks(x0: i32, what: &str) {
         "order_area over 20 by 20 blocks, {given} ordered: {:?}",
         start.elapsed()
     );
+    for id in 0..asleep {
+        sim.set_gauges(DwarfId(id), HUNGER_FULL, 0);
+    }
     let ticks: Vec<Duration> = (0..600)
         .map(|_| {
             let start = Instant::now();
@@ -216,7 +264,13 @@ fn cliff_room_ticks(x0: i32, what: &str) {
             start.elapsed()
         })
         .collect();
-    println!("{} tasks left after 600 ticks", sim.tasks().len());
+    let sleeping = (sim.dwarves().iter())
+        .filter(|d| d.why() == (Why::Sleep { asleep: true }))
+        .count();
+    println!(
+        "{} tasks left after 600 ticks, {sleeping} dwarves asleep",
+        sim.tasks().len()
+    );
     report(&format!("tick with 50 dwarves and {what}"), ticks);
 }
 

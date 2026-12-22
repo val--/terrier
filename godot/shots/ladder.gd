@@ -4,7 +4,7 @@ extends RefCounted
 ## legend off, on his level LEVEL, in the map-first layout's split (the map, and the 3D half beside
 ## it). Game time stands still from the start: the game runs only by hand (kit.gd `step_until`).
 ## First the split's help: two lines (fails unless, and unless H shows more and H again the two),
-## and the tool bar's `7 Ladder`. On the meadow cell nearest the dwarf whose ladder of DEPTH levels
+## and the tool bar's `7 Ladder`, its 8 tools within the map half. On the meadow cell nearest the dwarf whose ladder of DEPTH levels
 ## down the sim takes whole: a click places it (fails unless the readout says to set the depth),
 ## Esc drops it, placed again a right click drops it (fails unless each says "Ladder dropped");
 ## placed again, DEPTH levels down (PgDn): its preview on the map and in the 3D half (58a: on the
@@ -97,9 +97,14 @@ func run() -> bool:
 	if not await kit.pick_tool(KEY_7):
 		return false
 	var label: String = main.tools.get_child(6).get_child(0).text
-	if label != "7 Ladder" or main.tools.get_child_count() != 7:
+	if label != "7 Ladder" or main.tools.get_child_count() != 8:
 		return kit.fail("ladder shots: the tool bar says '%s' with %d tools" % [label,
 			main.tools.get_child_count()])
+	# The whole bar, 8 Cancel last, within the split's map half.
+	var bar_end: float = main.tools.get_child(7).get_global_rect().end.x
+	print("ladder_tool_bar end=%.0f half=%.0f" % [bar_end, kit.node.get_viewport().get_visible_rect().size.x / 2.0])
+	if bar_end > kit.node.get_viewport().get_visible_rect().size.x / 2.0:
+		return kit.fail("ladder shots: the tool bar ends at x %.0f, past the map half" % bar_end)
 	await kit.stop_time()
 	var cell := _start(LEVEL - DEPTH, DEPTH, false, NEAR)
 	if cell.x < 0:

@@ -477,7 +477,8 @@ impl Sim {
     /// It costs a flood fill of the world with the order done per group of dwarves the order
     /// touches, usually none (see `joined_nearby`). `Unreachable` (every rule passes, the trap
     /// rule included, but no dwarf reaches a cell to work it from now) refuses nothing
-    /// (`DigError::refuses`): `order` gives it, and it waits.
+    /// (`DigError::refuses`): `order` gives it, and it waits. The trap rule is checked for such an
+    /// order on the world with every task done too (`check_order_with`).
     pub fn check_order(&self, target: Pos, kind: OrderKind) -> Result<(), DigError> {
         self.check_order_with(target, kind, &self.reaches())
     }
@@ -490,6 +491,11 @@ impl Sim {
     /// Same answer as `check_order`, given `self.reaches()` of this same state: many checks (hover
     /// feedback every frame) then cost no path search, and a flood fill only for orders that
     /// pass every other rule and that `joined_nearby` cannot clear.
+    ///
+    /// An order no dwarf can reach now is checked as `order_area` checks a block of an area: on
+    /// the world with every task done (`later`), where the trap rule refuses it if a dwarf reaches
+    /// it there (`WouldTrap`, as a drag over it says at once); else `Unreachable`, it waits. With
+    /// no task queued that world is this one, where no dwarf reaches it: nothing more to check.
     pub fn check_order_with(
         &self,
         target: Pos,
@@ -498,7 +504,14 @@ impl Sim {
     ) -> Result<(), DigError> {
         check_blocks(&self.world, target, kind)?;
         let designated: BTreeSet<Pos> = self.designated_blocks().collect();
-        self.check_order_in(&mut None, &designated, target, kind, reaches)
+        match self.check_order_in(&mut None, &designated, target, kind, reaches) {
+            Err(DigError::Unreachable) if !self.tasks.is_empty() => {
+                let (mut later, regions) = self.later(&[]);
+                takes_later(&mut later, &regions, target, kind)?;
+                Err(DigError::Unreachable)
+            }
+            checked => checked,
+        }
     }
 
     /// `check_order_with`, `designated` being every block with a task (`designated_blocks`), with
@@ -547,12 +560,72 @@ impl Sim {
 
     /// Adds an order to the task list at `Priority::DEFAULT`, or says why it cannot be done
     /// (`check_order`). One no dwarf can reach now is added too (`DigError::refuses`): it waits
-    /// until digging opens a way to it, as a room drawn in the rock before its entrance is.
+    /// until digging opens a way to it, as a room drawn in the rock before its entrance is; unless
+    /// it would trap a dwarf once the queued orders open that way (`WouldTrap`), as in an area.
     pub fn order(&mut self, target: Pos, kind: OrderKind) -> Result<OrderId, DigError> {
         match self.check_order(target, kind) {
             Err(e) if e.refuses() => Err(e),
             _ => Ok(self.push_task(target, kind)),
         }
+    }
+
+    /// The tasks one of whose blocks (`designations`; a felling's is the tree's cell) passes
+    /// `keep`, in task order: the orders a player picks on the map (the cancel tool's drag).
+    pub fn orders_on(&self, keep: impl Fn(Pos) -> bool) -> Vec<OrderId> {
+        (self.tasks.iter())
+            .filter(|t| {
+                order_blocks(&self.world, t.target, t.kind)
+                    .into_iter()
+                    .any(&keep)
+            })
+            .map(|t| t.id)
+            .collect()
+    }
+
+    /// The tasks `cancel` takes off for `orders`, in task order: each of them still in the list
+    /// and, for a ladder still to dig (one of its levels, or the dig over its top: the way in of
+    /// one dug down, the way out of one dug up), every level of it still queued and that dig. Its
+    /// levels are worked one from the next, so a level left alone under one cancelled would wait
+    /// forever: one cancelled cancels what is left of the ladder.
+    pub fn cancelled_with(&self, orders: &[OrderId]) -> Vec<OrderId> {
+        let picked: Vec<&Task> = (self.tasks.iter())
+            .filter(|t| orders.contains(&t.id))
+            .collect();
+        let columns: Vec<Vec<Pos>> = (picked.iter())
+            .filter_map(|t| self.ladder_at(t.target))
+            .collect();
+        let of_ladder = |t: &Task| {
+            columns.iter().any(|c| {
+                (t.kind.is_ladder() && c.contains(&t.target))
+                    || (t.kind == OrderKind::Dig && c.last().map(|p| p.up()) == Some(t.target))
+            })
+        };
+        (self.tasks.iter())
+            .filter(|t| orders.contains(&t.id) || of_ladder(t))
+            .map(|t| t.id)
+            .collect()
+    }
+
+    /// Cancels orders: takes `orders` off the task list, with the rest of a ladder they belong to
+    /// (`cancelled_with`), whether they wait for a way in, are free or taken. A dwarf who took one
+    /// drops it at once, as when it fails: he finishes the step under way and is idle (the hits he
+    /// landed go with it; a ramp's headroom already dug stays dug). Nothing else changes: no block,
+    /// no item, no event. The orders taken off, in task order.
+    pub fn cancel(&mut self, orders: &[OrderId]) -> Vec<OrderId> {
+        let gone = self.cancelled_with(orders);
+        self.tasks.retain(|t| !gone.contains(&t.id));
+        let synced = self.stops.built_for(self.dwarves.len());
+        for i in 0..self.dwarves.len() {
+            let d = &mut self.dwarves[i];
+            if (d.job.as_ref().and_then(Job::dig)).is_some_and(|j| gone.contains(&j.order)) {
+                d.job = None;
+                d.idle = Idle::NoTask;
+                if synced {
+                    self.stops.sync(i, &self.dwarves[i]);
+                }
+            }
+        }
+        gone
     }
 
     fn push_task(&mut self, target: Pos, kind: OrderKind) -> OrderId {

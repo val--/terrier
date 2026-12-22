@@ -155,7 +155,8 @@ pub struct Cell {
     /// `None` when the colony does not know the block (or the column is open to the bottom).
     pub ground: Option<Ground>,
     pub thing: Option<Thing>,
-    /// A queued order targets the block the cell shows, or the tree standing there (`shown_order`).
+    /// A queued order targets the block the cell shows, or the tree standing there (`shown_order`):
+    /// the orders' orange fill, the block's own sign left out.
     pub order: bool,
     /// The cell is a stockpile cell on the shown level (`on_level`).
     pub stockpile: bool,
@@ -229,6 +230,9 @@ pub fn glyph(cell: Cell) -> Glyph {
                     ('♧', scale(LEAVES, thing_share(k, THING_FIRST, THING_MIN)))
                 }
                 Some(Thing::Item(kind)) => item_sign(kind, below),
+                // An order on the block hides its own sign (a wall's `#`, a floor's): the cell
+                // reads as the order alone, the same on a known block as on an unknown one.
+                _ if cell.order => (' ', ORDER_FG),
                 _ if ladder_sign(ground).is_some() => (ground_char(ground), LADDER_FG),
                 _ => (ground_char(ground), ground_color(ground)),
             };
@@ -1169,8 +1173,10 @@ mod tests {
         assert_eq!(shown_dwarves([]), vec![]);
     }
 
+    /// An ordered cell is the orders' orange with no sign of its block (no wall's `#` to read as
+    /// a wall), as one on an unknown block is; what stands there keeps its sign on it.
     #[test]
-    fn a_queued_order_is_orange_under_the_glyph_of_its_target() {
+    fn a_queued_order_is_plain_orange_under_what_stands_there() {
         let order = |cell: Cell| {
             glyph(Cell {
                 order: true,
@@ -1179,8 +1185,17 @@ mod tests {
         };
         let wall = order(on(BlockKind::Rock, 0, false));
         let floor = order(on(BlockKind::Dirt, 1, false));
-        assert_eq!((wall.ch, wall.fg, wall.bg), ('#', ORDER_FG, ORDER_BG));
-        assert_eq!((floor.ch, floor.bg), ('.', ORDER_BG));
+        let ramp = order(on(BlockKind::Grass, 0, true));
+        let unknown = order(Cell::default());
+        for g in [wall, floor, ramp] {
+            assert_eq!((g.ch, g.bg), (unknown.ch, unknown.bg), "{g:?}");
+        }
+        assert_eq!((wall.ch, wall.bg), (' ', ORDER_BG));
+        let tree = order(Cell {
+            thing: Some(Thing::Object(ObjectKind::Tree)),
+            ..on(BlockKind::Grass, 1, false)
+        });
+        assert_eq!((tree.ch, tree.fg, tree.bg), ('♣', ORDER_FG, ORDER_BG));
         let dwarf = order(Cell {
             thing: Some(Thing::Dwarf(1)),
             ..on(BlockKind::Dirt, 1, false)
@@ -1420,7 +1435,7 @@ mod tests {
     fn the_legend_lists_each_sign_once() {
         let legend = legend();
         let chars: String = legend.iter().map(|(g, _)| g.ch).collect();
-        assert_eq!(chars, "##..,▲▼.↕☺♣○♧•▪=%. #♣#↕");
+        assert_eq!(chars, "##..,▲▼.↕☺♣○♧•▪=%.  ♣ ↕");
         let to_dig = legend.last().unwrap().0;
         assert_eq!(
             (to_dig.fg, to_dig.bg),

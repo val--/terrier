@@ -27,7 +27,7 @@ use std::collections::VecDeque;
 use serde::{Deserialize, Serialize};
 
 use super::stops::Room;
-use super::tasks::manhattan;
+use super::tasks::{manhattan, order_blocks};
 use super::{
     DIG_HIT_TICKS, DigJob, DigStage, Dwarf, DwarfId, Errand, Event, ItemKind, Job, STACK_MAX, Sim,
     TickReport,
@@ -586,9 +586,14 @@ impl Sim {
             }
             // A task come to change the block he lies on: he gets up and lies down off it, as an
             // idle dwarf steps aside, so its digger does not wait out his night (with nowhere
-            // to go, he sleeps on).
+            // to go, he sleeps on). Only a task whose target is within two blocks of his cell can
+            // change it or the block under it (`order_blocks`: its target and the block over it),
+            // so tasks far off (a room waiting for its entrance) cost no list of blocks each tick.
             NeedJob::Sleep { asleep: true, .. } => {
-                if self.designated_blocks().any(|b| b == at || b == at.down())
+                let near = (self.tasks.iter()).filter(|t| manhattan(t.target, at) <= 2);
+                if near
+                    .flat_map(|t| order_blocks(&self.world, t.target, t.kind))
+                    .any(|b| b == at || b == at.down())
                     && let Some(elsewhere) = self.plan_sleep(i)
                     && !elsewhere.path().is_empty()
                 {

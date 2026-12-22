@@ -35,8 +35,9 @@ extends Node
 ## to 61, ladders given with the ladder tool, dug and climbed; in no other run); with
 ## `--drag-guard-only`, only drag_guard.gd (64, a drag under way dropped by Tab, V, a level change,
 ## a tool change or a release over the HUD, and no drag in the 3D view; in no other run); with
-## `--sealed-room-only`, only sealed_room.gd (66, a room drawn before its entrance waits, then is
-## dug once the entrance is ordered; in no other run). Every scenario but needs.gd runs with needs off (`set_needs`: no
+## `--sealed-room-only`, only sealed_room.gd (66, a room drawn before its entrance waits, a click
+## that would trap once in reach refused, the room cancelled and drawn again, then dug once the
+## entrance is ordered; in no other run). Every scenario but needs.gd runs with needs off (`set_needs`: no
 ## food, nobody eats or sleeps), the world it was made for. Every scenario before map_first.gd
 ## runs in the old layout (main.gd starts the shots there).
 ## Before all of them, on the untouched world, the readability of the level cut (readability.gd,

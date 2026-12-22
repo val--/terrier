@@ -1,7 +1,8 @@
-//! The tools the player picks from (keys 1 to 7): five orders, the stockpile and the ladder, and
-//! which way a carved ramp faces, engine-free. Both views use them: the hover preview and the click give the
-//! same order. The stockpile tool lays out a rectangle by dragging instead, and the digs and
-//! felling take a drag too, for their order over a rectangle (`Tool::drag`, main.gd). The ladder
+//! The tools the player picks from (keys 1 to 8): five orders, the stockpile, the ladder and the
+//! cancel tool, and which way a carved ramp faces, engine-free. Both views use them: the hover
+//! preview and the click give the same order. The stockpile tool lays out a rectangle by dragging
+//! instead, and the digs and felling take a drag too, for their order over a rectangle
+//! (`Tool::drag`, main.gd), as the cancel tool does to cancel the orders in one. The ladder
 //! tool is armed on a cell by a click, its depth set by changing the level (PgDn, PgUp), and the
 //! next click orders it (`ladder_levels`).
 //!
@@ -22,6 +23,7 @@ pub enum Tool {
     Stockpile,
     Fell,
     Ladder,
+    Cancel,
 }
 
 /// The four directions a quarter turn apart, clockwise seen from above (x east, z south): the
@@ -29,8 +31,8 @@ pub enum Tool {
 pub const TURN: [Dir; 4] = [Dir::PlusX, Dir::PlusZ, Dir::MinusX, Dir::MinusZ];
 
 impl Tool {
-    /// In key order: 1 to 7.
-    pub const ALL: [Tool; 7] = [
+    /// In key order: 1 to 8.
+    pub const ALL: [Tool; 8] = [
         Tool::Dig,
         Tool::RampDown,
         Tool::RampUp,
@@ -38,6 +40,7 @@ impl Tool {
         Tool::Stockpile,
         Tool::Fell,
         Tool::Ladder,
+        Tool::Cancel,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -49,6 +52,7 @@ impl Tool {
             Tool::Stockpile => "Stockpile",
             Tool::Fell => "Fell",
             Tool::Ladder => "Ladder",
+            Tool::Cancel => "Cancel",
         }
     }
 
@@ -62,14 +66,16 @@ impl Tool {
             Tool::Stockpile => "lay out a stockpile",
             Tool::Fell => "fell",
             Tool::Ladder => "carve a ladder",
+            Tool::Cancel => "cancel",
         }
     }
 
-    /// What its order is given on, as in "5 trees to fell": "tree" for felling, "block" for the
-    /// others.
+    /// What its order is given on, as in "5 trees to fell": "tree" for felling, "order" for the
+    /// cancel tool, "block" for the others.
     pub const fn unit(self) -> &'static str {
         match self {
             Tool::Fell => "tree",
+            Tool::Cancel => "order",
             _ => "block",
         }
     }
@@ -91,19 +97,21 @@ impl Tool {
     /// What a drag with this tool does: "orders" for the digs and felling (their order on the
     /// blocks or trees of a rectangle, `TerrierSim::order_area`), "stockpile" for the stockpile
     /// tool (its cells), "ladder" for the ladder tool (no drag: a click arms it, the level sets its
-    /// depth, `ladder_levels`), "" for the ramp tools, which click only: each ramp has its own
-    /// direction.
+    /// depth, `ladder_levels`), "cancel" for the cancel tool (the orders the map shows in a
+    /// rectangle cancelled, a click's in its cell: `TerrierSim::order_area` too), "" for the ramp
+    /// tools, which click only: each ramp has its own direction.
     pub const fn drag(self) -> &'static str {
         match self {
             Tool::Dig | Tool::DigDown | Tool::Fell => "orders",
             Tool::Stockpile => "stockpile",
             Tool::Ladder => "ladder",
+            Tool::Cancel => "cancel",
             Tool::RampDown | Tool::RampUp => "",
         }
     }
 
-    /// The order this tool gives on a block, `None` for the stockpile (a drag only) and the ladder
-    /// (`TerrierSim::order_ladder`); `rise`, for the ramp tools, is the direction the carved ramp rises towards.
+    /// The order this tool gives on a block, `None` for the stockpile (a drag only), the ladder
+    /// (`TerrierSim::order_ladder`) and the cancel tool (it gives none); `rise`, for the ramp tools, is the direction the carved ramp rises towards.
     pub const fn order(self, rise: Dir) -> Option<OrderKind> {
         Some(match self {
             Tool::Dig => OrderKind::Dig,
@@ -111,7 +119,7 @@ impl Tool {
             Tool::RampUp => OrderKind::RampUp(rise),
             Tool::RampDown => OrderKind::RampDown(rise),
             Tool::Fell => OrderKind::Fell,
-            Tool::Stockpile | Tool::Ladder => return None,
+            Tool::Stockpile | Tool::Ladder | Tool::Cancel => return None,
         })
     }
 
@@ -123,7 +131,12 @@ impl Tool {
         match self {
             Tool::RampDown => Some(rise.step(target, 1)),
             Tool::RampUp => Some(rise.opposite().step(target, 0)),
-            Tool::Dig | Tool::DigDown | Tool::Stockpile | Tool::Fell | Tool::Ladder => None,
+            Tool::Dig
+            | Tool::DigDown
+            | Tool::Stockpile
+            | Tool::Fell
+            | Tool::Ladder
+            | Tool::Cancel => None,
         }
     }
 }
@@ -205,13 +218,28 @@ mod tests {
     /// against the one it was armed on.
     #[test]
     fn a_ladder_links_the_armed_level_to_the_shown_one() {
-        assert_eq!(Tool::ALL.len(), 7);
         assert_eq!(Tool::ALL[6], Tool::Ladder);
         assert_eq!((Tool::Ladder.drag(), Tool::RampDown.drag()), ("ladder", ""));
         assert_eq!(Tool::Ladder.order(Dir::PlusX), None);
         assert_eq!(ladder_levels(7, 3), (4, false));
         assert_eq!(ladder_levels(3, 7), (4, true));
         assert_eq!(ladder_levels(5, 5), (0, false));
+    }
+
+    /// Key 8, the last: the cancel tool gives no order; its drag (or click) cancels orders,
+    /// counted as such.
+    #[test]
+    fn cancel_is_key_8_and_gives_no_order() {
+        assert_eq!(Tool::ALL.len(), 8);
+        assert_eq!(Tool::ALL[7], Tool::Cancel);
+        assert_eq!(Tool::Cancel.order(Dir::PlusX), None);
+        assert_eq!(Tool::Cancel.drag(), "cancel");
+        assert_eq!(
+            (Tool::Cancel.verb(), Tool::Cancel.unit()),
+            ("cancel", "order")
+        );
+        let b = Pos::new(5, 3, 5);
+        assert_eq!(Tool::Cancel.target(b), b);
     }
 
     #[test]

@@ -10,8 +10,17 @@ extends RefCounted
 ## waits: "ordered, waiting: no way in yet"). A minute of game time: fails if a block of it was dug
 ## or its orders went. Then a click on the face block in front of it (ENTRANCE), the way in
 ## (66c: fails unless the HUD says "Dig ordered", and unless the level line over it says nothing of
-## waiting). The game run until every order is done: the room dug whole, on the map (66d) and in
-## 3D with the level cut on (66e); fails unless every block of it is.
+## waiting; the cursor parked, so the one ordered cell shows as the map draws it). A pocket ordered
+## two levels under the room's block behind the entrance (TRAP's), out of reach; on level 6 a click
+## on the block between them (TRAP), out of reach too, refused at once: dug with the rest, it would
+## leave a two-deep hole behind the entrance, cutting the room off (66f: fails unless the HUD says
+## "Can't dig: a dwarf would be cut off from ground he can reach now", the drag's reason, and
+## nothing was ordered). The cancel tool (key 8): the level line over the waiting room (66g: fails
+## unless it says the order waits), the drag over it (66h: fails unless the HUD counts 16 orders to
+## cancel), released (66i: fails unless the HUD says "Cancelled 16 orders" and only the entrance is
+## left, the cursor parked); a click on the pocket on level 5 cancels it ("Cancelled 1 order"). The
+## room drawn again with the dig tool. The game run until every order is done: the room dug whole,
+## on the map (66d) and in 3D with the level cut on (66e); fails unless every block of it is.
 
 const ShotKit := preload("res://shots/kit.gd")
 ## The dwarves' level: they stand at y = 7 on the meadow, the face's foot blocks are walls there.
@@ -20,6 +29,10 @@ const LEVEL := 7
 const ROOM := [Vector3i(23, LEVEL, 21), Vector3i(26, LEVEL, 24)]
 ## The face block in front of the room's second row: its entrance.
 const ENTRANCE := Vector3i(22, LEVEL, 22)
+## The floor of the room's block behind the entrance: with the room, the entrance and the pocket
+## under it (TRAP's down) queued, its order would trap.
+const TRAP := Vector3i(23, LEVEL - 1, 22)
+const TRAPS := "Can't dig: a dwarf would be cut off from ground he can reach now"
 const WAITS := "ordered, waiting: no way in yet"
 const WOULD_WAIT := "no way in yet: the order would wait"
 
@@ -49,8 +62,10 @@ func run() -> bool:
 	if not await kit.pick_tool(KEY_1):
 		return false
 	await kit.stop_time()
-	var ok: bool = await _draw() and await _wait() and await _entrance() and await _dig()
+	var ok: bool = (await _draw() and await _wait() and await _entrance() and await _trap()
+		and await _cancel() and await _dig())
 	Engine.time_scale = 1.0
+	_level(LEVEL)
 	main.set_level_cut(false)
 	main.legend_on = true
 	return ok
@@ -61,22 +76,10 @@ func _draw() -> bool:
 	main.map_camera.position = Vector2(24.0, 22.5) * main.slice.cell_size()
 	main.map_camera.set_zoom_level(4.0)
 	await _frames(5)
-	var a := kit.cell_on_screen(ROOM[0])
-	var b := kit.cell_on_screen(ROOM[1])
 	if not await _line_over(ROOM[0], WOULD_WAIT):
 		return false
-	_press(a, true)
-	await _frames(3)
-	kit.hover(b)
-	await _frames(3)
-	var preview: String = main.message.text
-	print("sealed_room_preview say='%s'" % preview)
-	if preview != "Dig: 4 × 4, 16 blocks to dig":
-		return kit.fail("sealed room shots: the drag's preview says '%s'" % preview)
-	await _frames(5)
-	await kit.shot("66a_sealed_room_drag_map")
-	_press(b, false)
-	await _frames(3)
+	if not await _drag_room("Dig: 4 × 4, 16 blocks to dig", "66a_sealed_room_drag_map"):
+		return false
 	var said: String = main.message.text
 	var ordered: int = main.sim.designated_blocks().size()
 	print("sealed_room_ordered say='%s' orders=%d" % [said, ordered])
@@ -116,8 +119,78 @@ func _entrance() -> bool:
 		return kit.fail("sealed room shots: the entrance's click says '%s'" % said)
 	if not await _line_over(ENTRANCE, ""):
 		return false
+	_park()
 	await _frames(5)
 	await kit.shot("66c_sealed_room_entrance_map")
+	return true
+
+
+## The pocket under TRAP ordered (out of reach, it waits), then a click on TRAP on its level:
+## refused at once with the drag's reason.
+func _trap() -> bool:
+	var pocket: String = main.sim.order(TRAP + Vector3i.DOWN, Vector3i.ZERO)
+	if not pocket.is_empty():
+		return kit.fail("sealed room shots: the pocket under the room refused: %s" % pocket)
+	main._refresh_markers()
+	_level(TRAP.y)
+	await _frames(5)
+	var at := kit.cell_on_screen(TRAP)
+	kit.hover(at)
+	await _frames(3)
+	kit.click(at)
+	await _frames(3)
+	var said: String = main.message.text
+	var orders: int = main.sim.designated_blocks().size()
+	print("sealed_room_trap say='%s' orders=%d" % [said, orders])
+	if said != TRAPS or orders != 18:
+		return kit.fail("sealed room shots: the click on %s says '%s' (%d orders)" % [TRAP, said, orders])
+	await _frames(2)
+	await kit.shot("66f_sealed_room_trap_refused_map")
+	# The refused click's red flash fades in game time, stopped here.
+	main._refused_flash = 0.0
+	return true
+
+
+## The cancel tool over the waiting room: the level line over it, the drag, released; then a click
+## on the pocket. The room drawn again with the dig tool, as at first.
+func _cancel() -> bool:
+	_level(LEVEL)
+	if not await kit.pick_tool(KEY_8):
+		return false
+	await kit.stop_time()
+	if not await _line_over(ROOM[0], WAITS):
+		return false
+	await _frames(5)
+	await kit.shot("66g_sealed_room_cancel_before_map")
+	if not await _drag_room("Cancel: 4 × 4, 16 orders to cancel", "66h_sealed_room_cancel_drag_map"):
+		return false
+	var said: String = main.message.text
+	var left: Array = main.sim.designated_blocks()
+	print("sealed_room_cancelled say='%s' left=%s" % [said, left])
+	if said != "Cancelled 16 orders" or left.size() != 2 or not ENTRANCE in left:
+		return kit.fail("sealed room shots: the cancel says '%s', %s left" % [said, left])
+	_park()
+	await _frames(5)
+	await kit.shot("66i_sealed_room_cancelled_map")
+	_level(TRAP.y - 1)
+	await _frames(3)
+	kit.click(kit.cell_on_screen(TRAP + Vector3i.DOWN))
+	await _frames(3)
+	said = main.message.text
+	left = main.sim.designated_blocks()
+	print("sealed_room_pocket_cancelled say='%s' left=%s" % [said, left])
+	if said != "Cancelled 1 order" or left != [ENTRANCE]:
+		return kit.fail("sealed room shots: the pocket's cancel says '%s', %s left" % [said, left])
+	_level(LEVEL)
+	if not await kit.pick_tool(KEY_1):
+		return false
+	await kit.stop_time()
+	if not await _drag_room("Dig: 4 × 4, 16 blocks to dig", ""):
+		return false
+	var ordered: int = main.sim.designated_blocks().size()
+	print("sealed_room_redrawn say='%s' orders=%d" % [main.message.text, ordered])
+	if ordered != 17:
+		return kit.fail("sealed room shots: %d orders once the room is drawn again" % ordered)
 	return true
 
 
@@ -142,6 +215,35 @@ func _dig() -> bool:
 	await _frames(25)
 	await kit.shot("66e_sealed_room_dug_3d")
 	return true
+
+
+## A drag of the current tool from the room's first corner to the other: fails unless the HUD's
+## preview says `preview` before the release; `name`, when not empty, the preview's shot.
+func _drag_room(preview: String, name: String) -> bool:
+	main.map_camera.position = Vector2(24.0, 22.5) * main.slice.cell_size()
+	await _frames(3)
+	var a := kit.cell_on_screen(ROOM[0])
+	var b := kit.cell_on_screen(ROOM[1])
+	_press(a, true)
+	await _frames(3)
+	kit.hover(b)
+	await _frames(3)
+	var said: String = main.message.text
+	print("sealed_room_preview say='%s'" % said)
+	if said != preview:
+		return kit.fail("sealed room shots: the drag's preview says '%s', not '%s'" % [said, preview])
+	if not name.is_empty():
+		await _frames(5)
+		await kit.shot(name)
+	_press(b, false)
+	await _frames(3)
+	return true
+
+
+## Shows `level` on the map, as PgUp / PgDn do.
+func _level(level: int) -> void:
+	main.sim.set_view_level(level)
+	main._on_level_changed()
 
 
 ## The cursor over `block`'s cell: fails unless the level line says `want` (WAITS, WOULD_WAIT), or

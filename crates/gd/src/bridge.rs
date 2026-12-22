@@ -16,9 +16,9 @@ use terrier_sim::path::standing_position;
 use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
-    HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderKind, Pace, Pos, SLEEP_FULL,
-    START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World, ladder_steps,
-    tree_height, tree_variant,
+    HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind, Pace, Pos,
+    SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World,
+    ladder_steps, tree_height, tree_variant,
 };
 
 use crate::dig_check::DigCheckCache;
@@ -217,6 +217,7 @@ impl TerrierSim {
             (Tool::Ladder, _) => {
                 return GString::from("click to place it, PgDn / PgUp to set its depth");
             }
+            (Tool::Cancel, _) => return GString::from("click or drag over orders to cancel them"),
             (_, None) => return GString::from("no direction for the ramp"),
         };
         self.give(self.tool.target(Pos::new(block.x, block.y, block.z)), kind)
@@ -230,8 +231,13 @@ impl TerrierSim {
     /// the others are skipped. `{ok, text}`: whether any
     /// order was given, and the HUD's line (when none was, "Can't ..." and why not on the start
     /// block, as a click there would say, or that there is nothing to fell).
+    /// The cancel tool's drag, or click (`from` and `to` the same), cancels instead
+    /// (`cancel_area`).
     #[func]
     fn order_area(&mut self, from: Vector3i, to: Vector3i) -> VarDictionary {
+        if self.tool == Tool::Cancel {
+            return self.cancel_area(from, to, true);
+        }
         let Some((kind, targets)) = self.area(from, to) else {
             return dict(&[("ok", false.to_variant()), ("text", "".to_variant())]);
         };
@@ -264,9 +270,12 @@ impl TerrierSim {
     /// (both the start block when none would), and the HUD's line, "Dig: 1 × 4, 4 blocks to dig"
     /// or "Dig: 2 × 3, nothing to dig here" (x by z); felling counts trees, "Fell: 4 × 3, 5 trees
     /// to fell". Like the release's count, it reads the unknown as the rock it looks like, so it
-    /// tells nothing a click does not.
+    /// tells nothing a click does not. The cancel tool's: what it would cancel (`cancel_area`).
     #[func]
     fn check_area(&mut self, from: Vector3i, to: Vector3i) -> VarDictionary {
+        if self.tool == Tool::Cancel {
+            return self.cancel_area(from, to, false);
+        }
         let Some((kind, targets)) = self.area(from, to) else {
             return dict(&[("given", 0.to_variant()), ("text", "".to_variant())]);
         };
@@ -513,7 +522,12 @@ impl TerrierSim {
                 let ramp = match t {
                     Tool::RampDown => "down",
                     Tool::RampUp => "up",
-                    Tool::Dig | Tool::DigDown | Tool::Stockpile | Tool::Fell | Tool::Ladder => "",
+                    Tool::Dig
+                    | Tool::DigDown
+                    | Tool::Stockpile
+                    | Tool::Fell
+                    | Tool::Ladder
+                    | Tool::Cancel => "",
                 };
                 dict(&[
                     ("name", t.name().to_variant()),
@@ -957,13 +971,77 @@ impl TerrierSim {
     }
 
     /// True when an order on `block`, or on the cell over it for the felling tool (`Tool::target`:
-    /// a tree on it), waits for a way in (`Sim::waits_for_way_in`), for the hover line.
+    /// a tree on it), waits for a way in (`Sim::waits_for_way_in`), for the hover line. For the
+    /// cancel tool, one of the orders the map shows in `block`'s cell (`shown_orders`).
     pub fn order_waits(&mut self, block: Pos) -> bool {
-        let target = self.tool.target(block);
+        let blocks = if self.tool == Tool::Cancel {
+            self.shown_orders(to_v3i(block), to_v3i(block)).1
+        } else {
+            vec![block, self.tool.target(block)]
+        };
         let reaches = self.dig_check.reaches(&self.sim);
-        [block, target]
-            .into_iter()
-            .any(|p| self.sim.waits_for_way_in(p, reaches))
+        (blocks.into_iter()).any(|p| self.sim.waits_for_way_in(p, reaches))
+    }
+
+    /// The orders the map shows on the shown level in the columns of the rectangle from `from`
+    /// to `to` (its orange cells: `slice::shown_order`, a tree to fell on every level its sign
+    /// shows), and the blocks it shows them on: what the cancel tool picks.
+    fn shown_orders(&self, from: Vector3i, to: Vector3i) -> (Vec<OrderId>, Vec<Pos>) {
+        let (world, level) = (self.sim.world(), self.view_level);
+        let (xs, zs) = (
+            from.x.min(to.x)..=from.x.max(to.x),
+            from.z.min(to.z)..=from.z.max(to.z),
+        );
+        let shown =
+            |p: Pos| xs.contains(&p.x) && zs.contains(&p.z) && slice::shown_order(world, level, p);
+        let blocks = self.sim.designated_blocks().filter(|&p| shown(p)).collect();
+        (self.sim.orders_on(shown), blocks)
+    }
+
+    /// The cancel tool over the rectangle from `from` to `to` (a click: both the same block): the
+    /// orders the map shows there (`shown_orders`), with what is left of a ladder one of them
+    /// belongs to (`Sim::cancelled_with`). `give`: cancels them (`Sim::cancel`), `{ok, text}` as
+    /// `order_area` ("Cancelled 16 orders", or "Can't cancel: no order here"); else what it would
+    /// cancel, `{given, low, high, text}` as `check_area` ("Cancel: 4 × 4, 16 orders to cancel",
+    /// the box around the cells showing them).
+    fn cancel_area(&mut self, from: Vector3i, to: Vector3i, give: bool) -> VarDictionary {
+        let (picked, blocks) = self.shown_orders(from, to);
+        let plural = |n: usize| if n == 1 { "" } else { "s" };
+        if give {
+            let n = self.sim.cancel(&picked).len();
+            if n > 0 {
+                self.dig_check.invalidate();
+            }
+            let text = match n {
+                0 => "Can't cancel: no order here".to_owned(),
+                n => format!("Cancelled {n} order{}", plural(n)),
+            };
+            return dict(&[("ok", (n > 0).to_variant()), ("text", text.to_variant())]);
+        }
+        let n = self.sim.cancelled_with(&picked).len();
+        let (mut low, mut high) = (from, from);
+        if let Some(&first) = blocks.first() {
+            (low, high) = (to_v3i(first), to_v3i(first));
+            for p in &blocks {
+                low = Vector3i::new(low.x.min(p.x), from.y, low.z.min(p.z));
+                high = Vector3i::new(high.x.max(p.x), from.y, high.z.max(p.z));
+            }
+        }
+        let size = format!(
+            "Cancel: {} × {}",
+            (to.x - from.x).abs() + 1,
+            (to.z - from.z).abs() + 1
+        );
+        let text = match n {
+            0 => format!("{size}, nothing to cancel here"),
+            n => format!("{size}, {n} order{} to cancel", plural(n)),
+        };
+        dict(&[
+            ("given", (n as i64).to_variant()),
+            ("low", low.to_variant()),
+            ("high", high.to_variant()),
+            ("text", text.to_variant()),
+        ])
     }
 
     /// A dig tool's order over an area and the blocks of the rectangle from `from` to `to`, on
@@ -1035,7 +1113,7 @@ impl TerrierSim {
 
     /// What the current tool would do on `block`: the direction of the ramp a ramp tool would
     /// carve (`None` for the other tools), and whether it can (`true` when its order would wait
-    /// for a way in), or why not. An order is checked
+    /// for a way in; the cancel tool can where the map shows an order), or why not. An order is checked
     /// by the sim (`check_order`); the stockpile tool on the cell on `block`, where a drag would
     /// start (`stockpile_check`). A ramp tool's direction is the one proposed there
     /// (`tool::default_rise`: among those the sim accepts, the entrance nearest a dwarf), kept
@@ -1043,6 +1121,19 @@ impl TerrierSim {
     /// default among all four, for the reason.
     pub fn tool_order(&mut self, block: Pos) -> (Option<Dir>, Result<bool, String>) {
         let tool = self.tool;
+        if tool == Tool::Cancel {
+            // A click cancels the orders the map shows in the cell.
+            let cell = to_v3i(block);
+            let none = self.shown_orders(cell, cell).0.is_empty();
+            return (
+                None,
+                if none {
+                    Err("no order there".to_owned())
+                } else {
+                    Ok(false)
+                },
+            );
+        }
         if tool == Tool::Ladder {
             // Where a ladder can be placed: one level down or up from the cell on the shown level.
             let cell = Pos::new(block.x, self.view_level, block.z);
