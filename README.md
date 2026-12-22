@@ -84,7 +84,10 @@ map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down 
 views (on the map E / Q too; in 3D they rotate). Letter keys are read by position, named here
 after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, 1 to 8 are the keys of
 & é " ' ( - è _; 8 never zooms), and the on-screen help
-shows the labels of the active layout. Clicks and hover do not go through the help text.
+shows the labels of the active layout. Clicks and hover do not go through the help text. In
+the map-first split, where the map half has room for two lines, the help shows the main keys
+and "H: all keys"; H toggles the whole help there (`main.gd` `HELP_SPLIT`, `help_full`). L's
+message ("Level 5 (L: whole world)") follows a level change while it shows.
 
 In 3D a ramp is shaded dark at its low end and light at its high end, on its slope and on its
 sides (the same convention as the map: lighter is uphill). The grade is baked into the chunk
@@ -117,7 +120,7 @@ signs while the map is shown (see "Map first"); K hides it and shows it again.
 | `=` | logs lying there, from a felled tree, in a warm brown; counted and carried as stones are |
 | blank, black | unknown to the colony |
 | orange background | a queued order on the block the cell shows; its glyph stays on top (blank on a block still unknown, ordered by a drag into the rock). A tree ordered felled: its `♣` (its `○` on the levels above), dark, on the same orange |
-| dim orange, `-2` | a queued order given from another level, up to 4 levels up or down (`slice::ORDER_REACH`), on a column showing none of its own: the orders' orange dimmed as anything that far below is, a ramp order's `▼` or `▲` (else the cell's sign), and a small `-2` or `+1` for the level it is given from (`slice::order_offset`: a dig's, a ramp up's and a felling's own level, one over the block for a dig down and a ramp down); the nearest one per column, the higher on a tie |
+| dim orange, `-2` | a queued order given from another level, up to 4 levels up or down (`slice::ORDER_REACH`), on a column showing none of its own, with a small `-2` or `+1` for the level it is given from (`slice::order_offset`: a dig's, a ramp up's and a felling's own level, one over the block for a dig down and a ramp down): a ramp order's `▼` or `▲`, a spiral's `↕`, on the orders' orange dimmed as anything that far below is; a dig, a dig down or a felling only outlined in that dimmed orange, the cell's own sign kept (a sign-less fill read as part of a stair beside it); the nearest one per column, the higher on a tie. A straight stair's queued steps show as its arrows instead (see "Levels and the order tools") |
 | blinking | a target a dwarf has taken and walks to: the orange cell of the block he goes to dig or the tree he goes to fell, or the `▪` / `=` of the item he goes to haul. It fades to 45 % of its brightness and back, a smooth pulse once a second in the lively look, on and dim every 1.4 s in the plain one, every such cell in phase; it stops when he starts digging (the hit flash takes over), picks the item up, or drops the task. The stockpile place a hauler is bound for does not blink |
 | mauve background | a stockpile cell on this level (its floor sign, or its stack's `▪` and count, on top); stockpile cells further down are not marked |
 
@@ -490,11 +493,10 @@ when dug. While dragging, once the cursor has left the first block's column, the
 the release would order (`TerrierSim.check_stair`, ordering nothing): "Stair down: 6 steps,
 to level 4", or "Stair down: 2 of 6 steps, to level 6; stair stops: open air at level 5" (the
 level a stair goes to: its last ramp's for a stair down, the one over it for a stair up). On
-the map each step shows its `▼` or `▲`, dark on the orders' orange, with a small `-1`, `-2`
-(`+1`... going up) for how many levels from the shown one it reads as that sign
-(`slice::stair_offset`); the step it stops on is veiled with a `×`. Once ordered, the steps off
-the shown level stay on the map, dimmed, with the same offsets (the orange row above, up to 4
-levels away). Dug, underground, each step shows from the level below: a light grey-blue outline on
+the map each step shows as it will once built (below): its arrow up the stair, dark on the
+orders' orange on every step alike (`slice::stair_order`), with, zoomed in, how many levels from
+the shown one it is; the step it stops on is veiled with a `×`. Once ordered, the steps keep
+those signs until dug (up to 4 levels away), whichever level shows them. Dug, underground, each step shows from the level below: a light grey-blue outline on
 the 3D cut's caps under it (`mesher::build_open_above`, the same `slice::open_above` as the map's
 lighter wall), so the way up reads as one path. In 3D (and the map-first
 inset) a translucent orange wedge lies over each step as its ramp will be, drawn over the
@@ -506,9 +508,11 @@ stair as one (`Sim::stairs`, a `Stair` with an id and its cells, saved): built, 
 on the map an arrow the way up (`⇒`, `⇐`, `⇓`, `⇑`) on a stair's grey-blue fill, distinct
 from a plain ramp's `▲` / `▼`, and, zoomed in (a cell 20 px or more on screen), how many
 levels from the shown one when it is not on it, the arrow then small in the cell's top left
-(`slice::stair_columns`, `view2d` `STAIR_OFFSET_PX`). Hovering any of its cells outlines the whole stair, with those
-offsets, and the HUD names the levels it links ("Straight stair · levels 2 ↔ 7",
-`TerrierSim::stair_hover`). A cell leaves it when its order fails or its ramp is dug away.
+(`slice::stair_columns`, `view2d` `STAIR_OFFSET_PX`). A dwarf on a stair's cell (this one's,
+built or queued, or a spiral's) is drawn smaller towards its bottom right, on the stair's fill,
+its sign small in the top left corner (`view2d` `ON_STAIR`). Hovering any of its cells outlines
+the whole stair, with those offsets, and the HUD names the levels it links and its steps, as the
+tool counted them ("Straight stair · levels 2 ↔ 7 · 5 steps", `TerrierSim::stair_hover`). A cell leaves it when its order fails or its ramp is dug away.
 Shots: `shots/stair.gd`, `--stair-only` (58 to 61).
 
 Spiral (tool 8): a stair block (`Shape::Stair`, `Block::stair`), one cell stacked over
@@ -532,8 +536,8 @@ or "2 of 4 levels; stops: open air at level 5"); on each level's map the cell sh
 stair will have there, on the orders' orange, with how far its nearest level is; in 3D a box
 over each block it would order. A stair cell takes no item, stockpile or other order ("a stair
 passes there"; the block a stair rests on: "a stair rests on this block"), and free time keeps
-off it. The hover over a spiral outlines it and names its levels ("Spiral stair · levels 3 ↔
-7"). Shots: `shots/spiral.gd`, `--spiral-only` (62 and 63).
+off it. The hover over a spiral outlines it and names its levels and how many it climbs, as
+placing it said ("Spiral stair · levels 3 ↔ 7 · 4 levels"). Shots: `shots/spiral.gd`, `--spiral-only` (62 and 63).
 
 Direction rule: a ramp's entrance is the side a dwarf walks onto it from, its high end for a ramp
 down (he comes from one level up), its low end for a ramp up. On a block, a ramp tool proposes,
@@ -941,12 +945,15 @@ lively glide follows the shorter step too. Its shot is a sheet of a hurried walk
 (see "Levels and the order tools") has its own (`shots/stair.gd`, `58*.png` to `61*.png`,
 `--stair-only`, in no other run): a stair down dragged on the map, previewed in the split's 3D
 half (map-first layout), a stair up (R) into the mountain previewed on the map, the stair down
-previewed on the map, queued, dug, and
-done, the level cut at its bottom and top, the hover on a step, then the dwarf walking up it.
+previewed on the map, queued (both fail unless every step shows its arrow, `TerrierSlice.stair_signs`), dug, and
+done, the level cut at its bottom and top (failing when L's message names another level), the
+hover on a step, its top step zoomed in beside a ramp of the slope (`61f`), then the dwarf
+walking up it (60b and 61d fail unless the stair's sign shows under him).
 The spiral tool's are `shots/spiral.gd` (`62*.png`, `63*.png`, `--spiral-only`, in no other
 run), in the map-first split: a spiral placed and dropped (Esc, a right click), placed again and
 taken four levels down (its preview on the map and in 3D), ordered, dug (its middle, its foot,
-its mouth in 3D), hovered, then the dwarf climbing it. Both run the game by hand once ordered
+its top's `↓` on the map, `63g`, its mouth in 3D), hovered, then the dwarf climbing it; first,
+the split's help (fails unless two lines, more after H). Both run the game by hand once ordered
 (kit.gd `step_until`). The drag guard is `shots/drag_guard.gd` (`64*.png`,
 `--drag-guard-only`, in no other run): a map drag under way, then Tab (and a release in 3D), Tab
 and a press, drag and release in 3D (no drag starts there), V, a level down, tool 2, a release
@@ -1774,7 +1781,7 @@ Not in the sim yet. The two parts have different owners:
   carved; an open block among them that was unknown opens onto a cavern, and the cavern's whole
   open space and the blocks around it become known at once, with an `Event::CavernFound` (its
   block next to the order's, its open blocks, the dwarf and the order: the seed of the "why it
-  happened" journal; the HUD says `Discovery: a cavern (N blocks)`). So a dwarf never stands next
+  happened" journal; the journal says `Discovery: a cavern (N blocks)`, once). So a dwarf never stands next
   to the unknown and every block he can work on is known; no rule refuses an order on an unknown
   block, but none can be reached. An order is checked on the world as known, so the blocks
   around it may hide a cavern (two levels under a ramp-down's dwarf, the block it would rest on):

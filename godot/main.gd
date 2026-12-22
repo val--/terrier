@@ -37,6 +37,10 @@ const HELP_3D := "3D view, to look only (orders: on the map, Tab)   {Q} / {E}: r
 const HELP_2D := "Left click: use the tool on the block the cell shows (1, 4, 5, 6: drag for an area, 7 a stair)   1-8: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend   8: click, PgDn / PgUp, click"
 ## The map-first layout's third help line, for the 3D view.
 const HELP_INSET := "\n3D view, to look only: {V}: small / split / hidden   pointer over it: wheel or +/- zoom, {Q} / {E} rotate, middle drag pan (the map follows)   F8: ghost terrain"
+## The map's help in the split, whose half has room for two lines: the main keys, and {H} for
+## all of them (help_full); in the full help there, {H} for this one again.
+const HELP_SPLIT := "Left click: use the tool   1-8: tool   {R}: turn ramp   PgUp / PgDn: level\nWheel: zoom   {W}{A}{S}{D}: pan   {V}: 3D small / split / hidden   {H}: all keys"
+const HELP_SPLIT_BACK := "   {H}: fewer keys"
 ## inset_size's states, in V's order: the small inset, the split, hidden.
 const INSET_HIDDEN := 0
 const INSET_SMALL := 1
@@ -235,6 +239,10 @@ var _items_key := []
 var map_first := true
 ## The 3D view's state (INSET_HIDDEN, INSET_SMALL, INSET_SPLIT); V steps through them.
 var inset_size := INSET_SMALL
+## The whole help in the split (H), else its two lines (HELP_SPLIT).
+var help_full := false
+## The bottom message is the level cut's "Level N" (set_level_cut), kept to the level shown.
+var _level_toast := false
 ## The rig's zoom in the small inset and in the split, kept apart (NAN: not chosen yet).
 var _inset_zoom := NAN
 var _split_zoom := NAN
@@ -498,8 +506,7 @@ func _process(delta: float) -> void:
 			"order_failed":
 				_say("Order dropped: %s" % e.reason, false)
 				marks_changed = true
-			"cavern_found":
-				_say("Discovery: a cavern (%d blocks)" % e.blocks, true)
+			"cavern_found":  # told once, in the journal (not the bottom message too)
 				if view_2d:
 					slice.cavern_found(e.at)
 				journal.tell("Discovery: a cavern (%d blocks)" % e.blocks)
@@ -620,6 +627,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				set_inset((inset_size + 1) % 3)
 				_say(_noting_cancel("3D view: %s" % ["hidden", "small inset", "split, half and half"][inset_size],
 					cancelled), true)
+			KEY_H when not event.echo and _split_on():
+				help_full = not help_full
+				_update_help()
+				_layout_hud()
 			KEY_K when not event.echo and view_2d:
 				legend_on = not legend_on
 				_layout_hud()
@@ -758,15 +769,30 @@ func _apply_view() -> void:
 	world.set_ramp_preview(false, Vector3i.ZERO, Vector3i.ZERO)
 	slice.set_highlight(false, Vector2i.ZERO, Color(), Vector3i.ZERO)
 	level_label.visible = view_2d or world.level_mode()
+	_update_help()
+	_apply_cut()
+
+
+## The help for the view shown: in the map-first layout's split, HELP_SPLIT unless help_full.
+func _update_help() -> void:
 	var labels := {}
-	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_V, KEY_K]:
+	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_V, KEY_K, KEY_H]:
 		labels[OS.get_keycode_string(key)] = _key_label(key)
 	if view_2d:
 		labels.tab = "full 3D view" if map_first else "3D view"
 	else:
 		labels.tab = "map with 3D inset" if map_first else "2D map"
-	help.text = (HELP_2D + (HELP_INSET if map_first else "") if view_2d else HELP_3D).format(labels)
-	_apply_cut()
+	var text := HELP_3D
+	if _split_on() and not help_full:
+		text = HELP_SPLIT
+	elif view_2d:
+		text = HELP_2D + (HELP_INSET if map_first else "") + (HELP_SPLIT_BACK if _split_on() else "")
+	help.text = text.format(labels)
+
+
+## The map-first layout's split is shown: the map half, the 3D half.
+func _split_on() -> bool:
+	return _inset_on() and inset_size == INSET_SPLIT
 
 
 ## The map-first layout's 3D view is shown (on the map, not hidden): the inset or the split.
@@ -902,9 +928,15 @@ func set_level_cut(on: bool) -> void:
 	var cancelled := cancel_drag("")
 	world.set_level_mode(on)
 	level_label.visible = view_2d or on
-	_say(_noting_cancel("Level %d (%s: whole world)" % [sim.view_level(), _key_label(KEY_L)] if on
-		else "Whole world", cancelled), true)
+	_say(_noting_cancel(_level_cut_toast() if on else "Whole world", cancelled), true)
+	_level_toast = on
 	_on_level_changed()
+
+
+## The level cut's bottom message: the level it cuts at (set_level_cut; kept to the level shown
+## while it shows, _on_level_changed).
+func _level_cut_toast() -> String:
+	return "Level %d (%s: whole world)" % [sim.view_level(), _key_label(KEY_L)]
 
 
 ## The ghost terrain on or off (F8; _update_ghost).
@@ -1040,6 +1072,8 @@ func step_level(delta: int) -> void:
 
 
 func _on_level_changed() -> void:
+	if _level_toast:
+		message.text = _level_cut_toast()
 	if _level_cut():
 		rig.glide_height(sim.view_level() + rig.FOLLOW_OFFSET.y)
 	_apply_cut()
@@ -1757,6 +1791,7 @@ func _update_tool_hud() -> void:
 
 
 func _say(text: String, good: bool) -> void:
+	_level_toast = false
 	message.text = text
 	message.add_theme_color_override("font_color", Color("e8f6d0") if good else Color("ff8a7a"))
 	message.modulate.a = 1.0

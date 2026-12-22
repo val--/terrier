@@ -237,19 +237,23 @@ pub fn glyph(cell: Cell) -> Glyph {
     Glyph { ch, fg, bg }
 }
 
-/// A stair drag's step on the map (`view2d`): `▼` for a ramp down, `▲` for a ramp up, dark on
-/// the orders' orange, as a queued order; with the drag's light orange edge for its level offset
-/// (`stair_offset`).
-pub fn stair_step(down: bool) -> Glyph {
+/// A sign `ch` dark on the orders' orange, as a queued order: a stair's preview or queued step.
+pub fn order_sign(ch: char) -> Glyph {
     Glyph {
-        ch: if down { '▼' } else { '▲' },
+        ch,
         fg: ORDER_FG,
         bg: ORDER_BG,
     }
 }
 
-/// How many levels above `level` (below when negative) a stair's step on block `p` reads as its
-/// ramp on the map: `▼` one level over a ramp down's block, `▲` on a ramp up's. 0: on `level`.
+/// A straight stair's step ordered, queued or in the stair tool's drag (`view2d`): the arrow it
+/// will have once built (`climb_arrow`), as a queued order (`order_sign`), on every step alike.
+pub fn stair_order(rise: Dir) -> Glyph {
+    order_sign(climb_arrow(rise).ch)
+}
+
+/// How many levels above `level` (below when negative) a ramp order on block `p` is given from:
+/// one level over a ramp down's block, a ramp up's own. 0: on `level`.
 pub fn stair_offset(down: bool, p: Pos, level: i32) -> i32 {
     p.y + i32::from(down) - level
 }
@@ -289,25 +293,32 @@ pub fn off_level_orders(
     off
 }
 
-/// An order `offset` levels off the shown one (`off_level_orders`) over its cell, `under` (the
-/// cell's own glyph): on the orders' orange dimmed as something that far below is (`thing_share`),
-/// a ramp order's `▼` or `▲` (`stair_step`), else the cell's sign. Its offset is drawn beside.
-pub fn off_level_order(under: Glyph, offset: i32, kind: OrderKind) -> Glyph {
-    let share = thing_share(offset.abs(), THING_FIRST, THING_MIN);
-    let bg = scale(ORDER_BG, share);
-    match kind {
-        OrderKind::RampDown(_) | OrderKind::RampUp(_) => Glyph {
-            ch: stair_step(matches!(kind, OrderKind::RampDown(_))).ch,
-            fg: scale(AREA_ORDER[1], share),
-            bg,
-        },
-        OrderKind::Spiral => Glyph {
-            ch: '↕',
-            fg: scale(AREA_ORDER[1], share),
-            bg,
-        },
-        OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => Glyph { bg, ..under },
-    }
+/// An order `offset` levels off the shown one (`off_level_orders`) over its cell: a ramp order's
+/// `▼` or `▲`, a spiral's `↕`, on the orders' orange dimmed as something that far below is
+/// (`thing_share`). `None` for a dig, a dig down or a tree to fell: the cell keeps its own sign,
+/// only outlined (`off_level_rim`), as a fill with no sign reads as part of whatever is beside it
+/// (a stair's flight). Its offset is drawn beside either.
+pub fn off_level_order(offset: i32, kind: OrderKind) -> Option<Glyph> {
+    let ch = match kind {
+        OrderKind::RampDown(_) => '▼',
+        OrderKind::RampUp(_) => '▲',
+        OrderKind::Spiral => '↕',
+        OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return None,
+    };
+    Some(Glyph {
+        ch,
+        fg: off_level_rim(offset),
+        bg: scale(ORDER_BG, thing_share(offset.abs(), THING_FIRST, THING_MIN)),
+    })
+}
+
+/// The light orange of an order `offset` levels off the shown one, dimmed as its fill is
+/// (`off_level_order`): its sign, or a dig's outline.
+pub fn off_level_rim(offset: i32) -> Rgb {
+    scale(
+        AREA_ORDER[1],
+        thing_share(offset.abs(), THING_FIRST, THING_MIN),
+    )
 }
 
 /// A straight stair's sign on the map (`view2d`): an arrow the way its ramps rise, the way up it
@@ -468,6 +479,16 @@ pub fn count_colors(sign: Rgb) -> (Rgb, Rgb) {
 /// one level down.
 fn walkable(g: Ground) -> bool {
     g.depth == 1 || ((g.ramp || g.stair.is_some()) && g.depth == 0)
+}
+
+/// A spiral stair's sign as the map shows it on `ground` (`glyph`, no order nor thing over it),
+/// `None` when the cell shows none: what a dwarf standing there keeps in his cell's corner.
+pub fn spiral_glyph(ground: Option<Ground>) -> Option<Glyph> {
+    Some(Glyph {
+        ch: stair_sign(ground?)?,
+        fg: STAIR_FG,
+        bg: STAIR_BG,
+    })
 }
 
 /// A spiral stair's sign when the cell shows one of its blocks on the level (`↕`, or `↑` at its
@@ -1229,6 +1250,14 @@ mod tests {
         assert_eq!(sign(2), ('↕', STAIR_BG));
         assert_eq!(sign(3), ('↕', STAIR_BG));
         assert_eq!(sign(4), ('↓', STAIR_BG));
+        let kept = |level| spiral_glyph(ground(&w, &known, level, 3, 3)).map(|g| (g.ch, g.bg));
+        assert_eq!(kept(4), Some(('↓', STAIR_BG)), "a dwarf there keeps it");
+        assert_eq!(kept(5), None, "two levels over its top");
+        assert_eq!(
+            spiral_glyph(ground(&w, &known, 3, 4, 3)),
+            None,
+            "not a stair"
+        );
         assert_eq!(
             [1, 2, 3, 4].map(|y| spiral_sign(1, 3, y)),
             ['↑', '↕', '↕', '↓']
@@ -1264,25 +1293,27 @@ mod tests {
         assert_eq!(stair_columns(spiral, 12).get(&(1, 1)), None, "too far");
     }
 
-    /// A stair drag from the floor of level 8 (its block at 7): the first ramp down reads `▼` on
-    /// the shown level, the next ones 1, 2 levels down; a stair up from a wall of level 8 reads
-    /// `▲` there, then 1 level up. Each on the orders' orange, as a queued order.
+    /// A stair drag or a queued stair reads as the built one: each step the arrow up it, on the
+    /// orders' orange (its level offsets as a built stair's, `stair_cell_offset`). A ramp order
+    /// off the level is given from one level over a ramp down's block, from a ramp up's own.
     #[test]
-    fn a_stair_step_shows_its_ramp_sign_and_how_far_its_level_is() {
+    fn a_stair_ordered_shows_the_built_stairs_arrows_on_the_orders_orange() {
+        use terrier_sim::Dir;
+        let step = stair_order(Dir::MinusX);
+        assert_eq!((step.ch, step.fg, step.bg), ('⇐', ORDER_FG, AREA_ORDER[0]));
+        assert_eq!(step.ch, climb_arrow(Dir::MinusX).ch);
         let down: Vec<i32> = (0..3)
             .map(|i| stair_offset(true, Pos::new(3 + i, 7 - i, 5), 8))
             .collect();
         assert_eq!(down, [0, -1, -2]);
         assert_eq!(stair_offset(false, Pos::new(3, 8, 5), 8), 0);
         assert_eq!(stair_offset(false, Pos::new(4, 9, 5), 8), 1);
-        assert_eq!((stair_step(true).ch, stair_step(false).ch), ('▼', '▲'));
-        assert_eq!(stair_step(true).bg, AREA_ORDER[0]);
     }
 
     /// A stair down queued from level 8 (its first ramp's block at 7), a dig up at 9 and one more
     /// in the second step's column: seen from level 8, each column not showing its own order on
     /// the level shows the nearest one dimmed with its offset (the higher on a tie), up to
-    /// `ORDER_REACH` levels away; a ramp order its `▼` or `▲`, a dig the cell's sign.
+    /// `ORDER_REACH` levels away; a ramp order its `▼` or `▲`, a dig only an outline.
     #[test]
     fn orders_a_few_levels_off_show_dimmed_with_their_offset() {
         use terrier_sim::Dir;
@@ -1299,19 +1330,15 @@ mod tests {
             1
         );
         assert_eq!(order_offset(OrderKind::DigDown, Pos::new(4, 6, 5), 8), -1);
-        let under = glyph(on(BlockKind::Rock, 0, false));
-        let shades: Vec<u32> = (1..=ORDER_REACH)
-            .map(|k| luma(off_level_order(under, -k, down).bg))
-            .collect();
+        let sign = |k, kind| off_level_order(k, kind).expect("a ramp order's sign");
+        let shades: Vec<u32> = (1..=ORDER_REACH).map(|k| luma(sign(-k, down).bg)).collect();
         assert!(shades.windows(2).all(|w| w[0] > w[1]), "{shades:?}");
         assert!(shades[0] < luma(ORDER_BG));
-        assert_eq!(off_level_order(under, -2, down).ch, '▼');
-        assert_eq!(
-            off_level_order(under, 1, OrderKind::RampUp(Dir::PlusX)).ch,
-            '▲'
-        );
-        let dig = off_level_order(under, 1, OrderKind::Dig);
-        assert_eq!((dig.ch, dig.fg), (under.ch, under.fg));
+        assert_eq!(sign(-2, down).ch, '▼');
+        assert_eq!(sign(1, OrderKind::RampUp(Dir::PlusX)).ch, '▲');
+        assert_eq!(sign(-2, down).fg, off_level_rim(-2));
+        assert_eq!(off_level_order(1, OrderKind::Dig), None);
+        assert_eq!(off_level_order(3, OrderKind::DigDown), None);
     }
 
     /// Rock up to level 5, all known. From below, the map marks a wall with dug-out space just

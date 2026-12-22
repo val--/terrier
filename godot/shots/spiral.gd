@@ -2,18 +2,21 @@ extends RefCounted
 ## Shots 62 and 63, a spiral stair given with the spiral tool (key 8); `--spiral-only` runs it
 ## alone (in no other run), set up as stair.gd (seed 42, one dwarf, on his level LEVEL), whose
 ## helpers it borrows, in the map-first layout's split (the map, and the 3D half beside it). Game
-## time stands still from the start: the game runs only by hand (kit.gd `step_until`). On the
+## time stands still from the start: the game runs only by hand (kit.gd `step_until`). First the
+## split's help: two lines (fails unless, and unless H shows more and H again the two). On the
 ## meadow cell nearest the dwarf whose spiral of DEPTH levels down the sim takes whole: a click
 ## places it (fails unless the readout says to set the depth), Esc drops it, placed again a right
 ## click drops it (fails unless each says "Spiral stair dropped"); placed again, DEPTH levels down
 ## (PgDn): its preview on the map and in 3D (62a: on the map the foot's sign, a box over each of
 ## its blocks in 3D; fails unless the readout says "Spiral stair · level LEVEL → ... · DEPTH
 ## levels" and the 3D half shows DEPTH boxes). The click there orders it: queued (62b, the map on
-## its middle level; fails unless the HUD says so and DEPTH blocks are ordered). All dug: the
-## middle and the foot (63a, 63b); the hover on the middle level with tool 1 (63c: the stair's
-## cells outlined; fails unless the readout names levels LEVEL - DEPTH ↔ LEVEL and the stair has
-## DEPTH cells, all dug). A dig ordered on the meadow makes the dwarf climb out: caught halfway up
-## a level, on the map and in 3D (63d), then in the full-screen 3D view at his level (63e) and at
+## its middle level; fails unless the HUD says so and DEPTH blocks are ordered). All dug (fails
+## when the bottom message tells the cavern found: the journal does): the middle, the foot and
+## the top on LEVEL (63a, 63b, 63g: fails unless the map shows `↓` there); the hover on the
+## middle level with tool 1 (63c: the stair's cells outlined; fails unless the readout names
+## levels LEVEL - DEPTH ↔ LEVEL and DEPTH levels, and the stair has DEPTH cells, all dug). A dig
+## ordered on the meadow makes the dwarf climb out: caught halfway up a level, on the map and in
+## 3D (63d: fails unless the stair's sign shows under him), then in the full-screen 3D view at his level (63e) and at
 ## the spiral's mouth on the meadow (63f); fails unless his move is a stair climb and his feet on
 ## the column. The dig effects (dig_feel.gd: the map's cell flash) run only with the
 ## frames' time: before the shots after a run by hand, they are run on to their end
@@ -53,6 +56,8 @@ func run() -> bool:
 	main.set_inset(main.INSET_SPLIT)
 	main._layout_hud()
 	await kit.park_mouse()
+	if not await _help_lines():
+		return false
 	if not await kit.pick_tool(KEY_8):
 		return false
 	var label: String = main.tools.get_child(7).get_child(0).text
@@ -165,13 +170,22 @@ func _dig(cell: Vector3i) -> bool:
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), 900.0):
 		return kit.fail("spiral shots: orders left after 900 game seconds: %s, the dwarf at %s" % [
 			main.sim.designated_blocks(), main.sim.dwarf_cell(0)])
-	print("spiral_done tick=%d dwarf=%s" % [main.sim.tick_count(), main.sim.dwarf_cell(0)])
+	print("spiral_done tick=%d dwarf=%s say='%s' journal='%s'" % [main.sim.tick_count(),
+		main.sim.dwarf_cell(0), main.message.text, main.journal.label.text.replace("\n", " | ")])
+	if main.message.text.begins_with("Discovery"):
+		return kit.fail("spiral shots: a discovery in the bottom message ('%s'): the journal tells it" % [
+			main.message.text])
 	kit.settle_effects()
+	# The middle and the foot; at the top, on LEVEL, its mouth's `↓` (fails unless the map shows it).
 	for shot in [["63a_spiral_dug_middle_split", LEVEL - DEPTH / 2],
-			["63b_spiral_dug_foot_split", LEVEL - DEPTH]]:
+			["63b_spiral_dug_foot_split", LEVEL - DEPTH], ["63g_spiral_top_split", LEVEL]]:
 		_frame(shot[1], cell)
 		await stair._frames(25)
 		await kit.shot(shot[0])
+	var top: String = main.slice.stair_signs().get(Vector2i(cell.x, cell.z), "")
+	print("spiral_top sign='%s'" % top)
+	if top != "↓":
+		return kit.fail("spiral shots: 63g, its top on level %d shows '%s', not '↓'" % [LEVEL, top])
 	return true
 
 
@@ -186,7 +200,7 @@ func _hover(cell: Vector3i) -> bool:
 	var text: String = main.hover.get("stair_text", "")
 	var cells: Array = main.hover.get("stair_cells", [])
 	print("spiral_hover text='%s' cells=%s" % [text, cells])
-	var want := "Spiral stair · levels %d ↔ %d" % [LEVEL - DEPTH, LEVEL]
+	var want := "Spiral stair · levels %d ↔ %d · %d levels" % [LEVEL - DEPTH, LEVEL, DEPTH]
 	var dug := range(1, DEPTH + 1).map(func(k): return Vector3i(cell.x, LEVEL - k, cell.z))
 	if text != want or cells.size() != DEPTH or not dug.all(func(c): return c in cells):
 		return kit.fail("spiral shots: the hover says '%s' with cells %s, not '%s' with %s (%s)" % [
@@ -227,6 +241,8 @@ func _climb(cell: Vector3i) -> bool:
 	kit.settle_effects()
 	_frame(at.y, cell)
 	await stair._frames(25)
+	if not stair._under_dwarf("63d"):
+		return false
 	await kit.shot("63d_spiral_climb_split")
 	main.set_view_2d(false)
 	main.set_level_cut(true)
@@ -241,6 +257,24 @@ func _climb(cell: Vector3i) -> bool:
 	await stair._frames(25)
 	await kit.shot("63f_spiral_mouth_3d")
 	main.set_view_2d(true)
+	return true
+
+
+## The help in the split: two lines at most (main.gd HELP_SPLIT), H for all of it and back; fails
+## unless.
+func _help_lines() -> bool:
+	main._layout_hud()
+	var short: int = main.help.get_line_count()
+	kit.key(KEY_H)
+	await stair._frames(2)
+	var full: int = main.help.get_line_count()
+	kit.key(KEY_H)
+	await stair._frames(2)
+	var back: int = main.help.get_line_count()
+	print("spiral_help lines short=%d full=%d back=%d" % [short, full, back])
+	if short > 2 or full <= 2 or back != short:
+		return kit.fail("spiral shots: the split's help takes %d lines (H: %d, H again: %d)" % [short,
+			full, back])
 	return true
 
 

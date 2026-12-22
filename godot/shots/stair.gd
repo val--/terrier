@@ -7,21 +7,25 @@ extends RefCounted
 ## the map in the map-first layout's split, its 3D half showing it (58a: translucent wedges seen
 ## through the ground), dropped (the tool picked again). R: a stair up into the mountain's west
 ## face (the first wall in FACE whose stair east, UP_LEN columns, takes 3 steps or more): its
-## preview on the map (58b: `▲`, `+1`, `+2`... and the step where it stops veiled with a `×`),
-## dropped; R again. Then the stair down dragged on the map: its preview (58d: `▼`, `-1`,
+## preview on the map (58b: `⇒` on orange, `+1`, `+2`... and the step where it stops veiled with
+## a `×`), dropped; R again. Then the stair down dragged on the map: its preview (58d: `⇒`, `-1`,
 ## `-2`...), released: the queued stair on the map (59a) and in 3D (59b); fails unless all STEPS
-## steps are ordered and the HUD said so. From the order on game time stands still and the game
-## runs by hand (kit.gd `step_until`). The dwarf digs it: caught on its third step or lower, in 3D and
-## on the map at his level (60a, 60b), and in 3D from the top (60c). All dug (fails unless every
+## steps are ordered and the HUD said so, and unless every step shows on the map, previewed and
+## queued, the arrow it will have built (ARROWS, TerrierSlice.stair_signs). From the order on
+## game time stands still and the game runs by hand (kit.gd `step_until`). The dwarf digs it:
+## caught on its third step or lower, in 3D and on the map at his level (60a, 60b: fails unless
+## the stair's sign shows under him), and in 3D from the top (60c). All dug (fails unless every
 ## step is a ramp facing the start): in 3D, the level cut at the stair's bottom (61a) and its top
-## (61b); the hover on a step, on the map at the stair's middle level (61e: every step outlined,
-## the arrows up the stair with each step's level offset; fails unless the readout names the
-## levels it links). Then a dig down ordered on the meadow past the top makes the dwarf walk up
-## from the bottom: caught mid-stair, at his level in 3D and on the map (61c, 61d); fails unless
-## he walks up it with his feet on the ramp's slope. The map (59a) shows the queued steps below
-## the level dimmed with their offset; underground (60a, 61a, 61c, the maps) the step above shows
-## through as an outline on the caps, a lighter wall on the map; built, each step shows an arrow
-## the way up (`⇒`...) on a grey-blue fill, with its level offset.
+## (61b), each failing when L's message names another level; the hover on a step, on the map at
+## the stair's middle level (61e: every step outlined, the arrows up the stair with each step's
+## level offset; fails unless the readout names the levels it links and its steps); zoomed in on
+## its top step beside a ramp of the slope (61f: `⇒` beside `▲`). Then a dig down ordered on the
+## meadow past the top makes the dwarf walk up from the bottom: caught mid-stair, at his level in
+## 3D and on the map (61c, 61d: the dig down outlined with its `+3`, no stair sign; the stair's
+## sign under him); fails unless he walks up it with his feet on the ramp's slope. Underground
+## (60a, 61a, 61c, the maps) the step above shows through as an outline on the caps, a lighter
+## wall on the map; built, each step shows an arrow the way up (`⇒`...) on a grey-blue fill, with
+## its level offset.
 
 const ShotKit := preload("res://shots/kit.gd")
 ## The dwarves' level on the meadow (floor blocks at LEVEL - 1).
@@ -34,6 +38,9 @@ const PIT := [Vector2i(14, 18), Vector2i(17, 20)]
 ## FACE) whose stair up east, UP_LEN columns, the sim takes for 3 steps or more.
 const FACE := [Vector2i(18, 18), Vector2i(26, 26)]
 const UP_LEN := 12
+## A straight stair's sign on the map, by the way its ramps rise (slice.rs `climb_arrow`).
+const ARROWS := {Vector3i(1, 0, 0): "⇒", Vector3i(-1, 0, 0): "⇐", Vector3i(0, 0, 1): "⇓",
+	Vector3i(0, 0, -1): "⇑"}
 
 var kit: ShotKit
 var main: Node3D
@@ -64,7 +71,8 @@ func run() -> bool:
 		return kit.fail("stair shots: no %d-step stair down from the pit's floor" % STEPS)
 	print("stair_down from=%s to=%s steps=%s" % [down.from, down.to, down.check.steps])
 	return await _down_in_split(down) and await _preview_up() and await _order_down(down) \
-		and await _dig(down) and await _hover(down) and await _walk_up(down)
+		and await _dig(down) and await _hover(down) and await _beside_ramp(down) \
+		and await _walk_up(down)
 
 
 ## The first start in PIT and way (east, south, west, north) whose stair of STEPS steps down the
@@ -156,6 +164,8 @@ func _order_down(down: Dictionary) -> bool:
 	kit.hover(b)
 	await kit.seconds(0.3)
 	var readout: String = main.message.text
+	if not _arrows_shown(down.check, "58d, the drag's preview"):
+		return false
 	await kit.shot("58d_stair_down_drag_map")
 	_press(b, false)
 	await kit.stop_time()  # the release is taken in that frame: no game time runs after the order
@@ -169,6 +179,8 @@ func _order_down(down: Dictionary) -> bool:
 			readout, said])
 	kit.hover(Vector2(24, 20))  # kit.park_mouse without its wait: game time stands still
 	await _frames(3)
+	if not _arrows_shown(down.check, "59a, the queued stair"):
+		return false
 	await kit.shot("59a_stair_queued_map")
 	main.set_view_2d(false)
 	main.set_level_cut(true)
@@ -188,10 +200,14 @@ func _dig(down: Dictionary) -> bool:
 	var at: Vector3i = main.sim.dwarf_cell(0)
 	print("stair_digging dwarf=%s orders_left=%d" % [at, main.sim.designated_blocks().size()])
 	await _at_level(at, "60a_stair_digging_3d", "60b_stair_digging_map")
+	if not _under_dwarf("60b"):
+		return false
 	main.sim.set_view_level(LEVEL)  # from the top: the stair's mouth, the queued steps under it
 	main._on_level_changed()
 	main.set_view_2d(false)
 	await _frames(25)
+	if not _toast_at_level("60c"):
+		return false
 	await kit.shot("60c_stair_digging_top_3d")
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), 480.0):
 		return kit.fail("stair shots: orders left after 480 game seconds")
@@ -209,6 +225,8 @@ func _dig(down: Dictionary) -> bool:
 		main.sim.set_view_level(shot[1])
 		main._on_level_changed()
 		await _frames(25)
+		if not _toast_at_level(shot[0]):
+			return false
 		await kit.shot(shot[0])
 		if not kit.crowns_agree("stair shots, " + shot[0]):
 			return false
@@ -231,7 +249,7 @@ func _hover(down: Dictionary) -> bool:
 	await _frames(3)
 	var text: String = main.hover.get("stair_text", "")
 	var cells: Array = main.hover.get("stair_cells", [])
-	var want := "Straight stair · levels %d ↔ %d" % [steps[-1].y, steps[0].y + 1]
+	var want := "Straight stair · levels %d ↔ %d · %d steps" % [steps[-1].y, steps[0].y + 1, STEPS]
 	print("stair_hover at=%s text='%s' cells=%d" % [mid, text, cells.size()])
 	if text != want or cells.size() != steps.size():
 		return kit.fail("stair shots: the hover says '%s' with %d cells, not '%s' with %d" % [text,
@@ -247,11 +265,13 @@ func _walk_up(down: Dictionary) -> bool:
 	var steps: Array = down.check.steps
 	var away: Vector3i = down.check.rises[0]  # past the stair's top: the way its ramps rise
 	var given := false
+	var given_at := Vector3i.ZERO
 	main.sim.set_tool(3)
 	for k in range(3, 8):
 		if main.sim.order(steps[0] + away * k, Vector3i.ZERO).is_empty():
 			given = true
-			print("stair_walk_up dig_down=%s" % [steps[0] + away * k])
+			given_at = steps[0] + away * k
+			print("stair_walk_up dig_down=%s" % [given_at])
 			break
 	if not given:
 		return kit.fail("stair shots: no dig down past the stair's top")
@@ -274,6 +294,72 @@ func _walk_up(down: Dictionary) -> bool:
 		return kit.fail("stair shots: his feet are %.2f off the stair's slope" % (feet.y - ground))
 	await _at_level(at, "61c_stair_walk_up_3d", "61d_stair_walk_up_map")
 	Engine.time_scale = 1.0
+	if not _under_dwarf("61d"):
+		return false
+	# The dig down given past the top shows, from the dwarf's level, as an order off the level:
+	# outlined, no stair sign (not a step of the flight).
+	if main.slice.stair_signs().has(Vector2i(given_at.x, given_at.z)):
+		return kit.fail("stair shots: 61d, the dig down at %s shows a stair sign" % [given_at])
+	return true
+
+
+## Level LEVEL - 1, zoomed in on the stair's top step, on that level (its arrow full size), and
+## the nearest ramp of the meadow's slope there (`▲`), for comparing the two (61f); fails unless
+## the step shows its arrow and the ramp none.
+func _beside_ramp(down: Dictionary) -> bool:
+	var top: Vector3i = down.check.steps[0]
+	var ramp := Vector3i(-1, -1, -1)
+	for r in range(1, 4):
+		for dz in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var b := top + Vector3i(dx, 0, dz)
+				if ramp.x < 0 and main.sim.ramp_at(b) != Vector3i.ZERO and not b in down.check.steps:
+					ramp = b
+	if ramp.x < 0:
+		return kit.fail("stair shots: no ramp of the slope within 3 cells of the stair's top %s" % [top])
+	main.sim.set_view_level(top.y)
+	main._on_level_changed()
+	main.set_view_2d(true)
+	_look_at((Vector2(top.x, top.z) + Vector2(ramp.x, ramp.z)) / 2.0 + Vector2(0.5, 0.5), 8.0)
+	await _frames(5)
+	var signs: Dictionary = main.slice.stair_signs()
+	var want: String = ARROWS[down.check.rises[0]]
+	print("stair_beside_ramp top=%s ramp=%s signs=%s" % [top, ramp, signs])
+	if signs.get(Vector2i(top.x, top.z)) != want or signs.has(Vector2i(ramp.x, ramp.z)):
+		return kit.fail("stair shots: 61f, the top step shows '%s', not '%s', or the ramp a stair sign" % [
+			signs.get(Vector2i(top.x, top.z)), want])
+	await kit.shot("61f_stair_beside_ramp_map")
+	return true
+
+
+## Every step of `check` (TerrierSim.check_stair) shows on the map, as last drawn, as a built
+## step will: the arrow up the stair (ARROWS); fails (as `name`) unless it does.
+func _arrows_shown(check: Dictionary, name: String) -> bool:
+	var signs: Dictionary = main.slice.stair_signs()
+	for i in check.steps.size():
+		var c := Vector2i(check.steps[i].x, check.steps[i].z)
+		if signs.get(c) != ARROWS[check.rises[i]]:
+			return kit.fail("stair shots: %s, step %s shows '%s', not '%s'" % [name, check.steps[i],
+				signs.get(c), ARROWS[check.rises[i]]])
+	return true
+
+
+## The dwarf's cell on the map shown keeps a stair sign (drawn small over him); fails unless.
+func _under_dwarf(name: String) -> bool:
+	var at: Vector3i = main.sim.dwarf_cell(0)
+	var sign: String = main.slice.stair_signs().get(Vector2i(at.x, at.z), "")
+	print("stair_under_dwarf %s at=%s level=%d sign='%s'" % [name, at, main.sim.view_level(), sign])
+	if sign.is_empty():
+		return kit.fail("stair shots: %s, no stair sign under the dwarf at %s" % [name, at])
+	return true
+
+
+## The bottom message, if it is the level cut's, names the level shown; fails unless.
+func _toast_at_level(name: String) -> bool:
+	var said: String = main.message.text
+	if said.begins_with("Level ") and not said.begins_with("Level %d " % main.sim.view_level()):
+		return kit.fail("stair shots: %s, the message says '%s' on level %d" % [name, said,
+			main.sim.view_level()])
 	return true
 
 

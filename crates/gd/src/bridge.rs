@@ -1080,18 +1080,21 @@ impl TerrierSim {
     }
 
     /// The stair `block` is part of, for the hover (`Sim::stair_at`): its blocks, and the HUD's
-    /// line naming the levels it links, "Spiral stair · levels 3 ↔ 7".
+    /// line naming the levels it links and how far it climbs, as the stair tools count it when
+    /// placing it: "Spiral stair · levels 3 ↔ 7 · 4 levels", "Straight stair · levels 2 ↔ 7 · 5
+    /// steps".
     pub fn stair_hover(&self, block: Pos) -> Option<(Vec<Pos>, String)> {
         let stair: &Stair = self.sim.stair_at(block)?;
         let (low, high) = stair.levels();
-        let name = if stair.spiral {
-            "Spiral stair"
+        let (name, n, unit) = if stair.spiral {
+            ("Spiral stair", high - low, "level")
         } else {
-            "Straight stair"
+            ("Straight stair", stair.cells.len() as i32, "step")
         };
+        let s = if n == 1 { "" } else { "s" };
         Some((
             stair.cells.clone(),
-            format!("{name} · levels {low} ↔ {high}"),
+            format!("{name} · levels {low} ↔ {high} · {n} {unit}{s}"),
         ))
     }
 
@@ -1483,7 +1486,7 @@ fn spiral_text<T>(
 }
 
 /// The horizontal direction of a unit vector, if it is one.
-fn vector_dir(v: Vector3i) -> Option<Dir> {
+pub(crate) fn vector_dir(v: Vector3i) -> Option<Dir> {
     Dir::ALL
         .into_iter()
         .find(|d| v.y == 0 && d.delta() == (v.x, v.z))
