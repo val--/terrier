@@ -62,6 +62,8 @@ pub struct TerrierSim {
     tool: Tool,
     /// Needs on (the game's default), or off for this game and every new one (`set_needs`).
     needs: bool,
+    /// Hidden caverns in this game's world and every new one's (`set_caverns`); none by default.
+    caverns: bool,
     /// For the ramp tools: the block last asked about (`tool_order`), the tool, and the direction
     /// proposed there. Kept while the cursor stays on that block and the sim accepts it, so the
     /// preview does not turn under a still cursor as dwarves walk; R turns it (`turn_ramp`).
@@ -85,6 +87,7 @@ impl INode for TerrierSim {
             view_level: 0,
             tool: Tool::Dig,
             needs: true,
+            caverns: false,
             ramp_choice: None,
             base,
         };
@@ -100,7 +103,7 @@ impl TerrierSim {
         if seed != self.seed {
             self.seed = seed;
             let size = self.sim.world().size();
-            self.start(new_sim(seed, size, START_DWARVES, self.needs));
+            self.start(new_sim(seed, size, START_DWARVES, self.needs, self.caverns));
         }
     }
 
@@ -111,7 +114,7 @@ impl TerrierSim {
         match usize::try_from(count) {
             Ok(count) if count > 0 => {
                 let size = self.sim.world().size();
-                self.start(new_sim(self.seed, size, count, self.needs));
+                self.start(new_sim(self.seed, size, count, self.needs, self.caverns));
             }
             _ => godot_error!("a game needs 1 dwarf or more, not {count}"),
         }
@@ -131,7 +134,7 @@ impl TerrierSim {
             return GString::from(e.as_str());
         }
         let count = self.sim.dwarves().len();
-        self.start(new_sim(self.seed, size, count, self.needs));
+        self.start(new_sim(self.seed, size, count, self.needs, self.caverns));
         GString::new()
     }
 
@@ -183,6 +186,32 @@ impl TerrierSim {
     #[func]
     fn set_free_time(&mut self, on: bool) {
         self.sim.set_free_time(on);
+    }
+
+    /// Hidden caverns (off by default) in a new game started now on the same seed, world size and
+    /// dwarf count, and in every new game after it: on, the world has sealed caverns underground
+    /// and the colony knows only what it has seen (`Known`); off, it knows the whole world.
+    /// Nothing happens when it is already so.
+    #[func]
+    fn set_caverns(&mut self, on: bool) {
+        if on != self.caverns {
+            self.caverns = on;
+            let (size, count) = (self.sim.world().size(), self.sim.dwarves().len());
+            self.start(new_sim(self.seed, size, count, self.needs, on));
+        }
+    }
+
+    /// Whether this game's world has hidden caverns (`set_caverns`).
+    #[func]
+    fn caverns(&self) -> bool {
+        self.caverns
+    }
+
+    /// Whether the colony knows every block of the world (`Sim::known`): from the start in a
+    /// world without caverns, never in one with.
+    #[func]
+    fn knows_all(&self) -> bool {
+        self.sim.known().is_complete()
     }
 
     /// Needs on (the game's default) or off, for this game and every new game after it (seed,
@@ -1666,9 +1695,10 @@ fn chat_ticks_left(sim: &Sim, i: usize, most: u32) -> u32 {
     most
 }
 
-/// A new game: `count` dwarves on a world of `size` from `seed`, needs off unless `needs`.
-fn new_sim(seed: i64, size: Pos, count: usize, needs: bool) -> Sim {
-    let mut sim = Sim::with_size(seed as u64, size, count);
+/// A new game: `count` dwarves on a world of `size` from `seed`, needs off unless `needs`, with
+/// hidden caverns only with `caverns`.
+fn new_sim(seed: i64, size: Pos, count: usize, needs: bool, caverns: bool) -> Sim {
+    let mut sim = Sim::with_size(seed as u64, size, count, caverns);
     if !needs {
         sim.set_needs(false);
     }
@@ -1714,7 +1744,7 @@ mod tests {
     /// The ticks a chat has left, looked ahead, are the ticks it goes on for.
     #[test]
     fn a_chats_ticks_left_are_when_it_ends() {
-        let mut sim = new_sim(42, DEFAULT_SIZE, 12, false);
+        let mut sim = new_sim(42, DEFAULT_SIZE, 12, false, true);
         let mut checked = 0;
         while checked < 5 {
             sim.tick();
@@ -1743,10 +1773,10 @@ mod tests {
     /// food and needs on.
     #[test]
     fn a_new_game_keeps_needs_off() {
-        let off = new_sim(42, DEFAULT_SIZE, 3, false);
+        let off = new_sim(42, DEFAULT_SIZE, 3, false, true);
         assert!(!off.needs_on());
         assert_eq!(off.rations(), 0);
-        let on = new_sim(42, DEFAULT_SIZE, 3, true);
+        let on = new_sim(42, DEFAULT_SIZE, 3, true, true);
         assert!(on.needs_on());
         assert!(on.rations() > 0);
     }

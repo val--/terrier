@@ -513,7 +513,7 @@ fn tried(results: &[(Pos, Result<OrderId, DigError>)]) -> Vec<(Pos, Result<(), D
 /// one, in the same order.
 #[test]
 fn drag_previews_answer_what_the_orders_give() {
-    let mut sim = Sim::with_dwarves(11, 3);
+    let mut sim = Sim::with_dwarves(11, 3, true);
     let size = sim.world().size();
     let mut seed: u64 = 0x5eed;
     let mut next = |n: i32| {

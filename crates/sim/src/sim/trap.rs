@@ -389,7 +389,7 @@ mod tests {
                 }
             }
         };
-        let sim = Sim::new(42);
+        let sim = Sim::with_dwarves(42, crate::START_DWARVES, true);
         compare(&sim, sim.dwarves()[0].pos, 3);
 
         // A staircase three levels down (as in the carve tests) with the dwarf at its foot.
@@ -429,7 +429,7 @@ mod tests {
     fn regions_kept_up_to_date_are_the_full_flood_fill() {
         use crate::sim::{DwarfId, OrderId, TickReport};
         use crate::world::{BlockKind, ObjectKind};
-        let mut sim = Sim::with_dwarves(5, 4);
+        let mut sim = Sim::with_dwarves(5, 4, true);
         let mut seed: u64 = 0x1234_5678;
         let mut next = |n: i32| {
             seed = seed

@@ -199,7 +199,7 @@ fn a_chat_ends_for_both_when_one_takes_a_task() {
 fn walks_stay_on_known_reachable_ground_near_the_group() {
     // A dwarf alone keeps to his colony's start; a group keeps together.
     for (seed, count, radius) in [(42, 1, 8), (42, 3, 14), (7, 12, 14)] {
-        let mut sim = Sim::with_dwarves(seed, count);
+        let mut sim = Sim::with_dwarves(seed, count, true);
         let home = sim.dwarves()[0].pos;
         let region = Reach::new(sim.world(), &[home]);
         let mut seen = BTreeSet::new();
@@ -239,7 +239,7 @@ fn walks_stay_on_known_reachable_ground_near_the_group() {
 
 #[test]
 fn the_chat_counter_counts_chats() {
-    let mut sim = Sim::with_dwarves(42, 3);
+    let mut sim = Sim::with_dwarves(42, 3, true);
     let mut counted: BTreeMap<(DwarfId, DwarfId), u32> = BTreeMap::new();
     for _ in 0..3000 {
         for e in sim.tick().events {
@@ -264,7 +264,7 @@ fn the_chat_counter_counts_chats() {
 #[test]
 fn free_time_is_deterministic() {
     let play = |seed: u64| {
-        let mut sim = Sim::with_dwarves(seed, 5);
+        let mut sim = Sim::with_dwarves(seed, 5, true);
         let mut log = Vec::new();
         for t in 0..1500 {
             if t == 400 {
@@ -298,14 +298,14 @@ fn round_trip(mut sim: Sim) {
 
 #[test]
 fn save_load_round_trip_mid_chat_and_mid_wander() {
-    let mut sim = Sim::with_dwarves(42, 3);
+    let mut sim = Sim::with_dwarves(42, 3, true);
     tick_until(&mut sim, 3000, |s| {
         s.dwarves().iter().any(|d| d.chatting_with().is_some())
     });
     assert!(sim.save_json().contains("\"Chat\""));
     round_trip(sim);
 
-    let mut sim = Sim::with_dwarves(42, 3);
+    let mut sim = Sim::with_dwarves(42, 3, true);
     tick_until(&mut sim, 3000, |s| {
         (s.dwarves().iter()).any(|d| d.pastime() == Some(Pastime::Wander) && d.movement().is_some())
     });
@@ -599,7 +599,7 @@ fn a_free_dwarf_walks_off_a_ramp_around_a_task_block() {
 #[test]
 fn save_load_round_trip_mid_chat_keeps_the_pose() {
     for want in [ChatPose::FaceToFace, ChatPose::SideBySide] {
-        let mut sim = Sim::with_dwarves(42, 3);
+        let mut sim = Sim::with_dwarves(42, 3, true);
         tick_until(&mut sim, 6000, |s| {
             (s.dwarves().iter()).any(|d| d.chat_pose().is_some_and(|(p, _)| p == want))
         });

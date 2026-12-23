@@ -1818,7 +1818,7 @@ mod tests {
     #[test]
     #[ignore = "timing, run on demand"]
     fn chunk_rebuild_timing() {
-        let sim = terrier_sim::Sim::new(42);
+        let sim = terrier_sim::Sim::with_dwarves(42, terrier_sim::START_DWARVES, true);
         let world = sim.world();
         let chunks = world.all_chunks();
         let start = std::time::Instant::now();
@@ -1877,7 +1877,7 @@ mod tests {
     fn world_size_mesh_timing() {
         for side in [48, 96, 128, 192, 256] {
             let size = Pos::new(side, terrier_sim::worldgen::DEFAULT_SIZE.y, side);
-            let sim = terrier_sim::Sim::with_size(42, size, 3);
+            let sim = terrier_sim::Sim::with_size(42, size, 3, true);
             let (world, level) = (sim.world(), sim.dwarves()[0].pos.y);
             let chunks = world.all_chunks();
             let start = std::time::Instant::now();

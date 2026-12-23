@@ -647,10 +647,11 @@ impl TerrierSlice {
         color(slice::dwarf_color(index.max(0) as usize))
     }
 
-    /// The map legend, one entry per sign: `{glyph: String, fg: Color, bg: Color, name}`.
+    /// The map legend, one entry per sign: `{glyph: String, fg: Color, bg: Color, name}`; the
+    /// unknown's only when the world hides something (`hidden`, `TerrierSim.caverns`).
     #[func]
-    fn legend() -> Array<VarDictionary> {
-        slice::legend()
+    fn legend(hidden: bool) -> Array<VarDictionary> {
+        slice::legend(hidden)
             .into_iter()
             .map(|(g, name)| {
                 dict(&[

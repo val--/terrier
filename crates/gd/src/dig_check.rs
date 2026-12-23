@@ -81,7 +81,7 @@ mod tests {
     /// `check_dig` after every tick of a walk-and-dig order.
     #[test]
     fn cached_answer_follows_orders_digging_and_walking() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::with_dwarves(42, terrier_sim::START_DWARVES, true);
         let s = sim.world().size();
         let d = sim.dwarves()[0].pos;
         let blocks: Vec<Pos> = (1..s.y)
@@ -162,7 +162,7 @@ mod tests {
     /// only the world's objects), and once it is down the cell has no tree to fell.
     #[test]
     fn cached_answer_follows_a_felled_tree() {
-        let mut sim = Sim::new(42);
+        let mut sim = Sim::with_dwarves(42, terrier_sim::START_DWARVES, true);
         let tree = (sim.world().objects().iter())
             .filter(|o| o.kind == ObjectKind::Tree)
             .map(|o| o.pos)

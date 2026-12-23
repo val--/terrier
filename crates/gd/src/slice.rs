@@ -95,6 +95,10 @@ pub const AREA_ORDER: [Rgb; 2] = [ORDER_BG, [255, 196, 120]];
 /// A wall with dug-out space just over it, under cover (`open_above`): its dark tint this much
 /// lighter, faint, so a tunnel or stair one level up shows through from below.
 const OPEN_ABOVE_LIFT: f32 = 1.6;
+/// Solid ground no open space touches (`Cell::buried`): its wall's dark tint this much lighter, with no
+/// sign, so the mass of the ground is lighter than what is dug in it (its floors' faint fills) and
+/// the dug rooms and corridors read as holes in it, ringed by their walls' `#`.
+const BURIED_LIFT: f32 = 1.5;
 /// How many levels up or down the map still shows a queued order off the shown level
 /// (`off_level_orders`), with its level offset: as far as things below dim (`thing_share`, down
 /// to `THING_MIN` 4 levels down), so each offset has its own shade.
@@ -164,6 +168,11 @@ pub struct Cell {
     pub preview: Option<Rgb>,
     /// The cell's wall has dug-out space just over it, under cover (`open_above`).
     pub open_above: bool,
+    /// The cell's wall is solid ground no open space touches: its block and the 26 around it are
+    /// full cubes, outside the world counting as full (`paint`). Every wall the colony can see a
+    /// face of has an open block around it; so, with hidden caverns, has every known wall but
+    /// those an order's first swing made known.
+    pub buried: bool,
 }
 
 /// What a cell looks like: a character in `fg` on `bg`. A space draws nothing.
@@ -188,6 +197,16 @@ pub fn glyph(cell: Cell) -> Glyph {
     };
     let wall =
         ground.depth == 0 && !ground.ramp && ground.ladder.is_none() && cell.preview.is_none();
+    // Solid ground no open space touches: a flat fill, no sign (`BURIED_LIFT`; the colony knows
+    // it all when the world hides nothing).
+    if wall && cell.buried && !cell.order && !cell.stockpile && cell.thing.is_none() {
+        let bg = scale(wall_bg(ground.kind), BURIED_LIFT);
+        return Glyph {
+            ch: ' ',
+            fg: bg,
+            bg,
+        };
+    }
     let bg = if cell.order {
         ORDER_BG
     } else if cell.stockpile {
@@ -657,6 +676,22 @@ pub fn paint(
     area: Area,
 ) -> Vec<Glyph> {
     let size = world.size();
+    // `Cell::buried`, three lookups a column: the columns of the area and one round it with an open
+    // block on the level or one level up or down; a wall is buried when none of the 9 columns
+    // round it has one (outside the world: none).
+    let around = area.grown(1, Area::whole(size));
+    let open: Vec<bool> = (around.columns())
+        .map(|(x, z)| {
+            (level - 1..=level + 1).any(|y| {
+                let p = Pos::new(x, y, z);
+                world.in_bounds(p) && !world.is_full(p)
+            })
+        })
+        .collect();
+    let open_at = |x: i32, z: i32| {
+        around.contains(x, z) && open[((z - around.z0) * around.width() + x - around.x0) as usize]
+    };
+    let buried_at = |x: i32, z: i32| (-1..=1).all(|dz| (-1..=1).all(|dx| !open_at(x + dx, z + dz)));
     let mut cells: Vec<Cell> = area
         .columns()
         .map(|(x, z)| {
@@ -665,6 +700,7 @@ pub fn paint(
             Cell {
                 ground,
                 open_above: wall && open_above(world, known, level, x, z),
+                buried: wall && buried_at(x, z),
                 ..Cell::default()
             }
         })
@@ -769,8 +805,11 @@ pub fn tree_sign(base: Pos, level: i32) -> Thing {
     }
 }
 
-/// The map legend: each sign with its name, drawn by the glyph table.
-pub fn legend() -> Vec<(Glyph, &'static str)> {
+/// The map legend: each sign with its name, drawn by the glyph table. A world that hides something
+/// (`hidden`: a world with caverns) lists the unknown in place of the buried wall, which it shows
+/// only for a block an order's first swing made known (`Cell::buried`), until the dig opens it: the
+/// legend keeps one height, the one the map-first layout makes room for.
+pub fn legend(hidden: bool) -> Vec<(Glyph, &'static str)> {
     let at = |kind, depth, ramp| {
         Some(Ground {
             kind,
@@ -793,6 +832,13 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
     [
         (cell(at(BlockKind::Rock, 0, false), None), "rock wall"),
         (cell(at(BlockKind::Dirt, 0, false), None), "dirt wall"),
+        (
+            Cell {
+                buried: true,
+                ..cell(at(BlockKind::Rock, 0, false), None)
+            },
+            "solid rock, no face open (dirt: brown)",
+        ),
         (
             cell(at(BlockKind::Rock, 1, false), None),
             "rock floor on this level",
@@ -895,6 +941,13 @@ pub fn legend() -> Vec<(Glyph, &'static str)> {
         ),
     ]
     .into_iter()
+    .filter(|&(c, _)| {
+        if c.ground.is_none() {
+            hidden
+        } else {
+            !(hidden && c.buried)
+        }
+    })
     .map(|(c, name)| (glyph(c), name))
     .chain([(
         blink(
@@ -1074,6 +1127,110 @@ mod tests {
             },
             "an order on an unknown block (an area dragged into the rock) shows, blank"
         );
+    }
+
+    /// The rule `Cell::buried` states, block by block, against which `paint`'s faster reading
+    /// of it is checked.
+    fn buried(world: &World, p: Pos) -> bool {
+        (-1..=1).all(|dy| {
+            (-1..=1).all(|dz| {
+                (-1..=1).all(|dx| {
+                    let q = p.offset(dx, dy, dz);
+                    !world.in_bounds(q) || world.is_full(q)
+                })
+            })
+        })
+    }
+
+    #[test]
+    fn buried_ground_is_its_walls_tint_with_no_sign() {
+        let buried = |kind| Cell {
+            buried: true,
+            ..on(kind, 0, false)
+        };
+        for (kind, tint) in [
+            (BlockKind::Rock, ROCK_WALL_BG),
+            (BlockKind::Dirt, DIRT_WALL_BG),
+        ] {
+            let bg = scale(tint, BURIED_LIFT);
+            assert_eq!(
+                glyph(buried(kind)),
+                Glyph {
+                    ch: ' ',
+                    fg: bg,
+                    bg
+                }
+            );
+            let floor = glyph(on(kind, 1, false)).bg;
+            assert!(
+                luma(bg) > luma(floor) + 40,
+                "lighter than a dug floor: {bg:?}, {floor:?}"
+            );
+        }
+        let ordered = Cell {
+            order: true,
+            ..buried(BlockKind::Rock)
+        };
+        assert_eq!(
+            glyph(ordered),
+            glyph(Cell {
+                order: true,
+                ..on(BlockKind::Rock, 0, false)
+            })
+        );
+        assert_ne!(
+            glyph(buried(BlockKind::Rock)).bg,
+            UNKNOWN_BG,
+            "rock, not the unknown"
+        );
+    }
+
+    /// Rock up to y = 5, all known, one room dug at level 4 ((2..=4, 4, 3)): on level 4 its
+    /// walls (the cells around it) are `#`, the rock further out its tint alone; on level 5, the
+    /// top under the open sky, every wall is `#`, as today: only buried rock loses its sign.
+    #[test]
+    fn the_map_draws_rock_no_open_space_touches_without_its_sign() {
+        let mut w = World::new(Pos::new(8, 8, 8));
+        for y in 0..6 {
+            for z in 0..8 {
+                for x in 0..8 {
+                    w.set(Pos::new(x, y, z), BlockKind::Rock);
+                }
+            }
+        }
+        for x in 2..=4 {
+            w.set(Pos::new(x, 4, 3), BlockKind::Air);
+        }
+        let known = Known::all(w.size());
+        let whole = Area::whole(w.size());
+        let at = |cells: &[Glyph], x: i32, z: i32| cells[(z * 8 + x) as usize];
+        let four = paint(&w, &known, 4, [], whole);
+        assert_eq!(at(&four, 3, 3).ch, '.', "the room's floor");
+        for (x, z) in [(1, 2), (5, 4), (3, 2), (3, 4)] {
+            assert_eq!(
+                at(&four, x, z).ch,
+                '#',
+                "a wall round the room at ({x}, {z})"
+            );
+        }
+        for (x, z) in [(0, 0), (6, 3), (3, 5), (7, 7)] {
+            let g = at(&four, x, z);
+            let bg = scale(ROCK_WALL_BG, BURIED_LIFT);
+            assert_eq!((g.ch, g.bg), (' ', bg), "buried rock at ({x}, {z})");
+        }
+        let five = paint(&w, &known, 5, [], whole);
+        assert_eq!(at(&five, 3, 3).ch, '#', "over the room");
+        assert_eq!(at(&five, 5, 4).ch, '#', "over the room's corner");
+        assert_eq!(
+            at(&five, 6, 6).ch,
+            '#',
+            "under the open sky: its top is a face"
+        );
+        assert!(
+            buried(&w, Pos::new(0, 0, 0)),
+            "the world's sides are no opening"
+        );
+        assert!(!buried(&w, Pos::new(3, 5, 3)));
     }
 
     #[test]
@@ -1376,7 +1533,7 @@ mod tests {
     /// them; the open air over the ground and the hillsides' ramps none.
     #[test]
     fn a_new_world_has_almost_nothing_dug_out_to_show_from_below() {
-        let sim = Sim::new(42);
+        let sim = Sim::with_dwarves(42, terrier_sim::START_DWARVES, true);
         let size = sim.world().size();
         let marked: Vec<Pos> = (0..size.y)
             .flat_map(|y| {
@@ -1444,9 +1601,28 @@ mod tests {
 
     #[test]
     fn the_legend_lists_each_sign_once() {
-        let legend = legend();
+        let legend = legend(true);
         let chars: String = legend.iter().map(|(g, _)| g.ch).collect();
         assert_eq!(chars, "##..,▲▼.↕☺♣○♧•▪=%.  ♣ ↕");
+        let names = |hidden| {
+            super::legend(hidden)
+                .into_iter()
+                .map(|(_, n)| n)
+                .collect::<Vec<_>>()
+        };
+        let buried = "solid rock, no face open (dirt: brown)";
+        let swapped: Vec<_> = names(true)
+            .into_iter()
+            .filter(|&n| n != "unknown")
+            .collect();
+        let mut plain = names(false);
+        assert_eq!(plain.iter().position(|&n| n == buried), Some(2));
+        plain.retain(|&n| n != buried);
+        assert_eq!(
+            (plain, names(true).len()),
+            (swapped, names(false).len()),
+            "the unknown in place of the buried wall, one height either way"
+        );
         let to_dig = legend.last().unwrap().0;
         assert_eq!(
             (to_dig.fg, to_dig.bg),
@@ -2105,7 +2281,7 @@ mod tests {
     /// sign on the orders' orange on every level from its base up.
     #[test]
     fn trunks_and_leaves_never_take_a_cell_the_level_shows_as_its_own() {
-        let sim = Sim::new(42);
+        let sim = Sim::with_dwarves(42, terrier_sim::START_DWARVES, true);
         let (w, known) = (sim.world(), sim.known());
         let trees: Vec<Pos> = (w.objects().iter())
             .filter(|o| o.kind == ObjectKind::Tree)
@@ -2171,7 +2347,7 @@ mod tests {
     #[test]
     #[ignore = "timing, run on demand"]
     fn map_paint_timing() {
-        let sim = Sim::new(42);
+        let sim = Sim::with_dwarves(42, terrier_sim::START_DWARVES, true);
         let rounds = 200;
         let start = std::time::Instant::now();
         for level in 0..rounds {
@@ -2186,31 +2362,77 @@ mod tests {
         println!("{:?} per full map repaint", start.elapsed() / rounds as u32);
     }
 
+    /// On every level of a generated world, with caverns and without, and in tiles as in the
+    /// whole map, a wall cell shows no sign exactly when `buried` says its block is buried; with
+    /// caverns, none at the start.
+    #[test]
+    fn the_map_drops_the_sign_of_exactly_the_buried_walls() {
+        let size = Pos::new(40, terrier_sim::worldgen::DEFAULT_SIZE.y, 37);
+        for caverns in [true, false] {
+            let sim = Sim::with_size(42, size, 3, caverns);
+            let (world, known) = (sim.world(), sim.known());
+            let mut seen = 0;
+            for level in 0..size.y {
+                let whole = paint(world, known, level, [], Area::whole(size));
+                let tile = Area {
+                    x0: 7,
+                    z0: 5,
+                    x1: 23,
+                    z1: 21,
+                };
+                let part = paint(world, known, level, [], tile);
+                for (i, (x, z)) in Area::whole(size).columns().enumerate() {
+                    let p = Pos::new(x, level, z);
+                    let g = ground(world, known, level, x, z);
+                    let wall = g.is_some_and(|g| g.depth == 0 && !g.ramp && g.ladder.is_none());
+                    let want = wall && buried(world, p);
+                    seen += usize::from(want);
+                    let blank = |g: Glyph| g.ch == ' ' && g.bg != UNKNOWN_BG;
+                    assert_eq!(blank(whole[i]), want, "{p:?}, caverns {caverns}");
+                    if tile.contains(x, z) {
+                        let j = ((z - tile.z0) * tile.width() + x - tile.x0) as usize;
+                        assert_eq!(part[j], whole[i], "{p:?} in a tile");
+                    }
+                }
+            }
+            // With caverns, every wall the colony knows at the start touches open space: the
+            // map shows what it showed before buried walls lost their sign.
+            assert_eq!(seen == 0, caverns, "caverns {caverns}: {seen} buried walls");
+        }
+    }
+
     /// `map_paint_timing` against the world's size (`--world`), on the dwarves' level.
     #[test]
     #[ignore = "timing, run on demand"]
     fn world_size_map_paint_timing() {
         for side in [48, 96, 128, 192, 256] {
             let size = Pos::new(side, terrier_sim::worldgen::DEFAULT_SIZE.y, side);
-            let sim = Sim::with_size(42, size, 3);
             let rounds = 20;
-            // The dwarves' level, and the one under it: the ground they walk on, all walls with
-            // the open air over them (`open_above`'s most checks).
-            for level in [0, -1].map(|k| sim.dwarves()[0].pos.y + k) {
-                let start = std::time::Instant::now();
-                for _ in 0..rounds {
-                    std::hint::black_box(paint(
-                        sim.world(),
-                        sim.known(),
-                        level,
-                        [],
-                        Area::whole(sim.world().size()),
-                    ));
+            // With caverns and without (the game's default: all known, the solid ground
+            // `Cell::buried`'s most checks). The dwarves' level, and the one under it: the ground they
+            // walk on, all walls with the open air over them (`open_above`'s most checks); and
+            // three under it, nearly all solid ground.
+            for caverns in [true, false] {
+                let sim = Sim::with_size(42, size, 3, caverns);
+                for level in [0, -1, -3].map(|k| sim.dwarves()[0].pos.y + k) {
+                    let start = std::time::Instant::now();
+                    for _ in 0..rounds {
+                        std::hint::black_box(paint(
+                            sim.world(),
+                            sim.known(),
+                            level,
+                            [],
+                            Area::whole(sim.world().size()),
+                        ));
+                    }
+                    let glyphs = paint(sim.world(), sim.known(), level, [], Area::whole(size));
+                    println!(
+                        "{side} x {side}, caverns {caverns}, level {level}: {:?} per full map \
+                         repaint, {} signs drawn",
+                        start.elapsed() / rounds,
+                        glyphs.iter().filter(|g| g.ch != ' ').count()
+                    );
                 }
-                println!(
-                    "{side} x {side}, level {level}: {:?} per full map repaint",
-                    start.elapsed() / rounds
-                );
             }
             // A frame's orders off the level (`off_level_orders`): 400 stair steps down.
             let down = OrderKind::RampDown(terrier_sim::Dir::MinusX);

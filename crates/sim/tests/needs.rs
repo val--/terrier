@@ -594,7 +594,7 @@ fn load_refuses_meals_and_sleeps_out_of_place() {
 /// one after the other, not all on one tick. The same seed gives the same gauges.
 #[test]
 fn a_new_colony_starts_with_staggered_gauges() {
-    let sim = Sim::with_dwarves(42, 4);
+    let sim = Sim::with_dwarves(42, 4, true);
     let gauges: Vec<(u32, u32)> = (sim.dwarves().iter())
         .map(|d| (d.needs().hunger, d.needs().sleep))
         .collect();
@@ -607,14 +607,14 @@ fn a_new_colony_starts_with_staggered_gauges() {
         assert_eq!(d.needs().level(Need::Hunger), NeedLevel::Fine);
         assert_eq!(d.needs().level(Need::Sleep), NeedLevel::Fine);
     }
-    let again = Sim::with_dwarves(42, 4);
+    let again = Sim::with_dwarves(42, 4, true);
     assert!((again.dwarves().iter().zip(sim.dwarves())).all(|(a, b)| a.needs() == b.needs()));
 }
 
 /// Needs off (a test switch): no ration, gauges full, nobody eats or sleeps.
 #[test]
 fn needs_off_takes_the_food_away_and_keeps_the_gauges_full() {
-    let mut sim = Sim::with_dwarves(42, 3);
+    let mut sim = Sim::with_dwarves(42, 3, true);
     assert_eq!(sim.rations(), 3 * MEALS_PER_DAY * START_FOOD_DAYS);
     let piles: Vec<u32> = (sim.loose_items()).map(|(_, _, n)| n).collect();
     assert_eq!(piles, vec![STACK_MAX; 9], "in piles of a stack");

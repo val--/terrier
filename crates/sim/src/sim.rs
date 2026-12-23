@@ -520,24 +520,33 @@ impl PartialEq for PathCache {
 }
 
 impl Sim {
-    /// A generated mountainside with `START_DWARVES` dwarves around its spawn point.
+    /// A new game as it starts by default: a generated mountainside with no caverns and
+    /// `START_DWARVES` dwarves around its spawn point.
     pub fn new(seed: u64) -> Self {
-        Self::with_dwarves(seed, START_DWARVES)
+        Self::with_dwarves(seed, START_DWARVES, false)
     }
 
-    /// A generated mountainside with `count` dwarves (at least one) on the cells nearest its
-    /// spawn point, their gauges staggered (`stagger_gauges`), the starting food beside them.
-    pub fn with_dwarves(seed: u64, count: usize) -> Self {
-        Self::with_size(seed, DEFAULT_SIZE, count)
+    /// A generated mountainside, with caverns or not (`worldgen::generate`), with `count` dwarves
+    /// (at least one) on the cells nearest its spawn point, their gauges staggered
+    /// (`stagger_gauges`), the starting food beside them. With caverns, the colony knows what
+    /// `Known::at_start` gives; without, nothing is hidden and it knows the whole world
+    /// (`Known::all`).
+    pub fn with_dwarves(seed: u64, count: usize, caverns: bool) -> Self {
+        Self::with_size(seed, DEFAULT_SIZE, count, caverns)
     }
 
     /// `with_dwarves` on a world of `size` (`worldgen::check_size` says which sizes generate).
     /// A sim over a hand-built world (`with_world`) keeps full gauges.
-    pub fn with_size(seed: u64, size: Pos, count: usize) -> Self {
+    pub fn with_size(seed: u64, size: Pos, count: usize, caverns: bool) -> Self {
         assert!(count > 0, "a colony needs a dwarf");
-        let generated = generate(seed, size);
+        let generated = generate(seed, size, caverns);
         let spawns = nearest_cells(&generated.world, generated.spawn, count);
-        let mut sim = Self::with_world(seed, generated.world, &spawns);
+        let known = if caverns {
+            Known::at_start(&generated.world, &spawns)
+        } else {
+            Known::all(size)
+        };
+        let mut sim = Self::with_known(seed, generated.world, known, &spawns);
         sim.stagger_gauges();
         sim.place_start_food(generated.spawn, count);
         sim
@@ -547,6 +556,12 @@ impl Sim {
     /// The colony knows what `Known::at_start` gives. Panics on a non-standable spawn, or a spawn
     /// given twice (one dwarf per cell).
     pub fn with_world(seed: u64, world: World, spawns: &[Pos]) -> Self {
+        let known = Known::at_start(&world, spawns);
+        Self::with_known(seed, world, known, spawns)
+    }
+
+    /// `with_world`, the colony knowing `known` of it.
+    fn with_known(seed: u64, world: World, known: Known, spawns: &[Pos]) -> Self {
         let distinct: BTreeSet<Pos> = spawns.iter().copied().collect();
         assert_eq!(
             distinct.len(),
@@ -579,7 +594,6 @@ impl Sim {
             })
             .collect();
         let home = *spawns.first().expect("a colony needs a dwarf");
-        let known = Known::at_start(&world, spawns);
         Self {
             seed,
             tick: 0,

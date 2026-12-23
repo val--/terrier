@@ -1341,7 +1341,7 @@ fn each(seeds: &[u64], counts: &[usize], scenario: impl Fn(u64, usize) -> Outcom
 fn free_time_only(seed: u64, dwarves: usize, ticks: u64) -> Outcome {
     let out = play(Scenario {
         name: format!("free time, seed {seed}, {dwarves} dwarves"),
-        sim: Sim::with_dwarves(seed, dwarves),
+        sim: Sim::with_dwarves(seed, dwarves, true),
         orders: &no_orders,
         ticks,
         drain: 0,
@@ -1374,7 +1374,7 @@ fn free_time_only_for_ten_minutes() {
 fn burst(seed: u64, dwarves: usize, orders: usize) -> Outcome {
     let out = play(Scenario {
         name: format!("burst of {orders} orders, seed {seed}, {dwarves} dwarves"),
-        sim: Sim::with_dwarves(seed, dwarves),
+        sim: Sim::with_dwarves(seed, dwarves, true),
         orders: &|sim, t| {
             if t == 0 {
                 let at = sim.dwarves()[0].pos;
@@ -1415,7 +1415,7 @@ fn a_burst_of_orders_long() {
 fn orders_over_time(seed: u64, dwarves: usize, ticks: u64, every: u64) -> Outcome {
     play(Scenario {
         name: format!("orders over time, seed {seed}, {dwarves} dwarves"),
-        sim: Sim::with_dwarves(seed, dwarves),
+        sim: Sim::with_dwarves(seed, dwarves, true),
         orders: &|sim, t| {
             if t % every != every / 2 {
                 return Vec::new();
@@ -1477,7 +1477,7 @@ fn dwarves_eat_and_sleep_through_five_days_of_work() {
 /// dwarves starve and keep working; the orders end as with food.
 #[test]
 fn without_food_dwarves_starve_and_keep_working() {
-    let mut sim = Sim::with_dwarves(7, 3);
+    let mut sim = Sim::with_dwarves(7, 3, true);
     sim.set_needs(false);
     sim.set_needs(true);
     let out = play(Scenario {
@@ -1607,7 +1607,7 @@ fn larger_world(seed: u64, dwarves: usize) -> Outcome {
     let size = Pos::new(128, worldgen::DEFAULT_SIZE.y, 128);
     let out = play(Scenario {
         name: format!("larger world, seed {seed}, {dwarves} dwarves"),
-        sim: Sim::with_size(seed, size, dwarves),
+        sim: Sim::with_size(seed, size, dwarves, true),
         orders: &|sim, t| {
             if t > 0 {
                 return Vec::new();
@@ -3195,7 +3195,7 @@ fn a_game_saved_mid_fell_or_mid_carry_goes_on_the_same() {
 fn forest(seed: u64, dwarves: usize, trees: usize) -> Outcome {
     let out = play(Scenario {
         name: format!("forest, seed {seed}, {dwarves} dwarves"),
-        sim: Sim::with_dwarves(seed, dwarves),
+        sim: Sim::with_dwarves(seed, dwarves, true),
         orders: &|sim, t| {
             if t > 0 {
                 return Vec::new();
@@ -3218,7 +3218,7 @@ fn forest(seed: u64, dwarves: usize, trees: usize) -> Outcome {
         drain: 8000,
     });
     let felled = (out.sim.world().objects().iter()).filter(|o| o.kind == ObjectKind::Tree);
-    let before = (Sim::with_dwarves(seed, 1).world().objects().iter())
+    let before = (Sim::with_dwarves(seed, 1, true).world().objects().iter())
         .filter(|o| o.kind == ObjectKind::Tree)
         .count();
     assert!(

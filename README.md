@@ -52,6 +52,7 @@ godot --headless --path godot --import   # first time, or after adding a class_n
 godot --path godot                       # play (128 x 128 cells; see "World size")
 godot --path godot -- --dwarves=50       # play with 50 dwarves (3 by default)
 godot --path godot -- --world=48         # another world size: the old 48 x 48 here (see "World size")
+godot --path godot -- --caverns          # a world with hidden caverns (none by default, see "Rules")
 godot --path godot -e                    # editor
 ```
 
@@ -125,7 +126,8 @@ signs while the map is shown (see "Map first"); K hides it and shows it again.
 | `♧` | leaves: a tree's crown, on the 8 cells around its trunk on its top two levels where there is air, only at its edge (inside a grove, the ground under it), in a shaded green dimmer than every sign of the level's own, so a grove recedes behind them; from higher up dimmed like anything lower |
 | `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; with more than one, how many, a small light digit on a dark plate in the cell's bottom right corner (`+` past 9); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
 | `=` | logs lying there, from a felled tree, in a warm brown; counted and carried as stones are |
-| blank, black | unknown to the colony |
+| blank, rock or dirt tint | solid ground no open space touches (`slice::Cell::buried`: the block and the 26 around it full cubes), its wall's dark tint 1.5 times lighter (`BURIED_LIFT`), no sign: the mass dug rooms and corridors read as holes in, ringed by their walls' `#`. Without caverns (the default) this is all the rock and dirt not seen from open space; with them, rarely shown (blocks made known by an order's first swing) and left out of the legend, which lists the unknown in its place (one legend height either way) |
+| blank, black | unknown to the colony, only in a world with hidden caverns (`--caverns`); in the legend only there |
 | orange background | a queued order on the block the cell shows: plain orange, the ground's own sign (`#`, floor, ramp) dropped, so one ordered cell reads as an order at any zoom; what stands there (a dwarf, an item) keeps its sign on top. A tree ordered felled: its `♣` (its `○` on the levels above), dark, on the same orange |
 | dim orange, `-2` | a queued order given from another level, up to 4 levels up or down (`slice::ORDER_REACH`), on a column showing none of its own, with a small `-2` or `+1` for the level it is given from (`slice::order_offset`: a dig's, a ramp up's and a felling's own level, one over the block for a dig down and a ramp down): a ramp order's `▼` or `▲`, a ladder's `↕`, on the orders' orange dimmed as anything that far below is; a dig, a dig down or a felling only outlined in that dimmed orange, the cell's own sign kept (a sign-less fill read as part of a ladder beside it), and so is any order on a column whose cell shows a dug ladder's sign (the ladder stays readable, the tag beside it); the nearest one per column, the higher on a tie. A ladder still to dig shows instead, on each level it links, the sign it will have there (see "Levels and the order tools") |
 | blinking | a target a dwarf has taken and walks to: the orange cell of the block he goes to dig or the tree he goes to fell, or the `▪` / `=` of the item he goes to haul. It fades to 45 % of its brightness and back, a smooth pulse once a second in the lively look, on and dim every 1.4 s in the plain one, every such cell in phase; it stops when he starts digging (the hit flash takes over), picks the item up, or drops the task. The stockpile place a hauler is bound for does not blink |
@@ -336,6 +338,17 @@ two compose is written once, at the top of `game_speed.gd`. The sim is untouched
   all four, its height following the help's (67 px down in the split and the full-screen 3D view,
   93 on the map alone, 171 beside the small inset at 1280 x 720). The help names the key in every
   view.
+- Shots: `--underground-only` (`shots/underground.gd`, `72*.png`, in no other run): the default
+  screen (map, 3D view, journal) on a small fort dug by 4 dwarves on the seed-42 world, a ladder
+  from the meadow (level 7) to level 4, a room at its foot, a corridor east into the rock under
+  the cliff and a room there, stones on its floor and one dig pending; once with hidden caverns
+  (`72a` level 4, `72c` zoomed out, `72e` the meadow's level), once without, as a game starts
+  (`72b`, `72d`, `72f`), the same camera; then the legend on, without caverns (`72g`, `72h`). It
+  fails unless every order is done, none dropped and no cavern found in either game, unless
+  without caverns the colony knows the whole world and no pixel of the map's world is black (the
+  unknown's fill) while with caverns some are, and unless without caverns the mean brightness of
+  the fort's dug floor cells and of the solid ground two to four cells from it differ by 0.04 at
+  least (sRGB luma, each cell's middle 80 %; printed with the walls', in both games).
 - Shots: `--pause-only` (`shots/pause.gd`, `71*.png`, in no other run): a dwarf digging and one
   walking, paused (`71a`): fails unless over 12 frames the tick, every dwarf's place, turn and clip
   position and the whole frame stay the same (the message masked), and unless panning, the 3D
@@ -1023,8 +1036,8 @@ with an error. Without it, a normal game starts on 128 by 128 (`GAME_WORLD_SIDE`
 `godot/main.gd`; `--world=48` brings back the old size). The sim's own default, 48 by 48, stays for its tests, the shots (`--shots`,
 every `--*-only`) and the benchmarks (`--bench*`). It is the same mountainside at any size, not a stretched
 one: the noise keeps its scale, so a larger world has more meadow, hills and slope, not bigger
-ones, and as many trees, boulders and caverns per area (cavern tries grow with the area, 40 on
-the default world). The mountain rises 0.4 levels per cell east of the cliff, in the middle of the
+ones, and as many trees, boulders and (with `--caverns`) caverns per area (cavern tries grow
+with the area, 40 on the default world). The mountain rises 0.4 levels per cell east of the cliff, in the middle of the
 world, up to its cap 4 levels under the sky (level 20), within about 25 cells of the cliff: further
 east it is a high plateau of rock with grass patches, a strip on the default world, a third of
 the world at 128 and over two fifths at 256 (the levels do not grow with the world). The
@@ -2015,8 +2028,14 @@ Not in the sim yet. The two parts have different owners:
   came). The
   HUD's journal (see "Map first") tells discoveries, a full stockpile, and chats,
   one line per pair a minute at most; in 3D a chatting dwarf turns to the way the sim has him look.
-- The hidden underground (`crates/sim/src/known.rs`). The colony, not each dwarf, knows a block
-  or not (`Sim::known`, one bit per block). A block is open when it is not a full cube. At the
+- The hidden underground (`crates/sim/src/known.rs`), in a world with caverns only. A world is
+  generated with them or not (`worldgen::generate`'s `caverns`, `Sim::with_size`): a new game has
+  none (`Sim::new`, the game's default; `--caverns` turns them on, `TerrierSim.set_caverns`; the
+  shots run with them, the world they were made for, but for `shots/underground.gd`). Without
+  caverns no open space is hidden, and the colony knows the whole world from the start
+  (`Known::all`): nothing is unknown, no "Discovery" line ever comes, the world as known is the
+  true world (dirt shows as dirt), and the rules below never find anything. The colony, not each
+  dwarf, knows a block or not (`Sim::known`, one bit per block). A block is open when it is not a full cube. At the
   start it knows the open space joined to the sky or to a dwarf, and the 26 blocks around each of
   its cells. When a dwarf swings at an order for the first time, its blocks (a ramp's and the
   block above it) and the 26 around each become known, and the same when a block is dug or
@@ -2036,8 +2055,9 @@ Not in the sim yet. The two parts have different owners:
   than one block under open ground shows as rock too, until it is seen). The true world is kept
   beside it; a reveal copies what is seen into `Sim::world` and lists it in
   `TickReport.revealed`, whose chunks join `changed_chunks`.
-- Caverns (`worldgen::carve_caverns`, own random stream from the seed, so the surface, ramps and
-  props are unchanged): 40 tries pick a column and a height; at depth `d` under the surface a try
+- Caverns (`worldgen::carve_caverns`, with `caverns` only; own random stream from the seed,
+  carved last, so the surface, strata, ramps, props and spawn are the same with or without them,
+  `tests/unknown.rs`): 40 tries pick a column and a height; at depth `d` under the surface a try
   is kept with chance `(d - 2) / 16` and carves a flat ellipsoid of radius about `1.5 + d / 4`
   across and `1 + d / 12` up, so deeper caverns are more frequent and larger. A cavern block keeps
   2 solid blocks under the surface of its own and its 8 neighbouring columns, 2 blocks from the
@@ -2140,7 +2160,9 @@ Not in the sim yet. The two parts have different owners:
   ticks; a task's kept hits as `progress`, `[block, hits]`, left out when none; free time's setting, random stream, the colony's start and the chats per pair under
   `free`; the items under `items`, last: the loose ones as `[[cell, kind], count]`, then the
   stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
-  as known is rebuilt on load). Format 11 gave a ladder its wall, on its blocks and on its orders
+  as known is rebuilt on load; a world without caverns saves its bitset whole, so nothing in the
+  format says whether a world has caverns: saves from before caverns were a setting load as they
+  were, caverns and unknown included). Format 11 gave a ladder its wall, on its blocks and on its orders
   (`{"Ladder": "PlusX"}`); a format-10 save loads with each ladder walled by `ladder_wall_for` in
   the loaded world (see "Ladder"). Format 10 added ladder blocks, the ladder order and moves, saved
   under their first names (`"Spiral"`, `"StairUp"`, `"StairDown"`); the first format-10 saves

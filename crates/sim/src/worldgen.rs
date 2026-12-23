@@ -1,6 +1,6 @@
 //! Seeded generation of a small mountainside: grassy lowland, a rock cliff, a rising rock slope,
-//! with ramps on the one-block steps so the ground reads as slopes (see `place_ramps`), and
-//! caverns underground, sealed off from the surface (see `carve_caverns`).
+//! with ramps on the one-block steps so the ground reads as slopes (see `place_ramps`), and,
+//! when asked for, caverns underground, sealed off from the surface (see `carve_caverns`).
 
 use std::collections::{HashSet, VecDeque};
 
@@ -91,8 +91,11 @@ pub fn check_size(size: Pos) -> Result<(), String> {
     }
 }
 
-/// Panics on a size `check_size` refuses.
-pub fn generate(seed: u64, size: Pos) -> Generated {
+/// Panics on a size `check_size` refuses. With `caverns`, sealed caverns are carved underground
+/// (`carve_caverns`); without (the game's default), the ground under the surface is solid. Either
+/// way the surface, strata, ramps and props are the same for a seed: the caverns are carved last,
+/// from their own random stream.
+pub fn generate(seed: u64, size: Pos, caverns: bool) -> Generated {
     if let Err(e) = check_size(size) {
         panic!("{e}");
     }
@@ -189,7 +192,9 @@ pub fn generate(seed: u64, size: Pos) -> Generated {
     }
 
     settle_ramps(&mut world, &mountain);
-    carve_caverns(&mut world, &heights, seed);
+    if caverns {
+        carve_caverns(&mut world, &heights, seed);
+    }
     Generated { world, spawn }
 }
 

@@ -267,7 +267,7 @@ fn the_last_hit_waits_until_no_dwarf_stands_on_the_block() {
 
 #[test]
 fn a_new_game_has_named_dwarves_next_to_each_other() {
-    let sim = Sim::new(42);
+    let sim = Sim::with_dwarves(42, START_DWARVES, true);
     let d = sim.dwarves();
     assert_eq!(d.len(), START_DWARVES);
     let names: BTreeSet<&str> = d.iter().map(|d| d.name.as_str()).collect();
@@ -277,7 +277,7 @@ fn a_new_game_has_named_dwarves_next_to_each_other() {
         assert_eq!(dwarf.id, DwarfId(i as u32));
         assert!(sim.world().is_standable(dwarf.pos) && region.contains(dwarf.pos));
     }
-    assert_eq!(Sim::new(42).dwarves(), d);
+    assert_eq!(Sim::with_dwarves(42, START_DWARVES, true).dwarves(), d);
 }
 
 #[test]
@@ -326,7 +326,7 @@ fn diggable_rocks(sim: &Sim, n: usize) -> Vec<Pos> {
 #[test]
 fn the_same_seed_and_orders_at_the_same_ticks_replay_identically() {
     let play = || {
-        let mut sim = Sim::new(7);
+        let mut sim = Sim::with_dwarves(7, START_DWARVES, true);
         let known_at_start = sim.known().count();
         let mut log = Vec::new();
         for t in 0..900 {
@@ -412,7 +412,7 @@ fn scripted_game(
     needs: bool,
     fast: bool,
 ) -> (u64, String) {
-    let mut sim = Sim::with_dwarves(seed, dwarves);
+    let mut sim = Sim::with_dwarves(seed, dwarves, true);
     sim.set_free_time(free_time);
     sim.set_route_preference(routes);
     sim.set_needs(needs);
@@ -707,7 +707,7 @@ fn with_two_paces_an_order_is_dug_sooner() {
         12 * u64::from(STEP_TICKS - FAST_STEP_TICKS)
     );
     let colony = |fast: bool| {
-        let mut sim = Sim::with_dwarves(42, 3);
+        let mut sim = Sim::with_dwarves(42, 3, true);
         sim.set_fast_walk(fast);
         let given = mixed_orders(&mut sim, 10).len();
         while !sim.tasks().is_empty() {

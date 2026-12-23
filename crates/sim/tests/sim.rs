@@ -52,9 +52,9 @@ fn surface_level_is_above_the_highest_block_of_the_column() {
 
 #[test]
 fn generation_is_deterministic_per_seed() {
-    let a = generate(42, DEFAULT_SIZE);
-    let b = generate(42, DEFAULT_SIZE);
-    let c = generate(43, DEFAULT_SIZE);
+    let a = generate(42, DEFAULT_SIZE, true);
+    let b = generate(42, DEFAULT_SIZE, true);
+    let c = generate(43, DEFAULT_SIZE, true);
     assert_eq!(a.world, b.world);
     assert_eq!(a.spawn, b.spawn);
     assert_ne!(a.world, c.world);
@@ -71,7 +71,7 @@ fn generated_mountainside_has_every_block_kind_a_cliff_and_props() {
 }
 
 fn generated_mountainside(size: Pos) {
-    let g = generate(42, size);
+    let g = generate(42, size, true);
     let w = &g.world;
     let s = w.size();
     let mut counts = [0usize; 4];
@@ -124,7 +124,7 @@ fn generated_mountainside(size: Pos) {
 #[test]
 fn a_larger_world_starts_like_the_default_one() {
     for size in [DEFAULT_SIZE, LARGER] {
-        let sim = Sim::with_size(42, size, 50);
+        let sim = Sim::with_size(42, size, 50, true);
         let reaches = sim.reaches();
         assert_eq!(reaches.len(), 1, "{size:?}: the dwarves start apart");
         let first = sim.dwarves()[0].pos;
@@ -155,7 +155,7 @@ fn a_larger_world_starts_like_the_default_one() {
 #[test]
 fn a_tree_fills_its_trunk_cells_and_crowns_the_cells_around_its_top() {
     for size in [DEFAULT_SIZE, LARGER] {
-        let w = generate(42, size).world;
+        let w = generate(42, size, true).world;
         let trees: Vec<Pos> = (w.objects().iter())
             .filter(|o| o.kind == ObjectKind::Tree)
             .map(|o| o.pos)
@@ -209,7 +209,7 @@ fn trees_leave_the_start_open(side: i32, seeds: std::ops::Range<u64>) {
     const START_AREA: i32 = 12;
     let size = Pos::new(side, DEFAULT_SIZE.y, side);
     for seed in seeds {
-        let sim = Sim::with_size(seed, size, 50);
+        let sim = Sim::with_size(seed, size, 50, true);
         let w = sim.world();
         let starts: Vec<Pos> = sim.dwarves().iter().map(|d| d.pos).collect();
         let trees: Vec<Pos> = (w.objects().iter())
@@ -491,7 +491,7 @@ fn invalid_dig_orders_fail_explicitly() {
 
 #[test]
 fn check_dig_with_reach_gives_the_same_answers_as_check_dig() {
-    let mut sim = Sim::new(42);
+    let mut sim = Sim::with_dwarves(42, START_DWARVES, true);
     let s = sim.world().size();
     // Every layer, every third column (a full scan is slow unoptimised), plus outside cells.
     let all: Vec<Pos> = (-1..=s.y)
@@ -579,7 +579,7 @@ fn order_made_impossible_before_it_starts_fails_with_an_event() {
 
 #[test]
 fn save_load_round_trip_mid_dig_continues_identically() {
-    let mut sim = Sim::new(42);
+    let mut sim = Sim::with_dwarves(42, START_DWARVES, true);
     let target = reachable_rock(&sim);
     sim.order_dig(target).unwrap();
     // Save between two hits, independent of how long the walk there takes.
@@ -912,7 +912,7 @@ fn load_rejects_world_objects_sharing_a_cell_or_off_the_ground() {
 #[test]
 fn same_seed_and_orders_give_the_same_state() {
     let play = || {
-        let mut sim = Sim::new(1234);
+        let mut sim = Sim::with_dwarves(1234, START_DWARVES, true);
         let target = reachable_rock(&sim);
         let mut log = Vec::new();
         for t in 0..400 {
@@ -927,7 +927,11 @@ fn same_seed_and_orders_give_the_same_state() {
     let (b, lb) = play();
     assert_eq!(a, b);
     assert_eq!(la, lb);
-    assert_ne!(a, Sim::new(1234).save_json(), "the order changed the world");
+    assert_ne!(
+        a,
+        Sim::with_dwarves(1234, START_DWARVES, true).save_json(),
+        "the order changed the world"
+    );
 }
 
 /// The rock block nearest the dwarf that it can dig.

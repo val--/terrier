@@ -78,7 +78,7 @@ fn move_log(sim: &mut Sim, ticks: u32) -> Vec<(MoveKind, Pos, Pos, u64)> {
 #[test]
 fn generated_ramps_join_two_floors_one_level_apart() {
     for seed in [42, 7, 1234] {
-        let g = generate(seed, DEFAULT_SIZE);
+        let g = generate(seed, DEFAULT_SIZE, true);
         let w = &g.world;
         let ramps: Vec<(Pos, Dir)> = w.ramps().collect();
         assert!(ramps.len() >= 40, "seed {seed}: only {} ramps", ramps.len());
@@ -132,7 +132,7 @@ fn generated_ramps_join_two_floors_one_level_apart() {
 #[test]
 fn rock_ramps_are_in_rows_or_paths() {
     for seed in [42, 7, 1234] {
-        let w = generate(seed, DEFAULT_SIZE).world;
+        let w = generate(seed, DEFAULT_SIZE, true).world;
         let rock: Vec<(Pos, Dir)> = w
             .ramps()
             .filter(|&(r, _)| w.get(r) == BlockKind::Rock)
@@ -168,7 +168,7 @@ fn reached_columns(w: &World, spawn: Pos) -> BTreeSet<(i32, i32)> {
 #[test]
 fn ramps_cut_off_no_ground() {
     for seed in [42, 7, 1234] {
-        let g = generate(seed, DEFAULT_SIZE);
+        let g = generate(seed, DEFAULT_SIZE, true);
         let with = reached_columns(&g.world, g.spawn);
         // The same land with every ramp back to a plain step (climbed instead).
         let mut flat = g.world.clone();
@@ -226,7 +226,7 @@ fn ramps_cut_off_no_ground() {
 #[test]
 fn paths_are_the_cheapest_by_move_cost() {
     // Plain Dijkstra over the same moves: the search's answer costs exactly as much.
-    let g = generate(42, DEFAULT_SIZE);
+    let g = generate(42, DEFAULT_SIZE, true);
     let w = &g.world;
     let cost_of = |start: Pos, path: &[Pos]| -> u32 {
         let mut at = start;
@@ -276,7 +276,7 @@ fn paths_are_the_cheapest_by_move_cost() {
 
 #[test]
 fn cliffs_stay_cliffs() {
-    let g = generate(42, DEFAULT_SIZE);
+    let g = generate(42, DEFAULT_SIZE, true);
     let w = &g.world;
     let s = w.size();
     let top = |x: i32, z: i32| {

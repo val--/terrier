@@ -13,6 +13,10 @@
 //! cells, never stands next to the unknown, and every block he can work on is known. And from
 //! an order's first swing on, the blocks around it are known too: the block under a ramp, for
 //! one, which may be unknown when it is ordered (the order is then checked again, `Sim`).
+//!
+//! A world generated without caverns (the game's default, `worldgen::generate`) hides no open
+//! space: its colony knows all of it from the start (`Known::all`), and the rule above never
+//! finds anything.
 
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +36,17 @@ impl Known {
             size,
             bits: vec![0; grid_volume(size).div_ceil(64)],
         }
+    }
+
+    /// Everything known: what a colony knows on arrival in a world that hides no open space (a
+    /// world generated without caverns, `worldgen::generate`).
+    pub fn all(size: Pos) -> Self {
+        let volume = grid_volume(size);
+        let mut bits = vec![u64::MAX; volume / 64];
+        if !volume.is_multiple_of(64) {
+            bits.push((1 << (volume % 64)) - 1);
+        }
+        Self { size, bits }
     }
 
     /// What a colony knows on arrival: the open space joined to the sky or to one of `cells`
@@ -62,6 +77,11 @@ impl Known {
     /// Number of known blocks.
     pub fn count(&self) -> usize {
         self.bits.iter().map(|w| w.count_ones() as usize).sum()
+    }
+
+    /// Every block of the world known: nothing is hidden.
+    pub fn is_complete(&self) -> bool {
+        self.count() == grid_volume(self.size)
     }
 
     /// Marks `p` known; true if it was not (false outside the world).

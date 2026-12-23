@@ -163,7 +163,7 @@ fn two_tasks_with_one_shared_spot_both_end() {
 fn spawn_cells_are_distinct() {
     for seed in [1, 7, 42] {
         for n in [1, 3, 12, 50] {
-            let sim = Sim::with_dwarves(seed, n);
+            let sim = Sim::with_dwarves(seed, n, true);
             let cells: Vec<Pos> = sim.dwarves().iter().map(|d| d.pos).collect();
             assert_eq!(cells.len(), n, "seed {seed}: {n} dwarves");
             let mut distinct = cells.clone();

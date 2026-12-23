@@ -141,8 +141,8 @@ fn generated_caverns_are_unknown_at_start_and_sealed_from_the_surface() {
         .into_iter()
         .chain([(42, larger)])
     {
-        let truth = generate(seed, size).world;
-        let sim = Sim::with_size(seed, size, START_DWARVES);
+        let truth = generate(seed, size, true).world;
+        let sim = Sim::with_size(seed, size, START_DWARVES, true);
         let s = truth.size();
         // Generation makes no overhangs: open blocks under a column's surface are caverns.
         let mut caverns = BTreeSet::new();
@@ -510,4 +510,159 @@ fn no_order_accepted_on_the_known_world_breaks_the_real_one() {
     assert!(done_after_found > 0 && found > done_after_found);
     assert!(failed.contains(&DigError::CavernBelow), "{failed:?}");
     assert!(failed.contains(&DigError::WouldTrap), "{failed:?}");
+}
+
+// --- worlds without caverns (the game's default) ------------------------------
+
+/// A larger world than the default one, not square (`--world=128x96`).
+const LARGER: Pos = Pos::new(128, DEFAULT_SIZE.y, 96);
+
+/// A new game as it starts by default (`Sim::new`): no open space under the surface, and the
+/// colony knows the whole world from the start, which is the true world. Digging finds nothing.
+#[test]
+fn a_default_new_world_hides_nothing_and_the_colony_knows_it_all() {
+    assert_eq!(
+        Sim::new(42),
+        Sim::with_dwarves(42, START_DWARVES, false),
+        "the default"
+    );
+    for (seed, size) in [(42, DEFAULT_SIZE), (7, DEFAULT_SIZE), (42, LARGER)] {
+        let truth = generate(seed, size, false).world;
+        let mut sim = Sim::with_size(seed, size, START_DWARVES, false);
+        for z in 0..size.z {
+            for x in 0..size.x {
+                let top = truth.surface_level(x, z).unwrap();
+                assert!(
+                    (0..top).all(|y| !truth.is_air(Pos::new(x, y, z))),
+                    "seed {seed}: open space under ({x}, {z})"
+                );
+            }
+        }
+        assert!(sim.known().is_complete(), "seed {seed}: all known");
+        assert_eq!(sim.world(), &truth, "seed {seed}: the world as known");
+        // A dig down by the dwarves: nothing new is seen.
+        let at = sim.dwarves()[0].pos.down();
+        let order = sim.order(at, OrderKind::DigDown).unwrap();
+        for report in run_until_done(&mut sim, order) {
+            assert!(
+                report.revealed.is_empty(),
+                "seed {seed}: {:?}",
+                report.revealed
+            );
+            assert!(
+                !(report.events.iter()).any(|e| matches!(e, Event::CavernFound { .. })),
+                "seed {seed}"
+            );
+        }
+        assert!(sim.known().is_complete());
+    }
+}
+
+/// The caverns are carved last, from their own random stream: without them a seed gives the
+/// same surface, strata, ramps, props and spawn; only the caverns' blocks, all under the surface,
+/// are solid instead of open.
+#[test]
+fn caverns_change_nothing_but_the_caverns() {
+    for (seed, size) in [
+        (42, DEFAULT_SIZE),
+        (1, DEFAULT_SIZE),
+        (1234, DEFAULT_SIZE),
+        (42, LARGER),
+    ] {
+        let (on, off) = (generate(seed, size, true), generate(seed, size, false));
+        assert_eq!(on.spawn, off.spawn);
+        assert_eq!(on.world.objects(), off.world.objects());
+        let mut carved = 0;
+        for y in 0..size.y {
+            for z in 0..size.z {
+                for x in 0..size.x {
+                    let p = Pos::new(x, y, z);
+                    if on.world.block(p) != off.world.block(p) {
+                        assert!(
+                            on.world.is_air(p) && off.world.is_full(p),
+                            "seed {seed}: {p:?}"
+                        );
+                        assert!(
+                            y < on.world.surface_level(x, z).unwrap(),
+                            "seed {seed}: {p:?}"
+                        );
+                        carved += 1;
+                    }
+                }
+            }
+        }
+        assert!(carved > 50, "seed {seed}: {carved} cavern blocks");
+    }
+}
+
+/// FNV-1a, a hash that stays the same from one Rust release to the next.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// A game with caverns, played a little: its save is the text the game wrote before caverns
+/// were a setting (its hash, recorded at 41c6ef4, the commit before), and it loads as it was, its
+/// caverns still unknown.
+#[test]
+fn a_save_from_before_caverns_were_a_setting_loads_as_it_was() {
+    let mut sim = Sim::with_dwarves(42, 3, true);
+    let order = sim
+        .order(sim.dwarves()[0].pos.down(), OrderKind::DigDown)
+        .unwrap();
+    run_until_done(&mut sim, order);
+    let json = sim.save_json();
+    assert_eq!(
+        fnv(json.as_bytes()),
+        SAVE_AT_41C6EF4,
+        "the save as 41c6ef4 wrote it"
+    );
+    let mut loaded = Sim::load_json(&json).unwrap();
+    assert_eq!(loaded, sim);
+    assert!(!loaded.known().is_complete(), "the caverns unknown");
+    for _ in 0..300 {
+        assert_eq!(loaded.tick(), sim.tick());
+    }
+}
+
+/// `a_save_from_before_caverns_were_a_setting_loads_as_it_was`'s save, at 41c6ef4.
+const SAVE_AT_41C6EF4: u64 = 0xaa77_63f0_9a4e_69f9;
+
+/// A game without caverns saves the whole world known and loads so, and plays on the same.
+#[test]
+fn a_game_without_caverns_saves_and_loads_knowing_it_all() {
+    let mut sim = Sim::with_dwarves(42, 3, false);
+    let order = sim
+        .order(sim.dwarves()[0].pos.down(), OrderKind::DigDown)
+        .unwrap();
+    run_until_done(&mut sim, order);
+    let json = sim.save_json();
+    let mut loaded = Sim::load_json(&json).unwrap();
+    assert_eq!(loaded, sim);
+    assert!(loaded.known().is_complete());
+    for _ in 0..300 {
+        assert_eq!(loaded.tick(), sim.tick());
+    }
+    assert_eq!(loaded.save_json(), sim.save_json());
+}
+
+/// Everything known is every block of the world, as marking them one by one gives, whatever the
+/// world's volume (27 blocks: part of one word).
+#[test]
+fn knowing_it_all_is_knowing_each_block() {
+    for size in [Pos::new(3, 3, 3), Pos::new(8, 4, 8), DEFAULT_SIZE] {
+        let mut each = Known::new(size);
+        for y in 0..size.y {
+            for z in 0..size.z {
+                for x in 0..size.x {
+                    assert!(!each.is_complete());
+                    each.insert(Pos::new(x, y, z));
+                }
+            }
+        }
+        assert_eq!(Known::all(size), each, "{size:?}");
+        assert!(each.is_complete());
+        assert_eq!(each.count() as i32, size.x * size.y * size.z);
+    }
 }

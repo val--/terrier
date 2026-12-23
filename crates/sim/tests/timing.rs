@@ -36,7 +36,7 @@ fn report(label: &str, mut samples: Vec<Duration>) {
 #[test]
 #[ignore = "timing, run on demand"]
 fn hover_query_timing() {
-    let sim = Sim::new(42);
+    let sim = Sim::with_dwarves(42, START_DWARVES, true);
     let world = sim.world();
     let (mut raycast, mut check, mut check_with) = (Vec::new(), Vec::new(), Vec::new());
     let start = Instant::now();
@@ -73,7 +73,7 @@ fn hover_query_timing() {
 #[test]
 #[ignore = "timing, run on demand"]
 fn hover_query_timing_with_orders() {
-    let mut sim = Sim::with_size(42, Pos::new(128, worldgen::DEFAULT_SIZE.y, 128), 3);
+    let mut sim = Sim::with_size(42, Pos::new(128, worldgen::DEFAULT_SIZE.y, 128), 3, true);
     for queued in [0, 50] {
         if queued > 0 {
             order_nearest(&mut sim, queued);
@@ -104,7 +104,7 @@ fn hover_query_timing_with_orders() {
 #[test]
 #[ignore = "timing, run on demand"]
 fn tick_timing() {
-    let mut sim = Sim::new(42);
+    let mut sim = Sim::with_dwarves(42, START_DWARVES, true);
     let d = sim.dwarves()[0].pos;
     let s = sim.world().size();
     let mut targets: Vec<Pos> = (1..s.y)
@@ -128,7 +128,7 @@ fn tick_timing() {
 /// `dwarves` dwarves, `orders` dig orders on the diggable blocks nearest the first dwarf, then
 /// 600 ticks: the ticks where many idle dwarves take a task at once are the worst.
 fn crowd_tick_timing(dwarves: usize, orders: usize) {
-    let mut sim = Sim::with_dwarves(42, dwarves);
+    let mut sim = Sim::with_dwarves(42, dwarves, true);
     let d = sim.dwarves()[0].pos;
     let s = sim.world().size();
     let reaches = sim.reaches();
@@ -172,7 +172,7 @@ fn crowd_tick_timing_50_orders() {
 #[test]
 #[ignore = "timing, run on demand"]
 fn free_time_tick_timing_50_dwarves() {
-    let mut sim = Sim::with_dwarves(42, 50);
+    let mut sim = Sim::with_dwarves(42, 50, true);
     let mut chats = 0;
     let ticks: Vec<Duration> = (0..600)
         .map(|_| {
@@ -279,7 +279,7 @@ fn cliff_room_ticks(x0: i32, asleep: u32, what: &str) {
 #[test]
 #[ignore = "timing, run on demand"]
 fn haul_tick_timing_50_dwarves_400_stones() {
-    let (cells, stacked, ticks) = haul_ticks(Sim::with_dwarves(42, 50));
+    let (cells, stacked, ticks) = haul_ticks(Sim::with_dwarves(42, 50, true));
     println!("haul: {cells} stockpile cells, {stacked} of 400 stones stacked after 600 ticks");
     report("tick with 50 dwarves hauling 400 stones", ticks);
 }
@@ -290,7 +290,7 @@ fn haul_tick_timing_50_dwarves_400_stones() {
 #[test]
 #[ignore = "timing, run on demand"]
 fn fell_tick_timing_50_dwarves_100_trees() {
-    let mut sim = Sim::with_size(42, Pos::new(128, worldgen::DEFAULT_SIZE.y, 128), 50);
+    let mut sim = Sim::with_size(42, Pos::new(128, worldgen::DEFAULT_SIZE.y, 128), 50, true);
     let d = sim.dwarves()[0].pos;
     let mut trees: Vec<Pos> = (sim.world().objects().iter())
         .filter(|o| o.kind == ObjectKind::Tree)
@@ -330,7 +330,7 @@ fn fell_tick_timing_50_dwarves_100_trees() {
 #[test]
 #[ignore = "timing, run on demand"]
 fn needs_tick_timing_50_dwarves_128_world() {
-    let mut sim = Sim::with_size(42, Pos::new(128, worldgen::DEFAULT_SIZE.y, 128), 50);
+    let mut sim = Sim::with_size(42, Pos::new(128, worldgen::DEFAULT_SIZE.y, 128), 50, true);
     let mut given = 0;
     let times: Vec<Duration> = (0..5000)
         .map(|t| {
@@ -412,10 +412,10 @@ fn world_size_timing() {
         let start = Instant::now();
         let rounds = 5;
         for _ in 0..rounds {
-            std::hint::black_box(worldgen::generate(42, size));
+            std::hint::black_box(worldgen::generate(42, size, true));
         }
         let generation = start.elapsed() / rounds;
-        let sim = Sim::with_size(42, size, 3);
+        let sim = Sim::with_size(42, size, 3, true);
         let cells = (size.x * size.y * size.z) as usize;
         let start = Instant::now();
         let reach = sim.reaches();
@@ -448,7 +448,7 @@ fn world_size_timing() {
             .collect();
         println!("  hover check: {}", stats(hover));
         for (dwarves, orders) in [(3, 10), (50, 50), (50, 200)] {
-            let mut sim = Sim::with_size(42, size, dwarves);
+            let mut sim = Sim::with_size(42, size, dwarves, true);
             let (given, ordering) = order_nearest(&mut sim, orders);
             println!(
                 "  {dwarves} dwarves, {given} orders: order_dig {}; ticks {}",
@@ -456,9 +456,9 @@ fn world_size_timing() {
                 stats(ticks(&mut sim))
             );
         }
-        let mut free = Sim::with_size(42, size, 50);
+        let mut free = Sim::with_size(42, size, 50, true);
         println!("  50 dwarves on free time: {}", stats(ticks(&mut free)));
-        let (cells, stacked, t) = haul_ticks(Sim::with_size(42, size, 50));
+        let (cells, stacked, t) = haul_ticks(Sim::with_size(42, size, 50, true));
         println!(
             "  50 dwarves hauling, {cells} cells, {stacked} stacked: {}",
             stats(t)

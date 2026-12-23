@@ -319,6 +319,11 @@ func _ready() -> void:
 	_ghost_material.shader = preload("res://ghost.gdshader")
 	if not (filming or benching):
 		sim.set_world_size(GAME_WORLD_SIDE, GAME_WORLD_SIDE)
+	# --caverns: a world with hidden caverns, the colony knowing only what it has seen (none by
+	# default: it knows the whole world). The shots run in the world they were made for, with
+	# caverns (underground.gd turns them off itself).
+	if filming or "--caverns" in OS.get_cmdline_user_args():
+		sim.set_caverns(true)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--dwarves="):
 			dwarf_count = arg.trim_prefix("--dwarves=").to_int()
@@ -1910,6 +1915,15 @@ func _refresh_items() -> void:
 		_tiles.multimesh.set_instance_transform(i, Transform3D(Basis(), floors[i] + Vector3(0, 0.012, 0)))
 
 
+## Hidden caverns on or off, in a new game (TerrierSim.set_caverns; --caverns at the start), the
+## legend following: with them, the unknown's row in place of the buried wall's.
+func set_caverns(on: bool) -> void:
+	sim.set_caverns(on)
+	if map_legend != null:
+		map_legend.queue_free()
+		_build_map_legend()
+
+
 ## The 2D map's legend: one row per sign of the map (TerrierSlice.legend: the glyph table's own
 ## colours), in the map's font.
 func _build_map_legend() -> void:
@@ -1924,7 +1938,7 @@ func _build_map_legend() -> void:
 	# level line and the room of the tool bar's tip.
 	rows.add_theme_constant_override("separation", 0)
 	map_legend.add_child(rows)
-	for entry in slice.legend():
+	for entry in slice.legend(sim.caverns()):
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		var glyph := Label.new()

@@ -253,6 +253,7 @@ mod tests {
             42,
             Pos::new(40, terrier_sim::worldgen::DEFAULT_SIZE.y, 37),
             3,
+            true,
         );
         let world = sim.world();
         let whole = Area::whole(world.size());
@@ -293,6 +294,7 @@ mod tests {
             7,
             Pos::new(48, terrier_sim::worldgen::DEFAULT_SIZE.y, 48),
             6,
+            true,
         );
         let at = sim.dwarves()[0].pos;
         let floor = at.down();
