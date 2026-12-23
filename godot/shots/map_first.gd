@@ -3,20 +3,23 @@ extends RefCounted
 ## alone), last of the run, on a new game of the seed-42 world with 4 dwarves, free time off, on
 ## the dwarves' level, the map on the meadow west of the mountain, at the window's size (1280 x
 ## 720, or Godot's `--resolution`). The small inset top right (40a), the wheel over it zooming the
-## inset only and a click on it ordering nothing; a map hover on the mountain's west face, its box
-## in the inset (40b); a dig drag on the meadow, mid-drag with its box in the inset (40c), then the
-## orders' markers there (40d). V to the split: the map in the left half, centred there at any
-## zoom, the 3D view the right half, the hover in both (40e); a dig drag mid-drag with its box in
-## 3D (40f), released over the 3D half: dropped, no order; a level down on the map, the 3D cut
-## following (40g); the map panned, the 3D view gliding after it without overshoot. V to hidden (the
-## 3D view not drawn, 40h), K showing the legend (40i; fails unless 8 px clear of the level line
-## and of the tool bar's tip room); V to the small inset, in
-## the lively look, the hover and the F3 readout on (40j); a middle drag over the inset panning the
-## map, Q over it turning the 3D camera, not the level; Tab to the full-screen 3D view, its tool
-## bar greyed under its look-only line (40k), and back. Last, V to the split and a new game of 50 dwarves on free time, lively: a
-## north-south chat framed in the map half's top right corner, where its sign has no room above
-## (the view's top edge) nor east (the 3D half), so it goes west, inside the map half (40l).
-## Each shot fails when two parts of the HUD overlap, or one covers the 3D view or leaves the window.
+## map and the inset together (one zoom, main.gd `_link_zoom`) and a click on it ordering nothing;
+## a map hover on the mountain's west face, its box in the inset (40b); a dig drag on the meadow,
+## mid-drag with its box in the inset (40c), then the orders' markers there (40d). V to the split
+## (the game's start): the map in the left part, centred there at any zoom, the 3D view upper right,
+## the journal under it (main.gd SPLIT_RIGHT, SPLIT_3D), the hover in both (40e); a dig drag
+## mid-drag with its box in 3D (40f), released over the 3D view: dropped, no order; a level down on
+## the map, the 3D cut following (40g); K showing the legend there (40m); the map panned, the 3D
+## view gliding after it without overshoot. V to hidden (the 3D view not drawn, 40h), K showing the
+## legend (40i; fails unless 8 px clear of the level line and of the tool bar's tip room); V to the
+## small inset, in the lively look, the hover and the F3 readout on (40j); a middle drag over the
+## inset panning the map, Q over it turning the 3D camera, not the level; Tab to the full-screen 3D
+## view, its tool bar greyed under its look-only line (40k), and back. Last, V to the split and a
+## new game of 50 dwarves on free time, lively: a north-south chat framed in the map part's top
+## right corner, where its sign has no room above (the view's top edge) nor east (the 3D view), so
+## it goes west, inside the map part (40l). In every 3D view state the 3D view keeps the map's zoom
+## (`_linked`). Each shot fails when two parts of the HUD overlap, or one covers the 3D view or
+## leaves the window. layout.gd checks the default screen and the zoom step by step.
 
 const ShotKit := preload("res://shots/kit.gd")
 ## The dwarves' level (area.gd).
@@ -29,20 +32,17 @@ const HOVER := Vector2i(22, 21)
 ## The drag's corner cells on the meadow's floor (area.gd's PIT), and the split's drag's.
 const PIT := [Vector2i(14, 18), Vector2i(17, 20)]
 const SPLIT_PIT := [Vector2i(14, 24), Vector2i(16, 25)]
-## Wheel notches over the inset: 24 m of view height to about 14 (camera_rig.gd ZOOM_STEP).
+## Wheel notches over the inset (camera_rig.gd and map_camera.gd ZOOM_STEP: x1.75).
 const INSET_NOTCHES := 4
 ## The chat: dwarves, the map's zoom on it.
 const CROWD := 50
 const CHAT_ZOOM := 7.0
 
-## The map's start zoom (main.tscn), and the 3D zooms the shots remember: the small inset's, the
-## one the player chose in the split.
+## The map's start zoom (main.tscn).
 const DEFAULT_MAP_ZOOM := 1.7
 
 var kit: ShotKit
 var main: Node3D
-var inset_zoom := NAN
-var split_zoom := NAN
 
 
 func _init(shot_kit: ShotKit) -> void:
@@ -99,6 +99,8 @@ func _small() -> bool:
 	await kit.seconds(0.3)
 	var map_zoom: float = main.map_camera.zoom.x
 	var size: float = main.camera.size
+	if not _linked("small inset"):
+		return false
 	for i in INSET_NOTCHES:
 		_button(middle, MOUSE_BUTTON_WHEEL_UP)
 		await kit.node.get_tree().process_frame
@@ -108,10 +110,12 @@ func _small() -> bool:
 	print("map_first wheel_over_inset camera_size=%.1f->%.1f map_zoom=%.2f->%.2f hover=%s orders=%d->%d" % [
 		size, main.camera.size, map_zoom, main.map_camera.zoom.x, main.hover.hit, before,
 		main.sim.designated_blocks().size()])
-	if main.camera.size >= size - 1.0 or main.map_camera.zoom.x != map_zoom:
-		return kit.fail("map-first shots: the wheel over the inset does not zoom it alone")
+	var steps: float = pow(main.map_camera.ZOOM_STEP, INSET_NOTCHES)
+	if absf(main.map_camera.zoom.x / map_zoom / steps - 1.0) > 0.001 or not _linked("small inset, zoomed"):
+		return kit.fail("map-first shots: the wheel over the inset does not zoom the map and the inset together")
 	if main.hover.hit or main.sim.designated_blocks().size() != before:
 		return kit.fail("map-first shots: the inset takes a hover or an order")
+	main.map_camera.set_zoom_level(MAP_ZOOM)
 	return true
 
 
@@ -136,12 +140,11 @@ func _hover_and_drag() -> bool:
 	return await _shot("40d_map_first_queued")
 
 
-## V to the split: the 3D view the right half, full height; the map in the left half, centred there
-## (after a zoom too), the lively look's view bounds that half; the 3D view on the map's centre.
-## A hover and a drag, in 3D too; the drag released over the 3D half orders nothing. A level down.
+## V to the split: the 3D view upper right, the journal under it; the map in the left part,
+## centred there (after a zoom too), the lively look's view bounds that part; the 3D view on the
+## map's centre, at its zoom. A hover and a drag, in 3D too; the drag released over the 3D view
+## orders nothing. A level down. The legend.
 func _split() -> bool:
-	inset_zoom = main.camera.size
-	main.map_camera.set_zoom_level(DEFAULT_MAP_ZOOM)  # the map's start zoom, for the split's first fit
 	kit.key(KEY_V)
 	await kit.seconds(1.0)
 	var view: Vector2 = main.get_viewport().get_visible_rect().size
@@ -152,39 +155,38 @@ func _split() -> bool:
 		main.slice.view_rect, inset, centre, main.rig.position])
 	if main.inset_size != main.INSET_SPLIT or not main.inset.visible:
 		return kit.fail("map-first shots: V does not go from the small inset to the split")
-	if absf(map.size.x - floorf(view.x / 2.0)) > 0.5 or map.size.y != view.y \
-			or not inset.is_equal_approx(Rect2(map.end.x, 0.0, view.x - map.end.x, view.y)):
-		return kit.fail("map-first shots: the split is not map left half, 3D right half (%s, %s)" % [map, inset])
+	var column := view.x - floorf(view.x * (1.0 - main.SPLIT_RIGHT))
+	if map.size.x != view.x - column or map.size.y != view.y \
+			or not inset.is_equal_approx(Rect2(map.end.x, 0.0, column, floorf(view.y * main.SPLIT_3D))):
+		return kit.fail("map-first shots: the split is not the map left, the 3D view upper right (%s, %s)" % [map, inset])
 	if not main.slice.view_rect.is_equal_approx(map):
-		return kit.fail("map-first shots: the map's view bounds %s are not its half %s" % [main.slice.view_rect, map])
+		return kit.fail("map-first shots: the map's view bounds %s are not its part %s" % [main.slice.view_rect, map])
 	if centre.distance_to(map.get_center()) > 1.0:
-		return kit.fail("map-first shots: the map's centre is at %s, not its half's centre %s" % [centre, map.get_center()])
+		return kit.fail("map-first shots: the map's centre is at %s, not its part's centre %s" % [centre, map.get_center()])
 	if Vector2(main.rig.position.x, main.rig.position.z).distance_to(CENTRE) > 0.05:
 		return kit.fail("map-first shots: the split's 3D view looks at %s, not the map's centre" % main.rig.position)
-	# The legend is still off in the split, the 3D half fitted to the map's.
+	# The legend is still off in the split, the 3D view at the map's zoom.
 	if main.legend_on or main.map_legend.visible:
 		return kit.fail("map-first shots: the split does not hide the legend")
-	if not _split_fits("start zoom"):
+	if not _linked("split"):
 		return false
 	_button(map.get_center(), MOUSE_BUTTON_WHEEL_DOWN)
 	await kit.seconds(0.2)
 	centre = main.slice.get_global_transform_with_canvas() * main.map_camera.position
 	print("map_first split zoomed=%.2f map_centre_at=%s" % [main.map_camera.zoom.x, centre])
 	if centre.distance_to(map.get_center()) > 1.0:
-		return kit.fail("map-first shots: zoomed, the map's centre leaves its half's centre (%s)" % centre)
-	# A first fit at the shots' map zoom: out of the split, back to the small inset (its zoom is
-	# back), into the split again with no zoom chosen yet.
+		return kit.fail("map-first shots: zoomed, the map's centre leaves its part's centre (%s)" % centre)
+	if not _linked("split, zoomed out"):
+		return false
+	# Round the states and back into the split: the zoom stays one.
 	_look_at(CENTRE)
-	for state in [main.INSET_HIDDEN, main.INSET_SMALL]:
+	for state in ["hidden", "small inset", "split again"]:
 		kit.key(KEY_V)
 		await kit.seconds(0.3)
-		main._split_zoom = NAN  # as if the player had not chosen one
-	if absf(main.camera.size - inset_zoom) > 0.01:
-		return kit.fail("map-first shots: the small inset's zoom %.2f is not back (%.2f)" % [main.camera.size, inset_zoom])
-	kit.key(KEY_V)
-	await kit.seconds(0.5)
-	if main.legend_on or not _split_fits("map zoom %.1f" % MAP_ZOOM):
-		return kit.fail("map-first shots: the split's second entry: legend hidden and 3D fit expected")
+		if state != "hidden" and not _linked(state):
+			return false
+	if main.legend_on:
+		return kit.fail("map-first shots: the split's second entry shows the legend")
 	if not await _hover_shows(HOVER, "40e_map_first_split"):
 		return false
 	if not await _drag_shows(SPLIT_PIT, "40f_map_first_split_drag"):
@@ -201,7 +203,7 @@ func _split() -> bool:
 	print("map_first split drag_over_3d orders=%d->%d added=%d drag=%s hover=%s say='%s'" % [
 		before.size(), after.size(), added.size(), main._drag, main.hover.hit, main.message.text])
 	if not added.is_empty() or not main._drag.is_empty() or main.hover.hit:
-		return kit.fail("map-first shots: a map drag released over the 3D half gives an order or stays")
+		return kit.fail("map-first shots: a map drag released over the 3D view gives an order or stays")
 	await kit.park_mouse()
 	kit.key(KEY_PAGEDOWN)
 	await kit.seconds(1.0)
@@ -213,44 +215,39 @@ func _split() -> bool:
 	if not await _shot("40g_map_first_split_level_down"):
 		return false
 	kit.key(KEY_PAGEUP)
-	# K shows the legend in the split (where there is room: at 1280 x 720 the lifted journal
-	# leaves none), K again hides it.
+	# K shows the legend in the split, K again hides it.
 	kit.key(KEY_K)
 	await kit.seconds(0.3)
 	print("map_first split legend_on=%s visible=%s" % [main.legend_on, main.map_legend.visible])
-	if not main.legend_on or (view.x > 1500.0 and not main.map_legend.visible):
+	if not main.legend_on or not main.map_legend.visible:
 		return kit.fail("map-first shots: K does not show the legend in the split")
-	if view.x > 1500.0 and not await _shot("40m_map_first_split_legend"):
+	if not await _shot("40m_map_first_split_legend"):
 		return false
 	kit.key(KEY_K)
 	await kit.seconds(0.3)
 	if main.legend_on or main.map_legend.visible:
 		return kit.fail("map-first shots: K does not hide the legend in the split again")
-	# The wheel over the 3D half zooms it alone; the zoom is kept for the next split.
+	# The wheel over the 3D view zooms the map too.
 	var map_zoom: float = main.map_camera.zoom.x
-	var fitted: float = main.camera.size
 	_button(inset.get_center(), MOUSE_BUTTON_WHEEL_UP)
 	await kit.seconds(0.2)
-	split_zoom = main.camera.size
-	if main.map_camera.zoom.x != map_zoom or split_zoom >= fitted - 0.01:
-		return kit.fail("map-first shots: the wheel over the 3D half does not zoom it alone")
-	return true
+	if absf(main.map_camera.zoom.x / map_zoom / main.map_camera.ZOOM_STEP - 1.0) > 0.001:
+		return kit.fail("map-first shots: the wheel over the 3D view does not zoom the map")
+	return _linked("split, wheel over the 3D view")
 
 
-## The 3D half's visible ground width is at least the map half's, or the rig's zoom limit stops
-## it (reported). `what` names the case in the print.
-func _split_fits(what: String) -> bool:
-	var map: Rect2 = main._map_rect()
-	var map_width: float = map.size.x / (main.slice.cell_size() * main.map_camera.zoom.x)
-	var view_3d: Rect2 = main.inset.get_global_rect()
-	var width_3d: float = main.camera.size * view_3d.size.x / view_3d.size.y
-	var clamped: bool = main.camera.size >= main.rig.ZOOM_MAX - 0.01
-	print("map_first split fit (%s) map_zoom=%.2f map_width=%.1f 3d_size=%.2f 3d_width=%.1f ratio=%.3f clamped=%s" % [
-		what, main.map_camera.zoom.x, map_width, main.camera.size, width_3d, width_3d / map_width, clamped])
-	if width_3d < map_width - 0.05 and not clamped:
-		return kit.fail("map-first shots: the 3D half shows %.1f m across, the map half %.1f" % [width_3d, map_width])
-	if width_3d > map_width * 1.2:
-		return kit.fail("map-first shots: the 3D half shows %.1f m across, far more than the map half's %.1f" % [width_3d, map_width])
+## The 3D view shown beside the map is at the map's zoom (main.gd `_link_zoom`): its pixels a
+## metre main._zoom_link() times the map's pixels a cell, to 0.5 %, unless the rig's zoom limits
+## stop it (reported). `what` names the case in the print.
+func _linked(what: String) -> bool:
+	var px_cell: float = main.slice.cell_size() * main.map_camera.zoom.x
+	var px_m: float = main.inset_view.size.y / main.camera.size
+	var clamped: bool = main.camera.size <= main.rig.ZOOM_MIN + 0.01 or main.camera.size >= main.rig.ZOOM_MAX - 0.01
+	print("map_first linked (%s) map_zoom=%.3f 3d_size=%.2f ratio=%.4f link=%.4f clamped=%s" % [
+		what, main.map_camera.zoom.x, main.camera.size, px_m / px_cell, main._zoom_link(), clamped])
+	if absf(px_m / px_cell / main._zoom_link() - 1.0) > 0.005 and not clamped:
+		return kit.fail("map-first shots: %s, the 3D view's scale is %.4f times the map's, not %.4f" % [
+			what, px_m / px_cell, main._zoom_link()])
 	return true
 
 
@@ -308,13 +305,14 @@ func _hidden_and_legend() -> bool:
 			room_below, room_above])
 	if not await _shot("40i_map_first_legend"):
 		return false
-	# The legend, now on, stays on through V, and the split zoom the player chose comes back.
+	# The legend, now on, stays on through V, the 3D view at the map's zoom again.
 	for state in [main.INSET_SMALL, main.INSET_SPLIT]:
 		kit.key(KEY_V)
 		await kit.seconds(0.3)
-	if not main.legend_on or absf(main.camera.size - split_zoom) > 0.01:
-		return kit.fail("map-first shots: re-entering the split: legend %s, zoom %.2f not %.2f" % [
-			main.legend_on, main.camera.size, split_zoom])
+	if not main.legend_on:
+		return kit.fail("map-first shots: re-entering the split turns the legend off")
+	if not _linked("split, from the map alone"):
+		return false
 	kit.key(KEY_V)  # hidden, then the small inset with the legend on
 	kit.key(KEY_V)
 	kit.key(KEY_F6)
@@ -324,8 +322,8 @@ func _hidden_and_legend() -> bool:
 	if main.inset_size != main.INSET_SMALL or not main.slice.lively or not main.highlight.visible \
 			or not main.legend_on:
 		return kit.fail("map-first shots: V does not bring the small inset back, F6 the lively look or K the legend")
-	if absf(main.camera.size - inset_zoom) > 0.01:
-		return kit.fail("map-first shots: the small inset's zoom is not back")
+	if not _linked("small inset, lively"):
+		return false
 	print("map_first lively legend=%s f3=%s" % [main.map_legend.visible, main.perf.rect()])
 	var shot := await _shot("40j_map_first_lively")
 	kit.key(KEY_F3)
@@ -384,8 +382,8 @@ func _tab() -> bool:
 
 ## The split, a new game of CROWD dwarves on free time, lively: the first north-south chat to start
 ## on one level, with its sign (`kit.chat_with_sign`), the map on that level, the pair's
-## column a cell from the 3D half and the northern one's row at the top edge. The sign has no room
-## above nor east, so it goes west, inside the map half. The help and level line are made
+## column a cell from the 3D view and the northern one's row at the top edge. The sign has no room
+## above nor east, so it goes west, inside the map part. The help and level line are made
 ## see-through for the shot (they cover the top rows).
 func _chat() -> bool:
 	kit.key(KEY_V)
@@ -418,8 +416,8 @@ func _chat() -> bool:
 	var px: float = main.slice.get_global_transform_with_canvas().get_scale().x * main.slice.cell_size()
 	var column := _cell_on_screen(Vector2i(a.x, a.z)).x
 	if absf(column - (map.end.x - px)) > 1.0:
-		return kit.fail("map-first shots: the chat's column is at x=%.0f, not a cell from the 3D half" % column)
-	print("map_first split chat dwarves %d and %d at %s and %s, column at x=%.0f, map half ends at %.0f" % [
+		return kit.fail("map-first shots: the chat's column is at x=%.0f, not a cell from the 3D view" % column)
+	print("map_first split chat dwarves %d and %d at %s and %s, column at x=%.0f, map part ends at %.0f" % [
 		pair[0], pair[1], a, b, column, map.end.x])
 	for c in [main.help, main.level_label]:
 		c.modulate.a = 0.0
@@ -467,7 +465,7 @@ func _drag_shows(pit: Array, name: String) -> bool:
 
 
 ## A shot, failing first when two shown parts of the HUD overlap, one covers the 3D view (the
-## inset or the split's half), or one leaves the window.
+## inset or the split's 3D view), or one leaves the window.
 func _shot(name: String) -> bool:
 	var parts := {"help": main.help, "level line": main.level_label, "legend": main.map_legend,
 		"tool bar": main.tools, "tool bar's line": main.tools.line, "tool tip": main.tools.tip,

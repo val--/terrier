@@ -204,7 +204,9 @@ func cell_on_screen(block: Vector3i) -> Vector2:
 ## Gives the current tool's order on `block` as the player does, the 3D view taking none: Tab to
 ## the map, the block's level (a solid block shows there as itself), the cursor on its cell
 ## (a ramp tool turned by R until its ramp rises towards `rise`), a click; then Tab back to the 3D
-## view with its camera and level as they were. Returns the HUD message, "" after failing.
+## view with its camera and level as they were. Returns what the HUD said of it: the bottom
+## message (a refusal), else the journal's newest line (an order given, main.gd `_tell`); "" after
+## failing.
 func order_on_map(block: Vector3i, rise := Vector3i.ZERO) -> String:
 	var rig_at: Vector3 = main.rig.position
 	var level: int = main.sim.view_level()
@@ -224,7 +226,7 @@ func order_on_map(block: Vector3i, rise := Vector3i.ZERO) -> String:
 		return ""
 	click(at)
 	await seconds(0.2)
-	var said: String = main.message.text
+	var said: String = main.message.text if not main.message.text.is_empty() else main.journal.last()
 	print("shots: ordered %s on the map: %s" % [block, said])
 	key(KEY_TAB)
 	await node.get_tree().process_frame

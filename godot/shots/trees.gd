@@ -145,7 +145,7 @@ func _props(cells: Array) -> Array:
 			and cells.has(Vector2i(floori(p.position.x), floori(p.position.z))))
 
 
-## The map-first layout's small inset on the square, at its default zoom.
+## The map-first layout's small inset on the square, at the map's zoom (main.gd _link_zoom).
 func _inset(grove: Dictionary) -> bool:
 	main.map_first = true
 	main.set_view_2d(true)

@@ -38,7 +38,9 @@ extends Node
 ## `--sealed-room-only`, only sealed_room.gd (66, a room drawn before its entrance waits, a click
 ## that would trap once in reach refused, the room cancelled and drawn again, then dug once the
 ## entrance is ordered; in no other run); with `--toolbar-only`, only toolbar.gd (67, the tool bar
-## in each view, its tip, its greyed 3D state and the way back to the map; in no other run). Every
+## in each view, its tip, its greyed 3D state and the way back to the map; in no other run); with
+## `--layout-only`, only layout.gd (70, the map-first layout's default screen, its journal and the
+## one zoom of the map and the 3D view; in no other run). Every
 ## scenario but needs.gd runs with needs off (`set_needs`: no
 ## food, nobody eats or sleeps), the world it was made for. Every scenario before map_first.gd
 ## runs in the old layout (main.gd starts the shots there).
@@ -136,6 +138,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/sealed_room.gd")]
 	if "--toolbar-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/toolbar.gd")]
+	if "--layout-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/layout.gd")]
 	main.sim.set_free_time(false)
 	# Needs off, for this game and every new one: no food stock, nobody stops to eat or sleep,
 	# the world every scenario but needs.gd (which turns them back on) was made for.

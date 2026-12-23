@@ -58,17 +58,17 @@ func run() -> bool:
 	await kit.park_mouse()
 	Engine.time_scale = FAST
 	var start := Time.get_ticks_msec()
-	while not main.message.text.begins_with("Order dropped: "):
+	while not main.journal.last().begins_with("Order dropped: "):  # the journal tells it
 		if Time.get_ticks_msec() - start > 60000:
 			Engine.time_scale = 1.0
 			return kit.fail("unknown shots: the ramp down at %s was not dropped (message: %s)" % [
-				OPENING, main.message.text])
+				OPENING, main.journal.last()])
 		await kit.node.get_tree().process_frame
 	Engine.time_scale = 1.0
-	print("shots: unknown, %s" % main.message.text)
-	if not main.message.text.ends_with("a cavern below") or main.sim.ramp_at(OPENING) != Vector3i.ZERO:
+	print("shots: unknown, %s" % main.journal.last())
+	if not main.journal.last().ends_with("a cavern below") or main.sim.ramp_at(OPENING) != Vector3i.ZERO:
 		return kit.fail("unknown shots: the ramp down at %s was not dropped for the cavern" % OPENING)
-	await kit.seconds(0.5)  # the rebuilt chunks and caps, the message still up
+	await kit.seconds(0.5)  # the rebuilt chunks and caps
 	await _shot("b_cut_after_discovery")
 	await _level(-1)
 

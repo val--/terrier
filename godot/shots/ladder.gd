@@ -1,8 +1,8 @@
 extends RefCounted
 ## Shots 58 to 61, ladders given with the ladder tool; `--ladder-only` runs it alone (in
 ## no other run), on a new game of the seed-42 world with one dwarf, free time off, the map's
-## legend off, on his level LEVEL, in the map-first layout's split (the map, and the 3D half beside
-## it). Game time stands still from the start: the game runs only by hand (kit.gd `step_until`).
+## legend off, on his level LEVEL, in the map-first layout's split (the map, and the 3D view beside
+## it, at the map's zoom). Game time stands still from the start: the game runs only by hand (kit.gd `step_until`).
 ## First the split's help: two lines (fails unless, and unless H shows more and H again the two),
 ## and the tool bar naming Ladder once its key is pressed, one cell per tool, within the map half. On the meadow cell nearest the dwarf whose ladder of DEPTH levels
 ## down the sim takes whole: a click places it (fails unless the readout says to set the depth),
@@ -10,7 +10,7 @@ extends RefCounted
 ## placed again, DEPTH levels down (PgDn): its preview on the map and in the 3D half (58a: on the
 ## map the foot's sign, a box over each of its blocks in 3D; fails unless the readout says
 ## "Ladder · level LEVEL → ... · DEPTH levels" and the 3D half shows DEPTH boxes). The click there
-## orders it: queued (58b, the map on its middle level; fails unless the HUD says so, DEPTH blocks
+## orders it: queued (58b, the map on its middle level; fails unless the journal says so, DEPTH blocks
 ## are ordered, and the map shows the signs it will have, `↓` at its top, `↕` in the middle, `↑`
 ## at its foot, in order styling). All dug (fails when the bottom message tells the cavern found:
 ## the journal does): the middle, the foot and the top on LEVEL (59a, 59b, 59c: fails unless the
@@ -100,11 +100,11 @@ func run() -> bool:
 	if label != "Ladder" or main.tools.cell_count() != main._tools.size():
 		return kit.fail("ladder shots: the tool bar says '%s' with %d tools" % [label,
 			main.tools.cell_count()])
-	# The whole bar, its name included, within the split's map half with a margin.
+	# The whole bar, its name included, within the split's map part with a margin.
 	var bar_end: float = main.tools.get_global_rect().end.x
-	print("ladder_tool_bar end=%.0f half=%.0f" % [bar_end, kit.node.get_viewport().get_visible_rect().size.x / 2.0])
-	if bar_end > kit.node.get_viewport().get_visible_rect().size.x / 2.0 - 12.0:
-		return kit.fail("ladder shots: the tool bar ends at x %.0f, past the map half's margin" % bar_end)
+	print("ladder_tool_bar end=%.0f map=%.0f" % [bar_end, main._map_rect().end.x])
+	if bar_end > main._map_rect().end.x - 12.0:
+		return kit.fail("ladder shots: the tool bar ends at x %.0f, past the map part's margin" % bar_end)
 	await kit.stop_time()
 	var cell := _start(LEVEL - DEPTH, DEPTH, false, NEAR)
 	if cell.x < 0:
@@ -198,9 +198,9 @@ func _put(cell: Vector3i) -> bool:
 func _order(cell: Vector3i) -> bool:
 	kit.click(kit.cell_on_screen(cell))
 	await _frames(3)
-	var said: String = main.message.text
+	var said: String = main.journal.last()  # an order given: the journal tells it
 	var ordered: int = main.sim.designated_blocks().size()
-	print("ladder_ordered say='%s' orders=%d" % [said, ordered])
+	print("ladder_ordered journal='%s' orders=%d" % [said, ordered])
 	if ordered != DEPTH or not main._ladder.is_empty() \
 			or not said.begins_with("Ordered: Ladder · level %d → %d" % [LEVEL, LEVEL - DEPTH]):
 		return kit.fail("ladder shots: %d blocks ordered of %d ('%s')" % [ordered, DEPTH, said])
@@ -596,8 +596,8 @@ func _up() -> bool:
 		await _frames(2)
 	kit.click(kit.cell_on_screen(cell))
 	await _frames(3)
-	var said: String = main.message.text
-	print("ladder_up_ordered say='%s'" % said)
+	var said: String = main.journal.last()  # an order given: the journal tells it
+	print("ladder_up_ordered journal='%s'" % said)
 	if not said.begins_with("Ordered: Ladder · level %d → %d" % [LEVEL, LEVEL + UP]):
 		return kit.fail("ladder shots: the ladder up says '%s'" % said)
 	_park()
@@ -676,9 +676,8 @@ func _frame(level: int, cell: Vector3i) -> void:
 	main.sim.set_view_level(level)
 	main._on_level_changed()
 	main.map_camera.position = (Vector2(cell.x, cell.z) + Vector2(0.5, 0.5)) * main.slice.cell_size()
-	main.map_camera.set_zoom_level(4.0)
+	main.map_camera.set_zoom_level(4.0)  # the split's 3D view follows it (main.gd _link_zoom)
 	main.rig.position = Vector3(cell.x + 0.5, level + 1, cell.z + 0.5)
-	main.rig.set_zoom(8.0)
 
 
 ## The pointer over the help text (kit.park_mouse without its wait, game time standing still).

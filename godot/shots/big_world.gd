@@ -1,11 +1,11 @@
 extends RefCounted
 ## Shots 41a to 41d, a larger world (`--world`; `--big-world-only` runs it alone, on the world the
-## game started with): the map-first layout as a new game opens it, small inset, lively map
-## (41a), the map zoomed out to its limit (41b), then Tab to the full-screen 3D view at its opening
-## zoom (41c), zoomed out to its limit (41d), and there the whole world, level cut off (41e). 41a
-## fails unless the first dwarf is on screen and
-## the inset shows, and, on a world wider and deeper than the window at the opening zoom, unless
-## the map covers the whole window.
+## game started with): the map-first layout as a new game opens it, the split (the map left, the
+## 3D view and the journal right), lively map (41a), the map zoomed out to its limit (41b), then
+## back to its opening zoom and Tab to the full-screen 3D view at that zoom (41c), zoomed out to
+## its limit (41d), and there the whole world, level cut off (41e). 41a fails unless the first
+## dwarf is on the map's part of the screen and the 3D view shows, and, on a world wider and deeper
+## than that part at the opening zoom, unless the map covers the whole part.
 
 const ShotKit := preload("res://shots/kit.gd")
 
@@ -23,6 +23,7 @@ func run() -> bool:
 	var view: Vector2 = main.get_viewport().get_visible_rect().size
 	main.slice.lively = true
 	main.map_first = true
+	main.open_view()  # where a new game opens, for the map-first layout (the shots start in the old)
 	main.set_view_2d(true)
 	await kit.park_mouse()
 	await kit.seconds(1.0)
@@ -31,20 +32,23 @@ func run() -> bool:
 	var map := Rect2(to_screen * Vector2.ZERO, to_screen.basis_xform(Vector2(size.x, size.z) * cs))
 	var dwarf: Vector3i = main.sim.dwarf_cell(0)
 	var at: Vector2 = to_screen * ((Vector2(dwarf.x, dwarf.z) + Vector2(0.5, 0.5)) * cs)
-	var covers := map.encloses(Rect2(Vector2.ZERO, view))
+	var part: Rect2 = main._map_rect()
+	var covers := map.encloses(part)
 	print("big_world size=%s view=%s map_zoom=%.2f map_on_screen=%s covers=%s dwarf=%s at %s" % [
 		size, view, main.map_camera.zoom.x, map, covers, dwarf, at])
-	if not Rect2(Vector2.ZERO, view).has_point(at):
+	if not part.has_point(at):
 		return kit.fail("big world: the first dwarf, at %s, is off screen" % at)
 	if not main.inset.visible:
-		return kit.fail("big world: no 3D inset on the map")
-	var cells: Vector2 = view / (cs * main.map_camera.zoom.x)
+		return kit.fail("big world: no 3D view beside the map")
+	var cells: Vector2 = part.size / (cs * main.map_camera.zoom.x)
 	if size.x > cells.x and size.z > cells.y and not covers:
-		return kit.fail("big world: the map, at %s, leaves part of the window empty" % map)
+		return kit.fail("big world: the map, at %s, leaves part of its part %s empty" % [map, part])
 	await kit.shot("41a_big_map_first")
+	var opening: float = main.map_camera.zoom.x
 	main.map_camera.set_zoom_level(main.map_camera.ZOOM_MIN)
 	await kit.seconds(0.5)
 	await kit.shot("41b_big_map_whole")
+	main.map_camera.set_zoom_level(opening)  # the full-screen 3D view opens at the map's zoom
 	kit.key(KEY_TAB)
 	await kit.seconds(1.5)
 	if main.view_2d:

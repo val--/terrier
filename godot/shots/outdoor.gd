@@ -64,7 +64,8 @@ func run() -> bool:
 	main.set_view_2d(true)
 	main.map_camera.position = CENTRE * main.slice.cell_size()
 	main.set_inset(main.INSET_SMALL)
-	main.rig.set_zoom(ZOOM_3D)
+	# ZOOM_3D in the inset: the map's zoom drives it (main.gd _link_zoom).
+	main.map_camera.set_zoom_level(main._view_3d_height() / (main._zoom_link() * main.slice.cell_size() * ZOOM_3D))
 	if not await _pair("50c_outdoor_inset_ghost_off", "50d_outdoor_inset_ghost_on"):
 		return false
 	main.set_inset(main.INSET_HIDDEN)

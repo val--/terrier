@@ -6,10 +6,10 @@ extends RefCounted
 ## mountain's west face (ROOM), where no dwarf can reach a block of it nor will once the rest is
 ## dug: the level line over it before (fails unless it says the order would wait), its preview
 ## (66a: fails unless the HUD counts its 16 blocks), then queued (66b: fails
-## unless the HUD says all 16 were ordered, and unless the level line over one of them says it
+## unless the journal says all 16 were ordered, and unless the level line over one of them says it
 ## waits: "ordered, waiting: no way in yet"). A minute of game time: fails if a block of it was dug
 ## or its orders went. Then a click on the face block in front of it (ENTRANCE), the way in
-## (66c: fails unless the HUD says "Dig ordered", and unless the level line over it says nothing of
+## (66c: fails unless the journal says "Dig ordered", and unless the level line over it says nothing of
 ## waiting; the cursor parked, so the one ordered cell shows as the map draws it). A pocket ordered
 ## two levels under the room's block behind the entrance (TRAP's), out of reach; on level 6 a click
 ## on the block between them (TRAP), out of reach too, refused at once: dug with the rest, it would
@@ -17,7 +17,7 @@ extends RefCounted
 ## "Can't dig: a dwarf would be cut off from ground he can reach now", the drag's reason, and
 ## nothing was ordered). The cancel tool: the level line over the waiting room (66g: fails
 ## unless it says the order waits), the drag over it (66h: fails unless the HUD counts 16 orders to
-## cancel), released (66i: fails unless the HUD says "Cancelled 16 orders" and only the entrance is
+## cancel), released (66i: fails unless the journal says "Cancelled 16 orders" and only the entrance is
 ## left, the cursor parked); a click on the pocket on level 5 cancels it ("Cancelled 1 order"). The
 ## room drawn again with the dig tool. The game run until every order is done: the room dug whole,
 ## on the map (66d) and in 3D with the level cut on (66e); fails unless every block of it is.
@@ -80,9 +80,9 @@ func _draw() -> bool:
 		return false
 	if not await _drag_room("Dig: 4 × 4, 16 blocks to dig", "66a_sealed_room_drag_map"):
 		return false
-	var said: String = main.message.text
+	var said: String = main.journal.last()  # an order given: the journal tells it
 	var ordered: int = main.sim.designated_blocks().size()
-	print("sealed_room_ordered say='%s' orders=%d" % [said, ordered])
+	print("sealed_room_ordered journal='%s' orders=%d" % [said, ordered])
 	if said != "Dig ordered on 16 blocks" or ordered != 16:
 		return kit.fail("sealed room shots: %d blocks ordered ('%s')" % [ordered, said])
 	if not await _line_over(Vector3i(24, LEVEL, 22), WAITS):
@@ -113,8 +113,8 @@ func _entrance() -> bool:
 	await _frames(3)
 	kit.click(at)
 	await _frames(3)
-	var said: String = main.message.text
-	print("sealed_room_entrance say='%s'" % said)
+	var said: String = main.journal.last()  # an order given: the journal tells it
+	print("sealed_room_entrance journal='%s'" % said)
 	if said != "Dig ordered" or main.sim.designated_blocks().size() != 17:
 		return kit.fail("sealed room shots: the entrance's click says '%s'" % said)
 	if not await _line_over(ENTRANCE, ""):
@@ -164,9 +164,9 @@ func _cancel() -> bool:
 	await kit.shot("66g_sealed_room_cancel_before_map")
 	if not await _drag_room("Cancel: 4 × 4, 16 orders to cancel", "66h_sealed_room_cancel_drag_map"):
 		return false
-	var said: String = main.message.text
+	var said: String = main.journal.last()
 	var left: Array = main.sim.designated_blocks()
-	print("sealed_room_cancelled say='%s' left=%s" % [said, left])
+	print("sealed_room_cancelled journal='%s' left=%s" % [said, left])
 	if said != "Cancelled 16 orders" or left.size() != 2 or not ENTRANCE in left:
 		return kit.fail("sealed room shots: the cancel says '%s', %s left" % [said, left])
 	_park()
@@ -176,9 +176,9 @@ func _cancel() -> bool:
 	await _frames(3)
 	kit.click(kit.cell_on_screen(TRAP + Vector3i.DOWN))
 	await _frames(3)
-	said = main.message.text
+	said = main.journal.last()
 	left = main.sim.designated_blocks()
-	print("sealed_room_pocket_cancelled say='%s' left=%s" % [said, left])
+	print("sealed_room_pocket_cancelled journal='%s' left=%s" % [said, left])
 	if said != "Cancelled 1 order" or left != [ENTRANCE]:
 		return kit.fail("sealed room shots: the pocket's cancel says '%s', %s left" % [said, left])
 	_level(LEVEL)

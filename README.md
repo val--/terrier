@@ -77,7 +77,7 @@ The digit keys pick the map's tool, a key being the tool's place on the tool bar
 order tools"), 5 ladder: click a cell, PgDn / PgUp to its depth, click (below), 6 fell trees, 7
 stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 cancel: click or drag over
 orders to take them off (below); R turns
-the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
+the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat; in the map-first layout one zoom for the map and the 3D view, see "Map first"), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off), F6 the map's look
 (lively or plain) and F7 its scanlines (see "Lively map"), F8 the ghost terrain over the 3D level
@@ -89,7 +89,7 @@ views (on the map E / Q too; in 3D they rotate). Letter keys are read by positio
 after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, the tool keys are
 & é " ' ( - è _ …), and the on-screen help
 shows the labels of the active layout. Clicks and hover do not go through the help text. In
-the map-first split, where the map half has room for two lines, the help shows the main keys
+the map-first split, where the map part has room for two lines, the help shows the main keys
 and "H: all keys"; H toggles the whole help there (`main.gd` `HELP_SPLIT`, `help_full`). L's
 message ("Level 5 (L: whole world)") follows a level change while it shows.
 
@@ -187,12 +187,16 @@ A prototype for the player to try, not the final interface: play on the map only
 view beside it to look at. The map takes every tool; the 3D view shows the same place, in one of
 three states, V going from one to the next:
 
-- small inset (the start): the map fills the screen, the 3D view a third of its width in the
-  top right corner (`INSET_SMALL_WIDTH`; its zoom is in metres, so it frames the same ground as
-  before, larger);
-- split: the map in the left half, the 3D view in the right half, full height, a thin line
-  between them; neither covers the other, and the 3D view is zoomed out to show about the ground of the map half;
-- hidden: the map alone.
+- split (the start): the map on the left (60 % of the width), the right column split between the
+  3D view on top (75 % of its height) and the journal under it, thin lines between them; nothing
+  covers anything else (`main.gd` `SPLIT_RIGHT`, `SPLIT_3D`). At 1280 x 720 the map is 768 x 720,
+  the 3D view 512 x 540 and the journal 512 x 180 (6 lines). The old split (the map in the left
+  half, the 3D view the right half, full height) showed at the start zoom 2491 map cells and
+  about 4740 m² of ground in 3D; this one 2990 cells and 2967 m², the 3D view at 0.93 times the
+  map's scale (`shots/layout.gd` prints it);
+- hidden: the map alone;
+- small inset: the map fills the screen, the 3D view a third of its width in the top right
+  corner (`INSET_SMALL_WIDTH`).
 
 Tab: the full-screen 3D view, to look only (camera, level, level cut; it takes no order); Tab
 again: back to the map in the state it was in. The shots and benches still start in the old
@@ -201,31 +205,46 @@ layout (Tab between two full-screen views, no 3D beside the map; `map_first` off
 
 - The 3D view shows the map's level (the 3D level cut is turned on at it; PgUp / PgDn on the map
   move both) and looks at the centre of what the map shows, gliding after it when the map pans.
-  Its zoom and turn are its own (and the full-screen 3D view's). The small inset and the split
-  keep their own zoom: entering the split the first time sets the 3D zoom to the map half's
-  ground (the map's visible height in metres, 5 % more, within the rig's limits 8 to 100; it
-  reaches 90 at 1846 x 1160 and the map's start zoom, and is not fitted again as the map zooms),
-  then the zoom the player chose there comes back each time; the small inset gets back its own.
+  Its turn is its own. The zoom is one (`main.gd` `_link_zoom`): the 3D view's pixels a metre are
+  always `_zoom_link()` (0.93) times the map's pixels a cell, the factor at which, in the split,
+  the 3D view and the map show the same area of ground (the 3D view's ground is its area stretched
+  by 1 / sin 35.3° along the view). Both zoom about their shared centre. On the map the wheel or
+  + / - (over the map or over the 3D view) zoom the map by its steps (1.15, 0.6 to 10) and the 3D
+  view follows, down to the rig's limits (8 to 100 m: in the split at 1280 x 720 the 3D view stops
+  at map zooms below 0.72 or above 9.0, the map going on); in the full-screen 3D view its wheel
+  zooms it and the map follows. V and Tab keep the scale: the full-screen 3D view opens at the
+  pixels a metre the 3D view had beside the map. In the old layout (shots, benches) the two zooms
+  stay apart.
 - The map's hover box and drag preview (dig area, stockpile) show in 3D too; orders, dwarves,
   stones and stockpiles are the same 3D scene.
 - The 3D view takes no order and shows no hover. With the pointer over it: the wheel or + / -
-  zoom it, Q / E turn it, a middle or right drag pans it and the map follows. A map drag released
-  over it is dropped.
-- In the split the map's view is the left half: the map camera shows its centre there (its
+  zoom both views, Q / E turn it, a middle or right drag pans it and the map follows. A map drag
+  released over it is dropped.
+- In the split the map's view is its left part: the map camera shows its centre there (its
   `offset`, `map_camera.gd` `set_view_shift`), so zoom, pan, hover, picking and drags work on that
-  half as on a full screen, and the lively look is told that half (`TerrierSlice.view_rect`): chat
+  part as on a full screen, and the lively look is told that part (`TerrierSlice.view_rect`): chat
   signs stay inside it, the scanlines and vignette cover it. At the start, the map keeps the first
   dwarf inside the map's part of the screen (`main.gd` `_map_rect`).
 - Where the HUD goes (`main.gd` `_layout_hud`, every frame, so a window resize keeps it right),
-  all of it inside the map's part of the screen: the help top left, wrapped clear of the small
-  inset; the level line under it, then the F3 readout; the tool bar bottom left (greyed in the
-  full-screen 3D view, its line above it); the message bottom centre; the journal bottom right,
-  lifted above the tool bar and the room its tip or line takes when there is no room beside it
-  (the split at 1280 x 720); the legend bottom left above the tool bar. The legend is off at the
-  start, in every state (K shows and hides it, whatever V does), and
-  left out while it would cover another part (the F3 readout, or the lifted journal at 1280 x 720
-  in the split: K then says there is no room); at 1846 x 1160 it fits in every state. The shots
-  (`shots/map_first.gd`) fail when two parts overlap or one covers the 3D view.
+  all of it inside the map's part of the screen but the split's journal: the help top left,
+  wrapped clear of the small inset; the level line under it, then the F3 readout; the tool bar
+  bottom left (greyed in the full-screen 3D view, its line above it); the message bottom centre;
+  the journal docked under the 3D view in the split, elsewhere a box of its last 6 lines bottom
+  right, lifted above the tool bar and the room its tip or line takes when there is no room
+  beside it; the legend bottom left above the tool bar. The legend is off at the start, in every
+  state (K shows and hides it, whatever V does), and left out while it would cover another part
+  (the F3 readout: K then says there is no room); at 1280 x 720 it fits in the split and on the
+  map alone. The shots (`shots/map_first.gd`, `shots/layout.gd`) fail when two parts overlap or
+  one covers the 3D view.
+- The journal (`journal.gd`) tells the colony's events, newest at the foot: discoveries, orders
+  given or cancelled on the map (a click, a drag, a ladder: "Dig ordered on 12 blocks",
+  "Cancelled 1 order"), orders the sim dropped, a full stockpile, needs, chats. The bottom
+  message keeps what is about the key or click just made: a refusal ("Can't dig: …"), a drag's or
+  the ladder's readout, a setting, a hint; an order given clears it, the journal saying what came
+  of it. Docked in the split it keeps the last 200 lines, scrolls (a scroll bar when they do not
+  fit) and stays on the newest unless the player scrolled up; the wheel over it scrolls it and
+  zooms nothing, and the map is not hovered or ordered through it. Elsewhere it is the box of
+  its last 6 lines, the pointer passing through it. No game time yet.
 - The 3D view is a `SubViewport` sharing the main scene's 3D world, with its own camera copied from
   the rig's just before each draw (`main.gd`, `map_first`); the 3D tool and picking code is
   unchanged and reached only through Tab. Cost: `--bench-layout` under "Performance" (measured with
@@ -257,13 +276,13 @@ fireman pole (next) goes after Ladder, and the keys after it shift by one; its i
   the line "3D view is look-only: press a tool key (1-8) or click a tool to go back to the map";
   over a cell that line names it instead ("3 Ramp down: click to go back to the map with this
   tool"), no tip covering it. A tool key or a click on a cell there goes back to the map with that
-  tool; orders are still given only on the map. In the split the bar is the map half's, active.
+  tool; orders are still given only on the map. In the split the bar is the map part's, active.
 - At 1280 x 720 the bar is 511 by 44 px, from x 12 (the map's left edge plus 12), its bottom 64
-  px above the window's: inside the split's 640 px map half with a margin.
+  px above the window's: inside the split's 768 px map part with a margin.
 - Shots: `--toolbar-only` (`shots/toolbar.gd`, `67*.png`, in no other run): on the map, Dig
   (`67a`, failing unless the backing over the map is the panel's colour), Fell picked by its key
   (`67b`), the tip over Ramp up (`67c`); the split (`67d`, failing unless the bar ends 12 px or
-  more inside the map half); the 3D view, greyed with its line (`67e`) and over Ramp down (`67f`);
+  more inside the map part); the 3D view, greyed with its line (`67e`) and over Ramp down (`67f`);
   Ladder's key there and a click on Cancel's cell, each back on the map with that tool (`67g`,
   `67h`); a sheet of the bar with each tool selected by its key (`67i_bar_each_tool_sheet.png`).
   Each fails when two parts of the HUD overlap (`map_first.gd` `_shot`, which checks the bar, its
@@ -830,13 +849,26 @@ blinking cells. Last the map-first layout
 (`shots/map_first.gd`, `40*.png`; `--map-first-only` runs it alone; every scenario before it runs in
 the old layout): the small inset top right (`40a`), a map hover and a map dig drag with their
 boxes in the inset (`40b`, `40c`) and the orders' markers (`40d`), the split with a hover
-(`40e`) and a drag (`40f`) shown in 3D, the drag released over the 3D half dropped, a level down
-followed by the 3D cut (`40g`), the map alone (`40h`), with its legend (`40i`), the small inset
-back, lively map, F3 on (`40j`), Tab to the full-screen 3D view (`40k`), and a north-south chat in
-the split's map half by the 3D half (`40l`); it fails when two parts of the HUD overlap or one
-covers the 3D view, the 3D view takes a hover, an order or the map's zoom, does not follow the
-map's level or centre (or overshoots it), the split's map is not centred in its half or its view
-bounds are not that half, or Q over the 3D view changes the level. Last tree felling
+(`40e`) and a drag (`40f`) shown in 3D, the drag released over the 3D view dropped, a level down
+followed by the 3D cut (`40g`), the legend in the split (`40m`), the map alone (`40h`), with its
+legend (`40i`), the small inset back, lively map, F3 on (`40j`), Tab to the full-screen 3D view
+(`40k`), and a north-south chat in the split's map part by the 3D view (`40l`); it fails when two
+parts of the HUD overlap or one covers the 3D view, the 3D view takes a hover or an order, leaves
+the map's zoom (in any state), does not follow the map's level or centre (or overshoots it), the
+split's map is not centred in its part or its view bounds are not that part, or Q over the 3D
+view changes the level. `--layout-only` (`shots/layout.gd`, `70*.png`, in no other run): the
+default screen (`70a`, failing unless the map, the 3D view and the journal are where `SPLIT_RIGHT`
+and `SPLIT_3D` put them; it prints the map cells and the 3D ground in view against the old split
+and the old start), orders given until the journal scrolls (`70b`, failing unless each is a line,
+the newest last and shown, the bottom message empty), the wheel over the journal (`70c`, failing
+unless it scrolls and the zoom, the centre and the hover stay), two zoom steps in (`70d`, `70e`)
+and two out (`70f`, `70g`) by the wheel over the map, over the 3D view and the "-" key, each
+failing unless both views changed scale by the step (to 0.5 %, measured on screen through each
+view's camera), the 3D view's scale is still 0.93 times the map's (to 0.5 %), it looks at the
+map's centre (to 0.05 cell) and its centre pixel shows the map's centre cell or a neighbour (the
+look-at point is 0.6 m over the floor); the legend (`70h`, failing unless it shows), the map
+alone (`70i`), the small inset (`70j`) and the full-screen 3D view (`70k`, failing unless at the
+split's scale, its wheel moving the map's zoom). Last tree felling
 (`shots/felling.gd`, `43*.png` to `47*.png`; `--felling-only` runs it alone), a new game with one
 dwarf: two blocks of the west face dug for two stones, then a Fell drag on the map over
 the 5 by 5 square holding the most trees of his level: its preview and readout (`43a`), the trees
@@ -861,7 +893,7 @@ time stopped, from two levels up under the crowns (`48l` plain, `48m` lively). I
 the square whole, then cut at its level (through the trunks), one, two and four levels up
 (through the crowns, above them) (`49a` to `49e`), the dwarf's walk to the tree followed (a
 sheet, `49f`), him chopping (`49g`) and seen from behind the tree, through its thinned crown
-(`49h`), the map-first layout's small inset on the square at its default zoom (`49i`), and a
+(`49h`), the map-first layout's small inset on the square at the map's zoom (`49i`), and a
 tree of each look and height felled in view, side on, a row of frames each (`49j`). The run fails
 when an effect does not happen:
 
@@ -913,7 +945,8 @@ world, up to its cap 4 levels under the sky (level 20), within about 25 cells of
 east it is a high plateau of rock with grass patches, a strip on the default world, a third of
 the world at 128 and over two fifths at 256 (the levels do not grow with the world). The
 dwarves start a quarter of the way across, halfway north to south; the view opens on the world's
-centre, moved just enough for the map to show the first dwarf 8 cells or more inside its edges.
+centre, moved just enough for the map to show the first dwarf 8 cells or more inside the edges of its
+part of the screen (`main.gd` `open_view`).
 `--shots=<dir> --big-world-only --world=128` shoots it (`shots/big_world.gd`).
 
 Cost by size (16 Dec 2026, seed 42, one run each): `world_size_timing`,
@@ -1010,7 +1043,7 @@ lively glide follows the shorter step too. Its shot is a sheet of a hurried walk
 (`shots/pace.gd`, `57_paces_walk_sheet.png`, `--pace-only`, in no other run). The ladder tool
 (see "Levels and the order tools") has its own (`shots/ladder.gd`, `58*.png` to `61*.png`,
 `--ladder-only`, in no other run), in the map-first split: first, the split's help (fails unless
-two lines, more after H) and the tool bar naming Ladder, one cell per tool, within the map half
+two lines, more after H) and the tool bar naming Ladder, one cell per tool, within the map part
 less 12 px; a ladder placed and dropped (Esc, a
 right click), placed again and taken four levels down (its preview on the map and in 3D),
 ordered (fails unless the map shows the signs it will have, `↓` `↕` `↑`, on its levels), dug (its
@@ -1886,7 +1919,7 @@ Not in the sim yet. The two parts have different owners:
   stopped dwarf per cell included: a test checks that the scripted games end as recorded
   (`tests/tasks.rs`, recorded before free time, re-recorded once when one stopped dwarf per cell
   came). The
-  HUD's journal (bottom right) shows the last 6 lines: discoveries, a full stockpile, and chats,
+  HUD's journal (see "Map first") tells discoveries, a full stockpile, and chats,
   one line per pair a minute at most; in 3D a chatting dwarf turns to the way the sim has him look.
 - The hidden underground (`crates/sim/src/known.rs`). The colony, not each dwarf, knows a block
   or not (`Sim::known`, one bit per block). A block is open when it is not a full cube. At the

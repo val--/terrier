@@ -20,8 +20,9 @@ extends Node3D
 ## F8 (or `--ghost-terrain`) shows the terrain above the level cut as a ghost outdoors (a trial,
 ## off by default; _update_ghost).
 ## Map first (`map_first`, a prototype; README "Map first"): beside the map, a 3D view shows the
-## same place for the eye only: an inset in the top right corner, or the right half of the screen
-## (the split).
+## same place for the eye only: the split (the start: the map left, the 3D view upper right, the
+## journal under it), an inset in the top right corner, or hidden. One zoom drives the map and the
+## 3D view (_link_zoom).
 
 const OK_COLOR := Color(1, 0.86, 0.3, 0.4)
 ## The grey-blue of a hover where the order is refused, and of a drag or ladder level that orders
@@ -40,22 +41,25 @@ const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 const HELP_3D := "{Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F8: ghost terrain"
 const HELP_2D := "Left click: use the tool on the block the cell shows ({drag_keys}: drag for an area)   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend   {ladder_how}"
 ## The map-first layout's third help line, for the 3D view.
-const HELP_INSET := "\n3D view, to look only: {V}: small / split / hidden   pointer over it: wheel or +/- zoom, {Q} / {E} rotate, middle drag pan (the map follows)   F8: ghost terrain"
-## The map's help in the split, whose half has room for two lines: the main keys, and {H} for
+const HELP_INSET := "\n3D view, to look only: {V}: split / hidden / small   pointer over it: {Q} / {E} rotate, middle drag pan (the map follows)   the zoom is one for both views   F8: ghost terrain"
+## The map's help in the split, whose map part has room for two lines: the main keys, and {H} for
 ## all of them (help_full); in the full help there, {H} for this one again.
-const HELP_SPLIT := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level\nWheel: zoom   {W}{A}{S}{D}: pan   {V}: 3D small / split / hidden   {H}: all keys"
+const HELP_SPLIT := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level\nWheel: zoom   {W}{A}{S}{D}: pan   {V}: 3D split / hidden / small   {H}: all keys"
 const HELP_SPLIT_BACK := "   {H}: fewer keys"
-## inset_size's states, in V's order: the small inset, the split, hidden.
+## inset_size's states; V goes from the split (the start) to hidden, the small inset, the split.
 const INSET_HIDDEN := 0
 const INSET_SMALL := 1
 const INSET_SPLIT := 2
-## The small inset's width, a share of the view's width; its height keeps the view's aspect, so a
-## zoom frames the same as full screen.
+## The small inset's width, a share of the view's width; its height keeps the view's aspect.
 const INSET_SMALL_WIDTH := 1.0 / 3.0
 ## How fast the inset's view closes on the map's centre, per second (exponential, as follow mode).
 const INSET_TRACK_RATE := 10.0
-## The split's first 3D zoom shows this much more ground than the map half, never less.
-const SPLIT_FIT_MARGIN := 1.05
+## The split: the right column's share of the window's width (the 3D view over the journal), the
+## map the rest; the 3D view's share of the column's height, the journal the rest. At 1280 x 720:
+## the map 768 x 720, the 3D view 512 x 540 (510 x 538 drawn, inside its border), the journal
+## 512 x 180 (6 lines and its title).
+const SPLIT_RIGHT := 0.4
+const SPLIT_3D := 0.75
 const INSET_BORDER := Color(0.85, 0.82, 0.74, 0.9)
 ## A normal game (no --shots, no --bench*) starts on a world this many cells across; --world=N
 ## overrides it. The sim's own default (48) is untouched: the shots, the benches and the tests
@@ -249,14 +253,15 @@ var _items_key := []
 ## `--bench-layout`): the 3D view and the map take turns full screen.
 var map_first := true
 ## The 3D view's state (INSET_HIDDEN, INSET_SMALL, INSET_SPLIT); V steps through them.
-var inset_size := INSET_SMALL
+var inset_size := INSET_SPLIT
 ## The whole help in the split (H), else its two lines (HELP_SPLIT).
 var help_full := false
 ## The bottom message is the level cut's "Level N" (set_level_cut), kept to the level shown.
 var _level_toast := false
-## The rig's zoom in the small inset and in the split, kept apart (NAN: not chosen yet).
-var _inset_zoom := NAN
-var _split_zoom := NAN
+## The rig's zoom when _link_zoom last ran (the full-screen 3D view's own zoom, wheel or + / -,
+## changes it, and the map follows), and the 3D view it ran for: [view_2d, inset_size].
+var _linked_size := NAN
+var _linked_view := []
 ## The 3D view's frame (in the split, its left border is the divider), the SubViewport drawing the
 ## main scene's 3D world in it, and its camera, a copy of the rig's made just before each draw
 ## (_sync_inset_camera).
@@ -328,14 +333,7 @@ func _ready() -> void:
 			var square := Vector2i(cell.x, cell.z) / TREE_SQUARE
 			_tree_squares[square] = _tree_squares.get(square, []) + [[Vector2i(cell.x, cell.z), node]]
 		i += 1
-	# The view opens on the world's centre, moved on a larger world (--world) just enough for the
-	# map to show the first dwarf at least START_MARGIN cells inside its edges.
-	var size := sim.world_size()
-	var half := _map_rect(map_first).size / (slice.cell_size() * map_camera.zoom.x * 2.0)
-	var first := Vector2(sim.dwarf_cell(0).x, sim.dwarf_cell(0).z) + Vector2(0.5, 0.5)
-	var leeway := (half - Vector2.ONE * START_MARGIN).max(Vector2.ZERO)
-	var centre := (Vector2(size.x, size.z) / 2.0).clamp(first - leeway, first + leeway)
-	rig.position = Vector3(centre.x, size.y / 3.0, centre.y)
+	open_view()
 
 	_marker_mesh = BoxMesh.new()
 	_marker_mesh.size = Vector3.ONE * 1.03
@@ -490,6 +488,19 @@ func _ready() -> void:
 			add_child(shots)
 
 
+## Where the view opens (_ready; big_world.gd, after switching to the map-first layout): on the
+## world's centre, moved on a larger world (--world) just enough for the map's part of the screen
+## (_map_rect, the map not shown yet) to show the first dwarf at least START_MARGIN cells inside
+## its edges.
+func open_view() -> void:
+	var size := sim.world_size()
+	var half := _map_rect(map_first).size / (slice.cell_size() * map_camera.zoom.x * 2.0)
+	var first := Vector2(sim.dwarf_cell(0).x, sim.dwarf_cell(0).z) + Vector2(0.5, 0.5)
+	var leeway := (half - Vector2.ONE * START_MARGIN).max(Vector2.ZERO)
+	var centre := (Vector2(size.x, size.z) / 2.0).clamp(first - leeway, first + leeway)
+	rig.position = Vector3(centre.x, size.y / 3.0, centre.y)
+
+
 func _process(delta: float) -> void:
 	var start := Time.get_ticks_usec()
 	var frame_start := start
@@ -518,8 +529,8 @@ func _process(delta: float) -> void:
 				marks_changed = marks_changed or e.hit >= e.hits_needed
 				if e.tree and e.hit >= e.hits_needed:
 					breaking[e.target] = e
-			"order_failed":
-				_say("Order dropped: %s" % e.reason, false)
+			"order_failed":  # something that happened, not the click just made: the journal
+				journal.tell("Order dropped: %s" % e.reason)
 				marks_changed = true
 			"cavern_found":  # told once, in the journal (not the bottom message too)
 				if view_2d:
@@ -581,6 +592,7 @@ func _process(delta: float) -> void:
 	if level_label.visible:
 		level_label.text = "\n".join(lines)
 	_layout_hud()
+	_link_zoom()
 	_update_gauge()
 	_refused_flash = maxf(0.0, _refused_flash - delta)
 	message.modulate.a = maxf(0.0, message.modulate.a - delta * 0.4)
@@ -605,7 +617,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if zoom == 0 and event.physical_keycode == KEY_MINUS:
 			zoom = -1
 		if zoom != 0:
-			if view_2d and not _over_inset():
+			if view_2d:  # over the map or its 3D view: the map's zoom, the 3D view's follows
 				map_camera.zoom_step(zoom)
 			else:
 				rig.zoom_step(zoom)
@@ -641,7 +653,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_V when not event.echo and view_2d and map_first:
 				var cancelled := cancel_drag("")
 				set_inset((inset_size + 1) % 3)
-				_say(_noting_cancel("3D view: %s" % ["hidden", "small inset", "split, half and half"][inset_size],
+				_say(_noting_cancel("3D view: %s" % ["hidden", "small inset", "split: map, 3D view and journal"][inset_size],
 					cancelled), true)
 			KEY_H when not event.echo and _split_on():
 				help_full = not help_full
@@ -763,11 +775,14 @@ func _apply_view() -> void:
 	inset.visible = _inset_on()
 	inset_view.render_target_update_mode = (SubViewport.UPDATE_ALWAYS if inset.visible
 		else SubViewport.UPDATE_DISABLED)
+	# In the split, the frame's left and bottom borders divide it from the map and the journal.
 	var split := inset_size == INSET_SPLIT
 	_inset_frame.set_border_width_all(0 if split else 2)
 	_inset_frame.border_width_left = 2
+	_inset_frame.border_width_bottom = 2
 	_inset_frame.set_content_margin_all(0.0 if split else 2.0)
 	_inset_frame.content_margin_left = 2.0
+	_inset_frame.content_margin_bottom = 2.0
 	if inset.visible and not world.level_mode():
 		world.set_level_mode(true)
 	if inset.visible and not was_on:
@@ -826,12 +841,13 @@ func _inset_on() -> bool:
 	return map_first and view_2d and inset_size != INSET_HIDDEN
 
 
-## Where the map is seen on screen: the whole view, or its left half in the split (the 3D view
-## takes the right half). `on_map`: for the map shown (_ready asks before it is).
+## Where the map is seen on screen: the whole view, or its left part in the split (the 3D view
+## and the journal take the right column, SPLIT_RIGHT). `on_map`: for the map shown (_ready asks
+## before it is).
 func _map_rect(on_map := view_2d) -> Rect2:
 	var view := get_viewport().get_visible_rect().size
 	if map_first and on_map and inset_size == INSET_SPLIT:
-		view.x = floorf(view.x / 2.0)
+		view.x = floorf(view.x * (1.0 - SPLIT_RIGHT))
 	return Rect2(Vector2.ZERO, view)
 
 
@@ -848,28 +864,45 @@ func _over_inset() -> bool:
 ## The 3D view's state: INSET_HIDDEN, INSET_SMALL or INSET_SPLIT.
 func set_inset(size: int) -> void:
 	cancel_drag()
-	var was := inset_size
 	inset_size = size
-	if size != was:
-		_swap_inset_state(was, size)
 	_apply_view()
 	_layout_hud()  # in its new place before the next pointer event
+	_link_zoom()
 
 
-## What a change of the 3D view's state keeps apart: the zoom of the small inset and of the split
-## (the rig's zoom is one; each state gets back its own).
-func _swap_inset_state(was: int, now: int) -> void:
-	if was == INSET_SMALL:
-		_inset_zoom = rig.camera.size
-	elif was == INSET_SPLIT:
-		_split_zoom = rig.camera.size
-	if now == INSET_SMALL and not is_nan(_inset_zoom):
-		rig.set_zoom(_inset_zoom)
-	elif now == INSET_SPLIT:
-		# Chosen by the player before, else the ground of the map half (same shape as the 3D half,
-		# so the same height in metres: a cell is a metre), a little more, within the rig's limits.
-		rig.set_zoom(_split_zoom if not is_nan(_split_zoom)
-			else _map_rect().size.y / (slice.cell_size() * map_camera.zoom.x) * SPLIT_FIT_MARGIN)
+## One zoom for the map and the 3D view (map-first layout; the old one keeps them apart): the 3D
+## view shows the world at _zoom_link() times the map's scale (its pixels a metre against the
+## map's a cell; a cell is a metre), in any of its states, so a switch (V, Tab) never changes the
+## scale. On the map the map's zoom drives (the wheel or + / - over the map or over the 3D view:
+## map_camera.gd, _on_inset_input); in the full-screen 3D view the rig's (its wheel, + / -), the
+## map following. Both zoom about the centre the two share (_track_map). The 3D zoom stops at the
+## rig's limits (camera_rig.gd ZOOM_MIN, ZOOM_MAX) while the map's goes on to its own.
+func _link_zoom() -> void:
+	if not (map_first and _shows_3d()):
+		_linked_view = []
+		return
+	var height := _view_3d_height()
+	var shown := [view_2d, inset_size]
+	if view_2d or shown != _linked_view:  # the map drives, or the full-screen 3D view just opened
+		rig.set_zoom(height / (_zoom_link() * slice.cell_size() * map_camera.zoom.x))
+	elif rig.camera.size != _linked_size:  # the full-screen 3D view zoomed: the map follows
+		map_camera.set_zoom_level(height / (_zoom_link() * slice.cell_size() * rig.camera.size))
+	_linked_view = shown
+	_linked_size = rig.camera.size
+
+
+## The 3D view's pixels a metre over the map's pixels a cell: in the split, the 3D view and the map
+## then show the same area of ground (the 3D view's ground is its screen area stretched by
+## 1 / sin(pitch) along the view).
+func _zoom_link() -> float:
+	return sqrt(SPLIT_RIGHT * SPLIT_3D / ((1.0 - SPLIT_RIGHT) * sin(deg_to_rad(-rig.PITCH))))
+
+
+## The height in pixels of the 3D view shown: the inset's (inside its frame), else the window's.
+func _view_3d_height() -> float:
+	if view_2d:
+		return inset.size.y - _inset_frame.get_minimum_size().y
+	return get_viewport().get_visible_rect().size.y
 
 
 ## The inset follows the map: the rig's look-at point glides to the map's centre (its height is the
@@ -906,14 +939,15 @@ func _build_inset() -> void:
 	RenderingServer.frame_pre_draw.connect(_sync_inset_camera)
 
 
-## The mouse over the inset: the 3D camera only. The wheel zooms it; a middle or right drag pans
-## it, the map following (a drag of the ground in the inset moves both views).
+## The mouse over the inset: the 3D camera only, but the zoom. The wheel zooms both views
+## (_link_zoom); a middle or right drag pans the 3D view, the map following (a drag of the ground
+## in the inset moves both views).
 func _on_inset_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			rig.zoom_step(1)
+			map_camera.zoom_step(1)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			rig.zoom_step(-1)
+			map_camera.zoom_step(-1)
 	elif event is InputEventMouseMotion and event.button_mask & (MOUSE_BUTTON_MASK_MIDDLE | MOUSE_BUTTON_MASK_RIGHT):
 		# The rig pans by the main view's pixels: the inset's are bigger.
 		rig._pan(event.relative * get_viewport().get_visible_rect().size.y / inset_view.size.y)
@@ -1003,15 +1037,16 @@ func _level_cut_text() -> String:
 
 
 ## Lays the HUD out, every frame (the window may be resized). The map's part of the screen
-## (_map_rect: the whole view, or the left half in the split) holds every part of the HUD but the
-## small inset, and the map camera and the lively look are told it, so the map centres in it
-## and its chat signs stay inside it. Top left the help, wrapped clear of the small inset, the level
-## line under it and the gauge (3D) or the F3 readout (map first, on the map) under that; the
-## tool bar bottom left (greyed in the full-screen 3D view, its line above it); the message bottom
-## centre; the journal bottom right, lifted above the tool bar (and the room of its tip or line)
-## when beside it there is no room. The legend top right under the help in the old
-## layout; in the map-first layout bottom left above the tool bar, left out while it would cover
-## another part. The small inset top right; the split's 3D view the right half, full height.
+## (_map_rect: the whole view, or the left part in the split) holds every part of the HUD but the
+## small inset and the split's right column, and the map camera and the lively look are told it,
+## so the map centres in it and its chat signs stay inside it. Top left the help, wrapped clear of
+## the small inset, the level line under it and the gauge (3D) or the F3 readout (map first, on
+## the map) under that; the tool bar bottom left (greyed in the full-screen 3D view, its line above
+## it); the message bottom centre; the journal bottom right, lifted above the tool bar (and the
+## room of its tip or line) when beside it there is no room. The legend top right under the help
+## in the old layout; in the map-first layout bottom left above the tool bar, left out while it
+## would cover another part. The small inset top right; in the split, the right column: the 3D
+## view on top (SPLIT_3D of the height), the journal docked under it.
 func _layout_hud() -> void:
 	var view := get_viewport().get_visible_rect().size
 	var map := _map_rect()
@@ -1020,7 +1055,7 @@ func _layout_hud() -> void:
 	var small := inset.visible and inset_size == INSET_SMALL
 	if inset.visible and not small:
 		inset.position = Vector2(map.end.x, 0.0)
-		inset.size = Vector2(view.x - map.end.x, view.y)
+		inset.size = Vector2(view.x - map.end.x, floorf(view.y * SPLIT_3D))
 	elif small:
 		inset.size = (view * INSET_SMALL_WIDTH).floor() + Vector2(4.0, 4.0)
 		inset.position = Vector2(view.x - inset.size.x - 12.0, 8.0)
@@ -1043,10 +1078,16 @@ func _layout_hud() -> void:
 	var bar := tools.reserved_rect()  # the bar, and above it the room of its tip or 3D line
 	if tools.line.visible:
 		bar = bar.merge(tools.line.get_global_rect())
-	journal.size = Vector2.ZERO
-	journal.position = Vector2(map.end.x, view.y) - journal.size - Vector2(12.0, 64.0)
-	if journal.position.x < bar.end.x + 12.0:
-		journal.position.y = bar.position.y - 8.0 - journal.size.y
+	if _split_on():
+		journal.dock()
+		journal.position = Vector2(map.end.x, inset.get_rect().end.y)
+		journal.size = view - journal.position
+	else:
+		journal.undock()
+		journal.size = Vector2.ZERO
+		journal.position = Vector2(map.end.x, view.y) - journal.size - Vector2(12.0, 64.0)
+		if journal.position.x < bar.end.x + 12.0:
+			journal.position.y = bar.position.y - 8.0 - journal.size.y
 	map_legend.visible = view_2d and legend_on
 	map_legend.size = Vector2.ZERO
 	if not map_first:
@@ -1222,7 +1263,7 @@ func order_dig_at(screen_pos: Vector2) -> void:
 	var tool: Dictionary = _tools[sim.tool()]
 	var error: String = sim.order(hover.block, hover.get("order_rise", Vector3i.ZERO))
 	if error.is_empty():
-		_say("%s ordered" % tool.name, true)
+		_tell("%s ordered" % tool.name)
 		_refresh_markers()
 	else:
 		_say("Can't %s: %s" % [tool.verb, error], false)
@@ -1285,11 +1326,13 @@ func end_drag(screen_pos: Vector2) -> void:
 	match kind:
 		"orders", "cancel": done = sim.order_area(from, to)
 		_: done = sim.stockpile(from, to)
-	_say(done.text, done.ok)
 	if not done.ok:
+		_say(done.text, false)
 		_refused_flash = 0.6
-	elif orders:
-		_refresh_markers()
+	else:
+		_tell(done.text)
+		if orders:
+			_refresh_markers()
 	_update_hover(screen_pos)
 
 
@@ -1315,10 +1358,11 @@ func ladder_click(screen_pos: Vector2) -> void:
 		return
 	var done: Dictionary = sim.order_ladder(_ladder.cell, sim.view_level())
 	_ladder = {}
-	_say(done.text, done.ok)
 	if done.ok:
+		_tell(done.text)
 		_refresh_markers()
 	else:
+		_say(done.text, false)
 		_refused_flash = 0.6
 	_update_hover(screen_pos)
 
@@ -1817,6 +1861,17 @@ func _update_tool_hud() -> void:
 	tools.refresh()
 
 
+## An order given or cancelled: a line in the journal, the colony's events. The bottom message,
+## the readout of the click or drag that gave it, goes: the journal says what came of it.
+func _tell(text: String) -> void:
+	journal.tell(text)
+	_level_toast = false
+	message.text = ""
+
+
+## Transient feedback, bottom centre of the map: the click or key just pressed (a refusal, a
+## setting), a drag's or the ladder's readout, a hint. Events of the colony go to the journal
+## (_tell, _process).
 func _say(text: String, good: bool) -> void:
 	_level_toast = false
 	message.text = text
