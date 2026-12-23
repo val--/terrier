@@ -1947,16 +1947,23 @@ func _build_map_legend() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		var glyph := Label.new()
-		glyph.text = entry.glyph
+		glyph.text = "" if entry.disc else entry.glyph
 		glyph.custom_minimum_size = Vector2(18, 18)
 		glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		glyph.add_theme_font_override("font", slice.font)
-		glyph.add_theme_font_size_override("font_size", 15)
+		glyph.add_theme_font_size_override("font_size", roundi(15 * entry.size))
 		glyph.add_theme_color_override("font_color", entry.fg)
 		var cell := StyleBoxFlat.new()
 		cell.bg_color = entry.bg
+		# A wall's sample: its edge line along its east side, as on a wall west of a room.
+		if entry.edge != null:
+			cell.border_color = entry.edge
+			cell.border_width_right = 2
 		glyph.add_theme_stylebox_override("normal", cell)
+		if entry.disc or entry.hatch:
+			glyph.clip_contents = true
+			glyph.draw.connect(_draw_legend_sample.bind(glyph, entry))
 		var label := Label.new()
 		label.text = entry.name
 		label.add_theme_font_size_override("font_size", 13)
@@ -1964,6 +1971,18 @@ func _build_map_legend() -> void:
 		row.add_child(label)
 		rows.add_child(row)
 	$HUD.add_child(map_legend)
+
+
+## A legend sample the map draws with no character (_build_map_legend): a dwarf's disc in its
+## colour (TerrierSlice.draw_dwarf, the cell too small for his face, as on the map), or the
+## unknown's hatch (one pixel every 6, as TerrierSlice's edge shader draws it).
+func _draw_legend_sample(glyph: Label, entry: Dictionary) -> void:
+	var size := glyph.size
+	if entry.disc:
+		TerrierSlice.draw_dwarf(glyph.get_canvas_item(), size / 2.0, size.y * 0.8, entry.fg, false)
+	if entry.hatch:
+		for k in range(-int(size.y), int(size.x), 6):
+			glyph.draw_line(Vector2(k, size.y), Vector2(k + size.y, 0), TerrierSlice.unknown_hatch(), 1.0)
 
 
 ## The pause's marks, a state of the game, not a warning, nothing to click: the label (pause_mark),

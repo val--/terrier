@@ -29,57 +29,75 @@ pub const CELL_PX: usize = 8;
 /// sRGB colour, 8 bits a channel.
 pub type Rgb = [u8; 3];
 
+// The map's look: rooms lit, the ground dark. A floor a dwarf walks on is a clear mid-tone tinted
+// by its material; solid ground (a wall cut by the level or the mass round it) is a dark fill of
+// its material, and a wall's sides facing open space on the level carry a thin bright line
+// (`paint`'s `Painted::edges`, drawn by `view2d`), as the 3D cut rims its floors. The floors are
+// as dark as a mid-tone can be (relative luminance about 0.17, `the_palette_keeps_its_contrasts`)
+// so every dwarf's colour reads on them at a WCAG contrast of 3 or more and the dark fill still
+// reads under them at 3 or more.
+
 const UNKNOWN_BG: Rgb = [0, 0, 0];
-const OPEN_BG: Rgb = [16, 16, 16];
-/// Outside the world, round the map (`view2d`): a mid slate grey, lighter than every background
-/// the map draws but the orders' orange, so the world's edge reads as an edge against the rock's
-/// fill, the unknown's black and the lower ground's near-black alike.
-pub const OUTSIDE: Rgb = [96, 104, 118];
-const ROCK: Rgb = [140, 140, 150];
-const ROCK_WALL_BG: Rgb = [38, 38, 44];
-const DIRT: Rgb = [140, 114, 90];
-const DIRT_WALL_BG: Rgb = [40, 33, 27];
-const GRASS: Rgb = [92, 160, 70];
-const TREE: Rgb = [40, 215, 70];
+/// The unknown's thin hatch over its black (`Painted::hatch`): a dark slate, so the unknown never
+/// reads as the solid ground's dark fill nor as outside the world.
+pub const UNKNOWN_HATCH: Rgb = [34, 38, 50];
+/// Outside the world, round the map (`view2d`): a slate blue, apart from the solid ground's dark
+/// fill, the unknown's black and the floors' mid-tones, so the world's edge reads as an edge
+/// against all of them.
+pub const OUTSIDE: Rgb = [62, 74, 104];
+/// The floors' fills (`floor_fill`), by material: grey-blue rock, warm dirt, green grass, all of
+/// one brightness.
+const ROCK_FLOOR: Rgb = [108, 114, 123];
+const DIRT_FLOOR: Rgb = [133, 109, 87];
+const GRASS_FLOOR: Rgb = [74, 124, 56];
+/// Solid ground's dark fill (`mass`), by material: rock and dirt still apart by hue.
+const ROCK_MASS: Rgb = [28, 31, 36];
+const DIRT_MASS: Rgb = [38, 30, 22];
+/// A wall's edge line (`edge_line`): pale for rock, tan for dirt (a grass block cut by the level is
+/// dirt).
+const ROCK_LINE: Rgb = [230, 233, 238];
+const DIRT_LINE: Rgb = [226, 184, 138];
+/// A tree: `♣`, a light green that reads on the grass floor and over lower ground.
+const TREE: Rgb = [150, 240, 140];
 /// A tree's trunk on the levels above its base (`Thing::Trunk`): `○`, a ring as a trunk seen from
-/// above (the font's `O` reads as a zero), in a bark brown, apart from
-/// the logs' warmer, lighter brown `=`, the dirt's greyer one and the orders' orange.
-const TRUNK: Rgb = [176, 112, 58];
-/// A tree's crown (`Thing::Leaves`): `♧`, an outline, so lighter than the `♣`, over the cells
-/// around the trunk on its top levels (`World::crown`) at the crown's edge (`CROWN_EDGE`), in a
-/// shaded green: dimmer than every sign of the level's own (its floors, walls, trunks, items), so
-/// a grove recedes behind them, yet over the lower ground it covers.
-const LEAVES: Rgb = [60, 125, 78];
+/// above (the font's `O` reads as a zero), in a light bark brown, apart from the logs' paler wood
+/// `=`, the dirt's greyer brown and the orders' orange.
+const TRUNK: Rgb = [214, 150, 90];
+/// A tree's crown (`Thing::Leaves`): `♧`, an outline, over the cells around the trunk on its top
+/// levels (`World::crown`) at the crown's edge (`CROWN_EDGE`), in a shaded green: dimmer than the
+/// level's own signs (trees, trunks, items), so a grove recedes behind them, yet over the lower
+/// ground it covers.
+const LEAVES: Rgb = [110, 170, 118];
 const BOULDER: Rgb = [222, 222, 216];
-/// A loose stone: a quiet grey, dimmer than the boulder.
-const STONE: Rgb = [168, 165, 158];
-/// A log: a warm wood brown, its own sign (`=`, a log lying), apart from the stone's grey `▪`,
-/// the dirt's greyer brown and the orders' orange fill.
-const LOG: Rgb = [214, 146, 80];
+/// A loose stone: a quiet grey a little lighter than the floors, drawn small (`view2d`): it does
+/// not outshine the rooms it lies in.
+const STONE: Rgb = [179, 180, 176];
+/// A log: a pale wood (`=`, a log lying), apart from the stone's grey `▪`, the dirt's greyer brown
+/// and the orders' orange.
+const LOG: Rgb = [250, 200, 140];
 /// A ration: `%`, food as Dwarf Fortress draws it, in a pale crust pink, apart from the stone's
-/// grey, the log's brown, the orders' orange and the hover's yellow.
-const RATION: Rgb = [236, 180, 168];
-/// A sleeping dwarf's small `z` beside his glyph (`view2d`): a pale night blue, apart from the
+/// grey, the log's wood, the orders' orange, the hover's yellow and the pink dwarf.
+const RATION: Rgb = [244, 214, 200];
+/// What lies stacked in a stockpile cell: its sign this much of the way to white, and drawn
+/// larger (`view2d`), so a stack reads stronger than a loose item.
+const STACK_LIFT: f32 = 0.6;
+/// A sleeping dwarf's small `z` beside his disc (`view2d`): a pale night blue, apart from the
 /// hover's yellow and the orders' orange.
 pub const SLEEP_Z: Rgb = [200, 214, 255];
-/// How much brighter than the floor a wall's and a ramp's glyph are.
-const WALL_LIFT: f32 = 1.15;
-const RAMP_LIFT: f32 = 1.08;
-/// A ladder's fill on the map, under its `↓ ↕ ↑`: a grey-blue, apart from the floors' material
-/// tints, the orders' orange and the stockpile's mauve.
-pub const LADDER_BG: Rgb = [50, 62, 88];
+/// A ramp's sign on its floor's fill (`ramp_ink`): the fill this much as bright, dark ink.
+const RAMP_INK: f32 = 0.22;
+/// A ladder's fill on the map, under its `↓ ↕ ↑`: a saturated blue, apart from the floors'
+/// material tints, the orders' orange and the stockpile's purple.
+pub const LADDER_BG: Rgb = [47, 95, 184];
 /// A ladder's sign on its fill.
-const LADDER_FG: Rgb = [196, 212, 240];
-/// A ramp down is seen over whole hillsides, so it is only a little brighter than the floor.
-const RAMP_DOWN_LIFT: f32 = 1.03;
-/// The floor a dwarf walks on at this level (and a ramp on or just under it) gets a faint fill
-/// in its material's colour: this share of it.
-const FLOOR_FILL: f32 = 0.22;
-/// Lower ground (2 or more levels down) has no fill and a dim glyph: a big first step, then
-/// `GROUND_STEP` times less per level, never below `GROUND_MIN` (still visible on near-black).
-const GROUND_FIRST: f32 = 0.45;
-const GROUND_STEP: f32 = 0.8;
-const GROUND_MIN: f32 = 0.2;
+const LADDER_FG: Rgb = [255, 255, 255];
+/// Lower ground (2 or more levels down) is its floor's fill darker the deeper: a big first step,
+/// then `LOWER_STEP` times less per level, never below `LOWER_MIN` of it (still apart from the
+/// solid ground's fill), with its floor's sign (`.`, `,`) as dots `LOWER_SIGN` times its fill.
+const LOWER_FIRST: f32 = 0.62;
+const LOWER_STEP: f32 = 0.85;
+const LOWER_MIN: f32 = 0.5;
+const LOWER_SIGN: f32 = 1.6;
 /// Something standing below the viewed level: its share of full brightness one level down, the
 /// step per further level and the floor. Dwarves dim less, so they can still be found.
 const THING_FIRST: f32 = 0.6;
@@ -87,57 +105,53 @@ const THING_STEP: f32 = 0.1;
 const THING_MIN: f32 = 0.3;
 const DWARF_FIRST: f32 = 0.7;
 const DWARF_MIN: f32 = 0.5;
-/// A stockpile cell's fill: a mauve, apart from the floors' fills, the orders' orange and the
-/// dwarves' colours; lighter than the floors' fills, so an empty zone shows, still a background.
-const STOCKPILE_BG: Rgb = [94, 60, 110];
-/// The stockpile tool's drag on the map, (fill, outline): laying out, the zone's mauve and a light
+/// A stockpile cell's fill: a purple, apart from the floors' fills, the orders' orange and the
+/// dwarves' colours; as bright as a floor, so an empty zone shows by its hue.
+const STOCKPILE_BG: Rgb = [149, 88, 196];
+/// The stockpile tool's drag on the map, (fill, outline): laying out, the zone's purple and a light
 /// mauve edge; taking out (a drag from a stockpile cell), a dark veil and a grey mauve edge.
 pub const AREA_ADD: [Rgb; 2] = [STOCKPILE_BG, [214, 160, 240]];
 pub const AREA_REMOVE: [Rgb; 2] = [[8, 6, 10], [150, 132, 158]];
 /// A dig tool's drag on the map: the queued orders' orange and a light orange edge.
 pub const AREA_ORDER: [Rgb; 2] = [ORDER_BG, [255, 196, 120]];
-/// A wall with dug-out space just over it, under cover (`open_above`): its dark tint this much
-/// lighter, faint, so a tunnel or stair one level up shows through from below.
+/// Solid ground with dug-out space just over it, under cover (`open_above`): its dark fill this
+/// much lighter, faint, so a tunnel or stair one level up shows through from below.
 const OPEN_ABOVE_LIFT: f32 = 1.6;
-/// Solid ground with no open space beside it (`Cell::buried`): its wall's dark tint this much
-/// lighter, with no sign, so the mass of the ground is lighter than what is dug in it (its floors'
-/// faint fills) and the dug rooms and corridors read as holes in it, ringed by their walls' `#`.
-const BURIED_LIFT: f32 = 1.5;
-/// Solid ground with no open space beside it but dug-out space just over it, under cover
-/// (`Cell::buried` and `open_above`: a room or tunnel one level up): its fill this much lighter
-/// again, so the outline of what lies just above can be made out, still a fill with no sign, darker
-/// than every wall's `#`.
-const BURIED_OPEN_ABOVE_LIFT: f32 = 1.3;
 /// How many levels up or down the map still hints at a queued order off the shown level
-/// (`off_level_orders`, `off_level_tint`): the level just above and the one just below, so a dig
-/// planned further off never covers the shown level's own signs.
+/// (`off_level_orders`): the level just above and the one just below, so a dig planned further
+/// off never covers the shown level's own signs.
 pub const ORDER_REACH: i32 = 1;
-/// An order on the level just above or below (`off_level_tint`): this share of the orders' orange
-/// over the cell's own fill, its sign kept on top; well under the plain orange of an order on the
-/// shown level, yet seen on the ground's fill, a floor and the grass alike.
-const OFF_LEVEL_TINT: f32 = 0.5;
+/// An order on the level just above or below (`off_level_orders`): diagonal stripes of the
+/// orders' orange over the cell (`view2d`), covering this share of it, its edge lines and what
+/// stands there drawn over them: orange at a glance, weaker than the plain orange of an order on
+/// the shown level, and the ground under it still seen between them.
+pub const OFF_LEVEL_STRIPES: f32 = 0.5;
 /// A stack's count: a digit this much brighter than the items' sign (so dimmed with it below
 /// the level), on a near-black plate that reads over the sign and over any fill.
 const COUNT_LIFT: f32 = 1.4;
-const COUNT_PLATE: Rgb = [12, 10, 14];
+const COUNT_PLATE: Rgb = [16, 17, 20];
 /// Queued orders: the only orange on the map.
-const ORDER_BG: Rgb = [205, 100, 20];
+pub const ORDER_BG: Rgb = [236, 122, 28];
 const ORDER_FG: Rgb = [24, 10, 0];
 /// A target a dwarf has taken (`taken`) blinks between its colours and this share of their
 /// brightness (`blink`), in both looks; its rhythm is `lively::BLINK_PERIOD` and
 /// `BLINK_PLAIN_PERIOD`.
 const TAKEN_DIM: f32 = 0.45;
-/// One bright colour per dwarf, by index, repeating past the last: apart from each other and from
-/// every other colour that means something, on the map and on the 3D view's grass (his ring):
-/// no yellow (hover, selection), orange or red (orders), white or cream (signs, boulders, the old
-/// ring), green (grass, trees) or brown (dirt, trunks, logs).
+/// A dwarf's disc (`view2d`): its dark ring and face.
+pub const DWARF_RING: Rgb = [14, 15, 18];
+/// One colour per dwarf, by index, repeating past the last, on the map (his disc) and in the 3D
+/// view (his ring, his see-through): apart from each other and from every other colour that means
+/// something: no yellow (hover, selection), orange or red (orders), white (signs, boulders), green
+/// (grass, trees) or brown (dirt, trunks, logs). Each reaches a WCAG contrast of 3 or more against
+/// every floor (`the_palette_keeps_its_contrasts`), so the floors' mid-tone leaves them light:
+/// the blues, violets and pinks pale, cyan and aquamarine saturated.
 const DWARVES: [Rgb; 6] = [
-    [70, 200, 255],  // cyan
-    [255, 90, 240],  // magenta
-    [100, 130, 255], // blue
-    [60, 250, 200],  // aquamarine
-    [175, 120, 255], // violet
-    [255, 150, 200], // pink
+    [74, 225, 255],  // cyan
+    [255, 180, 246], // magenta
+    [180, 208, 255], // blue
+    [60, 245, 200],  // aquamarine
+    [224, 196, 255], // violet
+    [255, 188, 210], // pink
 ];
 
 /// The block a cell shows: its material, how many levels below the shown level it is (0 a wall
@@ -183,11 +197,12 @@ pub struct Cell {
     pub open_above: bool,
     /// The cell's wall is solid ground with no open space beside it (`paint`), outside the world
     /// counting as full. In a world that hides nothing (the default), beside it on the level: the
-    /// 8 blocks round it on the level are full cubes, whatever lies over or under it, so only the
-    /// walls of what is open on the level keep their `#`. In a world with hidden caverns, beside
-    /// it in any direction: its block and the 26 around it are full cubes, so every known wall
-    /// keeps its `#` (the colony knows a wall only next to open space it has seen) but those an
-    /// order's first swing made known, and the legend lists the unknown in place of the fill.
+    /// 8 blocks round it on the level are full cubes, whatever lies over or under it. In a world
+    /// with hidden caverns, beside it in any direction: its block and the 26 around it are full
+    /// cubes (the colony knows a wall only next to open space it has seen, so only blocks an
+    /// order's first swing made known are), and the legend lists the unknown in place of it. A
+    /// wall and a buried wall look the same, the dark fill: only a wall can have edge lines
+    /// (`Painted::edges`), and the legend names the fill after the buried one.
     pub buried: bool,
 }
 
@@ -197,6 +212,40 @@ pub struct Glyph {
     pub ch: char,
     pub fg: Rgb,
     pub bg: Rgb,
+}
+
+/// A wall's sides and corners facing open space on the shown level (`paint`), one bit each:
+/// north (z - 1), east (x + 1), south, west, then the corners north-east, south-east, south-west
+/// and north-west (a corner's bit: the diagonal cell is open).
+pub const EDGE_N: u8 = 1;
+pub const EDGE_E: u8 = 2;
+pub const EDGE_S: u8 = 4;
+pub const EDGE_W: u8 = 8;
+pub const EDGE_NE: u8 = 16;
+pub const EDGE_SE: u8 = 32;
+pub const EDGE_SW: u8 = 64;
+pub const EDGE_NW: u8 = 128;
+/// Each `EDGE_*` bit with the neighbour it stands for, (bit, dx, dz).
+pub const EDGES: [(u8, i32, i32); 8] = [
+    (EDGE_N, 0, -1),
+    (EDGE_E, 1, 0),
+    (EDGE_S, 0, 1),
+    (EDGE_W, -1, 0),
+    (EDGE_NE, 1, -1),
+    (EDGE_SE, 1, 1),
+    (EDGE_SW, -1, 1),
+    (EDGE_NW, -1, -1),
+];
+
+/// A cell of the terrain layer as `paint` paints it: its glyph, and over it, its wall's edge
+/// lines (`edges`, `EDGE_*` bits, in `line`, `view2d` drawing them a few pixels wide at any zoom),
+/// or the unknown's hatch (`hatch`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Painted {
+    pub glyph: Glyph,
+    pub edges: u8,
+    pub line: Rgb,
+    pub hatch: bool,
 }
 
 /// The glyph table: the one place that decides how a cell looks.
@@ -213,22 +262,6 @@ pub fn glyph(cell: Cell) -> Glyph {
     };
     let wall =
         ground.depth == 0 && !ground.ramp && ground.ladder.is_none() && cell.preview.is_none();
-    // Solid ground with no open space beside it: a flat fill, no sign (`BURIED_LIFT`; the colony
-    // knows it all when the world hides nothing), a little lighter under dug-out space just over
-    // it (`BURIED_OPEN_ABOVE_LIFT`).
-    if wall && cell.buried && !cell.order && !cell.stockpile && cell.thing.is_none() {
-        let lift = if cell.open_above {
-            BURIED_LIFT * BURIED_OPEN_ABOVE_LIFT
-        } else {
-            BURIED_LIFT
-        };
-        let bg = scale(wall_bg(ground.kind), lift);
-        return Glyph {
-            ch: ' ',
-            fg: bg,
-            bg,
-        };
-    }
     let bg = if cell.order {
         ORDER_BG
     } else if cell.stockpile {
@@ -236,13 +269,17 @@ pub fn glyph(cell: Cell) -> Glyph {
     } else if ladder_sign(ground).is_some() && cell.preview.is_none() {
         LADDER_BG
     } else if wall && cell.open_above {
-        scale(wall_bg(ground.kind), OPEN_ABOVE_LIFT)
+        scale(mass(ground.kind), OPEN_ABOVE_LIFT)
     } else if wall {
-        wall_bg(ground.kind)
-    } else if walkable(ground) && cell.preview.is_none() {
-        scale(material(ground), FLOOR_FILL)
+        mass(ground.kind)
+    } else if cell.preview.is_some() {
+        // A ramp to be: walked on, the floor's fill.
+        ground_fill(Ground {
+            ramp: true,
+            ..ground
+        })
     } else {
-        OPEN_BG
+        ground_fill(ground)
     };
     // Levels below the viewed one a thing stands: 0 on the level, even over a ramp's cell.
     let below = (ground.depth - i32::from(!ground.ramp)).max(0);
@@ -271,8 +308,8 @@ pub fn glyph(cell: Cell) -> Glyph {
                     ('♧', scale(LEAVES, thing_share(k, THING_FIRST, THING_MIN)))
                 }
                 Some(Thing::Item(kind)) => item_sign(kind, below),
-                // An order on the block hides its own sign (a wall's `#`, a floor's): the cell
-                // reads as the order alone, the same on a known block as on an unknown one.
+                // An order on the block hides its own sign (a ramp's, a floor's): the cell reads
+                // as the order alone, the same on a known block as on an unknown one.
                 _ if cell.order => (' ', ORDER_FG),
                 _ if ladder_sign(ground).is_some() => (ground_char(ground), LADDER_FG),
                 _ => (ground_char(ground), ground_color(ground)),
@@ -331,17 +368,6 @@ pub fn off_level_orders(
         }
     }
     off
-}
-
-/// The fill `bg` of a cell over which an order is given from the level just above or below
-/// (`off_level_orders`): tinted with the orders' orange (`OFF_LEVEL_TINT`), no number, no frame.
-/// The map draws it under the cell's sign, so the ground's own sign and what stands there stay
-/// readable; the hover names the order and its level (`off_level_text`).
-pub fn off_level_tint(bg: Rgb) -> Rgb {
-    std::array::from_fn(|i| {
-        let (a, b) = (f32::from(bg[i]), f32::from(ORDER_BG[i]));
-        (a + (b - a) * OFF_LEVEL_TINT).round() as u8
-    })
 }
 
 /// The hover's words for an order of `kind` given `offset` levels off the shown one
@@ -462,17 +488,18 @@ pub fn dwarf_color(index: usize) -> Rgb {
 /// An item's sign and colour, `below` levels under the viewed one: lying on the ground, or small
 /// at the side of the dwarf carrying it.
 pub fn item_sign(kind: ItemKind, below: i32) -> (char, Rgb) {
-    match kind {
-        ItemKind::Stone => (
-            '▪',
-            scale(STONE, thing_share(below, THING_FIRST, THING_MIN)),
-        ),
-        ItemKind::Log => ('=', scale(LOG, thing_share(below, THING_FIRST, THING_MIN))),
-        ItemKind::Ration => (
-            '%',
-            scale(RATION, thing_share(below, THING_FIRST, THING_MIN)),
-        ),
-    }
+    let (ch, base) = match kind {
+        ItemKind::Stone => ('▪', STONE),
+        ItemKind::Log => ('=', LOG),
+        ItemKind::Ration => ('%', RATION),
+    };
+    (ch, scale(base, thing_share(below, THING_FIRST, THING_MIN)))
+}
+
+/// The colour of a stack's sign in a stockpile cell, from its loose sign colour `sign`: lighter
+/// (`STACK_LIFT`), so a stack reads stronger than a loose item.
+pub fn stack_color(sign: Rgb) -> Rgb {
+    sign.map(|v| (f32::from(v) + (255.0 - f32::from(v)) * STACK_LIFT).round() as u8)
 }
 
 /// A stack's count colours, (digit, plate), from its items' sign colour `sign`.
@@ -517,60 +544,79 @@ fn ladder_sign(g: Ground) -> Option<char> {
     }
 }
 
-/// `#` a wall, `▲` a ramp on the level, `▼` a ramp one level down, `.` or `,` (grass) the floor,
-/// the same floor sign for ground further down (its colour says how far).
+/// `▲` a ramp on the level, `▼` a ramp one level down, nothing on a wall or the floor (their
+/// fills say it), `.` or `,` (grass) on ground further down: dots over its darker fill, a drop.
 fn ground_char(g: Ground) -> char {
     if let Some(sign) = ladder_sign(g) {
         return sign;
     }
     match (g.depth, g.ramp) {
-        (0, false) => '#',
+        (0, false) => ' ',
         (0, true) => '▲',
         (1, true) => '▼',
+        (1, false) => ' ',
         (_, _) if g.kind == BlockKind::Grass => ',',
         _ => '.',
     }
 }
 
-/// The material's colour, darker for each level of a drop; a ramp a little brighter than the
-/// floor, a wall brighter still (on its dark tint, the loudest ground). A grass block cut by the
-/// level is a dirt wall.
+/// The sign's colour on the ground `g` (no ladder, thing nor order): a ramp's dark ink on its
+/// floor's fill (`RAMP_INK`), lower ground's dots lighter than its fill (`LOWER_SIGN`); a cell
+/// with no sign, its fill.
 fn ground_color(g: Ground) -> Rgb {
-    let base = material(g);
-    let k = match (g.depth, g.ramp) {
-        (0, false) => WALL_LIFT,
-        (0, true) => RAMP_LIFT,
-        (1, true) => RAMP_DOWN_LIFT,
-        _ => 1.0,
-    };
-    scale(base, k * ground_share(g.depth))
+    match (g.depth, g.ramp) {
+        (0, true) | (1, true) => scale(floor_fill(g), RAMP_INK),
+        (d, _) if d >= 2 => scale(floor_fill(g), lower_share(d) * LOWER_SIGN),
+        (0, false) => mass(g.kind),
+        _ => floor_fill(g),
+    }
 }
 
-/// The material's full colour. A grass block cut by the level is dirt.
-fn material(g: Ground) -> Rgb {
+/// The fill of open ground a cell shows: the floor's (`floor_fill`) where a dwarf walks at this
+/// level (the floor one level down, a ramp or a ladder on the level or one level down), darker
+/// the deeper below that (`lower_share`).
+fn ground_fill(g: Ground) -> Rgb {
+    scale(
+        floor_fill(g),
+        if walkable(g) {
+            1.0
+        } else {
+            lower_share(g.depth)
+        },
+    )
+}
+
+/// A floor's fill, by its material. A grass block cut by the level is dirt.
+fn floor_fill(g: Ground) -> Rgb {
     match g.kind {
-        BlockKind::Rock => ROCK,
-        BlockKind::Grass if g.depth > 0 || g.ramp => GRASS,
-        BlockKind::Grass | BlockKind::Dirt => DIRT,
+        BlockKind::Rock => ROCK_FLOOR,
+        BlockKind::Grass if g.depth > 0 || g.ramp => GRASS_FLOOR,
+        BlockKind::Grass | BlockKind::Dirt => DIRT_FLOOR,
         BlockKind::Air => unreachable!("air is never the ground a cell shows"),
     }
 }
 
-/// Full colour on the level and one level down, then `GROUND_FIRST` two levels down and
-/// `GROUND_STEP` times less per level after, down to `GROUND_MIN`: 0.45, 0.36, 0.29, 0.23, 0.20.
-fn ground_share(depth: i32) -> f32 {
-    if depth <= 1 {
-        1.0
+/// Lower ground's share of its floor's fill, `depth` levels down (2 or more): `LOWER_FIRST`, then
+/// `LOWER_STEP` times less per level, down to `LOWER_MIN`: 0.62, 0.53, 0.50.
+fn lower_share(depth: i32) -> f32 {
+    (LOWER_FIRST * LOWER_STEP.powi(depth - 2)).max(LOWER_MIN)
+}
+
+/// Solid ground's dark fill, by its material (a grass block is dirt).
+fn mass(kind: BlockKind) -> Rgb {
+    if kind == BlockKind::Rock {
+        ROCK_MASS
     } else {
-        (GROUND_FIRST * GROUND_STEP.powi(depth - 2)).max(GROUND_MIN)
+        DIRT_MASS
     }
 }
 
-fn wall_bg(kind: BlockKind) -> Rgb {
+/// A wall's edge line, by its material (a grass block is dirt).
+pub fn edge_line(kind: BlockKind) -> Rgb {
     if kind == BlockKind::Rock {
-        ROCK_WALL_BG
+        ROCK_LINE
     } else {
-        DIRT_WALL_BG
+        DIRT_LINE
     }
 }
 
@@ -642,18 +688,39 @@ pub fn visible_depth(world: &World, level: i32, p: Pos) -> Option<i32> {
     (p.y <= level && seen_block(world, level, p.x, p.z) == Some(ground)).then_some(level - p.y)
 }
 
-/// The one dwarf each map cell shows (one `☺` a cell), among the dwarves seen on the level, each
-/// given as (index, cell, digging) in index order: the one digging, else the lowest index. A map
-/// cell is a column (x, z). `(dwarf index, cell)`, by column.
-pub fn shown_dwarves(seen: impl IntoIterator<Item = (usize, Pos, bool)>) -> Vec<(usize, Pos)> {
-    let mut shown: BTreeMap<(i32, i32), (usize, Pos, bool)> = BTreeMap::new();
+/// The dwarves each map cell shows, among those seen on the level, each given as (index, cell,
+/// digging) in index order: all of them, the one digging first (his cell is the one given), then
+/// by index. A map cell is a column (x, z). `(cell, dwarf indices)`, by column.
+pub fn shown_dwarves(seen: impl IntoIterator<Item = (usize, Pos, bool)>) -> Vec<(Pos, Vec<usize>)> {
+    let mut shown: BTreeMap<(i32, i32), (Pos, Vec<usize>, bool)> = BTreeMap::new();
     for (i, p, digging) in seen {
-        let slot = shown.entry((p.x, p.z)).or_insert((i, p, digging));
+        let slot = shown.entry((p.x, p.z)).or_insert((p, Vec::new(), false));
         if digging && !slot.2 {
-            *slot = (i, p, digging);
+            (slot.0, slot.2) = (p, true);
+            slot.1.insert(0, i);
+        } else {
+            slot.1.push(i);
         }
     }
-    shown.into_values().map(|(i, p, _)| (i, p)).collect()
+    shown.into_values().map(|(p, here, _)| (p, here)).collect()
+}
+
+/// Where the discs of `n` dwarves sharing a cell sit (`view2d`, the plain look): each one's centre
+/// (cells from the cell's centre, x then z) and size (of a lone dwarf's disc). One alone, centred;
+/// two side by side; three or four in the cell's quarters; past four, the first four only.
+pub fn shared_spots(n: usize) -> Vec<([f32; 2], f32)> {
+    match n {
+        0 | 1 => vec![([0.0, 0.0], 1.0)],
+        2 => vec![
+            ([-SHARE_OFFSET, 0.0], SHARE_SIZE),
+            ([SHARE_OFFSET, 0.0], SHARE_SIZE),
+        ],
+        _ => [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]]
+            .into_iter()
+            .take(n)
+            .map(|[x, z]| ([x * SHARE_OFFSET, z * SHARE_OFFSET], SHARE_SIZE))
+            .collect(),
+    }
 }
 
 /// The items the map shows on `level`, by column (x, z): the first kind lying in the one cell
@@ -682,11 +749,12 @@ pub fn on_level(level: i32, stockpile: impl IntoIterator<Item = Pos>) -> BTreeSe
         .collect()
 }
 
-/// The glyph of every cell of `area` (a tile of the map, or all of it) on `level` with what does
-/// not move (blocks, trees, boulders and the stockpile's cells), row by row: x to the right, z
-/// downward. Orders, items, dwarves and the hover are drawn over it. A cell's glyph is the same
-/// whatever area it is painted in. `hidden`: the world hides something from the colony (hidden
-/// caverns, `TerrierSim.caverns`), which `Cell::buried` reads.
+/// Every cell of `area` (a tile of the map, or all of it) on `level` with what does not move
+/// (blocks, trees, boulders and the stockpile's cells), row by row: x to the right, z downward:
+/// its glyph and its edge lines or hatch (`Painted`). Orders, items, dwarves and the hover are
+/// drawn over it. A cell is painted the same whatever area it is painted in. `hidden`: the world
+/// hides something from the colony (hidden caverns, `TerrierSim.caverns`), which `Cell::buried`
+/// reads.
 pub fn paint(
     world: &World,
     known: &Known,
@@ -694,13 +762,11 @@ pub fn paint(
     level: i32,
     stockpile: impl IntoIterator<Item = Pos>,
     area: Area,
-) -> Vec<Glyph> {
+) -> Vec<Painted> {
     let size = world.size();
     // `Cell::buried`, one lookup a column (three with `hidden`): the columns of the area and one
     // round it with an open block on the level (or one level up or down); a wall is buried when
-    // none of the 9 columns round it has one (outside the world: none). Its 8 neighbours, not 4:
-    // the cell diagonal to a room's corner keeps its `#`, so outlines close round corners and
-    // follow a diagonal corridor without gaps.
+    // none of the 9 columns round it has one (outside the world: none).
     let around = area.grown(1, Area::whole(size));
     let reach = i32::from(hidden);
     let open: Vec<bool> = (around.columns())
@@ -711,24 +777,57 @@ pub fn paint(
             })
         })
         .collect();
-    let open_at = |x: i32, z: i32| {
-        around.contains(x, z) && open[((z - around.z0) * around.width() + x - around.x0) as usize]
-    };
+    let on_around = |x: i32, z: i32| ((z - around.z0) * around.width() + x - around.x0) as usize;
+    let open_at = |x: i32, z: i32| around.contains(x, z) && open[on_around(x, z)];
     let buried_at = |x: i32, z: i32| (-1..=1).all(|dz| (-1..=1).all(|dx| !open_at(x + dx, z + dz)));
+    // The ground of the area's columns. A wall's side faces open space where the cell beside it
+    // shows known ground that is not a wall (a floor, a drop, a ramp, a ladder), on the level;
+    // never the unknown nor outside the world. Beside the area, a full block on the level is a
+    // wall or unknown either way: only the others need their ground (most of a level underground
+    // is full, so a tile's border costs little).
+    let at = |x: i32, z: i32| ((z - area.z0) * area.width() + x - area.x0) as usize;
+    let grounds: Vec<Option<Ground>> = (area.columns())
+        .map(|(x, z)| ground(world, known, level, x, z))
+        .collect();
+    let is_wall = |g: Ground| g.depth == 0 && !g.ramp && g.ladder.is_none();
+    let faces_open = |x: i32, z: i32| {
+        let shows = if area.contains(x, z) {
+            grounds[at(x, z)]
+        } else {
+            let p = Pos::new(x, level, z);
+            if !world.in_bounds(p) || world.is_full(p) {
+                return false;
+            }
+            ground(world, known, level, x, z)
+        };
+        shows.is_some_and(|g| !is_wall(g))
+    };
+    let mut edges: Vec<(u8, Rgb)> =
+        Vec::with_capacity((area.width() * (area.z1 - area.z0)) as usize);
     let mut cells: Vec<Cell> = area
         .columns()
         .map(|(x, z)| {
-            let ground = ground(world, known, level, x, z);
-            let wall = ground.is_some_and(|g| g.depth == 0 && !g.ramp && g.ladder.is_none());
+            let ground = grounds[at(x, z)];
+            let wall = ground.is_some_and(is_wall);
+            let buried = wall && buried_at(x, z);
+            let mut mask = 0;
+            // A buried wall has nothing open on the level round it: no line, nothing to look up.
+            if wall && !buried {
+                for (bit, dx, dz) in EDGES {
+                    if faces_open(x + dx, z + dz) {
+                        mask |= bit;
+                    }
+                }
+            }
+            edges.push((mask, ground.map_or([0; 3], |g| edge_line(g.kind))));
             Cell {
                 ground,
                 open_above: wall && open_above(world, known, level, x, z),
-                buried: wall && buried_at(x, z),
+                buried,
                 ..Cell::default()
             }
         })
         .collect();
-    let at = |x: i32, z: i32| ((z - area.z0) * area.width() + x - area.x0) as usize;
     for (x, z) in on_level(level, stockpile) {
         if area.contains(x, z) {
             cells[at(x, z)].stockpile = true;
@@ -809,7 +908,16 @@ pub fn paint(
             _ => {}
         }
     }
-    cells.into_iter().map(glyph).collect()
+    cells
+        .into_iter()
+        .zip(edges)
+        .map(|(cell, (edges, line))| Painted {
+            glyph: glyph(cell),
+            edges,
+            line: if edges == 0 { [0; 3] } else { line },
+            hatch: cell.ground.is_none(),
+        })
+        .collect()
 }
 
 /// The neighbours a crown cell is checked against (`paint`): it shows its leaves only when one of
@@ -828,11 +936,35 @@ pub fn tree_sign(base: Pos, level: i32) -> Thing {
     }
 }
 
+/// A loose item's sign (`view2d`, the legend): this share of a cell's size, quiet; a stack in a
+/// stockpile cell's, larger (and lighter, `stack_color`).
+pub const LOOSE_SIZE: f32 = 0.62;
+pub const STACK_SIZE: f32 = 0.86;
+/// A dwarf's disc (`view2d`): its diameter, in cells, on the shown level.
+pub const DISC_SIZE: f32 = 0.8;
+/// Dwarves sharing a cell (`shared_spots`): each disc this much of a lone one, its centre this far
+/// (cells) from the cell's, so two touch without overlapping (the lively look's `SHARE_SHRINK`).
+const SHARE_SIZE: f32 = 0.6;
+const SHARE_OFFSET: f32 = 0.25;
+
+/// A row of the map legend: its sample cell as the map draws it (`glyph`; along one side the edge
+/// line `edge` of a wall facing open space; a dwarf's disc in `glyph.fg` for `disc`; the
+/// unknown's hatch; its sign drawn at `size` of the cell) and its name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LegendRow {
+    pub glyph: Glyph,
+    pub name: &'static str,
+    pub edge: Option<Rgb>,
+    pub disc: bool,
+    pub hatch: bool,
+    pub size: f32,
+}
+
 /// The map legend: each sign with its name, drawn by the glyph table. A world that hides something
 /// (`hidden`: a world with caverns) lists the unknown in place of the buried wall, which it shows
 /// only for a block an order's first swing made known (`Cell::buried`), until the dig opens it: the
 /// legend keeps one height, the one the map-first layout makes room for.
-pub fn legend(hidden: bool) -> Vec<(Glyph, &'static str)> {
+pub fn legend(hidden: bool) -> Vec<LegendRow> {
     let at = |kind, depth, ramp| {
         Some(Ground {
             kind,
@@ -852,138 +984,232 @@ pub fn legend(hidden: bool) -> Vec<(Glyph, &'static str)> {
         ramp: false,
         ladder: Some(true),
     });
-    [
-        (cell(at(BlockKind::Rock, 0, false), None), "rock wall"),
-        (cell(at(BlockKind::Dirt, 0, false), None), "dirt wall"),
+    let row = |c: Cell, name| LegendRow {
+        glyph: glyph(c),
+        name,
+        edge: None,
+        disc: false,
+        hatch: c.ground.is_none() && !c.order,
+        size: 1.0,
+    };
+    let lined = |kind| LegendRow {
+        edge: Some(edge_line(kind)),
+        ..row(cell(at(kind, 0, false), None), "")
+    };
+    let loose = |r: LegendRow| LegendRow {
+        size: LOOSE_SIZE,
+        ..r
+    };
+    let stone = |kind| Some(Thing::Item(kind));
+    let rows = [
         (
-            Cell {
-                buried: true,
-                ..cell(at(BlockKind::Rock, 0, false), None)
+            LegendRow {
+                name: "rock wall: a pale line on its sides facing open space",
+                ..lined(BlockKind::Rock)
             },
-            "solid rock, no open cell beside it (dirt: brown)",
+            None,
         ),
         (
-            cell(at(BlockKind::Rock, 1, false), None),
-            "rock floor on this level",
-        ),
-        (
-            cell(at(BlockKind::Dirt, 1, false), None),
-            "dirt floor on this level",
-        ),
-        (
-            cell(at(BlockKind::Grass, 1, false), None),
-            "grass floor on this level",
-        ),
-        (
-            cell(at(BlockKind::Grass, 0, true), None),
-            "ramp up from this level",
-        ),
-        (
-            cell(at(BlockKind::Grass, 1, true), None),
-            "ramp down from this level",
-        ),
-        (
-            cell(at(BlockKind::Dirt, 3, false), None),
-            "lower ground (darker = deeper)",
-        ),
-        (
-            cell(ladder, None),
-            "ladder, up and down (↓ its top, ↑ its foot)",
-        ),
-        (
-            cell(at(BlockKind::Dirt, 1, false), Some(Thing::Dwarf(0))),
-            "dwarf (a colour each)",
-        ),
-        (
-            cell(
-                at(BlockKind::Grass, 1, false),
-                Some(Thing::Object(ObjectKind::Tree)),
-            ),
-            "tree",
-        ),
-        (
-            cell(at(BlockKind::Grass, 2, false), Some(Thing::Trunk(0))),
-            "tree trunk, on the levels above the tree (dimmed: its top, seen from above)",
-        ),
-        (
-            cell(at(BlockKind::Grass, 3, false), Some(Thing::Leaves(0))),
-            "leaves: a tree's crown edge, around its trunk on its top two levels",
-        ),
-        (
-            cell(
-                at(BlockKind::Grass, 1, false),
-                Some(Thing::Object(ObjectKind::Boulder)),
-            ),
-            "boulder",
-        ),
-        (
-            cell(
-                at(BlockKind::Rock, 1, false),
-                Some(Thing::Item(ItemKind::Stone)),
-            ),
-            "stone (a small number: how many; small at a dwarf's side: carried)",
-        ),
-        (
-            cell(
-                at(BlockKind::Grass, 1, false),
-                Some(Thing::Item(ItemKind::Log)),
-            ),
-            "log, from a felled tree (counted and carried as stones are)",
-        ),
-        (
-            cell(
-                at(BlockKind::Grass, 1, false),
-                Some(Thing::Item(ItemKind::Ration)),
-            ),
-            "ration, food (counted and carried as stones are; a z by a dwarf: asleep)",
-        ),
-        (
-            Cell {
-                stockpile: true,
-                ..cell(at(BlockKind::Rock, 1, false), None)
+            LegendRow {
+                name: "dirt wall: a tan line",
+                ..lined(BlockKind::Dirt)
             },
-            "stockpile",
-        ),
-        (cell(None, None), "unknown"),
-        (
-            Cell {
-                order: true,
-                ..cell(at(BlockKind::Rock, 0, false), None)
-            },
-            "order queued",
+            None,
         ),
         (
-            Cell {
-                order: true,
-                ..cell(
-                    at(BlockKind::Grass, 1, false),
-                    Some(Thing::Object(ObjectKind::Tree)),
+            row(
+                Cell {
+                    buried: true,
+                    ..cell(at(BlockKind::Rock, 0, false), None)
+                },
+                "solid rock, no open cell beside it (dirt: brown)",
+            ),
+            Some(false),
+        ),
+        (
+            row(
+                cell(at(BlockKind::Rock, 1, false), None),
+                "rock floor on this level",
+            ),
+            None,
+        ),
+        (
+            row(
+                cell(at(BlockKind::Dirt, 1, false), None),
+                "dirt floor on this level",
+            ),
+            None,
+        ),
+        (
+            row(
+                cell(at(BlockKind::Grass, 1, false), None),
+                "grass floor on this level",
+            ),
+            None,
+        ),
+        (
+            row(
+                cell(at(BlockKind::Grass, 0, true), None),
+                "ramp up from this level",
+            ),
+            None,
+        ),
+        (
+            row(
+                cell(at(BlockKind::Grass, 1, true), None),
+                "ramp down from this level",
+            ),
+            None,
+        ),
+        (
+            row(
+                cell(at(BlockKind::Dirt, 3, false), None),
+                "lower ground, dotted (darker = deeper)",
+            ),
+            None,
+        ),
+        (
+            row(
+                cell(ladder, None),
+                "ladder, up and down (↓ its top, ↑ its foot)",
+            ),
+            None,
+        ),
+        (
+            LegendRow {
+                disc: true,
+                ..row(
+                    cell(at(BlockKind::Dirt, 1, false), Some(Thing::Dwarf(0))),
+                    "dwarf (a colour each)",
                 )
             },
-            "tree to fell",
+            None,
         ),
-    ]
-    .into_iter()
-    .filter(|&(c, _)| {
-        if c.ground.is_none() {
-            hidden
-        } else {
-            !(hidden && c.buried)
-        }
-    })
-    .map(|(c, name)| (glyph(c), name))
-    .chain([(
-        blink(
+        (
+            row(
+                cell(
+                    at(BlockKind::Grass, 1, false),
+                    Some(Thing::Object(ObjectKind::Tree)),
+                ),
+                "tree",
+            ),
+            None,
+        ),
+        (
+            row(
+                cell(at(BlockKind::Grass, 2, false), Some(Thing::Trunk(0))),
+                "tree trunk, on the levels above the tree (dimmed: its top, seen from above)",
+            ),
+            None,
+        ),
+        (
+            row(
+                cell(at(BlockKind::Grass, 3, false), Some(Thing::Leaves(0))),
+                "leaves: a tree's crown edge, around its trunk on its top two levels",
+            ),
+            None,
+        ),
+        (
+            row(
+                cell(
+                    at(BlockKind::Grass, 1, false),
+                    Some(Thing::Object(ObjectKind::Boulder)),
+                ),
+                "boulder",
+            ),
+            None,
+        ),
+        (
+            loose(row(
+                cell(at(BlockKind::Rock, 1, false), stone(ItemKind::Stone)),
+                "stone (a number: how many, on a large enough cell; at a dwarf's side: carried)",
+            )),
+            None,
+        ),
+        (
+            loose(row(
+                cell(at(BlockKind::Grass, 1, false), stone(ItemKind::Log)),
+                "log, from a felled tree (counted and carried as stones are)",
+            )),
+            None,
+        ),
+        (
+            loose(row(
+                cell(at(BlockKind::Grass, 1, false), stone(ItemKind::Ration)),
+                "ration, food (counted and carried as stones are; a z by a dwarf: asleep)",
+            )),
+            None,
+        ),
+        (
+            {
+                let r = row(
+                    Cell {
+                        stockpile: true,
+                        ..cell(at(BlockKind::Rock, 1, false), stone(ItemKind::Stone))
+                    },
+                    "stockpile, a stack on it larger and lighter",
+                );
+                LegendRow {
+                    glyph: Glyph {
+                        fg: stack_color(r.glyph.fg),
+                        ..r.glyph
+                    },
+                    size: STACK_SIZE,
+                    ..r
+                }
+            },
+            None,
+        ),
+        (row(cell(None, None), "unknown"), Some(true)),
+        (
+            row(
+                Cell {
+                    order: true,
+                    ..cell(at(BlockKind::Rock, 0, false), None)
+                },
+                "order queued",
+            ),
+            None,
+        ),
+        (
+            row(
+                Cell {
+                    order: true,
+                    ..cell(
+                        at(BlockKind::Grass, 1, false),
+                        Some(Thing::Object(ObjectKind::Tree)),
+                    )
+                },
+                "tree to fell",
+            ),
+            None,
+        ),
+    ];
+    let blinking = LegendRow {
+        glyph: blink(
             Cell {
                 order: true,
                 ..cell(at(BlockKind::Rock, 0, false), None)
             },
             1.0,
         ),
-        "blinking: a dwarf is on his way to it",
-    )])
-    .chain([(order_sign('↕'), "ladder to dig")])
-    .collect()
+        name: "blinking: a dwarf is on his way to it",
+        hatch: false,
+        ..row(Cell::default(), "")
+    };
+    let ladder_to_dig = LegendRow {
+        glyph: order_sign('↕'),
+        name: "ladder to dig",
+        hatch: false,
+        ..row(Cell::default(), "")
+    };
+    // A row marked `Some(caverns)` shows only in a world with hidden caverns or only in one
+    // without (the unknown, the solid ground's fill); the others in both.
+    (rows.into_iter())
+        .filter(|&(_, only)| only.is_none_or(|caverns| caverns == hidden))
+        .map(|(r, _)| r)
+        .chain([blinking, ladder_to_dig])
+        .collect()
 }
 
 #[cfg(test)]
@@ -1021,32 +1247,164 @@ mod tests {
         c.iter().map(|&v| v as u32).sum()
     }
 
+    /// The mean colour of a cell striped for an order one level off (`OFF_LEVEL_STRIPES` of it the
+    /// orders' orange) over its fill `g`.
+    fn striped(g: Rgb) -> Rgb {
+        let k = OFF_LEVEL_STRIPES;
+        [0, 1, 2].map(|c| (f32::from(g[c]) * (1.0 - k) + f32::from(ORDER_BG[c]) * k).round() as u8)
+    }
+
+    /// The relative luminance of an sRGB colour (WCAG 2), 0 to 1.
+    fn luminance(c: Rgb) -> f32 {
+        let lin = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+    }
+
+    /// The WCAG contrast of two colours, 1 to 21.
+    fn contrast(a: Rgb, b: Rgb) -> f32 {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    /// CIE76 colour difference (CIELAB, D65) of two sRGB colours: about 2.3 is just noticeable.
+    fn delta_e(a: Rgb, b: Rgb) -> f32 {
+        let lab = |c: Rgb| {
+            let lin = |v: u8| {
+                let v = f32::from(v) / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            let (r, g, b) = (lin(c[0]), lin(c[1]), lin(c[2]));
+            let x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+            let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+            let f = |t: f32| {
+                if t > 0.008856 {
+                    t.cbrt()
+                } else {
+                    7.787 * t + 16.0 / 116.0
+                }
+            };
+            [
+                116.0 * f(y) - 16.0,
+                500.0 * (f(x) - f(y)),
+                200.0 * (f(y) - f(z)),
+            ]
+        };
+        let (p, q) = (lab(a), lab(b));
+        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+    }
+
+    /// The look's contrasts: every floor against every dark fill (rock and dirt, a grass floor
+    /// beside a dirt one) and every dwarf against every floor at a WCAG contrast of 3 or more, as
+    /// the shots measure on screen (fort.gd); the marks that mean something (the orders' orange,
+    /// an order one level off's stripes over any ground, the stockpile, the ladder) and the dwarves
+    /// apart from the ground and from each other; outside the world apart from all ground, lower
+    /// ground and the unknown included; rock and dirt apart, filled or dug.
     #[test]
-    fn walls_are_hashes_in_their_material_colour_on_a_dark_tint() {
+    fn the_palette_keeps_its_contrasts() {
+        let floors = [ROCK_FLOOR, DIRT_FLOOR, GRASS_FLOOR];
+        let masses = [ROCK_MASS, DIRT_MASS];
+        for f in floors {
+            for m in masses {
+                assert!(
+                    contrast(f, m) >= 3.0,
+                    "floor {f:?} on fill {m:?}: {}",
+                    contrast(f, m)
+                );
+            }
+        }
+        let marks = [ORDER_BG, STOCKPILE_BG, LADDER_BG];
+        for (i, d) in DWARVES.iter().enumerate() {
+            for f in floors {
+                assert!(
+                    contrast(*d, f) >= 3.0,
+                    "dwarf {i} on {f:?}: {}",
+                    contrast(*d, f)
+                );
+            }
+            for m in marks {
+                assert!(delta_e(*d, m) >= 20.0, "dwarf {i} against {m:?}");
+            }
+            for e in &DWARVES[i + 1..] {
+                assert!(delta_e(*d, *e) >= 15.0, "dwarf {i} against {e:?}");
+            }
+        }
+        let ground: Vec<Rgb> = floors.into_iter().chain(masses).collect();
+        for &g in &ground {
+            for m in marks {
+                assert!(delta_e(m, g) >= 20.0, "{m:?} on {g:?}");
+            }
+            assert!(delta_e(striped(g), g) >= 20.0, "stripes on {g:?}");
+            assert!(
+                delta_e(striped(g), ORDER_BG) >= 20.0,
+                "stripes on {g:?}: weaker than an order"
+            );
+        }
+        let lower = floors.map(|f| scale(f, LOWER_FIRST));
+        let deepest = floors.map(|f| scale(f, LOWER_MIN));
+        for g in ground
+            .iter()
+            .chain(&lower)
+            .chain(&deepest)
+            .chain(&[UNKNOWN_BG])
+        {
+            assert!(delta_e(OUTSIDE, *g) >= 15.0, "outside against {g:?}");
+        }
+        assert!(
+            delta_e(ROCK_MASS, DIRT_MASS) >= 10.0,
+            "rock and dirt filled"
+        );
+        assert!(delta_e(ROCK_FLOOR, DIRT_FLOOR) >= 20.0, "rock and dirt dug");
+        assert!(
+            delta_e(UNKNOWN_HATCH, UNKNOWN_BG) >= 10.0,
+            "the unknown's hatch shows"
+        );
+    }
+
+    #[test]
+    fn walls_are_the_dark_fill_of_their_material_with_no_sign() {
         let rock = glyph(on(BlockKind::Rock, 0, false));
         let dirt = glyph(on(BlockKind::Dirt, 0, false));
-        assert_eq!((rock.ch, rock.bg), ('#', ROCK_WALL_BG));
-        assert_eq!(rock.fg, scale(ROCK, WALL_LIFT));
-        assert_eq!((dirt.ch, dirt.bg), ('#', DIRT_WALL_BG));
-        assert_eq!(dirt.fg, scale(DIRT, WALL_LIFT));
+        let fill = |bg| Glyph {
+            ch: ' ',
+            fg: bg,
+            bg,
+        };
+        assert_eq!(rock, fill(ROCK_MASS));
+        assert_eq!(dirt, fill(DIRT_MASS));
         assert_eq!(
             glyph(on(BlockKind::Grass, 0, false)),
             dirt,
             "a grass block cut by the level is a dirt wall"
         );
+        assert_eq!(edge_line(BlockKind::Rock), ROCK_LINE);
+        assert_eq!(edge_line(BlockKind::Dirt), DIRT_LINE);
+        assert_eq!(edge_line(BlockKind::Grass), DIRT_LINE);
         let open = glyph(on(BlockKind::Rock, 1, false)).bg;
-        assert!(luma(rock.bg) > luma(open) && luma(dirt.bg) > luma(open));
+        assert!(luma(rock.bg) * 2 < luma(open) && luma(dirt.bg) * 2 < luma(open));
     }
 
     #[test]
-    fn floors_are_dots_and_grass_is_a_comma_one_level_down() {
-        let rock = glyph(on(BlockKind::Rock, 1, false));
-        let dirt = glyph(on(BlockKind::Dirt, 1, false));
-        let grass = glyph(on(BlockKind::Grass, 1, false));
-        let fill = |c| scale(c, FLOOR_FILL);
-        assert_eq!((rock.ch, rock.fg, rock.bg), ('.', ROCK, fill(ROCK)));
-        assert_eq!((dirt.ch, dirt.fg, dirt.bg), ('.', DIRT, fill(DIRT)));
-        assert_eq!((grass.ch, grass.fg, grass.bg), (',', GRASS, fill(GRASS)));
+    fn floors_are_lit_in_their_material_with_no_sign() {
+        for (kind, fill) in [
+            (BlockKind::Rock, ROCK_FLOOR),
+            (BlockKind::Dirt, DIRT_FLOOR),
+            (BlockKind::Grass, GRASS_FLOOR),
+        ] {
+            let g = glyph(on(kind, 1, false));
+            assert_eq!((g.ch, g.bg), (' ', fill), "{kind:?}");
+        }
     }
 
     #[test]
@@ -1056,7 +1414,8 @@ mod tests {
             let (max, min) = (*c.iter().max().unwrap(), *c.iter().min().unwrap());
             (max - min) as f32 / max as f32
         };
-        assert!(sat(DIRT) < 0.4, "{}", sat(DIRT));
+        assert!(sat(DIRT_FLOOR) < 0.4, "{}", sat(DIRT_FLOOR));
+        assert!(sat(DIRT_LINE) < 0.4, "{}", sat(DIRT_LINE));
         assert!(sat(ORDER_BG) > 0.8);
         for g in [
             glyph(on(BlockKind::Dirt, 0, false)),
@@ -1068,31 +1427,33 @@ mod tests {
     }
 
     #[test]
-    fn deeper_ground_shows_its_depth_darker_each_level_without_a_fill() {
+    fn deeper_ground_shows_its_depth_darker_each_level_with_dots() {
         let one = glyph(on(BlockKind::Dirt, 1, false));
         let two = glyph(on(BlockKind::Dirt, 2, false));
         let three = glyph(on(BlockKind::Dirt, 3, false));
         let nine = glyph(on(BlockKind::Dirt, 9, false));
         let deep = glyph(on(BlockKind::Rock, 12, false));
-        assert_eq!(one.ch, '.', "one level down is the floor, at full colour");
-        assert_eq!(one.fg, DIRT);
-        for g in [two, three, nine, deep] {
-            assert_eq!(g.ch, '.', "the floor's own sign, no digit");
-        }
-        assert_eq!(two.fg, scale(DIRT, GROUND_FIRST), "a big first step");
-        assert_eq!(three.fg, scale(DIRT, GROUND_FIRST * GROUND_STEP));
-        assert_eq!(nine.fg, scale(DIRT, GROUND_MIN), "darkest step is a floor");
-        assert_eq!(nine.fg, glyph(on(BlockKind::Dirt, 20, false)).fg);
-        assert!(luma(one.fg) > luma(two.fg) && luma(two.fg) > luma(three.fg));
-        assert!(
-            luma(deep.fg) > luma(OPEN_BG) * 3 / 2,
-            "still readable far down"
+        assert_eq!(
+            (one.ch, one.bg),
+            (' ', DIRT_FLOOR),
+            "one level down is the floor, lit"
         );
         for g in [two, three, nine, deep] {
-            assert_eq!(g.bg, OPEN_BG, "only the floor on this level is filled");
+            assert_eq!(g.ch, '.', "dotted, no digit");
+            assert!(luma(g.fg) > luma(g.bg), "the dots lighter than their fill");
         }
+        assert_eq!(two.bg, scale(DIRT_FLOOR, LOWER_FIRST), "a big first step");
+        assert_eq!(two.fg, scale(DIRT_FLOOR, LOWER_FIRST * LOWER_SIGN));
+        assert_eq!(three.bg, scale(DIRT_FLOOR, LOWER_FIRST * LOWER_STEP));
+        assert_eq!(nine.bg, scale(DIRT_FLOOR, LOWER_MIN), "the darkest step");
+        assert_eq!(nine, glyph(on(BlockKind::Dirt, 20, false)));
+        assert!(luma(one.bg) > luma(two.bg) && luma(two.bg) > luma(three.bg));
+        assert!(
+            luma(deep.bg) > luma(ROCK_MASS) * 3 / 2,
+            "still apart from the solid ground's fill far down"
+        );
         // The same hue, only darker: the channels keep the material's order.
-        assert!(three.fg[0] > three.fg[1] && three.fg[1] > three.fg[2]);
+        assert!(three.bg[0] > three.bg[1] && three.bg[1] > three.bg[2]);
         assert_eq!(
             glyph(on(BlockKind::Grass, 2, true)).ch,
             ',',
@@ -1101,29 +1462,21 @@ mod tests {
     }
 
     #[test]
-    fn the_floor_on_this_level_is_filled_in_its_material_and_lower_ground_is_not() {
+    fn the_floor_on_this_level_is_lit_and_lower_ground_darker() {
         for (kind, base) in [
-            (BlockKind::Grass, GRASS),
-            (BlockKind::Dirt, DIRT),
-            (BlockKind::Rock, ROCK),
+            (BlockKind::Grass, GRASS_FLOOR),
+            (BlockKind::Dirt, DIRT_FLOOR),
+            (BlockKind::Rock, ROCK_FLOOR),
         ] {
             let floor = glyph(on(kind, 1, false));
-            assert_eq!(floor.bg, scale(base, FLOOR_FILL));
-            assert!(
-                luma(floor.bg) > luma(OPEN_BG) + 8,
-                "visible, {:?}",
-                floor.bg
-            );
-            assert!(luma(floor.bg) < luma(floor.fg) / 3, "faint");
+            assert_eq!(floor.bg, base);
             let lower = glyph(on(kind, 2, false));
-            assert_eq!(lower.bg, OPEN_BG);
-            assert!(luma(floor.fg) > luma(lower.fg) * 2, "a clear step down");
-            assert_eq!(
-                glyph(on(kind, 1, true)).bg,
-                floor.bg,
-                "a ramp down is walked on"
-            );
-            assert_eq!(glyph(on(kind, 0, true)).bg, floor.bg, "so is a ramp up");
+            assert!(luma(floor.bg) * 2 > luma(lower.bg) * 3, "a clear step down");
+            let (up, down) = (glyph(on(kind, 0, true)), glyph(on(kind, 1, true)));
+            assert_eq!((up.ch, up.bg), ('▲', floor.bg), "a ramp up is walked on");
+            assert_eq!((down.ch, down.bg), ('▼', floor.bg), "so is a ramp down");
+            assert_eq!(up.fg, scale(base, RAMP_INK));
+            assert!(luma(up.fg) * 3 < luma(floor.bg), "dark ink");
         }
     }
 
@@ -1168,28 +1521,24 @@ mod tests {
     }
 
     #[test]
-    fn buried_ground_is_its_walls_tint_with_no_sign() {
+    fn buried_ground_is_the_dark_fill_of_a_wall() {
         let buried = |kind| Cell {
             buried: true,
             ..on(kind, 0, false)
         };
-        for (kind, tint) in [
-            (BlockKind::Rock, ROCK_WALL_BG),
-            (BlockKind::Dirt, DIRT_WALL_BG),
-        ] {
-            let bg = scale(tint, BURIED_LIFT);
+        for (kind, fill) in [(BlockKind::Rock, ROCK_MASS), (BlockKind::Dirt, DIRT_MASS)] {
             assert_eq!(
                 glyph(buried(kind)),
                 Glyph {
                     ch: ' ',
-                    fg: bg,
-                    bg
+                    fg: fill,
+                    bg: fill
                 }
             );
-            let floor = glyph(on(kind, 1, false)).bg;
-            assert!(
-                luma(bg) > luma(floor) + 40,
-                "lighter than a dug floor: {bg:?}, {floor:?}"
+            assert_eq!(
+                glyph(buried(kind)),
+                glyph(on(kind, 0, false)),
+                "a wall's fill"
             );
         }
         let ordered = Cell {
@@ -1210,32 +1559,37 @@ mod tests {
         );
     }
 
-    /// Outside the world (`OUTSIDE`) is lighter than every background the legend shows but the
-    /// orders' orange (a hue of its own), with caverns and without.
+    /// Outside the world (`OUTSIDE`) is apart from every background the legend shows on the
+    /// ground (CIE76 15 or more), with caverns and without; the marks (orders, stockpile, ladder)
+    /// have hues of their own.
     #[test]
-    fn outside_the_world_is_lighter_than_every_ground_background() {
+    fn outside_the_world_stands_apart_from_every_ground_background() {
         for hidden in [false, true] {
-            for (g, name) in legend(hidden) {
-                if g.bg == ORDER_BG || name.starts_with("blinking") {
+            for row in legend(hidden) {
+                let bg = row.glyph.bg;
+                if [ORDER_BG, STOCKPILE_BG, LADDER_BG].contains(&bg)
+                    || row.name.starts_with("blinking")
+                {
                     continue;
                 }
                 assert!(
-                    luma(OUTSIDE) >= luma(g.bg) + 50,
-                    "{name}: {:?} against {OUTSIDE:?}",
-                    g.bg
+                    delta_e(OUTSIDE, bg) >= 15.0,
+                    "{}: {bg:?} against {OUTSIDE:?}",
+                    row.name
                 );
             }
         }
     }
 
     /// Rock up to y = 5, all known, one room dug at level 4 ((2..=4, 4, 3)): on level 4 its
-    /// walls (the cells around it, the corners diagonal to it too) are `#`, the rock further out
-    /// its tint alone, in a world that hides nothing as in one with caverns. On level 5, the top
-    /// under the open sky, over the room: in a world that hides nothing no block has open space
-    /// beside it on the level, so all of it is the tint alone; with caverns, every block touches
-    /// the sky or the room, and is `#`.
+    /// walls (the cells around it, the corners diagonal to it too) carry edge lines on exactly the
+    /// sides and corners facing the room, in the rock's line; the rock further out none; all of
+    /// it the rock's dark fill with no sign, with caverns and without. On level 5, the top under
+    /// the open sky, over the room, nothing is open on the level: no line. On level 3, under the
+    /// room: no line, and the solid ground with the room just over it (`open_above`) a lighter fill
+    /// than the rest, still far darker than a wall's line.
     #[test]
-    fn the_map_draws_rock_no_open_space_touches_without_its_sign() {
+    fn the_map_lines_exactly_the_wall_sides_facing_open_space() {
         let mut w = World::new(Pos::new(8, 8, 8));
         for y in 0..6 {
             for z in 0..8 {
@@ -1249,63 +1603,61 @@ mod tests {
         }
         let known = Known::all(w.size());
         let whole = Area::whole(w.size());
-        let at = |cells: &[Glyph], x: i32, z: i32| cells[(z * 8 + x) as usize];
-        let fill = scale(ROCK_WALL_BG, BURIED_LIFT);
+        let at = |cells: &[Painted], x: i32, z: i32| cells[(z * 8 + x) as usize];
+        let wall = Glyph {
+            ch: ' ',
+            fg: ROCK_MASS,
+            bg: ROCK_MASS,
+        };
         for hidden in [false, true] {
             let four = paint(&w, &known, hidden, 4, [], whole);
-            assert_eq!(at(&four, 3, 3).ch, '.', "the room's floor");
-            for (x, z) in [(1, 2), (5, 4), (3, 2), (3, 4)] {
-                assert_eq!(
-                    at(&four, x, z).ch,
-                    '#',
-                    "a wall round the room at ({x}, {z}), hidden {hidden}"
-                );
-            }
-            for (x, z) in [(0, 0), (6, 3), (3, 5), (7, 7)] {
-                let g = at(&four, x, z);
-                assert_eq!((g.ch, g.bg), (' ', fill), "buried rock at ({x}, {z})");
+            let floor = at(&four, 3, 3);
+            assert_eq!(
+                (floor.glyph.bg, floor.edges),
+                (ROCK_FLOOR, 0),
+                "the room's floor"
+            );
+            for (x, z, edges) in [
+                (3, 2, EDGE_S | EDGE_SE | EDGE_SW),
+                (3, 4, EDGE_N | EDGE_NE | EDGE_NW),
+                (1, 3, EDGE_E),
+                (5, 3, EDGE_W),
+                (1, 2, EDGE_SE),
+                (5, 4, EDGE_NW),
+                (2, 2, EDGE_S | EDGE_SE),
+                (0, 0, 0),
+                (6, 3, 0),
+                (3, 5, 0),
+                (7, 7, 0),
+            ] {
+                let p = at(&four, x, z);
+                assert_eq!(p.glyph, wall, "({x}, {z}), hidden {hidden}");
+                assert_eq!(p.edges, edges, "({x}, {z}), hidden {hidden}");
+                let line = if edges == 0 { [0; 3] } else { ROCK_LINE };
+                assert_eq!((p.line, p.hatch), (line, false), "({x}, {z})");
             }
             let five = paint(&w, &known, hidden, 5, [], whole);
-            for (x, z, what) in [
-                (3, 3, "over the room"),
-                (5, 4, "over the room's corner"),
-                (6, 6, "under the open sky"),
-            ] {
-                let g = at(&five, x, z);
-                if hidden {
-                    assert_eq!(g.ch, '#', "{what}, with caverns: a face open");
-                } else {
-                    assert_eq!((g.ch, g.bg), (' ', fill), "{what}: nothing open beside it");
-                }
-            }
+            assert!(
+                five.iter().all(|p| p.edges == 0 && p.glyph == wall),
+                "level 5"
+            );
         }
-        // Level 3, under the room: without caverns, solid ground with the room just over it, under
-        // the rock (`open_above`), a lighter fill than the rest, still no sign and darker than a
-        // wall's `#`; under the open sky (level 5 above) the fill stays plain. With caverns those
-        // cells face the room, and are `#`.
-        let under = scale(ROCK_WALL_BG, BURIED_LIFT * BURIED_OPEN_ABOVE_LIFT);
+        let under = scale(ROCK_MASS, OPEN_ABOVE_LIFT);
         for hidden in [false, true] {
             let three = paint(&w, &known, hidden, 3, [], whole);
+            assert!(three.iter().all(|p| p.edges == 0), "level 3");
             for x in 2..=4 {
-                let g = at(&three, x, 3);
-                if hidden {
-                    assert_eq!(g.ch, '#', "under the room at {x}, with caverns");
-                } else {
-                    assert_eq!((g.ch, g.bg), (' ', under), "under the room at {x}");
-                }
+                assert_eq!(at(&three, x, 3).glyph.bg, under, "under the room at {x}");
             }
-            if !hidden {
-                for (x, z) in [(1, 3), (5, 3), (3, 2), (0, 0)] {
-                    assert_eq!(
-                        at(&three, x, z).bg,
-                        fill,
-                        "beside the room's column ({x}, {z})"
-                    );
-                }
+            for (x, z) in [(1, 3), (5, 3), (3, 2), (0, 0)] {
+                assert_eq!(
+                    at(&three, x, z).glyph,
+                    wall,
+                    "beside the room's column ({x}, {z})"
+                );
             }
         }
-        let sign = glyph(on(BlockKind::Rock, 0, false)).fg;
-        assert!(luma(under) >= luma(fill) + 40 && luma(under) + 150 < luma(sign));
+        assert!(luma(under) >= luma(ROCK_MASS) + 40 && luma(under) + 300 < luma(ROCK_LINE));
         assert!(
             buried(&w, true, Pos::new(0, 0, 0)),
             "the world's sides are no opening"
@@ -1332,11 +1684,11 @@ mod tests {
         let dwarves: Vec<Glyph> = (0..DWARVES.len())
             .map(|i| glyph(with(Thing::Dwarf(i), 1)))
             .collect();
-        let fill = scale(GRASS, FLOOR_FILL);
+        let fill = GRASS_FLOOR;
         assert!(dwarves.iter().all(|g| g.ch == '☺' && g.bg == fill));
         for (i, a) in dwarves.iter().enumerate() {
             assert!(dwarves[i + 1..].iter().all(|b| b.fg != a.fg), "distinct");
-            assert!(*a.fg.iter().max().unwrap() >= 250, "bright");
+            assert!(*a.fg.iter().max().unwrap() >= 240, "bright");
         }
         // A dwarf one level below the viewed one stands on ground 2 down: dimmer, but findable.
         let lower = |depth| glyph(with(Thing::Dwarf(3), depth)).fg;
@@ -1395,27 +1747,52 @@ mod tests {
     }
 
     #[test]
-    fn a_shared_cell_shows_the_digging_dwarf_else_the_lowest_index() {
+    fn a_shared_cell_shows_every_dwarf_the_digging_one_first() {
         let (a, b, c) = (Pos::new(1, 2, 3), Pos::new(4, 2, 3), Pos::new(7, 2, 7));
-        // Dwarf 0 alone; 1 and 2 share a cell, nobody digging: 1 shows.
+        // Dwarf 0 alone; 1 and 2 share a cell, nobody digging: both, by index.
         assert_eq!(
             shown_dwarves([(0, a, false), (1, b, false), (2, b, false)]),
-            vec![(0, a), (1, b)]
+            vec![(a, vec![0]), (b, vec![1, 2])]
         );
-        // 2 digs there: 2 shows, whatever his index.
+        // 2 digs there: first, whatever his index.
         assert_eq!(
             shown_dwarves([(0, b, false), (1, c, false), (2, b, true)]),
-            vec![(2, b), (1, c)]
+            vec![(b, vec![2, 0]), (c, vec![1])]
         );
+        let above = Pos::new(4, 3, 3);
         assert_eq!(
-            shown_dwarves([(3, b, true), (5, b, false)]),
-            vec![(3, b)],
-            "the digger, listed first"
+            shown_dwarves([(3, above, false), (5, b, true)]),
+            vec![(b, vec![5, 3])],
+            "the digger's cell"
         );
         assert_eq!(shown_dwarves([]), vec![]);
     }
 
-    /// An ordered cell is the orders' orange with no sign of its block (no wall's `#` to read as
+    /// Dwarves sharing a cell: side by side, or in its quarters, smaller, none overlapping and all
+    /// inside the cell.
+    #[test]
+    fn dwarves_sharing_a_cell_sit_apart() {
+        assert_eq!(shared_spots(1), vec![([0.0, 0.0], 1.0)]);
+        for n in 2..=6 {
+            let spots = shared_spots(n);
+            assert_eq!(spots.len(), n.min(4));
+            for (i, &([x, z], k)) in spots.iter().enumerate() {
+                let r = DISC_SIZE * k / 2.0;
+                assert!(
+                    x.abs() + r <= 0.5 && z.abs() + r <= 0.5,
+                    "{n}: inside the cell"
+                );
+                for &([x2, z2], _) in &spots[i + 1..] {
+                    assert!(
+                        ((x - x2).powi(2) + (z - z2).powi(2)).sqrt() >= 2.0 * r - 1e-6,
+                        "{n}: apart"
+                    );
+                }
+            }
+        }
+    }
+
+    /// An ordered cell is the orders' orange with no sign of its block (no wall's fill to read as
     /// a wall), as one on an unknown block is; what stands there keeps its sign on it.
     #[test]
     fn a_queued_order_is_plain_orange_under_what_stands_there() {
@@ -1529,10 +1906,11 @@ mod tests {
     /// Ramps down queued from level 8 (the first one's block at 7), each a level lower and a
     /// column east, a dig up at 9 and one more in the second ramp's column: seen from level 8,
     /// each column not showing its own order on the level hints at the nearest one (the higher on
-    /// a tie), only from the level just above or below (`ORDER_REACH`). The hint is a tint of the
-    /// cell's own fill, plainly weaker than an order on the level, and the hover names it.
+    /// a tie), only from the level just above or below (`ORDER_REACH`). The hint is orange stripes
+    /// over the cell's own fill (`striped`: their mean), plainly weaker than an order on the level,
+    /// and the hover names it.
     #[test]
-    fn orders_one_level_off_tint_their_cell() {
+    fn orders_one_level_off_stripe_their_cell() {
         use terrier_sim::Dir;
         let down = OrderKind::RampDown(Dir::MinusX);
         let mut tasks: Vec<(Pos, OrderKind)> =
@@ -1555,19 +1933,22 @@ mod tests {
         );
         assert_eq!(order_offset(OrderKind::DigDown, Pos::new(4, 6, 5), 8), -1);
         // On every background the map draws but the orders' own: more orange than the fill
-        // (red over blue up), and far from the plain orange of an order on the level.
+        // (red over blue up), apart from it, and apart from the plain orange of an order on the
+        // level and darker.
         for hidden in [false, true] {
-            for (g, name) in legend(hidden) {
-                if g.bg == ORDER_BG || name.starts_with("blinking") {
+            for row in legend(hidden) {
+                let (bg, name) = (row.glyph.bg, row.name);
+                if bg == ORDER_BG || name.starts_with("blinking") {
                     continue;
                 }
-                let t = off_level_tint(g.bg);
+                let t = striped(bg);
                 let warm = |c: Rgb| i32::from(c[0]) - i32::from(c[2]);
-                assert!(warm(t) >= warm(g.bg) + 40, "{name}: {t:?} on {:?}", g.bg);
-                let far: i32 = (t.iter().zip(ORDER_BG))
-                    .map(|(&a, b)| (i32::from(a) - i32::from(b)).pow(2))
-                    .sum();
-                assert!(far >= 70 * 70 && luma(t) < luma(ORDER_BG), "{name}: {t:?}");
+                assert!(warm(t) >= warm(bg) + 40, "{name}: {t:?} on {bg:?}");
+                assert!(delta_e(t, bg) >= 20.0, "{name}: {t:?} on {bg:?}");
+                assert!(
+                    delta_e(t, ORDER_BG) >= 20.0 && luminance(t) < luminance(ORDER_BG),
+                    "{name}: {t:?}"
+                );
             }
         }
         assert_eq!(
@@ -1617,14 +1998,14 @@ mod tests {
         assert!(open(3, 3, 3) && open(2, 5, 5));
         assert!(!open(5, 0, 0) && !open(3, 1, 6) && !open(3, 0, 0));
         assert!(!open_above(&w, &Known::new(w.size()), 3, 3, 3), "unknown");
+        let lighter = scale(ROCK_MASS, OPEN_ABOVE_LIFT);
         let marked = |level| -> Vec<(usize, Rgb)> {
             let cells = paint(&w, &known, true, level, [], Area::whole(w.size()));
             (cells.iter().enumerate())
-                .filter(|(_, g)| g.ch == '#' && g.bg != ROCK_WALL_BG)
-                .map(|(i, g)| (i, g.bg))
+                .filter(|(_, p)| p.glyph.bg == lighter)
+                .map(|(i, p)| (i, p.glyph.bg))
                 .collect()
         };
-        let lighter = scale(ROCK_WALL_BG, OPEN_ABOVE_LIFT);
         assert_eq!(marked(3), [(3 * 8 + 3, lighter)]);
         assert_eq!(marked(2), [(5 * 8 + 5, lighter)]);
     }
@@ -1657,8 +2038,12 @@ mod tests {
         };
         let up = preview(on(BlockKind::Rock, 0, false));
         let down = preview(on(BlockKind::Dirt, 1, false));
-        assert_eq!((up.ch, up.fg, up.bg), ('▲', yellow, OPEN_BG));
-        assert_eq!((down.ch, down.fg, down.bg), ('▼', yellow, OPEN_BG));
+        assert_eq!(
+            (up.ch, up.fg, up.bg),
+            ('▲', yellow, ROCK_FLOOR),
+            "walked on: lit"
+        );
+        assert_eq!((down.ch, down.fg, down.bg), ('▼', yellow, DIRT_FLOOR));
         let ordered = preview(Cell {
             order: true,
             ..on(BlockKind::Rock, 0, false)
@@ -1666,8 +2051,11 @@ mod tests {
         assert_eq!((ordered.ch, ordered.fg), ('▲', yellow));
     }
 
+    /// A stockpile cell: its floor's sign (none) on a purple of its own, apart from every floor
+    /// and from the ladder's blue, darker than an order's orange; a stack on it reads stronger than
+    /// a loose item (`stack_color`), its count light on a near-black plate.
     #[test]
-    fn a_stockpile_cell_keeps_its_floor_sign_on_a_quiet_fill_of_its_own() {
+    fn a_stockpile_cell_keeps_its_floor_sign_on_a_fill_of_its_own() {
         let floor = on(BlockKind::Grass, 1, false);
         let zoned = Cell {
             stockpile: true,
@@ -1678,19 +2066,35 @@ mod tests {
         let fills =
             [BlockKind::Rock, BlockKind::Dirt, BlockKind::Grass].map(|k| glyph(on(k, 1, false)).bg);
         assert!(!fills.contains(&STOCKPILE_BG) && STOCKPILE_BG != ORDER_BG);
-        let [r, _, b] = STOCKPILE_BG.map(u32::from);
-        assert!(b < r + 20, "not blue");
-        let brightest_fill = fills.map(luma).into_iter().max().unwrap();
-        assert!(luma(STOCKPILE_BG) >= 2 * brightest_fill, "zone shows");
-        assert!(luma(STOCKPILE_BG) < luma(ORDER_BG), "quieter than an order");
+        assert!(
+            delta_e(STOCKPILE_BG, LADDER_BG) >= 30.0,
+            "not the ladder's blue"
+        );
+        for fill in fills {
+            assert!(
+                delta_e(STOCKPILE_BG, fill) >= 40.0,
+                "zone shows on {fill:?}"
+            );
+        }
+        assert!(
+            luminance(STOCKPILE_BG) < luminance(ORDER_BG),
+            "quieter than an order"
+        );
         let stacked = Cell {
             thing: Some(Thing::Item(ItemKind::Stone)),
             ..zoned
         };
         assert_eq!((glyph(stacked).ch, glyph(stacked).bg), ('▪', STOCKPILE_BG));
-        let (digit, plate) = count_colors(glyph(stacked).fg);
-        assert!(luma(digit) > luma(glyph(stacked).fg), "over its sign");
-        assert!(luma(digit) > 2 * luma(STOCKPILE_BG) && luma(plate) < luma(digit) / 10);
+        let sign = glyph(stacked).fg;
+        let stack = stack_color(sign);
+        assert!(
+            luma(stack) > luma(sign) + 60,
+            "a stack lighter than a loose item"
+        );
+        assert!(contrast(stack, STOCKPILE_BG) > contrast(sign, STOCKPILE_BG));
+        let (digit, plate) = count_colors(sign);
+        assert!(luma(digit) > luma(sign), "over its sign");
+        assert!(contrast(digit, plate) >= 7.0 && luma(plate) < luma(digit) / 10);
         let ordered = Cell {
             order: true,
             ..zoned
@@ -1700,15 +2104,18 @@ mod tests {
         assert_eq!(on_level(3, cells), BTreeSet::from([(1, 2)]));
     }
 
+    /// The legend: each sign once, as `paint` and `view2d` draw it: the walls by their edge line,
+    /// the dwarf a disc, the unknown its hatch, loose items small and a stack larger; one height
+    /// with caverns or without.
     #[test]
     fn the_legend_lists_each_sign_once() {
         let legend = legend(true);
-        let chars: String = legend.iter().map(|(g, _)| g.ch).collect();
-        assert_eq!(chars, "##..,▲▼.↕☺♣○♧•▪=%.  ♣ ↕");
+        let chars: String = legend.iter().map(|r| r.glyph.ch).collect();
+        assert_eq!(chars, "     ▲▼.↕☺♣○♧•▪=%▪  ♣ ↕");
         let names = |hidden| {
             super::legend(hidden)
                 .into_iter()
-                .map(|(_, n)| n)
+                .map(|r| r.name)
                 .collect::<Vec<_>>()
         };
         let buried = "solid rock, no open cell beside it (dirt: brown)";
@@ -1724,42 +2131,49 @@ mod tests {
             (swapped, names(false).len()),
             "the unknown in place of the buried wall, one height either way"
         );
-        let to_dig = legend.last().unwrap().0;
+        let row = |start: &str| legend.iter().find(|r| r.name.starts_with(start)).unwrap();
+        let edges: Vec<_> = legend.iter().filter_map(|r| r.edge).collect();
+        assert_eq!(
+            edges,
+            [ROCK_LINE, DIRT_LINE],
+            "the walls alone, by their line"
+        );
+        assert_eq!(row("rock wall").glyph.bg, ROCK_MASS);
+        assert_eq!(row("dirt wall").glyph.bg, DIRT_MASS);
+        let discs: Vec<_> = legend.iter().filter(|r| r.disc).map(|r| r.name).collect();
+        assert_eq!(discs, ["dwarf (a colour each)"]);
+        assert_eq!(row("dwarf").glyph.fg, DWARVES[0]);
+        let hatched: Vec<_> = legend.iter().filter(|r| r.hatch).map(|r| r.name).collect();
+        assert_eq!(hatched, ["unknown"]);
+        for name in ["stone", "log", "ration"] {
+            assert_eq!(row(name).size, LOOSE_SIZE, "{name}");
+        }
+        let stack = row("stockpile");
+        assert_eq!((stack.size, stack.glyph.bg), (STACK_SIZE, STOCKPILE_BG));
+        assert_eq!(stack.glyph.fg, stack_color(row("stone").glyph.fg));
+        let to_dig = legend.last().unwrap().glyph;
         assert_eq!(
             (to_dig.fg, to_dig.bg),
             (ORDER_FG, ORDER_BG),
             "a ladder to dig: an order"
         );
-        let floor = legend
-            .iter()
-            .find(|(_, n)| *n == "dirt floor on this level")
-            .unwrap()
-            .0
-            .fg;
-        let lower = legend
-            .iter()
-            .find(|(_, n)| n.starts_with("lower"))
-            .unwrap()
-            .0
-            .fg;
-        assert!(luma(lower) < luma(floor), "same sign, darker");
-        assert_eq!(
-            legend
-                .iter()
-                .find(|(_, n)| n.starts_with("lower"))
-                .unwrap()
-                .0
-                .bg,
-            OPEN_BG,
-            "no fill"
+        let floor = row("dirt floor").glyph.bg;
+        let lower = row("lower").glyph;
+        assert_eq!(lower.bg, scale(DIRT_FLOOR, lower_share(3)), "a darker fill");
+        assert!(
+            luma(lower.bg) < luma(floor) && luma(lower.fg) > luma(lower.bg),
+            "dotted"
         );
         let [.., queued, tree, taken, _] = legend.as_slice() else {
             unreachable!("more than three signs")
         };
-        assert_eq!(queued.0.bg, ORDER_BG);
-        assert_eq!((tree.0.ch, tree.0.fg, tree.0.bg), ('♣', ORDER_FG, ORDER_BG));
+        assert_eq!(queued.glyph.bg, ORDER_BG);
         assert_eq!(
-            taken.0.bg,
+            (tree.glyph.ch, tree.glyph.fg, tree.glyph.bg),
+            ('♣', ORDER_FG, ORDER_BG)
+        );
+        assert_eq!(
+            taken.glyph.bg,
             scale(ORDER_BG, TAKEN_DIM),
             "the blink at its dimmest"
         );
@@ -1805,7 +2219,7 @@ mod tests {
     /// its count and its carried sign come from the same colour (`item_sign`).
     #[test]
     fn a_log_is_a_brown_bar_apart_from_the_stone() {
-        let fill = scale(GRASS, FLOOR_FILL);
+        let fill = GRASS_FLOOR;
         let with = |kind, depth| {
             glyph(Cell {
                 thing: Some(Thing::Item(kind)),
@@ -1823,15 +2237,10 @@ mod tests {
                 .map(|(&x, y)| x.abs_diff(y) as u32)
                 .sum::<u32>()
         };
-        for other in [STONE, DIRT, ORDER_BG, TREE, TRUNK] {
+        for other in [STONE, DIRT_FLOOR, ORDER_BG, TREE, TRUNK] {
             assert!(apart(LOG, other) >= 60, "{LOG:?} too near {other:?}");
         }
-        for bg in [
-            fill,
-            STOCKPILE_BG,
-            scale(DIRT, FLOOR_FILL),
-            scale(ROCK, FLOOR_FILL),
-        ] {
+        for bg in [fill, STOCKPILE_BG, DIRT_FLOOR, ROCK_FLOOR] {
             assert!(luma(LOG) >= luma(bg) + 150, "reads over {bg:?}");
         }
         assert_eq!(
@@ -1844,7 +2253,7 @@ mod tests {
 
     #[test]
     fn a_ration_is_a_pale_percent_apart_from_the_other_signs() {
-        let fill = scale(GRASS, FLOOR_FILL);
+        let fill = GRASS_FLOOR;
         let ration = glyph(Cell {
             thing: Some(Thing::Item(ItemKind::Ration)),
             ..on(BlockKind::Grass, 1, false)
@@ -1856,7 +2265,7 @@ mod tests {
                 .map(|(&x, y)| x.abs_diff(y) as u32)
                 .sum::<u32>()
         };
-        for other in [STONE, LOG, ORDER_BG, TREE, DIRT] {
+        for other in [STONE, LOG, ORDER_BG, TREE, DIRT_FLOOR] {
             assert!(apart(RATION, other) >= 60, "{RATION:?} too near {other:?}");
         }
         assert!(luma(RATION) >= luma(fill) + 150, "reads over the grass");
@@ -2093,6 +2502,19 @@ mod tests {
         assert_eq!(ground(&w, &known, 4, 1, 1), at(BlockKind::Rock, 2, false));
         assert_eq!(ground(&w, &known, 1, 3, 3), at(BlockKind::Dirt, 0, true));
         assert_eq!(ground(&w, &known, 2, 3, 3), at(BlockKind::Dirt, 1, true));
+        // On the map: the unknown black under its hatch, no line; the known wall beside it lined
+        // on no side, the unknown not being open space.
+        let painted = paint(&w, &known, false, 2, [], Area::whole(w.size()));
+        let unknown = painted[0];
+        assert_eq!(
+            (unknown.glyph.bg, unknown.hatch, unknown.edges),
+            (UNKNOWN_BG, true, 0)
+        );
+        let wall = painted[8 + 1];
+        assert_eq!(
+            (wall.glyph.bg, wall.hatch, wall.edges),
+            (ROCK_MASS, false, 0)
+        );
     }
 
     #[test]
@@ -2116,9 +2538,14 @@ mod tests {
                 2,
                 [],
                 Area::whole(sim.world().size())
-            )[3 * 8 + 4]
-                .ch,
-            '#'
+            )[3 * 8 + 4],
+            Painted {
+                glyph: glyph(on(BlockKind::Rock, 0, false)),
+                edges: 0xff,
+                line: ROCK_LINE,
+                hatch: false
+            },
+            "a wall, open space all round it"
         );
         sim.order_dig(target)
             .expect("a wall next to the dwarf can be dug");
@@ -2136,9 +2563,14 @@ mod tests {
                 2,
                 [],
                 Area::whole(sim.world().size())
-            )[3 * 8 + 4]
-                .ch,
-            '.'
+            )[3 * 8 + 4],
+            Painted {
+                glyph: glyph(on(BlockKind::Dirt, 1, false)),
+                edges: 0,
+                line: [0; 3],
+                hatch: false
+            },
+            "a lit floor"
         );
     }
 
@@ -2213,8 +2645,9 @@ mod tests {
             w.add_object(ObjectKind::Tree, base);
             let known = Known::at_start(&w, &[]);
             let at = |w: &World, level, x: i32, z: i32| {
-                paint(w, &known, true, level, [], Area::whole(w.size()))[(z * 8 + x) as usize]
+                paint(w, &known, true, level, [], Area::whole(w.size()))[(z * 8 + x) as usize].glyph
             };
+            let lower = |level: i32| glyph(on(BlockKind::Dirt, level - 1, false));
             let base_glyph = at(&w, 2, base.x, base.z);
             assert_eq!(
                 (base_glyph.ch, base_glyph.fg),
@@ -2222,19 +2655,19 @@ mod tests {
                 "its own level: as before"
             );
             let west = (base.x - 1, base.z);
-            assert_eq!(at(&w, 2, west.0, west.1).ch, '.', "around it, the floor");
+            assert_eq!(at(&w, 2, west.0, west.1), lower(2), "around it, the floor");
             for level in 3..=top {
                 let g = at(&w, level, base.x, base.z);
                 assert_eq!(
                     (g.ch, g.fg, g.bg),
-                    ('○', TRUNK, OPEN_BG),
+                    ('○', TRUNK, lower(level).bg),
                     "h {h}, level {level}"
                 );
                 let leaf = at(&w, level, west.0, west.1);
                 if level > top - CROWN_LEVELS {
                     assert_eq!(
                         (leaf.ch, leaf.fg, leaf.bg),
-                        ('♧', LEAVES, OPEN_BG),
+                        ('♧', LEAVES, lower(level).bg),
                         "h {h}, {level}"
                     );
                 } else {
@@ -2260,8 +2693,8 @@ mod tests {
                 );
             }
             assert_eq!(
-                at(&w, top, side.x, side.z).ch,
-                '#',
+                at(&w, top, side.x, side.z),
+                glyph(on(BlockKind::Rock, 0, false)),
                 "a block in the crown wins"
             );
             assert_eq!(
@@ -2278,10 +2711,7 @@ mod tests {
             for level in 2..10 {
                 for (x, z) in [(base.x, base.z), west] {
                     let g = at(&w, level, x, z);
-                    assert!(
-                        g.ch == '.',
-                        "felled: gone on level {level} at {x} {z}, {g:?}"
-                    );
+                    assert_eq!(g, lower(level), "felled: gone on level {level} at {x} {z}");
                 }
             }
         }
@@ -2314,7 +2744,11 @@ mod tests {
             (0, 1),
             (1, 1),
         ] {
-            assert_eq!(lone[at(2 + dx, 3 + dz)].ch, '♧', "lone tree, {dx} {dz}");
+            assert_eq!(
+                lone[at(2 + dx, 3 + dz)].glyph.ch,
+                '♧',
+                "lone tree, {dx} {dz}"
+            );
         }
         w.add_object(ObjectKind::Tree, Pos::new(4, 2, 3));
         let grove = paint(
@@ -2326,18 +2760,18 @@ mod tests {
             Area::whole(w.size()),
         );
         assert_eq!(
-            grove[at(3, 3)],
+            grove[at(3, 3)].glyph,
             glyph(on(BlockKind::Dirt, 3, false)),
             "inside the grove: the ground under it"
         );
         for (x, z) in [(1, 3), (3, 2), (3, 4), (5, 3), (1, 2), (5, 4)] {
-            assert_eq!(grove[at(x, z)].ch, '♧', "the grove's rim, {x} {z}");
+            assert_eq!(grove[at(x, z)].glyph.ch, '♧', "the grove's rim, {x} {z}");
         }
     }
 
-    /// Leaves recede: on the level itself (the brightest they get) they are dimmer than any sign
-    /// of the level's own ground (floor, wall, ramp, of every material), a trunk, an item or a
-    /// dwarf, and brighter than the lower ground they cover.
+    /// Leaves recede: on the level itself (the brightest they get) they are dimmer than a tree, a
+    /// trunk, an item or a dwarf (the level's own ground has no sign but a ramp's dark ink), and
+    /// brighter than the lower ground's dots they cover.
     #[test]
     fn leaves_are_dimmer_than_the_levels_own_signs() {
         let leaves = glyph(Cell {
@@ -2346,30 +2780,18 @@ mod tests {
         });
         assert_eq!(leaves.ch, '♧');
         let kinds = [BlockKind::Rock, BlockKind::Dirt, BlockKind::Grass];
-        let own = (kinds.iter())
-            .flat_map(|&k| {
-                [
-                    on(k, 0, false),
-                    on(k, 0, true),
-                    on(k, 1, false),
-                    on(k, 1, true),
-                ]
-            })
-            .chain(
-                [
-                    Thing::Trunk(0),
-                    Thing::Item(ItemKind::Stone),
-                    Thing::Item(ItemKind::Log),
-                ]
-                .map(|t| Cell {
-                    thing: Some(t),
-                    ..on(BlockKind::Grass, 2, false)
-                }),
-            )
-            .chain((0..DWARVES.len()).map(|i| Cell {
-                thing: Some(Thing::Dwarf(i)),
-                ..on(BlockKind::Grass, 1, false)
-            }));
+        let own = [
+            Thing::Object(ObjectKind::Tree),
+            Thing::Trunk(0),
+            Thing::Item(ItemKind::Stone),
+            Thing::Item(ItemKind::Log),
+        ]
+        .into_iter()
+        .chain((0..DWARVES.len()).map(Thing::Dwarf))
+        .map(|t| Cell {
+            thing: Some(t),
+            ..on(BlockKind::Grass, 1, false)
+        });
         for cell in own {
             let g = glyph(cell);
             assert!(luma(leaves.fg) < luma(g.fg), "{g:?}");
@@ -2396,6 +2818,7 @@ mod tests {
         for level in 0..w.size().y {
             for (i, g) in paint(w, known, true, level, [], Area::whole(w.size()))
                 .into_iter()
+                .map(|p| p.glyph)
                 .enumerate()
             {
                 let (x, z) = (i as i32 % w.size().x, i as i32 / w.size().x);
@@ -2469,10 +2892,12 @@ mod tests {
     }
 
     /// On every level of a generated world, with caverns and without, and in tiles as in the
-    /// whole map, a wall cell shows no sign exactly when `buried` says its block is buried; with
-    /// caverns, none at the start.
+    /// whole map: a wall's edge lines are exactly on its sides and corners whose neighbour on the
+    /// level shows known ground that is not a wall (none outside the world nor on the unknown),
+    /// any other cell has none, a buried wall (`buried`, on its level) none either; no wall shows a
+    /// sign, and the unknown alone is hatched.
     #[test]
-    fn the_map_drops_the_sign_of_exactly_the_buried_walls() {
+    fn the_map_lines_exactly_the_walls_facing_open_space_on_every_level() {
         let size = Pos::new(40, terrier_sim::worldgen::DEFAULT_SIZE.y, 37);
         for caverns in [true, false] {
             let sim = Sim::with_size(42, size, 3, caverns);
@@ -2487,23 +2912,36 @@ mod tests {
                     z1: 21,
                 };
                 let part = paint(world, known, caverns, level, [], tile);
+                let is_wall = |g: Ground| g.depth == 0 && !g.ramp && g.ladder.is_none();
+                let open = |x: i32, z: i32| {
+                    (0..size.x).contains(&x)
+                        && (0..size.z).contains(&z)
+                        && ground(world, known, level, x, z).is_some_and(|g| !is_wall(g))
+                };
                 for (i, (x, z)) in Area::whole(size).columns().enumerate() {
                     let p = Pos::new(x, level, z);
                     let g = ground(world, known, level, x, z);
-                    let wall = g.is_some_and(|g| g.depth == 0 && !g.ramp && g.ladder.is_none());
-                    let want = wall && buried(world, caverns, p);
-                    seen += usize::from(want);
-                    let blank = |g: Glyph| g.ch == ' ' && g.bg != UNKNOWN_BG;
-                    assert_eq!(blank(whole[i]), want, "{p:?}, caverns {caverns}");
+                    let wall = g.is_some_and(is_wall);
+                    let want = (EDGES.iter())
+                        .filter(|&&(_, dx, dz)| wall && open(x + dx, z + dz))
+                        .fold(0, |m, &(bit, _, _)| m | bit);
+                    seen += usize::from(want != 0);
+                    let at = whole[i];
+                    assert_eq!(at.edges, want, "{p:?}, caverns {caverns}");
+                    if wall && buried(world, false, p) {
+                        assert_eq!(at.edges, 0, "buried {p:?}");
+                    }
+                    if wall {
+                        assert_eq!(at.glyph.ch, ' ', "no sign on a wall, {p:?}");
+                    }
+                    assert_eq!(at.hatch, g.is_none(), "{p:?}");
                     if tile.contains(x, z) {
                         let j = ((z - tile.z0) * tile.width() + x - tile.x0) as usize;
                         assert_eq!(part[j], whole[i], "{p:?} in a tile");
                     }
                 }
             }
-            // With caverns, every wall the colony knows at the start touches open space: the
-            // map shows what it showed before buried walls lost their sign.
-            assert_eq!(seen == 0, caverns, "caverns {caverns}: {seen} buried walls");
+            assert!(seen > 0, "caverns {caverns}: no wall lined");
         }
     }
 
@@ -2542,9 +2980,12 @@ mod tests {
                     );
                     println!(
                         "{side} x {side}, caverns {caverns}, level {level}: {:?} per full map \
-                         repaint, {} signs drawn",
+                         repaint, {} signs or lines drawn",
                         start.elapsed() / rounds,
-                        glyphs.iter().filter(|g| g.ch != ' ').count()
+                        glyphs
+                            .iter()
+                            .filter(|g| g.glyph.ch != ' ' || g.edges != 0)
+                            .count()
                     );
                 }
             }

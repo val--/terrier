@@ -43,7 +43,8 @@ extends Node
 ## one zoom of the map and the 3D view; in no other run); with `--pause-only`, only pause.gd (71,
 ## the pause: what it freezes, orders given while paused, its mark; in no other run); with
 ## `--underground-only`, only underground.gd (72, an underground level in the default screen,
-## with hidden caverns and without; in no other run). Every
+## with hidden caverns and without) then fort.gd (73, the fort of the player's screenshot; in no
+## other run). Every
 ## scenario but needs.gd runs with needs off (`set_needs`: no
 ## food, nobody eats or sleeps), the world it was made for, and with hidden caverns (main.gd starts
 ## the shots so; underground.gd turns them off for its second half). Every scenario before map_first.gd
@@ -147,7 +148,7 @@ func _run() -> void:
 	if "--pause-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/pause.gd")]
 	if "--underground-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/underground.gd")]
+		scenarios = [load("res://shots/underground.gd"), load("res://shots/fort.gd")]
 	main.sim.set_free_time(false)
 	# Needs off, for this game and every new one: no food stock, nobody stops to eat or sleep,
 	# the world every scenario but needs.gd (which turns them back on) was made for.

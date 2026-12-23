@@ -7,6 +7,10 @@
 [ext_resource type="PackedScene" path="res://sun.tscn" id="sun"]
 [ext_resource type="FontFile" path="res://fonts/DejaVuSansMono.ttf" id="map_font"]
 
+[sub_resource type="FontVariation" id="map_font_bold"]
+base_font = ExtResource("map_font")
+variation_embolden = 0.7
+
 [sub_resource type="StandardMaterial3D" id="highlight_material"]
 transparency = 1
 shading_mode = 0
@@ -50,7 +54,7 @@ far = 400.0
 [node name="Slice" type="TerrierSlice" parent="." node_paths=PackedStringArray("sim")]
 visible = false
 sim = NodePath("../Sim")
-font = ExtResource("map_font")
+font = SubResource("map_font_bold")
 
 [node name="Camera" type="Camera2D" parent="Slice"]
 zoom = Vector2(1.7, 1.7)

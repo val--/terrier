@@ -50,10 +50,11 @@ const TILE_FADE: f32 = 3.0;
 /// Leaving or reaching the shown level (a ramp, a climb): faded out, this much smaller.
 const FADE_SHRINK: f32 = 0.3;
 
-// --- Crossing on edge -------------------------------------------------------------------------
-/// Width lost at the thinnest, when two dwarves overlap fully: a coin seen on its edge.
-const EDGE_THIN: f32 = 0.65;
-/// The side offset (map units) where the glyph is thinnest: `side_offsets`' full push.
+// --- Sharing a cell -----------------------------------------------------------------------------
+/// Size lost at the smallest, when two dwarves overlap fully: each disc shrinks, both ways, so the
+/// two pushed aside sit side by side, whole.
+const SHARE_SHRINK: f32 = 0.4;
+/// The side offset (map units) where the disc is smallest: `side_offsets`' full push.
 const EDGE_FULL: f32 = 0.25 * CELL;
 
 // --- Chat -------------------------------------------------------------------------------------
@@ -415,9 +416,9 @@ impl Lively {
             sx *= 1.0 + JOLT_SQUASH * k;
             look.jolt += dt;
         }
-        // Passing another: thin as a coin on its edge, the most where the push aside is full.
-        let edge = (length(now.side) / EDGE_FULL).min(1.0);
-        sx *= 1.0 - EDGE_THIN * edge;
+        // Sharing a cell: smaller, the most where the push aside is full.
+        let k = 1.0 - SHARE_SHRINK * (length(now.side) / EDGE_FULL).min(1.0);
+        (sx, sy) = (sx * k, sy * k);
 
         let target = if let Some(dir) = now.look {
             look.lean_dir = dir;
@@ -900,21 +901,27 @@ mod tests {
         assert!(still(pose, [12.0, 4.0]), "{pose:?}");
     }
 
-    /// Two dwarves passing: each drawn aside by his side offset and thinned as a coin on its
-    /// edge, the most at the full push; their shape back once apart.
+    /// Two dwarves passing: each drawn aside by his side offset and shrunk both ways, the most at
+    /// the full push; their size back once apart.
     #[test]
-    fn passing_dwarves_turn_on_their_edge() {
+    fn passing_dwarves_shrink_side_by_side() {
         let mut fx = Lively::default();
         fx.step(1, DT);
         let mut now = walking(0.5);
         now.side = [0.0, EDGE_FULL];
         let pose = fx.pose(0, &now, DT);
         assert!((pose.glyph[1] - (4.0 - BOB + EDGE_FULL)).abs() < 1e-4);
-        assert!((pose.scale[0] - (1.0 - EDGE_THIN) * (1.0 + STRETCH)).abs() < 1e-3);
+        assert!((pose.scale[0] - (1.0 - SHARE_SHRINK) * (1.0 + STRETCH)).abs() < 1e-3);
         now.side = [0.0, EDGE_FULL / 2.0];
         assert!(fx.pose(0, &now, DT).scale[0] > pose.scale[0]);
         now.side = [0.0, 0.0];
-        assert!((fx.pose(0, &now, DT).scale[0] - (1.0 + STRETCH)).abs() < 1e-3);
+        let alone = fx.pose(0, &now, DT);
+        assert!((alone.scale[0] - (1.0 + STRETCH)).abs() < 1e-3);
+        let shrunk = pose.scale[1] / alone.scale[1];
+        assert!(
+            (shrunk - (1.0 - SHARE_SHRINK)).abs() < 1e-3,
+            "both ways: {shrunk}"
+        );
     }
 
     /// Dwarves 0 at `a` and 1 at `b`, chatting with each other, looking `look_a` and `look_b`.

@@ -133,7 +133,7 @@ impl TileStamps {
 mod tests {
     use super::*;
     use crate::mesher::{MeshData, build_caps, build_open_above, build_ramp_walls};
-    use crate::slice::{self, Glyph, paint};
+    use crate::slice::{self, Glyph, Painted, paint};
     use terrier_sim::{Dir, ObjectKind, OrderKind, Sim, World};
 
     /// The cut's caps of one tile (or of all the level), as `TerrierView::show_cut` builds them.
@@ -171,11 +171,12 @@ mod tests {
     }
 
     /// A view of one level drawn in tiles, as the map and the cut keep it: the stamp each tile was
-    /// drawn at, the map's glyphs (all the level, row by row) and the cut's mesh per tile.
+    /// drawn at, the map's cells (all the level, row by row: glyphs, edge lines, hatch) and the
+    /// cut's mesh per tile.
     struct Shown {
         level: i32,
         drawn: Vec<u64>,
-        glyphs: Vec<Glyph>,
+        glyphs: Vec<Painted>,
         caps: Vec<MeshData>,
     }
 
@@ -187,10 +188,15 @@ mod tests {
                 level,
                 drawn: vec![u64::MAX; n],
                 glyphs: vec![
-                    Glyph {
-                        ch: '?',
-                        fg: [0; 3],
-                        bg: [0; 3]
+                    Painted {
+                        glyph: Glyph {
+                            ch: '?',
+                            fg: [0; 3],
+                            bg: [0; 3]
+                        },
+                        edges: 0,
+                        line: [0; 3],
+                        hatch: false
                     };
                     (size.x * size.z) as usize
                 ],
