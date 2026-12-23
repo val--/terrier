@@ -17,6 +17,13 @@ extends RefCounted
 ## cells stand out from the solid rock around them: the mean brightness of the fort's dug floor
 ## cells and of the solid rock cells two or more cells from any open cell differ by at least
 ## CONTRAST (both printed, with the walls' and the unknown's in each mode).
+## Also fails, without caverns, on level 4 and on the meadow's, unless the walls the map paints
+## (TerrierSlice.level_cells) are `#` exactly where a full block has an open block among the 8
+## round it on the level (outside the world: none): no `#` far from what is open on the level, no
+## gap in a room's, a corridor's or a hillside's outline (both counts printed, with caverns too);
+## and, in every mode and shot, unless outside the world (the median brightness of the map's
+## pixels clear of the world's rectangle) is EDGE_GAP or more from the rock's fill (the legend's
+## colour for it) and, with caverns, from the unknown's black.
 
 const ShotKit := preload("res://shots/kit.gd")
 const MapFirst := preload("res://shots/map_first.gd")
@@ -37,6 +44,11 @@ const ZOOM_OUT := 0.9
 ## The least difference of mean brightness (0 to 1) between the dug floor cells and the solid
 ## rock around the fort on the map.
 const CONTRAST := 0.04
+## The least difference of brightness (0 to 1) between outside the world and the rock's fill, and
+## the unknown's black, on the map.
+const EDGE_GAP := 0.15
+## The legend's row of the solid ground's fill (slice.rs `legend`).
+const FILL_ROW := "solid rock, no open cell beside it (dirt: brown)"
 ## Game seconds the fort may take to dig.
 const DIG_LIMIT := 900.0
 
@@ -63,7 +75,7 @@ func run() -> bool:
 	print("underground legend %s" % [rows])
 	if not main.map_legend.visible:
 		return kit.fail("underground shots: K does not show the legend")
-	if "unknown" in rows or not "solid rock, no face open (dirt: brown)" in rows:
+	if "unknown" in rows or not FILL_ROW in rows:
 		return kit.fail("underground shots: without caverns the legend lists %s" % [rows])
 	var shown: bool = await map_first._shot("72g_underground_legend")
 	main.sim.set_view_level(SURFACE)
@@ -123,6 +135,10 @@ func _mode(caverns: bool, tag: String) -> bool:
 		if caverns and s[1] == MapFirst.DEFAULT_MAP_ZOOM and black == 0:
 			return kit.fail("underground shots: %s, no black pixel with caverns: the check sees nothing" % s[2])
 		if s[0] == LEVEL and s[1] == MapFirst.DEFAULT_MAP_ZOOM and not _contrast(image, caverns, s[2]):
+			return false
+		if s[1] == MapFirst.DEFAULT_MAP_ZOOM and not _walls(caverns, s[2]):
+			return false
+		if not _edge(image, caverns, s[2]):
 			return false
 	main.sim.set_view_level(LEVEL)
 	main._on_level_changed()
@@ -191,8 +207,7 @@ func _cell_luma(image: Image, cell: Vector2i) -> float:
 	var n := 0
 	for y in range(ceili(at.y - half), floori(at.y + half)):
 		for x in range(ceili(at.x - half), floori(at.x + half)):
-			var c := image.get_pixel(x, y)
-			sum += 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+			sum += _luma(image.get_pixel(x, y))
 			n += 1
 	return sum / maxi(n, 1)
 
@@ -240,6 +255,82 @@ func _contrast(image: Image, caverns: bool, name: String) -> bool:
 		return kit.fail("underground shots: %s, the dug floor (%.3f) and the solid rock (%.3f) differ by %.3f, under %.2f" % [
 			name, mean.call("floor"), mean.call("solid"), gap, CONTRAST])
 	return true
+
+
+## The walls the map paints on the shown level against the rule they follow without caverns: a
+## full block is `#` exactly when one of the 8 blocks round it on the level is open (not a full
+## cube; outside the world counts as full). Counts the `#` with nothing open round them on the
+## level ("stray") and the full blocks with something open round them that are not `#`
+## ("missing"); fails on either without caverns.
+func _walls(caverns: bool, name: String) -> bool:
+	var cells: Dictionary = main.slice.level_cells()
+	var signs: PackedInt32Array = cells.signs
+	var full: PackedByteArray = cells.full
+	var world: Vector3i = main.sim.world_size()
+	var wall_sign := "#".unicode_at(0)
+	var stray := 0
+	var missing := 0
+	for z in world.z:
+		for x in world.x:
+			var i := z * world.x + x
+			if full[i] == 0:
+				continue
+			var open := false
+			for dz in [-1, 0, 1]:
+				for dx in [-1, 0, 1]:
+					var nx: int = x + dx
+					var nz: int = z + dz
+					if nx >= 0 and nz >= 0 and nx < world.x and nz < world.z and full[nz * world.x + nx] == 0:
+						open = true
+			if signs[i] == wall_sign and not open:
+				stray += 1
+			elif signs[i] != wall_sign and open:
+				missing += 1
+	print("underground %s walls: %d # with nothing open round them on the level, %d open-faced walls without #" % [
+		name, stray, missing])
+	if not caverns and (stray > 0 or missing > 0):
+		return kit.fail("underground shots: %s, %d stray # and %d walls missing their # on level %d" % [
+			name, stray, missing, main.sim.view_level()])
+	return true
+
+
+## Outside the world on the map: the median brightness (Rec. 709 luma, 0 to 1) of the pixels of the
+## map's part of the screen 3 pixels or more clear of the world's rectangle (its outline drawn
+## there), against the rock's fill and, with caverns, the unknown's black (the legend's colours);
+## fails unless both differ by EDGE_GAP or more.
+func _edge(image: Image, caverns: bool, name: String) -> bool:
+	var world: Vector3i = main.sim.world_size()
+	var a := kit.cell_on_screen(Vector3i.ZERO) - Vector2.ONE * _cell_px() / 2.0
+	var b := kit.cell_on_screen(Vector3i(world.x - 1, 0, world.z - 1)) + Vector2.ONE * _cell_px() / 2.0
+	var inside := Rect2(a, b - a).grow(3.0)
+	var map: Rect2 = main._map_rect()
+	var lumas := PackedFloat32Array()
+	for y in range(ceili(map.position.y), floori(map.end.y), 2):
+		for x in range(ceili(map.position.x), floori(map.end.x), 2):
+			if not inside.has_point(Vector2(x, y)):
+				lumas.append(_luma(image.get_pixel(x, y)))
+	if lumas.is_empty():
+		return kit.fail("underground shots: %s, nothing of the map outside the world" % name)
+	lumas.sort()
+	var outside := lumas[lumas.size() / 2]
+	var named := {}
+	for entry in main.slice.legend(true) + main.slice.legend(false):
+		named[entry.name] = _luma(entry.bg)
+	var fill: float = named[FILL_ROW]
+	var gap := absf(outside - fill)
+	if caverns:
+		gap = minf(gap, absf(outside - named["unknown"]))
+	print("underground %s edge: outside %.3f (%d pixels), rock fill %.3f, unknown %.3f, least gap %.3f" % [
+		name, outside, lumas.size(), fill, named["unknown"], gap])
+	if gap < EDGE_GAP:
+		return kit.fail("underground shots: %s, outside the world %.3f is %.3f from the ground, under %.2f" % [
+			name, outside, gap, EDGE_GAP])
+	return true
+
+
+## A colour's brightness, Rec. 709 luma (0 to 1, on its sRGB values).
+func _luma(c: Color) -> float:
+	return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 
 
 ## The cursor parked over the help (kit.park_mouse), waiting real time: game time is stopped.

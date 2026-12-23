@@ -203,7 +203,7 @@ impl TerrierSim {
 
     /// Whether this game's world has hidden caverns (`set_caverns`).
     #[func]
-    fn caverns(&self) -> bool {
+    pub fn caverns(&self) -> bool {
         self.caverns
     }
 

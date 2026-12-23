@@ -164,6 +164,12 @@ mod tests {
         v
     }
 
+    /// Whether `sim`'s world hides something from its colony, as the map reads it
+    /// (`slice::paint`): a world with caverns, whose colony never knows it all.
+    fn hidden(sim: &Sim) -> bool {
+        !sim.known().is_complete()
+    }
+
     /// A view of one level drawn in tiles, as the map and the cut keep it: the stamp each tile was
     /// drawn at, the map's glyphs (all the level, row by row) and the cut's mesh per tile.
     struct Shown {
@@ -207,6 +213,7 @@ mod tests {
                 let glyphs = paint(
                     world,
                     sim.known(),
+                    hidden(sim),
                     self.level,
                     stockpile.iter().copied(),
                     area,
@@ -228,6 +235,7 @@ mod tests {
             let whole = paint(
                 world,
                 sim.known(),
+                hidden(sim),
                 self.level,
                 stockpile,
                 Area::whole(world.size()),
@@ -266,7 +274,7 @@ mod tests {
         for level in 0..world.size().y {
             let shown = Shown::new(level, &stamps, &sim);
             assert!(
-                paint(world, sim.known(), level, [], whole) == shown.glyphs,
+                paint(world, sim.known(), hidden(&sim), level, [], whole) == shown.glyphs,
                 "map of level {level}"
             );
             let mut tiled = MeshData::default();

@@ -31,6 +31,7 @@ use crate::lively::{
     self, Cover, DWARF_GLOW, DwarfNow, GLOW_RADIUS, HOVER_GLOW, Lively, ORDER_GLOW,
 };
 use crate::slice::{self, CELL_PX, Cell, Glyph, Rgb, Thing};
+use crate::tiles::Area;
 use crate::{dict, pick_dict};
 
 const CELL: f32 = CELL_PX as f32;
@@ -56,6 +57,10 @@ const AREA_ALPHA: f32 = 0.75;
 type LadderPreview = (i32, i32, i32, i32, Option<i32>);
 /// The hovered ladder's outline on the map (`TerrierSlice::set_ladder_hover`).
 const LADDER_HOVER: Color = Color::from_rgba(0.75, 0.84, 1.0, 1.0);
+/// How far, in cells, outside the world's grey (`slice::OUTSIDE`) reaches past its edges: a pan
+/// that far takes minutes of a held key at the widest zoom (map_camera.gd), so the window's
+/// background never shows.
+const OUTSIDE_REACH: f32 = 100_000.0;
 /// A found cavern's cells flash this colour as its wave reaches them.
 const WAVE_FLASH: Color = Color::from_rgba(1.0, 0.93, 0.75, 1.0);
 /// Scanlines (one screen row in three darkened this much) and the vignette's darkest corner.
@@ -555,6 +560,25 @@ impl TerrierSlice {
         sign.map_or_else(GString::new, |g| GString::from(&g.ch.to_string()))
     }
 
+    /// The cells of the shown level, row by row (x to the right, z downward), for the shots:
+    /// `{signs: PackedInt32Array, full: PackedByteArray}`, each cell's sign (a character code) as
+    /// the terrain layer paints it (`slice::paint`, no order, item or dwarf over it) and 1 when
+    /// the block at the level is a full cube (`World::is_full`).
+    #[func]
+    fn level_cells(&self) -> VarDictionary {
+        let bridge = self.sim.bind();
+        let (sim, level) = (bridge.sim(), bridge.view_level());
+        let world = sim.world();
+        let area = Area::whole(world.size());
+        let stockpile = sim.stockpile().map(|(c, _)| c);
+        let glyphs = slice::paint(world, sim.known(), bridge.caverns(), level, stockpile, area);
+        let signs: PackedInt32Array = glyphs.iter().map(|g| g.ch as i32).collect();
+        let full: PackedByteArray = (area.columns())
+            .map(|(x, z)| u8::from(world.is_full(Pos::new(x, level, z))))
+            .collect();
+        dict(&[("signs", signs.to_variant()), ("full", full.to_variant())])
+    }
+
     /// The ladder tool armed on the map cell `cell` (`TerrierSim.check_ladder`'s `ladder`), or
     /// nothing when `on` is false: on each level, the sign the ladder will have there.
     #[func]
@@ -894,6 +918,7 @@ impl TerrierSlice {
             let glyphs = slice::paint(
                 world,
                 bridge.sim().known(),
+                bridge.caverns(),
                 level,
                 stockpile.iter().copied(),
                 area,
@@ -939,6 +964,9 @@ impl TerrierSlice {
                 Vector2::ZERO,
                 Vector2::new(size.x as f32 * CELL, size.z as f32 * CELL),
             );
+            // Outside the world, under it: its own grey (`slice::OUTSIDE`) as far as any pan goes.
+            let outside = map.grow(OUTSIDE_REACH * CELL);
+            rs.canvas_item_add_rect(self.terrain, outside, color(slice::OUTSIDE));
             rs.canvas_item_add_texture_rect(self.terrain, map, backgrounds.get_rid());
         }
         self.painted_level = Some(level);
