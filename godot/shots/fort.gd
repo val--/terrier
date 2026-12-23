@@ -14,10 +14,15 @@ extends RefCounted
 ## both floors, and each dwarf's own colour covers DISC_SHARE of his cell or more, two sharing a
 ## cell alike; the orders' orange, the stripes of an order one level off,
 ## the stockpile and the ladder are each DISTINCT (CIE76 colour difference) or more from both floors
-## and both fills, the stripes from the orange too and less colourful than it (`_distinct`); and
-## the room outlines are whole (`_outline`): on every side of a wall facing open space on the level
-## (from TerrierSlice.level_cells' full blocks), at the smallest zoom and the large one, a pixel of
-## its edge line within the side's band, every pixel along it, and in every corner the outline turns.
+## and both fills, the stripes from the orange too and plainly less colourful than it (STRIPE_CHROMA
+## of its chroma at most, `_distinct`); every two dwarf colours DWARF_APART or more apart, and each
+## DWARF_MARK or more from the ladder, the orange and the stockpile measured there and from a stone's
+## grey (the legend's); the room outlines are whole (`_outline`): on every side of a wall facing open
+## space on the level (from TerrierSlice.level_cells' full blocks), at the smallest zoom and the
+## large one, a pixel of its edge line within the side's band, every pixel along it, and in every
+## corner the outline turns (walls a dwarf's disc may cover left out: at the smallest zoom it
+## overflows its cell); and at the smallest zoom every dwarf is a blob of his own (`_blobs`): his
+## colour FILL_MIN pixels across or more, ringed dark all round, the two sharing a cell two blobs.
 
 const ShotKit := preload("res://shots/kit.gd")
 const MapFirst := preload("res://shots/map_first.gd")
@@ -57,6 +62,23 @@ const DISTINCT := 20.0
 ## The least share of his cell a dwarf's own colour covers: at the large zoom a lone dwarf's disc
 ## covers about 0.19 of it, each of two sharing it about 0.06 (ring and face left out), a hidden one 0.
 const DISC_SHARE := 0.04
+## The most chroma (CIELAB) a striped cell has against an order's flat orange: plainly weaker (about
+## 0.33; the same thin stripes in the order's own orange, not dulled, give 0.42).
+const STRIPE_CHROMA := 0.38
+## The least CIE76 difference of two dwarf colours, and of a dwarf colour from the ladder, the
+## orders' orange, the stockpile and a stone (slice.rs `the_palette_keeps_its_contrasts`).
+const DWARF_APART := 20.0
+const DWARF_MARK := 25.0
+## At the smallest zoom, a dwarf's colour (within 0.03 a channel) spans this many pixels across
+## at least, both ways: a disc of TerrierSlice.disc_min_px (10) less its ring (2 each side) and a
+## pixel of each edge's antialiasing. His ring: along each of RAYS rays from the blob's centre, out
+## to RING_REACH pixels past it, a pixel this dark or darker (Rec. 709 luma; the ring is about 0.06,
+## the solid ground's fill 0.11, the floors 0.45); rays crossing the stone he carries left out, a
+## quarter of them at most.
+const FILL_MIN := 4
+const RAYS := 16
+const RING_REACH := 3.5
+const RING_LUMA := 0.09
 
 var kit: ShotKit
 var main: Node3D
@@ -109,6 +131,8 @@ func run() -> bool:
 			if i == 0 and not (_contrasts(image, name) and _distinct(image, name)):
 				return false
 			if i != 1 and not _outline(image, name):
+				return false
+			if i == 2 and not _blobs(image, name):
 				return false
 	main.slice.lively = false
 	return true
@@ -352,10 +376,30 @@ func _distinct(image: Image, name: String) -> bool:
 	var chroma := func(c: Color) -> float:
 		var l := lab(c)
 		return Vector2(l.y, l.z).length()
-	print("fort %s stripes against the order: dE %.1f, chroma %.1f against %.1f" % [name, d,
-		chroma.call(marks["stripes"]), chroma.call(marks["order"])])
-	if d < DISTINCT or chroma.call(marks["stripes"]) >= chroma.call(marks["order"]):
-		return kit.fail("fort shots: %s, the stripes of an order one level off read as an order (dE %.1f)" % [name, d])
+	var weaker: float = chroma.call(marks["stripes"]) / chroma.call(marks["order"])
+	print("fort %s stripes against the order: dE %.1f, chroma %.1f against %.1f (%.2f)" % [name, d,
+		chroma.call(marks["stripes"]), chroma.call(marks["order"]), weaker])
+	if d < DISTINCT or weaker > STRIPE_CHROMA:
+		return kit.fail("fort shots: %s, the stripes of an order one level off read as an order (dE %.1f, chroma %.2f of it)" % [
+			name, d, weaker])
+	# The dwarf colours apart from each other and from the marks (a stone's: the legend's).
+	marks["stone"] = named["stone (a number: how many, on a large enough cell; at a dwarf's side: carried)"].fg
+	var least := [999.0, ""]
+	for i in 6:
+		var c: Color = TerrierSlice.dwarf_color(i)
+		var against := {}
+		for j in range(i + 1, 6):
+			against["dwarf %d" % j] = [TerrierSlice.dwarf_color(j), DWARF_APART]
+		for mark in ["ladder", "order", "stockpile", "stone"]:
+			against[mark] = [marks[mark], DWARF_MARK]
+		for what in against:
+			var de := delta_e(c, against[what][0])
+			if de - against[what][1] < least[0]:
+				least = [de - against[what][1], "dwarf %d %s against %s: dE %.1f" % [i, c.to_html(false), what, de]]
+			if de < against[what][1]:
+				return kit.fail("fort shots: %s, dwarf colour %d %s is %.1f from the %s, under %.0f" % [
+					name, i, c.to_html(false), de, what, against[what][1]])
+	print("fort %s dwarf colours apart, the closest to its limit: %s" % [name, least[1]])
 	return true
 
 
@@ -392,7 +436,7 @@ func _outline(image: Image, name: String) -> bool:
 	for z in world.z:
 		for x in world.x:
 			var c := Vector2i(x, z)
-			if full[z * world.x + x] == 0 or ordered.has(c) or not _clear(c):
+			if full[z * world.x + x] == 0 or ordered.has(c) or not _clear(c) or _under_disc(c):
 				continue
 			var fill: Color = bg[z * world.x + x]
 			var line: Color = rock.edge if fill.is_equal_approx(rock.bg) or fill.b > fill.r else dirt.edge
@@ -416,6 +460,117 @@ func _outline(image: Image, name: String) -> bool:
 		return kit.fail("fort shots: %s, the outline has %d gaps over %d sides (%s)" % [name, gaps.size(),
 			sides, gaps.slice(0, 8)])
 	return true
+
+
+## Whether a dwarf's disc may cover cell `c` on screen: within the square round a dwarf's cell
+## centre that his disc, or two sharing his cell side by side, reach (a disc of
+## TerrierSlice.disc_min_px at the least, which overflows small cells), or his cell.
+func _under_disc(c: Vector2i) -> bool:
+	var reach := maxf(_cell_px() * 0.5, TerrierSlice.disc_min_px().x)
+	var r := _cell_rect(c)
+	for i in main.sim.dwarf_count():
+		var d: Vector3i = main.sim.dwarf_cell(i)
+		var at := kit.cell_on_screen(Vector3i(d.x, LEVEL, d.z))
+		if Rect2(at - Vector2.ONE * reach, Vector2.ONE * reach * 2.0).intersects(r):
+			return true
+	return false
+
+
+## Every dwarf a blob of his own (see the top): his colour's largest patch near his cell FILL_MIN
+## pixels across or more both ways, and along each of RAYS rays from its centre a pixel of his dark
+## ring (RING_LUMA) within RING_REACH past the patch; fails on any dwarf without.
+func _blobs(image: Image, name: String) -> bool:
+	var reach := int(ceilf(TerrierSlice.disc_min_px().x * 2.0))
+	var stone: Color = named["stone (a number: how many, on a large enough cell; at a dwarf's side: carried)"].fg
+	var centres := []
+	for i in main.sim.dwarf_count():
+		var cell: Vector3i = main.sim.dwarf_cell(i)
+		var at := kit.cell_on_screen(Vector3i(cell.x, LEVEL, cell.z))
+		var blob := _patch(image, Vector2i(at.round()), reach, TerrierSlice.dwarf_color(i))
+		var size: Vector2i = blob.size
+		var centre: Vector2 = blob.centre
+		var rings := 0
+		var rays := 0
+		for k in RAYS:
+			var dir := Vector2.from_angle(TAU * k / RAYS)
+			var t := 0.0
+			while _in_patch(blob, centre + dir * t):
+				t += 0.5
+			var dark := false
+			var carried := false
+			var u := t
+			while u <= t + RING_REACH and not dark:
+				var q := Vector2i((centre + dir * u).floor())
+				var p := image.get_pixel(q.x, q.y)
+				dark = _luma(p) <= RING_LUMA
+				carried = carried or _is_line(p, stone)
+				u += 0.5
+			# The stone he carries sits on his ring's bottom right: those rays are left out.
+			if carried and not dark:
+				continue
+			rays += 1
+			rings += int(dark)
+		centres.append(centre)
+		print("fort %s dwarf %d at %s: a blob %s px across at %s, ringed on %d of %d rays (%d crossing what he carries)" % [
+			name, i, cell, size, centre.round(), rings, rays, RAYS - rays])
+		if mini(size.x, size.y) < FILL_MIN or rings < rays or rays < RAYS * 3 / 4:
+			return kit.fail("fort shots: %s, dwarf %d at %s is a blob %s px across ringed on %d of %d rays (at least %d px, all rays)" % [
+				name, i, cell, size, rings, rays, FILL_MIN])
+	for i in centres.size():
+		for j in range(i + 1, centres.size()):
+			if centres[i].distance_to(centres[j]) < FILL_MIN:
+				return kit.fail("fort shots: %s, dwarves %d and %d make one blob" % [name, i, j])
+	return true
+
+
+## The largest 8-connected patch of `colour` (within 0.03 a channel) within `reach` pixels of `at`:
+## `{pixels: Dictionary of Vector2i, size: Vector2i (its box), centre: Vector2}`.
+func _patch(image: Image, at: Vector2i, reach: int, colour: Color) -> Dictionary:
+	var near := func(p: Color) -> bool:
+		return absf(p.r - colour.r) < 0.03 and absf(p.g - colour.g) < 0.03 and absf(p.b - colour.b) < 0.03
+	var seen := {}
+	var best := {}
+	for y in range(at.y - reach, at.y + reach + 1):
+		for x in range(at.x - reach, at.x + reach + 1):
+			var start := Vector2i(x, y)
+			if seen.has(start) or not near.call(image.get_pixel(x, y)):
+				continue
+			var patch := {start: true}
+			seen[start] = true
+			var todo: Array[Vector2i] = [start]
+			while not todo.is_empty():
+				var p: Vector2i = todo.pop_back()
+				for dy in [-1, 0, 1]:
+					for dx in [-1, 0, 1]:
+						var n := p + Vector2i(dx, dy)
+						if seen.has(n) or absi(n.x - at.x) > reach or absi(n.y - at.y) > reach:
+							continue
+						if near.call(image.get_pixel(n.x, n.y)):
+							seen[n] = true
+							patch[n] = true
+							todo.append(n)
+			if patch.size() > best.size():
+				best = patch
+	if best.is_empty():
+		return {"pixels": {}, "size": Vector2i.ZERO, "centre": Vector2(at)}
+	var lo := Vector2i(1 << 20, 1 << 20)
+	var hi := -lo
+	var sum := Vector2.ZERO
+	for p: Vector2i in best:
+		lo = lo.min(p)
+		hi = hi.max(p)
+		sum += Vector2(p) + Vector2(0.5, 0.5)
+	return {"pixels": best, "size": hi - lo + Vector2i.ONE, "centre": sum / best.size()}
+
+
+## Whether the pixel at `q` (screen, continuous) is in `blob`'s patch.
+func _in_patch(blob: Dictionary, q: Vector2) -> bool:
+	return blob.pixels.has(Vector2i(q.floor()))
+
+
+## A colour's brightness, Rec. 709 luma (0 to 1, on its sRGB values).
+func _luma(c: Color) -> float:
+	return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 
 
 ## The pixel rows (or columns) of the `band` pixels inside the wall `r` along its side `d`, from

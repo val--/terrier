@@ -196,7 +196,8 @@ mod tests {
                         },
                         edges: 0,
                         line: [0; 3],
-                        hatch: false
+                        hatch: false,
+                        above: None
                     };
                     (size.x * size.z) as usize
                 ],

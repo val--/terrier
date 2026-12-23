@@ -38,11 +38,18 @@ extends RefCounted
 ## edge line (walls lined on their open side in TerrierSlice.level_cells, and INK_KEPT of the line's
 ## pixels at least of the unstriped wall of the same ground beside them); the hover names the order
 ## and its level ("dig ordered 1 level below", "... above"); and on level 3 the solid ground under
-## the rooms and corridor is lighter than the same ground's plain fill by UNDER_LIFT or more, and
-## darker than a wall's edge line (the bright pixels of a wall cell on the fort's level).
+## the rooms and corridor is striped (STRIPED of its pixels at least in its pale stripes' colour,
+## TerrierSlice.pattern), lighter than the same ground's plain fill by UNDER_LIFT or more, darker
+## than a lit floor by FLOOR_GAP or more and darker than a wall's edge line (the bright pixels of a
+## wall cell on the fort's level). Last, the three patterns cannot be confused (`_patterns_differ`):
+## the unknown's hatch (on 72a, with caverns), an order's stripes (72i) and the pale ones (72k),
+## each measured on screen (the way its lines run, from which neighbour of a lit pixel is lit too,
+## and their mean colour): the unknown's runs the other way from both hints, and every two differ
+## by their way or by HATCH_APART (CIE76) in colour.
 
 const ShotKit := preload("res://shots/kit.gd")
 const MapFirst := preload("res://shots/map_first.gd")
+const FortShots := preload("res://shots/fort.gd")
 ## The meadow's level by the cliff, and the fort's, three levels under it.
 const SURFACE := 7
 const LEVEL := 4
@@ -85,10 +92,18 @@ const INK_KEPT := 0.8
 ## The least lift (Rec. 709 luma, 0 to 1) of the solid ground under the fort's rooms over the same
 ## ground's plain fill, on level 3.
 const UNDER_LIFT := 0.03
+## The least share of the pixels under the rooms in the pale stripes' colour (within 0.04 a
+## channel; one pixel in 6 drawn), and how much darker than a lit floor (luma) they stay at least.
+const STRIPED := 0.08
+const FLOOR_GAP := 0.15
+## The least CIE76 difference of two patterns' colours that run the same way.
+const HATCH_APART := 20.0
 
 var kit: ShotKit
 var main: Node3D
 var map_first: MapFirst
+## The unknown's hatch as measured on 72a (`_pattern_of`), for `_patterns_differ`.
+var unknown_hatch := {}
 
 
 func _init(shot_kit: ShotKit) -> void:
@@ -172,6 +187,10 @@ func _mode(caverns: bool, tag: String) -> bool:
 			return kit.fail("underground shots: %s, no black pixel with caverns: the check sees nothing" % s[2])
 		if s[0] == LEVEL and s[1] == MapFirst.DEFAULT_MAP_ZOOM and not _contrast(image, caverns, s[2]):
 			return false
+		if caverns and s[0] == LEVEL and s[1] == MapFirst.DEFAULT_MAP_ZOOM:
+			unknown_hatch = _pattern_of(image, _unknown_cells(), LEVEL, func(p: Color) -> bool:
+				return p.r8 + p.g8 + p.b8 > 0)
+			print("underground %s the unknown's hatch: %s" % [s[2], unknown_hatch])
 		if s[1] == MapFirst.DEFAULT_MAP_ZOOM and not _walls(caverns, s[2]):
 			return false
 		if not _edge(image, caverns, s[2]):
@@ -412,6 +431,9 @@ func _hints() -> bool:
 	if not await _hover_says(Vector2i(23, 25), LEVEL, "dig ordered 1 level below"):
 		return false
 	var wall_ink := _ink_luma(image, Vector2i(27, 25))
+	var order_colour: Color = TerrierSlice.pattern("order").color
+	var order := _pattern_of(image, hinted, LEVEL, func(p: Color) -> bool: return _near(p, order_colour, 0.06))
+	print("underground hints an order's stripes: %s" % [order])
 	# Level L - 2: the 3 by 3 one level above and the dig at level 1 one below tinted, the one at
 	# level 8 not.
 	image = await _hint_shot(LEVEL - 2, "72j_hints_order_above")
@@ -425,7 +447,107 @@ func _hints() -> bool:
 	image = await _hint_shot(LEVEL - 1, "72k_hints_open_above")
 	if image == null:
 		return false
-	return _under_rooms(image, wall_ink)
+	var under_rock: Array[Vector2i] = []
+	if not _under_rooms(image, wall_ink, under_rock):
+		return false
+	var pale_colour: Color = TerrierSlice.pattern("above rock").color
+	var pale := _pattern_of(image, under_rock, LEVEL - 1, func(p: Color) -> bool: return _near(p, pale_colour, 0.04))
+	print("underground hints the pale stripes: %s" % [pale])
+	return _patterns_differ({"the unknown's hatch": unknown_hatch, "an order's stripes": order,
+		"the pale stripes": pale})
+
+
+## Fails unless every pattern (`_pattern_of`) runs one way, the unknown's hatch the other way from
+## the other two, and every two of them differ by their way or by HATCH_APART in colour.
+func _patterns_differ(patterns: Dictionary) -> bool:
+	for name in patterns:
+		if patterns[name].is_empty() or patterns[name].way == "none":
+			return kit.fail("underground shots: %s runs no one way on screen: %s" % [name, patterns[name]])
+	var names := patterns.keys()
+	for i in names.size():
+		for j in range(i + 1, names.size()):
+			var a: Dictionary = patterns[names[i]]
+			var b: Dictionary = patterns[names[j]]
+			var apart := FortShots.delta_e(a.colour, b.colour)
+			print("underground patterns: %s (%s, %s) against %s (%s, %s): dE %.1f" % [names[i], a.way,
+				a.colour.to_html(false), names[j], b.way, b.colour.to_html(false), apart])
+			var unknown_way: bool = names[i] == "the unknown's hatch" and a.way == b.way
+			if unknown_way or (a.way == b.way and apart < HATCH_APART):
+				return kit.fail("underground shots: %s and %s can be confused (both %s, dE %.1f)" % [
+					names[i], names[j], a.way, apart])
+	return true
+
+
+## How a pattern looks on screen over `cells` of `level` (their pixels but the outermost of each
+## cell), the pixels `lit` says are its lines: `{lit: share of the pixels, colour: their mean,
+## down: lit pixels whose neighbour down-right is lit too, up: … up-right, way: "down" or "up" when
+## one is 3 times the other or more, else "none"}`; empty for no cell.
+func _pattern_of(image: Image, cells: Array, level: int, lit: Callable) -> Dictionary:
+	if cells.is_empty():
+		return {}
+	var px := _cell_px()
+	var all := 0
+	var on := 0
+	var sum := Color(0, 0, 0, 0)
+	var down := 0
+	var up := 0
+	for c in cells:
+		var at := kit.cell_on_screen(Vector3i(c.x, level, c.y))
+		var x0 := ceili(at.x - px * 0.5) + 1
+		var y0 := ceili(at.y - px * 0.5) + 1
+		var x1 := floori(at.x + px * 0.5) - 1
+		var y1 := floori(at.y + px * 0.5) - 1
+		for y in range(y0, y1):
+			for x in range(x0, x1):
+				all += 1
+				var p := image.get_pixel(x, y)
+				if not lit.call(p):
+					continue
+				on += 1
+				sum += p
+				down += int(lit.call(image.get_pixel(x + 1, y + 1)))
+				up += int(lit.call(image.get_pixel(x + 1, y - 1)))
+	var way := "down" if down > 0 and down >= 3 * up else "up" if up > 0 and up >= 3 * down else "none"
+	return {"lit": float(on) / maxi(all, 1), "colour": sum / maxi(on, 1), "down": down, "up": up, "way": way}
+
+
+## Up to 40 cells of the unknown on the fort's level (black in TerrierSlice.level_cells, all 8
+## round them too), on the map's part of the screen, under no part of the HUD.
+func _unknown_cells() -> Array[Vector2i]:
+	var cells: Dictionary = main.slice.level_cells()
+	var bg: PackedColorArray = cells.bg
+	var world: Vector3i = main.sim.world_size()
+	var black := func(x: int, z: int) -> bool:
+		return x >= 0 and z >= 0 and x < world.x and z < world.z and bg[z * world.x + x] == Color(0, 0, 0)
+	var out: Array[Vector2i] = []
+	for z in world.z:
+		for x in world.x:
+			if out.size() >= 40:
+				return out
+			var inner := true
+			for d in _round(1):
+				inner = inner and black.call(x + d.x, z + d.y)
+			if black.call(x, z) and inner and _clear(Vector2i(x, z)):
+				out.append(Vector2i(x, z))
+	return out
+
+
+## Cell `c` of the fort's level whole on the map's part of the screen, under no part of the HUD.
+func _clear(c: Vector2i) -> bool:
+	var at := kit.cell_on_screen(Vector3i(c.x, LEVEL, c.y))
+	var r := Rect2(at - Vector2.ONE * _cell_px() / 2.0, Vector2.ONE * _cell_px())
+	if not main._map_rect().encloses(r):
+		return false
+	for part in [main.help, main.level_label, main.map_legend, main.tools, main.tools.line,
+			main.tools.tip, main.gauge, main.journal, main.message, main.inset, main.pause_mark]:
+		if part.visible and part.get_global_rect().grow(2.0).intersects(r):
+			return false
+	return true
+
+
+## Whether `p` is within `tolerance` a channel of `c`.
+func _near(p: Color, c: Color, tolerance: float) -> bool:
+	return absf(p.r - c.r) < tolerance and absf(p.g - c.g) < tolerance and absf(p.b - c.b) < tolerance
 
 
 ## Level `level` shown, the map on HINT_CENTRE at its start zoom, the cursor parked; the shot taken
@@ -534,9 +656,11 @@ func _hover_says(cell: Vector2i, level: int, words: String) -> bool:
 
 ## On level 3, the solid ground under the fort's rooms and corridor (full blocks with no edge line,
 ## the ladder's column left out) against the plain fill of the same ground 2 to 4 cells from it:
-## fails unless lighter by UNDER_LIFT, and darker than `wall_ink` (a wall's edge line on the fort's
-## level).
-func _under_rooms(image: Image, wall_ink: float) -> bool:
+## fails unless striped (STRIPED of its pixels in its pale stripes' colour), lighter by UNDER_LIFT,
+## darker than a lit floor (the legend's, of the same ground) by FLOOR_GAP and darker than
+## `wall_ink` (a wall's edge line on the fort's level). The rock cells under the rooms are added to
+## `under_rock`.
+func _under_rooms(image: Image, wall_ink: float, under_rock: Array[Vector2i]) -> bool:
 	var cells: Dictionary = main.slice.level_cells()
 	var world: Vector3i = main.sim.world_size()
 	var under := {}
@@ -547,7 +671,12 @@ func _under_rooms(image: Image, wall_ink: float) -> bool:
 	var ordered := {}
 	for b in main.sim.designated_blocks():
 		ordered[Vector2i(b.x, b.z)] = true
-	var sums := {"dirt under": [0.0, 0], "rock under": [0.0, 0], "dirt fill": [0.0, 0], "rock fill": [0.0, 0]}
+	var floors := {}
+	for entry in main.slice.legend(false):
+		if entry.name.ends_with("floor on this level"):
+			floors[entry.name.get_slice(" ", 0)] = _luma(entry.bg)
+	var sums := {"dirt under": [0.0, 0, 0.0], "rock under": [0.0, 0, 0.0], "dirt fill": [0.0, 0, 0.0],
+		"rock fill": [0.0, 0, 0.0]}
 	for z in range(22, 33):
 		for x in range(12, 33):
 			var c := Vector2i(x, z)
@@ -562,9 +691,12 @@ func _under_rooms(image: Image, wall_ink: float) -> bool:
 			var what: String = ground + (" under" if near == 0 else " fill" if near >= 2 and near <= 4 else "")
 			if not sums.has(what):
 				continue
+			if what == "rock under":
+				under_rock.append(c)
 			sums[what][0] += _luma(mean)
 			sums[what][1] += 1
-	print("underground hints under the rooms: %s, wall line %.3f" % [sums, wall_ink])
+			sums[what][2] += _share_near(image, c, LEVEL - 1, TerrierSlice.pattern("above " + ground).color)
+	print("underground hints under the rooms: %s, wall line %.3f, floors %s" % [sums, wall_ink, floors])
 	for ground in ["dirt", "rock"]:
 		var n_under: int = sums[ground + " under"][1]
 		var n_fill: int = sums[ground + " fill"][1]
@@ -572,11 +704,28 @@ func _under_rooms(image: Image, wall_ink: float) -> bool:
 			return kit.fail("underground shots: hints, no %s under the rooms or beside them on level %d" % [ground, LEVEL - 1])
 		var lit: float = sums[ground + " under"][0] / n_under
 		var fill: float = sums[ground + " fill"][0] / n_fill
-		print("underground hints %s: under the rooms %.3f, plain fill %.3f, lift %.3f" % [ground, lit, fill, lit - fill])
-		if lit - fill < UNDER_LIFT or lit >= wall_ink:
-			return kit.fail("underground shots: hints, %s under the rooms %.3f against its fill %.3f and a wall's line %.3f" % [
-				ground, lit, fill, wall_ink])
+		var striped: float = sums[ground + " under"][2] / n_under
+		var plain: float = sums[ground + " fill"][2] / n_fill
+		print("underground hints %s: under the rooms %.3f (striped %.2f), plain fill %.3f (%.2f), lift %.3f, floor %.3f" % [
+			ground, lit, striped, fill, plain, lit - fill, floors[ground]])
+		if striped < STRIPED or plain > 0.01 or lit - fill < UNDER_LIFT or lit > floors[ground] - FLOOR_GAP \
+				or lit >= wall_ink:
+			return kit.fail("underground shots: hints, %s under the rooms %.3f (striped %.2f) against its fill %.3f (%.2f), a lit floor %.3f and a wall's line %.3f" % [
+				ground, lit, striped, fill, plain, floors[ground], wall_ink])
 	return true
+
+
+## The share of a cell's pixels (its middle 80 %) within 0.04 a channel of `colour`.
+func _share_near(image: Image, cell: Vector2i, level: int, colour: Color) -> float:
+	var at := kit.cell_on_screen(Vector3i(cell.x, level, cell.y))
+	var half := _cell_px() * 0.4
+	var n := 0
+	var all := 0
+	for y in range(ceili(at.y - half), floori(at.y + half)):
+		for x in range(ceili(at.x - half), floori(at.x + half)):
+			all += 1
+			n += int(_near(image.get_pixel(x, y), colour, 0.04))
+	return float(n) / maxi(all, 1)
 
 
 ## A cell's mean colour on screen, its middle (`half` of a cell each way: 0.4, its middle 80 %).

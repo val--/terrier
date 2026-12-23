@@ -114,18 +114,59 @@ pub const AREA_ADD: [Rgb; 2] = [STOCKPILE_BG, [214, 160, 240]];
 pub const AREA_REMOVE: [Rgb; 2] = [[8, 6, 10], [150, 132, 158]];
 /// A dig tool's drag on the map: the queued orders' orange and a light orange edge.
 pub const AREA_ORDER: [Rgb; 2] = [ORDER_BG, [255, 196, 120]];
-/// Solid ground with dug-out space just over it, under cover (`open_above`): its dark fill this
-/// much lighter, faint, so a tunnel or stair one level up shows through from below.
-const OPEN_ABOVE_LIFT: f32 = 1.6;
 /// How many levels up or down the map still hints at a queued order off the shown level
 /// (`off_level_orders`): the level just above and the one just below, so a dig planned further
 /// off never covers the shown level's own signs.
 pub const ORDER_REACH: i32 = 1;
-/// An order on the level just above or below (`off_level_orders`): diagonal stripes of the
-/// orders' orange over the cell (`view2d`), covering this share of it, its edge lines and what
-/// stands there drawn over them: orange at a glance, weaker than the plain orange of an order on
-/// the shown level, and the ground under it still seen between them.
-pub const OFF_LEVEL_STRIPES: f32 = 0.5;
+/// The map's patterns over a cell's fill (`Pattern`, drawn by `view2d` in screen pixels, the same
+/// at every zoom). One rule: what is on the shown level is flat; what belongs to the level just
+/// above or below is striped, down to the right (`HINT`): orange thin stripes for an order there
+/// (`off_level_orders`), sparser pale ones on solid ground with dug-out space just over it
+/// (`open_above`). The unknown's hatch runs the other way, dark on black (`UNKNOWN`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pattern {
+    /// Screen pixels from one line to the next, along a row.
+    pub period: f32,
+    /// Each line's width (pixels, along a row).
+    pub width: f32,
+    /// Where the lines start in the period (pixels), so two patterns of one way interleave.
+    pub phase: f32,
+    /// The lines' way on screen: `true` down to the right (`\`), `false` up to the right (`/`).
+    pub down: bool,
+}
+/// The unknown's thin hatch (`Painted::hatch`, `UNKNOWN_HATCH`): one pixel every 6, up to the
+/// right.
+pub const UNKNOWN: Pattern = Pattern {
+    period: 6.0,
+    width: 1.0,
+    phase: 0.0,
+    down: false,
+};
+/// An order on the level just above or below: stripes of `OFF_LEVEL_STRIPE` two pixels wide
+/// every 6, down to the right, over the cell's own fill, under its edge lines and what stands
+/// there: a third of the cell in a duller orange, plainly weaker than the flat orange of an order
+/// on the shown level, the ground still seen between them.
+pub const HINT: Pattern = Pattern {
+    period: 6.0,
+    width: 2.0,
+    phase: 0.0,
+    down: true,
+};
+/// Solid ground with dug-out space just over it, under cover (`open_above`, `Painted::above`):
+/// the same stripes, one pixel wide and pale (`above_stripe`), between the orders' (half a period
+/// on), so a tunnel or stair one level up shows through from below when looked for, never as
+/// bright as a lit floor nor as a wall's line.
+pub const ABOVE: Pattern = Pattern {
+    period: 6.0,
+    width: 1.0,
+    phase: 3.0,
+    down: true,
+};
+/// The stripes of an order on the level just above or below: the orders' orange, duller.
+pub const OFF_LEVEL_STRIPE: Rgb = [210, 116, 46];
+/// The pale stripes over dug-out space just above (`above_stripe`): this share of the way from
+/// the solid ground's fill to its wall line's colour.
+const ABOVE_STRIPE_MIX: f32 = 0.35;
 /// A stack's count: a digit this much brighter than the items' sign (so dimmed with it below
 /// the level), on a near-black plate that reads over the sign and over any fill.
 const COUNT_LIFT: f32 = 1.4;
@@ -141,17 +182,19 @@ const TAKEN_DIM: f32 = 0.45;
 pub const DWARF_RING: Rgb = [14, 15, 18];
 /// One colour per dwarf, by index, repeating past the last, on the map (his disc) and in the 3D
 /// view (his ring, his see-through): apart from each other and from every other colour that means
-/// something: no yellow (hover, selection), orange or red (orders), white (signs, boulders), green
-/// (grass, trees) or brown (dirt, trunks, logs). Each reaches a WCAG contrast of 3 or more against
-/// every floor (`the_palette_keeps_its_contrasts`), so the floors' mid-tone leaves them light:
-/// the blues, violets and pinks pale, cyan and aquamarine saturated.
+/// something: no yellow (hover, selection), orange or red (orders), white or grey (signs,
+/// boulders, stones), leaf green (grass, trees), brown (dirt, trunks, logs) nor the ladder's blue
+/// (`the_palette_keeps_its_contrasts`: `DWARF_APART` from each other, `DWARF_MARK` from the marks).
+/// Each reaches a WCAG contrast of 3 or more against every floor, so the floors' mid-tone leaves
+/// them light: cyan, aquamarine and lime saturated, the violet and the pinks pale, where light
+/// colours have little hue to spare (the violet and the magenta are the closest pair).
 const DWARVES: [Rgb; 6] = [
     [74, 225, 255],  // cyan
     [255, 180, 246], // magenta
-    [180, 208, 255], // blue
+    [196, 240, 64],  // lime
     [60, 245, 200],  // aquamarine
-    [224, 196, 255], // violet
-    [255, 188, 210], // pink
+    [214, 198, 255], // violet
+    [255, 190, 200], // pink
 ];
 
 /// The block a cell shows: its material, how many levels below the shown level it is (0 a wall
@@ -193,8 +236,6 @@ pub struct Cell {
     pub stockpile: bool,
     /// A ramp tool's hover preview in this colour: the block the cell shows, turned into a ramp.
     pub preview: Option<Rgb>,
-    /// The cell's wall has dug-out space just over it, under cover (`open_above`).
-    pub open_above: bool,
     /// The cell's wall is solid ground with no open space beside it (`paint`), outside the world
     /// counting as full. In a world that hides nothing (the default), beside it on the level: the
     /// 8 blocks round it on the level are full cubes, whatever lies over or under it. In a world
@@ -239,13 +280,15 @@ pub const EDGES: [(u8, i32, i32); 8] = [
 
 /// A cell of the terrain layer as `paint` paints it: its glyph, and over it, its wall's edge
 /// lines (`edges`, `EDGE_*` bits, in `line`, `view2d` drawing them a few pixels wide at any zoom),
-/// or the unknown's hatch (`hatch`).
+/// the unknown's hatch (`hatch`, `UNKNOWN`) or, on a wall with dug-out space just over it
+/// (`open_above`), the pale stripes of that hint in this colour (`above`, `ABOVE`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Painted {
     pub glyph: Glyph,
     pub edges: u8,
     pub line: Rgb,
     pub hatch: bool,
+    pub above: Option<Rgb>,
 }
 
 /// The glyph table: the one place that decides how a cell looks.
@@ -268,8 +311,6 @@ pub fn glyph(cell: Cell) -> Glyph {
         STOCKPILE_BG
     } else if ladder_sign(ground).is_some() && cell.preview.is_none() {
         LADDER_BG
-    } else if wall && cell.open_above {
-        scale(mass(ground.kind), OPEN_ABOVE_LIFT)
     } else if wall {
         mass(ground.kind)
     } else if cell.preview.is_some() {
@@ -620,6 +661,15 @@ pub fn edge_line(kind: BlockKind) -> Rgb {
     }
 }
 
+/// The pale stripes (`ABOVE`) over solid ground of `kind` with dug-out space just over it: its
+/// fill `ABOVE_STRIPE_MIX` of the way to its wall line's colour.
+pub fn above_stripe(kind: BlockKind) -> Rgb {
+    let (m, l) = (mass(kind), edge_line(kind));
+    [0, 1, 2].map(|c| {
+        (f32::from(m[c]) + (f32::from(l[c]) - f32::from(m[c])) * ABOVE_STRIPE_MIX).round() as u8
+    })
+}
+
 /// Brightness of something standing `below` levels under the viewed one: full on the level,
 /// `first` one level down, `THING_STEP` less per further level, never under `min`.
 fn thing_share(below: i32, first: f32, min: f32) -> f32 {
@@ -802,7 +852,7 @@ pub fn paint(
         };
         shows.is_some_and(|g| !is_wall(g))
     };
-    let mut edges: Vec<(u8, Rgb)> =
+    let mut edges: Vec<(u8, Rgb, Option<Rgb>)> =
         Vec::with_capacity((area.width() * (area.z1 - area.z0)) as usize);
     let mut cells: Vec<Cell> = area
         .columns()
@@ -819,10 +869,12 @@ pub fn paint(
                     }
                 }
             }
-            edges.push((mask, ground.map_or([0; 3], |g| edge_line(g.kind))));
+            let above = (wall && open_above(world, known, level, x, z))
+                .then(|| ground.map(|g| above_stripe(g.kind)))
+                .flatten();
+            edges.push((mask, ground.map_or([0; 3], |g| edge_line(g.kind)), above));
             Cell {
                 ground,
-                open_above: wall && open_above(world, known, level, x, z),
                 buried,
                 ..Cell::default()
             }
@@ -911,11 +963,12 @@ pub fn paint(
     cells
         .into_iter()
         .zip(edges)
-        .map(|(cell, (edges, line))| Painted {
+        .map(|(cell, (edges, line, above))| Painted {
             glyph: glyph(cell),
             edges,
             line: if edges == 0 { [0; 3] } else { line },
             hatch: cell.ground.is_none(),
+            above,
         })
         .collect()
 }
@@ -946,10 +999,27 @@ pub const DISC_SIZE: f32 = 0.8;
 /// (cells) from the cell's, so two touch without overlapping (the lively look's `SHARE_SHRINK`).
 const SHARE_SIZE: f32 = 0.6;
 const SHARE_OFFSET: f32 = 0.25;
+/// A dwarf's disc is never smaller on screen than `DISC_MIN_PX` across, nor its dark ring thinner
+/// than `RING_MIN_PX` (`view2d`): at the smallest zoom (4.8 px cells) a lone disc would be under 4
+/// pixels, a dot with no ring, and two side by side one blob. 10 pixels is about the lone disc at
+/// the start zoom (11 px): a 6 px colour core inside a 2 px ring, the thinnest ring that stays
+/// dark all round once antialiased, findable on a whole screen, while a disc still fits within two
+/// cells. The disc overflows its cell there; dwarves sharing a cell move apart with their discs
+/// (`disc_grow`), so they still touch, never overlap.
+pub const DISC_MIN_PX: f32 = 10.0;
+pub const RING_MIN_PX: f32 = 2.0;
+
+/// How much a dwarf's disc and its place in a shared cell (`shared_spots`) grow on cells of `px`
+/// pixels, the disc `k` of a lone one's size (`shared_spots`, or the lively look's shrink): 1 when
+/// it is `DISC_MIN_PX` across or more, else enough to be.
+pub fn disc_grow(px: f32, k: f32) -> f32 {
+    (DISC_MIN_PX / (DISC_SIZE * px * k).max(1e-3)).max(1.0)
+}
 
 /// A row of the map legend: its sample cell as the map draws it (`glyph`; along one side the edge
 /// line `edge` of a wall facing open space; a dwarf's disc in `glyph.fg` for `disc`; the
-/// unknown's hatch; its sign drawn at `size` of the cell) and its name.
+/// unknown's hatch; the two hints' stripes, `hints`; its sign drawn at `size` of the cell) and its
+/// name.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LegendRow {
     pub glyph: Glyph,
@@ -957,6 +1027,7 @@ pub struct LegendRow {
     pub edge: Option<Rgb>,
     pub disc: bool,
     pub hatch: bool,
+    pub hints: bool,
     pub size: f32,
 }
 
@@ -990,6 +1061,7 @@ pub fn legend(hidden: bool) -> Vec<LegendRow> {
         edge: None,
         disc: false,
         hatch: c.ground.is_none() && !c.order,
+        hints: false,
         size: 1.0,
     };
     let lined = |kind| LegendRow {
@@ -1172,6 +1244,19 @@ pub fn legend(hidden: bool) -> Vec<LegendRow> {
             None,
         ),
         (
+            LegendRow {
+                hints: true,
+                ..row(
+                    Cell {
+                        buried: true,
+                        ..cell(at(BlockKind::Rock, 0, false), None)
+                    },
+                    "striped: from the level above or below (orange: an order; pale: dug out above)",
+                )
+            },
+            None,
+        ),
+        (
             row(
                 Cell {
                     order: true,
@@ -1247,11 +1332,16 @@ mod tests {
         c.iter().map(|&v| v as u32).sum()
     }
 
-    /// The mean colour of a cell striped for an order one level off (`OFF_LEVEL_STRIPES` of it the
-    /// orders' orange) over its fill `g`.
+    /// The mean colour of a cell striped for an order one level off (`HINT`: its width over its
+    /// period of it `OFF_LEVEL_STRIPE`) over its fill `g`.
     fn striped(g: Rgb) -> Rgb {
-        let k = OFF_LEVEL_STRIPES;
-        [0, 1, 2].map(|c| (f32::from(g[c]) * (1.0 - k) + f32::from(ORDER_BG[c]) * k).round() as u8)
+        over(g, OFF_LEVEL_STRIPE, HINT)
+    }
+
+    /// The mean colour of fill `g` under `pattern`'s lines of `line`.
+    fn over(g: Rgb, line: Rgb, pattern: Pattern) -> Rgb {
+        let k = pattern.width / pattern.period;
+        [0, 1, 2].map(|c| (f32::from(g[c]) * (1.0 - k) + f32::from(line[c]) * k).round() as u8)
     }
 
     /// The relative luminance of an sRGB colour (WCAG 2), 0 to 1.
@@ -1273,44 +1363,58 @@ mod tests {
         (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
     }
 
+    /// CIELAB (D65) of an sRGB colour, (L, a, b).
+    fn lab(c: Rgb) -> [f32; 3] {
+        let lin = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let (r, g, b) = (lin(c[0]), lin(c[1]), lin(c[2]));
+        let x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+        let f = |t: f32| {
+            if t > 0.008856 {
+                t.cbrt()
+            } else {
+                7.787 * t + 16.0 / 116.0
+            }
+        };
+        [
+            116.0 * f(y) - 16.0,
+            500.0 * (f(x) - f(y)),
+            200.0 * (f(y) - f(z)),
+        ]
+    }
+
     /// CIE76 colour difference (CIELAB, D65) of two sRGB colours: about 2.3 is just noticeable.
     fn delta_e(a: Rgb, b: Rgb) -> f32 {
-        let lab = |c: Rgb| {
-            let lin = |v: u8| {
-                let v = f32::from(v) / 255.0;
-                if v <= 0.04045 {
-                    v / 12.92
-                } else {
-                    ((v + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            let (r, g, b) = (lin(c[0]), lin(c[1]), lin(c[2]));
-            let x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
-            let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            let z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
-            let f = |t: f32| {
-                if t > 0.008856 {
-                    t.cbrt()
-                } else {
-                    7.787 * t + 16.0 / 116.0
-                }
-            };
-            [
-                116.0 * f(y) - 16.0,
-                500.0 * (f(x) - f(y)),
-                200.0 * (f(y) - f(z)),
-            ]
-        };
         let (p, q) = (lab(a), lab(b));
         ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
     }
+
+    /// CIELAB chroma of an sRGB colour: how colourful it is.
+    fn chroma(c: Rgb) -> f32 {
+        let [_, a, b] = lab(c);
+        a.hypot(b)
+    }
+
+    /// The least CIE76 difference of two dwarves' colours, and of a dwarf's from the ladder's
+    /// blue, a stone's grey, the orders' orange and the stockpile's purple.
+    const DWARF_APART: f32 = 20.0;
+    const DWARF_MARK: f32 = 25.0;
 
     /// The look's contrasts: every floor against every dark fill (rock and dirt, a grass floor
     /// beside a dirt one) and every dwarf against every floor at a WCAG contrast of 3 or more, as
     /// the shots measure on screen (fort.gd); the marks that mean something (the orders' orange,
     /// an order one level off's stripes over any ground, the stockpile, the ladder) and the dwarves
-    /// apart from the ground and from each other; outside the world apart from all ground, lower
-    /// ground and the unknown included; rock and dirt apart, filled or dug.
+    /// apart from the ground and from each other (`DWARF_APART`), the dwarves from the ladder, a
+    /// stone, the orange and the stockpile (`DWARF_MARK`); outside the world apart from all ground,
+    /// lower ground and the unknown included; rock and dirt apart, filled or dug.
     #[test]
     fn the_palette_keeps_its_contrasts() {
         let floors = [ROCK_FLOOR, DIRT_FLOOR, GRASS_FLOOR];
@@ -1333,11 +1437,19 @@ mod tests {
                     contrast(*d, f)
                 );
             }
-            for m in marks {
-                assert!(delta_e(*d, m) >= 20.0, "dwarf {i} against {m:?}");
+            for m in marks.iter().chain(&[STONE]) {
+                assert!(
+                    delta_e(*d, *m) >= DWARF_MARK,
+                    "dwarf {i} against {m:?}: {}",
+                    delta_e(*d, *m)
+                );
             }
             for e in &DWARVES[i + 1..] {
-                assert!(delta_e(*d, *e) >= 15.0, "dwarf {i} against {e:?}");
+                assert!(
+                    delta_e(*d, *e) >= DWARF_APART,
+                    "dwarf {i} against {e:?}: {}",
+                    delta_e(*d, *e)
+                );
             }
         }
         let ground: Vec<Rgb> = floors.into_iter().chain(masses).collect();
@@ -1345,9 +1457,12 @@ mod tests {
             for m in marks {
                 assert!(delta_e(m, g) >= 20.0, "{m:?} on {g:?}");
             }
-            assert!(delta_e(striped(g), g) >= 20.0, "stripes on {g:?}");
+            // An order one level off: each stripe reads on any ground, the cell apart from the
+            // plain ground, and weaker than an order on the level (apart, and less colourful).
+            assert!(delta_e(OFF_LEVEL_STRIPE, g) >= 30.0, "a stripe on {g:?}");
+            assert!(delta_e(striped(g), g) >= 15.0, "stripes on {g:?}");
             assert!(
-                delta_e(striped(g), ORDER_BG) >= 20.0,
+                delta_e(striped(g), ORDER_BG) >= 20.0 && chroma(striped(g)) < chroma(ORDER_BG),
                 "stripes on {g:?}: weaker than an order"
             );
         }
@@ -1370,6 +1485,65 @@ mod tests {
             delta_e(UNKNOWN_HATCH, UNKNOWN_BG) >= 10.0,
             "the unknown's hatch shows"
         );
+        // Dug-out space just above: pale stripes that show on the mass (each line, and the cell's
+        // mean), never as bright as a lit floor nor as a wall's line, apart from the orders'.
+        for (kind, m) in [(BlockKind::Rock, ROCK_MASS), (BlockKind::Dirt, DIRT_MASS)] {
+            let pale = above_stripe(kind);
+            let cell = over(m, pale, ABOVE);
+            assert!(delta_e(pale, m) >= 25.0, "{kind:?}: a pale stripe shows");
+            assert!(delta_e(cell, m) >= 3.0, "{kind:?}: the striped mass");
+            for f in floors {
+                assert!(
+                    contrast(f, cell) >= 2.5,
+                    "{kind:?}: striped mass against {f:?}"
+                );
+            }
+            assert!(
+                delta_e(pale, edge_line(kind)) >= 40.0,
+                "{kind:?}: against its wall line"
+            );
+            assert!(
+                delta_e(pale, OFF_LEVEL_STRIPE) >= 40.0,
+                "{kind:?}: against an order's"
+            );
+            assert!(
+                delta_e(pale, UNKNOWN_HATCH) >= 20.0,
+                "{kind:?}: against the unknown's"
+            );
+        }
+    }
+
+    /// The three patterns cannot be taken for one another: the unknown's hatch runs the other way
+    /// from the two hints; the two hints, one way, differ by their colour (`the_palette_keeps_its_
+    /// contrasts`) and width, and interleave (half a period apart).
+    #[test]
+    fn the_three_patterns_differ() {
+        assert_ne!(UNKNOWN.down, HINT.down);
+        assert_eq!(HINT.down, ABOVE.down);
+        assert_eq!(HINT.period, ABOVE.period);
+        const { assert!(ABOVE.width < HINT.width) };
+        assert_eq!(ABOVE.phase - HINT.phase, HINT.period / 2.0);
+    }
+
+    /// A dwarf's disc reaches `DISC_MIN_PX` on small cells (two sharing one too, still touching),
+    /// and keeps its size on larger ones.
+    #[test]
+    fn discs_keep_a_least_size_on_screen() {
+        let smallest = 4.8;
+        let lone = disc_grow(smallest, 1.0);
+        assert!((DISC_SIZE * smallest * lone - DISC_MIN_PX).abs() < 1e-3);
+        let spots = shared_spots(2);
+        let k = spots[0].1;
+        let grow = disc_grow(smallest, k);
+        let across = DISC_SIZE * smallest * k * grow;
+        let apart = (spots[1].0[0] - spots[0].0[0]) * smallest * grow;
+        assert!((across - DISC_MIN_PX).abs() < 1e-3, "each of two: {across}");
+        assert!(
+            apart >= across,
+            "two sharing a cell do not overlap: {apart} {across}"
+        );
+        assert_eq!(disc_grow(32.0, 1.0), 1.0, "a large cell: as drawn");
+        assert_eq!(disc_grow(32.0, k), 1.0);
     }
 
     #[test]
@@ -1586,8 +1760,8 @@ mod tests {
     /// sides and corners facing the room, in the rock's line; the rock further out none; all of
     /// it the rock's dark fill with no sign, with caverns and without. On level 5, the top under
     /// the open sky, over the room, nothing is open on the level: no line. On level 3, under the
-    /// room: no line, and the solid ground with the room just over it (`open_above`) a lighter fill
-    /// than the rest, still far darker than a wall's line.
+    /// room: no line, the same dark fill, and over the solid ground with the room just over it
+    /// (`open_above`) the pale stripes of that hint (`above_stripe`), none round it.
     #[test]
     fn the_map_lines_exactly_the_wall_sides_facing_open_space() {
         let mut w = World::new(Pos::new(8, 8, 8));
@@ -1642,22 +1816,25 @@ mod tests {
                 "level 5"
             );
         }
-        let under = scale(ROCK_MASS, OPEN_ABOVE_LIFT);
+        let pale = above_stripe(BlockKind::Rock);
         for hidden in [false, true] {
             let three = paint(&w, &known, hidden, 3, [], whole);
             assert!(three.iter().all(|p| p.edges == 0), "level 3");
             for x in 2..=4 {
-                assert_eq!(at(&three, x, 3).glyph.bg, under, "under the room at {x}");
+                let under = at(&three, x, 3);
+                assert_eq!(under.glyph, wall, "under the room at {x}: the plain fill");
+                assert_eq!(under.above, Some(pale), "under the room at {x}: striped");
             }
             for (x, z) in [(1, 3), (5, 3), (3, 2), (0, 0)] {
+                let beside = at(&three, x, z);
                 assert_eq!(
-                    at(&three, x, z).glyph,
-                    wall,
+                    (beside.glyph, beside.above),
+                    (wall, None),
                     "beside the room's column ({x}, {z})"
                 );
             }
         }
-        assert!(luma(under) >= luma(ROCK_MASS) + 40 && luma(under) + 300 < luma(ROCK_LINE));
+        assert!(luma(pale) >= luma(ROCK_MASS) + 120 && luma(pale) + 300 < luma(ROCK_LINE));
         assert!(
             buried(&w, true, Pos::new(0, 0, 0)),
             "the world's sides are no opening"
@@ -1932,9 +2109,9 @@ mod tests {
             1
         );
         assert_eq!(order_offset(OrderKind::DigDown, Pos::new(4, 6, 5), 8), -1);
-        // On every background the map draws but the orders' own: more orange than the fill
-        // (red over blue up), apart from it, and apart from the plain orange of an order on the
-        // level and darker.
+        // On every background the map draws but the orders' own: each stripe apart from the
+        // fill, the cell more orange than the fill (red over blue up) and apart from it, and apart
+        // from the plain orange of an order on the level and darker.
         for hidden in [false, true] {
             for row in legend(hidden) {
                 let (bg, name) = (row.glyph.bg, row.name);
@@ -1943,8 +2120,12 @@ mod tests {
                 }
                 let t = striped(bg);
                 let warm = |c: Rgb| i32::from(c[0]) - i32::from(c[2]);
+                assert!(
+                    delta_e(OFF_LEVEL_STRIPE, bg) >= 30.0,
+                    "{name}: a stripe on {bg:?}"
+                );
                 assert!(warm(t) >= warm(bg) + 40, "{name}: {t:?} on {bg:?}");
-                assert!(delta_e(t, bg) >= 20.0, "{name}: {t:?} on {bg:?}");
+                assert!(delta_e(t, bg) >= 15.0, "{name}: {t:?} on {bg:?}");
                 assert!(
                     delta_e(t, ORDER_BG) >= 20.0 && luminance(t) < luminance(ORDER_BG),
                     "{name}: {t:?}"
@@ -1998,16 +2179,15 @@ mod tests {
         assert!(open(3, 3, 3) && open(2, 5, 5));
         assert!(!open(5, 0, 0) && !open(3, 1, 6) && !open(3, 0, 0));
         assert!(!open_above(&w, &Known::new(w.size()), 3, 3, 3), "unknown");
-        let lighter = scale(ROCK_MASS, OPEN_ABOVE_LIFT);
-        let marked = |level| -> Vec<(usize, Rgb)> {
+        let pale = above_stripe(BlockKind::Rock);
+        let marked = |level| -> Vec<(usize, Rgb, Rgb)> {
             let cells = paint(&w, &known, true, level, [], Area::whole(w.size()));
             (cells.iter().enumerate())
-                .filter(|(_, p)| p.glyph.bg == lighter)
-                .map(|(i, p)| (i, p.glyph.bg))
+                .filter_map(|(i, p)| Some((i, p.above?, p.glyph.bg)))
                 .collect()
         };
-        assert_eq!(marked(3), [(3 * 8 + 3, lighter)]);
-        assert_eq!(marked(2), [(5 * 8 + 5, lighter)]);
+        assert_eq!(marked(3), [(3 * 8 + 3, pale, ROCK_MASS)]);
+        assert_eq!(marked(2), [(5 * 8 + 5, pale, ROCK_MASS)]);
     }
 
     /// Nothing dug yet: on the seed-42 world, of the walls of every level only the 5 under a
@@ -2105,13 +2285,13 @@ mod tests {
     }
 
     /// The legend: each sign once, as `paint` and `view2d` draw it: the walls by their edge line,
-    /// the dwarf a disc, the unknown its hatch, loose items small and a stack larger; one height
-    /// with caverns or without.
+    /// the dwarf a disc, the unknown its hatch, the two hints one striped row, loose items small
+    /// and a stack larger; one height with caverns or without.
     #[test]
     fn the_legend_lists_each_sign_once() {
         let legend = legend(true);
         let chars: String = legend.iter().map(|r| r.glyph.ch).collect();
-        assert_eq!(chars, "     ▲▼.↕☺♣○♧•▪=%▪  ♣ ↕");
+        assert_eq!(chars, "     ▲▼.↕☺♣○♧•▪=%▪   ♣ ↕");
         let names = |hidden| {
             super::legend(hidden)
                 .into_iter()
@@ -2145,6 +2325,12 @@ mod tests {
         assert_eq!(row("dwarf").glyph.fg, DWARVES[0]);
         let hatched: Vec<_> = legend.iter().filter(|r| r.hatch).map(|r| r.name).collect();
         assert_eq!(hatched, ["unknown"]);
+        let striped: Vec<_> = legend
+            .iter()
+            .filter(|r| r.hints)
+            .map(|r| r.glyph.bg)
+            .collect();
+        assert_eq!(striped, [ROCK_MASS], "both hints in one row, over the mass");
         for name in ["stone", "log", "ration"] {
             assert_eq!(row(name).size, LOOSE_SIZE, "{name}");
         }
@@ -2164,7 +2350,7 @@ mod tests {
             luma(lower.bg) < luma(floor) && luma(lower.fg) > luma(lower.bg),
             "dotted"
         );
-        let [.., queued, tree, taken, _] = legend.as_slice() else {
+        let [.., queued, _, tree, taken, _] = legend.as_slice() else {
             unreachable!("more than three signs")
         };
         assert_eq!(queued.glyph.bg, ORDER_BG);
@@ -2543,7 +2729,8 @@ mod tests {
                 glyph: glyph(on(BlockKind::Rock, 0, false)),
                 edges: 0xff,
                 line: ROCK_LINE,
-                hatch: false
+                hatch: false,
+                above: None
             },
             "a wall, open space all round it"
         );
@@ -2568,7 +2755,8 @@ mod tests {
                 glyph: glyph(on(BlockKind::Dirt, 1, false)),
                 edges: 0,
                 line: [0; 3],
-                hatch: false
+                hatch: false,
+                above: None
             },
             "a lit floor"
         );

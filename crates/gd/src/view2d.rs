@@ -24,7 +24,7 @@ use godot::classes::{
     Shader, ShaderMaterial,
 };
 use godot::prelude::*;
-use terrier_sim::{Activity, ItemKind, OrderKind, Pos};
+use terrier_sim::{Activity, BlockKind, ItemKind, OrderKind, Pos};
 
 use crate::bridge::TerrierSim;
 use crate::lively::{
@@ -58,17 +58,16 @@ const SMILE_AT: Vector2 = Vector2::new(0.0, 0.01);
 const SMILE: f32 = 0.22;
 const SMILE_WIDTH: f32 = 0.06;
 const FACE_MIN_PX: f32 = 18.0;
-/// The terrain layer's edge lines and the unknown's hatch (`slice::Painted`), from a texture of one
-/// texel a cell (`edge_rgba`): the line's colour, and in alpha the wall's `slice::EDGE_*` bits; alpha
-/// 0 with a colour, the unknown's hatch. A line is `share` of a cell wide on screen, rounded to
-/// whole pixels, `min_px` at least (seen at the widest zoom) and `max_px` at most (thin at the
-/// closest), along the wall's side, so the lines of a room close round its corners; the hatch, one
-/// pixel every `hatch_px`. Drawn in screen pixels, they cost no repaint when the zoom changes.
+/// The terrain layer's edge lines (`slice::Painted`), from a texture of one texel a cell
+/// (`edge_rgba`): the line's colour, and in alpha the wall's `slice::EDGE_*` bits. A line is
+/// `share` of a cell wide on screen, rounded to whole pixels, `min_px` at least (seen at the
+/// widest zoom) and `max_px` at most (thin at the closest), along the wall's side, so the lines of
+/// a room close round its corners. Drawn in screen pixels, they cost no repaint when the zoom
+/// changes.
 const EDGE_SHADER: &str = "shader_type canvas_item;
 uniform float share = 0.11;
 uniform float min_px = 1.0;
 uniform float max_px = 5.0;
-uniform float hatch_px = 6.0;
 void fragment() {
 \tvec2 cells = UV / TEXTURE_PIXEL_SIZE;
 \tvec4 e = texelFetch(TEXTURE, ivec2(floor(cells)), 0);
@@ -86,11 +85,39 @@ void fragment() {
 \t\t\t|| ((mask & 8) != 0 && west) || ((mask & 16) != 0 && n && east)
 \t\t\t|| ((mask & 32) != 0 && s && east) || ((mask & 64) != 0 && s && west)
 \t\t\t|| ((mask & 128) != 0 && n && west);
-\t} else if (e.r + e.g + e.b > 0.0) {
-\t\tvec2 at = floor(cells * px);
-\t\ton = mod(at.x + at.y, hatch_px) < 1.0;
 \t}
 \tCOLOR = on ? vec4(e.rgb, 1.0) : vec4(0.0);
+}
+";
+/// The map's patterns (`slice::Pattern`: lines `width` pixels wide every `period` on screen, down
+/// or up to the right, the same at every zoom, anchored to the map so they never slide over it),
+/// uniforms `a` and `b` each (period, width, phase, down). With `from_texture`, the terrain's
+/// patterns (`pattern_rgba`, one texel a cell: the lines' colour, and in alpha 1 for pattern `a`,
+/// the unknown's hatch, or 2 for `b`, the pale stripes of dug-out space just above); without, the
+/// drawn rectangles' own colour in pattern `a` (the stripes of orders on the next levels).
+const PATTERN_SHADER: &str = "shader_type canvas_item;
+uniform vec4 a;
+uniform vec4 b;
+uniform bool from_texture = true;
+varying vec2 map_pos;
+void vertex() {
+\tmap_pos = VERTEX;
+}
+bool lined(vec4 p, vec2 at) {
+\tfloat along = p.w > 0.5 ? at.x - at.y : at.x + at.y;
+\treturn mod(along - p.z, p.x) < p.y;
+}
+void fragment() {
+\tfloat px = 1.0 / max(fwidth(map_pos.x), 1e-6);
+\tvec2 at = floor(map_pos * px);
+\tif (from_texture) {
+\t\tvec4 e = texelFetch(TEXTURE, ivec2(floor(UV / TEXTURE_PIXEL_SIZE)), 0);
+\t\tint kind = int(round(e.a * 255.0));
+\t\tbool on = (kind == 1 && lined(a, at)) || (kind == 2 && lined(b, at));
+\t\tCOLOR = on ? vec4(e.rgb, 1.0) : vec4(0.0);
+\t} else {
+\t\tCOLOR.a *= lined(a, at) ? 1.0 : 0.0;
+\t}
 }
 ";
 /// A ladder's level offset (`draw_offset`): larger than a count, light on a dark plate.
@@ -135,18 +162,25 @@ pub struct TerrierSlice {
     /// backgrounds, and one child canvas item per tile with its glyphs.
     terrain: Rid,
     tile_items: Vec<Rid>,
-    /// The stripes of the orders given from the level just above or below
-    /// (`slice::OFF_LEVEL_STRIPES`, their sprite `stripes`): a child of the terrain layer under its
-    /// edge lines and tiles' glyphs, over the backgrounds, redrawn each frame with the orders.
+    /// The stripes of the orders given from the level just above or below (`slice::HINT`,
+    /// `PATTERN_SHADER`): a child of the terrain layer under its patterns, edge lines and tiles'
+    /// glyphs, over the backgrounds, redrawn each frame with the orders.
     hints: Rid,
-    stripes: Option<Gd<ImageTexture>>,
+    hints_material: Option<Gd<ShaderMaterial>>,
+    /// The terrain's patterns, the unknown's hatch and the pale stripes of dug-out space just
+    /// above (`PATTERN_SHADER`): a child of the terrain layer over the orders' stripes, under the
+    /// edge lines, drawing `pattern_texture` (`pattern_rgba`, one texel a cell).
+    patterns: Rid,
+    pattern_rgba: Vec<u8>,
+    pattern_texture: Option<Gd<ImageTexture>>,
+    pattern_material: Option<Gd<ShaderMaterial>>,
     /// The cells' backgrounds, one pixel per cell (`rgba`, row by row), drawn stretched without
     /// filtering.
     backgrounds: Option<Gd<CanvasTexture>>,
     rgba: Vec<u8>,
-    /// The walls' edge lines and the unknown's hatch (`EDGE_SHADER`): a child of the terrain layer
-    /// over the stripes, under the tiles' glyphs, drawing `edge_texture` (`edge_rgba`, one texel a
-    /// cell) through its shader.
+    /// The walls' edge lines (`EDGE_SHADER`): a child of the terrain layer over the patterns,
+    /// under the tiles' glyphs, drawing `edge_texture` (`edge_rgba`, one texel a cell) through its
+    /// shader.
     edges: Rid,
     edge_rgba: Vec<u8>,
     edge_texture: Option<Gd<ImageTexture>>,
@@ -208,7 +242,11 @@ impl INode2D for TerrierSlice {
             terrain: Rid::Invalid,
             tile_items: Vec::new(),
             hints: Rid::Invalid,
-            stripes: None,
+            hints_material: None,
+            patterns: Rid::Invalid,
+            pattern_rgba: Vec::new(),
+            pattern_texture: None,
+            pattern_material: None,
             backgrounds: None,
             rgba: Vec::new(),
             edges: Rid::Invalid,
@@ -245,13 +283,35 @@ impl INode2D for TerrierSlice {
         self.terrain = rs.canvas_item_create();
         rs.canvas_item_set_parent(self.terrain, self.base().get_canvas_item());
         rs.canvas_item_set_draw_behind_parent(self.terrain, true);
-        // Created before the tiles and sorted first: drawn over the backgrounds, under the signs,
-        // the stripes under the edge lines.
+        // Created before the tiles and sorted first: drawn over the backgrounds, under the signs:
+        // the orders' stripes, the terrain's patterns, the edge lines.
+        let pattern_material = |from_texture: bool| {
+            let mut shader = Shader::new_gd();
+            shader.set_code(PATTERN_SHADER);
+            let mut m = ShaderMaterial::new_gd();
+            m.set_shader(&shader);
+            let (a, b) = if from_texture {
+                (slice::UNKNOWN, slice::ABOVE)
+            } else {
+                (slice::HINT, slice::HINT)
+            };
+            m.set_shader_parameter("a", &pattern_uniform(a).to_variant());
+            m.set_shader_parameter("b", &pattern_uniform(b).to_variant());
+            m.set_shader_parameter("from_texture", &from_texture.to_variant());
+            m
+        };
         self.hints = rs.canvas_item_create();
         rs.canvas_item_set_parent(self.hints, self.terrain);
-        rs.canvas_item_set_draw_index(self.hints, -2);
-        rs.canvas_item_set_default_texture_filter(self.hints, CanvasItemTextureFilter::NEAREST);
-        self.stripes = ImageTexture::create_from_image(&stripes_image());
+        rs.canvas_item_set_draw_index(self.hints, -3);
+        let hints = pattern_material(false);
+        rs.canvas_item_set_material(self.hints, hints.get_rid());
+        self.hints_material = Some(hints);
+        self.patterns = rs.canvas_item_create();
+        rs.canvas_item_set_parent(self.patterns, self.terrain);
+        rs.canvas_item_set_draw_index(self.patterns, -2);
+        let patterns = pattern_material(true);
+        rs.canvas_item_set_material(self.patterns, patterns.get_rid());
+        self.pattern_material = Some(patterns);
         self.edges = rs.canvas_item_create();
         rs.canvas_item_set_parent(self.edges, self.terrain);
         rs.canvas_item_set_draw_index(self.edges, -1);
@@ -378,17 +438,13 @@ impl INode2D for TerrierSlice {
                 put(&mut rs, item, &font, origin, x, z, g);
             }
         }
-        // Orders given from the level just above or below: orange stripes over their cell's fill
-        // (`hints`, in the terrain layer), under its edge lines and its sign, so the ground and
-        // whatever stands there stay on top; the hover names them (`pick`).
+        // Orders given from the level just above or below: thin orange stripes over their cell's
+        // fill (`hints`, in the terrain layer, `slice::HINT`), under its edge lines and its sign,
+        // so the ground and whatever stands there stay on top; the hover names them (`pick`).
         rs.canvas_item_clear(self.hints);
         let tasks = (bridge.sim().tasks().iter()).map(|t| (t.target, t.kind));
-        if let Some(stripes) = self.stripes.as_ref().map(|t| t.get_rid()) {
-            for (x, z) in slice::off_level_orders(level, tasks, &orders).into_keys() {
-                rs.canvas_item_add_texture_rect_ex(self.hints, cell_rect(x, z), stripes)
-                    .modulate(color(slice::ORDER_BG))
-                    .done();
-            }
+        for (x, z) in slice::off_level_orders(level, tasks, &orders).into_keys() {
+            rs.canvas_item_add_rect(self.hints, cell_rect(x, z), color(slice::OFF_LEVEL_STRIPE));
         }
         // The dug ladder a dwarf on a cell stands on: he hides its sign, as he does a ramp's or an
         // item's, and his cell keeps its fill, the ladder's grey-blue.
@@ -454,6 +510,9 @@ impl INode2D for TerrierSlice {
             };
             for (&i, ([dx, dz], k)) in here.iter().zip(slice::shared_spots(here.len())) {
                 let fg = slice::glyph(cell(p.x, p.z, Some(Thing::Dwarf(i)), ordered)).fg;
+                // Never under `slice::DISC_MIN_PX` on screen: on small cells the disc and its
+                // place in a shared cell grow alike, so two sharing it still touch.
+                let size = size * slice::disc_grow(px, k);
                 let centre = cell_rect(p.x, p.z).center() + Vector2::new(dx, dz) * CELL * size;
                 let size = size * k;
                 let diameter = slice::DISC_SIZE * CELL * size;
@@ -462,6 +521,7 @@ impl INode2D for TerrierSlice {
                     item,
                     centre,
                     diameter,
+                    ring_width(diameter, px),
                     color(fg),
                     px * k >= FACE_MIN_PX,
                 );
@@ -566,6 +626,7 @@ impl Drop for TerrierSlice {
     fn drop(&mut self) {
         for &rid in self.tile_items.iter().chain(&[
             self.hints,
+            self.patterns,
             self.edges,
             self.terrain,
             self.glow,
@@ -796,7 +857,8 @@ impl TerrierSlice {
 
     /// The map legend, one entry per sign (`slice::LegendRow`): `{glyph: String, fg: Color, bg:
     /// Color, name, edge: Color (a wall's line along its sample's open side) or null, disc: bool (a
-    /// dwarf's disc in `fg`, `draw_dwarf`), hatch: bool (the unknown's), size: float (the sign's,
+    /// dwarf's disc in `fg`, `draw_dwarf`), hatch: bool (the unknown's), hints: bool (the stripes
+    /// of an order and of dug-out space on the next levels, `pattern`), size: float (the sign's,
     /// against the cell's)}`; the unknown's only when the world hides something (`hidden`,
     /// `TerrierSim.caverns`).
     #[func]
@@ -815,6 +877,7 @@ impl TerrierSlice {
                     ),
                     ("disc", r.disc.to_variant()),
                     ("hatch", r.hatch.to_variant()),
+                    ("hints", r.hints.to_variant()),
                     ("size", r.size.to_variant()),
                 ])
             })
@@ -830,15 +893,42 @@ impl TerrierSlice {
             item,
             centre,
             diameter,
+            ring_width(diameter, CELL),
             color,
             face,
         );
     }
 
-    /// The unknown's hatch colour (`slice::UNKNOWN_HATCH`), for the legend.
+    /// One of the map's patterns (`slice::Pattern`), for the legend and the shots: "unknown" (its
+    /// hatch), "order" (the stripes of an order on the level just above or below), "above rock"
+    /// or "above dirt" (the pale stripes of dug-out space just over solid ground): `{color, period,
+    /// width, phase, down}` (pixels on screen; `down`: the lines run down to the right).
     #[func]
-    fn unknown_hatch() -> Color {
-        color(slice::UNKNOWN_HATCH)
+    fn pattern(name: GString) -> VarDictionary {
+        let (c, p) = match name.to_string().as_str() {
+            "unknown" => (slice::UNKNOWN_HATCH, slice::UNKNOWN),
+            "order" => (slice::OFF_LEVEL_STRIPE, slice::HINT),
+            "above rock" => (slice::above_stripe(BlockKind::Rock), slice::ABOVE),
+            "above dirt" => (slice::above_stripe(BlockKind::Dirt), slice::ABOVE),
+            other => {
+                godot_error!("no pattern '{other}': unknown, order, above rock or above dirt");
+                return VarDictionary::new();
+            }
+        };
+        dict(&[
+            ("color", color(c).to_variant()),
+            ("period", p.period.to_variant()),
+            ("width", p.width.to_variant()),
+            ("phase", p.phase.to_variant()),
+            ("down", p.down.to_variant()),
+        ])
+    }
+
+    /// A dwarf's disc's least size on screen, pixels, and its ring's (`slice::DISC_MIN_PX`,
+    /// `RING_MIN_PX`), for the shots: `Vector2(disc, ring)`.
+    #[func]
+    fn disc_min_px() -> Vector2 {
+        Vector2::new(slice::DISC_MIN_PX, slice::RING_MIN_PX)
     }
 }
 
@@ -934,11 +1024,11 @@ impl TerrierSlice {
                 let tiles = [(from, a.bg, pose.tiles[0]), (to, b.bg, pose.tiles[1])];
                 let below = now.below[usize::from(pose.mix >= 0.5)];
                 let carried = d.carrying().map(|kind| (kind, below));
-                shown.push((digging, i, pose, fg, tiles, carried));
+                shown.push((digging, i, pose, fg, tiles, carried, now.side));
             }
         }
         shown.sort_by_key(|&(digging, i, ..)| (digging, i));
-        for (_, _, _, _, tiles, _) in &shown {
+        for (_, _, _, _, tiles, _, _) in &shown {
             for &(p, bg, alpha) in tiles {
                 if alpha > 0.0 {
                     rs.canvas_item_add_rect(item, cell_rect(p.x, p.z), color(bg).with_alpha(alpha));
@@ -966,18 +1056,26 @@ impl TerrierSlice {
         for b in &under {
             draw_bit(&mut rs, b);
         }
-        for &(_, i, pose, fg, _, carried) in &shown {
+        for &(_, i, pose, fg, _, carried, side) in &shown {
+            // Never under `slice::DISC_MIN_PX` on screen (the shape's mean size, so a squash or a
+            // stretch does not make him pulse): on small cells he grows, and a push aside with
+            // him, so two sharing a cell still touch.
             let [sx, sy] = pose.scale;
-            let at = Vector2::new(pose.glyph[0], pose.glyph[1]);
+            let grow = slice::disc_grow(px, (sx * sy).sqrt());
+            let [sx, sy] = [sx * grow, sy * grow];
+            let push = Vector2::new(side[0], side[1]) * (grow - 1.0);
+            let at = Vector2::new(pose.glyph[0], pose.glyph[1]) + push;
             let xf =
                 Transform2D::from_angle_scale_skew_origin(0.0, Vector2::new(sx, sy), pose.skew, at);
             rs.canvas_item_add_set_transform(item, xf);
             let face = px * sx.min(sy) >= FACE_MIN_PX;
+            let diameter = slice::DISC_SIZE * CELL;
             draw_disc(
                 &mut rs,
                 item,
                 Vector2::ZERO,
-                slice::DISC_SIZE * CELL,
+                diameter,
+                ring_width(diameter, px * sx.min(sy)),
                 fg,
                 face,
             );
@@ -1062,6 +1160,7 @@ impl TerrierSlice {
         if whole {
             self.rgba.resize(cells * 4, 0);
             self.edge_rgba.resize(cells * 4, 0);
+            self.pattern_rgba.resize(cells * 4, 0);
             self.known_cells = vec![false; cells];
             self.painted = vec![0; stale.len()];
             while self.tile_items.len() < stale.len() {
@@ -1095,13 +1194,15 @@ impl TerrierSlice {
                 let at = (z * size.x + x) as usize;
                 let g = p.glyph;
                 self.rgba[at * 4..at * 4 + 4].copy_from_slice(&[g.bg[0], g.bg[1], g.bg[2], 255]);
-                // The line's colour and its bits; the hatch's colour with none.
-                let [r, gr, b] = if p.hatch {
-                    slice::UNKNOWN_HATCH
-                } else {
-                    p.line
-                };
+                // The line's colour and its bits; the pattern's colour and which (PATTERN_SHADER).
+                let [r, gr, b] = p.line;
                 self.edge_rgba[at * 4..at * 4 + 4].copy_from_slice(&[r, gr, b, p.edges]);
+                let ([r, gr, b], which) = match (p.hatch, p.above) {
+                    (true, _) => (slice::UNKNOWN_HATCH, 1),
+                    (false, Some(pale)) => (pale, 2),
+                    (false, None) => ([0; 3], 0),
+                };
+                self.pattern_rgba[at * 4..at * 4 + 4].copy_from_slice(&[r, gr, b, which]);
                 let shown = !p.hatch;
                 if shown && !self.known_cells[at] {
                     revealed.push([x, z]);
@@ -1144,6 +1245,18 @@ impl TerrierSlice {
             Some(t) if !resized => t.update(&edge_image),
             _ => self.edge_texture = ImageTexture::create_from_image(&edge_image),
         }
+        let pattern_image = Image::create_from_data(
+            size.x,
+            size.z,
+            false,
+            Format::RGBA8,
+            &PackedByteArray::from(self.pattern_rgba.as_slice()),
+        )
+        .expect("pattern image from matching size and format");
+        match self.pattern_texture.as_mut() {
+            Some(t) if !resized => t.update(&pattern_image),
+            _ => self.pattern_texture = ImageTexture::create_from_image(&pattern_image),
+        }
         if whole {
             rs.canvas_item_clear(self.terrain);
             let map = Rect2::new(
@@ -1157,6 +1270,10 @@ impl TerrierSlice {
             rs.canvas_item_clear(self.edges);
             if let Some(t) = &self.edge_texture {
                 rs.canvas_item_add_texture_rect(self.edges, map, t.get_rid());
+            }
+            rs.canvas_item_clear(self.patterns);
+            if let Some(t) = &self.pattern_texture {
+                rs.canvas_item_add_texture_rect(self.patterns, map, t.get_rid());
             }
         }
         self.painted_level = Some(level);
@@ -1333,14 +1450,22 @@ fn draw_glyph_xf(
     rs.canvas_item_add_set_transform(item, Transform2D::IDENTITY);
 }
 
+/// A disc's dark ring, in map units, for a disc `diameter` map units across on cells of `px`
+/// pixels: `RING` of it, `slice::RING_MIN_PX` on screen at least.
+fn ring_width(diameter: f32, px: f32) -> f32 {
+    (RING * diameter).max(slice::RING_MIN_PX * CELL / px.max(1e-3))
+}
+
 /// A dwarf's disc (`slice::DISC_SIZE`), `diameter` map units across, centred on `centre`: a dark
-/// ring (`slice::DWARF_RING`, `RING` of it wide) round his colour `fill`, and with `face` two eyes
-/// and a smile in the ring's colour; `fill`'s alpha for all of it (a dwarf fading in or out).
+/// ring (`slice::DWARF_RING`, `ring` wide, `ring_width`) round his colour `fill`, and with `face`
+/// two eyes and a smile in the ring's colour; `fill`'s alpha for all of it (a dwarf fading in or
+/// out).
 fn draw_disc(
     rs: &mut Gd<RenderingServer>,
     item: Rid,
     centre: Vector2,
     diameter: f32,
+    ring: f32,
     fill: Color,
     face: bool,
 ) {
@@ -1349,7 +1474,7 @@ fn draw_disc(
     rs.canvas_item_add_circle_ex(item, centre, r, ink)
         .antialiased(true)
         .done();
-    rs.canvas_item_add_circle_ex(item, centre, r - RING * diameter, fill)
+    rs.canvas_item_add_circle_ex(item, centre, r - ring, fill)
         .antialiased(true)
         .done();
     if !face {
@@ -1373,23 +1498,10 @@ fn draw_disc(
         .done();
 }
 
-/// The off-level orders' stripes (`slice::OFF_LEVEL_STRIPES` of a cell): white diagonal bands on
-/// nothing, tinted with the orders' orange as drawn; two across a cell.
-fn stripes_image() -> Gd<Image> {
-    const SIZE: i32 = 8;
-    let mut image = Image::create_empty(SIZE, SIZE, false, Format::RGBA8).expect("stripes image");
-    let band = (slice::OFF_LEVEL_STRIPES * SIZE as f32).round() as i32;
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let on = (x + y) % SIZE < band;
-            image.set_pixel(
-                x,
-                y,
-                Color::from_rgba(1.0, 1.0, 1.0, f32::from(u8::from(on))),
-            );
-        }
-    }
-    image
+/// A pattern (`slice::Pattern`) as `PATTERN_SHADER`'s uniforms take it: (period, width, phase,
+/// down).
+fn pattern_uniform(p: slice::Pattern) -> Vector4 {
+    Vector4::new(p.period, p.width, p.phase, f32::from(u8::from(p.down)))
 }
 
 /// The glow's sprite: white, its opacity falling from the centre to nothing at the edge.

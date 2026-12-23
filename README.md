@@ -111,32 +111,39 @@ that height sees, one character a cell in DejaVu Sans Mono (`godot/fonts/`, with
 It is the level the 3D cut shows too (one value, `TerrierSim.view_level`); it starts on the
 dwarf's starting level and is shown top left with what the cursor is over. A legend lists the
 signs while the map is shown (see "Map first"); K hides it and shows it again. It draws each sign
-as the map does (`slice::legend`, `main.gd` `_build_map_legend`): a wall's mass with its line on
-the swatch's side, the dwarf's disc, the unknown's hatch, loose items small and a stack larger.
+as the map does (`slice::legend`, `main.gd` `_build_map_legend`): a wall's mass with its line (3
+px) on the swatch's side, the dwarf's disc, the unknown's hatch, the two hints from the next levels
+in one striped row (an order's stripes left, dug-out space's right), loose items small and a stack
+larger; each swatch in a light grey frame, so the dark mass reads on the legend's dark panel.
+Its rows are 18 px with 4 px of panel above and below them, so its 24 rows fit between the
+level line and the tool bar on a 720 px screen.
 
 The look: rooms lit, the ground dark (`slice.rs`, its palette block). Every floor a dwarf walks
 on is a clear mid-tone tinted by its material; solid ground is a dark mass of its material; and
 walls are no characters but that mass with a thin bright line on each side and corner facing
-open space on the shown level, as the 3D cut rims its floors.
+open space on the shown level, as the 3D cut rims its floors. What is on the shown level is
+drawn flat; what belongs to the level just above or below is striped, down to the right, in
+screen pixels at every zoom (`slice::Pattern`, `view2d.rs` `PATTERN_SHADER`): orange for an
+order, pale for dug-out space; the unknown's hatch runs the other way, dark on black.
 
 | Sign | Meaning |
 |---|---|
-| dark fill, pale or tan line | a wall: a block cut by the level, the dark mass of its material (slate for rock, brown for dirt) with a line on every side whose neighbour on the level shows open ground (a floor, a drop, a ramp, a ladder; never the unknown nor outside the world) and on every corner whose diagonal neighbour does, so a room's, a corridor's or a hillside's outline is closed, corners and diagonal corridors included (`slice::Painted::edges`). Pale for rock, tan for dirt. The line is about a ninth of a cell, rounded to whole pixels, 1 px at least and 5 at most at any zoom (`view2d.rs` `EDGE_SHADER`, which reads one texel a cell: no repaint on zoom). The fill is lighter (1.6 times) when dug-out space lies just over it (`slice::open_above`: known air under cover, a tunnel or room, or a ramp cut in with full blocks on two facing sides), so a tunnel or a cut-in ramp one level up shows through from below. Natural ramps in a one-block notch read the same (5 cells in the seed-42 world) |
+| dark fill, pale or tan line | a wall: a block cut by the level, the dark mass of its material (slate for rock, brown for dirt) with a line on every side whose neighbour on the level shows open ground (a floor, a drop, a ramp, a ladder; never the unknown nor outside the world) and on every corner whose diagonal neighbour does, so a room's, a corridor's or a hillside's outline is closed, corners and diagonal corridors included (`slice::Painted::edges`). Pale for rock, tan for dirt. The line is about a ninth of a cell, rounded to whole pixels, 1 px at least and 5 at most at any zoom (`view2d.rs` `EDGE_SHADER`, which reads one texel a cell: no repaint on zoom). Pale stripes over the fill (`slice::ABOVE`: one pixel every 6, down to the right, the fill 35 % of the way to its line's colour) when dug-out space lies just over it (`slice::open_above`: known air under cover, a tunnel or room, or a ramp cut in with full blocks on two facing sides), so a tunnel or a cut-in ramp one level up shows through from below, never as bright as a lit floor nor as a wall's line. Natural ramps in a one-block notch read the same (5 cells in the seed-42 world) |
 | dark fill, no line | solid ground with no open space beside it (`slice::Cell::buried`): the same mass. Without caverns (the default) "beside it" is on the level (the 8 blocks round it); with caverns, in any direction, and the legend lists the unknown in its place (one legend height either way) |
 | lit fill | floor on this level (the ground one level down, which a dwarf walks on): grey-blue rock, warm dirt, green grass, all of one brightness (relative luminance about 0.17), no sign |
 | `.` / `,` | lower ground (2 or more levels down; `,` grass): its floor's fill darker the deeper (62 % 2 levels down, then 15 % less per level, down to 50 %) with its sign as dots a little lighter, so a raised strip stands out from the meadow below it |
 | `▲` | a ramp on this level, going up to the next; dark ink on its floor's lit fill |
 | `▼` | an open cell over a ramp one level down: the way down; dark ink on its floor's lit fill |
 | `↓` / `↕` / `↑` | a ladder: the open cell over its top (the way down), a level in its middle, its foot (the way up), white on a saturated blue; dark on the orders' orange while it is still to dig |
-| disc | a dwarf: a filled disc in his own colour with a dark ring, and a face (two eyes, a smile) when the disc is about 14 px or more. Every dwarf of a cell is drawn: two sharing it side by side, three or four in its quarters, each 60 % of a lone one's size, the digging dwarf first (`slice::shown_dwarves`, `slice::shared_spots`); the hover names every dwarf on the cell with what he does. Each colour reaches a WCAG contrast of 3 or more on every floor |
+| disc | a dwarf: a filled disc in his own colour with a dark ring, and a face (two eyes, a smile) when the disc is about 14 px or more. Every dwarf of a cell is drawn: two sharing it side by side, three or four in its quarters, each 60 % of a lone one's size, the digging dwarf first (`slice::shown_dwarves`, `slice::shared_spots`); the hover names every dwarf on the cell with what he does. A disc is 10 px across on screen at least, its ring 2 px (`slice::DISC_MIN_PX`, `RING_MIN_PX`): on small cells it overflows its cell, and dwarves sharing one move apart with their discs, still touching (`slice::disc_grow`). The six colours (cyan, magenta, lime, aquamarine, violet, pink) reach a WCAG contrast of 3 or more on every floor, 20 or more (CIE76) from each other and 25 or more from the ladder's blue, a stone's grey, the orders' orange and the stockpile's purple |
 | `♣` / `•` | a tree / a boulder |
 | `○` | a tree's trunk, on the levels above the tree up to its top (trees are 3 or 4 levels tall, see "Rules in this version", felling), in a bark brown; from higher up its top, dimmed like anything lower |
 | `♧` | leaves: a tree's crown, on the 8 cells around its trunk on its top two levels where there is air, only at its edge (inside a grove, the ground under it), in a shaded green dimmer than a tree, a trunk, an item or a dwarf, so a grove recedes behind them; from higher up dimmed like anything lower |
 | `▪` | items lying there: a stone, small (62 % of a cell's sign) in a quiet grey a little lighter than the floors, dimmed below the level like trees and boulders; with more than one, how many, a light digit on a dark plate in the cell's bottom right corner (`+` past 9), only on cells of 20 px or more, where a digit is legible; small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
 | `=` | logs lying there, from a felled tree, in a pale wood; counted and carried as stones are |
-| black, thin slate hatch | unknown to the colony, only in a world with hidden caverns (`--caverns`); the hatch (1 px every 6) keeps it apart from the dark mass and from outside the world; in the legend only there |
+| black, thin slate hatch | unknown to the colony, only in a world with hidden caverns (`--caverns`); the hatch (`slice::UNKNOWN`: 1 px every 6, up to the right, the other way from the hints' stripes) keeps it apart from the dark mass and from outside the world; in the legend only there |
 | orange background | a queued order on the block the cell shows: plain orange, the ground's own fill and line dropped, so one ordered cell reads as an order at any zoom; what stands there (a dwarf, an item) keeps its sign on top. A tree ordered felled: its `♣` (its `○` on the levels above), dark, on the same orange |
-| orange stripes | a queued order given from the level just above or below (`slice::ORDER_REACH`, 1), on a column showing none of its own (`slice::order_offset`: a dig's, a ramp up's, a ladder level's and a felling's own level, one over the block for a dig down and a ramp down): diagonal stripes of the orders' orange over half the cell (`slice::OFF_LEVEL_STRIPES`), no number, no frame, drawn under the walls' lines and the cell's sign, so the ground shows between them and whatever stands there stays on top: orange at a glance, weaker than an order on the level; the nearest one per column, the higher on a tie. The hover names it: "dig ordered 1 level below", "ramp up ordered 1 level above" (`slice::off_level_text`). Orders 2 or more levels off are not shown. A ladder still to dig shows instead, on each level it links, the sign it will have there (see "Levels and the order tools") |
+| orange stripes | a queued order given from the level just above or below (`slice::ORDER_REACH`, 1), on a column showing none of its own (`slice::order_offset`: a dig's, a ramp up's, a ladder level's and a felling's own level, one over the block for a dig down and a ramp down): thin stripes of a duller orange (`slice::HINT`, `OFF_LEVEL_STRIPE`: 2 px every 6, down to the right, a third of the cell), no number, no frame, drawn under the walls' lines and the cell's sign, so the ground shows between them and whatever stands there stays on top: orange at a glance, plainly weaker than the flat orange of an order on the level; the nearest one per column, the higher on a tie. The hover names it: "dig ordered 1 level below", "ramp up ordered 1 level above" (`slice::off_level_text`). Orders 2 or more levels off are not shown. A ladder still to dig shows instead, on each level it links, the sign it will have there (see "Levels and the order tools") |
 | blinking | a target a dwarf has taken and walks to: the orange cell of the block he goes to dig or the tree he goes to fell, or the `▪` / `=` of the item he goes to haul. It fades to 45 % of its brightness and back, a smooth pulse once a second in the lively look, on and dim every 1.4 s in the plain one, every such cell in phase; it stops when he starts digging (the hit flash takes over), picks the item up, or drops the task. The stockpile place a hauler is bound for does not blink |
 | purple background | a stockpile cell on this level; a stack on it is drawn larger (86 % of a cell's sign) and lighter than a loose item, with its count; stockpile cells further down are not marked |
 
@@ -150,8 +157,12 @@ so the world's edge reads against all of them. It has no legend row.
   depth, whether the colony knows it, and what stands there or is ordered; `slice::paint` adds
   each wall's edge lines. The palette's contrasts are a test (`the_palette_keeps_its_contrasts`):
   every floor against every mass, and every dwarf against every floor, at a WCAG contrast of 3
-  or more; the orders' orange, the stripes, the stockpile and the ladder 20 or more (CIE76) from
-  every floor and mass. Orange is only for orders; dirt is a neutral brown. Ramps, natural or
+  or more; the orders' orange, the stockpile and the ladder 20 or more (CIE76) from every floor
+  and mass, each stripe of an order one level off 30 or more, its cell 15 or more and plainly
+  less colourful than the orange; the dwarves 20 or more from each other and 25 or more from the
+  marks and a stone; the pale stripes of dug-out space visible on the mass, the cell still far
+  darker than a floor (`the_three_patterns_differ`: their ways). Orange is only for orders;
+  dirt is a neutral brown. Ramps, natural or
   carved, are all drawn the same quiet way, dark ink on their floor's fill.
 - A click digs the block the cell shows: the wall if there is one (or the ramp), else the block
   below the open cell (the floor, or the bottom of a drop). The line under the level names it ("rock wall on
@@ -376,13 +387,19 @@ two compose is written once, at the top of `game_speed.gd`. The sim is untouched
   mountain), left pending; shown from level 4 (`72i`), level 2 (`72j`) and level 3 (`72k`). It
   fails unless every cell over an order one level off is striped (its middle 60 %'s mean red minus
   blue over the same ground's unstriped cell beside it, same fill and sign, by 0.08 or more:
-  0.26 to 0.39) and the cells over the digs 2 or more levels off are not (within 0.01); unless the
+  0.20 to 0.24) and the cells over the digs 2 or more levels off are not (within 0.01); unless the
   striped walls keep their edge line (lined on their south side in `level_cells`, and 0.8 of the
   line-coloured pixels at least of the unstriped wall beside them in the cell's southern quarter);
   unless the hover says "dig ordered 1 level below" on level 4 and "… above" on level 2; and
-  unless on level 3 the solid ground under the rooms and corridor is lighter than the same
-  ground's plain fill by 0.03 or more (sRGB luma; 0.073), and darker than a wall's edge line on
-  level 4.
+  unless on level 3 the solid ground under the rooms and corridor is striped (0.08 of its pixels
+  or more in its pale stripes' colour, `TerrierSlice.pattern`: 0.17; none on the plain fill),
+  lighter than the same ground's plain fill by 0.03 or more (sRGB luma; 0.037 dirt, 0.047 rock),
+  darker than a lit floor by 0.15 or more (0.16 against 0.44) and darker than a wall's edge line
+  on level 4. Last, unless the three patterns cannot be taken for one another, measured on screen
+  (the way its lines run, from which neighbour of a lit pixel is lit too, and their mean colour):
+  the unknown's hatch on `72a`, an order's stripes on `72i`, the pale ones on `72k`; the
+  unknown's runs up to the right, both hints down, and every two differ by their way or by 20 or
+  more (CIE76) in colour (the two hints: 66).
 - Then `shots/fort.gd` (`73*.png`, same run): the fort of the player's level 2 screenshot (23 Dec
   2026) rebuilt on the seed-42 world, a new game with 3 dwarves and no caverns: a ladder from the
   meadow to level 4, a dirt room with a 2 by 3 stockpile, a corridor into the rock, a hall, two
@@ -392,13 +409,19 @@ two compose is written once, at the top of `game_speed.gd`. The sim is untouched
   zoom's 4.8 px (`73c`); plain look at the same zooms for the checks (`73d` to `73f`). On `73d`,
   measured on screen (each cell's median colour): it fails unless both floors reach a WCAG
   contrast of 3 against both masses (3.38 to 3.41), every dwarf colour 3 against both floors
-  (3.03 to 3.49), each dwarf's own colour covers 0.04 of his cell or more (0.19 alone, 0.06 each
+  (3.03 to 3.68), each dwarf's own colour covers 0.04 of his cell or more (0.19 alone, 0.05 each
   of the two sharing one), the orders' orange, the stripes, the stockpile and the ladder are 20 or
-  more (CIE76) from both floors and both masses (27 at the least: the stripes on dirt), the
-  stripes 20 or more from the orange and less colourful than it; and on `73d` and `73f` unless
-  every side of a wall facing open space has its edge line within the side's band along all its
-  length and every corner of the outline turns (no gap over 73 sides and 17 corners, and 76 and
-  19).
+  more (CIE76) from both floors and both masses (21 at the least: the stripes on the dirt
+  floor), the stripes 20 or more from the orange and with 0.38 of its chroma at most (0.33; the
+  order's own orange in the same stripes gives 0.42);
+  every two dwarf colours 20 or more apart and each 25 or more from the ladder, the orange and
+  the stockpile measured there and a stone's grey (the closest: magenta and violet, 21); on `73d`
+  and `73f` unless every side of a wall facing open space has its edge line within the side's
+  band along all its length and every corner of the outline turns, walls a dwarf's disc may
+  cover left out (no gap over 73 sides and 17 corners, and 56 and 17); and on `73f` unless every
+  dwarf is a blob of his own: his colour 4 px across or more both ways (5 to 6), ringed dark
+  (luma 0.09 or less within 3.5 px past it) on each of 16 rays from its centre but those crossing
+  the stone he carries (a quarter at most), the two sharing a cell two blobs.
 - Shots: `--pause-only` (`shots/pause.gd`, `71*.png`, in no other run): a dwarf digging and one
   walking, paused (`71a`): fails unless over 12 frames the tick, every dwarf's place, turn and clip
   position and the whole frame stay the same (the message masked), and unless panning, the 3D
@@ -444,7 +467,8 @@ with nothing going on, is drawn exactly as in the plain look, still. The state a
 - Crossing: two dwarves passing through one cell or swapping two are drawn aside as in 3D
   (`TerrierSim.dwarf_offsets`, a quarter cell at most) and shrunk both ways, to 60 % of their
   size at the full offset, so two sharing a cell sit side by side, whole (their face drawn while
-  the disc stays about 14 px or more), then regain their size.
+  the disc stays about 14 px or more), then regain their size. On small cells a disc keeps 10 px
+  across (its mean of both ways, so a squash does not pulse) and its push aside grows with it.
 - Chat: each leans the way the sim has him look (moved 0.7 units, eased in and out; looking east
   or west slanted 0.3 rad, north or south 18 % taller), so face to face they lean in, side by
   side the same way. Each pair shows one sign, a `…` (three round dots: the font's are square)
