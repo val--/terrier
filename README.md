@@ -213,9 +213,18 @@ layout (Tab between two full-screen views, no 3D beside the map; `map_first` off
   the 3D view and the map show the same area of ground (the 3D view's ground is its area stretched
   by 1 / sin 35.3° along the view). Both zoom about their shared centre. On the map the wheel or
   + / - (over the map or over the 3D view) zoom the map by its steps (1.15, 0.6 to 10) and the 3D
-  view follows, down to the rig's limits (8 to 100 m: in the split at 1280 x 720 the 3D view stops
-  at map zooms below 0.72 or above 9.0, the map going on); in the full-screen 3D view its wheel
-  zooms it and the map follows. V and Tab keep the scale: the full-screen 3D view opens at the
+  view follows across all of it: the rig's limits are the map's in the 3D view shown (at 1280 x
+  720, 7.2 to 120 m tall in the split, 3.2 to 54 m in the small inset, 9.7 to 161 m full screen;
+  before, 8 to 100 m everywhere, which stopped the split's 3D view below map zoom 0.72 and above
+  9.0 and the small inset's above 4.0); in the full-screen 3D view its wheel zooms it and the map
+  follows, both stopping at the map's limits. Past 100 m the camera moves back and its far plane
+  out with the view (`camera_rig.gd` `set_zoom`), so nothing near the view's lower edge is cut.
+  Cost of the widest views (`--big-world-only`, which prints it; xvfb, llvmpipe, debug build, load
+  average 5 to 10, 23 Dec 2026, one run each): on a 128 world none (the whole world fits, sky
+  around it: 132 ms a frame at 161 m against 180 and 154 ms at 100 m before and after); on a 256
+  world the full-screen 3D view 348 ms at 161 m against 313 and 265 ms at 100 m, the split 211 ms
+  with its 3D view at 120 m against 176 ms at 100 m: about 1.2 times, under software rendering,
+  for the laptop to confirm. V and Tab keep the scale: the full-screen 3D view opens at the
   pixels a metre the 3D view had beside the map. In the old layout (shots, benches) the two zooms
   stay apart.
 - The map's hover box and drag preview (dig area, stockpile) show in 3D too; orders, dwarves,
@@ -230,9 +239,11 @@ layout (Tab between two full-screen views, no 3D beside the map; `map_first` off
   dwarf inside the map's part of the screen (`main.gd` `_map_rect`).
 - Where the HUD goes (`main.gd` `_layout_hud`, every frame, so a window resize keeps it right),
   all of it inside the map's part of the screen but the split's journal: the help top left,
-  wrapped clear of the small inset; the level line under it, then the F3 readout; the tool bar
-  bottom left (greyed in the full-screen 3D view, its line above it), while paused the pause mark
-  right of it (see "Pause"); the message bottom centre;
+  wrapped clear of the small inset, a key and what it does never broken across two lines
+  (`_whole_groups`); the level line under it, then the F3 readout; while paused the "Paused" label
+  on the level line's row at the window's centre (see "Pause"); the tool bar bottom left (greyed
+  in the full-screen 3D view, its line above it); the message bottom centre, moved right of the
+  tool bar where it would come within 12 px of it and there is room (`MESSAGE_ROOM`);
   the journal docked under the 3D view in the split, elsewhere a box of its last 6 lines bottom
   right, lifted above the tool bar and the room its tip or line takes when there is no room
   beside it; the legend bottom left above the tool bar. The legend is off at the start, in every
@@ -249,7 +260,10 @@ layout (Tab between two full-screen views, no 3D beside the map; `map_first` off
   of it. Docked in the split it keeps the last 200 lines, scrolls (a scroll bar when they do not
   fit) and stays on the newest unless the player scrolled up; the wheel over it scrolls it and
   zooms nothing, and the map is not hovered or ordered through it. Elsewhere it is the box of
-  its last 6 lines, the pointer passing through it. No game time yet.
+  its last 6 lines, the pointer passing through it. A line told again right after itself is not
+  added: the line counts it ("Dig ordered ×7"); only lines one after the other merge. No game time
+  on the lines: the game shows no clock or day yet (a day, `DAY_TICKS`, only measures needs and
+  food).
 - The 3D view is a `SubViewport` sharing the main scene's 3D world, with its own camera copied from
   the rig's just before each draw (`main.gd`, `map_first`); the 3D tool and picking code is
   unchanged and reached only through Tab. Cost: `--bench-layout` under "Performance" (measured with
@@ -310,13 +324,18 @@ two compose is written once, at the top of `game_speed.gd`. The sim is untouched
   V and Tab, the 3D view's turn and its gliding after the map, hover and its readouts, tools,
   orders given or cancelled (they show at once: the map's cells and signs, the 3D markers, the
   journal; the ladder tool's answer is asked again on each order, `main.gd` `_orders_stamp`), the
-  journal, the legend, the help, the F3 readout. The bottom message keeps fading and the refused
-  flash ends, on real time too; dwarves take the orders on resume.
-- The mark: while paused, right of the tool bar on its row, as tall as it, in every view (the
-  split, the map alone, the small inset, the full-screen 3D view): the HUD's dark panel with a
-  gold edge, a gold pause sign, "Paused" and "Space" (`main.gd` `_build_pause_mark`). With no room
-  there in the map's part of the screen it goes above the bar; the journal and the legend keep
-  clear of it as of the bar. The help names the key in every view.
+  journal, the legend, the help, the F3 readout. The bottom message keeps fading, the refused
+  flash ends and a camera shake under way settles (`dig_feel.gd`), on real time too; dwarves take
+  the orders on resume.
+- The marks, while paused, in every view (the split, the map alone, the small inset, the
+  full-screen 3D view; `main.gd` `_build_pause_mark`, `_layout_hud`): a thin gold edge around the
+  map's part of the screen and around the 3D view, and a "Paused" label in gold with "Space to
+  resume", on the HUD's dark panel as the help and the level line are (no border: nothing to
+  click). The label is at the window's top centre, under the help, on the level line's row (the
+  level line wraps before it): the help spans the top of every view, so it sits at the same x in
+  all four, its height following the help's (67 px down in the split and the full-screen 3D view,
+  93 on the map alone, 171 beside the small inset at 1280 x 720). The help names the key in every
+  view.
 - Shots: `--pause-only` (`shots/pause.gd`, `71*.png`, in no other run): a dwarf digging and one
   walking, paused (`71a`): fails unless over 12 frames the tick, every dwarf's place, turn and clip
   position and the whole frame stay the same (the message masked), and unless panning, the 3D
@@ -327,8 +346,12 @@ two compose is written once, at the top of `game_speed.gd`. The sim is untouched
   tick, the ladder tool's kept answer the sim's after an order; a dwarf takes one on resume. Two
   games given the same orders at one tick, one paused for them, one with time stopped by the
   shots: the same save text (`TerrierSim.save_text`) 600 ticks on. A tree falling (`71c`) and a
-  chat with its sign (`71d`), paused and resumed. The mark in the four views (`71e` to `71h`), and
-  in none while running (`71i`); each shot fails when two parts of the HUD overlap.
+  chat with its sign (`71d`), paused and resumed. A camera shake under way when Space pauses
+  (`71j`): fails unless both cameras are back at no offset within 0.6 real seconds, the frame then
+  the unshaken one. The marks in the four views (`71e` to `71h`), failing unless the label is at
+  the same place in each, under the help and centred, the edges on the map's part and the 3D view,
+  and the toast in three of them clear of the label and of the tool bar; none while running
+  (`71i`); each shot fails when two parts of the HUD overlap.
 
 ### Lively map
 
@@ -915,16 +938,21 @@ split's map is not centred in its part or its view bounds are not that part, or 
 view changes the level. `--layout-only` (`shots/layout.gd`, `70*.png`, in no other run): the
 default screen (`70a`, failing unless the map, the 3D view and the journal are where `SPLIT_RIGHT`
 and `SPLIT_3D` put them; it prints the map cells and the 3D ground in view against the old split
-and the old start), orders given until the journal scrolls (`70b`, failing unless each is a line,
+and the old start; the help in each view no taller than before its key groups were kept whole,
+`HELP_BEFORE`), seven digs in
+a row, one journal line "Dig ordered ×7" (`70l`), then orders of two tools in turn, a drag and a
+cancel until the journal scrolls (`70b`, failing unless each was told, the digs in a row one line,
 the newest last and shown, the bottom message empty), the wheel over the journal (`70c`, failing
 unless it scrolls and the zoom, the centre and the hover stay), two zoom steps in (`70d`, `70e`)
 and two out (`70f`, `70g`) by the wheel over the map, over the 3D view and the "-" key, each
 failing unless both views changed scale by the step (to 0.5 %, measured on screen through each
 view's camera), the 3D view's scale is still 0.93 times the map's (to 0.5 %), it looks at the
 map's centre (to 0.05 cell) and its centre pixel shows the map's centre cell or a neighbour (the
-look-at point is 0.6 m over the floor); the legend (`70h`, failing unless it shows), the map
-alone (`70i`), the small inset (`70j`) and the full-screen 3D view (`70k`, failing unless at the
-split's scale, its wheel moving the map's zoom). Last tree felling
+look-at point is 0.6 m over the floor), then the wheel to the map's zoom limits (`70m`, `70n`),
+failing unless the map stops there and the 3D view still agrees as above; the legend (`70h`,
+failing unless it shows), the map alone (`70i`), the small inset (`70j`) and its zoom limits
+(`70o`, `70p`), and the full-screen 3D view (`70k`, failing unless at the split's scale, its wheel
+moving the map's zoom and stopping, out and in, with the map at its limits). Last tree felling
 (`shots/felling.gd`, `43*.png` to `47*.png`; `--felling-only` runs it alone), a new game with one
 dwarf: two blocks of the west face dug for two stones, then a Fell drag on the map over
 the 5 by 5 square holding the most trees of his level: its preview and readout (`43a`), the trees
@@ -1521,7 +1549,8 @@ of that file.
   back on it, well before the next hit.
 - Camera shake: `Camera3D.h_offset` / `v_offset` only (the rig never moves, so nothing drifts),
   2 px on a hit and 5 px on a break at 720 px tall whatever the zoom, back to exactly zero in
-  0.16 / 0.3 s, and only when the struck face is on screen. F4 cycles full, half, off
+  0.16 / 0.3 s of real time (it settles through a pause), and only when the struck face is on
+  screen. F4 cycles full, half, off
   (`SHAKE_STEPS`; set its first entry to 0.0 to start with no shake).
 - Debris: 6 chips on a hit, 16 plus 8 dust puffs on a break, in the block's side and top colours,
   thrown from the struck face, falling, bouncing once on the dwarf's floor, shrinking away in under

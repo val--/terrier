@@ -742,11 +742,12 @@ func _cavern() -> bool:
 		return false
 	await _frames(20)
 	await kit.shot("62f_ladder_refused_preview_split")
-	told = main.journal.lines().size()
+	told = main.journal.told()  # lines told, a repeat of the newest included
 	kit.click(kit.cell_on_screen(wall))
 	await _frames(3)
-	print("ladder_refused say='%s' journal=%s" % [main.message.text, main.journal.lines().slice(told)])
-	if main.message.text != refusal or main.journal.lines().size() != told \
+	print("ladder_refused say='%s' journal told %d more, last '%s'" % [main.message.text,
+		main.journal.told() - told, main.journal.last()])
+	if main.message.text != refusal or main.journal.told() != told \
 			or not main.sim.designated_blocks().is_empty():
 		return kit.fail("ladder shots: over the known cavern, the click says '%s', %d orders" % [
 			main.message.text, main.sim.designated_blocks().size()])

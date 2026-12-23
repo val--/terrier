@@ -6,32 +6,47 @@ extends RefCounted
 ## as a game opens it: the map left, the 3D view upper right, the journal under it (70a; fails
 ## unless the parts are where main.gd's SPLIT_RIGHT and SPLIT_3D put them, the journal docked; it
 ## prints the map cells and the 3D ground in view against the old split and the old small inset).
-## Orders given on the map (clicks, a drag, a cancel) until the journal holds more than it shows:
-## it shows the newest at its foot (70b; fails unless every order is a line, the newest last,
-## scrolled to the end, and the bottom message is empty); the wheel over the journal scrolls it up
-## and leaves the zoom and the map alone (70c; fails unless). The
+## Orders given on the map: GROUPED digs in a row are one journal line with their count (70l;
+## fails unless the line reads "Dig ordered", then "Dig ordered ×2"... after each, as the only line
+## they added); then orders of two tools in turn, a drag and a cancel, each a line of its own (a
+## dig after the group starts a new line: only lines told one after the other merge), until the
+## journal holds more than it shows: it shows the newest at its foot (70b; fails unless every order
+## was told, the newest last, scrolled to the end, and the bottom message is empty); the wheel over
+## the journal scrolls it up and leaves the zoom and the map alone (70c; fails unless). The
 ## zoom: two steps in (the wheel over the map, then over the 3D view: 70d, 70e), back by the "-"
 ## key, two steps out (the wheel over the map: 70f, 70g): each fails unless both views changed
 ## scale by the step (ZOOM_STEP, to TOLERANCE), the 3D view's scale is still main._zoom_link()
 ## times the map's (to TOLERANCE, measured on screen through each view's camera), the 3D view looks
 ## at the map's centre (to CENTRE_TOLERANCE cells) and its centre pixel shows the map's centre
 ## cell, give or take one (the look-at point is 0.6 m over the floor, which the angled view meets
-## up to a cell further). K: the legend in the default screen (70h; fails unless it shows). V: the
-## map alone (70i), the small inset (70j); Tab: the full-screen 3D view at the same scale (70k;
-## fails unless), its wheel zooming the map too.
+## up to a cell further). Then the wheel over the map to the map's zoom limits, out and in (70m,
+## 70n): fails unless the map reached its limit (map_camera.gd ZOOM_MIN, ZOOM_MAX) and the 3D view
+## still agrees as above. K: the legend in the default screen (70h; fails unless it shows). V: the
+## map alone (70i), the small inset (70j), its zoom limits too (70o, 70p); Tab: the full-screen
+## 3D view at the same scale (70k; fails unless), its wheel zooming the map too, and to both
+## limits the map's zoom at its own with the scales still linked (to TOLERANCE). The help, in the
+## split (with H for all keys too), the map alone, the small inset and the full-screen 3D view, is
+## no taller than HELP_BEFORE (at 1280 x 720; printed at any size).
 
 const ShotKit := preload("res://shots/kit.gd")
 const MapFirst := preload("res://shots/map_first.gd")
 ## Scales and steps agree to 0.5 %.
 const TOLERANCE := 0.005
 const CENTRE_TOLERANCE := 0.05
-## Orders clicked for the journal, then a drag and a cancel: more lines than its panel shows at
-## 1280 x 720.
-const ORDERS := 10
-## The cells clicked for them: the meadow west of the mountain, on the dwarves' level; the row
-## dragged after.
+## The cells clicked for the journal's orders: the meadow west of the mountain, on the dwarves'
+## level; the row dragged after. The orders (GROUPED, ALTERNATE), a drag and a cancel make more
+## lines than its panel shows at 1280 x 720.
 const FIELD := Rect2i(10, 16, 8, 4)
 const ROW := [Vector2i(10, 21), Vector2i(13, 21)]
+## Dig orders clicked in a row (one journal line), then orders of dig down and dig in turn.
+const GROUPED := 7
+const ALTERNATE := ["dig_down", "dig", "dig_down", "dig", "dig_down", "dig"]
+## The help's height in pixels per view at aee9151 (before its groups were kept whole, main.gd
+## _whole_groups), at 1280 x 720: no view's help may be taller.
+const HELP_BEFORE := {"split": 55.0, "split, all keys (H)": 159.0, "map alone": 81.0,
+	"small inset": 159.0, "full 3D": 55.0}
+## Wheel notches tried at most to reach a zoom limit.
+const NOTCHES := 30
 
 var kit: ShotKit
 var main: Node3D
@@ -89,7 +104,14 @@ func _default() -> bool:
 	if main.journal.mouse_filter != Control.MOUSE_FILTER_STOP:
 		return kit.fail("layout shots: the journal is not docked in the split")
 	_print_seen("default", MapFirst.DEFAULT_MAP_ZOOM)
-	return await map_first._shot("70a_layout_default")
+	if not _help_fits("split") or not await map_first._shot("70a_layout_default"):
+		return false
+	kit.key(KEY_H)  # all keys, and back
+	await _frames(2)
+	var fits := _help_fits("split, all keys (H)")
+	kit.key(KEY_H)
+	await _frames(2)
+	return fits
 
 
 ## The map cells and the 3D ground in view now, and what the old split (map left half, 3D right
@@ -113,29 +135,59 @@ func _print_seen(what: String, zoom: float) -> void:
 	seen.call("old start, small inset (it covers part of the map)", view, small, main.rig.ZOOM_DEFAULT)
 
 
-## Orders given on the map (clicks, a drag, a cancel), each a journal line, the bottom message
-## empty; the panel scrolled to its end, then the wheel over it scrolls it up and changes nothing
-## else.
+## Orders given on the map: GROUPED digs in a row, one line counting them; then ALTERNATE's
+## tools in turn, a drag and a cancel, each a line, the bottom message empty; the panel scrolled to
+## its end, then the wheel over it scrolls it up and changes nothing else.
 func _journal() -> bool:
 	await kit.stop_time()  # no block dug meanwhile: each order counted is a click's
 	var before: int = main.journal.lines().size()
-	var given := 0
+	var told: int = main.journal.told()
+	var cells := []
 	for z in range(FIELD.position.y, FIELD.end.y):
 		for x in range(FIELD.position.x, FIELD.end.x):
-			if given == ORDERS:
-				break
-			var cell := Vector2i(x, z)
+			cells.append(Vector2i(x, z))
+	var tools: Array = []
+	for i in GROUPED:
+		tools.append("dig")
+	tools.append_array(ALTERNATE)
+	var given := 0
+	var run := 0  # dig orders in a row, the journal's count on its newest line
+	for tool: String in tools:
+		if main.sim.tool() != main.tool_index(tool) and not await kit.pick_tool(tool):
+			return false
+		var name: String = main._tools[main.tool_index(tool)].name
+		var lines: int = main.journal.lines().size()
+		var done := false
+		while not done and not cells.is_empty():
+			var cell: Vector2i = cells.pop_front()
 			var at: Vector2 = map_first._cell_on_screen(cell)
 			kit.hover(at)
 			await _frames(2)
 			var orders: int = main.sim.designated_blocks().size()
 			kit.click(at)
 			await _frames(2)
-			if main.sim.designated_blocks().size() > orders:
-				given += 1
-				if main.journal.last() != "Dig ordered" or not main.message.text.is_empty():
-					return kit.fail("layout shots: an order on %s: journal '%s', bottom message '%s'" % [
-						cell, main.journal.last(), main.message.text])
+			done = main.sim.designated_blocks().size() > orders
+		if not done:
+			return kit.fail("layout shots: no cell of %s left that takes a %s order" % [FIELD, tool])
+		given += 1
+		run = run + 1 if given <= GROUPED else 1
+		var want := "%s ordered" % name if run == 1 else "%s ordered ×%d" % [name, run]
+		var added: int = main.journal.lines().size() - lines
+		if main.journal.last() != want or added != (0 if run > 1 else 1) or not main.message.text.is_empty():
+			return kit.fail("layout shots: order %d (%s): journal '%s' (%d lines added), not '%s', bottom message '%s'" % [
+				given, tool, main.journal.last(), added, want, main.message.text])
+		if given == GROUPED:
+			kit.hover(Vector2(24, 20))  # over the help, as kit.park_mouse (game time stopped here)
+			await _frames(3)
+			print("layout journal grouped: %d digs, lines %d -> %d, last '%s'" % [GROUPED, before,
+				main.journal.lines().size(), main.journal.last()])
+			if main.journal.lines().size() - before != 1:
+				return kit.fail("layout shots: %d digs in a row made %d journal lines, not 1" % [GROUPED,
+					main.journal.lines().size() - before])
+			if not await map_first._shot("70l_layout_journal_grouped"):
+				return false
+	if not await kit.pick_tool("dig"):
+		return false
 	var a: Vector2 = map_first._cell_on_screen(ROW[0])
 	var b: Vector2 = map_first._cell_on_screen(ROW[1])
 	kit.hover(a)
@@ -161,11 +213,12 @@ func _journal() -> bool:
 	await kit.park_mouse()
 	var lines: Array = main.journal.lines()
 	var scroll: Vector2 = main.journal.scrolled()
-	print("layout journal orders=%d lines=%d->%d scroll=%s lines: %s" % [given, before, lines.size(),
-		scroll, " | ".join(lines)])
-	if given < ORDERS or lines.size() - before != given + 2:
-		return kit.fail("layout shots: %d orders given, a drag and a cancel, %d journal lines added" % [
-			given, lines.size() - before])
+	print("layout journal orders=%d told=%d lines=%d->%d scroll=%s lines: %s" % [given,
+		main.journal.told() - told, before, lines.size(), scroll, " | ".join(lines)])
+	# Every order, the drag and the cancel told; the digs in a row one line.
+	if main.journal.told() - told != given + 2 or lines.size() - before != given - GROUPED + 1 + 2:
+		return kit.fail("layout shots: %d orders given, a drag and a cancel: %d lines told, %d added" % [
+			given, main.journal.told() - told, lines.size() - before])
 	if not dragged.begins_with("Dig ordered on ") or cancelled != "Cancelled 1 order" or not main.message.text.is_empty():
 		return kit.fail("layout shots: the drag says '%s', the cancel '%s' in the journal, the bottom message '%s'" % [
 			dragged, cancelled, main.message.text])
@@ -237,9 +290,39 @@ func _zoom() -> bool:
 			await kit.park_mouse()
 			if not await map_first._shot(s[3]):
 				return false
-	# Back to the start zoom for what follows.
+	# Back to the start zoom, then to the map's limits and back.
 	for i in 2:
 		map_first._button(map_centre, MOUSE_BUTTON_WHEEL_UP)
+	await kit.seconds(0.3)
+	return await _limits("split", "70m_layout_zoom_out_limit", "70n_layout_zoom_in_limit")
+
+
+## The wheel over the map's centre until the map's zoom stops, out then in (shots `out_shot`,
+## `in_shot`): fails unless it stops at the map's limit and the 3D view still agrees (`_agrees`).
+## Back to the start zoom after.
+func _limits(what: String, out_shot: String, in_shot: String) -> bool:
+	var start: float = main.map_camera.zoom.x
+	var over: Vector2 = main._map_rect().get_center()
+	for s in [[-1, main.map_camera.ZOOM_MIN, out_shot], [1, main.map_camera.ZOOM_MAX, in_shot]]:
+		kit.hover(over)
+		await _frames(2)
+		for i in NOTCHES:
+			var zoom: float = main.map_camera.zoom.x
+			map_first._button(over, MOUSE_BUTTON_WHEEL_UP if s[0] > 0 else MOUSE_BUTTON_WHEEL_DOWN)
+			await _frames(2)
+			if main.map_camera.zoom.x == zoom:
+				break
+		await kit.park_mouse()  # the 3D view glides to the map's centre meanwhile
+		var limit := "%s, map zoom %s limit" % [what, "out" if s[0] < 0 else "in"]
+		var m := _measure(limit)
+		print("layout limit %s: map zoom %.3f (limit %.3f), 3D view %.2f m tall (limits %.2f to %.2f)" % [
+			limit, main.map_camera.zoom.x, s[1], main.camera.size, main.rig.zoom_min, main.rig.zoom_max])
+		if not is_equal_approx(main.map_camera.zoom.x, s[1]):
+			return kit.fail("layout shots: %s, the wheel stops the map at zoom %.3f, not %.3f" % [limit,
+				main.map_camera.zoom.x, s[1]])
+		if not _agrees(m, limit) or not await map_first._shot(s[2]):
+			return false
+	main.map_camera.set_zoom_level(start)
 	await kit.seconds(0.3)
 	return true
 
@@ -306,14 +389,17 @@ func _other_views() -> bool:
 	await kit.seconds(0.5)
 	if main.inset_size != main.INSET_HIDDEN or main.inset.visible or main.journal.mouse_filter == Control.MOUSE_FILTER_STOP:
 		return kit.fail("layout shots: V does not go from the split to the map alone")
-	if not await map_first._shot("70i_layout_full_map"):
+	if not _help_fits("map alone") or not await map_first._shot("70i_layout_full_map"):
 		return false
 	kit.key(KEY_V)
 	await kit.seconds(0.5)
 	if main.inset_size != main.INSET_SMALL or not main.inset.visible:
 		return kit.fail("layout shots: V does not go on to the small inset")
 	var small := _measure("small inset")
-	if not _agrees(small, "small inset") or not await map_first._shot("70j_layout_small_inset"):
+	if not _agrees(small, "small inset") or not _help_fits("small inset") \
+			or not await map_first._shot("70j_layout_small_inset"):
+		return false
+	if not await _limits("small inset", "70o_layout_small_zoom_out_limit", "70p_layout_small_zoom_in_limit"):
 		return false
 	kit.key(KEY_V)
 	await kit.seconds(0.5)
@@ -330,7 +416,9 @@ func _other_views() -> bool:
 	if main.view_2d or absf(px_m / split.px_m - 1.0) > TOLERANCE:
 		return kit.fail("layout shots: Tab to the full-screen 3D view changes its scale (%.3f px/m, %.3f in the split)" % [
 			px_m, split.px_m])
-	if not await map_first._shot("70k_layout_full_3d"):
+	if not _help_fits("full 3D") or not await map_first._shot("70k_layout_full_3d"):
+		return false
+	if not await _limits_3d():
 		return false
 	var zoom: float = main.map_camera.zoom.x
 	var middle: Vector2 = main.get_viewport().get_visible_rect().size / 2.0
@@ -352,6 +440,45 @@ func _other_views() -> bool:
 	main.map_first = false
 	main.set_view_2d(false)
 	main.set_level_cut(false)
+	return true
+
+
+## The full-screen 3D view's wheel to its limits, out then in: fails unless the map's zoom stops at
+## its own limit there and the two scales stay linked (to TOLERANCE). Back to the zoom it found.
+func _limits_3d() -> bool:
+	var size: float = main.camera.size
+	var middle: Vector2 = main.get_viewport().get_visible_rect().size / 2.0
+	var view_y: float = main.get_viewport().get_visible_rect().size.y
+	for s in [[-1, main.map_camera.ZOOM_MIN], [1, main.map_camera.ZOOM_MAX]]:
+		kit.hover(middle)
+		await _frames(2)
+		for i in NOTCHES:
+			var was: float = main.camera.size
+			map_first._button(middle, MOUSE_BUTTON_WHEEL_UP if s[0] > 0 else MOUSE_BUTTON_WHEEL_DOWN)
+			await _frames(2)
+			if main.camera.size == was:
+				break
+		var ratio: float = view_y / main.camera.size / (main.slice.cell_size() * main.map_camera.zoom.x)
+		print("layout limit full 3D %s: 3D view %.2f m tall (limits %.2f to %.2f), map zoom %.3f, ratio %.4f (link %.4f)" % [
+			"out" if s[0] < 0 else "in", main.camera.size, main.rig.zoom_min, main.rig.zoom_max,
+			main.map_camera.zoom.x, ratio, main._zoom_link()])
+		if not is_equal_approx(main.map_camera.zoom.x, s[1]) or absf(ratio / main._zoom_link() - 1.0) > TOLERANCE:
+			return kit.fail("layout shots: the full-screen 3D view's wheel stops at %.2f m with the map at zoom %.3f (ratio %.4f), not at the map's limit %.3f" % [
+				main.camera.size, main.map_camera.zoom.x, ratio, s[1]])
+	main.rig.set_zoom(size)
+	await kit.park_mouse()
+	return true
+
+
+## The help in view `what` no taller than at aee9151 (HELP_BEFORE), at 1280 x 720; printed always.
+func _help_fits(what: String) -> bool:
+	var view: Vector2 = main.get_viewport().get_visible_rect().size
+	var height: float = main.help.size.y
+	print("layout help %s: %.0f px tall, %d lines (before: %.0f px at 1280 x 720)" % [what, height,
+		main.help.get_line_count(), HELP_BEFORE[what]])
+	if view == Vector2(1280, 720) and height > HELP_BEFORE[what]:
+		return kit.fail("layout shots: the help in the %s is %.0f px tall, taller than before (%.0f)" % [
+			what, height, HELP_BEFORE[what]])
 	return true
 
 

@@ -32,6 +32,9 @@ const SHAKE_BREAK_TIME := 0.3
 const SHAKE_HZ := 22.0
 ## Shake scales F4 cycles through, the first one at start: 1 full, 0.5 half, 0 off.
 const SHAKE_STEPS: Array[float] = [1.0, 0.5, 0.0]
+## The shake runs on the player's time (game_speed.gd `real`): it is the camera's, and settles
+## through a pause instead of holding the picture displaced.
+const GameSpeed := preload("res://game_speed.gd")
 
 # --- Debris ---------------------------------------------------------------------------------------
 const CHIPS_HIT := 6
@@ -306,7 +309,7 @@ func _process(delta: float) -> void:
 	_squash_t += visual
 	_flash_t += visual
 	_pop_t += visual
-	_shake_t += delta  # the shake runs through the hit-stop
+	_shake_t += GameSpeed.real(delta)  # through the hit-stop and a pause: the camera's time
 	_map_flash_t += delta
 	if _block_dug and sim.dwarf_activity(dwarf.index) != "digging":
 		_block_dug = false

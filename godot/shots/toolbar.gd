@@ -131,7 +131,7 @@ func _in_3d() -> bool:
 			or not line.text.contains("look-only") or not line.text.contains("go back to the map") \
 			or not main.tools.is_lit(fell):
 		return kit.fail("toolbar shots: the 3D view's bar is not greyed with its line and Fell marked")
-	if main.help.text.contains("to look only"):
+	if main.help.text.replace(main.NO_BREAK, " ").contains("to look only"):
 		return kit.fail("toolbar shots: the 3D help still says it is look-only beside the bar's line")
 	_measure("3D")
 	if not await map_first._shot("67e_bar_3d"):

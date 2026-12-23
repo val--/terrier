@@ -7,12 +7,21 @@ extends Node3D
 ## its x and z; following overrides it.
 
 const PITCH := -35.264  # true isometric
+## The camera's distance back from the look-at point, and its far plane, up to ZOOM_MAX; past it
+## both grow with the view (`set_zoom`).
 const DISTANCE := 90.0
+const FAR := 400.0
+## The full-screen 3D view's own limits in the old layout (map_first off). In the map-first
+## layout main.gd sets `zoom_min` and `zoom_max` to the map's zoom range in the 3D view shown
+## (_link_zoom), so the two views go together across all of it.
 const ZOOM_MIN := 8.0
-## Up to about 127 the near corner of the view stays in front of the camera (DISTANCE 90, far
-## 400). The map-first layout's 3D view stops here while the map, whose zoom it follows
-## (main.gd _link_zoom), zooms out further.
 const ZOOM_MAX := 100.0
+## Past ZOOM_MAX the camera moves back, so the near corner of the view stays in front of it with
+## the same room (the ground there is about 0.71 of the view's height closer than the look-at
+## point: up to about 127 at DISTANCE 90), and the far plane moves back as much (the far corner
+## of a 260 m view, the full-screen 3D view's widest at 1846 x 1160, and the world's floor 24 m
+## under it, stay about 80 m inside it).
+const DISTANCE_PER_SIZE := DISTANCE / ZOOM_MAX
 const ZOOM_STEP := 1.15  # per wheel notch or zoom key press
 ## The view is this many metres tall at start. At 24 the dwarf (1.15 m) is about 35 px tall in the
 ## 720 px window, against 20 px at the old 42, and the view still spans about 40 blocks across;
@@ -30,6 +39,9 @@ const GameSpeed := preload("res://game_speed.gd")
 
 @onready var camera: Camera3D = $Camera3D
 
+## The zoom's limits now: ZOOM_MIN and ZOOM_MAX, or the map's range (main.gd _link_zoom).
+var zoom_min := ZOOM_MIN
+var zoom_max := ZOOM_MAX
 var _yaw_step := 0
 var _yaw := -45.0
 ## The node the view follows, or null.
@@ -42,7 +54,6 @@ var steered := false
 
 
 func _ready() -> void:
-	camera.position = Vector3(0, 0, DISTANCE)
 	set_zoom(ZOOM_DEFAULT)
 	_apply()
 
@@ -53,8 +64,13 @@ func rotate_step(direction: int) -> void:
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
+## The view this many metres tall, within `zoom_min` and `zoom_max`; past ZOOM_MAX the camera
+## further back and its far plane further (DISTANCE_PER_SIZE). At ZOOM_MAX and below, as before.
 func set_zoom(size: float) -> void:
-	camera.size = clampf(size, ZOOM_MIN, ZOOM_MAX)
+	camera.size = clampf(size, zoom_min, zoom_max)
+	var back := maxf(DISTANCE, camera.size * DISTANCE_PER_SIZE)
+	camera.position = Vector3(0, 0, back)
+	camera.far = FAR + back - DISTANCE
 
 
 ## One wheel notch per step: positive zooms in.

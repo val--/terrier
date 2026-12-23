@@ -4,7 +4,9 @@ extends PanelContainer
 ## each; a pair of dwarves' chats get one at most every CHAT_LINE_GAP_TICKS. Two looks (main.gd
 ## `_layout_hud`): in the map-first split, a panel of its own under the 3D view (`dock`) with every
 ## line kept (up to HISTORY), scrolling, the wheel over it scrolling it; elsewhere a box of the last
-## LINES lines, the pointer passing through it (`undock`).
+## LINES lines, the pointer passing through it (`undock`). A line told again right after itself
+## is not added: the line counts it instead ("Dig ordered ×7", `tell`). No game time on the lines:
+## the game has no clock the player sees yet (a day is a need's measure, not shown).
 
 const LINES := 6
 ## Lines kept for the docked panel; older ones are dropped.
@@ -16,7 +18,12 @@ var label: Label
 var _title: Label
 var _scroll: ScrollContainer
 var _style: StyleBoxFlat
+## The lines shown, oldest first, and of the newest the text told and how many times running.
 var _lines: Array[String] = []
+var _last_told := ""
+var _repeats := 0
+## Lines told in all, repeats included (`told`).
+var _told := 0
 var _docked := true  # _init undocks it
 ## The docked panel shows the newest line, unless the player scrolled up to read older ones.
 var _follow := true
@@ -36,8 +43,12 @@ func _init(panel_color: Color) -> void:
 	add_child(column)
 	_title = Label.new()
 	_title.text = "Journal"
-	_title.add_theme_font_size_override("font_size", 13)
-	_title.add_theme_color_override("font_color", Color("e8e4da", 0.6))
+	var bold := FontVariation.new()
+	bold.base_font = ThemeDB.fallback_font
+	bold.variation_embolden = 0.6
+	_title.add_theme_font_override("font", bold)
+	_title.add_theme_font_size_override("font_size", 15)
+	_title.add_theme_color_override("font_color", Color("e8e4da"))
 	column.add_child(_title)
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -86,22 +97,35 @@ func undock() -> void:
 	_show()
 
 
-## Adds a line, dropping the oldest past HISTORY.
+## Adds a line, dropping the oldest past HISTORY; the same as the newest, counts it on that line
+## instead ("<line> ×2", "×3"...). Only lines told one after the other merge.
 func tell(line: String) -> void:
-	_lines.append(line)
-	if _lines.size() > HISTORY:
-		_lines.pop_front()
+	_told += 1
+	if not _lines.is_empty() and line == _last_told:
+		_repeats += 1
+		_lines[-1] = "%s ×%d" % [line, _repeats]
+	else:
+		_last_told = line
+		_repeats = 1
+		_lines.append(line)
+		if _lines.size() > HISTORY:
+			_lines.pop_front()
 	_show()
 
 
-## The newest line ("" before any).
+## The newest line as shown, its count included ("" before any).
 func last() -> String:
 	return _lines[-1] if not _lines.is_empty() else ""
 
 
-## The lines kept, oldest first.
+## The lines kept as shown, oldest first.
 func lines() -> Array[String]:
 	return _lines.duplicate()
+
+
+## How many lines were told in all, repeats included (a line told again adds none to `lines`).
+func told() -> int:
+	return _told
 
 
 ## The docked panel's scroll offset and its largest, in pixels (for the shots).

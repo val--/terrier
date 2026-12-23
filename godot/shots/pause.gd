@@ -2,7 +2,7 @@ extends RefCounted
 ## Shots 71a to 71i, the pause (Space, game_speed.gd); `--pause-only` runs it alone (in no other
 ## run), on the seed-42 world in the map-first layout's split, lively map, as a game opens. The
 ## game starts running (fails unless). Each shot fails when two parts of the HUD overlap, the
-## pause mark included (map_first.gd `_shot`).
+## pause label included (map_first.gd `_shot`).
 ## - Frozen: with free time on, a dwarf digging the mountain's west face and another walking,
 ##   mid-step; Space. Over FROZEN_FRAMES frames drawn: fails unless the sim's tick, every dwarf's
 ##   position (sim and view, to 1e-6 m), turn and clip with its playback position (to 1e-6 s)
@@ -29,8 +29,15 @@ extends RefCounted
 ##   unless the fall's tilt, the chat (partner, ticks left, sign) and the frame are unchanged over
 ##   FROZEN_FRAMES frames; resumed, unless the tree goes on falling and is gone, and the chat goes
 ##   on with its sign.
-## - The mark in the four views, paused: the split (71e), the map alone (71f), the small inset
-##   (71g), the full-screen 3D view (71h); running, none of them shows it (71i, the split).
+## - A camera shake under way when Space pauses, in the split: fails unless it settles to no
+##   offset (both cameras) within SHAKE_SETTLE real seconds and the frame is then the unshaken one
+##   (71j).
+## - The marks in the four views, paused: the "Paused" label at the window's top centre under the
+##   help, at the same place in each, and the gold edges on the map's part and on the 3D view
+##   shown, in the split (71e), the map alone (71f), the small inset (71g) and the full-screen 3D
+##   view (71h), the last three with a toast showing (V's, still fading after Tab), 16 px or more
+##   from the label and clear of the tool bar by main.gd MESSAGE_ROOM; running, none of them
+##   (71i, the split).
 
 const ShotKit := preload("res://shots/kit.gd")
 const MapFirst := preload("res://shots/map_first.gd")
@@ -64,6 +71,9 @@ const SLOW := 0.3
 const TILT := 0.3
 ## Chat ticks looked ahead (TerrierSim.dwarf_chat_ticks_left).
 const CHAT_AHEAD := 600
+## Real seconds a shake has to settle once paused: its longest (dig_feel.gd SHAKE_BREAK_TIME,
+## 0.3) and a margin.
+const SHAKE_SETTLE := 0.6
 
 var kit: ShotKit
 var main: Node3D
@@ -462,14 +472,19 @@ func _orders() -> bool:
 	var at := kit.cell_on_screen(Vector3i(_area[0].x, LEVEL, _area[0].y))
 	var before: int = main.sim.designated_blocks().size()
 	var markers: int = main._markers.size()
+	# The journal's newest line is the dig cancelled under the ladder tool's, "Cancelled 1 order":
+	# this one, told right after, counts on it.
+	var told: int = main.journal.told()
+	var want := "Cancelled 1 order ×2" if main.journal.last() == "Cancelled 1 order" else "Cancelled 1 order"
 	kit.hover(at)
 	await kit.frames(2)
 	kit.click(at)
 	await kit.frames(3)
-	print("pause cancel: orders %d -> %d, journal '%s', orange %.2f, markers %d -> %d" % [before,
-		main.sim.designated_blocks().size(), main.journal.last(), _orange(_area[0]), markers,
-		main._markers.size()])
-	if main.sim.designated_blocks().size() != before - 1 or main.journal.last() != "Cancelled 1 order" \
+	print("pause cancel: orders %d -> %d, journal '%s' (want '%s', %d told), orange %.2f, markers %d -> %d" % [
+		before, main.sim.designated_blocks().size(), main.journal.last(), want, main.journal.told() - told,
+		_orange(_area[0]), markers, main._markers.size()])
+	if main.sim.designated_blocks().size() != before - 1 or main.journal.last() != want \
+			or main.journal.told() != told + 1 \
 			or _orange(_area[0]) > 0.1 or main._markers.size() != markers - 1:
 		return kit.fail("pause shots: the cancel while paused shows %d orders of %d, journal '%s'" % [
 			main.sim.designated_blocks().size(), before, main.journal.last()])
@@ -801,29 +816,33 @@ func _chat() -> bool:
 	return true
 
 
-## The mark, paused, in the split, the map alone, the small inset and the full-screen 3D view; then
-## running, in none of them.
+## A camera shake under way when Space pauses (_shake); then the marks, paused, in the split, the
+## map alone, the small inset and the full-screen 3D view: the label at the same place in each
+## (the window's top centre, under the help), the gold edges on the map's part and on the 3D view
+## shown, a toast clear of the label; then running, none of them.
 func _views() -> bool:
 	main.sim.set_view_level(LEVEL)
 	main._on_level_changed()
 	main.set_inset(main.INSET_SPLIT)
 	_look(CENTRE)
 	await _park()
-	if not await kit.press_pause(true):
+	if not await _shake():
 		return false
 	var names := ["71e_pause_split", "71f_pause_map_alone", "71g_pause_small_inset", "71h_pause_full_3d"]
+	var at := []
 	for i in names.size():
 		if i == 1 or i == 2:
-			kit.key(KEY_V)
+			kit.key(KEY_V)  # its toast shows: "3D view: hidden", "3D view: small inset"
 		elif i == 3:
-			kit.key(KEY_TAB)
+			kit.key(KEY_TAB)  # the small inset's toast still fading
 		await kit.frames(3)
-		var window := Rect2(Vector2.ZERO, main.get_viewport().get_visible_rect().size)
-		print("pause mark %s: %s at %s" % [names[i], main.pause_mark.visible, main.pause_mark.get_global_rect()])
-		if not main.pause_mark.visible or not window.encloses(main.pause_mark.get_global_rect()):
-			return kit.fail("pause shots: %s, no pause mark in the window" % names[i])
+		if not _marks_placed(names[i], i > 0):
+			return false
+		at.append(main.pause_mark.get_global_rect())
 		if not await map_first._shot(names[i]):
 			return false
+	if at.any(func(r: Rect2): return r.position.x != at[0].position.x):
+		return kit.fail("pause shots: the pause label moves across the views: %s" % [at])
 	if not await kit.press_pause(false):
 		return false
 	# Running: the full-screen 3D view, Tab to the small inset, V to the split, V to the map alone,
@@ -832,8 +851,8 @@ func _views() -> bool:
 		if k != KEY_NONE:
 			kit.key(k)
 		await kit.frames(3)
-		if main.pause_mark.visible:
-			return kit.fail("pause shots: the pause mark shows while running (view 2D %s, inset %d)" % [
+		if main.pause_mark.visible or main._pause_edges.any(func(e): return e.visible):
+			return kit.fail("pause shots: the pause label or edge shows while running (view 2D %s, inset %d)" % [
 				main.view_2d, main.inset_size])
 	for i in 2:
 		kit.key(KEY_V)
@@ -841,3 +860,76 @@ func _views() -> bool:
 	if main.inset_size != main.INSET_SPLIT or not main.view_2d:
 		return kit.fail("pause shots: not back in the split (%d, map %s)" % [main.inset_size, main.view_2d])
 	return await map_first._shot("71i_running_split")
+
+
+## Paused, in view `what`: the label 4 px under the help, in the window's upper half, horizontally
+## centred in the window (to a pixel); the edges on the
+## map's part and on the 3D view if shown; with `toast`, the bottom message showing, 16 px or
+## more from the label and, but in the split (no room beside the bar), main.MESSAGE_ROOM or more
+## from the tool bar and the room above it. Fails unless.
+func _marks_placed(what: String, toast: bool) -> bool:
+	var window := Rect2(Vector2.ZERO, main.get_viewport().get_visible_rect().size)
+	var mark: Rect2 = main.pause_mark.get_global_rect()
+	var help: Rect2 = main.help.get_global_rect()
+	var want: Array[Rect2] = [main._map_rect()]
+	if main.inset.visible:
+		want.append(main.inset.get_global_rect())
+	var edges: Array = main._pause_edges.filter(func(e): return e.visible).map(func(e): return e.get_global_rect())
+	var message: Rect2 = main.message.get_global_rect()
+	var gap := INF
+	if main.message.visible:
+		gap = maxf(message.position.y - mark.end.y, mark.position.y - message.end.y)
+	print("pause marks %s: label %s, help %s, edges %s (want %s), toast '%s' %s, gap %.0f" % [what,
+		mark, help, edges, want, main.message.text, message if main.message.visible else "hidden", gap])
+	if not main.pause_mark.visible or not window.encloses(mark) or mark.end.y > window.size.y / 2.0 \
+			or absf(mark.position.y - (help.end.y + 4.0)) > 0.5 \
+			or absf(mark.get_center().x - window.get_center().x) > 1.0:
+		return kit.fail("pause shots: %s, the pause label %s is not at the top centre under the help %s" % [
+			what, mark, help])
+	if edges.size() != want.size() or range(want.size()).any(func(i): return not edges[i].is_equal_approx(want[i])):
+		return kit.fail("pause shots: %s, the gold edges %s are not on the map's part and the 3D view %s" % [
+			what, edges, want])
+	if toast and (not main.message.visible or gap < 16.0):
+		return kit.fail("pause shots: %s, the toast '%s' %s is %.0f px from the pause label" % [what,
+			main.message.text, message, gap])
+	var bar: Rect2 = main.tools.reserved_rect()
+	if main.tools.line.visible:
+		bar = bar.merge(main.tools.line.get_global_rect())
+	if toast and not main._split_on() and message.grow(main.MESSAGE_ROOM - 0.5).intersects(bar):
+		return kit.fail("pause shots: %s, the toast %s is within %.0f px of the tool bar %s" % [what,
+			message, main.MESSAGE_ROOM, bar])
+	return true
+
+
+## The camera shaking (the dig effects' breaking shake, dig_feel.gd) when Space pauses, in the
+## split: after SHAKE_SETTLE real seconds paused, fails unless the camera and the 3D view's camera
+## are back at no offset and a frame drawn then is the same as one drawn after the shake's own end
+## (nothing else moves while paused). Leaves the game paused.
+func _shake() -> bool:
+	var feel: Node3D = main.feel
+	feel._start_shake(feel.SHAKE_BREAK_PX, feel.SHAKE_BREAK_TIME)
+	await kit.frames(1)
+	var offset := func() -> Vector2: return Vector2(main.camera.h_offset, main.camera.v_offset)
+	var shaking: Vector2 = offset.call()
+	kit.key(KEY_SPACE)
+	await kit.frames(1)
+	var paused_at: Vector2 = offset.call()
+	var px := func(v: Vector2) -> float: return v.length() * 720.0 / main.camera.size
+	print("pause shake: offset running %.2f px, as Space paused %.2f px (envelope %.3f)" % [px.call(shaking),
+		px.call(paused_at), feel._shake_envelope()])
+	if not GameSpeed.paused() or shaking == Vector2.ZERO or paused_at == Vector2.ZERO:
+		return kit.fail("pause shots: no shake under way as Space paused (offsets %s, %s)" % [shaking, paused_at])
+	await kit.real_seconds(SHAKE_SETTLE)
+	await kit.frames(2)
+	var settled: Vector2 = offset.call()
+	var inset := Vector2(main._inset_camera.h_offset, main._inset_camera.v_offset)
+	var image := _frame()
+	feel._shake_t = INF  # the shake over by its own clock: the picture with no offset
+	await kit.frames(2)
+	var changed := _pixels_changed(image, _frame())
+	print("pause shake: after %.1f real s paused, offset %s, 3D view's %s, pixels off the unshaken frame %d" % [
+		SHAKE_SETTLE, settled, inset, changed])
+	if settled != Vector2.ZERO or inset != Vector2.ZERO or changed > 0:
+		return kit.fail("pause shots: a shake paused leaves the picture displaced (offset %s, 3D view's %s, %d pixels)" % [
+			settled, inset, changed])
+	return await map_first._shot("71j_pause_after_shake_split")

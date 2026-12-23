@@ -24,7 +24,8 @@ extends Node3D
 ## journal under it), an inset in the top right corner, or hidden. One zoom drives the map and the
 ## 3D view (_link_zoom).
 ## Space pauses the game and resumes it (game_speed.gd: game time stops, the player's camera, HUD
-## and orders do not); the pause mark beside the tool bar says so (_layout_hud).
+## and orders do not); while paused, a "Paused" label at the top centre and a gold edge around the
+## map and the 3D view say so (_layout_hud).
 
 const OK_COLOR := Color(1, 0.86, 0.3, 0.4)
 ## The grey-blue of a hover where the order is refused, and of a drag or ladder level that orders
@@ -43,7 +44,10 @@ const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 const HELP_3D := "{Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   Space: pause\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F8: ghost terrain"
 const HELP_2D := "Left click: use the tool on the block the cell shows ({drag_keys}: drag for an area)   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level   Space: pause\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend   {ladder_how}"
 ## The map-first layout's third help line, for the 3D view.
-const HELP_INSET := "\n3D view, to look only: {V}: split / hidden / small   pointer over it: {Q} / {E} rotate, middle drag pan (the map follows)   the zoom is one for both views   F8: ghost terrain"
+const HELP_INSET := "\n3D view, to look only: {V}: split / hidden / small   over it: {Q} / {E} rotate, middle drag pan   it pans and zooms with the map   F8: ghost terrain"
+## The help's space inside a group, where a wrap never breaks (_whole_groups); the shots read the
+## help with it turned back into a space.
+const NO_BREAK := "\u00a0"
 ## The map's help in the split, whose map part has room for two lines: the main keys, and {H} for
 ## all of them (help_full); in the full help there, {H} for this one again.
 const HELP_SPLIT := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level\nWheel: zoom   {W}{A}{S}{D}: pan   {V}: 3D split / hidden / small   Space: pause   {H}: all keys"
@@ -63,6 +67,11 @@ const INSET_TRACK_RATE := 10.0
 const SPLIT_RIGHT := 0.4
 const SPLIT_3D := 0.75
 const INSET_BORDER := Color(0.85, 0.82, 0.74, 0.9)
+## While paused, the gold edge's width (pixels) around the map's part of the screen and the 3D view.
+const PAUSE_EDGE := 3
+## The bottom message (a toast) keeps this many pixels clear of the tool bar where it can
+## (_layout_hud).
+const MESSAGE_ROOM := 12.0
 ## A normal game (no --shots, no --bench*) starts on a world this many cells across; --world=N
 ## overrides it. The sim's own default (48) is untouched: the shots, the benches and the tests
 ## keep it.
@@ -157,9 +166,11 @@ const LADDER_STOP := Color(GREY_BLUE, 0.5)
 @onready var message: Label = $HUD/Message
 ## The tool bar, bottom left (tool_bar.gd): shown in every view, greyed in the full-screen 3D view.
 var tools: ToolBar
-## While the game is paused (Space, game_speed.gd), in every view: a mark right of the tool bar
+## While the game is paused (Space, game_speed.gd), in every view: the "Paused" label, top centre
+## under the help, and the gold edges around the map's part of the screen and the 3D view
 ## (_build_pause_mark, placed by _layout_hud).
 var pause_mark: PanelContainer
+var _pause_edges: Array[Panel] = []
 
 const DwarfView := preload("res://dwarf_view.gd")
 const DigFeel := preload("res://dig_feel.gd")
@@ -456,8 +467,8 @@ func _ready() -> void:
 	$HUD.add_child(tools)
 	_update_tool_hud()
 	_build_map_legend()
-	_build_pause_mark()
 	_build_inset()
+	_build_pause_mark()
 	journal = Journal.new(HUD_PANEL)
 	$HUD.add_child(journal)
 	gauge = LevelGauge.new()
@@ -850,7 +861,20 @@ func _update_help() -> void:
 		text = HELP_SPLIT
 	elif view_2d:
 		text = HELP_2D + (HELP_INSET if map_first else "") + (HELP_SPLIT_BACK if _split_on() else "")
-	help.text = text.format(labels)
+	help.text = _whole_groups(text.format(labels))
+
+
+## The help's groups (a key and what it does, three spaces apart) kept whole where the help wraps:
+## the spaces inside a group are no-break spaces (NO_BREAK), so "{R}: turn ramp" never breaks
+## after "turn". A group wider than the help's column still breaks (AUTOWRAP_WORD_SMART).
+static func _whole_groups(text: String) -> String:
+	var lines := text.split("\n")
+	for i in lines.size():
+		var groups := lines[i].split("   ")
+		for j in groups.size():
+			groups[j] = groups[j].replace(" ", NO_BREAK)
+		lines[i] = "   ".join(groups)
+	return "\n".join(lines)
 
 
 ## The keys of the tools for which `pred` (a tool_info entry) is true, in bar order.
@@ -902,18 +926,24 @@ func set_inset(size: int) -> void:
 ## map's a cell; a cell is a metre), in any of its states, so a switch (V, Tab) never changes the
 ## scale. On the map the map's zoom drives (the wheel or + / - over the map or over the 3D view:
 ## map_camera.gd, _on_inset_input); in the full-screen 3D view the rig's (its wheel, + / -), the
-## map following. Both zoom about the centre the two share (_track_map). The 3D zoom stops at the
-## rig's limits (camera_rig.gd ZOOM_MIN, ZOOM_MAX) while the map's goes on to its own.
+## map following. Both zoom about the centre the two share (_track_map). The rig's limits are the
+## map's (map_camera.gd ZOOM_MIN, ZOOM_MAX) in the 3D view shown, so the two stop together; in the
+## old layout the rig's own (camera_rig.gd ZOOM_MIN, ZOOM_MAX).
 func _link_zoom() -> void:
 	if not (map_first and _shows_3d()):
 		_linked_view = []
+		rig.zoom_min = rig.ZOOM_MIN
+		rig.zoom_max = rig.ZOOM_MAX
 		return
 	var height := _view_3d_height()
+	var metres := height / (_zoom_link() * slice.cell_size())  # the rig's size times the map's zoom
+	rig.zoom_min = metres / map_camera.ZOOM_MAX
+	rig.zoom_max = metres / map_camera.ZOOM_MIN
 	var shown := [view_2d, inset_size]
 	if view_2d or shown != _linked_view:  # the map drives, or the full-screen 3D view just opened
-		rig.set_zoom(height / (_zoom_link() * slice.cell_size() * map_camera.zoom.x))
+		rig.set_zoom(metres / map_camera.zoom.x)
 	elif rig.camera.size != _linked_size:  # the full-screen 3D view zoomed: the map follows
-		map_camera.set_zoom_level(height / (_zoom_link() * slice.cell_size() * rig.camera.size))
+		map_camera.set_zoom_level(metres / rig.camera.size)
 	_linked_view = shown
 	_linked_size = rig.camera.size
 
@@ -1068,10 +1098,10 @@ func _level_cut_text() -> String:
 ## small inset and the split's right column, and the map camera and the lively look are told it,
 ## so the map centres in it and its chat signs stay inside it. Top left the help, wrapped clear of
 ## the small inset, the level line under it and the gauge (3D) or the F3 readout (map first, on
-## the map) under that; the tool bar bottom left (greyed in the full-screen 3D view, its line above
-## it), while paused the pause mark right of it; the message bottom centre; the journal bottom
-## right, lifted above the tool bar (and the room of its tip or line, and the pause mark) when
-## beside it there is no room. The legend top right under the help
+## the map) under that; while paused, the pause label on the level line's row at the window's
+## centre and the gold edges; the tool bar bottom left (greyed in the full-screen 3D view, its line
+## above it); the message bottom centre; the journal bottom right, lifted above the tool bar (and
+## the room of its tip or line) when beside it there is no room. The legend top right under the help
 ## in the old layout; in the map-first layout bottom left above the tool bar, left out while it
 ## would cover another part. The small inset top right; in the split, the right column: the 3D
 ## view on top (SPLIT_3D of the height), the journal docked under it.
@@ -1089,8 +1119,29 @@ func _layout_hud() -> void:
 		inset.position = Vector2(view.x - inset.size.x - 12.0, 8.0)
 	var column := (inset.position.x if small else map.end.x) - help.position.x - 12.0
 	_fit(help, column)
-	_fit(level_label, column)
 	level_label.position.y = help.position.y + help.size.y + 4.0
+	# While paused: the label at the top centre of the window, under the help (which spans the top
+	# of every view), on the level line's row, inside the map's part and left of the small inset;
+	# the level line, left, wraps before it. The gold edges frame the map's part and the 3D view.
+	pause_mark.visible = GameSpeed.paused()
+	var level_column := column
+	if pause_mark.visible:
+		pause_mark.reset_size()
+		var right := (inset.position.x if small else map.end.x) - 12.0 - pause_mark.size.x
+		pause_mark.position = Vector2(clampf(floorf((view.x - pause_mark.size.x) / 2.0),
+			map.position.x + 12.0, right), level_label.position.y)
+		level_column = minf(column, pause_mark.position.x - 12.0 - help.position.x)
+	var edges: Array[Rect2] = []
+	if pause_mark.visible:
+		edges.append(map)
+		if inset.visible:
+			edges.append(inset.get_global_rect())
+	for i in _pause_edges.size():
+		_pause_edges[i].visible = i < edges.size()
+		if _pause_edges[i].visible:
+			_pause_edges[i].position = edges[i].position
+			_pause_edges[i].size = edges[i].size
+	_fit(level_label, level_column)
 	gauge.position = Vector2(help.position.x, level_label.position.y + level_label.size.y + 6.0)
 	if view_2d and map_first:
 		perf.place(Vector2(help.position.x, level_label.get_global_rect().end.y + 4.0), column)
@@ -1106,17 +1157,12 @@ func _layout_hud() -> void:
 	var bar := tools.reserved_rect()  # the bar, and above it the room of its tip or 3D line
 	if tools.line.visible:
 		bar = bar.merge(tools.line.get_global_rect())
-	# The pause mark: right of the bar, on its row; with no room there in the map's part, above
-	# the bar and its room. The journal and the legend keep clear of it as of the bar.
-	pause_mark.visible = GameSpeed.paused()
-	if pause_mark.visible:
-		var cells := tools.get_global_rect()
-		pause_mark.custom_minimum_size.y = cells.size.y
-		pause_mark.reset_size()
-		pause_mark.position = Vector2(cells.end.x + 12.0, cells.position.y)
-		if pause_mark.position.x + pause_mark.size.x > map.end.x - 12.0:
-			pause_mark.position = Vector2(cells.position.x, bar.position.y - 8.0 - pause_mark.size.y)
-		bar = bar.merge(pause_mark.get_global_rect())
+	# The message keeps MESSAGE_ROOM clear of the bar: moved right of it where the map's part has
+	# room (the map alone, the small inset, the full-screen 3D view), else it stays centred.
+	if message.visible and message.get_global_rect().grow(MESSAGE_ROOM).intersects(bar):
+		var x := bar.end.x + MESSAGE_ROOM + 4.0
+		if x + message.size.x <= map.end.x - 12.0:
+			message.position.x = x
 	if _split_on():
 		journal.dock()
 		journal.position = Vector2(map.end.x, inset.get_rect().end.y)
@@ -1137,7 +1183,8 @@ func _layout_hud() -> void:
 	var legend := map_legend.get_global_rect().grow(4.0)
 	for other: Rect2 in [help.get_global_rect(), level_label.get_global_rect() if level_label.visible
 			else Rect2(), journal.get_global_rect() if journal.visible else Rect2(), perf.rect(),
-			inset.get_global_rect() if inset.visible else Rect2()]:
+			inset.get_global_rect() if inset.visible else Rect2(),
+			pause_mark.get_global_rect() if pause_mark.visible else Rect2()]:
 		if other.has_area() and legend.intersects(other):
 			map_legend.visible = false
 
@@ -1900,53 +1947,55 @@ func _build_map_legend() -> void:
 	$HUD.add_child(map_legend)
 
 
-## The pause mark (pause_mark): the HUD's panel in the tool bar's gold, a pause sign, "Paused" and
-## its key, as tall as the bar beside which it shows (_layout_hud); a state of the game, not a
-## warning.
+## The pause's marks, a state of the game, not a warning, nothing to click: the label (pause_mark),
+## "Paused" in the tool bar's gold and its key, on the HUD's dark panel as the help and the level
+## line are (no border, no button look), no taller than the level line beside which it shows; and
+## the edges (_pause_edges), a thin gold frame each, laid over the map's part of the screen and over
+## the 3D view (_layout_hud). Built after the 3D view: the edge over it is drawn over it.
 func _build_pause_mark() -> void:
 	pause_mark = PanelContainer.new()
 	pause_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var panel := StyleBoxFlat.new()
 	panel.bg_color = HUD_PANEL
-	panel.border_color = Color(ToolBar.GOLD, 0.85)
-	panel.set_border_width_all(2)
 	panel.set_corner_radius_all(6)
-	panel.content_margin_left = 12.0
-	panel.content_margin_right = 12.0
+	panel.content_margin_left = 10.0
+	panel.content_margin_right = 10.0
+	panel.content_margin_top = 1.0
+	panel.content_margin_bottom = 1.0
 	pause_mark.add_theme_stylebox_override("panel", panel)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 4)
+	row.add_theme_constant_override("separation", 10)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pause_mark.add_child(row)
-	for i in 2:  # the pause sign: two bars
-		var bar := ColorRect.new()
-		bar.color = ToolBar.GOLD
-		bar.custom_minimum_size = Vector2(5, 16)
-		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(bar)
 	var bold := FontVariation.new()
 	bold.base_font = ThemeDB.fallback_font
 	bold.variation_embolden = 0.6
 	var word := Label.new()
 	word.text = "Paused"
 	word.add_theme_font_override("font", bold)
-	word.add_theme_font_size_override("font_size", 16)
+	word.add_theme_font_size_override("font_size", 18)
 	word.add_theme_color_override("font_color", ToolBar.GOLD)
 	var key := Label.new()
-	key.text = "Space"
-	key.add_theme_font_size_override("font_size", 13)
-	key.add_theme_color_override("font_color", Color(ToolBar.PALE, 0.6))
+	key.text = "Space to resume"
+	key.add_theme_font_size_override("font_size", 14)
+	key.add_theme_color_override("font_color", Color(ToolBar.PALE, 0.75))
 	for label in [word, key]:
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var gap := Control.new()  # with the row's 4 px either side: 14 px before each word
-		gap.custom_minimum_size = Vector2(6, 0)
-		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(gap)
 		row.add_child(label)
 	pause_mark.visible = false
 	$HUD.add_child(pause_mark)
+	for i in 2:
+		var edge := Panel.new()
+		edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var frame := StyleBoxFlat.new()
+		frame.draw_center = false
+		frame.border_color = Color(ToolBar.GOLD, 0.85)
+		frame.set_border_width_all(PAUSE_EDGE)
+		edge.add_theme_stylebox_override("panel", frame)
+		edge.visible = false
+		$HUD.add_child(edge)
+		_pause_edges.append(edge)
 
 
 ## The tool bar lights the sim's tool.

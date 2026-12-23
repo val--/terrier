@@ -237,15 +237,15 @@ func _split() -> bool:
 
 
 ## The 3D view shown beside the map is at the map's zoom (main.gd `_link_zoom`): its pixels a
-## metre main._zoom_link() times the map's pixels a cell, to 0.5 %, unless the rig's zoom limits
-## stop it (reported). `what` names the case in the print.
+## metre main._zoom_link() times the map's pixels a cell, to 0.5 %, at any zoom (the rig's limits
+## are the map's). `what` names the case in the print.
 func _linked(what: String) -> bool:
 	var px_cell: float = main.slice.cell_size() * main.map_camera.zoom.x
 	var px_m: float = main.inset_view.size.y / main.camera.size
-	var clamped: bool = main.camera.size <= main.rig.ZOOM_MIN + 0.01 or main.camera.size >= main.rig.ZOOM_MAX - 0.01
-	print("map_first linked (%s) map_zoom=%.3f 3d_size=%.2f ratio=%.4f link=%.4f clamped=%s" % [
-		what, main.map_camera.zoom.x, main.camera.size, px_m / px_cell, main._zoom_link(), clamped])
-	if absf(px_m / px_cell / main._zoom_link() - 1.0) > 0.005 and not clamped:
+	print("map_first linked (%s) map_zoom=%.3f 3d_size=%.2f ratio=%.4f link=%.4f limits=%.2f..%.2f" % [
+		what, main.map_camera.zoom.x, main.camera.size, px_m / px_cell, main._zoom_link(),
+		main.rig.zoom_min, main.rig.zoom_max])
+	if absf(px_m / px_cell / main._zoom_link() - 1.0) > 0.005:
 		return kit.fail("map-first shots: %s, the 3D view's scale is %.4f times the map's, not %.4f" % [
 			what, px_m / px_cell, main._zoom_link()])
 	return true
@@ -369,7 +369,7 @@ func _tab() -> bool:
 	print("map_first tab view_2d=%s inset=%s disable_3d=%s steered=%s" % [main.view_2d,
 		main.inset.visible, main.get_viewport().disable_3d, main.rig.steered])
 	if main.view_2d or main.inset.visible or main.get_viewport().disable_3d or main.rig.steered \
-			or not main.help.text.contains("Tab: map with 3D inset"):
+			or not main.help.text.replace(main.NO_BREAK, " ").contains("Tab: map with 3D inset"):
 		return kit.fail("map-first shots: Tab does not give the full-screen 3D view")
 	if not await _shot("40k_map_first_tab_3d"):
 		return false
