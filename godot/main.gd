@@ -1665,6 +1665,11 @@ func _level_text() -> String:
 					what += " at level %d" % (b.y + 1)
 				else:
 					what += " floor at level %d" % (b.y + 1)
+		# An order given from the level just above or below, which the map shows as an orange tint
+		# of the cell (TerrierSlice.pick's off_order): named with its level.
+		var off_order: String = hover.get("off_order", "")
+		if not off_order.is_empty():
+			what += ", " + off_order
 		# An order there that no dwarf can reach yet (a room drawn before its entrance) waits; one
 		# given there would. The cancel tool hovers orders given.
 		var tool: Dictionary = _tools[sim.tool()]

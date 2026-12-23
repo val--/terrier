@@ -43,8 +43,7 @@ const FONT_SIZE: i32 = 8;
 const COUNT_PLATE: [Vector2; 2] = [Vector2::new(0.21, 0.09), Vector2::new(0.45, 0.45)];
 const COUNT_AT: Vector2 = Vector2::new(0.33, 0.31);
 const COUNT_SCALE: f32 = 0.36;
-/// An order's or a ladder's level offset (`draw_offset`): larger than a count, light on a dark
-/// plate.
+/// A ladder's level offset (`draw_offset`): larger than a count, light on a dark plate.
 const OFFSET_SCALE: f32 = 0.5;
 const OFFSET_INK: Rgb = [255, 236, 205];
 const OFFSET_PLATE: Rgb = [22, 14, 8];
@@ -86,6 +85,10 @@ pub struct TerrierSlice {
     /// backgrounds, and one child canvas item per tile with its glyphs.
     terrain: Rid,
     tile_items: Vec<Rid>,
+    /// The tints of the orders given from the level just above or below (`slice::off_level_tint`):
+    /// a child of the terrain layer under its tiles' glyphs, over the backgrounds, redrawn each
+    /// frame with the orders.
+    hints: Rid,
     /// The cells' backgrounds, one pixel per cell (`rgba`, row by row), drawn stretched without
     /// filtering.
     backgrounds: Option<Gd<CanvasTexture>>,
@@ -146,6 +149,7 @@ impl INode2D for TerrierSlice {
             font: OnEditor::default(),
             terrain: Rid::Invalid,
             tile_items: Vec::new(),
+            hints: Rid::Invalid,
             backgrounds: None,
             rgba: Vec::new(),
             painted_level: None,
@@ -178,6 +182,10 @@ impl INode2D for TerrierSlice {
         self.terrain = rs.canvas_item_create();
         rs.canvas_item_set_parent(self.terrain, self.base().get_canvas_item());
         rs.canvas_item_set_draw_behind_parent(self.terrain, true);
+        // Created before the tiles and sorted first: drawn over the backgrounds, under the signs.
+        self.hints = rs.canvas_item_create();
+        rs.canvas_item_set_parent(self.hints, self.terrain);
+        rs.canvas_item_set_draw_index(self.hints, -1);
 
         // Over the map's own drawing: the glow, added, then the scanlines.
         let parent = self.base().get_canvas_item();
@@ -287,23 +295,18 @@ impl INode2D for TerrierSlice {
             }
             put(&mut rs, item, &font, origin, x, z, g);
         }
-        // Orders given from a few levels up or down: a ramp's or a ladder level's sign on dimmed
-        // orange, a dig (or any order under a dug ladder's sign) only outlined; with how far.
+        // Orders given from the level just above or below: their cell's own fill tinted orange,
+        // under its sign (`hints`, in the terrain layer), so the ground's sign and whatever stands
+        // there stay on top; the hover names them (`pick`).
+        rs.canvas_item_clear(self.hints);
         let tasks = (bridge.sim().tasks().iter()).map(|t| (t.target, t.kind));
-        for ((x, z), (offset, kind)) in slice::off_level_orders(level, tasks, &orders) {
-            let on_ladder = slice::ladder_glyph(slice::ground(world, known, level, x, z)).is_some();
-            match slice::off_level_order(offset, kind, on_ladder) {
-                Some(g) => put(&mut rs, item, &font, origin, x, z, g),
-                None => {
-                    let rim = color(slice::off_level_rim(offset));
-                    self.base_mut()
-                        .draw_rect_ex(cell_rect(x, z).grow(-0.5), rim)
-                        .filled(false)
-                        .width(1.0)
-                        .done();
-                }
-            }
-            draw_offset(&mut rs, item, &font, origin, (x, z), offset);
+        for (x, z) in slice::off_level_orders(level, tasks, &orders).into_keys() {
+            let at = (z * size.x + x) as usize * 4;
+            let Some(&[r, g, b, _]) = self.rgba.get(at..at + 4) else {
+                continue;
+            };
+            let tint = slice::off_level_tint([r, g, b]);
+            rs.canvas_item_add_rect(self.hints, cell_rect(x, z), color(tint));
         }
         // The dug ladder a dwarf on a cell stands on: he hides its sign, as he does a ramp's or an
         // item's, and his cell keeps its fill, the ladder's grey-blue.
@@ -472,7 +475,7 @@ impl Drop for TerrierSlice {
         for &rid in self
             .tile_items
             .iter()
-            .chain(&[self.terrain, self.glow, self.crt])
+            .chain(&[self.hints, self.terrain, self.glow, self.crt])
         {
             if rid.is_valid() {
                 RenderingServer::singleton().free_rid(rid);
@@ -491,11 +494,12 @@ impl TerrierSlice {
 
     /// The cell under a point in this node's coordinates and what the current tool would do
     /// there: `{hit, cell: Vector2i, block: Vector3i, kind, ramp, order_rise, depth, dig_error,
-    /// waits}`.
+    /// waits, off_order}`.
     /// The block is the one a click there orders on: the cell's wall, else the block below it.
     /// `depth` is how many levels below the shown level the block is: 0 a wall (or a ramp on the
     /// level), 1 the floor, more a drop. `ramp`, `order_rise`, `dig_error` and `waits` as in
-    /// `TerrierView.pick`.
+    /// `TerrierView.pick`. `off_order`: the order the cell's orange tint stands for, given from the
+    /// level just above or below ("dig ordered 1 level below", `slice::off_level_text`), "" for none.
     #[func]
     fn pick(&mut self, local: Vector2) -> VarDictionary {
         let at = local / CELL;
@@ -505,12 +509,29 @@ impl TerrierSlice {
         let Some(block) = slice::seen_block(bridge.sim().world(), level, cell.x, cell.y) else {
             return dict(&[("hit", false.to_variant())]);
         };
+        let column = (cell.x, cell.y);
+        let off_order = {
+            let (sim, world) = (bridge.sim(), bridge.sim().world());
+            let in_column = |p: Pos| (p.x, p.z) == column;
+            let shown: Vec<(i32, i32)> = (sim.designations())
+                .filter(|&(p, _)| in_column(p) && slice::shown_order(world, level, p))
+                .map(|(p, _)| (p.x, p.z))
+                .collect();
+            let tasks = (sim.tasks().iter())
+                .filter(|t| in_column(t.target))
+                .map(|t| (t.target, t.kind));
+            (slice::off_level_orders(level, tasks, &shown).get(&column))
+                .map_or_else(String::new, |&(offset, kind)| {
+                    slice::off_level_text(offset, kind)
+                })
+        };
         pick_dict(
             &mut bridge,
             block,
             &[
                 ("cell", cell.to_variant()),
                 ("depth", (level - block.y).to_variant()),
+                ("off_order", off_order.to_variant()),
             ],
         )
     }
@@ -1028,8 +1049,8 @@ fn draw_count(
     );
 }
 
-/// An order's level offset, `-2` or `+1`, on its cell (`draw_label`), pale on a dark plate so it
-/// reads on the dimmed orange and on the dark map alike; nothing for 0 (on the shown level).
+/// A ladder's level offset, `-2` or `+1`, on its cell (`draw_label`), pale on a dark plate so it
+/// reads on the orders' orange and on the dark map alike; nothing for 0 (on the shown level).
 fn draw_offset(
     rs: &mut Gd<RenderingServer>,
     item: Rid,
@@ -1056,7 +1077,7 @@ fn draw_offset(
 }
 
 /// Small characters on a plate in a cell's bottom right corner, (character, plate) colours: a
-/// stack's count (`COUNT_PLATE` for one), an order's or a ladder's level offset (the plate grows left and
+/// stack's count (`COUNT_PLATE` for one), a ladder's level offset (the plate grows left and
 /// up); `scale` sizes the characters, the plate and their spacing alike.
 #[allow(clippy::too_many_arguments)]
 fn draw_label(

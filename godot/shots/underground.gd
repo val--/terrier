@@ -24,6 +24,21 @@ extends RefCounted
 ## and, in every mode and shot, unless outside the world (the median brightness of the map's
 ## pixels clear of the world's rectangle) is EDGE_GAP or more from the rock's fill (the legend's
 ## colour for it) and, with caverns, from the unknown's black.
+## Last, without caverns, the hints about the levels next to the shown one (72i to 72k): on the same
+## fort, a 3 by 3 dig ordered one level under its corridor (level 3, beside it: walls of the
+## corridor over its south row, solid ground over the rest), a dig 3 levels under the fort's level
+## (level 1: 4 levels under it is the world's bottom, which takes no order) and one 4 levels over it
+## (level 8, in the mountain), all left pending. Shown from the fort's level (72i, the 3 by 3 one
+## level below), from level 2 (72j, the 3 by 3 one level above, the level-1 dig one below) and from
+## level 3 (72k, the solid ground under the fort's rooms and corridor). Fails unless, on the map:
+## every cell over an order one level off is tinted (its mean warmer, red over blue, than the same
+## ground's untinted cell beside it by HINT_WARMTH or more) and the cells over the digs 2 or more
+## levels off are not (within HINT_NONE of it); the tinted `#` cells keep their sign (`#` in
+## TerrierSlice.level_cells, and INK_KEPT of the bright pixels at least of the untinted `#` of the
+## same ground beside them); the hover names the order and its level ("dig ordered 1 level below",
+## "... above"); and on level 3 the solid ground under the rooms and corridor is lighter than the
+## same ground's plain fill by UNDER_LIFT or more, and darker than a wall's `#` sign (the bright
+## pixels of a `#` cell on the fort's level).
 
 const ShotKit := preload("res://shots/kit.gd")
 const MapFirst := preload("res://shots/map_first.gd")
@@ -51,6 +66,24 @@ const EDGE_GAP := 0.15
 const FILL_ROW := "solid rock, no open cell beside it (dirt: brown)"
 ## Game seconds the fort may take to dig.
 const DIG_LIMIT := 900.0
+## The hints (72i to 72k): the 3 by 3 dig one level under the fort (x, z, width, depth), on level 3:
+## its south row under the corridor's north walls, x 24 in the rock, x 22 and 23 in the dirt.
+const HINT_AREA := Rect2i(22, 24, 3, 3)
+## The digs further off: 3 levels under the fort's level (in the dirt, its column solid ground on
+## the fort's level) and 4 over it (in the mountain's rock).
+const FAR_BELOW := Vector3i(16, 1, 23)
+const FAR_ABOVE := Vector3i(29, 8, 23)
+## The map's centre for the hints' shots (cells).
+const HINT_CENTRE := Vector2(22.5, 25.5)
+## The least warmth (red minus blue of a cell's mean, 0 to 1) a tinted cell has over the same
+## ground's cell beside it, the most an untinted one may differ from it, and the share of bright
+## pixels a tinted `#` keeps at least against an untinted one.
+const HINT_WARMTH := 0.08
+const HINT_NONE := 0.01
+const INK_KEPT := 0.8
+## The least lift (Rec. 709 luma, 0 to 1) of the solid ground under the fort's rooms over the same
+## ground's plain fill, on level 3.
+const UNDER_LIFT := 0.03
 
 var kit: ShotKit
 var main: Node3D
@@ -84,9 +117,11 @@ func run() -> bool:
 	shown = shown and await map_first._shot("72h_underground_surface_legend")
 	kit.key(KEY_K)
 	await kit.real_seconds(0.3)
+	if not (shown and await _hints()):
+		return false
 	main.map_camera.set_zoom_level(MapFirst.DEFAULT_MAP_ZOOM)
 	Engine.time_scale = 1.0
-	return shown
+	return true
 
 
 ## One mode: a new game with or without caverns, the fort dug, its shots tagged `tag` (a or b).
@@ -337,3 +372,242 @@ func _luma(c: Color) -> float:
 func _park_mouse() -> void:
 	kit.hover(Vector2(24, 20))
 	await kit.real_seconds(0.6)
+
+
+## The hints about the levels next to the shown one (72i to 72k, see the top): the digs ordered
+## (game time stopped: they stay pending), the three shots and their checks.
+func _hints() -> bool:
+	if not await kit.pick_tool("dig"):
+		return false
+	for z in range(HINT_AREA.position.y, HINT_AREA.end.y):
+		for x in range(HINT_AREA.position.x, HINT_AREA.end.x):
+			if not _dig(Vector3i(x, LEVEL - 1, z)):
+				return false
+	if not (_dig(FAR_BELOW) and _dig(FAR_ABOVE)):
+		return false
+	main._refresh_markers()
+	var hinted: Array[Vector2i] = []
+	for z in range(HINT_AREA.position.y, HINT_AREA.end.y):
+		for x in range(HINT_AREA.position.x, HINT_AREA.end.x):
+			hinted.append(Vector2i(x, z))
+	var below := Vector2i(FAR_BELOW.x, FAR_BELOW.z)
+	var above := Vector2i(FAR_ABOVE.x, FAR_ABOVE.z)
+	# Level L: the 3 by 3 one level below tinted, the digs 3 below and 4 above not.
+	var image := await _hint_shot(LEVEL, "72i_hints_order_below")
+	if image == null:
+		return false
+	if not (_tinted(image, LEVEL, hinted, true) and _tinted(image, LEVEL, [below, above], false)):
+		return false
+	if not _signs_kept(image):
+		return false
+	if not await _hover_says(Vector2i(23, 25), LEVEL, "dig ordered 1 level below"):
+		return false
+	var wall_ink := _ink_luma(image, Vector2i(27, 25))
+	# Level L - 2: the 3 by 3 one level above and the dig at level 1 one below tinted, the one at
+	# level 8 not.
+	image = await _hint_shot(LEVEL - 2, "72j_hints_order_above")
+	if image == null:
+		return false
+	if not (_tinted(image, LEVEL - 2, hinted + [below], true) and _tinted(image, LEVEL - 2, [above], false)):
+		return false
+	if not await _hover_says(Vector2i(23, 25), LEVEL - 2, "dig ordered 1 level above"):
+		return false
+	# Level L - 1: the solid ground under the rooms and the corridor of L, lighter than its plain fill.
+	image = await _hint_shot(LEVEL - 1, "72k_hints_open_above")
+	if image == null:
+		return false
+	return _under_rooms(image, wall_ink)
+
+
+## Level `level` shown, the map on HINT_CENTRE at its start zoom, the cursor parked; the shot taken
+## and returned (null after failing).
+func _hint_shot(level: int, name: String) -> Image:
+	main.sim.set_view_level(level)
+	main._on_level_changed()
+	main.map_camera.position = HINT_CENTRE * main.slice.cell_size()
+	main.map_camera.set_zoom_level(MapFirst.DEFAULT_MAP_ZOOM)
+	await _park_mouse()
+	await kit.real_seconds(0.6)
+	if not await map_first._shot(name):
+		return null
+	return kit.node.get_viewport().get_texture().get_image()
+
+
+## Fails unless each cell of `cells` is tinted (`tint`) or not against the same ground's cell beside
+## it (the nearest within 2 cells, `_round`, showing the same sign, not in `cells` nor ordered).
+func _tinted(image: Image, level: int, cells: Array, tint: bool) -> bool:
+	var signs: PackedInt32Array = main.slice.level_cells().signs
+	var world: Vector3i = main.sim.world_size()
+	var ordered := {}
+	for b in main.sim.designated_blocks():
+		ordered[Vector2i(b.x, b.z)] = true
+	for c in cells:
+		var twin := Vector2i(-1, -1)
+		for d in _round(2):
+			var n: Vector2i = c + d
+			if not cells.has(n) and not ordered.has(n) and signs[n.y * world.x + n.x] == signs[c.y * world.x + c.x]:
+				twin = n
+				break
+		if twin.x < 0:
+			return kit.fail("underground shots: hints, no untinted cell like %s beside it on level %d" % [c, level])
+		var warmth := _warmth(_cell_mean(image, c, level)) - _warmth(_cell_mean(image, twin, level))
+		print("underground hints level %d cell %s against %s: warmer by %.3f (tint expected %s)" % [
+			level, c, twin, warmth, tint])
+		if tint and warmth < HINT_WARMTH:
+			return kit.fail("underground shots: hints, cell %s on level %d is not tinted (%.3f)" % [c, level, warmth])
+		if not tint and absf(warmth) > HINT_NONE:
+			return kit.fail("underground shots: hints, cell %s on level %d is tinted (%.3f) though its order is 2 or more levels off" % [
+				c, level, warmth])
+	return true
+
+
+## On the fort's level, the tinted `#` over the 3 by 3's south row (the corridor's north walls, x 22
+## dirt, x 24 rock) keep their sign: `#` in the painted cells, and as many bright pixels (INK_KEPT
+## of them at least; `_sign_threshold` of the untinted one) as the untinted `#` beside them of the same
+## ground (x 21 dirt, x 25 rock).
+func _signs_kept(image: Image) -> bool:
+	var signs: PackedInt32Array = main.slice.level_cells().signs
+	var world: Vector3i = main.sim.world_size()
+	var wall := "#".unicode_at(0)
+	var z: int = HINT_AREA.end.y - 1
+	for pair in [[Vector2i(22, z), Vector2i(21, z)], [Vector2i(24, z), Vector2i(25, z)]]:
+		for c in pair:
+			if signs[c.y * world.x + c.x] != wall:
+				return kit.fail("underground shots: hints, %s on level %d is not a wall" % [c, LEVEL])
+		var bright := _sign_threshold(image, pair[1])
+		var tinted := _ink_pixels(image, pair[0], bright).size()
+		var plain := _ink_pixels(image, pair[1], bright).size()
+		var kept := float(tinted) / maxf(plain, 1.0)
+		print("underground hints sign: %s has %d bright pixels, %s untinted %d (%.2f, luma %.3f and over)" % [
+			pair[0], tinted, pair[1], plain, kept, bright])
+		if kept < INK_KEPT:
+			return kit.fail("underground shots: hints, the tinted # at %s keeps %.2f of its sign" % [pair[0], kept])
+	return true
+
+
+## The hover over `cell` of `level`: fails unless the level line names `words`.
+func _hover_says(cell: Vector2i, level: int, words: String) -> bool:
+	kit.hover(kit.cell_on_screen(Vector3i(cell.x, level, cell.y)))
+	await kit.real_seconds(0.4)
+	var line: String = main._level_text()
+	print("underground hints hover %s level %d: %s" % [cell, level, line])
+	await _park_mouse()
+	if not words in line:
+		return kit.fail("underground shots: hints, the hover over %s on level %d says \"%s\", not \"%s\"" % [
+			cell, level, line, words])
+	return true
+
+
+## On level 3, the solid ground under the fort's rooms and corridor (no `#`, the ladder's column
+## left out) against the plain fill of the same ground 2 to 4 cells from it: fails unless lighter by
+## UNDER_LIFT, and darker than `wall_ink` (a `#` sign's bright pixels on the fort's level).
+func _under_rooms(image: Image, wall_ink: float) -> bool:
+	var signs: PackedInt32Array = main.slice.level_cells().signs
+	var world: Vector3i = main.sim.world_size()
+	var under := {}
+	for area in DUG:
+		for z in range(area.position.y, area.end.y):
+			for x in range(area.position.x, area.end.x):
+				under[Vector2i(x, z)] = true
+	var ordered := {}
+	for b in main.sim.designated_blocks():
+		ordered[Vector2i(b.x, b.z)] = true
+	var sums := {"dirt under": [0.0, 0], "rock under": [0.0, 0], "dirt fill": [0.0, 0], "rock fill": [0.0, 0]}
+	for z in range(22, 33):
+		for x in range(12, 33):
+			var c := Vector2i(x, z)
+			if signs[z * world.x + x] != " ".unicode_at(0) or ordered.has(c):
+				continue
+			var near := 99
+			for u in under:
+				near = mini(near, maxi(absi(u.x - x), absi(u.y - z)))
+			var mean := _cell_mean(image, c, LEVEL - 1)
+			var ground := "rock" if mean.b > mean.r else "dirt"  # the fills: slate grey, brown
+			var what: String = ground + (" under" if near == 0 else " fill" if near >= 2 and near <= 4 else "")
+			if not sums.has(what):
+				continue
+			sums[what][0] += _luma(mean)
+			sums[what][1] += 1
+	print("underground hints under the rooms: %s, wall sign %.3f" % [sums, wall_ink])
+	for ground in ["dirt", "rock"]:
+		var n_under: int = sums[ground + " under"][1]
+		var n_fill: int = sums[ground + " fill"][1]
+		if n_under == 0 or n_fill == 0:
+			return kit.fail("underground shots: hints, no %s under the rooms or beside them on level %d" % [ground, LEVEL - 1])
+		var lit: float = sums[ground + " under"][0] / n_under
+		var fill: float = sums[ground + " fill"][0] / n_fill
+		print("underground hints %s: under the rooms %.3f, plain fill %.3f, lift %.3f" % [ground, lit, fill, lit - fill])
+		if lit - fill < UNDER_LIFT or lit >= wall_ink:
+			return kit.fail("underground shots: hints, %s under the rooms %.3f against its fill %.3f and a wall's sign %.3f" % [
+				ground, lit, fill, wall_ink])
+	return true
+
+
+## A cell's mean colour on screen, its middle 80 %.
+func _cell_mean(image: Image, cell: Vector2i, level: int) -> Color:
+	var at := kit.cell_on_screen(Vector3i(cell.x, level, cell.y))
+	var half := _cell_px() * 0.4
+	var sum := Color(0, 0, 0, 0)
+	var n := 0
+	for y in range(ceili(at.y - half), floori(at.y + half)):
+		for x in range(ceili(at.x - half), floori(at.x + half)):
+			sum += image.get_pixel(x, y)
+			n += 1
+	return sum / maxf(n, 1.0)
+
+
+## The cells within `reach` (Chebyshev) of a cell, as offsets, nearest first (Manhattan), the
+## row's before the column's on a tie: west, east, north, south, then the diagonals and on.
+func _round(reach: int) -> Array[Vector2i]:
+	var round: Array[Vector2i] = []
+	for dz in range(-reach, reach + 1):
+		for dx in range(-reach, reach + 1):
+			if dx != 0 or dz != 0:
+				round.append(Vector2i(dx, dz))
+	round.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		var ka := (absi(a.x) + absi(a.y)) * 10 + absi(a.y)
+		var kb := (absi(b.x) + absi(b.y)) * 10 + absi(b.y)
+		return ka < kb or (ka == kb and (a.y < b.y or (a.y == b.y and a.x < b.x))))
+	return round
+
+
+## Red over blue of a colour (0 to 1): how orange it is.
+func _warmth(c: Color) -> float:
+	return c.r - c.b
+
+
+## The luma a sign's pixels reach in an untinted `#` cell on the fort's level: 0.6 of its brightest
+## pixel's (its sign's core), well over its dark background and over the tinted ones.
+func _sign_threshold(image: Image, cell: Vector2i) -> float:
+	var lumas := _cell_lumas(image, cell)
+	lumas.sort()
+	return 0.6 * lumas[lumas.size() - 1]
+
+
+## The mean luma of a `#` cell's sign on the fort's level (its pixels over `_sign_threshold`).
+func _ink_luma(image: Image, cell: Vector2i) -> float:
+	var ink := _ink_pixels(image, cell, _sign_threshold(image, cell))
+	var sum := 0.0
+	for l in ink:
+		sum += l
+	return sum / maxf(ink.size(), 1.0)
+
+
+## The lumas of a cell's pixels on the fort's level at `bright` or over.
+func _ink_pixels(image: Image, cell: Vector2i, bright: float) -> PackedFloat32Array:
+	var ink := PackedFloat32Array()
+	for l in _cell_lumas(image, cell):
+		if l >= bright:
+			ink.append(l)
+	return ink
+
+
+## The lumas of a cell's pixels on the fort's level, its middle 80 %.
+func _cell_lumas(image: Image, cell: Vector2i) -> PackedFloat32Array:
+	var at := kit.cell_on_screen(Vector3i(cell.x, LEVEL, cell.y))
+	var half := _cell_px() * 0.4
+	var lumas := PackedFloat32Array()
+	for y in range(ceili(at.y - half), floori(at.y + half)):
+		for x in range(ceili(at.x - half), floori(at.x + half)):
+			lumas.append(_luma(image.get_pixel(x, y)))
+	return lumas

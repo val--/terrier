@@ -103,10 +103,19 @@ const OPEN_ABOVE_LIFT: f32 = 1.6;
 /// lighter, with no sign, so the mass of the ground is lighter than what is dug in it (its floors'
 /// faint fills) and the dug rooms and corridors read as holes in it, ringed by their walls' `#`.
 const BURIED_LIFT: f32 = 1.5;
-/// How many levels up or down the map still shows a queued order off the shown level
-/// (`off_level_orders`), with its level offset: as far as things below dim (`thing_share`, down
-/// to `THING_MIN` 4 levels down), so each offset has its own shade.
-pub const ORDER_REACH: i32 = 4;
+/// Solid ground with no open space beside it but dug-out space just over it, under cover
+/// (`Cell::buried` and `open_above`: a room or tunnel one level up): its fill this much lighter
+/// again, so the outline of what lies just above can be made out, still a fill with no sign, darker
+/// than every wall's `#`.
+const BURIED_OPEN_ABOVE_LIFT: f32 = 1.3;
+/// How many levels up or down the map still hints at a queued order off the shown level
+/// (`off_level_orders`, `off_level_tint`): the level just above and the one just below, so a dig
+/// planned further off never covers the shown level's own signs.
+pub const ORDER_REACH: i32 = 1;
+/// An order on the level just above or below (`off_level_tint`): this share of the orders' orange
+/// over the cell's own fill, its sign kept on top; well under the plain orange of an order on the
+/// shown level, yet seen on the ground's fill, a floor and the grass alike.
+const OFF_LEVEL_TINT: f32 = 0.5;
 /// A stack's count: a digit this much brighter than the items' sign (so dimmed with it below
 /// the level), on a near-black plate that reads over the sign and over any fill.
 const COUNT_LIFT: f32 = 1.4;
@@ -205,9 +214,15 @@ pub fn glyph(cell: Cell) -> Glyph {
     let wall =
         ground.depth == 0 && !ground.ramp && ground.ladder.is_none() && cell.preview.is_none();
     // Solid ground with no open space beside it: a flat fill, no sign (`BURIED_LIFT`; the colony
-    // knows it all when the world hides nothing).
+    // knows it all when the world hides nothing), a little lighter under dug-out space just over
+    // it (`BURIED_OPEN_ABOVE_LIFT`).
     if wall && cell.buried && !cell.order && !cell.stockpile && cell.thing.is_none() {
-        let bg = scale(wall_bg(ground.kind), BURIED_LIFT);
+        let lift = if cell.open_above {
+            BURIED_LIFT * BURIED_OPEN_ABOVE_LIFT
+        } else {
+            BURIED_LIFT
+        };
+        let bg = scale(wall_bg(ground.kind), lift);
         return Glyph {
             ch: ' ',
             fg: bg,
@@ -318,36 +333,32 @@ pub fn off_level_orders(
     off
 }
 
-/// An order `offset` levels off the shown one (`off_level_orders`) over its cell: a ramp order's
-/// `▼` or `▲`, a ladder level's `↕`, on the orders' orange dimmed as something that far below is
-/// (`thing_share`). `None` for a dig, a dig down or a tree to fell, and for any order over a cell
-/// showing a dug ladder's sign (`on_ladder`, `ladder_glyph`): the cell keeps its own sign, only
-/// outlined (`off_level_rim`), as a fill with no sign reads as part of whatever is beside it, and
-/// a ladder stays readable as one. Its offset is drawn beside either.
-pub fn off_level_order(offset: i32, kind: OrderKind, on_ladder: bool) -> Option<Glyph> {
-    if on_ladder {
-        return None;
-    }
-    let ch = match kind {
-        OrderKind::RampDown(_) => '▼',
-        OrderKind::RampUp(_) => '▲',
-        OrderKind::Ladder(_) => '↕',
-        OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return None,
-    };
-    Some(Glyph {
-        ch,
-        fg: off_level_rim(offset),
-        bg: scale(ORDER_BG, thing_share(offset.abs(), THING_FIRST, THING_MIN)),
+/// The fill `bg` of a cell over which an order is given from the level just above or below
+/// (`off_level_orders`): tinted with the orders' orange (`OFF_LEVEL_TINT`), no number, no frame.
+/// The map draws it under the cell's sign, so the ground's own sign and what stands there stay
+/// readable; the hover names the order and its level (`off_level_text`).
+pub fn off_level_tint(bg: Rgb) -> Rgb {
+    std::array::from_fn(|i| {
+        let (a, b) = (f32::from(bg[i]), f32::from(ORDER_BG[i]));
+        (a + (b - a) * OFF_LEVEL_TINT).round() as u8
     })
 }
 
-/// The light orange of an order `offset` levels off the shown one, dimmed as its fill is
-/// (`off_level_order`): its sign, or a dig's outline.
-pub fn off_level_rim(offset: i32) -> Rgb {
-    scale(
-        AREA_ORDER[1],
-        thing_share(offset.abs(), THING_FIRST, THING_MIN),
-    )
+/// The hover's words for an order of `kind` given `offset` levels off the shown one
+/// (`off_level_orders`): "dig ordered 1 level below", "ramp up ordered 1 level above".
+pub fn off_level_text(offset: i32, kind: OrderKind) -> String {
+    let name = match kind {
+        OrderKind::Dig => "dig",
+        OrderKind::DigDown => "dig down",
+        OrderKind::RampUp(_) => "ramp up",
+        OrderKind::RampDown(_) => "ramp down",
+        OrderKind::Ladder(_) => "ladder",
+        OrderKind::Fell => "felling",
+    };
+    let n = offset.abs();
+    let levels = if n == 1 { "level" } else { "levels" };
+    let way = if offset < 0 { "below" } else { "above" };
+    format!("{name} ordered {n} {levels} {way}")
 }
 
 /// How many levels above `level` (below when negative) the nearest level a ladder of blocks
@@ -1268,6 +1279,33 @@ mod tests {
                 }
             }
         }
+        // Level 3, under the room: without caverns, solid ground with the room just over it, under
+        // the rock (`open_above`), a lighter fill than the rest, still no sign and darker than a
+        // wall's `#`; under the open sky (level 5 above) the fill stays plain. With caverns those
+        // cells face the room, and are `#`.
+        let under = scale(ROCK_WALL_BG, BURIED_LIFT * BURIED_OPEN_ABOVE_LIFT);
+        for hidden in [false, true] {
+            let three = paint(&w, &known, hidden, 3, [], whole);
+            for x in 2..=4 {
+                let g = at(&three, x, 3);
+                if hidden {
+                    assert_eq!(g.ch, '#', "under the room at {x}, with caverns");
+                } else {
+                    assert_eq!((g.ch, g.bg), (' ', under), "under the room at {x}");
+                }
+            }
+            if !hidden {
+                for (x, z) in [(1, 3), (5, 3), (3, 2), (0, 0)] {
+                    assert_eq!(
+                        at(&three, x, z).bg,
+                        fill,
+                        "beside the room's column ({x}, {z})"
+                    );
+                }
+            }
+        }
+        let sign = glyph(on(BlockKind::Rock, 0, false)).fg;
+        assert!(luma(under) >= luma(fill) + 40 && luma(under) + 150 < luma(sign));
         assert!(
             buried(&w, true, Pos::new(0, 0, 0)),
             "the world's sides are no opening"
@@ -1489,41 +1527,61 @@ mod tests {
     }
 
     /// Ramps down queued from level 8 (the first one's block at 7), each a level lower and a
-    /// column east, a dig up at 9 and one more in the second ramp's column: seen from level 8, each column not showing its own order on
-    /// the level shows the nearest one dimmed with its offset (the higher on a tie), up to
-    /// `ORDER_REACH` levels away; a ramp order its `▼` or `▲`, a dig only an outline.
+    /// column east, a dig up at 9 and one more in the second ramp's column: seen from level 8,
+    /// each column not showing its own order on the level hints at the nearest one (the higher on
+    /// a tie), only from the level just above or below (`ORDER_REACH`). The hint is a tint of the
+    /// cell's own fill, plainly weaker than an order on the level, and the hover names it.
     #[test]
-    fn orders_a_few_levels_off_show_dimmed_with_their_offset() {
+    fn orders_one_level_off_tint_their_cell() {
         use terrier_sim::Dir;
         let down = OrderKind::RampDown(Dir::MinusX);
         let mut tasks: Vec<(Pos, OrderKind)> =
             (0..6).map(|i| (Pos::new(3 + i, 7 - i, 5), down)).collect();
         tasks.push((Pos::new(2, 9, 5), OrderKind::Dig));
         tasks.push((Pos::new(4, 9, 5), OrderKind::Dig));
-        let off = off_level_orders(8, tasks, &[(3, 5)]);
+        let off = off_level_orders(8, tasks.clone(), &[(3, 5)]);
         let offsets: Vec<(i32, i32)> = off.iter().map(|(&(x, _), &(k, _))| (x, k)).collect();
-        assert_eq!(offsets, [(2, 1), (4, 1), (5, -2), (6, -3), (7, -4)]);
+        assert_eq!(
+            offsets,
+            [(2, 1), (4, 1)],
+            "nothing from 2 levels off or more"
+        );
+        let below = off_level_orders(8, tasks[1..3].to_vec(), &[]);
+        assert_eq!(below.get(&(4, 5)), Some(&(-1, down)));
+        assert_eq!(below.get(&(5, 5)), None, "2 levels below");
         assert_eq!(
             order_offset(OrderKind::RampUp(Dir::PlusX), Pos::new(4, 9, 5), 8),
             1
         );
         assert_eq!(order_offset(OrderKind::DigDown, Pos::new(4, 6, 5), 8), -1);
-        let sign = |k, kind| off_level_order(k, kind, false).expect("a ramp order's sign");
-        let shades: Vec<u32> = (1..=ORDER_REACH).map(|k| luma(sign(-k, down).bg)).collect();
-        assert!(shades.windows(2).all(|w| w[0] > w[1]), "{shades:?}");
-        assert!(shades[0] < luma(ORDER_BG));
-        assert_eq!(sign(-2, down).ch, '▼');
-        assert_eq!(sign(1, OrderKind::RampUp(Dir::PlusX)).ch, '▲');
-        assert_eq!(sign(-2, down).fg, off_level_rim(-2));
-        assert_eq!(off_level_order(1, OrderKind::Dig, false), None);
-        assert_eq!(off_level_order(3, OrderKind::DigDown, false), None);
-        // Over a dug ladder's sign, a ladder level ordered below it keeps that sign readable.
-        assert_eq!(sign(-2, OrderKind::Ladder(Dir::PlusX)).ch, '↕');
+        // On every background the map draws but the orders' own: more orange than the fill
+        // (red over blue up), and far from the plain orange of an order on the level.
+        for hidden in [false, true] {
+            for (g, name) in legend(hidden) {
+                if g.bg == ORDER_BG || name.starts_with("blinking") {
+                    continue;
+                }
+                let t = off_level_tint(g.bg);
+                let warm = |c: Rgb| i32::from(c[0]) - i32::from(c[2]);
+                assert!(warm(t) >= warm(g.bg) + 40, "{name}: {t:?} on {:?}", g.bg);
+                let far: i32 = (t.iter().zip(ORDER_BG))
+                    .map(|(&a, b)| (i32::from(a) - i32::from(b)).pow(2))
+                    .sum();
+                assert!(far >= 70 * 70 && luma(t) < luma(ORDER_BG), "{name}: {t:?}");
+            }
+        }
         assert_eq!(
-            off_level_order(-2, OrderKind::Ladder(Dir::PlusX), true),
-            None
+            off_level_text(-1, OrderKind::Dig),
+            "dig ordered 1 level below"
         );
-        assert_eq!(off_level_order(-1, down, true), None);
+        assert_eq!(
+            off_level_text(1, OrderKind::RampUp(Dir::PlusX)),
+            "ramp up ordered 1 level above"
+        );
+        assert_eq!(
+            off_level_text(1, OrderKind::Fell),
+            "felling ordered 1 level above"
+        );
     }
 
     /// Rock up to level 5, all known. From below, the map marks a wall with dug-out space just
