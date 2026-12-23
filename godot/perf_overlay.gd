@@ -6,6 +6,7 @@ extends CanvasLayer
 ## Refreshed four times a second.
 
 const REFRESH := 0.25
+const GameSpeed := preload("res://game_speed.gd")
 
 @onready var main: Node = get_parent()
 
@@ -36,7 +37,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if not visible:
 		return
-	_since += delta
+	_since += GameSpeed.real(delta)  # refreshed while paused too
 	if _since < REFRESH:
 		return
 	_since = 0.0

@@ -65,9 +65,11 @@ holding only `terrier.gdextension`. Run the import a second time: it exits clean
 
 The game opens in the map-first layout, a prototype (see "Map first (prototype)" below).
 Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
-and the orders are the same and the sim keeps ticking. Orders are given on the map only: left
-click there gives the current tool's order (the highlight is yellow when it is possible, red with
-a message when refused); with Dig, Dig down, Fell and Cancel a drag gives it over a rectangle.
+and the orders are the same and the sim keeps ticking. Space pauses the game and resumes it (see
+"Pause" below): the world stands still, the views, the camera and the orders do not. Orders are
+given on the map only: left click there gives the current tool's order (the highlight is yellow
+when it is possible, red with a message when refused); with Dig, Dig down, Fell and Cancel a drag
+gives it over a rectangle.
 The full-screen 3D view is for looking (camera, level, cut): a click there gives no order and
 says "Orders are given on the map (Tab)", and the tool bar stays, greyed, under the line "3D view
 is look-only: press a tool key (1-8) or click a tool to go back to the map"; a tool key or a
@@ -229,7 +231,8 @@ layout (Tab between two full-screen views, no 3D beside the map; `map_first` off
 - Where the HUD goes (`main.gd` `_layout_hud`, every frame, so a window resize keeps it right),
   all of it inside the map's part of the screen but the split's journal: the help top left,
   wrapped clear of the small inset; the level line under it, then the F3 readout; the tool bar
-  bottom left (greyed in the full-screen 3D view, its line above it); the message bottom centre;
+  bottom left (greyed in the full-screen 3D view, its line above it), while paused the pause mark
+  right of it (see "Pause"); the message bottom centre;
   the journal docked under the 3D view in the split, elsewhere a box of its last 6 lines bottom
   right, lifted above the tool bar and the room its tip or line takes when there is no room
   beside it; the legend bottom left above the tool bar. The legend is off at the start, in every
@@ -289,6 +292,43 @@ fireman pole (next) goes after Ladder, and the keys after it shift by one; its i
   `67h`); a sheet of the bar with each tool selected by its key (`67i_bar_each_tool_sheet.png`).
   Each fails when two parts of the HUD overlap (`map_first.gd` `_shot`, which checks the bar, its
   line and its tip too).
+
+### Pause
+
+Space pauses the game and Space resumes it; it starts running, and the pause is not saved.
+`godot/game_speed.gd` holds the game's speed, one value (0 paused, 1 normal; speeds such as 2 or
+4 would be more values of it, with no key yet), applied as `Engine.time_scale`, the one switch of
+game time. The shots stop game time the same way (`shots/kit.gd` `stop_time`, `step`); how the
+two compose is written once, at the top of `game_speed.gd`. The sim is untouched.
+
+- What game time moves holds still where it is: the sim's ticks (dwarves mid-step, digs, needs,
+  chats), the dwarves' clips (walk, dig swing, ladder climb) and carried items, a tree falling,
+  the dig effects, the map's lively look (its chat signs and their timers) and its blink. On
+  resume it all goes on from there: a paused frame adds no game time, so there is nothing to
+  catch up, and the next dig hit is the next one.
+- What belongs to the player goes on, on real time (`GameSpeed.real`): panning, zoom, levels,
+  V and Tab, the 3D view's turn and its gliding after the map, hover and its readouts, tools,
+  orders given or cancelled (they show at once: the map's cells and signs, the 3D markers, the
+  journal; the ladder tool's answer is asked again on each order, `main.gd` `_orders_stamp`), the
+  journal, the legend, the help, the F3 readout. The bottom message keeps fading and the refused
+  flash ends, on real time too; dwarves take the orders on resume.
+- The mark: while paused, right of the tool bar on its row, as tall as it, in every view (the
+  split, the map alone, the small inset, the full-screen 3D view): the HUD's dark panel with a
+  gold edge, a gold pause sign, "Paused" and "Space" (`main.gd` `_build_pause_mark`). With no room
+  there in the map's part of the screen it goes above the bar; the journal and the legend keep
+  clear of it as of the bar. The help names the key in every view.
+- Shots: `--pause-only` (`shots/pause.gd`, `71*.png`, in no other run): a dwarf digging and one
+  walking, paused (`71a`): fails unless over 12 frames the tick, every dwarf's place, turn and clip
+  position and the whole frame stay the same (the message masked), and unless panning, the 3D
+  view's turn and the hover work with no tick; resumed: fails unless the first frame runs no more
+  game time than a frame before the pause (1.25 times the longest of 10) and no more ticks than a
+  frame that long runs, the walker's step and clip no further, the digger's hits going on one by
+  one. Orders while paused (`71b`): a dig area, a ladder, a cancel, each shown at once with no
+  tick, the ladder tool's kept answer the sim's after an order; a dwarf takes one on resume. Two
+  games given the same orders at one tick, one paused for them, one with time stopped by the
+  shots: the same save text (`TerrierSim.save_text`) 600 ticks on. A tree falling (`71c`) and a
+  chat with its sign (`71d`), paused and resumed. The mark in the four views (`71e` to `71h`), and
+  in none while running (`71i`); each shot fails when two parts of the HUD overlap.
 
 ### Lively map
 

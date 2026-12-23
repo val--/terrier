@@ -6,14 +6,15 @@ extends Camera2D
 const ZOOM_MIN := 0.6
 const ZOOM_MAX := 10.0
 const ZOOM_STEP := 1.15  # per wheel notch or zoom key press
-const PAN_SPEED := 700.0  # screen pixels per second
+const PAN_SPEED := 700.0  # screen pixels per second (real ones: it pans while paused)
+const GameSpeed := preload("res://game_speed.gd")
 
 
 func _process(delta: float) -> void:
 	var move := Vector2(
 		Input.get_axis(&"ui_left", &"ui_right") + float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		Input.get_axis(&"ui_up", &"ui_down") + float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
-	position += move * PAN_SPEED * delta / zoom.x
+	position += move * PAN_SPEED * GameSpeed.real(delta) / zoom.x
 
 
 ## Screen pixels from the window's centre to the centre of the map's part of the screen (main.gd

@@ -18,6 +18,11 @@ const LASTS := 2.0
 
 ## The dig effects of a dwarf (`settle_effects`).
 const DigFeel := preload("res://dig_feel.gd")
+## The player's game speed and pause (Space). The shots' time control below (`stop_time`, `step`,
+## Engine.time_scale set by the scenarios) composes with it by game_speed.gd's rule: it sets
+## Engine.time_scale under the player's speed 1 only, a step runs game time paused or not, and a
+## scenario that pauses (pause.gd) gives the pause back before setting Engine.time_scale again.
+const GameSpeed := preload("res://game_speed.gd")
 
 ## The node running the shots (for the tree, the viewport and frame times), main.gd, and the
 ## output folder.
@@ -55,6 +60,34 @@ func track_impacts() -> void:
 
 func seconds(s: float) -> void:
 	await node.get_tree().create_timer(s).timeout
+
+
+## Waits `s` real seconds, whatever the game's speed (`seconds` counts game time: paused, it
+## would wait for ever).
+func real_seconds(s: float) -> void:
+	await node.get_tree().create_timer(s, true, false, true).timeout
+
+
+## Waits for `n` frames drawn.
+func frames(n: int) -> void:
+	for i in n:
+		await RenderingServer.frame_post_draw
+
+
+## Space, as the player presses it, until the game is paused (`on`) or running: fails unless
+## within a few frames, the pause mark shown while paused only and Engine.time_scale following.
+func press_pause(on: bool) -> bool:
+	key(KEY_SPACE)
+	for i in 5:
+		if GameSpeed.paused() == on:
+			break
+		await node.get_tree().process_frame
+	await node.get_tree().process_frame  # the HUD laid out with it
+	if GameSpeed.paused() != on or main.pause_mark.visible != on \
+			or (Engine.time_scale == 0.0) != on:
+		return fail("Space did not %s the game (paused %s, mark %s, time scale %s)" % [
+			"pause" if on else "resume", GameSpeed.paused(), main.pause_mark.visible, Engine.time_scale])
+	return true
 
 
 func shot(name: String) -> void:

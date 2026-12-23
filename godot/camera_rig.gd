@@ -26,6 +26,8 @@ const PAN_SPEED := 24.0
 ## How fast a height glide closes on its target, per second (exponential, as follow).
 const GLIDE_RATE := 8.0
 
+const GameSpeed := preload("res://game_speed.gd")
+
 @onready var camera: Camera3D = $Camera3D
 
 var _yaw_step := 0
@@ -47,7 +49,7 @@ func _ready() -> void:
 
 func rotate_step(direction: int) -> void:
 	_yaw_step += direction
-	create_tween().tween_method(_set_yaw, _yaw, -45.0 + 90.0 * _yaw_step, 0.25) \
+	GameSpeed.real_time(create_tween()).tween_method(_set_yaw, _yaw, -45.0 + 90.0 * _yaw_step, 0.25) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
@@ -83,6 +85,7 @@ func _pan(screen_delta: Vector2) -> void:
 
 
 func _process(delta: float) -> void:
+	delta = GameSpeed.real(delta)  # the player's camera: real time, paused or not
 	if follow != null:
 		_glide_y = NAN
 		position = position.lerp(follow.global_position + FOLLOW_OFFSET, 1.0 - exp(-FOLLOW_RATE * delta))

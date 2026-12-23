@@ -469,7 +469,8 @@ func _drag_shows(pit: Array, name: String) -> bool:
 func _shot(name: String) -> bool:
 	var parts := {"help": main.help, "level line": main.level_label, "legend": main.map_legend,
 		"tool bar": main.tools, "tool bar's line": main.tools.line, "tool tip": main.tools.tip,
-		"level gauge": main.gauge, "journal": main.journal, "message": main.message, "3D view": main.inset}
+		"level gauge": main.gauge, "journal": main.journal, "message": main.message, "3D view": main.inset,
+		"pause mark": main.pause_mark}
 	var rects := {}
 	for part in parts:
 		if parts[part].visible:

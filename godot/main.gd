@@ -23,6 +23,8 @@ extends Node3D
 ## same place for the eye only: the split (the start: the map left, the 3D view upper right, the
 ## journal under it), an inset in the top right corner, or hidden. One zoom drives the map and the
 ## 3D view (_link_zoom).
+## Space pauses the game and resumes it (game_speed.gd: game time stops, the player's camera, HUD
+## and orders do not); the pause mark beside the tool bar says so (_layout_hud).
 
 const OK_COLOR := Color(1, 0.86, 0.3, 0.4)
 ## The grey-blue of a hover where the order is refused, and of a drag or ladder level that orders
@@ -38,13 +40,13 @@ const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
 ## The full-screen 3D view's: the line above its greyed tool bar says it is look-only
 ## (tool_bar.gd `line`). In every help, {tool_keys}, {drag_keys} and {ladder_how} come from the
 ## tools (_update_help).
-const HELP_3D := "{Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F8: ghost terrain"
-const HELP_2D := "Left click: use the tool on the block the cell shows ({drag_keys}: drag for an area)   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level up / down\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend   {ladder_how}"
+const HELP_3D := "{Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   Space: pause\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F8: ghost terrain"
+const HELP_2D := "Left click: use the tool on the block the cell shows ({drag_keys}: drag for an area)   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level   Space: pause\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend   {ladder_how}"
 ## The map-first layout's third help line, for the 3D view.
 const HELP_INSET := "\n3D view, to look only: {V}: split / hidden / small   pointer over it: {Q} / {E} rotate, middle drag pan (the map follows)   the zoom is one for both views   F8: ghost terrain"
 ## The map's help in the split, whose map part has room for two lines: the main keys, and {H} for
 ## all of them (help_full); in the full help there, {H} for this one again.
-const HELP_SPLIT := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level\nWheel: zoom   {W}{A}{S}{D}: pan   {V}: 3D split / hidden / small   {H}: all keys"
+const HELP_SPLIT := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level\nWheel: zoom   {W}{A}{S}{D}: pan   {V}: 3D split / hidden / small   Space: pause   {H}: all keys"
 const HELP_SPLIT_BACK := "   {H}: fewer keys"
 ## inset_size's states; V goes from the split (the start) to hidden, the small inset, the split.
 const INSET_HIDDEN := 0
@@ -155,6 +157,9 @@ const LADDER_STOP := Color(GREY_BLUE, 0.5)
 @onready var message: Label = $HUD/Message
 ## The tool bar, bottom left (tool_bar.gd): shown in every view, greyed in the full-screen 3D view.
 var tools: ToolBar
+## While the game is paused (Space, game_speed.gd), in every view: a mark right of the tool bar
+## (_build_pause_mark, placed by _layout_hud).
+var pause_mark: PanelContainer
 
 const DwarfView := preload("res://dwarf_view.gd")
 const DigFeel := preload("res://dig_feel.gd")
@@ -162,6 +167,7 @@ const LevelGauge := preload("res://level_gauge.gd")
 const Journal := preload("res://journal.gd")
 const ToolBar := preload("res://tool_bar.gd")
 const XRay := preload("res://xray.gd")
+const GameSpeed := preload("res://game_speed.gd")
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := Color(0.08, 0.1, 0.13)
 
@@ -283,6 +289,10 @@ var _ladder_key := []
 ## shown), and `check`, what a click would order (TerrierSim.check_ladder) with `key`, what it was
 ## asked for; empty when it is not placed.
 var _ladder := {}
+## Counts the orders given or cancelled and the stockpile changes made on the map
+## (_orders_changed). Answers kept on what the orders are (_check_ladder) are kept for it with the
+## sim's tick: while paused the tick stands still, the orders do not.
+var _orders_stamp := 0
 
 
 func _ready() -> void:
@@ -446,6 +456,7 @@ func _ready() -> void:
 	$HUD.add_child(tools)
 	_update_tool_hud()
 	_build_map_legend()
+	_build_pause_mark()
 	_build_inset()
 	journal = Journal.new(HUD_PANEL)
 	$HUD.add_child(journal)
@@ -501,9 +512,12 @@ func open_view() -> void:
 	rig.position = Vector3(centre.x, size.y / 3.0, centre.y)
 
 
+## `delta` is game time (game_speed.gd: 0 while paused); `real`, the player's time, for what
+## belongs to him (the 3D view following the map, the HUD's fades).
 func _process(delta: float) -> void:
 	var start := Time.get_ticks_usec()
 	var frame_start := start
+	var real := GameSpeed.real(delta)
 	var events := sim.advance(delta)
 	if _level_cut() and rig.follow != null and sim.dwarf_cell(0).y != sim.view_level():
 		sim.set_view_level(sim.dwarf_cell(0).y)  # follow mode: the cut follows the dwarf
@@ -550,7 +564,7 @@ func _process(delta: float) -> void:
 	if marks_changed:
 		_refresh_markers()
 	if _inset_on():
-		_track_map(delta)
+		_track_map(real)
 	if _shows_3d():
 		# Dwarves sharing or crossing a cell are drawn aside, so they brush past (3D only).
 		var offsets := sim.dwarf_offsets()
@@ -597,8 +611,8 @@ func _process(delta: float) -> void:
 	_layout_hud()
 	_link_zoom()
 	_update_gauge()
-	_refused_flash = maxf(0.0, _refused_flash - delta)
-	message.modulate.a = maxf(0.0, message.modulate.a - delta * 0.4)
+	_refused_flash = maxf(0.0, _refused_flash - real)
+	message.modulate.a = maxf(0.0, message.modulate.a - real * 0.4)
 	process_usec = Time.get_ticks_usec() - frame_start
 
 
@@ -628,6 +642,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.physical_keycode:
 			KEY_TAB when not event.echo:
 				set_view_2d(not view_2d)
+			KEY_SPACE when not event.echo:
+				toggle_pause()
 			KEY_F4 when not event.echo:
 				_say("Camera shake: %d%%" % roundi(100.0 * feel.cycle_shake()), true)
 			KEY_F when not event.echo and not view_2d:
@@ -766,6 +782,14 @@ func set_view_2d(on: bool) -> void:
 		rig.position.x = map_camera.position.x / cell
 		rig.position.z = map_camera.position.y / cell
 	_apply_view()
+
+
+## Space: the game paused, or going on at the speed it paused at (game_speed.gd). Only game time
+## stops: the views, the camera, the tools and the orders go on, and so does a drag under way. The
+## pause mark shows at once.
+func toggle_pause() -> void:
+	GameSpeed.toggle_pause()
+	_layout_hud()
 
 
 func _apply_view() -> void:
@@ -1045,8 +1069,9 @@ func _level_cut_text() -> String:
 ## so the map centres in it and its chat signs stay inside it. Top left the help, wrapped clear of
 ## the small inset, the level line under it and the gauge (3D) or the F3 readout (map first, on
 ## the map) under that; the tool bar bottom left (greyed in the full-screen 3D view, its line above
-## it); the message bottom centre; the journal bottom right, lifted above the tool bar (and the
-## room of its tip or line) when beside it there is no room. The legend top right under the help
+## it), while paused the pause mark right of it; the message bottom centre; the journal bottom
+## right, lifted above the tool bar (and the room of its tip or line, and the pause mark) when
+## beside it there is no room. The legend top right under the help
 ## in the old layout; in the map-first layout bottom left above the tool bar, left out while it
 ## would cover another part. The small inset top right; in the split, the right column: the 3D
 ## view on top (SPLIT_3D of the height), the journal docked under it.
@@ -1081,6 +1106,17 @@ func _layout_hud() -> void:
 	var bar := tools.reserved_rect()  # the bar, and above it the room of its tip or 3D line
 	if tools.line.visible:
 		bar = bar.merge(tools.line.get_global_rect())
+	# The pause mark: right of the bar, on its row; with no room there in the map's part, above
+	# the bar and its room. The journal and the legend keep clear of it as of the bar.
+	pause_mark.visible = GameSpeed.paused()
+	if pause_mark.visible:
+		var cells := tools.get_global_rect()
+		pause_mark.custom_minimum_size.y = cells.size.y
+		pause_mark.reset_size()
+		pause_mark.position = Vector2(cells.end.x + 12.0, cells.position.y)
+		if pause_mark.position.x + pause_mark.size.x > map.end.x - 12.0:
+			pause_mark.position = Vector2(cells.position.x, bar.position.y - 8.0 - pause_mark.size.y)
+		bar = bar.merge(pause_mark.get_global_rect())
 	if _split_on():
 		journal.dock()
 		journal.position = Vector2(map.end.x, inset.get_rect().end.y)
@@ -1267,7 +1303,7 @@ func order_dig_at(screen_pos: Vector2) -> void:
 	var error: String = sim.order(hover.block, hover.get("order_rise", Vector3i.ZERO))
 	if error.is_empty():
 		_tell("%s ordered" % tool.name)
-		_refresh_markers()
+		_orders_changed()
 	else:
 		_say("Can't %s: %s" % [tool.verb, error], false)
 		_refused_flash = 0.6
@@ -1321,7 +1357,6 @@ func end_drag(screen_pos: Vector2) -> void:
 	var at: Vector2 = _drag.at
 	_drag = {}
 	var kind: String = _tools[sim.tool()].drag
-	var orders: bool = kind != "stockpile"
 	if kind == "orders" and to == from:
 		order_dig_at(at)
 		return
@@ -1334,8 +1369,7 @@ func end_drag(screen_pos: Vector2) -> void:
 		_refused_flash = 0.6
 	else:
 		_tell(done.text)
-		if orders:
-			_refresh_markers()
+		_orders_changed()
 	_update_hover(screen_pos)
 
 
@@ -1363,7 +1397,7 @@ func ladder_click(screen_pos: Vector2) -> void:
 	_ladder = {}
 	if done.ok:
 		_tell(done.text)
-		_refresh_markers()
+		_orders_changed()
 	else:
 		_say(done.text, false)
 		_refused_flash = 0.6
@@ -1371,9 +1405,10 @@ func ladder_click(screen_pos: Vector2) -> void:
 
 
 ## What the ladder tool placed would order from its level to the shown one
-## (TerrierSim.check_ladder), asked again when the level or the sim's tick changes.
+## (TerrierSim.check_ladder), asked again when the level, the sim's tick or the orders change
+## (_orders_stamp: paused, orders change with no tick).
 func _check_ladder() -> Dictionary:
-	var key := [sim.view_level(), sim.tick_count()]
+	var key := [sim.view_level(), sim.tick_count(), _orders_stamp]
 	if _ladder.get("key", []) != key:
 		_ladder.key = key
 		_ladder.check = sim.check_ladder(_ladder.cell, sim.view_level())
@@ -1865,10 +1900,66 @@ func _build_map_legend() -> void:
 	$HUD.add_child(map_legend)
 
 
+## The pause mark (pause_mark): the HUD's panel in the tool bar's gold, a pause sign, "Paused" and
+## its key, as tall as the bar beside which it shows (_layout_hud); a state of the game, not a
+## warning.
+func _build_pause_mark() -> void:
+	pause_mark = PanelContainer.new()
+	pause_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = HUD_PANEL
+	panel.border_color = Color(ToolBar.GOLD, 0.85)
+	panel.set_border_width_all(2)
+	panel.set_corner_radius_all(6)
+	panel.content_margin_left = 12.0
+	panel.content_margin_right = 12.0
+	pause_mark.add_theme_stylebox_override("panel", panel)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pause_mark.add_child(row)
+	for i in 2:  # the pause sign: two bars
+		var bar := ColorRect.new()
+		bar.color = ToolBar.GOLD
+		bar.custom_minimum_size = Vector2(5, 16)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(bar)
+	var bold := FontVariation.new()
+	bold.base_font = ThemeDB.fallback_font
+	bold.variation_embolden = 0.6
+	var word := Label.new()
+	word.text = "Paused"
+	word.add_theme_font_override("font", bold)
+	word.add_theme_font_size_override("font_size", 16)
+	word.add_theme_color_override("font_color", ToolBar.GOLD)
+	var key := Label.new()
+	key.text = "Space"
+	key.add_theme_font_size_override("font_size", 13)
+	key.add_theme_color_override("font_color", Color(ToolBar.PALE, 0.6))
+	for label in [word, key]:
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var gap := Control.new()  # with the row's 4 px either side: 14 px before each word
+		gap.custom_minimum_size = Vector2(6, 0)
+		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(gap)
+		row.add_child(label)
+	pause_mark.visible = false
+	$HUD.add_child(pause_mark)
+
+
 ## The tool bar lights the sim's tool.
 func _update_tool_hud() -> void:
 	tools.selected = sim.tool()
 	tools.refresh()
+
+
+## An order given or cancelled on the map, or the stockpile changed: the markers follow it now, and
+## the answers kept on the orders are asked again (_orders_stamp), paused or not.
+func _orders_changed() -> void:
+	_orders_stamp += 1
+	_refresh_markers()
 
 
 ## An order given or cancelled: a line in the journal, the colony's events. The bottom message,

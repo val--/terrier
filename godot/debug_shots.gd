@@ -40,7 +40,8 @@ extends Node
 ## entrance is ordered; in no other run); with `--toolbar-only`, only toolbar.gd (67, the tool bar
 ## in each view, its tip, its greyed 3D state and the way back to the map; in no other run); with
 ## `--layout-only`, only layout.gd (70, the map-first layout's default screen, its journal and the
-## one zoom of the map and the 3D view; in no other run). Every
+## one zoom of the map and the 3D view; in no other run); with `--pause-only`, only pause.gd (71,
+## the pause: what it freezes, orders given while paused, its mark; in no other run). Every
 ## scenario but needs.gd runs with needs off (`set_needs`: no
 ## food, nobody eats or sleeps), the world it was made for. Every scenario before map_first.gd
 ## runs in the old layout (main.gd starts the shots there).
@@ -140,6 +141,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/toolbar.gd")]
 	if "--layout-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/layout.gd")]
+	if "--pause-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/pause.gd")]
 	main.sim.set_free_time(false)
 	# Needs off, for this game and every new one: no food stock, nobody stops to eat or sleep,
 	# the world every scenario but needs.gd (which turns them back on) was made for.

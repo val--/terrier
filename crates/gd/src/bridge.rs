@@ -945,6 +945,12 @@ impl TerrierSim {
         self.sim.tick_count() as i64
     }
 
+    /// The game's whole state as save text (`Sim::save_json`): the shots compare two runs by it.
+    #[func]
+    fn save_text(&self) -> GString {
+        GString::from(self.sim.save_json().as_str())
+    }
+
     /// "release" or "debug": which cargo profile built the loaded extension.
     #[func]
     fn build_profile() -> GString {
