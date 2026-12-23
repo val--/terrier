@@ -30,6 +30,22 @@ extends RefCounted
 ## (61c), then the block past it from the foot's floor, then a room in the rock behind the
 ## ladder's foot (61e); a dig on the meadow again: he walks onto the ladder at its foot and climbs
 ## (61d: fails unless the ladder kept the wall it was ordered with).
+## Then, in a new game of the same world, ladders over a hidden cavern of seed 42 (`_cavern`, 62a
+## to 62h): a trench dug into the meadow over it, a ladder ordered from a trench cell down to
+## level 1 (62a, queued: fails unless the journal says "Ordered: Ladder · level 5 → 1 · 4
+## levels"); its first swing finds the cavern under its top level: the ladder is dropped whole, in
+## one journal line (62b on its level, 62c on the cavern's: fails unless the journal tells of it
+## only "Ladder 5 → 1 dropped: a cavern opens under level 4" after the order, no order is left, and
+## no level of its column shows a ladder sign; and unless, from level 6, the level line names the
+## trench's floor "dirt floor at level 5"). The cavern known: a click on the other trench cell
+## does not place the ladder (62d: fails unless it says "Can't carve a ladder: open air under level
+## 4"); placed on the wall beside the trench, the preview refuses it one level down (62e, on the
+## level of the block where it stops: fails unless it would order nothing and stops on that block,
+## the grey-blue box over it in 3D) and down to level 1 (62f), and the click refuses it with the
+## same words (62g: fails unless nothing was ordered, the wall's dig included). From the meadow cell
+## over that wall, down to level 1: ordered part way (fails unless the preview and the journal say
+## "... level 6 → 5 · 1 of 5 levels; stops at level 5: open air under level 4"), dug: one level
+## (62h, fails unless the map shows its signs on levels 5 and 6).
 ## Those climbs run by hand in steps of RIDE (`_ride`): each fails when the drawn dwarf jumps, or,
 ## held wholly on the ladder, is not against it, facing it (`_against_ladder`). Last a ladder up UP
 ## levels, into the mountain's west face (the wall nearest the dwarf that takes it whole): ordered
@@ -63,6 +79,14 @@ const RUNG_BLUE := Vector2(0.5, 0.7)
 const RUNG_MIN := 60
 ## Where across a level the climb sheets (`_climb_sheet`) catch the dwarf: the move's progress.
 const SHEET_AT := [0.0, 0.2, 0.4, 0.6, 0.8]
+## Seed 42: a sealed cavern under the meadow, its top at y = 3 under x 13..15, z 27..29
+## (unknown.gd). A trench one block deep dug into the meadow (level 6) over it, its two cells then
+## on level TRENCH_LEVEL, right over the cavern's roof (y = 4).
+const TRENCH: Array[Vector3i] = [Vector3i(14, 5, 28), Vector3i(15, 5, 28)]
+const TRENCH_LEVEL := 5
+## A meadow cell over the cavern, beside the trench: a ladder from it takes one level (y = 5)
+## before the cavern's roof (y = 4), with open air under it.
+const MEADOW_OVER := Vector3i(13, 6, 28)
 
 var kit: ShotKit
 var main: Node3D
@@ -112,7 +136,7 @@ func run() -> bool:
 	print("ladder cell=%s dwarf=%s" % [cell, main.sim.dwarf_cell(0)])
 	var ok: bool = await _place(cell) and await _order(cell) and await _dig(cell) \
 		and await _hover(cell) and await _climb(cell) and await _cut_views(cell) \
-		and await _down(cell) and await _from_foot(cell) and await _up()
+		and await _down(cell) and await _from_foot(cell) and await _up() and await _cavern()
 	Engine.time_scale = 1.0
 	main.set_inset(main.INSET_SMALL)
 	main.map_first = false
@@ -177,10 +201,10 @@ func _place(cell: Vector3i) -> bool:
 	return true
 
 
-## Back on LEVEL, the ladder placed on `cell` by a click; fails unless the readout asks for the
-## depth.
+## Back on `cell`'s level, the ladder placed on `cell` by a click; fails unless the readout asks
+## for the depth.
 func _put(cell: Vector3i) -> bool:
-	main.sim.set_view_level(LEVEL)
+	main.sim.set_view_level(cell.y)
 	main._on_level_changed()
 	var at := kit.cell_on_screen(cell)
 	kit.hover(at)
@@ -612,6 +636,161 @@ func _up() -> bool:
 	if not _toast_at_level("59h"):
 		return false
 	await kit.shot("59h_ladder_up_top_split")
+	return true
+
+
+## The ladders over the hidden cavern (62a to 62h, see the header): dropped whole when found, then
+## refused, then ordered part way.
+func _cavern() -> bool:
+	# A new game of the same world: the first ladder's foot found a cavern nearby; this one is
+	# still unknown at the start.
+	main.sim.set_dwarf_count(1)
+	main.sim.set_free_time(false)
+	main.add_dwarf_views()
+	main._refresh_markers()
+	await kit.stop_time()
+	main.sim.set_tool(main.tool_index("dig"))
+	for block in TRENCH:
+		var refused: String = main.sim.order(block, Vector3i.ZERO)
+		if not refused.is_empty():
+			return kit.fail("ladder shots: the trench at %s refused: %s" % [block, refused])
+	main._refresh_markers()
+	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), 300.0):
+		return kit.fail("ladder shots: the trench is not dug after 300 game seconds")
+	if not await kit.pick_tool("ladder"):
+		return false
+	# Over the unknown cavern: ordered whole, 4 levels down to level 1.
+	var cell := Vector3i(TRENCH[0].x, TRENCH_LEVEL, TRENCH[0].z)
+	var told: int = main.journal.lines().size()
+	if not await _ladder_to(cell, 1, "Ladder · level 5 → 1 · 4 levels", true):
+		return false
+	if main.sim.designated_blocks().size() != 4:
+		return kit.fail("ladder shots: %d blocks ordered over the cavern, not 4" % main.sim.designated_blocks().size())
+	_park()
+	_frame(TRENCH_LEVEL, cell)
+	await _frames(25)
+	await kit.shot("62a_ladder_over_cavern_queued_split")
+	var dropped := "Ladder 5 → 1 dropped: a cavern opens under level 4"
+	if not await kit.step_until(func(): return main.journal.last() == dropped, 300.0):
+		return kit.fail("ladder shots: the ladder over the cavern was not dropped ('%s')" % main.journal.last())
+	await kit.step_for(5.0)  # nothing more to tell of it
+	var lines: Array = main.journal.lines().slice(told)
+	print("ladder_over_cavern journal=%s orders=%s" % [lines, main.sim.designated_blocks()])
+	var of_it := lines.filter(func(l): return l.contains("Ladder") or l.begins_with("Order dropped"))
+	var want := ["Ordered: Ladder · level 5 → 1 · 4 levels", dropped]
+	# Compared line by line: a typed array never equals an untyped one.
+	if of_it.size() != 2 or of_it[0] != want[0] or of_it[1] != want[1] \
+			or not main.sim.designated_blocks().is_empty():
+		return kit.fail("ladder shots: over the cavern, the journal tells %s of it, %d orders left" % [
+			of_it, main.sim.designated_blocks().size()])
+	var shown: int = main.sim.view_level()
+	for level in range(1, TRENCH_LEVEL + 1):
+		main.sim.set_view_level(level)
+		var sign: String = main.slice.ladder_sign(Vector2i(cell.x, cell.z))
+		if not sign.is_empty():
+			main.sim.set_view_level(shown)
+			return kit.fail("ladder shots: level %d still shows '%s' on the dropped ladder's column" % [level, sign])
+	main.sim.set_view_level(shown)
+	kit.settle_effects()
+	for view in [["62b_ladder_over_cavern_dropped_split", TRENCH_LEVEL], ["62c_ladder_over_cavern_cavern_level_split", 3]]:
+		_frame(view[1], cell)
+		await _frames(25)
+		await kit.shot(view[0])
+	# The level line names ground seen through open air by its level: from the meadow (level 6),
+	# the trench's floor is level 5's.
+	_frame(TRENCH_LEVEL + 1, cell)
+	kit.hover(kit.cell_on_screen(cell))
+	await _frames(3)
+	var line: String = main._level_text()
+	print("ladder_hover_through_air '%s'" % line)
+	if not line.contains("dirt floor at level 5 ("):
+		return kit.fail("ladder shots: over the trench from level 6, the level line says '%s'" % line)
+	# The cavern known. On the other trench cell, the ladder cannot even be placed: no level down
+	# or up from there can be carved.
+	var refusal := "Can't carve a ladder: open air under level 4"
+	var other := Vector3i(TRENCH[1].x, TRENCH_LEVEL, TRENCH[1].z)
+	_frame(TRENCH_LEVEL, other)
+	await _frames(5)
+	kit.hover(kit.cell_on_screen(other))
+	await _frames(3)
+	kit.click(kit.cell_on_screen(other))
+	await _frames(3)
+	print("ladder_place_refused say='%s' hover_error='%s'" % [main.message.text, main.hover.get("dig_error", "")])
+	if main.message.text != refusal or not main._ladder.is_empty():
+		return kit.fail("ladder shots: placed on the trench over the known cavern, it says '%s'" % main.message.text)
+	await _frames(20)
+	await kit.shot("62d_ladder_place_refused_split")
+	# On the wall beside the trench (the meadow's floor block, a wall on level 5): placed (a level
+	# up could be carved there), then down to level 1: refused, the preview saying what the click
+	# says, its first step the dig of that wall not ordered either.
+	var wall := Vector3i(MEADOW_OVER.x, TRENCH_LEVEL, MEADOW_OVER.z)
+	# One level down, on the level of the block where it stops: in 3D the preview's grey-blue box
+	# over that block, squashed under the level cut (62e). Then dropped, and again to level 1.
+	if not await _ladder_to(wall, TRENCH_LEVEL - 1, refusal, false):
+		return false
+	var stop: Dictionary = main._check_ladder()
+	print("ladder_refused_preview level=%d steps=%s stop=%s boxes=%d" % [main.sim.view_level(),
+		stop.steps, stop.get("stop"), main._ladder_preview.get_child_count()])
+	if not stop.steps.is_empty() or stop.get("stop") != wall + Vector3i.DOWN:
+		return kit.fail("ladder shots: the refused preview boxes %s, stops at %s" % [stop.steps, stop.get("stop")])
+	main.rig.position = Vector3(wall.x + 0.5, TRENCH_LEVEL, wall.z + 0.5)
+	await _frames(20)
+	await kit.shot("62e_ladder_refused_preview_stop_level_split")
+	kit.key(KEY_ESCAPE)
+	await _frames(3)
+	if not await _ladder_to(wall, 1, refusal, false):
+		return false
+	await _frames(20)
+	await kit.shot("62f_ladder_refused_preview_split")
+	told = main.journal.lines().size()
+	kit.click(kit.cell_on_screen(wall))
+	await _frames(3)
+	print("ladder_refused say='%s' journal=%s" % [main.message.text, main.journal.lines().slice(told)])
+	if main.message.text != refusal or main.journal.lines().size() != told \
+			or not main.sim.designated_blocks().is_empty():
+		return kit.fail("ladder shots: over the known cavern, the click says '%s', %d orders" % [
+			main.message.text, main.sim.designated_blocks().size()])
+	await _frames(20)
+	await kit.shot("62g_ladder_refused_split")
+	# From the meadow beside: part way, one level of five.
+	var part := "Ladder · level 6 → 5 · 1 of 5 levels; stops at level 5: open air under level 4"
+	if not await _ladder_to(MEADOW_OVER, 1, part, true):
+		return false
+	_park()
+	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), 300.0):
+		return kit.fail("ladder shots: the ladder part way is not dug after 300 game seconds")
+	if not _signs(MEADOW_OVER, MEADOW_OVER.y - 1, MEADOW_OVER.y, "62h, part way"):
+		return false
+	kit.settle_effects()
+	_frame(MEADOW_OVER.y - 1, MEADOW_OVER)
+	await _frames(25)
+	await kit.shot("62h_ladder_part_way_dug_split")
+	return true
+
+
+## The ladder tool placed on `cell`, taken down to level `to` (PgDn): fails unless the preview says
+## `want`; with `order`, then clicked: fails unless the journal says "Ordered: " and `want`.
+func _ladder_to(cell: Vector3i, to: int, want: String, order: bool) -> bool:
+	_frame(cell.y, cell)
+	await _frames(5)
+	if not await _put(cell):
+		return false
+	for i in cell.y - to:
+		kit.key(KEY_PAGEDOWN)
+		await _frames(2)
+	kit.hover(kit.cell_on_screen(cell))
+	await _frames(3)
+	print("ladder_to cell=%s level=%d say='%s'" % [cell, main.sim.view_level(), main.message.text])
+	if main.message.text != want:
+		return kit.fail("ladder shots: the ladder on %s says '%s', not '%s'" % [cell, main.message.text, want])
+	if not order:
+		return true
+	kit.click(kit.cell_on_screen(cell))
+	await _frames(3)
+	var said: String = main.journal.last()
+	print("ladder_to ordered journal='%s'" % said)
+	if said != "Ordered: " + want:
+		return kit.fail("ladder shots: the ladder on %s ordered says '%s'" % [cell, said])
 	return true
 
 

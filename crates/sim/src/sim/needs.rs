@@ -668,7 +668,8 @@ impl Sim {
         (!parts.is_empty()).then(|| parts.join(", "))
     }
 
-    /// The journal's line for an event about needs or food, `None` for the others.
+    /// The journal's line for an event the sim words itself: needs and food, a ladder stopped
+    /// (`ladder_stopped_line`); `None` for the others.
     pub fn journal_line(&self, event: &Event) -> Option<String> {
         let name = |id: DwarfId| self.dwarves[id.0 as usize].name.as_str();
         Some(match *event {
@@ -683,6 +684,7 @@ impl Sim {
             Event::NoFood { dwarf } => format!("{} is hungry and can reach no food", name(dwarf)),
             Event::FoodLow { rations: 0 } => "The food has run out".to_owned(),
             Event::FoodLow { rations } => format!("Food running low: {rations} rations left"),
+            Event::LadderStopped { .. } => return self.ladder_stopped_line(event),
             _ => return None,
         })
     }

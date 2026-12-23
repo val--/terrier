@@ -41,8 +41,8 @@ use pace::Errand;
 pub use save::{LoadError, SAVE_FORMAT};
 use stops::{Room, Stops};
 pub use tasks::{
-    DigError, LADDER_WALLS, OrderKind, Priority, Task, dig_spots, ladder_steps, ladder_wall_for,
-    order_spots,
+    DigError, LADDER_WALLS, OrderKind, Priority, Task, dig_spots, ladder_steps, ladder_stop_reason,
+    ladder_wall_for, order_spots,
 };
 use tasks::{block_after, check_blocks, order_blocks};
 pub use trap::world_after;
@@ -380,6 +380,21 @@ pub enum Event {
         order: OrderId,
         target: Pos,
         reason: DigError,
+    },
+    /// One of a ladder's orders, `order` (a level, or the dig over its top), failed at `target`
+    /// for `reason`, and every order of that ladder not done yet went with it: `dropped` orders
+    /// taken off in all, this one included (`Sim::cancelled_with`). Told instead of an
+    /// `OrderFailed`. The ladder links levels `from` (the end it is dug from) and `to`; its levels
+    /// already dug stay, a ladder from `from` to `reached`, `None` when not one was dug. Its
+    /// journal line: `Sim::journal_line`.
+    LadderStopped {
+        order: OrderId,
+        target: Pos,
+        reason: DigError,
+        from: i32,
+        to: i32,
+        reached: Option<i32>,
+        dropped: u32,
     },
     /// A dig opened onto space nobody had seen, a cavern, from its first swing on: it and the
     /// blocks around it are known now (see `known`). `at` is its block next to the order's block,

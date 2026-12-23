@@ -283,10 +283,11 @@ impl INode2D for TerrierSlice {
             put(&mut rs, item, &font, origin, x, z, g);
         }
         // Orders given from a few levels up or down: a ramp's or a ladder level's sign on dimmed
-        // orange, a dig only outlined; with how far.
+        // orange, a dig (or any order under a dug ladder's sign) only outlined; with how far.
         let tasks = (bridge.sim().tasks().iter()).map(|t| (t.target, t.kind));
         for ((x, z), (offset, kind)) in slice::off_level_orders(level, tasks, &orders) {
-            match slice::off_level_order(offset, kind) {
+            let on_ladder = slice::ladder_glyph(slice::ground(world, known, level, x, z)).is_some();
+            match slice::off_level_order(offset, kind, on_ladder) {
                 Some(g) => put(&mut rs, item, &font, origin, x, z, g),
                 None => {
                     let rim = color(slice::off_level_rim(offset));

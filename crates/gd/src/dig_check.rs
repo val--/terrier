@@ -48,10 +48,14 @@ impl DigCheckCache {
     pub fn note_tick(&mut self, report: &TickReport, sim: &Sim) {
         // Taking or releasing a task changes no answer: the checks count every task, reserved
         // or not.
-        let tasks_changed = report
-            .events
-            .iter()
-            .any(|e| matches!(e, Event::OrderCompleted { .. } | Event::OrderFailed { .. }));
+        let tasks_changed = report.events.iter().any(|e| {
+            matches!(
+                e,
+                Event::OrderCompleted { .. }
+                    | Event::OrderFailed { .. }
+                    | Event::LadderStopped { .. }
+            )
+        });
         let world_changed = !report.changed_blocks.is_empty()
             || !report.revealed.is_empty()
             || !report.felled.is_empty();

@@ -125,7 +125,7 @@ signs while the map is shown (see "Map first"); K hides it and shows it again.
 | `=` | logs lying there, from a felled tree, in a warm brown; counted and carried as stones are |
 | blank, black | unknown to the colony |
 | orange background | a queued order on the block the cell shows: plain orange, the ground's own sign (`#`, floor, ramp) dropped, so one ordered cell reads as an order at any zoom; what stands there (a dwarf, an item) keeps its sign on top. A tree ordered felled: its `♣` (its `○` on the levels above), dark, on the same orange |
-| dim orange, `-2` | a queued order given from another level, up to 4 levels up or down (`slice::ORDER_REACH`), on a column showing none of its own, with a small `-2` or `+1` for the level it is given from (`slice::order_offset`: a dig's, a ramp up's and a felling's own level, one over the block for a dig down and a ramp down): a ramp order's `▼` or `▲`, a ladder's `↕`, on the orders' orange dimmed as anything that far below is; a dig, a dig down or a felling only outlined in that dimmed orange, the cell's own sign kept (a sign-less fill read as part of a ladder beside it); the nearest one per column, the higher on a tie. A ladder still to dig shows instead, on each level it links, the sign it will have there (see "Levels and the order tools") |
+| dim orange, `-2` | a queued order given from another level, up to 4 levels up or down (`slice::ORDER_REACH`), on a column showing none of its own, with a small `-2` or `+1` for the level it is given from (`slice::order_offset`: a dig's, a ramp up's and a felling's own level, one over the block for a dig down and a ramp down): a ramp order's `▼` or `▲`, a ladder's `↕`, on the orders' orange dimmed as anything that far below is; a dig, a dig down or a felling only outlined in that dimmed orange, the cell's own sign kept (a sign-less fill read as part of a ladder beside it), and so is any order on a column whose cell shows a dug ladder's sign (the ladder stays readable, the tag beside it); the nearest one per column, the higher on a tie. A ladder still to dig shows instead, on each level it links, the sign it will have there (see "Levels and the order tools") |
 | blinking | a target a dwarf has taken and walks to: the orange cell of the block he goes to dig or the tree he goes to fell, or the `▪` / `=` of the item he goes to haul. It fades to 45 % of its brightness and back, a smooth pulse once a second in the lively look, on and dim every 1.4 s in the plain one, every such cell in phase; it stops when he starts digging (the hit flash takes over), picks the item up, or drops the task. The stockpile place a hauler is bound for does not blink |
 | mauve background | a stockpile cell on this level (its floor sign, or its stack's `▪` and count, on top); stockpile cells further down are not marked |
 
@@ -138,7 +138,8 @@ signs while the map is shown (see "Map first"); K hides it and shows it again.
   their floor's colour a little brighter (`▲` 8%, `▼` 3%), so walls, dwarves and orders stay the loudest.
 - A click digs the block the cell shows: the wall if there is one (or the ramp), else the block
   below the open cell (the floor, or the bottom of a drop). The line under the level names it ("rock wall on
-  this level", "grass floor", "dirt, 2 levels down") with its coordinates. Same checks, refusal
+  this level", "grass floor", "dirt floor at level 5": ground seen through open air named by the
+  level it is the floor of, as the HUD names levels) with its coordinates. Same checks, refusal
   reasons and feedback as in 3D. The hover highlights the cell (yellow when the order is
   possible, red when it is refused); a ramp tool shows the ramp its order would carve there, `▲`
   or `▼` in yellow. A dig hit flashes the cell (see "Dig feel").
@@ -238,7 +239,8 @@ layout (Tab between two full-screen views, no 3D beside the map; `map_first` off
   one covers the 3D view.
 - The journal (`journal.gd`) tells the colony's events, newest at the foot: discoveries, orders
   given or cancelled on the map (a click, a drag, a ladder: "Dig ordered on 12 blocks",
-  "Cancelled 1 order"), orders the sim dropped, a full stockpile, needs, chats. The bottom
+  "Cancelled 1 order"), orders the sim dropped (a ladder stopped in one line for the whole
+  ladder), a full stockpile, needs, chats. The bottom
   message keeps what is about the key or click just made: a refusal ("Can't dig: …"), a drag's or
   the ladder's readout, a setting, a hint; an order given clears it, the journal saying what came
   of it. Docked in the split it keeps the last 200 lines, scrolls (a scroll bar when they do not
@@ -584,10 +586,24 @@ passes the trap rule once every queued order, the ladder's earlier levels includ
 dwarf can reach it then, and is ordered to wait if not (a ladder from a cell nobody reaches yet
 waits whole) (`Sim::order_ladder`, `order_area`'s rule); the ladder stops at its first level refused,
 for any reason a click gives, the levels before it ordered, none after
-(`crates/sim/tests/ladder.rs`). The HUD counts levels ("Ladder · level 7 → 3 · 4 levels", or
-"2 of 4 levels; stops: open air at level 5"); on each level's map the cell shows the sign the
+(`crates/sim/tests/ladder.rs`); when not one level passes, nothing is ordered, not the dig at its
+end either. A level needs something solid under it (a cube or a ladder level): the ladder tool
+says where that fails by the level's number, as the HUD names levels (`sim::ladder_stop_reason`).
+The HUD counts levels ("Ladder · level 7 → 3 · 4 levels", or "Ladder · level 7 → 5 · 2 of 4
+levels; stops at level 5: open air under level 4"), and the click says "Ordered: " and the same;
+when no level would be carved, the preview and the click both refuse it, "Can't carve a ladder:
+open air under level 6", as a click placing it on a cell where no level down or up can be carved
+does. On each level's map the cell shows the sign the
 ladder will have there, on the orders' orange, with how far its nearest level is; in 3D a box
-over each block it would order. Once ordered, until dug, its cell shows on each level the sign
+over each block it would order, and a grey-blue one over the block where it stops.
+Ordered over the unknown (read as rock), a ladder may find open air under a level when that
+level's first swing reveals it: that level fails (`a cavern opens under level 4`), and with it
+every order of the ladder not done yet, as a cancel takes them (`Sim::cancelled_with`), so no
+level is left waiting under a cavern nobody can enter. The levels already dug stay, a shorter
+ladder. One event (`Event::LadderStopped`, instead of `OrderFailed`), one journal line:
+"Ladder 6 → 1 stopped at level 4: a cavern opens under level 3", or "Ladder 5 → 1 dropped: a
+cavern opens under level 4" when not one level was dug (`crates/sim/tests/ladder_cavern.rs`). An
+order merely out of reach is no failure: it waits. Once ordered, until dug, its cell shows on each level the sign
 it will have there, dark on the orders' orange (`slice::queued_ladder_sign`), and in 3D each
 level's order box holds a pale ghost of the ladder to come against its wall
 (`TerrierView::ladder_ghost`), up to the level shown. A ladder cell
@@ -597,7 +613,7 @@ ladder is the column of ladder blocks and ladder orders it is part of, read from
 (`Sim::ladder_at`), so two ladders one over the other with a level between them are two, and one
 once joined. The hover over a ladder outlines it, with how far its nearest level is, and names
 its levels and how many it climbs, as placing it said ("Ladder · levels 3 ↔ 7 · 4 levels",
-`TerrierSim::ladder_hover`). Shots: `shots/ladder.gd`, `--ladder-only` (58 to 61).
+`TerrierSim::ladder_hover`). Shots: `shots/ladder.gd`, `--ladder-only` (58 to 62).
 Saves before format 11 had no wall: on load each ladder (its blocks and orders, column by column)
 gets the wall the rule above gives it in the loaded world, the same on every load.
 
@@ -1041,7 +1057,7 @@ hovered with the journal's lines. A dwarf hurrying (see "Rules in this version")
 clip faster, as fast as his shorter step, and leans forward a little (`HURRY_LEAN`); the 2D map's
 lively glide follows the shorter step too. Its shot is a sheet of a hurried walk beside an amble
 (`shots/pace.gd`, `57_paces_walk_sheet.png`, `--pace-only`, in no other run). The ladder tool
-(see "Levels and the order tools") has its own (`shots/ladder.gd`, `58*.png` to `61*.png`,
+(see "Levels and the order tools") has its own (`shots/ladder.gd`, `58*.png` to `62*.png`,
 `--ladder-only`, in no other run), in the map-first split: first, the split's help (fails unless
 two lines, more after H) and the tool bar naming Ladder, one cell per tool, within the map part
 less 12 px; a ladder placed and dropped (Esc, a
@@ -1060,7 +1076,16 @@ ladder's foot (61e), then up from the foot after a walk to it (61d: fails unless
 its wall). Those climbs run by hand in steps of 1/60 s and fail when the
 drawn dwarf moves more than 5 cm in a step, or, wholly on the ladder, is not `LADDER_REACH` from his
 column's middle towards its wall or (climbing) not facing it. Last a ladder up two levels into
-the mountain's face, dug, its top shown on the level above (`59h`).
+the mountain's face, dug, its top shown on the level above (`59h`). Then, in a new game, ladders
+over seed 42's hidden cavern south-east of the spawn (`62*.png`): ordered from a trench dug over it down to level 1 (`62a`), dropped
+whole when its first swing finds the cavern (`62b`, `62c` on the cavern's level: fails unless the
+journal tells it in one line, "Ladder 5 → 1 dropped: a cavern opens under level 4", and no order
+or ladder sign is left on its column); the cavern known, not placed on the other trench cell
+(`62d`), and from the wall beside it refused by the preview (`62e` one level down, the grey-blue
+box over the block where it stops; `62f` down to level 1) and the click alike, nothing ordered
+(`62g`: "Can't carve a ladder: open air under level 4"); from the meadow over that wall, ordered
+part way and dug, one level of five (`62h`: "… · 1 of 5 levels; stops at level 5: open air under
+level 4").
 It runs the game by hand once ordered (kit.gd `step_until`). The drag guard is `shots/drag_guard.gd` (`64*.png`,
 `--drag-guard-only`, in no other run): a map drag under way, then Tab (and a release in 3D), Tab
 and a press, drag and release in 3D (no drag starts there), V, a level down, another tool's key, a release
@@ -1936,7 +1961,7 @@ Not in the sim yet. The two parts have different owners:
   when its first swing finds one, the order is checked again, every rule, and fails before any
   block changes if it no longer holds (`OrderFailed`: `nothing solid under it: a cavern below`
   for a ramp whose block below is the cavern, `WouldTrap` for a dig down whose hole would cut a
-  way). A dig or dig down that opens into the cavern and traps nobody goes on. `Sim::world` is the world as the colony knows it, every unknown block a rock cube:
+  way; a ladder level stops its whole ladder, `LadderStopped`, see "Levels and the order tools"). A dig or dig down that opens into the cavern and traps nobody goes on. `Sim::world` is the world as the colony knows it, every unknown block a rock cube:
   path search, reachability, task assignment and the trap rule plan on it, and the 3D view, the
   level caps and the 2D map draw it, so nothing shows of a cavern until it is found (dirt deeper
   than one block under open ground shows as rock too, until it is seen). The true world is kept

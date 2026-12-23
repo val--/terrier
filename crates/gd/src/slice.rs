@@ -294,10 +294,14 @@ pub fn off_level_orders(
 
 /// An order `offset` levels off the shown one (`off_level_orders`) over its cell: a ramp order's
 /// `▼` or `▲`, a ladder level's `↕`, on the orders' orange dimmed as something that far below is
-/// (`thing_share`). `None` for a dig, a dig down or a tree to fell: the cell keeps its own sign,
-/// only outlined (`off_level_rim`), as a fill with no sign reads as part of whatever is beside it.
-/// Its offset is drawn beside either.
-pub fn off_level_order(offset: i32, kind: OrderKind) -> Option<Glyph> {
+/// (`thing_share`). `None` for a dig, a dig down or a tree to fell, and for any order over a cell
+/// showing a dug ladder's sign (`on_ladder`, `ladder_glyph`): the cell keeps its own sign, only
+/// outlined (`off_level_rim`), as a fill with no sign reads as part of whatever is beside it, and
+/// a ladder stays readable as one. Its offset is drawn beside either.
+pub fn off_level_order(offset: i32, kind: OrderKind, on_ladder: bool) -> Option<Glyph> {
+    if on_ladder {
+        return None;
+    }
     let ch = match kind {
         OrderKind::RampDown(_) => '▼',
         OrderKind::RampUp(_) => '▲',
@@ -1304,15 +1308,22 @@ mod tests {
             1
         );
         assert_eq!(order_offset(OrderKind::DigDown, Pos::new(4, 6, 5), 8), -1);
-        let sign = |k, kind| off_level_order(k, kind).expect("a ramp order's sign");
+        let sign = |k, kind| off_level_order(k, kind, false).expect("a ramp order's sign");
         let shades: Vec<u32> = (1..=ORDER_REACH).map(|k| luma(sign(-k, down).bg)).collect();
         assert!(shades.windows(2).all(|w| w[0] > w[1]), "{shades:?}");
         assert!(shades[0] < luma(ORDER_BG));
         assert_eq!(sign(-2, down).ch, '▼');
         assert_eq!(sign(1, OrderKind::RampUp(Dir::PlusX)).ch, '▲');
         assert_eq!(sign(-2, down).fg, off_level_rim(-2));
-        assert_eq!(off_level_order(1, OrderKind::Dig), None);
-        assert_eq!(off_level_order(3, OrderKind::DigDown), None);
+        assert_eq!(off_level_order(1, OrderKind::Dig, false), None);
+        assert_eq!(off_level_order(3, OrderKind::DigDown, false), None);
+        // Over a dug ladder's sign, a ladder level ordered below it keeps that sign readable.
+        assert_eq!(sign(-2, OrderKind::Ladder(Dir::PlusX)).ch, '↕');
+        assert_eq!(
+            off_level_order(-2, OrderKind::Ladder(Dir::PlusX), true),
+            None
+        );
+        assert_eq!(off_level_order(-1, down, true), None);
     }
 
     /// Rock up to level 5, all known. From below, the map marks a wall with dug-out space just

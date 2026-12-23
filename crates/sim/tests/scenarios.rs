@@ -471,6 +471,7 @@ impl Watch {
     fn tick(&mut self, sim: &Sim, report: &TickReport) {
         let now = sim.tick_count();
         let mut hit_by = BTreeSet::new();
+        let mut ladders_stopped = Vec::new();
         for e in &report.events {
             match *e {
                 Event::DigHit { order, dwarf, .. } => {
@@ -497,6 +498,12 @@ impl Watch {
                 Event::OrderFailed { order, reason, .. } => {
                     self.failed.insert(order, reason);
                 }
+                Event::LadderStopped {
+                    order,
+                    reason,
+                    dropped,
+                    ..
+                } => ladders_stopped.push((order, reason, dropped)),
                 Event::Eating { .. } => self.eaten += 1,
                 Event::TaskLeft { .. } => self.left_work += 1,
                 Event::NeedEmpty { need, .. } => {
@@ -505,6 +512,23 @@ impl Watch {
                 }
                 _ => {}
             }
+        }
+        // A ladder stopped: its order failed, and the ladder's orders not done yet went with it,
+        // `dropped` in all. Read once every order this tick completed is counted.
+        for (order, reason, dropped) in ladders_stopped {
+            self.failed.insert(order, reason);
+            let with: Vec<OrderId> = (self.given.iter().copied())
+                .filter(|o| !self.completed.contains(o) && !self.failed.contains_key(o))
+                .filter(|o| !sim.tasks().iter().any(|t| t.id == *o))
+                .collect();
+            if with.len() + 1 != dropped as usize {
+                self.fail(
+                    sim,
+                    &[],
+                    format!("{order:?} stopped its ladder: {dropped} dropped, {with:?} with it"),
+                );
+            }
+            self.failed.extend(with.into_iter().map(|o| (o, reason)));
         }
         self.changed |= !report.changed_blocks.is_empty();
         self.rock_worked += (report.changed_blocks.iter())
@@ -1993,6 +2017,45 @@ fn cavern(seed: u64, dwarves: usize) -> Outcome {
 #[test]
 fn digging_into_a_hidden_cavern() {
     each(&[1, 2], &[1, 3, 12], cavern);
+}
+
+/// A ladder dug down from the floor over the hidden cavern, 6 levels: its top level is carved,
+/// the next one's first swing finds the cavern under it. The ladder stops there: the rest of it
+/// is dropped in one go, nothing waits, and the level carved stays, played through the watcher's
+/// reloads.
+fn ladder_over_a_hidden_cavern(seed: u64, dwarves: usize) -> Outcome {
+    let start = Pos::new(3, 9, 6);
+    let top = Pos::new(11, 9, 6);
+    let steps = ladder_steps(&cavern_world(), top, 6, false);
+    let out = play(Scenario {
+        name: format!("ladder over a hidden cavern, seed {seed}, {dwarves} dwarves"),
+        sim: Sim::with_world(
+            seed,
+            cavern_world(),
+            &spawns(&cavern_world(), start, dwarves),
+        ),
+        orders: &|sim, t| {
+            if t > 0 {
+                return Vec::new();
+            }
+            (sim.order_ladder(&steps).into_iter())
+                .map(|(p, r)| r.unwrap_or_else(|e| panic!("ladder at {p:?}: {e}")))
+                .collect()
+        },
+        ticks: 1,
+        drain: 3000,
+    });
+    assert_eq!(out.completed, 1, "its top level carved");
+    assert_eq!(out.failed.len(), 5, "the rest dropped");
+    assert!((out.failed.values()).all(|&r| r == DigError::CavernBelow));
+    assert!(out.sim.tasks().is_empty());
+    assert_eq!(out.sim.ladder_at(top), Some(vec![top.down()]));
+    out
+}
+
+#[test]
+fn a_ladder_over_a_hidden_cavern_stops_where_it_finds_it() {
+    each(&[1, 2], &[1, 3, 12], ladder_over_a_hidden_cavern);
 }
 
 /// Orders that another order makes impossible while they are under way: a ramp down whose high

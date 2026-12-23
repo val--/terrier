@@ -224,7 +224,8 @@ pub enum DigError {
     Unreachable,
     /// Ramp orders: the block is a ramp already.
     AlreadyRamp,
-    /// Ramp orders: no cube under the block for the ramp to rest on.
+    /// Ramp orders and ladder levels: no cube under the block for the ramp to rest on (or, for a
+    /// ladder level, no cube and no ladder level).
     NoSupport,
     /// Ramp orders: the block above (dug out for headroom) carries a tree, a boulder or a ramp.
     HeadroomBlocked,
@@ -235,8 +236,8 @@ pub enum DigError {
     NoRampSide,
     /// The order would cut a dwarf off from ground he can walk to now (see `Sim::check_order`).
     WouldTrap,
-    /// Ramp orders, when started: the first swing found that the block under it, unknown when
-    /// it was ordered, is open space, a cavern (`NoSupport` once known).
+    /// Ramp orders and ladder levels, when started: the first swing found that the block under
+    /// it, unknown when it was ordered, is open space, a cavern (`NoSupport` once known).
     CavernBelow,
     /// Fell: no tree stands in the cell.
     NoTree,
@@ -259,7 +260,7 @@ impl fmt::Display for DigError {
             DigError::AlreadyOrdered => "already ordered",
             DigError::Unreachable => "no dwarf can reach it",
             DigError::AlreadyRamp => "it is a ramp already",
-            DigError::NoSupport => "a ramp needs a solid block under it",
+            DigError::NoSupport => "nothing solid under it",
             DigError::HeadroomBlocked => "something rests on the block above it",
             DigError::NotFloor => "dig down takes a floor block, with open air above",
             DigError::NoRampSide => "no dwarf can stand at the end it is carved from",
@@ -273,6 +274,22 @@ impl fmt::Display for DigError {
 }
 
 impl std::error::Error for DigError {}
+
+/// Why a ladder stops at its step `step` (a level, or the dig at one end), `reason` its refusal
+/// or failure, located by absolute level, as the HUD names levels: "open air under level 5" (no
+/// cube under a level, open air there), "a cavern opens under level 5" (found by its first swing),
+/// "open air at level 4" (the level itself is open), else the reason and its level. `world` as the
+/// colony knows it.
+pub fn ladder_stop_reason(world: &World, step: Pos, reason: DigError) -> String {
+    let y = step.y;
+    match reason {
+        DigError::CavernBelow => format!("a cavern opens under level {y}"),
+        DigError::NoSupport if world.is_air(step.down()) => format!("open air under level {y}"),
+        DigError::NoSupport => format!("nothing solid under level {y}"),
+        DigError::NotSolid => format!("open air at level {y}"),
+        e => format!("{e}, at level {y}"),
+    }
+}
 
 impl DigError {
     /// Whether this answer of a check (`Sim::check_order`) refuses the order: true for every
@@ -613,6 +630,13 @@ impl Sim {
     /// no item, no event. The orders taken off, in task order.
     pub fn cancel(&mut self, orders: &[OrderId]) -> Vec<OrderId> {
         let gone = self.cancelled_with(orders);
+        self.drop_tasks(&gone);
+        gone
+    }
+
+    /// Takes `gone` off the task list (a cancel, or a ladder's orders gone with one that failed,
+    /// `fail_task`): a dwarf who took one drops it at once, idle.
+    fn drop_tasks(&mut self, gone: &[OrderId]) {
         self.tasks.retain(|t| !gone.contains(&t.id));
         let synced = self.stops.built_for(self.dwarves.len());
         for i in 0..self.dwarves.len() {
@@ -625,7 +649,6 @@ impl Sim {
                 }
             }
         }
-        gone
     }
 
     fn push_task(&mut self, target: Pos, kind: OrderKind) -> OrderId {
@@ -755,7 +778,9 @@ impl Sim {
     /// (`Unreachable`: the level next to it is not carved yet) must pass the trap rule once every
     /// task is done, the ladder's earlier steps included, if a dwarf can reach it then; one out of
     /// reach even then is taken, to wait for a way in. Stops at the first step refused: each step
-    /// tried, with its order or why it was refused (the last one, when it stopped).
+    /// tried, with its order or why it was refused (the last one, when it stopped). When not one
+    /// ladder level passes, nothing is ordered, not the dig at one end either: the answer is the
+    /// step refused alone (`check_ladder`).
     ///
     /// Its levels take the wall of a ladder level already ordered right under its foot or over its
     /// top, when it goes on from one (`ladder_steps` takes that of a dug one): one ladder, one wall.
@@ -793,8 +818,8 @@ impl Sim {
     }
 
     /// What `order_ladder` would answer, ordering nothing: each step tried, `Ok` where it would
-    /// order. `reaches` is `self.reaches()` of this state. For the ladder tool's preview, as
-    /// `check_area`.
+    /// order; the step refused alone when no ladder level would be. `reaches` is `self.reaches()`
+    /// of this state. For the ladder tool's preview, as `check_area`.
     pub fn check_ladder(
         &self,
         steps: &[(Pos, OrderKind)],
@@ -826,6 +851,12 @@ impl Sim {
             if stop {
                 break;
             }
+        }
+        // No level passes: nothing is ordered, not the dig at its end either (a way in to no
+        // ladder). Only the step that stopped it is told.
+        let levels = (tried.iter().zip(steps)).any(|((_, r), (_, k))| r.is_ok() && k.is_ladder());
+        if !levels {
+            tried.retain(|(_, r)| r.is_err());
         }
         tried
     }
@@ -1040,8 +1071,8 @@ impl Sim {
                     }
                     Err(DigError::Unreachable) => {}
                     Err(reason) => {
-                        settled.insert(task.id);
-                        self.fail_task(task.id, reason, report);
+                        // With it, the rest of its ladder, if it is one's.
+                        settled.extend(self.fail_task(task.id, reason, report));
                         planning.task_failed(self);
                     }
                 }
@@ -1080,15 +1111,94 @@ impl Sim {
             .expect("a reserved or candidate task is in the list")
     }
 
-    /// Takes a task off the list as failed.
-    pub(super) fn fail_task(&mut self, order: OrderId, reason: DigError, report: &mut TickReport) {
-        let target = self.task(order).target;
-        self.tasks.retain(|t| t.id != order);
-        report.events.push(Event::OrderFailed {
-            order,
+    /// Takes a task off the list as failed (`OrderFailed`). One of a ladder's orders (a level, or
+    /// the dig over its top with levels still to dig) takes the rest of that ladder with it, as a
+    /// cancel does (`cancelled_with`): its levels are worked one from the next, so a level left
+    /// under one that failed would wait forever, or be carved into a stub of ladder nobody asked
+    /// for. The levels dug stay, a shorter ladder. One event for it all, `LadderStopped`. The
+    /// orders taken off (a dwarf who took one of the others drops it, idle).
+    pub(super) fn fail_task(
+        &mut self,
+        order: OrderId,
+        reason: DigError,
+        report: &mut TickReport,
+    ) -> Vec<OrderId> {
+        let task = *self.task(order);
+        let gone = self.cancelled_with(&[order]);
+        let event = match self.ladder_at(task.target) {
+            Some(column) if task.kind.is_ladder() || gone.len() > 1 => {
+                self.ladder_stopped(&task, reason, &column, gone.len())
+            }
+            _ => Event::OrderFailed {
+                order,
+                target: task.target,
+                reason,
+            },
+        };
+        self.drop_tasks(&gone);
+        report.events.push(event);
+        gone
+    }
+
+    /// The journal's line for a `LadderStopped`: which ladder, how far it got, why it stopped,
+    /// "Ladder 6 → 1 stopped at level 4: a cavern opens under level 3", or "Ladder 6 → 1 dropped:
+    /// a cavern opens under level 5" when not one level was dug. `None` for any other event.
+    pub(super) fn ladder_stopped_line(&self, event: &Event) -> Option<String> {
+        let Event::LadderStopped {
             target,
             reason,
-        });
+            from,
+            to,
+            reached,
+            ..
+        } = *event
+        else {
+            return None;
+        };
+        let why = ladder_stop_reason(&self.world, target, reason);
+        Some(match reached {
+            None => format!("Ladder {from} → {to} dropped: {why}"),
+            Some(r) => format!("Ladder {from} → {to} stopped at level {r}: {why}"),
+        })
+    }
+
+    /// The `LadderStopped` of `task`, one of the orders of the ladder whose blocks are `column`
+    /// (`ladder_at`, lowest first), failed for `reason`, `dropped` orders going with it. Which way
+    /// it was dug is read from its blocks: down when its dug levels are above the one that failed
+    /// (or none is dug and the failed one is not its foot: a ladder dug down starts at its top),
+    /// up otherwise. Its dug levels are those next to the end it was dug from, one after another.
+    fn ladder_stopped(
+        &self,
+        task: &Task,
+        reason: DigError,
+        column: &[Pos],
+        dropped: usize,
+    ) -> Event {
+        let (low, high) = (column[0].y, column[column.len() - 1].y);
+        let dug = |p: &&Pos| self.world.is_ladder(**p);
+        let down = match column.iter().filter(dug).map(|p| p.y).max() {
+            Some(y) => y > task.target.y,
+            None => task.target.y != low || column.len() == 1,
+        };
+        let (from, to, run) = if down {
+            let run = column.iter().rev().take_while(|p| dug(p)).count() as i32;
+            (high + 1, low, -run)
+        } else {
+            (
+                low,
+                high + 1,
+                column.iter().take_while(|p| dug(p)).count() as i32,
+            )
+        };
+        Event::LadderStopped {
+            order: task.id,
+            target: task.target,
+            reason,
+            from,
+            to,
+            reached: (run != 0).then_some(from + run),
+            dropped: dropped as u32,
+        }
     }
 }
 

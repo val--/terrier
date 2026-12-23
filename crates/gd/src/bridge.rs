@@ -18,7 +18,7 @@ use terrier_sim::{
     Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
     HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind, Pace, Pos,
     SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World,
-    ladder_steps, tree_height, tree_variant,
+    ladder_steps, ladder_stop_reason, tree_height, tree_variant,
 };
 
 use crate::dig_check::DigCheckCache;
@@ -323,9 +323,9 @@ impl TerrierSim {
     fn check_ladder(&mut self, cell: Vector3i, level: i32) -> VarDictionary {
         let (steps, tried) = self.ladder(cell, level, false);
         let carved = || {
-            (steps.iter().zip(&tried))
-                .filter(|((_, k), (_, r))| k.is_ladder() && r.is_ok())
-                .map(|((p, _), _)| p.y)
+            (tried.iter())
+                .filter(|(p, r)| r.is_ok() && steps.iter().any(|(q, k)| q == p && k.is_ladder()))
+                .map(|(p, _)| p.y)
         };
         let given: Array<Vector3i> = (tried.iter())
             .filter(|(_, r)| r.is_ok())
@@ -338,7 +338,7 @@ impl TerrierSim {
             ("high", carved().max().unwrap_or(0).to_variant()),
             (
                 "text",
-                ladder_text(cell.y, level, &steps, &tried).to_variant(),
+                ladder_text(self.sim.world(), cell.y, level, &steps, &tried).to_variant(),
             ),
         ]);
         if let Some(&(p, Err(_))) = tried.last() {
@@ -348,16 +348,15 @@ impl TerrierSim {
     }
 
     /// The ladder tool's click once armed (see `check_ladder`): orders the ladder
-    /// (`Sim::order_ladder`). `{ok, text}`: whether any step was ordered, and the HUD's line.
+    /// (`Sim::order_ladder`: nothing when not one level passes). `{ok, text}`: whether any step
+    /// was ordered, and the HUD's line: "Ordered: " and the preview's readout, or the preview's
+    /// refusal as it is.
     #[func]
     fn order_ladder(&mut self, cell: Vector3i, level: i32) -> VarDictionary {
         let (steps, tried) = self.ladder(cell, level, true);
-        let ok = tried.first().is_some_and(|(_, r)| r.is_ok());
-        let text = match &tried[..] {
-            [] => ladder_text(cell.y, level, &steps, &tried),
-            [(_, Err(e))] => format!("Can't {}: {e}", Tool::Ladder.verb()),
-            _ => format!("Ordered: {}", ladder_text(cell.y, level, &steps, &tried)),
-        };
+        let ok = ladder_levels_given(&steps, &tried) > 0;
+        let text = ladder_text(self.sim.world(), cell.y, level, &steps, &tried);
+        let text = if ok { format!("Ordered: {text}") } else { text };
         if ok {
             self.dig_check.invalidate();
         }
@@ -1141,17 +1140,19 @@ impl TerrierSim {
         if tool == Tool::Ladder {
             // Where a ladder can be placed: one level down or up from the cell on the shown level.
             let cell = Pos::new(block.x, self.view_level, block.z);
+            // Refused, the reason down, in the ladder's words (`ladder_stop_reason`).
             let reaches = self.dig_check.reaches(&self.sim).to_vec();
+            let world = self.sim.world();
             let check = |up| {
-                let steps = ladder_steps(self.sim.world(), cell, 1, up);
+                let steps = ladder_steps(world, cell, 1, up);
                 let tried = self.sim.check_ladder(&steps, &reaches);
                 match tried.last() {
-                    Some(&(_, Err(e))) => Err(e),
+                    Some(&(p, Err(e))) => Err(ladder_stop_reason(world, p, e)),
                     _ => Ok(()),
                 }
             };
             let check = check(false).or_else(|e| check(true).map_err(|_| e));
-            return (None, check.map(|()| false).map_err(|e| e.to_string()));
+            return (None, check.map(|()| false));
         }
         let Some(kind) = tool.order(Dir::PlusX) else {
             let check = self.stockpile_check(block.up());
@@ -1481,20 +1482,14 @@ fn to_pos(v: Vector3i) -> Pos {
     Pos::new(v.x, v.y, v.z)
 }
 
-/// Why a ladder stops, in the HUD's words.
-fn why_stops(e: DigError) -> String {
-    match e {
-        DigError::NotSolid => "open air".to_owned(),
-        DigError::NoSupport | DigError::CavernBelow => "open air below".to_owned(),
-        e => e.to_string(),
-    }
-}
-
 /// The ladder tool's readout, armed at level `armed` with the map at `shown` (`steps`, `tried`
-/// as `Sim::check_ladder` gives them): "Ladder · level 7 → 3 · 4 levels", or how many of them and
-/// why it stops, "Ladder · level 7 → 5 · 2 of 4 levels; stops: open air below at level 4"; at its
-/// own level, how to set the depth.
+/// as `Sim::check_ladder` gives them, on `world`): "Ladder · level 7 → 3 · 4 levels", or how many
+/// of them and why it stops, "Ladder · level 7 → 5 · 2 of 4 levels; stops at level 5: open air
+/// under level 4" (`ladder_stop_reason`); when not one level would be carved, the refusal a click
+/// gives, "Can't carve a ladder: open air under level 6" (as a click placing it there would); at
+/// its own level, how to set the depth. Levels are named as the HUD names them.
 fn ladder_text<T>(
+    world: &World,
     armed: i32,
     shown: i32,
     steps: &[(Pos, OrderKind)],
@@ -1504,9 +1499,15 @@ fn ladder_text<T>(
     if levels == 0 {
         return format!("Ladder · level {armed}: PgDn / PgUp to set the depth");
     }
-    let given = (steps.iter().zip(tried))
-        .filter(|((_, k), (_, r))| k.is_ladder() && r.is_ok())
-        .count() as i32;
+    let given = ladder_levels_given(steps, tried) as i32;
+    let why = match tried.last() {
+        Some(&(p, Err(e))) => Some(ladder_stop_reason(world, p, e)),
+        _ => None,
+    };
+    if given == 0 {
+        let why = why.unwrap_or_else(|| "no level to carve".to_owned());
+        return format!("Can't {}: {why}", Tool::Ladder.verb());
+    }
     let reach = if up { armed + given } else { armed - given };
     let count = if given == levels {
         format!("{levels} level{}", if levels == 1 { "" } else { "s" })
@@ -1514,10 +1515,20 @@ fn ladder_text<T>(
         format!("{given} of {levels} levels")
     };
     let mut text = format!("Ladder · level {armed} → {reach} · {count}");
-    if let Some(&(p, Err(e))) = tried.last() {
-        text += &format!("; stops: {} at level {}", why_stops(e), p.y);
+    if let Some(why) = why {
+        text += &format!("; stops at level {reach}: {why}");
     }
     text
+}
+
+/// How many of `steps`, tried as `tried` says (`Sim::check_ladder`), are ladder levels taken.
+fn ladder_levels_given<T>(
+    steps: &[(Pos, OrderKind)],
+    tried: &[(Pos, Result<T, DigError>)],
+) -> usize {
+    (tried.iter())
+        .filter(|(p, r)| r.is_ok() && steps.iter().any(|(q, k)| q == p && k.is_ladder()))
+        .count()
 }
 
 /// The horizontal direction of a unit vector, if it is one.
@@ -1588,6 +1599,12 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
             ("type", "order_failed".to_variant()),
             ("target", to_v3i(target).to_variant()),
             ("reason", reason.to_string().to_variant()),
+        ]),
+        // The sim's own line, and the order marks to redraw: a ladder's orders went with it.
+        Event::LadderStopped { target, .. } => dict(&[
+            ("type", "ladder_stopped".to_variant()),
+            ("target", to_v3i(target).to_variant()),
+            ("text", sim.journal_line(event)?.to_variant()),
         ]),
         Event::CavernFound { at, blocks, .. } => dict(&[
             ("type", "cavern_found".to_variant()),
@@ -1898,35 +1915,42 @@ mod tests {
         assert!(walked > 0 && dug > 0, "walked {walked}, dug {dug}");
     }
 
-    /// The ladder tool's readout: the levels it links, how many it would carve, where it stops.
+    /// The ladder tool's readout: the levels it links, how many it would carve, where it stops
+    /// and why, each level by its number; nothing to carve, the click's refusal.
     #[test]
     fn ladder_text_names_the_levels_it_links_and_where_it_stops() {
         let cell = Pos::new(4, 7, 4);
-        let steps = |up| {
-            let w = World::new(Pos::new(8, 12, 8));
-            ladder_steps(&w, cell, 4, up)
-        };
+        let w = World::new(Pos::new(8, 12, 8));
+        let steps = |up| ladder_steps(&w, cell, 4, up);
         let ok = |s: &[(Pos, OrderKind)]| -> Vec<(Pos, Result<(), DigError>)> {
             s.iter().map(|&(p, _)| (p, Ok(()))).collect()
         };
         let down = steps(false);
         assert_eq!(
-            ladder_text(7, 3, &down, &ok(&down)),
+            ladder_text(&w, 7, 3, &down, &ok(&down)),
             "Ladder · level 7 → 3 · 4 levels"
         );
         let mut stopped = ok(&down[..2]);
         stopped.push((down[2].0, Err(DigError::NoSupport)));
         assert_eq!(
-            ladder_text(7, 3, &down, &stopped),
-            "Ladder · level 7 → 5 · 2 of 4 levels; stops: open air below at level 4"
+            ladder_text(&w, 7, 3, &down, &stopped),
+            "Ladder · level 7 → 5 · 2 of 4 levels; stops at level 5: open air under level 4"
+        );
+        assert_eq!(
+            ladder_text::<()>(&w, 7, 3, &down, &[(down[0].0, Err(DigError::NoSupport))]),
+            "Can't carve a ladder: open air under level 6"
+        );
+        assert_eq!(
+            ladder_text::<()>(&w, 7, 3, &down, &[(down[1].0, Err(DigError::NotSolid))]),
+            "Can't carve a ladder: open air at level 5"
         );
         let up = steps(true);
         assert_eq!(
-            ladder_text(7, 8, &up[..1], &ok(&up[..1])),
+            ladder_text(&w, 7, 8, &up[..1], &ok(&up[..1])),
             "Ladder · level 7 → 8 · 1 level"
         );
         assert_eq!(
-            ladder_text::<()>(7, 7, &[], &[]),
+            ladder_text::<()>(&w, 7, 7, &[], &[]),
             "Ladder · level 7: PgDn / PgUp to set the depth"
         );
     }

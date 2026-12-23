@@ -532,6 +532,9 @@ func _process(delta: float) -> void:
 			"order_failed":  # something that happened, not the click just made: the journal
 				journal.tell("Order dropped: %s" % e.reason)
 				marks_changed = true
+			"ladder_stopped":  # one line for the ladder, whose orders not done yet all went
+				journal.tell(e.text)
+				marks_changed = true
 			"cavern_found":  # told once, in the journal (not the bottom message too)
 				if view_2d:
 					slice.cavern_found(e.at)
@@ -1563,11 +1566,18 @@ func _level_text() -> String:
 			what += " ramp rising %s," % _compass(rise)
 		elif ladder:
 			what = "ladder in " + what  # a wooden ladder, in a shaft dug in that
+		# Seen through open air, the floor named by its level, as the HUD names levels: the level
+		# whose floor the block is (its top, for a ladder: the level it leads out onto).
 		match hover.depth:
 			0: what += " on this level" if rise != Vector3i.ZERO or ladder else " wall on this level"
 			1: what += ", its top" if ladder else " floor"  # a ladder block under an open cell is its top
-			2: what += ", 1 level down"
-			_: what += ", %d levels down" % (hover.depth - 1)
+			_:
+				if ladder:
+					what += ", its top at level %d" % (b.y + 1)
+				elif rise != Vector3i.ZERO:
+					what += " at level %d" % (b.y + 1)
+				else:
+					what += " floor at level %d" % (b.y + 1)
 		# An order there that no dwarf can reach yet (a room drawn before its entrance) waits; one
 		# given there would. The cancel tool hovers orders given.
 		var tool: Dictionary = _tools[sim.tool()]
