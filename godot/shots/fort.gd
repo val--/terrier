@@ -7,22 +7,23 @@ extends RefCounted
 ## leave hauled until two dwarves share a cell, the rest left lying; then six digs into the hall's
 ## east wall and three given from the levels next to it, left pending. Shot in the lively look at a
 ## large zoom (73a), the start zoom's 14 px cells (73b) and the smallest zoom (73c); in the plain
-## look at those zooms for the checks (73d to 73f).
-## Fails unless, measured on the plain shots (each cell's median colour, `_cell_colour`): the
-## floors and the solid ground's fill differ by a WCAG contrast of FLOOR_MASS or more, rock and
-## dirt alike; every dwarf colour (TerrierSlice.dwarf_color, the six) reaches DWARF_FLOOR against
-## both floors, and each dwarf's own colour covers DISC_SHARE of his cell or more, two sharing a
-## cell alike; the orders' orange, the stripes of an order one level off,
-## the stockpile and the ladder are each DISTINCT (CIE76 colour difference) or more from both floors
-## and both fills, the stripes from the orange too and plainly less colourful than it (STRIPE_CHROMA
-## of its chroma at most, `_distinct`); every two dwarf colours DWARF_APART or more apart, and each
-## DWARF_MARK or more from the ladder, the orange and the stockpile measured there and from a stone's
-## grey (the legend's); the room outlines are whole (`_outline`): on every side of a wall facing open
-## space on the level (from TerrierSlice.level_cells' full blocks), at the smallest zoom and the
-## large one, a pixel of its edge line within the side's band, every pixel along it, and in every
-## corner the outline turns (walls a dwarf's disc may cover left out: at the smallest zoom it
-## overflows its cell); and at the smallest zoom every dwarf is a blob of his own (`_blobs`): his
-## colour FILL_MIN pixels across or more, ringed dark all round, the two sharing a cell two blobs.
+## look at those zooms (73d to 73f).
+## Every check runs and prints its measure; the run fails at the end on any that failed. On the
+## plain large shot, each kind of cell measured as the mean of its cells' median colours (a band's
+## on its cells' outer 15 %, `_frame_colour`, clear of the `#`; `_measure`; the kinds from
+## TerrierSlice.level_cells, `_kinds`): a wall's light band against the
+## floor and against the mass of the same material, a WCAG contrast of BAND_FLOOR and BAND_MASS or
+## more; a wall's `#` against its band (its cells' brightest pixels, `_ink`), HASH_BAND or more; the
+## floor against the mass, FLOOR_MASS (CIE76) or more, rock and dirt alike; the orders' orange, the
+## ladder and an empty stockpile cell each DISTINCT (CIE76) or more from every band, floor and mass
+## (`_marks`); a loose stone and its count over LOOSE_COVER of its floor cell at most, and a stack
+## on the stockpile over STACK_LIFT times the loose stones' mean cover or more (`_stones`). On the
+## plain small and smallest shots, every wall band whole (`_rings`: each pixel of each indoor wall's
+## cell lighter than the midpoint between the darkest band and the lightest floor or mass, the
+## cells a dwarf's glyph may cover left out). On the large shots, plain and lively, the two dwarves
+## sharing a cell two smileys side by side (`_pair`), and on the smallest shots every dwarf a blob
+## of his own (`_blobs`; a blob: the largest patch of pixels of his colour's hue near his cell,
+## `_patch`).
 
 const ShotKit := preload("res://shots/kit.gd")
 const MapFirst := preload("res://shots/map_first.gd")
@@ -53,38 +54,37 @@ const HAUL_STEP := 1.0 / 30.0
 const SHARED := 0.3
 ## Stacked stones there must be at least, before waiting for the two to share a cell.
 const STACKED := 12
-## The least WCAG contrast of the floors against the fill, and of a dwarf's colour against each
-## floor; the least CIE76 difference of a mark (order, stripes, stockpile, ladder) from the floors
-## and fills.
-const FLOOR_MASS := 3.0
-const DWARF_FLOOR := 3.0
+## The least WCAG contrast of a wall's band against the floor and against the mass of its
+## material, and of a `#` against its band; the least CIE76 difference of the floor from the mass
+## and of a mark (order, ladder, stockpile) from every band, floor and mass.
+const BAND_FLOOR := 2.5
+const BAND_MASS := 2.5
+const HASH_BAND := 4.5
+const FLOOR_MASS := 5.0
 const DISTINCT := 20.0
-## The least share of his cell a dwarf's own colour covers: at the large zoom a lone dwarf's disc
-## covers about 0.19 of it, each of two sharing it about 0.06 (ring and face left out), a hidden one 0.
-const DISC_SHARE := 0.04
-## The most chroma (CIELAB) a striped cell has against an order's flat orange: plainly weaker (about
-## 0.33; the same thin stripes in the order's own orange, not dulled, give 0.42).
-const STRIPE_CHROMA := 0.38
-## The least CIE76 difference of two dwarf colours, and of a dwarf colour from the ladder, the
-## orders' orange, the stockpile and a stone (slice.rs `the_palette_keeps_its_contrasts`).
-const DWARF_APART := 20.0
-const DWARF_MARK := 25.0
-## At the smallest zoom, a dwarf's colour (within 0.03 a channel) spans this many pixels across
-## at least, both ways: a disc of TerrierSlice.disc_min_px (10) less its ring (2 each side) and a
-## pixel of each edge's antialiasing. His ring: along each of RAYS rays from the blob's centre, out
-## to RING_REACH pixels past it, a pixel this dark or darker (Rec. 709 luma; the ring is about 0.06,
-## the solid ground's fill 0.11, the floors 0.45); rays crossing the stone he carries left out, a
-## quarter of them at most.
-const FILL_MIN := 4
-const RAYS := 16
-const RING_REACH := 3.5
-const RING_LUMA := 0.09
+## The most of its floor cell a loose stone (with its count) covers (pixels off the floor's colour
+## by 0.06 of luma or more), and how much more a stack on the stockpile covers at least.
+const LOOSE_COVER := 0.12
+const STACK_LIFT := 1.5
+## A dwarf's blob (`_patch`): pixels within HUE_NEAR degrees of his colour's hue, saturation and
+## value SAT_MIN and VALUE_MIN or more. At the large zoom each of two sharing a cell spans
+## PAIR_MIN pixels or more both ways, PAIR_ROUND of its height across or more (no sliver), and the
+## two overlap by PAIR_OVERLAP of the smaller at most; at the smallest zoom each spans BLOB_MIN
+## pixels or more both ways and every two are BLOB_APART pixels apart or more (centres).
+const HUE_NEAR := 18.0
+const SAT_MIN := 0.35
+const VALUE_MIN := 0.55
+const PAIR_MIN := 9
+const PAIR_ROUND := 0.7
+const PAIR_OVERLAP := 0.1
+const BLOB_MIN := 6
+const BLOB_APART := 5.0
 
 var kit: ShotKit
 var main: Node3D
 var map_first: MapFirst
-## The legend's colours by row name (TerrierSlice.legend): what each kind of cell is painted.
-var named := {}
+## What failed, every check run (`_fail`); the run fails at the end on any.
+var failures: Array[String] = []
 
 
 func _init(shot_kit: ShotKit) -> void:
@@ -96,8 +96,6 @@ func _init(shot_kit: ShotKit) -> void:
 func run() -> bool:
 	if main.sim.seed != 42:
 		return kit.fail("fort shots: made for seed 42, not %d" % main.sim.seed)
-	for entry in main.slice.legend(false):
-		named[entry.name] = entry
 	main.set_caverns(false)
 	main.sim.set_dwarf_count(3)  # a new game
 	main.sim.set_free_time(false)
@@ -125,22 +123,25 @@ func run() -> bool:
 			var name: String = "73%s_fort_%s_%s" % ["abcdef"[i + (0 if lively else 3)], "lively" if lively else "plain", names[i]]
 			if not await map_first._shot(name):
 				return false
-			if lively or not _checked():
-				continue
 			var image := kit.node.get_viewport().get_texture().get_image()
-			if i == 0 and not (_contrasts(image, name) and _distinct(image, name)):
-				return false
-			if i != 1 and not _outline(image, name):
-				return false
-			if i == 2 and not _blobs(image, name):
-				return false
+			if i == 0 and not lively:
+				_measure(image, name)
+			if i > 0 and not lively:
+				_rings(image, name)
+			if i == 0:
+				_pair(image, name)
+			if i == 2:
+				_blobs(image, name)
 	main.slice.lively = false
+	if not failures.is_empty():
+		return kit.fail("fort shots: %d checks failed: %s" % [failures.size(), " | ".join(failures)])
 	return true
 
 
-## Whether this build draws the look the checks are for (edge lines; a build before has none).
-func _checked() -> bool:
-	return main.slice.level_cells().has("edges")
+## Records a failed check (printed now; the run fails at its end).
+func _fail(reason: String) -> void:
+	printerr("fort shots: check failed: ", reason)
+	failures.append(reason)
 
 
 ## The fort dug (game time run by hand), the stockpile laid out, the stones hauled until two
@@ -201,20 +202,45 @@ func _sharing() -> bool:
 	return false
 
 
-## The cells of the shown level painted `entry`'s fill (a legend row's), clear of what is drawn over
-## the terrain (dwarves, items, orders, stripes) and of the HUD, whole on the map's part of the screen.
-func _cells_painted(entry: String) -> Array[Vector2i]:
+
+
+## The cells of the shown level by kind, clear of what is drawn over the terrain (dwarves and the
+## cells round them, items, orders) and of the HUD: "rock band", "dirt band" (indoor walls: `#` on
+## a light fill), "rock mass", "dirt mass" (full blocks with no sign), "rock floor", "dirt floor"
+## (`.` cells), each kind's cells painted its most common fill (TerrierSlice.level_cells), dirt
+## the warmer (red over blue); `{kind: {bg: Color, cells: Array[Vector2i]}}`.
+func _kinds() -> Dictionary:
 	var cells: Dictionary = main.slice.level_cells()
-	var bg: PackedColorArray = cells.bg
-	var want: Color = named[entry].bg
 	var world: Vector3i = main.sim.world_size()
 	var busy := _busy()
-	var out: Array[Vector2i] = []
+	var counts := {}
 	for z in world.z:
 		for x in world.x:
-			var c := Vector2i(x, z)
-			if bg[z * world.x + x].is_equal_approx(want) and not busy.has(c) and _clear(c):
-				out.append(c)
+			var i := z * world.x + x
+			var sign: String = String.chr(cells.signs[i])
+			var what := "band" if cells.full[i] == 1 and sign == "#" else "mass" if cells.full[i] == 1 and sign == " " \
+				else "floor" if cells.full[i] == 0 and sign == "." else ""
+			if what.is_empty() or busy.has(Vector2i(x, z)):
+				continue
+			var bg: Color = cells.bg[i]
+			var kind: String = ("dirt " if bg.r > bg.b + 0.02 else "rock ") + what
+			var key := bg.to_html(false)
+			if not counts.has(kind):
+				counts[kind] = {}
+			if not counts[kind].has(key):
+				counts[kind][key] = []
+			counts[kind][key].append(Vector2i(x, z))
+	var out := {}
+	for kind in counts:
+		var best := ""
+		for key in counts[kind]:
+			if best.is_empty() or counts[kind][key].size() > counts[kind][best].size():
+				best = key
+		var shown: Array[Vector2i] = []
+		for c in counts[kind][best]:
+			if _clear(c):
+				shown.append(c)
+		out[kind] = {"bg": Color.html(best), "cells": shown}
 	return out
 
 
@@ -257,12 +283,38 @@ func _cell_px() -> float:
 	return main.slice.cell_size() * main.map_camera.zoom.x
 
 
+## The pixels of cell `c` (those whose centres lie in it), shrunk by `inset` of the cell each side.
+func _pixels(image: Image, c: Vector2i, inset := 0.0) -> Array[Color]:
+	var r := _cell_rect(c).grow(-_cell_px() * inset)
+	var out: Array[Color] = []
+	for y in range(ceili(r.position.y - 0.5), ceili(r.end.y - 0.5)):
+		for x in range(ceili(r.position.x - 0.5), ceili(r.end.x - 0.5)):
+			out.append(image.get_pixel(x, y))
+	return out
+
+
 ## The median colour (each channel's) of the pixels of cell `c`'s middle 60 %.
 func _cell_colour(image: Image, c: Vector2i) -> Color:
-	var r := _cell_rect(c).grow(-_cell_px() * 0.2)
 	var ch := [PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array()]
-	for y in range(ceili(r.position.y), floori(r.end.y)):
-		for x in range(ceili(r.position.x), floori(r.end.x)):
+	for p in _pixels(image, c, 0.2):
+		ch[0].append(p.r)
+		ch[1].append(p.g)
+		ch[2].append(p.b)
+	for a in ch:
+		a.sort()
+	return Color(ch[0][ch[0].size() / 2], ch[1][ch[1].size() / 2], ch[2][ch[2].size() / 2])
+
+
+## The median colour (each channel's) of the pixels of cell `c`'s outer 15 % all round, clear of
+## its sign (a wall's `#` covers most of its middle at a large zoom).
+func _frame_colour(image: Image, c: Vector2i) -> Color:
+	var r := _cell_rect(c).grow(-_cell_px() * 0.15)
+	var ch := [PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array()]
+	var all := _cell_rect(c)
+	for y in range(ceili(all.position.y - 0.5), ceili(all.end.y - 0.5)):
+		for x in range(ceili(all.position.x - 0.5), ceili(all.end.x - 0.5)):
+			if r.has_point(Vector2(x + 0.5, y + 0.5)):
+				continue
 			var p := image.get_pixel(x, y)
 			ch[0].append(p.r)
 			ch[1].append(p.g)
@@ -270,137 +322,6 @@ func _cell_colour(image: Image, c: Vector2i) -> Color:
 	for a in ch:
 		a.sort()
 	return Color(ch[0][ch[0].size() / 2], ch[1][ch[1].size() / 2], ch[2][ch[2].size() / 2])
-
-
-## The mean colour of the pixels of cell `c`'s middle 80 % (stripes: their mix).
-func _cell_mean(image: Image, c: Vector2i) -> Color:
-	var r := _cell_rect(c).grow(-_cell_px() * 0.1)
-	var sum := Color(0, 0, 0, 0)
-	var n := 0
-	for y in range(ceili(r.position.y), floori(r.end.y)):
-		for x in range(ceili(r.position.x), floori(r.end.x)):
-			sum += image.get_pixel(x, y)
-			n += 1
-	return sum / maxf(n, 1.0)
-
-
-## The mean of the cells' median colours, for `entry` (a legend row's fill); fails (null) on none.
-func _measured(image: Image, entry: String, name: String) -> Variant:
-	var cells := _cells_painted(entry)
-	if cells.size() < 2:
-		kit.fail("fort shots: %s, %d cells painted as the legend's \"%s\" on screen" % [name, cells.size(), entry])
-		return null
-	var sum := Color(0, 0, 0, 0)
-	for c in cells:
-		sum += _cell_colour(image, c)
-	var mean: Color = sum / cells.size()
-	print("fort %s measured %s: %s over %d cells" % [name, entry, mean.to_html(false), cells.size()])
-	return mean
-
-
-## Floors against the fill, dwarves against the floors (see the top).
-func _contrasts(image: Image, name: String) -> bool:
-	var m := {}
-	for entry in ["rock floor on this level", "dirt floor on this level",
-			"rock wall: a pale line on its sides facing open space", "dirt wall: a tan line"]:
-		var c = _measured(image, entry, name)
-		if c == null:
-			return false
-		m[entry.get_slice(" ", 0) + (" floor" if "floor" in entry else " fill")] = c
-	for floor in ["rock floor", "dirt floor"]:
-		for fill in ["rock fill", "dirt fill"]:
-			var k := wcag(m[floor], m[fill])
-			print("fort %s contrast %s / %s: %.2f" % [name, floor, fill, k])
-			if k < FLOOR_MASS:
-				return kit.fail("fort shots: %s, the %s and the %s differ by a contrast of %.2f, under %.1f" % [
-					name, floor, fill, k, FLOOR_MASS])
-	for i in 6:
-		var c: Color = TerrierSlice.dwarf_color(i)
-		for floor in ["rock floor", "dirt floor"]:
-			var k := wcag(c, m[floor])
-			print("fort %s contrast dwarf %d %s / %s: %.2f" % [name, i, c.to_html(false), floor, k])
-			if k < DWARF_FLOOR:
-				return kit.fail("fort shots: %s, dwarf colour %d %s against the %s: %.2f, under %.1f" % [
-					name, i, c.to_html(false), floor, k, DWARF_FLOOR])
-	# Each dwarf's disc (the plain look, every dwarf of a cell drawn): his colour over DISC_SHARE of
-	# his cell or more, the two sharing a cell included.
-	for i in main.sim.dwarf_count():
-		var cell: Vector3i = main.sim.dwarf_cell(i)
-		var share := _colour_share(image, Vector2i(cell.x, cell.z), TerrierSlice.dwarf_color(i))
-		print("fort %s dwarf %d at %s: his colour over %.2f of his cell" % [name, i, cell, share])
-		if share < DISC_SHARE:
-			return kit.fail("fort shots: %s, dwarf %d at %s shows his colour over %.2f of his cell, under %.2f" % [
-				name, i, cell, share, DISC_SHARE])
-	return true
-
-
-## The share of cell `c`'s pixels within 0.03 a channel of `colour`.
-func _colour_share(image: Image, c: Vector2i, colour: Color) -> float:
-	var at := kit.cell_on_screen(Vector3i(c.x, LEVEL, c.y))
-	var half := _cell_px() * 0.5
-	var n := 0
-	var all := 0
-	for y in range(ceili(at.y - half), floori(at.y + half)):
-		for x in range(ceili(at.x - half), floori(at.x + half)):
-			var p := image.get_pixel(x, y)
-			all += 1
-			if absf(p.r - colour.r) < 0.03 and absf(p.g - colour.g) < 0.03 and absf(p.b - colour.b) < 0.03:
-				n += 1
-	return float(n) / maxi(all, 1)
-
-
-## The marks against the floors and fills, and the stripes against the orange (see the top).
-func _distinct(image: Image, name: String) -> bool:
-	var base := {}
-	for entry in ["rock floor on this level", "dirt floor on this level",
-			"rock wall: a pale line on its sides facing open space", "dirt wall: a tan line"]:
-		base[entry] = _measured(image, entry, name)
-	var marks := {}
-	marks["order"] = _mean_of(image, PENDING.filter(func(b): return _clear(Vector2i(b.x, b.z))).map(
-		func(b): return Vector2i(b.x, b.z)), _cell_colour)
-	marks["stripes"] = _mean_of(image, OFF_LEVEL.map(func(b): return Vector2i(b.x, b.z)), _cell_mean)
-	var empty_pile: Array[Vector2i] = []
-	for c in _cells_painted("stockpile, a stack on it larger and lighter"):
-		empty_pile.append(c)
-	marks["stockpile"] = _mean_of(image, empty_pile, _cell_colour)
-	marks["ladder"] = _mean_of(image, [Vector2i(LADDER.x, LADDER.z)], _cell_colour)
-	for mark in marks:
-		if marks[mark] == null:
-			return kit.fail("fort shots: %s, no %s cell to measure" % [name, mark])
-		for entry in base:
-			var d := delta_e(marks[mark], base[entry])
-			print("fort %s %s %s against %s: dE %.1f" % [name, mark, marks[mark].to_html(false), entry, d])
-			if d < DISTINCT:
-				return kit.fail("fort shots: %s, the %s is %.1f from the %s, under %.0f" % [name, mark, d, entry, DISTINCT])
-	var d := delta_e(marks["stripes"], marks["order"])
-	var chroma := func(c: Color) -> float:
-		var l := lab(c)
-		return Vector2(l.y, l.z).length()
-	var weaker: float = chroma.call(marks["stripes"]) / chroma.call(marks["order"])
-	print("fort %s stripes against the order: dE %.1f, chroma %.1f against %.1f (%.2f)" % [name, d,
-		chroma.call(marks["stripes"]), chroma.call(marks["order"]), weaker])
-	if d < DISTINCT or weaker > STRIPE_CHROMA:
-		return kit.fail("fort shots: %s, the stripes of an order one level off read as an order (dE %.1f, chroma %.2f of it)" % [
-			name, d, weaker])
-	# The dwarf colours apart from each other and from the marks (a stone's: the legend's).
-	marks["stone"] = named["stone (a number: how many, on a large enough cell; at a dwarf's side: carried)"].fg
-	var least := [999.0, ""]
-	for i in 6:
-		var c: Color = TerrierSlice.dwarf_color(i)
-		var against := {}
-		for j in range(i + 1, 6):
-			against["dwarf %d" % j] = [TerrierSlice.dwarf_color(j), DWARF_APART]
-		for mark in ["ladder", "order", "stockpile", "stone"]:
-			against[mark] = [marks[mark], DWARF_MARK]
-		for what in against:
-			var de := delta_e(c, against[what][0])
-			if de - against[what][1] < least[0]:
-				least = [de - against[what][1], "dwarf %d %s against %s: dE %.1f" % [i, c.to_html(false), what, de]]
-			if de < against[what][1]:
-				return kit.fail("fort shots: %s, dwarf colour %d %s is %.1f from the %s, under %.0f" % [
-					name, i, c.to_html(false), de, what, against[what][1]])
-	print("fort %s dwarf colours apart, the closest to its limit: %s" % [name, least[1]])
-	return true
 
 
 ## The mean of `measure` (an image, a cell) over `cells`; null for none.
@@ -413,60 +334,155 @@ func _mean_of(image: Image, cells: Array, measure: Callable) -> Variant:
 	return sum / cells.size()
 
 
-## The room outlines whole (see the top): fails on a side or corner of a wall facing open space
-## without its line. The open cells and full blocks from TerrierSlice.level_cells (without caverns
-## the colony knows them all); walls under an order or the HUD left out.
-func _outline(image: Image, name: String) -> bool:
+## On the plain large shot: the bands, floors and masses measured, against each other (see the
+## top), the `#` against its band, then the marks and the stones.
+func _measure(image: Image, name: String) -> void:
+	var kinds := _kinds()
+	var m := {}
+	for kind in ["rock band", "dirt band", "rock mass", "dirt mass", "rock floor", "dirt floor"]:
+		var cells: Array = kinds[kind].cells if kinds.has(kind) else []
+		if cells.size() < 2:
+			_fail("%s, %d cells of %s on screen" % [name, cells.size(), kind])
+			return
+		m[kind] = _mean_of(image, cells, _frame_colour if kind.ends_with("band") else _cell_colour)
+		print("fort %s measured %s: %s over %d cells (painted %s)" % [name, kind, m[kind].to_html(false),
+			cells.size(), kinds[kind].bg.to_html(false)])
+	for stuff in ["rock", "dirt"]:
+		var band: Color = m[stuff + " band"]
+		for other in [["floor", BAND_FLOOR], ["mass", BAND_MASS]]:
+			var k := wcag(band, m[stuff + " " + other[0]])
+			print("fort %s contrast %s band / %s: %.2f" % [name, stuff, other[0], k])
+			if k < other[1]:
+				_fail("%s, the %s band against the %s: %.2f, under %.1f" % [name, stuff, other[0], k, other[1]])
+		var d := delta_e(m[stuff + " floor"], m[stuff + " mass"])
+		print("fort %s %s floor / mass: dE %.1f, contrast %.2f" % [name, stuff, d, wcag(m[stuff + " floor"], m[stuff + " mass"])])
+		if d < FLOOR_MASS:
+			_fail("%s, the %s floor and mass differ by dE %.1f, under %.0f" % [name, stuff, d, FLOOR_MASS])
+		var ink := _ink(image, kinds[stuff + " band"].cells)
+		var k := wcag(ink, band)
+		print("fort %s %s # %s against its band: %.2f" % [name, stuff, ink.to_html(false), k])
+		if k < HASH_BAND:
+			_fail("%s, the %s # against its band: %.2f, under %.1f" % [name, stuff, k, HASH_BAND])
+	_marks(image, name, m)
+	_stones(image, name)
+
+
+## The mean of the brightest 3 % of the pixels of `cells` (a `#`'s strokes).
+func _ink(image: Image, cells: Array) -> Color:
+	var sum := Color(0, 0, 0, 0)
+	for c in cells:
+		var px := _pixels(image, c)
+		px.sort_custom(func(a: Color, b: Color) -> bool: return luminance(a) > luminance(b))
+		var n := maxi(1, px.size() * 3 / 100)
+		var top := Color(0, 0, 0, 0)
+		for i in n:
+			top += px[i]
+		sum += top / n
+	return sum / maxi(cells.size(), 1)
+
+
+## The orders' orange, the ladder and an empty stockpile cell against the bands, floors and masses.
+func _marks(image: Image, name: String, m: Dictionary) -> void:
+	var marks := {}
+	marks["order"] = _mean_of(image, PENDING.filter(func(b): return _clear(Vector2i(b.x, b.z))).map(
+		func(b): return Vector2i(b.x, b.z)), _cell_colour)
+	marks["ladder"] = _mean_of(image, [Vector2i(LADDER.x, LADDER.z)], _cell_colour)
+	var busy := _busy()
+	var empty: Array[Vector2i] = []
+	for z in range(STOCKPILE.position.y, STOCKPILE.end.y):
+		for x in range(STOCKPILE.position.x, STOCKPILE.end.x):
+			if not busy.has(Vector2i(x, z)):
+				empty.append(Vector2i(x, z))
+	marks["stockpile"] = _mean_of(image, empty, _cell_colour)
+	for mark in marks:
+		if marks[mark] == null:
+			_fail("%s, no %s cell to measure" % [name, mark])
+			continue
+		var least := [999.0, ""]
+		for kind in m:
+			var d := delta_e(marks[mark], m[kind])
+			if d < least[0]:
+				least = [d, kind]
+			if d < DISTINCT:
+				_fail("%s, the %s is dE %.1f from the %s, under %.0f" % [name, mark, d, kind, DISTINCT])
+		print("fort %s %s %s: nearest the %s, dE %.1f" % [name, mark, marks[mark].to_html(false), least[1], least[0]])
+
+
+## Loose stones against stacks on the stockpile: the share of each cell's pixels off its floor's
+## painted fill by 0.06 of luma or more (a stone's sign and its count).
+func _stones(image: Image, name: String) -> void:
 	var cells: Dictionary = main.slice.level_cells()
-	var full: PackedByteArray = cells.full
-	var bg: PackedColorArray = cells.bg
 	var world: Vector3i = main.sim.world_size()
-	var ordered := {}
+	var near := {}
+	for i in main.sim.dwarf_count():
+		var c: Vector3i = main.sim.dwarf_cell(i)
+		for dz in [-1, 0, 1]:
+			for dx in [-1, 0, 1]:
+				near[Vector2i(c.x + dx, c.z + dz)] = true
 	for b in main.sim.designated_blocks():
-		ordered[Vector2i(b.x, b.z)] = true
-	var is_open := func(x: int, z: int) -> bool:
-		return x >= 0 and z >= 0 and x < world.x and z < world.z and full[z * world.x + x] == 0
-	var rock: Dictionary = named["rock wall: a pale line on its sides facing open space"]
-	var dirt: Dictionary = named["dirt wall: a tan line"]
-	var px := _cell_px()
-	var band := int(clampf(roundf(px * 0.11), 1.0, 5.0)) + 1  # the line's width (EDGE_SHADER) and a pixel
-	var sides := 0
-	var corners := 0
+		near[Vector2i(b.x, b.z)] = true
+	var seen := {}
+	var loose := []
+	var stacked := []
+	for p in main.sim.item_pebbles("stone"):
+		var c := Vector2i(floori(p.x), floori(p.z))
+		if seen.has(c) or near.has(c) or not _clear(c):
+			continue
+		seen[c] = true
+		var fill := luminance(cells.bg[c.y * world.x + c.x])
+		var px := _pixels(image, c)
+		var off := px.filter(func(q: Color) -> bool: return absf(luminance(q) - fill) >= 0.06).size()
+		var cover := float(off) / maxi(px.size(), 1)
+		(stacked if STOCKPILE.has_point(c) else loose).append(cover)
+	if loose.is_empty() or stacked.is_empty():
+		_fail("%s, %d loose and %d stacked stone cells to measure" % [name, loose.size(), stacked.size()])
+		return
+	var most: float = loose.max()
+	var mean_loose: float = loose.reduce(func(a, b): return a + b, 0.0) / loose.size()
+	var mean_stacked: float = stacked.reduce(func(a, b): return a + b, 0.0) / stacked.size()
+	print("fort %s stones: loose cover %.3f mean, %.3f most over %d cells; stacked %.3f mean over %d" % [
+		name, mean_loose, most, loose.size(), mean_stacked, stacked.size()])
+	if most > LOOSE_COVER:
+		_fail("%s, a loose stone covers %.3f of its cell, over %.2f" % [name, most, LOOSE_COVER])
+	if mean_stacked < mean_loose * STACK_LIFT:
+		_fail("%s, a stack covers %.3f of its cell, under %.1f times a loose stone's %.3f" % [name,
+			mean_stacked, STACK_LIFT, mean_loose])
+
+
+## On the plain small and smallest shots, every indoor wall's band whole (see the top).
+func _rings(image: Image, name: String) -> void:
+	var kinds := _kinds()
+	var cells: Dictionary = main.slice.level_cells()
+	var world: Vector3i = main.sim.world_size()
+	var band_luma := minf(luminance(kinds["rock band"].bg), luminance(kinds["dirt band"].bg))
+	var dark := 0.0
+	for kind in ["rock mass", "dirt mass", "rock floor", "dirt floor"]:
+		dark = maxf(dark, luminance(kinds[kind].bg))
+	var floor_at := (band_luma + dark) / 2.0
+	var walls := 0
 	var gaps := []
+	var reach := maxf(_cell_px(), main.slice.dwarf_min_px()) * 0.75
 	for z in world.z:
 		for x in world.x:
+			var i := z * world.x + x
 			var c := Vector2i(x, z)
-			if full[z * world.x + x] == 0 or ordered.has(c) or not _clear(c) or _under_disc(c):
+			var bg: Color = cells.bg[i]
+			if String.chr(cells.signs[i]) != "#" or luminance(bg) < band_luma - 0.001 or not _clear(c) or _near_dwarf(c, reach):
 				continue
-			var fill: Color = bg[z * world.x + x]
-			var line: Color = rock.edge if fill.is_equal_approx(rock.bg) or fill.b > fill.r else dirt.edge
-			var r := _cell_rect(c)
-			for d in [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]:
-				if not is_open.call(x + d.x, z + d.y):
-					continue
-				sides += 1
-				var missing := _side_gaps(image, r, d, band, line)
-				if missing > 0:
-					gaps.append("%s side %s: %d px" % [c, d, missing])
-			for d in [Vector2i(1, -1), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(-1, -1)]:
-				if not is_open.call(x + d.x, z + d.y) or is_open.call(x + d.x, z) or is_open.call(x, z + d.y):
-					continue
-				corners += 1
-				if not _corner_lit(image, r, d, band, line):
-					gaps.append("%s corner %s" % [c, d])
-	print("fort %s outline: %d sides and %d corners of walls facing open space, %.1f px a cell, gaps %s" % [
-		name, sides, corners, px, gaps])
-	if sides < 40 or not gaps.is_empty():
-		return kit.fail("fort shots: %s, the outline has %d gaps over %d sides (%s)" % [name, gaps.size(),
-			sides, gaps.slice(0, 8)])
-	return true
+			walls += 1
+			var low := 1.0
+			for p in _pixels(image, c):
+				low = minf(low, luminance(p))
+			if low < floor_at:
+				gaps.append("%s %.3f" % [c, low])
+	print("fort %s rings: %d indoor wall cells, every pixel over %.3f (band %.3f, floor or mass %.3f), gaps %s" % [
+		name, walls, floor_at, band_luma, dark, gaps.slice(0, 8)])
+	if walls < 40 or not gaps.is_empty():
+		_fail("%s, %d of %d wall cells broken (%s)" % [name, gaps.size(), walls, gaps.slice(0, 8)])
 
 
-## Whether a dwarf's disc may cover cell `c` on screen: within the square round a dwarf's cell
-## centre that his disc, or two sharing his cell side by side, reach (a disc of
-## TerrierSlice.disc_min_px at the least, which overflows small cells), or his cell.
-func _under_disc(c: Vector2i) -> bool:
-	var reach := maxf(_cell_px() * 0.5, TerrierSlice.disc_min_px().x)
+## Whether cell `c` lies within `reach` pixels (on screen, its rectangle) of a dwarf's cell centre.
+func _near_dwarf(c: Vector2i, reach: float) -> bool:
 	var r := _cell_rect(c)
 	for i in main.sim.dwarf_count():
 		var d: Vector3i = main.sim.dwarf_cell(i)
@@ -476,62 +492,66 @@ func _under_disc(c: Vector2i) -> bool:
 	return false
 
 
-## Every dwarf a blob of his own (see the top): his colour's largest patch near his cell FILL_MIN
-## pixels across or more both ways, and along each of RAYS rays from its centre a pixel of his dark
-## ring (RING_LUMA) within RING_REACH past the patch; fails on any dwarf without.
-func _blobs(image: Image, name: String) -> bool:
-	var reach := int(ceilf(TerrierSlice.disc_min_px().x * 2.0))
-	var stone: Color = named["stone (a number: how many, on a large enough cell; at a dwarf's side: carried)"].fg
+## The two dwarves sharing a cell, two smileys side by side (see the top).
+func _pair(image: Image, name: String) -> void:
+	var pair := []
+	for i in main.sim.dwarf_count():
+		for j in range(i + 1, main.sim.dwarf_count()):
+			if main.sim.dwarf_cell(i) == main.sim.dwarf_cell(j):
+				pair = [i, j]
+	if pair.is_empty():
+		_fail("%s, no two dwarves share a cell" % name)
+		return
+	var cell: Vector3i = main.sim.dwarf_cell(pair[0])
+	var at := kit.cell_on_screen(Vector3i(cell.x, LEVEL, cell.z))
+	var boxes := []
+	for i in pair:
+		var blob := _patch(image, at, _cell_px() * 1.2, main.slice.dwarf_color(i))
+		var box: Rect2i = blob.box
+		var round: float = float(mini(box.size.x, box.size.y)) / maxi(maxi(box.size.x, box.size.y), 1)
+		print("fort %s pair: dwarf %d at %s a blob %s px (%d pixels), round %.2f" % [name, i, cell, box, blob.n, round])
+		if mini(box.size.x, box.size.y) < PAIR_MIN or round < PAIR_ROUND:
+			_fail("%s, dwarf %d sharing %s is a blob %s px (at least %d px both ways, round %.1f)" % [name, i,
+				cell, box.size, PAIR_MIN, PAIR_ROUND])
+		boxes.append(box)
+	var overlap: float = float(boxes[0].intersection(boxes[1]).get_area()) / maxi(mini(boxes[0].get_area(), boxes[1].get_area()), 1)
+	print("fort %s pair: overlap %.2f of the smaller" % [name, overlap])
+	if overlap > PAIR_OVERLAP:
+		_fail("%s, the two dwarves sharing %s overlap by %.2f, over %.2f" % [name, cell, overlap, PAIR_OVERLAP])
+
+
+## On the smallest shots, every dwarf a blob of his own (see the top).
+func _blobs(image: Image, name: String) -> void:
 	var centres := []
 	for i in main.sim.dwarf_count():
 		var cell: Vector3i = main.sim.dwarf_cell(i)
 		var at := kit.cell_on_screen(Vector3i(cell.x, LEVEL, cell.z))
-		var blob := _patch(image, Vector2i(at.round()), reach, TerrierSlice.dwarf_color(i))
-		var size: Vector2i = blob.size
-		var centre: Vector2 = blob.centre
-		var rings := 0
-		var rays := 0
-		for k in RAYS:
-			var dir := Vector2.from_angle(TAU * k / RAYS)
-			var t := 0.0
-			while _in_patch(blob, centre + dir * t):
-				t += 0.5
-			var dark := false
-			var carried := false
-			var u := t
-			while u <= t + RING_REACH and not dark:
-				var q := Vector2i((centre + dir * u).floor())
-				var p := image.get_pixel(q.x, q.y)
-				dark = _luma(p) <= RING_LUMA
-				carried = carried or _is_line(p, stone)
-				u += 0.5
-			# The stone he carries sits on his ring's bottom right: those rays are left out.
-			if carried and not dark:
-				continue
-			rays += 1
-			rings += int(dark)
-		centres.append(centre)
-		print("fort %s dwarf %d at %s: a blob %s px across at %s, ringed on %d of %d rays (%d crossing what he carries)" % [
-			name, i, cell, size, centre.round(), rings, rays, RAYS - rays])
-		if mini(size.x, size.y) < FILL_MIN or rings < rays or rays < RAYS * 3 / 4:
-			return kit.fail("fort shots: %s, dwarf %d at %s is a blob %s px across ringed on %d of %d rays (at least %d px, all rays)" % [
-				name, i, cell, size, rings, rays, FILL_MIN])
+		var blob := _patch(image, at, main.slice.dwarf_min_px() * 1.5, main.slice.dwarf_color(i))
+		var box: Rect2i = blob.box
+		print("fort %s dwarf %d at %s: a blob %s px (%d pixels)" % [name, i, cell, box, blob.n])
+		if mini(box.size.x, box.size.y) < BLOB_MIN:
+			_fail("%s, dwarf %d at %s is a blob %s px, under %d px both ways" % [name, i, cell, box.size, BLOB_MIN])
+		centres.append(Vector2(box.get_center()))
 	for i in centres.size():
 		for j in range(i + 1, centres.size()):
-			if centres[i].distance_to(centres[j]) < FILL_MIN:
-				return kit.fail("fort shots: %s, dwarves %d and %d make one blob" % [name, i, j])
-	return true
+			var d: float = centres[i].distance_to(centres[j])
+			print("fort %s dwarves %d and %d: %.1f px apart" % [name, i, j, d])
+			if d < BLOB_APART:
+				_fail("%s, dwarves %d and %d make one blob (%.1f px apart)" % [name, i, j, d])
 
 
-## The largest 8-connected patch of `colour` (within 0.03 a channel) within `reach` pixels of `at`:
-## `{pixels: Dictionary of Vector2i, size: Vector2i (its box), centre: Vector2}`.
-func _patch(image: Image, at: Vector2i, reach: int, colour: Color) -> Dictionary:
+## The largest 8-connected patch of `colour`'s hue (HUE_NEAR, SAT_MIN, VALUE_MIN) within `reach`
+## pixels of `at`: `{n: its pixels, box: Rect2i}`.
+func _patch(image: Image, at: Vector2, reach: float, colour: Color) -> Dictionary:
 	var near := func(p: Color) -> bool:
-		return absf(p.r - colour.r) < 0.03 and absf(p.g - colour.g) < 0.03 and absf(p.b - colour.b) < 0.03
+		var dh := absf(p.h - colour.h) * 360.0
+		return minf(dh, 360.0 - dh) <= HUE_NEAR and p.s >= SAT_MIN and p.v >= VALUE_MIN
+	var lo := Vector2i((at - Vector2.ONE * reach).floor())
+	var hi := Vector2i((at + Vector2.ONE * reach).ceil())
 	var seen := {}
 	var best := {}
-	for y in range(at.y - reach, at.y + reach + 1):
-		for x in range(at.x - reach, at.x + reach + 1):
+	for y in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
 			var start := Vector2i(x, y)
 			if seen.has(start) or not near.call(image.get_pixel(x, y)):
 				continue
@@ -543,7 +563,7 @@ func _patch(image: Image, at: Vector2i, reach: int, colour: Color) -> Dictionary
 				for dy in [-1, 0, 1]:
 					for dx in [-1, 0, 1]:
 						var n := p + Vector2i(dx, dy)
-						if seen.has(n) or absi(n.x - at.x) > reach or absi(n.y - at.y) > reach:
+						if seen.has(n) or n.x < lo.x or n.y < lo.y or n.x > hi.x or n.y > hi.y:
 							continue
 						if near.call(image.get_pixel(n.x, n.y)):
 							seen[n] = true
@@ -552,73 +572,13 @@ func _patch(image: Image, at: Vector2i, reach: int, colour: Color) -> Dictionary
 			if patch.size() > best.size():
 				best = patch
 	if best.is_empty():
-		return {"pixels": {}, "size": Vector2i.ZERO, "centre": Vector2(at)}
-	var lo := Vector2i(1 << 20, 1 << 20)
-	var hi := -lo
-	var sum := Vector2.ZERO
+		return {"n": 0, "box": Rect2i(Vector2i(at), Vector2i.ZERO)}
+	var a := Vector2i(1 << 20, 1 << 20)
+	var b := -a
 	for p: Vector2i in best:
-		lo = lo.min(p)
-		hi = hi.max(p)
-		sum += Vector2(p) + Vector2(0.5, 0.5)
-	return {"pixels": best, "size": hi - lo + Vector2i.ONE, "centre": sum / best.size()}
-
-
-## Whether the pixel at `q` (screen, continuous) is in `blob`'s patch.
-func _in_patch(blob: Dictionary, q: Vector2) -> bool:
-	return blob.pixels.has(Vector2i(q.floor()))
-
-
-## A colour's brightness, Rec. 709 luma (0 to 1, on its sRGB values).
-func _luma(c: Color) -> float:
-	return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
-
-
-## The pixel rows (or columns) of the `band` pixels inside the wall `r` along its side `d`, from
-## the side inwards: those whose centres lie within `band` of the side.
-func _band(r: Rect2, d: Vector2i, band: int) -> Array:
-	var along := []
-	var across := []
-	if d.y != 0:
-		along = range(ceili(r.position.x + r.size.x * 0.2), floori(r.end.x - r.size.x * 0.2))
-		var first := ceili(r.position.y - 0.5) if d.y < 0 else floori(r.end.y - 0.5)
-		across = range(first, first + band) if d.y < 0 else range(first, first - band, -1)
-	else:
-		along = range(ceili(r.position.y + r.size.y * 0.2), floori(r.end.y - r.size.y * 0.2))
-		var first := ceili(r.position.x - 0.5) if d.x < 0 else floori(r.end.x - 0.5)
-		across = range(first, first + band) if d.x < 0 else range(first, first - band, -1)
-	return [along, across]
-
-
-## How many pixels along the middle 60 % of wall `r`'s side `d` have no pixel of `line` within
-## `band` of the side, inside the wall.
-func _side_gaps(image: Image, r: Rect2, d: Vector2i, band: int, line: Color) -> int:
-	var b := _band(r, d, band)
-	var missing := 0
-	for t in b[0]:
-		var lit := false
-		for u in b[1]:
-			var p := image.get_pixel(t, u) if d.y != 0 else image.get_pixel(u, t)
-			if _is_line(p, line):
-				lit = true
-				break
-		if not lit:
-			missing += 1
-	return missing
-
-
-## Whether a pixel of `line` lies in the `band` by `band` corner `d` of wall `r`.
-func _corner_lit(image: Image, r: Rect2, d: Vector2i, band: int, line: Color) -> bool:
-	var xs: Array = _band(r, Vector2i(d.x, 0), band)[1]
-	var ys: Array = _band(r, Vector2i(0, d.y), band)[1]
-	for y in ys:
-		for x in xs:
-			if _is_line(image.get_pixel(x, y), line):
-				return true
-	return false
-
-
-func _is_line(p: Color, line: Color) -> bool:
-	return absf(p.r - line.r) < 0.06 and absf(p.g - line.g) < 0.06 and absf(p.b - line.b) < 0.06
+		a = a.min(p)
+		b = b.max(p)
+	return {"n": best.size(), "box": Rect2i(a, b - a + Vector2i.ONE)}
 
 
 ## WCAG 2 contrast ratio of two sRGB colours (1 to 21).

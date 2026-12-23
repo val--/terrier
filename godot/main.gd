@@ -181,10 +181,9 @@ const XRay := preload("res://xray.gd")
 const GameSpeed := preload("res://game_speed.gd")
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := Color(0.08, 0.1, 0.13)
-## The map legend's samples (_draw_legend_sample): a light frame round each, so a dark one (the
-## solid ground's fill) reads on the dark panel; a wall's edge line this many pixels wide.
+## The map legend's samples (_build_map_legend): a light frame round each, so a dark one (the
+## solid ground's fill, the unknown's black) reads on the dark panel.
 const LEGEND_FRAME := Color(0.56, 0.59, 0.64)
-const LEGEND_LINE := 3.0
 
 ## One view per sim dwarf, by index. The first is `dwarf`: the camera follows him (F).
 var dwarves: Array[DwarfView] = []
@@ -1954,18 +1953,17 @@ func _build_map_legend() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		var glyph := Label.new()
-		glyph.text = "" if entry.disc else entry.glyph
+		glyph.text = entry.glyph
 		glyph.custom_minimum_size = Vector2(18, 18)
 		glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		glyph.add_theme_font_override("font", slice.font)
-		glyph.add_theme_font_size_override("font_size", roundi(15 * entry.size))
+		glyph.add_theme_font_override("font", slice.wall_font() if entry.bold else slice.font)
+		glyph.add_theme_font_size_override("font_size", 15)
 		glyph.add_theme_color_override("font_color", entry.fg)
 		var cell := StyleBoxFlat.new()
 		cell.bg_color = entry.bg
 		glyph.add_theme_stylebox_override("normal", cell)
-		glyph.clip_contents = true
-		glyph.draw.connect(_draw_legend_sample.bind(glyph, entry))
+		glyph.draw.connect(_frame_sample.bind(glyph))
 		var label := Label.new()
 		label.text = entry.name
 		label.add_theme_font_size_override("font_size", 13)
@@ -1975,35 +1973,9 @@ func _build_map_legend() -> void:
 	$HUD.add_child(map_legend)
 
 
-## What a legend sample shows over its fill and character (_build_map_legend): a wall's edge line
-## along its east side, as on a wall west of a room (LEGEND_LINE wide); a dwarf's disc in its colour
-## (TerrierSlice.draw_dwarf, the cell too small for his face, as on the map); the unknown's hatch; or
-## the stripes of the next levels, an order's on the left half, dug-out space's on the right
-## (TerrierSlice.pattern, pixel for pixel as the map draws them); then the light frame round it all.
-func _draw_legend_sample(glyph: Label, entry: Dictionary) -> void:
-	var size := glyph.size
-	if entry.edge != null:
-		glyph.draw_rect(Rect2(size.x - 1.0 - LEGEND_LINE, 1.0, LEGEND_LINE, size.y - 2.0), entry.edge)
-	if entry.disc:
-		TerrierSlice.draw_dwarf(glyph.get_canvas_item(), size / 2.0, size.y * 0.8, entry.fg, false)
-	if entry.hatch:
-		_draw_pattern(glyph, Rect2(Vector2.ZERO, size), TerrierSlice.pattern("unknown"))
-	if entry.hints:
-		var half := floorf(size.x / 2.0)
-		_draw_pattern(glyph, Rect2(0, 0, half, size.y), TerrierSlice.pattern("order"))
-		_draw_pattern(glyph, Rect2(half, 0, size.x - half, size.y), TerrierSlice.pattern("above rock"))
-	glyph.draw_rect(Rect2(Vector2(0.5, 0.5), size - Vector2.ONE), LEGEND_FRAME, false, 1.0)
-
-
-## A map pattern (TerrierSlice.pattern) over `rect` of `item`, one pixel at a time as the map's
-## shader lights them (the swatch's corner as the map's origin).
-func _draw_pattern(item: CanvasItem, rect: Rect2, pattern: Dictionary) -> void:
-	for y in int(rect.size.y):
-		for x in int(rect.size.x):
-			var at := Vector2(rect.position.x + x, rect.position.y + y)
-			var along: float = at.x - at.y if pattern.down else at.x + at.y
-			if fposmod(along - pattern.phase, pattern.period) < pattern.width:
-				item.draw_rect(Rect2(at, Vector2.ONE), pattern.color)
+## A legend sample's light frame (LEGEND_FRAME), over its fill and sign.
+func _frame_sample(glyph: Label) -> void:
+	glyph.draw_rect(Rect2(Vector2(0.5, 0.5), glyph.size - Vector2.ONE), LEGEND_FRAME, false, 1.0)
 
 
 ## The pause's marks, a state of the game, not a warning, nothing to click: the label (pause_mark),

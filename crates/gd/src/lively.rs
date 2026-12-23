@@ -51,11 +51,30 @@ const TILE_FADE: f32 = 3.0;
 const FADE_SHRINK: f32 = 0.3;
 
 // --- Sharing a cell -----------------------------------------------------------------------------
-/// Size lost at the smallest, when two dwarves overlap fully: each disc shrinks, both ways, so the
+/// Size lost at the smallest, when two dwarves overlap fully: each glyph shrinks, both ways, so the
 /// two pushed aside sit side by side, whole.
 const SHARE_SHRINK: f32 = 0.4;
-/// The side offset (map units) where the disc is smallest: `side_offsets`' full push.
+/// The side offset (map units) where the glyph is smallest: `side_offsets`' full push.
 const EDGE_FULL: f32 = 0.25 * CELL;
+
+/// A dwarf's size drawn aside by `side` (map units, `DwarfNow::side`) as he shares a cell: 1 alone,
+/// down to `1 - SHARE_SHRINK` at the full push. The plain look draws two in a cell at the least.
+pub fn share_size(side: [f32; 2]) -> f32 {
+    1.0 - SHARE_SHRINK * (length(side) / EDGE_FULL).min(1.0)
+}
+
+/// Where the plain look draws dwarf `k` of the `n` sharing one cell, (offset from the cell's
+/// centre in map units, size): alone in the middle, whole; two side by side across the cell as the
+/// lively look's full push draws them (`EDGE_FULL` aside, `share_size` at the full push), more in
+/// a row as wide, smaller each.
+pub fn shared_layout(n: usize, k: usize) -> ([f32; 2], f32) {
+    if n <= 1 {
+        return ([0.0, 0.0], 1.0);
+    }
+    let step = 2.0 * EDGE_FULL / (n - 1) as f32;
+    let size = (1.0 - SHARE_SHRINK) * 2.0 / n as f32;
+    ([(k as f32 - (n - 1) as f32 / 2.0) * step, 0.0], size)
+}
 
 // --- Chat -------------------------------------------------------------------------------------
 /// Lean towards the way he looks: slant (skew, radians: the top goes that way, for a look along
@@ -417,7 +436,7 @@ impl Lively {
             look.jolt += dt;
         }
         // Sharing a cell: smaller, the most where the push aside is full.
-        let k = 1.0 - SHARE_SHRINK * (length(now.side) / EDGE_FULL).min(1.0);
+        let k = share_size(now.side);
         (sx, sy) = (sx * k, sy * k);
 
         let target = if let Some(dir) = now.look {
