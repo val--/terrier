@@ -304,7 +304,9 @@ impl Sim {
             Kind::Join => {
                 let j = farther[self.free.below(farther.len())];
                 let goal = self.dwarves[j].pos;
-                if let Some(path) = self.walk_to(i, |p, _| side_by_side(p, goal).is_some()) {
+                if let Some(path) =
+                    self.walk_by(i, self.plain_routes, |p, _| side_by_side(p, goal).is_some())
+                {
                     let with = self.dwarves[j].id;
                     return Doing::Join { with, path };
                 }
@@ -388,8 +390,14 @@ impl Sim {
 
     /// A walk to a random cell near dwarf `i` that stays near the group: within `GROUP_RADIUS`
     /// of the nearest other dwarf (of the colony's start when he is the only one), or closer
-    /// to him than now.
+    /// to him than now. He climbs a whole block for it only when he can go nowhere without.
     fn wander_path(&mut self, i: usize) -> Option<VecDeque<Pos>> {
+        let level = (!self.plain_routes).then(|| self.wander_by(i, false));
+        level.flatten().or_else(|| self.wander_by(i, true))
+    }
+
+    /// `wander_path`, over whole-block climbs too with `climbs`.
+    fn wander_by(&mut self, i: usize, climbs: bool) -> Option<VecDeque<Pos>> {
         let at = self.dwarves[i].pos;
         let mut anchors: Vec<Pos> = (self.dwarves.iter())
             .filter(|d| d.id != self.dwarves[i].id)
@@ -401,7 +409,7 @@ impl Sim {
         let group = |p: Pos| anchors.iter().map(|&a| chebyshev(p, a)).min();
         let here = group(at);
         let taken = self.taken_cells();
-        let near = self.nearby(at, &taken);
+        let near = self.nearby(at, &taken, climbs);
         let fits: Vec<usize> = (1..near.cells.len())
             .filter(|&k| self.free_spot(near.cells[k], &taken, i))
             .filter(|&k| {
@@ -416,14 +424,26 @@ impl Sim {
         Some(near.path_to(k))
     }
 
-    /// A walk to the nearest free spot (`free_spot`) near dwarf `i` that passes `goal`.
+    /// A walk to the nearest free spot (`free_spot`) near dwarf `i` that passes `goal`, one he
+    /// gets to without a whole-block climb if there is one.
     pub(super) fn walk_to(
         &self,
         i: usize,
         goal: impl Fn(Pos, &World) -> bool,
     ) -> Option<VecDeque<Pos>> {
+        let level = (!self.plain_routes).then(|| self.walk_by(i, false, &goal));
+        level.flatten().or_else(|| self.walk_by(i, true, &goal))
+    }
+
+    /// `walk_to`, over whole-block climbs only with `climbs`.
+    fn walk_by(
+        &self,
+        i: usize,
+        climbs: bool,
+        goal: impl Fn(Pos, &World) -> bool,
+    ) -> Option<VecDeque<Pos>> {
         let taken = self.taken_cells();
-        let near = self.nearby(self.dwarves[i].pos, &taken);
+        let near = self.nearby(self.dwarves[i].pos, &taken, climbs);
         (1..near.cells.len())
             .find(|&k| self.free_spot(near.cells[k], &taken, i) && goal(near.cells[k], &self.world))
             .map(|k| near.path_to(k))
@@ -433,9 +453,10 @@ impl Sim {
     /// task changes (`taken`): its digger would hold his last hit for the walker, and a dwarf
     /// whose only way out of a pocket crosses one would step off it back into the pocket and try
     /// again, and again. A cell is lost only when every walk to it crosses one.
-    fn nearby(&self, at: Pos, taken: &Taken) -> Nearby {
-        Nearby::new(&self.world, at, self.free_move_cost(), |q| {
-            !taken.on_task(q)
+    /// Without `climbs`, no walk goes over a whole-block climb or drop.
+    fn nearby(&self, at: Pos, taken: &Taken, climbs: bool) -> Nearby {
+        Nearby::new(&self.world, at, self.free_move_cost(), |q, kind| {
+            (climbs || !kind.is_climb()) && !taken.on_task(q)
         })
     }
 
@@ -469,11 +490,11 @@ impl Taken {
     }
 }
 
-/// The cells at most `WANDER_STEPS` moves from `start` through cells `pass` accepts, breadth
+/// The cells at most `WANDER_STEPS` moves from `start` by the moves (to a cell, of a kind) `pass` accepts, breadth
 /// first in `moves` order, `start` first: the pathing's own moves, so never a drop or a climb it
 /// would not take, and never into unknown blocks (they are rock in the colony's world). The walk
 /// to each (`path_to`) is the cheapest by the move costs given among those of at most
-/// `WANDER_STEPS` moves through such cells.
+/// `WANDER_STEPS` such moves.
 struct Nearby {
     cells: Vec<Pos>,
     /// For each move of the walks, `WANDER_STEPS` rows of one entry per cell: in row `r`, the
@@ -490,7 +511,7 @@ impl Nearby {
         world: &World,
         start: Pos,
         cost: fn(MoveKind) -> u32,
-        pass: impl Fn(Pos) -> bool,
+        pass: impl Fn(Pos, MoveKind) -> bool,
     ) -> Self {
         const SIDE: usize = 2 * WANDER_STEPS as usize + 1;
         // Each cell's index in `cells` (they are fewer than SIDE^3 < STAY).
@@ -507,7 +528,7 @@ impl Nearby {
         let mut next = 0;
         while next < cells.len() {
             if depth[next] < WANDER_STEPS {
-                for (q, kind) in moves(world, cells[next]).filter(|&(q, _)| pass(q)) {
+                for (q, kind) in moves(world, cells[next]).filter(|&(q, kind)| pass(q, kind)) {
                     // A move changes each coordinate by one at most: q is in `seen`.
                     let slot = &mut seen[index(q)];
                     if *slot == STAY {

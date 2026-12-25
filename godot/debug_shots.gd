@@ -8,8 +8,8 @@ extends Node
 ## and the mountain (mountain.gd, 18-19), the marker and hits on a ramp (ramp_marker.gd,
 ## 25-26), walks over ramps and climbs (moves.gd, 20-23), follow mode (follow.gd, 27), the
 ## order tools carving a staircase and a tunnel (carve.gd, 28), then the level cut on them, with
-## a refused trap order and the 2D map on the same level (levels.gd, 29). The 3D view takes no
-## order: the scenarios give theirs on the map (kit.order_on_map).
+## a refused trap order and the 2D map on the same level (levels.gd, 29). The
+## scenarios give their orders on the map (kit.order_on_map); tools_3d.gd in the 3D view.
 ## Those scenarios film work with free time off (the dwarf stays where his work left him); last,
 ## a new game with 3 dwarves on free time, two of them chatting, close up in 3D face to face and
 ## side by side, then on the 2D map (free_time.gd, 30a, 30b, 30); then new games for one stopped
@@ -20,11 +20,11 @@ extends Node
 ## frames, and its cost with 50 dwarves (lively.gd, 32). Every map shot before it is in the plain
 ## look, comparable with the shots from before the lively look. Last the items (items.gd, 33 to
 ## 36): stones left by digs, a stockpile laid out, a stone hauled there and stacked. Last areas
-## ordered by dragging the dig tool on the map, and 4 dwarves digging them (area.gd, 37 to 39). Then the blink of what a dwarf has taken (blink.gd, 42). Last the map-first layout's
-## 3D inset (map_first.gd, 40). Last tree felling, logs hauled and stacked beside stones
+## ordered by dragging the dig tool on the map, and 4 dwarves digging them (area.gd, 37 to 39). Then the blink of what a dwarf has taken (blink.gd, 42). Then the game's layout, the
+## 3D view and its mini-map (layout.gd, 70). Last tree felling, logs hauled and stacked beside stones
 ## (felling.gd, 43 to 47). With `--lively-only`, only lively.gd; with `--items-only`, only
 ## items.gd; with `--felling-only`, only felling.gd; with `--area-only`, only area.gd; with `--blink-only`, only blink.gd; with
-## `--map-first-only`, only map_first.gd; with `--big-world-only`, only big_world.gd (41), for a
+## `--big-world-only`, only big_world.gd (41), for a
 ## world started larger with `--world`; with `--trees-only`, only trees.gd (48, trees several
 ## levels tall; in no other run); with `--outdoor-only`, only outdoor.gd (50, the level cut at
 ## the surface: trees whole, the ghost terrain; in no other run); with `--carry-ring-only`, only carry_ring.gd (51, the
@@ -33,22 +33,24 @@ extends Node
 ## carried; in no other run); with `--feet-only`, only feet.gd; with `--pace-only`, only pace.gd
 ## (57, a hurried walk beside an amble; in no other run); with `--ladder-only`, only ladder.gd (58
 ## to 61, ladders given with the ladder tool, dug and climbed; in no other run); with
-## `--drag-guard-only`, only drag_guard.gd (64, a drag under way dropped by Tab, V, a level change,
-## a tool change or a release over the HUD, and no drag in the 3D view; in no other run); with
+## `--drag-guard-only`, only drag_guard.gd (64, a drag under way dropped by L, a level change,
+## a tool change or a release over the HUD, the mini-map too; in no other run); with
 ## `--sealed-room-only`, only sealed_room.gd (66, a room drawn before its entrance waits, a click
 ## that would trap once in reach refused, the room cancelled and drawn again, then dug once the
 ## entrance is ordered; in no other run); with `--toolbar-only`, only toolbar.gd (67, the tool bar
-## in each view, its tip, its greyed 3D state and the way back to the map; in no other run); with
-## `--layout-only`, only layout.gd (70, the map-first layout's default screen, its journal and the
-## one zoom of the map and the 3D view; in no other run); with `--pause-only`, only pause.gd (71,
+## in each view, its tip, its greyed state over the whole world; in no other run); with
+## `--blocked-only`, only blocked.gd (80, what an area order leaves out; in no other run); with
+## `--tools-3d-only`, only tools_3d.gd (74, every tool used in the 3D view; in no other run); with
+## `--layout-only`, only layout.gd; with `--pause-only`, only pause.gd (71,
 ## the pause: what it freezes, orders given while paused, its mark; in no other run); with
-## `--underground-only`, only underground.gd (72, an underground level in the default screen,
+## `--underground-only`, only underground.gd (72, an underground level on the map alone,
 ## with hidden caverns and without) then fort.gd (73, the fort of the player's screenshot; in no
 ## other run). Every
 ## scenario but needs.gd runs with needs off (`set_needs`: no
 ## food, nobody eats or sleeps), the world it was made for, and with hidden caverns (main.gd starts
-## the shots so; underground.gd turns them off for its second half). Every scenario before map_first.gd
-## runs in the old layout (main.gd starts the shots there).
+## the shots so; underground.gd turns them off for its second half). The shots start without
+## the mini-map (main.gd `minimap_on`), as most measure the screen; layout.gd `open` gives the game's layout,
+## and `main.set_view_2d` the map full screen (Tab).
 ## Before all of them, on the untouched world, the readability of the level cut (readability.gd,
 ## 00). With `--unknown-shots=<dir>`, only the hidden underground review shots (unknown.gd).
 ## Shared helpers are in shots/kit.gd.
@@ -107,7 +109,7 @@ func _run() -> void:
 		scenarios.append(load("res://shots/items.gd"))  # a new game: stones
 		scenarios.append(load("res://shots/area.gd"))  # 4 dwarves on a dragged area
 		scenarios.append(load("res://shots/blink.gd"))  # 2 dwarves: what they took blinks
-		scenarios.append(load("res://shots/map_first.gd"))  # a new game: the map-first layout
+		scenarios.append(load("res://shots/layout.gd"))  # a new game: the game's layout
 		scenarios.append(load("res://shots/felling.gd"))  # a new game: trees felled, last (props go)
 	if "--lively-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/lively.gd")]
@@ -117,8 +119,6 @@ func _run() -> void:
 		scenarios = [load("res://shots/felling.gd")]
 	if "--area-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/area.gd")]
-	if "--map-first-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/map_first.gd")]
 	if "--big-world-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/big_world.gd")]
 	if "--blink-only" in OS.get_cmdline_user_args():
@@ -143,6 +143,10 @@ func _run() -> void:
 		scenarios = [load("res://shots/sealed_room.gd")]
 	if "--toolbar-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/toolbar.gd")]
+	if "--blocked-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/blocked.gd")]
+	if "--tools-3d-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/tools_3d.gd")]
 	if "--layout-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/layout.gd")]
 	if "--pause-only" in OS.get_cmdline_user_args():

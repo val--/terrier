@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::trap::{changes, do_orders, joined_after, stays_joined, undo_orders, world_after};
 use super::{DigJob, DigStage, DwarfId, Event, Idle, Job, OrderId, Sim, TickReport};
-use crate::path::{MoveKind, PathSearch, Reach, move_between};
+use crate::path::{MoveKind, PathSearch, Reach, STEP_TICKS, move_between};
 use crate::world::{Block, Dir, HORIZONTAL, ObjectKind, Pos, World};
 
 /// What an order does to its target block. Every kind is dug with the pickaxe from a cell a dwarf
@@ -883,7 +883,8 @@ impl Sim {
     /// means nobody can do it now. The task's blocks are checked again (the world may have
     /// changed since it was ordered). A spot on a block a task changes is not free: he would
     /// stand on it while it is dug. Nor is one another dwarf holds (`stops`): he takes the
-    /// nearest of the others, and only when there is none, one held by dwarves with no job who
+    /// nearest of the others (to dig sideways, rather one level with the block than over it:
+    /// `FROM_ABOVE_COST`), and only when there is none, one held by dwarves with no job who
     /// would make room for him (`would_make_room`) before he gets there (not the cell he stands
     /// in); a spot a worker holds, the task waits for or goes to another dwarf. With `stuck`
     /// (nobody works on any task: no free spot is left to dig from) and no free spot in his
@@ -955,9 +956,16 @@ impl Sim {
         if planning.traps(&others, target, kind, reaches) {
             return Err(DigError::WouldTrap);
         }
+        // What each spot's height adds to its way, over the least: with no choice, nothing.
+        let height = |q: &Pos| match kind {
+            OrderKind::Dig if !self.plain_routes && q.y > target.y => FROM_ABOVE_COST,
+            _ => 0,
+        };
+        let least = spots.iter().map(height).min().unwrap_or(0);
+        let spots: Vec<(Pos, u32)> = spots.iter().map(|q| (*q, height(q) - least)).collect();
         (planning
             .path
-            .find_by(&self.world, at, &spots, self.work_move_cost()))
+            .find_best(&self.world, at, &spots, self.work_move_cost()))
         .ok_or(DigError::Unreachable)
     }
 
@@ -992,6 +1000,10 @@ impl Sim {
     /// x + z by one and y by at most one) and ignores detours; only the pair taken pays for a
     /// path.
     ///
+    /// A block to dig sideways that can only be worked from the ground over it now (`faced`) counts as
+    /// `FROM_ABOVE_CELLS` farther, so the digging starts from an area's open side; and while someone
+    /// digs into its area, it waits for him to come to it, unless it is more urgent (`Roofs`).
+    ///
     /// A dwarf on free time counts as idle, and taking a task ends it (and his partner's chat).
     /// Those left idle once every task has been offered are offered a haul (`haul`): digging
     /// first, then hauling, then free time.
@@ -1000,6 +1012,28 @@ impl Sim {
             .filter(|&i| self.dwarves[i].job.is_none() && self.dwarves[i].step.is_none())
             .collect();
         self.assign_among(idle, report);
+    }
+
+    /// Whether a dwarf can get to a cell on the level of block `target`, or under it, to dig it from.
+    fn faced(&self, target: Pos, reaches: &[Reach]) -> bool {
+        let gets_to = |q: Pos| reaches.iter().any(|r| r.contains(q));
+        (HORIZONTAL.into_iter()).any(|(dx, dz)| {
+            [0, -1]
+                .into_iter()
+                .any(|dy| gets_to(target.offset(dx, dy, dz)))
+        }) || (self.world.is_ladder(target.down()) && gets_to(target.down()))
+    }
+
+    /// The free tasks left for the digging to come to them (`assign`): dug now, it would be from above.
+    pub fn waiting_for_digging(&self) -> BTreeSet<OrderId> {
+        let free: Vec<Task> = (self.tasks.iter())
+            .filter(|t| self.reserved_by(t.id).is_none())
+            .copied()
+            .collect();
+        let roofs = Roofs::new(self, &free, &self.reaches());
+        (free.iter().filter(|t| roofs.waits(t)))
+            .map(|t| t.id)
+            .collect()
     }
 
     /// `assign` over the dwarves `idle` only, all without a job or a move under way: a walk on
@@ -1019,6 +1053,7 @@ impl Sim {
             .collect();
         let mut reaches = (!free.is_empty()).then(|| self.take_reaches());
         let mut candidates: Vec<(u32, usize, Task)> = Vec::new();
+        let mut offered = Vec::new();
         for task in free {
             // Beside no region (an order waiting for the digging to reach it), a task whose
             // blocks still allow it is out of every dwarf's reach (`plan`): no pair for it. That
@@ -1030,12 +1065,21 @@ impl Sim {
             {
                 continue;
             }
+            offered.push(task);
             for &i in &idle {
                 candidates.push((manhattan(self.dwarves[i].pos, task.target), i, task));
             }
         }
-        candidates
-            .sort_unstable_by_key(|&(distance, i, task)| (task.priority, distance, task.id, i));
+        let mut roofs = Roofs::new(self, &offered, reaches.as_deref().unwrap_or_default());
+        candidates.retain(|(_, _, task)| !roofs.waits(task));
+        candidates.sort_unstable_by_key(|&(distance, i, task)| {
+            let bent = if roofs.above.contains(&task.id) {
+                FROM_ABOVE_CELLS
+            } else {
+                0
+            };
+            (task.priority, distance + bent, task.id, i)
+        });
         let mut planning = None;
         let mut busy = vec![false; self.dwarves.len()];
         let mut settled = BTreeSet::new();
@@ -1047,12 +1091,16 @@ impl Sim {
                 if busy[i] || settled.contains(&task.id) {
                     continue;
                 }
+                if roofs.waits(&task) {
+                    continue;
+                }
                 let reaches = reaches.as_deref().expect("taken with the free tasks");
                 let planning = planning.get_or_insert_with(|| Planning::new(self));
                 match self.plan(i, task.target, task.kind, reaches, planning, stuck) {
                     Ok(path) => {
                         busy[i] = true;
                         settled.insert(task.id);
+                        roofs.dug_into(&task);
                         self.end_free_time(i);
                         let dwarf = &mut self.dwarves[i];
                         report.events.push(Event::OrderStarted {
@@ -1360,6 +1408,80 @@ fn check_nothing_on(world: &World, target: Pos) -> Result<(), DigError> {
     }
     Ok(())
 }
+
+/// The blocks to dig sideways that can only be dug from above now, and the areas (orders side by side on
+/// one level) someone digs into from their own level, which come to them (`Sim::assign`).
+struct Roofs {
+    above: BTreeSet<OrderId>,
+    /// Per block, one block that stands for its area. Empty when `above` is.
+    areas: BTreeMap<Pos, Pos>,
+    /// Per area dug into, the most urgent of the tasks at work there.
+    opening: BTreeMap<Pos, Priority>,
+}
+
+impl Roofs {
+    fn new(sim: &Sim, free: &[Task], reaches: &[Reach]) -> Self {
+        let above: BTreeSet<OrderId> = (free.iter())
+            .filter(|t| !sim.plain_routes && t.kind == OrderKind::Dig)
+            .filter(|t| !sim.faced(t.target, reaches))
+            .map(|t| t.id)
+            .collect();
+        let mut roofs = Self {
+            above,
+            areas: BTreeMap::new(),
+            opening: BTreeMap::new(),
+        };
+        if roofs.above.is_empty() {
+            return roofs;
+        }
+        let digs: BTreeSet<Pos> = (sim.tasks.iter())
+            .filter(|t| t.kind == OrderKind::Dig)
+            .map(|t| t.target)
+            .collect();
+        for &first in &digs {
+            let mut open = vec![first];
+            while let Some(p) = open.pop() {
+                if digs.contains(&p) && !roofs.areas.contains_key(&p) {
+                    roofs.areas.insert(p, first);
+                    open.extend(HORIZONTAL.map(|(dx, dz)| p.offset(dx, 0, dz)));
+                }
+            }
+        }
+        for job in (sim.dwarves.iter()).filter_map(|d| d.job.as_ref().and_then(Job::dig)) {
+            let task = sim.tasks.iter().find(|t| t.id == job.order);
+            if let Some(task) = task.filter(|t| sim.faced(t.target, reaches)) {
+                roofs.dug_into(task);
+            }
+        }
+        roofs
+    }
+
+    /// `task` is worked on.
+    fn dug_into(&mut self, task: &Task) {
+        if task.kind != OrderKind::Dig || self.above.contains(&task.id) {
+            return;
+        }
+        if let Some(&area) = self.areas.get(&task.target) {
+            let first = self.opening.entry(area).or_insert(task.priority);
+            *first = task.priority.min(*first);
+        }
+    }
+
+    /// Whether `task` is left for the digging to come to it: not when it is more urgent.
+    fn waits(&self, task: &Task) -> bool {
+        self.above.contains(&task.id)
+            && (self.areas.get(&task.target))
+                .and_then(|area| self.opening.get(area))
+                .is_some_and(|&first| first <= task.priority)
+    }
+}
+
+/// What digging a block sideways (`OrderKind::Dig`) from the ground over it, bent to his feet, adds to
+/// the way there (`MoveKind::cost`): 32 flat steps, more than a climb down. So he climbs down into the gallery, or walks round
+/// to the hill's foot, and digs it standing before it, unless that is much farther or cannot be.
+const FROM_ABOVE_COST: u32 = 32 * STEP_TICKS;
+/// The same in cells, where tasks are ordered by their distance (`Sim::assign`).
+const FROM_ABOVE_CELLS: u32 = 16;
 
 /// Cells a dwarf can dig `target` from: horizontally next to it, with the target at
 /// floor level, foot level or head level; or the ladder block under it (over his head).

@@ -9,7 +9,7 @@ extends Node3D
 ## frames while the sim keeps ticking in real time), a small camera shake, chips in the block's
 ## colours flying from the struck face, squash and stretch on the dwarf, and on the block a
 ## flash, a slight bulge and cracks that spread as hits land. When the block breaks: the same,
-## stronger, with more chips, a dust puff and a fading "pop" of the block. On the 2D map: a flash
+## stronger, with more chips and a dust puff. On the 2D map: a flash
 ## of the cell, stronger and growing on a break; in the map's lively look also sparks, a jolt of
 ## the dwarf and on a break a dust puff (TerrierSlice.dig_ack).
 ##
@@ -24,7 +24,7 @@ const HITSTOP_CATCHUP := 0.35
 
 # --- Camera shake ---------------------------------------------------------------------------------
 ## Peak offset in pixels of a 720 px tall view (the same on screen at any zoom) and seconds to
-## settle back to exactly zero. Only when the struck face is on screen.
+## settle back to exactly zero. Only when the struck face is on screen and its dig in view (`_in_view`).
 const SHAKE_HIT_PX := 2.0
 const SHAKE_HIT_TIME := 0.16
 const SHAKE_BREAK_PX := 5.0
@@ -79,9 +79,6 @@ const WINDUP_STRETCH := 0.04
 const FLASH_HIT := 0.55  # flash strength on a hit (0 to 1)
 const FLASH_TIME := 0.12
 const BULGE := 0.06  # the block's overlay (1.04 m) grows by this at the flash peak
-const POP_FLASH := 0.75  # on the break, the block's ghost flashes, grows to POP_SCALE and fades
-const POP_SCALE := 1.5
-const POP_TIME := 0.2
 
 # --- 2D map ---------------------------------------------------------------------------------------
 const MAP_FLASH_HIT := 0.5  # cell flash opacity and seconds on a hit
@@ -115,6 +112,7 @@ var sim: TerrierSim
 var dwarf: DwarfView
 var camera: Camera3D
 var slice: TerrierSlice
+var world: TerrierView
 ## Camera shake multiplier, one of SHAKE_STEPS.
 var shake_scale: float = SHAKE_STEPS[0]
 ## False: this dwarf's hits leave the camera alone (one DigFeel drives it).
@@ -131,7 +129,6 @@ var _block := Vector3i.ZERO
 var _block_dug := false  # the overlay shows cracks on _block (it is being dug)
 var _damage := 0.0
 var _flash_t := INF
-var _pop_t := INF
 var _chips: Array[Particle] = []
 var _dust: Array[Particle] = []
 var _chip_mesh: MultiMeshInstance3D
@@ -267,10 +264,13 @@ func on_impact(e: Dictionary) -> void:
 			face = centre
 		elif is_zero_approx(n.dot(rise)):  # a side: the triangle's centroid
 			face += rise / 6.0 - Vector3.UP / 6.0
+	if not tree:  # trees stand whole
+		face.y = world.drawn_height(face.y)
+		centre.y = world.drawn_height(centre.y)
 	_freeze_left = maxf(_freeze_left, HITSTOP_BREAK if broke else HITSTOP_HIT)
 	_squash_t = 0.0
 	_squash_amp = SQUASH_BREAK if broke else SQUASH_HIT
-	if shakes_camera and camera.is_position_in_frustum(face):
+	if shakes_camera and _in_view(target) and camera.is_position_in_frustum(face):
 		_start_shake(SHAKE_BREAK_PX if broke else SHAKE_HIT_PX, SHAKE_BREAK_TIME if broke else SHAKE_HIT_TIME)
 	var count := CHIPS_BREAK if broke else CHIPS_HIT
 	var size_scale := CHIP_BREAK_SCALE if broke else 1.0
@@ -287,16 +287,13 @@ func on_impact(e: Dictionary) -> void:
 	_block = target
 	if tree:
 		_block_dug = false
-		_pop_t = INF
 	elif broke:
 		_spawn_dust(centre - Vector3.UP * (0.2 if _block_rise != Vector3i.ZERO else 0.0), e.color)
 		_block_dug = false
-		_pop_t = 0.0
 	else:
 		_block_dug = true
 		_damage = float(e.hit) / e.hits_needed
 		_flash_t = 0.0
-		_pop_t = INF
 	_draw_all()  # this frame already ran _process: show the impact now
 
 
@@ -308,7 +305,6 @@ func _process(delta: float) -> void:
 	dwarf.clip_lag = maxf(0.0, dwarf.clip_lag + frozen - visual * HITSTOP_CATCHUP)
 	_squash_t += visual
 	_flash_t += visual
-	_pop_t += visual
 	_shake_t += GameSpeed.real(delta)  # through the hit-stop and a pause: the camera's time
 	_map_flash_t += delta
 	if _block_dug and sim.dwarf_activity(dwarf.index) != "digging":
@@ -316,6 +312,14 @@ func _process(delta: float) -> void:
 	_step_chips(visual)
 	_step_dust(visual)
 	_draw_all()
+
+
+## Whether the dig of `target` is in view: with the level cut, on the shown level (the block's or the
+## digger's); in the whole world, not under the ground.
+func _in_view(target: Vector3i) -> bool:
+	if world.level_mode():
+		return sim.view_level() in [target.y, sim.dwarf_cell(dwarf.index).y]
+	return not world.is_buried(dwarf.position)
 
 
 func _start_shake(px: float, time: float) -> void:
@@ -426,6 +430,8 @@ func _step_dust(dt: float) -> void:
 
 ## Pushes the current state to the nodes and the dwarf.
 func _draw_all() -> void:
+	# With the level cut, what a dig above it throws is cut away with its block.
+	visible = not world.level_mode() or _block.y <= sim.view_level()
 	_draw_chips()
 	_draw_dust()
 	_draw_block()
@@ -464,11 +470,7 @@ func _draw_block() -> void:
 	var scale := 1.0
 	var flash := 0.0
 	var damage := 0.0
-	if _pop_t < POP_TIME:
-		var k := _pop_t / POP_TIME
-		scale = lerpf(1.0, POP_SCALE, 1.0 - pow(1.0 - k, 3.0))
-		flash = POP_FLASH * (1.0 - k)
-	elif _block_dug:
+	if _block_dug:
 		flash = FLASH_HIT * clampf(1.0 - _flash_t / FLASH_TIME, 0.0, 1.0)
 		scale = 1.0 + BULGE * flash / FLASH_HIT
 		damage = _damage
@@ -480,6 +482,11 @@ func _draw_block() -> void:
 	_overlay.rotation.y = atan2(_block_rise.z, -_block_rise.x)  # the wedge's -X high side to the rise
 	_overlay.position = Vector3(_block) + Vector3.ONE * 0.5
 	_overlay.scale = Vector3.ONE * scale
+	# A block of a low level: as low as it is drawn, its foot where it was.
+	var tall: float = world.drawn_height(_block.y + 1.0) - _block.y
+	if tall < 0.99:
+		_overlay.scale.y = maxf(tall, 0.001) * scale
+		_overlay.position.y = _block.y + 0.5 * tall
 	_overlay_material.set_shader_parameter("flash", flash)
 	_overlay_material.set_shader_parameter("damage", damage)
 	_overlay_material.set_shader_parameter("seed", Vector3(_block) * 1.37)

@@ -3,9 +3,11 @@
 //! chunk meshes and ray picking) and `TerrierSlice` (view2d.rs, a one-level map). GDScript
 //! gets coarse data only (events per frame, dwarf poses, picking results), never per-block calls.
 
+mod blocked;
 mod bridge;
 mod cut_style;
 mod dig_check;
+mod grass;
 mod hit;
 mod lively;
 mod mesher;
@@ -15,6 +17,7 @@ mod tiles;
 mod tool;
 mod view2d;
 mod view3d;
+mod walls;
 
 use godot::prelude::*;
 use terrier_sim::{Dir, Pos, World};
@@ -66,6 +69,40 @@ fn pick_dict(bridge: &mut TerrierSim, block: Pos, extra: &[(&str, Variant)]) -> 
         d.set(&k.to_variant(), v);
     }
     d
+}
+
+/// What pointing at `cell` (x, z) of the shown level gives, on the map (`TerrierSlice.pick`) and in
+/// the 3D view cut at the level (`TerrierView.pick_level`): the tools do the same in both.
+fn pick_cell(bridge: &mut TerrierSim, cell: Vector2i) -> VarDictionary {
+    let level = bridge.view_level();
+    let Some(block) = slice::seen_block(bridge.sim().world(), level, cell.x, cell.y) else {
+        return dict(&[("hit", false.to_variant())]);
+    };
+    let column = (cell.x, cell.y);
+    let off_order = {
+        let (sim, world) = (bridge.sim(), bridge.sim().world());
+        let in_column = |p: Pos| (p.x, p.z) == column;
+        let shown: Vec<(i32, i32)> = (sim.designations())
+            .filter(|&(p, _)| in_column(p) && slice::shown_order(world, level, p))
+            .map(|(p, _)| (p.x, p.z))
+            .collect();
+        let tasks = (sim.tasks().iter())
+            .filter(|t| in_column(t.target))
+            .map(|t| (t.target, t.kind));
+        (slice::off_level_orders(level, tasks, &shown).get(&column))
+            .map_or_else(String::new, |&(offset, kind)| {
+                slice::off_level_text(offset, kind)
+            })
+    };
+    pick_dict(
+        bridge,
+        block,
+        &[
+            ("cell", cell.to_variant()),
+            ("depth", (level - block.y).to_variant()),
+            ("off_order", off_order.to_variant()),
+        ],
+    )
 }
 
 fn to_v3i(p: Pos) -> Vector3i {

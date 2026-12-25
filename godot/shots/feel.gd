@@ -72,10 +72,10 @@ func run() -> bool:
 ## The 2D map's acknowledgment: the hit before the break and the break of a block on the dwarf's
 ## level, one burst at 30 frames per game second.
 func _feel_map_shots() -> bool:
-	kit.key(KEY_TAB)
+	main.set_view_2d(not main.view_2d)
 	await kit.seconds(0.3)
 	if not main.view_2d:
-		return kit.fail("feel shots: Tab did not switch to the 2D map")
+		return kit.fail("feel shots: the map alone is not shown")
 	var cs: float = main.slice.cell_size()
 	var dwarf_cell: Vector3i = main.sim.dwarf_cell(0)
 	main.sim.set_view_level(dwarf_cell.y)
@@ -118,7 +118,7 @@ func _feel_map_shots() -> bool:
 	Engine.time_scale = 1.0
 	if not ok:
 		return false
-	kit.key(KEY_TAB)
+	main.set_view_2d(not main.view_2d)
 	await kit.seconds(0.3)
 	return true
 

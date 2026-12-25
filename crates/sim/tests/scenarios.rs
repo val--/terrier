@@ -964,7 +964,8 @@ impl Watch {
         }
     }
 
-    /// Work first: a free task a free dwarf can reach does not wait.
+    /// Work first: a free task a free dwarf can reach does not wait, but for a block the digging
+    /// comes to (`Sim::waiting_for_digging`).
     fn work_first(&mut self, sim: &Sim) {
         let now = sim.tick_count();
         let free_dwarves = sim.dwarves().iter().any(|d| work_of(d).is_none());
@@ -976,7 +977,12 @@ impl Watch {
             return;
         }
         self.waiting.retain(|o, _| open.iter().any(|t| t.id == *o));
+        let coming = sim.waiting_for_digging();
         for t in open {
+            if coming.contains(&t.id) {
+                self.waiting.insert(t.id, Wait::Open(now));
+                continue;
+            }
             let wait = *self.waiting.entry(t.id).or_insert(Wait::Open(now));
             let (Wait::Open(since) | Wait::Reachable(since) | Wait::Later(since)) = wait;
             if now

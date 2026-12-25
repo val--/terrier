@@ -1,5 +1,5 @@
 extends RefCounted
-## Shots 42a to 42f, the blink of a target a dwarf has taken, before map_first.gd
+## Shots 42a to 42f, the blink of a target a dwarf has taken, before layout.gd
 ## (`--blink-only` runs it alone), on a new game of the seed-42 world with two dwarves, free time
 ## off. A room ordered into the mountain's west face (area.gd's FACE: only its face is in reach), on the map, the
 ## dwarves caught walking to the blocks they took, time stopped: the blink in the plain look on

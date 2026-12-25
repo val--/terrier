@@ -35,10 +35,11 @@ pub const PLAIN_RAMP_DOWN_TICKS: u32 = 6;
 /// A one-block climb: reach, pull up, knee on the edge, stand (2 s), and the hop down (1.2 s).
 pub const CLIMB_UP_TICKS: u32 = 20;
 pub const CLIMB_DOWN_TICKS: u32 = 12;
-/// What a whole-block climb or drop costs the path search on top of its duration: four flat
-/// steps. A dwarf walks round one, by flat ground or a ramp, when that is at most about four
-/// cells longer, and climbs when it is the only way (`MoveKind::cost`).
-pub const CLIMB_PENALTY: u32 = 4 * STEP_TICKS;
+/// What a whole-block climb or drop costs the path search on top of its duration: sixteen
+/// flat steps. A dwarf walks round one, by flat ground or a ramp, when that is at most about
+/// sixteen cells longer, and climbs when the way round is a long one or there is none
+/// (`MoveKind::cost`).
+pub const CLIMB_PENALTY: u32 = 16 * STEP_TICKS;
 
 /// How fast a dwarf takes a step, chosen as it starts (`Sim` decides it from why he walks and
 /// how he is). Only a flat step depends on it.
@@ -264,10 +265,23 @@ impl PathSearch {
         goals: &[Pos],
         cost: fn(MoveKind) -> u32,
     ) -> Option<Vec<Pos>> {
+        let goals: Vec<(Pos, u32)> = goals.iter().map(|&g| (g, 0)).collect();
+        self.find_best(world, start, &goals, cost)
+    }
+
+    /// `find_by`, to the goal whose way costs the least with what ending there costs added (each
+    /// goal's own).
+    pub fn find_best(
+        &mut self,
+        world: &World,
+        start: Pos,
+        goals: &[(Pos, u32)],
+        cost: fn(MoveKind) -> u32,
+    ) -> Option<Vec<Pos>> {
         if goals.is_empty() || !world.in_bounds(start) {
             return None;
         }
-        if goals.contains(&start) {
+        if goals.contains(&(start, 0)) {
             return Some(Vec::new());
         }
         let size = world.size();
@@ -291,11 +305,11 @@ impl PathSearch {
         let heuristic = |p: Pos| {
             goals
                 .iter()
-                .map(|g| {
+                .map(|(g, end)| {
                     // Each move changes x+z by at most one and y by at most one, and costs at
                     // least `cheapest`: admissible.
                     let horizontal = (g.x - p.x).abs() + (g.z - p.z).abs();
-                    horizontal.max((g.y - p.y).abs()) as u32 * cheapest
+                    horizontal.max((g.y - p.y).abs()) as u32 * cheapest + end
                 })
                 .min()
                 .expect("goals is not empty")
@@ -320,13 +334,22 @@ impl PathSearch {
             0u32,
             index(start) as u32,
             start,
+            false,
         )));
 
-        while let Some(Reverse((_, g, _, p))) = open.pop() {
+        while let Some(Reverse((_, g, _, p, ends))) = open.pop() {
             if g > cost_to(self, index(p)) {
                 continue;
             }
-            if goals.contains(&p) {
+            // Ending at a goal that costs something is one more step: other ways may be cheaper.
+            let end = goals.iter().find(|goal| goal.0 == p).map(|goal| goal.1);
+            if let (Some(end @ 1..), false) = (end, ends) {
+                open.push(Reverse((g + end, g, index(p) as u32, p, true)));
+            }
+            if ends || end == Some(0) {
+                if p == start {
+                    return Some(Vec::new());
+                }
                 let mut path = vec![p];
                 let mut i = index(p);
                 while self.came_from[i] != u32::MAX && self.came_from[i] as usize != index(start) {
@@ -341,7 +364,7 @@ impl PathSearch {
                 let ni = index(n);
                 if ng < cost_to(self, ni) {
                     set(self, ni, ng, index(p) as u32);
-                    open.push(Reverse((ng + heuristic(n), ng, ni as u32, n)));
+                    open.push(Reverse((ng + heuristic(n), ng, ni as u32, n, false)));
                 }
             }
         }

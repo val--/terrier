@@ -64,36 +64,35 @@ Known issue: on a fresh checkout (no `godot/.godot/`), the first `--import` fini
 then segfaults inside Godot while exiting (exit code 134). It also happens with an empty project
 holding only `terrier.gdextension`. Run the import a second time: it exits cleanly.
 
-The game opens in the map-first layout, a prototype (see "Map first (prototype)" below).
-Controls: Tab switches between the 3D view and the 2D map at any time; the world, the dwarf
+The game opens on the 3D view, cut at the dwarves' level, with a mini-map top right (see "Layout"
+below). Controls: Tab puts the ASCII map full screen in place of the 3D view, and back; the world, the dwarf
 and the orders are the same and the sim keeps ticking. Space pauses the game and resumes it (see
 "Pause" below): the world stands still, the views, the camera and the orders do not. Orders are
-given on the map only: left click there gives the current tool's order (the highlight is yellow
+given in the 3D view or on the full-screen map (see "Tools in 3D"): left click there gives the current tool's order (the highlight is yellow
 when it is possible, red with a message when refused); with Dig, Dig down, Fell and Cancel a drag
 gives it over a rectangle.
-The full-screen 3D view is for looking (camera, level, cut): a click there gives no order and
-says "Orders are given on the map (Tab)", and the tool bar stays, greyed, under the line "3D view
-is look-only: press a tool key (1-8) or click a tool to go back to the map"; a tool key or a
-click on a tool there goes back to the map with that tool. A dig marker over a ramp is a wedge.
-The digit keys pick the map's tool, a key being the tool's place on the tool bar, bottom left
+The 3D view takes them while its level cut is on; over the whole world (L) a
+click gives no order and says so, and the tool bar is greyed until a tool is picked, which cuts at
+the level again. A dig marker over a ramp is a wedge.
+The digit keys pick the tool, a key being the tool's place on the tool bar, bottom left
 (see "Tool bar"): 1 dig (the default), 2 dig down, 3 ramp down, 4 ramp up (see "Levels and the
 order tools"), 5 ladder: click a cell, PgDn / PgUp to its depth, click (below), 6 fell trees, 7
 stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 cancel: click or drag over
 orders to take them off (below); R turns
-the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat; in the map-first layout one zoom for the map and the 3D view, see "Map first"), WASD / arrows or middle /
+the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off), F6 the map's look
 (lively or plain) and F7 its scanlines (see "Lively map"), F8 the ghost terrain over the 3D level
-cut outdoors (see "Levels and the order tools"). In 3D, Q / E rotate the camera by 90° and F follows the first dwarf (the view glides after him;
+cut outdoors (see "Levels and the order tools"). In 3D, Q / E rotate the camera by 90°, C changes its angle, X lowers or raises the level's walls (see "Tools in 3D") and F follows the first dwarf (the view glides after him;
 panning stops it, rotating and zooming do not). The view opens at zoom 24 (`camera_rig.gd`
 `ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
 map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
-views (on the map E / Q too; in 3D they rotate). Letter keys are read by position, named here
-after US QWERTY (on AZERTY: ZQSD pan, A / E rotate or change level, the tool keys are
+views. Letter keys are read by position, named here
+after US QWERTY (on AZERTY: ZQSD pan, A / E rotate, the tool keys are
 & é " ' ( - è _ …), and the on-screen help
-shows the labels of the active layout. Clicks and hover do not go through the help text. In
-the map-first split, where the map part has room for two lines, the help shows the main keys
-and "H: all keys"; H toggles the whole help there (`main.gd` `HELP_SPLIT`, `help_full`). L's
+shows the labels of the active layout. Clicks and hover do not go through the help text. It shows
+the main keys and "H: all keys"; H toggles the whole help (`main.gd` `HELP`, `HELP_ALL`, `HELP_MAP`,
+`help_full`). L's
 message ("Level 5 (L: whole world)") follows a level change while it shows.
 
 In 3D a ramp is shaded dark at its low end and light at its high end, on its slope and on its
@@ -110,7 +109,7 @@ The 2D map shows one level as a Dwarf Fortress-style character map: what a dwarf
 that height sees, one character a cell in DejaVu Sans Mono (`godot/fonts/`, with its licence).
 It is the level the 3D cut shows too (one value, `TerrierSim.view_level`); it starts on the
 dwarf's starting level and is shown top left with what the cursor is over. A legend lists the
-signs while the map is shown (see "Map first"); K hides it and shows it again.
+signs: K shows it and hides it again.
 
 | Sign | Meaning |
 |---|---|
@@ -176,9 +175,8 @@ unknown's black and the lower ground's near-black alike. It has no legend row.
   shows its sign on the orange on every level from its base up (its `♣`, then its `○`). A felled
   tree goes from every level at once (the terrain is repainted). Shots: `--trees-only`
   (`shots/trees.gd`, `48*.png`).
-- While the map is shown, 3D rendering is off (`Viewport.disable_3d`) and chunk meshes are not
-  rebuilt; changes made meanwhile are rebuilt when you switch back (unless the map-first inset
-  shows the 3D world, below). The terrain (blocks, trees,
+- While the map is shown full screen, 3D rendering is off (`Viewport.disable_3d`) and chunk meshes are not
+  rebuilt; changes made meanwhile are rebuilt when you switch back. The terrain (blocks, trees,
   boulders) is one canvas item, repainted only when the level or a block changes; orders, items,
   dwarves and the hover are drawn over it each frame
   (`cargo test --release -p terrier-gd map_paint_timing -- --ignored --nocapture`, see
@@ -191,97 +189,48 @@ unknown's black and the lower ground's near-black alike. It has no legend row.
   run-to-run spread (plain about 0.46 to 0.65 ms, lively 0.67 to 0.76 ms, median, before and
   after alike). The 3D view's order markers do not pulse. Shots: `--blink-only` (`shots/blink.gd`).
 
-### Map first (prototype)
+### Layout
 
-A prototype for the player to try, not the final interface: play on the map only, with the 3D
-view beside it to look at. The map takes every tool; the 3D view shows the same place, in one of
-three states, V going from one to the next:
+One layout: the 3D view full screen, and over it, top right, the mini-map (`godot/minimap.gd`). Tab puts
+the ASCII map full screen in place of the 3D view, without the mini-map, and Tab again brings the 3D view
+back; both keep the place looked at and the level. The game opens on the 3D view, on the first dwarf.
 
-- split (the start): the map on the left (60 % of the width), the right column split between the
-  3D view on top (75 % of its height) and the journal under it, thin lines between them; nothing
-  covers anything else (`main.gd` `SPLIT_RIGHT`, `SPLIT_3D`). At 1280 x 720 the map is 768 x 720,
-  the 3D view 512 x 540 and the journal 512 x 180 (6 lines). The old split (the map in the left
-  half, the 3D view the right half, full height) showed at the start zoom 2491 map cells and
-  about 4740 m² of ground in 3D; this one 2990 cells and 2967 m², the 3D view at 0.93 times the
-  map's scale (`shots/layout.gd` prints it);
-- hidden: the map alone;
-- small inset: the map fills the screen, the 3D view a third of its width in the top right
-  corner (`INSET_SMALL_WIDTH`).
-
-Tab: the full-screen 3D view, to look only (camera, level, level cut; it takes no order); Tab
-again: back to the map in the state it was in. The shots and benches still start in the old
-layout (Tab between two full-screen views, no 3D beside the map; `map_first` off in
-`godot/main.gd`).
-
-- The 3D view shows the map's level (the 3D level cut is turned on at it; PgUp / PgDn on the map
-  move both) and looks at the centre of what the map shows, gliding after it when the map pans.
-  Its turn is its own. The zoom is one (`main.gd` `_link_zoom`): the 3D view's pixels a metre are
-  always `_zoom_link()` (0.93) times the map's pixels a cell, the factor at which, in the split,
-  the 3D view and the map show the same area of ground (the 3D view's ground is its area stretched
-  by 1 / sin 35.3° along the view). Both zoom about their shared centre. On the map the wheel or
-  + / - (over the map or over the 3D view) zoom the map by its steps (1.15, 0.6 to 10) and the 3D
-  view follows across all of it: the rig's limits are the map's in the 3D view shown (at 1280 x
-  720, 7.2 to 120 m tall in the split, 3.2 to 54 m in the small inset, 9.7 to 161 m full screen;
-  before, 8 to 100 m everywhere, which stopped the split's 3D view below map zoom 0.72 and above
-  9.0 and the small inset's above 4.0); in the full-screen 3D view its wheel zooms it and the map
-  follows, both stopping at the map's limits. Past 100 m the camera moves back and its far plane
-  out with the view (`camera_rig.gd` `set_zoom`), so nothing near the view's lower edge is cut.
-  Cost of the widest views (`--big-world-only`, which prints it; xvfb, llvmpipe, debug build, load
-  average 5 to 10, 23 Dec 2026, one run each): on a 128 world none (the whole world fits, sky
-  around it: 132 ms a frame at 161 m against 180 and 154 ms at 100 m before and after); on a 256
-  world the full-screen 3D view 348 ms at 161 m against 313 and 265 ms at 100 m, the split 211 ms
-  with its 3D view at 120 m against 176 ms at 100 m: about 1.2 times, under software rendering,
-  for the laptop to confirm. V and Tab keep the scale: the full-screen 3D view opens at the
-  pixels a metre the 3D view had beside the map. In the old layout (shots, benches) the two zooms
-  stay apart.
-- The map's hover box and drag preview (dig area, stockpile) show in 3D too; orders, dwarves,
-  stones and stockpiles are the same 3D scene.
-- The 3D view takes no order and shows no hover. With the pointer over it: the wheel or + / -
-  zoom both views, Q / E turn it, a middle or right drag pans it and the map follows. A map drag
-  released over it is dropped.
-- In the split the map's view is its left part: the map camera shows its centre there (its
-  `offset`, `map_camera.gd` `set_view_shift`), so zoom, pan, hover, picking and drags work on that
-  part as on a full screen, and the lively look is told that part (`TerrierSlice.view_rect`): chat
-  signs stay inside it, the scanlines and vignette cover it. At the start, the map keeps the first
-  dwarf inside the map's part of the screen (`main.gd` `_map_rect`).
-- Where the HUD goes (`main.gd` `_layout_hud`, every frame, so a window resize keeps it right),
-  all of it inside the map's part of the screen but the split's journal: the help top left,
-  wrapped clear of the small inset, a key and what it does never broken across two lines
-  (`_whole_groups`); the level line under it, then the F3 readout; while paused the "Paused" label
-  on the level line's row at the window's centre (see "Pause"); the tool bar bottom left (greyed
-  in the full-screen 3D view, its line above it); the message bottom centre, moved right of the
-  tool bar where it would come within 12 px of it and there is room (`MESSAGE_ROOM`);
-  the journal docked under the 3D view in the split, elsewhere a box of its last 6 lines bottom
-  right, lifted above the tool bar and the room its tip or line takes when there is no room
-  beside it; the legend bottom left above the tool bar. The legend is off at the start, in every
-  state (K shows and hides it, whatever V does), and left out while it would cover another part
-  (the F3 readout: K then says there is no room); at 1280 x 720 it fits in the split and on the
-  map alone. The shots (`shots/map_first.gd`, `shots/layout.gd`) fail when two parts overlap or
-  one covers the 3D view.
+- The mini-map shows the level (named in its corner) as the character map, north up, centred on the
+  point the 3D view looks at. Its outline is the ground the 3D view shows on that level, the arrow on
+  it the way up the screen, so a turn of the camera (Q / E) reads on it. It is 28 % of the window
+  wide, three quarters as tall (`WIDTH`, `ASPECT`), at 8 pixels a cell at the start.
+- A click on it moves the 3D view there, a drag goes on moving it; the wheel over it zooms it alone.
+  It takes no order, and an order's drag released over it is dropped. The hover, a drag, the orders
+  and the ladder tool's preview of the 3D view show on it.
+- There is one `TerrierSlice`: the mini-map draws it in a `SubViewport` of its own, the full-screen
+  map in the window (`main.gd` `_apply_view` moves it). The full-screen map has its own zoom (0.6 to
+  10, `map_camera.gd`), the 3D view its own (8 to 160 m tall, `camera_rig.gd`).
+- Where the HUD goes (`main.gd` `_layout_hud`, every frame, so a window resize keeps it right): the
+  help top left, wrapped clear of the mini-map, a key and what it does never broken across two lines
+  (`_whole_groups`); the level line under it, then the gauge and right of it the F3 readout; while
+  paused the "Paused" label on the level line's row at the window's centre (see "Pause"); the tool
+  bar bottom left; the message bottom centre, moved right of the tool bar where it would come within
+  12 px of it and there is room (`MESSAGE_ROOM`); the journal bottom right, lifted above the tool bar
+  when there is no room beside it; the legend (K, off at the start) right of the gauge, left out while
+  it would cover another part (K then says there is no room).
 - The journal (`journal.gd`) tells the colony's events, newest at the foot: discoveries, orders
-  given or cancelled on the map (a click, a drag, a ladder: "Dig ordered on 12 blocks",
-  "Cancelled 1 order"), orders the sim dropped (a ladder stopped in one line for the whole
-  ladder), a full stockpile, needs, chats. The bottom
+  given or cancelled ("Dig ordered on 12 blocks", "Cancelled 1 order"), orders the sim dropped (a
+  ladder stopped in one line for the whole ladder), a full stockpile, needs, chats. The bottom
   message keeps what is about the key or click just made: a refusal ("Can't dig: …"), a drag's or
   the ladder's readout, a setting, a hint; an order given clears it, the journal saying what came
-  of it. Docked in the split it keeps the last 200 lines, scrolls (a scroll bar when they do not
-  fit) and stays on the newest unless the player scrolled up; the wheel over it scrolls it and
-  zooms nothing, and the map is not hovered or ordered through it. Elsewhere it is the box of
-  its last 6 lines, the pointer passing through it. A line told again right after itself is not
-  added: the line counts it ("Dig ordered ×7"); only lines one after the other merge. No game time
-  on the lines: the game shows no clock or day yet (a day, `DAY_TICKS`, only measures needs and
-  food).
-- The 3D view is a `SubViewport` sharing the main scene's 3D world, with its own camera copied from
-  the rig's just before each draw (`main.gd`, `map_first`); the 3D tool and picking code is
-  unchanged and reached only through Tab. Cost: `--bench-layout` under "Performance" (measured with
-  the large inset this split replaced; not measured again).
-- The shots run at the window's size: 1280 x 720 by default; for the player's 1846 x 1160,
+  of it. It is a box of its last 6 lines, the pointer passing through it. A line told again right
+  after itself is not added: the line counts it ("Dig ordered ×7"); only lines one after the other
+  merge. No game time on the lines: the game shows no clock or day yet (a day, `DAY_TICKS`, only
+  measures needs and food).
+- The shots and benches start without the mini-map, on the whole world, as most measure the screen
+  (`minimap_on`); `shots/layout.gd` `open` gives the game's layout. They run at the window's size:
+  1280 x 720 by default; for the player's 1846 x 1160,
   `XVFB_SCREEN=1846x1160x24 tools/xvfb-godot --path godot --resolution 1846x1160 -- --shots=<dir>
-  --map-first-only` (the virtual screen must be as large, or the pointer is held inside it).
+  --layout-only` (the virtual screen must be as large, or the pointer is held inside it).
 
 ### Tool bar
 
-Bottom left of the map's part of the screen (`godot/tool_bar.gd`, placed by `main.gd`
+Bottom left (`godot/tool_bar.gd`, placed by `main.gd`
 `_layout_hud`): one cell per tool, left to right in the order of `Tool::ALL` in
 `crates/gd/src/tool.rs`, the one table of tools (`TerrierSim.tool_info` gives each one's id,
 name, verb, group, ramp and drag), in groups split by a thin line: Dig, Dig down | Ramp down,
@@ -298,21 +247,62 @@ fireman pole (next) goes after Ladder, and the keys after it shift by one; its i
   at the bar's end (the bar keeps its width whichever is selected). A hovered cell is outlined
   and a tip above it gives its key, name and use ("4  Ramp up: click (R turns the ramp)").
   The backing is the HUD's opaque panel: the map's glyphs do not show through.
-- In the full-screen 3D view (Tab) the bar stays, greyed, the selected cell outlined in gold, under
-  the line "3D view is look-only: press a tool key (1-8) or click a tool to go back to the map";
-  over a cell that line names it instead ("3 Ramp down: click to go back to the map with this
-  tool"), no tip covering it. A tool key or a click on a cell there goes back to the map with that
-  tool; orders are still given only on the map. In the split the bar is the map part's, active.
-- At 1280 x 720 the bar is 511 by 44 px, from x 12 (the map's left edge plus 12), its bottom 64
-  px above the window's: inside the split's 768 px map part with a margin.
-- Shots: `--toolbar-only` (`shots/toolbar.gd`, `67*.png`, in no other run): on the map, Dig
+- In the 3D view cut at the level the bar works as on the map. Over the whole world (L)
+  it is greyed, the selected cell outlined in gold, under the line "Whole world, to look only: press
+  a tool key (1-8) or click a tool to cut at the level"; over a cell that line names it instead, no
+  tip covering it. A tool key or a click on a cell there cuts at the level, with that tool.
+- At 1280 x 720 the bar is 511 by 44 px, from x 12, its bottom 64
+  px above the window's.
+- Shots: `--toolbar-only` (`shots/toolbar.gd`, `67*.png`, in no other run): on the full-screen map, Dig
   (`67a`, failing unless the backing over the map is the panel's colour), Fell picked by its key
-  (`67b`), the tip over Ramp up (`67c`); the split (`67d`, failing unless the bar ends 12 px or
-  more inside the map part); the 3D view, greyed with its line (`67e`) and over Ramp down (`67f`);
-  Ladder's key there and a click on Cancel's cell, each back on the map with that tool (`67g`,
-  `67h`); a sheet of the bar with each tool selected by its key (`67i_bar_each_tool_sheet.png`).
-  Each fails when two parts of the HUD overlap (`map_first.gd` `_shot`, which checks the bar, its
+  (`67b`), the tip over Ramp up (`67c`); the 3D view, the bar active (`67e`),
+  its tip over Ramp down (`67f`) and Ladder's key (`67g`); the whole world, greyed with its line
+  (`67h`), and a click on Cancel's cell there; a sheet of the bar with each tool selected by its key (`67i_bar_each_tool_sheet.png`).
+  Each fails when two parts of the HUD overlap (`layout.gd` `hud_shot`, which checks the bar, its
   line and its tip too).
+
+### Tools in 3D
+
+In the 3D view cut at the level, every tool works as on the map: the pointer gives a
+cell of the shown level (`TerrierView.pick_level`), and hover, click, drag, R, the ladder's
+PgDn / PgUp and the refusals are the map's own code on that cell (`pick_cell` in `lib.rs`).
+
+- What the pointer gives (`slice::pointed_column`): a wall by its cut top; a floor or a ramp by
+  itself; the side of a wall by the open cell at its foot, never the wall. Seen tilted, the near
+  wall hides the floor of a one-cell corridor and the far wall's side fills its opening: pointing
+  there gives the corridor. Open space the colony does not know gives the rock it looks like.
+- Four angles, C going from one to the next (`camera_rig.gd` `ANGLES`): 35° over the ground (true isometric), 45° (the default, `main.gd` `START_ANGLE`), 60°, and from above. From above
+  the grid is turned as on the map, north up, so a rectangle of cells is one on screen; Q / E turn it
+  by quarters as at the others. The angle glides and never changes on its own.
+- Low walls, X lowering the level's walls and raising them back to full height, the default (`TerrierView.set_low_walls`,
+  `walls.rs`): the whole shown level, walls, hills and slopes alike, is drawn at 0.3 of its height
+  (`walls::LOW_WALL`), so it hides little of the floors behind. Nothing is meshed again: the cut's shaders
+  squash it (`view3d.rs` `SQUASH`), and what stands on it or points at it goes by the same rule
+  (`walls::Cut`: `drawn_height`, `real_height` and the ray's `raycast`). Ladders of the level and
+  trees stand whole, so does a dwarf. (Cut low round the dug cells only, before, the level had two
+  heights, and steps between them.) An order on the shown level is a slab on its block's top
+  (`main.gd` `_fit_under_cut`), and a drag's rectangle lies on the same tops. The floor of a one-cell corridor in sight, measured by `shots/tools_3d.gd`:
+
+  | Angle | Full walls | Low walls |
+  |---|---|---|
+  | 35° | 0 % | 80 % |
+  | 45° | 20 % | 80 % |
+  | 60° | 60 % | 80 % |
+  | from above | 100 % | 100 % |
+
+- The angle and the walls last chosen are kept for the next game (`main.gd` `VIEW_FILE`). The shots
+  and benches start at 35° with full walls, as they were made.
+- The felling tool gives the tree the pointer meets, by its trunk or its crown
+  (`slice::pointed_tree`).
+- A drag follows the pointer at the height its rectangle is drawn at (`pick_level_at`), so its
+  corner stays under the pointer over walls and lower ground.
+- The line under the level says what is pointed at, as the map's level line does. A press stops the
+  follow mode, so the view stays where the order is given.
+- Shots: `--tools-3d-only` (`shots/tools_3d.gd`, `74*.png`, in no other run): at the four
+  angles (`75*.png`) and from the four turns of the camera the cells in sight give what the map gives,
+  then each tool is used by real clicks and
+  drags, a ladder and a corridor dug underground. The cells and the corridor are checked again with
+  low walls (`77*.png`).
 
 ### Pause
 
@@ -328,23 +318,20 @@ two compose is written once, at the top of `game_speed.gd`. The sim is untouched
   resume it all goes on from there: a paused frame adds no game time, so there is nothing to
   catch up, and the next dig hit is the next one.
 - What belongs to the player goes on, on real time (`GameSpeed.real`): panning, zoom, levels,
-  V and Tab, the 3D view's turn and its gliding after the map, hover and its readouts, tools,
+  Tab, the 3D view's turn, the mini-map, hover and its readouts, tools,
   orders given or cancelled (they show at once: the map's cells and signs, the 3D markers, the
   journal; the ladder tool's answer is asked again on each order, `main.gd` `_orders_stamp`), the
   journal, the legend, the help, the F3 readout. The bottom message keeps fading, the refused
   flash ends and a camera shake under way settles (`dig_feel.gd`), on real time too; dwarves take
   the orders on resume.
-- The marks, while paused, in every view (the split, the map alone, the small inset, the
-  full-screen 3D view; `main.gd` `_build_pause_mark`, `_layout_hud`): a thin gold edge around the
-  map's part of the screen and around the 3D view, and a "Paused" label in gold with "Space to
+- The marks, while paused, in both views (`main.gd` `_build_pause_mark`, `_layout_hud`): a thin gold
+  edge around the window, and a "Paused" label in gold with "Space to
   resume", on the HUD's dark panel as the help and the level line are (no border: nothing to
   click). The label is at the window's top centre, under the help, on the level line's row (the
-  level line wraps before it): the help spans the top of every view, so it sits at the same x in
-  all four, its height following the help's (67 px down in the split and the full-screen 3D view,
-  93 on the map alone, 171 beside the small inset at 1280 x 720). The help names the key in every
+  level line wraps before it), its height following the help's. The help names the key in every
   view.
-- Shots: `--underground-only` (`shots/underground.gd`, `72*.png`, in no other run): the default
-  screen (map, 3D view, journal) on a small fort dug by 4 dwarves on the seed-42 world, a ladder
+- Shots: `--underground-only` (`shots/underground.gd`, `72*.png`, in no other run): the
+  full-screen map on a small fort dug by 4 dwarves on the seed-42 world, a ladder
   from the meadow (level 7) to level 4, a room at its foot, a corridor east into the rock under
   the cliff and a room there, stones on its floor and one dig pending; once with hidden caverns
   (`72a` level 4, `72c` zoomed out, `72e` the meadow's level), once without, as a game starts
@@ -413,11 +400,10 @@ two compose is written once, at the top of `game_speed.gd`. The sim is untouched
   games given the same orders at one tick, one paused for them, one with time stopped by the
   shots: the same save text (`TerrierSim.save_text`) 600 ticks on. A tree falling (`71c`) and a
   chat with its sign (`71d`), paused and resumed. A camera shake under way when Space pauses
-  (`71j`): fails unless both cameras are back at no offset within 0.6 real seconds, the frame then
-  the unshaken one. The marks in the four views (`71e` to `71h`), failing unless the label is at
-  the same place in each, under the help and centred, the edges on the map's part and the 3D view,
-  and the toast in three of them clear of the label and of the tool bar; none while running
-  (`71i`); each shot fails when two parts of the HUD overlap.
+  (`71j`): fails unless the camera is back at no offset within 0.6 real seconds, the frame then
+  the unshaken one. The marks, without and with a toast (`71e`, `71f`), failing unless the label is at
+  the top centre under the help, the gold edge around the window and the toast clear of both the label and
+  the tool bar; running, none (`71g`); each shot fails when two parts of the HUD overlap.
 
 ### Lively map
 
@@ -508,14 +494,18 @@ follows the dwarf; changing it by hand turns follow off.
   sees who chops under it and what lies there. The check takes a dwarf's head and the crown's
   axis from where crowns start (half the tree's height) to its middle: a fir's low tier
   overhangs a dwarf beside its trunk while its middle is far above him.
-- The cut is at `l + 0.999` (`mesher::CUT_HEIGHT`): the walls stand full height, as tall as the
+- The cut is at `l + 0.999` (`mesher::CUT_HEIGHT`), drawn lower with low walls (X, see
+  "Tools in 3D"); what follows is with full walls, as tall as the
   dwarves (just under 1: at exactly 1 the caps fought with the cut blocks' own tops). From the
   isometric camera a wall hides the floor behind it (all of a one-wide tunnel's floor); what it
   hides of a dwarf (his ground ring too), a stone or an order marker's top shows through it as a
   hatched silhouette, a dwarf in his map colour (`xray.gd`, `xray.gdshader`: a second pass drawn
-  only where the object is hidden, never over a dwarf or a stone that shows). The same goes for
-  any terrain in the whole world (a dwarf in a tunnel shows through the mountain); in level mode
-  what is under the level's floor stays hidden. The floor itself does not show through. The
+  only where the object is hidden, never over a dwarf or a stone that shows). In the whole world a
+  tree, a slope or a cliff in front is seen through the same way, but not the ground over a dwarf, a stone or an order
+  (`slice::buried`, from `TerrierView.roofs`): a digger levels down, drawn over the grass, read as
+  standing on it, and trees thinned for him; the journal and the level cut tell of him. In level mode
+  what is under the level's floor stays hidden, a dwarf with all he holds by where his feet are
+  (and a pickaxe swung up through a low wall's top is not drawn that long: `dwarf_view.gd` `_keep_under_cut`). The floor itself does not show through. The
   level's own ramps are not cut: their low end is on the level's floor and they lead up out of
   it, so they stand whole, up to the level above, uncapped (the chunk meshes flag a ramp's faces
   in UV.y and the cut shader keeps those of the shown level; where a cut cube beside the ramp hid
@@ -530,31 +520,68 @@ follows the dwarf; changing it by hand turns follow off.
 The cut's look (`crates/gd/src/cut_style.rs`; the whole world, L off, and the 2D map are as they
 are):
 
-- dark caps and a contour: every cap in one cool dark grey "inside the rock" colour
-  (`cut_style::CAP`, sRGB 0.155, 0.16, 0.175, the same for every material, so no cap reads as
-  grass; a first near black-brown made deep levels, mostly cap, look like mud), and a white
+- neighbouring greens, the hills the deeper: the grass of the floors is a little paler and greyer
+  (`cut_style::MEADOW`), the level's own slopes softer than their own green (`HILL`; at its full hue
+  they caught the eye before the dwarves and the orders), a hill's top (a grass block with
+  nothing over it, `mesher::is_turf`) a little deeper than the floors (`CAP_TURF`), its tile lines as faint as the floors', bordered by a
+  dark green line (`TURF_EDGE`), with the contour only along what is dug in it. All one green, before, floors,
+  slopes, tops and trees ran together; dark tops on pale floors, after, were too hard on the eye. Brown means ground goes on above: with every cap brown, a
+  low hill read as a field of soil or a pit. Trees are a little greyer too (`tree.gdshaderinc`)
+  and the sun's shadows lighter (`main.gd` `CUT_SHADOW`).
+- the grass drifts between two close greens, a warmer and a cooler, in broad patches (`cut_style::TINTS`,
+  `TINT_PATCHES`; the floors, the slopes and the hills' tops alike), in hue and hardly in brightness: brightness
+  tells the hollows.
+- tile lines: hardly any on the meadow (7 % darker, `cut_style::MEADOW_GRID`), 16 % on the other floors and the hills'
+  tops, and 30 % more on every ground round the pointer, fading out over 5 blocks (`POINTER_GRID`, `POINTER_REACH`,
+  `TerrierView.set_pointer`; not over the HUD), so the cells count where one aims and the country stays calm.
+- tufts of grass (`crates/gd/src/grass.rs`): a few low blades on about one meadow cell in seven, in
+  patches, a little greener and darker than the ground, and now and then a pale flower. They give the
+  scale and show the ground nobody touched. On the floors only (not on the hills cut by the level), fixed by the place,
+  part of no rule. A tuft goes with its block; it does not show in a cell with an order, a stockpile or
+  an item on the ground's top (`TerrierView::update_mown`), nor from so far that a cell is under 14 px. One
+  mesh a chunk, built with it, casting no shadow; hidden in the whole world.
+- dark caps and a contour: every other cap in a dark tint of its material, brown for earth (under grass
+  too, so no cap reads as grass), grey for rock (`cut_style::cap_color`), under faint tile lines
+  (30 % darker, `cut_style::CAP_GRID`), so the mass reads as solid ground whose cells can be counted
+  before digging; one near-black for every material, before, read as a pit. The two are as bright as
+  that one was: the floors stand out as much (`shots/readability.gd`). And a white
   contour (0.1 block wide, about 2 px) on each cap along every side that borders open space at
   the level, plus a square in a room's inner corner. A cube beside a ramp rising along it gets
   it only along the ramp's lower `CUT_HEIGHT` (where its slope is under the cut); none towards a
-  ramp's high end. The
+  ramp's high end, nor along a hill's slope (a grass ramp not cut in between two blocks,
+  beside earth: `Layer::is_hillside`; rock over a slope keeps it), where it broke into dashes. The
   contour is part of the cap mesh, lifted 0.003 over the caps (`mesher::RIM_LIFT`), so caps stay
-  one draw call. Their material is the chunks' plain one receiving no shadow: nothing above the
+  one draw call. Their material (`view3d.rs` `CAP_SHADER`) is the chunks' plain one with the tile
+  lines and receiving no shadow: nothing above the
   cut is left to cast one, and the caps' own shadow banded them across the screen at a shadow
   split.
 - the floor grid, the depth steps and the depth badges below.
 
+Under its turf a grass block is earth, in the whole world too: its sides are brown (dirt's colour)
+with a green edge along the top (`mesher::TURF`, 0.15 block; none where a block lies on it), so a
+corridor dug in a hill reads as dug. A ramp's sides, and what shows of a block's side beside a ramp,
+stay green: brown there spotted every slope. On grass they are as bright as the turf, evenly
+(`mesher::FLANK`): darkened, the sides of slopes going down away from the camera read as holes.
+
 The floor grid and depth steps are in the chunks' cut shader (`view3d.rs` `CUT_SHADER`, level
-mode only): faint tile lines (16 % darker, about 2 px, from the world position) on the tops of
+mode only): faint tile lines (above; about 2 px, from the world position) on the tops of
 the blocks at and under the level's floor, and under that floor a fade by steps, so one, two and
-three or more levels down read apart: 70, 50 and 34 % of the perceived brightness, the deepest
+three or more levels down read apart: 78, 60 and 45 % of the perceived brightness, the deepest
 step also cooled (less red and green), walls going from step to step (`cut_style::depth_factor`
 and its constants, which the shader gets as uniforms). It only ever darkens: every factor is at
 most 1, and the specular reflection fades with it (left alone, the sky's reflection lifted the
 darkened floors into a pale haze, which is why the first version's fade, which also greyed the
-colours, read lighter than the floor). Boulders fade with the floor they stand on: an
-overlay material multiplying what is drawn by the same factor (`main.gd` `_apply_cut`; the dwarf
-does not, his model is left alone). Trees fade in their shader by height, as terrain does, each
-part as deep as it is (`tree.gdshader`, the factors from `TerrierView.depth_fade_color`). Each hollow (open cells side by side whose bottom is under
+colours, read lighter than the floor). Ground under the open sky where nobody dug takes one clear step, 89 %
+and a little cooler, so a hollow of the meadow shows, then hardly fades: 86 and 84 %
+(`cut_style::OPEN_STEPS`, `OPEN_COOL`). Before, from a few levels up, the whole country
+was as dark as the bottom of a shaft. A column is dug once its ground is lower than when the game
+began (`TerrierSim` `grounds`, the green of `TerrierView.roofs`); its hole, and what lies under any ground, keep the full steps.
+Boulders, dwarves, what they carry and items fade as the ground they are on (`TerrierView.fade_at`),
+dwarves and items never under 62 % (`figure_fade_at`; at the deepest step they were black shapes):
+an overlay material multiplying what is drawn (`main.gd` `_fade_overlay`, `dwarf_view.gd` `_darken`), the
+items by their instances' colours (`_refresh_items`). A dwarf's ring does not, so he is found at
+once. Trees fade in their shader by height, as open ground does, each
+part as deep as it is (`tree.gdshader`, the factors from `TerrierView.open_fade_color`). Each hollow (open cells side by side whose bottom is under
 the level's floor) at least three levels deep, counted from the level, gets one depth badge,
 `↓3`, over its deepest cell nearest the middle of its deepest cells (`mesher::deep_openings`):
 white on a dark backing, drawn over everything. One and two levels down read by the fade's steps
@@ -624,10 +651,19 @@ the ground at its foot) that block lies a row or more aside, and a drag along a 
 rectangle two rows wide (`_drag_end` in `main.gd`). A wall that steps back (a concave corner)
 still gives a wider rectangle when the drag follows it: a rectangle cannot follow it.
 
+What an area order leaves out because something stands on it (a tree, a boulder, a ramp or a ladder,
+`crates/gd/src/blocked.rs`) is marked, as the level cut often hides the thing itself: while dragging, a red tile
+with its icon on the block (`main.gd` `_show_blocked`; a red cell with its sign on the map), and the readout
+says "8 blocks to dig, 1 under a tree"; the order's message says why, "Dig ordered on 8 of 9 blocks: a tree
+stands on 1", and the marks stay 4 s (`BLOCKED_TIME`), or until the level changes or another drag starts. A
+click refused for the same reason marks its block too. Blocks already dug or ordered are not marked. Nobody
+fells the tree by himself: that is the player's order. Shots: `--blocked-only` (`shots/blocked.gd`,
+`80*.png`, in no other run).
+
 Dig, Dig down and Fell also take a drag: press on a block, drag, release on another: the tool's order
 goes on every block of the rectangle between the two, on the first one's level, that the sim
 accepts as an area (`Sim::order_area`, through `TerrierSim::order_area`); the others are skipped,
-with no message each. A block a click would take is taken; so is one no dwarf can reach now that
+with no message each (but see below: something in the way). A block a click would take is taken; so is one no dwarf can reach now that
 a dwarf can reach once the rectangle's other blocks and the orders already queued are dug, so a
 room drawn into a rock face is ordered whole in one drag and dug from its face inward. A block
 that stays out of reach even then is ordered too and waits for a way in, as a click on a block
@@ -665,8 +701,8 @@ The HUD says how many blocks were ordered, "of" how many when some were skipped,
 could be, "Can't dig:" and the first block's reason. A release on the block pressed is a click:
 the order there, as before. A drag over queued blocks skips them, as a click on one refuses it
 ("already ordered"); the cancel tool takes them off. A drag under way is dropped, with no order, when the view
-(Tab), the 3D view's state (V), the level, the level cut or the tool changes, or when it is
-released over the HUD or the map-first 3D view; the HUD says so ("Drag cancelled", "Drag dropped
+(Tab), the level, the level cut or the tool changes, or when it is
+released over the HUD, the mini-map too; the HUD says so ("Drag cancelled", "Drag dropped
 over the HUD"). The ramp tools stay click only: each ramp has its own
 direction. Fell's drag takes the trees the map shows in the rectangle's columns at the shown
 level (on it or below it, as their `♣` or trunk `○` is drawn), whatever their height; one no dwarf can reach is
@@ -697,7 +733,11 @@ from its foot to its top, where its rails stick out 0.45 over the way out, so th
 from the surface. The level cut draws the ladder going up out of the shown level whole over the
 cut, as the level's ramps (`mesher::build_ladder_exits`, with the caps), so a dwarf climbing out
 of the level is drawn on a ladder, and a white rim outlines the way out's floor edges where the
-ground around is open. The wall is the ladder's own, fixed when it is ordered and saved with its
+ground around is open. Beside each ladder it shows, the cut puts the map's sign (`↓ ↕ ↑`, light on
+grey-blue; `mesher::ladder_marks`), a badge 1.3 blocks from the shaft on the side of the ladder's wall, so off the ladder and a dwarf on
+it, facing the camera and drawn over everything: from above a ladder is a dark hole, and from the
+other angles a slope or a wall may hide most of it (`tools_3d.gd`, `76*.png`). The whole world has
+none. The wall is the ladder's own, fixed when it is ordered and saved with its
 blocks and orders (`Shape::Ladder(Dir)`, `OrderKind::Ladder(Dir)`): the side with a cube beside
 the ladder's cells on the most of its levels, ties going east, north, south, west (east and north
 are the far sides from the starting camera, so it shows down the shaft;
@@ -756,8 +796,7 @@ while the cursor stays on the block, even as dwarves walk (`TerrierSim::tool_ord
 to the next accepted direction, a quarter turn clockwise or more, and says where the entrance is
 now ("No other way" when there is none). The click orders exactly what is shown.
 
-In the map-first layout's 3D view the map's hover shows the future ramp as it will be (the
-full-screen 3D view hovers nothing): the terrain around the block is meshed from a
+In the 3D view a ramp tool's hover shows the future ramp as it will be: the terrain around the block is meshed from a
 copy of the world with the order done (`TerrierView.set_ramp_preview`: the block turned into the
 ramp, the block above cleared when solid; only the chunks around it and the level caps, again
 whenever the hover or the world changes), and a translucent yellow wedge lies over that ramp
@@ -805,22 +844,14 @@ godot --path godot --rendering-method forward_plus -- --bench     # to compare
 godot --path godot -- --bench-matrix   # ~1 min: one line per setting changed alone (bench.gd CONFIGS)
 godot --path godot --rendering-method forward_plus -- --bench-matrix  # same under Forward+
 godot --path godot -- --bench-levels   # the same path with the level cut on, one level lower each turn
-godot --path godot -- --bench-layout   # ~40 s, camera still: old 3D, old map, map + 3D (small inset, split, levers)
+godot --path godot -- --bench-layout   # ~20 s, camera still: 3D alone, with the mini-map, the full-screen map
 godot --path godot -- --bench-layout --dwarves=50
 godot --path godot -- --bench-busy --dwarves=50 --world=256  # ~35 s: a colony digging, felling, hauling; CPU ms per frame
 ```
 
-Map-first layout (`--bench-layout`, 16 Dec 2026, under xvfb: llvmpipe, debug build, a loaded
-machine; software rendering, so only the ratios mean anything, and the owner's Intel laptop is the
-judge). Frame time against the old full-screen 3D view (level cut on, camera still; the mean of
-its first and last rows, which drift up to 30 %), with 3 dwarves (two runs): the old map 0.16 to
-0.18, the map with the small inset 0.53, with the large one 0.63 to 0.73; with 50 dwarves 0.18,
-0.64 and 0.81. Nearly all of the inset's cost is its draw (render CPU 0.3 to 0.7 ms). Levers on
-the inset alone, against the same inset without: 3D scale 0.5 saves 0 to 7 % of the frame on the
-small inset and 20 to 30 % on the large one (blurrier); drawing it every other frame saves 29 to
-52 %, but halves its frame rate, so its glide after the map steps. Neither is applied: under
-software rendering neither gain says what a GPU would see, and the bench keeps both rows to
-judge on the laptop.
+Layout (`--bench-layout`, 25 Dec 2026, Windows, RTX 4070, debug build, 1846 x 1160, vsync off, 3
+dwarves, the level cut on, camera still): the 3D view alone 0.87 ms a frame, with the mini-map 1.11, the
+full-screen map 0.70. Not measured on the owner's Intel laptop.
 
 Settings: Mobile renderer, no SSAO (Mobile has none), MSAA 2x (Godot's docs warn MSAA can be
 significantly slower on integrated graphics), sun shadows in four splits of a 4096 px map with
@@ -938,9 +969,9 @@ floor dug down, one level lower the hole without the dwarf, who is above the cut
 out the staircase's last ramp refused as a trap with its message (`29f`), the map on the same
 level (`29g`) with a ramp preview (`29h`), a ramp up carved at the tunnel's end (`29i` ordered,
 `29j`, `29k` from the level above), follow mode taking the
-level to the dwarf (`29l`), then L back to the whole world. The 3D view takes no order: these
+level to the dwarf (`29l`), then L back to the whole world. These
 scenarios give theirs on the map, Tab and back (`kit.order_on_map`), and `terrain.gd` fails unless
-a click in 3D gives none and says so. Those scenarios film work with free
+a click on the whole world in 3D gives none and says so. Those scenarios film work with free
 time off; the last one (`shots/free_time.gd`) starts a new game with 3 dwarves on free time and
 shoots the 2D map while two of them chat, the journal telling it and the cursor on one of them
 (`30_map_free_time_chat`), failing unless a chat starts and the journal and the hover line say so.
@@ -991,35 +1022,15 @@ dwarves, time stopped while they walk: a room ordered into the mountain's west f
 blocks on and dim in the plain look (`42a`, `42b`) and at the top and bottom of the lively pulse
 with the scanlines (`42c`, `42d`); then the room dug, a stockpile laid out, the stone a hauler
 walks to on and dim (`42e`, `42f`); each pair fails unless its images differ, and only in the
-blinking cells. Last the map-first layout
-(`shots/map_first.gd`, `40*.png`; `--map-first-only` runs it alone; every scenario before it runs in
-the old layout): the small inset top right (`40a`), a map hover and a map dig drag with their
-boxes in the inset (`40b`, `40c`) and the orders' markers (`40d`), the split with a hover
-(`40e`) and a drag (`40f`) shown in 3D, the drag released over the 3D view dropped, a level down
-followed by the 3D cut (`40g`), the legend in the split (`40m`), the map alone (`40h`), with its
-legend (`40i`), the small inset back, lively map, F3 on (`40j`), Tab to the full-screen 3D view
-(`40k`), and a north-south chat in the split's map part by the 3D view (`40l`); it fails when two
-parts of the HUD overlap or one covers the 3D view, the 3D view takes a hover or an order, leaves
-the map's zoom (in any state), does not follow the map's level or centre (or overshoots it), the
-split's map is not centred in its part or its view bounds are not that part, or Q over the 3D
-view changes the level. `--layout-only` (`shots/layout.gd`, `70*.png`, in no other run): the
-default screen (`70a`, failing unless the map, the 3D view and the journal are where `SPLIT_RIGHT`
-and `SPLIT_3D` put them; it prints the map cells and the 3D ground in view against the old split
-and the old start; the help in each view no taller than before its key groups were kept whole,
-`HELP_BEFORE`), seven digs in
-a row, one journal line "Dig ordered ×7" (`70l`), then orders of two tools in turn, a drag and a
-cancel until the journal scrolls (`70b`, failing unless each was told, the digs in a row one line,
-the newest last and shown, the bottom message empty), the wheel over the journal (`70c`, failing
-unless it scrolls and the zoom, the centre and the hover stay), two zoom steps in (`70d`, `70e`)
-and two out (`70f`, `70g`) by the wheel over the map, over the 3D view and the "-" key, each
-failing unless both views changed scale by the step (to 0.5 %, measured on screen through each
-view's camera), the 3D view's scale is still 0.93 times the map's (to 0.5 %), it looks at the
-map's centre (to 0.05 cell) and its centre pixel shows the map's centre cell or a neighbour (the
-look-at point is 0.6 m over the floor), then the wheel to the map's zoom limits (`70m`, `70n`),
-failing unless the map stops there and the 3D view still agrees as above; the legend (`70h`,
-failing unless it shows), the map alone (`70i`), the small inset (`70j`) and its zoom limits
-(`70o`, `70p`), and the full-screen 3D view (`70k`, failing unless at the split's scale, its wheel
-moving the map's zoom and stopping, out and in, with the map at its limits). Last tree felling
+blinking cells. Then the game's layout
+(`shots/layout.gd`, `70*.png`; `--layout-only` runs it alone): the screen as a game opens it (`70a`,
+failing unless the mini-map is in the top right corner on the 3D view's centre and level); the wheel over
+the mini-map, a click and a drag on it (`70b`, failing unless they zoom it alone and move the 3D view
+there, ordering nothing); the 3D view turned and panned, the mini-map following north up (`70c`); a dig
+drag, shown on it, and dropped when released over it (`70d`); digs in a row, one journal line
+(`70e`); all the keys and the legend (`70f`, `70g`); Tab to the full-screen map, a dig clicked and the
+level changed there, and Tab back on the same place and level (`70i`, `70j`); the whole world
+(`70h`). It fails when two parts of the HUD overlap or one leaves the window. Last tree felling
 (`shots/felling.gd`, `43*.png` to `47*.png`; `--felling-only` runs it alone), a new game with one
 dwarf: two blocks of the west face dug for two stones, then a Fell drag on the map over
 the 5 by 5 square holding the most trees of his level: its preview and readout (`43a`), the trees
@@ -1044,7 +1055,7 @@ time stopped, from two levels up under the crowns (`48l` plain, `48m` lively). I
 the square whole, then cut at its level (through the trunks), one, two and four levels up
 (through the crowns, above them) (`49a` to `49e`), the dwarf's walk to the tree followed (a
 sheet, `49f`), him chopping (`49g`) and seen from behind the tree, through its thinned crown
-(`49h`), the map-first layout's small inset on the square at the map's zoom (`49i`), and a
+(`49h`), and a
 tree of each look and height felled in view, side on, a row of frames each (`49j`). The run fails
 when an effect does not happen:
 
@@ -1119,7 +1130,7 @@ in brackets. Ticks: mean / max over 600, in ms. The frame row is from the unopti
 | every chunk's mesh, in game (release, no upload) | 10 to 14 ms (1.3) | 42 (4.4) | 43 to 52 (7.0) | 113 (15) | 211 (26) |
 | a 3D level change, in game | 21 to 34 ms | 27 | 22 to 28 | 43 | 73 |
 | a map repaint, in game | 1.5 to 2.1 ms | 5.6 | 7.9 to 9.9 | 13 | 38 |
-| frame, map + small inset / old 3D, against 48 (llvmpipe) | 1 / 1 | 1.2 / 1.2 | 1.5 / 1.4 | 2.0 / 1.8 | 2.5 / 1.9 |
+| frame, map + a 3D inset (a layout since removed) / 3D, against 48 (llvmpipe) | 1 / 1 | 1.2 / 1.2 | 1.5 / 1.4 | 2.0 / 1.8 | 2.5 / 1.9 |
 
 Before that, unoptimised (same day): a dig order 2.6 ms at 48, 16.5 at 128, 69 at 256; the worst
 tick with 50 dwarves and 200 orders 31, 62 and 233 ms; generation 115, 508 and 1755 ms; every
@@ -1193,20 +1204,20 @@ clip faster, as fast as his shorter step, and leans forward a little (`HURRY_LEA
 lively glide follows the shorter step too. Its shot is a sheet of a hurried walk beside an amble
 (`shots/pace.gd`, `57_paces_walk_sheet.png`, `--pace-only`, in no other run). The ladder tool
 (see "Levels and the order tools") has its own (`shots/ladder.gd`, `58*.png` to `62*.png`,
-`--ladder-only`, in no other run), in the map-first split: first, the split's help (fails unless
-two lines, more after H) and the tool bar naming Ladder, one cell per tool, within the map part
+`--ladder-only`, in no other run), on the full-screen map: first, the help (fails unless
+two lines, more after H) and the tool bar naming Ladder, one cell per tool, within the window
 less 12 px; a ladder placed and dropped (Esc, a
 right click), placed again and taken four levels down (its preview on the map and in 3D),
 ordered (fails unless the map shows the signs it will have, `↓` `↕` `↑`, on its levels), dug (its
 middle, its foot and its top, the same signs; failing when L's message names another level),
 hovered (fails unless the level line says "Can't dig: a ladder passes there" on its middle and
 its top), the dwarf climbing it (59e, the dwarf full size on the ladder's fill; fails unless his cell is a ladder's), close in
-the full-screen 3D view (59f), the same at the game's normal distance (59i) and close with the
+the 3D view (59f), the same at the game's normal distance (59i) and close with the
 camera turned half round, the ladder on the near wall (59j), a sheet of the ladder loop across a
 level up (`59k_ladder_up_sheet.png`), off its top (61a); the ladder alone in 3D cut at its middle, its
 foot and from the surface (60a to 60c: each fails unless its rungs' wood shows round the shaft);
 the dwarf climbing down (61b), a sheet of a level down (`61f_ladder_down_sheet.png`), digging
-beside the foot from the ladder (61c), an alcove past it, then a room dug in the rock behind the
+beside the foot, standing at it (61c), an alcove past it, then a room dug in the rock behind the
 ladder's foot (61e), then up from the foot after a walk to it (61d: fails unless the ladder kept
 its wall). Those climbs run by hand in steps of 1/60 s and fail when the
 drawn dwarf moves more than 5 cm in a step, or, wholly on the ladder, is not `LADDER_REACH` from his
@@ -1222,11 +1233,10 @@ box over the block where it stops; `62f` down to level 1) and the click alike, n
 part way and dug, one level of five (`62h`: "… · 1 of 5 levels; stops at level 5: open air under
 level 4").
 It runs the game by hand once ordered (kit.gd `step_until`). The drag guard is `shots/drag_guard.gd` (`64*.png`,
-`--drag-guard-only`, in no other run): a map drag under way, then Tab (and a release in 3D), Tab
-and a press, drag and release in 3D (no drag starts there), V, a level down, another tool's key, a release
-over the tool bar and over the help; each fails unless the drag is gone, no block was ordered, no
-`SCRIPT ERROR` was printed and the HUD says the drag was dropped (in 3D, that orders are given on
-the map). Then the ladder tool, placed by a click, and a level down: it fails unless
+`--drag-guard-only`, in no other run): a drag under way in the 3D view, then L (and a release), Tab (and a
+release on the map), a level down, another tool's key, a release
+over the tool bar, over the help and over the mini-map; each fails unless the drag is gone, no block was ordered, no
+`SCRIPT ERROR` was printed and the HUD says the drag was dropped. Then the ladder tool, placed by a click, and a level down: it fails unless
 the ladder is still placed, one level deep, nothing ordered, and unless Esc drops it.
 The room drawn before its entrance is `shots/sealed_room.gd` (`66*.png`, `--sealed-room-only`, in
 no other run; game time run by hand once the tool is picked): on the seed-42 map, a 4 by 4 room
@@ -1614,22 +1624,22 @@ of that file.
   break. It is not `Engine.time_scale`: the sim keeps ticking on real frame time, the dig clip is
   held behind the hit timer (`dwarf_view.gd` `clip_lag`) and then plays 35 % faster until it is
   back on it, well before the next hit.
-- Camera shake: `Camera3D.h_offset` / `v_offset` only (the rig never moves, so nothing drifts),
+- Camera shake, only for a dig in view (on the shown level; in the whole world, not underground): `Camera3D.h_offset` / `v_offset` only (the rig never moves, so nothing drifts),
   2 px on a hit and 5 px on a break at 720 px tall whatever the zoom, back to exactly zero in
   0.16 / 0.3 s of real time (it settles through a pause), and only when the struck face is on
   screen. F4 cycles full, half, off
   (`SHAKE_STEPS`; set its first entry to 0.0 to start with no shake).
 - Debris: 6 chips on a hit, 16 plus 8 dust puffs on a break, in the block's side and top colours,
   thrown from the struck face, falling, bouncing once on the dwarf's floor, shrinking away in under
-  0.8 s. Break chips are 1.3 times bigger. Zoomed out, chips and puffs grow together so the
+  0.8 s. With the level cut, those of a dig above it do not show. Break chips are 1.3 times bigger. Zoomed out, chips and puffs grow together so the
   smallest stays at least 5 px (chips) or 12 px (puffs) of a 720 px view (`CHIP_MIN_PX`,
   `DUST_MIN_PX`). One `MultiMeshInstance3D` each for chips and dust (no shadows), so at most two
   draw calls and about 600 triangles for 48 chips and 16 puffs, the pool caps.
 - Dwarf: squash at impact (9 %, 13 % on a break) with a springy rebound, and a 4 % stretch while
   the pick is cocked, on a `Body` pivot at the feet over the clip (the clip and rig are unchanged).
 - Struck block: a box just over it (`dig_block.gdshader`, unshaded, alpha) shows cracks that spread
-  as hits land, so the remaining durability reads, plus a flash and a slight bulge on each hit; on
-  the break a white ghost of the block flashes, grows and fades. One draw call, 12 triangles.
+  as hits land, so the remaining durability reads, plus a flash and a slight bulge on each hit;
+  gone at the break (a white ghost of the block there hid the dwarf). One draw call, 12 triangles.
 - 2D map: the cell flashes on a hit, stronger and growing on a break (one `ColorRect`).
 
 The struck face is the side facing the dwarf's cell, or the top for a block at its floor level;
@@ -1955,9 +1965,10 @@ Not in the sim yet. The two parts have different owners:
   both paces), so the routes did not change with them. Climbs need open floor on both sides and headroom. Rises or drops
   of two or more are not traversable, so a one-block hole never traps a dwarf, a two-block one
   does. Every walk, work and free time, takes the cheapest route by `MoveKind::cost` (`path.rs`):
-  a move's ticks, plus 32 (`CLIMB_PENALTY`, four flat steps) for a whole-block climb or drop. So
+  a move's ticks, plus 128 (`CLIMB_PENALTY`, sixteen flat steps) for a whole-block climb or drop. So
   a dwarf keeps to flat ground, then ramps, and walks round a climb when that is at most about
-  four cells longer; he climbs when it is the only way. Reachability is unchanged.
+  sixteen cells longer; he climbs when the way round is longer, or there is none. In his free time he
+  climbs only when he can go nowhere without (`Sim::wander_path`): he does not hop in and out of a room. Reachability is unchanged.
   `Sim::set_route_preference(false)` gives the routes chosen before (by ticks alone, free-time
   walks by moves): a test checks that with it the scripted games end as recorded before it
   (re-recorded once since, when one stopped dwarf per cell came; `tests/tasks.rs`).
@@ -2034,7 +2045,13 @@ Not in the sim yet. The two parts have different owners:
   (`Sim::tasks`) at priority 4, from 1 (most urgent) to 7 (`Sim::set_priority`). Each tick, idle
   dwarves take free tasks: every (idle dwarf, free task) pair is ranked by priority, then the
   Manhattan distance from the dwarf to the block, then task and dwarf id, and taken in that order,
-  each dwarf and task once (`OrderStarted`: the task is reserved by that dwarf's job). A dwarf with
+  each dwarf and task once (`OrderStarted`: the task is reserved by that dwarf's job). A block to dig
+  sideways is dug standing before it (or lower) rather than bent from the ground over it: that
+  counts as 32 more steps (`FROM_ABOVE_COST`), so he climbs down into the gallery or walks round to the
+  hill's foot when it is near. A block with no such side open yet counts as 16 blocks farther, and
+  waits while someone digs into its area (orders side by side on one level; not a more urgent one): an area is dug from
+  its open side inwards, not through its roof, so slower by several dwarves when its way in is narrow. From above he digs what
+  has no side open (the first block of a cellar), or when the cells before it are taken. A dwarf with
   no free spot to work from where he can walk skips the task, which goes to the next dwarf or
   waits; a task whose blocks no longer allow it, or that would trap a dwarf, fails
   (`OrderFailed`). A dwarf who finds his way cut mid-walk releases his task (`TaskReleased`). A
@@ -2080,7 +2097,7 @@ Not in the sim yet. The two parts have different owners:
   stopped dwarf per cell included: a test checks that the scripted games end as recorded
   (`tests/tasks.rs`, recorded before free time, re-recorded once when one stopped dwarf per cell
   came). The
-  HUD's journal (see "Map first") tells discoveries, a full stockpile, and chats,
+  HUD's journal (see "Layout") tells discoveries, a full stockpile, and chats,
   one line per pair a minute at most; in 3D a chatting dwarf turns to the way the sim has him look.
 - The hidden underground (`crates/sim/src/known.rs`), in a world with caverns only. A world is
   generated with them or not (`worldgen::generate`'s `caverns`, `Sim::with_size`): a new game has

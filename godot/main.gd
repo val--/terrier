@@ -1,31 +1,27 @@
 extends Node3D
-## Thin glue: forwards frame time to the Rust TerrierSim, clicks and hover to the 2D map
-## (TerrierSlice), places props, shows feedback. Tab switches views; the simulation ticks the same
-## way in both. Logic lives in Rust. Orders are given on the map only: the full-screen 3D view is
-## for looking (camera, level, cut), and a click there only says so.
-## Both views show one level (TerrierSim.view_level): the map always, the 3D view in level mode
-## (L), where everything above it is cut away. The digit keys pick the map's tool, a key being the
+## Thin glue: forwards frame time to the Rust TerrierSim, clicks and hover to the 3D view, places props,
+## shows feedback. Logic lives in Rust. One layout: the 3D view, full screen, and the mini-map top right
+## (minimap.gd); Tab puts the map full screen in its place, and back. The mini-map shows the same level as a character map (TerrierSlice). Orders are given in the 3D view cut at
+## the level (L; TerrierView.pick_level): everything above the level (TerrierSim.view_level) is cut away.
+## The digit keys pick the tool, a key being the
 ## tool's place on the tool bar (tool_bar.gd; the order is `Tool::ALL` in tool.rs): five orders,
 ## given by a click (the two digs and the felling also over a rectangle, by dragging), the
 ## stockpile, laid out by dragging a rectangle (a drag that starts on a stockpile cell takes
 ## cells out), the ladder: a click places it on a cell, PgDn / PgUp set its depth and way (from
 ## the level it was placed on to the level shown), the next click orders it, Esc or a right click
 ## drops it (ladder_click); and the cancel tool, whose click or drag cancels the orders the map
-## shows in the cell or the rectangle (end_drag). R turns the ramp a ramp tool would carve. Hovering a ladder outlines it
-## and names the levels it links.
+## shows in the cell or the rectangle (end_drag). R turns the ramp a ramp tool would carve. Hovering
+## a ladder names the levels it links.
 ## With the cut on, the level line also says where the level is against the surface at the view
 ## centre, with a gauge.
+## The map full screen (Tab, set_view_2d) takes the same tools for the same cells.
 ## F6 switches the map between its lively look (motion and light, the default) and the plain one;
 ## F7 adds scanlines and a vignette to the lively look (TerrierSlice, lively.rs).
 ## F8 (or `--ghost-terrain`) shows the terrain above the level cut as a ghost outdoors (a trial,
 ## off by default; _update_ghost).
-## Map first (`map_first`, a prototype; README "Map first"): beside the map, a 3D view shows the
-## same place for the eye only: the split (the start: the map left, the 3D view upper right, the
-## journal under it), an inset in the top right corner, or hidden. One zoom drives the map and the
-## 3D view (_link_zoom).
 ## Space pauses the game and resumes it (game_speed.gd: game time stops, the player's camera, HUD
 ## and orders do not); while paused, a "Paused" label at the top centre and a gold edge around the
-## map and the 3D view say so (_layout_hud).
+## window say so (_layout_hud).
 
 const OK_COLOR := Color(1, 0.86, 0.3, 0.4)
 ## The grey-blue of a hover where the order is refused, and of a drag or ladder level that orders
@@ -36,38 +32,34 @@ const NOPE_COLOR := Color(GREY_BLUE, 0.22)
 ## refused. A deep, nearly opaque red, apart from the orange dig markers (a lighter red, half
 ## transparent over the grass, read as orange).
 const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
+## A block an order leaves out because something stands on it: in 3D a red tile on its top with
+## the thing's icon (BLOCKED_ICONS, by TerrierSim.check_area `what`), BLOCKED_ICON m wide, kept
+## BLOCKED_TIME seconds after the order.
+const BLOCKED_ICONS := {
+	"tree": preload("res://ui/blocked/tree.svg"),
+	"boulder": preload("res://ui/blocked/boulder.svg"),
+	"ramp": preload("res://ui/blocked/ramp.svg"),
+	"ladder": preload("res://ui/blocked/ladder.svg"),
+}
+const BLOCKED_ICON := 0.72
+const BLOCKED_TIME := 4.0
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
-## The full-screen 3D view's: the line above its greyed tool bar says it is look-only
-## (tool_bar.gd `line`). In every help, {tool_keys}, {drag_keys} and {ladder_how} come from the
-## tools (_update_help).
-const HELP_3D := "{Q} / {E}: rotate   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   Space: pause\n{L}: level cut on / off   PgUp / PgDn or {T} / {G}: level up / down   Tab: {tab}   F3: performance   F4: camera shake   F8: ghost terrain"
-const HELP_2D := "Left click: use the tool on the block the cell shows ({drag_keys}: drag for an area)   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn, {T} / {G} or {E} / {Q}: level   Space: pause\nWheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Tab: {tab}   F3: performance   F6: lively / plain map   F7: scanlines   {K}: legend   {ladder_how}"
-## The map-first layout's third help line, for the 3D view.
-const HELP_INSET := "\n3D view, to look only: {V}: split / hidden / small   over it: {Q} / {E} rotate, middle drag pan   it pans and zooms with the map   F8: ghost terrain"
+## The help: the main keys, and {H} for all of them (help_full). {tool_keys} comes from the tools
+## (_update_help).
+const HELP := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {Q} / {E}: rotate   {C}: angle   {L}: level cut on / off   Tab: ASCII map   {H}: all keys"
+const HELP_ALL := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   {Q} / {E}: rotate   {C}: angle   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   Space: pause\n{L}: level cut on / off   {X}: low / full walls   PgUp / PgDn or {T} / {G}: level up / down   F3: performance   F4: camera shake   F8: ghost terrain   Tab: ASCII map\nMini-map: click to go there, wheel to zoom it   F6: lively / plain   F7: scanlines   {K}: legend   {H}: fewer keys"
+## The same on the map.
+const HELP_MAP := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {K}: legend   Tab: 3D view   {H}: all keys"
+const HELP_MAP_ALL := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Space: pause\nPgUp / PgDn or {T} / {G}: level up / down   F3: performance   F6: lively / plain   F7: scanlines   {K}: legend\nTab: 3D view   {H}: fewer keys"
 ## The help's space inside a group, where a wrap never breaks (_whole_groups); the shots read the
 ## help with it turned back into a space.
 const NO_BREAK := "\u00a0"
-## The map's help in the split, whose map part has room for two lines: the main keys, and {H} for
-## all of them (help_full); in the full help there, {H} for this one again.
-const HELP_SPLIT := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level\nWheel: zoom   {W}{A}{S}{D}: pan   {V}: 3D split / hidden / small   Space: pause   {H}: all keys"
-const HELP_SPLIT_BACK := "   {H}: fewer keys"
-## inset_size's states; V goes from the split (the start) to hidden, the small inset, the split.
-const INSET_HIDDEN := 0
-const INSET_SMALL := 1
-const INSET_SPLIT := 2
-## The small inset's width, a share of the view's width; its height keeps the view's aspect.
-const INSET_SMALL_WIDTH := 1.0 / 3.0
-## How fast the inset's view closes on the map's centre, per second (exponential, as follow mode).
-const INSET_TRACK_RATE := 10.0
-## The split: the right column's share of the window's width (the 3D view over the journal), the
-## map the rest; the 3D view's share of the column's height, the journal the rest. At 1280 x 720:
-## the map 768 x 720, the 3D view 512 x 540 (510 x 538 drawn, inside its border), the journal
-## 512 x 180 (6 lines and its title).
-const SPLIT_RIGHT := 0.4
-const SPLIT_3D := 0.75
-const INSET_BORDER := Color(0.85, 0.82, 0.74, 0.9)
-## While paused, the gold edge's width (pixels) around the map's part of the screen and the 3D view.
+## What the player chose for the views, kept from game to game.
+const VIEW_FILE := "user://view.cfg"
+## The 3D view's angle in a first game (camera_rig.gd ANGLES).
+const START_ANGLE := -45.0
+## While paused, the gold edge's width (pixels) around the window.
 const PAUSE_EDGE := 3
 ## The bottom message (a toast) keeps this many pixels clear of the tool bar where it can
 ## (_layout_hud).
@@ -76,10 +68,10 @@ const MESSAGE_ROOM := 12.0
 ## overrides it. The sim's own default (48) is untouched: the shots, the benches and the tests
 ## keep it.
 const GAME_WORLD_SIDE := 128
-## At the start, the map shows the first dwarf at least this many cells inside its edges (_ready).
-const START_MARGIN := 8.0
 ## Markers and the hover box stop this far above the level cut (they would hide it).
 const CUT_MARGIN := 0.03
+## How dark the sun's shadows are over the level cut: whole, the trees' weigh on its floors.
+const CUT_SHADOW := 0.65
 ## An item in 3D: a small grey box on the floor, one per pebble (_refresh_items).
 const PEBBLE_SIZE := Vector3(0.2, 0.13, 0.17)
 ## Where the placeholder dwarf (no model file) holds the item he carries; the model holds it in
@@ -125,7 +117,7 @@ const CROWN_REACH := 1.6
 const CROWN_FROM := 0.5
 const DWARF_LOOK := 0.9
 ## Crowns stand up towards the camera: the columns looked in for a point's are this far ahead of
-## it along the view.
+## it along the view at rig.PITCH, less at a steeper angle (_crown_ahead).
 const CROWN_AHEAD := 2.5
 ## _tree_squares' squares: this many columns a side.
 const TREE_SQUARE := 8
@@ -164,13 +156,12 @@ const LADDER_STOP := Color(GREY_BLUE, 0.5)
 @onready var help: Label = $HUD/Help
 @onready var level_label: Label = $HUD/Level
 @onready var message: Label = $HUD/Message
-## The tool bar, bottom left (tool_bar.gd): shown in every view, greyed in the full-screen 3D view.
+## The tool bar, bottom left (tool_bar.gd): greyed over the whole world.
 var tools: ToolBar
-## While the game is paused (Space, game_speed.gd), in every view: the "Paused" label, top centre
-## under the help, and the gold edges around the map's part of the screen and the 3D view
-## (_build_pause_mark, placed by _layout_hud).
+## While the game is paused (Space, game_speed.gd): the "Paused" label, top centre under the help, and
+## the gold edge around the window (_build_pause_mark, placed by _layout_hud).
 var pause_mark: PanelContainer
-var _pause_edges: Array[Panel] = []
+var _pause_edge: Panel
 
 const DwarfView := preload("res://dwarf_view.gd")
 const DigFeel := preload("res://dig_feel.gd")
@@ -179,6 +170,7 @@ const Journal := preload("res://journal.gd")
 const ToolBar := preload("res://tool_bar.gd")
 const XRay := preload("res://xray.gd")
 const GameSpeed := preload("res://game_speed.gd")
+const MiniMap := preload("res://minimap.gd")
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := Color(0.08, 0.1, 0.13)
 ## The map legend's samples (_build_map_legend): a light frame round each, so a dark one (the
@@ -190,11 +182,9 @@ var dwarves: Array[DwarfView] = []
 var dwarf: DwarfView
 ## The level gauge under the level line (3D, level cut on).
 var gauge: LevelGauge
-## The 2D map's legend, while the map is shown and `legend_on` (K), where _layout_hud puts it
-## (_build_map_legend).
+## The map's legend (K; off at the start), where _layout_hud puts it (_build_map_legend).
 var map_legend: PanelContainer
-## Off at the start of the map-first layout, on in the old one.
-var legend_on := true
+var legend_on := false
 ## The ghost terrain asked for (F8, `--ghost-terrain`), whether it shows (_update_ghost), and its
 ## material (ghost.gdshader).
 var ghost_terrain := false
@@ -206,7 +196,11 @@ var perf: CanvasLayer
 ## dwarf's, the only one that shakes the camera.
 var feel: DigFeel
 var hover := {}
+## The main screen shows the map, full screen, not the 3D view (Tab, set_view_2d).
 var view_2d := false
+## The mini-map, and whether it shows (the shots and the benches start without: most measure the screen).
+var minimap: MiniMap
+var minimap_on := true
 ## Time spent in the bridge (sim advance, plus the 3D terrain rebuild in 3D) and in the hover
 ## pick last frame, for the F3 readout and --bench.
 var sim_usec := 0
@@ -216,8 +210,17 @@ var hover_usec := 0
 var process_usec := 0
 var crowns_usec := 0
 var _refused_flash := 0.0
-## The props' depth fade overlays, by depth (_fade_overlay).
-var _fades: Array[StandardMaterial3D] = []
+## The blocks shown as left out (_show_blocked), what they were last shown for: [them, level
+## cut, level], their tiles and icons in 3D; after an order, how long they stay, which they are
+## and the [level cut, level] they were given at.
+var _blocked_view: Node3D
+var _blocked_key := []
+var _blocked_tile: PlaneMesh
+var _blocked_left := 0.0
+var _blocked_told: Array = []
+var _blocked_at := []
+## The props' depth fade overlays, by factor (_fade_overlay).
+var _fades := {}
 var _marker_mesh: BoxMesh
 var _marker_wedge: PrismMesh
 var _fell_marker: BoxMesh
@@ -231,6 +234,8 @@ var _tree_squares := {}
 var _thinned := {}
 var _thin_static := {}
 var _thin_key := []
+## The ground's heights given to the see-through pass (XRay.set_roofs).
+var _roofs: Texture2D
 ## Per dwarf view, the crowns hiding him and what that was found for: [the point looked at, the
 ## view's direction, the crowns]; emptied when the trees change.
 var _thin_dwarves := {}
@@ -267,28 +272,10 @@ var _rations: MultiMeshInstance3D
 var _carried_logs: Array[MeshInstance3D] = []
 var _tiles: MultiMeshInstance3D
 var _items_key := []
-## The map-first layout (prototype; README "Map first"): on the map, a 3D inset (inset_size) shows
-## the map's level around the map's centre, with the map's hover and drag preview, and takes no
-## order; Tab still switches to the full-screen 3D view. Off (the shots and the benches but
-## `--bench-layout`): the 3D view and the map take turns full screen.
-var map_first := true
-## The 3D view's state (INSET_HIDDEN, INSET_SMALL, INSET_SPLIT); V steps through them.
-var inset_size := INSET_SPLIT
-## The whole help in the split (H), else its two lines (HELP_SPLIT).
+## All the keys in the help (H), else the main ones.
 var help_full := false
 ## The bottom message is the level cut's "Level N" (set_level_cut), kept to the level shown.
 var _level_toast := false
-## The rig's zoom when _link_zoom last ran (the full-screen 3D view's own zoom, wheel or + / -,
-## changes it, and the map follows), and the 3D view it ran for: [view_2d, inset_size].
-var _linked_size := NAN
-var _linked_view := []
-## The 3D view's frame (in the split, its left border is the divider), the SubViewport drawing the
-## main scene's 3D world in it, and its camera, a copy of the rig's made just before each draw
-## (_sync_inset_camera).
-var inset: PanelContainer
-var _inset_frame: StyleBoxFlat
-var inset_view: SubViewport
-var _inset_camera: Camera3D
 ## By label, the [text, width] _fit last fitted it to.
 var _fitted := {}
 ## The drag under way on the map (stockpile or dig tool): the pick where it started, with `at`
@@ -313,14 +300,14 @@ func _ready() -> void:
 	# --dwarves=N starts with N dwarves (3 by default); the scripted shots film one.
 	var filming := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--shots="))
 	var dwarf_count := 1 if filming else 0
-	# The shots and the benches start in the old layout (some switch to map first themselves).
+	# The shots and the benches start without the mini-map and on the whole world.
 	var benching := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--bench"))
-	map_first = not (filming or benching)
-	legend_on = not map_first  # the map-first layout starts without the legend (K shows it)
+	minimap_on = not (filming or benching)
 	ghost_terrain = "--ghost-terrain" in OS.get_cmdline_user_args()
 	_ghost_material = ShaderMaterial.new()
 	_ghost_material.shader = preload("res://ghost.gdshader")
 	if not (filming or benching):
+		_start_view_3d()
 		sim.set_world_size(GAME_WORLD_SIDE, GAME_WORLD_SIDE)
 	# --caverns: a world with hidden caverns, the colony knowing only what it has seen (none by
 	# default: it knows the whole world). The shots run in the world they were made for, with
@@ -402,14 +389,27 @@ func _ready() -> void:
 		_ladder_materials.append(see)
 	_ladder_preview = Node3D.new()
 	add_child(_ladder_preview)
+	_blocked_tile = PlaneMesh.new()
+	_blocked_tile.size = Vector2.ONE * 0.96
+	var red := StandardMaterial3D.new()
+	red.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	red.albedo_color = REFUSED_COLOR
+	red.render_priority = 1  # over the drag's box
+	_blocked_tile.material = red
+	_blocked_view = Node3D.new()
+	add_child(_blocked_view)
 	_pebbles = MultiMeshInstance3D.new()
 	_pebbles.multimesh = MultiMesh.new()
 	_pebbles.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	_pebbles.multimesh.use_colors = true  # the depth fade (_refresh_items)
 	var pebble := BoxMesh.new()
 	pebble.size = PEBBLE_SIZE
 	var grey := StandardMaterial3D.new()
 	grey.albedo_color = Color(0.56, 0.55, 0.52)
 	grey.roughness = 1.0
+	grey.vertex_color_use_as_albedo = true
+	grey.vertex_color_is_srgb = true
 	pebble.material = grey
 	XRay.apply(grey, XRay.stone_pass)  # the carried ones too
 	_pebbles.multimesh.mesh = pebble
@@ -417,6 +417,7 @@ func _ready() -> void:
 	_logs = MultiMeshInstance3D.new()
 	_logs.multimesh = MultiMesh.new()
 	_logs.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	_logs.multimesh.use_colors = true  # the depth fade (_refresh_items)
 	var cylinder := CylinderMesh.new()
 	cylinder.top_radius = LOG_RADIUS
 	cylinder.bottom_radius = LOG_RADIUS
@@ -442,6 +443,7 @@ func _ready() -> void:
 	_rations = MultiMeshInstance3D.new()
 	_rations.multimesh = MultiMesh.new()
 	_rations.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	_rations.multimesh.use_colors = true  # the depth fade (_refresh_items)
 	var sack := SphereMesh.new()
 	sack.radius = SACK_SIZE.x / 2.0
 	sack.height = SACK_SIZE.y
@@ -450,6 +452,8 @@ func _ready() -> void:
 	var burlap := StandardMaterial3D.new()
 	burlap.albedo_color = SACK_COLOR
 	burlap.roughness = 1.0
+	burlap.vertex_color_use_as_albedo = true
+	burlap.vertex_color_is_srgb = true
 	sack.material = burlap
 	XRay.apply(burlap, XRay.stone_pass)
 	_rations.multimesh.mesh = sack
@@ -460,12 +464,15 @@ func _ready() -> void:
 	_tiles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_tiles.multimesh = MultiMesh.new()
 	_tiles.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	_tiles.multimesh.use_colors = true  # the depth fade (_refresh_items)
 	var tile := PlaneMesh.new()
 	tile.size = Vector2(0.94, 0.94)
 	var tint := StandardMaterial3D.new()
 	tint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	tint.albedo_color = STOCKPILE_TINT
+	tint.vertex_color_use_as_albedo = true
+	tint.vertex_color_is_srgb = true
 	tile.material = tint
 	_tiles.multimesh.mesh = tile
 	add_child(_tiles)
@@ -475,7 +482,9 @@ func _ready() -> void:
 	$HUD.add_child(tools)
 	_update_tool_hud()
 	_build_map_legend()
-	_build_inset()
+	minimap = MiniMap.new(slice, rig, camera, HUD_PANEL)
+	minimap.picked.connect(look_at_cell)
+	$HUD.add_child(minimap)
 	_build_pause_mark()
 	journal = Journal.new(HUD_PANEL)
 	$HUD.add_child(journal)
@@ -491,10 +500,9 @@ func _ready() -> void:
 		panel.content_margin_top = 3.0
 		panel.content_margin_bottom = 3.0
 		label.add_theme_stylebox_override("normal", panel)
-	if map_first:
-		set_view_2d(true)
-	else:
-		_apply_view()
+	if minimap_on:
+		world.set_level_mode(true)
+	_apply_view()
 
 	perf = load("res://perf_overlay.gd").new()
 	add_child(perf)
@@ -518,21 +526,14 @@ func _ready() -> void:
 			add_child(shots)
 
 
-## Where the view opens (_ready; big_world.gd, after switching to the map-first layout): on the
-## world's centre, moved on a larger world (--world) just enough for the map's part of the screen
-## (_map_rect, the map not shown yet) to show the first dwarf at least START_MARGIN cells inside
-## its edges.
+## Where the view opens: on the first dwarf, at the height of the level shown.
 func open_view() -> void:
-	var size := sim.world_size()
-	var half := _map_rect(map_first).size / (slice.cell_size() * map_camera.zoom.x * 2.0)
-	var first := Vector2(sim.dwarf_cell(0).x, sim.dwarf_cell(0).z) + Vector2(0.5, 0.5)
-	var leeway := (half - Vector2.ONE * START_MARGIN).max(Vector2.ZERO)
-	var centre := (Vector2(size.x, size.z) / 2.0).clamp(first - leeway, first + leeway)
-	rig.position = Vector3(centre.x, size.y / 3.0, centre.y)
+	var at := sim.dwarf_cell(0)
+	rig.position = Vector3(at.x + 0.5, sim.view_level() + rig.FOLLOW_OFFSET.y, at.z + 0.5)
 
 
 ## `delta` is game time (game_speed.gd: 0 while paused); `real`, the player's time, for what
-## belongs to him (the 3D view following the map, the HUD's fades).
+## belongs to him (the HUD's fades).
 func _process(delta: float) -> void:
 	var start := Time.get_ticks_usec()
 	var frame_start := start
@@ -541,10 +542,14 @@ func _process(delta: float) -> void:
 	if _level_cut() and rig.follow != null and sim.dwarf_cell(0).y != sim.view_level():
 		sim.set_view_level(sim.dwarf_cell(0).y)  # follow mode: the cut follows the dwarf
 		_on_level_changed()
-	if _shows_3d():
+	if not view_2d:
 		_update_ghost()
 		_refresh_items()
 		var rebuilt := world.sync_terrain()
+		if world.roofs() != _roofs:
+			_roofs = world.roofs()
+			XRay.set_roofs(_roofs)
+			_apply_cut()  # the boulders' depth fade goes by them
 		if rebuilt.chunks > 0:
 			print("terrain_rebuilt chunks=%d usec=%d" % [rebuilt.chunks, rebuilt.usec])
 		if rebuilt.cut_usec >= 0:
@@ -569,7 +574,7 @@ func _process(delta: float) -> void:
 				journal.tell(e.text)
 				marks_changed = true
 			"cavern_found":  # told once, in the journal (not the bottom message too)
-				if view_2d:
+				if slice.visible:
 					slice.cavern_found(e.at)
 				journal.tell("Discovery: a cavern (%d blocks)" % e.blocks)
 			"chat_started":
@@ -582,9 +587,7 @@ func _process(delta: float) -> void:
 				journal.tell(e.text)
 	if marks_changed:
 		_refresh_markers()
-	if _inset_on():
-		_track_map(real)
-	if _shows_3d():
+	if not view_2d:
 		# Dwarves sharing or crossing a cell are drawn aside, so they brush past (3D only).
 		var offsets := sim.dwarf_offsets()
 		for view in dwarves:
@@ -592,13 +595,16 @@ func _process(delta: float) -> void:
 			var f := sim.dwarf_facing(view.index)
 			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, 12.0 * delta))
 			# Above the cut (on a higher level, or climbing onto one), a dwarf is cut away too.
-			view.visible = not _level_cut() or view.position.y < world.cut_height()
+			view.visible = not _level_cut() or view.real_y < sim.view_level() + 0.999
 			var carrying := sim.dwarf_carrying(view.index)
 			_carried[view.index].visible = carrying == "stone" or carrying == "ration"
 			var held: Mesh = _rations.multimesh.mesh if carrying == "ration" else _pebbles.multimesh.mesh
 			if _carried[view.index].mesh != held:
 				_carried[view.index].mesh = held
 			_carried_logs[view.index].visible = carrying == "log"
+			for held_item in [_carried[view.index], _carried_logs[view.index]]:  # as dark as he is
+				if held_item.material_overlay != view.overlay:
+					held_item.material_overlay = view.overlay
 		start = Time.get_ticks_usec()
 		_thin_crowns()
 		crowns_usec = Time.get_ticks_usec() - start
@@ -617,6 +623,9 @@ func _process(delta: float) -> void:
 		lines.append(_level_text())
 	elif _level_cut():
 		lines.append(_level_cut_text())
+		# Always there, so the gauge under it does not jump as the pointer comes and goes.
+		var pointed := _hover_text()
+		lines.append(pointed if not pointed.is_empty() else _tools[sim.tool()].name + ":")
 	if not who.is_empty():
 		lines.append(who)
 	elif not hover.get("ladder_text", "").is_empty():
@@ -628,9 +637,9 @@ func _process(delta: float) -> void:
 	if level_label.visible:
 		level_label.text = "\n".join(lines)
 	_layout_hud()
-	_link_zoom()
 	_update_gauge()
 	_refused_flash = maxf(0.0, _refused_flash - real)
+	_blocked_left = maxf(0.0, _blocked_left - real)
 	message.modulate.a = maxf(0.0, message.modulate.a - real * 0.4)
 	process_usec = Time.get_ticks_usec() - frame_start
 
@@ -653,7 +662,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if zoom == 0 and event.physical_keycode == KEY_MINUS:
 			zoom = -1
 		if zoom != 0:
-			if view_2d:  # over the map or its 3D view: the map's zoom, the 3D view's follows
+			if view_2d:
 				map_camera.zoom_step(zoom)
 			else:
 				rig.zoom_step(zoom)
@@ -680,6 +689,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F8 when not event.echo:
 				set_ghost_terrain(not ghost_terrain)
 				_say("Ghost terrain above the level cut: %s" % ("on (outdoors only)" if ghost_terrain else "off"), true)
+			KEY_C when not event.echo and not view_2d:
+				next_angle()
+			KEY_X when not event.echo and not view_2d:
+				set_low_walls(not world.low_walls())
 			KEY_R when not event.echo:
 				turn_ramp()
 			KEY_ESCAPE when not event.echo and not _ladder.is_empty():
@@ -688,46 +701,29 @@ func _unhandled_input(event: InputEvent) -> void:
 				step_level(1)
 			KEY_PAGEDOWN, KEY_G:
 				step_level(-1)
-			KEY_V when not event.echo and view_2d and map_first:
-				var cancelled := cancel_drag("")
-				set_inset((inset_size + 1) % 3)
-				_say(_noting_cancel("3D view: %s" % ["hidden", "small inset", "split: map, 3D view and journal"][inset_size],
-					cancelled), true)
-			KEY_H when not event.echo and _split_on():
+			KEY_H when not event.echo:
 				help_full = not help_full
 				_update_help()
 				_layout_hud()
-			KEY_K when not event.echo and view_2d:
+			KEY_K when not event.echo:
 				legend_on = not legend_on
 				_layout_hud()
 				_say("Legend: %s" % ("off" if not legend_on else "on" if map_legend.visible
 					else "on, but no room for it here now"), true)
-			KEY_E when view_2d and _over_inset():
-				if not event.echo:
-					rig.rotate_step(1)
-			KEY_Q when view_2d and _over_inset():
-				if not event.echo:
-					rig.rotate_step(-1)
-			KEY_E when view_2d:
-				step_level(1)
-			KEY_Q when view_2d:
-				step_level(-1)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		if event.pressed and not _ladder.is_empty():
 			cancel_drag("Ladder dropped")
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		# Presses over the inset never come here (it takes them: _on_inset_input); a drag released
-		# over it is dropped, with no order. The full-screen 3D view takes no order.
-		if event.pressed and not view_2d:
-			_say("Orders are given on the map (Tab)", false)
+		if event.pressed and not view_2d and _tools_on():
+			rig.follow = null  # the view stays where the order is being given
+		if event.pressed and not _tools_on():
+			_say("Orders need the level cut (%s, or pick a tool)" % _key_label(KEY_L), false)
 		elif event.pressed and _tools[sim.tool()].drag == "ladder":
 			ladder_click(event.position)
 		elif event.pressed and not _tools[sim.tool()].drag.is_empty():
 			start_drag(event.position)
 		elif event.pressed:
 			order_dig_at(event.position)
-		elif not _drag.is_empty() and _over_inset():
-			cancel_drag("Drag dropped over the 3D view")
 		elif not _drag.is_empty():
 			end_drag(event.position)
 
@@ -750,6 +746,7 @@ func add_dwarf_views() -> void:
 	for index in range(dwarves.size(), sim.dwarf_count()):
 		var view := DwarfView.new()
 		view.sim = sim
+		view.world = world
 		view.index = index
 		view.tint = TerrierSlice.dwarf_color(index)
 		add_child(view)
@@ -765,11 +762,13 @@ func add_dwarf_views() -> void:
 		carried_log.visible = false
 		_hang_carried(view, "log", carried_log, CARRIED_LOG_AT)
 		_carried_logs.append(carried_log)
+		view.carried = [carried, carried_log]
 		var effects := DigFeel.new()
 		effects.sim = sim
 		effects.dwarf = view
 		effects.camera = camera
 		effects.slice = slice
+		effects.world = world
 		effects.shakes_camera = index == 0
 		add_child(effects)
 		view.impact.connect(effects.on_impact)
@@ -787,8 +786,59 @@ func _hang_carried(view: DwarfView, kind: String, item: Node3D, fallback: Vector
 	hold.add_child(item)
 
 
-## Shows the 2D map or the 3D view. Nothing in the simulation changes; the other view's
-## camera is centred on the same spot.
+## C: the 3D view's next angle (camera_rig.gd ANGLES), kept for the next game (VIEW_FILE).
+func next_angle() -> void:
+	rig.next_angle()
+	_say("3D angle: %s" % ("from above" if rig.angle == -90.0 else "%d°" % roundi(-rig.angle)), true)
+	_keep_view("camera_angle", roundi(-rig.angle))
+
+
+## X: the shown level drawn low, walls and hills (TerrierView.set_low_walls), so it hides
+## little of the floors behind, or full height; kept for the next game (VIEW_FILE).
+func set_low_walls(on: bool) -> void:
+	var cancelled := cancel_drag("")
+	world.set_low_walls(on)
+	_say(_noting_cancel("Walls and hills of the level: %s%s" % ["low" if on else "full height",
+		"" if world.level_mode() else " (with the level cut, %s)" % _key_label(KEY_L)], cancelled), true)
+	_level_toast = false
+	_apply_cut()
+	_keep_view("low_walls", on)
+
+
+func _keep_view(what: String, value: Variant) -> void:
+	if _scripted():
+		return
+	var kept := ConfigFile.new()
+	kept.load(VIEW_FILE)
+	kept.set_value("view", what, value)
+	var error := kept.save(VIEW_FILE)
+	if error != OK:
+		push_warning("%s not saved: %s" % [VIEW_FILE, error_string(error)])
+
+
+## The 3D view at the start of a game: the angle and the walls last chosen (next_angle,
+## set_low_walls), else START_ANGLE and full walls.
+func _start_view_3d() -> void:
+	var kept := ConfigFile.new()
+	kept.load(VIEW_FILE)  # none yet: the defaults
+	# Not the older "degrees" and "angle", chosen among other angles or in another layout.
+	var degrees: Variant = kept.get_value("view", "camera_angle", roundi(-START_ANGLE))
+	rig.set_angle(START_ANGLE)
+	for angle in rig.ANGLES:
+		if degrees is int and roundi(-angle) == degrees:
+			rig.set_angle(angle)
+	world.set_low_walls(kept.get_value("view", "low_walls", false) == true)
+
+
+## A run of the shots or the benches, which neither reads nor writes the player's choices.
+func _scripted() -> bool:
+	return Array(OS.get_cmdline_user_args()).any(
+		func(a): return a.begins_with("--shots=") or a.begins_with("--bench"))
+
+
+## The main screen: the map, full screen and alone, or the 3D view (Tab). Nothing in the simulation
+## changes; the other view's camera is centred on the same spot, at the same level. The one TerrierSlice draws the map
+## alone or the mini-map.
 func set_view_2d(on: bool) -> void:
 	if on == view_2d:
 		return
@@ -800,11 +850,29 @@ func set_view_2d(on: bool) -> void:
 	else:
 		rig.position.x = map_camera.position.x / cell
 		rig.position.z = map_camera.position.y / cell
+		if world.level_mode():  # the level may have changed on the map
+			rig.glide_height(NAN)
+			rig.position.y = sim.view_level() + rig.FOLLOW_OFFSET.y
 	_apply_view()
 
 
+## The mini-map shown or not (the shots: a game always shows it).
+func set_minimap(on: bool) -> void:
+	minimap_on = on
+	_apply_view()
+	_layout_hud()
+
+
+## A click on the mini-map: the 3D view goes to that point of the world (cells x, z).
+func look_at_cell(at: Vector2) -> void:
+	var size := sim.world_size()
+	rig.follow = null
+	rig.position.x = clampf(at.x, 0.0, size.x)
+	rig.position.z = clampf(at.y, 0.0, size.z)
+
+
 ## Space: the game paused, or going on at the speed it paused at (game_speed.gd). Only game time
-## stops: the views, the camera, the tools and the orders go on, and so does a drag under way. The
+## stops: the view, the camera, the tools and the orders go on, and so does a drag under way. The
 ## pause mark shows at once.
 func toggle_pause() -> void:
 	GameSpeed.toggle_pause()
@@ -812,37 +880,20 @@ func toggle_pause() -> void:
 
 
 func _apply_view() -> void:
-	# The inset shows the map's level from where the map is (the rig put there at once, then kept
-	# there by _track_map). The tools are the map's: the full-screen 3D view shows their bar
-	# greyed, and a tool key or a click on a tool there goes back to the map (pick_tool).
-	tools.greyed = not view_2d
+	tools.greyed = not _tools_on()
 	tools.refresh()
-	var was_on := inset.visible
-	inset.visible = _inset_on()
-	inset_view.render_target_update_mode = (SubViewport.UPDATE_ALWAYS if inset.visible
+	minimap.visible = minimap_on and not view_2d
+	minimap.view.render_target_update_mode = (SubViewport.UPDATE_ALWAYS if minimap.visible
 		else SubViewport.UPDATE_DISABLED)
-	# In the split, the frame's left and bottom borders divide it from the map and the journal.
-	var split := inset_size == INSET_SPLIT
-	_inset_frame.set_border_width_all(0 if split else 2)
-	_inset_frame.border_width_left = 2
-	_inset_frame.border_width_bottom = 2
-	_inset_frame.set_content_margin_all(0.0 if split else 2.0)
-	_inset_frame.content_margin_left = 2.0
-	_inset_frame.content_margin_bottom = 2.0
-	if inset.visible and not world.level_mode():
-		world.set_level_mode(true)
-	if inset.visible and not was_on:
-		rig.follow = null
-		var at := map_camera.position / slice.cell_size()
-		rig.position = Vector3(at.x, sim.view_level() + rig.FOLLOW_OFFSET.y, at.y)
-	rig.steered = view_2d
-	# The 3D scene is not rendered full screen, nor its terrain rebuilt unless the inset shows it,
-	# while the map is shown.
+	var home: Node = self if view_2d else minimap.view
+	if slice.get_parent() != home:
+		slice.reparent(home, false)
+	slice.visible = view_2d or minimap.visible
+	# The 3D scene is not rendered nor its terrain rebuilt while the map alone is shown.
 	get_viewport().disable_3d = view_2d
-	slice.visible = view_2d
 	map_camera.enabled = view_2d
 	map_camera.process_mode = Node.PROCESS_MODE_INHERIT if view_2d else Node.PROCESS_MODE_DISABLED
-	rig.process_mode = Node.PROCESS_MODE_INHERIT if _shows_3d() else Node.PROCESS_MODE_DISABLED
+	rig.process_mode = Node.PROCESS_MODE_DISABLED if view_2d else Node.PROCESS_MODE_INHERIT
 	highlight.visible = false
 	world.set_ramp_preview(false, Vector3i.ZERO, Vector3i.ZERO)
 	slice.set_highlight(false, Vector2i.ZERO, Color(), Vector3i.ZERO)
@@ -851,24 +902,13 @@ func _apply_view() -> void:
 	_apply_cut()
 
 
-## The help for the view shown: in the map-first layout's split, HELP_SPLIT unless help_full.
 func _update_help() -> void:
-	var labels := {}
-	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_V, KEY_K, KEY_H]:
+	var labels := {"tool_keys": ToolBar.key_range(_tools.size())}
+	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_K, KEY_H, KEY_C, KEY_X]:
 		labels[OS.get_keycode_string(key)] = _key_label(key)
-	labels.tool_keys = ToolBar.key_range(_tools.size())
-	labels.drag_keys = ", ".join(_tool_keys(func(t): return t.drag in ["orders", "stockpile", "cancel"]))
-	labels.ladder_how = "   ".join(_tool_keys(func(t): return t.drag == "ladder").map(
-		func(k): return "%s: %s" % [k, ToolBar.how(_tools[int(k) - 1])]))
+	var text := HELP_ALL if help_full else HELP
 	if view_2d:
-		labels.tab = "full 3D view" if map_first else "3D view"
-	else:
-		labels.tab = "map with 3D inset" if map_first else "2D map"
-	var text := HELP_3D
-	if _split_on() and not help_full:
-		text = HELP_SPLIT
-	elif view_2d:
-		text = HELP_2D + (HELP_INSET if map_first else "") + (HELP_SPLIT_BACK if _split_on() else "")
+		text = HELP_MAP_ALL if help_full else HELP_MAP
 	help.text = _whole_groups(text.format(labels))
 
 
@@ -885,166 +925,20 @@ static func _whole_groups(text: String) -> String:
 	return "\n".join(lines)
 
 
-## The keys of the tools for which `pred` (a tool_info entry) is true, in bar order.
-func _tool_keys(pred: Callable) -> Array:
-	return range(_tools.size()).filter(func(i): return pred.call(_tools[i])).map(func(i): return str(i + 1))
-
-
-## The map-first layout's split is shown: the map half, the 3D half.
-func _split_on() -> bool:
-	return _inset_on() and inset_size == INSET_SPLIT
-
-
-## The map-first layout's 3D view is shown (on the map, not hidden): the inset or the split.
-func _inset_on() -> bool:
-	return map_first and view_2d and inset_size != INSET_HIDDEN
-
-
-## Where the map is seen on screen: the whole view, or its left part in the split (the 3D view
-## and the journal take the right column, SPLIT_RIGHT). `on_map`: for the map shown (_ready asks
-## before it is).
-func _map_rect(on_map := view_2d) -> Rect2:
-	var view := get_viewport().get_visible_rect().size
-	if map_first and on_map and inset_size == INSET_SPLIT:
-		view.x = floorf(view.x * (1.0 - SPLIT_RIGHT))
-	return Rect2(Vector2.ZERO, view)
-
-
-## The 3D world is drawn: full screen, or in the inset.
-func _shows_3d() -> bool:
-	return not view_2d or _inset_on()
-
-
-## The pointer is over the 3D view (the inset or the split's right half).
-func _over_inset() -> bool:
-	return _inset_on() and inset.get_global_rect().has_point(get_viewport().get_mouse_position())
-
-
-## The 3D view's state: INSET_HIDDEN, INSET_SMALL or INSET_SPLIT.
-func set_inset(size: int) -> void:
-	cancel_drag()
-	inset_size = size
-	_apply_view()
-	_layout_hud()  # in its new place before the next pointer event
-	_link_zoom()
-
-
-## One zoom for the map and the 3D view (map-first layout; the old one keeps them apart): the 3D
-## view shows the world at _zoom_link() times the map's scale (its pixels a metre against the
-## map's a cell; a cell is a metre), in any of its states, so a switch (V, Tab) never changes the
-## scale. On the map the map's zoom drives (the wheel or + / - over the map or over the 3D view:
-## map_camera.gd, _on_inset_input); in the full-screen 3D view the rig's (its wheel, + / -), the
-## map following. Both zoom about the centre the two share (_track_map). The rig's limits are the
-## map's (map_camera.gd ZOOM_MIN, ZOOM_MAX) in the 3D view shown, so the two stop together; in the
-## old layout the rig's own (camera_rig.gd ZOOM_MIN, ZOOM_MAX).
-func _link_zoom() -> void:
-	if not (map_first and _shows_3d()):
-		_linked_view = []
-		rig.zoom_min = rig.ZOOM_MIN
-		rig.zoom_max = rig.ZOOM_MAX
-		return
-	var height := _view_3d_height()
-	var metres := height / (_zoom_link() * slice.cell_size())  # the rig's size times the map's zoom
-	rig.zoom_min = metres / map_camera.ZOOM_MAX
-	rig.zoom_max = metres / map_camera.ZOOM_MIN
-	var shown := [view_2d, inset_size]
-	if view_2d or shown != _linked_view:  # the map drives, or the full-screen 3D view just opened
-		rig.set_zoom(metres / map_camera.zoom.x)
-	elif rig.camera.size != _linked_size:  # the full-screen 3D view zoomed: the map follows
-		map_camera.set_zoom_level(metres / rig.camera.size)
-	_linked_view = shown
-	_linked_size = rig.camera.size
-
-
-## The 3D view's pixels a metre over the map's pixels a cell: in the split, the 3D view and the map
-## then show the same area of ground (the 3D view's ground is its screen area stretched by
-## 1 / sin(pitch) along the view).
-func _zoom_link() -> float:
-	return sqrt(SPLIT_RIGHT * SPLIT_3D / ((1.0 - SPLIT_RIGHT) * sin(deg_to_rad(-rig.PITCH))))
-
-
-## The height in pixels of the 3D view shown: the inset's (inside its frame), else the window's.
-func _view_3d_height() -> float:
-	if view_2d:
-		return inset.size.y - _inset_frame.get_minimum_size().y
-	return get_viewport().get_visible_rect().size.y
-
-
-## The inset follows the map: the rig's look-at point glides to the map's centre (its height is the
-## level's, glide_height on a level change).
-func _track_map(delta: float) -> void:
-	var at := map_camera.position / slice.cell_size()
-	var t := 1.0 - exp(-INSET_TRACK_RATE * delta)
-	rig.position.x = lerpf(rig.position.x, at.x, t)
-	rig.position.z = lerpf(rig.position.z, at.y, t)
-
-
-## The map-first layout's 3D view (placed by _layout_hud): a thin frame around a SubViewport that
-## shares the main viewport's 3D world, through a camera of its own (_sync_inset_camera). It
-## takes every mouse event over it (_on_inset_input), so nothing behind it is hovered or ordered.
-func _build_inset() -> void:
-	inset = PanelContainer.new()
-	_inset_frame = StyleBoxFlat.new()
-	_inset_frame.bg_color = HUD_PANEL
-	_inset_frame.border_color = INSET_BORDER
-	inset.add_theme_stylebox_override("panel", _inset_frame)
-	inset.visible = false
-	inset.gui_input.connect(_on_inset_input)
-	var box := SubViewportContainer.new()
-	box.stretch = true
-	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	inset.add_child(box)
-	inset_view = SubViewport.new()
-	inset_view.msaa_3d = get_viewport().msaa_3d
-	box.add_child(inset_view)
-	_inset_camera = Camera3D.new()
-	_inset_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	inset_view.add_child(_inset_camera)
-	$HUD.add_child(inset)
-	RenderingServer.frame_pre_draw.connect(_sync_inset_camera)
-
-
-## The mouse over the inset: the 3D camera only, but the zoom. The wheel zooms both views
-## (_link_zoom); a middle or right drag pans the 3D view, the map following (a drag of the ground
-## in the inset moves both views).
-func _on_inset_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			map_camera.zoom_step(1)
-		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			map_camera.zoom_step(-1)
-	elif event is InputEventMouseMotion and event.button_mask & (MOUSE_BUTTON_MASK_MIDDLE | MOUSE_BUTTON_MASK_RIGHT):
-		# The rig pans by the main view's pixels: the inset's are bigger.
-		rig._pan(event.relative * get_viewport().get_visible_rect().size.y / inset_view.size.y)
-		map_camera.position = Vector2(rig.position.x, rig.position.z) * slice.cell_size()
-	# Not passed on: the map camera would zoom and pan too, and main.gd order.
-	inset.accept_event()
-
-
-## The inset's camera takes the rig camera's place, zoom and shake once everything has moved this
-## frame (the rotation tween too), just before the draw. Forced now: a transform change would
-## otherwise reach the renderer only next frame.
-func _sync_inset_camera() -> void:
-	if not inset.visible:
-		return
-	_inset_camera.global_transform = camera.global_transform
-	_inset_camera.force_update_transform()
-	_inset_camera.size = camera.size
-	_inset_camera.h_offset = camera.h_offset
-	_inset_camera.v_offset = camera.v_offset
-	_inset_camera.near = camera.near
-	_inset_camera.far = camera.far
-
-
 ## The label of the key at the position of `key` (named after US QWERTY) on the active layout.
 func _key_label(key: Key) -> String:
 	var label := DisplayServer.keyboard_get_label_from_physical(key)
 	return OS.get_keycode_string(label if label != KEY_NONE else key)
 
 
-## True when the 3D view (full screen or the inset) is shown cut at the level.
+## The tools can be used in the view shown: the 3D view cut at the level (or the map alone). Not on the whole world, where no level is shown to point at.
+func _tools_on() -> bool:
+	return view_2d or world.level_mode()
+
+
+## True when the 3D view is shown cut at the level.
 func _level_cut() -> bool:
-	return _shows_3d() and world.level_mode()
+	return not view_2d and world.level_mode()
 
 
 ## Level mode in 3D: the world cut at the shared level, or the whole world. The view glides to
@@ -1052,6 +946,8 @@ func _level_cut() -> bool:
 func set_level_cut(on: bool) -> void:
 	var cancelled := cancel_drag("")
 	world.set_level_mode(on)
+	tools.greyed = not _tools_on()
+	tools.refresh()
 	level_label.visible = view_2d or on
 	_say(_noting_cancel(_level_cut_toast() if on else "Whole world", cancelled), true)
 	_level_toast = on
@@ -1101,97 +997,64 @@ func _level_cut_text() -> String:
 	return "Level %d · %s at the view centre   %s" % [sim.view_level(), where, whole]
 
 
-## Lays the HUD out, every frame (the window may be resized). The map's part of the screen
-## (_map_rect: the whole view, or the left part in the split) holds every part of the HUD but the
-## small inset and the split's right column, and the map camera and the lively look are told it,
-## so the map centres in it and its chat signs stay inside it. Top left the help, wrapped clear of
-## the small inset, the level line under it and the gauge (3D) or the F3 readout (map first, on
-## the map) under that; while paused, the pause label on the level line's row at the window's
-## centre and the gold edges; the tool bar bottom left (greyed in the full-screen 3D view, its line
-## above it); the message bottom centre; the journal bottom right, lifted above the tool bar (and
-## the room of its tip or line) when beside it there is no room. The legend top right under the help
-## in the old layout; in the map-first layout bottom left above the tool bar, left out while it
-## would cover another part. The small inset top right; in the split, the right column: the 3D
-## view on top (SPLIT_3D of the height), the journal docked under it.
+## Lays the HUD out, every frame (the window may be resized). The mini-map top right; the help top left,
+## wrapped clear of it, under it the level line, the gauge and, right of that, the F3 readout; while
+## paused, the pause label on the level line's row at the window's centre and the gold edge; the tool bar
+## bottom left (greyed over the whole world, its line above it); the message bottom centre; the journal
+## bottom right, lifted above the tool bar (and the room of its tip or line) when beside it there is no
+## room. The legend right of the gauge, above the tool bar, left out while it would cover another part.
 func _layout_hud() -> void:
 	var view := get_viewport().get_visible_rect().size
-	var map := _map_rect()
-	map_camera.set_view_shift(map.get_center() - view / 2.0)
-	slice.view_rect = map
-	var small := inset.visible and inset_size == INSET_SMALL
-	if inset.visible and not small:
-		inset.position = Vector2(map.end.x, 0.0)
-		inset.size = Vector2(view.x - map.end.x, floorf(view.y * SPLIT_3D))
-	elif small:
-		inset.size = (view * INSET_SMALL_WIDTH).floor() + Vector2(4.0, 4.0)
-		inset.position = Vector2(view.x - inset.size.x - 12.0, 8.0)
-	var column := (inset.position.x if small else map.end.x) - help.position.x - 12.0
+	var right := view.x  # where the mini-map starts
+	if minimap.visible:
+		var width := floorf(view.x * MiniMap.WIDTH)
+		minimap.size = Vector2(width, floorf(width * MiniMap.ASPECT))
+		minimap.position = Vector2(view.x - width - 12.0, 8.0)
+		right = minimap.position.x
+	var column := right - help.position.x - 12.0
 	_fit(help, column)
 	level_label.position.y = help.position.y + help.size.y + 4.0
-	# While paused: the label at the top centre of the window, under the help (which spans the top
-	# of every view), on the level line's row, inside the map's part and left of the small inset;
-	# the level line, left, wraps before it. The gold edges frame the map's part and the 3D view.
 	pause_mark.visible = GameSpeed.paused()
+	_pause_edge.visible = pause_mark.visible
+	_pause_edge.size = view
 	var level_column := column
 	if pause_mark.visible:
 		pause_mark.reset_size()
-		var right := (inset.position.x if small else map.end.x) - 12.0 - pause_mark.size.x
-		pause_mark.position = Vector2(clampf(floorf((view.x - pause_mark.size.x) / 2.0),
-			map.position.x + 12.0, right), level_label.position.y)
-		level_column = minf(column, pause_mark.position.x - 12.0 - help.position.x)
-	var edges: Array[Rect2] = []
-	if pause_mark.visible:
-		edges.append(map)
-		if inset.visible:
-			edges.append(inset.get_global_rect())
-	for i in _pause_edges.size():
-		_pause_edges[i].visible = i < edges.size()
-		if _pause_edges[i].visible:
-			_pause_edges[i].position = edges[i].position
-			_pause_edges[i].size = edges[i].size
+		pause_mark.position = Vector2(clampf(floorf((view.x - pause_mark.size.x) / 2.0), 12.0,
+			right - 12.0 - pause_mark.size.x), level_label.position.y)
+		level_column = pause_mark.position.x - 12.0 - help.position.x
 	_fit(level_label, level_column)
-	gauge.position = Vector2(help.position.x, level_label.position.y + level_label.size.y + 6.0)
-	if view_2d and map_first:
-		perf.place(Vector2(help.position.x, level_label.get_global_rect().end.y + 4.0), column)
-	else:
-		perf.place(Vector2(12.0, 88.0), 0.0)
+	var under := level_label.position.y + (level_label.size.y + 6.0 if level_label.visible else 0.0)
+	gauge.position = Vector2(help.position.x, under)
+	var perf_x := gauge.get_rect().end.x + 8.0 if gauge.visible else help.position.x
+	perf.place(Vector2(perf_x, under), right - 12.0 - perf_x)
 	message.visible = not message.text.is_empty()
-	_fit(message, map.size.x - 24.0)
-	message.position = Vector2(map.position.x + (map.size.x - message.size.x) / 2.0,
-		view.y - 24.0 - message.size.y)
+	_fit(message, view.x - 24.0)
+	message.position = Vector2((view.x - message.size.x) / 2.0, view.y - 24.0 - message.size.y)
 	tools.reset_size()
-	tools.position = Vector2(map.position.x + 12.0, view.y - 64.0 - tools.size.y)
-	tools.place_popups(map.end.x)
+	tools.position = Vector2(12.0, view.y - 64.0 - tools.size.y)
+	tools.place_popups(view.x)
 	var bar := tools.reserved_rect()  # the bar, and above it the room of its tip or 3D line
 	if tools.line.visible:
 		bar = bar.merge(tools.line.get_global_rect())
-	# The message keeps MESSAGE_ROOM clear of the bar: moved right of it where the map's part has
-	# room (the map alone, the small inset, the full-screen 3D view), else it stays centred.
+	# The message keeps MESSAGE_ROOM clear of the bar: moved right of it where there is room, else it
+	# stays centred.
 	if message.visible and message.get_global_rect().grow(MESSAGE_ROOM).intersects(bar):
 		var x := bar.end.x + MESSAGE_ROOM + 4.0
-		if x + message.size.x <= map.end.x - 12.0:
+		if x + message.size.x <= view.x - 12.0:
 			message.position.x = x
-	if _split_on():
-		journal.dock()
-		journal.position = Vector2(map.end.x, inset.get_rect().end.y)
-		journal.size = view - journal.position
-	else:
-		journal.undock()
-		journal.size = Vector2.ZERO
-		journal.position = Vector2(map.end.x, view.y) - journal.size - Vector2(12.0, 64.0)
-		if journal.position.x < bar.end.x + 12.0:
-			journal.position.y = bar.position.y - 8.0 - journal.size.y
-	map_legend.visible = view_2d and legend_on
+	journal.size = Vector2.ZERO
+	journal.position = view - journal.size - Vector2(12.0, 64.0)
+	if journal.position.x < bar.end.x + 12.0:
+		journal.position.y = bar.position.y - 8.0 - journal.size.y
+	map_legend.visible = legend_on
 	map_legend.size = Vector2.ZERO
-	if not map_first:
-		map_legend.position = Vector2(view.x - map_legend.size.x - 12.0, help.position.y + help.size.y + 8.0)
-		return
-	# Above the bar and the room of its tip: a tip never covers the legend's foot.
-	map_legend.position = Vector2(help.position.x, bar.position.y - 8.0 - map_legend.size.y)
+	map_legend.position = Vector2(perf_x, bar.position.y - 8.0 - map_legend.size.y)
 	var legend := map_legend.get_global_rect().grow(4.0)
-	for other: Rect2 in [help.get_global_rect(), level_label.get_global_rect() if level_label.visible
-			else Rect2(), journal.get_global_rect() if journal.visible else Rect2(), perf.rect(),
-			inset.get_global_rect() if inset.visible else Rect2(),
+	for other: Rect2 in [help.get_global_rect(), level_label.get_global_rect() if level_label.visible else Rect2(),
+			journal.get_global_rect() if journal.visible else Rect2(), perf.rect(),
+			gauge.get_global_rect() if gauge.visible else Rect2(),
+			minimap.get_global_rect() if minimap.visible else Rect2(),
 			pause_mark.get_global_rect() if pause_mark.visible else Rect2()]:
 		if other.has_area() and legend.intersects(other):
 			map_legend.visible = false
@@ -1215,7 +1078,7 @@ func _fit(label: Label, width: float) -> void:
 
 
 func _update_gauge() -> void:
-	gauge.visible = not view_2d and _level_cut()
+	gauge.visible = _level_cut()
 	if gauge.visible:
 		gauge.show_levels(sim.world_size().y, sim.surface_level(rig.position.x, rig.position.z),
 			sim.view_level())
@@ -1249,17 +1112,13 @@ func _on_level_changed() -> void:
 ## (TerrierView.tree_clip, tree.gdshader) are hidden when they stand above the level, else whole,
 ## greyed above the cut, and they darken by the depth fade as terrain does.
 ## Boulders under the level's floor darken with the depth fade of the floor they stand on
-## (TerrierView.depth_fade_color), by an overlay that multiplies what is drawn (the
+## (TerrierView.fade_at), by an overlay that multiplies what is drawn (the
 ## terrain's fade multiplies its colour the same way).
 func _apply_cut() -> void:
 	var top: float = world.cut_height() if _level_cut() else INF
 	XRay.set_floor(sim.view_level() if _level_cut() else -INF)
-	var fades := [null]
-	var factors := []
-	for depth in range(1, 4):
-		var factor: Color = world.depth_fade_color(depth) if _level_cut() else Color.WHITE
-		factors.append(factor)
-		fades.append(null if factor == Color.WHITE else _fade_overlay(depth, factor))
+	var factors := range(1, 4).map(func(depth: int): return world.open_fade_color(depth))
+	$Sun.shadow_opacity = CUT_SHADOW if _level_cut() else 1.0
 	Props.fade_trees(float(sim.view_level()) if _level_cut() else -INF, factors)
 	_ghost_material.set_shader_parameter("level", float(sim.view_level()))
 	for prop in $Props.get_children():
@@ -1270,50 +1129,64 @@ func _apply_cut() -> void:
 				part.set_instance_shader_parameter("cut_y", minf(clip, 1e9))
 			continue
 		prop.visible = prop.position.y < top
-		var depth := clampi(roundi(sim.view_level() - prop.position.y), 0, 3) if _level_cut() else 0
+		var overlay := _fade_overlay(world.fade_at(prop.position))
 		for part in prop.get_children():
 			if part is GeometryInstance3D:
-				part.material_overlay = fades[depth]
+				part.material_overlay = overlay
+	_fit_markers()
+
+
+## Fits the orders' markers to the level cut.
+func _fit_markers() -> void:
 	for marker in $Markers.get_children():
 		if marker.has_meta("carve"):
 			marker.mesh = _wedge_for(marker.get_meta("block"), marker.get_meta("carve"), _order_wedge_material)
+			_fit_wedge_box(marker)
 		else:
 			_fit_under_cut(marker, marker.get_meta("block"))
 		if marker.has_node("Ghost"):
 			_fit_ghost(marker.get_node("Ghost"), marker.get_meta("block"))
 
 
-## The overlay darkening props `depth` levels under the floor by `factor` (linear), one material
-## per depth, kept.
-func _fade_overlay(depth: int, factor: Color) -> StandardMaterial3D:
-	while _fades.size() <= depth:
-		var m := StandardMaterial3D.new()
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.blend_mode = BaseMaterial3D.BLEND_MODE_MUL
-		m.disable_receive_shadows = true
-		_fades.append(m)
-	_fades[depth].albedo_color = factor.linear_to_srgb()
-	return _fades[depth]
+## The cells a ramp order clears, as drawn, for its wedge's shader (order_wedge.gdshader).
+func _fit_wedge_box(marker: MeshInstance3D) -> void:
+	var top := Vector3(marker.get_meta("block")) + Vector3(1, marker.get_meta("cleared"), 1)
+	top.y = world.drawn_height(top.y)
+	marker.set_instance_shader_parameter("box_max", top)
+
+
+## The overlay darkening props by `factor` (linear; TerrierView.fade_at), one material each, kept;
+## null for white.
+func _fade_overlay(factor: Color) -> StandardMaterial3D:
+	if factor == Color.WHITE:
+		return null
+	if not _fades.has(factor):
+		_fades[factor] = DwarfView.fade_overlay()
+		_fades[factor].albedo_color = factor.linear_to_srgb()
+	return _fades[factor]
 
 
 ## Squashes a box or wedge of the size of a block, over `block` (a fell order's sleeve: standing on
-## its floor), so it ends just above the level cut; hides it when its block is cut away.
+## its floor), so it ends just above the level cut; hides it when its block is cut away. An order to
+## dig a block of the shown level is a slab on its cut top: a box hid what is dug behind it.
 func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
 	var size: float = node.mesh.get("size").y
 	var bottom := block.y + (0.0 if node.mesh == _fell_marker else 0.5 - size / 2.0)
 	var top := bottom + size
-	if _level_cut():
+	if _level_cut() and (node.mesh != _fell_marker or block.y != sim.view_level()):  # trees stand whole
 		top = minf(top, world.cut_height() + CUT_MARGIN)
+		if node.mesh == _marker_mesh and block.y == sim.view_level():
+			bottom = top - CUT_MARGIN
 	node.visible = top > bottom
 	node.scale.y = maxf(top - bottom, 0.001) / size
 	node.position.y = (top + bottom) / 2.0
 
 
-## A tool key or a click on the tool bar: the map with that tool (from the full-screen 3D view,
-## which is look-only, back to the map first).
+## A tool key or a click on the tool bar: that tool (the whole world is cut at the level first:
+## _tools_on).
 func pick_tool(index: int) -> void:
-	if not view_2d:
-		set_view_2d(true)
+	if not _tools_on():
+		set_level_cut(true)
 	set_tool(index)
 
 
@@ -1327,7 +1200,7 @@ func tool_index(id: String) -> int:
 	return -1
 
 
-## Picks the map's tool by its index on the bar (its key is index + 1).
+## Picks the tool by its index on the bar (its key is index + 1).
 func set_tool(index: int) -> void:
 	sim.set_tool(index)
 	# No message naming the tool: the bar names the selected one. A drag under way is cancelled
@@ -1352,6 +1225,11 @@ func turn_ramp() -> void:
 ## debug_shots.gd).
 func order_dig_at(screen_pos: Vector2) -> void:
 	_update_hover(screen_pos)
+	_order_hovered()
+
+
+## Gives the current tool's order on the hovered block.
+func _order_hovered() -> void:
 	if not hover.hit:
 		return
 	var tool: Dictionary = _tools[sim.tool()]
@@ -1362,22 +1240,33 @@ func order_dig_at(screen_pos: Vector2) -> void:
 	else:
 		_say("Can't %s: %s" % [tool.verb, error], false)
 		_refused_flash = 0.6
+		if tool.drag == "orders":
+			_tell_blocked(sim.check_area(hover.block, hover.block).get("blocked", []))
 
 
-## The stockpile and dig tools: a drag starts on the map, on the block under a screen
+## Keeps the blocks an order just given (or refused) left out in sight for BLOCKED_TIME, or until
+## the shown level changes or another drag starts.
+func _tell_blocked(blocked: Array) -> void:
+	_blocked_told = blocked
+	_blocked_left = BLOCKED_TIME
+	_blocked_at = [_level_cut(), sim.view_level()]
+
+
+## The stockpile and dig tools: a drag starts, on the block under a screen
 ## position (also used by debug_shots.gd).
 func start_drag(screen_pos: Vector2) -> void:
 	_update_hover(screen_pos)
 	_drag = hover.duplicate() if hover.hit else {}
+	_blocked_left = 0.0
 	if hover.hit:
 		_drag.at = screen_pos
 
 
 ## Drops the drag under way, with no order: its previews go, the HUD's readout of it gives way to
 ## `why` ("" says nothing: the caller says what it did, _noting_cancel). The one place a drag is
-## cancelled, called by whatever changes the frame its rectangle is laid in: the view (Tab), the 3D
-## view's state (V), the level (PgUp/PgDn, T/G, E/Q on the map), the level cut (L), the tool
-## (its key, or a click on the bar); and a drag released over the 3D view or the HUD. The ladder
+## cancelled, called by whatever changes the frame its rectangle is laid in: the view (Tab), the level (PgUp/PgDn,
+## T/G), the level cut (L), the tool (its key, or a click on the bar); and a drag released over the
+## HUD (the mini-map too). The ladder
 ## tool placed is dropped the same way (but by a level change, which sets its depth), and by Esc or
 ## a right click. Whether there was one.
 func cancel_drag(why := "Drag cancelled") -> bool:
@@ -1399,9 +1288,9 @@ func _noting_cancel(text: String, cancelled: bool) -> String:
 ## The drag ends over a screen position (where it started when nothing is there). The stockpile
 ## tool lays out or takes out the rectangle between (TerrierSim.stockpile). A dig tool gives its
 ## order over it (TerrierSim.order_area), or, ending on the block it started on, the click's
-## order there (order_dig_at, as pressed). The cancel tool cancels the orders the map shows over
+## order there. The cancel tool cancels the orders the map shows over
 ## it, or in the cell of a click (TerrierSim.order_area: "Cancelled 16 orders").
-## Released over the HUD (the tool bar, the help), it is dropped, as over the 3D view.
+## Released over the HUD (the tool bar, the help, the mini-map), it is dropped.
 func end_drag(screen_pos: Vector2) -> void:
 	if get_viewport().gui_get_hovered_control():
 		cancel_drag("Drag dropped over the HUD")
@@ -1413,12 +1302,16 @@ func end_drag(screen_pos: Vector2) -> void:
 	_drag = {}
 	var kind: String = _tools[sim.tool()].drag
 	if kind == "orders" and to == from:
-		order_dig_at(at)
+		if hover.hit:  # that block, wherever the view went since the press
+			_order_hovered()
+		else:
+			order_dig_at(at)
 		return
 	var done: Dictionary
 	match kind:
 		"orders", "cancel": done = sim.order_area(from, to)
 		_: done = sim.stockpile(from, to)
+	_tell_blocked(done.get("blocked", []))
 	if not done.ok:
 		_say(done.text, false)
 		_refused_flash = 0.6
@@ -1485,23 +1378,30 @@ func _check_area(to: Vector3i) -> Dictionary:
 	return _drag.area
 
 
-## What the map shows under a screen position: `{hit, block, kind, dig_error, ...}`
-## (TerrierSlice.pick).
+## What the view shown has under a screen position: `{hit, cell, block, kind, dig_error, ...}`, the
+## same for a cell on the map (TerrierSlice.pick) and in the 3D view
+## (TerrierView.pick_level). There a drag under way follows the pointer at the height its rectangle
+## is drawn at, the top of the block it started on (cut by the level cut).
 func pick_at(screen_pos: Vector2) -> Dictionary:
+	if not view_2d:
+		var from := camera.project_ray_origin(screen_pos)
+		var along := camera.project_ray_normal(screen_pos)
+		if _drag.is_empty():
+			return world.pick_level(from, along)
+		return world.pick_level_at(from, along, minf(_drag.block.y + 1.0, world.cut_height()))
 	return slice.pick(slice.get_global_transform_with_canvas().affine_inverse() * screen_pos)
 
 
 func _update_hover(screen_pos: Vector2) -> void:
-	# Only the map is hovered: the full-screen 3D view takes no order. The HUD text is UI: nothing
-	# is hovered (or dug, it stops the click) through it.
-	var none: bool = not view_2d or get_viewport().gui_get_hovered_control() != null
+	# The HUD text is UI: nothing is hovered (or dug, it stops the click) through it.
+	var none: bool = not _tools_on() or get_viewport().gui_get_hovered_control() != null
 	hover = {"hit": false} if none else pick_at(screen_pos)
 	var ok: bool = hover.get("dig_error", "").is_empty()
 	var color := OK_COLOR if ok else NOPE_COLOR
 	var rise: Vector3i = hover.get("order_rise", Vector3i.ZERO)
 	if (rise != Vector3i.ZERO and not ok) or _refused_flash > 0.0:
 		color = REFUSED_COLOR
-	# A drag shows its rectangle (TerrierSlice.set_area on the map, and in the 3D inset). The
+	# A drag shows its rectangle (TerrierSlice.set_area on the map, the mini-map too). The
 	# stockpile's: on the map in the zone's mauve to lay out, veiled to take out; in 3D yellow to lay
 	# out, grey-blue to take out. A dig tool's, once it leaves the block it started on (until then
 	# the hover is the click's): orange, as the orders it gives (in 3D a translucent box with a
@@ -1519,8 +1419,12 @@ func _update_hover(screen_pos: Vector2) -> void:
 	var area_color: Color = NOPE_COLOR if look == "remove" else OK_COLOR
 	var low: Vector3i = _drag.get("block", Vector3i.ZERO)
 	var high := to
+	var blocked: Array = []
+	if _blocked_left > 0.0 and _blocked_at == [_level_cut(), sim.view_level()]:
+		blocked = _blocked_told
 	if dragging and orders:
 		var area := _check_area(to)
+		blocked = area.get("blocked", [])
 		_say(area.text, area.given > 0)
 		if area.given > 0:
 			low = area.low
@@ -1534,17 +1438,17 @@ func _update_hover(screen_pos: Vector2) -> void:
 		ladder = _check_ladder()
 		_say(ladder.text, ladder.given > 0 or _ladder.cell.y == sim.view_level())
 	_show_ladder_3d(ladder)
-	if view_2d:
+	_show_blocked(blocked)
+	if slice.visible:
 		slice.set_ladder(not _ladder.is_empty(), _ladder.get("cell", Vector3i.ZERO), ladder)
 		# The ladder under the cursor, all of it (TerrierSim.ladder_hover).
 		slice.set_ladder_hover(hover.get("ladder_cells", [] as Array[Vector3i]))
 		# A ramp tool previews the ramp it would carve as a wedge, rising the way it would.
 		slice.set_highlight(hover.hit and not dragging, hover.get("cell", Vector2i.ZERO), color, rise)
 		slice.set_area(dragging, Vector2i(low.x, low.z), Vector2i(high.x, high.z), look)
-		if not _inset_on():
-			return
-		# The inset shows the same hover and drag in 3D, below (in the full-screen 3D view nothing is
-		# hovered: they hide).
+	if view_2d:
+		return
+	world.set_pointer(hover.hit, _pointed_ground(screen_pos) if hover.hit else Vector3.ZERO)
 	if dragging:
 		_show_drag_3d(low, high, area_color, orders, look == "nothing" or cancel)
 		return
@@ -1571,7 +1475,16 @@ func _update_hover(screen_pos: Vector2) -> void:
 		highlight.scale = Vector3.ONE
 
 
-## A map drag shown in 3D (the inset): the hover box over the rectangle from `from` to `to`, on the drag start's level.
+## The point of the ground under a screen position, at the height of the hovered block's top as drawn:
+## the tile lines are sharper round it (TerrierView.set_pointer).
+func _pointed_ground(screen_pos: Vector2) -> Vector3:
+	var top: float = world.drawn_height(minf(hover.block.y + 1.0, world.cut_height()))
+	var at: Variant = Plane(Vector3.UP, top).intersects_ray(
+		camera.project_ray_origin(screen_pos), camera.project_ray_normal(screen_pos))
+	return at if at != null else Vector3(hover.block) + Vector3.ONE * 0.5
+
+
+## A drag shown in 3D: the hover box over the rectangle from `from` to `to`, on the drag start's level.
 ## The stockpile's flattened on its floor, in `tint`; a dig tool's (`blocks`) over the blocks it
 ## orders, with the hover box's margin and cut like it, in its own look (_drag_box), grey-blue
 ## when it orders `nothing`.
@@ -1596,12 +1509,41 @@ func _show_drag_3d(from: Vector3i, to: Vector3i, tint: Color, blocks: bool, noth
 		_fit_under_cut(highlight, from)
 
 
+## The blocks an order leaves out because something stands on them (`blocked`, TerrierSim.check_area):
+## red cells on the map (TerrierSlice.set_blocked), in 3D a red tile on each block's top as drawn, and
+## the thing's icon over it, facing the camera and seen through what stands before it (the
+## thing itself, which the level cut may hide). Rebuilt when they, the cut or the level change.
+func _show_blocked(blocked: Array) -> void:
+	var key := [blocked, _level_cut(), sim.view_level(), world.low_walls()]
+	if key == _blocked_key:
+		return
+	_blocked_key = key
+	slice.set_blocked(Array(blocked, TYPE_DICTIONARY, "", null))
+	for child in _blocked_view.get_children():
+		child.queue_free()
+	for mark in blocked:
+		var top: float = world.drawn_height(minf(mark.block.y + 1.0, world.cut_height()))
+		var tile := MeshInstance3D.new()
+		tile.mesh = _blocked_tile
+		tile.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tile.position = Vector3(mark.block.x + 0.5, top + 0.06, mark.block.z + 0.5)
+		_blocked_view.add_child(tile)
+		var icon := Sprite3D.new()
+		icon.texture = BLOCKED_ICONS[mark.what]
+		icon.pixel_size = BLOCKED_ICON / icon.texture.get_width()
+		icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		icon.no_depth_test = true
+		icon.render_priority = 2
+		icon.position = tile.position
+		_blocked_view.add_child(icon)
+
+
 ## The ladder tool's preview in 3D: a box over each block of `ladder` (TerrierSim.check_ladder;
 ## empty: none) in LADDER_FILL, and over the block it stops on in LADDER_STOP, cut by the level
 ## cut like the hover's but drawn over the terrain, so the blocks under the level's floor show.
 ## Rebuilt when the ladder, the cut or the level change.
 func _show_ladder_3d(ladder: Dictionary) -> void:
-	var key := [ladder.get("steps", []), ladder.get("stop"), _level_cut(), sim.view_level()]
+	var key := [ladder.get("steps", []), ladder.get("stop"), _level_cut(), sim.view_level(), world.low_walls()]
 	if key == _ladder_key:
 		return
 	_ladder_key = key
@@ -1624,7 +1566,7 @@ func _show_ladder_3d(ladder: Dictionary) -> void:
 ## The hover's wedge (_wedge_for in the highlight's material), kept while nothing it depends on
 ## changes.
 func _wedge(block: Vector3i, rise: Vector3i) -> ArrayMesh:
-	var key := [block, rise, _level_cut(), sim.view_level()]
+	var key := [block, rise, _level_cut(), sim.view_level(), world.low_walls()]
 	if key != _wedge_key:
 		_wedge_key = key
 		_wedge_mesh = _wedge_for(block, rise, _highlight_box.material)
@@ -1646,7 +1588,13 @@ func _compass(d: Vector3i) -> String:
 
 
 func _level_text() -> String:
-	var text := "Level %d" % sim.view_level()
+	var pointed := _hover_text()
+	return "Level %d" % sim.view_level() + ("" if pointed.is_empty() else "      " + pointed)
+
+
+## What the pointer is over and what the tool would do there; "" over nothing.
+func _hover_text() -> String:
+	var text := ""
 	if hover.hit:
 		var b: Vector3i = hover.block
 		var what: String = hover.kind.to_lower()
@@ -1683,9 +1631,9 @@ func _level_text() -> String:
 		if ladder and not refused.is_empty():
 			# A ladder takes no order ("a ladder passes there"): the line says so, as the click would,
 			# not "Dig: ladder" as if the tool would dig it.
-			text += "      Can't %s: %s (%s, block %d, %d, %d)" % [tool.verb, refused, what, b.x, b.y, b.z]
+			text = "Can't %s: %s (%s, block %d, %d, %d)" % [tool.verb, refused, what, b.x, b.y, b.z]
 		else:
-			text += "      %s: %s (block %d, %d, %d)" % [tool.name, what, b.x, b.y, b.z]
+			text = "%s: %s (block %d, %d, %d)" % [tool.name, what, b.x, b.y, b.z]
 	return text
 
 
@@ -1720,7 +1668,8 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 		marker.set_meta("carve", rise)
 		marker.mesh = _wedge_for(mark.block, rise, _order_wedge_material)
 		marker.set_instance_shader_parameter("box_min", Vector3(mark.block))
-		marker.set_instance_shader_parameter("box_max", Vector3(mark.block) + Vector3(1, cleared, 1))
+		marker.set_meta("cleared", cleared)
+		_fit_wedge_box(marker)
 	else:
 		marker.mesh = _marker_mesh if rise == Vector3i.ZERO else _marker_wedge
 		if _tree_props.has(mark.block):  # a fell order: the tree's cell
@@ -1818,10 +1767,10 @@ func _thin_crowns() -> void:
 		points = points.map(func(p: Vector3): return p + Vector3.UP * 0.1)
 		for marker in _markers.values():
 			points.append(Vector3(marker.get_meta("block")) + Vector3.ONE * 0.5)
-		_thin_static = _crowns_hiding(points, toward)
+		_thin_static = _crowns_hiding(points.filter(func(p: Vector3): return not world.is_buried(p)), toward)
 	var thin := {}
 	for view in dwarves:
-		if not view.visible:
+		if not view.visible or world.is_buried(view.position):
 			continue
 		var at := view.position + Vector3.UP * DWARF_LOOK
 		var kept: Array = _thin_dwarves.get(view, [])
@@ -1841,7 +1790,7 @@ func _thin_crowns() -> void:
 ## (_crown_hides), as keys: those in the squares of _tree_squares under each point's columns.
 func _crowns_hiding(points: Array, toward: Vector3) -> Dictionary:
 	var out := {}
-	var ahead := Vector2(toward.x, toward.z).normalized() * CROWN_AHEAD
+	var ahead := _crown_ahead(toward)
 	var up_across := Vector3.UP - toward * toward.y
 	for p: Vector3 in points:
 		var from := _crown_columns(p, ahead)
@@ -1855,6 +1804,12 @@ func _crowns_hiding(points: Array, toward: Vector3) -> Dictionary:
 							and _crown_hides(entry[1], p, toward, up_across):
 						out[entry[1]] = true
 	return out
+
+
+## CROWN_AHEAD from a camera looking along -`toward`: as far as a crown leans over the ground on
+## screen, nothing from above.
+func _crown_ahead(toward: Vector3) -> Vector2:
+	return Vector2(toward.x, toward.z) / toward.y * CROWN_AHEAD * tan(deg_to_rad(-rig.PITCH))
 
 
 ## The first corner of the 9 x 9 columns whose trees' crowns can hide point `p` (they stand up
@@ -1873,7 +1828,9 @@ func _crown_hides(prop: Node3D, p: Vector3, toward: Vector3, up_across: Vector3)
 	var d: Vector3 = prop.position + Vector3.UP * low - p
 	var across := d - toward * d.dot(toward)
 	# The point of the axis nearest the view line through p, across the view.
-	var s := clampf(-across.dot(up_across) / up_across.length_squared(), 0.0,
+	# From above the axis is a point on screen.
+	var length := up_across.length_squared()
+	var s := 0.0 if length < 1e-6 else clampf(-across.dot(up_across) / length, 0.0,
 		maxf(height - 1.1 - low, 0.0))
 	var along := (d + Vector3.UP * s).dot(toward)
 	return along > 0.0 and (across + up_across * s).length() < CROWN_REACH
@@ -1884,25 +1841,36 @@ func _crown_hides(prop: Node3D, p: Vector3, toward: Vector3, up_across: Vector3)
 ## the logs of a tree still falling. Each pebble turned its own way, by where it lies; the logs of
 ## a cell piled on its centre (LOG_PILE), the pile along a side of the cell, a little askew.
 func _refresh_items() -> void:
-	var key := [sim.items_version(), _level_cut(), sim.view_level()]
+	var key := [sim.items_version(), _level_cut(), sim.view_level(), world.low_walls(), _roofs]
 	if key == _items_key:
 		return
 	_items_key = key
-	var top: float = world.cut_height() if _level_cut() else INF
+	var top := sim.view_level() + 0.999 if _level_cut() else INF
 	var under_cut := func(p: Vector3): return p.y < top
+	var drawn := func(p: Vector3): return Vector3(p.x, world.drawn_height(p.y), p.z)
+	# Darkened as the ground each lies on, to a point (TerrierView.figure_fade_at).
+	var darken := func(shown: MultiMesh, at: Array):
+		for i in at.size():
+			shown.set_instance_color(i, world.figure_fade_at(at[i]).linear_to_srgb())
 	var feet := Array(sim.item_pebbles("stone")).filter(under_cut)
 	_pebbles.multimesh.instance_count = feet.size()
+	darken.call(_pebbles.multimesh, feet)
+	feet = feet.map(drawn)
 	for i in feet.size():
 		var basis := Basis(Vector3.UP, fposmod(3.1 * feet[i].x + 5.3 * feet[i].z, TAU))
 		_pebbles.multimesh.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, PEBBLE_SIZE.y / 2.0, 0)))
 	feet = Array(sim.item_pebbles("ration")).filter(under_cut)
 	_rations.multimesh.instance_count = feet.size()
+	darken.call(_rations.multimesh, feet)
+	feet = feet.map(drawn)
 	for i in feet.size():
 		var basis := Basis(Vector3.UP, fposmod(2.3 * feet[i].x + 4.1 * feet[i].z, TAU))
 		_rations.multimesh.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, SACK_SIZE.y / 2.0, 0)))
 	feet = Array(sim.item_pebbles("log")).filter(func(p: Vector3):
 		return under_cut.call(p) and not _falling.has(Vector3i(p.floor())))
 	_logs.multimesh.instance_count = feet.size()
+	darken.call(_logs.multimesh, feet)
+	feet = feet.map(drawn)
 	var piles := {}  # by cell: [logs so far, the pile's floor centre, its turn]
 	for i in feet.size():
 		var cell := Vector3i(feet[i].floor())
@@ -1919,6 +1887,8 @@ func _refresh_items() -> void:
 		_logs.multimesh.set_instance_transform(i, Transform3D(basis, at))
 	var floors := Array(sim.stockpile_tiles()).filter(under_cut)
 	_tiles.multimesh.instance_count = floors.size()
+	darken.call(_tiles.multimesh, floors)
+	floors = floors.map(drawn)
 	for i in floors.size():
 		_tiles.multimesh.set_instance_transform(i, Transform3D(Basis(), floors[i] + Vector3(0, 0.012, 0)))
 
@@ -1981,8 +1951,7 @@ func _frame_sample(glyph: Label) -> void:
 ## The pause's marks, a state of the game, not a warning, nothing to click: the label (pause_mark),
 ## "Paused" in the tool bar's gold and its key, on the HUD's dark panel as the help and the level
 ## line are (no border, no button look), no taller than the level line beside which it shows; and
-## the edges (_pause_edges), a thin gold frame each, laid over the map's part of the screen and over
-## the 3D view (_layout_hud). Built after the 3D view: the edge over it is drawn over it.
+## the edge (_pause_edge), a thin gold frame around the window (_layout_hud).
 func _build_pause_mark() -> void:
 	pause_mark = PanelContainer.new()
 	pause_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2016,17 +1985,16 @@ func _build_pause_mark() -> void:
 		row.add_child(label)
 	pause_mark.visible = false
 	$HUD.add_child(pause_mark)
-	for i in 2:
-		var edge := Panel.new()
-		edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var frame := StyleBoxFlat.new()
-		frame.draw_center = false
-		frame.border_color = Color(ToolBar.GOLD, 0.85)
-		frame.set_border_width_all(PAUSE_EDGE)
-		edge.add_theme_stylebox_override("panel", frame)
-		edge.visible = false
-		$HUD.add_child(edge)
-		_pause_edges.append(edge)
+	var edge := Panel.new()
+	edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var frame := StyleBoxFlat.new()
+	frame.draw_center = false
+	frame.border_color = Color(ToolBar.GOLD, 0.85)
+	frame.set_border_width_all(PAUSE_EDGE)
+	edge.add_theme_stylebox_override("panel", frame)
+	edge.visible = false
+	$HUD.add_child(edge)
+	_pause_edge = edge
 
 
 ## The tool bar lights the sim's tool.

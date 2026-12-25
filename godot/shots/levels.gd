@@ -91,7 +91,7 @@ func run() -> bool:
 	await kit.shot("29f_trap_refused")
 
 	# The 2D map shows the same level, and a ramp tool previews its ramp there too (▲ / ▼).
-	kit.key(KEY_TAB)
+	main.set_view_2d(not main.view_2d)
 	await kit.seconds(0.3)
 	main.map_camera.position = (Vector2(floor_block.x, floor_block.z) + Vector2(0.5, 0.5)) * main.slice.cell_size()
 	main.map_camera.set_zoom_level(4.0)
@@ -113,7 +113,7 @@ func run() -> bool:
 	if main.hover.get("block") != tunnel_floor or main.hover.get("order_rise") != -d:
 		return kit.fail("level shots: the map does not preview the ramp")
 	await kit.shot("29h_map_ramp_preview")
-	kit.key(KEY_TAB)
+	main.set_view_2d(not main.view_2d)
 	await kit.seconds(0.5)
 	if main.sim.view_level() != tunnel or not main.world.level_mode():
 		return kit.fail("level shots: back in 3D, the cut is not at the map's level")

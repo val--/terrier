@@ -14,11 +14,13 @@
 //! above, its crown's leaves `♧` around the trunk on its top levels, at the crown's edge
 //! (`tree_sign`, `paint`).
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::walls::Cut;
 use terrier_sim::{
     Activity, BlockKind, CROWN_LEVELS, Dwarf, ItemKind, Known, ObjectKind, OrderKind, Pos, Sim,
-    Why, World, tree_height,
+    TREE_HEIGHTS, Why, World, tree_height,
 };
 
 use crate::tiles::Area;
@@ -69,7 +71,7 @@ const RAMP_LIFT: f32 = 1.08;
 /// tints, the mass's cool grey (`ROCK_MASS`), the orders' orange and the stockpile's mauve.
 pub const LADDER_BG: Rgb = [60, 78, 114];
 /// A ladder's sign on its fill.
-const LADDER_FG: Rgb = [196, 212, 240];
+pub const LADDER_FG: Rgb = [196, 212, 240];
 /// A ramp down is seen over whole hillsides, so it is only a little brighter than the floor.
 const RAMP_DOWN_LIFT: f32 = 1.03;
 /// The floor a dwarf walks on at this level (and a ramp on or just under it) gets a faint fill
@@ -96,6 +98,9 @@ pub const AREA_ADD: [Rgb; 2] = [STOCKPILE_BG, [214, 160, 240]];
 pub const AREA_REMOVE: [Rgb; 2] = [[8, 6, 10], [150, 132, 158]];
 /// A dig tool's drag on the map: the queued orders' orange and a light orange edge.
 pub const AREA_ORDER: [Rgb; 2] = [ORDER_BG, [255, 196, 120]];
+/// A block a dig tool's drag leaves out because something stands on it (`blocked::Obstacle`): the
+/// fill, and the thing's sign on it.
+pub const AREA_BLOCKED: [Rgb; 2] = [[170, 16, 26], [255, 240, 235]];
 /// A wall with dug-out space just over it, under cover (`open_above`): its dark tint this much
 /// lighter, faint, so a tunnel or stair one level up shows through from below.
 const OPEN_ABOVE_LIFT: f32 = 1.6;
@@ -531,6 +536,21 @@ pub fn under_cover(world: &World, level: i32, x: i32, z: i32) -> bool {
     world.surface_level(x, z).is_some_and(|top| top > level + 1)
 }
 
+/// The height of the ground's top over column (x, z), `None` outside the world: its highest block's,
+/// or its floor's when that is a ramp or a ladder, on which one stands in the open.
+pub fn roof(world: &World, x: i32, z: i32) -> Option<i32> {
+    let top = world.surface_level(x, z)?;
+    let open = top > 0 && !world.is_full(Pos::new(x, top - 1, z));
+    Some(top - i32::from(open))
+}
+
+/// Whether the ground, `roof` high there, covers something whose origin is at height `y`: a dwarf's
+/// feet, what he carries, a stone, the middle of an ordered block, whose own top does not count.
+/// xray.gdshader's BURIED is the same.
+pub fn buried(roof: i32, y: f32) -> bool {
+    roof as f32 - y > 0.6
+}
+
 /// An item's sign and colour lying on the ground `below` levels under the viewed one: a stone
 /// lying loose under cover (`loose`) in a dim grey (`LOOSE_STONE`), any other stone, a log and a
 /// ration as `item_sign`.
@@ -714,6 +734,94 @@ pub fn seen_block(world: &World, level: i32, x: i32, z: i32) -> Option<Pos> {
         .rev()
         .map(|y| Pos::new(x, y, z))
         .find(|&p| !world.is_air(p))
+}
+
+/// The column (x, z) a ray of the 3D view cut at `level` points at, for the tools there: what a
+/// click on the map's cell of that column would be given on. A wall by its cut top, a floor or a
+/// ramp by itself, and the side of a wall by the open cell at its foot, never the wall: seen
+/// tilted, the near wall hides the floor of a one-cell corridor and the far wall's side fills its
+/// opening. An open cell of the level the colony does not know is the rock it looks like.
+pub fn pointed_column(
+    world: &World,
+    known: &Known,
+    cut: Cut,
+    origin: [f32; 3],
+    dir: [f32; 3],
+) -> Option<(i32, i32)> {
+    if let Some((x, z)) = column_at_height(world, cut.top(), origin, dir) {
+        let p = Pos::new(x, cut.level, z);
+        if world.is_air(p) && !known.contains(p) {
+            return Some((x, z));
+        }
+    }
+    let hit = cut.raycast(world, origin, dir)?;
+    let (b, n) = (hit.block, hit.normal);
+    let foot = b.offset(n.x, 0, n.z);
+    // The world's own edge has no cell in front of it.
+    let at = if world.ramp(b).is_none() && world.in_bounds(foot) {
+        foot
+    } else {
+        b
+    };
+    Some((at.x, at.z))
+}
+
+/// The column (x, z) where a descending ray crosses `height`; `None` outside the world.
+pub fn column_at_height(
+    world: &World,
+    height: f32,
+    origin: [f32; 3],
+    dir: [f32; 3],
+) -> Option<(i32, i32)> {
+    if dir[1] >= -1e-6 {
+        return None;
+    }
+    let t = (height - origin[1]) / dir[1];
+    let at = |a: usize| (origin[a] + dir[a] * t).floor() as i32;
+    let (x, z) = (at(0), at(2));
+    world.in_bounds(Pos::new(x, 0, z)).then_some((x, z))
+}
+
+/// The base of the first tree a ray of the 3D view cut at `level` meets, by its trunk or its
+/// crown, before the terrain: the felling tool points at a tree by any part of it. Trees standing
+/// on the level or under it show whole, over the cut too (`mesher::tree_clip`).
+pub fn pointed_tree(world: &World, cut: Cut, origin: [f32; 3], dir: [f32; 3]) -> Option<Pos> {
+    /// Finer than any part of a tree, in world units.
+    const STEP: f32 = 0.1;
+    if dir[1] >= -1e-6 {
+        return None;
+    }
+    let level = cut.level;
+    let tallest = TREE_HEIGHTS.iter().max().copied().unwrap_or(1);
+    let mut t = ((level + tallest) as f32 - origin[1]) / dir[1];
+    loop {
+        let q: [f32; 3] = std::array::from_fn(|a| origin[a] + dir[a] * t);
+        let p = Pos::new(
+            q[0].floor() as i32,
+            q[1].floor() as i32,
+            q[2].floor() as i32,
+        );
+        let ground = || match p.y.cmp(&level) {
+            Ordering::Greater => false,
+            Ordering::Equal => world.is_full(p) && q[1] < cut.top(),
+            Ordering::Less => world.is_full(p),
+        };
+        if p.y < 0 || (world.in_bounds(p) && ground()) {
+            return None;
+        }
+        let trunk =
+            |x: i32, z: i32| (world.trunk_at(Pos::new(x, p.y, z))).filter(|base| base.y <= level);
+        let crown = || {
+            (-1..=1)
+                .flat_map(|dz| (-1..=1).map(move |dx| (dx, dz)))
+                .filter_map(|(dx, dz)| trunk(p.x + dx, p.z + dz))
+                .find(|&base| world.crown(base).any(|c| c == p))
+        };
+        if let Some(base) = trunk(p.x, p.z).or_else(crown) {
+            return Some(base);
+        }
+        t += STEP;
+    }
 }
 
 /// The ground cell `(x, z)` shows on `level` (its `seen_block`), `None` when the colony does not
@@ -1134,6 +1242,143 @@ mod tests {
             w.set(Pos::new(x, y, z), BlockKind::Rock);
         }
         w
+    }
+
+    /// The 3D view's tilt, looking towards -z: a ray through `at`, from far above.
+    fn ray(at: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+        let dir = [0.0, -0.57735, -0.8165];
+        (std::array::from_fn(|a| at[a] - dir[a] * 50.0), dir)
+    }
+
+    fn pointed(w: &World, known: &Known, at: [f32; 3]) -> Option<(i32, i32)> {
+        let (o, d) = ray(at);
+        pointed_column(
+            w,
+            known,
+            Cut {
+                level: 1,
+                low: false,
+            },
+            o,
+            d,
+        )
+    }
+
+    #[test]
+    fn a_3d_ray_points_at_wall_tops_floors_and_the_foot_of_wall_sides() {
+        // Level 1: rock but for a one-cell corridor along x at z = 4.
+        let blocks: Vec<_> = (0..8)
+            .flat_map(|x| (0..8).map(move |z| (x, 1, z)))
+            .filter(|&(_, _, z)| z != 4)
+            .collect();
+        let w = world(&blocks);
+        let known = Known::all(w.size());
+        assert_eq!(
+            pointed(&w, &known, [2.5, 1.999, 6.5]),
+            Some((2, 6)),
+            "a wall's cut top"
+        );
+        for y in [1.95, 1.5, 1.35] {
+            let seen = pointed(&w, &known, [2.5, y, 4.0]);
+            assert_eq!(
+                seen,
+                Some((2, 4)),
+                "the far wall's side at {y}: the corridor"
+            );
+        }
+        let open = world(&[(2, 1, 1)]);
+        assert_eq!(
+            pointed(&open, &known, [2.5, 1.0, 5.5]),
+            Some((2, 5)),
+            "a floor"
+        );
+        assert_eq!(
+            pointed(&open, &known, [2.5, 1.5, 2.0]),
+            Some((2, 2)),
+            "a wall's foot"
+        );
+        assert_eq!(
+            pointed(&open, &known, [2.5, 1.0, 40.0]),
+            None,
+            "outside the world"
+        );
+        let edge = world(&[(2, 1, 7)]);
+        assert_eq!(
+            pointed(&edge, &known, [2.5, 1.5, 8.0]),
+            Some((2, 7)),
+            "the world's edge"
+        );
+    }
+
+    #[test]
+    fn a_3d_ray_into_open_space_nobody_knows_points_at_the_rock_it_looks_like() {
+        let w = world(&[]);
+        let at = [2.5, 1.999, 5.5];
+        assert_eq!(pointed(&w, &Known::new(w.size()), at), Some((2, 5)));
+        assert_eq!(
+            pointed(&w, &Known::all(w.size()), at),
+            Some((2, 4)),
+            "known: its floor"
+        );
+    }
+
+    #[test]
+    fn a_3d_ray_crosses_a_height_whatever_stands_in_the_way() {
+        let w = world(&[(2, 1, 5), (2, 1, 4)]);
+        let (o, d) = ray([2.5, 1.0, 3.5]);
+        assert_eq!(column_at_height(&w, 1.0, o, d), Some((2, 3)));
+        assert_eq!(column_at_height(&w, 1.0, o, [0.0, 1.0, 0.0]), None);
+    }
+
+    #[test]
+    fn what_the_ground_covers_is_buried() {
+        // Ground three high; a tunnel under (2, 2), a pit at (4, 2) and a ramp at (6, 2).
+        let mut w = world(&[]);
+        for x in 0..8 {
+            for z in 0..8 {
+                for y in 0..3 {
+                    w.set(Pos::new(x, y, z), BlockKind::Dirt);
+                }
+            }
+        }
+        w.set(Pos::new(2, 1, 2), BlockKind::Air);
+        w.set(Pos::new(4, 1, 2), BlockKind::Air);
+        w.set(Pos::new(4, 2, 2), BlockKind::Air);
+        w.set_ramp(Pos::new(6, 2, 2), BlockKind::Dirt, terrier_sim::Dir::PlusX);
+        let at = |x: i32, y: f32, z: i32| super::buried(roof(&w, x, z).unwrap(), y);
+        assert!(
+            at(2, 1.0, 2) && at(2, 2.0, 2),
+            "a dwarf in a tunnel, and what he carries"
+        );
+        assert!(at(2, 1.5, 3), "an order under another block");
+        assert!(!at(2, 2.5, 3), "an order on the top block");
+        assert!(!at(3, 3.0, 3) && !at(4, 1.0, 2), "on the ground, in a pit");
+        assert!(!at(6, 2.0, 2), "at a ramp's foot");
+        assert_eq!(roof(&w, -1, 0), None);
+    }
+
+    #[test]
+    fn a_3d_ray_meets_a_tree_by_its_trunk_or_its_crown() {
+        let mut w = world(&[]);
+        let base = Pos::new(4, 1, 3);
+        w.add_object(ObjectKind::Tree, base);
+        let top = (base.y + tree_height(base)) as f32 - 0.5;
+        let tree = |level: i32, at: [f32; 3]| {
+            let (o, d) = ray(at);
+            pointed_tree(&w, Cut { level, low: false }, o, d)
+        };
+        assert_eq!(tree(1, [4.5, 1.5, 3.9]), Some(base), "its trunk");
+        assert_eq!(
+            tree(1, [5.5, top, 3.5]),
+            Some(base),
+            "its crown, over the cut"
+        );
+        assert_eq!(tree(1, [6.5, 1.0, 3.5]), None, "beside it");
+        assert_eq!(
+            tree(0, [4.5, 1.5, 3.9]),
+            None,
+            "hidden: it stands above the level"
+        );
     }
 
     fn on(kind: BlockKind, depth: i32, ramp: bool) -> Cell {

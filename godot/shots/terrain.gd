@@ -1,6 +1,6 @@
 extends RefCounted
 ## Shots 01 to 05, the 3D view: initial, rotated, a click on a cliff-side rock giving no order (the
-## 3D view is for looking: a hint says so), the dig ordered on the map instead (kit.order_on_map),
+## whole world shown, not cut at a level: a hint says so), the dig ordered on the map instead (kit.order_on_map),
 ## the block dug, and an order refused.
 
 const ShotKit := preload("res://shots/kit.gd")
@@ -54,8 +54,8 @@ func run() -> bool:
 	print("shots: a click in 3D: %s, hover %s, highlight %s" % [main.message.text, main.hover.hit,
 		main.highlight.visible])
 	if not main.sim.designated_blocks().is_empty() or main.hover.hit or main.highlight.visible \
-			or not "on the map" in main.message.text:
-		return kit.fail("a click in the 3D view gave an order, or hovered, or gave no hint")
+			or not "level cut" in main.message.text:
+		return kit.fail("a click on the whole world in 3D gave an order, or hovered, or gave no hint")
 	if (await kit.order_on_map(block)).is_empty():
 		return false
 	if not block in main.sim.designated_blocks():

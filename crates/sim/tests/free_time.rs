@@ -609,3 +609,48 @@ fn save_load_round_trip_mid_chat_keeps_the_pose() {
         round_trip(sim);
     }
 }
+
+/// `flat_world` with a room of 3 by 3, one block deep, dug in its floor.
+fn world_with_a_pit() -> World {
+    let mut w = flat_world();
+    for z in 6..9 {
+        for x in 6..9 {
+            w.set(Pos::new(x, 2, z), BlockKind::Air);
+        }
+    }
+    w
+}
+
+/// Climbs and drops of a whole block over ten minutes of free time.
+fn climbs_on_free_time(world: World, spawns: &[Pos], preference: bool) -> usize {
+    let mut sim = Sim::with_world(5, world, spawns);
+    sim.set_needs(false);
+    sim.set_route_preference(preference);
+    let mut climbs = 0;
+    for _ in 0..6000 {
+        sim.tick();
+        climbs += (sim.dwarves().iter().filter_map(|d| d.movement()))
+            .filter(|m| m.kind.is_climb() && m.elapsed == 0)
+            .count();
+    }
+    climbs
+}
+
+#[test]
+fn free_dwarves_do_not_hop_in_and_out_of_a_pit() {
+    // Two in the room, two beside it: each keeps to his level.
+    let spawns = [(7, 2, 7), (8, 2, 7), (5, 3, 7), (9, 3, 7)].map(|(x, y, z)| Pos::new(x, y, z));
+    assert_eq!(climbs_on_free_time(world_with_a_pit(), &spawns, true), 0);
+    // As before that rule, they did all the time.
+    let before = climbs_on_free_time(world_with_a_pit(), &spawns, false);
+    assert!(before > 5, "{before}");
+}
+
+#[test]
+fn a_free_dwarf_climbs_out_of_a_hole_with_no_other_way() {
+    // A hole of one cell: he can go nowhere without climbing, and does not go back in.
+    let mut w = flat_world();
+    w.set(Pos::new(7, 2, 7), BlockKind::Air);
+    let spawns = [Pos::new(7, 2, 7), Pos::new(10, 3, 7)];
+    assert_eq!(climbs_on_free_time(w, &spawns, true), 1);
+}

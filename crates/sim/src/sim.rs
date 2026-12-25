@@ -616,7 +616,8 @@ impl Sim {
 
     /// A test switch, for the recorded games of `tests/tasks.rs` only; the game never turns it
     /// off. On (the default), every walk, work and free time, takes the cheapest route by
-    /// `MoveKind::cost`: flat ground, then ramps, then whole-block climbs. Off, routes are chosen
+    /// `MoveKind::cost`: flat ground, then ramps, then whole-block climbs, and blocks are dug from
+    /// their own level rather than from above (`assign`). Off, routes are chosen
     /// as before that (work walks by duration alone, free-time walks by number of moves), so a
     /// test can pin that it changed which route a dwarf takes and nothing else. Not saved: a
     /// loaded game has it on.

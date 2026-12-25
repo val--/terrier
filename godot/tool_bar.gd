@@ -4,7 +4,7 @@ extends PanelContainer
 ## crates/gd/src/tool.rs, the one table: a tool's key is its position + 1), its icon
 ## (ui/icons/<id>.svg) with the key digit clear of it, a separator between two groups, the selected
 ## tool's name at the end. A hovered cell names its tool and how it is used in `tip`, above it.
-## Greyed (the full-screen 3D view, look-only): dim, the selected cell outlined and tinted gold, its
+## Greyed (the 3D view of the whole world, where no level is shown to order on): dim, the selected cell outlined and tinted gold, its
 ## name gold too, and `line` above the bar says why and how to go back; over a cell, `line` names
 ## that tool instead (no tip covers it). A click on a cell emits `picked`, greyed or not. The
 ## backing is opaque: the map's glyphs do not show through.
@@ -27,7 +27,7 @@ const LINE_SIZE := 14
 const SEP_GAP := 6
 const SEP_W := 2
 
-## The sim's tools (TerrierSim.tool_info), the selected one's index, whether greyed (3D view), the
+## The sim's tools (TerrierSim.tool_info), the selected one's index, whether greyed (whole world), the
 ## hovered cell's index (-1: none).
 var tools: Array = []
 var selected := 0
@@ -35,7 +35,7 @@ var greyed := false
 var hovered := -1
 ## The hovered tool's name and use, above it (not while greyed).
 var tip: PanelContainer
-## While greyed, above the bar: why orders cannot be given here and how to go back to the map.
+## While greyed, above the bar: why orders cannot be given here and how to cut at the level.
 var line: Label
 var _cells: Array[Panel] = []
 var _icons: Array[TextureRect] = []
@@ -232,8 +232,8 @@ func refresh() -> void:
 		tip.reset_size()
 	line.visible = greyed
 	if greyed:
-		line.text = ("%d %s: click to go back to the map with this tool" % [hovered + 1, tools[hovered].name]
-			if hovered >= 0 else "3D view is look-only: press a tool key (%s) or click a tool to go back to the map"
+		line.text = ("%d %s: click to cut at the level with this tool" % [hovered + 1, tools[hovered].name]
+			if hovered >= 0 else "Whole world, to look only: press a tool key (%s) or click a tool to cut at the level"
 				% key_range(tools.size()))
 		line.reset_size()
 	place_popups()

@@ -1,9 +1,9 @@
 extends RefCounted
 ## Shots 58 to 61, ladders given with the ladder tool; `--ladder-only` runs it alone (in
 ## no other run), on a new game of the seed-42 world with one dwarf, free time off, the map's
-## legend off, on his level LEVEL, in the map-first layout's split (the map, and the 3D view beside
+## legend off, on his level LEVEL, on the map alone (the map, and the 3D view beside
 ## it, at the map's zoom). Game time stands still from the start: the game runs only by hand (kit.gd `step_until`).
-## First the split's help: two lines (fails unless, and unless H shows more and H again the two),
+## First the help: two lines (fails unless, and unless H shows more and H again the two),
 ## and the tool bar naming Ladder once its key is pressed, one cell per tool, within the map half. On the meadow cell nearest the dwarf whose ladder of DEPTH levels
 ## down the sim takes whole: a click places it (fails unless the readout says to set the depth),
 ## Esc drops it, placed again a right click drops it (fails unless each says "Ladder dropped");
@@ -26,8 +26,8 @@ extends RefCounted
 ## coming off its top (61a); fails unless his move is a ladder climb, his feet on the column and
 ## he is held against the ladder. The ladder alone, cut at its middle level, at its foot and from
 ## the surface (60a to 60c: each fails unless its rungs show, `_rung_pixels`). A dig beside its
-## foot: he climbs down (61b), a contact sheet of a level down (61f), digs it from the ladder
-## (61c), then the block past it from the foot's floor, then a room in the rock behind the
+## foot: he climbs down (61b), a contact sheet of a level down (61f), digs it standing
+## at the ladder's foot (61c), then the block past it from the foot's floor, then a room in the rock behind the
 ## ladder's foot (61e); a dig on the meadow again: he walks onto the ladder at its foot and climbs
 ## (61d: fails unless the ladder kept the wall it was ordered with).
 ## Then, in a new game of the same world, ladders over a hidden cavern of seed 42 (`_cavern`, 62a
@@ -111,9 +111,7 @@ func run() -> bool:
 	main.legend_on = false
 	main.rig.follow = null
 	main.sim.set_view_level(LEVEL)
-	main.map_first = true
 	main.set_view_2d(true)
-	main.set_inset(main.INSET_SPLIT)
 	main._layout_hud()
 	await kit.park_mouse()
 	if not await _help_lines():
@@ -124,11 +122,11 @@ func run() -> bool:
 	if label != "Ladder" or main.tools.cell_count() != main._tools.size():
 		return kit.fail("ladder shots: the tool bar says '%s' with %d tools" % [label,
 			main.tools.cell_count()])
-	# The whole bar, its name included, within the split's map part with a margin.
+	# The whole bar, its name included, within the window with a margin.
 	var bar_end: float = main.tools.get_global_rect().end.x
-	print("ladder_tool_bar end=%.0f map=%.0f" % [bar_end, main._map_rect().end.x])
-	if bar_end > main._map_rect().end.x - 12.0:
-		return kit.fail("ladder shots: the tool bar ends at x %.0f, past the map part's margin" % bar_end)
+	print("ladder_tool_bar end=%.0f map=%.0f" % [bar_end, main.get_viewport().get_visible_rect().end.x])
+	if bar_end > main.get_viewport().get_visible_rect().end.x - 12.0:
+		return kit.fail("ladder shots: the tool bar ends at x %.0f, past the window's margin" % bar_end)
 	await kit.stop_time()
 	var cell := _start(LEVEL - DEPTH, DEPTH, false, NEAR)
 	if cell.x < 0:
@@ -138,8 +136,6 @@ func run() -> bool:
 		and await _hover(cell) and await _climb(cell) and await _cut_views(cell) \
 		and await _down(cell) and await _from_foot(cell) and await _up() and await _cavern()
 	Engine.time_scale = 1.0
-	main.set_inset(main.INSET_SMALL)
-	main.map_first = false
 	main.set_view_2d(false)
 	return ok
 
@@ -197,7 +193,7 @@ func _place(cell: Vector3i) -> bool:
 			say, boxes, want, DEPTH])
 	_frame(LEVEL - DEPTH, cell)
 	await _frames(25)
-	await kit.shot("58a_ladder_preview_split")
+	await kit.shot("58a_ladder_preview_map")
 	return true
 
 
@@ -233,7 +229,7 @@ func _order(cell: Vector3i) -> bool:
 	_park()
 	_frame(LEVEL - DEPTH / 2, cell)
 	await _frames(25)
-	await kit.shot("58b_ladder_queued_split")
+	await kit.shot("58b_ladder_queued_map")
 	return true
 
 
@@ -251,8 +247,8 @@ func _dig(cell: Vector3i) -> bool:
 	if not _signs(cell, LEVEL - DEPTH, LEVEL, "59, dug"):
 		return false
 	kit.settle_effects()
-	for shot in [["59a_ladder_dug_middle_split", LEVEL - DEPTH / 2],
-			["59b_ladder_dug_foot_split", LEVEL - DEPTH], ["59c_ladder_dug_top_split", LEVEL]]:
+	for shot in [["59a_ladder_dug_middle_map", LEVEL - DEPTH / 2],
+			["59b_ladder_dug_foot_map", LEVEL - DEPTH], ["59c_ladder_dug_top_map", LEVEL]]:
 		_frame(shot[1], cell)
 		await _frames(25)
 		if not _toast_at_level(shot[0]):
@@ -278,7 +274,7 @@ func _hover(cell: Vector3i) -> bool:
 		return kit.fail("ladder shots: the hover says '%s' with cells %s, not '%s' with %s (%s)" % [
 			text, cells, want, dug, main.hover])
 	await _frames(5)
-	await kit.shot("59d_ladder_hover_split")
+	await kit.shot("59d_ladder_hover_map")
 	# The level line says the dig is refused there, on its middle and on its top (its way out).
 	for level in [LEVEL - DEPTH / 2, LEVEL]:
 		_frame(level, cell)
@@ -305,6 +301,7 @@ func _climb(cell: Vector3i) -> bool:
 		var move: Dictionary = main.sim.dwarf_move(0)
 		return move.kind == "ladder_up" and move.progress >= 0.45 \
 			and main.sim.dwarf_cell(0).y > LEVEL - DEPTH
+	main.set_view_2d(false)  # his 3D view goes with him
 	if not await kit.step_until(halfway, 120.0, kit.TICK / 4.0):
 		return kit.fail("ladder shots: the dwarf did not climb the ladder (at %s, move %s)" % [
 			main.sim.dwarf_cell(0), main.sim.dwarf_move(0)])
@@ -321,11 +318,12 @@ func _climb(cell: Vector3i) -> bool:
 		return kit.fail("ladder shots: halfway up the ladder, he is not held against it (%s)" % hold)
 	_wall = hold
 	kit.settle_effects()
+	main.set_view_2d(true)
 	_frame(at.y, cell)
 	await _frames(25)
 	if not _under_dwarf("59e"):
 		return false
-	await kit.shot("59e_ladder_climb_split")
+	await kit.shot("59e_ladder_climb_map")
 	# Full screen: the shaft's contour, the ladder on its far wall, he against it.
 	await _close_3d(at.y, feet + Vector3.UP * 0.6)
 	if not _against_ladder("59f"):
@@ -396,8 +394,8 @@ func _cut_views(cell: Vector3i) -> bool:
 
 
 ## A dig ordered on a wall beside the ladder's foot, away from its wall: the dwarf climbs down,
-## caught halfway down a middle level (61b), and digs it from the ladder's level over the foot
-## (61c, against the ladder); then the block past it, from the foot's floor: he steps off the
+## caught halfway down a middle level (61b), and digs it standing at the ladder's foot, not from
+## the level over it (61c); then the block past it, from the foot's floor: he steps off the
 ## ladder into the alcove dug.
 func _down(cell: Vector3i) -> bool:
 	main.sim.set_tool(main.tool_index("dig"))
@@ -430,10 +428,9 @@ func _down(cell: Vector3i) -> bool:
 		return false
 	await kit.step_for(0.4, RIDE)  # into the swing
 	await _close_3d(main.sim.dwarf_cell(0).y, main.sim.dwarf_position(0) + Vector3.UP * 0.6)
-	print("ladder_digging_from_ladder at=%s hold=%s" % [main.sim.dwarf_cell(0), main.sim.dwarf_move(0).ladder])
-	if not _against_ladder("61c", false):
-		return false
-	await kit.shot("61c_ladder_dig_from_ladder_3d")
+	if main.sim.dwarf_cell(0) != foot:
+		return kit.fail("ladder shots: 61c, he digs from %s, not from the ladder's foot %s" % [main.sim.dwarf_cell(0), foot])
+	await kit.shot("61c_ladder_dig_at_foot_3d")
 	if not await _ride(func(): return main.sim.designated_blocks().is_empty(), 120.0, "the dig at the foot"):
 		return false
 	var past := given + (given - foot)
@@ -635,7 +632,7 @@ func _up() -> bool:
 	await _frames(25)
 	if not _toast_at_level("59h"):
 		return false
-	await kit.shot("59h_ladder_up_top_split")
+	await kit.shot("59h_ladder_up_top_map")
 	return true
 
 
@@ -669,7 +666,7 @@ func _cavern() -> bool:
 	_park()
 	_frame(TRENCH_LEVEL, cell)
 	await _frames(25)
-	await kit.shot("62a_ladder_over_cavern_queued_split")
+	await kit.shot("62a_ladder_over_cavern_queued_map")
 	var dropped := "Ladder 5 → 1 dropped: a cavern opens under level 4"
 	if not await kit.step_until(func(): return main.journal.last() == dropped, 300.0):
 		return kit.fail("ladder shots: the ladder over the cavern was not dropped ('%s')" % main.journal.last())
@@ -692,7 +689,7 @@ func _cavern() -> bool:
 			return kit.fail("ladder shots: level %d still shows '%s' on the dropped ladder's column" % [level, sign])
 	main.sim.set_view_level(shown)
 	kit.settle_effects()
-	for view in [["62b_ladder_over_cavern_dropped_split", TRENCH_LEVEL], ["62c_ladder_over_cavern_cavern_level_split", 3]]:
+	for view in [["62b_ladder_over_cavern_dropped_map", TRENCH_LEVEL], ["62c_ladder_over_cavern_cavern_level_map", 3]]:
 		_frame(view[1], cell)
 		await _frames(25)
 		await kit.shot(view[0])
@@ -719,7 +716,7 @@ func _cavern() -> bool:
 	if main.message.text != refusal or not main._ladder.is_empty():
 		return kit.fail("ladder shots: placed on the trench over the known cavern, it says '%s'" % main.message.text)
 	await _frames(20)
-	await kit.shot("62d_ladder_place_refused_split")
+	await kit.shot("62d_ladder_place_refused_map")
 	# On the wall beside the trench (the meadow's floor block, a wall on level 5): placed (a level
 	# up could be carved there), then down to level 1: refused, the preview saying what the click
 	# says, its first step the dig of that wall not ordered either.
@@ -735,13 +732,13 @@ func _cavern() -> bool:
 		return kit.fail("ladder shots: the refused preview boxes %s, stops at %s" % [stop.steps, stop.get("stop")])
 	main.rig.position = Vector3(wall.x + 0.5, TRENCH_LEVEL, wall.z + 0.5)
 	await _frames(20)
-	await kit.shot("62e_ladder_refused_preview_stop_level_split")
+	await kit.shot("62e_ladder_refused_preview_stop_level_map")
 	kit.key(KEY_ESCAPE)
 	await _frames(3)
 	if not await _ladder_to(wall, 1, refusal, false):
 		return false
 	await _frames(20)
-	await kit.shot("62f_ladder_refused_preview_split")
+	await kit.shot("62f_ladder_refused_preview_map")
 	told = main.journal.told()  # lines told, a repeat of the newest included
 	kit.click(kit.cell_on_screen(wall))
 	await _frames(3)
@@ -752,7 +749,7 @@ func _cavern() -> bool:
 		return kit.fail("ladder shots: over the known cavern, the click says '%s', %d orders" % [
 			main.message.text, main.sim.designated_blocks().size()])
 	await _frames(20)
-	await kit.shot("62g_ladder_refused_split")
+	await kit.shot("62g_ladder_refused_map")
 	# From the meadow beside: part way, one level of five.
 	var part := "Ladder · level 6 → 5 · 1 of 5 levels; stops at level 5: open air under level 4"
 	if not await _ladder_to(MEADOW_OVER, 1, part, true):
@@ -765,7 +762,7 @@ func _cavern() -> bool:
 	kit.settle_effects()
 	_frame(MEADOW_OVER.y - 1, MEADOW_OVER)
 	await _frames(25)
-	await kit.shot("62h_ladder_part_way_dug_split")
+	await kit.shot("62h_ladder_part_way_dug_map")
 	return true
 
 
@@ -833,7 +830,7 @@ func _toast_at_level(name: String) -> bool:
 	return true
 
 
-## The help in the split: two lines at most (main.gd HELP_SPLIT), H for all of it and back; fails
+## The help: two lines at most (main.gd HELP), H for all of it and back; fails
 ## unless.
 func _help_lines() -> bool:
 	main._layout_hud()
@@ -846,7 +843,7 @@ func _help_lines() -> bool:
 	var back: int = main.help.get_line_count()
 	print("ladder_help lines short=%d full=%d back=%d" % [short, full, back])
 	if short > 2 or full <= 2 or back != short:
-		return kit.fail("ladder shots: the split's help takes %d lines (H: %d, H again: %d)" % [short,
+		return kit.fail("ladder shots: the help takes %d lines (H: %d, H again: %d)" % [short,
 			full, back])
 	return true
 
@@ -856,7 +853,7 @@ func _frame(level: int, cell: Vector3i) -> void:
 	main.sim.set_view_level(level)
 	main._on_level_changed()
 	main.map_camera.position = (Vector2(cell.x, cell.z) + Vector2(0.5, 0.5)) * main.slice.cell_size()
-	main.map_camera.set_zoom_level(4.0)  # the split's 3D view follows it (main.gd _link_zoom)
+	main.map_camera.set_zoom_level(4.0)
 	main.rig.position = Vector3(cell.x + 0.5, level + 1, cell.z + 0.5)
 
 

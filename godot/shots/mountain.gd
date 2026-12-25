@@ -46,7 +46,7 @@ func run() -> bool:
 		main.rig.rotate_step(1)
 	await kit.seconds(0.5)
 
-	kit.key(KEY_TAB)
+	main.set_view_2d(not main.view_2d)
 	await kit.seconds(0.3)
 	var cs: float = main.slice.cell_size()
 	main.sim.set_view_level(best.block.y)
@@ -58,6 +58,6 @@ func run() -> bool:
 	if seen.get("block") != best.block or seen.get("ramp") != best.rise:
 		return kit.fail("ramp shots: the map does not pick the ramp at %s" % best.block)
 	await kit.shot("19_map_ramps")
-	kit.key(KEY_TAB)
+	main.set_view_2d(not main.view_2d)
 	await kit.seconds(0.3)
 	return true

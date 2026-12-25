@@ -26,7 +26,7 @@ extends RefCounted
 ## `_patch`).
 
 const ShotKit := preload("res://shots/kit.gd")
-const MapFirst := preload("res://shots/map_first.gd")
+const Layout := preload("res://shots/layout.gd")
 const LEVEL := 4
 ## The ladder from the meadow (level 7) to LEVEL, as underground.gd's.
 const LADDER := Vector3i(20, 7, 27)
@@ -45,7 +45,7 @@ const PENDING: Array[Vector3i] = [Vector3i(31, LEVEL, 25), Vector3i(31, LEVEL, 2
 const OFF_LEVEL: Array[Vector3i] = [Vector3i(22, LEVEL - 1, 31), Vector3i(23, LEVEL - 1, 31), Vector3i(28, LEVEL + 1, 21)]
 ## The map's centre (cells) and zooms: large (32 px cells), the start zoom (14 px), the least.
 const CENTRE := Vector2(24.5, 26.5)
-const ZOOMS := [4.0, MapFirst.DEFAULT_MAP_ZOOM, 0.6]
+const ZOOMS := [4.0, Layout.DEFAULT_MAP_ZOOM, 0.6]
 ## Game seconds the fort may take to dig, and the hauling until two dwarves share a cell; its step.
 const DIG_LIMIT := 4000.0
 const HAUL_LIMIT := 600.0
@@ -82,7 +82,7 @@ const BLOB_APART := 5.0
 
 var kit: ShotKit
 var main: Node3D
-var map_first: MapFirst
+var layout: Layout
 ## What failed, every check run (`_fail`); the run fails at the end on any.
 var failures: Array[String] = []
 
@@ -90,7 +90,7 @@ var failures: Array[String] = []
 func _init(shot_kit: ShotKit) -> void:
 	kit = shot_kit
 	main = kit.main
-	map_first = MapFirst.new(shot_kit)
+	layout = Layout.new(shot_kit)
 
 
 func run() -> bool:
@@ -105,10 +105,8 @@ func run() -> bool:
 	main.rig.follow = null
 	if not await _dig():
 		return false
-	main.map_first = true
 	main.legend_on = false
 	main.set_view_2d(true)
-	main.set_inset(main.INSET_SPLIT)
 	main.sim.set_view_level(LEVEL)
 	main._on_level_changed()
 	kit.hover(Vector2(24, 20))
@@ -121,7 +119,7 @@ func run() -> bool:
 			main.map_camera.set_zoom_level(ZOOMS[i])
 			await kit.real_seconds(0.8)
 			var name: String = "73%s_fort_%s_%s" % ["abcdef"[i + (0 if lively else 3)], "lively" if lively else "plain", names[i]]
-			if not await map_first._shot(name):
+			if not await layout.hud_shot(name):
 				return false
 			var image := kit.node.get_viewport().get_texture().get_image()
 			if i == 0 and not lively:
@@ -264,10 +262,10 @@ func _busy() -> Dictionary:
 ## Cell `c` whole on the map's part of the screen, under no part of the HUD.
 func _clear(c: Vector2i) -> bool:
 	var r := _cell_rect(c)
-	if not main._map_rect().encloses(r):
+	if not main.get_viewport().get_visible_rect().encloses(r):
 		return false
 	for part in [main.help, main.level_label, main.map_legend, main.tools, main.tools.line,
-			main.tools.tip, main.gauge, main.journal, main.message, main.inset, main.pause_mark]:
+			main.tools.tip, main.gauge, main.journal, main.message, main.minimap, main.pause_mark]:
 		if part.visible and part.get_global_rect().grow(2.0).intersects(r):
 			return false
 	return true

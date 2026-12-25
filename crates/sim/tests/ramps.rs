@@ -404,9 +404,13 @@ fn a_ramp_is_preferred_over_a_climb_unless_it_is_far() {
             MoveKind::Walk
         ]
     );
-    // Seven rows from it, the detour is too long: he climbs.
+    // Seven rows from it, still round by the ramp (17 moves).
     let start = Pos::new(5, 3, 7);
     let path = find_path(&w, start, &[Pos::new(6, 4, 7)]).unwrap();
+    assert!(!kinds(&w, start, &path).iter().any(|k| k.is_climb()));
+    // Twelve rows from it, the detour is too long: he climbs.
+    let start = Pos::new(5, 3, 12);
+    let path = find_path(&w, start, &[Pos::new(6, 4, 12)]).unwrap();
     assert_eq!(kinds(&w, start, &path), vec![MoveKind::ClimbUp]);
 }
 
@@ -433,18 +437,11 @@ fn a_flat_detour_is_preferred_over_a_climb_when_not_much_longer() {
     let path = find_path(&w, start, &[goal]).unwrap();
     assert_eq!(path.len(), 8);
     assert!(kinds(&w, start, &path).iter().all(|&k| k == MoveKind::Walk));
-    // Round a longer ridge, 16 moves: over it.
+    // Round a longer ridge, 16 moves: still the flat way.
     let w = ridge_world(5);
     let path = find_path(&w, start, &[goal]).unwrap();
-    assert_eq!(
-        kinds(&w, start, &path),
-        vec![
-            MoveKind::Walk,
-            MoveKind::ClimbUp,
-            MoveKind::ClimbDown,
-            MoveKind::Walk
-        ]
-    );
+    assert_eq!(path.len(), 16);
+    assert!(kinds(&w, start, &path).iter().all(|&k| k == MoveKind::Walk));
 }
 
 #[test]

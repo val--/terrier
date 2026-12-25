@@ -40,8 +40,8 @@ void fragment() {
 	vec3 fade = d < 1.0 ? mix(vec3(1.0), fade1, d)
 			: d < 2.0 ? mix(fade1, fade2, d - 1.0)
 			: mix(fade2, fade3, d - 2.0);
-	// Above the cut a little over half its hue left and a little darker: still a tree, quieter
-	// than the ones on the level, apart from the grey cliffs and the ghost terrain.
-	ALBEDO = (world_y > cut_y ? greyed(albedo, 0.55, 0.85) : albedo) * fade;
+	// With the level cut on, a little greyer, as its floors are; above the cut a little darker.
+	bool cut = level > -1e8;
+	ALBEDO = (cut ? greyed(albedo, 0.8, world_y > cut_y ? 0.95 : 1.05) : albedo) * fade;
 	ROUGHNESS = 0.85;
 }

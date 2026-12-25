@@ -49,8 +49,15 @@ static func apply(material: BaseMaterial3D, see_through: ShaderMaterial) -> void
 	material.next_pass = see_through
 
 
+## The ground's height over each column (TerrierView.roofs): in the whole world, what it covers stays
+## hidden; what a tree, a slope or a cliff in front hides shows.
+static func set_roofs(roofs: Texture2D) -> void:
+	for m in [dwarf_pass, ring_pass, stone_pass, order_pass]:
+		m.set_shader_parameter("roofs", roofs)
+
+
 ## In level mode, what stands under the shown level's floor (`y`) stays hidden, as everything
-## under the floor does. -INF (the whole world): everything hidden shows through.
+## under the floor does. -INF: the whole world (set_roofs).
 static func set_floor(y: float) -> void:
 	for m in [dwarf_pass, ring_pass, stone_pass, order_pass]:
 		m.set_shader_parameter("floor_y", maxf(y, -1e6))
