@@ -1402,7 +1402,8 @@ impl TerrierSim {
                     let (dx, dz) = look.delta();
                     Vector3::new(dx as f32, 0.0, dz as f32)
                 }
-                _ => Vector3::ZERO,
+                // Eating: at the pile his ration came from (none when he stands on it).
+                _ => (d.meal_from()).map_or(Vector3::ZERO, |food| floor_centre(food) - v3(cur)),
             };
             let flat = Vector3::new(look.x, 0.0, look.z);
             if flat.length() > 1e-3 {

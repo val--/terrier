@@ -8,10 +8,10 @@
 //! until done. At empty he is starving or exhausted: no death yet, but he swings at
 //! `SLOW_SWING_TICKS` instead of `DIG_HIT_TICKS` until it is served.
 //!
-//! Eating: he walks to the nearest ration he can reach (loose or stacked, off any task's blocks;
-//! one ration on a cell is his from the start, `edible`, so two dwarves never count on one),
-//! stands on its cell, takes
-//! it and eats `EAT_TICKS`, then his hunger is full. With none to reach, he says so (`NoFood`)
+//! Eating: he walks to the nearest ration he can reach (loose or stacked;
+//! one ration on a cell is his from the start, `edible`, so two dwarves never count on one), to a
+//! seat beside it (`seats`), takes it from there and eats `EAT_TICKS`, then his hunger is full.
+//! So several eat at one pile, and it stays free for the haulers. With none to reach, he says so (`NoFood`)
 //! and goes on working; he looks again every `FOOD_LOOK_TICKS`. With rations in reach but all
 //! taken, a very hungry dwarf waits his turn: he looks again every tick, and nobody less hungry
 //! takes a ration he could take (`plan_meal`). Sleeping: on the spot, or on the
@@ -22,10 +22,11 @@
 //! piles of `STACK_MAX` around where it arrives, its dwarves' gauges staggered (`stagger_gauges`).
 //! Nothing makes more food yet. Nothing here draws from a random stream.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+use super::free_time::Taken;
 use super::stops::Room;
 use super::tasks::{manhattan, order_blocks};
 use super::{
@@ -51,7 +52,7 @@ pub const SLEEP_FULL: u32 = 4800;
 pub const SLEEP_LOW: u32 = 600;
 pub const SLEEP_URGENT: u32 = 240;
 pub const SLEEP_GAIN: u32 = 4;
-/// Ticks a meal takes, standing on the ration's cell.
+/// Ticks a meal takes, standing beside the pile.
 pub const EAT_TICKS: u32 = 50;
 /// Ticks between two swings with a gauge empty: half as slow again as `DIG_HIT_TICKS`.
 pub const SLOW_SWING_TICKS: u32 = DIG_HIT_TICKS * 3 / 2;
@@ -66,6 +67,11 @@ const FOOD_LOOK_TICKS: u64 = 20;
 /// A look for food plans a walk to the nearest of this many ration cells (by Manhattan
 /// distance): the path search weighs every goal at every cell it opens.
 const FOOD_GOALS: usize = 8;
+/// What eating in a cell adds to the walk there, in the path search's ticks (`Sim::seats`): on the
+/// ration's own cell, in the others' way; on the stockpile, on other items or in the place of an
+/// idle dwarf who must step aside. So a dwarf goes a few cells round for a seat in nobody's way.
+const SEAT_ON_FOOD: u32 = 40;
+const SEAT_IN_THE_WAY: u32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Need {
@@ -145,8 +151,9 @@ impl Needs {
 /// Serving a need: a job, so nobody reassigns him while he eats or sleeps.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) enum NeedJob {
-    /// Walks `path` to `food`, a cell where one ration is his, then eats it there `left` more
-    /// ticks (0 while he walks).
+    /// Walks `path` to his seat, beside `food`, a cell where one ration is his (or in it:
+    /// `Sim::seats`), then takes the ration from there and eats it `left` more ticks (0 while he
+    /// walks).
     Eat {
         food: Pos,
         path: VecDeque<Pos>,
@@ -167,6 +174,12 @@ impl NeedJob {
 impl Dwarf {
     pub fn needs(&self) -> &Needs {
         &self.needs
+    }
+
+    /// The cell the ration he eats came from, beside him or his own; `None` when he is not eating.
+    pub fn meal_from(&self) -> Option<Pos> {
+        self.eating_at()
+            .and_then(|(food, eats)| eats.then_some(food))
     }
 
     fn eating_at(&self) -> Option<(Pos, bool)> {
@@ -437,6 +450,40 @@ impl Sim {
         }
     }
 
+    /// Where dwarf `i` can eat a ration of `food`, and what each seat costs (`SEAT_ON_FOOD`,
+    /// `SEAT_IN_THE_WAY`): the flat cells one walk or ramp away from it, whence he reaches it, and
+    /// its own; known, and held by no other dwarf but idle ones, who make room when he arrives
+    /// (`would_make_room`, as for a worker's spot). So several eat at one pile, and haulers get to
+    /// it. Off any task's blocks (its digger would hold his last hit through the meal) unless
+    /// `on_tasks`: then only those, while nobody works on the task.
+    fn seats(&self, food: Pos, i: usize, taken: &Taken, on_tasks: bool) -> Vec<(Pos, u32)> {
+        let beside = moves(&self.world, food)
+            .filter(|&(p, kind)| !kind.is_climb() && !kind.is_ladder() && self.flat(p))
+            .map(|(p, _)| p);
+        beside
+            .chain([food])
+            .filter(|&p| {
+                self.known.contains(p)
+                    && self.known.contains(p.down())
+                    && taken.on_task(p) == on_tasks
+                    && !(on_tasks && self.worked(p))
+                    && self.would_make_room(p, i)
+            })
+            .map(|p| {
+                let in_the_way = self.in_stockpile(p)
+                    || self.rations_at(p) > 0
+                    || self.items.other_kind_at(p, ItemKind::Ration)
+                    || self.stops.held_by_other(p, i);
+                let cost = match p == food {
+                    true => SEAT_ON_FOOD,
+                    false if in_the_way => SEAT_IN_THE_WAY,
+                    false => 0,
+                };
+                (p, cost)
+            })
+            .collect()
+    }
+
     /// True when a dwarf has the task that changes block `c` or the one under it.
     fn worked(&self, c: Pos) -> bool {
         self.dwarves
@@ -444,16 +491,14 @@ impl Sim {
             .any(|d| matches!(&d.job, Some(Job::Dig(j)) if j.target == c || j.target == c.down()))
     }
 
-    /// The walk of dwarf `i` to the nearest ration he can eat: one nobody counts on, in his
-    /// region, off any task's blocks (as a bed: its digger would hold his last hit through the
-    /// meal; but a very hungry one with no other ration takes one there while nobody works on
-    /// the task: it may be one nobody can do, and he would starve beside the food), on a cell no other dwarf holds but idle ones, who make room when he arrives
-    /// (`would_make_room`, as for a worker's spot: a dwarf lingering on the last pile after his
-    /// meal does not keep it from the others), and that no hungrier dwarf waiting his turn in his
-    /// region (`waits_for_food`; hungrier: a lower gauge, then a lower id) could take instead. So
-    /// the hungriest waiter eats first, and the merely hungry, who look whenever their free time
-    /// allows, never beat a very hungry one to the last pile. `None`, and why (`NoFood`, told
-    /// once when none lies within his reach), when there is none.
+    /// The walk of dwarf `i` to the nearest seat (`seats`) by a ration he can eat: one nobody
+    /// counts on, in his region, and that no hungrier dwarf waiting his turn in his region
+    /// (`waits_for_food`; hungrier: a lower gauge, then a lower id) could take instead. So the
+    /// hungriest waiter eats first, and the merely hungry, who look whenever their free time
+    /// allows, never beat a very hungry one to the last ration. A very hungry one with no other
+    /// seat takes one on a task's block nobody works on: it may be one nobody can do, and he
+    /// would starve beside the food. `None`, and why (`NoFood`, told once when none lies within
+    /// his reach), when there is none.
     fn plan_meal(&mut self, i: usize, report: &mut TickReport) -> Option<NeedJob> {
         let at = self.dwarves[i].pos;
         let reaches = self.take_reaches();
@@ -471,26 +516,41 @@ impl Sim {
                     && region.is_some_and(|r| r.contains(self.dwarves[j].pos))
             })
             .collect();
-        self.keep_reaches(reaches);
         let lying = !cells.is_empty();
-        let taken = self.taken_cells();
-        cells.retain(|&c| {
-            self.edible(c) > 0
-                && self.would_make_room(c, i)
-                && first.iter().all(|&j| !self.would_make_room(c, j))
-        });
-        let (on_tasks, off): (Vec<Pos>, Vec<Pos>) =
-            cells.into_iter().partition(|&c| taken.on_task(c));
-        cells = off;
-        if cells.is_empty() && self.dwarves[i].needs.level(Need::Hunger) >= NeedLevel::Urgent {
-            cells = on_tasks;
-            cells.retain(|&c| !self.worked(c));
-        }
         cells.sort_unstable_by_key(|&c| (manhattan(at, c), c));
         cells.dedup();
-        cells.truncate(FOOD_GOALS);
+        cells.retain(|&c| self.edible(c) > 0);
+        let taken = self.taken_cells();
+        let very = self.dwarves[i].needs.level(Need::Hunger) >= NeedLevel::Urgent;
+        // Each seat with its cost and its ration's cell, the cheapest when it is beside several.
+        let mut seats: BTreeMap<Pos, (u32, Pos)> = BTreeMap::new();
+        for on_tasks in [false, true] {
+            if !seats.is_empty() || (on_tasks && !very) {
+                break;
+            }
+            let mut near = 0;
+            for &c in &cells {
+                let mut mine = self.seats(c, i, &taken, on_tasks);
+                mine.retain(|&(p, _)| region.is_some_and(|r| r.contains(p)));
+                let left_to_first =
+                    (first.iter()).any(|&j| !self.seats(c, j, &taken, on_tasks).is_empty());
+                if mine.is_empty() || left_to_first {
+                    continue;
+                }
+                for (p, cost) in mine {
+                    let best = seats.entry(p).or_insert((cost, c));
+                    *best = (*best).min((cost, c));
+                }
+                near += 1;
+                if near == FOOD_GOALS {
+                    break;
+                }
+            }
+        }
+        self.keep_reaches(reaches);
+        let goals: Vec<(Pos, u32)> = seats.iter().map(|(&p, &(cost, _))| (p, cost)).collect();
         let cost = self.work_move_cost();
-        let path = (self.haul_paths.0).find_by(&self.world, at, &cells, cost);
+        let path = (self.haul_paths.0).find_best(&self.world, at, &goals, cost);
         let dwarf = self.dwarves[i].id;
         let needs = &mut self.dwarves[i].needs;
         let Some(path) = path else {
@@ -506,8 +566,9 @@ impl Sim {
             return None;
         };
         needs.no_food = None;
+        let seat = path.last().copied().unwrap_or(at);
         Some(NeedJob::Eat {
-            food: path.last().copied().unwrap_or(at),
+            food: seats[&seat].1,
             path: path.into(),
             left: 0,
         })
@@ -548,7 +609,7 @@ impl Sim {
     }
 
     /// One tick of dwarf `i` serving a need, `job` (out of his record): the next move, taking the
-    /// ration as he arrives on its cell, eating, falling asleep at the end of his walk, sleeping.
+    /// ration as he arrives at his seat, eating, falling asleep at the end of his walk, sleeping.
     /// `None` once done, or given up (the way was cut, the ration is gone): he looks again.
     pub(super) fn need(
         &mut self,
@@ -569,7 +630,11 @@ impl Sim {
                 self.dwarves[i].needs.hunger = HUNGER_FULL;
                 None
             }
-            NeedJob::Eat { food, path, .. } if at == food => {
+            NeedJob::Eat { food, path, .. } if path.is_empty() => {
+                // His way to the ration may have changed since he chose his seat.
+                if at != food && !moves(&self.world, at).any(|(p, _)| p == food) {
+                    return None;
+                }
                 self.take_ration(food)?;
                 report.items_changed = true;
                 let dwarf = self.dwarves[i].id;
@@ -586,8 +651,9 @@ impl Sim {
                 })
             }
             NeedJob::Eat { food, mut path, .. } => {
-                if path.is_empty() || !self.step_along(i, &mut path, Errand::Eat) {
-                    path = self.haul_walk(i, food)?;
+                if !self.step_along(i, &mut path, Errand::Eat) {
+                    let seat = path.back().copied()?;
+                    path = self.haul_walk(i, seat)?;
                     if !self.step_along(i, &mut path, Errand::Eat) {
                         return None;
                     }
@@ -704,8 +770,14 @@ impl Sim {
     }
 }
 
+/// True when `seat` touches `food` or is it: a dwarf there reaches a ration in it.
+fn at_hand(seat: Pos, food: Pos) -> bool {
+    let (x, z) = ((seat.x - food.x).abs(), (seat.z - food.z).abs());
+    x + z <= 1 && (seat.y - food.y).abs() <= x + z
+}
+
 /// What `load_json` checks of the needs: gauges and meals within their bounds, a meal eaten
-/// standing on its ration's cell, the walk to it ending there, a sleep slept lying still, and no
+/// standing beside its ration's cell or in it, the walk to it ending there, a sleep slept lying still, and no
 /// ration counted on twice (by haulers fetching loose ones, eaters on their way).
 pub(super) fn check_save(sim: &Sim) -> Result<(), &'static str> {
     for d in &sim.dwarves {
@@ -725,17 +797,13 @@ pub(super) fn check_save(sim: &Sim) -> Result<(), &'static str> {
             }
             let still = d.step.is_none();
             let in_place = match job {
-                NeedJob::Eat {
-                    food,
-                    path,
-                    left: 0,
-                } => path.back().is_none_or(|b| b == food),
-                NeedJob::Eat { food, .. } => still && d.pos == *food,
+                NeedJob::Eat { left: 0, food, .. } => at_hand(d.stop(), *food),
+                NeedJob::Eat { food, .. } => still && at_hand(d.pos, *food),
                 NeedJob::Sleep { asleep, .. } => still || !asleep,
             };
             if !in_place {
                 return Err(
-                    "a meal or a sleep out of place: eating off the ration's cell or on the \
+                    "a meal or a sleep out of place: eating away from the ration or on the \
                      move, a walk to eat ending elsewhere, asleep on the move",
                 );
             }

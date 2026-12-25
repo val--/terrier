@@ -72,7 +72,12 @@ fn a_hungry_dwarf_eats_the_nearest_ration_and_is_full_again() {
         vec![(DwarfId(0), cell(7, 4))],
         "the nearest"
     );
-    assert_eq!(sim.dwarves()[0].pos, cell(7, 4));
+    let d = &sim.dwarves()[0];
+    assert_eq!(
+        (d.pos, d.meal_from()),
+        (cell(6, 4), Some(cell(7, 4))),
+        "beside it"
+    );
     assert_eq!(sim.why_text(sim.dwarves()[0].why()), "eating");
     assert_eq!(sim.rations(), 6);
     run(&mut sim, EAT_TICKS);
@@ -125,39 +130,86 @@ fn two_dwarves_never_eat_the_same_ration() {
     );
 }
 
-/// The last pile, one cell, one eater at a time: a very hungry dwarf who found it taken eats
-/// next, before the merely hungry around it, who get hungry one after the other and look for food
-/// whenever their free time allows; nor does one lingering on it after his meal keep it from him.
+/// The last pile feeds several dwarves at once, each beside it: five hungry ones on their way
+/// from all over do not wait for one another, each eats on his own cell, and the pile's own
+/// cell is taken only once those beside it are.
+#[test]
+fn several_dwarves_eat_at_one_pile() {
+    let pile = cell(12, 12);
+    let spawns = [(3, 12), (12, 4), (20, 12), (12, 21), (3, 3)].map(|(x, z)| cell(x, z));
+    let sim = Sim::with_world(1, flat_world(), &spawns);
+    let mut sim = edited(&sim, |s| {
+        for i in 0..spawns.len() {
+            set_gauges(s, i, HUNGER_URGENT - 1, SLEEP_FULL);
+        }
+        put_rations(s, pile, STACK_MAX);
+    });
+    sim.tick();
+    for d in sim.dwarves() {
+        assert_eq!(d.why(), Why::Eat { eating: false }, "{} waits", d.name);
+    }
+    let stops: Vec<Pos> = sim.dwarves().iter().map(Dwarf::stop).collect();
+    assert_eq!(stops.iter().filter(|&&p| p == pile).count(), 1, "{stops:?}");
+    let mut together = 0;
+    let mut reports = Vec::new();
+    while eaten(&reports).len() < spawns.len() {
+        assert!(
+            sim.tick_count() < 250,
+            "all have eaten: {:?}",
+            eaten(&reports)
+        );
+        reports.push(sim.tick());
+        let eating: Vec<Pos> = (sim.dwarves().iter())
+            .filter(|d| d.meal_from() == Some(pile))
+            .map(|d| d.pos)
+            .collect();
+        for (n, p) in eating.iter().enumerate() {
+            assert!((p.x - pile.x).abs() + (p.z - pile.z).abs() <= 1, "{p:?}");
+            assert!(!eating[..n].contains(p), "two eat on {p:?}");
+        }
+        together = together.max(eating.len());
+    }
+    assert!(together >= 3, "{together} at most ate together");
+    assert_eq!(sim.rations(), 0);
+}
+
+/// One seat by the last pile, at the end of a dead end: a very hungry dwarf who found it taken
+/// eats next, before the merely hungry, who look for food whenever their free time allows; nor
+/// does one lingering there after his meal keep it from him.
 #[test]
 fn the_hungriest_dwarf_eats_first_at_the_last_pile() {
-    // Eight merely hungry dwarves around the pile, one getting hungry every 7 ticks; the very
-    // hungry one further off, last in turn order. A ration each.
-    const HUNGRY: usize = 8;
+    // Merely hungry dwarves in a corridor, one getting hungry every 7 ticks, the very hungry one
+    // furthest off, last in turn order. The pile is walled in but for a cell of the corridor.
+    const HUNGRY: usize = 6;
     const STAGGER: u32 = 7;
-    let pile = cell(12, 12);
-    let around: Vec<Pos> = (10..15)
-        .flat_map(|z| (10..15).map(move |x| cell(x, z)))
-        .filter(|&c| c != pile)
-        .take(HUNGRY)
+    let mut world = flat_world();
+    for z in 0..24 {
+        for x in 0..24 {
+            if !(4..=5).contains(&z) && !(z == 6 && x == 1) || x == 0 || x == 23 {
+                world.set(Pos::new(x, 3, z), BlockKind::Rock);
+                world.set(Pos::new(x, 4, z), BlockKind::Rock);
+            }
+        }
+    }
+    let pile = cell(1, 6);
+    let spawns: Vec<Pos> = (0..HUNGRY as i32)
+        .map(|i| cell(3 + i / 2, 4 + i % 2))
+        .chain([cell(20, 4)])
         .collect();
-    let spawns: Vec<Pos> = around.into_iter().chain([cell(3, 3)]).collect();
-    let sim = Sim::with_world(1, flat_world(), &spawns);
+    let sim = Sim::with_world(1, world, &spawns);
     let very_hungry = DwarfId(HUNGRY as u32);
     let mut sim = edited(&sim, |s| {
         for i in 0..HUNGRY {
             set_gauges(s, i, HUNGER_LOW - 1 + STAGGER * i as u32, SLEEP_FULL);
         }
         set_gauges(s, HUNGRY, HUNGER_URGENT / 2, SLEEP_FULL);
+        // Two seats, the one beside the pile and its own cell: two may eat at once.
         put_rations(s, pile, HUNGRY as u32 + 1);
     });
-    let mut reports = run(&mut sim, 1);
-    // A merely hungry dwarf near the pile took it first: the very hungry one waits his turn.
-    let d = &sim.dwarves()[HUNGRY];
-    assert_eq!(d.needs().no_food(), Some(NoFood::Taken));
-    reports.extend(run(&mut sim, HUNGER_URGENT));
+    let reports = run(&mut sim, HUNGER_URGENT);
     let meals: Vec<DwarfId> = eaten(&reports).into_iter().map(|(d, _)| d).collect();
-    assert!(meals.len() >= 2, "{meals:?}");
-    assert_eq!(meals[1], very_hungry, "next after the first: {meals:?}");
+    let rank = meals.iter().position(|&d| d == very_hungry);
+    assert!(rank.is_some_and(|r| r <= 2), "after two at most: {meals:?}");
     let starved = (reports.iter().flat_map(|r| &r.events))
         .any(|e| matches!(e, Event::NeedEmpty { dwarf, .. } if *dwarf == very_hungry));
     assert!(!starved, "starved beside the food: {meals:?}");
@@ -320,7 +372,8 @@ fn a_digger_holding_his_last_hit_leaves_for_an_urgent_need() {
     let sim = Sim::with_world(1, flat_world(), &[cell(4, 4), cell(6, 4)]);
     let mut sim = edited(&sim, |s| {
         set_gauges(s, 1, HUNGER_URGENT - 1, SLEEP_FULL);
-        put_rations(s, block.up(), 1);
+        put_rations(s, cell(5, 5), 1);
+        s["dwarves"][1]["pos"] = json!({"x": 5, "y": 3, "z": 4});
     });
     sim.set_free_time(false);
     while sim.dwarves()[1].why() != (Why::Eat { eating: true }) {
@@ -450,7 +503,7 @@ fn a_meal_and_a_sleep_go_on_the_same_after_a_load() {
 
 /// A dwarf never eats on a block a task changes: its digger would hold his last hit through the
 /// meal (the five days of seed 1 with 12 dwarves: a worker whose spot was ordered dug under him
-/// ate there 50 ticks, and the digger waited 100). He eats the next ration instead.
+/// ate there 50 ticks, and the digger waited 100). He eats the ration on it from beside.
 #[test]
 fn a_dwarf_never_eats_on_a_block_being_dug() {
     let sim = Sim::with_world(1, flat_world(), &[cell(4, 4), cell(4, 8)]);
@@ -461,8 +514,21 @@ fn a_dwarf_never_eats_on_a_block_being_dug() {
     });
     sim.set_free_time(false);
     sim.order_dig(Pos::new(5, 2, 4)).unwrap();
-    let reports = run(&mut sim, 120);
-    assert_eq!(eaten(&reports), vec![(DwarfId(0), cell(9, 4))]);
+    let reports = run(&mut sim, 1);
+    assert_eq!(eaten(&reports), vec![(DwarfId(0), cell(5, 4))]);
+    assert_eq!(sim.dwarves()[0].pos, cell(4, 4));
+    // On a block being dug himself, he goes off it to eat.
+    let mut sim = edited(&sim, |s| {
+        s["dwarves"][0]["pos"] = json!({"x": 5, "y": 3, "z": 4});
+        s["dwarves"][0]["job"] = Value::Null;
+        put_rations(s, cell(6, 4), 1);
+    });
+    let mut reports = Vec::new();
+    while eaten(&reports).is_empty() {
+        assert!(sim.tick_count() < 60, "he eats");
+        reports.push(sim.tick());
+    }
+    assert_ne!(sim.dwarves()[0].pos, cell(5, 4));
 }
 
 /// But when the only rations lie on an ordered block nobody works on, a very hungry dwarf eats
@@ -489,7 +555,7 @@ fn a_very_hungry_dwarf_eats_on_an_ordered_block_when_no_other_food_is_left() {
 
 /// One stopped dwarf per cell holds for needs too: a cell a dwarf walks to, to eat, is his, and
 /// nobody lies down on it. A pocket of three cells, rations on two, a dig down under the first:
-/// the very hungry dwarf there walks to the nearest ration, on the cell of a very tired one, who
+/// the very hungry dwarf there walks to a seat by a ration, on the cell of a very tired one, who
 /// has no bed in reach (rations on one cell, the dig on the other). He steps aside to sleep, so
 /// the eater does not eat on his cell (audit of 20 Dec 2026, I1).
 #[test]
@@ -528,7 +594,7 @@ fn a_dwarf_never_eats_on_the_cell_where_another_sleeps() {
         );
         slept |= d[1].why() == (Why::Sleep { asleep: true });
     }
-    assert_eq!(eaten(&reports), vec![(DwarfId(0), b)]);
+    assert_eq!(eaten(&reports).len(), 1);
     assert!(slept, "the tired dwarf sleeps all the same");
 }
 
@@ -555,8 +621,8 @@ fn load_refuses_impossible_needs() {
     }
 }
 
-/// A dwarf eats standing on his ration's cell and sleeps lying down, and his walk to eat ends on
-/// that cell (it holds it, `stops`): saves where one does not are refused (audit of 20 Dec 2026,
+/// A dwarf eats standing beside his ration's cell or in it and sleeps lying down, and his walk to
+/// eat ends there (he holds his seat, `stops`): saves where one does not are refused (audit of 20 Dec 2026,
 /// I3; they loaded before).
 #[test]
 fn load_refuses_meals_and_sleeps_out_of_place() {
@@ -590,15 +656,15 @@ fn load_refuses_meals_and_sleeps_out_of_place() {
             let path = s["dwarves"][0]["job"]["Eat"]["path"]
                 .as_array_mut()
                 .unwrap();
-            *path.last_mut().unwrap() = pos(cell(8, 5));
+            *path.last_mut().unwrap() = pos(cell(9, 5));
         }),
-        load(&still, &|s| s["dwarves"][0]["pos"] = pos(cell(9, 4))),
-        load(&still, &|s| s["dwarves"][0]["step"] = step(cell(8, 5))),
+        load(&still, &|s| s["dwarves"][0]["pos"] = pos(cell(10, 4))),
+        load(&still, &|s| s["dwarves"][0]["step"] = step(cell(7, 5))),
         load(&still, &|s| s["dwarves"][1]["step"] = step(cell(12, 13))),
     ];
     for (what, got) in [
         "a walk to eat ending elsewhere",
-        "eating off the ration's cell",
+        "eating away from the ration",
         "eating on the move",
         "asleep on the move",
     ]

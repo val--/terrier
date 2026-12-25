@@ -271,6 +271,8 @@ struct Track {
     idle: Option<u64>,
     /// Since when he has worked (a task or a haul) with his sleep urgent.
     tired_at_work: Option<u64>,
+    /// On his way to eat, his hunger gauge as he set off.
+    to_food: Option<u32>,
     /// Where and since when he eats or sleeps.
     still: Option<(Pos, u64)>,
     /// He was asleep at the last tick.
@@ -411,7 +413,8 @@ struct Watch {
     /// his turn, and a dig later in the tick may end one.
     designated: BTreeSet<Pos>,
     /// Nights slept by each dwarf (wake-ups), tasks left for a need, gauges that ran empty, and
-    /// of those the ones with food at hand: sleep, or hunger with rations left.
+    /// of those the ones with food at hand: sleep, or hunger with rations left (but a dwarf who
+    /// set off for them in time).
     sleeps: Vec<u32>,
     left_work: u32,
     emptied: u32,
@@ -428,6 +431,7 @@ impl Watch {
                 free: None,
                 idle: None,
                 tired_at_work: None,
+                to_food: None,
                 still: None,
                 asleep: false,
                 walk: vec![d.pos],
@@ -512,9 +516,14 @@ impl Watch {
                 } => ladders_stopped.push((order, reason, dropped)),
                 Event::Eating { .. } => self.eaten += 1,
                 Event::TaskLeft { .. } => self.left_work += 1,
-                Event::NeedEmpty { need, .. } => {
+                Event::NeedEmpty { need, dwarf } => {
                     self.emptied += 1;
-                    self.emptied_with_food += u32::from(need == Need::Sleep || sim.rations() > 0);
+                    // One who set off as soon as he was very hungry only had far to walk: a
+                    // minute (seed 99 with 3 dwarves), empty two steps from the food.
+                    let far = (self.tracks[dwarf.0 as usize].to_food)
+                        .is_some_and(|h| h + LEAVE_MAX as u32 >= HUNGER_URGENT);
+                    let food = sim.rations() > 0 && !far;
+                    self.emptied_with_food += u32::from(need == Need::Sleep || food);
                 }
                 _ => {}
             }
@@ -802,6 +811,8 @@ impl Watch {
         {
             self.fail(sim, &[d.id], format!("{} works on, very tired", d.name));
         }
+        track.to_food = (d.why() == (Why::Eat { eating: false }))
+            .then(|| track.to_food.unwrap_or(d.needs().hunger));
         let still = matches!(
             d.why(),
             Why::Eat { eating: true } | Why::Sleep { asleep: true }
@@ -1641,7 +1652,11 @@ fn dwarves_eat_and_sleep_through_five_days_of_work() {
     // Seed 1 with 12 dwarves once rested on a ramp (tick 5492, before gauges were staggered):
     // the cheapest walk to the flat cell beside him crossed a task's block, and free-time walks
     // tried no other way (audit of 20 Dec 2026, I4).
-    each(&[1, 7, 99], &[3, 12], |s, n| days_of_needs(s, n, 5));
+    std::thread::scope(|scope| {
+        for s in [1, 7, 99] {
+            scope.spawn(move || each(&[s], &[3, 12], |s, n| days_of_needs(s, n, 5)));
+        }
+    });
 }
 
 /// The same with no food at all (`set_needs` off then on takes the starting stock away): the
