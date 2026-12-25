@@ -813,6 +813,7 @@ impl Sim {
             self.update_dwarf(i, &mut report);
             self.stops.sync(i, &self.dwarves[i]);
         }
+        self.leave_shared_cells();
         report.changed_chunks = self.chunks_to_remesh(&report);
         report
     }

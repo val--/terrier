@@ -57,8 +57,12 @@ impl Stops {
         self.held.len() == count
     }
 
-    /// Records the cells dwarf `i`, `d`, holds now.
+    /// Records the cells dwarf `i`, `d`, holds now. Nothing to do while the index is not built (an
+    /// order cancelled or a stockpile cell taken out before a loaded game's first tick).
     pub(super) fn sync(&mut self, i: usize, d: &Dwarf) {
+        if self.held.is_empty() {
+            return;
+        }
         let now = d.held();
         if now == self.held[i] {
             return;
@@ -146,6 +150,30 @@ impl Sim {
         }
         if let Some(room) = self.room_for(i) {
             self.go_to_room(i, room);
+        }
+    }
+
+    /// As the tick ends: a dwarf with no job who shares his cell with one stopped there after him
+    /// this tick steps aside now, not on the next (`make_room` saw him before the other came to a
+    /// stop: both put an item down there, say, and the hungry one starts to eat it). With free time
+    /// off (a test switch) he waits for the next tick, as in the games recorded so.
+    pub(super) fn leave_shared_cells(&mut self) {
+        if !self.free.on() {
+            return;
+        }
+        for i in 0..self.dwarves.len() {
+            let d = &self.dwarves[i];
+            if d.job.is_some() || d.step.is_some() {
+                continue;
+            }
+            let shared = self.stops.holders(d.pos).any(|j| {
+                let o = &self.dwarves[j];
+                j != i && o.step.is_none() && o.pos == d.pos
+            });
+            if shared {
+                self.make_room(i);
+                self.stops.sync(i, &self.dwarves[i]);
+            }
         }
     }
 

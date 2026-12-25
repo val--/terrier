@@ -151,6 +151,9 @@ fn picture(sim: &Sim, who: &[DwarfId]) -> String {
 /// A dwarf with a task moves, swings or lets it go within this many ticks (the longest move is a
 /// 20-tick climb; a held last hit waits for a dwarf stepping off, one move).
 const NO_PROGRESS: u64 = 100;
+/// The longest a dwarf holds a block's last hit while others walk over it. They do not go round it:
+/// a stream of haulers held one 136 ticks in the games of `a_player_does_a_bit_of_everything_long`.
+const HELD_HIT_MAX: u64 = 300;
 /// The longest a dwarf may hold one task: a walk across the 48-block world and a rock dig.
 const JOB_MAX: u64 = 2400;
 /// A free task some free dwarf can reach is taken (or fails) within this many ticks: a dwarf
@@ -365,8 +368,8 @@ fn item_to_haul(sim: &Sim) -> Option<(Pos, Pos)> {
 ///   block another task changes nor held by a dwarf at work, in his region) is taken or fails:
 ///   it is not still free and reachable `WORK_FIRST` ticks after being seen so (`Wait`).
 /// - The trap rule: the dwarves can all walk to each other and to a cell open to the sky.
-/// - Every order ends: at the end every order was done, or failed with a reason, or waits with
-///   no dwarf able to reach a spot to work it from.
+/// - Every order ends: at the end every order was done, or failed with a reason, or was cancelled
+///   by the player, or waits with no dwarf able to reach a spot to work it from.
 /// - Items: as many as rock blocks were worked out (one stone each) and `LOGS_PER_TREE` per tree
 ///   felled, every tick, loose, stacked
 ///   or carried; each loose one on known flat floor (not a ramp, not in a block or the air), off
@@ -382,6 +385,8 @@ struct Watch {
     given: BTreeSet<OrderId>,
     completed: BTreeSet<OrderId>,
     failed: BTreeMap<OrderId, DigError>,
+    /// Orders the player took off the list.
+    cancelled: BTreeSet<OrderId>,
     /// Releases of each task since a hit last landed on it.
     releases: BTreeMap<OrderId, u32>,
     /// Free tasks while some dwarf is free, and how long they wait.
@@ -436,6 +441,7 @@ impl Watch {
             given: BTreeSet::new(),
             completed: BTreeSet::new(),
             failed: BTreeMap::new(),
+            cancelled: BTreeSet::new(),
             releases: BTreeMap::new(),
             waiting: BTreeMap::new(),
             changed: true,
@@ -519,6 +525,7 @@ impl Watch {
             self.failed.insert(order, reason);
             let with: Vec<OrderId> = (self.given.iter().copied())
                 .filter(|o| !self.completed.contains(o) && !self.failed.contains_key(o))
+                .filter(|o| !self.cancelled.contains(o))
                 .filter(|o| !sim.tasks().iter().any(|t| t.id == *o))
                 .collect();
             if with.len() + 1 != dropped as usize {
@@ -824,7 +831,11 @@ impl Watch {
         track.asleep = d.why() == (Why::Sleep { asleep: true }) || (track.asleep && sleeping);
         if let Some((work, since)) = track.job {
             let need = work == Work::Need;
-            if !need && now - track.progress > NO_PROGRESS {
+            let longest = match d.why() {
+                Why::Waiting { .. } => HELD_HIT_MAX,
+                _ => NO_PROGRESS,
+            };
+            if !need && now - track.progress > longest {
                 self.fail(
                     sim,
                     &[d.id],
@@ -936,7 +947,8 @@ impl Watch {
                 // His walk so far is part of the path; `d.pos` may be its second cell.
                 let start = self.tracks[d.id.0 as usize].pos;
                 let (here, there) = (group(start), group(end));
-                if there > GROUP_REACH && there >= here {
+                // The dwarf nearest to him may have taken a step away since he chose.
+                if there > GROUP_REACH && there > here {
                     self.fail(
                         sim,
                         &[d.id],
@@ -1036,7 +1048,8 @@ impl Watch {
     /// a dwarf can walk to lies loose while the stockpile has room for it he can walk to.
     fn end(&mut self, sim: &Sim) {
         self.trap_rule(sim);
-        if let Some((item, room)) = item_to_haul(sim) {
+        // While someone hauls, the game was cut short: a colony that eats makes room all the time.
+        if let Some((item, room)) = item_to_haul(sim).filter(|_| !hauling(sim)) {
             self.fail(
                 sim,
                 &[],
@@ -1044,7 +1057,10 @@ impl Watch {
             );
         }
         for &order in &self.given {
-            if self.completed.contains(&order) || self.failed.contains_key(&order) {
+            if self.completed.contains(&order)
+                || self.failed.contains_key(&order)
+                || self.cancelled.contains(&order)
+            {
                 continue;
             }
             let Some(task) = sim.tasks().iter().find(|t| t.id == order) else {
@@ -1215,7 +1231,10 @@ fn play(s: Scenario) -> Outcome {
             twin = Some(loaded);
         }
         if t < ticks {
+            let before: Vec<OrderId> = sim.tasks().iter().map(|t| t.id).collect();
             let given = orders(&mut sim, t);
+            let left: BTreeSet<OrderId> = sim.tasks().iter().map(|t| t.id).collect();
+            (watch.cancelled).extend(before.into_iter().filter(|o| !left.contains(o)));
             if let Some(twin) = &mut twin {
                 assert_eq!(
                     orders(twin, t),
@@ -1254,6 +1273,152 @@ fn play(s: Scenario) -> Outcome {
         emptied: watch.emptied,
         emptied_with_food: watch.emptied_with_food,
     }
+}
+
+/// What a player does next, drawn from `seed` and the tick: anything the game lets him do, near one
+/// of the dwarves. An area of digs or dig downs, a few blocks of every kind, a ladder up or down, an
+/// area of trees, a stockpile laid out or taken out, a third of the orders cancelled, new
+/// priorities. The orders he gave.
+fn player_acts(sim: &mut Sim, seed: u64, t: u64) -> Vec<OrderId> {
+    // splitmix64: a draw per question, the same on the loaded copy.
+    let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ t;
+    let mut draw = |n: i32| {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let z = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) % n as u64) as i32
+    };
+    let size = sim.world().size();
+    let who = draw(sim.dwarves().len() as i32) as usize;
+    let near = sim.dwarves()[who].pos;
+    let a = near.offset(draw(13) - 6, 0, draw(13) - 6);
+    let (wide, deep) = (draw(5), draw(5));
+    let area = |y: i32| -> Vec<Pos> {
+        (a.z..=a.z + deep)
+            .flat_map(|z| (a.x..=a.x + wide).map(move |x| Pos::new(x, y, z)))
+            .filter(|p| (0..size.x).contains(&p.x) && (0..size.z).contains(&p.z))
+            .filter(|p| (1..size.y).contains(&p.y))
+            .collect()
+    };
+    let given = |results: Vec<Result<OrderId, DigError>>| results.into_iter().flatten().collect();
+    match draw(10) {
+        0 | 1 => {
+            let targets = area(a.y - draw(3));
+            given(sim.order_area(&targets, OrderKind::Dig))
+        }
+        2 => given(sim.order_area(&area(a.y - 1), OrderKind::DigDown)),
+        3 => orders_near(sim, near, 4, &KINDS),
+        4 => {
+            let (up, levels) = (draw(2) == 0, 2 + draw(3));
+            if !(0..size.x).contains(&a.x) || !(0..size.z).contains(&a.z) {
+                return Vec::new();
+            }
+            let steps = ladder_steps(sim.world(), a, levels, up);
+            (sim.order_ladder(&steps).into_iter())
+                .filter_map(|(_, r)| r.ok())
+                .collect()
+        }
+        5 => given(sim.order_area(&area(a.y), OrderKind::Fell)),
+        6 | 7 => {
+            let b = a.offset(wide.min(2), 0, deep.min(2));
+            if draw(3) == 0 {
+                sim.remove_stockpile(a, b);
+            } else {
+                let _ = sim.designate_stockpile(a, b);
+            }
+            Vec::new()
+        }
+        8 => {
+            let ids: Vec<OrderId> = sim.tasks().iter().map(|t| t.id).collect();
+            let picked: Vec<OrderId> = ids.into_iter().filter(|_| draw(3) == 0).collect();
+            sim.cancel(&picked);
+            Vec::new()
+        }
+        _ => {
+            let ids: Vec<OrderId> = sim.tasks().iter().map(|t| t.id).collect();
+            for id in ids {
+                let level = 1 + draw(7) as u8;
+                sim.set_priority(id, Priority::new(level).expect("1 to 7"));
+            }
+            Vec::new()
+        }
+    }
+}
+
+/// A player at work for `ticks`, an action every `every` (`player_acts`), then what is left to do.
+fn a_players_game(seed: u64, dwarves: usize, ticks: u64, every: u64, caverns: bool) -> Outcome {
+    play(Scenario {
+        name: format!("a player's game, seed {seed}, {dwarves} dwarves, caverns {caverns}"),
+        sim: Sim::with_dwarves(seed, dwarves, caverns),
+        orders: &|sim, t| {
+            if t.is_multiple_of(every) {
+                player_acts(sim, seed, t)
+            } else {
+                Vec::new()
+            }
+        },
+        ticks,
+        drain: 5000 + 15000 / dwarves as u64, // a dwarf alone hauls for long
+    })
+}
+
+#[test]
+fn a_player_does_a_bit_of_everything() {
+    each(&[1, 42], &[3, 8], |s, n| {
+        a_players_game(s, n, 1200, 50, s % 2 == 0)
+    });
+}
+
+/// Whatever the player does to a game just loaded, before its first tick, gives the game he would
+/// have had without saving: what the sim derives and does not save is built by then or not needed.
+#[test]
+fn a_loaded_game_takes_any_action_before_its_first_tick() {
+    let seed = 5;
+    let mut sim = Sim::with_dwarves(seed, 6, false);
+    for t in 0..1500 {
+        if t % 50 == 0 {
+            player_acts(&mut sim, seed, t);
+        }
+        sim.tick();
+        if t % 60 != 59 {
+            continue;
+        }
+        let json = sim.save_json();
+        for action in 0..12 {
+            let mut played = sim.clone();
+            let mut loaded = Sim::load_json(&json).expect("the game loads");
+            let given = player_acts(&mut played, seed + 100, t + action);
+            assert_eq!(player_acts(&mut loaded, seed + 100, t + action), given);
+            for _ in 0..30 {
+                assert_eq!(loaded.tick(), played.tick(), "tick {t}, action {action}");
+            }
+            assert_eq!(loaded, played, "tick {t}, action {action}");
+        }
+    }
+}
+
+/// Two haulers called to eat put their rations down on one cell on the same tick, and one starts
+/// to eat there: the other leaves the cell within that tick (`Sim::leave_shared_cells`).
+#[test]
+fn a_dwarf_leaves_a_cell_another_stops_on_within_the_tick() {
+    a_players_game(9, 3, 1380, 60, false);
+}
+
+#[test]
+#[ignore = "long: more seeds, a day"]
+fn a_player_does_a_bit_of_everything_long() {
+    // A thread per seed: each game fails on its own, so one run tells every seed that does.
+    let games: Vec<_> = (1..=12u64)
+        .map(|s| {
+            std::thread::spawn(move || {
+                each(&[s], &[1, 3, 8, 25], |s, n| {
+                    a_players_game(s, n, 6000, 60, s % 2 == 0)
+                })
+            })
+        })
+        .collect();
+    let failed = games.into_iter().filter_map(|g| g.join().err()).count();
+    assert_eq!(failed, 0, "seeds that failed (each told above)");
 }
 
 fn no_orders(_: &mut Sim, _: u64) -> Vec<OrderId> {

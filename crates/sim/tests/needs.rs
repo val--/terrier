@@ -465,6 +465,28 @@ fn a_dwarf_never_eats_on_a_block_being_dug() {
     assert_eq!(eaten(&reports), vec![(DwarfId(0), cell(9, 4))]);
 }
 
+/// But when the only rations lie on an ordered block nobody works on, a very hungry dwarf eats
+/// there: the order may be one nobody can do, and the colony starved beside its food (five days
+/// of seed 99 with 12 dwarves). One who is merely hungry does
+/// the work first, and eats the ration that fell with its floor.
+#[test]
+fn a_very_hungry_dwarf_eats_on_an_ordered_block_when_no_other_food_is_left() {
+    let game = |hunger: u32| {
+        let sim = Sim::with_world(1, flat_world(), &[cell(4, 4)]);
+        let mut sim = edited(&sim, |s| {
+            set_gauges(s, 0, hunger, SLEEP_FULL);
+            put_rations(s, cell(8, 4), 1);
+        });
+        sim.set_free_time(false);
+        sim.order_dig(Pos::new(8, 2, 4)).unwrap();
+        run(&mut sim, 60)
+    };
+    let at = eaten(&game(HUNGER_URGENT - 1));
+    assert_eq!(at, vec![(DwarfId(0), cell(8, 4))]);
+    let at = eaten(&game(HUNGER_LOW - 1));
+    assert_eq!(at, vec![(DwarfId(0), cell(8, 4).down())]);
+}
+
 /// One stopped dwarf per cell holds for needs too: a cell a dwarf walks to, to eat, is his, and
 /// nobody lies down on it. A pocket of three cells, rations on two, a dig down under the first:
 /// the very hungry dwarf there walks to the nearest ration, on the cell of a very tired one, who

@@ -236,6 +236,16 @@ fn a_place_lost_on_the_way_sends_the_hauler_to_another_or_he_puts_the_stone_down
         vec![(far, Some((ItemKind::Stone, 1)))]
     );
 
+    // Taken out of a game just loaded, before its first tick: the same.
+    let mut sim = Sim::load_json(&start(&base).save_json()).unwrap();
+    sim.remove_stockpile(near, near);
+    assert_eq!(to(&sim), Some(far));
+    run_until(&mut sim, 400, |s| !hauling(s));
+    assert_eq!(
+        sim.stockpile().next(),
+        Some((far, Some((ItemKind::Stone, 1))))
+    );
+
     // Both taken out: he puts it down where he is.
     let mut sim = start(&base);
     sim.remove_stockpile(near, far);

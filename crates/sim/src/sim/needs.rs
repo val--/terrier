@@ -437,9 +437,17 @@ impl Sim {
         }
     }
 
+    /// True when a dwarf has the task that changes block `c` or the one under it.
+    fn worked(&self, c: Pos) -> bool {
+        self.dwarves
+            .iter()
+            .any(|d| matches!(&d.job, Some(Job::Dig(j)) if j.target == c || j.target == c.down()))
+    }
+
     /// The walk of dwarf `i` to the nearest ration he can eat: one nobody counts on, in his
     /// region, off any task's blocks (as a bed: its digger would hold his last hit through the
-    /// meal), on a cell no other dwarf holds but idle ones, who make room when he arrives
+    /// meal; but a very hungry one with no other ration takes one there while nobody works on
+    /// the task: it may be one nobody can do, and he would starve beside the food), on a cell no other dwarf holds but idle ones, who make room when he arrives
     /// (`would_make_room`, as for a worker's spot: a dwarf lingering on the last pile after his
     /// meal does not keep it from the others), and that no hungrier dwarf waiting his turn in his
     /// region (`waits_for_food`; hungrier: a lower gauge, then a lower id) could take instead. So
@@ -467,11 +475,17 @@ impl Sim {
         let lying = !cells.is_empty();
         let taken = self.taken_cells();
         cells.retain(|&c| {
-            !taken.on_task(c)
-                && self.edible(c) > 0
+            self.edible(c) > 0
                 && self.would_make_room(c, i)
                 && first.iter().all(|&j| !self.would_make_room(c, j))
         });
+        let (on_tasks, off): (Vec<Pos>, Vec<Pos>) =
+            cells.into_iter().partition(|&c| taken.on_task(c));
+        cells = off;
+        if cells.is_empty() && self.dwarves[i].needs.level(Need::Hunger) >= NeedLevel::Urgent {
+            cells = on_tasks;
+            cells.retain(|&c| !self.worked(c));
+        }
         cells.sort_unstable_by_key(|&c| (manhattan(at, c), c));
         cells.dedup();
         cells.truncate(FOOD_GOALS);

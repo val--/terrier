@@ -638,15 +638,12 @@ impl Sim {
     /// `fail_task`): a dwarf who took one drops it at once, idle.
     fn drop_tasks(&mut self, gone: &[OrderId]) {
         self.tasks.retain(|t| !gone.contains(&t.id));
-        let synced = self.stops.built_for(self.dwarves.len());
         for i in 0..self.dwarves.len() {
             let d = &mut self.dwarves[i];
             if (d.job.as_ref().and_then(Job::dig)).is_some_and(|j| gone.contains(&j.order)) {
                 d.job = None;
                 d.idle = Idle::NoTask;
-                if synced {
-                    self.stops.sync(i, &self.dwarves[i]);
-                }
+                self.stops.sync(i, &self.dwarves[i]);
             }
         }
     }

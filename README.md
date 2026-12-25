@@ -2230,7 +2230,9 @@ Not in the sim yet. The two parts have different owners:
   tree; also when a digger loses his way to it): whoever takes it next goes on from there. A
   hauler puts his item down where he stands. Urgent sleep comes first, even
   on the way to eat (hunger stops while he sleeps). Hungry, he walks to the nearest ration he can
-  reach and nobody else counts on (loose or stacked; two dwarves never go for the same one), eats
+  reach and nobody else counts on (loose or stacked; two dwarves never go for the same one), off
+  tasks' blocks (when no other is left, one very hungry takes one there if nobody works on the
+  task), eats
   it there for `EAT_TICKS` and is full; with none in reach the journal says so once
   (`is hungry and can reach no food`), and he looks again every 2 s. Tired, he lies down where
   he stands, else on the nearest flat cell off the stockpile, off tasks' blocks and with no food
