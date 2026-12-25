@@ -171,6 +171,7 @@ const ToolBar := preload("res://tool_bar.gd")
 const XRay := preload("res://xray.gd")
 const GameSpeed := preload("res://game_speed.gd")
 const MiniMap := preload("res://minimap.gd")
+const SaveGame := preload("res://save_game.gd")
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := Color(0.08, 0.1, 0.13)
 ## The map legend's samples (_build_map_legend): a light frame round each, so a dark one (the
@@ -294,6 +295,10 @@ var _ladder := {}
 ## (_orders_changed). Answers kept on what the orders are (_check_ladder) are kept for it with the
 ## sim's tick: while paused the tick stands still, the orders do not.
 var _orders_stamp := 0
+## The game's save (save_game.gd), and the button for a new game with the question it asks.
+var saves: SaveGame
+var new_game: Button
+var _ask_new: ConfirmationDialog
 
 
 func _ready() -> void:
@@ -336,6 +341,12 @@ func _ready() -> void:
 				return
 	if dwarf_count > 0:
 		sim.set_dwarf_count(dwarf_count)
+	saves = SaveGame.new(_save_path())
+	var resumed := saves.resume(sim)
+	if get_tree().root.has_meta(SaveGame.NEW_SEED):
+		if not resumed.loaded:
+			sim.seed = get_tree().root.get_meta(SaveGame.NEW_SEED)
+		get_tree().root.remove_meta(SaveGame.NEW_SEED)
 	var i := 0
 	for o in sim.objects():
 		var node := Props.tree(o.variant, o.height) if o.kind == "tree" else Props.boulder(i)
@@ -350,6 +361,9 @@ func _ready() -> void:
 			_tree_squares[square] = _tree_squares.get(square, []) + [[Vector2i(cell.x, cell.z), node]]
 		i += 1
 	open_view()
+	if resumed.loaded:
+		rig.position.x = resumed.look.x + 0.5
+		rig.position.z = resumed.look.z + 0.5
 
 	_marker_mesh = BoxMesh.new()
 	_marker_mesh.size = Vector3.ONE * 1.03
@@ -488,6 +502,9 @@ func _ready() -> void:
 	_build_pause_mark()
 	journal = Journal.new(HUD_PANEL)
 	$HUD.add_child(journal)
+	for line in resumed.lines:
+		journal.tell(line)
+	_build_new_game()
 	gauge = LevelGauge.new()
 	gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$HUD.add_child(gauge)
@@ -503,6 +520,7 @@ func _ready() -> void:
 	if minimap_on:
 		world.set_level_mode(true)
 	_apply_view()
+	_refresh_markers()  # the orders of a resumed game
 
 	perf = load("res://perf_overlay.gd").new()
 	add_child(perf)
@@ -641,6 +659,9 @@ func _process(delta: float) -> void:
 	_refused_flash = maxf(0.0, _refused_flash - real)
 	_blocked_left = maxf(0.0, _blocked_left - real)
 	message.modulate.a = maxf(0.0, message.modulate.a - real * 0.4)
+	var unsaved := saves.tick(real, sim, _looked_at(), _orders_stamp)
+	if not unsaved.is_empty():
+		journal.tell(unsaved)
 	process_usec = Time.get_ticks_usec() - frame_start
 
 
@@ -830,6 +851,78 @@ func _start_view_3d() -> void:
 	world.set_low_walls(kept.get_value("view", "low_walls", false) == true)
 
 
+## The file this game is saved in: --save=<file>, else the player's one save. None for the shots, the
+## benches and a game started on a world of its own (--world, --dwarves, --caverns): they leave his
+## save alone.
+func _save_path() -> String:
+	var args := Array(OS.get_cmdline_user_args())
+	for arg: String in args:
+		if arg.begins_with("--save="):
+			return arg.trim_prefix("--save=")
+	var own := args.any(func(a): return a.begins_with("--world=") or a.begins_with("--dwarves=") \
+		or a == "--caverns")
+	return "" if own or _scripted() else SaveGame.FILE
+
+
+## The cell at the middle of the view, on the level shown.
+func _looked_at() -> Vector3i:
+	var at := Vector2(rig.position.x, rig.position.z)
+	if view_2d:
+		at = map_camera.position / slice.cell_size()
+	return Vector3i(floori(at.x), sim.view_level(), floori(at.y))
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and saves != null:
+		saves.save(sim, _looked_at(), _orders_stamp)
+
+
+## The "New game" button (top right, under the mini-map: _layout_hud), only in a game that is saved.
+func _build_new_game() -> void:
+	new_game = Button.new()
+	new_game.text = "New game"
+	new_game.focus_mode = Control.FOCUS_NONE  # Space pauses, it does not press it
+	new_game.visible = saves.on()
+	for state in ["normal", "hover", "pressed", "hover_pressed"]:
+		var panel := StyleBoxFlat.new()
+		panel.bg_color = HUD_PANEL.lightened(0.15) if state == "hover" else HUD_PANEL
+		panel.set_corner_radius_all(6)
+		panel.content_margin_left = 10.0
+		panel.content_margin_right = 10.0
+		panel.content_margin_top = 3.0
+		panel.content_margin_bottom = 3.0
+		new_game.add_theme_stylebox_override(state, panel)
+	new_game.add_theme_font_size_override("font_size", 14)
+	$HUD.add_child(new_game)
+	_ask_new = ConfirmationDialog.new()
+	_ask_new.title = "New game"
+	_ask_new.dialog_text = "Leave this colony and start another in a new world?\n" \
+		+ "Its save is kept aside until the next new game."
+	_ask_new.ok_button_text = "New game"
+	_ask_new.cancel_button_text = "Keep playing"
+	_ask_new.confirmed.connect(_start_new_game)
+	add_child(_ask_new)
+	new_game.pressed.connect(func():
+		cancel_drag()
+		_ask_new.popup_centered()
+		_ask_new.get_cancel_button().grab_focus())
+
+
+## A new game on another seed: this one saved and put aside, then the scene started afresh, so
+## nothing of it is left in the views.
+func _start_new_game() -> void:
+	var error := saves.save(sim, _looked_at(), _orders_stamp)
+	if error.is_empty():
+		error = saves.set_aside()
+	if not error.is_empty():
+		_say("No new game: %s" % error, false)
+		return
+	saves.path = ""  # nothing more of this game is saved
+	GameSpeed.set_speed(1.0)
+	get_tree().root.set_meta(SaveGame.NEW_SEED, randi())
+	get_tree().reload_current_scene()
+
+
 ## A run of the shots or the benches, which neither reads nor writes the player's choices.
 func _scripted() -> bool:
 	return Array(OS.get_cmdline_user_args()).any(
@@ -1011,6 +1104,11 @@ func _layout_hud() -> void:
 		minimap.size = Vector2(width, floorf(width * MiniMap.ASPECT))
 		minimap.position = Vector2(view.x - width - 12.0, 8.0)
 		right = minimap.position.x
+	if new_game.visible:
+		new_game.reset_size()
+		new_game.position = Vector2(view.x - new_game.size.x - 12.0,
+			minimap.get_rect().end.y + 6.0 if minimap.visible else 8.0)
+		right = minf(right, new_game.position.x)
 	var column := right - help.position.x - 12.0
 	_fit(help, column)
 	level_label.position.y = help.position.y + help.size.y + 4.0
@@ -1055,6 +1153,7 @@ func _layout_hud() -> void:
 			journal.get_global_rect() if journal.visible else Rect2(), perf.rect(),
 			gauge.get_global_rect() if gauge.visible else Rect2(),
 			minimap.get_global_rect() if minimap.visible else Rect2(),
+			new_game.get_global_rect() if new_game.visible else Rect2(),
 			pause_mark.get_global_rect() if pause_mark.visible else Rect2()]:
 		if other.has_area() and legend.intersects(other):
 			map_legend.visible = false

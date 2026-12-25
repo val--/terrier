@@ -10,6 +10,7 @@
 //! the dig clip never starts while the walk to the dig is still shown.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use godot::prelude::*;
 use terrier_sim::path::standing_position;
@@ -26,6 +27,7 @@ use crate::dig_check::DigCheckCache;
 use crate::hit;
 use crate::mesher::{self, RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
 use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter, wall_color};
+use crate::save_file::{self, Header};
 use crate::slice;
 use crate::tiles::{Area, TileStamps};
 use crate::tool::{TURN, Tool, default_rise, ladder_levels, next_rise};
@@ -994,6 +996,41 @@ impl TerrierSim {
     #[func]
     fn save_text(&self) -> GString {
         GString::from(self.sim.save_json().as_str())
+    }
+
+    /// Saves the game to the file `path` (`save_file::write`), with the cell the camera looks at.
+    /// Returns an empty string, or why it could not be written.
+    #[func]
+    fn save_game(&self, path: GString, look: Vector3i) -> GString {
+        let header = Header {
+            look: to_pos(look),
+            grounds: self.grounds.clone(),
+        };
+        match save_file::write(Path::new(&path.to_string()), &header, &self.sim) {
+            Ok(()) => GString::new(),
+            Err(e) => GString::from(e.to_string().as_str()),
+        }
+    }
+
+    /// Plays the game saved in the file `path` from now on, on the level it was left at. Returns
+    /// `error`, empty or why it cannot be read (then nothing changes), and `look`, the cell the
+    /// camera looked at.
+    #[func]
+    fn load_game(&mut self, path: GString) -> VarDictionary {
+        let (header, sim) = match save_file::read(Path::new(&path.to_string())) {
+            Ok(game) => game,
+            Err(e) => return dict(&[("error", e.to_variant())]),
+        };
+        // Only a world with hidden caverns is ever not known whole (`Sim::known`).
+        self.caverns = !sim.known().is_complete();
+        self.seed = sim.seed() as i64;
+        self.start(sim);
+        self.grounds = header.grounds;
+        self.set_view_level(header.look.y);
+        dict(&[
+            ("error", GString::new().to_variant()),
+            ("look", to_v3i(header.look).to_variant()),
+        ])
     }
 
     /// "release" or "debug": which cargo profile built the loaded extension.

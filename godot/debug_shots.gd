@@ -145,6 +145,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/toolbar.gd")]
 	if "--blocked-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/blocked.gd")]
+	if "--saving-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/saving.gd")]
 	if "--tools-3d-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/tools_3d.gd")]
 	if "--layout-only" in OS.get_cmdline_user_args():

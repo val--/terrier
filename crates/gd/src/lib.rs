@@ -12,6 +12,7 @@ mod hit;
 mod lively;
 mod mesher;
 mod palette;
+mod save_file;
 mod slice;
 mod tiles;
 mod tool;

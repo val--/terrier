@@ -53,6 +53,7 @@ godot --path godot                       # play (128 x 128 cells; see "World siz
 godot --path godot -- --dwarves=50       # play with 50 dwarves (3 by default)
 godot --path godot -- --world=48         # another world size: the old 48 x 48 here (see "World size")
 godot --path godot -- --caverns          # a world with hidden caverns (none by default, see "Rules")
+godot --path godot -- --save=my.save     # play another save than the usual one (see "Saving")
 godot --path godot -e                    # editor
 ```
 
@@ -227,6 +228,30 @@ back; both keep the place looked at and the level. The game opens on the 3D view
   1280 x 720 by default; for the player's 1846 x 1160,
   `XVFB_SCREEN=1846x1160x24 tools/xvfb-godot --path godot --resolution 1846x1160 -- --shots=<dir>
   --layout-only` (the virtual screen must be as large, or the pointer is held inside it).
+
+### Saving
+
+There is one game at a time, saved by itself every minute (`EVERY`) and when the window closes, and gone
+on from at the next start: the same world, dwarves, orders, level and place on the map (the journal says
+"Game resumed"; its older lines, the zoom and the tool are not saved). The "New game" button, under the
+mini-map (top right on the full-screen map), asks first, then starts a new colony on another seed.
+
+- The save is `game.save` in Godot's user folder (`user://`; on Windows
+  `%APPDATA%\Godot\app_userdata\Terrier`), with the save before it beside it, `game.save.bak`: a save is
+  written whole before it takes the last one's place, so a crash leaves one of the two, and that one is
+  gone on from. A file that cannot be read is never written over: it is kept as
+  `game.save.unreadable-<time>` and the journal says so, as it does when a save cannot be written.
+- A new game keeps the colony it leaves as `game.save.previous`, until the next new game:
+  `--save=<that file>` plays it (and saves it there).
+- `--save=<file>` plays and saves another file, begun when there is none. A game started with `--world`,
+  `--dwarves` or `--caverns` is not saved, nor are the shots and benches, unless `--save` is given too; a
+  save found there wins over these options.
+- The file (`crates/gd/src/save_file.rs`): a first line for the views (where the camera looked and the
+  ground over each column as the game began, which digging has changed since), then the sim's own save
+  (see `SAVE_FORMAT` in "Rules in this version"). When to save and what to go on from: `godot/save_game.gd`.
+  A new game starts the scene afresh (`main.gd` `_start_new_game`), so nothing of the old one is left.
+- Shots: `--saving-only --save=<file of its own>` (`shots/saving.gd`, `81*.png`, in no other run): a colony
+  saved, resumed, resumed from the save before when the last is damaged, left for a new one.
 
 ### Tool bar
 
