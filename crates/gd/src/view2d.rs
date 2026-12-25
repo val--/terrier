@@ -26,13 +26,14 @@ use godot::classes::{
 use godot::prelude::*;
 use terrier_sim::{Activity, ItemKind, OrderKind, Pos};
 
+use crate::blocked::Obstacle;
 use crate::bridge::TerrierSim;
 use crate::lively::{
     self, Cover, DWARF_GLOW, DwarfNow, GLOW_RADIUS, HOVER_GLOW, Lively, ORDER_GLOW,
 };
 use crate::slice::{self, CELL_PX, Cell, Glyph, Rgb, Thing};
 use crate::tiles::Area;
-use crate::{dict, pick_dict};
+use crate::{dict, pick_cell};
 
 const CELL: f32 = CELL_PX as f32;
 /// Glyph size in map units (a cell is `CELL` units square).
@@ -112,6 +113,9 @@ pub struct TerrierSlice {
     highlight: Option<(Vector2i, Color, bool)>,
     /// A drag under way: the rectangle between two cells, and its (fill, edge) colours.
     area: Option<(Vector2i, Vector2i, [Rgb; 2])>,
+    /// The cells of the blocks an area order leaves out (`set_blocked`), and the sign of what
+    /// stands on each.
+    blocked: Vec<(Vector2i, char)>,
     /// The ladder tool armed (`set_ladder`), and the blocks of the ladder under the cursor
     /// (`set_ladder_hover`).
     ladder: Option<LadderPreview>,
@@ -122,11 +126,6 @@ pub struct TerrierSlice {
     lively: bool,
     #[var]
     scanlines: bool,
-    /// The part of the viewport the map is seen in, in screen pixels (the map-first layout's
-    /// split gives it the left half); empty: the whole viewport. The lively look keeps its chat
-    /// signs inside it, and the scanlines and vignette cover it.
-    #[var]
-    view_rect: Rect2,
     /// Microseconds the last `draw` took, for the F3 readout.
     #[var]
     draw_usec: i64,
@@ -168,11 +167,11 @@ impl INode2D for TerrierSlice {
             painted: Vec::new(),
             highlight: None,
             area: None,
+            blocked: Vec::new(),
             ladder: None,
             ladder_hover: Vec::new(),
             lively: true,
             scanlines: false,
-            view_rect: Rect2::default(),
             draw_usec: 0,
             blink_clock: 0.0,
             fx: Lively::default(),
@@ -423,6 +422,17 @@ impl INode2D for TerrierSlice {
                 .width(1.0)
                 .done();
         }
+        for &(at, ch) in &self.blocked {
+            let [bg, fg] = slice::AREA_BLOCKED;
+            rs.canvas_item_add_rect(item, cell_rect(at.x, at.y), color(bg));
+            let g = Glyph {
+                ch,
+                fg,
+                bg,
+                bold: false,
+            };
+            draw_glyph(item, &font, origin, at.x, at.y, g);
+        }
         if let Some((x, z, low, high, stop)) = self.ladder {
             // The ladder tool armed: on each level, the sign the ladder will have there on the
             // orders' orange (its nearest level's, with how far, off its levels); a level where it
@@ -535,35 +545,7 @@ impl TerrierSlice {
         let at = local / CELL;
         let cell = Vector2i::new(at.x.floor() as i32, at.y.floor() as i32);
         let mut bridge = self.sim.bind_mut();
-        let level = bridge.view_level();
-        let Some(block) = slice::seen_block(bridge.sim().world(), level, cell.x, cell.y) else {
-            return dict(&[("hit", false.to_variant())]);
-        };
-        let column = (cell.x, cell.y);
-        let off_order = {
-            let (sim, world) = (bridge.sim(), bridge.sim().world());
-            let in_column = |p: Pos| (p.x, p.z) == column;
-            let shown: Vec<(i32, i32)> = (sim.designations())
-                .filter(|&(p, _)| in_column(p) && slice::shown_order(world, level, p))
-                .map(|(p, _)| (p.x, p.z))
-                .collect();
-            let tasks = (sim.tasks().iter())
-                .filter(|t| in_column(t.target))
-                .map(|t| (t.target, t.kind));
-            (slice::off_level_orders(level, tasks, &shown).get(&column))
-                .map_or_else(String::new, |&(offset, kind)| {
-                    slice::off_level_text(offset, kind)
-                })
-        };
-        pick_dict(
-            &mut bridge,
-            block,
-            &[
-                ("cell", cell.to_variant()),
-                ("depth", (level - block.y).to_variant()),
-                ("off_order", off_order.to_variant()),
-            ],
-        )
+        pick_cell(&mut bridge, cell)
     }
 
     /// Highlights a cell in `color`, or nothing when `on` is false. When `rise` (a pick's
@@ -591,6 +573,20 @@ impl TerrierSlice {
             }
         };
         self.area = on.then_some((from, to, colours));
+    }
+
+    /// The blocks an area order leaves out because something stands on them (`TerrierSim::check_area`
+    /// `blocked`): red cells with the thing's sign, over the drag's rectangle.
+    #[func]
+    fn set_blocked(&mut self, marks: Array<VarDictionary>) {
+        self.blocked = (marks.iter_shared())
+            .filter_map(|m| {
+                let block = m.get("block")?.to::<Vector3i>();
+                let what = m.get("what")?.to::<GString>().to_string();
+                let thing = Obstacle::ALL.into_iter().find(|o| o.name() == what)?;
+                Some((Vector2i::new(block.x, block.z), thing.sign()))
+            })
+            .collect();
     }
 
     /// The ladder sign the map shows on column `cell` of the shown level: a dug ladder's, or a
@@ -768,13 +764,10 @@ impl TerrierSlice {
         self.base().get_global_transform_with_canvas().a.length() * CELL
     }
 
-    /// The part of the viewport the map is seen in (`view_rect`, or the whole viewport).
+    /// The viewport the map is seen in: the mini-map's, or the window. The lively look keeps its chat
+    /// signs inside it, and the scanlines and vignette cover it.
     fn map_view(&self) -> Rect2 {
-        if self.view_rect.size.x > 0.0 && self.view_rect.size.y > 0.0 {
-            self.view_rect
-        } else {
-            self.base().get_viewport_rect()
-        }
+        self.base().get_viewport_rect()
     }
 
     /// The lively look's dwarves (see lively.rs): every one the map shows, gliding between cells

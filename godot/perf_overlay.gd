@@ -1,8 +1,7 @@
 extends CanvasLayer
 ## F3 performance readout from Godot's built-in monitors, plus the bridge's own timings
-## (`sim_usec`, `hover_usec` on main.gd; on the map, its draw, `TerrierSlice.draw_usec`, and the
-## map-first layout's 3D inset's own render times: the frame's GPU and render CPU are the main
-## view's).
+## (`sim_usec`, `hover_usec` on main.gd; the map's draw, `TerrierSlice.draw_usec`, and the
+## mini-map's own render times: the frame's GPU and render CPU are the main view's).
 ## Refreshed four times a second.
 
 const REFRESH := 0.25
@@ -30,7 +29,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F3:
 		visible = not visible
 		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), visible)
-		RenderingServer.viewport_set_measure_render_time(main.inset_view.get_viewport_rid(), visible)
+		RenderingServer.viewport_set_measure_render_time(main.minimap.view.get_viewport_rid(), visible)
 		_since = REFRESH
 
 
@@ -43,12 +42,12 @@ func _process(delta: float) -> void:
 	_since = 0.0
 	var vp := get_viewport().get_viewport_rid()
 	var fps := Performance.get_monitor(Performance.TIME_FPS)
-	var inset_line := ""
-	if main.inset.visible:
-		var inset: RID = main.inset_view.get_viewport_rid()
-		inset_line = "3D inset %dx%d: GPU %.1f ms   render CPU %.1f ms\n" % [main.inset_view.size.x,
-			main.inset_view.size.y, RenderingServer.viewport_get_measured_render_time_gpu(inset),
-			RenderingServer.viewport_get_measured_render_time_cpu(inset)]
+	var map_line := ""
+	if main.minimap.visible:
+		var map: RID = main.minimap.view.get_viewport_rid()
+		map_line = "mini-map %dx%d: draw %d us, GPU %.1f ms   render CPU %.1f ms\n" % [main.minimap.view.size.x,
+			main.minimap.view.size.y, main.slice.draw_usec, RenderingServer.viewport_get_measured_render_time_gpu(map),
+			RenderingServer.viewport_get_measured_render_time_cpu(map)]
 	_label.text = "\n".join([
 		"FPS %d   frame %.1f ms   GPU %.1f ms   render CPU %.1f ms" % [
 			fps, 1000.0 / maxf(fps, 1.0),
@@ -58,7 +57,7 @@ func _process(delta: float) -> void:
 			Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, main.sim_usec, main.hover_usec,
 			"2D map (draw %d us, %s)" % [main.slice.draw_usec, "lively" if main.slice.lively else "plain"]
 				if main.view_2d else "3D"],
-		inset_line +
+		map_line +
 		"draw calls %d   primitives %d   objects %d" % [
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),

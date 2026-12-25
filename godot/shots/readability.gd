@@ -9,9 +9,10 @@ extends RefCounted
 ##   least MIN_CONTRAST, the WCAG minimum for graphics, so no cut block looks like floor;
 ## - contour: on caps beside open space, a point just inside the open edge is at least
 ##   EDGE_RATIO times as bright as the cap's middle (its centre at the cut, as drawn), on
-##   MIN_EDGE_SHARE of those edges. A side towards the high end of a ramp on the level is not an
-##   open edge: no contour is drawn there (`mesher::build_caps`), and over the ramp the sample
+##   MIN_EDGE_SHARE of those edges. A side towards the high end of a ramp on the level, or along
+##   a hill's slope but for rock, is not an open edge: no contour is drawn there (`mesher::build_caps`), and over the ramp the sample
 ##   ray falls to the ground below, as over open space.
+## A hill's top is not measured: it shows its turf (`mesher::is_turf`), not the mass.
 ## Points under the help, the level line and the gauge are not sampled. Blocks are found by
 ## picking the 3D view (kit.pick_3d).
 ## Then the level line must say where the surface is, with the gauge; the cut, level and camera go
@@ -21,8 +22,8 @@ const ShotKit := preload("res://shots/kit.gd")
 const MIN_CONTRAST := 3.0
 const EDGE_RATIO := 3.0
 const MIN_EDGE_SHARE := 0.6
-## Open cap edges needed on screen to measure the contour: the opening view at level 6 has 8 (most
-## of its cut edges border the high end of a ramp, where no contour is drawn).
+## Open cap edges needed on screen to measure the contour: most of the opening view's at
+## level 6 border a hill's slope, where no contour is drawn.
 const MIN_EDGES := 6
 ## Inside the contour (0.1 wide; `cut_style::RIM`).
 const EDGE_INSET := 0.035
@@ -126,8 +127,10 @@ func _samples(level: int) -> Dictionary:
 			if hit.block.y == level:
 				if hit.ramp != Vector3i.ZERO:
 					continue  # the level's own ramps are not cut: no cap
+				if main.world.is_turf(hit.block):
+					continue  # a hill's top, drawn as its grass: not the mass
 				caps.append(at)
-				cap_blocks[hit.block] = at
+				cap_blocks[hit.block] = hit.kind
 			elif hit.block.y == level - 1:
 				floors.append(at)
 	var edges := []
@@ -138,12 +141,18 @@ func _samples(level: int) -> Dictionary:
 		var centre := Vector3(block) + Vector3(0.5, 0.0, 0.5)
 		var middle: Vector2 = main.camera.unproject_position(centre + Vector3(0, cut - block.y, 0))
 		for side in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)]:
-			if main.sim.ramp_at(block + Vector3i(side)) == -Vector3i(side):
-				continue  # a ramp rising towards the cap: no contour on that side
+			var ramp: Vector3i = main.sim.ramp_at(block + Vector3i(side))
+			if ramp == -Vector3i(side) or ramp != Vector3i.ZERO and ramp != Vector3i(side) and cap_blocks[block] != "Rock":
+				continue  # a slope up to the cap, or a hill's along its earth: no contour on that side
 			var beyond: Vector3 = centre + side
 			beyond.y = cut
 			var past: Dictionary = kit.pick_3d(main.camera.unproject_position(beyond))
-			if not past.hit or past.block.y >= level:
+			# Just in front of a side that faces the camera, over open space, the ray meets that side.
+			var near: Vector3 = centre + side * 0.75
+			near.y = cut
+			var front: Dictionary = kit.pick_3d(main.camera.unproject_position(near))
+			var faces_us: bool = front.hit and front.block == block and front.normal == Vector3i(side)
+			if not faces_us and (not past.hit or past.block.y >= level):
 				continue  # not open space (a cut block, a ramp, or out of the world)
 			var edge: Vector3 = centre + side * (0.5 - EDGE_INSET)
 			edge.y = cut

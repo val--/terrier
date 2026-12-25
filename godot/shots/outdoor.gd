@@ -2,9 +2,8 @@ extends RefCounted
 ## Shots 50, outdoors at the surface level with the level cut (`--outdoor-only` runs it alone; not
 ## in the full run), on a new game of the seed-42 world with one dwarf, free time off: the meadow
 ## west of the mountain at LEVEL, its trees and the mountain rising above the cut, in the full 3D
-## view (Tab) with the ghost terrain off then on (50a, 50b; F8, main.gd set_ghost_terrain), each
-## timed (frame time printed, OFF and ON alternating, FRAME_RUNS each), then the same in the
-## map-first small inset (50c, 50d). Then a corridor dug into the mountain's west face, seen from
+## view with the ghost terrain off then on (50a, 50b; F8, main.gd set_ghost_terrain), each
+## timed (frame time printed, OFF and ON alternating, FRAME_RUNS each), Then a corridor dug into the mountain's west face, seen from
 ## inside the mountain on LEVEL with the ghost on (50e): underground, it stays off. Fails unless
 ## the ghost shows outdoors and not underground. Without set_ghost_terrain (a build from before
 ## it) only the ghost-off shots and times are taken.
@@ -59,17 +58,6 @@ func run() -> bool:
 			_ghost(on)
 			ms[on].append(await _frame_ms())
 	print("outdoor_frame ghost_off ms=%s ghost_on ms=%s" % [ms[false], ms[true]])
-	# The map-first small inset, on the same place.
-	main.map_first = true
-	main.set_view_2d(true)
-	main.map_camera.position = CENTRE * main.slice.cell_size()
-	main.set_inset(main.INSET_SMALL)
-	# ZOOM_3D in the inset: the map's zoom drives it (main.gd _link_zoom).
-	main.map_camera.set_zoom_level(main._view_3d_height() / (main._zoom_link() * main.slice.cell_size() * ZOOM_3D))
-	if not await _pair("50c_outdoor_inset_ghost_off", "50d_outdoor_inset_ghost_on"):
-		return false
-	main.set_inset(main.INSET_HIDDEN)
-	main.map_first = false
 	# Underground: a corridor dug into the mountain, seen from inside it.
 	main.set_view_2d(false)
 	_ghost(false)

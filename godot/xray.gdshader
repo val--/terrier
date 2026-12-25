@@ -6,7 +6,8 @@
 // The fragment is first moved `margin` towards the camera, so what lies less than that in front
 // (a foot sunk in the floor) does not count as hiding it. The camera is orthographic: every view
 // ray runs along its axis. In level mode, objects under the shown level's floor (`floor_y`) stay
-// hidden, as everything under the floor does.
+// hidden, as everything under the floor does; in the whole world, those the ground covers (`roofs`): a
+// digger levels down, drawn over the grass, read as standing on it.
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, depth_test_inverted, cull_back, shadows_disabled, fog_disabled;
 stencil_mode read, write, compare_greater, 1;
@@ -19,8 +20,15 @@ instance uniform vec4 own_tint : source_color = vec4(0.0);
 // hide bits of him all the time, and the hatching there is noise.
 instance uniform float quiet = 0.0;
 const float QUIET = 0.2;
+// The height it goes by for being under the floor or the ground, when it is not its own origin's: a dwarf's
+// feet, for all that he wears and holds (a pickaxe swung over his head reached the level above).
+instance uniform float feet = 1e6;
 uniform float margin = 0.12;
 uniform float floor_y = -1e6;
+// The height of the ground over each column, in levels, a texel each (TerrierView.roofs), and how far
+// under it something is covered (slice.rs `buried`).
+uniform sampler2D roofs : filter_nearest, hint_default_black;
+const float BURIED = 0.6;
 // Only the faces looking up (an order marker: its sides lie in the blocks around its own).
 uniform bool tops_only = false;
 // Only the light ring of a dwarf's ground marker (dwarf_marker.gdshader, same radii), on its quad.
@@ -28,16 +36,21 @@ uniform bool ring = false;
 
 varying vec3 world_pos;
 varying float origin_y;
+varying flat float buried;
 varying float up;
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	origin_y = MODEL_MATRIX[3].y;
+	origin_y = min(MODEL_MATRIX[3].y, feet);
+	ivec2 column = ivec2(floor(MODEL_MATRIX[3].xz));
+	bool inside = all(greaterThanEqual(column, ivec2(0))) && all(lessThan(column, textureSize(roofs, 0)));
+	buried = floor_y < -1e5 && inside
+			&& texelFetch(roofs, column, 0).r * 255.0 - origin_y > BURIED ? 1.0 : 0.0;
 	up = normalize(mat3(MODEL_MATRIX) * NORMAL).y;
 }
 
 void fragment() {
-	if (origin_y < floor_y - 0.25 || (tops_only && up < 0.9)) {
+	if (buried > 0.5 || origin_y < floor_y - 0.25 || (tops_only && up < 0.9)) {
 		discard;
 	}
 	vec3 toward = normalize(INV_VIEW_MATRIX[2].xyz);

@@ -1,32 +1,31 @@
 extends RefCounted
 ## Shots 67a to 67i, the tool bar (`--toolbar-only` runs it alone, in no other run), set up as
-## map_first.gd (seed 42, the map-first layout, the map on the dwarves' level), whose helpers it
+## layout.gd (seed 42, on the dwarves' level), whose helpers it
 ## borrows: each shot fails when two parts of the HUD overlap or one leaves the window
-## (map_first.gd `_shot`). On the map alone (the 3D view hidden): Dig, the start (67a; fails unless
+## (layout.gd `hud_shot`). On the map alone (main.gd set_view_2d): Dig, the start (67a; fails unless
 ## the bar's backing is opaque over the map, `_opaque`); Fell picked by its key (67b); the pointer
-## on Ramp up, its tip above it naming it and its use (67c; fails unless). The split: the bar inside
-## the map half with a margin (67d; fails unless). The full-screen 3D view (Tab): the bar greyed,
-## Fell still marked, the line above it saying the view is look-only and how to go back (67e; fails
-## unless); the pointer on Ramp down: the line names it, no tip (67f; fails unless). Ladder's key
-## there: back on the map with Ladder (67g; fails unless); Tab, and a click on Cancel's cell: back on
-## the map with Cancel (67h; fails unless). A contact sheet of the bar with each tool selected in
+## on Ramp up, its tip above it naming it and its use (67c; fails unless). The 3D view with its mini-map: the bar as on
+## the map, Fell still selected (67e; fails unless); the pointer on Ramp down, its tip (67f; fails
+## unless); Ladder's key picks it, still in 3D (67g; fails unless). L there, the whole world: the
+## bar greyed, the line above it saying why, and naming the tool under the pointer (67h; fails
+## unless); a click on Cancel's cell cuts at the level again, with Cancel (fails unless). A contact sheet of the bar with each tool selected in
 ## turn, by its key (67i).
 
 const ShotKit := preload("res://shots/kit.gd")
-const MapFirst := preload("res://shots/map_first.gd")
+const Layout := preload("res://shots/layout.gd")
 const ToolBar := preload("res://tool_bar.gd")
 ## A shot's crop of the bar: this much around it (the tip and the line above it fit).
 const CROP_MARGIN := Vector2i(8, 44)
 
 var kit: ShotKit
 var main: Node3D
-var map_first: MapFirst
+var layout: Layout
 
 
 func _init(shot_kit: ShotKit) -> void:
 	kit = shot_kit
 	main = kit.main
-	map_first = MapFirst.new(shot_kit)
+	layout = Layout.new(shot_kit)
 
 
 func run() -> bool:
@@ -40,36 +39,25 @@ func run() -> bool:
 	main._refresh_markers()
 	main.slice.lively = false
 	main.rig.follow = null
-	main.sim.set_view_level(MapFirst.LEVEL)
-	main.map_first = true
+	main.sim.set_view_level(Layout.LEVEL)
 	main.legend_on = false
 	main.set_view_2d(true)
-	map_first._look_at(MapFirst.CENTRE)
-	main.set_inset(main.INSET_HIDDEN)
+	layout.look_at(Layout.CENTRE)
 	main.journal.tell("Shots: the journal, beside the tool bar")
 	await kit.park_mouse()
 	if not await kit.pick_tool("dig"):
 		return false
 	_measure("map, Dig")
-	if not await _opaque() or not await map_first._shot("67a_bar_map"):
+	if not await _opaque() or not await layout.hud_shot("67a_bar_map"):
 		return false
 	if not await kit.pick_tool("fell"):
 		return false
 	await kit.seconds(0.3)  # the message laid out
-	if not await map_first._shot("67b_bar_map_selected"):
+	if not await layout.hud_shot("67b_bar_map_selected"):
 		return false
-	if not await _hover_tip("ramp_up") or not await map_first._shot("67c_bar_map_hover_tip"):
+	if not await _hover_tip("ramp_up") or not await layout.hud_shot("67c_bar_map_hover_tip"):
 		return false
 	await kit.park_mouse()
-	main.set_inset(main.INSET_SPLIT)
-	await kit.seconds(0.3)
-	_measure("split")
-	var bar_end: float = main.tools.get_global_rect().end.x
-	if bar_end > main._map_rect().end.x - 12.0:
-		return kit.fail("toolbar shots: in the split the bar ends at x %.0f, past the map half (%.0f) less 12" % [
-			bar_end, main._map_rect().end.x])
-	if not await map_first._shot("67d_bar_split"):
-		return false
 	return await _in_3d() and await _sheet()
 
 
@@ -117,70 +105,65 @@ func _hover_tip(id: String) -> bool:
 	return true
 
 
-## The full-screen 3D view: the bar greyed with its line, a hovered cell named in the line; a key
-## and a click on a cell there go back to the map with that tool.
+## The full-screen 3D view: the bar works as on the map; over the whole world it is greyed with its
+## line, and a click on a cell there cuts at the level with that tool.
 func _in_3d() -> bool:
 	await kit.park_mouse()
-	kit.key(KEY_TAB)
+	layout.open()
 	await kit.seconds(0.8)
-	var fell: int = main.tool_index("fell")
-	var line: Label = main.tools.line
-	print("toolbar 3d: view_2d=%s greyed=%s line='%s' fell lit=%s" % [main.view_2d, main.tools.greyed,
-		line.text, main.tools.is_lit(fell)])
-	if main.view_2d or not main.tools.visible or not main.tools.greyed or not line.visible \
-			or not line.text.contains("look-only") or not line.text.contains("go back to the map") \
-			or not main.tools.is_lit(fell):
-		return kit.fail("toolbar shots: the 3D view's bar is not greyed with its line and Fell marked")
-	if main.help.text.replace(main.NO_BREAK, " ").contains("to look only"):
-		return kit.fail("toolbar shots: the 3D help still says it is look-only beside the bar's line")
-	_measure("3D")
-	if not await map_first._shot("67e_bar_3d"):
+	if not _active_in_3d(main.tool_index("fell"), "Tab"):
 		return false
-	var ramp_down: int = main.tool_index("ramp_down")
-	kit.hover(main.tools.cell(ramp_down).get_global_rect().get_center())
-	await _frames(3)
-	var want: String = "%d %s" % [ramp_down + 1, main._tools[ramp_down].name]
-	print("toolbar 3d hover: line='%s' tip=%s" % [line.text, main.tools.tip.visible])
-	if not line.text.begins_with(want) or main.tools.tip.visible:
-		return kit.fail("toolbar shots: over a greyed cell the line says '%s', not '%s…' (tip %s)" % [
-			line.text, want, main.tools.tip.visible])
-	if not await map_first._shot("67f_bar_3d_hover"):
+	_measure("3D")
+	if not await layout.hud_shot("67e_bar_3d"):
+		return false
+	if not await _hover_tip("ramp_down") or not await layout.hud_shot("67f_bar_3d_hover_tip"):
 		return false
 	await kit.park_mouse()
-	# Ladder's key in the 3D view: the map, with Ladder (the real key, not kit.pick_tool, which
-	# goes back to 3D).
 	var ladder: int = main.tool_index("ladder")
 	kit.key(KEY_1 + ladder)
 	await kit.seconds(0.3)
-	if not await _back_on_map(ladder, "Ladder's key") or not await map_first._shot("67g_bar_key_back_on_map"):
+	if not _active_in_3d(ladder, "Ladder's key") or not await layout.hud_shot("67g_bar_3d_key"):
 		return false
-	kit.key(KEY_TAB)
-	await kit.seconds(0.5)
-	if main.view_2d:
-		return kit.fail("toolbar shots: Tab did not go to the 3D view again")
-	var cancel: int = main.tool_index("cancel")
-	kit.click(main.tools.cell(cancel).get_global_rect().get_center())
+	kit.key(KEY_L)
 	await kit.seconds(0.3)
-	if not await _back_on_map(cancel, "a click on Cancel's cell") or not await map_first._shot("67h_bar_click_back_on_map"):
+	var line: Label = main.tools.line
+	print("toolbar whole world: greyed=%s line='%s'" % [main.tools.greyed, line.text])
+	if not main.tools.greyed or not line.visible or not line.text.begins_with("Whole world") \
+			or not main.tools.is_lit(ladder):
+		return kit.fail("toolbar shots: over the whole world the bar is not greyed with its line and Ladder marked")
+	var cancel: int = main.tool_index("cancel")
+	var at: Vector2 = main.tools.cell(cancel).get_global_rect().get_center()
+	kit.hover(at)
+	await _frames(3)
+	var want: String = "%d %s" % [cancel + 1, main._tools[cancel].name]
+	if not line.text.begins_with(want) or main.tools.tip.visible:
+		return kit.fail("toolbar shots: over a greyed cell the line says '%s', not '%s…' (tip %s)" % [
+			line.text, want, main.tools.tip.visible])
+	if not await layout.hud_shot("67h_bar_3d_whole_world"):
+		return false
+	kit.click(at)
+	await kit.seconds(0.3)
+	if not _active_in_3d(cancel, "a click on Cancel's cell"):
 		return false
 	await kit.park_mouse()
 	return true
 
 
-## The map shown, tool `index` picked and lit, the bar not greyed; fails unless, after `what`.
-func _back_on_map(index: int, what: String) -> bool:
-	print("toolbar back: %s view_2d=%s tool=%d greyed=%s lit=%s message='%s'" % [what, main.view_2d,
-		main.sim.tool(), main.tools.greyed, main.tools.is_lit(index), main.message.text])
-	if not main.view_2d or main.sim.tool() != index or main.tools.greyed or not main.tools.is_lit(index) \
-			or main.tools.line.visible:
-		return kit.fail("toolbar shots: in the 3D view, %s did not go back to the map with %s" % [what,
+## The full-screen 3D view shown, cut at the level, tool `index` picked and lit, the bar not greyed;
+## fails unless, after `what`.
+func _active_in_3d(index: int, what: String) -> bool:
+	print("toolbar 3d: %s view_2d=%s tool=%d greyed=%s lit=%s" % [what, main.view_2d,
+		main.sim.tool(), main.tools.greyed, main.tools.is_lit(index)])
+	if main.view_2d or not main.world.level_mode() or main.sim.tool() != index or main.tools.greyed \
+			or not main.tools.is_lit(index) or main.tools.line.visible:
+		return kit.fail("toolbar shots: after %s, the 3D view's bar is not active with %s" % [what,
 			main._tools[index].name])
 	return true
 
 
 ## The bar with each tool selected in turn by its key, on the map alone, cropped: a contact sheet.
 func _sheet() -> bool:
-	main.set_inset(main.INSET_HIDDEN)
+	main.set_view_2d(true)
 	await kit.park_mouse()
 	var frames: Array[Image] = []
 	for t in main._tools:

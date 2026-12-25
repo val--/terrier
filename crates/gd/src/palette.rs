@@ -47,6 +47,23 @@ pub fn block_color(kind: BlockKind, top: bool) -> [f32; 3] {
     ]
 }
 
+/// Whether `color` is one of grass (`block_color`).
+pub fn is_grass(color: [f32; 3]) -> bool {
+    [true, false]
+        .map(|top| block_color(BlockKind::Grass, top))
+        .contains(&color)
+}
+
+/// sRGB colour of the side of a full block of `kind`: under its grass, earth (the mesher adds the
+/// turf's edge along its top, `mesher::TURF`). A ramp's sides keep `block_color`: they are the
+/// hills' slopes, seen with their grass.
+pub fn wall_color(kind: BlockKind) -> [f32; 3] {
+    match kind {
+        BlockKind::Grass => block_color(BlockKind::Dirt, false),
+        _ => block_color(kind, false),
+    }
+}
+
 /// Small stable per-block brightness jitter so flat areas do not look like plastic.
 pub fn jitter(p: Pos) -> f32 {
     let h = (p.x as u32).wrapping_mul(73_856_093)

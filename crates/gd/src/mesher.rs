@@ -6,8 +6,9 @@
 use terrier_sim::world::HORIZONTAL;
 use terrier_sim::{Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, Pos, Shape, World};
 
-use crate::cut_style::{CAP, RIM, Rim};
-use crate::palette::{LADDER_RAIL_WOOD, RUNG_WOOD, block_color, jitter};
+use crate::cut_style::{CAP_TURF, RIM, Rim, TURF_ALPHA, TURF_EDGE, cap_color};
+use crate::palette::{LADDER_RAIL_WOOD, RUNG_WOOD, block_color, is_grass, jitter, wall_color};
+use crate::slice::ladder_level_sign;
 use crate::tiles::Area;
 
 #[derive(Debug, Default, PartialEq)]
@@ -19,8 +20,9 @@ pub struct MeshData {
     /// The level (y) of the block each vertex belongs to: the level cutaway's shader drops the
     /// faces of blocks above the shown level without a rebuild.
     pub levels: Vec<f32>,
-    /// 1 for the faces of a ramp, 0 for the rest: the level cutaway leaves a ramp on the shown
-    /// level whole (its low end on the level's floor, it leads up out of it), so the way up shows.
+    /// 1 for the faces of a ramp, `LADDER_WHOLE` for a ladder's, 0 for the rest: the level cutaway leaves
+    /// both whole on the shown level (their low end on the level's floor, they lead up out of it), so
+    /// the way up shows; a ladder's height is not drawn low with the level's either.
     pub ramps: Vec<f32>,
     /// Clockwise triangles (Godot's front-face winding).
     pub indices: Vec<i32>,
@@ -33,6 +35,11 @@ pub struct MeshData {
 /// 35° down, does not see a one-wide tunnel's floor past the wall on its side). Just under 1: at
 /// exactly 1 the caps would lie in the plane of the cut blocks' own tops and fight with them.
 pub const CUT_HEIGHT: f32 = 0.999;
+
+/// `MeshData::ramps` of a ladder's faces.
+const LADDER_WHOLE: f32 = 2.0;
+/// The alpha of the chunks' grass, by which the cut shader knows it (`cut_style::MEADOW`).
+pub const GRASS_ALPHA: f32 = 0.5;
 
 /// How the level cut draws a tree.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -106,6 +113,16 @@ pub(crate) const SIDE_SHADE: f32 = 0.86;
 /// like the 2D map's ramps. No extra material or draw call.
 pub(crate) const RAMP_LOW: f32 = 0.74;
 pub(crate) const RAMP_HIGH: f32 = 1.14;
+/// The upright grass faces beside a slope (a grass ramp's sides, what shows of a grass block over
+/// one) are the turf's colour this bright, all over and without ambient occlusion. Of a slope going
+/// down away from the camera only its side shows, often in shade: graded as the slope and darkened
+/// as a side, a row of them read as holes.
+const FLANK: f32 = 1.05;
+
+/// The turf on the sides of a grass block open to the sky above: a green edge this deep, in blocks,
+/// along their top, the rest of them earth (`palette::wall_color`). Not beside a ramp, where only a
+/// corner of the side shows: brown there spotted every hill.
+pub const TURF: f32 = 0.15;
 
 /// How much of one side of its cell a block fills.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -283,6 +300,7 @@ fn add_ladder_part(mesh: &mut MeshData, p: Pos, wall: Dir, part: LadderPart, lev
     let out = [-dx, 0.0, -dz];
     let across = [-dz, 0.0, dx];
     let shade = |c: [f32; 3], k: f32| [c[0] * k, c[1] * k, c[2] * k, 1.0];
+    let first = mesh.ramps.len();
     let mut bar = |[a0, a1]: [f32; 2], [b0, b1]: [f32; 2], [y0, y1]: [f32; 2], c, rail, top| {
         let side = shade(c, SIDE_SHADE);
         let face = |b: f32| [at(a0, b, y0), at(a1, b, y0), at(a1, b, y1), at(a0, b, y1)];
@@ -336,6 +354,7 @@ fn add_ladder_part(mesh: &mut MeshData, p: Pos, wall: Dir, part: LadderPart, lev
             bar([-inner, inner], rung_b, ys, RUNG_WOOD, false, true);
         }
     }
+    mesh.ramps[first..].fill(LADDER_WHOLE);
 }
 
 /// The ladder a ladder order carves in block `p` against `wall`, its level only (rails and rungs),
@@ -422,16 +441,54 @@ fn add_face(
         Cover::Triangle(d) => corners.map(|c| shade * ramp_grade(along(d, p, c))),
         _ => [shade; 4],
     };
-    push(
-        mesh,
-        corners,
-        aos,
-        normal,
-        block_color(block.kind(), top),
-        light,
-        drop,
-        (p.y, block.ramp_dir().is_some()),
-    );
+    let ramp = block.ramp_dir().is_some();
+    let at = corners.map(|c| c.map(|v| v as f32));
+    let free = aos.map(|k| k as f32);
+    // Beside a ramp (its own sides, or what shows of a cube's over one) it is a hill's slope: grass.
+    let slope = ramp || world.block(front).ramp_dir().is_some();
+    if n[1] == 0 && slope && block.kind() == BlockKind::Grass {
+        let (light, color) = ([jitter(p) * FLANK; 4], block_color(block.kind(), true));
+        push(mesh, at, [3.0; 4], normal, color, light, drop, (p.y, ramp));
+        return;
+    }
+    let mut add = |corners, free, color| {
+        push(mesh, corners, free, normal, color, light, drop, (p.y, ramp));
+    };
+    if n[1] != 0 || slope {
+        add(at, free, block_color(block.kind(), top));
+        return;
+    }
+    let turf =
+        block.kind() == BlockKind::Grass && cover(world.block(p.up()), [0, -1, 0]) != Cover::Full;
+    if !turf {
+        add(at, free, wall_color(block.kind()));
+        return;
+    }
+    // The side in two, cut `TURF` under its top: the corners of the part from `lo` to `hi` (shares
+    // of the block's height), with the occlusion of the whole side there.
+    let part = |lo: f32, hi: f32| {
+        let mut part = (at, free);
+        for k in 0..4 {
+            let share = if corners[k][1] == p.y { lo } else { hi };
+            part.0[k][1] = p.y as f32 + share;
+            // The side's other corner on the same edge, up or down.
+            let other = (0..4)
+                .find(|&j| {
+                    j != k && corners[j][0] == corners[k][0] && corners[j][2] == corners[k][2]
+                })
+                .expect("a side's corners go by two");
+            let (low, high) = if corners[k][1] == p.y {
+                (k, other)
+            } else {
+                (other, k)
+            };
+            part.1[k] = free[low] + (free[high] - free[low]) * share;
+        }
+        part
+    };
+    let (earth, green) = (part(0.0, 1.0 - TURF), part(1.0 - TURF, 1.0));
+    add(earth.0, earth.1, wall_color(block.kind()));
+    add(green.0, green.1, block_color(block.kind(), false));
 }
 
 /// The slope of a ramp at `p` rising towards `d`: from its low bottom edge to its high top edge.
@@ -476,8 +533,8 @@ fn add_slope(mesh: &mut MeshData, world: &World, p: Pos, kind: BlockKind, d: Dir
     let light = corners.map(|c| jitter(p) * ramp_grade(c[1] - p.y));
     push(
         mesh,
-        corners,
-        aos,
+        corners.map(|c| c.map(|v| v as f32)),
+        aos.map(|k| k as f32),
         normal,
         block_color(kind, true),
         light,
@@ -486,9 +543,10 @@ fn add_slope(mesh: &mut MeshData, world: &World, p: Pos, kind: BlockKind, d: Dir
     );
 }
 
-/// Brightness of a vertex with `free` (0..=3) open neighbours, at AO strength `strength`.
-fn ao_light(free: usize, strength: f64) -> f32 {
-    (1.0 - strength * (3 - free) as f64 / 3.0) as f32
+/// Brightness of a vertex with `free` (0 to 3; between two vertices, a share) open neighbours, at
+/// AO strength `strength`.
+fn ao_light(free: f32, strength: f64) -> f32 {
+    (1.0 - strength * (3.0 - free as f64) / 3.0) as f32
 }
 
 /// Brightness of a ramp face corner at its low end (0) or high end (1).
@@ -502,8 +560,8 @@ fn ramp_grade(end: i32) -> f32 {
 #[allow(clippy::too_many_arguments)]
 fn push(
     mesh: &mut MeshData,
-    corners: [[i32; 3]; 4],
-    aos: [usize; 4],
+    corners: [[f32; 3]; 4],
+    aos: [f32; 4],
     normal: [f32; 3],
     color: [f32; 3],
     light: [f32; 4],
@@ -511,6 +569,7 @@ fn push(
     (level, ramp): (i32, bool),
 ) {
     let start = mesh.positions.len() as i32;
+    let alpha = if is_grass(color) { GRASS_ALPHA } else { 1.0 };
     // The kept corners, still counter-clockwise.
     let kept: Vec<usize> = (0..4)
         .map(|k| (k + drop.map_or(0, |m| m + 1)) % 4)
@@ -518,10 +577,10 @@ fn push(
         .collect();
     for &k in &kept {
         let light = ao_light(aos[k], AO_STRENGTH) * light[k];
-        mesh.positions.push(corners[k].map(|c| c as f32));
+        mesh.positions.push(corners[k]);
         mesh.normals.push(normal);
         mesh.colors
-            .push([color[0] * light, color[1] * light, color[2] * light, 1.0]);
+            .push([color[0] * light, color[1] * light, color[2] * light, alpha]);
         mesh.levels.push(level as f32);
         mesh.ramps.push(ramp as u8 as f32);
     }
@@ -538,9 +597,12 @@ fn push(
 
 /// How far the cap contour (`cut_style::RIM`) lies above the caps, so it draws over them.
 pub const RIM_LIFT: f32 = 0.003;
+/// The same for a hill's border, under the contour.
+const TURF_EDGE_LIFT: f32 = 0.002;
 
 /// The caps of the level cutaway at `level`: every block of that level is cut `CUT_HEIGHT` above
-/// its floor and shows a flat cap there in one dark colour (`cut_style::CAP`), so walls read as a
+/// its floor (drawn low or not, `walls`: the shader's business) and shows a flat cap there in a dark tint of its material (`cut_style::cap_color`), or a hill's top in its turf (`is_turf`;
+/// the tile lines on it are the cap shader's, `view3d::CAP_SHADER`), so walls read as a
 /// floor plan in relief. A cube's cap covers its cell, with a contour (`cut_style::RIM`): a strip
 /// along every side that borders open space (`open_span`), and a square in a corner it touches
 /// open space by only (an inner corner of a room). In sRGB vertex colours: caps with alpha 1, the contour alpha 0
@@ -555,7 +617,6 @@ pub fn build_caps(world: &World, level: i32, area: Area) -> MeshData {
     if level < 0 || level >= size.y {
         return mesh;
     }
-    let y = level as f32 + CUT_HEIGHT;
     let layer = Layer::new(world, level, area);
     for (x, z) in area.columns() {
         let p = Pos::new(x, level, z);
@@ -571,8 +632,19 @@ pub fn build_caps(world: &World, level: i32, area: Area) -> MeshData {
         let open_beside = HORIZONTAL
             .iter()
             .any(|&(dx, dz)| layer.get(x + dx, z + dz).is_some_and(|n| !n.is_full()));
-        push_flat(&mut mesh, a, b, y, [CAP[0], CAP[1], CAP[2], 1.0], level);
-        add_rims(&mut mesh, &layer, p, (a, b), open_beside, RIM, y + RIM_LIFT);
+        let cut = CUT_HEIGHT;
+        let y = level as f32 + cut;
+        let turf = is_turf(world, p);
+        let [red, green, blue] = cap_of(world, p);
+        let alpha = if turf { TURF_ALPHA } else { 1.0 };
+        push_flat(&mut mesh, a, b, y, [red, green, blue, alpha], level);
+        if turf && open_beside {
+            add_turf_edge(&mut mesh, &layer, p, y + TURF_EDGE_LIFT);
+        }
+        let open = open_beside.then_some(cut);
+        // On a hill's top, only what is dug in it has the contour.
+        let bare = |x: i32, z: i32| turf && !is_dug(world, level, x, z);
+        add_rims(&mut mesh, &layer, p, (a, b), open, RIM, y + RIM_LIFT, bare);
     }
     mesh
 }
@@ -597,7 +669,6 @@ pub fn build_open_above(
     if level < 0 || level >= size.y {
         return mesh;
     }
-    let y = level as f32 + CUT_HEIGHT + RIM_LIFT / 2.0;
     let (w, c) = OPEN_ABOVE_EDGE;
     let color = [c[0], c[1], c[2], 0.0];
     for (x, z) in area.columns() {
@@ -616,6 +687,7 @@ pub fn build_open_above(
                 Dir::PlusZ => ([a[0], b[1] - w], b),
                 Dir::MinusZ => (a, [b[0], a[1] + w]),
             };
+            let y = level as f32 + CUT_HEIGHT + RIM_LIFT / 2.0;
             push_flat(&mut mesh, lo, hi, y, color, level);
         }
     }
@@ -625,7 +697,7 @@ pub fn build_open_above(
 /// The level cutaway's ramp walls at `level`: the level's own ramps stand whole over the cut
 /// (`build_caps`), so where a cube beside one, cut, hid one of its triangle sides or its high end
 /// in the chunk mesh, that face's part above the cut, shaded as the chunk mesh shades a ramp's
-/// sides (`SIDE_SHADE`, darker towards the low end), without ambient occlusion. Drawn with the caps.
+/// sides (`SIDE_SHADE`, darker towards the low end; grass, `FLANK`), without ambient occlusion. Drawn with the caps.
 pub fn build_ramp_walls(world: &World, level: i32, area: Area) -> MeshData {
     let mut mesh = MeshData::default();
     let size = world.size();
@@ -644,12 +716,12 @@ pub fn build_ramp_walls(world: &World, level: i32, area: Area) -> MeshData {
 
 /// `build_ramp_walls` for the ramp `p`, of `kind`, rising towards `d`.
 fn add_ramp_walls(mesh: &mut MeshData, layer: &Layer, p: Pos, kind: BlockKind, d: Dir) {
-    let y0 = p.y as f32 + CUT_HEIGHT;
     let y1 = p.y as f32 + 1.0;
-    let base = block_color(kind, false);
-    let shade = jitter(p) * SIDE_SHADE;
+    let grass = kind == BlockKind::Grass;
+    let base = block_color(kind, grass);
     let color = |a: f32| {
-        let l = shade * (RAMP_LOW + (RAMP_HIGH - RAMP_LOW) * a);
+        let side = SIDE_SHADE * (RAMP_LOW + (RAMP_HIGH - RAMP_LOW) * a);
+        let l = jitter(p) * if grass { FLANK } else { side };
         [base[0] * l, base[1] * l, base[2] * l, 1.0]
     };
     let (dx, dz) = d.delta();
@@ -657,18 +729,17 @@ fn add_ramp_walls(mesh: &mut MeshData, layer: &Layer, p: Pos, kind: BlockKind, d
     let at = |a: f32, b: f32, y: f32| ramp_point(p, d, a, b, y);
     let cut_cube = |side: Dir| {
         let (sx, sz) = side.delta();
-        layer
-            .get(p.x + sx, p.z + sz)
-            .is_some_and(|n| n.kind() != BlockKind::Air && n.ramp_dir().is_none())
+        let (x, z) = (p.x + sx, p.z + sz);
+        (layer.get(x, z).filter(|n| n.is_full())).map(|_| CUT_HEIGHT)
     };
-    let h = CUT_HEIGHT;
     let across = Dir::ALL
         .into_iter()
         .find(|s| s.delta() == (lx, lz))
         .expect("a quarter turn is a direction");
     for (b, side) in [(0.0, across.opposite()), (1.0, across)] {
-        if cut_cube(side) {
+        if let Some(h) = cut_cube(side) {
             let (sx, sz) = side.delta();
+            let y0 = p.y as f32 + h;
             push_polygon(
                 mesh,
                 &[at(h, b, y0), at(1.0, b, y0), at(1.0, b, y1)],
@@ -678,7 +749,8 @@ fn add_ramp_walls(mesh: &mut MeshData, layer: &Layer, p: Pos, kind: BlockKind, d
             );
         }
     }
-    if cut_cube(d) {
+    if let Some(h) = cut_cube(d) {
+        let y0 = p.y as f32 + h;
         push_polygon(
             mesh,
             &[
@@ -801,23 +873,81 @@ pub fn ramp_wedge(p: Pos, d: Dir, margin: f32, top: f32) -> (Vec<[f32; 3]>, Vec<
     (positions, normals)
 }
 
+/// The border (`TURF_EDGE`) of the hill's top `p` along its sides without a cube, just under the
+/// contour's height, which covers it beside what is dug.
+fn add_turf_edge(mesh: &mut MeshData, layer: &Layer, p: Pos, y: f32) {
+    let (w, [red, green, blue]) = (TURF_EDGE.width, TURF_EDGE.color);
+    let (x, z) = (p.x as f32, p.z as f32);
+    for d in Dir::ALL {
+        let (dx, dz) = d.delta();
+        if layer.get(p.x + dx, p.z + dz).is_none_or(|n| n.is_full()) {
+            continue;
+        }
+        let (lo, hi) = match d {
+            Dir::PlusX => ([x + 1.0 - w, z], [x + 1.0, z + 1.0]),
+            Dir::MinusX => ([x, z], [x + w, z + 1.0]),
+            Dir::PlusZ => ([x, z + 1.0 - w], [x + 1.0, z + 1.0]),
+            Dir::MinusZ => ([x, z], [x + 1.0, z + w]),
+        };
+        push_flat(mesh, lo, hi, y, [red, green, blue, 0.0], p.y);
+    }
+}
+
+/// Whether the cube `p` is grass with nothing over it: its top is the turf of a hill.
+pub fn is_turf(world: &World, p: Pos) -> bool {
+    world.is_full(p) && world.get(p) == BlockKind::Grass && !world.get(p.up()).is_solid()
+}
+
+/// Whether column (x, z) of `level` is open where someone dug, or a cavern: a ladder, or an open cell
+/// under a block, or over ground that is not grass. A rock terrace of the mountain looks the same and
+/// counts. So does the cell a ladder comes up in.
+fn is_dug(world: &World, level: i32, x: i32, z: i32) -> bool {
+    let p = Pos::new(x, level, z);
+    if !world.in_bounds(p) {
+        return false;
+    }
+    if world.is_ladder(p) {
+        return true;
+    }
+    if !world.is_air(p) {
+        return false;
+    }
+    if world.in_bounds(p.up()) && !world.is_air(p.up()) {
+        return true;
+    }
+    (0..level)
+        .rev()
+        .map(|y| Pos::new(x, y, z))
+        .find(|&q| !world.is_air(q))
+        .is_some_and(|q| world.is_ladder(q) || world.get(q) != BlockKind::Grass)
+}
+
+/// The colour of the cube `p`'s cap.
+fn cap_of(world: &World, p: Pos) -> [f32; 3] {
+    if is_turf(world, p) {
+        CAP_TURF
+    } else {
+        cap_color(world.get(p))
+    }
+}
+
 /// The contour of the cube `p`'s cap `(a, b)` (see `build_caps`); `open_beside` false when no
-/// side can be open (cubes all around: most of the mass).
+/// side can be open (cubes all around: most of the mass); `bare`: the open columns that get none.
+#[allow(clippy::too_many_arguments)]
 fn add_rims(
     mesh: &mut MeshData,
     layer: &Layer,
     p: Pos,
     (a, b): ([f32; 2], [f32; 2]),
-    open_beside: bool,
+    open_beside: Option<f32>,
     rim: Rim,
     y: f32,
+    bare: impl Fn(i32, i32) -> bool,
 ) {
     let w = rim.width;
     let color = [rim.color[0], rim.color[1], rim.color[2], 0.0];
     let open: [Option<[f32; 2]>; 4] = std::array::from_fn(|i| {
-        if !open_beside {
-            return None;
-        }
+        let cut = open_beside?;
         let d = Dir::ALL[i];
         // Along the side: x for a side facing z, z for one facing x.
         let (lo, hi) = if d.delta().0 != 0 {
@@ -825,7 +955,11 @@ fn add_rims(
         } else {
             (a[0], b[0])
         };
-        let span = open_span(layer, p, d)?;
+        let span = open_span(layer, p, d, cut)?;
+        let (dx, dz) = d.delta();
+        if layer.get(p.x + dx, p.z + dz).is_some_and(open_at_cut) && bare(p.x + dx, p.z + dz) {
+            return None;
+        }
         let span = [span[0].max(lo), span[1].min(hi)];
         (span[0] < span[1]).then_some(span)
     });
@@ -841,7 +975,7 @@ fn add_rims(
         };
         push_flat(mesh, lo, hi, y, color, p.y);
     }
-    // Inner corners: both sides closed, the cell across the corner open.
+    // Inner corners: both sides closed, the cell across the corner open; not at a hillside's.
     for (sx, sz) in [
         (Dir::PlusX, Dir::PlusZ),
         (Dir::PlusX, Dir::MinusZ),
@@ -852,6 +986,9 @@ fn add_rims(
         if open[sx as usize].is_some()
             || open[sz as usize].is_some()
             || !layer.get(p.x + dx, p.z + dz).is_some_and(open_at_cut)
+            || bare(p.x + dx, p.z + dz)
+            || layer.is_hillside(p, sx)
+            || layer.is_hillside(p, sz)
         {
             continue;
         }
@@ -878,8 +1015,10 @@ fn open_at_cut(block: Block) -> bool {
 /// side (world x for a side facing z, z for one facing x): all of it when the cell there, at the
 /// same level, is open (`open_at_cut`) or a ramp rising away from `p` (its slope is below the cut); none when it is
 /// a cube or a ramp rising towards `p` (its high end stands at `p`); for a ramp rising along the side, the
-/// stretch at its low end where its slope is below the cut. The world's edge is not open.
-fn open_span(layer: &Layer, p: Pos, d: Dir) -> Option<[f32; 2]> {
+/// stretch at its low end where its slope is below the cut, but none along a hillside's
+/// (`Layer::is_hillside`: outdoors those stretches were a row of dashes). The world's edge is not
+/// open.
+fn open_span(layer: &Layer, p: Pos, d: Dir, cut: f32) -> Option<[f32; 2]> {
     let (dx, dz) = d.delta();
     let n = p.offset(dx, 0, dz);
     let block = layer.get(n.x, n.z)?;
@@ -890,19 +1029,20 @@ fn open_span(layer: &Layer, p: Pos, d: Dir) -> Option<[f32; 2]> {
     match block.ramp_dir()? {
         r if r == d.opposite() => None,
         r if r == d => Some([c, c + 1.0]),
+        _ if layer.is_hillside(p, d) => None,
         r => {
             let (rx, rz) = r.delta();
             if rx + rz > 0 {
-                Some([c, c + CUT_HEIGHT])
+                Some([c, c + cut])
             } else {
-                Some([c + 1.0 - CUT_HEIGHT, c + 1.0])
+                Some([c + 1.0 - cut, c + 1.0])
             }
         }
     }
 }
 
 /// One level of the world over an area and the columns round it, copied out once per cap build:
-/// its many neighbour lookups (one column away at most) are then plain indexing (they were most
+/// its many neighbour lookups (two columns away at most) are then plain indexing (they were most
 /// of the caps' cost in the debug build).
 struct Layer {
     /// The columns copied, `None` outside the world.
@@ -912,11 +1052,29 @@ struct Layer {
 
 impl Layer {
     fn new(world: &World, level: i32, area: Area) -> Layer {
-        let area = area.grown(1, Area::whole(world.size()));
+        let area = area.grown(2, Area::whole(world.size()));
         let blocks = (area.columns())
             .map(|(x, z)| world.block(Pos::new(x, level, z)))
             .collect();
         Layer { area, blocks }
+    }
+
+    /// Whether the side `d` of the cube `p` borders a slope of its grassy hill: a grass ramp, but not
+    /// one cut in between two blocks (dug in the hill, its sides are walls), nor beside a rock,
+    /// whose side is a wall over the slope.
+    fn is_hillside(&self, p: Pos, d: Dir) -> bool {
+        if (self.get(p.x, p.z)).is_some_and(|b| b.kind() == BlockKind::Rock) {
+            return false;
+        }
+        let (x, z) = (p.x + d.delta().0, p.z + d.delta().1);
+        let Some(block) = self.get(x, z).filter(|b| b.kind() == BlockKind::Grass) else {
+            return false;
+        };
+        block.ramp_dir().is_some_and(|r| {
+            let (dx, dz) = r.delta();
+            let full = |s: i32| (self.get(x - dz * s, z + dx * s)).is_some_and(|b| b.is_full());
+            !(full(1) && full(-1))
+        })
     }
 
     fn index(&self, x: i32, z: i32) -> usize {
@@ -1028,6 +1186,55 @@ pub fn deep_openings(world: &World, level: i32) -> Vec<DeepOpening> {
     openings
 }
 
+/// The sign beside a ladder of the level cut (`ladder_marks`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LadderMark {
+    /// The ladder's column.
+    pub cell: (i32, i32),
+    /// Where its badge goes, world x and z: `LADDER_MARK_OUT` from the shaft's middle, in the
+    /// wall the ladder stands against, so it hides neither the ladder nor a dwarf on it.
+    pub x: f32,
+    pub z: f32,
+    /// The map's sign there: `↓`, `↕` or `↑` (`slice::ladder_level_sign`).
+    pub sign: char,
+}
+
+/// How far from the middle of its shaft a ladder's badge stands, in blocks: far enough to clear the
+/// ladder's posts on screen at 35 degrees (0.95 hid half the rungs over a low wall).
+pub const LADDER_MARK_OUT: f32 = 1.3;
+
+/// The ladders the map shows on `level`, those with a block on it or their top one level down (an
+/// open way out), each with the map's sign: from above a ladder is a dark hole, and from the other
+/// angles a wall or a slope hides most of it.
+pub fn ladder_marks(world: &World, level: i32) -> Vec<LadderMark> {
+    let size = world.size();
+    let mut marks = Vec::new();
+    for z in 0..size.z {
+        for x in 0..size.x {
+            let p = Pos::new(x, level, z);
+            let at = if world.is_ladder(p) {
+                p
+            } else if !world.get(p).is_solid() {
+                p.down()
+            } else {
+                continue;
+            };
+            let (Some(wall), Some((low, high))) = (world.ladder_wall(at), ladder_span(world, at))
+            else {
+                continue;
+            };
+            let (dx, dz) = wall.delta();
+            marks.push(LadderMark {
+                cell: (x, z),
+                x: x as f32 + 0.5 + dx as f32 * LADDER_MARK_OUT,
+                z: z as f32 + 0.5 + dz as f32 * LADDER_MARK_OUT,
+                sign: ladder_level_sign(low, high, level),
+            });
+        }
+    }
+    marks
+}
+
 impl MeshData {
     /// Adds `other`'s triangles after this mesh's.
     pub fn append(&mut self, other: MeshData) {
@@ -1093,7 +1300,6 @@ fn push_polygon(
 #[cfg(test)]
 mod tests {
     use super::*;
-
     fn world_with(blocks: &[Pos]) -> World {
         let mut w = World::new(Pos::new(16, 16, 16));
         for &p in blocks {
@@ -1198,6 +1404,25 @@ mod tests {
     }
 
     #[test]
+    fn a_ladder_has_the_map_s_sign_past_its_wall_on_each_level_it_shows_on() {
+        let w = ladder_world(2..=4, Dir::PlusX, &[]);
+        let sign = |level| {
+            let marks = ladder_marks(&w, level);
+            assert!(marks.len() <= 1);
+            marks.first().map(|m| {
+                assert_eq!((m.cell, m.x, m.z), ((3, 3), 3.5 + LADDER_MARK_OUT, 3.5));
+                m.sign
+            })
+        };
+        let signs = [1, 2, 3, 4, 5, 6].map(sign);
+        assert_eq!(
+            signs,
+            [None, Some('↑'), Some('↕'), Some('↕'), Some('↓'), None]
+        );
+        assert!(ladder_marks(&w, 0).is_empty() && ladder_marks(&w, 16).is_empty());
+    }
+
+    #[test]
     fn a_ladder_shaft_gets_the_contour_an_open_cell_gets() {
         // The level's cubes round the cell (3, 3, 3): a ladder there, or air.
         let ring: Vec<Pos> = (2..=4)
@@ -1225,6 +1450,54 @@ mod tests {
         let w = world_with(&[Pos::new(3, 3, 3), Pos::new(4, 3, 3)]);
         let m = build_chunk(&w, World::chunk_of(Pos::new(3, 3, 3)));
         assert_eq!(m.positions.len(), 10 * 4, "the shared face pair is culled");
+    }
+
+    /// A grass block's sides are earth under a green edge along the top, none where a block lies
+    /// on it; its caps are earth's; a ramp of grass keeps its green sides.
+    #[test]
+    fn under_its_turf_a_grass_block_is_earth() {
+        let p = Pos::new(3, 3, 3);
+        let colors = |w: &World| {
+            let m = build_chunk(w, World::chunk_of(p));
+            let mut seen: Vec<([f32; 2], bool)> = (face_spans(&m).into_iter())
+                .filter(|&(k, _)| m.normals[k][1] == 0.0 && m.levels[k] == 3.0)
+                .map(|(k, len)| {
+                    let ys = m.positions[k..k + len].iter().map(|q| q[1]);
+                    let c = m.colors[k];
+                    let span = [
+                        ys.clone().fold(f32::MAX, f32::min),
+                        ys.fold(f32::MIN, f32::max),
+                    ];
+                    (span, c[1] > c[0])
+                })
+                .collect();
+            seen.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            seen.dedup();
+            seen
+        };
+        let mut w = world_with(&[]);
+        w.set(p, BlockKind::Grass);
+        let split = 3.0 + (1.0 - TURF);
+        assert_eq!(colors(&w), [([3.0, split], false), ([split, 4.0], true)]);
+        let caps = build_caps(&w, 3, Area::whole(w.size()));
+        assert_eq!(
+            caps.colors[0][..3],
+            CAP_TURF,
+            "nothing over it: a hill's top"
+        );
+        w.set(p.up(), BlockKind::Dirt);
+        let caps = build_caps(&w, 3, Area::whole(w.size()));
+        assert_eq!(caps.colors[0][..3], cap_color(BlockKind::Dirt));
+        assert_eq!(colors(&w), [([3.0, 4.0], false)]);
+        w.set(p.up(), BlockKind::Air);
+        w.set(p.down(), BlockKind::Dirt);
+        w.set_ramp(p, BlockKind::Grass, Dir::PlusX);
+        assert_eq!(colors(&w), [([3.0, 4.0], true)]);
+        // A cube's side over a ramp beside it: grass too.
+        w.set(p, BlockKind::Grass);
+        w.set(p.offset(1, -1, 0), BlockKind::Dirt);
+        w.set_ramp(p.offset(1, 0, 0), BlockKind::Grass, Dir::PlusZ);
+        assert!(colors(&w).contains(&([3.0, 4.0], true)));
     }
 
     #[test]
@@ -1385,6 +1658,10 @@ mod tests {
         let low = top_corner_light(&m, slope_normal(), [3.0, 1.0, 3.0]);
         let high = top_corner_light(&m, slope_normal(), [4.0, 2.0, 3.0]);
         assert!(high > low * 1.3, "slope: low {low}, high {high}");
+        // Its sides too, but on grass (`FLANK`).
+        let mut w = w;
+        w.set_ramp(Pos::new(3, 1, 3), BlockKind::Rock, Dir::PlusX);
+        let m = build_chunk(&w, World::chunk_of(Pos::new(0, 0, 0)));
         for n in [[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]] {
             let z = if n[2] > 0.0 { 4.0 } else { 3.0 };
             let low = top_corner_light(&m, n, [3.0, 1.0, z]);
@@ -1525,10 +1802,10 @@ mod tests {
     fn ao_strength_048_gives_the_former_levels() {
         // The brightness table the mesher had before AO_STRENGTH, bit for bit.
         for (free, level) in [0.52, 0.68, 0.84, 1.0].into_iter().enumerate() {
-            assert_eq!(ao_light(free, 0.48), level, "{free} free neighbours");
+            assert_eq!(ao_light(free as f32, 0.48), level, "{free} free neighbours");
         }
         for free in 0..=3 {
-            assert_eq!(ao_light(free, 0.0), 1.0, "strength 0 turns AO off");
+            assert_eq!(ao_light(free as f32, 0.0), 1.0, "strength 0 turns AO off");
         }
     }
 
@@ -1581,7 +1858,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("{corner:?} is not a corner of {p:?} facing {n:?}"))
                 .1;
             let shade = jitter(p) * if top { 1.0 } else { SIDE_SHADE };
-            let want = block_color(BlockKind::Rock, top)[0] * (ao_light(free, AO_STRENGTH) * shade);
+            let want =
+                block_color(BlockKind::Rock, top)[0] * (ao_light(free as f32, AO_STRENGTH) * shade);
             assert!(
                 (got - want).abs() < 1e-6,
                 "{p:?} facing {n:?}, corner {corner:?}: {got}, expected {free} free ({want})"
@@ -1744,7 +2022,10 @@ mod tests {
 
     /// The caps at `level` (not their contour) as (corner min, corner max, colour), sorted.
     fn caps(w: &World, level: i32) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
-        let m = build_caps(w, level, Area::whole(w.size()));
+        caps_of(&build_caps(w, level, Area::whole(w.size())))
+    }
+
+    fn caps_of(m: &MeshData) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
         assert_eq!(m.positions.len(), m.levels.len());
         let mut out: Vec<_> = (0..m.positions.len() / 4)
             .map(|q| {
@@ -1941,6 +2222,14 @@ mod tests {
         );
     }
 
+    /// A ladder's faces are flagged apart from a ramp's: they stand whole when the level is drawn low.
+    #[test]
+    fn a_ladder_is_flagged_to_stand_whole() {
+        let w = ladder_world(2..=3, Dir::PlusX, &[]);
+        let m = build_chunk(&w, World::chunk_of(Pos::new(3, 2, 3)));
+        assert!((m.levels.iter().zip(&m.ramps)).all(|(&l, &r)| (l >= 2.0) == (r == LADDER_WHOLE)));
+    }
+
     #[test]
     fn variant_caps_are_dark_with_a_contour_along_open_space() {
         // As in the test above: a 3 x 3 rock mass two high, a one-block room in its middle at
@@ -1974,7 +2263,7 @@ mod tests {
         assert_eq!(caps.len(), 8, "one cap per cut block, none on the ramp");
         for c in &caps {
             assert_eq!(c.0[1], 1.0 + CUT_HEIGHT);
-            assert_eq!(&c.2[..3], &CAP[..], "one dark colour");
+            assert_eq!(c.2[..3], cap_color(BlockKind::Rock), "its rock's dark tint");
         }
         for r in &rims {
             assert_eq!(r.0[1], 1.0 + CUT_HEIGHT + RIM_LIFT, "contour over the caps");
@@ -2053,6 +2342,99 @@ mod tests {
             "the cube's side beside the ramp's high part"
         );
         assert!(!at(3.42, 3.5) && !at(3.42, 4.5), "the ramps are not cut");
+    }
+
+    /// A hill's top has the contour along what is dug in it, not along the meadow round it.
+    #[test]
+    fn a_hill_s_top_has_the_contour_only_round_what_is_dug() {
+        let mut w = world_with(&[]);
+        for x in 0..12 {
+            for z in 0..12 {
+                w.set(Pos::new(x, 0, z), BlockKind::Grass);
+            }
+        }
+        for x in 3..8 {
+            for z in 3..8 {
+                w.set(Pos::new(x, 0, z), BlockKind::Dirt);
+                w.set(Pos::new(x, 1, z), BlockKind::Grass);
+            }
+        }
+        let drawn = |w: &World, color: [f32; 3]| -> Vec<[f32; 3]> {
+            let m = build_caps(w, 1, Area::whole(w.size()));
+            (m.positions.iter().zip(&m.colors))
+                .filter(|(_, c)| c[..3] == color)
+                .map(|(p, _)| *p)
+                .collect()
+        };
+        // Its border: a strip on each of its 4 x 5 outer sides.
+        assert_eq!(drawn(&w, TURF_EDGE.color).len(), 4 * 20);
+        assert_eq!(drawn(&w, CAP_TURF).len(), 4 * 25);
+        assert!(drawn(&w, RIM.color).is_empty());
+        w.set(Pos::new(5, 1, 5), BlockKind::Air);
+        let round = drawn(&w, RIM.color);
+        assert!(!round.is_empty());
+        for p in round {
+            assert!(
+                (4.8..6.2).contains(&p[0]) && (4.8..6.2).contains(&p[2]),
+                "{p:?}"
+            );
+        }
+    }
+
+    /// Beside a grass slope a cap has no contour, along its side or at a corner between two slopes;
+    /// beside a ramp cut in between two blocks, or a rock one, it has; so has a real wall. The
+    /// slope's side is lit evenly.
+    #[test]
+    fn a_hillside_has_no_contour_and_even_flanks() {
+        let rims = |w: &World| -> Vec<[f32; 3]> {
+            let m = build_caps(w, 1, Area::whole(w.size()));
+            (m.positions.iter().zip(&m.colors))
+                .filter(|(_, c)| c[3] == 0.0)
+                .map(|(p, _)| *p)
+                .collect()
+        };
+        // A ramp rising +x on (3, 3), a cube on its -z side.
+        use BlockKind::{Dirt, Grass, Rock};
+        for (cube, ramp, other, want) in [
+            (Dirt, Grass, false, false),
+            (Dirt, Grass, true, true),
+            (Dirt, Rock, false, true),
+            (Rock, Grass, false, true),
+        ] {
+            let mut w = world_with(&[Pos::new(3, 0, 3)]);
+            w.set(Pos::new(3, 1, 2), cube);
+            if other {
+                w.set(Pos::new(3, 1, 4), Rock);
+            }
+            w.set_ramp(Pos::new(3, 1, 3), ramp, Dir::PlusX);
+            let along = (rims(&w).iter()).any(|p| p[2] == 3.0 && p[0] == 3.0 + CUT_HEIGHT);
+            assert_eq!(along, want, "{cube:?} {ramp:?} {other}");
+            assert!(rims(&w).iter().any(|p| p[2] == 2.0), "its open sides");
+        }
+        // A hill's corner between two slopes rising to it, open across.
+        let mut w = world_with(&[(4, 3), (3, 4), (2, 3), (3, 2)].map(|(x, z)| Pos::new(x, 0, z)));
+        w.set(Pos::new(3, 1, 3), Dirt);
+        for (x, z, d) in [
+            (4, 3, Dir::MinusX),
+            (3, 4, Dir::MinusZ),
+            (2, 3, Dir::PlusX),
+            (3, 2, Dir::PlusZ),
+        ] {
+            w.set_ramp(Pos::new(x, 1, z), BlockKind::Grass, d);
+        }
+        assert!(rims(&w).is_empty());
+        let m = build_chunk(&w, World::chunk_of(Pos::new(4, 1, 3)));
+        let want =
+            block_color(BlockKind::Grass, true).map(|c| c * jitter(Pos::new(4, 1, 3)) * FLANK);
+        let flank: Vec<_> = (0..m.positions.len())
+            .filter(|&i| {
+                m.normals[i] == [0.0, 0.0, 1.0] && m.ramps[i] == 1.0 && m.positions[i][0] >= 4.0
+            })
+            .collect();
+        assert_eq!(flank.len(), 3);
+        for i in flank {
+            assert!((0..3).all(|k| (m.colors[i][k] - want[k]).abs() < 1e-5));
+        }
     }
 
     #[test]

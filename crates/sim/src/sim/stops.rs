@@ -164,7 +164,8 @@ impl Sim {
     }
 
     /// Where dwarf `i` steps aside to, off his cell: the neighbouring cell that is known, held
-    /// by no other dwarf and on no block a task changes, flat first; with none and free time on,
+    /// by no other dwarf and on no block a task changes, one he need not climb a whole block to
+    /// first, then a flat one; with none and free time on,
     /// the nearest cell where a free dwarf may stop (`walk_to_room`).
     pub(super) fn room_for(&self, i: usize) -> Option<Room> {
         let at = self.dwarves[i].pos;
@@ -177,7 +178,7 @@ impl Sim {
         };
         let next = moves(&self.world, at)
             .filter(|&(q, _)| fits(q))
-            .min_by_key(|&(q, _)| !self.flat(q));
+            .min_by_key(|&(q, kind)| (kind.is_climb() && !self.plain_routes, !self.flat(q)));
         match next {
             Some((to, kind)) => Some(Room::Step(to, kind)),
             None if self.free.on() => self.walk_to_room(i, &taken).map(Room::Walk),

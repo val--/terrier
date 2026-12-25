@@ -8,7 +8,7 @@ extends RefCounted
 ## the cavern's level (32d: the wave). Then a group of 8 adjacent dwarves (32l, a new game,
 ## free time off). Then 50 dwarves on free time: the map's cost, plain against lively (printed),
 ## two dwarves passing (32e: on edge), a chat (32f: lean, sign between the two), dwarves on the level and
-## one and two levels below (32j), a north-south chat face to face (32k), one with no other dwarf
+## one and two levels below (32j, by a pit in two steps they dig for it), a north-south chat face to face (32k), one with no other dwarf
 ## next to it (32m: sign above) and one with a dwarf north of it (32n: sign beside), the glow close
 ## up, plain and lively frames alternated, game time stopped (32g), and the scanlines (32h: a corner
 ## and the centre). F6 must switch the look, F7 the scanlines. Fails when an effect does not happen in
@@ -464,7 +464,12 @@ func _depth(i: int) -> int:
 
 ## 32j: dwarves on the shown level and one and two levels below it in one view, game time
 ## stopped, the plain and the lively look alternated: below the level, smaller, dimmer, no glow.
+## On free time dwarves keep to their level where they can, so a pit in two steps is dug first.
 func _depths() -> bool:
+	Engine.time_scale = FAST
+	if not await _dig_pit():
+		Engine.time_scale = 1.0
+		return false
 	var found := {}
 	var start_level: int = main.sim.view_level()
 	var find := func() -> bool:
@@ -513,6 +518,26 @@ func _depths() -> bool:
 	Engine.time_scale = 1.0
 	main.sim.set_view_level(start_level)
 	main._on_level_changed()
+	return true
+
+
+## A pit dug down by the crowd beside one of them: 5 by 3 blocks, then the middle 3 one deeper.
+func _dig_pit() -> bool:
+	main.set_tool(main.tool_index("dig_down"))
+	var from := Vector3i.ZERO
+	var given := 0
+	for i in main.sim.dwarf_count():
+		from = main.sim.dwarf_cell(i) + Vector3i(1, -1, -1)
+		given = main.sim.check_area(from, from + Vector3i(4, 0, 2)).given
+		if given == 15:
+			break
+	if given != 15:
+		return kit.fail("lively shots: no flat ground for a pit beside a dwarf")
+	for step in [[from, Vector3i(4, 0, 2)], [from + Vector3i(1, -1, 1), Vector3i(2, 0, 0)]]:
+		main.sim.order_area(step[0], step[0] + step[1])
+		if not await _until(func() -> bool: return main.sim.designated_blocks().is_empty(), 60.0):
+			return kit.fail("lively shots: the pit at %s was not dug" % from)
+	main.set_tool(main.tool_index("dig"))
 	return true
 
 

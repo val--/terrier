@@ -1,5 +1,5 @@
 extends RefCounted
-## Shots 06 to 11, the 2D map: Tab to the map on the dwarf's level, a level through the mountain,
+## Shots 06 to 11, the map alone (main.gd set_view_2d) on the dwarf's level, a level through the mountain,
 ## level keys by position (AZERTY), a dig ordered from the map, the block dug, a refusal, and Tab
 ## back to 3D with the dug block gone there too.
 
@@ -17,10 +17,10 @@ func _init(shot_kit: ShotKit) -> void:
 func run() -> bool:
 	var size: Vector3i = main.sim.world_size()
 	var tick_before: int = main.sim.tick_count()
-	kit.key(KEY_TAB)
+	main.set_view_2d(not main.view_2d)
 	await kit.seconds(0.3)
 	if not main.view_2d:
-		return kit.fail("Tab did not switch to the 2D map")
+		return kit.fail("the map alone is not shown")
 	if main.sim.tick_count() <= tick_before:
 		return kit.fail("the sim stopped ticking on the map")
 	var cs: float = main.slice.cell_size()
@@ -63,15 +63,11 @@ func run() -> bool:
 	# Keys act by position, so each press does exactly one thing.
 	var cam_at: Vector2 = main.map_camera.position
 	await kit.hold_key(KEY_A, KEY_Q)
-	if main.sim.view_level() != ground - 1 or main.map_camera.position != cam_at:
-		return kit.fail("key labelled A at the Q position must only lower the level")
+	if main.sim.view_level() != ground or main.map_camera.position != cam_at:
+		return kit.fail("key labelled A at the Q position must leave the map alone")
 	await kit.hold_key(KEY_Q, KEY_A)
-	if main.sim.view_level() != ground - 1 or main.map_camera.position.x >= cam_at.x:
+	if main.sim.view_level() != ground or main.map_camera.position.x >= cam_at.x:
 		return kit.fail("key labelled Q at the A position must only pan left")
-	kit.key(KEY_PAGEUP)
-	await kit.seconds(0.1)
-	if main.sim.view_level() != ground:
-		return kit.fail("PgUp did not raise the level back")
 	# A wall on the dwarf's level, a few cells away, that can be dug now (not one whose order would
 	# wait for a way in).
 	var dwarf_cell: Vector3i = main.sim.dwarf_cell(0)
@@ -141,13 +137,13 @@ func run() -> bool:
 		return kit.fail("map refusal message mismatch")
 	await kit.shot("10_map_refused")
 
-	kit.key(KEY_TAB)
+	main.set_view_2d(not main.view_2d)
 	await kit.park_mouse()
 	main.rig.position = Vector3(target.block) + Vector3(0.5, 0.5, 0.5)
 	main.rig.set_zoom(12.0)
 	await kit.seconds(0.5)
 	if main.view_2d:
-		return kit.fail("Tab did not switch back to 3D")
+		return kit.fail("the 3D view is not back")
 	var seen3d: Dictionary = kit.pick_3d(main.camera.unproject_position(Vector3(target.block) + Vector3.ONE * 0.5))
 	print("shots: back in 3D, the ray through the map-dug block now hits %s" % [seen3d.get("block")])
 	if seen3d.get("block") == target.block:

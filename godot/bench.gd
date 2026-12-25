@@ -10,10 +10,10 @@ extends Node
 ## With `levels` set (`-- --bench-levels`), the same path with the 3D level cut on, one level
 ## lower at each turn (the cost of the cut, and of a level change: main.gd prints `level_cut`).
 ## With `layout` set (`-- --bench-layout`), the camera still on the start view with the level cut
-## on, one line per entry of LAYOUTS: the map-first prototype's 3D inset against the old
-## full-screen views (`--dwarves=N` for a crowd).
-## With `busy` set (`-- --bench-busy --dwarves=50 --world=128`), a game under load in the map-first
-## layout (map, small 3D inset), the camera still: dig-down orders over 25 x 25 around the first
+## on, one line per entry of LAYOUTS: the 3D view alone, with the mini-map, and the map
+## alone (`--dwarves=N` for a crowd).
+## With `busy` set (`-- --bench-busy --dwarves=50 --world=128`), a game under load in its
+## layout, the camera still: dig-down orders over 25 x 25 around the first
 ## dwarf, every tree the map shows within 30 cells felled, a stockpile beside them; after
 ## BUSY_WARMUP, BUSY_DURATION measured: main.gd's _process and its crown thinning per frame, the
 ## map's draw. The map's repaints (`map_repainted`) and the level cut's rebuilds (`level_cut`)
@@ -47,18 +47,12 @@ const CONFIGS := [
 	["defaults again", {}],  # drift check (heat, clocks) against the first line
 ]
 const FILTERS := ["hard", "very low", "low", "medium", "high", "ultra"]
-## [name, map first, map shown, 3D view state (main.set_inset: 1 small inset, 2 split), a lever on
-## the 3D view: its 3D `scale`, or drawn `every` n-th frame]. The map in its lively look.
+## [name, mini-map shown, map alone]. The map in its lively look.
 const LAYOUTS := [
-	["old 3D", false, false, 0, {}],
-	["old map", false, true, 0, {}],
-	["map + small inset", true, true, 1, {}],
-	["map + split", true, true, 2, {}],
-	["small, 3D scale 0.5", true, true, 1, {scale = 0.5}],
-	["split, 3D scale 0.5", true, true, 2, {scale = 0.5}],
-	["small, every 2nd frame", true, true, 1, {every = 2}],
-	["split, every 2nd frame", true, true, 2, {every = 2}],
-	["old 3D again", false, false, 0, {}],  # drift check against the first line
+	["3D alone", false, false],
+	["3D + mini-map", true, false],
+	["map alone", false, true],
+	["3D alone again", false, false],  # drift check against the first line
 ]
 
 @onready var main: Node = get_parent()
@@ -266,8 +260,8 @@ func _matrix_row() -> void:
 
 
 func _layout_header() -> void:
-	RenderingServer.viewport_set_measure_render_time(main.inset_view.get_viewport_rid(), true)
-	# Over the map, clear of the large inset (bottom left) and the legend (top right).
+	RenderingServer.viewport_set_measure_render_time(main.minimap.view.get_viewport_rid(), true)
+	# Over the 3D view, clear of the HUD.
 	Input.warp_mouse(get_viewport().get_visible_rect().size * Vector2(0.75, 0.3))
 	main.set_level_cut(true)
 	print("layout: adapter %s (%s), %s" % [RenderingServer.get_video_adapter_name(),
@@ -275,7 +269,7 @@ func _layout_header() -> void:
 	print("layout: %d dwarves, level %d, camera still, map lively; %.0f s warm-up + %.0f s measured each" % [
 		main.sim.dwarf_count(), main.sim.view_level(), MATRIX_WARMUP, MATRIX_DURATION])
 	print("layout: %-24s %7s %7s %8s %8s %9s %9s %6s" % ["layout", "fps", "1% low", "frame ms",
-		"main gpu", "inset gpu", "inset cpu", "frames"])
+		"main gpu", "map gpu", "map cpu", "frames"])
 
 
 ## One entry of LAYOUTS after the other, as _matrix_step.
@@ -288,11 +282,9 @@ func _layout_step(now: int) -> void:
 			get_tree().quit(0)
 			return
 		var entry: Array = LAYOUTS[_config]
-		main.map_first = entry[1]
+		main.set_minimap(entry[1])
 		main.set_view_2d(entry[2])
-		main.set_inset(entry[3])
 		main.slice.lively = true
-		main.inset_view.scaling_3d_scale = entry[4].get("scale", 1.0)
 		_config_start = _t
 		_measure_start = -1.0
 		_warmup_frames = 0
@@ -302,39 +294,33 @@ func _layout_step(now: int) -> void:
 		_warmup_frames += 1
 		if _t - _config_start >= MATRIX_WARMUP and _warmup_frames > MATRIX_WARMUP_FRAMES:
 			_measure_start = _t
-	var every: int = LAYOUTS[_config][4].get("every", 1)
-	if every > 1:
-		main.inset_view.render_target_update_mode = (SubViewport.UPDATE_ONCE
-			if Engine.get_process_frames() % every == 0 else SubViewport.UPDATE_DISABLED)
 	if _measure_start >= 0.0 and _t > _measure_start:
 		_frame_usec.append(now - _last_usec)
 		_sample()
-		var inset: RID = main.inset_view.get_viewport_rid()
-		for entry in [["inset_gpu_ms", RenderingServer.viewport_get_measured_render_time_gpu(inset)],
-				["inset_cpu_ms", RenderingServer.viewport_get_measured_render_time_cpu(inset)]]:
+		var map: RID = main.minimap.view.get_viewport_rid()
+		for entry in [["map_gpu_ms", RenderingServer.viewport_get_measured_render_time_gpu(map)],
+				["map_cpu_ms", RenderingServer.viewport_get_measured_render_time_cpu(map)]]:
 			var s: Array = _sums.get(entry[0], [0.0, 0.0])
 			_sums[entry[0]] = [s[0] + entry[1], maxf(s[1], entry[1])]
 	_last_usec = now
 
 
-## The inset's times are the last frame it was drawn (every other frame with `every`); none when
-## it is not shown.
+## The mini-map's times: none when it is not shown.
 func _layout_row() -> void:
 	var fs := _frame_stats()
 	var n := _frame_usec.size()
-	var inset := ["-", "-"]
-	if main.inset.visible:
-		inset = ["%.2f" % (_sums.inset_gpu_ms[0] / n), "%.2f" % (_sums.inset_cpu_ms[0] / n)]
+	var map := ["-", "-"]
+	if main.minimap.visible:
+		map = ["%.2f" % (_sums.map_gpu_ms[0] / n), "%.2f" % (_sums.map_cpu_ms[0] / n)]
 	print("layout: %-24s %7.1f %7.1f %8.2f %8.2f %9s %9s %6d" % [LAYOUTS[_config][0], fs[0], fs[1],
-		fs[2], _sums.gpu_ms[0] / n, inset[0], inset[1], n])
+		fs[2], _sums.gpu_ms[0] / n, map[0], map[1], n])
 
 
 func _busy_header() -> void:
-	main.map_first = true
-	main.set_view_2d(true)
-	main.set_inset(main.INSET_SMALL)
+	main.set_minimap(true)
+	main.set_level_cut(true)
 	main.slice.lively = true
-	# Over the map, clear of the inset (bottom left) and the HUD.
+	# Over the 3D view, clear of the HUD.
 	Input.warp_mouse(get_viewport().get_visible_rect().size * Vector2(0.75, 0.3))
 	var sim: Node = main.sim
 	var at: Vector3i = sim.dwarf_cell(0)

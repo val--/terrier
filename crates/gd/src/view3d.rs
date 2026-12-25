@@ -24,22 +24,26 @@ use std::time::Instant;
 
 use godot::classes::base_material_3d::{BillboardMode, Flags, ShadingMode, Transparency};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
+use godot::classes::image::Format;
 use godot::classes::label_3d::DrawFlags;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
-    ArrayMesh, INode3D, Label3D, Material, MeshInstance3D, Node3D, QuadMesh, Shader,
-    ShaderMaterial, StandardMaterial3D,
+    ArrayMesh, Font, INode3D, Image, ImageTexture, Label3D, Material, MeshInstance3D, Node3D,
+    QuadMesh, Shader, ShaderMaterial, StandardMaterial3D,
 };
 use godot::prelude::*;
 use terrier_sim::sim::world_after;
-use terrier_sim::{ChunkPos, Dir, Known, OrderKind, Pos, World};
+use terrier_sim::world::CHUNK_SIZE;
+use terrier_sim::{ChunkPos, Dir, Known, OrderKind, Pos, Sim, World};
 
 use crate::bridge::TerrierSim;
 use crate::cut_style;
+use crate::grass;
 use crate::mesher::{self, CUT_HEIGHT, TreeClip};
 use crate::slice;
 use crate::tiles::TileStamps;
-use crate::{dict, pick_dict, to_v3i};
+use crate::walls::Cut;
+use crate::{dict, pick_cell, pick_dict, to_v3i};
 
 /// The chunk material in level mode: `StandardMaterial3D` with sRGB vertex colours and roughness
 /// 0.95 (the whole-world material), plus the cut, its floor grid and depth fade
@@ -55,9 +59,15 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 // stay whole (the caps add their sides that cut blocks hid, `mesher::build_caps`).
 uniform float level = 0.0;
 uniform float cut_y = 0.4;
+// The share of its height the shown level is drawn at (`walls::Cut`); its ladders stand whole.
+uniform float share = 1.0;
+// The grass under the shown level (its gain, and the share of its hue left), and the level's own.
+uniform vec4 meadow = vec4(1.0);
+uniform vec4 hill = vec4(1.0);
 // Tile lines on the floors (the tops of the blocks one level down and lower): how much they
 // darken.
 uniform float grid = 0.0;
+uniform float meadow_grid = 0.0;
 // Under the level's floor, the depth fade (`cut_style::depth_factor`, which sets `steps` and
 // `cool`): by steps, so one, two and three or more levels down read apart (the tops of blocks are
 // whole levels down, walls go from step to step). Each step keeps that much of the perceived
@@ -66,17 +76,43 @@ uniform float grid = 0.0;
 // fade only ever darkens.
 uniform vec3 steps = vec3(1.0);
 uniform vec3 cool = vec3(1.0);
+// The ground under the open sky, where nobody dug, keeps `open_steps` instead (`cut_style::open_factor`),
+// and most of its hue: only what is dug or covered goes dark. `roofs`: `TerrierView::roofs`.
+uniform vec3 open_steps = vec3(1.0);
+uniform vec3 open_cool = vec3(1.0);
+uniform sampler2D roofs : filter_nearest, hint_default_black;
+// The tufts of grass (`grass::TUFT`): not where `mown` is set (`TerrierView::update_mown`), on the
+// floors only, and not from so far that a block is under `TUFT_PIXELS`: they were a grain on the ground.
+uniform sampler2D mown : filter_nearest, hint_default_black;
+const float TUFT_PIXELS = 14.0;
 
+varying vec3 face;
 varying vec3 world_pos;
 varying float floor_top;
 varying float whole;
+varying float shown;
+varying float tall;
 
 void vertex() {
 	if (UV.x > level + 0.5) {
 		VERTEX = vec3(0.0);
 	}
+	bool tuft = UV.y > 2.5;
+	if (tuft) {
+		float pixels = 0.5 * VIEWPORT_SIZE.y * abs(PROJECTION_MATRIX[1][1]);
+		if (UV.x > level - 0.5 || pixels < TUFT_PIXELS
+				|| texelFetch(mown, ivec2(floor(VERTEX.xz)), 0).r > 0.5) {
+			VERTEX = vec3(0.0);
+		}
+	}
+	tall = VERTEX.y;
+	face = NORMAL;
+	if (abs(UV.x - level) < 0.5 && UV.y < 1.5) {
+		VERTEX.y = drawn(VERTEX.y);
+	}
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	floor_top = (UV.x < level - 0.5 && NORMAL.y > 0.9) ? 1.0 : 0.0;
+	floor_top = (UV.x < level - 0.5 && NORMAL.y > 0.9 && !tuft) ? 1.0 : 0.0;
+	shown = abs(UV.x - level) < 0.5 ? 1.0 : 0.0;
 	whole = (UV.y > 0.5 && abs(UV.x - level) < 0.5) ? 1.0 : 0.0;
 	if (!OUTPUT_IS_SRGB) {
 		COLOR.rgb = mix(pow((COLOR.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(2.4)),
@@ -85,27 +121,124 @@ void vertex() {
 }
 
 void fragment() {
-	if (world_pos.y > cut_y && whole < 0.5) {
+	// Half a pixel of leeway on a side (none on a flat top): along its cut edge the height is that
+	// of a pixel's centre just past it, and dropping those let the background through as light dots.
+	float leeway = 0.5 * fwidth(tall);
+	if (tall > cut_y + leeway && whole < 0.5) {
 		discard;
 	}
 	vec3 albedo = COLOR.rgb;
+	bool turf = COLOR.a < 0.75;
+	if (turf) {  // grass (`mesher::GRASS_ALPHA`)
+		float grey = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+		vec4 grass = shown > 0.5 ? hill : meadow;
+		albedo = mix(vec3(grey), albedo, grass.a) * grass.rgb * ground_tint(world_pos.xz);
+	}
 	// Derivatives outside the branches (they are undefined in non-uniform control flow).
 	vec2 px = abs(fract(world_pos.xz + 0.5) - 0.5) / max(fwidth(world_pos.xz), vec2(1e-5));
-	if (grid > 0.0 && floor_top > 0.5) {
-		albedo *= 1.0 - grid * (1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0));
+	if (floor_top > 0.5) {
+		albedo *= 1.0 - tile_lines(turf ? meadow_grid : grid, world_pos.xz) * (1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0));
 	}
 	float keep = 1.0;
 	float depth = clamp(level - world_pos.y, 0.0, 3.0);
 	if (depth > 0.0) {
-		float b = depth < 1.0 ? mix(1.0, steps.x, depth)
-				: depth < 2.0 ? mix(steps.x, steps.y, depth - 1.0)
-				: mix(steps.y, steps.z, depth - 2.0);
+		// Upright, the side of a block shows from the column before it; else its own.
+		ivec2 column = ivec2(floor(world_pos.xz + (abs(face.y) < 0.01 ? face.xz * 0.01 : vec2(0.0))));
+		bool open = false;
+		if (all(greaterThanEqual(column, ivec2(0))) && all(lessThan(column, textureSize(roofs, 0)))) {
+			vec2 roof = texelFetch(roofs, column, 0).rg * 255.0;
+			open = roof.g > 0.5 && world_pos.y > roof.r - 0.01;
+		}
+		vec3 kept = open ? open_steps : steps;
+		float b = depth < 1.0 ? mix(1.0, kept.x, depth)
+				: depth < 2.0 ? mix(kept.x, kept.y, depth - 1.0)
+				: mix(kept.y, kept.z, depth - 2.0);
 		keep = pow(b, 2.2);
-		albedo *= keep * mix(vec3(1.0), cool, depth / 3.0);
+		albedo *= keep * (open ? mix(vec3(1.0), open_cool, min(depth, 1.0)) : mix(vec3(1.0), cool, depth / 3.0));
 	}
 	ALBEDO = albedo;
 	ROUGHNESS = 0.95;
 	SPECULAR = 0.5 * keep;
+}
+"#;
+
+/// For the two shaders below and above it. `drawn`: `walls::Cut::drawn`.
+/// Then the ground's own: its patches of hue (`cut_style::TINTS`), and how much its tile lines darken it,
+/// more round the pointer (`cut_style::POINTER_GRID`, `TerrierView::set_pointer`).
+const SHARED: &str = r#"uniform vec3 tint_cool = vec3(1.0);
+uniform vec3 tint_warm = vec3(1.0);
+uniform vec2 patches = vec2(1.0);
+// Where the pointer is on the ground (x, z), and 1 when it is on some.
+uniform vec3 pointer = vec3(0.0);
+uniform vec2 pointer_reach = vec2(1.0, 2.0);
+uniform float pointer_grid = 0.0;
+
+float speck(ivec2 p) {
+	uint h = uint(p.x) * 0x9e3779b1u + uint(p.y) * 0x85ebca77u;
+	h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+	h = (h ^ (h >> 12u)) * 0x297a2d39u;
+	return float((h ^ (h >> 15u)) & 4095u) / 4095.0;
+}
+
+float drift(vec2 at) {
+	ivec2 i = ivec2(floor(at));
+	vec2 t = smoothstep(vec2(0.0), vec2(1.0), fract(at));
+	return mix(mix(speck(i), speck(i + ivec2(1, 0)), t.x),
+			mix(speck(i + ivec2(0, 1)), speck(i + ivec2(1, 1)), t.x), t.y);
+}
+
+vec3 ground_tint(vec2 at) {
+	float warm = 0.65 * drift(at / patches.x) + 0.35 * drift(at / patches.y + 40.0);
+	return mix(tint_cool, tint_warm, smoothstep(0.25, 0.75, warm));
+}
+
+float tile_lines(float lines, vec2 at) {
+	return lines + pointer.z * pointer_grid * (1.0 - smoothstep(pointer_reach.x, pointer_reach.y, distance(at, pointer.xy)));
+}
+
+float drawn(float y) {
+	float over = max(y - level, 0.0);
+	return min(y, level) + min(over, 1.0) * share + max(over - 1.0, 0.0);
+}
+
+"#;
+
+/// The caps' material: as the chunks' whole-world one, but receiving no shadow (see
+/// `TerrierView::cap_material`), with tile lines on the caps (`cut_style::CAP_GRID`; not on the
+/// contour, alpha 0, nor on the ramps' sides drawn with them).
+const CAP_SHADER: &str = r#"
+shader_type spatial;
+render_mode cull_back, diffuse_burley, specular_schlick_ggx, shadows_disabled;
+
+uniform float grid = 0.0;
+uniform float turf_grid = 0.0;
+uniform float level = 0.0;
+uniform float share = 1.0;
+
+varying vec3 world_pos;
+varying float cap;
+varying float turf;
+
+void vertex() {
+	if (UV.y < 1.5) {  // not a ladder's (`mesher::MeshData::ramps`)
+		VERTEX.y = drawn(VERTEX.y);
+	}
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	// A hill's top has alpha 0.75 (`cut_style::TURF_ALPHA`), the other caps 1, the rest 0.
+	turf = NORMAL.y > 0.9 && COLOR.a > 0.5 && COLOR.a < 0.9 ? 1.0 : 0.0;
+	cap = (NORMAL.y > 0.9 && COLOR.a > 0.5) ? (COLOR.a > 0.9 ? grid : turf_grid) : 0.0;
+	if (!OUTPUT_IS_SRGB) {
+		COLOR.rgb = mix(pow((COLOR.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(2.4)),
+				COLOR.rgb * (1.0 / 12.92), lessThan(COLOR.rgb, vec3(0.04045)));
+	}
+}
+
+void fragment() {
+	vec2 px = abs(fract(world_pos.xz + 0.5) - 0.5) / max(fwidth(world_pos.xz), vec2(1e-5));
+	float line = 1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0);
+	vec3 albedo = COLOR.rgb * (turf > 0.5 ? ground_tint(world_pos.xz) : vec3(1.0));
+	ALBEDO = albedo * (1.0 - line * (cap > 0.0 ? tile_lines(cap, world_pos.xz) : 0.0));
+	ROUGHNESS = 0.95;
 }
 "#;
 
@@ -114,7 +247,7 @@ type Carves = Vec<(Pos, Dir)>;
 
 /// What the caps show in level mode: (level, carves). Each tile shows it as the world was at its
 /// stamp (`TerrierSim::tile_stamps`).
-type Cut = (i32, Carves);
+type ShownCut = (i32, Carves);
 
 #[derive(GodotClass)]
 #[class(base=Node3D)]
@@ -122,20 +255,30 @@ pub struct TerrierView {
     #[export]
     sim: OnEditor<Gd<TerrierSim>>,
     chunk_nodes: HashMap<ChunkPos, Gd<MeshInstance3D>>,
+    /// The chunks' tufts of grass (`grass::build_tufts`), where they have some; shown in level mode only.
+    tuft_nodes: HashMap<ChunkPos, Gd<MeshInstance3D>>,
+    /// The columns whose tufts do not show, and as a texture (`update_mown`).
+    mown: BTreeSet<(i32, i32)>,
+    mown_map: Option<Gd<ImageTexture>>,
     material: Gd<StandardMaterial3D>,
     cut_material: Gd<ShaderMaterial>,
-    /// The caps' material: `material`, but receiving no shadow. Nothing above the cut is left to
+    /// The caps' material (`CAP_SHADER`), receiving no shadow. Nothing above the cut is left to
     /// cast one; the caps' own (they cast onto the floor) banded them across the screen
     /// at a shadow split.
-    cap_material: Gd<StandardMaterial3D>,
+    cap_material: Gd<ShaderMaterial>,
     /// The caps, one mesh per tile, with each one's cap count and stamp as built.
     cap_tiles: Vec<(Gd<MeshInstance3D>, i64, u64)>,
     /// The depth badges over deep hollows (`mesher::deep_openings`), kept for reuse; the unused
     /// ones hidden.
-    depth_marks: Vec<DepthBadge>,
+    depth_marks: Vec<Badge>,
+    /// The ladders' signs (`mesher::ladder_marks`), kept and hidden the same way, and what they show.
+    ladder_badges: Vec<Badge>,
+    ladder_marks: Vec<mesher::LadderMark>,
     level_mode: bool,
+    /// The shown level drawn low (`walls::Cut`).
+    low_walls: bool,
     /// What the caps show: `None` the whole world, else the cut.
-    shown_cut: Option<Cut>,
+    shown_cut: Option<ShownCut>,
     /// The ramp preview asked for (`set_ramp_preview`): the block a ramp order would carve and
     /// the direction the ramp would rise towards.
     preview: Option<(Pos, Dir)>,
@@ -143,46 +286,79 @@ pub struct TerrierView {
     /// chunks meshed for them (to mesh again when they go).
     shown_carves: (Carves, u64),
     preview_chunks: Vec<ChunkPos>,
+    /// The ground's top over each column (`slice::roof`) and 1 where nobody dug it lower, row by row,
+    /// and as a texture (`roofs`).
+    roofs: Vec<u8>,
+    roof_map: Option<Gd<ImageTexture>>,
     base: Base<Node3D>,
 }
 
 #[godot_api]
 impl INode3D for TerrierView {
     fn init(base: Base<Node3D>) -> Self {
-        let plain = || {
-            let mut material = StandardMaterial3D::new_gd();
-            material.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, true);
-            material.set_flag(Flags::SRGB_VERTEX_COLOR, true);
-            material.set_roughness(0.95);
+        let mut material = StandardMaterial3D::new_gd();
+        material.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, true);
+        material.set_flag(Flags::SRGB_VERTEX_COLOR, true);
+        material.set_roughness(0.95);
+        let shaded = |code: &str| {
+            let mut shader = Shader::new_gd();
+            shader.set_code(&code.replace("void vertex()", &format!("{SHARED}void vertex()")));
+            let mut material = ShaderMaterial::new_gd();
+            material.set_shader(&shader);
             material
         };
-        let material = plain();
-        let mut cap_material = plain();
-        cap_material.set_flag(Flags::DONT_RECEIVE_SHADOWS, true);
-        let mut shader = Shader::new_gd();
-        shader.set_code(CUT_SHADER);
-        let mut cut_material = ShaderMaterial::new_gd();
-        cut_material.set_shader(&shader);
+        let mut cap_material = shaded(CAP_SHADER);
+        cap_material.set_shader_parameter("grid", &cut_style::CAP_GRID.to_variant());
+        cap_material.set_shader_parameter("turf_grid", &cut_style::GRID.to_variant());
+        let mut cut_material = shaded(CUT_SHADER);
+        for (name, ([r, g, b], hue)) in [("meadow", cut_style::MEADOW), ("hill", cut_style::HILL)] {
+            cut_material.set_shader_parameter(name, &Vector4::new(r, g, b, hue).to_variant());
+        }
         for (name, value) in [
             ("steps", cut_style::DEPTH_STEPS),
+            ("open_steps", cut_style::OPEN_STEPS),
+            ("open_cool", cut_style::OPEN_COOL),
             ("cool", cut_style::DEPTH_COOL),
         ] {
             cut_material.set_shader_parameter(name, &Vector3::from_array(value).to_variant());
         }
         cut_material.set_shader_parameter("grid", &cut_style::GRID.to_variant());
+        cut_material.set_shader_parameter("meadow_grid", &cut_style::MEADOW_GRID.to_variant());
+        for material in [&mut cut_material, &mut cap_material] {
+            let [cool, warm] = cut_style::TINTS.map(Vector3::from_array);
+            let [near, far] = cut_style::POINTER_REACH;
+            let [broad, small] = cut_style::TINT_PATCHES;
+            for (name, value) in [
+                ("tint_cool", cool.to_variant()),
+                ("tint_warm", warm.to_variant()),
+                ("patches", Vector2::new(broad, small).to_variant()),
+                ("pointer_reach", Vector2::new(near, far).to_variant()),
+                ("pointer_grid", cut_style::POINTER_GRID.to_variant()),
+            ] {
+                material.set_shader_parameter(name, &value);
+            }
+        }
         Self {
             sim: OnEditor::default(),
             chunk_nodes: HashMap::new(),
+            tuft_nodes: HashMap::new(),
+            mown: BTreeSet::new(),
+            mown_map: None,
             material,
             cut_material,
             cap_material,
             cap_tiles: Vec::new(),
             depth_marks: Vec::new(),
+            ladder_badges: Vec::new(),
+            ladder_marks: Vec::new(),
             level_mode: false,
+            low_walls: false,
             shown_cut: None,
             preview: None,
             shown_carves: (Vec::new(), 0),
             preview_chunks: Vec::new(),
+            roofs: Vec::new(),
+            roof_map: None,
             base,
         }
     }
@@ -201,11 +377,11 @@ impl TerrierView {
         let mut sim = self.sim.clone();
         let mut bridge = sim.bind_mut();
         let mut chunks = bridge.take_changed_chunks();
+        self.update_roofs(bridge.sim().world(), bridge.grounds(), &chunks);
+        self.update_mown(bridge.sim());
         let version = bridge.world_version();
         let carves: Carves = self.preview.into_iter().collect();
-        let wanted_cut = self
-            .level_mode
-            .then(|| (bridge.view_level(), carves.clone()));
+        let wanted_cut = (self.level_mode).then(|| (bridge.view_level(), carves.clone()));
         let carves_changed = (&carves, version) != (&self.shown_carves.0, self.shown_carves.1);
         let cut_tiles = self.stale_cut_tiles(bridge.tile_stamps(), &wanted_cut);
         // The world as the chunks and caps show it: with the carves done. Copied only when
@@ -245,6 +421,7 @@ impl TerrierView {
                 Some(mesh) => node.set_mesh(&mesh),
                 None => node.set_mesh(Option::<&Gd<ArrayMesh>>::None),
             }
+            self.show_tufts(chunk, &grass::build_tufts(world, chunk));
         }
         let usec = start.elapsed().as_micros() as i64;
         let (mut cut_usec, mut caps) = (-1, 0);
@@ -275,6 +452,50 @@ impl TerrierView {
         };
     }
 
+    /// The height of the ground over each column, a texel each, in levels (red), and whether nobody
+    /// dug it lower (green, 0 or 1), for the see-through pass (xray.gd) and the cut's depth fade. The same texture from one `sync_terrain` to the next, but for a world of
+    /// another size.
+    #[func]
+    fn roofs(&self) -> Option<Gd<ImageTexture>> {
+        self.roof_map.clone()
+    }
+
+    /// Whether ground covers something at `at`, in the whole world: hidden, it does not show through
+    /// (xray.gdshader, the same rule), nor does what stands in front of it give way. False in level mode,
+    /// which has its own rule.
+    #[func]
+    fn is_buried(&self, at: Vector3) -> bool {
+        let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
+        let bridge = self.sim.bind();
+        !self.level_mode
+            && (slice::roof(bridge.sim().world(), x, z)).is_some_and(|top| slice::buried(top, at.y))
+    }
+
+    /// Where the pointer is on the ground, in level mode: the tile lines are sharper round it
+    /// (`cut_style::POINTER_GRID`). With `on` false, nowhere.
+    #[func]
+    fn set_pointer(&mut self, on: bool, at: Vector3) {
+        let pointer = Vector3::new(at.x, at.z, f32::from(u8::from(on))).to_variant();
+        self.cut_material.set_shader_parameter("pointer", &pointer);
+        self.cap_material.set_shader_parameter("pointer", &pointer);
+    }
+
+    /// Level mode: whether a block of the shown level lies right over the cell `at` is in.
+    #[func]
+    fn is_under_cut(&self, at: Vector3) -> bool {
+        let over = Pos::new(
+            at.x.floor() as i32,
+            at.y.floor() as i32 + 1,
+            at.z.floor() as i32,
+        );
+        let bridge = self.sim.bind();
+        let world = bridge.sim().world();
+        self.level_mode
+            && over.y == bridge.view_level()
+            && world.in_bounds(over)
+            && world.get(over).is_solid()
+    }
+
     /// Level mode: the world cut at the shared level (`TerrierSim.view_level`), or the whole
     /// world. Applied at the next `sync_terrain`.
     #[func]
@@ -282,28 +503,111 @@ impl TerrierView {
         self.level_mode = on;
     }
 
+    /// The ladders' signs the cut shows (`mesher::ladder_marks`), for the shots: each `{cell,
+    /// at, sign}`, `at` the middle of its badge. Up to date after `sync_terrain`.
+    #[func]
+    fn ladder_signs(&self) -> Array<VarDictionary> {
+        (self.ladder_marks.iter().zip(&self.ladder_badges))
+            .map(|(m, badge)| {
+                dict(&[
+                    ("cell", Vector2i::new(m.cell.0, m.cell.1).to_variant()),
+                    ("at", badge.node.get_position().to_variant()),
+                    ("sign", m.sign.to_string().to_variant()),
+                ])
+            })
+            .collect()
+    }
+
     #[func]
     fn level_mode(&self) -> bool {
         self.level_mode
     }
 
-    /// The depth fade's factor `depth` whole levels under the shown level's floor
-    /// (`cut_style::depth_factor`; white at the floor and above), as a linear colour to multiply
-    /// by: main.gd darkens the props standing there with it.
+    /// The depth fade's factor `depth` whole levels under the shown level's floor, under the open sky
+    /// (`cut_style::open_factor`; white at the floor and above), as a linear colour to multiply by: the
+    /// trees', which stand nowhere else.
     #[func]
-    fn depth_fade_color(&self, depth: i32) -> Color {
-        let [r, g, b] = cut_style::depth_factor(depth as f32);
+    fn open_fade_color(&self, depth: i32) -> Color {
+        let [r, g, b] = cut_style::open_factor(depth as f32);
         Color::from_rgb(r, g, b)
     }
 
-    /// Height of the cut in level mode, in world units; the world's height otherwise.
+    /// `fade_at` for a dwarf or an item, which never gets as dark (`cut_style::FIGURE_MIN`).
+    #[func]
+    fn figure_fade_at(&self, at: Vector3) -> Color {
+        let c = self.fade_at(at);
+        let [r, g, b] = [c.r, c.g, c.b].map(|c| c.max(cut_style::FIGURE_MIN));
+        Color::from_rgb(r, g, b)
+    }
+
+    /// The depth fade's factor, the same way, for what stands at `at` (its real height, whatever it is
+    /// drawn at): that of the ground there, as the cut shader has it. White in the whole world.
+    #[func]
+    fn fade_at(&self, at: Vector3) -> Color {
+        if !self.level_mode {
+            return Color::WHITE;
+        }
+        let depth = self.sim.bind().view_level() as f32 - at.y;
+        let width = self.roof_map.as_ref().map_or(0, |map| map.get_width());
+        let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
+        let inside = x >= 0 && z >= 0 && x < width;
+        let column =
+            (inside.then(|| 2 * (z * width + x) as usize)).and_then(|i| self.roofs.get(i..i + 2));
+        // A foot may be a little in the ground.
+        let open = column.is_some_and(|c| c[1] == 1 && at.y > f32::from(c[0]) - 0.3);
+        let [r, g, b] = if open {
+            cut_style::open_factor(depth)
+        } else {
+            cut_style::depth_factor(depth)
+        };
+        Color::from_rgb(r, g, b)
+    }
+
+    /// The shown level drawn low in level mode, walls, hills and slopes alike, or at its full height
+    /// (`walls::Cut`). At once: nothing is meshed again.
+    #[func]
+    fn set_low_walls(&mut self, on: bool) {
+        self.low_walls = on;
+        let share = self.cut(0).share().to_variant();
+        self.cut_material.set_shader_parameter("share", &share);
+        self.cap_material.set_shader_parameter("share", &share);
+        if let Some(cut) = self.shown() {
+            self.lift_badges(cut.level);
+        }
+    }
+
+    #[func]
+    fn low_walls(&self) -> bool {
+        self.low_walls
+    }
+
+    /// Where something at height `y` of the world is drawn: lower on a low level (`walls::Cut::drawn`),
+    /// the same outside level mode.
+    #[func]
+    fn drawn_height(&self, y: f32) -> f32 {
+        self.shown().map_or(y, |cut| cut.drawn(y))
+    }
+
+    /// `drawn_height` undone.
+    #[func]
+    fn real_height(&self, y: f32) -> f32 {
+        self.shown().map_or(y, |cut| cut.real(y))
+    }
+
+    /// Whether `block`, cut, shows the turf of a hill's top, not the mass (`mesher::is_turf`), for the
+    /// shots.
+    #[func]
+    fn is_turf(&self, block: Vector3i) -> bool {
+        let p = Pos::new(block.x, block.y, block.z);
+        mesher::is_turf(self.sim.bind().sim().world(), p)
+    }
+
+    /// Height of the cut in level mode as it is drawn, in world units; the world's height otherwise.
     #[func]
     fn cut_height(&self) -> f32 {
-        let bridge = self.sim.bind();
-        if self.level_mode {
-            bridge.view_level() as f32 + CUT_HEIGHT
-        } else {
-            bridge.sim().world().size().y as f32
+        match self.shown() {
+            Some(cut) => cut.top(),
+            None => self.sim.bind().sim().world().size().y as f32,
         }
     }
 
@@ -347,11 +651,17 @@ impl TerrierView {
             return mesh;
         };
         let mut top = block.y as f32 + 1.0 + margin;
-        if self.level_mode && block.y != self.sim.bind().view_level() {
-            top = top.min(self.cut_height() + cut_margin);
+        let cut = self.shown();
+        if let Some(cut) = cut.filter(|cut| block.y != cut.level) {
+            top = top.min(cut.top() + cut_margin);
         }
         let p = Pos::new(block.x, block.y, block.z);
-        let (positions, normals) = mesher::ramp_wedge(p, d, margin, top);
+        let (mut positions, normals) = mesher::ramp_wedge(p, d, margin, top);
+        if let Some(cut) = cut.filter(|cut| block.y == cut.level) {
+            for p in &mut positions {
+                p[1] = cut.drawn(p[1]);
+            }
+        }
         if positions.is_empty() {
             return mesh;
         }
@@ -411,11 +721,15 @@ impl TerrierView {
     #[func]
     fn pick(&mut self, origin: Vector3, direction: Vector3) -> VarDictionary {
         let dir = direction.normalized();
-        let ceiling = self.cut_height();
+        let cut = self.shown();
         let mut bridge = self.sim.bind_mut();
-        let o = [origin.x, origin.y, origin.z];
-        let d = [dir.x, dir.y, dir.z];
-        let Some(hit) = bridge.sim().world().raycast_below(o, d, 1000.0, ceiling) else {
+        let (o, d) = (origin.to_array(), dir.to_array());
+        let world = bridge.sim().world();
+        let hit = match cut {
+            Some(cut) => cut.raycast(world, o, d),
+            None => world.raycast_below(o, d, 1000.0, world.size().y as f32),
+        };
+        let Some(hit) = hit else {
             return dict(&[("hit", false.to_variant())]);
         };
         pick_dict(
@@ -424,9 +738,171 @@ impl TerrierView {
             &[("normal", to_v3i(hit.normal).to_variant())],
         )
     }
+
+    /// In level mode, what the current tool points at along a ray, as `TerrierSlice.pick` gives it
+    /// for the cell of the map: the shown level's cell `slice::pointed_column` finds, or, felling,
+    /// the one of the tree the ray meets (`slice::pointed_tree`). `{hit: false}` outside level mode.
+    #[func]
+    fn pick_level(&mut self, origin: Vector3, direction: Vector3) -> VarDictionary {
+        let cut = self.shown();
+        self.pick_column(origin, direction, |bridge, o, d| {
+            let (cut, world) = (cut?, bridge.sim().world());
+            let tree = (bridge.fells())
+                .then(|| slice::pointed_tree(world, cut, o, d))
+                .flatten();
+            match tree {
+                Some(base) => Some((base.x, base.z)),
+                None => slice::pointed_column(world, bridge.sim().known(), cut, o, d),
+            }
+        })
+    }
+
+    /// `pick_level` for a drag under way: the cell where the ray crosses `height`, the one its
+    /// rectangle is drawn at, so the rectangle's corner stays under the pointer over walls and
+    /// lower ground.
+    #[func]
+    fn pick_level_at(&mut self, origin: Vector3, direction: Vector3, height: f32) -> VarDictionary {
+        self.pick_column(origin, direction, |bridge, o, d| {
+            slice::column_at_height(bridge.sim().world(), height, o, d)
+        })
+    }
 }
 
 impl TerrierView {
+    /// Brings `roofs` up to date over the columns of `chunks`, changed since the last call (all of
+    /// them for a world of another size).
+    fn update_roofs(&mut self, world: &World, grounds: &[i32], chunks: &BTreeSet<ChunkPos>) {
+        let size = world.size();
+        let columns = (size.x * size.z) as usize;
+        let mut stale: BTreeSet<(i32, i32)> = chunks.iter().map(|c| (c.x, c.z)).collect();
+        let same_size = (self.roof_map.as_ref())
+            .is_some_and(|map| (map.get_width(), map.get_height()) == (size.x, size.z));
+        if !same_size {
+            self.roofs = vec![0; 2 * columns];
+            let n = |v: i32| (v + CHUNK_SIZE - 1) / CHUNK_SIZE;
+            stale = (0..n(size.z))
+                .flat_map(|z| (0..n(size.x)).map(move |x| (x, z)))
+                .collect();
+        }
+        let mut changed = !same_size;
+        for (cx, cz) in stale {
+            for z in cz * CHUNK_SIZE..((cz + 1) * CHUNK_SIZE).min(size.z) {
+                for x in cx * CHUNK_SIZE..((cx + 1) * CHUNK_SIZE).min(size.x) {
+                    let (i, top) = (
+                        (z * size.x + x) as usize,
+                        slice::roof(world, x, z).unwrap_or(0),
+                    );
+                    let column = [top.clamp(0, 255) as u8, u8::from(top >= grounds[i])];
+                    let kept = &mut self.roofs[2 * i..2 * i + 2];
+                    changed |= *kept != column;
+                    kept.copy_from_slice(&column);
+                }
+            }
+        }
+        if !changed {
+            return;
+        }
+        let bytes = PackedByteArray::from(self.roofs.clone());
+        let Some(image) = Image::create_from_data(size.x, size.z, false, Format::RG8, &bytes)
+        else {
+            return;
+        };
+        match &mut self.roof_map {
+            Some(map) if same_size => map.update(&image),
+            map => *map = ImageTexture::create_from_image(&image),
+        }
+        self.cut_material
+            .set_shader_parameter("roofs", &self.roof_map.to_variant());
+    }
+
+    /// The tufts of `chunk`, their node made with the first ones.
+    fn show_tufts(&mut self, chunk: ChunkPos, tufts: &mesher::MeshData) {
+        let mesh = to_array_mesh(tufts, &self.cut_material.clone().upcast());
+        if let Some(node) = self.tuft_nodes.get_mut(&chunk) {
+            node.set_mesh(mesh.as_ref());
+        } else if mesh.is_some() {
+            let mut node = MeshInstance3D::new_alloc();
+            node.set_name(&format!("tufts_{}_{}_{}", chunk.x, chunk.y, chunk.z));
+            node.set_mesh(mesh.as_ref());
+            node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+            node.set_visible(self.shown_cut.is_some());
+            self.base_mut().add_child(&node);
+            self.tuft_nodes.insert(chunk, node);
+        }
+    }
+
+    /// Brings `mown` up to date: the columns with something ordered, stored or lying on the ground's
+    /// top. Its cells must read plainly, without blades through them.
+    fn update_mown(&mut self, sim: &Sim) {
+        let world = sim.world();
+        let on_top = |x: i32, z: i32, y: i32| slice::roof(world, x, z).is_some_and(|top| y >= top);
+        let mown: BTreeSet<(i32, i32)> = (sim.designated_blocks().map(Pos::up))
+            .chain(sim.stockpile().map(|(cell, _)| cell))
+            .chain(sim.items_on_ground().map(|(cell, _, _)| cell))
+            .filter(|p| on_top(p.x, p.z, p.y))
+            .map(|p| (p.x, p.z))
+            .collect();
+        let size = world.size();
+        let same_size = (self.mown_map.as_ref())
+            .is_some_and(|map| (map.get_width(), map.get_height()) == (size.x, size.z));
+        if same_size && mown == self.mown {
+            return;
+        }
+        let mut bytes = vec![0; (size.x * size.z) as usize];
+        for &(x, z) in &mown {
+            bytes[(z * size.x + x) as usize] = 255;
+        }
+        self.mown = mown;
+        let bytes = PackedByteArray::from(bytes);
+        let Some(image) = Image::create_from_data(size.x, size.z, false, Format::R8, &bytes) else {
+            return;
+        };
+        match &mut self.mown_map {
+            Some(map) if same_size => map.update(&image),
+            map => *map = ImageTexture::create_from_image(&image),
+        }
+        self.cut_material
+            .set_shader_parameter("mown", &self.mown_map.to_variant());
+    }
+
+    /// How `level` is drawn in level mode.
+    fn cut(&self, level: i32) -> Cut {
+        Cut {
+            level,
+            low: self.low_walls,
+        }
+    }
+
+    /// How the shown level is drawn, in level mode.
+    fn shown(&self) -> Option<Cut> {
+        (self.level_mode).then(|| self.cut(self.sim.bind().view_level()))
+    }
+
+    /// Puts the badges just over the cut at `level`, as it is drawn.
+    fn lift_badges(&mut self, level: i32) {
+        let y = self.cut(level).top() + 0.05;
+        for badge in self.depth_marks.iter_mut().chain(&mut self.ladder_badges) {
+            let mut at = badge.node.get_position();
+            at.y = y;
+            badge.node.set_position(at);
+        }
+    }
+
+    fn pick_column(
+        &mut self,
+        origin: Vector3,
+        direction: Vector3,
+        column: impl Fn(&TerrierSim, [f32; 3], [f32; 3]) -> Option<(i32, i32)>,
+    ) -> VarDictionary {
+        let dir = direction.normalized();
+        let mut bridge = self.sim.bind_mut();
+        let (o, d) = (origin.to_array(), dir.to_array());
+        match column(&bridge, o, d) {
+            Some((x, z)) => pick_cell(&mut bridge, Vector2i::new(x, z)),
+            None => dict(&[("hit", false.to_variant())]),
+        }
+    }
+
     fn override_material(&self) -> Option<Gd<ShaderMaterial>> {
         self.level_mode.then(|| self.cut_material.clone())
     }
@@ -435,7 +911,7 @@ impl TerrierView {
     /// since they were built and those around the carves shown or to show, or all of them for
     /// another level or world; any, to hide them, when the cut goes. None when the cut
     /// shown is up to date.
-    fn stale_cut_tiles(&self, stamps: &TileStamps, wanted: &Option<Cut>) -> Vec<usize> {
+    fn stale_cut_tiles(&self, stamps: &TileStamps, wanted: &Option<ShownCut>) -> Vec<usize> {
         let all = || (0..stamps.stamps().len()).collect();
         let (Some(w), Some(shown)) = (wanted, &self.shown_cut) else {
             return if wanted.is_some() != self.shown_cut.is_some() {
@@ -467,7 +943,7 @@ impl TerrierView {
         world: &World,
         known: &Known,
         stamps: &TileStamps,
-        cut: Option<Cut>,
+        cut: Option<ShownCut>,
         tiles: &[usize],
     ) -> i64 {
         if cut.is_some() != self.shown_cut.is_some() {
@@ -475,21 +951,25 @@ impl TerrierView {
             for node in self.chunk_nodes.values_mut() {
                 node.set_material_override(material.as_ref());
             }
+            for node in self.tuft_nodes.values_mut() {
+                node.set_visible(cut.is_some());
+            }
         }
         self.shown_cut = cut.clone();
         let Some((level, _)) = cut else {
             for (node, _, _) in &mut self.cap_tiles {
                 node.set_visible(false);
             }
-            self.show_depth_marks(&[], 0);
+            self.show_depth_marks(&[]);
+            self.show_ladder_marks(Vec::new());
             return 0;
         };
-        for (name, value) in [
-            ("level", (level as f32).to_variant()),
-            ("cut_y", (level as f32 + CUT_HEIGHT).to_variant()),
-        ] {
-            self.cut_material.set_shader_parameter(name, &value);
-        }
+        let at = (level as f32).to_variant();
+        self.cut_material.set_shader_parameter("level", &at);
+        self.cap_material.set_shader_parameter("level", &at);
+        let cut_y = level as f32 + CUT_HEIGHT;
+        self.cut_material
+            .set_shader_parameter("cut_y", &cut_y.to_variant());
         let count = stamps.stamps().len();
         while self.cap_tiles.len() < count {
             let mut node = MeshInstance3D::new_alloc();
@@ -505,9 +985,9 @@ impl TerrierView {
         for &i in tiles {
             let area = stamps.area(i);
             let mut data = mesher::build_caps(world, level, area);
-            // Every item is a quad; caps have alpha 1, the contour 0.
+            // Every item is a quad; caps have alpha 1 or `TURF_ALPHA`, the contour 0.
             let caps = (data.colors.iter().step_by(4))
-                .filter(|c| c[3] == 1.0)
+                .filter(|c| c[3] > 0.5)
                 .count() as i64;
             data.append(mesher::build_ramp_walls(world, level, area));
             data.append(mesher::build_ladder_exits(world, level, area));
@@ -520,15 +1000,21 @@ impl TerrierView {
             node.set_visible(true);
             (*built_caps, *built) = (caps, stamps.stamps()[i]);
         }
-        self.show_depth_marks(&mesher::deep_openings(world, level), level);
+        self.show_depth_marks(&mesher::deep_openings(world, level));
+        self.show_ladder_marks(mesher::ladder_marks(world, level));
+        self.lift_badges(level);
         self.cap_tiles.iter().map(|&(_, caps, _)| caps).sum()
     }
 
     /// Puts a depth badge ("↓3": three levels down) on each hollow, just over the cut at `level`:
     /// white text on a dark backing, drawn over everything; hides the badges left over.
-    fn show_depth_marks(&mut self, openings: &[mesher::DeepOpening], level: i32) {
+    fn show_depth_marks(&mut self, openings: &[mesher::DeepOpening]) {
         while self.depth_marks.len() < openings.len() {
-            let badge = DepthBadge::new(self.depth_marks.len());
+            let badge = Badge::new(
+                &format!("depth_badge_{}", self.depth_marks.len()),
+                Color::from_rgba(0.08, 0.1, 0.13, 0.88),
+                Color::WHITE,
+            );
             self.base_mut().add_child(&badge.node);
             self.depth_marks.push(badge);
         }
@@ -537,34 +1023,62 @@ impl TerrierView {
                 badge.node.set_visible(false);
                 continue;
             };
-            let at = Vector3::new(o.x, level as f32 + CUT_HEIGHT + 0.05, o.z);
+            let at = Vector3::new(o.x, 0.0, o.z); // its height: `lift_badges`
             badge.show(at, &format!("\u{2193}{}", o.depth));
         }
     }
+
+    /// Puts its sign beside each ladder the cut at `level` shows, in the map's colours, drawn over
+    /// everything (a crown too) as the depth badges are; hides the badges left over.
+    fn show_ladder_marks(&mut self, marks: Vec<mesher::LadderMark>) {
+        let color = |c: [u8; 3]| Color::from_rgba8(c[0], c[1], c[2], 255);
+        while self.ladder_badges.len() < marks.len() {
+            let mut badge = Badge::new(
+                &format!("ladder_badge_{}", self.ladder_badges.len()),
+                color(slice::LADDER_BG),
+                color(slice::LADDER_FG),
+            );
+            // The map's font, for the same signs.
+            if let Ok(font) = try_load::<Font>("res://fonts/DejaVuSansMono.ttf") {
+                badge.label.set_font(&font);
+            }
+            self.base_mut().add_child(&badge.node);
+            self.ladder_badges.push(badge);
+        }
+        for (i, badge) in self.ladder_badges.iter_mut().enumerate() {
+            let Some(m) = marks.get(i) else {
+                badge.node.set_visible(false);
+                continue;
+            };
+            let at = Vector3::new(m.x, 0.0, m.z); // its height: `lift_badges`
+            badge.show(at, &m.sign.to_string());
+        }
+        self.ladder_marks = marks;
+    }
 }
 
-/// A depth badge: a label over a dark backing, both billboards drawn over everything
+/// A badge, a hollow's depth or a ladder's sign: a label over a backing, both billboards drawn over everything
 /// (the label after the backing), casting no shadow.
-struct DepthBadge {
+struct Badge {
     node: Gd<Node3D>,
     label: Gd<Label3D>,
     backing: Gd<QuadMesh>,
 }
 
-impl DepthBadge {
+impl Badge {
     /// World units per pixel of the label's font; its size in pixels.
     const PIXEL: f32 = 0.01;
     const FONT_SIZE: i32 = 60;
 
-    fn new(index: usize) -> DepthBadge {
+    fn new(name: &str, back: Color, text: Color) -> Badge {
         let mut node = Node3D::new_alloc();
-        node.set_name(&format!("depth_badge_{index}"));
+        node.set_name(name);
         let mut backing_material = StandardMaterial3D::new_gd();
         backing_material.set_shading_mode(ShadingMode::UNSHADED);
         backing_material.set_transparency(Transparency::ALPHA);
         backing_material.set_billboard_mode(BillboardMode::ENABLED);
         backing_material.set_flag(Flags::DISABLE_DEPTH_TEST, true);
-        backing_material.set_albedo(Color::from_rgba(0.08, 0.1, 0.13, 0.88));
+        backing_material.set_albedo(back);
         backing_material.set_render_priority(9);
         let mut backing = QuadMesh::new_gd();
         backing.set_material(&backing_material);
@@ -582,9 +1096,9 @@ impl DepthBadge {
         label.set_font_size(Self::FONT_SIZE);
         label.set_outline_size(0);
         label.set_pixel_size(Self::PIXEL);
-        label.set_modulate(Color::from_rgb(1.0, 1.0, 1.0));
+        label.set_modulate(text);
         node.add_child(&label);
-        DepthBadge {
+        Badge {
             node,
             label,
             backing,

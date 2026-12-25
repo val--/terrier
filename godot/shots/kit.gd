@@ -112,16 +112,19 @@ func crowns_agree(where: String) -> bool:
 	main._refresh_items()
 	main._thin_crowns()
 	var toward: Vector3 = main.camera.global_basis.z
-	var ahead: Vector2 = Vector2(toward.x, toward.z).normalized() * main.CROWN_AHEAD
+	var ahead: Vector2 = main._crown_ahead(toward)
 	var up_across: Vector3 = Vector3.UP - toward * toward.y
 	var points: Array[Vector3] = []
 	for kind in ["stone", "log", "ration"]:
 		for p in main.sim.item_pebbles(kind):
-			points.append(p + Vector3.UP * 0.1)
+			if not main.world.is_buried(p + Vector3.UP * 0.1):
+				points.append(p + Vector3.UP * 0.1)
 	for marker in main._markers.values():
-		points.append(Vector3(marker.get_meta("block")) + Vector3.ONE * 0.5)
+		var middle := Vector3(marker.get_meta("block")) + Vector3.ONE * 0.5
+		if not main.world.is_buried(middle):
+			points.append(middle)
 	for view in main.dwarves:
-		if view.visible:
+		if view.visible and not main.world.is_buried(view.position):
 			points.append(view.position + Vector3.UP * (main.DWARF_LOOK as float))
 	var want := {}
 	for cell: Vector3i in main._tree_props:
@@ -171,29 +174,28 @@ func hold_key(label: Key, physical: Key) -> void:
 
 
 ## Presses the key of tool `id` (tool.rs `Tool::id`; its key is its place on the bar, main.gd
-## tool_index) and checks that the tool and the tool bar follow. In the full-screen 3D view the key
-## goes back to the map with the tool (main.gd pick_tool): checked, then Tab goes back to the 3D
-## view, its camera where it was, for the scenario to go on there.
+## tool_index) and checks that the tool and the tool bar follow, in the view shown. Over the whole
+## world in 3D the key cuts it at the level (main.gd pick_tool): checked, then the whole world is
+## put back, its camera where it was, for the scenario to go on there.
 func pick_tool(id: String) -> bool:
 	var index: int = main.tool_index(id)
 	if index < 0:
 		return fail("no tool '%s'" % id)
-	var in_3d: bool = not main.view_2d
+	var in_2d: bool = main.view_2d
+	var whole: bool = not main._tools_on()
 	var rig_at: Vector3 = main.rig.position
 	key(KEY_1 + index)
 	for i in 10:  # the key is handled within a frame or two
-		if main.sim.tool() == index and (not in_3d or main.view_2d):
+		if main.sim.tool() == index and main._tools_on():
 			break
 		await node.get_tree().process_frame
 	if main.sim.tool() != index:
 		return fail("key %d did not pick %s (tool %d)" % [index + 1, id, main.sim.tool()])
-	if in_3d:
-		if not main.view_2d:
-			return fail("key %d in the 3D view did not go back to the map" % [index + 1])
-		key(KEY_TAB)
-		await node.get_tree().process_frame
-		if main.view_2d:
-			return fail("Tab did not go back to the 3D view after key %d" % [index + 1])
+	if main.view_2d != in_2d or not main._tools_on():
+		return fail("key %d changed the view, or left the whole world uncut" % [index + 1])
+	if whole:
+		main.set_level_cut(false)
+		main.rig._glide_y = NAN
 		main.rig.position = rig_at
 	if not main.tools.is_lit(index):
 		return fail("the tool bar does not light %s (key %d)" % [id, index + 1])
@@ -222,28 +224,32 @@ func park_mouse() -> void:
 
 
 ## What the full-screen 3D view shows at a screen point (TerrierView.pick: `{hit, block, normal,
-## kind, ramp, order_rise, dig_error, waits}`), for framing and measuring: the game hovers and orders on
-## the map only.
+## kind, ramp, order_rise, dig_error, waits}`), for framing and measuring: the game points with TerrierView.pick_level (main.gd
+## pick_at).
 func pick_3d(pos: Vector2) -> Dictionary:
 	return main.world.pick(main.camera.project_ray_origin(pos), main.camera.project_ray_normal(pos))
 
 
-## Where cell (x, z) of `block` is on the map's screen: its centre.
+## Where cell (x, z) of `block` is on screen: its centre on the map alone; in the 3D view cut at the level,
+## its floor's centre there, or a wall's cut top's.
 func cell_on_screen(block: Vector3i) -> Vector2:
 	var local: Vector2 = (Vector2(block.x, block.z) + Vector2(0.5, 0.5)) * main.slice.cell_size()
-	return main.slice.get_global_transform_with_canvas() * local
+	if main.view_2d:
+		return main.slice.get_global_transform_with_canvas() * local
+	var wall: bool = main.slice.pick(local).get("depth", 1) == 0
+	return main.camera.unproject_position(Vector3(block.x + 0.5,
+		main.world.cut_height() if wall else float(main.sim.view_level()), block.z + 0.5))
 
 
-## Gives the current tool's order on `block` as the player does, the 3D view taking none: Tab to
-## the map, the block's level (a solid block shows there as itself), the cursor on its cell
-## (a ramp tool turned by R until its ramp rises towards `rise`), a click; then Tab back to the 3D
+## Gives the current tool's order on `block` on the map alone: the map shown, the block's level (a solid block shows there as itself), the cursor on its cell
+## (a ramp tool turned by R until its ramp rises towards `rise`), a click; then back to the 3D
 ## view with its camera and level as they were. Returns what the HUD said of it: the bottom
 ## message (a refusal), else the journal's newest line (an order given, main.gd `_tell`); "" after
 ## failing.
 func order_on_map(block: Vector3i, rise := Vector3i.ZERO) -> String:
 	var rig_at: Vector3 = main.rig.position
 	var level: int = main.sim.view_level()
-	key(KEY_TAB)
+	main.set_view_2d(not main.view_2d)
 	await node.get_tree().process_frame
 	main.sim.set_view_level(block.y)
 	main._on_level_changed()
@@ -261,7 +267,7 @@ func order_on_map(block: Vector3i, rise := Vector3i.ZERO) -> String:
 	await seconds(0.2)
 	var said: String = main.message.text if not main.message.text.is_empty() else main.journal.last()
 	print("shots: ordered %s on the map: %s" % [block, said])
-	key(KEY_TAB)
+	main.set_view_2d(not main.view_2d)
 	await node.get_tree().process_frame
 	main.rig.position = rig_at
 	main.sim.set_view_level(level)

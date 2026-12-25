@@ -2,11 +2,15 @@
 //! mesh (`mesher::build_caps`), the rest are the cut shader's settings and the deep-opening marks
 //! (`view3d.rs`). The whole world and the 2D map never change.
 //!
-//! Every cut block is capped in one dark "inside the rock" colour, whatever its material, with a
-//! solid white contour where the cut meets open space (openings, holes, tunnels); a faint tile
-//! grid on the floors, a depth fade under the level's floor in distinct steps (one, two, three or
+//! Every cut block with ground over it is capped in a dark tint of its material (brown earth, grey
+//! rock), a hill's top in its turf (`CAP_TURF`), its slopes a little deeper than its own green, the grass floors a little
+//! paler (`HILL`, `MEADOW`: neighbouring greens, the hills the deeper), under a faint
+//! tile grid, so the mass reads as solid ground with cells to dig, with a solid white contour where
+//! the cut meets open space (openings, holes, tunnels); a faint tile grid on the floors too, a depth fade under the level's floor in distinct steps (one, two, three or
 //! more levels down) for the terrain and the props standing on it, and one depth badge on each
 //! hollow three or more levels deep.
+
+use terrier_sim::BlockKind;
 
 /// The contour drawn on a cap along each side that borders open space.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,9 +21,44 @@ pub struct Rim {
     pub color: [f32; 3],
 }
 
-/// "Inside the rock": the caps' one colour, a cool dark grey (no material shows; the first, near
-/// black-brown [0.13, 0.115, 0.10] made deep levels, mostly cap, look like mud).
-pub const CAP: [f32; 3] = [0.155, 0.16, 0.175];
+/// The caps' colours: earth (under grass too) a dark brown, rock a cool dark grey of the same
+/// brightness, both well under any floor's, so what is dug stands out. (One near-black for every
+/// material, before, read as a pit rather than as solid ground.)
+pub const CAP_EARTH: [f32; 3] = [0.205, 0.149, 0.11];
+pub const CAP_ROCK: [f32; 3] = [0.146, 0.157, 0.178];
+
+/// The cap of a grass block with nothing over it: its own turf, the top of a hill, a green
+/// deeper than the floors' (`MEADOW`), but near it: a dark one on pale floors tired the eye. In the earth's brown a low hill read as a field of
+/// soil or a pit.
+pub const CAP_TURF: [f32; 3] = [0.39, 0.585, 0.305];
+
+/// The grass under the shown level: its gain (linear) and the share of its hue left. As green as the hills and the trees, the floors, slopes and tops ran together.
+pub const MEADOW: ([f32; 3], f32) = ([0.98, 0.96, 0.95], 0.72);
+/// The shown level's own grass, its hills' slopes, the same way: between the floors and the tops. At
+/// their full hue they were the brightest thing on the screen, over the dwarves and the orders.
+pub const HILL: ([f32; 3], f32) = ([0.74, 0.76, 0.74], 0.78);
+
+/// Its vertices' alpha, by which the cap shader gives it the floors' tile lines (`GRID`), not the
+/// mass's (`CAP_GRID`).
+pub const TURF_ALPHA: f32 = 0.75;
+/// The border along a hill's top, where it ends (not beside what is dug in it, which has the
+/// contour): a dark green line, or the green of its far slopes ran into the ground's.
+pub const TURF_EDGE: Rim = Rim {
+    width: 0.07,
+    color: [0.14, 0.28, 0.11],
+};
+
+/// The cap of a cut block of `kind` with ground over it.
+pub fn cap_color(kind: BlockKind) -> [f32; 3] {
+    match kind {
+        BlockKind::Grass | BlockKind::Dirt => CAP_EARTH,
+        BlockKind::Rock => CAP_ROCK,
+        BlockKind::Air => unreachable!("air is not cut"),
+    }
+}
+
+/// How much the tile lines darken the caps.
+pub const CAP_GRID: f32 = 0.3;
 
 /// The caps' contour: white, a tenth of a block wide.
 pub const RIM: Rim = Rim {
@@ -27,12 +66,24 @@ pub const RIM: Rim = Rim {
     color: [0.93, 0.96, 1.0],
 };
 
-/// How much the tile lines darken the floors.
+/// How much the tile lines darken the floors, and the hills' tops.
 pub const GRID: f32 = 0.16;
+/// The same on the meadow, where the whole country would look like squared paper.
+pub const MEADOW_GRID: f32 = 0.07;
+/// Round the pointer, how much more the lines darken every ground, all of it up to the first distance
+/// (blocks), then less and less down to nothing at the second: the cells count where one aims.
+pub const POINTER_GRID: f32 = 0.3;
+pub const POINTER_REACH: [f32; 2] = [1.5, 5.0];
+
+/// The meadow's hue drifts from one to the other (linear, per channel) in broad patches, its brightness
+/// hardly: the hollows (`OPEN_STEPS`) show by theirs.
+pub const TINTS: [[f32; 3]; 2] = [[0.97, 1.0, 1.0], [1.06, 1.0, 0.86]];
+/// The patches' size, in blocks: broad ones, and smaller ones over them.
+pub const TINT_PATCHES: [f32; 2] = [15.0, 6.0];
 
 /// The depth fade's steps: the share of the perceived brightness (sRGB) kept one, two and three
 /// or more levels under the level's floor.
-pub const DEPTH_STEPS: [f32; 3] = [0.7, 0.5, 0.34];
+pub const DEPTH_STEPS: [f32; 3] = [0.78, 0.6, 0.45];
 /// The cool tint of the deepest step (linear, per channel), reached three levels down.
 pub const DEPTH_COOL: [f32; 3] = [0.72, 0.86, 1.0];
 
@@ -42,18 +93,39 @@ pub const DEPTH_COOL: [f32; 3] = [0.72, 0.86, 1.0];
 /// depth. `view3d::CUT_SHADER` computes the same from these constants.
 pub fn depth_factor(depth: f32) -> [f32; 3] {
     let d = depth.clamp(0.0, 3.0);
-    let steps = [1.0, DEPTH_STEPS[0], DEPTH_STEPS[1], DEPTH_STEPS[2]];
-    let i = (d.floor() as usize).min(2);
-    let b = steps[i] + (steps[i + 1] - steps[i]) * (d - i as f32);
-    let keep = b.powf(2.2);
+    let keep = perceived(DEPTH_STEPS, d).powf(2.2);
     std::array::from_fn(|c| keep * (1.0 + (DEPTH_COOL[c] - 1.0) * d / 3.0))
+}
+
+/// `DEPTH_STEPS` for the ground under the open sky where nobody dug: one clear step, so a
+/// hollow of the meadow shows, then hardly any. From high up, the whole country fell to the deepest
+/// step, as at night.
+pub const OPEN_STEPS: [f32; 3] = [0.89, 0.86, 0.84];
+/// The cool tint of that ground, from one level down (linear, per channel).
+pub const OPEN_COOL: [f32; 3] = [0.86, 0.97, 1.0];
+
+/// `depth_factor` under the open sky (`OPEN_STEPS`, `OPEN_COOL`).
+pub fn open_factor(depth: f32) -> [f32; 3] {
+    let keep = perceived(OPEN_STEPS, depth).powf(2.2);
+    OPEN_COOL.map(|c| keep * (1.0 + (c - 1.0) * depth.clamp(0.0, 1.0)))
+}
+
+/// The least (linear, about 62 % of the perceived brightness) a dwarf or an item keeps of its own light:
+/// at the deepest step, dark as they are, they were black shapes.
+pub const FIGURE_MIN: f32 = 0.35;
+
+/// The share of the perceived brightness `steps` keep at `depth`, linear between whole levels.
+fn perceived(steps: [f32; 3], depth: f32) -> f32 {
+    let d = depth.clamp(0.0, 3.0);
+    let steps = [1.0, steps[0], steps[1], steps[2]];
+    let i = (d.floor() as usize).min(2);
+    steps[i] + (steps[i + 1] - steps[i]) * (d - i as f32)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::palette::block_color;
-    use terrier_sim::BlockKind;
 
     fn luma(c: [f32; 3]) -> f32 {
         0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
@@ -62,14 +134,37 @@ mod tests {
     #[test]
     fn caps_are_dark_with_a_white_contour() {
         // Under half as bright as the darkest floor top (dirt, luma 0.49; grass 0.64).
-        assert!(luma(CAP) * 2.0 < luma(block_color(BlockKind::Dirt, true)));
+        let floor = luma(block_color(BlockKind::Dirt, true));
+        assert!(luma(CAP_EARTH) * 2.0 < floor && luma(CAP_ROCK) * 2.0 < floor);
+        // Earth is brown, rock is not, and neither stands out by its brightness.
+        let (earth, rock) = (cap_color(BlockKind::Dirt), cap_color(BlockKind::Rock));
+        assert!(earth[0] > earth[2] * 1.4 && rock[0] < rock[2]);
+        assert!((luma(CAP_EARTH) - luma(CAP_ROCK)).abs() < 0.02);
+        assert_eq!(cap_color(BlockKind::Grass), cap_color(BlockKind::Dirt));
+        // A hill's top is green, darker than the grass floors, lighter than the mass.
+        let grass = luma(block_color(BlockKind::Grass, true));
+        let [red, green, blue] = CAP_TURF;
+        assert!(green > red.max(blue) * 1.4);
+        assert!(luma(CAP_TURF) < grass * 0.9 && luma(CAP_TURF) > luma(CAP_EARTH) * 2.0);
         assert!(luma(RIM.color) > 0.9 && RIM.width > 0.0 && RIM.width < 0.2);
+    }
+
+    #[test]
+    fn the_meadow_s_tints_differ_in_hue_not_in_brightness() {
+        let [cool, warm] = TINTS;
+        assert!(cool[2] > cool[0] && warm[0] > warm[2]);
+        let step = 1.0 - luma(open_factor(1.0));
+        assert!((luma(cool) - luma(warm)).abs() < step / 4.0);
+        const { assert!(MEADOW_GRID < GRID && MEADOW_GRID + POINTER_GRID > GRID * 1.5) };
     }
 
     #[test]
     fn the_depth_fade_only_darkens_in_distinct_steps() {
         assert_eq!(depth_factor(0.0), [1.0; 3]);
         assert_eq!(depth_factor(-1.0), [1.0; 3]);
+        // Under the open sky it hardly darkens, however deep.
+        assert_eq!(open_factor(0.0), [1.0; 3]);
+        assert!(luma(open_factor(20.0)).powf(1.0 / 2.2) > 0.8);
         let mut last = 1.0;
         for d in 1..=3 {
             let f = depth_factor(d as f32);

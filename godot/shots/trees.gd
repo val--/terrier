@@ -16,8 +16,7 @@ extends RefCounted
 ## hidden a level under LEVEL, and from LEVEL up show, each greyed above the level's cut height
 ## unless its top is on the level or under it (not greyed). The dwarf's walk to the tree he fells, followed (49f,
 ## a sheet; his cells beside a trunk printed), then chopping, time stopped, seen whole (49g) and
-## from behind the tree (49h: his see-through silhouette); last, the map-first layout's small
-## inset at the default zoom on the square (49i). Last a tree of each look and height (round and
+## from behind the tree (49h: his see-through silhouette). Last a tree of each look and height (round and
 ## conifer, 3 and 4 m: the nearest to the square that can fall, not to fell) felled in view, no
 ## dwarf by (main.gd _fell_prop: towards +z or an open side across), seen side on, the level cut
 ## off and the other trees hidden, a row of frames each across its fall and rest (FALL_AT; 49j,
@@ -72,7 +71,7 @@ func run() -> bool:
 		grove.trees.map(func(t): return trees[t])])
 	if not await _map(grove) or not await _cut(grove):
 		return false
-	return await _dwarf_and_stone(grove.trees, trees) and await _inset(grove) \
+	return await _dwarf_and_stone(grove.trees, trees) and true \
 		and await _fall_sheet(Vector2(grove.from) + Vector2(SIDE, SIDE) / 2.0)
 
 
@@ -143,22 +142,6 @@ func _props(cells: Array) -> Array:
 	return main.get_node("Props").get_children().filter(func(p):
 		return p.has_meta("height") and int(p.position.y) == LEVEL \
 			and cells.has(Vector2i(floori(p.position.x), floori(p.position.z))))
-
-
-## The map-first layout's small inset on the square, at the map's zoom (main.gd _link_zoom).
-func _inset(grove: Dictionary) -> bool:
-	main.map_first = true
-	main.set_view_2d(true)
-	_look_at(Vector2(grove.from) + Vector2(SIDE, SIDE) / 2.0)
-	main.set_inset(main.INSET_SMALL)
-	main.sim.set_view_level(LEVEL)
-	main._on_level_changed()
-	await kit.seconds(1.0)
-	print("trees_inset zoom=%.1f" % main.rig.camera.size)
-	await kit.shot("49i_trees_map_first_inset")
-	main.set_inset(main.INSET_HIDDEN)
-	main.map_first = false
-	return true
 
 
 ## A tree of each look and height felled in view, a row of frames each (49j).

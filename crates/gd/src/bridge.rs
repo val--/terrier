@@ -21,10 +21,11 @@ use terrier_sim::{
     ladder_steps, ladder_stop_reason, tree_height, tree_variant,
 };
 
+use crate::blocked::{self, Obstacle};
 use crate::dig_check::DigCheckCache;
 use crate::hit;
 use crate::mesher::{self, RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
-use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter};
+use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter, wall_color};
 use crate::slice;
 use crate::tiles::{Area, TileStamps};
 use crate::tool::{TURN, Tool, default_rise, ladder_levels, next_rise};
@@ -47,6 +48,8 @@ pub struct TerrierSim {
     dig_check: DigCheckCache,
     /// Chunks changed since the 3D view last took them (all of them for a new world).
     changed_chunks: BTreeSet<ChunkPos>,
+    /// The ground over each column (`slice::roof`), row by row, as the game began.
+    grounds: Vec<i32>,
     /// Bumped on every block change, every reveal (a found cavern changes no block), every tree
     /// felled and every stockpile change.
     world_version: u64,
@@ -81,6 +84,7 @@ impl INode for TerrierSim {
             facing: Vec::new(),
             dig_check: DigCheckCache::default(),
             changed_chunks: BTreeSet::new(),
+            grounds: Vec::new(),
             world_version: 0,
             tiles: TileStamps::new(Pos::new(0, 0, 0), 0), // reset_view_state sizes it
             items_version: 0,
@@ -257,9 +261,10 @@ impl TerrierSim {
     /// start's level (felling: on every tree the map shows in it, `area`), that the sim accepts
     /// as an area (`Sim::order_area`: a click's rules, with the trap rule checked too on a block out
     /// of reach now once digging the rest makes it reachable; one no digging of it reaches waits);
-    /// the others are skipped. `{ok, text}`: whether any
-    /// order was given, and the HUD's line (when none was, "Can't ..." and why not on the start
-    /// block, as a click there would say, or that there is nothing to fell).
+    /// the others are skipped. `{ok, text, blocked}`: whether any
+    /// order was given, the HUD's line, "Dig ordered on 8 of 9 blocks: a tree stands on 1" (when none
+    /// was, "Can't ..." and why not on the start block, as a click there would say, or that there is
+    /// nothing to fell), and the blocks something stands on (`check_area`).
     /// The cancel tool's drag, or click (`from` and `to` the same), cancels instead
     /// (`cancel_area`).
     #[func]
@@ -278,11 +283,16 @@ impl TerrierSim {
             .find(|&(&p, _)| p == start)
             .and_then(|(_, r)| r.err());
         let (name, verb, unit) = (self.tool.name(), self.tool.verb(), self.tool.unit());
+        let blocked = blocked_among(&targets, results.iter().map(|r| r.err()));
+        let reasons = blocked::reasons(&obstacles(&blocked));
         let text = match (given, why_not) {
+            (0, Some(e)) if !blocked.is_empty() && Obstacle::of(e).is_none() => {
+                format!("Can't {verb}{reasons}")
+            }
             (0, Some(e)) => format!("Can't {verb}: {e}"),
             (0, None) if blocks == 0 => format!("Can't {verb}: nothing to {verb} here"),
             _ if given == blocks => format!("{name} ordered on {given} {unit}s"),
-            _ => format!("{name} ordered on {given} of {blocks} {unit}s"),
+            _ => format!("{name} ordered on {given} of {blocks} {unit}s{reasons}"),
         };
         if given > 0 {
             self.dig_check.invalidate();
@@ -290,16 +300,19 @@ impl TerrierSim {
         dict(&[
             ("ok", (given > 0).to_variant()),
             ("text", text.to_variant()),
+            ("blocked", blocked_marks(&blocked).to_variant()),
         ])
     }
 
     /// A dig tool's drag under way: what `order_area` would give over the same rectangle
     /// (`Sim::check_area`, the same rule ordering nothing). For the drag's preview, `{given, low,
-    /// high, text}`: how many blocks would take the order, the corners of the box around them
+    /// high, text, blocked}`: how many blocks would take the order, the corners of the box around them
     /// (both the start block when none would), and the HUD's line, "Dig: 1 × 4, 4 blocks to dig"
     /// or "Dig: 2 × 3, nothing to dig here" (x by z); felling counts trees, "Fell: 4 × 3, 5 trees
     /// to fell". Like the release's count, it reads the unknown as the rock it looks like, so it
-    /// tells nothing a click does not. The cancel tool's: what it would cancel (`cancel_area`).
+    /// tells nothing a click does not. `blocked`: the blocks left out because something stands on them,
+    /// as `{block, what}` (`blocked::Obstacle`), which the line counts too (", 1 under a tree").
+    /// The cancel tool's: what it would cancel (`cancel_area`).
     #[func]
     fn check_area(&mut self, from: Vector3i, to: Vector3i) -> VarDictionary {
         if self.tool == Tool::Cancel {
@@ -333,11 +346,14 @@ impl TerrierSim {
             1 => format!("{size}, 1 {unit} to {verb}"),
             n => format!("{size}, {n} {unit}s to {verb}"),
         };
+        let blocked = blocked_among(&targets, results.iter().map(|r| r.err()));
+        let text = text + &blocked::readout(&obstacles(&blocked));
         dict(&[
             ("given", (taken.len() as i64).to_variant()),
             ("low", low.to_variant()),
             ("high", high.to_variant()),
             ("text", text.to_variant()),
+            ("blocked", blocked_marks(&blocked).to_variant()),
         ])
     }
 
@@ -997,6 +1013,11 @@ impl TerrierSim {
         &self.sim
     }
 
+    /// The tool is the felling one, which points at trees, not at the ground.
+    pub fn fells(&self) -> bool {
+        self.tool == Tool::Fell
+    }
+
     /// Whether `Sim::order` would give the order, and then whether it would wait for a way in
     /// (no dwarf can reach it now, `DigError::refuses`), or why not: `Sim::check_order`'s answer,
     /// cheap enough for hover feedback every frame.
@@ -1282,6 +1303,11 @@ impl TerrierSim {
         shown_move(d, self.clock.alpha())
     }
 
+    /// See the field.
+    pub fn grounds(&self) -> &[i32] {
+        &self.grounds
+    }
+
     /// Changes whenever a block changes.
     pub fn world_version(&self) -> u64 {
         self.world_version
@@ -1300,6 +1326,10 @@ impl TerrierSim {
 
     fn reset_view_state(&mut self) {
         self.clock = FixedClock::default();
+        let (world, size) = (self.sim.world(), self.sim.world().size());
+        self.grounds = (0..size.z)
+            .flat_map(|z| (0..size.x).map(move |x| slice::roof(world, x, z).unwrap_or(0)))
+            .collect();
         self.facing = vec![Vector3::new(0.0, 0.0, 1.0); self.sim.dwarves().len()];
         self.dig_check.invalidate();
         self.ramp_choice = None;
@@ -1605,7 +1635,7 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
                 let kind = hit::struck_kind(world, &report.changed_blocks, target);
                 (
                     format!("{kind:?}"),
-                    block_color(kind, false),
+                    wall_color(kind),
                     block_color(kind, true),
                 )
             };
@@ -1703,6 +1733,32 @@ fn new_sim(seed: i64, size: Pos, count: usize, needs: bool, caverns: bool) -> Si
         sim.set_needs(false);
     }
     sim
+}
+
+/// The blocks among `targets` something stands on, by why each was refused.
+fn blocked_among(
+    targets: &[Pos],
+    refused: impl Iterator<Item = Option<DigError>>,
+) -> Vec<(Pos, Obstacle)> {
+    (targets.iter().zip(refused))
+        .filter_map(|(&p, e)| Some((p, Obstacle::of(e?)?)))
+        .collect()
+}
+
+fn obstacles(blocked: &[(Pos, Obstacle)]) -> Vec<Obstacle> {
+    blocked.iter().map(|&(_, o)| o).collect()
+}
+
+/// For GDScript: `{block: Vector3i, what: String}` each.
+fn blocked_marks(blocked: &[(Pos, Obstacle)]) -> Array<VarDictionary> {
+    (blocked.iter())
+        .map(|&(p, o)| {
+            dict(&[
+                ("block", to_v3i(p).to_variant()),
+                ("what", o.name().to_variant()),
+            ])
+        })
+        .collect()
 }
 
 #[cfg(test)]

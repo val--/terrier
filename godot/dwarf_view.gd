@@ -72,6 +72,11 @@ const FEET_FADE := 8.0
 ## How fast the drawn offset aside follows the sim's (TerrierSim.dwarf_offsets), per second: the
 ## offset eases in and out with the distance between the dwarves, this smooths a turn.
 const SIDE_EASE := 10.0
+## How far under the low blocks' tops the pickaxe stops being drawn (`_keep_under_cut`): what it rises in a
+## frame.
+const CUT_ROOM := 0.2
+## How fast he darkens or lightens, per second (`_darken`).
+const FADE_EASE := 8.0
 ## What a hauler carries (TerrierSim.dwarf_carrying) -> his carry clip (carry_pose.gd), the bones
 ## that take it (and all under them) and the zero-weight bone in his hands the item hangs on
 ## (`hold_point`); all from build_dwarf.py. Both on the right shoulder, held by the right fist.
@@ -92,6 +97,13 @@ const LEAN_EASE := 1.0
 
 ## The TerrierSim, set by main.gd before this node enters the tree.
 var sim: TerrierSim
+## The terrain, for the heights it is drawn at (a low level's slopes, TerrierView.drawn_height); set as `sim`.
+var world: TerrierView
+## His feet's height in the world, whatever height he is drawn at (`follow_sim`).
+var real_y := 0.0
+## The depth fade of the ground he is on (TerrierView.figure_fade_at), over his meshes and what he carries
+## (main.gd), never his ring, which keeps him easy to find; null without a fade.
+var overlay: StandardMaterial3D = null
 ## Which sim dwarf this shows.
 var index := 0
 ## His own colour (the map's, TerrierSlice.dwarf_color), set by main.gd before this node enters the
@@ -138,6 +150,14 @@ var _ladder := Vector3.ZERO
 ## hide bits of him all the way, show him as a faint flat fill, not the hatching.
 var _meshes: Array[MeshInstance3D] = []
 var _quiet := 0.0
+## The height of his feet as last given to the see-through pass (`_give_feet`).
+var _feet_y := NAN
+## What he carries (main.gd), seen through terrain by his feet too.
+var carried: Array[MeshInstance3D] = []
+var _fade_material := fade_overlay()
+var _fade := Color.WHITE
+## The cut he was last drawn in ([level mode, level]): in another, his fade changes at once.
+var _fade_cut := []
 ## How far he lies down, 0 (standing) to 1 (asleep on his side), and his "z".
 var _lie := 0.0
 var _z: Label3D
@@ -243,7 +263,8 @@ func _add_model(model: Node3D) -> void:
 		_holds[kind] = hold
 	_feet = preload("res://foot_placement.gd").new()
 	_feet.name = "FootPlacement"
-	_feet.ground = sim.ground_height
+	_feet.ground = func(x: float, z: float, near: float) -> float:
+		return world.drawn_height(sim.ground_height(x, z, world.real_height(near)))
 	skeleton.add_child(_feet)
 
 	# The walk clip is in place: played at the rate where its planted foot moves back exactly as
@@ -278,6 +299,50 @@ func _add_marker() -> void:
 	_marker = marker
 
 
+## A material_overlay darkening what is drawn under it by its colour.
+static func fade_overlay() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+	m.disable_receive_shadows = true
+	return m
+
+
+## Swung over his head under a block drawn low (TerrierView.set_low_walls), the pickaxe would stick out of
+## its top: it is not drawn that long. (Its layers, as `visible` says whether he holds it.)
+func _keep_under_cut() -> void:
+	var drawn := true
+	if world.low_walls() and world.is_under_cut(Vector3(position.x, real_y + 0.01, position.z)):
+		var top: float = (_pickaxe.global_transform * (_pickaxe as MeshInstance3D).get_aabb()).end.y
+		drawn = top < world.cut_height() - CUT_ROOM
+	(_pickaxe as MeshInstance3D).layers = 1 if drawn else 0
+
+
+## The see-through pass hides all of him, his pickaxe and his load by where his feet are (xray.gdshader).
+func _give_feet() -> void:
+	if absf(position.y - _feet_y) < 0.02:
+		return
+	_feet_y = position.y
+	for mesh in _meshes + carried:
+		mesh.set_instance_shader_parameter("feet", _feet_y)
+
+
+## As dark as the ground he is on, eased as he walks from open ground to dug.
+func _darken(delta: float) -> void:
+	var goal := world.figure_fade_at(Vector3(position.x, real_y, position.z))
+	var cut := [world.level_mode(), sim.view_level()]
+	var at_once := cut != _fade_cut or goal.is_equal_approx(_fade)
+	_fade_cut = cut
+	var fade := goal if at_once else _fade.lerp(goal, 1.0 - exp(-FADE_EASE * delta))
+	if fade == _fade:
+		return
+	_fade = fade
+	_fade_material.albedo_color = fade.linear_to_srgb()
+	overlay = null if fade == Color.WHITE else _fade_material
+	for mesh in _meshes:
+		mesh.material_overlay = overlay
+
+
 ## Places the dwarf where the sim shows it this frame, `side` aside (TerrierSim.dwarf_offsets),
 ## and picks its clip: call once per frame, `delta` game seconds after the last, before this
 ## node's own _process.
@@ -301,6 +366,11 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		position = _move.from + along * r.x + Vector3.UP * r.y + _side
 	else:
 		position = sim.dwarf_position(index) + _side + _ladder
+	# On a low level's slope, as low as it; on a ladder, which stands whole, where he is.
+	real_y = position.y
+	position.y = lerpf(world.drawn_height(position.y), position.y, quiet)
+	_darken(delta)
+	_give_feet()
 	var activity: String = kind if climbing else sim.dwarf_activity(index)
 	if activity == "walking" and kind in RAMPS:
 		activity = kind
@@ -366,9 +436,11 @@ func _place_marker(climbing: bool) -> void:
 	var ground := position
 	if climbing:
 		var past_edge := _climb_root(_move.kind, _move.progress).x >= 0.5
-		ground.y = (_move.to as Vector3).y if past_edge else (_move.from as Vector3).y
+		ground.y = world.drawn_height((_move.to as Vector3).y if past_edge else (_move.from as Vector3).y)
 	elif _move.kind in LADDERS:
 		ground.y = roundf(ground.y)  # the foot's floor, or the top's way out: where he steps off
+	if normal != Vector3.UP:  # a slope: as much gentler as it is drawn low
+		normal = Vector3(normal.x, normal.y / maxf((world.drawn_height(real_y + 0.01) - world.drawn_height(real_y)) * 100.0, 0.1), normal.z).normalized()
 	var size := 1.0 - clampf(_ladder.length() / (LADDER_REACH * RING_OFF), 0.0, 1.0)
 	_marker.visible = size > 0.05
 	_marker.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, normal)).scaled(Vector3.ONE * maxf(size, 0.05)),
@@ -492,3 +564,5 @@ func _process(delta: float) -> void:
 		_pickaxe_hide_in -= delta
 		if _pickaxe_hide_in < 0.0 and _activity != "digging":
 			_pickaxe.visible = false
+	if _pickaxe.visible:
+		_keep_under_cut()

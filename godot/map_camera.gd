@@ -1,7 +1,8 @@
 extends Camera2D
 ## 2D map camera: WASD by position (ZQSD on AZERTY) / arrows or middle / right drag pan,
 ## wheel zooms.
-## Disabled (no input, no processing) while the 3D view is shown.
+## Of the map full screen (Tab: main.gd set_view_2d), disabled while the 3D view shows: the mini-map has
+## its own (minimap.gd).
 
 const ZOOM_MIN := 0.6
 const ZOOM_MAX := 10.0
@@ -17,20 +18,8 @@ func _process(delta: float) -> void:
 	position += move * PAN_SPEED * GameSpeed.real(delta) / zoom.x
 
 
-## Screen pixels from the window's centre to the centre of the map's part of the screen (main.gd
-## _map_rect: the left half in the map-first layout's split); the camera's position is shown
-## there, at any zoom.
-var view_shift := Vector2.ZERO
-
-
 func set_zoom_level(z: float) -> void:
 	zoom = Vector2.ONE * clampf(z, ZOOM_MIN, ZOOM_MAX)
-	offset = -view_shift / zoom
-
-
-func set_view_shift(shift: Vector2) -> void:
-	view_shift = shift
-	offset = -view_shift / zoom
 
 
 ## One wheel notch per step: positive zooms in.

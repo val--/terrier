@@ -88,6 +88,87 @@ fn a_task_is_reserved_by_one_dwarf_the_nearest() {
     );
 }
 
+/// `rock_world(2)` with a hill one block high from x = 4 on, and a gallery of three cells into it,
+/// along z = 8.
+fn hill_with_a_gallery() -> World {
+    let mut w = rock_world(2);
+    for z in 0..16 {
+        for x in 4..16 {
+            if z != 8 || x > 6 {
+                w.set(Pos::new(x, 3, z), BlockKind::Dirt);
+            }
+        }
+    }
+    w
+}
+
+/// Runs the tasks to their end and gives the height of every digger's feet at each of his ticks.
+fn digging_heights(sim: &mut Sim) -> BTreeSet<i32> {
+    let mut heights = BTreeSet::new();
+    for _ in 0..3000 {
+        if sim.tasks().is_empty() {
+            return heights;
+        }
+        sim.tick();
+        heights.extend(
+            (sim.dwarves().iter())
+                .filter(|d| d.activity() == Activity::Digging)
+                .map(|d| d.pos.y),
+        );
+    }
+    panic!("tasks not done: {:?}", sim.tasks());
+}
+
+/// Even from the grass over it, a gallery is dug on from inside.
+#[test]
+fn a_block_is_dug_from_its_own_level_rather_than_from_above() {
+    let on_top = Pos::new(8, 4, 8);
+    for (routes, height) in [(true, 3), (false, 4)] {
+        let mut sim = Sim::with_world(1, hill_with_a_gallery(), &[on_top]);
+        sim.set_free_time(false);
+        sim.set_route_preference(routes);
+        sim.order_dig(Pos::new(7, 3, 8)).unwrap();
+        assert_eq!(digging_heights(&mut sim), BTreeSet::from([height]));
+    }
+}
+
+/// An area is dug from its open side inwards, by one dwarf or more, whoever stands nearer its middle.
+#[test]
+fn an_area_is_dug_from_its_open_side_not_through_its_roof() {
+    let spawns = [Pos::new(9, 4, 8), Pos::new(9, 4, 9), Pos::new(9, 4, 7)];
+    for n in 1..=3 {
+        let mut sim = Sim::with_world(1, hill_with_a_gallery(), &spawns[..n]);
+        sim.set_free_time(false);
+        for x in 7..=11 {
+            sim.order_dig(Pos::new(x, 3, 8)).unwrap();
+        }
+        assert_eq!(
+            digging_heights(&mut sim),
+            BTreeSet::from([3]),
+            "{n} dwarves"
+        );
+    }
+}
+
+/// With no side open, the first block is dug from above, and the others from the hole.
+#[test]
+fn a_closed_area_is_opened_from_above_once() {
+    let mut sim = Sim::with_world(1, hill_with_a_gallery(), &[Pos::new(12, 4, 12)]);
+    sim.set_free_time(false);
+    for x in 10..=12 {
+        sim.order_dig(Pos::new(x, 3, 12)).unwrap();
+    }
+    let mut from_above = 0;
+    for _ in 0..3000 {
+        let done = (sim.tick().events.iter())
+            .filter(|e| matches!(e, Event::OrderCompleted { .. }))
+            .count();
+        from_above += usize::from(done > 0 && sim.dwarves()[0].pos.y == 4);
+    }
+    assert!(sim.tasks().is_empty());
+    assert_eq!(from_above, 1);
+}
+
 #[test]
 fn priority_comes_before_proximity() {
     let mut sim = Sim::with_world(1, rock_world(2), &[Pos::new(2, 3, 2)]);
@@ -540,25 +621,28 @@ fn with_free_time_and_route_preference_off_outcomes_match_the_recorded_ones() {
 /// to reveal what is around it, for the cavern found earlier (see above). The last four
 /// re-recorded when one stopped dwarf per cell came (see above); the first two are unchanged. A
 /// deliberate change to work or routes updates them. Each is recorded with two paces off
-/// (`set_fast_walk`: the values above still come out) and on (the game's setting, recorded when
-/// two paces came).
+/// (`set_fast_walk`) and on (the game's setting, recorded when
+/// two paces came). Re-recorded when blocks
+/// began to be dug from their own level rather than from above (`Sim::assign`, 25 Dec 2026): with route
+/// preference off that rule is off too, and the values of the test above still come out. Re-recorded
+/// again when climbs became a last resort (`CLIMB_PENALTY`), with the same check.
 #[test]
 fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
     let one_pace: [u64; 6] = [
-        0x99e3_04d3_997a_6889,
-        0x1675_7601_3083_bcc0,
-        0xc7e6_c0c6_0659_364f,
-        0x2bfb_1f37_1773_a85f,
-        0x6159_4c29_486b_2694,
-        0x70a9_72db_1ced_e37c,
+        0x4e9f_1c27_eda5_b4fa,
+        0x91d1_5718_492e_fcf8,
+        0x4eef_c194_4e78_71c6,
+        0x8759_4bda_eda4_a493,
+        0x0d29_4aa9_f23b_ee29,
+        0xaf67_4cb7_d2a0_b460,
     ];
     let two_paces: [u64; 6] = [
-        0x3733_000a_9f6e_d194,
-        0xc023_be6b_94a3_c2fe,
-        0x0bc1_74fc_23bb_edea,
-        0x5bf9_f1b6_578f_8927,
-        0x2fca_88f7_6cc9_32c0,
-        0x7aad_931b_857b_bf6f,
+        0xe7ee_f45c_70b0_e9a2,
+        0x7df0_1cc3_22b6_902a,
+        0xfd8e_1a1d_ab46_4019,
+        0xd941_40a6_fc82_6b4d,
+        0x99ec_0918_b6e6_2819,
+        0x9dc6_5574_2f76_42f2,
     ];
     for (fast, recorded) in [(false, one_pace), (true, two_paces)] {
         let got: Vec<u64> = SCRIPTED
@@ -590,7 +674,7 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
 /// updates the hashes. `recorded` hashes the save as format 6 wrote it
 /// (`as_format_6`), `with_items` the whole save. Both with two paces off (`set_fast_walk`: these
 /// values still come out); `two_paces` records the same with them on (the game's setting), when
-/// two paces came.
+/// two paces came. Re-recorded, as the values above, for blocks dug from their own level, then for climbs as a last resort (`CLIMB_PENALTY`).
 #[test]
 fn assignment_outcomes_match_the_recorded_ones() {
     let games = |fast: bool| -> Vec<(u64, String)> {
@@ -608,12 +692,12 @@ fn assignment_outcomes_match_the_recorded_ones() {
     let as_6 = hashes(&one_pace, as_format_6);
     let got = hashes(&one_pace, as_format_7);
     let recorded: [u64; 6] = [
-        0xdabe_3ee3_0781_f31d,
-        0xdb82_8cec_7a62_20c6,
-        0xde37_0639_882a_7868,
-        0xceaf_186b_dca2_a02a,
-        0x54c4_4e14_27de_e5fc,
-        0x490a_babe_8cc5_9a87,
+        0x452b_8212_f921_ffc0,
+        0x066b_6f4d_be97_adba,
+        0xdfb6_1782_7f72_2b02,
+        0xda15_af11_675c_b7ac,
+        0x47cb_f261_eb59_627e,
+        0x014a_1b58_77e7_227b,
     ];
     assert_eq!(as_6, recorded, "{as_6:#x?}");
     // The same games with the items in the save (format 7), recorded when digging rock began to
@@ -624,21 +708,21 @@ fn assignment_outcomes_match_the_recorded_ones() {
     // so felling changed nothing in a game without it. Re-recorded only with the values above,
     // for free-time walks going round blocks a task changes (I4).
     let with_items: [u64; 6] = [
-        0xbb28_abb5_5cdb_3daa,
-        0xeb89_59a7_84c9_dd93,
-        0x440b_a9a9_5401_f923,
-        0xd2a9_c39a_98fe_7af1,
-        0x4946_d3f9_0dc7_4445,
-        0xc41a_2ef1_34ee_f4cc,
+        0x970b_a3bd_6e06_ccd3,
+        0x9308_5f0d_6f8c_d9dd,
+        0x553a_c440_9252_310d,
+        0xb212_7555_143d_3a3f,
+        0x46b7_9d07_39d2_5343,
+        0xc9fb_b40f_242b_8716,
     ];
     assert_eq!(got, with_items, "{got:#x?}");
     let two_paces: [u64; 6] = [
-        0x31eb_da6b_ea33_5695,
-        0xb691_9249_7928_deac,
-        0xe64c_6ebe_ddad_a4bd,
-        0x06c2_5a6d_d0ff_dcb6,
-        0x8577_e1a5_4cd4_288c,
-        0x442b_32e4_6d8c_7bca,
+        0xcec0_9e3c_5f0d_7301,
+        0x67e2_bf54_2fa7_ef87,
+        0xfec6_2c18_fe09_79b1,
+        0x0e06_3dc0_98c3_f294,
+        0xe5e4_6a9b_14be_4b96,
+        0x3aae_8eb7_77b6_7623,
     ];
     let got = hashes(&games(true), as_format_7);
     assert_eq!(got, two_paces, "{got:#x?}");
@@ -655,24 +739,25 @@ fn assignment_outcomes_match_the_recorded_ones() {
 /// going round blocks a task changes (see above). A deliberate change to what dwarves do, or to the
 /// starting food, updates them. Each with two paces off (`set_fast_walk`: the values above still
 /// come out) and on (the game's setting, recorded when two paces came; nobody is tired in 500
-/// ticks, so the events are again those of the game with needs off).
+/// ticks, so the events are again those of the game with needs off). Re-recorded, as the values
+/// above, for blocks dug from their own level, then for climbs as a last resort (`CLIMB_PENALTY`).
 #[test]
 fn with_needs_on_outcomes_match_the_recorded_ones() {
     let one_pace: [u64; 6] = [
-        0xd117_8410_61da_41bd,
-        0x7338_a0c7_d7c2_d9f4,
-        0x4592_cf5c_6ebc_1bb3,
-        0x21c8_9288_392f_d871,
-        0x5d96_e918_39f8_0887,
-        0x03b6_5700_6264_530b,
+        0x0fc6_02c2_be83_924e,
+        0x3594_f651_5b14_7016,
+        0x56d4_461e_48d1_2667,
+        0xa840_0b34_9051_bc9a,
+        0x3c3f_80c4_5e74_76cb,
+        0xcc75_def9_89c5_4693,
     ];
     let two_paces: [u64; 6] = [
-        0x728b_f69f_b8ab_8196,
-        0x1eac_b055_1aab_413d,
-        0x03d8_ad4f_d457_1def,
-        0xfa17_cd49_33c7_d256,
-        0x0998_c8d4_7918_ac6a,
-        0xdb8a_c033_633c_649a,
+        0x0221_0bd3_7c29_f8fc,
+        0x9f2c_8d78_7a23_265c,
+        0x8730_19e6_9ba3_42c3,
+        0xd9bb_39dd_cc8d_6b28,
+        0x3395_62ea_7500_4157,
+        0x142d_b563_71d0_0bfb,
     ];
     for (fast, recorded) in [(false, one_pace), (true, two_paces)] {
         let mut got = Vec::new();

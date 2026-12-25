@@ -44,7 +44,7 @@ extends RefCounted
 ## pixels of a `#` cell on the fort's level).
 
 const ShotKit := preload("res://shots/kit.gd")
-const MapFirst := preload("res://shots/map_first.gd")
+const Layout := preload("res://shots/layout.gd")
 const FortShots := preload("res://shots/fort.gd")
 ## The meadow's level by the cliff, and the fort's, three levels under it.
 const SURFACE := 7
@@ -93,7 +93,7 @@ const UNDER_LIFT := 0.03
 
 var kit: ShotKit
 var main: Node3D
-var map_first: MapFirst
+var layout: Layout
 ## What the unknown's black is told apart from (`_unknown_apart`): the dug floor's colour with
 ## caverns, the solid ground's fills without, by name.
 var beside_unknown := {}
@@ -102,7 +102,7 @@ var beside_unknown := {}
 func _init(shot_kit: ShotKit) -> void:
 	kit = shot_kit
 	main = kit.main
-	map_first = MapFirst.new(shot_kit)
+	layout = Layout.new(shot_kit)
 
 
 func run() -> bool:
@@ -119,16 +119,16 @@ func run() -> bool:
 		return kit.fail("underground shots: K does not show the legend")
 	if "unknown" in rows or not FILL_ROW in rows:
 		return kit.fail("underground shots: without caverns the legend lists %s" % [rows])
-	var shown: bool = await map_first._shot("72g_underground_legend")
+	var shown: bool = await layout.hud_shot("72g_underground_legend")
 	main.sim.set_view_level(SURFACE)
 	main._on_level_changed()
 	await kit.real_seconds(0.5)
-	shown = shown and await map_first._shot("72h_underground_surface_legend")
+	shown = shown and await layout.hud_shot("72h_underground_surface_legend")
 	kit.key(KEY_K)
 	await kit.real_seconds(0.3)
 	if not (shown and await _hints()):
 		return false
-	main.map_camera.set_zoom_level(MapFirst.DEFAULT_MAP_ZOOM)
+	main.map_camera.set_zoom_level(Layout.DEFAULT_MAP_ZOOM)
 	Engine.time_scale = 1.0
 	return true
 
@@ -153,15 +153,13 @@ func _mode(caverns: bool, tag: String) -> bool:
 	if main.sim.knows_all() == caverns:
 		return kit.fail("underground shots: with caverns %s, the colony knows all: %s" % [caverns, main.sim.knows_all()])
 	# The default screen, as a game opens.
-	main.map_first = true
 	main.legend_on = false
 	main.set_view_2d(true)
-	main.set_inset(main.INSET_SPLIT)
 	await _park_mouse()
 	var shots := [
-		[LEVEL, MapFirst.DEFAULT_MAP_ZOOM, "72a_underground_level" if caverns else "72b_underground_level"],
+		[LEVEL, Layout.DEFAULT_MAP_ZOOM, "72a_underground_level" if caverns else "72b_underground_level"],
 		[LEVEL, ZOOM_OUT, "72c_underground_zoomed_out" if caverns else "72d_underground_zoomed_out"],
-		[SURFACE, MapFirst.DEFAULT_MAP_ZOOM, "72e_underground_surface" if caverns else "72f_underground_surface"],
+		[SURFACE, Layout.DEFAULT_MAP_ZOOM, "72e_underground_surface" if caverns else "72f_underground_surface"],
 	]
 	for s in shots:
 		main.sim.set_view_level(s[0])
@@ -169,20 +167,20 @@ func _mode(caverns: bool, tag: String) -> bool:
 		main.map_camera.position = CENTRE * main.slice.cell_size()
 		main.map_camera.set_zoom_level(s[1])
 		await kit.real_seconds(1.0)
-		if not await map_first._shot(s[2]):
+		if not await layout.hud_shot(s[2]):
 			return false
 		var image := kit.node.get_viewport().get_texture().get_image()
 		var black := _black_pixels(image)
 		print("underground %s level %d zoom %.1f: %d black map pixels" % [s[2], s[0], s[1], black])
 		if not caverns and black > 0:
 			return kit.fail("underground shots: %s, %d black pixels on the map without caverns" % [s[2], black])
-		if caverns and s[1] == MapFirst.DEFAULT_MAP_ZOOM and black == 0:
+		if caverns and s[1] == Layout.DEFAULT_MAP_ZOOM and black == 0:
 			return kit.fail("underground shots: %s, no black pixel with caverns: the check sees nothing" % s[2])
-		if s[0] == LEVEL and s[1] == MapFirst.DEFAULT_MAP_ZOOM and not _contrast(image, caverns, s[2]):
+		if s[0] == LEVEL and s[1] == Layout.DEFAULT_MAP_ZOOM and not _contrast(image, caverns, s[2]):
 			return false
-		if s[0] == LEVEL and s[1] == MapFirst.DEFAULT_MAP_ZOOM and not caverns:
+		if s[0] == LEVEL and s[1] == Layout.DEFAULT_MAP_ZOOM and not caverns:
 			_fills()
-		if s[1] == MapFirst.DEFAULT_MAP_ZOOM and not _walls(caverns, s[2]):
+		if s[1] == Layout.DEFAULT_MAP_ZOOM and not _walls(caverns, s[2]):
 			return false
 		if not _edge(image, caverns, s[2]):
 			return false
@@ -230,7 +228,7 @@ func _black_pixels(image: Image) -> int:
 	var world: Vector3i = main.sim.world_size()
 	var a := kit.cell_on_screen(Vector3i.ZERO) - Vector2.ONE * _cell_px() / 2.0
 	var b := kit.cell_on_screen(Vector3i(world.x - 1, 0, world.z - 1)) + Vector2.ONE * _cell_px() / 2.0
-	var map: Rect2 = main._map_rect().intersection(Rect2(a, b - a))
+	var map: Rect2 = main.get_viewport().get_visible_rect().intersection(Rect2(a, b - a))
 	var black := 0
 	for y in range(ceili(map.position.y), floori(map.end.y)):
 		for x in range(ceili(map.position.x), floori(map.end.x)):
@@ -384,7 +382,7 @@ func _edge(image: Image, caverns: bool, name: String) -> bool:
 	var a := kit.cell_on_screen(Vector3i.ZERO) - Vector2.ONE * _cell_px() / 2.0
 	var b := kit.cell_on_screen(Vector3i(world.x - 1, 0, world.z - 1)) + Vector2.ONE * _cell_px() / 2.0
 	var inside := Rect2(a, b - a).grow(3.0)
-	var map: Rect2 = main._map_rect()
+	var map: Rect2 = main.get_viewport().get_visible_rect()
 	var lumas := PackedFloat32Array()
 	for y in range(ceili(map.position.y), floori(map.end.y), 2):
 		for x in range(ceili(map.position.x), floori(map.end.x), 2):
@@ -471,10 +469,10 @@ func _hint_shot(level: int, name: String) -> Image:
 	main.sim.set_view_level(level)
 	main._on_level_changed()
 	main.map_camera.position = HINT_CENTRE * main.slice.cell_size()
-	main.map_camera.set_zoom_level(MapFirst.DEFAULT_MAP_ZOOM)
+	main.map_camera.set_zoom_level(Layout.DEFAULT_MAP_ZOOM)
 	await _park_mouse()
 	await kit.real_seconds(0.6)
-	if not await map_first._shot(name):
+	if not await layout.hud_shot(name):
 		return null
 	return kit.node.get_viewport().get_texture().get_image()
 
