@@ -815,10 +815,16 @@ gets the wall the rule above gives it in the loaded world, the same on every loa
 Direction rule: a ramp's entrance is the side a dwarf walks onto it from, its high end for a ramp
 down (he comes from one level up), its low end for a ramp up. On a block, a ramp tool proposes,
 among the directions the sim accepts there (so the entrance is on a side some dwarf can reach),
-the one whose entrance is nearest a dwarf, ties going east, south, west, north
-(`tool::default_rise`). Where the cursor is within the cell plays no part, and the proposal stays
+the one that goes on from the ramps beside it, carved, natural or ordered: the next step of a
+staircase (in line, a level up or down, rising the same way), then a wider ramp (side by side,
+rising the same way; `tool::ramp_fit`); with none, the one whose entrance is nearest a dwarf, ties
+going east, south, west, north (`tool::default_rise`). A block at the foot of a ramp and of its
+level can take no ramp that joins it: there Ramp down proposes, and orders, the next step instead,
+one level down (`tool::ramp_choices`; the hover line adds "the next step down"). A ramp that joins
+none of those beside it is told before the click, at the bottom ("This ramp does not join the one
+beside it (R turns it)"; at the foot of a ramp only ordered yet, to wait until it is dug). Where the cursor is within the cell plays no part, and the proposal stays
 while the cursor stays on the block, even as dwarves walk (`TerrierSim::tool_order`). R turns it
-to the next accepted direction, a quarter turn clockwise or more, and says where the entrance is
+to the next choice (that step, then the accepted directions, clockwise) and says where the entrance is
 now ("No other way" when there is none). The click orders exactly what is shown.
 
 In the 3D view a ramp tool's hover shows the future ramp as it will be: the terrain around the block is meshed from a

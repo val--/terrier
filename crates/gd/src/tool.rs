@@ -8,11 +8,17 @@
 //! next click orders it (`ladder_levels`).
 //!
 //! Direction rule: a ramp tool proposes, among the directions the sim accepts on the block, the
-//! one whose entrance (the side a dwarf walks onto the ramp from: its high end for a ramp down,
-//! its low end for a ramp up) is nearest a dwarf; ties go in `TURN` order. The cursor's place
-//! within the cell plays no part. R turns to the next accepted direction (`next_rise`).
+//! one that goes on from the ramps beside it, carved, natural or ordered (`ramp_fit`: the next
+//! step of a staircase, then a wider ramp), else the one whose entrance (the side a dwarf walks
+//! onto the ramp from: its high end for a ramp down, its low end for a ramp up) is nearest a
+//! dwarf; ties go in `TURN` order. At the foot of a ramp, in a block of its level, no ramp could
+//! join it: the ramp down tool proposes the next step instead, one level down
+//! (`ramp_choices`). The cursor's place within the cell plays no part. R turns to the
+//! next choice.
 
-use terrier_sim::{Dir, OrderKind, Pos};
+use std::cmp::Reverse;
+
+use terrier_sim::{Dir, OrderKind, Pos, World};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tool {
@@ -178,10 +184,70 @@ pub const fn ladder_levels(armed: i32, shown: i32) -> (i32, bool) {
     ((shown - armed).abs(), shown > armed)
 }
 
+/// The height of a ramp's edge on its `side`, in blocks over its foot (`rise`: the way it rises):
+/// 0 its low end, 1 its high end, `None` along its slope.
+fn ramp_edge(rise: Dir, side: Dir) -> Option<i32> {
+    match side {
+        s if s == rise => Some(1),
+        s if s == rise.opposite() => Some(0),
+        _ => None,
+    }
+}
+
+/// How a ramp fits those beside it (`ramp_fit`), better ones greater.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RampFit {
+    /// A ramp beside it on its level, and no ramp a dwarf walks onto from it or back.
+    Apart,
+    /// No ramp beside it, or one it joins otherwise: foot to foot, top to top.
+    Plain,
+    /// Side by side with one rising the same way: a wider ramp.
+    Wider,
+    /// In line with one rising the same way, a level up or down: a staircase.
+    Stairs,
+}
+
+/// How a ramp on `target` rising towards `rise` fits the ramps beside it (`ramp_at`: the way the
+/// ramp in a block rises, if there is one), by the rule dwarves walk by (`path::moves`): edges at
+/// one height, or two slopes side by side rising the same way.
+pub fn ramp_fit(target: Pos, rise: Dir, ramp_at: impl Fn(Pos) -> Option<Dir>) -> RampFit {
+    let mut fit = None;
+    let mut apart = false;
+    for side in Dir::ALL {
+        for dy in [0, 1, -1] {
+            let Some(other) = ramp_at(side.step(target, dy)) else {
+                continue;
+            };
+            let joined = match (ramp_edge(rise, side), ramp_edge(other, side.opposite())) {
+                (Some(here), Some(there)) if here == dy + there && dy != 0 && other == rise => {
+                    Some(RampFit::Stairs)
+                }
+                (Some(here), Some(there)) if here == dy + there => Some(RampFit::Plain),
+                (None, None) if dy == 0 && other == rise => Some(RampFit::Wider),
+                _ => None,
+            };
+            apart |= joined.is_none() && dy == 0;
+            fit = fit.max(joined);
+        }
+    }
+    fit.unwrap_or(if apart {
+        RampFit::Apart
+    } else {
+        RampFit::Plain
+    })
+}
+
 /// The direction a ramp tool proposes on `target`: among `accepted` (the rises the sim accepts
-/// there), the one whose entrance is nearest one of `dwarves` (their cells), ties in `TURN`
-/// order. `None` when nothing is accepted or the tool carves no ramp.
-pub fn default_rise(tool: Tool, target: Pos, accepted: &[Dir], dwarves: &[Pos]) -> Option<Dir> {
+/// there), the one that fits the ramps beside it best (`ramp_fit`, `ramp_at` as there), then the
+/// one whose entrance is nearest one of `dwarves` (their cells), ties in `TURN` order. `None`
+/// when nothing is accepted or the tool carves no ramp.
+pub fn default_rise(
+    tool: Tool,
+    target: Pos,
+    accepted: &[Dir],
+    dwarves: &[Pos],
+    ramp_at: impl Fn(Pos) -> Option<Dir>,
+) -> Option<Dir> {
     TURN.into_iter()
         .filter(|d| accepted.contains(d))
         .filter_map(|d| {
@@ -194,25 +260,48 @@ pub fn default_rise(tool: Tool, target: Pos, accepted: &[Dir], dwarves: &[Pos]) 
                 })
                 .min()
                 .unwrap_or(0);
-            Some((near, d))
+            Some(((Reverse(ramp_fit(target, d, &ramp_at)), near), d))
         })
         // `min_by_key` keeps the first of equal keys: the tie goes in `TURN` order.
-        .min_by_key(|&(near, _)| near)
+        .min_by_key(|&(key, _)| key)
         .map(|(_, d)| d)
 }
 
-/// The accepted direction after `current` in `TURN` order, wrapping (`current` itself when it is
-/// the only one); `None` when nothing is accepted.
-pub fn next_rise(accepted: &[Dir], current: Dir) -> Option<Dir> {
-    let at = TURN.iter().position(|&d| d == current).unwrap_or(0);
-    (1..=4)
-        .map(|k| TURN[(at + k) % 4])
-        .find(|d| accepted.contains(d))
+/// A ramp a ramp tool can order: the block it goes in and the way it rises.
+pub type RampChoice = (Pos, Dir);
+
+/// What ramp tool `tool` can carve for a click on `block` of `world`, in the order R goes through
+/// (`next_choice`), `accepts` saying whether the sim takes an order. For a ramp down on a block at
+/// the foot of a ramp and of its level, first the next step of the staircase, one level down and
+/// rising the same way (a ramp in the block itself could not join that one: its high end would
+/// stand at the other's foot); then each direction accepted in the block, in `TURN` order.
+pub fn ramp_choices(
+    tool: Tool,
+    world: &World,
+    block: Pos,
+    mut accepts: impl FnMut(Pos, OrderKind) -> bool,
+) -> Vec<RampChoice> {
+    let foot = tool == Tool::RampDown && world.is_full(block);
+    let step = (TURN.into_iter())
+        .filter(|d| foot && world.ramp(d.step(block, 0)) == Some(*d))
+        .map(|d| (block.down(), d));
+    step.chain(TURN.map(|d| (block, d)))
+        .filter(|&(p, d)| tool.order(d).is_some_and(|kind| accepts(p, kind)))
+        .collect()
+}
+
+/// The choice after `now`, wrapping (`now` itself when it is the only one), the first when `now`
+/// is no longer one; `None` when there is none.
+pub fn next_choice(choices: &[RampChoice], now: RampChoice) -> Option<RampChoice> {
+    let next = (choices.iter().position(|&c| c == now)).map_or(0, |i| (i + 1) % choices.len());
+    choices.get(next).copied()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use terrier_sim::path::moves;
+    use terrier_sim::{BlockKind, MoveKind, Sim};
 
     #[test]
     fn the_order_rises_the_way_given() {
@@ -320,60 +409,140 @@ mod tests {
         // A dwarf on the floor west of a floor block: the ramp down rises west, towards him.
         let west = [Pos::new(4, 4, 5)];
         assert_eq!(
-            default_rise(Tool::RampDown, t, &all, &west),
+            default_rise(Tool::RampDown, t, &all, &west, |_| None),
             Some(Dir::MinusX)
         );
         // The same dwarf before a wall: the ramp up rises east, away from him.
         let west_up = [Pos::new(4, 3, 5)];
         assert_eq!(
-            default_rise(Tool::RampUp, t, &all, &west_up),
+            default_rise(Tool::RampUp, t, &all, &west_up, |_| None),
             Some(Dir::PlusX)
         );
         // The nearest of several dwarves wins, whichever comes first.
         let two = [Pos::new(20, 4, 5), Pos::new(5, 4, 3)];
         assert_eq!(
-            default_rise(Tool::RampDown, t, &all, &two),
+            default_rise(Tool::RampDown, t, &all, &two, |_| None),
             Some(Dir::MinusZ)
         );
         // Only accepted directions count, however near a dwarf is to another side.
         assert_eq!(
-            default_rise(Tool::RampDown, t, &[Dir::MinusZ, Dir::PlusZ], &west),
+            default_rise(Tool::RampDown, t, &[Dir::MinusZ, Dir::PlusZ], &west, |_| {
+                None
+            }),
             Some(Dir::PlusZ),
             "a tie (both entrances as far from him) goes in TURN order"
         );
         assert_eq!(
-            default_rise(Tool::RampDown, t, &[Dir::PlusX], &west),
+            default_rise(Tool::RampDown, t, &[Dir::PlusX], &west, |_| None),
             Some(Dir::PlusX)
         );
-        assert_eq!(default_rise(Tool::RampDown, t, &[], &west), None);
-        assert_eq!(default_rise(Tool::Dig, t, &all, &west), None);
+        assert_eq!(default_rise(Tool::RampDown, t, &[], &west, |_| None), None);
+        assert_eq!(default_rise(Tool::Dig, t, &all, &west, |_| None), None);
     }
 
     #[test]
     fn the_default_does_not_depend_on_the_order_accepted_comes_in() {
         let t = Pos::new(5, 3, 5);
         let far = [Pos::new(50, 4, 50)];
-        let a = default_rise(Tool::RampDown, t, &[Dir::MinusZ, Dir::PlusX], &far);
-        let b = default_rise(Tool::RampDown, t, &[Dir::PlusX, Dir::MinusZ], &far);
+        let a = default_rise(Tool::RampDown, t, &[Dir::MinusZ, Dir::PlusX], &far, |_| {
+            None
+        });
+        let b = default_rise(Tool::RampDown, t, &[Dir::PlusX, Dir::MinusZ], &far, |_| {
+            None
+        });
         assert_eq!(a, b);
     }
 
     #[test]
-    fn r_steps_through_the_accepted_directions_a_quarter_turn_at_a_time() {
-        let all = Dir::ALL;
-        assert_eq!(next_rise(&all, Dir::PlusX), Some(Dir::PlusZ));
-        assert_eq!(next_rise(&all, Dir::PlusZ), Some(Dir::MinusX));
-        assert_eq!(next_rise(&all, Dir::MinusX), Some(Dir::MinusZ));
-        assert_eq!(next_rise(&all, Dir::MinusZ), Some(Dir::PlusX));
-        let two = [Dir::MinusZ, Dir::PlusX];
-        assert_eq!(next_rise(&two, Dir::PlusX), Some(Dir::MinusZ));
-        assert_eq!(next_rise(&two, Dir::MinusZ), Some(Dir::PlusX));
-        assert_eq!(
-            next_rise(&two, Dir::PlusZ),
-            Some(Dir::MinusZ),
-            "from a refused one, the next accepted"
+    fn r_steps_through_the_choices_and_wraps() {
+        let t = Pos::new(5, 3, 5);
+        let two = [(t.down(), Dir::MinusX), (t, Dir::PlusZ)];
+        assert_eq!(next_choice(&two, two[0]), Some(two[1]));
+        assert_eq!(next_choice(&two, two[1]), Some(two[0]));
+        let gone = (t, Dir::PlusX);
+        assert_eq!(next_choice(&two, gone), Some(two[0]), "no longer a choice");
+        assert_eq!(next_choice(&two[..1], two[0]), Some(two[0]));
+        assert_eq!(next_choice(&[], gone), None);
+    }
+
+    /// Every fit agrees with where dwarves walk: a ramp apart from the one beside it is one no
+    /// dwarf walks onto from it, on a floor two ramps are carved in, all ways round.
+    #[test]
+    fn a_ramp_fits_another_when_dwarves_walk_between_them() {
+        let at = Pos::new(4, 3, 4);
+        for (side, dy) in Dir::ALL.into_iter().flat_map(|s| [(s, 0), (s, 1), (s, -1)]) {
+            for (rise, other) in Dir::ALL.into_iter().flat_map(|a| Dir::ALL.map(|b| (a, b))) {
+                let beside = side.step(at, dy);
+                let mut w = World::new(Pos::new(9, 8, 9));
+                for y in 0..=beside.y.min(at.y) - 1 {
+                    for (x, z) in (0..9).flat_map(|x| (0..9).map(move |z| (x, z))) {
+                        w.set(Pos::new(x, y, z), BlockKind::Rock);
+                    }
+                }
+                for (p, d) in [(at, rise), (beside, other)] {
+                    w.set(p.down(), BlockKind::Rock);
+                    w.set_ramp(p, BlockKind::Rock, d);
+                }
+                let fit = ramp_fit(at, rise, |p| w.ramp(p).filter(|_| p != at));
+                let walks = moves(&w, at).any(|(q, _)| q == beside);
+                let what = format!("{rise:?} by {other:?} on {side:?}, {dy}: {fit:?}");
+                if dy == 0 {
+                    assert_eq!(fit != RampFit::Apart, walks, "{what}");
+                }
+                assert!(walks || fit <= RampFit::Plain, "{what}");
+                if fit == RampFit::Stairs {
+                    assert!(rise == other && dy != 0, "{what}");
+                }
+            }
+        }
+    }
+
+    /// The player's case: a ramp down, then a click on the block at its foot, a dwarf on the
+    /// other side. The next step goes one level down the same way, and once dug the dwarf walks
+    /// the staircase; beside the ramp, a second one rises as it does, wherever the dwarf is.
+    #[test]
+    fn a_ramp_down_goes_on_from_the_ramp_beside_it() {
+        let mut w = World::new(Pos::new(16, 10, 16));
+        for (x, y, z) in
+            (0..16).flat_map(|x| (0..6).flat_map(move |y| (0..16).map(move |z| (x, y, z))))
+        {
+            w.set(Pos::new(x, y, z), BlockKind::Rock);
+        }
+        let first = Pos::new(6, 5, 8);
+        w.set_ramp(first, BlockKind::Rock, Dir::MinusX);
+        let start = Pos::new(9, 6, 11);
+        let mut sim = Sim::with_world(1, w, &[start]);
+        let tool = Tool::RampDown;
+        let dwarves = [start];
+        let choices = |sim: &Sim, b: Pos| {
+            ramp_choices(tool, sim.world(), b, |p, k| sim.check_order(p, k).is_ok())
+        };
+        let foot = Dir::PlusX.step(first, 0);
+        let step = (foot.down(), Dir::MinusX);
+        let got = choices(&sim, foot);
+        assert_eq!(got[0], step);
+        assert!(
+            got.len() > 1 && got[1..].iter().all(|c| c.0 == foot),
+            "{got:?}"
         );
-        assert_eq!(next_rise(&[Dir::PlusZ], Dir::PlusZ), Some(Dir::PlusZ));
-        assert_eq!(next_rise(&[], Dir::PlusZ), None);
+
+        let wide = Dir::PlusZ.step(first, 0);
+        let accepted: Vec<Dir> = choices(&sim, wide).iter().map(|c| c.1).collect();
+        assert_eq!(accepted.len(), 3, "all but off the first ramp's side");
+        let ramp_at = |p| sim.world().ramp(p);
+        let rise = |ramps: bool| {
+            default_rise(tool, wide, &accepted, &dwarves, |p| {
+                ramp_at(p).filter(|_| ramps)
+            })
+        };
+        assert_eq!(rise(true), Some(Dir::MinusX), "as the ramp beside it");
+        assert_ne!(rise(false), Some(Dir::MinusX), "the dwarf is not there");
+
+        sim.order(step.0, OrderKind::RampDown(step.1)).unwrap();
+        for _ in 0..600 {
+            sim.tick();
+        }
+        assert_eq!(sim.world().ramp(step.0), Some(Dir::MinusX));
+        assert!(moves(sim.world(), first).any(|(q, k)| q == step.0 && k == MoveKind::RampDown));
     }
 }

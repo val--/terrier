@@ -14,7 +14,9 @@ extends RefCounted
 ## its foot, watched from the level above (nothing of the dwarves shows, no shake: `_from_the_level_above`), whose cells the pointer finds through their openings at each angle (75*_corridor; its floor in
 ## sight: none at 35°, some at 45°, half at 60°, all from above), the ladder's sign in sight
 ## at each angle on its foot's level, a middle one and its mouth's (76a to 76l), and a room drawn off it (74h), and L refuses orders on the whole world (74i). Fails unless each gives
-## the orders it should, and only those.
+## the orders it should, and only those. Last, ramps next to a carved one, with the dwarves wherever
+## they are: beside it the same way up (74l), at its foot the next step, one level down (74m), ordered
+## by the click and dug (74n), and one turned to join nothing told before the click (74o).
 
 const ShotKit := preload("res://shots/kit.gd")
 const Layout := preload("res://shots/layout.gd")
@@ -74,7 +76,8 @@ func run() -> bool:
 	if not await _low_walls(false) or not await _next_angle():
 		return false
 	return await _digs() and await _ramp() and await _stockpile() and await _fell() \
-		and await _rock() and await _ladder_and_room() and await _whole_world()
+		and await _rock() and await _ladder_and_room() and await _whole_world() \
+		and await _staircase()
 
 
 ## The camera on `at`, `size` metres tall, with no glide under way.
@@ -264,6 +267,66 @@ func _ramp() -> bool:
 	if marks.size() != 1 or marks[0].block != _map(cell).block or marks[0].rise != turned:
 		return kit.fail("3D tools: the ramp ordered is %s, not on %s rising %s" % [marks, cell, turned])
 	return await _clear()
+
+
+## A ramp, one beside it and the next step of the staircase, seen from the ramp's own level.
+func _staircase() -> bool:
+	main.set_level_cut(true)
+	main.sim.set_view_level(LEVEL)
+	main._on_level_changed()
+	await kit.frames(3)
+	if not await kit.pick_tool("ramp_down"):
+		return false
+	var flat := func(h): return h.hit and h.depth == 1 and h.dig_error.is_empty() \
+			and h.ramp == Vector3i.ZERO and not h.waits and h.ramp_note.is_empty()
+	var cell := _find(Vector2i(5, 5), flat) + Vector2i(2, 2)
+	await _frame(Vector3(cell.x, LEVEL, cell.y), 10.0)
+	await _click(cell)
+	if not await _dug("the first ramp"):
+		return false
+	var first: Vector3i = _map(cell).block
+	var rise: Vector3i = main.sim.ramp_at(first)
+	main.sim.set_view_level(first.y)
+	main._on_level_changed()
+	var beside := cell + Vector2i(rise.z, rise.x)
+	kit.hover(_at(beside))
+	await kit.frames(3)
+	if main.hover.order_rise != rise or main.hover.order_block != main.hover.block:
+		return kit.fail("3D tools: beside a ramp rising %s, one rising %s" % [rise, main.hover.order_rise])
+	await buttons.hud_shot("74l_ramp_beside_3d")
+	kit.key(KEY_R)
+	await kit.frames(3)
+	if main.hover.ramp_note.is_empty() or main.message.text != main.hover.ramp_note:
+		return kit.fail("3D tools: a ramp that joins nothing is not told ('%s')" % main.message.text)
+	await buttons.hud_shot("74o_ramp_apart_3d")
+	var foot := cell - Vector2i(rise.x, rise.z)
+	kit.hover(_at(foot))
+	await kit.frames(3)
+	var next: Vector3i = first - rise + Vector3i.DOWN
+	if main.hover.order_block != next or main.hover.order_rise != rise:
+		return kit.fail("3D tools: at a ramp's foot, a ramp in %s rising %s, not in %s" % [
+			main.hover.order_block, main.hover.order_rise, next])
+	if not main.message.text.is_empty():
+		return kit.fail("3D tools: still told '%s' on a ramp that joins" % main.message.text)
+	await buttons.hud_shot("74m_ramp_next_step_3d")
+	await _click(foot)
+	if not await _dug("the next step"):
+		return false
+	if main.sim.ramp_at(next) != rise:
+		return kit.fail("3D tools: the next step is not dug")
+	kit.hover(Vector2(24, 20))
+	await buttons.hud_shot("74n_staircase_3d")
+	return true
+
+
+## Game time run by hand until no order is left.
+func _dug(what: String) -> bool:
+	if main.sim.designated_blocks().is_empty():
+		return kit.fail("3D tools: %s is not ordered (%s)" % [what, main.message.text])
+	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), 60.0):
+		return kit.fail("3D tools: %s is not dug in a minute" % what)
+	await kit.frames(3)
+	return true
 
 
 ## Every order taken back (the cancel tool over the whole level).

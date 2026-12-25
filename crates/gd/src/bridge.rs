@@ -30,7 +30,9 @@ use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter, wall_color};
 use crate::save_file::{self, Header};
 use crate::slice;
 use crate::tiles::{Area, TileStamps};
-use crate::tool::{TURN, Tool, default_rise, ladder_levels, next_rise};
+use crate::tool::{
+    RampChoice, RampFit, Tool, default_rise, ladder_levels, next_choice, ramp_choices, ramp_fit,
+};
 use crate::{dict, dir_vector, floor_centre, ramp_vector, to_v3i};
 
 /// At most this many ticks per frame; a longer stall drops time instead of bursting.
@@ -69,10 +71,10 @@ pub struct TerrierSim {
     needs: bool,
     /// Hidden caverns in this game's world and every new one's (`set_caverns`); none by default.
     caverns: bool,
-    /// For the ramp tools: the block last asked about (`tool_order`), the tool, and the direction
-    /// proposed there. Kept while the cursor stays on that block and the sim accepts it, so the
+    /// For the ramp tools: the block last asked about (`tool_order`), the tool, and the ramp
+    /// proposed there (`ramp_choices`). Kept while the cursor stays on that block and the sim accepts it, so the
     /// preview does not turn under a still cursor as dwarves walk; R turns it (`turn_ramp`).
-    ramp_choice: Option<(Pos, Tool, Dir)>,
+    ramp_choice: Option<(Pos, Tool, RampChoice)>,
     base: Base<Node>,
 }
 
@@ -540,15 +542,14 @@ impl TerrierSim {
     /// changes, when there is no other one or the tool carves no ramp.
     #[func]
     fn turn_ramp(&mut self) -> bool {
-        let Some((block, tool, rise)) = self.ramp_choice else {
+        let Some((block, tool, now)) = self.ramp_choice else {
             return false;
         };
         if tool != self.tool {
             return false;
         }
-        let accepted = self.accepted_rises(block);
-        match next_rise(&accepted, rise) {
-            Some(next) if next != rise => {
+        match next_choice(&self.ramp_options(block), now) {
+            Some(next) if next != now => {
                 self.ramp_choice = Some((block, tool, next));
                 true
             }
@@ -1212,9 +1213,9 @@ impl TerrierSim {
     /// for a way in; the cancel tool can where the map shows an order), or why not. An order is checked
     /// by the sim (`check_order`); the stockpile tool on the cell on `block`, where a drag would
     /// start (`stockpile_check`). A ramp tool's direction is the one proposed there
-    /// (`tool::default_rise`: among those the sim accepts, the entrance nearest a dwarf), kept
+    /// (`ramp_options`, then `tool::default_rise`), kept
     /// while the cursor stays on the block (see `ramp_choice`). When the sim accepts none, the
-    /// default among all four, for the reason.
+    /// default among all four, for the reason. The block its order goes on is `ramp_target`.
     pub fn tool_order(&mut self, block: Pos) -> (Option<Dir>, Result<bool, String>) {
         let tool = self.tool;
         if tool == Tool::Cancel {
@@ -1258,24 +1259,82 @@ impl TerrierSim {
                 self.check_order(target, kind).map_err(|e| e.to_string()),
             );
         }
-        let accepted = self.accepted_rises(block);
+        let options = self.ramp_options(block);
         let kept = self
             .ramp_choice
-            .filter(|&(b, t, d)| {
-                b == block && t == tool && (accepted.contains(&d) || accepted.is_empty())
+            .filter(|&(b, t, o)| {
+                b == block && t == tool && (options.contains(&o) || options.is_empty())
             })
-            .map(|(_, _, d)| d);
-        let cells: Vec<Pos> = self.sim.dwarves().iter().map(|d| d.pos).collect();
-        let rise = kept
-            .or_else(|| default_rise(tool, block, &accepted, &cells))
-            .or_else(|| default_rise(tool, block, &Dir::ALL, &cells))
-            .expect("a ramp tool has an entrance on every side");
-        self.ramp_choice = Some((block, tool, rise));
+            .map(|(_, _, o)| o);
+        let choice = kept
+            .or_else(|| {
+                options
+                    .first()
+                    .copied()
+                    .filter(|&(target, _)| target != block)
+            })
+            .unwrap_or_else(|| {
+                let accepted: Vec<Dir> = options.iter().map(|&(_, d)| d).collect();
+                let cells: Vec<Pos> = self.sim.dwarves().iter().map(|d| d.pos).collect();
+                let ramps = self.ramps_and_ordered();
+                let ramp_at = |p| ramps(p).map(|(d, _)| d);
+                let rise = default_rise(tool, block, &accepted, &cells, ramp_at)
+                    .or_else(|| default_rise(tool, block, &Dir::ALL, &cells, ramp_at))
+                    .expect("a ramp tool has an entrance on every side");
+                (block, rise)
+            });
+        self.ramp_choice = Some((block, tool, choice));
+        let (target, rise) = choice;
         let kind = tool.order(rise).expect("a ramp tool gives an order");
         (
             Some(rise),
-            self.check_order(block, kind).map_err(|e| e.to_string()),
+            self.check_order(target, kind).map_err(|e| e.to_string()),
         )
+    }
+
+    /// The block the order proposed on `block` goes on (the last `tool_order`): `block` itself,
+    /// or for a ramp tool the next step of a staircase (`ramp_options`).
+    pub fn ramp_target(&self, block: Pos) -> Pos {
+        match self.ramp_choice {
+            Some((b, t, (target, _))) if b == block && t == self.tool => target,
+            _ => block,
+        }
+    }
+
+    /// What is worth saying of the ramp proposed on `block` (the last `tool_order`) before it is
+    /// ordered: that it joins none of the ramps beside it, or that the staircase it stands at the
+    /// foot of goes on once its last ramp is dug. "" when there is nothing.
+    pub fn ramp_note(&self, block: Pos) -> &'static str {
+        let Some((_, _, (target, rise))) =
+            (self.ramp_choice).filter(|&(b, t, _)| b == block && t == self.tool)
+        else {
+            return "";
+        };
+        let ramps = self.ramps_and_ordered();
+        if target != block || ramp_fit(target, rise, |p| ramps(p).map(|(d, _)| d)) != RampFit::Apart
+        {
+            return "";
+        }
+        let waiting = self.tool == Tool::RampDown
+            && Dir::ALL
+                .into_iter()
+                .any(|d| ramps(d.step(block, 0)) == Some((d, false)));
+        if waiting {
+            "To go on down, wait until the ramp beside it is dug"
+        } else {
+            "This ramp does not join the one beside it (R turns it)"
+        }
+    }
+
+    /// The way the ramp in a block rises and whether it is there (else a ramp ordered there).
+    fn ramps_and_ordered(&self) -> impl Fn(Pos) -> Option<(Dir, bool)> + '_ {
+        let ordered: BTreeMap<Pos, Dir> = (self.sim.designations())
+            .filter_map(|(p, rise)| Some((p, rise?)))
+            .collect();
+        move |p| {
+            let there = self.sim.world().ramp(p).map(|d| (d, true));
+            there.or_else(|| ordered.get(&p).map(|&d| (d, false)))
+        }
     }
 
     /// The stockpile tool on `cell`: a drag from there takes stockpile cells out when it is one,
@@ -1287,15 +1346,15 @@ impl TerrierSim {
         self.sim.check_stockpile(cell)
     }
 
-    /// The directions the sim accepts the current ramp tool's order on `block` in.
-    fn accepted_rises(&mut self, block: Pos) -> Vec<Dir> {
-        let tool = self.tool;
-        TURN.into_iter()
-            .filter(|&d| {
-                tool.order(d)
-                    .is_some_and(|kind| self.check_order(block, kind).is_ok())
-            })
-            .collect()
+    /// What the current ramp tool can carve for a click on `block` (`tool::ramp_choices`).
+    fn ramp_options(&mut self, block: Pos) -> Vec<RampChoice> {
+        let (sim, dig_check) = (&self.sim, &mut self.dig_check);
+        ramp_choices(
+            self.tool,
+            sim.world(),
+            block,
+            |p, kind| !matches!(dig_check.check(sim, p, kind), Err(e) if e.refuses()),
+        )
     }
 
     fn give(&mut self, block: Pos, kind: OrderKind) -> GString {

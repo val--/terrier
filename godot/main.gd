@@ -247,6 +247,8 @@ var _falling := {}
 var _order_wedge_material: ShaderMaterial
 ## A ladder order's ghost ladder (_fit_ghost): the wedge material in LADDER_GHOST_COLOR.
 var _ladder_ghost_material: ShaderMaterial
+## The ramp tool's warning shown (a pick's `ramp_note`), taken away with its cause.
+var _ramp_note := ""
 ## The hover highlight: the scene's box over a cube, a wedge over a ramp (_wedge, same material).
 var _highlight_box: Mesh
 ## The hover box's shape for a dig tool's drag, with its own look (DRAG_FILL, DRAG_EDGE).
@@ -1332,7 +1334,7 @@ func _order_hovered() -> void:
 	if not hover.hit:
 		return
 	var tool: Dictionary = _tools[sim.tool()]
-	var error: String = sim.order(hover.block, hover.get("order_rise", Vector3i.ZERO))
+	var error: String = sim.order(hover.order_block, hover.get("order_rise", Vector3i.ZERO))
 	if error.is_empty():
 		_tell("%s ordered" % tool.name)
 		_orders_changed()
@@ -1500,6 +1502,13 @@ func _update_hover(screen_pos: Vector2) -> void:
 	var rise: Vector3i = hover.get("order_rise", Vector3i.ZERO)
 	if (rise != Vector3i.ZERO and not ok) or _refused_flash > 0.0:
 		color = REFUSED_COLOR
+	# A ramp that would not join the one beside it is told before the click.
+	var note: String = hover.get("ramp_note", "") if ok and _refused_flash <= 0.0 else ""
+	if not note.is_empty():
+		_say(note, false)
+	elif not _ramp_note.is_empty() and message.text == _ramp_note:
+		_say("", true)
+	_ramp_note = note
 	# A drag shows its rectangle (TerrierSlice.set_area on the map, the mini-map too). The
 	# stockpile's: on the map in the zone's mauve to lay out, veiled to take out; in 3D yellow to lay
 	# out, grey-blue to take out. A dig tool's, once it leaves the block it started on (until then
@@ -1556,7 +1565,7 @@ func _update_hover(screen_pos: Vector2) -> void:
 	# into the ramp, the one above cleared when solid), and the hover wedge lies over that ramp.
 	# Where the order is refused, the block in red.
 	var preview: bool = hover.hit and rise != Vector3i.ZERO and ok and _refused_flash <= 0.0
-	world.set_ramp_preview(preview, hover.get("block", Vector3i.ZERO), rise)
+	world.set_ramp_preview(preview, hover.get("order_block", Vector3i.ZERO), rise)
 	highlight.visible = hover.hit
 	if not hover.hit:
 		return
@@ -1569,7 +1578,7 @@ func _update_hover(screen_pos: Vector2) -> void:
 		highlight.scale = Vector3.ONE
 		_fit_under_cut(highlight, hover.block)
 	else:
-		highlight.mesh = _wedge(hover.block, rise)
+		highlight.mesh = _wedge(hover.order_block if preview else hover.block, rise)
 		highlight.position = Vector3.ZERO
 		highlight.scale = Vector3.ONE
 
@@ -1720,6 +1729,8 @@ func _hover_text() -> String:
 		var off_order: String = hover.get("off_order", "")
 		if not off_order.is_empty():
 			what += ", " + off_order
+		if hover.order_block != b:
+			what += ", the next step down"
 		# An order there that no dwarf can reach yet (a room drawn before its entrance) waits; one
 		# given there would. The cancel tool hovers orders given.
 		var tool: Dictionary = _tools[sim.tool()]
