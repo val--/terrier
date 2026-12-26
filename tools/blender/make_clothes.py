@@ -510,11 +510,15 @@ def vest_shirt(body):
     def shown(p):
         return max(0.048 - from_armhole(p), 0.028 - min(in_front_opening(p), p.z - 0.343, 0.655 - p.z, below_neck(p)))
     shirt = shirt_mesh(body, 0.009, "shirt", 0.328, "shirt", shown=shown)
-    for v in shirt.data.vertices:  # deeper under the vest's sides, where an arm brought across lifts it
-        under = (smoothstep(-0.020, 0.0, from_armhole(v.co)) * (1.0 - smoothstep(0.475, 0.505, v.co.z))
-                 * smoothstep(0.02, 0.05, in_front_opening(v.co)) * (1.0 - smoothstep(0.165, 0.185, abs(v.co.y))))
-        elbow = smoothstep(0.185, 0.205, abs(v.co.y)) * (1.0 - smoothstep(0.27, 0.30, abs(v.co.y)))  # it bends there
-        v.co += body.bvh.find_nearest(v.co)[1] * (0.003 * elbow - 0.014 * under)
+    for v in shirt.data.vertices:
+        off, out = from_armhole(v.co), abs(v.co.y)
+        # Deeper under the vest's sides and in the armpit, where an arm brought across lifts it.
+        under = (smoothstep(-0.020, 0.0, off) * (1.0 - smoothstep(0.475, 0.505, v.co.z))
+                 * smoothstep(0.02, 0.05, in_front_opening(v.co))
+                 * max(1.0 - smoothstep(0.155, 0.175, out), smoothstep(0.0, 0.01, off)))
+        # Wider about the elbow, or the skin comes through where the arm bends.
+        elbow = smoothstep(0.165, 0.185, out) * (1.0 - smoothstep(0.27, 0.30, out)) * (1.0 - smoothstep(-0.01, 0.0, off))
+        v.co += body.bvh.find_nearest(v.co)[1] * (0.009 * elbow - 0.014 * under)
     return shirt
 
 
@@ -685,7 +689,8 @@ def outfit(body, obj, arm, parts):
         steady(o, make is vest)
         if make is vest:
             even_out(o, lambda p: from_armhole(p) < 0.03, passes=4)  # no farther: the hips' share would come up
-            even_out(o, lambda p: from_armhole(p) < 0.03 and before_shoulder(p) > 0.3, passes=8)
+            # And more from the armpit up, or the edge breaks into steps under a raised arm.
+            even_out(o, lambda p: from_armhole(p) < 0.03 and p.z > 0.44, passes=16)
         if make is vest_shirt:
             even_out(o, lambda p: abs(from_armhole(p)) < 0.06 and abs(p.y) < 0.225)  # short of the elbow
         elif make in (tshirt, jumper, coat):
