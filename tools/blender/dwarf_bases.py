@@ -74,10 +74,14 @@ BASES = {
         # Tripo's idle and walk rest the hands on the hips: swung out this many degrees at the
         # shoulders they clear a worn tunic and belt (build_dwarf.arms_out).
         "arms_out": 11,
+        # The hands' turn is shared along the forearms (build_dwarf.twist_weights, spread_twist).
+        "forearm_twist": True,
+        # How far his hanging fingers bend, of a full grip (build_dwarf.relax_hands).
+        "relaxed": {"Thumb": 0.25, "Index": 0.2, "Mid": 0.26, "Ring": 0.32, "Pinky": 0.36},
         # The grip point is in the curled fingers, not in a fist: lower and further onto the
         # ledge than the legacy fists, so the fingertips rest on its top; `grip` is how far the
         # fingers curl while they hold it (finger_curl at 1 is a fist).
-        "climb_grab": {"forward": 0.445, "side": 0.21, "above_top": 0.03, "grip": 0.5},
+        "climb_grab": {"forward": 0.451, "side": 0.21, "above_top": 0.03, "grip": 0.5},
         # Shorter legs than the legacy miner: at 0.30 the front foot of ramp_up fell 7 mm short.
         "ramp_stride": {"up": 0.28, "down": 0.28},
         "ladder": True,
@@ -86,7 +90,7 @@ BASES = {
         "ladder_arm": 0.8,
         # Haulers, as the miner's: his right arm has its own elbow, so it bends.
         "carry": {
-            "stone": {"at": (-0.14, 0.29, 0.695), "fist": (-0.10, 0.0, -0.065), "elbow": (-0.5, 0.0, -1)},
+            "stone": {"at": (-0.14, 0.30, 0.70), "fist": (-0.11, 0.02, -0.075), "elbow": (-0.5, -0.4, -1)},
             "log": {"at": (-0.14, 0.31, 0.72), "fist": (0.20, -0.04, -0.10), "elbow": (0.2, -1.2, -0.8)},
         },
         "check_hands": {"abs_y_above": 0.33, "z_below": 0.52},

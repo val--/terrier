@@ -80,6 +80,15 @@ CARRY_FIST = 0.06  # model units round the holding fist where the item is meant 
 CARRY_CLEAR = 0.02  # metres (game size) a carried item keeps from the head, helmet and beard
 
 
+def forearm_whole(weights):
+    """`weights` (bone -> weight) with each side's forearm, its twist bones and hand as one."""
+    out = {}
+    for name, w in weights.items():
+        key = name[:2] + "Forearm" if name[2:] in ("Forearm", "ForearmTwist01", "ForearmTwist02", "Hand") else name
+        out[key] = out.get(key, 0.0) + w
+    return out
+
+
 def fail(msg):
     print("check_dwarf: FAILED:", msg, flush=True)
     sys.exit(1)
@@ -166,6 +175,8 @@ def main():
             if g.weight > 0:
                 name = "Head" if names_b[g.group] in face_rig.FACE_BONES else names_b[g.group]
                 wb[name] = wb.get(name, 0.0) + g.weight
+        if BASE.get("forearm_twist"):  # shared along each forearm: the whole of it is kept
+            wa, wb = forearm_whole(wa), forearm_whole(wb)
         for k in set(wa) | set(wb):
             wdiff = max(wdiff, abs(wa.get(k, 0) - wb.get(k, 0)))
     if wdiff > 1e-3:

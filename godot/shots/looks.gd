@@ -1,12 +1,13 @@
 extends RefCounted
-## Shots 82a to 82e, the dwarves' looks (dwarf_looks.gd) and the wardrobe (wardrobe.gd);
+## Shots 82a to 82f, the dwarves' looks (dwarf_looks.gd) and the wardrobe (wardrobe.gd);
 ## `--looks-only` runs it alone (in no other run).
 ## - Born: fails unless a dwarf's looks come out the same twice, neighbours differ, all are in
 ##   the miner's outfit and hat, every rolled piece is in the catalogue, nobody wears a moustache over a beard, and each of the first
 ##   ROLLED dwarves goes onto the rig without an error (fitted to its skeleton).
 ## - The wardrobe: a click on a dwarf in the whole world opens it on him (82a), the arrows go to the
 ##   next; without his outfit he is in his underwear and bareheaded (82b); put back, the hard hat
-##   comes with it (82c) and his hair and beard are still there; a beard is taken off (82d).
+##   comes with it (82c) and his hair and beard are still there; a beard is taken off (82d);
+##   he waves, his open hand up (82f).
 ##   Fails unless the dwarf in the game wears what the panel shows, the panel stays inside the
 ##   window clear of the tool bar, Escape and V close and open it.
 ## - Kept: looks changed are read back from their file, another game's are not touched.
@@ -116,6 +117,19 @@ func _wardrobe() -> bool:
 	w._change(look)
 	if not await _same("82d_no_beard", {"beard": "", "hair": hair.get("id", "")}):
 		return false
+	# Waving, his hand is up by his head, its fingers straight.
+	var skel: Skeleton3D = w._rig.skeleton
+	w._gestures.wave()
+	await kit.real_seconds(1.0)
+	await kit.shot("82f_wave")
+	var up := [Vector3.ZERO]  # read as the gesture is laid over the clip: the skeleton drops it after the frame
+	var read := func():
+		var joint := func(bone: String) -> Vector3: return skel.get_bone_global_pose(skel.find_bone(bone)).origin
+		up[0] = joint.call("R_Mid3") - joint.call("R_Hand")
+	w._gestures.modification_processed.connect(read, CONNECT_ONE_SHOT)
+	await kit.frames(3)
+	if w._gestures._open < 0.99 or up[0].normalized().y < 0.8:
+		return kit.fail("looks shots: the hand waved is not up and open (%.2f, %s)" % [w._gestures._open, up[0]])
 	w._go(1)
 	await kit.frames(3)
 	if w.index != 2 or main.rig.follow != main.dwarves[2]:

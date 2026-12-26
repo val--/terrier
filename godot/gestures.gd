@@ -1,7 +1,7 @@
 extends SkeletonModifier3D
 ## What a dwarf's body says over whatever clip plays (README "Gestures"): arms that go with his
 ## words when he chats and a head that nods when he listens, the bent back and the yawn of a tired
-## one, bread brought to the mouth. Made of a few poses, not clips: each hand has a point to reach
+## one, bread brought to the mouth, an open hand waved at the one he meets. Made of a few poses, not clips: each hand has a point to reach
 ## (a two-bone solve from the shoulder) and the back and head a bend, all eased, so any of them
 ## goes over standing or walking and one passes into the next. Runs after the carry pose and before
 ## the feet (dwarf_view.gd), which tells it what he does; the face follows (creator/face_layer.gd).
@@ -17,7 +17,7 @@ const POSES := {
 	"open": Vector3(0.24, 0.02, 0.23), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.32, 0.08, 0.10),
 	"raise": Vector3(0.17, 0.20, 0.27), "belly": Vector3(0.225, -0.10, 0.05), "hip": Vector3(0.03, -0.14, 0.23),
 	"brow": Vector3(0.17, 0.33, 0.07), "yawn": Vector3(0.235, 0.17, 0.02), "bite": Vector3(0.225, 0.15, 0.03),
-	"bread": Vector3(0.24, 0.0, 0.10),
+	"bread": Vector3(0.24, 0.0, 0.10), "wave": Vector3(0.15, 0.20, 0.31),
 }
 ## What a speaker does with his hands: [right, left] ("" hangs).
 const WORDS := [["open", "open"], ["point", "hip"], ["wide", "wide"], ["raise", ""], ["open", ""], ["", "raise"],
@@ -32,6 +32,11 @@ const BODY_EASE := 3.0
 ## Seconds between a tired dwarf's yawns or wipes of the brow, and how long one lasts.
 const WEARY_EVERY := [5.0, 10.0]
 const WEARY_LASTS := 1.9
+## A wave: how long, how far the hand rocks to each side (degrees) and how fast (radians per second).
+const WAVE_LASTS := 2.0
+const WAVE_ROCK := 20.0
+const WAVE_RATE := 13.0
+const FINGERS := ["Thumb", "Index", "Mid", "Ring", "Pinky"]
 
 var mood := Mood.NONE
 ## His hands are full: only his back and head move.
@@ -44,6 +49,8 @@ var _t := 0.0
 var _left := 0.0  # seconds of the present gesture
 var _pose := ["", ""]
 var _weary := ""  # the tired gesture under way
+var _wave := 0.0  # seconds of wave left
+var _open := 0.0  # how open and upright his right hand is, for a wave
 var _hand := [REST_HAND, REST_HAND]  # eased points, each arm
 var _hold := [0.0, 0.0]  # how much each arm leaves the clip
 var _bend := Vector2.ZERO  # degrees ahead: back, head
@@ -52,6 +59,9 @@ var _arms := []
 var _chest := -1
 var _back := []
 var _head := -1
+var _fingers := []  # the right hand's
+var _twists := []  # its forearm's twist bones
+var _knuckles := []  # its middle finger's root, index's, little finger's
 
 
 func _init(who: int) -> void:
@@ -66,18 +76,31 @@ func _ready() -> void:
 	_chest = skel.find_bone(CHEST)
 	_back = [skel.find_bone("Waist"), skel.find_bone("Spine01")]
 	_head = skel.find_bone("Head")
+	for finger in FINGERS:
+		for k in ["1", "2", "3"]:
+			_fingers.append(skel.find_bone("R_" + finger + k))
+	_twists = [skel.find_bone("R_ForearmTwist01"), skel.find_bone("R_ForearmTwist02")]
+	_knuckles = [skel.find_bone("R_Mid1"), skel.find_bone("R_Index1"), skel.find_bone("R_Pinky1")]
 
 
 ## `what`: a Mood, from now on.
 func set_mood(what: Mood) -> void:
 	if what == mood:
 		return
+	var chats := [Mood.SPEAK, Mood.LISTEN]
+	if what in chats and mood not in chats:
+		wave()  # hello
 	mood = what
 	_left = 0.0
 	_weary = ""
 	if face != null:
 		face.talk = what == Mood.SPEAK or what == Mood.EAT
 		face.expression = "happy" if what in [Mood.SPEAK, Mood.LISTEN] else "sad" if what == Mood.TIRED else "neutral"
+
+
+## Waves his right hand, open, over what he does; not with his hands full.
+func wave() -> void:
+	_wave = WAVE_LASTS
 
 
 ## `delta` game seconds on.
@@ -104,6 +127,11 @@ func advance(delta: float) -> void:
 			var bite := fmod(_t, 2.2) < 0.9
 			points = ["bite" if bite else "bread", "bite" if bite else "bread"]
 			bend = Vector2(3.0, 9.0 if bite else 3.0)
+	_wave = maxf(_wave - delta, 0.0)
+	var waves := _wave > 0.0 and not hands_full
+	if waves:
+		points = ["wave", points[1]]
+	_open = move_toward(_open, float(waves), delta * 4.0)
 	var ease := 1.0 - exp(-BODY_EASE * delta)
 	_bend = _bend.lerp(bend, ease)
 	_turn = lerpf(_turn, tilt, ease)
@@ -114,7 +142,7 @@ func advance(delta: float) -> void:
 		if name.is_empty():
 			continue
 		var to: Vector3 = POSES[name]
-		if mood == Mood.SPEAK and name != "hip":  # the hands beat with the words
+		if mood == Mood.SPEAK and name not in ["hip", "wave"]:  # the hands beat with the words
 			to += Vector3(0.012 * sin(_t * 7.0 + i), 0.028 * sin(_t * 5.3 + 1.7 * i), 0.012 * sin(_t * 3.1 + i))
 		_hand[i] = _hand[i].lerp(to, 1.0 - exp(-HAND_EASE * delta))
 
@@ -156,6 +184,39 @@ func _process_modification() -> void:
 	for i in 2:
 		if _hold[i] > 0.0:
 			_reach(skel, i, chest)
+	if _open > 0.0:
+		_show_palm(skel)
+
+
+## Turns the right hand upright, palm ahead, thumb towards his head, rocking, its fingers open: `_open`
+## of the way. The forearm's twist bones take their share, as in the clips (build_dwarf.spread_twist).
+func _show_palm(skel: Skeleton3D) -> void:
+	var on := smoothstep(0.0, 1.0, _open)
+	var hand: int = _arms[0][2]
+	var rest := skel.get_bone_global_rest(hand)
+	var at := func(bone: int) -> Vector3: return skel.get_bone_global_rest(bone).origin
+	var from := _frame(at.call(_knuckles[0]) - rest.origin, at.call(_knuckles[1]) - at.call(_knuckles[2]))
+	var up := Vector3.UP.rotated(Vector3(1, 0, 0), deg_to_rad(8.0 + WAVE_ROCK * sin(_t * WAVE_RATE)))
+	var to := _frame(up, Vector3(0, 0, -1)) * from.transposed() * rest.basis
+	var pose := skel.get_bone_global_pose(hand)
+	pose.basis = Basis(pose.basis.get_rotation_quaternion().slerp(to.get_rotation_quaternion(), on))
+	skel.set_bone_global_pose(hand, pose)
+	for bone in _fingers:
+		var flat := skel.get_bone_rest(bone).basis.get_rotation_quaternion()
+		skel.set_bone_pose_rotation(bone, skel.get_bone_pose_rotation(bone).slerp(flat, on))
+	var along: Vector3 = (rest.origin - at.call(_arms[0][1])).normalized()
+	var q := skel.get_bone_rest(hand).basis.get_rotation_quaternion().inverse() * skel.get_bone_pose_rotation(hand)
+	var turn := wrapf(2.0 * atan2(Vector3(q.x, q.y, q.z).dot(rest.basis.inverse() * along), q.w), -PI, PI)
+	for bone in _twists:
+		var own := (skel.get_bone_global_rest(bone).basis.inverse() * along).normalized()
+		skel.set_bone_pose_rotation(bone, skel.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(own, turn / 3.0))
+
+
+## Axes along `ahead`, `side` squared to it, and across both.
+static func _frame(ahead: Vector3, side: Vector3) -> Basis:
+	var y := ahead.normalized()
+	var x := (side - y * side.dot(y)).normalized()
+	return Basis(x, y, x.cross(y))
 
 
 ## Turns `bone`, with all it carries, by `degrees` about `axis` (the skeleton's).

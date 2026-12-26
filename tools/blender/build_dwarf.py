@@ -276,6 +276,92 @@ def arms_out(arm):
     log(f"idle and walk: upper arms swung {degrees} deg out from the shoulders")
 
 
+# Where along the forearm (0 the elbow, 1 the wrist) the skin follows each of its bones wholly, blended
+# in between: the two twist bones Tripo's rig has but leaves without weight, then the hand.
+TWIST_CHAIN = ((0.2, "Forearm"), (0.5, "ForearmTwist01"), (0.8, "ForearmTwist02"), (1.05, "Hand"))
+
+
+def twist_weights(arm, mesh):
+    """On a base with `forearm_twist`: shares what each vertex gives its forearm and hand along
+    TWIST_CHAIN. Tripo's clips turn the hand nearly 90 degrees about the forearm (thumb ahead), all of
+    it at the wrist, where the skin creased; `spread_twist` spreads it over these bones."""
+    if not BASE.get("forearm_twist"):
+        return
+    bones = arm.data.bones
+    index = {g.name: g.index for g in mesh.vertex_groups}
+    for side in "LR":
+        chain = [(t, f"{side}_{name}") for t, name in TWIST_CHAIN]
+        for _, name in chain:
+            if name not in index:
+                index[name] = mesh.vertex_groups.new(name=name).index
+        elbow = bones[f"{side}_Forearm"].head_local
+        d = bones[f"{side}_Hand"].head_local - elbow
+        own = {index[f"{side}_Forearm"], index[f"{side}_Hand"]}
+        for v in mesh.data.vertices:
+            total = sum(g.weight for g in v.groups if g.group in own)
+            if total <= 0:
+                continue
+            t = min(max((v.co - elbow).dot(d) / d.length_squared, chain[0][0]), chain[-1][0])
+            share = {name: max(0.0, 1.0 - min(abs(t - a) / abs(b - a) for b in near if (b - a) * (t - a) >= 0))
+                     for k, (a, name) in enumerate(chain)
+                     for near in [[chain[j][0] for j in (k - 1, k + 1) if 0 <= j < len(chain)]]
+                     if any((b - a) * (t - a) >= 0 for b in near)}
+            for _, name in chain:
+                w = total * share.get(name, 0.0)
+                if w > 1e-6:
+                    mesh.vertex_groups[index[name]].add([v.index], w, "REPLACE")
+                else:
+                    mesh.vertex_groups[index[name]].remove([v.index])
+    log("forearms: skin shared with their twist bones")
+
+
+def spread_twist(arm):
+    """In every clip, a third of the hand's turn about the forearm on each twist bone (the second hangs
+    on the first), so the wrist keeps the last third. The hand itself does not move."""
+    if not BASE.get("forearm_twist"):
+        return
+    bones = arm.data.bones
+    for action in list(bpy.data.actions):
+        set_action(arm, action)
+        f0, f1 = map(round, action.frame_range)
+        for f in range(f0, f1 + 1):
+            bpy.context.scene.frame_set(f)
+            for side in "LR":
+                d = (bones[f"{side}_Hand"].head_local - bones[f"{side}_Forearm"].head_local).normalized()
+                q = arm.pose.bones[f"{side}_Hand"].matrix_basis.to_quaternion()
+                axis = bones[f"{side}_Hand"].matrix_local.to_3x3().inverted() @ d
+                angle = 2 * math.atan2(Vector((q.x, q.y, q.z)).dot(axis), q.w)
+                angle = (angle + math.pi) % math.tau - math.pi
+                for k in ("1", "2"):
+                    pb = arm.pose.bones[f"{side}_ForearmTwist0{k}"]
+                    own = bones[pb.name].matrix_local.to_3x3().inverted() @ d
+                    pb.rotation_mode = "QUATERNION"
+                    pb.rotation_quaternion = Quaternion(own, angle / 3)
+                    pb.keyframe_insert(data_path="rotation_quaternion", frame=f, group=pb.name)
+    log("hands' turn spread over the forearms' twist bones")
+
+
+def relax_hands(arm):
+    """On a base with `relaxed` hands: `idle` and `walk` hold each finger as modelled, bent that much
+    of a full grip (`finger_curls`). Tripo's own keys fold the thumb into the palm, which creases
+    the skin, and hook the fingers. Runs before the other clips are built from idle's first pose."""
+    relaxed = BASE.get("relaxed")
+    if not relaxed:
+        return
+    for side in "LR":
+        for name, full in finger_curls(arm, side).items():
+            q = Quaternion().slerp(full, relaxed[name[2:-1]])
+            for action in (bpy.data.actions["idle"], bpy.data.actions["walk"]):
+                path = f'pose.bones["{name}"].rotation_quaternion'
+                for c in fcurves(action):
+                    if c.data_path == path:
+                        for k in c.keyframe_points:
+                            for p in (k.co, k.handle_left, k.handle_right):
+                                p.y = q[c.array_index]
+                        c.update()
+    log("idle and walk: fingers relaxed")
+
+
 # --- 2. Tool bone and pickaxe -------------------------------------------------------------------
 
 # The fist grip (`grip` "mesh"), in the rest pose: the handle crosses the fist from the pinky side to the thumb side,
@@ -1578,9 +1664,11 @@ def main():
     arm = import_source()
     mesh = next(o for o in bpy.data.objects if o.type == "MESH" and o.vertex_groups)
     face = add_face(arm, mesh)
+    twist_weights(arm, mesh)
     fix_right_forearm(arm)
     floor_feet(arm, mesh)
     arms_out(arm)
+    relax_hands(arm)
     speed = walk_ground_speed(arm)
     add_tool_bone(arm, grip_frame(arm, mesh))
     build_pickaxe(arm)
@@ -1630,6 +1718,7 @@ def main():
             "from his feet to the ladder's front; planted: frame spans where a fist or "
             "foot stays put while he rises loop_rise_m a loop.")
     make_carries(arm)
+    spread_twist(arm)
     export(arm, {
         **clips,
         "_climb_about": "root: per frame, the dwarf's offset from the start cell in blocks "

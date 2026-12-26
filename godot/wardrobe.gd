@@ -12,6 +12,7 @@ signal asked(index: int)
 
 const DwarfLooks := preload("res://dwarf_looks.gd")
 const DwarfRig := preload("res://creator/dwarf_rig.gd")
+const Gestures := preload("res://gestures.gd")
 const UiKit := preload("res://creator/ui_kit.gd")
 const WIDTH := 404.0
 const PORTRAIT := Vector2i(376, 250)
@@ -29,6 +30,7 @@ var _scroll: ScrollContainer
 var _frame: SubViewportContainer
 var _view: SubViewport
 var _rig: DwarfRig
+var _gestures: Gestures
 var _camera: Camera3D
 var _turn := 0.35
 var _last_usec := 0
@@ -116,9 +118,12 @@ func open(who: int, count: int, his: Dictionary) -> void:
 		_view.add_child(_rig)
 		_rig.build(DwarfLooks.base())
 		_rig.player.play("idle")
+		_gestures = Gestures.new(0)
+		_rig.skeleton.add_child(_gestures)
 	look = his.duplicate(true)
 	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	visible = true
+	_gestures.wave()
 	_show()
 
 
@@ -245,4 +250,5 @@ func _process(_delta: float) -> void:
 	_last_usec = now
 	if visible and _rig != null:
 		_rig.rotation.y = _turn
+		_gestures.advance(real)
 		_rig.player.advance(real)

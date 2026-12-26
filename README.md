@@ -1263,7 +1263,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   `SkeletonModifier3D` after the carry pose and before foot placement (two-bone reaches, no clips):
   the speaker of a chat moves his hands, the listener nods, they take turns; tired (energy under
   `dwarf_view.gd` `TIRED`) he stoops, wipes his brow and yawns; he eats and rests. A full hand does
-  not move. The mouth and brows come from the face rig.
+  not move. Two who meet wave first, the right hand open, palm ahead, fingers straight (`wave`; the
+  wardrobe's portrait waves too). The mouth and brows come from the face rig.
 - Outfits and hats: `tools/blender/make_clothes.py` cuts them from the body's own surface (`OUTFITS`,
   `HATS`: garments pushed out from the skin, with its weights; `--finish` writes
   `godot/models/parts/outfit/` and `parts/headwear/`). An outfit hides the body under it (`covers`)
@@ -1543,6 +1544,11 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   (`ladder_arm`), elbows out and down, which brings his feet onto the rungs (with straight arms a
   planted foot slid 34 mm). Each hand closes round its rail and opens on the way to the next hold,
   so the check does not count the hands' vertices inside the rails.
+- Hands: Tripo's `idle` and `walk` fold the thumb into the palm and hook the fingers; the build
+  holds them as modelled, a little bent (`relaxed`). They also turn the hand 88° about the forearm,
+  all at the wrist, which creased the skin: it is now shared with the forearm's two twist bones,
+  which Tripo leaves without weight (`forearm_twist`; the check counts a forearm, its twist bones
+  and hand as one). Clothes take the body's weights, so sleeves turn with it.
 - Arms: Tripo's `idle` and `walk` rest the hands on the hips; the build swings both arms 11° out
   at the shoulders (`arms_out`) so they hang clear of a worn tunic and belt. The other clips start
   from `idle`'s first pose, so they start and end in it too; the check skips the arms when it
