@@ -18,9 +18,9 @@ const REST_HAND := Vector3(0.20, -0.13, 0.11)
 const POSES := {
 	"open": Vector3(0.24, 0.02, 0.23), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.32, 0.08, 0.10),
 	"raise": Vector3(0.17, 0.20, 0.27), "belly": Vector3(0.215, -0.13, 0.075), "hip": Vector3(-0.005, -0.145, 0.235),
-	"eye": Vector3(0.224, 0.150, 0.110), "yawn": Vector3(0.285, 0.074, 0.052),
+	"eye": Vector3(0.238, 0.128, 0.137), "yawn": Vector3(0.285, 0.074, 0.052),
 	"wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.257, 0.019, 0.06), "stretch": Vector3(0.0, 0.24, 0.36),
-	"hug": Vector3(0.187, -0.136, 0.12), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
+	"hug": Vector3(0.165, -0.100, 0.145), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
 }
 ## These go with his head, not his chest: they touch his face.
 const ON_HEAD := ["eye", "yawn", "beard"]
@@ -28,8 +28,8 @@ const ON_HEAD := ["eye", "yawn", "beard"]
 ## always), that hand on it: [right, left] poses, where its middle is (from the chest, as POSES), how
 ## much its fore end is raised and how far it is turned round (degrees).
 const CARRIES := {
-	"stone": [["hug", "hug"], Vector3(0.283, -0.062, 0.0), 0.0, 0.0],
-	"ration": [["hug", "hug"], Vector3(0.247, -0.080, 0.0), 0.0, 0.0],
+	"stone": [["hug", "hug"], Vector3(0.258, -0.040, 0.0), 0.0, 0.0],
+	"ration": [["hug", "hug"], Vector3(0.232, -0.055, 0.0), 0.0, 0.0],
 	"log": [["log", ""], Vector3(0.077, 0.144, 0.267), -4.0, 0.0],
 }
 ## Climbing, on his shoulder, the log farther back, clear of the ladder, the loaf along it.
@@ -38,12 +38,14 @@ const SHOULDERED := {
 	"ration": [["shoulder", ""], Vector3(-0.01, 0.125, 0.235), 0.0, 90.0],
 	"log": [["log", ""], Vector3(-0.045, 0.144, 0.267), -4.0, 0.0],
 }
+## Just taken, it comes up with his hands, from this much lower.
+const LIFT := 0.22
 ## The bones the items hang on (dwarf_view.gd `hold_on`), put there by `_place_item`.
 const ITEM_BONES := {"stone": "Carry_Stone", "ration": "Carry_Stone", "log": "Carry_Log"}
 ## Which way his (right) elbow goes: out, down and back; wider where his arm would sink into his chest.
 const ELBOW := Vector3(-0.3, -0.8, 0.75)
 const ELBOWS := {"eye": Vector3(0.2, -1.0, 0.45), "belly": Vector3(-0.1, -0.35, 1.0), "beard": Vector3(0.0, -0.6, 1.0),
-	"shoulder": Vector3(0.45, -0.8, 0.5)}
+	"shoulder": Vector3(0.45, -0.8, 0.5), "hug": Vector3(-0.5, -0.6, 0.85)}
 ## How the (right) hand is held there: where its fingers point, where its palm looks, and how far its fingers
 ## and its index curl (0 flat, 1 a fist).
 const HANDS := {
@@ -69,10 +71,6 @@ const CURL_THUMB := 28.0
 const FIST_THUMB := [38.0, 42.0]
 ## One hand rests on the other: the left goes this much ahead and down of its mirrored point.
 const OVER := {"belly": Vector3(0.028, -0.012, 0.0)}
-## The walk plays several times faster than made (`pace`: over 3 at an amble), and his short arms would
-## whirl: past SWING_PACE they swing as much less, down to SWING_LEAST of the clip's swing.
-const SWING_PACE := 1.3
-const SWING_LEAST := 0.2
 ## How far his fingers close (0 flat, 1 a fist) walking, and running.
 const STRIDE_CURL := [0.5, 0.95]
 ## Approach rate, per second, once he stops: his hands are for what he does next, the pickaxe say.
@@ -140,8 +138,6 @@ var bushy := false
 ## How much it weighs on him: 0 nothing, 1 a stone. And whether he walks (dwarf_view.gd).
 var load := 0.0
 var walking := false
-## How many times faster than made the walk plays (dwarf_view.gd).
-var pace := 1.0
 ## Whether he runs (the `run` clip), his fists closed.
 var running := false
 ## Set by dwarf_view.gd: his face, or null.
@@ -158,10 +154,7 @@ var _wave := 0.0  # seconds of wave left
 var _rock := 0.0  # how much his right hand rocks, for a wave
 var _grip := [Quaternion.IDENTITY, Quaternion.IDENTITY]  # each hand's way (HANDS), eased, as for the right
 var _curl := [Vector2.ZERO, Vector2.ZERO]  # and its fingers' curl, its index's
-var _calm := 0.0  # how much of the swing is taken off
 var _closed := 0.0  # how far his fingers close on his way
-var _delta := 0.0
-var _swing := {}  # arm bone -> its mean turn over the last strides
 var _hand := [REST_HAND, REST_HAND]  # eased points, each arm
 var _elbow := [ELBOW, ELBOW]
 var _with_head := [0.0, 0.0]  # how much its point goes with his head (ON_HEAD)
@@ -253,12 +246,9 @@ func wave() -> void:
 ## `delta` game seconds on.
 func advance(delta: float) -> void:
 	_t += delta
-	_delta = delta
 	var strides := walking and carries.is_empty()
-	var calm := 1.0 - clampf(SWING_PACE / maxf(pace, 0.01), SWING_LEAST, 1.0) if strides else 0.0
 	var closed: float = STRIDE_CURL[1 if running else 0] if strides else 0.0
 	_closed = lerpf(_closed, closed, 1.0 - exp(-(HAND_EASE if strides else STOP_EASE) * delta))
-	_calm = lerpf(_calm, calm, 1.0 - exp(-(HAND_EASE if strides else STOP_EASE) * delta))
 	_left -= delta
 	if _left <= 0.0:
 		_next()
@@ -302,7 +292,7 @@ func advance(delta: float) -> void:
 	_wave = maxf(_wave - delta, 0.0)
 	var waves := _wave > 0.0 and carries.is_empty()
 	if waves:
-		points = ["wave", points[1]]
+		points = ["wave", ""]
 	_rock = move_toward(_rock, float(waves), delta * 4.0)
 	var ease := 1.0 - exp(-BODY_EASE * delta)
 	_bend = _bend.lerp(bend, ease)
@@ -392,7 +382,10 @@ func _process_modification() -> void:
 	var skel := get_skeleton()
 	if skel == null or _head < 0:
 		return
-	_calm_arms(skel)
+	if _closed > 0.01:  # on his way
+		for i in 2:
+			_curl_fingers(skel, i, Vector2(_closed, _closed), 1.0)
+			_fold_thumb(skel, i, _closed)
 	if absf(_stance) > 0.01:
 		_shift_weight(skel)
 	if maxf(_laden, _drag) > 0.01:
@@ -426,22 +419,9 @@ func _process_modification() -> void:
 ## What he carries goes with his chest, level.
 func _place_item(skel: Skeleton3D, chest: Transform3D) -> void:
 	var at := chest * (skel.get_bone_global_rest(_chest).origin + _item)
+	at.y -= LIFT * (1.0 - smoothstep(0.0, 1.0, _hold[0]))
 	var raised := Basis(Vector3(0, 0, 1), deg_to_rad(_item_up)) * Basis(Vector3.UP, deg_to_rad(_item_round))
 	skel.set_bone_global_pose(skel.find_bone(ITEM_BONES[carries]), Transform3D(raised, at))
-
-
-## Walking fast, his arms swing about their mean by less than the clip has them; his hands close.
-func _calm_arms(skel: Skeleton3D) -> void:
-	for i in 2:
-		var arm: Array = _arms[i]
-		for bone in [arm[0], arm[1]]:
-			var turn := skel.get_bone_pose_rotation(bone)
-			_swing[bone] = (_swing.get(bone, turn) as Quaternion).slerp(turn, 1.0 - exp(-0.6 * _delta)).normalized()
-			if _calm > 0.01:
-				skel.set_bone_pose_rotation(bone, turn.slerp(_swing[bone], _calm))
-		if _closed > 0.01:
-			_curl_fingers(skel, i, Vector2(_closed, _closed), 1.0)
-			_fold_thumb(skel, i, _closed)
 
 
 ## His hips over one leg, the free side lower, the chest back over them; his feet stay where they are.

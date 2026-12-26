@@ -10,8 +10,8 @@ extends RefCounted
 ##
 ## Then one dwarf's walk clip as he is drawn, gestures.gd's changes included (the check above reads the
 ## clip's pose): walking tired and under a stone, a planted foot stays where the clip has it (STRAY), no toe
-## goes under the ground, and the tired one lifts his feet at most DRAGGED of the clip's height. At the
-## amble's rate his hand swings at most CALM of the clip's swing; running, he takes at most MOST_STEPS a second.
+## goes under the ground, and the tired one lifts his feet at most DRAGGED of the clip's height. Walking or
+## running, he takes at most MOST_STEPS a second.
 ##
 ## Counted: flat steps only (a ramp or a climb lifts the feet, its clips are made on flat ground
 ## and foot_placement.gd puts them on the slope), the model turned to its facing (main.gd eases a
@@ -32,7 +32,6 @@ const MIN_PLANTED := 0.5
 ## Model units (he is 0.95 tall), and a share of the clip's step height.
 const STRAY := 0.003
 const DRAGGED := 0.7
-const CALM := 0.65
 ## Metres a second of a hurried walk (sim FAST_STEP_TICKS).
 const HURRY := 2.0
 const MOST_STEPS := 4.0
@@ -121,7 +120,7 @@ func _heavy() -> bool:
 	var view = main.dwarves[1]
 	var body = view._gestures
 	var skel: Skeleton3D = body.get_skeleton()
-	var bones: Array = ["R_Foot", "L_Foot", "R_ToeBase", "L_ToeBase", "R_Hand", "Spine02"].map(func(b): return skel.find_bone(b))
+	var bones: Array = ["R_Foot", "L_Foot", "R_ToeBase", "L_ToeBase"].map(func(b): return skel.find_bone(b))
 	var drawn := []
 	var note := func() -> void:  # read here: the skeleton drops its modifiers' poses after the frame
 		drawn.assign(bones.map(func(b): return skel.get_bone_global_pose(b).origin))
@@ -132,10 +131,9 @@ func _heavy() -> bool:
 	view._player.play("walk", 0.0)
 	var cycle: float = view._player.current_animation_length
 	var cycles := {}
-	for how in ["plain", "tired", "laden", "amble"]:
+	for how in ["plain", "tired", "laden"]:
 		body.walking = true
 		body.load = float(how == "laden")
-		body.pace = TerrierSim.walk_speed() / view._walk_speed if how == "amble" else 1.0
 		body.set_mood(body.Mood.TIRED if how == "tired" else body.Mood.NONE)
 		for k in 60:
 			body.advance(0.05)
@@ -169,17 +167,12 @@ func _heavy() -> bool:
 		print("shots: %s step: planted foot %.4f off the clip's, ankle up %.3f, toe %.4f under" % [how, stray, lifts[how], under])
 		if stray > STRAY or under > STRAY:
 			return kit.fail("feet shots: a foot slides or sinks in the %s step" % how)
-	var swings := {}
-	for how in ["plain", "amble"]:
-		var x: Array = cycles[how].map(func(at): return at[4].x - at[5].x)  # the hand ahead of the chest
-		swings[how] = x.max() - x.min()
-	print("shots: the hand swings %.3f, at the amble's rate %.3f" % [swings.plain, swings.amble])
-	if swings.amble > CALM * swings.plain:
-		return kit.fail("feet shots: a walking dwarf's arms whirl")
-	var steps: float = 2.0 * HURRY / view._gait_speed.run / view._player.get_animation("run").length
-	print("shots: running, %.1f steps a second" % steps)
-	if steps > MOST_STEPS:
-		return kit.fail("feet shots: a hurrying dwarf patters")
+	var rates := {"walk": TerrierSim.walk_speed() / view._walk_speed, "run": HURRY / view._gait_speed.run}
+	for clip in rates:
+		var steps: float = 2.0 * rates[clip] / view._player.get_animation(clip).length
+		print("shots: %s: %.1f steps a second" % [clip, steps])
+		if steps > MOST_STEPS:
+			return kit.fail("feet shots: a dwarf patters (%s)" % clip)
 	if lifts.tired > DRAGGED * lifts.plain:
 		return kit.fail("feet shots: the tired one does not drag his feet")
 	return true

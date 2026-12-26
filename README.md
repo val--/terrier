@@ -1029,10 +1029,9 @@ own frame, as the build script measures the clip) must move over the ground at m
 the pace's speed, counted on flat steps with the model turned to its facing and 0.3 s after the
 clip or its rate changes; the run fails above that, and when a pace has under 0.5 s of
 planted-foot time to measure. It then checks the tired and the laden step as drawn (`_heavy`): planted
-feet where the clip has them, the tired one's lifted at most 0.7 as high; that the arms do not whirl at the amble's rate, and that
-a run takes at most 4 steps a second. On 26 Dec 2026 the run gave 5 % (0.10 m/s at 2 m/s) and the amble 15 %
-(0.18 m/s at 1.25 m/s); the walk clip's own planted foot sways
-sideways and drifts about 5 % forward. Every map shot so far is in the plain look. Last, the lively map (`shots/lively.gd`, `lively/32*.png`; `--lively-only` runs it alone):
+feet where the clip has them, the tired one's lifted at most 0.7 as high; and that
+walk and run take at most 4 steps a second. On 26 Dec 2026 the run gave 9 % (0.18 m/s at 2 m/s) and the walk 3 %
+(0.04 m/s at 1.25 m/s). Every map shot so far is in the plain look. Last, the lively map (`shots/lively.gd`, `lively/32*.png`; `--lively-only` runs it alone):
 strips of frames a few frames apart, slowed down, of a walk and its stop (`32a`), dig sparks
 (`32b`), the break's puff (`32c`), a found cavern's wave (`32d`), a group of 8 adjacent dwarves,
 plain then lively (`32l`), two dwarves passing (`32e`), a chat (`32f`), dwarves on the level and
@@ -1275,13 +1274,12 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   not move. Each gesture says how the hand is held (`HANDS`: where fingers and palm look, how far they curl).
   Two who meet wave first, the right hand open, palm ahead, fingers straight (`wave`; the
   wardrobe's portrait waves too). The mouth and brows come from the face rig.
-  The walk plays over three times faster than made, so his arms swing less (`_calm_arms`;
-  `shots/feet.gd` measures it), his hands half closed; running, he makes fists.
+  Walking, his hands are half closed; running, he makes fists (`STRIDE_CURL`).
   Walking tired he drags his feet, knees bent, swaying; under a load (`LOADS`: a stone, a log, less for a
   ration) he goes low, leaning back from it (`_tread`, over the walk clip: a planted foot stays where it is).
   He carries a stone or a loaf in both arms against his belly, a log on his right shoulder, that hand under it,
   leaning away (`CARRIES`); climbing, all on the shoulder, the left hand free (`SHOULDERED`). The item goes with
-  his chest (`_place_item`), the hands reach for it. Hands at his face go with his head (`ON_HEAD`), and
+  his chest (`_place_item`), the hands reach for it; just taken, it comes up with them (`LIFT`). Hands at his face go with his head (`ON_HEAD`), and
   leave a very big beard alone (`dwarf_looks.gd` `BUSHY`). However bent his back, his arms hang down from
   it (`HANG`).
 - Outfits and hats: `tools/blender/make_clothes.py` cuts them from the body's own surface (`OUTFITS`,
@@ -1293,6 +1291,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   Before the shoulder the vest's edge goes a little with the arm (`before_shoulder`), or a point of it
   sticks out. A sleeve and its cuff are cut square to the forearm and leave the hand's pull to it
   (`sleeve_left`, `off_the_hand`), or a gap opens between them when the wrist turns.
+  The vest's hem hangs over the belt, level (`BELT_OUT`). Boots and shoes hide the toes under one rounded cap
+  (`TOES`) and stand on a sole (`sole`). The coat's skirt takes half a leg's swing (`SKIRT_PULL`).
   In the armpits the cloth is drawn smooth (`relax`), or a raised arm would unfold it into teeth.
   The arm's skin under the shortest sleeve is the torso's (`base_masks.py` `SHORT_SLEEVE`), hidden with it.
   Collars and the skin over them end along one line round the neck (`base_masks.py` `neck_line`).
@@ -1311,7 +1311,7 @@ godot --headless --path godot --import
 ```
 
 Tripo's animations: its rig check is free, its rig and each preset animation are billed. The base
-already has Tripo's rig, `idle` and `walk`; every other clip and gesture is made here.
+already has Tripo's rig and `idle`; every other clip and gesture is made here.
 
 ## Dwarf model
 
@@ -1323,7 +1323,7 @@ character creator.
 from the concept `assets/concept/dwarf/miner-a.png`, then finished in Blender by
 `tools/blender/build_dwarf.py`: about 4,900 triangles, one 2048 px base-colour texture, Tripo's
 78-bone biped skeleton plus `R_Tool` (see below), a 112-triangle pickaxe, and eight in-place
-clips: `idle`, `walk` (Tripo's), `dig`, `run`, `ramp_up`, `ramp_down`, `climb_up`, `climb_down` and
+clips: `idle` (Tripo's), `walk`, `dig`, `run`, `ramp_up`, `ramp_down`, `climb_up`, `climb_down` and
 `ladder` (hand-keyed), plus two held carry poses. `dwarf_view.gd` scales it to 1.15 m (a block is 1 m), turns it to face its walk or
 its dig target, and plays `walk` while the sim reports `walking`, `dig` while `digging` and `idle`
 otherwise (0.2 s blends, 0.15 s into the dig, 0.3 s out of it). Walking onto or off a ramp plays
@@ -1448,9 +1448,14 @@ kept untouched):
   next cell. The placeholder goes up then over (or over then down) on a smooth curve. A frame
   as long as the climb (a stall) runs the clip, which does not loop, to its end, which stops it:
   the view then plays it again where the move is.
+- `walk` (40 frames, played about twice as fast; `_gait`, table `GAITS`, shared with `run` and
+  `ramp_down`): one foot always down. The heel strikes with the toes up, the foot goes flat, then he
+  rolls onto its ball, the toes staying flat on the ground (channels `ball_L`, `ball_R`: the toe bone
+  bends); the arms hang and swing against the legs. About 3 steps a second at 1.25 m/s. It replaced
+  Tripo's, which at three times its speed looked frantic.
 - `ramp_up` (26 frames, a loop of two steps): assertive, the torso leaning in about 13°, long
   pushing steps with high knees, fists pumping. `run` (36 frames, played about 2.2
-  times as fast) and `ramp_down` (32 frames, 2.4 times) share `_run_cycle` and its table `RUNS`: a foot is
+  times as fast) and `ramp_down` (32 frames, 2.4 times) share the same table: a foot is
   down for about a third of the loop, so both leave the ground in turn and he goes far a step (3.7 steps a
   second at 2 m/s; the walk clip sped up took 4.5, the old careful walk down 6.6). A foot lands flat, rolls
   onto its ball and flicks up behind; bent arms swing against the legs. Downhill the weight is back, the
@@ -1476,12 +1481,12 @@ kept untouched):
   what he carries (see "Gestures" above). It still hangs on their bones without skin weights,
   `Carry_Stone` and `Carry_Log` (`DwarfView.hold_point`), which the gestures place.
 - `godot/models/dwarf_clips.json`: the dig length and impact time, the ground speeds of `walk`,
-  `run`, `ramp_up` and `ramp_down`, measured from each clip (the planted foot slides back at 0.327,
+  `run`, `ramp_up` and `ramp_down`, measured from each clip (the planted foot slides back at 0.552,
   0.794, 0.586 and 0.726 model heights per second), the climbs' length, root path and planted spans, and
   the dwarf height the clips were built for (the view asserts it matches), and the ladder loop's
   length, rise a loop, distance from the ladder's front and planted spans. The view plays each
   walk clip at the move's horizontal speed divided by its ground speed, so the feet do not slide:
-  `walk` about 3.3x, `run` 2.2x, `ramp_up` 1.24x (1.2 s per move), `ramp_down` 2.4x (0.5 s per
+  `walk` about 2x, `run` 2.2x, `ramp_up` 1.24x (1.2 s per move), `ramp_down` 2.4x (0.5 s per
   move).
 
 On Windows, `winget install BlenderFoundation.Blender --version 5.3.1` puts it in
@@ -1554,7 +1559,7 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
 
 - No forearm fix: its right-hand joints mirror the left ones (the build measures this and logs
   it).
-- Feet: Tripo's `idle` and `walk` put the toes, and in `walk` a heel, up to 85 mm under the floor.
+- Feet: Tripo's `idle` puts the toes under the floor.
   The build pitches each such foot about its ankle, toes or heel up, by the smallest angle that
   brings it back; every foot vertex then stays within 6 mm of the floor, which the check enforces.
 - Pickaxe grip: the handle lies across the open palm in front of the fingers' roots, and `dig`
@@ -1570,8 +1575,8 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   planted foot slid 34 mm; nearer, his nose goes into the rungs). Each hand, its palm turned to its rail and
   the wrist straight (`ladder_hands`), closes round its rail and opens on the way to the next hold,
   so the check does not count the hands' vertices inside the rails.
-- Hands: Tripo's `idle` and `walk` fold the thumb into the palm and hook the fingers; the build
-  holds them as modelled, a little bent (`relaxed`). They also turn the hand 88° about the forearm,
+- Hands: Tripo's `idle` folds the thumb into the palm and hooks the fingers; the build
+  holds them as modelled, a little bent (`relaxed`). It also turns the hand 88° about the forearm,
   all at the wrist, which creased the skin: it is now shared with the forearm's two twist bones,
   which Tripo leaves without weight (`forearm_twist`; the check counts a forearm, its twist bones
   and hand as one). Clothes take the body's weights, so sleeves turn with it.
@@ -1585,10 +1590,10 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
 - Resting (`eat`, `sleep`, `make_rests`): eating he sits on the floor, legs out, a loaf between
   his palms, elbows down, brought up to his mouth and tilted there (it hangs on the bone `Eat_Loaf`, shown by `dwarf_view.gd` only then); asleep he curls up and
   breathes slowly, eyes shut (`face_layer.gd` `shut`). The clip has him upright: the view lays him on his side.
-- Arms: Tripo's `idle` and `walk` rest the hands on the hips; the build swings both arms 11° out
+- Arms: Tripo's `idle` rests the hands on the hips; the build swings both arms 11° out
   at the shoulders (`arms_out`) so they hang clear of a worn tunic and belt. The other clips start
   from `idle`'s first pose, so they start and end in it too; the check skips the arms when it
-  compares `idle` and `walk` with Tripo's.
+  compares `idle` with Tripo's.
 
 ```sh
 blender -b --factory-startup -P tools/blender/build_dwarf.py -- --base male_v3

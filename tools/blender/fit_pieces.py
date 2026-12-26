@@ -782,7 +782,8 @@ def main():
     bpy.ops.wm.save_as_mainfile(filepath=PREVIEW, copy=True)
     log("wrote", os.path.relpath(PREVIEW, ROOT))
     face = face_rig.load(FACE_JSON)
-    if check_clips(arm, body, region, [tunic, belt, buckle], [helmet, beard], face=face) > MAX_STILL_DEPTH:
+    worn = [] if "--beard" in args else [tunic, belt, buckle]  # written alone, the beard is checked alone
+    if check_clips(arm, body, region, worn, [helmet, beard], face=face) > MAX_STILL_DEPTH:
         sys.exit("fit_pieces: FAILED: pieces go through the body (see above)")
     log("checks OK")
     if "--finish" in args:

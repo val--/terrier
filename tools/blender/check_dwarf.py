@@ -5,10 +5,10 @@
     blender -b --factory-startup -P tools/blender/check_dwarf.py -- --base male_v3
 
 - mesh, UVs, skin weights and texture are the source's (the face rig's weights counted as Head);
-- `idle` and `walk` keep every joint where the source puts it, at every frame, except the
+- `idle` keeps every joint where the source puts it, at every frame, except the
   right forearm and its children when the build corrected them (only on a base whose right-hand
   joints Tripo misplaced, see build_dwarf.fix_right_forearm) and the feet on a base with
-  `floor_feet` (build_dwarf.floor_feet), whose `idle` and `walk` must then keep every foot
+  `floor_feet` (build_dwarf.floor_feet), whose `idle`, and the gaits, must then keep every foot
   vertex within MAX_FOOT_SINK of the floor;
 - on a base with `idle_still`, idle's legs are the build's: the feet stay within MAX_SLIDE;
 - the right hand mesh now mirrors the left one: printed per clip as the hands' distance out from
@@ -68,7 +68,7 @@ MAX_POSE_GAP = 0.002  # model units between a climb's first or last frame and id
 DEBUG = bool(os.environ.get("CLIMB_DEBUG"))  # name the bones whose vertices go inside the step
 MAX_IN_GROUND = 40  # body vertices more than 1 cm inside the step on any climb frame
 MAX_IN_LADDER = 40  # body vertices more than 1 cm inside a rail, rung or the wall on a ladder frame
-MAX_FOOT_SINK = 0.006  # model units a foot vertex may go under the floor in idle and walk (floor_feet)
+MAX_FOOT_SINK = 0.006  # model units a foot vertex may go under the floor, standing or walking (floor_feet)
 # Model units from a curled finger's last joint to the handle's axis: 32 mm at most on male_v3's
 # closed hand, 52 mm with the hand open as in idle.
 MAX_GRIP_GAP = 0.04
@@ -211,7 +211,7 @@ def main():
     if BASE.get("floor_feet"):
         skip |= below(src_arm, "L_Foot") | below(src_arm, "R_Foot")
         feet = build_dwarf.foot_vertices(out_mesh)
-        for clip in ("idle", "walk"):
+        for clip in ("idle", "walk", "run", "ramp_down"):
             set_action(out_arm, out_actions[clip])
             f0, f1 = map(round, out_actions[clip].frame_range)
             low = (0.0, 0)
@@ -223,9 +223,9 @@ def main():
             print(f"check_dwarf: {clip}: lowest foot vertex {-low[0] * 1000:.1f} mm under the floor (frame {low[1]})")
             if -low[0] > MAX_FOOT_SINK:
                 fail(f"{clip}: a foot goes {-low[0] * 1000:.0f} mm under the floor on frame {low[1]}")
-    if BASE.get("arms_out"):  # build_dwarf.arms_out swings the arms in idle and walk
+    if BASE.get("arms_out"):  # build_dwarf.arms_out swings the arms in idle
         skip |= below(src_arm, "L_Upperarm") | below(src_arm, "R_Upperarm")
-    for clip in ("idle", "walk"):
+    for clip in ("idle",):
         if clip not in out_actions:
             fail(f"no {clip} clip in the built GLB")
         sa, oa = src_actions[clip], out_actions[clip]
@@ -638,7 +638,7 @@ def check_ramp_walks(arm, mesh, actions):
     sideways: moved by that speed, as the game moves the dwarf, it stays put."""
     clips = json.load(open(CLIPS_JSON))
     height = max(v.co.z for v in mesh.data.vertices) - min(v.co.z for v in mesh.data.vertices)
-    for name in ("ramp_up", "ramp_down", "run"):
+    for name in ("walk", "run", "ramp_up", "ramp_down"):
         action = actions.get(name)
         if action is None:
             fail(f"no {name} clip in the built GLB")

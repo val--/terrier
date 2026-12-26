@@ -174,8 +174,7 @@ func play(which: int) -> void:
 	var clip: String = now.get("clip", "idle")
 	var walks: bool = clip in ["walk", "run", "ramp_up", "ramp_down"]
 	var carries: String = now.get("carry", "")
-	var pace := _rate(now)
-	rig.player.play(clip, DwarfView.BLEND, pace)
+	rig.player.play(clip, DwarfView.BLEND, _rate(now))
 	rig.player.seek(0.0)
 	var mid: Vector3 = now.get("mid", Vector3.ZERO)
 	_floor.position = Vector3(-mid.x, 0.0, -mid.z)
@@ -194,7 +193,6 @@ func play(which: int) -> void:
 	gestures.carries = carries
 	gestures.walking = walks
 	gestures.running = clip == "run"
-	gestures.pace = pace if clip == "walk" else 1.0
 	gestures.load = DwarfView.LOADS.get(carries, 0.0)
 	gestures.set_mood(now.get("mood", Mood.NONE))
 	_lay_hat()

@@ -7,7 +7,7 @@ opens the Blender UI (see README "Dwarf model"):
 The bases, their files and the constants that depend on their bodies are in dwarf_bases.py; the
 game's miner (`legacy`) builds godot/models/dwarf.glb and godot/models/dwarf_clips.json. Reads
 the base's 04-retarget/model.glb (left untouched), then:
-1. corrects Tripo's right forearm keys in `idle` and `walk` when its right-hand joints are
+1. corrects Tripo's right forearm keys in `idle` when its right-hand joints are
    misplaced (detected, see `fix_right_forearm`), lifts the toes under the floor and, on a base
    with `arms_out`, swings the arms out from the hips (see `floor_feet`, `arms_out`);
 2. adds a zero-weight bone `R_Tool` in the right hand's grip and a low-poly pickaxe on it;
@@ -23,8 +23,8 @@ the base's 04-retarget/model.glb (left untouched), then:
    `Carry_Stone` and `Carry_Log` the items hang on, carried by that fist (see
    `make_carries`);
 6. exports one GLB with the clips `idle`, `walk`, `dig`, `climb_up`, `climb_down`, `ramp_up`,
-   `ramp_down`, `run` (and `ladder` and the carries where built), and writes the clips JSON: the dig clip's length and impact time, the walk
-   clip's ground speed (measured from its feet), each climb's length, root path and planted
+   `ramp_down`, `run` (and `ladder` and the carries where built), and writes the clips JSON: the dig clip's length and impact time, the
+   gaits' ground speeds (measured from their feet), each climb's length, root path and planted
    frames, and any ladder loop's length, rise, distance from the ladder and planted frames.
 """
 
@@ -86,9 +86,10 @@ def import_source():
     off = max(abs(a - b) for r0, r1 in zip(arm.matrix_world, Matrix.Identity(4)) for a, b in zip(r0, r1))
     if off > 1e-4:  # Tripo's armature node sits 2e-6 off the origin
         sys.exit("build_dwarf: expected the armature at the origin, unrotated")
-    for name in ("idle", "walk"):
-        if name not in bpy.data.actions:
-            sys.exit(f"build_dwarf: the source has no '{name}' clip")
+    if "idle" not in bpy.data.actions:
+        sys.exit("build_dwarf: the source has no 'idle' clip")
+    if "walk" in bpy.data.actions:  # ours is made here (GAITS)
+        bpy.data.actions.remove(bpy.data.actions["walk"])
     return arm
 
 
@@ -123,7 +124,7 @@ def fix_right_forearm(arm):
     roots) on one point, about 10 cm in front of and inside the real wrist, and skinned the whole
     right hand to R_Forearm (R_Hand holds almost no weight). The retargeter aims R_Forearm at
     R_Hand, so the real forearm mesh ends up rotated away from where the clip means it: out to
-    the side and backwards, in idle and in walk (the arm the owner saw sticking out).
+    the side and backwards, in idle (the arm the owner saw sticking out).
 
     Detected, not assumed: when R_Hand's joint is more than MISPLACED_HAND from the mirror image
     of L_Hand's, every R_Forearm key is rotated by the constant rest-space rotation that takes
@@ -140,12 +141,12 @@ def fix_right_forearm(arm):
     rest = bones["R_Forearm"].matrix_local.to_quaternion()
     correction = rest.inverted() @ real.rotation_difference(broken) @ rest
     log(f"right forearm correction {math.degrees(correction.angle):.1f} deg")
-    for action in (bpy.data.actions["idle"], bpy.data.actions["walk"]):
+    for action in (bpy.data.actions["idle"],):
         _apply_local_rotation(action, "R_Forearm", correction)
     return True
 
 
-# A foot vertex this far under the floor in `idle` or `walk` is lifted by `floor_feet`.
+# A foot vertex this far under the floor in `idle` is lifted by `floor_feet`.
 FLOOR_TOL = 0.005
 FOOT_BONES = {"L": ("L_Foot", "L_ToeBase"), "R": ("R_Foot", "R_ToeBase")}
 
@@ -163,17 +164,16 @@ def foot_vertices(mesh):
 
 
 def floor_feet(arm, mesh):
-    """Tripo's idle and walk presets put the feet under the floor: on the male v3 base the right
-    toes go 25 mm under it in idle and 49 mm in walk, and in walk a heel dips 15 mm as it lands
-    (the legacy miner: toes 9 and 22 mm). On a base with `floor_feet`, every frame of both clips
+    """Tripo's idle preset puts the feet under the floor: on the male v3 base the right toes go
+    25 mm under it (the legacy miner: 9 mm). On a base with `floor_feet`, every frame of it
     whose foot goes more than FLOOR_TOL under the floor has that foot pitched about its ankle,
     toes up or heel up, by the smallest whole degree that brings its lowest vertex back to the
     floor (or, if none does within 45, the one that comes closest). The ankle stays where it
-    is, so the walk's ground speed does not change."""
+    is."""
     if not BASE.get("floor_feet"):
         return
     feet = foot_vertices(mesh)
-    for clip in ("idle", "walk"):
+    for clip in ("idle",):
         action = bpy.data.actions[clip]
         set_action(arm, action)
         f0, f1 = (round(f) for f in action.frame_range)
@@ -303,7 +303,7 @@ def _apply_local_rotation(action, bone, rotation, before=False):
 
 def arms_out(arm):
     """Swings both upper arms out from the shoulders by the base's `arms_out` degrees through
-    `idle` and `walk` (about the forward axis, before the clip's own rotation), so the hanging
+    `idle` (about the forward axis, before the clip's own rotation), so the hanging
     hands clear the hips by a worn tunic and belt instead of resting on the skin. Runs before
     the other clips are built from idle's first frame, so they start and end in the same pose."""
     degrees = BASE.get("arms_out")
@@ -313,9 +313,9 @@ def arms_out(arm):
         bone = arm.data.bones[f"{side}_Upperarm"]
         axis = (bone.matrix_local.to_3x3().inverted() @ FORWARD).normalized()
         turn = Quaternion(axis, math.radians(sign * degrees))
-        for action in (bpy.data.actions["idle"], bpy.data.actions["walk"]):
+        for action in (bpy.data.actions["idle"],):
             _apply_local_rotation(action, bone.name, turn, before=True)
-    log(f"idle and walk: upper arms swung {degrees} deg out from the shoulders")
+    log(f"idle: upper arms swung {degrees} deg out from the shoulders")
 
 
 # Where along the forearm (0 the elbow, 1 the wrist) the skin follows each of its bones wholly, blended
@@ -384,7 +384,7 @@ def spread_twist(arm):
 
 
 def relax_hands(arm):
-    """On a base with `relaxed` hands: `idle` and `walk` hold each finger as modelled, bent that much
+    """On a base with `relaxed` hands: `idle` holds each finger as modelled, bent that much
     of a full grip (`finger_curls`). Tripo's own keys fold the thumb into the palm, which creases
     the skin, and hook the fingers. Runs before the other clips are built from idle's first pose."""
     relaxed = BASE.get("relaxed")
@@ -393,7 +393,7 @@ def relax_hands(arm):
     for side in "LR":
         for name, full in finger_curls(arm, side).items():
             q = Quaternion().slerp(full, relaxed[name[2:-1]])
-            for action in (bpy.data.actions["idle"], bpy.data.actions["walk"]):
+            for action in (bpy.data.actions["idle"],):
                 path = f'pose.bones["{name}"].rotation_quaternion'
                 for c in fcurves(action):
                     if c.data_path == path:
@@ -401,7 +401,7 @@ def relax_hands(arm):
                             for p in (k.co, k.handle_left, k.handle_right):
                                 p.y = q[c.array_index]
                         c.update()
-    log("idle and walk: fingers relaxed")
+    log("idle: fingers relaxed")
 
 
 # --- 2. Tool bone and pickaxe -------------------------------------------------------------------
@@ -1089,21 +1089,33 @@ CLIMB_DOWN_FRAMES = 36
 # them at the rate whose planted foot keeps pace with the sim's ramp moves.
 RAMP_UP_FRAMES = 26
 RAMP_DOWN_FRAMES = 32
-# The run (`_run_cycle`), hurrying on the flat, and the trot down a ramp: `frames` a loop (played about
-# twice as fast), the share of it a foot is down (`duty`; under a half both leave the ground in turn: far
-# a loop, so few steps a second), how far it slides back meanwhile (model units), how high the ankle
-# passes, how low the hips go and how much they bounce, and the body's lean, chest and head (degrees).
+# The gaits `_gait` makes: the walk, the run (hurrying on the flat) and the trot down a ramp: `frames` a
+# loop (played about twice as fast), the share of it a foot is down (`duty`; under a half both leave the
+# ground in turn: far a loop, so few steps a second), how far it slides back meanwhile (model units) and
+# how far behind the ankle's place standing the middle of that is (`back`: he rolls off far behind), the
+# toes' lift as the heel lands (`heel`, degrees) and the heel's as it leaves (`roll`), how high the ankle
+# passes, how low the hips go, how much they rise over a foot (`bob`; running, between two) and sway, the
+# body's lean, chest and head, the shoulders' turn, and the arms (degrees): the upper arm's middle, its
+# swing, the elbow's bend, and how far out the hands are.
+WALK_FRAMES = 40
 RUN_FRAMES = 36
-RUNS = {
-    "run": {"frames": RUN_FRAMES, "duty": 0.32, "stride": 0.29, "lift": 0.13, "drop": 0.05, "bob": 0.016,
+GAITS = {
+    "walk": {"frames": WALK_FRAMES, "duty": 0.50, "stride": 0.35, "back": 0.025, "heel": 16.0, "roll": 38.0, "flick": 1.1, "lift": 0.055,
+             "drop": 0.032, "bob": 0.008, "sway": 0.012, "lean": 3.0, "spine": 1.0, "head": -2.0, "twist": 6.0,
+             "arm": -8.0, "swing": 24.0, "elbow": 26.0, "out": 0.035},
+    "run": {"frames": RUN_FRAMES, "duty": 0.32, "stride": 0.29, "back": 0.012, "heel": 0.0, "roll": 34.0, "lift": 0.13,
+            "drop": 0.05, "bob": -0.016, "sway": 0.008, "twist": 7.0,
             "lean": 9.0, "spine": 7.0, "head": -9.0, "arm": -28.0, "swing": 30.0, "elbow": 85.0, "out": 0.02},
-    "ramp_down": {"frames": RAMP_DOWN_FRAMES, "duty": 0.38, "stride": 0.28, "lift": 0.08, "drop": 0.06,
-                  "bob": 0.012, "lean": -4.0, "spine": -2.0, "head": 11.0, "arm": -14.0, "swing": 18.0,
+    "ramp_down": {"frames": RAMP_DOWN_FRAMES, "duty": 0.38, "stride": 0.28, "back": 0.0, "heel": 0.0, "roll": 34.0,
+                  "lift": 0.08, "drop": 0.06, "bob": -0.012, "sway": 0.008, "twist": 7.0,
+                  "lean": -4.0, "spine": -2.0, "head": 11.0, "arm": -14.0, "swing": 18.0,
                   "elbow": 70.0, "out": 0.07},
 }
-# A running foot stays flat for this share of its time down, then rolls onto its ball by ROLL degrees.
-RUN_FLAT = 0.66
-ROLL = 34.0
+# Of a foot's time down: flat from the first share, once the heel has landed, to the second, then rolling
+# onto its ball. And the heel's end behind the ankle, model units.
+FLAT = (0.22, 0.60)
+HEEL_BACK = 0.062
+TOE_LONG = 0.062  # and the toes' ahead of the ball
 # Limb chains for the IK: root bone -> (middle bone, end joint, target channel, pole channel).
 # Hands are placed by what they hold on to (`right_hold`): on the right RIGHT_HOLD (Tripo's
 # R_Hand joint is not where the hand is), on the left "L_Fist", its mirror image carried by
@@ -1248,6 +1260,8 @@ def climb_pose(arm, base, order, c, curls=None):
             # Feet keep their base orientation in the world (flat), pitched toes-down by `toe`.
             rot = Quaternion(LEFT, math.radians(c["toe_" + name[0]])).to_matrix() @ base[name].to_3x3()
             m = Matrix.Translation(head) @ rot.to_4x4()
+        elif name in ("L_ToeBase", "R_ToeBase") and "ball_" + name[0] in c:
+            m = _rotate_at(m, head, Quaternion(LEFT, math.radians(-c["ball_" + name[0]])))
         new[name] = m
         if name == LEFT_TOOL_PARENT:
             new["L_Fist"] = m @ base[name].inverted() @ base["L_Fist"]
@@ -1469,11 +1483,11 @@ def _ramp_up_keys(base, b):
     return _finish_keys(keys, base, p)
 
 
-def _run_cycle(name):
-    """One loop of running, in place: RUNS[`name`]. Each foot lands flat ahead of the hips, slides back
-    at the ground speed, rolls onto its ball and flicks up behind before it swings through; the hips are
-    lowest over a foot and highest between two; bent arms swing against the legs, the shoulders with them."""
-    g = RUNS[name]
+def _gait(name):
+    """One loop of walking or running, in place: GAITS[`name`]. Each foot lands ahead of the hips, heel
+    first in the walk, slides back at the ground speed, rolls onto its ball, its toes flat, and flicks up
+    behind before it swings through; the arms swing against the legs, the shoulders with them."""
+    g = GAITS[name]
     n, duty, stride = g["frames"], g["duty"], g["stride"]
 
     def keys_of(base, b):
@@ -1482,45 +1496,58 @@ def _run_cycle(name):
         length, tall = ball.x, -ball.z
 
         def rolled(angle):
-            """How far forward and up the ankle goes when the foot turns `angle` degrees on its ball."""
+            """How far forward and up the ankle goes when the foot turns `angle` degrees on its ball, or
+            the other way on its heel."""
             a = math.radians(angle)
+            if angle < 0:
+                return HEEL_BACK * math.cos(a) - HEEL_BACK + tall * math.sin(a), \
+                    -HEEL_BACK * math.sin(a) + tall * math.cos(a) - tall
             return length - length * math.cos(a) + tall * math.sin(a), \
                 length * math.sin(a) + tall * math.cos(a) - tall
 
-        off_x, off_z = rolled(ROLL)
-        off_x -= stride / 2
+        roll, heel = g["roll"], g["heel"]
+        off_x, off_z = rolled(roll)
+        front = stride / 2 - g["back"]  # where a foot lands
+        off_x += front - stride
+        on_x, on_z = rolled(-heel)
+        on_x += front
         # The swing: keys over its time, from the ball leaving the ground to the flat landing.
-        swing_x = [(0.0, off_x), (0.18, off_x - 0.01), (0.62, stride * 0.32), (0.86, stride * 0.5), (1.0, stride / 2)]
-        swing_z = [(0.0, off_z), (0.35, g["lift"]), (0.7, g["lift"] * 0.62), (1.0, 0.0)]
-        swing_toe = [(0.0, ROLL), (0.25, ROLL * 1.35), (0.7, 0.0), (0.88, -8.0), (1.0, 0.0)]
+        swing_x = [(0.0, off_x), (0.18, off_x - 0.01), (0.62, on_x * 0.64), (0.86, on_x), (1.0, on_x)]
+        swing_z = [(0.0, off_z), (0.35, g["lift"]), (0.7, g["lift"] * 0.62), (1.0, on_z)]
+        swing_toe = [(0.0, roll), (0.25, roll * g.get("flick", 1.35)), (0.7, 0.0), (0.88, -max(heel, 8.0)), (1.0, -heel)]
 
         def foot(phase):
-            """Forward offset, height and toe pitch of a foot `phase` (0 to 1) into its loop."""
+            """Forward offset, height, toe pitch and toes' bend of a foot `phase` (0 to 1) into its loop."""
             if phase < duty:
                 s = phase / duty
-                angle = ROLL * max(0.0, (s - RUN_FLAT) / (1 - RUN_FLAT)) ** 1.5
+                angle = roll * max(0.0, (s - FLAT[1]) / (1 - FLAT[1])) ** 1.5 - heel * max(0.0, 1 - s / FLAT[0])
                 x, z = rolled(angle)
-                return stride / 2 - stride * s + x, z, angle
+                return front - stride * s + x, z, angle, max(angle, 0.0)
             s = (phase - duty) / (1 - duty)
-            return channel(swing_x, s), channel(swing_z, s), channel(swing_toe, s)
+            angle, bend = channel(swing_toe, s), roll * max(0.0, 1 - s / 0.6)
+            # High enough for the toes, or the heel, to clear the ground on the way.
+            clear = rolled(angle)[1] + TOE_LONG * math.sin(math.radians(max(angle - bend, 0.0)))
+            return channel(swing_x, s), max(channel(swing_z, s), clear), angle, bend
 
         shoulder = {s: base[s + "_Upperarm"].translation for s in "LR"}
         upper = {s: (base[s + "_Forearm"].translation - shoulder[s]).length for s in "LR"}
         fore = {s: (p["L_Fist" if s == "L" else RIGHT_HOLD] - base[s + "_Forearm"].translation).length for s in "LR"}
         keys = {k: [] for k in ("hips", "lean", "spine", "head", "twist", "hand_L", "hand_R", "foot_L",
-                                "foot_R", "toe_L", "toe_R")}
+                                "foot_R", "toe_L", "toe_R", "ball_L", "ball_R")}
         for f in range(n + 1):
             t = f / n
             mid = 2 * math.pi * (t - duty / 2)  # the left foot's mid-stance at 0
-            hips = Vector((0.0, 0.008 * math.cos(mid), -g["drop"] - g["bob"] * math.cos(2 * mid)))
+            hips = Vector((0.0, g["sway"] * math.cos(mid), -g["drop"] + g["bob"] * math.cos(2 * mid)))
             keys["hips"].append((f, tuple(hips)))
             keys["lean"].append((f, g["lean"]))
             keys["spine"].append((f, g["spine"]))
             keys["head"].append((f, g["head"]))
-            keys["twist"].append((f, -7.0 * math.cos(2 * math.pi * t)))
-            tilt = Quaternion(LEFT, math.radians(g["lean"] + g["spine"] * 0.6))
+            turn = -g["twist"] * math.cos(2 * math.pi * t)
+            tilt = Quaternion(LEFT, math.radians(g["lean"] + g["spine"] * 0.6)) @ Quaternion(UP, math.radians(turn))
+            keys["twist"].append((f, turn))
             for side, sign, phase in (("L", 1, t), ("R", -1, (t + 0.5) % 1.0)):
-                x, z, toe = foot(phase % 1.0)
+                x, z, toe, ball_bend = foot(phase % 1.0)
+                keys["ball_" + side].append((f, ball_bend))
                 keys["foot_" + side].append((f, (x, 0.0, z)))
                 keys["toe_" + side].append((f, toe))
                 ahead = -math.cos(2 * math.pi * phase)  # 1 forward, -1 back, against his leg on that side
@@ -2001,7 +2028,6 @@ def main():
     plant_idle(arm)
     arms_out(arm)
     relax_hands(arm)
-    speed = walk_ground_speed(arm)
     add_tool_bone(arm, grip_frame(arm, mesh))
     build_pickaxe(arm)
     make_dig(arm, mesh)
@@ -2020,14 +2046,13 @@ def main():
         }
     ramps = {}
     for name, frames, keys_of in (("ramp_up", RAMP_UP_FRAMES, _ramp_up_keys),
-                                  *((k, v["frames"], _run_cycle(k)) for k, v in RUNS.items())):
+                                  *((k, v["frames"], _gait(k)) for k, v in GAITS.items())):
         make_climb(arm, name, frames, keys_of, root_motion=False)
         ramps[name] = {"ground_speed_heights_per_second": round(walk_ground_speed(arm, name), 4)}
     clips = {
         "_about": BASE["clips_about"],
         "height_m": DWARF_HEIGHT_M,
         "dig": {"length": DIG_FRAMES / FPS, "impact": IMPACT_FRAME / FPS},
-        "walk": {"ground_speed_heights_per_second": round(speed, 4)},
         "climb_up": climbs["climb_up"],
         "climb_down": climbs["climb_down"],
         **ramps,

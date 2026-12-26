@@ -461,7 +461,6 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_gestures.on_shoulder = climbing or activity == "ladder"
 		_gestures.walking = activity in ["walking", "hurrying"] or activity in RAMPS
 		_gestures.running = activity == "hurrying"
-		_gestures.pace = _walk_rate() if activity == "walking" else 1.0
 		_gestures.load = 0.0 if climbing or activity == "ladder" else LOADS.get(sim.dwarf_carrying(index), 0.0)
 		_gestures.set_mood(_mood(activity, delta))
 		_gestures.gaze = _watch(delta)

@@ -124,12 +124,11 @@ BASES = {
         # the axis that bends each finger towards the palm (fingers = index to pinky); the
         # climb curls them `climb_grab.grip` of the way.
         "finger_curl": {"fingers": [70, 85, 55], "thumb": [25, 30, 35]},
-        # Lifts the toes Tripo's idle and walk put under the floor (25 and 49 mm here, see
-        # build_dwarf.floor_feet).
+        # Lifts the toes Tripo's idle puts under the floor (25 mm here, see build_dwarf.floor_feet).
         "floor_feet": True,
         # Tripo's idle slides the feet about: they stay put (build_dwarf.plant_idle).
         "idle_still": True,
-        # Tripo's idle and walk rest the hands on the hips: swung out this many degrees at the
+        # Tripo's idle rests the hands on the hips: swung out this many degrees at the
         # shoulders they clear a worn tunic and belt (build_dwarf.arms_out).
         "arms_out": 11,
         # The hands' turn is shared along the forearms (build_dwarf.twist_weights, spread_twist).
@@ -157,7 +156,7 @@ BASES = {
         },
         # Sat to eat, asleep on his side (build_dwarf.eat_keys, sleep_keys): model units, degrees.
         "eat": {"hips": (-0.03, -0.184), "lean": -4, "spine": {"lap": 8, "bite": 12}, "head": {"lap": 4, "bite": 6},
-                "lap": (0.20, 0.215), "bite": (0.19, 0.405), "apart": 0.085, "grip": 0.3, "loaf": (-0.03, 0, 0.03),
+                "lap": (0.20, 0.215), "bite": (0.19, 0.405), "apart": 0.074, "grip": 0.55, "loaf": (-0.03, 0, 0.03),
                 "elbow": (-0.5, 0.4, -1), "palm": (0, -0.8, 0.6), "tips": (0.9, -0.3, 0.1), "tip_up": 35,
                 "foot": (0.125, 0.12, 0.066), "toe": -55},
         "sleep": {"lean": 10, "spine": 24, "head": 6, "toe": 30, "grip": 0.5,

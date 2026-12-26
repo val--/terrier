@@ -19,7 +19,7 @@ import sys
 
 import bmesh
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Vector, geometry
 from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -38,6 +38,10 @@ ARMPIT = (Vector((-0.135, 0.178, 0.495)), Vector((-0.045, 0.178, 0.490)))
 ARMPIT_ROOM = 0.060
 ARM_BONES = ("Upperarm", "Elbow", "Forearm", "Hand")
 NECK_BONES = ("NeckTwist", "Head")
+BELT_OUT = 0.018
+SOLE = 0.020  # a boot's sole, how thick and how far out
+SOLE_OUT = 0.006
+TOES = 0.045  # a boot closes over the foot ahead of this
 HAIR_ROOM = 0.030  # hats off the skull: the hair at the back of the head stays under them
 # Zones: material -> (label, palette, colour it starts with).
 ZONES = {
@@ -261,7 +265,7 @@ def trousers(body):
 
 def belt(body):
     """Over the shirt, at the trousers' waist."""
-    return join("belt", [band(body, 0.318, 0.350, 0.018, "belt", "belt"), buckle(body, 0.334, 0.020)])
+    return join("belt", [band(body, 0.318, 0.350, BELT_OUT, "belt", "belt"), buckle(body, 0.334, 0.020)])
 
 
 def tool_belt(body):
@@ -285,6 +289,10 @@ def foot(body, top, out, voxel, passes):
     for v in bm.verts:
         v.co += v.normal * out * 2
     bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
+    for side in (1, -1):  # a cap over the toes, stretched from tip to tip
+        toes = [v.co.copy() for v in bm.verts if v.co.y * side > 0 and v.co.x > TOES]
+        cap = bmesh.ops.convex_hull(bm, input=[bm.verts.new(co) for co in toes])
+        bmesh.ops.delete(bm, geom=[v for v in cap["geom_interior"] if isinstance(v, bmesh.types.BMVert)], context="VERTS")
     obj = F.new_object("foot", bm)
     F.select_only(obj)
     m = obj.modifiers.new("remesh", "REMESH")
@@ -311,10 +319,35 @@ def shod(body, name, top, cuff):
         flat = Vector((v.normal.x, v.normal.y, 0))
         if v.co.z > cuff - 0.001:  # turned down
             v.co += flat.normalized() * 0.007 if flat.length > 0.1 else Vector()
-        elif v.co.z < 0.0185:  # flat underneath
-            v.co += flat * 0.004
-            v.co.z = max(v.co.z, 0.0)
-    return finish_mesh(name, bm, lambda c: "sole" if c.z < 0.018 else "cuff" if c.z > cuff else "leather", 0.0)
+        elif v.co.z < 0.0185:  # inside the sole
+            v.co.z = max(v.co.z, 0.004)
+    soles = [sole([v.co for v in bm.verts if v.co.y * side > 0 and v.co.z < 0.045]) for side in (1, -1)]
+    return join(name, [finish_mesh(name, bm, lambda c: "cuff" if c.z > cuff else "leather", 0.0)] + soles)
+
+
+def sole(over):
+    """A sole under the points `over` of a boot: their outline a little larger, its edge upright; cut
+    across, so it bends with the toes."""
+    flat = [Vector((p.x, p.y)) for p in over]
+    rim = [flat[i] for i in geometry.convex_hull_2d(flat)]
+    mid = sum(rim, Vector((0, 0))) / len(rim)
+    rows = []
+    for z, out in ((0.0, SOLE_OUT - 0.002), (0.003, SOLE_OUT), (SOLE - 0.003, SOLE_OUT), (SOLE, SOLE_OUT - 0.002)):
+        rows.append([Vector((*(p + (p - mid).normalized() * out), z)) for p in rim])
+
+    def make(bm):
+        rings = [[bm.verts.new(p) for p in row] for row in rows]
+        n = len(rim)
+        for a, b in zip(rings, rings[1:]):
+            for i in range(n):
+                bm.faces.new((a[i], a[(i + 1) % n], b[(i + 1) % n], b[i]))
+        bm.faces.new(rings[0][::-1])
+        bm.faces.new(rings[-1])
+        for k in range(1, 8):
+            x = mid.x - 0.10 + 0.20 * k / 7
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(x, 0, 0), plane_no=(1, 0, 0))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return solid("sole", "sole", make, smooth=False)
 
 
 def boots(body):
@@ -502,6 +535,20 @@ def vest(body):
     # Clear of the trunk alone: in the armpit the arm would push its edge to and fro.
     garment(body, bm, 0.020, passes=14, skin=BVHTree.FromBMesh(bm))
     relax(bm, lambda p: (1.0 - smoothstep(0.01, 0.05, from_armhole(p))) * (1.0 - smoothstep(0.50, 0.56, p.z)))
+    # Its hem all round outside the belt, which bridges the hollows of the waist.
+    over = [max(r) + BELT_OUT + 0.009 for r in zip(*(girth(body, z) for z in (0.329, 0.340, 0.350)))]
+    for v in bm.verts:
+        off = Vector((v.co.x - AXIS.x, v.co.y, 0))
+        i = math.atan2(off.y, off.x) / math.tau * len(over) % len(over)
+        need = over[int(i)] + (over[(int(i) + 1) % len(over)] - over[int(i)]) * (i % 1)
+        if off.length < need:
+            v.co += off.normalized() * (need - off.length) * (1.0 - smoothstep(0.352, 0.40, v.co.z))
+    hem = [v for v in bm.verts if v.co.z < 0.36]
+    rim = {v for v in hem if any(e.is_boundary and abs(e.verts[0].co.z - e.verts[1].co.z) < 0.01 for e in v.link_edges)}
+    for _ in range(8):  # level and even
+        bmesh.ops.smooth_vert(bm, verts=hem, factor=0.5, use_axis_x=True, use_axis_y=True)
+        for v in rim:
+            v.co.z += (0.340 - v.co.z) * 0.5
     return finish_mesh("vest", bm, lambda c: "vest", 0.005)
 
 
@@ -678,6 +725,8 @@ WHOLE = ["top", "bottom", "footwear", "gloves"]
 HATS = {"knit_cap": ("Knitted cap", cap), "horned_helm": ("Horned helmet", horned)}
 # Parts whose hem, belt and skirt sway together (fit_pieces.skin_to's blend).
 SWAY = (vest_shirt, tshirt, jumper, coat, belt, tool_belt, vest, braces)
+# How much of a leg's swing the coat's skirt takes: all of it rolls the front up to the belt.
+SKIRT_PULL = 0.5
 
 
 def outfit(body, obj, arm, parts):
@@ -686,7 +735,7 @@ def outfit(body, obj, arm, parts):
     for make in parts:
         o = make(body)
         F.skin_to(o, obj, arm, smooth_below=0.40 if make in SWAY else None)
-        steady(o, make is vest)
+        steady(o, make is vest, SKIRT_PULL if make is coat else 1.0)
         if make is vest:
             even_out(o, lambda p: from_armhole(p) < 0.03, passes=4)  # no farther: the hips' share would come up
             # And more from the armpit up, or the edge breaks into steps under a raised arm.
@@ -726,9 +775,9 @@ def hold_as_one(obj):
             obj.vertex_groups[g].add(own, w / whole, "REPLACE")
 
 
-def steady(obj, armholes):
+def steady(obj, armholes, pull=1.0):
     """Damps what the limbs do to the trunk's clothes, by place alone, so that every layer there moves alike and
-    none comes through another: the thighs' pull fades out from the hips to the belt, which stays even; with
+    none comes through another: the thighs' pull (times `pull`) fades out from the hips to the belt, which stays even; with
     `armholes` the arms' share fades out just inside them, whatever skin is nearest (in the armpit the arm's
     and the flank's alternate, and would tear the edge into teeth), and a turned head pulls on nothing."""
     names = {g.index: g.name for g in obj.vertex_groups}
@@ -739,8 +788,8 @@ def steady(obj, armholes):
     for v in obj.data.vertices:
         old = {e.group: e.weight for e in v.groups if e.weight > 0}
         arm = {g: w for g, w in old.items() if any(b in names.get(g, "") for b in ARM_BONES)}
-        legs = 1.0 - smoothstep(0.255, 0.325, v.co.z)
-        rest = {g: w * (legs if "Thigh" in names.get(g, "") else 1.0) for g, w in old.items() if g not in arm}
+        legs = pull * (1.0 - smoothstep(0.255, 0.325, v.co.z))
+        rest = {g: w * (legs if "Thigh" in names.get(g, "") else pull if "Calf" in names.get(g, "") else 1.0) for g, w in old.items() if g not in arm}
         neck = [g for g in rest if armholes and names.get(g, "").startswith(NECK_BONES)]
         if neck:
             rest[group("Spine02")] = rest.get(group("Spine02"), 0.0) + sum(rest.pop(g) for g in neck)

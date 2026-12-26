@@ -5,9 +5,6 @@
     "length": 0.6,
     "impact": 0.36666666666666664
   },
-  "walk": {
-    "ground_speed_heights_per_second": 0.3273
-  },
   "climb_up": {
     "length": 2.0,
     "fps": 30,
@@ -480,6 +477,9 @@
   },
   "ramp_up": {
     "ground_speed_heights_per_second": 0.5856
+  },
+  "walk": {
+    "ground_speed_heights_per_second": 0.5519
   },
   "run": {
     "ground_speed_heights_per_second": 0.794
