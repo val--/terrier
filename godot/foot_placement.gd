@@ -81,7 +81,7 @@ func _process_modification_with_delta(delta: float) -> void:
 		var ids: Array = _bones[i]
 		var foot: Transform3D = feet[i]
 		var target: Vector3 = foot.origin + up * _lift[i]
-		_solve(skel, ids[0], ids[1], ids[2], target)
+		solve(skel, ids[0], ids[1], ids[2], target)
 		# The foot keeps the clip's orientation in the world, tilted with the ground.
 		var world_rot := Basis(_tilt[i]) * (to_world.basis.orthonormalized() * foot.basis.orthonormalized())
 		var placed := skel.get_bone_global_pose(ids[2])
@@ -92,7 +92,7 @@ func _process_modification_with_delta(delta: float) -> void:
 
 ## Turns thigh and calf so the ankle reaches `target` (as near as the leg allows), the knee
 ## staying in the plane it bends in now.
-func _solve(skel: Skeleton3D, thigh: int, calf: int, foot: int, target: Vector3) -> void:
+static func solve(skel: Skeleton3D, thigh: int, calf: int, foot: int, target: Vector3) -> void:
 	var a := skel.get_bone_global_pose(thigh).origin
 	var b := skel.get_bone_global_pose(calf).origin
 	var c := skel.get_bone_global_pose(foot).origin
@@ -113,7 +113,7 @@ func _solve(skel: Skeleton3D, thigh: int, calf: int, foot: int, target: Vector3)
 	_aim(skel, calf, c2 - b2, a + dir * d - b2)
 
 
-func _aim(skel: Skeleton3D, bone: int, from: Vector3, to: Vector3) -> void:
+static func _aim(skel: Skeleton3D, bone: int, from: Vector3, to: Vector3) -> void:
 	if from.length() < 1e-6 or to.length() < 1e-6:
 		return
 	var pose := skel.get_bone_global_pose(bone)

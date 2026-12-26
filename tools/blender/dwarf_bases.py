@@ -126,6 +126,8 @@ BASES = {
         # Lifts the toes Tripo's idle and walk put under the floor (25 and 49 mm here, see
         # build_dwarf.floor_feet).
         "floor_feet": True,
+        # Tripo's idle slides the feet about: they stay put (build_dwarf.plant_idle).
+        "idle_still": True,
         # Tripo's idle and walk rest the hands on the hips: swung out this many degrees at the
         # shoulders they clear a worn tunic and belt (build_dwarf.arms_out).
         "arms_out": 11,

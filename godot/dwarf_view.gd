@@ -98,6 +98,9 @@ const LIE_LIFT := 0.18
 const LIE_SHIFT := 0.5  # from his feet to his middle: he lies over his own cell
 const LIE_EASE := 2.5
 const SLEEP_Z_AT := Vector3(0.0, 0.75, 0.0)
+## How far off he notices who walks by, and how high he looks at him, in metres.
+const WATCH_FAR := 5.0
+const WATCH_AT := 0.85
 ## Hurrying, he leans forward this much (radians, about the feet), eased at LEAN_EASE a second.
 const HURRY_LEAN := 0.1
 const LEAN_EASE := 1.0
@@ -175,6 +178,9 @@ var _fade := Color.WHITE
 var _fade_cut := []
 ## How far he lies down, 0 (standing) to 1 (asleep on his side), and his "z".
 var _lie := 0.0
+var _breath := 1.0  # his idle clip's rate
+var _watched := -1  # the dwarf he looks at, -1 none, and the seconds till he looks for another
+var _watch_left := 0.0
 var _loaf: Node3D  # in his hands while he eats
 var _z: Label3D
 
@@ -286,6 +292,7 @@ func _add_model() -> void:
 	_loaf.scale *= LOAF_SIZE
 	_loaf.visible = false
 	_holds["loaf"] = _loaf
+	_breath = 0.85 + 0.3 * fposmod(index * 0.618, 1.0)
 	_gestures = Gestures.new(index)
 	_gestures.face = _rig.face
 	skeleton.add_child(_gestures)
@@ -441,11 +448,40 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	if _gestures != null:
 		_gestures.hands_full = not sim.dwarf_carrying(index).is_empty()
 		_gestures.set_mood(_mood(activity, delta))
+		_gestures.gaze = _watch(delta)
 	if _feet != null:
 		_feet.body_y = global_position.y
 		var on := 0.0 if climbing or kind in LADDERS or _lie > 0.0 or activity == "eating" else 1.0
 		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * delta)
 	_place_marker(climbing)
+
+
+## The point he looks at: the head of the one he chats with; standing idle, of the nearest dwarf walking
+## within WATCH_FAR of him, before him and about as high, for a while, then not for a while. INF: none.
+func _watch(delta: float) -> Vector3:
+	_watch_left -= delta
+	var with: int = sim.dwarf_chat_partner(index)
+	if with >= 0:
+		_watched = with
+		_watch_left = 0.0
+	elif _gestures.mood != Gestures.Mood.REST:
+		_watched = -1
+		return Vector3.INF
+	elif _watch_left <= 0.0:
+		var seen := _watched
+		_watched = -1
+		_watch_left = randf_range(1.5, 3.0) if seen >= 0 else 0.4
+		if seen < 0:
+			var near := WATCH_FAR
+			for other in sim.dwarf_count():
+				var way := sim.dwarf_position(other) - sim.dwarf_position(index)
+				if other == index or way.length() > near or absf(way.y) > 1.2 or sim.dwarf_activity(other) != "walking":
+					continue
+				if way.dot(global_basis.z) > -0.2 * way.length():
+					near = way.length()
+					_watched = other
+					_watch_left = randf_range(2.5, 5.0)
+	return sim.dwarf_position(_watched) + Vector3.UP * WATCH_AT if _watched >= 0 else Vector3.INF
 
 
 ## What his body says (gestures.gd). Two who chat speak in turn, told from the time and their
@@ -548,7 +584,8 @@ func set_activity(activity: String) -> void:
 		"eating", "sleeping":
 			_player.play("eat" if activity == "eating" else "sleep", REST_BLEND)
 		_:
-			_player.play("idle", DIG_BLEND_OUT if was_digging else REST_BLEND if was_resting else BLEND)
+			# Each at his own pace, or a crowd standing about breathes as one.
+			_player.play("idle", DIG_BLEND_OUT if was_digging else REST_BLEND if was_resting else BLEND, _breath)
 	if _loaf != null:
 		_loaf.visible = activity == "eating"
 	if was_digging:

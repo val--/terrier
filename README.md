@@ -1262,7 +1262,10 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
 - `godot/gestures.gd`: what he does with his arms, back and head over the playing clip, a
   `SkeletonModifier3D` after the carry pose and before foot placement (two-bone reaches, no clips):
   the speaker of a chat moves his hands, the listener nods, they take turns; tired (energy under
-  `dwarf_view.gd` `TIRED`) he stoops, wipes his brow and yawns; he chews and rests. A full hand does
+  `dwarf_view.gd` `TIRED`) he stoops, wipes his brow and yawns; he chews. With nothing to do
+  he shifts his weight from leg to leg, feet still, puts a hand on his hip or belly, strokes his beard or
+  stretches, and looks about: the eyes first, then the head, the shoulders a little (`gaze`). He
+  watches a dwarf who walks by before him (`dwarf_view.gd` `_watch`, 5 m) and the one he chats with. A full hand does
   not move. Two who meet wave first, the right hand open, palm ahead, fingers straight (`wave`; the
   wardrobe's portrait waves too). The mouth and brows come from the face rig.
 - Outfits and hats: `tools/blender/make_clothes.py` cuts them from the body's own surface (`OUTFITS`,
@@ -1549,6 +1552,8 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   all at the wrist, which creased the skin: it is now shared with the forearm's two twist bones,
   which Tripo leaves without weight (`forearm_twist`; the check counts a forearm, its twist bones
   and hand as one). Clothes take the body's weights, so sleeves turn with it.
+- Feet: Tripo's `idle` slides them up to 5 cm along the floor while the hips stand still; the build
+  holds them where its first frame has them (`idle_still`, `plant_idle`).
 - Digging, both hands hold the pickaxe (`dig` in `dwarf_bases.py`, `make_two_handed_dig`): each key
   places the pickaxe, the hands go where it is held, the arms follow. His arms are short: he turns his
   back and brings his shoulders forward to raise it by his right ear, never over his head, then

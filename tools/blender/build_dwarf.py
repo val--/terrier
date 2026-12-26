@@ -209,6 +209,48 @@ def floor_feet(arm, mesh):
             f" pitched (up to {most} deg), now {max(0.0, -worst_after) * 1000:.0f} mm at worst")
 
 
+def plant_idle(arm):
+    """Tripo's `idle` slides the feet up to 5 cm along the floor while the hips stand still. On a base
+    with `idle_still` they stay where its first frame has them, the legs bent to reach."""
+    if not BASE.get("idle_still"):
+        return
+    action = bpy.data.actions["idle"]
+    set_action(arm, action)
+    f0, f1 = (round(f) for f in action.frame_range)
+    first, slid, posed = {}, 0.0, {}
+    for f in range(f0, f1 + 1):
+        bpy.context.scene.frame_set(f)
+        for s in "LR":
+            pelvis, thigh, calf, foot, toe = legs = [arm.data.bones[f"{s}_Thigh"].parent.name] + [
+                f"{s}_{n}" for n in ("Thigh", "Calf", "Foot", "ToeBase")]
+            m = {n: arm.pose.bones[n].matrix.copy() for n in legs}
+            still = first.setdefault(s, m)
+            goal = still[foot].translation
+            slid = max(slid, (m[foot].translation - goal).length)
+            a, b, c = (m[n].translation for n in (thigh, calf, foot))
+            knee, _ = two_bone(a, goal, (b - a).length, (c - b).length, still[calf].translation - still[thigh].translation.lerp(goal, 0.5))
+            new = {pelvis: m[pelvis]}
+            new[thigh] = _rotate_at(m[thigh], a, (b - a).rotation_difference(knee - a))
+            carried = new[thigh] @ m[thigh].inverted()
+            new[calf] = carried @ m[calf]
+            new[calf] = _rotate_at(new[calf], knee, (carried @ c - knee).rotation_difference(goal - knee))
+            new[foot] = Matrix.LocRotScale(goal, still[foot].to_quaternion(), None)
+            new[toe] = still[toe]
+            for n in legs[1:]:
+                posed.setdefault(n, []).append(local_basis(arm, n, new).to_quaternion())
+    for n, turns in posed.items():
+        curves = [c for c in fcurves(action) if c.data_path == f'pose.bones["{n}"].rotation_quaternion']
+        for i in range(1, len(turns)):
+            if turns[i].dot(turns[i - 1]) < 0:
+                turns[i] = -turns[i]
+        for c in curves:
+            for k in c.keyframe_points:
+                for p in (k.co, k.handle_left, k.handle_right):
+                    p.y = turns[round(k.co.x) - f0][c.array_index]
+            c.update()
+    log(f"idle: feet that slid up to {slid * 1000:.0f} mm held where they stand")
+
+
 def _turn_key(action, pb, frame, world):
     """Turns pose bone `pb`'s rotation key at `frame` by the armature-space rotation `world`
     about its head (the bone is posed at `frame`)."""
@@ -1853,6 +1895,7 @@ def main():
     twist_weights(arm, mesh)
     fix_right_forearm(arm)
     floor_feet(arm, mesh)
+    plant_idle(arm)
     arms_out(arm)
     relax_hands(arm)
     speed = walk_ground_speed(arm)

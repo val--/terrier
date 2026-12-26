@@ -10,6 +10,7 @@
   joints Tripo misplaced, see build_dwarf.fix_right_forearm) and the feet on a base with
   `floor_feet` (build_dwarf.floor_feet), whose `idle` and `walk` must then keep every foot
   vertex within MAX_FOOT_SINK of the floor;
+- on a base with `idle_still`, idle's legs are the build's: the feet stay within MAX_SLIDE;
 - the right hand mesh now mirrors the left one: printed per clip as the hands' distance out from
   the body and behind the chest, in the chest's frame (before and after);
 - `dig` exists, loops (first and last frame equal) and matches godot/models/dwarf_clips.json;
@@ -234,12 +235,18 @@ def main():
         set_action(out_arm, oa)
         f0, f1 = map(round, sa.frame_range)
         worst, worst_bone = 0.0, ""
+        still = clip == "idle" and BASE.get("idle_still")
+        legs = below(src_arm, "L_Thigh") | below(src_arm, "R_Thigh") if still else set()
+        stood, slid = {}, 0.0
         sums = {"src": {"L": Vector(), "R": Vector()}, "out": {"L": Vector(), "R": Vector()}}
         frames = range(f0, f1 + 1)
         for f in frames:
             bpy.context.scene.frame_set(f)
             for pb in src_arm.pose.bones:
-                if pb.name in skip:
+                if still and pb.name in ("L_Foot", "R_Foot", "L_ToeBase", "R_ToeBase"):
+                    at = out_arm.pose.bones[pb.name].head.copy()
+                    slid = max(slid, (at - stood.setdefault(pb.name, at)).length)
+                if pb.name in skip or pb.name in legs:
                     continue
                 d = (src_arm.matrix_world @ pb.head - out_arm.matrix_world @ out_arm.pose.bones[pb.name].head).length
                 if d > worst:
@@ -249,7 +256,10 @@ def main():
                     sums[tag][side] += local
         if worst > 1e-4:
             fail(f"{clip}: joint {worst_bone} moved by {worst:.5f} m")
+        if slid > MAX_SLIDE:
+            fail(f"idle: a foot slides {slid * 1000:.0f} mm")
         print(f"check_dwarf: {clip}: {len(frames)} frames, every joint"
+              f"{f' outside the legs (feet still within {slid * 1000:.1f} mm)' if still else ''}"
               f"{' outside the right forearm' if corrected else ''}"
               f"{' outside the feet' if BASE.get('floor_feet') else ''}"
               f"{' outside the arms' if BASE.get('arms_out') else ''} within {worst:.1e} m")

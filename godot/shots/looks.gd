@@ -1,5 +1,5 @@
 extends RefCounted
-## Shots 82a to 82f, the dwarves' looks (dwarf_looks.gd) and the wardrobe (wardrobe.gd);
+## Shots 82a to 82g, the dwarves' looks (dwarf_looks.gd) and the wardrobe (wardrobe.gd);
 ## `--looks-only` runs it alone (in no other run).
 ## - Born: fails unless a dwarf's looks come out the same twice, neighbours differ, all are in
 ##   the miner's outfit and hat, every rolled piece is in the catalogue, nobody wears a moustache over a beard, and each of the first
@@ -7,7 +7,7 @@ extends RefCounted
 ## - The wardrobe: a click on a dwarf in the whole world opens it on him (82a), the arrows go to the
 ##   next; without his outfit he is in his underwear and bareheaded (82b); put back, the hard hat
 ##   comes with it (82c) and his hair and beard are still there; a beard is taken off (82d);
-##   he waves, his open hand up (82f).
+##   he waves, his open hand up (82f), and stands on one leg, looking aside (82g).
 ##   Fails unless the dwarf in the game wears what the panel shows, the panel stays inside the
 ##   window clear of the tool bar, Escape and V close and open it.
 ## - Kept: looks changed are read back from their file, another game's are not touched.
@@ -130,6 +130,8 @@ func _wardrobe() -> bool:
 	await kit.frames(3)
 	if w._gestures._open < 0.99 or up[0].normalized().y < 0.8:
 		return kit.fail("looks shots: the hand waved is not up and open (%.2f, %s)" % [w._gestures._open, up[0]])
+	if not await _stands(w):
+		return false
 	w._go(1)
 	await kit.frames(3)
 	if w.index != 2 or main.rig.follow != main.dwarves[2]:
@@ -143,6 +145,41 @@ func _wardrobe() -> bool:
 	main.rig.set_zoom(6.0)
 	await kit.seconds(0.6)
 	await kit.shot("82e_dwarves")
+	return true
+
+
+## Fails unless, his weight on his right leg and his eye held by a point to his right, his head turns to it
+## and his hips go over that leg while his feet stay where they are.
+func _stands(w: Control) -> bool:
+	var skel: Skeleton3D = w._rig.skeleton
+	var g = w._gestures
+	var now := {}
+	var read := func():
+		for bone in ["Hip", "L_Foot", "R_Foot"]:
+			now[bone] = skel.get_bone_global_pose(skel.find_bone(bone)).origin
+		var head := skel.find_bone("Head")
+		var ahead := skel.get_bone_global_pose(head).basis * skel.get_bone_global_rest(head).basis.inverse() * Vector3(1, 0, 0)
+		now.turn = rad_to_deg(atan2(ahead.z, ahead.x))
+	g.modification_processed.connect(read)
+	await kit.real_seconds(1.5)  # the wave is over
+	w._rig.player.speed_scale = 0.0  # the clip held: it moves his feet itself
+	await kit.frames(3)
+	var before := now.duplicate()
+	g.set_mood(g.Mood.REST)
+	g._stance_left = 60.0
+	g._lean_to = 1.0
+	g.gaze = skel.global_transform * Vector3(2.0, 0.7, 1.7)
+	await kit.real_seconds(2.5)
+	await kit.shot("82g_standing")
+	g.modification_processed.disconnect(read)
+	g.gaze = Vector3.INF
+	g.set_mood(g.Mood.NONE)
+	w._rig.player.speed_scale = 1.0
+	var slid: float = maxf(now.L_Foot.distance_to(before.L_Foot), now.R_Foot.distance_to(before.R_Foot))
+	var over: float = now.Hip.z - before.Hip.z
+	print("looks_standing head %.0f deg (from %.0f), hips %.3f over, feet %.3f" % [now.turn, before.turn, over, slid])
+	if now.turn - before.turn < 20.0 or over < 0.02 or slid > 0.01:
+		return kit.fail("looks shots: he does not look aside, his weight on one leg, his feet still")
 	return true
 
 
