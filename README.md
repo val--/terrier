@@ -1680,7 +1680,8 @@ writes the beard alone.
   ahead), then set 10 mm back and 5 mm up from that rest (brim at 0.866 m), so the brim no
   longer hides the eyebrows; the fit fails if the brim comes down over the brows, or if helmet
   and beard touch. Beard: slid back onto the jaw below the nose; its top narrowed toward the
-  face's width over the jaw (never widened), then its rim and inside seated on the cheeks, jaw
+  face's width over the jaw (never widened), the whole of it drawn back until the moustache meets the
+  nose and lip (`hug_face`), then its rim and inside seated on the cheeks, jaw
   and upper lip (vertices within 40 mm of the skin moved to it, their neighbours following
   within 20 mm; not under the chin, where it met the chest in `idle`); the lips painted in its
   mouth recess are kept out of the hair zone.

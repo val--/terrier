@@ -101,6 +101,16 @@ SEAT_FACING = 0.3  # the inside: normals at least this much towards the skin
 # is eased from its own towards the face's (head, in front of the ears) plus NARROW_MARGIN, by
 # scaling across (y), so its sides slope in onto the cheeks; it is never widened.
 NARROW_FROM, NARROW_TO, NARROW_MARGIN = 0.62, 0.71, 0.015
+# Then it is drawn onto the face (hug_face): the moustache's wings stood 4 to 7 cm off the lip, a hole under
+# the nose, and the sideburns off the cheeks. From the front (x) and, above HUG_JAW, from each side (y), it goes
+# back by the gap behind it, at most HUG_MOST (front, sides), evened out so that no lock tears off the next;
+# what stands out in front of HUG_FROM is then thinned by HUG_THICK. HUG_FRONT: the half-widths between which
+# the front's pull fades. Under HUG_JAW it hangs from the jaw: the gap there is the jaw's.
+HUG_MOST = (0.045, 0.025)
+HUG_FROM, HUG_THICK = 0.15, 0.85
+HUG_FRONT = (0.08, 0.17)
+HUG_JAW = 0.70
+HUG_CELL, HUG_SMOOTH = 0.005, 60  # the grid the pull is worked out on, and how often it is averaged
 # The lips painted in the beard's mouth recess (fitted, model units): kept out of the hair zone.
 LIP_Z, LIP_HALF_WIDTH, LIP_X_MAX = (0.672, 0.70), 0.045, 0.215
 # The headlamp: faces this near the helmet's front, this far above its brim (clear of the brim's
@@ -448,6 +458,10 @@ def fit_beard(body, region):
     wide, narrow, face = narrow_top(b, body, region)
     log(f"beard: top corners brought in onto the cheeks: half-width over the jaw at most "
         f"{wide:.3f} before, {narrow:.3f} after (the face's {face:.3f})")
+    lips = {p.index for p in b.data.polygons if abs(p.center.y) < LIP_HALF_WIDTH
+            and LIP_Z[0] < p.center.z < LIP_Z[1] and p.center.x < LIP_X_MAX and p.normal.x > 0.3}
+    b["lips"] = sorted(lips)
+    log(f"beard: drawn onto the face by at most {hug_face(b, bvh_body) * 1000:.0f} mm")
     seated, before, after = seat_on_face(b, bvh_body)
     n, most = push_out(b, bvh_body, HEAD_CLEAR, BEARD_PUSH_RADIUS)
     lo, hi = bbox([v.co for v in b.data.vertices])
@@ -455,6 +469,73 @@ def fit_beard(body, region):
         f"the face (gap at most {before * 1000:.0f} mm before, {after * 1000:.0f} after); "
         f"{n} vertices pushed off the face (at most {most * 1000:.0f} mm)")
     return b
+
+
+def hug_face(obj, bvh):
+    """See HUG_THICK. Returns the largest move."""
+    verts = obj.data.vertices
+    own = BVHTree.FromPolygons([v.co for v in verts], [p.vertices[:] for p in obj.data.polygons])
+    zs = np.arange(BEARD_BOTTOM - 0.02, BEARD_TOP + 0.03, HUG_CELL)
+    moved = [Vector() for _ in verts]
+    for axis, side in ((0, 1), (1, 1), (1, -1)):
+        us = np.arange(-0.2, 0.3, HUG_CELL)
+        into = Vector((-1, 0, 0)) if axis == 0 else Vector((0, -side, 0))
+
+        def at(u, z, far):
+            return Vector((far, u, z)) if axis == 0 else Vector((u, side * far, z))
+
+        skin = np.full((len(us), len(zs)), np.nan)
+        back = skin.copy()
+        for i, u in enumerate(us):
+            for k, z in enumerate(zs):
+                hit = bvh.ray_cast(at(u, z, 0.5), into, 0.5)[0]
+                if hit:
+                    skin[i, k] = abs(hit[axis])
+                hit = own.ray_cast(at(u, z, 0.0), -into, 0.5)[0]  # from the inside out: its back
+                if hit:
+                    back[i, k] = abs(hit[axis])
+        jaw = int(np.searchsorted(zs, HUG_JAW))
+        for k in range(jaw - 1, -1, -1):  # it hangs from the jaw, not back to the neck
+            skin[:, k] = np.fmax(skin[:, k], skin[:, k + 1])
+        most = HUG_MOST[axis]
+        pull = smooth_grid(np.clip(back - skin - HEAD_CLEAR, 0.0, most))
+        for n, v in enumerate(verts):
+            if axis == 1 and v.co.y * side <= 0:
+                continue
+            t = min(max((abs(v.co.y) - HUG_FRONT[0]) / (HUG_FRONT[1] - HUG_FRONT[0]), 0.0), 1.0)
+            t = t * t * (3 - 2 * t)
+            if axis == 1:
+                t *= min(max((v.co.z - HUG_JAW + 0.04) / 0.06, 0.0), 1.0)
+            much = sample(pull, (v.co[1 - axis] - us[0]) / HUG_CELL, (v.co.z - zs[0]) / HUG_CELL)
+            moved[n] += into * (much * (1.0 - t if axis == 0 else t))
+    for v, m in zip(verts, moved):
+        v.co += m
+        v.co.x -= max(v.co.x - HUG_FROM, 0.0) * (1.0 - HUG_THICK)
+    obj.data.update()
+    return max(m.length for m in moved)
+
+
+def smooth_grid(g):
+    """`g` with its empty (nan) cells filled from their neighbours, averaged HUG_SMOOTH times."""
+    g = g.copy()
+    while np.isnan(g).any():
+        p = np.pad(g, 1, constant_values=np.nan)
+        near = np.stack([p[:-2, 1:-1], p[2:, 1:-1], p[1:-1, :-2], p[1:-1, 2:]])
+        known = ~np.isnan(near)
+        mean = np.where(known, near, 0).sum(0) / np.maximum(known.sum(0), 1)
+        g = np.where(np.isnan(g) & known.any(0), mean, g)
+    for _ in range(HUG_SMOOTH):
+        p = np.pad(g, 1, mode="edge")
+        g = (4 * g + p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]) / 8
+    return g
+
+
+def sample(g, i, k):
+    """`g` between its cells."""
+    i, k = (min(max(a, 0.0), n - 1.001) for a, n in zip((i, k), g.shape))
+    a, b = int(i), int(k)
+    s, t = i - a, k - b
+    return ((g[a, b] * (1 - s) + g[a + 1, b] * s) * (1 - t) + (g[a, b + 1] * (1 - s) + g[a + 1, b + 1] * s) * t)
 
 
 def seat_on_face(obj, bvh):
@@ -780,9 +861,8 @@ def finish(arm, body, tunic, belt, buckle, helmet, beard):
 
 
 def finish_beard(arm, beard):
-    lip = lambda f: (abs(f.center.y) < LIP_HALF_WIDTH and LIP_Z[0] < f.center.z < LIP_Z[1]
-                     and f.center.x < LIP_X_MAX and f.normal.x > 0.3)
-    write_skinned(arm, beard, "beard/beard_b", mask={"r": (lambda f: not lip(f), None)})
+    lips = set(beard["lips"])
+    write_skinned(arm, beard, "beard/beard_b", mask={"r": (lambda f: f.index not in lips, None)})
     write_sidecar("beard/beard_b.json", {
         "name": "Square beard", "slot": "beard", "mode": "skinned",
         "bases": ["male_v3"], "mask": "beard_b_mask.png",
