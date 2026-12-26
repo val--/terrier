@@ -18,7 +18,7 @@ const REST_HAND := Vector3(0.20, -0.13, 0.11)
 const POSES := {
 	"open": Vector3(0.24, 0.02, 0.23), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.32, 0.08, 0.10),
 	"raise": Vector3(0.17, 0.20, 0.27), "belly": Vector3(0.215, -0.13, 0.075), "hip": Vector3(-0.005, -0.145, 0.235),
-	"eye": Vector3(0.238, 0.128, 0.137), "yawn": Vector3(0.285, 0.074, 0.052),
+	"eye": Vector3(0.215, 0.188, 0.156), "yawn": Vector3(0.285, 0.074, 0.052),
 	"wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.257, 0.019, 0.06), "stretch": Vector3(0.0, 0.24, 0.36),
 	"hug": Vector3(0.165, -0.100, 0.145), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
 }
@@ -44,7 +44,7 @@ const LIFT := 0.22
 const ITEM_BONES := {"stone": "Carry_Stone", "ration": "Carry_Stone", "log": "Carry_Log"}
 ## Which way his (right) elbow goes: out, down and back; wider where his arm would sink into his chest.
 const ELBOW := Vector3(-0.3, -0.8, 0.75)
-const ELBOWS := {"eye": Vector3(0.2, -1.0, 0.45), "belly": Vector3(-0.1, -0.35, 1.0), "beard": Vector3(0.0, -0.6, 1.0),
+const ELBOWS := {"eye": Vector3(0.1, -0.5, 1.0), "belly": Vector3(-0.1, -0.35, 1.0), "beard": Vector3(0.0, -0.6, 1.0),
 	"shoulder": Vector3(0.45, -0.8, 0.5), "hug": Vector3(-0.5, -0.6, 0.85)}
 ## How the (right) hand is held there: where its fingers point, where its palm looks, and how far its fingers
 ## and its index curl (0 flat, 1 a fist).
@@ -56,7 +56,7 @@ const HANDS := {
 	"belly": [Vector3(0.3, -0.15, -1.0), Vector3(-1.0, 0.0, -0.3), 0.3, 0.3],
 	"hip": [Vector3(0.75, -0.6, -0.25), Vector3(-0.2, -0.2, -1.0), 0.45, 0.4],
 	"beard": [Vector3(0.1, 0.35, -0.9), Vector3(-1.0, 0.0, -0.1), 0.45, 0.35],
-	"eye": [Vector3(0.12, 0.75, -0.62), Vector3(-0.85, 0.25, -0.2), 0.75, 0.6],
+	"eye": [Vector3(0.1, 0.25, -1.0), Vector3(-0.9, 0.0, -0.1), 0.85, 0.75],
 	"hug": [Vector3(0.9, -0.15, -0.5), Vector3(0.1, 0.9, -0.45), 0.2, 0.15],
 	"log": [Vector3(0.45, 0.7, -0.35), Vector3(-0.1, 0.35, -0.9), 0.35, 0.3],
 	"shoulder": [Vector3(-0.35, 0.85, -0.2), Vector3(-0.75, -0.2, -0.6), 0.35, 0.3],

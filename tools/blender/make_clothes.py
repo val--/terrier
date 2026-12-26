@@ -39,6 +39,7 @@ ARMPIT_ROOM = 0.060
 ARM_BONES = ("Upperarm", "Elbow", "Forearm", "Hand")
 NECK_BONES = ("NeckTwist", "Head")
 BELT_OUT = 0.018
+HEM, HEM_CUT = 0.340, 0.374  # the vest's hem, and where the strip that makes it begins
 SOLE = 0.020  # a boot's sole, how thick and how far out
 SOLE_OUT = 0.006
 TOES = 0.045  # a boot closes over the foot ahead of this
@@ -265,7 +266,7 @@ def trousers(body):
 
 def belt(body):
     """Over the shirt, at the trousers' waist."""
-    return join("belt", [band(body, 0.318, 0.350, BELT_OUT, "belt", "belt"), buckle(body, 0.334, 0.020)])
+    return join("belt", [band(body, 0.318, 0.350, BELT_OUT, "belt", "belt"), buckle(body, 0.334, 0.030)])
 
 
 def tool_belt(body):
@@ -535,20 +536,29 @@ def vest(body):
     # Clear of the trunk alone: in the armpit the arm would push its edge to and fro.
     garment(body, bm, 0.020, passes=14, skin=BVHTree.FromBMesh(bm))
     relax(bm, lambda p: (1.0 - smoothstep(0.01, 0.05, from_armhole(p))) * (1.0 - smoothstep(0.50, 0.56, p.z)))
-    # Its hem all round outside the belt, which bridges the hollows of the waist.
     over = [max(r) + BELT_OUT + 0.009 for r in zip(*(girth(body, z) for z in (0.329, 0.340, 0.350)))]
-    for v in bm.verts:
+
+    def outside(v, much):
+        """Moves `v` out to where the belt is cleared, `much` (0 to 1) of the way."""
         off = Vector((v.co.x - AXIS.x, v.co.y, 0))
         i = math.atan2(off.y, off.x) / math.tau * len(over) % len(over)
         need = over[int(i)] + (over[(int(i) + 1) % len(over)] - over[int(i)]) * (i % 1)
         if off.length < need:
-            v.co += off.normalized() * (need - off.length) * (1.0 - smoothstep(0.352, 0.40, v.co.z))
-    hem = [v for v in bm.verts if v.co.z < 0.36]
-    rim = {v for v in hem if any(e.is_boundary and abs(e.verts[0].co.z - e.verts[1].co.z) < 0.01 for e in v.link_edges)}
-    for _ in range(8):  # level and even
-        bmesh.ops.smooth_vert(bm, verts=hem, factor=0.5, use_axis_x=True, use_axis_y=True)
-        for v in rim:
-            v.co.z += (0.340 - v.co.z) * 0.5
+            v.co += off.normalized() * (need - off.length) * much
+
+    for v in bm.verts:
+        outside(v, 1.0 - smoothstep(0.352, 0.40, v.co.z))
+    # Its hem is a plain strip hung from an even cut: the skin's own small triangles there would crumple.
+    cut_where(bm, lambda p: p.z - HEM_CUT)
+    bmesh.ops.remove_doubles(bm, verts=[v for v in bm.verts if v.co.z < HEM_CUT + 1e-3], dist=0.004)
+    edges = [e for e in bm.edges if e.is_boundary and max(v.co.z for v in e.verts) < HEM_CUT + 1e-3]
+    for z in (0.5 * (HEM_CUT + HEM), HEM):
+        out = bmesh.ops.extrude_edge_only(bm, edges=edges)["geom"]
+        edges = [g for g in out if isinstance(g, bmesh.types.BMEdge)]
+        for v in (g for g in out if isinstance(g, bmesh.types.BMVert)):
+            v.co.z = z
+            outside(v, 1.0)
+    bm.normal_update()
     return finish_mesh("vest", bm, lambda c: "vest", 0.005)
 
 
@@ -740,6 +750,8 @@ def outfit(body, obj, arm, parts):
             even_out(o, lambda p: from_armhole(p) < 0.03, passes=4)  # no farther: the hips' share would come up
             # And more from the armpit up, or the edge breaks into steps under a raised arm.
             even_out(o, lambda p: from_armhole(p) < 0.03 and p.z > 0.44, passes=16)
+            for way, where in RAISED:
+                fair_armholes(o, arm, way, where)
         if make is vest_shirt:
             even_out(o, lambda p: abs(from_armhole(p)) < 0.06 and abs(p.y) < 0.225)  # short of the elbow
         elif make in (tshirt, jumper, coat):
@@ -754,7 +766,92 @@ def outfit(body, obj, arm, parts):
         # And before the shoulder, where an arm across the chest would open a hole in the fold.
         even_out(made[parts.index(vest_shirt)],
                  lambda p: in_armpit(p) > 0 or abs(from_armhole(p)) < 0.035 and p.x > -0.08 and p.z > 0.5)
+        tuck_in(made[parts.index(vest_shirt)], made[parts.index(vest)], arm)
     return join("outfit", made)
+
+
+# The upper arm's ways (left; ahead, out, up) that open the armholes, and which part of the edge each shows:
+# under a raised arm its lower end, a load in both arms its front.
+RAISED = ((Vector((0.75, 0.45, 0.35)), lambda p: 1.0 - smoothstep(0.50, 0.55, p.z)),
+          (Vector((0.65, 0.15, -0.75)), lambda p: smoothstep(-0.11, -0.07, p.x) * smoothstep(0.47, 0.51, p.z)))
+
+
+def arms_held(obj, arm, way):
+    """Each vertex's own matrix with both upper arms held `way`, from its weights; `way` None: at rest."""
+    names = {g.index: g.name for g in obj.vertex_groups}
+    turn = {}
+    for side, sign in (("L_", 1), ("R_", -1)):
+        a, b = (arm.data.bones[side + n].head_local for n in ("Upperarm", "Forearm"))
+        to = Vector((way.x, sign * way.y, way.z)) if way else b - a
+        turn[side] = (Matrix.Translation(a) @ (b - a).rotation_difference(to).to_matrix().to_4x4()
+                      @ Matrix.Translation(-a))
+    out = []
+    for v in obj.data.vertices:
+        m, whole = Matrix(((0,) * 4,) * 4), sum(e.weight for e in v.groups)
+        for e in v.groups:
+            name = names[e.group]
+            m += (turn[name[:2]] if any(b in name for b in ARM_BONES) else Matrix.Identity(4)) * (e.weight / whole)
+        out.append(m)
+    return out
+
+
+def tuck_in(under, over, arm, deep=0.0055, most=0.005):
+    """Sinks `under` `deep` below the outer face of `over` wherever that covers it, at rest and in each of the
+    RAISED poses: the edge that shows is then `over`'s own, not where the one comes through the other. A point moves `most`
+    at the most: farther, it would come out elsewhere in another pose."""
+    rest = [v.co.copy() for v in under.data.vertices]
+    half = len(over.data.vertices) // 2
+    faces = [p.vertices[:] for p in over.data.polygons if max(p.vertices) < half]
+    for way in [w for w, _ in RAISED] * 2 + [None]:
+        held = arms_held(over, arm, way)
+        tree = BVHTree.FromPolygons([held[i] @ over.data.vertices[i].co for i in range(half)], faces)
+        for v, m in zip(under.data.vertices, arms_held(under, arm, way)):
+            p = m @ v.co
+            at, normal, _, far = tree.find_nearest(p)
+            out = (p - at).dot(normal)
+            if far < 0.03 and out > -deep and far - abs(out) < 0.0015:  # right under a face, not off the edge
+                v.co -= m.to_3x3().inverted_safe() @ (normal * (out + deep))
+                gone = v.co - rest[v.index]
+                if gone.length > most:
+                    v.co = rest[v.index] + gone * (most / gone.length)
+
+
+def fair_armholes(obj, arm, way, where, passes=40, spread=6):
+    """Draws the vest's armhole edges into an even curve as they are with the upper arms held `way`, not at
+    rest, where the armpit folds them out of sight: smoothed in that pose, then brought back. `where(point)`,
+    0 to 1, says how much; the cloth next to the edge follows."""
+    verts, half = obj.data.vertices, len(obj.data.vertices) // 2  # the outer face, then the inner (thicken)
+    near, rim = {i: set() for i in range(half)}, {}
+    for e in obj.data.edges:
+        a, b = e.vertices
+        if max(a, b) < half:
+            near[a].add(b)
+            near[b].add(a)
+    for p in obj.data.polygons:  # the faces across the thickness
+        outer = [i for i in p.vertices if i < half]
+        if len(outer) == 2 and len(p.vertices) == 4 and max(from_armhole(verts[i].co) for i in outer) < 0.012:
+            for i, j in (outer, outer[::-1]):
+                rim.setdefault(i, set()).add(j)
+    pose = arms_held(obj, arm, way)
+    at = {i: pose[i] @ verts[i].co for i in rim}
+    was = dict(at)
+    much = {i: where(verts[i].co) for i in rim}
+    for _ in range(passes):
+        at = {i: p.lerp(sum((at[j] for j in rim[i]), Vector()) / 2, 0.5 * much[i]) if len(rim[i]) == 2 else p
+              for i, p in at.items()}
+    move = {i: at[i] - was[i] for i in rim}
+    for _ in range(spread):  # the cloth beside it
+        new = {}
+        for i in range(half):
+            if i not in rim:
+                new[i] = sum((move.get(j, Vector()) for j in near[i]), Vector()) / max(len(near[i]), 1)
+        move.update(new)
+    for i, d in move.items():
+        if d.length > 1e-5:
+            back = pose[i].to_3x3().inverted_safe() @ d
+            verts[i].co += back
+            verts[i + half].co += back
+    F.log(f"armholes: edge moved up to {max(d.length for d in move.values()) * 1000:.0f} mm, arm held {tuple(way)}")
 
 
 def hold_as_one(obj):

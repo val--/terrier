@@ -1291,7 +1291,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   Before the shoulder the vest's edge goes a little with the arm (`before_shoulder`), or a point of it
   sticks out. A sleeve and its cuff are cut square to the forearm and leave the hand's pull to it
   (`sleeve_left`, `off_the_hand`), or a gap opens between them when the wrist turns.
-  The vest's hem hangs over the belt, level (`BELT_OUT`). Boots and shoes hide the toes under one rounded cap
+  The vest's hem is a plain strip hung over the belt (`HEM`). Its armholes are evened out as a raised or a
+  loaded arm shows them (`fair_armholes`, `RAISED`), and the shirt tucked under them there (`tuck_in`). Boots and shoes hide the toes under one rounded cap
   (`TOES`) and stand on a sole (`sole`). The coat's skirt takes half a leg's swing (`SKIRT_PULL`).
   In the armpits the cloth is drawn smooth (`relax`), or a raised arm would unfold it into teeth.
   The arm's skin under the shortest sleeve is the torso's (`base_masks.py` `SHORT_SLEEVE`), hidden with it.
