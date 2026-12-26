@@ -115,14 +115,9 @@ func crowns_agree(where: String) -> bool:
 	var ahead: Vector2 = main._crown_ahead(toward)
 	var up_across: Vector3 = Vector3.UP - toward * toward.y
 	var points: Array[Vector3] = []
-	for kind in ["stone", "log", "ration"]:
-		for p in main.sim.item_pebbles(kind):
-			if not main.world.is_buried(p + Vector3.UP * 0.1):
-				points.append(p + Vector3.UP * 0.1)
-	for marker in main._markers.values():
-		var middle := Vector3(marker.get_meta("block")) + Vector3.ONE * 0.5
-		if not main.world.is_buried(middle):
-			points.append(middle)
+	for p: Vector3 in main._still_points():
+		if not main.world.is_buried(p):
+			points.append(p)
 	for view in main.dwarves:
 		if view.visible and not main.world.is_buried(view.position):
 			points.append(view.position + Vector3.UP * (main.DWARF_LOOK as float))

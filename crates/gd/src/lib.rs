@@ -10,6 +10,7 @@ mod dig_check;
 mod grass;
 mod hit;
 mod lively;
+mod meadow_style;
 mod mesher;
 mod palette;
 mod save_file;

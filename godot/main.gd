@@ -72,6 +72,9 @@ const GAME_WORLD_SIDE := 128
 const CUT_MARGIN := 0.03
 ## How dark the sun's shadows are over the level cut: whole, the trees' weigh on its floors.
 const CUT_SHADOW := 0.65
+## The sun's energy there: at the whole world's (sun.tscn, over a deeper meadow) the cut's pale
+## floors were washed out.
+const CUT_SUN := 1.12
 ## Where the placeholder dwarf (no model file) holds the item he carries; the model holds it in
 ## his hands (DwarfView.hold_point): a pebble sitting on top of his right shoulder, as far
 ## out as the carried log (CARRIED_LOG_AT) and a little behind, clear of his beard and face from
@@ -100,9 +103,11 @@ const FELL_REST := 0.25
 const FELL_MARKER_SIZE := Vector3(0.42, 0.9, 0.42)
 ## A crown between the camera and a dwarf, an item or an order is thinned (tree.gdshader `thin`:
 ## this share of its pixels left out), so the player sees who works under it and what lies there:
-## its axis, from CROWN_FROM of the tree's height (where the crowns start) up to its middle
-## (1.1 m under the top), passing within CROWN_REACH metres of the thing, across the view
-## (_thin_crowns). A dwarf is looked at by his head (DWARF_LOOK up), what a low tier hides first.
+## its leaves are on the line from the thing's middle to the camera (_crown_hides). A tree beside
+## it stays whole. Looked for only where the crown's axis, from CROWN_FROM of the tree's height
+## (where the crowns start) up to its middle (1.1 m under the top), passes within CROWN_REACH
+## metres of the thing, across the view (no crown is wider). A dwarf is looked at by his head
+## (DWARF_LOOK up), what a low tier hides first.
 const CROWN_THIN := 0.6
 const CROWN_REACH := 1.6
 const CROWN_FROM := 0.5
@@ -224,6 +229,8 @@ var _tree_squares := {}
 ## The crowns thinned (_thin_crowns), those hiding an item or an order, and what that was found
 ## for: [items key, the view's direction]; emptied when the orders or the trees change.
 var _thinned := {}
+## The sun's energy over the whole world (sun.tscn).
+@onready var _whole_sun: float = $Sun.light_energy
 var _thin_static := {}
 var _thin_key := []
 ## The ground's heights given to the see-through pass (XRay.set_roofs).
@@ -1198,6 +1205,7 @@ func _apply_cut() -> void:
 	XRay.set_floor(sim.view_level() if _level_cut() else -INF)
 	var factors := range(1, 4).map(func(depth: int): return world.open_fade_color(depth))
 	$Sun.shadow_opacity = CUT_SHADOW if _level_cut() else 1.0
+	$Sun.light_energy = CUT_SUN if _level_cut() else _whole_sun
 	Props.fade_trees(float(sim.view_level()) if _level_cut() else -INF, factors)
 	_ghost_material.set_shader_parameter("level", float(sim.view_level()))
 	for prop in $Props.get_children():
@@ -1859,12 +1867,7 @@ func _thin_crowns() -> void:
 	var key := [_items_key, toward.snapped(Vector3.ONE * 0.01)]
 	if key != _thin_key:
 		_thin_key = key
-		var points: Array = Array(sim.item_pebbles("stone")) + Array(sim.item_pebbles("log")) \
-			+ Array(sim.item_pebbles("ration"))
-		points = points.map(func(p: Vector3): return p + Vector3.UP * 0.1)
-		for marker in _markers.values():
-			points.append(Vector3(marker.get_meta("block")) + Vector3.ONE * 0.5)
-		_thin_static = _crowns_hiding(points.filter(func(p: Vector3): return not world.is_out_of_sight(p)), toward)
+		_thin_static = _crowns_hiding(_still_points().filter(func(p: Vector3): return not world.is_out_of_sight(p)), toward)
 	var thin := {}
 	for view in dwarves:
 		if not view.visible or world.is_out_of_sight(view.position):
@@ -1881,6 +1884,19 @@ func _thin_crowns() -> void:
 			for part in prop.get_children().slice(1):  # its crown, over its trunk
 				part.set_instance_shader_parameter("thin", CROWN_THIN if thin.has(prop) else 0.0)
 	_thinned = thin
+
+
+## Where a crown must not hide an item or an order: each stone and log, the middle of each crate
+## of rations, each marker's.
+func _still_points() -> Array:
+	var points := Array(sim.item_pebbles("stone")) + Array(sim.item_pebbles("log"))
+	var crates := {}
+	for p: Vector3 in sim.item_pebbles("ration"):
+		crates[Vector3(floorf(p.x) + 0.5, p.y, floorf(p.z) + 0.5)] = true
+	points = (points + crates.keys()).map(func(p: Vector3): return p + Vector3.UP * 0.1)
+	for marker in _markers.values():
+		points.append(Vector3(marker.get_meta("block")) + Vector3.ONE * 0.5)
+	return points
 
 
 ## The standing trees whose crown hides one of `points` from a camera looking along -`toward`
@@ -1916,9 +1932,8 @@ func _crown_columns(p: Vector3, ahead: Vector2) -> Vector2i:
 
 
 ## Whether the crown of the tree `prop` hides `p` from a camera looking along -`toward`
-## (CROWN_REACH; `up_across`, the crown's axis across the view). A crown is its axis, a segment
-## (CROWN_FROM up to its middle), not its middle alone: a tall crown's low tier overhangs a dwarf
-## by its trunk, its middle far above him.
+## (`up_across`, the crown's axis across the view): the line from `p` to the camera meets its
+## leaves. Only a crown near that line is looked at so closely (CROWN_REACH).
 func _crown_hides(prop: Node3D, p: Vector3, toward: Vector3, up_across: Vector3) -> bool:
 	var height: float = prop.get_meta("height")
 	var low := CROWN_FROM * height
@@ -1930,7 +1945,8 @@ func _crown_hides(prop: Node3D, p: Vector3, toward: Vector3, up_across: Vector3)
 	var s := 0.0 if length < 1e-6 else clampf(-across.dot(up_across) / length, 0.0,
 		maxf(height - 1.1 - low, 0.0))
 	var along := (d + Vector3.UP * s).dot(toward)
-	return along > 0.0 and (across + up_across * s).length() < CROWN_REACH
+	return along > 0.0 and (across + up_across * s).length() < CROWN_REACH \
+		and Props.crown_meets(prop, p, toward)
 
 
 ## The pebbles, crates and logs of the items on the ground and the stockpile's tiles, rebuilt when the items, the

@@ -1,6 +1,6 @@
 //! How the 3D level cutaway draws the cut. Engine-free: the cap colour and contour go into the cap
 //! mesh (`mesher::build_caps`), the rest are the cut shader's settings and the deep-opening marks
-//! (`view3d.rs`). The whole world and the 2D map never change.
+//! (`view3d.rs`). The whole world (`meadow_style.rs`) and the 2D map have their own look.
 //!
 //! Every cut block with ground over it is capped in a dark tint of its material (brown earth, grey
 //! rock), a hill's top in its turf (`CAP_TURF`), its slopes a little deeper than its own green, the grass floors a little

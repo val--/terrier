@@ -518,9 +518,9 @@ follows the dwarf; changing it by hand turns follow off.
 - A crown between the camera and a dwarf, an item or an order in sight (`TerrierView.is_out_of_sight`:
   nothing under the shown floor or the ground) is thinned (`main.gd`
   `_thin_crowns`: 60 % of its pixels left out in a fixed pattern, its shadow whole), so the player
-  sees who chops under it and what lies there. The check takes a dwarf's head and the crown's
-  axis from where crowns start (half the tree's height) to its middle: a fir's low tier
-  overhangs a dwarf beside its trunk while its middle is far above him.
+  sees who chops under it and what lies there. Only when its leaves are on the line from the
+  thing to the camera (`Props.crown_meets`; a dwarf's head, the middle of a crate): a tree
+  beside it stays whole.
 - The cut is at `l + 0.999` (`mesher::CUT_HEIGHT`), drawn lower with low walls (X, see
   "Tools in 3D"); what follows is with full walls, as tall as the
   dwarves (just under 1: at exactly 1 the caps fought with the cut blocks' own tops). From the
@@ -541,11 +541,19 @@ follows the dwarf; changing it by hand turns follow off.
 - No remesh on a level change. The chunk meshes carry each vertex's block height (UV.x); in level
   mode they draw with one shader material (`view3d.rs` `CUT_SHADER`) that collapses blocks above
   the level and discards fragments above the cut. The caps are one mesh built for the level
-  (`mesher::build_caps`), one extra draw call (plus its shadow). In the whole world the chunks keep
-  their original material, so that view is unchanged.
+  (`mesher::build_caps`), one extra draw call (plus its shadow). In the whole world the chunks draw
+  with `WHOLE_SHADER`.
 
-The cut's look (`crates/gd/src/cut_style.rs`; the whole world, L off, and the 2D map are as they
-are):
+The whole world's look (`crates/gd/src/meadow_style.rs`): at its blocks' own light green, the flat
+ground, the slopes and the trees ran together. The grass is deeper (`MEADOW`) and drifts between
+two greens (`TINTS`); its slopes are darker than any flat ground, whichever way they face (`SLOPE`);
+it gets lighter level by level (`RISE`, from the land's median height, so a plateau on one side does
+not darken the plain); faint tile lines on the flat tops (`GRID`). The crowns are darker than their
+models (`Props.CROWN_SHADE`), in the level cut too. The sun is strong and the ambient light low
+(`sun.tscn`, `environment.tres`), but for the level cut, whose pale floors it washed out
+(`main.gd` `CUT_SUN`).
+
+The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor the 2D map's):
 
 - neighbouring greens, the hills the deeper: the grass of the floors is a little paler and greyer
   (`cut_style::MEADOW`), the level's own slopes softer than their own green (`HILL`; at its full hue

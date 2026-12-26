@@ -10,9 +10,9 @@ pub const TREE_BARK: [f32; 3] = [
     0x36 as f32 / 255.0,
 ];
 pub const TREE_LEAVES: [f32; 3] = [
-    0x4f as f32 / 255.0,
-    0x9a as f32 / 255.0,
-    0x43 as f32 / 255.0,
+    0x34 as f32 / 255.0,
+    0x66 as f32 / 255.0,
+    0x2c as f32 / 255.0,
 ];
 
 /// sRGB colours of a ladder (`mesher::add_ladder`): its rails, a light seasoned wood, and its

@@ -37,6 +37,8 @@ const STONE_HEIGHT := 0.19
 
 static var _meshes := {}
 static var _boulders: Array[Mesh] = []
+## The crowns' colours are the models', this much darker, to stand out on the meadow.
+const CROWN_SHADE := 0.66
 ## The trees' materials (tree.gdshader), one per colour, for main.gd to set the level and the
 ## depth fade on (fade_trees).
 static var _tree_materials: Array[ShaderMaterial] = []
@@ -46,6 +48,8 @@ static var _falling_twins := {}
 static var _falling_shader := preload("res://tree_falling.gdshader")
 ## Each look's model's trunk and crown meshes, their surfaces on tree materials (_model).
 static var _models := {}
+## Each crown mesh's triangles, to find what it hides (crown_meets).
+static var _leaves := {}
 
 
 ## One shared mesh per shape, size and colour. `dims`: (radius, height) for sphere, cone and
@@ -122,11 +126,25 @@ static func _model(variant: int) -> Array[Mesh]:
 			var mesh := node.mesh
 			for i in mesh.get_surface_count():
 				var m: BaseMaterial3D = mesh.surface_get_material(i)
-				mesh.surface_set_material(i, _tree_material(m.albedo_color))
+				var color := m.albedo_color
+				if part == "crown":
+					color = Color(color.r * CROWN_SHADE, color.g * CROWN_SHADE, color.b * CROWN_SHADE)
+				mesh.surface_set_material(i, _tree_material(color))
 			meshes.append(mesh)
 		scene.free()
 		_models[look] = meshes
 	return _models[look]
+
+
+## Whether the ray from `from` along `toward` meets the leaves of the standing tree `prop`.
+static func crown_meets(prop: Node3D, from: Vector3, toward: Vector3) -> bool:
+	for part: MeshInstance3D in prop.get_children().slice(1):  # its crown, over its trunk
+		if not _leaves.has(part.mesh):
+			_leaves[part.mesh] = part.mesh.generate_triangle_mesh()
+		var to_mesh := (prop.transform * part.transform).affine_inverse()
+		if not _leaves[part.mesh].intersect_ray(to_mesh * from, (to_mesh.basis * toward).normalized()).is_empty():
+			return true
+	return false
 
 
 ## The model's scale for a tree of `variant`, `height` metres tall (its crown's top at `height`).

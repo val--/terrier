@@ -7,7 +7,8 @@
 //! (each vertex carries its block's level) and cuts the level's own blocks at the cut height,
 //! and cap meshes close the cut blocks with a dark top (`mesher::build_caps`), one per tile of
 //! columns (`tiles`), rebuilt only when a change can show in it (all of them on a level change).
-//! Whole-world mode (the default) is the plain material, as before.
+//! Whole-world mode (the default) is `WHOLE_SHADER`: the blocks as they are, the meadow shaded to
+//! show its relief (`meadow_style.rs`).
 //! The cut's look (`cut_style.rs`): the caps' colour and contour, the floor grid and depth fade of
 //! the cut shader, and the depth marks written over narrow deep openings
 //! (`mesher::deep_openings`, one `Label3D` each).
@@ -43,10 +44,58 @@ use crate::mesher::{self, CUT_HEIGHT, TreeClip};
 use crate::slice;
 use crate::tiles::TileStamps;
 use crate::walls::Cut;
-use crate::{dict, pick_cell, pick_dict, to_v3i};
+use crate::{dict, meadow_style, pick_cell, pick_dict, to_v3i};
 
-/// The chunk material in level mode: `StandardMaterial3D` with sRGB vertex colours and roughness
-/// 0.95 (the whole-world material), plus the cut, its floor grid and depth fade
+/// The chunk material in the whole world: sRGB vertex colours, roughness 0.95, and the meadow's
+/// shades (`meadow_style`): its grass deeper, drifting between two greens, lighter the higher it
+/// lies, darker on the slopes, with faint tile lines on every flat top.
+const WHOLE_SHADER: &str = r#"
+shader_type spatial;
+render_mode cull_back, diffuse_burley, specular_schlick_ggx;
+
+// Not cut: `drawn` leaves every height as it is.
+uniform float level = 1e6;
+uniform float share = 1.0;
+// The grass's gain and the share of its hue left; its slopes' gain, over it.
+uniform vec4 meadow = vec4(1.0);
+uniform vec3 slope = vec3(1.0);
+// The land's middle height (`TerrierView::update_roofs`), how much lighter a level over it is, and
+// how far down and up that goes (levels).
+uniform float middle = 0.0;
+uniform float rise = 0.0;
+uniform vec2 rise_reach = vec2(1.0);
+uniform float grid = 0.0;
+
+varying vec3 face;
+varying vec3 world_pos;
+
+void vertex() {
+	face = NORMAL;
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	if (!OUTPUT_IS_SRGB) {
+		COLOR.rgb = mix(pow((COLOR.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(2.4)),
+				COLOR.rgb * (1.0 / 12.92), lessThan(COLOR.rgb, vec3(0.04045)));
+	}
+}
+
+void fragment() {
+	vec2 px = abs(fract(world_pos.xz + 0.5) - 0.5) / max(fwidth(world_pos.xz), vec2(1e-5));
+	vec3 albedo = COLOR.rgb;
+	if (COLOR.a < 0.75) {  // grass (`mesher::GRASS_ALPHA`)
+		float grey = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+		albedo = mix(vec3(grey), albedo, meadow.a) * meadow.rgb * ground_tint(world_pos.xz);
+		albedo *= face.y < 0.9 ? slope : vec3(1.0);
+		albedo *= 1.0 + rise * clamp(world_pos.y - middle, -rise_reach.x, rise_reach.y);
+	}
+	if (face.y > 0.9) {
+		albedo *= 1.0 - grid * (1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0));
+	}
+	ALBEDO = albedo;
+	ROUGHNESS = 0.95;
+}
+"#;
+
+/// The chunk material in level mode: the whole world's vertex colours and roughness, plus the cut, its floor grid and depth fade
 /// (`cut_style::GRID`, `cut_style::depth_factor`). `UV.x` is the
 /// vertex's block level, `UV.y` 1 on a ramp's faces (`mesher::MeshData::ramps`).
 const CUT_SHADER: &str = r#"
@@ -162,7 +211,7 @@ void fragment() {
 }
 "#;
 
-/// For the two shaders below and above it. `drawn`: `walls::Cut::drawn`.
+/// For the three shaders of the ground. `drawn`: `walls::Cut::drawn`.
 /// Then the ground's own: its patches of hue (`cut_style::TINTS`), and how much its tile lines darken it,
 /// more round the pointer (`cut_style::POINTER_GRID`, `TerrierView::set_pointer`).
 const SHARED: &str = r#"uniform vec3 tint_cool = vec3(1.0);
@@ -260,7 +309,7 @@ pub struct TerrierView {
     /// The columns whose tufts do not show, and as a texture (`update_mown`).
     mown: BTreeSet<(i32, i32)>,
     mown_map: Option<Gd<ImageTexture>>,
-    material: Gd<StandardMaterial3D>,
+    whole_material: Gd<ShaderMaterial>,
     cut_material: Gd<ShaderMaterial>,
     /// The caps' material (`CAP_SHADER`), receiving no shadow. Nothing above the cut is left to
     /// cast one; the caps' own (they cast onto the floor) banded them across the screen
@@ -296,10 +345,6 @@ pub struct TerrierView {
 #[godot_api]
 impl INode3D for TerrierView {
     fn init(base: Base<Node3D>) -> Self {
-        let mut material = StandardMaterial3D::new_gd();
-        material.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, true);
-        material.set_flag(Flags::SRGB_VERTEX_COLOR, true);
-        material.set_roughness(0.95);
         let shaded = |code: &str| {
             let mut shader = Shader::new_gd();
             shader.set_code(&code.replace("void vertex()", &format!("{SHARED}void vertex()")));
@@ -307,6 +352,30 @@ impl INode3D for TerrierView {
             material.set_shader(&shader);
             material
         };
+        let mut whole_material = shaded(WHOLE_SHADER);
+        let ([r, g, b], hue) = meadow_style::MEADOW;
+        let [cool, warm] = meadow_style::TINTS.map(Vector3::from_array);
+        for (name, value) in [
+            ("meadow", Vector4::new(r, g, b, hue).to_variant()),
+            (
+                "slope",
+                Vector3::from_array(meadow_style::SLOPE).to_variant(),
+            ),
+            ("rise", meadow_style::RISE.to_variant()),
+            (
+                "rise_reach",
+                Vector2::from_array(meadow_style::RISE_REACH).to_variant(),
+            ),
+            ("grid", meadow_style::GRID.to_variant()),
+            ("tint_cool", cool.to_variant()),
+            ("tint_warm", warm.to_variant()),
+            (
+                "patches",
+                Vector2::from_array(meadow_style::TINT_PATCHES).to_variant(),
+            ),
+        ] {
+            whole_material.set_shader_parameter(name, &value);
+        }
         let mut cap_material = shaded(CAP_SHADER);
         cap_material.set_shader_parameter("grid", &cut_style::CAP_GRID.to_variant());
         cap_material.set_shader_parameter("turf_grid", &cut_style::GRID.to_variant());
@@ -344,7 +413,7 @@ impl INode3D for TerrierView {
             tuft_nodes: HashMap::new(),
             mown: BTreeSet::new(),
             mown_map: None,
-            material,
+            whole_material,
             cut_material,
             cap_material,
             cap_tiles: Vec::new(),
@@ -405,7 +474,7 @@ impl TerrierView {
         let override_material = self.override_material();
         for &chunk in &chunks {
             let data = mesher::build_chunk(world, chunk);
-            let mesh = to_array_mesh(&data, &self.material.clone().upcast());
+            let mesh = to_array_mesh(&data, &self.whole_material.clone().upcast());
             let mut node = match self.chunk_nodes.get(&chunk) {
                 Some(node) => node.clone(),
                 None => {
@@ -818,6 +887,12 @@ impl TerrierView {
         if !changed {
             return;
         }
+        // The median: a plateau on one side of the map does not darken the plain.
+        let mut heights: Vec<u8> = self.roofs.iter().step_by(2).copied().collect();
+        let half = heights.len() / 2;
+        let middle = f32::from(*heights.select_nth_unstable(half).1);
+        self.whole_material
+            .set_shader_parameter("middle", &middle.to_variant());
         let bytes = PackedByteArray::from(self.roofs.clone());
         let Some(image) = Image::create_from_data(size.x, size.z, false, Format::RG8, &bytes)
         else {
