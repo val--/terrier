@@ -1,0 +1,141 @@
+extends RefCounted
+## Shots 82a to 82e, the dwarves' looks (dwarf_looks.gd) and the wardrobe (wardrobe.gd);
+## `--looks-only` runs it alone (in no other run).
+## - Born: fails unless a dwarf's looks come out the same twice, neighbours differ, every rolled
+##   piece is in the catalogue, nobody wears a moustache over a beard, and each of the first
+##   ROLLED dwarves goes onto the rig without an error (fitted to its skeleton).
+## - The wardrobe: a click on a dwarf in the whole world opens it on him (82a), the arrows go to the
+##   next; without his outfit he is in his underwear and bareheaded (82b); put back, the hard hat
+##   comes with it (82c) and his hair and beard are still there; a beard is taken off (82d).
+##   Fails unless the dwarf in the game wears what the panel shows, the panel stays inside the
+##   window clear of the tool bar, Escape and V close and open it.
+## - Kept: looks changed are read back from their file, another game's are not touched.
+
+const ShotKit := preload("res://shots/kit.gd")
+const DwarfLooks := preload("res://dwarf_looks.gd")
+const DwarfRig := preload("res://creator/dwarf_rig.gd")
+const COUNT := 4
+const ROLLED := 24
+
+var kit: ShotKit
+var main: Node3D
+
+
+func _init(shot_kit: ShotKit) -> void:
+	kit = shot_kit
+	main = kit.main
+
+
+func run() -> bool:
+	main.sim.set_dwarf_count(COUNT)
+	main.sim.set_free_time(false)
+	main.add_dwarf_views()
+	await kit.park_mouse()
+	return _born() and _kept() and await _wardrobe()
+
+
+func _born() -> bool:
+	var cat := DwarfLooks.catalogue()
+	var rig := DwarfRig.new()
+	rig.in_game = true
+	main.add_child(rig)
+	rig.build(DwarfLooks.base())
+	var before := ""
+	for i in ROLLED:
+		var look := DwarfLooks.roll(42, i)
+		var text := JSON.stringify(look)
+		if text != JSON.stringify(DwarfLooks.roll(42, i)) or text == before:
+			return kit.fail("looks shots: dwarf %d is not born the same twice, or as his neighbour" % i)
+		before = text
+		if look.parts.has("moustache") and look.parts.has("beard"):
+			return kit.fail("looks shots: dwarf %d has a moustache over his beard" % i)
+		DwarfLooks.dress(rig, look)
+		for slot in look.parts:
+			if cat.part(slot, look.parts[slot].id).is_empty() or rig.worn(slot) != look.parts[slot].id:
+				return kit.fail("looks shots: dwarf %d does not get his %s %s" % [i, slot, look.parts[slot].id])
+	if not rig.errors.is_empty():
+		return kit.fail("looks shots: %s" % rig.errors[0])
+	for slot: String in DwarfLooks.FACE + DwarfLooks.CLOTHES:
+		for piece in DwarfLooks.offered(slot):
+			if not rig.equip(slot, piece):
+				return kit.fail("looks shots: %s" % rig.errors[-1])
+	main.remove_child(rig)
+	rig.queue_free()
+	print("looks_born %d dwarves" % ROLLED)
+	return true
+
+
+func _kept() -> bool:
+	var save: String = kit.out_dir.path_join("kept.save")
+	DirAccess.remove_absolute(save + ".looks.json")
+	var look := DwarfLooks.roll(42, 1)
+	look.wide = 1.05
+	if not DwarfLooks.new(save).change(42, 1, look):
+		return kit.fail("looks shots: changed looks are not written")
+	var read := DwarfLooks.new(save)
+	if JSON.stringify(read.of(42, 1)) != JSON.stringify(look):
+		return kit.fail("looks shots: changed looks are not read back")
+	if JSON.stringify(read.of(43, 1)) != JSON.stringify(DwarfLooks.roll(43, 1)):
+		return kit.fail("looks shots: another game's dwarf has them too")
+	return true
+
+
+func _wardrobe() -> bool:
+	main.set_view_2d(false)
+	main.world.set_level_mode(false)
+	main.rig.follow = main.dwarves[1]
+	main.rig.set_zoom(2.5)
+	await kit.seconds(1.5)
+	var at: Vector2 = main.camera.unproject_position(main.dwarves[1].global_position + Vector3.UP * 0.55)
+	if main.dwarf_at(at) != 1:
+		return kit.fail("looks shots: dwarf 1 is not found under the mouse (%d)" % main.dwarf_at(at))
+	kit.click(at)
+	await kit.seconds(0.6)
+	var w: Control = main.wardrobe
+	if not w.visible or w.index != 1:
+		return kit.fail("looks shots: a click on dwarf 1 does not open his wardrobe")
+	await kit.shot("82a_wardrobe")
+	var window: Vector2 = main.get_viewport().get_visible_rect().size
+	if not Rect2(Vector2.ZERO, window).encloses(w.get_global_rect()):
+		return kit.fail("looks shots: the wardrobe goes out of the window (%s in %s)" % [w.get_global_rect(), window])
+	if w.get_global_rect().intersects(main.tools.get_global_rect()):
+		return kit.fail("looks shots: the wardrobe covers the tool bar")
+	var look: Dictionary = w.look
+	var hair: Dictionary = look.parts.get("hair", {}).duplicate(true)
+	DwarfLooks.wear(look, "outfit", "")
+	w._change(look)
+	if not await _same("82b_underwear", {"outfit": "", "headwear": ""}):
+		return false
+	DwarfLooks.wear(look, "outfit", "miner")
+	w._change(look)
+	if not await _same("82c_outfit", {"outfit": "miner", "headwear": DwarfLooks.HAT, "hair": hair.get("id", "")}):
+		return false
+	DwarfLooks.wear(look, "beard", "")
+	w._change(look)
+	if not await _same("82d_no_beard", {"beard": "", "hair": hair.get("id", "")}):
+		return false
+	w._go(1)
+	await kit.frames(3)
+	if w.index != 2 or main.rig.follow != main.dwarves[2]:
+		return kit.fail("looks shots: the arrow does not go to the next dwarf")
+	for shown in [[KEY_ESCAPE, false], [KEY_V, true], [KEY_V, false]]:
+		kit.key(shown[0])
+		await kit.frames(3)
+		if w.visible != shown[1]:
+			return kit.fail("looks shots: the wardrobe is %s" % ("still open" if w.visible else "not opened by V"))
+	main.rig.follow = null
+	main.rig.set_zoom(6.0)
+	await kit.seconds(0.6)
+	await kit.shot("82e_dwarves")
+	return true
+
+
+## Fails unless dwarf 1 and the portrait wear `parts` (slot -> id, "" for none).
+func _same(name: String, parts: Dictionary) -> bool:
+	await kit.seconds(0.4)
+	await kit.shot(name)
+	for slot in parts:
+		for rig in [main.dwarves[1]._rig, main.wardrobe._rig]:
+			if rig.worn(slot) != parts[slot]:
+				return kit.fail("looks shots: %s: %s is \"%s\", not \"%s\"" % [name, slot, rig.worn(slot), parts[slot]])
+	return true

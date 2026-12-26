@@ -19,6 +19,8 @@
 // bases without regions, draws everything.
 shader_type spatial;
 render_mode cull_disabled;
+// In the game, no see-through silhouette covers what is drawn here (godot/xray.gd).
+stencil_mode write, compare_always, 1;
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, hint_default_white;
 uniform vec4 albedo_color : source_color = vec4(1.0);

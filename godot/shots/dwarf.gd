@@ -109,7 +109,7 @@ func _dig_shots(block: Vector3i) -> bool:
 	if not _check_animation("dig"):
 		return false
 	var player: AnimationPlayer = main.dwarf.find_children("*", "AnimationPlayer", true, false)[0]
-	var clips: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(main.dwarf.CLIPS_PATH))
+	var clips: Dictionary = main.dwarf._rig.clips
 	var impact: float = clips.dig.impact
 	var length: float = clips.dig.length
 	var hits := []

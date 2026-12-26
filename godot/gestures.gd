@@ -1,0 +1,196 @@
+extends SkeletonModifier3D
+## What a dwarf's body says over whatever clip plays (README "Gestures"): arms that go with his
+## words when he chats and a head that nods when he listens, the bent back and the yawn of a tired
+## one, bread brought to the mouth. Made of a few poses, not clips: each hand has a point to reach
+## (a two-bone solve from the shoulder) and the back and head a bend, all eased, so any of them
+## goes over standing or walking and one passes into the next. Runs after the carry pose and before
+## the feet (dwarf_view.gd), which tells it what he does; the face follows (creator/face_layer.gd).
+## It moves with game time (`advance`): a pause holds it.
+
+## What he does, as `mood` takes it.
+enum Mood { NONE, SPEAK, LISTEN, TIRED, EAT, REST }
+
+## Hand points, for the right hand (the left's are mirrored), in the skeleton's axes: X ahead, Y up,
+## Z to his right, model units (he is 0.95 tall), from the middle of the chest (CHEST).
+const REST_HAND := Vector3(0.20, -0.13, 0.11)
+const POSES := {
+	"open": Vector3(0.24, 0.02, 0.23), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.32, 0.08, 0.10),
+	"raise": Vector3(0.17, 0.20, 0.27), "belly": Vector3(0.225, -0.10, 0.05), "hip": Vector3(0.03, -0.14, 0.23),
+	"brow": Vector3(0.17, 0.33, 0.07), "yawn": Vector3(0.235, 0.17, 0.02), "bite": Vector3(0.225, 0.15, 0.03),
+	"bread": Vector3(0.24, 0.0, 0.10),
+}
+## What a speaker does with his hands: [right, left] ("" hangs).
+const WORDS := [["open", "open"], ["point", "hip"], ["wide", "wide"], ["raise", ""], ["open", ""], ["", "raise"],
+	["hip", "point"], ["raise", "open"]]
+## How a listener stands.
+const HEARD := [["belly", "belly"], ["hip", "hip"], ["", "hip"], ["", ""]]
+const CHEST := "Spine02"
+const ARMS := [["R_Upperarm", "R_Forearm", "R_Hand"], ["L_Upperarm", "L_Forearm", "L_Hand"]]
+## Approach rates, per second.
+const HAND_EASE := 7.0
+const BODY_EASE := 3.0
+## Seconds between a tired dwarf's yawns or wipes of the brow, and how long one lasts.
+const WEARY_EVERY := [5.0, 10.0]
+const WEARY_LASTS := 1.9
+
+var mood := Mood.NONE
+## His hands are full: only his back and head move.
+var hands_full := false
+## Set by dwarf_view.gd: his face, or null.
+var face: Node
+
+var _rng := RandomNumberGenerator.new()
+var _t := 0.0
+var _left := 0.0  # seconds of the present gesture
+var _pose := ["", ""]
+var _weary := ""  # the tired gesture under way
+var _hand := [REST_HAND, REST_HAND]  # eased points, each arm
+var _hold := [0.0, 0.0]  # how much each arm leaves the clip
+var _bend := Vector2.ZERO  # degrees ahead: back, head
+var _turn := 0.0  # degrees: the head's tilt
+var _arms := []
+var _chest := -1
+var _back := []
+var _head := -1
+
+
+func _init(who: int) -> void:
+	_rng.seed = hash(["gestures", who])
+	_t = _rng.randf_range(0.0, 10.0)
+
+
+func _ready() -> void:
+	var skel := get_skeleton()
+	for arm in ARMS:
+		_arms.append(arm.map(func(b): return skel.find_bone(b)))
+	_chest = skel.find_bone(CHEST)
+	_back = [skel.find_bone("Waist"), skel.find_bone("Spine01")]
+	_head = skel.find_bone("Head")
+
+
+## `what`: a Mood, from now on.
+func set_mood(what: Mood) -> void:
+	if what == mood:
+		return
+	mood = what
+	_left = 0.0
+	_weary = ""
+	if face != null:
+		face.talk = what == Mood.SPEAK or what == Mood.EAT
+		face.expression = "happy" if what in [Mood.SPEAK, Mood.LISTEN] else "sad" if what == Mood.TIRED else "neutral"
+
+
+## `delta` game seconds on.
+func advance(delta: float) -> void:
+	_t += delta
+	_left -= delta
+	if _left <= 0.0:
+		_next()
+	var bend := Vector2.ZERO
+	var tilt := 0.0
+	var points := _pose
+	match mood:
+		Mood.SPEAK:
+			bend = Vector2(2.0 + 2.0 * sin(_t * 2.1), 4.0 * sin(_t * 5.3))
+			tilt = 6.0 * sin(_t * 1.3)
+		Mood.LISTEN:  # nods now and then
+			bend.y = 9.0 * maxf(sin(_t * 6.0), 0.0) * float(fmod(_t, 4.0) < 1.05)
+			tilt = 5.0
+		Mood.TIRED:
+			bend = Vector2(13.0 + 2.5 * sin(_t * 1.5), 14.0 + 3.0 * sin(_t * 0.9))
+			if _weary == "yawn":
+				bend = Vector2(-3.0, -12.0)
+		Mood.EAT:
+			var bite := fmod(_t, 2.2) < 0.9
+			points = ["bite" if bite else "bread", "bite" if bite else "bread"]
+			bend = Vector2(3.0, 9.0 if bite else 3.0)
+	var ease := 1.0 - exp(-BODY_EASE * delta)
+	_bend = _bend.lerp(bend, ease)
+	_turn = lerpf(_turn, tilt, ease)
+	for i in 2:
+		var name: String = points[i] if not hands_full else ""
+		var on := 0.0 if name.is_empty() else 1.0
+		_hold[i] = move_toward(_hold[i], on, delta * 3.2)
+		if name.is_empty():
+			continue
+		var to: Vector3 = POSES[name]
+		if mood == Mood.SPEAK and name != "hip":  # the hands beat with the words
+			to += Vector3(0.012 * sin(_t * 7.0 + i), 0.028 * sin(_t * 5.3 + 1.7 * i), 0.012 * sin(_t * 3.1 + i))
+		_hand[i] = _hand[i].lerp(to, 1.0 - exp(-HAND_EASE * delta))
+
+
+## Draws the next gesture of the mood.
+func _next() -> void:
+	match mood:
+		Mood.SPEAK:
+			_pose = WORDS[_rng.randi() % WORDS.size()]
+			_left = _rng.randf_range(0.8, 1.7)
+		Mood.LISTEN:
+			_pose = HEARD[_rng.randi() % HEARD.size()]
+			_left = _rng.randf_range(3.0, 6.0)
+		Mood.TIRED:
+			_weary = ["yawn", "brow"][_rng.randi() % 2] if _weary.is_empty() else ""
+			_pose = [_weary, ""]
+			_left = WEARY_LASTS if not _weary.is_empty() else _rng.randf_range(WEARY_EVERY[0], WEARY_EVERY[1])
+			if face != null:
+				face.expression = "surprised" if _weary == "yawn" else "sad"
+		Mood.REST:
+			_pose = [["hip", "hip"], ["", "hip"], ["", ""], ["", ""], ["belly", "belly"]][_rng.randi() % 5]
+			_left = _rng.randf_range(4.0, 9.0)
+		_:
+			_pose = ["", ""]
+			_left = 1.0
+
+
+func _process_modification() -> void:
+	var skel := get_skeleton()
+	if skel == null or _head < 0:
+		return
+	if _bend.length() > 0.05:
+		for b in _back:
+			_lean(skel, b, Vector3(0, 0, -1), _bend.x / _back.size())
+		_lean(skel, _head, Vector3(0, 0, -1), _bend.y)
+	if absf(_turn) > 0.05:
+		_lean(skel, _head, Vector3(1, 0, 0), _turn)
+	var chest := skel.get_bone_global_pose(_chest) * skel.get_bone_global_rest(_chest).affine_inverse()
+	for i in 2:
+		if _hold[i] > 0.0:
+			_reach(skel, i, chest)
+
+
+## Turns `bone`, with all it carries, by `degrees` about `axis` (the skeleton's).
+func _lean(skel: Skeleton3D, bone: int, axis: Vector3, degrees: float) -> void:
+	var pose := skel.get_bone_global_pose(bone)
+	pose.basis = Basis(axis, deg_to_rad(degrees)) * pose.basis
+	skel.set_bone_global_pose(bone, pose)
+
+
+## Brings hand `i` to its point, `_hold` of the way: the elbow out and down.
+func _reach(skel: Skeleton3D, i: int, chest: Transform3D) -> void:
+	var side := 1.0 if i == 0 else -1.0
+	var ids: Array = _arms[i]
+	var shoulder := skel.get_bone_global_pose(ids[0]).origin
+	var elbow := skel.get_bone_global_pose(ids[1]).origin
+	var hand := skel.get_bone_global_pose(ids[2]).origin
+	var point: Vector3 = _hand[i]
+	var goal := chest * (skel.get_bone_global_rest(_chest).origin + Vector3(point.x, point.y, point.z * side))
+	goal = hand.lerp(goal, smoothstep(0.0, 1.0, _hold[i]))
+	var upper := shoulder.distance_to(elbow)
+	var fore := elbow.distance_to(hand)
+	var way := goal - shoulder
+	var far := clampf(way.length(), absf(upper - fore) + 0.001, (upper + fore) * 0.995)
+	var along := way.normalized()
+	# Where the elbow is now, passing to out, down and back.
+	var pole := (elbow - shoulder).lerp(Vector3(-0.3, -0.8, 0.75 * side) * upper, _hold[i])
+	pole = (pole - along * pole.dot(along)).normalized()
+	var ahead := (upper * upper - fore * fore + far * far) / (2.0 * far)
+	var joint := shoulder + along * ahead + pole * sqrt(maxf(upper * upper - ahead * ahead, 0.0))
+	_aim(skel, ids[0], elbow - shoulder, joint - shoulder)
+	elbow = skel.get_bone_global_pose(ids[1]).origin
+	_aim(skel, ids[1], skel.get_bone_global_pose(ids[2]).origin - elbow, shoulder + along * far - elbow)
+
+
+func _aim(skel: Skeleton3D, bone: int, from: Vector3, to: Vector3) -> void:
+	var pose := skel.get_bone_global_pose(bone)
+	pose.basis = Basis(Quaternion(from.normalized(), to.normalized())) * pose.basis
+	skel.set_bone_global_pose(bone, pose)

@@ -18,12 +18,12 @@ Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
   (`pick_dict` in `lib.rs`). GDScript gets coarse data only.
 - `godot/`: the Godot 4.7 project: `main.tscn`, thin GDScript (`main.gd` glue,
   `camera_rig.gd` and `map_camera.gd`, `props.gd` the trees, boulders and items' shapes, `dwarf_view.gd` the 3D
-  dwarf, `dig_feel.gd` the dig effects, `debug_shots.gd` scripted screenshots, one script per scenario
+  dwarf, `dwarf_looks.gd`, `wardrobe.gd` and `gestures.gd` his looks and his gestures, `dig_feel.gd` the dig effects, `debug_shots.gd` scripted screenshots, one script per scenario
   in `shots/` with shared helpers in `shots/kit.gd`), `environment.tres` and `sun.tscn` (the
   lighting, shared with the character creator; the ambient light is 60 % sky and 40 % a warm grey:
   shaded walls keep some of the sky's blue while skin in shade stays warm, the most sky the
-  creator's face-under-the-hat check allows), and two binaries, `models/dwarf.glb` with its
-  `models/dwarf_clips.json` (see "Dwarf model") and `fonts/DejaVuSansMono.ttf`, the 2D map's
+  creator's face-under-the-hat check allows), the dwarves' base, pieces and catalogue in `models/`
+  (see "Dwarf looks"), and `fonts/DejaVuSansMono.ttf`, the 2D map's
   font (Bitstream Vera licence, in `fonts/LICENSE.txt`).
 - `tools/blender/`: the Blender scripts that build the dwarf, tree, rock and log models from Tripo's downloads, and the food crates.
 
@@ -1243,7 +1243,50 @@ when a model has none).
 blender -b --factory-startup -P tools/blender/build_goods.py -- --render out/goods.png  # the render is optional
 ```
 
+## Dwarf looks
+
+Every dwarf of the game is made of pieces on one modular base, `male_v3` (see "Dwarf bases"): a
+dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a one-piece outfit
+(from the neck to the feet) and a hat. The pieces and palettes are the character creator's
+(`godot/models/catalogue.json`, see "Catalogue contract"), put on by the same `dwarf_rig.gd`.
+
+- `godot/dwarf_looks.gd`: a look is plain data (pieces, colours, build). A dwarf is born with the
+  looks his game's seed and his number give (`roll`): always the same, neighbours never alike,
+  leathers dark enough not to look like bare feet. A beard has its own moustache, so the two are
+  not worn together. An outfit comes with the miner's hard hat and goes with it. Changed looks are
+  kept beside the save in `<save>.looks.json`, by seed; the simulation knows nothing of them.
+- `godot/wardrobe.gd`: the panel that changes them. V, or a click on a dwarf in the whole world,
+  opens it on him; arrows for the next dwarf and for each piece, swatches for the colours, a slider
+  for his build, "Surprise me", "As born"; Escape or V closes it.
+- `godot/gestures.gd`: what he does with his arms, back and head over the playing clip, a
+  `SkeletonModifier3D` after the carry pose and before foot placement (two-bone reaches, no clips):
+  the speaker of a chat moves his hands, the listener nods, they take turns; tired (energy under
+  `dwarf_view.gd` `TIRED`) he stoops, wipes his brow and yawns; he eats and rests. A full hand does
+  not move. The mouth and brows come from the face rig.
+- Outfits and hats: `tools/blender/make_clothes.py` cuts them from the body's own surface (`OUTFITS`,
+  `HATS`: garments pushed out from the skin, with its weights; `--finish` writes
+  `godot/models/parts/outfit/` and `parts/headwear/`). An outfit hides the body under it (`covers`)
+  and takes the place of top, bottom, footwear and gloves (`conflicts`). Hats leave room for the hair.
+  They carry the base's joints: after `build_dwarf.py -- --base male_v3` run it again, or the rig
+  refuses them. `tools/blender/trim_beard.py` took the strand off the nose of the braided beard.
+- Shots: `--looks-only` (`shots/looks.gd`, `82*.png`, in no other run): fails unless 24 dwarves are
+  born right and every piece fits, looks are read back, the click, keys and arrows work, and the
+  dwarf in the game wears what the panel shows, in underwear, in outfit and hat, without his beard.
+
+```sh
+blender -b --factory-startup -P tools/blender/make_clothes.py               # preview, out/clothes.png
+blender -b --factory-startup -P tools/blender/make_clothes.py -- --finish
+godot --headless --path godot --import
+```
+
+Tripo's animations: its rig check is free, its rig and each preset animation are billed. The base
+already has Tripo's rig, `idle` and `walk`; every other clip and gesture is made here.
+
 ## Dwarf model
+
+This is the first miner, his clothes fused to him. The game's dwarves are `male_v3` now (see "Dwarf
+looks"); he stays the reference the clips and `build_dwarf.py` are checked on, and a base of the
+character creator.
 
 `godot/models/dwarf.glb` is a rigged, animated dwarf made with [Tripo](https://developers.tripo3d.ai/)
 from the concept `assets/concept/dwarf/miner-a.png`, then finished in Blender by
@@ -1470,13 +1513,13 @@ forearm only when the right-hand joints are misplaced (see "Dwarf bases" below).
 ## Dwarf bases (`--base`)
 
 `build_dwarf.py` and `check_dwarf.py` take `-- --base <id>`; without it they work on `legacy`, the
-game's miner above. `base_masks.py` writes a creator base's colour zones and body regions and is
+miner above. `base_masks.py` writes a creator base's colour zones and body regions and is
 always run with `--base`. The bases, their Tripo downloads, outputs and body-dependent
 settings (grip, climb grab, ramp strides, foot fix) are in `tools/blender/dwarf_bases.py`; the
 clips' timing, poses and IK are shared, so every base gets the same seven clips at the same sim
-timings, and `ladder` only where `dwarf_bases.py` declares it (`male_v3` does not).
+timings, and `ladder` and the carry poses where `dwarf_bases.py` declares them (both do).
 
-`male_v3` is the modular male base for the character creator: bald, in briefs, barefoot, with open
+`male_v3` is the modular male base of the game's dwarves and the character creator: bald, in briefs, barefoot, with open
 hands and five weighted fingers (Tripo task ids and costs in
 `assets/characters/dwarf-male-v3/manifest.json`). It builds into `godot/models/bases/male_v3/`
 (`male_v3.glb`, `clips.json`), where `base.json` puts it in the creator's catalogue with its colour
@@ -1495,6 +1538,10 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
 - Climbs: the hands hold on by the middle of the curled fingers (`R_Hold` and its mirror image,
   points carried by the hands), and close half way on the ledge; the check fails unless every
   fingertip rests on the ledge's top near its edge while the hands hold it.
+- Ladder: his arms bend, and his legs are short: his fists are 0.8 of an arm from his shoulders
+  (`ladder_arm`), elbows out and down, which brings his feet onto the rungs (with straight arms a
+  planted foot slid 34 mm). Each hand closes round its rail and opens on the way to the next hold,
+  so the check does not count the hands' vertices inside the rails.
 - Arms: Tripo's `idle` and `walk` rest the hands on the hips; the build swings both arms 11° out
   at the shoulders (`arms_out`) so they hang clear of a worn tunic and belt. The other clips start
   from `idle`'s first pose, so they start and end in it too; the check skips the arms when it
@@ -1735,9 +1782,8 @@ effects are placed on the real target's face, not on the pickaxe.
 
 A test scene for modular dwarves. It defines a dwarf's identity: base body, skin colour, hair
 style, beard, moustache, eyebrows, hair colour, eye colour and underwear colour. It also previews
-equipment (headwear, top, bottom, footwear, gloves, back, hand item, accessory), which the game
-will put on later. Pieces are recoloured from curated palettes, and the dwarf plays every clip.
-It is separate from the game: `main.tscn`, the sim and the probes do not use it.
+equipment (outfit, headwear, top, bottom, footwear, gloves, back, hand item, accessory). Pieces are recoloured from curated palettes, and the dwarf plays every clip.
+The game uses its rig, catalogue and pieces (see "Dwarf looks"), not its scene.
 
 ```sh
 godot --path godot res://creator/creator.tscn

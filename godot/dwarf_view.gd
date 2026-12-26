@@ -1,7 +1,7 @@
 extends Node3D
-## The dwarf in the 3D view: the rigged model (`models/dwarf.glb`, built by
-## tools/blender/build_dwarf.py, see README "Dwarf model") playing idle, walk or dig, or the
-## placeholder shapes from Props when that file is missing (fresh checkout without the binary).
+## The dwarf in the 3D view: the character creator's modular base (dwarf_rig.gd; built by
+## tools/blender/build_dwarf.py, see README "Dwarf bases") in his own looks (dwarf_looks.gd), playing
+## idle, walk or dig, or the placeholder shapes from Props when the base does not load.
 ## main.gd turns this node, calls `follow_sim` every frame and forwards the sim's dig hits; the
 ## sim's activity and current move pick the clip. A soft ring on the ground, in his map colour, marks the dwarf when
 ## zoomed out; it lies on the slope on a ramp. A dwarf sharing a cell with another, or passing
@@ -35,14 +35,17 @@ extends Node3D
 ## top_color; see TerrierSim.advance), one per hit, on the frame the view learns of it.
 signal impact(hit: Dictionary)
 
-const MODEL_PATH := "res://models/dwarf.glb"
-## Clip facts written by the build script: dig length and impact time, walk ground speed,
-## climb root paths.
-const CLIPS_PATH := "res://models/dwarf_clips.json"
+const Gestures := preload("res://gestures.gd")
+const DwarfRig := preload("res://creator/dwarf_rig.gd")
+const DwarfLooks := preload("res://dwarf_looks.gd")
 const MARKER_SHADER := preload("res://dwarf_marker.gdshader")
 const XRay := preload("res://xray.gd")
 ## Metres from the feet to the top of the helmet. A 1 m block is the scale; a bit over one
 ## block reads better zoomed out, and stays under the trees (about 1.4 m) and in 1-block gaps.
+## Under this much sleep (of 1) he looks tired: before the need has him lie down (needs.rs SLEEP_LOW).
+const TIRED := 0.2
+## How long one of two chatting dwarves speaks, in ticks.
+const TURN_TICKS := 45.0
 const HEIGHT := 1.15
 const BLEND := 0.2
 ## Into the dig: short, the first swing starts at once. Out of it: the last strike settles.
@@ -106,6 +109,8 @@ var real_y := 0.0
 var overlay: StandardMaterial3D = null
 ## Which sim dwarf this shows.
 var index := 0
+## His looks (dwarf_looks.gd), set as `sim`, changed by `dress`.
+var look := {}
 ## His own colour (the map's, TerrierSlice.dwarf_color), set by main.gd before this node enters the
 ## tree: his see-through silhouette's (xray.gd).
 var tint := Color.WHITE
@@ -115,7 +120,13 @@ var body: Node3D
 ## Seconds the dig clip is held behind the sim's hit timer: hit-stop. Visual only.
 var clip_lag := 0.0
 
+## His model and clothes; null for the placeholder.
+var _rig: DwarfRig
 var _player: AnimationPlayer
+## His gestures (gestures.gd), and seconds to the next look at his needs.
+var _gestures: Gestures
+var _needs_in := 0.0
+var _tired := false
 var _pickaxe: Node3D
 var _activity := ""
 ## The walk clip's ground speed in metres per clip second.
@@ -169,19 +180,20 @@ func _ready() -> void:
 	body = Node3D.new()
 	body.name = "Body"
 	add_child(body)
-	if ResourceLoader.exists(MODEL_PATH):
-		_add_model(load(MODEL_PATH).instantiate())
+	var base := DwarfLooks.base()
+	_rig = DwarfRig.new()
+	_rig.in_game = true
+	body.add_child(_rig)
+	if not base.is_empty() and _rig.build(base):
+		_add_model()
 	else:
+		body.remove_child(_rig)
+		_rig.queue_free()
+		_rig = null
 		var placeholder := Props.dwarf()
 		body.add_child(placeholder)
 		_pickaxe = placeholder.get_node("Pickaxe")
-	# Seen through the terrain that hides him (xray.gd), in his colour. The model's materials are
-	# shared by every dwarf: the first one sets them up.
-	for mesh in body.find_children("*", "MeshInstance3D", true, false):
-		for i in mesh.mesh.get_surface_count():
-			XRay.apply(mesh.get_active_material(i), XRay.dwarf_pass)
-		mesh.set_instance_shader_parameter("own_tint", tint)
-		_meshes.append(mesh)
+	dress(look)
 	_marker.set_instance_shader_parameter("own_tint", tint)
 	_z = Label3D.new()
 	_z.text = "z"
@@ -196,61 +208,76 @@ func _ready() -> void:
 	set_activity("idle")
 
 
-func _add_model(model: Node3D) -> void:
-	var clips: Variant = JSON.parse_string(FileAccess.get_file_as_string(CLIPS_PATH))
-	assert(clips is Dictionary, "%s is missing or invalid: run tools/blender/build_dwarf.py" % CLIPS_PATH)
-	_player = model.get_node("AnimationPlayer")
+## Puts `new_look` on him: his clothes and colours, and what the game draws over them (his
+## silhouette seen through the terrain, xray.gd, in his colour; the depth fade).
+func dress(new_look: Dictionary) -> void:
+	look = new_look
+	if _rig != null and not look.is_empty():
+		DwarfLooks.dress(_rig, look)
+	_meshes.clear()
+	for mesh: MeshInstance3D in body.find_children("*", "MeshInstance3D", true, false):
+		if mesh in carried:
+			continue
+		for i in mesh.mesh.get_surface_count():
+			var material := mesh.get_active_material(i)
+			if material is BaseMaterial3D:
+				XRay.apply(material, XRay.dwarf_pass)
+			else:
+				material.next_pass = XRay.dwarf_pass
+		mesh.set_instance_shader_parameter("own_tint", tint)
+		mesh.set_instance_shader_parameter("quiet", _quiet)
+		mesh.material_overlay = overlay
+		_meshes.append(mesh)
+	_feet_y = NAN  # given again to the new ones (_give_feet)
+
+
+## The clips and hold points of `_rig`'s base.
+func _add_model() -> void:
+	var clips := _rig.clips
+	var model := _rig.model
+	var from: String = _rig.base.clips
+	_player = _rig.player
 	assert(is_equal_approx(clips.height_m, HEIGHT),
-		"%s was built for a %.2f m dwarf, the view shows %.2f m: rebuild it" % [CLIPS_PATH, clips.height_m, HEIGHT])
+		"%s was built for a %.2f m dwarf, the view shows %.2f m: rebuild it" % [from, clips.height_m, HEIGHT])
 	for anim in ["idle", "walk", "dig"]:
-		assert(_player.has_animation(anim), "%s has no %s clip" % [MODEL_PATH, anim])
+		assert(_player.has_animation(anim), "%s has no %s clip" % [_rig.base.model, anim])
 		_player.get_animation(anim).loop_mode = Animation.LOOP_LINEAR
 	for anim in ["climb_up", "climb_down"]:
-		assert(_player.has_animation(anim), "%s has no %s clip: run tools/blender/build_dwarf.py" % [MODEL_PATH, anim])
+		assert(_player.has_animation(anim), "%s has no %s clip: run tools/blender/build_dwarf.py" % [_rig.base.model, anim])
 		var climb: Dictionary = clips[anim]
 		var end: Array = climb.root[-1]
 		var rise := 1.0 if anim == "climb_up" else -1.0
 		assert(climb.root.size() == roundi(climb.length * climb.fps) + 1 \
 			and Vector2(end[0], end[1]).distance_to(Vector2(1.0, rise)) < 1e-3,
-			"%s: %s root path must end one block along and %+d up" % [CLIPS_PATH, anim, rise])
+			"%s: %s root path must end one block along and %+d up" % [from, anim, rise])
 		_player.get_animation(anim).loop_mode = Animation.LOOP_NONE
 		_climbs[anim] = climb
 	for anim in RAMPS:
 		assert(_player.has_animation(anim) and clips.has(anim),
-			"%s has no %s clip: run tools/blender/build_dwarf.py" % [MODEL_PATH, anim])
+			"%s has no %s clip: run tools/blender/build_dwarf.py" % [_rig.base.model, anim])
 		_player.get_animation(anim).loop_mode = Animation.LOOP_LINEAR
 		_ramp_speed[anim] = clips[anim].ground_speed_heights_per_second * HEIGHT
 	assert(_player.has_animation("ladder") and clips.has("ladder"),
-		"%s has no ladder clip: run tools/blender/build_dwarf.py" % MODEL_PATH)
+		"%s has no ladder clip: run tools/blender/build_dwarf.py" % _rig.base.model)
 	_player.get_animation("ladder").loop_mode = Animation.LOOP_LINEAR
 	_ladder_clip = clips.ladder
 	assert(is_equal_approx(LADDER_REACH + _ladder_clip.front_m, LADDER_FRONT),
 		"%s: the ladder clip is built %.3f from the ladder's front, the view draws him %.3f" % [
-			CLIPS_PATH, _ladder_clip.front_m, LADDER_FRONT - LADDER_REACH])
-	# Advanced by hand in _process, so the dig clip can be put on the sim's hit timer first.
-	_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-	var skeleton: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
-	# The body is the skinned mesh (the pickaxe is a mesh under the skeleton too).
-	var bodies := skeleton.find_children("*", "MeshInstance3D", true, false).filter(
-		func(m): return m.skin != null)
-	assert(bodies.size() == 1, "%s: expected one skinned mesh, found %d" % [MODEL_PATH, bodies.size()])
-	var rest: AABB = bodies[0].get_aabb()  # bind pose, feet near y = 0
-	var s := HEIGHT / rest.size.y
-	model.scale = Vector3.ONE * s
-	model.position.y = -rest.position.y * s
-	# Tripo exports the character facing +X; main.gd turns this node so +Z is the facing.
-	model.rotation.y = -PI / 2
-	body.add_child(model)
+			from, _ladder_clip.front_m, LADDER_FRONT - LADDER_REACH])
+	# The rig's player is advanced by hand (in _process), so the dig clip can be put on the sim's
+	# hit timer first.
+	var skeleton := _rig.skeleton
 	_pickaxe = model.find_child("Pickaxe", true, false)  # on the R_Tool bone, from the GLB
-	assert(_pickaxe != null, "%s has no Pickaxe" % MODEL_PATH)
+	assert(_pickaxe != null, "%s has no Pickaxe" % _rig.base.model)
 	_pickaxe.visible = false
 	_carry = preload("res://carry_pose.gd").new(_player)
 	_carry.name = "CarryPose"
 	_carry.blend = BLEND
-	skeleton.add_child(_carry)  # before foot placement
+	skeleton.add_child(_carry)
+	skeleton.move_child(_carry, _rig.feet.get_index())  # before foot placement
 	for kind in CARRY:
 		assert(_player.has_animation(CARRY[kind].clip) and skeleton.find_bone(CARRY[kind].bone) >= 0,
-			"%s has no %s clip or %s bone: run tools/blender/build_dwarf.py" % [MODEL_PATH, CARRY[kind].clip, CARRY[kind].bone])
+			"%s has no %s clip or %s bone: run tools/blender/build_dwarf.py" % [_rig.base.model, CARRY[kind].clip, CARRY[kind].bone])
 		var attach := BoneAttachment3D.new()
 		attach.bone_name = CARRY[kind].bone
 		skeleton.add_child(attach)
@@ -261,11 +288,13 @@ func _add_model(model: Node3D) -> void:
 		hold.transform.origin = Vector3.ZERO
 		attach.add_child(hold)
 		_holds[kind] = hold
-	_feet = preload("res://foot_placement.gd").new()
-	_feet.name = "FootPlacement"
+	_gestures = Gestures.new(index)
+	_gestures.face = _rig.face
+	skeleton.add_child(_gestures)
+	skeleton.move_child(_gestures, _rig.feet.get_index())
+	_feet = _rig.feet
 	_feet.ground = func(x: float, z: float, near: float) -> float:
 		return world.drawn_height(sim.ground_height(x, z, world.real_height(near)))
-	skeleton.add_child(_feet)
 
 	# The walk clip is in place: played at the rate where its planted foot moves back exactly as
 	# fast as the sim moves the dwarf forward (`_walk_rate`).
@@ -392,11 +421,35 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	body.rotation.z = _lie * PI / 2.0
 	body.position.y = _lie * LIE_LIFT
 	_z.visible = asleep and _lie > 0.99
+	if _gestures != null:
+		_gestures.hands_full = not sim.dwarf_carrying(index).is_empty()
+		_gestures.set_mood(_mood(activity, delta))
 	if _feet != null:
 		_feet.body_y = global_position.y
 		var on := 0.0 if climbing or kind in LADDERS or _lie > 0.0 else 1.0
 		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * delta)
 	_place_marker(climbing)
+
+
+## What his body says (gestures.gd). Two who chat speak in turn, told from the time and their
+## numbers, so they agree.
+func _mood(activity: String, delta: float) -> Gestures.Mood:
+	_needs_in -= delta
+	if _needs_in <= 0.0:
+		_needs_in = 0.5
+		_tired = sim.dwarf_needs(index).get("sleep", 1.0) < TIRED
+	var need: String = sim.dwarf_need(index)
+	if need == "eating":
+		return Gestures.Mood.EAT
+	if need == "sleeping" or activity not in ["idle", "walking"]:
+		return Gestures.Mood.NONE
+	var with: int = sim.dwarf_chat_partner(index)
+	if activity == "idle" and with >= 0:
+		var turn := floori(sim.tick_count() / TURN_TICKS + 0.37 * mini(index, with)) % 2
+		return Gestures.Mood.SPEAK if (turn == 0) == (index < with) else Gestures.Mood.LISTEN
+	if _tired:
+		return Gestures.Mood.TIRED
+	return Gestures.Mood.REST if activity == "idle" else Gestures.Mood.NONE
 
 
 ## The dwarf's offset from the start of a climb at `progress` (0 to 1): x along the move, y up,
@@ -553,6 +606,7 @@ func _process(delta: float) -> void:
 		_place_climb(-delta)
 	elif _activity == "ladder":
 		_place_ladder(-delta)
+	_gestures.advance(delta)
 	_player.advance(delta)
 	if _activity.begins_with("climb") and not _player.is_playing():
 		# A frame at least as long as the climb (a stall: the sim runs at most 8 ticks of it) ran

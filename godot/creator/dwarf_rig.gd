@@ -23,6 +23,8 @@ const Catalogue := preload("res://creator/catalogue.gd")
 const REST_TOLERANCE := 1e-3
 const CHANNEL_INDEX := {"r": 0, "g": 1, "b": 2}
 
+## Set before `build` by the game, whose dwarves play the clips (shared by every rig) as loops.
+var in_game := false
 var base: Dictionary
 ## The base's clip facts (dwarf_clips.json format): height_m, climb root paths, ground speeds.
 var clips: Dictionary
@@ -41,10 +43,12 @@ var _dig_tool: Node3D
 var _skel_to_rig := Transform3D.IDENTITY
 ## Slot -> nodes added for its piece.
 var _slot_nodes := {}
+## Slot -> the id of the piece worn there.
+var _worn := {}
 ## Owner ("base" or a slot) -> zone id -> [[ShaderMaterial, channel letter]].
 var _zones := {}
 ## Mean colour cache: "<texture path>|<mask path>|<channel>" -> Color.
-var _means := {}
+static var _means := {}
 ## The base body's tint materials (they draw its regions).
 var _base_materials: Array[ShaderMaterial] = []
 ## Slot -> {materials: [ShaderMaterial], ids: {region name: id}} for worn pieces with regions.
@@ -86,7 +90,8 @@ func build(b: Dictionary) -> bool:
 		n = n.get_parent()
 	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	for anim in player.get_animation_list():
-		player.get_animation(anim).loop_mode = Animation.LOOP_NONE  # posed by seek, time wrapped outside
+		if not in_game:
+			player.get_animation(anim).loop_mode = Animation.LOOP_NONE  # posed by seek, time wrapped outside
 	if b.dig_tool != "":
 		_dig_tool = model.find_child(b.dig_tool, true, false)
 		if _dig_tool == null:
@@ -198,8 +203,10 @@ func hand_points() -> Array:
 ## does not fit this base's skeleton (it is then left off).
 func equip(slot: String, p: Dictionary) -> bool:
 	for node in _slot_nodes.get(slot, []):
+		skeleton.remove_child(node)  # gone at once, for whoever looks at the meshes next
 		node.queue_free()
 	_slot_nodes.erase(slot)
+	_worn.erase(slot)
 	_zones.erase(slot)
 	_piece_regions.erase(slot)
 	if p.is_empty():
@@ -208,12 +215,19 @@ func equip(slot: String, p: Dictionary) -> bool:
 	var nodes := _add_rigid(p) if p.mode == "rigid" else _add_skinned(p)
 	if errors.size() > before:
 		for node in nodes:
+			skeleton.remove_child(node)
 			node.queue_free()
 		_zones.erase(slot)
 		_piece_regions.erase(slot)
 		return false
 	_slot_nodes[slot] = nodes
+	_worn[slot] = p.id
 	return true
+
+
+## The id of the piece worn in `slot`, "" for none.
+func worn(slot: String) -> String:
+	return _worn.get(slot, "")
 
 
 func set_slot_visible(slot: String, on: bool) -> void:

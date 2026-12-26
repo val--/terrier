@@ -40,6 +40,7 @@ extends Node
 ## entrance is ordered; in no other run); with `--toolbar-only`, only toolbar.gd (67, the tool bar
 ## in each view, its tip, its greyed state over the whole world; in no other run); with
 ## `--blocked-only`, only blocked.gd (80, what an area order leaves out; in no other run); with
+## `--looks-only`, only looks.gd (82, the dwarves' looks and the wardrobe; in no other run); with
 ## `--tools-3d-only`, only tools_3d.gd (74, every tool used in the 3D view; in no other run); with
 ## `--layout-only`, only layout.gd; with `--pause-only`, only pause.gd (71,
 ## the pause: what it freezes, orders given while paused, its mark; in no other run); with
@@ -145,6 +146,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/toolbar.gd")]
 	if "--blocked-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/blocked.gd")]
+	if "--looks-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/looks.gd")]
 	if "--saving-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/saving.gd")]
 	if "--tools-3d-only" in OS.get_cmdline_user_args():

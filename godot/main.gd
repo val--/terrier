@@ -48,7 +48,7 @@ const BLOCKED_TIME := 4.0
 ## The help: the main keys, and {H} for all of them (help_full). {tool_keys} comes from the tools
 ## (_update_help).
 const HELP := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {Q} / {E}: rotate   {C}: angle   {L}: level cut on / off   Tab: ASCII map   {H}: all keys"
-const HELP_ALL := "Left click: use the tool   0: view only   {tool_keys}: tool   {R}: turn ramp   {Q} / {E}: rotate   {C}: angle   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   Space: pause\n{L}: level cut on / off   {X}: low / full walls   PgUp / PgDn or {T} / {G}: level up / down   F3: performance   F4: camera shake   F8: ghost terrain   Tab: ASCII map\nMini-map: click to go there, wheel to zoom it   F6: lively / plain   F7: scanlines   {K}: legend   {H}: fewer keys"
+const HELP_ALL := "Left click: use the tool   0: view only   {tool_keys}: tool   {R}: turn ramp   {Q} / {E}: rotate   {C}: angle   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   {V} or click him in the whole world: his looks   Space: pause\n{L}: level cut on / off   {X}: low / full walls   PgUp / PgDn or {T} / {G}: level up / down   F3: performance   F4: camera shake   F8: ghost terrain   Tab: ASCII map\nMini-map: click to go there, wheel to zoom it   F6: lively / plain   F7: scanlines   {K}: legend   {H}: fewer keys"
 ## The same on the map.
 const HELP_MAP := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {K}: legend   Tab: 3D view   {H}: all keys"
 const HELP_MAP_ALL := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Space: pause\nPgUp / PgDn or {T} / {G}: level up / down   F3: performance   F6: lively / plain   F7: scanlines   {K}: legend\nTab: 3D view   {H}: fewer keys"
@@ -160,6 +160,8 @@ var pause_mark: PanelContainer
 var _pause_edge: Panel
 
 const DwarfView := preload("res://dwarf_view.gd")
+const DwarfLooks := preload("res://dwarf_looks.gd")
+const Wardrobe := preload("res://wardrobe.gd")
 const DigFeel := preload("res://dig_feel.gd")
 const LevelGauge := preload("res://level_gauge.gd")
 const Journal := preload("res://journal.gd")
@@ -299,6 +301,9 @@ var _ladder := {}
 var _orders_stamp := 0
 ## The game's save (save_game.gd), and the button for a new game with the question it asks.
 var saves: SaveGame
+## The dwarves' looks (dwarf_looks.gd), and the panel that changes them.
+var looks: DwarfLooks
+var wardrobe: Wardrobe
 var new_game: Button
 var _ask_new: ConfirmationDialog
 
@@ -344,6 +349,7 @@ func _ready() -> void:
 	if dwarf_count > 0:
 		sim.set_dwarf_count(dwarf_count)
 	saves = SaveGame.new(_save_path())
+	looks = DwarfLooks.new(saves.path)
 	var resumed := saves.resume(sim)
 	if get_tree().root.has_meta(SaveGame.NEW_SEED):
 		if not resumed.loaded:
@@ -421,6 +427,7 @@ func _ready() -> void:
 	_loaf = Props.item_shapes(Props.LOAF, crust)[0]
 	add_dwarf_views()
 	dwarf = dwarves[0]
+	_build_wardrobe()
 	_tiles = MultiMeshInstance3D.new()
 	_tiles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_tiles.multimesh = MultiMesh.new()
@@ -595,8 +602,12 @@ func _process(delta: float) -> void:
 	elif not hover.get("ladder_text", "").is_empty():
 		lines.append(hover.ladder_text)
 	elif rig.follow != null:  # the followed dwarf: what he does, and his needs
-		var followed: Dictionary = sim.dwarf_needs(0)
+		var followed: Dictionary = sim.dwarf_needs(rig.follow.index)
 		lines.append("%s: %s" % [followed.name, followed.text])
+	if not _tools_on() and get_viewport().gui_get_hovered_control() == null:
+		var at := dwarf_at(get_viewport().get_mouse_position())
+		if at >= 0 and (rig.follow == null or rig.follow.index != at):
+			lines.append("%s: %s (click: his looks)" % [sim.dwarf_needs(at).name, sim.dwarf_needs(at).text])
 	level_label.visible = not lines.is_empty()
 	if level_label.visible:
 		level_label.text = "\n".join(lines)
@@ -662,6 +673,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_say("Ghost terrain above the level cut: %s" % ("on (outdoors only)" if ghost_terrain else "off"), true)
 			KEY_C when not event.echo and not view_2d:
 				next_angle()
+			KEY_V when not event.echo:
+				if wardrobe.visible:
+					wardrobe.close()
+				else:
+					open_wardrobe(rig.follow.index if rig.follow != null else 0)
+			KEY_ESCAPE when wardrobe.visible:
+				wardrobe.close()
 			KEY_X when not event.echo and not view_2d:
 				set_low_walls(not world.low_walls())
 			KEY_R when not event.echo:
@@ -687,7 +705,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed and not view_2d and _tools_on():
 			rig.follow = null  # the view stays where the order is being given
-		if event.pressed and not _tools_on():
+		if event.pressed and not _tools_on() and dwarf_at(event.position) >= 0:
+			open_wardrobe(dwarf_at(event.position))
+		elif event.pressed and not _tools_on():
 			_say("Orders need the level cut (%s, or pick a tool)" % _key_label(KEY_L), false)
 		elif event.pressed and _tools[sim.tool()].drag == "ladder":
 			ladder_click(event.position)
@@ -720,6 +740,7 @@ func add_dwarf_views() -> void:
 		view.world = world
 		view.index = index
 		view.tint = TerrierSlice.dwarf_color(index)
+		view.look = looks.of(sim.seed, index)
 		add_child(view)
 		dwarves.append(view)
 		var carried := MeshInstance3D.new()
@@ -895,6 +916,46 @@ func _build_new_game() -> void:
 		_ask_new.get_cancel_button().grab_focus())
 
 
+func _build_wardrobe() -> void:
+	wardrobe = Wardrobe.new(func(i: int) -> String: return sim.dwarf_needs(i).name,
+		func(i: int) -> Dictionary: return DwarfLooks.roll(sim.seed, i))
+	wardrobe.changed.connect(func(i: int, look: Dictionary):
+		dwarves[i].dress(look)
+		if not looks.change(sim.seed, i, look):
+			_say("His looks could not be saved", false))
+	wardrobe.asked.connect(open_wardrobe)
+	wardrobe.closed.connect(_layout_hud)
+	$HUD.add_child(wardrobe)
+
+
+## The wardrobe on dwarf `index` (V, or a click on him in the whole world), the view following him.
+func open_wardrobe(index: int) -> void:
+	if view_2d:
+		set_view_2d(false)
+	rig.follow = dwarves[index]
+	wardrobe.open(index, dwarves.size(), dwarves[index].look)
+	_layout_hud()
+
+
+## The dwarf drawn at `at` on the screen in the whole world, -1 for none. Those under the ground
+## do not count.
+func dwarf_at(at: Vector2) -> int:
+	var best := -1
+	var nearest := 1.0
+	for i in dwarves.size():
+		var p: Vector3 = dwarves[i].global_position
+		if world.is_buried(p + Vector3.UP * 0.5) or camera.is_position_behind(p):
+			continue
+		var feet := camera.unproject_position(p)
+		var head := camera.unproject_position(p + Vector3.UP * DwarfView.HEIGHT)
+		var tall := maxf(feet.distance_to(head), 24.0)
+		var off := Geometry2D.get_closest_point_to_segment(at, feet, head).distance_to(at) / (tall * 0.45)
+		if off < nearest:
+			nearest = off
+			best = i
+	return best
+
+
 ## A new game on another seed: this one saved and put aside, then the scene started afresh, so
 ## nothing of it is left in the views.
 func _start_new_game() -> void:
@@ -984,7 +1045,7 @@ func _apply_view() -> void:
 
 func _update_help() -> void:
 	var labels := {"tool_keys": ToolBar.key_range(_tools.size())}
-	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_K, KEY_H, KEY_C, KEY_X]:
+	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_K, KEY_H, KEY_C, KEY_X, KEY_V]:
 		labels[OS.get_keycode_string(key)] = _key_label(key)
 	var text := HELP_ALL if help_full else HELP
 	if view_2d:
@@ -1128,6 +1189,8 @@ func _layout_hud() -> void:
 		var x := bar.end.x + MESSAGE_ROOM + 4.0
 		if x + message.size.x <= view.x - 12.0:
 			message.position.x = x
+	if wardrobe != null and wardrobe.visible:
+		wardrobe.place(under, bar.position.y - 8.0)
 	journal.size = Vector2.ZERO
 	journal.position = view - journal.size - Vector2(12.0, 64.0)
 	if journal.position.x < bar.end.x + 12.0:
