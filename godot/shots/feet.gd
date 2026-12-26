@@ -8,6 +8,10 @@ extends RefCounted
 ## SLIDE_LIMIT, and when a pace has under MIN_PLANTED of planted-foot time to measure. Three
 ## frames of the two walking, close up (65a to 65c).
 ##
+## Then one dwarf's walk clip as he is drawn, gestures.gd's changes included (the check above reads the
+## clip's pose): walking tired and under a stone, a planted foot stays where the clip has it (STRAY), no toe
+## goes under the ground, and the tired one lifts his feet at most DRAGGED of the clip's height.
+##
 ## Counted: flat steps only (a ramp or a climb lifts the feet, its clips are made on flat ground
 ## and foot_placement.gd puts them on the slope), the model turned to its facing (main.gd eases a
 ## turn: the body pivots over the planted foot), and from SETTLE after the clip or its rate
@@ -25,6 +29,11 @@ const MOST := 20.0
 const SLIDE_LIMIT := 0.25
 const PLANTED_BAND := 0.008
 const MIN_PLANTED := 0.5
+## Model units (he is 0.95 tall), and a share of the clip's step height.
+const STRAY := 0.003
+const DRAGGED := 0.7
+## Points of the walk cycle looked at.
+const POINTS := 24
 ## Radians: the model this close to its facing counts as turned.
 const TURNED := 0.02
 ## The longest cross-fade (dwarf_view.gd's DIG_BLEND_OUT), in game seconds.
@@ -62,7 +71,7 @@ func run() -> bool:
 	main.rig.set_zoom(Pace.WIDTH)
 	await kit.seconds(0.5)
 	Engine.time_scale = 0.0
-	var ok := await _walks()
+	var ok := await _walks() and await _heavy()
 	Engine.time_scale = 1.0
 	main.sim.set_dwarf_needs(1, gauges.hunger, gauges.sleep)
 	return ok
@@ -100,6 +109,63 @@ func _walks() -> bool:
 		ok = _judge(pace, samples[pace], speeds.get(pace, 0.0)) and ok
 	if not ok:
 		return kit.fail("feet shots: foot sliding (see above)")
+	return true
+
+
+## The tired and the laden step against the plain one, over one cycle. False after failing.
+func _heavy() -> bool:
+	var view = main.dwarves[1]
+	var body = view._gestures
+	var skel: Skeleton3D = body.get_skeleton()
+	var bones: Array = ["R_Foot", "L_Foot", "R_ToeBase", "L_ToeBase"].map(func(b): return skel.find_bone(b))
+	var drawn := []
+	var note := func() -> void:  # read here: the skeleton drops its modifiers' poses after the frame
+		drawn.assign(bones.map(func(b): return skel.get_bone_global_pose(b).origin))
+	main.set_process(false)
+	view.set_process(false)
+	view._player.stop()  # and what was left of a cross-fade: time stands still
+	body.modification_processed.connect(note)
+	view._player.play("walk", 0.0)
+	var cycle: float = view._player.current_animation_length
+	var cycles := {}
+	for how in ["plain", "tired", "laden"]:
+		body.walking = true
+		body.load = float(how == "laden")
+		body.set_mood(body.Mood.TIRED if how == "tired" else body.Mood.NONE)
+		for k in 60:
+			body.advance(0.05)
+		cycles[how] = []
+		for k in POINTS:
+			view._player.seek(cycle * k / POINTS, true)
+			for i in 2:
+				await main.get_tree().process_frame
+			cycles[how].append(drawn.duplicate())
+	body.modification_processed.disconnect(note)
+	view._activity = ""  # the view plays its own clip again
+	view.set_process(true)
+	main.set_process(true)
+	var floor_at := [INF, INF]  # the lowest ankle and toe of the plain walk
+	for at in cycles.plain:
+		for k in 4:
+			floor_at[k / 2] = minf(floor_at[k / 2], at[k].y)
+	var lifts := {}
+	for how in cycles:
+		var stray := 0.0
+		var under := 0.0
+		lifts[how] = 0.0
+		for p in POINTS:
+			for k in 2:
+				var plain: Vector3 = cycles.plain[p][k]
+				var at: Vector3 = cycles[how][p][k]
+				if plain.y < floor_at[0] + PLANTED_BAND:
+					stray = maxf(stray, at.distance_to(plain))
+				lifts[how] = maxf(lifts[how], at.y - floor_at[0])
+				under = maxf(under, floor_at[1] - cycles[how][p][k + 2].y)
+		print("shots: %s step: planted foot %.4f off the clip's, ankle up %.3f, toe %.4f under" % [how, stray, lifts[how], under])
+		if stray > STRAY or under > STRAY:
+			return kit.fail("feet shots: a foot slides or sinks in the %s step" % how)
+	if lifts.tired > DRAGGED * lifts.plain:
+		return kit.fail("feet shots: the tired one does not drag his feet")
 	return true
 
 

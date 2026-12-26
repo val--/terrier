@@ -88,6 +88,8 @@ const CARRY := {
 	"log": {"clip": "carry_log", "roots": ["R_Clavicle"], "bone": "Carry_Log"},
 	"ration": {"clip": "carry_stone", "roots": ["R_Clavicle"], "bone": "Carry_Stone"},
 }
+## How much each weighs on him (Gestures.load).
+const LOADS := {"stone": 1.0, "log": 0.8, "ration": 0.35}
 ## Asleep (TerrierSim.dwarf_need), he lies on his side: the body turned a quarter about his
 ## facing, raised so his shoulder rests on the floor, eased in and out at LIE_EASE turns a second,
 ## while he curls up (the `sleep` clip, REST_BLEND seconds in), and a "z" floats over him. Eating, he
@@ -447,6 +449,8 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_rig.face.shut = asleep
 	if _gestures != null:
 		_gestures.hands_full = not sim.dwarf_carrying(index).is_empty()
+		_gestures.walking = activity in ["walking", "hurrying"] or activity in RAMPS
+		_gestures.load = 0.0 if climbing or activity == "ladder" else LOADS.get(sim.dwarf_carrying(index), 0.0)
 		_gestures.set_mood(_mood(activity, delta))
 		_gestures.gaze = _watch(delta)
 	if _feet != null:
@@ -494,7 +498,7 @@ func _mood(activity: String, delta: float) -> Gestures.Mood:
 	var need: String = sim.dwarf_need(index)
 	if need == "eating":
 		return Gestures.Mood.EAT
-	if need == "sleeping" or activity not in ["idle", "walking"]:
+	if need == "sleeping" or activity not in ["idle", "walking"] and activity not in RAMPS:
 		return Gestures.Mood.NONE
 	var with: int = sim.dwarf_chat_partner(index)
 	if activity == "idle" and with >= 0:

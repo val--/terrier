@@ -1028,7 +1028,8 @@ and the game is run by hand in steps of 1/240 s, so the result does not depend o
 own frame, as the build script measures the clip) must move over the ground at most a quarter of
 the pace's speed, counted on flat steps with the model turned to its facing and 0.3 s after the
 clip or its rate changes; the run fails above that, and when a pace has under 0.5 s of
-planted-foot time to measure. On 21 Dec 2026 both paces gave 14 % (0.28 m/s hurrying at 2 m/s,
+planted-foot time to measure. It then checks the tired and the laden step as drawn (`_heavy`): planted
+feet where the clip has them, the tired one's lifted at most 0.7 as high. On 21 Dec 2026 both paces gave 14 % (0.28 m/s hurrying at 2 m/s,
 0.17 m/s ambling at 1.25 m/s), the same at every run; the walk clip's own planted foot sways
 sideways and drifts about 5 % forward. Every map shot so far is in the plain look. Last, the lively map (`shots/lively.gd`, `lively/32*.png`; `--lively-only` runs it alone):
 strips of frames a few frames apart, slowed down, of a walk and its stop (`32a`), dig sparks
@@ -1268,6 +1269,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   watches a dwarf who walks by before him (`dwarf_view.gd` `_watch`, 5 m) and the one he chats with. A full hand does
   not move. Two who meet wave first, the right hand open, palm ahead, fingers straight (`wave`; the
   wardrobe's portrait waves too). The mouth and brows come from the face rig.
+  Walking tired he drags his feet, knees bent, swaying; under a load (`LOADS`: a stone, a log, less for a
+  ration) he bends ahead and away from it (`_tread`, over the walk clip: a planted foot stays where it is).
 - Outfits and hats: `tools/blender/make_clothes.py` cuts them from the body's own surface (`OUTFITS`,
   `HATS`: garments pushed out from the skin, with its weights; `--finish` writes
   `godot/models/parts/outfit/` and `parts/headwear/`). An outfit hides the body under it (`covers`)

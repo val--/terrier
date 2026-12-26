@@ -48,6 +48,20 @@ const EYES_MOST := Vector2(20.0, 10.0)
 const HEAD_EASE := 4.5
 const EYES_EASE := 14.0
 const GLANCE_LASTS := [1.5, 4.5]
+## Walking tired, he drags his feet: a foot off the ground rises DRAG_LOW less (of 1), flatter as much, his
+## knees stay bent (DRAG_SINK, model units) and he sways over the planted foot (model units, degrees).
+const DRAG_LOW := 0.6
+const DRAG_SINK := 0.014
+const DRAG_SWAY := 0.016
+const DRAG_ROLL := 5.0
+## Under a load of 1 on his right shoulder: bent ahead, his head up again, leaning away from it (degrees),
+## his hips under it and low on bent knees (model units).
+const LOAD_BEND := 17.0
+const LOAD_TILT := 10.0
+const LOAD_SHIFT := 0.022
+const LOAD_SINK := 0.026
+## How high the walk lifts an ankle, about (model units): then all his weight is on the other foot.
+const STEP_HEIGHT := 0.06
 const CHEST := "Spine02"
 const ARMS := [["R_Upperarm", "R_Forearm", "R_Hand"], ["L_Upperarm", "L_Forearm", "L_Hand"]]
 ## Approach rates, per second.
@@ -65,6 +79,9 @@ const FINGERS := ["Thumb", "Index", "Mid", "Ring", "Pinky"]
 var mood := Mood.NONE
 ## His hands are full: only his back and head move.
 var hands_full := false
+## What weighs on his right shoulder: 0 nothing, 1 a stone. And whether he walks (dwarf_view.gd).
+var load := 0.0
+var walking := false
 ## Set by dwarf_view.gd: his face, or null.
 var face: Node
 ## The point he looks at, in the world (dwarf_view.gd: the one he talks with, or who goes by); INF: none.
@@ -89,6 +106,8 @@ var _glance := Vector2.ZERO  # where he looks when nothing holds his eye
 var _glance_left := 0.0
 var _look := Vector2.ZERO  # the head's turn now, and the eyes' on top
 var _eyes := Vector2.ZERO
+var _laden := 0.0  # `load`, eased
+var _drag := 0.0  # how much he drags his feet
 var _legs := []
 var _hip := -1
 var _neck := -1
@@ -171,6 +190,9 @@ func advance(delta: float) -> void:
 		Mood.REST:
 			if _pose[0] == "stretch":
 				bend = Vector2(-9.0, -10.0)
+	bend += Vector2(LOAD_BEND, -0.6 * LOAD_BEND) * load
+	_laden = lerpf(_laden, load, 1.0 - exp(-BODY_EASE * delta))
+	_drag = lerpf(_drag, float(walking and mood == Mood.TIRED), 1.0 - exp(-BODY_EASE * delta))
 	_stand(delta)
 	_look_about(delta)
 	_wave = maxf(_wave - delta, 0.0)
@@ -257,6 +279,8 @@ func _process_modification() -> void:
 		return
 	if absf(_stance) > 0.01:
 		_shift_weight(skel)
+	if maxf(_laden, _drag) > 0.01:
+		_tread(skel)
 	if _bend.length() > 0.05:
 		for b in _back:
 			_lean(skel, b, Vector3(0, 0, -1), _bend.x / _back.size())
@@ -292,6 +316,31 @@ func _shift_weight(skel: Skeleton3D) -> void:
 		FootPlacement.solve(skel, _legs[i][0], _legs[i][1], _legs[i][2], feet[i].origin)
 		var foot := skel.get_bone_global_pose(_legs[i][2])
 		foot.basis = feet[i].basis
+		skel.set_bone_global_pose(_legs[i][2], foot)
+
+
+## The heavy step, tired or laden, over the clip's: hips low, swaying to the planted foot or set under the
+## load, the lifted foot low and flat. A planted foot stays where the clip has it, so it does not slide.
+func _tread(skel: Skeleton3D) -> void:
+	var feet := _legs.map(func(leg): return skel.get_bone_global_pose(leg[2]))
+	var up := [0.0, 0.0]
+	for i in 2:
+		up[i] = maxf(feet[i].origin.y - skel.get_bone_global_rest(_legs[i][2]).origin.y, 0.0)
+	var over := clampf((up[1] - up[0]) / STEP_HEIGHT, -1.0, 1.0) * _drag  # 1: all on the right foot
+	var hip := skel.get_bone_global_pose(_hip)
+	hip.origin += Vector3(0.0, -DRAG_SINK * _drag - LOAD_SINK * _laden, DRAG_SWAY * over + LOAD_SHIFT * _laden)
+	skel.set_bone_global_pose(_hip, hip)
+	var roll := DRAG_ROLL * over - LOAD_TILT * _laden
+	_lean(skel, _chest, Vector3(1, 0, 0), roll)
+	_lean(skel, _head, Vector3(1, 0, 0), -0.7 * roll)
+	for i in 2:
+		var foot: Transform3D = feet[i]
+		var low := DRAG_LOW * _drag * smoothstep(0.0, 0.2 * STEP_HEIGHT, up[i])
+		foot.origin.y -= low * up[i]
+		var flat := skel.get_bone_global_rest(_legs[i][2]).basis.get_rotation_quaternion()
+		foot.basis = Basis(foot.basis.get_rotation_quaternion().slerp(flat, low))
+		FootPlacement.solve(skel, _legs[i][0], _legs[i][1], _legs[i][2], foot.origin)
+		foot.origin = skel.get_bone_global_pose(_legs[i][2]).origin
 		skel.set_bone_global_pose(_legs[i][2], foot)
 
 
