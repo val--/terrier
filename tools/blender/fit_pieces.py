@@ -3,6 +3,7 @@ them into the creator's catalogue (README "Catalogue contract"). Headless:
 
     blender -b --factory-startup -P tools/blender/fit_pieces.py                 # fit, check, write the retexture input
     blender -b --factory-startup -P tools/blender/fit_pieces.py -- --finish     # also write the catalogue GLBs
+    blender -b --factory-startup -P tools/blender/fit_pieces.py -- --beard      # also write the beard alone
 
 Reads the built base (godot/models/bases/male_v3/male_v3.glb, with its clips) and Tripo's
 downloads under assets/characters/pieces/<id>/source/ (left untouched).
@@ -705,6 +706,8 @@ def main():
     log("checks OK")
     if "--finish" in args:
         finish(arm, body, tunic, belt, buckle, helmet, beard)
+    elif "--beard" in args:
+        finish_beard(arm, beard)
 
 
 def export_static(objs, path):
@@ -773,6 +776,10 @@ def finish(arm, body, tunic, belt, buckle, helmet, beard):
         ],
         "covers": ["hair_top", "hair_sides"],  # README, Head layers: hair below the brim shows
     })
+    finish_beard(arm, beard)
+
+
+def finish_beard(arm, beard):
     lip = lambda f: (abs(f.center.y) < LIP_HALF_WIDTH and LIP_Z[0] < f.center.z < LIP_Z[1]
                      and f.center.x < LIP_X_MAX and f.normal.x > 0.3)
     write_skinned(arm, beard, "beard/beard_b", mask={"r": (lambda f: not lip(f), None)})

@@ -1289,6 +1289,7 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   The limbs' pull fades out at the belt and the vest's armholes (`steady`), and the shirt moves with the
   vest over it (`move_with`): the script fails if it comes through in a clip (`check_layers`).
   In the armpits the cloth is drawn smooth (`relax`), or a raised arm would unfold it into teeth.
+  The arm's skin under the shortest sleeve is the torso's (`base_masks.py` `SHORT_SLEEVE`), hidden with it.
   Collars and the skin over them end along one line round the neck (`base_masks.py` `neck_line`).
   Asleep, he lays his hat on the floor (`dwarf_view.gd` `doff`).
   They carry the base's joints: after `build_dwarf.py -- --base male_v3` run it again, or the rig
@@ -1661,8 +1662,8 @@ tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/fa
 `assets/characters/pieces/<id>/manifest.json`) to the built `male_v3` and writes them into the
 catalogue: `top/tunic_a` (skinned: tunic, belt and buckle), `beard/beard_b` (skinned to follow
 the face, see "Face rig") and `headwear/helmet_b` (rigid, on `Head`), each with a colour-zone mask.
-The catalogue's `beard_b` is still the earlier rigid one: `--finish` stops at the tunic's
-retexture check since the face rig went in (see ETUDE.md), so it has not been rewritten.
+`--finish` stops at the tunic's retexture check since the face rig went in (see ETUDE.md): `--beard`
+writes the beard alone.
 
 - Tunic: Tripo's garment scaled over the torso in the bind pose, then pushed out only where the
   skin comes within 6 mm, each push spread over 6 cm so the cloth keeps its own shape. Weights

@@ -382,14 +382,13 @@ def shirt_cuffs(body):
 
 
 def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, seams=(),
-               shown=None, bare=("forearms",)):
-    """`bare`: the arm's regions the outfit leaves in sight, which the armpit's smoothing must not uncover."""
+               shown=None):
     bm = body.skin(("head", "torso", "upper_arms", "forearms", "hips", "thighs"), [
         ((0, 0, hem), (0, 0, -1)), ((0, 0, 0.672), (0, 0, 1)), ((0, wrist, 0), (0, 1, 0)), ((0, -wrist, 0), (0, -1, 0))])
     cut_where(bm, lambda p: below_neck(p) + 0.014)
     largest(bm)
     garment(body, bm, out, passes=passes)
-    skin = body.skin(bare)
+    skin = body.skin(("forearms",))  # in sight at the wrist: the armpit's smoothing must not uncover it
     arm = BVHTree.FromBMesh(skin)
     skin.free()
     relax(bm, lambda p: in_armpit(p) * smoothstep(
@@ -402,7 +401,7 @@ def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, sea
 
 
 def tshirt(body):
-    return shirt_mesh(body, 0.007, "shirt", 0.328, "tshirt", wrist=0.225, bare=("upper_arms", "forearms"))
+    return shirt_mesh(body, 0.007, "shirt", 0.328, "tshirt", wrist=0.225)
 
 
 def braces(body):
@@ -651,14 +650,16 @@ def outfit(body, obj, arm, parts):
             even_out(o, lambda p: from_armhole(p) < 0.03, passes=4)  # no farther: the hips' share would come up
         if make is vest_shirt:
             even_out(o, lambda p: abs(from_armhole(p)) < 0.06 and abs(p.y) < 0.225)  # short of the elbow
-        elif make in (jumper, coat):
+        elif make in (tshirt, jumper, coat):
             even_out(o, in_armpit)
         if make in (fur_cuffs, shirt_cuffs):
             hold_as_one(o)
         made.append(o)
     if vest in parts:
         move_with(made[parts.index(vest_shirt)], made[parts.index(vest)])
-        even_out(made[parts.index(vest_shirt)], in_armpit)
+        # And before the shoulder, where an arm across the chest would open a hole in the fold.
+        even_out(made[parts.index(vest_shirt)],
+                 lambda p: in_armpit(p) > 0 or abs(from_armhole(p)) < 0.035 and p.x > -0.08 and p.z > 0.5)
     return join("outfit", made)
 
 

@@ -18,7 +18,8 @@ Writes, next to the base's GLB (dwarf_bases.py `out_glb`), at MASK_SIZE:
   one its triangle's vertices are mostly weighted to (bone groups in REGION_BONES), and the
   underwear's texels are `hips` whatever their bones. The torso ends at the neck along a clean line
   (`neck_line`), above which, and a little under, its skin is the head's: under every collar, so that what hides the torso
-  leaves neither teeth nor a gap there. Read it unfiltered (nearest).
+  leaves neither teeth nor a gap there. The arm's skin nearer the middle than SHORT_SLEEVE is the torso's:
+  hidden under the shortest sleeve, it cannot come through in the armpit. Read it unfiltered (nearest).
 
 Prints each zone's share and mean colour, each region's share, and fails if a zone is empty or
 the eyes are not found exactly twice.
@@ -56,6 +57,7 @@ NECK_X = -0.07
 NECK_LINE = (0.636, -0.24)
 NECK_OUT = (0.10, 1.5)
 NECK_UNDER = 0.055  # the skin goes on this far under the collars, which end on the line: no gap when he bends
+SHORT_SLEEVE = 0.212  # how far out every top reaches (make_clothes.py `tshirt` ends at 0.225)
 IRIS_PER_PUPIL = 2.1  # iris radius over pupil radius (the painted eyes: about 2)
 # Blue over red: skin is 0.3 to 0.6 on the hips and thighs, the grey briefs 0.63 to 0.9 (lit and
 # shaded); pale skin on the head and torso reaches 0.77, hence the height limit as well.
@@ -262,6 +264,7 @@ def main():
 
     regions = reg.copy()
     regions[(reg == rid["torso"]) & (height > neck_line(place[..., 0], place[..., 1]) - NECK_UNDER)] = rid["head"]
+    regions[(reg == rid["upper_arms"]) & (np.abs(place[..., 1]) < SHORT_SLEEVE)] = rid["torso"]
     regions[underwear] = rid["hips"]
     small = regions[::f, ::f].astype(np.float32)  # nearest: ids must not blend
     small = grow(small, small > 0, GROW)
