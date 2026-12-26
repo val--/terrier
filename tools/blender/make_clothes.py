@@ -33,6 +33,9 @@ AXIS = Vector((-0.03, 0, 0))  # the trunk's, at the belt
 ARMHOLE = 0.104
 SLEEVE = 0.088
 ARM = [Vector((-0.095, 0.222, 0.546)), Vector((-0.092, 0.262, 0.515)), Vector((-0.034, 0.353, 0.434)), Vector((0.02, 0.45, 0.37))]
+# The (left) armpit's fold, and how far about it the cloth is drawn smooth (`relax`).
+ARMPIT = (Vector((-0.135, 0.178, 0.495)), Vector((-0.045, 0.178, 0.490)))
+ARMPIT_ROOM = 0.060
 ARM_BONES = ("Upperarm", "Elbow", "Forearm", "Hand")
 NECK_BONES = ("NeckTwist", "Head")
 HAIR_ROOM = 0.030  # hats off the skull: the hair at the back of the head stays under them
@@ -138,6 +141,30 @@ def garment(body, bm, out, passes=10, flat_hems=True, skin=None):
             for v, co in new.items():
                 v.co = co
         body.clear(bm, out, skin=skin)
+    bm.normal_update()
+
+
+def in_armpit(p):
+    """1 in an armpit's fold, 0 from ARMPIT_ROOM off."""
+    p, (a, b) = Vector((p.x, abs(p.y), p.z)), ARMPIT
+    t = min(max((p - a).dot(b - a) / (b - a).length_squared, 0.0), 1.0)
+    return 1.0 - smoothstep(0.4 * ARMPIT_ROOM, ARMPIT_ROOM, (p - a.lerp(b, t)).length)
+
+
+def relax(bm, where, passes=30):
+    """Draws the cloth smooth across the armpits, `where(point)` from 0 to 1. There `garment` keeps a point clear
+    of the arm and the next clear of the flank, and a raised arm would unfold them into teeth; no skin shows
+    there, so none need be cleared."""
+    much = {v: where(v.co) for v in bm.verts}
+    much = {v: m for v, m in much.items() if m > 0}
+    for _ in range(passes):
+        new = {}
+        for v, m in much.items():
+            near = [e.other_vert(v) for e in v.link_edges if e.is_boundary or not v.is_boundary]
+            if near:
+                new[v] = v.co.lerp(sum((n.co for n in near), Vector()) / len(near), 0.5 * m)
+        for v, co in new.items():
+            v.co = co
     bm.normal_update()
 
 
@@ -355,12 +382,18 @@ def shirt_cuffs(body):
 
 
 def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, seams=(),
-               shown=None):
+               shown=None, bare=("forearms",)):
+    """`bare`: the arm's regions the outfit leaves in sight, which the armpit's smoothing must not uncover."""
     bm = body.skin(("head", "torso", "upper_arms", "forearms", "hips", "thighs"), [
         ((0, 0, hem), (0, 0, -1)), ((0, 0, 0.672), (0, 0, 1)), ((0, wrist, 0), (0, 1, 0)), ((0, -wrist, 0), (0, -1, 0))])
     cut_where(bm, lambda p: below_neck(p) + 0.014)
     largest(bm)
     garment(body, bm, out, passes=passes)
+    skin = body.skin(bare)
+    arm = BVHTree.FromBMesh(skin)
+    skin.free()
+    relax(bm, lambda p: in_armpit(p) * smoothstep(
+        0.010, 0.035, arm.find_nearest(p)[3] - body.bvh.find_nearest(p)[3]))
     for point, normal in seams:  # where the paint changes
         bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=point, plane_no=normal)
     if shown:
@@ -369,7 +402,7 @@ def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, sea
 
 
 def tshirt(body):
-    return shirt_mesh(body, 0.007, "shirt", 0.328, "tshirt", wrist=0.225)
+    return shirt_mesh(body, 0.007, "shirt", 0.328, "tshirt", wrist=0.225, bare=("upper_arms", "forearms"))
 
 
 def braces(body):
@@ -438,6 +471,7 @@ def vest(body):
     bm = vest_skin(body)
     # Clear of the trunk alone: in the armpit the arm would push its edge to and fro.
     garment(body, bm, 0.020, passes=14, skin=BVHTree.FromBMesh(bm))
+    relax(bm, lambda p: (1.0 - smoothstep(0.01, 0.05, from_armhole(p))) * (1.0 - smoothstep(0.50, 0.56, p.z)))
     return finish_mesh("vest", bm, lambda c: "vest", 0.005)
 
 
@@ -613,13 +647,18 @@ def outfit(body, obj, arm, parts):
         o = make(body)
         F.skin_to(o, obj, arm, smooth_below=0.40 if make in SWAY else None)
         steady(o, make is vest)
+        if make is vest:
+            even_out(o, lambda p: from_armhole(p) < 0.03, passes=4)  # no farther: the hips' share would come up
         if make is vest_shirt:
             even_out(o, lambda p: abs(from_armhole(p)) < 0.06 and abs(p.y) < 0.225)  # short of the elbow
+        elif make in (jumper, coat):
+            even_out(o, in_armpit)
         if make in (fur_cuffs, shirt_cuffs):
             hold_as_one(o)
         made.append(o)
     if vest in parts:
         move_with(made[parts.index(vest_shirt)], made[parts.index(vest)])
+        even_out(made[parts.index(vest_shirt)], in_armpit)
     return join("outfit", made)
 
 
@@ -670,7 +709,7 @@ def steady(obj, armholes):
             want = 0.0
         if abs(want - share) < 1e-4 and lost <= 1e-4 and not neck:
             continue
-        if want > 0 and not arm:
+        if want > 0 and (armholes or not arm):  # one bone all along the vest's edge
             arm = {group(("L_" if v.co.y > 0 else "R_") + "Upperarm"): 1.0}
         if want < 1 and sum(rest.values()) < 1e-3:
             rest = {group("Spine02"): 1.0}
