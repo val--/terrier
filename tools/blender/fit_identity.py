@@ -27,6 +27,8 @@ pieces, fits them to the male_v3 base and writes them into the creator's catalog
   in idle or walk, or in a face pose, goes deeper than fit_pieces.MAX_STILL_DEPTH.
 - `--finish`: GLBs in godot/models/parts/<slot>/ with a colour mask (r: the whole piece) and, for
   hair, a region map (README, Head layers), their sidecars, and lossless .import files for both.
+- `--regions`: only the region maps, from the catalogue's hair as it is. After `--finish`, run
+  mend_braids.py (the braids' nape), then this again.
 """
 
 import json
@@ -92,6 +94,8 @@ BRAID_MIDDLE = lambda c: c.z < 0.745 and c.y > -0.045
 # presses it down, and drawn under one it would come out through the hat.
 REGION_IDS = {"hair_top": 1, "hair_sides": 2, "hair_back": 3, "hair_long": 4}
 BRIM_Z, HEAD_CX = 0.866, -0.009  # hard hat B's brim as fit_pieces fits it (checked in check())
+UNDER_BRIM = 0.020  # the line is this much higher: where the brim meets the head, out of sight
+UNDER_BRIM_CROWN = 0.010  # and on CROWN_ONLY, whose nape came through the tighter hats
 TOP_ELEVATION, BACK_AZIMUTH = 45.0, 60.0
 PROUD = 0.025
 # The topknot (shaved sides): all its hair above the brim line is the gathered crown, hair_top;
@@ -108,7 +112,7 @@ HAIRLINE_FULL, HAIRLINE_FADE, HAIRLINE_MAX = 60.0, 80.0, 1.6
 MOUSTACHE_SCALE = 0.67
 MOUSTACHE_NARROW = 0.8  # and its width by this again: at 0.67 alone the tips showed 10 degrees off straight back
 BEHIND = (-10.0, -5.0, 0.0, 5.0, 10.0)  # the views from behind checked, degrees off straight back
-REGION_BLEED = 4  # texels each region's id is grown into the gutters
+REGION_BLEED = 8  # texels each region's id is grown into the gutters
 TEXTURE_FORMAT = "JPEG"  # the repainted sheet, packed, would go out as a 3.5 MB PNG per piece
 # Hair down the neck and back would go through it when the head turns and nods if it were rigid
 # on Head: these are skinned instead (see skin_hair), on the head, neck and spine bones only.
@@ -321,7 +325,11 @@ def mend_holes(obj, hair, may):
     return flipped
 
 
-def repaint(obj, px, keep):
+# Per piece, the brightest its texels are left: the braids' temples were near white, a pale patch.
+BRIGHTEST = {"hair_braids": 0.55}
+
+
+def repaint(obj, px, keep, brightest=1.0):
     """Greys every texel of the kept faces that is not grey already: the skin-painted hair Tripo
     left (mended faces, peach spots, the skin texels of faces on the hairline). Each takes the
     piece's mean grey scaled by its brightness over theirs, so their shading stays. Writes into
@@ -340,17 +348,20 @@ def repaint(obj, px, keep):
     mx = px.max(2)
     grey = (mx > 0.08) & ((mx - px.min(2)) / np.maximum(mx, 1e-6) < GREY_SAT)
     on = covered & ~grey & (mx > 0.08)
-    if not on.any():
+    pale = covered & (mx > brightest)
+    if not (on | pale).any():
         return 0.0
     lum = lambda a: a @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
     grey_mean = px[covered & grey].mean(0)
     src = px[on]
-    px[on] = grey_mean * (lum(src) / max(float(lum(src).mean()), 1e-4))[:, None]
+    if len(src):
+        px[on] = grey_mean * (lum(src) / max(float(lum(src).mean()), 1e-4))[:, None]
+    px[pale] *= (brightest / px[pale].max(1))[:, None].clip(max=1.0)
     full = np.array(image.pixels[:], dtype=np.float32).reshape(h, w, 4)
     full[..., :3] = px
     image.pixels = full.ravel()
     image.pack()  # keep the edit in the saved preview and the export
-    return float(on.sum()) / max(1, int(covered.sum()))
+    return float((on | pale).sum()) / max(1, int(covered.sum()))
 
 
 def near_or_in(body_bvh, p):
@@ -431,7 +442,7 @@ def braid_fix(obj):
 
 def region_of(c, body_bvh, pid):
     """A hair face's region id, by its centre (see REGION_IDS, CROWN_ONLY)."""
-    if c.z < BRIM_Z:
+    if c.z < BRIM_Z + (UNDER_BRIM_CROWN if pid in CROWN_ONLY else UNDER_BRIM):
         return REGION_IDS["hair_long"]
     if pid in CROWN_ONLY:
         return REGION_IDS["hair_top"]
@@ -528,6 +539,22 @@ def back_cap(me, grey):
     return {p.index for p in me.polygons if p.center.x < BACK_X and p.center.z > floor}
 
 
+# The crop's lock before the ear hung on into it, and came out through its bowl.
+EAR_STRAND = lambda c: c.x > -0.055 and c.z < 0.818 and abs(c.y) > 0.115
+
+
+def ear_strand(obj):
+    """Cuts EAR_STRAND off, once the piece is fitted."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    off = [f for f in bm.faces if EAR_STRAND(f.calc_center_median())]
+    bmesh.ops.delete(bm, geom=off, context="FACES")
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+    log(f"{obj.name}: {len(off)} faces of the lock in the ear cut off")
+
+
 def split_and_fit(bust, kind, pid, target, body_bvh):
     """Fits the bust by its skin (ICP on male_v3's head and shoulders, then on its head alone,
     then the warp), keeps only its hair and pushes that out of the body. Returns the stats."""
@@ -555,7 +582,7 @@ def split_and_fit(bust, kind, pid, target, body_bvh):
     for g in groups:
         if len(g) >= MIN_SHARE * len(groups[0]):
             keep.update(g)
-    greyed = repaint(bust, px, keep)
+    greyed = repaint(bust, px, keep, BRIGHTEST.get(pid, 1.0))
     bm = bmesh.new()
     bm.from_mesh(me)
     bm.faces.ensure_lookup_table()
@@ -570,6 +597,8 @@ def split_and_fit(bust, kind, pid, target, body_bvh):
     densify(bust, body_bvh)
     seated = F.seat_on_face(bust, body_bvh) if pid in SEATED else (0, 0.0, 0.0)
     pushed, most = F.push_out(bust, body_bvh, CLEAR, PUSH_RADIUS)
+    if pid == "hair_crop":
+        ear_strand(bust)
     moves = np.linalg.norm(field, axis=1)
     return {"icp": err, "faces": len(keep), "mended": len(flipped & keep), "greyed": greyed, "seated": seated,
             "dropped": sum(len(g) for g in groups) - len(keep),
@@ -624,11 +653,27 @@ def check(arm, body, region, pieces):
 def write_regions(obj, pid, body_bvh):
     """<pid>_regions.png in the hair piece's UV space: r = 25 x region id (README, Head layers)."""
     ids = np.zeros((F.MASK_SIZE, F.MASK_SIZE), dtype=np.float32)
-    for name, rid in REGION_IDS.items():
+    # A texel two regions share goes to the one higher up, and hair_top also takes every texel its
+    # faces touch (some are thinner than a texel, over no texel's centre): left out, they speckled
+    # the hats.
+    for name, rid in reversed(REGION_IDS.items()):
         on = F.uv_coverage(obj, F.MASK_SIZE, keep=lambda f, rid=rid: region_of(f.center, body_bvh, pid) == rid)
         ids[on] = rid
         log(f"{pid}: {name} on {on.mean() * 100:.1f} % of the map")
-    covered = F.uv_coverage(obj, F.MASK_SIZE)
+    touched = np.zeros(ids.shape, dtype=bool)
+    me = obj.data
+    uv = me.uv_layers.active.data
+    for tri in me.loop_triangles:
+        if region_of(me.polygons[tri.polygon_index].center, body_bvh, pid) != REGION_IDS["hair_top"]:
+            continue
+        a, b, c = (np.array(uv[i].uv[:]) * F.MASK_SIZE for i in tri.loops)
+        n = 2 * int(max(np.abs(b - a).max(), np.abs(c - a).max(), np.abs(c - b).max())) + 2
+        s, t = np.meshgrid(np.linspace(0, 1, n + 1), np.linspace(0, 1, n + 1))
+        s, t = s[s + t <= 1 + 1e-6], t[s + t <= 1 + 1e-6]
+        at = np.floor(a + s[:, None] * (b - a) + t[:, None] * (c - a)).astype(int) % F.MASK_SIZE
+        touched[at[:, 1], at[:, 0]] = True
+    ids[touched] = REGION_IDS["hair_top"]
+    covered = F.uv_coverage(obj, F.MASK_SIZE) | touched
     grown = F.grow(ids[..., None], covered, REGION_BLEED)[..., 0]  # copies ids, never blends them
     rgb = np.zeros((F.MASK_SIZE, F.MASK_SIZE, 3), dtype=np.float32)
     rgb[..., 0] = grown * 25 / 255
@@ -681,9 +726,29 @@ def finish(arm, body, pieces, cuts):
         F.write_sidecar(f"{slot}/{pid}.json", fields)
 
 
+def regions_again(arm, body):
+    """The region maps of the catalogue's hair as it is, the pieces left alone (--regions)."""
+    scale = json.load(open(F.CLIPS_JSON))["height_m"] / F.model_height(body)
+    joint = arm.data.bones["Head"].head_local.copy()
+    body_bvh = F.body_bvh(body)
+    for pid in (pid for cuts in CUTS.values() for slot, pid, _ in cuts if slot == "hair"):
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.gltf(filepath=os.path.join(F.PARTS, "hair", pid + ".glb"))
+        obj = max((o for o in set(bpy.data.objects) - before if o.type == "MESH"), key=lambda o: len(o.data.vertices))
+        world = obj.matrix_world.copy()
+        if pid not in SKINNED:  # back from fit_pieces.write_rigid
+            world = Matrix.Translation(joint) @ Matrix.Scale(1 / scale, 4) @ Matrix.Rotation(math.pi / 2, 4, "Z") @ world
+        obj.data.transform(world)
+        obj.data.update()
+        log(f"{pid}: z {min(v.co.z for v in obj.data.vertices):.3f}..{max(v.co.z for v in obj.data.vertices):.3f}")
+        write_regions(obj, pid, body_bvh)
+
+
 def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     arm, body, region = F.load_base()
+    if "--regions" in args:
+        return regions_again(arm, body)
     co = [v.co for v in body.data.vertices]
     allp = np.array([c[:] for c in co if c.z > TARGET_ABOVE])
     head = np.array([c[:] for c, r in zip(co, region) if r == "head"])

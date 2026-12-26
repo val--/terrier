@@ -1728,12 +1728,15 @@ colour (beards and moustache by `beard`, which follows it).
   by its skin (trimmed ICP, then a smooth warp onto his skull), its jagged rim trimmed, and pushed
   off the skin. Hair Tripo painted skin-coloured where it did not see it (the back of the head) is
   kept and greyed. The braids' front braid is cut off and the back one mirrored, and their front
-  drawn down the forehead to the crop's hairline (Tripo's was high, the temples bare).
+  drawn down the forehead to the crop's hairline (Tripo's was high, the temples bare), the near
+  white patch at their temples darkened (`BRIGHTEST`); the crop's lock in the ear is cut off
+  (`EAR_STRAND`). `-- --regions` writes only the region maps again, the pieces left alone.
   - `hair/hair_crop`, `hair_topknot`: rigid on `Head`. `hair/hair_long`, `hair_braids`: skinned
     on `Head`, the neck and the spine (rigid, they went 30 to 35 mm into the upper back in
     `walk`). Each has a region map (see "Head layers"): below the brim line `hair_long`, above it
-    the crown `hair_top`, the back `hair_back`, the rest `hair_sides` (the brim line is hard hat
-    B's, 0.866 m; the fit fails if the helmet's brim moves off it); hair standing more than
+    the crown `hair_top`, the back `hair_back`, the rest `hair_sides` (the brim line is 20 mm
+    over hard hat B's brim, 0.866 m, 10 mm for the topknot: where the hat meets the head, so the
+    cut edge is out of sight; the fit fails if the helmet's brim moves); hair standing more than
     25 mm off the skull above the brim line is `hair_top` too, and so is all of the topknot's
     hair above it (its shaved sides hug the skull: a hat's shell came down through them).
   - `beard/beard_short`, `beard_braided`, `beard_forked`, `moustache/moustache_handlebar`:

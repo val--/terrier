@@ -86,6 +86,10 @@ func _ready() -> void:
 	_scroll.add_child(_rows)
 
 
+## Metres from the camera his shadows are drawn to: past him, at his farthest (Portrait.MOVES `far`).
+const SHADOWS_TO := 9.0
+
+
 ## A small world of his own: the game's sky and sun, him, and a camera at his chest.
 func _picture() -> Control:
 	var frame := SubViewportContainer.new()
@@ -104,10 +108,16 @@ func _picture() -> Control:
 	sky.environment.background_mode = Environment.BG_COLOR
 	sky.environment.background_color = Color(0.36, 0.45, 0.52)
 	sky.environment.fog_enabled = false
+	sky.environment.ambient_light_sky_contribution = 0.25  # the sky's blue greys dark skin in shade
+	sky.environment.ambient_light_energy = 0.8
 	_view.add_child(sky)
 	var sun: DirectionalLight3D = preload("res://sun.tscn").instantiate()
 	sun.rotation_degrees = Vector3(-38, 30, 0)
-	sun.directional_shadow_max_distance = 14.0  # over the game's range it speckles his neck
+	# One close, soft shadow, not the game's: a hard hat's on a dark temple read as ragged black hair.
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = SHADOWS_TO
+	sun.shadow_blur = 2.5
+	sun.shadow_opacity = 0.7
 	_view.add_child(sun)
 	_camera = Camera3D.new()
 	_camera.fov = 26.0
