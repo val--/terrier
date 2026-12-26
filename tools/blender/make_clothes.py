@@ -292,42 +292,60 @@ def shoes(body):
     return shod(body, "shoes", 0.086, 0.074)
 
 
-def gloves(body, flare=0.012):
+def tucked_gloves(body):
+    """Leather gloves without a cuff, for a thick sleeve over them: a flared one goes in and out of it."""
     halves = []
     for side in (1, -1):
         bm = body.skin(("hands", "forearms"), [((0, side * 0.335, 0), (0, -side, 0))])
         largest(bm)
         garment(body, bm, 0.005, passes=3)
-        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, side * 0.362, 0),
-                               plane_no=(0, 1, 0))
-        bm.normal_update()
-        for v in bm.verts:
-            near = (0.362 - abs(v.co.y)) / 0.027
-            if near > 0:  # the cuff flares
-                v.co += Vector((v.normal.x, 0, v.normal.z)) * flare * min(near, 1.0)
-        halves.append(finish_mesh("glove", bm, lambda c: "cuff" if flare and abs(c.y) < 0.362 else "leather", 0.003))
+        halves.append(finish_mesh("glove", bm, lambda c: "leather", 0.003))
     return join("gloves", halves)
 
 
-def tucked_gloves(body):
-    """Without a cuff, for a thick sleeve over them: a flared one goes in and out of it."""
-    return gloves(body, flare=0.0)
+def cuffs(body, mat, y, grow, thick, lumps=0.0, wide=1.0):
+    """A ring round each wrist, `y` out from the middle, following its outline `grow` off the skin,
+    `thick` (`wide` times that along the arm); it moves with the arm above the wrist (`hold_as_one`)."""
+    out = []
+    n, m = 28, 8
+    for side in (1, -1):
+        cut = body.skin(("hands", "forearms"), [((0, side * (y - 0.008), 0), (0, -side, 0)),
+                                                ((0, side * (y + 0.008), 0), (0, side, 0))])
+        largest(cut)
+        c = sum((v.co for v in cut.verts), Vector()) / len(cut.verts)
+        c.y = side * y
+        cut.free()
+        ways = [Vector((math.cos(math.tau * i / n), 0, math.sin(math.tau * i / n))) for i in range(n)]
+        far = []
+        for d in ways:
+            hit = body.bvh.ray_cast(c, d, 0.12)[0]
+            far.append((hit - c).length if hit else None)
+        known = [r for r in far if r is not None]
+        far = [r if r is not None else sum(known) / len(known) for r in far]
+        for _ in range(3):
+            far = [(far[i - 1] + 2 * far[i] + far[(i + 1) % n]) / 4 for i in range(n)]
+        bm = bmesh.new()
+        pts = []
+        for i, d in enumerate(ways):
+            r = thick * (1.0 + lumps * math.sin(i * 2.4))
+            pts.append([bm.verts.new(c + d * (far[i] + grow + r * math.cos(math.tau * k / m))
+                                     + Vector((0, r * wide * math.sin(math.tau * k / m), 0))) for k in range(m)])
+        for i in range(n):
+            for k in range(m):
+                bm.faces.new((pts[i][k], pts[i][(k + 1) % m], pts[(i + 1) % n][(k + 1) % m], pts[(i + 1) % n][k]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        out.append(finish_mesh("cuff", bm, lambda p: mat, 0.0))
+    return join("cuffs", out)
 
 
 def fur_cuffs(body):
-    """A fur ring round the end of each of the coat's sleeves, over the glove (`hold_as_one`)."""
-    out = []
-    for side in (1, -1):
-        bm = body.skin(("hands", "forearms"), [((0, side * 0.337, 0), (0, -side, 0)), ((0, side * 0.353, 0), (0, side, 0))])
-        largest(bm)
-        xs, zs = [v.co.x for v in bm.verts], [v.co.z for v in bm.verts]
-        bm.free()
-        ring = torus("fur_cuff", "fur", (0, 0, 0), (max(xs) - min(xs)) / 2 - 0.004, (max(zs) - min(zs)) / 2 - 0.004, 0.024,
-                     lumps=0.08)
-        ring.data.transform(Matrix.Translation(((max(xs) + min(xs)) / 2, side * 0.345, (max(zs) + min(zs)) / 2))
-                            @ Matrix.Rotation(math.radians(90), 4, "X"))
-        out.append(ring)
-    return join("fur_cuffs", out)
+    """A fur ring round the end of each of the coat's sleeves, over the glove."""
+    return cuffs(body, "fur", 0.345, 0.008, 0.020, lumps=0.08)
+
+
+def shirt_cuffs(body):
+    """The turned-up end of a shirt's sleeves."""
+    return cuffs(body, "shirt", 0.340, 0.006, 0.009, wide=1.6)
 
 
 def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, seams=()):
@@ -513,8 +531,8 @@ def box(name, mat, at, size, bevel):
 
 # An outfit is one piece from the neck to the feet: id -> (name, its parts, the skin under it).
 OUTFITS = {
-    "miner": ("Miner's outfit", (trousers, boots, gloves, shirt, vest, belt),
-              ["torso", "upper_arms", "hands", "hips", "thighs", "shins", "feet"]),
+    "miner": ("Miner's outfit", (trousers, boots, shirt, shirt_cuffs, vest, belt),
+              ["torso", "upper_arms", "hips", "thighs", "shins", "feet"]),
     "craftsman": ("Craftsman's outfit", (trousers, boots, tshirt, braces, tool_belt),
                   ["torso", "hips", "thighs", "shins", "feet"]),
     "winter": ("Fur-lined coat", (trousers, boots, tucked_gloves, coat, fur_cuffs),
@@ -535,7 +553,7 @@ def outfit(body, obj, arm, parts):
         o = make(body)
         F.skin_to(o, obj, arm, smooth_below=0.40 if make in SWAY else None)
         hold_on_trunk(o)
-        if make is fur_cuffs:
+        if make in (fur_cuffs, shirt_cuffs):
             hold_as_one(o)
         made.append(o)
     return join("outfit", made)
