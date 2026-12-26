@@ -48,7 +48,7 @@ const BLOCKED_TIME := 4.0
 ## The help: the main keys, and {H} for all of them (help_full). {tool_keys} comes from the tools
 ## (_update_help).
 const HELP := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {Q} / {E}: rotate   {C}: angle   {L}: level cut on / off   Tab: ASCII map   {H}: all keys"
-const HELP_ALL := "Left click: use the tool   0: view only   {tool_keys}: tool   {R}: turn ramp   {Q} / {E}: rotate   {C}: angle   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   {V} or click him in the whole world: his looks   Space: pause\n{L}: level cut on / off   {X}: low / full walls   PgUp / PgDn or {T} / {G}: level up / down   F3: performance   F4: camera shake   F8: ghost terrain   Tab: ASCII map\nMini-map: click to go there, wheel to zoom it   F6: lively / plain   F7: scanlines   {K}: legend   {H}: fewer keys"
+const HELP_ALL := "Left click: use the tool   0: view only   {tool_keys}: tool   {R}: turn ramp   {Q} / {E}: rotate   {C}: angle   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   {V} or click him in the whole world: his looks ({N}: what he does)   Space: pause\n{L}: level cut on / off   {X}: low / full walls   PgUp / PgDn or {T} / {G}: level up / down   F3: performance   F4: camera shake   F8: ghost terrain   Tab: ASCII map\nMini-map: click to go there, wheel to zoom it   F6: lively / plain   F7: scanlines   {K}: legend   {H}: fewer keys"
 ## The same on the map.
 const HELP_MAP := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {K}: legend   Tab: 3D view   {H}: all keys"
 const HELP_MAP_ALL := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Space: pause\nPgUp / PgDn or {T} / {G}: level up / down   F3: performance   F6: lively / plain   F7: scanlines   {K}: legend\nTab: 3D view   {H}: fewer keys"
@@ -678,6 +678,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					wardrobe.close()
 				else:
 					open_wardrobe(rig.follow.index if rig.follow != null else 0)
+			KEY_N when wardrobe.visible:  # held, it goes on
+				wardrobe.next_move(-1 if event.shift_pressed else 1)
 			KEY_ESCAPE when wardrobe.visible:
 				wardrobe.close()
 			KEY_X when not event.echo and not view_2d:
@@ -922,7 +924,8 @@ func _build_new_game() -> void:
 
 func _build_wardrobe() -> void:
 	wardrobe = Wardrobe.new(func(i: int) -> String: return sim.dwarf_needs(i).name,
-		func(i: int) -> Dictionary: return DwarfLooks.roll(sim.seed, i))
+		func(i: int) -> Dictionary: return DwarfLooks.roll(sim.seed, i),
+		{"stone": _shape_for(_pebbles, 0), "log": _shape_for(_logs, 0), "ration": _loaf})
 	wardrobe.changed.connect(func(i: int, look: Dictionary):
 		dwarves[i].dress(look)
 		if not looks.change(sim.seed, i, look):
@@ -1049,7 +1052,7 @@ func _apply_view() -> void:
 
 func _update_help() -> void:
 	var labels := {"tool_keys": ToolBar.key_range(_tools.size())}
-	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_K, KEY_H, KEY_C, KEY_X, KEY_V]:
+	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_K, KEY_H, KEY_C, KEY_X, KEY_V, KEY_N]:
 		labels[OS.get_keycode_string(key)] = _key_label(key)
 	var text := HELP_ALL if help_full else HELP
 	if view_2d:

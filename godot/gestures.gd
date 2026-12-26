@@ -2,10 +2,9 @@ extends SkeletonModifier3D
 ## What a dwarf's body says over whatever clip plays (README "Gestures"): arms that go with his
 ## words when he chats and a head that nods when he listens, the bent back and the yawn of a tired
 ## one, an open hand waved at the one he meets, and, with nothing to do, his weight on one leg or the
-## other, a hand in his beard, a stretch, his eyes on who goes by. Made of a few poses, not clips: each hand has a point to reach
+## other, a hand in his beard, a stretch, his eyes on who goes by; and how he holds what he carries. Made of a few poses, not clips: each hand has a point to reach
 ## (a two-bone solve from the shoulder) and the back and head a bend, all eased, so any of them
-## goes over standing or walking and one passes into the next. Runs after the carry pose and before
-## the feet (dwarf_view.gd), which tells it what he does; the face follows (creator/face_layer.gd).
+## goes over standing or walking and one passes into the next. Runs before the feet (dwarf_view.gd), which tells it what he does; the face follows (creator/face_layer.gd).
 ## It moves with game time (`advance`): a pause holds it.
 
 ## What he does, as `mood` takes it.
@@ -18,13 +17,62 @@ enum Mood { NONE, SPEAK, LISTEN, TIRED, EAT, REST }
 const REST_HAND := Vector3(0.20, -0.13, 0.11)
 const POSES := {
 	"open": Vector3(0.24, 0.02, 0.23), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.32, 0.08, 0.10),
-	"raise": Vector3(0.17, 0.20, 0.27), "belly": Vector3(0.25, -0.11, 0.05), "hip": Vector3(0.03, -0.14, 0.23),
-	"brow": Vector3(0.17, 0.33, 0.07), "yawn": Vector3(0.235, 0.17, 0.02),
-	"wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.235, 0.09, 0.03), "stretch": Vector3(0.0, 0.24, 0.36),
+	"raise": Vector3(0.17, 0.20, 0.27), "belly": Vector3(0.215, -0.13, 0.075), "hip": Vector3(-0.005, -0.145, 0.235),
+	"eye": Vector3(0.227, 0.144, 0.112), "yawn": Vector3(0.285, 0.074, 0.052),
+	"wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.257, 0.019, 0.06), "stretch": Vector3(0.0, 0.24, 0.36),
+	"hug": Vector3(0.187, -0.136, 0.12), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.057, 0.064, 0.372),
 }
+## These go with his head, not his chest: they touch his face.
+const ON_HEAD := ["eye", "yawn", "beard"]
+## What he carries: held in both arms against his belly, or on his right shoulder (`on_shoulder`; a log
+## always), that hand on it: [right, left] poses, where its middle is (from the chest, as POSES) and how
+## much its fore end is raised (degrees).
+const CARRIES := {
+	"stone": [["hug", "hug"], Vector3(0.283, -0.062, 0.0), 0.0],
+	"ration": [["hug", "hug"], Vector3(0.247, -0.080, 0.0), 0.0],
+	"log": [["log", ""], Vector3(0.077, 0.144, 0.267), -4.0],
+}
+## Climbing, on his shoulder, the log farther back, clear of the ladder.
+const SHOULDERED := {
+	"stone": [["shoulder", ""], Vector3(0.007, 0.189, 0.30), 0.0],
+	"ration": [["shoulder", ""], Vector3(0.007, 0.189, 0.30), 0.0],
+	"log": [["log", ""], Vector3(-0.045, 0.144, 0.267), -4.0],
+}
+## The bones the items hang on (dwarf_view.gd `hold_on`), put there by `_place_item`.
+const ITEM_BONES := {"stone": "Carry_Stone", "ration": "Carry_Stone", "log": "Carry_Log"}
 ## Which way his (right) elbow goes: out, down and back; wider where his arm would sink into his chest.
 const ELBOW := Vector3(-0.3, -0.8, 0.75)
 const ELBOWS := {"belly": Vector3(-0.1, -0.35, 1.0), "beard": Vector3(0.0, -0.6, 1.0)}
+## How the (right) hand is held there: where its fingers point, where its palm looks, and how far its fingers
+## and its index curl (0 flat, 1 a fist).
+const HANDS := {
+	"open": [Vector3(0.9, 0.15, 0.3), Vector3(0.1, 0.8, -0.6), 0.25, 0.2],
+	"wide": [Vector3(0.6, 0.2, 0.8), Vector3(0.2, 0.95, -0.2), 0.2, 0.15],
+	"point": [Vector3(1.0, 0.1, 0.0), Vector3(0.0, -0.5, -0.85), 0.9, 0.05],
+	"raise": [Vector3(0.35, 1.0, 0.1), Vector3(1.0, -0.3, -0.35), 0.2, 0.1],
+	"belly": [Vector3(0.3, -0.15, -1.0), Vector3(-1.0, 0.0, -0.3), 0.3, 0.3],
+	"hip": [Vector3(0.75, -0.6, -0.25), Vector3(-0.2, -0.2, -1.0), 0.45, 0.4],
+	"beard": [Vector3(0.1, 0.35, -0.9), Vector3(-1.0, 0.0, -0.1), 0.45, 0.35],
+	"eye": [Vector3(-0.2, 1.0, -0.35), Vector3(-0.8, -0.1, -0.5), 0.9, 0.85],
+	"hug": [Vector3(0.9, -0.15, -0.5), Vector3(0.1, 0.9, -0.45), 0.2, 0.15],
+	"log": [Vector3(0.45, 0.7, -0.35), Vector3(-0.1, 0.35, -0.9), 0.35, 0.3],
+	"shoulder": [Vector3(0.1, 0.8, -0.5), Vector3(0.0, 0.5, -0.85), 0.2, 0.2],
+	"yawn": [Vector3(0.0, 0.5, -0.85), Vector3(-1.0, 0.0, 0.0), 0.25, 0.25],
+	"wave": [Vector3(0.0, 1.0, 0.0), Vector3(1.0, 0.0, 0.0), 0.0, 0.0],
+	"stretch": [Vector3(0.0, 1.0, 0.3), Vector3(1.0, 0.0, 0.0), 0.9, 0.9],
+}
+## A whole curl turns each joint of a finger, and of the thumb, by this (degrees).
+const CURL := 75.0
+const CURL_THUMB := 28.0
+## One hand rests on the other: the left goes this much ahead and down of its mirrored point.
+const OVER := {"belly": Vector3(0.028, -0.012, 0.0)}
+## The walk plays several times faster than made (`pace`: over 3 at an amble), and his short arms would
+## whirl: past SWING_PACE they swing as much less, down to SWING_LEAST of the clip's swing, and from an
+## amble to a hurry (BRISK) his elbows bend (degrees).
+const SWING_PACE := 1.3
+const SWING_LEAST := 0.2
+const BRISK := [3.0, 5.0]
+const BRISK_ELBOW := 38.0
 ## What a speaker does with his hands: [right, left] ("" hangs).
 const WORDS := [["open", "open"], ["point", "hip"], ["wide", "wide"], ["raise", ""], ["open", ""], ["", "raise"],
 	["hip", "point"], ["raise", "open"]]
@@ -55,8 +103,9 @@ const DRAG_SINK := 0.014
 const DRAG_SWAY := 0.016
 const DRAG_ROLL := 5.0
 ## Under a load of 1 on his right shoulder: bent ahead, his head up again, leaning away from it (degrees),
-## his hips under it and low on bent knees (model units).
-const LOAD_BEND := 17.0
+## his hips under it and low on bent knees (model units). In his arms: leaning back from it.
+const LOAD_BEND := 9.0
+const LOAD_BACK := -6.0
 const LOAD_TILT := 10.0
 const LOAD_SHIFT := 0.022
 const LOAD_SINK := 0.026
@@ -67,7 +116,7 @@ const ARMS := [["R_Upperarm", "R_Forearm", "R_Hand"], ["L_Upperarm", "L_Forearm"
 ## Approach rates, per second.
 const HAND_EASE := 7.0
 const BODY_EASE := 3.0
-## Seconds between a tired dwarf's yawns or wipes of the brow, and how long one lasts.
+## Seconds between a tired dwarf's yawns or rubs of an eye, and how long one lasts.
 const WEARY_EVERY := [5.0, 10.0]
 const WEARY_LASTS := 1.9
 ## A wave: how long, how far the hand rocks to each side (degrees) and how fast (radians per second).
@@ -77,11 +126,16 @@ const WAVE_RATE := 13.0
 const FINGERS := ["Thumb", "Index", "Mid", "Ring", "Pinky"]
 
 var mood := Mood.NONE
-## His hands are full: only his back and head move.
-var hands_full := false
-## What weighs on his right shoulder: 0 nothing, 1 a stone. And whether he walks (dwarf_view.gd).
+## What he carries, of CARRIES ("": nothing), and whether on his shoulder: he needs the other hand to climb.
+var carries := ""
+var on_shoulder := false
+## His beard is so big (dwarf_looks.gd BUSHY) that a hand at his mouth or chin would be lost in it.
+var bushy := false
+## How much it weighs on him: 0 nothing, 1 a stone. And whether he walks (dwarf_view.gd).
 var load := 0.0
 var walking := false
+## How many times faster than made the walk plays (dwarf_view.gd).
+var pace := 1.0
 ## Set by dwarf_view.gd: his face, or null.
 var face: Node
 ## The point he looks at, in the world (dwarf_view.gd: the one he talks with, or who goes by); INF: none.
@@ -93,9 +147,20 @@ var _left := 0.0  # seconds of the present gesture
 var _pose := ["", ""]
 var _weary := ""  # the tired gesture under way
 var _wave := 0.0  # seconds of wave left
-var _open := 0.0  # how open and upright his right hand is, for a wave
+var _rock := 0.0  # how much his right hand rocks, for a wave
+var _grip := [Quaternion.IDENTITY, Quaternion.IDENTITY]  # each hand's way (HANDS), eased, as for the right
+var _curl := [Vector2.ZERO, Vector2.ZERO]  # and its fingers' curl, its index's
+var _brisk := 0.0
+var _calm := 0.0  # how much of the swing is taken off
+var _delta := 0.0
+var _swing := {}  # arm bone -> its mean turn over the last strides
 var _hand := [REST_HAND, REST_HAND]  # eased points, each arm
 var _elbow := [ELBOW, ELBOW]
+var _with_head := [0.0, 0.0]  # how much its point goes with his head (ON_HEAD)
+var _item := Vector3.ZERO  # where what he carries is, eased, and how much it is raised ahead
+var _item_up := 0.0
+var _shown := ""  # what he carried last
+var _aside := 0.0  # 1: his load is on his shoulder, 0: in his arms
 var _hold := [0.0, 0.0]  # how much each arm leaves the clip
 var _bend := Vector2.ZERO  # degrees ahead: back, head
 var _turn := 0.0  # degrees: the head's tilt
@@ -116,9 +181,9 @@ var _arms := []
 var _chest := -1
 var _back := []
 var _head := -1
-var _fingers := []  # the right hand's
-var _twists := []  # its forearm's twist bones
-var _knuckles := []  # its middle finger's root, index's, little finger's
+var _fingers := [[], []]  # each hand's, three joints per finger, FINGERS' order
+var _twists := []  # each forearm's twist bones
+var _knuckles := []  # each hand's middle finger's root, index's, little finger's
 
 
 func _init(who: int) -> void:
@@ -137,11 +202,13 @@ func _ready() -> void:
 	_hip = skel.find_bone("Hip")
 	_neck = skel.find_bone("NeckTwist01")
 	_eyeballs = [skel.find_bone("R_Eyeball"), skel.find_bone("L_Eyeball")].filter(func(b): return b >= 0)
-	for finger in FINGERS:
-		for k in ["1", "2", "3"]:
-			_fingers.append(skel.find_bone("R_" + finger + k))
-	_twists = [skel.find_bone("R_ForearmTwist01"), skel.find_bone("R_ForearmTwist02")]
-	_knuckles = [skel.find_bone("R_Mid1"), skel.find_bone("R_Index1"), skel.find_bone("R_Pinky1")]
+	for i in 2:
+		var side: String = ["R_", "L_"][i]
+		for finger in FINGERS:
+			for k in ["1", "2", "3"]:
+				_fingers[i].append(skel.find_bone(side + finger + k))
+		_twists.append(["ForearmTwist01", "ForearmTwist02"].map(func(b): return skel.find_bone(side + b)))
+		_knuckles.append(["Mid1", "Index1", "Pinky1"].map(func(b): return skel.find_bone(side + b)))
 
 
 ## `what`: a Mood, from now on.
@@ -160,6 +227,15 @@ func set_mood(what: Mood) -> void:
 		face.expression = "happy" if what in [Mood.SPEAK, Mood.LISTEN] else "sad" if what == Mood.TIRED else "neutral"
 
 
+## At once as he would be in a while: he was not shown before.
+func settle() -> void:
+	var left := _left
+	for k in 20:
+		_left = 1.0
+		advance(0.1)
+	_left = left
+
+
 ## Waves his right hand, open, over what he does; not with his hands full.
 func wave() -> void:
 	_wave = WAVE_LASTS
@@ -168,6 +244,12 @@ func wave() -> void:
 ## `delta` game seconds on.
 func advance(delta: float) -> void:
 	_t += delta
+	_delta = delta
+	var strides := walking and carries.is_empty()
+	var brisk := smoothstep(BRISK[0], BRISK[1], pace) if strides else 0.0
+	_brisk = lerpf(_brisk, brisk, 1.0 - exp(-BODY_EASE * delta))
+	var calm := 1.0 - clampf(SWING_PACE / maxf(pace, 0.01), SWING_LEAST, 1.0) if strides else 0.0
+	_calm = lerpf(_calm, calm, 1.0 - exp(-HAND_EASE * delta))
 	_left -= delta
 	if _left <= 0.0:
 		_next()
@@ -190,31 +272,54 @@ func advance(delta: float) -> void:
 		Mood.REST:
 			if _pose[0] == "stretch":
 				bend = Vector2(-9.0, -10.0)
-	bend += Vector2(LOAD_BEND, -0.6 * LOAD_BEND) * load
+	var held: Array = [] if carries.is_empty() else SHOULDERED[carries] if on_shoulder else CARRIES[carries]
+	if not held.is_empty():
+		points = held[0]
+		var shoulders: bool = held[0][1] == ""
+		var shift := 1.0 if _shown != carries else 1.0 - exp(-HAND_EASE * delta)
+		_item = _item.lerp(held[1], shift)
+		_item_up = lerpf(_item_up, held[2], shift)
+		_aside = lerpf(_aside, float(shoulders), shift)
+		var over := LOAD_BEND if shoulders else LOAD_BACK
+		bend += Vector2(over, -0.6 * over) * load
+	elif bushy and points[0] in ["yawn", "beard"]:
+		points = ["", points[1]]
+	_shown = carries
 	_laden = lerpf(_laden, load, 1.0 - exp(-BODY_EASE * delta))
 	_drag = lerpf(_drag, float(walking and mood == Mood.TIRED), 1.0 - exp(-BODY_EASE * delta))
 	_stand(delta)
 	_look_about(delta)
 	_wave = maxf(_wave - delta, 0.0)
-	var waves := _wave > 0.0 and not hands_full
+	var waves := _wave > 0.0 and carries.is_empty()
 	if waves:
 		points = ["wave", points[1]]
-	_open = move_toward(_open, float(waves), delta * 4.0)
+	_rock = move_toward(_rock, float(waves), delta * 4.0)
 	var ease := 1.0 - exp(-BODY_EASE * delta)
 	_bend = _bend.lerp(bend, ease)
 	_turn = lerpf(_turn, tilt, ease)
 	for i in 2:
-		var name: String = points[i] if not hands_full else ""
+		var name: String = points[i]
 		var on := 0.0 if name.is_empty() else 1.0
 		_hold[i] = move_toward(_hold[i], on, delta * 3.2)
 		if name.is_empty():
 			continue
 		var to: Vector3 = POSES[name]
-		if mood == Mood.SPEAK and name not in ["hip", "wave"]:  # the hands beat with the words
+		if mood == Mood.SPEAK and carries.is_empty() and name not in ["hip", "wave"]:  # the hands beat with the words
 			to += Vector3(0.012 * sin(_t * 7.0 + i), 0.028 * sin(_t * 5.3 + 1.7 * i), 0.012 * sin(_t * 3.1 + i))
 		elif name == "beard":  # strokes it
 			to.y += 0.022 * sin(_t * 3.6)
+		elif name == "eye":  # rubs it
+			to += Vector3(0.0, 0.006 * sin(_t * 9.0), 0.008 * cos(_t * 9.0))
 		_elbow[i] = _elbow[i].lerp(ELBOWS.get(name, ELBOW), 1.0 - exp(-HAND_EASE * delta))
+		if i == 1:
+			to += OVER.get(name, Vector3.ZERO)
+		var hand: Array = HANDS[name]
+		var way := Basis(_frame(hand[0], (hand[0] as Vector3).cross(hand[1]))).get_rotation_quaternion()
+		# A hand that comes from hanging takes its way at once: `_hold` eases it in.
+		var turn := 1.0 if _hold[i] < 0.1 else 1.0 - exp(-HAND_EASE * delta)
+		_grip[i] = (_grip[i] as Quaternion).slerp(way, turn).normalized()
+		_curl[i] = _curl[i].lerp(Vector2(hand[2], hand[3]), turn)
+		_with_head[i] = lerpf(_with_head[i], float(name in ON_HEAD), turn)
 		_hand[i] = _hand[i].lerp(to, 1.0 - exp(-HAND_EASE * delta))
 
 
@@ -259,7 +364,7 @@ func _next() -> void:
 			_pose = HEARD[_rng.randi() % HEARD.size()]
 			_left = _rng.randf_range(3.0, 6.0)
 		Mood.TIRED:
-			_weary = ["yawn", "brow"][_rng.randi() % 2] if _weary.is_empty() else ""
+			_weary = ["yawn", "eye"][_rng.randi() % 2] if _weary.is_empty() else ""
 			_pose = [_weary, ""]
 			_left = WEARY_LASTS if not _weary.is_empty() else _rng.randf_range(WEARY_EVERY[0], WEARY_EVERY[1])
 			if face != null:
@@ -277,6 +382,7 @@ func _process_modification() -> void:
 	var skel := get_skeleton()
 	if skel == null or _head < 0:
 		return
+	_calm_arms(skel)
 	if absf(_stance) > 0.01:
 		_shift_weight(skel)
 	if maxf(_laden, _drag) > 0.01:
@@ -296,11 +402,32 @@ func _process_modification() -> void:
 			_lean(skel, eye, Vector3.UP, -_eyes.x)
 			_lean(skel, eye, Vector3(0, 0, 1).rotated(Vector3.UP, deg_to_rad(-_look.x)), _eyes.y)
 	var chest := skel.get_bone_global_pose(_chest) * skel.get_bone_global_rest(_chest).affine_inverse()
+	var head := skel.get_bone_global_pose(_head) * skel.get_bone_global_rest(_head).affine_inverse()
 	for i in 2:
 		if _hold[i] > 0.0:
-			_reach(skel, i, chest)
-	if _open > 0.0:
-		_show_palm(skel)
+			_reach(skel, i, chest, head)
+			_hold_hand(skel, i)
+	if not carries.is_empty():
+		_place_item(skel, chest)
+
+
+## What he carries goes with his chest, level.
+func _place_item(skel: Skeleton3D, chest: Transform3D) -> void:
+	var at := chest * (skel.get_bone_global_rest(_chest).origin + _item)
+	var raised := Basis(Vector3(0, 0, 1), deg_to_rad(_item_up))
+	skel.set_bone_global_pose(skel.find_bone(ITEM_BONES[carries]), Transform3D(raised, at))
+
+
+## Walking fast, his arms swing about their mean by less than the clip has them, elbows bent.
+func _calm_arms(skel: Skeleton3D) -> void:
+	for arm in _arms:
+		for bone in [arm[0], arm[1]]:
+			var turn := skel.get_bone_pose_rotation(bone)
+			_swing[bone] = (_swing.get(bone, turn) as Quaternion).slerp(turn, 1.0 - exp(-0.6 * _delta)).normalized()
+			if _calm > 0.01:
+				skel.set_bone_pose_rotation(bone, turn.slerp(_swing[bone], _calm))
+		if _brisk > 0.01:
+			_lean(skel, arm[1], Vector3(0, 0, 1), BRISK_ELBOW * _brisk)
 
 
 ## His hips over one leg, the free side lower, the chest back over them; his feet stay where they are.
@@ -328,9 +455,9 @@ func _tread(skel: Skeleton3D) -> void:
 		up[i] = maxf(feet[i].origin.y - skel.get_bone_global_rest(_legs[i][2]).origin.y, 0.0)
 	var over := clampf((up[1] - up[0]) / STEP_HEIGHT, -1.0, 1.0) * _drag  # 1: all on the right foot
 	var hip := skel.get_bone_global_pose(_hip)
-	hip.origin += Vector3(0.0, -DRAG_SINK * _drag - LOAD_SINK * _laden, DRAG_SWAY * over + LOAD_SHIFT * _laden)
+	hip.origin += Vector3(0.0, -DRAG_SINK * _drag - LOAD_SINK * _laden, DRAG_SWAY * over + LOAD_SHIFT * _laden * _aside)
 	skel.set_bone_global_pose(_hip, hip)
-	var roll := DRAG_ROLL * over - LOAD_TILT * _laden
+	var roll := DRAG_ROLL * over - LOAD_TILT * _laden * _aside
 	_lean(skel, _chest, Vector3(1, 0, 0), roll)
 	_lean(skel, _head, Vector3(1, 0, 0), -0.7 * roll)
 	for i in 2:
@@ -344,26 +471,34 @@ func _tread(skel: Skeleton3D) -> void:
 		skel.set_bone_global_pose(_legs[i][2], foot)
 
 
-## Turns the right hand upright, palm ahead, thumb towards his head, rocking, its fingers open: `_open`
-## of the way. The forearm's twist bones take their share, as in the clips (build_dwarf.spread_twist).
-func _show_palm(skel: Skeleton3D) -> void:
-	var on := smoothstep(0.0, 1.0, _open)
-	var hand: int = _arms[0][2]
+## Turns hand `i` as its gesture holds it (HANDS), its fingers curled as much, `_hold` of the way; rocking
+## when it waves. The forearm's twist bones take their share, as in the clips (build_dwarf.spread_twist).
+func _hold_hand(skel: Skeleton3D, i: int) -> void:
+	var on := smoothstep(0.0, 1.0, _hold[i])
+	var hand: int = _arms[i][2]
 	var rest := skel.get_bone_global_rest(hand)
 	var at := func(bone: int) -> Vector3: return skel.get_bone_global_rest(bone).origin
-	var from := _frame(at.call(_knuckles[0]) - rest.origin, at.call(_knuckles[1]) - at.call(_knuckles[2]))
-	var up := Vector3.UP.rotated(Vector3(1, 0, 0), deg_to_rad(8.0 + WAVE_ROCK * sin(_t * WAVE_RATE)))
-	var to := _frame(up, Vector3(0, 0, -1)) * from.transposed() * rest.basis
+	var across: Vector3 = at.call(_knuckles[i][1]) - at.call(_knuckles[i][2])  # to the thumb's side
+	var from := _frame(at.call(_knuckles[i][0]) - rest.origin, across)
+	var way := Basis(_grip[i])
+	if i == 0 and _rock > 0.0:
+		way = Basis(Vector3(1, 0, 0), deg_to_rad((8.0 + WAVE_ROCK * sin(_t * WAVE_RATE)) * _rock)) * way
+	var mirror := Vector3(1, 1, 1 if i == 0 else -1)
+	var to := _frame(way.y * mirror, way.x * mirror) * from.transposed() * rest.basis
 	var pose := skel.get_bone_global_pose(hand)
 	pose.basis = Basis(pose.basis.get_rotation_quaternion().slerp(to.get_rotation_quaternion(), on))
 	skel.set_bone_global_pose(hand, pose)
-	for bone in _fingers:
-		var flat := skel.get_bone_rest(bone).basis.get_rotation_quaternion()
-		skel.set_bone_pose_rotation(bone, skel.get_bone_pose_rotation(bone).slerp(flat, on))
-	var along: Vector3 = (rest.origin - at.call(_arms[0][1])).normalized()
+	for k in _fingers[i].size():
+		var bone: int = _fingers[i][k]
+		var curl: float = _curl[i].y if k / 3 == 1 else _curl[i].x
+		var angle := deg_to_rad(CURL_THUMB if k < 3 else CURL) * curl * mirror.z
+		var own := (skel.get_bone_global_rest(bone).basis.inverse() * across).normalized()
+		var bent := skel.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(own, angle)
+		skel.set_bone_pose_rotation(bone, skel.get_bone_pose_rotation(bone).slerp(bent, on))
+	var along: Vector3 = (rest.origin - at.call(_arms[i][1])).normalized()
 	var q := skel.get_bone_rest(hand).basis.get_rotation_quaternion().inverse() * skel.get_bone_pose_rotation(hand)
 	var turn := wrapf(2.0 * atan2(Vector3(q.x, q.y, q.z).dot(rest.basis.inverse() * along), q.w), -PI, PI)
-	for bone in _twists:
+	for bone in _twists[i]:
 		var own := (skel.get_bone_global_rest(bone).basis.inverse() * along).normalized()
 		skel.set_bone_pose_rotation(bone, skel.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(own, turn / 3.0))
 
@@ -383,14 +518,15 @@ func _lean(skel: Skeleton3D, bone: int, axis: Vector3, degrees: float) -> void:
 
 
 ## Brings hand `i` to its point, `_hold` of the way: the elbow out and down.
-func _reach(skel: Skeleton3D, i: int, chest: Transform3D) -> void:
+func _reach(skel: Skeleton3D, i: int, chest: Transform3D, head: Transform3D) -> void:
 	var side := 1.0 if i == 0 else -1.0
 	var ids: Array = _arms[i]
 	var shoulder := skel.get_bone_global_pose(ids[0]).origin
 	var elbow := skel.get_bone_global_pose(ids[1]).origin
 	var hand := skel.get_bone_global_pose(ids[2]).origin
 	var point: Vector3 = _hand[i]
-	var goal := chest * (skel.get_bone_global_rest(_chest).origin + Vector3(point.x, point.y, point.z * side))
+	var at := skel.get_bone_global_rest(_chest).origin + Vector3(point.x, point.y, point.z * side)
+	var goal := (chest * at).lerp(head * at, _with_head[i])
 	goal = hand.lerp(goal, smoothstep(0.0, 1.0, _hold[i]))
 	var upper := shoulder.distance_to(elbow)
 	var fore := elbow.distance_to(hand)

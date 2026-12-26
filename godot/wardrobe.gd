@@ -3,7 +3,8 @@ extends PanelContainer
 ## player's eyes. His name (arrows: the next dwarf), a portrait that turns with the mouse, then a
 ## row per part of his face and of his clothes (dwarf_looks.gd FACE, CLOTHES): arrows to go through
 ## the pieces, "none" among them, and a line of colours. Every change is worn at once
-## (`changed`: main.gd dresses him and keeps it). The game goes on meanwhile.
+## (`changed`: main.gd dresses him and keeps it). N, or the arrows under the portrait, has him go
+## through what he does in the game (portrait.gd MOVES). The game goes on meanwhile.
 
 signal changed(index: int, look: Dictionary)
 signal closed
@@ -11,8 +12,7 @@ signal closed
 signal asked(index: int)
 
 const DwarfLooks := preload("res://dwarf_looks.gd")
-const DwarfRig := preload("res://creator/dwarf_rig.gd")
-const Gestures := preload("res://gestures.gd")
+const Portrait := preload("res://portrait.gd")
 const UiKit := preload("res://creator/ui_kit.gd")
 const WIDTH := 404.0
 const PORTRAIT := Vector2i(376, 250)
@@ -29,15 +29,18 @@ var _rows: VBoxContainer
 var _scroll: ScrollContainer
 var _frame: SubViewportContainer
 var _view: SubViewport
-var _rig: DwarfRig
-var _gestures: Gestures
+var _portrait: Portrait
+var _items: Dictionary
+var _move: Label
 var _camera: Camera3D
-var _turn := 0.35
+var _look_at := Vector2(0.62, 1.0)  # Portrait.view, eased
 var _last_usec := 0
 
 
-## `names(index) -> String`; `born(index) -> Dictionary`: the looks he was born with.
-func _init(names: Callable, born: Callable) -> void:
+## `names(index) -> String`; `born(index) -> Dictionary`: the looks he was born with; `items`: what he
+## can carry (Portrait).
+func _init(names: Callable, born: Callable, items: Dictionary) -> void:
+	_items = items
 	_names = names
 	_born = born
 	visible = false
@@ -58,7 +61,15 @@ func _ready() -> void:
 	head.add_child(_title)
 	head.add_child(UiKit.button("▶", func(): _go(1), "The next dwarf"))
 	head.add_child(UiKit.button("✕", close, "Close (Esc)"))
-	column.add_child(_portrait())
+	column.add_child(_picture())
+	var moves := HBoxContainer.new()
+	column.add_child(moves)
+	moves.add_child(UiKit.button("◀", func(): next_move(-1), "What he did before (Shift+N)"))
+	_move = Label.new()
+	_move.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_move.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	moves.add_child(_move)
+	moves.add_child(UiKit.button("N ▶", func(): next_move(1), "The next thing he does (N)"))
 	var ways := HBoxContainer.new()
 	column.add_child(ways)
 	for way in [["Surprise me", func(): _change(DwarfLooks.roll(randi(), randi() % 60)), "New looks at random"],
@@ -76,7 +87,7 @@ func _ready() -> void:
 
 
 ## A small world of his own: the game's sky and sun, him, and a camera at his chest.
-func _portrait() -> Control:
+func _picture() -> Control:
 	var frame := SubViewportContainer.new()
 	frame.custom_minimum_size = PORTRAIT
 	frame.stretch = true
@@ -96,14 +107,15 @@ func _portrait() -> Control:
 	_view.add_child(sky)
 	var sun: DirectionalLight3D = preload("res://sun.tscn").instantiate()
 	sun.rotation_degrees = Vector3(-38, 30, 0)
+	sun.directional_shadow_max_distance = 14.0  # over the game's range it speckles his neck
 	_view.add_child(sun)
 	_camera = Camera3D.new()
 	_camera.fov = 26.0
 	_view.add_child(_camera)
-	_camera.look_at_from_position(Vector3(0, 0.95, 3.0), Vector3(0, 0.62, 0))
+	_aim()
 	frame.gui_input.connect(func(event: InputEvent):
 		if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
-			_turn += event.relative.x * 0.012)
+			_portrait.turn += event.relative.x * 0.012)
 	return frame
 
 
@@ -112,18 +124,16 @@ func open(who: int, count: int, his: Dictionary) -> void:
 	index = who
 	_count = count
 	_title.text = _names.call(who)
-	if _rig == null:
-		_rig = DwarfRig.new()
-		_rig.in_game = true
-		_view.add_child(_rig)
-		_rig.build(DwarfLooks.base())
-		_rig.player.play("idle")
-		_gestures = Gestures.new(0)
-		_rig.skeleton.add_child(_gestures)
+	if _portrait == null:
+		_portrait = Portrait.new(_items)
+		_view.add_child(_portrait)
+	if not visible:
+		next_move(-_portrait.move)  # standing
 	look = his.duplicate(true)
 	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	visible = true
-	_gestures.wave()
+	if _portrait.move == 0:
+		_portrait.gestures.wave()
 	_show()
 
 
@@ -133,6 +143,18 @@ func close() -> void:
 	visible = false
 	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	closed.emit()
+
+
+## `step` further in what he does (Portrait.MOVES).
+func next_move(step: int) -> void:
+	_portrait.play(_portrait.move + step)
+	_move.text = Portrait.MOVES[_portrait.move].name
+
+
+## The camera before the middle of what he does.
+func _aim() -> void:
+	var at := Vector3(0, _look_at.x, 0)
+	_camera.look_at_from_position(at + Vector3(0, 0.33, 3.0) * _look_at.y, at)
 
 
 func _go(step: int) -> void:
@@ -146,7 +168,7 @@ func _change(new_look: Dictionary) -> void:
 
 
 func _show() -> void:
-	DwarfLooks.dress(_rig, look)
+	_portrait.dress(look)
 	for row in _rows.get_children():
 		_rows.remove_child(row)
 		row.queue_free()
@@ -175,7 +197,7 @@ func _show() -> void:
 	wide.tooltip_text = "Slim or stout"
 	wide.value_changed.connect(func(v: float):
 		look.wide = v
-		DwarfLooks.dress(_rig, look)
+		_portrait.dress(look)
 		changed.emit(index, look))
 	_rows.add_child(wide)
 
@@ -248,7 +270,7 @@ func _process(_delta: float) -> void:
 	var now := Time.get_ticks_usec()
 	var real := minf((now - _last_usec) / 1e6, 0.1)
 	_last_usec = now
-	if visible and _rig != null:
-		_rig.rotation.y = _turn
-		_gestures.advance(real)
-		_rig.player.advance(real)
+	if visible and _portrait != null:
+		_portrait.advance(real)
+		_look_at = _look_at.lerp(_portrait.view(), 1.0 - exp(-8.0 * real))
+		_aim()

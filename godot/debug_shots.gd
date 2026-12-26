@@ -11,8 +11,8 @@ extends Node
 ## a refused trap order and the 2D map on the same level (levels.gd, 29). The
 ## scenarios give their orders on the map (kit.order_on_map); tools_3d.gd in the 3D view.
 ## Those scenarios film work with free time off (the dwarf stays where his work left him); last,
-## a new game with 3 dwarves on free time, two of them chatting, close up in 3D face to face and
-## side by side, then on the 2D map (free_time.gd, 30a, 30b, 30); then new games for one stopped
+## a new game with 3 dwarves on free time, two of them chatting, close up in 3D face to
+## face, then on the 2D map (free_time.gd, 30a, 30); then new games for one stopped
 ## dwarf per cell: two dwarves crossing in a one-cell corridor, and 12 dwarves just after the
 ## spawn in 3D and on the 2D map (cells.gd, 31a to 31c); then a new game where one dwarf hurries
 ## and one ambles, stepped at fixed game steps, failing if a planted foot slides at either pace

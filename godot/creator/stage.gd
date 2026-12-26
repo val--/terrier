@@ -52,7 +52,7 @@ var _marker: MeshInstance3D
 ## Where the dwarf stands (for the game camera and the ground ring).
 var dwarf_at := Vector3.ZERO
 ## Block colours and shading: {grass, dirt, rock: {top, side}, side_shade, ramp_low, ramp_high}.
-var _palette: Dictionary = TerrierSim.block_palette()
+static var _palette: Dictionary = TerrierSim.block_palette()
 
 
 func _ready() -> void:
@@ -67,15 +67,15 @@ func _ready() -> void:
 		for z in range(-GROUND, GROUND + 1):
 			ground.append([Vector3i(x, -1, z), "grass", 0])
 			ground.append([Vector3i(x, -2, z), "dirt", 0])
-	add_child(_blocks(ground))
+	add_child(_block_view(ground))
 	# One cell wide, so the side views see the hands and feet at the edge.
 	var row := func(z: int, y: int, kind: String, ramp := 0) -> Array:
 		return [[Vector3i(0, y, z), kind, ramp]]
-	_props["ledge_up"] = _blocks(row.call(1, 0, "grass") + row.call(2, 0, "grass"))
-	_props["ledge_down"] = _blocks(row.call(-1, 0, "grass") + row.call(0, 0, "grass"))
-	_props["ramp_up"] = _blocks(row.call(1, 0, "grass", 1) + row.call(2, 0, "grass") + row.call(3, 0, "grass"))
-	_props["ramp_down"] = _blocks(row.call(-1, 0, "grass") + row.call(0, 0, "grass") + row.call(1, 0, "grass", -1))
-	_props["rock"] = _blocks([[Vector3i(0, 0, 1), "rock", 0]])
+	_props["ledge_up"] = _block_view(row.call(1, 0, "grass") + row.call(2, 0, "grass"))
+	_props["ledge_down"] = _block_view(row.call(-1, 0, "grass") + row.call(0, 0, "grass"))
+	_props["ramp_up"] = _block_view(row.call(1, 0, "grass", 1) + row.call(2, 0, "grass") + row.call(3, 0, "grass"))
+	_props["ramp_down"] = _block_view(row.call(-1, 0, "grass") + row.call(0, 0, "grass") + row.call(1, 0, "grass", -1))
+	_props["rock"] = _block_view([[Vector3i(0, 0, 1), "rock", 0]])
 	for kind in _props:
 		_props[kind].visible = false
 		add_child(_props[kind])
@@ -266,15 +266,15 @@ func _add_marker() -> void:
 ## Faces between two cubes of the list are left out; vertex colours as the game's chunk mesher
 ## (sides a little darker, ramps darker at the low end, light at the high end), minus its ambient
 ## occlusion.
-func _blocks(blocks: Array) -> MeshInstance3D:
+static func blocks(list: Array) -> Mesh:
 	var solid := {}
-	for b in blocks:
+	for b in list:
 		if b[2] == 0:
 			solid[b[0]] = true
 	var side_shade: float = _palette.side_shade
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for b in blocks:
+	for b in list:
 		var c: Vector3i = b[0]
 		var kind: String = b[1]
 		var ramp: int = b[2]
@@ -291,19 +291,28 @@ func _blocks(blocks: Array) -> MeshInstance3D:
 		else:
 			_wedge(st, o, ramp, top * j, side * side_shade * j)
 	st.index()
+	return st.commit()
+
+
+## What they are drawn with: their vertex colours.
+static func block_material() -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
 	mat.roughness = 0.95
+	return mat
+
+
+func _block_view(list: Array) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.material_override = mat
+	mi.mesh = blocks(list)
+	mi.material_override = block_material()
 	return mi
 
 
 ## The unit cube face of a cell at `o` (its low corner) facing `n`, counter-clockwise from
 ## outside.
-func _quad(st: SurfaceTool, o: Vector3, n: Vector3, cols: Array) -> void:
+static func _quad(st: SurfaceTool, o: Vector3, n: Vector3, cols: Array) -> void:
 	var corners: Array
 	match Vector3i(n):
 		Vector3i.UP: corners = [Vector3(0, 1, 0), Vector3(0, 1, 1), Vector3(1, 1, 1), Vector3(1, 1, 0)]
@@ -316,7 +325,7 @@ func _quad(st: SurfaceTool, o: Vector3, n: Vector3, cols: Array) -> void:
 
 ## A wedge in the cell at `o`, rising towards +Z (`dir` 1) or -Z (-1): slope, two triangle
 ## sides, the high end's face. Shaded dark at the low end, light at the high end.
-func _wedge(st: SurfaceTool, o: Vector3, dir: int, top: Color, side: Color) -> void:
+static func _wedge(st: SurfaceTool, o: Vector3, dir: int, top: Color, side: Color) -> void:
 	var low: float = _palette.ramp_low
 	var high: float = _palette.ramp_high
 	var lo := top * low
@@ -336,7 +345,7 @@ func _wedge(st: SurfaceTool, o: Vector3, dir: int, top: Color, side: Color) -> v
 
 
 ## A flat polygon (3 or 4 corners, counter-clockwise from outside) as triangles.
-func _poly(st: SurfaceTool, n: Vector3, pts: Array, cols: Array) -> void:
+static func _poly(st: SurfaceTool, n: Vector3, pts: Array, cols: Array) -> void:
 	var tris := [0, 1, 2] if pts.size() == 3 else [0, 1, 2, 0, 2, 3]
 	# Godot's front faces are clockwise seen from outside: emit in reverse.
 	for k in range(tris.size() - 1, -1, -1):

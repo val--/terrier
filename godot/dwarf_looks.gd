@@ -18,6 +18,8 @@ const FACE := ["hair", "beard", "moustache", "eyebrows"]
 const CLOTHES := ["outfit", "headwear"]
 ## The hat that comes with an outfit: the miner's hard hat.
 const HAT := "helmet_b"
+## Beards so big that a hand at his mouth or chin is lost in them (gestures.gd `bushy`).
+const BUSHY := ["beard_b"]
 ## Every dwarf is born in the miner's outfit; the others are in the wardrobe.
 const OUTFIT := "miner"
 ## The sober colours it comes in, that go together (names of the "workwear" palette): trousers,
@@ -164,6 +166,10 @@ static func dress(rig: DwarfRig, look: Dictionary) -> void:
 		for z in cat.part(slot, worn[slot].id).colours:
 			rig.set_colour(slot, z.id, _colour(z, look, worn[slot].colours))
 	rig.scale = Vector3(look.get("wide", 1.0), 1.0, look.get("wide", 1.0))
+
+
+static func bushy(look: Dictionary) -> bool:
+	return look.get("parts", {}).get("beard", {}).get("id", "") in BUSHY
 
 
 ## Takes off, or puts back on (`off` false), the hat of `look` on `rig`, dressed in it: his hair shows whole.

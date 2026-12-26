@@ -7,7 +7,8 @@ extends RefCounted
 ## - The wardrobe: a click on a dwarf in the whole world opens it on him (82a), the arrows go to the
 ##   next; without his outfit he is in his underwear and bareheaded (82b); put back, the hard hat
 ##   comes with it (82c) and his hair and beard are still there; a beard is taken off (82d);
-##   he waves, his open hand up (82f), and stands on one leg, looking aside (82g).
+##   he waves, his open hand up (82f), and stands on one leg, looking aside (82g);
+##   N has him go through all he does in the game (82h_*).
 ##   Fails unless the dwarf in the game wears what the panel shows, the panel stays inside the
 ##   window clear of the tool bar, Escape and V close and open it.
 ## - Kept: looks changed are read back from their file, another game's are not touched.
@@ -118,19 +119,19 @@ func _wardrobe() -> bool:
 	if not await _same("82d_no_beard", {"beard": "", "hair": hair.get("id", "")}):
 		return false
 	# Waving, his hand is up by his head, its fingers straight.
-	var skel: Skeleton3D = w._rig.skeleton
-	w._gestures.wave()
+	var skel: Skeleton3D = w._portrait.rig.skeleton
+	w._portrait.gestures.wave()
 	await kit.real_seconds(1.0)
 	await kit.shot("82f_wave")
 	var up := [Vector3.ZERO]  # read as the gesture is laid over the clip: the skeleton drops it after the frame
 	var read := func():
 		var joint := func(bone: String) -> Vector3: return skel.get_bone_global_pose(skel.find_bone(bone)).origin
 		up[0] = joint.call("R_Mid3") - joint.call("R_Hand")
-	w._gestures.modification_processed.connect(read, CONNECT_ONE_SHOT)
+	w._portrait.gestures.modification_processed.connect(read, CONNECT_ONE_SHOT)
 	await kit.frames(3)
-	if w._gestures._open < 0.99 or up[0].normalized().y < 0.8:
-		return kit.fail("looks shots: the hand waved is not up and open (%.2f, %s)" % [w._gestures._open, up[0]])
-	if not await _stands(w):
+	if w._portrait.gestures._hold[0] < 0.99 or up[0].normalized().y < 0.8:
+		return kit.fail("looks shots: the hand waved is not up and open (%.2f, %s)" % [w._portrait.gestures._hold[0], up[0]])
+	if not await _stands(w) or not await _moves(w):
 		return false
 	w._go(1)
 	await kit.frames(3)
@@ -151,8 +152,8 @@ func _wardrobe() -> bool:
 ## Fails unless, his weight on his right leg and his eye held by a point to his right, his head turns to it
 ## and his hips go over that leg while his feet stay where they are.
 func _stands(w: Control) -> bool:
-	var skel: Skeleton3D = w._rig.skeleton
-	var g = w._gestures
+	var skel: Skeleton3D = w._portrait.rig.skeleton
+	var g = w._portrait.gestures
 	var now := {}
 	var read := func():
 		for bone in ["Hip", "L_Foot", "R_Foot"]:
@@ -162,7 +163,7 @@ func _stands(w: Control) -> bool:
 		now.turn = rad_to_deg(atan2(ahead.z, ahead.x))
 	g.modification_processed.connect(read)
 	await kit.real_seconds(1.5)  # the wave is over
-	w._rig.player.speed_scale = 0.0  # the clip held: it moves his feet itself
+	w._portrait.rig.player.speed_scale = 0.0  # the clip held: it moves his feet itself
 	await kit.frames(3)
 	var before := now.duplicate()
 	g.set_mood(g.Mood.REST)
@@ -174,7 +175,7 @@ func _stands(w: Control) -> bool:
 	g.modification_processed.disconnect(read)
 	g.gaze = Vector3.INF
 	g.set_mood(g.Mood.NONE)
-	w._rig.player.speed_scale = 1.0
+	w._portrait.rig.player.speed_scale = 1.0
 	var slid: float = maxf(now.L_Foot.distance_to(before.L_Foot), now.R_Foot.distance_to(before.R_Foot))
 	var over: float = now.Hip.z - before.Hip.z
 	print("looks_standing head %.0f deg (from %.0f), hips %.3f over, feet %.3f" % [now.turn, before.turn, over, slid])
@@ -183,12 +184,64 @@ func _stands(w: Control) -> bool:
 	return true
 
 
+## N goes through all he does in the game and comes back to standing (82h_*, one shot each). Fails unless each
+## plays its clip, he stays in the picture, the pickaxe, what he carries (in his hands) and his hat are out only when used, and Shift+N goes back.
+func _moves(w: Control) -> bool:
+	var p = w._portrait
+	var look: Dictionary = w.look
+	DwarfLooks.wear(look, "outfit", "miner")
+	w._change(look)
+	for i in range(1, p.MOVES.size() + 1):
+		kit.key(KEY_N)
+		var what: Dictionary = p.MOVES[i % p.MOVES.size()]
+		await kit.real_seconds(1.3)
+		await kit.shot("82h_%02d_%s" % [i, what.name.to_lower().replace(",", "").replace(" ", "_")])
+		var clip: String = what.get("clip", "idle")
+		if p.move != i % p.MOVES.size() or w._move.text != what.name or p.rig.player.assigned_animation != clip:
+			return kit.fail("looks shots: N does not have him go on to \"%s\"" % what.name)
+		var skel: Skeleton3D = p.rig.skeleton
+		var picture := Rect2(Vector2.ZERO, w._view.size).grow(-2.0)
+		for bone in ["Head", "Hip", "L_Hand", "R_Hand", "L_Foot", "R_Foot"]:
+			var at: Vector3 = skel.global_transform * skel.get_bone_global_pose(skel.find_bone(bone)).origin
+			if not picture.has_point(w._camera.unproject_position(at)):
+				return kit.fail("looks shots: %s: his %s is out of the picture" % [what.name, bone])
+		if what.has("carry") and not await _in_hand(p, what):
+			return false
+		var out: Array = p._held.keys().filter(func(kind): return p._held[kind].is_visible_in_tree())
+		var due: Array = [what.carry] if what.has("carry") else ["loaf"] if clip == "eat" else []
+		if out != due or p.rig.model.find_child("Pickaxe", true, false).visible != (clip == "dig") or (p._hat != null) != (clip == "sleep"):
+			return kit.fail("looks shots: %s: he holds %s, not %s, or his pickaxe or hat is wrong" % [what.name, out, due])
+	w.next_move(-1)
+	if p.move != p.MOVES.size() - 1:
+		return kit.fail("looks shots: the arrow does not go back to the last move")
+	w.next_move(1)
+	return true
+
+
+## Fails unless what he carries is by his right wrist, and by the left too unless it is on his shoulder, clear of
+## his head.
+func _in_hand(p: Node3D, what: Dictionary) -> bool:
+	var skel: Skeleton3D = p.rig.skeleton
+	var at := {}  # as the gesture is laid over the clip: the skeleton drops it after the frame
+	var read := func():
+		for bone in ["R_Hand", "L_Hand", "Head", p.gestures.ITEM_BONES[what.carry]]:
+			at[bone] = skel.get_bone_global_pose(skel.find_bone(bone)).origin
+	p.gestures.modification_processed.connect(read, CONNECT_ONE_SHOT)
+	await kit.frames(3)
+	var item: Vector3 = at[p.gestures.ITEM_BONES[what.carry]]
+	var far := [item.distance_to(at.R_Hand), item.distance_to(at.L_Hand), item.distance_to(at.Head)]
+	print("looks_carrying %s: %.2f from his right wrist, %.2f from the left, %.2f from his head" % ([what.carry] + far))
+	if far[0] > 0.2 or what.carry != "log" and far[1] > 0.2 or far[2] < 0.22:
+		return kit.fail("looks shots: %s: it is not in his hands" % what.name)
+	return true
+
+
 ## Fails unless dwarf 1 and the portrait wear `parts` (slot -> id, "" for none).
 func _same(name: String, parts: Dictionary) -> bool:
 	await kit.seconds(0.4)
 	await kit.shot(name)
 	for slot in parts:
-		for rig in [main.dwarves[1]._rig, main.wardrobe._rig]:
+		for rig in [main.dwarves[1]._rig, main.wardrobe._portrait.rig]:
 			if rig.worn(slot) != parts[slot]:
 				return kit.fail("looks shots: %s: %s is \"%s\", not \"%s\"" % [name, slot, rig.worn(slot), parts[slot]])
 	return true

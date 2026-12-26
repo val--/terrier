@@ -18,7 +18,7 @@ Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
   (`pick_dict` in `lib.rs`). GDScript gets coarse data only.
 - `godot/`: the Godot 4.7 project: `main.tscn`, thin GDScript (`main.gd` glue,
   `camera_rig.gd` and `map_camera.gd`, `props.gd` the trees, boulders and items' shapes, `dwarf_view.gd` the 3D
-  dwarf, `dwarf_looks.gd`, `wardrobe.gd` and `gestures.gd` his looks and his gestures, `dig_feel.gd` the dig effects, `debug_shots.gd` scripted screenshots, one script per scenario
+  dwarf, `dwarf_looks.gd`, `wardrobe.gd`, `portrait.gd` and `gestures.gd` his looks and his gestures, `dig_feel.gd` the dig effects, `debug_shots.gd` scripted screenshots, one script per scenario
   in `shots/` with shared helpers in `shots/kit.gd`), `environment.tres` and `sun.tscn` (the
   lighting, shared with the character creator; the ambient light is 60 % sky and 40 % a warm grey:
   shaded walls keep some of the sky's blue while skin in shade stays warm, the most sky the
@@ -1259,18 +1259,29 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   kept beside the save in `<save>.looks.json`, by seed; the simulation knows nothing of them.
 - `godot/wardrobe.gd`: the panel that changes them. V, or a click on a dwarf in the whole world,
   opens it on him; arrows for the next dwarf and for each piece, swatches for the colours, a slider
-  for his build, "Surprise me", "As born"; Escape or V closes it.
+  for his build, "Surprise me", "As born"; Escape or V closes it. N (Shift+N: back), or the arrows under
+  his portrait, has him go through all he does in the game.
+- `godot/portrait.gd`: the dwarf in that portrait. `MOVES` lists what he does: a clip, a mood of `gestures.gd`,
+  what he carries, the blocks he needs (`creator/stage.gd` `blocks`), where he is seen from. A new clip or
+  gesture gets a line there; `shots/looks.gd` plays them all (82h).
 - `godot/gestures.gd`: what he does with his arms, back and head over the playing clip, a
-  `SkeletonModifier3D` after the carry pose and before foot placement (two-bone reaches, no clips):
+  `SkeletonModifier3D` before foot placement (two-bone reaches, no clips):
   the speaker of a chat moves his hands, the listener nods, they take turns; tired (energy under
-  `dwarf_view.gd` `TIRED`) he stoops, wipes his brow and yawns; he chews. With nothing to do
+  `dwarf_view.gd` `TIRED`) he stoops, rubs an eye and yawns; he chews. With nothing to do
   he shifts his weight from leg to leg, feet still, puts a hand on his hip or belly, strokes his beard or
   stretches, and looks about: the eyes first, then the head, the shoulders a little (`gaze`). He
   watches a dwarf who walks by before him (`dwarf_view.gd` `_watch`, 5 m) and the one he chats with. A full hand does
-  not move. Two who meet wave first, the right hand open, palm ahead, fingers straight (`wave`; the
+  not move. Each gesture says how the hand is held (`HANDS`: where fingers and palm look, how far they curl).
+  Two who meet wave first, the right hand open, palm ahead, fingers straight (`wave`; the
   wardrobe's portrait waves too). The mouth and brows come from the face rig.
+  The walk plays over three times faster than made, so his arms swing less the faster it goes, elbows bent
+  in a hurry (`_calm_arms`; `shots/feet.gd` measures it).
   Walking tired he drags his feet, knees bent, swaying; under a load (`LOADS`: a stone, a log, less for a
-  ration) he bends ahead and away from it (`_tread`, over the walk clip: a planted foot stays where it is).
+  ration) he goes low, leaning back from it (`_tread`, over the walk clip: a planted foot stays where it is).
+  He carries a stone or a loaf in both arms against his belly, a log on his right shoulder, that hand under it,
+  leaning away (`CARRIES`); climbing, all on the shoulder, the left hand free (`SHOULDERED`). The item goes with
+  his chest (`_place_item`), the hands reach for it. Hands at his face go with his head (`ON_HEAD`), and
+  leave a very big beard alone (`dwarf_looks.gd` `BUSHY`).
 - Outfits and hats: `tools/blender/make_clothes.py` cuts them from the body's own surface (`OUTFITS`,
   `HATS`: garments pushed out from the skin, with its weights; `--finish` writes
   `godot/models/parts/outfit/` and `parts/headwear/`). An outfit hides the body under it (`covers`)
@@ -1280,7 +1291,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   Collars and the skin over them end along one line round the neck (`base_masks.py` `neck_line`).
   Asleep, he lays his hat on the floor (`dwarf_view.gd` `doff`).
   They carry the base's joints: after `build_dwarf.py -- --base male_v3` run it again, or the rig
-  refuses them. `tools/blender/trim_beard.py` took the strand off the nose of the braided beard.
+  refuses them. `tools/blender/trim_beard.py` took the strand off the nose of the braided beard,
+  `mend_braids.py` lays clean hair over the dark band at the nape of the braids.
 - Shots: `--looks-only` (`shots/looks.gd`, `82*.png`, in no other run): fails unless 24 dwarves are
   born right and every piece fits, looks are read back, the click, keys and arrows work, and the
   dwarf in the game wears what the panel shows, in underwear, in outfit and hat, without his beard.
@@ -1449,17 +1461,9 @@ kept untouched):
   `loop_rise_m` a loop, frame 0 with his feet on a level's floor, so a planted foot is on a rung's
   top wherever he is, and down plays it backwards. A loop never ends, so the stall that can stop a
   climb clip (above) cannot stop it.
-- `carry_stone`, `carry_log`: held poses for haulers, the item resting on the right shoulder and
-  the right fist holding it (behind under the stone, under the log in front of the shoulder),
-  keyed like the climbs; Tripo skinned the right arm below the shoulder to one bone, so it stays
-  straight and the stone's fist reaches back rather than up; the rest is idle's first pose. `Carry_Stone` and `Carry_Log`, bones
-  without skin weights carried by the right forearm, sit at the item's centre in that pose: the
-  view hangs the item on them (`DwarfView.hold_point`), so it stays in the hand. A two-handed hold
-  in front of the belly was the first aim, but this dwarf's arms are too short for it: shoulder to
-  fist is 0.32 model units, and a stone clear of the belly and beard needs its fists about 0.4
-  from the shoulders. `godot/carry_pose.gd`, a `SkeletonModifier3D` before foot placement, lays
-  the pose over whatever clip plays on `R_Clavicle` and the bones under it only (legs, hips, head
-  and the left arm's swing stay the clip's), blended in and out over 0.2 s at pickup and drop.
+- `carry_stone`, `carry_log`: held right-arm poses for haulers, no longer played: `godot/gestures.gd` holds
+  what he carries (see "Gestures" above). It still hangs on their bones without skin weights,
+  `Carry_Stone` and `Carry_Log` (`DwarfView.hold_point`), which the gestures place.
 - `godot/models/dwarf_clips.json`: the dig length and impact time, the ground speeds of `walk`,
   `ramp_up` and `ramp_down`, measured from each clip (the planted foot slides back at 0.346,
   0.615 and 0.966 model heights per second), the climbs' length, root path and planted spans, and
@@ -2241,10 +2245,9 @@ Not in the sim yet. The two parts have different owners:
   pause of 2 to 5 s), join (2: walk to a flat cell beside a free dwarf within 6 cells, along x or
   z on his level; a chat starts there), chat (27: with a free dwarf on the next cell along x or
   z, same level, both cells flat, so two dwarves side by side nearly always chat; both stand for
-  4 to 8 s, face to face or side by side looking the same way across the pair, drawn:
-  `Dwarf::chat_pose`; `Event::ChatStarted`) and rest (3: 3 to 8 s). Free time keeps off slopes:
-  walks end, rests and chats happen on flat cells, and a dwarf who becomes free on a ramp first
-  walks off it to the nearest flat cell (he stays when none is near). No free walk crosses a
+  4 to 8 s, face to face: `Dwarf::chat_pose`; `Event::ChatStarted`) and rest (3: 3 to 8 s). Free time keeps off slopes and food:
+  walks end, rests and chats happen on flat cells with no ration on them (he may walk through one),
+  and a dwarf who becomes free elsewhere first walks off to the nearest such cell (he stays when none is near). No free walk crosses a
   block a task changes: its digger would hold his last hit for him. Taking a task ends a chat
   for both. Every draw comes from free time's
   own random stream of the seed. `Sim::chats_between` counts the chats of each pair (nothing
@@ -2345,9 +2348,8 @@ Not in the sim yet. The two parts have different owners:
   be); an item that fell with its floor he follows; one he can no longer reach he lets be. The
   delivery that fills the last place while items still lie loose tells the journal once
   (`Event::StockpileFull`, `Stockpile full: N left loose`). The hover line says `going to fetch
-  a stone for the stockpile` or `carrying a log to the stockpile`; the 3D view puts a pebble or a
-  log on the carrier's right shoulder, held up by his right fist (`DwarfView.hold_point`, see
-  "Dwarf model"; on the placeholder dwarf `main.gd` `CARRIED_AT`, `CARRIED_LOG_AT`; a log along
+  a stone for the stockpile` or `carrying a log to the stockpile`; the 3D view puts a pebble in
+  the carrier's arms or a log on his right shoulder (`gestures.gd` `CARRIES`; on the placeholder dwarf `main.gd` `CARRIED_AT`, `CARRIED_LOG_AT`; a log along
   his facing). A stack holds one kind only, so stones
   and logs go to separate cells (`logs_are_hauled_and_stack_apart_from_stones` in
   `tests/scenarios.rs`).

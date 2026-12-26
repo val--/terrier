@@ -80,14 +80,6 @@ const SIDE_EASE := 10.0
 const CUT_ROOM := 0.2
 ## How fast he darkens or lightens, per second (`_darken`).
 const FADE_EASE := 8.0
-## What a hauler carries (TerrierSim.dwarf_carrying) -> his carry clip (carry_pose.gd), the bones
-## that take it (and all under them) and the zero-weight bone in his hands the item hangs on
-## (`hold_point`); all from build_dwarf.py. Both on the right shoulder, held by the right fist.
-const CARRY := {
-	"stone": {"clip": "carry_stone", "roots": ["R_Clavicle"], "bone": "Carry_Stone"},
-	"log": {"clip": "carry_log", "roots": ["R_Clavicle"], "bone": "Carry_Log"},
-	"ration": {"clip": "carry_stone", "roots": ["R_Clavicle"], "bone": "Carry_Stone"},
-}
 ## How much each weighs on him (Gestures.load).
 const LOADS := {"stone": 1.0, "log": 0.8, "ration": 0.35}
 ## Asleep (TerrierSim.dwarf_need), he lies on his side: the body turned a quarter about his
@@ -146,9 +138,7 @@ var _walk_speed := 1.0
 var _ramp_speed := {}
 ## Per-foot ground placement on the model's skeleton (null for the placeholder).
 var _feet: SkeletonModifier3D
-## The carry pose over the playing clip (null for the placeholder), and per carried kind the node
-## the item hangs on.
-var _carry: SkeletonModifier3D
+## Per carried kind (TerrierSim.dwarf_carrying) the node the item hangs on, where gestures.gd holds it.
 var _holds := {}
 ## Engine.get_process_frames() of the last `follow_sim`.
 var _followed_frame := -2
@@ -234,6 +224,7 @@ func dress(new_look: Dictionary) -> void:
 		_hat = null
 	if _rig != null and not look.is_empty():
 		DwarfLooks.dress(_rig, look)
+		_gestures.bushy = DwarfLooks.bushy(look)
 	_gather_meshes()
 
 
@@ -315,14 +306,9 @@ func _add_model() -> void:
 	_pickaxe = model.find_child("Pickaxe", true, false)  # on the R_Tool bone, from the GLB
 	assert(_pickaxe != null, "%s has no Pickaxe" % _rig.base.model)
 	_pickaxe.visible = false
-	_carry = preload("res://carry_pose.gd").new(_player)
-	_carry.name = "CarryPose"
-	_carry.blend = BLEND
-	skeleton.add_child(_carry)
-	skeleton.move_child(_carry, _rig.feet.get_index())  # before foot placement
-	for kind in CARRY:
-		_holds[kind] = _hold_on(CARRY[kind].bone, CARRY[kind].clip)
-	_loaf = _hold_on("Eat_Loaf", "eat")
+	for kind in Gestures.ITEM_BONES:
+		_holds[kind] = hold_on(_rig, Gestures.ITEM_BONES[kind])
+	_loaf = hold_on(_rig, "Eat_Loaf")
 	_loaf.scale *= LOAF_SIZE
 	_loaf.visible = false
 	_holds["loaf"] = _loaf
@@ -330,7 +316,7 @@ func _add_model() -> void:
 	_gestures = Gestures.new(index)
 	_gestures.face = _rig.face
 	skeleton.add_child(_gestures)
-	skeleton.move_child(_gestures, _rig.feet.get_index())
+	skeleton.move_child(_gestures, _rig.feet.get_index())  # before foot placement
 	_feet = _rig.feet
 	_feet.ground = func(x: float, z: float, near: float) -> float:
 		return world.drawn_height(sim.ground_height(x, z, world.real_height(near)))
@@ -348,16 +334,15 @@ func _add_model() -> void:
 			_dig_length, TerrierSim.dig_hit_interval(), _dig_rate])
 
 
-## A node on `bone`, where `clip` holds an item. The bone has the skeleton's axes in that pose: undo the
+## A node on `bone` of `rig`, where he holds an item. The bone has the skeleton's axes then: undo the
 ## model's turn and scale, so the item hangs on it as on this node (+Z his facing, metres).
-func _hold_on(bone: String, clip: String) -> Node3D:
-	assert(_player.has_animation(clip) and _rig.skeleton.find_bone(bone) >= 0,
-		"%s has no %s clip or %s bone: run tools/blender/build_dwarf.py" % [_rig.base.model, clip, bone])
+static func hold_on(rig: DwarfRig, bone: String) -> Node3D:
+	assert(rig.skeleton.find_bone(bone) >= 0, "%s has no %s bone: run tools/blender/build_dwarf.py" % [rig.base.model, bone])
 	var attach := BoneAttachment3D.new()
 	attach.bone_name = bone
-	_rig.skeleton.add_child(attach)
+	rig.skeleton.add_child(attach)
 	var hold := Node3D.new()
-	hold.transform = _rig.model.transform.affine_inverse()
+	hold.transform = rig.model.transform.affine_inverse()
 	hold.transform.origin = Vector3.ZERO
 	attach.add_child(hold)
 	return hold
@@ -466,12 +451,6 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	set_activity(activity)
 	var lean := HURRY_LEAN if activity == "hurrying" else 0.0
 	body.rotation.x = move_toward(body.rotation.x, lean, LEAN_EASE * delta)
-	if _carry != null:
-		var carried := CARRY.get(sim.dwarf_carrying(index), {}) as Dictionary
-		# Not followed last frame (the 2D map was shown): he has held it all along, no blend.
-		var shown := Engine.get_process_frames() - 1 == _followed_frame
-		_carry.hold(carried.get("clip", ""), carried.get("roots", []), not shown)
-		_followed_frame = Engine.get_process_frames()
 	var asleep: bool = sim.dwarf_need(index) == "sleeping"
 	_lie = move_toward(_lie, 1.0 if asleep else 0.0, LIE_EASE * delta)
 	body.rotation.z = _lie * PI / 2.0
@@ -481,11 +460,17 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	if _rig != null and _rig.face != null:
 		_rig.face.shut = asleep
 	if _gestures != null:
-		_gestures.hands_full = not sim.dwarf_carrying(index).is_empty()
+		_gestures.carries = sim.dwarf_carrying(index)
+		_gestures.on_shoulder = climbing or activity == "ladder"
 		_gestures.walking = activity in ["walking", "hurrying"] or activity in RAMPS
+		_gestures.pace = _walk_rate() if activity in ["walking", "hurrying"] else 1.0
 		_gestures.load = 0.0 if climbing or activity == "ladder" else LOADS.get(sim.dwarf_carrying(index), 0.0)
 		_gestures.set_mood(_mood(activity, delta))
 		_gestures.gaze = _watch(delta)
+		# Not followed last frame (the 2D map was shown): he has held it all along, no blend.
+		if Engine.get_process_frames() - 1 != _followed_frame:
+			_gestures.settle()
+		_followed_frame = Engine.get_process_frames()
 	if _feet != null:
 		_feet.body_y = global_position.y
 		var on := 0.0 if climbing or kind in LADDERS or _lie > 0.0 or activity == "eating" else 1.0

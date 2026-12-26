@@ -1683,7 +1683,7 @@ STONE_M = (0.17, 0.2, 0.13)
 LOG_RADIUS_M = 0.1
 LOG_LENGTH_M = 0.65
 # A held pose: two equal keys. The view lays it over walk or idle on the right arm only
-# (godot/carry_pose.gd), so the legs walk and the walk's hips still carry the bob and sway.
+# (no longer: godot/gestures.gd holds the items), so the legs walk and the walk's hips still carry the bob and sway.
 CARRY_FRAMES = 1
 # A carry bone's armature-space axes in its clip's pose: X forward, Y up, Z to his right. The glTF
 # export turns these into the Godot skeleton's own axes, so the view hangs the item on the bone
