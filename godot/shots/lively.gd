@@ -464,15 +464,24 @@ func _depth(i: int) -> int:
 
 ## 32j: dwarves on the shown level and one and two levels below it in one view, game time
 ## stopped, the plain and the lively look alternated: below the level, smaller, dimmer, no glow.
-## On free time dwarves keep to their level where they can, so a pit in two steps is dug first.
+## On free time dwarves keep to their level where they can, so a pit in two steps is dug first, and
+## its floors dug on while the view is looked for: the diggers stand on them.
 func _depths() -> bool:
 	Engine.time_scale = FAST
-	if not await _dig_pit():
+	var pit := []  # its corner's block, once dug
+	if not await _dig_pit(pit):
 		Engine.time_scale = 1.0
 		return false
+	var deeper := [0]
 	var found := {}
 	var start_level: int = main.sim.view_level()
 	var find := func() -> bool:
+		if main.sim.designated_blocks().is_empty() and deeper[0] < 2:
+			deeper[0] += 1
+			main.set_tool(main.tool_index("dig_down"))
+			for step in _pit_steps(pit[0] + Vector3i.DOWN * deeper[0]):
+				main.sim.order_area(step[0], step[1])
+			main.set_tool(main.tool_index("dig"))
 		for level in range(main.sim.world_size().y - 1, 0, -1):
 			main.sim.set_view_level(level)
 			var at := {0: [], 1: [], 2: []}
@@ -498,6 +507,7 @@ func _depths() -> bool:
 		main.sim.set_view_level(start_level)
 		main._on_level_changed()
 		return kit.fail("lively shots: no dwarves on the level and one and two levels below together")
+	print("shots: lively, three levels in view at tick %d, the pit dug %d deeper" % [main.sim.tick_count(), deeper[0]])
 	main.sim.set_view_level(found.level)
 	main._on_level_changed()
 	_look_at(found.at, 5.0)
@@ -522,7 +532,7 @@ func _depths() -> bool:
 
 
 ## A pit dug down by the crowd beside one of them: 5 by 3 blocks, then the middle 3 one deeper.
-func _dig_pit() -> bool:
+func _dig_pit(pit: Array) -> bool:
 	main.set_tool(main.tool_index("dig_down"))
 	var from := Vector3i.ZERO
 	var given := 0
@@ -533,12 +543,18 @@ func _dig_pit() -> bool:
 			break
 	if given != 15:
 		return kit.fail("lively shots: no flat ground for a pit beside a dwarf")
-	for step in [[from, Vector3i(4, 0, 2)], [from + Vector3i(1, -1, 1), Vector3i(2, 0, 0)]]:
-		main.sim.order_area(step[0], step[0] + step[1])
+	for step in _pit_steps(from):
+		main.sim.order_area(step[0], step[1])
 		if not await _until(func() -> bool: return main.sim.designated_blocks().is_empty(), 60.0):
 			return kit.fail("lively shots: the pit at %s was not dug" % from)
 	main.set_tool(main.tool_index("dig"))
+	pit.append(from)
 	return true
+
+
+## The pit's two floors, the lower in the middle of the other: [corner, corner] each, the first from `from`.
+func _pit_steps(from: Vector3i) -> Array:
+	return [[from, from + Vector3i(4, 0, 2)], [from + Vector3i(1, -1, 1), from + Vector3i(3, -1, 1)]]
 
 
 ## 32l: a group of 8 dwarves on adjacent cells (a new game, free time off), plain and lively: a

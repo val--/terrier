@@ -674,7 +674,8 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
 /// updates the hashes. `recorded` hashes the save as format 6 wrote it
 /// (`as_format_6`), `with_items` the whole save. Both with two paces off (`set_fast_walk`: these
 /// values still come out); `two_paces` records the same with them on (the game's setting), when
-/// two paces came. Re-recorded, as the values above, for blocks dug from their own level, then for climbs as a last resort (`CLIMB_PENALTY`).
+/// two paces came. Re-recorded, as the values above, for blocks dug from their own level, then for climbs as a last resort (`CLIMB_PENALTY`), then for
+/// chats always face to face (no draw for the pose): with that switched off, the earlier values came out.
 #[test]
 fn assignment_outcomes_match_the_recorded_ones() {
     let games = |fast: bool| -> Vec<(u64, String)> {
@@ -693,11 +694,11 @@ fn assignment_outcomes_match_the_recorded_ones() {
     let got = hashes(&one_pace, as_format_7);
     let recorded: [u64; 6] = [
         0x452b_8212_f921_ffc0,
-        0x066b_6f4d_be97_adba,
-        0xdfb6_1782_7f72_2b02,
-        0xda15_af11_675c_b7ac,
-        0x47cb_f261_eb59_627e,
-        0x014a_1b58_77e7_227b,
+        0x5df0_cb6f_58ec_3aed,
+        0x5757_79fb_a3d1_3857,
+        0x68aa_7347_53a9_8ec9,
+        0x5f95_98c4_fd51_7b70,
+        0xb39a_8473_b01c_ca98,
     ];
     assert_eq!(as_6, recorded, "{as_6:#x?}");
     // The same games with the items in the save (format 7), recorded when digging rock began to
@@ -709,20 +710,20 @@ fn assignment_outcomes_match_the_recorded_ones() {
     // for free-time walks going round blocks a task changes (I4).
     let with_items: [u64; 6] = [
         0x970b_a3bd_6e06_ccd3,
-        0x9308_5f0d_6f8c_d9dd,
-        0x553a_c440_9252_310d,
-        0xb212_7555_143d_3a3f,
-        0x46b7_9d07_39d2_5343,
-        0xc9fb_b40f_242b_8716,
+        0x634f_caa3_d5fd_9176,
+        0xfe48_8ebe_57f0_224e,
+        0x9401_4933_3abf_c9ae,
+        0x989e_c7e9_cf4f_ec11,
+        0x252e_d480_0aa9_f943,
     ];
     assert_eq!(got, with_items, "{got:#x?}");
     let two_paces: [u64; 6] = [
         0xcec0_9e3c_5f0d_7301,
         0x67e2_bf54_2fa7_ef87,
-        0xfec6_2c18_fe09_79b1,
-        0x0e06_3dc0_98c3_f294,
-        0xe5e4_6a9b_14be_4b96,
-        0x3aae_8eb7_77b6_7623,
+        0x67f4_d8be_917f_76cf,
+        0xa0d0_01c5_e4e0_b554,
+        0x906d_eb7e_425e_ad56,
+        0xe490_e871_e296_339b,
     ];
     let got = hashes(&games(true), as_format_7);
     assert_eq!(got, two_paces, "{got:#x?}");
@@ -730,44 +731,39 @@ fn assignment_outcomes_match_the_recorded_ones() {
 
 /// The same games with needs on (the game's setting), recorded when needs came (format 9), and
 /// hashed as format 9 wrote them (`as_format_9`: format 10 changed nothing else in them). In
-/// their 500 ticks no gauge gets low (hunger is low after 1 500), so every event is the one of
-/// the game with needs off (`assignment_outcomes_match_the_recorded_ones`) and only the save
-/// differs: the gauges and the starting rations, which change where no stone lands. The last five
+/// their 500 ticks no gauge gets low (hunger is low after 1 500), so the save differs from the one of
+/// the game with needs off by the gauges and the starting rations, and the events by the free time
+/// that keeps off those (until it did, they were the same). The last five
 /// re-recorded when a new colony's gauges came staggered (`Sim::with_size`): only their saved
 /// gauges changed (the events still match, nobody gets low in 500 ticks); the first game has one
 /// dwarf, whose gauges start full as before. The last five re-recorded for free-time walks
 /// going round blocks a task changes (see above). A deliberate change to what dwarves do, or to the
 /// starting food, updates them. Each with two paces off (`set_fast_walk`: the values above still
 /// come out) and on (the game's setting, recorded when two paces came; nobody is tired in 500
-/// ticks, so the events are again those of the game with needs off). Re-recorded, as the values
-/// above, for blocks dug from their own level, then for climbs as a last resort (`CLIMB_PENALTY`).
+/// ticks). Re-recorded, as the values above, for blocks dug from their own level, then for climbs as
+/// a last resort (`CLIMB_PENALTY`), then for chats always face to face and free time off food.
 #[test]
 fn with_needs_on_outcomes_match_the_recorded_ones() {
     let one_pace: [u64; 6] = [
         0x0fc6_02c2_be83_924e,
-        0x3594_f651_5b14_7016,
-        0x56d4_461e_48d1_2667,
-        0xa840_0b34_9051_bc9a,
-        0x3c3f_80c4_5e74_76cb,
-        0xcc75_def9_89c5_4693,
+        0x6517_d598_b608_267d,
+        0x2f88_b54a_b297_5234,
+        0x4d8e_54c9_3a39_3223,
+        0xbe4c_8b1f_e7ba_8360,
+        0x3d93_bd31_37b5_bc4c,
     ];
     let two_paces: [u64; 6] = [
         0x0221_0bd3_7c29_f8fc,
-        0x9f2c_8d78_7a23_265c,
-        0x8730_19e6_9ba3_42c3,
-        0xd9bb_39dd_cc8d_6b28,
-        0x3395_62ea_7500_4157,
-        0x142d_b563_71d0_0bfb,
+        0xee10_f251_0420_cd73,
+        0x006a_d3bb_977d_f715,
+        0x023d_5752_4e74_c26d,
+        0xa2ff_f541_1ef7_8416,
+        0xc19d_2757_48a2_cff2,
     ];
     for (fast, recorded) in [(false, one_pace), (true, two_paces)] {
         let mut got = Vec::new();
         for &(s, n) in &SCRIPTED {
             let (h, save) = scripted_game(s, n, true, true, true, fast);
-            assert_eq!(
-                h,
-                scripted_game(s, n, true, true, false, fast).0,
-                "events of ({s}, {n}), fast walk {fast}"
-            );
             got.push(fnv(as_format_9(&save).as_bytes(), h));
         }
         assert_eq!(got, recorded, "fast walk {fast}: {got:#x?}");

@@ -8,11 +8,11 @@
 //!    with the weights of `PASTIMES` from the colony's own random stream. Everything to tune
 //!    is in the constants below.
 //!
-//! A dwarf on free time keeps off slopes: he walks to, rests and chats on flat cells only, and
-//! one who becomes free on a ramp first walks off it to the nearest flat cell (he stays when
-//! there is none nearby). Every walk ends on a cell no other dwarf holds (`stops`). Two free
-//! dwarves side by side, on flat ground on one level, nearly always chat, face to face or
-//! shoulder to shoulder (`ChatPose`).
+//! A dwarf on free time keeps off slopes and food: he walks to, rests and chats on flat cells
+//! with no ration on them only (`Sim::standable`; he may walk through one), and one who becomes
+//! free elsewhere first walks off to the nearest such cell (he stays when there is none nearby).
+//! Every walk ends on a cell no other dwarf holds (`stops`). Two free dwarves side by side, on
+//! flat ground on one level, nearly always chat, face to face (`ChatPose`).
 //!
 //! Choosing costs a walk over the few cells around the dwarf, a few times a minute per dwarf;
 //! nothing here searches a path every tick.
@@ -76,13 +76,13 @@ pub enum Pastime {
     Rest,
 }
 
-/// How two chatting dwarves stand, drawn when the chat starts.
+/// How two chatting dwarves stand: face to face, since those who talk look at each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChatPose {
     /// Each looks at the other.
     FaceToFace,
     /// Shoulder to shoulder: both look the same way, across the line joining them, as if at
-    /// something together.
+    /// something together. Only in games saved before every chat was face to face.
     SideBySide,
 }
 
@@ -268,8 +268,8 @@ impl Sim {
     /// (`need_now`).
     fn choose(&mut self, i: usize, report: &mut TickReport) -> Doing {
         let at = self.dwarves[i].pos;
-        if !self.flat(at) {
-            // Off the slope first, to the nearest flat cell; with none nearby, he stays.
+        if !self.standable(at) {
+            // Off the slope or the food first; with nowhere to go nearby, he stays.
             if let Some(path) = self.walk_to(i, |_, _| true) {
                 return Doing::Wander { path, pause: 1 };
             }
@@ -278,7 +278,7 @@ impl Sim {
         let next_door: Vec<usize> = others().filter(|&j| self.can_chat(i, j)).collect();
         let farther: Vec<usize> = others()
             .filter(|&j| self.settled(j) && !next_door.contains(&j))
-            .filter(|&j| self.flat(self.dwarves[j].pos))
+            .filter(|&j| self.standable(self.dwarves[j].pos))
             .filter(|&j| chebyshev(at, self.dwarves[j].pos) <= WANDER_STEPS)
             .collect();
         let can = |kind: Kind| match kind {
@@ -338,45 +338,41 @@ impl Sim {
     }
 
     /// True when dwarf `j` is settled and next to dwarf `i`: on the next cell along x or z, on
-    /// the same level, both cells flat.
+    /// the same level, both `standable`.
     fn can_chat(&self, i: usize, j: usize) -> bool {
         let (a, b) = (self.dwarves[i].pos, self.dwarves[j].pos);
-        i != j && side_by_side(a, b).is_some() && self.flat(a) && self.flat(b) && self.settled(j)
+        i != j
+            && side_by_side(a, b).is_some()
+            && self.standable(a)
+            && self.standable(b)
+            && self.settled(j)
     }
 
-    /// A cell with no ramp in it, nor a ladder or its open top: where a free dwarf stands.
+    /// Where a dwarf with nothing to do stops: flat, and not in a crate of food.
+    pub(super) fn standable(&self, p: Pos) -> bool {
+        self.flat(p) && self.rations_at(p) == 0
+    }
+
+    /// A cell with no ramp in it, nor a ladder or its open top.
     pub(super) fn flat(&self, p: Pos) -> bool {
         let w = &self.world;
         w.ramp(p).is_none() && !w.is_ladder(p) && !w.is_ladder(p.down())
     }
 
     /// Dwarves `i` and `j`, side by side (`can_chat`), chat, `j` leaving what he did; counted,
-    /// and told as an event. The pose, and for a side-by-side one the way both look, are drawn.
+    /// and told as an event. They face each other.
     /// Returns `i`'s side of it.
     fn start_chat(&mut self, i: usize, j: usize, report: &mut TickReport) -> Doing {
         let left = self.free.ticks(CHAT_TICKS);
         let (a, b) = (self.dwarves[i].id, self.dwarves[j].id);
         let towards = side_by_side(self.dwarves[i].pos, self.dwarves[j].pos)
             .expect("chatting dwarves stand side by side");
-        let (pose, mine, theirs) = if self.free.below(2) == 0 {
-            (ChatPose::FaceToFace, towards, towards.opposite())
-        } else {
-            let across = match towards {
-                Dir::PlusX | Dir::MinusX => Dir::PlusZ,
-                Dir::PlusZ | Dir::MinusZ => Dir::PlusX,
-            };
-            let look = if self.free.below(2) == 0 {
-                across
-            } else {
-                across.opposite()
-            };
-            (ChatPose::SideBySide, look, look)
-        };
+        let pose = ChatPose::FaceToFace;
         self.dwarves[j].doing = Some(Doing::Chat {
             with: a,
             left,
             pose,
-            look: theirs,
+            look: towards.opposite(),
         });
         *self.free.chats.entry((a.min(b), a.max(b))).or_insert(0) += 1;
         report.events.push(Event::ChatStarted { a, b });
@@ -384,7 +380,7 @@ impl Sim {
             with: b,
             left,
             pose,
-            look: mine,
+            look: towards,
         }
     }
 
@@ -460,9 +456,14 @@ impl Sim {
         })
     }
 
-    /// A cell free dwarf `i` may walk to: flat, it and the block under it known, neither changed
-    /// by a task (he would have to step off), and held by no other dwarf (`stops`).
-    pub(super) fn free_spot(&self, p: Pos, taken: &Taken, i: usize) -> bool {
+    /// A cell free dwarf `i` may walk to: `standable`, it and the block under it known, neither
+    /// changed by a task (he would have to step off), and held by no other dwarf (`stops`).
+    fn free_spot(&self, p: Pos, taken: &Taken, i: usize) -> bool {
+        self.standable(p) && self.room_spot(p, taken, i)
+    }
+
+    /// `free_spot`, food or not: where a dwarf in the way may go (`stops`).
+    pub(super) fn room_spot(&self, p: Pos, taken: &Taken, i: usize) -> bool {
         self.flat(p)
             && self.known.contains(p)
             && self.known.contains(p.down())

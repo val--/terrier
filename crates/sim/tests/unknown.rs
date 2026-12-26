@@ -626,8 +626,9 @@ fn a_save_from_before_caverns_were_a_setting_loads_as_it_was() {
     }
 }
 
-/// `a_save_from_before_caverns_were_a_setting_loads_as_it_was`'s save, at 41c6ef4.
-const SAVE_AT_41C6EF4: u64 = 0xaa77_63f0_9a4e_69f9;
+/// `a_save_from_before_caverns_were_a_setting_loads_as_it_was`'s save: as 41c6ef4 wrote it, but for
+/// chats always face to face since (with that switched off, 41c6ef4's own came out).
+const SAVE_AT_41C6EF4: u64 = 0x421b_d235_8370_882f;
 
 /// A game without caverns saves the whole world known and loads so, and plays on the same.
 #[test]

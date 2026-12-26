@@ -193,7 +193,7 @@ impl Sim {
 
     /// Where dwarf `i` steps aside to, off his cell: the neighbouring cell that is known, held
     /// by no other dwarf and on no block a task changes, one he need not climb a whole block to
-    /// first, then a flat one; with none and free time on,
+    /// first, then a `standable` one; with none and free time on,
     /// the nearest cell where a free dwarf may stop (`walk_to_room`).
     pub(super) fn room_for(&self, i: usize) -> Option<Room> {
         let at = self.dwarves[i].pos;
@@ -206,7 +206,7 @@ impl Sim {
         };
         let next = moves(&self.world, at)
             .filter(|&(q, _)| fits(q))
-            .min_by_key(|&(q, kind)| (kind.is_climb() && !self.plain_routes, !self.flat(q)));
+            .min_by_key(|&(q, kind)| (kind.is_climb() && !self.plain_routes, !self.standable(q)));
         match next {
             Some((to, kind)) => Some(Room::Step(to, kind)),
             None if self.free.on() => self.walk_to_room(i, &taken).map(Room::Walk),
@@ -219,9 +219,12 @@ impl Sim {
     /// allowed). It crosses no block a task changes (its digger would hold his last hit), unless
     /// that is the only way out: a pocket walled by such blocks, whose only other cell is a
     /// digger's.
+    /// With no other room he goes onto food: better there than two on a cell.
     fn walk_to_room(&self, i: usize, taken: &Taken) -> Option<VecDeque<Pos>> {
-        self.room_walk(i, taken, |q| !taken.on_task(q))
-            .or_else(|| self.room_walk(i, taken, |_| true))
+        [false, true].into_iter().find_map(|on_food| {
+            self.room_walk(i, taken, on_food, |q| !taken.on_task(q))
+                .or_else(|| self.room_walk(i, taken, on_food, |_| true))
+        })
     }
 
     /// `walk_to_room` through the cells `pass` accepts.
@@ -229,13 +232,14 @@ impl Sim {
         &self,
         i: usize,
         taken: &Taken,
+        on_food: bool,
         pass: impl Fn(Pos) -> bool,
     ) -> Option<VecDeque<Pos>> {
         let at = self.dwarves[i].pos;
         let mut came = BTreeMap::from([(at, at)]);
         let mut queue = VecDeque::from([(at, 0)]);
         while let Some((p, n)) = queue.pop_front() {
-            if p != at && self.free_spot(p, taken, i) {
+            if p != at && self.room_spot(p, taken, i) && (on_food || self.standable(p)) {
                 let mut path = VecDeque::from([p]);
                 while let Some(&back) = came.get(path.front().expect("a cell")) {
                     if back == at {

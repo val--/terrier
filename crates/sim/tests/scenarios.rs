@@ -932,8 +932,12 @@ impl Watch {
                 if slope(world, end) {
                     self.fail(sim, &[d.id], format!("{} wanders to a slope", d.name));
                 }
-                // Off a slope first, to the nearest flat cell: not a wander near the group.
-                if on_slope {
+                // Onto food only to leave a cell to another, with no other room.
+                if on_food(sim, end) {
+                    self.no_room_but_here(sim, d, "wanders onto food");
+                }
+                // Off a slope or food first, to the nearest cell fit: not a wander near the group.
+                if on_slope || on_food(sim, d.pos) {
                     return;
                 }
                 let group = |p: Pos| {
@@ -970,20 +974,25 @@ impl Watch {
                     );
                 }
             }
-            "Rest" if on_slope => {
-                // He chose before the dwarves after him moved this tick: they held then what
-                // they held after the last one.
-                let later = self.tracks[d.id.0 as usize + 1..].iter();
-                let held_then: BTreeSet<Pos> = later.flat_map(|t| t.held.clone()).collect();
-                if let Some(flat) = free_flat_cell_near(sim, d, &self.designated, &held_then) {
-                    self.fail(
-                        sim,
-                        &[d.id],
-                        format!("{} rests on a slope with {flat:?} free nearby", d.name),
-                    );
-                }
+            "Rest" if on_slope || on_food(sim, d.pos) => {
+                self.no_room_but_here(sim, d, "rests on a slope or food");
             }
             _ => {}
+        }
+    }
+
+    /// Fails when dwarf `d`, who `does` it for want of better, has a flat free cell nearby.
+    fn no_room_but_here(&self, sim: &Sim, d: &Dwarf, does: &str) {
+        // He chose before the dwarves after him moved this tick: they held then what they held
+        // after the last one.
+        let later = self.tracks[d.id.0 as usize + 1..].iter();
+        let held_then: BTreeSet<Pos> = later.flat_map(|t| t.held.clone()).collect();
+        if let Some(flat) = free_flat_cell_near(sim, d, &self.designated, &held_then) {
+            self.fail(
+                sim,
+                &[d.id],
+                format!("{} {does} with {flat:?} free nearby", d.name),
+            );
         }
     }
 
@@ -1148,9 +1157,15 @@ fn slope(world: &World, p: Pos) -> bool {
     world.ramp(p).is_some() || world.is_ladder(p) || world.is_ladder(p.down())
 }
 
-/// A flat cell within `NEAR_MOVES` moves of `d`, known with the block under it, held by no other
+/// A ration lies on `p`: no dwarf on free time stops there while he has another cell.
+fn on_food(sim: &Sim, p: Pos) -> bool {
+    sim.items_on_ground()
+        .any(|(q, kind, _)| q == p && kind == ItemKind::Ration)
+}
+
+/// A flat cell with no food on it within `NEAR_MOVES` moves of `d`, known with the block under it, held by no other
 /// dwarf (stopped in it, or walking to stop there) nor in `held_then`, by a walk that crosses no
-/// block a task changes: where he would rest instead of a slope.
+/// block a task changes: where he would rest instead of a slope or food.
 fn free_flat_cell_near(
     sim: &Sim,
     d: &Dwarf,
@@ -1170,7 +1185,7 @@ fn free_flat_cell_near(
     let mut seen = BTreeSet::from([d.pos]);
     let mut queue = VecDeque::from([(d.pos, 0)]);
     while let Some((p, n)) = queue.pop_front() {
-        if p != d.pos && free(p) {
+        if p != d.pos && free(p) && !on_food(sim, p) {
             return Some(p);
         }
         if n < NEAR_MOVES {

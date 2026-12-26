@@ -533,7 +533,7 @@ fn free_time_keeps_off_slopes() {
     }
     assert!(chats >= 10, "{chats} chats");
     assert!(ramp_moves > 0, "walks still cross the ramp");
-    assert_eq!(poses.len(), 2, "both poses: {poses:?}");
+    assert_eq!(poses.len(), 1, "face to face: {poses:?}");
 }
 
 #[test]
@@ -598,16 +598,44 @@ fn a_free_dwarf_walks_off_a_ramp_around_a_task_block() {
 
 #[test]
 fn save_load_round_trip_mid_chat_keeps_the_pose() {
-    for want in [ChatPose::FaceToFace, ChatPose::SideBySide] {
-        let mut sim = Sim::with_dwarves(42, 3, true);
-        tick_until(&mut sim, 6000, |s| {
-            (s.dwarves().iter()).any(|d| d.chat_pose().is_some_and(|(p, _)| p == want))
-        });
-        let loaded = Sim::load_json(&sim.save_json()).unwrap();
-        let poses = |s: &Sim| s.dwarves().iter().map(Dwarf::chat_pose).collect::<Vec<_>>();
-        assert_eq!(poses(&loaded), poses(&sim));
-        round_trip(sim);
+    let mut sim = Sim::with_dwarves(42, 3, true);
+    tick_until(&mut sim, 6000, |s| {
+        s.dwarves().iter().any(|d| d.chat_pose().is_some())
+    });
+    let loaded = Sim::load_json(&sim.save_json()).unwrap();
+    let poses = |s: &Sim| s.dwarves().iter().map(Dwarf::chat_pose).collect::<Vec<_>>();
+    assert_eq!(poses(&loaded), poses(&sim));
+    round_trip(sim);
+}
+
+/// Rations on every third row of the floor: free dwarves walk through them, and never stop on one.
+#[test]
+fn free_dwarves_do_not_stop_on_food() {
+    let spawns = [(5, 4), (7, 4), (8, 9)].map(|(x, z)| Pos::new(x, 3, z));
+    let mut json: serde_json::Value =
+        serde_json::from_str(&Sim::with_world(7, flat_world(), &spawns).save_json()).unwrap();
+    let mut food = BTreeSet::new();
+    for z in 0..16 {
+        for x in (0..16).step_by(3) {
+            food.insert(Pos::new(x, 3, z));
+        }
     }
+    let loose: Vec<_> = (food.iter())
+        .map(|p| serde_json::json!([[p, "Ration"], 1]))
+        .collect();
+    json["sim"]["items"]["loose"] = loose.into();
+    let mut sim = Sim::load_json(&json.to_string()).unwrap();
+    assert_eq!(sim.rations() as usize, food.len());
+    let mut crossed = 0;
+    for tick in 0..6000 {
+        sim.tick();
+        for d in sim.dwarves().iter().filter(|d| food.contains(&d.pos)) {
+            crossed += 1;
+            let idles = matches!(d.pastime(), Some(Pastime::Rest | Pastime::Chat(_)));
+            assert!(!idles, "{} stops on food at tick {tick}", d.name);
+        }
+    }
+    assert!(crossed > 0, "they walk through it");
 }
 
 /// `flat_world` with a room of 3 by 3, one block deep, dug in its floor.

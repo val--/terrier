@@ -421,7 +421,7 @@ impl Sim {
     }
 
     /// How many rations lie in `cell`, loose or stacked.
-    fn rations_at(&self, cell: Pos) -> u32 {
+    pub(super) fn rations_at(&self, cell: Pos) -> u32 {
         let stacked = match self.items.stack(cell).flatten() {
             Some((ItemKind::Ration, n)) => n,
             _ => 0,
