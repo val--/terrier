@@ -28,7 +28,10 @@
   hands out of the rest of it, and the item CARRY_CLEAR from the head, helmet and beard
   (`check_carries`);
 - on a base that holds the handle in its open palm (dwarf_bases.py `grip` "palm"): through `dig`
-  the right hand's fingers wrap the handle and the thumb closes over it (`check_dig_grip`);
+  the hands' fingers wrap the handle and the thumbs close over it (`check_dig_grip`; both hands on a
+  base with `dig`);
+- on a base with `eat` and `sleep`: he sits on the floor, both hands on his loaf, and sleeps
+  curled up (`check_rests`);
 - on a base whose fingers curl (`finger_curl`): while `climb_up` holds the ledge every
   fingertip rests on its top, near its edge.
 - on a base with a face rig (dwarf_bases.py `face`), `check_face`: its bones on Head and the
@@ -74,6 +77,9 @@ MAX_GRIP_GAP = 0.04
 MIN_WRAP = 80
 MIN_THUMB_WRAP = 45
 LEDGE_TIP = (-0.02, 0.04)  # a fingertip holding the ledge: this far below / above its top
+REST_GAP = 0.012  # model units: sat, his seat and heels from the floor
+LOAF_APART = 0.22  # model units between his middle fingers' middles, a loaf in both hands
+CURLED_UP = 115  # degrees: a sleeper's knee, 180 being a straight leg
 CURLED = ("Index", "Mid", "Ring", "Pinky")
 CARRY_DEPTH = 0.01  # model units a carried item or an arm may sink into the body (cloth, beard)
 CARRY_FIST = 0.06  # model units round the holding fist where the item is meant to touch it
@@ -283,11 +289,13 @@ def main():
         body = out_mesh.evaluated_get(dg)
         bvh = BVHTree.FromObject(body, dg)
         to_body = body.matrix_world.inverted()
-        grip = pick.matrix_world.translation
+        grips = [pick.matrix_world.translation]
+        if "dig" in BASE:  # the left hand's place on the handle, under the right one's
+            grips.append(out_arm.matrix_world @ out_arm.pose.bones["R_Tool"].matrix @ Vector((0, -BASE["dig"]["left"], 0)))
         n = 0
         for v in pick.data.vertices:
             w = pick.matrix_world @ v.co
-            if (w - grip).length < GRIP:
+            if min((w - grip).length for grip in grips) < GRIP:
                 continue
             p = to_body @ w
             loc, normal, _, _ = bvh.find_nearest(p)
@@ -301,6 +309,9 @@ def main():
 
     if BASE["grip"]["from"] == "palm":
         check_dig_grip(out_arm, dig)
+        if "dig" in BASE:
+            check_dig_grip(out_arm, dig, "L")
+    check_rests(out_arm, out_mesh, out_actions)
     check_climbs(out_arm, out_mesh, out_actions)
     check_ramp_walks(out_arm, out_mesh, out_actions)
     check_ladder(out_arm, out_mesh, out_actions)
@@ -524,8 +535,51 @@ def eyeball_seen(co, tris, mesh, spec):
     return seen
 
 
-def check_dig_grip(arm, dig):
-    """Every frame of `dig`: each curled finger's last joint (3) is within MAX_GRIP_GAP of the
+def check_rests(arm, mesh, actions):
+    """`eat` and `sleep`: they loop; sat, he rests on the floor, his seat and heels within REST_GAP of it
+    all along, and his hands stay LOAF_APART apart or less, on the loaf between them; asleep, his
+    knees are drawn in (each hip, knee and ankle bent past CURLED_UP degrees)."""
+    if "eat" not in BASE:
+        return
+    names = {g.index: g.name for g in mesh.vertex_groups}
+    part = [names[max(v.groups, key=lambda e: e.weight).group] for v in mesh.data.vertices]
+    for clip in ("eat", "sleep"):
+        action = actions.get(clip)
+        if action is None or "Eat_Loaf" not in arm.pose.bones:
+            fail(f"no {clip} clip or Eat_Loaf bone in the built GLB")
+        set_action(arm, action)
+        f0, f1 = map(round, action.frame_range)
+        ends, worst, apart, bend = [], 0.0, 0.0, 0.0
+        for f in range(f0, f1 + 1):
+            bpy.context.scene.frame_set(f)
+            at = {p.name: (arm.matrix_world @ p.head).copy() for p in arm.pose.bones}
+            if f in (f0, f1):
+                ends.append(at)
+            if clip == "eat":
+                if (f - f0) % 6 == 0:
+                    ev = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
+                    z = [(mesh.matrix_world @ v.co).z for v in ev.data.vertices]
+                    for of in (("Thigh", "Pelvis", "Waist", "Hip"), ("L_Foot",), ("R_Foot",)):
+                        worst = max(worst, abs(min(h for h, n in zip(z, part) if any(k in n for k in of))))
+                apart = max(apart, (at["L_Mid2"] - at["R_Mid2"]).length)
+            else:
+                for s in "LR":
+                    hip, knee, ankle = (at[f"{s}_{n}"] for n in ("Thigh", "Calf", "Foot"))
+                    bend = max(bend, math.degrees((hip - knee).angle(ankle - knee)))
+        gap = max((ends[0][k] - ends[1][k]).length for k in ends[0])
+        print(f"check_dwarf: {clip}: {f1 - f0} frames, loop gap {gap * 1000:.2f} mm" + (
+            f", seat and heels within {worst * 1000:.0f} mm of the floor, hands at most {apart * 1000:.0f} mm apart"
+            if clip == "eat" else f", knees bent to {bend:.0f} deg or less"))
+        if gap > MAX_POSE_GAP:
+            fail(f"{clip}: does not loop")
+        if worst > REST_GAP or apart > LOAF_APART:
+            fail(f"{clip}: he does not sit on the floor with both hands on the loaf")
+        if bend > CURLED_UP:
+            fail(f"{clip}: his legs are not drawn in")
+
+
+def check_dig_grip(arm, dig, side="R"):
+    """Every frame of `dig`, for hand `side`: each curled finger's last joint (3) is within MAX_GRIP_GAP of the
     handle's axis (R_Tool's Y, from its knob to its head), and the hand wraps the handle: seen
     down the handle, each curled finger (its joints and tip) turns MIN_WRAP or more round it, all
     the same way, and the thumb MIN_THUMB_WRAP or more the other way (it closes over the front).
@@ -539,29 +593,31 @@ def check_dig_grip(arm, dig):
         tool = arm.matrix_world @ arm.pose.bones["R_Tool"].matrix
         o, y = tool.translation, tool.col[1].to_3d().normalized()
         for finger in CURLED:
-            p = arm.matrix_world @ arm.pose.bones[f"R_{finger}3"].head
+            p = arm.matrix_world @ arm.pose.bones[f"{side}_{finger}3"].head
             t = max(-build_dwarf.HANDLE_BELOW, min(build_dwarf.HANDLE_ABOVE, (p - o).dot(y)))
             d = (p - (o + y * t)).length
             if d > worst[0]:
                 worst = (d, finger, f)
         for finger in CURLED + ("Thumb",):
             pb = arm.pose.bones
-            pts = [pb[f"R_{finger}{k}"].head for k in (1, 2, 3)] + [pb[f"R_{finger}3"].tail]
+            pts = [pb[f"{side}_{finger}{k}"].head for k in (1, 2, 3)] + [pb[f"{side}_{finger}3"].tail]
             pts = [arm.matrix_world @ q - o for q in pts]
             pts = [q - q.dot(y) * y for q in pts]
             turn = sum(math.degrees(a.angle(b)) * (1 if a.cross(b).dot(y) > 0 else -1)
                        for a, b in zip(pts, pts[1:]))
+            if side == "L":
+                turn = -turn  # its mirror image
             want = -MIN_THUMB_WRAP if finger == "Thumb" else MIN_WRAP
             if turn / want < least[0]:
                 least = (turn / want, turn, finger, f)
             if turn / want < 1:
                 fail(f"dig: {finger} turns {turn:.0f} deg round the handle on frame {f} (needs "
                      f"{want:.0f}): the hand does not wrap it")
-    print(f"check_dwarf: dig grip: every curled finger's last joint within {worst[0] * 1000:.1f} mm "
+    print(f"check_dwarf: dig grip, {side} hand: every curled finger's last joint within {worst[0] * 1000:.1f} mm "
           f"of the handle's axis (worst {worst[1]}, frame {worst[2]}); the fingers wrap it, the "
           f"thumb over it (least: {least[2]} {abs(least[1]):.0f} deg, frame {least[3]})")
     if worst[0] > MAX_GRIP_GAP:
-        fail(f"dig: the right hand is open on the handle ({worst[1]} {worst[0] * 1000:.0f} mm away on frame {worst[2]})")
+        fail(f"dig: the {side} hand is open on the handle ({worst[1]} {worst[0] * 1000:.0f} mm away on frame {worst[2]})")
 
 
 def check_ramp_walks(arm, mesh, actions):

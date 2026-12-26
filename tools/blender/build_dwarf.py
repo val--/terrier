@@ -368,7 +368,7 @@ def relax_hands(arm):
 # tilted GRIP_TILT degrees from square towards the fingertips (a hammer grip with the wrist
 # turned down a little). `dig` turns R_Tool about its Z axis from there, like a wrist.
 GRIP_TILT = 45.0
-HANDLE_BELOW = 0.06  # model units of handle under the fist
+HANDLE_BELOW = BASE.get("dig", {}).get("below", 0.06)  # model units of handle under the (right) fist
 HANDLE_ABOVE = 0.27  # model units from the fist to the head
 WOOD = (0.86, 0.6, 0.33)
 STEEL = (0.84, 0.88, 0.94)
@@ -871,7 +871,136 @@ def add_tool_base(arm, base):
     base[TOOL_BONE] = base[TOOL_PARENT] @ bones[TOOL_PARENT].matrix_local.inverted() @ bones[TOOL_BONE].matrix_local
 
 
+def hand_holds(arm, mesh):
+    """How both hands hold the handle in a two-handed dig: ({side: finger curls}, {side: the handle's
+    frame in that hand's own space}: Y towards the pick's head, X where the fingers point)."""
+    bones = arm.data.bones
+    curls, holds = {}, {}
+    for side in "LR":
+        if side == "R":
+            frame = bones[TOOL_BONE].matrix_local
+        else:
+            centre, handle = palm_grip(arm, side, BASE["grip"])
+            along = bones["L_Mid1"].head_local - bones["L_Hand"].head_local
+            frame = _tool_frame(centre, handle, along)
+        curls[side], _ = wrap_curls(arm, mesh, side, frame)
+        holds[side] = bones[side + "_Hand"].matrix_local.inverted() @ frame
+    return curls, holds
+
+
+def _tool_frame(at, handle, point):
+    y = Vector(handle).normalized()
+    x = Vector(point)
+    x = (x - x.dot(y) * y).normalized()
+    m = Matrix((x, y, x.cross(y))).transposed().to_4x4()
+    m.translation = Vector(at)
+    return m
+
+
+def two_hand_pose(arm, base, order, c, curls, holds):
+    """Armature-space matrices of every bone for one frame of the two-handed dig, from its channels
+    `c` (dwarf_bases.py `dig`), and how far each hand stays from its place on the handle. The pickaxe
+    is placed first; the hands go where it is held, the arms follow, the feet stay put."""
+    tool = _tool_frame(c["at"], c["handle"], c["point"])
+    left = tool @ Matrix.Translation((0, -BASE["dig"]["left"], 0)) @ Matrix.Rotation(math.radians(c["left_roll"]), 4, "Y")
+    hands = {"R": tool @ holds["R"].inverted(), "L": left @ holds["L"].inverted()}
+    new, knees, short = {}, {}, {}
+    for name in order:
+        bone = arm.data.bones[name]
+        m = base[name]
+        side, part = name[0], name[2:]
+        if bone.parent:
+            p = bone.parent.name
+            m = new[p] @ base[p].inverted() @ m
+            curled = curl_fingers(arm, name, new[p], base, {"L": 1.0, "R": 1.0}, curls)
+            if curled is not None:
+                new[name] = curled
+                continue
+        head = m.translation.copy()
+        if name == "Hip":
+            m = Matrix.Translation(c["hips"]) @ m
+            m = _rotate_at(m, m.translation.copy(), Quaternion(LEFT, math.radians(c["lean"])))
+        elif name in SPINE:
+            m = _rotate_at(m, head, Quaternion(UP, math.radians(c["twist"] / len(SPINE)))
+                           @ Quaternion(LEFT, math.radians(c["spine"] / len(SPINE))))
+        elif name == "Head":
+            m = _rotate_at(m, head, Quaternion(UP, math.radians(c["turn"])) @ Quaternion(LEFT, math.radians(c["head"])))
+        elif part == "Clavicle":  # the shoulder brought forward, or up
+            fore, up = c["shoulder_" + side]
+            sign = -1 if side == "L" else 1
+            m = _rotate_at(m, head, Quaternion(UP, math.radians(sign * fore)) @ Quaternion(Vector((1, 0, 0)), math.radians(-sign * up)))
+        elif part in ("Upperarm", "Thigh"):
+            mid, end = (side + "_Forearm", side + "_Hand") if part == "Upperarm" else (side + "_Calf", side + "_Foot")
+            goal = hands[side].translation if part == "Upperarm" else base[end].translation
+            pole = Vector(c["elbow_" + side]) if part == "Upperarm" else c["knee_" + side]
+            l1 = (base[mid].translation - base[name].translation).length
+            l2 = (base[end].translation - base[mid].translation).length
+            bend, short[end] = two_bone(head, goal, l1, l2, pole)
+            at = m @ base[name].inverted() @ base[mid].translation
+            m = _rotate_at(m, head, (at - head).rotation_difference(bend - head))
+            knees[mid] = (end, goal)
+        elif name in knees:
+            end, goal = knees[name]
+            at = m @ base[name].inverted() @ base[end].translation
+            m = _rotate_at(m, head, (at - head).rotation_difference(goal - head))
+        elif part == "Hand":
+            m = Matrix.Translation(head) @ hands[side].to_3x3().normalized().to_4x4()
+        elif part == "Foot":
+            m = Matrix.Translation(head) @ base[name].to_3x3().to_4x4()
+        new[name] = m
+    return new, short
+
+
+def make_two_handed_dig(arm, mesh):
+    order = bone_order(arm)
+    base = base_pose(arm)
+    add_tool_base(arm, base)
+    curls, holds = hand_holds(arm, mesh)
+    knees = {"knee_" + s: base_poles_of_legs(base)[s] for s in "LR"}
+    keys = BASE["dig"]["keys"]
+    channels = {k: [(f, Vector(v[k]) if isinstance(v[k], tuple) else v[k]) for f, v in keys] for k in keys[0][1]}
+    action = bpy.data.actions.new("dig")
+    set_action(arm, action)
+    prev, worst = {}, 0.0
+    for frame in range(DIG_FRAMES + 1):
+        c = {k: channel(v, frame) for k, v in channels.items()}
+        pose, short = two_hand_pose(arm, base, order, {**c, **knees}, curls, holds)
+        worst = max(worst, *short.values())
+        key_pose(arm, order, pose, prev, frame)
+    for c in fcurves(action):
+        for k in c.keyframe_points:
+            k.interpolation = "LINEAR"
+    log(f"dig: two hands on the handle, {DIG_FRAMES} frames, a hand or foot at most {worst * 1000:.1f} mm short")
+    return action
+
+
+def base_poles_of_legs(base):
+    out = {}
+    for s in "LR":
+        a, e = (base[f"{s}_{n}"].translation for n in ("Thigh", "Foot"))
+        u = (e - a).normalized()
+        # Knees bend forward, a little out.
+        p = Vector((1.0, 0.25 if s == "L" else -0.25, 0.0))
+        out[s] = (p - p.dot(u) * u).normalized()
+    return out
+
+
+def key_pose(arm, order, pose, prev, frame):
+    for name in order:
+        pb = arm.pose.bones[name]
+        loc, rot, scale = local_basis(arm, name, pose).decompose()
+        if name in prev and prev[name].dot(rot) < 0:
+            rot = -rot  # keep quaternion keys on one side for clean interpolation
+        prev[name] = rot
+        pb.rotation_mode = "QUATERNION"
+        pb.location, pb.rotation_quaternion, pb.scale = loc, rot, Vector((1, 1, 1))
+        for path in ("location", "rotation_quaternion", "scale"):
+            pb.keyframe_insert(data_path=path, frame=frame, group=name)
+
+
 def make_dig(arm, mesh):
+    if "dig" in BASE:
+        return make_two_handed_dig(arm, mesh)
     order = bone_order(arm)
     base = base_pose(arm)
     add_tool_base(arm, base)
@@ -888,16 +1017,7 @@ def make_dig(arm, mesh):
     prev = {}
     for frame, pose_name, interp in TIMELINE:
         pose = pose_matrices(arm, base, POSES[pose_name], order, grips, curls)
-        for name in order:
-            pb = arm.pose.bones[name]
-            loc, rot, scale = local_basis(arm, name, pose).decompose()
-            if name in prev and prev[name].dot(rot) < 0:
-                rot = -rot  # keep quaternion keys on one side for clean interpolation
-            prev[name] = rot
-            pb.rotation_mode = "QUATERNION"
-            pb.location, pb.rotation_quaternion, pb.scale = loc, rot, Vector((1, 1, 1))
-            for path in ("location", "rotation_quaternion", "scale"):
-                pb.keyframe_insert(data_path=path, frame=frame, group=name)
+        key_pose(arm, order, pose, prev, frame)
     by_frame = {f: i for f, _, i in TIMELINE}
     for c in fcurves(action):
         for k in c.keyframe_points:
@@ -1588,6 +1708,72 @@ def make_carries(arm):
         add_carry_bone(arm, bone, parent, bpy.data.actions["carry_" + kind], held[kind])
 
 
+# Sitting to eat and lying asleep, loops at 30 fps: a bite, then a while chewing; a slow breath.
+EAT_FRAMES = 66
+SLEEP_FRAMES = 108
+
+
+def eat_keys(held):
+    """`keys_of` for make_climb: sat on the floor, legs out in front, a loaf in both hands, brought to
+    his mouth once a loop. Places from the middle of his hips (ahead, out, up); the loaf's centre at
+    the first frame goes in `held`."""
+    spec = BASE["eat"]
+
+    def keys_of(base, b):
+        p = _carried(base)
+        mid = (p["L_Foot"].y + p["R_Foot"].y) / 2
+        n = EAT_FRAMES
+        beat = [(0, "lap"), (12, "bite"), (24, "bite"), (36, "lap"), (n, "lap")]
+        keys = {"hips": [(f, (spec["hips"][0], mid - p["Hip"].y, spec["hips"][1])) for f in (0, n)],
+                "lean": [(0, spec["lean"]), (n, spec["lean"])],
+                "spine": [(f, spec["spine"][k]) for f, k in beat],
+                # He chews: two small nods.
+                "head": [(f, spec["head"][k]) for f, k in beat[:4]] + [(43, spec["head"]["lap"] + 3), (49, spec["head"]["lap"]),
+                         (55, spec["head"]["lap"] + 3), (n, spec["head"]["lap"])],
+                "toe_L": [(0, spec["toe"]), (n, spec["toe"])], "toe_R": [(0, spec["toe"]), (n, spec["toe"])]}
+        for s, out in (("L", 1), ("R", -1)):
+            keys["hand_" + s] = [(f, (spec[k][0], mid + out * spec["apart"], spec[k][1])) for f, k in beat]
+            keys["elbow_" + s] = [(f, (-0.3, out * 0.8, -0.7)) for f in (0, n)]
+            keys["grip_" + s] = [(f, spec["grip"]) for f in (0, n)]
+            foot = Vector((spec["foot"][0], mid + out * spec["foot"][1], spec["foot"][2]))
+            keys["foot_" + s] = [(f, tuple(foot - p[s + "_Foot"])) for f in (0, n)]
+            keys["knee_" + s] = [(f, (0.2, out * 0.35, 1.0)) for f in (0, n)]
+        held["loaf"] = Vector((spec["lap"][0], mid, spec["lap"][1])) + Vector(spec["loaf"])
+        return _finish_keys(keys, base, p)
+    return keys_of
+
+
+def sleep_keys(base, b):
+    """`keys_of` for make_climb: curled up, knees and arms drawn in, as if standing: the view lays him on
+    his side. The back and head rise and fall with his breath."""
+    spec = BASE["sleep"]
+    p = _carried(base)
+    mid = (p["L_Foot"].y + p["R_Foot"].y) / 2
+    n = SLEEP_FRAMES
+    breath = [(0, 0.0), (44, 1.0), (52, 1.0), (n, 0.0)]
+    keys = {"hips": [(f, (0, mid - p["Hip"].y, 0)) for f in (0, n)], "lean": [(f, spec["lean"]) for f in (0, n)],
+            "spine": [(f, spec["spine"] - 5 * v) for f, v in breath], "head": [(f, spec["head"] + 3 * v) for f, v in breath]}
+    for s, out in (("L", 1), ("R", -1)):
+        hand, foot, elbow = (Vector(spec[k + s]) for k in ("hand_", "foot_", "elbow_"))
+        keys["hand_" + s] = [(f, (hand.x - 0.012 * v, mid + hand.y, hand.z + 0.008 * v)) for f, v in breath]
+        keys["foot_" + s] = [(f, tuple(Vector((foot.x, mid + foot.y, foot.z)) - p[s + "_Foot"])) for f in (0, n)]
+        keys["elbow_" + s] = [(f, tuple(elbow)) for f in (0, n)]
+        keys["knee_" + s] = [(f, (1.0, out * 0.1, 0.15)) for f in (0, n)]
+        keys["toe_" + s] = [(f, spec["toe"]) for f in (0, n)]
+        keys["grip_" + s] = [(f, spec["grip"]) for f in (0, n)]
+    return _finish_keys(keys, base, p)
+
+
+def make_rests(arm):
+    """`eat`, with the bone his loaf hangs on, and `sleep`."""
+    if "eat" not in BASE:
+        return
+    held = {}
+    make_climb(arm, "eat", EAT_FRAMES, eat_keys(held), root_motion=False)
+    make_climb(arm, "sleep", SLEEP_FRAMES, sleep_keys, root_motion=False)
+    add_carry_bone(arm, "Eat_Loaf", TOOL_PARENT, bpy.data.actions["eat"], held["loaf"])
+
+
 # --- 5. Walk speed, export ------------------------------------------------------------------------
 
 
@@ -1718,6 +1904,7 @@ def main():
             "from his feet to the ladder's front; planted: frame spans where a fist or "
             "foot stays put while he rises loop_rise_m a loop.")
     make_carries(arm)
+    make_rests(arm)
     spread_twist(arm)
     export(arm, {
         **clips,

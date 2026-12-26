@@ -573,7 +573,7 @@ func _process(delta: float) -> void:
 			if _carried[view.index].mesh != held:
 				_carried[view.index].mesh = held
 			_carried_logs[view.index].visible = carrying == "log"
-			for held_item in [_carried[view.index], _carried_logs[view.index]]:  # as dark as he is
+			for held_item: MeshInstance3D in view.carried:  # as dark as he is
 				if held_item.material_overlay != view.overlay:
 					held_item.material_overlay = view.overlay
 		start = Time.get_ticks_usec()
@@ -754,7 +754,11 @@ func add_dwarf_views() -> void:
 		carried_log.visible = false
 		_hang_carried(view, "log", carried_log, CARRIED_LOG_AT)
 		_carried_logs.append(carried_log)
-		view.carried = [carried, carried_log]
+		var eaten := MeshInstance3D.new()
+		eaten.mesh = _loaf
+		if view.hold_point("loaf") != null:
+			view.hold_point("loaf").add_child(eaten)
+		view.carried = [carried, carried_log, eaten]
 		var effects := DigFeel.new()
 		effects.sim = sim
 		effects.dwarf = view

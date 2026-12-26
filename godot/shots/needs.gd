@@ -77,9 +77,14 @@ func _eat() -> bool:
 	main.sim.set_dwarf_needs(1, 1.0, TIRED)
 	if not await _until(func(): return main.sim.dwarf_need(0) == "eating", 60.0):
 		return kit.fail("needs shots: dwarf 0 did not eat in 60 s (%s)" % main.sim.dwarf_activity(0))
-	Engine.time_scale = 0.0
 	main.set_view_2d(false)
 	main.rig.position = main.sim.dwarf_position(0)
+	await kit.seconds(1.0)  # he sits down
+	Engine.time_scale = 0.0
+	var eater = main.dwarves[0]
+	if eater._player.current_animation != "eat" or not eater.hold_point("loaf").visible:
+		Engine.time_scale = 1.0
+		return kit.fail("needs shots: he does not sit with his loaf (%s)" % eater._player.current_animation)
 	main.rig.set_zoom(5.0)
 	await _frames(20)
 	await kit.shot("53a_eating_3d")
@@ -101,6 +106,10 @@ func _sleep() -> bool:
 	main.rig.set_zoom(5.0)
 	await kit.seconds(1.0)
 	Engine.time_scale = 0.0
+	var sleeper = main.dwarves[1]
+	if sleeper._player.current_animation != "sleep" or sleeper._rig.face.amounts().get("blink", 0.0) < 0.99:
+		Engine.time_scale = 1.0
+		return kit.fail("needs shots: he is not curled up with his eyes shut (%s)" % sleeper._player.current_animation)
 	var told: String = main.journal.label.text
 	if not (told.contains("very hungry") and told.contains("very tired")):
 		Engine.time_scale = 1.0

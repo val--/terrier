@@ -1262,7 +1262,7 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
 - `godot/gestures.gd`: what he does with his arms, back and head over the playing clip, a
   `SkeletonModifier3D` after the carry pose and before foot placement (two-bone reaches, no clips):
   the speaker of a chat moves his hands, the listener nods, they take turns; tired (energy under
-  `dwarf_view.gd` `TIRED`) he stoops, wipes his brow and yawns; he eats and rests. A full hand does
+  `dwarf_view.gd` `TIRED`) he stoops, wipes his brow and yawns; he chews and rests. A full hand does
   not move. Two who meet wave first, the right hand open, palm ahead, fingers straight (`wave`; the
   wardrobe's portrait waves too). The mouth and brows come from the face rig.
 - Outfits and hats: `tools/blender/make_clothes.py` cuts them from the body's own surface (`OUTFITS`,
@@ -1549,6 +1549,14 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   all at the wrist, which creased the skin: it is now shared with the forearm's two twist bones,
   which Tripo leaves without weight (`forearm_twist`; the check counts a forearm, its twist bones
   and hand as one). Clothes take the body's weights, so sleeves turn with it.
+- Digging, both hands hold the pickaxe (`dig` in `dwarf_bases.py`, `make_two_handed_dig`): each key
+  places the pickaxe, the hands go where it is held, the arms follow. His arms are short: he turns his
+  back and brings his shoulders forward to raise it by his right ear, never over his head, then
+  strikes with his knees bent. The places were searched for both hands to reach them, clear of the
+  belly and head. The check wants both hands wrapped round the handle all along.
+- Resting (`eat`, `sleep`, `make_rests`): eating he sits on the floor, legs out, a loaf in both hands
+  (it hangs on the bone `Eat_Loaf`, shown by `dwarf_view.gd` only then); asleep he curls up and
+  breathes slowly, eyes shut (`face_layer.gd` `shut`). The clip has him upright: the view lays him on his side.
 - Arms: Tripo's `idle` and `walk` rest the hands on the hips; the build swings both arms 11° out
   at the shoulders (`arms_out`) so they hang clear of a worn tunic and belt. The other clips start
   from `idle`'s first pose, so they start and end in it too; the check skips the arms when it

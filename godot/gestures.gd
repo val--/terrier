@@ -1,7 +1,7 @@
 extends SkeletonModifier3D
 ## What a dwarf's body says over whatever clip plays (README "Gestures"): arms that go with his
 ## words when he chats and a head that nods when he listens, the bent back and the yawn of a tired
-## one, bread brought to the mouth, an open hand waved at the one he meets. Made of a few poses, not clips: each hand has a point to reach
+## one, an open hand waved at the one he meets. Made of a few poses, not clips: each hand has a point to reach
 ## (a two-bone solve from the shoulder) and the back and head a bend, all eased, so any of them
 ## goes over standing or walking and one passes into the next. Runs after the carry pose and before
 ## the feet (dwarf_view.gd), which tells it what he does; the face follows (creator/face_layer.gd).
@@ -16,8 +16,8 @@ const REST_HAND := Vector3(0.20, -0.13, 0.11)
 const POSES := {
 	"open": Vector3(0.24, 0.02, 0.23), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.32, 0.08, 0.10),
 	"raise": Vector3(0.17, 0.20, 0.27), "belly": Vector3(0.225, -0.10, 0.05), "hip": Vector3(0.03, -0.14, 0.23),
-	"brow": Vector3(0.17, 0.33, 0.07), "yawn": Vector3(0.235, 0.17, 0.02), "bite": Vector3(0.225, 0.15, 0.03),
-	"bread": Vector3(0.24, 0.0, 0.10), "wave": Vector3(0.15, 0.20, 0.31),
+	"brow": Vector3(0.17, 0.33, 0.07), "yawn": Vector3(0.235, 0.17, 0.02),
+	"wave": Vector3(0.15, 0.20, 0.31),
 }
 ## What a speaker does with his hands: [right, left] ("" hangs).
 const WORDS := [["open", "open"], ["point", "hip"], ["wide", "wide"], ["raise", ""], ["open", ""], ["", "raise"],
@@ -124,9 +124,7 @@ func advance(delta: float) -> void:
 			if _weary == "yawn":
 				bend = Vector2(-3.0, -12.0)
 		Mood.EAT:
-			var bite := fmod(_t, 2.2) < 0.9
-			points = ["bite" if bite else "bread", "bite" if bite else "bread"]
-			bend = Vector2(3.0, 9.0 if bite else 3.0)
+			points = ["", ""]  # his arms are the clip's (`eat`); his mouth chews
 	_wave = maxf(_wave - delta, 0.0)
 	var waves := _wave > 0.0 and not hands_full
 	if waves:

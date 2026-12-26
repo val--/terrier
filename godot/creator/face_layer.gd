@@ -16,6 +16,8 @@ var face: Dictionary
 var expression := "neutral"
 ## Blinks at random, timing.blink_interval seconds apart.
 var blink := true
+## Asleep: the eyes close, and stay so.
+var shut := false
 ## Talks: the jaw and mouth corners in syllables, wide on accents, with pauses.
 var talk := false
 ## Pose name -> amount to show instead of the above, still (checks and shots); {} for the live face.
@@ -161,7 +163,12 @@ func _step(delta: float) -> void:
 	for e in _weights:
 		_weights[e] = move_toward(_weights[e], 1.0 if e == expression else 0.0, rate)
 	# Blinks: close, hold, open.
-	if _blink_t >= 0.0:
+	if shut:
+		_blink_t = -1.0
+		_blink_amount = move_toward(_blink_amount, 1.0, delta * 2.5)
+	elif _blink_t < 0.0 and _blink_amount > 0.0:  # waking
+		_blink_amount = move_toward(_blink_amount, 0.0, delta * 2.5)
+	elif _blink_t >= 0.0:
 		_blink_t += delta
 		var c: float = tm.blink_close
 		var h: float = tm.blink_hold

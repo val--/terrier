@@ -89,9 +89,13 @@ const CARRY := {
 	"ration": {"clip": "carry_stone", "roots": ["R_Clavicle"], "bone": "Carry_Stone"},
 }
 ## Asleep (TerrierSim.dwarf_need), he lies on his side: the body turned a quarter about his
-## facing, raised so his shoulder rests on the floor, eased in and out at LIE_EASE turns a second;
-## the idle clip breathes on, a "z" floats over him. Eating is the idle clip, standing.
+## facing, raised so his shoulder rests on the floor, eased in and out at LIE_EASE turns a second,
+## while he curls up (the `sleep` clip, REST_BLEND seconds in), and a "z" floats over him. Eating, he
+## sits on the floor (`eat`), a loaf in his hands, LOAF_SIZE of one as it is carried.
+const REST_BLEND := 0.5
+const LOAF_SIZE := 0.75
 const LIE_LIFT := 0.18
+const LIE_SHIFT := 0.5  # from his feet to his middle: he lies over his own cell
 const LIE_EASE := 2.5
 const SLEEP_Z_AT := Vector3(0.0, 0.75, 0.0)
 ## Hurrying, he leans forward this much (radians, about the feet), eased at LEAN_EASE a second.
@@ -171,6 +175,7 @@ var _fade := Color.WHITE
 var _fade_cut := []
 ## How far he lies down, 0 (standing) to 1 (asleep on his side), and his "z".
 var _lie := 0.0
+var _loaf: Node3D  # in his hands while he eats
 var _z: Label3D
 
 
@@ -239,7 +244,7 @@ func _add_model() -> void:
 	_player = _rig.player
 	assert(is_equal_approx(clips.height_m, HEIGHT),
 		"%s was built for a %.2f m dwarf, the view shows %.2f m: rebuild it" % [from, clips.height_m, HEIGHT])
-	for anim in ["idle", "walk", "dig"]:
+	for anim in ["idle", "walk", "dig", "eat", "sleep"]:
 		assert(_player.has_animation(anim), "%s has no %s clip" % [_rig.base.model, anim])
 		_player.get_animation(anim).loop_mode = Animation.LOOP_LINEAR
 	for anim in ["climb_up", "climb_down"]:
@@ -276,18 +281,11 @@ func _add_model() -> void:
 	skeleton.add_child(_carry)
 	skeleton.move_child(_carry, _rig.feet.get_index())  # before foot placement
 	for kind in CARRY:
-		assert(_player.has_animation(CARRY[kind].clip) and skeleton.find_bone(CARRY[kind].bone) >= 0,
-			"%s has no %s clip or %s bone: run tools/blender/build_dwarf.py" % [_rig.base.model, CARRY[kind].clip, CARRY[kind].bone])
-		var attach := BoneAttachment3D.new()
-		attach.bone_name = CARRY[kind].bone
-		skeleton.add_child(attach)
-		# The bone has the skeleton's axes in the carry pose: undo the model's turn and scale, so
-		# the item hangs on it as on this node (+Z his facing, metres).
-		var hold := Node3D.new()
-		hold.transform = model.transform.affine_inverse()
-		hold.transform.origin = Vector3.ZERO
-		attach.add_child(hold)
-		_holds[kind] = hold
+		_holds[kind] = _hold_on(CARRY[kind].bone, CARRY[kind].clip)
+	_loaf = _hold_on("Eat_Loaf", "eat")
+	_loaf.scale *= LOAF_SIZE
+	_loaf.visible = false
+	_holds["loaf"] = _loaf
 	_gestures = Gestures.new(index)
 	_gestures.face = _rig.face
 	skeleton.add_child(_gestures)
@@ -307,6 +305,21 @@ func _add_model() -> void:
 	if not is_equal_approx(_dig_rate, 1.0):
 		push_warning("dig clip lasts %.3f s but hits come every %.3f s: playing it at %.2fx" % [
 			_dig_length, TerrierSim.dig_hit_interval(), _dig_rate])
+
+
+## A node on `bone`, where `clip` holds an item. The bone has the skeleton's axes in that pose: undo the
+## model's turn and scale, so the item hangs on it as on this node (+Z his facing, metres).
+func _hold_on(bone: String, clip: String) -> Node3D:
+	assert(_player.has_animation(clip) and _rig.skeleton.find_bone(bone) >= 0,
+		"%s has no %s clip or %s bone: run tools/blender/build_dwarf.py" % [_rig.base.model, clip, bone])
+	var attach := BoneAttachment3D.new()
+	attach.bone_name = bone
+	_rig.skeleton.add_child(attach)
+	var hold := Node3D.new()
+	hold.transform = _rig.model.transform.affine_inverse()
+	hold.transform.origin = Vector3.ZERO
+	attach.add_child(hold)
+	return hold
 
 
 ## A soft disc with a ring in his colour (`tint`) under the feet: cheap (one quad, unshaded, no shadow, no depth
@@ -407,6 +420,8 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		activity = "ladder"
 	elif activity == "walking" and _move.hurry:
 		activity = "hurrying"
+	elif activity == "idle" and sim.dwarf_need(index) in ["eating", "sleeping"]:
+		activity = sim.dwarf_need(index)
 	set_activity(activity)
 	var lean := HURRY_LEAN if activity == "hurrying" else 0.0
 	body.rotation.x = move_toward(body.rotation.x, lean, LEAN_EASE * delta)
@@ -419,14 +434,16 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	var asleep: bool = sim.dwarf_need(index) == "sleeping"
 	_lie = move_toward(_lie, 1.0 if asleep else 0.0, LIE_EASE * delta)
 	body.rotation.z = _lie * PI / 2.0
-	body.position.y = _lie * LIE_LIFT
+	body.position = _lie * Vector3(LIE_SHIFT, LIE_LIFT, 0.0)
 	_z.visible = asleep and _lie > 0.99
+	if _rig != null and _rig.face != null:
+		_rig.face.shut = asleep
 	if _gestures != null:
 		_gestures.hands_full = not sim.dwarf_carrying(index).is_empty()
 		_gestures.set_mood(_mood(activity, delta))
 	if _feet != null:
 		_feet.body_y = global_position.y
-		var on := 0.0 if climbing or kind in LADDERS or _lie > 0.0 else 1.0
+		var on := 0.0 if climbing or kind in LADDERS or _lie > 0.0 or activity == "eating" else 1.0
 		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * delta)
 	_place_marker(climbing)
 
@@ -507,6 +524,7 @@ func set_activity(activity: String) -> void:
 	if activity == _activity:
 		return
 	var was_digging := _activity == "digging"
+	var was_resting := _activity in ["eating", "sleeping"]
 	_activity = activity
 	if _player == null:
 		return
@@ -527,13 +545,17 @@ func set_activity(activity: String) -> void:
 		"ramp_up", "ramp_down":
 			# In place like walk: the planted foot moves back one block per move.
 			_player.play(activity, BLEND, 1.0 / (_move.seconds * _ramp_speed[activity]))
+		"eating", "sleeping":
+			_player.play("eat" if activity == "eating" else "sleep", REST_BLEND)
 		_:
-			_player.play("idle", DIG_BLEND_OUT if was_digging else BLEND)
+			_player.play("idle", DIG_BLEND_OUT if was_digging else REST_BLEND if was_resting else BLEND)
+	if _loaf != null:
+		_loaf.visible = activity == "eating"
 	if was_digging:
 		_pickaxe_hide_in = DIG_BLEND_OUT  # put away once the last strike has settled
 
 
-## The node a carried item of `kind` ("stone", "log") hangs on, centred where the carry pose holds
+## The node a carried item of `kind` ("stone", "log", or "loaf": the one he eats, shown only then) hangs on, centred where the carry pose holds
 ## it, axes and scale as this node's; null for the placeholder (main.gd places it on this node).
 func hold_point(kind: String) -> Node3D:
 	return _holds.get(kind)
