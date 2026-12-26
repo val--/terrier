@@ -1288,7 +1288,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   `godot/models/parts/outfit/` and `parts/headwear/`). An outfit hides the body under it (`covers`)
   and takes the place of top, bottom, footwear and gloves (`conflicts`). Hats leave room for the hair.
   The limbs' pull fades out at the belt and the vest's armholes (`steady`), and the shirt moves with the
-  vest over it (`move_with`): the script fails if it comes through in a clip (`check_layers`).
+  vest over it (`move_with`): the script fails if it comes through in a clip (`check_layers`). Before the
+  shoulder the vest's edge goes a little with the arm (`before_shoulder`), or a point of it sticks out.
   In the armpits the cloth is drawn smooth (`relax`), or a raised arm would unfold it into teeth.
   The arm's skin under the shortest sleeve is the torso's (`base_masks.py` `SHORT_SLEEVE`), hidden with it.
   Collars and the skin over them end along one line round the neck (`base_masks.py` `neck_line`).

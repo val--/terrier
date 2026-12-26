@@ -428,6 +428,12 @@ def from_armhole(p):
     return best
 
 
+def before_shoulder(p):
+    """1 on the front of the shoulder, where the sleeve swells when the arm comes forward; 0 well off it. The
+    vest's edge goes with the arm there: left behind, a pointed end of it stuck out of the sleeve."""
+    return smoothstep(-0.13, -0.03, p.x) * smoothstep(0.43, 0.52, p.z)
+
+
 def cut_where(bm, field):
     """Cuts away what has `field(point)` under 0, along a clean edge."""
     at = {v: field(v.co) for v in bm.verts}
@@ -648,6 +654,7 @@ def outfit(body, obj, arm, parts):
         steady(o, make is vest)
         if make is vest:
             even_out(o, lambda p: from_armhole(p) < 0.03, passes=4)  # no farther: the hips' share would come up
+            even_out(o, lambda p: from_armhole(p) < 0.03 and before_shoulder(p) > 0.3, passes=8)
         if make is vest_shirt:
             even_out(o, lambda p: abs(from_armhole(p)) < 0.06 and abs(p.y) < 0.225)  # short of the elbow
         elif make in (tshirt, jumper, coat):
@@ -705,7 +712,7 @@ def steady(obj, armholes):
             rest[group("Hip")] = rest.get(group("Hip"), 0.0) + lost
         want = share
         if armholes and v.co.z > 0.40:
-            want = 1.0 - smoothstep(-0.07, 0.03, from_armhole(v.co))
+            want = 1.0 - smoothstep(-0.07, 0.03, from_armhole(v.co) - 0.030 * before_shoulder(v.co))
         elif armholes and from_armhole(v.co) > 0:
             want = 0.0
         if abs(want - share) < 1e-4 and lost <= 1e-4 and not neck:
