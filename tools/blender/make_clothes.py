@@ -292,7 +292,7 @@ def shoes(body):
     return shod(body, "shoes", 0.086, 0.074)
 
 
-def gloves(body):
+def gloves(body, flare=0.012):
     halves = []
     for side in (1, -1):
         bm = body.skin(("hands", "forearms"), [((0, side * 0.335, 0), (0, -side, 0))])
@@ -304,9 +304,30 @@ def gloves(body):
         for v in bm.verts:
             near = (0.362 - abs(v.co.y)) / 0.027
             if near > 0:  # the cuff flares
-                v.co += Vector((v.normal.x, 0, v.normal.z)) * 0.012 * min(near, 1.0)
-        halves.append(finish_mesh("glove", bm, lambda c: "cuff" if abs(c.y) < 0.362 else "leather", 0.003))
+                v.co += Vector((v.normal.x, 0, v.normal.z)) * flare * min(near, 1.0)
+        halves.append(finish_mesh("glove", bm, lambda c: "cuff" if flare and abs(c.y) < 0.362 else "leather", 0.003))
     return join("gloves", halves)
+
+
+def tucked_gloves(body):
+    """Without a cuff, for a thick sleeve over them: a flared one goes in and out of it."""
+    return gloves(body, flare=0.0)
+
+
+def fur_cuffs(body):
+    """A fur ring round the end of each of the coat's sleeves, over the glove (`hold_as_one`)."""
+    out = []
+    for side in (1, -1):
+        bm = body.skin(("hands", "forearms"), [((0, side * 0.337, 0), (0, -side, 0)), ((0, side * 0.353, 0), (0, side, 0))])
+        largest(bm)
+        xs, zs = [v.co.x for v in bm.verts], [v.co.z for v in bm.verts]
+        bm.free()
+        ring = torus("fur_cuff", "fur", (0, 0, 0), (max(xs) - min(xs)) / 2 - 0.004, (max(zs) - min(zs)) / 2 - 0.004, 0.024,
+                     lumps=0.08)
+        ring.data.transform(Matrix.Translation(((max(xs) + min(xs)) / 2, side * 0.345, (max(zs) + min(zs)) / 2))
+                            @ Matrix.Rotation(math.radians(90), 4, "X"))
+        out.append(ring)
+    return join("fur_cuffs", out)
 
 
 def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, seams=()):
@@ -496,7 +517,7 @@ OUTFITS = {
               ["torso", "upper_arms", "hands", "hips", "thighs", "shins", "feet"]),
     "craftsman": ("Craftsman's outfit", (trousers, boots, tshirt, braces, tool_belt),
                   ["torso", "hips", "thighs", "shins", "feet"]),
-    "winter": ("Fur-lined coat", (trousers, boots, gloves, coat),
+    "winter": ("Fur-lined coat", (trousers, boots, tucked_gloves, coat, fur_cuffs),
                ["torso", "upper_arms", "hands", "hips", "thighs", "shins", "feet"]),
     "homespun": ("Thick jumper", (trousers, shoes, jumper), ["torso", "upper_arms", "hips", "thighs", "shins", "feet"]),
 }
@@ -514,8 +535,28 @@ def outfit(body, obj, arm, parts):
         o = make(body)
         F.skin_to(o, obj, arm, smooth_below=0.40 if make in SWAY else None)
         hold_on_trunk(o)
+        if make is fur_cuffs:
+            hold_as_one(o)
         made.append(o)
     return join("outfit", made)
+
+
+def hold_as_one(obj):
+    """Each side of `obj` moves in one piece with the arm above the wrist: the mean of its vertices'
+    weights, the hand's and fingers' left out."""
+    names = {g.index: g.name for g in obj.vertex_groups}
+    for side, sign in (("L_", 1), ("R_", -1)):
+        own = [v.index for v in obj.data.vertices if v.co.y * sign > 0]
+        total = {}
+        for i in own:
+            for e in obj.data.vertices[i].groups:
+                if names[e.group].startswith((side + "Upperarm", side + "Forearm")):
+                    total[e.group] = total.get(e.group, 0.0) + e.weight
+        whole = sum(total.values())
+        for g in obj.vertex_groups:
+            g.remove(own)
+        for g, w in total.items():
+            obj.vertex_groups[g].add(own, w / whole, "REPLACE")
 
 
 def hold_on_trunk(obj):
