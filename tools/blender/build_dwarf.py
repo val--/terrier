@@ -942,10 +942,12 @@ def _tool_frame(at, handle, point):
 def two_hand_pose(arm, base, order, c, curls, holds):
     """Armature-space matrices of every bone for one frame of the two-handed dig, from its channels
     `c` (dwarf_bases.py `dig`), and how far each hand stays from its place on the handle. The pickaxe
-    is placed first; the hands go where it is held, the arms follow, the feet stay put."""
+    is placed first; the hands go where it is held, the arms follow, the feet stay put, off idle's by `feet`. The right hand
+    slides `slide` up the handle from its usual place, towards the head."""
     tool = _tool_frame(c["at"], c["handle"], c["point"])
     left = tool @ Matrix.Translation((0, -BASE["dig"]["left"], 0)) @ Matrix.Rotation(math.radians(c["left_roll"]), 4, "Y")
-    hands = {"R": tool @ holds["R"].inverted(), "L": left @ holds["L"].inverted()}
+    right = tool @ Matrix.Translation((0, c.get("slide", 0.0), 0))
+    hands = {"R": right @ holds["R"].inverted(), "L": left @ holds["L"].inverted()}
     new, knees, short = {}, {}, {}
     for name in order:
         bone = arm.data.bones[name]
@@ -973,7 +975,7 @@ def two_hand_pose(arm, base, order, c, curls, holds):
             m = _rotate_at(m, head, Quaternion(UP, math.radians(sign * fore)) @ Quaternion(Vector((1, 0, 0)), math.radians(-sign * up)))
         elif part in ("Upperarm", "Thigh"):
             mid, end = (side + "_Forearm", side + "_Hand") if part == "Upperarm" else (side + "_Calf", side + "_Foot")
-            goal = hands[side].translation if part == "Upperarm" else base[end].translation
+            goal = hands[side].translation if part == "Upperarm" else base[end].translation + Vector(BASE["dig"]["feet"][side])
             pole = Vector(c["elbow_" + side]) if part == "Upperarm" else c["knee_" + side]
             l1 = (base[mid].translation - base[name].translation).length
             l2 = (base[end].translation - base[mid].translation).length
@@ -985,6 +987,8 @@ def two_hand_pose(arm, base, order, c, curls, holds):
             end, goal = knees[name]
             at = m @ base[name].inverted() @ base[end].translation
             m = _rotate_at(m, head, (at - head).rotation_difference(goal - head))
+        elif name == TOOL_BONE:
+            m = tool.copy()
         elif part == "Hand":
             m = Matrix.Translation(head) @ hands[side].to_3x3().normalized().to_4x4()
         elif part == "Foot":
@@ -1162,13 +1166,26 @@ def base_poles(base):
     return poles
 
 
+def hand_turned(arm, side, palm, tips):
+    """Rotation, from rest, of the hand `side` whose palm faces `palm` and whose fingers point at `tips`."""
+    def frame(n, along):
+        n = Vector(n).normalized()
+        along = Vector(along)
+        along = (along - along.dot(n) * n).normalized()
+        return Matrix((n, along, n.cross(along))).transposed()
+    bones = arm.data.bones
+    rest = frame(palm_normal(arm, side), bones[f"{side}_Mid1"].head_local - bones[f"{side}_Hand"].head_local)
+    return frame(palm, tips) @ rest.transposed()
+
+
 def climb_pose(arm, base, order, c, curls=None):
     """Armature-space matrices of every bone for one frame of a climb, from the evaluated
     channels `c`: hips offset and lean, spine and head pitch (and, when given, the spine's
     `twist` about the vertical), hand and foot targets with their poles, toe pitch, and on a base
-    with `curls` the hands' grip. In the world of the climb (the
+    with `curls` the hands' grip. With `palm_L`, `tips_L` (and R) a hand is turned that way, its hold
+    point still on its target; without, it follows the forearm. In the world of the climb (the
     ledge fixed), not yet in place."""
-    new, aim_at, short = {}, {}, {}
+    new, aim_at, turned, short = {}, {}, {}, {}
     grips = {s: c["grip_" + s] for s in "LR" if "grip_" + s in c} if curls else None
     for name in order:
         bone = arm.data.bones[name]
@@ -1194,16 +1211,24 @@ def climb_pose(arm, base, order, c, curls=None):
         elif name in CHAINS:
             mid, end, target, pole = CHAINS[name]
             carry = m @ base[name].inverted()
+            goal, side = c[target], name[0]
+            if target[:4] == "hand" and "palm_" + side in c:
+                end, wrist = side + "_Hand", arm.data.bones[side + "_Hand"].head_local
+                turned[end] = hand_turned(arm, side, c["palm_" + side], c["tips_" + side])
+                hold = right_hold(arm)
+                goal = goal - turned[end] @ ((hold if side == "R" else mirror(hold)) - wrist)
             l1 = (base[mid].translation - base[name].translation).length
             l2 = (base[end].translation - base[mid].translation).length
-            elbow, short[target] = two_bone(head, c[target], l1, l2, c[pole])
+            elbow, short[target] = two_bone(head, goal, l1, l2, c[pole])
             at = carry @ base[mid].translation
             m = _rotate_at(m, head, (at - head).rotation_difference(elbow - head))
-            aim_at[mid] = (end, c[target])
+            aim_at[mid] = (end, goal)
         elif name in aim_at:
             end, target = aim_at[name]
             at = m @ base[name].inverted() @ base[end].translation
             m = _rotate_at(m, head, (at - head).rotation_difference(target - head))
+        elif name in turned:
+            m = Matrix.Translation(head) @ (turned[name] @ bone.matrix_local.to_3x3()).to_4x4()
         elif name in ("L_Foot", "R_Foot"):
             # Feet keep their base orientation in the world (flat), pitched toes-down by `toe`.
             rot = Quaternion(LEFT, math.radians(c["toe_" + name[0]])).to_matrix() @ base[name].to_3x3()
@@ -1546,7 +1571,11 @@ def ladder_keys(arm):
             # A base whose arms bend holds on with bent elbows, his body nearer: short legs reach.
             reach[s] *= BASE.get("ladder_arm", 1.0)
         fist_x = front - LADDER_FIST_OUT
-        rail = {"L": LADDER_RAIL_M * b, "R": -LADDER_RAIL_M * b}
+        hands = BASE.get("ladder_hands")  # a hand with fingers holds the rail from outside, not its face
+        if hands:
+            fist_x = front + hands["in"]
+        grasp = LADDER_RAIL_M * b + (hands["out"] if hands else 0.0)
+        rail = {"L": grasp, "R": -grasp}
         # The right fist is planted the first half (with the left foot), the left the second.
         plant = {"R": 0.0, "L": 0.5}
         poles = base_poles(base)
@@ -1634,8 +1663,13 @@ def ladder_keys(arm):
             keys["elbow_L"], keys["elbow_R"] = ([(f, (-0.3, side, -1.0)) for f in (0, n)] for side in (0.6, -0.6))
         else:
             keys["elbow_L"] = keys["elbow_R"] = [(0, None), (n, None)]  # straight arms: no bend
+        if hands:
+            for s, out in (("L", 1), ("R", -1)):
+                for k in ("palm", "tips"):
+                    x, y, z = hands[k]
+                    keys[f"{k}_{s}"] = [(f, (x, out * y, z)) for f in (0, n)]
         if BASE["finger_curl"]:  # each hand closes round its rail, and opens on the way to the next hold
-            shut, loose, k = 0.75, 0.25, n // 8
+            shut, loose, k = hands["grip"] if hands else 0.75, 0.25, n // 8
             keys["grip_R"] = [(0, shut), (n // 2, shut), (n // 2 + k, loose), (n - k, loose), (n, shut)]
             keys["grip_L"] = [(0, shut), (k, loose), (n // 2 - k, loose), (n // 2, shut), (n, shut)]
         return _finish_keys(keys, base, p)
@@ -1775,8 +1809,12 @@ def eat_keys(held):
                 "toe_L": [(0, spec["toe"]), (n, spec["toe"])], "toe_R": [(0, spec["toe"]), (n, spec["toe"])]}
         for s, out in (("L", 1), ("R", -1)):
             keys["hand_" + s] = [(f, (spec[k][0], mid + out * spec["apart"], spec[k][1])) for f, k in beat]
-            keys["elbow_" + s] = [(f, (-0.3, out * 0.8, -0.7)) for f in (0, n)]
+            keys["elbow_" + s] = [(f, (spec["elbow"][0], out * spec["elbow"][1], spec["elbow"][2])) for f in (0, n)]
             keys["grip_" + s] = [(f, spec["grip"]) for f in (0, n)]
+            for name in ("palm", "tips"):  # the loaf between his palms, both hands tipped up together to bite
+                x, y, z = spec[name]
+                keys[f"{name}_{s}"] = [(f, tuple(Quaternion(LEFT, math.radians(-spec["tip_up"] * (k == "bite")))
+                                                 @ Vector((x, out * y, z)))) for f, k in beat]
             foot = Vector((spec["foot"][0], mid + out * spec["foot"][1], spec["foot"][2]))
             keys["foot_" + s] = [(f, tuple(foot - p[s + "_Foot"])) for f in (0, n)]
             keys["knee_" + s] = [(f, (0.2, out * 0.35, 1.0)) for f in (0, n)]

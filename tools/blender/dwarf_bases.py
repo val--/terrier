@@ -67,57 +67,58 @@ BASES = {
         # The two-handed dig (build_dwarf.two_hand_pose), key by key: where the pickaxe is held (`at`,
         # the right hand), its handle's direction and its point's; the hips, spine, head and shoulders
         # (degrees; `twist` and `turn` to the left), and which way the elbows go. The left hand holds
-        # `left` under the right one. Short arms: each place was searched for both hands to reach it,
+        # `left` under the right one, which slides up the handle (`slide`); `feet` is how far each foot is
+        # from where he stands idle. Short arms: each place was searched for both hands to reach it,
         # clear of the belly and head.
-        "dig": {"below": 0.17, "left": 0.115, "keys": [
+        "dig": {"below": 0.17, "left": 0.115, "feet": {"L": (0.01, 0.015, 0), "R": (-0.12, -0.02, 0)}, "keys": [
             (0, {  # ready
-                "hips": (0, 0, -0.012), "lean": 4, "spine": 10, "twist": -4, "head": 2, "turn": 2,
-                "at": (0.29, 0.013, 0.536), "handle": (0.658, -0.308, 0.687),
-                "point": (0.74, 0.096, -0.666), "left_roll": -36.2, "elbow_L": (0.385, 0.803, 0.456),
-                "elbow_R": (-0.696, -0.659, -0.284), "shoulder_L": (21.559, -1.437),
-                "shoulder_R": (10.173, -0.036)}),
+                "hips": (-0.05, 0.0, -0.02), "lean": 3, "spine": 6, "twist": -6, "head": 2,
+                "turn": 4, "at": (0.199, 0.065, 0.49), "handle": (0.398, -0.295, 0.869),
+                "point": (0.915, 0.063, -0.398), "left_roll": -32.9,
+                "elbow_L": (0.071, 0.699, -0.712), "elbow_R": (-0.155, -0.962, -0.224),
+                "shoulder_L": (22.513, -10.721), "shoulder_R": (31.36, -5.252), "slide": 0.05}),
             (3, {  # lift
-                "hips": (-0.005, -0.01, -0.005), "lean": 0, "spine": 0, "twist": -20, "head": 2,
-                "turn": 12, "at": (0.214, -0.057, 0.605), "handle": (0.345, -0.377, 0.859),
-                "point": (0.925, -0.016, -0.379), "left_roll": -45.5,
-                "elbow_L": (0.991, 0.065, 0.113), "elbow_R": (0.427, -0.858, 0.285),
-                "shoulder_L": (18.704, 0.004), "shoulder_R": (0.041, 0.111)}),
-            (5, {  # raise
-                "hips": (-0.01, -0.015, 0), "lean": -3, "spine": -8, "twist": -32, "head": 6,
-                "turn": 22, "at": (0.113, -0.114, 0.686), "handle": (-0.25, -0.401, 0.881),
-                "point": (0.968, -0.092, 0.233), "left_roll": -54.1,
-                "elbow_L": (0.652, 0.687, -0.321), "elbow_R": (-0.893, 0.137, -0.429),
-                "shoulder_L": (21.767, -0.003), "shoulder_R": (0.001, 0.003)}),
-            (8, {  # cocked
-                "hips": (-0.015, -0.015, 0), "lean": -4, "spine": -12, "twist": -38, "head": 8,
-                "turn": 26, "at": (0.079, -0.116, 0.707), "handle": (-0.601, -0.401, 0.691),
-                "point": (0.789, -0.161, 0.593), "left_roll": -39.8,
-                "elbow_L": (-0.188, 0.916, -0.355), "elbow_R": (0.695, -0.713, 0.094),
-                "shoulder_L": (19.283, 0.038), "shoulder_R": (18.057, 0.004)}),
+                "hips": (-0.065, -0.01, -0.012), "lean": 0, "spine": 0, "twist": -24, "head": 4,
+                "turn": 15, "at": (0.14, -0.033, 0.525), "handle": (-0.098, -0.728, 0.678),
+                "point": (0.995, -0.061, 0.079), "left_roll": -34.6,
+                "elbow_L": (0.212, 0.636, -0.742), "elbow_R": (-0.207, -0.829, -0.519),
+                "shoulder_L": (4.142, 0.079), "shoulder_R": (-0.002, 0.001), "slide": 0.11}),
+            (6, {  # cocked
+                "hips": (-0.085, -0.02, -0.008), "lean": -5, "spine": -10, "twist": -46, "head": 8,
+                "turn": 32, "at": (0.007, -0.037, 0.56), "handle": (-0.701, -0.516, 0.492),
+                "point": (0.648, -0.174, 0.741), "left_roll": -52.7,
+                "elbow_L": (0.303, 0.505, -0.808), "elbow_R": (-0.207, -0.712, -0.67),
+                "shoulder_L": (13.466, 0.648), "shoulder_R": (2.894, 0.003), "slide": 0.165}),
+            (8, {  # held
+                "hips": (-0.085, -0.02, -0.008), "lean": -5, "spine": -10, "twist": -46, "head": 8,
+                "turn": 32, "at": (0.007, -0.037, 0.56), "handle": (-0.701, -0.516, 0.492),
+                "point": (0.648, -0.174, 0.741), "left_roll": -52.7,
+                "elbow_L": (0.303, 0.505, -0.808), "elbow_R": (-0.207, -0.712, -0.67),
+                "shoulder_L": (13.466, 0.648), "shoulder_R": (2.894, 0.003), "slide": 0.165}),
             (10, {  # strike
-                "hips": (0, -0.005, -0.012), "lean": 4, "spine": 6, "twist": -14, "head": 4,
-                "turn": 10, "at": (0.257, -0.046, 0.594), "handle": (0.55, -0.3, 0.78),
-                "point": (0.818, 0.005, -0.575), "left_roll": -53, "elbow_L": (-0.074, 0.986, 0.152),
-                "elbow_R": (0.521, -0.801, -0.295), "shoulder_L": (22.005, -0.476),
-                "shoulder_R": (8.299, 0.031)}),
+                "hips": (-0.055, -0.005, -0.02), "lean": 3, "spine": 4, "twist": -14, "head": 2,
+                "turn": 10, "at": (0.19, -0.04, 0.563), "handle": (0.036, -0.777, 0.629),
+                "point": (0.999, 0.002, -0.055), "left_roll": -38.3,
+                "elbow_L": (0.212, 0.636, -0.742), "elbow_R": (-0.106, -0.843, -0.527),
+                "shoulder_L": (13.56, 0.01), "shoulder_R": (-0.017, 0.002), "slide": 0.07}),
             (11, {  # impact
-                "hips": (0.015, 0, -0.035), "lean": 12, "spine": 26, "twist": 8, "head": -8,
-                "turn": -4, "at": (0.311, 0.087, 0.334), "handle": (0.83, -0.545, -0.118),
-                "point": (0.044, 0.275, -0.96), "left_roll": -18.9,
-                "elbow_L": (0.885, 0.048, -0.464), "elbow_R": (0.78, -0.379, -0.499),
-                "shoulder_L": (-5.067, -5.586), "shoulder_R": (0.788, -17.157)}),
+                "hips": (-0.06, 0.01, -0.055), "lean": 8, "spine": 14, "twist": 16, "head": -4,
+                "turn": -9, "at": (0.232, 0.145, 0.428), "handle": (0.826, -0.164, 0.539),
+                "point": (0.559, 0.36, -0.747), "left_roll": -45.4,
+                "elbow_L": (0.162, 0.745, -0.647), "elbow_R": (-0.108, -0.835, -0.54),
+                "shoulder_L": (21.994, -14.644), "shoulder_R": (17.887, 4.731), "slide": 0}),
             (13, {  # follow
-                "hips": (0.015, 0, -0.041), "lean": 12, "spine": 28, "twist": 8, "head": -8,
-                "turn": -4, "at": (0.311, 0.087, 0.326), "handle": (0.83, -0.545, -0.118),
-                "point": (0.044, 0.275, -0.96), "left_roll": -18.9,
-                "elbow_L": (0.885, 0.048, -0.464), "elbow_R": (0.78, -0.379, -0.499),
-                "shoulder_L": (-5.067, -5.586), "shoulder_R": (0.788, -17.157)}),
+                "hips": (-0.056, 0.01, -0.061), "lean": 8, "spine": 14, "twist": 16, "head": -4,
+                "turn": -9, "at": (0.236, 0.145, 0.42), "handle": (0.826, -0.164, 0.539),
+                "point": (0.559, 0.36, -0.747), "left_roll": -45.4,
+                "elbow_L": (0.162, 0.745, -0.647), "elbow_R": (-0.108, -0.835, -0.54),
+                "shoulder_L": (21.994, -14.644), "shoulder_R": (17.887, 4.731), "slide": 0}),
             (18, {  # ready
-                "hips": (0, 0, -0.012), "lean": 4, "spine": 10, "twist": -4, "head": 2, "turn": 2,
-                "at": (0.29, 0.013, 0.536), "handle": (0.658, -0.308, 0.687),
-                "point": (0.74, 0.096, -0.666), "left_roll": -36.2, "elbow_L": (0.385, 0.803, 0.456),
-                "elbow_R": (-0.696, -0.659, -0.284), "shoulder_L": (21.559, -1.437),
-                "shoulder_R": (10.173, -0.036)}),
+                "hips": (-0.05, 0.0, -0.02), "lean": 3, "spine": 6, "twist": -6, "head": 2,
+                "turn": 4, "at": (0.199, 0.065, 0.49), "handle": (0.398, -0.295, 0.869),
+                "point": (0.915, 0.063, -0.398), "left_roll": -32.9,
+                "elbow_L": (0.071, 0.699, -0.712), "elbow_R": (-0.155, -0.962, -0.224),
+                "shoulder_L": (22.513, -10.721), "shoulder_R": (31.36, -5.252), "slide": 0.05}),
         ]},
         # The fingers on the ledge in climb_up: degrees per joint (1, 2, 3) of a full curl about
         # the axis that bends each finger towards the palm (fingers = index to pinky); the
@@ -144,7 +145,11 @@ BASES = {
         "ladder": True,
         # On the ladder his fists are this much of an arm from his shoulders: with straight arms
         # his short legs did not reach the rungs (a planted foot slid 34 mm).
-        "ladder_arm": 0.8,
+        "ladder_arm": 0.89,
+        # His hands on its rails, the left one's (the right one mirrored): where the palm faces and the
+        # fingers point (ahead, out, up), how far behind the rail's front (`in`) and off its middle (`out`)
+        # his fingers' middle is, and how closed they are.
+        "ladder_hands": {"in": 0.012, "out": 0.018, "grip": 0.85, "palm": (0.25, -1, 0), "tips": (0.8, 0.0, 0.6)},
         # Haulers, as the miner's: his right arm has its own elbow, so it bends.
         "carry": {
             "stone": {"at": (-0.14, 0.30, 0.70), "fist": (-0.11, 0.02, -0.075), "elbow": (-0.5, -0.4, -1)},
@@ -152,7 +157,8 @@ BASES = {
         },
         # Sat to eat, asleep on his side (build_dwarf.eat_keys, sleep_keys): model units, degrees.
         "eat": {"hips": (-0.03, -0.184), "lean": -4, "spine": {"lap": 8, "bite": 12}, "head": {"lap": 4, "bite": 6},
-                "lap": (0.20, 0.30), "bite": (0.195, 0.42), "apart": 0.065, "grip": 0.45, "loaf": (0.01, 0, 0.01),
+                "lap": (0.20, 0.215), "bite": (0.19, 0.405), "apart": 0.085, "grip": 0.3, "loaf": (-0.03, 0, 0.03),
+                "elbow": (-0.5, 0.4, -1), "palm": (0, -0.8, 0.6), "tips": (0.9, -0.3, 0.1), "tip_up": 35,
                 "foot": (0.125, 0.12, 0.066), "toe": -55},
         "sleep": {"lean": 10, "spine": 24, "head": 6, "toe": 30, "grip": 0.5,
                   "hand_L": (0.17, 0.10, 0.56), "hand_R": (0.22, -0.02, 0.48),

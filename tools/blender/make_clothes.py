@@ -329,11 +329,31 @@ def tucked_gloves(body):
     """Leather gloves without a cuff, for a thick sleeve over them: a flared one goes in and out of it."""
     halves = []
     for side in (1, -1):
-        bm = body.skin(("hands", "forearms"), [((0, side * 0.335, 0), (0, -side, 0))])
+        at, along = on_forearm(0.325, side)
+        bm = body.skin(("hands", "forearms"), [(at, -along)])
         largest(bm)
         garment(body, bm, 0.005, passes=3)
         halves.append(finish_mesh("glove", bm, lambda c: "leather", 0.003))
     return join("gloves", halves)
+
+
+FOREARM = (Vector((-0.034, 0.353, 0.433)), Vector((0.41, 0.69, -0.60)).normalized())  # wrist, and its way there
+
+
+def on_forearm(y, side=1):
+    """The point of a forearm's axis `y` out from the middle, and the axis's direction, to the hand."""
+    wrist, d = FOREARM
+    at = wrist + d * ((y - wrist.y) / d.y)
+    return Vector((at.x, side * at.y, at.z)), Vector((d.x, side * d.y, d.z))
+
+
+def sleeve_left(p, y):
+    """Over 0 where a long sleeve that ends `y` out is still there: cut square to the forearm, which slants
+    47 degrees; cut aslant, its end and its cuff part ways when the forearm turns."""
+    if abs(p.y) < 0.2:
+        return 1.0
+    at, d = on_forearm(y, 1 if p.y > 0 else -1)
+    return (at - p).dot(d)
 
 
 def cuffs(body, mat, y, grow, thick, lumps=0.0, wide=1.0):
@@ -342,13 +362,15 @@ def cuffs(body, mat, y, grow, thick, lumps=0.0, wide=1.0):
     out = []
     n, m = 28, 8
     for side in (1, -1):
-        cut = body.skin(("hands", "forearms"), [((0, side * (y - 0.008), 0), (0, -side, 0)),
-                                                ((0, side * (y + 0.008), 0), (0, side, 0))])
+        at, along = on_forearm(y, side)
+        cut = body.skin(("hands", "forearms"), [(at - along * 0.008, -along), (at + along * 0.008, along)])
         largest(cut)
         c = sum((v.co for v in cut.verts), Vector()) / len(cut.verts)
-        c.y = side * y
+        c += along * (at - c).dot(along)
         cut.free()
-        ways = [Vector((math.cos(math.tau * i / n), 0, math.sin(math.tau * i / n))) for i in range(n)]
+        across = along.cross(Vector((0, 0, 1))).normalized()
+        up = across.cross(along)
+        ways = [across * math.cos(math.tau * i / n) + up * math.sin(math.tau * i / n) for i in range(n)]
         far = []
         for d in ways:
             hit = body.bvh.ray_cast(c, d, 0.12)[0]
@@ -362,7 +384,7 @@ def cuffs(body, mat, y, grow, thick, lumps=0.0, wide=1.0):
         for i, d in enumerate(ways):
             r = thick * (1.0 + lumps * math.sin(i * 2.4))
             pts.append([bm.verts.new(c + d * (far[i] + grow + r * math.cos(math.tau * k / m))
-                                     + Vector((0, r * wide * math.sin(math.tau * k / m), 0))) for k in range(m)])
+                                     + along * (r * wide * math.sin(math.tau * k / m))) for k in range(m)])
         for i in range(n):
             for k in range(m):
                 bm.faces.new((pts[i][k], pts[i][(k + 1) % m], pts[(i + 1) % n][(k + 1) % m], pts[(i + 1) % n][k]))
@@ -384,7 +406,10 @@ def shirt_cuffs(body):
 def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, seams=(),
                shown=None):
     bm = body.skin(("head", "torso", "upper_arms", "forearms", "hips", "thighs"), [
-        ((0, 0, hem), (0, 0, -1)), ((0, 0, 0.672), (0, 0, 1)), ((0, wrist, 0), (0, 1, 0)), ((0, -wrist, 0), (0, -1, 0))])
+        ((0, 0, hem), (0, 0, -1)), ((0, 0, 0.672), (0, 0, 1))]
+        + ([] if wrist > 0.3 else [((0, wrist, 0), (0, 1, 0)), ((0, -wrist, 0), (0, -1, 0))]))
+    if wrist > 0.3:
+        cut_where(bm, lambda p: sleeve_left(p, wrist))
     cut_where(bm, lambda p: below_neck(p) + 0.014)
     largest(bm)
     garment(body, bm, out, passes=passes)
@@ -484,7 +509,13 @@ def vest_shirt(body):
     """The shirt worn under the vest: none of it where the vest hides it, so none comes through."""
     def shown(p):
         return max(0.048 - from_armhole(p), 0.028 - min(in_front_opening(p), p.z - 0.343, 0.655 - p.z, below_neck(p)))
-    return shirt_mesh(body, 0.007, "shirt", 0.328, "shirt", shown=shown)
+    shirt = shirt_mesh(body, 0.009, "shirt", 0.328, "shirt", shown=shown)
+    for v in shirt.data.vertices:  # deeper under the vest's sides, where an arm brought across lifts it
+        under = (smoothstep(-0.020, 0.0, from_armhole(v.co)) * (1.0 - smoothstep(0.475, 0.505, v.co.z))
+                 * smoothstep(0.02, 0.05, in_front_opening(v.co)) * (1.0 - smoothstep(0.165, 0.185, abs(v.co.y))))
+        elbow = smoothstep(0.185, 0.205, abs(v.co.y)) * (1.0 - smoothstep(0.27, 0.30, abs(v.co.y)))  # it bends there
+        v.co += body.bvh.find_nearest(v.co)[1] * (0.003 * elbow - 0.014 * under)
+    return shirt
 
 
 def torus(name, mat, centre, rx, ry, thick, dip=0.0, lumps=0.0):
@@ -508,8 +539,8 @@ def torus(name, mat, centre, rx, ry, thick, dip=0.0, lumps=0.0):
 def jumper(body):
     """A thick knit, ribbed at the hem, the cuffs and the rolled neck."""
     knit = shirt_mesh(body, 0.015, "knit", 0.292, "jumper", wrist=0.345, passes=14,
-                      seams=(((0, 0, 0.325), (0, 0, 1)), ((0, 0.318, 0), (0, 1, 0)), ((0, -0.318, 0), (0, 1, 0))),
-                      paint=lambda c: "rib" if c.z < 0.325 and abs(c.y) < 0.2 or abs(c.y) > 0.318 else "knit")
+                      seams=(((0, 0, 0.325), (0, 0, 1)), on_forearm(0.318), on_forearm(0.318, -1)),
+                      paint=lambda c: "rib" if c.z < 0.325 and abs(c.y) < 0.2 or sleeve_left(c, 0.318) < 0 else "knit")
     return join("jumper", [knit, torus("neck", "rib", (-0.070, 0, 0.662), 0.118, 0.130, 0.026, dip=0.040)])
 
 
@@ -659,6 +690,8 @@ def outfit(body, obj, arm, parts):
             even_out(o, lambda p: abs(from_armhole(p)) < 0.06 and abs(p.y) < 0.225)  # short of the elbow
         elif make in (tshirt, jumper, coat):
             even_out(o, in_armpit)
+        if make in (vest_shirt, shirt_cuffs, coat, fur_cuffs):
+            off_the_hand(o)
         if make in (fur_cuffs, shirt_cuffs):
             hold_as_one(o)
         made.append(o)
@@ -731,6 +764,20 @@ def steady(obj, armholes):
     F.select_only(obj)
     bpy.ops.object.vertex_group_limit_total(limit=4)
     bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+
+
+def off_the_hand(obj):
+    """Gives the forearm what the hand pulls on: a sleeve's end and its cuff stay together, and on the arm,
+    when the wrist bends."""
+    names = {g.index: g.name for g in obj.vertex_groups}
+    for v in obj.data.vertices:
+        for g, w in [(e.group, e.weight) for e in v.groups]:
+            side, part = names[g][:2], names[g][2:]
+            if side in ("L_", "R_") and part.startswith(("Hand", "Thumb", "Index", "Mid", "Ring", "Pinky")):
+                fore = side + "ForearmTwist02"
+                own = obj.vertex_groups.get(fore) or obj.vertex_groups.new(name=fore)
+                own.add([v.index], w, "ADD")
+                obj.vertex_groups[g].remove([v.index])
 
 
 def even_out(obj, where, passes=8):

@@ -300,8 +300,10 @@ def main():
         bvh = BVHTree.FromObject(body, dg)
         to_body = body.matrix_world.inverted()
         grips = [pick.matrix_world.translation]
-        if "dig" in BASE:  # the left hand's place on the handle, under the right one's
-            grips.append(out_arm.matrix_world @ out_arm.pose.bones["R_Tool"].matrix @ Vector((0, -BASE["dig"]["left"], 0)))
+        if "dig" in BASE:  # where each hand is on the handle: the right one slides
+            tool = out_arm.matrix_world @ out_arm.pose.bones["R_Tool"].matrix
+            hand = tool.inverted() @ (out_arm.matrix_world @ out_arm.pose.bones["R_Mid1"].head)
+            grips += [tool @ Vector((0, -BASE["dig"]["left"], 0)), tool @ Vector((0, hand.y, 0))]
         n = 0
         for v in pick.data.vertices:
             w = pick.matrix_world @ v.co

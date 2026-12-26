@@ -1288,8 +1288,10 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   `godot/models/parts/outfit/` and `parts/headwear/`). An outfit hides the body under it (`covers`)
   and takes the place of top, bottom, footwear and gloves (`conflicts`). Hats leave room for the hair.
   The limbs' pull fades out at the belt and the vest's armholes (`steady`), and the shirt moves with the
-  vest over it (`move_with`): the script fails if it comes through in a clip (`check_layers`). Before the
-  shoulder the vest's edge goes a little with the arm (`before_shoulder`), or a point of it sticks out.
+  vest over it (`move_with`): the script fails if the shirt comes through in a clip (`check_layers`).
+  Before the shoulder the vest's edge goes a little with the arm (`before_shoulder`), or a point of it
+  sticks out. A sleeve and its cuff are cut square to the forearm and leave the hand's pull to it
+  (`sleeve_left`, `off_the_hand`), or a gap opens between them when the wrist turns.
   In the armpits the cloth is drawn smooth (`relax`), or a raised arm would unfold it into teeth.
   The arm's skin under the shortest sleeve is the torso's (`base_masks.py` `SHORT_SLEEVE`), hidden with it.
   Collars and the skin over them end along one line round the neck (`base_masks.py` `neck_line`).
@@ -1558,9 +1560,10 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
 - Climbs: the hands hold on by the middle of the curled fingers (`R_Hold` and its mirror image,
   points carried by the hands), and close half way on the ledge; the check fails unless every
   fingertip rests on the ledge's top near its edge while the hands hold it.
-- Ladder: his arms bend, and his legs are short: his fists are 0.8 of an arm from his shoulders
+- Ladder: his arms bend, and his legs are short: his fists are 0.89 of an arm from his shoulders
   (`ladder_arm`), elbows out and down, which brings his feet onto the rungs (with straight arms a
-  planted foot slid 34 mm). Each hand closes round its rail and opens on the way to the next hold,
+  planted foot slid 34 mm; nearer, his nose goes into the rungs). Each hand, its palm turned to its rail and
+  the wrist straight (`ladder_hands`), closes round its rail and opens on the way to the next hold,
   so the check does not count the hands' vertices inside the rails.
 - Hands: Tripo's `idle` and `walk` fold the thumb into the palm and hook the fingers; the build
   holds them as modelled, a little bent (`relaxed`). They also turn the hand 88° about the forearm,
@@ -1571,11 +1574,11 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   holds them where its first frame has them (`idle_still`, `plant_idle`).
 - Digging, both hands hold the pickaxe (`dig` in `dwarf_bases.py`, `make_two_handed_dig`): each key
   places the pickaxe, the hands go where it is held, the arms follow. His arms are short: he turns his
-  back and brings his shoulders forward to raise it by his right ear, never over his head, then
-  strikes with his knees bent. The places were searched for both hands to reach them, clear of the
-  belly and head. The check wants both hands wrapped round the handle all along.
-- Resting (`eat`, `sleep`, `make_rests`): eating he sits on the floor, legs out, a loaf in both hands
-  (it hangs on the bone `Eat_Loaf`, shown by `dwarf_view.gd` only then); asleep he curls up and
+  back, his right foot behind (`feet`), and cocks it behind his right shoulder, that hand up the handle
+  (`slide`), never over his head; it slides back down as he strikes, his knees bent, the point going into
+  the block's face. The places were searched for both hands to reach them, clear of the belly and head. The check wants both hands wrapped round the handle all along.
+- Resting (`eat`, `sleep`, `make_rests`): eating he sits on the floor, legs out, a loaf between
+  his palms, elbows down, brought up to his mouth and tilted there (it hangs on the bone `Eat_Loaf`, shown by `dwarf_view.gd` only then); asleep he curls up and
   breathes slowly, eyes shut (`face_layer.gd` `shut`). The clip has him upright: the view lays him on his side.
 - Arms: Tripo's `idle` and `walk` rest the hands on the hips; the build swings both arms 11° out
   at the shoulders (`arms_out`) so they hang clear of a worn tunic and belt. The other clips start
