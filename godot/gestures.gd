@@ -18,31 +18,32 @@ const REST_HAND := Vector3(0.20, -0.13, 0.11)
 const POSES := {
 	"open": Vector3(0.24, 0.02, 0.23), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.32, 0.08, 0.10),
 	"raise": Vector3(0.17, 0.20, 0.27), "belly": Vector3(0.215, -0.13, 0.075), "hip": Vector3(-0.005, -0.145, 0.235),
-	"eye": Vector3(0.227, 0.144, 0.112), "yawn": Vector3(0.285, 0.074, 0.052),
+	"eye": Vector3(0.224, 0.150, 0.110), "yawn": Vector3(0.285, 0.074, 0.052),
 	"wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.257, 0.019, 0.06), "stretch": Vector3(0.0, 0.24, 0.36),
-	"hug": Vector3(0.187, -0.136, 0.12), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.057, 0.064, 0.372),
+	"hug": Vector3(0.187, -0.136, 0.12), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
 }
 ## These go with his head, not his chest: they touch his face.
 const ON_HEAD := ["eye", "yawn", "beard"]
 ## What he carries: held in both arms against his belly, or on his right shoulder (`on_shoulder`; a log
-## always), that hand on it: [right, left] poses, where its middle is (from the chest, as POSES) and how
-## much its fore end is raised (degrees).
+## always), that hand on it: [right, left] poses, where its middle is (from the chest, as POSES), how
+## much its fore end is raised and how far it is turned round (degrees).
 const CARRIES := {
-	"stone": [["hug", "hug"], Vector3(0.283, -0.062, 0.0), 0.0],
-	"ration": [["hug", "hug"], Vector3(0.247, -0.080, 0.0), 0.0],
-	"log": [["log", ""], Vector3(0.077, 0.144, 0.267), -4.0],
+	"stone": [["hug", "hug"], Vector3(0.283, -0.062, 0.0), 0.0, 0.0],
+	"ration": [["hug", "hug"], Vector3(0.247, -0.080, 0.0), 0.0, 0.0],
+	"log": [["log", ""], Vector3(0.077, 0.144, 0.267), -4.0, 0.0],
 }
-## Climbing, on his shoulder, the log farther back, clear of the ladder.
+## Climbing, on his shoulder, the log farther back, clear of the ladder, the loaf along it.
 const SHOULDERED := {
-	"stone": [["shoulder", ""], Vector3(0.007, 0.189, 0.30), 0.0],
-	"ration": [["shoulder", ""], Vector3(0.007, 0.189, 0.30), 0.0],
-	"log": [["log", ""], Vector3(-0.045, 0.144, 0.267), -4.0],
+	"stone": [["shoulder", ""], Vector3(-0.01, 0.145, 0.24), 0.0, 0.0],
+	"ration": [["shoulder", ""], Vector3(-0.01, 0.125, 0.235), 0.0, 90.0],
+	"log": [["log", ""], Vector3(-0.045, 0.144, 0.267), -4.0, 0.0],
 }
 ## The bones the items hang on (dwarf_view.gd `hold_on`), put there by `_place_item`.
 const ITEM_BONES := {"stone": "Carry_Stone", "ration": "Carry_Stone", "log": "Carry_Log"}
 ## Which way his (right) elbow goes: out, down and back; wider where his arm would sink into his chest.
 const ELBOW := Vector3(-0.3, -0.8, 0.75)
-const ELBOWS := {"belly": Vector3(-0.1, -0.35, 1.0), "beard": Vector3(0.0, -0.6, 1.0)}
+const ELBOWS := {"eye": Vector3(0.2, -1.0, 0.45), "belly": Vector3(-0.1, -0.35, 1.0), "beard": Vector3(0.0, -0.6, 1.0),
+	"shoulder": Vector3(0.45, -0.8, 0.5)}
 ## How the (right) hand is held there: where its fingers point, where its palm looks, and how far its fingers
 ## and its index curl (0 flat, 1 a fist).
 const HANDS := {
@@ -53,10 +54,10 @@ const HANDS := {
 	"belly": [Vector3(0.3, -0.15, -1.0), Vector3(-1.0, 0.0, -0.3), 0.3, 0.3],
 	"hip": [Vector3(0.75, -0.6, -0.25), Vector3(-0.2, -0.2, -1.0), 0.45, 0.4],
 	"beard": [Vector3(0.1, 0.35, -0.9), Vector3(-1.0, 0.0, -0.1), 0.45, 0.35],
-	"eye": [Vector3(-0.2, 1.0, -0.35), Vector3(-0.8, -0.1, -0.5), 0.9, 0.85],
+	"eye": [Vector3(0.12, 0.75, -0.62), Vector3(-0.85, 0.25, -0.2), 0.75, 0.6],
 	"hug": [Vector3(0.9, -0.15, -0.5), Vector3(0.1, 0.9, -0.45), 0.2, 0.15],
 	"log": [Vector3(0.45, 0.7, -0.35), Vector3(-0.1, 0.35, -0.9), 0.35, 0.3],
-	"shoulder": [Vector3(0.1, 0.8, -0.5), Vector3(0.0, 0.5, -0.85), 0.2, 0.2],
+	"shoulder": [Vector3(-0.35, 0.85, -0.2), Vector3(-0.75, -0.2, -0.6), 0.35, 0.3],
 	"yawn": [Vector3(0.0, 0.5, -0.85), Vector3(-1.0, 0.0, 0.0), 0.25, 0.25],
 	"wave": [Vector3(0.0, 1.0, 0.0), Vector3(1.0, 0.0, 0.0), 0.0, 0.0],
 	"stretch": [Vector3(0.0, 1.0, 0.3), Vector3(1.0, 0.0, 0.0), 0.9, 0.9],
@@ -102,6 +103,8 @@ const DRAG_LOW := 0.6
 const DRAG_SINK := 0.014
 const DRAG_SWAY := 0.016
 const DRAG_ROLL := 5.0
+## His back bent, his arms hang from it, down and a little ahead: they turn back by this much of its bend.
+const HANG := 1.35
 ## Under a load of 1 on his right shoulder: bent ahead, his head up again, leaning away from it (degrees),
 ## his hips under it and low on bent knees (model units). In his arms: leaning back from it.
 const LOAD_BEND := 9.0
@@ -159,6 +162,7 @@ var _elbow := [ELBOW, ELBOW]
 var _with_head := [0.0, 0.0]  # how much its point goes with his head (ON_HEAD)
 var _item := Vector3.ZERO  # where what he carries is, eased, and how much it is raised ahead
 var _item_up := 0.0
+var _item_round := 0.0
 var _shown := ""  # what he carried last
 var _aside := 0.0  # 1: his load is on his shoulder, 0: in his arms
 var _hold := [0.0, 0.0]  # how much each arm leaves the clip
@@ -279,10 +283,11 @@ func advance(delta: float) -> void:
 		var shift := 1.0 if _shown != carries else 1.0 - exp(-HAND_EASE * delta)
 		_item = _item.lerp(held[1], shift)
 		_item_up = lerpf(_item_up, held[2], shift)
+		_item_round = lerpf(_item_round, held[3], shift)
 		_aside = lerpf(_aside, float(shoulders), shift)
 		var over := LOAD_BEND if shoulders else LOAD_BACK
 		bend += Vector2(over, -0.6 * over) * load
-	elif bushy and points[0] in ["yawn", "beard"]:
+	elif bushy and points[0] in ON_HEAD:
 		points = ["", points[1]]
 	_shown = carries
 	_laden = lerpf(_laden, load, 1.0 - exp(-BODY_EASE * delta))
@@ -390,6 +395,8 @@ func _process_modification() -> void:
 	if _bend.length() > 0.05:
 		for b in _back:
 			_lean(skel, b, Vector3(0, 0, -1), _bend.x / _back.size())
+		for arm in _arms:
+			_lean(skel, arm[0], Vector3(0, 0, -1), -HANG * maxf(_bend.x, 0.0))
 		_lean(skel, _head, Vector3(0, 0, -1), _bend.y)
 	if absf(_turn) > 0.05:
 		_lean(skel, _head, Vector3(1, 0, 0), _turn)
@@ -414,7 +421,7 @@ func _process_modification() -> void:
 ## What he carries goes with his chest, level.
 func _place_item(skel: Skeleton3D, chest: Transform3D) -> void:
 	var at := chest * (skel.get_bone_global_rest(_chest).origin + _item)
-	var raised := Basis(Vector3(0, 0, 1), deg_to_rad(_item_up))
+	var raised := Basis(Vector3(0, 0, 1), deg_to_rad(_item_up)) * Basis(Vector3.UP, deg_to_rad(_item_round))
 	skel.set_bone_global_pose(skel.find_bone(ITEM_BONES[carries]), Transform3D(raised, at))
 
 

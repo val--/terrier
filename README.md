@@ -1281,7 +1281,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   He carries a stone or a loaf in both arms against his belly, a log on his right shoulder, that hand under it,
   leaning away (`CARRIES`); climbing, all on the shoulder, the left hand free (`SHOULDERED`). The item goes with
   his chest (`_place_item`), the hands reach for it. Hands at his face go with his head (`ON_HEAD`), and
-  leave a very big beard alone (`dwarf_looks.gd` `BUSHY`).
+  leave a very big beard alone (`dwarf_looks.gd` `BUSHY`). However bent his back, his arms hang down from
+  it (`HANG`).
 - Outfits and hats: `tools/blender/make_clothes.py` cuts them from the body's own surface (`OUTFITS`,
   `HATS`: garments pushed out from the skin, with its weights; `--finish` writes
   `godot/models/parts/outfit/` and `parts/headwear/`). An outfit hides the body under it (`covers`)
