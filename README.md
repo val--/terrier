@@ -25,7 +25,7 @@ Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
   creator's face-under-the-hat check allows), and two binaries, `models/dwarf.glb` with its
   `models/dwarf_clips.json` (see "Dwarf model") and `fonts/DejaVuSansMono.ttf`, the 2D map's
   font (Bitstream Vera licence, in `fonts/LICENSE.txt`).
-- `tools/blender/`: the Blender scripts that build the dwarf, tree, rock, log and sack models from Tripo's downloads.
+- `tools/blender/`: the Blender scripts that build the dwarf, tree, rock and log models from Tripo's downloads, and the food crates.
 
 ## Requirements
 
@@ -1217,14 +1217,18 @@ blender -b --factory-startup -P tools/blender/build_rocks.py -- --render out/roc
 godot --headless --path godot --import   # needed once after a model changes, or after a pull that brings one
 ```
 
-## Log and sack models
+## Log and food models
 
 `tools/blender/build_goods.py` makes the logs a felled tree leaves (`godot/models/logs.glb`, three
-shapes) and the rations (`godot/models/sacks.glb`, two tied sacks), 160 triangles each, from two Tripo
-downloads (`assets/props/log/` and `assets/props/sack/`, each with its `manifest.json`). Each is
-rebuilt as a few rings of ten points at the download's radii, in flat facets: bark in three browns
-and pale sawn ends; cloth in three tans, a brown rope, the gathered neck. They are drawn, turned
-and carried as the stones are, their colours held as vertex colours too (an error in the log says so
+shapes of 160 triangles) from a Tripo download (`assets/props/log/`, with its `manifest.json`), rebuilt
+as a few rings of ten points at the download's radii: bark in three browns, pale sawn ends.
+
+It models the food itself, without Tripo. The rations of a cell lie in one open crate, which holds a
+loaf for each, and apples: `godot/models/crates.glb`, `crate_1` (nearly empty) to `crate_5` (full), so
+a stock is seen going down as the dwarves eat (`main.gd` `_refresh_items`). A dwarf carries a loaf
+(`godot/models/loaf.glb`). A small sack per ration, tried first, was noise at the game's zoom.
+
+All in flat facets, their colours held as vertex colours like the stones' (an error in the log says so
 when a model has none).
 
 ```sh
@@ -2224,7 +2228,7 @@ Not in the sim yet. The two parts have different owners:
   they appear at a dwarf's feet and fall through space the dig that moved them has just revealed.
   A felled tree leaves its logs (`ItemKind::Log`) on its own cell, which fall, stack and are
   hauled as stones are, beside any stone already in that cell. The map shows stones as `▪`, logs as `=`; the 3D view a stone as a
-  small faceted grey rock on the floor (one of four shapes, by where it lies: "Rock models"), a ration as a tied sack ("Log and sack models"),
+  small faceted grey rock on the floor (one of four shapes, by where it lies: "Rock models"), the rations of a cell as a crate as full as they are many ("Log and food models"),
   a log as a brown log with pale ends on its side, about as thick as a
   trunk and two thirds of a block long, the stones and the logs of a cell piled (three, then two
   on top, well inside the cell: `pebbles_stay_inside_their_cell` in `bridge.rs`), up to 5 a cell (`TerrierSim.item_pebbles(kind)`, `main.gd` `_refresh_items`), cut
@@ -2288,7 +2292,7 @@ Not in the sim yet. The two parts have different owners:
   not all eat, then sleep, on one tick. An empty gauge kills nobody: he digs 1.5
   times slower (`SLOW_SWING_TICKS`) and the journal says so. No food is produced yet: a new game
   puts `START_FOOD_DAYS` days of rations (3 a dwarf a day, piles of 5) on the nearest cells
-  around the start, a third item kind (`Ration`, `%` on the map, sacks in 3D), hauled and
+  around the start, a third item kind (`Ration`, `%` on the map, crates in 3D), hauled and
   stacked as stones are. The journal tells a need gone urgent or empty, food running low (one
   day left) and food run out; the hover line adds `hungry`, `very tired`, `starving` and so on,
   and says `eating`, `going to eat`, `sleeping`. A sleeper lies on his side in 3D with a `z`

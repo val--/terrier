@@ -1,14 +1,14 @@
 extends RefCounted
 ## Shots 52 to 55, needs (`--needs-only` runs it alone; in no other run), on a new game of the
-## seed-42 world with three dwarves, free time off. The starting food near the spawn: its sacks
+## seed-42 world with three dwarves, free time off. The starting food near the spawn: its crates
 ## in 3D (52a) and its `%` on the map (52b). Then dwarf 0's hunger and dwarf 1's sleep are put on
 ## their urgent marks (set_dwarf_needs), so the next tick crosses them and the journal tells it:
 ## dwarf 0 walks to the food and eats, caught eating, time stopped (53a in 3D, 53b on the map);
 ## dwarf 1 lies down where he stands and sleeps (54a in 3D with his "z", 54b on the plain map,
 ## 54c on the lively one), then hovered on the map, his line and the journal's (55). Last a
 ## stockpile is laid out on the meadow and a dwarf hauls a ration there: caught carrying the
-## sack, time stopped, close up in 3D (56; it rides like a stone, carry_ring.gd's 51d). Fails
-## unless the 3D view draws a sack for each ration, dwarf 0 eats and dwarf 1 sleeps within 60 s,
+## loaf, time stopped, close up in 3D (56; it rides like a stone, carry_ring.gd's 51d). Fails
+## unless the 3D view draws a crate as full as each cell has rations, dwarf 0 eats and dwarf 1 sleeps within 60 s,
 ## the journal tells both, the hover says he sleeps and a dwarf carries a ration within 30 s.
 
 const ShotKit := preload("res://shots/kit.gd")
@@ -47,25 +47,27 @@ func run() -> bool:
 
 ## The starting food, in 3D and on the map.
 func _food() -> bool:
-	var sacks := Array(main.sim.item_pebbles("ration"))
-	if sacks.is_empty():
+	var rations := Array(main.sim.item_pebbles("ration"))
+	if rations.is_empty():
 		return kit.fail("needs shots: no starting food")
 	var middle := Vector3.ZERO
-	for p: Vector3 in sacks:
-		middle += p / sacks.size()
+	for p: Vector3 in rations:
+		middle += p / rations.size()
 	main.set_view_2d(false)
 	main.rig.follow = null
 	main.rig.position = middle
 	main.rig.set_zoom(6.0)
 	await kit.seconds(0.8)
-	if kit.drawn_items(main._rations) != sacks.size():
-		return kit.fail("needs shots: %d sacks drawn for %d rations" % [
-			kit.drawn_items(main._rations), sacks.size()])
+	var held := 0
+	for i in main._rations.size():
+		held += (i + 1) * main._rations[i].multimesh.instance_count
+	if held != rations.size():
+		return kit.fail("needs shots: crates of %d rations drawn for %d" % [held, rations.size()])
 	await kit.shot("52a_food_3d")
 	_map_on(Vector3i(middle.floor()))
 	await kit.seconds(0.5)
 	await kit.shot("52b_food_map")
-	print("needs_food rations=%d" % sacks.size())
+	print("needs_food rations=%d" % rations.size())
 	return true
 
 

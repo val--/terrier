@@ -254,7 +254,7 @@ var _tools: Array = []
 var _markers := {}
 ## The journal, bottom right (journal.gd).
 var journal: Journal
-## Items in 3D: a stone, a log or a sack per item (TerrierSim.item_pebbles), a multimesh per shape (_item_views), the
+## Items in 3D: a stone or a log per item (TerrierSim.item_pebbles), a crate per cell of rations, by how many; a multimesh per shape (_item_views); the
 ## stockpile's tiles (TerrierSim.stockpile_tiles), and what they were last built for: [items
 ## version, level cut, level].
 var _pebbles: Array[MultiMeshInstance3D] = []
@@ -263,6 +263,8 @@ var _carried: Array[MeshInstance3D] = []
 ## Logs in 3D, as the pebbles, and by dwarf index the log he holds while he carries one.
 var _logs: Array[MultiMeshInstance3D] = []
 var _rations: Array[MultiMeshInstance3D] = []
+## The loaf of a carried ration.
+var _loaf: Mesh
 var _carried_logs: Array[MeshInstance3D] = []
 var _tiles: MultiMeshInstance3D
 var _items_key := []
@@ -406,7 +408,10 @@ func _ready() -> void:
 	add_child(_blocked_view)
 	_pebbles = _item_views(Props.STONES)
 	_logs = _item_views(Props.LOGS)
-	_rations = _item_views(Props.SACKS)
+	_rations = _item_views(Props.CRATES)
+	var crust := Props.rock_material()
+	XRay.apply(crust, XRay.stone_pass)
+	_loaf = Props.item_shapes(Props.LOAF, crust)[0]
 	add_dwarf_views()
 	dwarf = dwarves[0]
 	_tiles = MultiMeshInstance3D.new()
@@ -550,7 +555,7 @@ func _process(delta: float) -> void:
 			view.visible = not _level_cut() or view.real_y < sim.view_level() + 0.999
 			var carrying := sim.dwarf_carrying(view.index)
 			_carried[view.index].visible = carrying == "stone" or carrying == "ration"
-			var held: Mesh = _shape_for(_rations if carrying == "ration" else _pebbles, view.index)
+			var held: Mesh = _loaf if carrying == "ration" else _shape_for(_pebbles, view.index)
 			if _carried[view.index].mesh != held:
 				_carried[view.index].mesh = held
 			_carried_logs[view.index].visible = carrying == "log"
@@ -735,7 +740,7 @@ func add_dwarf_views() -> void:
 			feel = effects
 
 
-## The one of `shapes` (an item's: _pebbles, _logs, _rations) dwarf `index` carries.
+## The one of `shapes` (an item's: _pebbles, _logs) dwarf `index` carries.
 func _shape_for(shapes: Array[MultiMeshInstance3D], index: int) -> Mesh:
 	return shapes[index % shapes.size()].multimesh.mesh
 
@@ -756,12 +761,13 @@ func _item_views(path: String) -> Array[MultiMeshInstance3D]:
 	return views
 
 
-## Shows the items lying at `feet`, each as one of `shapes` by where it lies, at its transform in
-## `places`, darkened as the ground there, to a point (TerrierView.figure_fade_at).
-func _show_items(shapes: Array[MultiMeshInstance3D], feet: Array, places: Array) -> void:
+## Shows the items lying at `feet`, each as one of `shapes` (its index in `picks`; none given: by
+## where it lies), at its transform in `places`, darkened as the ground there, to a point (TerrierView.figure_fade_at).
+func _show_items(shapes: Array[MultiMeshInstance3D], feet: Array, places: Array, picks := []) -> void:
 	var by_shape := shapes.map(func(_shape): return [])
 	for i in feet.size():
-		by_shape[posmod(roundi(17.0 * feet[i].x + 29.0 * feet[i].z), shapes.size())].append(i)
+		var pick: int = roundi(17.0 * feet[i].x + 29.0 * feet[i].z) if picks.is_empty() else picks[i]
+		by_shape[posmod(pick, shapes.size())].append(i)
 	for k in shapes.size():
 		var shown := shapes[k].multimesh
 		shown.instance_count = by_shape[k].size()
@@ -1927,7 +1933,7 @@ func _crown_hides(prop: Node3D, p: Vector3, toward: Vector3, up_across: Vector3)
 	return along > 0.0 and (across + up_across * s).length() < CROWN_REACH
 
 
-## The pebbles, sacks and logs of the items on the ground and the stockpile's tiles, rebuilt when the items, the
+## The pebbles, crates and logs of the items on the ground and the stockpile's tiles, rebuilt when the items, the
 ## stockpile or the level cut change (or a tree's fall ends); those above the cut are left out, and
 ## the logs of a tree still falling. Each pebble of a shape and turned its own way, by where it lies; the logs of
 ## a cell piled on its centre (LOG_PILE), the pile along a side of the cell, a little askew.
@@ -1945,8 +1951,19 @@ func _refresh_items() -> void:
 		return Transform3D(turn, drawn.call(p) + Vector3(0, height / 2.0, 0))
 	var feet := Array(sim.item_pebbles("stone")).filter(under_cut)
 	_show_items(_pebbles, feet, feet.map(standing.bind(Props.STONE_HEIGHT, Vector2(3.1, 5.3))))
-	feet = Array(sim.item_pebbles("ration")).filter(under_cut)
-	_show_items(_rations, feet, feet.map(standing.bind(Props.SACK_HEIGHT, Vector2(2.3, 4.1))))
+	# The rations of a cell in one crate, as full as they are many, along a side of the cell, a
+	# little askew.
+	var crates := {}  # by cell: [the crate's foot, how many rations]
+	for p: Vector3 in Array(sim.item_pebbles("ration")).filter(under_cut):
+		var cell := Vector3i(p.floor())
+		var crate: Array = crates.get_or_add(cell, [Vector3(cell.x + 0.5, p.y, cell.z + 0.5), 0])
+		crate[1] += 1
+	feet = crates.values().map(func(c: Array): return c[0])
+	_show_items(_rations, feet, feet.map(func(p: Vector3):
+		var askew := fposmod(3.1 * p.x + 5.3 * p.z, 1.0) - 0.5
+		var side := PI / 2.0 * ((int(p.x) + int(p.z)) & 1)
+		return Transform3D(Basis(Vector3.UP, side + 0.4 * askew), drawn.call(p))),
+		crates.values().map(func(c: Array): return mini(c[1], _rations.size()) - 1))
 	feet = Array(sim.item_pebbles("log")).filter(func(p: Vector3):
 		return under_cut.call(p) and not _falling.has(Vector3i(p.floor())))
 	var places := []

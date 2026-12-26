@@ -25,14 +25,15 @@ const MODELS := ["res://models/tree_a.glb", "res://models/tree_b.glb"]
 ## held as vertex colours. A stone's origin is its middle.
 const BOULDERS := ["res://models/boulder_a.glb", "res://models/boulder_b.glb"]
 const STONES := "res://models/stones.glb"
-## The logs' and the rations' models (tools/blender/build_goods.py), several shapes each, coloured
-## as the stones and centred as they are: logs of bark with pale sawn ends, lying along their y,
-## and tied sacks.
+## The logs' and the food's models (tools/blender/build_goods.py), coloured as the stones: three
+## logs of bark with pale sawn ends, lying along their y, centred as the stones are; the crate the
+## rations of a cell lie in, by how many there are (1 to 5, on its floor's middle); the loaf a dwarf
+## carries, centred.
 const LOGS := "res://models/logs.glb"
-const SACKS := "res://models/sacks.glb"
-## A stone's and a sack's height, in metres.
+const CRATES := "res://models/crates.glb"
+const LOAF := "res://models/loaf.glb"
+## A stone's height, in metres.
 const STONE_HEIGHT := 0.19
-const SACK_HEIGHT := 0.23
 
 static var _meshes := {}
 static var _boulders: Array[Mesh] = []
@@ -206,11 +207,14 @@ static func rock_material() -> StandardMaterial3D:
 	return m
 
 
-## The shapes of an item's model `path` (STONES, LOGS, SACKS), on `material`.
+## The shapes of an item's model `path` (STONES, LOGS, CRATES, LOAF), in their names' order, on
+## `material`.
 static func item_shapes(path: String, material: Material) -> Array[Mesh]:
 	var meshes: Array[Mesh] = []
 	var scene: Node = load(path).instantiate()
-	for node in scene.find_children("*", "MeshInstance3D"):
+	var nodes := scene.find_children("*", "MeshInstance3D")
+	nodes.sort_custom(func(a: Node, b: Node): return str(a.name) < str(b.name))
+	for node in nodes:
 		if node.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR] == null:
 			push_error("%s: %s has no vertex colours" % [path, node.name])
 		node.mesh.surface_set_material(0, material)

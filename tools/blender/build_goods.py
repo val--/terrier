@@ -1,22 +1,23 @@
-"""Turns the Tripo downloads of the logs and the food sacks (assets/props/log, assets/props/sack)
-into the game's items: godot/models/logs.glb (three meshes "log_0" to "log_2") and
-godot/models/sacks.glb ("sack_0", "sack_1"). Headless, both at once:
+"""Makes the game's logs and food. The logs come from a Tripo download (assets/props/log):
+godot/models/logs.glb, three meshes "log_0" to "log_2". The food is modelled here, no Tripo:
+godot/models/crates.glb, five meshes "crate_1" to "crate_5", an open crate holding that many
+rations (a loaf each, and apples), and godot/models/loaf.glb, the loaf a dwarf carries. Headless,
+all at once:
 
     blender -b --factory-startup -P tools/blender/build_goods.py
 
 `-- --render out/goods.png` also renders them side by side, to look at.
 
-Each loose part of a download is an upright thing round its axis (a log stands on its end), under
-thousands of small facets. It is rebuilt as a few rings (LOG_RINGS, SACK_RINGS: heights, as shares)
-of SIDES vertices each, at the radius the download has there, found by rays cast in towards the
-axis:
-- a log: each ring's median radius kept within FLARE of the whole log's, its radii within KNOT of
-  it (no branch stub: logs lie in piles), then scaled so the widest is `reach`; the sawn ends pale, darker at the heart, inside a rim of bark;
-- a sack: its belly, a neck pinched to NECK, a rope round it, and the gathered cloth over it, every
-  other point of it lower and closer; the mouth dark, sunk.
-Every facet is flat, in one of its material's three tones by the download's texture there. No UVs,
-no image: vertex colours holding sRGB numbers as they are, as the rocks' (build_rocks.py). The
-origin is the middle of the thing's box; a log lies along Blender's z, Godot's y.
+Each loose part of the logs' download is a log on its end, under thousands of small facets. It is
+rebuilt as a few rings (LOG_RINGS: heights, as shares) of SIDES vertices each, at the radius the
+download has there, found by rays cast in towards the axis: each ring's median radius kept within
+FLARE of the whole log's, its radii within KNOT of it (no branch stub: logs lie in piles), then
+scaled so the widest is LOG_REACH; the sawn ends pale, darker at the heart, inside a rim of bark
+in three tones by the download's texture there.
+
+Every facet is flat. No UVs, no image: vertex colours holding sRGB numbers as they are, as the
+rocks' (build_rocks.py). A log's and the loaf's origin is the middle of their box (a log lies along
+Blender's z, Godot's y); a crate's is on the ground, under its middle.
 """
 
 import argparse
@@ -27,12 +28,12 @@ import sys
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MODELS = os.path.join(ROOT, "godot/models")
-SOURCE = os.path.join(ROOT, "assets/props/%s/source/01-text-to-model/model.glb")
+SOURCE = os.path.join(ROOT, "assets/props/log/source/01-text-to-model/model.glb")
 SIDES = 10
 KNOT = 0.1
 FLARE = 0.05  # a log's ring is at most this share wider or narrower than the log
@@ -42,14 +43,22 @@ LOG_LENGTHS = (0.65, 0.59, 0.62)  # m
 BARK = ("946239", "7c5130", "654127")
 WOOD = "dfc48f"
 HEART = "c39a5f"
-SACK_RINGS = (0.02, 0.2, 0.42, 0.58)
-NECK_AT = 0.7
-NECK = 0.4  # the neck's radius, a share of the belly's
-SACK_REACH = 0.13  # m
-SACK_HEIGHT = 0.23  # m, props.gd SACK_HEIGHT
-CLOTH = ("c9a062", "b68c50", "9f7841")
-ROPE = "6a4026"
-MOUTH = "94703c"
+CRATE = Vector((0.62, 0.46, 0.24))  # m, turned any way it stays inside its cell
+PLANK = 0.035  # m thick
+PLANKS = ("a8743f", "8a5a2f")  # the long sides, the short ones and the posts
+CRATE_FLOOR = "5b3a1e"
+CRUST = ("e0a04a", "d08a38")
+CRUST_TOP = "f0c070"
+CRUST_UNDER = "b87430"
+APPLE = ("a82a22", "d23c2e", "e0523c")  # from its foot up
+STALK = "6a3a22"
+# Where a crate's rations lie, in the order they fill it: (x, y, z of the loaf's middle, its turn).
+# Three on the bottom, sunk under the rim, two across them, over it.
+LOAVES = [(-0.18, 0.0, 0.1, 1.5), (0.17, 0.02, 0.1, 1.7), (0.0, -0.02, 0.1, 1.45),
+          (-0.1, 0.06, 0.225, 0.25), (0.1, -0.07, 0.225, -0.3)]
+# The apples by number of rations.
+APPLES = [[], [(0.0, 0.08, 0.1)], [(0.1, -0.1, 0.21)], [(0.17, -0.06, 0.22), (0.2, 0.09, 0.21)],
+          [(0.2, 0.12, 0.22), (-0.21, -0.11, 0.22), (0.08, 0.14, 0.22)]]
 
 
 def args():
@@ -178,12 +187,41 @@ class Builder:
             j = (i + 1) % SIDES
             self.face((ring[i], ring[j], tip) if up else (ring[j], ring[i], tip), hex_)
 
-    def finish(self, name):
+    def box(self, middle, size, hex_):
+        v = [self.bm.verts.new([m + k * s / 2 for m, k, s in zip(middle, (x, y, z), size)])
+             for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+        for q in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)):
+            self.face([v[i] for i in q], hex_)
+
+    def turned(self, profile, sides, at, turn=0.0, stretch=1.0):
+        """A solid of revolution of (radius, height, colours of the band over it) rings, `stretch`
+        times longer along x, turned and put `at`."""
+        place = Matrix.Translation(at) @ Matrix.Rotation(turn, 4, "Z")
+        rings = [[self.bm.verts.new(place @ Vector((r * stretch * math.cos(math.tau * i / sides),
+                                                    r * math.sin(math.tau * i / sides), z)))
+                  for i in range(sides)] for r, z, _ in profile]
+        for low, high, (_, _, colours) in zip(rings, rings[1:], profile):
+            for i in range(sides):
+                j = (i + 1) % sides
+                self.face((low[i], low[j], high[j], high[i]), colours[i % len(colours)])
+        self.face(rings[0][::-1], profile[0][2][0])
+        self.face(rings[-1], profile[-1][2][0])
+
+    def loaf(self, at, turn=0.0):
+        self.turned([(0.05, -0.05, (CRUST_UNDER,)), (0.085, -0.01, CRUST), (0.075, 0.045, CRUST),
+                     (0.035, 0.075, (CRUST_TOP,))], 8, at, turn, 1.7)
+
+    def apple(self, at):
+        self.turned([(0.03, -0.05, APPLE[:1]), (0.062, -0.015, APPLE[1:2]), (0.058, 0.025, APPLE[2:]),
+                     (0.02, 0.05, (STALK,))], 7, at)
+
+    def finish(self, name, centred=True):
         bm = self.bm
         zs = [v.co.z for v in bm.verts]
-        mid = (min(zs) + max(zs)) / 2
+        mid = (min(zs) + max(zs)) / 2 if centred else 0.0
         for v in bm.verts:
             v.co.z -= mid
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         bmesh.ops.triangulate(bm, faces=bm.faces)
         for f in bm.faces:
             f.smooth = False
@@ -234,30 +272,28 @@ def log(name, src, length):
     return b.finish(name)
 
 
-def sack(name, src):
-    seen = [src.ring(s) for s in SACK_RINGS]
-    scale = SACK_REACH / max(r for ring in seen for r, _ in ring)
-    radii = [[r * scale for r, _ in ring] for ring in seen]
-    belly = float(np.mean(radii[1]))
+def crate(rations):
     b = Builder()
-    rings = [b.ring(r, s * SACK_HEIGHT) for r, s in zip(radii, SACK_RINGS)]
-    b.cap(rings[0], 0.0, CLOTH[2], False)
-    colours = tones(seen, CLOTH)
-    for low, high, c in zip(rings, rings[1:], colours):
-        b.band(low, high, c)
-    neck = belly * NECK
-    at = NECK_AT * SACK_HEIGHT
-    under, over = b.ring([neck] * SIDES, at - 0.012), b.ring([neck] * SIDES, at + 0.012)
-    b.band(rings[-1], under, colours[-1])
-    knot = b.ring([neck * 1.35] * SIDES, at)
-    b.band(under, knot, [ROPE] * SIDES)
-    b.band(knot, over, [ROPE] * SIDES)
-    odd = [i % 2 for i in range(SIDES)]
-    rim = b.ring([belly * (0.52 if o else 0.7) for o in odd],
-                 [SACK_HEIGHT * (0.9 if o else 1.0) for o in odd])
-    b.band(over, rim, [CLOTH[1 if o else 0] for o in odd])
-    b.cap(rim, SACK_HEIGHT * 0.82, MOUTH, True)
-    return b.finish(name)
+    w, d, h = CRATE
+    b.box((0, 0, 0.02), (w - PLANK, d - PLANK, 0.04), CRATE_FLOOR)
+    for z in (0.06, 0.18):
+        for k in (-1, 1):
+            b.box((0, k * d / 2, z), (w, PLANK, 0.1), PLANKS[0])
+            b.box((k * w / 2, 0, z), (PLANK, d, 0.1), PLANKS[1])
+    for x in (-1, 1):
+        for y in (-1, 1):
+            b.box((x * (w / 2 - 0.01), y * (d / 2 - 0.01), h / 2 + 0.01), (0.07, 0.07, h + 0.02), PLANKS[1])
+    for x, y, z, turn in LOAVES[:rations]:
+        b.loaf((x, y, z), turn)
+    for at in APPLES[rations - 1]:
+        b.apple(at)
+    return b.finish("crate_%d" % rations, centred=False)
+
+
+def loaf():
+    b = Builder()
+    b.loaf((0, 0, 0))
+    return b.finish("loaf")
 
 
 def render(objs, path):
@@ -278,8 +314,8 @@ def render(objs, path):
             o.location = (x + 0.3, 0, LOG_REACH)
             x += 0.6
         else:
-            o.location = (x + 0.2, 0, SACK_HEIGHT / 2)
-            x += 0.4
+            o.location = (x + 0.4, 0, 0.05 if o.name == "loaf" else 0)
+            x += 0.8
     bpy.ops.mesh.primitive_plane_add(size=30)
     ground = bpy.data.materials.new("ground")
     ground.use_nodes = True
@@ -310,21 +346,22 @@ def render(objs, path):
 def main():
     options = args()
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    done = []
-    for kind, count, build in (("log", 3, log), ("sack", 2, sack)):
-        bm, image = load(SOURCE % kind)
-        light = brightness(bm, image)
-        parts = loose_parts(bm)
-        assert len(parts) == count, "%s: %d parts" % (kind, len(parts))
-        objs = [build("%s_%d" % (kind, i), Source(bm, part, light), *([LOG_LENGTHS[i]] if kind == "log" else []))
-                for i, part in enumerate(parts)]
+    bm, image = load(SOURCE)
+    light = brightness(bm, image)
+    parts = loose_parts(bm)
+    assert len(parts) == len(LOG_LENGTHS), "%d logs" % len(parts)
+    logs = [log("log_%d" % i, Source(bm, part, light), length)
+            for i, (part, length) in enumerate(zip(parts, LOG_LENGTHS))]
+    crates = [crate(n + 1) for n in range(len(LOAVES))]
+    food = [loaf()]
+    for objs, output in ((logs, "logs.glb"), (crates, "crates.glb"), (food, "loaf.glb")):
         bpy.ops.object.select_all(action="DESELECT")
         for o in objs:
             o.select_set(True)
-        bpy.ops.export_scene.gltf(filepath=os.path.join(MODELS, kind + "s.glb"), export_format="GLB",
+        bpy.ops.export_scene.gltf(filepath=os.path.join(MODELS, output), export_format="GLB",
                                   use_selection=True, export_yup=True, export_texcoords=False,
                                   export_vertex_color="ACTIVE", export_all_vertex_colors=False)
-        done += objs
+    done = logs + crates + food
     if options.render:
         render(done, options.render)
 
