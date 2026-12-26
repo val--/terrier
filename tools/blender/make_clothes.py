@@ -27,8 +27,13 @@ import fit_pieces as F  # noqa: E402
 
 RENDER = os.path.join(F.ROOT, "out", "clothes.png")
 AXIS = Vector((-0.03, 0, 0))  # the trunk's, at the belt
-TRUNK = ("vest",)  # see hold_on_trunk
-TRUNK_BONES = ("Hip", "Pelvis", "Waist", "Spine", "L_Clavicle", "R_Clavicle")
+# The vest's armholes: a ball round the top of the (left) arm, then a sleeve along it to the hand (the
+# points from the shoulder to the elbow, the wrist and past it).
+ARMHOLE = 0.104
+SLEEVE = 0.088
+ARM = [Vector((-0.095, 0.222, 0.546)), Vector((-0.092, 0.262, 0.515)), Vector((-0.034, 0.353, 0.434)), Vector((0.02, 0.45, 0.37))]
+ARM_BONES = ("Upperarm", "Elbow", "Forearm", "Hand")
+NECK_BONES = ("NeckTwist", "Head")
 HAIR_ROOM = 0.030  # hats off the skull: the hair at the back of the head stays under them
 # Zones: material -> (label, palette, colour it starts with).
 ZONES = {
@@ -93,10 +98,10 @@ class Body:
         bm.normal_update()
         return bm
 
-    def clear(self, bm, out, verts=None):
-        """Moves the vertices nearer the skin than `out` to it."""
+    def clear(self, bm, out, verts=None, skin=None):
+        """Moves the vertices nearer the skin (or the part of it in the tree `skin`) than `out` to it."""
         for v in verts or bm.verts:
-            at, normal, _, _ = self.bvh.find_nearest(v.co)
+            at, normal, _, _ = (skin or self.bvh).find_nearest(v.co)
             if at is not None and (v.co - at).dot(normal) < out:
                 v.co = at + normal * out
 
@@ -119,8 +124,8 @@ def largest(bm, count=1):
     bmesh.ops.delete(bm, geom=[f for p in pieces[:-count] for f in p], context="FACES")
 
 
-def garment(body, bm, out, passes=10, flat_hems=True):
-    """The skin `bm` pushed `out` metres (model units) and smoothed, clear of the skin."""
+def garment(body, bm, out, passes=10, flat_hems=True, skin=None):
+    """The skin `bm` pushed `out` metres (model units) and smoothed, clear of the skin (of `skin` alone if given)."""
     for v in bm.verts:
         v.co += v.normal * out
     for _ in range(passes):
@@ -131,7 +136,7 @@ def garment(body, bm, out, passes=10, flat_hems=True):
             new = {v: v.co.lerp((n[0].co + n[1].co) / 2, 0.4) for v, n in rim.items() if len(n) == 2}
             for v, co in new.items():
                 v.co = co
-        body.clear(bm, out)
+        body.clear(bm, out, skin=skin)
     bm.normal_update()
 
 
@@ -348,18 +353,17 @@ def shirt_cuffs(body):
     return cuffs(body, "shirt", 0.340, 0.006, 0.009, wide=1.6)
 
 
-def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, seams=()):
+def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, seams=(),
+               shown=None):
     bm = body.skin(("torso", "upper_arms", "forearms", "hips", "thighs"), [
         ((0, 0, hem), (0, 0, -1)), ((0, 0, 0.672), (0, 0, 1)), ((0, wrist, 0), (0, 1, 0)), ((0, -wrist, 0), (0, -1, 0))])
     largest(bm)
     garment(body, bm, out, passes=passes)
     for point, normal in seams:  # where the paint changes
         bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=point, plane_no=normal)
+    if shown:
+        cut_where(bm, shown)
     return finish_mesh(name, bm, paint or (lambda c: mat))
-
-
-def shirt(body):
-    return shirt_mesh(body, 0.007, "shirt", 0.328, "shirt")
 
 
 def tshirt(body):
@@ -377,15 +381,63 @@ def braces(body):
     return join("braces", out)
 
 
+def from_armhole(p):
+    """How far `p` is from the nearer armhole's edge: positive on the trunk, negative towards the arm."""
+    p = Vector((p.x, abs(p.y), p.z))
+    best, before = math.inf, 0.0
+    for a, b in zip(ARM, ARM[1:]):
+        t = min(max((p - a).dot(b - a) / (b - a).length_squared, 0.0), 1.0)
+        along = before + t * (b - a).length
+        off = (p - a.lerp(b, t)).length - max(ARMHOLE - 0.2 * along, SLEEVE)
+        best = min(best, off)
+        before += (b - a).length
+    return best
+
+
+def cut_where(bm, field):
+    """Cuts away what has `field(point)` under 0, along a clean edge."""
+    at = {v: field(v.co) for v in bm.verts}
+    for v, d in at.items():
+        if abs(d) < 1e-4:
+            at[v] = 0.0
+    for e in bm.edges[:]:
+        a, b = e.verts
+        if at[a] * at[b] < 0:
+            _, new = bmesh.utils.edge_split(e, a, at[a] / (at[a] - at[b]))
+            at[new] = 0.0
+    bmesh.ops.connect_verts(bm, verts=[v for v, d in at.items() if d == 0.0])
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if min(at[v] for v in f.verts) < 0], context="FACES")
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+
+
+def in_front_opening(p):
+    """How far `p` is from the vest's opening, down the front and wider at the neck: under 0 in it."""
+    return abs(p.y) - (0.02 + 0.16 * max(p.z - 0.36, 0)) if p.x > 0 else 1.0
+
+
+def vest_skin(body):
+    """The skin the vest covers."""
+    bm = body.skin(("torso", "hips", "thighs", "upper_arms"), [((0, 0, 0.343), (0, 0, -1)),
+                                                               ((0, 0, 0.655), (0, 0, 1))])
+    cut_where(bm, from_armhole)
+    cut_where(bm, in_front_opening)
+    largest(bm)
+    return bm
+
+
 def vest(body):
     """Open down the front, wider at the neck; its hem over the belt."""
-    bm = body.skin(("torso", "hips"), [((0, 0, 0.352), (0, 0, -1)), ((0, 0, 0.655), (0, 0, 1))])
-    largest(bm)
-    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.calc_center_median().x > 0
-                               and abs(f.calc_center_median().y) < 0.02 + 0.16 * max(f.calc_center_median().z - 0.36, 0)],
-                     context="FACES")
-    garment(body, bm, 0.020, passes=8)
+    bm = vest_skin(body)
+    # Clear of the trunk alone: in the armpit the arm would push its edge to and fro.
+    garment(body, bm, 0.020, passes=14, skin=BVHTree.FromBMesh(bm))
     return finish_mesh("vest", bm, lambda c: "vest", 0.005)
+
+
+def vest_shirt(body):
+    """The shirt worn under the vest: none of it where the vest hides it, so none comes through."""
+    def shown(p):
+        return max(0.048 - from_armhole(p), 0.028 - min(in_front_opening(p), p.z - 0.343, 0.655 - p.z))
+    return shirt_mesh(body, 0.007, "shirt", 0.328, "shirt", shown=shown)
 
 
 def torus(name, mat, centre, rx, ry, thick, dip=0.0, lumps=0.0):
@@ -531,7 +583,7 @@ def box(name, mat, at, size, bevel):
 
 # An outfit is one piece from the neck to the feet: id -> (name, its parts, the skin under it).
 OUTFITS = {
-    "miner": ("Miner's outfit", (trousers, boots, shirt, shirt_cuffs, vest, belt),
+    "miner": ("Miner's outfit", (trousers, boots, vest_shirt, shirt_cuffs, vest, belt),
               ["torso", "upper_arms", "hips", "thighs", "shins", "feet"]),
     "craftsman": ("Craftsman's outfit", (trousers, boots, tshirt, braces, tool_belt),
                   ["torso", "hips", "thighs", "shins", "feet"]),
@@ -543,7 +595,7 @@ OUTFITS = {
 WHOLE = ["top", "bottom", "footwear", "gloves"]
 HATS = {"knit_cap": ("Knitted cap", cap), "horned_helm": ("Horned helmet", horned)}
 # Parts whose hem, belt and skirt sway together (fit_pieces.skin_to's blend).
-SWAY = (shirt, tshirt, jumper, coat, belt, tool_belt, vest, braces)
+SWAY = (vest_shirt, tshirt, jumper, coat, belt, tool_belt, vest, braces)
 
 
 def outfit(body, obj, arm, parts):
@@ -552,10 +604,14 @@ def outfit(body, obj, arm, parts):
     for make in parts:
         o = make(body)
         F.skin_to(o, obj, arm, smooth_below=0.40 if make in SWAY else None)
-        hold_on_trunk(o)
+        steady(o, make is vest)
+        if make is vest_shirt:
+            even_out(o, lambda p: abs(from_armhole(p)) < 0.06 and abs(p.y) < 0.225)  # short of the elbow
         if make in (fur_cuffs, shirt_cuffs):
             hold_as_one(o)
         made.append(o)
+    if vest in parts:
+        move_with(made[parts.index(vest_shirt)], made[parts.index(vest)])
     return join("outfit", made)
 
 
@@ -577,24 +633,148 @@ def hold_as_one(obj):
             obj.vertex_groups[g].add(own, w / whole, "REPLACE")
 
 
-def hold_on_trunk(obj):
-    """The TRUNK materials follow the trunk's bones alone: a raised arm does not tear a vest's
-    armhole."""
-    if not any(m.name in TRUNK for m in obj.data.materials):
-        return
-    trunk = {g.index for g in obj.vertex_groups if g.name.startswith(TRUNK_BONES)}
-    low = next(g for name in TRUNK_BONES for g in obj.vertex_groups if g.name.startswith(name))
-    held = {i for p in obj.data.polygons if obj.data.materials[p.material_index].name in TRUNK for i in p.vertices}
-    for i in held:
-        weights = [(e.group, e.weight) for e in obj.data.vertices[i].groups]
-        kept = sum(w for g, w in weights if g in trunk)
-        for g, w in weights:
-            if g not in trunk:
-                obj.vertex_groups[g].remove([i])
-            elif kept > 0:
-                obj.vertex_groups[g].add([i], w / kept, "REPLACE")
-        if kept <= 0:
-            low.add([i], 1.0, "REPLACE")
+def steady(obj, armholes):
+    """Damps what the limbs do to the trunk's clothes, by place alone, so that every layer there moves alike and
+    none comes through another: the thighs' pull fades out from the hips to the belt, which stays even; with
+    `armholes` the arms' share fades out just inside them, whatever skin is nearest (in the armpit the arm's
+    and the flank's alternate, and would tear the edge into teeth), and a turned head pulls on nothing."""
+    names = {g.index: g.name for g in obj.vertex_groups}
+
+    def group(name):
+        return (obj.vertex_groups.get(name) or obj.vertex_groups.new(name=name)).index
+
+    for v in obj.data.vertices:
+        old = {e.group: e.weight for e in v.groups if e.weight > 0}
+        arm = {g: w for g, w in old.items() if any(b in names.get(g, "") for b in ARM_BONES)}
+        legs = 1.0 - smoothstep(0.255, 0.325, v.co.z)
+        rest = {g: w * (legs if "Thigh" in names.get(g, "") else 1.0) for g, w in old.items() if g not in arm}
+        neck = [g for g in rest if armholes and names.get(g, "").startswith(NECK_BONES)]
+        if neck:
+            rest[group("Spine02")] = rest.get(group("Spine02"), 0.0) + sum(rest.pop(g) for g in neck)
+        share = sum(arm.values())
+        lost = max(1.0 - share - sum(rest.values()), 0.0)  # what a thigh lets go is the hips'
+        if lost > 1e-4:
+            rest[group("Hip")] = rest.get(group("Hip"), 0.0) + lost
+        want = share
+        if armholes and v.co.z > 0.40:
+            want = 1.0 - smoothstep(-0.07, 0.03, from_armhole(v.co))
+        elif armholes and from_armhole(v.co) > 0:
+            want = 0.0
+        if abs(want - share) < 1e-4 and lost <= 1e-4 and not neck:
+            continue
+        if want > 0 and not arm:
+            arm = {group(("L_" if v.co.y > 0 else "R_") + "Upperarm"): 1.0}
+        if want < 1 and sum(rest.values()) < 1e-3:
+            rest = {group("Spine02"): 1.0}
+        new = {}
+        for part, much in ((arm, want), (rest, 1.0 - want)):
+            whole = sum(part.values())
+            for g, w in part.items():
+                new[g] = new.get(g, 0.0) + (w / whole * much if whole > 0 else 0.0)
+        for g in set(old) | set(new):
+            obj.vertex_groups[g].add([v.index], new.get(g, 0.0), "REPLACE")
+    F.select_only(obj)
+    bpy.ops.object.vertex_group_limit_total(limit=4)
+    bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+
+
+def even_out(obj, where, passes=8):
+    """Blends the weights of the vertices `where` with their neighbours' along the cloth."""
+    near = {v.index: [] for v in obj.data.vertices}
+    for e in obj.data.edges:
+        a, b = e.vertices
+        near[a].append(b)
+        near[b].append(a)
+    weights = [{e.group: e.weight for e in v.groups} for v in obj.data.vertices]
+    soft = [v.index for v in obj.data.vertices if where(v.co) and near[v.index]]
+    for _ in range(passes):
+        new = {}
+        for i in soft:
+            mix = {g: w / 2 for g, w in weights[i].items()}
+            for n in near[i]:
+                for g, w in weights[n].items():
+                    mix[g] = mix.get(g, 0.0) + w / 2 / len(near[i])
+            new[i] = mix
+        for i, mix in new.items():
+            weights[i] = mix
+    for i in soft:
+        for g, w in weights[i].items():
+            obj.vertex_groups[g].add([i], w, "REPLACE")
+    F.select_only(obj)
+    bpy.ops.object.vertex_group_limit_total(limit=4)
+    bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+
+
+def move_with(under, over):
+    """Gives `under` the weights of `over` where that covers it, passing to its own a little way out."""
+    tree = BVHTree.FromPolygons([v.co for v in over.data.vertices], [p.vertices[:] for p in over.data.polygons])
+    for v in under.data.vertices:
+        at, _, face, far = tree.find_nearest(v.co)
+        # Not the sleeve, which only hangs against the flank.
+        much = (1.0 - smoothstep(0.018, 0.032, far)) * smoothstep(-0.02, 0.0, from_armhole(v.co))
+        if much <= 0:
+            continue
+        ids = over.data.polygons[face].vertices[:]
+        near = [1.0 / max((over.data.vertices[i].co - at).length, 1e-5) for i in ids]
+        new = {under.vertex_groups[e.group].name: e.weight * (1.0 - much) for e in v.groups}
+        for i, n in zip(ids, near):
+            for e in over.data.vertices[i].groups:
+                name = over.vertex_groups[e.group].name
+                new[name] = new.get(name, 0.0) + e.weight * n / sum(near) * much
+        for name, w in new.items():
+            (under.vertex_groups.get(name) or under.vertex_groups.new(name=name)).add([v.index], w, "REPLACE")
+    F.select_only(under)
+    bpy.ops.object.vertex_group_limit_total(limit=4)
+    bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+
+
+def smoothstep(a, b, x):
+    t = min(max((x - a) / (b - a), 0.0), 1.0)
+    return t * t * (3 - 2 * t)
+
+
+# check_layers: a shirt point this far out through the vest (model units) counts; at most so many on a frame.
+THROUGH = 0.012
+MOST_THROUGH = 4
+
+
+def check_layers(obj, body, arm):
+    """Fails if the shirt comes through the vest in a clip: each shirt point the vest covers at rest is kept
+    against the vest's face over it, a few frames a clip."""
+    mats = [m.name for m in obj.data.materials]
+    faces = {m: [p.vertices[:] for p in obj.data.polygons if mats[p.material_index] == m] for m in ("shirt", "vest")}
+    rest = [v.co.copy() for v in obj.data.vertices]
+    over = BVHTree.FromPolygons(rest, faces["vest"])
+
+    def above(co, i, f):
+        a, b, c = (co[k] for k in faces["vest"][f][:3])
+        return (co[i] - (a + b + c) / 3).dot((b - a).cross(c - a).normalized())
+    pairs = []
+    for i in {i for f in faces["shirt"] for i in f}:
+        if from_armhole(rest[i]) < 0:  # the sleeve hangs against the flank, and leaves it with the arm
+            continue
+        normal = body.bvh.find_nearest(rest[i])[1]
+        f = over.ray_cast(rest[i] + normal * 1e-4, normal, 0.024)[2]
+        if f is not None:
+            pairs.append((i, f, -1 if above(rest, i, f) > 0 else 1))
+    arm.data.pose_position = "POSE"
+    for t in arm.animation_data.nla_tracks:
+        t.mute = True
+    worst = (0, "", 0)
+    for action in bpy.data.actions:
+        arm.animation_data.action = action
+        arm.animation_data.action_slot = action.slots[0]
+        f0, f1 = map(round, action.frame_range)
+        for f in range(f0, f1 + 1, max((f1 - f0) // 6, 1)):
+            bpy.context.scene.frame_set(f)
+            co = [v.co.copy() for v in obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices]
+            worst = max(worst, (sum(above(co, i, g) * s > THROUGH for i, g, s in pairs), action.name, f))
+    arm.animation_data.action = None
+    arm.data.pose_position = "REST"
+    bpy.context.view_layer.update()
+    F.log(f"{obj.name}: at most {worst[0]} of {len(pairs)} shirt points through the vest ({worst[1]}, frame {worst[2]})")
+    if worst[0] > MOST_THROUGH:
+        sys.exit(f"make_clothes: the shirt comes through the vest in {worst[1]}")
 
 
 def render(objs, body, path):
@@ -652,6 +832,8 @@ def main():
     for id_, (name, parts, covers) in OUTFITS.items():
         o = made[id_] = outfit(body, obj, arm, parts)
         o.name = o.data.name = id_
+        if vest in parts:
+            check_layers(o, body, arm)
         fields = {"mode": "skinned", "bases": ["male_v3"], "covers": covers, "conflicts": WHOLE}
         if "--finish" in args:
             F.export_glb([arm, o], os.path.join(F.PARTS, "outfit", id_ + ".glb"), skins=True)

@@ -22,6 +22,9 @@ const POSES := {
 	"brow": Vector3(0.17, 0.33, 0.07), "yawn": Vector3(0.235, 0.17, 0.02),
 	"wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.235, 0.09, 0.03), "stretch": Vector3(0.0, 0.24, 0.36),
 }
+## Which way his (right) elbow goes: out, down and back; wider where his arm would sink into his chest.
+const ELBOW := Vector3(-0.3, -0.8, 0.75)
+const ELBOWS := {"belly": Vector3(-0.1, -0.35, 1.0), "beard": Vector3(0.0, -0.6, 1.0)}
 ## What a speaker does with his hands: [right, left] ("" hangs).
 const WORDS := [["open", "open"], ["point", "hip"], ["wide", "wide"], ["raise", ""], ["open", ""], ["", "raise"],
 	["hip", "point"], ["raise", "open"]]
@@ -75,6 +78,7 @@ var _weary := ""  # the tired gesture under way
 var _wave := 0.0  # seconds of wave left
 var _open := 0.0  # how open and upright his right hand is, for a wave
 var _hand := [REST_HAND, REST_HAND]  # eased points, each arm
+var _elbow := [ELBOW, ELBOW]
 var _hold := [0.0, 0.0]  # how much each arm leaves the clip
 var _bend := Vector2.ZERO  # degrees ahead: back, head
 var _turn := 0.0  # degrees: the head's tilt
@@ -188,6 +192,7 @@ func advance(delta: float) -> void:
 			to += Vector3(0.012 * sin(_t * 7.0 + i), 0.028 * sin(_t * 5.3 + 1.7 * i), 0.012 * sin(_t * 3.1 + i))
 		elif name == "beard":  # strokes it
 			to.y += 0.022 * sin(_t * 3.6)
+		_elbow[i] = _elbow[i].lerp(ELBOWS.get(name, ELBOW), 1.0 - exp(-HAND_EASE * delta))
 		_hand[i] = _hand[i].lerp(to, 1.0 - exp(-HAND_EASE * delta))
 
 
@@ -343,8 +348,9 @@ func _reach(skel: Skeleton3D, i: int, chest: Transform3D) -> void:
 	var way := goal - shoulder
 	var far := clampf(way.length(), absf(upper - fore) + 0.001, (upper + fore) * 0.995)
 	var along := way.normalized()
-	# Where the elbow is now, passing to out, down and back.
-	var pole := (elbow - shoulder).lerp(Vector3(-0.3, -0.8, 0.75 * side) * upper, _hold[i])
+	# Where the elbow is now, passing to where the gesture has it.
+	var bent: Vector3 = _elbow[i]
+	var pole := (elbow - shoulder).lerp(Vector3(bent.x, bent.y, bent.z * side) * upper, _hold[i])
 	pole = (pole - along * pole.dot(along)).normalized()
 	var ahead := (upper * upper - fore * fore + far * far) / (2.0 * far)
 	var joint := shoulder + along * ahead + pole * sqrt(maxf(upper * upper - ahead * ahead, 0.0))

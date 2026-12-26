@@ -1272,6 +1272,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   `HATS`: garments pushed out from the skin, with its weights; `--finish` writes
   `godot/models/parts/outfit/` and `parts/headwear/`). An outfit hides the body under it (`covers`)
   and takes the place of top, bottom, footwear and gloves (`conflicts`). Hats leave room for the hair.
+  The limbs' pull fades out at the belt and the vest's armholes (`steady`), and the shirt moves with the
+  vest over it (`move_with`): the script fails if it comes through in a clip (`check_layers`).
   They carry the base's joints: after `build_dwarf.py -- --base male_v3` run it again, or the rig
   refuses them. `tools/blender/trim_beard.py` took the strand off the nose of the braided beard.
 - Shots: `--looks-only` (`shots/looks.gd`, `82*.png`, in no other run): fails unless 24 dwarves are
