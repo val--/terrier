@@ -192,6 +192,8 @@ func _check_animation(expected: String) -> bool:
 	var move: String = main.sim.dwarf_move(0).kind
 	if expected == "walk" and move != "" and move != "walk":
 		expected = move  # a walk may include a ramp or a one-block climb
+	elif expected == "walk" and main.sim.dwarf_move(0).hurry:
+		expected = "run"
 	print("shots: sim activity %s, move %s, model plays %s" % [
 		main.sim.dwarf_activity(0), move, player.current_animation])
 	if player.current_animation != expected:

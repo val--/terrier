@@ -8,8 +8,8 @@ extends Node3D
 ## through one, is drawn a little aside (TerrierSim.dwarf_offsets), eased, so the two brush past
 ## instead of merging; the ring and the dig effects follow him there.
 ##
-## Walking plays the walk clip at the rate where its stride matches the move's speed: faster when
-## he hurries (TerrierSim.dwarf_move's `hurry`, a shorter step), leaning forward a little.
+## Walking plays the walk clip at the rate where its stride matches the move's speed; when he
+## hurries (TerrierSim.dwarf_move's `hurry`, a shorter step) he runs, the run clip played likewise.
 ## Walking up or down a ramp plays the ramp_up or ramp_down clip (leaning in and pushing, or
 ## weight back and careful), at the rate where its stride matches the move's speed. Every clip
 ## is made on flat ground; foot_placement.gd then puts each foot on the ground under it (the
@@ -53,6 +53,8 @@ const DIG_BLEND_IN := 0.15
 const DIG_BLEND_OUT := 0.3
 const MARKER_SIZE := 0.9
 const RAMPS := ["ramp_up", "ramp_down"]
+## The gaits build_dwarf.py makes, in place, each with its ground speed in the clips file.
+const GAITS := ["run", "ramp_up", "ramp_down"]
 ## One level up or down a ladder: the ladder clip (`_place_ladder`), and the feet are not placed
 ## (no floor under them in the shaft).
 const LADDERS := ["ladder_up", "ladder_down"]
@@ -97,9 +99,6 @@ const SLEEP_Z_AT := Vector3(0.0, 0.75, 0.0)
 ## How far off he notices who walks by, and how high he looks at him, in metres.
 const WATCH_FAR := 5.0
 const WATCH_AT := 0.85
-## Hurrying, he leans forward this much (radians, about the feet), eased at LEAN_EASE a second.
-const HURRY_LEAN := 0.1
-const LEAN_EASE := 1.0
 
 ## The TerrierSim, set by main.gd before this node enters the tree.
 var sim: TerrierSim
@@ -134,8 +133,8 @@ var _pickaxe: Node3D
 var _activity := ""
 ## The walk clip's ground speed in metres per clip second.
 var _walk_speed := 1.0
-## "ramp_up" / "ramp_down" -> the clip's ground speed in metres per clip second.
-var _ramp_speed := {}
+## Each of GAITS -> the clip's ground speed in metres per clip second.
+var _gait_speed := {}
 ## Per-foot ground placement on the model's skeleton (null for the placeholder).
 var _feet: SkeletonModifier3D
 ## Per carried kind (TerrierSim.dwarf_carrying) the node the item hangs on, where gestures.gd holds it.
@@ -288,11 +287,11 @@ func _add_model() -> void:
 			"%s: %s root path must end one block along and %+d up" % [from, anim, rise])
 		_player.get_animation(anim).loop_mode = Animation.LOOP_NONE
 		_climbs[anim] = climb
-	for anim in RAMPS:
+	for anim in GAITS:
 		assert(_player.has_animation(anim) and clips.has(anim),
 			"%s has no %s clip: run tools/blender/build_dwarf.py" % [_rig.base.model, anim])
 		_player.get_animation(anim).loop_mode = Animation.LOOP_LINEAR
-		_ramp_speed[anim] = clips[anim].ground_speed_heights_per_second * HEIGHT
+		_gait_speed[anim] = clips[anim].ground_speed_heights_per_second * HEIGHT
 	assert(_player.has_animation("ladder") and clips.has("ladder"),
 		"%s has no ladder clip: run tools/blender/build_dwarf.py" % _rig.base.model)
 	_player.get_animation("ladder").loop_mode = Animation.LOOP_LINEAR
@@ -449,8 +448,6 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	elif activity == "idle" and sim.dwarf_need(index) in ["eating", "sleeping"]:
 		activity = sim.dwarf_need(index)
 	set_activity(activity)
-	var lean := HURRY_LEAN if activity == "hurrying" else 0.0
-	body.rotation.x = move_toward(body.rotation.x, lean, LEAN_EASE * delta)
 	var asleep: bool = sim.dwarf_need(index) == "sleeping"
 	_lie = move_toward(_lie, 1.0 if asleep else 0.0, LIE_EASE * delta)
 	body.rotation.z = _lie * PI / 2.0
@@ -463,7 +460,8 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_gestures.carries = sim.dwarf_carrying(index)
 		_gestures.on_shoulder = climbing or activity == "ladder"
 		_gestures.walking = activity in ["walking", "hurrying"] or activity in RAMPS
-		_gestures.pace = _walk_rate() if activity in ["walking", "hurrying"] else 1.0
+		_gestures.running = activity == "hurrying"
+		_gestures.pace = _walk_rate() if activity == "walking" else 1.0
 		_gestures.load = 0.0 if climbing or activity == "ladder" else LOADS.get(sim.dwarf_carrying(index), 0.0)
 		_gestures.set_mood(_mood(activity, delta))
 		_gestures.gaze = _watch(delta)
@@ -587,7 +585,7 @@ func set_activity(activity: String) -> void:
 	if _player == null:
 		return
 	match activity:
-		"walking", "hurrying":
+		"walking":
 			_player.play("walk", DIG_BLEND_OUT if was_digging else BLEND, _walk_rate())
 		"digging":
 			_player.play("dig", DIG_BLEND_IN, _dig_rate)
@@ -600,9 +598,10 @@ func set_activity(activity: String) -> void:
 		"ladder":
 			_player.play("ladder", BLEND, _ladder_rate())
 			_place_ladder(0.0)
-		"ramp_up", "ramp_down":
+		"hurrying", "ramp_up", "ramp_down":
 			# In place like walk: the planted foot moves back one block per move.
-			_player.play(activity, BLEND, 1.0 / (_move.seconds * _ramp_speed[activity]))
+			var gait := "run" if activity == "hurrying" else activity
+			_player.play(gait, DIG_BLEND_OUT if was_digging else BLEND, 1.0 / (_move.seconds * _gait_speed[gait]))
 		"eating", "sleeping":
 			_player.play("eat" if activity == "eating" else "sleep", REST_BLEND)
 		_:

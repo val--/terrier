@@ -65,15 +65,18 @@ const HANDS := {
 ## A whole curl turns each joint of a finger, and of the thumb, by this (degrees).
 const CURL := 75.0
 const CURL_THUMB := 28.0
+## A fist on his way: how far the thumb's root turns before the palm, and its two other joints over the fingers.
+const FIST_THUMB := [38.0, 42.0]
 ## One hand rests on the other: the left goes this much ahead and down of its mirrored point.
 const OVER := {"belly": Vector3(0.028, -0.012, 0.0)}
 ## The walk plays several times faster than made (`pace`: over 3 at an amble), and his short arms would
-## whirl: past SWING_PACE they swing as much less, down to SWING_LEAST of the clip's swing, and from an
-## amble to a hurry (BRISK) his elbows bend (degrees).
+## whirl: past SWING_PACE they swing as much less, down to SWING_LEAST of the clip's swing.
 const SWING_PACE := 1.3
 const SWING_LEAST := 0.2
-const BRISK := [3.0, 5.0]
-const BRISK_ELBOW := 38.0
+## How far his fingers close (0 flat, 1 a fist) walking, and running.
+const STRIDE_CURL := [0.5, 0.95]
+## Approach rate, per second, once he stops: his hands are for what he does next, the pickaxe say.
+const STOP_EASE := 18.0
 ## What a speaker does with his hands: [right, left] ("" hangs).
 const WORDS := [["open", "open"], ["point", "hip"], ["wide", "wide"], ["raise", ""], ["open", ""], ["", "raise"],
 	["hip", "point"], ["raise", "open"]]
@@ -139,6 +142,8 @@ var load := 0.0
 var walking := false
 ## How many times faster than made the walk plays (dwarf_view.gd).
 var pace := 1.0
+## Whether he runs (the `run` clip), his fists closed.
+var running := false
 ## Set by dwarf_view.gd: his face, or null.
 var face: Node
 ## The point he looks at, in the world (dwarf_view.gd: the one he talks with, or who goes by); INF: none.
@@ -153,8 +158,8 @@ var _wave := 0.0  # seconds of wave left
 var _rock := 0.0  # how much his right hand rocks, for a wave
 var _grip := [Quaternion.IDENTITY, Quaternion.IDENTITY]  # each hand's way (HANDS), eased, as for the right
 var _curl := [Vector2.ZERO, Vector2.ZERO]  # and its fingers' curl, its index's
-var _brisk := 0.0
 var _calm := 0.0  # how much of the swing is taken off
+var _closed := 0.0  # how far his fingers close on his way
 var _delta := 0.0
 var _swing := {}  # arm bone -> its mean turn over the last strides
 var _hand := [REST_HAND, REST_HAND]  # eased points, each arm
@@ -250,10 +255,10 @@ func advance(delta: float) -> void:
 	_t += delta
 	_delta = delta
 	var strides := walking and carries.is_empty()
-	var brisk := smoothstep(BRISK[0], BRISK[1], pace) if strides else 0.0
-	_brisk = lerpf(_brisk, brisk, 1.0 - exp(-BODY_EASE * delta))
 	var calm := 1.0 - clampf(SWING_PACE / maxf(pace, 0.01), SWING_LEAST, 1.0) if strides else 0.0
-	_calm = lerpf(_calm, calm, 1.0 - exp(-HAND_EASE * delta))
+	var closed: float = STRIDE_CURL[1 if running else 0] if strides else 0.0
+	_closed = lerpf(_closed, closed, 1.0 - exp(-(HAND_EASE if strides else STOP_EASE) * delta))
+	_calm = lerpf(_calm, calm, 1.0 - exp(-(HAND_EASE if strides else STOP_EASE) * delta))
 	_left -= delta
 	if _left <= 0.0:
 		_next()
@@ -425,16 +430,18 @@ func _place_item(skel: Skeleton3D, chest: Transform3D) -> void:
 	skel.set_bone_global_pose(skel.find_bone(ITEM_BONES[carries]), Transform3D(raised, at))
 
 
-## Walking fast, his arms swing about their mean by less than the clip has them, elbows bent.
+## Walking fast, his arms swing about their mean by less than the clip has them; his hands close.
 func _calm_arms(skel: Skeleton3D) -> void:
-	for arm in _arms:
+	for i in 2:
+		var arm: Array = _arms[i]
 		for bone in [arm[0], arm[1]]:
 			var turn := skel.get_bone_pose_rotation(bone)
 			_swing[bone] = (_swing.get(bone, turn) as Quaternion).slerp(turn, 1.0 - exp(-0.6 * _delta)).normalized()
 			if _calm > 0.01:
 				skel.set_bone_pose_rotation(bone, turn.slerp(_swing[bone], _calm))
-		if _brisk > 0.01:
-			_lean(skel, arm[1], Vector3(0, 0, 1), BRISK_ELBOW * _brisk)
+		if _closed > 0.01:
+			_curl_fingers(skel, i, Vector2(_closed, _closed), 1.0)
+			_fold_thumb(skel, i, _closed)
 
 
 ## His hips over one leg, the free side lower, the chest back over them; his feet stay where they are.
@@ -495,19 +502,39 @@ func _hold_hand(skel: Skeleton3D, i: int) -> void:
 	var pose := skel.get_bone_global_pose(hand)
 	pose.basis = Basis(pose.basis.get_rotation_quaternion().slerp(to.get_rotation_quaternion(), on))
 	skel.set_bone_global_pose(hand, pose)
-	for k in _fingers[i].size():
-		var bone: int = _fingers[i][k]
-		var curl: float = _curl[i].y if k / 3 == 1 else _curl[i].x
-		var angle := deg_to_rad(CURL_THUMB if k < 3 else CURL) * curl * mirror.z
-		var own := (skel.get_bone_global_rest(bone).basis.inverse() * across).normalized()
-		var bent := skel.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(own, angle)
-		skel.set_bone_pose_rotation(bone, skel.get_bone_pose_rotation(bone).slerp(bent, on))
+	_curl_fingers(skel, i, _curl[i], on)
 	var along: Vector3 = (rest.origin - at.call(_arms[i][1])).normalized()
 	var q := skel.get_bone_rest(hand).basis.get_rotation_quaternion().inverse() * skel.get_bone_pose_rotation(hand)
 	var turn := wrapf(2.0 * atan2(Vector3(q.x, q.y, q.z).dot(rest.basis.inverse() * along), q.w), -PI, PI)
 	for bone in _twists[i]:
 		var own := (skel.get_bone_global_rest(bone).basis.inverse() * along).normalized()
 		skel.set_bone_pose_rotation(bone, skel.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(own, turn / 3.0))
+
+
+## Curls hand `i`'s fingers by `curl` (x, its index by y; 0 flat, 1 a fist), `on` of the way.
+func _curl_fingers(skel: Skeleton3D, i: int, curl: Vector2, on: float) -> void:
+	var across: Vector3 = skel.get_bone_global_rest(_knuckles[i][1]).origin - skel.get_bone_global_rest(_knuckles[i][2]).origin
+	for k in _fingers[i].size():
+		var bone: int = _fingers[i][k]
+		var angle := deg_to_rad(CURL_THUMB if k < 3 else CURL) * (curl.y if k / 3 == 1 else curl.x) * (1.0 if i == 0 else -1.0)
+		var own := (skel.get_bone_global_rest(bone).basis.inverse() * across).normalized()
+		var bent := skel.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(own, angle)
+		skel.set_bone_pose_rotation(bone, skel.get_bone_pose_rotation(bone).slerp(bent, on))
+
+
+## Lays hand `i`'s thumb over its closed fingers, `on` of the way.
+func _fold_thumb(skel: Skeleton3D, i: int, on: float) -> void:
+	var at := func(bone: int) -> Vector3: return skel.get_bone_global_rest(bone).origin
+	var ahead: Vector3 = (at.call(_knuckles[i][0]) - at.call(_arms[i][2])).normalized()
+	var across: Vector3 = at.call(_knuckles[i][1]) - at.call(_knuckles[i][2])
+	across = (across - ahead * across.dot(ahead)).normalized()
+	var palm := across.cross(ahead) * (1.0 if i == 0 else -1.0)
+	for k in 3:
+		var bone: int = _fingers[i][k]
+		var axis := across.cross(palm) if k == 0 else ahead.cross(-across)
+		var own := (skel.get_bone_global_rest(bone).basis.inverse() * axis).normalized()
+		var folded := skel.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(own, deg_to_rad(FIST_THUMB[mini(k, 1)]))
+		skel.set_bone_pose_rotation(bone, skel.get_bone_pose_rotation(bone).slerp(folded, on))
 
 
 ## Axes along `ahead`, `side` squared to it, and across both.

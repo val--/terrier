@@ -638,7 +638,7 @@ def check_ramp_walks(arm, mesh, actions):
     sideways: moved by that speed, as the game moves the dwarf, it stays put."""
     clips = json.load(open(CLIPS_JSON))
     height = max(v.co.z for v in mesh.data.vertices) - min(v.co.z for v in mesh.data.vertices)
-    for name in ("ramp_up", "ramp_down"):
+    for name in ("ramp_up", "ramp_down", "run"):
         action = actions.get(name)
         if action is None:
             fail(f"no {name} clip in the built GLB")

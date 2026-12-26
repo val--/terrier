@@ -29,7 +29,7 @@ BASES = {
         # either side of the hips, above the ledge's top).
         "climb_grab": {"forward": 0.435, "side": 0.21, "above_top": 0.055},
         # Ramp cycles: how far a planted foot slides back per step, model units.
-        "ramp_stride": {"up": 0.30, "down": 0.28},
+        "ramp_stride": {"up": 0.30},
         # Builds and checks the `ladder` loop (build_dwarf.ladder_keys).
         "ladder": True,
         # check_dwarf: the hand region of the rest mesh (|y| above, z below), for the printout.
@@ -141,7 +141,7 @@ BASES = {
         # fingers curl while they hold it (finger_curl at 1 is a fist).
         "climb_grab": {"forward": 0.451, "side": 0.21, "above_top": 0.03, "grip": 0.5},
         # Shorter legs than the legacy miner: at 0.30 the front foot of ramp_up fell 7 mm short.
-        "ramp_stride": {"up": 0.28, "down": 0.28},
+        "ramp_stride": {"up": 0.28},
         "ladder": True,
         # On the ladder his fists are this much of an arm from his shoulders: with straight arms
         # his short legs did not reach the rungs (a planted foot slid 34 mm).

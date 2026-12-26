@@ -23,7 +23,7 @@ the base's 04-retarget/model.glb (left untouched), then:
    `Carry_Stone` and `Carry_Log` the items hang on, carried by that fist (see
    `make_carries`);
 6. exports one GLB with the clips `idle`, `walk`, `dig`, `climb_up`, `climb_down`, `ramp_up`,
-   `ramp_down` (and `ladder` and the carries where built), and writes the clips JSON: the dig clip's length and impact time, the walk
+   `ramp_down`, `run` (and `ladder` and the carries where built), and writes the clips JSON: the dig clip's length and impact time, the walk
    clip's ground speed (measured from its feet), each climb's length, root path and planted
    frames, and any ladder loop's length, rise, distance from the ladder and planted frames.
 """
@@ -1088,7 +1088,22 @@ CLIMB_DOWN_FRAMES = 36
 # Ramp walk cycles (loops, in place like `walk`): frames per cycle at 30 fps. The view plays
 # them at the rate whose planted foot keeps pace with the sim's ramp moves.
 RAMP_UP_FRAMES = 26
-RAMP_DOWN_FRAMES = 16
+RAMP_DOWN_FRAMES = 32
+# The run (`_run_cycle`), hurrying on the flat, and the trot down a ramp: `frames` a loop (played about
+# twice as fast), the share of it a foot is down (`duty`; under a half both leave the ground in turn: far
+# a loop, so few steps a second), how far it slides back meanwhile (model units), how high the ankle
+# passes, how low the hips go and how much they bounce, and the body's lean, chest and head (degrees).
+RUN_FRAMES = 36
+RUNS = {
+    "run": {"frames": RUN_FRAMES, "duty": 0.32, "stride": 0.29, "lift": 0.13, "drop": 0.05, "bob": 0.016,
+            "lean": 9.0, "spine": 7.0, "head": -9.0, "arm": -28.0, "swing": 30.0, "elbow": 85.0, "out": 0.02},
+    "ramp_down": {"frames": RAMP_DOWN_FRAMES, "duty": 0.38, "stride": 0.28, "lift": 0.08, "drop": 0.06,
+                  "bob": 0.012, "lean": -4.0, "spine": -2.0, "head": 11.0, "arm": -14.0, "swing": 18.0,
+                  "elbow": 70.0, "out": 0.07},
+}
+# A running foot stays flat for this share of its time down, then rolls onto its ball by ROLL degrees.
+RUN_FLAT = 0.66
+ROLL = 34.0
 # Limb chains for the IK: root bone -> (middle bone, end joint, target channel, pole channel).
 # Hands are placed by what they hold on to (`right_hold`): on the right RIGHT_HOLD (Tripo's
 # R_Hand joint is not where the hand is), on the left "L_Fist", its mirror image carried by
@@ -1414,18 +1429,13 @@ def climb_down_keys(base, b):
     return _finish_keys(keys, base, p)
 
 
-def ramp_walk_keys(up):
-    """One loop of walking up (`up`) or down a ramp, in place on flat ground: the view lifts
-    each foot onto the slope under it. Up: torso leant into the slope, long strides, knees
-    lifted high, arms pumping with bent elbows, eyes up the slope. Down: weight back, hips low on
-    bent knees, shorter steps that never leave the ground together, arms out to the sides for
-    balance, eyes on the feet. Each foot is planted (sliding back at one steady speed, the
-    ground speed) for `duty` of the loop and swings forward for the rest."""
-    n = RAMP_UP_FRAMES if up else RAMP_DOWN_FRAMES
-    duty = 0.58 if up else 0.56
-    stride = BASE["ramp_stride"]["up" if up else "down"]  # how far a planted foot slides back, model units
-    lift = 0.085 if up else 0.035
-    drop, bob, sway = (0.045, 0.012, 0.012) if up else (0.07, 0.006, 0.008)
+def _ramp_up_keys(base, b):
+    """One loop of walking up a ramp, in place on flat ground: the view lifts each foot onto the slope
+    under it. Torso leant into the slope, long strides, knees lifted high, arms pumping with bent elbows,
+    eyes up the slope. Each foot is planted (sliding back at one steady speed, the ground speed) for
+    `duty` of the loop and swings forward for the rest."""
+    n, duty = RAMP_UP_FRAMES, 0.58
+    stride = BASE["ramp_stride"]["up"]  # how far a planted foot slides back, model units
 
     def foot(phase):
         """Forward offset, height and toe pitch of a foot `phase` (0 to 1) into its loop."""
@@ -1433,42 +1443,97 @@ def ramp_walk_keys(up):
             return stride / 2 - stride * phase / duty, 0.0, 0.0
         s = (phase - duty) / (1 - duty)
         ease = s * s * s * (s * (6 * s - 15) + 10)
-        x = -stride / 2 + stride * ease
-        z = lift * math.sin(math.pi * s ** (0.75 if up else 1.0))
-        return x, z, (-14.0 if up else -6.0) * math.sin(math.pi * s)
+        return -stride / 2 + stride * ease, 0.085 * math.sin(math.pi * s ** 0.75), -14.0 * math.sin(math.pi * s)
 
     keys = {k: [] for k in ("hips", "lean", "spine", "head", "hand_L", "hand_R", "foot_L",
                             "foot_R", "toe_L", "toe_R")}
-    return keys, n, duty, foot, (drop, bob, sway)
+    p = _carried(base)
+    for f in range(n + 1):
+        t = f / n
+        mid = 2 * math.pi * (t - duty / 2)  # the left foot's mid-stance at 0
+        hips = Vector((0.0, 0.012 * math.cos(mid), -0.045 + 0.012 * math.cos(2 * mid)))
+        keys["hips"].append((f, tuple(hips)))
+        keys["lean"].append((f, 13.0 + 1.5 * math.cos(2 * mid)))
+        keys["spine"].append((f, 9.0))
+        keys["head"].append((f, -7.0))
+        for side, sign, phase in (("L", 1, t), ("R", -1, (t + 0.5) % 1.0)):
+            x, z, toe = foot(phase)
+            keys["foot_" + side].append((f, (x, 0.0, z)))
+            keys["toe_" + side].append((f, toe))
+            # The arm swings against the leg on its side.
+            rest = p["L_Fist" if side == "L" else RIGHT_HOLD]
+            d = Vector((0.05 - 0.45 * x, sign * 0.01, 0.09 + 0.25 * max(0.0, -x)))
+            keys["hand_" + side].append((f, tuple(rest + hips + d)))
+    for side, sign in (("L", 1), ("R", -1)):
+        keys["elbow_" + side] = [(f, (-1, sign * 0.25, -0.3)) for f in (0, n)]
+    return _finish_keys(keys, base, p)
 
 
-def _ramp_cycle(up):
+def _run_cycle(name):
+    """One loop of running, in place: RUNS[`name`]. Each foot lands flat ahead of the hips, slides back
+    at the ground speed, rolls onto its ball and flicks up behind before it swings through; the hips are
+    lowest over a foot and highest between two; bent arms swing against the legs, the shoulders with them."""
+    g = RUNS[name]
+    n, duty, stride = g["frames"], g["duty"], g["stride"]
+
     def keys_of(base, b):
-        keys, n, duty, foot, (drop, bob, sway) = ramp_walk_keys(up)
         p = _carried(base)
+        ball = base["L_ToeBase"].translation - p["L_Foot"]
+        length, tall = ball.x, -ball.z
+
+        def rolled(angle):
+            """How far forward and up the ankle goes when the foot turns `angle` degrees on its ball."""
+            a = math.radians(angle)
+            return length - length * math.cos(a) + tall * math.sin(a), \
+                length * math.sin(a) + tall * math.cos(a) - tall
+
+        off_x, off_z = rolled(ROLL)
+        off_x -= stride / 2
+        # The swing: keys over its time, from the ball leaving the ground to the flat landing.
+        swing_x = [(0.0, off_x), (0.18, off_x - 0.01), (0.62, stride * 0.32), (0.86, stride * 0.5), (1.0, stride / 2)]
+        swing_z = [(0.0, off_z), (0.35, g["lift"]), (0.7, g["lift"] * 0.62), (1.0, 0.0)]
+        swing_toe = [(0.0, ROLL), (0.25, ROLL * 1.35), (0.7, 0.0), (0.88, -8.0), (1.0, 0.0)]
+
+        def foot(phase):
+            """Forward offset, height and toe pitch of a foot `phase` (0 to 1) into its loop."""
+            if phase < duty:
+                s = phase / duty
+                angle = ROLL * max(0.0, (s - RUN_FLAT) / (1 - RUN_FLAT)) ** 1.5
+                x, z = rolled(angle)
+                return stride / 2 - stride * s + x, z, angle
+            s = (phase - duty) / (1 - duty)
+            return channel(swing_x, s), channel(swing_z, s), channel(swing_toe, s)
+
+        shoulder = {s: base[s + "_Upperarm"].translation for s in "LR"}
+        upper = {s: (base[s + "_Forearm"].translation - shoulder[s]).length for s in "LR"}
+        fore = {s: (p["L_Fist" if s == "L" else RIGHT_HOLD] - base[s + "_Forearm"].translation).length for s in "LR"}
+        keys = {k: [] for k in ("hips", "lean", "spine", "head", "twist", "hand_L", "hand_R", "foot_L",
+                                "foot_R", "toe_L", "toe_R")}
         for f in range(n + 1):
             t = f / n
             mid = 2 * math.pi * (t - duty / 2)  # the left foot's mid-stance at 0
-            hips = Vector((0.0, sway * math.cos(mid), -drop + bob * math.cos(2 * mid)))
+            hips = Vector((0.0, 0.008 * math.cos(mid), -g["drop"] - g["bob"] * math.cos(2 * mid)))
             keys["hips"].append((f, tuple(hips)))
-            keys["lean"].append((f, (13.0 + 1.5 * math.cos(2 * mid)) if up else -5.0))
-            keys["spine"].append((f, 9.0 if up else -3.0))
-            keys["head"].append((f, -7.0 if up else 13.0))
+            keys["lean"].append((f, g["lean"]))
+            keys["spine"].append((f, g["spine"]))
+            keys["head"].append((f, g["head"]))
+            keys["twist"].append((f, -7.0 * math.cos(2 * math.pi * t)))
+            tilt = Quaternion(LEFT, math.radians(g["lean"] + g["spine"] * 0.6))
             for side, sign, phase in (("L", 1, t), ("R", -1, (t + 0.5) % 1.0)):
-                x, z, toe = foot(phase)
+                x, z, toe = foot(phase % 1.0)
                 keys["foot_" + side].append((f, (x, 0.0, z)))
                 keys["toe_" + side].append((f, toe))
-                # The arm swings against the leg on its side.
-                rest = p["L_Fist" if side == "L" else RIGHT_HOLD]
-                if up:
-                    d = Vector((0.05 - 0.45 * x, sign * 0.01, 0.09 + 0.25 * max(0.0, -x)))
-                else:
-                    d = Vector((0.03 - 0.12 * x, sign * 0.10, 0.11))
-                keys["hand_" + side].append((f, tuple(rest + hips + d)))
-        keys["elbow_L"] = [(0, (-1, 0.25, -0.3)), (n, (-1, 0.25, -0.3))] if up else \
-            [(0, (-0.2, 1, -0.4)), (n, (-0.2, 1, -0.4))]
-        keys["elbow_R"] = [(0, (-1, -0.25, -0.3)), (n, (-1, -0.25, -0.3))] if up else \
-            [(0, (-0.2, -1, -0.4)), (n, (-0.2, -1, -0.4))]
+                ahead = -math.cos(2 * math.pi * phase)  # 1 forward, -1 back, against his leg on that side
+                a = math.radians(g["arm"] + g["swing"] * ahead)
+                e = a + math.radians(g["elbow"] + 10.0 * ahead)
+                at = p["Hip"] + hips + tilt @ (shoulder[side] - p["Hip"])
+                out = sign * g["out"]
+                keys["hand_" + side].append((f, tuple(at + Vector((
+                    upper[side] * math.sin(a) + fore[side] * math.sin(e),
+                    sign * 0.05 + out,
+                    -upper[side] * math.cos(a) - fore[side] * math.cos(e))))))
+        for side, sign in (("L", 1), ("R", -1)):
+            keys["elbow_" + side] = [(f, (-1.0, sign * 0.35, -0.3)) for f in (0, n)]
         return _finish_keys(keys, base, p)
     return keys_of
 
@@ -1954,9 +2019,9 @@ def main():
             "planted": planted(keys_of, base, model_height() / DWARF_HEIGHT_M, frames),
         }
     ramps = {}
-    for name, up in (("ramp_up", True), ("ramp_down", False)):
-        make_climb(arm, name, RAMP_UP_FRAMES if up else RAMP_DOWN_FRAMES, _ramp_cycle(up),
-                   root_motion=False)
+    for name, frames, keys_of in (("ramp_up", RAMP_UP_FRAMES, _ramp_up_keys),
+                                  *((k, v["frames"], _run_cycle(k)) for k, v in RUNS.items())):
+        make_climb(arm, name, frames, keys_of, root_motion=False)
         ramps[name] = {"ground_speed_heights_per_second": round(walk_ground_speed(arm, name), 4)}
     clips = {
         "_about": BASE["clips_about"],
@@ -1965,8 +2030,7 @@ def main():
         "walk": {"ground_speed_heights_per_second": round(speed, 4)},
         "climb_up": climbs["climb_up"],
         "climb_down": climbs["climb_down"],
-        "ramp_up": ramps["ramp_up"],
-        "ramp_down": ramps["ramp_down"],
+        **ramps,
     }
     if BASE["ladder"]:
         make_climb(arm, "ladder", LADDER_FRAMES, ladder_keys(arm), root_motion=False)

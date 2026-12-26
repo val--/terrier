@@ -481,8 +481,11 @@
   "ramp_up": {
     "ground_speed_heights_per_second": 0.5856
   },
+  "run": {
+    "ground_speed_heights_per_second": 0.794
+  },
   "ramp_down": {
-    "ground_speed_heights_per_second": 0.9856
+    "ground_speed_heights_per_second": 0.7262
   },
   "ladder": {
     "length": 0.8,

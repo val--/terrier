@@ -24,7 +24,7 @@ const SLOPE_WALK := [-0.4, 2.3]
 ## From the side and a little behind: what he works at does not hide him.
 const ASIDE := 1.95
 const FRONT := 0.35
-## What he can be seen doing. `clip`, "idle" if none; `mood`; `speed`, his walk's; `carry`, what he
+## What he can be seen doing. `clip`, "idle" if none; `mood`; `carry`, what he
 ## carries; `blocks`, [cell, kind, slope] (stage.gd `blocks`), him in the cell 0, 0, 0 facing z; `turn`,
 ## the side he is seen from; `mid`, the point in the picture's middle, and `far`, how much farther than
 ## for his portrait it is seen from.
@@ -35,7 +35,7 @@ const MOVES := [
 	{"name": "Talking", "mood": Mood.SPEAK},
 	{"name": "Listening", "mood": Mood.LISTEN},
 	{"name": "Walking", "clip": "walk"},
-	{"name": "Hurrying", "clip": "walk", "speed": HURRY},
+	{"name": "Hurrying", "clip": "run"},
 	{"name": "Tired", "mood": Mood.TIRED},
 	{"name": "Walking, tired", "clip": "walk", "mood": Mood.TIRED},
 	{"name": "Carrying a stone", "clip": "walk", "carry": "stone"},
@@ -172,7 +172,7 @@ func play(which: int) -> void:
 	if now.get("turn", FRONT) != before.get("turn", FRONT):  # else as the player turned him
 		turn = now.get("turn", FRONT)
 	var clip: String = now.get("clip", "idle")
-	var walks: bool = clip in ["walk", "ramp_up", "ramp_down"]
+	var walks: bool = clip in ["walk", "run", "ramp_up", "ramp_down"]
 	var carries: String = now.get("carry", "")
 	var pace := _rate(now)
 	rig.player.play(clip, DwarfView.BLEND, pace)
@@ -187,12 +187,13 @@ func play(which: int) -> void:
 		_held[kind].visible = kind == carries or kind == "loaf" and clip == "eat"
 	_pickaxe.visible = clip == "dig"
 	var sleeps := clip == "sleep"
-	rig.rotation = Vector3(DwarfView.HURRY_LEAN if now.has("speed") else 0.0, 0.0, PI / 2.0 if sleeps else 0.0)
+	rig.rotation = Vector3(0.0, 0.0, PI / 2.0 if sleeps else 0.0)
 	rig.feet.influence = 0.0 if clip.begins_with("climb") or clip in ["ladder", "eat", "sleep"] else 1.0
 	if rig.face != null:
 		rig.face.shut = sleeps
 	gestures.carries = carries
 	gestures.walking = walks
+	gestures.running = clip == "run"
 	gestures.pace = pace if clip == "walk" else 1.0
 	gestures.load = DwarfView.LOADS.get(carries, 0.0)
 	gestures.set_mood(now.get("mood", Mood.NONE))
@@ -228,7 +229,8 @@ func advance(delta: float) -> void:
 func _rate(now: Dictionary) -> float:
 	var clip: String = now.get("clip", "idle")
 	match clip:
-		"walk": return now.get("speed", TerrierSim.walk_speed()) / _ground_speed(clip)
+		"walk": return TerrierSim.walk_speed() / _ground_speed(clip)
+		"run": return HURRY / _ground_speed(clip)
 		"ramp_up", "ramp_down": return SLOPE[clip] / _ground_speed(clip)
 		"ladder": return rig.clips.ladder.length / rig.clips.ladder.loop_rise_m * LADDER
 	return 1.0

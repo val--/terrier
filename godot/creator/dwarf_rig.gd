@@ -167,7 +167,7 @@ func covered_bits() -> int:
 
 ## Clip names in the base's AnimationPlayer, the game's order first.
 func clip_names() -> Array:
-	var order := ["idle", "walk", "dig", "climb_up", "climb_down", "ramp_up", "ramp_down"]
+	var order := ["idle", "walk", "run", "dig", "climb_up", "climb_down", "ramp_up", "ramp_down"]
 	var names := Array(player.get_animation_list()).filter(func(a): return a != "RESET")
 	names.sort_custom(func(a, b):
 		var ia := order.find(a)

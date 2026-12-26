@@ -687,7 +687,7 @@ def check_clips(arm, body, region, tunic_parts, head_parts, head_bone="Head", bo
         """(clip, frame) for each pose checked, the armature posed."""
         for action in bpy.data.actions:
             clip = action.name.split(".")[0]
-            if clip not in ("idle", "walk", "dig", "climb_up", "climb_down", "ramp_up", "ramp_down"):
+            if clip not in ("idle", "walk", "dig", "climb_up", "climb_down", "ramp_up", "ramp_down", "run"):
                 continue
             arm.animation_data.action = action
             if getattr(action, "slots", None):

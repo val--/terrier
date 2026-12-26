@@ -1029,8 +1029,9 @@ own frame, as the build script measures the clip) must move over the ground at m
 the pace's speed, counted on flat steps with the model turned to its facing and 0.3 s after the
 clip or its rate changes; the run fails above that, and when a pace has under 0.5 s of
 planted-foot time to measure. It then checks the tired and the laden step as drawn (`_heavy`): planted
-feet where the clip has them, the tired one's lifted at most 0.7 as high. On 21 Dec 2026 both paces gave 14 % (0.28 m/s hurrying at 2 m/s,
-0.17 m/s ambling at 1.25 m/s), the same at every run; the walk clip's own planted foot sways
+feet where the clip has them, the tired one's lifted at most 0.7 as high; that the arms do not whirl at the amble's rate, and that
+a run takes at most 4 steps a second. On 26 Dec 2026 the run gave 5 % (0.10 m/s at 2 m/s) and the amble 15 %
+(0.18 m/s at 1.25 m/s); the walk clip's own planted foot sways
 sideways and drifts about 5 % forward. Every map shot so far is in the plain look. Last, the lively map (`shots/lively.gd`, `lively/32*.png`; `--lively-only` runs it alone):
 strips of frames a few frames apart, slowed down, of a walk and its stop (`32a`), dig sparks
 (`32b`), the break's puff (`32c`), a found cavern's wave (`32d`), a group of 8 adjacent dwarves,
@@ -1274,8 +1275,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   not move. Each gesture says how the hand is held (`HANDS`: where fingers and palm look, how far they curl).
   Two who meet wave first, the right hand open, palm ahead, fingers straight (`wave`; the
   wardrobe's portrait waves too). The mouth and brows come from the face rig.
-  The walk plays over three times faster than made, so his arms swing less the faster it goes, elbows bent
-  in a hurry (`_calm_arms`; `shots/feet.gd` measures it).
+  The walk plays over three times faster than made, so his arms swing less (`_calm_arms`;
+  `shots/feet.gd` measures it), his hands half closed; running, he makes fists.
   Walking tired he drags his feet, knees bent, swaying; under a load (`LOADS`: a stone, a log, less for a
   ration) he goes low, leaning back from it (`_tread`, over the walk clip: a planted foot stays where it is).
   He carries a stone or a loaf in both arms against his belly, a log on his right shoulder, that hand under it,
@@ -1321,8 +1322,8 @@ character creator.
 `godot/models/dwarf.glb` is a rigged, animated dwarf made with [Tripo](https://developers.tripo3d.ai/)
 from the concept `assets/concept/dwarf/miner-a.png`, then finished in Blender by
 `tools/blender/build_dwarf.py`: about 4,900 triangles, one 2048 px base-colour texture, Tripo's
-78-bone biped skeleton plus `R_Tool` (see below), a 112-triangle pickaxe, and seven in-place
-clips: `idle`, `walk` (Tripo's), `dig`, `ramp_up`, `ramp_down`, `climb_up`, `climb_down` and
+78-bone biped skeleton plus `R_Tool` (see below), a 112-triangle pickaxe, and eight in-place
+clips: `idle`, `walk` (Tripo's), `dig`, `run`, `ramp_up`, `ramp_down`, `climb_up`, `climb_down` and
 `ladder` (hand-keyed), plus two held carry poses. `dwarf_view.gd` scales it to 1.15 m (a block is 1 m), turns it to face its walk or
 its dig target, and plays `walk` while the sim reports `walking`, `dig` while `digging` and `idle`
 otherwise (0.2 s blends, 0.15 s into the dig, 0.3 s out of it). Walking onto or off a ramp plays
@@ -1351,8 +1352,8 @@ colour (`TerrierSlice.dwarf_color`, as his see-through silhouette), keeps him ea
 zoomed out and tells the dwarves apart (`shots/carry_ring.gd`, `--carry-ring-only`). Needs
 have their own shots (`shots/needs.gd`, `52*.png` to `55*.png`, `--needs-only`, in no other run):
 the starting food in 3D and on the map, a dwarf eating, one asleep in 3D and on both maps, then
-hovered with the journal's lines. A dwarf hurrying (see "Rules in this version") plays the walk
-clip faster, as fast as his shorter step, and leans forward a little (`HURRY_LEAN`); the 2D map's
+hovered with the journal's lines. A dwarf hurrying (see "Rules in this version") runs: the
+`run` clip, at the rate of his shorter step; the 2D map's
 lively glide follows the shorter step too. Its shot is a sheet of a hurried walk beside an amble
 (`shots/pace.gd`, `57_paces_walk_sheet.png`, `--pace-only`, in no other run). The ladder tool
 (see "Levels and the order tools") has its own (`shots/ladder.gd`, `58*.png` to `62*.png`,
@@ -1448,8 +1449,12 @@ kept untouched):
   as long as the climb (a stall) runs the clip, which does not loop, to its end, which stops it:
   the view then plays it again where the move is.
 - `ramp_up` (26 frames, a loop of two steps): assertive, the torso leaning in about 13°, long
-  pushing steps with high knees, fists pumping. `ramp_down` (16 frames): careful, weight back,
-  short steps with bent knees and low feet, arms held out for balance, head down to the footing.
+  pushing steps with high knees, fists pumping. `run` (36 frames, played about 2.2
+  times as fast) and `ramp_down` (32 frames, 2.4 times) share `_run_cycle` and its table `RUNS`: a foot is
+  down for about a third of the loop, so both leave the ground in turn and he goes far a step (3.7 steps a
+  second at 2 m/s; the walk clip sped up took 4.5, the old careful walk down 6.6). A foot lands flat, rolls
+  onto its ball and flicks up behind; bent arms swing against the legs. Downhill the weight is back, the
+  feet lower, the arms further out, the head down to the footing.
   Keyed like the climbs (hips, lean, spine, head, fists, feet, two-bone IK), on flat ground; foot
   placement puts them on the slope in the game.
 - `ladder` (24 frames, a loop of two rungs, 1/3 m; `ladder_keys`): hand over hand, the left fist
@@ -1471,12 +1476,12 @@ kept untouched):
   what he carries (see "Gestures" above). It still hangs on their bones without skin weights,
   `Carry_Stone` and `Carry_Log` (`DwarfView.hold_point`), which the gestures place.
 - `godot/models/dwarf_clips.json`: the dig length and impact time, the ground speeds of `walk`,
-  `ramp_up` and `ramp_down`, measured from each clip (the planted foot slides back at 0.346,
-  0.615 and 0.966 model heights per second), the climbs' length, root path and planted spans, and
+  `run`, `ramp_up` and `ramp_down`, measured from each clip (the planted foot slides back at 0.327,
+  0.794, 0.586 and 0.726 model heights per second), the climbs' length, root path and planted spans, and
   the dwarf height the clips were built for (the view asserts it matches), and the ladder loop's
   length, rise a loop, distance from the ladder's front and planted spans. The view plays each
   walk clip at the move's horizontal speed divided by its ground speed, so the feet do not slide:
-  `walk` about 3.1x (5x hurrying), `ramp_up` 1.18x (1.2 s per move), `ramp_down` 1.8x (0.5 s per
+  `walk` about 3.3x, `run` 2.2x, `ramp_up` 1.24x (1.2 s per move), `ramp_down` 2.4x (0.5 s per
   move).
 
 On Windows, `winget install BlenderFoundation.Blender --version 5.3.1` puts it in
@@ -1503,7 +1508,7 @@ print each frame's IK misses. For `ladder` it fails if the loop does not close w
 planted fist or foot moves more than 2 mm once carried up at `loop_rise_m` a loop, a planted
 sole is more than 5 mm off a rung's top, or more than 40 body vertices go over 1 cm into a rail,
 a rung or the wall on a frame (about 20 do: the fists holding the rails, the belly brushing the
-rungs). For `ramp_up` and `ramp_down` it fails if the loop does not close
+rungs). For `run`, `ramp_up` and `ramp_down` it fails if the loop does not close
 within 2 mm or a planted foot slips once carried at the clip's ground speed. For the carry poses
 it fails if the item (game size, on its carry bone) or the right forearm and hand go more than
 1 cm into the body, or the item comes within 2 cm of the head, helmet or beard. `render_climb.py`
