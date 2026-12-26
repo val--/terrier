@@ -202,6 +202,14 @@ func pick_tool(id: String) -> bool:
 	return true
 
 
+## How many items the 3D view draws in `shapes` (main.gd _pebbles, _logs, _rations).
+func drawn_items(shapes: Array) -> int:
+	var drawn := 0
+	for shape in shapes:
+		drawn += shape.multimesh.instance_count
+	return drawn
+
+
 ## Puts the cursor at `pos`, as a mouse move does.
 func hover(pos: Vector2) -> void:
 	Input.warp_mouse(pos)

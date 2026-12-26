@@ -58,9 +58,9 @@ func _food() -> bool:
 	main.rig.position = middle
 	main.rig.set_zoom(6.0)
 	await kit.seconds(0.8)
-	if main._rations.multimesh.instance_count != sacks.size():
+	if kit.drawn_items(main._rations) != sacks.size():
 		return kit.fail("needs shots: %d sacks drawn for %d rations" % [
-			main._rations.multimesh.instance_count, sacks.size()])
+			kit.drawn_items(main._rations), sacks.size()])
 	await kit.shot("52a_food_3d")
 	_map_on(Vector3i(middle.floor()))
 	await kit.seconds(0.5)

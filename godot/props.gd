@@ -25,9 +25,14 @@ const MODELS := ["res://models/tree_a.glb", "res://models/tree_b.glb"]
 ## held as vertex colours. A stone's origin is its middle.
 const BOULDERS := ["res://models/boulder_a.glb", "res://models/boulder_b.glb"]
 const STONES := "res://models/stones.glb"
-const STONE_SHAPES := 4
-## A stone's height, in metres.
+## The logs' and the rations' models (tools/blender/build_goods.py), several shapes each, coloured
+## as the stones and centred as they are: logs of bark with pale sawn ends, lying along their y,
+## and tied sacks.
+const LOGS := "res://models/logs.glb"
+const SACKS := "res://models/sacks.glb"
+## A stone's and a sack's height, in metres.
 const STONE_HEIGHT := 0.19
+const SACK_HEIGHT := 0.23
 
 static var _meshes := {}
 static var _boulders: Array[Mesh] = []
@@ -201,15 +206,16 @@ static func rock_material() -> StandardMaterial3D:
 	return m
 
 
-## The dug stones' shapes (STONES), on `material`.
-static func stones(material: Material) -> Array[Mesh]:
+## The shapes of an item's model `path` (STONES, LOGS, SACKS), on `material`.
+static func item_shapes(path: String, material: Material) -> Array[Mesh]:
 	var meshes: Array[Mesh] = []
-	var scene: Node = load(STONES).instantiate()
-	for i in STONE_SHAPES:
-		var node: MeshInstance3D = scene.find_child("stone_%d" % i)
-		assert(node != null, "%s has no mesh stone_%d" % [STONES, i])
+	var scene: Node = load(path).instantiate()
+	for node in scene.find_children("*", "MeshInstance3D"):
+		if node.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR] == null:
+			push_error("%s: %s has no vertex colours" % [path, node.name])
 		node.mesh.surface_set_material(0, material)
 		meshes.append(node.mesh)
+	assert(not meshes.is_empty(), "%s has no mesh" % path)
 	scene.free()
 	return meshes
 

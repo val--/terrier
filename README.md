@@ -17,7 +17,7 @@ Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
   in `slice.rs`) is the 2D map of one level. Both views' picks give the same dictionary
   (`pick_dict` in `lib.rs`). GDScript gets coarse data only.
 - `godot/`: the Godot 4.7 project: `main.tscn`, thin GDScript (`main.gd` glue,
-  `camera_rig.gd` and `map_camera.gd`, `props.gd` the trees, boulders and stones, `dwarf_view.gd` the 3D
+  `camera_rig.gd` and `map_camera.gd`, `props.gd` the trees, boulders and items' shapes, `dwarf_view.gd` the 3D
   dwarf, `dig_feel.gd` the dig effects, `debug_shots.gd` scripted screenshots, one script per scenario
   in `shots/` with shared helpers in `shots/kit.gd`), `environment.tres` and `sun.tscn` (the
   lighting, shared with the character creator; the ambient light is 60 % sky and 40 % a warm grey:
@@ -25,7 +25,7 @@ Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
   creator's face-under-the-hat check allows), and two binaries, `models/dwarf.glb` with its
   `models/dwarf_clips.json` (see "Dwarf model") and `fonts/DejaVuSansMono.ttf`, the 2D map's
   font (Bitstream Vera licence, in `fonts/LICENSE.txt`).
-- `tools/blender/`: the Blender scripts that build the dwarf, tree and rock models from Tripo's downloads.
+- `tools/blender/`: the Blender scripts that build the dwarf, tree, rock, log and sack models from Tripo's downloads.
 
 ## Requirements
 
@@ -1206,7 +1206,7 @@ them (`haul_paths`), as assignment does within a pass: 11 ms. At 48 nothing chan
   ones at its foot, 150): the boulders on the ground. Look, turn and size (85 to 100 %) come from
   the boulder's cell (`Props.boulder`), so a boulder never changes between two games.
 - `godot/models/stones.glb`: the stones dug rock leaves, four shapes of 26 triangles
-  (`Props.stones`, one multimesh each in `main.gd`), also what a dwarf carries. The chips that fly
+  (`Props.item_shapes`, one multimesh each in `main.gd` `_item_views`), also what a dwarf carries. The chips that fly
   off a dug block take the first one's shape, in the block's colour (`Props.chip`).
 
 The script melts the downloads' small facets into a few large flat ones, in three greys held as
@@ -1215,6 +1215,20 @@ vertex colours (no texture), and keeps each rock inside its cell whatever way it
 ```sh
 blender -b --factory-startup -P tools/blender/build_rocks.py -- --render out/rocks.png  # the render is optional
 godot --headless --path godot --import   # needed once after a model changes, or after a pull that brings one
+```
+
+## Log and sack models
+
+`tools/blender/build_goods.py` makes the logs a felled tree leaves (`godot/models/logs.glb`, three
+shapes) and the rations (`godot/models/sacks.glb`, two tied sacks), 160 triangles each, from two Tripo
+downloads (`assets/props/log/` and `assets/props/sack/`, each with its `manifest.json`). Each is
+rebuilt as a few rings of ten points at the download's radii, in flat facets: bark in three browns
+and pale sawn ends; cloth in three tans, a brown rope, the gathered neck. They are drawn, turned
+and carried as the stones are, their colours held as vertex colours too (an error in the log says so
+when a model has none).
+
+```sh
+blender -b --factory-startup -P tools/blender/build_goods.py -- --render out/goods.png  # the render is optional
 ```
 
 ## Dwarf model
@@ -2210,7 +2224,8 @@ Not in the sim yet. The two parts have different owners:
   they appear at a dwarf's feet and fall through space the dig that moved them has just revealed.
   A felled tree leaves its logs (`ItemKind::Log`) on its own cell, which fall, stack and are
   hauled as stones are, beside any stone already in that cell. The map shows stones as `▪`, logs as `=`; the 3D view a stone as a
-  small faceted grey rock on the floor (one of four shapes, by where it lies: "Rock models"), a log as a brown log with pale ends on its side, about as thick as a
+  small faceted grey rock on the floor (one of four shapes, by where it lies: "Rock models"), a ration as a tied sack ("Log and sack models"),
+  a log as a brown log with pale ends on its side, about as thick as a
   trunk and two thirds of a block long, the stones and the logs of a cell piled (three, then two
   on top, well inside the cell: `pebbles_stay_inside_their_cell` in `bridge.rs`), up to 5 a cell (`TerrierSim.item_pebbles(kind)`, `main.gd` `_refresh_items`), cut
   away above the level cut. With no stockpile, nothing else changes: the scripted games of `tests/tasks.rs` end as

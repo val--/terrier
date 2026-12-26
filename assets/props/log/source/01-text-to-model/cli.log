@@ -1,0 +1,23 @@
+── Plan ──────────────────────────
+input: a set of three separate short cut logs laid out in a row with wide gaps between them, each a straight thick brown bark tree trunk segment lying on its side, clean sawn pale wood ends, one with a small cut branch stub, simple low poly stylized game props, flat-shaded large facets, no ground, no base, isolated
+model: v3.1-20260211 — explicit --model
+steps:
+  1. text-to-model  POST /v3/generation/text-to-model — generate a 3D model from text
+     smart_low_poly=true face_limit=2000 texture=true pbr=false model="v3.1-20260211"
+deliverables: GLB
+cost impact:
+  · estimated generation cost: 30 credits (official list price)
+──────────────────────────────────
+model: v3.1-20260211 (explicit --model)
+task created 543cd793-c84f-4dc9-a1a0-3db46111a9d2 (@logs)
+text_to_model · queued
+text_to_model · running 6% · 543cd793
+text_to_model · running 11% · 543cd793
+text_to_model · running 18% · 543cd793
+text_to_model · running 27% · 543cd793
+text_to_model · running 41% · 543cd793
+text_to_model · success 100% · 543cd793
+✓ text_to_model · 543cd793-c84f-4dc9-a1a0-3db46111a9d2 · 30 credits
+downloading artifacts…
+✓ artifacts saved to out\l\tripo-out\logs-543cd793
+{"task_id":"543cd793-c84f-4dc9-a1a0-3db46111a9d2","type":"text_to_model","status":"success","credits_consumed":30,"output_dir":"out\\l\\tripo-out\\logs-543cd793","files":["model.glb","rendered_image.webp","generated_image.jpeg","preview.png"],"model_file":"out\\l\\tripo-out\\logs-543cd793\\model.glb","preview":"out\\l\\tripo-out\\logs-543cd793\\preview.png"}

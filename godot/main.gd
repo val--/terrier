@@ -77,16 +77,9 @@ const CUT_SHADOW := 0.65
 ## out as the carried log (CARRIED_LOG_AT) and a little behind, clear of his beard and face from
 ## every side, its top under his helmet's brim (0.86 m up there) (his feet at the origin, facing +z).
 const CARRIED_AT := Vector3(-0.29, 0.72 + Props.STONE_HEIGHT / 2.0, -0.13)
-## A ration in 3D: a squat burlap sack, flat pale tan (apart from the stones' grey and the logs'
-## brown), one per ration as the pebbles (_refresh_items); a carried one sits as a pebble does.
-const SACK_SIZE := Vector3(0.2, 0.15, 0.2)
-const SACK_COLOR := Color("c9ae78")
-## A log in 3D: a brown cylinder with pale cut ends, about as thick as a tree's trunk (props.gd)
-## and two thirds of a block long, lying on the floor (_refresh_items).
+## A log in 3D (Props.LOGS), about as thick as a tree's trunk and two thirds of a block long at
+## most, lying on the floor (_refresh_items).
 const LOG_RADIUS := 0.1
-const LOG_LENGTH := 0.65
-const LOG_COLOR := Color("8a5a32")
-const LOG_END_COLOR := Color("e8cf9c")
 ## Where the logs of a cell lie, in the order they come, in log radii from the cell's centre:
 ## across the pile, and up. Two lie side by side, five make a pile of three with two on top, all
 ## inside the cell whichever way the pile is turned.
@@ -261,15 +254,15 @@ var _tools: Array = []
 var _markers := {}
 ## The journal, bottom right (journal.gd).
 var journal: Journal
-## Items in 3D: a stone per pebble (Props.stones, a multimesh per shape), a brown log per log (TerrierSim.item_pebbles), the
+## Items in 3D: a stone, a log or a sack per item (TerrierSim.item_pebbles), a multimesh per shape (_item_views), the
 ## stockpile's tiles (TerrierSim.stockpile_tiles), and what they were last built for: [items
 ## version, level cut, level].
 var _pebbles: Array[MultiMeshInstance3D] = []
 ## By dwarf index, the pebble he holds while he carries a stone.
 var _carried: Array[MeshInstance3D] = []
 ## Logs in 3D, as the pebbles, and by dwarf index the log he holds while he carries one.
-var _logs: MultiMeshInstance3D
-var _rations: MultiMeshInstance3D
+var _logs: Array[MultiMeshInstance3D] = []
+var _rations: Array[MultiMeshInstance3D] = []
 var _carried_logs: Array[MeshInstance3D] = []
 var _tiles: MultiMeshInstance3D
 var _items_key := []
@@ -411,60 +404,9 @@ func _ready() -> void:
 	_blocked_tile.material = red
 	_blocked_view = Node3D.new()
 	add_child(_blocked_view)
-	var grey := Props.rock_material()
-	XRay.apply(grey, XRay.stone_pass)  # the carried ones too
-	for shape in Props.stones(grey):
-		var pebbles := MultiMeshInstance3D.new()
-		pebbles.multimesh = MultiMesh.new()
-		pebbles.multimesh.transform_format = MultiMesh.TRANSFORM_3D
-		pebbles.multimesh.use_colors = true  # the depth fade (_refresh_items)
-		pebbles.multimesh.mesh = shape
-		add_child(pebbles)
-		_pebbles.append(pebbles)
-	_logs = MultiMeshInstance3D.new()
-	_logs.multimesh = MultiMesh.new()
-	_logs.multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	_logs.multimesh.use_colors = true  # the depth fade (_refresh_items)
-	var cylinder := CylinderMesh.new()
-	cylinder.top_radius = LOG_RADIUS
-	cylinder.bottom_radius = LOG_RADIUS
-	cylinder.height = LOG_LENGTH
-	cylinder.radial_segments = 8
-	cylinder.rings = 1
-	# Bark on the side, the pale cut wood on the two ends (the faces looking along the axis).
-	var arrays := cylinder.get_mesh_arrays()
-	var colors := PackedColorArray()
-	for normal in arrays[Mesh.ARRAY_NORMAL]:
-		colors.append(LOG_END_COLOR if absf(normal.y) > 0.9 else LOG_COLOR)
-	arrays[Mesh.ARRAY_COLOR] = colors
-	var log_mesh := ArrayMesh.new()
-	log_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var wood := StandardMaterial3D.new()
-	wood.vertex_color_use_as_albedo = true
-	wood.vertex_color_is_srgb = true
-	wood.roughness = 1.0
-	log_mesh.surface_set_material(0, wood)
-	XRay.apply(wood, XRay.stone_pass)  # seen through terrain as the stones are
-	_logs.multimesh.mesh = log_mesh
-	add_child(_logs)
-	_rations = MultiMeshInstance3D.new()
-	_rations.multimesh = MultiMesh.new()
-	_rations.multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	_rations.multimesh.use_colors = true  # the depth fade (_refresh_items)
-	var sack := SphereMesh.new()
-	sack.radius = SACK_SIZE.x / 2.0
-	sack.height = SACK_SIZE.y
-	sack.radial_segments = 8
-	sack.rings = 3
-	var burlap := StandardMaterial3D.new()
-	burlap.albedo_color = SACK_COLOR
-	burlap.roughness = 1.0
-	burlap.vertex_color_use_as_albedo = true
-	burlap.vertex_color_is_srgb = true
-	sack.material = burlap
-	XRay.apply(burlap, XRay.stone_pass)
-	_rations.multimesh.mesh = sack
-	add_child(_rations)
+	_pebbles = _item_views(Props.STONES)
+	_logs = _item_views(Props.LOGS)
+	_rations = _item_views(Props.SACKS)
 	add_dwarf_views()
 	dwarf = dwarves[0]
 	_tiles = MultiMeshInstance3D.new()
@@ -608,7 +550,7 @@ func _process(delta: float) -> void:
 			view.visible = not _level_cut() or view.real_y < sim.view_level() + 0.999
 			var carrying := sim.dwarf_carrying(view.index)
 			_carried[view.index].visible = carrying == "stone" or carrying == "ration"
-			var held: Mesh = _rations.multimesh.mesh if carrying == "ration" else _stone_shape(view.index)
+			var held: Mesh = _shape_for(_rations if carrying == "ration" else _pebbles, view.index)
 			if _carried[view.index].mesh != held:
 				_carried[view.index].mesh = held
 			_carried_logs[view.index].visible = carrying == "log"
@@ -769,12 +711,12 @@ func add_dwarf_views() -> void:
 		add_child(view)
 		dwarves.append(view)
 		var carried := MeshInstance3D.new()
-		carried.mesh = _stone_shape(index)
+		carried.mesh = _shape_for(_pebbles, index)
 		carried.visible = false
 		_hang_carried(view, "stone", carried, CARRIED_AT)
 		_carried.append(carried)
 		var carried_log := MeshInstance3D.new()
-		carried_log.mesh = _logs.multimesh.mesh
+		carried_log.mesh = _shape_for(_logs, index)
 		carried_log.rotation.x = PI / 2.0  # its axis along his facing
 		carried_log.visible = false
 		_hang_carried(view, "log", carried_log, CARRIED_LOG_AT)
@@ -793,9 +735,40 @@ func add_dwarf_views() -> void:
 			feel = effects
 
 
-## The shape of the stone dwarf `index` carries.
-func _stone_shape(index: int) -> Mesh:
-	return _pebbles[index % _pebbles.size()].multimesh.mesh
+## The one of `shapes` (an item's: _pebbles, _logs, _rations) dwarf `index` carries.
+func _shape_for(shapes: Array[MultiMeshInstance3D], index: int) -> Mesh:
+	return shapes[index % shapes.size()].multimesh.mesh
+
+
+## A multimesh for each shape of an item's model (Props.item_shapes), empty.
+func _item_views(path: String) -> Array[MultiMeshInstance3D]:
+	var material := Props.rock_material()
+	XRay.apply(material, XRay.stone_pass)  # seen through terrain, the carried ones too
+	var views: Array[MultiMeshInstance3D] = []
+	for shape in Props.item_shapes(path, material):
+		var view := MultiMeshInstance3D.new()
+		view.multimesh = MultiMesh.new()
+		view.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		view.multimesh.use_colors = true  # the depth fade (_refresh_items)
+		view.multimesh.mesh = shape
+		add_child(view)
+		views.append(view)
+	return views
+
+
+## Shows the items lying at `feet`, each as one of `shapes` by where it lies, at its transform in
+## `places`, darkened as the ground there, to a point (TerrierView.figure_fade_at).
+func _show_items(shapes: Array[MultiMeshInstance3D], feet: Array, places: Array) -> void:
+	var by_shape := shapes.map(func(_shape): return [])
+	for i in feet.size():
+		by_shape[posmod(roundi(17.0 * feet[i].x + 29.0 * feet[i].z), shapes.size())].append(i)
+	for k in shapes.size():
+		var shown := shapes[k].multimesh
+		shown.instance_count = by_shape[k].size()
+		for n in by_shape[k].size():
+			var i: int = by_shape[k][n]
+			shown.set_instance_transform(n, places[i])
+			shown.set_instance_color(n, world.figure_fade_at(feet[i]).linear_to_srgb())
 
 
 ## Puts a carried item of `kind` in the dwarf's hands (DwarfView.hold_point, where his carry pose
@@ -1966,51 +1939,35 @@ func _refresh_items() -> void:
 	var top := sim.view_level() + 0.999 if _level_cut() else INF
 	var under_cut := func(p: Vector3): return p.y < top
 	var drawn := func(p: Vector3): return Vector3(p.x, world.drawn_height(p.y), p.z)
-	# Darkened as the ground each lies on, to a point (TerrierView.figure_fade_at).
-	var darken := func(shown: MultiMesh, at: Array):
-		for i in at.size():
-			shown.set_instance_color(i, world.figure_fade_at(at[i]).linear_to_srgb())
+	# On its foot, `height` tall, turned its own way.
+	var standing := func(p: Vector3, height: float, by: Vector2):
+		var turn := Basis(Vector3.UP, fposmod(by.x * p.x + by.y * p.z, TAU))
+		return Transform3D(turn, drawn.call(p) + Vector3(0, height / 2.0, 0))
 	var feet := Array(sim.item_pebbles("stone")).filter(under_cut)
-	var by_shape := _pebbles.map(func(_shape): return [])
-	for foot in feet:
-		by_shape[posmod(roundi(17.0 * foot.x + 29.0 * foot.z), by_shape.size())].append(foot)
-	for shape in by_shape.size():
-		var shown: MultiMesh = _pebbles[shape].multimesh
-		shown.instance_count = by_shape[shape].size()
-		darken.call(shown, by_shape[shape])
-		feet = by_shape[shape].map(drawn)
-		for i in feet.size():
-			var basis := Basis(Vector3.UP, fposmod(3.1 * feet[i].x + 5.3 * feet[i].z, TAU))
-			shown.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, Props.STONE_HEIGHT / 2.0, 0)))
+	_show_items(_pebbles, feet, feet.map(standing.bind(Props.STONE_HEIGHT, Vector2(3.1, 5.3))))
 	feet = Array(sim.item_pebbles("ration")).filter(under_cut)
-	_rations.multimesh.instance_count = feet.size()
-	darken.call(_rations.multimesh, feet)
-	feet = feet.map(drawn)
-	for i in feet.size():
-		var basis := Basis(Vector3.UP, fposmod(2.3 * feet[i].x + 4.1 * feet[i].z, TAU))
-		_rations.multimesh.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, SACK_SIZE.y / 2.0, 0)))
+	_show_items(_rations, feet, feet.map(standing.bind(Props.SACK_HEIGHT, Vector2(2.3, 4.1))))
 	feet = Array(sim.item_pebbles("log")).filter(func(p: Vector3):
 		return under_cut.call(p) and not _falling.has(Vector3i(p.floor())))
-	_logs.multimesh.instance_count = feet.size()
-	darken.call(_logs.multimesh, feet)
-	feet = feet.map(drawn)
+	var places := []
 	var piles := {}  # by cell: [logs so far, the pile's floor centre, its turn]
-	for i in feet.size():
-		var cell := Vector3i(feet[i].floor())
+	for foot in feet:
+		var cell := Vector3i(foot.floor())
 		if not piles.has(cell):
 			var askew := fposmod(3.1 * cell.x + 5.3 * cell.z, 1.0) - 0.5
 			var turn := Basis(Vector3.UP, PI / 2.0 * ((cell.x + cell.z) & 1) + 0.3 * askew)
-			piles[cell] = [0, Vector3(cell.x + 0.5, feet[i].y, cell.z + 0.5), turn]
+			piles[cell] = [0, Vector3(cell.x + 0.5, drawn.call(foot).y, cell.z + 0.5), turn]
 		var pile: Array = piles[cell]
 		var slot: Vector2 = LOG_PILE[pile[0] % LOG_PILE.size()] * LOG_RADIUS
 		pile[0] += 1
 		# On its side, along the pile's x; the pile's logs side by side along its z.
 		var basis: Basis = pile[2] * Basis(Vector3.FORWARD, PI / 2.0)
-		var at: Vector3 = pile[1] + pile[2] * Vector3(0, LOG_RADIUS + slot.y, slot.x)
-		_logs.multimesh.set_instance_transform(i, Transform3D(basis, at))
+		places.append(Transform3D(basis, pile[1] + pile[2] * Vector3(0, LOG_RADIUS + slot.y, slot.x)))
+	_show_items(_logs, feet, places)
 	var floors := Array(sim.stockpile_tiles()).filter(under_cut)
 	_tiles.multimesh.instance_count = floors.size()
-	darken.call(_tiles.multimesh, floors)
+	for i in floors.size():
+		_tiles.multimesh.set_instance_color(i, world.figure_fade_at(floors[i]).linear_to_srgb())
 	floors = floors.map(drawn)
 	for i in floors.size():
 		_tiles.multimesh.set_instance_transform(i, Transform3D(Basis(), floors[i] + Vector3(0, 0.012, 0)))

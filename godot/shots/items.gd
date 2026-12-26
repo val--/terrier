@@ -71,9 +71,7 @@ func _stones() -> bool:
 	main.rig.position = Vector3(AT.x, 7.0, AT.y)
 	main.rig.set_zoom(9.0)
 	await kit.seconds(0.8)
-	var drawn := 0
-	for shape in main._pebbles:
-		drawn += shape.multimesh.instance_count
+	var drawn: int = kit.drawn_items(main._pebbles)
 	if drawn != loose:
 		return kit.fail("item shots: %d pebbles drawn for %d stones" % [drawn, loose])
 	await kit.shot("33a_stones_3d")

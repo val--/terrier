@@ -1,0 +1,35 @@
+{
+  "subject": "the logs a felled tree leaves",
+  "date": "2026-12-26",
+  "tool": "tripo-cli 0.11.6",
+  "command": "tripo make \"<options.prompt>\" --model H3.1 -p smart_low_poly=true -p face_limit=2000 -p texture=true -p pbr=false",
+  "total_credits": 30,
+  "steps": [
+    {
+      "step": "text-to-model",
+      "dir": "source/01-text-to-model",
+      "task_id": "543cd793-c84f-4dc9-a1a0-3db46111a9d2",
+      "options": {
+        "pbr": false,
+        "prompt": "a set of three separate short cut logs laid out in a row with wide gaps between them, each a straight thick brown bark tree trunk segment lying on its side, clean sawn pale wood ends, one with a small cut branch stub, simple low poly stylized game props, flat-shaded large facets, no ground, no base, isolated",
+        "delight": false,
+        "texture": true,
+        "export_uv": true,
+        "face_limit": 2000,
+        "model_version": "v3.1-20260211",
+        "smart_low_poly": true,
+        "texture_version": "v3.5-20260815",
+        "geometry_quality": "standard",
+        "texture_alignment": "geometry"
+      },
+      "result": "three logs on end in a row, two with a branch stub, 2127 triangles",
+      "credits": 30
+    }
+  ],
+  "build": {
+    "script": "tools/blender/build_goods.py",
+    "output": [
+      "godot/models/logs.glb"
+    ]
+  }
+}

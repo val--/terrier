@@ -1,0 +1,24 @@
+── Plan ──────────────────────────
+input: a set of two separate small burlap food sacks standing side by side with a wide gap between them, plump tan cloth bag, neck tied with a brown rope, gathered cloth ruffle on top, simple low poly stylized game props, flat-shaded large facets, no ground, no base, isolated
+model: v3.1-20260211 — explicit --model
+steps:
+  1. text-to-model  POST /v3/generation/text-to-model — generate a 3D model from text
+     smart_low_poly=true face_limit=2000 texture=true pbr=false model="v3.1-20260211"
+deliverables: GLB
+cost impact:
+  · estimated generation cost: 30 credits (official list price)
+──────────────────────────────────
+model: v3.1-20260211 (explicit --model)
+task created 6e14fd0e-73eb-47b6-bb69-2f70792bf18f (@sacks)
+text_to_model · queued
+text_to_model · running 8% · 6e14fd0e
+text_to_model · running 14% · 6e14fd0e
+text_to_model · running 23% · 6e14fd0e
+text_to_model · running 37% · 6e14fd0e
+text_to_model · running 56% · 6e14fd0e
+text_to_model · running 85% · 6e14fd0e
+text_to_model · success 100% · 6e14fd0e
+✓ text_to_model · 6e14fd0e-73eb-47b6-bb69-2f70792bf18f · 30 credits
+downloading artifacts…
+✓ artifacts saved to out\r\tripo-out\sacks-6e14fd0e
+{"task_id":"6e14fd0e-73eb-47b6-bb69-2f70792bf18f","type":"text_to_model","status":"success","credits_consumed":30,"output_dir":"out\\r\\tripo-out\\sacks-6e14fd0e","files":["model.glb","rendered_image.webp","generated_image.jpeg","preview.png"],"model_file":"out\\r\\tripo-out\\sacks-6e14fd0e\\model.glb","preview":"out\\r\\tripo-out\\sacks-6e14fd0e\\preview.png"}

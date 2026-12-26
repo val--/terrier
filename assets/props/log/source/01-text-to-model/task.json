@@ -1,0 +1,32 @@
+{
+  "task_id": "543cd793-c84f-4dc9-a1a0-3db46111a9d2",
+  "type": "text_to_model",
+  "status": "success",
+  "input": {
+    "pbr": false,
+    "prompt": "a set of three separate short cut logs laid out in a row with wide gaps between them, each a straight thick brown bark tree trunk segment lying on its side, clean sawn pale wood ends, one with a small cut branch stub, simple low poly stylized game props, flat-shaded large facets, no ground, no base, isolated",
+    "delight": false,
+    "texture": true,
+    "export_uv": true,
+    "face_limit": 2000,
+    "model_version": "v3.1-20260211",
+    "smart_low_poly": true,
+    "texture_version": "v3.5-20260815",
+    "geometry_quality": "standard",
+    "texture_alignment": "geometry"
+  },
+  "output_fields": [
+    "model_url",
+    "rendered_image_url",
+    "generated_image_url"
+  ],
+  "credits_consumed": 30,
+  "created_at": "2026-12-26T09:58:37.903392Z",
+  "completed_at": "2026-12-26T09:59:40.196150Z",
+  "files": [
+    "model.glb",
+    "rendered_image.webp",
+    "generated_image.jpeg",
+    "preview.png"
+  ]
+}

@@ -308,7 +308,7 @@ func _logs(square: Dictionary) -> bool:
 	main.rig.position = Vector3(mid.x, LEVEL, mid.y)
 	main.rig.set_zoom(CLOSE)
 	await kit.seconds(1.2)  # the last tree's fall over: its logs show
-	var drawn: int = main._logs.multimesh.instance_count
+	var drawn: int = kit.drawn_items(main._logs)
 	if drawn != logs or logs != LOGS_PER_TREE * trees:
 		return kit.fail("felling shots: %d logs loose, %d drawn, for %d trees felled" % [logs, drawn, trees])
 	await kit.shot("45a_logs_3d")
