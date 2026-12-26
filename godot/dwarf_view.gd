@@ -99,6 +99,8 @@ const LOAF_SIZE := 0.75
 const LIE_LIFT := 0.18
 const LIE_SHIFT := 0.5  # from his feet to his middle: he lies over his own cell
 const LIE_EASE := 2.5
+## Where his hat stands while he sleeps: on the floor behind his back.
+const HAT_AT := Vector3(-0.34, 0.0, -0.36)
 const SLEEP_Z_AT := Vector3(0.0, 0.75, 0.0)
 ## How far off he notices who walks by, and how high he looks at him, in metres.
 const WATCH_FAR := 5.0
@@ -185,6 +187,8 @@ var _watched := -1  # the dwarf he looks at, -1 none, and the seconds till he lo
 var _watch_left := 0.0
 var _loaf: Node3D  # in his hands while he eats
 var _z: Label3D
+## His hat on the floor while he sleeps; null when it is on his head.
+var _hat: Node3D
 
 
 func _ready() -> void:
@@ -225,10 +229,38 @@ func _ready() -> void:
 ## silhouette seen through the terrain, xray.gd, in his colour; the depth fade).
 func dress(new_look: Dictionary) -> void:
 	look = new_look
+	if _hat != null:  # follow_sim lays the new one down
+		_hat.free()
+		_hat = null
 	if _rig != null and not look.is_empty():
 		DwarfLooks.dress(_rig, look)
+	_gather_meshes()
+
+
+## Lays his hat down beside him, or puts it back on his head.
+func doff(off: bool) -> void:
+	if _rig == null or off == (_hat != null) or off and _rig.worn("headwear") == "":
+		return
+	if off:
+		_hat = _rig.laid_down("headwear")
+		if _hat == null:
+			return
+		_hat.transform = Transform3D(Basis.from_scale(_rig.scale), HAT_AT) * _hat.transform
+		add_child(_hat)
+	else:
+		_hat.free()
+		_hat = null
+	DwarfLooks.doff(_rig, look, off)
+	_gather_meshes()
+
+
+## His meshes, his hat's on the floor too, with what the game draws over them.
+func _gather_meshes() -> void:
 	_meshes.clear()
-	for mesh: MeshInstance3D in body.find_children("*", "MeshInstance3D", true, false):
+	var all := body.find_children("*", "MeshInstance3D", true, false)
+	if _hat != null:
+		all.append_array(_hat.find_children("*", "MeshInstance3D", true, false))
+	for mesh: MeshInstance3D in all:
 		if mesh in carried:
 			continue
 		for i in mesh.mesh.get_surface_count():
@@ -445,6 +477,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	body.rotation.z = _lie * PI / 2.0
 	body.position = _lie * Vector3(LIE_SHIFT, LIE_LIFT, 0.0)
 	_z.visible = asleep and _lie > 0.99
+	doff(asleep)
 	if _rig != null and _rig.face != null:
 		_rig.face.shut = asleep
 	if _gestures != null:

@@ -50,18 +50,18 @@
       "default": "#a8744a"
     },
     {
-      "id": "rib",
-      "label": "Ribs",
-      "material": "rib",
-      "palette": "cloth",
-      "default": "#c8b9a0"
-    },
-    {
       "id": "knit",
       "label": "Wool",
       "material": "knit",
       "palette": "cloth",
       "default": "#3f7f6e"
+    },
+    {
+      "id": "rib",
+      "label": "Ribs",
+      "material": "rib",
+      "palette": "cloth",
+      "default": "#c8b9a0"
     }
   ]
 }

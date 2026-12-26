@@ -8,7 +8,7 @@ extends RefCounted
 ## 54c on the lively one), then hovered on the map, his line and the journal's (55). Last a
 ## stockpile is laid out on the meadow and a dwarf hauls a ration there: caught carrying the
 ## loaf, time stopped, close up in 3D (56; it rides like a stone, carry_ring.gd's 51d). Fails
-## unless the 3D view draws a crate as full as each cell has rations, dwarf 0 eats and dwarf 1 sleeps within 60 s,
+## unless the 3D view draws a crate as full as each cell has rations, dwarf 0 eats and dwarf 1 sleeps within 60 s, his hat on the floor (and back on his head when told),
 ## the journal tells both, the hover says he sleeps and a dwarf carries a ration within 30 s.
 
 const ShotKit := preload("res://shots/kit.gd")
@@ -96,6 +96,12 @@ func _eat() -> bool:
 	return true
 
 
+## Whether dwarf 0, awake, has his hat off.
+func eater_bareheaded() -> bool:
+	var awake = main.dwarves[0]
+	return awake._hat != null or not awake._rig.skeleton.get_node("Slot_headwear").visible
+
+
 ## Dwarf 1, very tired, asleep: in 3D, on both maps, then hovered, with the journal.
 func _sleep() -> bool:
 	if not await _until(func(): return main.sim.dwarf_need(1) == "sleeping", 60.0):
@@ -110,6 +116,15 @@ func _sleep() -> bool:
 	if sleeper._player.current_animation != "sleep" or sleeper._rig.face.amounts().get("blink", 0.0) < 0.99:
 		Engine.time_scale = 1.0
 		return kit.fail("needs shots: he is not curled up with his eyes shut (%s)" % sleeper._player.current_animation)
+	var worn: Node3D = sleeper._rig.skeleton.get_node("Slot_headwear")
+	if sleeper._hat == null or worn.visible or eater_bareheaded():
+		Engine.time_scale = 1.0
+		return kit.fail("needs shots: the sleeper's hat is not on the floor, or another's is")
+	sleeper.doff(false)
+	if sleeper._hat != null or not worn.visible:
+		Engine.time_scale = 1.0
+		return kit.fail("needs shots: he does not put his hat back on")
+	sleeper.doff(true)
 	var told: String = main.journal.label.text
 	if not (told.contains("very hungry") and told.contains("very tired")):
 		Engine.time_scale = 1.0

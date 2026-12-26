@@ -235,6 +235,29 @@ func set_slot_visible(slot: String, on: bool) -> void:
 		node.visible = on
 
 
+## A copy of the rigid piece in `slot`, laid upright as worn at bind pose, its middle over the origin and
+## its lowest point on it, in this node's axes and scale; null without one.
+func laid_down(slot: String) -> Node3D:
+	var nodes: Array = _slot_nodes.get(slot, [])
+	if nodes.is_empty() or not nodes[0] is BoneAttachment3D:
+		return null
+	var att: BoneAttachment3D = nodes[0]
+	var inst: Node3D = att.get_child(0)
+	var copy: Node3D = inst.duplicate()
+	copy.transform = _skel_to_rig * skeleton.get_bone_global_rest(skeleton.find_bone(att.bone_name)) * inst.transform
+	var box := AABB()
+	for mesh: MeshInstance3D in copy.find_children("*", "MeshInstance3D", true, false):
+		var at := mesh.transform
+		var n: Node = mesh
+		while n != copy:
+			n = n.get_parent()
+			at = (n as Node3D).transform * at
+		var part := at * mesh.get_aabb()
+		box = part if not box.has_volume() else box.merge(part)
+	copy.position -= Vector3(box.get_center().x, box.position.y, box.get_center().z)
+	return copy
+
+
 ## Sets zone `zone` of `owner` ("base" or a slot) to colour `c`, or back to the original if null.
 func set_colour(owner: String, zone: String, c: Variant) -> void:
 	for entry in _zones.get(owner, {}).get(zone, []):

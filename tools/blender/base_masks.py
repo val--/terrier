@@ -16,7 +16,9 @@ Writes, next to the base's GLB (dwarf_bases.py `out_glb`), at MASK_SIZE:
 - `regions.png`, the body region of every texel for hiding the body under pieces, R channel,
   value = region id x REGION_STEP (0 = no surface). Ids in REGIONS; a texel's region is the
   one its triangle's vertices are mostly weighted to (bone groups in REGION_BONES), and the
-  underwear's texels are `hips` whatever their bones. Read it unfiltered (nearest).
+  underwear's texels are `hips` whatever their bones. The torso ends at the neck along a clean line
+  (`neck_line`), above which its skin is the head's: under every collar, so that what hides the torso
+  leaves neither teeth nor a gap there. Read it unfiltered (nearest).
 
 Prints each zone's share and mean colour, each region's share, and fails if a zone is empty or
 the eyes are not found exactly twice.
@@ -48,6 +50,11 @@ REGION_BONES = {
     "feet": ("Foot", "ToeBase"),
 }
 GROW = 4  # texels each zone and region is grown into the UV gutters, at MASK_SIZE
+# The neck, about the axis x = NECK_X: its skin is the head's above a line falling from the nape to the
+# throat (height at the axis, slope along x), and only so far out (from NECK_OUT on it rises onto the shoulders).
+NECK_X = -0.07
+NECK_LINE = (0.636, -0.24)
+NECK_OUT = (0.10, 1.5)
 IRIS_PER_PUPIL = 2.1  # iris radius over pupil radius (the painted eyes: about 2)
 # Blue over red: skin is 0.3 to 0.6 on the hips and thighs, the grey briefs 0.63 to 0.9 (lit and
 # shaded); pale skin on the head and torso reaches 0.77, hence the height limit as well.
@@ -68,7 +75,7 @@ def region_of(bone):
 
 def rasterise(mesh, size):
     """Per texel of a size x size UV grid: the region id of the triangle covering it (0 none),
-    and the rest height (z) of the surface point there."""
+    and the rest position of the surface point there."""
     me = mesh.data
     me.calc_loop_triangles()
     names = {g.index: g.name for g in mesh.vertex_groups}
@@ -78,8 +85,8 @@ def rasterise(mesh, size):
         vreg[v.index] = region_of(names[g.group]) if g is not None else 0
     uv = me.uv_layers.active.data
     out = np.zeros((size, size), dtype=np.uint8)
-    height = np.zeros((size, size), dtype=np.float32)
-    vz = np.array([v.co.z for v in me.vertices], dtype=np.float32)
+    place = np.zeros((size, size, 3), dtype=np.float32)
+    co = np.array([v.co for v in me.vertices], dtype=np.float32)
     for tri in me.loop_triangles:
         regs = [vreg[i] for i in tri.vertices]
         reg = max(set(regs), key=regs.count)
@@ -88,9 +95,15 @@ def rasterise(mesh, size):
             continue
         area, inside, l0, l1 = texels
         out[area][inside] = reg
-        za, zb, zc = (vz[i] for i in tri.vertices)
-        height[area][inside] = (l0 * za + l1 * zb + (1 - l0 - l1) * zc)[inside]
-    return out, height
+        a, b, c = (co[i] for i in tri.vertices)
+        place[area][inside] = (l0[..., None] * a + l1[..., None] * b + (1 - l0 - l1)[..., None] * c)[inside]
+    return out, place
+
+
+def neck_line(x, y):
+    """The height of the neck's line at (x, y): numbers or arrays."""
+    x = x - NECK_X
+    return NECK_LINE[0] + NECK_LINE[1] * x + NECK_OUT[1] * np.maximum(np.hypot(x, y) - NECK_OUT[0], 0)
 
 
 def triangle_texels(uvs, size):
@@ -189,7 +202,8 @@ def main():
     px = np.array(tex.pixels[:], dtype=np.float32).reshape(h, w, 4)[..., :3]
     log(f"base {base_id}: {os.path.relpath(glb, ROOT)}, texture {w}x{h}")
 
-    reg, height = rasterise(mesh, w)
+    reg, place = rasterise(mesh, w)
+    height = place[..., 2]
     covered = reg > 0
     hue, sat, val = hsv(px)
     rid = {n: i + 1 for i, n in enumerate(REGIONS)}
@@ -246,6 +260,7 @@ def main():
     save_png(os.path.join(out_dir, "zones.png"), zones)
 
     regions = reg.copy()
+    regions[(reg == rid["torso"]) & (height > neck_line(place[..., 0], place[..., 1]))] = rid["head"]
     regions[underwear] = rid["hips"]
     small = regions[::f, ::f].astype(np.float32)  # nearest: ids must not blend
     small = grow(small, small > 0, GROW)

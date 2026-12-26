@@ -157,16 +157,31 @@ static func dress(rig: DwarfRig, look: Dictionary) -> void:
 		var piece: Dictionary = cat.part(slot, worn[slot].id) if worn.has(slot) else {}
 		if rig.worn(slot) != piece.get("id", ""):
 			rig.equip(slot, piece)
-	var hidden := cat.hidden_slots(worn)
-	for slot in worn:
-		rig.set_slot_visible(slot, not hidden.has(slot))
-	rig.set_covered(cat.covered_regions(worn))
+	_show(rig, worn)
 	for z in rig.base.colours:
 		rig.set_colour("base", z.id, _colour(z, look, look.base_colours))
 	for slot in worn:
 		for z in cat.part(slot, worn[slot].id).colours:
 			rig.set_colour(slot, z.id, _colour(z, look, worn[slot].colours))
 	rig.scale = Vector3(look.get("wide", 1.0), 1.0, look.get("wide", 1.0))
+
+
+## Takes off, or puts back on (`off` false), the hat of `look` on `rig`, dressed in it: his hair shows whole.
+static func doff(rig: DwarfRig, look: Dictionary, off: bool) -> void:
+	var worn := {}
+	for slot in look.parts:
+		if rig.worn(slot) != "" and not (off and slot == "headwear"):
+			worn[slot] = look.parts[slot]
+	_show(rig, worn)
+	rig.set_slot_visible("headwear", worn.has("headwear"))
+
+
+## Draws the pieces `worn` less those another hides, and the body less what they cover.
+static func _show(rig: DwarfRig, worn: Dictionary) -> void:
+	var hidden := catalogue().hidden_slots(worn)
+	for slot in worn:
+		rig.set_slot_visible(slot, not hidden.has(slot))
+	rig.set_covered(catalogue().covered_regions(worn))
 
 
 ## Zone `z`'s colour in `look`: the shared one, or the one chosen, or the piece's own (null: the

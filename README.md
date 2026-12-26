@@ -1277,6 +1277,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   and takes the place of top, bottom, footwear and gloves (`conflicts`). Hats leave room for the hair.
   The limbs' pull fades out at the belt and the vest's armholes (`steady`), and the shirt moves with the
   vest over it (`move_with`): the script fails if it comes through in a clip (`check_layers`).
+  Collars and the skin over them end along one line round the neck (`base_masks.py` `neck_line`).
+  Asleep, he lays his hat on the floor (`dwarf_view.gd` `doff`).
   They carry the base's joints: after `build_dwarf.py -- --base male_v3` run it again, or the rig
   refuses them. `tools/blender/trim_beard.py` took the strand off the nose of the braided beard.
 - Shots: `--looks-only` (`shots/looks.gd`, `82*.png`, in no other run): fails unless 24 dwarves are

@@ -24,6 +24,7 @@ from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fit_pieces as F  # noqa: E402
+from base_masks import neck_line  # noqa: E402
 
 RENDER = os.path.join(F.ROOT, "out", "clothes.png")
 AXIS = Vector((-0.03, 0, 0))  # the trunk's, at the belt
@@ -355,8 +356,9 @@ def shirt_cuffs(body):
 
 def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, seams=(),
                shown=None):
-    bm = body.skin(("torso", "upper_arms", "forearms", "hips", "thighs"), [
+    bm = body.skin(("head", "torso", "upper_arms", "forearms", "hips", "thighs"), [
         ((0, 0, hem), (0, 0, -1)), ((0, 0, 0.672), (0, 0, 1)), ((0, wrist, 0), (0, 1, 0)), ((0, -wrist, 0), (0, -1, 0))])
+    cut_where(bm, lambda p: below_neck(p) + 0.014)
     largest(bm)
     garment(body, bm, out, passes=passes)
     for point, normal in seams:  # where the paint changes
@@ -410,6 +412,11 @@ def cut_where(bm, field):
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
 
 
+def below_neck(p):
+    """How far `p` is under the neck's line (base_masks.py), down to which the skin shows."""
+    return float(neck_line(p.x, p.y)) - p.z
+
+
 def in_front_opening(p):
     """How far `p` is from the vest's opening, down the front and wider at the neck: under 0 in it."""
     return abs(p.y) - (0.02 + 0.16 * max(p.z - 0.36, 0)) if p.x > 0 else 1.0
@@ -417,9 +424,10 @@ def in_front_opening(p):
 
 def vest_skin(body):
     """The skin the vest covers."""
-    bm = body.skin(("torso", "hips", "thighs", "upper_arms"), [((0, 0, 0.343), (0, 0, -1)),
+    bm = body.skin(("head", "torso", "hips", "thighs", "upper_arms"), [((0, 0, 0.343), (0, 0, -1)),
                                                                ((0, 0, 0.655), (0, 0, 1))])
     cut_where(bm, from_armhole)
+    cut_where(bm, lambda p: below_neck(p) + 0.002)
     cut_where(bm, in_front_opening)
     largest(bm)
     return bm
@@ -436,7 +444,7 @@ def vest(body):
 def vest_shirt(body):
     """The shirt worn under the vest: none of it where the vest hides it, so none comes through."""
     def shown(p):
-        return max(0.048 - from_armhole(p), 0.028 - min(in_front_opening(p), p.z - 0.343, 0.655 - p.z))
+        return max(0.048 - from_armhole(p), 0.028 - min(in_front_opening(p), p.z - 0.343, 0.655 - p.z, below_neck(p)))
     return shirt_mesh(body, 0.007, "shirt", 0.328, "shirt", shown=shown)
 
 
