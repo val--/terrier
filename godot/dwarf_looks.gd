@@ -18,6 +18,20 @@ const FACE := ["hair", "beard", "moustache", "eyebrows"]
 const CLOTHES := ["outfit", "headwear"]
 ## The hat that comes with an outfit: the miner's hard hat.
 const HAT := "helmet_b"
+## Every dwarf is born in the miner's outfit; the others are in the wardrobe.
+const OUTFIT := "miner"
+## The sober colours it comes in, that go together (names of the "workwear" palette): trousers,
+## shirt, hard hat.
+const WORKWEAR := [
+	["Denim", "Linen", "Ochre"],
+	["Slate", "Rust", "Stone"],
+	["Khaki", "Faded blue", "Linen"],
+	["Slate", "Olive", "Ochre"],
+	["Denim", "Stone", "Rust"],
+	["Olive", "Linen", "Slate"],
+	["Slate", "Faded blue", "Ochre"],
+	["Khaki", "Rust", "Stone"],
+]
 ## How often a new dwarf wears something in the others.
 const ODDS := {"hair": 0.85, "beard": 0.9, "moustache": 0.8, "headwear": 1.0}
 ## How much slimmer or stouter than the model a dwarf is.
@@ -75,15 +89,16 @@ func change(game_seed: int, index: int, look: Dictionary) -> bool:
 
 
 ## The looks dwarf `index` is born with in the game of `game_seed`. The dwarves of a game go
-## round the outfits, the beards and the cloth colours, so no two neighbours look alike.
+## round the beards and the colours of WORKWEAR, so no two neighbours look alike.
 static func roll(game_seed: int, index: int) -> Dictionary:
 	var game := RandomNumberGenerator.new()
 	game.seed = hash([game_seed, "dwarves"])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([game_seed, index])
 	var cat := catalogue()
-	var cloths := _shuffled(cat.palette("cloth"), game)
-	var turns := {"outfit": game.randi() % 60, "beard": game.randi() % 60}
+	var turns := {"beard": game.randi() % 60}
+	var worn_colours: Array = WORKWEAR[(game.randi() % WORKWEAR.size() + index) % WORKWEAR.size()]
+	var dyed := {"cloth": worn_colours[0], "shirt": worn_colours[1], "shell": worn_colours[2]}
 	var look := {"shared": {}, "base_colours": {}, "parts": {}, "wide": snappedf(rng.randf_range(WIDE[0], WIDE[1]), 0.01)}
 	for s in cat.shared:
 		if s.follows == "":
@@ -98,19 +113,17 @@ static func roll(game_seed: int, index: int) -> Dictionary:
 			pieces[(turns[slot] + index) % pieces.size()] if turns.has(slot) else _any(pieces, rng)
 		if slot == "moustache" and look.parts.has("beard"):
 			continue  # the beards have their own
-		if slot == "headwear":
-			pick = cat.part(slot, HAT)
+		if slot in CLOTHES:
+			pick = cat.part(slot, OUTFIT if slot == "outfit" else HAT)
 		if not worn or pick.is_empty():
 			continue
 		cat.equip(look.parts, slot, pick.id)
-		var cloth := 0
 		for z in pick.colours:
 			if z.shared != "":
 				continue
-			# His cloths are his own; leather and metal keep the piece's colour as often as not.
-			if z.palette == "cloth":
-				look.parts[slot].colours[z.id] = _hex(cloths[(index + 2 * cloth + (5 if slot == "headwear" else 0)) % cloths.size()])
-				cloth += 1
+			# His cloths go together; leather and metal keep the piece's colour as often as not.
+			if z.palette == "workwear":
+				look.parts[slot].colours[z.id] = _hex(cat.palette("workwear").filter(func(c): return c.name == dyed[z.id])[0])
 			elif z.palette in ["leather", "metal"] and rng.randf() < 0.5:
 				var dyes := cat.palette(z.palette)
 				if z.palette == "leather":
@@ -167,16 +180,6 @@ static func _colour(z: Dictionary, look: Dictionary, chosen: Dictionary) -> Vari
 
 static func _any(from: Array, rng: RandomNumberGenerator) -> Variant:
 	return from[rng.randi_range(0, from.size() - 1)]
-
-
-static func _shuffled(from: Array, rng: RandomNumberGenerator) -> Array:
-	var out := from.duplicate()
-	for i in range(out.size() - 1, 0, -1):
-		var j := rng.randi_range(0, i)
-		var kept: Variant = out[i]
-		out[i] = out[j]
-		out[j] = kept
-	return out
 
 
 static func _hex(entry: Dictionary) -> String:

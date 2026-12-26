@@ -32,8 +32,8 @@ TRUNK_BONES = ("Hip", "Pelvis", "Waist", "Spine", "L_Clavicle", "R_Clavicle")
 HAIR_ROOM = 0.030  # hats off the skull: the hair at the back of the head stays under them
 # Zones: material -> (label, palette, colour it starts with).
 ZONES = {
-    "cloth": ("Cloth", "cloth", "#5a5f6b"),
-    "shirt": ("Shirt", "cloth", "#c8b9a0"),
+    "cloth": ("Trousers", "workwear", "#4b5058"),
+    "shirt": ("Shirt", "workwear", "#b3a68c"),
     "vest": ("Vest", "leather", "#7d5234"),
     "belt": ("Belt", "leather", "#3a2a22"),
     "buckle": ("Buckle", "metal", "#c9a55a"),

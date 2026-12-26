@@ -1,8 +1,8 @@
 extends RefCounted
 ## Shots 82a to 82e, the dwarves' looks (dwarf_looks.gd) and the wardrobe (wardrobe.gd);
 ## `--looks-only` runs it alone (in no other run).
-## - Born: fails unless a dwarf's looks come out the same twice, neighbours differ, every rolled
-##   piece is in the catalogue, nobody wears a moustache over a beard, and each of the first
+## - Born: fails unless a dwarf's looks come out the same twice, neighbours differ, all are in
+##   the miner's outfit and hat, every rolled piece is in the catalogue, nobody wears a moustache over a beard, and each of the first
 ##   ROLLED dwarves goes onto the rig without an error (fitted to its skeleton).
 ## - The wardrobe: a click on a dwarf in the whole world opens it on him (82a), the arrows go to the
 ##   next; without his outfit he is in his underwear and bareheaded (82b); put back, the hard hat
@@ -49,6 +49,8 @@ func _born() -> bool:
 		before = text
 		if look.parts.has("moustache") and look.parts.has("beard"):
 			return kit.fail("looks shots: dwarf %d has a moustache over his beard" % i)
+		if look.parts.outfit.id != DwarfLooks.OUTFIT or look.parts.headwear.id != DwarfLooks.HAT:
+			return kit.fail("looks shots: dwarf %d is not born in the miner's outfit and hat" % i)
 		DwarfLooks.dress(rig, look)
 		for slot in look.parts:
 			if cat.part(slot, look.parts[slot].id).is_empty() or rig.worn(slot) != look.parts[slot].id:

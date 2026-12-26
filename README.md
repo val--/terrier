@@ -1252,6 +1252,7 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
 
 - `godot/dwarf_looks.gd`: a look is plain data (pieces, colours, build). A dwarf is born with the
   looks his game's seed and his number give (`roll`): always the same, neighbours never alike,
+  all in the miner's outfit in one of the sober sets of `WORKWEAR` (trousers, shirt, hard hat),
   leathers dark enough not to look like bare feet. A beard has its own moustache, so the two are
   not worn together. An outfit comes with the miner's hard hat and goes with it. Changed looks are
   kept beside the save in `<save>.looks.json`, by seed; the simulation knows nothing of them.

@@ -23,10 +23,10 @@
   "colours": [
     {
       "id": "cloth",
-      "label": "Cloth",
+      "label": "Trousers",
       "material": "cloth",
-      "palette": "cloth",
-      "default": "#5a5f6b"
+      "palette": "workwear",
+      "default": "#4b5058"
     },
     {
       "id": "sole",

@@ -22,10 +22,10 @@
   "colours": [
     {
       "id": "cloth",
-      "label": "Cloth",
+      "label": "Trousers",
       "material": "cloth",
-      "palette": "cloth",
-      "default": "#5a5f6b"
+      "palette": "workwear",
+      "default": "#4b5058"
     },
     {
       "id": "sole",
@@ -52,8 +52,8 @@
       "id": "shirt",
       "label": "Shirt",
       "material": "shirt",
-      "palette": "cloth",
-      "default": "#c8b9a0"
+      "palette": "workwear",
+      "default": "#b3a68c"
     },
     {
       "id": "belt",

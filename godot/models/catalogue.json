@@ -58,6 +58,17 @@
       {"name": "Linen", "colour": "#c8b9a0"},
       {"name": "Slate", "colour": "#5a5f6b"}
     ],
+    "workwear": [
+      {"name": "Linen", "colour": "#b3a68c"},
+      {"name": "Stone", "colour": "#84827a"},
+      {"name": "Khaki", "colour": "#7d7153"},
+      {"name": "Ochre", "colour": "#a8843f"},
+      {"name": "Rust", "colour": "#87503f"},
+      {"name": "Olive", "colour": "#5e6547"},
+      {"name": "Faded blue", "colour": "#61768a"},
+      {"name": "Denim", "colour": "#41536e"},
+      {"name": "Slate", "colour": "#4b5058"}
+    ],
     "leather": [
       {"name": "Sand", "colour": "#d2a26b"},
       {"name": "Saddle", "colour": "#a8744a"},

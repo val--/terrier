@@ -768,7 +768,7 @@ def finish(arm, body, tunic, belt, buckle, helmet, beard):
         "name": "Hard hat with lamp", "slot": "headwear", "mode": "rigid", "bone": "Head",
         "bases": ["male_v3"], "mask": "helmet_b_mask.png",
         "colours": [
-            {"id": "shell", "label": "Hat", "channel": "r", "palette": "cloth"},
+            {"id": "shell", "label": "Hat", "channel": "r", "palette": "workwear"},
             {"id": "lamp", "label": "Lamp", "channel": "g", "palette": "metal"},
         ],
         "covers": ["hair_top", "hair_sides"],  # README, Head layers: hair below the brim shows
