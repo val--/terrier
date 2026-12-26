@@ -1484,8 +1484,8 @@ const PEBBLE_SPOTS: [[f32; 3]; 5] = [
 ];
 /// A cell shows this many pebbles at most, whatever lies there.
 const PEBBLES_MAX: u32 = PEBBLE_SPOTS.len() as u32;
-/// How much higher a pebble on top lies than one under it: a little under a pebble's height
-/// (main.gd `PEBBLE_SIZE`, 0.13 m), so the pile settles into itself.
+/// How much higher a pebble on top lies than one under it: under a stone's height
+/// (props.gd `STONE_HEIGHT`, 0.19 m), so the pile settles into itself.
 const PEBBLE_LAYER: f32 = 0.11;
 
 /// The pebbles of `n` items lying in `cell` (`PEBBLES_MAX` at most): their feet, on the cell's
@@ -1935,8 +1935,8 @@ mod tests {
     }
 
     /// Every pebble of a full cell, turned any way, stays inside the cell with a margin: its
-    /// footprint (main.gd `PEBBLE_SIZE`, 0.2 by 0.17 m) reaches at most half its diagonal from
-    /// its spot.
+    /// footprint reaches at most 0.16 m from its spot (tools/blender/build_rocks.py, a stone's
+    /// `reach`).
     #[test]
     fn pebbles_stay_inside_their_cell() {
         let mut w = World::new(Pos::new(4, 4, 4));
@@ -1946,7 +1946,7 @@ mod tests {
             }
         }
         let cell = Pos::new(1, 1, 2);
-        let reach = (0.1f32.powi(2) + 0.085f32.powi(2)).sqrt();
+        let reach = 0.16;
         let spots: Vec<Vector3> = pebbles(&w, cell, PEBBLES_MAX).collect();
         assert_eq!(spots.len(), 5);
         for p in spots {

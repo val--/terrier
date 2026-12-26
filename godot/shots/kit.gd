@@ -193,12 +193,12 @@ func pick_tool(id: String) -> bool:
 		return fail("key %d did not pick %s (tool %d)" % [index + 1, id, main.sim.tool()])
 	if main.view_2d != in_2d or not main._tools_on():
 		return fail("key %d changed the view, or left the whole world uncut" % [index + 1])
+	if not main.tools.is_lit(index):
+		return fail("the tool bar does not light %s (key %d)" % [id, index + 1])
 	if whole:
 		main.set_level_cut(false)
 		main.rig._glide_y = NAN
 		main.rig.position = rig_at
-	if not main.tools.is_lit(index):
-		return fail("the tool bar does not light %s (key %d)" % [id, index + 1])
 	return true
 
 

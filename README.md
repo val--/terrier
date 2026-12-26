@@ -17,7 +17,7 @@ Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
   in `slice.rs`) is the 2D map of one level. Both views' picks give the same dictionary
   (`pick_dict` in `lib.rs`). GDScript gets coarse data only.
 - `godot/`: the Godot 4.7 project: `main.tscn`, thin GDScript (`main.gd` glue,
-  `camera_rig.gd` and `map_camera.gd`, `props.gd` placeholder shapes, `dwarf_view.gd` the 3D
+  `camera_rig.gd` and `map_camera.gd`, `props.gd` the trees, boulders and stones, `dwarf_view.gd` the 3D
   dwarf, `dig_feel.gd` the dig effects, `debug_shots.gd` scripted screenshots, one script per scenario
   in `shots/` with shared helpers in `shots/kit.gd`), `environment.tres` and `sun.tscn` (the
   lighting, shared with the character creator; the ambient light is 60 % sky and 40 % a warm grey:
@@ -25,7 +25,7 @@ Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
   creator's face-under-the-hat check allows), and two binaries, `models/dwarf.glb` with its
   `models/dwarf_clips.json` (see "Dwarf model") and `fonts/DejaVuSansMono.ttf`, the 2D map's
   font (Bitstream Vera licence, in `fonts/LICENSE.txt`).
-- `tools/blender/`: the Blender scripts that build the dwarf model from Tripo's download.
+- `tools/blender/`: the Blender scripts that build the dwarf, tree and rock models from Tripo's downloads.
 
 ## Requirements
 
@@ -65,17 +65,17 @@ Known issue: on a fresh checkout (no `godot/.godot/`), the first `--import` fini
 then segfaults inside Godot while exiting (exit code 134). It also happens with an empty project
 holding only `terrier.gdextension`. Run the import a second time: it exits cleanly.
 
-The game opens on the 3D view, cut at the dwarves' level, with a mini-map top right (see "Layout"
+The game opens on the 3D view of the whole world, to look only (the tool bar's eye, key 0), with a mini-map top right (see "Layout"
 below). Controls: Tab puts the ASCII map full screen in place of the 3D view, and back; the world, the dwarf
 and the orders are the same and the sim keeps ticking. Space pauses the game and resumes it (see
 "Pause" below): the world stands still, the views, the camera and the orders do not. Orders are
 given in the 3D view or on the full-screen map (see "Tools in 3D"): left click there gives the current tool's order (the highlight is yellow
 when it is possible, red with a message when refused); with Dig, Dig down, Fell and Cancel a drag
 gives it over a rectangle.
-The 3D view takes them while its level cut is on; over the whole world (L) a
-click gives no order and says so, and the tool bar is greyed until a tool is picked, which cuts at
-the level again. A dig marker over a ramp is a wedge.
-The digit keys pick the tool, a key being the tool's place on the tool bar, bottom left
+The 3D view takes them while its level cut is on; over the whole world (where the game opens; 0 or L
+goes back to it) a click gives no order and says so, and the tools are greyed until one is picked,
+which cuts at the level. A dig marker over a ramp is a wedge.
+0 shows the whole world, to look only, from the full-screen map too. The other digit keys pick the tool, a key being the tool's place on the tool bar, bottom left
 (see "Tool bar"): 1 dig (the default), 2 dig down, 3 ramp down, 4 ramp up (see "Levels and the
 order tools"), 5 ladder: click a cell, PgDn / PgUp to its depth, click (below), 6 fell trees, 7
 stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 cancel: click or drag over
@@ -90,7 +90,7 @@ panning stops it, rotating and zooming do not). The view opens at zoom 24 (`came
 map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
 views. Letter keys are read by position, named here
 after US QWERTY (on AZERTY: ZQSD pan, A / E rotate, the tool keys are
-& é " ' ( - è _ …), and the on-screen help
+& é " ' ( - è _ …, and à for 0), and the on-screen help
 shows the labels of the active layout. Clicks and hover do not go through the help text. It shows
 the main keys and "H: all keys"; H toggles the whole help (`main.gd` `HELP`, `HELP_ALL`, `HELP_MAP`,
 `help_full`). L's
@@ -256,9 +256,10 @@ mini-map (top right on the full-screen map), asks first, then starts a new colon
 ### Tool bar
 
 Bottom left (`godot/tool_bar.gd`, placed by `main.gd`
-`_layout_hud`): one cell per tool, left to right in the order of `Tool::ALL` in
+`_layout_hud`): first the eye (key 0, `main.gd` `look_only`: the whole world in 3D, to look only,
+where the game opens), then one cell per tool, left to right in the order of `Tool::ALL` in
 `crates/gd/src/tool.rs`, the one table of tools (`TerrierSim.tool_info` gives each one's id,
-name, verb, group, ramp and drag), in groups split by a thin line: Dig, Dig down | Ramp down,
+name, verb, group, ramp and drag), in groups split by a thin line: eye | Dig, Dig down | Ramp down,
 Ramp up, Ladder | Fell, Stockpile | Cancel. A tool's key is its place on the bar. The bar, the
 keys (`main.gd` `_unhandled_input`), the help's key lists (`_update_help`), the tips' "how"
 (`tool_bar.gd` `how`, from what the tool's drag does) and the shots (`main.gd` `tool_index`, by
@@ -272,17 +273,17 @@ fireman pole (next) goes after Ladder, and the keys after it shift by one; its i
   at the bar's end (the bar keeps its width whichever is selected). A hovered cell is outlined
   and a tip above it gives its key, name and use ("4  Ramp up: click (R turns the ramp)").
   The backing is the HUD's opaque panel: the map's glyphs do not show through.
-- In the 3D view cut at the level the bar works as on the map. Over the whole world (L)
-  it is greyed, the selected cell outlined in gold, under the line "Whole world, to look only: press
-  a tool key (1-8) or click a tool to cut at the level"; over a cell that line names it instead, no
+- In the 3D view cut at the level the bar works as on the map. Over the whole world
+  the eye is lit and the tools are greyed, under the line "Whole world, to look only: pick a tool
+  (1-8) to cut at the level and give orders"; over a cell that line names it instead, no
   tip covering it. A tool key or a click on a cell there cuts at the level, with that tool.
-- At 1280 x 720 the bar is 511 by 44 px, from x 12, its bottom 64
+- At 1280 x 720 the bar is 588 by 44 px, from x 12, its bottom 64
   px above the window's.
 - Shots: `--toolbar-only` (`shots/toolbar.gd`, `67*.png`, in no other run): on the full-screen map, Dig
   (`67a`, failing unless the backing over the map is the panel's colour), Fell picked by its key
   (`67b`), the tip over Ramp up (`67c`); the 3D view, the bar active (`67e`),
-  its tip over Ramp down (`67f`) and Ladder's key (`67g`); the whole world, greyed with its line
-  (`67h`), and a click on Cancel's cell there; a sheet of the bar with each tool selected by its key (`67i_bar_each_tool_sheet.png`).
+  its tip over Ramp down (`67f`) and Ladder's key (`67g`); a click on the eye, the whole world, the tools greyed with their line
+  (`67h`), a click on Cancel's cell there, and 0 from the full-screen map; a sheet of the bar with each tool selected by its key (`67i_bar_each_tool_sheet.png`).
   Each fails when two parts of the HUD overlap (`layout.gd` `hud_shot`, which checks the bar, its
   line and its tip too).
 
@@ -493,7 +494,7 @@ with nothing going on, is drawn exactly as in the plain look, still. The state a
 
 ## Levels and the order tools
 
-In 3D the whole world shows by default. L cuts it at the shared level: level `l` shows what a
+In 3D the whole world shows by default. A tool or L cuts it at the shared level: level `l` shows what a
 dwarf standing at height `l` sees, as on the map. Everything above the level is gone (terrain,
 ramps, boulders, dig markers, the dwarf when he is higher; trees greyed, below), the blocks the level cuts
 (those at height `l`) are capped with a dark top (below), and the floor (height `l - 1`) and
@@ -514,7 +515,8 @@ follows the dwarf; changing it by hand turns follow off.
   the chunk meshes, `TerrierView.set_ghost`), over the caps, which stay; underground, none. It casts
   and receives no shadow and is not picked; a dwarf or an order it hides shows on it as its
   see-through silhouette. It costs a second terrain pass (`shots/outdoor.gd`, `--outdoor-only`).
-- A crown between the camera and a dwarf, an item or an order is thinned (`main.gd`
+- A crown between the camera and a dwarf, an item or an order in sight (`TerrierView.is_out_of_sight`:
+  nothing under the shown floor or the ground) is thinned (`main.gd`
   `_thin_crowns`: 60 % of its pixels left out in a fixed pattern, its shadow whole), so the player
   sees who chops under it and what lies there. The check takes a dwarf's head and the crown's
   axis from where crowns start (half the tree's height) to its middle: a fir's low tier
@@ -1031,7 +1033,7 @@ sign beside), each found while the game is run by hand a tick at a time among ch
 1.5 game seconds, whatever the frame rate (`kit.chat_with_sign`), the glow, plain and lively frames alternated (`32g`) and the scanlines (`32h`); and the map's cost
 with 50 dwarves, plain against lively (printed). Then the items (`shots/items.gd`, `33*.png` to
 `36*.png`; `--items-only` runs it alone): one dwarf digs four rock blocks of the mountain foot one
-at a time, and the run fails unless four stones lie loose with one grey box each in 3D; the
+at a time, and the run fails unless four stones lie loose with one rock each in 3D; the
 stones in 3D (`33a_stones_3d`) and on the map, plain (`33b`) and lively (`33c`). Then the stockpile tool's key and a
 drag on the map over the meadow, as a player does: the drag's rectangle (`34a`), the stockpile
 on the map (`34b`) and in 3D (`34c`); it fails unless the drag lays cells out and each gets a
@@ -1194,6 +1196,26 @@ map cells, are bigger changes.
 The haul's path search used to start from new arrays the size of the world for every walk (its
 first tick, where every idle dwarf takes a haul, took 151 ms at 256 in release); `Sim` now keeps
 them (`haul_paths`), as assignment does within a pass: 11 ms. At 48 nothing changes but the time.
+
+## Rock models
+
+`tools/blender/build_rocks.py` makes the game's rocks from three Tripo downloads
+(`assets/props/rock/`; prompts, task ids and costs in its `manifest.json`):
+
+- `godot/models/boulder_a.glb` (squat, 54 triangles) and `boulder_b.glb` (a leaning rock with small
+  ones at its foot, 150): the boulders on the ground. Look, turn and size (85 to 100 %) come from
+  the boulder's cell (`Props.boulder`), so a boulder never changes between two games.
+- `godot/models/stones.glb`: the stones dug rock leaves, four shapes of 26 triangles
+  (`Props.stones`, one multimesh each in `main.gd`), also what a dwarf carries. The chips that fly
+  off a dug block take the first one's shape, in the block's colour (`Props.chip`).
+
+The script melts the downloads' small facets into a few large flat ones, in three greys held as
+vertex colours (no texture), and keeps each rock inside its cell whatever way it is turned.
+
+```sh
+blender -b --factory-startup -P tools/blender/build_rocks.py -- --render out/rocks.png  # the render is optional
+godot --headless --path godot --import   # needed once after a model changes, or after a pull that brings one
+```
 
 ## Dwarf model
 
@@ -1365,6 +1387,9 @@ kept untouched):
   walk clip at the move's horizontal speed divided by its ground speed, so the feet do not slide:
   `walk` about 3.1x (5x hurrying), `ramp_up` 1.18x (1.2 s per move), `ramp_down` 1.8x (0.5 s per
   move).
+
+On Windows, `winget install BlenderFoundation.Blender --version 5.3.1` puts it in
+`C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`: use that path for `blender` below.
 
 To rebuild after changing the script (Blender 5.3.1, headless only, installed user-level as
 `~/.local/opt/blender-5.3.1` with `blender` linked from `~/.local/bin`; the official Linux tarball
@@ -2184,8 +2209,8 @@ Not in the sim yet. The two parts have different owners:
   under it); a save with items on a ramp (before this rule) still loads. Items only lie in cells the colony knows:
   they appear at a dwarf's feet and fall through space the dig that moved them has just revealed.
   A felled tree leaves its logs (`ItemKind::Log`) on its own cell, which fall, stack and are
-  hauled as stones are, beside any stone already in that cell. The map shows stones as `▪`, logs as `=`; the 3D view a stone as a small
-  grey box on the floor, a log as a brown log with pale ends on its side, about as thick as a
+  hauled as stones are, beside any stone already in that cell. The map shows stones as `▪`, logs as `=`; the 3D view a stone as a
+  small faceted grey rock on the floor (one of four shapes, by where it lies: "Rock models"), a log as a brown log with pale ends on its side, about as thick as a
   trunk and two thirds of a block long, the stones and the logs of a cell piled (three, then two
   on top, well inside the cell: `pebbles_stay_inside_their_cell` in `bridge.rs`), up to 5 a cell (`TerrierSim.item_pebbles(kind)`, `main.gd` `_refresh_items`), cut
   away above the level cut. With no stockpile, nothing else changes: the scripted games of `tests/tasks.rs` end as

@@ -47,11 +47,11 @@ const BLOCKED_TIME := 4.0
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
 ## The help: the main keys, and {H} for all of them (help_full). {tool_keys} comes from the tools
 ## (_update_help).
-const HELP := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {Q} / {E}: rotate   {C}: angle   {L}: level cut on / off   Tab: ASCII map   {H}: all keys"
-const HELP_ALL := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   {Q} / {E}: rotate   {C}: angle   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   Space: pause\n{L}: level cut on / off   {X}: low / full walls   PgUp / PgDn or {T} / {G}: level up / down   F3: performance   F4: camera shake   F8: ghost terrain   Tab: ASCII map\nMini-map: click to go there, wheel to zoom it   F6: lively / plain   F7: scanlines   {K}: legend   {H}: fewer keys"
+const HELP := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {Q} / {E}: rotate   {C}: angle   {L}: level cut on / off   Tab: ASCII map   {H}: all keys"
+const HELP_ALL := "Left click: use the tool   0: view only   {tool_keys}: tool   {R}: turn ramp   {Q} / {E}: rotate   {C}: angle   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   Space: pause\n{L}: level cut on / off   {X}: low / full walls   PgUp / PgDn or {T} / {G}: level up / down   F3: performance   F4: camera shake   F8: ghost terrain   Tab: ASCII map\nMini-map: click to go there, wheel to zoom it   F6: lively / plain   F7: scanlines   {K}: legend   {H}: fewer keys"
 ## The same on the map.
-const HELP_MAP := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {K}: legend   Tab: 3D view   {H}: all keys"
-const HELP_MAP_ALL := "Left click: use the tool   {tool_keys}: tool   {R}: turn ramp   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Space: pause\nPgUp / PgDn or {T} / {G}: level up / down   F3: performance   F6: lively / plain   F7: scanlines   {K}: legend\nTab: 3D view   {H}: fewer keys"
+const HELP_MAP := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {K}: legend   Tab: 3D view   {H}: all keys"
+const HELP_MAP_ALL := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Space: pause\nPgUp / PgDn or {T} / {G}: level up / down   F3: performance   F6: lively / plain   F7: scanlines   {K}: legend\nTab: 3D view   {H}: fewer keys"
 ## The help's space inside a group, where a wrap never breaks (_whole_groups); the shots read the
 ## help with it turned back into a space.
 const NO_BREAK := "\u00a0"
@@ -72,13 +72,11 @@ const GAME_WORLD_SIDE := 128
 const CUT_MARGIN := 0.03
 ## How dark the sun's shadows are over the level cut: whole, the trees' weigh on its floors.
 const CUT_SHADOW := 0.65
-## An item in 3D: a small grey box on the floor, one per pebble (_refresh_items).
-const PEBBLE_SIZE := Vector3(0.2, 0.13, 0.17)
 ## Where the placeholder dwarf (no model file) holds the item he carries; the model holds it in
 ## his hands (DwarfView.hold_point): a pebble sitting on top of his right shoulder, as far
 ## out as the carried log (CARRIED_LOG_AT) and a little behind, clear of his beard and face from
 ## every side, its top under his helmet's brim (0.86 m up there) (his feet at the origin, facing +z).
-const CARRIED_AT := Vector3(-0.29, 0.72 + PEBBLE_SIZE.y / 2.0, -0.13)
+const CARRIED_AT := Vector3(-0.29, 0.72 + Props.STONE_HEIGHT / 2.0, -0.13)
 ## A ration in 3D: a squat burlap sack, flat pale tan (apart from the stones' grey and the logs'
 ## brown), one per ration as the pebbles (_refresh_items); a carried one sits as a pebble does.
 const SACK_SIZE := Vector3(0.2, 0.15, 0.2)
@@ -263,10 +261,10 @@ var _tools: Array = []
 var _markers := {}
 ## The journal, bottom right (journal.gd).
 var journal: Journal
-## Items in 3D: a small grey box per pebble, a brown log per log (TerrierSim.item_pebbles), the
+## Items in 3D: a stone per pebble (Props.stones, a multimesh per shape), a brown log per log (TerrierSim.item_pebbles), the
 ## stockpile's tiles (TerrierSim.stockpile_tiles), and what they were last built for: [items
 ## version, level cut, level].
-var _pebbles: MultiMeshInstance3D
+var _pebbles: Array[MultiMeshInstance3D] = []
 ## By dwarf index, the pebble he holds while he carries a stone.
 var _carried: Array[MeshInstance3D] = []
 ## Logs in 3D, as the pebbles, and by dwarf index the log he holds while he carries one.
@@ -349,9 +347,8 @@ func _ready() -> void:
 		if not resumed.loaded:
 			sim.seed = get_tree().root.get_meta(SaveGame.NEW_SEED)
 		get_tree().root.remove_meta(SaveGame.NEW_SEED)
-	var i := 0
 	for o in sim.objects():
-		var node := Props.tree(o.variant, o.height) if o.kind == "tree" else Props.boulder(i)
+		var node := Props.tree(o.variant, o.height) if o.kind == "tree" else Props.boulder(o.variant)
 		node.position = o.position
 		$Props.add_child(node)
 		if o.kind == "tree":
@@ -361,7 +358,6 @@ func _ready() -> void:
 			_tree_props[cell] = node
 			var square := Vector2i(cell.x, cell.z) / TREE_SQUARE
 			_tree_squares[square] = _tree_squares.get(square, []) + [[Vector2i(cell.x, cell.z), node]]
-		i += 1
 	open_view()
 	if resumed.loaded:
 		rig.position.x = resumed.look.x + 0.5
@@ -415,21 +411,16 @@ func _ready() -> void:
 	_blocked_tile.material = red
 	_blocked_view = Node3D.new()
 	add_child(_blocked_view)
-	_pebbles = MultiMeshInstance3D.new()
-	_pebbles.multimesh = MultiMesh.new()
-	_pebbles.multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	_pebbles.multimesh.use_colors = true  # the depth fade (_refresh_items)
-	var pebble := BoxMesh.new()
-	pebble.size = PEBBLE_SIZE
-	var grey := StandardMaterial3D.new()
-	grey.albedo_color = Color(0.56, 0.55, 0.52)
-	grey.roughness = 1.0
-	grey.vertex_color_use_as_albedo = true
-	grey.vertex_color_is_srgb = true
-	pebble.material = grey
+	var grey := Props.rock_material()
 	XRay.apply(grey, XRay.stone_pass)  # the carried ones too
-	_pebbles.multimesh.mesh = pebble
-	add_child(_pebbles)
+	for shape in Props.stones(grey):
+		var pebbles := MultiMeshInstance3D.new()
+		pebbles.multimesh = MultiMesh.new()
+		pebbles.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		pebbles.multimesh.use_colors = true  # the depth fade (_refresh_items)
+		pebbles.multimesh.mesh = shape
+		add_child(pebbles)
+		_pebbles.append(pebbles)
 	_logs = MultiMeshInstance3D.new()
 	_logs.multimesh = MultiMesh.new()
 	_logs.multimesh.transform_format = MultiMesh.TRANSFORM_3D
@@ -495,6 +486,7 @@ func _ready() -> void:
 	_tools = sim.tool_info()
 	tools = ToolBar.new(_tools, HUD_PANEL)
 	tools.picked.connect(pick_tool)
+	tools.looked.connect(look_only)
 	$HUD.add_child(tools)
 	_update_tool_hud()
 	_build_map_legend()
@@ -519,8 +511,6 @@ func _ready() -> void:
 		panel.content_margin_top = 3.0
 		panel.content_margin_bottom = 3.0
 		label.add_theme_stylebox_override("normal", panel)
-	if minimap_on:
-		world.set_level_mode(true)
 	_apply_view()
 	_refresh_markers()  # the orders of a resumed game
 
@@ -618,7 +608,7 @@ func _process(delta: float) -> void:
 			view.visible = not _level_cut() or view.real_y < sim.view_level() + 0.999
 			var carrying := sim.dwarf_carrying(view.index)
 			_carried[view.index].visible = carrying == "stone" or carrying == "ration"
-			var held: Mesh = _rations.multimesh.mesh if carrying == "ration" else _pebbles.multimesh.mesh
+			var held: Mesh = _rations.multimesh.mesh if carrying == "ration" else _stone_shape(view.index)
 			if _carried[view.index].mesh != held:
 				_carried[view.index].mesh = held
 			_carried_logs[view.index].visible = carrying == "log"
@@ -677,6 +667,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if tool >= 0 and tool < _tools.size():
 			if not event.echo:
 				pick_tool(tool)
+			return
+		if event.physical_keycode == KEY_0:
+			if not event.echo:
+				look_only()
 			return
 		var zoom := 0
 		match event.keycode:
@@ -775,7 +769,7 @@ func add_dwarf_views() -> void:
 		add_child(view)
 		dwarves.append(view)
 		var carried := MeshInstance3D.new()
-		carried.mesh = _pebbles.multimesh.mesh
+		carried.mesh = _stone_shape(index)
 		carried.visible = false
 		_hang_carried(view, "stone", carried, CARRIED_AT)
 		_carried.append(carried)
@@ -797,6 +791,11 @@ func add_dwarf_views() -> void:
 		view.impact.connect(effects.on_impact)
 		if index == 0:
 			feel = effects
+
+
+## The shape of the stone dwarf `index` carries.
+func _stone_shape(index: int) -> Mesh:
+	return _pebbles[index % _pebbles.size()].multimesh.mesh
 
 
 ## Puts a carried item of `kind` in the dwarf's hands (DwarfView.hold_point, where his carry pose
@@ -1289,6 +1288,15 @@ func pick_tool(index: int) -> void:
 	if not _tools_on():
 		set_level_cut(true)
 	set_tool(index)
+
+
+## 0 or a click on the eye of the tool bar: the 3D view of the whole world, to look only, as the
+## game opens (from the full-screen map too). The tool stays picked for the next cut.
+func look_only() -> void:
+	if view_2d:
+		set_view_2d(false)
+	if world.level_mode():
+		set_level_cut(false)
 
 
 ## The index of the tool `id` (tool.rs `Tool::id`) on the bar, for the shots and benches; fails
@@ -1864,7 +1872,7 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 		_items_key = [])
 
 
-## Thins the crowns between the camera and a dwarf, an item or an order (CROWN_THIN), and draws
+## Thins the crowns between the camera and a dwarf, an item or an order in sight (CROWN_THIN), and draws
 ## the others whole; those hiding items or orders are found again only when these or the view's
 ## turn change, those hiding a dwarf when he moves or the view turns.
 func _thin_crowns() -> void:
@@ -1877,10 +1885,10 @@ func _thin_crowns() -> void:
 		points = points.map(func(p: Vector3): return p + Vector3.UP * 0.1)
 		for marker in _markers.values():
 			points.append(Vector3(marker.get_meta("block")) + Vector3.ONE * 0.5)
-		_thin_static = _crowns_hiding(points.filter(func(p: Vector3): return not world.is_buried(p)), toward)
+		_thin_static = _crowns_hiding(points.filter(func(p: Vector3): return not world.is_out_of_sight(p)), toward)
 	var thin := {}
 	for view in dwarves:
-		if not view.visible or world.is_buried(view.position):
+		if not view.visible or world.is_out_of_sight(view.position):
 			continue
 		var at := view.position + Vector3.UP * DWARF_LOOK
 		var kept: Array = _thin_dwarves.get(view, [])
@@ -1948,7 +1956,7 @@ func _crown_hides(prop: Node3D, p: Vector3, toward: Vector3, up_across: Vector3)
 
 ## The pebbles, sacks and logs of the items on the ground and the stockpile's tiles, rebuilt when the items, the
 ## stockpile or the level cut change (or a tree's fall ends); those above the cut are left out, and
-## the logs of a tree still falling. Each pebble turned its own way, by where it lies; the logs of
+## the logs of a tree still falling. Each pebble of a shape and turned its own way, by where it lies; the logs of
 ## a cell piled on its centre (LOG_PILE), the pile along a side of the cell, a little askew.
 func _refresh_items() -> void:
 	var key := [sim.items_version(), _level_cut(), sim.view_level(), world.low_walls(), _roofs]
@@ -1963,12 +1971,17 @@ func _refresh_items() -> void:
 		for i in at.size():
 			shown.set_instance_color(i, world.figure_fade_at(at[i]).linear_to_srgb())
 	var feet := Array(sim.item_pebbles("stone")).filter(under_cut)
-	_pebbles.multimesh.instance_count = feet.size()
-	darken.call(_pebbles.multimesh, feet)
-	feet = feet.map(drawn)
-	for i in feet.size():
-		var basis := Basis(Vector3.UP, fposmod(3.1 * feet[i].x + 5.3 * feet[i].z, TAU))
-		_pebbles.multimesh.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, PEBBLE_SIZE.y / 2.0, 0)))
+	var by_shape := _pebbles.map(func(_shape): return [])
+	for foot in feet:
+		by_shape[posmod(roundi(17.0 * foot.x + 29.0 * foot.z), by_shape.size())].append(foot)
+	for shape in by_shape.size():
+		var shown: MultiMesh = _pebbles[shape].multimesh
+		shown.instance_count = by_shape[shape].size()
+		darken.call(shown, by_shape[shape])
+		feet = by_shape[shape].map(drawn)
+		for i in feet.size():
+			var basis := Basis(Vector3.UP, fposmod(3.1 * feet[i].x + 5.3 * feet[i].z, TAU))
+			shown.set_instance_transform(i, Transform3D(basis, feet[i] + Vector3(0, Props.STONE_HEIGHT / 2.0, 0)))
 	feet = Array(sim.item_pebbles("ration")).filter(under_cut)
 	_rations.multimesh.instance_count = feet.size()
 	darken.call(_rations.multimesh, feet)

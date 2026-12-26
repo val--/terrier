@@ -1,0 +1,82 @@
+{
+  "subject": "the boulders on the ground (steps 01, 02) and the stones dug rock leaves (step 03)",
+  "date": "2026-12-26",
+  "tool": "tripo-cli 0.11.6",
+  "command": "tripo make \"<options.prompt>\" --model H3.1 -p smart_low_poly=true -p face_limit=2000 -p texture=true -p pbr=false",
+  "balance_before_credits": 2400,
+  "balance_after_credits": 2310,
+  "total_credits": 90,
+  "steps": [
+    {
+      "step": "text-to-model",
+      "dir": "source/01-text-to-model",
+      "name": "boulder-a",
+      "task_id": "dc3fb3a3-6306-4f7f-887e-2842ee480574",
+      "options": {
+        "pbr": false,
+        "prompt": "a simple low poly stylized boulder for a strategy game, one squat weathered grey granite rock, wide flat bottom, a few large chunky flat-shaded facets with worn bevelled edges, no moss, no ground, no base, isolated",
+        "delight": false,
+        "texture": true,
+        "export_uv": true,
+        "face_limit": 2000,
+        "model_version": "v3.1-20260211",
+        "smart_low_poly": true,
+        "texture_version": "v3.5-20260815",
+        "geometry_quality": "standard",
+        "texture_alignment": "geometry"
+      },
+      "result": "one squat rock, a round cake of 2344 triangles",
+      "credits": 30
+    },
+    {
+      "step": "text-to-model",
+      "dir": "source/02-text-to-model",
+      "name": "boulder-b",
+      "task_id": "d0c5216f-f07d-4ab4-8e56-c78703159eeb",
+      "options": {
+        "pbr": false,
+        "prompt": "a simple low poly stylized rock outcrop for a strategy game, one tall leaning angular grey boulder with two smaller rocks tight against its foot, large chunky flat-shaded facets, no moss, no ground, no base, isolated",
+        "delight": false,
+        "texture": true,
+        "export_uv": true,
+        "face_limit": 2000,
+        "model_version": "v3.1-20260211",
+        "smart_low_poly": true,
+        "texture_version": "v3.5-20260815",
+        "geometry_quality": "standard",
+        "texture_alignment": "geometry"
+      },
+      "result": "a tall leaning rock with four smaller ones at its foot, 1945 triangles",
+      "credits": 30
+    },
+    {
+      "step": "text-to-model",
+      "dir": "source/03-text-to-model",
+      "name": "stones",
+      "task_id": "21fb53bd-372c-444c-8962-83428f4d2732",
+      "options": {
+        "pbr": false,
+        "prompt": "a set of four separate broken stone chunks laid out in a row with wide gaps between them, freshly quarried angular grey rock pieces, each a different chunky faceted shape, simple low poly stylized game props, flat-shaded large facets, no ground, no base, isolated",
+        "delight": false,
+        "texture": true,
+        "export_uv": true,
+        "face_limit": 2000,
+        "model_version": "v3.1-20260211",
+        "smart_low_poly": true,
+        "texture_version": "v3.5-20260815",
+        "geometry_quality": "standard",
+        "texture_alignment": "geometry"
+      },
+      "result": "four separate chunks in a row, 2463 triangles",
+      "credits": 30
+    }
+  ],
+  "build": {
+    "script": "tools/blender/build_rocks.py",
+    "output": [
+      "godot/models/boulder_a.glb",
+      "godot/models/boulder_b.glb",
+      "godot/models/stones.glb"
+    ]
+  }
+}

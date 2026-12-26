@@ -1,0 +1,23 @@
+── Plan ──────────────────────────
+input: a simple low poly stylized boulder for a strategy game, one squat weathered grey granite rock, wide flat bottom, a few large chunky flat-shaded facets with worn bevelled edges, no moss, no ground, no base, isolated
+model: v3.1-20260211 — explicit --model
+steps:
+  1. text-to-model  POST /v3/generation/text-to-model — generate a 3D model from text
+     smart_low_poly=true face_limit=2000 texture=true pbr=false model="v3.1-20260211"
+deliverables: GLB
+cost impact:
+  · estimated generation cost: 30 credits (official list price)
+──────────────────────────────────
+model: v3.1-20260211 (explicit --model)
+task created dc3fb3a3-6306-4f7f-887e-2842ee480574 (@boulder-a)
+text_to_model · queued
+text_to_model · running 6% · dc3fb3a3
+text_to_model · running 12% · dc3fb3a3
+text_to_model · running 19% · dc3fb3a3
+text_to_model · running 30% · dc3fb3a3
+text_to_model · running 46% · dc3fb3a3
+text_to_model · success 100% · dc3fb3a3
+✓ text_to_model · dc3fb3a3-6306-4f7f-887e-2842ee480574 · 30 credits
+downloading artifacts…
+✓ artifacts saved to out\a\tripo-out\boulder-a-dc3fb3a3
+{"task_id":"dc3fb3a3-6306-4f7f-887e-2842ee480574","type":"text_to_model","status":"success","credits_consumed":30,"output_dir":"out\\a\\tripo-out\\boulder-a-dc3fb3a3","files":["model.glb","rendered_image.webp","generated_image.jpeg","preview.png"],"model_file":"out\\a\\tripo-out\\boulder-a-dc3fb3a3\\model.glb","preview":"out\\a\\tripo-out\\boulder-a-dc3fb3a3\\preview.png"}

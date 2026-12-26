@@ -6,9 +6,11 @@ extends RefCounted
 ## the bar's backing is opaque over the map, `_opaque`); Fell picked by its key (67b); the pointer
 ## on Ramp up, its tip above it naming it and its use (67c; fails unless). The 3D view with its mini-map: the bar as on
 ## the map, Fell still selected (67e; fails unless); the pointer on Ramp down, its tip (67f; fails
-## unless); Ladder's key picks it, still in 3D (67g; fails unless). L there, the whole world: the
-## bar greyed, the line above it saying why, and naming the tool under the pointer (67h; fails
-## unless); a click on Cancel's cell cuts at the level again, with Cancel (fails unless). A contact sheet of the bar with each tool selected in
+## unless); Ladder's key picks it, still in 3D (67g; fails unless). Its tip over the eye,
+## then a click on it: the whole world, the
+## bar greyed but the eye lit, the line above it saying why, and naming the tool under the pointer
+## (67h; fails unless); a click on Cancel's cell cuts at the level again, with Cancel; 0 from the
+## full-screen map goes to the whole world in 3D (fails unless). A contact sheet of the bar with each tool selected in
 ## turn, by its key (67i).
 
 const ShotKit := preload("res://shots/kit.gd")
@@ -124,13 +126,22 @@ func _in_3d() -> bool:
 	await kit.seconds(0.3)
 	if not _active_in_3d(ladder, "Ladder's key") or not await layout.hud_shot("67g_bar_3d_key"):
 		return false
-	kit.key(KEY_L)
+	var eye: Vector2 = main.tools.eye.get_global_rect().get_center()
+	kit.hover(eye)
+	await _frames(3)
+	if not main.tools.tip.visible or not main.tools.tip.get_child(0).text.begins_with("0  View"):
+		return kit.fail("toolbar shots: no tip over the eye")
+	kit.click(eye)
+	await kit.park_mouse()
 	await kit.seconds(0.3)
+	if main.world.level_mode():
+		return kit.fail("toolbar shots: a click on the eye does not show the whole world")
 	var line: Label = main.tools.line
 	print("toolbar whole world: greyed=%s line='%s'" % [main.tools.greyed, line.text])
 	if not main.tools.greyed or not line.visible or not line.text.begins_with("Whole world") \
-			or not main.tools.is_lit(ladder):
-		return kit.fail("toolbar shots: over the whole world the bar is not greyed with its line and Ladder marked")
+			or not main.tools.is_lit(ToolBar.LOOK) or main.tools.is_lit(ladder) \
+			or main.tools.shown_name() != ToolBar.LOOK_NAME:
+		return kit.fail("toolbar shots: over the whole world the bar is not greyed with its line and the eye lit")
 	var cancel: int = main.tool_index("cancel")
 	var at: Vector2 = main.tools.cell(cancel).get_global_rect().get_center()
 	kit.hover(at)
@@ -145,6 +156,12 @@ func _in_3d() -> bool:
 	await kit.seconds(0.3)
 	if not _active_in_3d(cancel, "a click on Cancel's cell"):
 		return false
+	kit.key(KEY_TAB)
+	await kit.seconds(0.3)
+	kit.key(KEY_0)
+	await kit.seconds(0.3)
+	if main.view_2d or main.world.level_mode() or not main.tools.is_lit(ToolBar.LOOK):
+		return kit.fail("toolbar shots: 0 on the full-screen map does not show the whole world in 3D")
 	await kit.park_mouse()
 	return true
 

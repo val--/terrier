@@ -1,0 +1,24 @@
+── Plan ──────────────────────────
+input: a simple low poly stylized rock outcrop for a strategy game, one tall leaning angular grey boulder with two smaller rocks tight against its foot, large chunky flat-shaded facets, no moss, no ground, no base, isolated
+model: v3.1-20260211 — explicit --model
+steps:
+  1. text-to-model  POST /v3/generation/text-to-model — generate a 3D model from text
+     smart_low_poly=true face_limit=2000 texture=true pbr=false model="v3.1-20260211"
+deliverables: GLB
+cost impact:
+  · estimated generation cost: 30 credits (official list price)
+──────────────────────────────────
+model: v3.1-20260211 (explicit --model)
+task created d0c5216f-f07d-4ab4-8e56-c78703159eeb (@boulder-b)
+text_to_model · queued
+text_to_model · running 12% · d0c5216f
+text_to_model · running 20% · d0c5216f
+text_to_model · running 32% · d0c5216f
+text_to_model · running 51% · d0c5216f
+text_to_model · running 78% · d0c5216f
+text_to_model · running 99% · d0c5216f
+text_to_model · success 100% · d0c5216f
+✓ text_to_model · d0c5216f-f07d-4ab4-8e56-c78703159eeb · 30 credits
+downloading artifacts…
+✓ artifacts saved to out\b\tripo-out\boulder-b-d0c5216f
+{"task_id":"d0c5216f-f07d-4ab4-8e56-c78703159eeb","type":"text_to_model","status":"success","credits_consumed":30,"output_dir":"out\\b\\tripo-out\\boulder-b-d0c5216f","files":["model.glb","rendered_image.webp","generated_image.jpeg","preview.png"],"model_file":"out\\b\\tripo-out\\boulder-b-d0c5216f\\model.glb","preview":"out\\b\\tripo-out\\boulder-b-d0c5216f\\preview.png"}

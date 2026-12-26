@@ -1,6 +1,6 @@
 class_name Props
-## Placeholder shapes for things the sim places: dwarf, boulders; the trees from models (MODELS).
-## Real models replace these later; positions are feet/floor centres.
+## The things the sim places: trees (MODELS), boulders (BOULDERS) and stones (STONES) from models,
+## the dwarf's placeholder from plain shapes. Positions are feet/floor centres.
 ##
 ## Low-poly on purpose: Godot's default SphereMesh / CylinderMesh (64 segments) made ~100
 ## props weigh about a million triangles per frame. Identical parts share one mesh with its
@@ -20,7 +20,17 @@ const FELL_LIE := PI * 76.0 / 180.0
 ## height.
 const MODELS := ["res://models/tree_a.glb", "res://models/tree_b.glb"]
 
+## The boulders' models by look (`variant` % 2: squat, or a leaning rock with small ones at its
+## foot) and the dug stones' four shapes (tools/blender/build_rocks.py): flat facets in three greys
+## held as vertex colours. A stone's origin is its middle.
+const BOULDERS := ["res://models/boulder_a.glb", "res://models/boulder_b.glb"]
+const STONES := "res://models/stones.glb"
+const STONE_SHAPES := 4
+## A stone's height, in metres.
+const STONE_HEIGHT := 0.19
+
 static var _meshes := {}
+static var _boulders: Array[Mesh] = []
 ## The trees' materials (tree.gdshader), one per colour, for main.gd to set the level and the
 ## depth fade on (fade_trees).
 static var _tree_materials: Array[ShaderMaterial] = []
@@ -182,11 +192,68 @@ static func fade_trees(level: float, fades: Array) -> void:
 			m.set_shader_parameter("fade%d" % (i + 1), Vector3(fades[i].r, fades[i].g, fades[i].b))
 
 
+## The material of a rock's or a stone's facets: their vertex colours, times a multimesh's.
+static func rock_material() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
+	m.roughness = 1.0
+	return m
+
+
+## The dug stones' shapes (STONES), on `material`.
+static func stones(material: Material) -> Array[Mesh]:
+	var meshes: Array[Mesh] = []
+	var scene: Node = load(STONES).instantiate()
+	for i in STONE_SHAPES:
+		var node: MeshInstance3D = scene.find_child("stone_%d" % i)
+		assert(node != null, "%s has no mesh stone_%d" % [STONES, i])
+		node.mesh.surface_set_material(0, material)
+		meshes.append(node.mesh)
+	scene.free()
+	return meshes
+
+
+## A chip that flies off a dug block (dig_feel.gd): a stone's facets in a box 1 m wide, without
+## its greys (a multimesh gives each chip its block's colour), on `material`.
+static func chip(material: Material) -> Mesh:
+	var scene: Node = load(STONES).instantiate()
+	var arrays := (scene.find_child("stone_0") as MeshInstance3D).mesh.surface_get_arrays(0)
+	scene.free()
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var box := AABB(points[0], Vector3.ZERO)
+	for p in points:
+		box = box.expand(p)
+	for i in points.size():
+		points[i] = (points[i] - box.get_center()) / box.size
+	var shown := []
+	shown.resize(Mesh.ARRAY_MAX)
+	shown[Mesh.ARRAY_VERTEX] = points
+	shown[Mesh.ARRAY_NORMAL] = arrays[Mesh.ARRAY_NORMAL]
+	shown[Mesh.ARRAY_INDEX] = arrays[Mesh.ARRAY_INDEX]
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, shown)
+	mesh.surface_set_material(0, material)
+	return mesh
+
+
+## A boulder on its cell's floor, inside the cell whatever its turn; its look (BOULDERS), its turn
+## and its size (down to 85 %) come from `variant`.
 static func boulder(variant: int) -> Node3D:
+	if _boulders.is_empty():
+		var material := rock_material()
+		for path in BOULDERS:
+			var scene: Node = load(path).instantiate()
+			var mesh: Mesh = (scene.find_child("boulder") as MeshInstance3D).mesh
+			mesh.surface_set_material(0, material)
+			_boulders.append(mesh)
+			scene.free()
 	var root := Node3D.new()
-	root.add_child(_part("sphere", Vector3(0.36, 0.5, 0), Color("9a9a96"), Vector3(0, 0.2, 0)))
-	root.add_child(_part("sphere", Vector3(0.2, 0.3, 0), Color("a8a8a2"), Vector3(0.22, 0.12, 0.12)))
-	root.rotation.y = variant * 0.9
+	var rock := MeshInstance3D.new()
+	rock.mesh = _boulders[variant % 2]
+	rock.scale = Vector3.ONE * (0.85 + 0.15 * (variant / 2 % 4) / 3.0)
+	root.add_child(rock)
+	root.rotation.y = fmod(variant * 0.9, TAU)
 	return root
 
 

@@ -551,6 +551,17 @@ pub fn buried(roof: i32, y: f32) -> bool {
     roof as f32 - y > 0.6
 }
 
+/// Whether the level cut at `level` hides something in `cell` (a dwarf's or an item's cell, an
+/// ordered block): it is above the level, cut away, or lower down under a block at or below the
+/// shown floor (a ladder's hole hides nothing).
+pub fn cut_hides(world: &World, level: i32, cell: Pos) -> bool {
+    cell.y > level
+        || (cell.y + 1..level).any(|y| {
+            let over = Pos::new(cell.x, y, cell.z);
+            world.get(over).is_solid() && !world.is_ladder(over)
+        })
+}
+
 /// An item's sign and colour lying on the ground `below` levels under the viewed one: a stone
 /// lying loose under cover (`loose`) in a dim grey (`LOOSE_STONE`), any other stone, a log and a
 /// ration as `item_sign`.
@@ -1355,6 +1366,38 @@ mod tests {
         assert!(!at(3, 3.0, 3) && !at(4, 1.0, 2), "on the ground, in a pit");
         assert!(!at(6, 2.0, 2), "at a ramp's foot");
         assert_eq!(roof(&w, -1, 0), None);
+    }
+
+    #[test]
+    fn the_level_cut_hides_what_is_above_it_or_under_its_floor() {
+        // Ground five high, seen at level 5: a tunnel on level 1 under (2, 2), an open pit down to
+        // level 3 at (4, 2), a ladder from level 1 up to the floor at (6, 2).
+        let mut w = world(&[]);
+        for x in 0..8 {
+            for z in 0..8 {
+                for y in 0..5 {
+                    w.set(Pos::new(x, y, z), BlockKind::Dirt);
+                }
+            }
+        }
+        w.set(Pos::new(2, 1, 2), BlockKind::Air);
+        for y in 3..5 {
+            w.set(Pos::new(4, y, 2), BlockKind::Air);
+        }
+        for y in 1..5 {
+            w.set_ladder(Pos::new(6, y, 2), BlockKind::Dirt, terrier_sim::Dir::PlusX);
+        }
+        let hidden = |level: i32, x: i32, y: i32| cut_hides(&w, level, Pos::new(x, y, 2));
+        assert!(hidden(5, 2, 1), "in a tunnel under the shown floor");
+        assert!(hidden(5, 3, 1), "an order deep in the ground");
+        assert!(!hidden(1, 2, 1), "the same tunnel on its own level");
+        assert!(!hidden(5, 3, 4), "an order on the shown floor");
+        assert!(
+            !hidden(5, 3, 5) && !hidden(5, 4, 3),
+            "on the ground, in a pit"
+        );
+        assert!(!hidden(5, 6, 1), "down a ladder's hole");
+        assert!(hidden(5, 3, 6), "above the level");
     }
 
     #[test]

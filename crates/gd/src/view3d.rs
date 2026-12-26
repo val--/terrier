@@ -461,14 +461,30 @@ impl TerrierView {
     }
 
     /// Whether ground covers something at `at`, in the whole world: hidden, it does not show through
-    /// (xray.gdshader, the same rule), nor does what stands in front of it give way. False in level mode,
-    /// which has its own rule.
+    /// (xray.gdshader, the same rule). False in level mode, which has its own rule.
     #[func]
     fn is_buried(&self, at: Vector3) -> bool {
         let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
         let bridge = self.sim.bind();
         !self.level_mode
             && (slice::roof(bridge.sim().world(), x, z)).is_some_and(|top| slice::buried(top, at.y))
+    }
+
+    /// Whether something at `at` (a dwarf's feet, an item, the middle of an ordered block) is out of
+    /// sight, so that no crown in front of it gives way: buried in the whole world (`is_buried`), in
+    /// level mode above the cut or under the shown floor (`slice::cut_hides`).
+    #[func]
+    fn is_out_of_sight(&self, at: Vector3) -> bool {
+        if !self.level_mode {
+            return self.is_buried(at);
+        }
+        let cell = Pos::new(
+            at.x.floor() as i32,
+            at.y.floor() as i32,
+            at.z.floor() as i32,
+        );
+        let bridge = self.sim.bind();
+        slice::cut_hides(bridge.sim().world(), bridge.view_level(), cell)
     }
 
     /// Where the pointer is on the ground, in level mode: the tile lines are sharper round it

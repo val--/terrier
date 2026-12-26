@@ -1,0 +1,23 @@
+── Plan ──────────────────────────
+input: a set of four separate broken stone chunks laid out in a row with wide gaps between them, freshly quarried angular grey rock pieces, each a different chunky faceted shape, simple low poly stylized game props, flat-shaded large facets, no ground, no base, isolated
+model: v3.1-20260211 — explicit --model
+steps:
+  1. text-to-model  POST /v3/generation/text-to-model — generate a 3D model from text
+     smart_low_poly=true face_limit=2000 texture=true pbr=false model="v3.1-20260211"
+deliverables: GLB
+cost impact:
+  · estimated generation cost: 30 credits (official list price)
+──────────────────────────────────
+model: v3.1-20260211 (explicit --model)
+task created 21fb53bd-372c-444c-8962-83428f4d2732 (@stones)
+text_to_model · queued
+text_to_model · running 6% · 21fb53bd
+text_to_model · running 12% · 21fb53bd
+text_to_model · running 19% · 21fb53bd
+text_to_model · running 30% · 21fb53bd
+text_to_model · running 46% · 21fb53bd
+text_to_model · success 100% · 21fb53bd
+✓ text_to_model · 21fb53bd-372c-444c-8962-83428f4d2732 · 30 credits
+downloading artifacts…
+✓ artifacts saved to out\s\tripo-out\stones-21fb53bd
+{"task_id":"21fb53bd-372c-444c-8962-83428f4d2732","type":"text_to_model","status":"success","credits_consumed":30,"output_dir":"out\\s\\tripo-out\\stones-21fb53bd","files":["model.glb","rendered_image.webp","generated_image.jpeg","preview.png"],"model_file":"out\\s\\tripo-out\\stones-21fb53bd\\model.glb","preview":"out\\s\\tripo-out\\stones-21fb53bd\\preview.png"}

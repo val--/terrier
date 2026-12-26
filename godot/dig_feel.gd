@@ -39,7 +39,7 @@ const GameSpeed := preload("res://game_speed.gd")
 # --- Debris ---------------------------------------------------------------------------------------
 const CHIPS_HIT := 6
 const CHIPS_BREAK := 16
-const CHIP_SIZE := Vector2(0.1, 0.16)  # cube edge in metres, min / max
+const CHIP_SIZE := Vector2(0.1, 0.16)  # across (Props.chip), in metres, min / max
 const CHIP_SPREAD := 0.25  # start at most this far from the face centre, metres
 const CHIP_OUT_SPEED := Vector2(1.4, 2.6)  # m/s out of the struck face, min / max
 const CHIP_UP_SPEED := Vector2(2.4, 3.8)  # m/s upward, min / max
@@ -157,9 +157,7 @@ func _ready() -> void:
 	chip.vertex_color_use_as_albedo = true
 	chip.vertex_color_is_srgb = true
 	chip.roughness = 1.0
-	var box := BoxMesh.new()
-	box.material = chip
-	_chip_mesh = _pool("Chips", box, MAX_CHIPS)
+	_chip_mesh = _pool("Chips", Props.chip(chip), MAX_CHIPS)
 
 	var dust := StandardMaterial3D.new()
 	dust.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
