@@ -1295,6 +1295,8 @@ def ladder_keys(arm):
             root = s + "_Upperarm"
             reach[s] = ((base[mid].translation - base[root].translation).length
                         + (base[end].translation - base[mid].translation).length) - 0.0005
+            # A base whose arms bend holds on with bent elbows, his body nearer: short legs reach.
+            reach[s] *= BASE.get("ladder_arm", 1.0)
         fist_x = front - LADDER_FIST_OUT
         rail = {"L": LADDER_RAIL_M * b, "R": -LADDER_RAIL_M * b}
         # The right fist is planted the first half (with the left foot), the left the second.
@@ -1380,7 +1382,14 @@ def ladder_keys(arm):
                     d.normalize()
                     target = sh + d * reach[s]
                 keys["hand_" + s].append((f, tuple(target)))
-        keys["elbow_L"] = keys["elbow_R"] = [(0, None), (n, None)]  # straight arms: no bend
+        if "ladder_arm" in BASE:  # the elbows out and down
+            keys["elbow_L"], keys["elbow_R"] = ([(f, (-0.3, side, -1.0)) for f in (0, n)] for side in (0.6, -0.6))
+        else:
+            keys["elbow_L"] = keys["elbow_R"] = [(0, None), (n, None)]  # straight arms: no bend
+        if BASE["finger_curl"]:  # each hand closes round its rail, and opens on the way to the next hold
+            shut, loose, k = 0.75, 0.25, n // 8
+            keys["grip_R"] = [(0, shut), (n // 2, shut), (n // 2 + k, loose), (n - k, loose), (n, shut)]
+            keys["grip_L"] = [(0, shut), (k, loose), (n // 2 - k, loose), (n // 2, shut), (n, shut)]
         return _finish_keys(keys, base, p)
     return keys_of
 

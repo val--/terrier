@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "name": "Knitted cap",
+  "slot": "headwear",
+  "mode": "rigid",
+  "bone": "Head",
+  "bases": [
+    "male_v3"
+  ],
+  "covers": [
+    "hair_top",
+    "hair_sides"
+  ],
+  "colours": [
+    {
+      "id": "wool",
+      "label": "Wool",
+      "material": "wool",
+      "palette": "cloth",
+      "default": "#6e9d4f"
+    },
+    {
+      "id": "rim",
+      "label": "Rim",
+      "material": "rim",
+      "palette": "cloth",
+      "default": "#c8b9a0"
+    }
+  ]
+}

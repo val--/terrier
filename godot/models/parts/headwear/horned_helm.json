@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "name": "Horned helmet",
+  "slot": "headwear",
+  "mode": "rigid",
+  "bone": "Head",
+  "bases": [
+    "male_v3"
+  ],
+  "covers": [
+    "hair_top",
+    "hair_sides"
+  ],
+  "colours": [
+    {
+      "id": "iron",
+      "label": "Iron",
+      "material": "iron",
+      "palette": "metal",
+      "default": "#9aa0a8"
+    },
+    {
+      "id": "band",
+      "label": "Band",
+      "material": "band",
+      "palette": "metal",
+      "default": "#c9a55a"
+    },
+    {
+      "id": "horn",
+      "label": "Horns",
+      "material": "horn",
+      "palette": "hair",
+      "default": "#e9e4da"
+    }
+  ]
+}

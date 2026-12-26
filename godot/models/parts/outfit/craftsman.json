@@ -1,0 +1,80 @@
+{
+  "format": 1,
+  "name": "Craftsman's outfit",
+  "slot": "outfit",
+  "mode": "skinned",
+  "bases": [
+    "male_v3"
+  ],
+  "covers": [
+    "torso",
+    "hips",
+    "thighs",
+    "shins",
+    "feet"
+  ],
+  "conflicts": [
+    "top",
+    "bottom",
+    "footwear",
+    "gloves"
+  ],
+  "colours": [
+    {
+      "id": "cloth",
+      "label": "Cloth",
+      "material": "cloth",
+      "palette": "cloth",
+      "default": "#5a5f6b"
+    },
+    {
+      "id": "sole",
+      "label": "Soles",
+      "material": "sole",
+      "palette": "leather",
+      "default": "#3a2a22"
+    },
+    {
+      "id": "leather",
+      "label": "Leather",
+      "material": "leather",
+      "palette": "leather",
+      "default": "#553623"
+    },
+    {
+      "id": "cuff",
+      "label": "Cuffs",
+      "material": "cuff",
+      "palette": "leather",
+      "default": "#a8744a"
+    },
+    {
+      "id": "shirt",
+      "label": "Shirt",
+      "material": "shirt",
+      "palette": "cloth",
+      "default": "#c8b9a0"
+    },
+    {
+      "id": "belt",
+      "label": "Belt",
+      "material": "belt",
+      "palette": "leather",
+      "default": "#3a2a22"
+    },
+    {
+      "id": "buckle",
+      "label": "Buckle",
+      "material": "buckle",
+      "palette": "metal",
+      "default": "#c9a55a"
+    },
+    {
+      "id": "pouch",
+      "label": "Pouches",
+      "material": "pouch",
+      "palette": "leather",
+      "default": "#a8744a"
+    }
+  ]
+}

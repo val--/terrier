@@ -80,10 +80,15 @@ BASES = {
         "climb_grab": {"forward": 0.445, "side": 0.21, "above_top": 0.03, "grip": 0.5},
         # Shorter legs than the legacy miner: at 0.30 the front foot of ramp_up fell 7 mm short.
         "ramp_stride": {"up": 0.28, "down": 0.28},
-        # No `ladder` loop: it is tuned for the miner's proportions (here a planted foot slides
-        # 34.5 mm and the body goes into the rails), and this base is creator-only; re-tune
-        # build_dwarf.ladder_keys for it before turning this on.
-        "ladder": False,
+        "ladder": True,
+        # On the ladder his fists are this much of an arm from his shoulders: with straight arms
+        # his short legs did not reach the rungs (a planted foot slid 34 mm).
+        "ladder_arm": 0.8,
+        # Haulers, as the miner's: his right arm has its own elbow, so it bends.
+        "carry": {
+            "stone": {"at": (-0.14, 0.29, 0.695), "fist": (-0.10, 0.0, -0.065), "elbow": (-0.5, 0.0, -1)},
+            "log": {"at": (-0.14, 0.31, 0.72), "fist": (0.20, -0.04, -0.10), "elbow": (0.2, -1.2, -0.8)},
+        },
         "check_hands": {"abs_y_above": 0.33, "z_below": 0.52},
         # The face rig (face_rig.py), measured on this mesh at rest (model units, +X forward,
         # +Y left, +Z up; the left side, mirrored for the right): the jaw's pivot below the ear

@@ -1,0 +1,617 @@
+"""Models the outfits of the modular dwarf (male_v3) from his own body, no Tripo: whole ones, from
+the neck to the feet, each one piece (OUTFITS), and two hats. Headless:
+
+    blender -b --factory-startup -P tools/blender/make_clothes.py                 # build, render
+    blender -b --factory-startup -P tools/blender/make_clothes.py -- --finish     # also godot/models/parts/
+    godot --headless --path godot --import
+
+A garment is the skin under it, cut straight at its hems, pushed out along its normals, smoothed
+(no briefs, toes or navel showing through) and kept clear of the skin, then given a thickness and
+the body's weights, so the base's clips drive it. Boots are remeshed first, which closes the toes
+into one shape. Hats are rigid. Each material is a colour zone of the piece's sidecar (README,
+Catalogue contract), without a texture.
+"""
+
+import json
+import math
+import os
+import sys
+
+import bmesh
+import bpy
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fit_pieces as F  # noqa: E402
+
+RENDER = os.path.join(F.ROOT, "out", "clothes.png")
+AXIS = Vector((-0.03, 0, 0))  # the trunk's, at the belt
+TRUNK = ("vest",)  # see hold_on_trunk
+TRUNK_BONES = ("Hip", "Pelvis", "Waist", "Spine", "L_Clavicle", "R_Clavicle")
+HAIR_ROOM = 0.030  # hats off the skull: the hair at the back of the head stays under them
+# Zones: material -> (label, palette, colour it starts with).
+ZONES = {
+    "cloth": ("Cloth", "cloth", "#5a5f6b"),
+    "shirt": ("Shirt", "cloth", "#c8b9a0"),
+    "vest": ("Vest", "leather", "#7d5234"),
+    "belt": ("Belt", "leather", "#3a2a22"),
+    "buckle": ("Buckle", "metal", "#c9a55a"),
+    "leather": ("Leather", "leather", "#553623"),
+    "cuff": ("Cuffs", "leather", "#a8744a"),
+    "sole": ("Soles", "leather", "#3a2a22"),
+    "coat": ("Coat", "cloth", "#4a6fa8"),
+    "knit": ("Wool", "cloth", "#3f7f6e"),
+    "rib": ("Ribs", "cloth", "#c8b9a0"),
+    "pouch": ("Pouches", "leather", "#a8744a"),
+    "fur": ("Fur", "hair", "#e9e4da"),
+    "wool": ("Wool", "cloth", "#6e9d4f"),
+    "rim": ("Rim", "cloth", "#c8b9a0"),
+    "iron": ("Iron", "metal", "#9aa0a8"),
+    "band": ("Band", "metal", "#c9a55a"),
+    "horn": ("Horns", "hair", "#e9e4da"),
+}
+
+
+def material(name):
+    m = bpy.data.materials.get(name)
+    if m is None:
+        m = bpy.data.materials.new(name)
+        c = ZONES[name][2]
+        rgb = [int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        lin = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb]
+        m.use_nodes = True
+        m.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (*lin, 1)
+        m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.9
+        m.diffuse_color = (*lin, 1)
+    return m
+
+
+class Body:
+    """The body in the bind pose: its welded surface, its regions."""
+
+    def __init__(self, obj, region):
+        self.obj = obj
+        self.region = region
+        self.bvh = F.body_bvh(obj)
+
+    def skin(self, regions, cuts=()):
+        """A bmesh of the skin of `regions`, cut by the planes `cuts` ((point, normal): what is on
+        the normal's side goes)."""
+        bm = bmesh.new()
+        bm.from_mesh(self.obj.data)
+        bm.verts.ensure_lookup_table()
+        keep = bm.verts.layers.int.new("keep")
+        for v in bm.verts:
+            v[keep] = int(self.region[v.index] in regions)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if not all(v[keep] for v in f.verts)], context="FACES")
+        for point, normal in cuts:
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=point,
+                                   plane_no=normal, clear_outer=True)
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+        bm.normal_update()
+        return bm
+
+    def clear(self, bm, out, verts=None):
+        """Moves the vertices nearer the skin than `out` to it."""
+        for v in verts or bm.verts:
+            at, normal, _, _ = self.bvh.find_nearest(v.co)
+            if at is not None and (v.co - at).dot(normal) < out:
+                v.co = at + normal * out
+
+
+def largest(bm, count=1):
+    """Keeps the `count` largest connected pieces."""
+    left, pieces = set(bm.faces), []
+    while left:
+        todo, piece = [left.pop()], []
+        while todo:
+            f = todo.pop()
+            piece.append(f)
+            for e in f.edges:
+                for g in e.link_faces:
+                    if g in left:
+                        left.discard(g)
+                        todo.append(g)
+        pieces.append(piece)
+    pieces.sort(key=len)
+    bmesh.ops.delete(bm, geom=[f for p in pieces[:-count] for f in p], context="FACES")
+
+
+def garment(body, bm, out, passes=10, flat_hems=True):
+    """The skin `bm` pushed `out` metres (model units) and smoothed, clear of the skin."""
+    for v in bm.verts:
+        v.co += v.normal * out
+    for _ in range(passes):
+        bmesh.ops.smooth_vert(bm, verts=[v for v in bm.verts if not v.is_boundary], factor=0.5,
+                              use_axis_x=True, use_axis_y=True, use_axis_z=True)
+        if flat_hems:  # a hem's vertices slide along it
+            rim = {v: [e.other_vert(v) for e in v.link_edges if e.is_boundary] for v in bm.verts if v.is_boundary}
+            new = {v: v.co.lerp((n[0].co + n[1].co) / 2, 0.4) for v, n in rim.items() if len(n) == 2}
+            for v, co in new.items():
+                v.co = co
+        body.clear(bm, out)
+    bm.normal_update()
+
+
+def thicken(obj, thickness):
+    m = obj.modifiers.new("thick", "SOLIDIFY")
+    m.thickness = thickness
+    m.offset = -1.0
+    F.select_only(obj)
+    bpy.ops.object.modifier_apply(modifier=m.name)
+
+
+def finish_mesh(name, bm, paint, thickness=0.004):
+    """An object of `bm`, `paint(face centre) -> material name` per face."""
+    obj = F.new_object(name, bm)
+    thicken(obj, thickness) if thickness else None
+    slots = {}
+    for p in obj.data.polygons:
+        mat = paint(p.center)
+        if mat not in slots:
+            slots[mat] = len(obj.data.materials)
+            obj.data.materials.append(material(mat))
+        p.material_index = slots[mat]
+        p.use_smooth = True
+    return obj
+
+
+def join(name, objs):
+    F.select_only(objs[0])
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    bpy.ops.object.join()
+    objs[0].name = name
+    return objs[0]
+
+
+def solid(name, mat, make, matrix=None, smooth=True):
+    """An object of one material: `make(bm)` adds bmesh primitives."""
+    bm = bmesh.new()
+    make(bm)
+    if matrix is not None:
+        bmesh.ops.transform(bm, matrix=matrix, verts=bm.verts)
+    obj = F.new_object(name, bm)
+    obj.data.materials.append(material(mat))
+    for p in obj.data.polygons:
+        p.use_smooth = smooth
+    return obj
+
+
+def girth(body, z, sides=36, smooth=4):
+    """How far the trunk's skin is from its axis at height `z`, all round, the hollows filled."""
+    out = []
+    for i in range(sides):
+        d = Vector((math.cos(math.tau * i / sides), math.sin(math.tau * i / sides), 0))
+        hit = body.bvh.ray_cast(AXIS + d * 0.235 + Vector((0, 0, z)), -d)[0]
+        out.append((hit - AXIS - Vector((0, 0, z))).length if hit else 0.0)
+    for _ in range(smooth):
+        out = [max(r, (out[i - 1] + out[(i + 1) % sides]) / 2) for i, r in enumerate(out)]
+    return out
+
+
+def band(body, low, high, out, mat, name, thick=0.006):
+    """A belt: an even ring round the trunk between two heights."""
+    bm = bmesh.new()
+    far = [max(r) for r in zip(*(girth(body, low + (high - low) * k / 3) for k in range(4)))]
+    n = len(far)
+    rows = [[bm.verts.new(AXIS + Vector((math.cos(math.tau * i / n), math.sin(math.tau * i / n), 0)) * (far[i] + o)
+                          + Vector((0, 0, z))) for i in range(n)]
+            for z, o in ((low, out - thick), (low, out), (high, out), (high, out - thick))]
+    for a, b in zip(rows, rows[1:]):
+        for i in range(n):
+            bm.faces.new((a[i], a[(i + 1) % n], b[(i + 1) % n], b[i]))
+    obj = finish_mesh(name, bm, lambda c: mat, 0.0)
+    for p in obj.data.polygons:
+        p.use_smooth = abs(p.normal.z) < 0.5
+    return obj
+
+
+def buckle(body, z, out):
+    front = body.bvh.ray_cast(Vector((1, 0, z)), Vector((-1, 0, 0)))[0].x + out
+    return solid("buckle", "buckle", lambda bm: bmesh.ops.create_cube(bm, size=1),
+                 Matrix.Translation((front, 0, z)) @ Matrix.Diagonal((0.014, 0.062, 0.05, 1)), smooth=False)
+
+
+# --- The pieces -------------------------------------------------------------------------------------
+
+
+def trousers(body):
+    bm = body.skin(("hips", "thighs", "shins", "torso"), [((0, 0, 0.345), (0, 0, 1)), ((0, 0, 0.078), (0, 0, -1))])
+    largest(bm)
+    garment(body, bm, 0.006, passes=14)
+    return finish_mesh("trousers", bm, lambda c: "cloth")
+
+
+def belt(body):
+    """Over the shirt, at the trousers' waist."""
+    return join("belt", [band(body, 0.318, 0.350, 0.018, "belt", "belt"), buckle(body, 0.334, 0.020)])
+
+
+def tool_belt(body):
+    """A belt with a pouch on each hip and a third behind."""
+    parts = [belt(body)]
+    for deg, size in ((62, (0.040, 0.066, 0.070)), (-62, (0.040, 0.066, 0.070)), (160, (0.036, 0.080, 0.058))):
+        a = math.radians(deg)
+        far = girth(body, 0.32)[round(deg / 10) % 36]
+        d = Vector((math.cos(a), math.sin(a), 0))
+        for mat, dz, grow in (("pouch", -0.020, 1.0), ("belt", 0.016, 1.12)):
+            cut = (size[0] * grow, size[1] * grow, size[2] if mat == "pouch" else 0.026)
+            o = box("pouch", mat, (0, 0, 0), cut, 0.010)
+            o.data.transform(Matrix.Translation(AXIS + d * (far + 0.032) + Vector((0, 0, 0.318 + dz))) @ Matrix.Rotation(a, 4, "Z"))
+            parts.append(o)
+    return join("tool_belt", parts)
+
+
+def foot(body, top, out, voxel, passes):
+    """The foot in one shape, its toes closed, cut at `top`: a bmesh, `out` off the skin."""
+    bm = body.skin(("feet", "shins"), [((0, 0, top + 0.001), (0, 0, 1))])
+    for v in bm.verts:
+        v.co += v.normal * out * 2
+    bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
+    obj = F.new_object("foot", bm)
+    F.select_only(obj)
+    m = obj.modifiers.new("remesh", "REMESH")
+    m.mode, m.voxel_size = "VOXEL", voxel
+    bpy.ops.object.modifier_apply(modifier=m.name)
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bpy.data.objects.remove(obj)
+    for _ in range(passes):
+        bmesh.ops.smooth_vert(bm, verts=bm.verts, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+        body.clear(bm, out, [v for v in bm.verts if v.co.z > 0.01])
+    bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, top),
+                           plane_no=(0, 0, 1), clear_outer=True)
+    return bm
+
+
+def shod(body, name, top, cuff):
+    """Boots or shoes up to `top`: a sole that stands out, a cuff above `cuff`."""
+    bm = foot(body, top, 0.008, 0.013, 16)
+    for z in (0.018, cuff):
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, z), plane_no=(0, 0, 1))
+    bm.normal_update()
+    for v in bm.verts:
+        flat = Vector((v.normal.x, v.normal.y, 0))
+        if v.co.z > cuff - 0.001:  # turned down
+            v.co += flat.normalized() * 0.007 if flat.length > 0.1 else Vector()
+        elif v.co.z < 0.0185:  # flat underneath
+            v.co += flat * 0.004
+            v.co.z = max(v.co.z, 0.0)
+    return finish_mesh(name, bm, lambda c: "sole" if c.z < 0.018 else "cuff" if c.z > cuff else "leather", 0.0)
+
+
+def boots(body):
+    return shod(body, "boots", 0.134, 0.108)
+
+
+def shoes(body):
+    return shod(body, "shoes", 0.086, 0.074)
+
+
+def gloves(body):
+    halves = []
+    for side in (1, -1):
+        bm = body.skin(("hands", "forearms"), [((0, side * 0.335, 0), (0, -side, 0))])
+        largest(bm)
+        garment(body, bm, 0.005, passes=3)
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, side * 0.362, 0),
+                               plane_no=(0, 1, 0))
+        bm.normal_update()
+        for v in bm.verts:
+            near = (0.362 - abs(v.co.y)) / 0.027
+            if near > 0:  # the cuff flares
+                v.co += Vector((v.normal.x, 0, v.normal.z)) * 0.012 * min(near, 1.0)
+        halves.append(finish_mesh("glove", bm, lambda c: "cuff" if abs(c.y) < 0.362 else "leather", 0.003))
+    return join("gloves", halves)
+
+
+def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, seams=()):
+    bm = body.skin(("torso", "upper_arms", "forearms", "hips", "thighs"), [
+        ((0, 0, hem), (0, 0, -1)), ((0, 0, 0.672), (0, 0, 1)), ((0, wrist, 0), (0, 1, 0)), ((0, -wrist, 0), (0, -1, 0))])
+    largest(bm)
+    garment(body, bm, out, passes=passes)
+    for point, normal in seams:  # where the paint changes
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=point, plane_no=normal)
+    return finish_mesh(name, bm, paint or (lambda c: mat))
+
+
+def shirt(body):
+    return shirt_mesh(body, 0.007, "shirt", 0.328, "shirt")
+
+
+def tshirt(body):
+    return shirt_mesh(body, 0.007, "shirt", 0.328, "tshirt", wrist=0.225)
+
+
+def braces(body):
+    """Two bands over the shoulders, from the belt in front to the belt behind."""
+    out = []
+    for y in (0.075, -0.075):
+        bm = body.skin(("torso", "hips"), [((0, 0, 0.335), (0, 0, -1)), ((0, y + 0.014, 0), (0, 1, 0)),
+                                           ((0, y - 0.014, 0), (0, -1, 0))])
+        garment(body, bm, 0.015, passes=5)
+        out.append(finish_mesh("braces", bm, lambda c: "belt", 0.004))
+    return join("braces", out)
+
+
+def vest(body):
+    """Open down the front, wider at the neck; its hem over the belt."""
+    bm = body.skin(("torso", "hips"), [((0, 0, 0.352), (0, 0, -1)), ((0, 0, 0.655), (0, 0, 1))])
+    largest(bm)
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.calc_center_median().x > 0
+                               and abs(f.calc_center_median().y) < 0.02 + 0.16 * max(f.calc_center_median().z - 0.36, 0)],
+                     context="FACES")
+    garment(body, bm, 0.020, passes=8)
+    return finish_mesh("vest", bm, lambda c: "vest", 0.005)
+
+
+def torus(name, mat, centre, rx, ry, thick, dip=0.0, lumps=0.0):
+    """A thick ring round the neck, `dip` lower in front."""
+    bm = bmesh.new()
+    n, m = 28, 8
+    pts = []
+    for i in range(n):
+        a = math.tau * i / n
+        d = Vector((math.cos(a), math.sin(a), 0))
+        mid = Vector(centre) + Vector((d.x * rx, d.y * ry, -dip * max(d.x, 0)))
+        r = thick * (1.0 + lumps * math.sin(i * 2.4))
+        pts.append([bm.verts.new(mid + (d * math.cos(math.tau * j / m) + Vector((0, 0, 1)) * math.sin(math.tau * j / m)) * r)
+                    for j in range(m)])
+    for i in range(n):
+        for j in range(m):
+            bm.faces.new((pts[i][j], pts[(i + 1) % n][j], pts[(i + 1) % n][(j + 1) % m], pts[i][(j + 1) % m]))
+    return finish_mesh(name, bm, lambda c: mat, 0.0)
+
+
+def jumper(body):
+    """A thick knit, ribbed at the hem, the cuffs and the rolled neck."""
+    knit = shirt_mesh(body, 0.015, "knit", 0.292, "jumper", wrist=0.345, passes=14,
+                      seams=(((0, 0, 0.325), (0, 0, 1)), ((0, 0.318, 0), (0, 1, 0)), ((0, -0.318, 0), (0, 1, 0))),
+                      paint=lambda c: "rib" if c.z < 0.325 and abs(c.y) < 0.2 or abs(c.y) > 0.318 else "knit")
+    return join("jumper", [knit, torus("neck", "rib", (-0.070, 0, 0.662), 0.118, 0.130, 0.026, dip=0.040)])
+
+
+def coat(body):
+    """Down to mid-thigh, its skirt hung straight from the belt so the legs move under it."""
+    base = shirt_mesh(body, 0.012, "coat", 0.31, "coat", wrist=0.35)
+    skirt = bmesh.new()
+    rings, sides = 5, 40
+    c = AXIS
+    layers = []
+    for k in range(rings):
+        t = k / (rings - 1)
+        z = 0.335 - t * 0.155
+        ring = []
+        for i in range(sides + 1):
+            a = math.radians(14) + (math.tau - math.radians(28)) * i / sides  # open in front
+            d = Vector((math.cos(a), math.sin(a), 0))
+            far = 0.0
+            for zz in (0.335, 0.30, 0.27, 0.24, 0.21, 0.185):
+                if zz >= z - 0.01:
+                    hit = body.bvh.ray_cast(c + d * 0.235 + Vector((0, 0, zz)), -d)[0]
+                    far = max(far, (hit - c - Vector((0, 0, zz))).length if hit else 0.0)
+            ring.append(skirt.verts.new(c + d * (far + 0.014 + 0.016 * t) + Vector((0, 0, z))))
+        layers.append(ring)
+    for a, b in zip(layers, layers[1:]):
+        for i in range(sides):
+            skirt.faces.new((a[i], b[i], b[i + 1], a[i + 1]))
+    skirt.normal_update()
+    tail = finish_mesh("skirt", skirt, lambda p: "fur" if p.z < 0.205 else "coat", 0.005)
+    fur = torus("collar", "fur", (-0.075, 0, 0.662), 0.135, 0.150, 0.040, dip=0.045, lumps=0.10)
+    return join("coat", [base, tail, fur, band(body, 0.322, 0.360, 0.024, "belt", "belt"),
+                         buckle(body, 0.341, 0.026)])
+
+
+def skull(body, low, out, passes=12):
+    """The top of the head above `low`, bald, pushed out."""
+    bm = body.skin(("head",), [((0, 0, low), (0, 0, -1))])
+    largest(bm)
+    garment(body, bm, out, passes=passes)
+    return bm
+
+
+def cap(body):
+    bm = skull(body, 0.852, HAIR_ROOM)
+    top = max(v.co.z for v in bm.verts)
+    for v in bm.verts:  # drawn up and back into a soft point
+        t = max((v.co.z - 0.90) / (top - 0.90), 0.0)
+        v.co.z += 0.075 * t * t
+        v.co.x -= 0.035 * t * t
+    wool = finish_mesh("cap", bm, lambda c: "wool", 0.005)
+    rim = finish_mesh("rim", ring(body, 0.850, 0.886, HAIR_ROOM + 0.008), lambda c: "rim", 0.008)
+    tip = max((v.co for v in wool.data.vertices), key=lambda c: c.z).copy()
+    ball = solid("pompom", "rim", lambda bm: bmesh.ops.create_icosphere(bm, subdivisions=2, radius=0.03),
+                 Matrix.Translation(tip + Vector((0, 0, 0.012))))
+    return join("knit_cap", [wool, rim, ball])
+
+
+def ring(body, low, high, out):
+    bm = body.skin(("head",), [((0, 0, low), (0, 0, -1)), ((0, 0, high), (0, 0, 1))])
+    largest(bm)
+    garment(body, bm, out, passes=6)
+    return bm
+
+
+def horned(body):
+    shell = finish_mesh("shell", skull(body, 0.854, HAIR_ROOM), lambda c: "iron", 0.005)
+    parts = [shell, finish_mesh("band", ring(body, 0.851, 0.876, HAIR_ROOM + 0.006), lambda c: "band", 0.006)]
+    # A ridge over the top, front to back.
+    crest = bmesh.new()
+    prev = None
+    for k in range(17):
+        a = math.radians(-78 + 156 * k / 16)
+        d = Vector((math.sin(a), 0, math.cos(a)))
+        o = Vector((-0.02, 0, 0.84))
+        hit = body.bvh.ray_cast(o + d * 0.4, -d)[0]
+        at = hit + d * (HAIR_ROOM + 0.010)
+        row = [crest.verts.new(at + Vector((0, s * 0.013, 0)) - d * (0.0 if s in (-0.6, 0.6) else 0.012)) for s in (-1, -0.6, 0.6, 1)]
+        if prev:
+            for i in range(3):
+                crest.faces.new((prev[i], prev[i + 1], row[i + 1], row[i]))
+        prev = row
+    parts.append(finish_mesh("crest", crest, lambda c: "band", 0.0))
+    for side in (1, -1):
+        bm = bmesh.new()
+        rows, n = 9, 9
+        last = None
+        for k in range(rows):
+            t = k / (rows - 1)
+            a = math.radians(100) * t
+            mid = Vector((-0.03 + 0.02 * t, side * (0.132 + 0.085 * math.sin(a)), 0.892 + 0.095 * (1 - math.cos(a))))
+            along = Vector((0, side * math.cos(a), math.sin(a)))
+            up = Vector((0, -side * math.sin(a), math.cos(a)))
+            r = 0.029 * (1 - t) ** 0.7 + 0.002
+            row = [bm.verts.new(mid + (Vector((1, 0, 0)) * math.cos(math.tau * i / n) + up * math.sin(math.tau * i / n)) * r)
+                   for i in range(n)]
+            if last:
+                for i in range(n):
+                    bm.faces.new((last[i], last[(i + 1) % n], row[(i + 1) % n], row[i]))
+            last = row
+        bm.faces.new(last)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        parts.append(finish_mesh("horn", bm, lambda c: "horn", 0.0))
+    return join("horned_helm", parts)
+
+
+def box(name, mat, at, size, bevel):
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1)
+    bmesh.ops.transform(bm, matrix=Matrix.Diagonal((*size, 1)), verts=bm.verts)
+    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=bevel, segments=3, profile=0.6, affect="EDGES")
+    bmesh.ops.translate(bm, vec=at, verts=bm.verts)
+    o = F.new_object(name, bm)
+    o.data.materials.append(material(mat))
+    for p in o.data.polygons:
+        p.use_smooth = True
+    return o
+
+
+# An outfit is one piece from the neck to the feet: id -> (name, its parts, the skin under it).
+OUTFITS = {
+    "miner": ("Miner's outfit", (trousers, boots, gloves, shirt, vest, belt),
+              ["torso", "upper_arms", "hands", "hips", "thighs", "shins", "feet"]),
+    "craftsman": ("Craftsman's outfit", (trousers, boots, tshirt, braces, tool_belt),
+                  ["torso", "hips", "thighs", "shins", "feet"]),
+    "winter": ("Fur-lined coat", (trousers, boots, gloves, coat),
+               ["torso", "upper_arms", "hands", "hips", "thighs", "shins", "feet"]),
+    "homespun": ("Thick jumper", (trousers, shoes, jumper), ["torso", "upper_arms", "hips", "thighs", "shins", "feet"]),
+}
+# The slots an outfit takes the place of.
+WHOLE = ["top", "bottom", "footwear", "gloves"]
+HATS = {"knit_cap": ("Knitted cap", cap), "horned_helm": ("Horned helmet", horned)}
+# Parts whose hem, belt and skirt sway together (fit_pieces.skin_to's blend).
+SWAY = (shirt, tshirt, jumper, coat, belt, tool_belt, vest, braces)
+
+
+def outfit(body, obj, arm, parts):
+    """The parts, each with the body's weights, as one mesh."""
+    made = []
+    for make in parts:
+        o = make(body)
+        F.skin_to(o, obj, arm, smooth_below=0.40 if make in SWAY else None)
+        hold_on_trunk(o)
+        made.append(o)
+    return join("outfit", made)
+
+
+def hold_on_trunk(obj):
+    """The TRUNK materials follow the trunk's bones alone: a raised arm does not tear a vest's
+    armhole."""
+    if not any(m.name in TRUNK for m in obj.data.materials):
+        return
+    trunk = {g.index for g in obj.vertex_groups if g.name.startswith(TRUNK_BONES)}
+    low = next(g for name in TRUNK_BONES for g in obj.vertex_groups if g.name.startswith(name))
+    held = {i for p in obj.data.polygons if obj.data.materials[p.material_index].name in TRUNK for i in p.vertices}
+    for i in held:
+        weights = [(e.group, e.weight) for e in obj.data.vertices[i].groups]
+        kept = sum(w for g, w in weights if g in trunk)
+        for g, w in weights:
+            if g not in trunk:
+                obj.vertex_groups[g].remove([i])
+            elif kept > 0:
+                obj.vertex_groups[g].add([i], w / kept, "REPLACE")
+        if kept <= 0:
+            low.add([i], 1.0, "REPLACE")
+
+
+def render(objs, body, path):
+    """The pieces on the body, three ways: a working dwarf, a cold one, the parts alone."""
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.display.shading.light = "STUDIO"
+    scene.display.shading.color_type = "MATERIAL"
+    scene.display.shading.show_cavity = True
+    scene.view_settings.exposure = 1.2
+    scene.display.shading.show_specular_highlight = False
+    scene.render.resolution_x, scene.render.resolution_y = 2200, 860
+    skin = bpy.data.materials.new("skin")
+    skin.diffuse_color = (0.55, 0.28, 0.18, 1)
+    body.data.materials.clear()
+    body.data.materials.append(skin)
+    sets = [("miner", "horned_helm"), ("craftsman",), ("winter", "knit_cap"), ("homespun",), ()]
+    for o in list(objs.values()) + [body]:
+        o.hide_render = True
+    for k, worn in enumerate(sets * 2):
+        for o in [body] + [objs[i] for i in worn]:
+            c = o.copy()
+            c.modifiers.clear()
+            c.parent = None
+            c.hide_render = False
+            c.matrix_world = Matrix.Translation(((k % 5) * 1.15, 0, 1.1 * (k < 5))) @ Matrix.Rotation(
+                math.radians(-65 if k < 5 else 120), 4, "Z")
+            bpy.context.scene.collection.objects.link(c)
+    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+    cam.data.type, cam.data.ortho_scale = "ORTHO", 6.0
+    scene.collection.objects.link(cam)
+    cam.location, cam.rotation_euler = (2.3, -8, 2.0), (math.radians(83), 0, 0)
+    scene.camera = cam
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    scene.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+
+
+def sidecar(obj, slot, id_, name, fields, args):
+    mats = list(dict.fromkeys(m.name for m in obj.data.materials))
+    F.log(f"{id_}: {sum(len(p.vertices) - 2 for p in obj.data.polygons)} triangles, {', '.join(mats)}")
+    if "--finish" in args:
+        F.write_sidecar(f"{slot}/{id_}.json", {
+            "name": name, "slot": slot, **fields,
+            "colours": [{"id": m, "label": ZONES[m][0], "material": m, "palette": ZONES[m][1], "default": ZONES[m][2]}
+                        for m in mats]})
+
+
+def main():
+    args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    arm, obj, region = F.load_base()
+    body = Body(obj, region)
+    scale = json.load(open(F.CLIPS_JSON))["height_m"] / F.model_height(obj)
+    made = {}
+    for id_, (name, parts, covers) in OUTFITS.items():
+        o = made[id_] = outfit(body, obj, arm, parts)
+        o.name = o.data.name = id_
+        fields = {"mode": "skinned", "bases": ["male_v3"], "covers": covers, "conflicts": WHOLE}
+        if "--finish" in args:
+            F.export_glb([arm, o], os.path.join(F.PARTS, "outfit", id_ + ".glb"), skins=True)
+        sidecar(o, "outfit", id_, name, fields, args)
+    for id_, (name, make) in HATS.items():
+        o = made[id_] = make(body)
+        o.name = o.data.name = id_
+        if "--finish" in args:
+            c = o.copy()
+            c.data = o.data.copy()
+            bpy.context.scene.collection.objects.link(c)
+            joint = arm.data.bones["Head"].head_local
+            c.data.transform(Matrix.Rotation(-math.pi / 2, 4, "Z") @ Matrix.Scale(scale, 4) @ Matrix.Translation(-joint))
+            F.export_glb([c], os.path.join(F.PARTS, "headwear", id_ + ".glb"), skins=False)
+            bpy.data.objects.remove(c)
+        sidecar(o, "headwear", id_, name, {"mode": "rigid", "bone": "Head", "bases": ["male_v3"],
+                                           "covers": ["hair_top", "hair_sides"]}, args)
+    render(made, obj, RENDER)
+
+
+if __name__ == "__main__":
+    main()

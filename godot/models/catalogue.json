@@ -11,6 +11,7 @@
     {"id": "beard", "label": "Beard", "section": "identity"},
     {"id": "moustache", "label": "Moustache", "section": "identity"},
     {"id": "eyebrows", "label": "Eyebrows", "section": "identity"},
+    {"id": "outfit", "label": "Outfit", "section": "equipment"},
     {"id": "headwear", "label": "Headwear", "section": "equipment"},
     {"id": "top", "label": "Top", "section": "equipment"},
     {"id": "bottom", "label": "Bottom", "section": "equipment"},

@@ -595,7 +595,7 @@ def check_ladder(arm, mesh, actions):
     and foot still in the world over its planted span while he rises `loop_rise_m` a loop, puts
     each planted foot's sole on a rung's top, and keeps the body out of the ladder and its wall:
     per frame, the body vertices more than 1 cm inside a rail, a rung or the wall (printed;
-    a failure above MAX_IN_LADDER)."""
+    a failure above MAX_IN_LADDER). A hand with fingers wraps its rail: not counted there."""
     clips = json.load(open(CLIPS_JSON))
     info, action = clips.get("ladder"), actions.get("ladder")
     if not BASE["ladder"]:
@@ -623,6 +623,11 @@ def check_ladder(arm, mesh, actions):
     bpy.context.scene.frame_set(round(actions["idle"].frame_range[0]))
     sole = {s: (arm.matrix_world @ arm.pose.bones[s + "_Foot"].head).z for s in "LR"}  # ankle over the sole
     set_action(arm, action)
+    # On a base with fingers: the vertices of its hands, which close round the rails.
+    names = {g.index: g.name for g in mesh.vertex_groups}
+    finger = tuple(p + q for p in ("L_", "R_") for q in ("Hand", "Index", "Mid", "Ring", "Pinky", "Thumb"))
+    hands = {v.index for v in mesh.data.vertices if BASE["finger_curl"] and v.groups
+             and names[max(v.groups, key=lambda e: e.weight).group].startswith(finger)}
     track, heads, inside, where = [], [], [], {}
     for f in range(f0, f1 + 1):
         bpy.context.scene.frame_set(f)
@@ -641,6 +646,8 @@ def check_ladder(arm, mesh, actions):
         for v in ev.data.vertices:
             p = mesh.matrix_world @ v.co
             for kind, lo, hi in boxes:
+                if kind == "rail" and v.index in hands:
+                    continue  # fingers wrap it
                 if all(lo[i] + 0.01 < p[i] < hi[i] - 0.01 for i in range(3)):
                     count += 1
                     where[kind] = where.get(kind, 0) + 1
