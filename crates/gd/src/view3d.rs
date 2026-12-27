@@ -87,6 +87,12 @@ void fragment() {
 		albedo *= face.y < 0.9 ? slope : vec3(1.0);
 		albedo *= 1.0 + rise * clamp(world_pos.y - middle, -rise_reach.x, rise_reach.y);
 	}
+	vec3 width = fwidth(world_pos);
+	if (COLOR.a > 0.75 && UV.y < 1.5) {  // no grass, no ladder
+		vec3 normal = normalize(face);
+		albedo *= matter(world_pos, width, COLOR.b > COLOR.r, normal);
+		NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
+	}
 	if (face.y > 0.9) {
 		albedo *= 1.0 - grid * (1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0));
 	}
@@ -169,7 +175,8 @@ bool in_sight(vec2 from, vec2 to) {
 	return true;
 }
 
-float lamplight(vec3 at, vec3 normal) {
+// `face`: the way the wall faces, `normal`: its facet.
+float lamplight(vec3 at, vec3 face_way, vec3 normal) {
 	float sum = 0.0;
 	for (int i = 0; i < lamp_count; i++) {
 		vec3 to = lamps[i].xyz - at;
@@ -181,7 +188,7 @@ float lamplight(vec3 at, vec3 normal) {
 		float ahead = dot(-to.xz, beams[i]) / max(length(to.xz), 0.6);
 		float shine = lamps[i].w * near * near * (0.3 + 0.7 * max(dot(normal, to) / max(far, 1e-3), 0.0))
 				* mix(lamp_behind, 1.0, smoothstep(-0.1, 0.8, ahead));
-		if (shine > 0.004 && in_sight(at.xz + normal.xz * 0.02, lamps[i].xz)) {
+		if (shine > 0.004 && in_sight(at.xz + face_way.xz * 0.02, lamps[i].xz)) {
 			sum += shine;
 		}
 	}
@@ -241,6 +248,12 @@ void fragment() {
 	if (floor_top > 0.5) {
 		albedo *= 1.0 - tile_lines(turf ? meadow_grid : grid, world_pos.xz) * (1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0));
 	}
+	vec3 normal = normalize(face);
+	vec3 width = fwidth(world_pos);
+	if (!turf && UV.y < 1.5) {  // no ladder
+		albedo *= matter(vec3(world_pos.x, tall, world_pos.z), width, COLOR.b > COLOR.r, normal);
+		NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
+	}
 	float keep = 1.0;
 	float depth = clamp(level - world_pos.y, 0.0, 3.0);
 	// Upright, the side of a block shows from the column before it; else its own.
@@ -253,7 +266,7 @@ void fragment() {
 		covered = world_pos.y < roof.r - 0.01;
 	}
 	if (covered && lamp_count > 0) {
-		EMISSION = albedo * lamp_color * lamplight(world_pos, normalize(face));
+		EMISSION = albedo * lamp_color * lamplight(world_pos, normalize(face), normal);
 	}
 	if (depth > 0.0) {
 		vec3 kept = open ? open_steps : steps;
@@ -302,6 +315,101 @@ float drift(vec2 at) {
 vec3 ground_tint(vec2 at) {
 	float warm = 0.65 * drift(at / patches.x) + 0.35 * drift(at / patches.y + 40.0);
 	return mix(tint_cool, tint_warm, smoothstep(0.25, 0.75, warm));
+}
+
+// The matter of the ground (`matter`), 0 to 1 (`TerrierView::set_matter`).
+uniform float relief = 1.0;
+
+vec3 toss(ivec3 p) {
+	uvec3 h = uvec3(p) * uvec3(0x9e3779b1u, 0x85ebca77u, 0xc2b2ae3du);
+	uint k = h.x ^ h.y ^ h.z;
+	k = (k ^ (k >> 15u)) * 0x2c1b3c6du;
+	k = (k ^ (k >> 12u)) * 0x297a2d39u;
+	k ^= k >> 15u;
+	return vec3(uvec3(k & 1023u, (k >> 10u) & 1023u, (k >> 20u) & 1023u)) / 1023.0;
+}
+
+// The irregular stone `at` lies in, of those one to a cell: its own toss, and how far its edge is (`gap`,
+// in cells) and its middle (`off`).
+vec3 stone(vec2 at, int side, out float gap, out vec2 off) {
+	ivec2 cell = ivec2(floor(at));
+	vec2 in_cell = fract(at);
+	float first = 9.0;
+	float second = 9.0;
+	vec3 own = vec3(0.5);
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec3 t = toss(ivec3(cell + ivec2(x, y), side));
+			vec2 to = vec2(float(x), float(y)) + 0.12 + 0.76 * t.xy - in_cell;
+			float d = dot(to, to);
+			if (d < first) {
+				second = first;
+				first = d;
+				own = t.yzx;
+				off = to;
+			} else {
+				second = min(second, d);
+			}
+		}
+	}
+	gap = sqrt(second) - sqrt(first);
+	return own;
+}
+
+// What rock and earth are made of, by where a face is (`p`), in facets as the trees and the stones: rock
+// lies in beds of blocks with cracks between them, earth in layers with pebbles; on the floors much
+// fainter, as things lie there. Gives the colour's gain and turns `normal`. `width`: a pixel's, in blocks; from
+// afar there is none, it would be a grain.
+vec3 matter(vec3 p, vec3 width, bool rock, inout vec3 normal) {
+	float pixel = max(max(width.x, width.y), width.z);
+	float much = relief * (1.0 - smoothstep(0.02, 0.07, pixel));
+	if (much <= 0.0) {
+		return vec3(1.0);
+	}
+	bool wall = abs(normal.y) < 0.5;
+	bool along_x = abs(normal.x) < 0.5;
+	vec3 u = wall && !along_x ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+	vec3 v = wall ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+	vec2 at = vec2(dot(p, u), dot(p, v));
+	// Each plane has its own stones, no two walls alike.
+	int side = int(floor(dot(p, abs(normal)) + 0.5)) * 2 + (along_x ? 1 : 0);
+	float strength = wall ? 1.0 : 0.4;
+	float wave = drift(at * vec2(0.9, 0.5) + float(side) * 3.7) - 0.5;
+	vec3 gain = vec3(1.0);
+	vec2 tilt = vec2(0.0);
+	float gap;
+	vec2 off;
+	if (rock) {
+		vec2 size = wall ? vec2(0.75, 1.55) : vec2(1.05);
+		vec3 own = stone((at + vec2(0.0, wall ? 0.5 * wave : 0.0)) * size, side, gap, off);
+		float edge = max(0.045, 1.5 * pixel * size.y);
+		// The cracks come and go, or the rock was a mason's wall.
+		float crack = (1.0 - smoothstep(0.2 * edge, edge, gap)) * smoothstep(0.25, 0.6, drift(at * 1.3 + float(side) * 5.1));
+		tilt = (own.xy - 0.5) * 0.34;
+		gain *= 1.0 + strength * ((own.z - 0.5) * 0.17 - 0.40 * crack);
+		gain *= mix(vec3(1.0), vec3(1.05, 1.0, 0.94), strength * (own.x - 0.5) * 1.2);
+		if (wall) {  // the beds: broad bands, a little up and down
+			float bed = at.y * 0.8 + 0.7 * wave;
+			float tone = mix(toss(ivec3(int(floor(bed)), 3, 5)).x, toss(ivec3(int(floor(bed)) + 1, 3, 5)).x,
+					smoothstep(0.8, 1.0, fract(bed)));
+			gain *= 1.0 + 0.20 * (tone - 0.5);
+		}
+	} else {
+		if (wall) {  // the layers, uneven, one running into the next
+			float bed = at.y * 2.6 + 2.6 * wave;
+			float tone = mix(toss(ivec3(int(floor(bed)), 7, 3)).x, toss(ivec3(int(floor(bed)) + 1, 7, 3)).x,
+					smoothstep(0.35, 1.0, fract(bed)));
+			gain *= 1.0 + 0.30 * (tone - 0.5);
+		}
+		gain *= 1.0 + 0.16 * (drift(at * 3.1 + 9.0) - 0.5);
+		vec3 own = stone(at * 2.9, side + 512, gap, off);
+		float round_ = 0.12 + 0.20 * own.y * own.y;
+		float pebble = own.x > 0.6 ? 1.0 - smoothstep(round_ - max(0.05, 2.9 * pixel), round_, length(off * vec2(0.8, 1.15))) : 0.0;
+		gain *= mix(vec3(1.0), vec3(0.95, 1.6, 2.7) * (0.75 + 0.45 * own.z), pebble * (wall ? 0.75 : 0.5));
+		tilt = -off * 2.2 * pebble;
+	}
+	normal = normalize(normal + much * strength * (u * tilt.x + v * tilt.y));
+	return mix(vec3(1.0), gain, much);
 }
 
 float tile_lines(float lines, vec2 at) {
@@ -657,6 +765,14 @@ impl TerrierView {
             .set_shader_parameter("gloom", &Vector3::from_array(gloom).to_variant());
         if !on {
             self.set_lamps(PackedVector4Array::new(), PackedVector2Array::new());
+        }
+    }
+
+    /// How much the matter of rock and earth shows (`SHARED`'s `matter`), 0 to 1, for the shots.
+    #[func]
+    fn set_matter(&mut self, share: f32) {
+        for material in [&mut self.whole_material, &mut self.cut_material] {
+            material.set_shader_parameter("relief", &share.to_variant());
         }
     }
 

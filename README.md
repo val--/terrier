@@ -515,6 +515,13 @@ follows the dwarf; changing it by hand turns follow off.
   the chunk meshes, `TerrierView.set_ghost`), over the caps, which stay; underground, none. It casts
   and receives no shadow and is not picked; a dwarf or an order it hides shows on it as its
   see-through silhouette. It costs a second terrain pass (`shots/outdoor.gd`, `--outdoor-only`).
+- Matter of rock and earth (`view3d.rs` `matter`, in both ground shaders, so outdoors too): no texture, drawn
+  from the place in the world: rock in broad beds of large facets, with cracks that come and go (whole, they made
+  a mason's wall); earth in uneven layers with grey pebbles (brown ones on straight layers read as knotted
+  planks). At 0.4 of it on the floors, where things lie; none on the grass, the ladders and the caps; it fades
+  out from afar, where it would be a grain. The facets turn the normal, so the sun and the lamps play on them.
+  About 0.1 ms of GPU time at most on an RTX 4070 at 1280 x 720. Shots: `--matter-only` (`shots/matter.gd`, `84*.png`,
+  without it then with it, in no other run).
 - Lamps on the hats (F9 or `--no-lamps`; a trial, on by default): in the level cut, what is dug with ground
   over it keeps only `cut_style::GLOOM` of the day's light, and the hard hat's lamp of each dwarf awake
   there, on the shown level, lights the floors and walls ahead of him (`main.gd` `_shine`, `DwarfView.lamp`).
