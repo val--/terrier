@@ -1159,7 +1159,8 @@ func set_lamplight(on: bool) -> void:
 			view.lamp(false, INF)
 
 
-## The lamps of the dwarves on the shown level light what is dug there (TerrierView.set_lamps), those
+## The lamps of the dwarves on the shown level light what is dug there, as its torches do
+## (TerrierView.set_lamps), those
 ## nearest the view's middle first when there are more than it takes.
 func _shine(delta: float) -> void:
 	if not lamplight:
@@ -1176,7 +1177,7 @@ func _shine(delta: float) -> void:
 	if lit.size() > most:
 		lit.sort_custom(func(a, b): return a[0] < b[0])
 		lit.resize(most)
-	world.set_lamps(PackedVector4Array(lit.map(func(l): return l[1])), PackedVector2Array(lit.map(func(l): return l[2])))
+	world.set_lamps(PackedVector4Array(lit.map(func(l): return l[1])), PackedVector2Array(lit.map(func(l): return l[2])), rig.position)
 
 
 ## With the ghost terrain on, the level cut on and outdoors (the shown level at or above the
@@ -1844,7 +1845,13 @@ func _hover_text() -> String:
 		# Seen through open air, the floor named by its level, as the HUD names levels: the level
 		# whose floor the block is (its top, for a ladder: the level it leads out onto).
 		match hover.depth:
-			0: what += " on this level" if rise != Vector3i.ZERO or ladder else " wall on this level"
+			0:
+				var finish: String = sim.wall_finish(b)  # "", "smooth" or "torch"
+				if not finish.is_empty():
+					what = "smooth " + what
+				what += " on this level" if rise != Vector3i.ZERO or ladder else " wall on this level"
+				if finish == "torch":
+					what += ", a torch on it"
 			1: what += ", its top" if ladder else " floor"  # a ladder block under an open cell is its top
 			_:
 				if ladder:

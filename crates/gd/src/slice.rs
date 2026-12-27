@@ -167,15 +167,20 @@ const DWARVES: [Rgb; 6] = [
     [255, 150, 200], // pink
 ];
 
+/// A torch on a smooth wall: its flame's yellow.
+const TORCH_FG: Rgb = [0xff, 0xd2, 0x4a];
+
 /// The block a cell shows: its material, how many levels below the shown level it is (0 a wall
 /// or a ramp on the level, 1 the floor, more a drop), whether it is a ramp, and whether it is a
-/// ladder block (`Some`, with whether the ladder goes on down under it).
+/// ladder block (`Some`, with whether the ladder goes on down under it). `smooth`: its sides are worked
+/// smooth (`Some`, with whether a torch hangs there).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ground {
     pub kind: BlockKind,
     pub depth: i32,
     pub ramp: bool,
     pub ladder: Option<bool>,
+    pub smooth: Option<bool>,
 }
 
 /// Something standing on the ground a cell shows.
@@ -316,6 +321,7 @@ pub fn glyph(cell: Cell) -> Glyph {
                 // reads as the order alone, the same on a known block as on an unknown one.
                 _ if cell.order => (' ', ORDER_FG),
                 _ if ladder_sign(ground).is_some() => (ground_char(ground), LADDER_FG),
+                _ if ground.smooth == Some(true) => (ground_char(ground), TORCH_FG),
                 _ if band => (ground_char(ground), wall_band(ground.kind).1),
                 // A floor under cover: its sign discreet.
                 _ if cell.indoor && ground.depth == 1 && !ground.ramp => {
@@ -326,7 +332,7 @@ pub fn glyph(cell: Cell) -> Glyph {
             (ch, if cell.order { ORDER_FG } else { fg })
         }
     };
-    let bold = band && ch == '#';
+    let bold = band && matches!(ch, '#' | '□' | '☼');
     Glyph { ch, fg, bg, bold }
 }
 
@@ -402,6 +408,7 @@ pub fn off_level_text(offset: i32, kind: OrderKind) -> String {
         OrderKind::RampDown(_) => "ramp down",
         OrderKind::Ladder(_) => "ladder",
         OrderKind::Fell => "felling",
+        OrderKind::Smooth => "smoothing",
     };
     let n = offset.abs();
     let levels = if n == 1 { "level" } else { "levels" };
@@ -628,14 +635,18 @@ fn ladder_sign(g: Ground) -> Option<char> {
     }
 }
 
-/// `#` a wall, `▲` a ramp on the level, `▼` a ramp one level down, `.` or `,` (grass) the floor,
+/// `#` a wall, `□` one worked smooth and `☼` one with a torch, `▲` a ramp on the level, `▼` a ramp one level down, `.` or `,` (grass) the floor,
 /// the same floor sign for ground further down (its colour says how far).
 fn ground_char(g: Ground) -> char {
     if let Some(sign) = ladder_sign(g) {
         return sign;
     }
     match (g.depth, g.ramp) {
-        (0, false) => '#',
+        (0, false) => match g.smooth {
+            None => '#',
+            Some(false) => '□',
+            Some(true) => '☼',
+        },
         (0, true) => '▲',
         (1, true) => '▼',
         (_, _) if g.kind == BlockKind::Grass => ',',
@@ -844,6 +855,7 @@ pub fn ground(world: &World, known: &Known, level: i32, x: i32, z: i32) -> Optio
         depth: level - b.y,
         ramp: world.ramp(b).is_some(),
         ladder: world.is_ladder(b).then(|| world.is_ladder(b.down())),
+        smooth: (world.is_smooth(b)).then(|| world.block(b).torch().is_some()),
     })
 }
 
@@ -1081,6 +1093,7 @@ pub fn legend(hidden: bool) -> Vec<(Glyph, &'static str)> {
             depth,
             ramp,
             ladder: None,
+            smooth: None,
         })
     };
     let cell = |ground, thing| Cell {
@@ -1093,14 +1106,22 @@ pub fn legend(hidden: bool) -> Vec<(Glyph, &'static str)> {
         depth: 0,
         ramp: false,
         ladder: Some(true),
+        smooth: None,
     });
     let indoor = |kind| Cell {
         indoor: true,
         ..cell(at(kind, 0, false), None)
     };
+    let smooth = Cell {
+        ground: at(BlockKind::Rock, 0, false).map(|g| Ground {
+            smooth: Some(false),
+            ..g
+        }),
+        ..indoor(BlockKind::Rock)
+    };
     [
-        (indoor(BlockKind::Rock), "rock wall"),
-        (indoor(BlockKind::Dirt), "dirt wall"),
+        (indoor(BlockKind::Rock), "rock wall (dirt: brown)"),
+        (smooth, "wall worked smooth (☼: a torch on it)"),
         (
             cell(at(BlockKind::Dirt, 0, false), None),
             "wall open to the sky only (a hillside's face)",
@@ -1431,6 +1452,7 @@ mod tests {
                 depth,
                 ramp,
                 ladder: None,
+                smooth: None,
             }),
             ..Cell::default()
         }
@@ -2333,7 +2355,7 @@ mod tests {
     fn the_legend_lists_each_sign_once() {
         let legend = legend(true);
         let chars: String = legend.iter().map(|(g, _)| g.ch).collect();
-        assert_eq!(chars, "###..,▲▼.↕☺♣○♧•▪=%.  ♣ ↕");
+        assert_eq!(chars, "#□#..,▲▼.↕☺♣○♧•▪=%.  ♣ ↕");
         let names = |hidden| {
             super::legend(hidden)
                 .into_iter()
@@ -2716,6 +2738,7 @@ mod tests {
                 depth,
                 ramp,
                 ladder: None,
+                smooth: None,
             })
         };
         assert_eq!(ground(&w, &known, 2, 1, 1), at(BlockKind::Rock, 0, false));

@@ -39,12 +39,16 @@ use crate::world::{Block, Pos, World};
 /// `{"Ladder": wall}`. Nothing else changed. A format 10 save's ladders had no wall (the view read
 /// one from the blocks around them each time): each gets on load the one `ladder_wall_for` gives
 /// its levels, built and ordered, on the world as the colony knows it (`wall_old_ladders`).
-pub const SAVE_FORMAT: u32 = 11;
-/// The older formats `load_json` still reads: every format 10 save is a format 11 save whose
+/// 12: smooth walls (a block shape, codes `kind + 36` and, with a
+/// torch, `kind + 4 * (10 + side)`; an order kind, `Smooth`). Nothing else
+/// changed: a format 11 save holds none, and is read as it is.
+pub const SAVE_FORMAT: u32 = 12;
+/// The older formats `load_json` still reads: every format 11 save is a format 12 save with no smooth
+/// wall; every format 10 save is a format 11 save whose
 /// ladders get their wall on load; every format 9 save, also with no ladder block; every format 8
 /// save, also with full gauges, no meal or sleep and no ration; every format 7 save, also with no
 /// tree ordered and no log.
-pub const READS_FORMATS: [u32; 4] = [7, 8, 9, 10];
+pub const READS_FORMATS: [u32; 5] = [7, 8, 9, 10, 11];
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {

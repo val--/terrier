@@ -116,7 +116,7 @@ func _time(crowd: bool) -> void:
 				kit.step(0.05)
 			if on and crowd:
 				main.lamplight = false  # his frames leave them as they are
-				main.world.set_lamps(world_lamps(), PackedVector2Array(range(count).map(func(i): return Vector2.from_angle(i * 2.4))))
+				main.world.set_lamps(world_lamps(), PackedVector2Array(range(count).map(func(i): return Vector2.from_angle(i * 2.4))), main.rig.position)
 			await kit.frames(20)
 			if on and crowd and r == 0:
 				await kit.shot("83g_hall_most_lamps")

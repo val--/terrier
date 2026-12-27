@@ -627,9 +627,9 @@ fn load_rejects_bad_saves() {
             Err(LoadError::UnsupportedFormat(v)) if v == old
         ));
     }
-    // Formats 7 (no tree to fell, no log) and 8 (no needs, no ration: the rest as in 9) are read
+    // Formats 7 (no tree to fell, no log) and 8 (no needs, no ration: the rest as in 9), and 11 (no smooth wall) are read
     // as they are.
-    for older in [7, 8] {
+    for older in [7, 8, 11] {
         json["format"] = serde_json::json!(older);
         assert_eq!(Sim::load_json(&json.to_string()).unwrap(), sim);
     }

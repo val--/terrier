@@ -18,7 +18,7 @@ use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
     HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind, Pace, Pos,
-    SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World,
+    SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World, is_wall,
     ladder_steps, ladder_stop_reason, tree_height, tree_variant,
 };
 
@@ -248,6 +248,7 @@ impl TerrierSim {
             (Tool::Dig, _) => OrderKind::Dig,
             (Tool::DigDown, _) => OrderKind::DigDown,
             (Tool::Fell, _) => OrderKind::Fell,
+            (Tool::Smooth, _) => OrderKind::Smooth,
             (Tool::RampUp, Some(d)) => OrderKind::RampUp(d),
             (Tool::RampDown, Some(d)) => OrderKind::RampDown(d),
             (Tool::Stockpile, _) => return GString::from("drag to lay out a stockpile"),
@@ -576,6 +577,7 @@ impl TerrierSim {
                     | Tool::Stockpile
                     | Tool::Fell
                     | Tool::Ladder
+                    | Tool::Smooth
                     | Tool::Cancel => "",
                 };
                 dict(&[
@@ -588,6 +590,18 @@ impl TerrierSim {
                 ])
             })
             .collect()
+    }
+
+    /// How the wall `block` is finished: "smooth" (`Shape::Smooth`), "torch" when one hangs on it too,
+    /// else "".
+    #[func]
+    fn wall_finish(&self, block: Vector3i) -> GString {
+        let block = self.sim.world().block(to_pos(block));
+        GString::from(match (block.is_smooth(), block.torch()) {
+            (true, Some(_)) => "torch",
+            (true, None) => "smooth",
+            (false, _) => "",
+        })
     }
 
     /// Every ramp block: `{block: Vector3i, rise: Vector3i}` (`rise`: the unit direction it
@@ -1144,8 +1158,9 @@ impl TerrierSim {
     /// A dig tool's order over an area and the blocks of the rectangle from `from` to `to`, on
     /// `from`'s level; for felling, the cells of the trees the map shows in the rectangle's
     /// columns at the shown level (`slice::visible_depth`: on the level or on lower ground seen
-    /// from it, whatever its height), row by row. `None`, with an error, for a tool that orders
-    /// no area.
+    /// from it, whatever its height), row by row; for smoothing, the walls of the shown level
+    /// in it not smooth yet, wherever the drag began (a drag over a room, floor and all, dresses
+    /// it). `None`, with an error, for a tool that orders no area.
     fn area(&self, from: Vector3i, to: Vector3i) -> Option<(OrderKind, Vec<Pos>)> {
         let Some(kind) = self.tool.order(Dir::PlusX).filter(|k| k.ramp().is_none()) else {
             godot_error!("{} orders no area", self.tool.name());
@@ -1165,6 +1180,14 @@ impl TerrierSim {
                 .collect();
             trees.sort_by_key(|p| (p.z, p.x));
             return Some((kind, trees));
+        }
+        if kind == OrderKind::Smooth {
+            let world = self.sim.world();
+            let walls = zs
+                .flat_map(|z| xs.clone().map(move |x| Pos::new(x, self.view_level, z)))
+                .filter(|&p| is_wall(world, p) && !world.is_smooth(p))
+                .collect();
+            return Some((kind, walls));
         }
         let targets = zs
             .flat_map(|z| xs.clone().map(move |x| Pos::new(x, from.y, z)))
@@ -1720,9 +1743,14 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
             target,
             hit,
             hits_needed,
-            ..
+            order,
         } => {
             let world = sim.world();
+            // A wall smoothed stays; by its last hit the task is gone.
+            let smoothing = match sim.tasks().iter().find(|t| t.id == order) {
+                Some(task) => task.kind == OrderKind::Smooth,
+                None => world.is_smooth(target),
+            };
             let cell = sim.dwarves()[dwarf.0 as usize].pos;
             // A tree's cell is open air: the tree is what is struck, standing or felled by this hit.
             let tree = world.object_at(target).is_some() || report.felled.contains(&target);
@@ -1749,6 +1777,7 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
                 ),
                 ("kind", kind.to_variant()),
                 ("tree", tree.to_variant()),
+                ("smoothing", smoothing.to_variant()),
                 ("color", srgb(color).to_variant()),
                 ("top_color", srgb(top_color).to_variant()),
             ])

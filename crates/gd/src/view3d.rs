@@ -95,7 +95,8 @@ void fragment() {
 	vec3 width = fwidth(world_pos);
 	if (COLOR.a > 0.75 && UV.y < 1.5) {  // no grass, no ladder
 		vec3 normal = normalize(face);
-		albedo *= matter(world_pos, width, COLOR.b > COLOR.r, normal);
+		albedo *= smoothed(UV.y) ? dressed(world_pos, width, COLOR.b > COLOR.r, normal)
+				: matter(world_pos, width, COLOR.b > COLOR.r, normal);
 		NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
 	}
 	if (face.y > 0.9 && UV.y < 2.5) {
@@ -103,7 +104,7 @@ void fragment() {
 	}
 	float gone = misty(world_pos, face, 5.0);
 	ALBEDO = albedo * (1.0 - gone);
-	EMISSION = mist * gone;
+	EMISSION = mist * gone + (flame(UV.y) ? COLOR.rgb * FLAME_SHINE : vec3(0.0));
 	SPECULAR = 0.5 * (1.0 - gone);
 	ROUGHNESS = 0.95;
 }
@@ -144,7 +145,7 @@ uniform vec3 cool = vec3(1.0);
 uniform vec3 open_steps = vec3(1.0);
 uniform vec3 open_cool = vec3(1.0);
 uniform sampler2D roofs : filter_nearest, hint_default_black;
-// The lamps on the dwarves' hats (`TerrierView::set_lamps`): where each is and how strong; the way it
+// The lamps on the dwarves' hats and the torches (`TerrierView::set_lamps`): where each is and how strong; the way it
 // points (x, z). They shine on what has ground over it, which keeps `gloom` of the day's light, and the
 // shown level's blocks (`solid`) stop them.
 uniform vec4 lamps[LAMPS];
@@ -189,7 +190,8 @@ float lamplight(vec3 at, vec3 face_way, vec3 normal) {
 			continue;
 		}
 		float near = 1.0 - far * far / (lamp_reach * lamp_reach);
-		float ahead = dot(-to.xz, beams[i]) / max(length(to.xz), 0.6);
+		// A torch has no way it points: it shines all around.
+		float ahead = dot(beams[i], beams[i]) < 0.01 ? 1.0 : dot(-to.xz, beams[i]) / max(length(to.xz), 0.6);
 		float shine = lamps[i].w * near * near * (0.3 + 0.7 * max(dot(normal, to) / max(far, 1e-3), 0.0))
 				* mix(lamp_behind, 1.0, smoothstep(-0.1, 0.8, ahead));
 		if (shine > 0.004 && in_sight(at.xz + face_way.xz * 0.02, lamps[i].xz)) {
@@ -220,7 +222,7 @@ void vertex() {
 	}
 	tall = VERTEX.y;
 	face = NORMAL;
-	if (abs(UV.x - level) < 0.5 && UV.y < 1.5) {
+	if (abs(UV.x - level) < 0.5 && (UV.y < 1.5 || (UV.y > 2.1 && UV.y < 2.5))) {  // a ladder stands whole
 		VERTEX.y = drawn(VERTEX.y);
 	}
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -255,7 +257,8 @@ void fragment() {
 	vec3 normal = normalize(face);
 	vec3 width = fwidth(world_pos);
 	if (!turf && UV.y < 1.5) {  // no ladder
-		albedo *= matter(vec3(world_pos.x, tall, world_pos.z), width, COLOR.b > COLOR.r, normal);
+		vec3 at = vec3(world_pos.x, tall, world_pos.z);
+		albedo *= smoothed(UV.y) ? dressed(at, width, COLOR.b > COLOR.r, normal) : matter(at, width, COLOR.b > COLOR.r, normal);
 		NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
 	}
 	float keep = 1.0;
@@ -292,6 +295,9 @@ void fragment() {
 	float gone = misty(world_pos, face, clamp(level, 1.0, 5.0));
 	ALBEDO = albedo * (1.0 - gone);
 	EMISSION = mix(EMISSION, mist, gone);
+	if (flame(UV.y)) {
+		EMISSION = COLOR.rgb * FLAME_SHINE * mix(1.0, keep, 0.6);
+	}
 	ROUGHNESS = 0.95;
 	SPECULAR = 0.5 * keep * (1.0 - gone);
 }
@@ -458,6 +464,68 @@ vec3 matter(vec3 p, vec3 width, bool rock, inout vec3 normal) {
 	return mix(vec3(1.0), gain, much);
 }
 
+// Which faces are a smooth wall's sides (`mesher::SMOOTH`), and which a torch's flame (`mesher::FLAME`).
+bool smoothed(float kind) {
+	return kind > 0.1 && kind < 0.4;
+}
+
+bool flame(float kind) {
+	return kind > 2.3 && kind < 2.5;
+}
+
+const float FLAME_SHINE = 1.5;
+
+// How near `x` is to a line at 0, 1, 2..: 1 on it, 0 from `half_width` off.
+float seam(float x, float half_width, float pixel) {
+	float off = abs(fract(x + 0.5) - 0.5);
+	return 1.0 - smoothstep(half_width, half_width + max(pixel, 0.004), off);
+}
+
+// A wall a dwarf worked smooth, as `matter`: rock is dressed in two even courses of blocks between a plinth and
+// a frieze, earth is plastered between timber posts, on a sill and under a beam.
+vec3 dressed(vec3 p, vec3 width, bool rock, inout vec3 normal) {
+	float pixel = max(max(width.x, width.y), width.z);
+	float much = 1.0 - smoothstep(0.04, 0.14, pixel);
+	bool along_x = abs(normal.x) < 0.5;
+	vec3 u = along_x ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+	float a = dot(p, u);
+	float h = fract(p.y);
+	int side = int(floor(dot(p, abs(normal)) + 0.5)) * 2 + (along_x ? 1 : 0);
+	vec3 gain;
+	float tilt = 0.0;  // up
+	if (rock) {
+		const float FOOT = 0.16;
+		const float HEAD = 0.86;
+		float line = max(1.0 - smoothstep(0.010, 0.010 + pixel, abs(h - FOOT)), 1.0 - smoothstep(0.010, 0.010 + pixel, abs(h - HEAD)));
+		if (h < FOOT) {
+			gain = vec3(0.90);
+			tilt = 0.25 * smoothstep(FOOT - 0.05, FOOT, h);
+		} else if (h > HEAD) {
+			gain = vec3(1.22);
+			tilt = -0.25 * (1.0 - smoothstep(HEAD, HEAD + 0.05, h));
+		} else {
+			float row = (h - FOOT) / (HEAD - FOOT) * 2.0;
+			float along = a + 0.5 * floor(row);
+			vec3 own = toss(ivec3(int(floor(along)), int(floor(p.y)) * 2 + int(floor(row)), side + 256));
+			gain = vec3(1.12 + 0.09 * (own.x - 0.5));
+			line = max(line, max(seam(along, 0.010, pixel), 1.0 - smoothstep(0.010, 0.010 + pixel, 0.35 * abs(row - 1.0))));
+		}
+		gain *= 1.0 - 0.42 * line;
+	} else {
+		const vec3 WOOD = vec3(0.70, 0.66, 0.62);
+		float post = 1.0 - smoothstep(0.065, 0.065 + pixel, 2.0 * abs(fract(0.5 * a + 0.25) - 0.5));
+		float beam = max(1.0 - smoothstep(0.10, 0.10 + pixel, h), smoothstep(0.86 - pixel, 0.86, h));
+		float wood = max(post, beam);
+		gain = vec3(1.18, 1.27, 1.38) * (1.0 + 0.07 * (drift(vec2(a, p.y) * vec2(1.7, 2.6) + float(side)) - 0.5));
+		// The plaster is a little darker against the wood.
+		float edge = max(1.0 - smoothstep(0.065, 0.12, 2.0 * abs(fract(0.5 * a + 0.25) - 0.5)), max(1.0 - smoothstep(0.10, 0.15, h), smoothstep(0.81, 0.86, h)));
+		gain *= 1.0 - 0.25 * edge;
+		gain = mix(gain, WOOD * (0.94 + 0.12 * drift(beam > post ? vec2(a * 1.5, h * 24.0) : vec2(a * 24.0, h * 1.5))), wood);
+	}
+	normal = normalize(normal + much * vec3(0.0, tilt, 0.0));
+	return mix(vec3(rock ? 1.08 : 1.12), gain, much);
+}
+
 float tile_lines(float lines, vec2 at) {
 	return lines + pointer.z * pointer_grid * (1.0 - smoothstep(pointer_reach.x, pointer_reach.y, distance(at, pointer.xy)));
 }
@@ -532,6 +600,10 @@ pub struct TerrierView {
     /// (world version, level) (`update_solid`).
     solid_map: Option<Gd<ImageTexture>>,
     solid_of: Option<(u64, i32)>,
+    /// The torches of that level: their walls and the sides they hang on.
+    torches: Vec<(Pos, Dir)>,
+    /// The lamps and the torches shine (`set_lamplight`).
+    lamplight: bool,
     whole_material: Gd<ShaderMaterial>,
     cut_material: Gd<ShaderMaterial>,
     /// The caps' material (`CAP_SHADER`), receiving no shadow. Nothing above the cut is left to
@@ -650,6 +722,8 @@ impl INode3D for TerrierView {
             mown_map: None,
             solid_map: None,
             solid_of: None,
+            torches: Vec::new(),
+            lamplight: true,
             whole_material,
             cut_material,
             cap_material,
@@ -809,11 +883,16 @@ impl TerrierView {
     /// keeps `cut_style::GLOOM` of the day's light, and `set_lamps`'s shine there.
     #[func]
     fn set_lamplight(&mut self, on: bool) {
+        self.lamplight = on;
         let gloom = if on { cut_style::GLOOM } else { [1.0; 3] };
         self.cut_material
             .set_shader_parameter("gloom", &Vector3::from_array(gloom).to_variant());
         if !on {
-            self.set_lamps(PackedVector4Array::new(), PackedVector2Array::new());
+            self.set_lamps(
+                PackedVector4Array::new(),
+                PackedVector2Array::new(),
+                Vector3::ZERO,
+            );
         }
     }
 
@@ -834,15 +913,38 @@ impl TerrierView {
     }
 
     /// The lamps lit on the shown level: where each is and its strength (0 to 1, `w`), and the way it
-    /// points (x, z). The first `cut_style::LAMPS` shine.
+    /// points (x, z). The level's torches shine after them, those nearest `focus` first, all around (no
+    /// way they point). The first `cut_style::LAMPS` of all shine.
     #[func]
-    fn set_lamps(&mut self, at: PackedVector4Array, pointing: PackedVector2Array) {
+    fn set_lamps(
+        &mut self,
+        mut at: PackedVector4Array,
+        mut pointing: PackedVector2Array,
+        focus: Vector3,
+    ) {
+        let mut torches = match self.lamplight {
+            true => self.torch_flames(),
+            false => Vec::new(),
+        };
+        let far = |t: &Vector3| (t.x - focus.x).powi(2) + (t.z - focus.z).powi(2);
+        torches.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        torches.truncate(cut_style::LAMPS.saturating_sub(at.len()));
+        for t in torches {
+            at.push(Vector4::new(t.x, t.y, t.z, cut_style::TORCH));
+            pointing.push(Vector2::ZERO);
+        }
         let count = at.len().min(pointing.len()).min(cut_style::LAMPS);
         if count > 0 {
             (self.cut_material).set_shader_parameter("lamps", &at.to_variant());
             (self.cut_material).set_shader_parameter("beams", &pointing.to_variant());
         }
         (self.cut_material).set_shader_parameter("lamp_count", &(count as i32).to_variant());
+    }
+
+    /// How many torches hang on the shown level, for the shots.
+    #[func]
+    fn torch_count(&self) -> i32 {
+        self.torches.len() as i32
     }
 
     #[func]
@@ -1248,7 +1350,8 @@ impl TerrierView {
         }
     }
 
-    /// Brings `solid` up to date: the full blocks of `level` (a ramp or a ladder lets light by).
+    /// Brings `solid` up to date: the full blocks of `level` (a ramp or a ladder lets light by), and
+    /// `torches`.
     fn update_solid(&mut self, world: &World, version: u64, level: i32) {
         let size = world.size();
         let same_size = (self.solid_map.as_ref())
@@ -1257,6 +1360,10 @@ impl TerrierView {
             return;
         }
         self.solid_of = Some((version, level));
+        self.torches = (0..size.z)
+            .flat_map(|z| (0..size.x).map(move |x| Pos::new(x, level, z)))
+            .filter_map(|p| Some((p, world.block(p).torch()?)))
+            .collect();
         let bytes: Vec<u8> = (0..size.z)
             .flat_map(|z| (0..size.x).map(move |x| Pos::new(x, level, z)))
             .map(|p| 255 * u8::from(world.in_bounds(p) && world.is_full(p)))
@@ -1271,6 +1378,22 @@ impl TerrierView {
         }
         self.cut_material
             .set_shader_parameter("solid", &self.solid_map.to_variant());
+    }
+
+    /// Where the flames of the shown level's torches are drawn, in level mode.
+    fn torch_flames(&self) -> Vec<Vector3> {
+        let Some(cut) = self.shown() else {
+            return Vec::new();
+        };
+        let [out, up] = mesher::FLAME_AT;
+        (self.torches.iter())
+            .map(|&(p, side)| {
+                let (dx, dz) = side.delta();
+                let from = |c: i32, d: i32| c as f32 + 0.5 + d as f32 * (0.5 + out);
+                let y = cut.drawn(p.y as f32 + up);
+                Vector3::new(from(p.x, dx), y, from(p.z, dz))
+            })
+            .collect()
     }
 
     /// How `level` is drawn in level mode.

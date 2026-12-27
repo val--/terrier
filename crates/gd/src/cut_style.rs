@@ -118,8 +118,10 @@ pub const GLOOM: [f32; 3] = [0.27, 0.29, 0.33];
 pub const LAMP: [f32; 3] = [1.75, 1.12, 0.52];
 pub const LAMP_REACH: f32 = 5.5;
 pub const LAMP_BEHIND: f32 = 0.35;
-/// The most lamps that shine at once (`view3d::CUT_SHADER`'s arrays).
-pub const LAMPS: usize = 24;
+/// A torch's strength, a hat's lamp's being 1: it shines all around (`TerrierView::set_lamps`).
+pub const TORCH: f32 = 0.85;
+/// The most lamps and torches that shine at once (`view3d::CUT_SHADER`'s arrays).
+pub const LAMPS: usize = 40;
 
 /// The least (linear, about 62 % of the perceived brightness) a dwarf or an item keeps of its own light:
 /// at the deepest step, dark as they are, they were black shapes.

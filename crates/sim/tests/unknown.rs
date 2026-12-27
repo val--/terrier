@@ -614,7 +614,9 @@ fn a_save_from_before_caverns_were_a_setting_loads_as_it_was() {
     run_until_done(&mut sim, order);
     let json = sim.save_json();
     assert_eq!(
-        fnv(json.as_bytes()),
+        fnv(json
+            .replacen("\"format\":12", "\"format\":11", 1)
+            .as_bytes()),
         SAVE_AT_41C6EF4,
         "the save as 41c6ef4 wrote it"
     );
@@ -627,7 +629,8 @@ fn a_save_from_before_caverns_were_a_setting_loads_as_it_was() {
 }
 
 /// `a_save_from_before_caverns_were_a_setting_loads_as_it_was`'s save: as 41c6ef4 wrote it, but for
-/// chats always face to face since (with that switched off, 41c6ef4's own came out).
+/// chats always face to face since (with that switched off, 41c6ef4's own came out), and its format
+/// number, 11.
 const SAVE_AT_41C6EF4: u64 = 0x421b_d235_8370_882f;
 
 /// A game without caverns saves the whole world known and loads so, and plays on the same.

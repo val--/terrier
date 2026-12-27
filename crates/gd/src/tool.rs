@@ -1,8 +1,8 @@
-//! The tools the player picks from: five orders, the stockpile, the ladder and the cancel tool, in
+//! The tools the player picks from: six orders, the stockpile, the ladder and the cancel tool, in
 //! the tool bar's order (`Tool::ALL`, the one table the bar, the keys, the help and the shots
 //! derive from), and which way a carved ramp faces, engine-free. Both views use them: the hover
 //! preview and the click give the same order. The stockpile tool lays out a rectangle by dragging
-//! instead, and the digs and felling take a drag too, for their order over a rectangle
+//! instead, and the digs, felling and smoothing take a drag too, for their order over a rectangle
 //! (`Tool::drag`, main.gd), as the cancel tool does to cancel the orders in one. The ladder
 //! tool is armed on a cell by a click, its depth set by changing the level (PgDn, PgUp), and the
 //! next click orders it (`ladder_levels`).
@@ -30,6 +30,7 @@ pub enum Tool {
     Ladder,
     Fell,
     Stockpile,
+    Smooth,
     Cancel,
 }
 
@@ -42,8 +43,9 @@ impl Tool {
     /// position + 1, and main.gd derives the bar, the keys, the help and the hints from this
     /// order (`TerrierSim.tool_info`); the shots pick tools by `id`. Adding a tool is one entry
     /// here plus its arms below (the compiler asks for each). Next: the fireman pole, after
-    /// Ladder in group 1 (its icon, `godot/ui/icons/pole.svg`, is ready); the keys after it shift.
-    pub const ALL: [Tool; 8] = [
+    /// Ladder in group 1 (its icon, `godot/ui/icons/pole.svg`, is ready): with it the bar has more tools
+    /// than digits, so it needs another key.
+    pub const ALL: [Tool; 9] = [
         Tool::Dig,
         Tool::DigDown,
         Tool::RampDown,
@@ -51,6 +53,7 @@ impl Tool {
         Tool::Ladder,
         Tool::Fell,
         Tool::Stockpile,
+        Tool::Smooth,
         Tool::Cancel,
     ];
 
@@ -64,17 +67,18 @@ impl Tool {
             Tool::Ladder => "ladder",
             Tool::Fell => "fell",
             Tool::Stockpile => "stockpile",
+            Tool::Smooth => "smooth",
             Tool::Cancel => "cancel",
         }
     }
 
-    /// Its group on the tool bar, a separator between two: 0 digging, 1 between levels, 2 wood
-    /// and stone, 3 undo.
+    /// Its group on the tool bar, a separator between two: 0 digging, 1 between levels, 2 wood,
+    /// stone and rooms, 3 undo.
     pub const fn group(self) -> u8 {
         match self {
             Tool::Dig | Tool::DigDown => 0,
             Tool::RampDown | Tool::RampUp | Tool::Ladder => 1,
-            Tool::Fell | Tool::Stockpile => 2,
+            Tool::Fell | Tool::Stockpile | Tool::Smooth => 2,
             Tool::Cancel => 3,
         }
     }
@@ -88,6 +92,7 @@ impl Tool {
             Tool::Stockpile => "Stockpile",
             Tool::Fell => "Fell",
             Tool::Ladder => "Ladder",
+            Tool::Smooth => "Smooth",
             Tool::Cancel => "Cancel",
         }
     }
@@ -102,15 +107,17 @@ impl Tool {
             Tool::Stockpile => "lay out a stockpile",
             Tool::Fell => "fell",
             Tool::Ladder => "carve a ladder",
+            Tool::Smooth => "smooth",
             Tool::Cancel => "cancel",
         }
     }
 
-    /// What its order is given on, as in "5 trees to fell": "tree" for felling, "order" for the
-    /// cancel tool, "block" for the others.
+    /// What its order is given on, as in "5 trees to fell": "tree" for felling, "wall" for
+    /// smoothing, "order" for the cancel tool, "block" for the others.
     pub const fn unit(self) -> &'static str {
         match self {
             Tool::Fell => "tree",
+            Tool::Smooth => "wall",
             Tool::Cancel => "order",
             _ => "block",
         }
@@ -130,15 +137,15 @@ impl Tool {
         matches!(self, Tool::RampDown | Tool::RampUp)
     }
 
-    /// What a drag with this tool does: "orders" for the digs and felling (their order on the
-    /// blocks or trees of a rectangle, `TerrierSim::order_area`), "stockpile" for the stockpile
+    /// What a drag with this tool does: "orders" for the digs, felling and smoothing (their order on
+    /// the blocks, trees or walls of a rectangle, `TerrierSim::order_area`), "stockpile" for the stockpile
     /// tool (its cells), "ladder" for the ladder tool (no drag: a click arms it, the level sets its
     /// depth, `ladder_levels`), "cancel" for the cancel tool (the orders the map shows in a
     /// rectangle cancelled, a click's in its cell: `TerrierSim::order_area` too), "" for the ramp
     /// tools, which click only: each ramp has its own direction.
     pub const fn drag(self) -> &'static str {
         match self {
-            Tool::Dig | Tool::DigDown | Tool::Fell => "orders",
+            Tool::Dig | Tool::DigDown | Tool::Fell | Tool::Smooth => "orders",
             Tool::Stockpile => "stockpile",
             Tool::Ladder => "ladder",
             Tool::Cancel => "cancel",
@@ -155,6 +162,7 @@ impl Tool {
             Tool::RampUp => OrderKind::RampUp(rise),
             Tool::RampDown => OrderKind::RampDown(rise),
             Tool::Fell => OrderKind::Fell,
+            Tool::Smooth => OrderKind::Smooth,
             Tool::Stockpile | Tool::Ladder | Tool::Cancel => return None,
         })
     }
@@ -172,6 +180,7 @@ impl Tool {
             | Tool::Stockpile
             | Tool::Fell
             | Tool::Ladder
+            | Tool::Smooth
             | Tool::Cancel => None,
         }
     }

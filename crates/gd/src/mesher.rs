@@ -7,7 +7,10 @@ use terrier_sim::world::HORIZONTAL;
 use terrier_sim::{Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, Pos, Shape, World};
 
 use crate::cut_style::{CAP_TURF, RIM, Rim, TURF_ALPHA, TURF_EDGE, cap_color};
-use crate::palette::{LADDER_RAIL_WOOD, RUNG_WOOD, block_color, is_grass, jitter, wall_color};
+use crate::palette::{
+    LADDER_RAIL_WOOD, RUNG_WOOD, TORCH_FLAME, TORCH_IRON, TREE_BARK, block_color, is_grass, jitter,
+    wall_color,
+};
 use crate::slice::ladder_level_sign;
 use crate::tiles::Area;
 
@@ -20,7 +23,8 @@ pub struct MeshData {
     /// The level (y) of the block each vertex belongs to: the level cutaway's shader drops the
     /// faces of blocks above the shown level without a rebuild.
     pub levels: Vec<f32>,
-    /// 1 for the faces of a ramp, `LADDER_WHOLE` for a ladder's, 0 for the rest: the level cutaway leaves
+    /// 1 for the faces of a ramp, `LADDER_WHOLE` for a ladder's, `SMOOTH` for a smooth wall's sides,
+    /// `TORCH` and `FLAME` for what hangs on them, 0 for the rest: the level cutaway leaves
     /// both whole on the shown level (their low end on the level's floor, they lead up out of it), so
     /// the way up shows; a ladder's height is not drawn low with the level's either.
     pub ramps: Vec<f32>,
@@ -142,7 +146,7 @@ fn dir_of(n: [i32; 3]) -> Option<Dir> {
 fn cover(block: Block, n: [i32; 3]) -> Cover {
     match block.shape() {
         _ if block.kind() == BlockKind::Air => Cover::None,
-        Shape::Cube => Cover::Full,
+        Shape::Cube | Shape::Smooth(_) => Cover::Full,
         Shape::Ladder(_) => Cover::None,
         Shape::Ramp(d) => match dir_of(n) {
             None if n[1] == -1 => Cover::Full,
@@ -169,7 +173,7 @@ fn occludes(world: &World, cell: Pos, corner: [i32; 3]) -> bool {
     let block = world.block(cell);
     match block.shape() {
         _ if block.kind() == BlockKind::Air => false,
-        Shape::Cube => true,
+        Shape::Cube | Shape::Smooth(_) => true,
         Shape::Ladder(_) => false,
         Shape::Ramp(d) => along(d, cell, corner) == 1,
     }
@@ -235,7 +239,11 @@ pub fn build_chunk(world: &World, chunk: ChunkPos) -> MeshData {
                     {
                         continue;
                     }
+                    let first = mesh.ramps.len();
                     add_face(&mut mesh, world, p, block, n, u, v);
+                    if block.is_smooth() && n[1] == 0 {
+                        mesh.ramps[first..].fill(SMOOTH);
+                    }
                 }
                 if let Some(d) = block.ramp_dir() {
                     add_slope(&mut mesh, world, p, block.kind(), d);
@@ -243,10 +251,104 @@ pub fn build_chunk(world: &World, chunk: ChunkPos) -> MeshData {
                 if block.is_ladder() {
                     add_ladder(&mut mesh, world, p);
                 }
+                if let Some(side) = block.torch() {
+                    add_torch(&mut mesh, p, side);
+                }
             }
         }
     }
     mesh
+}
+
+/// `MeshData::ramps` of a smooth wall's sides: the shader dresses them (`view3d::SHARED`'s `dressed`).
+pub const SMOOTH: f32 = 0.25;
+/// `MeshData::ramps` of a torch, drawn as high as its wall is, and of its flame, which shines.
+pub const TORCH: f32 = 2.2;
+pub const FLAME: f32 = 2.4;
+/// The middle of a torch's flame: how far out of the wall and how high over the floor, in blocks.
+pub const FLAME_AT: [f32; 2] = [0.21, 0.76];
+
+/// The torch on the `side` of the smooth wall `p` (`Shape::Smooth`): an iron plate and arm, a
+/// slanted handle in a cup, and its flame, a kite of four sides, yellow at the foot.
+fn add_torch(mesh: &mut MeshData, p: Pos, side: Dir) {
+    let (dx, dz) = side.delta();
+    let (dx, dz) = (dx as f32, dz as f32);
+    let (cx, cz) = (p.x as f32 + 0.5 + dx * 0.5, p.z as f32 + 0.5 + dz * 0.5);
+    let floor = p.y as f32;
+    // A bar from `[b, y, half width, half depth]` up to another, `b` out of the wall, `y` up.
+    let mut bar = |lo: [f32; 4], hi: [f32; 4], [c0, c1]: [[f32; 3]; 2], kind: f32| {
+        let first = mesh.ramps.len();
+        let ring = |[b, y, w, d]: [f32; 4]| {
+            [(-w, -d), (w, -d), (w, d), (-w, d)].map(|(a, out)| {
+                let out = b + out;
+                [cx + dx * out - dz * a, floor + y, cz + dz * out + dx * a]
+            })
+        };
+        let (low, high) = (ring(lo), ring(hi));
+        let across = [-dz, 0.0, dx];
+        let out = [dx, 0.0, dz];
+        let normals = [out.map(|v| -v), across, out, across.map(|v| -v)];
+        for (k, normal) in normals.into_iter().enumerate() {
+            let shade = if kind == FLAME {
+                1.0
+            } else {
+                [0.6, 0.8, 1.0, 0.8][k]
+            };
+            let color = |c: [f32; 3]| [c[0] * shade, c[1] * shade, c[2] * shade, 1.0];
+            let j = (k + 1) % 4;
+            push_polygon(
+                mesh,
+                &[low[k], low[j], high[j], high[k]],
+                normal,
+                &[color(c0), color(c0), color(c1), color(c1)],
+                p.y,
+            );
+        }
+        if hi[2] > 0.0 && kind != FLAME {
+            let top = [c1[0], c1[1], c1[2], 1.0];
+            push_polygon(mesh, &high, [0.0, 1.0, 0.0], &[top; 4], p.y);
+        }
+        mesh.ramps[first..].fill(kind);
+    };
+    let [b, y] = FLAME_AT;
+    let iron = [TORCH_IRON; 2];
+    bar(
+        [0.015, 0.40, 0.05, 0.015],
+        [0.015, 0.62, 0.05, 0.015],
+        iron,
+        TORCH,
+    );
+    bar(
+        [0.09, 0.49, 0.018, 0.08],
+        [0.09, 0.53, 0.018, 0.08],
+        iron,
+        TORCH,
+    );
+    bar(
+        [0.12, 0.34, 0.022, 0.022],
+        [0.19, 0.62, 0.032, 0.032],
+        [TREE_BARK, LADDER_RAIL_WOOD],
+        TORCH,
+    );
+    bar(
+        [0.185, 0.60, 0.045, 0.045],
+        [0.205, 0.67, 0.065, 0.065],
+        iron,
+        TORCH,
+    );
+    let [foot, middle, tip] = TORCH_FLAME;
+    bar(
+        [b, y - 0.09, 0.03, 0.03],
+        [b, y, 0.075, 0.075],
+        [foot, middle],
+        FLAME,
+    );
+    bar(
+        [b, y, 0.075, 0.075],
+        [b, y + 0.2, 0.0, 0.0],
+        [middle, tip],
+        FLAME,
+    );
 }
 
 /// The levels of the ladder the block `p` is part of, its blocks one over the other from `low` to
@@ -1300,6 +1402,43 @@ fn push_polygon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A smooth wall's sides are told to the shader, its top is not; its torch hangs in the cell on its
+    /// side, on its level, the flame where the light is (`FLAME_AT`).
+    #[test]
+    fn a_smooth_wall_is_dressed_and_its_torch_hangs_out_of_it() {
+        let mut world = World::new(Pos::new(8, 4, 8));
+        let p = Pos::new(3, 1, 3);
+        world.set(p.down(), BlockKind::Rock);
+        world.set(p, BlockKind::Rock);
+        let raw = build_chunk(&world, World::chunk_of(p));
+        assert!(!raw.ramps.contains(&SMOOTH));
+        world.set_block(p, terrier_sim::Block::smooth(BlockKind::Rock, None));
+        let smooth = build_chunk(&world, World::chunk_of(p));
+        assert_eq!(raw.positions, smooth.positions, "the same cube");
+        for (kind, normal) in smooth.ramps.iter().zip(&smooth.normals) {
+            assert!(*kind != SMOOTH || normal[1] == 0.0);
+        }
+        assert_eq!(smooth.ramps.iter().filter(|&&k| k == SMOOTH).count(), 16);
+        for side in Dir::ALL {
+            world.set_block(p, terrier_sim::Block::smooth(BlockKind::Rock, Some(side)));
+            let mesh = build_chunk(&world, World::chunk_of(p));
+            let cell = side.step(p, 0);
+            let mut flame = 0;
+            for (at, kind) in mesh.positions.iter().zip(&mesh.ramps) {
+                if ![TORCH, FLAME].contains(kind) {
+                    continue;
+                }
+                let inside = |v: f32, c: i32| (c as f32..=c as f32 + 1.0).contains(&v);
+                assert!(
+                    inside(at[0], cell.x) && inside(at[1], cell.y) && inside(at[2], cell.z),
+                    "{side:?}: {at:?}"
+                );
+                flame += usize::from(*kind == FLAME);
+            }
+            assert_eq!(flame, 32, "{side:?}");
+        }
+    }
     fn world_with(blocks: &[Pos]) -> World {
         let mut w = World::new(Pos::new(16, 16, 16));
         for &p in blocks {

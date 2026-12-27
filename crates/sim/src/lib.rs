@@ -17,9 +17,9 @@ pub use sim::{
     Event, FELL_HITS, FOOD_LOW_DAYS, FixedClock, HUNGER_FULL, HUNGER_LOW, HUNGER_URGENT, HaulJob,
     ItemKind, LOGS_PER_TREE, LoadError, MEALS_PER_DAY, Movement, Need, NeedLevel, Needs, NoFood,
     OrderId, OrderKind, Pastime, Priority, SAVE_FORMAT, SLEEP_FULL, SLEEP_GAIN, SLEEP_LOW,
-    SLEEP_URGENT, SLOW_SWING_TICKS, STACK_MAX, START_DWARVES, START_FOOD_DAYS, Sim, Stack,
-    StockpileError, TICKS_PER_SECOND, Task, TickReport, Why, ladder_steps, ladder_stop_reason,
-    ladder_wall_for,
+    SLEEP_URGENT, SLOW_SWING_TICKS, SMOOTH_HITS, STACK_MAX, START_DWARVES, START_FOOD_DAYS, Sim,
+    Stack, StockpileError, TICKS_PER_SECOND, TORCH_STEPS, Task, TickReport, Why, is_wall,
+    ladder_steps, ladder_stop_reason, ladder_wall_for,
 };
 pub use world::{
     Block, BlockKind, CHUNK_SIZE, CROWN_LEVELS, ChunkPos, Dir, ObjectKind, Pos, RayHit, Shape,

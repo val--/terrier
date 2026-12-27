@@ -185,7 +185,8 @@ fn priority_comes_before_proximity() {
             priority: Priority::MOST,
             distance: 11,
             digging: false,
-            felling: false
+            felling: false,
+            smoothing: false
         }
     );
     assert_eq!(
@@ -515,15 +516,15 @@ fn scripted_game(
     (h, sim.save_json())
 }
 
-/// The body of a save as this build writes it (format 10), after its format number.
+/// The body of a save as this build writes it, after its format number.
 fn body_of(save: &str) -> &str {
-    save.strip_prefix(r#"{"format":11,"#)
-        .expect("a format 11 save")
+    save.strip_prefix(r#"{"format":12,"#)
+        .expect("a format 12 save")
 }
 
 /// A save with no ladder (and no stair record, written by the first format 10 saves) as format 9
 /// wrote it: the same text but for the format number (format 10 only added a block shape, an
-/// order kind and two move kinds, format 11 a ladder's wall in them, which such a game never
+/// order kind and two move kinds, format 11 a ladder's wall in them, format 12 smooth walls, which such a game never
 /// writes).
 fn as_format_9(save: &str) -> String {
     for new in [

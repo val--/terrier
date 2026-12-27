@@ -242,7 +242,8 @@ func cycle_shake() -> float:
 ## off its trunk to both sides, in fresh wood and bark, with no crack box; its fall raises dust
 ## where it lands (`thud`, from main.gd).
 func on_impact(e: Dictionary) -> void:
-	var broke: bool = e.hit >= e.hits_needed
+	var smoothing: bool = e.get("smoothing", false)  # the wall stays: no crack, nothing breaks
+	var broke: bool = e.hit >= e.hits_needed and not smoothing
 	var target: Vector3i = e.target
 	if get_viewport().disable_3d:  # the 2D map is shown
 		_map_ack(target, broke, e.color)
@@ -283,7 +284,7 @@ func on_impact(e: Dictionary) -> void:
 	else:
 		_spawn_chips(face, n, e.color, e.top_color, count, size_scale)
 	_block = target
-	if tree:
+	if tree or smoothing:
 		_block_dug = false
 	elif broke:
 		_spawn_dust(centre - Vector3.UP * (0.2 if _block_rise != Vector3i.ZERO else 0.0), e.color)

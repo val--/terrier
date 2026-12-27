@@ -61,7 +61,7 @@ static func how(tool: Dictionary) -> String:
 	return "click (R turns the ramp)" if not tool.ramp.is_empty() else "click"
 
 
-## The keys of every tool, as the help says them: "1-8".
+## The keys of every tool, as the help says them: "1-9".
 static func key_range(count: int) -> String:
 	return "1-%d" % count
 

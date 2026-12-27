@@ -70,7 +70,7 @@ below). Controls: Tab puts the ASCII map full screen in place of the 3D view, an
 and the orders are the same and the sim keeps ticking. Space pauses the game and resumes it (see
 "Pause" below): the world stands still, the views, the camera and the orders do not. Orders are
 given in the 3D view or on the full-screen map (see "Tools in 3D"): left click there gives the current tool's order (the highlight is yellow
-when it is possible, red with a message when refused); with Dig, Dig down, Fell and Cancel a drag
+when it is possible, red with a message when refused); with Dig, Dig down, Fell, Smooth and Cancel a drag
 gives it over a rectangle.
 The 3D view takes them while its level cut is on; over the whole world (where the game opens; 0 or L
 goes back to it) a click gives no order and says so, and the tools are greyed until one is picked,
@@ -78,7 +78,8 @@ which cuts at the level. A dig marker over a ramp is a wedge.
 0 shows the whole world, to look only, from the full-screen map too. The other digit keys pick the tool, a key being the tool's place on the tool bar, bottom left
 (see "Tool bar"): 1 dig (the default), 2 dig down, 3 ramp down, 4 ramp up (see "Levels and the
 order tools"), 5 ladder: click a cell, PgDn / PgUp to its depth, click (below), 6 fell trees, 7
-stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 cancel: click or drag over
+stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 smooth walls: drag over a room
+(below), 9 cancel: click or drag over
 orders to take them off (below); R turns
 the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
@@ -127,6 +128,7 @@ signs: K shows it and hides it again.
 | `♧` | leaves: a tree's crown, on the 8 cells around its trunk on its top two levels where there is air, only at its edge (inside a grove, the ground under it), in a shaded green dimmer than every sign of the level's own, so a grove recedes behind them; from higher up dimmed like anything lower |
 | `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; lying loose under cover (`slice::loose`: on a floor under cover, off the stockpile) smaller (60 %, `LOOSE_SIZE`) and dimmer (`LOOSE_STONE`), so a dug-out hall full of them stays quiet, a stack on the stockpile whole and lighter; with more than one, how many, a small light digit on a dark plate in the cell's bottom right corner (`+` past 9), on cells 20 px wide or more (`view2d` `COUNT_MIN_PX`; smaller, the digit is illegible); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
 | `=` | logs lying there, from a felled tree, in a warm brown; counted and carried as stones are |
+| `□`, `☼` | a wall a dwarf worked smooth (see "Rules in this version", smoothing), on the same band as its `#`; `☼`, in a flame's yellow, one with a torch |
 | blank, rock or dirt tint | solid ground with no open space beside it (`slice::Cell::buried`), the mass: a quiet flat fill, a cool grey for rock, a brown for dirt (`ROCK_MASS`, `DIRT_MASS`), no sign, a little lighter than a dug floor and the unknown's black and far darker than a wall's band: dug rooms and corridors read as dark holes in it, ringed by their walls' light bands. Without caverns (the default) "beside it" is on the level: none of the 8 blocks round it there is open, whatever lies over or under it (8, not 4: the cell diagonal to a room's corner keeps its `#`, so outlines close round corners and follow diagonal corridors), so a `#` always faces something open on the shown level; ground under a dip of the surface is this fill. Under dug-out space just over it (`slice::open_above`: air under cover, a room or tunnel one level up, or a cut-in ramp; never the open sky over a dip, nor a block the colony does not know) the fill is 1.3 times lighter again (`BURIED_OPEN_ABOVE_LIFT`), still no sign and darker than every `#`, so the outline of what lies just above shows when looked for. With caverns, in any direction (the block and the 26 around it full cubes, as the colony knows a wall only next to open space it has seen), rarely shown (blocks made known by an order's first swing) and left out of the legend, which lists the unknown in its place (one legend height either way) |
 | blank, black | unknown to the colony, only in a world with hidden caverns (`--caverns`); in the legend only there |
 | orange background | a queued order on the block the cell shows: plain orange, the ground's own sign (`#`, floor, ramp) dropped, so one ordered cell reads as an order at any zoom; what stands there (a dwarf, an item) keeps its sign on top. A tree ordered felled: its `♣` (its `○` on the levels above), dark, on the same orange |
@@ -262,11 +264,12 @@ Bottom left (`godot/tool_bar.gd`, placed by `main.gd`
 where the game opens), then one cell per tool, left to right in the order of `Tool::ALL` in
 `crates/gd/src/tool.rs`, the one table of tools (`TerrierSim.tool_info` gives each one's id,
 name, verb, group, ramp and drag), in groups split by a thin line: eye | Dig, Dig down | Ramp down,
-Ramp up, Ladder | Fell, Stockpile | Cancel. A tool's key is its place on the bar. The bar, the
+Ramp up, Ladder | Fell, Stockpile, Smooth | Cancel. A tool's key is its place on the bar. The bar, the
 keys (`main.gd` `_unhandled_input`), the help's key lists (`_update_help`), the tips' "how"
 (`tool_bar.gd` `how`, from what the tool's drag does) and the shots (`main.gd` `tool_index`, by
 id) all come from it: a new tool is one entry in `Tool::ALL` and its arms in `tool.rs`. The
-fireman pole (next) goes after Ladder, and the keys after it shift by one; its icon
+fireman pole (next) goes after Ladder; it makes ten tools, more than
+digits, so it needs another key; its icon
 (`godot/ui/icons/pole.svg`) is ready, unused.
 
 - A cell: the tool's icon (`godot/ui/icons/<id>.svg`, solid white shapes the bar tints, 28 px
@@ -276,7 +279,7 @@ fireman pole (next) goes after Ladder, and the keys after it shift by one; its i
   and a tip above it gives its key, name and use ("4  Ramp up: click (R turns the ramp)").
   The backing is the HUD's opaque panel: the map's glyphs do not show through.
 - In the 3D view cut at the level the bar works as on the map. Over the whole world
-  the eye is lit and the tools are greyed, under the line "Pick a tool (1-8) to give orders"; over a cell that line names it instead, no
+  the eye is lit and the tools are greyed, under the line "Pick a tool (1-9) to give orders"; over a cell that line names it instead, no
   tip covering it. A tool key or a click on a cell there cuts at the level, with that tool.
 - At 1280 x 720 the bar is 588 by 44 px, from x 12, its bottom 64
   px above the window's.
@@ -527,10 +530,10 @@ follows the dwarf; changing it by hand turns follow off.
   over it keeps only `cut_style::GLOOM` of the day's light, and the hard hat's lamp of each dwarf awake
   there, on the shown level, lights the floors and walls ahead of him (`main.gd` `_shine`, `DwarfView.lamp`).
   No engine light: Mobile takes 8 per mesh, and a chunk is one mesh. The cut shader adds up to
-  `cut_style::LAMPS` (24) of them itself, only on covered pixels in reach, and walks the level's blocks
+  `cut_style::LAMPS` (40) of them itself, the level's torches after them, only on covered pixels in reach, and walks the level's blocks
   (`TerrierView.update_solid`, a texel a column) from the pixel to the lamp, so a wall stops the light.
   Dwarves, stones and the caps keep the even light, to stay easy to read. On an RTX 4070 at 1280 x 720, GPU
-  time 0.23 to 0.24 ms with 3 lamps and 0.26 to 0.46 with 24 in one room. Shots: `--lamps-only`
+  time 0.23 to 0.24 ms with 3 lamps and 0.36 with 40 in one room. Shots: `--lamps-only`
   (`shots/lamps.gd`, `83*.png`, in no other run).
 - A crown between the camera and a dwarf, an item or an order in sight (`TerrierView.is_out_of_sight`:
   nothing under the shown floor or the ground) is thinned (`main.gd`
@@ -696,7 +699,12 @@ The tools, in the tool bar's order (a tool's key is its place on the bar, see "T
   the cancel tool takes off orders only, and this needs no other key. The HUD says how many
   cells were laid out or taken out, or, when none could be, "Stockpile dropped:" and why
   (`StockpileError`, the first corner's reason). The hover is yellow where a drag may start.
-- 8 Cancel: a click takes off the orders the map shows in the cell, on the shown level (its
+- 8 Smooth: a drag over a room, begun on its floor or a wall, orders each wall of the shown level in it
+  that is not smooth yet; a click, the wall clicked. The HUD counts walls: "Smooth: 6 × 6, 16 walls to
+  smooth", "Smooth ordered on 16 walls". Refused on what is no wall of a room ("smoothing takes a wall, with
+  open ground beside it") or is smooth already. A dwarf works it with his pickaxe, `SMOOTH_HITS` hits, and
+  hangs a torch now and then (see "Rules in this version", smoothing).
+- 9 Cancel: a click takes off the orders the map shows in the cell, on the shown level (its
   orange, or a ladder's sign still to dig there); a drag those in the rectangle, the preview a dark
   veil around them, as the stockpile's taking out, the HUD counting them ("Cancel: 4 × 4, 16
   orders to cancel"), then "Cancelled 16 orders", or "Can't cancel: no order here". Waiting or
@@ -724,7 +732,7 @@ click refused for the same reason marks its block too. Blocks already dug or ord
 fells the tree by himself: that is the player's order. Shots: `--blocked-only` (`shots/blocked.gd`,
 `80*.png`, in no other run).
 
-Dig, Dig down and Fell also take a drag: press on a block, drag, release on another: the tool's order
+Dig, Dig down, Fell and Smooth also take a drag: press on a block, drag, release on another: the tool's order
 goes on every block of the rectangle between the two, on the first one's level, that the sim
 accepts as an area (`Sim::order_area`, through `TerrierSim::order_area`); the others are skipped,
 with no message each (but see below: something in the way). A block a click would take is taken; so is one no dwarf can reach now that
@@ -2238,6 +2246,19 @@ Not in the sim yet. The two parts have different owners:
   Digging the block under a tree is refused (`a tree stands on it: fell the tree first`: the tree
   would rest on nothing, and felling it is one order away); a block beside its trunk, on any
   level, is dug as any other (the tree stands on its own block only).
+- Smoothing (`OrderKind::Smooth`). Walls are raw as they are dug; a dwarf can work one smooth, so that a
+  hole becomes a room. It takes a wall (`is_wall`: a full block beside a cell of its level a dwarf can stand in),
+  rock or earth, worked from such a cell in `SMOOTH_HITS` (6) hits. It is a task like a dig. The block stays what
+  it was but for its shape (`Shape::Smooth`): still full, dug as any other (what is behind it is raw), so it
+  traps nobody, reveals nothing and leaves no stone. As he ends one the dwarf hangs a torch on its side, for
+  nothing, where `torch_side` says: under a roof, no torch in sight within `TORCH_STEPS` (5) blocks, the wall
+  going on both ways (never in a doorway), and not in a corner when the wall goes on past it. The torch is part of the
+  block and saved with it, and goes when the wall is dug. The hover line says `smoothing a wall (…)`; over the
+  wall, `smooth rock wall on this level, a torch on it`.
+  In 3D the shader dresses the sides (`view3d::SHARED` `dressed`): in rock two courses of blocks between a plinth and
+  a frieze, in earth plaster between timber posts. A torch (`mesher::add_torch`) shines all around, as the hats'
+  lamps do and with them (`TerrierView::set_lamps`, `cut_style::TORCH`; F9 puts both out). Shots: `--smooth-only`
+  (`shots/smooth.gd`, `95*.png`, in no other run).
 - Felling (`OrderKind::Fell`, its target the tree's own cell). A fell order needs a tree there
   (`no tree to fell there`) and a cell next to it a dwarf can reach (or it waits), found as for a dig of that
   cell (`dig_spots`). It is a task like a dig, in the same class: same priority (4), ranked with
@@ -2447,9 +2468,9 @@ Not in the sim yet. The two parts have different owners:
   not saved) takes the food away and keeps the gauges full: the recorded games play as before
   needs (`tests/tasks.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 11 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  format 12 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction, 5 to 8 a ladder block by its wall's
-  direction (east, west, south, north); what the colony knows, `known`, a bitset of
+  direction (east, west, south, north), 9 a smooth wall, 10 to 13 one with a torch on that side; what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
   none; a haul as `{kind, from, to, carrying, path}`); the task list with priorities; the move in progress is saved with its kind and elapsed
   ticks; a task's kept hits as `progress`, `[block, hits]`, left out when none; free time's setting, random stream, the colony's start and the chats per pair under
@@ -2457,7 +2478,8 @@ Not in the sim yet. The two parts have different owners:
   stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
   as known is rebuilt on load; a world without caverns saves its bitset whole, so nothing in the
   format says whether a world has caverns: saves from before caverns were a setting load as they
-  were, caverns and unknown included). Format 11 gave a ladder its wall, on its blocks and on its orders
+  were, caverns and unknown included). Format 12 added smooth walls and their order
+  (`"Smooth"`); a format-11 save loads as it is. Format 11 gave a ladder its wall, on its blocks and on its orders
   (`{"Ladder": "PlusX"}`); a format-10 save loads with each ladder walled by `ladder_wall_for` in
   the loaded world (see "Ladder"). Format 10 added ladder blocks, the ladder order and moves, saved
   under their first names (`"Spiral"`, `"StairUp"`, `"StairDown"`); the first format-10 saves
@@ -2466,7 +2488,7 @@ Not in the sim yet. The two parts have different owners:
   are (an old 3 × 3 helix of ramps loads as plain ramps). Format 9 added needs: a dwarf's gauges under `needs` (left out
   when both are full), meals and sleeps as jobs (`{"Eat": ...}`, `{"Sleep": ...}`) and rations
   (`"Ration"`); format 8 added the fell order and logs (`"Fell"`, `"Log"`); formats 7 and 8
-  load with their dwarves full (`READS_FORMATS`: 7, 8, 9, 10). Older formats (6 had no items) are
+  load with their dwarves full (`READS_FORMATS`: 7 to 11). Older formats (6 had no items) are
   refused with `UnsupportedFormat`, as are air ramps, ramps on nothing, a known bitset of the wrong size, a job
   whose task is missing, a task reserved twice, and free time out of its bounds (a chat not
   answered, or not beside his partner in the same pose with looks that fit it, a duration or a

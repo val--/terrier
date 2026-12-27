@@ -41,10 +41,10 @@ use pace::Errand;
 pub use save::{LoadError, SAVE_FORMAT};
 use stops::{Room, Stops};
 pub use tasks::{
-    DigError, LADDER_WALLS, OrderKind, Priority, Task, dig_spots, ladder_steps, ladder_stop_reason,
-    ladder_wall_for, order_spots,
+    DigError, LADDER_WALLS, OrderKind, Priority, TORCH_STEPS, Task, dig_spots, is_wall,
+    ladder_steps, ladder_stop_reason, ladder_wall_for, order_spots,
 };
-use tasks::{block_after, check_blocks, order_blocks};
+use tasks::{block_after, check_blocks, order_blocks, torch_side};
 pub use trap::world_after;
 
 pub const TICKS_PER_SECOND: u32 = 10;
@@ -58,6 +58,9 @@ pub const FELL_HITS: u32 = 5;
 /// Logs a felled tree leaves on its cell: 3, from a trunk 3 or 4 levels tall (`tree_height`),
 /// within one stack (`STACK_MAX`).
 pub const LOGS_PER_TREE: u32 = 3;
+/// Hits to smooth a wall (`OrderKind::Smooth`), whatever it is made of: a little longer than to dig
+/// it out of rock, as care takes time.
+pub const SMOOTH_HITS: u32 = 6;
 /// Dwarves in a new game.
 pub const START_DWARVES: usize = 3;
 
@@ -206,6 +209,8 @@ pub enum Why {
         distance: u32,
         digging: bool,
         felling: bool,
+        /// The task is to smooth a wall (`OrderKind::Smooth`).
+        smoothing: bool,
     },
     /// The block's last hit is held: a dwarf stands on it.
     Waiting { order: OrderId },
@@ -293,6 +298,7 @@ impl Dwarf {
                 distance: job.distance,
                 digging: matches!(stage, DigStage::Digging { .. }),
                 felling: job.kind == OrderKind::Fell,
+                smoothing: job.kind == OrderKind::Smooth,
             },
         }
     }
@@ -683,14 +689,17 @@ impl Sim {
                 distance,
                 digging,
                 felling,
+                smoothing,
                 ..
             } => format!(
                 "{} (priority {}, the nearest: {distance} blocks)",
-                match (felling, digging) {
-                    (false, true) => "digging",
-                    (false, false) => "going to dig",
-                    (true, true) => "felling a tree",
-                    (true, false) => "going to fell a tree",
+                match (felling, smoothing, digging) {
+                    (true, _, true) => "felling a tree",
+                    (true, _, false) => "going to fell a tree",
+                    (_, true, true) => "smoothing a wall",
+                    (_, true, false) => "going to smooth a wall",
+                    (_, _, true) => "digging",
+                    (_, _, false) => "going to dig",
                 },
                 priority.level()
             ),
@@ -1002,14 +1011,22 @@ impl Sim {
             let hits_needed = hits_needed(&self.world, block, job.kind)
                 .expect("an order's blocks were checked diggable just now");
             let last = hits + 1 >= hits_needed;
-            waiting = last && self.someone_on(block, i);
+            // A wall smoothed stays under who stands on it.
+            let smoothing = job.kind == OrderKind::Smooth;
+            waiting = last && !smoothing && self.someone_on(block, i);
             if waiting {
                 // Blocks and dwarves do not fall: hold the last hit until he is off.
                 until_next = 1;
             } else {
-                let to = block_after(&self.world, block, job.target, job.kind);
-                // Felling changes no block: it only adds ground, and traps nobody.
-                if last && !felling && self.change_traps(block, to) {
+                let to = match job.kind {
+                    OrderKind::Smooth => Block::smooth(
+                        self.world.get(block),
+                        torch_side(&self.world, block, self.dwarves[i].pos),
+                    ),
+                    kind => block_after(&self.world, block, job.target, kind),
+                };
+                // Felling changes no block: it only adds ground, and traps nobody. Nor does smoothing.
+                if last && !felling && !smoothing && self.change_traps(block, to) {
                     self.fail_task(job.order, DigError::WouldTrap, report);
                     return None;
                 }
@@ -1148,6 +1165,9 @@ impl Sim {
             .chain(report.revealed[revealed..].iter().copied())
             .collect();
         self.update_reaches(&changed);
+        if to.is_smooth() {
+            return; // the block stays: nothing falls, no stone comes off it
+        }
         report.items_changed |= self.items_after_change(pos);
         if let Some(kind) = ItemKind::from_dug(from.kind()) {
             let feet = self.dwarves[cause.0.0 as usize].pos;
@@ -1212,6 +1232,7 @@ impl Sim {
 fn hits_needed(world: &World, block: Pos, kind: OrderKind) -> Option<u32> {
     match kind {
         OrderKind::Fell => Some(FELL_HITS),
+        OrderKind::Smooth => Some(SMOOTH_HITS),
         _ => world.get(block).dig_hits(),
     }
 }
