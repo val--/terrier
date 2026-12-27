@@ -91,9 +91,10 @@ map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down 
 views. Letter keys are read by position, named here
 after US QWERTY (on AZERTY: ZQSD pan, A / E rotate, the tool keys are
 & é " ' ( - è _ …, and à for 0), and the on-screen help
-shows the labels of the active layout. Clicks and hover do not go through the help text. It shows
-the main keys and "H: all keys"; H toggles the whole help (`main.gd` `HELP`, `HELP_ALL`, `HELP_MAP`,
-`help_full`). L's
+shows the labels of the active layout. Clicks and hover do not go through the help text. It is one small
+label, "H: keys" (on the full-screen map "Tab: 3D view" too), so the view stays clear; H, or a click on it,
+opens and closes the whole help, a line for each kind of key (`main.gd` `HELP`, `HELP_ALL`, `HELP_MAP`,
+`toggle_help`). L's
 message ("Level 5 (L: whole world)") follows a level change while it shows.
 
 In 3D a ramp is shaded dark at its low end and light at its high end, on its slope and on its
@@ -274,8 +275,7 @@ fireman pole (next) goes after Ladder, and the keys after it shift by one; its i
   and a tip above it gives its key, name and use ("4  Ramp up: click (R turns the ramp)").
   The backing is the HUD's opaque panel: the map's glyphs do not show through.
 - In the 3D view cut at the level the bar works as on the map. Over the whole world
-  the eye is lit and the tools are greyed, under the line "Whole world, to look only: pick a tool
-  (1-8) to cut at the level and give orders"; over a cell that line names it instead, no
+  the eye is lit and the tools are greyed, under the line "Pick a tool (1-8) to give orders"; over a cell that line names it instead, no
   tip covering it. A tool key or a click on a cell there cuts at the level, with that tool.
 - At 1280 x 720 the bar is 588 by 44 px, from x 12, its bottom 64
   px above the window's.
@@ -645,10 +645,10 @@ white on a dark backing, drawn over everything. One and two levels down read by 
 and get none; past three the fade stops changing, and the bottom of a narrow shaft cannot be seen.
 
 In A and B the level line also says where the level is against the surface at the view centre,
-`Level 5 · 10 below the surface at the view centre   L: whole world` (`surface level` at it,
+`Level 5 · 10 below the surface` (`surface level` at it,
 `2 above the surface` over it). The view centre is the camera's look-at point, so the dwarf's
 column in follow mode: the number answers "how deep is what I look at", and it changes as the
-view pans from the meadow to the mountain, which the wording says. The surface there is the
+view pans from the meadow to the mountain. The surface there is the
 highest of the surface levels (the level just above a column's highest block,
 `World::surface_level`) of the column and the eight around it, so a dug hole, shaft or ladder does
 not read as the surface; under a hill or the mountain it is its top. A gauge under the line

@@ -9,7 +9,7 @@ extends RefCounted
 ## clicked, a drag goes on moving it, and neither orders a thing (70b). E turns the 3D view: the
 ## mini-map's outline turns, the map stays north up; a pan is followed (70c). A dig drag in the 3D view
 ## shows on the mini-map (70d), and released over the mini-map it is dropped. Digs in a row are one
-## journal line with their count (70e). All the keys (H) and the legend (K) (70f, 70g). The whole world (L):
+## journal line with their count (70e). All the keys (a click on the help, then H) and the legend (K) (70f, 70g). The whole world (L):
 ## the mini-map still shows the level (70h).
 
 const ShotKit := preload("res://shots/kit.gd")
@@ -204,9 +204,10 @@ func _journal() -> bool:
 
 func _help_and_legend() -> bool:
 	var short: int = main.help.get_line_count()
-	kit.key(KEY_H)
+	button(main.help.get_global_rect().get_center(), MOUSE_BUTTON_LEFT, true)
+	button(main.help.get_global_rect().get_center(), MOUSE_BUTTON_LEFT, false)
 	await kit.seconds(0.2)
-	if short > 2 or main.help.get_line_count() <= 2 or not await hud_shot("70f_layout_all_keys"):
+	if short > 1 or main.help.get_line_count() <= 2 or not await hud_shot("70f_layout_all_keys"):
 		return kit.fail("layout shots: the help takes %d lines, all keys %d" % [short, main.help.get_line_count()])
 	kit.key(KEY_H)
 	kit.key(KEY_K)

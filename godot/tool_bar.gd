@@ -236,8 +236,7 @@ func refresh() -> void:
 	line.visible = greyed
 	if greyed:
 		line.text = ("%d %s: click to cut at the level with this tool" % [hovered + 1, tools[hovered].name]
-			if hovered >= 0 else "Whole world, to look only: pick a tool (%s) to cut at the level and give orders"
-				% key_range(tools.size()))
+			if hovered >= 0 else "Pick a tool (%s) to give orders" % key_range(tools.size()))
 		line.reset_size()
 	place_popups()
 

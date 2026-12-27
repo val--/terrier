@@ -47,13 +47,13 @@ const BLOCKED_ICON := 0.72
 const BLOCKED_TIME := 4.0
 # Keys are matched by position (physical keycode, named after US QWERTY), so one press does
 # one thing on any layout; the help shows the labels of the active layout (ZQSD on AZERTY).
-## The help: the main keys, and {H} for all of them (help_full). {tool_keys} comes from the tools
-## (_update_help).
-const HELP := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {Q} / {E}: rotate   {C}: angle   {L}: level cut on / off   Tab: ASCII map   {H}: all keys"
-const HELP_ALL := "Left click: use the tool   0: view only   {tool_keys}: tool   {R}: turn ramp   {Q} / {E}: rotate   {C}: angle   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   {V} or click him in the whole world: his looks ({N}: what he does)   Space: pause\n{L}: level cut on / off   {X}: low / full walls   PgUp / PgDn or {T} / {G}: level up / down   F3: performance   F4: camera shake   F8: ghost terrain   F9: hat lamps   Tab: ASCII map\nMini-map: click to go there, wheel to zoom it   F6: lively / plain   F7: scanlines   {K}: legend   {H}: fewer keys"
+## The help: one small label that names the key to all of them (HELP_ALL, help_full), by what they are
+## for, a line each. {tool_keys} comes from the tools (_update_help).
+const HELP := "{H}: keys"
+const HELP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view only   {R}: turn ramp\nCamera:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {Q} / {E}: rotate   {C}: angle   F4: shake on / off\nLevels:   PgUp / PgDn or {T} / {G}: level up / down   {L}: level cut on / off   {X}: low / full walls   F8: ghost terrain\nMap:   Tab: ASCII map   {K}: legend   F6: lively / plain   F7: scanlines   Mini-map: click to go there, wheel to zoom it\nDwarves:   {F}: follow one   {V} or click him in the whole world: his looks ({N}: what he does)   F9: hat lamps\nGame:   Space: pause   F3: performance\n{H}: close"
 ## The same on the map.
-const HELP_MAP := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {K}: legend   Tab: 3D view   {H}: all keys"
-const HELP_MAP_ALL := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Space: pause\nPgUp / PgDn or {T} / {G}: level up / down   F3: performance   F6: lively / plain   F7: scanlines   {K}: legend\nTab: 3D view   {H}: fewer keys"
+const HELP_MAP := "{H}: keys   Tab: 3D view"
+const HELP_MAP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view   {R}: turn ramp\nMap:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {K}: legend   F6: lively / plain   F7: scanlines\nLevels:   PgUp / PgDn or {T} / {G}: level up / down\nGame:   Space: pause   F3: performance   Tab: 3D view\n{H}: close"
 ## The help's space inside a group, where a wrap never breaks (_whole_groups); the shots read the
 ## help with it turned back into a space.
 const NO_BREAK := "\u00a0"
@@ -281,7 +281,7 @@ var _loaf: Mesh
 var _carried_logs: Array[MeshInstance3D] = []
 var _tiles: MultiMeshInstance3D
 var _items_key := []
-## All the keys in the help (H), else the main ones.
+## All the keys in the help (H, or a click on it), else only how to show them.
 var help_full := false
 ## The bottom message is the level cut's "Level N" (set_level_cut), kept to the level shown.
 var _level_toast := false
@@ -477,6 +477,9 @@ func _ready() -> void:
 		panel.content_margin_top = 3.0
 		panel.content_margin_bottom = 3.0
 		label.add_theme_stylebox_override("normal", panel)
+	help.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			toggle_help())
 	_apply_view()
 	_refresh_markers()  # the orders of a resumed game
 
@@ -702,9 +705,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_PAGEDOWN, KEY_G:
 				step_level(-1)
 			KEY_H when not event.echo:
-				help_full = not help_full
-				_update_help()
-				_layout_hud()
+				toggle_help()
 			KEY_K when not event.echo:
 				legend_on = not legend_on
 				_layout_hud()
@@ -1059,6 +1060,12 @@ func _apply_view() -> void:
 	_apply_cut()
 
 
+func toggle_help() -> void:
+	help_full = not help_full
+	_update_help()
+	_layout_hud()
+
+
 func _update_help() -> void:
 	var labels := {"tool_keys": ToolBar.key_range(_tools.size())}
 	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_K, KEY_H, KEY_C, KEY_X, KEY_V, KEY_N]:
@@ -1166,21 +1173,20 @@ func _update_ghost() -> void:
 
 ## The level line in 3D with the cut on. It says where the level is against the surface at the
 ## view centre: the level just above the highest block of the columns there
-## (the look-at point; the dwarf's column in follow mode), as "Level 5 · 10 below the surface at
-## the view centre". The view centre, so the number answers "how deep is what I look at"; it
-## changes as the view pans over hills, which the wording says.
+## (the look-at point; the dwarf's column in follow mode), as "Level 5 · 10 below the surface".
+## The view centre, so the number answers "how deep is what I look at"; it
+## changes as the view pans over hills.
 func _level_cut_text() -> String:
-	var whole := "%s: whole world" % _key_label(KEY_L)
 	var surface := sim.surface_level(rig.position.x, rig.position.z)
 	if surface < 0:
-		return "Level %d   %s" % [sim.view_level(), whole]
+		return "Level %d" % sim.view_level()
 	var k := sim.view_level() - surface
 	var where := "surface level"
 	if k < 0:
 		where = "%d below the surface" % -k
 	elif k > 0:
 		where = "%d above the surface" % k
-	return "Level %d · %s at the view centre   %s" % [sim.view_level(), where, whole]
+	return "Level %d · %s" % [sim.view_level(), where]
 
 
 ## Lays the HUD out, every frame (the window may be resized). The mini-map top right; the help top left,

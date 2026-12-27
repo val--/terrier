@@ -138,7 +138,7 @@ func _in_3d() -> bool:
 		return kit.fail("toolbar shots: a click on the eye does not show the whole world")
 	var line: Label = main.tools.line
 	print("toolbar whole world: greyed=%s line='%s'" % [main.tools.greyed, line.text])
-	if not main.tools.greyed or not line.visible or not line.text.begins_with("Whole world") \
+	if not main.tools.greyed or not line.visible or not line.text.begins_with("Pick a tool") \
 			or not main.tools.is_lit(ToolBar.LOOK) or main.tools.is_lit(ladder) \
 			or main.tools.shown_name() != ToolBar.LOOK_NAME:
 		return kit.fail("toolbar shots: over the whole world the bar is not greyed with its line and the eye lit")

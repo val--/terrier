@@ -35,8 +35,13 @@ func run() -> bool:
 	await kit.seconds(1.0)
 	if not main.world.level_mode() or not main.level_label.visible:
 		return kit.fail("level shots: L did not turn the level cut on")
-	if not "level cut" in main.help.text.replace(main.NO_BREAK, " "):
-		return kit.fail("level shots: the help line does not show the level cut key")
+	kit.key(KEY_H)
+	await kit.frames(2)
+	var keys: String = main.help.text.replace(main.NO_BREAK, " ")
+	kit.key(KEY_H)
+	await kit.frames(2)
+	if not "level cut" in keys:
+		return kit.fail("level shots: the help does not show the level cut key")
 	await kit.shot("29a_level_surface")
 
 	kit.key(KEY_PAGEDOWN)

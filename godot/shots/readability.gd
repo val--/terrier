@@ -71,7 +71,7 @@ func run() -> bool:
 			await kit.seconds(1.5)
 
 	var line: String = main.level_label.text
-	if not "below the surface at the view centre" in line or not main.gauge.visible:
+	if not "below the surface" in line or not main.gauge.visible:
 		return kit.fail("readability: the level line does not say how far below the surface it is (%s) or there is no gauge" % line)
 	print("shots: readability, level line: %s" % line)
 

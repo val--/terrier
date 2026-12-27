@@ -830,7 +830,7 @@ func _toast_at_level(name: String) -> bool:
 	return true
 
 
-## The help: two lines at most (main.gd HELP), H for all of it and back; fails
+## The help: one line (main.gd HELP), H for all of it and back; fails
 ## unless.
 func _help_lines() -> bool:
 	main._layout_hud()
@@ -842,7 +842,7 @@ func _help_lines() -> bool:
 	await _frames(2)
 	var back: int = main.help.get_line_count()
 	print("ladder_help lines short=%d full=%d back=%d" % [short, full, back])
-	if short > 2 or full <= 2 or back != short:
+	if short > 1 or full <= 2 or back != short:
 		return kit.fail("ladder shots: the help takes %d lines (H: %d, H again: %d)" % [short,
 			full, back])
 	return true
