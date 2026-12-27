@@ -217,7 +217,8 @@ back; both keep the place looked at and the level. The game opens on the 3D view
   it would cover another part (K then says there is no room).
 - The journal (`journal.gd`) tells the colony's events, newest at the foot: discoveries, orders
   given or cancelled ("Dig ordered on 12 blocks", "Cancelled 1 order"), orders the sim dropped (a
-  ladder stopped in one line for the whole ladder), a full stockpile, needs, chats. The bottom
+  ladder stopped in one line for the whole ladder), a full stockpile, needs, chats
+  (a chat told right after another takes its line). The bottom
   message keeps what is about the key or click just made: a refusal ("Can't dig: …"), a drag's or
   the ladder's readout, a setting, a hint; an order given clears it, the journal saying what came
   of it. It is a box of its last 6 lines, the pointer passing through it. A line told again right

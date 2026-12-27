@@ -1,7 +1,8 @@
 extends PanelContainer
 ## The journal: the colony's events, newest last (discoveries, orders given or cancelled, orders
 ## dropped, a full stockpile, needs, chats; main.gd `_tell` and `_process`). Discoveries get a line
-## each; a pair of dwarves' chats get one at most every CHAT_LINE_GAP_TICKS. A box of the last LINES
+## each; a pair of dwarves' chats get one at most every CHAT_LINE_GAP_TICKS, in the place of the chat just
+## before it: a crowd's chatter does not push the news out. A box of the last LINES
 ## lines, the pointer passing through it. A line told again right after itself
 ## is not added: the line counts it instead ("Dig ordered ×7", `tell`). No game time on the lines:
 ## the game has no clock the player sees yet (a day is a need's measure, not shown).
@@ -17,6 +18,8 @@ var label: Label
 var _lines: Array[String] = []
 var _last_told := ""
 var _repeats := 0
+## Whether the newest line is a chat.
+var _chat_last := false
 ## Lines told in all, repeats included (`told`).
 var _told := 0
 ## By pair of dwarves ("a-b", lower index first), the tick of the last chat told.
@@ -42,6 +45,7 @@ func _init(panel_color: Color) -> void:
 ## instead ("<line> ×2", "×3"...). Only lines told one after the other merge.
 func tell(line: String) -> void:
 	_told += 1
+	_chat_last = false
 	if not _lines.is_empty() and line == _last_told:
 		_repeats += 1
 		_lines[-1] = "%s ×%d" % [line, _repeats]
@@ -80,4 +84,8 @@ func tell_chat(e: Dictionary, tick: int) -> void:
 	var pair := "%d-%d" % [mini(e.a, e.b), maxi(e.a, e.b)]
 	if tick - _chat_told.get(pair, -CHAT_LINE_GAP_TICKS) >= CHAT_LINE_GAP_TICKS:
 		_chat_told[pair] = tick
+		if _chat_last:
+			_lines.pop_back()
+			_last_told = ""
 		tell("%s and %s are chatting" % [e.a_name, e.b_name])
+		_chat_last = true
