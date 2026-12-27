@@ -332,6 +332,9 @@ def mend_holes(obj, hair, may):
 BRIGHTEST = {"hair_braids": 0.55}
 
 
+SEAM_IN, SEAM = 3, 8  # texels: see repaint
+
+
 def repaint(obj, px, keep, brightest=1.0, even=1.0):
     """Greys every texel of the kept faces that is not grey already: the skin-painted hair Tripo
     left (mended faces, peach spots, the skin texels of faces on the hairline). Each takes the
@@ -360,12 +363,24 @@ def repaint(obj, px, keep, brightest=1.0, even=1.0):
     if len(src):
         px[on] = grey_mean * (lum(src) / max(float(lum(src).mean()), 1e-4))[:, None]
     px[pale] *= (brightest / px[pale].max(1))[:, None].clip(max=1.0)
+    changed = float((on | pale).sum()) / max(1, int(covered.sum()))
     px[covered] = grey_mean + (px[covered] - grey_mean) * even
+    # The islands' rims, and what lies beyond, take the colour just inside: they showed as pale lines along the seams.
+    for _ in range(SEAM_IN):
+        covered = covered & np.logical_and.reduce([np.roll(covered, s, (0, 1)) for s in ((0, 1), (0, -1), (1, 0), (-1, 0))])
+    for _ in range(SEAM_IN + SEAM):
+        total, count = np.zeros_like(px), np.zeros((h, w), dtype=np.float32)
+        for step in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+            total += np.roll(px * covered[..., None], step, (0, 1))
+            count += np.roll(covered, step, (0, 1))
+        rim = ~covered & (count > 0)
+        px[rim] = total[rim] / count[rim][:, None]
+        covered = covered | rim
     full = np.array(image.pixels[:], dtype=np.float32).reshape(h, w, 4)
     full[..., :3] = px
     image.pixels = full.ravel()
     image.pack()  # keep the edit in the saved preview and the export
-    return float((on | pale).sum()) / max(1, int(covered.sum()))
+    return changed
 
 
 def near_or_in(body_bvh, p):
@@ -616,9 +631,27 @@ def clear_ears(obj, pid):
 
 
 # The crop's crown came out pitted: evened, shape (CROWN_PASSES above CROWN_Z) and shades (EVEN of them left).
-CROWN_Z, CROWN_PASSES, EVEN = 0.88, 25, 0.35
+CROWN_Z, CROWN_PASSES, EVEN = 0.88, 25, 0.25
+PITTED_Z = 0.79  # and its sides and back, down to here
 CROWN_OVER = 0.010  # and no nearer the skull, whose round came through the big flat faces
 NAPE_OVER = 0.012  # behind too: he throws his head back in the dig
+
+
+def own_normals(obj, passes=0):
+    """Lights the piece by its shape as it is now: Tripo's normals still drew the pits smoothed out of the crop,
+    and broke along the seams. `passes` of smoothing first."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    for _ in range(passes):
+        bmesh.ops.smooth_vert(bm, verts=[v for v in bm.verts if not v.is_boundary], factor=0.5,
+                              use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    bm.to_mesh(obj.data)
+    bm.free()
+    F.select_only(obj)
+    if obj.data.has_custom_normals:
+        bpy.ops.mesh.customdata_custom_splitnormals_clear()
+    bpy.ops.object.shade_smooth()
 
 
 def even_crown(obj, body_bvh):
@@ -626,7 +659,7 @@ def even_crown(obj, body_bvh):
     bm.from_mesh(obj.data)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
     for _ in range(CROWN_PASSES):
-        bmesh.ops.smooth_vert(bm, verts=[v for v in bm.verts if v.co.z > CROWN_Z and not v.is_boundary], factor=0.5,
+        bmesh.ops.smooth_vert(bm, verts=[v for v in bm.verts if v.co.z > PITTED_Z and not v.is_boundary], factor=0.5,
                               use_axis_x=True, use_axis_y=True, use_axis_z=True)
         for v in bm.verts:
             at, normal, _, _ = body_bvh.find_nearest(v.co)
@@ -705,6 +738,8 @@ def split_and_fit(bust, kind, pid, target, body_bvh):
         over_ear(bust, *OVER_EAR[pid])
     if pid == "hair_long":
         mirror_left(bust)
+    if pid in ("hair_crop", "hair_braids", "hair_long"):
+        own_normals(bust, 4 if pid == "hair_long" else 0)  # its back is pitted too, between the locks
     moves = np.linalg.norm(field, axis=1)
     return {"icp": err, "faces": len(keep), "mended": len(flipped & keep), "greyed": greyed, "seated": seated,
             "dropped": sum(len(g) for g in groups) - len(keep),

@@ -1733,7 +1733,7 @@ colour (beards and moustache by `beard`, which follows it).
   kept and greyed. The braids' front braid is cut off and the back one mirrored, and their front
   drawn down the forehead to the crop's hairline (Tripo's was high, the temples bare), the near
   white patch at their temples darkened (`BRIGHTEST`); the crop's lock in the ear is cut off
-  (`IN_EAR`) and its rim cut round the ears (`EAR_ARCH`); the topknot's nape is pressed flat above the brim line (`PRESSED`), to stay under the tighter hats; the long hair's right side, torn open over the ear, is his left one mirrored. `-- --regions` writes only the region maps again, the pieces left alone.
+  (`IN_EAR`) and its rim cut round the ears (`EAR_ARCH`); crop, long hair and braids are lit by their own shape, Tripo's normals dropped (`own_normals`); the topknot's nape is pressed flat above the brim line (`PRESSED`), to stay under the tighter hats; the long hair's right side, torn open over the ear, is his left one mirrored. `-- --regions` writes only the region maps again, the pieces left alone.
   - `hair/hair_topknot`: rigid on `Head`. `hair/hair_crop` (rigid, the neck came out through its nape
     when he bowed his head; its pitted crown is evened, `even_crown`), `hair_long`, `hair_braids`: skinned
     on `Head`, the neck and the spine (rigid, they went 30 to 35 mm into the upper back in

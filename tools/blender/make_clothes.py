@@ -22,6 +22,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector, geometry
 from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fit_pieces as F  # noqa: E402
@@ -450,7 +451,7 @@ def shirt_cuffs(body):
 
 
 def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, seams=(),
-               line=None, shown=None, pressed=None):
+               line=None, shown=None, pressed=None, neck=0.0):
     bm = body.skin(("head", "torso", "upper_arms", "forearms", "hips", "thighs"), [
         ((0, 0, hem), (0, 0, -1)), ((0, 0, 0.672), (0, 0, 1))]
         + ([] if wrist > 0.3 else [((0, wrist, 0), (0, 1, 0)), ((0, -wrist, 0), (0, -1, 0))]))
@@ -470,6 +471,15 @@ def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, sea
         bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=point, plane_no=normal)
     if line:
         split_where(bm, line)
+    if neck:  # a rib as wide all round, along the cloth
+        rim = [v.co.copy() for v in bm.verts if v.is_boundary and v.co.z > 0.5 and abs(v.co.y) < 0.2]
+        tree = KDTree(len(rim))
+        for i, p in enumerate(rim):
+            tree.insert(p, i)
+        tree.balance()
+        rib = lambda p: neck - tree.find(p)[2] if p.z > 0.5 else -1.0
+        split_where(bm, rib)
+        rest, paint = paint, lambda c: "rib" if rib(c) > 0 else rest(c)
     if shown:
         cut_where(bm, shown)
     return finish_mesh(name, bm, paint or (lambda c: mat))
@@ -666,6 +676,13 @@ def vest(body):
         for v in (g for g in out if isinstance(g, bmesh.types.BMVert)):
             v.co.z = z
             outside(v, 1.0)
+    # Next to the strip the cut left slivers, which caught the light behind.
+    for _ in range(12):
+        bmesh.ops.smooth_vert(bm, verts=[v for v in bm.verts if HEM + 0.001 < v.co.z < 0.43 and not v.is_boundary], factor=0.5,
+                              use_axis_x=True, use_axis_y=True, use_axis_z=False)
+        for v in bm.verts:
+            if v.co.z < 0.43:
+                outside(v, 1.0 - smoothstep(0.352, 0.40, v.co.z))
     bm.normal_update()
     return finish_mesh("vest", bm, lambda c: "vest", 0.005)
 
@@ -705,17 +722,16 @@ def torus(name, mat, centre, rx, ry, thick, dip=0.0, lumps=0.0):
     return finish_mesh(name, bm, lambda c: mat, 0.0)
 
 
-NECK_RIB = 0.044  # down to this far under the neck's line, the jumper is ribbed
+NECK_RIB = 0.024  # the jumper is ribbed this far from the edge of its neck
 
 
 def jumper(body):
     """A thick knit, ribbed at the hem, the cuffs and the rolled neck."""
     # The neck's rib is the knit's own: a ring laid there sank in it and showed in shreds.
-    neck = lambda p: NECK_RIB - below_neck(p)
-    return shirt_mesh(body, 0.015, "knit", 0.292, "jumper", wrist=0.345, passes=14, line=neck,
+    return shirt_mesh(body, 0.015, "knit", 0.292, "jumper", wrist=0.345, passes=14, neck=NECK_RIB,
                       seams=(((0, 0, 0.325), (0, 0, 1)), on_forearm(0.318), on_forearm(0.318, -1)),
                       paint=lambda c: "rib" if c.z < 0.325 and abs(c.y) < 0.2 or sleeve_left(c, 0.318) < 0
-                      or neck(c) > 0 else "knit")
+                      else "knit")
 
 
 def coat(body):
