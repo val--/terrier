@@ -116,7 +116,8 @@ REGION_BLEED = 8  # texels each region's id is grown into the gutters
 TEXTURE_FORMAT = "JPEG"  # the repainted sheet, packed, would go out as a 3.5 MB PNG per piece
 # Hair down the neck and back would go through it when the head turns and nods if it were rigid
 # on Head: these are skinned instead (see skin_hair), on the head, neck and spine bones only.
-SKINNED = ("hair_long", "hair_braids")
+# The crop too: a bowed head brought the neck out through its nape.
+SKINNED = ("hair_long", "hair_braids", "hair_crop")
 # Slots skinned to follow the face (face_rig.follow_face): the jaw and mouth corners carry them.
 FOLLOW = {"beard": face_rig.BEARD_BONES, "moustache": face_rig.MOUSTACHE_BONES}
 # The beards' rims stood off the cheeks and jaw, air showing under them: seated on the face
@@ -329,7 +330,7 @@ def mend_holes(obj, hair, may):
 BRIGHTEST = {"hair_braids": 0.55}
 
 
-def repaint(obj, px, keep, brightest=1.0):
+def repaint(obj, px, keep, brightest=1.0, even=1.0):
     """Greys every texel of the kept faces that is not grey already: the skin-painted hair Tripo
     left (mended faces, peach spots, the skin texels of faces on the hairline). Each takes the
     piece's mean grey scaled by its brightness over theirs, so their shading stays. Writes into
@@ -357,6 +358,7 @@ def repaint(obj, px, keep, brightest=1.0):
     if len(src):
         px[on] = grey_mean * (lum(src) / max(float(lum(src).mean()), 1e-4))[:, None]
     px[pale] *= (brightest / px[pale].max(1))[:, None].clip(max=1.0)
+    px[covered] = grey_mean + (px[covered] - grey_mean) * even
     full = np.array(image.pixels[:], dtype=np.float32).reshape(h, w, 4)
     full[..., :3] = px
     image.pixels = full.ravel()
@@ -555,6 +557,28 @@ def ear_strand(obj):
     log(f"{obj.name}: {len(off)} faces of the lock in the ear cut off")
 
 
+# The crop's crown came out pitted: evened, shape (CROWN_PASSES above CROWN_Z) and shades (EVEN of them left).
+CROWN_Z, CROWN_PASSES, EVEN = 0.88, 25, 0.35
+CROWN_OVER = 0.010  # and no nearer the skull, whose round came through the big flat faces
+
+
+def even_crown(obj, body_bvh):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    for _ in range(CROWN_PASSES):
+        bmesh.ops.smooth_vert(bm, verts=[v for v in bm.verts if v.co.z > CROWN_Z and not v.is_boundary], factor=0.5,
+                              use_axis_x=True, use_axis_y=True, use_axis_z=True)
+        for v in bm.verts:
+            at, normal, _, _ = body_bvh.find_nearest(v.co)
+            over = CROWN_OVER * min(max((v.co.z - CROWN_Z) / 0.03, 0.0), 1.0)
+            if not v.is_boundary and (v.co - at).dot(normal) < over:
+                v.co = at + normal * over
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+
+
 def split_and_fit(bust, kind, pid, target, body_bvh):
     """Fits the bust by its skin (ICP on male_v3's head and shoulders, then on its head alone,
     then the warp), keeps only its hair and pushes that out of the body. Returns the stats."""
@@ -582,7 +606,7 @@ def split_and_fit(bust, kind, pid, target, body_bvh):
     for g in groups:
         if len(g) >= MIN_SHARE * len(groups[0]):
             keep.update(g)
-    greyed = repaint(bust, px, keep, BRIGHTEST.get(pid, 1.0))
+    greyed = repaint(bust, px, keep, BRIGHTEST.get(pid, 1.0), EVEN if pid == "hair_crop" else 1.0)
     bm = bmesh.new()
     bm.from_mesh(me)
     bm.faces.ensure_lookup_table()
@@ -595,6 +619,8 @@ def split_and_fit(bust, kind, pid, target, body_bvh):
         braid_fix(bust)
     trim_spikes(bust)
     densify(bust, body_bvh)
+    if pid == "hair_crop":
+        even_crown(bust, body_bvh)
     seated = F.seat_on_face(bust, body_bvh) if pid in SEATED else (0, 0.0, 0.0)
     pushed, most = F.push_out(bust, body_bvh, CLEAR, PUSH_RADIUS)
     if pid == "hair_crop":

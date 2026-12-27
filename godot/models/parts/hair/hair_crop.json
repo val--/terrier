@@ -2,8 +2,7 @@
   "format": 1,
   "name": "Short crop",
   "slot": "hair",
-  "mode": "rigid",
-  "bone": "Head",
+  "mode": "skinned",
   "bases": [
     "male_v3"
   ],

@@ -118,6 +118,7 @@ func _picture() -> Control:
 	sun.directional_shadow_max_distance = SHADOWS_TO
 	sun.shadow_blur = 2.5
 	sun.shadow_opacity = 0.7
+	sun.light_energy = 1.0  # the game's, this close, washed out fair skin
 	_view.add_child(sun)
 	_camera = Camera3D.new()
 	_camera.fov = 26.0

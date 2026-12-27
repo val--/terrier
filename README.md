@@ -1263,7 +1263,9 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   his portrait, has him go through all he does in the game.
 - `godot/portrait.gd`: the dwarf in that portrait. `MOVES` lists what he does: a clip, a mood of `gestures.gd`,
   what he carries, the blocks he needs (`creator/stage.gd` `blocks`), where he is seen from. A new clip or
-  gesture gets a line there; `shots/looks.gd` plays them all (82h).
+  gesture gets a line there; `shots/looks.gd` plays them all (82h). The portrait
+  has its own softer light (`wardrobe.gd` `_picture`): the game's, that close, washed out fair skin and
+  drew a hat's shadow like black hair on dark skin.
 - `godot/gestures.gd`: what he does with his arms, back and head over the playing clip, a
   `SkeletonModifier3D` before foot placement (two-bone reaches, no clips):
   the speaker of a chat moves his hands, the listener nods, they take turns; tired (energy under
@@ -1731,7 +1733,8 @@ colour (beards and moustache by `beard`, which follows it).
   drawn down the forehead to the crop's hairline (Tripo's was high, the temples bare), the near
   white patch at their temples darkened (`BRIGHTEST`); the crop's lock in the ear is cut off
   (`EAR_STRAND`). `-- --regions` writes only the region maps again, the pieces left alone.
-  - `hair/hair_crop`, `hair_topknot`: rigid on `Head`. `hair/hair_long`, `hair_braids`: skinned
+  - `hair/hair_topknot`: rigid on `Head`. `hair/hair_crop` (rigid, the neck came out through its nape
+    when he bowed his head; its pitted crown is evened, `even_crown`), `hair_long`, `hair_braids`: skinned
     on `Head`, the neck and the spine (rigid, they went 30 to 35 mm into the upper back in
     `walk`). Each has a region map (see "Head layers"): below the brim line `hair_long`, above it
     the crown `hair_top`, the back `hair_back`, the rest `hair_sides` (the brim line is 20 mm

@@ -466,10 +466,44 @@ def tshirt(body):
 def braces(body):
     """Two bands over the shoulders, from the belt in front to the belt behind."""
     out = []
-    for y in (0.075, -0.075):
-        bm = body.skin(("torso", "hips"), [((0, 0, 0.335), (0, 0, -1)), ((0, y + 0.014, 0), (0, 1, 0)),
-                                           ((0, y - 0.014, 0), (0, -1, 0))])
-        garment(body, bm, 0.015, passes=5)
+    skin = body.skin(("head", "torso", "hips", "upper_arms"))
+    cut_where(skin, lambda p: below_neck(p) + 0.014)  # as the shirt: not up his neck and face
+    trunk = BVHTree.FromBMesh(skin)
+    skin.free()
+    for side in (1, -1):
+        # Each band is drawn as a taut line over him, seen from the side: how far the shirt is from a
+        # point in his chest, all round, the hollows bridged. Cut out of the skin, it wavered with it.
+        n = 64
+        turns = [-48 + 276 * i / n for i in range(n + 1)]  # degrees, from ahead over the shoulder to behind
+        dirs = [Vector((math.cos(a), 0, math.sin(a))) for a in map(math.radians, turns)]
+        # Wider apart over the shoulders, outside the collar.
+        mids = [Vector((-0.03, side * (0.078 + 0.050 * smoothstep(0, 75, t) * (1.0 - smoothstep(125, 205, t))), 0.48)) for t in turns]
+        far = []
+        for d, mid in zip(dirs, mids):
+            hits = [trunk.ray_cast(mid + Vector((0, off, 0)), d)[3] or 0.0 for off in (-0.014, 0.0, 0.014)]
+            far.append(max(hits) + 0.012 if min(hits) > 0 else None)
+        known = [i for i, r in enumerate(far) if r]  # off the skin's edge (the collar, the seat): from either side
+        for i in range(n + 1):
+            if far[i] is None:
+                a, b = max((k for k in known if k < i), default=known[0]), min((k for k in known if k > i), default=known[-1])
+                far[i] = far[a] + (far[b] - far[a]) * ((i - a) / (b - a) if b > a else 0.0)
+        # Off him in the hollow of his back, as the shirt is there.
+        near = far = [r + 0.012 * smoothstep(165, 200, t) for r, t in zip(far, turns)]
+        for _ in range(12):
+            far = [far[0]] + [min(max(far[i], (far[i - 1] + far[i + 1]) / 2), near[i] + 0.006) for i in range(1, n)] + [far[n]]
+        for _ in range(3):
+            far = [far[0]] + [(far[i - 1] + 2 * far[i] + far[i + 1]) / 4 for i in range(1, n)] + [far[n]]
+        bm = bmesh.new()
+        rows = [[bm.verts.new(mid + d * r + Vector((0, off, 0))) for off in (-0.014, 0.0, 0.014)]
+                for d, r, mid in zip(dirs, far, mids)]
+        for a, b in zip(rows, rows[1:]):
+            for i in range(2):
+                bm.faces.new((a[i], a[i + 1], b[i + 1], b[i]))
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, 0.335),
+                               plane_no=(0, 0, -1), clear_outer=True)
+        bm.normal_update()
+        if sum((f.normal.dot(f.calc_center_median() - Vector((-0.03, side * 0.078, 0.48))) for f in bm.faces)) < 0:
+            bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
         out.append(finish_mesh("braces", bm, lambda c: "belt", 0.004))
     return join("braces", out)
 
@@ -552,6 +586,16 @@ def vest(body):
     cut_where(bm, lambda p: p.z - HEM_CUT)
     bmesh.ops.remove_doubles(bm, verts=[v for v in bm.verts if v.co.z < HEM_CUT + 1e-3], dist=0.004)
     edges = [e for e in bm.edges if e.is_boundary and max(v.co.z for v in e.verts) < HEM_CUT + 1e-3]
+    # The cut runs evenly round him: where it doubled back on itself the strip hung in a fold.
+    rim = {}
+    for e in edges:
+        for v in e.verts:
+            rim.setdefault(v, []).append(e.other_vert(v))
+    for _ in range(12):
+        new = {v: v.co.lerp((n[0].co + n[1].co) / 2, 0.5) for v, n in rim.items() if len(n) == 2}
+        for v, co in new.items():
+            v.co = co
+            outside(v, 1.0 - smoothstep(0.352, 0.40, v.co.z))
     for z in (0.5 * (HEM_CUT + HEM), HEM):
         out = bmesh.ops.extrude_edge_only(bm, edges=edges)["geom"]
         edges = [g for g in out if isinstance(g, bmesh.types.BMEdge)]
@@ -756,6 +800,17 @@ def outfit(body, obj, arm, parts):
             even_out(o, lambda p: abs(from_armhole(p)) < 0.06 and abs(p.y) < 0.225)  # short of the elbow
         elif make in (tshirt, jumper, coat):
             even_out(o, in_armpit)
+        elif make is braces:
+            # Taut: no bend where a bone's share changes, nor any pull from the arms.
+            for v in o.data.vertices:
+                for e in [e for e in v.groups if e.weight > 0]:
+                    name = o.vertex_groups[e.group].name
+                    to = "Spine02" if any(b in name for b in ARM_BONES) and "Clavicle" not in name else "Hip" if name == "Pelvis" else None
+                    if to:
+                        much = e.weight
+                        o.vertex_groups[name].add([v.index], 0.0, "REPLACE")
+                        o.vertex_groups[to].add([v.index], much, "ADD")
+            even_out(o, lambda p: True, passes=30)
         if make in (vest_shirt, shirt_cuffs, coat, fur_cuffs):
             off_the_hand(o)
         if make in (fur_cuffs, shirt_cuffs):

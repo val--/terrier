@@ -459,7 +459,8 @@ def fit_beard(body, region):
     log(f"beard: top corners brought in onto the cheeks: half-width over the jaw at most "
         f"{wide:.3f} before, {narrow:.3f} after (the face's {face:.3f})")
     lips = {p.index for p in b.data.polygons if abs(p.center.y) < LIP_HALF_WIDTH
-            and LIP_Z[0] < p.center.z < LIP_Z[1] and p.center.x < LIP_X_MAX and p.normal.x > 0.3}
+            and LIP_Z[0] < p.center.z < LIP_Z[1] and p.center.x < LIP_X_MAX and p.normal.x > 0.3
+            and p.normal.z < 0.6}  # not the top of the beard under them
     b["lips"] = sorted(lips)
     log(f"beard: drawn onto the face by at most {hug_face(b, bvh_body) * 1000:.0f} mm")
     seated, before, after = seat_on_face(b, bvh_body)
