@@ -183,4 +183,5 @@ def main():
     print(f"make_moustache: {len(positions)} vertices, {len(faces)} triangles, half as wide as {positions[:, 2].max():.3f}")
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -9,7 +9,7 @@
 // painted thing (a hard hat) keeps little of it (`own_hue`), or its paint looked stained. A
 // luminance-only transfer (the former one) gave every texel the target's exact chroma: the skin
 // lost the texture's warmth and read grey under the game's sky light. On a flat material the
-// reference is the material's colour, so the result is the target. No channel is pushed past `highlight_top`:
+// reference is the material's colour, so the result is the target. No channel is pushed past HIGHLIGHT_TOP:
 // once the brightest channel passes HIGHLIGHT_KNEE, it eases towards that without reaching it
 // (`highlight`), every channel keeping its share, so a light target keeps its hue and its
 // highlights instead of clipping to white, in the sun too (pale skins and buckles burnt out). Double-sided: pieces cut from a body are open shells.
@@ -46,8 +46,12 @@ uniform int hidden_regions = 0;
 
 // Where the highlight roll-off starts: the value of the target's brightest channel, scaled.
 const float HIGHLIGHT_KNEE = 0.58;  // of the top
-// What it eases towards; lower on the body, whose bald pate burnt out in the sun.
-uniform float highlight_top = 0.78;
+// What it eases towards.
+const float HIGHLIGHT_TOP = 0.78;
+// The channels of `zone_mask` that are skin: it burnt out in the sun, a bald pate first, so it eases towards a
+// lower luminance instead, whatever its hue: a darker skin stays darker than a lighter one.
+uniform vec3 skin = vec3(0.0);
+const float SKIN_TOP = 0.34;
 // Bounds of a texel's chroma relative to the reference (per channel, brightness divided out).
 const float CHROMA_MIN = 0.5;
 const float CHROMA_MAX = 2.0;
@@ -56,24 +60,24 @@ float lum(vec3 c) {
 	return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
-// A brightest channel `p` passed through as is up to HIGHLIGHT_KNEE, then easing towards
-// `highlight_top` without reaching it (same value and slope at the knee).
-float highlight(float p) {
-	float knee = HIGHLIGHT_KNEE * highlight_top;
+// `p` passed through as is up to HIGHLIGHT_KNEE, then easing towards `top` without reaching it
+// (same value and slope at the knee).
+float highlight(float p, float top) {
+	float knee = HIGHLIGHT_KNEE * top;
 	if (p <= knee) {
 		return p;
 	}
-	float room = highlight_top - knee;
+	float room = top - knee;
 	return knee + room * (1.0 - exp(-(p - knee) / room));
 }
 
-vec3 recolour(vec3 c, vec3 ref, vec3 target, float m) {
+vec3 recolour(vec3 c, vec3 ref, vec3 target, float m, float is_skin) {
 	float s = lum(c) / max(lum(ref), 1e-4);
 	// The texel's own chroma against the reference's: 1 where it has the reference's hue.
 	vec3 chroma = clamp(c / max(ref, vec3(1e-4)) / max(s, 1e-4), CHROMA_MIN, CHROMA_MAX);
 	vec3 shaded = target * mix(vec3(1.0), chroma, own_hue) * s;
-	float peak = max(shaded.r, max(shaded.g, shaded.b));
-	shaded *= highlight(peak) / max(peak, 1e-4);
+	float peak = is_skin > 0.5 ? lum(shaded) : max(shaded.r, max(shaded.g, shaded.b));
+	shaded *= highlight(peak, is_skin > 0.5 ? SKIN_TOP : HIGHLIGHT_TOP) / max(peak, 1e-4);
 	return mix(c, shaded, clamp(m, 0.0, 1.0));
 }
 
@@ -87,9 +91,9 @@ void fragment() {
 	vec3 c = texture(albedo_tex, UV).rgb * albedo_color.rgb;
 	vec3 m = use_mask ? texture(zone_mask, UV).rgb : vec3(1.0, 0.0, 0.0);
 	m *= zone_on;
-	c = recolour(c, ref_r, colour_r, m.r);
-	c = recolour(c, ref_g, colour_g, m.g);
-	c = recolour(c, ref_b, colour_b, m.b);
+	c = recolour(c, ref_r, colour_r, m.r, skin.r);
+	c = recolour(c, ref_g, colour_g, m.g, skin.g);
+	c = recolour(c, ref_b, colour_b, m.b, skin.b);
 	ALBEDO = c;
 	ROUGHNESS = roughness;
 	METALLIC = 0.0;

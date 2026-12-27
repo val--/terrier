@@ -1823,6 +1823,9 @@ colour (beards and moustache by `beard`, which follows it).
     the nose, no texture, material `moustache`) into the same GLB. Run it after `fit_identity.py -- --finish`,
     which writes the torn one, its texture and its mask back (delete those two, and give the sidecar's
     colour `"material": "moustache"` again).
+  - All four beards' sideburns stopped in a stump on the cheek: `tools/blender/add_sideburns.py` lays a strip of
+    hair on the skin before the ear, from inside the beard up to a point at the temple, under the hair or the
+    hat's brim. It works on the built GLBs: run it again after a rebuild (a second run changes nothing).
   - Every piece is an open shell (double-sided) with a mask, `r` on the whole piece.
   - Checks: each hair piece against each beard and the moustache, beards and moustache against
     hard hat B, and every clip (only pieces going into the body: the body under an open shell is
@@ -2059,7 +2062,8 @@ Piece (`<id>.json`):
   gave every texel the chosen colour's exact chroma: the skin lost the texture's warmth and read
   grey under the game's sky light.) No channel is pushed past 1: once the brightest channel
   passes 0.45 (linear light), it eases towards 0.78 without reaching it, so a light colour keeps its
-  hue and its highlights in the sun instead of clipping to white; a hat keeps little of its texture's own
+  hue and its highlights in the sun instead of clipping to white (skin eases towards a lower
+  luminance, so that a darker skin always stays the darker one); a hat keeps little of its texture's own
   hues, its paint looked stained (`own_hue`, `godot/creator/tint.gdshader`). Every zone must match a surface.
 
 Example, `godot/models/parts/headwear/hat_placeholder.json`:
