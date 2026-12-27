@@ -49,12 +49,13 @@ const CROWN_SHADE := 0.66
 ## depth fade on (fade_trees).
 static var _tree_materials: Array[ShaderMaterial] = []
 static var _tree_shader := preload("res://tree.gdshader")
-## Each tree material's falling twin (tree_falling.gdshader: receives no shadow), made on demand.
+## Each crown material's falling twin (tree_falling.gdshader: receives no shadow), made with it: the
+## first tree felled made the game wait 20 ms for its shader.
 static var _falling_twins := {}
 static var _falling_shader := preload("res://tree_falling.gdshader")
 ## Each look's model's trunk and crown meshes, their surfaces on tree materials (_model).
 static var _models := {}
-## Each crown mesh's triangles, to find what it hides (crown_meets).
+## Each crown mesh's triangles (_model), to find what it hides (crown_meets).
 static var _leaves := {}
 
 
@@ -111,11 +112,6 @@ static func falling(prop: Node3D) -> void:
 			var m := part.mesh.surface_get_material(i)
 			if not m is ShaderMaterial or (m as ShaderMaterial).shader != _tree_shader:
 				continue
-			if not _falling_twins.has(m):
-				var twin: ShaderMaterial = m.duplicate()
-				twin.shader = _falling_shader
-				_tree_materials.append(twin)
-				_falling_twins[m] = twin
 			part.set_surface_override_material(i, _falling_twins[m])
 
 
@@ -135,7 +131,15 @@ static func _model(variant: int) -> Array[Mesh]:
 				var color := m.albedo_color
 				if part == "crown":
 					color = Color(color.r * CROWN_SHADE, color.g * CROWN_SHADE, color.b * CROWN_SHADE)
-				mesh.surface_set_material(i, _tree_material(color))
+				var material := _tree_material(color)
+				mesh.surface_set_material(i, material)
+				if part == "crown":
+					var twin: ShaderMaterial = material.duplicate()
+					twin.shader = _falling_shader
+					_tree_materials.append(twin)
+					_falling_twins[material] = twin
+			if part == "crown":
+				_leaves[mesh] = mesh.generate_triangle_mesh()
 			meshes.append(mesh)
 		scene.free()
 		_models[look] = meshes
@@ -145,8 +149,6 @@ static func _model(variant: int) -> Array[Mesh]:
 ## Whether the ray from `from` along `toward` meets the leaves of the standing tree `prop`.
 static func crown_meets(prop: Node3D, from: Vector3, toward: Vector3) -> bool:
 	for part: MeshInstance3D in prop.get_children().slice(1):  # its crown, over its trunk
-		if not _leaves.has(part.mesh):
-			_leaves[part.mesh] = part.mesh.generate_triangle_mesh()
 		var to_mesh := (prop.transform * part.transform).affine_inverse()
 		if not _leaves[part.mesh].intersect_ray(to_mesh * from, (to_mesh.basis * toward).normalized()).is_empty():
 			return true
