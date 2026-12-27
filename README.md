@@ -653,9 +653,8 @@ highest of the surface levels (the level just above a column's highest block,
 `World::surface_level`) of the column and the eight around it, so a dug hole, shaft or ladder does
 not read as the surface; under a hill or the mountain it is its top. A gauge under the line
 (`level_gauge.gd`) draws the world's height, one notch a level and a number every five, sky above
-that surface and ground below it, with pointers to the shown level and the surface on its right;
-close together the two labels are pushed apart in order, and on the same level they become one
-(`level 6 = surface`). The help, level line and gauge sit on opaque dark panels. The 2D map's
+that surface and ground below it, a green line between them and a white band on the shown level, its number
+on the left. It is a narrow column, without words: the level line above says them. The help, level line and gauge sit on opaque dark panels. The 2D map's
 line is unchanged.
 
 The tools, in the tool bar's order (a tool's key is its place on the bar, see "Tool bar";
