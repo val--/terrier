@@ -19,6 +19,7 @@ import sys
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector, geometry
 from mathutils.bvhtree import BVHTree
 
@@ -477,33 +478,31 @@ def braces(body):
         dirs = [Vector((math.cos(a), 0, math.sin(a))) for a in map(math.radians, turns)]
         # Wider apart over the shoulders, outside the collar.
         mids = [Vector((-0.03, side * (0.078 + 0.050 * smoothstep(0, 75, t) * (1.0 - smoothstep(125, 205, t))), 0.48)) for t in turns]
-        far = []
-        for d, mid in zip(dirs, mids):
+        lines, cloth = [], []
+        for off in (-0.014, 0.0, 0.014):  # each edge and the middle on its own: the band bends round his back
             # From outside in: the shirt has an inner face too.
-            hits = [0.4 - (trunk.ray_cast(mid + Vector((0, off, 0)) + d * 0.4, -d)[3] or 0.4) for off in (-0.014, 0.0, 0.014)]
-            far.append(max(hits) + 0.006 if min(hits) > 0 else None)
-        known = [i for i, r in enumerate(far) if r]  # off the skin's edge (the collar, the seat): from either side
-        for i in range(n + 1):
-            if far[i] is None:
-                a, b = max((k for k in known if k < i), default=known[0]), min((k for k in known if k > i), default=known[-1])
-                far[i] = far[a] + (far[b] - far[a]) * ((i - a) / (b - a) if b > a else 0.0)
-        near = far
-        for _ in range(12):
-            far = [far[0]] + [min(max(far[i], (far[i - 1] + far[i + 1]) / 2), near[i] + 0.006) for i in range(1, n)] + [far[n]]
-        for _ in range(3):
-            far = [far[0]] + [(far[i - 1] + 2 * far[i] + far[i + 1]) / 4 for i in range(1, n)] + [far[n]]
+            hits = [trunk.ray_cast(mid + Vector((0, off, 0)) + d * 0.4, -d)[3] for d, mid in zip(dirs, mids)]
+            known = [i for i, h in enumerate(hits) if h and h < 0.4]  # off the shirt's edge (collar, hem): from either side
+            on = list(np.interp(range(n + 1), known, [0.4 - hits[i] for i in known]))
+            far = near = [r + 0.006 for r in on]
+            for _ in range(12):
+                far = [far[0]] + [min(max(far[i], (far[i - 1] + far[i + 1]) / 2), near[i] + 0.004) for i in range(1, n)] + [far[n]]
+            for _ in range(3):
+                far = [far[0]] + [(far[i - 1] + 2 * far[i] + far[i + 1]) / 4 for i in range(1, n)] + [far[n]]
+            lines.append([mid + d * r + Vector((0, off, 0)) for d, r, mid in zip(dirs, far, mids)])
+            cloth.append([mid + d * (r - 0.004) + Vector((0, off * 0.9, 0)) for d, r, mid in zip(dirs, on, mids)])
         bm = bmesh.new()
-        rows = [[bm.verts.new(mid + d * r + Vector((0, off, 0))) for off in (-0.014, 0.0, 0.014)]
-                for d, r, mid in zip(dirs, far, mids)]
-        for a, b in zip(rows, rows[1:]):
-            for i in range(2):
-                bm.faces.new((a[i], a[i + 1], b[i + 1], b[i]))
+        # The band, and its two sides down into the shirt: no daylight under it.
+        across = [[bm.verts.new(p) for p in line] for line in (cloth[0], *lines, cloth[2])]
+        for a, b in zip(across, across[1:]):
+            for i in range(n):
+                bm.faces.new((a[i], b[i], b[i + 1], a[i + 1]))
         bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, 0.335),
                                plane_no=(0, 0, -1), clear_outer=True)
         bm.normal_update()
         if sum((f.normal.dot(f.calc_center_median() - Vector((-0.03, side * 0.078, 0.48))) for f in bm.faces)) < 0:
             bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
-        out.append(finish_mesh("braces", bm, lambda c: "belt", 0.004))
+        out.append(finish_mesh("braces", bm, lambda c: "belt", 0.0))
     return join("braces", out)
 
 
