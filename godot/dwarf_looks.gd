@@ -30,7 +30,7 @@ const WORKWEAR := [
 	["Khaki", "Faded blue", "Linen"],
 	["Slate", "Olive", "Ochre"],
 	["Denim", "Stone", "Rust"],
-	["Olive", "Linen", "Slate"],
+	["Olive", "Linen", "Denim"],
 	["Slate", "Faded blue", "Ochre"],
 	["Khaki", "Rust", "Stone"],
 ]

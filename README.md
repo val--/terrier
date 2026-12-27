@@ -2058,8 +2058,9 @@ Piece (`<id>.json`):
   out), so a speck of another colour does not blow up. (Scaling by luminance alone, as before,
   gave every texel the chosen colour's exact chroma: the skin lost the texture's warmth and read
   grey under the game's sky light.) No channel is pushed past 1: once the brightest channel
-  passes 0.75 (linear light), it eases towards 1 without reaching it, so a light colour keeps its
-  hue and its highlights instead of clipping to white (`godot/creator/tint.gdshader`). Every zone must match a surface.
+  passes 0.45 (linear light), it eases towards 0.78 without reaching it, so a light colour keeps its
+  hue and its highlights in the sun instead of clipping to white; a hat keeps little of its texture's own
+  hues, its paint looked stained (`own_hue`, `godot/creator/tint.gdshader`). Every zone must match a surface.
 
 Example, `godot/models/parts/headwear/hat_placeholder.json`:
 

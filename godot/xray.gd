@@ -8,10 +8,10 @@ extends RefCounted
 
 const SHADER := preload("res://xray.gdshader")
 ## Silhouette colours: a dwarf in his own (dwarf_view.gd sets it on his meshes, `own_tint`), this
-## light yellow without one; the stones a pale grey, the orders their markers' orange (alpha: the
+## light yellow without one; the stones a pale grey, faint (a dug hall leaves dozens), the orders their markers' orange (alpha: the
 ## strong stripes; the others are a bit over half as strong).
 const DWARF := Color(1.0, 0.92, 0.6, 0.85)
-const STONE := Color(0.82, 0.84, 0.88, 0.85)
+const STONE := Color(0.82, 0.84, 0.88, 0.4)
 const ORDER := Color(1.0, 0.5, 0.05, 0.6)
 ## How far in front of a silhouette the terrain must be to hide it (see xray.gdshader), in
 ## blocks: past a foot sunk in a slope.

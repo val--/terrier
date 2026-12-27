@@ -347,6 +347,12 @@ func _add_skinned(p: Dictionary) -> Array:
 	return out
 
 
+## How much of its texture's own hues a hat keeps under its colour (tint.gdshader): its paint is even.
+const PAINT_HUE := 0.15
+## The brightest a body's colour gets (the same).
+const SKIN_TOP := 0.55
+
+
 ## Turns every surface of a piece's meshes into tint.gdshader materials, by zone.
 func _tint_piece(p: Dictionary, root: Node) -> void:
 	if not _zones.has(p.slot):
@@ -400,6 +406,8 @@ func _tint_surface(owner: String, mi: MeshInstance3D, i: int, zones: Array, mask
 	m.set_shader_parameter("use_mask", mask != null)
 	if mask != null:
 		m.set_shader_parameter("zone_mask", mask)
+	m.set_shader_parameter("highlight_top", SKIN_TOP if owner == "base" else 0.78)
+	m.set_shader_parameter("own_hue", PAINT_HUE if owner == "headwear" else 1.0)
 	m.set_shader_parameter("zone_on", Vector3.ZERO)
 	for z in zones:
 		var ch: String = z.channel if mask != null else "r"
