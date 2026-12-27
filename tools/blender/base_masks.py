@@ -264,7 +264,7 @@ def main():
 
     regions = reg.copy()
     regions[(reg == rid["torso"]) & (height > neck_line(place[..., 0], place[..., 1]) - NECK_UNDER)] = rid["head"]
-    regions[(reg == rid["upper_arms"]) & (np.abs(place[..., 1]) < SHORT_SLEEVE)] = rid["torso"]
+    regions[np.isin(reg, [rid["upper_arms"], rid["forearms"]]) & (np.abs(place[..., 1]) < SHORT_SLEEVE)] = rid["torso"]
     regions[underwear] = rid["hips"]
     small = regions[::f, ::f].astype(np.float32)  # nearest: ids must not blend
     small = grow(small, small > 0, GROW)
