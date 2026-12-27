@@ -560,6 +560,7 @@ def ear_strand(obj):
 # The crop's crown came out pitted: evened, shape (CROWN_PASSES above CROWN_Z) and shades (EVEN of them left).
 CROWN_Z, CROWN_PASSES, EVEN = 0.88, 25, 0.35
 CROWN_OVER = 0.010  # and no nearer the skull, whose round came through the big flat faces
+NAPE_OVER = 0.009  # behind too: he throws his head back in the dig
 
 
 def even_crown(obj, body_bvh):
@@ -571,7 +572,8 @@ def even_crown(obj, body_bvh):
                               use_axis_x=True, use_axis_y=True, use_axis_z=True)
         for v in bm.verts:
             at, normal, _, _ = body_bvh.find_nearest(v.co)
-            over = CROWN_OVER * min(max((v.co.z - CROWN_Z) / 0.03, 0.0), 1.0)
+            over = max(CROWN_OVER * min(max((v.co.z - CROWN_Z) / 0.03, 0.0), 1.0),
+                       NAPE_OVER * min(max((v.co.z - 0.77) / 0.02, 0.0), 1.0) if v.co.x < -0.06 else 0.0)
             if not v.is_boundary and (v.co - at).dot(normal) < over:
                 v.co = at + normal * over
     bm.to_mesh(obj.data)

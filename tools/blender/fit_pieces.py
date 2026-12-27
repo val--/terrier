@@ -465,11 +465,49 @@ def fit_beard(body, region):
     log(f"beard: drawn onto the face by at most {hug_face(b, bvh_body) * 1000:.0f} mm")
     seated, before, after = seat_on_face(b, bvh_body)
     n, most = push_out(b, bvh_body, HEAD_CLEAR, BEARD_PUSH_RADIUS)
+    log(f"beard: {face_out(b)} faces beside the sideburns turned out")
     lo, hi = bbox([v.co for v in b.data.vertices])
     log(f"beard: scale {s:.3f}: front at {hi.x:.3f}, back at {lo.x:.3f}; {seated} vertices seated on "
         f"the face (gap at most {before * 1000:.0f} mm before, {after * 1000:.0f} after); "
         f"{n} vertices pushed off the face (at most {most * 1000:.0f} mm)")
     return b
+
+
+def face_out(obj):
+    """Turns out the faces beside the sideburns that show their back (a tuck in Tripo's shell, seen as a
+    dark hole), and paints them from the nearest hair facing out."""
+    me = obj.data
+    turned = set()
+    for _ in range(3):
+        tree = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices[:] for p in me.polygons])
+        seen = set()
+        for side in (1, -1):
+            for ahead in (0.0, 0.4, 0.9):
+                d = Vector((-ahead, -side, 0.0)).normalized()
+                for z in np.arange(0.66, 0.76, 0.0025):
+                    for x in np.arange(0.0, 0.14, 0.0025):
+                        _, n, i, _ = tree.ray_cast(Vector((x, side * 0.11, z)) - d * 0.3, d)
+                        if i is not None and n.dot(d) > 0:
+                            seen.add(i)
+        seen -= turned
+        if not seen:
+            break
+        turned |= seen
+        for i in seen:
+            me.polygons[i].flip()
+        me.update()
+    out = [p for p in me.polygons if p.index not in turned and p.normal.y * p.center.y > 0]
+    kd = KDTree(len(out))
+    for k, p in enumerate(out):
+        kd.insert(p.center, k)
+    kd.balance()
+    uv = me.uv_layers.active.data
+    for i in turned:
+        if abs(me.polygons[i].center.y) > LIP_HALF_WIDTH:
+            like = out[kd.find(me.polygons[i].center)[1]]
+            for loop, other in zip(me.polygons[i].loop_indices, like.loop_indices):
+                uv[loop].uv = uv[other].uv[:]
+    return len(turned)
 
 
 def hug_face(obj, bvh):

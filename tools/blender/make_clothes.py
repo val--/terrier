@@ -801,16 +801,13 @@ def outfit(body, obj, arm, parts):
         elif make in (tshirt, jumper, coat):
             even_out(o, in_armpit)
         elif make is braces:
-            # Taut: no bend where a bone's share changes, nor any pull from the arms.
+            # Taut: no bend where a bone's share changes; the arms move them over the shoulders alone, as the shirt.
             for v in o.data.vertices:
                 for e in [e for e in v.groups if e.weight > 0]:
                     name = o.vertex_groups[e.group].name
-                    to = "Spine02" if any(b in name for b in ARM_BONES) and "Clavicle" not in name else "Hip" if name == "Pelvis" else None
-                    if to:
-                        much = e.weight
-                        o.vertex_groups[name].add([v.index], 0.0, "REPLACE")
-                        o.vertex_groups[to].add([v.index], much, "ADD")
-            even_out(o, lambda p: True, passes=30)
+                    if any(b in name for b in ARM_BONES):
+                        o.vertex_groups[name].add([v.index], e.weight * smoothstep(0.45, 0.53, v.co.z), "REPLACE")
+            even_out(o, lambda p: True)  # no more, or they part from the shirt when he stoops
         if make in (vest_shirt, shirt_cuffs, coat, fur_cuffs):
             off_the_hand(o)
         if make in (fur_cuffs, shirt_cuffs):

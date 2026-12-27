@@ -1302,7 +1302,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   Asleep, he lays his hat on the floor (`dwarf_view.gd` `doff`).
   They carry the base's joints: after `build_dwarf.py -- --base male_v3` run it again, or the rig
   refuses them. `tools/blender/trim_beard.py` took the strand off the nose of the braided beard,
-  `mend_braids.py` lays clean hair over the dark band at the nape of the braids.
+  `mend_braids.py` lays clean hair over the dark band at the nape of the braids, flush with the hair above
+  it, and takes out the torn hem's shreds: run it after `fit_identity.py -- --finish`, then `-- --regions` again.
 - Shots: `--looks-only` (`shots/looks.gd`, `82*.png`, in no other run): fails unless 24 dwarves are
   born right and every piece fits, looks are read back, the click, keys and arrows work, and the
   dwarf in the game wears what the panel shows, in underwear, in outfit and hat, without his beard.

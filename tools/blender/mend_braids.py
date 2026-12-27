@@ -31,6 +31,8 @@ COLUMNS = 56
 THICK = 0.0062  # over the band (2 to 3 mm of hair) and its hem (up to 5)
 EDGE = 0.12  # the share of the sheet over which it comes down to EDGE_THICK
 EDGE_THICK = 0.0012
+MEET = 0.45  # the share of its height over which it leaves the surface of the hair above it: no step there
+SHREDS, SHREDS_FROM = 0.015, 0.827  # the torn hem's bits this near over the sheet, above this height, go
 PATCH = 0.035  # the side of the square of plain hair, of the texture
 LONG = 100  # the region map's red for hair_long, which no hat hides (fit_identity.REGION_IDS x 25)
 TYPES = {5121: "u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
@@ -71,8 +73,8 @@ def patch():
     return np.array([x, y]) / n
 
 
-def sheet():
-    """The sheet's points, normals and triangles, and where each point lies on it (0 to 1, across and down)."""
+def sheet(hair):
+    """`hair`: the piece's surface (a tree). The sheet's points, normals and triangles, and where each point lies on it (0 to 1, across and down)."""
     bpy.ops.import_scene.gltf(filepath=BASE)
     body = max((o for o in bpy.data.objects if o.type == "MESH"), key=lambda o: len(o.data.vertices))
     skin = BVHTree.FromPolygons([body.matrix_world @ v.co for v in body.data.vertices],
@@ -80,13 +82,40 @@ def sheet():
     across, down = np.meshgrid(np.linspace(0, 1, COLUMNS), np.linspace(0, 1, ROWS))
     radius, height = np.zeros(across.shape), np.zeros(across.shape)
     turns = np.radians((across * 2 - 1) * RIM[0][-1])
+    # How far out the hair above it is, at its top edge, the braids' roots evened away.
+    above = []
+    for turn in turns[0]:
+        way = Vector((-np.cos(turn), np.sin(turn), 0))
+        far = [hair.ray_cast(Vector((AXIS_X, 0, HIGH + up)) + way * 0.4, -way)[3] for up in (0.0, 0.004, 0.008)]
+        far = [0.4 - f for f in far if f]
+        above.append(np.median(far) if far else np.nan)
+    above = np.array(above)
+    known = ~np.isnan(above)
+    above = np.interp(np.arange(COLUMNS), np.arange(COLUMNS)[known], above[known])
+    above = np.array([np.median(above[max(0, i - 4):i + 5]) for i in range(COLUMNS)])
+    above = np.convolve(np.pad(above, 3, "edge"), np.ones(7) / 7, "valid")
+    # And at each height: the sheet stays over its torn hem, whose dents are bridged; the braids go over it.
+    over = np.zeros(across.shape)
+    for r, c in np.ndindex(across.shape):
+        low = np.interp(np.degrees(abs(turns[r, c])), *RIM)
+        way = Vector((-np.cos(turns[r, c]), np.sin(turns[r, c]), 0))
+        far = hair.ray_cast(Vector((AXIS_X, 0, HIGH + (low - HIGH) * down[r, c])) + way * 0.4, -way)[3]
+        over[r, c] = min(0.4 - far, above[c] + 0.004) if far else 0.0
+    def spread(a, pick, by=3):
+        a = np.pad(a, by, "edge")
+        return pick([np.roll(a, (i, j), (0, 1)) for i in range(-by, by + 1) for j in range(-by, by + 1)], axis=0)[by:-by, by:-by]
+    over = spread(spread(spread(over, np.max), np.min), np.mean, 1)
     for at in np.ndindex(across.shape):
         low = np.interp(np.degrees(abs(turns[at])), *RIM)
         height[at] = HIGH + (low - HIGH) * down[at]
         way = Vector((-np.cos(turns[at]), np.sin(turns[at]), 0))
         far = skin.ray_cast(Vector((AXIS_X, 0, height[at])) + way * 0.4, -way)[3]
-        inside = min(across[at], 1 - across[at], down[at], 1 - down[at]) / EDGE
+        inside = min(across[at], 1 - across[at], 1 - down[at]) / EDGE
         radius[at] = 0.4 - far + EDGE_THICK + (THICK - EDGE_THICK) * np.sin(min(inside, 1) * np.pi / 2)
+        meet = np.clip(1 - down[at] / MEET, 0, 1) * min(inside, 1)
+        meet = meet * meet * (3 - 2 * meet)
+        radius[at] += (above[at[1]] + 0.0005 - radius[at]) * meet
+        radius[at] += max(over[at] + 0.0008 - radius[at], 0) * min(4 * meet, 1)
     points = np.stack([AXIS_X - np.cos(turns) * radius, height, -np.sin(turns) * radius], -1)
     along, over = np.gradient(points, axis=1), np.gradient(points, axis=0)
     normals = np.cross(along, over)
@@ -121,7 +150,17 @@ def main():
 
     at = prim["attributes"]
     points = read(at["POSITION"])
-    new, normals, faces, where = sheet()
+    old = read(prim["indices"]).reshape(-1, 3)
+    new, normals, faces, where = sheet(BVHTree.FromPolygons([Vector((p[0], -p[2], p[1])) for p in points.tolist()], old.tolist()))
+    cloth = BVHTree.FromPolygons([Vector(p) for p in new.tolist()], faces.tolist())
+    keep = []
+    for tri in old:
+        c = Vector(points[tri].mean(0).tolist())
+        at_, normal, _, _ = cloth.find_nearest(c)
+        turn = np.degrees(abs(np.arctan2(c.z, AXIS_X - c.x)))
+        top = points[tri][:, 1].max()  # those the sheet's top edge meets stay, or skin shows along it
+        keep.append(not (SHREDS_FROM < c.y and top < HIGH - 0.004 and turn < RIM[0][-1] - 8 and (c - at_).dot(normal) < SHREDS))
+    print(f"mend_braids: {len(keep) - sum(keep)} faces of the torn hem taken out")
     tree = KDTree(len(points))
     for k, p in enumerate(points.tolist()):
         tree.insert(p, k)
@@ -133,8 +172,10 @@ def main():
         prim["indices"]: (faces + len(points)).reshape(-1, 1),
     }
     for index, rows in more.items():
-        a, old = doc["accessors"][index], read(index)
-        whole = np.concatenate([old, rows.astype(old.dtype)])
+        a, had = doc["accessors"][index], read(index)
+        if index == prim["indices"]:
+            had = had.reshape(-1, 3)[keep].reshape(-1, 1)
+        whole = np.concatenate([had, rows.astype(had.dtype)])
         a["count"] = len(whole)
         if index == at["POSITION"]:
             a["min"], a["max"] = whole.min(0).tolist(), whole.max(0).tolist()
