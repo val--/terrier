@@ -75,9 +75,9 @@ def smooth(rows, count):
     return np.array(out)
 
 
-def lobe(skin):
+def lobe(skin, curve=CURVE):
     """His right lobe: its points (ALONG x ROUND) and its middle line on the skin."""
-    line = smooth(CURVE, ALONG)
+    line = smooth(curve, ALONG)
     middle, out = [], []
     for z, y, _, _ in line:
         hit, normal, _, _ = skin.ray_cast(Vector((1, min(y, 0.7155), z)), Vector((-1, 0, 0)))
@@ -104,27 +104,31 @@ def lobe(skin):
     return points, middle
 
 
-def main():
+def face():
+    """male_v3's skin: its points, a tree of it, and each point's share of BONES."""
     base, read = load(BASE)
     body = max((p for m in base["meshes"] for p in m["primitives"]), key=lambda p: base["accessors"][p["attributes"]["POSITION"]]["count"])
     at = body["attributes"]
     flesh = read(at["POSITION"])
-    skin = BVHTree.FromPolygons(flesh.tolist(), read(body["indices"]).reshape(-1, 3).tolist())
-    points, middle = lobe(skin)
+    joints, weights, theirs = read(at["JOINTS_0"]), read(at["WEIGHTS_0"]), names(base)
+    share = np.stack([(weights * (joints == theirs.index(b))).sum(1) for b in BONES], 1)
+    return flesh, BVHTree.FromPolygons(flesh.tolist(), read(body["indices"]).reshape(-1, 3).tolist()), share
 
-    doc, own = load(PIECE)
-    bones, theirs = names(doc), names(base)
-    joints, weights = read(at["JOINTS_0"]), read(at["WEIGHTS_0"])
-    own_share = np.zeros((len(flesh), len(BONES)))  # of the skin: Jaw and the corners of the mouth
-    for k, bone in enumerate(BONES):
-        own_share[:, k] = (weights * (joints == theirs.index(bone))).sum(1)
-    held = np.zeros((ALONG * ROUND, len(BONES)))
-    for k, p in enumerate(points.reshape(-1, 3)):
+
+def follow(points, flesh, share):
+    """Each point's share of BONES: that of the skin nearest to it."""
+    held = np.zeros((len(points), len(BONES)))
+    for k, p in enumerate(points):
         far = np.linalg.norm(flesh - p, axis=1)
         near = np.argpartition(far, NEAR)[:NEAR]
         pull = 1 / np.maximum(far[near], 1e-4) ** 2
-        held[k] = (own_share[near] * pull[:, None]).sum(0) / pull.sum()
-    held = held.reshape(ALONG, ROUND, -1)
+        held[k] = (share[near] * pull[:, None]).sum(0) / pull.sum()
+    return held
+
+
+def moustache(points, middle, flesh, share):
+    """Both sides of a moustache from `lobe`'s: positions, normals, triangles, shares of BONES and the head."""
+    held = follow(points.reshape(-1, 3), flesh, share).reshape(ALONG, ROUND, -1)
     for _ in range(2):
         held[1:-1] = (held[:-2] + 2 * held[1:-1] + held[2:]) / 4
     held = held.reshape(-1, len(BONES))
@@ -149,6 +153,14 @@ def main():
     faces = np.concatenate([faces, faces[:, ::-1] + len(flat)])
     shares = np.concatenate([held, held[:, [0, 2, 1]]])
     shares = np.concatenate([shares, 1 - shares.sum(1, keepdims=True)], 1).astype("<f4")
+    return positions, normals, faces, shares
+
+
+def main():
+    flesh, skin, share = face()
+    positions, normals, faces, shares = moustache(*lobe(skin), flesh, share)
+    doc, own = load(PIECE)
+    bones = names(doc)
     which = np.tile([bones.index(b) for b in (*BONES, "Head")], (len(shares), 1)).astype("u1")
     assert shares.min() >= 0 and len(positions) < 65536
 

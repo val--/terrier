@@ -1823,9 +1823,11 @@ colour (beards and moustache by `beard`, which follows it).
     the nose, no texture, material `moustache`) into the same GLB. Run it after `fit_identity.py -- --finish`,
     which writes the torn one, its texture and its mask back (delete those two, and give the sidecar's
     colour `"material": "moustache"` again).
-  - All four beards' sideburns stopped in a stump on the cheek: `tools/blender/add_sideburns.py` lays a strip of
-    hair on the skin before the ear, from inside the beard up to a point at the temple, under the hair or the
-    hat's brim. It works on the built GLBs: run it again after a rebuild (a second run changes nothing).
+  - `tools/blender/finish_beards.py` finishes the four beards on their built GLBs: run it again after a rebuild
+    (a second run changes nothing). Their sideburns stopped in a stump on the cheek: it lays a strip of hair on
+    the skin before the ear, from inside the beard up to a point at the temple, under the hair or the hat's brim.
+    The moustache of `beard_short`, `beard_forked` and `beard_braided` was two stubs beside the nose, the lip
+    bare between them: it sinks them in the skin and lays two lobes that meet under the nose, as the handlebar's.
   - Every piece is an open shell (double-sided) with a mask, `r` on the whole piece.
   - Checks: each hair piece against each beard and the moustache, beards and moustache against
     hard hat B, and every clip (only pieces going into the body: the body under an open shell is
