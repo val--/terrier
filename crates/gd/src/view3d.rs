@@ -482,11 +482,39 @@ float seam(float x, float half_width, float pixel) {
 	return 1.0 - smoothstep(half_width, half_width + max(pixel, 0.004), off);
 }
 
+// A floor a dwarf worked smooth: slabs of two sizes on rock, planks on earth, each its own shade.
+vec3 paved(vec3 p, float pixel, bool rock) {
+	if (rock) {
+		ivec2 block = ivec2(floor(p.xz));
+		vec2 in_block = fract(p.xz);
+		vec3 own = toss(ivec3(block, 611));
+		// One slab in three is cut in two, one way or the other.
+		vec2 cuts = own.x < 0.17 ? vec2(2.0, 1.0) : own.x < 0.34 ? vec2(1.0, 2.0) : vec2(1.0);
+		vec2 at = in_block * cuts;
+		vec2 off = min(fract(at), 1.0 - fract(at)) / cuts;
+		float edge = min(off.x, off.y);
+		vec3 slab = toss(ivec3(block * 2 + ivec2(floor(at)), 612));
+		float line = 1.0 - smoothstep(0.012, 0.012 + max(pixel, 0.004), edge);
+		float rim = 1.0 - smoothstep(0.02, 0.07, edge);
+		return vec3(1.10 + 0.11 * (slab.x - 0.5)) * mix(vec3(1.0), vec3(1.03, 1.0, 0.96), slab.y) * (1.0 + 0.05 * rim) * (1.0 - 0.45 * line);
+	}
+	float across = p.z * 3.0;
+	int row = int(floor(across));
+	float along = p.x / 3.0 + toss(ivec3(row, 613, 1)).x;
+	vec3 own = toss(ivec3(int(floor(along)), row, 614));
+	float line = max(seam(across, 0.03, 3.0 * pixel), seam(along, 0.004, pixel / 3.0));
+	float grain = drift(vec2(p.x * 1.6, across * 7.0) + own.xy * 40.0) - 0.5;
+	return vec3(1.02, 0.98, 0.92) * (1.0 + 0.16 * (own.z - 0.5) + 0.12 * grain) * (1.0 - 0.5 * line);
+}
+
 // A wall a dwarf worked smooth, as `matter`: rock is dressed in two even courses of blocks between a plinth and
 // a frieze, earth is plastered between timber posts, on a sill and under a beam.
 vec3 dressed(vec3 p, vec3 width, bool rock, inout vec3 normal) {
 	float pixel = max(max(width.x, width.y), width.z);
 	float much = 1.0 - smoothstep(0.04, 0.14, pixel);
+	if (normal.y > 0.65) {
+		return mix(vec3(1.06), paved(p, pixel, rock), much);
+	}
 	bool along_x = abs(normal.x) < 0.5;
 	vec3 u = along_x ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
 	float a = dot(p, u);

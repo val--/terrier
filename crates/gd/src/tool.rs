@@ -113,7 +113,7 @@ impl Tool {
     }
 
     /// What its order is given on, as in "5 trees to fell": "tree" for felling, "wall" for
-    /// smoothing, "order" for the cancel tool, "block" for the others.
+    /// smoothing (its floors are counted apart, `TerrierSim::counted`), "order" for the cancel tool, "block" for the others.
     pub const fn unit(self) -> &'static str {
         match self {
             Tool::Fell => "tree",

@@ -474,7 +474,7 @@ impl Sim {
     /// The blocks tasks change.
     pub(super) fn taken_cells(&self) -> Taken {
         Taken {
-            designated: self.designated_blocks().collect(),
+            designated: self.leaving_blocks().collect(),
         }
     }
 }

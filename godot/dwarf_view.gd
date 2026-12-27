@@ -42,6 +42,8 @@ const MARKER_SHADER := preload("res://dwarf_marker.gdshader")
 const XRay := preload("res://xray.gd")
 ## Metres from the feet to the top of the helmet. A 1 m block is the scale; a bit over one
 ## block reads better zoomed out, and stays under the trees (about 1.4 m) and in 1-block gaps.
+## He looks this long at the one he greets, in seconds.
+const GREET_LOOKS := 1.8
 ## Under this much sleep (of 1) he looks tired: before the need has him lie down (needs.rs SLEEP_LOW).
 const TIRED := 0.2
 ## How long one of two chatting dwarves speaks, in ticks.
@@ -184,6 +186,8 @@ var _lie := 0.0
 var _breath := 1.0  # his idle clip's rate
 var _watched := -1  # the dwarf he looks at, -1 none, and the seconds till he looks for another
 var _watch_left := 0.0
+var _greets := -1  # the dwarf he greets, for these seconds more
+var _greets_left := 0.0
 var _loaf: Node3D  # in his hands while he eats
 var _z: Label3D
 ## His hat on the floor while he sleeps; null when it is on his head.
@@ -536,11 +540,20 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	_place_marker(climbing)
 
 
-## The point he looks at: the head of the one he chats with; standing idle, of the nearest dwarf walking
+## Greets dwarf `who` in `after` seconds, `how` as gestures.gd `greet` has it, his eyes on him (greetings.gd).
+func greet(how: String, after: float, who: int) -> void:
+	if _gestures != null:
+		_gestures.greet(how, after)
+		_greets = who
+		_greets_left = after + GREET_LOOKS
+
+
+## The point he looks at: the head of the one he greets, or chats with; standing idle, of the nearest dwarf walking
 ## within WATCH_FAR of him, before him and about as high, for a while, then not for a while. INF: none.
 func _watch(delta: float) -> Vector3:
 	_watch_left -= delta
-	var with: int = sim.dwarf_chat_partner(index)
+	_greets_left -= delta
+	var with: int = _greets if _greets_left > 0.0 else sim.dwarf_chat_partner(index)
 	if with >= 0:
 		_watched = with
 		_watch_left = 0.0

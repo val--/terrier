@@ -155,10 +155,10 @@ impl BlockKind {
 pub enum Shape {
     /// Fills its cell.
     Cube,
-    /// The same, its sides worked smooth by a dwarf (`OrderKind::Smooth`): a room's wall. A cube in
-    /// every other way (`Block::is_full`), dug and carved as one. The direction is the side a torch
-    /// hangs on, when the dwarf put one there (`Sim`'s `torch_side`).
-    Smooth(Option<Dir>),
+    /// The same, worked smooth by a dwarf: its sides (`OrderKind::Smooth`, a room's wall), its top
+    /// (`OrderKind::SmoothFloor`, a room's floor) or both. A cube in every other way
+    /// (`Block::is_full`), dug and carved as one.
+    Smooth(Finish),
     /// A wedge rising towards the direction: full height on that side, nothing on the opposite
     /// side, a full square underneath. A dwarf walks on its slope; it rests on a cube below.
     Ramp(Dir),
@@ -170,10 +170,21 @@ pub enum Shape {
     Ladder(Dir),
 }
 
+/// What of a cube a dwarf worked smooth (`Shape::Smooth`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Finish {
+    /// Its sides, with the side a torch hangs on when the dwarf put one there (`Sim`'s `torch_side`).
+    Sides(Option<Dir>),
+    /// Its top, the floor of the cell over it.
+    Floor,
+    /// Both: a wall whose top is the floor of the level above.
+    Both(Option<Dir>),
+}
+
 /// One cell of the grid: what it is made of and its shape. Air is always a "cube" of nothing.
 /// Saved as one number (`kind + 4 * shape`, shape 0 for a cube, 1 + `Dir` for a ramp, 5 + `Dir`
-/// for a ladder against that wall, 9 for a smooth cube, 10 + `Dir` for
-/// one with a torch on that side), so a save cannot hold an air ramp or an air ladder. Format 10
+/// for a ladder against that wall, 9 for a cube with smooth sides, 10 + `Dir` for
+/// one with a torch on that side, 14 for one with a smooth top, 15 and 16 + `Dir` for both), so a save cannot hold an air ramp or an air ladder. Format 10
 /// saves wrote every ladder as shape 5 with no wall: read as `Dir::PlusX`, then given its wall on
 /// load (`save.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -216,10 +227,30 @@ impl Block {
 
     /// The cube of `kind` with its sides smooth, a torch on its side `torch`. Panics on air.
     pub fn smooth(kind: BlockKind, torch: Option<Dir>) -> Self {
-        assert!(kind.is_solid(), "a smooth wall must be made of something");
+        Self::cube(kind).with_smooth_sides(torch)
+    }
+
+    /// The same cube with its sides smooth too, a torch on its side `torch`. Panics on what is no cube.
+    pub fn with_smooth_sides(self, torch: Option<Dir>) -> Self {
+        self.finished(match self.shape {
+            Shape::Smooth(Finish::Floor | Finish::Both(_)) => Finish::Both(torch),
+            _ => Finish::Sides(torch),
+        })
+    }
+
+    /// The same cube with its top smooth too. Panics on what is no cube.
+    pub fn with_smooth_floor(self) -> Self {
+        self.finished(match self.shape {
+            Shape::Smooth(Finish::Sides(torch) | Finish::Both(torch)) => Finish::Both(torch),
+            _ => Finish::Floor,
+        })
+    }
+
+    fn finished(self, finish: Finish) -> Self {
+        assert!(self.is_full(), "only a cube is worked smooth: {self:?}");
         Self {
-            kind,
-            shape: Shape::Smooth(torch),
+            kind: self.kind,
+            shape: Shape::Smooth(finish),
         }
     }
 
@@ -254,19 +285,27 @@ impl Block {
 
     /// A non-air cube: fills the cell, supports what stands on it, blocks the way.
     pub fn is_full(self) -> bool {
-        self.kind.is_solid() && (self.shape == Shape::Cube || self.is_smooth())
+        self.kind.is_solid() && matches!(self.shape, Shape::Cube | Shape::Smooth(_))
     }
 
     /// A cube whose sides a dwarf worked smooth.
     pub fn is_smooth(self) -> bool {
-        matches!(self.shape, Shape::Smooth(_))
+        matches!(
+            self.shape,
+            Shape::Smooth(Finish::Sides(_) | Finish::Both(_))
+        )
+    }
+
+    /// A cube whose top a dwarf worked smooth.
+    pub fn is_smooth_floor(self) -> bool {
+        matches!(self.shape, Shape::Smooth(Finish::Floor | Finish::Both(_)))
     }
 
     /// The side of a smooth wall a torch hangs on, if one does.
     pub const fn torch(self) -> Option<Dir> {
         match self.shape {
-            Shape::Smooth(torch) => torch,
-            Shape::Cube | Shape::Ramp(_) | Shape::Ladder(_) => None,
+            Shape::Smooth(Finish::Sides(torch) | Finish::Both(torch)) => torch,
+            Shape::Smooth(Finish::Floor) | Shape::Cube | Shape::Ramp(_) | Shape::Ladder(_) => None,
         }
     }
 }
@@ -277,8 +316,9 @@ impl From<Block> for u8 {
             Shape::Cube => 0,
             Shape::Ramp(d) => 1 + d as u8,
             Shape::Ladder(wall) => 5 + wall as u8,
-            Shape::Smooth(None) => 9,
-            Shape::Smooth(Some(side)) => 10 + side as u8,
+            Shape::Smooth(Finish::Sides(torch)) => 9 + torch.map_or(0, |side| 1 + side as u8),
+            Shape::Smooth(Finish::Floor) => 14,
+            Shape::Smooth(Finish::Both(torch)) => 15 + torch.map_or(0, |side| 1 + side as u8),
         };
         b.kind as u8 + 4 * shape
     }
@@ -301,9 +341,18 @@ impl TryFrom<u8> for Block {
                 shape: Shape::Ramp(Dir::ALL[s as usize - 1]),
             }),
             s @ 5..=8 if kind.is_solid() => Ok(Block::ladder(kind, Dir::ALL[s as usize - 5])),
-            9 if kind.is_solid() => Ok(Block::smooth(kind, None)),
-            s @ 10..=13 if kind.is_solid() => {
-                Ok(Block::smooth(kind, Some(Dir::ALL[s as usize - 10])))
+            s @ 9..=13 if kind.is_solid() => {
+                let torch = (s > 9).then(|| Dir::ALL[s as usize - 10]);
+                Ok(Block::smooth(kind, torch))
+            }
+            s @ 14..=19 if kind.is_solid() => {
+                let floor = Block::cube(kind).with_smooth_floor();
+                let torch = (s > 15).then(|| Dir::ALL[s as usize - 16]);
+                Ok(if s == 14 {
+                    floor
+                } else {
+                    floor.with_smooth_sides(torch)
+                })
             }
             _ => Err(format!("invalid block code {v}")),
         }
@@ -572,6 +621,16 @@ impl World {
     /// A cube whose sides a dwarf worked smooth (`Shape::Smooth`).
     pub fn is_smooth(&self, p: Pos) -> bool {
         self.block(p).is_smooth()
+    }
+
+    /// A cube whose top a dwarf worked smooth: a floor.
+    pub fn is_smooth_floor(&self, p: Pos) -> bool {
+        self.block(p).is_smooth_floor()
+    }
+
+    /// Whether blocks lie somewhere over the cell `p`, a tree's crown not being any: no sky there.
+    pub fn is_roofed(&self, p: Pos) -> bool {
+        self.surface_level(p.x, p.z).is_some_and(|top| top > p.y)
     }
 
     /// Height of the walking surface at cell-local `(fx, fz)` of `cell` (each in [0, 1]): the

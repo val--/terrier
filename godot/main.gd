@@ -167,6 +167,7 @@ const Wardrobe := preload("res://wardrobe.gd")
 const DigFeel := preload("res://dig_feel.gd")
 const LevelGauge := preload("res://level_gauge.gd")
 const Journal := preload("res://journal.gd")
+const Greetings := preload("res://greetings.gd")
 const ToolBar := preload("res://tool_bar.gd")
 const XRay := preload("res://xray.gd")
 const GameSpeed := preload("res://game_speed.gd")
@@ -270,6 +271,7 @@ var _tools: Array = []
 var _markers := {}
 ## The journal, bottom right (journal.gd).
 var journal: Journal
+var greetings: Greetings
 ## Items in 3D: a stone or a log per item (TerrierSim.item_pebbles), a crate per cell of rations, by how many; a multimesh per shape (_item_views); the
 ## stockpile's tiles (TerrierSim.stockpile_tiles), and what they were last built for: [items
 ## version, level cut, level].
@@ -468,6 +470,7 @@ func _ready() -> void:
 	$HUD.add_child(minimap)
 	_build_pause_mark()
 	journal = Journal.new(HUD_PANEL)
+	greetings = Greetings.new(sim)
 	$HUD.add_child(journal)
 	for line in resumed.lines:
 		journal.tell(line)
@@ -592,6 +595,7 @@ func _process(delta: float) -> void:
 			for held_item: MeshInstance3D in view.carried:  # as dark as he is
 				if held_item.material_overlay != view.overlay:
 					held_item.material_overlay = view.overlay
+		greetings.advance(dwarves, delta)
 		_shine(delta)
 		start = Time.get_ticks_usec()
 		_thin_crowns()
@@ -1160,9 +1164,8 @@ func set_lamplight(on: bool) -> void:
 
 
 ## The lamps of the dwarves on the shown level light what is dug there, as its torches do, near which
-## they put them out
-## (TerrierView.set_lamps), those
-## nearest the view's middle first when there are more than it takes.
+## they put them out (TerrierView.set_lamps), those nearest the view's middle first when there are more
+## than it takes.
 func _shine(delta: float) -> void:
 	if not lamplight:
 		return
@@ -1854,7 +1857,10 @@ func _hover_text() -> String:
 				what += " on this level" if rise != Vector3i.ZERO or ladder else " wall on this level"
 				if finish == "torch":
 					what += ", a torch on it"
-			1: what += ", its top" if ladder else " floor"  # a ladder block under an open cell is its top
+			1:
+				if sim.is_smooth_floor(b):
+					what = "smooth " + what
+				what += ", its top" if ladder else " floor"  # a ladder block under an open cell is its top
 			_:
 				if ladder:
 					what += ", its top at level %d" % (b.y + 1)

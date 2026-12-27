@@ -1,8 +1,8 @@
 extends "res://shots/lamps.gd"
 ## Shots 95 (`--smooth-only`, in no other run): the fort of fort.gd dug on the seed-42 world, its walls raw
-## (95a, close up 95a1, 95a2), then smoothed by one drag of the smooth tool over all of it: the dwarves at it (95b), the whole
+## (95a, close up 95a1, 95a2), then smoothed by one drag of the smooth tool over all of it, walls and floors: the dwarves at it (95b), the whole
 ## fort done (95c), the hall and the dirt room close up (95d, 95e), their walls low (95f), their backs seen (95g) and
-## the map (95h). Fails unless every wall of the rooms got smooth and torches light them, none before, and unless the
+## the map (95h). Fails unless every wall and floor of the rooms got smooth and torches light them, none before, and unless the
 ## hat of each dwarf a torch lights is dark.
 
 const AREA := Rect2i(15, 18, 18, 18)

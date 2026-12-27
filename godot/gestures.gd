@@ -1,7 +1,7 @@
 extends SkeletonModifier3D
 ## What a dwarf's body says over whatever clip plays (README "Gestures"): arms that go with his
-## words when he chats and a head that nods when he listens, the bent back and the yawn of a tired
-## one, an open hand waved at the one he meets, and, with nothing to do, his weight on one leg or the
+## words when he chats and a head that nods when he listens, a wave, a hand up or a nod to greet (greetings.gd), the bent back and the yawn of a tired
+## one, and, with nothing to do, his weight on one leg or the
 ## other, a hand in his beard, a stretch, his eyes on who goes by; and how he holds what he carries. Made of a few poses, not clips: each hand has a point to reach
 ## (a two-bone solve from the shoulder) and the back and head a bend, all eased, so any of them
 ## goes over standing or walking and one passes into the next. Runs before the feet (dwarf_view.gd), which tells it what he does; the face follows (creator/face_layer.gd).
@@ -19,9 +19,11 @@ const POSES := {
 	"open": Vector3(0.24, 0.02, 0.23), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.32, 0.08, 0.10),
 	"raise": Vector3(0.17, 0.20, 0.27), "belly": Vector3(0.215, -0.13, 0.075), "hip": Vector3(-0.005, -0.145, 0.235),
 	"eye": Vector3(0.215, 0.188, 0.156), "yawn": Vector3(0.285, 0.074, 0.052),
-	"wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.257, 0.019, 0.06), "stretch": Vector3(0.0, 0.24, 0.36),
+	"wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.205, 0.035, 0.153), "stretch": Vector3(0.0, 0.24, 0.36),
 	"hug": Vector3(0.165, -0.100, 0.145), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
 }
+## "beard" is the side of his jaw: his arms are short, and one that reaches his chin lies right across his
+## chest, its forearm folded back over it: it looked like two arms crossed.
 ## These go with his head, not his chest: they touch his face.
 const ON_HEAD := ["eye", "yawn", "beard"]
 ## What he carries: held in both arms against his belly, or on his right shoulder (`on_shoulder`; a log
@@ -44,7 +46,7 @@ const LIFT := 0.22
 const ITEM_BONES := {"stone": "Carry_Stone", "ration": "Carry_Stone", "log": "Carry_Log"}
 ## Which way his (right) elbow goes: out, down and back; wider where his arm would sink into his chest.
 const ELBOW := Vector3(-0.3, -0.8, 0.75)
-const ELBOWS := {"eye": Vector3(0.1, -0.5, 1.0), "belly": Vector3(-0.1, -0.35, 1.0), "beard": Vector3(0.0, -0.6, 1.0),
+const ELBOWS := {"eye": Vector3(0.1, -0.5, 1.0), "belly": Vector3(-0.1, -0.35, 1.0), "beard": Vector3(-0.3, -1.0, 1.3),
 	"shoulder": Vector3(0.45, -0.8, 0.5), "hug": Vector3(-0.5, -0.6, 0.85)}
 ## How the (right) hand is held there: where its fingers point, where its palm looks, and how far its fingers
 ## and its index curl (0 flat, 1 a fist).
@@ -55,7 +57,7 @@ const HANDS := {
 	"raise": [Vector3(0.35, 1.0, 0.1), Vector3(1.0, -0.3, -0.35), 0.2, 0.1],
 	"belly": [Vector3(0.3, -0.15, -1.0), Vector3(-1.0, 0.0, -0.3), 0.3, 0.3],
 	"hip": [Vector3(0.75, -0.6, -0.25), Vector3(-0.2, -0.2, -1.0), 0.45, 0.4],
-	"beard": [Vector3(0.1, 0.35, -0.9), Vector3(-1.0, 0.0, -0.1), 0.45, 0.35],
+	"beard": [Vector3(0.25, 0.9, -0.35), Vector3(-0.5, 0.1, -0.85), 0.45, 0.35],
 	"eye": [Vector3(0.1, 0.25, -1.0), Vector3(-0.9, 0.0, -0.1), 0.85, 0.75],
 	"hug": [Vector3(0.9, -0.15, -0.5), Vector3(0.1, 0.9, -0.45), 0.2, 0.15],
 	"log": [Vector3(0.45, 0.7, -0.35), Vector3(-0.1, 0.35, -0.9), 0.35, 0.3],
@@ -125,6 +127,10 @@ const WEARY_EVERY := [5.0, 10.0]
 const WEARY_LASTS := 1.9
 ## A wave: how long, how far the hand rocks to each side (degrees) and how fast (radians per second).
 const WAVE_LASTS := 2.0
+## A hand just raised, open, and a nod: how long; how far down the nod goes (degrees).
+const HAIL_LASTS := 1.1
+const NOD_LASTS := 0.75
+const NOD := 15.0
 const WAVE_ROCK := 20.0
 const WAVE_RATE := 13.0
 const FINGERS := ["Thumb", "Index", "Mid", "Ring", "Pinky"]
@@ -151,6 +157,10 @@ var _left := 0.0  # seconds of the present gesture
 var _pose := ["", ""]
 var _weary := ""  # the tired gesture under way
 var _wave := 0.0  # seconds of wave left
+var _hails := false  # it is a hand raised, not waved
+var _nod := 0.0  # seconds of nod left
+var _greeting := ""  # the greeting to come, in _greet_in seconds
+var _greet_in := 0.0
 var _rock := 0.0  # how much his right hand rocks, for a wave
 var _grip := [Quaternion.IDENTITY, Quaternion.IDENTITY]  # each hand's way (HANDS), eased, as for the right
 var _curl := [Vector2.ZERO, Vector2.ZERO]  # and its fingers' curl, its index's
@@ -217,9 +227,6 @@ func _ready() -> void:
 func set_mood(what: Mood) -> void:
 	if what == mood:
 		return
-	var chats := [Mood.SPEAK, Mood.LISTEN]
-	if what in chats and mood not in chats:
-		wave()  # hello
 	mood = what
 	_left = 0.0
 	_stance_left = 0.0
@@ -229,18 +236,45 @@ func set_mood(what: Mood) -> void:
 		face.expression = "happy" if what in [Mood.SPEAK, Mood.LISTEN] else "sad" if what == Mood.TIRED else "neutral"
 
 
-## At once as he would be in a while: he was not shown before.
+## At once as he would be in a while: he was not shown before. A greeting is still to be seen.
 func settle() -> void:
 	var left := _left
+	var greets := [_wave, _nod, _greeting, _greet_in]
 	for k in 20:
 		_left = 1.0
 		advance(0.1)
 	_left = left
+	_wave = greets[0]
+	_nod = greets[1]
+	_greeting = greets[2]
+	_greet_in = greets[3]
 
 
 ## Waves his right hand, open, over what he does; not with his hands full.
 func wave() -> void:
 	_wave = WAVE_LASTS
+	_hails = false
+
+
+## Greets in `after` seconds: "wave", "hail" (a hand up) or "nod". With his hands full, a nod.
+func greet(how: String, after: float) -> void:
+	_greeting = how
+	_greet_in = after
+
+
+func _greet(delta: float) -> void:
+	_nod = maxf(_nod - delta, 0.0)
+	if _greeting.is_empty():
+		return
+	_greet_in -= delta
+	if _greet_in > 0.0:
+		return
+	if _greeting == "nod" or not carries.is_empty():
+		_nod = NOD_LASTS
+	else:
+		_hails = _greeting == "hail"
+		_wave = HAIL_LASTS if _hails else WAVE_LASTS
+	_greeting = ""
 
 
 ## `delta` game seconds on.
@@ -249,6 +283,7 @@ func advance(delta: float) -> void:
 	var strides := walking and carries.is_empty()
 	var closed: float = STRIDE_CURL[1 if running else 0] if strides else 0.0
 	_closed = lerpf(_closed, closed, 1.0 - exp(-(HAND_EASE if strides else STOP_EASE) * delta))
+	_greet(delta)
 	_left -= delta
 	if _left <= 0.0:
 		_next()
@@ -292,8 +327,8 @@ func advance(delta: float) -> void:
 	_wave = maxf(_wave - delta, 0.0)
 	var waves := _wave > 0.0 and carries.is_empty()
 	if waves:
-		points = ["wave", ""]
-	_rock = move_toward(_rock, float(waves), delta * 4.0)
+		points = ["raise" if _hails else "wave", ""]
+	_rock = move_toward(_rock, float(waves and not _hails), delta * 4.0)
 	var ease := 1.0 - exp(-BODY_EASE * delta)
 	_bend = _bend.lerp(bend, ease)
 	_turn = lerpf(_turn, tilt, ease)
@@ -341,7 +376,7 @@ func _look_about(delta: float) -> void:
 		_glance = Vector2(_rng.randf_range(-50.0, 50.0), _rng.randf_range(-14.0, 10.0)) if _rng.randf() < 0.65 else Vector2.ZERO
 		_glance_left = _rng.randf_range(GLANCE_LASTS[0], GLANCE_LASTS[1])
 	var to := Vector2.ZERO
-	if mood in [Mood.REST, Mood.SPEAK, Mood.LISTEN]:
+	if gaze.is_finite() or mood in [Mood.REST, Mood.SPEAK, Mood.LISTEN]:
 		var skel := get_skeleton()
 		if gaze.is_finite() and skel != null:
 			var way := skel.global_transform.affine_inverse() * gaze - skel.get_bone_global_rest(_head).origin
@@ -396,6 +431,8 @@ func _process_modification() -> void:
 		for arm in _arms:
 			_lean(skel, arm[0], Vector3(0, 0, -1), -HANG * maxf(_bend.x, 0.0))
 		_lean(skel, _head, Vector3(0, 0, -1), _bend.y)
+	if _nod > 0.0:
+		_lean(skel, _head, Vector3(0, 0, -1), NOD * sin(PI * _nod / NOD_LASTS))
 	if absf(_turn) > 0.05:
 		_lean(skel, _head, Vector3(1, 0, 0), _turn)
 	if _look.length() > 0.05 or _eyes.length() > 0.05:

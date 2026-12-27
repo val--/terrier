@@ -17,9 +17,9 @@ use terrier_sim::path::standing_position;
 use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
-    HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind, Pace, Pos,
-    SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World, is_wall,
-    ladder_steps, ladder_stop_reason, tree_height, tree_variant,
+    HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind, Pace, Pastime, Pos,
+    SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World, in_sight,
+    is_floor, is_wall, ladder_steps, ladder_stop_reason, tree_height, tree_variant,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -248,7 +248,7 @@ impl TerrierSim {
             (Tool::Dig, _) => OrderKind::Dig,
             (Tool::DigDown, _) => OrderKind::DigDown,
             (Tool::Fell, _) => OrderKind::Fell,
-            (Tool::Smooth, _) => OrderKind::Smooth,
+            (Tool::Smooth, _) => self.smoothing(to_pos(block)),
             (Tool::RampUp, Some(d)) => OrderKind::RampUp(d),
             (Tool::RampDown, Some(d)) => OrderKind::RampDown(d),
             (Tool::Stockpile, _) => return GString::from("drag to lay out a stockpile"),
@@ -277,17 +277,22 @@ impl TerrierSim {
         if self.tool == Tool::Cancel {
             return self.cancel_area(from, to, true);
         }
-        let Some((kind, targets)) = self.area(from, to) else {
+        let Some(areas) = self.area(from, to) else {
             return dict(&[("ok", false.to_variant()), ("text", "".to_variant())]);
         };
         let start = self.tool.target(Pos::new(from.x, from.y, from.z));
-        let results = self.sim.order_area(&targets, kind);
+        let mut results = Vec::new();
+        for (kind, targets) in &areas {
+            results.extend(self.sim.order_area(targets, *kind));
+        }
+        let targets: Vec<Pos> = areas.iter().flat_map(|(_, t)| t).copied().collect();
         let blocks = targets.len();
         let given = results.iter().filter(|r| r.is_ok()).count();
         let why_not = (targets.iter().zip(&results))
             .find(|&(&p, _)| p == start)
             .and_then(|(_, r)| r.err());
-        let (name, verb, unit) = (self.tool.name(), self.tool.verb(), self.tool.unit());
+        let (name, verb) = (self.tool.name(), self.tool.verb());
+        let all = self.counted(&areas, |_| true);
         let blocked = blocked_among(&targets, results.iter().map(|r| r.err()));
         let reasons = blocked::reasons(&obstacles(&blocked));
         let text = match (given, why_not) {
@@ -296,8 +301,8 @@ impl TerrierSim {
             }
             (0, Some(e)) => format!("Can't {verb}: {e}"),
             (0, None) if blocks == 0 => format!("Can't {verb}: nothing to {verb} here"),
-            _ if given == blocks => format!("{name} ordered on {given} {unit}s"),
-            _ => format!("{name} ordered on {given} of {blocks} {unit}s{reasons}"),
+            _ if given == blocks => format!("{name} ordered on {all}"),
+            _ => format!("{name} ordered on {given} of {all}{reasons}"),
         };
         if given > 0 {
             self.dig_check.invalidate();
@@ -323,10 +328,15 @@ impl TerrierSim {
         if self.tool == Tool::Cancel {
             return self.cancel_area(from, to, false);
         }
-        let Some((kind, targets)) = self.area(from, to) else {
+        let Some(areas) = self.area(from, to) else {
             return dict(&[("given", 0.to_variant()), ("text", "".to_variant())]);
         };
-        let results = (self.sim).check_area(&targets, kind, self.dig_check.reaches(&self.sim));
+        let mut results = Vec::new();
+        for (kind, targets) in &areas {
+            let reaches = self.dig_check.reaches(&self.sim);
+            results.extend(self.sim.check_area(targets, *kind, reaches));
+        }
+        let targets: Vec<Pos> = areas.iter().flat_map(|(_, t)| t).copied().collect();
         let taken: Vec<Pos> = (targets.iter().zip(&results))
             .filter(|(_, r)| r.is_ok())
             .map(|(&p, _)| p)
@@ -345,11 +355,13 @@ impl TerrierSim {
             (to.x - from.x).abs() + 1,
             (to.z - from.z).abs() + 1
         );
-        let (verb, unit) = (self.tool.verb(), self.tool.unit());
+        let verb = self.tool.verb();
         let text = match taken.len() {
             0 => format!("{size}, nothing to {verb} here"),
-            1 => format!("{size}, 1 {unit} to {verb}"),
-            n => format!("{size}, {n} {unit}s to {verb}"),
+            _ => format!(
+                "{size}, {} to {verb}",
+                self.counted(&areas, |p| taken.contains(&p))
+            ),
         };
         let blocked = blocked_among(&targets, results.iter().map(|r| r.err()));
         let text = text + &blocked::readout(&obstacles(&blocked));
@@ -602,6 +614,12 @@ impl TerrierSim {
             (true, None) => "smooth",
             (false, _) => "",
         })
+    }
+
+    /// Whether the floor `block` is worked smooth.
+    #[func]
+    fn is_smooth_floor(&self, block: Vector3i) -> bool {
+        self.sim.world().is_smooth_floor(to_pos(block))
     }
 
     /// Every ramp block: `{block: Vector3i, rise: Vector3i}` (`rise`: the unit direction it
@@ -869,6 +887,24 @@ impl TerrierSim {
     #[func]
     fn dwarf_chat_partner(&self, index: i64) -> i64 {
         (self.dwarf(index).and_then(Dwarf::chatting_with)).map_or(-1, |id| id.0 as i64)
+    }
+
+    /// The dwarf he walks to, to chat with him, -1 when he does not.
+    #[func]
+    fn dwarf_joining(&self, index: i64) -> i64 {
+        match self.dwarf(index).and_then(Dwarf::pastime) {
+            Some(Pastime::Join(with)) => with.0 as i64,
+            _ => -1,
+        }
+    }
+
+    /// Whether dwarves `a` and `b` see each other, on one level (`in_sight`).
+    #[func]
+    fn dwarves_in_sight(&self, a: i64, b: i64) -> bool {
+        match (self.dwarf(a), self.dwarf(b)) {
+            (Some(a), Some(b)) => a.pos.y == b.pos.y && in_sight(self.sim.world(), a.pos, b.pos),
+            _ => false,
+        }
     }
 
     /// Ticks until the dwarf no longer chats with his partner, at most `most` (`chat_ticks_left`);
@@ -1159,9 +1195,9 @@ impl TerrierSim {
     /// `from`'s level; for felling, the cells of the trees the map shows in the rectangle's
     /// columns at the shown level (`slice::visible_depth`: on the level or on lower ground seen
     /// from it, whatever its height), row by row; for smoothing, the walls of the shown level
-    /// in it not smooth yet, wherever the drag began (a drag over a room, floor and all, dresses
-    /// it). `None`, with an error, for a tool that orders no area.
-    fn area(&self, from: Vector3i, to: Vector3i) -> Option<(OrderKind, Vec<Pos>)> {
+    /// in it not smooth yet, then its floors, wherever the drag began (a drag over a room dresses
+    /// it): the one tool that gives two orders. `None`, with an error, for a tool that orders no area.
+    fn area(&self, from: Vector3i, to: Vector3i) -> Option<Vec<(OrderKind, Vec<Pos>)>> {
         let Some(kind) = self.tool.order(Dir::PlusX).filter(|k| k.ramp().is_none()) else {
             godot_error!("{} orders no area", self.tool.name());
             return None;
@@ -1179,20 +1215,49 @@ impl TerrierSim {
                 .filter(|&p| slice::visible_depth(world, self.view_level, p).is_some())
                 .collect();
             trees.sort_by_key(|p| (p.z, p.x));
-            return Some((kind, trees));
+            return Some(vec![(kind, trees)]);
         }
         if kind == OrderKind::Smooth {
             let world = self.sim.world();
-            let walls = zs
+            let cells: Vec<Pos> = zs
                 .flat_map(|z| xs.clone().map(move |x| Pos::new(x, self.view_level, z)))
+                .collect();
+            let walls = (cells.iter().copied())
                 .filter(|&p| is_wall(world, p) && !world.is_smooth(p))
                 .collect();
-            return Some((kind, walls));
+            let floors = (cells.into_iter().map(Pos::down))
+                .filter(|&p| is_floor(world, p) && !world.is_smooth_floor(p))
+                .collect();
+            return Some(vec![(kind, walls), (OrderKind::SmoothFloor, floors)]);
         }
         let targets = zs
             .flat_map(|z| xs.clone().map(move |x| Pos::new(x, from.y, z)))
             .collect();
-        Some((kind, targets))
+        Some(vec![(kind, targets)])
+    }
+
+    /// What the smooth tool's click on `block` works: the floor it is under the shown level, else the wall.
+    fn smoothing(&self, block: Pos) -> OrderKind {
+        if block.y != self.view_level && is_floor(self.sim.world(), block) {
+            OrderKind::SmoothFloor
+        } else {
+            OrderKind::Smooth
+        }
+    }
+
+    /// How many blocks of `areas` (`area`) pass `keep`, in the tool's words: "9 blocks", "1 tree", "16
+    /// walls and 36 floors".
+    fn counted(&self, areas: &[(OrderKind, Vec<Pos>)], keep: impl Fn(Pos) -> bool) -> String {
+        let of = |(kind, targets): &(OrderKind, Vec<Pos>)| {
+            let unit = match kind {
+                OrderKind::SmoothFloor => "floor",
+                _ => self.tool.unit(),
+            };
+            let n = targets.iter().filter(|&&p| keep(p)).count();
+            (n > 0).then(|| format!("{n} {unit}{}", if n == 1 { "" } else { "s" }))
+        };
+        let parts: Vec<String> = areas.iter().filter_map(of).collect();
+        parts.join(" and ")
     }
 
     /// The ladder on map cell `cell` linking its level to `level` (`check_ladder`): its steps,
@@ -1746,10 +1811,10 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
             order,
         } => {
             let world = sim.world();
-            // A wall smoothed stays; by its last hit the task is gone.
+            // A block smoothed stays; by its last hit the task is gone.
             let smoothing = match sim.tasks().iter().find(|t| t.id == order) {
-                Some(task) => task.kind == OrderKind::Smooth,
-                None => world.is_smooth(target),
+                Some(task) => task.kind.is_smoothing(),
+                None => world.is_smooth(target) || world.is_smooth_floor(target),
             };
             let cell = sim.dwarves()[dwarf.0 as usize].pos;
             // A tree's cell is open air: the tree is what is struck, standing or felled by this hit.

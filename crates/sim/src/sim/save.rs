@@ -41,14 +41,16 @@ use crate::world::{Block, Pos, World};
 /// its levels, built and ordered, on the world as the colony knows it (`wall_old_ladders`).
 /// 12: smooth walls (a block shape, codes `kind + 36` and, with a
 /// torch, `kind + 4 * (10 + side)`; an order kind, `Smooth`). Nothing else
-/// changed: a format 11 save holds none, and is read as it is.
-pub const SAVE_FORMAT: u32 = 12;
-/// The older formats `load_json` still reads: every format 11 save is a format 12 save with no smooth
+/// changed: a format 11 save holds none, and is read as it is. 13: smooth floors (codes `kind + 56`, and
+/// `kind + 4 * 15` on for a block whose sides are smooth too; an order kind, `SmoothFloor`), the same way.
+pub const SAVE_FORMAT: u32 = 13;
+/// The older formats `load_json` still reads: every format 12 save is a format 13 save with no smooth floor;
+/// every format 11 save is a format 12 save with no smooth
 /// wall; every format 10 save is a format 11 save whose
 /// ladders get their wall on load; every format 9 save, also with no ladder block; every format 8
 /// save, also with full gauges, no meal or sleep and no ration; every format 7 save, also with no
 /// tree ordered and no log.
-pub const READS_FORMATS: [u32; 5] = [7, 8, 9, 10, 11];
+pub const READS_FORMATS: [u32; 6] = [7, 8, 9, 10, 11, 12];
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {

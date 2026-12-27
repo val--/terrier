@@ -4,7 +4,7 @@
 //! Also the caps of the 3D view's level cutaway (`build_caps`).
 
 use terrier_sim::world::HORIZONTAL;
-use terrier_sim::{Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, Pos, Shape, World};
+use terrier_sim::{Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, Pos, Shape, World, is_floor};
 
 use crate::cut_style::{CAP_TURF, RIM, Rim, TURF_ALPHA, TURF_EDGE, cap_color};
 use crate::palette::{
@@ -239,13 +239,17 @@ pub fn build_chunk(world: &World, chunk: ChunkPos) -> MeshData {
                     {
                         continue;
                     }
+                    if is_rough_floor(world, p, n) {
+                        add_rough_floor(&mut mesh, world, p, u, v);
+                        continue;
+                    }
                     if is_rough(world, p, n) {
                         add_rough(&mut mesh, world, p, n, u, v);
                         continue;
                     }
                     let first = mesh.ramps.len();
                     add_face(&mut mesh, world, p, block, n, u, v);
-                    if block.is_smooth() && n[1] == 0 {
+                    if (block.is_smooth() && n[1] == 0) || (block.is_smooth_floor() && n[1] == 1) {
                         mesh.ramps[first..].fill(SMOOTH);
                     }
                 }
@@ -359,16 +363,7 @@ fn add_rough(mesh: &mut MeshData, world: &World, p: Pos, n: [i32; 3], u: [i32; 3
             };
             for (half, three) in halves.into_iter().enumerate() {
                 let at = three.map(|k| corners[k].0);
-                let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-                let (e, f) = (sub(at[1], at[0]), sub(at[2], at[0]));
-                let cross = [
-                    e[1] * f[2] - e[2] * f[1],
-                    e[2] * f[0] - e[0] * f[2],
-                    e[0] * f[1] - e[1] * f[0],
-                ];
-                let size = cross.iter().map(|c| c * c).sum::<f32>().sqrt();
-                let way = cross[0] * n[0] as f32 + cross[2] * n[2] as f32;
-                let normal = cross.map(|c| c * way.signum() / size);
+                let normal = facing(at, n);
                 let own = 0.80 + 0.3 * rough_share(key, 5 + half as u32);
                 let colors = three.map(|k| {
                     let light = jitter(p) * SIDE_SHADE * own * ao_light(corners[k].1, AO_STRENGTH);
@@ -380,7 +375,96 @@ fn add_rough(mesh: &mut MeshData, world: &World, p: Pos, n: [i32; 3], u: [i32; 3
     }
 }
 
-/// `MeshData::ramps` of a smooth wall's sides: the shader dresses them (`view3d::SHARED`'s `dressed`).
+/// A raw floor's facets sink under its plane by up to this (blocks): never over it, or they would hide the
+/// marks, the shadows and the dwarves' feet drawn there.
+const ROUGH_FLOOR: f32 = 0.085;
+
+/// Whether the top of `p` (`n` up) is a raw floor underground, drawn uneven (`add_rough_floor`).
+fn is_rough_floor(world: &World, p: Pos, n: [i32; 3]) -> bool {
+    n[1] == 1 && is_floor(world, p) && !world.is_smooth_floor(p)
+}
+
+/// The top of `p`, a raw floor: facets as a raw wall's (`add_rough`), lower and nearer in shade, so that
+/// what lies there still reads. Its edges stay in the plane where the floor does not go on raw.
+fn add_rough_floor(mesh: &mut MeshData, world: &World, p: Pos, u: [i32; 3], v: [i32; 3]) {
+    const N: i32 = ROUGH_CELLS;
+    let up = [0, 1, 0];
+    let kind = world.get(p);
+    let front = p.up();
+    let plane = [p.x, p.y + 1, p.z];
+    let free: [f32; 4] = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(du, dv)| {
+        let corner = std::array::from_fn(|i| plane[i] + du * u[i] + dv * v[i]);
+        ao(world, front, u, v, du, dv, corner) as f32
+    });
+    let raw = |dx: i32, dz: i32| is_rough_floor(world, p.offset(dx, 0, dz), up);
+    let point = |i: i32, j: i32| -> ([f32; 3], f32) {
+        let (a, c) = (i * u[0] + j * v[0], i * u[2] + j * v[2]);
+        let key = [N * p.x + a, p.y, N * p.z + c, 7];
+        // The blocks round a point of an edge or a corner: it sinks when they are all raw floors.
+        let way = |k: i32| match k {
+            0 => -1,
+            N => 1,
+            _ => 0,
+        };
+        let (dx, dz) = (way(a), way(c));
+        let sinks = raw(dx, 0) && raw(0, dz) && raw(dx, dz);
+        let down = if sinks {
+            ROUGH_FLOOR * rough_share(key, 1)
+        } else {
+            0.0
+        };
+        let nudge = |salt, k| match way(k) {
+            0 => 0.5 * (rough_share(key, salt) - 0.5) / N as f32,
+            _ => 0.0,
+        };
+        let at = [
+            p.x as f32 + a as f32 / N as f32 + nudge(2, a),
+            plane[1] as f32 - down,
+            p.z as f32 + c as f32 / N as f32 + nudge(3, c),
+        ];
+        let (s, t) = (i as f32 / N as f32, j as f32 / N as f32);
+        let low = free[0] + (free[1] - free[0]) * s;
+        let high = free[3] + (free[2] - free[3]) * s;
+        (at, low + (high - low) * t)
+    };
+    let color = block_color(kind, true);
+    for j in 0..N {
+        for i in 0..N {
+            let corners =
+                [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(i, j)| point(i, j));
+            let key = [p.x * 4 + i, p.y, p.z * 4 + j, 8];
+            let halves = match rough_share(key, 4) < 0.5 {
+                true => [[0, 1, 2], [0, 2, 3]],
+                false => [[1, 2, 3], [1, 3, 0]],
+            };
+            for (half, three) in halves.into_iter().enumerate() {
+                let at = three.map(|k| corners[k].0);
+                let own = 0.93 + 0.12 * rough_share(key, 5 + half as u32);
+                let colors = three.map(|k| {
+                    let light = jitter(p) * own * ao_light(corners[k].1, AO_STRENGTH);
+                    [color[0] * light, color[1] * light, color[2] * light, 1.0]
+                });
+                push_polygon(mesh, &at, facing(at, up), &colors, p.y);
+            }
+        }
+    }
+}
+
+/// The normal of a triangle, on the side `n` is.
+fn facing(at: [[f32; 3]; 3], n: [i32; 3]) -> [f32; 3] {
+    let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let (e, f) = (sub(at[1], at[0]), sub(at[2], at[0]));
+    let cross = [
+        e[1] * f[2] - e[2] * f[1],
+        e[2] * f[0] - e[0] * f[2],
+        e[0] * f[1] - e[1] * f[0],
+    ];
+    let size = cross.iter().map(|c| c * c).sum::<f32>().sqrt();
+    let way: f32 = (0..3).map(|i| cross[i] * n[i] as f32).sum();
+    cross.map(|c| c * way.signum() / size)
+}
+
+/// `MeshData::ramps` of a smooth wall's sides and a smooth floor's top: the shader dresses them (`view3d::SHARED`'s `dressed`).
 pub const SMOOTH: f32 = 0.25;
 /// `MeshData::ramps` of a torch, drawn as high as its wall is, and of its flame, which shines.
 pub const TORCH: f32 = 2.2;
@@ -1582,6 +1666,63 @@ mod tests {
         assert!(!is_rough(&open, Pos::new(1, 1, 4), [1, 0, 0]));
     }
 
+    /// A raw floor under a roof is uneven, never over its plane, its edges by the walls in it, and two
+    /// blocks of it meet without a gap; a smooth one is one flat face the shader paves.
+    #[test]
+    fn a_raw_floor_underground_sinks_and_is_whole() {
+        let mut world = World::new(Pos::new(8, 5, 8));
+        for y in 0..4 {
+            for z in 0..8 {
+                for x in 0..8 {
+                    world.set(Pos::new(x, y, z), BlockKind::Rock);
+                }
+            }
+        }
+        for z in 2..6 {
+            for x in 2..6 {
+                world.set(Pos::new(x, 2, z), BlockKind::Air);
+            }
+        }
+        // The vertices of the tops at height 2 or just under, over x, z.
+        let top = |world: &World, x: i32, z: i32| -> Vec<[f32; 3]> {
+            let mesh = build_chunk(world, World::chunk_of(Pos::new(x, 1, z)));
+            let over = |p: &[f32; 3]| {
+                (x as f32..=x as f32 + 1.0).contains(&p[0])
+                    && (z as f32..=z as f32 + 1.0).contains(&p[2])
+                    && (2.0 - 2.0 * ROUGH_FLOOR..=2.0).contains(&p[1])
+            };
+            (mesh.positions.iter().zip(&mesh.normals))
+                .filter(|(p, n)| n[1] > 0.9 && over(p))
+                .map(|(p, _)| *p)
+                .collect()
+        };
+        let edge = |points: &[[f32; 3]]| -> BTreeSet<[u32; 3]> {
+            (points.iter().filter(|p| p[0] == 4.0))
+                .map(|p| p.map(f32::to_bits))
+                .collect()
+        };
+        let (a, b) = (top(&world, 3, 3), top(&world, 4, 3));
+        assert!(a.iter().any(|p| p[1] < 1.98), "it sinks");
+        assert_eq!(edge(&a), edge(&b), "no gap between two blocks");
+        let corner = top(&world, 2, 2);
+        assert!(
+            corner
+                .iter()
+                .filter(|p| p[0] == 2.0 || p[2] == 2.0)
+                .all(|p| p[1] == 2.0)
+        );
+        let floor = Pos::new(4, 1, 3);
+        world.set_block(floor, world.block(floor).with_smooth_floor());
+        assert!(
+            top(&world, 3, 3)
+                .iter()
+                .filter(|p| p[0] == 4.0)
+                .all(|p| p[1] == 2.0)
+        );
+        let mesh = build_chunk(&world, World::chunk_of(floor));
+        assert_eq!(mesh.ramps.iter().filter(|&&k| k == SMOOTH).count(), 4);
+    }
+
     /// A smooth wall's sides are told to the shader, its top is not; its torch hangs in the cell on its
     /// side, on its level, the flame where the light is (`FLAME_AT`).
     #[test]
@@ -2245,7 +2386,9 @@ mod tests {
         let mut w = floor_with(&[cliff[0], cliff[1], overhang]);
         // The cliff's face under the overhang: dark at the top (the overhang), darker at the
         // bottom (the floor and its diagonal).
-        // Smooth, its side is flat.
+        // Smooth, its side is flat, and so is the floor under the overhang.
+        let floor = Pos::new(2, 0, 2);
+        w.set_block(floor, w.block(floor).with_smooth_floor());
         w.set_block(
             Pos::new(3, 1, 2),
             terrier_sim::Block::smooth(BlockKind::Rock, None),

@@ -78,7 +78,7 @@ which cuts at the level. A dig marker over a ramp is a wedge.
 0 shows the whole world, to look only, from the full-screen map too. The other digit keys pick the tool, a key being the tool's place on the tool bar, bottom left
 (see "Tool bar"): 1 dig (the default), 2 dig down, 3 ramp down, 4 ramp up (see "Levels and the
 order tools"), 5 ladder: click a cell, PgDn / PgUp to its depth, click (below), 6 fell trees, 7
-stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 smooth walls: drag over a room
+stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 smooth walls and floors: drag over a room
 (below), 9 cancel: click or drag over
 orders to take them off (below); R turns
 the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
@@ -129,6 +129,7 @@ signs: K shows it and hides it again.
 | `▪` | items lying there: a stone, quiet grey, dimmed below the level like trees and boulders; lying loose under cover (`slice::loose`: on a floor under cover, off the stockpile) smaller (60 %, `LOOSE_SIZE`) and dimmer (`LOOSE_STONE`), so a dug-out hall full of them stays quiet, a stack on the stockpile whole and lighter; with more than one, how many, a small light digit on a dark plate in the cell's bottom right corner (`+` past 9), on cells 20 px wide or more (`view2d` `COUNT_MIN_PX`; smaller, the digit is illegible); small at a dwarf's bottom right, the item he carries (both looks, gliding with him in the lively one) |
 | `=` | logs lying there, from a felled tree, in a warm brown; counted and carried as stones are |
 | `□`, `☼` | a wall a dwarf worked smooth (see "Rules in this version", smoothing), on the same band as its `#`; `☼`, in a flame's yellow, one with a torch |
+| `+` | a floor a dwarf worked smooth |
 | blank, rock or dirt tint | solid ground with no open space beside it (`slice::Cell::buried`), the mass: a quiet flat fill, a cool grey for rock, a brown for dirt (`ROCK_MASS`, `DIRT_MASS`), no sign, a little lighter than a dug floor and the unknown's black and far darker than a wall's band: dug rooms and corridors read as dark holes in it, ringed by their walls' light bands. Without caverns (the default) "beside it" is on the level: none of the 8 blocks round it there is open, whatever lies over or under it (8, not 4: the cell diagonal to a room's corner keeps its `#`, so outlines close round corners and follow diagonal corridors), so a `#` always faces something open on the shown level; ground under a dip of the surface is this fill. Under dug-out space just over it (`slice::open_above`: air under cover, a room or tunnel one level up, or a cut-in ramp; never the open sky over a dip, nor a block the colony does not know) the fill is 1.3 times lighter again (`BURIED_OPEN_ABOVE_LIFT`), still no sign and darker than every `#`, so the outline of what lies just above shows when looked for. With caverns, in any direction (the block and the 26 around it full cubes, as the colony knows a wall only next to open space it has seen), rarely shown (blocks made known by an order's first swing) and left out of the legend, which lists the unknown in its place (one legend height either way) |
 | blank, black | unknown to the colony, only in a world with hidden caverns (`--caverns`); in the legend only there |
 | orange background | a queued order on the block the cell shows: plain orange, the ground's own sign (`#`, floor, ramp) dropped, so one ordered cell reads as an order at any zoom; what stands there (a dwarf, an item) keeps its sign on top. A tree ordered felled: its `♣` (its `○` on the levels above), dark, on the same orange |
@@ -701,10 +702,11 @@ The tools, in the tool bar's order (a tool's key is its place on the bar, see "T
   the cancel tool takes off orders only, and this needs no other key. The HUD says how many
   cells were laid out or taken out, or, when none could be, "Stockpile dropped:" and why
   (`StockpileError`, the first corner's reason). The hover is yellow where a drag may start.
-- 8 Smooth: a drag over a room, begun on its floor or a wall, orders each wall of the shown level in it
-  that is not smooth yet; a click, the wall clicked. The HUD counts walls: "Smooth: 6 × 6, 16 walls to
-  smooth", "Smooth ordered on 16 walls". Refused on what is no wall of a room ("smoothing takes a wall, with
-  open ground beside it") or is smooth already. A dwarf works it with his pickaxe, `SMOOTH_HITS` hits, and
+- 8 Smooth: a drag over a room, begun on its floor or a wall, orders each wall of the shown level in it,
+  and each of its floors under a roof, that is not smooth yet; a click, the wall or floor clicked. The HUD counts
+  both: "Smooth: 6 × 6, 16 walls and 16 floors to smooth", "Smooth ordered on 16 walls and 16 floors". Refused on
+  what is no wall of a room ("smoothing takes a wall, with open ground beside it"), no floor under a roof, or is
+  smooth already. A dwarf works it with his pickaxe, `SMOOTH_HITS` hits, and
   hangs a torch now and then (see "Rules in this version", smoothing).
 - 9 Cancel: a click takes off the orders the map shows in the cell, on the shown level (its
   orange, or a ladder's sign still to dig there); a drag those in the rectangle, the preview a dark
@@ -1319,8 +1321,11 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   stretches, and looks about: the eyes first, then the head, the shoulders a little (`gaze`). He
   watches a dwarf who walks by before him (`dwarf_view.gd` `_watch`, 5 m) and the one he chats with. A full hand does
   not move. Each gesture says how the hand is held (`HANDS`: where fingers and palm look, how far they curl).
-  Two who meet wave first, the right hand open, palm ahead, fingers straight (`wave`; the
-  wardrobe's portrait waves too). The mouth and brows come from the face rig.
+  Who greets whom is `godot/greetings.gd`, a view only: one who comes to chat waves from a few steps away, the
+  right hand open, palm ahead (`wave`), and the other answers a moment later with a hand up or a nod; two who
+  pass by each other lift a hand or nod; side by side already, one just nods. The same two do not greet again for
+  `AGAIN` seconds, though they chat many times (shots: `--greetings-only`). His beard is stroked at the side of his
+  jaw, not at the chin: his arms are short, and one that reaches there lies right across his chest. The mouth and brows come from the face rig.
   Walking, his hands are half closed; running, he makes fists (`STRIDE_CURL`).
   Walking tired he drags his feet, knees bent, swaying; under a load (`LOADS`: a stone, a log, less for a
   ration) he goes low, leaning back from it (`_tread`, over the walk clip: a planted foot stays where it is).
@@ -2257,6 +2262,14 @@ Not in the sim yet. The two parts have different owners:
   going on both ways (never in a doorway), and not in a corner when the wall goes on past it. The torch is part of the
   block and saved with it, and goes when the wall is dug. The hover line says `smoothing a wall (…)`; over the
   wall, `smooth rock wall on this level, a torch on it`.
+  A floor is smoothed the same way (`OrderKind::SmoothFloor`, `is_floor`: rock or earth under a cell a dwarf
+  can stand in, under a roof), from a cell beside the one on it; no torch comes with it. Unlike the other tasks'
+  blocks, dwarves stand on it meanwhile (`Sim::leaving_blocks`), or a room ordered whole would leave no spot to
+  work from. A block can be the wall of a level and the floor of the next: its sides and its top are smooth each
+  for itself (`Finish`).
+  In 3D a raw floor under a roof is uneven (`mesher::add_rough_floor`): lower facets, nearer in shade, that sink
+  under the floor's plane by up to `ROUGH_FLOOR`, never over it, so feet, marks and what lies there stay whole. A
+  smooth one is paved by the shader (`paved`): slabs on rock, planks on earth.
   In 3D a raw wall under a roof is sculpted as it was hacked (`mesher::add_rough`: `ROUGH_CELLS` by
   `ROUGH_CELLS` leaning facets a block, standing out by up to `ROUGH_ROCK` or `ROUGH_EARTH`; its top stays in its
   plane, where the caps end). Of a smooth one the shader dresses the sides (`view3d::SHARED` `dressed`): in rock two courses of blocks between a plinth and
@@ -2472,9 +2485,9 @@ Not in the sim yet. The two parts have different owners:
   not saved) takes the food away and keeps the gauges full: the recorded games play as before
   needs (`tests/tasks.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 12 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  format 13 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction, 5 to 8 a ladder block by its wall's
-  direction (east, west, south, north), 9 a smooth wall, 10 to 13 one with a torch on that side; what the colony knows, `known`, a bitset of
+  direction (east, west, south, north), 9 a smooth wall, 10 to 13 one with a torch on that side, 14 a smooth floor, 15 to 19 both; what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
   none; a haul as `{kind, from, to, carrying, path}`); the task list with priorities; the move in progress is saved with its kind and elapsed
   ticks; a task's kept hits as `progress`, `[block, hits]`, left out when none; free time's setting, random stream, the colony's start and the chats per pair under
@@ -2482,7 +2495,8 @@ Not in the sim yet. The two parts have different owners:
   stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
   as known is rebuilt on load; a world without caverns saves its bitset whole, so nothing in the
   format says whether a world has caverns: saves from before caverns were a setting load as they
-  were, caverns and unknown included). Format 12 added smooth walls and their order
+  were, caverns and unknown included). Format 13 added smooth floors and their order (`"SmoothFloor"`); a format-12 save loads
+  as it is. Format 12 added smooth walls and their order
   (`"Smooth"`); a format-11 save loads as it is. Format 11 gave a ladder its wall, on its blocks and on its orders
   (`{"Ladder": "PlusX"}`); a format-10 save loads with each ladder walled by `ladder_wall_for` in
   the loaded world (see "Ladder"). Format 10 added ladder blocks, the ladder order and moves, saved

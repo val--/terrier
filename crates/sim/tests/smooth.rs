@@ -1,5 +1,6 @@
-//! Smoothing walls (`OrderKind::Smooth`): a dwarf works a wall's sides smooth, and nothing else
-//! about the wall changes.
+//! Smoothing walls and floors (`OrderKind::Smooth`, `SmoothFloor`): a dwarf works a wall's sides or a
+//! floor's top smooth, and nothing else
+//! about the block changes.
 
 use terrier_sim::{
     BlockKind, DigError, Event, OrderKind, Pos, SMOOTH_HITS, Sim, TORCH_STEPS, World,
@@ -239,4 +240,112 @@ fn smooth_walls_and_the_work_on_them_survive_a_save() {
         assert_eq!(loaded.save_json(), sim.save_json());
     }
     assert!(sim.world().is_smooth(Pos::new(3, Y, 6)));
+}
+
+/// A closed room of 4 by 4 under a roof, a floor below it a corridor, its dwarves inside.
+fn closed_room(dwarves: &[Pos]) -> (Sim, Vec<Pos>) {
+    let mut world = World::new(SIZE);
+    for y in 0..6 {
+        for z in 0..SIZE.z {
+            for x in 0..SIZE.x {
+                world.set(Pos::new(x, y, z), BlockKind::Rock);
+            }
+        }
+    }
+    let cells: Vec<Pos> = (4..8)
+        .flat_map(|z| (4..8).map(move |x| Pos::new(x, Y, z)))
+        .collect();
+    for &p in &cells {
+        world.set(p, BlockKind::Air);
+    }
+    let mut sim = Sim::with_world(1, world, dwarves);
+    sim.set_free_time(false);
+    sim.set_needs(false);
+    (sim, cells.into_iter().map(Pos::down).collect())
+}
+
+/// Every cell of the room ordered at once: the dwarves stand on floors still to do, never on the one
+/// they work, and end them all. The blocks stay, no stone comes off.
+#[test]
+fn a_whole_floor_is_smoothed_by_those_who_stand_on_it() {
+    for dwarves in [
+        vec![Pos::new(5, Y, 5)],
+        vec![Pos::new(5, Y, 5), Pos::new(6, Y, 6), Pos::new(4, Y, 7)],
+    ] {
+        let (mut sim, floor) = closed_room(&dwarves);
+        let given = sim.order_area(&floor, OrderKind::SmoothFloor);
+        assert!(given.iter().all(Result::is_ok), "{given:?}");
+        for _ in 0..4000 {
+            for e in sim.tick().events {
+                if let Event::DigHit { target, dwarf, .. } = e {
+                    let feet = sim.dwarves()[dwarf.0 as usize].pos;
+                    assert_eq!(feet.y, target.y + 1);
+                    assert_ne!(feet.down(), target, "not under his own feet");
+                }
+                assert!(!matches!(e, Event::OrderFailed { .. }), "{e:?}");
+            }
+        }
+        assert!(sim.tasks().is_empty(), "{} left", sim.tasks().len());
+        for &p in &floor {
+            assert!(sim.world().is_smooth_floor(p) && sim.world().is_full(p));
+            assert!(!sim.world().is_smooth(p), "its sides are raw");
+            assert_eq!(
+                sim.order(p, OrderKind::SmoothFloor),
+                Err(DigError::AlreadySmooth)
+            );
+        }
+        assert_eq!(sim.loose_items().count(), 0);
+    }
+}
+
+#[test]
+fn only_a_floor_under_a_roof_can_be_smoothed() {
+    let (sim, floor) = closed_room(&[Pos::new(5, Y, 5)]);
+    let check = |sim: &Sim, p| sim.check_order(p, OrderKind::SmoothFloor);
+    assert_eq!(check(&sim, floor[0]), Ok(()));
+    let wall = Pos::new(8, Y, 5);
+    assert_eq!(check(&sim, wall), Err(DigError::NotRoomFloor));
+    // Under the sky.
+    let open = check(&room(), Pos::new(5, Y - 1, 6));
+    assert_eq!(open, Err(DigError::NotRoomFloor));
+}
+
+/// A block can be the wall of one level and the floor of the next: each is smoothed for itself, in
+/// either order, and a save keeps both, work under way included.
+#[test]
+fn a_block_keeps_its_smooth_sides_and_its_smooth_top_apart() {
+    use terrier_sim::{Block, Dir};
+    let raw = Block::cube(BlockKind::Dirt);
+    let torch = Some(Dir::MinusZ);
+    let both = raw.with_smooth_sides(torch).with_smooth_floor();
+    assert_eq!(both, raw.with_smooth_floor().with_smooth_sides(torch));
+    assert!(both.is_smooth() && both.is_smooth_floor() && both.is_full());
+    assert_eq!(both.torch(), torch);
+    let torches = [None].into_iter().chain(Dir::ALL.map(Some));
+    let mut codes = Vec::new();
+    for t in torches {
+        for b in [
+            raw.with_smooth_sides(t),
+            raw.with_smooth_floor(),
+            raw.with_smooth_sides(t).with_smooth_floor(),
+        ] {
+            let code = u8::from(b);
+            assert_eq!(Block::try_from(code), Ok(b));
+            codes.push(code);
+        }
+    }
+    codes.sort();
+    codes.dedup();
+    assert_eq!(codes.len(), 11, "each its own code");
+
+    let (mut sim, floor) = closed_room(&[Pos::new(5, Y, 5)]);
+    sim.order_area(&floor[..3], OrderKind::SmoothFloor);
+    for _ in 0..250 {
+        let mut loaded = Sim::load_json(&sim.save_json()).unwrap();
+        loaded.set_needs(false); // a test switch, not saved
+        sim.tick();
+        loaded.tick();
+        assert_eq!(loaded.save_json(), sim.save_json());
+    }
+    assert!(sim.world().is_smooth_floor(floor[0]));
 }
