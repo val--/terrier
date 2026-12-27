@@ -47,9 +47,13 @@ CRATE = Vector((0.62, 0.46, 0.24))  # m, turned any way it stays inside its cell
 PLANK = 0.035  # m thick
 PLANKS = ("a8743f", "8a5a2f")  # the long sides, the short ones and the posts
 CRATE_FLOOR = "5b3a1e"
-CRUST = ("e0a04a", "d08a38")
-CRUST_TOP = "f0c070"
-CRUST_UNDER = "b87430"
+# Brown: any yellower, in the sun they were nuggets of gold.
+CRUST = ("bd7c3e", "b57438")
+CRUST_TOP = "c98a48"
+CRUST_UNDER = "8a5526"
+CRUMB = ("ecd0a0", "e4c48e")
+# The three cuts across its top: how far along it, how high, how much askew.
+CUTS = ((-0.062, 0.062, 0.45), (0.0, 0.070, 0.45), (0.062, 0.062, 0.45))
 APPLE = ("a82a22", "d23c2e", "e0523c")  # from its foot up
 STALK = "6a3a22"
 # Where a crate's rations lie, in the order they fill it: (x, y, z of the loaf's middle, its turn).
@@ -208,8 +212,12 @@ class Builder:
         self.face(rings[-1], profile[-1][2][0])
 
     def loaf(self, at, turn=0.0):
-        self.turned([(0.05, -0.05, (CRUST_UNDER,)), (0.085, -0.01, CRUST), (0.075, 0.045, CRUST),
-                     (0.035, 0.075, (CRUST_TOP,))], 8, at, turn, 1.7)
+        self.turned([(0.055, -0.05, (CRUST_UNDER,)), (0.085, -0.01, CRUST), (0.076, 0.035, CRUST),
+                     (0.052, 0.062, (CRUST_TOP,)), (0.02, 0.075, (CRUST_TOP,))], 10, at, turn, 1.7)
+        for along, high, askew in CUTS:
+            on = Vector(at) + Matrix.Rotation(turn, 3, "Z") @ Vector((along, 0, high))
+            self.turned([(0.012, -0.02, CRUMB), (0.0145, 0.0, CRUMB), (0.007, 0.011, CRUMB[:1])], 6, on,
+                        turn + math.pi / 2 - askew, 3.6)
 
     def apple(self, at):
         self.turned([(0.03, -0.05, APPLE[:1]), (0.062, -0.015, APPLE[1:2]), (0.058, 0.025, APPLE[2:]),

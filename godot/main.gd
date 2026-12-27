@@ -119,8 +119,8 @@ const DWARF_LOOK := 0.9
 const CROWN_AHEAD := 2.5
 ## _tree_squares' squares: this many columns a side.
 const TREE_SQUARE := 8
-## A stockpile cell in 3D: a flat tile of this tint on its floor (the map's quiet mauve, lighter).
-const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.85)
+## A stockpile in 3D: this wash on its floor, and a line of it round the whole (stockpile.gdshader; the map's mauve).
+const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.3)
 ## Queued orders in 3D: their markers (the orange of their see-through silhouette, xray.gd).
 const ORDER_COLOR := XRay.ORDER
 ## A ladder order's ghost ladder (_fit_ghost): the orders' orange made almost white and opaque, so
@@ -169,9 +169,11 @@ const LevelGauge := preload("res://level_gauge.gd")
 const Journal := preload("res://journal.gd")
 ## How wide the dark under a stone, a crate and a pile of logs is (metres; _ground_items), and how dark.
 const STONE_DARK := 0.52
-const CRATE_DARK := 1.0
-const PILE_DARK := 1.25
+const CRATE_DARK := 1.4
+const PILE_DARK := 1.45
 const DARK := 0.55
+## Its share in the sun, whose shadow falls behind them.
+const DARK_IN_SUN := 0.9
 ## Game seconds from one lighting of the items to the next (_shine).
 const RELIGHT_EVERY := 0.06
 const Greetings := preload("res://greetings.gd")
@@ -457,6 +459,7 @@ func _ready() -> void:
 	_dark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_dark.multimesh = MultiMesh.new()
 	_dark.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	_dark.multimesh.use_colors = true  # fainter in the sun (_ground_items)
 	var disc := PlaneMesh.new()
 	disc.size = Vector2.ONE
 	var soft := GradientTexture2D.new()
@@ -473,6 +476,7 @@ func _ready() -> void:
 	under.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	under.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	under.albedo_texture = soft
+	under.vertex_color_use_as_albedo = true
 	disc.material = under
 	_dark.multimesh.mesh = disc
 	add_child(_dark)
@@ -481,14 +485,12 @@ func _ready() -> void:
 	_tiles.multimesh = MultiMesh.new()
 	_tiles.multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	_tiles.multimesh.use_colors = true  # the depth fade (_refresh_items)
+	_tiles.multimesh.use_custom_data = true  # which sides are on the stockpile's edge
 	var tile := PlaneMesh.new()
-	tile.size = Vector2(0.94, 0.94)
-	var tint := StandardMaterial3D.new()
-	tint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	tint.albedo_color = STOCKPILE_TINT
-	tint.vertex_color_use_as_albedo = true
-	tint.vertex_color_is_srgb = true
+	tile.size = Vector2.ONE
+	var tint := ShaderMaterial.new()
+	tint.shader = preload("res://stockpile.gdshader")
+	tint.set_shader_parameter("tint", STOCKPILE_TINT)
 	tile.material = tint
 	_tiles.multimesh.mesh = tile
 	add_child(_tiles)
@@ -2212,24 +2214,35 @@ func _refresh_items() -> void:
 	_ground_items(stones, crates.values().map(func(c: Array): return c[0]), piles.values().map(func(p: Array): return p[1]), drawn)
 	var floors := Array(sim.stockpile_tiles()).filter(under_cut)
 	_tiles.multimesh.instance_count = floors.size()
+	var held := {}
+	for at: Vector3 in floors:
+		held[Vector3i(at.floor())] = true
 	for i in floors.size():
 		_tiles.multimesh.set_instance_color(i, world.figure_fade_at(floors[i]).linear_to_srgb())
+		var edge := [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK].map(func(way: Vector3i):
+			return 0.0 if held.has(Vector3i(floors[i].floor()) + way) else 1.0)
+		_tiles.multimesh.set_instance_custom_data(i, Color(edge[0], edge[1], edge[2], edge[3]))
 	floors = floors.map(drawn)
 	for i in floors.size():
 		_tiles.multimesh.set_instance_transform(i, Transform3D(Basis(), floors[i] + Vector3(0, 0.012, 0)))
 
 
-## The dark under what lies where the sun does not come, without which it seemed to float: a soft disc under each
-## stone (at `stones`), crate and pile of logs. `drawn`: where a point is drawn.
+## The dark under what lies about, without which it seemed to float: a soft disc under each stone (at `stones`),
+## crate and pile of logs, none on a ramp, which it would cut. `drawn`: where a point is drawn.
 func _ground_items(stones: Array, crates: Array, piles: Array, drawn: Callable) -> void:
 	var discs := []
+	var shares := []
 	for lot in [[stones, STONE_DARK], [crates, CRATE_DARK], [piles, PILE_DARK]]:
 		for p: Vector3 in lot[0]:
-			if _level_cut() and sim.surface_level(p.x, p.z) > p.y + 1.0:
-				discs.append(Transform3D(Basis.from_scale(Vector3(lot[1], 1.0, lot[1])), drawn.call(p) + Vector3(0, 0.008, 0)))
+			var covered: bool = sim.surface_level(p.x, p.z) > p.y + 1.0
+			if covered and not _level_cut() or sim.ramp_at(Vector3i(p.floor())) != Vector3i.ZERO:
+				continue
+			shares.append(1.0 if covered else DARK_IN_SUN)
+			discs.append(Transform3D(Basis.from_scale(Vector3(lot[1], 1.0, lot[1])), drawn.call(p) + Vector3(0, 0.008, 0)))
 	_dark.multimesh.instance_count = discs.size()
 	for i in discs.size():
 		_dark.multimesh.set_instance_transform(i, discs[i])
+		_dark.multimesh.set_instance_color(i, Color(1, 1, 1, shares[i]))
 
 
 ## Hidden caverns on or off, in a new game (TerrierSim.set_caverns; --caverns at the start), the

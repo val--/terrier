@@ -550,7 +550,8 @@ follows the dwarf; changing it by hand turns follow off.
   Dwarves, what lies there, chips and dust take the light of where they are (`TerrierView.figure_fade_at`,
   `cut_style::figure_light`: the same sum, on the CPU, one factor each; the items' every `RELIGHT_EVERY`), but never as
   dark as the ground, to stay easy to read; the caps keep the even light. Under a stone, a crate or a pile of logs
-  the sun does not reach, a soft dark disc (`main.gd` `_ground_items`), without which it seemed to float. On an RTX 4070 at 1280 x 720, GPU
+  the sun does not reach, a soft dark disc (`main.gd` `_ground_items`), without which it seemed to float; a little fainter in the sun,
+  whose shadow falls behind it. On an RTX 4070 at 1280 x 720, GPU
   time 0.22 ms with 3 lamps and 0.63 with 40 in one room (0.2 without any). Shots: `--lamps-only`
   (`shots/lamps.gd`, `83*.png`, in no other run).
 - A crown between the camera and a dwarf, an item or an order in sight (`TerrierView.is_out_of_sight`:
@@ -1299,7 +1300,7 @@ as a few rings of ten points at the download's radii: bark in three browns, pale
 It models the food itself, without Tripo. The rations of a cell lie in one open crate, which holds a
 loaf for each, and apples: `godot/models/crates.glb`, `crate_1` (nearly empty) to `crate_5` (full), so
 a stock is seen going down as the dwarves eat (`main.gd` `_refresh_items`). A dwarf carries a loaf
-(`godot/models/loaf.glb`). A small sack per ration, tried first, was noise at the game's zoom.
+(`godot/models/loaf.glb`), brown with three pale cuts: yellow and plain, they were gold nuggets. A small sack per ration, tried first, was noise at the game's zoom.
 
 All in flat facets, their colours held as vertex colours like the stones' (an error in the log says so
 when a model has none).
@@ -2464,7 +2465,7 @@ Not in the sim yet. The two parts have different owners:
   (`Sim::items_after_change`); taking cells out (`Sim::remove_stockpile`) leaves their stacks
   loose in place. The map gives a stockpile cell on the shown level a quiet mauve fill under its
   sign (`slice::STOCKPILE_BG`, part of the terrain layer, repainted when the stockpile changes);
-  the 3D view a flat translucent mauve tile on its floor (`main.gd` `STOCKPILE_TINT`,
+  the 3D view a faint mauve wash on its floor and a line round the whole (`stockpile.gdshader`) (`main.gd` `STOCKPILE_TINT`,
   `TerrierSim.stockpile_tiles`), the stack's pebbles on it.
 - Hauling (`crates/sim/src/sim/haul.rs`, whose module doc holds the rules). A dwarf with no task
   once every task has been offered (idle or on free time, which he leaves) takes a haul: one loose item he
