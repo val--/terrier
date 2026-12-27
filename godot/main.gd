@@ -19,6 +19,8 @@ extends Node3D
 ## F7 adds scanlines and a vignette to the lively look (TerrierSlice, lively.rs).
 ## F8 (or `--ghost-terrain`) shows the terrain above the level cut as a ghost outdoors (a trial,
 ## off by default; _update_ghost).
+## F9 turns the lamps on the dwarves' hats on or off underground, in the level cut (a trial, on by
+## default; `--no-lamps`; _shine).
 ## Space pauses the game and resumes it (game_speed.gd: game time stops, the player's camera, HUD
 ## and orders do not); while paused, a "Paused" label at the top centre and a gold edge around the
 ## window say so (_layout_hud).
@@ -48,7 +50,7 @@ const BLOCKED_TIME := 4.0
 ## The help: the main keys, and {H} for all of them (help_full). {tool_keys} comes from the tools
 ## (_update_help).
 const HELP := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {Q} / {E}: rotate   {C}: angle   {L}: level cut on / off   Tab: ASCII map   {H}: all keys"
-const HELP_ALL := "Left click: use the tool   0: view only   {tool_keys}: tool   {R}: turn ramp   {Q} / {E}: rotate   {C}: angle   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   {V} or click him in the whole world: his looks ({N}: what he does)   Space: pause\n{L}: level cut on / off   {X}: low / full walls   PgUp / PgDn or {T} / {G}: level up / down   F3: performance   F4: camera shake   F8: ghost terrain   Tab: ASCII map\nMini-map: click to go there, wheel to zoom it   F6: lively / plain   F7: scanlines   {K}: legend   {H}: fewer keys"
+const HELP_ALL := "Left click: use the tool   0: view only   {tool_keys}: tool   {R}: turn ramp   {Q} / {E}: rotate   {C}: angle   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   {F}: follow dwarf   {V} or click him in the whole world: his looks ({N}: what he does)   Space: pause\n{L}: level cut on / off   {X}: low / full walls   PgUp / PgDn or {T} / {G}: level up / down   F3: performance   F4: camera shake   F8: ghost terrain   F9: hat lamps   Tab: ASCII map\nMini-map: click to go there, wheel to zoom it   F6: lively / plain   F7: scanlines   {K}: legend   {H}: fewer keys"
 ## The same on the map.
 const HELP_MAP := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   PgUp / PgDn: level   Space: pause\nWheel: zoom   {W}{A}{S}{D}: pan   {K}: legend   Tab: 3D view   {H}: all keys"
 const HELP_MAP_ALL := "Left click: use the tool   0: view   {tool_keys}: tool   {R}: turn ramp   Wheel or +/-: zoom   {W}{A}{S}{D} or middle drag: pan   Space: pause\nPgUp / PgDn or {T} / {G}: level up / down   F3: performance   F6: lively / plain   F7: scanlines   {K}: legend\nTab: 3D view   {H}: fewer keys"
@@ -187,6 +189,8 @@ var legend_on := false
 ## The ghost terrain asked for (F8, `--ghost-terrain`), whether it shows (_update_ghost), and its
 ## material (ghost.gdshader).
 var ghost_terrain := false
+## The hats' lamps underground (F9; _shine).
+var lamplight := true
 var _ghost_shown := false
 var _ghost_material: ShaderMaterial
 ## The F3 readout (perf_overlay.gd), placed by _layout_hud.
@@ -316,6 +320,7 @@ func _ready() -> void:
 	var benching := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--bench"))
 	minimap_on = not (filming or benching)
 	ghost_terrain = "--ghost-terrain" in OS.get_cmdline_user_args()
+	set_lamplight(not "--no-lamps" in OS.get_cmdline_user_args())
 	_ghost_material = ShaderMaterial.new()
 	_ghost_material.shader = preload("res://ghost.gdshader")
 	if not (filming or benching):
@@ -576,6 +581,7 @@ func _process(delta: float) -> void:
 			for held_item: MeshInstance3D in view.carried:  # as dark as he is
 				if held_item.material_overlay != view.overlay:
 					held_item.material_overlay = view.overlay
+		_shine(delta)
 		start = Time.get_ticks_usec()
 		_thin_crowns()
 		crowns_usec = Time.get_ticks_usec() - start
@@ -671,6 +677,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F8 when not event.echo:
 				set_ghost_terrain(not ghost_terrain)
 				_say("Ghost terrain above the level cut: %s" % ("on (outdoors only)" if ghost_terrain else "off"), true)
+			KEY_F9 when not event.echo:
+				set_lamplight(not lamplight)
+				_say("Lamps on the hats: %s" % ("on (underground)" if lamplight else "off"), true)
 			KEY_C when not event.echo and not view_2d:
 				next_angle()
 			KEY_V when not event.echo:
@@ -1112,6 +1121,35 @@ func _level_cut_toast() -> String:
 func set_ghost_terrain(on: bool) -> void:
 	ghost_terrain = on
 	_update_ghost()
+
+
+## The hats' lamps on or off (F9; _shine).
+func set_lamplight(on: bool) -> void:
+	lamplight = on
+	world.set_lamplight(on)
+	if not on:
+		for view in dwarves:
+			view.lamp(false, INF)
+
+
+## The lamps of the dwarves on the shown level light what is dug there (TerrierView.set_lamps), those
+## nearest the view's middle first when there are more than it takes.
+func _shine(delta: float) -> void:
+	if not lamplight:
+		return
+	var lit := []
+	for view in dwarves:
+		var on: bool = _level_cut() and absf(view.real_y - sim.view_level()) < 0.7 \
+			and sim.surface_level(view.position.x, view.position.z) > sim.view_level() + 1  # under cover
+		var at: Vector4 = view.lamp(on, delta)
+		if at.w > 0.0:
+			var way: Vector3 = view.global_basis.z
+			lit.append([Vector2(at.x - rig.position.x, at.z - rig.position.z).length_squared(), at, Vector2(way.x, way.z).normalized()])
+	var most: int = world.most_lamps()
+	if lit.size() > most:
+		lit.sort_custom(func(a, b): return a[0] < b[0])
+		lit.resize(most)
+	world.set_lamps(PackedVector4Array(lit.map(func(l): return l[1])), PackedVector2Array(lit.map(func(l): return l[2])))
 
 
 ## With the ghost terrain on, the level cut on and outdoors (the shown level at or above the

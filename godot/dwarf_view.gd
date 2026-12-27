@@ -95,6 +95,12 @@ const LIE_SHIFT := 0.5  # from his feet to his middle: he lies over his own cell
 const LIE_EASE := 2.5
 ## Where his hat stands while he sleeps: on the floor behind his back.
 const HAT_AT := Vector3(-0.34, 0.0, -0.36)
+## The hat with a lamp, and how long the lamp takes to light or go out, in seconds.
+const LAMP_HAT := "helmet_b"
+const LAMP_EASE := 0.3
+## The lamp's own glow: how far before the hat's middle and over it, and its width, in metres.
+const LAMP_FRONT := Vector2(0.17, 0.02)
+const GLOW_SIZE := 0.42
 const SLEEP_Z_AT := Vector3(0.0, 0.75, 0.0)
 ## How far off he notices who walks by, and how high he looks at him, in metres.
 const WATCH_FAR := 5.0
@@ -122,6 +128,8 @@ var body: Node3D
 ## Seconds the dig clip is held behind the sim's hit timer: hit-stop. Visual only.
 var clip_lag := 0.0
 
+var _lamp := 0.0
+var _glow: Sprite3D
 ## His model and clothes; null for the placeholder.
 var _rig: DwarfRig
 var _player: AnimationPlayer
@@ -211,7 +219,50 @@ func _ready() -> void:
 	_z.position = SLEEP_Z_AT
 	_z.visible = false
 	add_child(_z)
+	_glow = Sprite3D.new()
+	_glow.texture = _glow_texture()
+	_glow.pixel_size = GLOW_SIZE / _glow.texture.get_width()
+	_glow.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_glow.top_level = true
+	_glow.visible = false
+	add_child(_glow)
 	set_activity("idle")
+
+
+static var _shared_glow: GradientTexture2D
+
+
+## A lit lamp: near white, warm round it, nothing at its edge.
+static func _glow_texture() -> GradientTexture2D:
+	if _shared_glow == null:
+		var g := Gradient.new()
+		g.offsets = PackedFloat32Array([0.0, 0.16, 0.34, 1.0])
+		g.colors = PackedColorArray([Color(1.0, 0.98, 0.88, 1.0), Color(1.0, 0.93, 0.68, 0.95), Color(1.0, 0.76, 0.36, 0.32), Color(1.0, 0.65, 0.2, 0.0)])
+		_shared_glow = GradientTexture2D.new()
+		_shared_glow.gradient = g
+		_shared_glow.width = 64
+		_shared_glow.height = 64
+		_shared_glow.fill = GradientTexture2D.FILL_RADIAL
+		_shared_glow.fill_from = Vector2(0.5, 0.5)
+		_shared_glow.fill_to = Vector2(1.0, 0.5)
+	return _shared_glow
+
+
+## His hat's lamp, lit while he wears one and is awake, on or off within LAMP_EASE: where it is and how
+## strong (`w`, 0 to 1). `on`: it may shine where he is.
+func lamp(on: bool, delta: float) -> Vector4:
+	var lit := on and _hat == null and _rig != null and _rig.worn("headwear") == LAMP_HAT
+	_lamp = move_toward(_lamp, 1.0 if lit else 0.0, delta / LAMP_EASE)
+	_glow.visible = _lamp > 0.0
+	if _lamp == 0.0:
+		return Vector4.ZERO
+	var at: Variant = _rig.piece_at("headwear")
+	var from: Vector3 = (at if at != null else position + Vector3.UP) + global_basis.z.normalized() * LAMP_FRONT.x
+	from.y += LAMP_FRONT.y
+	_glow.global_position = from
+	_glow.modulate.a = _lamp
+	return Vector4(from.x, from.y, from.z, _lamp)
 
 
 ## Puts `new_look` on him: his clothes and colours, and what the game draws over them (his

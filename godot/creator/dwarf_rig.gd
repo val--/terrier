@@ -43,6 +43,7 @@ var _dig_tool: Node3D
 var _skel_to_rig := Transform3D.IDENTITY
 ## Slot -> nodes added for its piece.
 var _slot_nodes := {}
+var _piece_middle := {}  # slot -> its middle in its own axes (`piece_at`)
 ## Slot -> the id of the piece worn there.
 var _worn := {}
 ## Owner ("base" or a slot) -> zone id -> [[ShaderMaterial, channel letter]].
@@ -206,6 +207,7 @@ func equip(slot: String, p: Dictionary) -> bool:
 		skeleton.remove_child(node)  # gone at once, for whoever looks at the meshes next
 		node.queue_free()
 	_slot_nodes.erase(slot)
+	_piece_middle.erase(slot)
 	_worn.erase(slot)
 	_zones.erase(slot)
 	_piece_regions.erase(slot)
@@ -228,6 +230,18 @@ func equip(slot: String, p: Dictionary) -> bool:
 ## The id of the piece worn in `slot`, "" for none.
 func worn(slot: String) -> String:
 	return _worn.get(slot, "")
+
+
+## Where the middle of the rigid piece in `slot` is, in the world; null without one.
+func piece_at(slot: String) -> Variant:
+	var nodes: Array = _slot_nodes.get(slot, [])
+	if nodes.is_empty() or not nodes[0] is BoneAttachment3D:
+		return null
+	var piece: Node3D = nodes[0].get_child(0)
+	if not _piece_middle.has(slot):
+		var mesh: MeshInstance3D = piece.find_children("*", "MeshInstance3D", true, false)[0]
+		_piece_middle[slot] = piece.global_transform.affine_inverse() * mesh.global_transform * mesh.get_aabb().get_center()
+	return piece.global_transform * (_piece_middle[slot] as Vector3)
 
 
 func set_slot_visible(slot: String, on: bool) -> void:

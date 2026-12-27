@@ -44,7 +44,8 @@ extends Node
 ## `--tools-3d-only`, only tools_3d.gd (74, every tool used in the 3D view; in no other run); with
 ## `--layout-only`, only layout.gd; with `--pause-only`, only pause.gd (71,
 ## the pause: what it freezes, orders given while paused, its mark; in no other run); with
-## `--underground-only`, only underground.gd (72, an underground level on the map alone,
+## `--lamps-only`, only lamps.gd (83, the hats' lamps underground, off and on, timed; in no other run);
+## with `--underground-only`, only underground.gd (72, an underground level on the map alone,
 ## with hidden caverns and without) then fort.gd (73, the fort of the player's screenshot; in no
 ## other run). Every
 ## scenario but needs.gd runs with needs off (`set_needs`: no
@@ -156,6 +157,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/layout.gd")]
 	if "--pause-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/pause.gd")]
+	if "--lamps-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/lamps.gd")]
 	if "--underground-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/underground.gd"), load("res://shots/fort.gd")]
 	main.sim.set_free_time(false)

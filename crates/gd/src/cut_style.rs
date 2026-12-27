@@ -110,6 +110,17 @@ pub fn open_factor(depth: f32) -> [f32; 3] {
     OPEN_COOL.map(|c| keep * (1.0 + (c - 1.0) * depth.clamp(0.0, 1.0)))
 }
 
+/// What is dug with ground over it, when the hats' lamps shine (`TerrierView::set_lamplight`): the light
+/// it keeps of the day's (linear, per channel), a little cool.
+pub const GLOOM: [f32; 3] = [0.27, 0.29, 0.33];
+/// A hat's lamp: its light on what it shines on (linear, per channel), how far it reaches (blocks),
+/// and the share of it that falls behind him.
+pub const LAMP: [f32; 3] = [1.75, 1.12, 0.52];
+pub const LAMP_REACH: f32 = 5.5;
+pub const LAMP_BEHIND: f32 = 0.35;
+/// The most lamps that shine at once (`view3d::CUT_SHADER`'s arrays).
+pub const LAMPS: usize = 24;
+
 /// The least (linear, about 62 % of the perceived brightness) a dwarf or an item keeps of its own light:
 /// at the deepest step, dark as they are, they were black shapes.
 pub const FIGURE_MIN: f32 = 0.35;

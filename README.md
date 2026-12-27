@@ -515,6 +515,15 @@ follows the dwarf; changing it by hand turns follow off.
   the chunk meshes, `TerrierView.set_ghost`), over the caps, which stay; underground, none. It casts
   and receives no shadow and is not picked; a dwarf or an order it hides shows on it as its
   see-through silhouette. It costs a second terrain pass (`shots/outdoor.gd`, `--outdoor-only`).
+- Lamps on the hats (F9 or `--no-lamps`; a trial, on by default): in the level cut, what is dug with ground
+  over it keeps only `cut_style::GLOOM` of the day's light, and the hard hat's lamp of each dwarf awake
+  there, on the shown level, lights the floors and walls ahead of him (`main.gd` `_shine`, `DwarfView.lamp`).
+  No engine light: Mobile takes 8 per mesh, and a chunk is one mesh. The cut shader adds up to
+  `cut_style::LAMPS` (24) of them itself, only on covered pixels in reach, and walks the level's blocks
+  (`TerrierView.update_solid`, a texel a column) from the pixel to the lamp, so a wall stops the light.
+  Dwarves, stones and the caps keep the even light, to stay easy to read. On an RTX 4070 at 1280 x 720, GPU
+  time 0.23 to 0.24 ms with 3 lamps and 0.26 to 0.46 with 24 in one room. Shots: `--lamps-only`
+  (`shots/lamps.gd`, `83*.png`, in no other run).
 - A crown between the camera and a dwarf, an item or an order in sight (`TerrierView.is_out_of_sight`:
   nothing under the shown floor or the ground) is thinned (`main.gd`
   `_thin_crowns`: 60 % of its pixels left out in a fixed pattern, its shadow whole), so the player

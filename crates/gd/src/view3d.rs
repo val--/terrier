@@ -134,6 +134,59 @@ uniform sampler2D roofs : filter_nearest, hint_default_black;
 // floors only, and not from so far that a block is under `TUFT_PIXELS`: they were a grain on the ground.
 uniform sampler2D mown : filter_nearest, hint_default_black;
 const float TUFT_PIXELS = 14.0;
+// The lamps on the dwarves' hats (`TerrierView::set_lamps`): where each is and how strong; the way it
+// points (x, z). They shine on what has ground over it, which keeps `gloom` of the day's light, and the
+// shown level's blocks (`solid`) stop them.
+uniform vec4 lamps[LAMPS];
+uniform vec2 beams[LAMPS];
+uniform int lamp_count = 0;
+uniform vec3 lamp_color = vec3(1.0);
+uniform float lamp_reach = 1.0;
+uniform float lamp_behind = 1.0;
+uniform vec3 gloom = vec3(1.0);
+uniform sampler2D solid : filter_nearest, hint_default_black;
+
+// Whether no block of the shown level stands between two points of it (x, z), cell after cell.
+bool in_sight(vec2 from, vec2 to) {
+	ivec2 cell = ivec2(floor(from));
+	ivec2 last = ivec2(floor(to));
+	vec2 way = to - from;
+	ivec2 dir = ivec2(sign(way));
+	vec2 each = 1.0 / max(abs(way), vec2(1e-5));
+	vec2 next = (vec2(cell) + max(sign(way), vec2(0.0)) - from) * sign(way) * each;
+	for (int i = 0; i < 14 && cell != last; i++) {
+		if (next.x < next.y) {
+			cell.x += dir.x;
+			next.x += each.x;
+		} else {
+			cell.y += dir.y;
+			next.y += each.y;
+		}
+		if (texelFetch(solid, cell, 0).r > 0.5) {
+			return false;
+		}
+	}
+	return true;
+}
+
+float lamplight(vec3 at, vec3 normal) {
+	float sum = 0.0;
+	for (int i = 0; i < lamp_count; i++) {
+		vec3 to = lamps[i].xyz - at;
+		float far = length(to);
+		if (far >= lamp_reach) {
+			continue;
+		}
+		float near = 1.0 - far * far / (lamp_reach * lamp_reach);
+		float ahead = dot(-to.xz, beams[i]) / max(length(to.xz), 0.6);
+		float shine = lamps[i].w * near * near * (0.3 + 0.7 * max(dot(normal, to) / max(far, 1e-3), 0.0))
+				* mix(lamp_behind, 1.0, smoothstep(-0.1, 0.8, ahead));
+		if (shine > 0.004 && in_sight(at.xz + normal.xz * 0.02, lamps[i].xz)) {
+			sum += shine;
+		}
+	}
+	return 1.0 - exp(-1.6 * sum);  // a crowd's lamps do not blind
+}
 
 varying vec3 face;
 varying vec3 world_pos;
@@ -190,20 +243,30 @@ void fragment() {
 	}
 	float keep = 1.0;
 	float depth = clamp(level - world_pos.y, 0.0, 3.0);
+	// Upright, the side of a block shows from the column before it; else its own.
+	ivec2 column = ivec2(floor(world_pos.xz + (abs(face.y) < 0.01 ? face.xz * 0.01 : vec2(0.0))));
+	bool open = false;
+	bool covered = false;
+	if (all(greaterThanEqual(column, ivec2(0))) && all(lessThan(column, textureSize(roofs, 0)))) {
+		vec2 roof = texelFetch(roofs, column, 0).rg * 255.0;
+		open = roof.g > 0.5 && world_pos.y > roof.r - 0.01;
+		covered = world_pos.y < roof.r - 0.01;
+	}
+	if (covered && lamp_count > 0) {
+		EMISSION = albedo * lamp_color * lamplight(world_pos, normalize(face));
+	}
 	if (depth > 0.0) {
-		// Upright, the side of a block shows from the column before it; else its own.
-		ivec2 column = ivec2(floor(world_pos.xz + (abs(face.y) < 0.01 ? face.xz * 0.01 : vec2(0.0))));
-		bool open = false;
-		if (all(greaterThanEqual(column, ivec2(0))) && all(lessThan(column, textureSize(roofs, 0)))) {
-			vec2 roof = texelFetch(roofs, column, 0).rg * 255.0;
-			open = roof.g > 0.5 && world_pos.y > roof.r - 0.01;
-		}
 		vec3 kept = open ? open_steps : steps;
 		float b = depth < 1.0 ? mix(1.0, kept.x, depth)
 				: depth < 2.0 ? mix(kept.x, kept.y, depth - 1.0)
 				: mix(kept.y, kept.z, depth - 2.0);
 		keep = pow(b, 2.2);
 		albedo *= keep * (open ? mix(vec3(1.0), open_cool, min(depth, 1.0)) : mix(vec3(1.0), cool, depth / 3.0));
+	}
+	if (covered) {
+		EMISSION *= keep;
+		albedo *= gloom;
+		keep *= gloom.g;
 	}
 	ALBEDO = albedo;
 	ROUGHNESS = 0.95;
@@ -309,6 +372,10 @@ pub struct TerrierView {
     /// The columns whose tufts do not show, and as a texture (`update_mown`).
     mown: BTreeSet<(i32, i32)>,
     mown_map: Option<Gd<ImageTexture>>,
+    /// The blocks that stop the lamps' light on a level, a texel a column, and what it was made for:
+    /// (world version, level) (`update_solid`).
+    solid_map: Option<Gd<ImageTexture>>,
+    solid_of: Option<(u64, i32)>,
     whole_material: Gd<ShaderMaterial>,
     cut_material: Gd<ShaderMaterial>,
     /// The caps' material (`CAP_SHADER`), receiving no shadow. Nothing above the cut is left to
@@ -347,7 +414,8 @@ impl INode3D for TerrierView {
     fn init(base: Base<Node3D>) -> Self {
         let shaded = |code: &str| {
             let mut shader = Shader::new_gd();
-            shader.set_code(&code.replace("void vertex()", &format!("{SHARED}void vertex()")));
+            let code = code.replace("void vertex()", &format!("{SHARED}void vertex()"));
+            shader.set_code(&code.replace("LAMPS", &cut_style::LAMPS.to_string()));
             let mut material = ShaderMaterial::new_gd();
             material.set_shader(&shader);
             material
@@ -391,6 +459,16 @@ impl INode3D for TerrierView {
         ] {
             cut_material.set_shader_parameter(name, &Vector3::from_array(value).to_variant());
         }
+        for (name, value) in [
+            (
+                "lamp_color",
+                Vector3::from_array(cut_style::LAMP).to_variant(),
+            ),
+            ("lamp_reach", cut_style::LAMP_REACH.to_variant()),
+            ("lamp_behind", cut_style::LAMP_BEHIND.to_variant()),
+        ] {
+            cut_material.set_shader_parameter(name, &value);
+        }
         cut_material.set_shader_parameter("grid", &cut_style::GRID.to_variant());
         cut_material.set_shader_parameter("meadow_grid", &cut_style::MEADOW_GRID.to_variant());
         for material in [&mut cut_material, &mut cap_material] {
@@ -413,6 +491,8 @@ impl INode3D for TerrierView {
             tuft_nodes: HashMap::new(),
             mown: BTreeSet::new(),
             mown_map: None,
+            solid_map: None,
+            solid_of: None,
             whole_material,
             cut_material,
             cap_material,
@@ -449,6 +529,9 @@ impl TerrierView {
         self.update_roofs(bridge.sim().world(), bridge.grounds(), &chunks);
         self.update_mown(bridge.sim());
         let version = bridge.world_version();
+        if self.level_mode {
+            self.update_solid(bridge.sim().world(), version, bridge.view_level());
+        }
         let carves: Carves = self.preview.into_iter().collect();
         let wanted_cut = (self.level_mode).then(|| (bridge.view_level(), carves.clone()));
         let carves_changed = (&carves, version) != (&self.shown_carves.0, self.shown_carves.1);
@@ -563,6 +646,35 @@ impl TerrierView {
         let pointer = Vector3::new(at.x, at.z, f32::from(u8::from(on))).to_variant();
         self.cut_material.set_shader_parameter("pointer", &pointer);
         self.cap_material.set_shader_parameter("pointer", &pointer);
+    }
+
+    /// The hats' lamps in level mode, or the even light of before: with `on`, what is dug under cover
+    /// keeps `cut_style::GLOOM` of the day's light, and `set_lamps`'s shine there.
+    #[func]
+    fn set_lamplight(&mut self, on: bool) {
+        let gloom = if on { cut_style::GLOOM } else { [1.0; 3] };
+        self.cut_material
+            .set_shader_parameter("gloom", &Vector3::from_array(gloom).to_variant());
+        if !on {
+            self.set_lamps(PackedVector4Array::new(), PackedVector2Array::new());
+        }
+    }
+
+    /// The lamps lit on the shown level: where each is and its strength (0 to 1, `w`), and the way it
+    /// points (x, z). The first `cut_style::LAMPS` shine.
+    #[func]
+    fn set_lamps(&mut self, at: PackedVector4Array, pointing: PackedVector2Array) {
+        let count = at.len().min(pointing.len()).min(cut_style::LAMPS);
+        if count > 0 {
+            (self.cut_material).set_shader_parameter("lamps", &at.to_variant());
+            (self.cut_material).set_shader_parameter("beams", &pointing.to_variant());
+        }
+        (self.cut_material).set_shader_parameter("lamp_count", &(count as i32).to_variant());
+    }
+
+    #[func]
+    fn most_lamps(&self) -> i32 {
+        cut_style::LAMPS as i32
     }
 
     /// Level mode: whether a block of the shown level lies right over the cell `at` is in.
@@ -954,6 +1066,31 @@ impl TerrierView {
         }
         self.cut_material
             .set_shader_parameter("mown", &self.mown_map.to_variant());
+    }
+
+    /// Brings `solid` up to date: the full blocks of `level` (a ramp or a ladder lets light by).
+    fn update_solid(&mut self, world: &World, version: u64, level: i32) {
+        let size = world.size();
+        let same_size = (self.solid_map.as_ref())
+            .is_some_and(|map| (map.get_width(), map.get_height()) == (size.x, size.z));
+        if same_size && self.solid_of == Some((version, level)) {
+            return;
+        }
+        self.solid_of = Some((version, level));
+        let bytes: Vec<u8> = (0..size.z)
+            .flat_map(|z| (0..size.x).map(move |x| Pos::new(x, level, z)))
+            .map(|p| 255 * u8::from(world.in_bounds(p) && world.is_full(p)))
+            .collect();
+        let bytes = PackedByteArray::from(bytes);
+        let Some(image) = Image::create_from_data(size.x, size.z, false, Format::R8, &bytes) else {
+            return;
+        };
+        match &mut self.solid_map {
+            Some(map) if same_size => map.update(&image),
+            map => *map = ImageTexture::create_from_image(&image),
+        }
+        self.cut_material
+            .set_shader_parameter("solid", &self.solid_map.to_variant());
     }
 
     /// How `level` is drawn in level mode.
