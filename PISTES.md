@@ -64,3 +64,18 @@ colonie, la colonie produit et découvre, et ce qu'elle gagne renforce l'expédi
   découvertes.
 - Ordre possible : l'artisanat dans une seule partie d'abord (il a un sens sans le hub), puis le
   savant, puis la guilde et sa carte, qui ont besoin des deux.
+
+## Un cycle jour / nuit (noté le 27 décembre 2026)
+
+- Le jour et la nuit se succèdent, et changent l'éclairage à l'extérieur et l'ambiance.
+
+À creuser :
+
+- La nuit doit rester lisible : on doit toujours voir les nains, les ordres et le relief.
+- Combien de temps dure un jour ? Le jeu a déjà une durée de jour pour les besoins des nains
+  (`DAY_TICKS`, 10 minutes de jeu), mais n'affiche aucune heure.
+- Est-ce seulement une ambiance, ou les nains changent-ils de rythme : dormir la nuit, rentrer,
+  travailler dehors plus lentement ?
+- Quelles lumières dehors la nuit : les lampes de casque, qui n'éclairent aujourd'hui que ce qui
+  est creusé, des torches ou des lanternes à poser ?
+- Sous terre, rien ne devrait changer, sauf la lumière qui tombe par les ouvertures.
