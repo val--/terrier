@@ -439,7 +439,7 @@ def shirt_cuffs(body):
 
 
 def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, seams=(),
-               shown=None):
+               shown=None, pressed=None):
     bm = body.skin(("head", "torso", "upper_arms", "forearms", "hips", "thighs"), [
         ((0, 0, hem), (0, 0, -1)), ((0, 0, 0.672), (0, 0, 1))]
         + ([] if wrist > 0.3 else [((0, wrist, 0), (0, 1, 0)), ((0, -wrist, 0), (0, -1, 0))]))
@@ -453,6 +453,8 @@ def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, sea
     skin.free()
     relax(bm, lambda p: in_armpit(p) * smoothstep(
         0.010, 0.035, arm.find_nearest(p)[3] - body.bvh.find_nearest(p)[3]))
+    if pressed:
+        press(body, bm, pressed)
     for point, normal in seams:  # where the paint changes
         bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=point, plane_no=normal)
     if shown:
@@ -461,7 +463,45 @@ def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, sea
 
 
 def tshirt(body):
-    return shirt_mesh(body, 0.007, "shirt", 0.328, "tshirt", wrist=0.225)
+    return shirt_mesh(body, 0.007, "shirt", 0.328, "tshirt", wrist=0.225, pressed=under_braces)
+
+
+def brace_y(turn):
+    """How far from his middle a brace runs, `turn` degrees from ahead over the shoulder: wider apart
+    up there, outside the collar."""
+    return 0.078 + 0.050 * smoothstep(0, 75, turn) * (1.0 - smoothstep(125, 205, turn))
+
+
+def under_braces(p):
+    """1 under the braces, 0 from 4 cm beside them and by the armpits."""
+    turn = math.degrees(math.atan2(p.z - 0.48, p.x + 0.03))
+    if turn < -90:
+        turn += 360
+    return (1.0 - smoothstep(0.024, 0.040, abs(abs(p.y) - brace_y(turn)))) * (1.0 - in_armpit(p))
+
+
+def press(body, bm, where, passes=24):
+    """Smooths the cloth `where` a band is pulled over it, no nearer the skin: its bumps showed along
+    the band's edge. Cut finer first: big flat faces make a broken line."""
+    edges = [e for e in bm.edges if max(where(v.co) for v in e.verts) > 0.3 and e.calc_length() > 0.012]
+    bmesh.ops.subdivide_edges(bm, edges=edges, cuts=1, use_grid_fill=True)
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3], quad_method="SHORT_EDGE")
+    share = {v: where(v.co) for v in bm.verts if not v.is_boundary}
+    share = {v: s for v, s in share.items() if s > 0}
+    for i in range(2 * passes):  # in, then out again: he does not get thinner
+        by = 0.5 if i % 2 == 0 else -0.52
+        new = {v: v.co.lerp(sum((e.other_vert(v).co for e in v.link_edges), Vector()) / len(v.link_edges), by * s)
+               for v, s in share.items()}
+        for v, co in new.items():
+            v.co = co
+        if i % 2 and i < 2 * passes - 6:  # the last few round off what this leaves
+            for v in share:
+                at, normal, _, _ = body.bvh.find_nearest(v.co)
+                v.co += normal * max(0.006 - (v.co - at).dot(normal), 0.0)
+    bm.normal_update()
+
+
+BRACE = 0.0055  # how far the braces stand off the shirt
 
 
 def braces(body):
@@ -471,26 +511,28 @@ def braces(body):
     trunk = BVHTree.FromPolygons([v.co for v in shirt.data.vertices], [p.vertices[:] for p in shirt.data.polygons])
     bpy.data.objects.remove(shirt)
     for side in (1, -1):
-        # Each band is drawn as a taut line over him, seen from the side: how far the shirt is from a
-        # point in his chest, all round, the hollows bridged. Cut out of the skin, it wavered with it.
-        n = 64
+        # Each band is drawn over him as seen from the side: how far the shirt is from a point in his
+        # chest, all round. Cut out of the skin, it wavered with it.
+        n = 128
         turns = [-48 + 276 * i / n for i in range(n + 1)]  # degrees, from ahead over the shoulder to behind
         dirs = [Vector((math.cos(a), 0, math.sin(a))) for a in map(math.radians, turns)]
-        # Wider apart over the shoulders, outside the collar.
-        mids = [Vector((-0.03, side * (0.078 + 0.050 * smoothstep(0, 75, t) * (1.0 - smoothstep(125, 205, t))), 0.48)) for t in turns]
+        mids = [Vector((-0.03, side * brace_y(t), 0.48)) for t in turns]
         lines, cloth = [], []
         for off in (-0.014, 0.0, 0.014):  # each edge and the middle on its own: the band bends round his back
             # From outside in: the shirt has an inner face too.
             hits = [trunk.ray_cast(mid + Vector((0, off, 0)) + d * 0.4, -d)[3] for d, mid in zip(dirs, mids)]
             known = [i for i, h in enumerate(hits) if h and h < 0.4]  # off the shirt's edge (collar, hem): from either side
-            on = list(np.interp(range(n + 1), known, [0.4 - hits[i] for i in known]))
-            far = near = [r + 0.006 for r in on]
-            for _ in range(12):
-                far = [far[0]] + [min(max(far[i], (far[i - 1] + far[i + 1]) / 2), near[i] + 0.004) for i in range(1, n)] + [far[n]]
-            for _ in range(3):
-                far = [far[0]] + [(far[i - 1] + 2 * far[i] + far[i + 1]) / 4 for i in range(1, n)] + [far[n]]
-            lines.append([mid + d * r + Vector((0, off, 0)) for d, r, mid in zip(dirs, far, mids)])
-            cloth.append([mid + d * (r - 0.004) + Vector((0, off * 0.9, 0)) for d, r, mid in zip(dirs, on, mids)])
+            on = np.interp(range(n + 1), known, [0.4 - hits[i] for i in known])
+            soft = on.copy()
+            for _ in range(4):
+                soft[1:-1] = (soft[:-2] + 2 * soft[1:-1] + soft[2:]) / 4
+            line = [mid + d * r + Vector((0, off, 0)) for d, r, mid in zip(dirs, np.maximum(soft, on - 0.001), mids)]
+            # As thick everywhere, square to the cloth: along the spokes its side showed from 1 to 15 mm of it.
+            along = [line[min(i + 2, n)] - line[max(i - 2, 0)] for i in range(n + 1)]
+            up = [Vector((a.z, 0, -a.x)).normalized() for a in along]
+            up = [u if u.dot(d) > 0 else -u for u, d in zip(up, dirs)]
+            lines.append([p + u * BRACE for p, u in zip(line, up)])
+            cloth.append([p - u * 0.006 for p, u in zip(line, up)])
         bm = bmesh.new()
         # The band, and its two sides down into the shirt: no daylight under it.
         across = [[bm.verts.new(p) for p in line] for line in (cloth[0], *lines, cloth[2])]
@@ -798,9 +840,11 @@ def outfit(body, obj, arm, parts):
             even_out(o, lambda p: abs(from_armhole(p)) < 0.06 and abs(p.y) < 0.225)  # short of the elbow
         elif make in (tshirt, jumper, coat):
             even_out(o, in_armpit)
+            if make is tshirt:  # cut finer under the braces: more passes to go as far
+                even_out(o, under_braces, passes=28, stepless=True)
         elif make is braces:
             lie_on(o, made[parts.index(tshirt)])
-            even_out(o, lambda p: True, passes=3)  # no more, or they part from the shirt
+            even_out(o, lambda p: True, passes=3, stepless=True)  # no more, or they part from the shirt
         if make in (vest_shirt, shirt_cuffs, coat, fur_cuffs):
             off_the_hand(o)
         if make in (fur_cuffs, shirt_cuffs):
@@ -976,7 +1020,17 @@ def off_the_hand(obj):
                 obj.vertex_groups[g].remove([v.index])
 
 
-def even_out(obj, where, passes=8):
+def four_bones(weights):
+    """The four strongest of `weights`, each less the fifth: a bone comes and goes by degrees along the
+    cloth, where the plain cut to four left a step."""
+    ranked = sorted(weights.items(), key=lambda gw: -gw[1])
+    fifth = ranked[4][1] if len(ranked) > 4 else 0.0
+    left = {g: (w - fifth if k < 4 else 0.0) for k, (g, w) in enumerate(ranked)}
+    whole = sum(left.values())
+    return {g: w / whole for g, w in left.items()} if whole > 1e-6 else weights
+
+
+def even_out(obj, where, passes=8, stepless=False):
     """Blends the weights of the vertices `where` with their neighbours' along the cloth."""
     near = {v.index: [] for v in obj.data.vertices}
     for e in obj.data.edges:
@@ -996,7 +1050,7 @@ def even_out(obj, where, passes=8):
         for i, mix in new.items():
             weights[i] = mix
     for i in soft:
-        for g, w in weights[i].items():
+        for g, w in (four_bones(weights[i]) if stepless else weights[i]).items():
             obj.vertex_groups[g].add([i], w, "REPLACE")
     F.select_only(obj)
     bpy.ops.object.vertex_group_limit_total(limit=4)
@@ -1040,9 +1094,6 @@ def lie_on(obj, cloth):
                 new[name] = new.get(name, 0.0) + e.weight * n / sum(near)
         for g in obj.vertex_groups:
             g.add([v.index], new.get(g.name, 0.0), "REPLACE")
-    F.select_only(obj)
-    bpy.ops.object.vertex_group_limit_total(limit=4)
-    bpy.ops.object.vertex_group_normalize_all(lock_active=False)
 
 
 def smoothstep(a, b, x):
