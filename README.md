@@ -597,6 +597,11 @@ The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor 
   an item is bare. At most 0.42 block high, greener and lower than boulders and dug stones; no bush or stump beside
   a ramp or a ladder. Seen until a cell is under 9 px. Under 0.1 ms of GPU time on an RTX 4070
   (shots 85, `--wild-only`).
+- wind (`godot/wind.gdshaderinc`, `main.gd` `set_wind`; `--no-wind` for none): a light breeze whose gusts cross
+  the country, in the trees (trunk and crown lean together, the leaves stir, their shadows follow), the grass, the
+  flowers and, less, the bushes; stones and stumps keep still (`wild::STILL`). It blows on game time: paused, all
+  holds still. Drawn only: a tree picked, felled or cut by the level is where it stands. No cost to be measured
+  (under 0.05 ms of GPU time on an RTX 4070).
 - dark caps and a contour: every other cap in a dark tint of its material, brown for earth (under grass
   too, so no cap reads as grass), grey for rock (`cut_style::cap_color`), under faint tile lines
   (30 % darker, `cut_style::CAP_GRID`), so the mass reads as solid ground whose cells can be counted

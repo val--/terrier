@@ -20,6 +20,13 @@ window/size/viewport_width=1280
 window/size/viewport_height=720
 display_server/driver.linuxbsd="wayland"
 
+[shader_globals]
+
+wind={
+"type": "vec2",
+"value": Vector2(0, 1)
+}
+
 [rendering]
 
 renderer/rendering_method="mobile"

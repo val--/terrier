@@ -281,6 +281,9 @@ var _loaf: Mesh
 var _carried_logs: Array[MeshInstance3D] = []
 var _tiles: MultiMeshInstance3D
 var _items_key := []
+## The wind (set_wind), and the game time it has blown for.
+var wind_strength := 1.0
+var _wind_time := 0.0
 ## All the keys in the help (H, or a click on it), else only how to show them.
 var help_full := false
 ## The bottom message is the level cut's "Level N" (set_level_cut), kept to the level shown.
@@ -321,6 +324,7 @@ func _ready() -> void:
 	minimap_on = not (filming or benching)
 	ghost_terrain = "--ghost-terrain" in OS.get_cmdline_user_args()
 	set_lamplight(not "--no-lamps" in OS.get_cmdline_user_args())
+	set_wind(0.0 if "--no-wind" in OS.get_cmdline_user_args() else 1.0)
 	_ghost_material = ShaderMaterial.new()
 	_ghost_material.shader = preload("res://ghost.gdshader")
 	if not (filming or benching):
@@ -522,6 +526,7 @@ func _process(delta: float) -> void:
 		sim.set_view_level(sim.dwarf_cell(0).y)  # follow mode: the cut follows the dwarf
 		_on_level_changed()
 	if not view_2d:
+		_blow(delta)
 		_update_ghost()
 		_refresh_items()
 		var rebuilt := world.sync_terrain()
@@ -605,7 +610,7 @@ func _process(delta: float) -> void:
 		lines.append(_level_cut_text())
 		# Always there, so the gauge under it does not jump as the pointer comes and goes.
 		var pointed := _hover_text()
-		lines.append(pointed if not pointed.is_empty() else _tools[sim.tool()].name + ":")
+		lines.append(pointed if not pointed.is_empty() else _tools[sim.tool()].name + ": point at a block")
 	if not who.is_empty():
 		lines.append(who)
 	elif not hover.get("ladder_text", "").is_empty():
@@ -1128,6 +1133,18 @@ func _level_cut_toast() -> String:
 func set_ghost_terrain(on: bool) -> void:
 	ghost_terrain = on
 	_update_ghost()
+
+
+## The wind's strength in the trees and the grass (wind.gdshaderinc): 1, or 0 for none (`--no-wind`).
+func set_wind(strength: float) -> void:
+	wind_strength = strength
+	_blow(0.0)
+
+
+## The wind goes on by `delta` seconds of game time: it holds still while paused.
+func _blow(delta: float) -> void:
+	_wind_time += delta
+	RenderingServer.global_shader_parameter_set("wind", Vector2(_wind_time, wind_strength))
 
 
 ## The hats' lamps on or off (F9; _shine).

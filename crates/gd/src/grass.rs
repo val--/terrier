@@ -152,7 +152,7 @@ fn add_blade(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wild::{HIGHEST, WILD};
+    use crate::wild::HIGHEST;
 
     fn meadow() -> World {
         let mut w = World::new(Pos::new(64, 16, 64));
@@ -195,7 +195,7 @@ mod tests {
                 .iter()
                 .all(|p| (1.0..=1.0 + HIGHEST).contains(&p[1]))
         );
-        assert!(mesh.ramps.iter().all(|&r| r == TUFT || r == WILD));
+        assert!(mesh.ramps.iter().all(|&r| r >= TUFT));
     }
 
     #[test]

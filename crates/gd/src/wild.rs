@@ -12,6 +12,9 @@ use crate::palette::block_color;
 
 /// `MeshData::ramps` of what stands here, by which the shaders know it: seen from further than the tufts.
 pub const WILD: f32 = 4.0;
+/// The same for a bush, which the wind bends less, and for a stone or a stump, which it leaves still.
+pub const BUSH: f32 = 5.0;
+pub const STILL: f32 = 6.0;
 /// Nothing is higher than this over its ground, in blocks.
 #[cfg(test)]
 pub const HIGHEST: f32 = 0.42;
@@ -75,6 +78,11 @@ pub fn add_wild(mesh: &mut MeshData, p: Pos, what: Wild) {
     let mut on = Ground {
         mesh,
         p,
+        kind: match what {
+            Wild::Flowers => WILD,
+            Wild::Bush => BUSH,
+            Wild::Stone | Wild::Stump => STILL,
+        },
         at: [0.45 + 0.1 * r(110), 0.45 + 0.1 * r(111)],
     };
     match what {
@@ -87,7 +95,7 @@ pub fn add_wild(mesh: &mut MeshData, p: Pos, what: Wild) {
 
 fn bush(on: &mut Ground, r: &impl Fn(u32) -> f32) {
     let leaf = LEAVES[hash(on.p.x, on.p.z, 112) as usize % LEAVES.len()];
-    on.shade(0.40);
+    on.shade(0.33);
     let blobs = 2 + hash(on.p.x, on.p.z, 113) % 2;
     let turn = std::f32::consts::TAU * r(114);
     for k in 0..blobs {
@@ -197,6 +205,8 @@ fn stump(on: &mut Ground, r: &impl Fn(u32) -> f32) {
 struct Ground<'a> {
     mesh: &'a mut MeshData,
     p: Pos,
+    /// Its vertices' `MeshData::ramps`.
+    kind: f32,
     at: [f32; 2],
 }
 
@@ -215,7 +225,7 @@ impl Ground<'_> {
             self.mesh.normals.push(normal);
             self.mesh.colors.push([r, g, b, alpha]);
             self.mesh.levels.push(self.p.y as f32);
-            self.mesh.ramps.push(WILD);
+            self.mesh.ramps.push(self.kind);
         }
         self.mesh.indices.extend([0, 1, 2].map(|i: i32| start + i));
     }
@@ -244,16 +254,18 @@ impl Ground<'_> {
         }
     }
 
-    /// The ground in the shade under something `wide`: it casts no shadow of its own.
+    /// The shadow of something `wide`, drawn on the ground away from the sun (`godot/sun.tscn`): it casts none
+    /// of its own.
     fn shade(&mut self, wide: f32) {
         const SIDES: usize = 9;
-        let color = block_color(terrier_sim::BlockKind::Grass, true).map(|c| c * 0.80);
+        let color = block_color(terrier_sim::BlockKind::Grass, true).map(|c| c * 0.62);
+        let (x, z) = (0.57 * 0.24 * wide, -0.82 * 0.24 * wide);
         let at = |i: usize| {
             let a = std::f32::consts::TAU * i as f32 / SIDES as f32;
-            [a.cos() * wide, 0.012, a.sin() * wide]
+            [x + a.cos() * wide, 0.012, z + a.sin() * wide]
         };
         for i in 0..SIDES {
-            let corners = [[0.0, 0.012, 0.0], at(i), at(i + 1)];
+            let corners = [[x, 0.012, z], at(i), at(i + 1)];
             self.push(corners, [0.0, 1.0, 0.0], color, GRASS_ALPHA);
         }
     }
@@ -346,7 +358,7 @@ mod tests {
                 );
                 assert!((4.0..=4.0 + HIGHEST).contains(&q[1]), "{what:?} {q:?}");
             }
-            assert!(m.ramps.iter().all(|&r| r == WILD));
+            assert!(m.ramps.iter().all(|&r| (WILD..=STILL).contains(&r)));
             assert!(m.normals.iter().flatten().all(|n| n.is_finite()));
         }
     }

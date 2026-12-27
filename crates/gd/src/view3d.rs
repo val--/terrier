@@ -70,8 +70,9 @@ varying vec3 face;
 varying vec3 world_pos;
 
 void vertex() {
-	if (UV.y > 2.5 && !stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y)) {
-		VERTEX = vec3(0.0);
+	if (UV.y > 2.5) {
+		VERTEX = stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y)
+				? blown(VERTEX, UV.y, UV.x + 1.0) : vec3(0.0);
 	}
 	face = NORMAL;
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -209,6 +210,8 @@ void vertex() {
 	if (tuft) {
 		if (UV.x > level - 0.5 || !stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y)) {  // on the floors only
 			VERTEX = vec3(0.0);
+		} else {
+			VERTEX = blown(VERTEX, UV.y, UV.x + 1.0);
 		}
 	}
 	tall = VERTEX.y;
@@ -287,7 +290,8 @@ void fragment() {
 /// For the three shaders of the ground. `drawn`: `walls::Cut::drawn`.
 /// Then the ground's own: its patches of hue (`cut_style::TINTS`), and how much its tile lines darken it,
 /// more round the pointer (`cut_style::POINTER_GRID`, `TerrierView::set_pointer`).
-const SHARED: &str = r#"uniform vec3 tint_cool = vec3(1.0);
+const SHARED: &str = r#"#include "res://wind.gdshaderinc"
+uniform vec3 tint_cool = vec3(1.0);
 uniform vec3 tint_warm = vec3(1.0);
 uniform vec2 patches = vec2(1.0);
 // Where the pointer is on the ground (x, z), and 1 when it is on some.
@@ -324,6 +328,15 @@ const float WILD_PIXELS = 9.0;
 
 bool stands(vec3 at, float kind, float scale) {
 	return grown && 0.5 * scale >= (kind > 3.5 ? WILD_PIXELS : TUFT_PIXELS) && texelFetch(mown, ivec2(floor(at.xz)), 0).r < 0.5;
+}
+
+// Those that bend, moved by the wind: `at` leant by its height over its ground, blades and stems (`TUFT`,
+// `WILD`) more than bushes (`wild::BUSH`), stones and stumps (`wild::STILL`) not at all.
+vec3 blown(vec3 at, float kind, float ground) {
+	float up = at.y - ground;
+	float soft = kind < 4.5 ? 0.6 : kind < 5.5 ? 0.2 : 0.0;
+	at.xz += lean(at.xz) * soft * up;
+	return at;
 }
 
 // The matter of the ground (`matter`), 0 to 1 (`TerrierView::set_matter`).

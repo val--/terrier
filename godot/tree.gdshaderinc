@@ -15,6 +15,7 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 #endif
 
 #include "res://above_cut.gdshaderinc"
+#include "res://wind.gdshaderinc"
 
 uniform vec3 albedo : source_color = vec3(1.0);
 instance uniform float cut_y = 1e9;
@@ -28,8 +29,25 @@ uniform vec3 fade3 = vec3(1.0);
 
 varying float world_y;
 
+// How far the wind leans a tree BEND_AT metres up, more the higher; its leaves stir by FLUTTER too.
+const float BEND = 0.24;
+const float BEND_AT = 4.0;
+const float FLUTTER = 0.03;
+
 void vertex() {
-	world_y = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y;
+	vec3 at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	world_y = at.y;
+	// The trunk and the crown alike, by the height over the foot, so they stay together.
+	vec3 foot = MODEL_MATRIX[3].xyz;
+	float up = max(at.y - foot.y, 0.0) / BEND_AT;
+	vec3 moved = vec3(0.0);
+	moved.xz = lean(foot.xz) * BEND * up * up;
+	moved += wind.y * FLUTTER * smoothstep(0.35, 0.6, up) * sin(wind.x * vec3(3.1, 2.6, 3.7) + at.zxy * vec3(1.5, 1.8, 1.6));
+	// Back to the part's own space (turned and scaled, not skewed).
+	vec3 x = MODEL_MATRIX[0].xyz;
+	vec3 y = MODEL_MATRIX[1].xyz;
+	vec3 z = MODEL_MATRIX[2].xyz;
+	VERTEX += vec3(dot(moved, x) / dot(x, x), dot(moved, y) / dot(y, y), dot(moved, z) / dot(z, z));
 }
 
 void fragment() {
