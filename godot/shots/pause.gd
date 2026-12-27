@@ -198,6 +198,10 @@ func _pixels_changed(a: Image, b: Image) -> int:
 ## unless, as `what`.
 func _holds_still(what: String) -> bool:
 	await kit.frames(2)
+	for i in 300:  # the camera's shake of the last hit dies out on the player's time, paused or not
+		if main.camera.h_offset == 0.0 and main.camera.v_offset == 0.0:
+			break
+		await kit.frames(1)
 	var before := _state()
 	var image := _frame()
 	await kit.frames(FROZEN_FRAMES)
