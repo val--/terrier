@@ -482,7 +482,7 @@ def tshirt(body):
 def brace_y(turn):
     """How far from his middle a brace runs, `turn` degrees from ahead over the shoulder: wider apart
     up there, outside the collar."""
-    return 0.078 + 0.050 * smoothstep(0, 75, turn) * (1.0 - smoothstep(125, 205, turn))
+    return 0.078 + 0.050 * smoothstep(0, 75, turn) * (1.0 - smoothstep(105, 228, turn))
 
 
 def under_braces(p):
@@ -905,7 +905,9 @@ def outfit(body, obj, arm, parts):
                 even_out(o, lambda p: p.z < 0.325 and abs(p.y) < 0.2, passes=30, stepless=True)
             if make is jumper:  # as the coat's
                 even_out(o, lambda p: p.z < 0.345 and abs(p.y) < 0.2, passes=60, stepless=True)
-            if make is tshirt:  # cut finer under the braces: more passes to go as far
+            if make is tshirt:
+                hold_back(o)
+                # cut finer under the braces: more passes to go as far
                 even_out(o, under_braces, passes=28, stepless=True)
         elif make is braces:
             lie_on(o, made[parts.index(tshirt)])
@@ -917,6 +919,9 @@ def outfit(body, obj, arm, parts):
         if make is tool_belt:
             stiffen(o)
         made.append(o)
+    for make in (belt, tool_belt):
+        if make in parts and coat not in parts:
+            keep_under(made[0], made[parts.index(make)], arm)
     if vest in parts:
         move_with(made[parts.index(vest_shirt)], made[parts.index(vest)])
         # And before the shoulder, where an arm across the chest would open a hole in the fold.
@@ -1062,6 +1067,54 @@ def ease_fold(obj, arm, passes=25):
             back = pose[i].to_3x3().inverted_safe() @ (p - was[i])
             verts[i].co += back
             verts[i + half].co += back
+
+
+def keep_under(obj, over, arm, passes=8):
+    """Seated, the thighs' round came up over the belt: what of the trousers would rise past the lower edge of
+    `over` as he eats takes more of the hips' weights instead, by degrees."""
+    arm.data.pose_position = "POSE"
+    for t in arm.animation_data.nla_tracks:
+        t.mute = True
+    action = bpy.data.actions["eat"]
+    arm.animation_data.action, arm.animation_data.action_slot = action, action.slots[0]
+    bpy.context.scene.frame_set(round(sum(action.frame_range) / 2))
+    bones = {b.name: b.matrix @ b.bone.matrix_local.inverted() for b in arm.pose.bones}
+    arm.animation_data.action = None
+    arm.data.pose_position = "REST"
+    bpy.context.view_layer.update()
+    names = {g.index: g.name for g in obj.vertex_groups}
+    hip = obj.vertex_groups["Hip"].index
+    back = bones["Hip"].inverted()
+
+    def held(co, weights):  # as he sits, seen from his hips
+        return back @ sum((bones[names[g]] @ co * w for g, w in weights.items()), Vector())
+
+    low = min(v.co.z for v in over.data.vertices if (v.co - AXIS).to_2d().length > 0.1 and v.co.z > 0.31)
+    verts, near = obj.data.vertices, [[] for _ in obj.data.vertices]
+    for e in obj.data.edges:
+        a, b = e.vertices
+        near[a].append(b)
+        near[b].append(a)
+    weights = [{e.group: e.weight for e in v.groups} for v in verts]
+    ease = [0.0] * len(verts)
+    for _ in range(passes):
+        for v in verts:
+            if 0.12 < v.co.z < low and ease[v.index] < 1:
+                mix = {g: w * (1 - ease[v.index]) for g, w in weights[v.index].items()}
+                mix[hip] = mix.get(hip, 0.0) + ease[v.index]
+                if held(v.co, mix).z > low - 0.004:
+                    ease[v.index] = min(ease[v.index] + 0.15, 1.0)
+        ease = [max(e, 0.5 * e + 0.5 * sum(ease[j] for j in n) / len(n)) if n else e for e, n in zip(ease, near)]
+    F.log(f"trousers: {sum(e > 0.3 for e in ease)} points held under the belt")
+    for v, e in zip(verts, ease):
+        if e > 1e-3:
+            mix = {g: w * (1 - e) for g, w in weights[v.index].items()}
+            mix[hip] = mix.get(hip, 0.0) + e
+            for g, w in mix.items():
+                obj.vertex_groups[g].add([v.index], w, "REPLACE")
+    F.select_only(obj)
+    bpy.ops.object.vertex_group_limit_total(limit=4)
+    bpy.ops.object.vertex_group_normalize_all(lock_active=False)
 
 
 def stiffen(obj):
@@ -1235,6 +1288,29 @@ def move_with(under, over):
     F.select_only(under)
     bpy.ops.object.vertex_group_limit_total(limit=4)
     bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+
+
+def hold_back(obj):
+    """Behind, the shirt under the braces goes with his back, not with a raised arm, and with the shoulder blade
+    by degrees: they bent in a kink there."""
+    group = {g.name: g.index for g in obj.vertex_groups}
+    for v in obj.data.vertices:
+        p, side = v.co, "L_" if v.co.y > 0 else "R_"
+        turn = math.degrees(math.atan2(p.z - 0.48, p.x + 0.03)) % 360
+        much = (1.0 - smoothstep(0.025, 0.080, abs(abs(p.y) - brace_y(turn)))) * smoothstep(0.05, 0.11, -p.x)
+        if much <= 0 or p.z < 0.36:
+            continue
+        w, freed = {e.group: e.weight for e in v.groups}, 0.0
+        for name, most in ((side + "Upperarm", 0.0), (side + "Clavicle", 0.65 * smoothstep(0.42, 0.74, p.z))):
+            g = group.get(name)
+            if w.get(g, 0.0) > most:
+                freed += much * (w[g] - most)
+                w[g] -= much * (w[g] - most)
+        high = smoothstep(0.42, 0.62, p.z)
+        for name, share in (("Spine01", 1.0 - high), ("Spine02", high)):
+            w[group[name]] = w.get(group[name], 0.0) + freed * share
+        for g, x in w.items():
+            obj.vertex_groups[g].add([v.index], x, "REPLACE")
 
 
 def lie_on(obj, cloth):

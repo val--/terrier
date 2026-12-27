@@ -590,6 +590,17 @@ def arch_ears(obj):
     obj.data.update()
 
 
+def round_sideburns(obj):
+    """The forked beard's sideburns ended in a point at the temple: cut round."""
+    from make_clothes import cut_where
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    cut_where(bm, lambda p: 0.817 - 0.010 * ((p.x - 0.030) / 0.028) ** 2 - p.z if abs(p.y) > 0.09 and p.z > 0.79 else 1.0)
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+
+
 def clear_ears(obj, pid):
     """Cuts IN_EAR off, once the piece is fitted."""
     bm = bmesh.new()
@@ -683,6 +694,8 @@ def split_and_fit(bust, kind, pid, target, body_bvh):
         even_crown(bust, body_bvh)
     seated = F.seat_on_face(bust, body_bvh) if pid in SEATED else (0, 0.0, 0.0)
     pushed, most = F.push_out(bust, body_bvh, CLEAR, PUSH_RADIUS)
+    if pid == "beard_forked":
+        round_sideburns(bust)
     if pid in IN_EAR:
         clear_ears(bust, pid)
         arch_ears(bust)
