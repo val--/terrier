@@ -466,10 +466,9 @@ def tshirt(body):
 def braces(body):
     """Two bands over the shoulders, from the belt in front to the belt behind."""
     out = []
-    skin = body.skin(("head", "torso", "hips", "upper_arms"))
-    cut_where(skin, lambda p: below_neck(p) + 0.014)  # as the shirt: not up his neck and face
-    trunk = BVHTree.FromBMesh(skin)
-    skin.free()
+    shirt = tshirt(body)  # they lie on it
+    trunk = BVHTree.FromPolygons([v.co for v in shirt.data.vertices], [p.vertices[:] for p in shirt.data.polygons])
+    bpy.data.objects.remove(shirt)
     for side in (1, -1):
         # Each band is drawn as a taut line over him, seen from the side: how far the shirt is from a
         # point in his chest, all round, the hollows bridged. Cut out of the skin, it wavered with it.
@@ -480,15 +479,15 @@ def braces(body):
         mids = [Vector((-0.03, side * (0.078 + 0.050 * smoothstep(0, 75, t) * (1.0 - smoothstep(125, 205, t))), 0.48)) for t in turns]
         far = []
         for d, mid in zip(dirs, mids):
-            hits = [trunk.ray_cast(mid + Vector((0, off, 0)), d)[3] or 0.0 for off in (-0.014, 0.0, 0.014)]
-            far.append(max(hits) + 0.012 if min(hits) > 0 else None)
+            # From outside in: the shirt has an inner face too.
+            hits = [0.4 - (trunk.ray_cast(mid + Vector((0, off, 0)) + d * 0.4, -d)[3] or 0.4) for off in (-0.014, 0.0, 0.014)]
+            far.append(max(hits) + 0.006 if min(hits) > 0 else None)
         known = [i for i, r in enumerate(far) if r]  # off the skin's edge (the collar, the seat): from either side
         for i in range(n + 1):
             if far[i] is None:
                 a, b = max((k for k in known if k < i), default=known[0]), min((k for k in known if k > i), default=known[-1])
                 far[i] = far[a] + (far[b] - far[a]) * ((i - a) / (b - a) if b > a else 0.0)
-        # Off him in the hollow of his back, as the shirt is there.
-        near = far = [r + 0.012 * smoothstep(165, 200, t) for r, t in zip(far, turns)]
+        near = far
         for _ in range(12):
             far = [far[0]] + [min(max(far[i], (far[i - 1] + far[i + 1]) / 2), near[i] + 0.006) for i in range(1, n)] + [far[n]]
         for _ in range(3):
@@ -801,13 +800,8 @@ def outfit(body, obj, arm, parts):
         elif make in (tshirt, jumper, coat):
             even_out(o, in_armpit)
         elif make is braces:
-            # Taut: no bend where a bone's share changes; the arms move them over the shoulders alone, as the shirt.
-            for v in o.data.vertices:
-                for e in [e for e in v.groups if e.weight > 0]:
-                    name = o.vertex_groups[e.group].name
-                    if any(b in name for b in ARM_BONES):
-                        o.vertex_groups[name].add([v.index], e.weight * smoothstep(0.45, 0.53, v.co.z), "REPLACE")
-            even_out(o, lambda p: True)  # no more, or they part from the shirt when he stoops
+            lie_on(o, made[parts.index(tshirt)])
+            even_out(o, lambda p: True, passes=3)  # no more, or they part from the shirt
         if make in (vest_shirt, shirt_cuffs, coat, fur_cuffs):
             off_the_hand(o)
         if make in (fur_cuffs, shirt_cuffs):
@@ -1029,6 +1023,25 @@ def move_with(under, over):
         for name, w in new.items():
             (under.vertex_groups.get(name) or under.vertex_groups.new(name=name)).add([v.index], w, "REPLACE")
     F.select_only(under)
+    bpy.ops.object.vertex_group_limit_total(limit=4)
+    bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+
+
+def lie_on(obj, cloth):
+    """Gives `obj` the weights of `cloth` at its nearest point: it stays on it however he moves."""
+    tree = BVHTree.FromPolygons([v.co for v in cloth.data.vertices], [p.vertices[:] for p in cloth.data.polygons])
+    for v in obj.data.vertices:
+        at, _, face, _ = tree.find_nearest(v.co)
+        ids = cloth.data.polygons[face].vertices[:]
+        near = [1.0 / max((cloth.data.vertices[i].co - at).length, 1e-4) for i in ids]
+        new = {}
+        for i, n in zip(ids, near):
+            for e in cloth.data.vertices[i].groups:
+                name = cloth.vertex_groups[e.group].name
+                new[name] = new.get(name, 0.0) + e.weight * n / sum(near)
+        for g in obj.vertex_groups:
+            g.add([v.index], new.get(g.name, 0.0), "REPLACE")
+    F.select_only(obj)
     bpy.ops.object.vertex_group_limit_total(limit=4)
     bpy.ops.object.vertex_group_normalize_all(lock_active=False)
 
