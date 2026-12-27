@@ -648,7 +648,8 @@ once. Trees fade in their shader by height, as open ground does, each
 part as deep as it is (`tree.gdshader`, the factors from `TerrierView.open_fade_color`). Each hollow (open cells side by side whose bottom is under
 the level's floor) at least three levels deep, counted from the level, gets one depth badge,
 `↓3`, over its deepest cell nearest the middle of its deepest cells (`mesher::deep_openings`):
-white on a dark backing, drawn over everything. One and two levels down read by the fade's steps
+white on a dark backing, drawn over everything. The world's outer sides take no fade: they sink into the
+sky's colour towards their foot, in the whole world too (`view3d.rs` `misty`). One and two levels down read by the fade's steps
 and get none; past three the fade stops changing, and the bottom of a narrow shaft cannot be seen.
 
 In A and B the level line also says where the level is against the surface at the view centre,

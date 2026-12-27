@@ -100,7 +100,10 @@ void fragment() {
 	if (face.y > 0.9 && UV.y < 2.5) {
 		albedo *= 1.0 - grid * (1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0));
 	}
-	ALBEDO = albedo;
+	float gone = misty(world_pos, face, 5.0);
+	ALBEDO = albedo * (1.0 - gone);
+	EMISSION = mist * gone;
+	SPECULAR = 0.5 * (1.0 - gone);
 	ROUGHNESS = 0.95;
 }
 "#;
@@ -265,6 +268,10 @@ void fragment() {
 		open = roof.g > 0.5 && world_pos.y > roof.r - 0.01;
 		covered = world_pos.y < roof.r - 0.01;
 	}
+	if (outer(world_pos, face)) {  // it fades into the mist, not into the dark
+		depth = 0.0;
+		covered = false;
+	}
 	if (covered && lamp_count > 0) {
 		EMISSION = albedo * lamp_color * lamplight(world_pos, normalize(face), normal);
 	}
@@ -281,7 +288,9 @@ void fragment() {
 		albedo *= gloom;
 		keep *= gloom.g;
 	}
-	ALBEDO = albedo;
+	float gone = misty(world_pos, face, clamp(level, 1.0, 5.0));
+	ALBEDO = albedo * (1.0 - gone);
+	EMISSION = mix(EMISSION, mist, gone);
 	ROUGHNESS = 0.95;
 	SPECULAR = 0.5 * keep;
 }
@@ -325,6 +334,20 @@ uniform sampler2D mown : filter_nearest, hint_default_black;
 uniform bool grown = true;
 const float TUFT_PIXELS = 14.0;
 const float WILD_PIXELS = 9.0;
+
+// The world's outer sides sink into the sky's colour (environment.tres' background) towards their
+// foot, so the world does not end on a sharp edge: `misty`, how far gone at `at`, from the height `top` down.
+uniform vec3 mist : source_color = vec3(0.74, 0.86, 0.91);
+
+bool outer(vec3 at, vec3 way) {
+	vec2 size = vec2(textureSize(mown, 0));
+	return (way.x < -0.9 && at.x < 0.01) || (way.x > 0.9 && at.x > size.x - 0.01)
+			|| (way.z < -0.9 && at.z < 0.01) || (way.z > 0.9 && at.z > size.y - 0.01);
+}
+
+float misty(vec3 at, vec3 way, float top) {
+	return outer(at, way) ? smoothstep(0.0, top, top - at.y) : 0.0;
+}
 
 bool stands(vec3 at, float kind, float scale) {
 	return grown && 0.5 * scale >= (kind > 3.5 ? WILD_PIXELS : TUFT_PIXELS) && texelFetch(mown, ivec2(floor(at.xz)), 0).r < 0.5;
