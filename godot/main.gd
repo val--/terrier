@@ -239,6 +239,9 @@ var _thinned := {}
 @onready var _whole_sun: float = $Sun.light_energy
 var _thin_static := {}
 var _thin_key := []
+## By still point (_still_points) in sight, the crowns hiding it from _thin_toward.
+var _thin_points := {}
+var _thin_toward := Vector3.ZERO
 ## The ground's heights given to the see-through pass (XRay.set_roofs).
 var _roofs: Texture2D
 ## Per dwarf view, the crowns hiding him and what that was found for: [the point looked at, the
@@ -1952,6 +1955,8 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 	_tree_squares[column / TREE_SQUARE].erase([column, prop])
 	_thin_key = []
 	_thin_dwarves.clear()
+	for hiding: Dictionary in _thin_points.values():
+		hiding.erase(prop)
 	prop.set_meta("felled", true)
 	var away := Vector3.BACK
 	var effects: DigFeel = null
@@ -1991,14 +1996,23 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 
 
 ## Thins the crowns between the camera and a dwarf, an item or an order in sight (CROWN_THIN), and draws
-## the others whole; those hiding items or orders are found again only when these or the view's
-## turn change, those hiding a dwarf when he moves or the view turns.
+## the others whole; those hiding an item or an order are found when it comes in sight or the view
+## turns, those hiding a dwarf when he moves or the view turns.
 func _thin_crowns() -> void:
 	var toward := camera.global_basis.z
 	var key := [_items_key, toward.snapped(Vector3.ONE * 0.01)]
 	if key != _thin_key:
 		_thin_key = key
-		_thin_static = _crowns_hiding(_still_points().filter(func(p: Vector3): return not world.is_out_of_sight(p)), toward)
+		if key[1] != _thin_toward:
+			_thin_toward = key[1]
+			_thin_points = {}
+		var points := {}
+		_thin_static = {}
+		for p: Vector3 in _still_points():
+			if not world.is_out_of_sight(p):
+				points[p] = _thin_points[p] if _thin_points.has(p) else _crowns_hiding([p], toward)
+				_thin_static.merge(points[p])
+		_thin_points = points
 	var thin := {}
 	for view in dwarves:
 		if not view.visible or world.is_out_of_sight(view.position):

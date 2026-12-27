@@ -25,10 +25,10 @@ const HUE: [f32; 3] = [0.84, 1.0, 0.74];
 /// sRGB: cream, pale yellow, white. None near a dwarf's ring or an order's orange.
 const PETALS: [[f32; 3]; 3] = [[0.95, 0.93, 0.82], [0.95, 0.89, 0.6], [0.93, 0.95, 0.96]];
 
-/// The tufts on the grass of `chunk` and what else is wild there (`wild.rs`), drawn by the ground's
-/// own shaders.
-pub fn build_tufts(world: &World, chunk: ChunkPos) -> MeshData {
-    let mut mesh = MeshData::default();
+/// Where something grows on the grass of `chunk`, and what: something wild (`wild.rs`), else a tuft.
+/// `build_tufts` depends on nothing else, so the same list is the same mesh.
+pub fn growth(world: &World, chunk: ChunkPos) -> Vec<(Pos, Option<Wild>)> {
+    let mut out = Vec::new();
     let origin = World::chunk_origin(chunk);
     for dy in 0..CHUNK_SIZE {
         for dz in 0..CHUNK_SIZE {
@@ -39,11 +39,23 @@ pub fn build_tufts(world: &World, chunk: ChunkPos) -> MeshData {
                 }
                 match wild(p) {
                     Some(Wild::Bush | Wild::Stump) if on_a_way(world, p) => {}
-                    Some(what) => add_wild(&mut mesh, p, what),
-                    None if grows(p) => add_tuft(&mut mesh, p),
+                    Some(what) => out.push((p, Some(what))),
+                    None if grows(p) => out.push((p, None)),
                     None => {}
                 }
             }
+        }
+    }
+    out
+}
+
+/// The mesh of what grows in `growth`, drawn by the ground's own shaders.
+pub fn build_tufts(growth: &[(Pos, Option<Wild>)]) -> MeshData {
+    let mut mesh = MeshData::default();
+    for &(p, wild) in growth {
+        match wild {
+            Some(what) => add_wild(&mut mesh, p, what),
+            None => add_tuft(&mut mesh, p),
         }
     }
     mesh
@@ -167,7 +179,7 @@ mod tests {
     fn cells(w: &World) -> Vec<(i32, i32)> {
         let mut cells: Vec<(i32, i32)> = (0..4)
             .flat_map(|z| (0..4).map(move |x| ChunkPos { x, y: 0, z }))
-            .flat_map(|c| build_tufts(w, c).positions)
+            .flat_map(|c| build_tufts(&growth(w, c)).positions)
             .map(|[x, _, z]| (x.floor() as i32, z.floor() as i32))
             .collect();
         cells.sort_unstable();
@@ -189,7 +201,7 @@ mod tests {
         assert!((0.08..0.25).contains(&(grown as f32 / 4096.0)), "{grown}");
         // No blade leaves its cell: as many cells have some as grow some.
         assert_eq!(cells(&w).len(), grown + others);
-        let mesh = build_tufts(&w, ChunkPos { x: 0, y: 0, z: 0 });
+        let mesh = build_tufts(&growth(&w, ChunkPos { x: 0, y: 0, z: 0 }));
         assert!(
             mesh.positions
                 .iter()

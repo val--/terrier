@@ -751,6 +751,15 @@ impl Sim {
                 .all(|r| self.dwarves.iter().any(|d| r.contains(d.pos)))
     }
 
+    /// `reaches()`, copied from the sim's own cache when it holds: no flood fill of the world after
+    /// most digs.
+    pub fn kept_reaches(&self) -> Vec<Reach> {
+        match &self.reach_cache.0 {
+            Some(reaches) if self.reaches_hold(reaches) => reaches.clone(),
+            _ => self.reaches(),
+        }
+    }
+
     /// `self.reaches()`, from the cache when it holds. Give it back with `keep_reaches`.
     fn take_reaches(&mut self) -> Vec<Reach> {
         match self.reach_cache.0.take() {

@@ -33,7 +33,7 @@ impl DigCheckCache {
         if let Some(&(_, answer)) = answers.iter().find(|(k, _)| *k == kind) {
             return answer;
         }
-        let reaches = self.reaches.get_or_insert_with(|| sim.reaches());
+        let reaches = self.reaches.get_or_insert_with(|| sim.kept_reaches());
         let answer = sim.check_order_with(block, kind, reaches);
         answers.push((kind, answer));
         answer
@@ -41,7 +41,7 @@ impl DigCheckCache {
 
     /// `sim.reaches()`, kept until it may change.
     pub fn reaches(&mut self, sim: &Sim) -> &[Reach] {
-        self.reaches.get_or_insert_with(|| sim.reaches())
+        self.reaches.get_or_insert_with(|| sim.kept_reaches())
     }
 
     /// Call after each tick.

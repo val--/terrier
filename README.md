@@ -945,6 +945,12 @@ the whole world (GPU 45.6 against 62.8 ms per frame, fewer faces left). The whol
 unchanged (GPU 62.8 ms against 62.5 before levels). The old text tool bar added 11 (2D) draw calls; the icon bar (22 Dec 2026)
 was not measured.
 
+A busy colony (`--bench-busy --dwarves=30 --world=128`, 27 Dec 2026, Windows, debug build): main.gd's
+`_process` 1.7 ms on average and 8.1 at the 95th percentile, against 2.2 and 14 before three things were kept
+from one frame to the next instead of found again after every block dug: where the dwarves can walk, for the hover
+(`Sim::kept_reaches`), the crowns hiding each order and item (`_thin_points`), and the grass's meshes
+(`TerrierView` `growth`).
+
 CPU cost from the timing tests (14 Dec 2026, release build, seed-42 world, one run each with the
 machine's load average at 3 to 4.5 on 14 cores; the commands are under "Build and test", one
 case at a time with `<case> -- --ignored --nocapture --exact`):

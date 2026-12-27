@@ -44,6 +44,7 @@ use crate::mesher::{self, CUT_HEIGHT, TreeClip};
 use crate::slice;
 use crate::tiles::TileStamps;
 use crate::walls::Cut;
+use crate::wild::Wild;
 use crate::{dict, meadow_style, pick_cell, pick_dict, to_v3i};
 
 /// The chunk material in the whole world: sRGB vertex colours, roughness 0.95, and the meadow's
@@ -292,7 +293,7 @@ void fragment() {
 	ALBEDO = albedo * (1.0 - gone);
 	EMISSION = mix(EMISSION, mist, gone);
 	ROUGHNESS = 0.95;
-	SPECULAR = 0.5 * keep;
+	SPECULAR = 0.5 * keep * (1.0 - gone);
 }
 "#;
 
@@ -522,6 +523,8 @@ pub struct TerrierView {
     chunk_nodes: HashMap<ChunkPos, Gd<MeshInstance3D>>,
     /// The chunks' tufts of grass and what else is wild (`grass::build_tufts`), where they have some.
     tuft_nodes: HashMap<ChunkPos, Gd<MeshInstance3D>>,
+    /// What `tuft_nodes` show (`grass::growth`).
+    growth: HashMap<ChunkPos, Vec<(Pos, Option<Wild>)>>,
     /// The columns whose tufts do not show, and as a texture (`update_mown`).
     mown: BTreeSet<(i32, i32)>,
     mown_map: Option<Gd<ImageTexture>>,
@@ -642,6 +645,7 @@ impl INode3D for TerrierView {
             sim: OnEditor::default(),
             chunk_nodes: HashMap::new(),
             tuft_nodes: HashMap::new(),
+            growth: HashMap::new(),
             mown: BTreeSet::new(),
             mown_map: None,
             solid_map: None,
@@ -726,7 +730,7 @@ impl TerrierView {
                 Some(mesh) => node.set_mesh(&mesh),
                 None => node.set_mesh(Option::<&Gd<ArrayMesh>>::None),
             }
-            self.show_tufts(chunk, &grass::build_tufts(world, chunk));
+            self.show_tufts(chunk, grass::growth(world, chunk));
         }
         let usec = start.elapsed().as_micros() as i64;
         let (mut cut_usec, mut caps) = (-1, 0);
@@ -1187,9 +1191,15 @@ impl TerrierView {
             .set_shader_parameter("roofs", &self.roof_map.to_variant());
     }
 
-    /// The tufts of `chunk`, their node made with the first ones.
-    fn show_tufts(&mut self, chunk: ChunkPos, tufts: &mesher::MeshData) {
-        let mesh = to_array_mesh(tufts, &self.whole_material.clone().upcast());
+    /// Shows `growth` in `chunk`, its node made with the first ones. Nothing is meshed when it is what
+    /// already grows there: most digs touch no grass, and its mesh costs more than the ground's.
+    fn show_tufts(&mut self, chunk: ChunkPos, growth: Vec<(Pos, Option<Wild>)>) {
+        if self.growth.get(&chunk) == Some(&growth) {
+            return;
+        }
+        let tufts = grass::build_tufts(&growth);
+        self.growth.insert(chunk, growth);
+        let mesh = to_array_mesh(&tufts, &self.whole_material.clone().upcast());
         if let Some(node) = self.tuft_nodes.get_mut(&chunk) {
             node.set_mesh(mesh.as_ref());
         } else if mesh.is_some() {
