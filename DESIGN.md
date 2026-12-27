@@ -45,6 +45,8 @@ chemin en même temps, pas des centaines.
   exporté, sans serveur. Dès maintenant, un nain forme un bloc à part que l'on peut sortir de la
   partie.
 - **Les expéditions** hors de la carte, qui rejoignent le nain voyageur.
+- **La Guilde des Marchands Nains**, un nain savant, l'artisanat et la vente : des pistes à
+  creuser, notées dans `PISTES.md`.
 - **Le rendu soigné des nains** : visages, expressions, animations, éditeur complet. Le travail
   en pause est sur la branche `wip/dwarf-face`, et les pistes sont dans
   `assets/concept/dwarf-variants/ETUDE.md`.
