@@ -643,17 +643,78 @@ OWN_NORMALS = {"hair_crop": 0, "hair_braids": 0, "hair_long": 4,
                "beard_short": 2, "beard_braided": 2, "beard_forked": 2}
 
 
-def own_normals(obj, passes=0, cheeks=False):
+def fill_pinholes(bm, sides=8):
+    """Closes the small holes left in a beard, painted as the hair next to them: skin showed through."""
+    uv = bm.loops.layers.uv.active
+    for f in bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=sides)["faces"]:
+        for loop in f.loops:
+            beside = next((o for o in loop.vert.link_loops if o.face is not f), None)
+            if beside:
+                loop[uv].uv = beside[uv].uv
+                f.material_index = beside.face.material_index
+        f.smooth = True
+        log(f"pinhole of {len(f.verts)} sides filled")
+
+
+def even_hairline(obj, front=-0.10, low=0.80, passes=40):
+    """Draws the hair's edge over the temples as an even line: the cut left it in teeth."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    twins = {}  # the mesh is split along its texture's seams
+    for v in bm.verts:
+        twins.setdefault(tuple(round(x, 5) for x in v.co), []).append(v)
+    key = {v: k for k, vs in twins.items() for v in vs}
+    faces = {}
+    for e in bm.edges:
+        k = frozenset(key[v] for v in e.verts)
+        if len(k) == 2:
+            faces[k] = faces.get(k, 0) + len(e.link_faces)
+    rim = {}
+    for k, n in faces.items():
+        if n == 1:
+            for a in k:
+                rim.setdefault(a, []).extend(k - {a})
+    at = {k: Vector(k) for k in rim}
+    held = {k for k in rim if len(rim[k]) != 2 or k[0] < front or k[2] < low}
+    for _ in range(passes):
+        at = {k: p if k in held else p.lerp((at[rim[k][0]] + at[rim[k][1]]) / 2, 0.5) for k, p in at.items()}
+    for k, p in at.items():
+        for v in twins[k]:
+            v.co = p
+    bm.to_mesh(obj.data)
+    bm.free()
+    log(f"{obj.name}: {len(rim) - len(held)} points of its edge evened")
+
+
+def smooth_creases(bm, among, sharp=math.radians(65), rings=2, passes=20):
+    """Smooths out the folds left in a beard's cheeks, and what is next to them; its locks bend less than that."""
+    bm.normal_update()
+    among = set(among)
+    at = {v for e in bm.edges if e.is_manifold and e.calc_face_angle(0.0) > sharp for v in e.verts} & among
+    log(f"{len(at)} vertices in creases smoothed")
+    for _ in range(rings):
+        at |= {e.other_vert(v) for v in at for e in v.link_edges} & among
+    for _ in range(passes):
+        bmesh.ops.smooth_vert(bm, verts=list(at), factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+
+
+def own_normals(obj, passes=0, cheeks=False, crown=None):
     """Lights the piece by its shape as it is now: Tripo's normals still drew the pits smoothed out of the crop,
     and broke along the seams. `passes` of smoothing first,
     of the `cheeks` alone if asked: elsewhere it drew the beards in over the mouth."""
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    if cheeks or crown:
+        fill_pinholes(bm)
     inner = [v for v in bm.verts if not v.is_boundary and (not cheeks or abs(v.co.y) > 0.085)]
     for _ in range(passes):
         bmesh.ops.smooth_vert(bm, verts=inner, factor=0.5,
                               use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    if cheeks:
+        smooth_creases(bm, inner)
+    if crown:  # a slit in the crop's
+        smooth_creases(bm, [v for v in inner if v.co.z > crown])
     bm.to_mesh(obj.data)
     bm.free()
     F.select_only(obj)
@@ -748,7 +809,7 @@ def split_and_fit(bust, kind, pid, target, body_bvh):
     if pid == "hair_long":
         mirror_left(bust)
     if pid in OWN_NORMALS:
-        own_normals(bust, OWN_NORMALS[pid], kind == "beard")
+        own_normals(bust, OWN_NORMALS[pid], kind == "beard", CROWN_Z if pid == "hair_crop" else None)
     moves = np.linalg.norm(field, axis=1)
     return {"icp": err, "faces": len(keep), "mended": len(flipped & keep), "greyed": greyed, "seated": seated,
             "dropped": sum(len(g) for g in groups) - len(keep),
@@ -923,6 +984,7 @@ def main():
             cuts.append((sheet, pid, name))
     by_id = {o.name: o for o, _ in pieces}
     most = braid_hairline(by_id["hair_braids"], by_id["hair_crop"], body_bvh)
+    even_hairline(by_id["hair_braids"])
     n, deepest = F.push_out(by_id["hair_braids"], body_bvh, CLEAR, PUSH_RADIUS)
     log(f"hair_braids: front drawn down to hair_crop's hairline (angles up to x{most:.2f}); "
         f"{n} vertices pushed out (at most {deepest * 1000:.0f} mm)")

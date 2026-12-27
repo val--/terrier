@@ -39,7 +39,7 @@ ARM = [Vector((-0.095, 0.222, 0.546)), Vector((-0.092, 0.262, 0.515)), Vector((-
 ARMPIT = (Vector((-0.135, 0.178, 0.495)), Vector((-0.045, 0.178, 0.490)))
 ARMPIT_ROOM = 0.060
 ARM_BONES = ("Upperarm", "Elbow", "Forearm", "Hand")
-NECK_BONES = ("NeckTwist", "Head")
+NECK_BONES = ("NeckTwist", "Head", "Jaw", "Mouth", "Lip", "Cheek")
 BELT_OUT = 0.018
 HEM, HEM_CUT = 0.340, 0.374  # the vest's hem, and where the strip that makes it begins
 SOLE = 0.020  # a boot's sole, how thick and how far out
@@ -736,14 +736,14 @@ def jumper(body):
 
 def coat(body):
     """Down to mid-thigh, its skirt hung straight from the belt so the legs move under it."""
-    base = shirt_mesh(body, 0.012, "coat", 0.31, "coat", wrist=0.35)
+    base = shirt_mesh(body, 0.012, "coat", 0.328, "coat", wrist=0.35)
     skirt = bmesh.new()
     rings, sides = 5, 72
     c = AXIS
     layers = []
     for k in range(rings):
         t = k / (rings - 1)
-        z = 0.335 - t * 0.155
+        z = 0.335 - t * 0.120
         out = []
         for i in range(sides + 1):
             a = math.radians(14) + (math.tau - math.radians(28)) * i / sides  # open in front
@@ -763,7 +763,7 @@ def coat(body):
         for i in range(sides):
             skirt.faces.new((a[i], b[i], b[i + 1], a[i + 1]))
     skirt.normal_update()
-    tail = finish_mesh("skirt", skirt, lambda p: "fur" if p.z < 0.205 else "coat", 0.005)
+    tail = finish_mesh("skirt", skirt, lambda p: "fur" if p.z < 0.240 else "coat", 0.005)
     fur = torus("collar", "fur", (-0.075, 0, 0.662), 0.135, 0.150, 0.040, dip=0.045, lumps=0.10)
     return join("coat", [base, tail, fur, band(body, 0.322, 0.360, 0.024, "belt", "belt"),
                          buckle(body, 0.341, 0.026)])
@@ -896,7 +896,7 @@ HATS = {"knit_cap": ("Knitted cap", cap), "horned_helm": ("Horned helmet", horne
 SWAY = (vest_shirt, tshirt, jumper, coat, belt, tool_belt, vest, braces)
 # How much of a leg's swing the coat's skirt takes: all of it rolls the front up to the belt.
 SKIRT_PULL = 0.5
-SLIMMER, FLARE = 0.022, 0.010  # see slim_under and flare
+SLIMMER, SLIMMER_OUTSIDE, FLARE = 0.022, 0.060, 0.016  # see slim_under and flare
 
 
 def slim_under(obj, much):
@@ -907,7 +907,7 @@ def slim_under(obj, much):
         ease = smoothstep(0.12, 0.18, v.co.z) * (1.0 - smoothstep(0.28, 0.32, v.co.z))
         ease *= smoothstep(-0.04, 0.03, off.x + abs(off.y) * 0.5)
         if off.length > 1e-4:
-            v.co -= off.normalized() * min(much * ease, off.length * 0.5)
+            v.co -= off.normalized() * min((much + (SLIMMER_OUTSIDE - much) * smoothstep(0.0, 0.05, side * off.y)) * ease, off.length * 0.65)
 
 
 def flare(obj, much):
@@ -969,6 +969,7 @@ def outfit(body, obj, arm, parts):
                  lambda p: in_armpit(p) > 0 or abs(from_armhole(p)) < 0.035 and p.x > -0.08 and p.z > 0.5)
         go_with_edge(made[parts.index(vest_shirt)], made[parts.index(vest)])
         close_edge(made[parts.index(vest)], made[parts.index(vest_shirt)])
+        thin_fold(made[parts.index(vest)])
         tuck_in(made[parts.index(vest_shirt)], made[parts.index(vest)], arm)
     return join("outfit", made)
 
@@ -1209,6 +1210,10 @@ def hold_as_one(obj):
             obj.vertex_groups[g].add(own, w / whole, "REPLACE")
 
 
+# The chin is the nearest skin to some of a collar, which went with it as he spoke.
+FACE_BONES = ("Jaw", "Mouth", "Lip", "Cheek")
+
+
 def steady(obj, armholes, pull=1.0, lower=0.0):
     """Damps what the limbs do to the trunk's clothes, by place alone, so that every layer there moves alike and
     none comes through another: the thighs' pull (times `pull`) fades out from the hips to the belt, which stays even
@@ -1225,7 +1230,7 @@ def steady(obj, armholes, pull=1.0, lower=0.0):
         arm = {g: w for g, w in old.items() if any(b in names.get(g, "") for b in ARM_BONES)}
         legs = pull * (1.0 - smoothstep(0.255 - lower, 0.325 - lower, v.co.z))
         rest = {g: w * (legs if "Thigh" in names.get(g, "") else pull if "Calf" in names.get(g, "") else 1.0) for g, w in old.items() if g not in arm}
-        neck = [g for g in rest if armholes and names.get(g, "").startswith(NECK_BONES)]
+        neck = [g for g in rest if names.get(g, "").startswith(NECK_BONES if armholes else FACE_BONES)]
         if neck:
             rest[group("Spine02")] = rest.get(group("Spine02"), 0.0) + sum(rest.pop(g) for g in neck)
         share = sum(arm.values())
@@ -1378,6 +1383,23 @@ def close_edge(over, under):
             move = normal * (off - EDGE_OFF) * much
             a.co -= move
             b.co -= move
+
+
+def thin_fold(over, left=0.0008):
+    """Where the vest folds before the armpit its lining goes flat against it: it came out through the fold."""
+    bm = bmesh.new()
+    bm.from_mesh(over.data)
+    half = len(over.data.vertices) // 2
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if max(v.index for v in f.verts) >= half], context="FACES")
+    bm.normal_update()
+    bm.verts.ensure_lookup_table()
+    for i in range(half):
+        a, b = over.data.vertices[i], over.data.vertices[i + half]
+        much = ((1.0 - smoothstep(0.03, 0.06, from_armhole(a.co))) * smoothstep(-0.11, -0.07, a.co.x)
+                * smoothstep(0.48, 0.52, a.co.z) * (1.0 - smoothstep(0.61, 0.64, a.co.z)))
+        if much > 0:
+            b.co = b.co.lerp(a.co - bm.verts[i].normal * left, much)
+    bm.free()
 
 
 def hold_back(obj):

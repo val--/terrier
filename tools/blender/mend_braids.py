@@ -196,7 +196,8 @@ def main():
         at_, normal, _, _ = cloth.find_nearest(c)
         turn = np.degrees(abs(np.arctan2(c.z, AXIS_X - c.x)))
         top = points[tri][:, 1].max()  # those the sheet's top edge meets stay, or skin shows along it
-        torn = SHREDS_FROM < c.y and turn < SIDE - 4 and (c - at_).dot(normal) < SHREDS
+        beside = not BRAIDS[0] < turn < BRAIDS[1]
+        torn = (SHREDS_FROM < c.y or beside) and turn < SIDE - 4 and (c - at_).dot(normal) < SHREDS
         scrap = SIDE - 4 <= turn < (108 if c.y > 0.862 else 125) and c.y > 0.78
         low = np.interp(turn, *RIM)
         under = turn < SIDE and not BRAIDS[0] < turn < BRAIDS[1] and low - 0.04 < c.y < low + 0.02

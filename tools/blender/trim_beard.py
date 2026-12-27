@@ -5,7 +5,7 @@ fit_identity.py; a second run changes nothing):
     python tools/blender/trim_beard.py [godot/models/parts/beard/beard_braided.glb]
 
 The triangles of the strand go; what is left of the moustache under the nostrils is flattened to
-their height. Positions are the skinned mesh's: X forward, Y up, model units.
+their height, and its cut ends sink beside the nose. Positions are the skinned mesh's: X forward, Y up, model units.
 """
 
 import json
@@ -18,6 +18,7 @@ STRAND_FROM = 0.735  # the strand is what is above this, over the nose
 NOSTRILS = 0.752  # the moustache's height beside the nose (as beard_forked's and beard_short's)
 BESIDE = 0.078  # how far from the middle that holds
 KEEP = 0.12  # of what stood higher
+SUNK, ENDS = 0.022, 0.066  # how far back the cut ends go, and how far from the middle that starts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TYPES = {5121: "B", 5123: "H", 5125: "I", 5126: "f"}
@@ -55,6 +56,7 @@ def main():
     for i, (x, y, z) in enumerate(points):
         if x > 0 and BRIDGE <= abs(z) < BESIDE and y > NOSTRILS + 0.004:
             y = NOSTRILS + min((y - NOSTRILS) * KEEP, 0.004)
+            x -= SUNK * max((ENDS - abs(z)) / (ENDS - BRIDGE), 0.0)
             struct.pack_into("<3f", blob, pat + 12 * i, x, y, z)
             lowered += 1
     struct.pack_into(f"<{len(kept)}{TYPES[ia['componentType']]}", blob, iat, *kept)
