@@ -2,7 +2,7 @@ extends "res://shots/lamps.gd"
 ## Shots 95 (`--smooth-only`, in no other run): the fort of fort.gd dug on the seed-42 world, its walls raw
 ## (95a, close up 95a1, 95a2), then smoothed by one drag of the smooth tool over all of it, walls and floors: the dwarves at it (95b), the whole
 ## fort done (95c), the hall and the dirt room close up (95d, 95e), their walls low (95f), their backs seen (95g) and
-## the map (95h); one whom another's lamp dazzles (95j) and two by a torch, with their shadows (95k, 95l), then the GPU time without shadows and with the most (95m). Fails unless every wall and floor of the rooms got smooth and torches light them, none before, and unless the
+## the map (95h); one whom another's lamp dazzles (95j), one at work by a torch (95n) and two by a torch, with their shadows (95k, 95l), then the GPU time without shadows and with the most (95m). Fails unless every wall and floor of the rooms got smooth and torches light them, none before, and unless the
 ## hat of each dwarf a torch lights is dark.
 
 const AREA := Rect2i(15, 18, 18, 18)
@@ -41,6 +41,10 @@ func run() -> bool:
 		return kit.fail("smooth shots: no lamp dazzled anyone")
 	var glare: Dictionary = main.greetings.dazzled[0]
 	await _film(_close(main.dwarves[glare.who].position), "95j_dazzled")
+	var strikes := func(d): return d.torch_lit and d.position.x > 24.0 and d._pickaxe.visible and main.sim.dwarf_activity(d.index) == "digging"
+	if not await kit.step_until(func(): return main.dwarves.any(strikes), 600.0):
+		return kit.fail("smooth shots: nobody strikes by a torch")
+	await _film(_close(main.dwarves.filter(strikes)[0].position), "95n_strikes")
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), Fort.DIG_LIMIT):
 		return kit.fail("smooth shots: the walls are not done")
 	kit.settle_effects()
@@ -77,11 +81,12 @@ func run() -> bool:
 func _time_shadows() -> void:
 	_look(ROOMS[0])
 	kit.step(0.05)
-	var one: PackedVector3Array = main.dwarves[0].figure()
-	var crowd := PackedVector3Array()
+	var one: PackedVector4Array = main.dwarves[0].figure()
+	var crowd := PackedVector4Array()
 	for i in 24:
 		var to := Vector3(25.5 + i % 6, LEVEL, 24.5 + i / 6 * 1.4) - Vector3(one[0].x, LEVEL, one[0].z)
-		crowd.append_array(Transform3D(Basis.IDENTITY, to) * one)
+		for p in one:
+			crowd.append(p + Vector4(to.x, to.y, to.z, 0.0))
 	var view := kit.node.get_viewport().get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(view, true)
 	main.lamplight = false  # his frames leave them as they are
@@ -92,7 +97,7 @@ func _time_shadows() -> void:
 	var ms := {0: [], 24: []}
 	for r in RUNS:
 		for count in ms:
-			main.world.set_figures(crowd if count > 0 else PackedVector3Array())
+			main.world.set_figures(crowd if count > 0 else PackedVector4Array())
 			await kit.frames(10)
 			if r == 0 and count > 0:
 				await kit.shot("95m_most_shadows")

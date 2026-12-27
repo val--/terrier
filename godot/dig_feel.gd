@@ -51,9 +51,9 @@ const CHIP_BOUNCE := 0.35  # share of the vertical speed kept on landing
 const DUST_PUFFS := 8  # on a break only
 const DUST_LIFE := 0.5
 const DUST_SIZE := Vector2(0.35, 0.95)  # metres, at birth / at the end
-const DUST_ALPHA := 0.7
+const DUST_ALPHA := 0.6
 const DUST_RISE := 0.35  # m/s
-const DUST_WHITEN := 0.75  # block colour faded this far towards white
+const DUST_WHITEN := 0.5  # block colour faded this far towards white
 ## A hit on a tree: chips of fresh pale wood and bark, thrown out to both sides of the cut (the
 ## dwarf stands in front of it and would hide them), a few more than off a block, as many and as
 ## big on the breaking hit (the fall is the show).
@@ -341,6 +341,9 @@ func _spawn_chips(face: Vector3, n: Vector3, side_color: Color, top_color: Color
 		size_scale: float) -> void:
 	var u := n.cross(Vector3.UP).normalized() if absf(n.y) < 0.99 else Vector3.RIGHT
 	var v := n.cross(u)
+	# Twice: the rock's own grey is bluer than the stones it leaves, and stood out by a lamp.
+	var light := world.figure_fade_at(face + n * 0.3).linear_to_srgb()
+	light *= light
 	for i in count:
 		var p := Particle.new()
 		p.pos = face + n * 0.06 + u * randf_range(-CHIP_SPREAD, CHIP_SPREAD) \
@@ -355,7 +358,7 @@ func _spawn_chips(face: Vector3, n: Vector3, side_color: Color, top_color: Color
 		p.angle = randf() * TAU
 		p.size = randf_range(CHIP_SIZE.x, CHIP_SIZE.y) * size_scale
 		p.life = randf_range(CHIP_LIFE.x, CHIP_LIFE.y)
-		p.color = side_color.lerp(top_color, randf()) * randf_range(0.85, 1.1)
+		p.color = side_color.lerp(top_color, randf()) * randf_range(0.85, 1.1) * light
 		p.color.a = 1.0
 		p.floor_y = dwarf.position.y  # the ground the dwarf stands on
 		_add(_chips, p, MAX_CHIPS)
@@ -367,7 +370,7 @@ func thud(at: Vector3, color: Color) -> void:
 
 
 func _spawn_dust(centre: Vector3, color: Color) -> void:
-	var tint := color.lerp(Color.WHITE, DUST_WHITEN)
+	var tint := color.lerp(Color.WHITE, DUST_WHITEN) * world.figure_fade_at(centre).linear_to_srgb()
 	for i in DUST_PUFFS:
 		var p := Particle.new()
 		var out := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))

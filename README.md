@@ -541,8 +541,12 @@ follows the dwarf; changing it by hand turns follow off.
   are (`DwarfView.figure`), so his shadow moves as he does, on the floors and up the walls, softer farther from him. 24 dwarves in one room lit by torches: 0.27 ms of GPU time, 0.20 without shadows (RTX 4070 at 1280 x 720).
   It is cast from `SHADOW_FROM` over the floor, higher than the flame, or it would have no end. The flame itself moves in the shader (`flicker`). All hold still
   while paused.
-  Dwarves, stones and the caps keep the even light, to stay easy to read. On an RTX 4070 at 1280 x 720, GPU
-  time 0.23 to 0.24 ms with 3 lamps and 0.36 with 40 in one room. Shots: `--lamps-only`
+  Past a corner the light ends softly (`seen`: a lamp has a width). What a dwarf holds is in his shadow too.
+  Dwarves, what lies there, chips and dust take the light of where they are (`TerrierView.figure_fade_at`,
+  `cut_style::figure_light`: the same sum, on the CPU, one factor each; the items' every `RELIGHT_EVERY`), but never as
+  dark as the ground, to stay easy to read; the caps keep the even light. Under a stone, a crate or a pile of logs
+  the sun does not reach, a soft dark disc (`main.gd` `_ground_items`), without which it seemed to float. On an RTX 4070 at 1280 x 720, GPU
+  time 0.22 ms with 3 lamps and 0.63 with 40 in one room (0.2 without any). Shots: `--lamps-only`
   (`shots/lamps.gd`, `83*.png`, in no other run).
 - A crown between the camera and a dwarf, an item or an order in sight (`TerrierView.is_out_of_sight`:
   nothing under the shown floor or the ground) is thinned (`main.gd`

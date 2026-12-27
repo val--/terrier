@@ -29,8 +29,8 @@ use godot::classes::image::Format;
 use godot::classes::label_3d::DrawFlags;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
-    ArrayMesh, Font, INode3D, Image, ImageTexture, Label3D, Material, MeshInstance3D, Node3D,
-    QuadMesh, Shader, ShaderMaterial, StandardMaterial3D,
+    ArrayMesh, Font, INode3D, Image, ImageTexture, Label3D, Material, MeshInstance3D, MultiMesh,
+    Node3D, QuadMesh, Shader, ShaderMaterial, StandardMaterial3D,
 };
 use godot::prelude::*;
 use terrier_sim::sim::world_after;
@@ -155,8 +155,8 @@ uniform vec4 lamps[LAMPS];
 uniform vec2 beams[LAMPS];
 uniform int lamp_count = 0;
 // The dwarves that may stand in a torch's light (`TerrierView::set_figures`), POINTS each: his waist, his
-// head, his two hands, his two feet.
-uniform vec3 figures[FIGURES * POINTS];
+// head, his two hands, his two feet, then two bars of what he holds, `w` how thick, 0 for none.
+uniform vec4 figures[FIGURES * POINTS];
 uniform int figure_count = 0;
 uniform vec3 lamp_color = vec3(1.0);
 uniform float lamp_reach = 1.0;
@@ -187,6 +187,25 @@ bool in_sight(vec2 from, vec2 to) {
 	return true;
 }
 
+// The share of a lamp at `to`, GLOWS wide on each side, seen from `from`: the light ends softly past a corner,
+// the softer the farther from it. Its two ends first: nearly everywhere they agree.
+const float GLOWS = 0.14;
+
+float seen(vec2 from, vec2 to) {
+	vec2 way = to - from;
+	vec2 across = vec2(-way.y, way.x) / max(length(way), 1e-3) * GLOWS;
+	bool one = in_sight(from, to - across);
+	bool other = in_sight(from, to + across);
+	if (one == other) {
+		return one ? 1.0 : 0.0;
+	}
+	float sum = 0.5;
+	for (int k = -3; k <= 3; k++) {
+		sum += in_sight(from, to + across * float(k) * 0.25) ? 1.0 : 0.0;
+	}
+	return smoothstep(0.0, 1.0, sum / 8.0);
+}
+
 // How far `p` is from the line `a` to `b`.
 float from_line(vec2 p, vec2 a, vec2 b) {
 	vec2 way = b - a;
@@ -200,7 +219,7 @@ float past_figures(vec3 at, vec3 from) {
 	float light = 1.0;
 	for (int f = 0; f < figure_count; f++) {
 		int k = f * POINTS;
-		vec3 waist = figures[k];
+		vec3 waist = figures[k].xyz;
 		vec2 way = waist.xz - from.xz;
 		float far = max(length(way), 0.05);
 		way /= far;
@@ -226,6 +245,10 @@ float past_figures(vec3 at, vec3 from) {
 		d = min(d, from_line(p, board[1] + vec2(-0.17, 0.16), board[1] + vec2(0.17, 0.16)) - 0.035);
 		d = min(d, min(from_line(p, chest, board[2]), from_line(p, chest, board[3])) - 0.055);
 		d = min(d, min(from_line(p, board[0], board[4]), from_line(p, board[0], board[5])) - 0.075);
+		for (int i = 6; i < POINTS; i += 2) {
+			float thick = figures[k + i].w;
+			d = thick > 0.0 ? min(d, from_line(p, board[i], board[i + 1]) - thick) : d;
+		}
 		float soft = 0.015 + 0.10 * (1.0 - s);
 		light *= smoothstep(-soft, soft, d);
 	}
@@ -247,7 +270,8 @@ float lamplight(vec3 at, vec3 face_way, vec3 normal) {
 		float ahead = torch ? 1.0 : dot(-to.xz, beams[i]) / max(length(to.xz), 0.6);
 		float shine = lamps[i].w * near * near * (0.3 + 0.7 * max(dot(normal, to) / max(far, 1e-3), 0.0))
 				* mix(lamp_behind, 1.0, smoothstep(-0.1, 0.8, ahead));
-		if (shine > 0.004 && in_sight(at.xz + face_way.xz * 0.02, lamps[i].xz)) {
+		shine *= shine > 0.004 ? seen(at.xz + face_way.xz * 0.02, lamps[i].xz) : 0.0;
+		if (shine > 0.004) {
 			if (torch) {  // its flame dances, and the shadows with it (`beams`)
 				vec3 flame_at = vec3(lamps[i].x + beams[i].x, level + SHADOW_FROM, lamps[i].z + beams[i].y);
 				shine *= mix(1.0, past_figures(at, flame_at), SHADOW);
@@ -702,6 +726,8 @@ pub struct TerrierView {
     solid_of: Option<(u64, i32)>,
     /// The torches of that level: their walls and the sides they hang on.
     torches: Vec<(Pos, Dir)>,
+    /// The lamps and torches that shine now, and the way each points (`set_lamps`), for `lamplight_at`.
+    shining: Vec<(Vector4, Vector2)>,
     /// The lamps and the torches shine (`set_lamplight`).
     lamplight: bool,
     whole_material: Gd<ShaderMaterial>,
@@ -832,6 +858,7 @@ impl INode3D for TerrierView {
             solid_map: None,
             solid_of: None,
             torches: Vec::new(),
+            shining: Vec::new(),
             lamplight: true,
             whole_material,
             cut_material,
@@ -1047,6 +1074,13 @@ impl TerrierView {
             pointing.push(Vector2::new(lean[0], lean[1]));
         }
         let count = at.len().min(pointing.len()).min(cut_style::LAMPS);
+        self.shining.clear();
+        (self.shining).extend(
+            at.as_slice()
+                .iter()
+                .copied()
+                .zip(pointing.as_slice().iter().copied()),
+        );
         if count > 0 {
             (self.cut_material).set_shader_parameter("lamps", &at.to_variant());
             (self.cut_material).set_shader_parameter("beams", &pointing.to_variant());
@@ -1055,9 +1089,9 @@ impl TerrierView {
     }
 
     /// The dwarves the torches cast the shadows of (`cut_style::FIGURE_POINTS` points each, in the world:
-    /// waist, head, hands, feet), the first `cut_style::FIGURES` of them.
+    /// waist, head, hands, feet, the ends of two bars he holds, `w` their half thickness), the first `cut_style::FIGURES` of them.
     #[func]
-    fn set_figures(&mut self, points: PackedVector3Array) {
+    fn set_figures(&mut self, points: PackedVector4Array) {
         let count = (points.len() / cut_style::FIGURE_POINTS).min(cut_style::FIGURES);
         if count > 0 {
             (self.cut_material).set_shader_parameter("figures", &points.to_variant());
@@ -1146,12 +1180,71 @@ impl TerrierView {
         Color::from_rgb(r, g, b)
     }
 
-    /// `fade_at` for a dwarf or an item, which never gets as dark (`cut_style::FIGURE_MIN`).
+    /// `fade_at` for a dwarf or an item, by the light of the lamps and torches under cover
+    /// (`cut_style::figure_light`); it never gets as dark as the ground (`cut_style::FIGURE_MIN`).
     #[func]
     fn figure_fade_at(&self, at: Vector3) -> Color {
         let c = self.fade_at(at);
-        let [r, g, b] = [c.r, c.g, c.b].map(|c| c.max(cut_style::FIGURE_MIN));
+        let light = self
+            .lamplight_at(at)
+            .map_or([1.0; 3], cut_style::figure_light);
+        let [r, g, b] =
+            [c.r * light[0], c.g * light[1], c.b * light[2]].map(|c| c.max(cut_style::FIGURE_MIN));
         Color::from_rgb(r, g, b)
+    }
+
+    /// Colours the items of `shown`, whose feet are at `feet`, by `figure_fade_at`: the lamps move.
+    #[func]
+    fn light_items(&self, mut shown: Gd<MultiMesh>, feet: PackedVector3Array) {
+        for (i, &at) in feet.as_slice().iter().enumerate() {
+            let color = self.figure_fade_at(at).linear_to_srgb();
+            shown.set_instance_color(i as i32, color);
+        }
+    }
+
+    /// How lit by the lamps and torches what stands at `at` is, 0 to 1, as the cut shader's `lamplight` has
+    /// it for the ground; `None` where the day shines, or with the lamps off.
+    fn lamplight_at(&self, at: Vector3) -> Option<f32> {
+        let (_, level) = self
+            .solid_of
+            .filter(|_| self.level_mode && self.lamplight)?;
+        let width = self.roof_map.as_ref()?.get_width();
+        let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
+        if x < 0 || z < 0 || x >= width {
+            return None;
+        }
+        let roof = *self.roofs.get(2 * (z * width + x) as usize)?;
+        if at.y > f32::from(roof) - 0.3 {
+            return None;
+        }
+        let bridge = self.sim.bind();
+        let world = bridge.sim().world();
+        let sum: f32 = (self.shining.iter())
+            .map(|&(lamp, beam)| {
+                let (dx, dz) = (lamp.x - at.x, lamp.z - at.z);
+                let far = dx.hypot(dz);
+                if far >= cut_style::LAMP_REACH {
+                    return 0.0;
+                }
+                let near = 1.0 - (far / cut_style::LAMP_REACH).powi(2);
+                let ahead = match beam.length() < 0.1 {
+                    true => 1.0,
+                    false => {
+                        let along = -(dx * beam.x + dz * beam.y) / far.max(0.6);
+                        let t = ((along + 0.1) / 0.9).clamp(0.0, 1.0);
+                        cut_style::LAMP_BEHIND
+                            + (1.0 - cut_style::LAMP_BEHIND) * t * t * (3.0 - 2.0 * t)
+                    }
+                };
+                let shine = 0.8 * lamp.w * near * near * ahead;
+                let from = Pos::new(lamp.x.floor() as i32, level, lamp.z.floor() as i32);
+                match shine > 0.01 && in_sight(world, Pos::new(x, level, z), from) {
+                    true => shine,
+                    false => 0.0,
+                }
+            })
+            .sum();
+        Some(1.0 - (-1.6 * sum).exp())
     }
 
     /// The depth fade's factor, the same way, for what stands at `at` (its real height, whatever it is

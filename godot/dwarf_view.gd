@@ -103,6 +103,10 @@ const LAMP_EASE := 0.3
 ## The lamp's own glow: how far before the hat's middle and over it, and its width, in metres.
 const LAMP_FRONT := Vector2(0.17, 0.02)
 const GLOW_SIZE := 0.42
+## His pickaxe in his shadow: its handle and its head, in its own axes (build_dwarf.py `build_pickaxe`), and how
+## thick; a stone or a ration he carries.
+const PICKAXE_BARS := [[Vector3(0, 0, 0.06), Vector3(0, 0, -0.27), 0.022], [Vector3(-0.1, 0, -0.255), Vector3(0.16, 0, -0.245), 0.03]]
+const SHADOW_LOAD := 0.12
 const SLEEP_Z_AT := Vector3(0.0, 0.75, 0.0)
 ## How far off he notices who walks by, and how high he looks at him, in metres.
 const WATCH_FAR := 5.0
@@ -130,6 +134,9 @@ var body: Node3D
 ## Seconds the dig clip is held behind the sim's hit timer: hit-stop. Visual only.
 var clip_lag := 0.0
 
+## The stone or ration, and the log, he carries when they are visible (main.gd).
+var load_node: MeshInstance3D
+var log_node: MeshInstance3D
 var _lamp := 0.0
 ## A torch lights where he is (TerrierView.torch_lit): his lamp is out.
 var torch_lit := false
@@ -271,11 +278,34 @@ func lamp(on: bool, delta: float) -> Vector4:
 	return Vector4(from.x, from.y, from.z, _lamp)
 
 
-## Where his waist, head, hands and feet are, in the world, as drawn: his shadow by the torches.
-func figure() -> PackedVector3Array:
+## Where his waist, head, hands and feet are, in the world, as drawn, then the ends of two bars of what he
+## holds, `w` their half thickness (0: none): his shadow by the torches (TerrierView.set_figures).
+func figure() -> PackedVector4Array:
+	var out := PackedVector4Array()
 	if _gestures == null or _gestures.figure.is_empty():
-		return PackedVector3Array()
-	return _gestures.get_skeleton().global_transform * _gestures.figure
+		return out
+	var held := PackedVector4Array()
+	if _pickaxe.visible:
+		for bar in PICKAXE_BARS:
+			held += _bar(_pickaxe, bar[0], bar[1], bar[2])
+	elif load_node != null and load_node.visible:
+		var middle := load_node.get_aabb().get_center()
+		held += _bar(load_node, middle, middle, SHADOW_LOAD)
+	elif log_node != null and log_node.visible:
+		var box := log_node.get_aabb()
+		var half := Vector3(0.0, box.size.y / 2.0, 0.0)
+		held += _bar(log_node, box.get_center() - half, box.get_center() + half, box.size.x / 2.0)
+	held.resize(4)
+	for at in _gestures.get_skeleton().global_transform * _gestures.figure:
+		out.append(Vector4(at.x, at.y, at.z, 0.0))
+	return out + held
+
+
+## `node`'s points `from` and `to` in the world, `thick` round (figure).
+static func _bar(node: Node3D, from: Vector3, to: Vector3, thick: float) -> PackedVector4Array:
+	var a := node.global_transform * from
+	var b := node.global_transform * to
+	return PackedVector4Array([Vector4(a.x, a.y, a.z, thick), Vector4(b.x, b.y, b.z, thick)])
 
 
 ## His lamp shines in full.

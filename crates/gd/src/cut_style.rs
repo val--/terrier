@@ -123,7 +123,7 @@ pub const TORCH: f32 = 0.85;
 /// The most dwarves whose shadows the torches cast (`TerrierView::set_figures`), and the points each is
 /// told by.
 pub const FIGURES: usize = 24;
-pub const FIGURE_POINTS: usize = 6;
+pub const FIGURE_POINTS: usize = 10;
 /// How high over the floor the torches' light comes from for the shadows (blocks). The flames hang lower than
 /// a dwarf's head: from there his shadow had no end, and no head.
 pub const SHADOW_FROM: f32 = 1.9;
@@ -152,6 +152,16 @@ pub const LAMPS: usize = 40;
 /// The least (linear, about 62 % of the perceived brightness) a dwarf or an item keeps of its own light:
 /// at the deepest step, dark as they are, they were black shapes.
 pub const FIGURE_MIN: f32 = 0.35;
+/// What a dwarf or an item keeps of its own light under cover (linear, per channel), out of any lamp's light
+/// and full in it: cool and dim, still far easier to see than the ground there (`GLOOM`); then warm.
+pub const FIGURE_GLOOM: [f32; 3] = [0.40, 0.45, 0.56];
+pub const FIGURE_LIT: [f32; 3] = [1.0, 0.93, 0.80];
+
+/// Between the two, `lit` from 0 to 1.
+pub fn figure_light(lit: f32) -> [f32; 3] {
+    let t = (lit * 1.35).clamp(0.0, 1.0);
+    std::array::from_fn(|c| FIGURE_GLOOM[c] + (FIGURE_LIT[c] - FIGURE_GLOOM[c]) * t)
+}
 
 /// The share of the perceived brightness `steps` keep at `depth`, linear between whole levels.
 fn perceived(steps: [f32; 3], depth: f32) -> f32 {

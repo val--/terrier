@@ -167,6 +167,13 @@ const Wardrobe := preload("res://wardrobe.gd")
 const DigFeel := preload("res://dig_feel.gd")
 const LevelGauge := preload("res://level_gauge.gd")
 const Journal := preload("res://journal.gd")
+## How wide the dark under a stone, a crate and a pile of logs is (metres; _ground_items), and how dark.
+const STONE_DARK := 0.52
+const CRATE_DARK := 1.0
+const PILE_DARK := 1.25
+const DARK := 0.55
+## Game seconds from one lighting of the items to the next (_shine).
+const RELIGHT_EVERY := 0.06
 const Greetings := preload("res://greetings.gd")
 const ToolBar := preload("res://tool_bar.gd")
 const XRay := preload("res://xray.gd")
@@ -289,6 +296,11 @@ var _items_key := []
 ## The wind (set_wind), and the game time it has blown for.
 var wind_strength := 1.0
 var _wind_time := 0.0
+## Where the items lie, by the MultiMesh that draws them (_show_items), and the seconds till the lamps, which
+## move, light them anew (_shine).
+var _item_feet := {}
+var _relight_in := 0.0
+var _dark: MultiMeshInstance3D  # under them (_ground_items)
 ## All the keys in the help (H, or a click on it), else only how to show them.
 var help_full := false
 ## The bottom message is the level cut's "Level N" (set_level_cut), kept to the level shown.
@@ -442,6 +454,29 @@ func _ready() -> void:
 	add_dwarf_views()
 	dwarf = dwarves[0]
 	_build_wardrobe()
+	_dark = MultiMeshInstance3D.new()
+	_dark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_dark.multimesh = MultiMesh.new()
+	_dark.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	var disc := PlaneMesh.new()
+	disc.size = Vector2.ONE
+	var soft := GradientTexture2D.new()
+	soft.gradient = Gradient.new()
+	soft.gradient.set_color(0, Color(0, 0, 0, DARK))
+	soft.gradient.set_color(1, Color(0, 0, 0, 0))
+	soft.gradient.add_point(0.45, Color(0, 0, 0, 0.8 * DARK))
+	soft.width = 64
+	soft.height = 64
+	soft.fill = GradientTexture2D.FILL_RADIAL
+	soft.fill_from = Vector2(0.5, 0.5)
+	soft.fill_to = Vector2(1.0, 0.5)
+	var under := StandardMaterial3D.new()
+	under.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	under.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	under.albedo_texture = soft
+	disc.material = under
+	_dark.multimesh.mesh = disc
+	add_child(_dark)
 	_tiles = MultiMeshInstance3D.new()
 	_tiles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_tiles.multimesh = MultiMesh.new()
@@ -772,12 +807,14 @@ func add_dwarf_views() -> void:
 		carried.visible = false
 		_hang_carried(view, "stone", carried, CARRIED_AT)
 		_carried.append(carried)
+		view.load_node = carried
 		var carried_log := MeshInstance3D.new()
 		carried_log.mesh = _shape_for(_logs, index)
 		carried_log.rotation.x = PI / 2.0  # its axis along his facing
 		carried_log.visible = false
 		_hang_carried(view, "log", carried_log, CARRIED_LOG_AT)
 		_carried_logs.append(carried_log)
+		view.log_node = carried_log
 		var eaten := MeshInstance3D.new()
 		eaten.mesh = _loaf
 		if view.hold_point("loaf") != null:
@@ -827,10 +864,11 @@ func _show_items(shapes: Array[MultiMeshInstance3D], feet: Array, places: Array,
 	for k in shapes.size():
 		var shown := shapes[k].multimesh
 		shown.instance_count = by_shape[k].size()
+		_item_feet[shown] = PackedVector3Array(by_shape[k].map(func(i): return feet[i]))
 		for n in by_shape[k].size():
 			var i: int = by_shape[k][n]
 			shown.set_instance_transform(n, places[i])
-			shown.set_instance_color(n, world.figure_fade_at(feet[i]).linear_to_srgb())
+		world.light_items(shown, _item_feet[shown])
 
 
 ## Puts a carried item of `kind` in the dwarf's hands (DwarfView.hold_point, where his carry pose
@@ -1187,10 +1225,16 @@ func _shine(delta: float) -> void:
 		lit.resize(most)
 	world.set_lamps(PackedVector4Array(lit.map(func(l): return l[1])), PackedVector2Array(lit.map(func(l): return l[2])), rig.position, _wind_time)
 	figures.sort_custom(func(a, b): return a.position.distance_squared_to(rig.position) < b.position.distance_squared_to(rig.position))
-	var points := PackedVector3Array()
+	var points := PackedVector4Array()
 	for view in figures:
 		points.append_array(view.figure())
 	world.set_figures(points)
+	_relight_in -= delta
+	if _relight_in <= 0.0 and _level_cut():
+		_relight_in = RELIGHT_EVERY
+		for shown: MultiMesh in _item_feet:
+			if not _item_feet[shown].is_empty():
+				world.light_items(shown, _item_feet[shown])
 
 
 ## With the ghost terrain on, the level cut on and outdoors (the shown level at or above the
@@ -2135,6 +2179,7 @@ func _refresh_items() -> void:
 		return Transform3D(turn, drawn.call(p) + Vector3(0, height / 2.0, 0))
 	var feet := Array(sim.item_pebbles("stone")).filter(under_cut)
 	_show_items(_pebbles, feet, feet.map(standing.bind(Props.STONE_HEIGHT, Vector2(3.1, 5.3))))
+	var stones := feet
 	# The rations of a cell in one crate, as full as they are many, along a side of the cell, a
 	# little askew.
 	var crates := {}  # by cell: [the crate's foot, how many rations]
@@ -2165,6 +2210,7 @@ func _refresh_items() -> void:
 		var basis: Basis = pile[2] * Basis(Vector3.FORWARD, PI / 2.0)
 		places.append(Transform3D(basis, pile[1] + pile[2] * Vector3(0, LOG_RADIUS + slot.y, slot.x)))
 	_show_items(_logs, feet, places)
+	_ground_items(stones, crates.values().map(func(c: Array): return c[0]), piles.values().map(func(p: Array): return p[1]), drawn)
 	var floors := Array(sim.stockpile_tiles()).filter(under_cut)
 	_tiles.multimesh.instance_count = floors.size()
 	for i in floors.size():
@@ -2172,6 +2218,19 @@ func _refresh_items() -> void:
 	floors = floors.map(drawn)
 	for i in floors.size():
 		_tiles.multimesh.set_instance_transform(i, Transform3D(Basis(), floors[i] + Vector3(0, 0.012, 0)))
+
+
+## The dark under what lies where the sun does not come, without which it seemed to float: a soft disc under each
+## stone (at `stones`), crate and pile of logs. `drawn`: where a point is drawn.
+func _ground_items(stones: Array, crates: Array, piles: Array, drawn: Callable) -> void:
+	var discs := []
+	for lot in [[stones, STONE_DARK], [crates, CRATE_DARK], [piles, PILE_DARK]]:
+		for p: Vector3 in lot[0]:
+			if _level_cut() and sim.surface_level(p.x, p.z) > p.y + 1.0:
+				discs.append(Transform3D(Basis.from_scale(Vector3(lot[1], 1.0, lot[1])), drawn.call(p) + Vector3(0, 0.008, 0)))
+	_dark.multimesh.instance_count = discs.size()
+	for i in discs.size():
+		_dark.multimesh.set_instance_transform(i, discs[i])
 
 
 ## Hidden caverns on or off, in a new game (TerrierSim.set_caverns; --caverns at the start), the
