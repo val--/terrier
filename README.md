@@ -1416,7 +1416,7 @@ free but put where his height says, so his feet are on the rungs and going down 
 backwards; stepping on and off, the walk clip, blended. The ground ring lies on the slope; on a
 ladder it is gone a third of the way on.
 
-On his way, a foot that is down stays where it came down (`foot_placement.gd` `holds`, up to 0.2 m from
+On his way, a foot that is down stays where it came down (`foot_placement.gd` `holds`, let go as soon as the clip brings it forward; up to 0.2 m from
 the clip's place): as he set off, turned a corner or changed gait his feet skated at up to his own speed.
 The gaits pass from one to the other in step (`dwarf_view.gd` `STRIDES`).
 
@@ -1534,12 +1534,12 @@ kept untouched):
 - `walk` (40 frames, played about twice as fast; `_gait`, table `GAITS`, shared with `run` and
   `ramp_down`): one foot always down. The heel strikes with the toes up, the foot goes flat, then he
   rolls onto its ball, the toes staying flat on the ground (channels `ball_L`, `ball_R`: the toe bone
-  bends); the arms hang and swing against the legs. About 3 steps a second at 1.25 m/s. It replaced
+  bends); the arms hang and swing against the legs. About 3.3 steps a second at 1.25 m/s. The feet land and leave about as far ahead of the hips as behind (`back`), the heel lifts 25° at most: on legs this short a longer push behind reads as dragged. It replaced
   Tripo's, which at three times its speed looked frantic.
 - `ramp_up` (26 frames, a loop of two steps): assertive, the torso leaning in about 13°, long
   pushing steps with high knees, fists pumping. `run` (36 frames, played about 2.2
   times as fast) and `ramp_down` (32 frames, 2.4 times) share the same table: a foot is
-  down for about a third of the loop, so both leave the ground in turn and he goes far a step (3.7 steps a
+  down for about a third of the loop, so both leave the ground in turn and he goes far a step (3.8 steps a
   second at 2 m/s; the walk clip sped up took 4.5, the old careful walk down 6.6). A foot lands flat, rolls
   onto its ball and flicks up behind; bent arms swing against the legs. Downhill the weight is back, the
   feet lower, the arms further out, the head down to the footing.
@@ -1564,8 +1564,8 @@ kept untouched):
   what he carries (see "Gestures" above). It still hangs on their bones without skin weights,
   `Carry_Stone` and `Carry_Log` (`DwarfView.hold_point`), which the gestures place.
 - `godot/models/dwarf_clips.json`: the dig length and impact time, the ground speeds of `walk`,
-  `run`, `ramp_up` and `ramp_down`, measured from each clip (the planted foot slides back at 0.552,
-  0.771, 0.586 and 0.726 model heights per second), the climbs' length, root path and planted spans, and
+  `run`, `ramp_up` and `ramp_down`, measured from each clip (the planted foot slides back at 0.489,
+  0.770, 0.586 and 0.726 model heights per second), the climbs' length, root path and planted spans, and
   the dwarf height the clips were built for (the view asserts it matches), and the ladder loop's
   length, rise a loop, distance from the ladder's front and planted spans. The view plays each
   walk clip at the move's horizontal speed divided by its ground speed, so the feet do not slide:

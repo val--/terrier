@@ -479,13 +479,13 @@
     "ground_speed_heights_per_second": 0.5856
   },
   "walk": {
-    "ground_speed_heights_per_second": 0.5519
+    "ground_speed_heights_per_second": 0.4889
   },
   "run": {
-    "ground_speed_heights_per_second": 0.771
+    "ground_speed_heights_per_second": 0.7699
   },
   "ramp_down": {
-    "ground_speed_heights_per_second": 0.7262
+    "ground_speed_heights_per_second": 0.7263
   },
   "ladder": {
     "length": 0.8,

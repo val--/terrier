@@ -10,7 +10,8 @@ extends SkeletonModifier3D
 ##
 ## On his way (`holds`), a foot that is down stays where it came down, whatever the body does over it: the
 ## clips keep it still only straight ahead at an even speed, and he skated as he set off, turned a
-## corner or changed gait. His toes are held, the heel is free to roll off.
+## corner or changed gait. His toes are held, the heel is free to roll off; as soon as the clip brings them
+## forward he lets go, or the leg would trail behind him.
 
 ## Ground height at a world point: `func(x: float, z: float, near: float) -> float`, the
 ## highest walking surface at (x, z) not far above `near` (TerrierSim.ground_height).
@@ -26,7 +27,9 @@ const MAX_HIP_DROP := 0.14
 ## HOLD_EASE per second.
 const DOWN := 0.007
 const HOLD_REACH := 0.2
-const HOLD_EASE := 12.0
+const HOLD_EASE := 20.0
+## The toes come forward in the clip when they go this far ahead from a frame to the next (model units).
+const FORWARD := 0.0005
 ## Approach rate of the offsets, per second, so a step onto a slope does not pop.
 const RATE := 18.0
 
@@ -40,6 +43,8 @@ var holds := false
 var soles := [[], []]
 var _stand := [0.0, 0.0]  # his toes' height standing
 var _held := [false, false]
+var _ahead := [Vector3.ZERO, Vector3.ZERO]  # the way his feet point, standing
+var _toes := [Vector3.ZERO, Vector3.ZERO]  # his toes in the clip, last frame
 var _spot := [Vector3.ZERO, Vector3.ZERO]  # where a held foot's toes are, in the world
 var _slip := [Vector3.ZERO, Vector3.ZERO]  # how far from the clip's place that is
 var _lift := [0.0, 0.0]
@@ -57,7 +62,9 @@ func _ready() -> void:
 			ids.append(i)
 		_bones.append(ids)
 	for i in 2:
-		_stand[i] = skel.get_bone_global_rest(_bones[i][3]).origin.y
+		var toes := skel.get_bone_global_rest(_bones[i][3]).origin
+		_stand[i] = toes.y
+		_ahead[i] = ((toes - skel.get_bone_global_rest(_bones[i][2]).origin) * Vector3(1, 0, 1)).normalized()
 	_hip = skel.find_bone("Hip")
 	assert(_hip >= 0, "foot placement: no Hip bone")
 
@@ -115,7 +122,9 @@ func _process_modification_with_delta(delta: float) -> void:
 
 ## Foot `i`'s toes at `toes` in the clip: held where they came down, or let go.
 func _hold(i: int, toes: Vector3, to_world: Transform3D, delta: float) -> void:
-	if not holds or toes.y > _stand[i] + DOWN:
+	var forward: float = (toes - _toes[i]).dot(_ahead[i])
+	_toes[i] = toes
+	if not holds or toes.y > _stand[i] + DOWN or forward > FORWARD:
 		_held[i] = false
 		_slip[i] *= exp(-HOLD_EASE * delta)
 		return

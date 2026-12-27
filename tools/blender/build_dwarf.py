@@ -1092,7 +1092,7 @@ RAMP_DOWN_FRAMES = 32
 # The gaits `_gait` makes: the walk, the run (hurrying on the flat) and the trot down a ramp: `frames` a
 # loop (played about twice as fast), the share of it a foot is down (`duty`; under a half both leave the
 # ground in turn: far a loop, so few steps a second), how far it slides back meanwhile (model units) and
-# how far behind the ankle's place standing the middle of that is (`back`: he rolls off far behind), the
+# how far behind the ankle's place standing the middle of that is (`back`; below zero, ahead: on legs this short, a foot left far behind reads as dragged), the
 # toes' lift as the heel lands (`heel`, degrees) and the heel's as it leaves (`roll`), how high the ankle
 # passes, how low the hips go, how much they rise over a foot (`bob`; running, between two) and sway, the
 # body's lean, chest and head, the shoulders' turn, and the arms (degrees): the upper arm's middle, its
@@ -1100,13 +1100,13 @@ RAMP_DOWN_FRAMES = 32
 WALK_FRAMES = 40
 RUN_FRAMES = 36
 GAITS = {
-    "walk": {"frames": WALK_FRAMES, "duty": 0.50, "stride": 0.35, "back": 0.025, "heel": 16.0, "roll": 38.0, "flick": 1.1, "lift": 0.055,
-             "drop": 0.032, "bob": 0.008, "sway": 0.012, "lean": 3.0, "spine": 1.0, "head": -2.0, "twist": 6.0,
+    "walk": {"frames": WALK_FRAMES, "duty": 0.50, "stride": 0.31, "back": 0.0, "heel": 14.0, "roll": 25.0, "flick": 1.0, "lift": 0.05,
+             "drop": 0.026, "bob": 0.008, "sway": 0.012, "lean": 3.0, "spine": 1.0, "head": -2.0, "twist": 6.0,
              "arm": -8.0, "swing": 24.0, "elbow": 26.0, "out": 0.035},
-    "run": {"frames": RUN_FRAMES, "duty": 0.375, "stride": 0.33, "back": 0.026, "heel": 0.0, "roll": 34.0, "lift": 0.13,
-            "drop": 0.068, "bob": -0.02, "sway": 0.008, "twist": 7.0,
-            "lean": 9.0, "spine": 7.0, "head": -9.0, "arm": -28.0, "swing": 30.0, "elbow": 85.0, "out": 0.02},
-    "ramp_down": {"frames": RAMP_DOWN_FRAMES, "duty": 0.38, "stride": 0.28, "back": 0.0, "heel": 0.0, "roll": 34.0,
+    "run": {"frames": RUN_FRAMES, "duty": 0.33, "stride": 0.29, "back": -0.003, "heel": 0.0, "roll": 22.0, "flick": 1.1, "lift": 0.10,
+            "drop": 0.050, "bob": -0.02, "sway": 0.008, "twist": 7.0,
+            "lean": 6.0, "spine": 5.0, "head": -6.0, "arm": -28.0, "swing": 30.0, "elbow": 85.0, "out": 0.02},
+    "ramp_down": {"frames": RAMP_DOWN_FRAMES, "duty": 0.38, "stride": 0.28, "back": -0.008, "heel": 0.0, "roll": 24.0,
                   "lift": 0.08, "drop": 0.06, "bob": -0.012, "sway": 0.008, "twist": 7.0,
                   "lean": -4.0, "spine": -2.0, "head": 11.0, "arm": -14.0, "swing": 18.0,
                   "elbow": 70.0, "out": 0.07},
@@ -1512,7 +1512,7 @@ def _gait(name):
         on_x, on_z = rolled(-heel)
         on_x += front
         # The swing: keys over its time, from the ball leaving the ground to the flat landing.
-        swing_x = [(0.0, off_x), (0.18, off_x - 0.01), (0.62, on_x * 0.64), (0.86, on_x), (1.0, on_x)]
+        swing_x = [(0.0, off_x), (0.12, off_x), (0.62, on_x * 0.7), (0.86, on_x), (1.0, on_x)]
         swing_z = [(0.0, off_z), (0.35, g["lift"]), (0.7, g["lift"] * 0.62), (1.0, on_z)]
         swing_toe = [(0.0, roll), (0.25, roll * g.get("flick", 1.35)), (0.7, 0.0), (0.88, -max(heel, 8.0)), (1.0, -heel)]
 
