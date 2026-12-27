@@ -233,7 +233,7 @@ var _blocked_at := []
 ## The props' depth fade overlays, by factor (_fade_overlay).
 var _fades := {}
 var _marker_mesh: BoxMesh
-var _marker_wedge: PrismMesh
+var _marker_wedge: Mesh
 var _fell_marker: BoxMesh
 ## The standing trees' props, by their cell.
 var _tree_props := {}
@@ -405,10 +405,7 @@ func _ready() -> void:
 	m.albedo_color = ORDER_COLOR
 	m.next_pass = XRay.order_pass  # seen through terrain (xray.gd); a ramp order's wedge is not
 	_marker_mesh.material = m
-	_marker_wedge = PrismMesh.new()
-	_marker_wedge.left_to_right = 0.0
-	_marker_wedge.size = _marker_mesh.size
-	_marker_wedge.material = m
+	_marker_wedge = DigFeel.wedge(_marker_mesh.size, m)
 	_fell_marker = BoxMesh.new()
 	_fell_marker.size = FELL_MARKER_SIZE
 	_fell_marker.material = m
@@ -1449,7 +1446,7 @@ func _fade_overlay(factor: Color) -> StandardMaterial3D:
 ## its floor), so it ends just above the level cut; hides it when its block is cut away. An order to
 ## dig a block of the shown level is a slab on its cut top: a box hid what is dug behind it.
 func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
-	var size: float = node.mesh.get("size").y
+	var size: float = (_marker_mesh if node.mesh == _marker_wedge else node.mesh).get("size").y  # the wedge is as tall
 	var bottom := block.y + (0.0 if node.mesh == _fell_marker else 0.5 - size / 2.0)
 	var top := bottom + size
 	if _level_cut() and (node.mesh != _fell_marker or block.y != sim.view_level()):  # trees stand whole

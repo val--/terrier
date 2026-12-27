@@ -54,6 +54,15 @@ pub fn block_color(kind: BlockKind, top: bool) -> [f32; 3] {
     ]
 }
 
+/// One channel of an sRGB colour, linear.
+pub fn linear(v: f32) -> f32 {
+    if v < 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 /// Whether `color` is one of grass (`block_color`).
 pub fn is_grass(color: [f32; 3]) -> bool {
     [true, false]

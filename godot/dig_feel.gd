@@ -48,6 +48,7 @@ const CHIP_LIFE := Vector2(0.5, 0.8)  # seconds, min / max
 const CHIP_SHRINK := 0.15  # last seconds of a chip's life, shrinking to nothing
 const CHIP_GRAVITY := 14.0  # m/s², a little over real for snap
 const CHIP_BOUNCE := 0.35  # share of the vertical speed kept on landing
+const WEDGE_LIFT := 0.025  # metres
 const DUST_PUFFS := 8  # on a break only
 const DUST_LIFE := 0.5
 const DUST_SIZE := Vector2(0.35, 0.95)  # metres, at birth / at the end
@@ -137,7 +138,7 @@ var _overlay: MeshInstance3D
 var _overlay_material: ShaderMaterial
 ## The overlay's shape: a box over a cube, a wedge over a ramp.
 var _cover_box: BoxMesh
-var _cover_wedge: PrismMesh
+var _cover_wedge: Mesh
 ## The rise of the ramp being dug (zero for a cube), read on its first hit: it is gone on the
 ## breaking one.
 var _block_rise := Vector3i.ZERO
@@ -186,10 +187,7 @@ func _ready() -> void:
 	_cover_box = BoxMesh.new()
 	_cover_box.size = Vector3.ONE * 1.04  # over the dig order marker (1.03), under the hover highlight (1.06)
 	_cover_box.material = _overlay_material
-	_cover_wedge = PrismMesh.new()
-	_cover_wedge.left_to_right = 0.0  # high side at -X, turned to the ramp's rise
-	_cover_wedge.size = _cover_box.size
-	_cover_wedge.material = _overlay_material
+	_cover_wedge = wedge(_cover_box.size, _overlay_material)
 	_overlay = MeshInstance3D.new()
 	_overlay.name = "StruckBlock"
 	_overlay.mesh = _cover_box
@@ -210,6 +208,19 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if is_instance_valid(_map_flash):
 		_map_flash.queue_free()
+
+
+## A wedge of `size` to lay over a ramp, its high side at -X (turned to the ramp's rise). However big, a prism's
+## slope goes through its middle, so it lay in the ramp's own and the two flickered through each other: it is
+## raised by WEDGE_LIFT.
+static func wedge(size: Vector3, material: Material) -> ArrayMesh:
+	var prism := PrismMesh.new()
+	prism.left_to_right = 0.0
+	prism.size = size
+	var tool := SurfaceTool.new()
+	tool.append_from(prism, 0, Transform3D(Basis.IDENTITY, Vector3.UP * WEDGE_LIFT))
+	tool.set_material(material)
+	return tool.commit()
 
 
 ## One draw call each, no shadow; instances are written in world space every frame they live.

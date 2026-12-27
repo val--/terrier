@@ -35,12 +35,13 @@ use godot::classes::{
 use godot::prelude::*;
 use terrier_sim::sim::world_after;
 use terrier_sim::world::CHUNK_SIZE;
-use terrier_sim::{ChunkPos, Dir, Known, OrderKind, Pos, Sim, World, in_sight};
+use terrier_sim::{BlockKind, ChunkPos, Dir, Known, OrderKind, Pos, Sim, World, in_sight};
 
 use crate::bridge::TerrierSim;
 use crate::cut_style;
 use crate::grass;
 use crate::mesher::{self, CUT_HEIGHT, TreeClip};
+use crate::palette::{block_color, linear, wall_color};
 use crate::slice;
 use crate::tiles::TileStamps;
 use crate::walls::Cut;
@@ -89,15 +90,17 @@ void vertex() {
 void fragment() {
 	vec2 px = abs(fract(world_pos.xz + 0.5) - 0.5) / max(fwidth(world_pos.xz), vec2(1e-5));
 	vec3 albedo = COLOR.rgb;
-	if (COLOR.a < 0.75) {  // grass (`mesher::GRASS_ALPHA`)
+	vec3 width = fwidth(world_pos);
+	bool turf = COLOR.a < 0.75 && !bare(UV.y, world_pos, face, max(width.x, max(width.y, width.z)), albedo);
+	if (turf) {  // grass (`mesher::GRASS_ALPHA`)
 		float grey = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
 		albedo = mix(vec3(grey), albedo, meadow.a) * meadow.rgb * ground_tint(world_pos.xz);
 		albedo *= face.y < 0.9 ? slope : vec3(1.0);
 		albedo *= 1.0 + rise * clamp(world_pos.y - middle, -rise_reach.x, rise_reach.y);
 	}
-	vec3 width = fwidth(world_pos);
-	if (COLOR.a > 0.75 && UV.y < 1.5) {  // no grass, no ladder
+	if (!turf && UV.y < 1.5) {  // no grass, no ladder
 		vec3 normal = normalize(face);
+		albedo *= COLOR.b > COLOR.r && !smoothed(UV.y) ? mountain(world_pos, normal) : vec3(clouds(world_pos.xz));
 		albedo *= smoothed(UV.y) ? dressed(world_pos, width, COLOR.b > COLOR.r, normal)
 				: matter(world_pos, width, COLOR.b > COLOR.r, normal);
 		NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
@@ -328,7 +331,8 @@ void fragment() {
 		discard;
 	}
 	vec3 albedo = COLOR.rgb;
-	bool turf = COLOR.a < 0.75;
+	vec3 width = fwidth(world_pos);
+	bool turf = COLOR.a < 0.75 && !bare(UV.y, vec3(world_pos.x, tall, world_pos.z), face, max(width.x, max(width.y, width.z)), albedo);
 	if (turf) {  // grass (`mesher::GRASS_ALPHA`)
 		float grey = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
 		vec4 grass = shown > 0.5 ? hill : meadow;
@@ -340,7 +344,6 @@ void fragment() {
 		albedo *= 1.0 - tile_lines(turf ? meadow_grid : grid, world_pos.xz) * (1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0));
 	}
 	vec3 normal = normalize(face);
-	vec3 width = fwidth(world_pos);
 	if (!turf && UV.y < 1.5) {  // no ladder
 		vec3 at = vec3(world_pos.x, tall, world_pos.z);
 		albedo *= smoothed(UV.y) ? dressed(at, width, COLOR.b > COLOR.r, normal) : matter(at, width, COLOR.b > COLOR.r, normal);
@@ -356,6 +359,9 @@ void fragment() {
 		vec2 roof = texelFetch(roofs, column, 0).rg * 255.0;
 		open = roof.g > 0.5 && world_pos.y > roof.r - 0.01;
 		covered = world_pos.y < roof.r - 0.01;
+	}
+	if (open && !turf && UV.y < 1.5) {
+		albedo *= COLOR.b > COLOR.r && !smoothed(UV.y) ? mountain(vec3(world_pos.x, tall, world_pos.z), normalize(face)) : vec3(clouds(world_pos.xz));
 	}
 	if (outer(world_pos, face)) {  // it fades into the mist, not into the dark
 		depth = 0.0;
@@ -395,6 +401,10 @@ const SHARED: &str = r#"#include "res://wind.gdshaderinc"
 uniform vec3 tint_cool = vec3(1.0);
 uniform vec3 tint_warm = vec3(1.0);
 uniform vec2 patches = vec2(1.0);
+// The earth on a block's side and the green of the turf over it (linear; `bare`).
+const vec3 earth = EARTH;
+const float turf_green = GREEN;
+const float CLOUD = 0.13;
 // Where the pointer is on the ground (x, z), and 1 when it is on some.
 uniform vec3 pointer = vec3(0.0);
 uniform vec2 pointer_reach = vec2(1.0, 2.0);
@@ -407,6 +417,15 @@ float speck(ivec2 p) {
 	return float((h ^ (h >> 15u)) & 4095u) / 4095.0;
 }
 
+vec3 toss(ivec3 p) {
+	uvec3 h = uvec3(p) * uvec3(0x9e3779b1u, 0x85ebca77u, 0xc2b2ae3du);
+	uint k = h.x ^ h.y ^ h.z;
+	k = (k ^ (k >> 15u)) * 0x2c1b3c6du;
+	k = (k ^ (k >> 12u)) * 0x297a2d39u;
+	k ^= k >> 15u;
+	return vec3(uvec3(k & 1023u, (k >> 10u) & 1023u, (k >> 20u) & 1023u)) / 1023.0;
+}
+
 float drift(vec2 at) {
 	ivec2 i = ivec2(floor(at));
 	vec2 t = smoothstep(vec2(0.0), vec2(1.0), fract(at));
@@ -414,9 +433,53 @@ float drift(vec2 at) {
 			mix(speck(i + ivec2(0, 1)), speck(i + ivec2(1, 1)), t.x), t.y);
 }
 
+// The shadows of clouds, soft and faint, that cross the open country with the wind: the light left at `at`.
+float clouds(vec2 at) {
+	vec2 from = at - WIND_WAY * wind.x * 0.55;
+	float cover = 0.7 * drift(from / 13.0 + 7.0) + 0.3 * drift(from / 5.0 + 31.0);
+	return 1.0 - CLOUD * smoothstep(0.48, 0.72, cover);
+}
+
 vec3 ground_tint(vec2 at) {
 	float warm = 0.65 * drift(at / patches.x) + 0.35 * drift(at / patches.y + 40.0);
-	return mix(tint_cool, tint_warm, smoothstep(0.25, 0.75, warm));
+	return mix(tint_cool, tint_warm, smoothstep(0.25, 0.75, warm)) * clouds(at);
+}
+
+// The mountain's rock under the sky, or it was one grey: its hue drifts in broad patches, its beds are a
+// little lighter or darker, moss grows here and there on its flats, and the clouds pass over it.
+vec3 mountain(vec3 at, vec3 way) {
+	float warm = 0.6 * drift(at.xz / 9.0 + 3.0) + 0.4 * drift(at.xz / 3.7 + 17.0);
+	vec3 gain = mix(vec3(0.90, 0.96, 1.04), vec3(1.07, 1.0, 0.89), smoothstep(0.3, 0.7, warm));
+	float bed = at.y * 0.45 + 1.6 * drift(at.xz / 8.0 + 50.0);
+	gain *= 0.93 + 0.12 * smoothstep(0.3, 0.7, abs(fract(bed) - 0.5) * 2.0);
+	float moss = smoothstep(0.54, 0.64, 0.55 * drift(at.xz / 4.3 + 71.0) + 0.3 * drift(at.xz * 0.9 + 5.0) + 0.15 * drift(at.xz * 4.0));
+	float flat_ = smoothstep(0.6, 0.8, way.y);
+	gain *= 1.0 - 0.13 * flat_;  // the sun whitened them
+	return gain * mix(vec3(1.0), vec3(0.52, 0.74, 0.30), 0.8 * moss * flat_) * clouds(at.xz);
+}
+
+// The turf over the side of a grass block (`mesher::FRINGE`) hangs in blades of uneven length: under them,
+// earth, in their shade at first. True where the earth shows; then `color` is its own, as lit as the turf was.
+bool bare(float kind, vec3 at, vec3 way, float pixel, inout vec3 color) {
+	if (kind < 0.42 || kind > 0.48) {
+		return false;
+	}
+	float along = (abs(way.x) > 0.5 ? at.z : at.x) * 9.0;
+	int row = abs(way.x) > 0.5 ? 1 : 2;
+	float under = ceil(at.y - 0.001) - at.y;
+	float reach = 0.0;
+	for (int k = -1; k <= 1; k++) {  // the blades that may hang here
+		int blade = int(floor(along)) + k;
+		vec3 t = toss(ivec3(blade, row, int(floor(dot(at, abs(way)) + 0.5))));
+		float off = abs(along - float(blade) - 0.2 - 0.6 * t.x);
+		reach = max(reach, 0.05 + (TURF - 0.05) * (0.45 + 0.55 * t.y) * (1.0 - off / (0.55 + 0.5 * t.z)));
+	}
+	reach = mix(reach, 0.55 * TURF, smoothstep(0.02, 0.06, pixel));  // from afar, a plain edge
+	if (under < reach) {
+		return false;
+	}
+	color = earth * color.g / turf_green * mix(0.72, 1.0, smoothstep(0.0, 0.07, under - reach));
+	return true;
 }
 
 // The tufts of grass (`grass::TUFT`) and what else is wild (`wild::WILD`): not where `mown` is set
@@ -456,15 +519,6 @@ vec3 blown(vec3 at, float kind, float ground) {
 
 // The matter of the ground (`matter`), 0 to 1 (`TerrierView::set_matter`).
 uniform float relief = 1.0;
-
-vec3 toss(ivec3 p) {
-	uvec3 h = uvec3(p) * uvec3(0x9e3779b1u, 0x85ebca77u, 0xc2b2ae3du);
-	uint k = h.x ^ h.y ^ h.z;
-	k = (k ^ (k >> 15u)) * 0x2c1b3c6du;
-	k = (k ^ (k >> 12u)) * 0x297a2d39u;
-	k ^= k >> 15u;
-	return vec3(uvec3(k & 1023u, (k >> 10u) & 1023u, (k >> 20u) & 1023u)) / 1023.0;
-}
 
 // The irregular stone `at` lies in, of those one to a cell: its own toss, and how far its edge is (`gap`,
 // in cells) and its middle (`off`).
@@ -771,6 +825,15 @@ impl INode3D for TerrierView {
             let code = code.replace("void vertex()", &format!("{SHARED}void vertex()"));
             let code = [
                 ("LAMPS", cut_style::LAMPS.to_string()),
+                ("TURF", format!("{:?}", mesher::TURF)),
+                ("EARTH", {
+                    let [r, g, b] = wall_color(BlockKind::Grass).map(linear);
+                    format!("vec3({r:?}, {g:?}, {b:?})")
+                }),
+                (
+                    "GREEN",
+                    format!("{:?}", linear(block_color(BlockKind::Grass, false)[1])),
+                ),
                 ("FIGURES", cut_style::FIGURES.to_string()),
                 ("POINTS", cut_style::FIGURE_POINTS.to_string()),
                 ("SHADOW_FROM", format!("{:?}", cut_style::SHADOW_FROM)),

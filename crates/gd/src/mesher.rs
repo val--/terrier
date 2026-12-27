@@ -124,9 +124,11 @@ pub(crate) const RAMP_HIGH: f32 = 1.14;
 const FLANK: f32 = 1.05;
 
 /// The turf on the sides of a grass block open to the sky above: a green edge this deep, in blocks,
-/// along their top, the rest of them earth (`palette::wall_color`). Not beside a ramp, where only a
+/// along their top, the rest of them earth (`palette::wall_color`); the shader cuts it in blades (`view3d`'s
+/// `bare`), told by `FRINGE` in `MeshData::ramps`. Not beside a ramp, where only a
 /// corner of the side shows: brown there spotted every hill.
-pub const TURF: f32 = 0.15;
+pub const TURF: f32 = 0.26;
+pub const FRINGE: f32 = 0.45;
 
 /// How much of one side of its cell a block fills.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -934,6 +936,8 @@ fn add_face(
     let (earth, green) = (part(0.0, 1.0 - TURF), part(1.0 - TURF, 1.0));
     add(earth.0, earth.1, wall_color(block.kind()));
     add(green.0, green.1, block_color(block.kind(), false));
+    let from = mesh.ramps.len() - 4;
+    mesh.ramps[from..].fill(FRINGE);
 }
 
 /// The slope of a ramp at `p` rising towards `d`: from its low bottom edge to its high top edge.
