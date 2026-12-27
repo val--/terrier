@@ -544,7 +544,8 @@ follows the dwarf; changing it by hand turns follow off.
   cast their shadows in it (`TerrierView.set_figures`, the shader's `past_figures`): no shadow map, each dwarf is an
   upright board facing the flame, on which the shader draws his trunk, head, hat and limbs from where his bones
   are (`DwarfView.figure`), so his shadow moves as he does, on the floors and up the walls, softer farther from him. 24 dwarves in one room lit by torches: 0.27 ms of GPU time, 0.20 without shadows (RTX 4070 at 1280 x 720).
-  It is cast from `SHADOW_FROM` over the floor, higher than the flame, or it would have no end. The flame itself moves in the shader (`flicker`). All hold still
+  It is cast from `SHADOW_FROM` over the floor, higher than the flame, or it would have no end. The flame itself moves in the shader (`flicker`),
+  and is left out on a full wall with its back to the camera (`turned_away`), over whose top only its tip came. All hold still
   while paused.
   Past a corner the light ends softly (`seen`: a lamp has a width). What a dwarf holds is in his shadow too.
   Dwarves, what lies there, chips and dust take the light of where they are (`TerrierView.figure_fade_at`,
@@ -2452,7 +2453,8 @@ Not in the sim yet. The two parts have different owners:
   small faceted grey rock on the floor (one of four shapes, by where it lies: "Rock models"), the rations of a cell as a crate as full as they are many ("Log and food models"),
   a log as a brown log with pale ends on its side, about as thick as a
   trunk and two thirds of a block long, the stones and the logs of a cell piled (three, then two
-  on top, well inside the cell: `pebbles_stay_inside_their_cell` in `bridge.rs`), up to 5 a cell (`TerrierSim.item_pebbles(kind)`, `main.gd` `_refresh_items`), cut
+  on top, well inside the cell: `pebbles_stay_inside_their_cell` in `bridge.rs`), up to 5 a cell (`TerrierSim.item_pebbles(kind)`, `main.gd` `_refresh_items`), those of a cell where they lie
+  loose a little off its middle (`_strewn_stones`: a dug hall's were ruled in rows), cut
   away above the level cut. With no stockpile, nothing else changes: the scripted games of `tests/tasks.rs` end as
   recorded before items, their save read as format 6 wrote it (and as format 7 did: format 8
   changed only the number in them).

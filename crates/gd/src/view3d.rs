@@ -306,7 +306,7 @@ void vertex() {
 		}
 	}
 	if (flame(UV.y) && UV.x < level + 0.5) {
-		VERTEX = flicker(VERTEX, UV.x);
+		VERTEX = drawn(level + 1.0) > level + 0.9 && turned_away(VERTEX.xz, INV_VIEW_MATRIX[2].xyz) ? vec3(0.0) : flicker(VERTEX, UV.x);
 	}
 	tall = VERTEX.y;
 	face = NORMAL;
@@ -623,6 +623,15 @@ vec3 flicker(vec3 at, float ground) {
 	at.xz += 0.035 * up * up * vec2(sin(t * 1.3 - up * 2.5) + 0.5 * sin(t * 2.9), cos(t * 1.1 - up * 2.0));
 	at.y -= 0.07 * up * (0.5 + 0.35 * sin(t * 1.9) + 0.15 * sin(t * 4.7 + at.x * 40.0));
 	return at;
+}
+
+// Whether the flame at `at` hangs on a wall with its back to the camera, which looks from `toward`: only its
+// tip came over the wall's top, an orange speck off the room. Seen from higher up,
+// or over low walls, the whole torch shows.
+bool turned_away(vec2 at, vec3 toward) {
+	vec2 to_wall = fract(at) - 0.5;
+	to_wall = abs(to_wall.x) > abs(to_wall.y) ? vec2(sign(to_wall.x), 0.0) : vec2(0.0, sign(to_wall.y));
+	return toward.y < 0.8 && dot(to_wall, toward.xz) > 0.0;
 }
 
 // How near `x` is to a line at 0, 1, 2..: 1 on it, 0 from `half_width` off.

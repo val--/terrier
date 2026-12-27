@@ -174,6 +174,9 @@ const PILE_DARK := 1.45
 const DARK := 0.55
 ## Its share in the sun, whose shadow falls behind them.
 const DARK_IN_SUN := 0.9
+## How far off its cell's middle, each way, what stones lie there loose are (metres): in the middle of every cell
+## of a dug hall they were ruled in rows. A pile is 0.3 wide from its middle.
+const STREWN := 0.17
 ## Game seconds from one lighting of the items to the next (_shine).
 const RELIGHT_EVERY := 0.06
 const Greetings := preload("res://greetings.gd")
@@ -2102,7 +2105,7 @@ func _thin_crowns() -> void:
 ## Where a crown must not hide an item or an order: each stone and log, the middle of each crate
 ## of rations, each marker's.
 func _still_points() -> Array:
-	var points := Array(sim.item_pebbles("stone")) + Array(sim.item_pebbles("log"))
+	var points := _strewn_stones() + Array(sim.item_pebbles("log"))
 	var crates := {}
 	for p: Vector3 in sim.item_pebbles("ration"):
 		crates[Vector3(floorf(p.x) + 0.5, p.y, floorf(p.z) + 0.5)] = true
@@ -2178,7 +2181,7 @@ func _refresh_items() -> void:
 	var standing := func(p: Vector3, height: float, by: Vector2):
 		var turn := Basis(Vector3.UP, fposmod(by.x * p.x + by.y * p.z, TAU))
 		return Transform3D(turn, drawn.call(p) + Vector3(0, height / 2.0, 0))
-	var feet := Array(sim.item_pebbles("stone")).filter(under_cut)
+	var feet := _strewn_stones().filter(under_cut)
 	_show_items(_pebbles, feet, feet.map(standing.bind(Props.STONE_HEIGHT, Vector2(3.1, 5.3))))
 	var stones := feet
 	# The rations of a cell in one crate, as full as they are many, along a side of the cell, a
@@ -2225,6 +2228,20 @@ func _refresh_items() -> void:
 	floors = floors.map(drawn)
 	for i in floors.size():
 		_tiles.multimesh.set_instance_transform(i, Transform3D(Basis(), floors[i] + Vector3(0, 0.012, 0)))
+
+
+## The stones' feet (TerrierSim.item_pebbles), those that lie loose on a flat floor moved off their cell's middle,
+## a cell's together, by where it is.
+func _strewn_stones() -> Array:
+	var stacked := {}
+	for at: Vector3 in sim.stockpile_tiles():
+		stacked[Vector3i(at.floor())] = true
+	return Array(sim.item_pebbles("stone")).map(func(p: Vector3):
+		var cell := Vector3i(p.floor())
+		if stacked.has(cell) or sim.ramp_at(cell) != Vector3i.ZERO:
+			return p
+		var toss := hash(cell)
+		return p + STREWN * Vector3((toss & 255) / 127.5 - 1.0, 0, (toss >> 8 & 255) / 127.5 - 1.0))
 
 
 ## The dark under what lies about, without which it seemed to float: a soft disc under each stone (at `stones`),
