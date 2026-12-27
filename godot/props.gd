@@ -45,6 +45,9 @@ static var _meshes := {}
 static var _boulders: Array[Mesh] = []
 ## The crowns' colours are the models', this much darker, to stand out on the meadow.
 const CROWN_SHADE := 0.66
+## And the trunks', this much of their saturation: next to dug earth they read as the same orange.
+const BARK_HUE := 0.72
+const BARK_TURN := 0.015
 ## The trees' materials (tree.gdshader), one per colour, for main.gd to set the level and the
 ## depth fade on (fade_trees).
 static var _tree_materials: Array[ShaderMaterial] = []
@@ -131,7 +134,10 @@ static func _model(variant: int) -> Array[Mesh]:
 				var color := m.albedo_color
 				if part == "crown":
 					color = Color(color.r * CROWN_SHADE, color.g * CROWN_SHADE, color.b * CROWN_SHADE)
+				else:
+					color = Color.from_hsv(color.h + BARK_TURN, color.s * BARK_HUE, color.v)
 				var material := _tree_material(color)
+				material.set_shader_parameter("bark", 1.0 if part == "trunk" else 0.0)
 				mesh.surface_set_material(i, material)
 				if part == "crown":
 					var twin: ShaderMaterial = material.duplicate()

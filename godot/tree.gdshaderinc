@@ -29,14 +29,47 @@ uniform vec3 fade1 = vec3(1.0);
 uniform vec3 fade2 = vec3(1.0);
 uniform vec3 fade3 = vec3(1.0);
 
+// 1 on a trunk: its foot spreads into the ground, its bark in long plates (props.gd).
+uniform float bark = 0.0;
+
 varying float world_y;
+varying vec3 own_at;  // in the model's space, before the wind
 
 // How far the wind leans a tree BEND_AT metres up, more the higher; its leaves stir by FLUTTER too.
 const float BEND = 0.24;
 const float BEND_AT = 4.0;
 const float FLUTTER = 0.03;
+// How much wider a trunk is where it meets the ground, not alike all round, and up to what height (metres).
+const float FLARE = 0.55;
+const float FLARE_TO = 0.3;
+// Plates of bark round a trunk, how long (metres), and how far their tones are apart.
+const float PLATES = 11.0;
+const float PLATE = 0.42;
+const float PLATE_TONE = 0.2;
+
+float bark_hash(vec2 p) {
+	return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+// The tone of the bark at `p`: plates lighter and darker than each other, dark in the joints, darker by the ground.
+float bark_tone(vec3 p) {
+	float turn = (atan(p.z, p.x) / TAU + 0.5) * PLATES + 0.35 * sin(p.y * 5.0);
+	float strip = mod(floor(turn), PLATES);
+	float along = p.y / PLATE + bark_hash(vec2(strip, 3.0));
+	float plate = bark_hash(vec2(strip, floor(along)));
+	float side = min(fract(turn), 1.0 - fract(turn));
+	float end = min(fract(along), 1.0 - fract(along)) * 3.0;
+	float joint = 1.0 - smoothstep(0.04, 0.16, min(side, end));
+	return (1.0 + PLATE_TONE * (plate - 0.5) * 2.0) * (1.0 - 0.28 * joint) * mix(0.72, 1.0, smoothstep(0.0, 0.5, p.y));
+}
 
 void vertex() {
+	if (bark > 0.5) {
+		float low = 1.0 - smoothstep(0.0, FLARE_TO, VERTEX.y);
+		float round_ = atan(VERTEX.z, VERTEX.x);
+		VERTEX.xz *= 1.0 + FLARE * low * (0.6 + 0.4 * sin(round_ * 3.0 + 1.0));
+	}
+	own_at = VERTEX;
 	vec3 at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_y = at.y;
 	// The trunk and the crown alike, by the height over the foot, so they stay together.
@@ -63,6 +96,9 @@ void fragment() {
 	// With the level cut on, a little greyer, as its floors are; above the cut a little darker.
 	bool cut = level > -1e8;
 	vec3 own = albedo * tint;
+	if (bark > 0.5) {
+		own *= bark_tone(own_at);
+	}
 	ALBEDO = (cut ? greyed(own, 0.8, world_y > cut_y ? 0.95 : 1.05) : own) * fade;
 	ROUGHNESS = 0.85;
 }

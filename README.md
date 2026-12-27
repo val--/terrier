@@ -587,7 +587,9 @@ ground, the slopes and the trees ran together. The grass is deeper (`MEADOW`) an
 two greens (`TINTS`); its slopes are darker than any flat ground, whichever way they face (`SLOPE`);
 it gets lighter level by level (`RISE`, from the land's median height, so a plateau on one side does
 not darken the plain); faint tile lines on the flat tops (`GRID`). The crowns are darker than their
-models (`Props.CROWN_SHADE`), in the level cut too. The sun is strong and the ambient light low
+models (`Props.CROWN_SHADE`), in the level cut too. The trunks spread at the foot and have plates of bark,
+drawn by the shader (`tree.gdshaderinc`, `bark`), less orange than their models' (`Props.BARK_HUE`), or they
+read as dug earth. The sun is strong and the ambient light low
 (`sun.tscn`, `environment.tres`), but for the level cut, whose pale floors it washed out
 (`main.gd` `CUT_SUN`).
 
@@ -1359,7 +1361,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   vest over it (`move_with`): the script fails if the shirt comes through in a clip (`check_layers`).
   Before the shoulder the vest's edge goes a little with the arm (`before_shoulder`), or a point of it
   sticks out. A sleeve and its cuff are cut square to the forearm and leave the hand's pull to it
-  (`sleeve_left`, `off_the_hand`), or a gap opens between them when the wrist turns.
+  (`sleeve_left`, `off_the_hand`), or a gap opens between them when the wrist turns. The belt's buckle is a
+  frame with its prong, the belt showing through it (`buckle`).
   The vest's hem is a plain strip hung over the belt (`HEM`). Its armholes are evened out as a hanging, a raised or a
   loaded arm shows them (`fair_armholes`, `RAISED`), their edge going with the arm all round (`steady`) as one curve (`even_rims`), and the shirt tucked under them there (`tuck_in`); before the shoulder the edge lies on the shirt (`close_edge`), which goes with it (`go_with_edge`). What hangs on the tool belt keeps its shape (`stiffen`), the shirt under the braces goes with the back, not the arm (`hold_back`), seated, the thighs stay under the belt (`keep_under`), and socks fill the low shoes. Boots and shoes hide the toes under one rounded cap
   (`TOES`) and stand on a sole (`sole`). The coat's skirt takes half a leg's swing (`SKIRT_PULL`).
@@ -1426,7 +1429,8 @@ keyed on a 45° slope alone could not keep both feet on the ground; this one fix
 clip, which is why no foot sinks into a ramp. If the file is missing, the placeholder dwarf from
 `props.gd` is shown instead (no foot placement), swinging its pickaxe on each hit. A soft ring under the dwarf (`dwarf_marker.gdshader`), in his map
 colour (`TerrierSlice.dwarf_color`, as his see-through silhouette), keeps him easy to find
-zoomed out and tells the dwarves apart (`shots/carry_ring.gd`, `--carry-ring-only`). Needs
+zoomed out and tells the dwarves apart (`shots/carry_ring.gd`, `--carry-ring-only`). The ground is darker under
+each boot that is down (`_shade_soles`): the sun's shadow falls behind him, and he seemed to float. Needs
 have their own shots (`shots/needs.gd`, `52*.png` to `55*.png`, `--needs-only`, in no other run):
 the starting food in 3D and on the map, a dwarf eating, one asleep in 3D and on both maps, then
 hovered with the journal's lines. A dwarf hurrying (see "Rules in this version") runs: the

@@ -36,6 +36,8 @@ var _bones := []  # per leg: [thigh, calf, foot, toe] indices
 var _hip := -1
 ## Whether he is on his way through the world (dwarf_view.gd; not in the wardrobe, where he walks on the spot).
 var holds := false
+## Where his feet are in the world, left and right: ankle and toes, as last placed.
+var soles := [[], []]
 var _stand := [0.0, 0.0]  # his toes' height standing
 var _held := [false, false]
 var _spot := [Vector3.ZERO, Vector3.ZERO]  # where a held foot's toes are, in the world
@@ -108,6 +110,7 @@ func _process_modification_with_delta(delta: float) -> void:
 		var scale := foot.basis.get_scale()
 		placed.basis = (to_skel.basis.orthonormalized() * world_rot).scaled_local(scale)
 		skel.set_bone_global_pose(ids[2], placed)
+		soles[i] = [to_world * placed.origin, to_world * skel.get_bone_global_pose(ids[3]).origin]
 
 
 ## Foot `i`'s toes at `toes` in the clip: held where they came down, or let go.

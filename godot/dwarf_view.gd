@@ -54,6 +54,11 @@ const BLEND := 0.2
 const DIG_BLEND_IN := 0.15
 const DIG_BLEND_OUT := 0.3
 const MARKER_SIZE := 0.9
+## How dark the ground is under a boot that is down, and the heights of its toes (metres over the ring) between which
+## that goes as it is lifted.
+const SOLE_DARK := 0.62
+const SOLE_DOWN := 0.05
+const SOLE_UP := 0.22
 const RAMPS := ["ramp_up", "ramp_down"]
 ## The gaits build_dwarf.py makes, in place, each with its ground speed in the clips file.
 const GAITS := ["run", "ramp_up", "ramp_down"]
@@ -697,6 +702,21 @@ func _place_marker(climbing: bool) -> void:
 	_marker.visible = size > 0.05
 	_marker.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, normal)).scaled(Vector3.ONE * maxf(size, 0.05)),
 		ground + normal * 0.03)
+	_shade_soles()
+
+
+## The dark under each boot, fading as it leaves the ground (dwarf_marker.gdshader); none off his feet.
+func _shade_soles() -> void:
+	var dark := Vector2.ZERO
+	if _feet != null and _feet.active and _activity not in ["sleeping", "eating"]:
+		var to_quad := _marker.global_transform.affine_inverse()
+		for i in 2:
+			if _feet.soles[i].is_empty():
+				continue
+			var ends: Array = _feet.soles[i].map(func(p: Vector3) -> Vector3: return to_quad * p / (MARKER_SIZE / 2.0))
+			_marker.set_instance_shader_parameter(["sole_l", "sole_r"][i], Vector4(ends[0].x, ends[0].z, ends[1].x, ends[1].z))
+			dark[i] = SOLE_DARK * _feet.influence * (1.0 - smoothstep(SOLE_DOWN, SOLE_UP, ends[1].y * MARKER_SIZE / 2.0))
+	_marker.set_instance_shader_parameter("sole_dark", dark)
 
 
 ## "idle", "walking" or "digging", as reported by TerrierSim.dwarf_activity, "hurrying" for a

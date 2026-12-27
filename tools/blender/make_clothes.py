@@ -41,6 +41,7 @@ ARMPIT_ROOM = 0.060
 ARM_BONES = ("Upperarm", "Elbow", "Forearm", "Hand")
 NECK_BONES = ("NeckTwist", "Head", "Jaw", "Mouth", "Lip", "Cheek")
 BELT_OUT = 0.018
+BUCKLE, BUCKLE_BAR = (0.062, 0.048), 0.011  # across and high, and how wide its bar is
 HEM, HEM_CUT = 0.340, 0.374  # the vest's hem, and where the strip that makes it begins
 SOLE = 0.020  # a boot's sole, how thick and how far out
 SOLE_OUT = 0.006
@@ -251,9 +252,31 @@ def band(body, low, high, out, mat, name, thick=0.006):
 
 
 def buckle(body, z, out):
+    """A frame with round corners, the belt showing through it, and its prong; its middle `out` off the skin."""
     front = body.bvh.ray_cast(Vector((1, 0, z)), Vector((-1, 0, 0)))[0].x + out
-    return solid("buckle", "buckle", lambda bm: bmesh.ops.create_cube(bm, size=1),
-                 Matrix.Translation((front, 0, z)) @ Matrix.Diagonal((0.014, 0.062, 0.05, 1)), smooth=False)
+
+    def outline(wide, high, corner, steps=4):
+        for k in range(4):
+            mid = Vector(((1, -1, -1, 1)[k] * (wide / 2 - corner), (1, 1, -1, -1)[k] * (high / 2 - corner)))
+            for s in range(steps + 1):
+                a = math.tau / 4 * (k + s / steps)
+                yield mid + corner * Vector((math.cos(a), math.sin(a)))
+
+    def make(bm):
+        w, h = BUCKLE
+        # Round the bar: the back, the outer face, the front, the hole's side.
+        rings = [[bm.verts.new((x, p.x, p.y)) for p in outline(w - 2 * inset, h - 2 * inset, corner)]
+                 for x, inset, corner in ((-0.005, 0.0, 0.012), (0.003, 0.0, 0.012), (0.006, 0.003, 0.010),
+                                          (0.006, BUCKLE_BAR - 0.003, 0.005), (0.003, BUCKLE_BAR, 0.003), (-0.005, BUCKLE_BAR, 0.003))]
+        for a, b in zip(rings, rings[1:]):
+            for i in range(len(a)):
+                j = (i + 1) % len(a)
+                bm.faces.new((a[i], a[j], b[j], b[i]))
+        prong = bmesh.ops.create_cube(bm, size=1)["verts"]
+        bmesh.ops.transform(bm, verts=prong, matrix=Matrix.Translation((0.004, 0.003, 0)) @ Matrix.Diagonal((0.007, w - 0.010, 0.006, 1)))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+
+    return solid("buckle", "buckle", make, Matrix.Translation((front, 0, z)), smooth=False)
 
 
 # --- The pieces -------------------------------------------------------------------------------------
@@ -268,7 +291,7 @@ def trousers(body):
 
 def belt(body):
     """Over the shirt, at the trousers' waist."""
-    return join("belt", [band(body, 0.318, 0.350, BELT_OUT, "belt", "belt"), buckle(body, 0.334, 0.030)])
+    return join("belt", [band(body, 0.318, 0.350, BELT_OUT, "belt", "belt"), buckle(body, 0.334, 0.024)])
 
 
 def tool_belt(body):
