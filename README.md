@@ -532,6 +532,8 @@ follows the dwarf; changing it by hand turns follow off.
   No engine light: Mobile takes 8 per mesh, and a chunk is one mesh. The cut shader adds up to
   `cut_style::LAMPS` (40) of them itself, the level's torches after them, only on covered pixels in reach, and walks the level's blocks
   (`TerrierView.update_solid`, a texel a column) from the pixel to the lamp, so a wall stops the light.
+  A dwarf puts his lamp out where a torch in sight lights him (`TerrierView.torch_lit`,
+  `cut_style::TORCH_LIT`).
   Dwarves, stones and the caps keep the even light, to stay easy to read. On an RTX 4070 at 1280 x 720, GPU
   time 0.23 to 0.24 ms with 3 lamps and 0.36 with 40 in one room. Shots: `--lamps-only`
   (`shots/lamps.gd`, `83*.png`, in no other run).
@@ -2255,7 +2257,9 @@ Not in the sim yet. The two parts have different owners:
   going on both ways (never in a doorway), and not in a corner when the wall goes on past it. The torch is part of the
   block and saved with it, and goes when the wall is dug. The hover line says `smoothing a wall (…)`; over the
   wall, `smooth rock wall on this level, a torch on it`.
-  In 3D the shader dresses the sides (`view3d::SHARED` `dressed`): in rock two courses of blocks between a plinth and
+  In 3D a raw wall under a roof is sculpted as it was hacked (`mesher::add_rough`: `ROUGH_CELLS` by
+  `ROUGH_CELLS` leaning facets a block, standing out by up to `ROUGH_ROCK` or `ROUGH_EARTH`; its top stays in its
+  plane, where the caps end). Of a smooth one the shader dresses the sides (`view3d::SHARED` `dressed`): in rock two courses of blocks between a plinth and
   a frieze, in earth plaster between timber posts. A torch (`mesher::add_torch`) shines all around, as the hats'
   lamps do and with them (`TerrierView::set_lamps`, `cut_style::TORCH`; F9 puts both out). Shots: `--smooth-only`
   (`shots/smooth.gd`, `95*.png`, in no other run).

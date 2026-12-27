@@ -1159,7 +1159,8 @@ func set_lamplight(on: bool) -> void:
 			view.lamp(false, INF)
 
 
-## The lamps of the dwarves on the shown level light what is dug there, as its torches do
+## The lamps of the dwarves on the shown level light what is dug there, as its torches do, near which
+## they put them out
 ## (TerrierView.set_lamps), those
 ## nearest the view's middle first when there are more than it takes.
 func _shine(delta: float) -> void:
@@ -1169,7 +1170,8 @@ func _shine(delta: float) -> void:
 	for view in dwarves:
 		var on: bool = _level_cut() and absf(view.real_y - sim.view_level()) < 0.7 \
 			and sim.surface_level(view.position.x, view.position.z) > sim.view_level() + 1  # under cover
-		var at: Vector4 = view.lamp(on, delta)
+		view.torch_lit = on and world.torch_lit(view.position, view.torch_lit)
+		var at: Vector4 = view.lamp(on and not view.torch_lit, delta)
 		if at.w > 0.0:
 			var way: Vector3 = view.global_basis.z
 			lit.append([Vector2(at.x - rig.position.x, at.z - rig.position.z).length_squared(), at, Vector2(way.x, way.z).normalized()])

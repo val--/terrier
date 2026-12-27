@@ -239,6 +239,10 @@ pub fn build_chunk(world: &World, chunk: ChunkPos) -> MeshData {
                     {
                         continue;
                     }
+                    if is_rough(world, p, n) {
+                        add_rough(&mut mesh, world, p, n, u, v);
+                        continue;
+                    }
                     let first = mesh.ramps.len();
                     add_face(&mut mesh, world, p, block, n, u, v);
                     if block.is_smooth() && n[1] == 0 {
@@ -258,6 +262,122 @@ pub fn build_chunk(world: &World, chunk: ChunkPos) -> MeshData {
         }
     }
     mesh
+}
+
+/// A raw wall's side is cut in `ROUGH_CELLS` by `ROUGH_CELLS` facets, whose corners stand out of its plane
+/// by up to `ROUGH_ROCK` or `ROUGH_EARTH` (blocks).
+const ROUGH_CELLS: i32 = 3;
+const ROUGH_ROCK: f32 = 0.24;
+const ROUGH_EARTH: f32 = 0.18;
+
+/// Whether the side of `p` towards `n` is a raw wall underground, drawn as it was hacked (`add_rough`):
+/// nobody smoothed it, and before it is open air under a roof. Not behind a ladder, which stands closer to
+/// its wall than the facets do.
+fn is_rough(world: &World, p: Pos, n: [i32; 3]) -> bool {
+    let front = p.offset(n[0], n[1], n[2]);
+    n[1] == 0
+        && world.is_full(p)
+        && !world.is_smooth(p)
+        && world.in_bounds(front)
+        && world.is_air(front)
+        && (world.surface_level(front.x, front.z)).is_some_and(|top| top > front.y)
+}
+
+/// A share (0 to 1) drawn from a point of a wall: the same for the two blocks it is on the edge of.
+fn rough_share(key: [i32; 4], salt: u32) -> f32 {
+    let mut h = salt.wrapping_mul(0x9e37_79b1);
+    for k in key {
+        h = (h ^ k as u32).wrapping_mul(0x85eb_ca77);
+        h ^= h >> 15;
+    }
+    h = h.wrapping_mul(0xc2b2_ae3d);
+    ((h ^ (h >> 13)) & 0xffff) as f32 / 65535.0
+}
+
+/// The side of `p` towards `n`, a raw wall (`is_rough`): facets, each its own shade, that stand out more
+/// towards the foot. Its top stays in its plane, where the cut's caps end, and so do its ends where the
+/// wall does not go on raw in the same plane.
+fn add_rough(mesh: &mut MeshData, world: &World, p: Pos, n: [i32; 3], u: [i32; 3], v: [i32; 3]) {
+    let front = p.offset(n[0], n[1], n[2]);
+    let kind = world.get(p);
+    let most = if kind == BlockKind::Rock {
+        ROUGH_ROCK
+    } else {
+        ROUGH_EARTH
+    };
+    let along = if u[1] == 0 { u } else { v };
+    let goes_on = |way: i32| {
+        let next = p.offset(way * along[0], 0, way * along[2]);
+        is_rough(world, next, n)
+            && (world.get(next) == BlockKind::Rock) == (kind == BlockKind::Rock)
+    };
+    let (before, after) = (goes_on(-1), goes_on(1));
+    let floor = world.is_full(front.down());
+    let plane: [i32; 3] = std::array::from_fn(|i| [p.x, p.y, p.z][i] + n[i].max(0));
+    let free: [f32; 4] = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(du, dv)| {
+        let corner = std::array::from_fn(|i| plane[i] + du * u[i] + dv * v[i]);
+        ao(world, front, u, v, du, dv, corner) as f32
+    });
+    const N: i32 = ROUGH_CELLS;
+    let point = |i: i32, j: i32| -> ([f32; 3], f32) {
+        let (a, y) = if u[1] == 0 { (i, j) } else { (j, i) };
+        let key = [
+            n[0] + 2 * n[2],
+            plane[0] * n[0].abs() + plane[2] * n[2].abs(),
+            N * (p.x * along[0] + p.z * along[2]) + a,
+            N * p.y + y,
+        ];
+        let end = a == 0 || a == N;
+        let held = y == N || (y == 0 && !floor) || (a == 0 && !before) || (a == N && !after);
+        let height = y as f32 / N as f32;
+        let out = match held {
+            true => 0.0,
+            false => most * (0.15 + 0.85 * rough_share(key, 1)) * (1.0 - 0.45 * height),
+        };
+        let nudge = |salt| 0.5 * (rough_share(key, salt) - 0.5) / N as f32;
+        let slide = if end { 0.0 } else { nudge(2) };
+        let lift = if y == 0 || y == N { 0.0 } else { nudge(3) };
+        let (s, t) = (i as f32 / N as f32, j as f32 / N as f32);
+        let at = std::array::from_fn(|k| {
+            let base = plane[k] as f32 + s * u[k] as f32 + t * v[k] as f32;
+            let up = if k == 1 { lift } else { 0.0 };
+            base + out * n[k] as f32 + slide * along[k] as f32 + up
+        });
+        let low = free[0] + (free[1] - free[0]) * s;
+        let high = free[3] + (free[2] - free[3]) * s;
+        (at, low + (high - low) * t)
+    };
+    let color = wall_color(kind);
+    for j in 0..N {
+        for i in 0..N {
+            let corners =
+                [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(i, j)| point(i, j));
+            let key = [p.x * 4 + i, p.y * 4 + j, p.z, n[0] + 2 * n[2]];
+            let halves = match rough_share(key, 4) < 0.5 {
+                true => [[0, 1, 2], [0, 2, 3]],
+                false => [[1, 2, 3], [1, 3, 0]],
+            };
+            for (half, three) in halves.into_iter().enumerate() {
+                let at = three.map(|k| corners[k].0);
+                let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+                let (e, f) = (sub(at[1], at[0]), sub(at[2], at[0]));
+                let cross = [
+                    e[1] * f[2] - e[2] * f[1],
+                    e[2] * f[0] - e[0] * f[2],
+                    e[0] * f[1] - e[1] * f[0],
+                ];
+                let size = cross.iter().map(|c| c * c).sum::<f32>().sqrt();
+                let way = cross[0] * n[0] as f32 + cross[2] * n[2] as f32;
+                let normal = cross.map(|c| c * way.signum() / size);
+                let own = 0.80 + 0.3 * rough_share(key, 5 + half as u32);
+                let colors = three.map(|k| {
+                    let light = jitter(p) * SIDE_SHADE * own * ao_light(corners[k].1, AO_STRENGTH);
+                    [color[0] * light, color[1] * light, color[2] * light, 1.0]
+                });
+                push_polygon(mesh, &at, normal, &colors, p.y);
+            }
+        }
+    }
 }
 
 /// `MeshData::ramps` of a smooth wall's sides: the shader dresses them (`view3d::SHARED`'s `dressed`).
@@ -1401,7 +1521,66 @@ fn push_polygon(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
+
+    /// A raw wall under a roof stands out into its room in facets, never back into the block nor far;
+    /// its top stays in its plane, two blocks of it meet without a gap, and a smooth one is flat.
+    #[test]
+    fn a_raw_wall_underground_is_rough_and_whole() {
+        let mut world = World::new(Pos::new(8, 5, 8));
+        for y in 0..4 {
+            for z in 0..8 {
+                for x in 0..8 {
+                    world.set(Pos::new(x, y, z), BlockKind::Rock);
+                }
+            }
+        }
+        for z in 2..6 {
+            for x in 2..6 {
+                world.set(Pos::new(x, 1, z), BlockKind::Air);
+            }
+        }
+        // The vertices of the wall x = 1, whose sides are in the plane x = 2, by block along z.
+        let wall = |world: &World, z: i32| -> Vec<[f32; 3]> {
+            let mesh = build_chunk(world, World::chunk_of(Pos::new(1, 1, z)));
+            (mesh.positions.chunks(3).zip(mesh.normals.chunks(3)))
+                .filter(|(_, n)| n[0][0] > 0.4)
+                .flat_map(|(at, _)| at.to_vec())
+                .filter(|p| (2.0..2.3).contains(&p[0]) && (1.0..=2.0).contains(&p[1]))
+                .filter(|p| (z as f32..=z as f32 + 1.0).contains(&p[2]))
+                .collect()
+        };
+        let edge = |points: &[[f32; 3]], z: f32| -> BTreeSet<[u32; 3]> {
+            (points.iter().filter(|p| p[2] == z))
+                .map(|p| p.map(f32::to_bits))
+                .collect()
+        };
+        let (a, b) = (wall(&world, 3), wall(&world, 4));
+        assert!(a.iter().any(|p| p[0] > 2.05), "it stands out");
+        assert!(a.iter().filter(|p| p[1] == 2.0).all(|p| p[0] == 2.0));
+        assert_eq!(edge(&a, 4.0), edge(&b, 4.0), "no gap between two blocks");
+        assert_eq!(edge(&a, 4.0).len(), ROUGH_CELLS as usize + 1);
+        // Flat at the room's corner, where the next wall begins.
+        let corner = wall(&world, 2);
+        assert!(corner.iter().filter(|p| p[2] == 2.0).all(|p| p[0] == 2.0));
+        let smooth = terrier_sim::Block::smooth(BlockKind::Rock, None);
+        world.set_block(Pos::new(1, 1, 3), smooth);
+        assert!(!is_rough(&world, Pos::new(1, 1, 3), [1, 0, 0]));
+        assert!(
+            wall(&world, 4)
+                .iter()
+                .filter(|p| p[2] == 4.0)
+                .all(|p| p[0] == 2.0)
+        );
+        // Open to the sky, a cliff is the block it was.
+        let mut open = world.clone();
+        open.set(Pos::new(2, 2, 4), BlockKind::Air);
+        open.set(Pos::new(2, 3, 4), BlockKind::Air);
+        assert!(is_rough(&world, Pos::new(1, 1, 4), [1, 0, 0]));
+        assert!(!is_rough(&open, Pos::new(1, 1, 4), [1, 0, 0]));
+    }
 
     /// A smooth wall's sides are told to the shader, its top is not; its torch hangs in the cell on its
     /// side, on its level, the flame where the light is (`FLAME_AT`).
@@ -1496,7 +1675,9 @@ mod tests {
         assert!(wood_at(&m, RUNG_WOOD, 5).is_empty());
         // The cube under it, the two beside it (their faces into the shaft), and the ladder.
         let ladder = 2 * (LADDER_RUNGS as usize * 8 + 32) + 40;
-        assert_eq!(m.positions.len() - ladder, (6 + 5 + 5) * 4);
+        // One side of the cube under it is under the two beside it: a raw wall, in facets.
+        let rough = (ROUGH_CELLS * ROUGH_CELLS) as usize * 2 * 3;
+        assert_eq!(m.positions.len() - ladder, (6 + 5 + 5 - 1) * 4 + rough);
     }
 
     /// The level cut shows the ladder going up out of its level whole over the cut: the next
@@ -2061,9 +2242,14 @@ mod tests {
         // A two-block cliff at x = 3 with an overhang at (2, 2, 2) over the cell (2, 1, 2).
         let cliff = [Pos::new(3, 1, 2), Pos::new(3, 2, 2)];
         let overhang = Pos::new(2, 2, 2);
-        let w = floor_with(&[cliff[0], cliff[1], overhang]);
+        let mut w = floor_with(&[cliff[0], cliff[1], overhang]);
         // The cliff's face under the overhang: dark at the top (the overhang), darker at the
         // bottom (the floor and its diagonal).
+        // Smooth, its side is flat.
+        w.set_block(
+            Pos::new(3, 1, 2),
+            terrier_sim::Block::smooth(BlockKind::Rock, None),
+        );
         assert_face_ao(
             &w,
             cliff[0],

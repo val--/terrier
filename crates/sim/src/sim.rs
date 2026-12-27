@@ -41,7 +41,7 @@ use pace::Errand;
 pub use save::{LoadError, SAVE_FORMAT};
 use stops::{Room, Stops};
 pub use tasks::{
-    DigError, LADDER_WALLS, OrderKind, Priority, TORCH_STEPS, Task, dig_spots, is_wall,
+    DigError, LADDER_WALLS, OrderKind, Priority, TORCH_STEPS, Task, dig_spots, in_sight, is_wall,
     ladder_steps, ladder_stop_reason, ladder_wall_for, order_spots,
 };
 use tasks::{block_after, check_blocks, order_blocks, torch_side};

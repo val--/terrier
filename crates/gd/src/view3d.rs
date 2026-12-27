@@ -35,7 +35,7 @@ use godot::classes::{
 use godot::prelude::*;
 use terrier_sim::sim::world_after;
 use terrier_sim::world::CHUNK_SIZE;
-use terrier_sim::{ChunkPos, Dir, Known, OrderKind, Pos, Sim, World};
+use terrier_sim::{ChunkPos, Dir, Known, OrderKind, Pos, Sim, World, in_sight};
 
 use crate::bridge::TerrierSim;
 use crate::cut_style;
@@ -264,7 +264,7 @@ void fragment() {
 	float keep = 1.0;
 	float depth = clamp(level - world_pos.y, 0.0, 3.0);
 	// Upright, the side of a block shows from the column before it; else its own.
-	ivec2 column = ivec2(floor(world_pos.xz + (abs(face.y) < 0.01 ? face.xz * 0.01 : vec2(0.0))));
+	ivec2 column = ivec2(floor(world_pos.xz + (abs(face.y) < 0.9 && UV.y < 0.5 ? face.xz * 0.01 : vec2(0.0))));
 	bool open = false;
 	bool covered = false;
 	if (all(greaterThanEqual(column, ivec2(0))) && all(lessThan(column, textureSize(roofs, 0)))) {
@@ -418,13 +418,14 @@ vec3 matter(vec3 p, vec3 width, bool rock, inout vec3 normal) {
 	if (much <= 0.0) {
 		return vec3(1.0);
 	}
-	bool wall = abs(normal.y) < 0.5;
-	bool along_x = abs(normal.x) < 0.5;
+	bool wall = abs(normal.y) < 0.65;
+	bool along_x = !wall || abs(normal.z) > abs(normal.x);  // a raw wall's facets lean (`mesher::add_rough`)
+	vec3 across = wall ? (along_x ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)) : vec3(0.0, 1.0, 0.0);
 	vec3 u = wall && !along_x ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
 	vec3 v = wall ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
 	vec2 at = vec2(dot(p, u), dot(p, v));
 	// Each plane has its own stones, no two walls alike.
-	int side = int(floor(dot(p, abs(normal)) + 0.5)) * 2 + (along_x ? 1 : 0);
+	int side = int(floor(dot(p, across) + 0.5)) * 2 + (along_x ? 1 : 0);
 	float strength = wall ? 1.0 : 0.4;
 	float wave = drift(at * vec2(0.9, 0.5) + float(side) * 3.7) - 0.5;
 	vec3 gain = vec3(1.0);
@@ -939,6 +940,24 @@ impl TerrierView {
             (self.cut_material).set_shader_parameter("beams", &pointing.to_variant());
         }
         (self.cut_material).set_shader_parameter("lamp_count", &(count as i32).to_variant());
+    }
+
+    /// Whether a torch of the shown level lights the cell `at` is in (`cut_style::TORCH_LIT`): a dwarf
+    /// needs no lamp there. `already`: it was so for him just before.
+    #[func]
+    fn torch_lit(&self, at: Vector3, already: bool) -> bool {
+        let Some((_, level)) = self.solid_of else {
+            return false;
+        };
+        let reach = cut_style::TORCH_LIT[usize::from(already)];
+        let cell = |x: f32, z: f32| Pos::new(x.floor() as i32, level, z.floor() as i32);
+        let bridge = self.sim.bind();
+        let world = bridge.sim().world();
+        self.torches.iter().any(|&(p, side)| {
+            let front = side.step(p, 0);
+            let (dx, dz) = (front.x as f32 + 0.5 - at.x, front.z as f32 + 0.5 - at.z);
+            dx * dx + dz * dz < reach * reach && in_sight(world, cell(at.x, at.z), front)
+        })
     }
 
     /// How many torches hang on the shown level, for the shots.

@@ -1451,7 +1451,7 @@ pub(super) fn torch_side(world: &World, target: Pos, from: Pos) -> Option<Dir> {
 }
 
 /// Whether no cube stands between two cells of a level, going from middle to middle.
-fn in_sight(world: &World, from: Pos, to: Pos) -> bool {
+pub fn in_sight(world: &World, from: Pos, to: Pos) -> bool {
     let (dx, dz) = (to.x - from.x, to.z - from.z);
     let steps = 8 * dx.abs().max(dz.abs());
     // The cell `k` steps on, a middle being half a cell in: in halves of a step.

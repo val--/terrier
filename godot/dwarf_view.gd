@@ -129,6 +129,8 @@ var body: Node3D
 var clip_lag := 0.0
 
 var _lamp := 0.0
+## A torch lights where he is (TerrierView.torch_lit): his lamp is out.
+var torch_lit := false
 var _glow: Sprite3D
 ## His model and clothes; null for the placeholder.
 var _rig: DwarfRig

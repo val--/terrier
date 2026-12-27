@@ -120,6 +120,9 @@ pub const LAMP_REACH: f32 = 5.5;
 pub const LAMP_BEHIND: f32 = 0.35;
 /// A torch's strength, a hat's lamp's being 1: it shines all around (`TerrierView::set_lamps`).
 pub const TORCH: f32 = 0.85;
+/// How near a torch in sight a dwarf puts his lamp out, and how far from it he lights it again (blocks):
+/// apart, or it would blink at the edge.
+pub const TORCH_LIT: [f32; 2] = [4.5, 5.2];
 /// The most lamps and torches that shine at once (`view3d::CUT_SHADER`'s arrays).
 pub const LAMPS: usize = 40;
 

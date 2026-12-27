@@ -1,8 +1,9 @@
 extends "res://shots/lamps.gd"
 ## Shots 95 (`--smooth-only`, in no other run): the fort of fort.gd dug on the seed-42 world, its walls raw
-## (95a), then smoothed by one drag of the smooth tool over all of it: the dwarves at it (95b), the whole
+## (95a, close up 95a1, 95a2), then smoothed by one drag of the smooth tool over all of it: the dwarves at it (95b), the whole
 ## fort done (95c), the hall and the dirt room close up (95d, 95e), their walls low (95f), their backs seen (95g) and
-## the map (95h). Fails unless every wall of the rooms got smooth and torches light them, none before.
+## the map (95h). Fails unless every wall of the rooms got smooth and torches light them, none before, and unless the
+## hat of each dwarf a torch lights is dark.
 
 const AREA := Rect2i(15, 18, 18, 18)
 const ROOMS := [["hall", Vector2(27.5, 26.5), 8.0], ["dirt_room", Vector2(19.0, 27.0), 7.0]]
@@ -17,6 +18,8 @@ func run() -> bool:
 		return kit.fail("smooth shots: the hall is not dug")
 	main.set_lamplight(true)
 	await _film(VIEWS[0], "95a_raw")
+	for v in ROOMS.size():
+		await _film(ROOMS[v], "95a%d_raw_%s" % [v + 1, ROOMS[v][0]])
 	if main.world.torch_count() > 0:
 		return kit.fail("smooth shots: torches on raw walls")
 	main.set_tool(main.tool_index("smooth"))
@@ -40,6 +43,10 @@ func run() -> bool:
 	var again: Dictionary = main.sim.check_area(from, to)
 	var torches: int = main.world.torch_count()
 	print("smooth ordered=%d torches=%d again=%s" % [ordered, torches, again.text])
+	var beside: Array = main.dwarves.filter(func(d): return d.torch_lit)
+	print("smooth by_a_torch=%d of %d" % [beside.size(), main.dwarves.size()])
+	if beside.is_empty() or beside.any(func(d): return d._lamp > 0.0):
+		return kit.fail("smooth shots: %d dwarves by a torch, a lamp lit among them" % beside.size())
 	for v in ROOMS.size():
 		await _film(ROOMS[v], "95%s_%s" % ["de"[v], ROOMS[v][0]])
 	main.world.set_low_walls(true)
