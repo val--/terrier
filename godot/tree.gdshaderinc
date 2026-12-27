@@ -20,6 +20,8 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 uniform vec3 albedo : source_color = vec3(1.0);
 instance uniform float cut_y = 1e9;
 instance uniform float thin = 0.0;
+// The crown's own shade of its model's green (props.gd TINT_LIGHT, TINT_WARM).
+instance uniform vec3 tint = vec3(1.0);
 // The shown level (its floor's height); far below every tree without the level cut.
 uniform float level = -1e9;
 // The depth fade's factors one, two and three levels under the floor (linear).
@@ -60,6 +62,7 @@ void fragment() {
 			: mix(fade2, fade3, d - 2.0);
 	// With the level cut on, a little greyer, as its floors are; above the cut a little darker.
 	bool cut = level > -1e8;
-	ALBEDO = (cut ? greyed(albedo, 0.8, world_y > cut_y ? 0.95 : 1.05) : albedo) * fade;
+	vec3 own = albedo * tint;
+	ALBEDO = (cut ? greyed(own, 0.8, world_y > cut_y ? 0.95 : 1.05) : own) * fade;
 	ROUGHNESS = 0.85;
 }

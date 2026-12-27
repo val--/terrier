@@ -15,10 +15,16 @@ const FELL_SINK := 0.15
 ## A felled tree lies at least this far over (radians from upright): a crown that would prop it
 ## higher (a conifer's wide lowest tier holds it at about 60 degrees) gives and sinks deeper.
 const FELL_LIE := PI * 76.0 / 180.0
-## The trees' models (tools/blender/build_tree.py) by look (`variant` % 2: a round crown of leaves,
-## a conifer): their meshes "trunk" and "crown", their foot at the origin, scaled to each tree's
+## The trees' models (tools/blender/build_tree.py, and make_trees.py from tree_c on) by look (`variant` %
+## their number), a leafy one and a conifer in turn, so an even `variant` is always leafy: a round tree, a
+## conifer of three tiers, an oak, a slim spruce, a birch, a pine. Their meshes "trunk" and "crown", their foot at the origin, scaled to each tree's
 ## height.
-const MODELS := ["res://models/tree_a.glb", "res://models/tree_b.glb"]
+const MODELS := ["res://models/tree_a.glb", "res://models/tree_b.glb", "res://models/tree_c.glb",
+	"res://models/tree_e.glb", "res://models/tree_d.glb", "res://models/tree_f.glb"]
+## No two crowns quite the same green (tree.gdshader `tint`): up to this much lighter or darker, and
+## yellower or bluer.
+const TINT_LIGHT := 0.09
+const TINT_WARM := 0.08
 
 ## The boulders' models by look (`variant` % 2: squat, or a leaning rock with small ones at its
 ## foot) and the dug stones' four shapes (tools/blender/build_rocks.py): flat facets in three greys
@@ -116,7 +122,7 @@ static func falling(prop: Node3D) -> void:
 ## The trunk and crown of the model of `variant`'s look (MODELS), loaded once; each surface's
 ## colour (its glTF material's) on a tree material.
 static func _model(variant: int) -> Array[Mesh]:
-	var look := variant % 2
+	var look := variant % MODELS.size()
 	if not _models.has(look):
 		var meshes: Array[Mesh] = []
 		var scene: Node = load(MODELS[look]).instantiate()
@@ -161,8 +167,8 @@ static func _model_crown(variant: int, height: int) -> AABB:
 
 ## A tree `height` levels (metres) tall, its foot at the origin: a trunk 0.26 to 0.3 m across at
 ## its foot, narrowing up, under a crown that fills about the 3x3 cells around it on its top two
-## levels (World::crown), from about half its height up. Its look (MODELS: even `variant` a round
-## crown of leaves, odd a conifer) and turn come from `variant`. Its trunk is its first child, its
+## levels (World::crown), from about half its height up. Its look (MODELS), its crown's
+## shade of green and its turn come from `variant`. Its trunk is its first child, its
 ## crown the other.
 static func tree(variant: int, height: int) -> Node3D:
 	var root := Node3D.new()
@@ -174,6 +180,10 @@ static func tree(variant: int, height: int) -> Node3D:
 		# On the parts (a fall scales the root); the trunk no wider than the model's 0.3 m foot.
 		var across := s if mesh == meshes[1] else minf(s, 1.0)
 		part.scale = Vector3(across, s, across)
+		if mesh == meshes[1]:
+			var light := 1.0 + TINT_LIGHT * (variant / 64 % 17 / 8.0 - 1.0)
+			var warm := TINT_WARM * (variant / 1024 % 17 / 8.0 - 1.0)
+			part.set_instance_shader_parameter("tint", Vector3(light * (1.0 + warm), light, light * (1.0 - warm)))
 		root.add_child(part)
 	root.rotation.y = fmod(variant * 1.3, TAU)
 	return root

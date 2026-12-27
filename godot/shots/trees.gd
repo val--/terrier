@@ -16,11 +16,11 @@ extends RefCounted
 ## hidden a level under LEVEL, and from LEVEL up show, each greyed above the level's cut height
 ## unless its top is on the level or under it (not greyed). The dwarf's walk to the tree he fells, followed (49f,
 ## a sheet; his cells beside a trunk printed), then chopping, time stopped, seen whole (49g) and
-## from behind the tree (49h: his see-through silhouette). Last a tree of each look and height (round and
-## conifer, 3 and 4 m: the nearest to the square that can fall, not to fell) felled in view, no
+## from behind the tree (49h: his see-through silhouette). Last a tree of each look (Props.MODELS) and height
+## (3 and 4 m, where there is one: the nearest to the square that can fall, not to fell) felled in view, no
 ## dwarf by (main.gd _fell_prop: towards +z or an open side across), seen side on, the level cut
 ## off and the other trees hidden, a row of frames each across its fall and rest (FALL_AT; 49j,
-## its rest angles printed); fails unless each tilts and is gone after.
+## its rest angles printed); fails unless each look is there, tilts and is gone after.
 
 const ShotKit := preload("res://shots/kit.gd")
 const FAST := 4.0
@@ -153,19 +153,23 @@ func _fall_sheet(near: Vector2) -> bool:
 	var yaw: float = main.rig._yaw
 	var rows: Array = []
 	var ordered: Array = main.sim.order_marks().map(func(m): return m.block)  # the dwarf fells those
-	for look in [[0, 3], [0, 4], [1, 3], [1, 4]]:
+	var looks: int = Props.MODELS.size()
+	var fell := {}
+	for n in looks * 2:
+		var look := [n / 2, 3 + n % 2]
 		var at := Vector3i.ZERO
 		var side := Vector3i.ZERO
 		for cell: Vector3i in main._tree_props:
 			var p: Node3D = main._tree_props[cell]
 			var s: Vector3i = main.sim.tree_fall(cell, look[1], Vector3.BACK)
-			if p.get_meta("variant") % 2 == look[0] and p.get_meta("height") == look[1] \
+			if p.get_meta("variant") % looks == look[0] and p.get_meta("height") == look[1] \
 					and s != Vector3i.ZERO and not ordered.has(cell) and (side == Vector3i.ZERO
 					or near.distance_to(Vector2(cell.x, cell.z)) < near.distance_to(Vector2(at.x, at.z))):
 				at = cell
 				side = s
 		if side == Vector3i.ZERO:
-			return kit.fail("tree shots: no %s tree %d m tall that can fall" % [["round", "conifer"][look[0]], look[1]])
+			continue
+		fell[look[0]] = true
 		var prop: Node3D = main._tree_props[at]
 		# Side on: the view's right along the fall.
 		for k in 4:
@@ -180,7 +184,7 @@ func _fall_sheet(near: Vector2) -> bool:
 		main._fell_prop(at, {})
 		if Vector3(prop.get_meta("fall", Vector3.ZERO)).length() < 0.5:
 			return kit.fail("tree shots: the tree at %s does not tip over" % at)
-		print("trees_fall %s at=%s height=%d side=%s rest=%.0f deg" % [["round", "conifer"][look[0]],
+		print("trees_fall %s at=%s height=%d side=%s rest=%.0f deg" % [Props.MODELS[look[0]].get_file(),
 			at, look[1], side, rad_to_deg(Props.rest_angle(prop.get_meta("variant"), look[1]))])
 		Engine.time_scale = 0.25
 		while frames.size() < FALL_AT.size():
@@ -195,6 +199,8 @@ func _fall_sheet(near: Vector2) -> bool:
 		if is_instance_valid(prop) or main._tree_props.has(at):
 			return kit.fail("tree shots: the tree at %s still stands after its fall" % at)
 		rows.append(frames)
+	if fell.size() < looks:
+		return kit.fail("tree shots: only the looks %s have a tree that can fall" % [fell.keys()])
 	main.rig._set_yaw(yaw)
 	main._apply_cut()
 	var sheet := Image.create_empty(FALL_AT.size() * (FALL_CROP.x + 4) + 4, rows.size() * (FALL_CROP.y + 4) + 4,
