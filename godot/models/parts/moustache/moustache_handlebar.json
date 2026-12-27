@@ -6,12 +6,11 @@
   "bases": [
     "male_v3"
   ],
-  "mask": "moustache_handlebar_mask.png",
   "colours": [
     {
       "id": "hair",
       "label": "Moustache",
-      "channel": "r",
+      "material": "moustache",
       "shared": "beard"
     }
   ]

@@ -1332,7 +1332,7 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   `SkeletonModifier3D` before foot placement (two-bone reaches, no clips):
   the speaker of a chat moves his hands, the listener nods, they take turns; tired (energy under
   `dwarf_view.gd` `TIRED`) he stoops, rubs an eye and yawns; he chews. With nothing to do
-  he shifts his weight from leg to leg, feet still, puts a hand on his hip or belly, strokes his beard or
+  he shifts his weight from leg to leg, feet still, puts a hand on his hip or his thumbs in his belt, strokes his beard or
   stretches, and looks about: the eyes first, then the head, the shoulders a little (`gaze`). He
   watches a dwarf who walks by before him (`dwarf_view.gd` `_watch`, 5 m) and the one he chats with. A full hand does
   not move. Each gesture says how the hand is held (`HANDS`: where fingers and palm look, how far they curl).
@@ -1814,9 +1814,11 @@ colour (beards and moustache by `beard`, which follows it).
     hair above it (its shaved sides hug the skull: a hat's shell came down through them).
   - `beard/beard_short`, `beard_braided`, `beard_forked`, `moustache/moustache_handlebar`:
     skinned to follow the face (`Jaw` and the mouth corners, "Face rig"); the mouth is left open. The three beards' rim and inside are seated on the face
-    as beard B's are (their gaps were up to 17 to 30 mm). The moustache is scaled to two thirds (its width to
-    0.54): the fit fails if its tips reach past the head's widest at their height or show past
-    the head from behind (straight back and up to 10° off).
+    as beard B's are (their gaps were up to 17 to 30 mm). The moustache of the sheet was two torn halves
+    with bare skin between them: `tools/blender/make_moustache.py` models it instead (two lobes that meet under
+    the nose, no texture, material `moustache`) into the same GLB. Run it after `fit_identity.py -- --finish`,
+    which writes the torn one, its texture and its mask back (delete those two, and give the sidecar's
+    colour `"material": "moustache"` again).
   - Every piece is an open shell (double-sided) with a mask, `r` on the whole piece.
   - Checks: each hair piece against each beard and the moustache, beards and moustache against
     hard hat B, and every clip (only pieces going into the body: the body under an open shell is

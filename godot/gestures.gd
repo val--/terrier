@@ -16,14 +16,15 @@ enum Mood { NONE, SPEAK, LISTEN, TIRED, EAT, REST }
 ## Z to his right, model units (he is 0.95 tall), from the middle of the chest (CHEST).
 const REST_HAND := Vector3(0.20, -0.13, 0.11)
 const POSES := {
-	"open": Vector3(0.24, 0.02, 0.23), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.32, 0.08, 0.10),
-	"raise": Vector3(0.17, 0.20, 0.27), "belly": Vector3(0.215, -0.13, 0.075), "hip": Vector3(-0.005, -0.145, 0.235),
+	"open": Vector3(0.225, 0.01, 0.275), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.32, 0.08, 0.10),
+	"raise": Vector3(0.17, 0.20, 0.27), "belt": Vector3(0.165, -0.17, 0.205), "hip": Vector3(-0.005, -0.145, 0.235),
 	"eye": Vector3(0.215, 0.188, 0.156), "yawn": Vector3(0.285, 0.074, 0.052),
 	"shield": Vector3(0.30, 0.17, 0.10), "wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.205, 0.035, 0.153), "stretch": Vector3(0.0, 0.24, 0.36),
 	"hug": Vector3(0.165, -0.100, 0.145), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
 }
 ## "beard" is the side of his jaw: his arms are short, and one that reaches his chin lies right across his
 ## chest, its forearm folded back over it: it looked like two arms crossed.
+## Nor do his hands meet on his belly: his arms sank into his waistcoat; "belt" is a thumb in it, each on its side.
 ## These go with his head, not his chest: they touch his face.
 const ON_HEAD := ["eye", "yawn", "beard"]
 ## What he carries: held in both arms against his belly, or on his right shoulder (`on_shoulder`; a log
@@ -46,7 +47,7 @@ const LIFT := 0.22
 const ITEM_BONES := {"stone": "Carry_Stone", "ration": "Carry_Stone", "log": "Carry_Log"}
 ## Which way his (right) elbow goes: out, down and back; wider where his arm would sink into his chest.
 const ELBOW := Vector3(-0.3, -0.8, 0.75)
-const ELBOWS := {"shield": Vector3(0.3, -0.7, 1.0), "eye": Vector3(0.1, -0.5, 1.0), "belly": Vector3(-0.1, -0.35, 1.0), "beard": Vector3(-0.3, -1.0, 1.3),
+const ELBOWS := {"open": Vector3(-0.4, -0.5, 1.1), "shield": Vector3(0.3, -0.7, 1.0), "eye": Vector3(0.1, -0.5, 1.0), "belt": Vector3(-0.5, -0.2, 1.1), "beard": Vector3(-0.3, -1.0, 1.3),
 	"shoulder": Vector3(0.45, -0.8, 0.5), "hug": Vector3(-0.5, -0.6, 0.85)}
 ## How the (right) hand is held there: where its fingers point, where its palm looks, and how far its fingers
 ## and its index curl (0 flat, 1 a fist).
@@ -55,7 +56,7 @@ const HANDS := {
 	"wide": [Vector3(0.6, 0.2, 0.8), Vector3(0.2, 0.95, -0.2), 0.2, 0.15],
 	"point": [Vector3(1.0, 0.1, 0.0), Vector3(0.0, -0.5, -0.85), 0.9, 0.05],
 	"raise": [Vector3(0.35, 1.0, 0.1), Vector3(1.0, -0.3, -0.35), 0.2, 0.1],
-	"belly": [Vector3(0.3, -0.15, -1.0), Vector3(-1.0, 0.0, -0.3), 0.3, 0.3],
+	"belt": [Vector3(0.7, -0.6, -0.45), Vector3(-0.6, 0.0, -0.8), 0.5, 0.5],
 	"hip": [Vector3(0.75, -0.6, -0.25), Vector3(-0.2, -0.2, -1.0), 0.45, 0.4],
 	"beard": [Vector3(0.25, 0.9, -0.35), Vector3(-0.5, 0.1, -0.85), 0.45, 0.35],
 	"eye": [Vector3(0.1, 0.25, -1.0), Vector3(-0.9, 0.0, -0.1), 0.85, 0.75],
@@ -72,8 +73,6 @@ const CURL := 75.0
 const CURL_THUMB := 28.0
 ## A fist on his way: how far the thumb's root turns before the palm, and its two other joints over the fingers.
 const FIST_THUMB := [38.0, 42.0]
-## One hand rests on the other: the left goes this much ahead and down of its mirrored point.
-const OVER := {"belly": Vector3(0.028, -0.012, 0.0)}
 ## How far his fingers close (0 flat, 1 a fist) walking, and running.
 const STRIDE_CURL := [0.5, 0.95]
 ## Approach rate, per second, once he stops: his hands are for what he does next, the pickaxe say.
@@ -82,10 +81,10 @@ const STOP_EASE := 18.0
 const WORDS := [["open", "open"], ["point", "hip"], ["wide", "wide"], ["raise", ""], ["open", ""], ["", "raise"],
 	["hip", "point"], ["raise", "open"]]
 ## How a listener stands.
-const HEARD := [["belly", "belly"], ["hip", "hip"], ["", "hip"], ["", ""]]
+const HEARD := [["belt", "belt"], ["hip", "hip"], ["", "hip"], ["", ""]]
 ## What he does with nothing to do: [right, left], and the seconds it lasts, at least and at most.
 const IDLES := [[["", ""], 4.0, 9.0], [["", ""], 4.0, 9.0], [["hip", "hip"], 4.0, 9.0], [["", "hip"], 4.0, 8.0],
-	[["hip", ""], 4.0, 8.0], [["belly", "belly"], 4.0, 9.0], [["beard", ""], 3.0, 5.0], [["stretch", "stretch"], 1.6, 2.2]]
+	[["hip", ""], 4.0, 8.0], [["belt", "belt"], 4.0, 9.0], [["beard", ""], 3.0, 5.0], [["stretch", "stretch"], 1.6, 2.2]]
 ## His weight on one leg: how far his hips go over it (model units) and down, how much they tilt, the free
 ## side lower, and how much the chest leans back over them (degrees). Kept STANCE_LASTS seconds.
 const STANCE_SHIFT := 0.034
@@ -370,8 +369,6 @@ func advance(delta: float) -> void:
 		elif name == "eye":  # rubs it
 			to += Vector3(0.0, 0.006 * sin(_t * 9.0), 0.008 * cos(_t * 9.0))
 		_elbow[i] = _elbow[i].lerp(ELBOWS.get(name, ELBOW), 1.0 - exp(-HAND_EASE * delta))
-		if i == 1:
-			to += OVER.get(name, Vector3.ZERO)
 		var hand: Array = HANDS[name]
 		var way := Basis(_frame(hand[0], (hand[0] as Vector3).cross(hand[1]))).get_rotation_quaternion()
 		# A hand that comes from hanging takes its way at once: `_hold` eases it in.
