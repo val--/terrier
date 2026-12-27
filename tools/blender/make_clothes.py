@@ -439,7 +439,7 @@ def shirt_cuffs(body):
 
 
 def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, seams=(),
-               shown=None, pressed=None):
+               line=None, shown=None, pressed=None):
     bm = body.skin(("head", "torso", "upper_arms", "forearms", "hips", "thighs"), [
         ((0, 0, hem), (0, 0, -1)), ((0, 0, 0.672), (0, 0, 1))]
         + ([] if wrist > 0.3 else [((0, wrist, 0), (0, 1, 0)), ((0, -wrist, 0), (0, -1, 0))]))
@@ -457,6 +457,8 @@ def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, sea
         press(body, bm, pressed)
     for point, normal in seams:  # where the paint changes
         bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=point, plane_no=normal)
+    if line:
+        split_where(bm, line)
     if shown:
         cut_where(bm, shown)
     return finish_mesh(name, bm, paint or (lambda c: mat))
@@ -567,8 +569,8 @@ def before_shoulder(p):
     return smoothstep(-0.13, -0.03, p.x) * smoothstep(0.43, 0.52, p.z)
 
 
-def cut_where(bm, field):
-    """Cuts away what has `field(point)` under 0, along a clean edge."""
+def split_where(bm, field):
+    """Cuts the faces along `field(point)` = 0; each vertex's value."""
     at = {v: field(v.co) for v in bm.verts}
     for v, d in at.items():
         if abs(d) < 1e-4:
@@ -579,6 +581,12 @@ def cut_where(bm, field):
             _, new = bmesh.utils.edge_split(e, a, at[a] / (at[a] - at[b]))
             at[new] = 0.0
     bmesh.ops.connect_verts(bm, verts=[v for v, d in at.items() if d == 0.0])
+    return at
+
+
+def cut_where(bm, field):
+    """Cuts away what has `field(point)` under 0, along a clean edge."""
+    at = split_where(bm, field)
     bmesh.ops.delete(bm, geom=[f for f in bm.faces if min(at[v] for v in f.verts) < 0], context="FACES")
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
 
@@ -681,12 +689,17 @@ def torus(name, mat, centre, rx, ry, thick, dip=0.0, lumps=0.0):
     return finish_mesh(name, bm, lambda c: mat, 0.0)
 
 
+NECK_RIB = 0.044  # down to this far under the neck's line, the jumper is ribbed
+
+
 def jumper(body):
     """A thick knit, ribbed at the hem, the cuffs and the rolled neck."""
-    knit = shirt_mesh(body, 0.015, "knit", 0.292, "jumper", wrist=0.345, passes=14,
+    # The neck's rib is the knit's own: a ring laid there sank in it and showed in shreds.
+    neck = lambda p: NECK_RIB - below_neck(p)
+    return shirt_mesh(body, 0.015, "knit", 0.292, "jumper", wrist=0.345, passes=14, line=neck,
                       seams=(((0, 0, 0.325), (0, 0, 1)), on_forearm(0.318), on_forearm(0.318, -1)),
-                      paint=lambda c: "rib" if c.z < 0.325 and abs(c.y) < 0.2 or sleeve_left(c, 0.318) < 0 else "knit")
-    return join("jumper", [knit, torus("neck", "rib", (-0.070, 0, 0.662), 0.118, 0.130, 0.026, dip=0.040)])
+                      paint=lambda c: "rib" if c.z < 0.325 and abs(c.y) < 0.2 or sleeve_left(c, 0.318) < 0
+                      or neck(c) > 0 else "knit")
 
 
 def coat(body):
@@ -736,23 +749,49 @@ def cap(body):
         v.co.z += 0.075 * t * t
         v.co.x -= 0.035 * t * t
     wool = finish_mesh("cap", bm, lambda c: "wool", 0.005)
-    rim = finish_mesh("rim", ring(body, 0.850, 0.886, HAIR_ROOM + 0.008), lambda c: "rim", 0.008)
+    rim = hoop("rim", "rim", wool, 0.847, 0.886, 0.012)
     tip = max((v.co for v in wool.data.vertices), key=lambda c: c.z).copy()
     ball = solid("pompom", "rim", lambda bm: bmesh.ops.create_icosphere(bm, subdivisions=2, radius=0.03),
                  Matrix.Translation(tip + Vector((0, 0, 0.012))))
     return join("knit_cap", [wool, rim, ball])
 
 
-def ring(body, low, high, out):
-    bm = body.skin(("head",), [((0, 0, low), (0, 0, -1)), ((0, 0, high), (0, 0, 1))])
-    largest(bm)
-    garment(body, bm, out, passes=6)
-    return bm
+def hoop(name, mat, shell, low, high, out, sides=72):
+    """An even, rounded band round the hat `shell` from `low` to `high`: cut from the skin, its edge broke
+    into steps over the brow."""
+    tree = BVHTree.FromPolygons([v.co for v in shell.data.vertices], [p.vertices[:] for p in shell.data.polygons])
+    dirs = [Vector((math.cos(math.tau * i / sides), math.sin(math.tau * i / sides), 0)) for i in range(sides)]
+    levels = np.linspace(low + 0.004, high, 5)
+    far = np.zeros((len(levels), sides))
+    for k, z in enumerate(levels):
+        for i, d in enumerate(dirs):
+            hit = tree.ray_cast(Vector((AXIS.x, 0, z)) + d * 0.4, -d)[3]
+            # Under the hat's own edge the ray goes through to its far side.
+            far[k, i] = 0.4 - hit if hit and hit < 0.35 else np.nan
+    far = np.where(np.isnan(far), np.nanmax(far, 0), far)
+    for _ in range(4):
+        far = (np.roll(far, 1, 1) + 2 * far + np.roll(far, -1, 1)) / 4
+    bm = bmesh.new()
+    rows = []
+    # Its section, from inside at the foot round to inside at the top: (share of the height, how far out).
+    for t, o in ((0.12, -0.008), (0.0, -0.002), (0.0, 0.4 * out), (0.14, 0.9 * out), (0.5, out), (0.86, 0.9 * out),
+                 (1.0, 0.4 * out), (1.0, -0.002), (0.88, -0.008)):
+        z = low + (high - low) * t
+        r = [np.interp(z, levels, far[:, i]) + o for i in range(sides)]
+        rows.append([bm.verts.new(Vector((AXIS.x, 0, z)) + d * q) for d, q in zip(dirs, r)])
+    for a, b in zip(rows, rows[1:]):
+        for i in range(sides):
+            bm.faces.new((a[i], a[(i + 1) % sides], b[(i + 1) % sides], b[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.normal_update()
+    if sum(f.normal.dot(f.calc_center_median() - Vector((AXIS.x, 0, (low + high) / 2))) for f in bm.faces) < 0:
+        bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
+    return finish_mesh(name, bm, lambda c: mat, 0.0)
 
 
 def horned(body):
     shell = finish_mesh("shell", skull(body, 0.854, HAIR_ROOM), lambda c: "iron", 0.005)
-    parts = [shell, finish_mesh("band", ring(body, 0.851, 0.876, HAIR_ROOM + 0.006), lambda c: "band", 0.006)]
+    parts = [shell, hoop("band", "band", shell, 0.849, 0.876, 0.008)]
     # A ridge over the top, front to back.
     crest = bmesh.new()
     prev = None

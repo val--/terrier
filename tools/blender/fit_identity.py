@@ -541,20 +541,51 @@ def back_cap(me, grey):
     return {p.index for p in me.polygons if p.center.x < BACK_X and p.center.z > floor}
 
 
-# The crop's lock before the ear hung on into it, and came out through its bowl.
-EAR_STRAND = lambda c: c.x > -0.055 and c.z < 0.818 and abs(c.y) > 0.115
+# What hung on into an ear: the crop's lock before it came out through its bowl.
+IN_EAR = {
+    "hair_crop": lambda c: c.x > (-0.055 if c.z > 0.805 else -0.064) and c.z < 0.818 and abs(c.y) > 0.115,
+}
+# Where an ear's edge came through the hair laid over it: about where, how far round, how far out it goes.
+OVER_EAR = {"hair_long": (Vector((-0.058, 0.168, 0.804)), 0.040, 0.010)}
 
 
-def ear_strand(obj):
-    """Cuts EAR_STRAND off, once the piece is fitted."""
+def over_ear(obj, at, reach, out):
+    """Swells the hair over an ear, outward, by degrees."""
+    for v in obj.data.vertices:
+        near = 1.0 - (v.co - at).length / reach
+        if near > 0:
+            v.co.y += out * min(1.6 * near, 1.0) * (1 if at.y > 0 else -1)
+    obj.data.update()
+
+
+def mirror_left(obj):
+    """The long hair's right side was torn open over the ear, dark scraps in it: his left one, mirrored."""
     bm = bmesh.new()
     bm.from_mesh(obj.data)
-    off = [f for f in bm.faces if EAR_STRAND(f.calc_center_median())]
+    geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
+    bmesh.ops.bisect_plane(bm, geom=geom, dist=1e-6, plane_co=(0, 0, 0), plane_no=(0, -1, 0), clear_outer=True)
+    twin = bmesh.ops.duplicate(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:])["geom"]
+    for v in (g for g in twin if isinstance(g, bmesh.types.BMVert)):
+        v.co.y = -v.co.y
+    bmesh.ops.reverse_faces(bm, faces=[g for g in twin if isinstance(g, bmesh.types.BMFace)])
+    bmesh.ops.remove_doubles(bm, verts=[v for v in bm.verts if abs(v.co.y) < 1e-4], dist=2e-4)
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+
+
+def clear_ears(obj, pid):
+    """Cuts IN_EAR off, once the piece is fitted."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    # By triangles: half of a quad was left in the ear.
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    off = [f for f in bm.faces if IN_EAR[pid](f.calc_center_median())]
     bmesh.ops.delete(bm, geom=off, context="FACES")
     bm.to_mesh(obj.data)
     bm.free()
     obj.data.update()
-    log(f"{obj.name}: {len(off)} faces of the lock in the ear cut off")
+    log(f"{obj.name}: {len(off)} faces in the ears cut off")
 
 
 # The crop's crown came out pitted: evened, shape (CROWN_PASSES above CROWN_Z) and shades (EVEN of them left).
@@ -625,8 +656,12 @@ def split_and_fit(bust, kind, pid, target, body_bvh):
         even_crown(bust, body_bvh)
     seated = F.seat_on_face(bust, body_bvh) if pid in SEATED else (0, 0.0, 0.0)
     pushed, most = F.push_out(bust, body_bvh, CLEAR, PUSH_RADIUS)
-    if pid == "hair_crop":
-        ear_strand(bust)
+    if pid in IN_EAR:
+        clear_ears(bust, pid)
+    if pid in OVER_EAR:
+        over_ear(bust, *OVER_EAR[pid])
+    if pid == "hair_long":
+        mirror_left(bust)
     moves = np.linalg.norm(field, axis=1)
     return {"icp": err, "faces": len(keep), "mended": len(flipped & keep), "greyed": greyed, "seated": seated,
             "dropped": sum(len(g) for g in groups) - len(keep),
