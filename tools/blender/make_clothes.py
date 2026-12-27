@@ -882,6 +882,7 @@ def outfit(body, obj, arm, parts):
             even_out(o, lambda p: from_armhole(p) < 0.03, passes=4)  # no farther: the hips' share would come up
             # And more from the armpit up, or the edge breaks into steps under a raised arm.
             even_out(o, lambda p: from_armhole(p) < 0.03 and p.z > 0.44, passes=16)
+            even_rims(o)
             for way, where in RAISED:
                 fair_armholes(o, arm, way, where)
         if make is vest_shirt:
@@ -958,22 +959,48 @@ def tuck_in(under, over, arm, deep=0.0055, most=0.005):
                     v.co = rest[v.index] + gone * (most / gone.length)
 
 
-def fair_armholes(obj, arm, way, where, passes=40, spread=6):
-    """Draws the vest's armhole edges into an even curve as they are with the upper arms held `way`, not at
-    rest, where the armpit folds them out of sight: smoothed in that pose, then brought back. `where(point)`,
-    0 to 1, says how much; the cloth next to the edge follows."""
-    verts, half = obj.data.vertices, len(obj.data.vertices) // 2  # the outer face, then the inner (thicken)
-    near, rim = {i: set() for i in range(half)}, {}
-    for e in obj.data.edges:
-        a, b = e.vertices
-        if max(a, b) < half:
-            near[a].add(b)
-            near[b].add(a)
+def armhole_rims(obj):
+    """The vest's armhole edges, on its outer face: each vertex's neighbours along them."""
+    verts, half, rim = obj.data.vertices, len(obj.data.vertices) // 2, {}
     for p in obj.data.polygons:  # the faces across the thickness
         outer = [i for i in p.vertices if i < half]
         if len(outer) == 2 and len(p.vertices) == 4 and max(from_armhole(verts[i].co) for i in outer) < 0.012:
             for i, j in (outer, outer[::-1]):
                 rim.setdefault(i, set()).add(j)
+    return rim
+
+
+def even_rims(obj, passes=40):
+    """Evens the weights along the armholes' edges, so that these move as one curve, without teeth."""
+    half, rim = len(obj.data.vertices) // 2, armhole_rims(obj)
+    weights = {i: {e.group: e.weight for e in obj.data.vertices[i].groups} for i in rim}
+    for _ in range(passes):
+        new = {}
+        for i, ends in rim.items():
+            mix = {g: w / 2 for g, w in weights[i].items()}
+            for j in ends:
+                for g, w in weights[j].items():
+                    mix[g] = mix.get(g, 0.0) + w / 2 / len(ends)
+            new[i] = mix
+        weights = new
+    for i, mix in weights.items():
+        mix = four_bones(mix)
+        for g in obj.vertex_groups:
+            g.add([i, i + half], mix.get(g.index, 0.0), "REPLACE")
+
+
+def fair_armholes(obj, arm, way, where, passes=40, spread=6):
+    """Draws the vest's armhole edges into an even curve as they are with the upper arms held `way`, not at
+    rest, where the armpit folds them out of sight: smoothed in that pose, then brought back. `where(point)`,
+    0 to 1, says how much; the cloth next to the edge follows."""
+    verts, half = obj.data.vertices, len(obj.data.vertices) // 2  # the outer face, then the inner (thicken)
+    near = {i: set() for i in range(half)}
+    for e in obj.data.edges:
+        a, b = e.vertices
+        if max(a, b) < half:
+            near[a].add(b)
+            near[b].add(a)
+    rim = armhole_rims(obj)
     pose = arms_held(obj, arm, way)
     at = {i: pose[i] @ verts[i].co for i in rim}
     was = dict(at)
@@ -1037,9 +1064,11 @@ def steady(obj, armholes, pull=1.0):
         if lost > 1e-4:
             rest[group("Hip")] = rest.get(group("Hip"), 0.0) + lost
         want = share
-        if armholes and v.co.z > 0.40:
-            want = 1.0 - smoothstep(-0.07, 0.03, from_armhole(v.co) - 0.030 * before_shoulder(v.co)
-                                    - 0.035 * behind_shoulder(v.co))
+        if armholes and v.co.z > 0.36:
+            under = 1.0 - smoothstep(0.46, 0.54, v.co.z)  # the lower end too, or it hung in a point under a raised arm
+            want = 1.0 - smoothstep(-0.07, 0.03, from_armhole(v.co) - max(
+                0.030 * before_shoulder(v.co), 0.035 * behind_shoulder(v.co), 0.030 * under))
+            want *= smoothstep(0.36, 0.42, v.co.z)
         elif armholes and from_armhole(v.co) > 0:
             want = 0.0
         if abs(want - share) < 1e-4 and lost <= 1e-4 and not neck:
