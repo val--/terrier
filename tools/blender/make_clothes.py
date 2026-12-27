@@ -569,6 +569,11 @@ def before_shoulder(p):
     return smoothstep(-0.13, -0.03, p.x) * smoothstep(0.43, 0.52, p.z)
 
 
+def behind_shoulder(p):
+    """The same at the back: there the sleeve of an arm hanging or swung back bulged over the edge, in a step."""
+    return (1.0 - smoothstep(-0.15, -0.09, p.x)) * smoothstep(0.43, 0.52, p.z)
+
+
 def split_where(bm, field):
     """Cuts the faces along `field(point)` = 0; each vertex's value."""
     at = {v: field(v.co) for v in bm.verts}
@@ -706,13 +711,13 @@ def coat(body):
     """Down to mid-thigh, its skirt hung straight from the belt so the legs move under it."""
     base = shirt_mesh(body, 0.012, "coat", 0.31, "coat", wrist=0.35)
     skirt = bmesh.new()
-    rings, sides = 5, 40
+    rings, sides = 5, 72
     c = AXIS
     layers = []
     for k in range(rings):
         t = k / (rings - 1)
         z = 0.335 - t * 0.155
-        ring = []
+        out = []
         for i in range(sides + 1):
             a = math.radians(14) + (math.tau - math.radians(28)) * i / sides  # open in front
             d = Vector((math.cos(a), math.sin(a), 0))
@@ -721,8 +726,12 @@ def coat(body):
                 if zz >= z - 0.01:
                     hit = body.bvh.ray_cast(c + d * 0.235 + Vector((0, 0, zz)), -d)[0]
                     far = max(far, (hit - c - Vector((0, 0, zz))).length if hit else 0.0)
-            ring.append(skirt.verts.new(c + d * (far + 0.014 + 0.016 * t) + Vector((0, 0, z))))
-        layers.append(ring)
+            out.append((d, far))
+        fars = [f for _, f in out]
+        for _ in range(4):  # it hangs over the dip between the legs, evenly
+            fars = [max(f, sum(fars[max(i - 2, 0):i + 3]) / len(fars[max(i - 2, 0):i + 3])) for i, f in enumerate(fars)]
+        layers.append([skirt.verts.new(c + d * (f + 0.014 + 0.016 * t) + Vector((0, 0, z)))
+                       for (d, _), f in zip(out, fars)])
     for a, b in zip(layers, layers[1:]):
         for i in range(sides):
             skirt.faces.new((a[i], b[i], b[i + 1], a[i + 1]))
@@ -879,6 +888,8 @@ def outfit(body, obj, arm, parts):
             even_out(o, lambda p: abs(from_armhole(p)) < 0.06 and abs(p.y) < 0.225)  # short of the elbow
         elif make in (tshirt, jumper, coat):
             even_out(o, in_armpit)
+            if make is coat:  # its skirt passes from one leg to the other by degrees, or its hem has a step behind
+                even_out(o, lambda p: p.z < 0.325 and abs(p.y) < 0.2, passes=30, stepless=True)
             if make is tshirt:  # cut finer under the braces: more passes to go as far
                 even_out(o, under_braces, passes=28, stepless=True)
         elif make is braces:
@@ -899,8 +910,11 @@ def outfit(body, obj, arm, parts):
 
 
 # The upper arm's ways (left; ahead, out, up) that open the armholes, and which part of the edge each shows:
-# under a raised arm its lower end, a load in both arms its front.
-RAISED = ((Vector((0.75, 0.45, 0.35)), lambda p: 1.0 - smoothstep(0.50, 0.55, p.z)),
+# hanging, its back, under the shoulder; raised, its lower end (after the other, which would undo it); a load
+# in both arms, its front.
+RAISED = ((Vector((0.0, 0.35, -0.94)), lambda p: (1.0 - smoothstep(-0.14, -0.11, p.x)) * smoothstep(0.42, 0.46, p.z)
+           * (1.0 - smoothstep(0.57, 0.63, p.z))),
+          (Vector((0.75, 0.45, 0.35)), lambda p: 1.0 - smoothstep(0.50, 0.55, p.z)),
           (Vector((0.65, 0.15, -0.75)), lambda p: smoothstep(-0.11, -0.07, p.x) * smoothstep(0.47, 0.51, p.z)))
 
 
@@ -1024,7 +1038,8 @@ def steady(obj, armholes, pull=1.0):
             rest[group("Hip")] = rest.get(group("Hip"), 0.0) + lost
         want = share
         if armholes and v.co.z > 0.40:
-            want = 1.0 - smoothstep(-0.07, 0.03, from_armhole(v.co) - 0.030 * before_shoulder(v.co))
+            want = 1.0 - smoothstep(-0.07, 0.03, from_armhole(v.co) - 0.030 * before_shoulder(v.co)
+                                    - 0.035 * behind_shoulder(v.co))
         elif armholes and from_armhole(v.co) > 0:
             want = 0.0
         if abs(want - share) < 1e-4 and lost <= 1e-4 and not neck:

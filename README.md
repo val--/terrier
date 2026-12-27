@@ -1293,8 +1293,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   Before the shoulder the vest's edge goes a little with the arm (`before_shoulder`), or a point of it
   sticks out. A sleeve and its cuff are cut square to the forearm and leave the hand's pull to it
   (`sleeve_left`, `off_the_hand`), or a gap opens between them when the wrist turns.
-  The vest's hem is a plain strip hung over the belt (`HEM`). Its armholes are evened out as a raised or a
-  loaded arm shows them (`fair_armholes`, `RAISED`), and the shirt tucked under them there (`tuck_in`). Boots and shoes hide the toes under one rounded cap
+  The vest's hem is a plain strip hung over the belt (`HEM`). Its armholes are evened out as a hanging, a raised or a
+  loaded arm shows them (`fair_armholes`, `RAISED`), their edge going with the arm at the shoulder (`steady`), and the shirt tucked under them there (`tuck_in`). Boots and shoes hide the toes under one rounded cap
   (`TOES`) and stand on a sole (`sole`). The coat's skirt takes half a leg's swing (`SKIRT_PULL`).
   In the armpits the cloth is drawn smooth (`relax`), or a raised arm would unfold it into teeth.
   The arm's skin under the shortest sleeve is the torso's (`base_masks.py` `SHORT_SLEEVE`), hidden with it.
@@ -1302,7 +1302,7 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   Asleep, he lays his hat on the floor (`dwarf_view.gd` `doff`).
   They carry the base's joints: after `build_dwarf.py -- --base male_v3` run it again, or the rig
   refuses them. `tools/blender/trim_beard.py` took the strand off the nose of the braided beard,
-  `mend_braids.py` lays clean hair over the dark band at the nape of the braids, flush with the hair above
+  `mend_braids.py` lays clean hair over the dark band at the nape of the braids and over the ears, flush with the hair above
   it, and takes out the torn hem's shreds: run it after `fit_identity.py -- --finish`, then `-- --regions` again.
 - Shots: `--looks-only` (`shots/looks.gd`, `82*.png`, in no other run): fails unless 24 dwarves are
   born right and every piece fits, looks are read back, the click, keys and arrows work, and the

@@ -1,5 +1,6 @@
 """Gives the braids (hair_braids) clean hair at the nape: Tripo painted the band under the outer hair's
-torn hem dark, with streaks of skin, which under a hat looked like a hole in the skull. Works on the
+torn hem dark, with streaks of skin, which under a hat looked like a hole in the skull; and over the ears
+the hair hung in scraps, dark between them. Works on the
 built GLB (run again after a rebuild by fit_identity.py; a second run changes nothing):
 
     blender -b --factory-startup -P tools/blender/mend_braids.py
@@ -24,12 +25,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 BASE = os.path.join(ROOT, "godot/models/bases/male_v3/male_v3.glb")
 HAIR = os.path.join(ROOT, "godot/models/parts/hair/hair_braids")
 AXIS_X = -0.03  # the head's middle, seen from above
-HIGH, ROWS = 0.862, 26  # the sheet's top, under a hat's brim, and its rows
+# The sheet's top, by the degrees off straight back: under a hat's brim, higher over the ears; and its rows.
+HIGH, ROWS = ([0, 64, 78, 90, 100], [0.862, 0.862, 0.898, 0.910, 0.912]), 26
 # Its lower edge, by the degrees off straight back: along the hair's own rim, rising to the ears.
-RIM = ([0, 30, 45, 60, 72], [0.746, 0.750, 0.762, 0.778, 0.797])
-COLUMNS = 56
+RIM = ([0, 30, 45, 60, 72, 76, 80, 84, 88, 92, 96, 100],
+       [0.746, 0.750, 0.762, 0.778, 0.800, 0.818, 0.834, 0.840, 0.844, 0.851, 0.864, 0.888])
+COLUMNS = 80
+SIDE = 68  # from here on, over the ears, it takes the place of the hair instead of lying on it
 THICK = 0.0062  # over the band (2 to 3 mm of hair) and its hem (up to 5)
-EDGE = 0.12  # the share of the sheet over which it comes down to EDGE_THICK
+EDGE = 0.12  # the share of its height over which it comes down to EDGE_THICK
+FRONT = 0.05  # and of its width
 EDGE_THICK = 0.0012
 MEET = 0.45  # the share of its height over which it leaves the surface of the hair above it: no step there
 SHREDS, SHREDS_FROM = 0.015, 0.827  # the torn hem's bits this near over the sheet, above this height, go
@@ -45,6 +50,10 @@ def picture(path):
     img.colorspace_settings.name = "Non-Color"
     w, h = img.size
     return np.array(img.pixels[:]).reshape(h, w, 4)[::-1, :, :3] * 255
+
+
+def high(turn):
+    return np.interp(abs(turn), *HIGH)
 
 
 def patch():
@@ -85,8 +94,9 @@ def sheet(hair):
     # How far out the hair above it is, at its top edge, the braids' roots evened away.
     above = []
     for turn in turns[0]:
+        top = high(np.degrees(turn))
         way = Vector((-np.cos(turn), np.sin(turn), 0))
-        far = [hair.ray_cast(Vector((AXIS_X, 0, HIGH + up)) + way * 0.4, -way)[3] for up in (0.0, 0.004, 0.008)]
+        far = [hair.ray_cast(Vector((AXIS_X, 0, top + up)) + way * 0.4, -way)[3] for up in (0.0, 0.004, 0.008)]
         far = [0.4 - f for f in far if f]
         above.append(np.median(far) if far else np.nan)
     above = np.array(above)
@@ -99,18 +109,20 @@ def sheet(hair):
     for r, c in np.ndindex(across.shape):
         low = np.interp(np.degrees(abs(turns[r, c])), *RIM)
         way = Vector((-np.cos(turns[r, c]), np.sin(turns[r, c]), 0))
-        far = hair.ray_cast(Vector((AXIS_X, 0, HIGH + (low - HIGH) * down[r, c])) + way * 0.4, -way)[3]
-        over[r, c] = min(0.4 - far, above[c] + 0.004) if far else 0.0
+        top = high(np.degrees(turns[r, c]))
+        far = hair.ray_cast(Vector((AXIS_X, 0, top + (low - top) * down[r, c])) + way * 0.4, -way)[3]
+        over[r, c] = min(0.4 - far, above[c] + 0.004) if far and abs(np.degrees(turns[r, c])) < SIDE else 0.0
     def spread(a, pick, by=3):
         a = np.pad(a, by, "edge")
         return pick([np.roll(a, (i, j), (0, 1)) for i in range(-by, by + 1) for j in range(-by, by + 1)], axis=0)[by:-by, by:-by]
     over = spread(spread(spread(over, np.max), np.min), np.mean, 1)
     for at in np.ndindex(across.shape):
         low = np.interp(np.degrees(abs(turns[at])), *RIM)
-        height[at] = HIGH + (low - HIGH) * down[at]
+        top = high(np.degrees(turns[at]))
+        height[at] = top + (low - top) * down[at]
         way = Vector((-np.cos(turns[at]), np.sin(turns[at]), 0))
         far = skin.ray_cast(Vector((AXIS_X, 0, height[at])) + way * 0.4, -way)[3]
-        inside = min(across[at], 1 - across[at], 1 - down[at]) / EDGE
+        inside = min(across[at] / FRONT, (1 - across[at]) / FRONT, (1 - down[at]) / EDGE)
         radius[at] = 0.4 - far + EDGE_THICK + (THICK - EDGE_THICK) * np.sin(min(inside, 1) * np.pi / 2)
         meet = np.clip(1 - down[at] / MEET, 0, 1) * min(inside, 1)
         meet = meet * meet * (3 - 2 * meet)
@@ -159,7 +171,9 @@ def main():
         at_, normal, _, _ = cloth.find_nearest(c)
         turn = np.degrees(abs(np.arctan2(c.z, AXIS_X - c.x)))
         top = points[tri][:, 1].max()  # those the sheet's top edge meets stay, or skin shows along it
-        keep.append(not (SHREDS_FROM < c.y and top < HIGH - 0.004 and turn < RIM[0][-1] - 8 and (c - at_).dot(normal) < SHREDS))
+        torn = SHREDS_FROM < c.y and turn < SIDE - 4 and (c - at_).dot(normal) < SHREDS
+        scrap = SIDE - 4 <= turn < (108 if c.y > 0.862 else 125) and c.y > 0.78
+        keep.append(not ((torn or scrap) and top < high(turn) - (0.004 if torn else 0.0)))
     print(f"mend_braids: {len(keep) - sum(keep)} faces of the torn hem taken out")
     tree = KDTree(len(points))
     for k, p in enumerate(points.tolist()):
