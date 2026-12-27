@@ -664,7 +664,8 @@ def even_crown(obj, body_bvh):
         for v in bm.verts:
             at, normal, _, _ = body_bvh.find_nearest(v.co)
             over = max(CROWN_OVER * min(max((v.co.z - CROWN_Z) / 0.03, 0.0), 1.0),
-                       NAPE_OVER * min(max((v.co.z - 0.750) / 0.012, 0.0), 1.0) if v.co.x < -0.06 else 0.0)
+                       NAPE_OVER * min(max((v.co.z - 0.750) / 0.012, 0.0), 1.0)
+                       * min(max((-0.035 - v.co.x) / 0.055, 0.0), 1.0))  # by degrees, or a crease ran up over the ear
             if not v.is_boundary and (v.co - at).dot(normal) < over:
                 v.co = at + normal * over
     bm.to_mesh(obj.data)

@@ -1294,7 +1294,7 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   sticks out. A sleeve and its cuff are cut square to the forearm and leave the hand's pull to it
   (`sleeve_left`, `off_the_hand`), or a gap opens between them when the wrist turns.
   The vest's hem is a plain strip hung over the belt (`HEM`). Its armholes are evened out as a hanging, a raised or a
-  loaded arm shows them (`fair_armholes`, `RAISED`), their edge going with the arm all round (`steady`) as one curve (`even_rims`), and the shirt tucked under them there (`tuck_in`). What hangs on the tool belt keeps its shape (`stiffen`), the shirt under the braces goes with the back, not the arm (`hold_back`), seated, the thighs stay under the belt (`keep_under`), and socks fill the low shoes. Boots and shoes hide the toes under one rounded cap
+  loaded arm shows them (`fair_armholes`, `RAISED`), their edge going with the arm all round (`steady`) as one curve (`even_rims`), and the shirt tucked under them there (`tuck_in`); before the shoulder the edge lies on the shirt (`close_edge`), which goes with it (`go_with_edge`). What hangs on the tool belt keeps its shape (`stiffen`), the shirt under the braces goes with the back, not the arm (`hold_back`), seated, the thighs stay under the belt (`keep_under`), and socks fill the low shoes. Boots and shoes hide the toes under one rounded cap
   (`TOES`) and stand on a sole (`sole`). The coat's skirt takes half a leg's swing (`SKIRT_PULL`).
   In the armpits the cloth is drawn smooth (`relax`), or a raised arm would unfold it into teeth.
   The arm's skin under the shortest sleeve is the torso's (`base_masks.py` `SHORT_SLEEVE`), hidden with it.

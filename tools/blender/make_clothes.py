@@ -943,6 +943,8 @@ def outfit(body, obj, arm, parts):
         # And before the shoulder, where an arm across the chest would open a hole in the fold.
         even_out(made[parts.index(vest_shirt)],
                  lambda p: in_armpit(p) > 0 or abs(from_armhole(p)) < 0.035 and p.x > -0.08 and p.z > 0.5)
+        go_with_edge(made[parts.index(vest_shirt)], made[parts.index(vest)])
+        close_edge(made[parts.index(vest)], made[parts.index(vest_shirt)])
         tuck_in(made[parts.index(vest_shirt)], made[parts.index(vest)], arm)
     return join("outfit", made)
 
@@ -1304,6 +1306,54 @@ def move_with(under, over):
     F.select_only(under)
     bpy.ops.object.vertex_group_limit_total(limit=4)
     bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+
+
+FROM_EDGE = 0.035  # how far out from the vest's edge: see go_with_edge
+
+
+def go_with_edge(under, over):
+    """Before the shoulder the shirt goes with the vest's edge, and with the arm by degrees from there: as he eats
+    the sleeve came up over the edge."""
+    tree = BVHTree.FromPolygons([v.co for v in over.data.vertices], [p.vertices[:] for p in over.data.polygons])
+    for v in under.data.vertices:
+        much = (smoothstep(-FROM_EDGE, 0.0, from_armhole(v.co)) * smoothstep(-0.10, -0.06, v.co.x)
+                * smoothstep(0.50, 0.55, v.co.z))
+        if much <= 0:
+            continue
+        at, _, face, far = tree.find_nearest(v.co)
+        if far > 0.06:
+            continue
+        ids = over.data.polygons[face].vertices[:]
+        near = [1.0 / max((over.data.vertices[i].co - at).length, 1e-4) for i in ids]
+        mix = {under.vertex_groups[e.group].name: e.weight * (1 - much) for e in v.groups}
+        for i, n in zip(ids, near):
+            for e in over.data.vertices[i].groups:
+                name = over.vertex_groups[e.group].name
+                mix[name] = mix.get(name, 0.0) + e.weight * n / sum(near) * much
+        for name, w in mix.items():
+            (under.vertex_groups.get(name) or under.vertex_groups.new(name=name)).add([v.index], w, "REPLACE")
+    F.select_only(under)
+    bpy.ops.object.vertex_group_limit_total(limit=4)
+    bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+
+
+EDGE_OFF = 0.002  # see close_edge
+
+
+def close_edge(over, under):
+    """Brings the vest's edge before the shoulder down on the shirt: it stood off it, and gaped as he eats."""
+    tree = BVHTree.FromPolygons([v.co for v in under.data.vertices], [p.vertices[:] for p in under.data.polygons])
+    half = len(over.data.vertices) // 2
+    for i in range(half):
+        a, b = over.data.vertices[i], over.data.vertices[i + half]
+        much = ((1.0 - smoothstep(0.012, 0.050, from_armhole(a.co))) * smoothstep(-0.09, -0.04, a.co.x)
+                * smoothstep(0.50, 0.55, a.co.z))
+        at, normal, _, far = tree.find_nearest(a.co)
+        off = (a.co - at).dot(normal)
+        if much > 0 and far < 0.03 and off > EDGE_OFF:
+            move = normal * (off - EDGE_OFF) * much
+            a.co -= move
+            b.co -= move
 
 
 def hold_back(obj):

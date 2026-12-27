@@ -38,11 +38,12 @@ STRANDS = ((9.1, 0.0009), (5.7, 0.0007))
 UNDER = 0.022, 0.0015  # a strip under its top edge and the hair above: how far up, how far off the skin
 SIDE = 68  # from here on, over the ears, it takes the place of the hair instead of lying on it
 THICK = 0.0062  # over the band (2 to 3 mm of hair) and its hem (up to 5)
-EDGE = 0.12  # the share of its height over which it comes down to EDGE_THICK
+EDGE = 0.05  # the share of its height over which it comes down to EDGE_THICK
 FRONT = 0.05  # and of its width
 EDGE_THICK = 0.0012
 MEET = 0.45  # the share of its height over which it leaves the surface of the hair above it: no step there
 SHREDS, SHREDS_FROM = 0.015, 0.827  # the torn hem's bits this near over the sheet, above this height, go
+BRAIDS = 18, 41  # they hang between these degrees off straight back; elsewhere what is left under the sheet's edge goes
 PATCH = 0.035  # the side of the square of plain hair, of the texture
 LONG = 100  # the region map's red for hair_long, which no hat hides (fit_identity.REGION_IDS x 25)
 TYPES = {5121: "u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
@@ -153,6 +154,10 @@ def sheet(hair):
     normals /= np.linalg.norm(normals, axis=2, keepdims=True)
     if (normals * (points - [AXIS_X, 0, 0]) * [1, 0, 1]).sum() < 0:
         normals = -normals
+    # Its lower part is lit as if it hung straight: it goes in under the skull, and the ground's light drew it in waves.
+    low = normals[5 + ROWS // 2:]
+    low[..., 1] = np.maximum(low[..., 1], 0.0)
+    low /= np.linalg.norm(low, axis=2, keepdims=True)
     k = np.arange((ROWS + 5) * COLUMNS).reshape(ROWS + 5, COLUMNS)
     own = np.arange(ROWS + 4) != 4  # the strip and the sheet are not joined
     a, b, c, d = (q[own].ravel() for q in (k[:-1, :-1], k[:-1, 1:], k[1:, 1:], k[1:, :-1]))
@@ -193,7 +198,10 @@ def main():
         top = points[tri][:, 1].max()  # those the sheet's top edge meets stay, or skin shows along it
         torn = SHREDS_FROM < c.y and turn < SIDE - 4 and (c - at_).dot(normal) < SHREDS
         scrap = SIDE - 4 <= turn < (108 if c.y > 0.862 else 125) and c.y > 0.78
-        keep.append(not ((torn or scrap) and top < high(turn) - (0.004 if torn else 0.0)))
+        low = np.interp(turn, *RIM)
+        under = turn < SIDE and not BRAIDS[0] < turn < BRAIDS[1] and low - 0.04 < c.y < low + 0.02
+        under = under or turn < SIDE and low - 0.012 < c.y < low + 0.02 and (c - at_).dot(normal) < 0.0025
+        keep.append(not under and not ((torn or scrap) and top < high(turn) - (0.004 if torn else 0.0)))
     print(f"mend_braids: {len(keep) - sum(keep)} faces of the torn hem taken out")
     tree = KDTree(len(points))
     for k, p in enumerate(points.tolist()):
@@ -201,7 +209,7 @@ def main():
     tree.balance()
     beside = [tree.find(p)[1] for p in new.tolist()]
     more = {
-        at["POSITION"]: new, at["NORMAL"]: normals, at["TEXCOORD_0"]: patch() + PATCH * (0.05 + 0.9 * where),
+        at["POSITION"]: new, at["NORMAL"]: normals, at["TEXCOORD_0"]: patch() + PATCH * (0.05 + where * [0.9, 0.6]),
         at["JOINTS_0"]: read(at["JOINTS_0"])[beside], at["WEIGHTS_0"]: read(at["WEIGHTS_0"])[beside],
         prim["indices"]: (faces + len(points)).reshape(-1, 1),
     }
