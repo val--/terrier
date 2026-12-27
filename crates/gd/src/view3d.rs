@@ -70,6 +70,9 @@ varying vec3 face;
 varying vec3 world_pos;
 
 void vertex() {
+	if (UV.y > 2.5 && !stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y)) {
+		VERTEX = vec3(0.0);
+	}
 	face = NORMAL;
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	if (!OUTPUT_IS_SRGB) {
@@ -93,7 +96,7 @@ void fragment() {
 		albedo *= matter(world_pos, width, COLOR.b > COLOR.r, normal);
 		NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
 	}
-	if (face.y > 0.9) {
+	if (face.y > 0.9 && UV.y < 2.5) {
 		albedo *= 1.0 - grid * (1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0));
 	}
 	ALBEDO = albedo;
@@ -136,10 +139,6 @@ uniform vec3 cool = vec3(1.0);
 uniform vec3 open_steps = vec3(1.0);
 uniform vec3 open_cool = vec3(1.0);
 uniform sampler2D roofs : filter_nearest, hint_default_black;
-// The tufts of grass (`grass::TUFT`): not where `mown` is set (`TerrierView::update_mown`), on the
-// floors only, and not from so far that a block is under `TUFT_PIXELS`: they were a grain on the ground.
-uniform sampler2D mown : filter_nearest, hint_default_black;
-const float TUFT_PIXELS = 14.0;
 // The lamps on the dwarves' hats (`TerrierView::set_lamps`): where each is and how strong; the way it
 // points (x, z). They shine on what has ground over it, which keeps `gloom` of the day's light, and the
 // shown level's blocks (`solid`) stop them.
@@ -208,9 +207,7 @@ void vertex() {
 	}
 	bool tuft = UV.y > 2.5;
 	if (tuft) {
-		float pixels = 0.5 * VIEWPORT_SIZE.y * abs(PROJECTION_MATRIX[1][1]);
-		if (UV.x > level - 0.5 || pixels < TUFT_PIXELS
-				|| texelFetch(mown, ivec2(floor(VERTEX.xz)), 0).r > 0.5) {
+		if (UV.x > level - 0.5 || !stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y)) {  // on the floors only
 			VERTEX = vec3(0.0);
 		}
 	}
@@ -315,6 +312,18 @@ float drift(vec2 at) {
 vec3 ground_tint(vec2 at) {
 	float warm = 0.65 * drift(at / patches.x) + 0.35 * drift(at / patches.y + 40.0);
 	return mix(tint_cool, tint_warm, smoothstep(0.25, 0.75, warm));
+}
+
+// The tufts of grass (`grass::TUFT`) and what else is wild (`wild::WILD`): not where `mown` is set
+// (`TerrierView::update_mown`), nor from so far that a block is under `TUFT_PIXELS` (`WILD_PIXELS`): they were
+// a grain on the ground. `scale`: two blocks' pixels.
+uniform sampler2D mown : filter_nearest, hint_default_black;
+uniform bool grown = true;
+const float TUFT_PIXELS = 14.0;
+const float WILD_PIXELS = 9.0;
+
+bool stands(vec3 at, float kind, float scale) {
+	return grown && 0.5 * scale >= (kind > 3.5 ? WILD_PIXELS : TUFT_PIXELS) && texelFetch(mown, ivec2(floor(at.xz)), 0).r < 0.5;
 }
 
 // The matter of the ground (`matter`), 0 to 1 (`TerrierView::set_matter`).
@@ -475,7 +484,7 @@ pub struct TerrierView {
     #[export]
     sim: OnEditor<Gd<TerrierSim>>,
     chunk_nodes: HashMap<ChunkPos, Gd<MeshInstance3D>>,
-    /// The chunks' tufts of grass (`grass::build_tufts`), where they have some; shown in level mode only.
+    /// The chunks' tufts of grass and what else is wild (`grass::build_tufts`), where they have some.
     tuft_nodes: HashMap<ChunkPos, Gd<MeshInstance3D>>,
     /// The columns whose tufts do not show, and as a texture (`update_mown`).
     mown: BTreeSet<(i32, i32)>,
@@ -765,6 +774,14 @@ impl TerrierView {
             .set_shader_parameter("gloom", &Vector3::from_array(gloom).to_variant());
         if !on {
             self.set_lamps(PackedVector4Array::new(), PackedVector2Array::new());
+        }
+    }
+
+    /// Whether the tufts of grass and what else is wild (`grass.rs`, `wild.rs`) show, for the shots.
+    #[func]
+    fn set_wild(&mut self, on: bool) {
+        for material in [&mut self.whole_material, &mut self.cut_material] {
+            material.set_shader_parameter("grown", &on.to_variant());
         }
     }
 
@@ -1136,7 +1153,7 @@ impl TerrierView {
 
     /// The tufts of `chunk`, their node made with the first ones.
     fn show_tufts(&mut self, chunk: ChunkPos, tufts: &mesher::MeshData) {
-        let mesh = to_array_mesh(tufts, &self.cut_material.clone().upcast());
+        let mesh = to_array_mesh(tufts, &self.whole_material.clone().upcast());
         if let Some(node) = self.tuft_nodes.get_mut(&chunk) {
             node.set_mesh(mesh.as_ref());
         } else if mesh.is_some() {
@@ -1144,7 +1161,7 @@ impl TerrierView {
             node.set_name(&format!("tufts_{}_{}_{}", chunk.x, chunk.y, chunk.z));
             node.set_mesh(mesh.as_ref());
             node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
-            node.set_visible(self.shown_cut.is_some());
+            node.set_material_override(self.override_material().as_ref());
             self.base_mut().add_child(&node);
             self.tuft_nodes.insert(chunk, node);
         }
@@ -1180,8 +1197,9 @@ impl TerrierView {
             Some(map) if same_size => map.update(&image),
             map => *map = ImageTexture::create_from_image(&image),
         }
-        self.cut_material
-            .set_shader_parameter("mown", &self.mown_map.to_variant());
+        for material in [&mut self.whole_material, &mut self.cut_material] {
+            material.set_shader_parameter("mown", &self.mown_map.to_variant());
+        }
     }
 
     /// Brings `solid` up to date: the full blocks of `level` (a ramp or a ladder lets light by).
@@ -1292,11 +1310,8 @@ impl TerrierView {
     ) -> i64 {
         if cut.is_some() != self.shown_cut.is_some() {
             let material = self.override_material();
-            for node in self.chunk_nodes.values_mut() {
+            for node in (self.chunk_nodes.values_mut()).chain(self.tuft_nodes.values_mut()) {
                 node.set_material_override(material.as_ref());
-            }
-            for node in self.tuft_nodes.values_mut() {
-                node.set_visible(cut.is_some());
             }
         }
         self.shown_cut = cut.clone();

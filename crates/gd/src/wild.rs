@@ -1,0 +1,353 @@
+//! What grows or lies wild on the 3D view's meadow besides its tufts of grass (`grass.rs`, whose rules
+//! it shares: part of no rule of the game, fixed by the place, not where something is ordered, stored or
+//! lying), engine-free: bushes and clumps of flowers in patches, flat mossy stones and old stumps here
+//! and there. All low, in facets as the trees, and unlike what the game counts: the stones lie flat and
+//! green, half sunk (those dug stand up, pale grey), the stumps are grey and rotten.
+
+use terrier_sim::{Pos, World};
+
+use crate::grass::{hash, patch, share};
+use crate::mesher::{GRASS_ALPHA, MeshData};
+use crate::palette::block_color;
+
+/// `MeshData::ramps` of what stands here, by which the shaders know it: seen from further than the tufts.
+pub const WILD: f32 = 4.0;
+/// Nothing is higher than this over its ground, in blocks.
+#[cfg(test)]
+pub const HIGHEST: f32 = 0.42;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wild {
+    Bush,
+    Flowers,
+    Stone,
+    Stump,
+}
+
+/// sRGB. The bushes' greens lie between the meadow's and the crowns'.
+const LEAVES: [[f32; 3]; 3] = [[0.33, 0.53, 0.22], [0.40, 0.57, 0.23], [0.28, 0.48, 0.25]];
+/// One bush in three bears some of these.
+const BLOSSOM: [[f32; 3]; 2] = [[0.95, 0.93, 0.86], [0.93, 0.86, 0.60]];
+/// The flowers of a patch are of one kind. None near a dwarf's ring or an order's orange.
+const PETALS: [[f32; 3]; 4] = [
+    [0.96, 0.95, 0.92],
+    [0.95, 0.86, 0.42],
+    [0.76, 0.68, 0.84],
+    [0.95, 0.93, 0.80],
+];
+const STEM: [f32; 3] = [0.36, 0.55, 0.25];
+const MOSSY: [[f32; 3]; 2] = [[0.45, 0.50, 0.42], [0.41, 0.49, 0.34]];
+const ROTTEN_BARK: [f32; 3] = [0.33, 0.29, 0.24];
+const ROTTEN_WOOD: [f32; 3] = [0.56, 0.50, 0.40];
+
+/// What is wild on the open grass block `p` (`grass::is_open_grass`), if anything.
+pub fn wild(p: Pos) -> Option<Wild> {
+    let luck = share(p.x, p.z, 101);
+    let bushy = ((patch(p.x, p.z, 9.0, 102) - 0.55) / 0.45).max(0.0);
+    let flowery = ((patch(p.x, p.z, 6.0, 103) - 0.52) / 0.48).max(0.0);
+    if share(p.x, p.z, 104) < 0.006 {
+        Some(Wild::Stump)
+    } else if share(p.x, p.z, 105) < 0.014 {
+        Some(Wild::Stone)
+    } else if luck < 0.012 + 0.34 * bushy {
+        Some(Wild::Bush)
+    } else if luck > 1.0 - 0.75 * flowery {
+        Some(Wild::Flowers)
+    } else {
+        None
+    }
+}
+
+/// Whether a dwarf's way up or down starts or ends beside `p`: no bush or stump to walk through there.
+pub fn on_a_way(world: &World, p: Pos) -> bool {
+    [(1, 0), (-1, 0), (0, 1), (0, -1)]
+        .into_iter()
+        .any(|(x, z)| {
+            let q = p.offset(x, 0, z);
+            [q, q.up()]
+                .into_iter()
+                .any(|q| world.in_bounds(q) && (world.is_ladder(q) || world.ramp(q).is_some()))
+        })
+}
+
+pub fn add_wild(mesh: &mut MeshData, p: Pos, what: Wild) {
+    let r = |salt: u32| share(p.x, p.z, salt);
+    let mut on = Ground {
+        mesh,
+        p,
+        at: [0.45 + 0.1 * r(110), 0.45 + 0.1 * r(111)],
+    };
+    match what {
+        Wild::Bush => bush(&mut on, &r),
+        Wild::Flowers => flowers(&mut on, &r),
+        Wild::Stone => stones(&mut on, &r),
+        Wild::Stump => stump(&mut on, &r),
+    }
+}
+
+fn bush(on: &mut Ground, r: &impl Fn(u32) -> f32) {
+    let leaf = LEAVES[hash(on.p.x, on.p.z, 112) as usize % LEAVES.len()];
+    on.shade(0.40);
+    let blobs = 2 + hash(on.p.x, on.p.z, 113) % 2;
+    let turn = std::f32::consts::TAU * r(114);
+    for k in 0..blobs {
+        let a = turn + std::f32::consts::TAU * k as f32 / blobs as f32;
+        let size = if k == 0 {
+            1.0
+        } else {
+            0.72 + 0.15 * r(115 + k)
+        };
+        let out = if k == 0 { 0.05 } else { 0.18 };
+        let (x, z) = (a.cos() * out, a.sin() * out);
+        let light = 0.94 + 0.12 * r(118 + k);
+        let (wide, high) = (0.245 * size, (0.30 + 0.09 * r(121)) * size);
+        on.lump([x, z], [wide, high], leaf.map(|c| c * light), 122 + 10 * k);
+        if r(119) < 0.33 {
+            let petal = BLOSSOM[hash(on.p.x, on.p.z, 120) as usize % BLOSSOM.len()];
+            for i in 0..3 {
+                let t = a + 2.1 * i as f32;
+                let d = 0.55 * wide;
+                on.flower(
+                    [x + t.cos() * d, high * 0.86, z + t.sin() * d],
+                    0.028,
+                    petal,
+                );
+            }
+        }
+    }
+}
+
+fn flowers(on: &mut Ground, r: &impl Fn(u32) -> f32) {
+    // One kind to a patch: that of its middle.
+    let near = |v: i32| v.div_euclid(6);
+    let petal = PETALS[hash(near(on.p.x), near(on.p.z), 130) as usize % PETALS.len()];
+    let count = 6 + hash(on.p.x, on.p.z, 131) % 4;
+    for k in 0..count {
+        let a = 2.4 * k as f32 + 6.0 * r(132);
+        let out = 0.07 + 0.25 * ((k as f32 + r(140 + k)) / count as f32).sqrt();
+        let (x, z) = (a.cos() * out, a.sin() * out);
+        let high = 0.12 + 0.12 * r(150 + k);
+        let (dx, dz) = (-a.sin() * 0.014, a.cos() * 0.014);
+        on.blade(
+            [[x - dx, 0.0, z - dz], [x + dx, 0.0, z + dz], [x, high, z]],
+            STEM,
+        );
+        on.blade(
+            [
+                [x, 0.02, z],
+                [x + 4.0 * dx, 0.07, z + 4.0 * dz],
+                [x + dz, 0.0, z - dx],
+            ],
+            STEM,
+        );
+        on.flower([x, high, z], 0.058 + 0.014 * r(160 + k), petal);
+    }
+}
+
+fn stones(on: &mut Ground, r: &impl Fn(u32) -> f32) {
+    on.shade(0.27);
+    let turn = std::f32::consts::TAU * r(170);
+    // The small ones together on one side: around it, they were a turtle's head and legs.
+    for (k, (size, out, a)) in [(1.0, 0.06, 3.1), (0.68, 0.16, 0.0), (0.36, 0.25, 0.9)]
+        .into_iter()
+        .enumerate()
+    {
+        let color = MOSSY[(hash(on.p.x, on.p.z, 171) as usize + k) % MOSSY.len()];
+        let at = [(turn + a).cos() * out, (turn + a).sin() * out];
+        on.lump(at, [0.19 * size, 0.13 * size], color, 172 + 10 * k as u32);
+    }
+}
+
+fn stump(on: &mut Ground, r: &impl Fn(u32) -> f32) {
+    const SIDES: usize = 7;
+    on.shade(0.26);
+    let ring = |wide: f32, high: f32, ragged: f32, salt: u32| -> [[f32; 3]; SIDES] {
+        std::array::from_fn(|i| {
+            let a = std::f32::consts::TAU * i as f32 / SIDES as f32;
+            let w = wide * (0.9 + 0.2 * r(salt + i as u32));
+            [
+                a.cos() * w,
+                high + ragged * r(salt + 10 + i as u32),
+                a.sin() * w,
+            ]
+        })
+    };
+    let (foot, neck, top) = (
+        ring(0.21, 0.0, 0.0, 180),
+        ring(0.145, 0.07, 0.0, 200),
+        ring(0.13, 0.14, 0.09, 220),
+    );
+    let middle = [0.0, 0.08, 0.0];
+    for i in 0..SIDES {
+        let j = (i + 1) % SIDES;
+        let bark = ROTTEN_BARK.map(|c| c * (0.88 + 0.24 * r(240 + i as u32)));
+        for (low, up) in [(&foot, &neck), (&neck, &top)] {
+            on.facet([low[i], low[j], up[j]], middle, bark);
+            on.facet([low[i], up[j], up[i]], middle, bark);
+        }
+        on.facet(
+            [top[i], top[j], [0.0, 0.13, 0.0]],
+            [0.0, -1.0, 0.0],
+            ROTTEN_WOOD,
+        );
+    }
+}
+
+/// A block's top, to put facets on: `at`, their origin in it (x, z).
+struct Ground<'a> {
+    mesh: &'a mut MeshData,
+    p: Pos,
+    at: [f32; 2],
+}
+
+impl Ground<'_> {
+    fn push(&mut self, corners: [[f32; 3]; 3], normal: [f32; 3], [r, g, b]: [f32; 3], alpha: f32) {
+        let start = self.mesh.positions.len() as i32;
+        let base = [
+            self.p.x as f32 + self.at[0],
+            self.p.y as f32 + 1.0,
+            self.p.z as f32 + self.at[1],
+        ];
+        for c in corners {
+            self.mesh
+                .positions
+                .push(std::array::from_fn(|i| base[i] + c[i]));
+            self.mesh.normals.push(normal);
+            self.mesh.colors.push([r, g, b, alpha]);
+            self.mesh.levels.push(self.p.y as f32);
+            self.mesh.ramps.push(WILD);
+        }
+        self.mesh.indices.extend([0, 1, 2].map(|i: i32| start + i));
+    }
+
+    /// A flat triangle that faces away from `inside`.
+    fn facet(&mut self, [a, b, c]: [[f32; 3]; 3], inside: [f32; 3], color: [f32; 3]) {
+        let less = |p: [f32; 3], q: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| p[i] - q[i]) };
+        let (u, v) = (less(b, a), less(c, a));
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let dot = |p: [f32; 3], q: [f32; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+        let long = dot(n, n).sqrt().max(1e-9);
+        let out = dot(n, less(a, inside)) >= 0.0;
+        let normal = n.map(|x| if out { x / long } else { -x / long });
+        // Clockwise seen from outside (`MeshData::indices`).
+        self.push(if out { [a, c, b] } else { [a, b, c] }, normal, color, 1.0);
+    }
+
+    /// A triangle seen from both sides, lit as the ground.
+    fn blade(&mut self, [a, b, c]: [[f32; 3]; 3], color: [f32; 3]) {
+        for corners in [[a, b, c], [a, c, b]] {
+            self.push(corners, [0.0, 1.0, 0.0], color, 1.0);
+        }
+    }
+
+    /// The ground in the shade under something `wide`: it casts no shadow of its own.
+    fn shade(&mut self, wide: f32) {
+        const SIDES: usize = 9;
+        let color = block_color(terrier_sim::BlockKind::Grass, true).map(|c| c * 0.80);
+        let at = |i: usize| {
+            let a = std::f32::consts::TAU * i as f32 / SIDES as f32;
+            [a.cos() * wide, 0.012, a.sin() * wide]
+        };
+        for i in 0..SIDES {
+            let corners = [[0.0, 0.012, 0.0], at(i), at(i + 1)];
+            self.push(corners, [0.0, 1.0, 0.0], color, GRASS_ALPHA);
+        }
+    }
+
+    /// A rounded lump of facets on the ground, `wide` (its radius) and `high`, its corners uneven.
+    fn lump(&mut self, [x, z]: [f32; 2], [wide, high]: [f32; 2], color: [f32; 3], salt: u32) {
+        const SIDES: usize = 6;
+        let (px, pz) = (self.p.x, self.p.z);
+        let r = |k: u32| share(px, pz, salt * 31 + k);
+        let ring = |out: f32, up: f32, shift: f32, k: u32| -> [[f32; 3]; SIDES] {
+            std::array::from_fn(|i| {
+                let a = std::f32::consts::TAU * (i as f32 + shift) / SIDES as f32;
+                let w = wide * out * (0.88 + 0.24 * r(k + i as u32));
+                [
+                    x + a.cos() * w,
+                    high * up * (0.9 + 0.2 * r(k + 6 + i as u32)),
+                    z + a.sin() * w,
+                ]
+            })
+        };
+        let (low, mid) = (ring(0.92, 0.0, 0.0, 0), ring(1.0, 0.45, 0.5, 20));
+        let upper = ring(0.62, 0.86, 0.0, 40);
+        let top = [
+            x + wide * 0.2 * (r(60) - 0.5),
+            high,
+            z + wide * 0.2 * (r(61) - 0.5),
+        ];
+        let inside = [x, high * 0.4, z];
+        // Darker towards the ground, as in its own shade.
+        let shades = [0.74, 0.92, 1.06];
+        for i in 0..SIDES {
+            let j = (i + 1) % SIDES;
+            let h = (i + SIDES - 1) % SIDES;
+            for (corners, k) in [
+                ([low[i], low[j], mid[i]], 0),
+                ([low[i], mid[h], mid[i]], 0),
+                ([mid[h], mid[i], upper[i]], 1),
+                ([mid[i], upper[i], upper[j]], 1),
+                ([upper[i], upper[j], top], 2),
+            ] {
+                let light = shades[k] * (0.96 + 0.08 * r(70 + (5 * i + k) as u32));
+                self.facet(corners, inside, color.map(|c| (c * light).min(1.0)));
+            }
+        }
+    }
+
+    /// Two slim petals across each other, flat, seen from above.
+    fn flower(&mut self, [x, y, z]: [f32; 3], long: f32, color: [f32; 3]) {
+        let wide = long * 0.42;
+        for (u, v) in [([1.0, 0.0], [0.0, 1.0]), ([0.0, 1.0], [-1.0, 0.0])] {
+            let at = |a: f32, b: f32| [x + u[0] * a + v[0] * b, y + 0.01, z + u[1] * a + v[1] * b];
+            for end in [long, -long] {
+                self.blade([at(0.0, -wide), at(end, 0.0), at(0.0, wide)], color);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all() -> Vec<(Pos, Wild)> {
+        (0..128)
+            .flat_map(|z| (0..128).map(move |x| Pos::new(x, 3, z)))
+            .filter_map(|p| Some((p, wild(p)?)))
+            .collect()
+    }
+
+    #[test]
+    fn the_meadow_stays_open_with_some_of_each() {
+        let all = all();
+        let of = |w| all.iter().filter(|a| a.1 == w).count() as f32 / (128.0 * 128.0);
+        let (bushes, flowers) = (of(Wild::Bush), of(Wild::Flowers));
+        assert!((0.02..0.10).contains(&bushes), "{bushes}");
+        assert!((0.02..0.14).contains(&flowers), "{flowers}");
+        assert!((0.002..0.02).contains(&of(Wild::Stone)));
+        assert!((0.002..0.012).contains(&of(Wild::Stump)));
+    }
+
+    #[test]
+    fn everything_is_low_in_its_cell_and_faces_out() {
+        for (p, what) in all() {
+            let mut m = MeshData::default();
+            add_wild(&mut m, p, what);
+            for q in &m.positions {
+                assert!(
+                    (q[0].floor(), q[2].floor()) == (p.x as f32, p.z as f32),
+                    "{what:?} {q:?}"
+                );
+                assert!((4.0..=4.0 + HIGHEST).contains(&q[1]), "{what:?} {q:?}");
+            }
+            assert!(m.ramps.iter().all(|&r| r == WILD));
+            assert!(m.normals.iter().flatten().all(|n| n.is_finite()));
+        }
+    }
+}

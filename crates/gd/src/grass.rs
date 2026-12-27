@@ -1,5 +1,5 @@
-//! Tufts of grass on the meadow of the 3D level cut, engine-free: a few low blades here and there
-//! on the grass under the shown level, in patches, barely darker than the ground, and a rare pale
+//! Tufts of grass on the meadow of the 3D view, engine-free: a few low blades here and there
+//! on the grass (in the level cut, that under the shown level), in patches, barely darker than the ground, and a rare pale
 //! flower. They say how big things are, and what nobody touched: a tuft goes with its block, and does
 //! not show where something is ordered, stored or lying (`TerrierView::update_mown`). Fixed by the
 //! place, not by the seed: the same cell always grows the same tuft.
@@ -8,6 +8,7 @@ use terrier_sim::{BlockKind, CHUNK_SIZE, ChunkPos, Pos, World};
 
 use crate::mesher::{GRASS_ALPHA, MeshData, is_turf};
 use crate::palette::block_color;
+use crate::wild::{Wild, add_wild, on_a_way, wild};
 
 /// `MeshData::ramps` of the tufts, by which the cut shader knows them.
 pub const TUFT: f32 = 3.0;
@@ -24,7 +25,8 @@ const HUE: [f32; 3] = [0.84, 1.0, 0.74];
 /// sRGB: cream, pale yellow, white. None near a dwarf's ring or an order's orange.
 const PETALS: [[f32; 3]; 3] = [[0.95, 0.93, 0.82], [0.95, 0.89, 0.6], [0.93, 0.95, 0.96]];
 
-/// The tufts on the grass of `chunk`, drawn by the cut's own shader.
+/// The tufts on the grass of `chunk` and what else is wild there (`wild.rs`), drawn by the ground's
+/// own shaders.
 pub fn build_tufts(world: &World, chunk: ChunkPos) -> MeshData {
     let mut mesh = MeshData::default();
     let origin = World::chunk_origin(chunk);
@@ -32,8 +34,14 @@ pub fn build_tufts(world: &World, chunk: ChunkPos) -> MeshData {
         for dz in 0..CHUNK_SIZE {
             for dx in 0..CHUNK_SIZE {
                 let p = origin.offset(dx, dy, dz);
-                if world.in_bounds(p) && grows(world, p) {
-                    add_tuft(&mut mesh, p);
+                if !world.in_bounds(p) || !is_open_grass(world, p) {
+                    continue;
+                }
+                match wild(p) {
+                    Some(Wild::Bush | Wild::Stump) if on_a_way(world, p) => {}
+                    Some(what) => add_wild(&mut mesh, p, what),
+                    None if grows(p) => add_tuft(&mut mesh, p),
+                    None => {}
                 }
             }
         }
@@ -41,14 +49,17 @@ pub fn build_tufts(world: &World, chunk: ChunkPos) -> MeshData {
     mesh
 }
 
-/// Whether the block `p` has a tuft on it: grass with nothing over it, a tree or a boulder neither.
-fn grows(world: &World, p: Pos) -> bool {
-    is_turf(world, p)
-        && world.object_at(p.up()).is_none()
-        && share(p.x, p.z, 1) < (patch(p.x, p.z) - 0.4).max(0.0) / 0.6 * DENSEST
+/// Whether the block `p` is grass with nothing over it, a tree or a boulder neither.
+fn is_open_grass(world: &World, p: Pos) -> bool {
+    is_turf(world, p) && world.object_at(p.up()).is_none()
 }
 
-fn hash(x: i32, z: i32, salt: u32) -> u32 {
+/// Whether a tuft grows on the open grass block `p`.
+fn grows(p: Pos) -> bool {
+    share(p.x, p.z, 1) < (patch(p.x, p.z, PATCH, 0) - 0.4).max(0.0) / 0.6 * DENSEST
+}
+
+pub fn hash(x: i32, z: i32, salt: u32) -> u32 {
     let mut h = (x as u32)
         .wrapping_mul(0x9e37_79b1)
         .wrapping_add((z as u32).wrapping_mul(0x85eb_ca77))
@@ -59,17 +70,18 @@ fn hash(x: i32, z: i32, salt: u32) -> u32 {
 }
 
 /// A number from 0 to 1 for the cell and `salt`.
-fn share(x: i32, z: i32, salt: u32) -> f32 {
+pub fn share(x: i32, z: i32, salt: u32) -> f32 {
     (hash(x, z, salt) % 4096) as f32 / 4095.0
 }
 
-/// How thick the grass grows round a cell, 0 to 1, smoothly from patch to patch.
-fn patch(x: i32, z: i32) -> f32 {
-    let (u, v) = (x as f32 / PATCH, z as f32 / PATCH);
+/// How thick something grows round a cell, 0 to 1, smoothly from patch to patch, each `size` blocks
+/// wide; `salt`: which thing.
+pub fn patch(x: i32, z: i32, size: f32, salt: u32) -> f32 {
+    let (u, v) = (x as f32 / size, z as f32 / size);
     let (i, j) = (u.floor(), v.floor());
     let ease = |t: f32| t * t * (3.0 - 2.0 * t);
     let (s, t) = (ease(u - i), ease(v - j));
-    let at = |a: i32, b: i32| share(i as i32 + a, j as i32 + b, 0);
+    let at = |a: i32, b: i32| share(i as i32 + a, j as i32 + b, salt);
     let row = |b: i32| at(0, b) + (at(1, b) - at(0, b)) * s;
     row(0) + (row(1) - row(0)) * t
 }
@@ -140,6 +152,7 @@ fn add_blade(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wild::{HIGHEST, WILD};
 
     fn meadow() -> World {
         let mut w = World::new(Pos::new(64, 16, 64));
@@ -167,14 +180,22 @@ mod tests {
         let w = meadow();
         let grown = (0..64)
             .flat_map(|z| (0..64).map(move |x| Pos::new(x, 0, z)))
-            .filter(|&p| grows(&w, p))
+            .filter(|&p| wild(p).is_none() && grows(p))
+            .count();
+        let others = (0..64)
+            .flat_map(|z| (0..64).map(move |x| Pos::new(x, 0, z)))
+            .filter(|&p| wild(p).is_some())
             .count();
         assert!((0.08..0.25).contains(&(grown as f32 / 4096.0)), "{grown}");
         // No blade leaves its cell: as many cells have some as grow some.
-        assert_eq!(cells(&w).len(), grown);
+        assert_eq!(cells(&w).len(), grown + others);
         let mesh = build_tufts(&w, ChunkPos { x: 0, y: 0, z: 0 });
-        assert!(mesh.positions.iter().all(|p| (1.0..=1.3).contains(&p[1])));
-        assert!(mesh.ramps.iter().all(|&r| r == TUFT));
+        assert!(
+            mesh.positions
+                .iter()
+                .all(|p| (1.0..=1.0 + HIGHEST).contains(&p[1]))
+        );
+        assert!(mesh.ramps.iter().all(|&r| r == TUFT || r == WILD));
     }
 
     #[test]

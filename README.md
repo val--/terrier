@@ -590,7 +590,13 @@ The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor 
   scale and show the ground nobody touched. On the floors only (not on the hills cut by the level), fixed by the place,
   part of no rule. A tuft goes with its block; it does not show in a cell with an order, a stockpile or
   an item on the ground's top (`TerrierView::update_mown`), nor from so far that a cell is under 14 px. One
-  mesh a chunk, built with it, casting no shadow; hidden in the whole world.
+  mesh a chunk, built with it, casting no shadow; in the whole world too.
+- what else is wild on the meadow (`crates/gd/src/wild.rs`), by the tufts' rules and in their mesh: bushes and
+  clumps of flowers in patches (one kind of flower to a patch), and rarer flat mossy stones and old grey stumps.
+  Looks only: nothing in the game counts them, dwarves walk through, and a cell with an order, a stockpile or
+  an item is bare. At most 0.42 block high, greener and lower than boulders and dug stones; no bush or stump beside
+  a ramp or a ladder. Seen until a cell is under 9 px. Under 0.1 ms of GPU time on an RTX 4070
+  (shots 85, `--wild-only`).
 - dark caps and a contour: every other cap in a dark tint of its material, brown for earth (under grass
   too, so no cap reads as grass), grey for rock (`cut_style::cap_color`), under faint tile lines
   (30 % darker, `cut_style::CAP_GRID`), so the mass reads as solid ground whose cells can be counted

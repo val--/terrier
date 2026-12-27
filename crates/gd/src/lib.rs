@@ -20,6 +20,7 @@ mod tool;
 mod view2d;
 mod view3d;
 mod walls;
+mod wild;
 
 use godot::prelude::*;
 use terrier_sim::{Dir, Pos, World};
