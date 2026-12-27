@@ -259,7 +259,7 @@ def buckle(body, z, out):
 
 
 def trousers(body):
-    bm = body.skin(("hips", "thighs", "shins", "torso"), [((0, 0, 0.345), (0, 0, 1)), ((0, 0, 0.078), (0, 0, -1))])
+    bm = body.skin(("hips", "thighs", "shins", "torso"), [((0, 0, 0.328), (0, 0, 1)), ((0, 0, 0.078), (0, 0, -1))])
     largest(bm)
     garment(body, bm, 0.006, passes=14)
     return finish_mesh("trousers", bm, lambda c: "cloth")
@@ -357,7 +357,18 @@ def boots(body):
 
 
 def shoes(body):
-    return shod(body, "shoes", 0.086, 0.074)
+    low = shod(body, "shoes", 0.086, 0.074)
+    # The low opening gaped round the ankle when the foot bent: thick socks fill it.
+    bm = foot(body, 0.079, 0.008, 0.013, 16)
+    bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
+    lids = [f for f in bm.faces if f.normal.z > 0.99 and abs(f.calc_center_median().z - 0.079) < 1e-4 and len(f.verts) > 4]
+    for f in lids:
+        f.normal_update()
+    bmesh.ops.poke(bm, faces=lids)
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if min(v.co.z for v in f.verts) < 0.0785], context="FACES")
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+    bm.normal_update()
+    return join("shoes", [low, finish_mesh("socks", bm, lambda c: "cloth", 0.0)])
 
 
 def tucked_gloves(body):
@@ -877,7 +888,7 @@ def outfit(body, obj, arm, parts):
     for make in parts:
         o = make(body)
         F.skin_to(o, obj, arm, smooth_below=0.40 if make in SWAY else None)
-        steady(o, make is vest, SKIRT_PULL if make is coat else 1.0)
+        steady(o, make is vest, SKIRT_PULL if make is coat else 1.0, 0.030 if make is trousers and jumper not in parts else 0.0)
         if make is vest:
             even_out(o, lambda p: from_armhole(p) < 0.03, passes=4)  # no farther: the hips' share would come up
             # And more from the armpit up, or the edge breaks into steps under a raised arm.
@@ -892,6 +903,8 @@ def outfit(body, obj, arm, parts):
             even_out(o, in_armpit)
             if make is coat:  # its skirt passes from one leg to the other by degrees, or its hem has a step behind
                 even_out(o, lambda p: p.z < 0.325 and abs(p.y) < 0.2, passes=30, stepless=True)
+            if make is jumper:  # as the coat's
+                even_out(o, lambda p: p.z < 0.345 and abs(p.y) < 0.2, passes=60, stepless=True)
             if make is tshirt:  # cut finer under the braces: more passes to go as far
                 even_out(o, under_braces, passes=28, stepless=True)
         elif make is braces:
@@ -901,6 +914,8 @@ def outfit(body, obj, arm, parts):
             off_the_hand(o)
         if make in (fur_cuffs, shirt_cuffs):
             hold_as_one(o)
+        if make is tool_belt:
+            stiffen(o)
         made.append(o)
     if vest in parts:
         move_with(made[parts.index(vest_shirt)], made[parts.index(vest)])
@@ -1049,6 +1064,38 @@ def ease_fold(obj, arm, passes=25):
             verts[i + half].co += back
 
 
+def stiffen(obj):
+    """What hangs on the belt keeps its shape: each piece takes the belt's own weights where it hangs (a
+    thigh's pull on its lower end drew a pouch out to a point)."""
+    verts, near = obj.data.vertices, [[] for _ in obj.data.vertices]
+    for e in obj.data.edges:
+        a, b = e.vertices
+        near[a].append(b)
+        near[b].append(a)
+    left, pieces = set(range(len(verts))), []
+    while left:
+        piece, todo = set(), [left.pop()]
+        while todo:
+            i = todo.pop()
+            piece.add(i)
+            todo += [j for j in near[i] if j in left]
+            left.difference_update(near[i])
+        pieces.append(piece)
+    pieces.sort(key=lambda q: min(verts[i].co.y for i in q) - max(verts[i].co.y for i in q))  # the belt is the widest
+    belt_ = pieces[0]
+    for piece in pieces[1:]:
+        mid = sum((verts[i].co for i in piece), Vector()) / len(piece)
+        way = (mid - AXIS).to_2d().normalized()
+        close = sorted(belt_, key=lambda i: -(verts[i].co - AXIS).to_2d().normalized().dot(way))[:8]
+        mix = {}
+        for i in close:
+            for e in verts[i].groups:
+                mix[e.group] = mix.get(e.group, 0.0) + e.weight / len(close)
+        mix = four_bones(mix)
+        for g in obj.vertex_groups:
+            g.add(list(piece), mix.get(g.index, 0.0), "REPLACE")
+
+
 def hold_as_one(obj):
     """Each side of `obj` moves in one piece with the arm above the wrist: the mean of its vertices'
     weights, the hand's and fingers' left out."""
@@ -1067,9 +1114,10 @@ def hold_as_one(obj):
             obj.vertex_groups[g].add(own, w / whole, "REPLACE")
 
 
-def steady(obj, armholes, pull=1.0):
+def steady(obj, armholes, pull=1.0, lower=0.0):
     """Damps what the limbs do to the trunk's clothes, by place alone, so that every layer there moves alike and
-    none comes through another: the thighs' pull (times `pull`) fades out from the hips to the belt, which stays even; with
+    none comes through another: the thighs' pull (times `pull`) fades out from the hips to the belt, which stays even
+    (`lower` than that for what is worn under it: seated, it came out through the belt); with
     `armholes` the arms' share fades out just inside them, whatever skin is nearest (in the armpit the arm's
     and the flank's alternate, and would tear the edge into teeth), and a turned head pulls on nothing."""
     names = {g.index: g.name for g in obj.vertex_groups}
@@ -1080,7 +1128,7 @@ def steady(obj, armholes, pull=1.0):
     for v in obj.data.vertices:
         old = {e.group: e.weight for e in v.groups if e.weight > 0}
         arm = {g: w for g, w in old.items() if any(b in names.get(g, "") for b in ARM_BONES)}
-        legs = pull * (1.0 - smoothstep(0.255, 0.325, v.co.z))
+        legs = pull * (1.0 - smoothstep(0.255 - lower, 0.325 - lower, v.co.z))
         rest = {g: w * (legs if "Thigh" in names.get(g, "") else pull if "Calf" in names.get(g, "") else 1.0) for g, w in old.items() if g not in arm}
         neck = [g for g in rest if armholes and names.get(g, "").startswith(NECK_BONES)]
         if neck:

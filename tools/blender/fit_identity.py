@@ -95,7 +95,9 @@ BRAID_MIDDLE = lambda c: c.z < 0.745 and c.y > -0.045
 REGION_IDS = {"hair_top": 1, "hair_sides": 2, "hair_back": 3, "hair_long": 4}
 BRIM_Z, HEAD_CX = 0.866, -0.009  # hard hat B's brim as fit_pieces fits it (checked in check())
 UNDER_BRIM = 0.020  # the line is this much higher: where the brim meets the head, out of sight
-UNDER_BRIM_CROWN = 0.010  # and on CROWN_ONLY, whose nape came through the tighter hats
+UNDER_BRIM_CROWN = 0.0185  # and on CROWN_ONLY
+# CROWN_ONLY's nape is pressed to this off the skull above the brim line, or it came through the tighter hats.
+PRESSED = 0.013
 TOP_ELEVATION, BACK_AZIMUTH = 45.0, 60.0
 PROUD = 0.025
 # The topknot (shaved sides): all its hair above the brim line is the gathered crown, hair_top;
@@ -605,7 +607,7 @@ def clear_ears(obj, pid):
 # The crop's crown came out pitted: evened, shape (CROWN_PASSES above CROWN_Z) and shades (EVEN of them left).
 CROWN_Z, CROWN_PASSES, EVEN = 0.88, 25, 0.35
 CROWN_OVER = 0.010  # and no nearer the skull, whose round came through the big flat faces
-NAPE_OVER = 0.009  # behind too: he throws his head back in the dig
+NAPE_OVER = 0.012  # behind too: he throws his head back in the dig
 
 
 def even_crown(obj, body_bvh):
@@ -618,11 +620,22 @@ def even_crown(obj, body_bvh):
         for v in bm.verts:
             at, normal, _, _ = body_bvh.find_nearest(v.co)
             over = max(CROWN_OVER * min(max((v.co.z - CROWN_Z) / 0.03, 0.0), 1.0),
-                       NAPE_OVER * min(max((v.co.z - 0.77) / 0.02, 0.0), 1.0) if v.co.x < -0.06 else 0.0)
+                       NAPE_OVER * min(max((v.co.z - 0.750) / 0.012, 0.0), 1.0) if v.co.x < -0.06 else 0.0)
             if not v.is_boundary and (v.co - at).dot(normal) < over:
                 v.co = at + normal * over
     bm.to_mesh(obj.data)
     bm.free()
+    obj.data.update()
+
+
+def press_nape(obj, body_bvh):
+    for v in obj.data.vertices:
+        much = (min(max((v.co.z - BRIM_Z - 0.004) / 0.010, 0.0), 1.0) * min(max((BRIM_Z + 0.045 - v.co.z) / 0.02, 0.0), 1.0)
+                * min(max((-0.02 - v.co.x) / 0.03, 0.0), 1.0))
+        at, normal, _, _ = body_bvh.find_nearest(v.co)
+        off = (v.co - at).dot(normal)
+        if much > 0 and off > PRESSED:
+            v.co -= normal * (off - PRESSED) * much
     obj.data.update()
 
 
@@ -673,6 +686,8 @@ def split_and_fit(bust, kind, pid, target, body_bvh):
     if pid in IN_EAR:
         clear_ears(bust, pid)
         arch_ears(bust)
+    if pid in CROWN_ONLY:
+        press_nape(bust, body_bvh)
     if pid in OVER_EAR:
         over_ear(bust, *OVER_EAR[pid])
     if pid == "hair_long":

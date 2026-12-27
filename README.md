@@ -1294,7 +1294,7 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   sticks out. A sleeve and its cuff are cut square to the forearm and leave the hand's pull to it
   (`sleeve_left`, `off_the_hand`), or a gap opens between them when the wrist turns.
   The vest's hem is a plain strip hung over the belt (`HEM`). Its armholes are evened out as a hanging, a raised or a
-  loaded arm shows them (`fair_armholes`, `RAISED`), their edge going with the arm all round (`steady`) as one curve (`even_rims`), and the shirt tucked under them there (`tuck_in`). Boots and shoes hide the toes under one rounded cap
+  loaded arm shows them (`fair_armholes`, `RAISED`), their edge going with the arm all round (`steady`) as one curve (`even_rims`), and the shirt tucked under them there (`tuck_in`). What hangs on the tool belt keeps its shape (`stiffen`), and socks fill the low shoes. Boots and shoes hide the toes under one rounded cap
   (`TOES`) and stand on a sole (`sole`). The coat's skirt takes half a leg's swing (`SKIRT_PULL`).
   In the armpits the cloth is drawn smooth (`relax`), or a raised arm would unfold it into teeth.
   The arm's skin under the shortest sleeve is the torso's (`base_masks.py` `SHORT_SLEEVE`), hidden with it.
@@ -1733,7 +1733,7 @@ colour (beards and moustache by `beard`, which follows it).
   kept and greyed. The braids' front braid is cut off and the back one mirrored, and their front
   drawn down the forehead to the crop's hairline (Tripo's was high, the temples bare), the near
   white patch at their temples darkened (`BRIGHTEST`); the crop's lock in the ear is cut off
-  (`IN_EAR`) and its rim cut round the ears (`EAR_ARCH`); the long hair's right side, torn open over the ear, is his left one mirrored. `-- --regions` writes only the region maps again, the pieces left alone.
+  (`IN_EAR`) and its rim cut round the ears (`EAR_ARCH`); the topknot's nape is pressed flat above the brim line (`PRESSED`), to stay under the tighter hats; the long hair's right side, torn open over the ear, is his left one mirrored. `-- --regions` writes only the region maps again, the pieces left alone.
   - `hair/hair_topknot`: rigid on `Head`. `hair/hair_crop` (rigid, the neck came out through its nape
     when he bowed his head; its pitted crown is evened, `even_crown`), `hair_long`, `hair_braids`: skinned
     on `Head`, the neck and the spine (rigid, they went 30 to 35 mm into the upper back in
