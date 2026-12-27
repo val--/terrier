@@ -2515,7 +2515,10 @@ Not in the sim yet. The two parts have different owners:
   times slower (`SLOW_SWING_TICKS`) and the journal says so. No food is produced yet: a new game
   puts `START_FOOD_DAYS` days of rations (3 a dwarf a day, piles of 5) on the nearest cells
   around the start, a third item kind (`Ration`, `%` on the map, crates in 3D), hauled and
-  stacked as stones are. The journal tells a need gone urgent or empty, food running low (one
+  stacked as stones are. Dwarves walk round the crates: a cell with food costs every walk through it six flat steps
+  more (`FOOD_PENALTY`), so they cross one only when the way round is longer or there is none; a hauler takes and
+  puts down a ration from the cell beside, unless the pile and the stockpile cell are two steps apart or less.
+  The journal tells a need gone urgent or empty, food running low (one
   day left) and food run out; the hover line adds `hungry`, `very tired`, `starving` and so on,
   and says `eating`, `going to eat`, `sleeping`. A sleeper lies on his side in 3D with a `z`
   over him, and has a small `z` by his sign on the map. `Sim::set_needs(false)` (a test switch,

@@ -765,3 +765,76 @@ fn hunger_and_tiredness_set_the_pace_of_a_walk() {
         "{why:?}"
     );
 }
+
+/// The cells dwarf 0 walks through on his way from (4, 4) to dig the rock at (12, 4), in a hall of
+/// rows `rows`, a row of `crates` across it at x = 8.
+fn way_past_crates(rows: std::ops::RangeInclusive<i32>, crates: &[i32]) -> Vec<Pos> {
+    let mut w = flat_world();
+    for z in (0..24).filter(|z| !rows.contains(z)) {
+        for x in 0..24 {
+            for y in 3..8 {
+                w.set(Pos::new(x, y, z), BlockKind::Rock);
+            }
+        }
+    }
+    let target = cell(12, 4);
+    w.set(target, BlockKind::Rock);
+    let mut sim = edited(&Sim::with_world(1, w, &[cell(4, 4)]), |s| {
+        set_gauges(s, 0, HUNGER_FULL, SLEEP_FULL);
+        for &z in crates {
+            put_rations(s, cell(8, z), 5);
+        }
+    });
+    sim.order_dig(target).unwrap();
+    let mut way = Vec::new();
+    for _ in 0..600 {
+        sim.tick();
+        let at = sim.dwarves()[0].pos;
+        if way.last() != Some(&at) {
+            way.push(at);
+        }
+        if sim.world().is_air(target) {
+            return way;
+        }
+    }
+    panic!("never dug: {way:?}");
+}
+
+#[test]
+fn a_dwarf_walks_round_a_crate_and_through_it_when_he_must() {
+    let crossed = |way: &[Pos], z: i32| way.contains(&cell(8, z));
+    let way = way_past_crates(2..=6, &[4]);
+    assert!(!crossed(&way, 4), "round one crate: {way:?}");
+    let way = way_past_crates(2..=6, &[3, 4, 5]);
+    assert!(
+        !(3..=5).any(|z| crossed(&way, z)),
+        "round three in a row: {way:?}"
+    );
+    let way = way_past_crates(4..=4, &[4]);
+    assert!(crossed(&way, 4), "no way round: {way:?}");
+    let way = way_past_crates(3..=5, &[3, 4, 5]);
+    assert!(
+        (3..=5).any(|z| crossed(&way, z)),
+        "the hall is full: {way:?}"
+    );
+}
+
+/// Rations are hauled from beside their cell to beside the stockpile's: never a foot in a crate.
+#[test]
+fn a_hauler_takes_and_puts_down_rations_from_the_cell_beside() {
+    let mut sim = Sim::with_world(1, flat_world(), &[cell(4, 4)]);
+    sim.set_free_time(false);
+    sim.designate_stockpile(cell(16, 4), cell(16, 4)).unwrap();
+    let mut sim = edited(&sim, |s| {
+        set_gauges(s, 0, HUNGER_FULL, SLEEP_FULL);
+        put_rations(s, cell(8, 4), 3);
+    });
+    for _ in 0..1000 {
+        sim.tick();
+        let at = sim.dwarves()[0].pos;
+        assert!(![cell(8, 4), cell(16, 4)].contains(&at), "in a crate");
+    }
+    assert_eq!(sim.loose_items().count(), 0);
+    let stacks: Vec<_> = sim.stockpile().collect();
+    assert_eq!(stacks, [(cell(16, 4), Some((ItemKind::Ration, 3)))]);
+}

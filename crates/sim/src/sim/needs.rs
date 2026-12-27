@@ -22,7 +22,7 @@
 //! piles of `STACK_MAX` around where it arrives, its dwarves' gauges staggered (`stagger_gauges`).
 //! Nothing makes more food yet. Nothing here draws from a random stream.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -33,7 +33,7 @@ use super::{
     DIG_HIT_TICKS, DigJob, DigStage, Dwarf, DwarfId, Errand, Event, ItemKind, Job, STACK_MAX, Sim,
     TickReport,
 };
-use crate::path::moves;
+use crate::path::{FOOD_PENALTY, moves};
 use crate::world::Pos;
 
 /// One in-game day: 10 minutes at 10 ticks a second. The rates below are set on it: about three
@@ -429,6 +429,16 @@ impl Sim {
         self.items.loose_count(cell, ItemKind::Ration) + stacked
     }
 
+    /// What walking through a cell adds to a walk, work or free time: `FOOD_PENALTY` where food
+    /// lies, so that dwarves go round the crates; nothing with the route preference off.
+    pub(super) fn through_food(&self) -> impl Fn(Pos) -> u32 + use<> {
+        let crates: BTreeSet<Pos> = (self.items_on_ground())
+            .filter(|&(_, k, _)| k == ItemKind::Ration && !self.plain_routes)
+            .map(|(cell, _, _)| cell)
+            .collect();
+        move |p| if crates.contains(&p) { FOOD_PENALTY } else { 0 }
+    }
+
     /// Rations of `cell` nobody counts on: neither a hauler on his way to it nor a dwarf on his
     /// way to eat it.
     fn edible(&self, cell: Pos) -> u32 {
@@ -550,7 +560,8 @@ impl Sim {
         self.keep_reaches(reaches);
         let goals: Vec<(Pos, u32)> = seats.iter().map(|(&p, &(cost, _))| (p, cost)).collect();
         let cost = self.work_move_cost();
-        let path = (self.haul_paths.0).find_best(&self.world, at, &goals, cost);
+        let through = self.through_food();
+        let path = (self.haul_paths.0).find_best(&self.world, at, &goals, cost, through);
         let dwarf = self.dwarves[i].id;
         let needs = &mut self.dwarves[i].needs;
         let Some(path) = path else {

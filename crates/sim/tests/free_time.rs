@@ -629,7 +629,8 @@ fn free_dwarves_do_not_stop_on_food() {
     let mut crossed = 0;
     for tick in 0..6000 {
         sim.tick();
-        for d in sim.dwarves().iter().filter(|d| food.contains(&d.pos)) {
+        let left: BTreeSet<Pos> = sim.loose_items().map(|(p, _, _)| p).collect(); // the rest is eaten
+        for d in sim.dwarves().iter().filter(|d| left.contains(&d.pos)) {
             crossed += 1;
             let idles = matches!(d.pastime(), Some(Pastime::Rest | Pastime::Chat(_)));
             assert!(!idles, "{} stops on food at tick {tick}", d.name);

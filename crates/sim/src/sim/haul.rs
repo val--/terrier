@@ -14,7 +14,8 @@
 //! stockpile are never hauled again; loose items lying on a stockpile cell are, like any others.
 //!
 //! The hauler walks to the item's cell, picks it up as he arrives and walks on at once to the
-//! stockpile cell, where he puts it on the stack as he arrives: he never stops with his job, so
+//! stockpile cell, where he puts it on the stack as he arrives; a ration he takes and puts down
+//! from the cell beside, not to walk into the crate (`beside_crate`). He never stops with his job, so
 //! the cells that matter are the two his walks end in, which he holds as any walker does
 //! (`stops`). He counts as a worker there: a free dwarf stopped on his way steps aside.
 //!
@@ -120,8 +121,10 @@ impl Sim {
     /// The walk from dwarf `i`'s cell to `goal`, `None` when there is none.
     pub(super) fn haul_walk(&mut self, i: usize, goal: Pos) -> Option<VecDeque<Pos>> {
         let cost = self.work_move_cost();
+        let through = self.through_food();
+        let goals = [(goal, 0)];
         (self.haul_paths.0)
-            .find_by(&self.world, self.dwarves[i].pos, &[goal], cost)
+            .find_best(&self.world, self.dwarves[i].pos, &goals, cost, through)
             .map(VecDeque::from)
     }
 
@@ -224,7 +227,7 @@ impl Sim {
             }
         }
         let at = self.dwarves[i].pos;
-        if at == job.goal() {
+        if at == job.goal() || self.beside_crate(i, &job) {
             if job.carrying {
                 self.items.put_on_stack(job.to, job.kind);
                 report.items_changed = true;
@@ -270,6 +273,21 @@ impl Sim {
             }
             None => self.give_up(i, job, report),
         }
+    }
+
+    /// True when dwarf `i`, hauling a ration, is one flat step from the end of his walk, in a cell
+    /// no other dwarf holds: he does the rest from there, as the crate fills its cell. Only when no
+    /// cell is beside both ends of the haul: from one, he would move a whole pile without a step.
+    fn beside_crate(&self, i: usize, job: &HaulJob) -> bool {
+        let at = self.dwarves[i].pos;
+        job.kind == ItemKind::Ration
+            && !self.plain_routes
+            && manhattan(job.from, job.to) > 2
+            && job.path.len() == 1
+            && job.path[0] == job.goal()
+            && job.path[0].y == at.y
+            && move_between(&self.world, at, job.path[0]).is_some()
+            && !self.stops.held_by_other(at, i)
     }
 
     /// A free place for dwarf `i`'s `kind` in his region, nearest him.

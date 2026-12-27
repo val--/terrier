@@ -451,7 +451,9 @@ impl Sim {
     /// again, and again. A cell is lost only when every walk to it crosses one.
     /// Without `climbs`, no walk goes over a whole-block climb or drop.
     fn nearby(&self, at: Pos, taken: &Taken, climbs: bool) -> Nearby {
-        Nearby::new(&self.world, at, self.free_move_cost(), |q, kind| {
+        let (cost, through) = (self.free_move_cost(), self.through_food());
+        let weigh = |q, kind| cost(kind) + through(q);
+        Nearby::new(&self.world, at, weigh, |q, kind| {
             (climbs || !kind.is_climb()) && !taken.on_task(q)
         })
     }
@@ -494,7 +496,7 @@ impl Taken {
 /// The cells at most `WANDER_STEPS` moves from `start` by the moves (to a cell, of a kind) `pass` accepts, breadth
 /// first in `moves` order, `start` first: the pathing's own moves, so never a drop or a climb it
 /// would not take, and never into unknown blocks (they are rock in the colony's world). The walk
-/// to each (`path_to`) is the cheapest by the move costs given among those of at most
+/// to each (`path_to`) is the cheapest by the costs given (of a move, to a cell) among those of at most
 /// `WANDER_STEPS` such moves.
 struct Nearby {
     cells: Vec<Pos>,
@@ -511,7 +513,7 @@ impl Nearby {
     fn new(
         world: &World,
         start: Pos,
-        cost: fn(MoveKind) -> u32,
+        cost: impl Fn(Pos, MoveKind) -> u32,
         pass: impl Fn(Pos, MoveKind) -> bool,
     ) -> Self {
         const SIDE: usize = 2 * WANDER_STEPS as usize + 1;
@@ -537,7 +539,7 @@ impl Nearby {
                         cells.push(q);
                         depth.push(depth[next] + 1);
                     }
-                    links.push((next as u16, *slot, cost(kind)));
+                    links.push((next as u16, *slot, cost(q, kind)));
                 }
             }
             next += 1;

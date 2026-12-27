@@ -40,6 +40,10 @@ pub const CLIMB_DOWN_TICKS: u32 = 12;
 /// sixteen cells longer, and climbs when the way round is a long one or there is none
 /// (`MoveKind::cost`).
 pub const CLIMB_PENALTY: u32 = 16 * STEP_TICKS;
+/// What walking through a cell where food lies costs the path search on top of the move: six flat
+/// steps. A dwarf walks round a crate, and through it when the way round is longer than that or
+/// there is none (`Sim::through_food`).
+pub const FOOD_PENALTY: u32 = 6 * STEP_TICKS;
 
 /// How fast a dwarf takes a step, chosen as it starts (`Sim` decides it from why he walks and
 /// how he is). Only a flat step depends on it.
@@ -266,17 +270,19 @@ impl PathSearch {
         cost: fn(MoveKind) -> u32,
     ) -> Option<Vec<Pos>> {
         let goals: Vec<(Pos, u32)> = goals.iter().map(|&g| (g, 0)).collect();
-        self.find_best(world, start, &goals, cost)
+        self.find_best(world, start, &goals, cost, |_| 0)
     }
 
     /// `find_by`, to the goal whose way costs the least with what ending there costs added (each
-    /// goal's own).
+    /// goal's own), and `through` a cell on the way what it adds to the move into it (not into a
+    /// goal: what ending there costs says it all).
     pub fn find_best(
         &mut self,
         world: &World,
         start: Pos,
         goals: &[(Pos, u32)],
         cost: fn(MoveKind) -> u32,
+        through: impl Fn(Pos) -> u32,
     ) -> Option<Vec<Pos>> {
         if goals.is_empty() || !world.in_bounds(start) {
             return None;
@@ -360,8 +366,15 @@ impl PathSearch {
                 return Some(path);
             }
             for (n, kind) in moves(world, p) {
-                let ng = g + cost(kind);
                 let ni = index(n);
+                let mut ng = g + cost(kind);
+                if ng >= cost_to(self, ni) {
+                    continue;
+                }
+                let added = through(n);
+                if added > 0 && !goals.iter().any(|goal| goal.0 == n) {
+                    ng += added;
+                }
                 if ng < cost_to(self, ni) {
                     set(self, ni, ng, index(p) as u32);
                     open.push(Reverse((ng + heuristic(n), ng, ni as u32, n, false)));

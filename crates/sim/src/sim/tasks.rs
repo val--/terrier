@@ -993,16 +993,19 @@ impl Sim {
         if planning.traps(&others, target, kind, reaches) {
             return Err(DigError::WouldTrap);
         }
-        // What each spot's height adds to its way, over the least: with no choice, nothing.
+        // What each spot's height, and the food that lies there, add to its way, over the least: with no
+        // choice, nothing.
+        let through = self.through_food();
         let height = |q: &Pos| match kind {
             OrderKind::Dig if !self.plain_routes && q.y > target.y => FROM_ABOVE_COST,
             _ => 0,
         };
-        let least = spots.iter().map(height).min().unwrap_or(0);
-        let spots: Vec<(Pos, u32)> = spots.iter().map(|q| (*q, height(q) - least)).collect();
+        let there = |q: &Pos| height(q) + through(*q);
+        let least = spots.iter().map(there).min().unwrap_or(0);
+        let spots: Vec<(Pos, u32)> = spots.iter().map(|q| (*q, there(q) - least)).collect();
         (planning
             .path
-            .find_best(&self.world, at, &spots, self.work_move_cost()))
+            .find_best(&self.world, at, &spots, self.work_move_cost(), through))
         .ok_or(DigError::Unreachable)
     }
 
