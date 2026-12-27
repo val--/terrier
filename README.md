@@ -1299,9 +1299,10 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   In the armpits the cloth is drawn smooth (`relax`), or a raised arm would unfold it into teeth.
   The arm's skin under the shortest sleeve is the torso's (`base_masks.py` `SHORT_SLEEVE`), hidden with it.
   Collars and the skin over them end along one line round the neck (`base_masks.py` `neck_line`).
+  Under the coat the thighs are slimmer and its skirt flares (`slim_under`, `flare`), so that knees stay inside.
   Asleep, he lays his hat on the floor (`dwarf_view.gd` `doff`).
   They carry the base's joints: after `build_dwarf.py -- --base male_v3` run it again, or the rig
-  refuses them. `tools/blender/trim_beard.py` took the strand off the nose of the braided beard,
+  refuses them. `tools/blender/trim_beard.py` takes the strand off the nose of the braided beard (run it after each `--finish`),
   `mend_braids.py` lays clean hair over the dark band at the nape of the braids and over the ears, flush with the hair above
   it, and takes out the torn hem's shreds: run it after `fit_identity.py -- --finish`, then `-- --regions` again.
 - Shots: `--looks-only` (`shots/looks.gd`, `82*.png`, in no other run): fails unless 24 dwarves are

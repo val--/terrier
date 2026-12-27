@@ -632,19 +632,27 @@ def clear_ears(obj, pid):
 
 # The crop's crown came out pitted: evened, shape (CROWN_PASSES above CROWN_Z) and shades (EVEN of them left).
 CROWN_Z, CROWN_PASSES, EVEN = 0.88, 25, 0.25
+BEARD_EVEN = 0.8  # of the beards' shades left: with fewer they lose their locks and look moulded
 PITTED_Z = 0.79  # and its sides and back, down to here
 CROWN_OVER = 0.010  # and no nearer the skull, whose round came through the big flat faces
 NAPE_OVER = 0.012  # behind too: he throws his head back in the dig
 
 
-def own_normals(obj, passes=0):
+# These pieces' passes: the long hair's back is pitted between the locks, and the beards' right sides.
+OWN_NORMALS = {"hair_crop": 0, "hair_braids": 0, "hair_long": 4,
+               "beard_short": 2, "beard_braided": 2, "beard_forked": 2}
+
+
+def own_normals(obj, passes=0, cheeks=False):
     """Lights the piece by its shape as it is now: Tripo's normals still drew the pits smoothed out of the crop,
-    and broke along the seams. `passes` of smoothing first."""
+    and broke along the seams. `passes` of smoothing first,
+    of the `cheeks` alone if asked: elsewhere it drew the beards in over the mouth."""
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    inner = [v for v in bm.verts if not v.is_boundary and (not cheeks or abs(v.co.y) > 0.085)]
     for _ in range(passes):
-        bmesh.ops.smooth_vert(bm, verts=[v for v in bm.verts if not v.is_boundary], factor=0.5,
+        bmesh.ops.smooth_vert(bm, verts=inner, factor=0.5,
                               use_axis_x=True, use_axis_y=True, use_axis_z=True)
     bm.to_mesh(obj.data)
     bm.free()
@@ -711,7 +719,7 @@ def split_and_fit(bust, kind, pid, target, body_bvh):
     for g in groups:
         if len(g) >= MIN_SHARE * len(groups[0]):
             keep.update(g)
-    greyed = repaint(bust, px, keep, BRIGHTEST.get(pid, 1.0), EVEN if pid == "hair_crop" else 1.0)
+    greyed = repaint(bust, px, keep, BRIGHTEST.get(pid, 1.0), EVEN if pid == "hair_crop" else BEARD_EVEN if pid in SEATED else 1.0)
     bm = bmesh.new()
     bm.from_mesh(me)
     bm.faces.ensure_lookup_table()
@@ -739,8 +747,8 @@ def split_and_fit(bust, kind, pid, target, body_bvh):
         over_ear(bust, *OVER_EAR[pid])
     if pid == "hair_long":
         mirror_left(bust)
-    if pid in ("hair_crop", "hair_braids", "hair_long"):
-        own_normals(bust, 4 if pid == "hair_long" else 0)  # its back is pitted too, between the locks
+    if pid in OWN_NORMALS:
+        own_normals(bust, OWN_NORMALS[pid], kind == "beard")
     moves = np.linalg.norm(field, axis=1)
     return {"icp": err, "faces": len(keep), "mended": len(flipped & keep), "greyed": greyed, "seated": seated,
             "dropped": sum(len(g) for g in groups) - len(keep),

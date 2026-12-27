@@ -896,6 +896,26 @@ HATS = {"knit_cap": ("Knitted cap", cap), "horned_helm": ("Horned helmet", horne
 SWAY = (vest_shirt, tshirt, jumper, coat, belt, tool_belt, vest, braces)
 # How much of a leg's swing the coat's skirt takes: all of it rolls the front up to the belt.
 SKIRT_PULL = 0.5
+SLIMMER, FLARE = 0.022, 0.010  # see slim_under and flare
+
+
+def slim_under(obj, much):
+    """Under the coat the thighs are slimmer: a raised knee came through its front."""
+    for v in obj.data.vertices:
+        side = 1 if v.co.y > 0 else -1
+        off = Vector((v.co.x - AXIS.x, v.co.y - side * 0.075, 0))
+        ease = smoothstep(0.12, 0.18, v.co.z) * (1.0 - smoothstep(0.28, 0.32, v.co.z))
+        ease *= smoothstep(-0.04, 0.03, off.x + abs(off.y) * 0.5)
+        if off.length > 1e-4:
+            v.co -= off.normalized() * min(much * ease, off.length * 0.5)
+
+
+def flare(obj, much):
+    """The coat's skirt hangs clear of the thighs in front and at the sides."""
+    for v in obj.data.vertices:
+        off = Vector((v.co.x - AXIS.x, v.co.y, 0))
+        if v.co.z < 0.32 and abs(v.co.y) < 0.24 and off.length > 1e-4:
+            v.co += off.normalized() * much * (1.0 - smoothstep(0.20, 0.32, v.co.z)) * smoothstep(-0.10, 0.0, v.co.x)
 
 
 def outfit(body, obj, arm, parts):
@@ -934,6 +954,10 @@ def outfit(body, obj, arm, parts):
             hold_as_one(o)
         if make is tool_belt:
             stiffen(o)
+        if coat in parts and make is trousers:
+            slim_under(o, SLIMMER)
+        if make is coat:
+            flare(o, FLARE)
         made.append(o)
     for make in (belt, tool_belt):
         if make in parts and coat not in parts:
