@@ -1380,7 +1380,7 @@ func _fade_overlay(factor: Color) -> StandardMaterial3D:
 		return null
 	if not _fades.has(factor):
 		_fades[factor] = DwarfView.fade_overlay()
-		_fades[factor].albedo_color = factor.linear_to_srgb()
+		DwarfView.set_fade(_fades[factor], factor)
 	return _fades[factor]
 
 

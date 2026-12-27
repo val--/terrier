@@ -426,6 +426,14 @@ static func fade_overlay() -> StandardMaterial3D:
 	return m
 
 
+## Has `overlay` (fade_overlay) darken by `factor` (linear). The Mobile renderer halves what a material
+## gives before it blends it (its colours are stored halved, to hold up to twice white): given twice,
+## or all it darkened came out half as bright as the ground there.
+static func set_fade(overlay_material: StandardMaterial3D, factor: Color) -> void:
+	var stored := 0.5 if RenderingServer.get_current_rendering_method() == "mobile" else 1.0
+	overlay_material.albedo_color = Color(factor / stored, 1.0).linear_to_srgb()
+
+
 ## Swung over his head under a block drawn low (TerrierView.set_low_walls), the pickaxe would stick out of
 ## its top: it is not drawn that long. (Its layers, as `visible` says whether he holds it.)
 func _keep_under_cut() -> void:
@@ -455,7 +463,7 @@ func _darken(delta: float) -> void:
 	if fade == _fade:
 		return
 	_fade = fade
-	_fade_material.albedo_color = fade.linear_to_srgb()
+	set_fade(_fade_material, fade)
 	overlay = null if fade == Color.WHITE else _fade_material
 	for mesh in _meshes:
 		mesh.material_overlay = overlay

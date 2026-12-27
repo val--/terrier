@@ -641,7 +641,8 @@ was as dark as the bottom of a shaft. A column is dug once its ground is lower t
 began (`TerrierSim` `grounds`, the green of `TerrierView.roofs`); its hole, and what lies under any ground, keep the full steps.
 Boulders, dwarves, what they carry and items fade as the ground they are on (`TerrierView.fade_at`),
 dwarves and items never under 62 % (`figure_fade_at`; at the deepest step they were black shapes):
-an overlay material multiplying what is drawn (`main.gd` `_fade_overlay`, `dwarf_view.gd` `_darken`), the
+an overlay material multiplying what is drawn (`main.gd` `_fade_overlay`, `dwarf_view.gd` `_darken`;
+`set_fade`: the Mobile renderer halves it, so it is given twice), the
 items by their instances' colours (`_refresh_items`). A dwarf's ring does not, so he is found at
 once. Trees fade in their shader by height, as open ground does, each
 part as deep as it is (`tree.gdshader`, the factors from `TerrierView.open_fade_color`). Each hollow (open cells side by side whose bottom is under
