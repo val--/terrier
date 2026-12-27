@@ -26,6 +26,10 @@ const ZOOM := 16.0
 ## The ladder's levels: deep enough for a corridor and a room clear of the surface's ramps.
 const DEPTH := 4
 
+## How high over his feet a pickaxe is held near the top of its swing, in metres: the two-handed dig
+## (dwarf_bases.py `dig`) takes its grip from 0.36 up to 0.64.
+const RAISED := 0.55
+
 var kit: ShotKit
 var main: Node3D
 var buttons: Layout
@@ -524,10 +528,10 @@ func _from_the_level_above(cell: Vector2i) -> bool:
 				if f._shake_px > 0.0:
 					shook[look] += 1
 				f._shake_px = 0.0
-			# Whenever a pickaxe is over his head.
+			# Whenever a pickaxe is at the top of its swing.
 			var raised: bool = main.dwarves.any(func(v): return v._pickaxe.visible \
 				and main.sim.dwarf_cell(v.index) == Vector3i(cell.x, level, cell.y) \
-				and v._pickaxe.global_position.y > v.position.y + 0.8)
+				and v._pickaxe.global_position.y > v.position.y + RAISED)
 			if look > level and raised:
 				looked += 1
 				main.set_process(false)  # it shows them again each frame
