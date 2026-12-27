@@ -57,6 +57,10 @@ const MARKER_SIZE := 0.9
 const RAMPS := ["ramp_up", "ramp_down"]
 ## The gaits build_dwarf.py makes, in place, each with its ground speed in the clips file.
 const GAITS := ["run", "ramp_up", "ramp_down"]
+## The activities that walk. He goes from one gait to another in step (all begin as the left foot lands), and sets
+## off with that foot under him, the other passing.
+const STRIDES := ["walking", "hurrying", "ramp_up", "ramp_down"]
+const SET_OFF := 0.18  # of the loop
 ## One level up or down a ladder: the ladder clip (`_place_ladder`), and the feet are not placed
 ## (no floor under them in the shaft).
 const LADDERS := ["ladder_up", "ladder_down"]
@@ -572,7 +576,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	if _gestures != null:
 		_gestures.carries = sim.dwarf_carrying(index)
 		_gestures.on_shoulder = climbing or activity == "ladder"
-		_gestures.walking = activity in ["walking", "hurrying"] or activity in RAMPS
+		_gestures.walking = activity in STRIDES
 		_gestures.running = activity == "hurrying"
 		_gestures.load = 0.0 if climbing or activity == "ladder" else LOADS.get(sim.dwarf_carrying(index), 0.0)
 		_gestures.set_mood(_mood(activity, delta))
@@ -584,6 +588,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	if _feet != null:
 		_feet.body_y = global_position.y
 		var on := 0.0 if climbing or kind in LADDERS or _lie > 0.0 or activity == "eating" else 1.0
+		_feet.holds = activity in STRIDES
 		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * delta)
 	_place_marker(climbing)
 
@@ -702,9 +707,11 @@ func set_activity(activity: String) -> void:
 		return
 	var was_digging := _activity == "digging"
 	var was_resting := _activity in ["eating", "sleeping"]
+	var was_walking := _activity in STRIDES
 	_activity = activity
 	if _player == null:
 		return
+	var step := _player.current_animation_position / _player.current_animation_length if was_walking else SET_OFF
 	match activity:
 		"walking":
 			_player.play("walk", DIG_BLEND_OUT if was_digging else BLEND, _walk_rate())
@@ -728,6 +735,8 @@ func set_activity(activity: String) -> void:
 		_:
 			# Each at his own pace, or a crowd standing about breathes as one.
 			_player.play("idle", DIG_BLEND_OUT if was_digging else REST_BLEND if was_resting else BLEND, _breath)
+	if activity in STRIDES:
+		_player.seek(step * _player.current_animation_length, false)
 	if _loaf != null:
 		_loaf.visible = activity == "eating"
 	if was_digging:

@@ -35,6 +35,9 @@ const DRAGGED := 0.7
 ## Metres a second of a hurried walk (sim FAST_STEP_TICKS).
 const HURRY := 2.0
 const MOST_STEPS := 4.0
+## Of the walk cycle, when the left foot is flat on the ground; and a corner, radians.
+const SOLE_DOWN := 0.2
+const CORNER := 0.6
 ## Points of the walk cycle looked at.
 const POINTS := 24
 ## Radians: the model this close to its facing counts as turned.
@@ -144,6 +147,8 @@ func _heavy() -> bool:
 				await main.get_tree().process_frame
 			cycles[how].append(drawn.duplicate())
 	body.modification_processed.disconnect(note)
+	if not await _corner(view, skel, cycle):
+		return false
 	view._activity = ""  # the view plays its own clip again
 	view.set_process(true)
 	main.set_process(true)
@@ -175,6 +180,36 @@ func _heavy() -> bool:
 			return kit.fail("feet shots: a dwarf patters (%s)" % clip)
 	if lifts.tired > DRAGGED * lifts.plain:
 		return kit.fail("feet shots: the tired one does not drag his feet")
+	return true
+
+
+## His left foot down, he turns and goes on by hand: held (foot_placement.gd), it stays; not held, it goes
+## along, or this checks nothing. False after failing.
+func _corner(view: Node3D, skel: Skeleton3D, cycle: float) -> bool:
+	var toe := skel.find_bone("L_ToeBase")
+	var at := [Vector3.ZERO]
+	var note := func() -> void: at[0] = skel.global_transform * skel.get_bone_global_pose(toe).origin
+	view._feet.modification_processed.connect(note)
+	view._feet.influence = 1.0
+	view._player.seek(cycle * SOLE_DOWN, true)
+	var stood: Transform3D = view.transform
+	var went := {}
+	for holds in [false, true]:
+		view.transform = stood
+		view._feet.holds = holds
+		for i in 2:
+			await main.get_tree().process_frame
+		var from: Vector3 = at[0]
+		view.rotate_y(CORNER)
+		view.position += stood.basis.z.normalized() * 0.08
+		for i in 2:
+			await main.get_tree().process_frame
+		went[holds] = Vector2(at[0].x - from.x, at[0].z - from.z).length()
+	view.transform = stood
+	view._feet.modification_processed.disconnect(note)
+	print("shots: corner: the planted foot goes %.3f m, %.3f m if not held" % [went[true], went[false]])
+	if went[true] > 0.02 or went[false] < 0.04:
+		return kit.fail("feet shots: a planted foot does not stay where it is as he turns")
 	return true
 
 

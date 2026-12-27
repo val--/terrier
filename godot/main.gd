@@ -299,6 +299,8 @@ var _wind_time := 0.0
 ## Where the items lie, by the MultiMesh that draws them (_show_items), and the seconds till the lamps, which
 ## move, light them anew (_shine).
 var _item_feet := {}
+## How fast a dwarf turns to where he goes, per second.
+const TURN_EASE := 16.0
 var _relight_in := 0.0
 var _dark: MultiMeshInstance3D  # under them (_ground_items)
 ## All the keys in the help (H, or a click on it), else only how to show them.
@@ -615,7 +617,7 @@ func _process(delta: float) -> void:
 		for view in dwarves:
 			view.follow_sim(offsets[view.index], delta)
 			var f := sim.dwarf_facing(view.index)
-			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, 12.0 * delta))
+			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, TURN_EASE * delta))
 			# Above the cut (on a higher level, or climbing onto one), a dwarf is cut away too.
 			view.visible = not _level_cut() or view.real_y < sim.view_level() + 0.999
 			var carrying := sim.dwarf_carrying(view.index)

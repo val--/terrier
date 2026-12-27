@@ -7,6 +7,10 @@ extends SkeletonModifier3D
 ## foot is lower than the body's ground the hips come down a little first, so the back leg
 ## reaches without locking straight. Off during climbs, whose clips place the feet on the step
 ## themselves (`influence` is faded by dwarf_view.gd).
+##
+## On his way (`holds`), a foot that is down stays where it came down, whatever the body does over it: the
+## clips keep it still only straight ahead at an even speed, and he skated as he set off, turned a
+## corner or changed gait. His toes are held, the heel is free to roll off.
 
 ## Ground height at a world point: `func(x: float, z: float, near: float) -> float`, the
 ## highest walking surface at (x, z) not far above `near` (TerrierSim.ground_height).
@@ -17,6 +21,12 @@ var body_y := 0.0
 ## Most a foot is moved up or down, and most the hips come down, in metres.
 const MAX_LIFT := 0.5
 const MAX_HIP_DROP := 0.14
+## A foot is down when the clip has its toes this near their height standing (model units); it is held at
+## most HOLD_REACH from where the clip has it (metres), then dragged; off the ground, that is forgotten at
+## HOLD_EASE per second.
+const DOWN := 0.007
+const HOLD_REACH := 0.2
+const HOLD_EASE := 12.0
 ## Approach rate of the offsets, per second, so a step onto a slope does not pop.
 const RATE := 18.0
 
@@ -24,6 +34,12 @@ const LEGS := [["L_Thigh", "L_Calf", "L_Foot", "L_ToeBase"], ["R_Thigh", "R_Calf
 
 var _bones := []  # per leg: [thigh, calf, foot, toe] indices
 var _hip := -1
+## Whether he is on his way through the world (dwarf_view.gd; not in the wardrobe, where he walks on the spot).
+var holds := false
+var _stand := [0.0, 0.0]  # his toes' height standing
+var _held := [false, false]
+var _spot := [Vector3.ZERO, Vector3.ZERO]  # where a held foot's toes are, in the world
+var _slip := [Vector3.ZERO, Vector3.ZERO]  # how far from the clip's place that is
 var _lift := [0.0, 0.0]
 var _drop := 0.0
 var _tilt := [Quaternion.IDENTITY, Quaternion.IDENTITY]
@@ -38,6 +54,8 @@ func _ready() -> void:
 			assert(i >= 0, "foot placement: no bone %s" % b)
 			ids.append(i)
 		_bones.append(ids)
+	for i in 2:
+		_stand[i] = skel.get_bone_global_rest(_bones[i][3]).origin.y
 	_hip = skel.find_bone("Hip")
 	assert(_hip >= 0, "foot placement: no Hip bone")
 
@@ -49,13 +67,15 @@ func _process_modification_with_delta(delta: float) -> void:
 	var to_world := skel.global_transform
 	var to_skel := to_world.affine_inverse()
 	var k := minf(1.0, RATE * delta)
+	for i in 2:
+		_hold(i, skel.get_bone_global_pose(_bones[i][3]).origin, to_world, delta)
 	# Ground under each foot (the middle of the sole), against the ground under the body.
 	var want := [0.0, 0.0]
 	var tilt := [Quaternion.IDENTITY, Quaternion.IDENTITY]
 	for i in 2:
 		var ids: Array = _bones[i]
 		var sole: Vector3 = to_world * ((skel.get_bone_global_pose(ids[2]).origin
-			+ skel.get_bone_global_pose(ids[3]).origin) / 2.0)
+			+ skel.get_bone_global_pose(ids[3]).origin) / 2.0) + _slip[i]
 		# No walking surface found (over a wall or a drop) gives back `near`: no change there.
 		var h: float = ground.call(sole.x, sole.z, body_y)
 		want[i] = clampf(h - body_y, -MAX_LIFT, MAX_LIFT)
@@ -80,7 +100,7 @@ func _process_modification_with_delta(delta: float) -> void:
 	for i in 2:
 		var ids: Array = _bones[i]
 		var foot: Transform3D = feet[i]
-		var target: Vector3 = foot.origin + up * _lift[i]
+		var target: Vector3 = foot.origin + up * _lift[i] + to_skel.basis * _slip[i]
 		solve(skel, ids[0], ids[1], ids[2], target)
 		# The foot keeps the clip's orientation in the world, tilted with the ground.
 		var world_rot := Basis(_tilt[i]) * (to_world.basis.orthonormalized() * foot.basis.orthonormalized())
@@ -88,6 +108,21 @@ func _process_modification_with_delta(delta: float) -> void:
 		var scale := foot.basis.get_scale()
 		placed.basis = (to_skel.basis.orthonormalized() * world_rot).scaled_local(scale)
 		skel.set_bone_global_pose(ids[2], placed)
+
+
+## Foot `i`'s toes at `toes` in the clip: held where they came down, or let go.
+func _hold(i: int, toes: Vector3, to_world: Transform3D, delta: float) -> void:
+	if not holds or toes.y > _stand[i] + DOWN:
+		_held[i] = false
+		_slip[i] *= exp(-HOLD_EASE * delta)
+		return
+	var at := to_world * toes
+	if not _held[i]:
+		_held[i] = true
+		_spot[i] = at + _slip[i]
+	var off: Vector3 = _spot[i] - at
+	_slip[i] = Vector3(off.x, 0.0, off.z).limit_length(HOLD_REACH)
+	_spot[i] = at + _slip[i]
 
 
 ## Turns thigh and calf so the ankle reaches `target` (as near as the leg allows), the knee

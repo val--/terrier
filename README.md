@@ -1411,6 +1411,10 @@ free but put where his height says, so his feet are on the rungs and going down 
 backwards; stepping on and off, the walk clip, blended. The ground ring lies on the slope; on a
 ladder it is gone a third of the way on.
 
+On his way, a foot that is down stays where it came down (`foot_placement.gd` `holds`, up to 0.2 m from
+the clip's place): as he set off, turned a corner or changed gait his feet skated at up to his own speed.
+The gaits pass from one to the other in step (`dwarf_view.gd` `STRIDES`).
+
 Every clip is made on flat ground. `godot/foot_placement.gd`, a `SkeletonModifier3D` on the
 skeleton, then puts each foot on the ground under it (`TerrierSim.ground_height`: the slope, or
 the floor at either end of a ramp): the ankle moves up or down by that ground's height against
@@ -1555,11 +1559,11 @@ kept untouched):
   `Carry_Stone` and `Carry_Log` (`DwarfView.hold_point`), which the gestures place.
 - `godot/models/dwarf_clips.json`: the dig length and impact time, the ground speeds of `walk`,
   `run`, `ramp_up` and `ramp_down`, measured from each clip (the planted foot slides back at 0.552,
-  0.794, 0.586 and 0.726 model heights per second), the climbs' length, root path and planted spans, and
+  0.771, 0.586 and 0.726 model heights per second), the climbs' length, root path and planted spans, and
   the dwarf height the clips were built for (the view asserts it matches), and the ladder loop's
   length, rise a loop, distance from the ladder's front and planted spans. The view plays each
   walk clip at the move's horizontal speed divided by its ground speed, so the feet do not slide:
-  `walk` about 2x, `run` 2.2x, `ramp_up` 1.24x (1.2 s per move), `ramp_down` 2.4x (0.5 s per
+  `walk` about 2x, `run` 2.3x, `ramp_up` 1.24x (1.2 s per move), `ramp_down` 2.4x (0.5 s per
   move).
 
 On Windows, `winget install BlenderFoundation.Blender --version 5.3.1` puts it in
