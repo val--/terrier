@@ -30,7 +30,11 @@ HIGH, ROWS = ([0, 64, 78, 90, 100], [0.862, 0.862, 0.898, 0.910, 0.912]), 26
 # Its lower edge, by the degrees off straight back: along the hair's own rim, rising to the ears.
 RIM = ([0, 30, 45, 60, 72, 76, 80, 84, 88, 92, 96, 100],
        [0.746, 0.750, 0.762, 0.778, 0.800, 0.818, 0.834, 0.840, 0.844, 0.851, 0.864, 0.888])
-COLUMNS = 80
+COLUMNS = 160
+# Its top edge runs in locks and its face in strands, or it met the hair above along a ruled line:
+# (degrees across, how much) of each.
+LOCKS = ((17.0, 0.008), (7.3, 0.004))
+STRANDS = ((9.1, 0.0009), (5.7, 0.0007))
 SIDE = 68  # from here on, over the ears, it takes the place of the hair instead of lying on it
 THICK = 0.0062  # over the band (2 to 3 mm of hair) and its hem (up to 5)
 EDGE = 0.12  # the share of its height over which it comes down to EDGE_THICK
@@ -53,7 +57,9 @@ def picture(path):
 
 
 def high(turn):
-    return np.interp(abs(turn), *HIGH)
+    turn = abs(turn)
+    locks = sum(much * (1 - 2 * abs(np.sin(np.pi * turn / wide))) for wide, much in LOCKS)
+    return np.interp(turn, *HIGH) + locks * np.clip((SIDE + 10 - turn) / 10, 0, 1)
 
 
 def patch():
@@ -102,8 +108,8 @@ def sheet(hair):
     above = np.array(above)
     known = ~np.isnan(above)
     above = np.interp(np.arange(COLUMNS), np.arange(COLUMNS)[known], above[known])
-    above = np.array([np.median(above[max(0, i - 4):i + 5]) for i in range(COLUMNS)])
-    above = np.convolve(np.pad(above, 3, "edge"), np.ones(7) / 7, "valid")
+    above = np.array([np.median(above[max(0, i - 8):i + 9]) for i in range(COLUMNS)])
+    above = np.convolve(np.pad(above, 6, "edge"), np.ones(13) / 13, "valid")
     # And at each height: the sheet stays over its torn hem, whose dents are bridged; the braids go over it.
     over = np.zeros(across.shape)
     for r, c in np.ndindex(across.shape):
@@ -128,6 +134,8 @@ def sheet(hair):
         meet = meet * meet * (3 - 2 * meet)
         radius[at] += (above[at[1]] + 0.0005 - radius[at]) * meet
         radius[at] += max(over[at] + 0.0008 - radius[at], 0) * min(4 * meet, 1)
+        turn = np.degrees(turns[at])
+        radius[at] += sum(much * np.sin(2 * np.pi * (turn / wide + 0.35 * down[at])) for wide, much in STRANDS) * min(inside, 1)
     points = np.stack([AXIS_X - np.cos(turns) * radius, height, -np.sin(turns) * radius], -1)
     along, over = np.gradient(points, axis=1), np.gradient(points, axis=0)
     normals = np.cross(along, over)

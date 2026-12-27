@@ -679,13 +679,13 @@ def vest_shirt(body):
 def torus(name, mat, centre, rx, ry, thick, dip=0.0, lumps=0.0):
     """A thick ring round the neck, `dip` lower in front."""
     bm = bmesh.new()
-    n, m = 28, 8
+    n, m = 88, 14
     pts = []
     for i in range(n):
         a = math.tau * i / n
         d = Vector((math.cos(a), math.sin(a), 0))
         mid = Vector(centre) + Vector((d.x * rx, d.y * ry, -dip * max(d.x, 0)))
-        r = thick * (1.0 + lumps * math.sin(i * 2.4))
+        r = thick * (1.0 + lumps * math.sin(a * 11))
         pts.append([bm.verts.new(mid + (d * math.cos(math.tau * j / m) + Vector((0, 0, 1)) * math.sin(math.tau * j / m)) * r)
                     for j in range(m)])
     for i in range(n):
