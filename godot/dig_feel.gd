@@ -158,6 +158,7 @@ func _ready() -> void:
 	chip.vertex_color_use_as_albedo = true
 	chip.vertex_color_is_srgb = true
 	chip.roughness = 1.0
+	preload("res://xray.gd").keep_clear(chip)
 	_chip_mesh = _pool("Chips", Props.chip(chip), MAX_CHIPS)
 
 	var dust := StandardMaterial3D.new()

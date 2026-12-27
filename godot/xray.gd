@@ -42,11 +42,17 @@ static func _pass(tint: Color, only := "") -> ShaderMaterial:
 ## `material` (an opaque one) shows through terrain as `see_through`, and no silhouette covers
 ## what it draws.
 static func apply(material: BaseMaterial3D, see_through: ShaderMaterial) -> void:
+	keep_clear(material)
+	material.next_pass = see_through
+
+
+## No silhouette covers what `material` draws: a chip that flew before a dwarf showed him through it, a bright
+## patch on his own boot.
+static func keep_clear(material: BaseMaterial3D) -> void:
 	material.stencil_mode = BaseMaterial3D.STENCIL_MODE_CUSTOM
 	material.stencil_flags = BaseMaterial3D.STENCIL_FLAG_WRITE
 	material.stencil_compare = BaseMaterial3D.STENCIL_COMPARE_ALWAYS
 	material.stencil_reference = 1
-	material.next_pass = see_through
 
 
 ## The ground's height over each column (TerrierView.roofs): in the whole world, what it covers stays
