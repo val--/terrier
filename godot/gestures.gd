@@ -16,7 +16,7 @@ enum Mood { NONE, SPEAK, LISTEN, TIRED, EAT, REST }
 ## Z to his right, model units (he is 0.95 tall), from the middle of the chest (CHEST).
 const REST_HAND := Vector3(0.20, -0.13, 0.11)
 const POSES := {
-	"open": Vector3(0.225, 0.01, 0.275), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.32, 0.08, 0.10),
+	"open": Vector3(0.225, 0.01, 0.275), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.30, 0.05, 0.23),
 	"raise": Vector3(0.17, 0.20, 0.27), "belt": Vector3(0.165, -0.17, 0.205), "hip": Vector3(-0.005, -0.145, 0.235),
 	"eye": Vector3(0.215, 0.188, 0.156), "yawn": Vector3(0.285, 0.074, 0.052),
 	"shield": Vector3(0.30, 0.17, 0.10), "wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.205, 0.035, 0.153), "stretch": Vector3(0.0, 0.24, 0.36),
@@ -25,6 +25,7 @@ const POSES := {
 ## "beard" is the side of his jaw: his arms are short, and one that reaches his chin lies right across his
 ## chest, its forearm folded back over it: it looked like two arms crossed.
 ## Nor do his hands meet on his belly: his arms sank into his waistcoat; "belt" is a thumb in it, each on its side.
+## He points straight ahead of his shoulder: across his chest, the sleeve came up over the waistcoat's shoulder in tatters.
 ## These go with his head, not his chest: they touch his face.
 const ON_HEAD := ["eye", "yawn", "beard"]
 ## What he carries: held in both arms against his belly, or on his right shoulder (`on_shoulder`; a log
@@ -47,7 +48,7 @@ const LIFT := 0.22
 const ITEM_BONES := {"stone": "Carry_Stone", "ration": "Carry_Stone", "log": "Carry_Log"}
 ## Which way his (right) elbow goes: out, down and back; wider where his arm would sink into his chest.
 const ELBOW := Vector3(-0.3, -0.8, 0.75)
-const ELBOWS := {"open": Vector3(-0.4, -0.5, 1.1), "shield": Vector3(0.3, -0.7, 1.0), "eye": Vector3(0.1, -0.5, 1.0), "belt": Vector3(-0.5, -0.2, 1.1), "beard": Vector3(-0.3, -1.0, 1.3),
+const ELBOWS := {"point": Vector3(-0.2, -0.7, 0.9), "open": Vector3(-0.4, -0.5, 1.1), "shield": Vector3(0.3, -0.7, 1.0), "eye": Vector3(0.1, -0.5, 1.0), "belt": Vector3(-0.5, -0.2, 1.1), "beard": Vector3(-0.3, -1.0, 1.3),
 	"shoulder": Vector3(0.45, -0.8, 0.5), "hug": Vector3(-0.5, -0.6, 0.85)}
 ## How the (right) hand is held there: where its fingers point, where its palm looks, and how far its fingers
 ## and its index curl (0 flat, 1 a fist).
