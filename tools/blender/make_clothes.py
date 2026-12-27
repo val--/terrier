@@ -885,6 +885,7 @@ def outfit(body, obj, arm, parts):
             even_rims(o)
             for way, where in RAISED:
                 fair_armholes(o, arm, way, where)
+            ease_fold(o, arm)
         if make is vest_shirt:
             even_out(o, lambda p: abs(from_armhole(p)) < 0.06 and abs(p.y) < 0.225)  # short of the elbow
         elif make in (tshirt, jumper, coat):
@@ -912,11 +913,12 @@ def outfit(body, obj, arm, parts):
 
 # The upper arm's ways (left; ahead, out, up) that open the armholes, and which part of the edge each shows:
 # hanging, its back, under the shoulder; raised, its lower end (after the other, which would undo it); a load
-# in both arms, its front.
+# in both arms, its front, and that hanging again.
 RAISED = ((Vector((0.0, 0.35, -0.94)), lambda p: (1.0 - smoothstep(-0.14, -0.11, p.x)) * smoothstep(0.42, 0.46, p.z)
            * (1.0 - smoothstep(0.57, 0.63, p.z))),
           (Vector((0.75, 0.45, 0.35)), lambda p: 1.0 - smoothstep(0.50, 0.55, p.z)),
-          (Vector((0.65, 0.15, -0.75)), lambda p: smoothstep(-0.11, -0.07, p.x) * smoothstep(0.47, 0.51, p.z)))
+          (Vector((0.65, 0.15, -0.75)), lambda p: smoothstep(-0.11, -0.07, p.x) * smoothstep(0.47, 0.51, p.z)),
+          (Vector((0.10, 0.35, -0.94)), lambda p: smoothstep(-0.11, -0.07, p.x) * smoothstep(0.47, 0.51, p.z)))
 
 
 def arms_held(obj, arm, way):
@@ -1021,6 +1023,30 @@ def fair_armholes(obj, arm, way, where, passes=40, spread=6):
             verts[i].co += back
             verts[i + half].co += back
     F.log(f"armholes: edge moved up to {max(d.length for d in move.values()) * 1000:.0f} mm, arm held {tuple(way)}")
+
+
+def ease_fold(obj, arm, passes=25):
+    """Draws the vest's front beside the armhole smooth with the arms hanging: a dent showed there, dark."""
+    verts, half, rim = obj.data.vertices, len(obj.data.vertices) // 2, armhole_rims(obj)
+    pose = arms_held(obj, arm, RAISED[0][0])
+    at = [pose[i] @ verts[i].co for i in range(half)]
+    was = [p.copy() for p in at]
+    near = [[] for _ in at]
+    for e in obj.data.edges:
+        a, b = e.vertices
+        if max(a, b) < half:
+            near[a].append(b)
+            near[b].append(a)
+    much = [0.0 if i in rim else 0.5 * smoothstep(-0.11, -0.07, v.co.x) * smoothstep(0.42, 0.48, v.co.z)
+            * (1.0 - smoothstep(0.555, 0.6, v.co.z)) * (1.0 - smoothstep(0.03, 0.06, from_armhole(v.co))) for i, v in enumerate(verts[:half])]
+    for _ in range(passes):
+        at = [p.lerp(sum((at[j] for j in near[i]), Vector()) / len(near[i]), much[i]) if much[i] > 0 else p
+              for i, p in enumerate(at)]
+    for i, p in enumerate(at):
+        if much[i] > 0:
+            back = pose[i].to_3x3().inverted_safe() @ (p - was[i])
+            verts[i].co += back
+            verts[i + half].co += back
 
 
 def hold_as_one(obj):

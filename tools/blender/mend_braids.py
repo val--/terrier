@@ -35,6 +35,7 @@ COLUMNS = 160
 # (degrees across, how much) of each.
 LOCKS = ((17.0, 0.008), (7.3, 0.004))
 STRANDS = ((9.1, 0.0009), (5.7, 0.0007))
+UNDER = 0.022, 0.0015  # a strip under its top edge and the hair above: how far up, how far off the skin
 SIDE = 68  # from here on, over the ears, it takes the place of the hair instead of lying on it
 THICK = 0.0062  # over the band (2 to 3 mm of hair) and its hem (up to 5)
 EDGE = 0.12  # the share of its height over which it comes down to EDGE_THICK
@@ -136,14 +137,25 @@ def sheet(hair):
         radius[at] += max(over[at] + 0.0008 - radius[at], 0) * min(4 * meet, 1)
         turn = np.degrees(turns[at])
         radius[at] += sum(much * np.sin(2 * np.pi * (turn / wide + 0.35 * down[at])) for wide, much in STRANDS) * min(inside, 1)
+    # The strip: skin showed in specks where the hair above is torn along the sheet's top edge.
+    lining, level = np.zeros((5, COLUMNS)), np.zeros((5, COLUMNS))
+    for k, c in np.ndindex(lining.shape):
+        way = Vector((-np.cos(turns[0, c]), np.sin(turns[0, c]), 0))
+        level[k, c] = height[0, c] + UNDER[0] * (1 - 1.5 * k / 4)
+        far = skin.ray_cast(Vector((AXIS_X, 0, level[k, c])) + way * 0.4, -way)[3]
+        lining[k, c] = 0.4 - far + UNDER[1]
+    radius, height = np.concatenate([lining, radius]), np.concatenate([level, height])
+    turns, across, down = (np.concatenate([a[:5], a]) for a in (turns, across, down))
     points = np.stack([AXIS_X - np.cos(turns) * radius, height, -np.sin(turns) * radius], -1)
-    along, over = np.gradient(points, axis=1), np.gradient(points, axis=0)
+    along = np.gradient(points, axis=1)
+    over = np.concatenate([np.gradient(points[:5], axis=0), np.gradient(points[5:], axis=0)])
     normals = np.cross(along, over)
     normals /= np.linalg.norm(normals, axis=2, keepdims=True)
     if (normals * (points - [AXIS_X, 0, 0]) * [1, 0, 1]).sum() < 0:
         normals = -normals
-    k = np.arange(ROWS * COLUMNS).reshape(ROWS, COLUMNS)
-    a, b, c, d = (q.ravel() for q in (k[:-1, :-1], k[:-1, 1:], k[1:, 1:], k[1:, :-1]))
+    k = np.arange((ROWS + 5) * COLUMNS).reshape(ROWS + 5, COLUMNS)
+    own = np.arange(ROWS + 4) != 4  # the strip and the sheet are not joined
+    a, b, c, d = (q[own].ravel() for q in (k[:-1, :-1], k[:-1, 1:], k[1:, 1:], k[1:, :-1]))
     faces = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)])
     flat, up = points.reshape(-1, 3), normals.reshape(-1, 3)
     corner = flat[faces]
@@ -172,7 +184,7 @@ def main():
     points = read(at["POSITION"])
     old = read(prim["indices"]).reshape(-1, 3)
     new, normals, faces, where = sheet(BVHTree.FromPolygons([Vector((p[0], -p[2], p[1])) for p in points.tolist()], old.tolist()))
-    cloth = BVHTree.FromPolygons([Vector(p) for p in new.tolist()], faces.tolist())
+    cloth = BVHTree.FromPolygons([Vector(p) for p in new.tolist()], [f for f in faces.tolist() if min(f) >= 5 * COLUMNS])
     keep = []
     for tri in old:
         c = Vector(points[tri].mean(0).tolist())

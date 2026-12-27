@@ -545,6 +545,8 @@ def back_cap(me, grey):
 IN_EAR = {
     "hair_crop": lambda c: c.x > (-0.055 if c.z > 0.805 else -0.064) and c.z < 0.818 and abs(c.y) > 0.115,
 }
+# And the crop's rim, jagged over the ears, is cut round them: about where (x, z), how far out.
+EAR_ARCH = (-0.022, 0.822), (0.046, 0.031)
 # Where an ear's edge came through the hair laid over it: about where, how far round, how far out it goes.
 OVER_EAR = {"hair_long": (Vector((-0.058, 0.168, 0.804)), 0.040, 0.010)}
 
@@ -569,6 +571,18 @@ def mirror_left(obj):
         v.co.y = -v.co.y
     bmesh.ops.reverse_faces(bm, faces=[g for g in twin if isinstance(g, bmesh.types.BMFace)])
     bmesh.ops.remove_doubles(bm, verts=[v for v in bm.verts if abs(v.co.y) < 1e-4], dist=2e-4)
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+
+
+def arch_ears(obj):
+    """Cuts the hair away round each ear, along EAR_ARCH."""
+    from make_clothes import cut_where
+    (x, z), (wide, tall) = EAR_ARCH
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    cut_where(bm, lambda p: (((p.x - x) / wide) ** 2 + ((p.z - z) / tall) ** 2) ** 0.5 - 1.0 if abs(p.y) > 0.08 else 1.0)
     bm.to_mesh(obj.data)
     bm.free()
     obj.data.update()
@@ -658,6 +672,7 @@ def split_and_fit(bust, kind, pid, target, body_bvh):
     pushed, most = F.push_out(bust, body_bvh, CLEAR, PUSH_RADIUS)
     if pid in IN_EAR:
         clear_ears(bust, pid)
+        arch_ears(bust)
     if pid in OVER_EAR:
         over_ear(bust, *OVER_EAR[pid])
     if pid == "hair_long":
