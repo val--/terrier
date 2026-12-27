@@ -463,7 +463,7 @@ def shirt_mesh(body, out, mat, hem, name, wrist=0.345, passes=8, paint=None, sea
 
 
 def tshirt(body):
-    return shirt_mesh(body, 0.007, "shirt", 0.328, "tshirt", wrist=0.225, pressed=under_braces)
+    return shirt_mesh(body, 0.007, "shirt", 0.328, "tshirt", wrist=0.230, pressed=under_braces)
 
 
 def brace_y(turn):
