@@ -75,6 +75,9 @@ void vertex() {
 		VERTEX = stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y)
 				? blown(VERTEX, UV.y, UV.x + 1.0) : vec3(0.0);
 	}
+	if (flame(UV.y)) {
+		VERTEX = flicker(VERTEX, UV.x);
+	}
 	face = NORMAL;
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	if (!OUTPUT_IS_SRGB) {
@@ -151,6 +154,10 @@ uniform sampler2D roofs : filter_nearest, hint_default_black;
 uniform vec4 lamps[LAMPS];
 uniform vec2 beams[LAMPS];
 uniform int lamp_count = 0;
+// The dwarves that may stand in a torch's light (`TerrierView::set_figures`), POINTS each: his waist, his
+// head, his two hands, his two feet.
+uniform vec3 figures[FIGURES * POINTS];
+uniform int figure_count = 0;
 uniform vec3 lamp_color = vec3(1.0);
 uniform float lamp_reach = 1.0;
 uniform float lamp_behind = 1.0;
@@ -180,6 +187,51 @@ bool in_sight(vec2 from, vec2 to) {
 	return true;
 }
 
+// How far `p` is from the line `a` to `b`.
+float from_line(vec2 p, vec2 a, vec2 b) {
+	vec2 way = b - a;
+	return length(p - a - way * clamp(dot(p - a, way) / max(dot(way, way), 1e-5), 0.0, 1.0));
+}
+
+// The share of the light of the torch at `from` that the dwarves let through to `at`. Each is drawn on an
+// upright board through him, facing the torch: his trunk, head, hat and limbs, as they are now. The farther
+// behind him, the softer the edge: a flame is no point.
+float past_figures(vec3 at, vec3 from) {
+	float light = 1.0;
+	for (int f = 0; f < figure_count; f++) {
+		int k = f * POINTS;
+		vec3 waist = figures[k];
+		vec2 way = waist.xz - from.xz;
+		float far = max(length(way), 0.05);
+		way /= far;
+		vec2 ray = at.xz - from.xz;
+		float ahead = dot(ray, way);
+		if (ahead < far + 0.02) {
+			continue;
+		}
+		vec2 across = vec2(-way.y, way.x);
+		float s = far / ahead;
+		vec2 p = vec2(dot(ray, across) * s, mix(from.y, at.y, s));
+		if (abs(p.x) > 0.7 || p.y > waist.y + 1.1) {
+			continue;
+		}
+		vec2 board[POINTS];
+		for (int i = 0; i < POINTS; i++) {
+			board[i] = vec2(dot(figures[k + i].xz - from.xz, across), figures[k + i].y);
+		}
+		vec2 chest = mix(board[0], board[1], 0.55);
+		float d = from_line(p, board[0], chest) - 0.17;
+		d = min(d, from_line(p, chest, board[1]) - 0.10);
+		d = min(d, length(p - board[1] - vec2(0.0, 0.10)) - 0.17);
+		d = min(d, from_line(p, board[1] + vec2(-0.17, 0.16), board[1] + vec2(0.17, 0.16)) - 0.035);
+		d = min(d, min(from_line(p, chest, board[2]), from_line(p, chest, board[3])) - 0.055);
+		d = min(d, min(from_line(p, board[0], board[4]), from_line(p, board[0], board[5])) - 0.075);
+		float soft = 0.015 + 0.10 * (1.0 - s);
+		light *= smoothstep(-soft, soft, d);
+	}
+	return light;
+}
+
 // `face`: the way the wall faces, `normal`: its facet.
 float lamplight(vec3 at, vec3 face_way, vec3 normal) {
 	float sum = 0.0;
@@ -191,12 +243,18 @@ float lamplight(vec3 at, vec3 face_way, vec3 normal) {
 		}
 		float near = 1.0 - far * far / (lamp_reach * lamp_reach);
 		// A torch has no way it points: it shines all around.
-		float ahead = dot(beams[i], beams[i]) < 0.01 ? 1.0 : dot(-to.xz, beams[i]) / max(length(to.xz), 0.6);
+		bool torch = dot(beams[i], beams[i]) < 0.01;
+		float ahead = torch ? 1.0 : dot(-to.xz, beams[i]) / max(length(to.xz), 0.6);
 		float shine = lamps[i].w * near * near * (0.3 + 0.7 * max(dot(normal, to) / max(far, 1e-3), 0.0))
 				* mix(lamp_behind, 1.0, smoothstep(-0.1, 0.8, ahead));
 		if (shine > 0.004 && in_sight(at.xz + face_way.xz * 0.02, lamps[i].xz)) {
+			if (torch) {  // its flame dances, and the shadows with it (`beams`)
+				vec3 flame_at = vec3(lamps[i].x + beams[i].x, level + SHADOW_FROM, lamps[i].z + beams[i].y);
+				shine *= mix(1.0, past_figures(at, flame_at), SHADOW);
+			}
 			sum += shine;
 		}
+		sum += torch ? 0.55 * lamps[i].w * exp(-7.0 * far * far) : 0.0;  // the wall it hangs on glows
 	}
 	return 1.0 - exp(-1.6 * sum);  // a crowd's lamps do not blind
 }
@@ -219,6 +277,9 @@ void vertex() {
 		} else {
 			VERTEX = blown(VERTEX, UV.y, UV.x + 1.0);
 		}
+	}
+	if (flame(UV.y) && UV.x < level + 0.5) {
+		VERTEX = flicker(VERTEX, UV.x);
 	}
 	tall = VERTEX.y;
 	face = NORMAL;
@@ -476,6 +537,16 @@ bool flame(float kind) {
 
 const float FLAME_SHINE = 1.5;
 
+// A flame's point `at`, licking up from its foot over the floor of `ground`: it sways, more towards its tip,
+// and its tip leaps, each torch at its own time (`wind.x`, the game's: it holds still while paused).
+vec3 flicker(vec3 at, float ground) {
+	float up = max(at.y - ground - 0.68, 0.0) / 0.28;
+	float t = wind.x * 6.0 + 17.0 * speck(ivec2(floor(at.xz)));
+	at.xz += 0.035 * up * up * vec2(sin(t * 1.3 - up * 2.5) + 0.5 * sin(t * 2.9), cos(t * 1.1 - up * 2.0));
+	at.y -= 0.07 * up * (0.5 + 0.35 * sin(t * 1.9) + 0.15 * sin(t * 4.7 + at.x * 40.0));
+	return at;
+}
+
 // How near `x` is to a line at 0, 1, 2..: 1 on it, 0 from `half_width` off.
 float seam(float x, float half_width, float pixel) {
 	float off = abs(fract(x + 0.5) - 0.5);
@@ -672,7 +743,16 @@ impl INode3D for TerrierView {
         let shaded = |code: &str| {
             let mut shader = Shader::new_gd();
             let code = code.replace("void vertex()", &format!("{SHARED}void vertex()"));
-            shader.set_code(&code.replace("LAMPS", &cut_style::LAMPS.to_string()));
+            let code = [
+                ("LAMPS", cut_style::LAMPS.to_string()),
+                ("FIGURES", cut_style::FIGURES.to_string()),
+                ("POINTS", cut_style::FIGURE_POINTS.to_string()),
+                ("SHADOW_FROM", format!("{:?}", cut_style::SHADOW_FROM)),
+                ("SHADOW", format!("{:?}", cut_style::SHADOW)),
+            ]
+            .iter()
+            .fold(code, |code, (name, value)| code.replace(name, value));
+            shader.set_code(&code);
             let mut material = ShaderMaterial::new_gd();
             material.set_shader(&shader);
             material
@@ -921,6 +1001,7 @@ impl TerrierView {
                 PackedVector4Array::new(),
                 PackedVector2Array::new(),
                 Vector3::ZERO,
+                0.0,
             );
         }
     }
@@ -942,14 +1023,16 @@ impl TerrierView {
     }
 
     /// The lamps lit on the shown level: where each is and its strength (0 to 1, `w`), and the way it
-    /// points (x, z). The level's torches shine after them, those nearest `focus` first, all around (no
-    /// way they point). The first `cut_style::LAMPS` of all shine.
+    /// points (x, z). The level's torches shine after them, those nearest `focus` first, all around: no
+    /// way they point, but how far their flame leans, under 0.1. They dance with `time`, the game's in seconds. The first
+    /// `cut_style::LAMPS` of all shine.
     #[func]
     fn set_lamps(
         &mut self,
         mut at: PackedVector4Array,
         mut pointing: PackedVector2Array,
         focus: Vector3,
+        time: f64,
     ) {
         let mut torches = match self.lamplight {
             true => self.torch_flames(),
@@ -959,8 +1042,9 @@ impl TerrierView {
         torches.sort_by(|a, b| far(a).total_cmp(&far(b)));
         torches.truncate(cut_style::LAMPS.saturating_sub(at.len()));
         for t in torches {
-            at.push(Vector4::new(t.x, t.y, t.z, cut_style::TORCH));
-            pointing.push(Vector2::ZERO);
+            let (strength, lean) = cut_style::dance(t.x, t.z, time);
+            at.push(Vector4::new(t.x, t.y, t.z, cut_style::TORCH * strength));
+            pointing.push(Vector2::new(lean[0], lean[1]));
         }
         let count = at.len().min(pointing.len()).min(cut_style::LAMPS);
         if count > 0 {
@@ -968,6 +1052,17 @@ impl TerrierView {
             (self.cut_material).set_shader_parameter("beams", &pointing.to_variant());
         }
         (self.cut_material).set_shader_parameter("lamp_count", &(count as i32).to_variant());
+    }
+
+    /// The dwarves the torches cast the shadows of (`cut_style::FIGURE_POINTS` points each, in the world:
+    /// waist, head, hands, feet), the first `cut_style::FIGURES` of them.
+    #[func]
+    fn set_figures(&mut self, points: PackedVector3Array) {
+        let count = (points.len() / cut_style::FIGURE_POINTS).min(cut_style::FIGURES);
+        if count > 0 {
+            (self.cut_material).set_shader_parameter("figures", &points.to_variant());
+        }
+        (self.cut_material).set_shader_parameter("figure_count", &(count as i32).to_variant());
     }
 
     /// Whether a torch of the shown level lights the cell `at` is in (`cut_style::TORCH_LIT`): a dwarf

@@ -535,6 +535,12 @@ follows the dwarf; changing it by hand turns follow off.
   (`TerrierView.update_solid`, a texel a column) from the pixel to the lamp, so a wall stops the light.
   A dwarf puts his lamp out where a torch in sight lights him (`TerrierView.torch_lit`,
   `cut_style::TORCH_LIT`).
+  A torch's light dances a little (`cut_style::dance`: its strength, and how far its flame leans) and the dwarves
+  cast their shadows in it (`TerrierView.set_figures`, the shader's `past_figures`): no shadow map, each dwarf is an
+  upright board facing the flame, on which the shader draws his trunk, head, hat and limbs from where his bones
+  are (`DwarfView.figure`), so his shadow moves as he does, on the floors and up the walls, softer farther from him. 24 dwarves in one room lit by torches: 0.27 ms of GPU time, 0.20 without shadows (RTX 4070 at 1280 x 720).
+  It is cast from `SHADOW_FROM` over the floor, higher than the flame, or it would have no end. The flame itself moves in the shader (`flicker`). All hold still
+  while paused.
   Dwarves, stones and the caps keep the even light, to stay easy to read. On an RTX 4070 at 1280 x 720, GPU
   time 0.23 to 0.24 ms with 3 lamps and 0.36 with 40 in one room. Shots: `--lamps-only`
   (`shots/lamps.gd`, `83*.png`, in no other run).
@@ -1324,7 +1330,9 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   Who greets whom is `godot/greetings.gd`, a view only: one who comes to chat waves from a few steps away, the
   right hand open, palm ahead (`wave`), and the other answers a moment later with a hand up or a nod; two who
   pass by each other lift a hand or nod; side by side already, one just nods. The same two do not greet again for
-  `AGAIN` seconds, though they chat many times (shots: `--greetings-only`). His beard is stroked at the side of his
+  `AGAIN` seconds, though they chat many times (shots: `--greetings-only`). Underground, one who
+  faces another's lit lamp within `DAZZLES` metres is dazzled: a hand before his eyes, his head down and aside, his eyes
+  almost shut (`gestures.gd` `dazzle`; his hands full, his head alone), then not for `DAZZLED` seconds. His beard is stroked at the side of his
   jaw, not at the chin: his arms are short, and one that reaches there lies right across his chest. The mouth and brows come from the face rig.
   Walking, his hands are half closed; running, he makes fists (`STRIDE_CURL`).
   Walking tired he drags his feet, knees bent, swaying; under a load (`LOADS`: a stone, a log, less for a

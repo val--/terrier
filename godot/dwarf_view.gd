@@ -271,6 +271,24 @@ func lamp(on: bool, delta: float) -> Vector4:
 	return Vector4(from.x, from.y, from.z, _lamp)
 
 
+## Where his waist, head, hands and feet are, in the world, as drawn: his shadow by the torches.
+func figure() -> PackedVector3Array:
+	if _gestures == null or _gestures.figure.is_empty():
+		return PackedVector3Array()
+	return _gestures.get_skeleton().global_transform * _gestures.figure
+
+
+## His lamp shines in full.
+func lamp_lit() -> bool:
+	return _lamp > 0.9
+
+
+## Dazzled by another's lamp: a hand before his eyes (gestures.gd `dazzle`).
+func dazzle() -> void:
+	if _gestures != null:
+		_gestures.dazzle()
+
+
 ## Puts `new_look` on him: his clothes and colours, and what the game draws over them (his
 ## silhouette seen through the terrain, xray.gd, in his colour; the depth fade).
 func dress(new_look: Dictionary) -> void:

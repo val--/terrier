@@ -120,6 +120,29 @@ pub const LAMP_REACH: f32 = 5.5;
 pub const LAMP_BEHIND: f32 = 0.35;
 /// A torch's strength, a hat's lamp's being 1: it shines all around (`TerrierView::set_lamps`).
 pub const TORCH: f32 = 0.85;
+/// The most dwarves whose shadows the torches cast (`TerrierView::set_figures`), and the points each is
+/// told by.
+pub const FIGURES: usize = 24;
+pub const FIGURE_POINTS: usize = 6;
+/// How high over the floor the torches' light comes from for the shadows (blocks). The flames hang lower than
+/// a dwarf's head: from there his shadow had no end, and no head.
+pub const SHADOW_FROM: f32 = 1.9;
+/// The share of a torch's light a dwarf stops.
+pub const SHADOW: f32 = 0.85;
+
+/// The torch at (`x`, `z`) at `time` (seconds): how strong it burns, about 1, and how far its flame leans
+/// (blocks, under 0.1), each at its own time.
+pub fn dance(x: f32, z: f32, time: f64) -> (f32, [f32; 2]) {
+    let own = f64::from(x) * 12.9898 + f64::from(z) * 78.233;
+    let wave = |speed: f64, from: f64| (time * speed + own * from).sin() as f32;
+    let strength = 1.0 + 0.045 * wave(2.3, 1.0) + 0.04 * wave(7.1, 1.7) + 0.025 * wave(12.7, 2.3);
+    let lean = [
+        0.040 * wave(3.1, 1.3) + 0.022 * wave(8.3, 0.7),
+        0.040 * wave(2.7, 2.1) + 0.022 * wave(9.7, 1.9),
+    ];
+    (strength, lean)
+}
+
 /// How near a torch in sight a dwarf puts his lamp out, and how far from it he lights it again (blocks):
 /// apart, or it would blink at the edge.
 pub const TORCH_LIT: [f32; 2] = [4.5, 5.2];
@@ -141,6 +164,21 @@ fn perceived(steps: [f32; 3], depth: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The shader tells a torch from a lamp by how short its lean is (`beams`), under 0.1.
+    #[test]
+    fn a_torch_dances_a_little() {
+        let at = |k: i32| dance(3.21, 7.5, f64::from(k) * 0.05);
+        for (strength, [x, z]) in (0..4000).map(at) {
+            assert!((0.88..1.12).contains(&strength));
+            assert!(x.hypot(z) < 0.095);
+        }
+        assert_ne!(
+            dance(3.21, 7.5, 1.0),
+            dance(5.21, 7.5, 1.0),
+            "not all alike"
+        );
+    }
     use crate::palette::block_color;
 
     fn luma(c: [f32; 3]) -> f32 {

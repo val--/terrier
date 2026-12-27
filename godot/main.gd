@@ -1165,15 +1165,18 @@ func set_lamplight(on: bool) -> void:
 
 ## The lamps of the dwarves on the shown level light what is dug there, as its torches do, near which
 ## they put them out (TerrierView.set_lamps), those nearest the view's middle first when there are more
-## than it takes.
+## than it takes. The torches cast the dwarves' shadows (TerrierView.set_figures).
 func _shine(delta: float) -> void:
 	if not lamplight:
 		return
 	var lit := []
+	var figures := []
 	for view in dwarves:
 		var on: bool = _level_cut() and absf(view.real_y - sim.view_level()) < 0.7 \
 			and sim.surface_level(view.position.x, view.position.z) > sim.view_level() + 1  # under cover
 		view.torch_lit = on and world.torch_lit(view.position, view.torch_lit)
+		if on:
+			figures.append(view)
 		var at: Vector4 = view.lamp(on and not view.torch_lit, delta)
 		if at.w > 0.0:
 			var way: Vector3 = view.global_basis.z
@@ -1182,7 +1185,12 @@ func _shine(delta: float) -> void:
 	if lit.size() > most:
 		lit.sort_custom(func(a, b): return a[0] < b[0])
 		lit.resize(most)
-	world.set_lamps(PackedVector4Array(lit.map(func(l): return l[1])), PackedVector2Array(lit.map(func(l): return l[2])), rig.position)
+	world.set_lamps(PackedVector4Array(lit.map(func(l): return l[1])), PackedVector2Array(lit.map(func(l): return l[2])), rig.position, _wind_time)
+	figures.sort_custom(func(a, b): return a.position.distance_squared_to(rig.position) < b.position.distance_squared_to(rig.position))
+	var points := PackedVector3Array()
+	for view in figures:
+		points.append_array(view.figure())
+	world.set_figures(points)
 
 
 ## With the ghost terrain on, the level cut on and outdoors (the shown level at or above the

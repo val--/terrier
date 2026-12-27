@@ -14,6 +14,8 @@ extends SkeletonModifier3D
 var face: Dictionary
 ## The expression shown (a name in face.expressions); changes blend over timing.expression_blend.
 var expression := "neutral"
+## His eyes held shut this much, 0 to 1, whatever the blinks (dazzled).
+var squint := 0.0
 ## Blinks at random, timing.blink_interval seconds apart.
 var blink := true
 ## Asleep: the eyes close, and stay so.
@@ -105,8 +107,8 @@ func amounts() -> Dictionary:
 	for e in _weights:
 		if _weights[e] > 0.0:
 			out[e] = _weights[e]
-	if _blink_amount > 0.0:
-		out["blink"] = _blink_amount
+	if maxf(_blink_amount, squint) > 0.0:
+		out["blink"] = maxf(_blink_amount, squint)
 	if _talk_jaw > 0.0:
 		out["talk_jaw"] = _talk_jaw
 		out["talk_corners"] = _talk_jaw

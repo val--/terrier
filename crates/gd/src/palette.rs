@@ -30,9 +30,12 @@ pub const RUNG_WOOD: [f32; 3] = [
     0x92 as f32 / 255.0,
 ];
 
-/// sRGB colours of a torch (`mesher::add_torch`): its iron, and its flame at its foot, middle and tip.
+/// sRGB colours of a torch (`mesher::add_torch`): its iron, the iron where light catches it, the cloth
+/// round its head, and its flame at its foot, middle and tip.
 pub const TORCH_IRON: [f32; 3] = [0.24, 0.24, 0.27];
-pub const TORCH_FLAME: [[f32; 3]; 3] = [[1.0, 0.93, 0.62], [1.0, 0.76, 0.3], [0.98, 0.45, 0.12]];
+pub const TORCH_EDGE: [f32; 3] = [0.40, 0.40, 0.44];
+pub const TORCH_CLOTH: [f32; 3] = [0.62, 0.50, 0.36];
+pub const TORCH_FLAME: [[f32; 3]; 3] = [[1.0, 0.90, 0.50], [1.0, 0.66, 0.18], [0.95, 0.34, 0.08]];
 
 /// sRGB colour of a block face; `top` for the face seen from above.
 pub fn block_color(kind: BlockKind, top: bool) -> [f32; 3] {

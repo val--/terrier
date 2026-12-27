@@ -2,11 +2,13 @@ extends "res://shots/lamps.gd"
 ## Shots 95 (`--smooth-only`, in no other run): the fort of fort.gd dug on the seed-42 world, its walls raw
 ## (95a, close up 95a1, 95a2), then smoothed by one drag of the smooth tool over all of it, walls and floors: the dwarves at it (95b), the whole
 ## fort done (95c), the hall and the dirt room close up (95d, 95e), their walls low (95f), their backs seen (95g) and
-## the map (95h). Fails unless every wall and floor of the rooms got smooth and torches light them, none before, and unless the
+## the map (95h); one whom another's lamp dazzles (95j) and two by a torch, with their shadows (95k, 95l), then the GPU time without shadows and with the most (95m). Fails unless every wall and floor of the rooms got smooth and torches light them, none before, and unless the
 ## hat of each dwarf a torch lights is dark.
 
 const AREA := Rect2i(15, 18, 18, 18)
 const ROOMS := [["hall", Vector2(27.5, 26.5), 8.0], ["dirt_room", Vector2(19.0, 27.0), 7.0]]
+## The view's height round one dwarf (metres).
+const CLOSE := 4.0
 
 
 func run() -> bool:
@@ -35,6 +37,10 @@ func run() -> bool:
 	var ordered: int = main.sim.designated_blocks().size()
 	await kit.step_until(func(): return main.sim.designated_blocks().size() < ordered / 2, 600.0)
 	await _film(VIEWS[1], "95b_at_work")
+	if not await kit.step_until(func(): return not main.greetings.dazzled.is_empty(), 600.0):
+		return kit.fail("smooth shots: no lamp dazzled anyone")
+	var glare: Dictionary = main.greetings.dazzled[0]
+	await _film(_close(main.dwarves[glare.who].position), "95j_dazzled")
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), Fort.DIG_LIMIT):
 		return kit.fail("smooth shots: the walls are not done")
 	kit.settle_effects()
@@ -49,6 +55,9 @@ func run() -> bool:
 		return kit.fail("smooth shots: %d dwarves by a torch, a lamp lit among them" % beside.size())
 	for v in ROOMS.size():
 		await _film(ROOMS[v], "95%s_%s" % ["de"[v], ROOMS[v][0]])
+	for k in 2:  # the dwarves' shadows by the torches
+		await _film(_close(beside[k % beside.size()].position), "95%s_by_a_torch" % "kl"[k])
+	await _time_shadows()
 	main.world.set_low_walls(true)
 	await _film(ROOMS[0], "95f_low_walls")
 	main.world.set_low_walls(false)
@@ -61,6 +70,45 @@ func run() -> bool:
 	if again.given > 0 or torches < 4:
 		return kit.fail("smooth shots: %d walls left, %d torches" % [again.given, torches])
 	return true
+
+
+## Prints the median GPU time (ms) of the hall close up, its torches lit, with no dwarf's shadow and with as
+## many as can be, spread over it; game time stopped.
+func _time_shadows() -> void:
+	_look(ROOMS[0])
+	kit.step(0.05)
+	var one: PackedVector3Array = main.dwarves[0].figure()
+	var crowd := PackedVector3Array()
+	for i in 24:
+		var to := Vector3(25.5 + i % 6, LEVEL, 24.5 + i / 6 * 1.4) - Vector3(one[0].x, LEVEL, one[0].z)
+		crowd.append_array(Transform3D(Basis.IDENTITY, to) * one)
+	var view := kit.node.get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(view, true)
+	main.lamplight = false  # his frames leave them as they are
+	var vsync := DisplayServer.window_get_vsync_mode()
+	var most := Engine.max_fps
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)  # capped, the GPU slows down
+	Engine.max_fps = 0
+	var ms := {0: [], 24: []}
+	for r in RUNS:
+		for count in ms:
+			main.world.set_figures(crowd if count > 0 else PackedVector3Array())
+			await kit.frames(10)
+			if r == 0 and count > 0:
+				await kit.shot("95m_most_shadows")
+			for i in RUN_FRAMES:
+				await kit.node.get_tree().process_frame
+				ms[count].append(RenderingServer.viewport_get_measured_render_time_gpu(view))
+	for count in ms:
+		ms[count].sort()
+		print("shadows_frame figures=%d gpu=%.2f" % [count, ms[count][ms[count].size() / 2]])
+	main.lamplight = true
+	DisplayServer.window_set_vsync_mode(vsync)
+	Engine.max_fps = most
+
+
+func _close(at: Vector3) -> Array:
+	return ["", Vector2(at.x, at.z), CLOSE]
 
 
 func _film(view: Array, name: String) -> void:

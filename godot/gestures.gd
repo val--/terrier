@@ -19,7 +19,7 @@ const POSES := {
 	"open": Vector3(0.24, 0.02, 0.23), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.32, 0.08, 0.10),
 	"raise": Vector3(0.17, 0.20, 0.27), "belly": Vector3(0.215, -0.13, 0.075), "hip": Vector3(-0.005, -0.145, 0.235),
 	"eye": Vector3(0.215, 0.188, 0.156), "yawn": Vector3(0.285, 0.074, 0.052),
-	"wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.205, 0.035, 0.153), "stretch": Vector3(0.0, 0.24, 0.36),
+	"shield": Vector3(0.30, 0.17, 0.10), "wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.205, 0.035, 0.153), "stretch": Vector3(0.0, 0.24, 0.36),
 	"hug": Vector3(0.165, -0.100, 0.145), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
 }
 ## "beard" is the side of his jaw: his arms are short, and one that reaches his chin lies right across his
@@ -46,7 +46,7 @@ const LIFT := 0.22
 const ITEM_BONES := {"stone": "Carry_Stone", "ration": "Carry_Stone", "log": "Carry_Log"}
 ## Which way his (right) elbow goes: out, down and back; wider where his arm would sink into his chest.
 const ELBOW := Vector3(-0.3, -0.8, 0.75)
-const ELBOWS := {"eye": Vector3(0.1, -0.5, 1.0), "belly": Vector3(-0.1, -0.35, 1.0), "beard": Vector3(-0.3, -1.0, 1.3),
+const ELBOWS := {"shield": Vector3(0.3, -0.7, 1.0), "eye": Vector3(0.1, -0.5, 1.0), "belly": Vector3(-0.1, -0.35, 1.0), "beard": Vector3(-0.3, -1.0, 1.3),
 	"shoulder": Vector3(0.45, -0.8, 0.5), "hug": Vector3(-0.5, -0.6, 0.85)}
 ## How the (right) hand is held there: where its fingers point, where its palm looks, and how far its fingers
 ## and its index curl (0 flat, 1 a fist).
@@ -64,6 +64,7 @@ const HANDS := {
 	"shoulder": [Vector3(-0.35, 0.85, -0.2), Vector3(-0.75, -0.2, -0.6), 0.35, 0.3],
 	"yawn": [Vector3(0.0, 0.5, -0.85), Vector3(-1.0, 0.0, 0.0), 0.25, 0.25],
 	"wave": [Vector3(0.0, 1.0, 0.0), Vector3(1.0, 0.0, 0.0), 0.0, 0.0],
+	"shield": [Vector3(0.1, 0.75, -0.65), Vector3(1.0, 0.0, 0.1), 0.15, 0.1],
 	"stretch": [Vector3(0.0, 1.0, 0.3), Vector3(1.0, 0.0, 0.0), 0.9, 0.9],
 }
 ## A whole curl turns each joint of a finger, and of the thumb, by this (degrees).
@@ -131,6 +132,11 @@ const WAVE_LASTS := 2.0
 const HAIL_LASTS := 1.1
 const NOD_LASTS := 0.75
 const NOD := 15.0
+## Dazzled: how long he holds his hand before his eyes; how far his head goes down and aside (degrees); how
+## far his eyes shut.
+const DAZZLE_LASTS := 1.6
+const FLINCH := Vector2(12.0, 24.0)
+const SHUT := 0.85
 const WAVE_ROCK := 20.0
 const WAVE_RATE := 13.0
 const FINGERS := ["Thumb", "Index", "Mid", "Ring", "Pinky"]
@@ -159,6 +165,10 @@ var _weary := ""  # the tired gesture under way
 var _wave := 0.0  # seconds of wave left
 var _hails := false  # it is a hand raised, not waved
 var _nod := 0.0  # seconds of nod left
+var _dazzled := 0.0  # seconds of it left
+var _flinch := 0.0  # how much his head is turned from the light, 0 to 1
+## Where his waist, head, hands and feet are, in his skeleton, once posed: his shadow (dwarf_view.gd `figure`).
+var figure := PackedVector3Array()
 var _greeting := ""  # the greeting to come, in _greet_in seconds
 var _greet_in := 0.0
 var _rock := 0.0  # how much his right hand rocks, for a wave
@@ -239,7 +249,7 @@ func set_mood(what: Mood) -> void:
 ## At once as he would be in a while: he was not shown before. A greeting is still to be seen.
 func settle() -> void:
 	var left := _left
-	var greets := [_wave, _nod, _greeting, _greet_in]
+	var greets := [_wave, _nod, _greeting, _greet_in, _dazzled]
 	for k in 20:
 		_left = 1.0
 		advance(0.1)
@@ -248,6 +258,7 @@ func settle() -> void:
 	_nod = greets[1]
 	_greeting = greets[2]
 	_greet_in = greets[3]
+	_dazzled = greets[4]
 
 
 ## Waves his right hand, open, over what he does; not with his hands full.
@@ -260,6 +271,11 @@ func wave() -> void:
 func greet(how: String, after: float) -> void:
 	_greeting = how
 	_greet_in = after
+
+
+## A lamp in his eyes: a hand before them, his head down and aside; his hands full, his head alone.
+func dazzle() -> void:
+	_dazzled = DAZZLE_LASTS
 
 
 func _greet(delta: float) -> void:
@@ -328,6 +344,14 @@ func advance(delta: float) -> void:
 	var waves := _wave > 0.0 and carries.is_empty()
 	if waves:
 		points = ["raise" if _hails else "wave", ""]
+	_dazzled = maxf(_dazzled - delta, 0.0)
+	var dazzled := _dazzled > 0.0
+	if dazzled and carries.is_empty():
+		points = ["shield", ""]
+		waves = false
+	_flinch = move_toward(_flinch, float(dazzled), delta * 5.0)
+	if face != null:
+		face.squint = SHUT * _flinch
 	_rock = move_toward(_rock, float(waves and not _hails), delta * 4.0)
 	var ease := 1.0 - exp(-BODY_EASE * delta)
 	_bend = _bend.lerp(bend, ease)
@@ -433,6 +457,10 @@ func _process_modification() -> void:
 		_lean(skel, _head, Vector3(0, 0, -1), _bend.y)
 	if _nod > 0.0:
 		_lean(skel, _head, Vector3(0, 0, -1), NOD * sin(PI * _nod / NOD_LASTS))
+	if _flinch > 0.0:
+		var much := smoothstep(0.0, 1.0, _flinch)
+		_lean(skel, _head, Vector3(0, 0, -1), FLINCH.x * much)
+		_lean(skel, _head, Vector3.UP, FLINCH.y * much)
 	if absf(_turn) > 0.05:
 		_lean(skel, _head, Vector3(1, 0, 0), _turn)
 	if _look.length() > 0.05 or _eyes.length() > 0.05:
@@ -451,6 +479,8 @@ func _process_modification() -> void:
 			_hold_hand(skel, i)
 	if not carries.is_empty():
 		_place_item(skel, chest)
+	figure = PackedVector3Array([_back[0], _head, _arms[0][2], _arms[1][2], _legs[0][2], _legs[1][2]].map(
+		func(b): return skel.get_bone_global_pose(b).origin))
 
 
 ## What he carries goes with his chest, level.
