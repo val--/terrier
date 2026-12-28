@@ -513,7 +513,7 @@ bool stands(vec3 at, float kind, float scale) {
 vec3 blown(vec3 at, float kind, float ground) {
 	float up = at.y - ground;
 	float soft = kind < 4.5 ? 0.6 : kind < 5.5 ? 0.2 : 0.0;
-	at.xz += lean(at.xz) * soft * up;
+	at.xz += lean(at.xz, wind.x) * soft * up;
 	return at;
 }
 

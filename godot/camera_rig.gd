@@ -108,6 +108,16 @@ func set_zoom(size: float) -> void:
 	camera.far = FAR + back - DISTANCE
 
 
+## The camera sees nothing nearer than what stands `high`, nor farther than what lies `low` (heights in the world):
+## returns how far that is. The sun's shadow map covers just what lies between (main.gd `_fit_shadows`).
+func fit_depth(low: float, high: float) -> float:
+	var tilt := deg_to_rad(-_pitch)
+	var ground := camera.size / 2.0 / tan(tilt)  # how much nearer the foot of the view is
+	var back := camera.position.z
+	camera.near = maxf(0.05, back - ground - maxf(high - position.y, 0.0) / sin(tilt) - 1.0)
+	return back + ground + maxf(position.y - low, 0.0) / sin(tilt) + 1.0
+
+
 ## One wheel notch per step: positive zooms in.
 func zoom_step(steps: int) -> void:
 	set_zoom(camera.size / pow(ZOOM_STEP, steps))

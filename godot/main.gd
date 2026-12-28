@@ -72,6 +72,8 @@ const MESSAGE_ROOM := 12.0
 const GAME_WORLD_SIDE := 128
 ## Markers and the hover box stop this far above the level cut (they would hide it).
 const CUT_MARGIN := 0.03
+## What may stand above the world's top, a tree on a peak, in metres (`_fit_shadows`).
+const TREE_ROOM := 6.0
 ## How dark the sun's shadows are over the level cut: whole, the trees' weigh on its floors.
 const CUT_SHADOW := 0.65
 ## The sun's energy there: at the whole world's (sun.tscn, over a deeper meadow) the cut's pale
@@ -301,6 +303,8 @@ var _items_key := []
 ## The wind (set_wind), and the game time it has blown for.
 var wind_strength := 1.0
 var _wind_time := 0.0
+## The view the sun's shadows were last fitted to (_fit_shadows): its height, tilt and size.
+var _shadows_fit := Vector3.INF
 ## Where the items lie, by the MultiMesh that draws them (_show_items), and the seconds till the lamps, which
 ## move, light them anew (_shine).
 var _item_feet := {}
@@ -572,6 +576,7 @@ func _process(delta: float) -> void:
 		_on_level_changed()
 	if not view_2d:
 		_blow(delta)
+		_fit_shadows()
 		_update_ghost()
 		_refresh_items()
 		var rebuilt := world.sync_terrain()
@@ -1188,6 +1193,17 @@ func set_ghost_terrain(on: bool) -> void:
 func set_wind(strength: float) -> void:
 	wind_strength = strength
 	_blow(0.0)
+
+
+## The sun's one shadow map over what is in view and no more: over the camera's whole depth, a tree had few of
+## its pixels and an edge of shadow was a smear. One map (main.tscn), hardly blurred: at the sun's own blur its edges came out
+## in dots, at none the slopes were striped.
+func _fit_shadows() -> void:
+	var view := Vector3(rig.position.y, rig.rotation.x, rig.camera.size)
+	if view == _shadows_fit:
+		return
+	_shadows_fit = view
+	$Sun.directional_shadow_max_distance = rig.fit_depth(0.0, sim.world_size().y + TREE_ROOM)
 
 
 ## The wind goes on by `delta` seconds of game time: it holds still while paused.

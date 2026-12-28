@@ -36,9 +36,11 @@ varying float world_y;
 varying vec3 own_at;  // in the model's space, before the wind
 
 // How far the wind leans a tree BEND_AT metres up, more the higher; its leaves stir by FLUTTER too.
-const float BEND = 0.24;
+const float BEND = 0.08;
 const float BEND_AT = 4.0;
-const float FLUTTER = 0.03;
+const float FLUTTER = 0.01;
+// How much slower than the grass a tree goes with the wind.
+const float SLOW = 0.55;
 // How much wider a trunk is where it meets the ground, not alike all round, and up to what height (metres).
 const float FLARE = 0.55;
 const float FLARE_TO = 0.3;
@@ -76,8 +78,8 @@ void vertex() {
 	vec3 foot = MODEL_MATRIX[3].xyz;
 	float up = max(at.y - foot.y, 0.0) / BEND_AT;
 	vec3 moved = vec3(0.0);
-	moved.xz = lean(foot.xz) * BEND * up * up;
-	moved += wind.y * FLUTTER * smoothstep(0.35, 0.6, up) * sin(wind.x * vec3(3.1, 2.6, 3.7) + at.zxy * vec3(1.5, 1.8, 1.6));
+	moved.xz = lean(foot.xz, wind.x * SLOW) * BEND * up * up;
+	moved += wind.y * FLUTTER * smoothstep(0.35, 0.6, up) * sin(wind.x * SLOW * vec3(3.1, 2.6, 3.7) + at.zxy * vec3(1.5, 1.8, 1.6));
 	// Back to the part's own space (turned and scaled, not skewed).
 	vec3 x = MODEL_MATRIX[0].xyz;
 	vec3 y = MODEL_MATRIX[1].xyz;

@@ -624,7 +624,7 @@ The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor 
   a ramp or a ladder. Seen until a cell is under 9 px. Under 0.1 ms of GPU time on an RTX 4070
   (shots 85, `--wild-only`).
 - wind (`godot/wind.gdshaderinc`, `main.gd` `set_wind`; `--no-wind` for none): a light breeze whose gusts cross
-  the country, in the trees (trunk and crown lean together, the leaves stir, their shadows follow), the grass, the
+  the country, in the trees (a third of what they first did and slower than the grass: trunk and crown lean together, the leaves stir, their shadows follow), the grass, the
   flowers and, less, the bushes; stones and stumps keep still (`wild::STILL`). It blows on game time: paused, all
   holds still. Drawn only: a tree picked, felled or cut by the level is where it stands. No cost to be measured
   (under 0.05 ms of GPU time on an RTX 4070).
@@ -955,8 +955,9 @@ dwarves, the level cut on, camera still): the 3D view alone 0.87 ms a frame, wit
 full-screen map 0.70. Not measured on the owner's Intel laptop.
 
 Settings: Mobile renderer, no SSAO (Mobile has none), MSAA 2x (Godot's docs warn MSAA can be
-significantly slower on integrated graphics), sun shadows in four splits of a 4096 px map with
-the default (low) soft filter, low-poly props sharing meshes.
+significantly slower on integrated graphics), sun shadows in one 4096 px map fitted to
+the depth on screen (`main.gd` `_fit_shadows`: the camera stands far back, so four splits left all the ground in the
+last one) with the default (low) soft filter, hardly blurred (`main.tscn`), low-poly props sharing meshes.
 
 Measured by the owner on 9 Dec 2026 (Intel Meteor Lake integrated GPU, 1280x720, Wayland, GPU ms
 per frame from `--bench-matrix`): Mobile 7.39 ms; Forward+ 16.57 ms with SSAO, 13.93 without, so

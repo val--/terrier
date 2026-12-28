@@ -27,8 +27,8 @@ const MATRIX_DURATION := 3.0
 const BUSY_WARMUP := 2.0
 const BUSY_DURATION := 30.0
 
-## Overrides of the defaults read at start (keys of _defaults): Mobile renderer, SSAO off, four
-## splits of a 4096 px shadow map, soft filter low, MSAA 2x, 3D scale 1. The renderer is not here:
+## Overrides of the defaults read at start (keys of _defaults): Mobile renderer, SSAO off, one
+## 4096 px shadow map, soft filter low, MSAA 2x, 3D scale 1. The renderer is not here:
 ## it is chosen at launch (`--rendering-method forward_plus` to compare).
 const CONFIGS := [
 	["defaults", {}],
