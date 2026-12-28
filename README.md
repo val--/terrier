@@ -539,6 +539,7 @@ follows the dwarf; changing it by hand turns follow off.
 - A hill's top in the cut is tufted turf (`view3d.rs` `sward`) that grows in blades over the mass beside it, up to
   about half a block (`mesher.rs` `build_fringes`): square by square, its outline was a flight of steps.
   Earth runs over the edge of rock the same way, without blades.
+- The meadow and its slopes have the same tufts, fainter (`view3d.rs` `lawn`), in the whole world and in the cut.
 - Lamps on the hats (F9 or `--no-lamps`; a trial, on by default): in the level cut, what is dug with ground
   over it keeps only `cut_style::GLOOM` of the day's light (its walls turned away from the sun `GLOOM_LEE` more:
   they were black), and the hard hat's lamp of each dwarf awake

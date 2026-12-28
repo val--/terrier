@@ -99,7 +99,8 @@ void fragment() {
 	bool turf = COLOR.a < 0.75 && !bare(UV.y, world_pos, face, max(width.x, max(width.y, width.z)), albedo);
 	if (turf) {  // grass (`mesher::GRASS_ALPHA`)
 		float grey = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-		albedo = mix(vec3(grey), albedo, meadow.a) * meadow.rgb * ground_tint(world_pos.xz);
+		albedo = mix(vec3(grey), albedo, meadow.a) * meadow.rgb * ground_tint(world_pos.xz)
+				* (UV.y < 1.5 ? lawn(world_pos, face, max(width.x, max(width.y, width.z))) : 1.0);
 		albedo *= face.y < 0.9 ? slope : vec3(1.0);
 		albedo *= 1.0 + rise * clamp(world_pos.y - middle, -rise_reach.x, rise_reach.y);
 	}
@@ -374,7 +375,8 @@ void fragment() {
 	if (turf) {  // grass (`mesher::GRASS_ALPHA`)
 		float grey = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
 		vec4 grass = shown > 0.5 ? hill : meadow;
-		albedo = mix(vec3(grey), albedo, grass.a) * grass.rgb * ground_tint(world_pos.xz);
+		albedo = mix(vec3(grey), albedo, grass.a) * grass.rgb * ground_tint(world_pos.xz)
+				* (UV.y < 1.5 ? lawn(world_pos, face, max(width.x, max(width.y, width.z))) : 1.0);
 	}
 	// Derivatives outside the branches (they are undefined in non-uniform control flow).
 	vec2 px = abs(fract(world_pos.xz + 0.5) - 0.5) / max(fwidth(world_pos.xz), vec2(1e-5));
@@ -681,6 +683,11 @@ float sward(vec2 at, float pixel) {
 	vec3 own = stone(at * vec2(7.0, 5.6), 905, gap, off);
 	float tuft = 0.17 * (own.z - 0.5) - 0.10 * smoothstep(0.25, 0.75, length(off));
 	return 1.0 + 0.30 * (drift(at * 0.9 + 31.0) - 0.5) + near * (tuft + 0.03 + 0.16 * (drift(at * 2.3 + 7.0) - 0.5));
+}
+
+// The same on the meadow and its slopes, fainter: it is most of what is seen, under the dwarves and the orders.
+float lawn(vec3 at, vec3 way, float pixel) {
+	return way.y > 0.5 ? mix(1.0, sward(at.xz, pixel), 0.6) : 1.0;
 }
 
 // Which faces are a smooth wall's sides (`mesher::SMOOTH`), and which a torch's flame (`mesher::FLAME`).
