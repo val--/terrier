@@ -1394,6 +1394,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   In the armpits the cloth is drawn smooth (`relax`), or a raised arm would unfold it into teeth.
   The arm's skin under the shortest sleeve is the torso's (`base_masks.py` `SHORT_SLEEVE`), hidden with it.
   Collars and the skin over them end along one line round the neck (`base_masks.py` `neck_line`).
+  A turned head leaves both where they are: `finish_neck.py`, run after a rebuild of the base or of an outfit, gives
+  what they owed the head to the chest, and lightens the throat, painted near black red (over a collar, a red scarf).
   Under the coat the thighs are slimmer and its skirt flares (`slim_under`, `flare`), so that knees stay inside.
   No garment goes with the jaw (`FACE_BONES` in `steady`): the chin is the nearest skin to a collar's front.
   Asleep, he lays his hat on the floor (`dwarf_view.gd` `doff`).
