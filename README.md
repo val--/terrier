@@ -1746,6 +1746,7 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   drawn low, nor sitting down: he steps back to his place first. Shots: `--lean-only` (`shots/lean.gd`, `97*.png`, in no other run).
 - Standing where a pile, a crate or a bush is, a dwarf steps out of it, to a free side of his cell or its corner
   (`DwarfView._step_out`; `piles`, `TerrierView.bush_at`): in the 3D view only, the sim has him in the middle still.
+  His body turns along his steps. To eat or sleep there he goes to the side his legs or his length pass it on (`_place_to_rest`).
 - Going down to rest and getting up (`dwarf_view.gd` `_rest`): to eat he sits down in 1.1 s, bending ahead
   over his feet, his hands on his knees, slow at first and at the end, and has the loaf once he is down. To sleep he sits down the
   same way, lays his hat on the floor with his right hand and rolls onto his side in 1.2 s. He is up again by

@@ -145,6 +145,9 @@ const ASIDE_AFTER := 0.25
 const ASIDE := 0.47
 const ASIDE_CORNER := 0.45
 const ASIDE_CLEAR := 0.42
+## To sit or lie he goes this much farther, and has had his need this long: what he puts down first is in `piles` then.
+const REST_AFTER := 0.1
+const REST_ASIDE := 1.17
 ## The room he needs about him where he stands then, from his middle, in metres.
 const ROOM := 0.22
 ## His hat leaves his head as he sits, this far down, and is on the floor this far into the roll.
@@ -299,6 +302,8 @@ var crates := {}
 var piles := {}
 var _in_pile := 0.0  # how long he has stood in one
 var _aside := Vector3.INF  # how far off his cell's middle he stands for it; INF: he does not
+var _bed := Vector3.ZERO  # the same, where he sits down or lies
+var _needed := 0.0  # how long he has had his need
 var _stone := Vector3.INF  # the one he has a foot on, or goes to put it on
 var _step := Vector3.ZERO  # how far off his cell's middle he is for it, and is to be
 var _step_to := Vector3.ZERO
@@ -757,13 +762,18 @@ func _rest(activity: String, delta: float) -> String:
 	var goal := 0.0
 	if not need.is_empty():
 		goal = 0.0 if left < SIT else 2.0 if need == "sleeping" and left > SIT + ROLL else 1.0
+	_needed = 0.0 if need.is_empty() else _needed + delta
+	if goal > 0.0 and _down == 0.0 and _step.distance_to(_bed) < 0.02 or _needed <= delta:
+		_bed = _place_to_rest(need)
 	if Engine.get_process_frames() - _followed_frame > 1 and goal != _down:  # he has been down all along
 		_down = goal
-		_step = Vector3.ZERO
+		_step = _bed
 		delta = 0.0
 	# Off what he leans on, and back to his place, before he sits down.
-	var back := goal > 0.0 and _down == 0.0 and _step.length() > 0.02
-	if back:
+	var back := goal > 0.0 and _down == 0.0 and _step.distance_to(_bed) > 0.02
+	# Not before he is turned as he is to sit.
+	var waits := goal > 0.0 and _down == 0.0 and (_needed < REST_AFTER or _bed != Vector3.ZERO and absf(_turn) > 0.15)
+	if back or waits:
 		goal = 0.0
 	var rolls := _down > 1.0 or _down == 1.0 and goal == 2.0
 	_down = move_toward(_down, goal, delta / (ROLL if rolls else SIT) * (HURRIED if activity != "idle" else 1.0))
@@ -783,8 +793,8 @@ func _rest(activity: String, delta: float) -> String:
 			_step_to = Vector3.ZERO
 			_step = _step.move_toward(Vector3.ZERO, 2.0 * STONE_PACE * delta)
 		elif back:
-			_step_to = Vector3.ZERO
-			_step = _step.move_toward(Vector3.ZERO, STONE_PACE * delta)
+			_step_to = _bed
+			_step = _step.move_toward(_bed, STONE_PACE * delta)
 			activity = "stepping"
 	var before := _activity
 	set_activity(activity)
@@ -798,6 +808,10 @@ func _rest(activity: String, delta: float) -> String:
 	var at := Vector3(0.0, HIPS.x, 0.0).lerp(Vector3(LIE_SHIFT - HIPS.y, LIE_LIFT, 0.0), lie)
 	body.rotation.z = turn
 	var aside := deg_to_rad(STONE_TURN) * (1.0 if _feet != null and _feet.perch_leg == 1 else -1.0) if _stone.is_finite() else 0.0
+	if activity == "stepping" and (_aside.is_finite() or back and _bed != Vector3.ZERO):  # along his steps, or against them
+		var go := _step_to - _step
+		if go.length() > 0.08:
+			aside = angle_difference(rotation.y, atan2(go.x, go.z) + (0.0 if go.dot(global_basis.z) >= 0.0 else PI))
 	if _against != Vector3i.ZERO:
 		aside = angle_difference(rotation.y, atan2(-_against.x, -_against.z))
 		_turn -= angle_difference(_faced, rotation.y)  # his back stays on it while he turns to another
@@ -858,13 +872,13 @@ func _step_out(delta: float) -> bool:
 		return false
 	_in_pile += delta
 	if not _aside.is_finite() and _in_pile > ASIDE_AFTER:
-		_aside = _place_aside(cell)
+		_aside = _place_aside(cell, Vector3.ZERO)
 	return _aside.is_finite()
 
 
 ## Where he stands in `cell` beside what is in its middle, from there: the free place most in line with how he stands, so
-## that he walks there, not sidles; none: INF.
-func _place_aside(cell: Vector3i) -> Vector3:
+## that he walks there, not sidles; none: INF. To sit or lie, only `along` this way (zero: any), and by no stone.
+func _place_aside(cell: Vector3i, along: Vector3) -> Vector3:
 	var ahead := global_basis.z
 	var home := position - _step
 	var best := Vector3.INF
@@ -877,6 +891,8 @@ func _place_aside(cell: Vector3i) -> Vector3:
 			var to := way * (ASIDE_CORNER if x != 0 and z != 0 else ASIDE)
 			var next := cell + Vector3i(x, 0, z)
 			var side: bool = x == 0 or z == 0
+			if along != Vector3.ZERO and (absf(way.normalized().dot(along)) < 0.8 or stones.has(next)):
+				continue
 			if side and (piles.has(next) or world.bush_at(next)) or not _open_to(cell, x, z) or not _room_at(home + to):
 				continue
 			var score := absf(way.normalized().dot(ahead)) - (0.0 if side else 0.5)
@@ -887,6 +903,16 @@ func _place_aside(cell: Vector3i) -> Vector3:
 				most = score
 				best = to
 	return best
+
+
+## Where he sits down to eat or lies down to sleep, from his cell's middle: beside what is there, his legs or his length
+## past it.
+func _place_to_rest(need: String) -> Vector3:
+	var cell: Vector3i = sim.dwarf_cell(index)
+	if need.is_empty() or not (piles.has(cell) or stones.has(cell) or world.bush_at(cell)):
+		return Vector3.ZERO
+	var to := _place_aside(cell, global_basis.x if need == "eating" else global_basis.z)
+	return to * REST_ASIDE if to.is_finite() else Vector3.ZERO
 
 
 ## Whether no wall or tree stands on the way from `cell` to the one (x, z) from it, nor beside a corner.
