@@ -41,6 +41,9 @@ func _init(shot_kit: ShotKit) -> void:
 
 
 func run() -> bool:
+	var screen: Vector2 = kit.node.get_viewport().get_visible_rect().size
+	if screen.x < AREA.end.x or screen.y < AREA.end.y:  # off the image every pixel reads black
+		return kit.fail("readability: a window of at least %s is needed (1280 x 720), not %s" % [AREA.end, screen])
 	var rig_at: Vector3 = main.rig.position
 	var level_was: int = main.sim.view_level()
 	var level: int = main.sim.dwarf_cell(0).y - 2

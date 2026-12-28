@@ -32,11 +32,15 @@ func run() -> bool:
 	# rising back towards the dwarf, as proposed: its entrance is his cell. +z first: on seed 42
 	# the scenarios before leave him at (19, 7, 19), and +x from there runs over a cavern, unknown
 	# to the colony, that would drop the third ramp (nothing solid under it); +z has none under it.
+	# Run alone, he stands elsewhere: a way where something rests over a ramp to come is passed over.
 	var d := Vector3i.ZERO
 	var pos := Vector2.ZERO
 	for dir in [Vector3i(0, 0, 1), Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, -1)]:
 		var end: Vector3i = top + dir * (STEPS + TUNNEL + 3)
 		if end.x < 1 or end.z < 1 or end.x > size.x - 2 or end.z > size.z - 2:
+			continue
+		if _is_covered(top, dir):
+			print("shots: carve, way %s: something rests over it" % dir)
 			continue
 		var floor_block: Vector3i = top + dir + Vector3i.DOWN
 		main.rig.position = Vector3(top + dir * 2) + Vector3(0.5, 0.0, 0.5)
@@ -107,6 +111,19 @@ func run() -> bool:
 	await kit.seconds(0.5)
 	await kit.shot("28e_staircase")
 	return true
+
+
+## Whether something rests over the block above one of the staircase's ramps after the first, on the way
+## `dir` from `top`: a tree, a boulder or a natural slope, for which that ramp would be refused.
+func _is_covered(top: Vector3i, dir: Vector3i) -> bool:
+	var held := {}
+	for object in main.sim.objects():
+		held[Vector3i(object.position.floor())] = true
+	for k in range(1, STEPS):
+		var over: Vector3i = top + dir * (k + 1) + Vector3i.DOWN * (k + 1) + Vector3i.UP * 2
+		if held.has(over) or main.sim.ramp_at(over) != Vector3i.ZERO:
+			return true
+	return false
 
 
 func _wait_done(what: String) -> bool:
