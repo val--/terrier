@@ -45,7 +45,7 @@ use crate::palette::{block_color, linear, wall_color};
 use crate::slice;
 use crate::tiles::TileStamps;
 use crate::walls::Cut;
-use crate::wild::Wild;
+use crate::wild::{self, Wild};
 use crate::{dict, meadow_style, pick_cell, pick_dict, to_v3i};
 
 /// The chunk material in the whole world: sRGB vertex colours, roughness 0.95, and the meadow's
@@ -1147,6 +1147,26 @@ impl TerrierView {
                 0.0,
             );
         }
+    }
+
+    /// Where a dwarf standing in `cell` can rest a foot on a wild stone or stump (`wild::footrest`), as drawn: the
+    /// point under his sole; `Vector3.INF` for none.
+    #[func]
+    fn footrest(&self, cell: Vector3i) -> Vector3 {
+        let bridge = self.sim.bind();
+        let world = bridge.sim().world();
+        let block = Pos::new(cell.x, cell.y - 1, cell.z);
+        if !world.in_bounds(block)
+            || self.mown.contains(&(cell.x, cell.z))
+            || !grass::is_open_grass(world, block)
+            || wild::on_a_way(world, block)
+        {
+            return Vector3::INF;
+        }
+        wild::footrest(block).map_or(Vector3::INF, |[x, high, z]| {
+            let floor = self.drawn_height(cell.y as f32);
+            Vector3::new(cell.x as f32 + x, floor + high, cell.z as f32 + z)
+        })
     }
 
     /// Whether the tufts of grass and what else is wild (`grass.rs`, `wild.rs`) show, for the shots.

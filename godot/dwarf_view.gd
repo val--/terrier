@@ -108,6 +108,16 @@ const ROLL := 1.2
 const HURRIED := 3.0
 ## How high his hips are over his feet's floor in `eat` and in `sleep`, before he is laid on his side, in metres.
 const HIPS := Vector2(0.19, 0.415)
+## Standing by a loose stone, a wild one or a stump, he puts a foot on it (`_use_stone`): where it is from him then, to the side of that
+## foot and ahead, and how high a dug one's top is, under his sole; he goes at most STONE_FAR for that, at STONE_PACE (metres,
+## a second), once he has stood facing one way for STONE_AFTER seconds.
+const STONE_SPOT := Vector2(0.1, 0.27)
+const STONE_TOP := 0.16
+const STONE_FAR := 0.36
+const STONE_PACE := 0.45
+const STONE_AFTER := 0.4
+## The room he needs about him where he stands then, from his middle, in metres.
+const ROOM := 0.22
 ## His hat leaves his head as he sits, this far down, and is on the floor this far into the roll.
 const HAT_OFF := [0.75, 1.35]
 ## Where his right hand holds it on the way: the right of its brim, in the hat's own axes.
@@ -221,6 +231,13 @@ var _loaf: Node3D  # in his hands while he eats
 var _z: Label3D
 ## His hat on the floor while he sleeps; null when it is on his head.
 var _hat: Node3D
+## The stones that lie about, by cell: where each is drawn (main.gd `_refresh_items`).
+var stones := {}
+var _stone := Vector3.INF  # the one he has a foot on, or goes to put it on
+var _step := Vector3.ZERO  # how far off his cell's middle he is for it, and is to be
+var _step_to := Vector3.ZERO
+var _facing := 0.0  # the way he has faced for `_still` seconds
+var _still := 0.0
 var _hat_down := Transform3D.IDENTITY  # where it ends there
 
 
@@ -569,7 +586,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		along.y = 0.0
 		position = _move.from + along * r.x + Vector3.UP * r.y + _side
 	else:
-		position = sim.dwarf_position(index) + _side + _ladder
+		position = sim.dwarf_position(index) + _side + _ladder + _step
 	# On a low level's slope, as low as it; on a ladder, which stands whole, where he is.
 	real_y = position.y
 	position.y = lerpf(world.drawn_height(position.y), position.y, quiet)
@@ -606,6 +623,9 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_feet.body_y = global_position.y
 		var on := 0.0 if climbing or kind in LADDERS or _down > 0.0 else 1.0
 		_feet.holds = activity in STRIDES
+		var up := _stone.is_finite() and activity == "idle"
+		_feet.perch = _stone if up else Vector3.INF
+		_gestures.on_leg = 0.0 if not up else 1.0 if _feet.perch_leg == 0 else -1.0
 		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * delta)
 	_place_marker(climbing)
 
@@ -627,6 +647,14 @@ func _rest(activity: String, delta: float) -> String:
 		activity = "sleeping"
 	elif goal > 0.0 or activity == "idle" and _down > 1.0:
 		activity = "eating" if need == "eating" and _down == 1.0 else "sitting"
+	if activity == "idle" and _down == 0.0 and need.is_empty():
+		activity = _use_stone(delta)
+	else:
+		_stone = Vector3.INF
+		_still = 0.0
+		if activity != "idle" and need.is_empty():
+			_step_to = Vector3.ZERO
+			_step = _step.move_toward(Vector3.ZERO, 2.0 * STONE_PACE * delta)
 	var before := _activity
 	set_activity(activity)
 	if delta == 0.0 and _player != null and activity != before:
@@ -644,6 +672,64 @@ func _rest(activity: String, delta: float) -> String:
 	doff(_down > HAT_OFF[0] and (need == "sleeping" or _down > 1.0))
 	_carry_hat()
 	return activity
+
+
+## Standing idle: he steps to where a loose stone near him is before one of his feet, and rests that foot on it.
+## Returns what he does, "idle" or "stepping".
+func _use_stone(delta: float) -> String:
+	_still += delta
+	if absf(angle_difference(_facing, rotation.y)) > 0.1:
+		_facing = rotation.y
+		_still = 0.0
+		_stone = Vector3.INF
+	if _stone.is_finite() and not _rests_in(_cell_of(_stone)).has(_stone):  # taken
+		_stone = Vector3.INF
+	if not _stone.is_finite() and _still > STONE_AFTER and _feet != null and sim.dwarf_carrying(index).is_empty():
+		_still = 0.0
+		_find_stone()
+	var left := _step_to - _step
+	_step = _step.move_toward(_step_to, STONE_PACE * delta)
+	if _activity == "stepping":
+		return "stepping" if left.length() > 0.01 else "idle"
+	return "stepping" if left.length() > 0.06 else "idle"
+
+
+func _cell_of(at: Vector3) -> Vector3i:
+	return Vector3i(floori(at.x), sim.dwarf_cell(index).y, floori(at.z))
+
+
+## The points he could rest a foot on in `cell`.
+func _rests_in(cell: Vector3i) -> Array:
+	var all: Array = stones.get(cell, []).map(func(p: Vector3): return p + Vector3.UP * STONE_TOP)
+	var wild := world.footrest(cell)
+	return all + [wild] if wild.is_finite() else all
+
+
+## The nearest stone he can put a foot on without leaving the floor he is on: `_stone`, and `_step_to`.
+func _find_stone() -> void:
+	var home := position - _step
+	var turned := Basis(Vector3.UP, rotation.y)
+	var least := STONE_FAR
+	for x in [-1, 0, 1]:
+		for z in [-1, 0, 1]:
+			for at: Vector3 in _rests_in(_cell_of(home) + Vector3i(x, 0, z)):
+				for leg in 2:
+					var to: Vector3 = at - turned * Vector3(STONE_SPOT.x * (1.0 if leg == 0 else -1.0), 0.0, STONE_SPOT.y) - home
+					to.y = 0.0
+					if to.length() >= least or absf(at.y - home.y - 0.15) > 0.08 or not _room_at(home + to):
+						continue
+					least = to.length()
+					_stone = at
+					_step_to = to
+					_feet.perch_leg = leg
+
+
+## Whether the floor he is on goes on all round `at`.
+func _room_at(at: Vector3) -> bool:
+	for way in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+		if absf(sim.ground_height(at.x + ROOM * way.x, at.z + ROOM * way.y, real_y + 0.5) - real_y) > 0.02:
+			return false
+	return true
 
 
 ## His hat on its way between his head and the floor.
@@ -792,6 +878,7 @@ func set_activity(activity: String) -> void:
 	var was_digging := _activity == "digging"
 	var was_resting := _down > 0.0
 	var was_walking := _activity in STRIDES
+	var was_stepping := _activity == "stepping"
 	_eased = Vector2.ZERO
 	_activity = activity
 	if _player == null:
@@ -815,6 +902,9 @@ func set_activity(activity: String) -> void:
 			# In place like walk: the planted foot moves back one block per move.
 			var gait := "run" if activity == "hurrying" else activity
 			_player.play(gait, DIG_BLEND_OUT if was_digging else BLEND, 1.0 / (_move.seconds * _gait_speed[gait]))
+		"stepping":  # to a stone (`_use_stone`), backwards if it is too near
+			var way := 1.0 if (_step_to - _step).dot(global_basis.z) >= 0.0 else -1.0
+			_player.play("walk", BLEND, way * STONE_PACE / _walk_speed)
 		"sitting":  # the loaf not in his hands yet, or no more
 			_player.play("eat", ROLL if _down > 1.0 else SIT, 0.0)
 			_eased = Vector2(0.0, ROLL if _down > 1.0 else SIT)
@@ -825,7 +915,7 @@ func set_activity(activity: String) -> void:
 			_eased = Vector2(0.0, ROLL)
 		_:
 			# Each at his own pace, or a crowd standing about breathes as one.
-			_player.play("idle", DIG_BLEND_OUT if was_digging else SIT if was_resting else STOP_BLEND if was_walking else BLEND, _breath)
+			_player.play("idle", DIG_BLEND_OUT if was_digging else SIT if was_resting else STOP_BLEND if was_walking or was_stepping else BLEND, _breath)
 			if was_resting:
 				_eased = Vector2(0.0, SIT)
 	if activity in STRIDES:

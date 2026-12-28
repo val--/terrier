@@ -19,6 +19,13 @@ var ground: Callable
 ## World height of the ground the clip's feet stand on: the dwarf node's y.
 var body_y := 0.0
 
+## A foot he rests on something: which leg (LEGS), and the point under the middle of its sole, in the world; INF: none.
+var perch := Vector3.INF
+var perch_leg := 0
+## How fast that foot goes up there, or down again, per second, and how high it passes over the way (metres).
+const PERCH_RATE := 1.8
+const PERCH_OVER := 0.07
+
 ## Most a foot is moved up or down, and most the hips come down, in metres.
 const MAX_LIFT := 0.5
 const MAX_HIP_DROP := 0.14
@@ -49,6 +56,9 @@ var _spot := [Vector3.ZERO, Vector3.ZERO]  # where a held foot's toes are, in th
 var _slip := [Vector3.ZERO, Vector3.ZERO]  # how far from the clip's place that is
 var _lift := [0.0, 0.0]
 var _drop := 0.0
+var _up := 0.0  # how far his foot is on its way to `_perched`, 0 to 1
+var _perched := Vector3.ZERO
+var _perched_leg := 0
 var _tilt := [Quaternion.IDENTITY, Quaternion.IDENTITY]
 
 
@@ -98,6 +108,13 @@ func _process_modification_with_delta(delta: float) -> void:
 		_tilt[i] = _tilt[i].slerp(tilt[i], k)
 	_drop = lerpf(_drop, clampf(minf(minf(want[0], want[1]), 0.0), -MAX_HIP_DROP, 0.0), k)
 
+	if perch.is_finite() and (_up == 0.0 or perch_leg == _perched_leg):
+		_perched = perch
+		_perched_leg = perch_leg
+		_up = move_toward(_up, 1.0, PERCH_RATE * delta)
+	else:
+		_up = move_toward(_up, 0.0, (3.0 if holds else 1.0) * PERCH_RATE * delta)
+
 	# World vectors in skeleton space (the model is scaled and turned).
 	var up := to_skel.basis * Vector3.UP
 	var hip := skel.get_bone_global_pose(_hip)
@@ -110,6 +127,13 @@ func _process_modification_with_delta(delta: float) -> void:
 		var ids: Array = _bones[i]
 		var foot: Transform3D = feet[i]
 		var target: Vector3 = foot.origin + up * _lift[i] + to_skel.basis * _slip[i]
+		if i == _perched_leg and _up > 0.0:
+			var ankle := to_world * target
+			var toes: Vector3 = to_world * (skel.get_bone_global_pose(ids[3]).origin - foot.origin + target)
+			var ahead := (toes - ankle) * Vector3(0.5, 0.0, 0.5)
+			var there := _perched - ahead + Vector3.UP * (ankle.y - body_y)
+			var t := smoothstep(0.0, 1.0, _up)
+			target = to_skel * (ankle.lerp(there, t) + Vector3.UP * PERCH_OVER * sin(PI * t))
 		solve(skel, ids[0], ids[1], ids[2], target)
 		# The foot keeps the clip's orientation in the world, tilted with the ground.
 		var world_rot := Basis(_tilt[i]) * (to_world.basis.orthonormalized() * foot.basis.orthonormalized())

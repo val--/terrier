@@ -62,7 +62,7 @@ pub fn build_tufts(growth: &[(Pos, Option<Wild>)]) -> MeshData {
 }
 
 /// Whether the block `p` is grass with nothing over it, a tree or a boulder neither.
-fn is_open_grass(world: &World, p: Pos) -> bool {
+pub fn is_open_grass(world: &World, p: Pos) -> bool {
     is_turf(world, p) && world.object_at(p.up()).is_none()
 }
 

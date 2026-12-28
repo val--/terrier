@@ -16,11 +16,12 @@ enum Mood { NONE, SPEAK, LISTEN, TIRED, EAT, REST }
 ## Z to his right, model units (he is 0.95 tall), from the middle of the chest (CHEST).
 const REST_HAND := Vector3(0.20, -0.13, 0.11)
 const POSES := {
-	"open": Vector3(0.225, 0.01, 0.275), "wide": Vector3(0.14, 0.06, 0.33), "point": Vector3(0.30, 0.05, 0.23),
-	"raise": Vector3(0.17, 0.20, 0.27), "belt": Vector3(0.165, -0.17, 0.205), "hip": Vector3(-0.005, -0.145, 0.235),
+	"open": Vector3(0.21, -0.07, 0.235), "wide": Vector3(0.15, -0.01, 0.31), "point": Vector3(0.27, 0.01, 0.20),
+	"raise": Vector3(0.13, 0.17, 0.27), "belt": Vector3(0.165, -0.17, 0.205), "hip": Vector3(-0.005, -0.145, 0.235),
 	"eye": Vector3(0.215, 0.188, 0.156), "yawn": Vector3(0.285, 0.074, 0.052),
 	"shield": Vector3(0.28, 0.20, 0.17), "wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.205, 0.035, 0.153), "stretch": Vector3(0.0, 0.24, 0.36),
 	"hug": Vector3(0.165, -0.100, 0.145), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
+	"knee": Vector3(0.225, -0.20, 0.135),
 	"hat": Vector3(0.05, 0.25, 0.25),  # or wherever it is (`fetch`)
 }
 ## "beard" is the side of his jaw: his arms are short, and one that reaches his chin lies right across his
@@ -69,9 +70,18 @@ const HANDS := {
 	"yawn": [Vector3(0.0, 0.5, -0.85), Vector3(-1.0, 0.0, 0.0), 0.25, 0.25],
 	"wave": [Vector3(0.0, 1.0, 0.0), Vector3(1.0, 0.0, 0.0), 0.0, 0.0],
 	"shield": [Vector3(0.1, 0.75, -0.65), Vector3(1.0, 0.0, 0.1), 0.15, 0.1],
+	"knee": [Vector3(0.85, -0.4, -0.15), Vector3(-0.4, -0.85, 0.0), 0.3, 0.25],
 	"hat": [Vector3(0.1, 0.9, -0.35), Vector3(-0.9, 0.0, -0.35), 0.4, 0.3],
 	"stretch": [Vector3(0.0, 1.0, 0.3), Vector3(1.0, 0.0, 0.0), 0.9, 0.9],
 }
+## How far the elbow opens at most (degrees; 180 a straight arm): his arms are short, and one that reaches for a point too
+## far was held out stiff as a stick. The hand stops short instead. What touches or holds something may stretch: OPEN_HOLD.
+const OPEN := 122.0
+const OPENS := {"belt": 138.0, "knee": 150.0, "raise": 112.0, "wave": 118.0, "stretch": 150.0, "shield": 132.0, "hip": 130.0}
+const OPEN_HOLD := 169.0
+const HOLDS := ["hug", "log", "shoulder", "hat", "eye", "yawn", "beard"]
+## His head stands this far back of where the clips have it (model units), over his shoulders: it hung ahead of them.
+const HEAD_BACK := 0.03
 ## A whole curl turns each joint of a finger, and of the thumb, by this (degrees).
 const CURL := 75.0
 const CURL_THUMB := 28.0
@@ -135,7 +145,7 @@ const TAKE_WORK := 5.0
 ## Standing, his clip leans him back on his heels, and going down a slope: brought up by this much (degrees).
 const UPRIGHT := 4.0
 ## Sitting down and getting up, his weight goes ahead over his feet: back and head (degrees).
-const STOOP := Vector2(24.0, -10.0)
+const STOOP := Vector2(18.0, -8.0)
 const UPRIGHT_DOWN := 5.0
 ## His head goes down as far as HEAD_DOWN with his back, then only by the rest of it less HEAD_KEEPS: his face
 ## stays in sight (degrees).
@@ -176,6 +186,12 @@ var curled := false
 var toils := false
 ## How much he bends ahead to sit down or get up, 0 to 1.
 var stoop := 0.0
+## The leg he stands on while the other foot rests on a stone (dwarf_view.gd `_use_stone`): -1 left, 1 right, 0 both.
+var on_leg := 0.0:
+	set(value):
+		if value != on_leg:
+			_left = 0.0
+		on_leg = value
 ## The point his right hand goes to, in the world (his hat, dwarf_view.gd `_carry_hat`); INF: none.
 var fetch := Vector3.INF
 ## Set by dwarf_view.gd: his face, or null.
@@ -205,6 +221,7 @@ var _closed := 0.0  # how far his fingers close on his way
 var _hand := [REST_HAND, REST_HAND]  # eased points, each arm
 var _hand_speed := [Vector3.ZERO, Vector3.ZERO]
 var _elbow := [ELBOW, ELBOW]
+var _open := [OPEN_HOLD, OPEN_HOLD]  # how far each elbow may open now
 var _with_head := [0.0, 0.0]  # how much its point goes with his head (ON_HEAD)
 var _item := Vector3.ZERO  # where what he carries is, eased, and how much it is raised ahead
 var _item_up := 0.0
@@ -385,6 +402,8 @@ func advance(delta: float) -> void:
 		bend += Vector2(over, -0.6 * over) * load
 	elif bushy and points[0] in ON_HEAD:
 		points = ["", points[1]]
+	if stoop > 0.1:  # his hands on his knees
+		points = ["knee", "knee"]
 	if fetch.is_finite():
 		points = ["hat", ""]
 	_shown = carries
@@ -417,7 +436,7 @@ func advance(delta: float) -> void:
 	for i in 2:
 		var name: String = points[i]
 		var on := 0.0 if name.is_empty() else 1.0
-		_hold[i] = move_toward(_hold[i], on, delta * (TAKE_WORK if toils else TAKE))
+		_hold[i] = move_toward(_hold[i], on, delta * (TAKE_WORK if toils or stoop > 0.1 else TAKE))
 		if name.is_empty():
 			continue
 		var to: Vector3 = POSES[name]
@@ -428,6 +447,8 @@ func advance(delta: float) -> void:
 		elif name == "eye":  # rubs it
 			to += Vector3(0.0, 0.006 * sin(_t * 9.0), 0.008 * cos(_t * 9.0))
 		_elbow[i] = _elbow[i].lerp(ELBOWS.get(name, ELBOW), 1.0 - exp(-HAND_EASE * delta))
+		var open: float = OPEN_HOLD if name in HOLDS else OPENS.get(name, OPEN)
+		_open[i] = lerpf(_open[i], open, 1.0 - exp(-HAND_EASE * delta))
 		var hand: Array = HANDS[name]
 		var way := Basis(_frame(hand[0], (hand[0] as Vector3).cross(hand[1]))).get_rotation_quaternion()
 		# A hand that comes from hanging takes its way at once: `_hold` eases it in.
@@ -443,7 +464,9 @@ func advance(delta: float) -> void:
 ## Shifts his weight from leg to leg while he stands.
 func _stand(delta: float) -> void:
 	_stance_left -= delta
-	if mood not in [Mood.REST, Mood.LISTEN, Mood.SPEAK]:
+	if on_leg != 0.0:
+		_lean_to = on_leg
+	elif mood not in [Mood.REST, Mood.LISTEN, Mood.SPEAK]:
 		_lean_to = 0.0
 	elif _stance_left <= 0.0:
 		_lean_to = [-1.0, 1.0, 0.0][_rng.randi() % 3]
@@ -492,6 +515,12 @@ func _next() -> void:
 			var idle: Array = IDLES[_rng.randi() % IDLES.size()]
 			_pose = idle[0]
 			_left = _rng.randf_range(idle[1], idle[2])
+			if on_leg != 0.0:  # a hand on the knee that is up
+				_pose = ["", ["", "hip"][_rng.randi() % 2]]
+				if on_leg > 0.0:
+					_pose.reverse()
+				_pose[1 if on_leg > 0.0 else 0] = "knee"
+				_left = _rng.randf_range(4.0, 9.0)
 		_:
 			_pose = ["", ""]
 			_left = 1.0
@@ -501,6 +530,11 @@ func _process_modification() -> void:
 	var skel := get_skeleton()
 	if skel == null or _head < 0:
 		return
+	if not curled:
+		for part in [[_neck, 0.4], [_head, 0.6]]:
+			var pose := skel.get_bone_global_pose(part[0])
+			pose.origin.x -= HEAD_BACK * part[1]
+			skel.set_bone_global_pose(part[0], pose)
 	if _closed > 0.01:  # on his way
 		for i in 2:
 			_curl_fingers(skel, i, Vector2(_closed, _closed), 1.0)
@@ -689,7 +723,9 @@ func _reach(skel: Skeleton3D, i: int, chest: Transform3D, head: Transform3D) -> 
 	var upper := shoulder.distance_to(elbow)
 	var fore := elbow.distance_to(hand)
 	var way := goal - shoulder
-	var far := clampf(way.length(), absf(upper - fore) + 0.001, (upper + fore) * 0.995)
+	var most := lerpf(OPEN_HOLD, _open[i], smoothstep(0.0, 1.0, _hold[i]))
+	var far := clampf(way.length(), absf(upper - fore) + 0.001,
+		sqrt(upper * upper + fore * fore - 2.0 * upper * fore * cos(deg_to_rad(most))))
 	var along := way.normalized()
 	# Where the elbow is now, passing to where the gesture has it.
 	var bent: Vector3 = _elbow[i]

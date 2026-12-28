@@ -1351,6 +1351,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   His face goes with it (`_feeling`): calm, happy when he greets, chats or eats (at times surprised at what he
   hears), tired, straining when he digs, climbs, carries a stone or a log, or is dazzled. Hands, back and head
   start and stop slowly (`_glide`), and his head never goes far down (`HEAD_DOWN`), so his face stays in sight.
+  His head is set back over his shoulders (`HEAD_BACK`), and his elbows stay bent (`OPENS`): his arms are short, and
+  one that went for a point out of its reach was held out straight.
   With nothing to do
   he shifts his weight from leg to leg, feet still, puts a hand on his hip or his thumbs in his belt, strokes his beard or
   stretches, and looks about: the eyes first, then the head, the shoulders a little (`gaze`). He
@@ -1686,8 +1688,12 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   back, his right foot behind (`feet`), and cocks it behind his right shoulder, that hand up the handle
   (`slide`), never over his head; it slides back down as he strikes, his knees bent, the point going into
   the block's face. The places were searched for both hands to reach them, clear of the belly and head. The check wants both hands wrapped round the handle all along.
+- A foot on a stone (`dwarf_view.gd` `_use_stone`): standing idle by a loose dug stone, a wild mossy one or a stump
+  (`TerrierView.footrest`), he takes a step, at most 0.36 m and never off his floor, so that it is before one of his
+  feet, and rests that foot on it (`foot_placement.gd` `perch`), his weight on the other leg. He takes it down when he
+  turns or leaves. Only the view moves him: the rules know nothing of it.
 - Going down to rest and getting up (`dwarf_view.gd` `_rest`): to eat he sits down in 1.1 s, bending ahead
-  over his feet, slow at first and at the end, and has the loaf once he is down. To sleep he sits down the
+  over his feet, his hands on his knees, slow at first and at the end, and has the loaf once he is down. To sleep he sits down the
   same way, lays his hat on the floor with his right hand and rolls onto his side in 1.2 s. He is up again by
   the end of the meal or the sleep (`TerrierSim.dwarf_rest_left`), as he may walk off at once; called away
   sooner, he gets up three times as fast.

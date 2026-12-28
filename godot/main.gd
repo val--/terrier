@@ -307,6 +307,8 @@ var greetings: Greetings
 ## stockpile's tiles (TerrierSim.stockpile_tiles), and what they were last built for: [items
 ## version, level cut, level].
 var _pebbles: Array[MultiMeshInstance3D] = []
+## By cell, where the stones that lie loose on its floor are drawn (DwarfView.stones).
+var _loose_stones := {}
 ## By dwarf index, the pebble he holds while he carries a stone.
 var _carried: Array[MeshInstance3D] = []
 ## Logs in 3D, as the pebbles, and by dwarf index the log he holds while he carries one.
@@ -644,6 +646,7 @@ func _process(delta: float) -> void:
 		# Dwarves sharing or crossing a cell are drawn aside, so they brush past (3D only).
 		var offsets := sim.dwarf_offsets()
 		for view in dwarves:
+			view.stones = _loose_stones
 			view.follow_sim(offsets[view.index], delta)
 			var f := sim.dwarf_facing(view.index)
 			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, TURN_EASE * delta))
@@ -2255,6 +2258,13 @@ func _refresh_items() -> void:
 	var feet := _strewn_stones().filter(under_cut)
 	_show_items(_pebbles, feet, feet.map(standing.bind(Props.STONE_HEIGHT, Vector2(3.1, 5.3))))
 	var stones := feet
+	_loose_stones = {}
+	for p: Vector3 in feet:
+		var cell := Vector3i(p.floor())
+		if p.y - cell.y < 0.05 and sim.ramp_at(cell) == Vector3i.ZERO:
+			_loose_stones.get_or_add(cell, []).append(drawn.call(p))
+	for at: Vector3 in sim.stockpile_tiles():
+		_loose_stones.erase(Vector3i(at.floor()))
 	# The rations of a cell in one crate, as full as they are many, along a side of the cell, a
 	# little askew.
 	var crates := {}  # by cell: [the crate's foot, how many rations]

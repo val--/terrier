@@ -73,6 +73,29 @@ pub fn on_a_way(world: &World, p: Pos) -> bool {
         })
 }
 
+/// Where a dwarf can rest a foot on the stone or the stump of the open grass block `p`: from the block's corner,
+/// x and z, and how high over its top; `None` for what is too soft.
+pub fn footrest(p: Pos) -> Option<[f32; 3]> {
+    let at = origin(p);
+    match wild(p)? {
+        Wild::Stone => {
+            let (_, out, a) = STONES[0];
+            let a = std::f32::consts::TAU * share(p.x, p.z, 170) + a;
+            Some([at[0] + a.cos() * out, 0.12, at[1] + a.sin() * out])
+        }
+        Wild::Stump => Some([at[0], 0.17, at[1]]),
+        Wild::Bush | Wild::Flowers => None,
+    }
+}
+
+/// Where in its block what is wild there has its middle (x, z).
+fn origin(p: Pos) -> [f32; 2] {
+    [110, 111].map(|salt| 0.45 + 0.1 * share(p.x, p.z, salt))
+}
+
+/// The stones of a clump: how big each is, how far from its middle and which way.
+const STONES: [(f32, f32, f32); 3] = [(1.0, 0.06, 3.1), (0.68, 0.16, 0.0), (0.36, 0.25, 0.9)];
+
 pub fn add_wild(mesh: &mut MeshData, p: Pos, what: Wild) {
     let r = |salt: u32| share(p.x, p.z, salt);
     let mut on = Ground {
@@ -83,7 +106,7 @@ pub fn add_wild(mesh: &mut MeshData, p: Pos, what: Wild) {
             Wild::Bush => BUSH,
             Wild::Stone | Wild::Stump => STILL,
         },
-        at: [0.45 + 0.1 * r(110), 0.45 + 0.1 * r(111)],
+        at: origin(p),
     };
     match what {
         Wild::Bush => bush(&mut on, &r),
@@ -156,10 +179,7 @@ fn stones(on: &mut Ground, r: &impl Fn(u32) -> f32) {
     on.shade(0.27);
     let turn = std::f32::consts::TAU * r(170);
     // The small ones together on one side: around it, they were a turtle's head and legs.
-    for (k, (size, out, a)) in [(1.0, 0.06, 3.1), (0.68, 0.16, 0.0), (0.36, 0.25, 0.9)]
-        .into_iter()
-        .enumerate()
-    {
+    for (k, (size, out, a)) in STONES.into_iter().enumerate() {
         let color = MOSSY[(hash(on.p.x, on.p.z, 171) as usize + k) % MOSSY.len()];
         let at = [(turn + a).cos() * out, (turn + a).sin() * out];
         on.lump(at, [0.19 * size, 0.13 * size], color, 172 + 10 * k as u32);
@@ -344,6 +364,24 @@ mod tests {
         assert!((0.02..0.14).contains(&flowers), "{flowers}");
         assert!((0.002..0.02).contains(&of(Wild::Stone)));
         assert!((0.002..0.012).contains(&of(Wild::Stump)));
+    }
+
+    #[test]
+    fn a_foot_rests_on_the_stones_and_stumps() {
+        for (p, what) in all() {
+            let Some([x, high, z]) = footrest(p) else {
+                assert!(matches!(what, Wild::Bush | Wild::Flowers));
+                continue;
+            };
+            let mut m = MeshData::default();
+            add_wild(&mut m, p, what);
+            // Near its middle, what stands there is about as high.
+            let top = (m.positions.iter())
+                .filter(|q| (q[0] - p.x as f32 - x).hypot(q[2] - p.z as f32 - z) < 0.16)
+                .map(|q| q[1] - 4.0)
+                .fold(0.0, f32::max);
+            assert!((top - 0.06..=top + 0.03).contains(&high), "{what:?} {top}");
+        }
     }
 
     #[test]
