@@ -118,10 +118,14 @@ pub fn open_factor(depth: f32) -> [f32; 3] {
 
 /// What is dug with ground over it, when the hats' lamps shine (`TerrierView::set_lamplight`): the light
 /// it keeps of the day's (linear, per channel), hardly cool.
-pub const GLOOM: [f32; 3] = [0.285, 0.29, 0.305];
+pub const GLOOM: [f32; 3] = [0.092, 0.098, 0.114];
+/// The day's light come in through an opening (`daylight.rs`), where little of it is left: cooler than outdoors.
+pub const DAY_COOL: [f32; 3] = [0.86, 0.96, 1.10];
+/// How much of the day's light puts a dwarf's lamp out, and how little of it lights it again.
+pub const DAY_LIT: [f32; 2] = [0.62, 0.52];
 /// The gain there on the sides turned away from the sun, which does not shine under ground: without it, the
 /// earth walls out of the lamps' light were black.
-pub const GLOOM_LEE: f32 = 4.0;
+pub const GLOOM_LEE: f32 = 4.6;
 /// A hat's lamp: its light on what it shines on (linear, per channel), how far it reaches (blocks),
 /// and the share of it that falls behind him.
 pub const LAMP: [f32; 3] = [1.75, 1.12, 0.52];
@@ -163,7 +167,7 @@ pub const LAMPS: usize = 40;
 pub const FIGURE_MIN: f32 = 0.35;
 /// What a dwarf or an item keeps of its own light under cover (linear, per channel), out of any lamp's light
 /// and full in it: cool and dim, still far easier to see than the ground there (`GLOOM`); then warm.
-pub const FIGURE_GLOOM: [f32; 3] = [0.40, 0.45, 0.56];
+pub const FIGURE_GLOOM: [f32; 3] = [0.36, 0.41, 0.52];
 pub const FIGURE_LIT: [f32; 3] = [1.0, 0.93, 0.80];
 
 /// Between the two, `lit` from 0 to 1.

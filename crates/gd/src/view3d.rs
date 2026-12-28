@@ -40,6 +40,7 @@ use terrier_sim::{BlockKind, ChunkPos, Dir, Known, OrderKind, Pos, Sim, World, i
 use crate::backrest::backrest;
 use crate::bridge::TerrierSim;
 use crate::cut_style;
+use crate::daylight::Daylight;
 use crate::grass;
 use crate::mesher::{self, CUT_HEIGHT, TreeClip};
 use crate::palette::{block_color, linear, wall_color};
@@ -180,6 +181,29 @@ uniform vec3 gloom = vec3(1.0);
 uniform float gloom_lee = 1.0;
 uniform vec3 to_sun = vec3(0.0, 1.0, 0.0);
 uniform sampler2D solid : filter_nearest, hint_default_black;
+// How much of the day's light reaches the shown level's cells (`daylight.rs`), and its colour where little does.
+uniform sampler2D day : filter_nearest, hint_default_white;
+uniform vec3 day_cool = vec3(1.0);
+
+// From cell to cell; the full blocks, which have none, do not count.
+float daylight(vec2 at) {
+	vec2 corner = floor(at - 0.5);
+	vec2 along = at - 0.5 - corner;
+	float sum = 0.0;
+	float all = 0.0;
+	for (int i = 0; i < 4; i++) {
+		ivec2 off = ivec2(i & 1, i >> 1);
+		ivec2 cell = ivec2(corner) + off;
+		if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, textureSize(day, 0)))) {
+			continue;
+		}
+		vec2 part = mix(1.0 - along, along, vec2(off));
+		float share_ = part.x * part.y * (1.0 - texelFetch(solid, cell, 0).r);
+		sum += share_ * texelFetch(day, cell, 0).r;
+		all += share_;
+	}
+	return all > 0.001 ? sum / all : 1.0;
+}
 
 // Whether no block of the shown level stands between two points of it (x, z), cell after cell.
 bool in_sight(vec2 from, vec2 to) {
@@ -381,7 +405,13 @@ void fragment() {
 		depth = 0.0;
 		covered = false;
 	}
-	if (covered && lamp_count > 0) {
+	bool dim = covered;
+	float lit = 1.0;
+	if (!open && !outer(world_pos, face)) {
+		lit = daylight(world_pos.xz + (abs(face.y) < 0.9 && UV.y < 0.5 ? face.xz * 0.02 : vec2(0.0))) * pow(0.82, depth);
+		dim = covered || lit < 0.98;
+	}
+	if (dim && lamp_count > 0) {
 		EMISSION = albedo * lamp_color * lamplight(world_pos, normalize(face), normal);
 	}
 	if (depth > 0.0) {
@@ -392,10 +422,11 @@ void fragment() {
 		keep = pow(b, 2.2);
 		albedo *= keep * (open ? mix(vec3(1.0), open_cool, min(depth, 1.0)) : mix(vec3(1.0), cool, depth / 3.0));
 	}
-	if (covered) {
+	if (dim) {
 		EMISSION *= keep;
-		albedo *= gloom * mix(1.0, gloom_lee, smoothstep(0.1, -0.25, dot(face, to_sun)));
-		keep *= gloom.g;
+		vec3 dark = gloom * mix(1.0, gloom_lee, smoothstep(0.1, -0.25, dot(face, to_sun)));
+		albedo *= mix(dark, mix(day_cool, vec3(1.0), lit), lit);
+		keep *= mix(gloom.g, 1.0, lit);
 	}
 	float gone = misty(world_pos, face, clamp(level, 1.0, 5.0));
 	ALBEDO = albedo * (1.0 - gone);
@@ -846,6 +877,9 @@ pub struct TerrierView {
     /// and as a texture (`roofs`).
     roofs: Vec<u8>,
     roof_map: Option<Gd<ImageTexture>>,
+    /// The day's light under ground, and the shown level's as a texture (`day`), as of `solid_of`.
+    daylight: Daylight,
+    day_map: Option<Gd<ImageTexture>>,
     base: Base<Node3D>,
 }
 
@@ -983,6 +1017,8 @@ impl INode3D for TerrierView {
             preview_chunks: Vec::new(),
             roofs: Vec::new(),
             roof_map: None,
+            daylight: Daylight::default(),
+            day_map: None,
             base,
         }
     }
@@ -1005,7 +1041,9 @@ impl TerrierView {
         self.update_mown(bridge.sim());
         let version = bridge.world_version();
         if self.level_mode {
-            self.update_solid(bridge.sim().world(), version, bridge.view_level());
+            let level = bridge.view_level();
+            self.update_daylight(bridge.sim().world(), bridge.grounds(), version, level);
+            self.update_solid(bridge.sim().world(), version, level);
         }
         let carves: Carves = self.preview.into_iter().collect();
         let wanted_cut = (self.level_mode).then(|| (bridge.view_level(), carves.clone()));
@@ -1135,6 +1173,9 @@ impl TerrierView {
         let gloom = if on { cut_style::GLOOM } else { [1.0; 3] };
         self.cut_material
             .set_shader_parameter("gloom", &Vector3::from_array(gloom).to_variant());
+        let cool = if on { cut_style::DAY_COOL } else { [1.0; 3] };
+        self.cut_material
+            .set_shader_parameter("day_cool", &Vector3::from_array(cool).to_variant());
         let lee = if on { cut_style::GLOOM_LEE } else { 1.0 };
         self.cut_material
             .set_shader_parameter("gloom_lee", &lee.to_variant());
@@ -1248,14 +1289,17 @@ impl TerrierView {
         (self.cut_material).set_shader_parameter("figure_count", &(count as i32).to_variant());
     }
 
-    /// Whether a torch of the shown level lights the cell `at` is in (`cut_style::TORCH_LIT`): a dwarf
-    /// needs no lamp there. `already`: it was so for him just before.
+    /// Whether a torch of the shown level lights the cell `at` is in (`cut_style::TORCH_LIT`), or the day
+    /// (`cut_style::DAY_LIT`): a dwarf needs no lamp there. `already`: it was so for him just before.
     #[func]
     fn torch_lit(&self, at: Vector3, already: bool) -> bool {
         let Some((_, level)) = self.solid_of else {
             return false;
         };
         let reach = cut_style::TORCH_LIT[usize::from(already)];
+        if self.day_at(at) > cut_style::DAY_LIT[usize::from(already)] {
+            return true;
+        }
         let cell = |x: f32, z: f32| Pos::new(x.floor() as i32, level, z.floor() as i32);
         let bridge = self.sim.bind();
         let world = bridge.sim().world();
@@ -1345,9 +1389,12 @@ impl TerrierView {
     #[func]
     fn figure_fade_at(&self, at: Vector3) -> Color {
         let c = self.fade_at(at);
-        let light = self
-            .lamplight_at(at)
-            .map_or([1.0; 3], cut_style::figure_light);
+        let day = match self.level_mode && self.lamplight {
+            true => self.day_at(at),
+            false => 1.0,
+        };
+        let light = cut_style::figure_light(self.lamplight_at(at).unwrap_or(0.0))
+            .map(|lamps| lamps + (1.0 - lamps) * day);
         let [r, g, b] =
             [c.r * light[0], c.g * light[1], c.b * light[2]].map(|c| c.max(cut_style::FIGURE_MIN));
         Color::from_rgb(r, g, b)
@@ -1360,6 +1407,14 @@ impl TerrierView {
             let color = self.figure_fade_at(at).linear_to_srgb();
             shown.set_instance_color(i as i32, color);
         }
+    }
+
+    /// How much of the day's light reaches what stands at `at`, 0 to 1 (`daylight.rs`).
+    fn day_at(&self, at: Vector3) -> f32 {
+        let bridge = self.sim.bind();
+        // A foot may be a little in the ground.
+        let y = (at.y + 0.3).floor() as i32;
+        self.daylight.between(bridge.sim().world(), at.x, y, at.z)
     }
 
     /// How lit by the lamps and torches what stands at `at` is, 0 to 1, as the cut shader's `lamplight` has
@@ -1745,6 +1800,30 @@ impl TerrierView {
         for material in [&mut self.whole_material, &mut self.cut_material] {
             material.set_shader_parameter("mown", &self.mown_map.to_variant());
         }
+    }
+
+    /// Brings `daylight` up to date, and what the shader is shown of it: `level`'s. Before `update_solid`, whose
+    /// `solid_of` tells for what both were last made.
+    fn update_daylight(&mut self, world: &World, grounds: &[i32], version: u64, level: i32) {
+        if self.solid_of == Some((version, level)) {
+            return;
+        }
+        if self.solid_of.is_none_or(|(of, _)| of != version) {
+            self.daylight = Daylight::new(world, grounds);
+        }
+        let size = world.size();
+        let bytes = PackedByteArray::from(self.daylight.level(level));
+        let Some(image) = Image::create_from_data(size.x, size.z, false, Format::R8, &bytes) else {
+            return;
+        };
+        match &mut self.day_map {
+            Some(map) if (map.get_width(), map.get_height()) == (size.x, size.z) => {
+                map.update(&image);
+            }
+            map => *map = ImageTexture::create_from_image(&image),
+        }
+        self.cut_material
+            .set_shader_parameter("day", &self.day_map.to_variant());
     }
 
     /// Brings `solid` up to date: the full blocks of `level` (a ramp or a ladder lets light by), and

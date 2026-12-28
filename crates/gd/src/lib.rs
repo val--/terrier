@@ -7,6 +7,7 @@ mod backrest;
 mod blocked;
 mod bridge;
 mod cut_style;
+mod daylight;
 mod dig_check;
 mod grass;
 mod hit;

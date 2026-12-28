@@ -540,7 +540,11 @@ follows the dwarf; changing it by hand turns follow off.
   `cut_style::LAMPS` (40) of them itself, the level's torches after them, only on covered pixels in reach, and walks the level's blocks
   (`TerrierView.update_solid`, a texel a column) from the pixel to the lamp, so a wall stops the light.
   A dwarf puts his lamp out where a torch in sight lights him (`TerrierView.torch_lit`,
-  `cut_style::TORCH_LIT`).
+  `cut_style::TORCH_LIT`), or the day (`DAY_LIT`).
+  The day comes in through what is open to the sky (`crates/gd/src/daylight.rs`): down a ladder's hole or a shaft it keeps
+  0.82 of itself a level, nearly all in a wide pit, and 0.74 from a cell to the next out of the sky's sight, round corners
+  too, so a room is light by its ladder and dark at its end, a tunnel by its mouth. Worked out for the whole world when a block changes; the shader
+  has the shown level's (`day`, a texel a column).
   A torch's light dances a little (`cut_style::dance`: its strength, and how far its flame leans) and the dwarves
   cast their shadows in it (`TerrierView.set_figures`, the shader's `past_figures`): no shadow map, each dwarf is an
   upright board facing the flame, on which the shader draws his trunk, head, hat and limbs from where his bones
