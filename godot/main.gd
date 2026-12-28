@@ -191,6 +191,7 @@ var pause_mark: PanelContainer
 var _pause_edge: Panel
 
 const DwarfView := preload("res://dwarf_view.gd")
+const BirchLogs := preload("res://birch_logs.gd")
 const DwarfLooks := preload("res://dwarf_looks.gd")
 const Wardrobe := preload("res://wardrobe.gd")
 const DigFeel := preload("res://dig_feel.gd")
@@ -333,6 +334,9 @@ var _piles := {}
 var _carried: Array[MeshInstance3D] = []
 ## Logs in 3D, as the pebbles, and by dwarf index the log he holds while he carries one.
 var _logs: Array[MultiMeshInstance3D] = []
+## Which logs are birch (birch_logs.gd), and the first of `_logs` that draws one: after the brown ones, as many.
+var birch: BirchLogs
+var _birch_from := 0
 var _rations: Array[MultiMeshInstance3D] = []
 ## The loaf of a carried ration.
 var _loaf: Mesh
@@ -448,6 +452,8 @@ func _ready() -> void:
 			_tree_props[cell] = node
 			var square := Vector2i(cell.x, cell.z) / TREE_SQUARE
 			_tree_squares[square] = _tree_squares.get(square, []) + [[Vector2i(cell.x, cell.z), node]]
+	birch = BirchLogs.new(saves.path, sim)
+	saves.beside = birch.keep
 	open_view()
 	if resumed.loaded:
 		rig.position.x = resumed.look.x + 0.5
@@ -501,6 +507,8 @@ func _ready() -> void:
 	add_child(_blocked_view)
 	_pebbles = _item_views(Props.STONES)
 	_logs = _item_views(Props.LOGS)
+	_birch_from = _logs.size()
+	_logs += _item_views(Props.LOGS, true, true)
 	_rails = _item_views(Props.LOGS, false)
 	_rations = _item_views(Props.CRATES)
 	var crust := Props.rock_material()
@@ -618,6 +626,7 @@ func _process(delta: float) -> void:
 	var frame_start := start
 	var real := GameSpeed.real(delta)
 	var events := sim.advance(delta)
+	birch.follow(sim)
 	if _level_cut() and rig.follow != null and sim.dwarf_cell(0).y != sim.view_level():
 		sim.set_view_level(sim.dwarf_cell(0).y)  # follow mode: the cut follows the dwarf
 		_on_level_changed()
@@ -690,6 +699,8 @@ func _process(delta: float) -> void:
 			if _carried[view.index].mesh != held:
 				_carried[view.index].mesh = held
 			_carried_logs[view.index].visible = carrying == "log"
+			if carrying == "log" and _carried_logs[view.index].mesh != _log_for(view.index):
+				_carried_logs[view.index].mesh = _log_for(view.index)
 			for held_item: MeshInstance3D in view.carried:  # as dark as he is
 				if held_item.material_overlay != view.overlay:
 					held_item.material_overlay = view.overlay
@@ -872,7 +883,7 @@ func add_dwarf_views() -> void:
 		_carried.append(carried)
 		view.load_node = carried
 		var carried_log := MeshInstance3D.new()
-		carried_log.mesh = _shape_for(_logs, index)
+		carried_log.mesh = _log_for(index)
 		carried_log.rotation.x = PI / 2.0  # its axis along his facing
 		carried_log.visible = false
 		_hang_carried(view, "log", carried_log, CARRIED_LOG_AT)
@@ -901,13 +912,18 @@ func _shape_for(shapes: Array[MultiMeshInstance3D], index: int) -> Mesh:
 	return shapes[index % shapes.size()].multimesh.mesh
 
 
+## The same of a log, birch or not.
+func _log_for(index: int) -> Mesh:
+	return _logs[index % _birch_from + (_birch_from if birch.carried.has(index) else 0)].multimesh.mesh
+
+
 ## A multimesh for each shape of an item's model (Props.item_shapes), empty.
-func _item_views(path: String, through := true) -> Array[MultiMeshInstance3D]:
+func _item_views(path: String, through := true, pale := false) -> Array[MultiMeshInstance3D]:
 	var material := Props.rock_material()
 	if through:  # seen through terrain, the carried ones too
 		XRay.apply(material, XRay.stone_pass)
 	var views: Array[MultiMeshInstance3D] = []
-	for shape in Props.item_shapes(path, material):
+	for shape in Props.item_shapes(path, material, pale):
 		var view := MultiMeshInstance3D.new()
 		view.multimesh = MultiMesh.new()
 		view.multimesh.transform_format = MultiMesh.TRANSFORM_3D
@@ -2130,6 +2146,8 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 		push_error("no tree prop at %s to fell" % at)
 		return
 	_tree_props.erase(at)
+	if Props.is_birch(prop.get_meta("variant")):
+		birch.felled(at, sim)
 	var column := Vector2i(at.x, at.z)
 	_tree_squares[column / TREE_SQUARE].erase([column, prop])
 	_thin_key = []
@@ -2320,7 +2338,7 @@ func _crown_hides(prop: Node3D, p: Vector3, toward: Vector3, up_across: Vector3)
 ## a cell piled on its centre (LOG_PILE), the pile along a side of the cell, a little askew.
 func _refresh_items() -> void:
 	var walls_of: int = sim.terrain_version() if _tiles.multimesh.instance_count > 0 else -1  # the stockpile's
-	var key := [sim.items_version(), _level_cut(), sim.view_level(), world.low_walls(), _roofs, walls_of]
+	var key := [sim.items_version(), birch.version, _level_cut(), sim.view_level(), world.low_walls(), _roofs, walls_of]
 	if key == _items_key:
 		return
 	_items_key = key
@@ -2380,7 +2398,14 @@ func _refresh_items() -> void:
 		# On its side, along the pile's x; the pile's logs side by side along its z.
 		var basis: Basis = pile[2] * Basis(Vector3.FORWARD, PI / 2.0)
 		places.append(Transform3D(basis, pile[1] + pile[2] * Vector3(0, LOG_RADIUS + slot.y, slot.x)))
-	_show_items(_logs, feet, places)
+	var picks := []
+	var nth := {}
+	for foot: Vector3 in feet:
+		var cell := Vector3i(foot.floor())
+		nth[cell] = nth.get(cell, -1) + 1
+		var pale: bool = birch.pile(cell, piles[cell][0])[nth[cell]]
+		picks.append(posmod(roundi(17.0 * foot.x + 29.0 * foot.z), _birch_from) + (_birch_from if pale else 0))
+	_show_items(_logs, feet, places, picks)
 	_ground_items(stones, crates.values().map(func(c: Array): return c[0]), piles.keys().filter(func(cell: Vector3i):
 		return not _rolling.has(cell)).map(func(cell: Vector3i): return piles[cell][1]), drawn)
 	var floors := []

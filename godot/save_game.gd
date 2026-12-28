@@ -15,6 +15,8 @@ var path := ""
 var _left := EVERY
 ## The game as last saved: [tick, orders stamp].
 var _saved := []
+## What is kept beside the save: called with the simulation at each save written.
+var beside := func(_sim: TerrierSim): pass
 ## The last save failed (told once: tick).
 var _failing := false
 
@@ -68,6 +70,7 @@ func save(sim: TerrierSim, look: Vector3i, orders: int) -> String:
 	var error: String = sim.save_game(path, look)
 	if error.is_empty():
 		_saved = now
+		beside.call(sim)
 		_failing = false
 		return ""
 	printerr("save: %s not written: %s" % [path, error])

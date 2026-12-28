@@ -21,6 +21,7 @@ const FELL_LIE := PI * 76.0 / 180.0
 ## height.
 const MODELS := ["res://models/tree_a.glb", "res://models/tree_b.glb", "res://models/tree_c.glb",
 	"res://models/tree_e.glb", "res://models/tree_d.glb", "res://models/tree_f.glb"]
+const BIRCH := 4  # its place there
 ## No two crowns quite the same green (tree.gdshader `tint`): up to this much lighter or darker, and
 ## yellower or bluer.
 const TINT_LIGHT := 0.09
@@ -50,6 +51,11 @@ const BARK_HUE := 0.72
 const BARK_TURN := 0.015
 ## A log's colours with more saturation than this are its bark.
 const LOG_BARK := 0.57
+## A birch log's bark, and its scars: how many, half their length and height (metres), their colour.
+const BIRCH_BARK := Color(0.72, 0.69, 0.62)
+const SCARS := 13
+const SCAR := Vector2(0.024, 0.011)
+const SCAR_DARK := Color(0.24, 0.21, 0.19)
 ## The trees' materials (tree.gdshader), one per colour, for main.gd to set the level and the
 ## depth fade on (fade_trees).
 static var _tree_materials: Array[ShaderMaterial] = []
@@ -279,7 +285,7 @@ static func rock_material() -> StandardMaterial3D:
 
 ## The shapes of an item's model `path` (STONES, LOGS, CRATES, LOAF), in their names' order, on
 ## `material`.
-static func item_shapes(path: String, material: Material) -> Array[Mesh]:
+static func item_shapes(path: String, material: Material, pale := false) -> Array[Mesh]:
 	var meshes: Array[Mesh] = []
 	var scene: Node = load(path).instantiate()
 	var nodes := scene.find_children("*", "MeshInstance3D")
@@ -287,7 +293,7 @@ static func item_shapes(path: String, material: Material) -> Array[Mesh]:
 	for node in nodes:
 		if node.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR] == null:
 			push_error("%s: %s has no vertex colours" % [path, node.name])
-		var mesh: ArrayMesh = _barked(node.mesh) if path == LOGS else node.mesh
+		var mesh: ArrayMesh = _barked(node.mesh, pale) if path == LOGS else node.mesh
 		mesh.surface_set_material(0, material)
 		meshes.append(mesh)
 	assert(not meshes.is_empty(), "%s has no mesh" % path)
@@ -297,17 +303,60 @@ static func item_shapes(path: String, material: Material) -> Array[Mesh]:
 
 ## The log `mesh`, its bark (its strong colours; its cut ends are pale) turned as the trunks' is
 ## (BARK_HUE, BARK_TURN): the logs show where the trunk lay.
-static func _barked(mesh: ArrayMesh) -> ArrayMesh:
+static func _barked(mesh: ArrayMesh, pale := false) -> ArrayMesh:
 	var arrays := mesh.surface_get_arrays(0)
 	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
 	for i in colors.size():
 		var c := colors[i]
 		if c.s > LOG_BARK:
-			colors[i] = Color.from_hsv(c.h + BARK_TURN, c.s * BARK_HUE, c.v)
+			colors[i] = Color.from_hsv(c.h + BARK_TURN, c.s * BARK_HUE, c.v) if not pale else BIRCH_BARK * lerpf(0.86, 1.0, clampf(2.0 * c.v - 0.5, 0.0, 1.0))
 	arrays[Mesh.ARRAY_COLOR] = colors
+	if pale:
+		_scar(mesh, arrays)
 	var barked := ArrayMesh.new()
 	barked.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return barked
+
+
+## The dark scars of a birch's bark on the log `mesh` (along its y), put on its facets in `arrays`.
+static func _scar(mesh: ArrayMesh, arrays: Array) -> void:
+	var half := mesh.get_aabb().size.y / 2.0
+	var skin := mesh.generate_triangle_mesh()
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var order: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(points.size()))
+	for k in SCARS:
+		var turn := 2.4 * k  # round and round, never one over another
+		var out := Vector3(cos(turn), 0.0, sin(turn))
+		var y := lerpf(-0.82, 0.82, fposmod(0.618 * k + 0.1, 1.0)) * half
+		var hit := skin.intersect_ray(out + Vector3.UP * y, -out)
+		if hit.is_empty():
+			continue
+		var n: Vector3 = hit.normal if hit.normal.dot(out) > 0.0 else -hit.normal
+		var along := n.cross(Vector3.UP).normalized() * SCAR.x * (0.7 + 0.3 * (k % 3))
+		var up := along.cross(n).normalized() * SCAR.y
+		var at: Vector3 = hit.position + n * 0.002
+		var first := points.size()
+		# Pointed at both ends.
+		for p: Vector3 in [at - along, at + up, at + along, at - up]:
+			points.append(p)
+			normals.append(n)
+			colors.append(SCAR_DARK)
+		var turned := (points[first + 1] - points[first]).cross(points[first + 2] - points[first]).dot(n) > 0.0
+		order.append_array([first, first + 2, first + 1, first, first + 3, first + 2] if turned else [first, first + 1, first + 2, first, first + 2, first + 3])
+	var kept := [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_COLOR]
+	for i in arrays.size():
+		if not i in kept:
+			arrays[i] = null
+	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = order
+
+
+static func is_birch(variant: int) -> bool:
+	return variant % MODELS.size() == BIRCH
 
 
 ## A chip that flies off a dug block (dig_feel.gd): a stone's facets in a box 1 m wide, without

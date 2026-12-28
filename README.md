@@ -1351,6 +1351,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   leathers dark enough not to look like bare feet. A beard has its own moustache, so the two are
   not worn together. An outfit comes with the miner's hard hat and goes with it. Changed looks are
   kept beside the save in `<save>.looks.json`, by seed; the simulation knows nothing of them.
+- `godot/birch_logs.gd`: which logs are birch, followed by the 3D view from the tree to the dwarf's shoulder and the pile, the
+  top one of a pile taken first; kept in `<save>.birch.json`. The simulation knows only logs; without the file they are brown.
 - `godot/wardrobe.gd`: the panel that changes them. V, or a click on a dwarf in the whole world,
   opens it on him; arrows for the next dwarf and for each piece, swatches for the colours, a slider
   for his build, "Surprise me", "As born"; Escape or V closes it. N (Shift+N: back), or the arrows under
@@ -2364,7 +2366,7 @@ Not in the sim yet. The two parts have different owners:
   tiers (`godot/models/tree_a.glb` and `tree_b.glb`, built by `tools/blender/build_tree.py` from Tripo
   downloads), an oak, a birch with a pale trunk, a slim spruce and a pine (`tree_c` to `tree_f`, modelled by
   `tools/blender/make_trees.py`), about 1.3 to 3.2 m across, from about half its height up. Its turn and
-  its crown's shade of green (`TINT_LIGHT`, `TINT_WARM`) are by it too. All give the same logs. The base blocks
+  its crown's shade of green (`TINT_LIGHT`, `TINT_WARM`) are by it too. All give the same logs, a birch's drawn white (`birch_logs.gd`). The base blocks
   walking as an object always has (`World::is_standable`); above it a trunk cell is open air
   over open air, never ground, so no walk, stop, chat, haul drop or falling item ever reaches it:
   no rule of its own is needed (`Watch` in `tests/scenarios.rs` checks every tick that no dwarf
@@ -2420,7 +2422,7 @@ Not in the sim yet. The two parts have different owners:
   is tall, sinks into the ground rather than prop it up at 45 to 68 degrees). There its leaves come
   off facet by facet, drop and shrink away (`shed`, `tree.gdshaderinc`), and the bare trunk is cut
   into its three logs, which hop to their pile on the tree's cell (`_roll_logs`), their bark the
-  trunks' brown (`Props._barked`), 1.8 s in all (`main.gd` `_fell_prop`; its crown receives no shadow while it falls,
+  trunks' brown, or a birch's, white with dark scars (`Props._barked`, `_scar`), 1.8 s in all (`main.gd` `_fell_prop`; its crown receives no shadow while it falls,
   `tree_falling.gdshader`: tipped, its tiers' soft shadows on each other showed as a dithered
   comb); the hits throw chips of pale wood
   and bark to both sides of the trunk, with no crack box, and its crown raises dust where it
