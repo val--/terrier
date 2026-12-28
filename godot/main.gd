@@ -131,6 +131,7 @@ const ORDER_COLOR := XRay.ORDER
 const ORDER_FILL := Color(ORDER_COLOR, 0.2)
 const ORDER_EDGE := Color(ORDER_COLOR, 0.85)
 const ORDER_EDGE_WIDTH := 0.045
+const ORDER_SLOPE := 0.32
 ## A ladder order's ghost ladder (_fit_ghost): the orders' orange made almost white and opaque, so
 ## its rails and rungs read over the order's own box.
 const LADDER_GHOST_COLOR := Color(1.0, 0.95, 0.82, 1.0)
@@ -425,7 +426,9 @@ func _ready() -> void:
 	box_material.set_shader_parameter("width", ORDER_EDGE_WIDTH)
 	box_material.next_pass = m.next_pass
 	_marker_mesh.material = box_material
-	_marker_wedge = DigFeel.wedge(_marker_mesh.size, m)
+	var glass: StandardMaterial3D = m.duplicate()
+	glass.albedo_color.a = ORDER_SLOPE  # one tone, no edges: a little more than the boxes' fill
+	_marker_wedge = DigFeel.wedge(_marker_mesh.size, glass)
 	var paint: StandardMaterial3D = m.duplicate()
 	paint.albedo_color.a = 0.95  # paint, not glass
 	_fell_marker = _fell_mark(paint)

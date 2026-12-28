@@ -220,7 +220,17 @@ fn ao(
     }
 }
 
+#[cfg(test)]
 pub fn build_chunk(world: &World, chunk: ChunkPos) -> MeshData {
+    build_chunk_over(world, chunk, &|_, _| false)
+}
+
+/// The mesh of `chunk`; `undug`: whether nobody dug the ground of the column (x, z) lower than it was.
+pub fn build_chunk_over(
+    world: &World,
+    chunk: ChunkPos,
+    undug: &dyn Fn(i32, i32) -> bool,
+) -> MeshData {
     let mut mesh = MeshData::default();
     let origin = World::chunk_origin(chunk);
     for dy in 0..CHUNK_SIZE {
@@ -250,7 +260,8 @@ pub fn build_chunk(world: &World, chunk: ChunkPos) -> MeshData {
                         continue;
                     }
                     let first = mesh.ramps.len();
-                    add_face(&mut mesh, world, p, block, n, u, v);
+                    let bank = n[1] == 0 && is_bank(world, p, front, undug);
+                    add_face(&mut mesh, world, p, block, (n, u, v), bank);
                     if (block.is_smooth() && n[1] == 0) || (block.is_smooth_floor() && n[1] == 1) {
                         mesh.ramps[first..].fill(SMOOTH);
                     }
@@ -854,15 +865,14 @@ pub fn build_ladder_exits(world: &World, level: i32, area: Area) -> MeshData {
     mesh
 }
 
-/// One side of block `p` (a square, or for a ramp's side the triangle under its slope).
+/// One side of block `p` (a square, or for a ramp's side the triangle under its slope); `bank`: `is_bank`.
 fn add_face(
     mesh: &mut MeshData,
     world: &World,
     p: Pos,
     block: Block,
-    n: [i32; 3],
-    u: [i32; 3],
-    v: [i32; 3],
+    (n, u, v): ([i32; 3], [i32; 3], [i32; 3]),
+    bank: bool,
 ) {
     let plane: [i32; 3] = std::array::from_fn(|i| {
         [p.x, p.y, p.z][i] + n[i].max(0) // the face lies on the block's positive side for +normals
@@ -892,7 +902,7 @@ fn add_face(
     let at = corners.map(|c| c.map(|v| v as f32));
     let free = aos.map(|k| k as f32);
     // Beside a ramp (its own sides, or what shows of a cube's over one) it is a hill's slope: grass.
-    let slope = ramp || world.block(front).ramp_dir().is_some() || is_bank(world, p, front);
+    let slope = ramp || world.block(front).ramp_dir().is_some() || bank;
     if n[1] == 0 && slope && block.kind() == BlockKind::Grass {
         let (light, color) = ([jitter(p) * FLANK; 4], block_color(block.kind(), true));
         push(mesh, at, [3.0; 4], normal, color, light, drop, (p.y, ramp));
@@ -941,10 +951,14 @@ fn add_face(
 }
 
 /// Whether the side of the turf block `p` towards the cell `front` is a step of the country itself, over
-/// grass nobody dug: green all over, as the slopes beside it. Of bare earth, the corner between two slopes
-/// read as a hole. What is dug shows earth under it, so a pit's sides stay brown.
-fn is_bank(world: &World, p: Pos, front: Pos) -> bool {
-    is_turf(world, p) && world.is_air(front) && is_turf(world, front.down())
+/// grass, or over rock in a column nobody dug: green all over, as the slopes beside it. Of bare earth, the
+/// corner between two slopes read as a hole, and the mountain was spotted with brown. What is dug shows earth,
+/// so a pit's sides stay brown; the world's edge too.
+fn is_bank(world: &World, p: Pos, front: Pos, undug: &dyn Fn(i32, i32) -> bool) -> bool {
+    is_turf(world, p)
+        && world.in_bounds(front)
+        && world.is_air(front)
+        && (is_turf(world, front.down()) || undug(front.x, front.z))
 }
 
 /// The slope of a ramp at `p` rising towards `d`: from its low bottom edge to its high top edge.
@@ -1780,6 +1794,22 @@ mod tests {
         let pit = step(BlockKind::Dirt);
         assert_eq!(pit.iter().filter(|&&green| green).count(), 4, "the fringe");
         assert_eq!(pit.len(), 8, "and the earth under it");
+        // Over the mountain's own rock it is green too; once dug, or at the world's edge, earth.
+        let sides = |undug: bool| {
+            let mut w = World::new(Pos::new(16, 16, 16));
+            w.set(Pos::new(15, 1, 3), BlockKind::Grass);
+            w.set(Pos::new(14, 0, 3), BlockKind::Rock);
+            let chunk = World::chunk_of(Pos::new(15, 1, 3));
+            let m = build_chunk_over(&w, chunk, &|_, _| undug);
+            let side = |x: f32| {
+                (0..m.positions.len())
+                    .filter(|&i| m.normals[i] == [x, 0.0, 0.0] && m.levels[i] == 1.0)
+                    .count()
+            };
+            (side(-1.0), side(1.0))
+        };
+        assert_eq!(sides(true), (4, 8));
+        assert_eq!(sides(false), (8, 8));
     }
 
     #[test]

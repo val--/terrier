@@ -593,8 +593,8 @@ models (`Props.CROWN_SHADE`), in the level cut too. The trunks spread at the foo
 drawn by the shader (`tree.gdshaderinc`, `bark`), less orange than their models' (`Props.BARK_HUE`), or they
 read as dug earth. The sun is strong and the ambient light low
 (`sun.tscn`, `environment.tres`), but for the level cut, whose pale floors it washed out
-(`main.gd` `CUT_SUN`). A step of the country over grass nobody dug is green all over (`mesher::is_bank`): of
-bare earth, the corner between two slopes read as a hole. Brown sides mean someone dug.
+(`main.gd` `CUT_SUN`). A step of the country, over grass or in a column nobody dug, is green all over (`mesher::is_bank`): of
+bare earth, the corner between two slopes read as a hole and the mountain was spotted with brown. Brown sides mean someone dug.
 Rock and earth turned away from the sun are lifted and warmed (`LEE`): under the blue sky alone, half the turns of the
 camera showed cliffs in navy blue.
 

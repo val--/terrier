@@ -115,6 +115,9 @@ void fragment() {
 	float gone = misty(world_pos, face, 5.0);
 	ALBEDO = albedo * (1.0 - gone);
 	EMISSION = mist * gone + (flame(UV.y) ? COLOR.rgb * FLAME_SHINE : vec3(0.0));
+	if (UV.y > 5.5) {  // a stone or a stump in a tree's shade was a dark hole in the grass
+		EMISSION += albedo * vec3(0.17, 0.15, 0.11);
+	}
 	SPECULAR = 0.5 * (1.0 - gone);
 	ROUGHNESS = 0.95;
 }
@@ -1020,8 +1023,12 @@ impl TerrierView {
             self.shown_carves = (carves, version);
         }
         let override_material = self.override_material();
+        let (width, grounds) = (world.size().x, bridge.grounds());
+        let undug = |x: i32, z: i32| {
+            slice::roof(world, x, z).unwrap_or(0) >= grounds[(z * width + x) as usize]
+        };
         for &chunk in &chunks {
-            let data = mesher::build_chunk(world, chunk);
+            let data = mesher::build_chunk_over(world, chunk, &undug);
             let mesh = to_array_mesh(&data, &self.whole_material.clone().upcast());
             let mut node = match self.chunk_nodes.get(&chunk) {
                 Some(node) => node.clone(),
