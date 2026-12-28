@@ -135,8 +135,15 @@ const DWARF_LOOK := 0.9
 const CROWN_AHEAD := 2.5
 ## _tree_squares' squares: this many columns a side.
 const TREE_SQUARE := 8
-## A stockpile in 3D: this wash on its floor, and a line of it round the whole (stockpile.gdshader; the map's mauve).
-const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.3)
+## A stockpile in 3D: its floor is trodden, what is left of its colour on grass and on bare ground (stockpile.gdshader),
+## and logs lie end to end round the whole, but along a wall: how thick, their middle how high and how far in from the edge of a cell,
+## and how much longer than it, so that they cross at the corners.
+const TRODDEN_GRASS := Color(1.0, 0.77, 0.80)
+const TRODDEN_GROUND := Color(0.90, 0.80, 0.70)
+const RAIL_RADIUS := 0.052
+const RAIL_UP := 0.03
+const RAIL_IN := 0.07
+const RAIL_LENGTH := 1.02
 ## Queued orders in 3D: their markers (the orange of their see-through silhouette, xray.gd).
 const ORDER_COLOR := XRay.ORDER
 ## A block to dig or smooth: a light fill and strong edges (drag_box.gdshader), so what it covers stays in
@@ -329,6 +336,8 @@ var _rations: Array[MultiMeshInstance3D] = []
 var _loaf: Mesh
 var _carried_logs: Array[MeshInstance3D] = []
 var _tiles: MultiMeshInstance3D
+## The logs round it, by shape.
+var _rails: Array[MultiMeshInstance3D] = []
 var _items_key := []
 ## The wind (set_wind), and the game time it has blown for.
 var wind_strength := 1.0
@@ -488,6 +497,7 @@ func _ready() -> void:
 	add_child(_blocked_view)
 	_pebbles = _item_views(Props.STONES)
 	_logs = _item_views(Props.LOGS)
+	_rails = _item_views(Props.LOGS, false)
 	_rations = _item_views(Props.CRATES)
 	var crust := Props.rock_material()
 	XRay.apply(crust, XRay.stone_pass)
@@ -524,13 +534,12 @@ func _ready() -> void:
 	_tiles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_tiles.multimesh = MultiMesh.new()
 	_tiles.multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	_tiles.multimesh.use_colors = true  # the depth fade (_refresh_items)
+	_tiles.multimesh.use_colors = true  # what its floor is (_refresh_items)
 	_tiles.multimesh.use_custom_data = true  # which sides are on the stockpile's edge
 	var tile := PlaneMesh.new()
 	tile.size = Vector2.ONE
 	var tint := ShaderMaterial.new()
 	tint.shader = preload("res://stockpile.gdshader")
-	tint.set_shader_parameter("tint", STOCKPILE_TINT)
 	tile.material = tint
 	_tiles.multimesh.mesh = tile
 	add_child(_tiles)
@@ -885,9 +894,10 @@ func _shape_for(shapes: Array[MultiMeshInstance3D], index: int) -> Mesh:
 
 
 ## A multimesh for each shape of an item's model (Props.item_shapes), empty.
-func _item_views(path: String) -> Array[MultiMeshInstance3D]:
+func _item_views(path: String, through := true) -> Array[MultiMeshInstance3D]:
 	var material := Props.rock_material()
-	XRay.apply(material, XRay.stone_pass)  # seen through terrain, the carried ones too
+	if through:  # seen through terrain, the carried ones too
+		XRay.apply(material, XRay.stone_pass)
 	var views: Array[MultiMeshInstance3D] = []
 	for shape in Props.item_shapes(path, material):
 		var view := MultiMeshInstance3D.new()
@@ -2301,7 +2311,8 @@ func _crown_hides(prop: Node3D, p: Vector3, toward: Vector3, up_across: Vector3)
 ## the logs of a tree still falling. Each pebble of a shape and turned its own way, by where it lies; the logs of
 ## a cell piled on its centre (LOG_PILE), the pile along a side of the cell, a little askew.
 func _refresh_items() -> void:
-	var key := [sim.items_version(), _level_cut(), sim.view_level(), world.low_walls(), _roofs]
+	var walls_of: int = sim.terrain_version() if _tiles.multimesh.instance_count > 0 else -1  # the stockpile's
+	var key := [sim.items_version(), _level_cut(), sim.view_level(), world.low_walls(), _roofs, walls_of]
 	if key == _items_key:
 		return
 	_items_key = key
@@ -2358,16 +2369,39 @@ func _refresh_items() -> void:
 	_show_items(_logs, feet, places)
 	_ground_items(stones, crates.values().map(func(c: Array): return c[0]), piles.keys().filter(func(cell: Vector3i):
 		return not _rolling.has(cell)).map(func(cell: Vector3i): return piles[cell][1]), drawn)
-	var floors := Array(sim.stockpile_tiles()).filter(under_cut)
+	var floors := []
+	var walled := {}  # the sides of a cell a wall bounds: no log there, it lay half in the rock
+	var tiles := sim.stockpile_tiles()
+	var walls := sim.stockpile_walls()
+	for i in tiles.size():
+		if under_cut.call(tiles[i]):
+			floors.append(tiles[i])
+			walled[tiles[i]] = walls[i]
 	_tiles.multimesh.instance_count = floors.size()
 	var held := {}
+	var rails := []  # each: its floor's point, the way out
 	for at: Vector3 in floors:
 		held[Vector3i(at.floor())] = true
 	for i in floors.size():
-		_tiles.multimesh.set_instance_color(i, world.figure_fade_at(floors[i]).linear_to_srgb())
-		var edge := [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK].map(func(way: Vector3i):
-			return 0.0 if held.has(Vector3i(floors[i].floor()) + way) else 1.0)
+		var cell := Vector3i(floors[i].floor())
+		_tiles.multimesh.set_instance_color(i, TRODDEN_GRASS if sim.is_grass_floor(cell + Vector3i.DOWN) else TRODDEN_GROUND)
+		var edge := []
+		for way: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
+			var ends: bool = not held.has(cell + way) and not walled[floors[i]] >> edge.size() & 1
+			edge.append(1.0 if ends else 0.0)
+			if ends:
+				rails.append([floors[i] + Vector3(way) * (0.5 - RAIL_IN), way])
 		_tiles.multimesh.set_instance_custom_data(i, Color(edge[0], edge[1], edge[2], edge[3]))
+	var pick := func(rail: Array): return posmod(hash(rail[0]), _rails.size())
+	_show_items(_rails, rails.map(func(rail: Array): return rail[0]), rails.map(func(rail: Array):
+		var at: Vector3 = rail[0]
+		var length := _rails[pick.call(rail)].multimesh.mesh.get_aabb().size.y
+		var toss := fposmod(3.1 * at.x + 5.3 * at.z, 1.0)
+		var along := Vector3.UP.cross(Vector3(rail[1])) * (1.0 if toss < 0.5 else -1.0)
+		var turn := Basis(Vector3.UP, 0.05 * (toss - 0.5)) * Basis(Quaternion(Vector3.UP, along))
+		var thick := RAIL_RADIUS / LOG_RADIUS * lerpf(0.9, 1.1, fposmod(7.0 * toss, 1.0))
+		var shape := Basis.from_scale(Vector3(thick, RAIL_LENGTH / length, thick))
+		return Transform3D(turn * shape, drawn.call(at) + Vector3(0, RAIL_UP, 0))), rails.map(pick))
 	floors = floors.map(drawn)
 	for i in floors.size():
 		_tiles.multimesh.set_instance_transform(i, Transform3D(Basis(), floors[i] + Vector3(0, 0.012, 0)))

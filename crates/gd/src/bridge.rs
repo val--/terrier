@@ -622,6 +622,40 @@ impl TerrierSim {
         })
     }
 
+    /// Changes whenever a block changes.
+    #[func]
+    fn terrain_version(&self) -> i64 {
+        self.world_version as i64
+    }
+
+    /// Which of the stockpile's cells (`stockpile_tiles`, in its order) have a wall beside them: a bit for each
+    /// side, 1 towards -x, 2 +x, 4 -z, 8 +z.
+    #[func]
+    fn stockpile_walls(&self) -> PackedInt32Array {
+        let world = self.sim.world();
+        let wall = |p: Pos| world.in_bounds(p) && world.is_full(p);
+        (self.stockpile_tiles().as_slice().iter())
+            .map(|at| {
+                let p = Pos::new(
+                    at.x.floor() as i32,
+                    at.y.floor() as i32,
+                    at.z.floor() as i32,
+                );
+                [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &(x, z))| i32::from(wall(p.offset(x, 0, z))) << i)
+                    .sum()
+            })
+            .collect()
+    }
+
+    /// Whether the floor `block` is grass.
+    #[func]
+    fn is_grass_floor(&self, block: Vector3i) -> bool {
+        mesher::is_turf(self.sim.world(), to_pos(block))
+    }
+
     /// Whether the floor `block` is worked smooth.
     #[func]
     fn is_smooth_floor(&self, block: Vector3i) -> bool {
