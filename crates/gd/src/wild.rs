@@ -83,7 +83,13 @@ pub fn footrest(p: Pos) -> Option<[f32; 3]> {
             let a = std::f32::consts::TAU * share(p.x, p.z, 170) + a;
             Some([at[0] + a.cos() * out, 0.12, at[1] + a.sin() * out])
         }
-        Wild::Stump => Some([at[0], 0.17, at[1]]),
+        // On the highest of its ragged rim: lower, the boot was in it.
+        Wild::Stump => {
+            let rim = (0..STUMP_SIDES)
+                .map(|i| share(p.x, p.z, 230 + i as u32))
+                .fold(0.0, f32::max);
+            Some([at[0], STUMP_TOP + STUMP_RAGGED * rim, at[1]])
+        }
         Wild::Bush | Wild::Flowers => None,
     }
 }
@@ -95,6 +101,12 @@ fn origin(p: Pos) -> [f32; 2] {
 
 /// The stones of a clump: how big each is, how far from its middle and which way.
 const STONES: [(f32, f32, f32); 3] = [(1.0, 0.06, 3.1), (0.68, 0.16, 0.0), (0.36, 0.25, 0.9)];
+
+const STUMP_SIDES: usize = 7;
+/// How high its top is, and how much higher its rim at most: low enough for a dwarf to bend his knee over it, his hip
+/// being at 0.34 and his shin 0.14 long.
+const STUMP_TOP: f32 = 0.09;
+const STUMP_RAGGED: f32 = 0.035;
 
 pub fn add_wild(mesh: &mut MeshData, p: Pos, what: Wild) {
     let r = |salt: u32| share(p.x, p.z, salt);
@@ -187,7 +199,7 @@ fn stones(on: &mut Ground, r: &impl Fn(u32) -> f32) {
 }
 
 fn stump(on: &mut Ground, r: &impl Fn(u32) -> f32) {
-    const SIDES: usize = 7;
+    const SIDES: usize = STUMP_SIDES;
     on.shade(0.26);
     let ring = |wide: f32, high: f32, ragged: f32, salt: u32| -> [[f32; 3]; SIDES] {
         std::array::from_fn(|i| {
@@ -202,8 +214,8 @@ fn stump(on: &mut Ground, r: &impl Fn(u32) -> f32) {
     };
     let (foot, neck, top) = (
         ring(0.21, 0.0, 0.0, 180),
-        ring(0.145, 0.07, 0.0, 200),
-        ring(0.13, 0.14, 0.09, 220),
+        ring(0.145, 0.045, 0.0, 200),
+        ring(0.13, STUMP_TOP, STUMP_RAGGED, 220),
     );
     let middle = [0.0, 0.08, 0.0];
     for i in 0..SIDES {
@@ -214,7 +226,7 @@ fn stump(on: &mut Ground, r: &impl Fn(u32) -> f32) {
             on.facet([low[i], up[j], up[i]], middle, bark);
         }
         on.facet(
-            [top[i], top[j], [0.0, 0.13, 0.0]],
+            [top[i], top[j], [0.0, STUMP_TOP - 0.01, 0.0]],
             [0.0, -1.0, 0.0],
             ROTTEN_WOOD,
         );

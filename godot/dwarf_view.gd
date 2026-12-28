@@ -111,9 +111,16 @@ const HIPS := Vector2(0.19, 0.415)
 ## Standing by a loose stone, a wild one or a stump, he puts a foot on it (`_use_stone`): where it is from him then, to the side of that
 ## foot and ahead, and how high a dug one's top is, under his sole; he goes at most STONE_FAR for that, at STONE_PACE (metres,
 ## a second), once he has stood facing one way for STONE_AFTER seconds.
-const STONE_SPOT := Vector2(0.1, 0.27)
+const STONE_SPOT := [Vector2(0.28, 0.105), Vector2(-0.125, 0.105)]  # for his left foot, his right: he does not stand in his middle
 const STONE_TOP := 0.16
-const STONE_FAR := 0.36
+## His body turns away from what he faces by this much (degrees) then, so that his knee and foot point there, his
+## head turned back to it; at this rate (a second).
+const STONE_TURN := 40.0
+const STONE_TURNS := 5.0
+## The leg he puts up is the one that opens his body to the camera: from the other side one saw his back and his seat,
+## and the leg went off behind them. He changes when the camera is this far past him on the other side (its sine).
+const STONE_SEEN := 0.25
+const STONE_FAR := 0.5
 const STONE_PACE := 0.45
 const STONE_AFTER := 0.4
 ## The room he needs about him where he stands then, from his middle, in metres.
@@ -236,6 +243,7 @@ var stones := {}
 var _stone := Vector3.INF  # the one he has a foot on, or goes to put it on
 var _step := Vector3.ZERO  # how far off his cell's middle he is for it, and is to be
 var _step_to := Vector3.ZERO
+var _turn := 0.0  # his body from the way he faces, for it (radians)
 var _facing := 0.0  # the way he has faced for `_still` seconds
 var _still := 0.0
 var _hat_down := Transform3D.IDENTITY  # where it ends there
@@ -666,6 +674,9 @@ func _rest(activity: String, delta: float) -> String:
 	var hips := lerpf(HIPS.x, HIPS.y, lie)
 	var at := Vector3(0.0, HIPS.x, 0.0).lerp(Vector3(LIE_SHIFT - HIPS.y, LIE_LIFT, 0.0), lie)
 	body.rotation.z = turn
+	var aside := deg_to_rad(STONE_TURN) * (1.0 if _feet != null and _feet.perch_leg == 1 else -1.0) if _stone.is_finite() else 0.0
+	_turn = lerpf(_turn, aside, 1.0 - exp(-STONE_TURNS * delta))
+	body.rotation.y = _turn
 	body.position = at - Vector3(-sin(turn), cos(turn), 0.0) * hips if lie > 0.0 else Vector3.ZERO
 	if _gestures != null:
 		_gestures.stoop = pow(sin(PI * minf(_down, 1.0)), 2.0)
@@ -682,6 +693,9 @@ func _use_stone(delta: float) -> String:
 		_facing = rotation.y
 		_still = 0.0
 		_stone = Vector3.INF
+	if _stone.is_finite() and _seen_from() * (1.0 if _feet.perch_leg == 0 else -1.0) < -STONE_SEEN:
+		_stone = Vector3.INF
+		_still = 0.0
 	if _stone.is_finite() and not _rests_in(_cell_of(_stone)).has(_stone):  # taken
 		_stone = Vector3.INF
 	if not _stone.is_finite() and _still > STONE_AFTER and _feet != null and sim.dwarf_carrying(index).is_empty():
@@ -708,20 +722,30 @@ func _rests_in(cell: Vector3i) -> Array:
 ## The nearest stone he can put a foot on without leaving the floor he is on: `_stone`, and `_step_to`.
 func _find_stone() -> void:
 	var home := position - _step
-	var turned := Basis(Vector3.UP, rotation.y)
 	var least := STONE_FAR
+	var leg := 0 if _seen_from() >= 0.0 else 1
+	var turned := Basis(Vector3.UP, rotation.y + deg_to_rad(STONE_TURN) * (1.0 if leg == 1 else -1.0))
+	var spot := turned * Vector3(STONE_SPOT[leg].x, 0.0, STONE_SPOT[leg].y)
 	for x in [-1, 0, 1]:
 		for z in [-1, 0, 1]:
 			for at: Vector3 in _rests_in(_cell_of(home) + Vector3i(x, 0, z)):
-				for leg in 2:
-					var to: Vector3 = at - turned * Vector3(STONE_SPOT.x * (1.0 if leg == 0 else -1.0), 0.0, STONE_SPOT.y) - home
-					to.y = 0.0
-					if to.length() >= least or absf(at.y - home.y - 0.15) > 0.08 or not _room_at(home + to):
-						continue
-					least = to.length()
-					_stone = at
-					_step_to = to
-					_feet.perch_leg = leg
+				var to: Vector3 = at - spot - home
+				to.y = 0.0
+				if to.length() >= least or absf(at.y - home.y - 0.15) > 0.1 or not _room_at(home + to):
+					continue
+				least = to.length()
+				_stone = at
+				_step_to = to
+				_feet.perch_leg = leg
+
+
+## Which side of him the camera is on, of the way he faces: 1 square to his right, -1 to his left.
+func _seen_from() -> float:
+	var camera := get_viewport().get_camera_3d()
+	if camera == null:
+		return 0.0
+	var way := (camera.global_position - global_position) * Vector3(1, 0, 1)
+	return -way.normalized().dot(global_basis.x.normalized())
 
 
 ## Whether the floor he is on goes on all round `at`.

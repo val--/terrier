@@ -1109,7 +1109,9 @@ clip or its rate changes; the run fails above that, and when a pace has under 0.
 planted-foot time to measure. It then checks the tired and the laden step as drawn (`_heavy`): planted
 feet where the clip has them, the tired one's lifted at most 0.7 as high; and that
 walk and run take at most 4 steps a second. On 26 Dec 2026 the run gave 9 % (0.18 m/s at 2 m/s) and the walk 3 %
-(0.04 m/s at 1.25 m/s). Every map shot so far is in the plain look. Last, the lively map (`shots/lively.gd`, `lively/32*.png`; `--lively-only` runs it alone):
+(0.04 m/s at 1.25 m/s). Then the joints (`shots/joints.gd`, no shot; `--joints-only` runs it alone): 12 dwarves
+stroll, talk, dig and take ramps for 90 game seconds, and as drawn no knee may bend backwards or fold flat, no
+ankle or wrist turn past what one can do, no elbow a gesture holds bend off its hinge. Every map shot so far is in the plain look. Last, the lively map (`shots/lively.gd`, `lively/32*.png`; `--lively-only` runs it alone):
 strips of frames a few frames apart, slowed down, of a walk and its stop (`32a`), dig sparks
 (`32b`), the break's puff (`32c`), a found cavern's wave (`32d`), a group of 8 adjacent dwarves,
 plain then lively (`32l`), two dwarves passing (`32e`), a chat (`32f`), dwarves on the level and
@@ -1353,6 +1355,9 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   start and stop slowly (`_glide`), and his head never goes far down (`HEAD_DOWN`), so his face stays in sight.
   His head is set back over his shoulders (`HEAD_BACK`), and his elbows stay bent (`OPENS`): his arms are short, and
   one that went for a point out of its reach was held out straight.
+  Elbows and knees are hinges, as in the clips: a forearm bends only within `HINGE` round its upper arm, which else
+  turns in its shoulder (its twist bones spread that), a wrist stays within `WRIST_BENDS` and `WRIST_TURNS`; a knee
+  bends forwards about its thigh's own axis (`foot_placement.gd` `solve`), an ankle turns at most `ANKLE_TURNS`.
   With nothing to do
   he shifts his weight from leg to leg, feet still, puts a hand on his hip or his thumbs in his belt, strokes his beard or
   stretches, and looks about: the eyes first, then the head, the shoulders a little (`gaze`). He
@@ -1384,7 +1389,7 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   (`sleeve_left`, `off_the_hand`), or a gap opens between them when the wrist turns. The belt's buckle is a
   frame with its prong, the belt showing through it (`buckle`).
   The vest's hem is a plain strip hung over the belt (`HEM`). Its armholes are evened out as a hanging, a raised or a
-  loaded arm shows them (`fair_armholes`, `RAISED`), their edge going with the arm all round (`steady`) as one curve (`even_rims`), and the shirt tucked under them there (`tuck_in`); before the shoulder the edge lies on the shirt (`close_edge`), which goes with it (`go_with_edge`). What hangs on the tool belt keeps its shape (`stiffen`), the shirt under the braces goes with the back, not the arm (`hold_back`), seated, the thighs stay under the belt (`keep_under`), and socks fill the low shoes. Boots and shoes hide the toes under one rounded cap
+  loaded arm shows them (`fair_armholes`, `RAISED`), their edge going with the arm all round (`steady`) as one curve (`even_rims`), and the shirt tucked under them there (`tuck_in`); before the shoulder the edge lies on the shirt (`close_edge`), which goes with it (`go_with_edge`). What hangs on the tool belt keeps its shape (`stiffen`), the shirt under the braces goes with the back, not the arm (`hold_back`), seated, the thighs stay under the belt (`keep_under`), and socks fill the low shoes (`socks`). The miner and the craftsman wear low boots under rolled-up trousers (`rolled_trousers`), fuller than the skin (`FULL`) and held by place alone, hips, thigh and shin (`leg_weights`): in high boots and with the skin's own weights, a bent leg showed no knee. Boots and shoes hide the toes under one rounded cap
   (`TOES`) and stand on a sole (`sole`). The coat's skirt takes half a leg's swing (`SKIRT_PULL`).
   In the armpits the cloth is drawn smooth (`relax`), or a raised arm would unfold it into teeth.
   The arm's skin under the shortest sleeve is the torso's (`base_masks.py` `SHORT_SLEEVE`), hidden with it.
@@ -1689,9 +1694,13 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   (`slide`), never over his head; it slides back down as he strikes, his knees bent, the point going into
   the block's face. The places were searched for both hands to reach them, clear of the belly and head. The check wants both hands wrapped round the handle all along.
 - A foot on a stone (`dwarf_view.gd` `_use_stone`): standing idle by a loose dug stone, a wild mossy one or a stump
-  (`TerrierView.footrest`), he takes a step, at most 0.36 m and never off his floor, so that it is before one of his
-  feet, and rests that foot on it (`foot_placement.gd` `perch`), his weight on the other leg. He takes it down when he
-  turns or leaves. Only the view moves him: the rules know nothing of it.
+  (`TerrierView.footrest`), he takes a step, at most 0.5 m and never off his floor, so that it is before one of his
+  feet, and rests that foot flat on it (`foot_placement.gd` `perch`). The leg opens to his side, turned in the hip
+  (`PERCH_OUT`), the shin upright and the thigh level; the other leg is straight under him (`gestures.gd` `PROP_OVER`). His body turns
+  `STONE_TURN` away from what he faces, so the knee points there and his head turns back to it. The leg is the one
+  that opens his body to the camera (`_seen_from`): from the other side one saw his seat. One hand is on his
+  hip, the other on the knee, at his beard or talking (`PROP_HANDS`). He takes the foot down when he turns or
+  leaves. Only the view moves him: the rules know nothing of it.
 - Going down to rest and getting up (`dwarf_view.gd` `_rest`): to eat he sits down in 1.1 s, bending ahead
   over his feet, his hands on his knees, slow at first and at the end, and has the loaf once he is down. To sleep he sits down the
   same way, lays his hat on the floor with his right hand and rolls onto his side in 1.2 s. He is up again by

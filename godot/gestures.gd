@@ -21,7 +21,7 @@ const POSES := {
 	"eye": Vector3(0.215, 0.188, 0.156), "yawn": Vector3(0.285, 0.074, 0.052),
 	"shield": Vector3(0.28, 0.20, 0.17), "wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.205, 0.035, 0.153), "stretch": Vector3(0.0, 0.24, 0.36),
 	"hug": Vector3(0.165, -0.100, 0.145), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
-	"knee": Vector3(0.225, -0.20, 0.135),
+	"knee": Vector3(0.13, -0.19, 0.235),
 	"hat": Vector3(0.05, 0.25, 0.25),  # or wherever it is (`fetch`)
 }
 ## "beard" is the side of his jaw: his arms are short, and one that reaches his chin lies right across his
@@ -51,7 +51,7 @@ const LIFT := 0.22
 const ITEM_BONES := {"stone": "Carry_Stone", "ration": "Carry_Stone", "log": "Carry_Log"}
 ## Which way his (right) elbow goes: out, down and back; wider where his arm would sink into his chest.
 const ELBOW := Vector3(-0.3, -0.8, 0.75)
-const ELBOWS := {"point": Vector3(-0.2, -0.7, 0.9), "open": Vector3(-0.4, -0.5, 1.1), "shield": Vector3(-0.2, -0.8, 0.9), "eye": Vector3(0.1, -0.5, 1.0), "belt": Vector3(-0.5, -0.2, 1.1), "beard": Vector3(-0.3, -1.0, 1.3),
+const ELBOWS := {"point": Vector3(-0.2, -0.7, 0.9), "open": Vector3(-0.4, -0.5, 1.1), "shield": Vector3(-0.2, -0.8, 0.9), "eye": Vector3(0.1, -0.5, 1.0), "knee": Vector3(-0.5, -0.2, 1.1), "belt": Vector3(-0.5, -0.2, 1.1), "beard": Vector3(-0.3, -1.0, 1.3),
 	"shoulder": Vector3(0.45, -0.8, 0.5), "hug": Vector3(-0.5, -0.6, 0.85)}
 ## How the (right) hand is held there: where its fingers point, where its palm looks, and how far its fingers
 ## and its index curl (0 flat, 1 a fist).
@@ -70,14 +70,14 @@ const HANDS := {
 	"yawn": [Vector3(0.0, 0.5, -0.85), Vector3(-1.0, 0.0, 0.0), 0.25, 0.25],
 	"wave": [Vector3(0.0, 1.0, 0.0), Vector3(1.0, 0.0, 0.0), 0.0, 0.0],
 	"shield": [Vector3(0.1, 0.75, -0.65), Vector3(1.0, 0.0, 0.1), 0.15, 0.1],
-	"knee": [Vector3(0.85, -0.4, -0.15), Vector3(-0.4, -0.85, 0.0), 0.3, 0.25],
+	"knee": [Vector3(0.7, -0.7, -0.1), Vector3(-0.5, -0.4, -0.75), 0.35, 0.3],
 	"hat": [Vector3(0.1, 0.9, -0.35), Vector3(-0.9, 0.0, -0.35), 0.4, 0.3],
 	"stretch": [Vector3(0.0, 1.0, 0.3), Vector3(1.0, 0.0, 0.0), 0.9, 0.9],
 }
 ## How far the elbow opens at most (degrees; 180 a straight arm): his arms are short, and one that reaches for a point too
 ## far was held out stiff as a stick. The hand stops short instead. What touches or holds something may stretch: OPEN_HOLD.
 const OPEN := 122.0
-const OPENS := {"belt": 138.0, "knee": 150.0, "raise": 112.0, "wave": 118.0, "stretch": 150.0, "shield": 132.0, "hip": 130.0}
+const OPENS := {"belt": 138.0, "knee": 145.0, "raise": 112.0, "wave": 118.0, "stretch": 150.0, "shield": 132.0, "hip": 130.0}
 const OPEN_HOLD := 169.0
 const HOLDS := ["hug", "log", "shoulder", "hat", "eye", "yawn", "beard"]
 ## His head stands this far back of where the clips have it (model units), over his shoulders: it hung ahead of them.
@@ -105,6 +105,23 @@ const STANCE_SHIFT := 0.034
 const STANCE_DROP := 0.010
 const STANCE_TILT := 6.0
 const STANCE_CHEST := 9.0
+## A foot up on something (`on_leg`): the other leg straight, its hip this far from over its ankle (ahead of it and
+## out from it, model units), and his body leaning over the knee that is up (his back and head, degrees, as STOOP).
+const PROP_OVER := Vector2(0.02, 0.03)
+const PROP_LEAN := Vector2(3.0, -2.0)
+## His pelvis tucked under him (degrees): a thigh up, his seat stuck out behind.
+const PROP_TUCK := 10.0
+## What the hand over that knee does then, by mood; the other stays on his hip.
+const PROP_HANDS := {Mood.REST: ["knee", "knee", "beard"], Mood.LISTEN: ["knee", "knee", "beard"],
+	Mood.SPEAK: ["open", "open", "wide", "knee"]}
+const PROP_EASE := 4.0
+## An elbow is a hinge: how far round the upper arm the forearm bends in the clips, from the rest pose's way (degrees, the
+## right arm's; the left's are mirrored). Beyond, the upper arm turns in its shoulder; not when it is nearly straight.
+const HINGE := Vector2(-48.0, 12.0)
+const HINGE_BENT := Vector2(8.0, 30.0)
+## The most a hand bends from its forearm, and turns about it (degrees).
+const WRIST_BENDS := 60.0
+const WRIST_TURNS := 95.0
 const STANCE_LASTS := [5.0, 12.0]
 const LEGS := [["R_Thigh", "R_Calf", "R_Foot"], ["L_Thigh", "L_Calf", "L_Foot"]]
 ## Where he looks, in degrees to his right and up: as far as his head turns, then his eyes; each eased at
@@ -245,6 +262,8 @@ var _laden := 0.0  # `load`, eased
 var _drag := 0.0  # how much he drags his feet
 var _legs := []
 var _hip := -1
+var _prop := 0.0  # how far he stands on one leg, the other foot up
+var _prop_leg := 0
 var _neck := -1
 var _eyeballs := []
 var _arms := []
@@ -252,6 +271,7 @@ var _chest := -1
 var _back := []
 var _head := -1
 var _fingers := [[], []]  # each hand's, three joints per finger, FINGERS' order
+var _upper_twists := []  # each upper arm's
 var _twists := []  # each forearm's twist bones
 var _knuckles := []  # each hand's middle finger's root, index's, little finger's
 
@@ -277,6 +297,7 @@ func _ready() -> void:
 		for finger in FINGERS:
 			for k in ["1", "2", "3"]:
 				_fingers[i].append(skel.find_bone(side + finger + k))
+		_upper_twists.append(["UpperarmTwist01", "UpperarmTwist02"].map(func(b): return skel.find_bone(side + b)))
 		_twists.append(["ForearmTwist01", "ForearmTwist02"].map(func(b): return skel.find_bone(side + b)))
 		_knuckles.append(["Mid1", "Index1", "Pinky1"].map(func(b): return skel.find_bone(side + b)))
 
@@ -463,6 +484,9 @@ func advance(delta: float) -> void:
 
 ## Shifts his weight from leg to leg while he stands.
 func _stand(delta: float) -> void:
+	if on_leg != 0.0:
+		_prop_leg = 1 if on_leg > 0.0 else 0
+	_prop = lerpf(_prop, absf(on_leg), 1.0 - exp(-PROP_EASE * delta))
 	_stance_left -= delta
 	if on_leg != 0.0:
 		_lean_to = on_leg
@@ -515,15 +539,14 @@ func _next() -> void:
 			var idle: Array = IDLES[_rng.randi() % IDLES.size()]
 			_pose = idle[0]
 			_left = _rng.randf_range(idle[1], idle[2])
-			if on_leg != 0.0:  # a hand on the knee that is up
-				_pose = ["", ["", "hip"][_rng.randi() % 2]]
-				if on_leg > 0.0:
-					_pose.reverse()
-				_pose[1 if on_leg > 0.0 else 0] = "knee"
+			if on_leg != 0.0:
 				_left = _rng.randf_range(4.0, 9.0)
 		_:
 			_pose = ["", ""]
 			_left = 1.0
+	if on_leg != 0.0 and mood in PROP_HANDS:
+		_pose = ["hip", "hip"]
+		_pose[1 if on_leg > 0.0 else 0] = PROP_HANDS[mood][_rng.randi() % PROP_HANDS[mood].size()]
 
 
 func _process_modification() -> void:
@@ -539,11 +562,11 @@ func _process_modification() -> void:
 		for i in 2:
 			_curl_fingers(skel, i, Vector2(_closed, _closed), 1.0)
 			_fold_thumb(skel, i, _closed)
-	if absf(_stance) > 0.01:
+	if absf(_stance) > 0.01 or _prop > 0.01:
 		_shift_weight(skel)
 	if maxf(_laden, _drag) > 0.01:
 		_tread(skel)
-	var bend := _bend + STOOP * stoop
+	var bend := _bend + STOOP * stoop + PROP_LEAN * _prop
 	if bend.length() > 0.05:
 		for b in _back:
 			_lean(skel, b, Vector3(0, 0, -1), bend.x / _back.size())
@@ -597,9 +620,21 @@ func _shift_weight(skel: Skeleton3D) -> void:
 	var hip := skel.get_bone_global_pose(_hip)
 	hip.origin += Vector3(0.0, -STANCE_DROP * absf(_stance), STANCE_SHIFT * _stance)
 	skel.set_bone_global_pose(_hip, hip)
-	_lean(skel, _hip, Vector3(1, 0, 0), -STANCE_TILT * _stance)
-	_lean(skel, _chest, Vector3(1, 0, 0), STANCE_CHEST * _stance)
-	_lean(skel, _head, Vector3(1, 0, 0), -(STANCE_CHEST - STANCE_TILT) * _stance)
+	var lean := _stance * (1.0 - _prop)
+	_lean(skel, _hip, Vector3(1, 0, 0), -STANCE_TILT * lean)
+	_lean(skel, _chest, Vector3(1, 0, 0), STANCE_CHEST * lean)
+	_lean(skel, _head, Vector3(1, 0, 0), -(STANCE_CHEST - STANCE_TILT) * lean)
+	if _prop > 0.01:
+		_lean(skel, _hip, Vector3(0, 0, -1), -PROP_TUCK * _prop)
+		_lean(skel, _back[0], Vector3(0, 0, -1), PROP_TUCK * _prop)
+		var leg: Array = _legs[_prop_leg]
+		var joints := leg.map(func(b): return skel.get_bone_global_pose(b).origin)
+		var long: float = 0.997 * (joints[0].distance_to(joints[1]) + joints[1].distance_to(joints[2]))
+		var over := Vector3(PROP_OVER.x, 0.0, PROP_OVER.y * (1.0 if _prop_leg == 1 else -1.0))
+		over.y = sqrt(long * long - over.length_squared())
+		hip = skel.get_bone_global_pose(_hip)
+		hip.origin += _prop * (feet[_prop_leg].origin + over - joints[0])
+		skel.set_bone_global_pose(_hip, hip)
 	for i in 2:
 		FootPlacement.solve(skel, _legs[i][0], _legs[i][1], _legs[i][2], feet[i].origin)
 		var foot := skel.get_bone_global_pose(_legs[i][2])
@@ -649,6 +684,7 @@ func _hold_hand(skel: Skeleton3D, i: int) -> void:
 	var pose := skel.get_bone_global_pose(hand)
 	pose.basis = Basis(pose.basis.get_rotation_quaternion().slerp(to.get_rotation_quaternion(), on))
 	skel.set_bone_global_pose(hand, pose)
+	_keep_wrist(skel, i)
 	_curl_fingers(skel, i, _curl[i], on)
 	var along: Vector3 = (rest.origin - at.call(_arms[i][1])).normalized()
 	var q := skel.get_bone_rest(hand).basis.get_rotation_quaternion().inverse() * skel.get_bone_pose_rotation(hand)
@@ -656,6 +692,25 @@ func _hold_hand(skel: Skeleton3D, i: int) -> void:
 	for bone in _twists[i]:
 		var own := (skel.get_bone_global_rest(bone).basis.inverse() * along).normalized()
 		skel.set_bone_pose_rotation(bone, skel.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(own, turn / 3.0))
+
+
+## Brings hand `i` back to what a wrist can do.
+func _keep_wrist(skel: Skeleton3D, i: int) -> void:
+	var hand: int = _arms[i][2]
+	var fore := FootPlacement.turned_from_rest(skel, _arms[i][1])
+	var q := fore.inverse() * FootPlacement.turned_from_rest(skel, hand)
+	var axis := (skel.get_bone_global_rest(hand).origin - skel.get_bone_global_rest(_arms[i][1]).origin).normalized()
+	var turn := wrapf(2.0 * atan2(Vector3(q.x, q.y, q.z).dot(axis), q.w), -PI, PI)
+	var bend := q * Quaternion(axis, turn).inverse()
+	var angle := Quaternion.IDENTITY.angle_to(bend)
+	var least := minf(1.0, deg_to_rad(WRIST_BENDS) / maxf(angle, 0.001))
+	var most := deg_to_rad(WRIST_TURNS)
+	if least == 1.0 and absf(turn) <= most:
+		return
+	var kept := fore * Quaternion.IDENTITY.slerp(bend, least) * Quaternion(axis, clampf(turn, -most, most))
+	var pose := skel.get_bone_global_pose(hand)
+	pose.basis = Basis(kept) * skel.get_bone_global_rest(hand).basis
+	skel.set_bone_global_pose(hand, pose)
 
 
 ## Curls hand `i`'s fingers by `curl` (x, its index by y; 0 flat, 1 a fist), `on` of the way.
@@ -735,7 +790,32 @@ func _reach(skel: Skeleton3D, i: int, chest: Transform3D, head: Transform3D) -> 
 	var joint := shoulder + along * ahead + pole * sqrt(maxf(upper * upper - ahead * ahead, 0.0))
 	_aim(skel, ids[0], elbow - shoulder, joint - shoulder)
 	elbow = skel.get_bone_global_pose(ids[1]).origin
-	_aim(skel, ids[1], skel.get_bone_global_pose(ids[2]).origin - elbow, shoulder + along * far - elbow)
+	var to := shoulder + along * far - elbow
+	var round_ := hinge_off(skel, ids, to, side)
+	round_ -= clampf(round_, HINGE.x, HINGE.y)
+	round_ *= smoothstep(HINGE_BENT.x, HINGE_BENT.y, rad_to_deg((elbow - shoulder).angle_to(to))) * smoothstep(0.0, 1.0, _hold[i])
+	var turn := deg_to_rad(round_ * side)
+	if absf(turn) > 0.001:
+		var axis := (elbow - shoulder).normalized()
+		var pose := skel.get_bone_global_pose(ids[0])
+		pose.basis = Basis(axis, turn) * pose.basis
+		skel.set_bone_global_pose(ids[0], pose)
+		# The sleeve follows little by little from the shoulder.
+		for k in 2:
+			var twist := skel.get_bone_global_pose(_upper_twists[i][k])
+			twist.basis = Basis(axis, turn * [-2.0, 1.0][k] / 3.0) * twist.basis
+			skel.set_bone_global_pose(_upper_twists[i][k], twist)
+	_aim(skel, ids[1], skel.get_bone_global_pose(ids[2]).origin - elbow, to)
+
+
+## How far round the upper arm of `ids` (upper arm, forearm, hand) its forearm pointing `to` bends, from the rest pose's way
+## (degrees; `side`: 1 the right arm, -1 the left, mirrored).
+static func hinge_off(skel: Skeleton3D, ids: Array, to: Vector3, side: float) -> float:
+	var at := ids.map(func(b): return skel.get_bone_global_rest(b).origin)
+	var axis: Vector3 = (at[1] - at[0]).normalized()
+	var rest: Vector3 = at[2] - at[1]
+	var now := FootPlacement.turned_from_rest(skel, ids[0]).inverse() * to
+	return side * rad_to_deg((rest - axis * rest.dot(axis)).signed_angle_to(now - axis * now.dot(axis), axis))
 
 
 func _aim(skel: Skeleton3D, bone: int, from: Vector3, to: Vector3) -> void:

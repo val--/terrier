@@ -30,7 +30,7 @@ extends Node
 ## the surface: trees whole, the ghost terrain; in no other run); with `--carry-ring-only`, only carry_ring.gd (51, the
 ## dwarves' coloured rings and a stone carried on the shoulder; in no other run); with
 ## `--needs-only`, only needs.gd (52 to 56, food, a dwarf eating, one asleep and a ration
-## carried; in no other run); with `--feet-only`, only feet.gd; with `--pace-only`, only pace.gd
+## carried; in no other run); with `--feet-only`, only feet.gd; with `--joints-only`, only joints.gd; with `--pace-only`, only pace.gd
 ## (57, a hurried walk beside an amble; in no other run); with `--ladder-only`, only ladder.gd (58
 ## to 61, ladders given with the ladder tool, dug and climbed; in no other run); with
 ## `--drag-guard-only`, only drag_guard.gd (64, a drag under way dropped by L, a level change,
@@ -111,6 +111,7 @@ func _run() -> void:
 		scenarios.append(load("res://shots/free_time.gd"))  # a new game: after every other one
 		scenarios.append(load("res://shots/cells.gd"))  # new games too, after free time
 		scenarios.append(load("res://shots/feet.gd"))  # a new game: the foot-slide check
+		scenarios.append(load("res://shots/joints.gd"))  # a new game: no knee, elbow or wrist out of joint
 		scenarios.append(load("res://shots/lively.gd"))  # new games, the map's lively look
 		scenarios.append(load("res://shots/items.gd"))  # a new game: stones
 		scenarios.append(load("res://shots/area.gd"))  # 4 dwarves on a dragged area
@@ -143,6 +144,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/ladder.gd")]
 	if "--feet-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/feet.gd")]
+	if "--joints-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/joints.gd")]
 	if "--drag-guard-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/drag_guard.gd")]
 	if "--sealed-room-only" in OS.get_cmdline_user_args():

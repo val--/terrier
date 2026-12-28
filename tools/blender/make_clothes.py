@@ -289,6 +289,60 @@ def trousers(body):
     return finish_mesh("trousers", bm, lambda c: "cloth")
 
 
+TURN_UP = (0.074, 0.102)  # rolled-up trousers' turn-up, over the top of the low boots
+TURN_UP_OUT = 0.011
+LEG = Vector((-0.045, 0.108))  # the (left) leg's middle, x and y
+FULL = 0.22  # his thighs are so much fuller in them, or a bent leg reads as a stick under his belly
+KNEE, KNEE_FOLD = 0.160, 0.045  # how high his knee is, and how far above and below it the cloth folds
+GROIN, GROIN_RISE, GROIN_FOLD = 0.209, 0.62, 0.045  # the crease between trunk and thigh: at the crotch, how it rises outwards
+
+
+def rolled_trousers(body):
+    """Trousers rolled up over low boots: his shin shows, and so does his knee when it bends."""
+    bm = body.skin(("hips", "thighs", "shins", "torso"), [((0, 0, 0.328), (0, 0, 1)), ((0, 0, TURN_UP[0]), (0, 0, -1))])
+    largest(bm)
+    garment(body, bm, 0.006, passes=14)
+    for v in bm.verts:
+        x, y, z = v.co
+        side = 1 if y > 0 else -1
+        much = FULL * (0.35 + 0.65 * min(max((z - 0.072) / 0.06, 0.0), 1.0)) * min(max((0.335 - z) / 0.08, 0.0), 1.0)
+        v.co.x = LEG.x + (x - LEG.x) * (1.0 + much)
+        v.co.y = LEG.y * side + (y - LEG.y * side) * (1.0 + much * min(abs(y) / 0.05, 1.0))
+    for z in (TURN_UP[1], TURN_UP[1] + 0.0015):
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, z), plane_no=(0, 0, 1))
+    bm.normal_update()
+    for v in bm.verts:
+        flat = Vector((v.normal.x, v.normal.y, 0))
+        if v.co.z < TURN_UP[1] + 0.0005 and flat.length > 0.1:
+            v.co += flat.normalized() * TURN_UP_OUT
+    bm.normal_update()
+    return finish_mesh("trousers", bm, lambda c: "cloth", 0.007)
+
+
+def leg_weights(obj):
+    """What holds rolled trousers: the hips, the thigh from a crease at the groin, the shin from the knee. The skin's own
+    weights spread each over so much that a raised leg lost its round and its knee."""
+    for g in obj.vertex_groups:
+        g.remove(range(len(obj.data.vertices)))
+
+    def put(name, i, w):
+        if w > 1e-3:
+            (obj.vertex_groups.get(name) or obj.vertex_groups.new(name=name)).add([i], w, "REPLACE")
+    for v in obj.data.vertices:
+        out, z = abs(v.co.y), v.co.z
+        crease = GROIN + out * GROIN_RISE
+        thigh = (1.0 - smoothstep(crease - GROIN_FOLD, crease + GROIN_FOLD, z)) * smoothstep(-0.02, 0.055, out + max(0.0, 0.20 - z))
+        shin = 1.0 - smoothstep(KNEE - KNEE_FOLD, KNEE + KNEE_FOLD, z)
+        side = "L_" if v.co.y > 0 else "R_"
+        put("Hip", v.index, 1.0 - thigh)
+        put(side + "Thigh", v.index, thigh * (1.0 - shin))
+        put(side + "Calf", v.index, thigh * shin)
+
+
+def low_boots(body):
+    return join("boots", [shod(body, "boots", 0.088, 0.120), socks(body, 0.082)])
+
+
 def belt(body):
     """Over the shirt, at the trousers' waist."""
     return join("belt", [band(body, 0.318, 0.350, BELT_OUT, "belt", "belt"), buckle(body, 0.334, 0.024)])
@@ -380,19 +434,22 @@ def boots(body):
     return shod(body, "boots", 0.134, 0.108)
 
 
-def shoes(body):
-    low = shod(body, "shoes", 0.086, 0.074)
-    # The low opening gaped round the ankle when the foot bent: thick socks fill it.
-    bm = foot(body, 0.079, 0.008, 0.013, 16)
+def socks(body, top):
+    """A low opening gaped round the ankle when the foot bent: thick socks fill it, up to `top`."""
+    bm = foot(body, top, 0.008, 0.013, 16)
     bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
-    lids = [f for f in bm.faces if f.normal.z > 0.99 and abs(f.calc_center_median().z - 0.079) < 1e-4 and len(f.verts) > 4]
+    lids = [f for f in bm.faces if f.normal.z > 0.99 and abs(f.calc_center_median().z - top) < 1e-4 and len(f.verts) > 4]
     for f in lids:
         f.normal_update()
     bmesh.ops.poke(bm, faces=lids)
-    bmesh.ops.delete(bm, geom=[f for f in bm.faces if min(v.co.z for v in f.verts) < 0.0785], context="FACES")
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if min(v.co.z for v in f.verts) < top - 0.0005], context="FACES")
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
     bm.normal_update()
-    return join("shoes", [low, finish_mesh("socks", bm, lambda c: "cloth", 0.0)])
+    return finish_mesh("socks", bm, lambda c: "cloth", 0.0)
+
+
+def shoes(body):
+    return join("shoes", [shod(body, "shoes", 0.086, 0.074), socks(body, 0.079)])
 
 
 def tucked_gloves(body):
@@ -904,9 +961,9 @@ def box(name, mat, at, size, bevel):
 
 # An outfit is one piece from the neck to the feet: id -> (name, its parts, the skin under it).
 OUTFITS = {
-    "miner": ("Miner's outfit", (trousers, boots, vest_shirt, shirt_cuffs, vest, belt),
+    "miner": ("Miner's outfit", (rolled_trousers, low_boots, vest_shirt, shirt_cuffs, vest, belt),
               ["torso", "upper_arms", "hips", "thighs", "shins", "feet"]),
-    "craftsman": ("Craftsman's outfit", (trousers, boots, tshirt, braces, tool_belt),
+    "craftsman": ("Craftsman's outfit", (rolled_trousers, low_boots, tshirt, braces, tool_belt),
                   ["torso", "hips", "thighs", "shins", "feet"]),
     "winter": ("Fur-lined coat", (trousers, boots, tucked_gloves, coat, fur_cuffs),
                ["torso", "upper_arms", "hands", "hips", "thighs", "shins", "feet"]),
@@ -948,6 +1005,8 @@ def outfit(body, obj, arm, parts):
         o = make(body)
         F.skin_to(o, obj, arm, smooth_below=0.40 if make in SWAY else None)
         steady(o, make is vest, SKIRT_PULL if make is coat else 1.0, 0.030 if make is trousers and jumper not in parts else 0.0)
+        if make is rolled_trousers:
+            leg_weights(o)
         if make is vest:
             even_out(o, lambda p: from_armhole(p) < 0.03, passes=4)  # no farther: the hips' share would come up
             # And more from the armpit up, or the edge breaks into steps under a raised arm.
@@ -983,7 +1042,8 @@ def outfit(body, obj, arm, parts):
             flare(o, FLARE)
         made.append(o)
     for make in (belt, tool_belt):
-        if make in parts and coat not in parts:
+        # Not the rolled ones: a raised thigh comes before the belt, round, and this laid it flat.
+        if make in parts and coat not in parts and rolled_trousers not in parts:
             keep_under(made[0], made[parts.index(make)], arm)
     if vest in parts:
         move_with(made[parts.index(vest_shirt)], made[parts.index(vest)])

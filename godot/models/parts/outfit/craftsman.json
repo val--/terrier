@@ -28,13 +28,6 @@
       "default": "#4b5058"
     },
     {
-      "id": "sole",
-      "label": "Soles",
-      "material": "sole",
-      "palette": "leather",
-      "default": "#3a2a22"
-    },
-    {
       "id": "leather",
       "label": "Leather",
       "material": "leather",
@@ -42,11 +35,11 @@
       "default": "#553623"
     },
     {
-      "id": "cuff",
-      "label": "Cuffs",
-      "material": "cuff",
+      "id": "sole",
+      "label": "Soles",
+      "material": "sole",
       "palette": "leather",
-      "default": "#a8744a"
+      "default": "#3a2a22"
     },
     {
       "id": "shirt",

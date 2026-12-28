@@ -25,9 +25,14 @@ var perch_leg := 0
 ## How fast that foot goes up there, or down again, per second, and how high it passes over the way (metres).
 const PERCH_RATE := 1.8
 const PERCH_OVER := 0.07
+## That knee and foot are turned out this much (degrees): the leg opens to his side, clear of his
+## belly, the boot under the knee and the way it points, or the leg looks twisted.
+const PERCH_OUT := 52.0
 
 ## Most a foot is moved up or down, and most the hips come down, in metres.
 const MAX_LIFT := 0.5
+## The slope lifts an ankle to this far under its hip at most (model units): over it, the knee had nowhere to go.
+const UNDER_HIP := 0.09
 const MAX_HIP_DROP := 0.14
 ## A foot is down when the clip has its toes this near their height standing (model units); it is held at
 ## most HOLD_REACH from where the clip has it (metres), then dragged; off the ground, that is forgotten at
@@ -35,6 +40,8 @@ const MAX_HIP_DROP := 0.14
 const DOWN := 0.007
 const HOLD_REACH := 0.2
 const HOLD_EASE := 20.0
+## How high the toes are when nothing is left of that (model units).
+const LET_GO := 0.08
 ## The toes come forward in the clip when they go this far ahead from a frame to the next (model units).
 const FORWARD := 0.0005
 ## Approach rate of the offsets, per second, so a step onto a slope does not pop.
@@ -126,21 +133,36 @@ func _process_modification_with_delta(delta: float) -> void:
 	for i in 2:
 		var ids: Array = _bones[i]
 		var foot: Transform3D = feet[i]
+		var knee := 0.0
+		var own := (turned_from_rest(skel, ids[1]).inverse() * turned_from_rest(skel, ids[2])).get_angle()
+		var toe := skel.get_bone_global_pose(ids[3]).origin - foot.origin
 		var target: Vector3 = foot.origin + up * _lift[i] + to_skel.basis * _slip[i]
+		target.y = minf(target.y, maxf(foot.origin.y, skel.get_bone_global_pose(ids[0]).origin.y - UNDER_HIP))
 		if i == _perched_leg and _up > 0.0:
-			var ankle := to_world * target
-			var toes: Vector3 = to_world * (skel.get_bone_global_pose(ids[3]).origin - foot.origin + target)
-			var ahead := (toes - ankle) * Vector3(0.5, 0.0, 0.5)
-			var there := _perched - ahead + Vector3.UP * (ankle.y - body_y)
 			var t := smoothstep(0.0, 1.0, _up)
+			var out := (1.0 if i == 0 else -1.0) * t * PERCH_OUT
+			knee = out
+			var turned := Basis(Vector3.UP, deg_to_rad(out))
+			foot.basis = turned * foot.basis
+			var ankle := to_world * target
+			var ahead := (to_world.basis * (turned * toe)) * Vector3(0.5, 0.0, 0.5)
+			var there := _perched - ahead + Vector3.UP * (ankle.y - body_y)
 			target = to_skel * (ankle.lerp(there, t) + Vector3.UP * PERCH_OVER * sin(PI * t))
-		solve(skel, ids[0], ids[1], ids[2], target)
+		solve(skel, ids[0], ids[1], ids[2], target, knee)
 		# The foot keeps the clip's orientation in the world, tilted with the ground.
 		var world_rot := Basis(_tilt[i]) * (to_world.basis.orthonormalized() * foot.basis.orthonormalized())
 		var placed := skel.get_bone_global_pose(ids[2])
 		var scale := foot.basis.get_scale()
 		placed.basis = (to_skel.basis.orthonormalized() * world_rot).scaled_local(scale)
 		skel.set_bone_global_pose(ids[2], placed)
+		var shin := turned_from_rest(skel, ids[1])
+		var ankle := shin.inverse() * turned_from_rest(skel, ids[2])
+		var most := maxf(deg_to_rad(ANKLE_TURNS), minf(own, TAU - own))
+		var angle := Quaternion.IDENTITY.angle_to(ankle)
+		if angle > most:
+			var back := shin * Quaternion.IDENTITY.slerp(ankle, most / angle) * (shin * ankle).inverse()
+			placed.basis = Basis(back) * placed.basis
+			skel.set_bone_global_pose(ids[2], placed)
 		soles[i] = [to_world * placed.origin, to_world * skel.get_bone_global_pose(ids[3]).origin]
 
 
@@ -150,7 +172,8 @@ func _hold(i: int, toes: Vector3, to_world: Transform3D, delta: float) -> void:
 	_toes[i] = toes
 	if not holds or toes.y > _stand[i] + DOWN or forward > FORWARD:
 		_held[i] = false
-		_slip[i] *= exp(-HOLD_EASE * delta)
+		# None left once the foot is up: under his hip, it would throw the leg out sideways.
+		_slip[i] = (_slip[i] * exp(-HOLD_EASE * delta)).limit_length(HOLD_REACH * maxf(0.0, 1.0 - (toes.y - _stand[i]) / LET_GO))
 		return
 	var at := to_world * toes
 	if not _held[i]:
@@ -161,18 +184,37 @@ func _hold(i: int, toes: Vector3, to_world: Transform3D, delta: float) -> void:
 	_spot[i] = at + _slip[i]
 
 
+## The most a knee folds, and an ankle turns from the shin unless the clip has it turned more (degrees).
+const KNEE_FOLDS := 142.0
+const ANKLE_TURNS := 80.0
+
+
+## How far bone `b` is turned from its rest, in the skeleton's axes.
+static func turned_from_rest(skel: Skeleton3D, b: int) -> Quaternion:
+	return (skel.get_bone_global_pose(b).basis.orthonormalized()
+		* skel.get_bone_global_rest(b).basis.orthonormalized().inverse()).get_rotation_quaternion()
+
+
 ## Turns thigh and calf so the ankle reaches `target` (as near as the leg allows), the knee
-## staying in the plane it bends in now.
-static func solve(skel: Skeleton3D, thigh: int, calf: int, foot: int, target: Vector3) -> void:
+## a hinge: it bends about the thigh's own axis only, turned out by `out` (degrees), and forwards. Not in the
+## plane the leg is in: standing, it is so straight that its knee is a little behind.
+static func solve(skel: Skeleton3D, thigh: int, calf: int, foot: int, target: Vector3,
+		out := 0.0) -> void:
+	if out != 0.0:  # turned in the hip, with all the leg
+		var pose := skel.get_bone_global_pose(thigh)
+		pose.basis = Basis(Vector3.UP, deg_to_rad(out)) * pose.basis
+		skel.set_bone_global_pose(thigh, pose)
 	var a := skel.get_bone_global_pose(thigh).origin
 	var b := skel.get_bone_global_pose(calf).origin
 	var c := skel.get_bone_global_pose(foot).origin
 	var l1 := a.distance_to(b)
 	var l2 := b.distance_to(c)
 	var to := target - a
-	var d := clampf(to.length(), absf(l1 - l2) + 1e-4, l1 + l2 - 1e-4)
+	var folded := sqrt(l1 * l1 + l2 * l2 + 2.0 * l1 * l2 * cos(deg_to_rad(KNEE_FOLDS)))
+	var d := clampf(to.length(), folded, l1 + l2 - 1e-4)
 	var dir := to.normalized()
-	var bend := (b - a) - dir * (b - a).dot(dir)
+	var hinge := turned_from_rest(skel, thigh) * Vector3.BACK  # Z: to his right
+	var bend := hinge.cross(dir)
 	if bend.length() < 1e-5:
 		bend = (b - a).cross(Vector3.RIGHT)
 	bend = bend.normalized()
