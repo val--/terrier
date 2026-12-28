@@ -146,9 +146,13 @@ const HAT_AT := Vector3(-0.34, 0.0, -0.36)
 ## The hat with a lamp, and how long the lamp takes to light or go out, in seconds.
 const LAMP_HAT := "helmet_b"
 const LAMP_EASE := 0.3
-## The lamp's own glow: how far before the hat's middle and over it, and its width, in metres.
+## Where the lamp shines from, how far before the hat's middle and over it; its own glow, on its glass, and how wide, in
+## metres (`_place_glow`).
 const LAMP_FRONT := Vector2(0.17, 0.02)
+const GLOW_AT := Vector2(0.21, -0.005)
 const GLOW_SIZE := 0.42
+const GLOW_NEARER := 0.3
+const GLOW_HIDES := -0.45  # the cosine from where the lamp points to the view
 ## His pickaxe in his shadow: its handle and its head, in its own axes (build_dwarf.py `build_pickaxe`), and how
 ## thick; a stone or a ration he carries.
 const PICKAXE_BARS := [[Vector3(0, 0, 0.06), Vector3(0, 0, -0.27), 0.022], [Vector3(-0.1, 0, -0.255), Vector3(0.16, 0, -0.245), 0.03]]
@@ -199,6 +203,8 @@ var _lamp := 0.0
 ## A torch lights where he is (TerrierView.torch_lit): his lamp is out.
 var torch_lit := false
 var _glow: Sprite3D
+## Where his hat's lamp points, when lit.
+var lamp_way := Vector3.BACK
 ## His model and clothes; null for the placeholder.
 var _rig: DwarfRig
 var _player: AnimationPlayer
@@ -344,11 +350,33 @@ func lamp(on: bool, delta: float) -> Vector4:
 	if _lamp == 0.0:
 		return Vector4.ZERO
 	var at: Variant = _rig.piece_at("headwear")
-	var from: Vector3 = (at if at != null else position + Vector3.UP) + global_basis.z.normalized() * LAMP_FRONT.x
-	from.y += LAMP_FRONT.y
-	_glow.global_position = from
-	_glow.modulate.a = _lamp
+	var turn: Variant = _rig.piece_turn("headwear")
+	var ahead := body.global_basis.z.normalized()
+	var up := Vector3.UP
+	if turn != null:  # it turns with his head
+		ahead = turn * ahead
+		up = turn * up
+	lamp_way = ahead
+	var middle: Vector3 = at if at != null else position + Vector3.UP
+	var from := middle + ahead * LAMP_FRONT.x + up * LAMP_FRONT.y
+	_place_glow(middle + ahead * GLOW_AT.x + up * GLOW_AT.y, ahead)
 	return Vector4(from.x, from.y, from.z, _lamp)
+
+
+## The glow, a flat disc that faces the view, on the lamp at `from`, which points `ahead`. Where it was, the hat's round
+## front stood through it, in patches: it is drawn as far before the lamp as the hat reaches, unless he looks away,
+## when the hat hides it; it is dim as it goes from one to the other.
+func _place_glow(from: Vector3, ahead: Vector3) -> void:
+	var camera := get_viewport().get_camera_3d()
+	var near := Vector3.ZERO
+	var seen := 1.0
+	if camera != null:
+		var to := camera.global_basis.z if camera.projection == Camera3D.PROJECTION_ORTHOGONAL else (camera.global_position - from).normalized()
+		var facing := ahead.dot(to) - GLOW_HIDES
+		near = to * GLOW_NEARER if facing > 0.0 else Vector3.ZERO
+		seen = smoothstep(0.0, 0.25, absf(facing))
+	_glow.global_position = from + near
+	_glow.modulate.a = _lamp * seen
 
 
 ## Where his waist, head, hands and feet are, in the world, as drawn, then the ends of two bars of what he

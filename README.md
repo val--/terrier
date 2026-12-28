@@ -534,7 +534,8 @@ follows the dwarf; changing it by hand turns follow off.
 - Lamps on the hats (F9 or `--no-lamps`; a trial, on by default): in the level cut, what is dug with ground
   over it keeps only `cut_style::GLOOM` of the day's light (its walls turned away from the sun `GLOOM_LEE` more:
   they were black), and the hard hat's lamp of each dwarf awake
-  there, on the shown level, lights the floors and walls ahead of him (`main.gd` `_shine`, `DwarfView.lamp`).
+  there, on the shown level, lights the floors and walls ahead of him (`main.gd` `_shine`, `DwarfView.lamp`), where his
+  head is turned; the glow on its glass is drawn before the hat, or behind it when he looks away (`_place_glow`).
   No engine light: Mobile takes 8 per mesh, and a chunk is one mesh. The cut shader adds up to
   `cut_style::LAMPS` (40) of them itself, the level's torches after them, only on covered pixels in reach, and walks the level's blocks
   (`TerrierView.update_solid`, a texel a column) from the pixel to the lamp, so a wall stops the light.

@@ -244,6 +244,16 @@ func piece_at(slot: String) -> Variant:
 	return piece.global_transform * (_piece_middle[slot] as Vector3)
 
 
+## How the bone that holds the rigid piece in `slot` is turned from how it stands at rest, in the world; null without one.
+func piece_turn(slot: String) -> Variant:
+	var nodes: Array = _slot_nodes.get(slot, [])
+	if nodes.is_empty() or not nodes[0] is BoneAttachment3D:
+		return null
+	var bone := skeleton.find_bone(nodes[0].bone_name)
+	var to: Basis = skeleton.global_basis.orthonormalized()
+	return to * (nodes[0].transform.basis.orthonormalized() * skeleton.get_bone_global_rest(bone).basis.orthonormalized().inverse()) * to.inverse()
+
+
 func set_slot_visible(slot: String, on: bool) -> void:
 	for node in _slot_nodes.get(slot, []):
 		node.visible = on

@@ -1259,7 +1259,7 @@ func _shine(delta: float) -> void:
 			figures.append(view)
 		var at: Vector4 = view.lamp(on and not view.torch_lit, delta)
 		if at.w > 0.0:
-			var way: Vector3 = view.global_basis.z
+			var way: Vector3 = view.lamp_way
 			lit.append([Vector2(at.x - rig.position.x, at.z - rig.position.z).length_squared(), at, Vector2(way.x, way.z).normalized()])
 	var most: int = world.most_lamps()
 	if lit.size() > most:
