@@ -673,6 +673,16 @@ vec3 mass(vec2 at, float pixel, bool rock) {
 	return gain * mix(vec3(1.0), vec3(1.15, 1.5, 1.9) * (0.7 + 0.5 * own.z), near * 0.7 * pebble);
 }
 
+// The turf of a hill's top in the level cut: tufts, each its own green, in patches that run together.
+float sward(vec2 at, float pixel) {
+	float near = 1.0 - smoothstep(0.02, 0.07, pixel);
+	float gap;
+	vec2 off;
+	vec3 own = stone(at * vec2(7.0, 5.6), 905, gap, off);
+	float tuft = 0.17 * (own.z - 0.5) - 0.10 * smoothstep(0.25, 0.75, length(off));
+	return 1.0 + 0.30 * (drift(at * 0.9 + 31.0) - 0.5) + near * (tuft + 0.03 + 0.16 * (drift(at * 2.3 + 7.0) - 0.5));
+}
+
 // Which faces are a smooth wall's sides (`mesher::SMOOTH`), and which a torch's flame (`mesher::FLAME`).
 bool smoothed(float kind) {
 	return kind > 0.1 && kind < 0.4;
@@ -833,11 +843,12 @@ void fragment() {
 	vec2 px = abs(fract(world_pos.xz + 0.5) - 0.5) / max(fwidth(world_pos.xz), vec2(1e-5));
 	float line = 1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0);
 	vec3 albedo = COLOR.rgb * (turf > 0.5 ? ground_tint(world_pos.xz) : vec3(1.0));
+	vec2 width = fwidth(world_pos.xz);
+	float pixel = max(width.x, width.y);
 	if (turf > 0.5) {
-		albedo *= mix(vec3(1.0), hollow, smoothstep(hollow_reach.x, hollow_reach.y, middle - level));
+		albedo *= sward(world_pos.xz, pixel) * mix(vec3(1.0), hollow, smoothstep(hollow_reach.x, hollow_reach.y, middle - level));
 	} else if (cap > 0.0) {
-		vec2 width = fwidth(world_pos.xz);
-		albedo *= mass(world_pos.xz, max(width.x, width.y), COLOR.b > COLOR.r);
+		albedo *= mass(world_pos.xz, pixel, COLOR.b > COLOR.r);
 	}
 	ALBEDO = albedo * (1.0 - line * (cap > 0.0 ? tile_lines(cap, world_pos.xz) : 0.0));
 	ROUGHNESS = 0.95;
@@ -2055,6 +2066,7 @@ impl TerrierView {
             let caps = (data.colors.iter().step_by(4))
                 .filter(|c| c[3] > 0.5)
                 .count() as i64;
+            data.append(mesher::build_turf_fringe(world, level, area));
             data.append(mesher::build_ramp_walls(world, level, area));
             data.append(mesher::build_ladder_exits(world, level, area));
             data.append(mesher::build_open_above(world, level, area, open));

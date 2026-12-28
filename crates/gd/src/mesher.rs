@@ -1543,6 +1543,99 @@ fn add_turf_edge(mesh: &mut MeshData, layer: &Layer, p: Pos, y: f32) {
     }
 }
 
+/// How far a hill's turf grows over the mass beside it in the level cut (`build_turf_fringe`): the border, the
+/// least and the most, the blades' reach past it, and its shade's. Wide, as the hill's outline is seen from afar.
+const FRINGE_TURF: [f32; 2] = [0.04, 0.46];
+const FRINGE_BLADE: [f32; 2] = [0.02, 0.14];
+const FRINGE_SHADE: f32 = 0.05;
+/// How far it lies above the caps, and its shade: under the contour and the outline of `build_open_above`.
+const FRINGE_LIFT: [f32; 2] = [0.0012, 0.0006];
+
+/// The turf of the hills' tops over the edge of the mass beside them, on the caps of `level` (`build_caps`): in
+/// blades, as over the bare ground (`add_overgrown_edges`), or a hill was a flight of steps cut in the rock.
+pub fn build_turf_fringe(world: &World, level: i32, area: Area) -> MeshData {
+    let mut mesh = MeshData::default();
+    if level < 0 || level >= world.size().y {
+        return mesh;
+    }
+    // A cap of the mass with a hill's top beside it.
+    let grown = |p: Pos, d: Dir| {
+        let (dx, dz) = d.delta();
+        let beside = p.offset(dx, 0, dz);
+        world.in_bounds(p)
+            && world.in_bounds(beside)
+            && world.is_full(p)
+            && !is_turf(world, p)
+            && is_turf(world, beside)
+    };
+    let y = level as f32 + CUT_HEIGHT;
+    let between = |[lo, hi]: [f32; 2], share: f32| lo + (hi - lo) * share;
+    for (x, z) in area.columns() {
+        let p = Pos::new(x, level, z);
+        for (side, d) in Dir::ALL.into_iter().enumerate() {
+            if !grown(p, d) {
+                continue;
+            }
+            let (dx, dz) = d.delta();
+            let (ax, az) = (dz.abs(), dx.abs()); // along the edge
+            let goes_on = [-1, 1].map(|way| {
+                let next = p.offset(way * ax, 0, way * az);
+                world.in_bounds(next) && (is_turf(world, next) || grown(next, d))
+            });
+            let share = |i: i32, salt: u32| {
+                let at = EDGE_BLADES * (x * ax + z * az) + i;
+                let line = x * dx.abs() + z * dz.abs() + (dx + dz).max(0);
+                rough_share([at, level, line, 21 + side as i32], salt)
+            };
+            let thins = |t: f32| {
+                let end = |on: bool, far: f32| if on { 1.0 } else { (far / EDGE_END).min(1.0) };
+                end(goes_on[0], t) * end(goes_on[1], 1.0 - t)
+            };
+            let on_cap = |t: f32, reach: f32| {
+                let across = |way: i32| if way > 0 { 1.0 - reach } else { reach };
+                if dx != 0 {
+                    [across(dx), t]
+                } else {
+                    [t, across(dz)]
+                }
+            };
+            let ground = cap_color(world.get(p)).map(|c| c * EDGE_DARK);
+            for (color, alpha, wider, lift) in [
+                (ground, 1.0, FRINGE_SHADE, FRINGE_LIFT[1]),
+                (CAP_TURF, TURF_ALPHA, 0.0, FRINGE_LIFT[0]),
+            ] {
+                for i in 0..EDGE_BLADES {
+                    let along = |i: f32| i / EDGE_BLADES as f32;
+                    let root = |i: i32| {
+                        let t = along(i as f32);
+                        let (node, past) = (i / EDGE_WAVE, i % EDGE_WAVE);
+                        let ease = past as f32 / EDGE_WAVE as f32;
+                        let at = |node: i32| share(node * EDGE_WAVE, 1);
+                        let wave = at(node) + (at(node + 1) - at(node)) * ease;
+                        (t, (between(FRINGE_TURF, wave) + wider) * thins(t))
+                    };
+                    let (from, to) = (root(i), root(i + 1));
+                    let t = along(i as f32 + 0.25 + 0.5 * share(i, 2));
+                    let tip = from.1.max(to.1) + between(FRINGE_BLADE, share(i, 3)) * thins(t);
+                    let corners = [(from.0, 0.0), (to.0, 0.0), to, (t, tip), from].map(|(t, r)| {
+                        let [cx, cz] = on_cap(t, r);
+                        [x as f32 + cx, y + lift, z as f32 + cz]
+                    });
+                    let [r, g, b] = color;
+                    push_polygon(
+                        &mut mesh,
+                        &corners,
+                        [0.0, 1.0, 0.0],
+                        &[[r, g, b, alpha]; 5],
+                        level,
+                    );
+                }
+            }
+        }
+    }
+    mesh
+}
+
 /// Whether the cube `p` is grass with nothing over it: its top is the turf of a hill.
 pub fn is_turf(world: &World, p: Pos) -> bool {
     world.is_full(p) && world.get(p) == BlockKind::Grass && !world.get(p.up()).is_solid()
@@ -3229,6 +3322,31 @@ mod tests {
             "the cube's side beside the ramp's high part"
         );
         assert!(!at(3.42, 3.5) && !at(3.42, 4.5), "the ramps are not cut");
+    }
+
+    /// A hill's turf grows over the mass beside it, within its cell, and over nothing else.
+    #[test]
+    fn a_hill_s_turf_grows_over_the_mass_beside_it() {
+        let mut w = world_with(&[]);
+        for x in 3..8 {
+            for z in 3..8 {
+                w.set(Pos::new(x, 1, z), BlockKind::Rock);
+                w.set(Pos::new(x, 2, z), BlockKind::Rock);
+            }
+        }
+        let fringe = |w: &World| build_turf_fringe(w, 1, Area::whole(w.size()));
+        assert!(fringe(&w).positions.is_empty(), "no turf");
+        w.set(Pos::new(3, 1, 5), BlockKind::Grass);
+        w.set(Pos::new(3, 2, 5), BlockKind::Air);
+        let m = fringe(&w);
+        // On the three rock caps round it, not on the open side.
+        assert_eq!(m.positions.len() as i32, 3 * 2 * 5 * EDGE_BLADES);
+        for &[x, y, z] in &m.positions {
+            assert!(x >= 3.0 && y > 1.0 + CUT_HEIGHT && y < 1.0 + CUT_HEIGHT + RIM_LIFT);
+            let past = (x - 4.0).max(5.0 - z).max(z - 6.0);
+            assert!((0.0..0.7).contains(&past), "({x}, {z})");
+        }
+        assert_eq!(m.positions, fringe(&w).positions, "always the same");
     }
 
     /// A hill's top has the contour along what is dug in it, not along the meadow round it.
