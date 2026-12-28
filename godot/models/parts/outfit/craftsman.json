@@ -42,6 +42,13 @@
       "default": "#3a2a22"
     },
     {
+      "id": "laces",
+      "label": "Laces",
+      "material": "laces",
+      "palette": "cloth",
+      "default": "#c9a878"
+    },
+    {
       "id": "shirt",
       "label": "Shirt",
       "material": "shirt",

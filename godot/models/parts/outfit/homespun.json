@@ -29,13 +29,6 @@
       "default": "#4b5058"
     },
     {
-      "id": "sole",
-      "label": "Soles",
-      "material": "sole",
-      "palette": "leather",
-      "default": "#3a2a22"
-    },
-    {
       "id": "leather",
       "label": "Leather",
       "material": "leather",
@@ -43,11 +36,25 @@
       "default": "#553623"
     },
     {
+      "id": "sole",
+      "label": "Soles",
+      "material": "sole",
+      "palette": "leather",
+      "default": "#3a2a22"
+    },
+    {
       "id": "cuff",
       "label": "Cuffs",
       "material": "cuff",
       "palette": "leather",
       "default": "#a8744a"
+    },
+    {
+      "id": "buckle",
+      "label": "Buckle",
+      "material": "buckle",
+      "palette": "metal",
+      "default": "#c9a55a"
     },
     {
       "id": "knit",

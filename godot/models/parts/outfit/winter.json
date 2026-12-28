@@ -30,18 +30,18 @@
       "default": "#4b5058"
     },
     {
-      "id": "sole",
-      "label": "Soles",
-      "material": "sole",
-      "palette": "leather",
-      "default": "#3a2a22"
-    },
-    {
       "id": "leather",
       "label": "Leather",
       "material": "leather",
       "palette": "leather",
       "default": "#553623"
+    },
+    {
+      "id": "sole",
+      "label": "Soles",
+      "material": "sole",
+      "palette": "leather",
+      "default": "#3a2a22"
     },
     {
       "id": "cuff",
@@ -51,11 +51,11 @@
       "default": "#a8744a"
     },
     {
-      "id": "coat",
-      "label": "Coat",
-      "material": "coat",
-      "palette": "cloth",
-      "default": "#4a6fa8"
+      "id": "buckle",
+      "label": "Buckle",
+      "material": "buckle",
+      "palette": "metal",
+      "default": "#c9a55a"
     },
     {
       "id": "fur",
@@ -65,18 +65,18 @@
       "default": "#e9e4da"
     },
     {
+      "id": "coat",
+      "label": "Coat",
+      "material": "coat",
+      "palette": "cloth",
+      "default": "#4a6fa8"
+    },
+    {
       "id": "belt",
       "label": "Belt",
       "material": "belt",
       "palette": "leather",
       "default": "#3a2a22"
-    },
-    {
-      "id": "buckle",
-      "label": "Buckle",
-      "material": "buckle",
-      "palette": "metal",
-      "default": "#c9a55a"
     }
   ]
 }
