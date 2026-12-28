@@ -11,7 +11,9 @@ extends SkeletonModifier3D
 ## On his way (`holds`), a foot that is down stays where it came down, whatever the body does over it: the
 ## clips keep it still only straight ahead at an even speed, and he skated as he set off, turned a
 ## corner or changed gait. His toes are held, the heel is free to roll off; as soon as the clip brings them
-## forward he lets go, or the leg would trail behind him.
+## forward he lets go, or the leg would trail behind him. Held too far from the clip's place (he runs round a
+## corner), it takes a quick step there instead of being dragged; and whatever foot goes over the ground is lifted
+## clear of it (`steps`): the clips skim it, and their blends, as he sets off or stops, slid along it.
 
 ## Ground height at a world point: `func(x: float, z: float, near: float) -> float`, the
 ## highest walking surface at (x, z) not far above `near` (TerrierSim.ground_height).
@@ -35,7 +37,7 @@ const MAX_LIFT := 0.5
 const UNDER_HIP := 0.09
 const MAX_HIP_DROP := 0.14
 ## A foot is down when the clip has its toes this near their height standing (model units); it is held at
-## most HOLD_REACH from where the clip has it (metres), then dragged; off the ground, that is forgotten at
+## most HOLD_REACH from where the clip has it (metres), then steps there, down again STEPPED from it; off the ground, that is forgotten at
 ## HOLD_EASE per second.
 const DOWN := 0.007
 const HOLD_REACH := 0.2
@@ -44,7 +46,15 @@ const HOLD_EASE := 20.0
 const LET_GO := 0.08
 ## The toes come forward in the clip when they go this far ahead from a frame to the next (model units).
 const FORWARD := 0.0005
-## Approach rate of the offsets, per second, so a step onto a slope does not pop.
+const STEPPED := 0.03
+## A foot going over the ground at these speeds (metres a second: from none of it to all) is at least CLEAR over its height
+## standing (metres), up at CLEAR_UP and down at CLEAR_DOWN (metres a second).
+const GOES := Vector2(0.25, 0.9)
+const CLEAR := 0.04
+const CLEAR_UP := 1.8
+const CLEAR_DOWN := 0.6
+## Approach rate, per second, of the ground's height under a foot, so a step onto a slope does not pop. Its height in the
+## world, not over the body's: that goes down with him, and a foot down on a slope sank into it, late by 0.2 m.
 const RATE := 18.0
 
 const LEGS := [["L_Thigh", "L_Calf", "L_Foot", "L_ToeBase"], ["R_Thigh", "R_Calf", "R_Foot", "R_ToeBase"]]
@@ -53,6 +63,8 @@ var _bones := []  # per leg: [thigh, calf, foot, toe] indices
 var _hip := -1
 ## Whether he is on his way through the world (dwarf_view.gd; not in the wardrobe, where he walks on the spot).
 var holds := false
+## Whether he is on his feet: they are lifted to go from place to place.
+var steps := false
 ## Where his feet are in the world, left and right: ankle and toes, as last placed.
 var soles := [[], []]
 var _stand := [0.0, 0.0]  # his toes' height standing
@@ -61,7 +73,11 @@ var _ahead := [Vector3.ZERO, Vector3.ZERO]  # the way his feet point, standing
 var _toes := [Vector3.ZERO, Vector3.ZERO]  # his toes in the clip, last frame
 var _spot := [Vector3.ZERO, Vector3.ZERO]  # where a held foot's toes are, in the world
 var _slip := [Vector3.ZERO, Vector3.ZERO]  # how far from the clip's place that is
-var _lift := [0.0, 0.0]
+var _stepping := [false, false]  # on its way back to the clip's place
+var _was := [Vector3.INF, Vector3.INF]  # where his toes were last frame, in the world
+var _clear := [0.0, 0.0]  # how far that lifts each foot
+var _floor := [INF, INF]  # the ground's height under each foot, eased
+var _lift := [0.0, 0.0]  # that over the body's ground
 var _drop := 0.0
 var _up := 0.0  # how far his foot is on its way to `_perched`, 0 to 1
 var _perched := Vector3.ZERO
@@ -111,8 +127,11 @@ func _process_modification_with_delta(delta: float) -> void:
 		var n := Vector3(-clampf(gx, -1.0, 1.0), 1.0, -clampf(gz, -1.0, 1.0)).normalized()
 		tilt[i] = Quaternion(Vector3.UP, n)
 	for i in 2:
-		_lift[i] = lerpf(_lift[i], want[i], k)
+		var under: float = body_y + want[i]
+		_floor[i] = lerpf(_floor[i], under, k) if absf(_floor[i] - under) < MAX_LIFT else under
+		_lift[i] = clampf(_floor[i] - body_y, -MAX_LIFT, MAX_LIFT)
 		_tilt[i] = _tilt[i].slerp(tilt[i], k)
+		_clear_ground(i, _lift[i] - want[i], to_world, delta)
 	_drop = lerpf(_drop, clampf(minf(minf(want[0], want[1]), 0.0), -MAX_HIP_DROP, 0.0), k)
 
 	if perch.is_finite() and (_up == 0.0 or perch_leg == _perched_leg):
@@ -136,7 +155,7 @@ func _process_modification_with_delta(delta: float) -> void:
 		var knee := 0.0
 		var own := (turned_from_rest(skel, ids[1]).inverse() * turned_from_rest(skel, ids[2])).get_angle()
 		var toe := skel.get_bone_global_pose(ids[3]).origin - foot.origin
-		var target: Vector3 = foot.origin + up * _lift[i] + to_skel.basis * _slip[i]
+		var target: Vector3 = foot.origin + up * (_lift[i] + _clear[i]) + to_skel.basis * _slip[i]
 		target.y = minf(target.y, maxf(foot.origin.y, skel.get_bone_global_pose(ids[0]).origin.y - UNDER_HIP))
 		if i == _perched_leg and _up > 0.0:
 			var t := smoothstep(0.0, 1.0, _up)
@@ -170,7 +189,8 @@ func _process_modification_with_delta(delta: float) -> void:
 func _hold(i: int, toes: Vector3, to_world: Transform3D, delta: float) -> void:
 	var forward: float = (toes - _toes[i]).dot(_ahead[i])
 	_toes[i] = toes
-	if not holds or toes.y > _stand[i] + DOWN or forward > FORWARD:
+	_stepping[i] = _stepping[i] and _slip[i].length() > STEPPED
+	if _stepping[i] or not holds or toes.y > _stand[i] + DOWN or forward > FORWARD:
 		_held[i] = false
 		# None left once the foot is up: under his hip, it would throw the leg out sideways.
 		_slip[i] = (_slip[i] * exp(-HOLD_EASE * delta)).limit_length(HOLD_REACH * maxf(0.0, 1.0 - (toes.y - _stand[i]) / LET_GO))
@@ -182,6 +202,23 @@ func _hold(i: int, toes: Vector3, to_world: Transform3D, delta: float) -> void:
 	var off: Vector3 = _spot[i] - at
 	_slip[i] = Vector3(off.x, 0.0, off.z).limit_length(HOLD_REACH)
 	_spot[i] = at + _slip[i]
+	if Vector2(off.x, off.z).length() >= HOLD_REACH:
+		_stepping[i] = true
+		_held[i] = false
+
+
+## Lifts foot `i` while it goes over the ground, which it is `over` already (its offset lags on a slope; metres).
+func _clear_ground(i: int, over: float, to_world: Transform3D, delta: float) -> void:
+	var at: Vector3 = to_world * (_toes[i] as Vector3) + _slip[i]
+	var went := Vector2(at.x - _was[i].x, at.z - _was[i].z).length() if _was[i].is_finite() else 0.0
+	_was[i] = at
+	if delta <= 0.0:
+		return
+	var want := 0.0
+	if steps:
+		var up: float = (_toes[i].y - _stand[i]) * to_world.basis.get_scale().y
+		want = maxf(0.0, CLEAR * smoothstep(GOES.x, GOES.y, went / delta) - maxf(up, 0.0) - over)
+	_clear[i] = move_toward(_clear[i], want, (CLEAR_UP if want > _clear[i] else CLEAR_DOWN) * delta)
 
 
 ## The most a knee folds, and an ankle turns from the shin unless the clip has it turned more (degrees).

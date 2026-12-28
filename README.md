@@ -1447,7 +1447,9 @@ backwards; stepping on and off, the walk clip, blended. The ground ring lies on 
 ladder it is gone a third of the way on.
 
 On his way, a foot that is down stays where it came down (`foot_placement.gd` `holds`, let go as soon as the clip brings it forward; up to 0.2 m from
-the clip's place): as he set off, turned a corner or changed gait his feet skated at up to his own speed.
+the clip's place, then it steps there): as he set off, turned a corner or changed gait his feet skated at up to his own speed.
+And a foot that goes over the ground is lifted at least 0.04 m clear of it (`CLEAR`): the clips skim it. Down a ramp the foot
+behind still sinks into the slope, his legs being too short for its 45 degrees.
 The gaits pass from one to the other in step (`dwarf_view.gd` `STRIDES`).
 
 Every clip is made on flat ground. `godot/foot_placement.gd`, a `SkeletonModifier3D` on the

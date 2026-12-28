@@ -685,6 +685,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_feet.body_y = global_position.y
 		var on := 0.0 if climbing or kind in LADDERS or _down > 0.0 else 1.0
 		_feet.holds = activity in STRIDES
+		_feet.steps = _feet.holds or activity in ["idle", "stepping", "digging"]
 		var up := _stone.is_finite() and activity == "idle"
 		_feet.perch = _stone if up else Vector3.INF
 		var turned := _against != Vector3i.ZERO and absf(angle_difference(body.global_rotation.y, atan2(-_against.x, -_against.z))) < LEAN_TURNED
