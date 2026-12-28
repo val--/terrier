@@ -44,6 +44,8 @@ pub const CUT_HEIGHT: f32 = 0.999;
 const LADDER_WHOLE: f32 = 2.0;
 /// The alpha of the chunks' grass, by which the cut shader knows it (`cut_style::MEADOW`).
 pub const GRASS_ALPHA: f32 = 0.5;
+/// The alpha of a raw floor under a roof, by which the shaders grow no moss on it (`mountain`).
+pub const SHELTERED_ALPHA: f32 = 0.9;
 
 /// How the level cut draws a tree.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -486,7 +488,12 @@ fn add_rough_floor(mesh: &mut MeshData, world: &World, p: Pos, u: [i32; 3], v: [
                 let own = 0.93 + 0.12 * rough_share(key, 5 + half as u32);
                 let colors = three.map(|k| {
                     let light = jitter(p) * own * ao_light(corners[k].1, AO_STRENGTH);
-                    [color[0] * light, color[1] * light, color[2] * light, 1.0]
+                    [
+                        color[0] * light,
+                        color[1] * light,
+                        color[2] * light,
+                        SHELTERED_ALPHA,
+                    ]
                 });
                 push_polygon(mesh, &at, facing(at, up), &colors, p.y);
             }

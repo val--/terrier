@@ -106,7 +106,7 @@ void fragment() {
 	}
 	if (!turf && UV.y < 1.5) {  // no grass, no ladder
 		vec3 normal = normalize(face);
-		albedo *= COLOR.b > COLOR.r && !smoothed(UV.y) ? mountain(world_pos, normal) : vec3(clouds(world_pos.xz));
+		albedo *= COLOR.b > COLOR.r && !smoothed(UV.y) ? mountain(world_pos, normal, COLOR.a) : vec3(clouds(world_pos.xz));
 		albedo *= smoothed(UV.y) ? dressed(world_pos, width, COLOR.b > COLOR.r, normal)
 				: matter(world_pos, width, COLOR.b > COLOR.r, normal);
 		float turned = smoothstep(0.1, -0.25, dot(face, to_sun));
@@ -402,7 +402,7 @@ void fragment() {
 		covered = world_pos.y < roof.r - 0.01;
 	}
 	if (open && !turf && UV.y < 1.5) {
-		albedo *= COLOR.b > COLOR.r && !smoothed(UV.y) ? mountain(vec3(world_pos.x, tall, world_pos.z), normalize(face)) : vec3(clouds(world_pos.xz));
+		albedo *= COLOR.b > COLOR.r && !smoothed(UV.y) ? mountain(vec3(world_pos.x, tall, world_pos.z), normalize(face), COLOR.a) : vec3(clouds(world_pos.xz));
 	}
 	if (outer(world_pos, face)) {  // it fades into the mist, not into the dark
 		depth = 0.0;
@@ -494,13 +494,15 @@ vec3 ground_tint(vec2 at) {
 }
 
 // The mountain's rock under the sky, or it was one grey: its hue drifts in broad patches, its beds are a
-// little lighter or darker, moss grows here and there on its flats, and the clouds pass over it.
-vec3 mountain(vec3 at, vec3 way) {
+// little lighter or darker, moss grows here and there on its flats, but on
+// none dug under it (`mesher::SHELTERED_ALPHA`), and the clouds pass over it.
+vec3 mountain(vec3 at, vec3 way, float alpha) {
 	float warm = 0.6 * drift(at.xz / 9.0 + 3.0) + 0.4 * drift(at.xz / 3.7 + 17.0);
 	vec3 gain = mix(vec3(0.90, 0.96, 1.04), vec3(1.07, 1.0, 0.89), smoothstep(0.3, 0.7, warm));
 	float bed = at.y * 0.45 + 1.6 * drift(at.xz / 8.0 + 50.0);
 	gain *= 0.93 + 0.12 * smoothstep(0.3, 0.7, abs(fract(bed) - 0.5) * 2.0);
 	float moss = smoothstep(0.54, 0.64, 0.55 * drift(at.xz / 4.3 + 71.0) + 0.3 * drift(at.xz * 0.9 + 5.0) + 0.15 * drift(at.xz * 4.0));
+	moss *= step(0.95, alpha);
 	float flat_ = smoothstep(0.6, 0.8, way.y);
 	gain *= 1.0 - 0.13 * flat_;  // the sun whitened them
 	return gain * mix(vec3(1.0), vec3(0.52, 0.74, 0.30), 0.8 * moss * flat_) * clouds(at.xz);

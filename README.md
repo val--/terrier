@@ -527,7 +527,7 @@ follows the dwarf; changing it by hand turns follow off.
   About 0.1 ms of GPU time at most on an RTX 4070 at 1280 x 720. Shots: `--matter-only` (`shots/matter.gd`, `84*.png`,
   without it then with it, in no other run).
 - Under the open sky (`view3d.rs` `SHARED`, in both ground shaders): the mountain's rock drifts in hue, its beds in
-  brightness, and moss grows here and there on its flats (`mountain`); faint shadows of clouds cross the country with
+  brightness, and moss grows here and there on its flats (`mountain`), but on no raw floor under a roof (`mesher::SHELTERED_ALPHA`); faint shadows of clouds cross the country with
   the wind (`clouds`, `CLOUD`: well under a level's step, so they are not read as a hollow; still while paused or
   with `--no-wind`, where they lie); the turf over the side of a grass block hangs in blades of uneven length over
   its earth (`bare`, on the faces the mesher marks `FRINGE`), a plain edge from afar. Where turf meets bare ground at
