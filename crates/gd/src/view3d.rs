@@ -333,7 +333,10 @@ varying float shown;
 varying float tall;
 
 void vertex() {
-	if (UV.x > level + 0.5) {
+	// The uneven floor over a block of the shown level (`mesher::SHELTERED_ALPHA`) lies under its cap, a hair in
+	// places: it showed through as white scratches.
+	bool capped = COLOR.a > 0.85 && COLOR.a < 0.95 && UV.x > level - 0.5;
+	if (UV.x > level + 0.5 || capped) {
 		VERTEX = vec3(0.0);
 	}
 	bool tuft = UV.y > 2.5;

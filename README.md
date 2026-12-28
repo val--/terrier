@@ -2394,7 +2394,7 @@ Not in the sim yet. The two parts have different owners:
   blocks, dwarves stand on it meanwhile (`Sim::leaving_blocks`), or a room ordered whole would leave no spot to
   work from. A block can be the wall of a level and the floor of the next: its sides and its top are smooth each
   for itself (`Finish`).
-  In 3D a raw floor under a roof is uneven (`mesher::add_rough_floor`): lower facets, nearer in shade, that sink
+  In 3D a raw floor under a roof is uneven (`mesher::add_rough_floor`; not drawn over a block of the shown level, whose cap it pierced): lower facets, nearer in shade, that sink
   under the floor's plane by up to `ROUGH_FLOOR`, never over it, so feet, marks and what lies there stay whole. A
   smooth one is paved by the shader (`paved`): slabs on rock, square tiles of baked clay on earth (boards read as wood).
   In 3D a raw wall under a roof is sculpted as it was hacked (`mesher::add_rough`: `ROUGH_CELLS` by
