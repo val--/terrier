@@ -169,6 +169,8 @@ uniform vec3 lamp_color = vec3(1.0);
 uniform float lamp_reach = 1.0;
 uniform float lamp_behind = 1.0;
 uniform vec3 gloom = vec3(1.0);
+uniform float gloom_lee = 1.0;
+uniform vec3 to_sun = vec3(0.0, 1.0, 0.0);
 uniform sampler2D solid : filter_nearest, hint_default_black;
 
 // Whether no block of the shown level stands between two points of it (x, z), cell after cell.
@@ -384,7 +386,7 @@ void fragment() {
 	}
 	if (covered) {
 		EMISSION *= keep;
-		albedo *= gloom;
+		albedo *= gloom * mix(1.0, gloom_lee, smoothstep(0.1, -0.25, dot(face, to_sun)));
 		keep *= gloom.g;
 	}
 	float gone = misty(world_pos, face, clamp(level, 1.0, 5.0));
@@ -1119,6 +1121,13 @@ impl TerrierView {
         let gloom = if on { cut_style::GLOOM } else { [1.0; 3] };
         self.cut_material
             .set_shader_parameter("gloom", &Vector3::from_array(gloom).to_variant());
+        let lee = if on { cut_style::GLOOM_LEE } else { 1.0 };
+        self.cut_material
+            .set_shader_parameter("gloom_lee", &lee.to_variant());
+        self.cut_material.set_shader_parameter(
+            "to_sun",
+            &Vector3::from_array(meadow_style::TO_SUN).to_variant(),
+        );
         if !on {
             self.set_lamps(
                 PackedVector4Array::new(),

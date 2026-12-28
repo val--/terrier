@@ -20,9 +20,8 @@ Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
   `camera_rig.gd` and `map_camera.gd`, `props.gd` the trees, boulders and items' shapes, `dwarf_view.gd` the 3D
   dwarf, `dwarf_looks.gd`, `wardrobe.gd`, `portrait.gd` and `gestures.gd` his looks and his gestures, `dig_feel.gd` the dig effects, `debug_shots.gd` scripted screenshots, one script per scenario
   in `shots/` with shared helpers in `shots/kit.gd`), `environment.tres` and `sun.tscn` (the
-  lighting, shared with the character creator; the ambient light is 60 % sky and 40 % a warm grey:
-  shaded walls keep some of the sky's blue while skin in shade stays warm, the most sky the
-  creator's face-under-the-hat check allows), the dwarves' base, pieces and catalogue in `models/`
+  lighting, shared with the character creator; the ambient light is 30 % sky and 70 % a warm grey:
+  with more sky, shadows on rock were navy blue, white flowers in shade blue and dirt walls in shade black), the dwarves' base, pieces and catalogue in `models/`
   (see "Dwarf looks"), and `fonts/DejaVuSansMono.ttf`, the 2D map's
   font (Bitstream Vera licence, in `fonts/LICENSE.txt`).
 - `tools/blender/`: the Blender scripts that build the dwarf, tree, rock and log models from Tripo's downloads, and the food crates.
@@ -533,7 +532,8 @@ follows the dwarf; changing it by hand turns follow off.
   with `--no-wind`, where they lie); the turf over the side of a grass block hangs in blades of uneven length over
   its earth (`bare`, on the faces the mesher marks `FRINGE`), a plain edge from afar.
 - Lamps on the hats (F9 or `--no-lamps`; a trial, on by default): in the level cut, what is dug with ground
-  over it keeps only `cut_style::GLOOM` of the day's light, and the hard hat's lamp of each dwarf awake
+  over it keeps only `cut_style::GLOOM` of the day's light (its walls turned away from the sun `GLOOM_LEE` more:
+  they were black), and the hard hat's lamp of each dwarf awake
   there, on the shown level, lights the floors and walls ahead of him (`main.gd` `_shine`, `DwarfView.lamp`).
   No engine light: Mobile takes 8 per mesh, and a chunk is one mesh. The cut shader adds up to
   `cut_style::LAMPS` (40) of them itself, the level's torches after them, only on covered pixels in reach, and walks the level's blocks

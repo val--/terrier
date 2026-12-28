@@ -117,8 +117,11 @@ pub fn open_factor(depth: f32) -> [f32; 3] {
 }
 
 /// What is dug with ground over it, when the hats' lamps shine (`TerrierView::set_lamplight`): the light
-/// it keeps of the day's (linear, per channel), a little cool.
-pub const GLOOM: [f32; 3] = [0.27, 0.29, 0.33];
+/// it keeps of the day's (linear, per channel), hardly cool.
+pub const GLOOM: [f32; 3] = [0.285, 0.29, 0.305];
+/// The gain there on the sides turned away from the sun, which does not shine under ground: without it, the
+/// earth walls out of the lamps' light were black.
+pub const GLOOM_LEE: f32 = 4.0;
 /// A hat's lamp: its light on what it shines on (linear, per channel), how far it reaches (blocks),
 /// and the share of it that falls behind him.
 pub const LAMP: [f32; 3] = [1.75, 1.12, 0.52];

@@ -20,7 +20,7 @@ pub const TINT_PATCHES: [f32; 2] = [11.0, 4.0];
 
 /// The gain (linear) of rock and earth on the sides turned away from the sun, where only the blue sky lights
 /// them: without it, half the turns of the camera showed cliffs in navy blue.
-pub const LEE: [f32; 3] = [1.85, 1.55, 1.18];
+pub const LEE: [f32; 3] = [1.6, 1.48, 1.28];
 /// The way to the sun (`godot/sun.tscn`'s rotation).
 pub const TO_SUN: [f32; 3] = [-0.353, 0.788, 0.504];
 
