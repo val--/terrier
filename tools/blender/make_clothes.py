@@ -379,10 +379,15 @@ def belt(body):
     return join("belt", [band(body, 0.318, 0.350, BELT_OUT, "belt", "belt"), buckle(body, 0.334, 0.024)])
 
 
+# How far round the belt from its buckle a hip's pouch hangs, in degrees: farther forward, the thighs came through it as he
+# sat.
+POUCH_AT = 106
+
+
 def tool_belt(body):
     """A belt with a pouch on each hip and a third behind."""
     parts = [belt(body)]
-    for deg, size in ((62, (0.040, 0.066, 0.070)), (-62, (0.040, 0.066, 0.070)), (160, (0.036, 0.080, 0.058))):
+    for deg, size in ((POUCH_AT, (0.040, 0.066, 0.070)), (-POUCH_AT, (0.040, 0.066, 0.070)), (160, (0.036, 0.080, 0.058))):
         a = math.radians(deg)
         far = girth(body, 0.32)[round(deg / 10) % 36]
         d = Vector((math.cos(a), math.sin(a), 0))
