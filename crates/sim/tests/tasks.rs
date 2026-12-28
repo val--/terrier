@@ -744,24 +744,25 @@ fn assignment_outcomes_match_the_recorded_ones() {
 /// come out) and on (the game's setting, recorded when two paces came; nobody is tired in 500
 /// ticks). Re-recorded, as the values above, for blocks dug from their own level, then for climbs as
 /// a last resort (`CLIMB_PENALTY`), then for chats always face to face and free time off food, then
-/// for walks round the crates of the starting food (`FOOD_PENALTY`).
+/// for walks round the crates of the starting food (`FOOD_PENALTY`), then for that food laid out in rows with
+/// aisles, and strolls that keep off it.
 #[test]
 fn with_needs_on_outcomes_match_the_recorded_ones() {
     let one_pace: [u64; 6] = [
-        0x0fc6_02c2_be83_924e,
-        0x85aa_e632_1050_7578,
-        0x74b5_66ce_467c_40fa,
-        0x2a8b_5965_bc30_9330,
-        0x4a8c_274e_02c1_5da1,
-        0xb57a_1158_1fe5_f3a4,
+        0xba4e_6edf_fc99_07f2,
+        0x66b4_d6c9_548f_a225,
+        0xa205_60d0_6c06_d1b7,
+        0x21e8_67bf_c01b_5fff,
+        0x6926_f768_dd35_e00d,
+        0xf0ef_64c5_8cca_1581,
     ];
     let two_paces: [u64; 6] = [
-        0x0221_0bd3_7c29_f8fc,
-        0x9d54_6bfc_166e_7dab,
-        0xdae9_d006_1cd5_41a7,
-        0x3d61_0436_db58_6c6c,
-        0xafff_4b50_81fe_0c7d,
-        0xceea_e006_8644_de61,
+        0x6991_c0a6_a118_0838,
+        0xce7f_dbea_9378_158d,
+        0x20a7_53e2_aad9_e9e6,
+        0xa32f_4abc_734b_cd32,
+        0xaa6c_9f77_6c9b_c72a,
+        0x38e8_c1a7_bbcc_44a1,
     ];
     for (fast, recorded) in [(false, one_pace), (true, two_paces)] {
         let mut got = Vec::new();

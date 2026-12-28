@@ -603,7 +603,8 @@ fn fnv(bytes: &[u8]) -> u64 {
 }
 
 /// A game with caverns, played a little: its save is the text the game wrote before caverns
-/// were a setting (its hash, recorded at 41c6ef4, the commit before), and it loads as it was, its
+/// were a setting (its hash, recorded at 41c6ef4, the commit before, and again when the starting food came in rows:
+/// only where it lies changed), and it loads as it was, its
 /// caverns still unknown.
 #[test]
 fn a_save_from_before_caverns_were_a_setting_loads_as_it_was() {
@@ -631,7 +632,7 @@ fn a_save_from_before_caverns_were_a_setting_loads_as_it_was() {
 /// `a_save_from_before_caverns_were_a_setting_loads_as_it_was`'s save: as 41c6ef4 wrote it, but for
 /// chats always face to face since (with that switched off, 41c6ef4's own came out), and its format
 /// number, 11.
-const SAVE_AT_41C6EF4: u64 = 0x421b_d235_8370_882f;
+const SAVE_AT_41C6EF4: u64 = 0x5b12_a6d4_f5c0_8d8a;
 
 /// A game without caverns saves the whole world known and loads so, and plays on the same.
 #[test]

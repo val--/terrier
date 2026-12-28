@@ -394,7 +394,8 @@ impl Sim {
 
     /// A walk to a random cell near dwarf `i` that stays near the group: within `GROUP_RADIUS`
     /// of the nearest other dwarf (of the colony's start when he is the only one), or closer
-    /// to him than now. He climbs a whole block for it only when he can go nowhere without.
+    /// to him than now. He climbs a whole block for it only when he can go nowhere without, and walks
+    /// through food only then too: a walk is short, and the way round a crate to the cell behind it too long.
     fn wander_path(&mut self, i: usize) -> Option<VecDeque<Pos>> {
         let level = (!self.plain_routes).then(|| self.wander_by(i, false));
         level.flatten().or_else(|| self.wander_by(i, true))
@@ -424,6 +425,10 @@ impl Sim {
         if fits.is_empty() {
             return None;
         }
+        let food = self.through_food();
+        let round = |&k: &usize| near.path_to(k).iter().all(|&p| food(p) == 0);
+        let clear: Vec<usize> = fits.iter().copied().filter(round).collect();
+        let fits = if clear.is_empty() { fits } else { clear };
         let k = fits[self.free.below(fits.len())];
         Some(near.path_to(k))
     }

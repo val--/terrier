@@ -262,7 +262,8 @@ impl Sim {
 
     /// Puts the starting food stock down: `START_FOOD_DAYS` days of meals for `dwarves`, in piles
     /// of `STACK_MAX` on the cells nearest `at` (walking moves, breadth first) where a ration may
-    /// lie, off the dwarves' cells. No random draw: the same world gives the same piles.
+    /// lie, off the dwarves' cells, in rows with aisles between them (`in_aisle`): heaped, they shut the
+    /// dwarves in, who walked through the crates and sat down in them. No random draw: the same world gives the same piles.
     pub(super) fn place_start_food(&mut self, at: Pos, dwarves: usize) {
         let mut left = dwarves as u32 * MEALS_PER_DAY * START_FOOD_DAYS;
         let mut cells = vec![at];
@@ -272,7 +273,11 @@ impl Sim {
             next += 1;
             let known = self.known.contains(c) && self.known.contains(c.down());
             let fits = self.items.fits(&self.world, c, ItemKind::Ration);
-            if known && fits && !self.dwarves.iter().any(|d| d.pos == c) {
+            // By a ramp too: it is often the only way up or down. And each with an aisle beside it.
+            let in_the_way = in_aisle(at, c)
+                || moves(&self.world, c).any(|(q, _)| self.world.ramp(q).is_some())
+                || !moves(&self.world, c).any(|(q, _)| in_aisle(at, q));
+            if known && fits && !in_the_way && !self.dwarves.iter().any(|d| d.pos == c) {
                 for _ in 0..left.min(STACK_MAX) {
                     self.items.add_loose(c, ItemKind::Ration);
                 }
@@ -792,6 +797,12 @@ impl Sim {
             _ => return None,
         })
     }
+}
+
+/// Whether `cell` is kept free of the starting food laid out around `at`: one row in three and one column in
+/// five, so each crate has a free cell beside it.
+fn in_aisle(at: Pos, cell: Pos) -> bool {
+    (cell.z - at.z).rem_euclid(3) == 0 || (cell.x - at.x).rem_euclid(5) == 0
 }
 
 /// True when `seat` touches `food` or is it: a dwarf there reaches a ration in it.

@@ -1458,7 +1458,8 @@ On his way, a foot that is down stays where it came down (`foot_placement.gd` `h
 the clip's place, then it steps there): as he set off, turned a corner or changed gait his feet skated at up to his own speed.
 And a foot that goes over the ground is lifted at least 0.04 m clear of it (`CLEAR`): the clips skim it. On a slope of 45 degrees his
 short legs do not reach the foot uphill: it comes in towards the middle of him (`COMES_IN`), where the slope is lower, and its toes are
-turned up out of the ground (`_toes_out`); it still skims the slope as it does.
+turned up out of the ground (`_toes_out`). There his steps are short and quick (`FootPlacement.stride`, `RAMP_STRIDE` of the clip's length, played that much
+faster), so a foot that is down is in reach all the while and stays put.
 The gaits pass from one to the other in step (`dwarf_view.gd` `STRIDES`).
 
 Every clip is made on flat ground. `godot/foot_placement.gd`, a `SkeletonModifier3D` on the
@@ -2582,7 +2583,7 @@ Not in the sim yet. The two parts have different owners:
   not all eat, then sleep, on one tick. An empty gauge kills nobody: he digs 1.5
   times slower (`SLOW_SWING_TICKS`) and the journal says so. No food is produced yet: a new game
   puts `START_FOOD_DAYS` days of rations (3 a dwarf a day, piles of 5) on the nearest cells
-  around the start, a third item kind (`Ration`, `%` on the map, crates in 3D), hauled and
+  around the start, in rows with aisles between them and none by a ramp (`in_aisle`: heaped, they had dwarves walk through crates and sit in them), a third item kind (`Ration`, `%` on the map, crates in 3D), hauled and
   stacked as stones are. Dwarves walk round the crates: a cell with food costs every walk through it six flat steps
   more (`FOOD_PENALTY`), so they cross one only when the way round is longer or there is none; a hauler takes and
   puts down a ration from the cell beside, unless the pile and the stockpile cell are two steps apart or less.

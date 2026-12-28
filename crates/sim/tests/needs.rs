@@ -1,6 +1,7 @@
 //! Needs: hunger and sleep, the rations, and how they come before or after work.
 
 use serde_json::{Value, json};
+use terrier_sim::path::moves;
 use terrier_sim::*;
 
 /// 24 x 8 x 24, rock up to y = 2: dwarves stand at y = 3.
@@ -837,4 +838,21 @@ fn a_hauler_takes_and_puts_down_rations_from_the_cell_beside() {
     assert_eq!(sim.loose_items().count(), 0);
     let stacks: Vec<_> = sim.stockpile().collect();
     assert_eq!(stacks, [(cell(16, 4), Some((ItemKind::Ration, 3)))]);
+}
+
+/// The starting food is laid out with aisles: beside each crate there is a cell with none, to eat and walk by.
+#[test]
+fn each_crate_of_the_starting_food_has_a_free_side() {
+    for seed in 0..8 {
+        let sim = Sim::with_dwarves(seed, 7, false);
+        let crates: Vec<Pos> = (sim.items_on_ground())
+            .filter(|&(_, kind, _)| kind == ItemKind::Ration)
+            .map(|(cell, _, _)| cell)
+            .collect();
+        assert!(!crates.is_empty());
+        for &c in &crates {
+            let free = moves(sim.world(), c).any(|(q, _)| !crates.contains(&q));
+            assert!(free, "seed {seed}: {c:?} is shut in by crates");
+        }
+    }
 }
