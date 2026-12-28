@@ -2362,7 +2362,7 @@ Not in the sim yet. The two parts have different owners:
   for itself (`Finish`).
   In 3D a raw floor under a roof is uneven (`mesher::add_rough_floor`): lower facets, nearer in shade, that sink
   under the floor's plane by up to `ROUGH_FLOOR`, never over it, so feet, marks and what lies there stay whole. A
-  smooth one is paved by the shader (`paved`): slabs on rock, planks on earth.
+  smooth one is paved by the shader (`paved`): slabs on rock, square tiles of baked clay on earth (boards read as wood).
   In 3D a raw wall under a roof is sculpted as it was hacked (`mesher::add_rough`: `ROUGH_CELLS` by
   `ROUGH_CELLS` leaning facets a block, standing out by up to `ROUGH_ROCK` or `ROUGH_EARTH`; its top stays in its
   plane, where the caps end). Of a smooth one the shader dresses the sides (`view3d::SHARED` `dressed`): in rock two courses of blocks between a plinth and
