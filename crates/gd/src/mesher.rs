@@ -954,16 +954,22 @@ fn add_face(
 /// grass, or over rock in a column nobody dug: green all over, as the slopes beside it. Of bare earth, the
 /// corner between two slopes read as a hole, and the mountain was spotted with brown. What is dug shows earth,
 /// so a pit's sides stay brown; the world's edge too. Where a step is two blocks high, the earth under its
-/// turf is green as well, if nobody dug on either side.
+/// turf is green as well, if nobody dug on either side. Only under the open sky: a room dug under a hill leaves
+/// its column as high as it was, and its walls of earth were green. Never a wall someone smoothed.
 fn is_bank(world: &World, p: Pos, front: Pos, undug: &dyn Fn(i32, i32) -> bool) -> bool {
-    if !world.in_bounds(front) || !world.is_air(front) {
+    let covered = || (front.y + 1..world.size().y).any(|y| world.is_full(Pos { y, ..front }));
+    if !world.in_bounds(front)
+        || !world.is_air(front)
+        || world.block(p).is_smooth()
+        || !matches!(world.get(p), BlockKind::Grass | BlockKind::Dirt)
+        || covered()
+    {
         return false;
     }
     let natural = undug(front.x, front.z);
     match world.get(p) {
         BlockKind::Grass if is_turf(world, p) => natural || is_turf(world, front.down()),
-        BlockKind::Grass | BlockKind::Dirt => natural && undug(p.x, p.z),
-        _ => false,
+        _ => natural && undug(p.x, p.z),
     }
 }
 
@@ -1824,6 +1830,9 @@ mod tests {
         assert!(is_bank(&w, earth, front, &|_, _| true));
         assert!(!is_bank(&w, earth, front, &|x, _| x == 5));
         assert!(!is_bank(&w, earth, front, &|x, _| x == 4));
+        // A room under a hill: its column is as high as it was, its walls are earth all the same.
+        w.set(Pos::new(4, 3, 3), BlockKind::Grass);
+        assert!(!is_bank(&w, earth, front, &|_, _| true));
     }
 
     #[test]

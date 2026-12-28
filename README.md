@@ -595,7 +595,7 @@ read as dug earth. The sun is strong and the ambient light low
 (`sun.tscn`, `environment.tres`), but for the level cut, whose pale floors it washed out
 (`main.gd` `CUT_SUN`). A step of the country, over grass or in a column nobody dug, is green all over (`mesher::is_bank`): of
 bare earth, the corner between two slopes read as a hole and the mountain was spotted with brown. Where a step is two blocks high, the earth under
-its turf is green too. Brown sides mean someone dug.
+its turf is green too. Only under the open sky: the walls of a room dug under a hill are earth. Brown sides mean someone dug.
 Rock and earth turned away from the sun are lifted and warmed (`LEE`): under the blue sky alone, half the turns of the
 camera showed cliffs in navy blue.
 
