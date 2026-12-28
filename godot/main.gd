@@ -34,6 +34,11 @@ const NOPE_COLOR := Color(GREY_BLUE, 0.22)
 ## refused. A deep, nearly opaque red, apart from the orange dig markers (a lighter red, half
 ## transparent over the grass, read as orange).
 const REFUSED_COLOR := Color(0.86, 0.04, 0.08, 0.92)
+## The same over a block in 3D: a thick frame and hardly any fill (half red over the grass, it read as an
+## order's orange); over a ramp, one tone.
+const REFUSED_FILL := Color(0.86, 0.04, 0.08, 0.08)
+const REFUSED_WIDTH := 0.11
+const REFUSED_SLOPE := 0.75
 ## A block an order leaves out because something stands on it: in 3D a red tile on its top with
 ## the thing's icon (BLOCKED_ICONS, by TerrierSim.check_area `what`), BLOCKED_ICON m wide, kept
 ## BLOCKED_TIME seconds after the order.
@@ -282,6 +287,8 @@ var _ramp_note := ""
 var _highlight_box: Mesh
 ## The hover box's shape for a dig tool's drag, with its own look (DRAG_FILL, DRAG_EDGE).
 var _drag_box: BoxMesh
+## The hover's box where the order is refused (REFUSED_FILL, edges in REFUSED_COLOR).
+var _refused_box: BoxMesh
 ## The hover's last wedge, and what it was built for: [block, rise, level cut, level].
 var _wedge_mesh: ArrayMesh
 var _wedge_key := []
@@ -441,6 +448,10 @@ func _ready() -> void:
 	_drag_box = BoxMesh.new()
 	_drag_box.size = (_highlight_box as BoxMesh).size
 	_drag_box.material = _edged(preload("res://drag_box.gdshader"), DRAG_FILL, DRAG_EDGE, _drag_box.size)
+	_refused_box = BoxMesh.new()
+	_refused_box.size = _drag_box.size
+	_refused_box.material = _edged(preload("res://drag_box.gdshader"), REFUSED_FILL, REFUSED_COLOR, _drag_box.size)
+	_refused_box.material.set_shader_parameter("width", REFUSED_WIDTH)
 	var over_all := Shader.new()  # the same, seen through the terrain
 	over_all.code = _drag_box.material.shader.code.replace("render_mode ", "render_mode depth_test_disabled, ")
 	for tint in [LADDER_TINT, LADDER_STOP]:
@@ -1806,11 +1817,12 @@ func _update_hover(screen_pos: Vector2) -> void:
 	highlight.visible = hover.hit
 	if not hover.hit:
 		return
-	(_highlight_box.material as StandardMaterial3D).albedo_color = color
+	(_highlight_box.material as StandardMaterial3D).albedo_color = \
+			Color(color, REFUSED_SLOPE) if color == REFUSED_COLOR else color
 	if not preview:
 		rise = hover.ramp
 	if rise == Vector3i.ZERO:
-		highlight.mesh = _highlight_box
+		highlight.mesh = _refused_box if color == REFUSED_COLOR else _highlight_box
 		highlight.position = Vector3(hover.block) + Vector3.ONE * 0.5
 		highlight.scale = Vector3.ONE
 		_fit_under_cut(highlight, hover.block)

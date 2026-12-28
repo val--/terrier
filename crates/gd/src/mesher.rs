@@ -903,8 +903,8 @@ fn add_face(
     let free = aos.map(|k| k as f32);
     // Beside a ramp (its own sides, or what shows of a cube's over one) it is a hill's slope: grass.
     let slope = ramp || world.block(front).ramp_dir().is_some() || bank;
-    if n[1] == 0 && slope && block.kind() == BlockKind::Grass {
-        let (light, color) = ([jitter(p) * FLANK; 4], block_color(block.kind(), true));
+    if n[1] == 0 && (bank || slope && block.kind() == BlockKind::Grass) {
+        let (light, color) = ([jitter(p) * FLANK; 4], block_color(BlockKind::Grass, true));
         push(mesh, at, [3.0; 4], normal, color, light, drop, (p.y, ramp));
         return;
     }
@@ -953,12 +953,18 @@ fn add_face(
 /// Whether the side of the turf block `p` towards the cell `front` is a step of the country itself, over
 /// grass, or over rock in a column nobody dug: green all over, as the slopes beside it. Of bare earth, the
 /// corner between two slopes read as a hole, and the mountain was spotted with brown. What is dug shows earth,
-/// so a pit's sides stay brown; the world's edge too.
+/// so a pit's sides stay brown; the world's edge too. Where a step is two blocks high, the earth under its
+/// turf is green as well, if nobody dug on either side.
 fn is_bank(world: &World, p: Pos, front: Pos, undug: &dyn Fn(i32, i32) -> bool) -> bool {
-    is_turf(world, p)
-        && world.in_bounds(front)
-        && world.is_air(front)
-        && (is_turf(world, front.down()) || undug(front.x, front.z))
+    if !world.in_bounds(front) || !world.is_air(front) {
+        return false;
+    }
+    let natural = undug(front.x, front.z);
+    match world.get(p) {
+        BlockKind::Grass if is_turf(world, p) => natural || is_turf(world, front.down()),
+        BlockKind::Grass | BlockKind::Dirt => natural && undug(p.x, p.z),
+        _ => false,
+    }
 }
 
 /// The slope of a ramp at `p` rising towards `d`: from its low bottom edge to its high top edge.
@@ -1810,6 +1816,14 @@ mod tests {
         };
         assert_eq!(sides(true), (4, 8));
         assert_eq!(sides(false), (8, 8));
+        // The earth under the turf of a step two blocks high: green too, unless dug on one side or the other.
+        let mut w = World::new(Pos::new(16, 16, 16));
+        w.set(Pos::new(5, 1, 3), BlockKind::Dirt);
+        w.set(Pos::new(5, 2, 3), BlockKind::Grass);
+        let (earth, front) = (Pos::new(5, 1, 3), Pos::new(4, 1, 3));
+        assert!(is_bank(&w, earth, front, &|_, _| true));
+        assert!(!is_bank(&w, earth, front, &|x, _| x == 5));
+        assert!(!is_bank(&w, earth, front, &|x, _| x == 4));
     }
 
     #[test]

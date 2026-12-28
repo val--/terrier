@@ -594,7 +594,8 @@ drawn by the shader (`tree.gdshaderinc`, `bark`), less orange than their models'
 read as dug earth. The sun is strong and the ambient light low
 (`sun.tscn`, `environment.tres`), but for the level cut, whose pale floors it washed out
 (`main.gd` `CUT_SUN`). A step of the country, over grass or in a column nobody dug, is green all over (`mesher::is_bank`): of
-bare earth, the corner between two slopes read as a hole and the mountain was spotted with brown. Brown sides mean someone dug.
+bare earth, the corner between two slopes read as a hole and the mountain was spotted with brown. Where a step is two blocks high, the earth under
+its turf is green too. Brown sides mean someone dug.
 Rock and earth turned away from the sun are lifted and warmed (`LEE`): under the blue sky alone, half the turns of the
 camera showed cliffs in navy blue.
 
@@ -919,7 +920,7 @@ box on the block above when the order clears it, as for a dig, and an orange wed
 will be, depth-tested where the view ray enters the blocks the order clears, so the block it is
 carved from does not hide it but terrain in front does (`order_wedge.gdshader`). A carved ramp looks like any
 other ramp of its material: carving cuts through the turf, so a ramp carved from a grass block is
-dirt, like a trench floor (`BlockKind::cut_into`); only the world's own ramps are grass. Where the order is refused the block shows in a deep, nearly opaque red
+dirt, like a trench floor (`BlockKind::cut_into`); only the world's own ramps are grass. Where the order is refused the block shows in a thick frame of a deep, nearly opaque red
 (`main.gd` `REFUSED_COLOR`, also the refused click's flash; a lighter, half transparent red read as
 orange, like the dig markers), and the reason comes with the click (the message, on the HUD's dark
 panel like the help lines, sits at the bottom centre, sized to its text, and wraps only when wider
