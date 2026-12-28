@@ -1,8 +1,9 @@
 extends RefCounted
 ## Shots 98 (`--watching-only`, in no other run): on the meadow, free time on, dwarves with nothing to do while others chat
 ## and one or two fell trees: one who watches two who chat (98a, his head close up 98b), then one who watches the work
-## (98c, 98d). Fails if either is not seen, if his face is not turned to what he watches, if one watches what he cannot
-## see, or if one with nothing to do watches all the time.
+## (98c, 98d), and one who glances aside as he walks (98e, 98f). Fails if any is not seen, if his face is not turned to what he watches, if one watches what he cannot
+## see, or if one with nothing to do watches all the time, or one who walks more than GLANCES of it, if a glance lasts too long, or
+## if one looks at another as he runs, climbs or is on a ramp.
 
 const Gestures := preload("res://gestures.gd")
 const COUNT := 7
@@ -11,13 +12,16 @@ const STEP := 0.05
 ## How far his eyes may be from what he watches (degrees), once turned to it for TURNED seconds.
 const OFF := 12.0
 const TURNED := 1.2
-## Trees to fell, at a time.
-const TREES := 2
+## A tree to fell every so many seconds.
+const FELLS := 12.0
+const GLANCES := 0.4
+const DwarfView := preload("res://dwarf_view.gd")
 
 var kit
 var main: Node3D
 var _since := {}  # a dwarf's number -> [what he watches, since when]
 var _measured := 0
+var _glance := {}  # a dwarf's number -> how long he has glanced aside, walking
 
 
 func _init(shot_kit) -> void:
@@ -41,12 +45,14 @@ func run() -> bool:
 	var eye := Camera3D.new()
 	eye.fov = 30.0
 	main.add_child(eye)
-	var kinds := {"chat": "ab", "work": "cd"}
+	var kinds := {"chat": "ab", "work": "cd", "glance": "ef"}
 	var idle := 0
 	var watching := 0
+	var walked := 0
+	var glanced := 0
 	var t := 0.0
-	while t < LIMIT and (not kinds.is_empty() or _measured < 40):
-		if main.sim.designated_blocks().size() < TREES:
+	while t < LIMIT and (not kinds.is_empty() or _measured < 40 or t < 120.0):
+		if fmod(t, FELLS) < STEP:
 			_fell()
 		kit.step(STEP)
 		t += STEP
@@ -57,6 +63,23 @@ func run() -> bool:
 			if v._gestures.mood == Gestures.Mood.REST:
 				idle += 1
 				watching += int(v._watched >= 0)
+			if v._greets_left <= 0.0 and v._gestures.mood == Gestures.Mood.NONE and not v._watches.is_empty() and v._activity != "walking":
+				return kit.fail("watching shots: dwarf %d watches dwarf %d, %s" % [v.index, v._watched, v._activity])
+			if v._activity == "walking" and v._gestures.mood == Gestures.Mood.NONE:
+				walked += 1
+				var glances: bool = not v._watches.is_empty()
+				glanced += int(glances)
+				_glance[v.index] = _glance.get(v.index, 0.0) + STEP if glances else 0.0
+				if _glance[v.index] > DwarfView.GLANCE[1] + 0.2:
+					return kit.fail("watching shots: dwarf %d walks on, his eyes on dwarf %d for %.1f s" % [v.index, v._watched, _glance[v.index]])
+				if kinds.has("glance") and glances and absf(v._gestures._look.x) > 20.0:
+					print("watching glance dwarf=%d at the %s of=%d t=%.0f turned=%.0f" % [v.index, v._watches, v._watched, t, v._gestures._look.x])
+					kit.settle_effects()
+					await _shoot(eye, v, "98e_glance", false)
+					await _shoot(eye, v, "98f_glance_close", true)
+					kinds.erase("glance")
+			else:
+				_glance[v.index] = 0.0
 			var off := _off(v, t)
 			if off < 0.0:
 				continue
@@ -75,8 +98,12 @@ func run() -> bool:
 	Engine.time_scale = 1.0
 	var share := watching / maxf(idle, 1.0)
 	print("watching measured=%d share=%.2f of %.0f s idle" % [_measured, share, idle * STEP])
+	var glances := glanced / maxf(walked, 1.0)
+	print("watching glances share=%.2f of %.0f s walked" % [glances, walked * STEP])
 	if not kinds.is_empty():
 		return kit.fail("watching shots: not seen in %.0f s: %s" % [LIMIT, kinds.keys()])
+	if glances > GLANCES:
+		return kit.fail("watching shots: they glance aside %.0f %% of their walks" % (100.0 * glances))
 	if share > 0.9:
 		return kit.fail("watching shots: they watch %.0f %% of the time" % (100.0 * share))
 	return true
@@ -106,7 +133,7 @@ func _fell() -> void:
 			continue
 		var trees: Array = main.sim.objects().filter(func(o): return o.kind == "tree")
 		trees.sort_custom(func(m, n): return m.position.distance_to(v.position) < n.position.distance_to(v.position))
-		for o in trees.slice(0, 6):
+		for o in trees.slice(0, 40):
 			if main.sim.order(Vector3i(o.position.floor()) + Vector3i.DOWN, Vector3i.ZERO).is_empty():
 				return
 

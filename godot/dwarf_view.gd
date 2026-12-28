@@ -156,13 +156,19 @@ const SHADOW_LOAD := 0.12
 const SLEEP_Z_AT := Vector3(0.0, 0.75, 0.0)
 ## What he looks at with nothing to do (`_notices`): how far off he notices it (metres), how much it draws him, and how
 ## long he looks (seconds, at least and at most).
-const WATCH := {"chat": [6.0, 3.0, 4.0, 8.0], "work": [8.0, 2.0, 3.0, 6.0], "walk": [5.0, 1.0, 2.5, 5.0]}
+const WATCH := {"chat": [6.0, 3.0, 4.0, 8.0], "work": [8.0, 3.0, 3.0, 6.0], "walk": [5.0, 0.7, 2.5, 5.0]}
 ## How high he looks at another (metres), how far ahead of him that one must be (the cosine: his head turns no further),
 ## how long he looks once it is over, and then looks at nothing (seconds).
 const WATCH_AT := 0.85
 const WATCH_AHEAD := 0.2
 const WATCH_AFTER := 0.8
-const WATCH_PAUSE := [2.0, 5.0]
+const WATCH_PAUSE := [1.5, 4.0]
+## The same as he walks, only glances: how long (at least and at most), the pause after, how far ahead of him it must be
+## when he turns to it, and when he lets go of it as he goes by (the cosines).
+const GLANCE := [1.0, 2.0]
+const GLANCE_PAUSE := [4.0, 9.0]
+const GLANCE_AHEAD := 0.6
+const GLANCE_LOSES := 0.4
 
 ## The TerrierSim, set by main.gd before this node enters the tree.
 var sim: TerrierSim
@@ -247,6 +253,7 @@ var _eased := Vector2.ZERO
 var _breath := 1.0  # his idle clip's rate
 var _watched := -1  # the dwarf he looks at, -1 none, what for (`_doing`), and the seconds till he looks for another
 var _watches := ""
+var _glances := false  # he looked, or not, as one who walks
 var _watch_left := 0.0
 var _greets := -1  # the dwarf he greets, for these seconds more
 var _greets_left := 0.0
@@ -640,7 +647,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_gestures.toils = climbing or activity in ["digging", "ladder"]
 		_gestures.load = 0.0 if climbing or activity == "ladder" else LOADS.get(sim.dwarf_carrying(index), 0.0)
 		_gestures.set_mood(_mood(activity, delta))
-		_gestures.gaze = _watch(delta)
+		_gestures.gaze = _watch(activity, delta)
 		# Not followed last frame (the 2D map was shown): he has held it all along, no blend.
 		if Engine.get_process_frames() - _followed_frame > 1:
 			_gestures.settle()
@@ -852,8 +859,9 @@ func greet(how: String, after: float, who: int) -> void:
 
 
 ## The point he looks at: the head of the one he greets, or chats with; standing with nothing to do, what goes on
-## around him (`_notices`), for a while, then not for a while. INF: none.
-func _watch(delta: float) -> Vector3:
+## around him (`_notices`), for a while, then not for a while; at a walk, a glance at it now and then, but not when he
+## runs, climbs, is on a ramp or has a log on his shoulder, by his cheek. INF: none.
+func _watch(activity: String, delta: float) -> Vector3:
 	_watch_left -= delta
 	_greets_left -= delta
 	var with: int = _greets if _greets_left > 0.0 else sim.dwarf_chat_partner(index)
@@ -862,21 +870,32 @@ func _watch(delta: float) -> Vector3:
 		_watches = ""
 		_watch_left = 0.0
 		return sim.dwarf_position(with) + Vector3.UP * WATCH_AT
-	if _gestures.mood != Gestures.Mood.REST:
+	var walks: bool = activity == "walking" and _gestures.mood == Gestures.Mood.NONE and sim.dwarf_carrying(index) != "log"
+	if _gestures.mood != Gestures.Mood.REST and not walks:
+		if _watched >= 0:
+			_watch_left = randf_range(GLANCE_PAUSE[0], GLANCE_PAUSE[1])
 		_watched = -1
 		_watches = ""
 		return Vector3.INF
 	if not _watches.is_empty() and _doing(_watched) != _watches:  # it is over: he looks a moment longer
 		_watch_left = minf(_watch_left, WATCH_AFTER)
+	if _glances and not walks:  # he stops: he looks about him at once
+		_watch_left = minf(_watch_left, WATCH_AFTER)
+	_glances = walks
+	if walks and _watched >= 0:
+		_watch_left = minf(_watch_left, GLANCE[1])
+		if _ahead(_watched) < GLANCE_LOSES:
+			_watch_left = 0.0
 	if _watch_left <= 0.0:
 		var before := _watched
 		_watched = -1
 		_watches = ""
 		if before >= 0:
-			_watch_left = randf_range(WATCH_PAUSE[0], WATCH_PAUSE[1])
+			var pause: Array = GLANCE_PAUSE if walks else WATCH_PAUSE
+			_watch_left = randf_range(pause[0], pause[1])
 		else:
 			_watch_left = randf_range(0.3, 0.9)
-			_notices()
+			_notices(walks)
 	if _watched < 0:
 		return Vector3.INF
 	var who := _watched
@@ -890,15 +909,14 @@ func _watch(delta: float) -> Vector3:
 
 ## Picks what he looks at next, if anything: two who chat, one who digs or fells a tree, one who walks by; before him,
 ## in his sight and within its WATCH reach, the livelier and the nearer the likelier.
-func _notices() -> void:
+func _notices(walks: bool) -> void:
 	var sum := 0.0
 	for other in sim.dwarf_count():
 		var doing := _doing(other)
 		if other == index or doing.is_empty():
 			continue
-		var way: Vector3 = sim.dwarf_position(other) - sim.dwarf_position(index)
-		var far := way.length()
-		if far > WATCH[doing][0] or way.dot(body.global_basis.z.normalized()) < WATCH_AHEAD * far or not sim.dwarf_sees(index, other):
+		var far := sim.dwarf_position(index).distance_to(sim.dwarf_position(other))
+		if far > WATCH[doing][0] or _ahead(other) < (GLANCE_AHEAD if walks else WATCH_AHEAD) or not sim.dwarf_sees(index, other):
 			continue
 		var draws: float = WATCH[doing][1] / (1.0 + far)
 		sum += draws
@@ -906,7 +924,12 @@ func _notices() -> void:
 			_watched = other
 			_watches = doing
 	if _watched >= 0:
-		_watch_left = randf_range(WATCH[_watches][2], WATCH[_watches][3])
+		_watch_left = randf_range(GLANCE[0], GLANCE[1]) if walks else randf_range(WATCH[_watches][2], WATCH[_watches][3])
+
+
+## How much dwarf `who` is before him: the cosine of the angle from where his body faces.
+func _ahead(who: int) -> float:
+	return (sim.dwarf_position(who) - sim.dwarf_position(index)).normalized().dot(body.global_basis.z.normalized())
 
 
 ## What dwarf `who` does that another looks at: "chat", "work", "walk" or "".
