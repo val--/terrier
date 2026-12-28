@@ -886,13 +886,13 @@ impl TerrierSim {
             .iter()
             .map(|d| shown_feet(world, d, alpha))
             .collect();
-        let heading: Vec<[f32; 2]> = (dwarves.iter().zip(&self.facing))
-            .map(|(d, f)| match d.movement() {
+        let going: Vec<[f32; 2]> = (dwarves.iter())
+            .map(|d| match d.movement() {
                 Some(m) => [(m.to.x - m.from.x) as f32, (m.to.z - m.from.z) as f32],
-                None => [f.x, f.z],
+                None => [0.0, 0.0],
             })
             .collect();
-        (side_offsets(&feet, &heading).into_iter())
+        (side_offsets(&feet, &going).into_iter())
             .map(|[x, z]| Vector3::new(x, 0.0, z))
             .collect()
     }
@@ -1727,46 +1727,63 @@ fn who_line(on: &[(&str, String, Activity)]) -> String {
 
 /// How far, in blocks, each dwarf is drawn aside, so that two dwarves in one cell, passing
 /// through one or swapping two, brush past each other instead of merging (the 3D view only: the
-/// sim is unchanged). `feet`: each one's shown feet; `heading`: the way he moves or, standing,
-/// looks (x, z). Each pair on one level closer than a cell pushes both apart: the lower index to
-/// one side, the other to the other, across each one's own heading (a side fixed by the axis he
-/// moves along, so two walking head on pass on opposite sides). The push eases in from a cell
-/// apart to full at `SIDE_FULL`, and out the same way; several pushes add up to at most
-/// `SIDE_STEP` either side.
-fn side_offsets(feet: &[[f32; 3]], heading: &[[f32; 2]]) -> Vec<[f32; 2]> {
-    /// The offset at full push, in blocks: about a quarter of a cell.
-    const SIDE_STEP: f32 = 0.25;
+/// sim is unchanged). `feet`: each one's shown feet; `going`: the way he moves (x, z), zero when he stands.
+/// Each pair on one level closer than a cell is pushed apart, one the opposite way of the other, across the way one
+/// goes past the other, by what lacks for `ABREAST` between them as they pass: to the side each passes on, or, head on,
+/// the lower index to his right. (Each across his own way, a turning or a standing one was walked through.) The push eases
+/// in from a cell apart to full at `SIDE_FULL`, and out the same way; several add up to at most `SIDE_STEP`.
+fn side_offsets(feet: &[[f32; 3]], going: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    /// Two dwarves' shoulders side by side, in blocks.
+    const ABREAST: f32 = 0.56;
+    /// The most one is drawn aside: his shoulder is then at his cell's edge.
+    const SIDE_STEP: f32 = ABREAST / 2.0;
     /// Distances (horizontal, in blocks): no push from a cell apart, full push from here in.
-    const SIDE_FULL: f32 = 0.35;
+    const SIDE_FULL: f32 = 0.5;
     const SIDE_NONE: f32 = 1.0;
+    /// They pass on the side they are on from this far off each other's way.
+    const OFF: f32 = 0.15;
     /// Feet further apart than this in height are on different levels.
     const SAME_LEVEL: f32 = 0.75;
     let smoothstep = |a: f32, b: f32, x: f32| {
         let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     };
-    (0..feet.len())
-        .map(|i| {
-            let push: f32 = (0..feet.len())
-                .filter(|&j| j != i && (feet[j][1] - feet[i][1]).abs() < SAME_LEVEL)
-                .map(|j| {
-                    let apart = (feet[j][0] - feet[i][0]).hypot(feet[j][2] - feet[i][2]);
-                    let weight = 1.0 - smoothstep(SIDE_FULL, SIDE_NONE, apart);
-                    if i < j { weight } else { -weight }
-                })
-                .sum::<f32>()
-                .clamp(-1.0, 1.0);
-            // Across the heading, on the side of the axis's positive end: +z for a move along x,
-            // +x for one along z.
-            let [hx, hz] = heading[i];
-            let across = if hx.abs() >= hz.abs() {
-                [0.0, 1.0]
-            } else {
-                [1.0, 0.0]
-            };
-            [across[0] * push * SIDE_STEP, across[1] * push * SIDE_STEP]
-        })
-        .collect()
+    let mut aside = vec![[0.0_f32; 2]; feet.len()];
+    for i in 0..feet.len() {
+        for j in i + 1..feet.len() {
+            let away = [feet[i][0] - feet[j][0], feet[i][2] - feet[j][2]];
+            let apart = away[0].hypot(away[1]);
+            if (feet[j][1] - feet[i][1]).abs() >= SAME_LEVEL || apart >= SIDE_NONE {
+                continue;
+            }
+            // The way one goes past the other; the same way both, or both standing: that way, or x.
+            let mut past = [going[i][0] - going[j][0], going[i][1] - going[j][1]];
+            if past == [0.0, 0.0] {
+                past = going[i];
+            }
+            if past == [0.0, 0.0] {
+                past = [1.0, 0.0];
+            }
+            let long = past[0].hypot(past[1]);
+            let across = [-past[1] / long, past[0] / long];
+            // How far apart they pass: the same all along two straight ways.
+            let off = away[0] * across[0] + away[1] * across[1];
+            let side = if off < -OFF { -1.0 } else { 1.0 };
+            let weight = 1.0 - smoothstep(SIDE_FULL, SIDE_NONE, apart);
+            let push = side * weight * (ABREAST - side * off).clamp(0.0, ABREAST) / 2.0;
+            for k in 0..2 {
+                aside[i][k] += across[k] * push;
+                aside[j][k] -= across[k] * push;
+            }
+        }
+    }
+    for a in &mut aside {
+        let far = a[0].hypot(a[1]);
+        if far > SIDE_STEP {
+            *a = a.map(|v| v * SIDE_STEP / far);
+        }
+    }
+    aside
 }
 
 /// Which way a felled tree on `base`, `height` levels tall, falls (main.gd tips its prop over that
@@ -2193,38 +2210,54 @@ mod tests {
         );
     }
 
-    /// Two dwarves walking head on along x through one cell: aside along z, on opposite sides,
-    /// a quarter of a cell each when their feet meet, easing in from a cell apart; none for a
-    /// dwarf alone or two a cell apart (chatting, say). Three in one cell spread over both
-    /// sides and the middle. Two crossing at right angles each step across his own way.
+    /// Two dwarves walking head on along x through one cell: aside along z, on opposite sides, shoulder to shoulder
+    /// when their feet meet, easing in from a cell apart; none for a dwarf alone or two a cell apart (chatting, say).
+    /// Three in one cell spread over both sides and the middle. Crossing at right angles, or one walking through
+    /// another who stands, they are as far apart.
     #[test]
     fn dwarves_sharing_or_crossing_a_cell_are_drawn_apart() {
-        let east = [1.0, 0.0];
-        let west = [-1.0, 0.0];
+        let (east, west, south, still) = ([1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, 0.0]);
         let at = |x: f32, z: f32| [x, 3.0, z];
         let side = |a: f32, b: f32| side_offsets(&[at(a, 0.5), at(b, 0.5)], &[east, west]);
         assert_eq!(side_offsets(&[at(0.5, 0.5)], &[east]), vec![[0.0, 0.0]]);
         assert_eq!(side(0.5, 1.5), vec![[0.0, 0.0], [0.0, 0.0]], "a cell apart");
-        let met = side(1.0, 1.0);
-        assert_eq!(met, vec![[0.0, 0.25], [0.0, -0.25]], "opposite sides");
+        assert_eq!(
+            side(1.0, 1.0),
+            vec![[0.0, 0.28], [0.0, -0.28]],
+            "opposite sides"
+        );
         let mut last = 0.0;
         for k in 0..=20 {
             let gap = 1.0 - k as f32 / 20.0;
             let o = side(1.0 - gap / 2.0, 1.0 + gap / 2.0);
             assert_eq!(o[0][0], 0.0, "across the way only");
             assert!(
-                o[0][1] >= last && o[0][1] <= 0.25,
+                o[0][1] >= last && o[0][1] <= 0.28,
                 "eases in: {o:?} at {gap}"
             );
             assert_eq!(o[1][1], -o[0][1]);
             last = o[0][1];
         }
         let three = side_offsets(&[at(1.0, 1.0); 3], &[east, east, east]);
-        assert_eq!(three, vec![[0.0, 0.25], [0.0, 0.0], [0.0, -0.25]]);
+        assert_eq!(three, vec![[0.0, 0.28], [0.0, 0.0], [0.0, -0.28]]);
         let other_level = side_offsets(&[at(1.0, 1.0), [1.0, 4.0, 1.0]], &[east, east]);
         assert_eq!(other_level, vec![[0.0, 0.0], [0.0, 0.0]]);
-        let crossing = side_offsets(&[at(1.0, 1.0), at(1.0, 1.0)], &[east, [0.0, 1.0]]);
-        assert_eq!(crossing, vec![[0.0, 0.25], [-0.25, 0.0]]);
+        // All along the way past each other, at every offset between their ways.
+        for ways in [[east, west], [east, south], [east, still], [still, south]] {
+            for late in [-0.6, -0.3, 0.0, 0.3, 0.6] {
+                for k in -20..=20 {
+                    let t = k as f32 / 20.0;
+                    let feet = [
+                        at(1.0 + ways[0][0] * t, 1.0 + ways[0][1] * t),
+                        at(1.0 + ways[1][0] * (t + late), 1.0 + ways[1][1] * (t + late)),
+                    ];
+                    let o = side_offsets(&feet, &ways);
+                    let apart = (feet[0][0] + o[0][0] - feet[1][0] - o[1][0])
+                        .hypot(feet[0][2] + o[0][1] - feet[1][2] - o[1][1]);
+                    assert!(apart > 0.5, "{ways:?} {late} at {t}: {apart} apart");
+                }
+            }
+        }
     }
 
     #[test]

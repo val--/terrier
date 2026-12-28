@@ -1533,9 +1533,9 @@ orders" and only the entrance and the pocket are left), then a click on the pock
 on the map (`66d`) and in 3D (`66e`).
 
 Dwarves never stop on one cell (see "Rules in this version"), but they walk through each other.
-When two or more share a cell, pass through the same cell or swap two cells, each is drawn about
-a quarter of a block aside, across his move (`TerrierSim.dwarf_offsets`, `side_offsets` in
-`crates/gd/src/bridge.rs`): the side is fixed by the move's axis and the pair's order of index,
+When two or more share a cell, pass through the same cell or swap two cells, they are drawn
+aside, each the opposite way of the other, across the way one goes past the other, so that they pass shoulder to shoulder
+(`TerrierSim.dwarf_offsets`, `side_offsets` in `crates/gd/src/bridge.rs`, `ABREAST`), whether they meet head on, cross, or one stands;
 weighted by how close they are, eased in and out (`SIDE_EASE`); ring and dig effects follow the
 model. The sim is unchanged by it. The hover line names every dwarf on the hovered cell
 (`TerrierSim.who_on`: one dwarf gives his "why" line, several give each one's activity, as
