@@ -338,6 +338,8 @@ var _carried_logs: Array[MeshInstance3D] = []
 var _tiles: MultiMeshInstance3D
 ## The logs round it, by shape.
 var _rails: Array[MultiMeshInstance3D] = []
+## And by cell, the two ends of each, seen from above (DwarfView.rails).
+var _rail_ends := {}
 var _items_key := []
 ## The wind (set_wind), and the game time it has blown for.
 var wind_strength := 1.0
@@ -540,6 +542,7 @@ func _ready() -> void:
 	tile.size = Vector2.ONE
 	var tint := ShaderMaterial.new()
 	tint.shader = preload("res://stockpile.gdshader")
+	tint.render_priority = -1  # under the dwarves' rings, which it darkened
 	tile.material = tint
 	_tiles.multimesh.mesh = tile
 	add_child(_tiles)
@@ -671,6 +674,7 @@ func _process(delta: float) -> void:
 		for view in dwarves:
 			view.stones = _loose_stones
 			view.crates = _crates
+			view.rails = _rail_ends
 			var f := sim.dwarf_facing(view.index)
 			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, TURN_EASE * delta))
 			view.follow_sim(offsets[view.index], delta)
@@ -2380,6 +2384,7 @@ func _refresh_items() -> void:
 	_tiles.multimesh.instance_count = floors.size()
 	var held := {}
 	var rails := []  # each: its floor's point, the way out
+	_rail_ends = {}
 	for at: Vector3 in floors:
 		held[Vector3i(at.floor())] = true
 	for i in floors.size():
@@ -2390,7 +2395,10 @@ func _refresh_items() -> void:
 			var ends: bool = not held.has(cell + way) and not walled[floors[i]] >> edge.size() & 1
 			edge.append(1.0 if ends else 0.0)
 			if ends:
-				rails.append([floors[i] + Vector3(way) * (0.5 - RAIL_IN), way])
+				var middle: Vector3 = floors[i] + Vector3(way) * (0.5 - RAIL_IN)
+				rails.append([middle, way])
+				var half := Vector2(way.z, way.x) * 0.5
+				_rail_ends.get_or_add(cell, []).append([Vector2(middle.x, middle.z) - half, Vector2(middle.x, middle.z) + half])
 		_tiles.multimesh.set_instance_custom_data(i, Color(edge[0], edge[1], edge[2], edge[3]))
 	var pick := func(rail: Array): return posmod(hash(rail[0]), _rails.size())
 	_show_items(_rails, rails.map(func(rail: Array): return rail[0]), rails.map(func(rail: Array):

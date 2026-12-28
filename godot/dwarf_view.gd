@@ -282,6 +282,11 @@ var _z: Label3D
 var _hat: Node3D
 ## The stones that lie about, by cell: where each is drawn (main.gd `_refresh_items`).
 var stones := {}
+## The logs round the stockpile, by cell: each one's two ends (main.gd `_refresh_items`), and those near him.
+var rails := {}
+var _rails_near := []
+const RAIL_TOP := 0.082
+const RAIL_HALF := 0.05
 ## The crates, by cell: where each is drawn.
 var crates := {}
 var _stone := Vector3.INF  # the one he has a foot on, or goes to put it on
@@ -541,6 +546,7 @@ func _add_model() -> void:
 	_feet = _rig.feet
 	_feet.ground = func(x: float, z: float, near: float) -> float:
 		return world.drawn_height(sim.ground_height(x, z, world.real_height(near)))
+	_feet.low = _rail_under
 
 	# The walk clip is in place: played at the rate where its planted foot moves back exactly as
 	# fast as the sim moves the dwarf forward (`_walk_rate`).
@@ -705,6 +711,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		var on := 0.0 if climbing or kind in LADDERS or _down > 0.0 else 1.0
 		_feet.holds = activity in STRIDES
 		_feet.stride = RAMP_STRIDE if activity in RAMPS else 1.0
+		_find_rails()
 		_feet.steps = _feet.holds or activity in ["idle", "stepping", "edging", "digging"]
 		var up := _stone.is_finite() and activity == "idle"
 		_feet.perch = _stone if up else Vector3.INF
@@ -851,6 +858,25 @@ func _off(way: Vector3i) -> float:
 
 func _most_off() -> float:
 	return deg_to_rad(LEAN_SIDE) if sim.dwarf_chat_partner(index) >= 0 else TAU
+
+
+func _find_rails() -> void:
+	_rails_near = []
+	if rails.is_empty():
+		return
+	for x in [-1, 0, 1]:
+		for z in [-1, 0, 1]:
+			_rails_near.append_array(rails.get(_cell_of(position) + Vector3i(x, 0, z), []))
+
+
+## How high a log lies at `at`, were it `wide` metres wider on each side (FootPlacement.low).
+func _rail_under(at: Vector3, wide: float) -> float:
+	var most := 0.0
+	var here := Vector2(at.x, at.z)
+	for rail: Array in _rails_near:
+		var off := here.distance_to(Geometry2D.get_closest_point_to_segment(here, rail[0], rail[1])) - RAIL_HALF - wide
+		most = maxf(most, RAIL_TOP * (1.0 - smoothstep(0.0, 0.05, off)))
+	return most
 
 
 func _cell_of(at: Vector3) -> Vector3i:

@@ -2556,7 +2556,8 @@ Not in the sim yet. The two parts have different owners:
   sign (`slice::STOCKPILE_BG`, part of the terrain layer, repainted when the stockpile changes);
   the 3D view a trodden floor (`stockpile.gdshader`: it darkens the ground, so it is lit as the ground is; `main.gd`
   `TRODDEN_GRASS`, `TRODDEN_GROUND`), with logs laid end to end round the whole but along a wall (`main.gd` `RAIL_RADIUS`,
-  `TerrierSim.stockpile_walls`), the stack's pebbles on it.
+  `TerrierSim.stockpile_walls`), which the dwarves step over or on (`FootPlacement.low`, `DwarfView.rails`), the stack's
+  pebbles on it.
 - Hauling (`crates/sim/src/sim/haul.rs`, whose module doc holds the rules). A dwarf with no task
   once every task has been offered (idle or on free time, which he leaves) takes a haul: one loose item he
   can walk to and one place in a stockpile stack he can walk to, both his alone from the start

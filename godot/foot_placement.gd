@@ -18,6 +18,12 @@ extends SkeletonModifier3D
 ## Ground height at a world point: `func(x: float, z: float, near: float) -> float`, the
 ## highest walking surface at (x, z) not far above `near` (TerrierSim.ground_height).
 var ground: Callable
+## What lies low across his way, a log: `func(at: Vector3, wide: float) -> float`, how high over the floor it is at `at`,
+## as if it were `wide` metres wider on each side. He steps over it, or on it.
+var low: Callable
+## How much wider it is for a foot on its way: it goes up before it is there; and for one that is down: half his boot.
+const LOW_AHEAD := 0.17
+const LOW_UNDER := 0.03
 ## World height of the ground the clip's feet stand on: the dwarf node's y.
 var body_y := 0.0
 
@@ -56,6 +62,8 @@ const GOES := Vector2(0.25, 0.9)
 const CLEAR := 0.04
 const CLEAR_UP := 1.8
 const CLEAR_DOWN := 0.6
+## The higher it was, over a log, the faster it comes down: this share of it per second.
+const LOW_DOWN := 12.0
 ## Approach rate, per second, of the ground's height under a foot, so a step onto a slope does not pop. Its height in the
 ## world, not over the body's: that goes down with him, and a foot down on a slope sank into it, late by 0.2 m.
 const RATE := 18.0
@@ -224,7 +232,12 @@ func _under(ankle: Vector3, toes: Vector3) -> Vector4:
 	var heel: float = ground.call(ankle.x, ankle.z, body_y)
 	var tip: float = ground.call(toes.x, toes.z, body_y) - gx * (toes.x - ankle.x) - gz * (toes.z - ankle.z)
 	# As far from a slope as from the flat, across it: higher over it.
-	return Vector4(n.x, n.y, n.z, maxf(heel, tip) + (ankle.y - body_y) * (1.0 / n.y - 1.0))
+	return Vector4(n.x, n.y, n.z, maxf(heel, tip) + (ankle.y - body_y) * (1.0 / n.y - 1.0)
+		+ maxf(_low(ankle, LOW_UNDER), maxf(_low(mid, LOW_UNDER), _low(toes, LOW_UNDER))))
+
+
+func _low(at: Vector3, wide: float) -> float:
+	return low.call(at, wide) if low.is_valid() else 0.0
 
 
 ## What turns foot `i`, as it is `placed`, up about its ankle until its toes at `toes` are out of the slope, flat on it
@@ -278,8 +291,9 @@ func _clear_ground(i: int, over: float, to_world: Transform3D, delta: float) -> 
 	var want := 0.0
 	if steps:
 		var up: float = (_toes[i].y - _stand[i]) * to_world.basis.get_scale().y
-		want = maxf(0.0, CLEAR * smoothstep(GOES.x, GOES.y, went / delta) - maxf(up, 0.0) - over)
-	_clear[i] = move_toward(_clear[i], want, (CLEAR_UP if want > _clear[i] else CLEAR_DOWN) * delta)
+		var clear := CLEAR + maxf(0.0, _low(at, LOW_AHEAD) - _low(at, LOW_UNDER))
+		want = maxf(0.0, clear * smoothstep(GOES.x, GOES.y, went / delta) - maxf(up, 0.0) - over)
+	_clear[i] = move_toward(_clear[i], want, (CLEAR_UP if want > _clear[i] else maxf(CLEAR_DOWN, LOW_DOWN * _clear[i])) * delta)
 
 
 ## The most a knee folds, and an ankle turns from the shin unless the clip has it turned more (degrees).
