@@ -609,7 +609,7 @@ The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor 
   slopes, tops and trees ran together; dark tops on pale floors, after, were too hard on the eye. Brown means ground goes on above: with every cap brown, a
   low hill read as a field of soil or a pit. Under the land's middle height a turf cap is darker (`HOLLOW`): a hollow
   of the country, seen from a room, was the brightest thing on screen. Trees are a little greyer too (`tree.gdshaderinc`)
-  and the sun's shadows lighter (`main.gd` `CUT_SHADOW`).
+  and the sun's shadows lighter (`main.gd` `CUT_SHADOW`; over the whole world a little, `WHOLE_SHADOW`).
 - the grass drifts between two close greens, a warmer and a cooler, in broad patches (`cut_style::TINTS`,
   `TINT_PATCHES`; the floors, the slopes and the hills' tops alike), in hue and hardly in brightness: brightness
   tells the hollows.

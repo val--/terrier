@@ -81,6 +81,9 @@ const CUT_MARGIN := 0.03
 const TREE_ROOM := 6.0
 ## How dark the sun's shadows are over the level cut: whole, the trees' weigh on its floors.
 const CUT_SHADOW := 0.65
+## The same over the whole world: whole, they were black under the trees and navy blue at a cave's mouth, and
+## white flowers turned violet in them.
+const WHOLE_SHADOW := 0.8
 ## The sun's energy there: at the whole world's (sun.tscn, over a deeper meadow) the cut's pale
 ## floors were washed out.
 const CUT_SUN := 1.12
@@ -1432,7 +1435,7 @@ func _apply_cut() -> void:
 	var top: float = world.cut_height() if _level_cut() else INF
 	XRay.set_floor(sim.view_level() if _level_cut() else -INF)
 	var factors := range(1, 4).map(func(depth: int): return world.open_fade_color(depth))
-	$Sun.shadow_opacity = CUT_SHADOW if _level_cut() else 1.0
+	$Sun.shadow_opacity = CUT_SHADOW if _level_cut() else WHOLE_SHADOW
 	$Sun.light_energy = CUT_SUN if _level_cut() else _whole_sun
 	Props.fade_trees(float(sim.view_level()) if _level_cut() else -INF, factors)
 	_ghost_material.set_shader_parameter("level", float(sim.view_level()))
