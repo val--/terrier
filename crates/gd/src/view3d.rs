@@ -66,6 +66,9 @@ uniform vec3 slope = vec3(1.0);
 uniform float middle = 0.0;
 uniform float rise = 0.0;
 uniform vec2 rise_reach = vec2(1.0);
+// `meadow_style::LEE`, `TO_SUN`.
+uniform vec3 lee = vec3(1.0);
+uniform vec3 to_sun = vec3(0.0, 1.0, 0.0);
 uniform float grid = 0.0;
 
 varying vec3 face;
@@ -103,6 +106,7 @@ void fragment() {
 		albedo *= COLOR.b > COLOR.r && !smoothed(UV.y) ? mountain(world_pos, normal) : vec3(clouds(world_pos.xz));
 		albedo *= smoothed(UV.y) ? dressed(world_pos, width, COLOR.b > COLOR.r, normal)
 				: matter(world_pos, width, COLOR.b > COLOR.r, normal);
+		albedo *= mix(vec3(1.0), lee, smoothstep(0.1, -0.25, dot(face, to_sun)));
 		NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
 	}
 	if (face.y > 0.9 && UV.y < 2.5) {
@@ -875,6 +879,11 @@ impl INode3D for TerrierView {
             (
                 "rise_reach",
                 Vector2::from_array(meadow_style::RISE_REACH).to_variant(),
+            ),
+            ("lee", Vector3::from_array(meadow_style::LEE).to_variant()),
+            (
+                "to_sun",
+                Vector3::from_array(meadow_style::TO_SUN).to_variant(),
             ),
             ("grid", meadow_style::GRID.to_variant()),
             ("tint_cool", cool.to_variant()),

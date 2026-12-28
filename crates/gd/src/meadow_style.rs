@@ -11,12 +11,18 @@ pub const SLOPE: [f32; 3] = [0.62, 0.70, 0.66];
 /// How much lighter the grass is a level over the land's middle height, and darker a level under,
 /// and how many levels down and up that goes.
 pub const RISE: f32 = 0.07;
-pub const RISE_REACH: [f32; 2] = [4.0, 5.0];
+pub const RISE_REACH: [f32; 2] = [4.0, 2.5];
 
 /// The meadow's hue drifts from one to the other (linear, per channel) in patches of these sizes,
 /// in blocks: broad ones, and smaller ones over them.
 pub const TINTS: [[f32; 3]; 2] = [[0.90, 1.0, 0.98], [1.12, 1.02, 0.80]];
 pub const TINT_PATCHES: [f32; 2] = [11.0, 4.0];
+
+/// The gain (linear) of rock and earth on the sides turned away from the sun, where only the blue sky lights
+/// them: without it, half the turns of the camera showed cliffs in navy blue.
+pub const LEE: [f32; 3] = [1.85, 1.55, 1.18];
+/// The way to the sun (`godot/sun.tscn`'s rotation).
+pub const TO_SUN: [f32; 3] = [-0.353, 0.788, 0.504];
 
 /// How much the tile lines darken the flat tops.
 pub const GRID: f32 = 0.07;

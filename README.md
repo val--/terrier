@@ -595,6 +595,8 @@ read as dug earth. The sun is strong and the ambient light low
 (`sun.tscn`, `environment.tres`), but for the level cut, whose pale floors it washed out
 (`main.gd` `CUT_SUN`). A step of the country over grass nobody dug is green all over (`mesher::is_bank`): of
 bare earth, the corner between two slopes read as a hole. Brown sides mean someone dug.
+Rock and earth turned away from the sun are lifted and warmed (`LEE`): under the blue sky alone, half the turns of the
+camera showed cliffs in navy blue.
 
 The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor the 2D map's):
 
