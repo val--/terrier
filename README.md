@@ -593,7 +593,8 @@ models (`Props.CROWN_SHADE`), in the level cut too. The trunks spread at the foo
 drawn by the shader (`tree.gdshaderinc`, `bark`), less orange than their models' (`Props.BARK_HUE`), or they
 read as dug earth. The sun is strong and the ambient light low
 (`sun.tscn`, `environment.tres`), but for the level cut, whose pale floors it washed out
-(`main.gd` `CUT_SUN`).
+(`main.gd` `CUT_SUN`). A step of the country over grass nobody dug is green all over (`mesher::is_bank`): of
+bare earth, the corner between two slopes read as a hole. Brown sides mean someone dug.
 
 The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor the 2D map's):
 
@@ -603,7 +604,8 @@ The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor 
   nothing over it, `mesher::is_turf`) a little deeper than the floors (`CAP_TURF`), its tile lines as faint as the floors', bordered by a
   dark green line (`TURF_EDGE`), with the contour only along what is dug in it. All one green, before, floors,
   slopes, tops and trees ran together; dark tops on pale floors, after, were too hard on the eye. Brown means ground goes on above: with every cap brown, a
-  low hill read as a field of soil or a pit. Trees are a little greyer too (`tree.gdshaderinc`)
+  low hill read as a field of soil or a pit. Under the land's middle height a turf cap is darker (`HOLLOW`): a hollow
+  of the country, seen from a room, was the brightest thing on screen. Trees are a little greyer too (`tree.gdshaderinc`)
   and the sun's shadows lighter (`main.gd` `CUT_SHADOW`).
 - the grass drifts between two close greens, a warmer and a cooler, in broad patches (`cut_style::TINTS`,
   `TINT_PATCHES`; the floors, the slopes and the hills' tops alike), in hue and hardly in brightness: brightness
@@ -2327,7 +2329,7 @@ Not in the sim yet. The two parts have different owners:
   cell (`TickReport.felled`), where a dwarf can always walk;
   no block changes, so felling never traps anybody and runs no trap check. The hover line says
   `felling a tree (priority 4, the nearest: 3 blocks)` or `going to fell a tree (…)`. In 3D the
-  order's marker is an orange sleeve around the trunk, up its bare part in its own cell, and the
+  order's marker is a band of orange round the trunk and the edge of its cell on the ground, and the
   tree's prop tips over away from the dwarf, or to the open side across when a block stands where
   it would sweep or land (`TerrierSim.tree_fall`: never through terrain, never back on him; with
   no side open it sinks into its foot), in 0.6 s, until its crown rests on the ground

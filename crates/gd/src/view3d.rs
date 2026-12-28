@@ -733,6 +733,10 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx, shadows_disabled;
 
 uniform float grid = 0.0;
 uniform float turf_grid = 0.0;
+// The land's middle height (`TerrierView::update_roofs`), and `cut_style::HOLLOW` below it.
+uniform float middle = 0.0;
+uniform vec3 hollow = vec3(1.0);
+uniform vec2 hollow_reach = vec2(0.0, 1.0);
 uniform float level = 0.0;
 uniform float share = 1.0;
 
@@ -758,6 +762,9 @@ void fragment() {
 	vec2 px = abs(fract(world_pos.xz + 0.5) - 0.5) / max(fwidth(world_pos.xz), vec2(1e-5));
 	float line = 1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0);
 	vec3 albedo = COLOR.rgb * (turf > 0.5 ? ground_tint(world_pos.xz) : vec3(1.0));
+	if (turf > 0.5) {
+		albedo *= mix(vec3(1.0), hollow, smoothstep(hollow_reach.x, hollow_reach.y, middle - level));
+	}
 	ALBEDO = albedo * (1.0 - line * (cap > 0.0 ? tile_lines(cap, world_pos.xz) : 0.0));
 	ROUGHNESS = 0.95;
 }
@@ -882,6 +889,14 @@ impl INode3D for TerrierView {
         let mut cap_material = shaded(CAP_SHADER);
         cap_material.set_shader_parameter("grid", &cut_style::CAP_GRID.to_variant());
         cap_material.set_shader_parameter("turf_grid", &cut_style::GRID.to_variant());
+        cap_material.set_shader_parameter(
+            "hollow",
+            &Vector3::from_array(cut_style::HOLLOW).to_variant(),
+        );
+        cap_material.set_shader_parameter(
+            "hollow_reach",
+            &Vector2::from_array(cut_style::HOLLOW_REACH).to_variant(),
+        );
         let mut cut_material = shaded(CUT_SHADER);
         for (name, ([r, g, b], hue)) in [("meadow", cut_style::MEADOW), ("hill", cut_style::HILL)] {
             cut_material.set_shader_parameter(name, &Vector4::new(r, g, b, hue).to_variant());
@@ -1586,6 +1601,8 @@ impl TerrierView {
         let half = heights.len() / 2;
         let middle = f32::from(*heights.select_nth_unstable(half).1);
         self.whole_material
+            .set_shader_parameter("middle", &middle.to_variant());
+        self.cap_material
             .set_shader_parameter("middle", &middle.to_variant());
         let bytes = PackedByteArray::from(self.roofs.clone());
         let Some(image) = Image::create_from_data(size.x, size.z, false, Format::RG8, &bytes)

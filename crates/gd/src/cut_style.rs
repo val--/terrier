@@ -32,6 +32,12 @@ pub const CAP_ROCK: [f32; 3] = [0.146, 0.157, 0.178];
 /// soil or a pit.
 pub const CAP_TURF: [f32; 3] = [0.39, 0.585, 0.305];
 
+/// A turf cap's gain (linear) once the shown level is under the land's middle height by the second of
+/// `HOLLOW_REACH` levels (none at the first): there it is a hollow of the country, far from the rooms one
+/// looks at, and at its full green the brightest thing among the dark ground.
+pub const HOLLOW: [f32; 3] = [0.17, 0.20, 0.18];
+pub const HOLLOW_REACH: [f32; 2] = [0.5, 2.0];
+
 /// The grass under the shown level: its gain (linear) and the share of its hue left. As green as the hills and the trees, the floors, slopes and tops ran together.
 pub const MEADOW: ([f32; 3], f32) = ([0.98, 0.96, 0.95], 0.72);
 /// The shown level's own grass, its hills' slopes, the same way: between the floors and the tops. At

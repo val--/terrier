@@ -101,10 +101,11 @@ const CARRIED_LOG_AT := Vector3(-0.29, 0.79, 0.0)
 ## stands, as long (_fell_prop).
 const FELL_TIME := 0.6
 const FELL_REST := 0.25
-## A queued fell order's marker: a sleeve of the markers' orange around the tree's trunk, up its
-## bare part in its own cell (the crowns start higher), so the dwarf chopping it beside the trunk
-## stays in sight.
-const FELL_MARKER_SIZE := Vector3(0.42, 0.9, 0.42)
+## A queued fell order's marker, as a forester's: a band of the markers' orange painted round the
+## trunk, FELL_BAND = [its foot, its top, its radius], and the edge of the tree's cell on the ground,
+## FELL_EDGE wide (a box round the trunk, before, hid it and the dwarf chopping).
+const FELL_BAND := [0.36, 0.54, 0.15]
+const FELL_EDGE := 0.07
 ## A crown between the camera and a dwarf, an item or an order is thinned (tree.gdshader `thin`:
 ## this share of its pixels left out), so the player sees who works under it and what lies there:
 ## its leaves are on the line from the thing's middle to the camera (_crown_hides). A tree beside
@@ -241,7 +242,7 @@ var _blocked_at := []
 var _fades := {}
 var _marker_mesh: BoxMesh
 var _marker_wedge: Mesh
-var _fell_marker: BoxMesh
+var _fell_marker: ArrayMesh
 ## The standing trees' props, by their cell.
 var _tree_props := {}
 ## The standing trees' props by square of TREE_SQUARE x TREE_SQUARE columns, each as [its column
@@ -417,9 +418,9 @@ func _ready() -> void:
 	m.next_pass = XRay.order_pass  # seen through terrain (xray.gd); a ramp order's wedge is not
 	_marker_mesh.material = m
 	_marker_wedge = DigFeel.wedge(_marker_mesh.size, m)
-	_fell_marker = BoxMesh.new()
-	_fell_marker.size = FELL_MARKER_SIZE
-	_fell_marker.material = m
+	var paint: StandardMaterial3D = m.duplicate()
+	paint.albedo_color.a = 0.95  # paint, not glass
+	_fell_marker = _fell_mark(paint)
 	_order_wedge_material = ShaderMaterial.new()
 	_order_wedge_material.shader = preload("res://order_wedge.gdshader")
 	_order_wedge_material.set_shader_parameter("tint", m.albedo_color)
@@ -1465,11 +1466,35 @@ func _fade_overlay(factor: Color) -> StandardMaterial3D:
 	return _fades[factor]
 
 
-## Squashes a box or wedge of the size of a block, over `block` (a fell order's sleeve: standing on
+## The mesh of FELL_BAND and FELL_EDGE, its middle at the origin as a box's.
+func _fell_mark(material: Material) -> ArrayMesh:
+	var mark := SurfaceTool.new()
+	mark.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var middle: float = FELL_BAND[1] / 2.0
+	var band := CylinderMesh.new()
+	band.height = FELL_BAND[1] - FELL_BAND[0]
+	band.top_radius = FELL_BAND[2]
+	band.bottom_radius = FELL_BAND[2]
+	band.radial_segments = 10
+	band.rings = 0
+	band.cap_top = false
+	band.cap_bottom = false
+	mark.append_from(band, 0, Transform3D(Basis.IDENTITY, Vector3.UP * (FELL_BAND[1] - band.height / 2.0 - middle)))
+	for turn in 4:
+		var side := BoxMesh.new()
+		side.size = Vector3(1.0 - FELL_EDGE, 0.02, FELL_EDGE)
+		var at := Vector3(-FELL_EDGE / 2.0, 0.01 - middle, 0.5 - FELL_EDGE / 2.0)
+		mark.append_from(side, 0, Transform3D(Basis.IDENTITY, at).rotated(Vector3.UP, turn * PI / 2.0))
+	var mesh := mark.commit()
+	mesh.surface_set_material(0, material)
+	return mesh
+
+
+## Squashes a box or wedge of the size of a block, over `block` (a fell order's: standing on
 ## its floor), so it ends just above the level cut; hides it when its block is cut away. An order to
 ## dig a block of the shown level is a slab on its cut top: a box hid what is dug behind it.
 func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
-	var size: float = (_marker_mesh if node.mesh == _marker_wedge else node.mesh).get("size").y  # the wedge is as tall
+	var size: float = node.mesh.get_aabb().size.y
 	var bottom := block.y + (0.0 if node.mesh == _fell_marker else 0.5 - size / 2.0)
 	var top := bottom + size
 	if _level_cut() and (node.mesh != _fell_marker or block.y != sim.view_level()):  # trees stand whole

@@ -892,7 +892,7 @@ fn add_face(
     let at = corners.map(|c| c.map(|v| v as f32));
     let free = aos.map(|k| k as f32);
     // Beside a ramp (its own sides, or what shows of a cube's over one) it is a hill's slope: grass.
-    let slope = ramp || world.block(front).ramp_dir().is_some();
+    let slope = ramp || world.block(front).ramp_dir().is_some() || is_bank(world, p, front);
     if n[1] == 0 && slope && block.kind() == BlockKind::Grass {
         let (light, color) = ([jitter(p) * FLANK; 4], block_color(block.kind(), true));
         push(mesh, at, [3.0; 4], normal, color, light, drop, (p.y, ramp));
@@ -938,6 +938,13 @@ fn add_face(
     add(green.0, green.1, block_color(block.kind(), false));
     let from = mesh.ramps.len() - 4;
     mesh.ramps[from..].fill(FRINGE);
+}
+
+/// Whether the side of the turf block `p` towards the cell `front` is a step of the country itself, over
+/// grass nobody dug: green all over, as the slopes beside it. Of bare earth, the corner between two slopes
+/// read as a hole. What is dug shows earth under it, so a pit's sides stay brown.
+fn is_bank(world: &World, p: Pos, front: Pos) -> bool {
+    is_turf(world, p) && world.is_air(front) && is_turf(world, front.down())
 }
 
 /// The slope of a ramp at `p` rising towards `d`: from its low bottom edge to its high top edge.
@@ -1754,6 +1761,27 @@ mod tests {
 
     /// A raw wall under a roof stands out into its room in facets, never back into the block nor far;
     /// its top stays in its plane, two blocks of it meet without a gap, and a smooth one is flat.
+    /// A step of the country over grass is green all over; over what someone dug, earth under a fringe.
+    #[test]
+    fn a_step_over_grass_is_green_and_a_pits_side_is_earth() {
+        let step = |floor| {
+            let mut w = World::new(Pos::new(16, 16, 16));
+            w.set(Pos::new(3, 0, 3), BlockKind::Dirt);
+            w.set(Pos::new(3, 1, 3), BlockKind::Grass);
+            w.set(Pos::new(4, 0, 3), floor);
+            let m = build_chunk(&w, World::chunk_of(Pos::new(3, 1, 3)));
+            // The side towards +x of the grass block.
+            (0..m.positions.len())
+                .filter(|&i| m.normals[i] == [1.0, 0.0, 0.0] && m.levels[i] == 1.0)
+                .map(|i| m.colors[i][3] == GRASS_ALPHA)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(step(BlockKind::Grass), [true; 4]);
+        let pit = step(BlockKind::Dirt);
+        assert_eq!(pit.iter().filter(|&&green| green).count(), 4, "the fringe");
+        assert_eq!(pit.len(), 8, "and the earth under it");
+    }
+
     #[test]
     fn a_raw_wall_underground_is_rough_and_whole() {
         let mut world = World::new(Pos::new(8, 5, 8));
