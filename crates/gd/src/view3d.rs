@@ -106,7 +106,11 @@ void fragment() {
 		albedo *= COLOR.b > COLOR.r && !smoothed(UV.y) ? mountain(world_pos, normal) : vec3(clouds(world_pos.xz));
 		albedo *= smoothed(UV.y) ? dressed(world_pos, width, COLOR.b > COLOR.r, normal)
 				: matter(world_pos, width, COLOR.b > COLOR.r, normal);
-		albedo *= mix(vec3(1.0), lee, smoothstep(0.1, -0.25, dot(face, to_sun)));
+		float turned = smoothstep(0.1, -0.25, dot(face, to_sun));
+		albedo *= mix(vec3(1.0), lee, turned);
+		if (outer(world_pos, face)) {  // the world's own shaded sides: a wall of ink from behind
+			albedo *= mix(vec3(1.0), vec3(1.75, 1.62, 1.45), turned);
+		}
 		NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
 	}
 	if (face.y > 0.9 && UV.y < 2.5) {
