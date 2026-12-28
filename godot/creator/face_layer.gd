@@ -22,6 +22,8 @@ var blink := true
 var shut := false
 ## Talks: the jaw and mouth corners in syllables, wide on accents, with pauses.
 var talk := false
+## Yawns: the jaw wide, slowly.
+var yawns := false
 ## Pose name -> amount to show instead of the above, still (checks and shots); {} for the live face.
 var fixed := {}
 ## Errors met in `setup` (pushed as warnings too).
@@ -43,6 +45,7 @@ var _blink_in := 0.0  # seconds to the next blink
 var _blink_t := -1.0  # seconds into the blink running, -1 none
 var _blink_amount := 0.0
 var _talk_jaw := 0.0
+var _yawn := 0.0
 var _syllable_t := 0.0
 var _syllable_len := 0.0
 var _syllable_open := 0.0
@@ -109,6 +112,8 @@ func amounts() -> Dictionary:
 			out[e] = _weights[e]
 	if maxf(_blink_amount, squint) > 0.0:
 		out["blink"] = maxf(_blink_amount, squint)
+	if _yawn > 0.0:
+		out["talk_jaw"] = smoothstep(0.0, 1.0, _yawn)
 	if _talk_jaw > 0.0:
 		out["talk_jaw"] = _talk_jaw
 		out["talk_corners"] = _talk_jaw
@@ -189,6 +194,8 @@ func _step(delta: float) -> void:
 		if _blink_in <= 0.0:
 			_blink_t = 0.0
 			_blink_in = _rng.randf_range(tm.blink_interval[0], tm.blink_interval[1])
+	if yawns or _yawn > 0.0:
+		_yawn = move_toward(_yawn, 1.0 if yawns else 0.0, delta * 1.8)
 	# Talk: syllables open and close the jaw (a half sine each); every few an accent opens wide;
 	# now and then a pause.
 	if not talk:

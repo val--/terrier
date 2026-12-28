@@ -182,6 +182,19 @@ impl Dwarf {
             .and_then(|(food, eats)| eats.then_some(food))
     }
 
+    /// The ticks left of the meal or the sleep he is in, if nothing cuts it short; `None` in neither.
+    pub fn rest_left(&self) -> Option<u32> {
+        match &self.job {
+            Some(Job::Need(NeedJob::Eat {
+                left: left @ 1.., ..
+            })) => Some(*left),
+            Some(Job::Need(NeedJob::Sleep { asleep: true, .. })) => {
+                Some((SLEEP_FULL - self.needs.sleep).div_ceil(SLEEP_GAIN))
+            }
+            _ => None,
+        }
+    }
+
     fn eating_at(&self) -> Option<(Pos, bool)> {
         match &self.job {
             Some(Job::Need(NeedJob::Eat { food, left, .. })) => Some((*food, *left > 0)),

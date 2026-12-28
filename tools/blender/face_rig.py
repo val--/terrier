@@ -85,32 +85,51 @@ MEET_SHARE = 0.45  # the closed lids meet this share of the way up from the lowe
 BLINK_OVERLAP = 1.15
 EXPRESSIONS = {
     "neutral": {},
-    # Eyes smile first: lower lids up, brows lifted a little, corners up and back.
+    # The brows are modelled stern, inner ends low: at ease, he lifts them level, his mouth a little up.
+    "calm": {
+        "BrowInner": {"move": (0.0, 0.0, 0.0085)}, "BrowOuter": {"move": (0.0, 0.0, 0.0005)},
+        "LidLower": {"rot": (0.0, -4.0, 0.0)}, "MouthCorner": {"move": (-0.001, 0.002, 0.005)},
+    },
+    # Eyes smile first: lower lids well up, brows high and round, the moustache up and wide with the corners.
     "happy": {
-        "BrowInner": {"move": (0.0, 0.0, 0.0025)}, "BrowOuter": {"move": (0.0, 0.0, 0.002)},
-        "LidUpper": {"rot": (0.0, 8.0, 0.0)}, "LidLower": {"rot": (0.0, -18.0, 0.0)},
-        "MouthCorner": {"move": (-0.002, 0.003, 0.0045)},
+        "BrowInner": {"move": (0.001, 0.0, 0.0135)}, "BrowOuter": {"move": (0.0, 0.0, 0.006)},
+        "LidUpper": {"rot": (0.0, 2.0, 0.0)}, "LidLower": {"rot": (0.0, -27.0, 0.0)},
+        "MouthCorner": {"move": (-0.005, 0.009, 0.018)},
         "Jaw": {"rot": (0.0, 1.0, 0.0)},
     },
     # Brows high, lids wide, jaw dropped, corners in.
     "surprised": {
-        "BrowInner": {"move": (0.001, 0.0, 0.0065)}, "BrowOuter": {"move": (0.001, 0.0, 0.0055)},
-        "LidUpper": {"rot": (0.0, -14.0, 0.0)}, "LidLower": {"rot": (0.0, 6.0, 0.0)},
-        "MouthCorner": {"move": (0.0, -0.004, -0.001)},
-        "Jaw": {"rot": (0.0, 3.5, 0.0)},
+        "BrowInner": {"move": (0.001, 0.0, 0.0155)}, "BrowOuter": {"move": (0.001, 0.0, 0.011)},
+        "LidUpper": {"rot": (0.0, -13.0, 0.0)}, "LidLower": {"rot": (0.0, 5.0, 0.0)},
+        "MouthCorner": {"move": (0.0, -0.005, -0.001)},
+        "Jaw": {"rot": (0.0, 5.0, 0.0)},
     },
     # Inner brows down and together, lids narrowed to a glare, corners down.
     "angry": {
-        "BrowInner": {"move": (0.001, -0.003, -0.005)}, "BrowOuter": {"move": (0.0, 0.0, 0.0015)},
+        "BrowInner": {"move": (0.001, -0.004, -0.007)}, "BrowOuter": {"move": (0.0, 0.0, 0.005)},
         "LidUpper": {"rot": (0.0, 18.0, 0.0)}, "LidLower": {"rot": (0.0, -10.0, 0.0)},
-        "MouthCorner": {"move": (0.0, -0.001, -0.003)},
+        "MouthCorner": {"move": (0.0, -0.002, -0.005)},
     },
     # Inner brows up and together, outer ones down, heavy upper lids, corners down.
     "sad": {
-        "BrowInner": {"move": (0.0, -0.0015, 0.005)}, "BrowOuter": {"move": (0.0, 0.0, -0.003)},
-        "LidUpper": {"rot": (0.0, 22.0, 0.0)}, "LidLower": {"rot": (0.0, -3.0, 0.0)},
-        "MouthCorner": {"move": (-0.001, 0.0, -0.0045)},
+        "BrowInner": {"move": (0.0, -0.002, 0.014)}, "BrowOuter": {"move": (0.0, 0.0, -0.005)},
+        "LidUpper": {"rot": (0.0, 16.0, 0.0)}, "LidLower": {"rot": (0.0, -3.0, 0.0)},
+        "MouthCorner": {"move": (-0.001, 0.0, -0.009)},
         "Jaw": {"rot": (0.0, 0.5, 0.0)},
+    },
+    # Eyes half shut under brows that sag at their ends, corners hanging.
+    "tired": {
+        "BrowInner": {"move": (0.0, 0.0, 0.0095)}, "BrowOuter": {"move": (0.0, 0.0, -0.005)},
+        "LidUpper": {"rot": (0.0, 31.0, 0.0)}, "LidLower": {"rot": (0.0, -4.0, 0.0)},
+        "MouthCorner": {"move": (-0.001, 0.0, -0.006)},
+        "Jaw": {"rot": (0.0, 1.5, 0.0)},
+    },
+    # Straining: brows low, eyes screwed up from below, teeth set, the mouth drawn wide.
+    "effort": {
+        "BrowInner": {"move": (0.001, -0.004, -0.006)}, "BrowOuter": {"move": (0.0, 0.0, -0.003)},
+        "LidUpper": {"rot": (0.0, 13.0, 0.0)}, "LidLower": {"rot": (0.0, -25.0, 0.0)},
+        "MouthCorner": {"move": (-0.002, 0.007, 0.002)},
+        "Jaw": {"rot": (0.0, 2.0, 0.0)},
     },
 }
 TALK_CORNERS = {"MouthCorner": {"move": (0.0, -0.003, 0.0)}}  # in as the jaw opens
@@ -120,7 +139,7 @@ TALK_CORNERS = {"MouthCorner": {"move": (0.0, -0.003, 0.0)}}  # in as the jaw op
 # syllables, the shape leading the beat by one frame.
 TIMING = {
     "blink_interval": [2.0, 6.0], "blink_close": 0.067, "blink_hold": 0.033, "blink_open": 0.133,
-    "expression_blend": 0.2,
+    "expression_blend": 0.35,
     "syllable": [0.11, 0.22], "syllable_open": [0.2, 0.45], "accent_every": [3, 6],
     "accent_open": [0.75, 1.0], "pause_every": [6, 11], "pause": [0.25, 0.5],
 }

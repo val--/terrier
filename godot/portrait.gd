@@ -193,6 +193,9 @@ func play(which: int) -> void:
 	gestures.carries = carries
 	gestures.walking = walks
 	gestures.running = clip == "run"
+	gestures.downhill = clip == "ramp_down"
+	gestures.curled = sleeps
+	gestures.toils = clip in ["dig", "ladder"] or clip.begins_with("climb")
 	gestures.load = DwarfView.LOADS.get(carries, 0.0)
 	gestures.set_mood(now.get("mood", Mood.NONE))
 	_lay_hat()

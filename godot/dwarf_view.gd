@@ -50,8 +50,10 @@ const TIRED := 0.2
 const TURN_TICKS := 45.0
 const HEIGHT := 1.15
 const BLEND := 0.2
+## From a walk to a stand.
+const STOP_BLEND := 0.35
 ## Into the dig: short, the first swing starts at once. Out of it: the last strike settles.
-const DIG_BLEND_IN := 0.15
+const DIG_BLEND_IN := 0.2
 const DIG_BLEND_OUT := 0.3
 const MARKER_SIZE := 0.9
 ## How dark the ground is under a boot that is down, and the heights of its toes (metres over the ring) between which
@@ -95,15 +97,24 @@ const CUT_ROOM := 0.2
 const FADE_EASE := 8.0
 ## How much each weighs on him (Gestures.load).
 const LOADS := {"stone": 1.0, "log": 0.8, "ration": 0.35}
-## Asleep (TerrierSim.dwarf_need), he lies on his side: the body turned a quarter about his
-## facing, raised so his shoulder rests on the floor, eased in and out at LIE_EASE turns a second,
-## while he curls up (the `sleep` clip, REST_BLEND seconds in), and a "z" floats over him. Eating, he
-## sits on the floor (`eat`), a loaf in his hands, LOAF_SIZE of one as it is carried.
-const REST_BLEND := 0.5
+## Eating (TerrierSim.dwarf_need), he sits down on the floor (`eat`), and once down has a loaf in his hands,
+## LOAF_SIZE of one as it is carried. To sleep he sits down, lays his hat on the floor and rolls onto his
+## side, the body turned a quarter about his facing and raised so his shoulder rests on the floor, while he
+## curls up (`sleep`); a "z" floats over him. He gets up the same way, in time to stand when the need is
+## over (`_rest`). Seconds to sit down, or up, and to roll over; each starts and ends slowly.
+const SIT := 1.1
+const ROLL := 1.2
+## Woken or called away before that, he is up this much faster.
+const HURRIED := 3.0
+## How high his hips are over his feet's floor in `eat` and in `sleep`, before he is laid on his side, in metres.
+const HIPS := Vector2(0.19, 0.415)
+## His hat leaves his head as he sits, this far down, and is on the floor this far into the roll.
+const HAT_OFF := [0.75, 1.35]
+## Where his right hand holds it on the way: the right of its brim, in the hat's own axes.
+const HAT_HOLD := Vector3(-0.24, 0.21, 0.05)
 const LOAF_SIZE := 0.75
 const LIE_LIFT := 0.18
 const LIE_SHIFT := 0.5  # from his feet to his middle: he lies over his own cell
-const LIE_EASE := 2.5
 ## Where his hat stands while he sleeps: on the floor behind his back.
 const HAT_AT := Vector3(-0.34, 0.0, -0.36)
 ## The hat with a lamp, and how long the lamp takes to light or go out, in seconds.
@@ -197,8 +208,10 @@ var _fade_material := fade_overlay()
 var _fade := Color.WHITE
 ## The cut he was last drawn in ([level mode, level]): in another, his fade changes at once.
 var _fade_cut := []
-## How far he lies down, 0 (standing) to 1 (asleep on his side), and his "z".
-var _lie := 0.0
+## How far down he is: 0 standing, 1 sat on the floor, 2 lying on his side (`_rest`).
+var _down := 0.0
+## The clips' time while he sits, rolls or gets up: seconds into it and how long it lasts, 0 at no such time.
+var _eased := Vector2.ZERO
 var _breath := 1.0  # his idle clip's rate
 var _watched := -1  # the dwarf he looks at, -1 none, and the seconds till he looks for another
 var _watch_left := 0.0
@@ -208,6 +221,7 @@ var _loaf: Node3D  # in his hands while he eats
 var _z: Label3D
 ## His hat on the floor while he sleeps; null when it is on his head.
 var _hat: Node3D
+var _hat_down := Transform3D.IDENTITY  # where it ends there
 
 
 func _ready() -> void:
@@ -349,7 +363,8 @@ func doff(off: bool) -> void:
 		_hat = _rig.laid_down("headwear")
 		if _hat == null:
 			return
-		_hat.transform = Transform3D(Basis.from_scale(_rig.scale), HAT_AT) * _hat.transform
+		_hat_down = Transform3D(Basis.from_scale(_rig.scale), HAT_AT) * _hat.transform
+		_hat.transform = _hat_down
 		add_child(_hat)
 	else:
 		_hat.free()
@@ -567,35 +582,84 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		activity = "ladder"
 	elif activity == "walking" and _move.hurry:
 		activity = "hurrying"
-	elif activity == "idle" and sim.dwarf_need(index) in ["eating", "sleeping"]:
-		activity = sim.dwarf_need(index)
-	set_activity(activity)
-	var asleep: bool = sim.dwarf_need(index) == "sleeping"
-	_lie = move_toward(_lie, 1.0 if asleep else 0.0, LIE_EASE * delta)
-	body.rotation.z = _lie * PI / 2.0
-	body.position = _lie * Vector3(LIE_SHIFT, LIE_LIFT, 0.0)
-	_z.visible = asleep and _lie > 0.99
-	doff(asleep)
+	activity = _rest(activity, delta)
+	var asleep := activity == "sleeping"
+	_z.visible = asleep and _down == 2.0
 	if _rig != null and _rig.face != null:
-		_rig.face.shut = asleep
+		_rig.face.shut = asleep and _down > 1.3
 	if _gestures != null:
 		_gestures.carries = sim.dwarf_carrying(index)
 		_gestures.on_shoulder = climbing or activity == "ladder"
 		_gestures.walking = activity in STRIDES
 		_gestures.running = activity == "hurrying"
+		_gestures.downhill = activity == "ramp_down"
+		_gestures.curled = asleep
+		_gestures.toils = climbing or activity in ["digging", "ladder"]
 		_gestures.load = 0.0 if climbing or activity == "ladder" else LOADS.get(sim.dwarf_carrying(index), 0.0)
 		_gestures.set_mood(_mood(activity, delta))
 		_gestures.gaze = _watch(delta)
 		# Not followed last frame (the 2D map was shown): he has held it all along, no blend.
-		if Engine.get_process_frames() - 1 != _followed_frame:
+		if Engine.get_process_frames() - _followed_frame > 1:
 			_gestures.settle()
 		_followed_frame = Engine.get_process_frames()
 	if _feet != null:
 		_feet.body_y = global_position.y
-		var on := 0.0 if climbing or kind in LADDERS or _lie > 0.0 or activity == "eating" else 1.0
+		var on := 0.0 if climbing or kind in LADDERS or _down > 0.0 else 1.0
 		_feet.holds = activity in STRIDES
 		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * delta)
 	_place_marker(climbing)
+
+
+## Sits him down, lays him down or gets him up for his need, and plays what he does: `activity`, or, standing
+## idle, "sitting", "eating", "sleeping" or still "idle", getting up. Returns it.
+func _rest(activity: String, delta: float) -> String:
+	var need: String = sim.dwarf_need(index) if activity == "idle" else ""
+	var left := sim.dwarf_rest_left(index)
+	var goal := 0.0
+	if not need.is_empty():
+		goal = 0.0 if left < SIT else 2.0 if need == "sleeping" and left > SIT + ROLL else 1.0
+	if Engine.get_process_frames() - _followed_frame > 1 and goal != _down:  # he has been down all along
+		_down = goal
+		delta = 0.0
+	var rolls := _down > 1.0 or _down == 1.0 and goal == 2.0
+	_down = move_toward(_down, goal, delta / (ROLL if rolls else SIT) * (HURRIED if activity != "idle" else 1.0))
+	if goal == 2.0 and _down >= 1.0:
+		activity = "sleeping"
+	elif goal > 0.0 or activity == "idle" and _down > 1.0:
+		activity = "eating" if need == "eating" and _down == 1.0 else "sitting"
+	var before := _activity
+	set_activity(activity)
+	if delta == 0.0 and _player != null and activity != before:
+		_eased = Vector2.ZERO
+		_player.advance(maxf(SIT, ROLL))
+	# He rolls about his hips, which stay near the floor: straight from where they are sat to where they lie.
+	var lie := smoothstep(1.0, 2.0, _down)
+	var turn := lie * PI / 2.0
+	var hips := lerpf(HIPS.x, HIPS.y, lie)
+	var at := Vector3(0.0, HIPS.x, 0.0).lerp(Vector3(LIE_SHIFT - HIPS.y, LIE_LIFT, 0.0), lie)
+	body.rotation.z = turn
+	body.position = at - Vector3(-sin(turn), cos(turn), 0.0) * hips if lie > 0.0 else Vector3.ZERO
+	if _gestures != null:
+		_gestures.stoop = pow(sin(PI * minf(_down, 1.0)), 2.0)
+	doff(_down > HAT_OFF[0] and (need == "sleeping" or _down > 1.0))
+	_carry_hat()
+	return activity
+
+
+## His hat on its way between his head and the floor.
+func _carry_hat() -> void:
+	_gestures.fetch = Vector3.INF
+	if _hat == null:
+		return
+	if _down >= HAT_OFF[1]:
+		_hat.transform = _hat_down
+		return
+	var t := smoothstep(HAT_OFF[0], HAT_OFF[1], _down)
+	_gestures.fetch = _hat.global_transform * HAT_HOLD
+	var worn: Node3D = _rig.skeleton.get_node("Slot_headwear").get_child(0)
+	var from := global_transform.affine_inverse() * worn.global_transform
+	_hat.transform = from.interpolate_with(_hat_down, t)
+	_hat.position += Vector3(-0.12, 0.08, -0.05) * sin(PI * t)
 
 
 ## Greets dwarf `who` in `after` seconds, `how` as gestures.gd `greet` has it, his eyes on him (greetings.gd).
@@ -643,7 +707,7 @@ func _mood(activity: String, delta: float) -> Gestures.Mood:
 		_needs_in = 0.5
 		_tired = sim.dwarf_needs(index).get("sleep", 1.0) < TIRED
 	var need: String = sim.dwarf_need(index)
-	if need == "eating":
+	if activity == "eating":
 		return Gestures.Mood.EAT
 	if need == "sleeping" or activity not in ["idle", "walking"] and activity not in RAMPS:
 		return Gestures.Mood.NONE
@@ -708,7 +772,7 @@ func _place_marker(climbing: bool) -> void:
 ## The dark under each boot, fading as it leaves the ground (dwarf_marker.gdshader); none off his feet.
 func _shade_soles() -> void:
 	var dark := Vector2.ZERO
-	if _feet != null and _feet.active and _activity not in ["sleeping", "eating"]:
+	if _feet != null and _feet.active and _activity not in ["sleeping", "eating", "sitting"]:
 		var to_quad := _marker.global_transform.affine_inverse()
 		for i in 2:
 			if _feet.soles[i].is_empty():
@@ -726,8 +790,9 @@ func set_activity(activity: String) -> void:
 	if activity == _activity:
 		return
 	var was_digging := _activity == "digging"
-	var was_resting := _activity in ["eating", "sleeping"]
+	var was_resting := _down > 0.0
 	var was_walking := _activity in STRIDES
+	_eased = Vector2.ZERO
 	_activity = activity
 	if _player == null:
 		return
@@ -750,11 +815,19 @@ func set_activity(activity: String) -> void:
 			# In place like walk: the planted foot moves back one block per move.
 			var gait := "run" if activity == "hurrying" else activity
 			_player.play(gait, DIG_BLEND_OUT if was_digging else BLEND, 1.0 / (_move.seconds * _gait_speed[gait]))
-		"eating", "sleeping":
-			_player.play("eat" if activity == "eating" else "sleep", REST_BLEND)
+		"sitting":  # the loaf not in his hands yet, or no more
+			_player.play("eat", ROLL if _down > 1.0 else SIT, 0.0)
+			_eased = Vector2(0.0, ROLL if _down > 1.0 else SIT)
+		"eating":
+			_player.play("eat", BLEND)
+		"sleeping":
+			_player.play("sleep", ROLL)
+			_eased = Vector2(0.0, ROLL)
 		_:
 			# Each at his own pace, or a crowd standing about breathes as one.
-			_player.play("idle", DIG_BLEND_OUT if was_digging else REST_BLEND if was_resting else BLEND, _breath)
+			_player.play("idle", DIG_BLEND_OUT if was_digging else SIT if was_resting else STOP_BLEND if was_walking else BLEND, _breath)
+			if was_resting:
+				_eased = Vector2(0.0, SIT)
 	if activity in STRIDES:
 		_player.seek(step * _player.current_animation_length, false)
 	if _loaf != null:
@@ -827,6 +900,20 @@ func _place_climb(ahead: float) -> void:
 	_player.seek(clampf(_move.progress * climb.length + ahead * _climb_rate(), 0.0, climb.length), false)
 
 
+## The clips' seconds in `delta`: sitting down or up, few at first and at the end.
+func _ease_clips(delta: float) -> float:
+	if _eased.y <= 0.0:
+		return delta
+	var from := smoothstep(0.0, _eased.y, _eased.x)
+	_eased.x += delta
+	var to := smoothstep(0.0, _eased.y, _eased.x)
+	var past := maxf(_eased.x - _eased.y, 0.0)
+	var step := (to - from) * _eased.y + past
+	if past > 0.0:
+		_eased = Vector2.ZERO
+	return step
+
+
 func _process(delta: float) -> void:
 	if _player == null:
 		return
@@ -837,7 +924,7 @@ func _process(delta: float) -> void:
 	elif _activity == "ladder":
 		_place_ladder(-delta)
 	_gestures.advance(delta)
-	_player.advance(delta)
+	_player.advance(_ease_clips(delta))
 	if _activity.begins_with("climb") and not _player.is_playing():
 		# A frame at least as long as the climb (a stall: the sim runs at most 8 ticks of it) ran
 		# the clip, which does not loop, to its end, and that stops it: on again where the move is.

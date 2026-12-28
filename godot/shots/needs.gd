@@ -79,7 +79,7 @@ func _eat() -> bool:
 		return kit.fail("needs shots: dwarf 0 did not eat in 60 s (%s)" % main.sim.dwarf_activity(0))
 	main.set_view_2d(false)
 	main.rig.position = main.sim.dwarf_position(0)
-	await kit.seconds(1.0)  # he sits down
+	await kit.seconds(1.8)  # he sits down
 	Engine.time_scale = 0.0
 	var eater = main.dwarves[0]
 	if eater._player.current_animation != "eat" or not eater.hold_point("loaf").visible:
@@ -110,7 +110,7 @@ func _sleep() -> bool:
 	main.set_view_2d(false)
 	main.rig.position = main.sim.dwarf_position(1)
 	main.rig.set_zoom(5.0)
-	await kit.seconds(1.0)
+	await kit.seconds(3.0)
 	Engine.time_scale = 0.0
 	var sleeper = main.dwarves[1]
 	if sleeper._player.current_animation != "sleep" or sleeper._rig.face.amounts().get("blink", 0.0) < 0.99:

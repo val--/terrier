@@ -1347,7 +1347,11 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
 - `godot/gestures.gd`: what he does with his arms, back and head over the playing clip, a
   `SkeletonModifier3D` before foot placement (two-bone reaches, no clips):
   the speaker of a chat moves his hands, the listener nods, they take turns; tired (energy under
-  `dwarf_view.gd` `TIRED`) he stoops, rubs an eye and yawns; he chews. With nothing to do
+  `dwarf_view.gd` `TIRED`) he stoops a little, rubs an eye and yawns; he chews.
+  His face goes with it (`_feeling`): calm, happy when he greets, chats or eats (at times surprised at what he
+  hears), tired, straining when he digs, climbs, carries a stone or a log, or is dazzled. Hands, back and head
+  start and stop slowly (`_glide`), and his head never goes far down (`HEAD_DOWN`), so his face stays in sight.
+  With nothing to do
   he shifts his weight from leg to leg, feet still, puts a hand on his hip or his thumbs in his belt, strokes his beard or
   stretches, and looks about: the eyes first, then the head, the shoulders a little (`gaze`). He
   watches a dwarf who walks by before him (`dwarf_view.gd` `_watch`, 5 m) and the one he chats with. A full hand does
@@ -1416,7 +1420,7 @@ from the concept `assets/concept/dwarf/miner-a.png`, then finished in Blender by
 clips: `idle` (Tripo's), `walk`, `dig`, `run`, `ramp_up`, `ramp_down`, `climb_up`, `climb_down` and
 `ladder` (hand-keyed), plus two held carry poses. `dwarf_view.gd` scales it to 1.15 m (a block is 1 m), turns it to face its walk or
 its dig target, and plays `walk` while the sim reports `walking`, `dig` while `digging` and `idle`
-otherwise (0.2 s blends, 0.15 s into the dig, 0.3 s out of it). Walking onto or off a ramp plays
+otherwise (0.2 s blends, 0.2 s into the dig, 0.3 s out of it, 0.35 s from a walk to a stand). Walking onto or off a ramp plays
 `ramp_up` or `ramp_down` at the rate where its stride matches the move; a climb plays `climb_up`
 or `climb_down` (below). On a ladder he goes straight up or down with the sim, facing the
 ladder's wall (the sim's facing), 0.14 from his cell's middle towards it (`LADDER_REACH`, the
@@ -1682,6 +1686,11 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   back, his right foot behind (`feet`), and cocks it behind his right shoulder, that hand up the handle
   (`slide`), never over his head; it slides back down as he strikes, his knees bent, the point going into
   the block's face. The places were searched for both hands to reach them, clear of the belly and head. The check wants both hands wrapped round the handle all along.
+- Going down to rest and getting up (`dwarf_view.gd` `_rest`): to eat he sits down in 1.1 s, bending ahead
+  over his feet, slow at first and at the end, and has the loaf once he is down. To sleep he sits down the
+  same way, lays his hat on the floor with his right hand and rolls onto his side in 1.2 s. He is up again by
+  the end of the meal or the sleep (`TerrierSim.dwarf_rest_left`), as he may walk off at once; called away
+  sooner, he gets up three times as fast.
 - Resting (`eat`, `sleep`, `make_rests`): eating he sits on the floor, legs out, a loaf between
   his palms, elbows down, brought up to his mouth and tilted there (it hangs on the bone `Eat_Loaf`, shown by `dwarf_view.gd` only then); asleep he curls up and
   breathes slowly, eyes shut (`face_layer.gd` `shut`). The clip has him upright: the view lays him on his side.
@@ -1723,12 +1732,13 @@ over any clip. The legacy miner has none.
   at most 4 influences.
 - `face.json` (generated; model axes +X forward, +Y left, +Z up, model units): the bones' heads,
   and per pose and bone a turn (rotation vector, degrees, about the bone's head) and a move, as
-  deltas in the head's rest frame. Poses: the expressions `neutral`, `happy`, `surprised`,
-  `angry`, `sad`; `blink` (a little past closed, so the lids overlap); `talk_jaw` (the jaw at
+  deltas in the head's rest frame. Poses: the expressions `neutral`, `calm`, `happy`,
+  `surprised`, `angry`, `sad`, `tired`, `effort` (large, brows above all: a beard hides the mouth, and the
+  brows are modelled stern, so `neutral` looks cross and the game shows `calm` instead); `blink` (a little past closed, so the lids overlap); `talk_jaw` (the jaw at
   its widest, 5°) and `talk_corners`. Poses blend linearly; the jaw's turn is kept within
   `jaw_max_deg`. The mouth corners follow the jaw at 0.5, baked into every pose that opens it;
   the lids follow the eyeballs at `lid_follow` (0.15), applied by the creator. `timing`: blinks
-  2 to 6 s apart (2 frames closing, 1 held, 4 opening), expression changes over 0.2 s, talk
+  2 to 6 s apart (2 frames closing, 1 held, 4 opening), expression changes over 0.35 s, talk
   syllables 0.11 to 0.22 s, opening the jaw 0.2 to 0.45 of its widest, an accent (0.75 to 1)
   every 3 to 6 syllables, a pause (0.25 to 0.5 s) every 6 to 11.
 - Pieces follow the face: `face_rig.follow_face(piece, body, armature, bones)` skins a head

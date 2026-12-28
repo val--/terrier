@@ -21,6 +21,7 @@ const POSES := {
 	"eye": Vector3(0.215, 0.188, 0.156), "yawn": Vector3(0.285, 0.074, 0.052),
 	"shield": Vector3(0.28, 0.20, 0.17), "wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.205, 0.035, 0.153), "stretch": Vector3(0.0, 0.24, 0.36),
 	"hug": Vector3(0.165, -0.100, 0.145), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
+	"hat": Vector3(0.05, 0.25, 0.25),  # or wherever it is (`fetch`)
 }
 ## "beard" is the side of his jaw: his arms are short, and one that reaches his chin lies right across his
 ## chest, its forearm folded back over it: it looked like two arms crossed.
@@ -68,6 +69,7 @@ const HANDS := {
 	"yawn": [Vector3(0.0, 0.5, -0.85), Vector3(-1.0, 0.0, 0.0), 0.25, 0.25],
 	"wave": [Vector3(0.0, 1.0, 0.0), Vector3(1.0, 0.0, 0.0), 0.0, 0.0],
 	"shield": [Vector3(0.1, 0.75, -0.65), Vector3(1.0, 0.0, 0.1), 0.15, 0.1],
+	"hat": [Vector3(0.1, 0.9, -0.35), Vector3(-0.9, 0.0, -0.35), 0.4, 0.3],
 	"stretch": [Vector3(0.0, 1.0, 0.3), Vector3(1.0, 0.0, 0.0), 0.9, 0.9],
 }
 ## A whole curl turns each joint of a finger, and of the thumb, by this (degrees).
@@ -96,10 +98,9 @@ const STANCE_CHEST := 9.0
 const STANCE_LASTS := [5.0, 12.0]
 const LEGS := [["R_Thigh", "R_Calf", "R_Foot"], ["L_Thigh", "L_Calf", "L_Foot"]]
 ## Where he looks, in degrees to his right and up: as far as his head turns, then his eyes; each eased at
-## its rate, the eyes first. Looking about, he holds a direction GLANCE_LASTS seconds.
+## its rate (HEAD_GLIDE, EYES_EASE), the eyes first. Looking about, he holds a direction GLANCE_LASTS seconds.
 const HEAD_MOST := Vector2(52.0, 20.0)
 const EYES_MOST := Vector2(20.0, 10.0)
-const HEAD_EASE := 4.5
 const EYES_EASE := 14.0
 const GLANCE_LASTS := [1.5, 4.5]
 ## Walking tired, he drags his feet: a foot off the ground rises DRAG_LOW less (of 1), flatter as much, his
@@ -113,7 +114,7 @@ const HANG := 1.35
 ## Under a load of 1 on his right shoulder: bent ahead, his head up again, leaning away from it (degrees),
 ## his hips under it and low on bent knees (model units). In his arms: leaning back from it.
 const LOAD_BEND := 9.0
-const LOAD_BACK := -6.0
+const LOAD_BACK := -3.0
 const LOAD_TILT := 10.0
 const LOAD_SHIFT := 0.022
 const LOAD_SINK := 0.026
@@ -124,6 +125,22 @@ const ARMS := [["R_Upperarm", "R_Forearm", "R_Hand"], ["L_Upperarm", "L_Forearm"
 ## Approach rates, per second.
 const HAND_EASE := 7.0
 const BODY_EASE := 3.0
+## As much, for what starts and stops slowly (`_glide`): his hands, his back and head, where he looks.
+const HAND_GLIDE := 11.0
+const BODY_GLIDE := 5.5
+const HEAD_GLIDE := 7.5
+## How fast an arm leaves the clip, or comes back to it, per second; at once for his work.
+const TAKE := 2.2
+const TAKE_WORK := 5.0
+## Standing, his clip leans him back on his heels, and going down a slope: brought up by this much (degrees).
+const UPRIGHT := 4.0
+## Sitting down and getting up, his weight goes ahead over his feet: back and head (degrees).
+const STOOP := Vector2(24.0, -10.0)
+const UPRIGHT_DOWN := 5.0
+## His head goes down as far as HEAD_DOWN with his back, then only by the rest of it less HEAD_KEEPS: his face
+## stays in sight (degrees).
+const HEAD_DOWN := 24.0
+const HEAD_KEEPS := 0.65
 ## Seconds between a tired dwarf's yawns or rubs of an eye, and how long one lasts.
 const WEARY_EVERY := [5.0, 10.0]
 const WEARY_LASTS := 1.9
@@ -153,6 +170,14 @@ var load := 0.0
 var walking := false
 ## Whether he runs (the `run` clip), his fists closed.
 var running := false
+## Whether he goes down a slope, lies curled up, or works or climbs: his face, and how he holds his head, say so.
+var downhill := false
+var curled := false
+var toils := false
+## How much he bends ahead to sit down or get up, 0 to 1.
+var stoop := 0.0
+## The point his right hand goes to, in the world (his hat, dwarf_view.gd `_carry_hat`); INF: none.
+var fetch := Vector3.INF
 ## Set by dwarf_view.gd: his face, or null.
 var face: Node
 ## The point he looks at, in the world (dwarf_view.gd: the one he talks with, or who goes by); INF: none.
@@ -167,6 +192,7 @@ var _wave := 0.0  # seconds of wave left
 var _hails := false  # it is a hand raised, not waved
 var _nod := 0.0  # seconds of nod left
 var _dazzled := 0.0  # seconds of it left
+var _doze := 0.0  # how far his eyes shut for a yawn or a stretch
 var _flinch := 0.0  # how much his head is turned from the light, 0 to 1
 ## Where his waist, head, hands and feet are, in his skeleton, once posed: his shadow (dwarf_view.gd `figure`).
 var figure := PackedVector3Array()
@@ -177,6 +203,7 @@ var _grip := [Quaternion.IDENTITY, Quaternion.IDENTITY]  # each hand's way (HAND
 var _curl := [Vector2.ZERO, Vector2.ZERO]  # and its fingers' curl, its index's
 var _closed := 0.0  # how far his fingers close on his way
 var _hand := [REST_HAND, REST_HAND]  # eased points, each arm
+var _hand_speed := [Vector3.ZERO, Vector3.ZERO]
 var _elbow := [ELBOW, ELBOW]
 var _with_head := [0.0, 0.0]  # how much its point goes with his head (ON_HEAD)
 var _item := Vector3.ZERO  # where what he carries is, eased, and how much it is raised ahead
@@ -186,6 +213,7 @@ var _shown := ""  # what he carried last
 var _aside := 0.0  # 1: his load is on his shoulder, 0: in his arms
 var _hold := [0.0, 0.0]  # how much each arm leaves the clip
 var _bend := Vector2.ZERO  # degrees ahead: back, head
+var _bend_speed := Vector2.ZERO
 var _turn := 0.0  # degrees: the head's tilt
 var _stance := 0.0  # his weight, eased: -1 on the left leg, 1 on the right
 var _lean_to := 0.0
@@ -193,6 +221,8 @@ var _stance_left := 0.0
 var _glance := Vector2.ZERO  # where he looks when nothing holds his eye
 var _glance_left := 0.0
 var _look := Vector2.ZERO  # the head's turn now, and the eyes' on top
+var _look_speed := Vector2.ZERO
+var _said := "happy"  # his face as he talks or listens
 var _eyes := Vector2.ZERO
 var _laden := 0.0  # `load`, eased
 var _drag := 0.0  # how much he drags his feet
@@ -244,7 +274,6 @@ func set_mood(what: Mood) -> void:
 	_weary = ""
 	if face != null:
 		face.talk = what == Mood.SPEAK or what == Mood.EAT
-		face.expression = "happy" if what in [Mood.SPEAK, Mood.LISTEN] else "sad" if what == Mood.TIRED else "neutral"
 
 
 ## At once as he would be in a while: he was not shown before. A greeting is still to be seen.
@@ -279,6 +308,22 @@ func dazzle() -> void:
 	_dazzled = DAZZLE_LASTS
 
 
+## The face that goes with what he does.
+func _feeling() -> String:
+	if _dazzled > 0.0:
+		return "effort"
+	if _wave > 0.0 or _nod > 0.0 or not _greeting.is_empty():
+		return "happy"
+	if mood == Mood.TIRED:
+		return "tired"
+	if toils or load > 0.5:
+		return "effort"
+	match mood:
+		Mood.SPEAK, Mood.LISTEN: return _said
+		Mood.EAT: return "happy"
+	return "calm"
+
+
 func _greet(delta: float) -> void:
 	_nod = maxf(_nod - delta, 0.0)
 	if _greeting.is_empty():
@@ -309,13 +354,13 @@ func advance(delta: float) -> void:
 	var points := _pose
 	match mood:
 		Mood.SPEAK:
-			bend = Vector2(2.0 + 2.0 * sin(_t * 2.1), 4.0 * sin(_t * 5.3))
-			tilt = 6.0 * sin(_t * 1.3)
+			bend = Vector2(2.0 + 1.5 * sin(_t * 1.7), 3.0 * sin(_t * 4.1))
+			tilt = 4.0 * sin(_t * 1.3)
 		Mood.LISTEN:  # nods now and then
 			bend.y = 9.0 * maxf(sin(_t * 6.0), 0.0) * float(fmod(_t, 4.0) < 1.05)
 			tilt = 5.0
 		Mood.TIRED:
-			bend = Vector2(13.0 + 2.5 * sin(_t * 1.5), 14.0 + 3.0 * sin(_t * 0.9))
+			bend = Vector2(8.0 + 1.5 * sin(_t * 1.5), 5.0 + 2.5 * sin(_t * 0.9))
 			if _weary == "yawn":
 				bend = Vector2(-3.0, -12.0)
 		Mood.EAT:
@@ -323,6 +368,10 @@ func advance(delta: float) -> void:
 		Mood.REST:
 			if _pose[0] == "stretch":
 				bend = Vector2(-9.0, -10.0)
+	if mood in [Mood.SPEAK, Mood.LISTEN, Mood.REST]:
+		bend += Vector2(UPRIGHT, -UPRIGHT)
+	elif downhill:
+		bend += Vector2(UPRIGHT_DOWN, -UPRIGHT_DOWN)
 	var held: Array = [] if carries.is_empty() else SHOULDERED[carries] if on_shoulder else CARRIES[carries]
 	if not held.is_empty():
 		points = held[0]
@@ -336,6 +385,8 @@ func advance(delta: float) -> void:
 		bend += Vector2(over, -0.6 * over) * load
 	elif bushy and points[0] in ON_HEAD:
 		points = ["", points[1]]
+	if fetch.is_finite():
+		points = ["hat", ""]
 	_shown = carries
 	_laden = lerpf(_laden, load, 1.0 - exp(-BODY_EASE * delta))
 	_drag = lerpf(_drag, float(walking and mood == Mood.TIRED), 1.0 - exp(-BODY_EASE * delta))
@@ -352,15 +403,21 @@ func advance(delta: float) -> void:
 		waves = false
 	_flinch = move_toward(_flinch, float(dazzled), delta * 5.0)
 	if face != null:
-		face.squint = SHUT * _flinch
+		var closes := 0.0 if _weary.is_empty() and _pose[0] != "stretch" else 0.8  # yawning, rubbing an eye, stretching
+		_doze = move_toward(_doze, closes, delta * 3.0)
+		face.squint = maxf(SHUT * _flinch, _doze)
+		face.expression = _feeling()
+		face.yawns = _weary == "yawn"
 	_rock = move_toward(_rock, float(waves and not _hails), delta * 4.0)
 	var ease := 1.0 - exp(-BODY_EASE * delta)
-	_bend = _bend.lerp(bend, ease)
+	var bent := _glide(_bend, _bend_speed, bend, BODY_GLIDE, delta)
+	_bend = bent[0]
+	_bend_speed = bent[1]
 	_turn = lerpf(_turn, tilt, ease)
 	for i in 2:
 		var name: String = points[i]
 		var on := 0.0 if name.is_empty() else 1.0
-		_hold[i] = move_toward(_hold[i], on, delta * 3.2)
+		_hold[i] = move_toward(_hold[i], on, delta * (TAKE_WORK if toils else TAKE))
 		if name.is_empty():
 			continue
 		var to: Vector3 = POSES[name]
@@ -378,7 +435,9 @@ func advance(delta: float) -> void:
 		_grip[i] = (_grip[i] as Quaternion).slerp(way, turn).normalized()
 		_curl[i] = _curl[i].lerp(Vector2(hand[2], hand[3]), turn)
 		_with_head[i] = lerpf(_with_head[i], float(name in ON_HEAD), turn)
-		_hand[i] = _hand[i].lerp(to, 1.0 - exp(-HAND_EASE * delta))
+		var moved := _glide(_hand[i], _hand_speed[i], to, HAND_GLIDE, delta)
+		_hand[i] = moved[0]
+		_hand_speed[i] = moved[1]
 
 
 ## Shifts his weight from leg to leg while he stands.
@@ -408,7 +467,9 @@ func _look_about(delta: float) -> void:
 			to = _glance
 	var most := HEAD_MOST + EYES_MOST
 	to = to.clamp(-most, most)
-	_look = _look.lerp(to.clamp(-HEAD_MOST, HEAD_MOST), 1.0 - exp(-HEAD_EASE * delta))
+	var turned := _glide(_look, _look_speed, to.clamp(-HEAD_MOST, HEAD_MOST), HEAD_GLIDE, delta)
+	_look = turned[0]
+	_look_speed = turned[1]
 	_eyes = _eyes.lerp((to - _look).clamp(-EYES_MOST, EYES_MOST), 1.0 - exp(-EYES_EASE * delta))
 
 
@@ -417,16 +478,16 @@ func _next() -> void:
 	match mood:
 		Mood.SPEAK:
 			_pose = WORDS[_rng.randi() % WORDS.size()]
-			_left = _rng.randf_range(0.8, 1.7)
+			_left = _rng.randf_range(1.1, 2.2)
+			_said = ["happy", "happy", "calm", "surprised"][_rng.randi() % 4]
 		Mood.LISTEN:
 			_pose = HEARD[_rng.randi() % HEARD.size()]
 			_left = _rng.randf_range(3.0, 6.0)
+			_said = ["happy", "happy", "calm", "surprised"][_rng.randi() % 4]
 		Mood.TIRED:
 			_weary = ["yawn", "eye"][_rng.randi() % 2] if _weary.is_empty() else ""
 			_pose = [_weary, ""]
 			_left = WEARY_LASTS if not _weary.is_empty() else _rng.randf_range(WEARY_EVERY[0], WEARY_EVERY[1])
-			if face != null:
-				face.expression = "surprised" if _weary == "yawn" else "sad"
 		Mood.REST:
 			var idle: Array = IDLES[_rng.randi() % IDLES.size()]
 			_pose = idle[0]
@@ -448,12 +509,18 @@ func _process_modification() -> void:
 		_shift_weight(skel)
 	if maxf(_laden, _drag) > 0.01:
 		_tread(skel)
-	if _bend.length() > 0.05:
+	var bend := _bend + STOOP * stoop
+	if bend.length() > 0.05:
 		for b in _back:
-			_lean(skel, b, Vector3(0, 0, -1), _bend.x / _back.size())
+			_lean(skel, b, Vector3(0, 0, -1), bend.x / _back.size())
 		for arm in _arms:
-			_lean(skel, arm[0], Vector3(0, 0, -1), -HANG * maxf(_bend.x, 0.0))
-		_lean(skel, _head, Vector3(0, 0, -1), _bend.y)
+			_lean(skel, arm[0], Vector3(0, 0, -1), -HANG * maxf(bend.x, 0.0))
+		_lean(skel, _head, Vector3(0, 0, -1), bend.y)
+	if not curled:
+		var ahead := (skel.get_bone_global_pose(_head).basis * skel.get_bone_global_rest(_head).basis.inverse()) * Vector3.RIGHT
+		var down := rad_to_deg(atan2(-ahead.y, Vector2(ahead.x, ahead.z).length()))
+		if down > HEAD_DOWN:
+			_lean(skel, _head, Vector3(0, 0, -1), -HEAD_KEEPS * (down - HEAD_DOWN))
 	if _nod > 0.0:
 		_lean(skel, _head, Vector3(0, 0, -1), NOD * sin(PI * _nod / NOD_LASTS))
 	if _flinch > 0.0:
@@ -590,6 +657,15 @@ static func _frame(ahead: Vector3, side: Vector3) -> Basis:
 	return Basis(x, y, x.cross(y))
 
 
+## `x` on its way to `to` for `delta` seconds: [where, how fast]. It starts and stops slowly, without passing it (`rate`
+## per second; critically damped).
+static func _glide(x: Variant, speed: Variant, to: Variant, rate: float, delta: float) -> Array:
+	var off: Variant = x - to
+	var pull: Variant = (speed + off * rate) * delta
+	var fade := exp(-rate * delta)
+	return [to + (off + pull) * fade, (speed - pull * rate) * fade]
+
+
 ## Turns `bone`, with all it carries, by `degrees` about `axis` (the skeleton's).
 func _lean(skel: Skeleton3D, bone: int, axis: Vector3, degrees: float) -> void:
 	var pose := skel.get_bone_global_pose(bone)
@@ -607,6 +683,8 @@ func _reach(skel: Skeleton3D, i: int, chest: Transform3D, head: Transform3D) -> 
 	var point: Vector3 = _hand[i]
 	var at := skel.get_bone_global_rest(_chest).origin + Vector3(point.x, point.y, point.z * side)
 	var goal := (chest * at).lerp(head * at, _with_head[i])
+	if i == 0 and fetch.is_finite():
+		goal = skel.global_transform.affine_inverse() * fetch
 	goal = hand.lerp(goal, smoothstep(0.0, 1.0, _hold[i]))
 	var upper := shoulder.distance_to(elbow)
 	var fore := elbow.distance_to(hand)

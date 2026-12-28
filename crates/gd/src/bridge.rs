@@ -18,8 +18,9 @@ use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
     HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind, Pace, Pastime, Pos,
-    SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError, TickReport, Why, World, in_sight,
-    is_floor, is_wall, ladder_steps, ladder_stop_reason, tree_height, tree_variant,
+    SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError, TICKS_PER_SECOND, TickReport, Why,
+    World, in_sight, is_floor, is_wall, ladder_steps, ladder_stop_reason, tree_height,
+    tree_variant,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -935,6 +936,14 @@ impl TerrierSim {
             Some(Why::Sleep { asleep: true }) => "sleeping".into(),
             _ => GString::new(),
         }
+    }
+
+    /// Seconds left of his meal or his sleep (`Dwarf::rest_left`), 0 in neither: the view has him up
+    /// again by its end, when he may walk off at once.
+    #[func]
+    fn dwarf_rest_left(&self, index: i64) -> f64 {
+        let ticks = self.dwarf(index).and_then(Dwarf::rest_left).unwrap_or(0);
+        f64::from(ticks) / f64::from(TICKS_PER_SECOND)
     }
 
     /// The dwarf's gauges for the HUD: `{name, hunger, sleep, text}`, the gauges from 0 (empty)
