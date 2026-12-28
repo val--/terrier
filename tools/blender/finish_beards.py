@@ -4,8 +4,9 @@ changes nothing):
     blender -b --factory-startup -P tools/blender/finish_beards.py
 
 - Sideburns: they stopped in a stump on the cheek, bare skin between them and the ear, the hair or the hat's
-  brim. On each side a strip of hair is laid on male_v3's skin before the ear, from inside the beard up to a
-  point at the temple, as thick as the beard at its foot and thinner and narrower on the way up.
+  brim. On each side a strip of hair is laid on male_v3's skin before the ear, from inside the beard up to the
+  temple, as thick as the beard at its foot and thinner on the way up. Its end is round, as a bald dwarf shaves
+  it: it ran up to a point, a horn on his bare temple. Hair that stops higher comes down to it (finish_hair.py).
 - Moustache, on STUBS: theirs was two stubs beside the nose, the lip bare between them. They are sunk in the
   skin, and two lobes that meet under the nose are laid over the beard, made as moustache_handlebar's.
 
@@ -60,11 +61,11 @@ SHAPE = np.array([
     (0.795, 0.000, 0.050, 0.0120),
     (0.810, 0.000, 0.048, 0.0105),
     (0.825, 0.000, 0.044, 0.0088),
-    (0.840, -0.001, 0.038, 0.0072),
-    (0.855, -0.002, 0.032, 0.0058),
-    (0.870, -0.001, 0.026, 0.0042),
-    (0.884, 0.002, 0.018, 0.0022),
-    (0.892, 0.006, 0.011, 0.0008),
+    (0.838, 0.000, 0.041, 0.0074),
+    (0.850, 0.001, 0.038, 0.0060),
+    (0.859, 0.004, 0.034, 0.0044),
+    (0.866, 0.008, 0.029, 0.0026),
+    (0.870, 0.014, 0.023, 0.0008),
 ])
 ROWS, COLUMNS = 40, 22
 STRANDS = ((2.7, 0.0006), (4.6, 0.0004))  # across it, and how deep
@@ -82,10 +83,10 @@ def picture(path):
     return np.array(img.pixels[:]).reshape(h, w, 4)[::-1, :, :3] * 255
 
 
-def patch(piece, beside):
-    """The corner (u, v) of the most even square of plain beard of the texture, its colour between the whole
-    beard's and that at `beside` (u, v of the beard by the strip's foot)."""
-    mask = picture(piece + "_mask.png")[..., 0] > 250
+def patch(piece, beside, among=True):
+    """The corner (u, v) of the most even square of plain hair of the texture (`among` these texels of the mask),
+    its colour between the whole piece's and that at `beside` (u, v of the hair by the strip's foot)."""
+    mask = (picture(piece + "_mask.png")[..., 0] > 250) & among
     colour = picture(glob.glob(piece + "_Color_*.jpg")[0])
     paint = colour.mean(2)
     n = mask.shape[0]
@@ -104,15 +105,15 @@ def patch(piece, beside):
     cost = np.where(total(mask) > side**2 - 0.5, uneven + 2 * off, np.inf)
     y, x = np.unravel_index(cost.argmin(), cost.shape)
     if not np.isfinite(cost[y, x]):
-        raise SystemExit("finish_beards: FAILED: no square of plain beard")
+        raise SystemExit("finish_beards: FAILED: no square of plain hair")
     return np.array([x, y]) / n
 
 
-def strip(skin, side, narrow):
-    """The sideburn on `side` (1 his right, -1 his left): points, normals, triangles, and where each lies on it."""
-    high = np.linspace(SHAPE[0, 0], SHAPE[-1, 0], ROWS)
-    back, front, thick = (np.interp(high, SHAPE[:, 0], SHAPE[:, k]) for k in (1, 2, 3))
-    back = np.maximum(back, np.interp(high, (0.78, WIDENS), (narrow, SHAPE[:, 1].min())))
+def strip(skin, side, shape, narrow=-1):
+    """The strip of `shape` (as SHAPE) on `side` (1 his right, -1 his left): points, normals, triangles, and where each lies on it."""
+    high = np.linspace(shape[0, 0], shape[-1, 0], ROWS)
+    back, front, thick = (np.interp(high, shape[:, 0], shape[:, k]) for k in (1, 2, 3))
+    back = np.maximum(back, np.interp(high, (0.78, WIDENS), (narrow, shape[:, 1].min())))
     for a in (back, front, thick):  # no corners where SHAPE's rows meet
         for _ in range(6):
             a[1:-1] = (a[:-2] + 2 * a[1:-1] + a[2:]) / 4
@@ -269,7 +270,7 @@ def main():
     flesh, skin, share = face()
 
     def sideburns(narrow):
-        sides = [strip(skin, side, narrow) for side in (1, -1)]
+        sides = [strip(skin, side, SHAPE, narrow) for side in (1, -1)]
         new, normals, where = (np.concatenate([s[k] for s in sides]) for k in (0, 1, 3))
         held = follow(new, flesh, share)
         return (None, new, normals, np.concatenate([sides[0][2], sides[1][2] + len(sides[0][0])]),
@@ -289,4 +290,5 @@ def main():
             bring_out(beard)
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -275,6 +275,6 @@ func _lay_hat() -> void:
 	if off and rig.worn("headwear") != "":
 		_hat = rig.laid_down("headwear")
 		if _hat != null:
-			_hat.transform = Transform3D(Basis.from_scale(rig.scale), DwarfView.HAT_AT) * _hat.transform
+			_hat.transform = Transform3D(Basis.from_scale(rig.scale), DwarfView.HAT_AT[0]) * _hat.transform
 			_floor.add_child(_hat)
 	DwarfLooks.doff(rig, look, off)

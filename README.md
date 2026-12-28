@@ -1411,7 +1411,7 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   what they owed the head to the chest, and lightens the throat, painted near black red (over a collar, a red scarf).
   Under the coat the thighs are slimmer and its skirt flares (`slim_under`, `flare`), so that knees stay inside.
   No garment goes with the jaw (`FACE_BONES` in `steady`): the chin is the nearest skin to a collar's front.
-  Asleep, he lays his hat on the floor (`dwarf_view.gd` `doff`).
+  Asleep, he lays his hat on the floor (`dwarf_view.gd` `doff`), clear of crates, stones, walls and edges (`HAT_AT`).
   They carry the base's joints: after `build_dwarf.py -- --base male_v3` run it again, or the rig
   refuses them. `tools/blender/trim_beard.py` takes the strand off the nose of the braided beard (run it after each `--finish`),
   `mend_braids.py` lays clean hair over the dark band at the nape of the braids and over the ears, flush with the hair above
@@ -1902,11 +1902,14 @@ colour (beards and moustache by `beard`, which follows it).
     colour `"material": "moustache"` again).
   - `tools/blender/finish_beards.py` finishes the four beards on their built GLBs: run it again after a rebuild
     (a second run changes nothing). Their sideburns stopped in a stump on the cheek: it lays a strip of hair on
-    the skin before the ear, from inside the beard up to a point at the temple, under the hair or the hat's brim.
+    the skin before the ear, from inside the beard up to a round end at the temple, under the hair or the hat's brim.
     The moustache of `beard_short`, `beard_forked` and `beard_braided` was two stubs beside the nose, the lip
     bare between them: it sinks them in the skin and lays two lobes that meet under the nose, as the handlebar's.
     From above, as the game shows them, the nose and the brim hid all of these three but a strip of one cheek, which
     read as a moustache put on askew: it brings the chin's beard out past the nose (`CHIN_OUT`).
+  - `tools/blender/finish_hair.py` finishes the topknot and the braids the same way (the braids after
+    `mend_braids.py`): they stopped above the temples, the sideburns alone on bare skin once the hat was off. A lock
+    comes down from inside the hair over each sideburn's end (`LOCKS`).
   - Every piece is an open shell (double-sided) with a mask, `r` on the whole piece.
   - Checks: each hair piece against each beard and the moustache, beards and moustache against
     hard hat B, and every clip (only pieces going into the body: the body under an open shell is

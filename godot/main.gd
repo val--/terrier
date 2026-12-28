@@ -310,6 +310,8 @@ var greetings: Greetings
 var _pebbles: Array[MultiMeshInstance3D] = []
 ## By cell, where the stones that lie loose on its floor are drawn (DwarfView.stones).
 var _loose_stones := {}
+## By cell, how its crate is drawn (DwarfView.crates).
+var _crates := {}
 ## By dwarf index, the pebble he holds while he carries a stone.
 var _carried: Array[MeshInstance3D] = []
 ## Logs in 3D, as the pebbles, and by dwarf index the log he holds while he carries one.
@@ -648,6 +650,7 @@ func _process(delta: float) -> void:
 		var offsets := sim.dwarf_offsets()
 		for view in dwarves:
 			view.stones = _loose_stones
+			view.crates = _crates
 			var f := sim.dwarf_facing(view.index)
 			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, TURN_EASE * delta))
 			view.follow_sim(offsets[view.index], delta)
@@ -2274,10 +2277,14 @@ func _refresh_items() -> void:
 		var crate: Array = crates.get_or_add(cell, [Vector3(cell.x + 0.5, p.y, cell.z + 0.5), 0])
 		crate[1] += 1
 	feet = crates.values().map(func(c: Array): return c[0])
-	_show_items(_rations, feet, feet.map(func(p: Vector3):
+	var laid := feet.map(func(p: Vector3):
 		var askew := fposmod(3.1 * p.x + 5.3 * p.z, 1.0) - 0.5
 		var side := PI / 2.0 * ((int(p.x) + int(p.z)) & 1)
-		return Transform3D(Basis(Vector3.UP, side + 0.4 * askew), drawn.call(p))),
+		return Transform3D(Basis(Vector3.UP, side + 0.4 * askew), drawn.call(p)))
+	_crates = {}
+	for i in feet.size():
+		_crates[Vector3i(feet[i].floor())] = laid[i]
+	_show_items(_rations, feet, laid,
 		crates.values().map(func(c: Array): return mini(c[1], _rations.size()) - 1))
 	feet = Array(sim.item_pebbles("log")).filter(func(p: Vector3):
 		return under_cut.call(p) and not _falling.has(Vector3i(p.floor())))

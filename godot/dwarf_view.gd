@@ -148,8 +148,14 @@ const HAT_HOLD := Vector3(-0.24, 0.21, 0.05)
 const LOAF_SIZE := 0.75
 const LIE_LIFT := 0.18
 const LIE_SHIFT := 0.5  # from his feet to his middle: he lies over his own cell
-## Where his hat stands while he sleeps: on the floor behind his back.
-const HAT_AT := Vector3(-0.34, 0.0, -0.36)
+## Where his hat stands while he sleeps: on the floor behind his back, or the next of these places where it is on no
+## crate, stone, wall or edge.
+const HAT_AT := [Vector3(-0.34, 0.0, -0.36), Vector3(-0.1, 0.0, -0.38), Vector3(-0.56, 0.0, -0.34), Vector3(0.14, 0.0, -0.38),
+	Vector3(-0.72, 0.0, -0.2), Vector3(-0.76, 0.0, 0.06)]
+## From its middle to its brim's edge, a crate's half sides (build_goods.py `CRATE`) and how far a stone reaches.
+const HAT_WIDE := 0.2
+const CRATE_HALF := Vector2(0.31, 0.23)
+const STONE_WIDE := 0.12
 ## The hat with a lamp, and how long the lamp takes to light or go out, in seconds.
 const LAMP_HAT := "helmet_b"
 const LAMP_EASE := 0.3
@@ -276,6 +282,8 @@ var _z: Label3D
 var _hat: Node3D
 ## The stones that lie about, by cell: where each is drawn (main.gd `_refresh_items`).
 var stones := {}
+## The crates, by cell: where each is drawn.
+var crates := {}
 var _stone := Vector3.INF  # the one he has a foot on, or goes to put it on
 var _step := Vector3.ZERO  # how far off his cell's middle he is for it, and is to be
 var _step_to := Vector3.ZERO
@@ -448,7 +456,7 @@ func doff(off: bool) -> void:
 		_hat = _rig.laid_down("headwear")
 		if _hat == null:
 			return
-		_hat_down = Transform3D(Basis.from_scale(_rig.scale), HAT_AT) * _hat.transform
+		_hat_down = Transform3D(Basis.from_scale(_rig.scale), _hat_place()) * _hat.transform
 		_hat.transform = _hat_down
 		add_child(_hat)
 	else:
@@ -893,6 +901,37 @@ func _clear_at(at: Vector3, but: Vector3) -> bool:
 				if Vector2(p.x - but.x, p.z - but.z).length() > 0.02 and Vector2(p.x - at.x, p.z - at.z).length() < STONE_CLEAR:
 					return false
 	return true
+
+
+## Where he lays his hat, in his own axes: the first of HAT_AT that is clear, or the clearest.
+func _hat_place() -> Vector3:
+	var best: Vector3 = HAT_AT[0]
+	var room := -INF
+	for place: Vector3 in HAT_AT:
+		var clear := _hat_room(global_transform * place)
+		if clear >= 0.0:
+			return place
+		if clear > room:
+			best = place
+			room = clear
+	return best
+
+
+## How far his hat at `at` would be from what lies there; below zero, in it.
+func _hat_room(at: Vector3) -> float:
+	var room := 0.0
+	for way in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+		if absf(sim.ground_height(at.x + HAT_WIDE * way.x, at.z + HAT_WIDE * way.y, real_y + 0.5) - real_y) > 0.02:
+			room = -HAT_WIDE
+	for x in [-1, 0, 1]:
+		for z in [-1, 0, 1]:
+			var cell := _cell_of(at) + Vector3i(x, 0, z)
+			for p: Vector3 in stones.get(cell, []):
+				room = minf(room, Vector2(p.x - at.x, p.z - at.z).length() - STONE_WIDE - HAT_WIDE)
+			if crates.has(cell):
+				var off: Vector3 = (crates[cell] as Transform3D).affine_inverse() * at
+				room = minf(room, (Vector2(absf(off.x), absf(off.z)) - CRATE_HALF).max(Vector2.ZERO).length() - HAT_WIDE)
+	return room
 
 
 ## Whether the floor he is on goes on all round `at`.

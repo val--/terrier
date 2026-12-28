@@ -52,6 +52,8 @@ const float HIGHLIGHT_TOP = 0.78;
 // lower luminance instead, whatever its hue: a darker skin stays darker than a lighter one.
 uniform vec3 skin = vec3(0.0);
 const float SKIN_TOP = 0.34;
+// How far away from the eye a normal may point (the cosine): at an outline it does a little, all in order.
+const float AWAY = -0.15;
 // Bounds of a texel's chroma relative to the reference (per channel, brightness divided out).
 const float CHROMA_MIN = 0.5;
 const float CHROMA_MAX = 2.0;
@@ -87,6 +89,11 @@ void fragment() {
 		if (((hidden_regions >> region) & 1) != 0) {
 			discard;
 		}
+	}
+	// A crumpled fold (a sleeve's, at a bent shoulder) can show a face whose normal, smoothed with its neighbours', points
+	// away from the eye: a dark spot on the cloth. It is lit from this side.
+	if (dot(NORMAL, VIEW) < AWAY) {
+		NORMAL = reflect(NORMAL, VIEW);
 	}
 	vec3 c = texture(albedo_tex, UV).rgb * albedo_color.rgb;
 	vec3 m = use_mask ? texture(zone_mask, UV).rgb : vec3(1.0, 0.0, 0.0);
