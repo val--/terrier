@@ -533,6 +533,9 @@ follows the dwarf; changing it by hand turns follow off.
   its earth (`bare`, on the faces the mesher marks `FRINGE`), a plain edge from afar. Where turf meets bare ground at
   its height (dug earth, the mountain's rock), it grows over the edge in a wavy border of blades with a thin shade
   under it (`mesher.rs` `add_overgrown_edges`), or dug earth lay in the meadow as tiles cut with a ruler.
+- The cut mass round the rooms (`view3d.rs` `mass`, in the caps' shader) is sawn rock in cracked blocks, or earth with
+  clods and pebbles, in broad patches a little lighter and darker, which alone are left from afar. It stays as dark as
+  its colour (`cut_style::CAP_EARTH`, `CAP_ROCK`), so that what is dug stands out: `readability.gd` measures it.
 - Lamps on the hats (F9 or `--no-lamps`; a trial, on by default): in the level cut, what is dug with ground
   over it keeps only `cut_style::GLOOM` of the day's light (its walls turned away from the sun `GLOOM_LEE` more:
   they were black), and the hard hat's lamp of each dwarf awake

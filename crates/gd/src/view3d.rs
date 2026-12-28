@@ -650,6 +650,29 @@ vec3 matter(vec3 p, vec3 width, bool rock, inout vec3 normal) {
 	return mix(vec3(1.0), gain, much);
 }
 
+// The cut mass (`CAP_SHADER`), the ground sawn through at `at`: rock in broken blocks, cracked here and there,
+// earth in clods with pebbles, both drifting lighter and darker in broad patches. Never much lighter than its own
+// colour: what is dug must stand out of it. From afar only the patches are left.
+vec3 mass(vec2 at, float pixel, bool rock) {
+	float near = 1.0 - smoothstep(0.03, 0.09, pixel);
+	float broad = 0.6 * drift(at / 5.3 + 11.0) + 0.4 * drift(at / 1.9 + 23.0);
+	vec3 gain = vec3(0.98 + 0.34 * (broad - 0.5));
+	float gap;
+	vec2 off;
+	if (rock) {
+		vec3 own = stone(at * vec2(0.62, 0.78) + 0.35 * drift(at * 0.8), 901, gap, off);
+		float edge = max(0.05, 1.2 * pixel);
+		float crack = (1.0 - smoothstep(0.25 * edge, edge, gap)) * smoothstep(0.3, 0.55, drift(at * 0.7 + 13.0));
+		gain *= 1.0 + near * (0.34 * (own.z - 0.5) - 0.42 * crack);
+		return gain * mix(vec3(1.0), vec3(1.07, 1.0, 0.92), near * (own.x - 0.5));
+	}
+	gain *= 1.0 + near * 0.34 * (drift(at * 2.7 + 9.0) - 0.5);
+	vec3 own = stone(at * 1.7, 903, gap, off);
+	float round_ = 0.10 + 0.17 * own.y * own.y;
+	float pebble = own.x > 0.62 ? 1.0 - smoothstep(round_ - max(0.05, 1.7 * pixel), round_, length(off * vec2(0.8, 1.15))) : 0.0;
+	return gain * mix(vec3(1.0), vec3(1.15, 1.5, 1.9) * (0.7 + 0.5 * own.z), near * 0.7 * pebble);
+}
+
 // Which faces are a smooth wall's sides (`mesher::SMOOTH`), and which a torch's flame (`mesher::FLAME`).
 bool smoothed(float kind) {
 	return kind > 0.1 && kind < 0.4;
@@ -812,6 +835,9 @@ void fragment() {
 	vec3 albedo = COLOR.rgb * (turf > 0.5 ? ground_tint(world_pos.xz) : vec3(1.0));
 	if (turf > 0.5) {
 		albedo *= mix(vec3(1.0), hollow, smoothstep(hollow_reach.x, hollow_reach.y, middle - level));
+	} else if (cap > 0.0) {
+		vec2 width = fwidth(world_pos.xz);
+		albedo *= mass(world_pos.xz, max(width.x, width.y), COLOR.b > COLOR.r);
 	}
 	ALBEDO = albedo * (1.0 - line * (cap > 0.0 ? tile_lines(cap, world_pos.xz) : 0.0));
 	ROUGHNESS = 0.95;
