@@ -48,6 +48,8 @@ const CROWN_SHADE := 0.66
 ## And the trunks', this much of their saturation: next to dug earth they read as the same orange.
 const BARK_HUE := 0.72
 const BARK_TURN := 0.015
+## A log's colours with more saturation than this are its bark.
+const LOG_BARK := 0.57
 ## The trees' materials (tree.gdshader), one per colour, for main.gd to set the level and the
 ## depth fade on (fade_trees).
 static var _tree_materials: Array[ShaderMaterial] = []
@@ -56,6 +58,8 @@ static var _tree_shader := preload("res://tree.gdshader")
 ## first tree felled made the game wait 20 ms for its shader.
 static var _falling_twins := {}
 static var _falling_shader := preload("res://tree_falling.gdshader")
+## Each crown mesh's twin for the fall (_loose_leaves), made with it for the same reason.
+static var _loose := {}
 ## Each look's model's trunk and crown meshes, their surfaces on tree materials (_model).
 static var _models := {}
 ## Each crown mesh's triangles (_model), to find what it hides (crown_meets).
@@ -106,16 +110,45 @@ static func _tree_material(color: Color) -> ShaderMaterial:
 	return t
 
 
+## The crown `mesh` for a tree that falls: the same, each vertex told the middle of its facet
+## (CUSTOM0), so that its facets can come off one by one (tree.gdshaderinc `shed`).
+static func _loose_leaves(mesh: Mesh) -> ArrayMesh:
+	var loose := ArrayMesh.new()
+	for i in mesh.get_surface_count():
+		var tool := SurfaceTool.new()
+		tool.create_from(mesh, i)
+		tool.deindex()
+		var arrays := tool.commit_to_arrays()
+		var at: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var middles := PackedFloat32Array()
+		for k in range(0, at.size(), 3):
+			var middle := (at[k] + at[k + 1] + at[k + 2]) / 3.0
+			for corner in 3:
+				middles.append_array([middle.x, middle.y, middle.z])
+		arrays[Mesh.ARRAY_CUSTOM0] = middles
+		loose.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
+			Mesh.ARRAY_CUSTOM_RGB_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+		loose.surface_set_material(i, _falling_twins[mesh.surface_get_material(i)])
+	return loose
+
+
 ## Puts the crown of `prop`, a tree that starts to fall, on its materials' falling twins
 ## (tree_falling.gdshader), kept with the others for the level and the depth fade. Its trunk
 ## keeps the crown's shadow, as it stood.
 static func falling(prop: Node3D) -> void:
 	for part: MeshInstance3D in prop.get_children().slice(1):  # its crown, over its trunk
-		for i in part.mesh.get_surface_count():
-			var m := part.mesh.surface_get_material(i)
-			if not m is ShaderMaterial or (m as ShaderMaterial).shader != _tree_shader:
-				continue
-			part.set_surface_override_material(i, _falling_twins[m])
+		part.mesh = _loose[part.mesh]
+
+
+## How far the crown of `prop`, a felled tree, has come apart: 0 whole, 1 gone.
+static func shed(gone: float, prop: Node3D) -> void:
+	for part: MeshInstance3D in prop.get_children().slice(1):
+		part.set_instance_shader_parameter("shed", gone)
+
+
+## The length of the trunk of a tree of `variant`, `height` metres tall.
+static func trunk_length(variant: int, height: int) -> float:
+	return _model(variant)[0].get_aabb().end.y * _model_scale(variant, height)
 
 
 ## The trunk and crown of the model of `variant`'s look (MODELS), loaded once; each surface's
@@ -146,6 +179,7 @@ static func _model(variant: int) -> Array[Mesh]:
 					_falling_twins[material] = twin
 			if part == "crown":
 				_leaves[mesh] = mesh.generate_triangle_mesh()
+				_loose[mesh] = _loose_leaves(mesh)
 			meshes.append(mesh)
 		scene.free()
 		_models[look] = meshes
@@ -253,11 +287,27 @@ static func item_shapes(path: String, material: Material) -> Array[Mesh]:
 	for node in nodes:
 		if node.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR] == null:
 			push_error("%s: %s has no vertex colours" % [path, node.name])
-		node.mesh.surface_set_material(0, material)
-		meshes.append(node.mesh)
+		var mesh: ArrayMesh = _barked(node.mesh) if path == LOGS else node.mesh
+		mesh.surface_set_material(0, material)
+		meshes.append(mesh)
 	assert(not meshes.is_empty(), "%s has no mesh" % path)
 	scene.free()
 	return meshes
+
+
+## The log `mesh`, its bark (its strong colours; its cut ends are pale) turned as the trunks' is
+## (BARK_HUE, BARK_TURN): the logs show where the trunk lay.
+static func _barked(mesh: ArrayMesh) -> ArrayMesh:
+	var arrays := mesh.surface_get_arrays(0)
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	for i in colors.size():
+		var c := colors[i]
+		if c.s > LOG_BARK:
+			colors[i] = Color.from_hsv(c.h + BARK_TURN, c.s * BARK_HUE, c.v)
+	arrays[Mesh.ARRAY_COLOR] = colors
+	var barked := ArrayMesh.new()
+	barked.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return barked
 
 
 ## A chip that flies off a dug block (dig_feel.gd): a stone's facets in a box 1 m wide, without

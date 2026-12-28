@@ -2404,8 +2404,10 @@ Not in the sim yet. The two parts have different owners:
   it would sweep or land (`TerrierSim.tree_fall`: never through terrain, never back on him; with
   no side open it sinks into its foot), in 0.6 s, until its crown rests on the ground
   (`Props.rest_angle`: at least 76 degrees from upright; its crown, wider than its bare trunk
-  is tall, sinks into the ground rather than prop it up at 45 to 68 degrees), lies a moment and
-  goes (`main.gd` `_fell_prop`; its crown receives no shadow while it falls,
+  is tall, sinks into the ground rather than prop it up at 45 to 68 degrees). There its leaves come
+  off facet by facet, drop and shrink away (`shed`, `tree.gdshaderinc`), and the bare trunk is cut
+  into its three logs, which hop to their pile on the tree's cell (`_roll_logs`), their bark the
+  trunks' brown (`Props._barked`), 1.8 s in all (`main.gd` `_fell_prop`; its crown receives no shadow while it falls,
   `tree_falling.gdshader`: tipped, its tiers' soft shadows on each other showed as a dithered
   comb); the hits throw chips of pale wood
   and bark to both sides of the trunk, with no crack box, and its crown raises dust where it

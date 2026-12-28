@@ -38,8 +38,8 @@ const ZOOM_3D := 12.0
 const WALK_DT := 0.35
 const WALK_FRAMES := 12
 ## The fall sheet's frames: game seconds from the fell (its fall takes main.FELL_TIME, then it
-## rests main.FELL_REST), and their size.
-const FALL_AT := [0.0, 0.2, 0.35, 0.45, 0.55, 0.62, 0.8]
+## rests main.FELL_REST, sheds its leaves, main.FELL_SHED, and its logs roll, main.LOGS_ROLL), and their size.
+const FALL_AT := [0.0, 0.2, 0.35, 0.45, 0.55, 0.62, 0.9, 1.05, 1.15, 1.23, 1.4, 1.8]
 const FALL_CROP := Vector2i(360, 360)
 
 var kit: ShotKit

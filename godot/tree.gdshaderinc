@@ -20,6 +20,15 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 uniform vec3 albedo : source_color = vec3(1.0);
 instance uniform float cut_y = 1e9;
 instance uniform float thin = 0.0;
+#ifdef FALLING
+// How far a felled tree's crown has come apart, 0 whole to 1 gone (main.gd _fell_prop): its facets
+// come off one after the other, drop to the ground and shrink away. CUSTOM0 is the middle of a
+// vertex's facet (props.gd _loose_leaves).
+instance uniform float shed = 0.0;
+// The share of the time one facet takes, and how far from the crown it drifts (metres).
+const float SHED_ONE = 0.5;
+const float SHED_DRIFT = 0.35;
+#endif
 // The crown's own shade of its model's green (props.gd TINT_LIGHT, TINT_WARM).
 instance uniform vec3 tint = vec3(1.0);
 // The shown level (its floor's height); far below every tree without the level cut.
@@ -80,6 +89,15 @@ void vertex() {
 	vec3 moved = vec3(0.0);
 	moved.xz = lean(foot.xz, wind.x * SLOW) * BEND * up * up;
 	moved += wind.y * FLUTTER * smoothstep(0.35, 0.6, up) * sin(wind.x * SLOW * vec3(3.1, 2.6, 3.7) + at.zxy * vec3(1.5, 1.8, 1.6));
+#ifdef FALLING
+	vec3 own = CUSTOM0.xyz;
+	float turn = bark_hash(own.xz + own.y);
+	float gone = clamp((shed - turn * (1.0 - SHED_ONE)) / SHED_ONE, 0.0, 1.0);
+	vec3 middle = (MODEL_MATRIX * vec4(own, 1.0)).xyz;
+	vec3 to = middle + vec3(cos(turn * 40.0), 0.0, sin(turn * 40.0)) * SHED_DRIFT * gone;
+	to.y = mix(middle.y, min(middle.y, foot.y + 0.03), gone * gone);
+	moved = mix(moved, vec3(0.0), gone) + to + (at - middle) * (1.0 - gone * gone) - at;
+#endif
 	// Back to the part's own space (turned and scaled, not skewed).
 	vec3 x = MODEL_MATRIX[0].xyz;
 	vec3 y = MODEL_MATRIX[1].xyz;

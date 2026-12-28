@@ -41,7 +41,7 @@ const CLOSE := 8.0
 ## A chopping shot is taken this long (game seconds) after the hit: the chips in the air.
 const CHIPS_AGE := 0.2
 ## The fall's frames: this many, this far apart (game seconds) from just before the breaking hit.
-const FALL_FRAMES := 24
+const FALL_FRAMES := 40
 const FALL_DT := 0.05
 ## The slow-motion hit (44d) and fall (44e) start this many game seconds before their hit.
 const LEAD := 0.1

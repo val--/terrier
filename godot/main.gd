@@ -105,10 +105,15 @@ const LOG_PILE: Array[Vector2] = [Vector2(0, 0), Vector2(-2.05, 0), Vector2(2.05
 const CARRIED_LOG_AT := Vector3(-0.29, 0.79, 0.0)
 ## A felled tree's prop tips over this long (seconds), away from the dwarf who felled it or the
 ## open side across (TerrierSim.tree_fall), until its crown rests on the ground (Props.rest_angle);
-## it lies there FELL_REST, then shrinks away and goes. With no side open it sinks where it
-## stands, as long (_fell_prop).
+## it lies there FELL_REST, its leaves come off (FELL_SHED), and its bare trunk is the logs, which
+## roll to their pile (LOGS_ROLL, one LOGS_APART after the other, LOGS_HOP high). With no side open
+## it sinks where it stands, as long (_fell_prop).
 const FELL_TIME := 0.6
-const FELL_REST := 0.25
+const FELL_REST := 0.1
+const FELL_SHED := 0.5
+const LOGS_ROLL := 0.4
+const LOGS_APART := 0.08
+const LOGS_HOP := 0.18
 ## A queued fell order's marker, as a forester's: a band of the markers' orange painted round the
 ## trunk, FELL_BAND = [its foot, its top, its radius], and the edge of the tree's cell on the ground,
 ## FELL_EDGE wide (a box round the trunk, before, hid it and the dwarf chopping).
@@ -280,6 +285,9 @@ var _roofs: Texture2D
 var _thin_dwarves := {}
 ## Cells whose logs wait for their tree's fall to end before they show (_fell_prop).
 var _falling := {}
+## The logs rolling from where a felled tree's trunk lay to their pile (_roll_logs), by its cell:
+## [the seconds since, the places along the trunk].
+var _rolling := {}
 ## A queued ramp order's wedge: the markers' orange, seen through the block it is carved from
 ## (order_wedge.gdshader).
 var _order_wedge_material: ShaderMaterial
@@ -330,6 +338,8 @@ var _shadows_fit := Vector3.INF
 ## Where the items lie, by the MultiMesh that draws them (_show_items), and the seconds till the lamps, which
 ## move, light them anew (_shine).
 var _item_feet := {}
+## And their places, by the same.
+var _item_places := {}
 ## How fast a dwarf turns to where he goes, per second.
 const TURN_EASE := 16.0
 var _relight_in := 0.0
@@ -603,6 +613,7 @@ func _process(delta: float) -> void:
 		world.size_badges(rig.camera.size)
 		_update_ghost()
 		_refresh_items()
+		_roll_logs(delta)
 		var rebuilt := world.sync_terrain()
 		if world.roofs() != _roofs:
 			_roofs = world.roofs()
@@ -900,6 +911,7 @@ func _show_items(shapes: Array[MultiMeshInstance3D], feet: Array, places: Array,
 		var shown := shapes[k].multimesh
 		shown.instance_count = by_shape[k].size()
 		_item_feet[shown] = PackedVector3Array(by_shape[k].map(func(i): return feet[i]))
+		_item_places[shown] = by_shape[k].map(func(i): return places[i])
 		for n in by_shape[k].size():
 			var i: int = by_shape[k][n]
 			shown.set_instance_transform(n, places[i])
@@ -2092,8 +2104,8 @@ func _fit_ghost(ghost: MeshInstance3D, block: Vector3i) -> void:
 ## the open side across (TerrierSim.tree_fall: never through terrain), faster and faster
 ## (FELL_TIME), until its crown rests on the ground (Props.rest_angle; meta "fall": that side
 ## times that angle, zero when it sinks in place), its crown raising dust where it lands
-## (DigFeel.thud); it lies there FELL_REST, then shrinks away and goes; its logs show only then
-## (_refresh_items).
+## (DigFeel.thud); it lies there FELL_REST, its leaves come off (FELL_SHED), and its trunk goes
+## as its logs show in its place (_refresh_items), which roll to their pile (_roll_logs).
 func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 	var prop: Node3D = _tree_props.get(at)
 	if prop == null:
@@ -2137,11 +2149,52 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 		var crown := prop.position + side * Props.crown_reach(prop.get_meta("variant"), height, angle) + Vector3.UP * 0.15
 		fall.tween_callback(effects.thud.bind(crown, hit.top_color))
 	fall.tween_interval(FELL_REST)
-	fall.tween_property(prop, "scale", Vector3.ONE * 0.01, 0.15)
+	if side != Vector3.ZERO:
+		fall.tween_method(Props.shed.bind(prop), 0.0, 1.0, FELL_SHED)
 	fall.tween_callback(func():
+		if side != Vector3.ZERO and not view_2d:
+			_rolling[at] = [0.0, _trunk_logs(prop)]
 		prop.queue_free()
 		_falling.erase(at)
-		_items_key = [])
+		_items_key = []
+		if not view_2d:  # now: the trunk is gone before the next frame is drawn
+			_refresh_items()
+			_roll_logs(0.0))
+
+
+## Where the logs of the felled `prop` lie at first: along its trunk, end to end.
+func _trunk_logs(prop: Node3D) -> Array:
+	var many := 3  # the sim's LOGS_PER_TREE
+	var part := Props.trunk_length(prop.get_meta("variant"), prop.get_meta("height")) / many
+	return range(many).map(func(i: int):
+		return prop.transform * Transform3D(Basis(), Vector3.UP * part * (i + 0.5)))
+
+
+## Moves the logs of the trees just felled from their trunk's place to their pile's, by `delta`
+## seconds.
+func _roll_logs(delta: float) -> void:
+	for at: Vector3i in _rolling.keys():
+		var clock: float = _rolling[at][0] + delta
+		_rolling[at][0] = clock
+		var from: Array = _rolling[at][1]
+		var k := 0
+		for shape in _logs:
+			var shown := shape.multimesh
+			for n in shown.instance_count:
+				if Vector3i(_item_feet[shown][n].floor()) != at or k >= from.size():
+					continue
+				var t := smoothstep(0.0, 1.0, (clock - LOGS_APART * k) / LOGS_ROLL)
+				var place: Transform3D = _item_places[shown][n]
+				var start: Transform3D = from[k]
+				if start.basis.y.dot(place.basis.y) < 0.0:  # a log has no head: turned the short way
+					start.basis = start.basis * Basis(Vector3.RIGHT, PI)
+				var now := start.interpolate_with(place, t)
+				now.origin.y += LOGS_HOP * 4.0 * t * (1.0 - t)
+				shown.set_instance_transform(n, now)
+				k += 1
+		if clock > LOGS_ROLL + LOGS_APART * from.size():
+			_rolling.erase(at)
+			_items_key = []  # their pile's shade, now that they lie there
 
 
 ## Thins the crowns between the camera and a dwarf, an item or an order in sight (CROWN_THIN), and draws
@@ -2303,7 +2356,8 @@ func _refresh_items() -> void:
 		var basis: Basis = pile[2] * Basis(Vector3.FORWARD, PI / 2.0)
 		places.append(Transform3D(basis, pile[1] + pile[2] * Vector3(0, LOG_RADIUS + slot.y, slot.x)))
 	_show_items(_logs, feet, places)
-	_ground_items(stones, crates.values().map(func(c: Array): return c[0]), piles.values().map(func(p: Array): return p[1]), drawn)
+	_ground_items(stones, crates.values().map(func(c: Array): return c[0]), piles.keys().filter(func(cell: Vector3i):
+		return not _rolling.has(cell)).map(func(cell: Vector3i): return piles[cell][1]), drawn)
 	var floors := Array(sim.stockpile_tiles()).filter(under_cut)
 	_tiles.multimesh.instance_count = floors.size()
 	var held := {}
