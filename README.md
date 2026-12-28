@@ -530,7 +530,9 @@ follows the dwarf; changing it by hand turns follow off.
   brightness, and moss grows here and there on its flats (`mountain`); faint shadows of clouds cross the country with
   the wind (`clouds`, `CLOUD`: well under a level's step, so they are not read as a hollow; still while paused or
   with `--no-wind`, where they lie); the turf over the side of a grass block hangs in blades of uneven length over
-  its earth (`bare`, on the faces the mesher marks `FRINGE`), a plain edge from afar.
+  its earth (`bare`, on the faces the mesher marks `FRINGE`), a plain edge from afar. Where turf meets bare ground at
+  its height (dug earth, the mountain's rock), it grows over the edge in a wavy border of blades with a thin shade
+  under it (`mesher.rs` `add_overgrown_edges`), or dug earth lay in the meadow as tiles cut with a ruler.
 - Lamps on the hats (F9 or `--no-lamps`; a trial, on by default): in the level cut, what is dug with ground
   over it keeps only `cut_style::GLOOM` of the day's light (its walls turned away from the sun `GLOOM_LEE` more:
   they were black), and the hard hat's lamp of each dwarf awake

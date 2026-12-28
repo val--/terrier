@@ -265,6 +265,9 @@ pub fn build_chunk_over(
                     if (block.is_smooth() && n[1] == 0) || (block.is_smooth_floor() && n[1] == 1) {
                         mesh.ramps[first..].fill(SMOOTH);
                     }
+                    if n[1] == 1 && is_bare_ground(world, p) {
+                        add_overgrown_edges(&mut mesh, world, p);
+                    }
                 }
                 if let Some(d) = block.ramp_dir() {
                     add_slope(&mut mesh, world, p, block.kind(), d);
@@ -486,6 +489,143 @@ fn add_rough_floor(mesh: &mut MeshData, world: &World, p: Pos, u: [i32; 3], v: [
                     [color[0] * light, color[1] * light, color[2] * light, 1.0]
                 });
                 push_polygon(mesh, &at, facing(at, up), &colors, p.y);
+            }
+        }
+    }
+}
+
+/// The turf beside bare ground grows over its edge: a border that comes in by `EDGE_TURF` (blocks, the
+/// least and the most), in and out every `EDGE_WAVE` blades, with blades of uneven length, `EDGE_BLADES` a
+/// block, that reach `EDGE_BLADE` more, over a thin shade on the ground, `EDGE_SHADE` wider. Dug earth lay in
+/// the meadow as tiles cut with a ruler.
+const EDGE_BLADES: i32 = 9;
+const EDGE_WAVE: i32 = 3;
+const EDGE_TURF: [f32; 2] = [0.02, 0.27];
+const EDGE_BLADE: [f32; 2] = [0.0, 0.1];
+const EDGE_SHADE: f32 = 0.03;
+/// How bright the ground is in that shade, and how far from its end (blocks) a border thins out.
+const EDGE_DARK: f32 = 0.72;
+const EDGE_END: f32 = 0.35;
+/// How high over the ground the border and its shade lie, and how far back over the turf the border starts:
+/// the ground showed between them as a thread.
+const EDGE_LIFT: [f32; 2] = [0.006, 0.003];
+const EDGE_BACK: f32 = 0.02;
+/// `MeshData::ramps` of the border: it is lit as the ground nobody dug, not as the hole it hangs over (`view3d`).
+const OVERGROWN: f32 = 0.35;
+
+/// Whether the top of `p` is ground with no turf under the open sky, as nobody smoothed it.
+fn is_bare_ground(world: &World, p: Pos) -> bool {
+    world.is_full(p)
+        && matches!(world.get(p), BlockKind::Dirt | BlockKind::Rock)
+        && !world.is_smooth_floor(p)
+        && (!world.in_bounds(p.up()) || world.is_air(p.up()))
+        && world
+            .surface_level(p.x, p.z)
+            .is_none_or(|top| top <= p.y + 1)
+}
+
+/// How bright the turf is that meets the top of `p` on its side towards `d`, at its height: a grass
+/// block's top, the foot of a grass slope or its head; none if there is none.
+fn turf_beside(world: &World, p: Pos, d: Dir) -> Option<f32> {
+    let (dx, dz) = d.delta();
+    let beside = p.offset(dx, 0, dz);
+    if !world.in_bounds(beside) {
+        return None;
+    }
+    let slope = |q: Pos, to: Dir| {
+        world.in_bounds(q)
+            && world.get(q) == BlockKind::Grass
+            && world.block(q).ramp_dir() == Some(to)
+    };
+    if is_turf(world, beside) {
+        Some(jitter(beside))
+    } else if slope(beside.up(), d) {
+        Some(jitter(beside.up()) * RAMP_LOW)
+    } else if slope(beside, d.opposite()) {
+        Some(jitter(beside) * RAMP_HIGH)
+    } else {
+        None
+    }
+}
+
+/// The borders of turf over the edges of `p`, bare ground (`is_bare_ground`).
+fn add_overgrown_edges(mesh: &mut MeshData, world: &World, p: Pos) {
+    let (_, u, v) = FACES[UP];
+    let plane = [p.x, p.y + 1, p.z];
+    let free: [f32; 4] = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(du, dv)| {
+        let corner = std::array::from_fn(|i| plane[i] + du * u[i] + dv * v[i]);
+        ao(world, p.up(), u, v, du, dv, corner) as f32
+    });
+    // The light on the ground at (x, z) of the block's top, each from 0 to 1.
+    let light = |x: f32, z: f32| {
+        let (s, t) = if u[0] == 1 { (x, z) } else { (z, x) };
+        let low = free[0] + (free[1] - free[0]) * s;
+        let high = free[3] + (free[2] - free[3]) * s;
+        ao_light(low + (high - low) * t, AO_STRENGTH)
+    };
+    for (side, d) in Dir::ALL.into_iter().enumerate() {
+        let Some(bright) = turf_beside(world, p, d) else {
+            continue;
+        };
+        let (dx, dz) = d.delta();
+        let (ax, az) = (dz.abs(), dx.abs()); // along the edge
+        // Whether the border goes on past its two ends, or meets the turf of the next side there.
+        let goes_on = [-1, 1].map(|way| {
+            let next = p.offset(way * ax, 0, way * az);
+            world.in_bounds(next)
+                && (is_turf(world, next)
+                    || is_bare_ground(world, next) && turf_beside(world, next, d).is_some())
+        });
+        let share = |i: i32, salt: u32| {
+            let at = EDGE_BLADES * (p.x * ax + p.z * az) + i;
+            let line = p.x * dx.abs() + p.z * dz.abs() + (dx + dz).max(0);
+            rough_share([at, p.y, line, 11 + side as i32], salt)
+        };
+        let thins = |t: f32| {
+            let end = |on: bool, far: f32| if on { 1.0 } else { (far / EDGE_END).min(1.0) };
+            end(goes_on[0], t) * end(goes_on[1], 1.0 - t)
+        };
+        let between = |[lo, hi]: [f32; 2], share: f32| lo + (hi - lo) * share;
+        // The point `t` along the edge, `reach` in from it: on the block's top, 0 to 1.
+        let on_top = |t: f32, reach: f32| {
+            let across = |way: i32| if way > 0 { 1.0 - reach } else { reach };
+            if dx != 0 {
+                [across(dx), t]
+            } else {
+                [t, across(dz)]
+            }
+        };
+        let turf = block_color(BlockKind::Grass, true).map(|c| c * bright);
+        let ground = block_color(world.get(p), true).map(|c| c * jitter(p) * EDGE_DARK);
+        for (color, alpha, wider, lift, back, kind) in [
+            (ground, 1.0, EDGE_SHADE, EDGE_LIFT[1], 0.0, 0.0),
+            (turf, GRASS_ALPHA, 0.0, EDGE_LIFT[0], -EDGE_BACK, OVERGROWN),
+        ] {
+            for i in 0..EDGE_BLADES {
+                let along = |i: f32| i / EDGE_BLADES as f32;
+                let root = |i: i32| {
+                    let t = along(i as f32);
+                    let (node, past) = (i / EDGE_WAVE, i % EDGE_WAVE);
+                    let ease = past as f32 / EDGE_WAVE as f32;
+                    let at = |node: i32| share(node * EDGE_WAVE, 1);
+                    let wave = at(node) + (at(node + 1) - at(node)) * ease;
+                    (t, (between(EDGE_TURF, wave) + wider) * thins(t))
+                };
+                let (from, to) = (root(i), root(i + 1));
+                let t = along(i as f32 + 0.25 + 0.5 * share(i, 2));
+                let tip =
+                    from.1.max(to.1) + (between(EDGE_BLADE, share(i, 3)) + 0.3 * wider) * thins(t);
+                let points = [(from.0, back), (to.0, back), to, (t, tip), from]
+                    .map(|(t, reach)| on_top(t, reach));
+                let at =
+                    points.map(|[x, z]| [p.x as f32 + x, plane[1] as f32 + lift, p.z as f32 + z]);
+                let colors = points.map(|[x, z]| {
+                    let light = light(x, z);
+                    [color[0] * light, color[1] * light, color[2] * light, alpha]
+                });
+                let first = mesh.ramps.len();
+                push_polygon(mesh, &at, [0.0, 1.0, 0.0], &colors, p.y);
+                mesh.ramps[first..].fill(kind);
             }
         }
     }
@@ -2165,6 +2305,33 @@ mod tests {
         assert_eq!(m.positions.len(), 10 * 4, "the shared face pair is culled");
     }
 
+    /// The turf comes over the edge of bare ground beside it, under the open sky only and not on a smooth
+    /// floor, and stays on that ground's block.
+    #[test]
+    fn turf_grows_over_the_edge_of_bare_ground() {
+        let p = Pos::new(3, 3, 3);
+        let border = |w: &World| -> Vec<[f32; 3]> {
+            let m = build_chunk(w, World::chunk_of(p));
+            (0..m.positions.len())
+                .filter(|&k| m.ramps[k] == OVERGROWN)
+                .map(|k| m.positions[k])
+                .collect()
+        };
+        let mut w = world_with(&[]);
+        w.set(p, BlockKind::Dirt);
+        assert!(border(&w).is_empty(), "no turf beside it");
+        w.set(p.offset(1, 0, 0), BlockKind::Grass);
+        let at = border(&w);
+        assert!(!at.is_empty());
+        let most = EDGE_TURF[1] + EDGE_BLADE[1];
+        for [x, y, z] in at {
+            assert!((4.0 - most..=4.0 + EDGE_BACK).contains(&x), "x {x}");
+            assert!((3.0..=4.0).contains(&z) && y > 4.0, "y {y}, z {z}");
+        }
+        w.set(p.offset(0, 4, 0), BlockKind::Rock);
+        assert!(border(&w).is_empty(), "under a roof");
+    }
+
     /// A grass block's sides are earth under a green edge along the top, none where a block lies
     /// on it; its caps are earth's; a ramp of grass keeps its green sides.
     #[test]
@@ -2726,11 +2893,11 @@ mod tests {
                 tri.iter().all(|&k| m.levels[k as usize] == level),
                 "one level per face"
             );
-            // A face of block y spans heights y to y + 1.
+            // A face of block y spans heights y to y + 1, but for the turf laid on its top.
             for &k in tri {
                 let h = m.positions[k as usize][1];
                 assert!(
-                    (level..=level + 1.0).contains(&h),
+                    (level..=level + 1.0 + 2.0 * EDGE_LIFT[0]).contains(&h),
                     "vertex at {h}, level {level}"
                 );
             }

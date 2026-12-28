@@ -395,7 +395,8 @@ void fragment() {
 	bool covered = false;
 	if (all(greaterThanEqual(column, ivec2(0))) && all(lessThan(column, textureSize(roofs, 0)))) {
 		vec2 roof = texelFetch(roofs, column, 0).rg * 255.0;
-		open = roof.g > 0.5 && world_pos.y > roof.r - 0.01;
+		// The turf over the edge of what is dug is still the meadow's (`mesher::OVERGROWN`).
+		open = (roof.g > 0.5 || abs(UV.y - 0.35) < 0.03) && world_pos.y > roof.r - 0.01;
 		covered = world_pos.y < roof.r - 0.01;
 	}
 	if (open && !turf && UV.y < 1.5) {
