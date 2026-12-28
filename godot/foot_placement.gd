@@ -36,6 +36,9 @@ const MAX_LIFT := 0.5
 ## The slope lifts an ankle to this far under its hip at most (model units): over it, the knee had nowhere to go.
 const UNDER_HIP := 0.09
 const MAX_HIP_DROP := 0.14
+## Where the slope lifts it over that, the foot comes in towards the middle of him, where the slope is lower, in steps of
+## this share of the way: his legs are short, and going down the back one trailed inside the slope.
+const COMES_IN := 0.125
 ## A foot is down when the clip has its toes this near their height standing (model units); it is held at
 ## most HOLD_REACH from where the clip has it (metres), then steps there, down again STEPPED from it; off the ground, that is forgotten at
 ## HOLD_EASE per second.
@@ -78,6 +81,7 @@ var _was := [Vector3.INF, Vector3.INF]  # where his toes were last frame, in the
 var _clear := [0.0, 0.0]  # how far that lifts each foot
 var _floor := [INF, INF]  # the ground's height under each foot, eased
 var _lift := [0.0, 0.0]  # that over the body's ground
+var _in := [Vector3.ZERO, Vector3.ZERO]  # how far it comes in on a slope (COMES_IN)
 var _drop := 0.0
 var _up := 0.0  # how far his foot is on its way to `_perched`, 0 to 1
 var _perched := Vector3.ZERO
@@ -116,16 +120,24 @@ func _process_modification_with_delta(delta: float) -> void:
 	var tilt := [Quaternion.IDENTITY, Quaternion.IDENTITY]
 	for i in 2:
 		var ids: Array = _bones[i]
-		var sole: Vector3 = to_world * ((skel.get_bone_global_pose(ids[2]).origin
-			+ skel.get_bone_global_pose(ids[3]).origin) / 2.0) + _slip[i]
-		# No walking surface found (over a wall or a drop) gives back `near`: no change there.
-		var h: float = ground.call(sole.x, sole.z, body_y)
-		want[i] = clampf(h - body_y, -MAX_LIFT, MAX_LIFT)
-		var e := 0.12
-		var gx: float = (ground.call(sole.x + e, sole.z, h) - ground.call(sole.x - e, sole.z, h)) / (2.0 * e)
-		var gz: float = (ground.call(sole.x, sole.z + e, h) - ground.call(sole.x, sole.z - e, h)) / (2.0 * e)
-		var n := Vector3(-clampf(gx, -1.0, 1.0), 1.0, -clampf(gz, -1.0, 1.0)).normalized()
-		tilt[i] = Quaternion(Vector3.UP, n)
+		var ankle: Vector3 = to_world * skel.get_bone_global_pose(ids[2]).origin + _slip[i]
+		var toes: Vector3 = to_world * skel.get_bone_global_pose(ids[3]).origin + _slip[i]
+		var on := _under(ankle, toes)
+		var come := Vector3.ZERO
+		if on.w > body_y + 0.01:
+			var thigh := to_world * skel.get_bone_global_pose(ids[0]).origin
+			var most: float = thigh.y + _drop - UNDER_HIP * to_world.basis.get_scale().y - (ankle.y - body_y) - _clear[i]
+			var down := Vector3(on.x, 0.0, on.z).normalized()
+			var way := down * maxf(0.0, down.dot(to_world.origin - ankle))
+			var t := 0.0
+			while on.w > most and t < 1.0:
+				t += COMES_IN
+				come = way * t
+				on = _under(ankle + come, toes + come)
+		_in[i] = (_in[i] as Vector3).lerp(come, k)
+		on = _under(ankle + _in[i], toes + _in[i])
+		want[i] = clampf(on.w - body_y, -MAX_LIFT, MAX_LIFT)
+		tilt[i] = Quaternion(Vector3.UP, Vector3(on.x, on.y, on.z))
 	for i in 2:
 		var under: float = body_y + want[i]
 		_floor[i] = lerpf(_floor[i], under, k) if absf(_floor[i] - under) < MAX_LIFT else under
@@ -155,8 +167,10 @@ func _process_modification_with_delta(delta: float) -> void:
 		var knee := 0.0
 		var own := (turned_from_rest(skel, ids[1]).inverse() * turned_from_rest(skel, ids[2])).get_angle()
 		var toe := skel.get_bone_global_pose(ids[3]).origin - foot.origin
-		var target: Vector3 = foot.origin + up * (_lift[i] + _clear[i]) + to_skel.basis * _slip[i]
-		target.y = minf(target.y, maxf(foot.origin.y, skel.get_bone_global_pose(ids[0]).origin.y - UNDER_HIP))
+		var target: Vector3 = foot.origin + up * (_lift[i] + _clear[i]) + to_skel.basis * (_slip[i] + _in[i])
+		# The clip may have it higher than that behind him, not where it was brought in under his hip.
+		var top: float = skel.get_bone_global_pose(ids[0]).origin.y - UNDER_HIP
+		target.y = minf(target.y, lerpf(maxf(foot.origin.y, top), top, smoothstep(0.0, 0.04, (_in[i] as Vector3).length())))
 		if i == _perched_leg and _up > 0.0:
 			var t := smoothstep(0.0, 1.0, _up)
 			var out := (1.0 if i == 0 else -1.0) * t * PERCH_OUT
@@ -174,6 +188,9 @@ func _process_modification_with_delta(delta: float) -> void:
 		var scale := foot.basis.get_scale()
 		placed.basis = (to_skel.basis.orthonormalized() * world_rot).scaled_local(scale)
 		skel.set_bone_global_pose(ids[2], placed)
+		if (_tilt[i] as Quaternion).get_angle() > 0.02:
+			placed.basis = _toes_out(i, placed, skel.get_bone_global_pose(ids[3]).origin, to_world) * placed.basis
+			skel.set_bone_global_pose(ids[2], placed)
 		var shin := turned_from_rest(skel, ids[1])
 		var ankle := shin.inverse() * turned_from_rest(skel, ids[2])
 		var most := maxf(deg_to_rad(ANKLE_TURNS), minf(own, TAU - own))
@@ -183,6 +200,41 @@ func _process_modification_with_delta(delta: float) -> void:
 			placed.basis = Basis(back) * placed.basis
 			skel.set_bone_global_pose(ids[2], placed)
 		soles[i] = [to_world * placed.origin, to_world * skel.get_bone_global_pose(ids[3]).origin]
+
+
+## The ground under a foot, its ankle and toes there in the clip: the way it faces (x, y, z), and the height (w)
+## the ankle has to go by for all of the foot, tilted with the ground about its ankle, to be over it.
+func _under(ankle: Vector3, toes: Vector3) -> Vector4:
+	# No walking surface found (over a wall or a drop) gives back the height near which it is looked for: no change there.
+	var mid := (ankle + toes) / 2.0
+	var h: float = ground.call(mid.x, mid.z, body_y)
+	var e := 0.12
+	var gx: float = clampf((ground.call(mid.x + e, mid.z, h) - ground.call(mid.x - e, mid.z, h)) / (2.0 * e), -1.0, 1.0)
+	var gz: float = clampf((ground.call(mid.x, mid.z + e, h) - ground.call(mid.x, mid.z - e, h)) / (2.0 * e), -1.0, 1.0)
+	var n := Vector3(-gx, 1.0, -gz).normalized()
+	var heel: float = ground.call(ankle.x, ankle.z, body_y)
+	var tip: float = ground.call(toes.x, toes.z, body_y) - gx * (toes.x - ankle.x) - gz * (toes.z - ankle.z)
+	# As far from a slope as from the flat, across it: higher over it.
+	return Vector4(n.x, n.y, n.z, maxf(heel, tip) + (ankle.y - body_y) * (1.0 / n.y - 1.0))
+
+
+## What turns foot `i`, as it is `placed`, up about its ankle until its toes at `toes` are out of the slope, flat on it
+## at most: the clip points them down as it lifts the heel, and the slope tilts that further.
+func _toes_out(i: int, placed: Transform3D, toes: Vector3, to_world: Transform3D) -> Basis:
+	var skel := get_skeleton()
+	var foot := toes - placed.origin
+	var n := (to_world.basis.inverse() * (Basis(_tilt[i]) * Vector3.UP)).normalized()
+	var rest: Vector3 = skel.get_bone_global_rest(_bones[i][3]).origin - skel.get_bone_global_rest(_bones[i][2]).origin
+	var ahead: Vector3 = (_ahead[i] as Vector3).slide(n).normalized()
+	var flat := ahead * Vector2(rest.x, rest.z).length() + n * rest.y
+	var up := Quaternion(foot.normalized(), flat.normalized())
+	var share := 0.0
+	while share < 1.0:
+		var at := to_world * (placed.origin + Quaternion.IDENTITY.slerp(up, share) * foot)
+		if at.y >= ground.call(at.x, at.z, body_y) + _stand[i] * to_world.basis.get_scale().y:
+			break
+		share += 0.2
+	return Basis(Quaternion.IDENTITY.slerp(up, minf(share, 1.0)))
 
 
 ## Foot `i`'s toes at `toes` in the clip: held where they came down, or let go.
@@ -209,7 +261,7 @@ func _hold(i: int, toes: Vector3, to_world: Transform3D, delta: float) -> void:
 
 ## Lifts foot `i` while it goes over the ground, which it is `over` already (its offset lags on a slope; metres).
 func _clear_ground(i: int, over: float, to_world: Transform3D, delta: float) -> void:
-	var at: Vector3 = to_world * (_toes[i] as Vector3) + _slip[i]
+	var at: Vector3 = to_world * (_toes[i] as Vector3) + _slip[i] + _in[i]
 	var went := Vector2(at.x - _was[i].x, at.z - _was[i].z).length() if _was[i].is_finite() else 0.0
 	_was[i] = at
 	if delta <= 0.0:

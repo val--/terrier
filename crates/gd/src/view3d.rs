@@ -824,6 +824,24 @@ type Carves = Vec<(Pos, Dir)>;
 /// stamp (`TerrierSim::tile_stamps`).
 type ShownCut = (i32, Carves);
 
+/// What the terrain's shaders add for the tufts and what else is wild: they write the stencil, so no see-through
+/// silhouette is drawn over them (`xray.gd`, `keep_clear`): a dwarf's boots behind a blade of grass were
+/// bright splinters in his colour.
+const WILD_STENCIL: &str = "stencil_mode write, compare_always, 1;\n";
+
+/// A material of the terrain, and its twin for what grows on it (`WILD_STENCIL`): the same parameters.
+struct Paint {
+    ground: Gd<ShaderMaterial>,
+    wild: Gd<ShaderMaterial>,
+}
+
+impl Paint {
+    fn set_shader_parameter(&mut self, name: &str, value: &Variant) {
+        self.ground.set_shader_parameter(name, value);
+        self.wild.set_shader_parameter(name, value);
+    }
+}
+
 #[derive(GodotClass)]
 #[class(base=Node3D)]
 pub struct TerrierView {
@@ -847,8 +865,8 @@ pub struct TerrierView {
     shining: Vec<(Vector4, Vector2)>,
     /// The lamps and the torches shine (`set_lamplight`).
     lamplight: bool,
-    whole_material: Gd<ShaderMaterial>,
-    cut_material: Gd<ShaderMaterial>,
+    whole_material: Paint,
+    cut_material: Paint,
     /// The caps' material (`CAP_SHADER`), receiving no shadow. Nothing above the cut is left to
     /// cast one; the caps' own (they cast onto the floor) banded them across the screen
     /// at a shadow split.
@@ -912,7 +930,11 @@ impl INode3D for TerrierView {
             material.set_shader(&shader);
             material
         };
-        let mut whole_material = shaded(WHOLE_SHADER);
+        let paint = |code: &str| Paint {
+            ground: shaded(code),
+            wild: shaded(&code.replacen("render_mode", &format!("{WILD_STENCIL}render_mode"), 1)),
+        };
+        let mut whole_material = paint(WHOLE_SHADER);
         let ([r, g, b], hue) = meadow_style::MEADOW;
         let [cool, warm] = meadow_style::TINTS.map(Vector3::from_array);
         for (name, value) in [
@@ -952,7 +974,7 @@ impl INode3D for TerrierView {
             "hollow_reach",
             &Vector2::from_array(cut_style::HOLLOW_REACH).to_variant(),
         );
-        let mut cut_material = shaded(CUT_SHADER);
+        let mut cut_material = paint(CUT_SHADER);
         for (name, ([r, g, b], hue)) in [("meadow", cut_style::MEADOW), ("hill", cut_style::HILL)] {
             cut_material.set_shader_parameter(name, &Vector4::new(r, g, b, hue).to_variant());
         }
@@ -976,7 +998,11 @@ impl INode3D for TerrierView {
         }
         cut_material.set_shader_parameter("grid", &cut_style::GRID.to_variant());
         cut_material.set_shader_parameter("meadow_grid", &cut_style::MEADOW_GRID.to_variant());
-        for material in [&mut cut_material, &mut cap_material] {
+        for material in [
+            &mut cut_material.ground,
+            &mut cut_material.wild,
+            &mut cap_material,
+        ] {
             let [cool, warm] = cut_style::TINTS.map(Vector3::from_array);
             let [near, far] = cut_style::POINTER_REACH;
             let [broad, small] = cut_style::TINT_PATCHES;
@@ -1074,7 +1100,7 @@ impl TerrierView {
         };
         for &chunk in &chunks {
             let data = mesher::build_chunk_over(world, chunk, &undug);
-            let mesh = to_array_mesh(&data, &self.whole_material.clone().upcast());
+            let mesh = to_array_mesh(&data, &self.whole_material.ground.clone().upcast());
             let mut node = match self.chunk_nodes.get(&chunk) {
                 Some(node) => node.clone(),
                 None => {
@@ -1550,7 +1576,8 @@ impl TerrierView {
     /// pass in level mode (the cut material's next pass), or none.
     #[func]
     fn set_ghost(&mut self, material: Option<Gd<Material>>) {
-        self.cut_material.set_next_pass(material.as_ref());
+        self.cut_material.ground.set_next_pass(material.as_ref());
+        self.cut_material.wild.set_next_pass(material.as_ref());
     }
 
     /// The wedge main.gd lays over the ramp on `block` rising towards `rise` (a unit horizontal
@@ -1753,7 +1780,7 @@ impl TerrierView {
         }
         let tufts = grass::build_tufts(&growth);
         self.growth.insert(chunk, growth);
-        let mesh = to_array_mesh(&tufts, &self.whole_material.clone().upcast());
+        let mesh = to_array_mesh(&tufts, &self.whole_material.wild.clone().upcast());
         if let Some(node) = self.tuft_nodes.get_mut(&chunk) {
             node.set_mesh(mesh.as_ref());
         } else if mesh.is_some() {
@@ -1761,7 +1788,7 @@ impl TerrierView {
             node.set_name(&format!("tufts_{}_{}_{}", chunk.x, chunk.y, chunk.z));
             node.set_mesh(mesh.as_ref());
             node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
-            node.set_material_override(self.override_material().as_ref());
+            node.set_material_override(self.wild_override().as_ref());
             self.base_mut().add_child(&node);
             self.tuft_nodes.insert(chunk, node);
         }
@@ -1911,7 +1938,12 @@ impl TerrierView {
     }
 
     fn override_material(&self) -> Option<Gd<ShaderMaterial>> {
-        self.level_mode.then(|| self.cut_material.clone())
+        self.level_mode.then(|| self.cut_material.ground.clone())
+    }
+
+    /// The same for the tufts and what else is wild.
+    fn wild_override(&self) -> Option<Gd<ShaderMaterial>> {
+        self.level_mode.then(|| self.cut_material.wild.clone())
     }
 
     /// The tiles of the cut to build again for `wanted` (see `shown_cut`): those whose stamp moved
@@ -1954,9 +1986,12 @@ impl TerrierView {
         tiles: &[usize],
     ) -> i64 {
         if cut.is_some() != self.shown_cut.is_some() {
-            let material = self.override_material();
-            for node in (self.chunk_nodes.values_mut()).chain(self.tuft_nodes.values_mut()) {
-                node.set_material_override(material.as_ref());
+            let (ground, wild) = (self.override_material(), self.wild_override());
+            for node in self.chunk_nodes.values_mut() {
+                node.set_material_override(ground.as_ref());
+            }
+            for node in self.tuft_nodes.values_mut() {
+                node.set_material_override(wild.as_ref());
             }
         }
         self.shown_cut = cut.clone();

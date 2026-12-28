@@ -572,7 +572,7 @@ follows the dwarf; changing it by hand turns follow off.
   isometric camera a wall hides the floor behind it (all of a one-wide tunnel's floor); what it
   hides of a dwarf (his ground ring too), a stone or an order marker's top shows through it as a
   hatched silhouette, a dwarf in his map colour (`xray.gd`, `xray.gdshader`: a second pass drawn
-  only where the object is hidden, never over a dwarf or a stone that shows). In the whole world a
+  only where the object is hidden, never over a dwarf or a stone that shows, nor a tuft of grass or what else is wild: `view3d.rs` `WILD_STENCIL`). In the whole world a
   tree, a slope or a cliff in front is seen through the same way, but not the ground over a dwarf, a stone or an order
   (`slice::buried`, from `TerrierView.roofs`): a digger levels down, drawn over the grass, read as
   standing on it, and trees thinned for him; the journal and the level cut tell of him. In level mode
@@ -1456,8 +1456,9 @@ over it only where there is no way round, as in a corridor one cell wide. There 
 
 On his way, a foot that is down stays where it came down (`foot_placement.gd` `holds`, let go as soon as the clip brings it forward; up to 0.2 m from
 the clip's place, then it steps there): as he set off, turned a corner or changed gait his feet skated at up to his own speed.
-And a foot that goes over the ground is lifted at least 0.04 m clear of it (`CLEAR`): the clips skim it. Down a ramp the foot
-behind still sinks into the slope, his legs being too short for its 45 degrees.
+And a foot that goes over the ground is lifted at least 0.04 m clear of it (`CLEAR`): the clips skim it. On a slope of 45 degrees his
+short legs do not reach the foot uphill: it comes in towards the middle of him (`COMES_IN`), where the slope is lower, and its toes are
+turned up out of the ground (`_toes_out`); it still skims the slope as it does.
 The gaits pass from one to the other in step (`dwarf_view.gd` `STRIDES`).
 
 Every clip is made on flat ground. `godot/foot_placement.gd`, a `SkeletonModifier3D` on the
