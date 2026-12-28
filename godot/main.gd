@@ -678,6 +678,7 @@ func _process(delta: float) -> void:
 			view.crates = _crates
 			view.rails = _rail_ends
 			view.piles = _piles
+			view.crowd = dwarves
 			var f := sim.dwarf_facing(view.index)
 			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, TURN_EASE * delta))
 			view.follow_sim(offsets[view.index], delta)

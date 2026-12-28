@@ -140,11 +140,14 @@ const LEAN_TOWARDS := 18.0
 const LEAN_TURNED := 0.6
 const STONE_AFTER := 0.4
 ## Standing this long where a pile or a bush is (`piles`, TerrierView.bush_at), he steps out of it: to one side of his cell, or its
-## corner when things lie all round, so far from its middle; and no other dwarf this near him there.
+## corner when things lie all round, so far from its middle; no other dwarf stands ASIDE_CLEAR from him there. One who comes
+## nearer than ASIDE_NEAR sends him to another place, or back; he looks for one this often (seconds).
 const ASIDE_AFTER := 0.25
 const ASIDE := 0.47
 const ASIDE_CORNER := 0.45
-const ASIDE_CLEAR := 0.42
+const ASIDE_CLEAR := 0.56
+const ASIDE_NEAR := 0.54
+const ASIDE_AGAIN := 0.5
 ## To sit or lie he goes this much farther, and has had his need this long: what he puts down first is in `piles` then.
 const REST_AFTER := 0.1
 const REST_ASIDE := 1.17
@@ -300,6 +303,8 @@ const RAIL_HALF := 0.05
 var crates := {}
 ## The cells whose middle a pile takes (main.gd `_refresh_items`).
 var piles := {}
+## All the dwarves' views, this one too.
+var crowd := []
 var _in_pile := 0.0  # how long he has stood in one
 var _aside := Vector3.INF  # how far off his cell's middle he stands for it; INF: he does not
 var _bed := Vector3.ZERO  # the same, where he sits down or lies
@@ -871,8 +876,11 @@ func _step_out(delta: float) -> bool:
 		_in_pile = 0.0
 		return false
 	_in_pile += delta
-	if not _aside.is_finite() and _in_pile > ASIDE_AFTER:
-		_aside = _place_aside(cell, Vector3.ZERO)
+	if _in_pile > ASIDE_AFTER:
+		_in_pile = ASIDE_AFTER - ASIDE_AGAIN
+		if not _aside.is_finite() or _alone_at(position - _step + _aside) < ASIDE_NEAR:
+			_aside = _place_aside(cell, Vector3.ZERO)
+			_step_to = Vector3.ZERO
 	return _aside.is_finite()
 
 
@@ -896,13 +904,20 @@ func _place_aside(cell: Vector3i, along: Vector3) -> Vector3:
 			if side and (piles.has(next) or world.bush_at(next)) or not _open_to(cell, x, z) or not _room_at(home + to):
 				continue
 			var score := absf(way.normalized().dot(ahead)) - (0.0 if side else 0.5)
-			for other in sim.dwarf_count():
-				if other != index and sim.dwarf_position(other).distance_to(home + to) < ASIDE_CLEAR:
-					score -= 5.0
-			if score > most and score > -2.0:
+			if score > most and _alone_at(home + to) >= ASIDE_CLEAR:
 				most = score
 				best = to
 	return best
+
+
+## How far from `at` the nearest other dwarf stands, or is about to: where he is drawn, not his cell's middle.
+func _alone_at(at: Vector3) -> float:
+	var least := INF
+	for other in crowd:
+		if other != self and not other._activity in STRIDES and absf(other.position.y - at.y) < 0.75:
+			var to: Vector3 = other.position - other._step + (other._aside if other._aside.is_finite() else other._step_to) - at
+			least = minf(least, Vector2(to.x, to.z).length())
+	return least
 
 
 ## Where he sits down to eat or lies down to sleep, from his cell's middle: beside what is there, his legs or his length
