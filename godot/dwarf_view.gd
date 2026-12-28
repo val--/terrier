@@ -67,6 +67,8 @@ const GAITS := ["run", "ramp_up", "ramp_down"]
 ## The activities that walk. He goes from one gait to another in step (all begin as the left foot lands), and sets
 ## off with that foot under him, the other passing.
 const STRIDES := ["walking", "hurrying", "ramp_up", "ramp_down"]
+## His steps on a ramp, of its clips' (FootPlacement.stride).
+const RAMP_STRIDE := 0.6
 const SET_OFF := 0.18  # of the loop
 ## One level up or down a ladder: the ladder clip (`_place_ladder`), and the feet are not placed
 ## (no floor under them in the shaft).
@@ -694,6 +696,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_feet.body_y = global_position.y
 		var on := 0.0 if climbing or kind in LADDERS or _down > 0.0 else 1.0
 		_feet.holds = activity in STRIDES
+		_feet.stride = RAMP_STRIDE if activity in RAMPS else 1.0
 		_feet.steps = _feet.holds or activity in ["idle", "stepping", "edging", "digging"]
 		var up := _stone.is_finite() and activity == "idle"
 		_feet.perch = _stone if up else Vector3.INF
@@ -1124,7 +1127,7 @@ func set_activity(activity: String) -> void:
 		"hurrying", "ramp_up", "ramp_down":
 			# In place like walk: the planted foot moves back one block per move.
 			var gait := "run" if activity == "hurrying" else activity
-			_player.play(gait, DIG_BLEND_OUT if was_digging else BLEND, 1.0 / (_move.seconds * _gait_speed[gait]))
+			_player.play(gait, DIG_BLEND_OUT if was_digging else BLEND, 1.0 / (_move.seconds * _gait_speed[gait] * (RAMP_STRIDE if activity in RAMPS else 1.0)))
 		"edging":  # back to a ladder's hole, or away from its edge
 			var back: bool = (_move.to - _move.from).dot(_move.mouth) < 0.0
 			_player.play("walk", BLEND, (-1.0 if back else 1.0) * (1.0 - MOUTH_EDGE) / _move.seconds / _walk_speed)

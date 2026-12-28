@@ -81,6 +81,11 @@ var _was := [Vector3.INF, Vector3.INF]  # where his toes were last frame, in the
 var _clear := [0.0, 0.0]  # how far that lifts each foot
 var _floor := [INF, INF]  # the ground's height under each foot, eased
 var _lift := [0.0, 0.0]  # that over the body's ground
+## How long his steps are, of the clip's (dwarf_view.gd plays it that much faster): short on a slope, where his legs do
+## not reach far. Eased to, at STRIDE_RATE per second.
+var stride := 1.0
+const STRIDE_RATE := 12.0
+var _stride := 1.0
 var _in := [Vector3.ZERO, Vector3.ZERO]  # how far it comes in on a slope (COMES_IN)
 var _drop := 0.0
 var _up := 0.0  # how far his foot is on its way to `_perched`, 0 to 1
@@ -113,15 +118,19 @@ func _process_modification_with_delta(delta: float) -> void:
 	var to_world := skel.global_transform
 	var to_skel := to_world.affine_inverse()
 	var k := minf(1.0, RATE * delta)
+	_stride = lerpf(_stride, stride, 1.0 - exp(-STRIDE_RATE * delta))
+	var short := [Vector3.ZERO, Vector3.ZERO]  # in the skeleton's axes
 	for i in 2:
-		_hold(i, skel.get_bone_global_pose(_bones[i][3]).origin, to_world, delta)
+		var toes := skel.get_bone_global_pose(_bones[i][3]).origin
+		short[i] = Vector3.BACK * (_stride - 1.0) * (toes.z - skel.get_bone_global_rest(_bones[i][3]).origin.z)
+		_hold(i, toes + short[i], to_world, delta)
 	# Ground under each foot (the middle of the sole), against the ground under the body.
 	var want := [0.0, 0.0]
 	var tilt := [Quaternion.IDENTITY, Quaternion.IDENTITY]
 	for i in 2:
 		var ids: Array = _bones[i]
-		var ankle: Vector3 = to_world * skel.get_bone_global_pose(ids[2]).origin + _slip[i]
-		var toes: Vector3 = to_world * skel.get_bone_global_pose(ids[3]).origin + _slip[i]
+		var ankle: Vector3 = to_world * (skel.get_bone_global_pose(ids[2]).origin + short[i]) + _slip[i]
+		var toes: Vector3 = to_world * (skel.get_bone_global_pose(ids[3]).origin + short[i]) + _slip[i]
 		var on := _under(ankle, toes)
 		var come := Vector3.ZERO
 		if on.w > body_y + 0.01:
@@ -167,7 +176,7 @@ func _process_modification_with_delta(delta: float) -> void:
 		var knee := 0.0
 		var own := (turned_from_rest(skel, ids[1]).inverse() * turned_from_rest(skel, ids[2])).get_angle()
 		var toe := skel.get_bone_global_pose(ids[3]).origin - foot.origin
-		var target: Vector3 = foot.origin + up * (_lift[i] + _clear[i]) + to_skel.basis * (_slip[i] + _in[i])
+		var target: Vector3 = foot.origin + short[i] + up * (_lift[i] + _clear[i]) + to_skel.basis * (_slip[i] + _in[i])
 		# The clip may have it higher than that behind him, not where it was brought in under his hip.
 		var top: float = skel.get_bone_global_pose(ids[0]).origin.y - UNDER_HIP
 		target.y = minf(target.y, lerpf(maxf(foot.origin.y, top), top, smoothstep(0.0, 0.04, (_in[i] as Vector3).length())))
