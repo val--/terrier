@@ -837,7 +837,8 @@ cut, as the level's ramps (`mesher::build_ladder_exits`, with the caps), so a dw
 of the level is drawn on a ladder, and a white rim outlines the way out's floor edges where the
 ground around is open. Beside each ladder it shows, the cut puts the map's sign (`↓ ↕ ↑`, light on
 grey-blue; `mesher::ladder_marks`), a badge 1.3 blocks from the shaft on the side of the ladder's wall, so off the ladder and a dwarf on
-it, facing the camera and drawn over everything: from above a ladder is a dark hole, and from the
+it, facing the camera and drawn over everything (it and the depth badges keep their size on screen from near,
+`TerrierView.size_badges`: full size, it hid the dwarf beside it): from above a ladder is a dark hole, and from the
 other angles a slope or a wall may hide most of it (`tools_3d.gd`, `76*.png`). The whole world has
 none. The wall is the ladder's own, fixed when it is ordered and saved with its
 blocks and orders (`Shape::Ladder(Dir)`, `OrderKind::Ladder(Dir)`): the side with a cube beside
@@ -911,7 +912,9 @@ whenever the hover or the world changes), and a translucent yellow wedge lies ov
 (its geometry and level cut rule in Rust, `TerrierView.ramp_wedge` from `mesher::ramp_wedge`,
 which `main.gd` `_wedge_for` only draws). So the ramp sits at its level with a ramp's proportions, in the
 space it will clear, cut by the level like any ramp, and whatever stands in front hides it. A
-queued ramp order leaves the terrain as it is until the dwarves carve it: its marker is an orange
+queued dig or smoothing is a box with a light orange fill and strong edges (`ORDER_FILL`,
+`ORDER_EDGE`: more fill hid the hall it covers); the ladder tool's preview is drawn the same way.
+A queued ramp order leaves the terrain as it is until the dwarves carve it: its marker is an orange
 box on the block above when the order clears it, as for a dig, and an orange wedge where the ramp
 will be, depth-tested where the view ray enters the blocks the order clears, so the block it is
 carved from does not hide it but terrain in front does (`order_wedge.gdshader`). A carved ramp looks like any

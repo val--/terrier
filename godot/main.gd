@@ -126,6 +126,11 @@ const TREE_SQUARE := 8
 const STOCKPILE_TINT := Color(0.56, 0.32, 0.66, 0.3)
 ## Queued orders in 3D: their markers (the orange of their see-through silhouette, xray.gd).
 const ORDER_COLOR := XRay.ORDER
+## A block to dig or smooth: a light fill and strong edges (drag_box.gdshader), so what it covers stays in
+## sight (filled at ORDER_COLOR's alpha, a hall to smooth was one orange slab).
+const ORDER_FILL := Color(ORDER_COLOR, 0.2)
+const ORDER_EDGE := Color(ORDER_COLOR, 0.85)
+const ORDER_EDGE_WIDTH := 0.045
 ## A ladder order's ghost ladder (_fit_ghost): the orders' orange made almost white and opaque, so
 ## its rails and rungs read over the order's own box.
 const LADDER_GHOST_COLOR := Color(1.0, 0.95, 0.82, 1.0)
@@ -141,11 +146,11 @@ const DRAG_EDGE := Color(DRAG_ORANGE, 0.95)
 ## refused hover.
 const DRAG_NOTHING_FILL := Color(GREY_BLUE, 0.1)
 const DRAG_NOTHING_EDGE := Color(GREY_BLUE, 0.95)
-## The ladder tool's preview in 3D: a box over each block the ladder it would order digs, in the
-## drag's orange, and over the block it stops on, grey-blue; seen through the terrain (the blocks
+## The ladder tool's preview in 3D: a box over each block the ladder it would order digs, edged in
+## the drag's orange, and over the block it stops on, in grey-blue; seen through the terrain (the blocks
 ## under the level's floor too: _show_ladder_3d).
-const LADDER_FILL := Color(DRAG_ORANGE, 0.5)
-const LADDER_STOP := Color(GREY_BLUE, 0.5)
+const LADDER_TINT := DRAG_ORANGE
+const LADDER_STOP := GREY_BLUE
 
 @onready var sim: TerrierSim = $Sim
 @onready var world: TerrierView = $World
@@ -322,10 +327,10 @@ var _fitted := {}
 ## The drag under way on the map (stockpile or dig tool): the pick where it started, with `at`
 ## its screen position and, for a dig tool, `area` (_check_area); empty when there is none.
 var _drag := {}
-## The ladder tool's preview in 3D: its boxes (_show_ladder_3d), their materials (LADDER_FILL,
+## The ladder tool's preview in 3D: its boxes (_show_ladder_3d), their materials (LADDER_TINT,
 ## LADDER_STOP) and what they were built for.
 var _ladder_preview: Node3D
-var _ladder_materials: Array[StandardMaterial3D] = []
+var _ladder_materials: Array[ShaderMaterial] = []
 var _ladder_key := []
 ## The ladder tool placed (ladder_click): `cell`, the map cell it was placed on (on the level then
 ## shown), and `check`, what a click would order (TerrierSim.check_ladder) with `key`, what it was
@@ -416,7 +421,10 @@ func _ready() -> void:
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.albedo_color = ORDER_COLOR
 	m.next_pass = XRay.order_pass  # seen through terrain (xray.gd); a ramp order's wedge is not
-	_marker_mesh.material = m
+	var box_material := _edged(preload("res://drag_box.gdshader"), ORDER_FILL, ORDER_EDGE, _marker_mesh.size)
+	box_material.set_shader_parameter("width", ORDER_EDGE_WIDTH)
+	box_material.next_pass = m.next_pass
+	_marker_mesh.material = box_material
 	_marker_wedge = DigFeel.wedge(_marker_mesh.size, m)
 	var paint: StandardMaterial3D = m.duplicate()
 	paint.albedo_color.a = 0.95  # paint, not glass
@@ -429,19 +437,11 @@ func _ready() -> void:
 	_highlight_box = highlight.mesh
 	_drag_box = BoxMesh.new()
 	_drag_box.size = (_highlight_box as BoxMesh).size
-	var drag_material := ShaderMaterial.new()
-	drag_material.shader = preload("res://drag_box.gdshader")
-	drag_material.set_shader_parameter("fill", DRAG_FILL)
-	drag_material.set_shader_parameter("edge", DRAG_EDGE)
-	drag_material.set_shader_parameter("half_size", _drag_box.size / 2.0)
-	_drag_box.material = drag_material
-	for tint in [LADDER_FILL, LADDER_STOP]:
-		var see := StandardMaterial3D.new()
-		see.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		see.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		see.no_depth_test = true
-		see.albedo_color = tint
-		_ladder_materials.append(see)
+	_drag_box.material = _edged(preload("res://drag_box.gdshader"), DRAG_FILL, DRAG_EDGE, _drag_box.size)
+	var over_all := Shader.new()  # the same, seen through the terrain
+	over_all.code = _drag_box.material.shader.code.replace("render_mode ", "render_mode depth_test_disabled, ")
+	for tint in [LADDER_TINT, LADDER_STOP]:
+		_ladder_materials.append(_edged(over_all, Color(tint, 0.15), Color(tint, 0.95), _drag_box.size))
 	_ladder_preview = Node3D.new()
 	add_child(_ladder_preview)
 	_blocked_tile = PlaneMesh.new()
@@ -578,6 +578,7 @@ func _process(delta: float) -> void:
 	if not view_2d:
 		_blow(delta)
 		_fit_shadows()
+		world.size_badges(rig.camera.size)
 		_update_ghost()
 		_refresh_items()
 		var rebuilt := world.sync_terrain()
@@ -1880,7 +1881,7 @@ func _show_blocked(blocked: Array) -> void:
 
 
 ## The ladder tool's preview in 3D: a box over each block of `ladder` (TerrierSim.check_ladder;
-## empty: none) in LADDER_FILL, and over the block it stops on in LADDER_STOP, cut by the level
+## empty: none) in LADDER_TINT, and over the block it stops on in LADDER_STOP, cut by the level
 ## cut like the hover's but drawn over the terrain, so the blocks under the level's floor show.
 ## Rebuilt when the ladder, the cut or the level change.
 func _show_ladder_3d(ladder: Dictionary) -> void:
@@ -2009,6 +2010,16 @@ func _refresh_markers() -> void:
 			_markers[key].queue_free()
 	_markers = kept
 	_thin_key = []
+
+
+## A box `size` big with a thin fill and strong edges (drag_box.gdshader).
+func _edged(shader: Shader, fill: Color, edge: Color, size: Vector3) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = shader
+	m.set_shader_parameter("fill", fill)
+	m.set_shader_parameter("edge", edge)
+	m.set_shader_parameter("half_size", size / 2.0)
+	return m
 
 
 func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:

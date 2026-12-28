@@ -1,4 +1,5 @@
 // A dig tool's drag in 3D (main.gd _show_drag_3d): a box mesh scaled over the rectangle's blocks.
+// A queued order's marker too (main.gd _marker_mesh), a box per block.
 // A thin fill lets the blocks it selects show through; a band `width` world units wide along each
 // of the box's edges stays strong, so the rectangle still reads, whatever its size (the band is
 // measured after the node's scale). Unshaded, no depth write.
@@ -24,7 +25,9 @@ void fragment() {
 	// and the middle one of the three is the distance to the face's nearest edge.
 	vec3 d = (half_size - abs(local)) * scale;
 	float to_edge = d.x + d.y + d.z - min(d.x, min(d.y, d.z)) - max(d.x, max(d.y, d.z));
-	vec4 c = to_edge < width ? edge : fill;
+	// Never under a pixel wide, so an edge does not break up from afar.
+	vec3 px = fwidth(local * scale);
+	vec4 c = to_edge < max(width, max(px.x, max(px.y, px.z))) ? edge : fill;
 	ALBEDO = c.rgb;
 	ALPHA = c.a;
 }

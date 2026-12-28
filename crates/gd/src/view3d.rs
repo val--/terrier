@@ -23,14 +23,14 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
-use godot::classes::base_material_3d::{BillboardMode, Flags, ShadingMode, Transparency};
+use godot::classes::base_material_3d::BillboardMode;
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::image::Format;
 use godot::classes::label_3d::DrawFlags;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
     ArrayMesh, Font, INode3D, Image, ImageTexture, Label3D, Material, MeshInstance3D, MultiMesh,
-    Node3D, QuadMesh, Shader, ShaderMaterial, StandardMaterial3D,
+    Node3D, QuadMesh, Shader, ShaderMaterial,
 };
 use godot::prelude::*;
 use terrier_sim::sim::world_after;
@@ -1247,6 +1247,17 @@ impl TerrierView {
         self.level_mode = on;
     }
 
+    /// Fits the badges to a view `height` blocks high (`Badge::FULL_FROM`), each frame.
+    #[func]
+    fn size_badges(&mut self, height: f32) {
+        let scale = Vector3::ONE * (height / Badge::FULL_FROM).clamp(Badge::LEAST, 1.0);
+        for badge in self.depth_marks.iter_mut().chain(&mut self.ladder_badges) {
+            if badge.node.get_scale() != scale {
+                badge.node.set_scale(scale);
+            }
+        }
+    }
+
     /// The ladders' signs the cut shows (`mesher::ladder_marks`), for the shots: each `{cell,
     /// at, sign}`, `at` the middle of its badge. Up to date after `sync_terrain`.
     #[func]
@@ -1918,15 +1929,49 @@ impl TerrierView {
     }
 }
 
+/// A badge's backing: a billboard quad with round corners and a thin edge in the label's colour, at the
+/// node's scale.
+const BADGE_SHADER: &str = r#"
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, depth_test_disabled, shadows_disabled, fog_disabled;
+uniform vec4 back : source_color;
+uniform vec4 line : source_color;
+uniform vec2 size = vec2(1.0);
+const float ROUND = 0.13;
+const float LINE = 0.035;
+varying vec2 at;
+
+void vertex() {
+	at = VERTEX.xy;
+	float s = length(MODEL_MATRIX[0].xyz);
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0] * s, INV_VIEW_MATRIX[1] * s,
+			INV_VIEW_MATRIX[2] * s, MODEL_MATRIX[3]);
+}
+
+void fragment() {
+	vec2 q = abs(at) - size / 2.0 + ROUND;
+	float out_by = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - ROUND;
+	float px = fwidth(at.x);
+	ALBEDO = mix(back.rgb, line.rgb, 0.6 * smoothstep(-LINE - px, -LINE, out_by));
+	ALPHA = back.a * (1.0 - smoothstep(-px, 0.0, out_by));
+}
+"#;
+
 /// A badge, a hollow's depth or a ladder's sign: a label over a backing, both billboards drawn over everything
 /// (the label after the backing), casting no shadow.
 struct Badge {
     node: Gd<Node3D>,
     label: Gd<Label3D>,
     backing: Gd<QuadMesh>,
+    material: Gd<ShaderMaterial>,
 }
 
 impl Badge {
+    /// The view's height (blocks) from which a badge is its full size; nearer, it keeps its size on
+    /// screen, down to `LEAST` of it (full size next to a dwarf, it hid him).
+    const FULL_FROM: f32 = 22.0;
+    const LEAST: f32 = 0.42;
+
     /// World units per pixel of the label's font; its size in pixels.
     const PIXEL: f32 = 0.01;
     const FONT_SIZE: i32 = 60;
@@ -1934,12 +1979,12 @@ impl Badge {
     fn new(name: &str, back: Color, text: Color) -> Badge {
         let mut node = Node3D::new_alloc();
         node.set_name(name);
-        let mut backing_material = StandardMaterial3D::new_gd();
-        backing_material.set_shading_mode(ShadingMode::UNSHADED);
-        backing_material.set_transparency(Transparency::ALPHA);
-        backing_material.set_billboard_mode(BillboardMode::ENABLED);
-        backing_material.set_flag(Flags::DISABLE_DEPTH_TEST, true);
-        backing_material.set_albedo(back);
+        let mut shader = Shader::new_gd();
+        shader.set_code(BADGE_SHADER);
+        let mut backing_material = ShaderMaterial::new_gd();
+        backing_material.set_shader(&shader);
+        backing_material.set_shader_parameter("back", &back.to_variant());
+        backing_material.set_shader_parameter("line", &text.to_variant());
         backing_material.set_render_priority(9);
         let mut backing = QuadMesh::new_gd();
         backing.set_material(&backing_material);
@@ -1963,6 +2008,7 @@ impl Badge {
             node,
             label,
             backing,
+            material: backing_material,
         }
     }
 
@@ -1971,8 +2017,10 @@ impl Badge {
         // About a digit's width per character, plus a margin.
         let em = Self::FONT_SIZE as f32 * Self::PIXEL;
         let chars = text.chars().count() as f32;
-        self.backing
-            .set_size(Vector2::new(em * (0.55 * chars + 0.5), em * 1.15));
+        let size = Vector2::new(em * (0.55 * chars + 0.5), em * 1.15);
+        self.backing.set_size(size);
+        self.material
+            .set_shader_parameter("size", &size.to_variant());
         self.node.set_position(at);
         self.node.set_visible(true);
     }
