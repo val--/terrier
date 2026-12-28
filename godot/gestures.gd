@@ -48,8 +48,8 @@ const SHOULDERED := {
 	"ration": [["shoulder", ""], Vector3(-0.01, 0.125, 0.235), 0.0, 90.0],
 	"log": [["log", ""], Vector3(-0.045, 0.144, 0.267), -4.0, 0.0],
 }
-## Just taken, it comes up with his hands, from this much lower.
-const LIFT := 0.22
+## Just taken, it is where his hands are, on their way up from his sides, this much farther out, clear of his hips.
+const TAKEN_OUT := 0.06
 ## The bones the items hang on (dwarf_view.gd `hold_on`), put there by `_place_item`.
 const ITEM_BONES := {"stone": "Carry_Stone", "ration": "Carry_Stone", "log": "Carry_Log"}
 ## Which way his (right) elbow goes: out, down and back; wider where his arm would sink into his chest.
@@ -673,7 +673,16 @@ func _process_modification() -> void:
 ## What he carries goes with his chest, level.
 func _place_item(skel: Skeleton3D, chest: Transform3D) -> void:
 	var at := chest * (skel.get_bone_global_rest(_chest).origin + _item)
-	at.y -= LIFT * (1.0 - smoothstep(0.0, 1.0, _hold[0]))
+	var yet := 1.0 - smoothstep(0.75, 1.0, _hold[0])
+	if yet > 0.0:
+		var by: Array = (SHOULDERED if on_shoulder else CARRIES)[carries][0]
+		var hands := 1 if by[1] == "" else 2
+		for i in hands:
+			var side := 1.0 if i == 0 else -1.0
+			var to: Vector3 = chest * (skel.get_bone_global_rest(_chest).origin + (POSES[by[i]] as Vector3) * Vector3(1, 1, side))
+			at += yet * (skel.get_bone_global_pose(_arms[i][2]).origin - to) / hands
+		if hands == 1:
+			at.z += TAKEN_OUT * yet
 	var raised := Basis(Vector3(0, 0, 1), deg_to_rad(_item_up)) * Basis(Vector3.UP, deg_to_rad(_item_round))
 	skel.set_bone_global_pose(skel.find_bone(ITEM_BONES[carries]), Transform3D(raised, at))
 

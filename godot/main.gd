@@ -191,9 +191,10 @@ const PILE_DARK := 1.45
 const DARK := 0.55
 ## Its share in the sun, whose shadow falls behind them.
 const DARK_IN_SUN := 0.9
-## How far off its cell's middle, each way, what stones lie there loose are (metres): in the middle of every cell
-## of a dug hall they were ruled in rows. A pile is 0.3 wide from its middle.
-const STREWN := 0.17
+## How far off its cell's middle, at least and at most, what stones lie there loose are (metres), towards one of its
+## corners, give or take STREWN_ASIDE (radians): in the middle he who stands or walks there had them through his boots.
+const STREWN := [0.38, 0.43]
+const STREWN_ASIDE := 0.2
 ## Game seconds from one lighting of the items to the next (_shine).
 const RELIGHT_EVERY := 0.06
 const Greetings := preload("res://greetings.gd")
@@ -2311,18 +2312,25 @@ func _refresh_items() -> void:
 		_tiles.multimesh.set_instance_transform(i, Transform3D(Basis(), floors[i] + Vector3(0, 0.012, 0)))
 
 
-## The stones' feet (TerrierSim.item_pebbles), those that lie loose on a flat floor moved off their cell's middle,
-## a cell's together, by where it is.
+## The stones' feet (TerrierSim.item_pebbles), those that lie loose on a flat floor moved to a corner of their cell,
+## a cell's together, by where it is: one alone right there, a pile with its narrow side out.
 func _strewn_stones() -> Array:
 	var stacked := {}
 	for at: Vector3 in sim.stockpile_tiles():
 		stacked[Vector3i(at.floor())] = true
-	return Array(sim.item_pebbles("stone")).map(func(p: Vector3):
+	var all := Array(sim.item_pebbles("stone"))
+	var many := {}
+	for p: Vector3 in all:
+		many[Vector3i(p.floor())] = many.get(Vector3i(p.floor()), 0) + 1
+	return all.map(func(p: Vector3):
 		var cell := Vector3i(p.floor())
 		if stacked.has(cell) or sim.ramp_at(cell) != Vector3i.ZERO:
 			return p
 		var toss := hash(cell)
-		return p + STREWN * Vector3((toss & 255) / 127.5 - 1.0, 0, (toss >> 8 & 255) / 127.5 - 1.0))
+		var middle := Vector3(cell.x + 0.5, p.y, cell.z + 0.5)
+		var turn := Basis(Vector3.UP, PI / 4.0 + PI / 2.0 * (toss & 3) + STREWN_ASIDE * ((toss >> 2 & 255) / 127.5 - 1.0))
+		var in_pile := p - middle if many[cell] > 1 else Vector3.ZERO
+		return middle + turn * (in_pile + Vector3(0, 0, lerpf(STREWN[0], STREWN[1], (toss >> 10 & 255) / 255.0))))
 
 
 ## The dark under what lies about, without which it seemed to float: a soft disc under each stone (at `stones`),

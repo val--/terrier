@@ -121,6 +121,7 @@ const STONE_TURNS := 5.0
 ## and the leg went off behind them. He changes when the camera is this far past him on the other side (its sine).
 const STONE_SEEN := 0.25
 const STONE_FAR := 0.5
+const STONE_CLEAR := 0.27  # and no other loose stone this near him there
 const STONE_PACE := 0.45
 ## Standing longer (LEAN_AFTER) by a wall or a tree (`TerrierView.backrest`), he turns his back on it, steps to it and leans on it:
 ## how far his back is behind him then (metres, of a dwarf at scale 1), and how far at most what he faces in a chat is from
@@ -837,7 +838,7 @@ func _find_stone() -> void:
 			for at: Vector3 in _rests_in(_cell_of(home) + Vector3i(x, 0, z)):
 				var to: Vector3 = at - spot - home
 				to.y = 0.0
-				if to.length() >= least or absf(at.y - home.y - 0.15) > 0.1 or not _room_at(home + to):
+				if to.length() >= least or absf(at.y - home.y - 0.15) > 0.1 or not _room_at(home + to) or not _clear_at(home + to, at):
 					continue
 				least = to.length()
 				_stone = at
@@ -852,6 +853,16 @@ func _seen_from() -> float:
 		return 0.0
 	var way := (camera.global_position - global_position) * Vector3(1, 0, 1)
 	return -way.normalized().dot(global_basis.x.normalized())
+
+
+## Whether no loose stone but the one he goes to, `but`, lies where his other foot would be, standing at `at`.
+func _clear_at(at: Vector3, but: Vector3) -> bool:
+	for x in [-1, 0, 1]:
+		for z in [-1, 0, 1]:
+			for p: Vector3 in stones.get(_cell_of(at) + Vector3i(x, 0, z), []):
+				if Vector2(p.x - but.x, p.z - but.z).length() > 0.02 and Vector2(p.x - at.x, p.z - at.z).length() < STONE_CLEAR:
+					return false
+	return true
 
 
 ## Whether the floor he is on goes on all round `at`.

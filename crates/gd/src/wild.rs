@@ -76,12 +76,13 @@ pub fn on_a_way(world: &World, p: Pos) -> bool {
 /// Where a dwarf can rest a foot on the stone or the stump of the open grass block `p`: from the block's corner,
 /// x and z, and how high over its top; `None` for what is too soft.
 pub fn footrest(p: Pos) -> Option<[f32; 3]> {
-    let at = origin(p);
-    match wild(p)? {
+    let what = wild(p)?;
+    let at = origin(p, what);
+    match what {
         Wild::Stone => {
             let (_, out, a) = STONES[0];
-            let a = std::f32::consts::TAU * share(p.x, p.z, 170) + a;
-            Some([at[0] + a.cos() * out, 0.12, at[1] + a.sin() * out])
+            let a = stones_turn(p) + a;
+            Some([at[0] + a.cos() * out, 0.1, at[1] + a.sin() * out])
         }
         // On the highest of its ragged rim: lower, the boot was in it.
         Wild::Stump => {
@@ -94,13 +95,32 @@ pub fn footrest(p: Pos) -> Option<[f32; 3]> {
     }
 }
 
-/// Where in its block what is wild there has its middle (x, z).
-fn origin(p: Pos) -> [f32; 2] {
-    [110, 111].map(|salt| 0.45 + 0.1 * share(p.x, p.z, salt))
+/// Where in its block what is wild there has its middle (x, z): stones and stumps towards a corner, clear of the boots of
+/// who walks or stands there.
+fn origin(p: Pos, what: Wild) -> [f32; 2] {
+    let off = match what {
+        Wild::Flowers | Wild::Bush => {
+            return [110, 111].map(|salt| 0.45 + 0.1 * share(p.x, p.z, salt));
+        }
+        Wild::Stone => 0.26,
+        Wild::Stump => 0.24,
+    };
+    let a = corner(p);
+    [a.cos(), a.sin()].map(|way| 0.5 + off * way.signum())
+}
+
+/// The way from the middle of its block to the corner it is near.
+fn corner(p: Pos) -> f32 {
+    std::f32::consts::FRAC_PI_2 * ((hash(p.x, p.z, 112) & 3) as f32 + 0.5)
+}
+
+/// How a clump of stones is turned: the small ones along the sides of its block, not towards its middle.
+fn stones_turn(p: Pos) -> f32 {
+    corner(p) + 1.47 + 0.2 * (share(p.x, p.z, 170) - 0.5)
 }
 
 /// The stones of a clump: how big each is, how far from its middle and which way.
-const STONES: [(f32, f32, f32); 3] = [(1.0, 0.06, 3.1), (0.68, 0.16, 0.0), (0.36, 0.25, 0.9)];
+const STONES: [(f32, f32, f32); 3] = [(0.84, 0.05, 3.1), (0.57, 0.135, 0.0), (0.3, 0.21, 0.9)];
 
 const STUMP_SIDES: usize = 7;
 /// How high its top is, and how much higher its rim at most: low enough for a dwarf to bend his knee over it, his hip
@@ -118,12 +138,12 @@ pub fn add_wild(mesh: &mut MeshData, p: Pos, what: Wild) {
             Wild::Bush => BUSH,
             Wild::Stone | Wild::Stump => STILL,
         },
-        at: origin(p),
+        at: origin(p, what),
     };
     match what {
         Wild::Bush => bush(&mut on, &r),
         Wild::Flowers => flowers(&mut on, &r),
-        Wild::Stone => stones(&mut on, &r),
+        Wild::Stone => stones(&mut on),
         Wild::Stump => stump(&mut on, &r),
     }
 }
@@ -187,9 +207,9 @@ fn flowers(on: &mut Ground, r: &impl Fn(u32) -> f32) {
     }
 }
 
-fn stones(on: &mut Ground, r: &impl Fn(u32) -> f32) {
-    on.shade(0.27);
-    let turn = std::f32::consts::TAU * r(170);
+fn stones(on: &mut Ground) {
+    on.shade(0.19);
+    let turn = stones_turn(on.p);
     // The small ones together on one side: around it, they were a turtle's head and legs.
     for (k, (size, out, a)) in STONES.into_iter().enumerate() {
         let color = MOSSY[(hash(on.p.x, on.p.z, 171) as usize + k) % MOSSY.len()];
@@ -200,7 +220,7 @@ fn stones(on: &mut Ground, r: &impl Fn(u32) -> f32) {
 
 fn stump(on: &mut Ground, r: &impl Fn(u32) -> f32) {
     const SIDES: usize = STUMP_SIDES;
-    on.shade(0.26);
+    on.shade(0.2);
     let ring = |wide: f32, high: f32, ragged: f32, salt: u32| -> [[f32; 3]; SIDES] {
         std::array::from_fn(|i| {
             let a = std::f32::consts::TAU * i as f32 / SIDES as f32;

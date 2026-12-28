@@ -1380,7 +1380,7 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   ration) he goes low, leaning back from it (`_tread`, over the walk clip: a planted foot stays where it is).
   He carries a stone or a loaf in both arms against his belly, a log on his right shoulder, that hand under it,
   leaning away (`CARRIES`); climbing, all on the shoulder, the left hand free (`SHOULDERED`). The item goes with
-  his chest (`_place_item`), the hands reach for it; just taken, it comes up with them (`LIFT`). Hands at his face go with his head (`ON_HEAD`), and
+  his chest (`_place_item`), the hands reach for it; just taken, it is in them, on their way up from his sides. Hands at his face go with his head (`ON_HEAD`), and
   leave a very big beard alone (`dwarf_looks.gd` `BUSHY`). However bent his back, his arms hang down from
   it (`HANG`).
 - Outfits and hats: `tools/blender/make_clothes.py` cuts them from the body's own surface (`OUTFITS`,
@@ -2511,7 +2511,7 @@ Not in the sim yet. The two parts have different owners:
   a log as a brown log with pale ends on its side, about as thick as a
   trunk and two thirds of a block long, the stones and the logs of a cell piled (three, then two
   on top, well inside the cell: `pebbles_stay_inside_their_cell` in `bridge.rs`), up to 5 a cell (`TerrierSim.item_pebbles(kind)`, `main.gd` `_refresh_items`), those of a cell where they lie
-  loose a little off its middle (`_strewn_stones`: a dug hall's were ruled in rows), cut
+  loose towards one of its corners (`_strewn_stones`: clear of the boots of who stands or walks there), cut
   away above the level cut. With no stockpile, nothing else changes: the scripted games of `tests/tasks.rs` end as
   recorded before items, their save read as format 6 wrote it (and as format 7 did: format 8
   changed only the number in them).
