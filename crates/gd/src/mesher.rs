@@ -6,7 +6,7 @@
 use terrier_sim::world::HORIZONTAL;
 use terrier_sim::{Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, Pos, Shape, World, is_floor};
 
-use crate::cut_style::{CAP_TURF, RIM, Rim, TURF_ALPHA, TURF_EDGE, cap_color};
+use crate::cut_style::{CAP_EARTH, CAP_TURF, RIM, Rim, TURF_ALPHA, TURF_EDGE, cap_color};
 use crate::palette::{
     LADDER_RAIL_WOOD, RUNG_WOOD, TORCH_CLOTH, TORCH_EDGE, TORCH_FLAME, TORCH_IRON, TREE_BARK,
     block_color, is_grass, jitter, wall_color,
@@ -1543,97 +1543,154 @@ fn add_turf_edge(mesh: &mut MeshData, layer: &Layer, p: Pos, y: f32) {
     }
 }
 
-/// How far a hill's turf grows over the mass beside it in the level cut (`build_turf_fringe`): the border, the
-/// least and the most, the blades' reach past it, and its shade's. Wide, as the hill's outline is seen from afar.
-const FRINGE_TURF: [f32; 2] = [0.04, 0.46];
-const FRINGE_BLADE: [f32; 2] = [0.02, 0.14];
-const FRINGE_SHADE: f32 = 0.05;
-/// How far it lies above the caps, and its shade: under the contour and the outline of `build_open_above`.
-const FRINGE_LIFT: [f32; 2] = [0.0012, 0.0006];
+/// How a cap's matter runs over the one beside it in the level cut (`build_fringes`).
+struct Fringe {
+    /// How far the border comes in, the least and the most, in blocks. Wide, as the outline is seen from afar.
+    reach: [f32; 2],
+    /// The reach of the blades past it, the least and the most; none for earth.
+    blade: Option<[f32; 2]>,
+    /// How much wider its shade is.
+    shade: f32,
+    /// How far it lies above the caps, and its shade: under the contour and the outline of `build_open_above`.
+    lift: [f32; 2],
+    salt: i32,
+}
 
-/// The turf of the hills' tops over the edge of the mass beside them, on the caps of `level` (`build_caps`): in
-/// blades, as over the bare ground (`add_overgrown_edges`), or a hill was a flight of steps cut in the rock.
-pub fn build_turf_fringe(world: &World, level: i32, area: Area) -> MeshData {
+/// The turf of a hill's top, over the mass.
+const TURF_FRINGE: Fringe = Fringe {
+    reach: [0.04, 0.46],
+    blade: Some([0.02, 0.14]),
+    shade: 0.05,
+    lift: [0.0012, 0.0009],
+    salt: 21,
+};
+/// Earth, over rock.
+const EARTH_FRINGE: Fringe = Fringe {
+    reach: [0.0, 0.52],
+    blade: None,
+    shade: 0.04,
+    lift: [0.0006, 0.0003],
+    salt: 31,
+};
+
+/// The ragged borders of the caps of `level` (`build_caps`): the turf of the hills' tops over the edge of the mass
+/// beside them, in blades as over the bare ground (`add_overgrown_edges`), and earth over the edge of rock. Square
+/// by square, every outline was a flight of steps.
+pub fn build_fringes(world: &World, level: i32, area: Area) -> MeshData {
     let mut mesh = MeshData::default();
     if level < 0 || level >= world.size().y {
         return mesh;
     }
-    // A cap of the mass with a hill's top beside it.
-    let grown = |p: Pos, d: Dir| {
-        let (dx, dz) = d.delta();
-        let beside = p.offset(dx, 0, dz);
-        world.in_bounds(p)
-            && world.in_bounds(beside)
-            && world.is_full(p)
-            && !is_turf(world, p)
-            && is_turf(world, beside)
-    };
-    let y = level as f32 + CUT_HEIGHT;
-    let between = |[lo, hi]: [f32; 2], share: f32| lo + (hi - lo) * share;
+    let turf = |p: Pos| is_turf(world, p);
+    let mass = |p: Pos| world.in_bounds(p) && world.is_full(p) && !is_turf(world, p);
+    let rock = |p: Pos| mass(p) && world.get(p) == BlockKind::Rock;
+    let earth = |p: Pos| mass(p) && world.get(p) != BlockKind::Rock;
     for (x, z) in area.columns() {
         let p = Pos::new(x, level, z);
+        if !mass(p) {
+            continue;
+        }
+        let under = cap_color(world.get(p));
         for (side, d) in Dir::ALL.into_iter().enumerate() {
-            if !grown(p, d) {
+            let (dx, dz) = d.delta();
+            let beside = p.offset(dx, 0, dz);
+            if !world.in_bounds(beside) {
                 continue;
             }
-            let (dx, dz) = d.delta();
-            let (ax, az) = (dz.abs(), dx.abs()); // along the edge
-            let goes_on = [-1, 1].map(|way| {
-                let next = p.offset(way * ax, 0, way * az);
-                world.in_bounds(next) && (is_turf(world, next) || grown(next, d))
-            });
-            let share = |i: i32, salt: u32| {
-                let at = EDGE_BLADES * (x * ax + z * az) + i;
-                let line = x * dx.abs() + z * dz.abs() + (dx + dz).max(0);
-                rough_share([at, level, line, 21 + side as i32], salt)
-            };
-            let thins = |t: f32| {
-                let end = |on: bool, far: f32| if on { 1.0 } else { (far / EDGE_END).min(1.0) };
-                end(goes_on[0], t) * end(goes_on[1], 1.0 - t)
-            };
-            let on_cap = |t: f32, reach: f32| {
-                let across = |way: i32| if way > 0 { 1.0 - reach } else { reach };
-                if dx != 0 {
-                    [across(dx), t]
-                } else {
-                    [t, across(dz)]
-                }
-            };
-            let ground = cap_color(world.get(p)).map(|c| c * EDGE_DARK);
-            for (color, alpha, wider, lift) in [
-                (ground, 1.0, FRINGE_SHADE, FRINGE_LIFT[1]),
-                (CAP_TURF, TURF_ALPHA, 0.0, FRINGE_LIFT[0]),
-            ] {
-                for i in 0..EDGE_BLADES {
-                    let along = |i: f32| i / EDGE_BLADES as f32;
-                    let root = |i: i32| {
-                        let t = along(i as f32);
-                        let (node, past) = (i / EDGE_WAVE, i % EDGE_WAVE);
-                        let ease = past as f32 / EDGE_WAVE as f32;
-                        let at = |node: i32| share(node * EDGE_WAVE, 1);
-                        let wave = at(node) + (at(node + 1) - at(node)) * ease;
-                        (t, (between(FRINGE_TURF, wave) + wider) * thins(t))
-                    };
-                    let (from, to) = (root(i), root(i + 1));
-                    let t = along(i as f32 + 0.25 + 0.5 * share(i, 2));
-                    let tip = from.1.max(to.1) + between(FRINGE_BLADE, share(i, 3)) * thins(t);
-                    let corners = [(from.0, 0.0), (to.0, 0.0), to, (t, tip), from].map(|(t, r)| {
-                        let [cx, cz] = on_cap(t, r);
-                        [x as f32 + cx, y + lift, z as f32 + cz]
-                    });
-                    let [r, g, b] = color;
-                    push_polygon(
-                        &mut mesh,
-                        &corners,
-                        [0.0, 1.0, 0.0],
-                        &[[r, g, b, alpha]; 5],
-                        level,
-                    );
-                }
+            if turf(beside) {
+                let over = [CAP_TURF[0], CAP_TURF[1], CAP_TURF[2], TURF_ALPHA];
+                add_fringe(
+                    &mut mesh,
+                    world,
+                    (p, side, d),
+                    &TURF_FRINGE,
+                    (over, under),
+                    turf,
+                    mass,
+                );
+            } else if rock(p) && earth(beside) {
+                let over = [CAP_EARTH[0], CAP_EARTH[1], CAP_EARTH[2], 1.0];
+                add_fringe(
+                    &mut mesh,
+                    world,
+                    (p, side, d),
+                    &EARTH_FRINGE,
+                    (over, under),
+                    earth,
+                    rock,
+                );
             }
         }
     }
     mesh
+}
+
+/// The border over the edge of the cap `p` on its side `d` (the `side`th): the colours of what comes over and of
+/// what lies under, and which cubes are of each, for where the border goes on past its ends.
+fn add_fringe(
+    mesh: &mut MeshData,
+    world: &World,
+    (p, side, d): (Pos, usize, Dir),
+    fringe: &Fringe,
+    (over, under): ([f32; 4], [f32; 3]),
+    is_over: impl Fn(Pos) -> bool,
+    is_under: impl Fn(Pos) -> bool,
+) {
+    let (dx, dz) = d.delta();
+    let (ax, az) = (dz.abs(), dx.abs()); // along the edge
+    let goes_on = [-1, 1].map(|way| {
+        let next = p.offset(way * ax, 0, way * az);
+        let past = next.offset(dx, 0, dz);
+        world.in_bounds(next)
+            && (is_over(next) || is_under(next) && world.in_bounds(past) && is_over(past))
+    });
+    let share = |i: i32, salt: u32| {
+        let at = EDGE_BLADES * (p.x * ax + p.z * az) + i;
+        let line = p.x * dx.abs() + p.z * dz.abs() + (dx + dz).max(0);
+        rough_share([at, p.y, line, fringe.salt + side as i32], salt)
+    };
+    let thins = |t: f32| {
+        let end = |on: bool, far: f32| if on { 1.0 } else { (far / EDGE_END).min(1.0) };
+        end(goes_on[0], t) * end(goes_on[1], 1.0 - t)
+    };
+    let between = |[lo, hi]: [f32; 2], share: f32| lo + (hi - lo) * share;
+    let y = p.y as f32 + CUT_HEIGHT;
+    let on_cap = |(t, reach): (f32, f32), lift: f32| {
+        let across = |way: i32| if way > 0 { 1.0 - reach } else { reach };
+        let [cx, cz] = if dx != 0 {
+            [across(dx), t]
+        } else {
+            [t, across(dz)]
+        };
+        [p.x as f32 + cx, y + lift, p.z as f32 + cz]
+    };
+    let [r, g, b] = under.map(|c| c * EDGE_DARK);
+    for (color, wider, lift) in [
+        ([r, g, b, 1.0], fringe.shade, fringe.lift[1]),
+        (over, 0.0, fringe.lift[0]),
+    ] {
+        for i in 0..EDGE_BLADES {
+            let along = |i: f32| i / EDGE_BLADES as f32;
+            let root = |i: i32| {
+                let t = along(i as f32);
+                let (node, past) = (i / EDGE_WAVE, i % EDGE_WAVE);
+                let ease = past as f32 / EDGE_WAVE as f32;
+                let at = |node: i32| share(node * EDGE_WAVE, 1);
+                let wave = at(node) + (at(node + 1) - at(node)) * ease;
+                (t, (between(fringe.reach, wave) + wider) * thins(t))
+            };
+            let (from, to) = (root(i), root(i + 1));
+            let mut corners = vec![(from.0, 0.0), (to.0, 0.0), to];
+            if let Some(blade) = fringe.blade {
+                let t = along(i as f32 + 0.25 + 0.5 * share(i, 2));
+                corners.push((t, from.1.max(to.1) + between(blade, share(i, 3)) * thins(t)));
+            }
+            corners.push(from);
+            let corners: Vec<_> = corners.into_iter().map(|at| on_cap(at, lift)).collect();
+            let colors = vec![color; corners.len()];
+            push_polygon(mesh, &corners, [0.0, 1.0, 0.0], &colors, p.y);
+        }
+    }
 }
 
 /// Whether the cube `p` is grass with nothing over it: its top is the turf of a hill.
@@ -3334,7 +3391,7 @@ mod tests {
                 w.set(Pos::new(x, 2, z), BlockKind::Rock);
             }
         }
-        let fringe = |w: &World| build_turf_fringe(w, 1, Area::whole(w.size()));
+        let fringe = |w: &World| build_fringes(w, 1, Area::whole(w.size()));
         assert!(fringe(&w).positions.is_empty(), "no turf");
         w.set(Pos::new(3, 1, 5), BlockKind::Grass);
         w.set(Pos::new(3, 2, 5), BlockKind::Air);
@@ -3347,6 +3404,16 @@ mod tests {
             assert!((0.0..0.7).contains(&past), "({x}, {z})");
         }
         assert_eq!(m.positions, fringe(&w).positions, "always the same");
+        // Earth runs over the rock beside it, the rock never over the earth.
+        w.set(Pos::new(3, 1, 5), BlockKind::Dirt);
+        w.set(Pos::new(3, 2, 5), BlockKind::Rock);
+        let m = fringe(&w);
+        assert_eq!(m.positions.len() as i32, 3 * 2 * 4 * EDGE_BLADES);
+        assert!(
+            m.positions
+                .iter()
+                .all(|&[x, _, z]| x >= 4.0 || z <= 5.0 || z >= 6.0)
+        );
     }
 
     /// A hill's top has the contour along what is dug in it, not along the meadow round it.

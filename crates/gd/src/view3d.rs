@@ -2066,7 +2066,7 @@ impl TerrierView {
             let caps = (data.colors.iter().step_by(4))
                 .filter(|c| c[3] > 0.5)
                 .count() as i64;
-            data.append(mesher::build_turf_fringe(world, level, area));
+            data.append(mesher::build_fringes(world, level, area));
             data.append(mesher::build_ramp_walls(world, level, area));
             data.append(mesher::build_ladder_exits(world, level, area));
             data.append(mesher::build_open_above(world, level, area, open));

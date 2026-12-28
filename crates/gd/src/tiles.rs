@@ -132,16 +132,14 @@ impl TileStamps {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesher::{
-        MeshData, build_caps, build_open_above, build_ramp_walls, build_turf_fringe,
-    };
+    use crate::mesher::{MeshData, build_caps, build_fringes, build_open_above, build_ramp_walls};
     use crate::slice::{self, Glyph, paint};
     use terrier_sim::{Dir, ObjectKind, OrderKind, Sim, World};
 
     /// The cut's caps of one tile (or of all the level), as `TerrierView::show_cut` builds them.
     fn cut(world: &World, sim: &Sim, level: i32, area: Area) -> MeshData {
         let mut data = build_caps(world, level, area);
-        data.append(build_turf_fringe(world, level, area));
+        data.append(build_fringes(world, level, area));
         data.append(build_ramp_walls(world, level, area));
         let open = |x, z| slice::open_above(world, sim.known(), level, x, z);
         data.append(build_open_above(world, level, area, open));
