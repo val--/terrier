@@ -1361,7 +1361,9 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   With nothing to do
   he shifts his weight from leg to leg, feet still, puts a hand on his hip or his thumbs in his belt, strokes his beard or
   stretches, and looks about: the eyes first, then the head, the shoulders a little (`gaze`). He
-  watches a dwarf who walks by before him (`dwarf_view.gd` `_watch`, 5 m) and the one he chats with. A full hand does
+  watches the one he chats with and, with nothing to do, what goes on before him and in his sight (`dwarf_view.gd`
+  `_notices`, `WATCH`): two who chat within 6 m, the one who speaks, in turn; one who digs or fells a tree within 8 m;
+  one who walks by within 5 m. A few seconds, then not for a few (shots: `--watching-only`). A full hand does
   not move. Each gesture says how the hand is held (`HANDS`: where fingers and palm look, how far they curl).
   Who greets whom is `godot/greetings.gd`, a view only: one who comes to chat waves from a few steps away, the
   right hand open, palm ahead (`wave`), and the other answers a moment later with a hand up or a nod; two who

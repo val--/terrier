@@ -154,9 +154,15 @@ const GLOW_SIZE := 0.42
 const PICKAXE_BARS := [[Vector3(0, 0, 0.06), Vector3(0, 0, -0.27), 0.022], [Vector3(-0.1, 0, -0.255), Vector3(0.16, 0, -0.245), 0.03]]
 const SHADOW_LOAD := 0.12
 const SLEEP_Z_AT := Vector3(0.0, 0.75, 0.0)
-## How far off he notices who walks by, and how high he looks at him, in metres.
-const WATCH_FAR := 5.0
+## What he looks at with nothing to do (`_notices`): how far off he notices it (metres), how much it draws him, and how
+## long he looks (seconds, at least and at most).
+const WATCH := {"chat": [6.0, 3.0, 4.0, 8.0], "work": [8.0, 2.0, 3.0, 6.0], "walk": [5.0, 1.0, 2.5, 5.0]}
+## How high he looks at another (metres), how far ahead of him that one must be (the cosine: his head turns no further),
+## how long he looks once it is over, and then looks at nothing (seconds).
 const WATCH_AT := 0.85
+const WATCH_AHEAD := 0.2
+const WATCH_AFTER := 0.8
+const WATCH_PAUSE := [2.0, 5.0]
 
 ## The TerrierSim, set by main.gd before this node enters the tree.
 var sim: TerrierSim
@@ -239,7 +245,8 @@ var _down := 0.0
 ## The clips' time while he sits, rolls or gets up: seconds into it and how long it lasts, 0 at no such time.
 var _eased := Vector2.ZERO
 var _breath := 1.0  # his idle clip's rate
-var _watched := -1  # the dwarf he looks at, -1 none, and the seconds till he looks for another
+var _watched := -1  # the dwarf he looks at, -1 none, what for (`_doing`), and the seconds till he looks for another
+var _watches := ""
 var _watch_left := 0.0
 var _greets := -1  # the dwarf he greets, for these seconds more
 var _greets_left := 0.0
@@ -844,37 +851,77 @@ func greet(how: String, after: float, who: int) -> void:
 		_greets_left = after + GREET_LOOKS
 
 
-## The point he looks at: the head of the one he greets, or chats with; standing idle, of the nearest dwarf walking
-## within WATCH_FAR of him, before him and about as high, for a while, then not for a while. INF: none.
+## The point he looks at: the head of the one he greets, or chats with; standing with nothing to do, what goes on
+## around him (`_notices`), for a while, then not for a while. INF: none.
 func _watch(delta: float) -> Vector3:
 	_watch_left -= delta
 	_greets_left -= delta
 	var with: int = _greets if _greets_left > 0.0 else sim.dwarf_chat_partner(index)
 	if with >= 0:
 		_watched = with
+		_watches = ""
 		_watch_left = 0.0
-	elif _gestures.mood != Gestures.Mood.REST:
+		return sim.dwarf_position(with) + Vector3.UP * WATCH_AT
+	if _gestures.mood != Gestures.Mood.REST:
 		_watched = -1
+		_watches = ""
 		return Vector3.INF
-	elif _watch_left <= 0.0:
-		var seen := _watched
+	if not _watches.is_empty() and _doing(_watched) != _watches:  # it is over: he looks a moment longer
+		_watch_left = minf(_watch_left, WATCH_AFTER)
+	if _watch_left <= 0.0:
+		var before := _watched
 		_watched = -1
-		_watch_left = randf_range(1.5, 3.0) if seen >= 0 else 0.4
-		if seen < 0:
-			var near := WATCH_FAR
-			for other in sim.dwarf_count():
-				var way := sim.dwarf_position(other) - sim.dwarf_position(index)
-				if other == index or way.length() > near or absf(way.y) > 1.2 or sim.dwarf_activity(other) != "walking":
-					continue
-				if way.dot(global_basis.z) > -0.2 * way.length():
-					near = way.length()
-					_watched = other
-					_watch_left = randf_range(2.5, 5.0)
-	return sim.dwarf_position(_watched) + Vector3.UP * WATCH_AT if _watched >= 0 else Vector3.INF
+		_watches = ""
+		if before >= 0:
+			_watch_left = randf_range(WATCH_PAUSE[0], WATCH_PAUSE[1])
+		else:
+			_watch_left = randf_range(0.3, 0.9)
+			_notices()
+	if _watched < 0:
+		return Vector3.INF
+	var who := _watched
+	if _doing(who) == "chat":  # the one of the two who speaks
+		var other: int = sim.dwarf_chat_partner(who)
+		who = who if _speaks(who, other) else other
+	var at: Vector3 = sim.dwarf_position(who) + Vector3.UP * WATCH_AT
+	# At work, what his pickaxe hits rather than his face.
+	return at + sim.dwarf_facing(who) * 0.4 + Vector3.DOWN * 0.3 if _watches == "work" else at
 
 
-## What his body says (gestures.gd). Two who chat speak in turn, told from the time and their
-## numbers, so they agree.
+## Picks what he looks at next, if anything: two who chat, one who digs or fells a tree, one who walks by; before him,
+## in his sight and within its WATCH reach, the livelier and the nearer the likelier.
+func _notices() -> void:
+	var sum := 0.0
+	for other in sim.dwarf_count():
+		var doing := _doing(other)
+		if other == index or doing.is_empty():
+			continue
+		var way: Vector3 = sim.dwarf_position(other) - sim.dwarf_position(index)
+		var far := way.length()
+		if far > WATCH[doing][0] or way.dot(body.global_basis.z.normalized()) < WATCH_AHEAD * far or not sim.dwarf_sees(index, other):
+			continue
+		var draws: float = WATCH[doing][1] / (1.0 + far)
+		sum += draws
+		if randf() * sum < draws:
+			_watched = other
+			_watches = doing
+	if _watched >= 0:
+		_watch_left = randf_range(WATCH[_watches][2], WATCH[_watches][3])
+
+
+## What dwarf `who` does that another looks at: "chat", "work", "walk" or "".
+func _doing(who: int) -> String:
+	if sim.dwarf_chat_partner(who) >= 0:
+		return "chat"
+	return {"digging": "work", "walking": "walk"}.get(sim.dwarf_activity(who), "")
+
+
+## Whether `who` speaks now, of him and `with`, who chat: in turn, told from the time and their numbers, so all agree.
+func _speaks(who: int, with: int) -> bool:
+	return (floori(sim.tick_count() / TURN_TICKS + 0.37 * mini(who, with)) % 2 == 0) == (who < with)
+
+
+## What his body says (gestures.gd).
 func _mood(activity: String, delta: float) -> Gestures.Mood:
 	_needs_in -= delta
 	if _needs_in <= 0.0:
@@ -887,8 +934,7 @@ func _mood(activity: String, delta: float) -> Gestures.Mood:
 		return Gestures.Mood.NONE
 	var with: int = sim.dwarf_chat_partner(index)
 	if activity == "idle" and with >= 0:
-		var turn := floori(sim.tick_count() / TURN_TICKS + 0.37 * mini(index, with)) % 2
-		return Gestures.Mood.SPEAK if (turn == 0) == (index < with) else Gestures.Mood.LISTEN
+		return Gestures.Mood.SPEAK if _speaks(index, with) else Gestures.Mood.LISTEN
 	if _tired:
 		return Gestures.Mood.TIRED
 	return Gestures.Mood.REST if activity == "idle" else Gestures.Mood.NONE

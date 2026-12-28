@@ -1,0 +1,130 @@
+extends RefCounted
+## Shots 98 (`--watching-only`, in no other run): on the meadow, free time on, dwarves with nothing to do while others chat
+## and one or two fell trees: one who watches two who chat (98a, his head close up 98b), then one who watches the work
+## (98c, 98d). Fails if either is not seen, if his face is not turned to what he watches, if one watches what he cannot
+## see, or if one with nothing to do watches all the time.
+
+const Gestures := preload("res://gestures.gd")
+const COUNT := 7
+const LIMIT := 500.0
+const STEP := 0.05
+## How far his eyes may be from what he watches (degrees), once turned to it for TURNED seconds.
+const OFF := 12.0
+const TURNED := 1.2
+## Trees to fell, at a time.
+const TREES := 2
+
+var kit
+var main: Node3D
+var _since := {}  # a dwarf's number -> [what he watches, since when]
+var _measured := 0
+
+
+func _init(shot_kit) -> void:
+	kit = shot_kit
+	main = kit.main
+
+
+func run() -> bool:
+	main.sim.set_dwarf_count(COUNT)
+	main.sim.set_free_time(true)
+	main.sim.set_needs(false)
+	main.add_dwarf_views()
+	main.set_tool(main.tool_index("fell"))
+	main.set_view_2d(false)
+	main.set_level_cut(false)
+	await kit.park_mouse()
+	await kit.stop_time()
+	for v in main.dwarves:
+		v._rig.skeleton.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
+	main.get_node("HUD").visible = false
+	var eye := Camera3D.new()
+	eye.fov = 30.0
+	main.add_child(eye)
+	var kinds := {"chat": "ab", "work": "cd"}
+	var idle := 0
+	var watching := 0
+	var t := 0.0
+	while t < LIMIT and (not kinds.is_empty() or _measured < 40):
+		if main.sim.designated_blocks().size() < TREES:
+			_fell()
+		kit.step(STEP)
+		t += STEP
+		if roundi(t / STEP) % 20 == 0:
+			await main.get_tree().process_frame
+		for v in main.dwarves:
+			v._rig.skeleton.advance(STEP)
+			if v._gestures.mood == Gestures.Mood.REST:
+				idle += 1
+				watching += int(v._watched >= 0)
+			var off := _off(v, t)
+			if off < 0.0:
+				continue
+			_measured += 1
+			if off > OFF:
+				return kit.fail("watching shots: dwarf %d looks %.0f degrees off the %s of dwarf %d" % [v.index, off, v._watches, v._watched])
+			if kinds.has(v._watches) and v._watches == v._doing(v._watched):
+				var kind: String = v._watches
+				print("watching %s dwarf=%d of=%d t=%.0f off=%.0f" % [kind, v.index, v._watched, t, off])
+				kit.settle_effects()
+				await _shoot(eye, v, "98%s_%s" % [kinds[kind][0], kind], false)
+				await _shoot(eye, v, "98%s_%s_close" % [kinds[kind][1], kind], true)
+				kinds.erase(kind)
+	eye.queue_free()
+	main.get_node("HUD").visible = true
+	Engine.time_scale = 1.0
+	var share := watching / maxf(idle, 1.0)
+	print("watching measured=%d share=%.2f of %.0f s idle" % [_measured, share, idle * STEP])
+	if not kinds.is_empty():
+		return kit.fail("watching shots: not seen in %.0f s: %s" % [LIMIT, kinds.keys()])
+	if share > 0.9:
+		return kit.fail("watching shots: they watch %.0f %% of the time" % (100.0 * share))
+	return true
+
+
+## How far `v`'s eyes are from what he has watched for TURNED seconds (degrees), -1 when he has not, or when it is
+## further round than his head turns, or changed.
+func _off(v: Node3D, t: float) -> float:
+	var g = v._gestures
+	if v._watches.is_empty() or g.mood != Gestures.Mood.REST:
+		_since.erase(v.index)
+		return -1.0
+	var to: Vector2 = g._looks_to(0.0)
+	var was: Array = _since.get(v.index, [-1, 0.0, to])
+	if was[0] != v._watched or was[2].distance_to(to) > 3.0:
+		_since[v.index] = [v._watched, t, to]
+		return -1.0
+	if t - was[1] < TURNED or absf(to.x) > Gestures.HEAD_MOST.x:
+		return -1.0
+	return absf(to.x - g._look.x - g._eyes.x)
+
+
+## Orders the nearest tree to a dwarf with nothing to do, a few steps from him.
+func _fell() -> void:
+	for v in main.dwarves:
+		if v._gestures.mood != Gestures.Mood.REST:
+			continue
+		var trees: Array = main.sim.objects().filter(func(o): return o.kind == "tree")
+		trees.sort_custom(func(m, n): return m.position.distance_to(v.position) < n.position.distance_to(v.position))
+		for o in trees.slice(0, 6):
+			if main.sim.order(Vector3i(o.position.floor()) + Vector3i.DOWN, Vector3i.ZERO).is_empty():
+				return
+
+
+## `v` and what he watches; or his face `close`, from before him.
+func _shoot(eye: Camera3D, v: Node3D, named: String, close: bool) -> void:
+	var head: Vector3 = v.global_position + Vector3.UP * 0.8
+	var ahead: Vector3 = v.body.global_basis.z.normalized()
+	if close:
+		eye.look_at_from_position(head + ahead * 2.6 + Vector3.UP * 0.7, head)
+	else:
+		var other: Vector3 = main.sim.dwarf_position(v._watched) + Vector3.UP * 0.5
+		var mid := (head + other) / 2.0
+		var far := maxf(head.distance_to(other), 2.0)
+		var side := (other - head).cross(Vector3.UP).normalized()
+		if side.dot(ahead) < 0.0:
+			side = -side
+		eye.look_at_from_position(mid + side * far * 1.5 + Vector3.UP * (far * 0.7 + 0.6), mid)
+	eye.make_current()
+	await kit.frames(3)
+	await kit.shot(named)

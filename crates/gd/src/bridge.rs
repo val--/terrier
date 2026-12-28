@@ -913,6 +913,15 @@ impl TerrierSim {
         }
     }
 
+    /// Whether dwarf `a` can see dwarf `b`, on his level or one off it (`sees`).
+    #[func]
+    fn dwarf_sees(&self, a: i64, b: i64) -> bool {
+        match (self.dwarf(a), self.dwarf(b)) {
+            (Some(a), Some(b)) => sees(self.sim.world(), a.pos, b.pos),
+            _ => false,
+        }
+    }
+
     /// Ticks until the dwarf no longer chats with his partner, at most `most` (`chat_ticks_left`);
     /// 0 when he does not chat. For the scripted shots: they film a chat that lasts.
     #[func]
@@ -1974,6 +1983,17 @@ fn blocked_marks(blocked: &[(Pos, Obstacle)]) -> Array<VarDictionary> {
         .collect()
 }
 
+/// Whether one who stands in `a` sees one in `b` (`in_sight`): on one level, or one level apart with nothing over the
+/// lower one, over whose edge they look.
+fn sees(world: &World, a: Pos, b: Pos) -> bool {
+    let (low, high) = if a.y <= b.y { (a, b) } else { (b, a) };
+    match high.y - low.y {
+        0 => in_sight(world, a, b),
+        1 => !world.is_full(low.up()) && in_sight(world, low.up(), high),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2170,6 +2190,24 @@ mod tests {
         assert_eq!(other_level, vec![[0.0, 0.0], [0.0, 0.0]]);
         let crossing = side_offsets(&[at(1.0, 1.0), at(1.0, 1.0)], &[east, [0.0, 1.0]]);
         assert_eq!(crossing, vec![[0.0, 0.25], [-0.25, 0.0]]);
+    }
+
+    #[test]
+    fn a_dwarf_sees_into_an_open_pit_but_not_through_a_wall_or_a_floor() {
+        let mut world = World::new(Pos::new(9, 8, 9));
+        for x in 0..9 {
+            for y in 0..3 {
+                world.set(Pos::new(x, y, 4), BlockKind::Rock);
+            }
+        }
+        let (me, pit) = (Pos::new(1, 3, 4), Pos::new(4, 2, 4));
+        world.set(pit, BlockKind::Air);
+        assert!(sees(&world, me, pit) && sees(&world, pit, me));
+        assert!(sees(&world, me, Pos::new(6, 3, 4)));
+        world.set(pit.up(), BlockKind::Rock); // a roof on the pit, a wall on the level above
+        assert!(!sees(&world, me, pit));
+        assert!(!sees(&world, me, Pos::new(6, 3, 4)));
+        assert!(!sees(&world, me, Pos::new(1, 1, 4)));
     }
 
     /// The shown moment is one moment: the dig (activity and hit timer) never shows while the walk
