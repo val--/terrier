@@ -1,7 +1,7 @@
 extends RefCounted
 ## Shots 80 (`--blocked-only` runs them alone): what an area order says of the blocks it leaves out
-## because something stands on them. On a new game of the seed-42 world, at the level of the blocks
-## a tree and a boulder of the meadow stand on (the level cut hides both), a dig tool's drag round
+## because something stands on them. On a new game of the seed-42 world, at the level over the blocks
+## a tree and a boulder of the meadow stand on (their floor), Dig down's drag round
 ## the tree: its block marked under way (80a) and after the order (80b), the texts saying why; then the
 ## same round the boulder on the map (80c). Fails unless exactly the blocks with a tree or a boulder on
 ## them are marked, the mark outlasts the release and goes by itself, and the texts name them; or if a
@@ -22,7 +22,7 @@ func run() -> bool:
 	main.sim.set_free_time(false)
 	main.rig.follow = null
 	main.set_level_cut(true)
-	if not await kit.pick_tool("dig"):
+	if not await kit.pick_tool("dig_down"):
 		return false
 	return await _around("tree") and await _around("boulder") and await _click()
 
@@ -34,7 +34,7 @@ func _around(kind: String) -> bool:
 	if block == Vector3i.ZERO:
 		return kit.fail("blocked shots: no %s on open ground" % kind)
 	var in_3d := kind == "tree"
-	main.sim.set_view_level(block.y)
+	main.sim.set_view_level(block.y + 1)
 	main._on_level_changed()
 	main.set_view_2d(not in_3d)
 	main.rig._glide_y = NAN
@@ -50,7 +50,7 @@ func _around(kind: String) -> bool:
 	kit.hover(b)
 	await kit.seconds(0.3)
 	print("blocked %s drag '%s'" % [kind, main.message.text])
-	if not _marked([block], kind) or not main.message.text.ends_with("8 blocks to dig, 1 under a %s" % kind):
+	if not _marked([block], kind) or not main.message.text.ends_with("8 blocks to dig down, 1 under a %s" % kind):
 		return kit.fail("blocked shots: the drag round a %s marks %s and says '%s'" % [
 			kind, main._blocked_key[0], main.message.text])
 	await kit.shot("80a_blocked_drag" if in_3d else "80c_blocked_map")
@@ -58,7 +58,7 @@ func _around(kind: String) -> bool:
 	await kit.seconds(0.3)
 	var why := "a tree stands on 1" if in_3d else "a boulder rests on 1"
 	print("blocked %s order '%s'" % [kind, main.journal.last()])
-	if not _marked([block], kind) or main.journal.last() != "Dig ordered on 8 of 9 blocks: %s" % why:
+	if not _marked([block], kind) or main.journal.last() != "Dig down ordered on 8 of 9 blocks: %s" % why:
 		return kit.fail("blocked shots: the order round a %s marks %s and says '%s'" % [
 			kind, main._blocked_key[0], main.journal.last()])
 	if in_3d:
@@ -73,7 +73,7 @@ func _around(kind: String) -> bool:
 func _click() -> bool:
 	var block := _under("tree")
 	main.set_view_2d(false)
-	main.sim.set_view_level(block.y)
+	main.sim.set_view_level(block.y + 1)
 	main._on_level_changed()
 	main.rig._glide_y = NAN
 	main.rig.position = Vector3(block) + Vector3(0.5, 0, 0.5)
@@ -104,6 +104,7 @@ func _under(kind: String) -> Vector3i:
 		var block := Vector3i(o.position.floor()) + Vector3i.DOWN
 		if o.kind != kind or block.y < 2:
 			continue
+		main.sim.set_view_level(block.y + 1)
 		var area: Dictionary = main.sim.check_area(block + Vector3i(-1, 0, -1), block + Vector3i(1, 0, 1))
 		if area.given == 8 and area.blocked.size() == 1 and area.blocked[0].what == kind:
 			return block
@@ -113,7 +114,7 @@ func _under(kind: String) -> Vector3i:
 ## The screen position of a block of the shown level.
 func _at(block: Vector3i, in_3d: bool) -> Vector2:
 	if in_3d:
-		return main.camera.unproject_position(Vector3(block.x + 0.5, main.world.cut_height(), block.z + 0.5))
+		return main.camera.unproject_position(Vector3(block.x + 0.5, block.y + 1.0, block.z + 0.5))
 	return main.slice.get_global_transform_with_canvas() * (
 		(Vector2(block.x, block.z) + Vector2.ONE * 0.5) * main.slice.cell_size())
 

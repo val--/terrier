@@ -221,6 +221,25 @@ func _floor(a: Vector2i, b: Vector2i) -> Array:
 	return out
 
 
+## Dig on a floor and Dig down on a wall, a click or a drag: no order, and the HUD names the other tool.
+func _wrong_digs(a: Vector2i, b: Vector2i) -> bool:
+	var wall := _find(Vector2i(2, 1), func(h): return h.hit and h.depth == 0 and h.ramp == Vector3i.ZERO)
+	for wrong in [["dig", a, b, "this is the floor, Dig down (2) takes it"],
+			["dig_down", wall, wall + Vector2i.RIGHT, "this is a wall, Dig (1) takes it"]]:
+		if not await kit.pick_tool(wrong[0]):
+			return false
+		await _frame(Vector3(wrong[1].x + 1, LEVEL, wrong[1].y + 1), 14.0)
+		await _click(wrong[1])
+		if not _expect("the wrong dig, a click", []) or not main.message.text.ends_with(wrong[3]):
+			return kit.fail("3D tools: %s clicked on the other's block says '%s'" % [wrong[0], main.message.text])
+		await buttons.hud_shot("74d_wrong_%s" % wrong[0])
+		await _drag(wrong[1], wrong[2])
+		if not _expect("the wrong dig, a drag", []) or not main.message.text.ends_with(wrong[3]):
+			return kit.fail("3D tools: %s dragged on the other's blocks says '%s'" % [wrong[0], main.message.text])
+	await _frame(Vector3(a.x + 2, LEVEL, a.y + 1.5), 14.0)
+	return true
+
+
 func _digs() -> bool:
 	if not await kit.pick_tool("dig_down"):
 		return false
@@ -230,6 +249,8 @@ func _digs() -> bool:
 		return kit.fail("3D tools: no floor to dig")
 	var b := a + Vector2i(3, 2)
 	await _frame(Vector3(a.x + 2, LEVEL, a.y + 1.5), 14.0)
+	if not await _wrong_digs(a, b):
+		return false
 	await _click(a)
 	if not _expect("a click", _floor(a, a)):
 		return false

@@ -281,6 +281,7 @@ impl TerrierSim {
             return dict(&[("ok", false.to_variant()), ("text", "".to_variant())]);
         };
         let start = self.tool.target(Pos::new(from.x, from.y, from.z));
+        let wrong = self.wrong_tool(start);
         let mut results = Vec::new();
         for (kind, targets) in &areas {
             results.extend(self.sim.order_area(targets, *kind));
@@ -296,6 +297,7 @@ impl TerrierSim {
         let blocked = blocked_among(&targets, results.iter().map(|r| r.err()));
         let reasons = blocked::reasons(&obstacles(&blocked));
         let text = match (given, why_not) {
+            (0, _) if wrong.is_some() => format!("Can't {verb}: {}", wrong.unwrap_or_default()),
             (0, Some(e)) if !blocked.is_empty() && Obstacle::of(e).is_none() => {
                 format!("Can't {verb}{reasons}")
             }
@@ -357,7 +359,10 @@ impl TerrierSim {
         );
         let verb = self.tool.verb();
         let text = match taken.len() {
-            0 => format!("{size}, nothing to {verb} here"),
+            0 => match self.wrong_tool(Pos::new(from.x, from.y, from.z)) {
+                Some(why) => format!("{size}, {why}"),
+                None => format!("{size}, nothing to {verb} here"),
+            },
             _ => format!(
                 "{size}, {} to {verb}",
                 self.counted(&areas, |p| taken.contains(&p))
@@ -1230,8 +1235,9 @@ impl TerrierSim {
                 .collect();
             return Some(vec![(kind, walls), (OrderKind::SmoothFloor, floors)]);
         }
+        let y = self.tool.drag_level(from.y, self.view_level);
         let targets = zs
-            .flat_map(|z| xs.clone().map(move |x| Pos::new(x, from.y, z)))
+            .flat_map(|z| xs.clone().map(move |x| Pos::new(x, y, z)))
             .collect();
         Some(vec![(kind, targets)])
     }
@@ -1378,6 +1384,13 @@ impl TerrierSim {
             Some(rise),
             self.check_order(target, kind).map_err(|e| e.to_string()),
         )
+    }
+
+    /// Why the current dig tool is not the one for `block`, pointed at on the shown level
+    /// (`Tool::wrong_level`); `None` too on a ladder, which neither takes.
+    pub fn wrong_tool(&self, block: Pos) -> Option<String> {
+        (self.tool.wrong_level(block.y, self.view_level))
+            .filter(|_| !self.sim.world().is_ladder(block))
     }
 
     /// The block the order proposed on `block` goes on (the last `tool_order`): `block` itself,

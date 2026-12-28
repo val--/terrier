@@ -693,10 +693,13 @@ line is unchanged.
 The tools, in the tool bar's order (a tool's key is its place on the bar, see "Tool bar";
 `Tool::ALL` in `crates/gd/src/tool.rs`):
 
-- 1 Dig: the block becomes air (as before).
-- 2 Dig down: like Dig, but only a floor block with open air above it. On the map a click picks
-  the wall cut by the level when there is one, so digging the floor under it needs this tool;
-  in 3D it keeps a stray click from taking a wall.
+- 1 Dig: a wall of the shown level becomes air. Never the ground underfoot: a stray click there would
+  drop a level.
+- 2 Dig down: a floor block with open air above it, seen under the shown level, becomes air. Never a wall.
+  Each refuses the other's blocks, on the map as in 3D, before the click (the hover grey, the level line "Can't
+  dig: this is the floor, Dig down (2) takes it"), and a drag stays on its tool's level wherever it was
+  begun: Dig's on the shown one, Dig down's on the floor under it (`Tool::wrong_level`, `drag_level`; a rule of the
+  pointer only: the sim takes either order on either block). A mound rising on the shown level is a wall.
 - 3 Ramp down: a floor block becomes a ramp of its material, its high end on the dwarf's side; he
   walks down it from the level above. Ordered again from the new ramp, it makes a sloped tunnel
   one level down per block, with the way back up built in.
@@ -782,8 +785,8 @@ it is dug, and it costs idle dwarves no plan and no path search per tick (`assig
 next to no region a dwarf walks in, a dozen cell lookups each in the cached regions); they go on to
 other work, hauls and free time ("no task he can reach"). The hover line over it says so: "Dig:
 rock wall on this level, ordered, waiting: no way in yet"; over a block not ordered yet whose
-order would wait, "…, no way in yet: the order would wait" (the hover stays yellow: it is given). On the map a drag from a wall
-orders the walls on the level, one from a floor cell the floor blocks under it. While dragging,
+order would wait, "…, no way in yet: the order would wait" (the hover stays yellow: it is given). With Dig a drag
+orders the walls on the level, with Dig down the floor blocks under it. While dragging,
 once the cursor has left the first block, a rectangle shows the blocks the order would take, in
 the orders' orange (on the map their fill with a light edge; in 3D a translucent box over the
 blocks, a deeper orange than the queued markers, with a strong edge, cut like the hover box:

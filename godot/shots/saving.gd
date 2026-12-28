@@ -81,7 +81,7 @@ func _play() -> bool:
 		await kit.seconds(0.2)
 	if main._tree_props.size() != trees - 1:
 		return kit.fail("saving shots: the tree is not felled")
-	if not await kit.pick_tool("dig"):
+	if not await kit.pick_tool("dig_down"):
 		return false
 	at = main.sim.dwarf_cell(0) + Vector3i.DOWN
 	main.sim.order_area(at + Vector3i(-3, 0, -3), at + Vector3i(3, 0, 3))

@@ -103,7 +103,7 @@ fn pick_cell(bridge: &mut TerrierSim, cell: Vector2i) -> VarDictionary {
                 slice::off_level_text(offset, kind)
             })
     };
-    pick_dict(
+    let mut d = pick_dict(
         bridge,
         block,
         &[
@@ -111,7 +111,14 @@ fn pick_cell(bridge: &mut TerrierSim, cell: Vector2i) -> VarDictionary {
             ("depth", (level - block.y).to_variant()),
             ("off_order", off_order.to_variant()),
         ],
-    )
+    );
+    // A dig pointed at the other one's blocks: refused before the click (`Tool::wrong_level`).
+    if let Some(why) = bridge.wrong_tool(block) {
+        d.set("dig_error", &why.to_variant());
+        d.set("waits", &bridge.order_waits(block).to_variant());
+        d.set("wrong_tool", &true.to_variant());
+    }
+    d
 }
 
 fn to_v3i(p: Pos) -> Vector3i {

@@ -1541,14 +1541,15 @@ func _order_hovered() -> void:
 	if not hover.hit:
 		return
 	var tool: Dictionary = _tools[sim.tool()]
-	var error: String = sim.order(hover.order_block, hover.get("order_rise", Vector3i.ZERO))
+	var wrong: bool = hover.get("wrong_tool", false)  # Dig on a floor, Dig down on a wall
+	var error: String = hover.dig_error if wrong else sim.order(hover.order_block, hover.get("order_rise", Vector3i.ZERO))
 	if error.is_empty():
 		_tell("%s ordered" % tool.name)
 		_orders_changed()
 	else:
 		_say("Can't %s: %s" % [tool.verb, error], false)
 		_refused_flash = 0.6
-		if tool.drag == "orders":
+		if tool.drag == "orders" and not wrong:
 			_tell_blocked(sim.check_area(hover.block, hover.block).get("blocked", []))
 
 
@@ -1954,8 +1955,8 @@ func _hover_text() -> String:
 			var given: bool = tool.drag == "cancel" or not hover.get("dig_error", "").is_empty()
 			what += ", ordered, waiting: no way in yet" if given else ", no way in yet: the order would wait"
 		var refused: String = hover.get("dig_error", "")
-		if ladder and not refused.is_empty():
-			# A ladder takes no order ("a ladder passes there"): the line says so, as the click would,
+		if not refused.is_empty() and (ladder or hover.get("wrong_tool", false)):
+			# So for a dig on the other one's blocks. A ladder takes no order ("a ladder passes there"): the line says so, as the click would,
 			# not "Dig: ladder" as if the tool would dig it.
 			text = "Can't %s: %s (%s, block %d, %d, %d)" % [tool.verb, refused, what, b.x, b.y, b.z]
 		else:

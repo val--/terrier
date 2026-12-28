@@ -254,7 +254,7 @@ func order_on_map(block: Vector3i, rise := Vector3i.ZERO) -> String:
 	var level: int = main.sim.view_level()
 	main.set_view_2d(not main.view_2d)
 	await node.get_tree().process_frame
-	main.sim.set_view_level(block.y)
+	main.sim.set_view_level(block.y + int(main.sim.tool() == main.tool_index("dig_down")))  # a floor from the level over it
 	main._on_level_changed()
 	main.map_camera.position = (Vector2(block.x, block.z) + Vector2(0.5, 0.5)) * main.slice.cell_size()
 	await seconds(0.2)

@@ -396,7 +396,8 @@ func _glow() -> bool:
 	var d: Vector3i = main.sim.dwarf_cell(0)
 	_look_at(Vector2(d.x + 0.5, d.z + 0.5), 6.0)
 	await kit.seconds(0.2)
-	# A wall a few cells from dwarf 0, ordered; the hover on the cell next to it.
+	main.set_tool(main.tool_index("dig_down"))
+	# A block a few cells from dwarf 0, ordered; the hover on the cell next to it.
 	var target := {}
 	var best := INF
 	for z in range(d.z - 6, d.z + 7):
@@ -410,6 +411,7 @@ func _glow() -> bool:
 		return kit.fail("lively shots: nothing to dig near dwarf 0 for the glow")
 	Engine.time_scale = 0.0
 	main.sim.order(target.block, Vector3i.ZERO)
+	main.set_tool(main.tool_index("dig"))
 	main._refresh_markers()
 	var cell: Vector2i = target.cell
 	var hovered := Vector2(cell.x + 1.5, cell.y + 0.5)

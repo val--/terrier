@@ -68,7 +68,7 @@ func run() -> bool:
 	open(main.START_ANGLE)
 	main.rig.set_zoom(main.rig.ZOOM_DEFAULT)
 	await kit.park_mouse()
-	if not await kit.pick_tool("dig"):
+	if not await kit.pick_tool("dig_down"):
 		return false
 	var ok: bool = await _opens() and await _wheel_and_click() and await _follows() \
 		and await _drag() and await _journal() and await _help_and_legend() and await _tab() and await _whole_world()
@@ -196,7 +196,7 @@ func _journal() -> bool:
 	kit.hover(Vector2(24, 20))
 	await kit.frames(3)
 	print("layout journal '%s', %d lines added" % [main.journal.last(), main.journal.lines().size() - lines])
-	if main.journal.last() != "Dig ordered ×%d" % GROUPED or main.journal.lines().size() != lines + 1:
+	if main.journal.last() != "Dig down ordered ×%d" % GROUPED or main.journal.lines().size() != lines + 1:
 		return kit.fail("layout shots: %d digs in a row told as '%s'" % [GROUPED, main.journal.last()])
 	Engine.time_scale = 1.0
 	return await hud_shot("70e_layout_journal")

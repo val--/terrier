@@ -133,6 +133,30 @@ impl Tool {
         }
     }
 
+    /// Why this dig does not take the block a player points at at height `y` with the map shown at
+    /// `level`, naming the one that does: Dig takes the walls of the level (never the ground
+    /// underfoot, which a stray click would drop a level), Dig down the floors under it. `None` when
+    /// it may, and for the other tools.
+    pub fn wrong_level(self, y: i32, level: i32) -> Option<String> {
+        let (what, other) = match self {
+            Tool::Dig if y < level => ("the floor", Tool::DigDown),
+            Tool::DigDown if y >= level => ("a wall", Tool::Dig),
+            _ => return None,
+        };
+        let key = Tool::ALL.iter().position(|&t| t == other).unwrap_or(0) + 1;
+        Some(format!("this is {what}, {} ({key}) takes it", other.name()))
+    }
+
+    /// The level a drag begun on a block at height `y` gives its orders on, the map shown at `level`:
+    /// a dig's own (`wrong_level`), wherever it was begun, the block's for the other tools.
+    pub const fn drag_level(self, y: i32, level: i32) -> i32 {
+        match self {
+            Tool::Dig if y < level => level,
+            Tool::DigDown if y >= level => level - 1,
+            _ => y,
+        }
+    }
+
     pub const fn is_ramp(self) -> bool {
         matches!(self, Tool::RampDown | Tool::RampUp)
     }
@@ -311,6 +335,33 @@ mod tests {
     use super::*;
     use terrier_sim::path::moves;
     use terrier_sim::{BlockKind, MoveKind, Sim};
+
+    /// Dig takes walls only, Dig down floors only, and a drag stays on the tool's own level.
+    #[test]
+    fn each_dig_keeps_to_its_level() {
+        let level = 7;
+        assert_eq!(Tool::Dig.wrong_level(7, level), None);
+        assert_eq!(
+            Tool::Dig.wrong_level(6, level).as_deref(),
+            Some("this is the floor, Dig down (2) takes it")
+        );
+        assert_eq!(Tool::DigDown.wrong_level(6, level), None);
+        assert_eq!(Tool::DigDown.wrong_level(4, level), None, "a pit's floor");
+        assert_eq!(
+            Tool::DigDown.wrong_level(7, level).as_deref(),
+            Some("this is a wall, Dig (1) takes it")
+        );
+        assert_eq!(Tool::Dig.drag_level(6, level), 7);
+        assert_eq!(Tool::Dig.drag_level(7, level), 7);
+        assert_eq!(Tool::DigDown.drag_level(7, level), 6);
+        assert_eq!(Tool::DigDown.drag_level(4, level), 4);
+        for tool in Tool::ALL {
+            if !matches!(tool, Tool::Dig | Tool::DigDown) {
+                assert_eq!(tool.wrong_level(6, level), None);
+                assert_eq!(tool.drag_level(6, level), 6);
+            }
+        }
+    }
 
     #[test]
     fn the_order_rises_the_way_given() {

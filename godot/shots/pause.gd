@@ -103,9 +103,11 @@ func run() -> bool:
 	_look(CENTRE)
 	await kit.stop_time()  # from the game's start, game time run by hand until _frozen runs it
 	await _park()
-	if not await kit.pick_tool("dig"):
+	if not await kit.pick_tool("dig_down"):
 		return false
 	_area = _find_area()
+	if not await kit.pick_tool("dig"):
+		return false
 	if _area.is_empty():
 		return kit.fail("pause shots: no %s area near %s whose floor the sim takes whole" % [AREA_SIZE, AREA_NEAR])
 	var ok: bool = await _frozen() and await _resumed() and await _on_map(true) and await _orders() \
@@ -348,7 +350,7 @@ func _player_goes_on() -> bool:
 		return kit.fail("pause shots: D held while paused panned the view %.1f px" % panned)
 	if not is_equal_approx(turned, 90.0):
 		return kit.fail("pause shots: E over the 3D view while paused turned it %.1f degrees, not 90" % turned)
-	if not line.contains("(block %d, " % cell.x):
+	if not line.contains("block %d, " % cell.x):
 		return kit.fail("pause shots: the hover while paused says '%s'" % line)
 	if main.sim.tick_count() != tick:
 		return kit.fail("pause shots: a tick ran while paused (%d -> %d)" % [tick, main.sim.tick_count()])
@@ -425,6 +427,8 @@ func _orders() -> bool:
 	_look(CENTRE)
 	await kit.frames(2)
 	# The dig area.
+	if not await kit.pick_tool("dig_down"):
+		return false
 	var a := kit.cell_on_screen(Vector3i(_area[0].x, LEVEL, _area[0].y))
 	var b := kit.cell_on_screen(Vector3i(_area[1].x, LEVEL, _area[1].y))
 	var cells: int = AREA_SIZE.x * AREA_SIZE.y
@@ -441,7 +445,7 @@ func _orders() -> bool:
 	var given: int = main.sim.designated_blocks().size()
 	print("pause area: %d orders, journal '%s', orange %.2f, markers %d" % [given, main.journal.last(),
 		_orange(_area[0]), main._markers.size()])
-	if given != cells or main.journal.last() != "Dig ordered on %d blocks" % cells \
+	if given != cells or main.journal.last() != "Dig down ordered on %d blocks" % cells \
 			or _orange(_area[0]) < 0.4 or _orange(_area[1]) < 0.4 or main._markers.size() != cells:
 		return kit.fail("pause shots: the area dragged while paused shows %d orders, journal '%s', %d markers" % [
 			given, main.journal.last(), main._markers.size()])
@@ -672,7 +676,7 @@ func _run_to_end(pause: bool, orders: bool) -> String:
 		await kit.frames(2)
 		var a := kit.cell_on_screen(Vector3i(_area[0].x, LEVEL, _area[0].y))
 		var b := kit.cell_on_screen(Vector3i(_area[1].x, LEVEL, _area[1].y))
-		if not await kit.pick_tool("dig"):
+		if not await kit.pick_tool("dig_down"):
 			return ""
 		kit.hover(a)
 		await kit.frames(2)
@@ -686,7 +690,7 @@ func _run_to_end(pause: bool, orders: bool) -> String:
 			return ""
 		kit.click(a)
 		await kit.frames(2)
-		if not await kit.pick_tool("dig"):
+		if not await kit.pick_tool("dig_down"):
 			return ""
 		await _park()
 	var given: int = main.sim.designated_blocks().size()
