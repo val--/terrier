@@ -1701,6 +1701,9 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   that opens his body to the camera (`_seen_from`): from the other side one saw his seat. One hand is on his
   hip, the other on the knee, at his beard or talking (`PROP_HANDS`). He takes the foot down when he turns or
   leaves. Only the view moves him: the rules know nothing of it.
+- A hand at his face (`gestures.gd` `ON_HEAD`: at his jaw, his mouth for a yawn, his eye) goes with his head. Turned away
+  from it, the head took the arm across his chest and wrung the sleeve: he uses the hand on the side he looks to
+  (`_near_hand`), and turns his head at most `HEAD_AWAY` from it.
 - His back on a wall or a tree (`dwarf_view.gd` `_lean_on`): standing idle for `LEAN_AFTER`, alone or in a chat, with no
   stone for his foot, he turns his back to what stands beside his cell, steps to it and leans on it (`gestures.gd`
   `_lean_back`), ankles crossed or feet apart, his hands at his belt, on his hip or in his beard; a speaker's go on
@@ -1879,6 +1882,8 @@ colour (beards and moustache by `beard`, which follows it).
     the skin before the ear, from inside the beard up to a point at the temple, under the hair or the hat's brim.
     The moustache of `beard_short`, `beard_forked` and `beard_braided` was two stubs beside the nose, the lip
     bare between them: it sinks them in the skin and lays two lobes that meet under the nose, as the handlebar's.
+    From above, as the game shows them, the nose and the brim hid all of these three but a strip of one cheek, which
+    read as a moustache put on askew: it brings the chin's beard out past the nose (`CHIN_OUT`).
   - Every piece is an open shell (double-sided) with a mask, `r` on the whole piece.
   - Checks: each hair piece against each beard and the moustache, beards and moustache against
     hard hat B, and every clip (only pieces going into the body: the body under an open shell is

@@ -2,7 +2,8 @@ extends RefCounted
 ## No shot: a joint check, on a new game of the seed-42 world, free time on: DWARVES dwarves stroll, talk, dig,
 ## take ramps and rest for LASTS game seconds, run by hand in fixed steps (`kit.step`). After gestures.gd and
 ## foot_placement.gd, no knee may bend backwards or fold flat, no ankle turn round, no elbow a gesture holds
-## bend off its hinge, no wrist past what one can do. Fails on the first of each, or if the dwarves did too little.
+## bend off its hinge, no wrist past what one can do, no head
+## turn far from a hand at his face (it wrings the sleeve). Fails on the first of each, or if the dwarves did too little.
 
 const ShotKit := preload("res://shots/kit.gd")
 const FootPlacement := preload("res://foot_placement.gd")
@@ -17,6 +18,8 @@ const ANKLE := 95.0
 const SLACK := 3.0
 const BENT := 35.0
 const WRIST := 112.0
+## His head may still be on its way back as such a hand comes up.
+const AWAY_SLACK := 12.0
 ## What they must have been seen doing.
 const DONE := ["idle", "walking", "hurrying", "digging", "ramp_up", "ramp_down"]
 
@@ -90,6 +93,9 @@ func _look(v: Node3D) -> void:
 		var wrist := _angle(skel, arm[1], arm[2])
 		if wrist > WRIST:
 			_note("wrist %d" % i, v, wrist)
+		var away: float = v._gestures._look.x * (-1.0 if i == 0 else 1.0)
+		if v._gestures._hold[i] * v._gestures._with_head[i] > 0.95 and away > Gestures.HEAD_AWAY + AWAY_SLACK:
+			_note("head, off the hand %d at his face," % i, v, away)
 		if v._gestures._hold[i] < 0.99 or rad_to_deg((at[1] - at[0]).angle_to(at[2] - at[1])) < BENT:
 			continue
 		var off := Gestures.hinge_off(skel, arm, at[2] - at[1], 1.0 if i == 0 else -1.0)

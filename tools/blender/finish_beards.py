@@ -9,7 +9,10 @@ changes nothing):
 - Moustache, on STUBS: theirs was two stubs beside the nose, the lip bare between them. They are sunk in the
   skin, and two lobes that meet under the nose are laid over the beard, made as moustache_handlebar's.
 
-Both are painted from a patch of plain beard and move with the skin under them. Axes of the skinned mesh: X
+- Chin, on STUBS: seen from above, as in the game, the nose and the hat's brim hid all of the beard but a strip of
+  one cheek, which read as a moustache put on askew. Below the moustache it comes out past the nose.
+
+The first two are painted from a patch of plain beard and move with the skin under them. Axes of the skinned mesh: X
 forward, Y up, Z to his right, model units.
 """
 
@@ -43,6 +46,13 @@ CURVE = np.array([
 STUB_IN, STUB_OUT = 0.070, 0.108  # from the middle: sunk whole, and left alone
 STUB_FROM, STUB_FADE = 0.715, 0.015  # the height above which they are
 STUB_SUNK, STUB_HIGH = 0.006, 0.017  # how deep, and how far off the skin the beard may stand by STUB_OUT
+# The chin: how far the beard comes out below the moustache and down (at its foot), between which heights it
+# begins to, how far from his middle it no longer does, and between which depths, his jaw's side staying put.
+CHIN_OUT = {"beard_short": 0.044, "beard_forked": 0.040, "beard_braided": 0.044}
+CHIN_DOWN = 0.016
+CHIN_FROM, CHIN_WHOLE, CHIN_FOOT = 0.708, 0.655, 0.58
+CHIN_WIDE = 0.15
+CHIN_DEPTH = (0.045, 0.105)
 # By height: its back edge, before the ear, its front edge, and how thick it is.
 SHAPE = np.array([
     (0.765, 0.006, 0.048, 0.0110),
@@ -168,6 +178,43 @@ def press(place, faces, skin):
     return place, up / np.maximum(np.linalg.norm(up, axis=1, keepdims=True), 1e-12)
 
 
+def chin(place, out):
+    """`place` with the chin's beard brought out by `out`."""
+    x, y, z = place.T
+
+    def ease(value, a, b):
+        t = np.clip((value - a) / (b - a), 0, 1)
+        return t * t * (3 - 2 * t)
+
+    held = ease(x, *CHIN_DEPTH) * np.cos(np.clip(abs(z) / CHIN_WIDE, 0, 1) * np.pi / 2)
+    much = held * ease(y, CHIN_FROM, CHIN_WHOLE)
+    down = held * ease(y, CHIN_WHOLE, CHIN_FOOT)
+    return place + np.stack([much * out, -CHIN_DOWN * down, 1.5 * z * much * out], 1)
+
+
+def bring_out(beard):
+    """The chin of `beard`, unless it is done: its points, and its normals as that turns them."""
+    piece = os.path.join(ROOT, "godot/models/parts/beard", beard)
+    doc, get = load(piece + ".glb")
+    if doc["meshes"][0].get("extras", {}).get("chin"):
+        print(f"finish_beards: {beard}: chin: done already")
+        return
+    at = doc["meshes"][0]["primitives"][0]["attributes"]
+    place, normals = get(at["POSITION"]).astype(float), get(at["NORMAL"]).astype(float)
+    step = 1e-5
+    turn = np.stack([(chin(place + step * e, CHIN_OUT[beard]) - chin(place - step * e, CHIN_OUT[beard])) / (2 * step)
+                     for e in np.eye(3)], 2)
+    if np.linalg.det(turn).min() < 0.2:
+        raise SystemExit(f"finish_beards: FAILED: {beard}: the chin folds over")
+    normals = np.einsum("nji,nj->ni", np.linalg.inv(turn), normals)
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    doc["meshes"][0].setdefault("extras", {})["chin"] = True
+    none = np.zeros((0, 3))
+    write(piece, doc, {at["POSITION"]: chin(place, CHIN_OUT[beard]), at["NORMAL"]: normals},
+          {at["POSITION"]: none, at["NORMAL"]: none})
+    print(f"finish_beards: {beard}: chin out by {CHIN_OUT[beard] * 1000:.0f} mm")
+
+
 def write(piece, doc, change, more):
     """The GLB of `piece` again: accessors of `change` replaced, rows of `more` added."""
     data = open(piece + ".glb", "rb").read()
@@ -239,6 +286,7 @@ def main():
         add(beard, "sideburns", lambda place, faces: sideburns(NARROW.get(beard, -1)))
         if beard in STUBS:
             add(beard, "moustache", lobes)
+            bring_out(beard)
 
 
 main()

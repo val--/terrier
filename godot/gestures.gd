@@ -31,6 +31,9 @@ const POSES := {
 ## nor does he shield his eyes from across it, for the same reason.
 ## These go with his head, not his chest: they touch his face.
 const ON_HEAD := ["eye", "yawn", "beard"]
+## His head turns at most this far (degrees) away from such a hand: farther, it took the arm across his chest and
+## wrung its sleeve. So he takes the hand on the side he looks to (`_near_hand`).
+const HEAD_AWAY := 10.0
 ## What he carries: held in both arms against his belly, or on his right shoulder (`on_shoulder`; a log
 ## always), that hand on it: [right, left] poses, where its middle is (from the chest, as POSES), how
 ## much its fore end is raised and how far it is turned round (degrees).
@@ -452,8 +455,8 @@ func advance(delta: float) -> void:
 		_aside = lerpf(_aside, float(shoulders), shift)
 		var over := LOAD_BEND if shoulders else LOAD_BACK
 		bend += Vector2(over, -0.6 * over) * load
-	elif bushy and points[0] in ON_HEAD:
-		points = ["", points[1]]
+	elif bushy:
+		points = points.map(func(point): return "" if point in ON_HEAD else point)
 	if stoop > 0.1:  # his hands on his knees
 		points = ["knee", "knee"]
 	if fetch.is_finite():
@@ -534,6 +537,24 @@ func _stand(delta: float) -> void:
 
 ## Turns his eyes, then his head, to `gaze`, or about him.
 func _look_about(delta: float) -> void:
+	var to := _looks_to(delta)
+	var least := -HEAD_MOST
+	var most := HEAD_MOST
+	for i in 2:
+		var on := float(_pose[i] in ON_HEAD and carries.is_empty() and not bushy)
+		var away := lerpf(HEAD_MOST.x, HEAD_AWAY, maxf(on, _with_head[i] * _hold[i]))
+		if i == 0:
+			least.x = -away
+		else:
+			most.x = away
+	var turned := _glide(_look, _look_speed, to.clamp(least, most), HEAD_GLIDE, delta)
+	_look = turned[0]
+	_look_speed = turned[1]
+	_eyes = _eyes.lerp((to - _look).clamp(-EYES_MOST, EYES_MOST), 1.0 - exp(-EYES_EASE * delta))
+
+
+## Where he would look: how far to his right, and up (degrees).
+func _looks_to(delta: float) -> Vector2:
 	_glance_left -= delta
 	if _glance_left <= 0.0:
 		_glance = Vector2(_rng.randf_range(-50.0, 50.0), _rng.randf_range(-14.0, 10.0)) if _rng.randf() < 0.65 else Vector2.ZERO
@@ -547,11 +568,15 @@ func _look_about(delta: float) -> void:
 		elif mood == Mood.REST:
 			to = _glance
 	var most := HEAD_MOST + EYES_MOST
-	to = to.clamp(-most, most)
-	var turned := _glide(_look, _look_speed, to.clamp(-HEAD_MOST, HEAD_MOST), HEAD_GLIDE, delta)
-	_look = turned[0]
-	_look_speed = turned[1]
-	_eyes = _eyes.lerp((to - _look).clamp(-EYES_MOST, EYES_MOST), 1.0 - exp(-EYES_EASE * delta))
+	return to.clamp(-most, most)
+
+
+## The gesture, by the other hand if this one would touch his face from the side he looks away from.
+func _near_hand(pose: Array) -> Array:
+	var side := _looks_to(0.0).x
+	if side < -HEAD_AWAY and pose[0] in ON_HEAD or side > HEAD_AWAY and pose[1] in ON_HEAD:
+		return [pose[1], pose[0]]
+	return pose
 
 
 ## Draws the next gesture of the mood.
@@ -580,6 +605,7 @@ func _next() -> void:
 			_left = 1.0
 	if leans and mood in REST_HANDS:
 		_pose = REST_HANDS[mood][_rng.randi() % REST_HANDS[mood].size()]
+	_pose = _near_hand(_pose)
 	if on_leg != 0.0 and mood in PROP_HANDS:
 		_pose = ["hip", "hip"]
 		_pose[1 if on_leg > 0.0 else 0] = PROP_HANDS[mood][_rng.randi() % PROP_HANDS[mood].size()]
