@@ -1744,6 +1744,8 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   smoothed or felled. It is asked every frame, so he is off a wall as soon as it is ordered, before it goes. In a chat
   the other must be within `LEAN_SIDE` of straight ahead: his back stays on it and his head turns. Not with the walls
   drawn low, nor sitting down: he steps back to his place first. Shots: `--lean-only` (`shots/lean.gd`, `97*.png`, in no other run).
+- Standing where a pile, a crate or a bush is, a dwarf steps out of it, to a free side of his cell or its corner
+  (`DwarfView._step_out`; `piles`, `TerrierView.bush_at`): in the 3D view only, the sim has him in the middle still.
 - Going down to rest and getting up (`dwarf_view.gd` `_rest`): to eat he sits down in 1.1 s, bending ahead
   over his feet, his hands on his knees, slow at first and at the end, and has the loaf once he is down. To sleep he sits down the
   same way, lays his hat on the floor with his right hand and rolls onto his side in 1.2 s. He is up again by

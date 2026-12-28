@@ -139,6 +139,12 @@ const LEAN_TOWARDS := 18.0
 ## He leans back once turned within this of it (radians).
 const LEAN_TURNED := 0.6
 const STONE_AFTER := 0.4
+## Standing this long where a pile or a bush is (`piles`, TerrierView.bush_at), he steps out of it: to one side of his cell, or its
+## corner when things lie all round, so far from its middle; and no other dwarf this near him there.
+const ASIDE_AFTER := 0.25
+const ASIDE := 0.47
+const ASIDE_CORNER := 0.45
+const ASIDE_CLEAR := 0.42
 ## The room he needs about him where he stands then, from his middle, in metres.
 const ROOM := 0.22
 ## His hat leaves his head as he sits, this far down, and is on the floor this far into the roll.
@@ -289,6 +295,10 @@ const RAIL_TOP := 0.082
 const RAIL_HALF := 0.05
 ## The crates, by cell: where each is drawn.
 var crates := {}
+## The cells whose middle a pile takes (main.gd `_refresh_items`).
+var piles := {}
+var _in_pile := 0.0  # how long he has stood in one
+var _aside := Vector3.INF  # how far off his cell's middle he stands for it; INF: he does not
 var _stone := Vector3.INF  # the one he has a foot on, or goes to put it on
 var _step := Vector3.ZERO  # how far off his cell's middle he is for it, and is to be
 var _step_to := Vector3.ZERO
@@ -767,6 +777,8 @@ func _rest(activity: String, delta: float) -> String:
 		_stone = Vector3.INF
 		_against = Vector3i.ZERO
 		_still = 0.0
+		_in_pile = 0.0
+		_aside = Vector3.INF
 		if activity != "idle" and need.is_empty():
 			_step_to = Vector3.ZERO
 			_step = _step.move_toward(Vector3.ZERO, 2.0 * STONE_PACE * delta)
@@ -806,6 +818,12 @@ func _rest(activity: String, delta: float) -> String:
 ## Returns what he does, "idle" or "stepping".
 func _use_stone(delta: float) -> String:
 	_still += delta
+	if _step_out(delta):
+		_stone = Vector3.INF
+		_against = Vector3i.ZERO
+		_step_to = _aside
+		_step = _step.move_toward(_step_to, STONE_PACE * delta)
+		return "stepping" if (_step_to - _step).length() > 0.01 else "idle"
 	if absf(angle_difference(_facing, rotation.y)) > 0.1:
 		_facing = rotation.y
 		_stone = Vector3.INF
@@ -827,6 +845,57 @@ func _use_stone(delta: float) -> String:
 	if _activity == "stepping":
 		return "stepping" if left.length() > 0.01 else "idle"
 	return "stepping" if left.length() > 0.06 else "idle"
+
+
+## Whether he stands out of what lies or grows in his cell (`_aside`).
+func _step_out(delta: float) -> bool:
+	var cell: Vector3i = sim.dwarf_cell(index)
+	if not (piles.has(cell) or world.bush_at(cell)):
+		if _aside.is_finite():
+			_step_to = Vector3.ZERO
+		_aside = Vector3.INF
+		_in_pile = 0.0
+		return false
+	_in_pile += delta
+	if not _aside.is_finite() and _in_pile > ASIDE_AFTER:
+		_aside = _place_aside(cell)
+	return _aside.is_finite()
+
+
+## Where he stands in `cell` beside what is in its middle, from there: the free place most in line with how he stands, so
+## that he walks there, not sidles; none: INF.
+func _place_aside(cell: Vector3i) -> Vector3:
+	var ahead := global_basis.z
+	var home := position - _step
+	var best := Vector3.INF
+	var most := -INF
+	for x in [-1, 0, 1]:
+		for z in [-1, 0, 1]:
+			if x == 0 and z == 0:
+				continue
+			var way := Vector3(x, 0, z)
+			var to := way * (ASIDE_CORNER if x != 0 and z != 0 else ASIDE)
+			var next := cell + Vector3i(x, 0, z)
+			var side: bool = x == 0 or z == 0
+			if side and (piles.has(next) or world.bush_at(next)) or not _open_to(cell, x, z) or not _room_at(home + to):
+				continue
+			var score := absf(way.normalized().dot(ahead)) - (0.0 if side else 0.5)
+			for other in sim.dwarf_count():
+				if other != index and sim.dwarf_position(other).distance_to(home + to) < ASIDE_CLEAR:
+					score -= 5.0
+			if score > most and score > -2.0:
+				most = score
+				best = to
+	return best
+
+
+## Whether no wall or tree stands on the way from `cell` to the one (x, z) from it, nor beside a corner.
+func _open_to(cell: Vector3i, x: int, z: int) -> bool:
+	var across := Vector3i(x, 0, 0)
+	var along := Vector3i(0, 0, z)
+	if x != 0 and world.backrest(cell, across) >= 0.0 or z != 0 and world.backrest(cell, along) >= 0.0:
+		return false
+	return x == 0 or z == 0 or world.backrest(cell + across, along) < 0.0 and world.backrest(cell + along, across) < 0.0
 
 
 ## Leans him on the wall or the tree beside him, if he has stood long enough; off it as soon as it is to be dug or felled.

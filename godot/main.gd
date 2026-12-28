@@ -327,6 +327,8 @@ var _pebbles: Array[MultiMeshInstance3D] = []
 var _loose_stones := {}
 ## By cell, how its crate is drawn (DwarfView.crates).
 var _crates := {}
+## The cells whose middle a pile takes: stacked stones, logs, a crate (DwarfView.piles).
+var _piles := {}
 ## By dwarf index, the pebble he holds while he carries a stone.
 var _carried: Array[MeshInstance3D] = []
 ## Logs in 3D, as the pebbles, and by dwarf index the log he holds while he carries one.
@@ -675,6 +677,7 @@ func _process(delta: float) -> void:
 			view.stones = _loose_stones
 			view.crates = _crates
 			view.rails = _rail_ends
+			view.piles = _piles
 			var f := sim.dwarf_facing(view.index)
 			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, TURN_EASE * delta))
 			view.follow_sim(offsets[view.index], delta)
@@ -2337,6 +2340,10 @@ func _refresh_items() -> void:
 			_loose_stones.get_or_add(cell, []).append(drawn.call(p))
 	for at: Vector3 in sim.stockpile_tiles():
 		_loose_stones.erase(Vector3i(at.floor()))
+	_piles = {}
+	for p: Vector3 in stones:
+		if not _loose_stones.has(Vector3i(p.floor())):
+			_piles[Vector3i(p.floor())] = true
 	# The rations of a cell in one crate, as full as they are many, along a side of the cell, a
 	# little askew.
 	var crates := {}  # by cell: [the crate's foot, how many rations]
@@ -2352,6 +2359,7 @@ func _refresh_items() -> void:
 	_crates = {}
 	for i in feet.size():
 		_crates[Vector3i(feet[i].floor())] = laid[i]
+		_piles[Vector3i(feet[i].floor())] = true
 	_show_items(_rations, feet, laid,
 		crates.values().map(func(c: Array): return mini(c[1], _rations.size()) - 1))
 	feet = Array(sim.item_pebbles("log")).filter(func(p: Vector3):
@@ -2363,6 +2371,7 @@ func _refresh_items() -> void:
 		if not piles.has(cell):
 			var askew := fposmod(3.1 * cell.x + 5.3 * cell.z, 1.0) - 0.5
 			var turn := Basis(Vector3.UP, PI / 2.0 * ((cell.x + cell.z) & 1) + 0.3 * askew)
+			_piles[cell] = true
 			piles[cell] = [0, Vector3(cell.x + 0.5, drawn.call(foot).y, cell.z + 0.5), turn]
 		var pile: Array = piles[cell]
 		var slot: Vector2 = LOG_PILE[pile[0] % LOG_PILE.size()] * LOG_RADIUS

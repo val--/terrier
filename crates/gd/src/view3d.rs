@@ -1097,6 +1097,16 @@ impl INode3D for TerrierView {
 
 #[godot_api]
 impl TerrierView {
+    /// Whether what is wild on `block` shows: open grass no order nor stockpile has cleared, off the ways up and down.
+    fn grows_wild(&self, block: Pos) -> bool {
+        let bridge = self.sim.bind();
+        let world = bridge.sim().world();
+        world.in_bounds(block)
+            && !self.mown.contains(&(block.x, block.z))
+            && grass::is_open_grass(world, block)
+            && !wild::on_a_way(world, block)
+    }
+
     /// Rebuilds the meshes of every chunk changed since the last call (all of them the first
     /// time), then brings the cutaway up to date (the shared level and level mode). Returns
     /// `{chunks, usec, cut_usec, caps}`: `cut_usec` is the cutaway's update, -1 when it had
@@ -1264,18 +1274,19 @@ impl TerrierView {
         }
     }
 
+    /// Whether a bush grows in `cell`, as drawn.
+    #[func]
+    fn bush_at(&self, cell: Vector3i) -> bool {
+        let block = Pos::new(cell.x, cell.y - 1, cell.z);
+        self.grows_wild(block) && wild::wild(block) == Some(wild::Wild::Bush)
+    }
+
     /// Where a dwarf standing in `cell` can rest a foot on a wild stone or stump (`wild::footrest`), as drawn: the
     /// point under his sole; `Vector3.INF` for none.
     #[func]
     fn footrest(&self, cell: Vector3i) -> Vector3 {
-        let bridge = self.sim.bind();
-        let world = bridge.sim().world();
         let block = Pos::new(cell.x, cell.y - 1, cell.z);
-        if !world.in_bounds(block)
-            || self.mown.contains(&(cell.x, cell.z))
-            || !grass::is_open_grass(world, block)
-            || wild::on_a_way(world, block)
-        {
+        if !self.grows_wild(block) {
             return Vector3::INF;
         }
         wild::footrest(block).map_or(Vector3::INF, |[x, high, z]| {
