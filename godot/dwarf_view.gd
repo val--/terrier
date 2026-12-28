@@ -332,12 +332,12 @@ func _ready() -> void:
 static var _shared_glow: GradientTexture2D
 
 
-## A lit lamp: near white, warm round it, nothing at its edge.
+## A lit lamp: near white, a faint warmth round it, nothing at its edge. A stronger one was a fog over his eyes, right under it.
 static func _glow_texture() -> GradientTexture2D:
 	if _shared_glow == null:
 		var g := Gradient.new()
-		g.offsets = PackedFloat32Array([0.0, 0.16, 0.34, 1.0])
-		g.colors = PackedColorArray([Color(1.0, 0.98, 0.88, 1.0), Color(1.0, 0.93, 0.68, 0.95), Color(1.0, 0.76, 0.36, 0.32), Color(1.0, 0.65, 0.2, 0.0)])
+		g.offsets = PackedFloat32Array([0.0, 0.15, 0.25, 0.5, 1.0])
+		g.colors = PackedColorArray([Color(1.0, 0.98, 0.88, 1.0), Color(1.0, 0.93, 0.68, 0.95), Color(1.0, 0.82, 0.46, 0.3), Color(1.0, 0.74, 0.34, 0.09), Color(1.0, 0.68, 0.25, 0.0)])
 		_shared_glow = GradientTexture2D.new()
 		_shared_glow.gradient = g
 		_shared_glow.width = 64
