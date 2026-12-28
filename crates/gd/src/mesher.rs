@@ -311,17 +311,51 @@ fn rough_share(key: [i32; 4], salt: u32) -> f32 {
     ((h ^ (h >> 13)) & 0xffff) as f32 / 65535.0
 }
 
+/// How far a raw wall's side stands out of its plane at most, on rock or on earth.
+fn rough_most(kind: BlockKind) -> f32 {
+    match kind {
+        BlockKind::Rock => ROUGH_ROCK,
+        _ => ROUGH_EARTH,
+    }
+}
+
+/// How far the raw side of `p` towards `n` stands out at the facets' corner `a` along it (`along`), `y` up.
+fn rough_out(kind: BlockKind, p: Pos, n: [i32; 3], along: [i32; 3], a: i32, y: i32) -> f32 {
+    let height = y as f32 / ROUGH_CELLS as f32;
+    let share = rough_share(rough_key(p, n, along, a, y), 1);
+    rough_most(kind) * (0.15 + 0.85 * share) * (1.0 - 0.45 * height)
+}
+
+fn rough_key(p: Pos, n: [i32; 3], along: [i32; 3], a: i32, y: i32) -> [i32; 4] {
+    let plane: [i32; 3] = std::array::from_fn(|i| [p.x, p.y, p.z][i] + n[i].max(0));
+    [
+        n[0] + 2 * n[2],
+        plane[0] * n[0].abs() + plane[2] * n[2].abs(),
+        ROUGH_CELLS * (p.x * along[0] + p.z * along[2]) + a,
+        ROUGH_CELLS * p.y + y,
+    ]
+}
+
+/// How far the side of the cube `p` towards `n` stands out where a dwarf's back leans on it: at his shoulders, or
+/// at his hips, which are `HIPS_OFF` farther from it.
+pub fn stands_out(world: &World, p: Pos, n: [i32; 3]) -> f32 {
+    const HIPS_OFF: f32 = 0.07;
+    if !is_rough(world, p, n) {
+        return 0.0;
+    }
+    let along = [n[2].abs(), 0, n[0].abs()];
+    (1..ROUGH_CELLS)
+        .flat_map(|a| [(a, 2, 0.0), (a, 1, HIPS_OFF)])
+        .map(|(a, y, off)| rough_out(world.get(p), p, n, along, a, y) - off)
+        .fold(0.0, f32::max)
+}
+
 /// The side of `p` towards `n`, a raw wall (`is_rough`): facets, each its own shade, that stand out more
 /// towards the foot. Its top stays in its plane, where the cut's caps end, and so do its ends where the
 /// wall does not go on raw in the same plane.
 fn add_rough(mesh: &mut MeshData, world: &World, p: Pos, n: [i32; 3], u: [i32; 3], v: [i32; 3]) {
     let front = p.offset(n[0], n[1], n[2]);
     let kind = world.get(p);
-    let most = if kind == BlockKind::Rock {
-        ROUGH_ROCK
-    } else {
-        ROUGH_EARTH
-    };
     let along = if u[1] == 0 { u } else { v };
     let goes_on = |way: i32| {
         let next = p.offset(way * along[0], 0, way * along[2]);
@@ -338,18 +372,12 @@ fn add_rough(mesh: &mut MeshData, world: &World, p: Pos, n: [i32; 3], u: [i32; 3
     const N: i32 = ROUGH_CELLS;
     let point = |i: i32, j: i32| -> ([f32; 3], f32) {
         let (a, y) = if u[1] == 0 { (i, j) } else { (j, i) };
-        let key = [
-            n[0] + 2 * n[2],
-            plane[0] * n[0].abs() + plane[2] * n[2].abs(),
-            N * (p.x * along[0] + p.z * along[2]) + a,
-            N * p.y + y,
-        ];
+        let key = rough_key(p, n, along, a, y);
         let end = a == 0 || a == N;
         let held = y == N || (y == 0 && !floor) || (a == 0 && !before) || (a == N && !after);
-        let height = y as f32 / N as f32;
         let out = match held {
             true => 0.0,
-            false => most * (0.15 + 0.85 * rough_share(key, 1)) * (1.0 - 0.45 * height),
+            false => rough_out(kind, p, n, along, a, y),
         };
         let nudge = |salt| 0.5 * (rough_share(key, salt) - 0.5) / N as f32;
         let slide = if end { 0.0 } else { nudge(2) };

@@ -1701,6 +1701,14 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   that opens his body to the camera (`_seen_from`): from the other side one saw his seat. One hand is on his
   hip, the other on the knee, at his beard or talking (`PROP_HANDS`). He takes the foot down when he turns or
   leaves. Only the view moves him: the rules know nothing of it.
+- His back on a wall or a tree (`dwarf_view.gd` `_lean_on`): standing idle for `LEAN_AFTER`, alone or in a chat, with no
+  stone for his foot, he turns his back to what stands beside his cell, steps to it and leans on it (`gestures.gd`
+  `_lean_back`), ankles crossed or feet apart, his hands at his belt, on his hip or in his beard; a speaker's go on
+  talking. `TerrierView.backrest` (`backrest.rs`) says what he can lean on and how far it is, a raw wall's facets counted
+  (`mesher::stands_out`): a full wall without a torch or a ladder, or a tree, and nothing an order is on: dug, carved,
+  smoothed or felled. It is asked every frame, so he is off a wall as soon as it is ordered, before it goes. In a chat
+  the other must be within `LEAN_SIDE` of straight ahead: his back stays on it and his head turns. Not with the walls
+  drawn low, nor sitting down: he steps back to his place first. Shots: `--lean-only` (`shots/lean.gd`, `97*.png`, in no other run).
 - Going down to rest and getting up (`dwarf_view.gd` `_rest`): to eat he sits down in 1.1 s, bending ahead
   over his feet, his hands on his knees, slow at first and at the end, and has the loaf once he is down. To sleep he sits down the
   same way, lays his hat on the floor with his right hand and rolls onto his side in 1.2 s. He is up again by

@@ -115,6 +115,25 @@ const PROP_TUCK := 10.0
 const PROP_HANDS := {Mood.REST: ["knee", "knee", "beard"], Mood.LISTEN: ["knee", "knee", "beard"],
 	Mood.SPEAK: ["open", "open", "wide", "knee"]}
 const PROP_EASE := 4.0
+## His back on a wall or a tree (`leans`): how far he leans back (degrees), his waist and his neck coming back up, how much
+## lower his hips are, and at which rate he goes to it (a second).
+const REST_BACK := 17.0
+const REST_WAIST := 4.0
+const REST_NECK := 15.0
+const REST_SINK := 0.028
+const REST_EASE := 3.2
+## Where his feet are then (their ankles, model units: ahead, up, to the side of the leg that bears him), how far they turn to
+## that side and their toes point down (degrees): the leg that bears him, then the other one, crossed over it
+## or out ahead. (A sole on the wall behind: his legs are too short, he seemed to kneel.)
+const REST_FEET := [
+	[[Vector3(0.10, 0.043, 0.055), 12.0, 0.0], [Vector3(0.13, 0.060, 0.030), 38.0, 8.0]],
+	[[Vector3(0.10, 0.043, 0.070), 14.0, 0.0], [Vector3(0.17, 0.043, -0.075), -16.0, 0.0]]]
+## That foot goes there over the floor, by this much.
+const REST_OVER := 0.035
+## What his hands do then, [right, left].
+const REST_HANDS := {Mood.REST: [["belt", "belt"], ["belt", "belt"], ["hip", "belt"], ["beard", "belt"]],
+	Mood.LISTEN: [["belt", "belt"], ["hip", "belt"], ["belt", "hip"], ["beard", "belt"]],
+	Mood.SPEAK: [["open", "belt"], ["belt", "open"], ["open", "open"], ["belt", "point"]]}
 ## An elbow is a hinge: how far round the upper arm the forearm bends in the clips, from the rest pose's way (degrees, the
 ## right arm's; the left's are mirrored). Beyond, the upper arm turns in its shoulder; not when it is nearly straight.
 const HINGE := Vector2(-48.0, 12.0)
@@ -209,6 +228,15 @@ var on_leg := 0.0:
 		if value != on_leg:
 			_left = 0.0
 		on_leg = value
+## His back is on something, and how he stands then: which of REST_FEET, and the leg that bears him (1 right, -1 left).
+var leans := false:
+	set(value):
+		if value != leans:
+			_left = 0.0
+			if value:
+				_rest_feet = _rng.randi() % REST_FEET.size()
+				_rest_leg = 1.0 if _rng.randf() < 0.5 else -1.0
+		leans = value
 ## The point his right hand goes to, in the world (his hat, dwarf_view.gd `_carry_hat`); INF: none.
 var fetch := Vector3.INF
 ## Set by dwarf_view.gd: his face, or null.
@@ -264,6 +292,9 @@ var _legs := []
 var _hip := -1
 var _prop := 0.0  # how far he stands on one leg, the other foot up
 var _prop_leg := 0
+var _rest := 0.0  # how far his back is on it
+var _rest_feet := 0
+var _rest_leg := 1.0
 var _neck := -1
 var _eyeballs := []
 var _arms := []
@@ -487,9 +518,12 @@ func _stand(delta: float) -> void:
 	if on_leg != 0.0:
 		_prop_leg = 1 if on_leg > 0.0 else 0
 	_prop = lerpf(_prop, absf(on_leg), 1.0 - exp(-PROP_EASE * delta))
+	_rest = move_toward(lerpf(_rest, float(leans), 1.0 - exp(-REST_EASE * delta)), float(leans), 0.1 * delta)
 	_stance_left -= delta
 	if on_leg != 0.0:
 		_lean_to = on_leg
+	elif leans:
+		_lean_to = 0.0
 	elif mood not in [Mood.REST, Mood.LISTEN, Mood.SPEAK]:
 		_lean_to = 0.0
 	elif _stance_left <= 0.0:
@@ -539,11 +573,13 @@ func _next() -> void:
 			var idle: Array = IDLES[_rng.randi() % IDLES.size()]
 			_pose = idle[0]
 			_left = _rng.randf_range(idle[1], idle[2])
-			if on_leg != 0.0:
+			if on_leg != 0.0 or leans:
 				_left = _rng.randf_range(4.0, 9.0)
 		_:
 			_pose = ["", ""]
 			_left = 1.0
+	if leans and mood in REST_HANDS:
+		_pose = REST_HANDS[mood][_rng.randi() % REST_HANDS[mood].size()]
 	if on_leg != 0.0 and mood in PROP_HANDS:
 		_pose = ["hip", "hip"]
 		_pose[1 if on_leg > 0.0 else 0] = PROP_HANDS[mood][_rng.randi() % PROP_HANDS[mood].size()]
@@ -564,6 +600,8 @@ func _process_modification() -> void:
 			_fold_thumb(skel, i, _closed)
 	if absf(_stance) > 0.01 or _prop > 0.01:
 		_shift_weight(skel)
+	if _rest > 0.001:
+		_lean_back(skel)
 	if maxf(_laden, _drag) > 0.01:
 		_tread(skel)
 	var bend := _bend + STOOP * stoop + PROP_LEAN * _prop
@@ -639,6 +677,31 @@ func _shift_weight(skel: Skeleton3D) -> void:
 		FootPlacement.solve(skel, _legs[i][0], _legs[i][1], _legs[i][2], feet[i].origin)
 		var foot := skel.get_bone_global_pose(_legs[i][2])
 		foot.basis = feet[i].basis
+		skel.set_bone_global_pose(_legs[i][2], foot)
+
+
+## His back on a wall or a tree: he leans back over his feet, which come out ahead.
+func _lean_back(skel: Skeleton3D) -> void:
+	var much := smoothstep(0.0, 1.0, _rest)
+	var feet := _legs.map(func(leg): return skel.get_bone_global_pose(leg[2]))
+	var hip := skel.get_bone_global_pose(_hip)
+	var at := skel.get_bone_global_rest(_hip).origin - Vector3(0.0, REST_SINK, 0.0)
+	hip.origin = hip.origin.lerp(at, much)
+	skel.set_bone_global_pose(_hip, hip)
+	for part in [[_hip, -REST_BACK], [_back[0], REST_WAIST], [_neck, REST_NECK]]:
+		_lean(skel, part[0], Vector3(0, 0, -1), part[1] * much)
+	for i in 2:  # right, left
+		var bears := (i == 0) == (_rest_leg > 0.0)
+		var spec: Array = REST_FEET[_rest_feet][0 if bears else 1]
+		var to: Vector3 = spec[0] * Vector3(1.0, 1.0, _rest_leg)
+		var way := Basis(Vector3.UP, deg_to_rad(-spec[1] * _rest_leg)) * Basis(Vector3(0, 0, -1), deg_to_rad(spec[2]))
+		var rest := skel.get_bone_global_rest(_legs[i][2])
+		var foot: Transform3D = feet[i]
+		foot.origin = foot.origin.lerp(to, much) + Vector3.UP * REST_OVER * sin(PI * much)
+		var turned := Quaternion((way * rest.basis).orthonormalized())
+		foot.basis = Basis(Quaternion(foot.basis.orthonormalized()).slerp(turned, much)).scaled_local(foot.basis.get_scale())
+		FootPlacement.solve(skel, _legs[i][0], _legs[i][1], _legs[i][2], foot.origin)
+		foot.origin = skel.get_bone_global_pose(_legs[i][2]).origin
 		skel.set_bone_global_pose(_legs[i][2], foot)
 
 

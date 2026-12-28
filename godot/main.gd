@@ -647,9 +647,9 @@ func _process(delta: float) -> void:
 		var offsets := sim.dwarf_offsets()
 		for view in dwarves:
 			view.stones = _loose_stones
-			view.follow_sim(offsets[view.index], delta)
 			var f := sim.dwarf_facing(view.index)
 			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, TURN_EASE * delta))
+			view.follow_sim(offsets[view.index], delta)
 			# Above the cut (on a higher level, or climbing onto one), a dwarf is cut away too.
 			view.visible = not _level_cut() or view.real_y < sim.view_level() + 0.999
 			var carrying := sim.dwarf_carrying(view.index)

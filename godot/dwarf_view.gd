@@ -122,6 +122,15 @@ const STONE_TURNS := 5.0
 const STONE_SEEN := 0.25
 const STONE_FAR := 0.5
 const STONE_PACE := 0.45
+## Standing longer (LEAN_AFTER) by a wall or a tree (`TerrierView.backrest`), he turns his back on it, steps to it and leans on it:
+## how far his back is behind him then (metres, of a dwarf at scale 1), and how far at most what he faces in a chat is from
+## straight ahead of it (degrees): he looks at the other over his shoulder, turned LEAN_TOWARDS to him.
+const LEAN_AFTER := 1.2
+const LEAN_BACK := 0.29
+const LEAN_SIDE := 95.0
+const LEAN_TOWARDS := 18.0
+## He leans back once turned within this of it (radians).
+const LEAN_TURNED := 0.6
 const STONE_AFTER := 0.4
 ## The room he needs about him where he stands then, from his middle, in metres.
 const ROOM := 0.22
@@ -243,6 +252,8 @@ var stones := {}
 var _stone := Vector3.INF  # the one he has a foot on, or goes to put it on
 var _step := Vector3.ZERO  # how far off his cell's middle he is for it, and is to be
 var _step_to := Vector3.ZERO
+var _against := Vector3i.ZERO  # the way to what his back is on, or goes to; zero for nothing
+var _faced := 0.0  # `rotation.y` last frame
 var _turn := 0.0  # his body from the way he faces, for it (radians)
 var _facing := 0.0  # the way he has faced for `_still` seconds
 var _still := 0.0
@@ -633,6 +644,8 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_feet.holds = activity in STRIDES
 		var up := _stone.is_finite() and activity == "idle"
 		_feet.perch = _stone if up else Vector3.INF
+		var turned := _against != Vector3i.ZERO and absf(angle_difference(body.global_rotation.y, atan2(-_against.x, -_against.z))) < LEAN_TURNED
+		_gestures.leans = activity == "idle" and _against != Vector3i.ZERO and (turned or _gestures.leans)
 		_gestures.on_leg = 0.0 if not up else 1.0 if _feet.perch_leg == 0 else -1.0
 		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * delta)
 	_place_marker(climbing)
@@ -648,7 +661,12 @@ func _rest(activity: String, delta: float) -> String:
 		goal = 0.0 if left < SIT else 2.0 if need == "sleeping" and left > SIT + ROLL else 1.0
 	if Engine.get_process_frames() - _followed_frame > 1 and goal != _down:  # he has been down all along
 		_down = goal
+		_step = Vector3.ZERO
 		delta = 0.0
+	# Off what he leans on, and back to his place, before he sits down.
+	var back := goal > 0.0 and _down == 0.0 and _step.length() > 0.02
+	if back:
+		goal = 0.0
 	var rolls := _down > 1.0 or _down == 1.0 and goal == 2.0
 	_down = move_toward(_down, goal, delta / (ROLL if rolls else SIT) * (HURRIED if activity != "idle" else 1.0))
 	if goal == 2.0 and _down >= 1.0:
@@ -659,10 +677,15 @@ func _rest(activity: String, delta: float) -> String:
 		activity = _use_stone(delta)
 	else:
 		_stone = Vector3.INF
+		_against = Vector3i.ZERO
 		_still = 0.0
 		if activity != "idle" and need.is_empty():
 			_step_to = Vector3.ZERO
 			_step = _step.move_toward(Vector3.ZERO, 2.0 * STONE_PACE * delta)
+		elif back:
+			_step_to = Vector3.ZERO
+			_step = _step.move_toward(Vector3.ZERO, STONE_PACE * delta)
+			activity = "stepping"
 	var before := _activity
 	set_activity(activity)
 	if delta == 0.0 and _player != null and activity != before:
@@ -675,7 +698,13 @@ func _rest(activity: String, delta: float) -> String:
 	var at := Vector3(0.0, HIPS.x, 0.0).lerp(Vector3(LIE_SHIFT - HIPS.y, LIE_LIFT, 0.0), lie)
 	body.rotation.z = turn
 	var aside := deg_to_rad(STONE_TURN) * (1.0 if _feet != null and _feet.perch_leg == 1 else -1.0) if _stone.is_finite() else 0.0
-	_turn = lerpf(_turn, aside, 1.0 - exp(-STONE_TURNS * delta))
+	if _against != Vector3i.ZERO:
+		aside = angle_difference(rotation.y, atan2(-_against.x, -_against.z))
+		_turn -= angle_difference(_faced, rotation.y)  # his back stays on it while he turns to another
+		if sim.dwarf_chat_partner(index) >= 0:
+			aside -= clampf(aside, -deg_to_rad(LEAN_TOWARDS), deg_to_rad(LEAN_TOWARDS))
+	_faced = rotation.y
+	_turn = lerp_angle(_turn, aside, 1.0 - exp(-STONE_TURNS * delta))
 	body.rotation.y = _turn
 	body.position = at - Vector3(-sin(turn), cos(turn), 0.0) * hips if lie > 0.0 else Vector3.ZERO
 	if _gestures != null:
@@ -691,21 +720,56 @@ func _use_stone(delta: float) -> String:
 	_still += delta
 	if absf(angle_difference(_facing, rotation.y)) > 0.1:
 		_facing = rotation.y
-		_still = 0.0
 		_stone = Vector3.INF
+		if _against == Vector3i.ZERO or _off(_against) > _most_off():
+			_still = 0.0
+			_against = Vector3i.ZERO
 	if _stone.is_finite() and _seen_from() * (1.0 if _feet.perch_leg == 0 else -1.0) < -STONE_SEEN:
 		_stone = Vector3.INF
 		_still = 0.0
 	if _stone.is_finite() and not _rests_in(_cell_of(_stone)).has(_stone):  # taken
 		_stone = Vector3.INF
 	if not _stone.is_finite() and _still > STONE_AFTER and _feet != null and sim.dwarf_carrying(index).is_empty():
-		_still = 0.0
-		_find_stone()
+		if _against == Vector3i.ZERO:
+			_find_stone()
+		if not _stone.is_finite():
+			_lean_on()
 	var left := _step_to - _step
 	_step = _step.move_toward(_step_to, STONE_PACE * delta)
 	if _activity == "stepping":
 		return "stepping" if left.length() > 0.01 else "idle"
 	return "stepping" if left.length() > 0.06 else "idle"
+
+
+## Leans him on the wall or the tree beside him, if he has stood long enough; off it as soon as it is to be dug or felled.
+func _lean_on() -> void:
+	var cell: Vector3i = sim.dwarf_cell(index)
+	if _against == Vector3i.ZERO and _still > LEAN_AFTER and not world.low_walls():
+		var least := _most_off()
+		for way: Vector3i in [Vector3i.RIGHT, Vector3i.LEFT, Vector3i.BACK, Vector3i.FORWARD]:
+			var off := _off(way)
+			if off < least and world.backrest(cell, way) >= 0.0:
+				least = off
+				_against = way
+	var gone := _against == Vector3i.ZERO or world.low_walls()  # low, the walls would not reach his back
+	var far: float = -1.0 if gone else world.backrest(cell, _against)
+	if far < 0.0:
+		_against = Vector3i.ZERO
+		_step_to = Vector3.ZERO
+		return
+	var home := position - _step
+	var middle := Vector3(cell.x + 0.5, home.y, cell.z + 0.5)
+	_step_to = middle + Vector3(_against) * (far - LEAN_BACK * _rig.scale.x) - home
+
+
+## How far what he faces is from straight ahead of him with his back to `way`, and at most to lean there (radians).
+func _off(way: Vector3i) -> float:
+	var ahead: Vector3 = sim.dwarf_facing(index)
+	return absf(angle_difference(atan2(ahead.x, ahead.z), atan2(-way.x, -way.z)))
+
+
+func _most_off() -> float:
+	return deg_to_rad(LEAN_SIDE) if sim.dwarf_chat_partner(index) >= 0 else TAU
 
 
 func _cell_of(at: Vector3) -> Vector3i:

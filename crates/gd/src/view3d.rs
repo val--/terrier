@@ -37,6 +37,7 @@ use terrier_sim::sim::world_after;
 use terrier_sim::world::CHUNK_SIZE;
 use terrier_sim::{BlockKind, ChunkPos, Dir, Known, OrderKind, Pos, Sim, World, in_sight};
 
+use crate::backrest::backrest;
 use crate::bridge::TerrierSim;
 use crate::cut_style;
 use crate::grass;
@@ -1167,6 +1168,16 @@ impl TerrierView {
             let floor = self.drawn_height(cell.y as f32);
             Vector3::new(cell.x as f32 + x, floor + high, cell.z as f32 + z)
         })
+    }
+
+    /// How far from the middle of `cell` a dwarf standing there finds something to lean his back on towards `way` (a
+    /// horizontal unit vector), a wall or a tree, as drawn; -1 for nothing (`backrest`).
+    #[func]
+    fn backrest(&self, cell: Vector3i, way: Vector3i) -> f32 {
+        let bridge = self.sim.bind();
+        (Dir::ALL.into_iter().find(|d| d.delta() == (way.x, way.z)))
+            .and_then(|d| backrest(bridge.sim(), Pos::new(cell.x, cell.y, cell.z), d))
+            .unwrap_or(-1.0)
     }
 
     /// Whether the tufts of grass and what else is wild (`grass.rs`, `wild.rs`) show, for the shots.
