@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use super::stops::ROOM_MOVES;
 use super::{Dwarf, DwarfId, Errand, Event, Sim, TickReport};
-use crate::path::{MoveKind, move_between, moves};
+use crate::path::{MoveKind, move_between, moves, over_hole};
 use crate::world::{Dir, Pos, World};
 use crate::worldgen::Rng;
 
@@ -113,6 +113,14 @@ pub(super) enum Doing {
 }
 
 impl Doing {
+    /// The walk he is on, if any.
+    pub(super) fn path(&self) -> Option<&VecDeque<Pos>> {
+        match self {
+            Doing::Wander { path, .. } | Doing::Join { path, .. } => Some(path),
+            Doing::Chat { .. } | Doing::Rest { .. } => None,
+        }
+    }
+
     pub(super) fn pastime(&self) -> Pastime {
         match *self {
             Doing::Wander { .. } => Pastime::Wander,
@@ -539,7 +547,11 @@ impl Nearby {
                         cells.push(q);
                         depth.push(depth[next] + 1);
                     }
-                    links.push((next as u16, *slot, cost(q, kind)));
+                    links.push((
+                        next as u16,
+                        *slot,
+                        cost(q, kind) + over_hole(world, cells[next], q),
+                    ));
                 }
             }
             next += 1;

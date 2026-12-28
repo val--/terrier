@@ -85,6 +85,10 @@ const RING_OFF := 0.3
 ## smoothing (that offset is already continuous along a climb); it takes up a climb started from
 ## a ladder cell he walked into from the side.
 const LADDER_EASE := 10.0
+## By the ladder's side (TerrierSim.dwarf_move's `mouth`), he stands this far from the middle of its hole at its edge,
+## where he turned his back to it; from there he is on the ladder after MOUTH_IN of a level down (metres, levels).
+const MOUTH_EDGE := 0.64
+const MOUTH_IN := 0.45
 ## How fast foot placement fades out into a climb and back in after it, per second.
 const FEET_FADE := 8.0
 ## How fast the drawn offset aside follows the sim's (TerrierSim.dwarf_offsets), per second: the
@@ -647,6 +651,9 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		var along: Vector3 = _move.to - _move.from
 		along.y = 0.0
 		position = _move.from + along * r.x + Vector3.UP * r.y + _side
+	elif _move.get("mouth", Vector3.ZERO) != Vector3.ZERO:
+		_ladder = hold * LADDER_REACH
+		position = _at_mouth(_move.mouth, hold.length()) + _side
 	else:
 		position = sim.dwarf_position(index) + _side + _ladder + _step
 	# On a low level's slope, as low as it; on a ladder, which stands whole, where he is.
@@ -657,8 +664,10 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	var activity: String = kind if climbing else sim.dwarf_activity(index)
 	if activity == "walking" and kind in RAMPS:
 		activity = kind
-	elif activity == "walking" and kind in LADDERS and hold.length() >= 0.5:
+	elif activity == "walking" and kind in LADDERS and (hold.length() >= 0.5 or _move.mouth != Vector3.ZERO):
 		activity = "ladder"
+	elif activity == "walking" and _move.get("mouth", Vector3.ZERO) != Vector3.ZERO:
+		activity = "edging"
 	elif activity == "walking" and _move.hurry:
 		activity = "hurrying"
 	activity = _rest(activity, delta)
@@ -685,7 +694,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_feet.body_y = global_position.y
 		var on := 0.0 if climbing or kind in LADDERS or _down > 0.0 else 1.0
 		_feet.holds = activity in STRIDES
-		_feet.steps = _feet.holds or activity in ["idle", "stepping", "digging"]
+		_feet.steps = _feet.holds or activity in ["idle", "stepping", "edging", "digging"]
 		var up := _stone.is_finite() and activity == "idle"
 		_feet.perch = _stone if up else Vector3.INF
 		var turned := _against != Vector3i.ZERO and absf(angle_difference(body.global_rotation.y, atan2(-_against.x, -_against.z))) < LEAN_TURNED
@@ -693,6 +702,23 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_gestures.on_leg = 0.0 if not up else 1.0 if _feet.perch_leg == 0 else -1.0
 		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * delta)
 	_place_marker(climbing)
+
+
+## Where he is between the floor by a ladder's top, `way` from it, and its top level: he walks back to the edge of its
+## hole, then goes down and in at once, `held` on the ladder; and back.
+func _at_mouth(way: Vector3, held: float) -> Vector3:
+	var from: Vector3 = _move.from
+	var to: Vector3 = _move.to
+	var t: float = _move.progress
+	if not _move.kind in LADDERS:
+		var hole := to if (from - to).dot(way) > 0.0 else from
+		return hole + way * (lerpf(1.0, MOUTH_EDGE, t) if hole == to else lerpf(MOUTH_EDGE, 1.0, t))
+	var down := t if to.y < from.y else 1.0 - t
+	var top := from if to.y < from.y else to
+	var out := lerpf(MOUTH_EDGE, held * LADDER_REACH, smoothstep(0.0, 0.8 * MOUTH_IN, down))
+	# Over the edge first, then down: his boots would go through it.
+	var sunk := down if down > MOUTH_IN else down * down / MOUTH_IN
+	return top + way * out + Vector3.DOWN * sunk * absf(to.y - from.y)
 
 
 ## Sits him down, lays him down or gets him up for his need, and plays what he does: `activity`, or, standing
@@ -1099,6 +1125,9 @@ func set_activity(activity: String) -> void:
 			# In place like walk: the planted foot moves back one block per move.
 			var gait := "run" if activity == "hurrying" else activity
 			_player.play(gait, DIG_BLEND_OUT if was_digging else BLEND, 1.0 / (_move.seconds * _gait_speed[gait]))
+		"edging":  # back to a ladder's hole, or away from its edge
+			var back: bool = (_move.to - _move.from).dot(_move.mouth) < 0.0
+			_player.play("walk", BLEND, (-1.0 if back else 1.0) * (1.0 - MOUTH_EDGE) / _move.seconds / _walk_speed)
 		"stepping":  # to a stone (`_use_stone`), backwards if it is too near
 			var way := 1.0 if (_step_to - _step).dot(global_basis.z) >= 0.0 else -1.0
 			_player.play("walk", BLEND, way * STONE_PACE / _walk_speed)

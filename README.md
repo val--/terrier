@@ -1449,6 +1449,10 @@ off its foot he stays against it. While at least half on it he plays `ladder` (b
 free but put where his height says, so his feet are on the rungs and going down plays it
 backwards; stepping on and off, the walk clip, blended. The ground ring lies on the slope; on a
 ladder it is gone a third of the way on.
+He goes down it from the side of its wall, so he never walks over the hole: the path search adds `HOLE_PENALTY` (eight flat
+steps) to any other way into or out of the open cell over its top (`path::ladder_mouth`, `over_hole`), and he walks round;
+over it only where there is no way round, as in a corridor one cell wide. There he turns his back to the hole, steps back to its edge
+(`MOUTH_EDGE`, activity `edging`) and goes down facing the rungs; up, the same the other way (`dwarf_move`'s `mouth`, `_at_mouth`).
 
 On his way, a foot that is down stays where it came down (`foot_placement.gd` `holds`, let go as soon as the clip brings it forward; up to 0.2 m from
 the clip's place, then it steps there): as he set off, turned a corner or changed gait his feet skated at up to his own speed.

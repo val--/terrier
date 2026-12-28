@@ -3,7 +3,7 @@
 //! (`Sim::ladder_at`); its wall, fixed when ordered; their orders, walks, hauls, trap rule,
 //! refusals and saves.
 
-use terrier_sim::path::{find_path, move_between};
+use terrier_sim::path::{find_path, ladder_mouth, move_between};
 use terrier_sim::*;
 
 /// 16 x 12 x 16, rock up to `top`, so dwarves stand at `top + 1`.
@@ -130,11 +130,14 @@ fn a_ladder_down_is_carved_from_the_top_one_level_at_a_time() {
     assert_eq!(sim.ladder_at(FOOT), Some(column), "still one ladder, built");
     let w = sim.world();
     let (beside, foot) = (Pos::new(4, 11, 5), levels[3]);
-    let down = [MoveKind::Walk]
+    // Round the hole, to the side of the ladder's wall and back.
+    let down = [MoveKind::Walk; 5]
         .into_iter()
         .chain([MoveKind::LadderDown; 4]);
     assert_eq!(walk(w, beside, foot), down.collect::<Vec<_>>());
-    let up = [MoveKind::LadderUp; 4].into_iter().chain([MoveKind::Walk]);
+    let up = [MoveKind::LadderUp; 4]
+        .into_iter()
+        .chain([MoveKind::Walk; 5]);
     assert_eq!(walk(w, foot, beside), up.collect::<Vec<_>>());
 }
 
@@ -168,7 +171,7 @@ fn a_ladder_up_climbs_from_deep_rock_to_the_surface() {
     let out = Pos::new(4, 9, 5);
     let mut expected = vec![MoveKind::Walk];
     expected.extend([MoveKind::LadderUp; 8]);
-    expected.push(MoveKind::Walk);
+    expected.extend([MoveKind::Walk; 5]); // off by the wall's side, round the hole
     assert_eq!(walk(sim.world(), shut, out), expected);
 }
 
@@ -702,4 +705,34 @@ fn a_format_10_save_gives_its_ladders_a_wall() {
     let again = old.save_json();
     assert!(again.contains(r#""format":13,"#));
     assert_eq!(Sim::load_json(&again).unwrap().save_json(), again);
+}
+
+/// He goes onto the ladder and off it by the side of its wall, round the hole, so he faces the rungs; over the hole
+/// only when there is no way round.
+#[test]
+fn a_dwarf_walks_round_a_ladder_s_hole_to_the_side_of_its_wall() {
+    let mut w = built_ladder_world();
+    let mouth = Pos::new(6, 11, 5);
+    assert_eq!(ladder_mouth(&w, TOP), Some(mouth));
+    for from in [(4, 5), (5, 4), (5, 6), (6, 5)].map(|(x, z)| Pos::new(x, 11, z)) {
+        let down = find_path(&w, from, &[FOOT]).unwrap();
+        let at = down.iter().position(|&p| p == TOP).unwrap();
+        let before = if at == 0 { from } else { down[at - 1] };
+        assert_eq!(before, mouth, "from {from:?}");
+        assert_eq!(find_path(&w, FOOT, &[from]).unwrap()[4], mouth);
+    }
+    // Past the hole, round it.
+    let past = find_path(&w, Pos::new(5, 11, 3), &[Pos::new(5, 11, 7)]).unwrap();
+    assert!(!past.contains(&TOP));
+    // In a corridor as wide as the hole, over it; the wall's side shut, by another.
+    for x in 0..16 {
+        for z in [4, 6] {
+            w.set(Pos::new(x, 11, z), BlockKind::Rock);
+        }
+    }
+    let past = find_path(&w, Pos::new(3, 11, 5), &[Pos::new(8, 11, 5)]).unwrap();
+    assert!(past.contains(&TOP));
+    w.set(mouth, BlockKind::Rock);
+    assert_eq!(ladder_mouth(&w, TOP), None);
+    assert!(find_path(&w, Pos::new(3, 11, 5), &[FOOT]).is_some());
 }

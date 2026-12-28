@@ -45,6 +45,11 @@ pub const CLIMB_PENALTY: u32 = 16 * STEP_TICKS;
 /// there is none (`Sim::through_food`).
 pub const FOOD_PENALTY: u32 = 6 * STEP_TICKS;
 
+/// What going into or out of the open cell over a ladder's top costs on top of the move, but by the side of the ladder's
+/// wall (`over_hole`): eight flat steps. A dwarf walks round the hole to that side, where he turns his back to it and
+/// steps down facing the rungs, and crosses it or steps down from another side when there is no way round.
+pub const HOLE_PENALTY: u32 = 8 * STEP_TICKS;
+
 /// How fast a dwarf takes a step, chosen as it starts (`Sim` decides it from why he walks and
 /// how he is). Only a flat step depends on it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +204,32 @@ pub fn moves(world: &World, p: Pos) -> impl Iterator<Item = (Pos, MoveKind)> + '
     let down = (world.is_ladder(p.down()) && world.is_standable(p.down()))
         .then_some((p.down(), MoveKind::LadderDown));
     horizontal.chain(up).chain(down)
+}
+
+/// The cell from which one steps down the ladder whose top is right under the open cell `p`, facing the rungs: on
+/// the side of the ladder's wall; `None` when `p` is no such cell, or nobody can stand there.
+pub fn ladder_mouth(world: &World, p: Pos) -> Option<Pos> {
+    if world.is_ladder(p) {
+        return None;
+    }
+    let side = world.ladder_wall(p.down())?.step(p, 0);
+    (world.is_standable(p) && world.is_standable(side)).then_some(side)
+}
+
+/// `HOLE_PENALTY` for a move from `p` to `q` that crosses the edge of a ladder's hole elsewhere than by its mouth
+/// (`ladder_mouth`), else 0.
+pub(crate) fn over_hole(world: &World, p: Pos, q: Pos) -> u32 {
+    let astray = |hole: Pos, other: Pos| {
+        !world.is_ladder(hole)
+            && world.is_ladder(hole.down())
+            && other != hole.down()
+            && ladder_mouth(world, hole) != Some(other)
+    };
+    if astray(p, q) || astray(q, p) {
+        HOLE_PENALTY
+    } else {
+        0
+    }
 }
 
 /// The kind of the move from `p` to `q`, if it is one of `moves(world, p)`.
@@ -367,7 +398,7 @@ impl PathSearch {
             }
             for (n, kind) in moves(world, p) {
                 let ni = index(n);
-                let mut ng = g + cost(kind);
+                let mut ng = g + cost(kind) + over_hole(world, p, n);
                 if ng >= cost_to(self, ni) {
                     continue;
                 }

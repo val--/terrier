@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use godot::prelude::*;
-use terrier_sim::path::standing_position;
+use terrier_sim::path::{ladder_mouth, standing_position};
 use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
@@ -776,7 +776,8 @@ impl TerrierSim {
     /// `to` are the feet positions standing in the two cells; `normal` is the ground's under the
     /// shown position (up, or a ramp's slope); `ladder`, on a ladder ("ladder_up",
     /// "ladder_down", or standing in a ladder block's cell), the way to the wall its ladder stands
-    /// against, as long as how far on the ladder he is (`ladder_hold`), else zero.
+    /// against, as long as how far on the ladder he is (`ladder_hold`), else zero; `mouth`, on his way
+    /// between the floor by a ladder's top and its top level, the way from the ladder to that floor, else zero.
     #[func]
     fn dwarf_move(&self, index: i64) -> VarDictionary {
         let world = self.sim.world();
@@ -799,6 +800,7 @@ impl TerrierSim {
                     "ladder",
                     ladder_hold(world, cell, cell.y as f32).to_variant(),
                 ),
+                ("mouth", Vector3::ZERO.to_variant()),
             ]);
         };
         let under = if progress < 0.5 { m.from } else { m.to };
@@ -829,6 +831,12 @@ impl TerrierSim {
                     ground_normal(world, under)
                 }
                 .to_variant(),
+            ),
+            (
+                "mouth",
+                mouth(world, d)
+                    .map_or(Vector3::ZERO, |d| dir_vector(d).to_vector3())
+                    .to_variant(),
             ),
             (
                 "ladder",
@@ -1563,6 +1571,10 @@ impl TerrierSim {
             let v3 = |p: [f32; 3]| Vector3::new(p[0], p[1], p[2]);
             let look = match (d.job_target(), d.movement(), d.chat_pose()) {
                 (Some(t), _, _) if d.activity() == Activity::Digging => floor_centre(t) - v3(cur),
+                // Stepping back over a ladder's hole to go down it: at it.
+                (_, Some(m), _) if m.kind == MoveKind::Walk && mouth(world, d).is_some() => {
+                    mouth(world, d).map_or(Vector3::ZERO, |d| dir_vector(d).to_vector3())
+                }
                 // On a ladder: at it.
                 (_, Some(m), _) if m.kind.is_ladder() => (ladder_move(&m))
                     .and_then(|column| world.ladder_wall(column))
@@ -1652,6 +1664,29 @@ fn ladder_hold(world: &World, column: Pos, feet: f32) -> Vector3 {
     };
     let on = ease(feet - low as f32) * ease((high + 1) as f32 - feet);
     dir_vector(wall).to_vector3() * on
+}
+
+/// The way from a ladder to the floor by its top, facing its rungs (`path::ladder_mouth`), while `d` goes from that floor over the
+/// hole to climb down, down or up the ladder's top level, or from there to that floor; else `None`.
+fn mouth(world: &World, d: &Dwarf) -> Option<Dir> {
+    let m = d.movement()?;
+    let (hole, by_it) = match m.kind {
+        MoveKind::Walk if world.is_ladder(m.to.down()) => {
+            (m.to, d.next_cell() == Some(m.to.down()))
+        }
+        MoveKind::Walk => (m.from, true),
+        MoveKind::LadderDown => (m.from, true),
+        MoveKind::LadderUp => (m.to, true),
+        _ => return None,
+    };
+    let floor = ladder_mouth(world, hole)?;
+    let by_it = by_it
+        && match m.kind {
+            MoveKind::Walk => m.from == floor || m.to == floor,
+            MoveKind::LadderUp => d.next_cell() == Some(floor),
+            _ => true,
+        };
+    by_it.then(|| world.ladder_wall(hole.down())).flatten()
 }
 
 /// The dwarf's feet `alpha` of a tick after the sim's latest tick: along the move under way, or

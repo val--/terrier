@@ -354,6 +354,20 @@ impl Dwarf {
         self.haul_job().filter(|h| h.carrying).map(|h| h.kind)
     }
 
+    /// The cell he goes to after the move under way, if he walks on.
+    pub fn next_cell(&self) -> Option<Pos> {
+        let path = match (&self.job, &self.doing) {
+            (Some(Job::Dig(job)), _) => match &job.stage {
+                DigStage::Walking { path } => Some(path),
+                DigStage::Digging { .. } => None,
+            },
+            (Some(Job::Haul(job)), _) => Some(job.path()),
+            (Some(Job::Need(job)), _) => Some(job.path()),
+            (None, doing) => doing.as_ref().and_then(Doing::path),
+        };
+        path?.front().copied()
+    }
+
     /// The move under way, if any.
     pub fn movement(&self) -> Option<Movement> {
         self.step.as_ref().map(|s| Movement {
