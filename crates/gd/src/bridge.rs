@@ -18,9 +18,9 @@ use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
     HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind, Pace, Pastime, Pos,
-    SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError, TICKS_PER_SECOND, TickReport, Why,
-    World, in_sight, is_floor, is_wall, ladder_steps, ladder_stop_reason, tree_height,
-    tree_variant,
+    ROOM_HEIGHTS, RoomError, RoomPlan, SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError,
+    TICKS_PER_SECOND, TickReport, Why, World, in_sight, is_floor, is_wall, ladder_steps,
+    ladder_stop_reason, tree_height, tree_variant,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -256,6 +256,7 @@ impl TerrierSim {
             (Tool::Ladder, _) => {
                 return GString::from("click to place it, PgDn / PgUp to set its depth");
             }
+            (Tool::Room, _) => return GString::from("drag over its floor"),
             (Tool::Cancel, _) => return GString::from("click or drag over orders to cancel them"),
             (_, None) => return GString::from("no direction for the ramp"),
         };
@@ -431,6 +432,79 @@ impl TerrierSim {
         dict(&[("ok", ok.to_variant()), ("text", text.to_variant())])
     }
 
+    /// The least and the most levels a room has (`ROOM_HEIGHTS`).
+    #[func]
+    fn room_heights() -> Vector2i {
+        Vector2i::new(ROOM_HEIGHTS.0, ROOM_HEIGHTS.1)
+    }
+
+    /// The room tool: a room of `height` levels whose floor is the rectangle from `from` to `to`, on
+    /// `from`'s level (`Sim::check_room`), ordering nothing. `{ok, low, high, ladder, over, text}`: its
+    /// lowest and highest corner blocks, the blocks of its ladder, how many levels of ground are left over
+    /// it, and the HUD's line, "Room: 5 × 4, 3 high, 5 levels over it, a ladder in its east wall", or why not.
+    #[func]
+    fn check_room(&mut self, from: Vector3i, to: Vector3i, height: i32) -> VarDictionary {
+        let (low, high) = room_corners(from, to, height);
+        let plan = (self.sim).check_room_with(low, high, self.dig_check.reaches(&self.sim));
+        room_answer(self.sim.world(), low, high, &plan)
+    }
+
+    /// Orders that room, whole (`Sim::order_room`): the same answer, `text` saying so.
+    #[func]
+    fn order_room(&mut self, from: Vector3i, to: Vector3i, height: i32) -> VarDictionary {
+        let (low, high) = room_corners(from, to, height);
+        let plan = self.sim.order_room(low, high);
+        let mut answer = room_answer(self.sim.world(), low, high, &plan);
+        if let Ok(plan) = &plan {
+            self.dig_check.invalidate();
+            let text = format!(
+                "Room ordered: {} × {}, {height} high, {} blocks to dig",
+                high.x - low.x + 1,
+                high.z - low.z + 1,
+                plan.steps.len()
+            );
+            answer.set("text", text);
+        }
+        answer
+    }
+
+    /// The ground cut upright, as the colony knows it: `size.x` columns from `from` on, along x or z,
+    /// by `size.y` levels up from its own, level by level. Per cell: 0 open sky, 1 open under a roof, 2
+    /// outside the world, 3 to 5 a block of grass, dirt or rock, 6 to 8 a ramp in them, 9 a ladder; 16
+    /// more with an order on it.
+    #[func]
+    fn section(&self, from: Vector3i, along_x: bool, size: Vector2i) -> PackedByteArray {
+        let world = self.sim.world();
+        let ordered: BTreeSet<Pos> = self.sim.designated_blocks().collect();
+        let cell = |p: Pos| -> u8 {
+            if !world.in_bounds(p) {
+                return 2;
+            }
+            let kind = match world.get(p) {
+                BlockKind::Air if world.is_roofed(p) => return 1,
+                BlockKind::Air => return 0,
+                BlockKind::Grass => 0,
+                BlockKind::Dirt => 1,
+                BlockKind::Rock => 2,
+            };
+            let shape = if world.is_ladder(p) {
+                9
+            } else if world.ramp(p).is_some() {
+                6 + kind
+            } else {
+                3 + kind
+            };
+            shape + if ordered.contains(&p) { 16 } else { 0 }
+        };
+        (0..size.y)
+            .flat_map(|up| (0..size.x).map(move |k| (up, k)))
+            .map(|(up, k)| {
+                let (dx, dz) = if along_x { (k, 0) } else { (0, k) };
+                cell(to_pos(from).offset(dx, up, dz))
+            })
+            .collect()
+    }
+
     /// Blocks with an order, queued or in progress.
     #[func]
     fn designated_blocks(&self) -> Array<Vector3i> {
@@ -576,12 +650,12 @@ impl TerrierSim {
         }
     }
 
-    /// Per tool, in the tool bar's order (`Tool::ALL`; key = index + 1): `{id, name, verb, group,
+    /// Per tool, in the tool bar's order (`Tool::ALL`): `{id, name, key, verb, group,
     /// ramp, drag}`; `id` names its icon and the shots pick it by it (`Tool::id`), the verb
     /// completes "Can't ...", `group` is its group on the bar (`Tool::group`), `ramp` is "down" or
     /// "up" for the ramp tools, empty for the others; `drag` is what a drag does (`Tool::drag`):
     /// "orders" (`order_area`), "stockpile" (`stockpile`), "ladder" (no drag: a click arms it,
-    /// `check_ladder`, `order_ladder`), "cancel" or "".
+    /// `check_ladder`, `order_ladder`), "room" (`check_room`, `order_room`), "cancel" or "".
     #[func]
     fn tool_info() -> Array<VarDictionary> {
         Tool::ALL
@@ -596,11 +670,13 @@ impl TerrierSim {
                     | Tool::Fell
                     | Tool::Ladder
                     | Tool::Smooth
+                    | Tool::Room
                     | Tool::Cancel => "",
                 };
                 dict(&[
                     ("id", t.id().to_variant()),
                     ("name", t.name().to_variant()),
+                    ("key", t.key().to_string().to_variant()),
                     ("verb", t.verb().to_variant()),
                     ("group", i64::from(t.group()).to_variant()),
                     ("ramp", ramp.to_variant()),
@@ -1415,6 +1491,9 @@ impl TerrierSim {
             let check = check(false).or_else(|e| check(true).map_err(|_| e));
             return (None, check.map(|()| false));
         }
+        if tool == Tool::Room {
+            return (None, Ok(false)); // its floor is dragged first: `check_room` answers for it
+        }
         let Some(kind) = tool.order(Dir::PlusX) else {
             let check = self.stockpile_check(block.up());
             return (None, check.map(|()| false).map_err(|e| e.to_string()));
@@ -1860,6 +1939,74 @@ fn fall_direction(world: &World, base: Pos, height: i32, away: [f32; 2]) -> Opti
 
 fn to_pos(v: Vector3i) -> Pos {
     Pos::new(v.x, v.y, v.z)
+}
+
+/// The lowest and highest corner blocks of a room of `height` levels, its floor the rectangle from
+/// `from` to `to` on `from`'s level.
+fn room_corners(from: Vector3i, to: Vector3i, height: i32) -> (Pos, Pos) {
+    (
+        Pos::new(from.x.min(to.x), from.y, from.z.min(to.z)),
+        Pos::new(from.x.max(to.x), from.y + height - 1, from.z.max(to.z)),
+    )
+}
+
+/// What the room tool says of the room from `low` to `high`, `plan` as the sim answers
+/// (`TerrierSim::check_room`).
+fn room_answer(
+    world: &World,
+    low: Pos,
+    high: Pos,
+    plan: &Result<RoomPlan, RoomError>,
+) -> VarDictionary {
+    let over = levels_over(world, low, high);
+    let ladder: Array<Vector3i> = (plan.iter().filter_map(|p| p.ladder))
+        .flat_map(|foot| (low.y..=high.y).map(move |y| Vector3i::new(foot.x, y, foot.z)))
+        .collect();
+    dict(&[
+        ("ok", plan.is_ok().to_variant()),
+        ("low", to_v3i(low).to_variant()),
+        ("high", to_v3i(high).to_variant()),
+        ("ladder", ladder.to_variant()),
+        ("over", over.to_variant()),
+        ("text", room_text(low, high, over, plan).to_variant()),
+    ])
+}
+
+/// The fewest whole levels of ground over the blocks of a room's top level, up to open air.
+fn levels_over(world: &World, low: Pos, high: Pos) -> i32 {
+    (low.z..=high.z)
+        .flat_map(|z| (low.x..=high.x).map(move |x| Pos::new(x, high.y + 1, z)))
+        .map(|p| {
+            (0..)
+                .take_while(|&k| world.is_full(p.offset(0, k, 0)))
+                .count() as i32
+        })
+        .min()
+        .unwrap_or(0)
+}
+
+/// The room tool's readout (`TerrierSim::check_room`).
+fn room_text(low: Pos, high: Pos, over: i32, plan: &Result<RoomPlan, RoomError>) -> String {
+    let size = format!(
+        "Room: {} × {}, {} high",
+        high.x - low.x + 1,
+        high.z - low.z + 1,
+        high.y - low.y + 1
+    );
+    let plan = match plan {
+        Ok(plan) => plan,
+        Err(why) => return format!("{size}: {why}"),
+    };
+    let ladder = plan.ladder.map_or("", |foot| match () {
+        () if foot.x > high.x => ", a ladder in its east wall",
+        () if foot.x < low.x => ", a ladder in its west wall",
+        () if foot.z > high.z => ", a ladder in its south wall",
+        () => ", a ladder in its north wall",
+    });
+    format!(
+        "{size}, {over} level{} over it{ladder}",
+        if over == 1 { "" } else { "s" }
+    )
 }
 
 /// The ladder tool's readout, armed at level `armed` with the map at `shown` (`steps`, `tried`

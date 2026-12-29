@@ -17,6 +17,7 @@ mod mesher;
 mod palette;
 mod save_file;
 mod slice;
+mod tall;
 mod tiles;
 mod tool;
 mod view2d;

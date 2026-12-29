@@ -179,17 +179,17 @@ func pick_tool(id: String) -> bool:
 	var in_2d: bool = main.view_2d
 	var whole: bool = not main._tools_on()
 	var rig_at: Vector3 = main.rig.position
-	key(KEY_1 + index)
+	key(main.tool_key(main._tools[index]))
 	for i in 10:  # the key is handled within a frame or two
 		if main.sim.tool() == index and main._tools_on():
 			break
 		await node.get_tree().process_frame
 	if main.sim.tool() != index:
-		return fail("key %d did not pick %s (tool %d)" % [index + 1, id, main.sim.tool()])
+		return fail("key %s did not pick %s (tool %d)" % [main._tools[index].key, id, main.sim.tool()])
 	if main.view_2d != in_2d or not main._tools_on():
-		return fail("key %d changed the view, or left the whole world uncut" % [index + 1])
+		return fail("key %s changed the view, or left the whole world uncut" % [main._tools[index].key])
 	if not main.tools.is_lit(index):
-		return fail("the tool bar does not light %s (key %d)" % [id, index + 1])
+		return fail("the tool bar does not light %s (key %s)" % [id, main._tools[index].key])
 	if whole:
 		main.set_level_cut(false)
 		main.rig._glide_y = NAN

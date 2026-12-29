@@ -17,11 +17,14 @@ const ZOOM_MAX := 4.0
 const ZOOM_STEP := 1.15
 const BORDER := Color(0.85, 0.82, 0.74, 0.9)
 const OUTLINE := Color(1.0, 0.92, 0.6, 0.85)
+const SECTION := Color(1.0, 0.89, 0.47, 0.6)
 ## The arrow's length in pixels.
 const ARROW := 9.0
 
 var view: SubViewport
 var map_camera: Camera2D
+## The line of the section shown (section_view.gd), x and z in cells; empty: none.
+var section_line := PackedVector2Array()
 var _slice: TerrierSlice
 var _camera: Camera3D
 var _rig: Node3D
@@ -99,6 +102,8 @@ func seen() -> PackedVector2Array:
 
 
 func _draw_marks() -> void:
+	if section_line.size() == 2:
+		_marks.draw_line(on_map(section_line[0]), on_map(section_line[1]), SECTION, 1.0)
 	var corners := PackedVector2Array()
 	for corner in seen():
 		corners.append(on_map(corner))

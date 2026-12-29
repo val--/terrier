@@ -9,6 +9,7 @@ mod haul;
 mod items;
 mod needs;
 mod pace;
+mod rooms;
 mod save;
 mod stops;
 mod tasks;
@@ -38,6 +39,7 @@ pub use needs::{
     SLOW_SWING_TICKS, START_FOOD_DAYS,
 };
 use pace::Errand;
+pub use rooms::{ROOM_HEIGHTS, RoomError, RoomPlan, RoomTurn};
 pub use save::{LoadError, SAVE_FORMAT};
 use stops::{Room, Stops};
 pub use tasks::{
@@ -1046,7 +1048,11 @@ impl Sim {
                     };
                 // Felling changes no block: it only adds ground, and traps nobody. Nor does smoothing.
                 if last && !felling && !smoothing && self.change_traps(block, to) {
-                    self.fail_task(job.order, DigError::WouldTrap, report);
+                    if self.tried_again(job.order, DigError::WouldTrap) {
+                        self.release(i, &job, report);
+                    } else {
+                        self.fail_task(job.order, DigError::WouldTrap, report);
+                    }
                     return None;
                 }
                 let dwarf = self.dwarves[i].id;
@@ -1124,12 +1130,8 @@ impl Sim {
     ) -> Option<Vec<Pos>> {
         let reason = match self.plan_alone(i, job.target, job.kind) {
             Ok(path) => return Some(path),
-            Err(DigError::Unreachable) => {
-                self.keep_progress(job);
-                report.events.push(Event::TaskReleased {
-                    order: job.order,
-                    dwarf: self.dwarves[i].id,
-                });
+            Err(e) if e == DigError::Unreachable || self.tried_again(job.order, e) => {
+                self.release(i, job, report);
                 return None;
             }
             Err(DigError::NoSupport) if hidden_below => DigError::CavernBelow,
@@ -1137,6 +1139,15 @@ impl Sim {
         };
         self.fail_task(job.order, reason, report);
         None
+    }
+
+    /// Dwarf `i` gives `job` up: his task stays in the list, for whoever can do it.
+    fn release(&mut self, i: usize, job: &DigJob, report: &mut TickReport) {
+        self.keep_progress(job);
+        report.events.push(Event::TaskReleased {
+            order: job.order,
+            dwarf: self.dwarves[i].id,
+        });
     }
 
     /// A dwarf leaves `job`, his task, undone: the hits he landed on its block stay with the task

@@ -45,6 +45,7 @@ use crate::grass;
 use crate::mesher::{self, CUT_HEIGHT, TreeClip};
 use crate::palette::{block_color, linear, wall_color};
 use crate::slice;
+use crate::tall;
 use crate::tiles::TileStamps;
 use crate::walls::Cut;
 use crate::wild::{self, Wild};
@@ -316,7 +317,7 @@ float lamplight(vec3 at, vec3 face_way, vec3 normal) {
 		if (shine > 0.004) {
 			if (torch) {  // its flame dances, and the shadows with it (`beams`)
 				vec3 flame_at = vec3(lamps[i].x + beams[i].x, level + SHADOW_FROM, lamps[i].z + beams[i].y);
-				shine *= mix(1.0, past_figures(at, flame_at), SHADOW);
+				shine *= mix(1.0, past_figures(at, flame_at), SHADE);
 			}
 			sum += shine;
 		}
@@ -331,12 +332,15 @@ varying float floor_top;
 varying float whole;
 varying float shown;
 varying float tall;
+varying float upper;
 
 void vertex() {
 	// The uneven floor over a block of the shown level (`mesher::SHELTERED_ALPHA`) lies under its cap, a hair in
 	// places: it showed through as white scratches.
 	bool capped = COLOR.a > 0.85 && COLOR.a < 0.95 && UV.x > level - 0.5;
-	if (UV.x > level + 0.5 || capped) {
+	// Of what is over the level, the shader drops all but the tall rooms' walls (`raised`); it casts no shadow.
+	upper = UV.x > level + 0.5 ? 1.0 : 0.0;
+	if (UV.x > level + 0.5 && (UV.x > tallest - 0.5 || IN_SHADOW_PASS) || capped) {
 		VERTEX = vec3(0.0);
 	}
 	bool tuft = UV.y > 2.5;
@@ -347,13 +351,16 @@ void vertex() {
 			VERTEX = blown(VERTEX, UV.y, UV.x + 1.0);
 		}
 	}
-	if (flame(UV.y) && UV.x < level + 0.5) {
-		VERTEX = drawn(level + 1.0) > level + 0.9 && turned_away(VERTEX.xz, INV_VIEW_MATRIX[2].xyz) ? vec3(0.0) : flicker(VERTEX, UV.x);
+	if (flame(UV.y) && UV.x < max(level + 0.5, tallest - 0.5)) {
+		VERTEX = (upper > 0.5 || drawn(level + 1.0) > level + 0.9) && turned_away(VERTEX.xz, INV_VIEW_MATRIX[2].xyz) ? vec3(0.0) : flicker(VERTEX, UV.x);
 	}
 	tall = VERTEX.y;
 	face = NORMAL;
 	if (abs(UV.x - level) < 0.5 && (UV.y < 1.5 || (UV.y > 2.1 && UV.y < 2.5))) {  // a ladder stands whole
 		VERTEX.y = drawn(VERTEX.y);
+	}
+	if (upper > 0.5) {
+		VERTEX.y -= 1.0 - share;
 	}
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	floor_top = (UV.x < level - 0.5 && NORMAL.y > 0.9 && !tuft) ? 1.0 : 0.0;
@@ -365,11 +372,54 @@ void vertex() {
 	}
 }
 
+// The dressed stone's contour and the raw rock's, on the top edge of a raised wall.
+const vec3 EDGE = vec3(0.85, 0.91, 1.0);
+const vec3 RAW_EDGE = vec3(0.30, 0.28, 0.27);
+
+// Over the shown level, only the walls of its tall rooms show (`tall.rs`), up to their ceiling: how high the room before
+// this one goes, 0 where nothing is to be drawn. Those that turn their back to the camera, on its side,
+// are culled. None hides anything: where the floor of another room, or the ground outdoors, lies behind on the level, or the
+// rock the player points at, or a ladder, the wall opens on it.
+float raised(vec3 at, vec3 way, float kind, vec3 toward) {
+	vec2 front = at.xz;
+	if (kind < 1.5) {  // no ladder nor torch, which stand in the room
+		if (abs(way.y) > 0.8) {
+			return 0.0;
+		}
+		front += 0.3 * (abs(way.x) > abs(way.z) ? vec2(sign(way.x), 0.0) : vec2(0.0, sign(way.z)));
+	}
+	float high = room(front).r * 255.0;
+	if (high < 1.5 || toward.y < 0.05) {
+		return 0.0;
+	}
+	vec2 away = -toward.xz / toward.y;
+	float over = at.y - level;
+	if (kind < 1.5) {
+		for (int i = 0; i < 5; i++) {
+			if (room(at.xz - 0.05 * way.xz + away * (over - share * 0.25 * float(i))).b > 0.5) {
+				return 0.0;
+			}
+		}
+		// A ladder in the wall shows from foot to top, and who climbs it.
+		for (float h = 0.0; h < over; h += 0.3) {
+			vec4 shaft = room(at.xz - 0.05 * way.xz + away * (over - h));
+			if (shaft.g > 0.5 && h < shaft.r * 255.0) {
+				return 0.0;
+			}
+		}
+		if (pointer.z > 0.5 && room(pointer.xy).b < 0.5 && distance(at.xz + away * (over - share), pointer.xy) < 1.8) {
+			return 0.0;
+		}
+	}
+	return high;
+}
+
 void fragment() {
 	// Half a pixel of leeway on a side (none on a flat top): along its cut edge the height is that
 	// of a pixel's centre just past it, and dropping those let the background through as light dots.
 	float leeway = 0.5 * fwidth(tall);
-	if (tall > cut_y + leeway && whole < 0.5) {
+	float high = upper > 0.5 ? raised(world_pos, face, UV.y, INV_VIEW_MATRIX[2].xyz) : 0.0;
+	if (upper > 0.5 ? tall > level + high : tall > cut_y + leeway && whole < 0.5) {
 		discard;
 	}
 	vec3 albedo = COLOR.rgb;
@@ -417,6 +467,9 @@ void fragment() {
 		lit = daylight(world_pos.xz + (abs(face.y) < 0.9 && UV.y < 0.5 ? face.xz * 0.02 : vec2(0.0))) * pow(0.82, depth);
 		dim = covered || lit < 0.98;
 	}
+	if (upper > 0.5 && UV.y < 1.5 && tall > level + high - 0.08) {
+		albedo = smoothed(UV.y) ? EDGE : RAW_EDGE;
+	}
 	if (dim && lamp_count > 0) {
 		EMISSION = albedo * lamp_color * lamplight(world_pos, normalize(face), normal);
 	}
@@ -460,6 +513,19 @@ const float CLOUD = 0.13;
 uniform vec3 pointer = vec3(0.0);
 uniform vec2 pointer_reach = vec2(1.0, 2.0);
 uniform float pointer_grid = 0.0;
+// The shown level's tall rooms (`tall.rs`), a texel a column: how high (0: none); green, a
+// ladder; blue, open at the level and known. The level
+// over the highest of them.
+uniform sampler2D rooms : filter_nearest, hint_default_black;
+uniform float tallest = 0.0;
+
+vec4 room(vec2 at) {
+	ivec2 cell = ivec2(floor(at));
+	if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, textureSize(rooms, 0)))) {
+		return vec4(0.0);
+	}
+	return texelFetch(rooms, cell, 0);
+}
 
 float speck(ivec2 p) {
 	uint h = uint(p.x) * 0x9e3779b1u + uint(p.y) * 0x85ebca77u;
@@ -840,6 +906,8 @@ varying float turf;
 void vertex() {
 	if (UV.y < 1.5) {  // not a ladder's (`mesher::MeshData::ramps`)
 		VERTEX.y = drawn(VERTEX.y);
+	} else if (room(VERTEX.xz).r * 255.0 > 1.5) {  // drawn whole with its room (`raised`)
+		VERTEX = vec3(0.0);
 	}
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	// A hill's top has alpha 0.75 (`cut_style::TURF_ALPHA`), the other caps 1, the rest 0.
@@ -948,6 +1016,9 @@ pub struct TerrierView {
     /// The day's light under ground, and the shown level's as a texture (`day`), as of `solid_of`.
     daylight: Daylight,
     day_map: Option<Gd<ImageTexture>>,
+    /// The shown level's tall rooms (`tall::heights`), as of `solid_of`, and as a texture (`rooms`).
+    tall: Vec<u8>,
+    tall_map: Option<Gd<ImageTexture>>,
     base: Base<Node3D>,
 }
 
@@ -971,7 +1042,7 @@ impl INode3D for TerrierView {
                 ("FIGURES", cut_style::FIGURES.to_string()),
                 ("POINTS", cut_style::FIGURE_POINTS.to_string()),
                 ("SHADOW_FROM", format!("{:?}", cut_style::SHADOW_FROM)),
-                ("SHADOW", format!("{:?}", cut_style::SHADOW)),
+                ("SHADE", format!("{:?}", cut_style::SHADOW)),
             ]
             .iter()
             .fold(code, |code, (name, value)| code.replace(name, value));
@@ -1095,6 +1166,8 @@ impl INode3D for TerrierView {
             roof_map: None,
             daylight: Daylight::default(),
             day_map: None,
+            tall: Vec::new(),
+            tall_map: None,
             base,
         }
     }
@@ -1129,6 +1202,7 @@ impl TerrierView {
         if self.level_mode {
             let level = bridge.view_level();
             self.update_daylight(bridge.sim().world(), bridge.grounds(), version, level);
+            self.update_tall(bridge.sim(), version, level);
             self.update_solid(bridge.sim().world(), version, level);
         }
         let carves: Carves = self.preview.into_iter().collect();
@@ -1422,6 +1496,20 @@ impl TerrierView {
             && over.y == bridge.view_level()
             && world.in_bounds(over)
             && world.get(over).is_solid()
+    }
+
+    /// Level mode: whether `at` is in a tall room whose floor is the shown level, which shows whole
+    /// (`tall::heights`): who climbs its ladder or stands high in it does too.
+    #[func]
+    fn is_in_tall_room(&self, at: Vector3) -> bool {
+        let width = self.tall_map.as_ref().map_or(0, |map| map.get_width());
+        let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
+        if !self.level_mode || x < 0 || z < 0 || x >= width {
+            return false;
+        }
+        let high = self.tall.get((z * width + x) as usize).copied();
+        let over = at.y - self.sim.bind().view_level() as f32;
+        over >= 0.0 && over < f32::from(high.unwrap_or(0)) - 0.05
     }
 
     /// Level mode: the world cut at the shared level (`TerrierSim.view_level`), or the whole
@@ -1912,6 +2000,42 @@ impl TerrierView {
         }
         self.cut_material
             .set_shader_parameter("day", &self.day_map.to_variant());
+    }
+
+    /// Brings `tall` up to date, and what the shaders are shown of it: before `update_solid`, as `update_daylight`.
+    fn update_tall(&mut self, sim: &Sim, version: u64, level: i32) {
+        if self.solid_of == Some((version, level)) {
+            return;
+        }
+        let (world, known) = (sim.world(), sim.known());
+        self.tall = tall::heights(world, known, level);
+        let size = world.size();
+        let bytes: Vec<u8> = (self.tall.iter().enumerate())
+            .flat_map(|(i, &high)| {
+                let p = Pos::new(i as i32 % size.x, level, i as i32 / size.x);
+                let open = world.in_bounds(p) && known.contains(p) && !world.is_full(p);
+                let on = |yes: bool| 255 * u8::from(yes);
+                [high, on(world.is_ladder(p)), on(open)]
+            })
+            .collect();
+        let bytes = PackedByteArray::from(bytes);
+        let Some(image) = Image::create_from_data(size.x, size.z, false, Format::RGB8, &bytes)
+        else {
+            return;
+        };
+        match &mut self.tall_map {
+            Some(map) if (map.get_width(), map.get_height()) == (size.x, size.z) => {
+                map.update(&image);
+            }
+            map => *map = ImageTexture::create_from_image(&image),
+        }
+        let highest = self.tall.iter().copied().max().unwrap_or(0).max(1);
+        let tallest = (level as f32 + f32::from(highest)).to_variant();
+        self.cut_material
+            .set_shader_parameter("rooms", &self.tall_map.to_variant());
+        self.cut_material.set_shader_parameter("tallest", &tallest);
+        self.cap_material
+            .set_shader_parameter("rooms", &self.tall_map.to_variant());
     }
 
     /// Brings `solid` up to date: the full blocks of `level` (a ramp or a ladder lets light by), and

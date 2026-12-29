@@ -174,7 +174,7 @@ func _level_down() -> void:
 
 ## Dig down's key (its place on the bar).
 func _other_tool() -> void:
-	kit.key(KEY_1 + main.tool_index("dig_down"))
+	kit.key(main.tool_key(main._tools[main.tool_index("dig_down")]))
 
 
 ## The pointer over `control`'s middle, and the left button released there.

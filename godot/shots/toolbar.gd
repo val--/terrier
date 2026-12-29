@@ -97,7 +97,7 @@ func _hover_tip(id: String) -> bool:
 	await _frames(3)
 	var tip: PanelContainer = main.tools.tip
 	var text: String = tip.get_child(0).text
-	var want: String = "%d  %s: %s" % [i + 1, main._tools[i].name, ToolBar.how(main._tools[i])]
+	var want: String = "%s  %s: %s" % [main._tools[i].key, main._tools[i].name, ToolBar.how(main._tools[i])]
 	print("toolbar tip over %s: visible=%s '%s' at %s" % [id, tip.visible, text, tip.get_global_rect()])
 	if not tip.visible or text != want or tip.get_global_rect().end.y > main.tools.get_global_rect().position.y:
 		return kit.fail("toolbar shots: over %s the tip says '%s' (visible %s), not '%s' above the bar" % [
@@ -122,7 +122,7 @@ func _in_3d() -> bool:
 		return false
 	await kit.park_mouse()
 	var ladder: int = main.tool_index("ladder")
-	kit.key(KEY_1 + ladder)
+	kit.key(main.tool_key(main._tools[ladder]))
 	await kit.seconds(0.3)
 	if not _active_in_3d(ladder, "Ladder's key") or not await layout.hud_shot("67g_bar_3d_key"):
 		return false
@@ -146,7 +146,7 @@ func _in_3d() -> bool:
 	var at: Vector2 = main.tools.cell(cancel).get_global_rect().get_center()
 	kit.hover(at)
 	await _frames(3)
-	var want: String = "%d %s" % [cancel + 1, main._tools[cancel].name]
+	var want: String = "%s %s" % [main._tools[cancel].key, main._tools[cancel].name]
 	if not line.text.begins_with(want) or main.tools.tip.visible:
 		return kit.fail("toolbar shots: over a greyed cell the line says '%s', not '%s…' (tip %s)" % [
 			line.text, want, main.tools.tip.visible])

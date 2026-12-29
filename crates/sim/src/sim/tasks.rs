@@ -7,7 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::trap::{changes, do_orders, joined_after, stays_joined, undo_orders, world_after};
-use super::{DigJob, DigStage, DwarfId, Event, Idle, Job, OrderId, Sim, TickReport};
+use super::{DigJob, DigStage, DwarfId, Event, Idle, Job, OrderId, RoomTurn, Sim, TickReport};
 use crate::path::{MoveKind, PathSearch, Reach, STEP_TICKS, move_between};
 use crate::world::{Block, Dir, HORIZONTAL, ObjectKind, Pos, World};
 
@@ -223,6 +223,9 @@ pub struct Task {
     /// Saved, left out when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<(Pos, u32)>,
+    /// The room it is part of, and its turn there (`rooms`). Saved, left out when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<RoomTurn>,
 }
 
 /// Why a dig order is refused (when given) or abandoned (when started).
@@ -495,10 +498,12 @@ impl Sim {
     }
 
     /// Those a task takes away or carves, which nobody should stand on: not the floors to smooth, or a
-    /// room whose whole floor is ordered would leave no spot to work it from.
+    /// room whose whole floor is ordered would leave no spot to work it from; nor a room's level whose
+    /// turn has not come (`later_turns`), which those over it are dug from.
     pub(super) fn leaving_blocks(&self) -> impl Iterator<Item = Pos> + '_ {
+        let later = self.later_turns();
         (self.tasks.iter())
-            .filter(|t| t.kind != OrderKind::SmoothFloor)
+            .filter(move |t| t.kind != OrderKind::SmoothFloor && !later(t))
             .flat_map(|t| order_blocks(&self.world, t.target, t.kind))
     }
 
@@ -644,7 +649,23 @@ impl Sim {
     /// one dug down, the way out of one dug up), every level of it still queued and that dig. Its
     /// levels are worked one from the next, so a level left alone under one cancelled would wait
     /// forever: one cancelled cancels what is left of the ladder.
+    ///
+    /// One of a room's orders cancels what is left of the room, its ladder included.
     pub fn cancelled_with(&self, orders: &[OrderId]) -> Vec<OrderId> {
+        let rooms: BTreeSet<u64> = (self.tasks.iter())
+            .filter(|t| orders.contains(&t.id))
+            .filter_map(|t| Some(t.room?.room.0))
+            .collect();
+        let of_room = |t: &Task| t.room.is_some_and(|r| rooms.contains(&r.room.0));
+        let all: Vec<OrderId> = (self.tasks.iter())
+            .filter(|t| orders.contains(&t.id) || of_room(t))
+            .map(|t| t.id)
+            .collect();
+        self.with_ladders(&all)
+    }
+
+    /// `orders` with what is left to dig of the ladders they are part of.
+    fn with_ladders(&self, orders: &[OrderId]) -> Vec<OrderId> {
         let picked: Vec<&Task> = (self.tasks.iter())
             .filter(|t| orders.contains(&t.id))
             .collect();
@@ -688,7 +709,7 @@ impl Sim {
         }
     }
 
-    fn push_task(&mut self, target: Pos, kind: OrderKind) -> OrderId {
+    pub(super) fn push_task(&mut self, target: Pos, kind: OrderKind) -> OrderId {
         let id = OrderId(self.next_order);
         self.next_order += 1;
         self.tasks.push(Task {
@@ -697,6 +718,7 @@ impl Sim {
             kind,
             priority: Priority::DEFAULT,
             progress: None,
+            room: None,
         });
         id
     }
@@ -1045,6 +1067,8 @@ impl Sim {
     /// digs into its area, it waits for him to come to it, unless it is more urgent (`Roofs`).
     ///
     /// A dwarf on free time counts as idle, and taking a task ends it (and his partner's chat).
+    /// A room's order waits for those of its earlier turns (`waits_its_turn`), until nobody works.
+    ///
     /// Those left idle once every task has been offered are offered a haul (`haul`): digging
     /// first, then hauling, then free time.
     pub(super) fn assign(&mut self, report: &mut TickReport) {
@@ -1112,6 +1136,7 @@ impl Sim {
         }
         let mut roofs = Roofs::new(self, &offered, reaches.as_deref().unwrap_or_default());
         candidates.retain(|(_, _, task)| !roofs.waits(task));
+        let waits_its_turn = self.waits_its_turn(&reserved, reaches.as_deref().unwrap_or_default());
         candidates.sort_unstable_by_key(|&(distance, i, task)| {
             let bent = if roofs.above.contains(&task.id) {
                 FROM_ABOVE_CELLS
@@ -1131,7 +1156,7 @@ impl Sim {
                 if busy[i] || settled.contains(&task.id) {
                     continue;
                 }
-                if roofs.waits(&task) {
+                if roofs.waits(&task) || (!stuck && waits_its_turn(&task)) {
                     continue;
                 }
                 let reaches = reaches.as_deref().expect("taken with the free tasks");
@@ -1158,6 +1183,7 @@ impl Sim {
                         self.stops.sync(i, &self.dwarves[i]);
                     }
                     Err(DigError::Unreachable) => {}
+                    Err(reason) if self.tried_again(task.id, reason) => {}
                     Err(reason) => {
                         // With it, the rest of its ladder, if it is one's.
                         settled.extend(self.fail_task(task.id, reason, report));
@@ -1201,7 +1227,7 @@ impl Sim {
 
     /// Takes a task off the list as failed (`OrderFailed`). One of a ladder's orders (a level, or
     /// the dig over its top with levels still to dig) takes the rest of that ladder with it, as a
-    /// cancel does (`cancelled_with`): its levels are worked one from the next, so a level left
+    /// cancel does (`with_ladders`): its levels are worked one from the next, so a level left
     /// under one that failed would wait forever, or be carved into a stub of ladder nobody asked
     /// for. The levels dug stay, a shorter ladder. One event for it all, `LadderStopped`. The
     /// orders taken off (a dwarf who took one of the others drops it, idle).
@@ -1212,7 +1238,7 @@ impl Sim {
         report: &mut TickReport,
     ) -> Vec<OrderId> {
         let task = *self.task(order);
-        let gone = self.cancelled_with(&[order]);
+        let gone = self.with_ladders(&[order]);
         let event = match self.ladder_at(task.target) {
             Some(column) if task.kind.is_ladder() || gone.len() > 1 => {
                 self.ladder_stopped(&task, reason, &column, gone.len())
@@ -1304,7 +1330,7 @@ fn beside(world: &World, target: Pos, kind: OrderKind) -> impl Iterator<Item = P
 
 /// True when no cell `beside` an order's target is in one of `regions`: no dwarf is anywhere
 /// near a spot to work it from, so it waits (`Sim::waits_for_way_in`).
-fn out_of_reach(world: &World, target: Pos, kind: OrderKind, regions: &[Reach]) -> bool {
+pub(super) fn out_of_reach(world: &World, target: Pos, kind: OrderKind, regions: &[Reach]) -> bool {
     !beside(world, target, kind).any(|q| regions.iter().any(|r| r.contains(q)))
 }
 

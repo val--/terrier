@@ -206,6 +206,7 @@ back; both keep the place looked at and the level. The game opens on the 3D view
 - A click on it moves the 3D view there, a drag goes on moving it; the wheel over it zooms it alone.
   It takes no order, and an order's drag released over it is dropped. The hover, a drag, the orders
   and the ladder tool's preview of the 3D view show on it.
+- While a room is laid out its section is under it (see "Room tool").
 - There is one `TerrierSlice`: the mini-map draws it in a `SubViewport` of its own, the full-screen
   map in the window (`main.gd` `_apply_view` moves it). The full-screen map has its own zoom (0.6 to
   10, `map_camera.gd`), the 3D view its own (8 to 160 m tall, `camera_rig.gd`).
@@ -263,13 +264,13 @@ Bottom left (`godot/tool_bar.gd`, placed by `main.gd`
 `_layout_hud`): first the eye (key 0, `main.gd` `look_only`: the whole world in 3D, to look only,
 where the game opens), then one cell per tool, left to right in the order of `Tool::ALL` in
 `crates/gd/src/tool.rs`, the one table of tools (`TerrierSim.tool_info` gives each one's id,
-name, verb, group, ramp and drag), in groups split by a thin line: eye | Dig, Dig down | Ramp down,
-Ramp up, Ladder | Fell, Stockpile, Smooth | Cancel. A tool's key is its place on the bar. The bar, the
+name, key, verb, group, ramp and drag), in groups split by a thin line: eye | Dig, Dig down, Room | Ramp down,
+Ramp up, Ladder | Fell, Stockpile, Smooth | Cancel. A tool's key is in the table too (`Tool::key`): the
+digits, then letters, B for Room, so the digits stayed where they were. The bar, the
 keys (`main.gd` `_unhandled_input`), the help's key lists (`_update_help`), the tips' "how"
 (`tool_bar.gd` `how`, from what the tool's drag does) and the shots (`main.gd` `tool_index`, by
 id) all come from it: a new tool is one entry in `Tool::ALL` and its arms in `tool.rs`. The
-fireman pole (next) goes after Ladder; it makes ten tools, more than
-digits, so it needs another key; its icon
+fireman pole (next) goes after Ladder, on a letter; its icon
 (`godot/ui/icons/pole.svg`) is ready, unused.
 
 - A cell: the tool's icon (`godot/ui/icons/<id>.svg`, solid white shapes the bar tints, 28 px
@@ -279,9 +280,9 @@ digits, so it needs another key; its icon
   and a tip above it gives its key, name and use ("4  Ramp up: click (R turns the ramp)").
   The backing is the HUD's opaque panel: the map's glyphs do not show through.
 - In the 3D view cut at the level the bar works as on the map. Over the whole world
-  the eye is lit and the tools are greyed, under the line "Pick a tool (1-9) to give orders"; over a cell that line names it instead, no
+  the eye is lit and the tools are greyed, under the line "Pick a tool (1-9, B) to give orders"; over a cell that line names it instead, no
   tip covering it. A tool key or a click on a cell there cuts at the level, with that tool.
-- At 1280 x 720 the bar is 588 by 44 px, from x 12, its bottom 64
+- At 1280 x 720 the bar is about 680 by 44 px, from x 12, its bottom 64
   px above the window's.
 - Shots: `--toolbar-only` (`shots/toolbar.gd`, `67*.png`, in no other run): on the full-screen map, Dig
   (`67a`, failing unless the backing over the map is the panel's colour), Fell picked by its key
@@ -290,6 +291,31 @@ digits, so it needs another key; its icon
   (`67h`), a click on Cancel's cell there, and 0 from the full-screen map; a sheet of the bar with each tool selected by its key (`67i_bar_each_tool_sheet.png`).
   Each fails when two parts of the HUD overlap (`layout.gd` `hud_shot`, which checks the bar, its
   line and its tip too).
+
+### Room tool
+
+Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms.rs`; `main.gd` `room_click`):
+
+- A drag over its floor, on the level shown, lays it out. PgUp / PgDn (T / G) then set its height, 2 to 6 levels
+  (`ROOM_HEIGHTS`; 2 at first: a free block over a dwarf's head), the level shown staying; a click orders it, Esc or a
+  right click drops it. The line at the foot says its size, the ground left over it, its ladder, or why it is refused.
+- Refused: no level of ground left over it, a hole in its floor, all open already, no wall for its ladder, out of
+  reach from its floor or its ladder (a room dug before is raised by two levels or more, not by one), a block that cannot be dug.
+- A dwarf digs no higher than his head. A room 3 high or more gets a ladder in one of its walls (`room_ladder`), which stays:
+  its floor's level and the ladder are dug first, then the levels from the top down, each once the one before is done
+  (`RoomTurn`, saved with the order). Cancelling one of its blocks cancels what is left of the room.
+- In 3D it is a box over all of it, seen through the ground, a line at each level. The section (`godot/section_view.gd`,
+  under the mini-map while a room is laid out) shows the ground cut upright along its longer side
+  (`TerrierSim.section`), as the colony knows it: sky, soil, tunnels, the room with a dwarf for scale, its ladder, how high it is and
+  how much is left over it; a line on the mini-map shows where it cuts.
+- Known limit: a cavern nobody knew of, opening in a room or its ladder, may leave the room unfinished; cancel it then.
+- Shots: `--rooms-only` (`shots/rooms.gd`, `99*.png`, in no other run).
+
+A tall room shows whole from its floor's level (`crates/gd/src/tall.rs`): a roofed, known region 2 to 8 levels high
+(`MOST`), of 4 cells or more, most of it standing on that level; a cavern too. The walls that face the camera rise to the
+ceiling, those on its side stay cut, whichever way it turns. They hide nothing (`view3d.rs` `raised`): one opens on
+another room's floor or the open ground behind it, on a ladder from foot to top, and round the rock the pointer is on. The dwarves up in
+the room show too (`TerrierView.is_in_tall_room`). On its other levels a room is cut as any other.
 
 ### Tools in 3D
 

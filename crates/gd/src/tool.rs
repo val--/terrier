@@ -25,6 +25,7 @@ pub enum Tool {
     #[default]
     Dig,
     DigDown,
+    Room,
     RampDown,
     RampUp,
     Ladder,
@@ -39,15 +40,14 @@ pub enum Tool {
 pub const TURN: [Dir; 4] = [Dir::PlusX, Dir::PlusZ, Dir::MinusX, Dir::MinusZ];
 
 impl Tool {
-    /// The tool bar, left to right, grouped by intent (`group`): a tool's key is its digit,
-    /// position + 1, and main.gd derives the bar, the keys, the help and the hints from this
-    /// order (`TerrierSim.tool_info`); the shots pick tools by `id`. Adding a tool is one entry
+    /// The tool bar, left to right, grouped by intent (`group`), each with its key (`key`): main.gd derives
+    /// the bar, the keys, the help and the hints from this order (`TerrierSim.tool_info`); the shots pick tools by `id`. Adding a tool is one entry
     /// here plus its arms below (the compiler asks for each). Next: the fireman pole, after
-    /// Ladder in group 1 (its icon, `godot/ui/icons/pole.svg`, is ready): with it the bar has more tools
-    /// than digits, so it needs another key.
-    pub const ALL: [Tool; 9] = [
+    /// Ladder in group 1 (its icon, `godot/ui/icons/pole.svg`, is ready), on a letter as the room.
+    pub const ALL: [Tool; 10] = [
         Tool::Dig,
         Tool::DigDown,
+        Tool::Room,
         Tool::RampDown,
         Tool::RampUp,
         Tool::Ladder,
@@ -57,11 +57,29 @@ impl Tool {
         Tool::Cancel,
     ];
 
+    /// Its key, by position on a US keyboard: a digit, or a letter for those added once each digit had
+    /// its tool, which kept theirs.
+    pub const fn key(self) -> char {
+        match self {
+            Tool::Dig => '1',
+            Tool::DigDown => '2',
+            Tool::RampDown => '3',
+            Tool::RampUp => '4',
+            Tool::Ladder => '5',
+            Tool::Fell => '6',
+            Tool::Stockpile => '7',
+            Tool::Smooth => '8',
+            Tool::Cancel => '9',
+            Tool::Room => 'B',
+        }
+    }
+
     /// Its id: the shots pick it by this, and its icon is `godot/ui/icons/<id>.svg`.
     pub const fn id(self) -> &'static str {
         match self {
             Tool::Dig => "dig",
             Tool::DigDown => "dig_down",
+            Tool::Room => "room",
             Tool::RampDown => "ramp_down",
             Tool::RampUp => "ramp_up",
             Tool::Ladder => "ladder",
@@ -76,7 +94,7 @@ impl Tool {
     /// stone and rooms, 3 undo.
     pub const fn group(self) -> u8 {
         match self {
-            Tool::Dig | Tool::DigDown => 0,
+            Tool::Dig | Tool::DigDown | Tool::Room => 0,
             Tool::RampDown | Tool::RampUp | Tool::Ladder => 1,
             Tool::Fell | Tool::Stockpile | Tool::Smooth => 2,
             Tool::Cancel => 3,
@@ -86,6 +104,7 @@ impl Tool {
     pub const fn name(self) -> &'static str {
         match self {
             Tool::Dig => "Dig",
+            Tool::Room => "Room",
             Tool::RampDown => "Ramp down",
             Tool::RampUp => "Ramp up",
             Tool::DigDown => "Dig down",
@@ -101,6 +120,7 @@ impl Tool {
     pub const fn verb(self) -> &'static str {
         match self {
             Tool::Dig => "dig",
+            Tool::Room => "dig a room",
             Tool::RampDown => "carve a ramp down",
             Tool::RampUp => "carve a ramp up",
             Tool::DigDown => "dig down",
@@ -143,8 +163,8 @@ impl Tool {
             Tool::DigDown if y >= level => ("a wall", Tool::Dig),
             _ => return None,
         };
-        let key = Tool::ALL.iter().position(|&t| t == other).unwrap_or(0) + 1;
-        Some(format!("this is {what}, {} ({key}) takes it", other.name()))
+        let (name, key) = (other.name(), other.key());
+        Some(format!("this is {what}, {name} ({key}) takes it"))
     }
 
     /// The level a drag begun on a block at height `y` gives its orders on, the map shown at `level`:
@@ -153,6 +173,7 @@ impl Tool {
         match self {
             Tool::Dig if y < level => level,
             Tool::DigDown if y >= level => level - 1,
+            Tool::Room => level,
             _ => y,
         }
     }
@@ -164,7 +185,8 @@ impl Tool {
     /// What a drag with this tool does: "orders" for the digs, felling and smoothing (their order on
     /// the blocks, trees or walls of a rectangle, `TerrierSim::order_area`), "stockpile" for the stockpile
     /// tool (its cells), "ladder" for the ladder tool (no drag: a click arms it, the level sets its
-    /// depth, `ladder_levels`), "cancel" for the cancel tool (the orders the map shows in a
+    /// depth, `ladder_levels`), "room" for the room tool (its floor; the level keys then set its
+    /// height, and a click orders it: `TerrierSim::order_room`), "cancel" for the cancel tool (the orders the map shows in a
     /// rectangle cancelled, a click's in its cell: `TerrierSim::order_area` too), "" for the ramp
     /// tools, which click only: each ramp has its own direction.
     pub const fn drag(self) -> &'static str {
@@ -173,6 +195,7 @@ impl Tool {
             Tool::Stockpile => "stockpile",
             Tool::Ladder => "ladder",
             Tool::Cancel => "cancel",
+            Tool::Room => "room",
             Tool::RampDown | Tool::RampUp => "",
         }
     }
@@ -187,7 +210,7 @@ impl Tool {
             Tool::RampDown => OrderKind::RampDown(rise),
             Tool::Fell => OrderKind::Fell,
             Tool::Smooth => OrderKind::Smooth,
-            Tool::Stockpile | Tool::Ladder | Tool::Cancel => return None,
+            Tool::Stockpile | Tool::Ladder | Tool::Cancel | Tool::Room => return None,
         })
     }
 
@@ -205,6 +228,7 @@ impl Tool {
             | Tool::Fell
             | Tool::Ladder
             | Tool::Smooth
+            | Tool::Room
             | Tool::Cancel => None,
         }
     }
@@ -355,8 +379,11 @@ mod tests {
         assert_eq!(Tool::Dig.drag_level(7, level), 7);
         assert_eq!(Tool::DigDown.drag_level(7, level), 6);
         assert_eq!(Tool::DigDown.drag_level(4, level), 4);
+        // A room's floor is the level shown, wherever its drag begins.
+        assert_eq!(Tool::Room.drag_level(6, level), 7);
+        assert_eq!(Tool::Room.wrong_level(6, level), None);
         for tool in Tool::ALL {
-            if !matches!(tool, Tool::Dig | Tool::DigDown) {
+            if !matches!(tool, Tool::Dig | Tool::DigDown | Tool::Room) {
                 assert_eq!(tool.wrong_level(6, level), None);
                 assert_eq!(tool.drag_level(6, level), 6);
             }
@@ -445,7 +472,8 @@ mod tests {
                 .count(),
             1
         );
-        assert!(Tool::ALL.len() <= 9, "one digit key per tool");
+        let keys: std::collections::BTreeSet<char> = Tool::ALL.iter().map(|t| t.key()).collect();
+        assert_eq!(keys.len(), Tool::ALL.len(), "one key per tool");
     }
 
     #[test]

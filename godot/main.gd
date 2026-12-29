@@ -215,6 +215,7 @@ const ToolBar := preload("res://tool_bar.gd")
 const XRay := preload("res://xray.gd")
 const GameSpeed := preload("res://game_speed.gd")
 const MiniMap := preload("res://minimap.gd")
+const SectionView := preload("res://section_view.gd")
 const SaveGame := preload("res://save_game.gd")
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := Color(0.08, 0.1, 0.13)
@@ -247,6 +248,8 @@ var hover := {}
 var view_2d := false
 ## The mini-map, and whether it shows (the shots and the benches start without: most measure the screen).
 var minimap: MiniMap
+## The room tool's section, under it (_show_room).
+var section: SectionView
 var minimap_on := true
 ## Time spent in the bridge (sim advance, plus the 3D terrain rebuild in 3D) and in the hover
 ## pick last frame, for the F3 readout and --bench.
@@ -312,7 +315,7 @@ var _refused_box: BoxMesh
 ## The hover's last wedge, and what it was built for: [block, rise, level cut, level].
 var _wedge_mesh: ArrayMesh
 var _wedge_key := []
-## Per tool, in the tool bar's order (key = index + 1): {id, name, verb, group, ramp, drag}
+## Per tool, in the tool bar's order: {id, name, key, verb, group, ramp, drag}
 ## (TerrierSim.tool_info, from tool.rs `Tool::ALL`, the one table of tools).
 var _tools: Array = []
 ## The order markers under $Markers, by what they show (_refresh_markers).
@@ -379,6 +382,17 @@ var _ladder_key := []
 ## shown), and `check`, what a click would order (TerrierSim.check_ladder) with `key`, what it was
 ## asked for; empty when it is not placed.
 var _ladder := {}
+## The room tool's floor laid out (room_click): `from` and `to`, two corners on its level; while its drag
+## goes on, they are the drag's. `check`, `key`: as the ladder's (_check_room). Its height, kept from one
+## to the next.
+var _room := {}
+var _room_height := 2
+var _room_check := {}
+## Its preview in 3D: a box as high as the room and one per ladder block, seen through the ground, in the
+## orders' orange, red when refused (_show_room), and what it was built for.
+var _room_preview: Node3D
+var _room_materials: Array[ShaderMaterial] = []
+var _room_key := []
 ## Counts the orders given or cancelled and the stockpile changes made on the map
 ## (_orders_changed). Answers kept on what the orders are (_check_ladder) are kept for it with the
 ## sim's tick: while paused the tick stands still, the orders do not.
@@ -495,6 +509,12 @@ func _ready() -> void:
 		_ladder_materials.append(_edged(over_all, Color(tint, 0.15), Color(tint, 0.95), _drag_box.size))
 	_ladder_preview = Node3D.new()
 	add_child(_ladder_preview)
+	var hollow := Shader.new()  # its far edges too
+	hollow.code = over_all.code.replace("cull_back", "cull_disabled")
+	for tint: Color in [LADDER_TINT, REFUSED_COLOR]:
+		_room_materials.append(_edged(hollow, Color(tint, 0.035), Color(tint, 0.95), _drag_box.size))
+	_room_preview = Node3D.new()
+	add_child(_room_preview)
 	_blocked_tile = PlaneMesh.new()
 	_blocked_tile.size = Vector2.ONE * 0.96
 	var red := StandardMaterial3D.new()
@@ -566,6 +586,8 @@ func _ready() -> void:
 	minimap = MiniMap.new(slice, rig, camera, HUD_PANEL)
 	minimap.picked.connect(look_at_cell)
 	$HUD.add_child(minimap)
+	section = SectionView.new(sim, HUD_PANEL, MiniMap.BORDER)
+	$HUD.add_child(section)
 	_build_pause_mark()
 	journal = Journal.new(HUD_PANEL)
 	greetings = Greetings.new(sim)
@@ -627,7 +649,8 @@ func _process(delta: float) -> void:
 	var real := GameSpeed.real(delta)
 	var events := sim.advance(delta)
 	birch.follow(sim)
-	if _level_cut() and rig.follow != null and sim.dwarf_cell(0).y != sim.view_level():
+	if _level_cut() and rig.follow != null and sim.dwarf_cell(0).y != sim.view_level() \
+			and not world.is_in_tall_room(Vector3(sim.dwarf_cell(0)) + Vector3(0.5, 0.0, 0.5)):
 		sim.set_view_level(sim.dwarf_cell(0).y)  # follow mode: the cut follows the dwarf
 		_on_level_changed()
 	if not view_2d:
@@ -692,7 +715,8 @@ func _process(delta: float) -> void:
 			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, TURN_EASE * delta))
 			view.follow_sim(offsets[view.index], delta)
 			# Above the cut (on a higher level, or climbing onto one), a dwarf is cut away too.
-			view.visible = not _level_cut() or view.real_y < sim.view_level() + 0.999
+			view.visible = not _level_cut() or view.real_y < sim.view_level() + 0.999 \
+				or world.is_in_tall_room(Vector3(view.position.x, view.real_y, view.position.z))
 			var carrying := sim.dwarf_carrying(view.index)
 			_carried[view.index].visible = carrying == "stone" or carrying == "ration"
 			var held: Mesh = _loaf if carrying == "ration" else _shape_for(_pebbles, view.index)
@@ -754,12 +778,12 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed:
-		# The tool keys, a digit per tool (its place on the bar), by position, come first: on an
+		# The tool keys, a digit or a letter per tool (`key`), by position, come first: on an
 		# AZERTY layout the 6 key types "-". Zoom keys go by the character on the key, not its
 		# position: "+" (or "=" on the same key), "-", and the keypad's; held keys repeat through
 		# echo events. On AZERTY the key left of "=" (the "-" position) zooms out instead.
-		var tool: int = event.physical_keycode - KEY_1
-		if tool >= 0 and tool < _tools.size():
+		var tool: int = _tools.find_custom(func(t): return tool_key(t) == event.physical_keycode)
+		if tool >= 0:
 			if not event.echo:
 				pick_tool(tool)
 			return
@@ -821,6 +845,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				turn_ramp()
 			KEY_ESCAPE when not event.echo and not _ladder.is_empty():
 				cancel_drag("Ladder dropped")
+			KEY_ESCAPE when not event.echo and _room_shown():
+				cancel_drag("Room dropped")
 			KEY_PAGEUP, KEY_T:
 				step_level(1)
 			KEY_PAGEDOWN, KEY_G:
@@ -835,6 +861,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		if event.pressed and not _ladder.is_empty():
 			cancel_drag("Ladder dropped")
+		elif event.pressed and _room_shown():
+			cancel_drag("Room dropped")
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed and not view_2d and _tools_on():
 			rig.follow = null  # the view stays where the order is being given
@@ -844,6 +872,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_say("Orders need the level cut (%s, or pick a tool)" % _key_label(KEY_L), false)
 		elif event.pressed and _tools[sim.tool()].drag == "ladder":
 			ladder_click(event.position)
+		elif event.pressed and not _room.is_empty():
+			room_click()
 		elif event.pressed and not _tools[sim.tool()].drag.is_empty():
 			start_drag(event.position)
 		elif event.pressed:
@@ -1198,7 +1228,7 @@ func toggle_help() -> void:
 
 
 func _update_help() -> void:
-	var labels := {"tool_keys": ToolBar.key_range(_tools.size())}
+	var labels := {"tool_keys": ToolBar.key_range(_tools)}
 	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_K, KEY_H, KEY_C, KEY_X, KEY_V, KEY_N]:
 		labels[OS.get_keycode_string(key)] = _key_label(key)
 	var text := HELP_ALL if help_full else HELP
@@ -1373,10 +1403,14 @@ func _layout_hud() -> void:
 		minimap.size = Vector2(width, floorf(width * MiniMap.ASPECT))
 		minimap.position = Vector2(view.x - width - 12.0, 8.0)
 		right = minimap.position.x
+	var under_map := minimap.get_rect().end.y + 6.0 if minimap.visible else 8.0
+	if section.visible:
+		section.position = Vector2(view.x - section.size.x - 12.0, under_map)
+		under_map = section.get_rect().end.y + 6.0
+		right = minf(right, section.position.x)
 	if new_game.visible:
 		new_game.reset_size()
-		new_game.position = Vector2(view.x - new_game.size.x - 12.0,
-			minimap.get_rect().end.y + 6.0 if minimap.visible else 8.0)
+		new_game.position = Vector2(view.x - new_game.size.x - 12.0, under_map)
 		right = minf(right, new_game.position.x)
 	var column := right - help.position.x - 12.0
 	_fit(help, column)
@@ -1424,6 +1458,7 @@ func _layout_hud() -> void:
 			journal.get_global_rect() if journal.visible else Rect2(), perf.rect(),
 			gauge.get_global_rect() if gauge.visible else Rect2(),
 			minimap.get_global_rect() if minimap.visible else Rect2(),
+			section.get_global_rect() if section.visible else Rect2(),
 			new_game.get_global_rect() if new_game.visible else Rect2(),
 			pause_mark.get_global_rect() if pause_mark.visible else Rect2()]:
 		if other.has_area() and legend.intersects(other):
@@ -1456,8 +1491,12 @@ func _update_gauge() -> void:
 
 ## One level up or down, in both views. In 3D, the first press out of the whole world only turns
 ## the cut on, at the current level; a manual change stops follow mode (as panning does). The
-## ladder tool placed takes its depth from it; a drag is dropped.
+## ladder tool placed takes its depth from it; a drag is dropped. While a room is laid out, its
+## height goes up or down instead, and the level stays.
 func step_level(delta: int) -> void:
+	if _room_shown():
+		_set_room_height(_room_height + delta)
+		return
 	if not view_2d and not world.level_mode():
 		set_level_cut(true)  # drops the drag under way, saying so
 		return
@@ -1604,7 +1643,12 @@ func tool_index(id: String) -> int:
 	return -1
 
 
-## Picks the tool by its index on the bar (its key is index + 1).
+## The physical key of a tool (its `key`: a digit or a letter).
+static func tool_key(tool: Dictionary) -> Key:
+	return OS.find_keycode_from_string(tool.key)
+
+
+## Picks the tool by its index on the bar.
 func set_tool(index: int) -> void:
 	sim.set_tool(index)
 	# No message naming the tool: the bar names the selected one. A drag under way is cancelled
@@ -1665,6 +1709,8 @@ func start_drag(screen_pos: Vector2) -> void:
 	_blocked_left = 0.0
 	if hover.hit:
 		_drag.at = screen_pos
+		if _tools[sim.tool()].drag == "room":  # its floor is the level shown's, on a wall or on a floor
+			_drag.block.y = sim.view_level()
 
 
 ## Drops the drag under way, with no order: its previews go, the HUD's readout of it gives way to
@@ -1672,13 +1718,14 @@ func start_drag(screen_pos: Vector2) -> void:
 ## cancelled, called by whatever changes the frame its rectangle is laid in: the view (Tab), the level (PgUp/PgDn,
 ## T/G), the level cut (L), the tool (its key, or a click on the bar); and a drag released over the
 ## HUD (the mini-map too). The ladder
-## tool placed is dropped the same way (but by a level change, which sets its depth), and by Esc or
+## tool placed and the room laid out are dropped the same way (but by a level change, which sets its depth), and by Esc or
 ## a right click. Whether there was one.
 func cancel_drag(why := "Drag cancelled") -> bool:
-	if _drag.is_empty() and _ladder.is_empty():
+	if _drag.is_empty() and _ladder.is_empty() and _room.is_empty():
 		return false
 	_drag = {}
 	_ladder = {}
+	_room = {}
 	_update_hover(get_viewport().get_mouse_position())
 	if not why.is_empty():
 		_say(why, false)
@@ -1706,6 +1753,13 @@ func end_drag(screen_pos: Vector2) -> void:
 	var at: Vector2 = _drag.at
 	_drag = {}
 	var kind: String = _tools[sim.tool()].drag
+	if kind == "room":
+		if to == from:
+			_say("Drag over the room's floor, from corner to corner", false)
+		else:
+			_room = {"from": from, "to": to}
+		_update_hover(screen_pos)
+		return
 	if kind == "orders" and to == from:
 		if hover.hit:  # that block, wherever the view went since the press
 			_order_hovered()
@@ -1755,6 +1809,85 @@ func ladder_click(screen_pos: Vector2) -> void:
 		_say(done.text, false)
 		_refused_flash = 0.6
 	_update_hover(screen_pos)
+
+
+## The click on a room laid out: orders it (TerrierSim.order_room), or says why not; it stays laid out then,
+## to be made lower, say.
+func room_click() -> void:
+	var done: Dictionary = sim.order_room(_room.from, _room.to, _room_height)
+	if done.ok:
+		_room = {}
+		_tell(done.text)
+		_orders_changed()
+	else:
+		_say(done.text, false)
+		_refused_flash = 0.6
+	_update_hover(get_viewport().get_mouse_position())
+
+
+## True while a room is laid out, its drag under way or done.
+func _room_shown() -> bool:
+	return not _room.is_empty() or (not _drag.is_empty() and _tools[sim.tool()].drag == "room")
+
+
+func _set_room_height(height: int) -> void:
+	var allowed: Vector2i = sim.room_heights()
+	_room_height = clampi(height, allowed.x, allowed.y)
+	_update_hover(get_viewport().get_mouse_position())
+
+
+## What the room laid out would order (TerrierSim.check_room), asked again when it, the sim's tick or the
+## orders change; empty when there is none.
+func _check_room() -> Dictionary:
+	if not _room_shown():
+		_room_check = {}
+		return {}
+	var from: Vector3i = _room.get("from", _drag.get("block", Vector3i.ZERO))
+	var to: Vector3i = _room.to if _room.has("to") else _drag_end()
+	to.y = from.y
+	var key := [from, to, _room_height, sim.tick_count(), _orders_stamp]
+	if _room_check.get("key", []) != key:
+		_room_check = sim.check_room(from, to, _room_height)
+		_room_check.key = key
+	return _room_check
+
+
+## The room laid out (`room`: _check_room; empty: none) in the section and, in 3D, as a box over all of
+## it, drawn over the ground that hides it and past the level cut, a fine line at each level, and
+## one over each block of its ladder.
+func _show_room(room: Dictionary) -> void:
+	section.show_room(room, floorf(get_viewport().get_visible_rect().size.x * MiniMap.WIDTH),
+		[sim.terrain_version(), _orders_stamp])
+	minimap.section_line = section.line
+	var key := [] if room.is_empty() or view_2d else [room.low, room.high, room.ok, room.ladder]
+	if key == _room_key:
+		return
+	_room_key = key
+	for child in _room_preview.get_children():
+		child.queue_free()
+	if key.is_empty():
+		return
+	var material := _room_materials[0 if room.ok else 1]
+	var low := Vector3(room.low)
+	var high := Vector3(room.high) + Vector3.ONE
+	_room_box(low, high, material)
+	for y in range(room.low.y + 1, room.high.y + 1):
+		var fine := material.duplicate() as ShaderMaterial
+		fine.set_shader_parameter("fill", Color(0, 0, 0, 0))
+		fine.set_shader_parameter("width", 0.02)
+		_room_box(Vector3(low.x, y, low.z), Vector3(high.x, y + 0.001, high.z), fine)
+	for block: Vector3i in room.ladder:
+		_room_box(Vector3(block), Vector3(block) + Vector3.ONE, _ladder_materials[0])
+
+
+func _room_box(low: Vector3, high: Vector3, material: Material) -> void:
+	var box := MeshInstance3D.new()
+	box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	box.mesh = _drag_box
+	box.material_override = material
+	box.position = (low + high) / 2.0
+	box.scale = (high - low) / _drag_box.size
+	_room_preview.add_child(box)
 
 
 ## What the ladder tool placed would order from its level to the shown one
@@ -1851,6 +1984,15 @@ func _update_hover(screen_pos: Vector2) -> void:
 		_say(ladder.text, ladder.given > 0 or _ladder.cell.y == sim.view_level())
 	_show_ladder_3d(ladder)
 	_show_blocked(blocked)
+	# The room tool's floor laid out: the section, on the map its rectangle, in 3D its box.
+	var room := _check_room()
+	_show_room(room)
+	if not room.is_empty():
+		_say(room.text + ("   PgUp / PgDn: height%s" % ("" if _room.is_empty() else "   click: order it, Esc: drop it")), room.ok)
+		dragging = true
+		low = room.low
+		high = room.high
+		look = "orders" if room.ok else "nothing"
 	if slice.visible:
 		slice.set_ladder(not _ladder.is_empty(), _ladder.get("cell", Vector3i.ZERO), ladder)
 		# The ladder under the cursor, all of it (TerrierSim.ladder_hover).
@@ -1861,6 +2003,10 @@ func _update_hover(screen_pos: Vector2) -> void:
 	if view_2d:
 		return
 	world.set_pointer(hover.hit, _pointed_ground(screen_pos) if hover.hit else Vector3.ZERO)
+	if not room.is_empty():
+		highlight.visible = false
+		world.set_ramp_preview(false, Vector3i.ZERO, Vector3i.ZERO)
+		return
 	if dragging:
 		_show_drag_3d(low, high, area_color, orders, look == "nothing" or cancel)
 		return

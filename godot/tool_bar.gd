@@ -1,7 +1,7 @@
 extends PanelContainer
 ## The tool bar, bottom left of the map's part of the screen (main.gd `_layout_hud` places it):
 ## first the eye (key 0: the whole world, to look only), then one cell per tool in the sim's order (TerrierSim.tool_info, from `Tool::ALL` in
-## crates/gd/src/tool.rs, the one table: a tool's key is its position + 1), its icon
+## crates/gd/src/tool.rs, the one table: with each tool's key), its icon
 ## (ui/icons/<id>.svg) with the key digit clear of it, a separator between two groups, the selected
 ## tool's name at the end. A hovered cell names its tool and how it is used in `tip`, above it.
 ## Greyed (the 3D view of the whole world, where no level is shown to order on): the eye lit, the
@@ -58,12 +58,14 @@ static func how(tool: Dictionary) -> String:
 		"stockpile": return "drag an area (from a stockpile: take it out)"
 		"cancel": return "click or drag over orders"
 		"ladder": return "click, PgDn / PgUp, click"
+		"room": return "drag its floor, PgUp / PgDn for its height, click"
 	return "click (R turns the ramp)" if not tool.ramp.is_empty() else "click"
 
 
-## The keys of every tool, as the help says them: "1-9".
-static func key_range(count: int) -> String:
-	return "1-%d" % count
+## The keys of every tool, as the help says them: "1-9, B".
+static func key_range(all: Array) -> String:
+	var letters := all.map(func(t): return t.key).filter(func(k): return not k.is_valid_int())
+	return ", ".join(["1-%d" % (all.size() - letters.size())] + letters)
 
 
 ## `tool_info`: TerrierSim.tool_info; `panel`: the HUD's panel colour (the bar's backing).
@@ -97,7 +99,7 @@ func _init(tool_info: Array, panel: Color) -> void:
 			gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			gap.add_child(sep)
 			row.add_child(gap)
-		_cells.append(_build_cell(i, tools[i].id, str(i + 1)))
+		_cells.append(_build_cell(i, tools[i].id, tools[i].key))
 		row.add_child(_cells[i])
 	_name = Label.new()
 	_name.add_theme_font_override("font", _bold)
@@ -231,12 +233,12 @@ func refresh() -> void:
 	tip.visible = hovered != -1 and not greyed
 	if tip.visible:
 		_tip_label.text = ("0  %s: %s" % [LOOK_NAME, LOOK_HOW] if hovered == LOOK
-			else "%d  %s: %s" % [hovered + 1, tools[hovered].name, how(tools[hovered])])
+			else "%s  %s: %s" % [tools[hovered].key, tools[hovered].name, how(tools[hovered])])
 		tip.reset_size()
 	line.visible = greyed
 	if greyed:
-		line.text = ("%d %s: click to cut at the level with this tool" % [hovered + 1, tools[hovered].name]
-			if hovered >= 0 else "Pick a tool (%s) to give orders" % key_range(tools.size()))
+		line.text = ("%s %s: click to cut at the level with this tool" % [tools[hovered].key, tools[hovered].name]
+			if hovered >= 0 else "Pick a tool (%s) to give orders" % key_range(tools))
 		line.reset_size()
 	place_popups()
 
