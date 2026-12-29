@@ -39,7 +39,7 @@ pub use needs::{
     SLOW_SWING_TICKS, START_FOOD_DAYS,
 };
 use pace::Errand;
-pub use rooms::{ROOM_HEIGHTS, RoomError, RoomPlan, RoomTurn};
+pub use rooms::{Access, ROOM_HEIGHTS, RoomAccess, RoomError, RoomPlan, RoomTurn, RoomWish};
 pub use save::{LoadError, SAVE_FORMAT};
 use stops::{Room, Stops};
 pub use tasks::{

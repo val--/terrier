@@ -174,6 +174,21 @@ fn move_kind(world: &World, p: Pos, q: Pos, side: Dir) -> Option<MoveKind> {
             })
         }
         (Edge::Slope(d1, y1), Edge::Slope(d2, y2)) if d1 == d2 && y1 == y2 => Some(MoveKind::Walk),
+        // Off the side of a flight of stairs, half a block down or up, and onto it.
+        (Edge::Slope(_, y), Edge::Level(b)) if world.is_step(p) && world.ramp(q).is_none() => {
+            if b == y {
+                Some(MoveKind::RampDown)
+            } else {
+                (b == y + 1).then_some(MoveKind::RampUp)
+            }
+        }
+        (Edge::Level(a), Edge::Slope(_, y)) if world.is_step(q) && world.ramp(p).is_none() => {
+            if a == y {
+                Some(MoveKind::RampUp)
+            } else {
+                (a == y + 1).then_some(MoveKind::RampDown)
+            }
+        }
         (Edge::Level(_), Edge::Level(_)) if world.is_floor(p) && world.is_floor(q) => {
             if q.y == p.y + 1 && world.is_air(p.up()) {
                 Some(MoveKind::ClimbUp)
@@ -240,12 +255,19 @@ pub fn move_between(world: &World, p: Pos, q: Pos) -> Option<MoveKind> {
 /// Feet position in world units `t` (0 to 1) of the way through a move: the horizontal position
 /// goes straight from cell centre to cell centre; the height follows the walking surface under
 /// it (floors and ramp slopes), except on a climb or a ladder, where it goes straight from floor
-/// to floor (the 3D view puts the climb clip's own path there).
+/// to floor (the 3D view puts the climb clip's own path there), and over the side of a flight of stairs.
 pub fn feet_position(world: &World, from: Pos, to: Pos, kind: MoveKind, t: f32) -> [f32; 3] {
     let t = t.clamp(0.0, 1.0);
     let x = from.x as f32 + 0.5 + (to.x - from.x) as f32 * t;
     let z = from.z as f32 + 0.5 + (to.z - from.z) as f32 * t;
-    let y = if kind.is_climb() || kind.is_ladder() {
+    let aside = |step: Pos| {
+        let along = |d: Dir| (to.x - from.x) * d.delta().0 + (to.z - from.z) * d.delta().1;
+        world.is_step(step) && world.ramp(step).is_some_and(|d| along(d) == 0)
+    };
+    let y = if kind.is_climb()
+        || kind.is_ladder()
+        || (kind != MoveKind::Walk && (aside(from) || aside(to)))
+    {
         let a = standing_height(world, from);
         a + (standing_height(world, to) - a) * t
     } else {

@@ -410,6 +410,7 @@ pub fn off_level_text(offset: i32, kind: OrderKind) -> String {
         OrderKind::RampUp(_) => "ramp up",
         OrderKind::RampDown(_) => "ramp down",
         OrderKind::Ladder(_) => "ladder",
+        OrderKind::Step(_) => "stairs",
         OrderKind::Fell => "felling",
         OrderKind::Smooth => "smoothing",
         OrderKind::SmoothFloor => "floor smoothing",

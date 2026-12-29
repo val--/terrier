@@ -162,6 +162,10 @@ pub enum Shape {
     /// A wedge rising towards the direction: full height on that side, nothing on the opposite
     /// side, a full square underneath. A dwarf walks on its slope; it rests on a cube below.
     Ramp(Dir),
+    /// One flight of a room's stairs, cut in the rock (`OrderKind::Step`): a ramp in every way
+    /// (`Block::ramp_dir`), but its sides are open: a dwarf steps off it onto the floor beside its foot or its
+    /// head (`path::moves`), as he does off a real stair.
+    Step(Dir),
     /// One level of a ladder: a shaft cell a dwarf stands in and climbs, one level per move, to
     /// the ladder cell (or the open floor) right above it, or down to the ladder right under it.
     /// It rests on a cube or another ladder. Not flat floor: nothing is laid on it. The direction
@@ -184,7 +188,7 @@ pub enum Finish {
 /// One cell of the grid: what it is made of and its shape. Air is always a "cube" of nothing.
 /// Saved as one number (`kind + 4 * shape`, shape 0 for a cube, 1 + `Dir` for a ramp, 5 + `Dir`
 /// for a ladder against that wall, 9 for a cube with smooth sides, 10 + `Dir` for
-/// one with a torch on that side, 14 for one with a smooth top, 15 and 16 + `Dir` for both), so a save cannot hold an air ramp or an air ladder. Format 10
+/// one with a torch on that side, 14 for one with a smooth top, 15 and 16 + `Dir` for both, 20 + `Dir` for a stair's flight), so a save cannot hold an air ramp or an air ladder. Format 10
 /// saves wrote every ladder as shape 5 with no wall: read as `Dir::PlusX`, then given its wall on
 /// load (`save.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -213,6 +217,14 @@ impl Block {
         Self {
             kind,
             shape: Shape::Ramp(dir),
+        }
+    }
+
+    /// A flight of stairs. Panics on an air one.
+    pub fn step(kind: BlockKind, dir: Dir) -> Self {
+        Self {
+            shape: Shape::Step(dir),
+            ..Self::ramp(kind, dir)
         }
     }
 
@@ -262,12 +274,17 @@ impl Block {
         self.shape
     }
 
-    /// The direction the ramp rises towards, `None` for cubes and air.
+    /// The direction the ramp, or the stairs' flight, rises towards, `None` for cubes and air.
     pub const fn ramp_dir(self) -> Option<Dir> {
         match self.shape {
-            Shape::Ramp(d) => Some(d),
+            Shape::Ramp(d) | Shape::Step(d) => Some(d),
             Shape::Cube | Shape::Smooth(_) | Shape::Ladder(_) => None,
         }
+    }
+
+    /// A flight of stairs (`Shape::Step`).
+    pub const fn is_step(self) -> bool {
+        matches!(self.shape, Shape::Step(_))
     }
 
     /// A ladder block.
@@ -279,7 +296,7 @@ impl Block {
     pub const fn ladder_wall(self) -> Option<Dir> {
         match self.shape {
             Shape::Ladder(wall) => Some(wall),
-            Shape::Cube | Shape::Smooth(_) | Shape::Ramp(_) => None,
+            Shape::Cube | Shape::Smooth(_) | Shape::Ramp(_) | Shape::Step(_) => None,
         }
     }
 
@@ -305,7 +322,11 @@ impl Block {
     pub const fn torch(self) -> Option<Dir> {
         match self.shape {
             Shape::Smooth(Finish::Sides(torch) | Finish::Both(torch)) => torch,
-            Shape::Smooth(Finish::Floor) | Shape::Cube | Shape::Ramp(_) | Shape::Ladder(_) => None,
+            Shape::Smooth(Finish::Floor)
+            | Shape::Cube
+            | Shape::Ramp(_)
+            | Shape::Step(_)
+            | Shape::Ladder(_) => None,
         }
     }
 }
@@ -319,6 +340,7 @@ impl From<Block> for u8 {
             Shape::Smooth(Finish::Sides(torch)) => 9 + torch.map_or(0, |side| 1 + side as u8),
             Shape::Smooth(Finish::Floor) => 14,
             Shape::Smooth(Finish::Both(torch)) => 15 + torch.map_or(0, |side| 1 + side as u8),
+            Shape::Step(d) => 20 + d as u8,
         };
         b.kind as u8 + 4 * shape
     }
@@ -354,6 +376,7 @@ impl TryFrom<u8> for Block {
                     floor.with_smooth_sides(torch)
                 })
             }
+            s @ 20..=23 if kind.is_solid() => Ok(Block::step(kind, Dir::ALL[s as usize - 20])),
             _ => Err(format!("invalid block code {v}")),
         }
     }
@@ -539,6 +562,11 @@ impl World {
         self.block(p).ramp_dir()
     }
 
+    /// A flight of stairs at `p` (`Shape::Step`).
+    pub fn is_step(&self, p: Pos) -> bool {
+        self.block(p).is_step()
+    }
+
     /// A ladder block at `p`.
     pub fn is_ladder(&self, p: Pos) -> bool {
         self.block(p).is_ladder()
@@ -576,6 +604,11 @@ impl World {
     pub fn set_block(&mut self, p: Pos, block: Block) {
         match block.shape() {
             Shape::Ramp(d) => self.set_ramp(p, block.kind(), d),
+            Shape::Step(d) => {
+                self.set_ramp(p, block.kind(), d);
+                let i = self.index(p);
+                self.blocks[i] = block;
+            }
             Shape::Ladder(wall) => self.set_ladder(p, block.kind(), wall),
             Shape::Cube => self.set(p, block.kind()),
             Shape::Smooth(_) => {

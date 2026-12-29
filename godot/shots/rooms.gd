@@ -78,9 +78,9 @@ func run() -> bool:
 			kit.settle_effects()
 			main._refresh_markers()
 		await _film(ROOM_VIEW, part[0])
-	if not await _show_tall(room.ladder[-1]):
+	if not await _show_tall(room.way[-1]):
 		return false
-	var again: Dictionary = main.sim.check_room(room.low, Vector3i(room.high.x, room.low.y, room.high.z), TALL)
+	var again: Dictionary = main.sim.check_room(room.low, Vector3i(room.high.x, room.low.y, room.high.z), TALL, "", main.ANYWHERE)
 	print("room again: %s" % again.text)
 	if not again.text.ends_with("it is all open already"):
 		return kit.fail("rooms shots: not all dug: %s" % again.text)

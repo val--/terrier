@@ -337,7 +337,7 @@ varying float upper;
 void vertex() {
 	// The uneven floor over a block of the shown level (`mesher::SHELTERED_ALPHA`) lies under its cap, a hair in
 	// places: it showed through as white scratches.
-	bool capped = COLOR.a > 0.85 && COLOR.a < 0.95 && UV.x > level - 0.5;
+	bool capped = COLOR.a > 0.85 && COLOR.a < 0.95 && abs(UV.x - level) < 0.5;
 	// Of what is over the level, the shader drops all but the tall rooms' walls (`raised`); it casts no shadow.
 	upper = UV.x > level + 0.5 ? 1.0 : 0.0;
 	if (UV.x > level + 0.5 && (UV.x > tallest - 0.5 || IN_SHADOW_PASS) || capped) {
@@ -376,6 +376,17 @@ void vertex() {
 const vec3 EDGE = vec3(0.85, 0.91, 1.0);
 const vec3 RAW_EDGE = vec3(0.30, 0.28, 0.27);
 
+// From a side, past its facets (`mesher::ROUGH_ROCK`), towards the block it is of.
+vec2 inward(vec3 way) {
+	return abs(way.y) > 0.8 ? vec2(0.0) : -0.3 * (abs(way.x) > abs(way.z) ? vec2(sign(way.x), 0.0) : vec2(0.0, sign(way.z)));
+}
+
+// The door up the stairs of a tall room.
+bool is_door(vec2 at) {
+	float what = room(at).a;
+	return what > 0.25 && what < 0.75;
+}
+
 // Over the shown level, only the walls of its tall rooms show (`tall.rs`), up to their ceiling: how high the room before
 // this one goes, 0 where nothing is to be drawn. Those that turn their back to the camera, on its side,
 // are culled. None hides anything: where the floor of another room, or the ground outdoors, lies behind on the level, or the
@@ -383,10 +394,19 @@ const vec3 RAW_EDGE = vec3(0.30, 0.28, 0.27);
 float raised(vec3 at, vec3 way, float kind, vec3 toward) {
 	vec2 front = at.xz;
 	if (kind < 1.5) {  // no ladder nor torch, which stand in the room
-		if (abs(way.y) > 0.8) {
+		vec4 own = room(at.xz + inward(way));
+		if (own.a > 0.75) {  // its stairs
+			return own.r * 255.0;
+		}
+		front -= inward(way);
+		bool door = is_door(front);
+		if (abs(way.y) > 0.8 && !(door && way.y > 0.0 && at.y > level + own.r * 255.0 - 1.4)) {
 			return 0.0;
 		}
-		front += 0.3 * (abs(way.x) > abs(way.z) ? vec2(sign(way.x), 0.0) : vec2(0.0, sign(way.z)));
+		// Their door, from the room only: the stairs are on its side towards the camera.
+		if (door && room(front + vec2(sign(toward.x), 0.0)).a < 0.75 && room(front + vec2(0.0, sign(toward.z))).a < 0.75) {
+			return 0.0;
+		}
 	}
 	float high = room(front).r * 255.0;
 	if (high < 1.5 || toward.y < 0.05) {
@@ -419,7 +439,8 @@ void fragment() {
 	// of a pixel's centre just past it, and dropping those let the background through as light dots.
 	float leeway = 0.5 * fwidth(tall);
 	float high = upper > 0.5 ? raised(world_pos, face, UV.y, INV_VIEW_MATRIX[2].xyz) : 0.0;
-	if (upper > 0.5 ? tall > level + high : tall > cut_y + leeway && whole < 0.5) {
+	bool stairs = shown > 0.5 && room(world_pos.xz + inward(face)).a > 0.75;
+	if (upper > 0.5 ? tall > level + high : tall > cut_y + leeway && whole < 0.5 && !stairs) {
 		discard;
 	}
 	vec3 albedo = COLOR.rgb;
@@ -467,8 +488,11 @@ void fragment() {
 		lit = daylight(world_pos.xz + (abs(face.y) < 0.9 && UV.y < 0.5 ? face.xz * 0.02 : vec2(0.0))) * pow(0.82, depth);
 		dim = covered || lit < 0.98;
 	}
-	if (upper > 0.5 && UV.y < 1.5 && tall > level + high - 0.08) {
+	if (upper > 0.5 && UV.y < 1.5 && tall > level + high - 0.08 && face.y < 0.8) {
 		albedo = smoothed(UV.y) ? EDGE : RAW_EDGE;
+	}
+	if (upper > 0.5 && UV.y < 1.5 && is_door(world_pos.xz - inward(face))) {
+		albedo *= 0.35;  // the way out is dark
 	}
 	if (dim && lamp_count > 0) {
 		EMISSION = albedo * lamp_color * lamplight(world_pos, normalize(face), normal);
@@ -514,7 +538,7 @@ uniform vec3 pointer = vec3(0.0);
 uniform vec2 pointer_reach = vec2(1.0, 2.0);
 uniform float pointer_grid = 0.0;
 // The shown level's tall rooms (`tall.rs`), a texel a column: how high (0: none); green, a
-// ladder; blue, open at the level and known. The level
+// ladder; blue, open at the level and known; alpha, 1 for the rock its stairs are cut in, half for their door. The level
 // over the highest of them.
 uniform sampler2D rooms : filter_nearest, hint_default_black;
 uniform float tallest = 0.0;
@@ -1017,7 +1041,7 @@ pub struct TerrierView {
     daylight: Daylight,
     day_map: Option<Gd<ImageTexture>>,
     /// The shown level's tall rooms (`tall::heights`), as of `solid_of`, and as a texture (`rooms`).
-    tall: Vec<u8>,
+    tall: tall::Tall,
     tall_map: Option<Gd<ImageTexture>>,
     base: Base<Node3D>,
 }
@@ -1166,7 +1190,7 @@ impl INode3D for TerrierView {
             roof_map: None,
             daylight: Daylight::default(),
             day_map: None,
-            tall: Vec::new(),
+            tall: tall::Tall::default(),
             tall_map: None,
             base,
         }
@@ -1507,7 +1531,7 @@ impl TerrierView {
         if !self.level_mode || x < 0 || z < 0 || x >= width {
             return false;
         }
-        let high = self.tall.get((z * width + x) as usize).copied();
+        let high = self.tall.heights.get((z * width + x) as usize).copied();
         let over = at.y - self.sim.bind().view_level() as f32;
         over >= 0.0 && over < f32::from(high.unwrap_or(0)) - 0.05
     }
@@ -2010,16 +2034,16 @@ impl TerrierView {
         let (world, known) = (sim.world(), sim.known());
         self.tall = tall::heights(world, known, level);
         let size = world.size();
-        let bytes: Vec<u8> = (self.tall.iter().enumerate())
+        let bytes: Vec<u8> = (self.tall.heights.iter().enumerate())
             .flat_map(|(i, &high)| {
                 let p = Pos::new(i as i32 % size.x, level, i as i32 / size.x);
                 let open = world.in_bounds(p) && known.contains(p) && !world.is_full(p);
                 let on = |yes: bool| 255 * u8::from(yes);
-                [high, on(world.is_ladder(p)), on(open)]
+                [high, on(world.is_ladder(p)), on(open), self.tall.stairs[i]]
             })
             .collect();
         let bytes = PackedByteArray::from(bytes);
-        let Some(image) = Image::create_from_data(size.x, size.z, false, Format::RGB8, &bytes)
+        let Some(image) = Image::create_from_data(size.x, size.z, false, Format::RGBA8, &bytes)
         else {
             return;
         };
@@ -2029,7 +2053,7 @@ impl TerrierView {
             }
             map => *map = ImageTexture::create_from_image(&image),
         }
-        let highest = self.tall.iter().copied().max().unwrap_or(0).max(1);
+        let highest = self.tall.heights.iter().copied().max().unwrap_or(0).max(1);
         let tallest = (level as f32 + f32::from(highest)).to_variant();
         self.cut_material
             .set_shader_parameter("rooms", &self.tall_map.to_variant());
@@ -2054,7 +2078,12 @@ impl TerrierView {
             .collect();
         let bytes: Vec<u8> = (0..size.z)
             .flat_map(|z| (0..size.x).map(move |x| Pos::new(x, level, z)))
-            .map(|p| 255 * u8::from(world.in_bounds(p) && world.is_full(p)))
+            .map(|p| {
+                // The stairs of a tall room stand in its light, and so does their door (`update_tall`).
+                let stairs = self.tall.stairs.get((p.z * size.x + p.x) as usize);
+                let stands = stairs.is_none_or(|&s| s == 0);
+                255 * u8::from(stands && world.in_bounds(p) && world.is_full(p))
+            })
             .collect();
         let bytes = PackedByteArray::from(bytes);
         let Some(image) = Image::create_from_data(size.x, size.z, false, Format::R8, &bytes) else {

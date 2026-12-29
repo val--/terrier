@@ -46,6 +46,10 @@ pub enum OrderKind {
     /// (`ladder_steps`). Saved as `{"Ladder": wall}`; format 10 saved it as "Spiral" (its first
     /// lot's name), with no wall: read as `Dir::PlusX`, then given its wall on load (`save.rs`).
     Ladder(Dir),
+    /// Turns a block into a flight of a room's stairs (`Shape::Step`) rising towards the direction, its headroom
+    /// dug first, as for a ramp: from its foot, its head or its sides, whichever a dwarf gets to. Given with a room
+    /// only (`Sim::order_room`), so it waits for a way in rather than being refused.
+    Step(Dir),
     /// Works the sides of a wall smooth (`Shape::Smooth`), a cube beside a cell a dwarf can stand in,
     /// from such a cell on its level, in `SMOOTH_HITS` hits. The block stays: it opens nothing, gives
     /// nothing and traps nobody.
@@ -65,6 +69,7 @@ enum SavedOrderKind {
     RampDown(Dir),
     Fell,
     Ladder(Dir),
+    Step(Dir),
     Spiral,
     Smooth,
     SmoothFloor,
@@ -79,6 +84,7 @@ impl From<SavedOrderKind> for OrderKind {
             SavedOrderKind::RampDown(d) => OrderKind::RampDown(d),
             SavedOrderKind::Fell => OrderKind::Fell,
             SavedOrderKind::Ladder(wall) => OrderKind::Ladder(wall),
+            SavedOrderKind::Step(d) => OrderKind::Step(d),
             SavedOrderKind::Spiral => OrderKind::Ladder(Dir::PlusX),
             SavedOrderKind::Smooth => OrderKind::Smooth,
             SavedOrderKind::SmoothFloor => OrderKind::SmoothFloor,
@@ -90,7 +96,7 @@ impl OrderKind {
     /// The direction the ramp the order carves rises towards, `None` for digs.
     pub const fn ramp(self) -> Option<Dir> {
         match self {
-            OrderKind::RampUp(d) | OrderKind::RampDown(d) => Some(d),
+            OrderKind::RampUp(d) | OrderKind::RampDown(d) | OrderKind::Step(d) => Some(d),
             OrderKind::Dig
             | OrderKind::DigDown
             | OrderKind::Fell
@@ -98,6 +104,11 @@ impl OrderKind {
             | OrderKind::Smooth
             | OrderKind::SmoothFloor => None,
         }
+    }
+
+    /// A flight of stairs (`OrderKind::Step`).
+    pub const fn is_step(self) -> bool {
+        matches!(self, OrderKind::Step(_))
     }
 
     /// The wall of the ladder level the order carves, `None` for any other order.
@@ -602,7 +613,7 @@ impl Sim {
         let spots = order_spots(&self.world, after, target, kind);
         // The trap rule holds for an order no dwarf reaches too: it is given, to wait
         // (`DigError::refuses`). Far from every dwarf, `joined_nearby` clears it at once.
-        let result = if spots.is_empty() && kind.ramp().is_some() {
+        let result = if spots.is_empty() && kind.ramp().is_some() && !kind.is_step() {
             Err(DigError::NoRampSide)
         } else if !reaches.iter().all(|r| stays_joined(after, &changed, r)) {
             Err(DigError::WouldTrap)
@@ -978,7 +989,7 @@ impl Sim {
         if !beside(&self.world, target, kind).any(|q| region.contains(q)) {
             return Err(DigError::Unreachable);
         }
-        if !any_spot && kind.ramp().is_some() {
+        if !any_spot && kind.ramp().is_some() && !kind.is_step() {
             return Err(DigError::NoRampSide);
         }
         // In his region, so a walk to each exists. Held spots are left out before the trap check
@@ -1354,6 +1365,7 @@ fn takes_later(
         OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell | OrderKind::Ladder(_) => before,
         OrderKind::RampUp(_)
         | OrderKind::RampDown(_)
+        | OrderKind::Step(_)
         | OrderKind::Smooth
         | OrderKind::SmoothFloor => (order_spots(later, later, p, kind).into_iter())
             .filter(|q| before.contains(q))
@@ -1399,7 +1411,7 @@ pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Resul
                 _ => Err(DigError::NoTree),
             }
         }
-        OrderKind::RampUp(_) | OrderKind::RampDown(_) => {
+        OrderKind::RampUp(_) | OrderKind::RampDown(_) | OrderKind::Step(_) => {
             // A ramp is always inside the world and solid: this comes first, as it always has.
             if world.ramp(target).is_some() {
                 return Err(DigError::AlreadyRamp);
@@ -1689,6 +1701,7 @@ pub(super) fn order_blocks(world: &World, target: Pos, kind: OrderKind) -> Vec<P
 /// otherwise (a felled tree's cell is air already: the order changes no block).
 pub(super) fn block_after(world: &World, p: Pos, target: Pos, kind: OrderKind) -> Block {
     match (kind, kind.ramp()) {
+        (OrderKind::Step(rise), _) if p == target => Block::step(world.get(p).cut_into(), rise),
         (_, Some(rise)) if p == target => Block::ramp(world.get(p).cut_into(), rise),
         (OrderKind::Ladder(wall), _) if p == target => Block::ladder(world.get(p).cut_into(), wall),
         (OrderKind::Smooth, _) => world.block(p).with_smooth_sides(None),
@@ -1702,7 +1715,7 @@ pub(super) fn block_after(world: &World, p: Pos, target: Pos, kind: OrderKind) -
 /// those, and the cell on top of it (he carves the ladder on down under his feet). A wall to smooth:
 /// the cells beside it on its level (`beside_wall`); a floor, those beside the cell on it. Ramps: the
 /// cell next to the target from which he walks onto the new ramp afterwards, by its low end for
-/// a ramp up (onto it, going up) and by its high end for a ramp down (onto it, going down); a
+/// a ramp up (onto it, going up) and by its high end for a ramp down (onto it, going down), any side for stairs; a
 /// floor, or a ramp leading on in the same line.
 pub fn order_spots(world: &World, after: &World, target: Pos, kind: OrderKind) -> Vec<Pos> {
     let (side, onto) = match kind {
@@ -1717,6 +1730,15 @@ pub fn order_spots(world: &World, after: &World, target: Pos, kind: OrderKind) -
         }
         OrderKind::Smooth => return beside_wall(world, target),
         OrderKind::SmoothFloor => return beside_wall(world, target.up()),
+        OrderKind::Step(_) => {
+            return beside(world, target, kind)
+                .filter(|&q| {
+                    world.is_standable(q)
+                        && after.is_standable(q)
+                        && move_between(after, q, target).is_some()
+                })
+                .collect();
+        }
         OrderKind::RampUp(rise) => (rise.opposite(), MoveKind::RampUp),
         OrderKind::RampDown(rise) => (rise, MoveKind::RampDown),
     };

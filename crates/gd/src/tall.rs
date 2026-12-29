@@ -9,21 +9,46 @@ pub const MOST: i32 = 8;
 /// A hollow of fewer cells is no room: the way out of a stair, a ladder's head.
 const LEAST: usize = 4;
 
+/// What a tall room's cells are to its stairs (`Tall::stairs`): nothing, the door up them, or the rock they are
+/// cut in, which shows whole.
+pub const DOOR: u8 = 128;
+pub const STAIRS: u8 = 255;
+
+/// The tall rooms of a level, per column.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tall {
+    pub heights: Vec<u8>,
+    pub stairs: Vec<u8>,
+}
+
 /// Per column (row by row, x first), how many levels are shown from `level` up: 0 where the level cut is as
 /// everywhere. A tall room's cells are open, known to the colony and roofed, two levels high or more, and
 /// most of their region stands on the level's floor (seen from its middle, a room is cut as ever). Its
-/// ladders, in the wall, go as high as it.
-pub fn heights(world: &World, known: &Known, level: i32) -> Vec<u8> {
+/// ladders, in the wall, go as high as it, and so do the flights of its stairs and their door.
+pub fn heights(world: &World, known: &Known, level: i32) -> Tall {
     let size = world.size();
     let at = |x: i32, z: i32| (z * size.x + x) as usize;
     let mut open = vec![0; (size.x * size.z) as usize];
     let mut ladders = Vec::new();
+    let mut flights = Vec::new();
     for z in 0..size.z {
         for x in 0..size.x {
             let p = Pos::new(x, level, z);
             let free = |p: Pos| {
                 world.in_bounds(p) && known.contains(p) && (world.is_air(p) || world.is_ladder(p))
             };
+            // Rock up to a flight of stairs, and the air over it.
+            let rock = (0..MOST)
+                .take_while(|&up| world.is_full(p.offset(0, up, 0)))
+                .count() as i32;
+            let flight = p.offset(0, rock, 0);
+            if world.is_step(flight) && known.contains(flight) {
+                let over = (rock + 1..MOST)
+                    .take_while(|&up| free(p.offset(0, up, 0)))
+                    .count() as i32;
+                flights.push((flight, (rock + 1 + over) as u8));
+                continue;
+            }
             let high = (0..MOST).take_while(|&up| free(p.offset(0, up, 0))).count() as i32;
             let roofed = || (world.surface_level(x, z)).is_some_and(|top| top > level + high);
             if high < 2 || !roofed() {
@@ -76,7 +101,33 @@ pub fn heights(world: &World, known: &Known, level: i32) -> Vec<u8> {
         let room = beside(x, z).map(|(x, z)| rooms[at(x, z)]).max();
         shown[at(x, z)] = high.min(room.unwrap_or(0));
     }
-    shown
+    let mut stairs = vec![0; shown.len()];
+    // From the lowest: each stands beside the room, or behind the one under it.
+    flights.sort_by_key(|(p, _)| p.y);
+    for (p, high) in flights {
+        let i = at(p.x, p.z);
+        let Some(room) = beside(p.x, p.z).map(|(x, z)| shown[at(x, z)]).max() else {
+            continue;
+        };
+        if room < 2 {
+            continue;
+        }
+        shown[i] = high.min(room);
+        stairs[i] = STAIRS;
+        let door = (world.ramp(p)).map(|rise| rise.step(p, 1));
+        let door = door
+            .filter(|&q| world.is_floor(q) && known.contains(q))
+            .map(|q| at(q.x, q.z))
+            .filter(|&q| shown[q] == 0);
+        if let Some(q) = door {
+            shown[q] = shown[i];
+            stairs[q] = DOOR;
+        }
+    }
+    Tall {
+        heights: shown,
+        stairs,
+    }
 }
 
 #[cfg(test)]
@@ -114,13 +165,14 @@ mod tests {
     fn a_tall_room_and_its_ladder_show_whole_from_its_floor_only() {
         let w = world();
         let known = Known::all(w.size());
-        let of = |level: i32, x: i32, z: i32| heights(&w, &known, level)[(z * 12 + x) as usize];
+        let of =
+            |level: i32, x: i32, z: i32| heights(&w, &known, level).heights[(z * 12 + x) as usize];
         assert_eq!([of(2, 2, 2), of(2, 4, 4), of(2, 5, 3)], [4, 4, 4]);
         // The corridor, the rock and the shaft are cut as ever.
         assert_eq!([of(2, 1, 3), of(2, 7, 7), of(2, 9, 9)], [0, 0, 0]);
         for level in [1, 3, 4, 5] {
             assert!(
-                heights(&w, &known, level).iter().all(|&h| h == 0),
+                heights(&w, &known, level).heights.iter().all(|&h| h == 0),
                 "{level}"
             );
         }
@@ -130,7 +182,7 @@ mod tests {
     fn neither_open_ground_nor_what_nobody_knows_is_a_tall_room() {
         let mut w = world();
         let known = Known::new(w.size());
-        assert!(heights(&w, &known, 2).iter().all(|&h| h == 0));
+        assert!(heights(&w, &known, 2).heights.iter().all(|&h| h == 0));
         for y in 6..10 {
             for z in 2..5 {
                 for x in 2..5 {
@@ -139,6 +191,28 @@ mod tests {
             }
         }
         let known = Known::all(w.size());
-        assert!(heights(&w, &known, 2).iter().all(|&h| h == 0));
+        assert!(heights(&w, &known, 2).heights.iter().all(|&h| h == 0));
+    }
+
+    #[test]
+    fn a_tall_rooms_stairs_show_whole_up_to_their_door() {
+        let mut w = world();
+        for x in 0..3 {
+            for y in 2..=2 + x {
+                w.set(Pos::new(2 + x, y, 2), BlockKind::Rock);
+            }
+            let p = Pos::new(2 + x, 2 + x, 2);
+            w.set_block(p, terrier_sim::Block::step(BlockKind::Rock, Dir::PlusX));
+        }
+        w.set(Pos::new(5, 5, 2), BlockKind::Air);
+        let tall = heights(&w, &Known::all(w.size()), 2);
+        let of = |x: i32, z: i32| {
+            (
+                tall.heights[(z * 12 + x) as usize],
+                tall.stairs[(z * 12 + x) as usize],
+            )
+        };
+        assert_eq!([of(2, 2), of(3, 2), of(4, 2)], [(4, STAIRS); 3]);
+        assert_eq!([of(5, 2), of(3, 3), of(6, 2)], [(4, DOOR), (4, 0), (0, 0)]);
     }
 }

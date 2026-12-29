@@ -50,6 +50,7 @@ extends Node
 ## with `--greetings-only`, only greetings.gd (96, how dwarves greet; in no other run);
 ## with `--watching-only`, only watching.gd (98, what a dwarf with nothing to do looks at; in no other run);
 ## with `--rooms-only`, only rooms.gd (99, the room tool and a tall room's view; in no other run);
+## with `--room-stairs-only`, only room_stairs.gd (100, a room shaped in its section, and its stairs; in no other run);
 ## with `--smooth-only`, only smooth.gd (95, walls worked smooth and their torches; in no other run);
 ## with `--underground-only`, only underground.gd (72, an underground level on the map alone,
 ## with hidden caverns and without) then fort.gd (73, the fort of the player's screenshot; in no
@@ -180,6 +181,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/smooth.gd")]
 	if "--rooms-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/rooms.gd")]
+	if "--room-stairs-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/room_stairs.gd")]
 	if "--lamps-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/lamps.gd")]
 	if "--underground-only" in OS.get_cmdline_user_args():

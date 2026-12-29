@@ -16,11 +16,11 @@ use godot::prelude::*;
 use terrier_sim::path::{ladder_mouth, standing_position};
 use terrier_sim::worldgen::check_size;
 use terrier_sim::{
-    Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event, FixedClock,
-    HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind, Pace, Pastime, Pos,
-    ROOM_HEIGHTS, RoomError, RoomPlan, SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError,
-    TICKS_PER_SECOND, TickReport, Why, World, in_sight, is_floor, is_wall, ladder_steps,
-    ladder_stop_reason, tree_height, tree_variant,
+    Access, Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event,
+    FixedClock, HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind, Pace,
+    Pastime, Pos, ROOM_HEIGHTS, RoomError, RoomPlan, RoomWish, SLEEP_FULL, START_DWARVES,
+    STEP_TICKS, Sim, StockpileError, TICKS_PER_SECOND, TickReport, Why, World, in_sight, is_floor,
+    is_wall, ladder_steps, ladder_stop_reason, tree_height, tree_variant,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -439,21 +439,39 @@ impl TerrierSim {
     }
 
     /// The room tool: a room of `height` levels whose floor is the rectangle from `from` to `to`, on
-    /// `from`'s level (`Sim::check_room`), ordering nothing. `{ok, low, high, ladder, over, text}`: its
-    /// lowest and highest corner blocks, the blocks of its ladder, how many levels of ground are left over
-    /// it, and the HUD's line, "Room: 5 × 4, 3 high, 5 levels over it, a ladder in its east wall", or why not.
+    /// `from`'s level (`Sim::check_room`), ordering nothing. `access`: "stairs", or "" for a ladder where it needs
+    /// one; `at`: the cell round it, on its floor's level, nearest which the ladder or the stairs' door is to be
+    /// (under the world: anywhere). `{ok, low, high, access, foot, wall, way, over, text}`: its
+    /// lowest and highest corner blocks, the access it gets ("ladder", "stairs" or ""), the cell of its wall on the
+    /// floor's level, the way to that wall, the blocks of the ladder or of the flights and their
+    /// door from the lowest up, how many levels of ground are left over it, and the HUD's line, "Room: 5 × 4, 3 high, 5 levels over it, a ladder in its east wall", or why not.
     #[func]
-    fn check_room(&mut self, from: Vector3i, to: Vector3i, height: i32) -> VarDictionary {
+    fn check_room(
+        &mut self,
+        from: Vector3i,
+        to: Vector3i,
+        height: i32,
+        access: GString,
+        at: Vector3i,
+    ) -> VarDictionary {
         let (low, high) = room_corners(from, to, height);
-        let plan = (self.sim).check_room_with(low, high, self.dig_check.reaches(&self.sim));
+        let wish = room_wish(&access, at);
+        let plan = (self.sim).check_room_with(low, high, wish, self.dig_check.reaches(&self.sim));
         room_answer(self.sim.world(), low, high, &plan)
     }
 
     /// Orders that room, whole (`Sim::order_room`): the same answer, `text` saying so.
     #[func]
-    fn order_room(&mut self, from: Vector3i, to: Vector3i, height: i32) -> VarDictionary {
+    fn order_room(
+        &mut self,
+        from: Vector3i,
+        to: Vector3i,
+        height: i32,
+        access: GString,
+        at: Vector3i,
+    ) -> VarDictionary {
         let (low, high) = room_corners(from, to, height);
-        let plan = self.sim.order_room(low, high);
+        let plan = (self.sim).order_room(low, high, room_wish(&access, at));
         let mut answer = room_answer(self.sim.world(), low, high, &plan);
         if let Ok(plan) = &plan {
             self.dig_check.invalidate();
@@ -470,7 +488,8 @@ impl TerrierSim {
 
     /// The ground cut upright, as the colony knows it: `size.x` columns from `from` on, along x or z,
     /// by `size.y` levels up from its own, level by level. Per cell: 0 open sky, 1 open under a roof, 2
-    /// outside the world, 3 to 5 a block of grass, dirt or rock, 6 to 8 a ramp in them, 9 a ladder; 16
+    /// outside the world, 3 to 5 a block of grass, dirt or rock, 6 to 8 a ramp in them seen from its end, 9 a
+    /// ladder, 10 or 11 a ramp or a flight of stairs that rises along the cut, or back along it; 16
     /// more with an order on it.
     #[func]
     fn section(&self, from: Vector3i, along_x: bool, size: Vector2i) -> PackedByteArray {
@@ -489,8 +508,12 @@ impl TerrierSim {
             };
             let shape = if world.is_ladder(p) {
                 9
-            } else if world.ramp(p).is_some() {
-                6 + kind
+            } else if let Some(rise) = world.ramp(p) {
+                match (rise, along_x) {
+                    (Dir::PlusX, true) | (Dir::PlusZ, false) => 10,
+                    (Dir::MinusX, true) | (Dir::MinusZ, false) => 11,
+                    _ => 6 + kind,
+                }
             } else {
                 3 + kind
             };
@@ -1950,6 +1973,24 @@ fn room_corners(from: Vector3i, to: Vector3i, height: i32) -> (Pos, Pos) {
     )
 }
 
+/// The access asked for a room (`TerrierSim::check_room`).
+fn room_wish(access: &GString, at: Vector3i) -> RoomWish {
+    RoomWish {
+        access: (*access == "stairs").then_some(Access::Stairs),
+        at: (at.y >= 0).then_some(to_pos(at)),
+    }
+}
+
+/// The side of the room from `low` to `high` its access' `foot` is on.
+fn wall_of(low: Pos, high: Pos, foot: Pos) -> Dir {
+    match () {
+        () if foot.x > high.x => Dir::PlusX,
+        () if foot.x < low.x => Dir::MinusX,
+        () if foot.z > high.z => Dir::PlusZ,
+        () => Dir::MinusZ,
+    }
+}
+
 /// What the room tool says of the room from `low` to `high`, `plan` as the sim answers
 /// (`TerrierSim::check_room`).
 fn room_answer(
@@ -1959,14 +2000,24 @@ fn room_answer(
     plan: &Result<RoomPlan, RoomError>,
 ) -> VarDictionary {
     let over = levels_over(world, low, high);
-    let ladder: Array<Vector3i> = (plan.iter().filter_map(|p| p.ladder))
-        .flat_map(|foot| (low.y..=high.y).map(move |y| Vector3i::new(foot.x, y, foot.z)))
+    let access = plan.as_ref().ok().and_then(|p| p.access.as_ref());
+    let way: Array<Vector3i> = (access.iter().flat_map(|a| &a.blocks))
+        .map(|&p| to_v3i(p))
         .collect();
+    let kind = access.map_or("", |a| match a.kind {
+        Access::Ladder => "ladder",
+        Access::Stairs => "stairs",
+    });
+    let foot = access.map_or(Vector3i::ZERO, |a| to_v3i(a.foot));
+    let wall = access.map_or(Vector3i::ZERO, |a| dir_vector(wall_of(low, high, a.foot)));
     dict(&[
         ("ok", plan.is_ok().to_variant()),
         ("low", to_v3i(low).to_variant()),
         ("high", to_v3i(high).to_variant()),
-        ("ladder", ladder.to_variant()),
+        ("access", kind.to_variant()),
+        ("foot", foot.to_variant()),
+        ("wall", wall.to_variant()),
+        ("way", way.to_variant()),
         ("over", over.to_variant()),
         ("text", room_text(low, high, over, plan).to_variant()),
     ])
@@ -1997,14 +2048,20 @@ fn room_text(low: Pos, high: Pos, over: i32, plan: &Result<RoomPlan, RoomError>)
         Ok(plan) => plan,
         Err(why) => return format!("{size}: {why}"),
     };
-    let ladder = plan.ladder.map_or("", |foot| match () {
-        () if foot.x > high.x => ", a ladder in its east wall",
-        () if foot.x < low.x => ", a ladder in its west wall",
-        () if foot.z > high.z => ", a ladder in its south wall",
-        () => ", a ladder in its north wall",
+    let access = plan.access.as_ref().map_or(String::new(), |access| {
+        let wall = match wall_of(low, high, access.foot) {
+            Dir::PlusX => "east",
+            Dir::MinusX => "west",
+            Dir::PlusZ => "south",
+            Dir::MinusZ => "north",
+        };
+        match access.kind {
+            Access::Ladder => format!(", a ladder in its {wall} wall"),
+            Access::Stairs => format!(", stairs up to a door in its {wall} wall"),
+        }
     });
     format!(
-        "{size}, {over} level{} over it{ladder}",
+        "{size}, {over} level{} over it{access}",
         if over == 1 { "" } else { "s" }
     )
 }

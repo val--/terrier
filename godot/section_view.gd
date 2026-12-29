@@ -1,11 +1,23 @@
 extends PanelContainer
 ## The room tool's section, under the mini-map while a room is laid out (main.gd _show_room): the ground cut
-## upright along the room's longer side, through its middle, as the colony knows it (TerrierSim.section):
+## upright through the room, as the colony knows it (TerrierSim.section):
 ## sky, soil, rooms, ladders and orders, the room in the middle of it with a dwarf in it for scale, how high it is
-## and how much ground is left over it. It takes no order.
+## and how much ground is left over it. The mouse shapes the room in it: its ceiling and its sides are pulled, its ladder or
+## its stairs slid along the wall at the back or put in the one at either end, the wheel raises or lowers it, a button turns the section
+## a quarter, two more choose a ladder or stairs. It gives no order: main.gd does, on these signals.
+
+## The room pulled to these corner blocks.
+signal pulled(low: Vector3i, high: Vector3i)
+## Its access chosen: "" (a ladder where it needs one) or "stairs".
+signal access_chosen(kind: String)
+## Its access put at the wall over this cell, on the floor's level.
+signal access_put(at: Vector3i)
+signal turned
+## A right click.
+signal dropped
 
 ## Its height, a share of its width.
-const ASPECT := 0.72
+const ASPECT := 0.8
 ## A cell's side in pixels, at most, and what shows round the room, in cells.
 const CELL_MAX := 26.0
 const AROUND := 4
@@ -14,6 +26,10 @@ const OVER := 2
 const TITLE := 20.0
 const NUMBERS := 26.0
 const PAD := 4.0
+## The buttons' row, under the ground.
+const FOOT := 28.0
+## How near the pointer takes hold of an edge, in pixels.
+const REACH := 7.0
 const FONT_SIZE := 13
 const SKY := Color("80aacd")
 const CAVE := Color("26242a")
@@ -39,14 +55,23 @@ var _key := []
 var _cells := PackedByteArray()
 var _from := Vector3i.ZERO
 var _size := Vector2i.ZERO
-var _along_x := true
+## Looking towards `_ahead`, `_right` is to the right; `_first`: the first cell shown, along it.
+var _right := Vector3i.RIGHT
+var _ahead := Vector3i.FORWARD
+var _first := 0
+## Quarter turns from looking north, -1 while nobody turned it.
+var _turns := -1
+## The room is laid out: it can be shaped. What the mouse holds of it, and what is under it: "left", "right", "ceiling",
+## "access", or a button ("turn", "ladder", "stairs").
+var _open := false
+var _held := ""
+var _over := ""
 var _cell := 1.0
 
 
 func _init(sim: TerrierSim, panel_color: Color, border: Color) -> void:
 	_sim = sim
 	visible = false
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var frame := StyleBoxFlat.new()
 	frame.bg_color = panel_color
 	frame.border_color = border
@@ -54,57 +79,221 @@ func _init(sim: TerrierSim, panel_color: Color, border: Color) -> void:
 	frame.set_content_margin_all(2.0)
 	add_theme_stylebox_override("panel", frame)
 	_face = Control.new()
-	_face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_face.gui_input.connect(_on_input)
+	_face.mouse_exited.connect(func(): _point_at(""))
 	_face.clip_contents = true
 	_face.draw.connect(_draw_face)
 	add_child(_face)
 
 
-## Shows `room` (TerrierSim.check_room; empty: hides it) in `width` pixels; `stamp`: what the ground depends on.
-func show_room(room: Dictionary, width: float, stamp: Variant) -> void:
+## Shows `room` (TerrierSim.check_room; empty: hides it) in `width` pixels; `open`: it can be shaped; `asked`: the access
+## chosen; `stamp`: what the ground depends on.
+func show_room(room: Dictionary, width: float, open: bool, asked: String, stamp: Variant) -> void:
 	visible = not room.is_empty()
 	if not visible:
 		line = PackedVector2Array()
 		_key = []
+		_turns = -1
+		_held = ""
 		return
 	size = Vector2(width, floorf(width * ASPECT))
-	var key := [room.low, room.high, room.ok, room.ladder, size, stamp]
+	var key := [room.low, room.high, room.ok, room.access, room.foot, size, open, asked, _turns, _held, stamp]
 	if key == _key:
 		return
 	_key = key
 	_room = room
+	_room.asked = asked
+	_open = open
 	_cut()
 	_face.queue_redraw()
 
 
-## Chooses the cells shown and reads them.
+## A quarter turn to the right: what was at the right end is at the back.
+func turn() -> void:
+	_turns = (_look() + 1) % 4
+	turned.emit()
+
+
+## The way it looks, in quarter turns from north: as chosen, else along the stairs, else along the longer side.
+func _look() -> int:
+	if _turns >= 0:
+		return _turns
+	if _room.access == "stairs":
+		return 0 if _room.wall.x != 0 else 1
+	return 0 if _room.high.x - _room.low.x >= _room.high.z - _room.low.z else 1
+
+
+func _along(cell: Vector3i) -> int:
+	return cell.x * _right.x + cell.z * _right.z
+
+
+## The room's first cell along the section, and how many it has.
+func _span() -> Vector2i:
+	var ends := [_along(_room.low), _along(_room.high)]
+	return Vector2i(ends.min(), ends.max() - ends.min() + 1)
+
+
+## Chooses the cells shown and reads them. While the mouse holds a part of the room, the ground stays where it is.
 func _cut() -> void:
 	var low: Vector3i = _room.low
 	var high: Vector3i = _room.high
-	_along_x = high.x - low.x >= high.z - low.z
-	var wide: int = high.x - low.x + 1 if _along_x else high.z - low.z + 1
-	var inner := size - Vector2(4.0 + NUMBERS + PAD, 4.0 + TITLE + PAD)
-	var bottom := maxi(low.y - UNDER, 0)
-	# Up to the open air over it, where it fits.
-	var top: int = high.y + _room.over + OVER
-	_cell = floorf(minf(CELL_MAX, minf(inner.y / (top - bottom + 1), inner.x / (wide + 2 * AROUND))))
-	_cell = maxf(_cell, minf(12.0, floorf(inner.x / (wide + 2))))
-	_size = Vector2i((inner / _cell).ceil())
-	var middle := (low + high) / 2
-	_from = Vector3i(middle.x, bottom, middle.z)
-	if _along_x:
-		_from.x = low.x - (_size.x - wide) / 2
-	else:
-		_from.z = low.z - (_size.x - wide) / 2
-	_cells = _sim.section(_from, _along_x, _size)
-	var last := _from + (Vector3i(_size.x, 0, 0) if _along_x else Vector3i(0, 0, _size.x))
-	var half := Vector2(0.0, 0.5) if _along_x else Vector2(0.5, 0.0)
-	line = PackedVector2Array([Vector2(_from.x, _from.z) + half, Vector2(last.x, last.z) + half])
+	if _held.is_empty():
+		_ahead = [Vector3i(0, 0, -1), Vector3i(1, 0, 0), Vector3i(0, 0, 1), Vector3i(-1, 0, 0)][_look()]
+		_right = Vector3i(-_ahead.z, 0, _ahead.x)
+		var span := _span()
+		var inner := size - Vector2(4.0 + NUMBERS + PAD, 4.0 + TITLE + FOOT)
+		var bottom := maxi(low.y - UNDER, 0)
+		# Up to the open air over it, where it fits.
+		var top: int = high.y + _room.over + OVER
+		_cell = floorf(minf(CELL_MAX, minf(inner.y / (top - bottom + 1), inner.x / (span.y + 2 * AROUND))))
+		_cell = maxf(_cell, minf(12.0, floorf(inner.x / (span.y + 2))))
+		_size = Vector2i((inner / _cell).ceil())
+		_first = span.x - (_size.x - span.y) / 2
+		_from.y = bottom
+	# Through its ladder or its stairs where they stand at an end, else through its middle.
+	var plane: Vector3i = (low + high) / 2
+	if _room.wall != Vector3i.ZERO and _along(_room.wall) != 0:
+		plane = _room.foot
+	plane *= Vector3i.ONE - _right.abs()
+	var one := plane + _right * _first
+	var other := plane + _right * (_first + _size.x - 1)
+	_from = Vector3i(mini(one.x, other.x), _from.y, mini(one.z, other.z))
+	_cells = _sim.section(_from, _right.x != 0, _size)
+	var half := Vector2(0.5, 0.5)
+	line = PackedVector2Array([Vector2(one.x, one.z) + half, Vector2(other.x, other.z) + half])
+
+
+## What the section has in the cell `k` along and `up` over the first (TerrierSim.section).
+func _code(k: int, up: int) -> int:
+	if up >= _size.y:
+		return 0
+	var code := _cells[up * _size.x + (k if _right.x + _right.z > 0 else _size.x - 1 - k)]
+	if (code & 15) in [10, 11] and _right.x + _right.z < 0:
+		code ^= 1
+	return code
 
 
 ## The top left corner, in pixels, of the cell `k` along and `up` over the first.
 func _at(k: float, up: float) -> Vector2:
-	return Vector2(NUMBERS + k * _cell, _face.size.y - PAD - (up + 1.0) * _cell)
+	return Vector2(NUMBERS + k * _cell, _face.size.y - FOOT - (up + 1.0) * _cell)
+
+
+## The room's rectangle, in pixels.
+func _box() -> Rect2:
+	var span := _span()
+	var tall: int = _room.high.y - _room.low.y + 1
+	return Rect2(_at(span.x - _first, _room.high.y - _from.y), Vector2(span.y, tall) * _cell)
+
+
+func _buttons() -> Dictionary:
+	var y := _face.size.y - FOOT + 4.0
+	var half := floorf((_face.size.x - 12.0) / 2.0)
+	return {
+		"turn": Rect2(_face.size.x - 74.0, 1.0, 72.0, TITLE - 2.0),
+		"ladder": Rect2(4.0, y, half, FOOT - 7.0),
+		"stairs": Rect2(8.0 + half, y, half, FOOT - 7.0),
+	}
+
+
+## The part of the room, or the button, under `at`.
+func _part(at: Vector2) -> String:
+	if not _open:
+		return ""
+	var buttons := _buttons()
+	for name: String in buttons:
+		if buttons[name].has_point(at):
+			return name
+	var box := _box()
+	if at.x > box.position.x - REACH and at.x < box.end.x + REACH and absf(at.y - box.position.y) < REACH:
+		return "ceiling"
+	if at.y > box.position.y and at.y < box.end.y:
+		if absf(at.x - box.position.x) < REACH:
+			return "left"
+		if absf(at.x - box.end.x) < REACH:
+			return "right"
+	for block: Vector3i in _room.way:
+		if Rect2(_at(_along(block) - _first, block.y - _from.y), Vector2(_cell, _cell)).has_point(at):
+			return "access"
+	return ""
+
+
+func _point_at(part: String) -> void:
+	if part == _over:
+		return
+	_over = part
+	_face.mouse_default_cursor_shape = {"ceiling": CURSOR_VSIZE, "left": CURSOR_HSIZE, "right": CURSOR_HSIZE,
+		"access": CURSOR_DRAG, "": CURSOR_ARROW}.get(part, CURSOR_POINTING_HAND)
+	_face.queue_redraw()
+
+
+func _on_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		if _held.is_empty():
+			_point_at(_part(event.position))
+		else:
+			_pull(event.position)
+	elif event is InputEventMouseButton and _open:
+		match event.button_index:
+			MOUSE_BUTTON_LEFT when event.pressed:
+				var part := _part(event.position)
+				match part:
+					"turn": turn()
+					"ladder": access_chosen.emit("")
+					"stairs": access_chosen.emit("stairs")
+					_: _held = part
+			MOUSE_BUTTON_LEFT when not _held.is_empty():
+				_held = ""
+				_key = []
+				turned.emit()
+			MOUSE_BUTTON_RIGHT when event.pressed:
+				dropped.emit()
+			MOUSE_BUTTON_WHEEL_UP when event.pressed:
+				pulled.emit(_room.low, _room.high + Vector3i.UP)
+			MOUSE_BUTTON_WHEEL_DOWN when event.pressed:
+				pulled.emit(_room.low, _room.high + Vector3i.DOWN)
+	_face.accept_event()
+
+
+## The part held follows the pointer, from cell to cell.
+func _pull(to: Vector2) -> void:
+	var low: Vector3i = _room.low
+	var high: Vector3i = _room.high
+	var span := _span()
+	var along := (to.x - NUMBERS) / _cell + _first
+	if _held == "access":
+		var k := floori(along)
+		var last := span.x + span.y - 1
+		var at: Vector3i
+		if k < span.x or k > last:  # in the wall at that end, across from where it is
+			var across: Vector3i = (low + high) / 2
+			if _along(_room.wall) != 0:
+				across = _room.foot
+			elif _room.access == "stairs":  # along the wall at the back
+				across = high if _ahead.x + _ahead.z > 0 else low
+			at = across * (Vector3i.ONE - _right.abs()) + _right * clampi(k, span.x - 1, last + 1)
+		else:
+			at = _right * k + _ahead.abs() * (high + Vector3i.ONE if _ahead.x + _ahead.z > 0 else low - Vector3i.ONE)
+		access_put.emit(Vector3i(at.x, low.y, at.z))
+		return
+	if _held == "ceiling":
+		high.y = low.y + roundi((_face.size.y - FOOT - to.y) / _cell) + _from.y - low.y - 1
+	else:
+		var from := span.x
+		var last := span.x + span.y - 1
+		if _held == "left":
+			from = mini(roundi(along), last)
+		else:
+			last = maxi(roundi(along) - 1, from)
+		var ends := [from, last] if _right.x + _right.z > 0 else [-last, -from]
+		var most := _sim.world_size()
+		if _right.x != 0:
+			low.x = maxi(ends[0], 0)
+			high.x = mini(ends[1], most.x - 1)
+		else:
+			low.z = maxi(ends[0], 0)
+			high.z = mini(ends[1], most.z - 1)
+	if low != _room.low or high != _room.high:
+		pulled.emit(low, high)
 
 
 func _draw_face() -> void:
@@ -113,7 +302,7 @@ func _draw_face() -> void:
 	var square := Vector2(_cell, _cell)
 	for up in _size.y:
 		for k in _size.x:
-			var code := _cells[up * _size.x + k]
+			var code := _code(k, up)
 			var what := code & 15
 			var at := _at(k, up)
 			var ground := what >= 3 and what <= 5
@@ -121,21 +310,23 @@ func _draw_face() -> void:
 			if ground:
 				color = GROUND[what - 3]
 			elif what > 5:
-				color = CAVE if up + 1 < _size.y and _cells[(up + 1) * _size.x + k] != 0 else SKY
+				color = CAVE if up + 1 < _size.y and _code(k, up + 1) != 0 else SKY
 			_face.draw_rect(Rect2(at, square), color)
 			if ground and _cell >= 8.0:
 				_face.draw_rect(Rect2(at + Vector2(0.0, _cell - 1.0), Vector2(_cell, 1.0)), color.darkened(0.12))
 				_face.draw_rect(Rect2(at + Vector2(_cell - 1.0, 0.0), Vector2(1.0, _cell)), color.darkened(0.12))
-			if what >= 6 and what <= 8:  # a ramp: half a block
+			if what >= 6 and what <= 8:  # a ramp from its end: half a block
 				_face.draw_rect(Rect2(at + Vector2(0.0, _cell / 2.0), Vector2(_cell, _cell / 2.0)), GROUND[what - 6])
 			if what == 9:
 				_draw_ladder(at)
+			if what >= 10:
+				_draw_flight(at, what == 10, GROUND[2])
 			if code & 16:
 				_face.draw_rect(Rect2(at, square), ORDER)
+	_draw_room()
 	_face.draw_rect(Rect2(0.0, 0.0, _face.size.x, TITLE), NOTHING)
 	_face.draw_rect(Rect2(0.0, TITLE, NUMBERS - 1.0, _face.size.y), NOTHING)
-	_face.draw_rect(Rect2(0.0, _face.size.y - PAD, _face.size.x, PAD), NOTHING)
-	_draw_room()
+	_face.draw_rect(Rect2(0.0, _face.size.y - FOOT, _face.size.x, FOOT), NOTHING)
 	var font := get_theme_font("font", "Label")
 	var every := 1 if _cell >= 16.0 else 2 if _cell >= 9.0 else 5
 	for up in _size.y:
@@ -143,40 +334,84 @@ func _draw_face() -> void:
 		if (_from.y + up) % every == 0 and y > TITLE - 2.0:
 			_face.draw_string(font, Vector2(0.0, y + _cell / 2.0 + 4.0), str(_from.y + up),
 				HORIZONTAL_ALIGNMENT_RIGHT, NUMBERS - 6.0, 11, NUMBER)
-	_face.draw_string(font, Vector2(6.0, 14.0), "Section, %s" % ("west to east" if _along_x else "north to south"),
+	var ends := {Vector3i(1, 0, 0): "west to east", Vector3i(-1, 0, 0): "east to west",
+		Vector3i(0, 0, 1): "north to south", Vector3i(0, 0, -1): "south to north"}
+	_face.draw_string(font, Vector2(6.0, 14.0), "Section, %s" % ends[_right],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, PALE)
+	if _open:
+		var tall: bool = _room.high.y - _room.low.y + 1 > 2
+		var stairs: bool = _room.asked == "stairs"
+		_draw_button("turn", "Turn  R", false)
+		_draw_button("ladder", "Ladder, for now" if tall else "No stairs", not stairs)
+		_draw_button("stairs", "Stairs", stairs)
 
 
-func _draw_ladder(at: Vector2) -> void:
+func _draw_button(name: String, text: String, on: bool) -> void:
+	var font := get_theme_font("font", "Label")
+	var at: Rect2 = _buttons()[name]
+	_face.draw_rect(at, Color(ROOM, 0.32) if on else Color(PALE, 0.16 if _over == name else 0.07))
+	_face.draw_rect(at, ROOM if on else Color(PALE, 0.35), false, 1.0)
+	_face.draw_string(font, Vector2(at.position.x, at.get_center().y + 4.5), text,
+		HORIZONTAL_ALIGNMENT_CENTER, at.size.x, FONT_SIZE - 1, PALE)
+
+
+func _draw_ladder(at: Vector2, alpha := 1.0) -> void:
 	var w := maxf(1.0, _cell * 0.12)
 	for x: float in [0.2, 0.68]:
-		_face.draw_rect(Rect2(at + Vector2(_cell * x, 0.0), Vector2(w, _cell)), LADDER)
+		_face.draw_rect(Rect2(at + Vector2(_cell * x, 0.0), Vector2(w, _cell)), Color(LADDER, alpha))
 	for y: float in [0.2, 0.65]:
-		_face.draw_rect(Rect2(at + Vector2(_cell * 0.2, _cell * y), Vector2(_cell * 0.6, w)), LADDER)
+		_face.draw_rect(Rect2(at + Vector2(_cell * 0.2, _cell * y), Vector2(_cell * 0.6, w)), Color(LADDER, alpha))
 
 
-## The room, its ladder where the section shows its side, a dwarf on its floor, and its two measures.
+## Four steps in the cell at `at`, up to the right or to the left.
+func _draw_flight(at: Vector2, to_right: bool, color: Color) -> void:
+	for i in 4:
+		var high := _cell * (i + 0.5) / 4.0
+		var x := _cell * (i if to_right else 3 - i) / 4.0
+		_face.draw_rect(Rect2(at + Vector2(x, _cell - high), Vector2(_cell / 4.0, high)), color)
+		_face.draw_rect(Rect2(at + Vector2(x, _cell - high), Vector2(_cell / 4.0, 1.5)), LADDER)
+
+
+## The access: a ladder, or the flights on the rock left under them and their door; at an end from its side, in the wall at the back whole,
+## in the one before the section faint.
+func _draw_access() -> void:
+	var wall: Vector3i = _room.wall
+	var end := _along(wall)
+	var front := wall == -_ahead
+	var alpha := 0.45 if front else 1.0
+	var square := Vector2(_cell, _cell)
+	for i: int in _room.way.size():
+		var block: Vector3i = _room.way[i]
+		var at := _at(_along(block) - _first, block.y - _from.y)
+		if _room.access == "ladder":
+			_draw_ladder(at, alpha)
+		elif i == _room.way.size() - 1:
+			_face.draw_rect(Rect2(at, square), Color(CAVE, alpha))
+			_face.draw_rect(Rect2(at, square), Color(LADDER, alpha), false, 2.0)
+		else:
+			var rock := Rect2(at + Vector2(0.0, _cell), Vector2(_cell, _cell * i))
+			if end != 0:
+				_face.draw_rect(rock, GROUND[2])
+				_draw_flight(at, end > 0, GROUND[2])
+			else:
+				for step in 4:
+					_face.draw_rect(Rect2(at + Vector2(0.0, _cell * (step + 0.5) / 4.0), Vector2(_cell, 1.5)), Color(LADDER, alpha))
+	if _over == "access" or _held == "access":
+		for block: Vector3i in _room.way:
+			_face.draw_rect(Rect2(_at(_along(block) - _first, block.y - _from.y), square), Color(PALE, 0.22))
+
+
+## The room, its access, a dwarf on its floor, its two measures and what to pull it by.
 func _draw_room() -> void:
-	var low: Vector3i = _room.low
-	var high: Vector3i = _room.high
-	var first: int = low.x - _from.x if _along_x else low.z - _from.z
-	var wide: int = high.x - low.x + 1 if _along_x else high.z - low.z + 1
-	var tall := high.y - low.y + 1
-	var floor_up := low.y - _from.y
-	var corner := _at(first, floor_up + tall - 1)
-	var box := Rect2(corner, Vector2(wide, tall) * _cell)
+	var tall: int = _room.high.y - _room.low.y + 1
+	var box := _box()
 	var color: Color = ROOM if _room.ok else REFUSED
 	_face.draw_rect(box, Color(color, 0.3))
 	for up in range(1, tall):
 		var y := box.end.y - up * _cell
 		_face.draw_line(Vector2(box.position.x, y), Vector2(box.end.x, y), Color(color, 0.45), 1.0)
-	for block: Vector3i in _room.ladder:
-		var k: int = block.x - _from.x if _along_x else block.z - _from.z
-		if k < first or k >= first + wide:
-			_draw_ladder(_at(k, block.y - _from.y))
-	var feet := Vector2(corner.x + _cell * (wide * 0.5 if wide < 3 else 1.5), box.end.y)
-	_face.draw_rect(Rect2(feet + Vector2(-_cell * 0.24, -_cell * 0.52), Vector2(_cell * 0.48, _cell * 0.52)), COAT)
-	_face.draw_circle(feet + Vector2(0.0, -_cell * 0.66), _cell * 0.22, SKIN)
+	_draw_access()
+	_draw_dwarf(box)
 	_face.draw_rect(box, color, false, 2.0)
 	_note(Vector2(box.end.x + _cell + 5.0, box.get_center().y + 5.0), "%d high" % tall, color.lightened(0.35))
 	var over: int = _room.over
@@ -185,6 +420,34 @@ func _draw_room() -> void:
 		var top := maxf(box.position.y - over * _cell, TITLE)
 		_face.draw_line(Vector2(middle, box.position.y), Vector2(middle, top), NOTE, 2.0)
 		_note(Vector2(middle + 6.0, (box.position.y + top) / 2.0 + 5.0), "%d over it" % over, NOTE)
+	if _open:
+		var long := clampf(_cell * 1.2, 12.0, 26.0)
+		_draw_grip("ceiling", Vector2(middle, box.position.y), Vector2(long, 6.0))
+		_draw_grip("left", Vector2(box.position.x, box.get_center().y), Vector2(6.0, long))
+		_draw_grip("right", Vector2(box.end.x, box.get_center().y), Vector2(6.0, long))
+
+
+## A dwarf on the floor, clear of the stairs.
+func _draw_dwarf(box: Rect2) -> void:
+	var taken := {}
+	for block: Vector3i in _room.way:
+		taken[_along(block)] = true
+	var span := _span()
+	var k := span.x
+	for near in span.y:
+		k = span.x + (near + mini(1, span.y / 3)) % span.y
+		if not taken.has(k):
+			break
+	var feet := Vector2(_at(k - _first + 0.5, 0.0).x, box.end.y)
+	_face.draw_rect(Rect2(feet + Vector2(-_cell * 0.24, -_cell * 0.52), Vector2(_cell * 0.48, _cell * 0.52)), COAT)
+	_face.draw_circle(feet + Vector2(0.0, -_cell * 0.66), _cell * 0.22, SKIN)
+
+
+func _draw_grip(part: String, middle: Vector2, long: Vector2) -> void:
+	var on := part == _held or (part == _over and _held.is_empty())
+	var at := Rect2(middle - long / 2.0, long)
+	_face.draw_rect(at.grow(1.5), NOTHING)
+	_face.draw_rect(at, Color.WHITE if on else ROOM.lightened(0.45))
 
 
 func _note(at: Vector2, text: String, color: Color) -> void:

@@ -1,9 +1,18 @@
 //! Rooms ordered whole (`Sim::order_room`): where one can go, and that dwarves dig all of it.
 
 use terrier_sim::{
-    BlockKind, DigError, Dir, Event, OrderKind, Pos, ROOM_HEIGHTS, RoomError, Sim, World,
+    Access, BlockKind, DigError, Dir, Event, OrderKind, Pos, ROOM_HEIGHTS, RoomError, RoomWish,
+    Sim, World,
 };
 
+const AUTO: RoomWish = RoomWish {
+    access: None,
+    at: None,
+};
+const STAIRS: RoomWish = RoomWish {
+    access: Some(Access::Stairs),
+    at: None,
+};
 const SIDE: i32 = 24;
 /// The surface: the rock is solid under it.
 const TOP: i32 = 13;
@@ -78,8 +87,8 @@ fn a_room_of_any_height_is_dug_whole_from_any_way_in() {
             for size in [(3, 3), (5, 5), (6, 3)] {
                 let mut s = colony(entered(FLOOR + way_in), 5);
                 let (low, high) = corners(size, height);
-                let plan = s.order_room(low, high).unwrap();
-                assert_eq!(plan.ladder.is_some(), height > 2);
+                let plan = s.order_room(low, high, AUTO).unwrap();
+                assert_eq!(plan.access.is_some(), height > 2);
                 let ticks = dig(&mut s, 12_000);
                 let what = format!("height {height}, {size:?}, entered {way_in} up");
                 assert!(ticks.is_some(), "{what}: {} orders left", s.tasks().len());
@@ -102,7 +111,7 @@ fn a_room_of_any_height_is_dug_whole_from_any_way_in() {
 fn a_room_waits_for_its_way_in_then_is_dug() {
     let mut s = colony(rock(), 5);
     let (low, high) = corners((4, 4), 4);
-    s.order_room(low, high).unwrap();
+    s.order_room(low, high, AUTO).unwrap();
     let orders = s.tasks().len();
     for _ in 0..200 {
         s.tick();
@@ -119,7 +128,7 @@ fn a_room_waits_for_its_way_in_then_is_dug() {
 fn the_ladder_stands_in_the_wall_and_leaves_the_ceiling_whole() {
     let mut s = colony(entered(FLOOR), 5);
     let (low, high) = corners((5, 5), 4);
-    let foot = s.order_room(low, high).unwrap().ladder.unwrap();
+    let foot = s.order_room(low, high, AUTO).unwrap().access.unwrap().foot;
     assert!(foot.x > high.x || foot.x < low.x || foot.z > high.z || foot.z < low.z);
     assert!(dig(&mut s, 12_000).is_some());
     for y in low.y..=high.y {
@@ -139,7 +148,7 @@ fn a_room_needs_a_whole_level_over_and_under_it() {
     let s = colony(entered(FLOOR), 5);
     let at = |y: i32, height: i32| {
         let low = Pos::new(12, y, 12);
-        s.check_room(low, low.offset(3, height - 1, 3))
+        s.check_room(low, low.offset(3, height - 1, 3), AUTO)
     };
     // The surface is at TOP: the highest block is TOP - 1, the one that must stay.
     assert!(at(TOP - 3, 2).is_ok());
@@ -154,7 +163,7 @@ fn a_room_needs_a_whole_level_over_and_under_it() {
     // The ladder down from the surface goes through this one.
     let low = Pos::new(3, FLOOR, 10);
     assert!(matches!(
-        s.check_room(low, low.offset(3, 1, 3)),
+        s.check_room(low, low.offset(3, 1, 3), AUTO),
         Err(RoomError::Block(_, DigError::OnLadder))
     ));
 }
@@ -163,22 +172,22 @@ fn a_room_needs_a_whole_level_over_and_under_it() {
 fn rooms_one_over_the_other_keep_a_level_between_them() {
     let mut s = colony(entered(FLOOR), 5);
     let (low, high) = corners((4, 4), 2);
-    s.order_room(low, high).unwrap();
+    s.order_room(low, high, AUTO).unwrap();
     // Ordered, not dug yet: it counts already.
     let over = |s: &Sim, gap: i32| {
         let from = Pos::new(low.x, high.y + 1 + gap, low.z);
-        s.check_room(from, from.offset(3, 1, 3))
+        s.check_room(from, from.offset(3, 1, 3), AUTO)
     };
     assert!(matches!(over(&s, 0), Err(RoomError::NoFloor(_))));
     assert!(over(&s, 1).is_ok());
     assert!(matches!(
-        s.check_room(low, high),
+        s.check_room(low, high, AUTO),
         Err(RoomError::Block(_, DigError::AlreadyOrdered))
     ));
     assert!(dig(&mut s, 6_000).is_some());
     assert!(matches!(over(&s, 0), Err(RoomError::NoFloor(_))));
     assert!(over(&s, 1).is_ok());
-    assert_eq!(s.check_room(low, high), Err(RoomError::Open));
+    assert_eq!(s.check_room(low, high, AUTO), Err(RoomError::Open));
 }
 
 #[test]
@@ -187,9 +196,9 @@ fn a_dug_room_can_be_made_taller_and_keeps_its_ladder() {
     let (low, _) = corners((4, 4), 2);
     for height in [2, 4, 6] {
         let high = low.offset(3, height - 1, 3);
-        let one_more = s.check_room(low, high.down());
+        let one_more = s.check_room(low, high.down(), AUTO);
         assert!(height == 2 || matches!(one_more, Err(RoomError::OutOfReach(_))));
-        let plan = s.order_room(low, high).unwrap();
+        let plan = s.order_room(low, high, AUTO).unwrap();
         let levels = (plan.steps.iter().filter(|(_, k, _)| k.is_ladder())).count();
         let want = match height {
             2 => 0,
@@ -207,7 +216,7 @@ fn cancelling_one_order_of_a_room_cancels_the_room_only() {
     let mut s = colony(entered(FLOOR), 5);
     let (low, high) = corners((4, 4), 4);
     let other = s.order(Pos::new(8, FLOOR, 9), OrderKind::Dig).unwrap();
-    s.order_room(low, high).unwrap();
+    s.order_room(low, high, AUTO).unwrap();
     for _ in 0..300 {
         s.tick();
     }
@@ -221,7 +230,7 @@ fn cancelling_one_order_of_a_room_cancels_the_room_only() {
 fn a_room_goes_on_the_same_from_a_save() {
     let mut s = colony(entered(FLOOR), 5);
     let (low, high) = corners((4, 4), 5);
-    s.order_room(low, high).unwrap();
+    s.order_room(low, high, AUTO).unwrap();
     for _ in 0..700 {
         s.tick();
     }
@@ -232,4 +241,125 @@ fn a_room_goes_on_the_same_from_a_save() {
     assert!(a.is_some());
     assert_eq!(a, b);
     assert_eq!(s.save_json(), loaded.save_json());
+}
+
+/// The flights and the door, for a room as `corners` gives it, entered `way_in` up.
+fn has_its_stairs(s: &Sim, low: Pos, high: Pos, access: &terrier_sim::RoomAccess, what: &str) {
+    let (door, flights) = access.blocks.split_last().unwrap();
+    assert_eq!(flights.len() as i32, high.y - low.y, "{what}");
+    for (i, &p) in flights.iter().enumerate() {
+        assert!(s.world().is_step(p), "{what}: no flight at {p:?}");
+        assert_eq!(p.y, low.y + i as i32);
+        assert!(
+            (low.y..p.y).all(|y| s.world().is_full(Pos::new(p.x, y, p.z))),
+            "{what}"
+        );
+    }
+    assert!(s.world().is_standable(*door), "{what}");
+    let kept = flights.len() + flights.len() * (flights.len() - 1) / 2;
+    assert_eq!(solid(s, low, high), kept, "{what}");
+    // Up them on foot, no climb.
+    let first = flights[0];
+    let d = s.world().ramp(first).unwrap();
+    let path =
+        terrier_sim::path::find_path(s.world(), d.opposite().step(first, 0), &[*door]).unwrap();
+    assert_eq!(path.len(), flights.len() + 1, "{what}");
+}
+
+#[test]
+fn a_room_with_stairs_is_dug_whole_from_any_way_in() {
+    for height in ROOM_HEIGHTS.0..=ROOM_HEIGHTS.1 {
+        for way_in in 0..height {
+            for size in [(6, 3), (6, 6), (7, 4), (3, 7)] {
+                let mut s = colony(entered(FLOOR + way_in), 5);
+                let (low, high) = corners(size, height);
+                let what = format!("height {height}, {size:?}, entered {way_in} up");
+                let order = s.order_room(low, high, STAIRS);
+                if way_in >= 2 && way_in < height - 1 {
+                    assert_eq!(order, Err(RoomError::StairsCutOff), "{what}");
+                    continue;
+                }
+                if order == Err(RoomError::StairsCutOff) || order == Err(RoomError::NoStairs) {
+                    // Up to their door, no side is long enough for them.
+                    assert!(way_in >= 2 && size.0 < height, "{what}");
+                    continue;
+                }
+                let access = order.unwrap().access.unwrap();
+                let ticks = dig(&mut s, 12_000);
+                assert!(
+                    ticks.is_some(),
+                    "{what}: {:?} left",
+                    s.tasks()
+                        .iter()
+                        .map(|t| (t.target, t.kind))
+                        .collect::<Vec<_>>()
+                );
+                has_its_stairs(&s, low, high, &access, &what);
+                for d in s.dwarves() {
+                    assert!(
+                        (s.reaches().iter())
+                            .any(|r| r.contains(d.pos) && r.contains(Pos::new(6, TOP, 6))),
+                        "{what}: shut in"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_access_goes_where_it_is_asked() {
+    let s = colony(entered(FLOOR), 5);
+    let (low, high) = corners((6, 6), 4);
+    for access in [Access::Ladder, Access::Stairs] {
+        for at in [
+            Pos::new(high.x + 1, FLOOR, low.z + 1),
+            Pos::new(low.x + 2, FLOOR, high.z + 1),
+            Pos::new(low.x + 3, FLOOR, low.z - 1),
+            Pos::new(low.x - 1, FLOOR, high.z),
+        ] {
+            let wish = RoomWish {
+                access: Some(access),
+                at: Some(at),
+            };
+            let got = s.check_room(low, high, wish).unwrap().access.unwrap();
+            assert_eq!((got.kind, got.foot), (access, at));
+        }
+    }
+    let (low, high) = corners((3, 3), 4);
+    assert_eq!(s.check_room(low, high, STAIRS), Err(RoomError::NoStairs));
+}
+
+#[test]
+fn stairs_have_open_sides_and_natural_ramps_do_not() {
+    let mut w = rock();
+    let p = Pos::new(9, TOP, 9);
+    w.set_block(p, terrier_sim::Block::step(BlockKind::Rock, Dir::PlusX));
+    let beside = p.offset(0, 0, 1);
+    use terrier_sim::path::move_between;
+    assert!(move_between(&w, p, beside).is_some() && move_between(&w, beside, p).is_some());
+    w.set(beside, BlockKind::Rock);
+    assert!(
+        move_between(&w, p, beside.up()).is_some() && move_between(&w, beside.up(), p).is_some()
+    );
+    w.set(beside, BlockKind::Air);
+    w.set_ramp(p, BlockKind::Rock, Dir::PlusX);
+    assert!(move_between(&w, p, beside).is_none() && move_between(&w, beside, p).is_none());
+}
+
+#[test]
+fn a_room_with_stairs_made_taller_keeps_them() {
+    let mut s = colony(entered(FLOOR), 5);
+    let (low, high) = corners((6, 4), 3);
+    let access = s.order_room(low, high, STAIRS).unwrap().access.unwrap();
+    assert!(dig(&mut s, 12_000).is_some());
+    let high = high.offset(0, 2, 0);
+    s.order_room(low, high, AUTO).unwrap();
+    assert!(dig(&mut s, 12_000).is_some());
+    for &p in &access.blocks[..2] {
+        assert!(s.world().is_step(p));
+    }
+    assert_eq!(solid(&s, low, high), 3);
+    let again = Sim::load_json(&s.save_json()).unwrap();
+    assert!(again.world().is_step(access.blocks[0]));
 }

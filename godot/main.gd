@@ -216,6 +216,8 @@ const XRay := preload("res://xray.gd")
 const GameSpeed := preload("res://game_speed.gd")
 const MiniMap := preload("res://minimap.gd")
 const SectionView := preload("res://section_view.gd")
+## A room's access where it does best (TerrierSim.check_room).
+const ANYWHERE := Vector3i(0, -1, 0)
 const SaveGame := preload("res://save_game.gd")
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := Color(0.08, 0.1, 0.13)
@@ -387,6 +389,9 @@ var _ladder := {}
 ## to the next.
 var _room := {}
 var _room_height := 2
+## The access asked for ("stairs", or "": a ladder where it needs one), kept too, and where (TerrierSim.check_room).
+var _room_access := ""
+var _room_at := ANYWHERE
 var _room_check := {}
 ## Its preview in 3D: a box as high as the room and one per ladder block, seen through the ground, in the
 ## orders' orange, red when refused (_show_room), and what it was built for.
@@ -588,6 +593,16 @@ func _ready() -> void:
 	$HUD.add_child(minimap)
 	section = SectionView.new(sim, HUD_PANEL, MiniMap.BORDER)
 	$HUD.add_child(section)
+	section.pulled.connect(_pull_room)
+	section.access_chosen.connect(func(kind: String) -> void:
+		_room_access = kind
+		_room_at = ANYWHERE
+		_update_hover(get_viewport().get_mouse_position()))
+	section.access_put.connect(func(at: Vector3i) -> void:
+		_room_at = at
+		_update_hover(get_viewport().get_mouse_position()))
+	section.turned.connect(func(): _update_hover(get_viewport().get_mouse_position()))
+	section.dropped.connect(func(): cancel_drag("Room dropped"))
 	_build_pause_mark()
 	journal = Journal.new(HUD_PANEL)
 	greetings = Greetings.new(sim)
@@ -841,6 +856,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				wardrobe.close()
 			KEY_X when not event.echo and not view_2d:
 				set_low_walls(not world.low_walls())
+			KEY_R when not event.echo and not _room.is_empty():
+				section.turn()
 			KEY_R when not event.echo:
 				turn_ramp()
 			KEY_ESCAPE when not event.echo and not _ladder.is_empty():
@@ -1758,6 +1775,7 @@ func end_drag(screen_pos: Vector2) -> void:
 			_say("Drag over the room's floor, from corner to corner", false)
 		else:
 			_room = {"from": from, "to": to}
+			_room_at = ANYWHERE
 		_update_hover(screen_pos)
 		return
 	if kind == "orders" and to == from:
@@ -1814,7 +1832,7 @@ func ladder_click(screen_pos: Vector2) -> void:
 ## The click on a room laid out: orders it (TerrierSim.order_room), or says why not; it stays laid out then,
 ## to be made lower, say.
 func room_click() -> void:
-	var done: Dictionary = sim.order_room(_room.from, _room.to, _room_height)
+	var done: Dictionary = sim.order_room(_room.from, _room.to, _room_height, _room_access, _room_at)
 	if done.ok:
 		_room = {}
 		_tell(done.text)
@@ -1836,6 +1854,12 @@ func _set_room_height(height: int) -> void:
 	_update_hover(get_viewport().get_mouse_position())
 
 
+## The room laid out, shaped in its section: its lowest and highest corner blocks.
+func _pull_room(low: Vector3i, high: Vector3i) -> void:
+	_room = {"from": low, "to": Vector3i(high.x, low.y, high.z)}
+	_set_room_height(high.y - low.y + 1)
+
+
 ## What the room laid out would order (TerrierSim.check_room), asked again when it, the sim's tick or the
 ## orders change; empty when there is none.
 func _check_room() -> Dictionary:
@@ -1845,21 +1869,21 @@ func _check_room() -> Dictionary:
 	var from: Vector3i = _room.get("from", _drag.get("block", Vector3i.ZERO))
 	var to: Vector3i = _room.to if _room.has("to") else _drag_end()
 	to.y = from.y
-	var key := [from, to, _room_height, sim.tick_count(), _orders_stamp]
+	var key := [from, to, _room_height, _room_access, _room_at, sim.tick_count(), _orders_stamp]
 	if _room_check.get("key", []) != key:
-		_room_check = sim.check_room(from, to, _room_height)
+		_room_check = sim.check_room(from, to, _room_height, _room_access, _room_at)
 		_room_check.key = key
 	return _room_check
 
 
 ## The room laid out (`room`: _check_room; empty: none) in the section and, in 3D, as a box over all of
 ## it, drawn over the ground that hides it and past the level cut, a fine line at each level, and
-## one over each block of its ladder.
+## one over each block of its ladder, or each step of its stairs.
 func _show_room(room: Dictionary) -> void:
 	section.show_room(room, floorf(get_viewport().get_visible_rect().size.x * MiniMap.WIDTH),
-		[sim.terrain_version(), _orders_stamp])
+		not _room.is_empty(), _room_access, [sim.terrain_version(), _orders_stamp])
 	minimap.section_line = section.line
-	var key := [] if room.is_empty() or view_2d else [room.low, room.high, room.ok, room.ladder]
+	var key := [] if room.is_empty() or view_2d else [room.low, room.high, room.ok, room.access, room.foot]
 	if key == _room_key:
 		return
 	_room_key = key
@@ -1876,8 +1900,19 @@ func _show_room(room: Dictionary) -> void:
 		fine.set_shader_parameter("fill", Color(0, 0, 0, 0))
 		fine.set_shader_parameter("width", 0.02)
 		_room_box(Vector3(low.x, y, low.z), Vector3(high.x, y + 0.001, high.z), fine)
-	for block: Vector3i in room.ladder:
-		_room_box(Vector3(block), Vector3(block) + Vector3.ONE, _ladder_materials[0])
+	for i: int in room.way.size():
+		var at := Vector3(room.way[i])
+		if room.access == "ladder" or i == room.way.size() - 1:
+			_room_box(at, at + Vector3.ONE, _ladder_materials[0])
+			continue
+		# A flight of its stairs: four steps, on the rock left under them.
+		var rise := Vector3(room.wall)
+		var middle := at + Vector3(0.5, 0.0, 0.5)
+		var across := Vector3(0.5, 0.0, 0.5) * (Vector3.ONE - rise.abs())
+		for step in 4:
+			var one := middle + rise * (step / 4.0 - 0.5) - across
+			var other := middle + rise * ((step + 1) / 4.0 - 0.5) + across + Vector3.UP * (step + 0.5) / 4.0
+			_room_box(one.min(other), one.max(other), _ladder_materials[0])
 
 
 func _room_box(low: Vector3, high: Vector3, material: Material) -> void:
@@ -1988,7 +2023,7 @@ func _update_hover(screen_pos: Vector2) -> void:
 	var room := _check_room()
 	_show_room(room)
 	if not room.is_empty():
-		_say(room.text + ("   PgUp / PgDn: height%s" % ("" if _room.is_empty() else "   click: order it, Esc: drop it")), room.ok)
+		_say(room.text + ("   PgUp / PgDn: height%s" % ("" if _room.is_empty() else "   shape it in the section   click: order it, Esc: drop it")), room.ok)
 		dragging = true
 		low = room.low
 		high = room.high

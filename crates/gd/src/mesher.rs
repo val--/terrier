@@ -26,7 +26,7 @@ pub struct MeshData {
     /// The level (y) of the block each vertex belongs to: the level cutaway's shader drops the
     /// faces of blocks above the shown level without a rebuild.
     pub levels: Vec<f32>,
-    /// 1 for the faces of a ramp, `LADDER_WHOLE` for a ladder's, `SMOOTH` for a smooth wall's sides,
+    /// 1 for the faces of a ramp, `FLIGHT` for a flight of stairs', `LADDER_WHOLE` for a ladder's, `SMOOTH` for a smooth wall's sides,
     /// `TORCH` and `FLAME` for what hangs on them, 0 for the rest: the level cutaway leaves
     /// both whole on the shown level (their low end on the level's floor, they lead up out of it), so
     /// the way up shows; a ladder's height is not drawn low with the level's either.
@@ -43,6 +43,8 @@ pub struct MeshData {
 /// exactly 1 the caps would lie in the plane of the cut blocks' own tops and fight with them.
 pub const CUT_HEIGHT: f32 = 0.999;
 
+/// `MeshData::ramps` of a flight of stairs' faces: whole on the shown level, as a ramp's.
+const FLIGHT: f32 = 0.75;
 /// `MeshData::ramps` of a ladder's faces.
 const LADDER_WHOLE: f32 = 2.0;
 /// The alpha of the chunks' grass, by which the cut shader knows it (`cut_style::MEADOW`).
@@ -155,6 +157,9 @@ fn cover(block: Block, n: [i32; 3]) -> Cover {
         _ if block.kind() == BlockKind::Air => Cover::None,
         Shape::Cube | Shape::Smooth(_) => Cover::Full,
         Shape::Ladder(_) => Cover::None,
+        // Its treads and sides are drawn by `add_steps`.
+        Shape::Step(_) if n[1] == -1 => Cover::Full,
+        Shape::Step(_) => Cover::None,
         Shape::Ramp(d) => match dir_of(n) {
             None if n[1] == -1 => Cover::Full,
             None => Cover::None,
@@ -182,7 +187,7 @@ fn occludes(world: &World, cell: Pos, corner: [i32; 3]) -> bool {
         _ if block.kind() == BlockKind::Air => false,
         Shape::Cube | Shape::Smooth(_) => true,
         Shape::Ladder(_) => false,
-        Shape::Ramp(d) => along(d, cell, corner) == 1,
+        Shape::Ramp(d) | Shape::Step(d) => along(d, cell, corner) == 1,
     }
 }
 
@@ -274,7 +279,9 @@ pub fn build_chunk_over(
                         add_overgrown_edges(&mut mesh, world, p);
                     }
                 }
-                if let Some(d) = block.ramp_dir() {
+                if let Shape::Step(d) = block.shape() {
+                    add_steps(&mut mesh, world, p, block.kind(), d);
+                } else if let Some(d) = block.ramp_dir() {
                     add_slope(&mut mesh, world, p, block.kind(), d);
                 }
                 if block.is_ladder() {
@@ -1151,6 +1158,115 @@ fn is_bank(world: &World, p: Pos, front: Pos, undug: &dyn Fn(i32, i32) -> bool) 
     }
 }
 
+/// How many steps a flight of stairs has on its level.
+pub const STEPS: i32 = 4;
+/// The worn edge of a step, paler: how deep, how much brighter.
+const NOSING: (f32, f32) = (0.055, 1.55);
+
+/// The most rock a room leaves under a flight of its stairs, in levels (`terrier_sim::ROOM_HEIGHTS`).
+const UNDER_STAIRS: i32 = terrier_sim::ROOM_HEIGHTS.1 - 2;
+
+/// The flight of stairs at `p` rising towards `d`: `STEPS` treads and their risers, the walking slope through the middle
+/// of each, so the floor after the last one is a step up too; its sides and its back down to its own floor.
+fn add_steps(mesh: &mut MeshData, world: &World, p: Pos, kind: BlockKind, d: Dir) {
+    let first = mesh.ramps.len();
+    let base = block_color(kind, false);
+    let shade = |k: f32| {
+        let l = jitter(p) * k;
+        [base[0] * l, base[1] * l, base[2] * l, 1.0]
+    };
+    let y = p.y as f32;
+    let at = |a: f32, b: f32, h: f32| ramp_point(p, d, a, b, y + h);
+    let (dx, dz) = d.delta();
+    let across = [-dz as f32, 0.0, dx as f32];
+    let back = [-dx as f32, 0.0, -dz as f32];
+    let n = STEPS as f32;
+    let [red, green, blue] = cap_of(world, p.down());
+    let cut = [red, green, blue, 1.0];
+    for i in 0..STEPS {
+        let (a0, a1) = (i as f32 / n, (i + 1) as f32 / n);
+        let top = (i as f32 + 0.5) / n;
+        let under = (top - 1.0 / n).max(0.0);
+        let flat = |a: f32, b: f32| {
+            [
+                at(a, 0.0, top),
+                at(b, 0.0, top),
+                at(b, 1.0, top),
+                at(a, 1.0, top),
+            ]
+        };
+        let edge = a0 + NOSING.0;
+        let up = [0.0, 1.0, 0.0];
+        push_polygon(mesh, &flat(a0, edge), up, &[shade(NOSING.1); 4], p.y);
+        // Darker into the corner under the next one.
+        let (light, dark) = (shade(1.12), shade(0.8));
+        push_polygon(mesh, &flat(edge, a1), up, &[light, dark, dark, light], p.y);
+        let riser = [
+            at(a0, 0.0, under),
+            at(a0, 1.0, under),
+            at(a0, 1.0, top),
+            at(a0, 0.0, top),
+        ];
+        push_polygon(mesh, &riser, back, &[shade(0.62); 4], p.y);
+        for (b, out) in [(0.0, across.map(|v| -v)), (1.0, across)] {
+            let q = p.offset(out[0] as i32, 0, out[2] as i32);
+            // The corners of the treads beside it too, or light shows between them.
+            let side = [
+                at(a0, b, 0.0),
+                at(a1, b, 0.0),
+                at(a1, b, top),
+                at(edge, b, top),
+                at(a0, b, top),
+                at(a0, b, under),
+            ];
+            let color = if world.is_full(q) {
+                cut
+            } else {
+                shade(SIDE_SHADE)
+            };
+            push_polygon(mesh, &side, out, &[color; 6], p.y);
+        }
+    }
+    let top = 1.0 - 0.5 / n;
+    let high = |y0: f32, y1: f32| {
+        [
+            at(1.0, 0.0, y0),
+            at(1.0, 1.0, y0),
+            at(1.0, 1.0, y1),
+            at(1.0, 0.0, y1),
+        ]
+    };
+    let behind = d.step(p, 0);
+    let color = if world.is_full(behind) {
+        cut
+    } else {
+        shade(SIDE_SHADE)
+    };
+    push_polygon(mesh, &high(0.0, top), back.map(|v| -v), &[color; 4], p.y);
+    // The rock under it, where it is cut from the rock beside: only ever seen when a tall room shows whole, from behind.
+    for down in 1..=UNDER_STAIRS {
+        let (q, y) = (p.offset(0, -down, 0), -down as f32);
+        if !world.is_full(q) {
+            break;
+        }
+        for (b, out) in [(0.0, across.map(|v| -v)), (1.0, across)] {
+            if world.is_full(q.offset(out[0] as i32, 0, out[2] as i32)) {
+                let side = [
+                    at(0.0, b, y),
+                    at(1.0, b, y),
+                    at(1.0, b, y + 1.0),
+                    at(0.0, b, y + 1.0),
+                ];
+                push_polygon(mesh, &side, out, &[cut; 4], q.y);
+            }
+        }
+        if world.is_full(d.step(q, 0)) && !world.is_step(d.step(p, 1)) {
+            push_polygon(mesh, &high(y, y + 1.0), back.map(|v| -v), &[cut; 4], q.y);
+        }
+    }
+    mesh.ramps[first..].fill(FLIGHT);
+}
+
 /// The slope of a ramp at `p` rising towards `d`: from its low bottom edge to its high top edge.
 /// Its corners are shaded like the top of the block under them: the low ones like the floor
 /// the ramp stands on, the high ones like the top of the ramp's own cell.
@@ -1367,7 +1483,7 @@ pub fn build_ramp_walls(world: &World, level: i32, area: Area) -> MeshData {
     let layer = Layer::new(world, level, area);
     for (x, z) in area.columns() {
         let block = layer.blocks[layer.index(x, z)];
-        if let Some(d) = block.ramp_dir() {
+        if let Shape::Ramp(d) = block.shape() {
             add_ramp_walls(&mut mesh, &layer, Pos::new(x, level, z), block.kind(), d);
         }
     }

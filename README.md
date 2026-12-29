@@ -298,23 +298,34 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
 
 - A drag over its floor, on the level shown, lays it out. PgUp / PgDn (T / G) then set its height, 2 to 6 levels
   (`ROOM_HEIGHTS`; 2 at first: a free block over a dwarf's head), the level shown staying; a click orders it, Esc or a
-  right click drops it. The line at the foot says its size, the ground left over it, its ladder, or why it is refused.
-- Refused: no level of ground left over it, a hole in its floor, all open already, no wall for its ladder, out of
+  right click drops it. The line at the foot says its size, the ground left over it, its ladder or stairs, or why it is refused.
+- Refused: no level of ground left over it, a hole in its floor, all open already, no wall for its ladder, no place for its stairs, out of
   reach from its floor or its ladder (a room dug before is raised by two levels or more, not by one), a block that cannot be dug.
-- A dwarf digs no higher than his head. A room 3 high or more gets a ladder in one of its walls (`room_ladder`), which stays:
-  its floor's level and the ladder are dug first, then the levels from the top down, each once the one before is done
+- A dwarf digs no higher than his head. A room 3 high or more gets a ladder in one of its walls (`room_ladder`), which stays, or
+  stairs (below): its floor's level and the ladder or stairs are dug first, then the levels from the top down, each once the one before is done
   (`RoomTurn`, saved with the order). Cancelling one of its blocks cancels what is left of the room.
 - In 3D it is a box over all of it, seen through the ground, a line at each level. The section (`godot/section_view.gd`,
-  under the mini-map while a room is laid out) shows the ground cut upright along its longer side
-  (`TerrierSim.section`), as the colony knows it: sky, soil, tunnels, the room with a dwarf for scale, its ladder, how high it is and
+  under the mini-map while a room is laid out) shows the ground cut upright, along its longer side or its stairs
+  (`TerrierSim.section`), as the colony knows it: sky, soil, tunnels, the room with a dwarf for scale, its ladder or stairs, how high it is and
   how much is left over it; a line on the mini-map shows where it cuts.
-- Known limit: a cavern nobody knew of, opening in a room or its ladder, may leave the room unfinished; cancel it then.
-- Shots: `--rooms-only` (`shots/rooms.gd`, `99*.png`, in no other run).
+- The mouse shapes the room in its section: pull the ceiling or a side by its grip; the wheel raises or lowers it; slide the
+  ladder or the stairs along the wall at the back, or into the wall at either end; Turn (R) looks a quarter further round, so each of
+  the four walls comes to the back; two buttons choose a ladder ("for now": meant to be replaced) or stairs. The access goes to
+  the nearest place that takes it (`RoomWish.at`). The kind and the height are kept for the next room, not the place.
+- Stairs (`Access::Stairs`, `room_stairs`): one flight a level, straight along the room up to a door dug in its wall on the top level,
+  on rock the room leaves under them; the room must be longer than it is high less one, and two wide. Left to themselves they go along a side,
+  clear of the ways in. Refused when dwarves only get to the room from high up and not at their door (dug, they would be cut off). A flight is a block
+  of its own (`Shape::Step`, order `OrderKind::Step`): a ramp a dwarf may also step on and off by the side, and carve from any side. In 3D it has four real steps
+  (`mesher.rs` `add_steps`). A room made taller keeps its stairs and gets a new ladder, or new stairs, up to its new top.
+- Not yet: a spiral stairwell, changing the access of a room already dug (dwarves build nothing), ladders that tire.
+- Known limit: a cavern nobody knew of, opening in a room or its ladder or stairs, may leave the room unfinished; cancel it then.
+- Shots: `--rooms-only` (`shots/rooms.gd`, `99*.png`) and `--room-stairs-only` (`shots/room_stairs.gd`, `100*.png`), in no other run.
 
 A tall room shows whole from its floor's level (`crates/gd/src/tall.rs`): a roofed, known region 2 to 8 levels high
 (`MOST`), of 4 cells or more, most of it standing on that level; a cavern too. The walls that face the camera rise to the
 ceiling, those on its side stay cut, whichever way it turns. They hide nothing (`view3d.rs` `raised`): one opens on
-another room's floor or the open ground behind it, on a ladder from foot to top, and round the rock the pointer is on. The dwarves up in
+another room's floor or the open ground behind it, on a ladder from foot to top, and round the rock the pointer is on. Its stairs show whole, with the rock
+they stand on and their door. The dwarves up in
 the room show too (`TerrierView.is_in_tall_room`). On its other levels a room is cut as any other.
 
 ### Tools in 3D
@@ -2655,9 +2666,9 @@ Not in the sim yet. The two parts have different owners:
   not saved) takes the food away and keeps the gauges full: the recorded games play as before
   needs (`tests/tasks.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 13 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  format 14 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction, 5 to 8 a ladder block by its wall's
-  direction (east, west, south, north), 9 a smooth wall, 10 to 13 one with a torch on that side, 14 a smooth floor, 15 to 19 both; what the colony knows, `known`, a bitset of
+  direction (east, west, south, north), 9 a smooth wall, 10 to 13 one with a torch on that side, 14 a smooth floor, 15 to 19 both, 20 to 23 a flight of stairs' direction; what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
   none; a haul as `{kind, from, to, carrying, path}`); the task list with priorities; the move in progress is saved with its kind and elapsed
   ticks; a task's kept hits as `progress`, `[block, hits]`, left out when none; free time's setting, random stream, the colony's start and the chats per pair under
@@ -2665,7 +2676,8 @@ Not in the sim yet. The two parts have different owners:
   stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
   as known is rebuilt on load; a world without caverns saves its bitset whole, so nothing in the
   format says whether a world has caverns: saves from before caverns were a setting load as they
-  were, caverns and unknown included). Format 13 added smooth floors and their order (`"SmoothFloor"`); a format-12 save loads
+  were, caverns and unknown included). Format 14 added a room's stairs and their order (`{"Step": "PlusX"}`); a format-13 save loads
+  as it is. Format 13 added smooth floors and their order (`"SmoothFloor"`); a format-12 save loads
   as it is. Format 12 added smooth walls and their order
   (`"Smooth"`); a format-11 save loads as it is. Format 11 gave a ladder its wall, on its blocks and on its orders
   (`{"Ladder": "PlusX"}`); a format-10 save loads with each ladder walled by `ladder_wall_for` in
