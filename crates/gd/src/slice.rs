@@ -405,7 +405,7 @@ pub fn off_level_tint(bg: Rgb) -> Rgb {
 /// (`off_level_orders`): "dig ordered 1 level below", "ramp up ordered 1 level above".
 pub fn off_level_text(offset: i32, kind: OrderKind) -> String {
     let name = match kind {
-        OrderKind::Dig => "dig",
+        OrderKind::Dig | OrderKind::BringDown => "dig",
         OrderKind::DigDown => "dig down",
         OrderKind::RampUp(_) => "ramp up",
         OrderKind::RampDown(_) => "ramp down",

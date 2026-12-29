@@ -11,6 +11,7 @@ mod needs;
 mod pace;
 mod rooms;
 mod save;
+mod spiral;
 mod stops;
 mod tasks;
 mod trap;
@@ -41,6 +42,7 @@ pub use needs::{
 use pace::Errand;
 pub use rooms::{Access, ROOM_HEIGHTS, RoomAccess, RoomError, RoomPlan, RoomTurn, RoomWish};
 pub use save::{LoadError, SAVE_FORMAT};
+pub use spiral::{WELL_HEIGHTS, is_landing, is_pillar, is_well};
 use stops::{Room, Stops};
 pub use tasks::{
     DigError, LADDER_WALLS, OrderKind, Priority, TORCH_STEPS, Task, dig_spots, in_sight, is_floor,
@@ -505,6 +507,8 @@ pub struct Sim {
     /// the world changes. Not saved.
     #[serde(skip)]
     reach_cache: ReachCache,
+    #[serde(skip)]
+    trapping: Trapping,
     /// The path search arrays of the hauls' walks (`haul_walk`), kept from one to the next: new
     /// ones cost the size of the world each time. Not saved.
     #[serde(skip)]
@@ -529,6 +533,20 @@ pub struct Sim {
 struct ReachCache(Option<Vec<Reach>>);
 
 impl PartialEq for ReachCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// The free orders of rooms refused by the trap rule, which are offered again (`Sim::tried_again`), and the other dwarves'
+/// orders they were refused with: refused still as long as these, the world and the regions are the same. Derived state.
+#[derive(Clone, Debug, Default)]
+struct Trapping {
+    others: Vec<(Pos, OrderKind)>,
+    orders: Vec<(Pos, OrderKind)>,
+}
+
+impl PartialEq for Trapping {
     fn eq(&self, _: &Self) -> bool {
         true
     }
@@ -631,6 +649,7 @@ impl Sim {
             free: FreeTime::new(seed, home),
             items: Items::default(),
             reach_cache: ReachCache::default(),
+            trapping: Trapping::default(),
             haul_paths: PathCache::default(),
             plain_routes: false,
             stops: Stops::default(),
@@ -795,7 +814,10 @@ impl Sim {
     fn take_reaches(&mut self) -> Vec<Reach> {
         match self.reach_cache.0.take() {
             Some(reaches) if self.reaches_hold(&reaches) => reaches,
-            _ => self.reaches(),
+            _ => {
+                self.trapping = Trapping::default();
+                self.reaches()
+            }
         }
     }
 
@@ -810,6 +832,7 @@ impl Sim {
     /// needed. Kept only when it is `self.reaches()` exactly, regions in the same order: every
     /// dwarf still stands on ground in one, the first dwarf's region first, and so on.
     fn update_reaches(&mut self, changed: &[Pos]) {
+        self.trapping = Trapping::default();
         let Some(mut regions) = self.reach_cache.0.take() else {
             return;
         };
@@ -1245,6 +1268,7 @@ impl Sim {
             return false;
         }
         self.reach_cache = ReachCache::default();
+        self.trapping = Trapping::default();
         report
             .events
             .extend(found.into_iter().map(|(at, blocks)| Event::CavernFound {

@@ -310,16 +310,22 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   how much is left over it; a line on the mini-map shows where it cuts.
 - The mouse shapes the room in its section: pull the ceiling or a side by its grip; the wheel raises or lowers it; slide the
   ladder or the stairs along the wall at the back, or into the wall at either end; Turn (R) looks a quarter further round, so each of
-  the four walls comes to the back; two buttons choose a ladder ("for now": meant to be replaced) or stairs. The access goes to
+  the four walls comes to the back; three buttons choose a ladder, stairs or a spiral. The access goes to
   the nearest place that takes it (`RoomWish.at`). The kind and the height are kept for the next room, not the place.
 - Stairs (`Access::Stairs`, `room_stairs`): one flight a level, straight along the room up to a door dug in its wall on the top level,
   on rock the room leaves under them; the room must be longer than it is high less one, and two wide. Left to themselves they go along a side,
   clear of the ways in. Refused when dwarves only get to the room from high up and not at their door (dug, they would be cut off). A flight is a block
   of its own (`Shape::Step`, order `OrderKind::Step`): a ramp a dwarf may also step on and off by the side, and carve from any side. In 3D it has four real steps
   (`mesher.rs` `add_steps`). A room made taller keeps its stairs and gets a new ladder, or new stairs, up to its new top.
-- Not yet: a spiral stairwell, changing the access of a room already dug (dwarves build nothing), ladders that tire.
+- A spiral (`Access::Spiral`, `crates/sim/src/sim/spiral.rs`): 3 by 3 cells round a pillar, a quarter turn a level, a flight in the middle of each side
+  and a landing on each corner, on the block of rock left under each. In a room it goes through the ceiling, to the floor there is over it (or else the first
+  level over the ceiling: nothing leads out of there yet); it starts in the middle, and a click or a drag in the section puts it elsewhere. A floor of 3 by 3 is a stairwell alone, 2 to 40
+  levels (`WELL_HEIGHTS`) from the level shown up: its ends, then as many of its landings as can be, open on what is dug or outdoors beside them. The section draws a sign of it, a zigzag up to where it
+  comes out. In 3D it shows whole in its room (`tall.rs`, `mesher::build_lids`); alone it is cut as the rock is.
+- What is left of a ceiling where nobody gets any more is brought down from the floor (`OrderKind::BringDown`).
+- Not yet: changing the access of a room already dug (dwarves build nothing), ladders that tire.
 - Known limit: a cavern nobody knew of, opening in a room or its ladder or stairs, may leave the room unfinished; cancel it then.
-- Shots: `--rooms-only` (`shots/rooms.gd`, `99*.png`) and `--room-stairs-only` (`shots/room_stairs.gd`, `100*.png`), in no other run.
+- Shots: `--rooms-only` (`shots/rooms.gd`, `99*.png`), `--room-stairs-only` (`shots/room_stairs.gd`, `100*.png`), `--room-spiral-only` (`shots/room_spiral.gd`, `101*.png`), in no other run.
 
 A tall room shows whole from its floor's level (`crates/gd/src/tall.rs`): a roofed, known region 2 to 8 levels high
 (`MOST`), of 4 cells or more, most of it standing on that level; a cavern too. The walls that face the camera rise to the
@@ -2666,7 +2672,7 @@ Not in the sim yet. The two parts have different owners:
   not saved) takes the food away and keeps the gauges full: the recorded games play as before
   needs (`tests/tasks.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 14 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  format 15 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction, 5 to 8 a ladder block by its wall's
   direction (east, west, south, north), 9 a smooth wall, 10 to 13 one with a torch on that side, 14 a smooth floor, 15 to 19 both, 20 to 23 a flight of stairs' direction; what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has

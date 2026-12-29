@@ -389,7 +389,7 @@ var _ladder := {}
 ## to the next.
 var _room := {}
 var _room_height := 2
-## The access asked for ("stairs", or "": a ladder where it needs one), kept too, and where (TerrierSim.check_room).
+## The access asked for ("stairs", "spiral", or "": a ladder where it needs one), kept too, and where (TerrierSim.check_room).
 var _room_access := ""
 var _room_at := ANYWHERE
 var _room_check := {}
@@ -1512,7 +1512,7 @@ func _update_gauge() -> void:
 ## height goes up or down instead, and the level stays.
 func step_level(delta: int) -> void:
 	if _room_shown():
-		_set_room_height(_room_height + delta)
+		_set_room_height(_room_tall() + delta)
 		return
 	if not view_2d and not world.level_mode():
 		set_level_cut(true)  # drops the drag under way, saying so
@@ -1832,7 +1832,7 @@ func ladder_click(screen_pos: Vector2) -> void:
 ## The click on a room laid out: orders it (TerrierSim.order_room), or says why not; it stays laid out then,
 ## to be made lower, say.
 func room_click() -> void:
-	var done: Dictionary = sim.order_room(_room.from, _room.to, _room_height, _room_access, _room_at)
+	var done: Dictionary = sim.order_room(_room.from, _room.to, _room_tall(), _room_access, _room_at)
 	if done.ok:
 		_room = {}
 		_tell(done.text)
@@ -1849,9 +1849,39 @@ func _room_shown() -> bool:
 
 
 func _set_room_height(height: int) -> void:
-	var allowed: Vector2i = sim.room_heights()
-	_room_height = clampi(height, allowed.x, allowed.y)
+	_room_height = height
+	_room_height = _room_tall()
 	_update_hover(get_viewport().get_mouse_position())
+
+
+## The rectangle of the floor laid out, its drag under way or done: from a corner to the other.
+func _room_floor() -> Array[Vector3i]:
+	var from: Vector3i = _room.get("from", _drag.get("block", Vector3i.ZERO))
+	var to: Vector3i = _room.to if _room.has("to") else _drag_end()
+	to.y = from.y
+	return [from, to]
+
+
+## How high it is: as last set, within what it can have.
+func _room_tall() -> int:
+	var ground := _room_floor()
+	var allowed: Vector2i = sim.room_heights(ground[0], ground[1], _room_access)
+	return clampi(_room_height, allowed.x, allowed.y)
+
+
+## What to do next with the room laid out (`room`: _check_room).
+func _room_hint(room: Dictionary) -> String:
+	var spiral := _room_access == "spiral"
+	if _room.is_empty():
+		return "3 × 3: a stairwell alone" if spiral and not room.well else "PgUp / PgDn: height"
+	var order := "   click: order it, Esc: drop it"
+	if room.well:
+		return "PgUp / PgDn: how far up" + order
+	if spiral and room.ok:
+		return "click in the section: put the stairs there" + order
+	if not spiral and room.high.x - room.low.x == 2 and room.high.z - room.low.z == 2:
+		return "Spiral, in the section: a stairwell alone" + order
+	return "PgUp / PgDn: height   shape it in the section" + order
 
 
 ## The room laid out, shaped in its section: its lowest and highest corner blocks.
@@ -1866,19 +1896,20 @@ func _check_room() -> Dictionary:
 	if not _room_shown():
 		_room_check = {}
 		return {}
-	var from: Vector3i = _room.get("from", _drag.get("block", Vector3i.ZERO))
-	var to: Vector3i = _room.to if _room.has("to") else _drag_end()
-	to.y = from.y
-	var key := [from, to, _room_height, _room_access, _room_at, sim.tick_count(), _orders_stamp]
+	var ground := _room_floor()
+	var from := ground[0]
+	var to := ground[1]
+	var tall := _room_tall()
+	var key := [from, to, tall, _room_access, _room_at, sim.tick_count(), _orders_stamp]
 	if _room_check.get("key", []) != key:
-		_room_check = sim.check_room(from, to, _room_height, _room_access, _room_at)
+		_room_check = sim.check_room(from, to, tall, _room_access, _room_at)
 		_room_check.key = key
 	return _room_check
 
 
 ## The room laid out (`room`: _check_room; empty: none) in the section and, in 3D, as a box over all of
 ## it, drawn over the ground that hides it and past the level cut, a fine line at each level, and
-## one over each block of its ladder, or each step of its stairs.
+## one over each block of its ladder, or each step of its stairs, and each landing of a spiral.
 func _show_room(room: Dictionary) -> void:
 	section.show_room(room, floorf(get_viewport().get_visible_rect().size.x * MiniMap.WIDTH),
 		not _room.is_empty(), _room_access, [sim.terrain_version(), _orders_stamp])
@@ -1902,17 +1933,22 @@ func _show_room(room: Dictionary) -> void:
 		_room_box(Vector3(low.x, y, low.z), Vector3(high.x, y + 0.001, high.z), fine)
 	for i: int in room.way.size():
 		var at := Vector3(room.way[i])
-		if room.access == "ladder" or i == room.way.size() - 1:
+		if i >= room.rises.size():
+			if room.access == "spiral":
+				break
 			_room_box(at, at + Vector3.ONE, _ladder_materials[0])
 			continue
 		# A flight of its stairs: four steps, on the rock left under them.
-		var rise := Vector3(room.wall)
+		var rise := Vector3(room.rises[i])
 		var middle := at + Vector3(0.5, 0.0, 0.5)
 		var across := Vector3(0.5, 0.0, 0.5) * (Vector3.ONE - rise.abs())
 		for step in 4:
 			var one := middle + rise * (step / 4.0 - 0.5) - across
 			var other := middle + rise * ((step + 1) / 4.0 - 0.5) + across + Vector3.UP * (step + 0.5) / 4.0
 			_room_box(one.min(other), one.max(other), _ladder_materials[0])
+	for landing: Vector3i in room.landings:
+		var at := Vector3(landing)
+		_room_box(at, at + Vector3(1.0, 0.06, 1.0), _ladder_materials[0])
 
 
 func _room_box(low: Vector3, high: Vector3, material: Material) -> void:
@@ -2023,7 +2059,7 @@ func _update_hover(screen_pos: Vector2) -> void:
 	var room := _check_room()
 	_show_room(room)
 	if not room.is_empty():
-		_say(room.text + ("   PgUp / PgDn: height%s" % ("" if _room.is_empty() else "   shape it in the section   click: order it, Esc: drop it")), room.ok)
+		_say("%s   %s" % [room.text, _room_hint(room)], room.ok)
 		dragging = true
 		low = room.low
 		high = room.high

@@ -616,7 +616,7 @@ fn a_save_from_before_caverns_were_a_setting_loads_as_it_was() {
     let json = sim.save_json();
     assert_eq!(
         fnv(json
-            .replacen("\"format\":14", "\"format\":11", 1)
+            .replacen("\"format\":15", "\"format\":11", 1)
             .as_bytes()),
         SAVE_AT_41C6EF4,
         "the save as 41c6ef4 wrote it"

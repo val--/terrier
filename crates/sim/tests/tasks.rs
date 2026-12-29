@@ -519,13 +519,13 @@ fn scripted_game(
 
 /// The body of a save as this build writes it, after its format number.
 fn body_of(save: &str) -> &str {
-    save.strip_prefix(r#"{"format":14,"#)
-        .expect("a format 14 save")
+    save.strip_prefix(r#"{"format":15,"#)
+        .expect("a format 15 save")
 }
 
 /// A save with no ladder (and no stair record, written by the first format 10 saves) as format 9
 /// wrote it: the same text but for the format number (format 10 only added a block shape, an
-/// order kind and two move kinds, format 11 a ladder's wall in them, format 12 smooth walls, format 13 smooth floors, format 14 stairs, which such a game never
+/// order kind and two move kinds, format 11 a ladder's wall in them, format 12 smooth walls, format 13 smooth floors, format 14 stairs, format 15 a ceiling brought down, which such a game never
 /// writes).
 fn as_format_9(save: &str) -> String {
     for new in [

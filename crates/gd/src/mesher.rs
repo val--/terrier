@@ -15,6 +15,7 @@ use crate::palette::{
     block_color, is_grass, jitter, wall_color,
 };
 use crate::slice::ladder_level_sign;
+use crate::tall::{self, Tall};
 use crate::tiles::Area;
 
 #[derive(Debug, Default, PartialEq)]
@@ -1421,6 +1422,24 @@ pub fn build_caps(world: &World, level: i32, area: Area) -> MeshData {
         // On a hill's top, only what is dug in it has the contour.
         let bare = |x: i32, z: i32| turf && !is_dug(world, level, x, z);
         add_rims(&mut mesh, &layer, p, (a, b), open, y + RIM_LIFT, bare);
+    }
+    mesh
+}
+
+/// What closes the rock of a spiral at the ceiling of the tall room it shows whole in (`tall::Tall`), where it goes on over it.
+pub fn build_lids(world: &World, level: i32, tall: &Tall) -> MeshData {
+    let mut mesh = MeshData::default();
+    for (i, (&high, &stairs)) in tall.heights.iter().zip(&tall.stairs).enumerate() {
+        let (x, z) = (i as i32 % world.size().x, i as i32 / world.size().x);
+        let p = Pos::new(x, level + i32::from(high) - 1, z);
+        let goes_on = world.is_full(p.up()) || world.is_step(p.up());
+        if stairs < tall::LANDING || high < 2 || !world.is_full(p) || !goes_on {
+            continue;
+        }
+        let [red, green, blue] = cap_of(world, p);
+        let (a, b) = ([x as f32, z as f32], [x as f32 + 1.0, z as f32 + 1.0]);
+        let color = [red, green, blue, 1.0];
+        push_flat(&mut mesh, a, b, p.y as f32 + 1.0, color, level);
     }
     mesh
 }

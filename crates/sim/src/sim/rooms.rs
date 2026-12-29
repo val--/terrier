@@ -11,6 +11,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::spiral::{is_landing, is_pillar, is_well, winds_through};
 use super::tasks::{manhattan, out_of_reach};
 use super::{DigError, OrderId, OrderKind, Sim, Task, check_blocks};
 use crate::path::Reach;
@@ -37,6 +38,8 @@ pub enum Access {
     Ladder,
     /// One flight a level, straight towards one of its walls, on rock left under them, up to a door in it.
     Stairs,
+    /// Winding round a pillar, through its ceiling to the floor over it; in a "room" of 3 by 3, a stairwell alone (`spiral.rs`).
+    Spiral,
 }
 
 /// The access asked for.
@@ -44,7 +47,8 @@ pub enum Access {
 pub struct RoomWish {
     /// `None`: a ladder where the room needs one.
     pub access: Option<Access>,
-    /// The cell round the box, on its floor's level, nearest which the ladder or the door is to be;
+    /// The cell round the box, on its floor's level, nearest which the ladder or the door is to be, or the cell in it for a
+    /// spiral's pillar;
     /// `None`: where it does best.
     pub at: Option<Pos>,
 }
@@ -53,10 +57,14 @@ pub struct RoomWish {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoomAccess {
     pub kind: Access,
-    /// The cell of its wall on the floor's level: the ladder's foot, or under the door.
+    /// The cell of its wall on the floor's level: the ladder's foot, or under the door; a spiral's pillar.
     pub foot: Pos,
-    /// Foot to top: the ladder's levels, or the flights and then the door; dug already or not.
+    /// Foot to top: the ladder's levels, or the flights and then the door, or the last landing; dug already or not.
     pub blocks: Vec<Pos>,
+    /// The way each flight rises.
+    pub rises: Vec<Dir>,
+    /// A spiral's landings, one a level: where a way may open on it.
+    pub landings: Vec<Pos>,
 }
 
 /// What a room's order takes: its digs and its access, in the order they are given.
@@ -82,6 +90,8 @@ pub enum RoomError {
     NoLadderWall,
     /// It is too short for the stairs each way, or open already where they would be.
     NoStairs,
+    /// No 3 by 3 of rock for a spiral, from its floor to the level over its ceiling.
+    NoSpiral,
     /// Dwarves get to it only high in its walls, and no door of its stairs can be there: dug, it would cut them off.
     StairsCutOff,
     /// This block of its top level, over open air, is out of a dwarf's reach: a room dug already made
@@ -106,6 +116,9 @@ impl fmt::Display for RoomError {
             RoomError::NoLadderWall => f.write_str("no solid wall beside it for its ladder"),
             RoomError::NoStairs => f.write_str(
                 "no place for stairs: rock as long as it is high, and a wall for their door",
+            ),
+            RoomError::NoSpiral => f.write_str(
+                "no place for a spiral: 3 by 3 of rock from its floor up through its ceiling, and a way to its foot",
             ),
             RoomError::StairsCutOff => {
                 f.write_str("its way in is too high for stairs: a ladder there, or a way in lower")
@@ -139,17 +152,20 @@ impl Sim {
         wish: RoomWish,
         reaches: &[Reach],
     ) -> Result<RoomPlan, RoomError> {
-        let height = high.y - low.y + 1;
-        if !(ROOM_HEIGHTS.0..=ROOM_HEIGHTS.1).contains(&height) {
-            return Err(RoomError::Height);
-        }
         let world = &self.world;
-        let ordered: BTreeSet<Pos> = self.designated_blocks().collect();
         // Smoothing leaves its block where it is.
         let going: BTreeSet<Pos> = (self.tasks.iter())
             .filter(|t| t.kind != OrderKind::Smooth && t.kind != OrderKind::SmoothFloor)
             .flat_map(|t| super::order_blocks(world, t.target, t.kind))
             .collect();
+        if wish.access == Some(Access::Spiral) && is_well(low, high) {
+            return self.check_well(low, high, &going, reaches);
+        }
+        let height = high.y - low.y + 1;
+        if !(ROOM_HEIGHTS.0..=ROOM_HEIGHTS.1).contains(&height) {
+            return Err(RoomError::Height);
+        }
+        let ordered: BTreeSet<Pos> = self.designated_blocks().collect();
         let level = |y: i32| {
             (low.z..=high.z).flat_map(move |z| (low.x..=high.x).map(move |x| Pos::new(x, y, z)))
         };
@@ -160,12 +176,13 @@ impl Sim {
             }
         }
         let mut digs = Vec::new();
-        // What stands on it, stairs of this room, keeps it.
+        // What stands on it, stairs of this room, keeps it, and so does the landing they come up to.
         let bears = |p: Pos| {
-            (p.y..=high.y)
+            (p.y..=high.y + 2)
                 .map(|y| Pos::new(p.x, y, p.z))
                 .find(|&q| !world.is_full(q))
-                .is_some_and(|q| world.is_step(q))
+                .is_some_and(|q| world.is_step(q) || is_landing(world, q))
+                || is_pillar(world, p)
         };
         for p in (low.y..=high.y).flat_map(level).filter(|&p| !bears(p)) {
             if ordered.contains(&p) {
@@ -177,7 +194,7 @@ impl Sim {
                 Err(e) => return Err(RoomError::Block(p, e)),
             }
         }
-        if let Some(p) = level(high.y).find(|p| !holds(p.up())) {
+        if let Some(p) = level(high.y).find(|p| !holds(p.up()) && !winds_through(world, p.up())) {
             return Err(RoomError::NoRoof(p));
         }
         if let Some(p) = level(low.y).find(|p| !holds(p.down())) {
@@ -193,6 +210,7 @@ impl Sim {
         }
         let (access, carved, kept) = match wish.access {
             Some(Access::Stairs) => self.room_stairs(low, high, wish.at, &going, reaches)?,
+            Some(Access::Spiral) => self.room_spiral(low, high, wish.at, &going, reaches)?,
             _ if tall => self.room_ladder(low, high, wish.at, &ordered, reaches)?,
             _ => (None, Vec::new(), BTreeSet::new()),
         };
@@ -326,6 +344,8 @@ impl Sim {
         let access = RoomAccess {
             kind: Access::Stairs,
             foot,
+            rises: vec![wall; flights.len()],
+            landings: Vec::new(),
             blocks,
         };
         Ok((Some(access), carved, kept))
@@ -407,6 +427,8 @@ impl Sim {
             kind: Access::Ladder,
             foot: column[0],
             blocks: column,
+            rises: Vec::new(),
+            landings: Vec::new(),
         };
         Ok((Some(access), carved, BTreeSet::new()))
     }
@@ -435,6 +457,24 @@ impl Sim {
     pub(super) fn tried_again(&self, order: OrderId, reason: DigError) -> bool {
         reason == DigError::WouldTrap
             && (self.tasks.iter()).any(|t| t.id == order && t.room.is_some())
+    }
+
+    /// What is left of a room where nobody gets any more, nor to the rest of it, though its floor is walked right under it: the last of a
+    /// ceiling, cut off by what was open or dug before it. It is brought down from there.
+    pub(super) fn bring_down(&mut self, reserved: &BTreeSet<OrderId>, regions: &[Reach]) {
+        let world = &self.world;
+        let busy: BTreeSet<OrderId> = (self.tasks.iter())
+            .filter(|t| reserved.contains(&t.id) || !out_of_reach(world, t.target, t.kind, regions))
+            .filter_map(|t| t.room.map(|r| r.room))
+            .collect();
+        for t in &mut self.tasks {
+            if t.kind == OrderKind::Dig
+                && t.room.is_some_and(|r| !busy.contains(&r.room))
+                && !out_of_reach(world, t.target, OrderKind::BringDown, regions)
+            {
+                t.kind = OrderKind::BringDown;
+            }
+        }
     }
 
     /// The first turn still to work of each room.
@@ -466,10 +506,10 @@ impl Sim {
 }
 
 /// An access, the orders that carve it, and the blocks of the box that are no longer to dig.
-type Found = (Option<RoomAccess>, Vec<(Pos, OrderKind)>, BTreeSet<Pos>);
+pub(super) type Found = (Option<RoomAccess>, Vec<(Pos, OrderKind)>, BTreeSet<Pos>);
 
 /// Whether dwarves get to the room, but only higher than they climb from its floor.
-fn entered_high(low: Pos, high: Pos, reaches: &[Reach]) -> bool {
+pub(super) fn entered_high(low: Pos, high: Pos, reaches: &[Reach]) -> bool {
     let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
     (0..=high.y - low.y)
         .find(|&up| {
@@ -492,7 +532,7 @@ fn wall_cells(low: Pos, high: Pos, wall: Dir) -> Vec<Pos> {
         .collect()
 }
 
-fn in_box(low: Pos, high: Pos, p: Pos) -> bool {
+pub(super) fn in_box(low: Pos, high: Pos, p: Pos) -> bool {
     (low.x..=high.x).contains(&p.x)
         && (low.y..=high.y).contains(&p.y)
         && (low.z..=high.z).contains(&p.z)

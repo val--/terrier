@@ -3,14 +3,14 @@ extends PanelContainer
 ## upright through the room, as the colony knows it (TerrierSim.section):
 ## sky, soil, rooms, ladders and orders, the room in the middle of it with a dwarf in it for scale, how high it is
 ## and how much ground is left over it. The mouse shapes the room in it: its ceiling and its sides are pulled, its ladder or
-## its stairs slid along the wall at the back or put in the one at either end, the wheel raises or lowers it, a button turns the section
-## a quarter, two more choose a ladder or stairs. It gives no order: main.gd does, on these signals.
+## its stairs slid along the wall at the back or put in the one at either end, its spiral slid over its floor, the wheel raises or lowers it,
+## a button turns the section a quarter, three more choose a ladder, stairs or a spiral. It gives no order: main.gd does, on these signals.
 
 ## The room pulled to these corner blocks.
 signal pulled(low: Vector3i, high: Vector3i)
-## Its access chosen: "" (a ladder where it needs one) or "stairs".
+## Its access chosen: "" (a ladder where it needs one), "stairs" or "spiral".
 signal access_chosen(kind: String)
-## Its access put at the wall over this cell, on the floor's level.
+## Its access put at the wall over this cell, on the floor's level, or its spiral's pillar on it.
 signal access_put(at: Vector3i)
 signal turned
 ## A right click.
@@ -62,7 +62,7 @@ var _first := 0
 ## Quarter turns from looking north, -1 while nobody turned it.
 var _turns := -1
 ## The room is laid out: it can be shaped. What the mouse holds of it, and what is under it: "left", "right", "ceiling",
-## "access", or a button ("turn", "ladder", "stairs").
+## "access", or a button ("turn", "ladder", "stairs", "spiral").
 var _open := false
 var _held := ""
 var _over := ""
@@ -150,9 +150,9 @@ func _cut() -> void:
 		_size = Vector2i((inner / _cell).ceil())
 		_first = span.x - (_size.x - span.y) / 2
 		_from.y = bottom
-	# Through its ladder or its stairs where they stand at an end, else through its middle.
+	# Through its spiral's pillar, or its ladder or its stairs where they stand at an end, else through its middle.
 	var plane: Vector3i = (low + high) / 2
-	if _room.wall != Vector3i.ZERO and _along(_room.wall) != 0:
+	if _room.access == "spiral" or (_room.wall != Vector3i.ZERO and _along(_room.wall) != 0):
 		plane = _room.foot
 	plane *= Vector3i.ONE - _right.abs()
 	var one := plane + _right * _first
@@ -187,11 +187,12 @@ func _box() -> Rect2:
 
 func _buttons() -> Dictionary:
 	var y := _face.size.y - FOOT + 4.0
-	var half := floorf((_face.size.x - 12.0) / 2.0)
+	var wide := floorf((_face.size.x - 16.0) / 3.0)
 	return {
 		"turn": Rect2(_face.size.x - 74.0, 1.0, 72.0, TITLE - 2.0),
-		"ladder": Rect2(4.0, y, half, FOOT - 7.0),
-		"stairs": Rect2(8.0 + half, y, half, FOOT - 7.0),
+		"ladder": Rect2(4.0, y, wide, FOOT - 7.0),
+		"stairs": Rect2(8.0 + wide, y, wide, FOOT - 7.0),
+		"spiral": Rect2(12.0 + 2.0 * wide, y, wide, FOOT - 7.0),
 	}
 
 
@@ -211,7 +212,10 @@ func _part(at: Vector2) -> String:
 			return "left"
 		if absf(at.x - box.end.x) < REACH:
 			return "right"
-	for block: Vector3i in _room.way:
+	# Its spiral is taken by it, or put anywhere else in the room at a click.
+	if _room.access == "spiral" and not _room.well and box.has_point(at):
+		return "access"
+	for block: Vector3i in _room.way + _room.landings:
 		if Rect2(_at(_along(block) - _first, block.y - _from.y), Vector2(_cell, _cell)).has_point(at):
 			return "access"
 	return ""
@@ -239,8 +243,11 @@ func _on_input(event: InputEvent) -> void:
 				match part:
 					"turn": turn()
 					"ladder": access_chosen.emit("")
-					"stairs": access_chosen.emit("stairs")
-					_: _held = part
+					"stairs", "spiral": access_chosen.emit(part)
+					_:
+						_held = part
+						if part == "access" and _room.access == "spiral":
+							_pull(event.position)
 			MOUSE_BUTTON_LEFT when not _held.is_empty():
 				_held = ""
 				_key = []
@@ -263,6 +270,11 @@ func _pull(to: Vector2) -> void:
 	if _held == "access":
 		var k := floori(along)
 		var last := span.x + span.y - 1
+		if _room.access == "spiral":
+			if span.y > 2:
+				var pillar: Vector3i = _room.foot
+				access_put.emit(pillar + _right * (clampi(k, span.x + 1, last - 1) - _along(pillar)))
+			return
 		var at: Vector3i
 		if k < span.x or k > last:  # in the wall at that end, across from where it is
 			var across: Vector3i = (low + high) / 2
@@ -340,10 +352,10 @@ func _draw_face() -> void:
 		HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, PALE)
 	if _open:
 		var tall: bool = _room.high.y - _room.low.y + 1 > 2
-		var stairs: bool = _room.asked == "stairs"
 		_draw_button("turn", "Turn  R", false)
-		_draw_button("ladder", "Ladder, for now" if tall else "No stairs", not stairs)
-		_draw_button("stairs", "Stairs", stairs)
+		_draw_button("ladder", "Ladder" if tall else "None", _room.asked == "")
+		_draw_button("stairs", "Stairs", _room.asked == "stairs")
+		_draw_button("spiral", "Spiral", _room.asked == "spiral")
 
 
 func _draw_button(name: String, text: String, on: bool) -> void:
@@ -372,9 +384,42 @@ func _draw_flight(at: Vector2, to_right: bool, color: Color) -> void:
 		_face.draw_rect(Rect2(at + Vector2(x, _cell - high), Vector2(_cell / 4.0, 1.5)), LADDER)
 
 
+## The spiral as a sign of it, no plan: its shaft, open through the ceiling, its pillar, and the flights winding round it, one a level,
+## before it bright, behind it dim; an arrow where it comes out.
+func _draw_spiral() -> void:
+	var foot: Vector3i = _room.foot
+	var last: Vector3i = _room.landings.back()
+	var left := _along(foot) - _first - 1
+	var tall: int = last.y - foot.y
+	var top := _at(left, last.y - _from.y)
+	var shaft := Rect2(top, Vector2(3.0, tall + 1) * _cell)
+	_face.draw_rect(shaft, CAVE)
+	var wide := 3.0 * _cell
+	var foot_y := shaft.end.y
+	var thick := maxf(2.0, _cell * 0.2)
+	for before in [false, true]:
+		for level in tall:
+			if (level % 2 == 0) != before:
+				continue
+			var from := Vector2(top.x + (0.0 if before else wide), foot_y - level * _cell)
+			var to := Vector2(top.x + (wide if before else 0.0), foot_y - (level + 1) * _cell)
+			_face.draw_line(from, to, LADDER if before else LADDER.darkened(0.55), thick, true)
+		if not before:
+			_face.draw_rect(Rect2(top + Vector2(_cell * 1.25, _cell), Vector2(_cell * 0.5, tall * _cell)), GROUND[2].lightened(0.15))
+	var held := _over == "access" or _held == "access"
+	_face.draw_rect(shaft, Color.WHITE if held else LADDER, false, 2.0)
+	# Where it comes out.
+	var tip := Vector2(shaft.get_center().x, top.y - 4.0)
+	_face.draw_colored_polygon(PackedVector2Array([tip + Vector2(0.0, -7.0), tip + Vector2(6.0, 0.0), tip + Vector2(-6.0, 0.0)]), NOTE)
+	_note(Vector2(shaft.end.x + 5.0, top.y + 10.0), "up to level %d" % last.y, NOTE)
+
+
 ## The access: a ladder, or the flights on the rock left under them and their door; at an end from its side, in the wall at the back whole,
 ## in the one before the section faint.
 func _draw_access() -> void:
+	if _room.access == "spiral":
+		_draw_spiral()
+		return
 	var wall: Vector3i = _room.wall
 	var end := _along(wall)
 	var front := wall == -_ahead
@@ -413,10 +458,10 @@ func _draw_room() -> void:
 	_draw_access()
 	_draw_dwarf(box)
 	_face.draw_rect(box, color, false, 2.0)
-	_note(Vector2(box.end.x + _cell + 5.0, box.get_center().y + 5.0), "%d high" % tall, color.lightened(0.35))
+	_note(Vector2(box.end.x + _cell + 5.0, box.get_center().y + 5.0), ("%d levels" if _room.well else "%d high") % tall, color.lightened(0.35))
 	var over: int = _room.over
 	var middle := roundf(box.get_center().x)
-	if over > 0:
+	if over > 0 and _room.access != "spiral":
 		var top := maxf(box.position.y - over * _cell, TITLE)
 		_face.draw_line(Vector2(middle, box.position.y), Vector2(middle, top), NOTE, 2.0)
 		_note(Vector2(middle + 6.0, (box.position.y + top) / 2.0 + 5.0), "%d over it" % over, NOTE)
@@ -430,7 +475,7 @@ func _draw_room() -> void:
 ## A dwarf on the floor, clear of the stairs.
 func _draw_dwarf(box: Rect2) -> void:
 	var taken := {}
-	for block: Vector3i in _room.way:
+	for block: Vector3i in _room.way + _room.landings:
 		taken[_along(block)] = true
 	var span := _span()
 	var k := span.x
@@ -438,6 +483,8 @@ func _draw_dwarf(box: Rect2) -> void:
 		k = span.x + (near + mini(1, span.y / 3)) % span.y
 		if not taken.has(k):
 			break
+	if _room.access == "spiral" and taken.has(k):
+		return
 	var feet := Vector2(_at(k - _first + 0.5, 0.0).x, box.end.y)
 	_face.draw_rect(Rect2(feet + Vector2(-_cell * 0.24, -_cell * 0.52), Vector2(_cell * 0.48, _cell * 0.52)), COAT)
 	_face.draw_circle(feet + Vector2(0.0, -_cell * 0.66), _cell * 0.22, SKIN)

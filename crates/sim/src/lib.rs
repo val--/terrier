@@ -21,8 +21,9 @@ pub use sim::{
     NoFood, OrderId, OrderKind, Pastime, Priority, ROOM_HEIGHTS, RoomAccess, RoomError, RoomPlan,
     RoomTurn, RoomWish, SAVE_FORMAT, SLEEP_FULL, SLEEP_GAIN, SLEEP_LOW, SLEEP_URGENT,
     SLOW_SWING_TICKS, SMOOTH_HITS, STACK_MAX, START_DWARVES, START_FOOD_DAYS, Sim, Stack,
-    StockpileError, TICKS_PER_SECOND, TORCH_STEPS, Task, TickReport, Why, in_sight, is_floor,
-    is_wall, ladder_steps, ladder_stop_reason, ladder_wall_for,
+    StockpileError, TICKS_PER_SECOND, TORCH_STEPS, Task, TickReport, WELL_HEIGHTS, Why, in_sight,
+    is_floor, is_landing, is_pillar, is_wall, is_well, ladder_steps, ladder_stop_reason,
+    ladder_wall_for,
 };
 pub use world::{
     Block, BlockKind, CHUNK_SIZE, CROWN_LEVELS, ChunkPos, Dir, ObjectKind, Pos, RayHit, Shape,

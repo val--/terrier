@@ -333,14 +333,15 @@ varying float whole;
 varying float shown;
 varying float tall;
 varying float upper;
+varying float capped;
 
 void vertex() {
 	// The uneven floor over a block of the shown level (`mesher::SHELTERED_ALPHA`) lies under its cap, a hair in
-	// places: it showed through as white scratches.
-	bool capped = COLOR.a > 0.85 && COLOR.a < 0.95 && abs(UV.x - level) < 0.5;
+	// places: it showed through as white scratches. Only a spiral's landing shows it, and has no cap.
+	capped = COLOR.a > 0.85 && COLOR.a < 0.95 && abs(UV.x - level) < 0.5 ? 1.0 : 0.0;
 	// Of what is over the level, the shader drops all but the tall rooms' walls (`raised`); it casts no shadow.
 	upper = UV.x > level + 0.5 ? 1.0 : 0.0;
-	if (UV.x > level + 0.5 && (UV.x > tallest - 0.5 || IN_SHADOW_PASS) || capped) {
+	if (UV.x > level + 0.5 && (UV.x > tallest - 0.5 || IN_SHADOW_PASS) || capped > 0.5 && IN_SHADOW_PASS) {
 		VERTEX = vec3(0.0);
 	}
 	bool tuft = UV.y > 2.5;
@@ -440,6 +441,9 @@ void fragment() {
 	float leeway = 0.5 * fwidth(tall);
 	float high = upper > 0.5 ? raised(world_pos, face, UV.y, INV_VIEW_MATRIX[2].xyz) : 0.0;
 	bool stairs = shown > 0.5 && room(world_pos.xz + inward(face)).a > 0.75;
+	if (capped > 0.5 && !is_landing(world_pos.xz)) {
+		discard;
+	}
 	if (upper > 0.5 ? tall > level + high : tall > cut_y + leeway && whole < 0.5 && !stairs) {
 		discard;
 	}
@@ -538,7 +542,7 @@ uniform vec3 pointer = vec3(0.0);
 uniform vec2 pointer_reach = vec2(1.0, 2.0);
 uniform float pointer_grid = 0.0;
 // The shown level's tall rooms (`tall.rs`), a texel a column: how high (0: none); green, a
-// ladder; blue, open at the level and known; alpha, 1 for the rock its stairs are cut in, half for their door. The level
+// ladder; blue, open at the level and known; alpha, 1 for the rock its stairs are cut in, 0.9 a spiral's landing, half for their door. The level
 // over the highest of them.
 uniform sampler2D rooms : filter_nearest, hint_default_black;
 uniform float tallest = 0.0;
@@ -549,6 +553,11 @@ vec4 room(vec2 at) {
 		return vec4(0.0);
 	}
 	return texelFetch(rooms, cell, 0);
+}
+
+// A spiral's landing right over the shown level (`tall::LANDING`).
+bool is_landing(vec2 at) {
+	return abs(room(at).a - 0.9) < 0.04;
 }
 
 float speck(ivec2 p) {
@@ -944,6 +953,9 @@ void vertex() {
 }
 
 void fragment() {
+	if (is_landing(world_pos.xz)) {
+		discard;
+	}
 	vec2 px = abs(fract(world_pos.xz + 0.5) - 0.5) / max(fwidth(world_pos.xz), vec2(1e-5));
 	float line = 1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0);
 	vec3 albedo = COLOR.rgb * (turf > 0.5 ? ground_tint(world_pos.xz) : vec3(1.0));
@@ -1043,6 +1055,8 @@ pub struct TerrierView {
     /// The shown level's tall rooms (`tall::heights`), as of `solid_of`, and as a texture (`rooms`).
     tall: tall::Tall,
     tall_map: Option<Gd<ImageTexture>>,
+    /// What closes its spirals at its ceiling (`mesher::build_lids`).
+    lids: Option<Gd<MeshInstance3D>>,
     base: Base<Node3D>,
 }
 
@@ -1192,6 +1206,7 @@ impl INode3D for TerrierView {
             day_map: None,
             tall: tall::Tall::default(),
             tall_map: None,
+            lids: None,
             base,
         }
     }
@@ -2060,6 +2075,18 @@ impl TerrierView {
         self.cut_material.set_shader_parameter("tallest", &tallest);
         self.cap_material
             .set_shader_parameter("rooms", &self.tall_map.to_variant());
+        let lids = mesher::build_lids(world, level, &self.tall);
+        let material: Gd<Material> = self.cap_material.clone().upcast();
+        let mesh = to_array_mesh(&lids, &material);
+        if mesh.is_some() && self.lids.is_none() {
+            let mut node = MeshInstance3D::new_alloc();
+            node.set_name("spiral_lids");
+            self.base_mut().add_child(&node);
+            self.lids = Some(node);
+        }
+        if let Some(node) = &mut self.lids {
+            node.set_mesh(mesh.as_ref());
+        }
     }
 
     /// Brings `solid` up to date: the full blocks of `level` (a ramp or a ladder lets light by), and
@@ -2209,6 +2236,9 @@ impl TerrierView {
             }
         }
         self.shown_cut = cut.clone();
+        if let Some(lids) = &mut self.lids {
+            lids.set_visible(cut.is_some());
+        }
         let Some((level, _)) = cut else {
             for (node, _, _) in &mut self.cap_tiles {
                 node.set_visible(false);

@@ -44,14 +44,15 @@ use crate::world::{Block, Pos, World};
 /// changed: a format 11 save holds none, and is read as it is. 13: smooth floors (codes `kind + 56`, and
 /// `kind + 4 * 15` on for a block whose sides are smooth too; an order kind, `SmoothFloor`), the same way.
 /// 14: a room's stairs (codes `kind + 4 * (20 + rise)`; an order kind, `Step`), the same way.
-pub const SAVE_FORMAT: u32 = 14;
-/// The older formats `load_json` still reads: every format 13 save is a format 14 save with no stairs; every format 12 save is a format 13 save with no smooth floor;
+/// 15: what is left of a room's ceiling dug from its floor (an order kind, `BringDown`), the same way.
+pub const SAVE_FORMAT: u32 = 15;
+/// The older formats `load_json` still reads: every format 14 save is a format 15 save with no such order; every format 13 save is a format 14 save with no stairs; every format 12 save is a format 13 save with no smooth floor;
 /// every format 11 save is a format 12 save with no smooth
 /// wall; every format 10 save is a format 11 save whose
 /// ladders get their wall on load; every format 9 save, also with no ladder block; every format 8
 /// save, also with full gauges, no meal or sleep and no ration; every format 7 save, also with no
 /// tree ordered and no log.
-pub const READS_FORMATS: [u32; 7] = [7, 8, 9, 10, 11, 12, 13];
+pub const READS_FORMATS: [u32; 8] = [7, 8, 9, 10, 11, 12, 13, 14];
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {

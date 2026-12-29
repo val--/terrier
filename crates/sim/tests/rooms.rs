@@ -363,3 +363,110 @@ fn a_room_with_stairs_made_taller_keeps_them() {
     let again = Sim::load_json(&s.save_json()).unwrap();
     assert!(again.world().is_step(access.blocks[0]));
 }
+
+const SPIRAL: RoomWish = RoomWish {
+    access: Some(Access::Spiral),
+    at: None,
+};
+
+/// The flights carved, and a walk with no climb from its first landing to its last.
+fn winds_up(s: &Sim, access: &terrier_sim::RoomAccess, what: &str) {
+    let flights = &access.blocks[..access.rises.len()];
+    for (&p, &rise) in flights.iter().zip(&access.rises) {
+        assert!(s.world().is_step(p), "{what}: no flight at {p:?}");
+        assert_eq!(s.world().ramp(p), Some(rise), "{what}");
+    }
+    let ends = [access.landings[0], *access.landings.last().unwrap()];
+    let path = terrier_sim::path::find_path(s.world(), ends[0], &[ends[1]]).expect(what);
+    assert_eq!(path.len(), 2 * flights.len(), "{what}");
+}
+
+#[test]
+fn a_room_with_a_spiral_is_dug_whole_from_any_way_in() {
+    for height in ROOM_HEIGHTS.0..=5 {
+        for way_in in 0..height {
+            for size in [(5, 5), (4, 4), (6, 4), (3, 7)] {
+                let mut s = colony(entered(FLOOR + way_in), 5);
+                let (low, high) = corners(size, height);
+                let what = format!("height {height}, {size:?}, entered {way_in} up");
+                let order = s.order_room(low, high, SPIRAL);
+                if order == Err(RoomError::StairsCutOff) {
+                    assert!(way_in >= 2, "{what}");
+                    continue;
+                }
+                let access = order.unwrap().access.unwrap();
+                let left = dig(&mut s, 12_000).is_none();
+                let tasks: Vec<_> = s.tasks().iter().map(|t| (t.target, t.kind)).collect();
+                assert!(!left, "{what}: {tasks:?} left, {access:?}");
+                winds_up(&s, &access, &what);
+                assert_eq!(access.landings.last().unwrap().y, high.y + 2, "{what}");
+                for d in s.dwarves() {
+                    assert!(
+                        (s.reaches().iter())
+                            .any(|r| r.contains(d.pos) && r.contains(Pos::new(6, TOP, 6))),
+                        "{what}: shut in"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_spiral_comes_out_in_the_room_over_it_and_is_the_way_down_to_a_new_one() {
+    let mut s = colony(entered(FLOOR + 5), 5);
+    let (low, high) = corners((6, 6), 3);
+    let up = Pos::new(0, 5, 0);
+    let over = (low.offset(up.x, up.y, up.z), high.offset(0, 4, 0));
+    s.order_room(over.0, over.1, AUTO).unwrap();
+    assert!(dig(&mut s, 12_000).is_some());
+    // Nothing leads to the lower one but its spiral.
+    let access = s.order_room(low, high, SPIRAL).unwrap().access.unwrap();
+    assert_eq!(access.landings.last().unwrap().y, over.0.y);
+    assert!(dig(&mut s, 12_000).is_some());
+    winds_up(&s, &access, "between two rooms");
+    // Enlarged, the lower room keeps it whole.
+    s.order_room(low, high.offset(2, 0, 0), AUTO).unwrap();
+    assert!(dig(&mut s, 12_000).is_some());
+    winds_up(&s, &access, "enlarged");
+    assert!(s.world().is_full(access.foot));
+}
+
+#[test]
+fn a_stairwell_goes_from_the_ground_down() {
+    for height in [2, 5, 6, 9] {
+        let mut s = colony(rock(), 3);
+        let low = Pos::new(8, TOP + 1 - height, 8);
+        let access = s
+            .order_room(low, low.offset(2, height - 1, 2), SPIRAL)
+            .unwrap()
+            .access
+            .unwrap();
+        assert_eq!(access.landings.last().unwrap().y, TOP);
+        assert!(
+            dig(&mut s, 12_000).is_some(),
+            "{height} high: {} left",
+            s.tasks().len()
+        );
+        winds_up(&s, &access, "a stairwell");
+        let again = Sim::load_json(&s.save_json()).unwrap();
+        winds_up(&again, &access, "loaded");
+    }
+    let s = colony(rock(), 3);
+    let (low, high) = corners((3, 4), 4);
+    assert!(s.check_room(low, high, SPIRAL).is_ok());
+    let (low, high) = corners((2, 6), 4);
+    assert_eq!(s.check_room(low, high, SPIRAL), Err(RoomError::NoSpiral));
+}
+
+#[test]
+fn a_save_of_the_format_before_is_read() {
+    let mut s = colony(entered(FLOOR), 5);
+    let (low, high) = corners((6, 6), 3);
+    s.order_room(low, high, SPIRAL).unwrap();
+    let old = s.save_json().replacen("\"format\":15", "\"format\":14", 1);
+    assert!(old.contains("\"format\":14"));
+    let mut again = Sim::load_json(&old).unwrap();
+    again.set_needs(false);
+    assert!(again == s, "not the same colony");
+}

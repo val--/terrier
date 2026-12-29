@@ -50,6 +50,9 @@ pub enum OrderKind {
     /// dug first, as for a ramp: from its foot, its head or its sides, whichever a dwarf gets to. Given with a room
     /// only (`Sim::order_room`), so it waits for a way in rather than being refused.
     Step(Dir),
+    /// Digs a block over open air from the floor under it, however high: what is left of a room's ceiling where nobody
+    /// gets to it any more. Never given: a room's dig becomes one (`Sim::bring_down`).
+    BringDown,
     /// Works the sides of a wall smooth (`Shape::Smooth`), a cube beside a cell a dwarf can stand in,
     /// from such a cell on its level, in `SMOOTH_HITS` hits. The block stays: it opens nothing, gives
     /// nothing and traps nobody.
@@ -70,6 +73,7 @@ enum SavedOrderKind {
     Fell,
     Ladder(Dir),
     Step(Dir),
+    BringDown,
     Spiral,
     Smooth,
     SmoothFloor,
@@ -84,6 +88,7 @@ impl From<SavedOrderKind> for OrderKind {
             SavedOrderKind::RampDown(d) => OrderKind::RampDown(d),
             SavedOrderKind::Fell => OrderKind::Fell,
             SavedOrderKind::Ladder(wall) => OrderKind::Ladder(wall),
+            SavedOrderKind::BringDown => OrderKind::BringDown,
             SavedOrderKind::Step(d) => OrderKind::Step(d),
             SavedOrderKind::Spiral => OrderKind::Ladder(Dir::PlusX),
             SavedOrderKind::Smooth => OrderKind::Smooth,
@@ -97,7 +102,8 @@ impl OrderKind {
     pub const fn ramp(self) -> Option<Dir> {
         match self {
             OrderKind::RampUp(d) | OrderKind::RampDown(d) | OrderKind::Step(d) => Some(d),
-            OrderKind::Dig
+            OrderKind::BringDown
+            | OrderKind::Dig
             | OrderKind::DigDown
             | OrderKind::Fell
             | OrderKind::Ladder(_)
@@ -1018,11 +1024,7 @@ impl Sim {
         if spots.is_empty() {
             return Err(DigError::Unreachable);
         }
-        let others: Vec<(Pos, OrderKind)> = (self.dwarves.iter().enumerate())
-            .filter(|&(j, _)| j != i)
-            .filter_map(|(_, d)| d.job.as_ref().and_then(Job::dig))
-            .map(|job| (job.target, job.kind))
-            .collect();
+        let others = self.orders_of_others(i);
         if planning.traps(&others, target, kind, reaches) {
             return Err(DigError::WouldTrap);
         }
@@ -1055,6 +1057,15 @@ impl Sim {
         let planned = self.plan(i, target, kind, &reaches, &mut Planning::new(self), stuck);
         self.keep_reaches(reaches);
         planned
+    }
+
+    /// What the dwarves other than `i` work on, in dwarf order.
+    fn orders_of_others(&self, i: usize) -> Vec<(Pos, OrderKind)> {
+        (self.dwarves.iter().enumerate())
+            .filter(|&(j, _)| j != i)
+            .filter_map(|(_, d)| d.job.as_ref().and_then(Job::dig))
+            .map(|job| (job.target, job.kind))
+            .collect()
     }
 
     /// Gives idle dwarves free tasks. Every (idle dwarf, free task) pair is a candidate; they are
@@ -1145,6 +1156,7 @@ impl Sim {
                 candidates.push((manhattan(self.dwarves[i].pos, task.target), i, task));
             }
         }
+        self.bring_down(&reserved, reaches.as_deref().unwrap_or_default());
         let mut roofs = Roofs::new(self, &offered, reaches.as_deref().unwrap_or_default());
         candidates.retain(|(_, _, task)| !roofs.waits(task));
         let waits_its_turn = self.waits_its_turn(&reserved, reaches.as_deref().unwrap_or_default());
@@ -1168,6 +1180,12 @@ impl Sim {
                     continue;
                 }
                 if roofs.waits(&task) || (!stuck && waits_its_turn(&task)) {
+                    continue;
+                }
+                let order = (task.target, task.kind);
+                if self.trapping.orders.contains(&order)
+                    && self.trapping.others == self.orders_of_others(i)
+                {
                     continue;
                 }
                 let reaches = reaches.as_deref().expect("taken with the free tasks");
@@ -1194,7 +1212,14 @@ impl Sim {
                         self.stops.sync(i, &self.dwarves[i]);
                     }
                     Err(DigError::Unreachable) => {}
-                    Err(reason) if self.tried_again(task.id, reason) => {}
+                    Err(reason) if self.tried_again(task.id, reason) => {
+                        let others = self.orders_of_others(i);
+                        if self.trapping.others != others {
+                            self.trapping.orders.clear();
+                            self.trapping.others = others;
+                        }
+                        self.trapping.orders.push(order);
+                    }
                     Err(reason) => {
                         // With it, the rest of its ladder, if it is one's.
                         settled.extend(self.fail_task(task.id, reason, report));
@@ -1336,7 +1361,19 @@ fn beside(world: &World, target: Pos, kind: OrderKind) -> impl Iterator<Item = P
         .flat_map(move |&(dx, dz)| [-1, 0, 1].map(|dy| target.offset(dx, dy, dz)));
     let under = world.is_ladder(target.down()).then_some(target.down());
     let on = kind.is_ladder().then_some(target.up());
-    ring.chain(under).chain(on)
+    let floor = (kind == OrderKind::BringDown)
+        .then(|| floor_under(world, target))
+        .flatten();
+    ring.chain(under).chain(on).chain(floor)
+}
+
+/// The floor under a block left over open air, two levels down or more.
+fn floor_under(world: &World, target: Pos) -> Option<Pos> {
+    (1..super::ROOM_HEIGHTS.1)
+        .map(|k| target.offset(0, -k, 0))
+        .take_while(|&q| world.is_air(q))
+        .last()
+        .filter(|&q| q.y < target.y - 1 && world.is_floor(q))
 }
 
 /// True when no cell `beside` an order's target is in one of `regions`: no dwarf is anywhere
@@ -1362,7 +1399,11 @@ fn takes_later(
     let mut undo = Vec::new();
     do_orders(later, &[(p, kind)], &mut undo);
     let spots: Vec<Pos> = match kind {
-        OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell | OrderKind::Ladder(_) => before,
+        OrderKind::Dig
+        | OrderKind::DigDown
+        | OrderKind::BringDown
+        | OrderKind::Fell
+        | OrderKind::Ladder(_) => before,
         OrderKind::RampUp(_)
         | OrderKind::RampDown(_)
         | OrderKind::Step(_)
@@ -1389,7 +1430,7 @@ pub(super) fn manhattan(a: Pos, b: Pos) -> u32 {
 /// The rules on the blocks an order changes, whoever does it.
 pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Result<(), DigError> {
     match kind {
-        OrderKind::Dig => {
+        OrderKind::Dig | OrderKind::BringDown => {
             check_diggable(world, target)?;
             check_nothing_on(world, target)
         }
@@ -1720,6 +1761,11 @@ pub(super) fn block_after(world: &World, p: Pos, target: Pos, kind: OrderKind) -
 pub fn order_spots(world: &World, after: &World, target: Pos, kind: OrderKind) -> Vec<Pos> {
     let (side, onto) = match kind {
         OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return dig_spots(world, target),
+        OrderKind::BringDown => {
+            let mut spots = dig_spots(world, target);
+            spots.extend(floor_under(world, target).filter(|&q| world.is_standable(q)));
+            return spots;
+        }
         OrderKind::Ladder(_) => {
             let on = target.up();
             let mut spots = dig_spots(world, target);

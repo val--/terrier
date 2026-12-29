@@ -19,8 +19,9 @@ use terrier_sim::{
     Access, Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event,
     FixedClock, HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind, Pace,
     Pastime, Pos, ROOM_HEIGHTS, RoomError, RoomPlan, RoomWish, SLEEP_FULL, START_DWARVES,
-    STEP_TICKS, Sim, StockpileError, TICKS_PER_SECOND, TickReport, Why, World, in_sight, is_floor,
-    is_wall, ladder_steps, ladder_stop_reason, tree_height, tree_variant,
+    STEP_TICKS, Sim, StockpileError, TICKS_PER_SECOND, TickReport, WELL_HEIGHTS, Why, World,
+    in_sight, is_floor, is_wall, is_well, ladder_steps, ladder_stop_reason, tree_height,
+    tree_variant,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -432,19 +433,26 @@ impl TerrierSim {
         dict(&[("ok", ok.to_variant()), ("text", text.to_variant())])
     }
 
-    /// The least and the most levels a room has (`ROOM_HEIGHTS`).
+    /// The least and the most levels of the room whose floor is the rectangle from `from` to `to` (`ROOM_HEIGHTS`), or of
+    /// the stairwell it is with a "spiral" for its `access` and 3 by 3 cells (`WELL_HEIGHTS`).
     #[func]
-    fn room_heights() -> Vector2i {
-        Vector2i::new(ROOM_HEIGHTS.0, ROOM_HEIGHTS.1)
+    fn room_heights(from: Vector3i, to: Vector3i, access: GString) -> Vector2i {
+        let (low, high) = room_corners(from, to, 1);
+        let (least, most) = if access == "spiral" && is_well(low, high) {
+            WELL_HEIGHTS
+        } else {
+            ROOM_HEIGHTS
+        };
+        Vector2i::new(least, most)
     }
 
     /// The room tool: a room of `height` levels whose floor is the rectangle from `from` to `to`, on
-    /// `from`'s level (`Sim::check_room`), ordering nothing. `access`: "stairs", or "" for a ladder where it needs
-    /// one; `at`: the cell round it, on its floor's level, nearest which the ladder or the stairs' door is to be
-    /// (under the world: anywhere). `{ok, low, high, access, foot, wall, way, over, text}`: its
-    /// lowest and highest corner blocks, the access it gets ("ladder", "stairs" or ""), the cell of its wall on the
-    /// floor's level, the way to that wall, the blocks of the ladder or of the flights and their
-    /// door from the lowest up, how many levels of ground are left over it, and the HUD's line, "Room: 5 × 4, 3 high, 5 levels over it, a ladder in its east wall", or why not.
+    /// `from`'s level (`Sim::check_room`), ordering nothing. `access`: "stairs", "spiral" (3 by 3 cells: a stairwell alone), or "" for a ladder where it needs
+    /// one; `at`: the cell round it, on its floor's level, nearest which the ladder or the stairs' door is to be, or the cell in it for a spiral's pillar
+    /// (under the world: anywhere). `{ok, low, high, access, foot, wall, way, rises, landings, well, over, text}`: its
+    /// lowest and highest corner blocks, the access it gets ("ladder", "stairs", "spiral" or ""), the cell of its wall on the
+    /// floor's level (a spiral's pillar), the way to that wall (zero for a spiral), the blocks of the ladder or of the flights and their
+    /// door (a spiral's last landing) from the lowest up, the way each flight rises, a spiral's landings, whether it is a stairwell, how many levels of ground are left over it, and the HUD's line, "Room: 5 × 4, 3 high, 5 levels over it, a ladder in its east wall", or why not.
     #[func]
     fn check_room(
         &mut self,
@@ -475,12 +483,16 @@ impl TerrierSim {
         let mut answer = room_answer(self.sim.world(), low, high, &plan);
         if let Ok(plan) = &plan {
             self.dig_check.invalidate();
-            let text = format!(
-                "Room ordered: {} × {}, {height} high, {} blocks to dig",
-                high.x - low.x + 1,
-                high.z - low.z + 1,
-                plan.steps.len()
-            );
+            let blocks = plan.steps.len();
+            let text = if well(low, high, plan) {
+                format!("Stairwell ordered: {height} levels, {blocks} blocks to dig")
+            } else {
+                format!(
+                    "Room ordered: {} × {}, {height} high, {blocks} blocks to dig",
+                    high.x - low.x + 1,
+                    high.z - low.z + 1,
+                )
+            };
             answer.set("text", text);
         }
         answer
@@ -1976,9 +1988,22 @@ fn room_corners(from: Vector3i, to: Vector3i, height: i32) -> (Pos, Pos) {
 /// The access asked for a room (`TerrierSim::check_room`).
 fn room_wish(access: &GString, at: Vector3i) -> RoomWish {
     RoomWish {
-        access: (*access == "stairs").then_some(Access::Stairs),
+        access: match access.to_string().as_str() {
+            "stairs" => Some(Access::Stairs),
+            "spiral" => Some(Access::Spiral),
+            _ => None,
+        },
         at: (at.y >= 0).then_some(to_pos(at)),
     }
+}
+
+/// Whether what is planned from `low` to `high` is a stairwell, no room.
+fn well(low: Pos, high: Pos, plan: &RoomPlan) -> bool {
+    is_well(low, high)
+        && plan
+            .access
+            .as_ref()
+            .is_some_and(|a| a.kind == Access::Spiral)
 }
 
 /// The side of the room from `low` to `high` its access' `foot` is on.
@@ -2007,9 +2032,18 @@ fn room_answer(
     let kind = access.map_or("", |a| match a.kind {
         Access::Ladder => "ladder",
         Access::Stairs => "stairs",
+        Access::Spiral => "spiral",
     });
     let foot = access.map_or(Vector3i::ZERO, |a| to_v3i(a.foot));
-    let wall = access.map_or(Vector3i::ZERO, |a| dir_vector(wall_of(low, high, a.foot)));
+    let wall = (access.filter(|a| a.kind != Access::Spiral))
+        .map_or(Vector3i::ZERO, |a| dir_vector(wall_of(low, high, a.foot)));
+    let rises: Array<Vector3i> = (access.iter().flat_map(|a| &a.rises))
+        .map(|&d| dir_vector(d))
+        .collect();
+    let landings: Array<Vector3i> = (access.iter().flat_map(|a| &a.landings))
+        .map(|&p| to_v3i(p))
+        .collect();
+    let well = plan.as_ref().is_ok_and(|p| well(low, high, p));
     dict(&[
         ("ok", plan.is_ok().to_variant()),
         ("low", to_v3i(low).to_variant()),
@@ -2018,6 +2052,9 @@ fn room_answer(
         ("foot", foot.to_variant()),
         ("wall", wall.to_variant()),
         ("way", way.to_variant()),
+        ("rises", rises.to_variant()),
+        ("landings", landings.to_variant()),
+        ("well", well.to_variant()),
         ("over", over.to_variant()),
         ("text", room_text(low, high, over, plan).to_variant()),
     ])
@@ -2048,6 +2085,9 @@ fn room_text(low: Pos, high: Pos, over: i32, plan: &Result<RoomPlan, RoomError>)
         Ok(plan) => plan,
         Err(why) => return format!("{size}: {why}"),
     };
+    if well(low, high, plan) {
+        return format!("Stairwell: from level {} up to level {}", low.y, high.y);
+    }
     let access = plan.access.as_ref().map_or(String::new(), |access| {
         let wall = match wall_of(low, high, access.foot) {
             Dir::PlusX => "east",
@@ -2058,6 +2098,10 @@ fn room_text(low: Pos, high: Pos, over: i32, plan: &Result<RoomPlan, RoomError>)
         match access.kind {
             Access::Ladder => format!(", a ladder in its {wall} wall"),
             Access::Stairs => format!(", stairs up to a door in its {wall} wall"),
+            Access::Spiral => {
+                let top = access.landings.last().map_or(high.y, |p| p.y);
+                format!(", a spiral up to level {top}")
+            }
         }
     });
     format!(
