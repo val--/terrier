@@ -2298,14 +2298,17 @@ fn push_chipped(
     };
     for s in 0..CHIPPED {
         let corners = [
-            point(s, 0.0),
-            point(s + 1, 0.0),
+            point(s, RIM_INSET),
+            point(s + 1, RIM_INSET),
             point(s + 1, deep(s + 1)),
             point(s, deep(s)),
         ];
         push_polygon(mesh, &corners, [0.0, 1.0, 0.0], &[color; 4], p.y);
     }
 }
+
+/// How far in from the edge a raw block's contour starts: right on it, it showed as a thread past the end of a wall standing before it.
+const RIM_INSET: f32 = 0.012;
 
 /// In how many pieces a raw block's contour is broken, a side.
 const CHIPPED: u32 = 7;
@@ -3873,7 +3876,7 @@ mod tests {
         // are longer along z than across): it ends where the slope rises above the cut.
         let beside: Vec<_> = rims
             .iter()
-            .filter(|r| r.0[1] == 5.0 && r.1[0] - r.0[0] > 0.1)
+            .filter(|r| r.0[1] == 5.0 + RIM_INSET && r.1[0] - r.0[0] > 0.1)
             .collect();
         assert_eq!(beside.len() as u32, CHIPPED, "{beside:?}");
         assert_eq!(beside[0].0[0], 3.0);
@@ -4027,9 +4030,13 @@ mod tests {
                 w.set(Pos::new(3, 1, 4), Rock);
             }
             w.set_ramp(Pos::new(3, 1, 3), ramp, Dir::PlusX);
-            let along = (rims(&w).iter()).any(|p| p[2] == 3.0 && p[0] == 3.0 + CUT_HEIGHT);
+            let along =
+                (rims(&w).iter()).any(|p| p[2] == 3.0 - RIM_INSET && p[0] == 3.0 + CUT_HEIGHT);
             assert_eq!(along, want, "{cube:?} {ramp:?} {other}");
-            assert!(rims(&w).iter().any(|p| p[2] == 2.0), "its open sides");
+            assert!(
+                rims(&w).iter().any(|p| p[2] == 2.0 + RIM_INSET),
+                "its open sides"
+            );
         }
         // A hill's corner between two slopes rising to it, open across.
         let mut w = world_with(&[(4, 3), (3, 4), (2, 3), (3, 2)].map(|(x, z)| Pos::new(x, 0, z)));

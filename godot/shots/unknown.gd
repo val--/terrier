@@ -49,7 +49,7 @@ func run() -> bool:
 	await _centre(CENTRE)
 	await _shot("a_cut_before_discovery")
 
-	if not await kit.pick_tool("ramp_down"):
+	if not await kit.pick_tool("stairs"):
 		return false
 	var error: String = main.sim.order(OPENING, Vector3i(1, 0, 0))
 	if not error.is_empty():

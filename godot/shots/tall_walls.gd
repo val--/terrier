@@ -1,7 +1,7 @@
 extends "res://shots/room_stairs.gd"
 ## Shots 112 (`--tall-walls-only`, in no other run): the fort of fort.gd dug on the seed-42 world and a room 2 high beside it; the Dig tool on the upper block
 ## of its wall (112a) and on the lower one (112b), a drag over both levels (112c) and what it orders (112d), a block of it cancelled; dug (112e). Then the
-## fort's corridor, one block wide, from the four turns of the camera (112f). Fails unless each block pointed at is the one taken, and every order is dug.
+## fort's corridor, one block wide, from the four turns of the camera (112f) and, by the keys that turn it, from the four sides (112g). Fails unless each block pointed at is the one taken, and every order is dug.
 
 const FOUND_STEP := Vector2(12.0, 6.0)
 
@@ -74,6 +74,32 @@ func _dig_it() -> bool:
 	for turn in 4:
 		if seen.count(seen[turn]) > 1:
 			return kit.fail("tall wall shots: the camera did not turn round the corridor (%s)" % [seen])
+	return await _round()
+
+
+## The keys: round one way and back by eighths, at the same angle over the ground; from above by quarters.
+func _round() -> bool:
+	main.rig.set_angle(main.rig.PITCH)
+	for key in [KEY_E, KEY_Q]:
+		var stops := {}
+		for i in 8:
+			kit.key(key)
+			await kit.real_seconds(0.4)
+			var turned: Vector3 = main.rig.rotation_degrees
+			stops[posmod(roundi(turned.y), 360)] = true
+			if absf(turned.x - main.rig.PITCH) > 0.1:
+				return kit.fail("tall wall shots: the keys that turn the camera tilt it (%s)" % turned)
+			if key == KEY_E and i % 2 == 0:
+				await kit.shot("112g%d_side" % (i / 2 + 1))
+		if stops.size() != 8:
+			return kit.fail("tall wall shots: the keys go round by %s" % [stops.keys()])
+	kit.key(KEY_E)
+	await kit.real_seconds(0.4)
+	main.rig.set_angle(-90.0)
+	kit.key(KEY_E)
+	await kit.real_seconds(0.4)
+	if posmod(roundi(main.rig.rotation_degrees.y), 90) != 0:
+		return kit.fail("tall wall shots: from above the grid is askew (%s)" % main.rig.rotation_degrees)
 	return true
 
 

@@ -52,6 +52,7 @@ extends Node
 ## with `--rooms-only`, only rooms.gd (99, the room tool and a tall room's view; in no other run);
 ## with `--room-stairs-only`, only room_stairs.gd (100, a room shaped in its section, and its stairs; in no other run);
 ## with `--room-spiral-only`, only room_spiral.gd (101, a room with a spiral, and its stairs; in no other run);
+## with `--stairs-only`, only stairs.gd (113, the stairs tool, how far they go up or down; in no other run);
 ## with `--room-change-only`, only room_change.gd (102, a dug room changed: stairs built in it, made larger; in no other run);
 ## with `--fill-only`, only fill.gd (103, a pit given its floor back and blocks laid on a floor; in no other run);
 ## with `--room-orders-only`, only room_orders.gd (104, a room nobody could get to, its tag, changed and cancelled; in no other run);
@@ -194,6 +195,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/room_stairs.gd")]
 	if "--room-spiral-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/room_spiral.gd")]
+	if "--stairs-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/stairs.gd")]
 	if "--room-change-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/room_change.gd")]
 	if "--fill-only" in OS.get_cmdline_user_args():

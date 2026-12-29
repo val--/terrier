@@ -91,7 +91,7 @@ func _chat_close_up(name: String) -> bool:
 			from = -from
 		main.rig._set_yaw(rad_to_deg(atan2(from.x, from.z)))
 		# Clip everything more than 1.5 m in front of the pair, so terrain does not hide them.
-		main.camera.near = main.rig.DISTANCE - 1.5
+		main.camera.near = CLOSE_UP * main.rig.LENS - 1.5
 		var end := Time.get_ticks_msec() + 1000
 		while Time.get_ticks_msec() < end:
 			main.camera.size = CLOSE_UP

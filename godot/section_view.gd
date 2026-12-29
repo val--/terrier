@@ -7,7 +7,8 @@ extends PanelContainer
 ## through. Over the ceiling a level is as high in the back as in front, so all of them match the numbers. Deep under the ground, the levels of
 ## bare rock between the room and the open air are left out, in one band with how many they are, so the room stays large. The mouse shapes the room in it: its ceiling and its sides are pulled, its ladder or
 ## its stairs put by their foot in any of its walls, its spiral slid over its floor, the wheel raises or lowers it,
-## a button turns the section a quarter, three more choose a ladder, stairs or a spiral. It gives no order: main.gd does, on these signals.
+## a button turns the section a quarter, three more choose a ladder, stairs or a spiral. Stairs laid out (TerrierSim.check_stairs) are shown there
+## too: the end they go to is pulled, up or down, and all of them moved. It gives no order: main.gd does, on these signals.
 
 ## The room pulled to these corner blocks.
 signal pulled(low: Vector3i, high: Vector3i)
@@ -34,6 +35,10 @@ signal ordered
 signal called_off
 ## Refused as too high: it is put where it can be.
 signal fitted
+## Stairs: so many levels more, up or down; as far as this level; to the next place there is for them.
+signal stepped(by: int)
+signal arrived(level: int)
+signal swung
 
 ## Its height, a share of its width.
 const ASPECT := 0.8
@@ -121,6 +126,8 @@ var _title := TITLE
 var _head := TITLE + SAID + TIP
 var _row := ROW
 var _foot := 3.0 * ROW
+## Stairs are shown, no room.
+var _stairs := false
 var _font := FONT_SIZE
 
 
@@ -151,14 +158,15 @@ func show_room(room: Dictionary, width: float, open: bool, asked: String, stamp:
 		_turns = -1
 		_held = ""
 		return
-	size = Vector2(width, floorf(width * ASPECT) + SAID + 1.0 + 2.0 * ROW)
+	_stairs = room.has("stairs")
+	size = Vector2(width, floorf(width * ASPECT) + SAID + 1.0 + (1.0 if _stairs else 2.0) * ROW)
 	_large = clampf(width / 420.0, 1.0, 1.25)
 	_title = roundf(TITLE * _large)
 	_head = _title + roundf((SAID + TIP) * _large)
 	_row = roundf(ROW * _large)
-	_foot = 3.0 * _row
+	_foot = (2.0 if _stairs else 3.0) * _row
 	_font = roundi(FONT_SIZE * _large)
-	var key := [room.low, room.high, room.ok, room.as_is, room.access, room.foot, room.laid, room.verdict, room.entry, room.way, room.more, size, open, asked, _turns, _held, stamp]
+	var key := [room.low, room.high, room.ok, room.as_is, room.access, room.foot, room.laid, room.verdict, room.entry, room.way, room.more, room.get("start"), room.get("levels"), size, open, asked, _turns, _held, stamp]
 	if key == _key:
 		return
 	_key = key
@@ -238,7 +246,7 @@ func _cut() -> void:
 		_size.x = ceili(inner.x / _cell)
 		_first = span.x - (_size.x - span.y) / 2
 		_set_starts(ceili(inner.y / _cell))
-	elif _held in ["room", "ceiling"] and not _hidden.is_empty():  # what it comes to is shown, over what is shown already
+	elif _held in ["room", "ceiling", "arrival"] and not _hidden.is_empty():  # what it comes to is shown, over what is shown already
 		var was := _hidden.size()
 		for level in range(low.y - 1, high.y + 3):
 			_hidden.erase(level)
@@ -455,7 +463,7 @@ func _ways_out() -> Array:
 	var ways := []
 	if not _room.entry.is_empty():
 		ways.append({"part": "entry", "blocks": _room.entry, "kind": _room.entry_kind, "rise": _room.entry_rise, "inside": false})
-	if not _room.well and not _room.way.is_empty():
+	if not _room.way.is_empty():
 		ways.append({"part": "access", "blocks": _room.way, "kind": _room.access, "rise": _room.wall, "inside": _room.access == "stairs"})
 	for i: int in _room.more.size():
 		var way: Dictionary = _room.more[i]
@@ -492,6 +500,17 @@ func _buttons() -> Dictionary:
 	var wide := floorf((_face.size.x - from - 12.0) / 3.0)
 	var half := floorf((_face.size.x - from - 8.0) / 2.0)
 	var going: bool = _room.ordered >= 0
+	if _stairs:
+		var row := y + _row
+		return {
+			"turn": Rect2(_face.size.x - roundf(104.0 * _large), 1.0, roundf(102.0 * _large), _title - 2.0),
+			"up": Rect2(4.0, y, third, tall),
+			"down": Rect2(8.0 + third, y, third, tall),
+			"swing": Rect2(12.0 + 2.0 * third, y, third, tall),
+			"order": Rect2(4.0, row, third if going else third * 2.0 + 4.0, tall),
+			"drop": Rect2((8.0 + third) if going else (12.0 + 2.0 * third), row, third, tall),
+			"cancel": Rect2(12.0 + 2.0 * third, row, third if going else 0.0, tall),
+		}
 	return {
 		"turn": Rect2(_face.size.x - roundf(74.0 * _large), 1.0, roundf(72.0 * _large), _title - 2.0),
 		"ladder": Rect2(from, y, wide, tall),
@@ -516,6 +535,10 @@ func _part(at: Vector2) -> String:
 	if at.y > _face.size.y - _foot or at.y < _head:
 		return ""
 	var box := _box()
+	if _stairs:
+		if at.x > box.position.x - 2.0 * REACH and at.x < box.end.x + 2.0 * REACH and absf(at.y - _arrival_line()) < REACH + 2.0:
+			return "arrival"
+		return "room" if box.has_point(at) else ""
 	for side: String in ["left", "right"]:
 		if _side_grip(side).grow(5.0).has_point(at):
 			return side
@@ -533,7 +556,7 @@ func _part(at: Vector2) -> String:
 	ways.reverse()
 	for way: Dictionary in ways:
 		if way.kind == "spiral":
-			if _shaft().has_point(at):
+			if _shaft().has_point(at) and not _room.well:
 				return "access"
 			continue
 		for block: Vector3i in way.blocks:
@@ -545,6 +568,12 @@ func _part(at: Vector2) -> String:
 		if absf(at.x - box.end.x) < REACH:
 			return "right"
 	return "room" if box.has_point(at) and not _room.dug else ""
+
+
+## Stairs: where the end they go to is pulled, in pixels: over their top, or under their foot.
+func _arrival_line() -> float:
+	var box := _box()
+	return box.position.y if _room.levels > 0 else box.end.y
 
 
 ## The highest block of the way out `index`, -1 for the room's own, in pixels; nothing for one whose height is the room's.
@@ -601,7 +630,7 @@ func _point_at(part: String) -> void:
 	if part == _over:
 		return
 	_over = part
-	_face.mouse_default_cursor_shape = {"ceiling": CURSOR_VSIZE, "left": CURSOR_HSIZE, "right": CURSOR_HSIZE,
+	_face.mouse_default_cursor_shape = {"ceiling": CURSOR_VSIZE, "arrival": CURSOR_VSIZE, "left": CURSOR_HSIZE, "right": CURSOR_HSIZE,
 		"access": CURSOR_DRAG, "entry": CURSOR_DRAG, "room": CURSOR_MOVE, "top": CURSOR_VSIZE, "way": CURSOR_DRAG, "add_ladder": CURSOR_DRAG, "add_stairs": CURSOR_DRAG, "": CURSOR_ARROW}.get(part.get_slice(":", 0), CURSOR_POINTING_HAND)
 	_face.queue_redraw()
 
@@ -618,6 +647,9 @@ func _on_input(event: InputEvent) -> void:
 				var part := _part(event.position)
 				match part:
 					"turn": turn()
+					"up": stepped.emit(1)
+					"down": stepped.emit(-1)
+					"swing": swung.emit()
 					"ladder": access_chosen.emit("")
 					"order":
 						if _room.ok and not _room.as_is:
@@ -631,7 +663,7 @@ func _on_input(event: InputEvent) -> void:
 					_:
 						_held = part
 						_taken = _cell_at(event.position)
-						_taken_low = _room.low
+						_taken_low = _room.start if _stairs else _room.low
 						_to_foot = Vector2.ZERO
 						_entry_at = Vector3i.ZERO
 						if part in ["left", "right"]:  # its grip may stand off its edge
@@ -654,6 +686,8 @@ func _on_input(event: InputEvent) -> void:
 					way_dropped.emit(int(part.get_slice(":", 1)))
 				else:
 					dropped.emit()
+			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN when event.pressed and _stairs:
+				stepped.emit(1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
 			MOUSE_BUTTON_WHEEL_UP when event.pressed:
 				pulled.emit(_room.low, _room.high + Vector3i.UP)
 			MOUSE_BUTTON_WHEEL_DOWN when event.pressed:
@@ -670,6 +704,12 @@ func _pull(to: Vector2) -> void:
 	if _held == "room":
 		var by := _cell_at(to) - _taken
 		moved.emit(_taken_low + _right * by.x + Vector3i.UP * by.y)
+		return
+	if _held == "arrival":
+		# Its top level is a whole one over the line of its floor.
+		var level := roundi(_level_of(to.y)) - (1 if _room.levels > 0 else 0)
+		if level != _room.start.y and level != _room.start.y + _room.levels:
+			arrived.emit(level)
 		return
 	var index := int(_held.get_slice(":", 1))
 	if _held.begins_with("add_"):
@@ -797,7 +837,9 @@ func _draw_face() -> void:
 		_face.size.x - 30.0, _font, 2, tone.lightened(0.3))
 	if _open:
 		_face.draw_string(font, Vector2(6.0, _head - 6.0), _tip(), HORIZONTAL_ALIGNMENT_LEFT, _face.size.x - 10.0, _font - 1, NOTE if not _over.is_empty() else NUMBER)
-	if _open:
+	if _open and _stairs:
+		_draw_stairs_buttons()
+	elif _open:
 		var tall: bool = _room.high.y - _room.low.y + 1 > 2
 		_draw_button("turn", "Turn  R", false)
 		_draw_button("ladder", "Ladder" if tall else "Automatic", _room.asked == "")
@@ -824,6 +866,26 @@ func _draw_face() -> void:
 		_draw_button("drop", "Close" if going or _room.as_is else "Drop it", false, Color(PALE, 0.6) if going or _room.as_is else TONES.bad)
 		if going:
 			_draw_button("cancel", "Cancel it", false, TONES.bad)
+
+
+func _draw_stairs_buttons() -> void:
+	var can: bool = _room.ok and not _room.as_is
+	var going: bool = _room.ordered >= 0
+	_draw_button("turn", "Other side", false)
+	_draw_button("up", "Up  PgUp", false)
+	_draw_button("down", "Down  PgDn", false)
+	_draw_button("swing", "Turn  R", false)
+	var does := "Not possible here"
+	if can:
+		does = "Change them" if going else "Dig them" if _room.laid.is_empty() else "Build them"
+	elif _room.as_is:
+		does = "Nothing to change"
+	elif _room.tall > 0:
+		does = "Go %s %d" % ["up" if _room.levels > 0 else "down", _room.tall]
+	_draw_button("order", does, false, TONES.good if can else TONES.wait if _room.tall > 0 else Color(PALE, 0.25))
+	_draw_button("drop", "Close" if _room.as_is else "Drop them", false, Color(PALE, 0.6) if _room.as_is else TONES.bad)
+	if going:
+		_draw_button("cancel", "Cancel them", false, TONES.bad)
 
 
 ## The bands of levels left out: the lowest and how many, from the ground up.
@@ -870,7 +932,11 @@ func _tip() -> String:
 	match part.get_slice(":", 0):
 		"left", "right": return "Pull: longer or shorter"
 		"ceiling": return "Pull, or turn the wheel: higher or lower"
-		"room": return "Drag: move the room, up and down too"
+		"room": return "Drag: move the %s, up and down too" % ("stairs" if _stairs else "room")
+		"arrival": return "Pull: up or down, as far as they should go"
+		"up": return "One level further up"
+		"down": return "One level further down"
+		"swing": return "The next place there is for them round their start"
 		"entry" when _room.entry.is_empty(): return "No way in found there"
 		"entry" when _held == "entry" and _entry_at != Vector3i.ZERO and _entry_at * Vector3i(1, 0, 1) != _room.entry[0] * Vector3i(1, 0, 1):
 			return "The nearest place where %s out" % {"stairs": "stairs come", "ladder": "a ladder comes"}.get(_room.entry_kind, "a gallery comes")
@@ -886,6 +952,8 @@ func _tip() -> String:
 		"del": return "Take it off"
 		"add_ladder", "add_stairs": return "Drag it to a wall, or click: the first place there is"
 		"turn": return "Look from the next side"
+	if _stairs:
+		return "Pull their end up or down, or drag them"
 	return "Drag the room, its edges or its ways out" if not _room.dug else "Pull its edges, drag its ways out"
 
 
@@ -950,6 +1018,8 @@ func _draw_spiral() -> void:
 			_face.draw_rect(Rect2(shaft.get_center().x - wide / 2.0, shaft.position.y + _cell * 0.3, wide, shaft.size.y - _cell * 0.3), GROUND[2].lightened(0.35))
 	var held := _over == "access" or _held == "access"
 	_face.draw_rect(shaft, Color.WHITE if held else LADDER, false, 2.0)
+	if _stairs:
+		return
 	# Where it comes out.
 	var tip := Vector2(shaft.get_center().x, shaft.position.y - 4.0)
 	_face.draw_colored_polygon(PackedVector2Array([tip + Vector2(0.0, -7.0), tip + Vector2(6.0, 0.0), tip + Vector2(-6.0, 0.0)]), NOTE)
@@ -990,7 +1060,7 @@ func _draw_way(way: Dictionary) -> void:
 		if way.kind == "ladder":
 			_face.draw_rect(at, hole)
 			_draw_ladder(at, color)
-		elif way.kind != "stairs" or (way.inside and block == way.blocks[-1]):  # a passage, or the door the stairs lead to
+		elif way.kind != "stairs" or (way.inside and block == way.blocks[-1] and not _stairs):  # a passage, or the door the stairs lead to
 			_face.draw_rect(at, hole)
 			_face.draw_rect(at, color, false, 2.0)
 		else:
@@ -1102,6 +1172,9 @@ func _draw_room() -> void:
 	for way: Dictionary in ways:
 		if way.depth < 0.0:
 			_draw_way(way)
+	if _stairs:
+		_draw_ends()
+		return
 	# Its height, on the side with the fewer ways out.
 	var text := ("%d levels" if _room.well else "%d high") % tall
 	var span := _span()
@@ -1139,8 +1212,35 @@ func _draw_room() -> void:
 		_draw_tops()
 
 
+## Stairs: the level they start from and the one they lead to, which is pulled.
+func _draw_ends() -> void:
+	var box := _box()
+	var up: bool = _room.levels > 0
+	var to: int = _room.start.y + _room.levels
+	var x := box.end.x + 12.0
+	var rise := _cell * 0.5 + _font * 0.35
+	var from_y := (box.end.y if up else _line_of(_room.start.y)) - rise
+	var to_y := (_line_of(to) if up else box.end.y) - rise
+	if absf(from_y - to_y) < _font + 6.0:
+		var apart := (_font + 6.0 - absf(from_y - to_y)) / 2.0
+		from_y += apart if up else -apart
+		to_y -= apart if up else -apart
+	_note(Vector2(x, from_y), "from level %d" % _room.start.y, PALE)
+	_note(Vector2(x, to_y), "%s to level %d" % ["up" if up else "down", to], NOTE if _room.ok or _room.as_is else REFUSED.lightened(0.3))
+	if absf(to_y - from_y) > 3.0 * _font:
+		_note(Vector2(x, (from_y + to_y) / 2.0), "%d levels" % absi(_room.levels), ROOM.lightened(0.35))
+	if _open:
+		var middle := Vector2(box.get_center().x, _arrival_line())
+		_draw_grip("arrival", middle, Vector2(clampf(_cell * 1.4, 18.0, 40.0), 9.0))
+		var tip := middle + Vector2(0.0, -9.0 if up else 9.0)
+		var way := -8.0 if up else 8.0
+		_face.draw_colored_polygon(PackedVector2Array([tip + Vector2(0.0, way), tip + Vector2(7.0, 0.0), tip + Vector2(-7.0, 0.0)]), NOTE)
+
+
 ## A dwarf halfway back on the floor, clear of the ways out.
 func _draw_dwarf() -> void:
+	if _stairs:
+		return
 	var taken := {}
 	for way: Dictionary in _ways_out():
 		for block: Vector3i in way.blocks:

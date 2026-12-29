@@ -75,17 +75,17 @@ gives it over a rectangle.
 The 3D view takes them while its level cut is on; over the whole world (where the game opens; 0 or L
 goes back to it) a click gives no order and says so, and the tools are greyed until one is picked,
 which cuts at the level. A dig marker over a ramp is a wedge.
-0 shows the whole world, to look only, from the full-screen map too; again, the colony as a model (see "Levels and the order tools"). The other digit keys pick the tool, a key being the tool's place on the tool bar, bottom left
-(see "Tool bar"): 1 dig (the default), 2 dig down, 3 ramp down, 4 ramp up (see "Levels and the
+0 shows the whole world, to look only, from the full-screen map too; again, the colony as a model (see "Levels and the order tools"). The other digit keys pick the tool, as the tool bar shows them, bottom left
+(see "Tool bar"): 1 dig (the default), 2 dig down, 3 stairs: click, PgDn / PgUp to say how far they go, click (see "Levels and the
 order tools"), 5 ladder: click a cell, PgDn / PgUp to its depth, click (below), 6 fell trees, 7
 stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 smooth walls and floors: drag over a room
 (below), 9 cancel: click or drag over
 orders to take them off (below), B a whole room, U fill a hole or lay a block; R turns
-the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
+the stairs. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off), F6 the map's look
 (lively or plain) and F7 its scanlines (see "Lively map"), F8 the ghost terrain over the 3D level
-cut outdoors (see "Levels and the order tools"). In 3D, Q / E rotate the camera by 90°, C changes its angle, X lowers or raises the level's walls (see "Tools in 3D") and F follows the first dwarf (the view glides after him;
+cut outdoors (see "Levels and the order tools"). In 3D, Q / E rotate the camera by 45°, a corner of the rooms towards the player and a side in turn (`camera_rig.gd` `turn_view`), C changes its angle, X lowers or raises the level's walls (see "Tools in 3D") and F follows the first dwarf (the view glides after him;
 panning stops it, rotating and zooming do not). The view opens at zoom 24 (`camera_rig.gd`
 `ZOOM_DEFAULT`, metres of view height: the dwarf about 35 px tall); four steps out show the whole
 map. L turns the 3D level cut on and off; PgUp / PgDn (or T / G) go up and down a level in both
@@ -154,7 +154,7 @@ unknown's black and the lower ground's near-black alike. It has no legend row.
   this level", "grass floor", "dirt floor at level 5": ground seen through open air named by the
   level it is the floor of, as the HUD names levels) with its coordinates. Same checks, refusal
   reasons and feedback as in 3D. The hover highlights the cell (yellow when the order is
-  possible, red when it is refused); a ramp tool shows the ramp its order would carve there, `▲`
+  possible, red when it is refused); the stairs tool shows the ramp it would carve there, `▲`
   or `▼` in yellow. A dig hit flashes the cell (see "Dig feel").
 - Dwarves, trees, boulders and items show on their cell when they stand on the level, or lower down on
   ground seen through open cells (darker with depth: dwarves from 70% one level down to a floor of 50%, trees, boulders and items from
@@ -265,9 +265,8 @@ Bottom left (`godot/tool_bar.gd`, placed by `main.gd`
 `_layout_hud`): first the eye (key 0, `main.gd` `look_only`: the whole world in 3D, to look only,
 where the game opens), then one cell per tool, left to right in the order of `Tool::ALL` in
 `crates/gd/src/tool.rs`, the one table of tools (`TerrierSim.tool_info` gives each one's id,
-name, key, verb, group, ramp and drag), in groups split by a thin line: eye | Dig, Dig down, Room | Ramp down,
-Ramp up, Ladder | Fell, Stockpile, Smooth | Cancel. A tool's key is in the table too (`Tool::key`): the
-digits, then letters, B for Room, so the digits stayed where they were. The bar, the
+name, key, verb, group and drag), in groups split by a thin line: eye | Dig, Dig down, Room | Stairs, Ladder | Fell, Stockpile, Smooth | Cancel. A tool's key is in the table too (`Tool::key`): the
+digits, then letters, B for Room, so the digits stayed where they were (4, the ramp up's, is free since the stairs are one tool). The bar, the
 keys (`main.gd` `_unhandled_input`), the help's key lists (`_update_help`), the tips' "how"
 (`tool_bar.gd` `how`, from what the tool's drag does) and the shots (`main.gd` `tool_index`, by
 id) all come from it: a new tool is one entry in `Tool::ALL` and its arms in `tool.rs`. The
@@ -278,7 +277,7 @@ fireman pole (next) goes after Ladder, on a letter; its icon
   for a 24-unit viewBox, imported at scale 1: drawn 1:1, never scaled), and its key digit in a
   column of its own left of it, clear of the drawing. The selected tool's cell is gold, its name
   at the bar's end (the bar keeps its width whichever is selected). A hovered cell is outlined
-  and a tip above it gives its key, name and use ("4  Ramp up: click (R turns the ramp)").
+  and a tip above it gives its key, name and use ("5  Ladder: click, PgDn / PgUp, click").
   The backing is the HUD's opaque panel: the map's glyphs do not show through.
 - In the 3D view cut at the level the bar works as on the map. Over the whole world
   the eye is lit and the tools are greyed, under the line "Pick a tool (1-9, B, U) to give orders"; over a cell that line names it instead, no
@@ -287,8 +286,8 @@ fireman pole (next) goes after Ladder, on a letter; its icon
   px above the window's.
 - Shots: `--toolbar-only` (`shots/toolbar.gd`, `67*.png`, in no other run): on the full-screen map, Dig
   (`67a`, failing unless the backing over the map is the panel's colour), Fell picked by its key
-  (`67b`), the tip over Ramp up (`67c`); the 3D view, the bar active (`67e`),
-  its tip over Ramp down (`67f`) and Ladder's key (`67g`); a click on the eye, the whole world, the tools greyed with their line
+  (`67b`), the tip over Stairs (`67c`); the 3D view, the bar active (`67e`),
+  its tip over Stairs (`67f`) and Ladder's key (`67g`); a click on the eye, the whole world, the tools greyed with their line
   (`67h`), a click on Cancel's cell there, and 0 from the full-screen map; a sheet of the bar with each tool selected by its key (`67i_bar_each_tool_sheet.png`).
   Each fails when two parts of the HUD overlap (`layout.gd` `hud_shot`, which checks the bar, its
   line and its tip too).
@@ -328,7 +327,7 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   the four walls comes to the back; three buttons choose a ladder, stairs or a spiral. The access goes to
   the nearest place that takes it (`RoomWish.at`). The kind and the height are kept for the next room, not the place.
 - More ways out (`sim/more.rs`, `RoomWish::more`, up to 6): "+ Ladder" and "+ Stairs" under the section, dragged into it where they should be, or clicked for
-  the first place there is. A ladder stands in a wall, stairs lead straight away from it. Each is slid from wall to wall, in the section, in 3D or on the map, pulled
+  the first place there is clear of the others. A ladder stands in a wall, stairs lead straight away from it. Each is slid from wall to wall, in the section, in 3D or on the map, pulled
   up or down by the grip at its top (it stops where it comes out, or at what cannot be dug), and taken off with its cross, a right click, or dragged out of the
   section. The room's own ladder and its spiral are pulled up over the ceiling the same way (`RoomWish::up`); its own stairs go to its top level only.
   They are dug after the room, but the one by which dwarves first get to it, which is its way in. A room already dug is given more the same way. Shots:
@@ -394,9 +393,13 @@ PgDn / PgUp and the refusals are the map's own code on that cell (`pick_cell` in
   itself; the side of a wall by the open cell at its foot, never the wall. Seen tilted, the near
   wall hides the floor of a one-cell corridor and the far wall's side fills its opening: pointing
   there gives the corridor. Open space the colony does not know gives the rock it looks like.
-- Four angles, C going from one to the next (`camera_rig.gd` `ANGLES`): 35° over the ground (true isometric), 45° (the default, `main.gd` `START_ANGLE`), 60°, and from above. From above
+- Four angles, C going from one to the next (`camera_rig.gd` `ANGLES`): 35° over the ground, 45° (the default, `main.gd` `START_ANGLE`), 60°, and from above. From above
   the grid is turned as on the map, north up, so a rectangle of cells is one on screen; Q / E turn it
-  by quarters as at the others. The angle glides and never changes on its own.
+  by quarters, by eighths at the others. The angle glides and never changes on its own.
+- The view has a slight perspective (`camera_rig.gd` `LENS`): what is farther down is drawn a little smaller, a dwarf three levels
+  under the shown one about 7 % less at 18 m of view height. The zoom stays the height seen at the point looked at.
+- A level step and a zoom step glide (`GLIDE_RATE`, `ZOOM_RATE`), and the cut's rim goes with the view, its walls growing or
+  sinking to the new level (`main.gd` `_move_rim`, `TerrierView.set_rim`). Pointing goes by where the view is going, at once.
 - Low walls, X lowering the level's walls and raising them back to full height, the default (`TerrierView.set_low_walls`,
   `walls.rs`): the whole shown level, walls, hills and slopes alike, is drawn at 0.3 of its height
   (`walls::LOW_WALL`), so it hides little of the floors behind. Nothing is meshed again: the cut's shaders
@@ -829,7 +832,7 @@ that surface and ground below it, a green line between them and a white band on 
 on the left. It is a narrow column, without words: the level line above says them. The help, level line and gauge sit on opaque dark panels. The 2D map's
 line is unchanged.
 
-The tools, in the tool bar's order (a tool's key is its place on the bar, see "Tool bar";
+The tools, in the tool bar's order (their keys: see "Tool bar";
 `Tool::ALL` in `crates/gd/src/tool.rs`):
 
 - 1 Dig: a wall of the shown level becomes air. Never the ground underfoot: a stray click there would
@@ -839,11 +842,18 @@ The tools, in the tool bar's order (a tool's key is its place on the bar, see "T
   dig: this is the floor, Dig down (2) takes it"), and a drag stays on its tool's level wherever it was
   begun: Dig's on the shown one, Dig down's on the floor under it (`Tool::wrong_level`, `drag_level`; a rule of the
   pointer only: the sim takes either order on either block). A mound rising on the shown level is a wall.
-- 3 Ramp down: a floor block becomes a ramp of its material, its high end on the dwarf's side; he
-  walks down it from the level above. Ordered again from the new ramp, it makes a sloped tunnel
-  one level down per block, with the way back up built in.
-- 4 Ramp up: a wall at the dwarf's feet becomes a ramp rising away from him, and the block above
-  it is cleared in the same job (headroom: otherwise the ramp would lead into rock).
+- 3 Stairs: a click places them on the floor pointed at, going down, or in a wall of the level, going up; PgDn / PgUp (G / T) then say how far
+  they go, a level at a time, down below their start and up above it, while the shown level stays; R puts them in the next place there is
+  round their start; a click or Enter orders them, Esc or a right click drops them. The game is paused meanwhile, as for a room.
+  All of them is drawn through the ground, the cell they lead to in yellow, with a tag at their end (`stairs_tag.gd`): "Down 4 levels: 7 → 3", "10 blocks to
+  dig". Too far, they are red, with the blocks that stop them and why, "6 at most here: the bottom of the world"; Enter then takes them as far as they can go.
+  The section beside shows them too (`section_view.gd`): their end is pulled there with the mouse, or the wheel turned.
+  One level is a ramp: down, a floor block becomes a ramp of its material, its high end on the dwarf's side; up, a wall at his feet becomes a ramp rising away
+  from him, and the block above it is cleared in the same job (headroom). At the foot of a step to another floor, a level up, they
+  are laid on the cell pointed at, with a stone (`tool::links`, `OrderKind::Build`; the tag says when there is none left), and R carves them in the step instead; from its top, they are
+  carved in it, going down. Two levels or more, 39 at most, are a spiral of 2 by 2 cells, the stairwell of the room tool, dug and
+  changed as one: its tag, or a click on it with this tool, opens it again.
+  Rules: `crates/gd/src/stairs.rs` (`TerrierSim.check_stairs`, `order_stairs`), places: `tool::flights`, `tool::wells`. Shots: `--stairs-only` (`shots/stairs.gd`, `113*.png`, in no other run).
 - 5 Ladder: a click places a ladder on the cell (the HUD: "Ladder · level 7: PgDn / PgUp to set
   the depth"), PgDn / PgUp take it down or up to the shown level ("Ladder · level 7 → 3 · 4
   levels"), the next click orders it; Esc or a right click drops it ("Ladder dropped"), as does
@@ -947,8 +957,7 @@ the order there, as before. A drag over queued blocks skips them, as a click on 
 ("already ordered"); the cancel tool takes them off. A drag under way is dropped, with no order, when the view
 (Tab), the level, the level cut or the tool changes, or when it is
 released over the HUD, the mini-map too; the HUD says so ("Drag cancelled", "Drag dropped
-over the HUD"). The ramp tools stay click only: each ramp has its own
-direction. Fell's drag takes the trees the map shows in the rectangle's columns at the shown
+over the HUD"). The stairs take no drag: a click places them. Fell's drag takes the trees the map shows in the rectangle's columns at the shown
 level (on it or below it, as their `♣` or trunk `○` is drawn), whatever their height; one no dwarf can reach is
 ordered and waits, and the HUD counts trees: "Fell: 4 × 3, 5 trees to fell", "Fell: 2 × 2, nothing to fell
 here", "Fell ordered on 5 trees". Dwarves spread over such an area by the usual assignment, each on his own block
@@ -1033,21 +1042,21 @@ Saves before format 11 had no wall: on load each ladder (its blocks and orders, 
 gets the wall the rule above gives it in the loaded world, the same on every load.
 
 Direction rule: a ramp's entrance is the side a dwarf walks onto it from, its high end for a ramp
-down (he comes from one level up), its low end for a ramp up. On a block, a ramp tool proposes,
+down (he comes from one level up), its low end for a ramp up. On a block, the stairs tool proposes,
 among the directions the sim accepts there (so the entrance is on a side some dwarf can reach),
 the one that goes on from the ramps beside it, carved, natural or ordered: the next step of a
 staircase (in line, a level up or down, rising the same way), then a wider ramp (side by side,
 rising the same way; `tool::ramp_fit`); with none, the one whose entrance is nearest a dwarf, ties
 going east, south, west, north (`tool::default_rise`). A block at the foot of a ramp and of its
-level can take no ramp that joins it: there Ramp down proposes, and orders, the next step instead,
-one level down (`tool::ramp_choices`; the hover line adds "the next step down"). A ramp that joins
+level can take no ramp that joins it: there, pointed at on its own level, the stairs go on down, with the next step
+one level down (`TerrierSim::stairs_proposed`). A ramp that joins
 none of those beside it is told before the click, at the bottom ("This ramp does not join the one
 beside it (R turns it)"; at the foot of a ramp only ordered yet, to wait until it is dug). Where the cursor is within the cell plays no part, and the proposal stays
 while the cursor stays on the block, even as dwarves walk (`TerrierSim::tool_order`). R turns it
-to the next choice (that step, then the accepted directions, clockwise) and says where the entrance is
-now ("No other way" when there is none). The click orders exactly what is shown.
+to the next accepted direction, clockwise, and says the way they go up
+now ("No other way" when there is none). The click places exactly what is shown.
 
-In the 3D view a ramp tool's hover shows the future ramp as it will be: the terrain around the block is meshed from a
+In the 3D view the stairs tool's hover shows the future ramp as it will be: the terrain around the block is meshed from a
 copy of the world with the order done (`TerrierView.set_ramp_preview`: the block turned into the
 ramp, the block above cleared when solid; only the chunks around it and the level caps, again
 whenever the hover or the world changes), and a translucent yellow wedge lies over that ramp
@@ -1221,7 +1230,7 @@ climbing, plus 2 cm; `shots/moves.gd`), a climb does not start
 where the dwarf stood, or the dwarf digs or the model plays another clip than the move's while a
 move is shown. Then follow mode (`27a_follow`, `27b_follow`): F with the view off to one side,
 failing unless the dwarf, walking to a dig, is kept within 6 % of the view height of the centre
-and a pan key turns it off. Then the tools (`shots/carve.gd`, digs at 4x speed): the ramp-down tool's key and a
+and a pan key turns it off. Then the tools (`shots/carve.gd`, digs at 4x speed): the stairs tool's key and a
 ramp down on the floor next to the dwarf, ordered (`28b`), the ramp (`28c`), the dwarf walking down it (`28d`), and two more ramps and a four-block tunnel at their
 foot (`28e_staircase`). Last the level cut on them (`shots/levels.gd`): L at the surface (`29a`),
 one level down with the caps (`29b`), the tunnel level with the dwarf in it (`29c`), the tunnel
@@ -2175,7 +2184,7 @@ godot --path godot res://creator/creator.tscn
   Equipment colours: each worn equipment piece's zones. The "·" swatch is the original or the
   piece's default. Views: Turntable
   (drag to orbit, right drag to pan, wheel to zoom, auto-spin), Game view (the game camera:
-  orthographic, true isometric, at the game's default zoom (`camera_rig.gd` `ZOOM_DEFAULT`, read
+  its lens and its 35° angle, at the game's default zoom (`camera_rig.gd` `ZOOM_DEFAULT`, read
   from there), the dwarf on grass with his ground ring; Q / E
   or the buttons turn it) and Hands (left, right or both, following them through the clip).
   "Reset view" puts the current view back. Animation: any clip of the base, play / pause (Space),

@@ -137,6 +137,7 @@ func _follows() -> bool:
 	await kit.park_mouse()
 	var before: PackedVector2Array = main.minimap.seen()
 	kit.key(KEY_E)
+	kit.key(KEY_E)
 	await kit.seconds(0.6)
 	var after: PackedVector2Array = main.minimap.seen()
 	await kit.hold_key(KEY_D, KEY_D)
@@ -144,14 +145,16 @@ func _follows() -> bool:
 	var at := Vector2(main.rig.position.x, main.rig.position.z)
 	var centre: Vector2 = main.minimap.map_camera.position / main.slice.cell_size()
 	print("layout turned: outline %s -> %s; panned to %s, mini-map %s" % [before, after, at, centre])
-	# A quarter turn: the top left corner goes where a neighbour was.
-	var turned: bool = range(4).any(func(i): return i != 0 and after[0].distance_to(before[i] ) < before[0].distance_to(before[2]) * 0.3)
-	if after[0].distance_to(before[0]) < 5.0 or not turned:
+	# A quarter turn: each corner goes a quarter round the look-at point.
+	var off := func(p: Vector2) -> float: return (after[0] - CENTRE).distance_to(p)
+	var from_middle: Vector2 = before[0] - CENTRE
+	if minf(off.call(from_middle.orthogonal()), off.call(-from_middle.orthogonal())) > 2.0:
 		return kit.fail("layout shots: the mini-map's outline does not turn with the 3D view")
 	if at.distance_to(CENTRE) < 1.0 or at.distance_to(centre) > 0.3 or main.slice.global_rotation != 0.0:
 		return kit.fail("layout shots: the mini-map does not follow a pan north up (%s, %s)" % [at, centre])
 	if not await hud_shot("70c_layout_turned"):
 		return false
+	kit.key(KEY_Q)
 	kit.key(KEY_Q)
 	await kit.seconds(0.5)
 	look_at(CENTRE)

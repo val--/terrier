@@ -24,7 +24,7 @@ func run() -> bool:
 	main.rig.follow = null
 	main.rig.set_zoom(12.0)
 	await kit.park_mouse()
-	if not await kit.pick_tool("ramp_down"):
+	if not await kit.pick_tool("stairs"):
 		return false
 	var top: Vector3i = main.sim.dwarf_cell(0)
 	var size: Vector3i = main.sim.world_size()
@@ -57,7 +57,7 @@ func run() -> bool:
 	kit.stairs_top = top
 	kit.stairs_dir = d
 	var first: Vector3i = top + d + Vector3i.DOWN
-	if (await kit.order_on_map(first, -d)).is_empty():
+	if (await kit.order_on_map(first, -d, true)).is_empty():
 		return false
 	if not first in main.sim.designated_blocks():
 		return kit.fail("carve shots: the click did not order the ramp (message: %s)" % main.message.text)

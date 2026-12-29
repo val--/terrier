@@ -4,7 +4,7 @@
 // show it through the terrain in front. So each fragment is depth-tested where its view ray
 // enters the cells the order clears (`box_min` to `box_max`: the target, and the block above when
 // the order clears it): those cells' own faces no longer hide it, anything in front of them still
-// does. The camera is orthographic, so every view ray runs along the camera's axis. Unshaded, no
+// does. Unshaded, no
 // depth write.
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
@@ -21,7 +21,7 @@ void vertex() {
 
 void fragment() {
 	// Back along the view ray, towards the camera, to where it enters the box.
-	vec3 d = normalize(INV_VIEW_MATRIX[2].xyz);
+	vec3 d = normalize(CAMERA_POSITION_WORLD - world_pos);
 	d += vec3(1e-6) * (step(vec3(0.0), d) * 2.0 - 1.0); // no zero component to divide by
 	vec3 t0 = (box_min - world_pos) / d;
 	vec3 t1 = (box_max - world_pos) / d;

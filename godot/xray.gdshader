@@ -4,8 +4,7 @@
 // depth test), and only where the stencil is still clear, so never over a dwarf or a stone that
 // shows (their own pass writes the stencil, xray.gd) nor twice on one pixel (it writes it too).
 // The fragment is first moved `margin` towards the camera, so what lies less than that in front
-// (a foot sunk in the floor) does not count as hiding it. The camera is orthographic: every view
-// ray runs along its axis. In level mode, objects under the shown level's floor (`floor_y`) stay
+// (a foot sunk in the floor) does not count as hiding it. In level mode, objects under the shown level's floor (`floor_y`) stay
 // hidden, as everything under the floor does; in the whole world, those the ground covers (`roofs`): a
 // digger levels down, drawn over the grass, read as standing on it.
 shader_type spatial;
@@ -53,7 +52,7 @@ void fragment() {
 	if (buried > 0.5 || origin_y < floor_y - 0.25 || (tops_only && up < 0.9)) {
 		discard;
 	}
-	vec3 toward = normalize(INV_VIEW_MATRIX[2].xyz);
+	vec3 toward = normalize(CAMERA_POSITION_WORLD - world_pos);
 	vec4 clip = PROJECTION_MATRIX * VIEW_MATRIX * vec4(world_pos + toward * margin, 1.0);
 	DEPTH = clip.z / clip.w;
 	// Shaded by how much the surface faces the camera, so the figure keeps its shape; diagonal

@@ -143,6 +143,10 @@ impl Sim {
         if going.contains(&p) {
             return Some(DigError::AlreadyOrdered);
         }
+        // Older stairs start on it.
+        if self.world.wind(p.up()).is_some() {
+            return Some(DigError::SupportsRamp);
+        }
         check_blocks(&self.world, p, OrderKind::Dig).err()
     }
 
@@ -155,6 +159,11 @@ impl Sim {
                 let bars = self.bars_a_way(p, going).or_else(|| {
                     (self.in_stockpile(p.up()) || self.world.ramp(p.up()).is_some())
                         .then_some(DigError::HeadroomBlocked)
+                });
+                // Stairs there are no ground for a ladder.
+                let bars = bars.or_else(|| {
+                    let there = self.world.ramp(p).is_some() || self.world.wind(p).is_some();
+                    there.then_some(DigError::AlreadyRamp)
                 });
                 if let Some(e) = bars {
                     return (blocks, carved, Some((p, e)));

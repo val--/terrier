@@ -245,16 +245,16 @@ func cell_on_screen(block: Vector3i) -> Vector2:
 
 
 ## Gives the current tool's order on `block` on the map alone: the map shown, the block's level (a solid block shows there as itself), the cursor on its cell
-## (a ramp tool turned by R until its ramp rises towards `rise`), a click; then back to the 3D
+## (the stairs tool turned by R until its ramp rises towards `rise`), a click; then back to the 3D
 ## view with its camera and level as they were. Returns what the HUD said of it: the bottom
 ## message (a refusal), else the journal's newest line (an order given, main.gd `_tell`); "" after
 ## failing.
-func order_on_map(block: Vector3i, rise := Vector3i.ZERO) -> String:
+func order_on_map(block: Vector3i, rise := Vector3i.ZERO, down := false) -> String:
 	var rig_at: Vector3 = main.rig.position
 	var level: int = main.sim.view_level()
 	main.set_view_2d(not main.view_2d)
 	await node.get_tree().process_frame
-	main.sim.set_view_level(block.y + int(main.sim.tool() == main.tool_index("dig_down")))  # a floor from the level over it
+	main.sim.set_view_level(block.y + int(down or main.sim.tool() == main.tool_index("dig_down")))  # a floor from the level over it
 	main._on_level_changed()
 	main.map_camera.position = (Vector2(block.x, block.z) + Vector2(0.5, 0.5)) * main.slice.cell_size()
 	await seconds(0.2)
@@ -267,6 +267,10 @@ func order_on_map(block: Vector3i, rise := Vector3i.ZERO) -> String:
 	if rise != Vector3i.ZERO and not await turn_ramp_to(rise, "order on the map"):
 		return ""
 	click(at)
+	await frames(4)
+	if main._room.has("levels"):  # the stairs tool's, placed, the game paused: one level, ordered
+		key(KEY_ENTER)
+		await frames(4)
 	await seconds(0.2)
 	var said: String = main.message.text if not main.message.text.is_empty() else main.journal.last()
 	print("shots: ordered %s on the map: %s" % [block, said])
@@ -466,7 +470,7 @@ func burst(name: String, block: Vector3i, hit: int, lead: float, count: int, wid
 	return true
 
 
-## With a ramp tool on a hovered block: presses R until the ramp rises towards `rise`, at most a
+## With the stairs tool on a hovered block: presses R until the ramp rises towards `rise`, at most a
 ## full turn. False after failing.
 func turn_ramp_to(rise: Vector3i, what: String) -> bool:
 	for i in 4:

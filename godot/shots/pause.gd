@@ -348,8 +348,8 @@ func _player_goes_on() -> bool:
 		turned, line.replace("\n", " | "), tick, main.sim.tick_count()])
 	if panned <= 10.0:
 		return kit.fail("pause shots: D held while paused panned the view %.1f px" % panned)
-	if not is_equal_approx(turned, 90.0):
-		return kit.fail("pause shots: E over the 3D view while paused turned it %.1f degrees, not 90" % turned)
+	if not is_equal_approx(turned, 45.0):
+		return kit.fail("pause shots: E over the 3D view while paused turned it %.1f degrees, not 45" % turned)
 	if not line.contains("block %d, " % cell.x):
 		return kit.fail("pause shots: the hover while paused says '%s'" % line)
 	if main.sim.tick_count() != tick:

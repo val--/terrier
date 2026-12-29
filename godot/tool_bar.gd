@@ -50,7 +50,7 @@ var _tip_label: Label
 var _bold: FontVariation
 
 
-## How a tool is used, from what its drag does (TerrierSim.tool_info `drag`, `ramp`): for its tip
+## How a tool is used, from what its drag does (TerrierSim.tool_info `drag`): for its tip
 ## and main.gd's help.
 static func how(tool: Dictionary) -> String:
 	if tool.id == "fill":
@@ -60,14 +60,15 @@ static func how(tool: Dictionary) -> String:
 		"stockpile": return "drag an area (from a stockpile: take it out)"
 		"cancel": return "click or drag over orders"
 		"ladder": return "click, PgDn / PgUp, click"
+		"stairs": return "click, PgDn / PgUp: how far, R: turn, click"
 		"room": return "drag its floor or click a dug one, shape it in its section, click"
-	return "click (R turns the ramp)" if not tool.ramp.is_empty() else "click"
+	return "click"
 
 
-## The keys of every tool, as the help says them: "1-9, B".
+## The keys of every tool, as the help says them: "1-9, B, U".
 static func key_range(all: Array) -> String:
 	var letters := all.map(func(t): return t.key).filter(func(k): return not k.is_valid_int())
-	return ", ".join(["1-%d" % (all.size() - letters.size())] + letters)
+	return ", ".join(["1-%s" % all.map(func(t): return t.key).filter(func(k): return k.is_valid_int()).max()] + letters)
 
 
 ## `tool_info`: TerrierSim.tool_info; `panel`: the HUD's panel colour (the bar's backing).

@@ -36,6 +36,23 @@ impl Sim {
         self.keep_reaches(reaches);
         traps
     }
+
+    /// Whether dwarves at `cells` stay joined (`dwarves_stay_joined`) after `others`, then each block of an order in turn, as `change_traps` will ask of it.
+    pub(super) fn holds_block_by_block(
+        &self,
+        others: &[(Pos, OrderKind)],
+        target: Pos,
+        kind: OrderKind,
+        reaches: &[Reach],
+        cells: &[Pos],
+    ) -> bool {
+        let mut after = world_after(&self.world, others).0;
+        order_blocks(&after, target, kind).into_iter().all(|p| {
+            let to = block_after(&after, p, target, kind);
+            after.set_block(p, to);
+            (reaches.iter()).all(|r| dwarves_stay_joined(&self.world, &after, r, cells))
+        })
+    }
 }
 
 impl Sim {

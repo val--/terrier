@@ -4,7 +4,7 @@ extends Node3D
 ## views:
 ##
 ## - TURNTABLE: perspective, orbit by dragging, zoom with the wheel, pan with the right button;
-## - GAME: the game's camera (camera_rig.gd: orthographic, true isometric pitch, 90° turns) at the
+## - GAME: the game's camera (camera_rig.gd: long lens, true isometric pitch, 90° turns) at the
 ##   default zoom, so the dwarf is drawn at the size the player sees (at the same window height);
 ## - HANDS: perspective close-up on one hand, or both, following them through the clip.
 ##
@@ -17,7 +17,6 @@ enum View { TURNTABLE, GAME, HANDS }
 const CameraRig := preload("res://camera_rig.gd")
 const GAME_PITCH := CameraRig.PITCH
 const GAME_YAW := -45.0
-const GAME_DISTANCE := CameraRig.DISTANCE
 const GAME_ZOOM_DEFAULT := CameraRig.ZOOM_DEFAULT
 ## The zoom menu (metres of view height): 42 shows the whole map, the game's default is among them.
 const GAME_ZOOMS := [42.0, 30.0, GAME_ZOOM_DEFAULT, 12.0, 8.0]
@@ -133,8 +132,7 @@ func ground_normal(x: float, z: float) -> Vector3:
 func set_view(v: View) -> void:
 	view = v
 	var game := v == View.GAME
-	camera.projection = Camera3D.PROJECTION_ORTHOGONAL if game else Camera3D.PROJECTION_PERSPECTIVE
-	camera.fov = 30.0
+	camera.fov = rad_to_deg(2.0 * atan(0.5 / CameraRig.LENS)) if game else 30.0
 	camera.near = 0.1 if game else 0.05
 	camera.h_offset = 0.0
 	camera.v_offset = 0.0
@@ -226,7 +224,7 @@ func _update_camera(delta: float) -> void:
 			camera.size = game_zoom
 			var basis := Basis.from_euler(Vector3(deg_to_rad(GAME_PITCH), deg_to_rad(GAME_YAW + 90.0 * game_turn), 0))
 			var target := dwarf_at + Vector3(0, 0.5, 0)
-			camera.global_transform = Transform3D(basis, target + basis * Vector3(0, 0, GAME_DISTANCE))
+			camera.global_transform = Transform3D(basis, target + basis * Vector3(0, 0, game_zoom * CameraRig.LENS))
 
 
 func _hands_point() -> Vector3:

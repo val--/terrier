@@ -65,7 +65,7 @@ func run() -> bool:
 	main.world.set_low_walls(true)
 	await _film(ROOMS[0], "95f_low_walls")
 	main.world.set_low_walls(false)
-	main.rig._yaw_step += 2
+	main.rig._turned += 4
 	main.rig.set_angle(main.rig.angle)
 	await _film(ROOMS[0], "95g_from_behind")
 	main.set_view_2d(true)

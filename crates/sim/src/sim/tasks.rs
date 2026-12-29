@@ -6,6 +6,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::rooms::in_box;
 use super::trap::{changes, do_orders, joined_after, stays_joined, undo_orders, world_after};
 use super::{DigJob, DigStage, DwarfId, Event, Idle, Job, OrderId, RoomTurn, Sim, TickReport};
 use crate::path::{MoveKind, PathSearch, Reach, STEP_TICKS, move_between};
@@ -57,7 +58,7 @@ pub enum OrderKind {
     /// fetches the stone first (`build`), then works from a cell beside it as for a dig. A room's only.
     Fill,
     /// Lays a stone as a flight of stairs rising towards the direction, on a block, its headroom dug first when there is
-    /// rock over it. As `Fill` in all else.
+    /// rock over it. As `Fill` in all else, given alone too.
     Build(Dir),
     /// Turns a block into a quarter of a spiral staircase (`Shape::Wind`), its headroom dug first. A room's only.
     Wind(Wind),
@@ -1127,8 +1128,13 @@ impl Sim {
         // In his region, so a walk to each exists. Held spots are left out before the trap check
         // (a flood fill at worst): a task whose spots are all held waits, and idle dwarves ask
         // again every tick.
+        // Nor on the block another digs, though its turn has not come (`leaving_blocks`): each on the other's, both would wait forever.
+        let taken: BTreeSet<Pos> = (self.taken_blocks())
+            .filter_map(|(b, j)| (j != i && b != target).then_some(b))
+            .collect();
         let (open, held): (Vec<Pos>, Vec<Pos>) = (free.iter().copied())
             .filter(|&q| region.contains(q))
+            .filter(|q| !taken.contains(q) && !taken.contains(&q.down()))
             .partition(|&q| !self.stops.held_by_other(q, i));
         let none_free = open.is_empty() && held.is_empty();
         let mut spots: Vec<Pos> = if open.is_empty() {
@@ -1138,10 +1144,11 @@ impl Sim {
         } else {
             open
         };
+        // Nobody else works: who stands on it may have nowhere to go but where it would be dug from.
+        if stuck && self.someone_on(target, i) {
+            return Err(DigError::Unreachable);
+        }
         if none_free && stuck {
-            let taken: BTreeSet<Pos> = (self.taken_blocks())
-                .filter_map(|(b, j)| (j != i).then_some(b))
-                .collect();
             spots = (on_task.iter().copied())
                 .filter(|&q| region.contains(q) && !self.stops.held_by_other(q, i))
                 .filter(|q| !taken.contains(q) && !taken.contains(&q.down()))
@@ -1152,7 +1159,12 @@ impl Sim {
         }
         let others = self.orders_of_others(i);
         if planning.traps(&others, target, kind, reaches) {
-            return Err(DigError::WouldTrap);
+            if stuck {
+                spots.retain(|&q| self.cuts_off_leftovers(&others, target, kind, reaches, (i, q)));
+            }
+            if !stuck || spots.is_empty() {
+                return Err(DigError::WouldTrap);
+            }
         }
         // What each spot's height, and the food that lies there, add to its way, over the least: with no
         // choice, nothing.
@@ -1168,6 +1180,23 @@ impl Sim {
             .path
             .find_best(&self.world, at, &spots, self.work_move_cost(), through))
         .ok_or(DigError::Unreachable)
+    }
+
+    /// Whether a room's order cuts off ground only, no dwarf, `digger` counted where he would dig `from`. The room whole was found to cut
+    /// nothing off when it was ordered (`plan_room`): what it does now was opened since, as the top of what is left of its ceiling,
+    /// or the stairs of one given up.
+    fn cuts_off_leftovers(
+        &self,
+        others: &[(Pos, OrderKind)],
+        target: Pos,
+        kind: OrderKind,
+        reaches: &[Reach],
+        (digger, from): (usize, Pos),
+    ) -> bool {
+        let mut cells: Vec<Pos> = self.dwarves.iter().map(|d| d.pos).collect();
+        cells[digger] = from;
+        (self.tasks.iter()).any(|t| t.target == target && t.room.is_some())
+            && self.holds_block_by_block(others, target, kind, reaches, &cells)
     }
 
     /// `plan` outside an assignment pass, for dwarf `i` with his job out of his record: `stuck`
@@ -1215,7 +1244,7 @@ impl Sim {
     /// digs into its area, it waits for him to come to it, unless it is more urgent (`Roofs`).
     ///
     /// A dwarf on free time counts as idle, and taking a task ends it (and his partner's chat).
-    /// A room's order waits for those of its earlier turns (`waits_its_turn`), until nobody works.
+    /// A room's order waits for those of its earlier turns (`waits_its_turn`), until none of these can be worked.
     ///
     /// Those left idle once every task has been offered are offered a haul (`haul`): digging
     /// first, then hauling, then free time.
@@ -1295,10 +1324,18 @@ impl Sim {
             (task.priority, distance + bent, task.id, i)
         });
         let waits_for_a_step = self.waits_for_a_step();
+        let in_rooms: Vec<Pos> = (self.dwarves.iter().map(|d| d.pos))
+            .filter(|&p| (self.rooms.iter()).any(|r| in_box(r.low, r.high.up(), p)))
+            .collect();
+        if self.trapping.in_rooms != in_rooms {
+            self.trapping.orders.retain(|&(_, stuck)| !stuck);
+            self.trapping.in_rooms = in_rooms;
+        }
         let mut planning = None;
         let mut busy = vec![false; self.dwarves.len()];
         let mut settled = BTreeSet::new();
-        for stuck in [false, true] {
+        // A room's levels in turn as long as one can be worked at all; then as they come.
+        for (stuck, in_turn) in [(false, true), (true, true), (true, false)] {
             if stuck && self.anyone_digs() {
                 break;
             }
@@ -1307,14 +1344,14 @@ impl Sim {
                     continue;
                 }
                 if roofs.waits(&task)
-                    || (!stuck && waits_its_turn(&task))
+                    || (in_turn && waits_its_turn(&task))
                     || waits_for_a_step(&task)
                     || (task.kind.builds() && !self.any_stone())
                 {
                     continue;
                 }
                 let order = (task.target, task.kind);
-                if self.trapping.orders.contains(&order)
+                if self.trapping.orders.contains(&(order, stuck))
                     && self.trapping.others == self.orders_of_others(i)
                 {
                     continue;
@@ -1358,7 +1395,7 @@ impl Sim {
                             self.trapping.orders.clear();
                             self.trapping.others = others;
                         }
-                        self.trapping.orders.push(order);
+                        self.trapping.orders.push((order, stuck));
                     }
                     Err(reason) => {
                         // With it, the rest of its ladder, if it is one's.
@@ -1391,7 +1428,7 @@ impl Sim {
     }
 
     /// True when a dwarf has a task (walks to it or works on it).
-    fn anyone_digs(&self) -> bool {
+    pub(super) fn anyone_digs(&self) -> bool {
         (self.dwarves.iter()).any(|d| d.job.as_ref().and_then(Job::dig).is_some())
     }
 
@@ -1510,6 +1547,7 @@ fn beside(world: &World, target: Pos, kind: OrderKind) -> impl Iterator<Item = P
         (kind.is_ladder() || (kind.builds() && world.is_ladder(target))).then_some(target.up());
     let floor = (kind == OrderKind::BringDown)
         .then(|| floor_under(world, target))
+        .into_iter()
         .flatten();
     let foot = (kind == OrderKind::Smooth)
         .then(|| beside_wall(world, target))
@@ -1518,12 +1556,23 @@ fn beside(world: &World, target: Pos, kind: OrderKind) -> impl Iterator<Item = P
     ring.chain(under).chain(on).chain(floor).chain(foot)
 }
 
-/// The floor, or the flight of stairs, under a block left over open air, two levels down or more.
-fn floor_under(world: &World, target: Pos) -> Option<Pos> {
-    (1..super::ROOM_HEIGHTS.1)
+/// The floor, or the flight of stairs, under a block left over open air, two levels down or more. Over a spiral's tread or a
+/// ladder, the floor round it too: one left of what was taken away may lead nowhere.
+fn floor_under(world: &World, target: Pos) -> Vec<Pos> {
+    let under = (1..super::ROOM_HEIGHTS.1)
         .map(|k| target.offset(0, -k, 0))
         .find(|&q| !world.is_air(q) || world.is_floor(q))
-        .filter(|&q| q.y < target.y - 1 && (world.is_floor(q) || world.is_step(q)))
+        .filter(|&q| q.y < target.y - 1);
+    let Some(q) = under else {
+        return Vec::new();
+    };
+    if world.wind(q).is_some() || world.is_ladder(q) {
+        let round = HORIZONTAL.iter().map(|&(dx, dz)| q.offset(dx, 0, dz));
+        let floor = round.filter(|&c| world.is_floor(c));
+        return [q].into_iter().chain(floor).collect();
+    }
+    let ground = world.is_floor(q) || world.is_step(q);
+    ground.then_some(q).into_iter().collect()
 }
 
 /// True when no cell `beside` an order's target is in one of `regions`: no dwarf is anywhere
@@ -2034,7 +2083,11 @@ pub fn order_spots(world: &World, after: &World, target: Pos, kind: OrderKind) -
         }
         OrderKind::BringDown => {
             let mut spots = dig_spots(world, target);
-            spots.extend(floor_under(world, target).filter(|&q| world.is_standable(q)));
+            spots.extend(
+                floor_under(world, target)
+                    .into_iter()
+                    .filter(|&q| world.is_standable(q)),
+            );
             return spots;
         }
         OrderKind::Ladder(_) => {

@@ -527,6 +527,7 @@ func _close_3d(level: int, focus: Vector3, size := CLOSE) -> void:
 	main.sim.set_view_level(level)
 	main.set_level_cut(true)
 	main.rig.position = focus
+	main._rim = INF  # time is stopped: it would never get there
 	main.rig.camera.size = size
 	await _frames(25)
 

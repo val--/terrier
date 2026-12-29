@@ -31,9 +31,11 @@ use crate::mesher::{self, RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
 use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter, wall_color};
 use crate::save_file::{self, Header};
 use crate::slice;
+use crate::stairs::{Stairs, ways};
 use crate::tiles::{Area, TileStamps};
 use crate::tool::{
-    RampChoice, RampFit, Tool, default_rise, ladder_levels, next_choice, ramp_choices, ramp_fit,
+    Ramp, RampChoice, RampFit, Tool, flight_order, flights, ladder_levels, links, ramp_fit,
+    stairs_start,
 };
 use crate::{dict, dir_vector, floor_centre, ramp_vector, to_v3i};
 
@@ -77,10 +79,10 @@ pub struct TerrierSim {
     caverns: bool,
     /// How the lowland of this game's world and every new one's lies (`set_calm_land`).
     land: Land,
-    /// For the ramp tools: the block last asked about (`tool_order`), the tool, and the ramp
-    /// proposed there (`ramp_choices`). Kept while the cursor stays on that block and the sim accepts it, so the
+    /// For the stairs tool: the cell last asked about (`tool_order`), up or down, and the ramp
+    /// proposed there (`stairs::ways`). Kept while the cursor stays on that cell and the sim accepts it, so the
     /// preview does not turn under a still cursor as dwarves walk; R turns it (`turn_ramp`).
-    ramp_choice: Option<(Pos, Tool, RampChoice)>,
+    ramp_choice: Option<(Pos, Ramp, RampChoice)>,
     base: Base<Node>,
 }
 
@@ -314,8 +316,20 @@ impl TerrierSim {
                 self.dig_check.invalidate();
                 return (given[0].err()).map_or_else(GString::new, |e| (&e.to_string()).into());
             }
-            (Tool::RampUp, Some(d)) => OrderKind::RampUp(d),
-            (Tool::RampDown, Some(d)) => OrderKind::RampDown(d),
+            // Down when there is a floor to come down it from, else up.
+            (Tool::Stairs, Some(d)) => {
+                let world = self.sim.world();
+                if world.is_air(to_pos(block)) && links(world, (to_pos(block), d)) {
+                    return self.give(to_pos(block), OrderKind::Build(d));
+                }
+                let from = Ramp::Down.entrance(to_pos(block), d);
+                let ramp = if world.is_full(from) {
+                    Ramp::Up
+                } else {
+                    Ramp::Down
+                };
+                ramp.order(d)
+            }
             (Tool::Stockpile, _) => return GString::from("drag to lay out a stockpile"),
             (Tool::Ladder, _) => {
                 return GString::from("click to place it, PgDn / PgUp to set its depth");
@@ -612,6 +626,7 @@ impl TerrierSim {
     #[func]
     fn rooms_ordered(&mut self) -> Array<VarDictionary> {
         let reaches = self.dig_check.reaches(&self.sim);
+        let world = self.sim.world();
         (self.sim.rooms_ordered(reaches).iter())
             .map(|work| {
                 let (text, tone) = work_text(work);
@@ -628,6 +643,7 @@ impl TerrierSim {
                     ("access", access.to_variant()),
                     ("at", at.to_variant()),
                     ("up", work.wish.up.to_variant()),
+                    ("stairs", stairs_of(world, work, reaches).to_variant()),
                     (
                         "entry",
                         (work.wish.entry)
@@ -928,19 +944,135 @@ impl TerrierSim {
     /// changes, when there is no other one or the tool carves no ramp.
     #[func]
     fn turn_ramp(&mut self) -> bool {
-        let Some((block, tool, now)) = self.ramp_choice else {
+        let Some((cell, ramp, now)) = self.ramp_choice.filter(|_| self.tool == Tool::Stairs) else {
             return false;
         };
-        if tool != self.tool {
-            return false;
-        }
-        match next_choice(&self.ramp_options(block), now) {
-            Some(next) if next != now => {
-                self.ramp_choice = Some((block, tool, next));
+        let ways = self.stairs_ways(cell, ramp);
+        let at = ways.iter().position(|&w| w == now).map_or(0, |i| i + 1);
+        match ways.get(at % ways.len().max(1)) {
+            Some(&next) if next != now => {
+                self.ramp_choice = Some((cell, ramp, next));
                 true
             }
             _ => false,
         }
+    }
+
+    /// The stairs tool's click on `block`: where its stairs start and how they are laid out at first, `{cell, levels, turn}` as `check_stairs`
+    /// takes them: the ramp the hover shows.
+    #[func]
+    fn stairs_from(&mut self, block: Vector3i) -> VarDictionary {
+        let cell = stairs_start(to_pos(block), self.view_level);
+        let (ramp, choice) = self.stairs_proposed(cell);
+        let turn = (self.stairs_ways(cell, ramp).iter()).position(|&w| w == choice);
+        dict(&[
+            ("cell", to_v3i(cell).to_variant()),
+            (
+                "levels",
+                (if ramp == Ramp::Up { 1i32 } else { -1 }).to_variant(),
+            ),
+            ("turn", (turn.unwrap_or(0) as i64).to_variant()),
+        ])
+    }
+
+    /// Stairs from `cell` (`stairs_from`), `levels` up, or down when under 0, in the place `turn` or the next that takes them, ordering nothing;
+    /// `ordered`: the spiral ordered they take the place of, -1 for none (`Stairs`). What `check_room` answers, and `{stairs, start, levels, turn,
+    /// label, takes, arrival}`: as they are laid out (within the world), "Down 8 levels: 12 → 4", "15 blocks to dig" or why not, and the cell
+    /// they lead to, only when they can be. When they cannot, `tall` is how many levels they could go, 0 for none, `stop_low` and `stop_high` the blocks
+    /// that stop them, and the spiral answered is as far as it could go.
+    #[func]
+    fn check_stairs(
+        &mut self,
+        cell: Vector3i,
+        levels: i32,
+        turn: i32,
+        ordered: i64,
+    ) -> VarDictionary {
+        let (stairs, work) = self.lay_stairs(cell, levels, turn, ordered);
+        let (low, high) = (stairs.low, stairs.high);
+        let plan = stairs.plan.clone().ok_or(RoomError::NoSpiral);
+        let mut answer = room_answer(&self.sim, low, high, &plan);
+        let (label, takes) = (stairs.name(), stairs.takes(&self.sim));
+        let ok = stairs.stop.is_none();
+        let way_in = plan.as_ref().map_or_else(|_| String::new(), way_in_text);
+        let laid = stairs.ramp.is_some_and(|r| r.1.builds());
+        let none = laid && ok && self.sim.stones() == 0;
+        let mut verdict = format!(
+            "{takes}{}{}",
+            if none {
+                ": none left, dig rock first, or R to carve the step"
+            } else {
+                ""
+            },
+            if ok { &way_in } else { "" }
+        );
+        let mut tone = if !ok {
+            "bad"
+        } else if none || plan.as_ref().is_ok_and(|p| p.shut) {
+            "wait"
+        } else {
+            "good"
+        };
+        if let Some(d) = stairs.ramp.and_then(|r| r.1.ramp()) {
+            answer.set("wall", dir_vector(d));
+        }
+        let same = |w: &RoomWork| (w.low, w.high) == (low, high);
+        let as_is = work.as_ref().is_some_and(same);
+        if let Some((_, most, from, to)) = stairs.stop.as_ref().filter(|_| !as_is) {
+            answer.set("tall", *most);
+            answer.set("stop_low", to_v3i(*from));
+            answer.set("stop_high", to_v3i(*to));
+        }
+        if let Some(at) = stairs.arrival() {
+            answer.set("arrival", to_v3i(at));
+        }
+        if let Some(work) = work {
+            answer.set("ordered", work.id.0 as i64);
+            if as_is {
+                let (text, how) = work_text(&work);
+                (verdict, tone) = (text, how);
+                answer.set("as_is", true);
+            }
+        }
+        answer.set("ok", ok);
+        answer.set("well", true);
+        answer.set("stairs", true);
+        answer.set("start", to_v3i(stairs.cell));
+        answer.set("levels", stairs.levels);
+        answer.set("turn", stairs.turn as i64);
+        answer.set("text", format!("Stairs: {label}, {verdict}"));
+        answer.set("label", label);
+        answer.set("takes", verdict.clone());
+        answer.set("verdict", verdict);
+        answer.set("tone", tone);
+        answer
+    }
+
+    /// Orders those stairs (`check_stairs`): `{ok, text}`.
+    #[func]
+    fn order_stairs(
+        &mut self,
+        cell: Vector3i,
+        levels: i32,
+        turn: i32,
+        ordered: i64,
+    ) -> VarDictionary {
+        let (stairs, work) = self.lay_stairs(cell, levels, turn, ordered);
+        let (label, takes) = (stairs.name(), stairs.takes(&self.sim));
+        let laid = stairs.ramp.is_some_and(|r| r.1.builds());
+        let done = stairs.order(&mut self.sim, work.map(|w| w.id));
+        self.dig_check.invalidate();
+        let text = match &done {
+            Ok(()) if laid && self.sim.stones() == 0 => {
+                format!("Stairs ordered: {label}, once there is a stone: dig rock")
+            }
+            Ok(()) => format!("Stairs ordered: {label}, {takes}"),
+            Err(_) => format!("Stairs: {label}, {takes}"),
+        };
+        dict(&[
+            ("ok", done.is_ok().to_variant()),
+            ("text", text.to_variant()),
+        ])
     }
 
     /// "; 1 stone to lay", and whether there is one, after a click of the fill tool.
@@ -950,36 +1082,21 @@ impl TerrierSim {
     }
 
     /// Per tool, in the tool bar's order (`Tool::ALL`): `{id, name, key, verb, group,
-    /// ramp, drag}`; `id` names its icon and the shots pick it by it (`Tool::id`), the verb
-    /// completes "Can't ...", `group` is its group on the bar (`Tool::group`), `ramp` is "down" or
-    /// "up" for the ramp tools, empty for the others; `drag` is what a drag does (`Tool::drag`):
+    /// drag}`; `id` names its icon and the shots pick it by it (`Tool::id`), the verb
+    /// completes "Can't ...", `group` is its group on the bar (`Tool::group`); `drag` is what a drag does (`Tool::drag`):
     /// "orders" (`order_area`), "stockpile" (`stockpile`), "ladder" (no drag: a click arms it,
-    /// `check_ladder`, `order_ladder`), "room" (`check_room`, `order_room`), "cancel" or "".
+    /// `check_ladder`, `order_ladder`), "stairs" (the same, `check_stairs`, `order_stairs`), "room" (`check_room`, `order_room`) or "cancel".
     #[func]
     fn tool_info() -> Array<VarDictionary> {
         Tool::ALL
             .iter()
             .map(|&t| {
-                let ramp = match t {
-                    Tool::RampDown => "down",
-                    Tool::RampUp => "up",
-                    Tool::Dig
-                    | Tool::DigDown
-                    | Tool::Stockpile
-                    | Tool::Fell
-                    | Tool::Ladder
-                    | Tool::Smooth
-                    | Tool::Fill
-                    | Tool::Room
-                    | Tool::Cancel => "",
-                };
                 dict(&[
                     ("id", t.id().to_variant()),
                     ("name", t.name().to_variant()),
                     ("key", t.key().to_string().to_variant()),
                     ("verb", t.verb().to_variant()),
                     ("group", i64::from(t.group()).to_variant()),
-                    ("ramp", ramp.to_variant()),
                     ("drag", t.drag().to_variant()),
                 ])
             })
@@ -1027,12 +1144,14 @@ impl TerrierSim {
     }
 
     /// How far from `camera`, along its view, the nearest and the farthest of what it shows of the ground and the trees on it are
-    /// (0, 0 if nothing). `half`: half its view's width and height, in metres. `cut`: the world cut at the level shown.
+    /// (0, 0 if nothing). `half`: half its view's width and height, in
+    /// metres, `distance` from it. `cut`: the world cut at the level shown.
     #[func]
     fn view_depths(
         &mut self,
         camera: Transform3D,
         half: Vector2,
+        distance: f32,
         cut: bool,
         deep: bool,
     ) -> Vector2 {
@@ -1056,9 +1175,6 @@ impl TerrierSim {
         for (i, &top) in tops.iter().enumerate() {
             let (x, z) = (i as i32 % size.x, i as i32 / size.x);
             let foot = Vector3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5) - camera.origin;
-            if foot.dot(right).abs() > half.x + VIEW_MARGIN {
-                continue;
-            }
             // Of what stands on the column, the heights in view.
             let (low, high) = match level {
                 Some(level) => (
@@ -1071,9 +1187,23 @@ impl TerrierSim {
             // The world's sides show down to its foot.
             let side = x == 0 || z == 0 || x == size.x - 1 || z == size.z - 1;
             let low = if side { low.min(0) } else { low };
-            let shown = |edge: f32| (edge - foot.dot(up)) / up.y.max(0.05);
-            let low = (low as f32).max(shown(-half.y - VIEW_MARGIN));
-            let high = (high as f32).min(shown(half.y + VIEW_MARGIN));
+            // Within each edge of the view, wider the farther: `rate * height <= room`.
+            let (mut low, mut high) = (low as f32, high as f32);
+            let mut within = |rate: f32, room: f32| {
+                if rate > 1e-4 {
+                    high = high.min(room / rate);
+                } else if rate < -1e-4 {
+                    low = low.max(room / rate);
+                } else if room < 0.0 {
+                    high = f32::NEG_INFINITY;
+                }
+            };
+            for (axis, half) in [(right, half.x), (up, half.y)] {
+                let wider = back * (half / distance);
+                for side in [axis, -axis] {
+                    within((side + wider).y, VIEW_MARGIN - foot.dot(side + wider));
+                }
+            }
             if low <= high {
                 near = near.min(-(foot.dot(back) + high * back.y));
                 far = far.max(-(foot.dot(back) + low * back.y));
@@ -1731,7 +1861,7 @@ impl TerrierSim {
     /// in it not smooth yet, then its floors, wherever the drag began (a drag over a room dresses
     /// it): the one tool that gives two orders. `None`, with an error, for a tool that orders no area.
     fn area(&self, from: Vector3i, to: Vector3i) -> Option<Vec<(OrderKind, Vec<Pos>)>> {
-        let Some(kind) = self.tool.order(Dir::PlusX).filter(|k| k.ramp().is_none()) else {
+        let Some(kind) = self.tool.order() else {
             godot_error!("{} orders no area", self.tool.name());
             return None;
         };
@@ -1869,14 +1999,13 @@ impl TerrierSim {
         Some((cells, text))
     }
 
-    /// What the current tool would do on `block`: the direction of the ramp a ramp tool would
+    /// What the current tool would do on `block`: the direction of the ramp the stairs tool would
     /// carve (`None` for the other tools), and whether it can (`true` when its order would wait
     /// for a way in; the cancel tool can where the map shows an order), or why not. An order is checked
     /// by the sim (`check_order`); the stockpile tool on the cell on `block`, where a drag would
-    /// start (`stockpile_check`). A ramp tool's direction is the one proposed there
-    /// (`ramp_options`, then `tool::default_rise`), kept
-    /// while the cursor stays on the block (see `ramp_choice`). When the sim accepts none, the
-    /// default among all four, for the reason. The block its order goes on is `ramp_target`.
+    /// start (`stockpile_check`). The stairs tool's is the one proposed there
+    /// (`stairs_proposed`), kept
+    /// while the cursor stays on the block (see `ramp_choice`). The block its order goes on is `ramp_target`.
     pub fn tool_order(&mut self, block: Pos) -> (Option<Dir>, Result<bool, String>) {
         let tool = self.tool;
         if tool == Tool::Cancel {
@@ -1912,52 +2041,101 @@ impl TerrierSim {
         if tool == Tool::Room {
             return (None, Ok(false)); // its floor is dragged first: `check_room` answers for it
         }
-        let Some(kind) = tool.order(Dir::PlusX) else {
+        if tool == Tool::Stairs {
+            let cell = stairs_start(block, self.view_level);
+            let (ramp, (target, rise)) = self.stairs_proposed(cell);
+            self.ramp_choice = Some((cell, ramp, (target, rise)));
+            let kind = flight_order(self.sim.world(), ramp, (target, rise));
+            let check = self.check_order(target, kind);
+            return (Some(rise), check.map_err(|e| e.to_string()));
+        }
+        let Some(kind) = tool.order() else {
             let check = self.stockpile_check(block.up());
             return (None, check.map(|()| false).map_err(|e| e.to_string()));
         };
-        if !tool.is_ramp() {
-            let target = match tool {
-                Tool::Fill => self.ramp_target(block),
-                Tool::Smooth => self.raw_wall(block).first().copied().unwrap_or(block),
-                _ => tool.target(block),
-            };
-            return (
-                None,
-                self.check_order(target, kind).map_err(|e| e.to_string()),
-            );
-        }
-        let options = self.ramp_options(block);
-        let kept = self
-            .ramp_choice
-            .filter(|&(b, t, o)| {
-                b == block && t == tool && (options.contains(&o) || options.is_empty())
-            })
-            .map(|(_, _, o)| o);
-        let choice = kept
-            .or_else(|| {
-                options
-                    .first()
-                    .copied()
-                    .filter(|&(target, _)| target != block)
-            })
-            .unwrap_or_else(|| {
-                let accepted: Vec<Dir> = options.iter().map(|&(_, d)| d).collect();
-                let cells: Vec<Pos> = self.sim.dwarves().iter().map(|d| d.pos).collect();
-                let ramps = self.ramps_and_ordered();
-                let ramp_at = |p| ramps(p).map(|(d, _)| d);
-                let rise = default_rise(tool, block, &accepted, &cells, ramp_at)
-                    .or_else(|| default_rise(tool, block, &Dir::ALL, &cells, ramp_at))
-                    .expect("a ramp tool has an entrance on every side");
-                (block, rise)
-            });
-        self.ramp_choice = Some((block, tool, choice));
-        let (target, rise) = choice;
-        let kind = tool.order(rise).expect("a ramp tool gives an order");
+        let target = match tool {
+            Tool::Fill => self.ramp_target(block),
+            Tool::Smooth => self.raw_wall(block).first().copied().unwrap_or(block),
+            _ => tool.target(block),
+        };
         (
-            Some(rise),
+            None,
             self.check_order(target, kind).map_err(|e| e.to_string()),
         )
+    }
+
+    /// What the stairs tool can carve one level up or down from `cell` (`stairs::ways`).
+    fn stairs_ways(&mut self, cell: Pos, ramp: Ramp) -> Vec<RampChoice> {
+        let mut dig_check = std::mem::take(&mut self.dig_check);
+        let sim = &self.sim;
+        let ramps = self.ramps_and_ordered();
+        let found = ways(
+            sim,
+            cell,
+            ramp,
+            |p| ramps(p).map(|(d, _)| d),
+            |p, kind| !matches!(dig_check.check(sim, p, kind), Err(e) if e.refuses()),
+        );
+        drop(ramps);
+        self.dig_check = dig_check;
+        found
+    }
+
+    /// The ramp the stairs tool proposes from `cell`: the last one there while it can be; else down from a floor, up in a wall, but at the foot of a ramp,
+    /// in a block of its level, where the staircase goes on down, and at the foot of a step up to another floor, where it goes up; the other way when
+    /// that one cannot be.
+    fn stairs_proposed(&mut self, cell: Pos) -> (Ramp, RampChoice) {
+        let laid = (self.sim.world().is_air(cell))
+            .then(|| self.ramps_and_ordered()(cell))
+            .flatten();
+        if let Some((d, _)) = laid {
+            return (Ramp::Up, (cell, d)); // ordered on it already: refused
+        }
+        let (down, up) = (
+            self.stairs_ways(cell, Ramp::Down),
+            self.stairs_ways(cell, Ramp::Up),
+        );
+        if let Some((_, ramp, choice)) = self.ramp_choice.filter(|c| c.0 == cell) {
+            let ways = if ramp == Ramp::Down { &down } else { &up };
+            if ways.contains(&choice) {
+                return (ramp, choice);
+            }
+        }
+        let goes_on = down.first().is_some_and(|&(p, d)| {
+            let ramps = self.ramps_and_ordered();
+            ramp_fit(p, d, |q| ramps(q).map(|(d, _)| d)) == RampFit::Stairs
+        });
+        let wall = self.sim.world().is_full(cell);
+        let first = |ways: &[RampChoice], ramp| Some((ramp, *ways.first()?));
+        // At the foot of a step, up it to the floor over it.
+        let step = up.first().is_some_and(|&c| links(self.sim.world(), c));
+        let (one, other) = if goes_on || !(wall || step) {
+            (first(&down, Ramp::Down), first(&up, Ramp::Up))
+        } else {
+            (first(&up, Ramp::Up), first(&down, Ramp::Down))
+        };
+        let refused = if wall { Ramp::Up } else { Ramp::Down };
+        one.or(other)
+            .unwrap_or_else(|| (refused, flights(self.sim.world(), cell, refused)[0]))
+    }
+
+    /// The stairs `check_stairs` answers for, and the spiral ordered they take the place of.
+    fn lay_stairs(
+        &mut self,
+        cell: Vector3i,
+        levels: i32,
+        turn: i32,
+        ordered: i64,
+    ) -> (Stairs, Option<RoomWork>) {
+        let cell = to_pos(cell);
+        let ramp = if levels > 0 { Ramp::Up } else { Ramp::Down };
+        let ramps = self.stairs_ways(cell, ramp);
+        let reaches = self.dig_check.reaches(&self.sim);
+        let work = (self.sim.rooms_ordered(reaches).into_iter()).find(|w| w.id.0 as i64 == ordered);
+        let own = work.as_ref().map(|w| (w.id, w.low));
+        let turn = turn.max(0) as usize;
+        let stairs = Stairs::lay(&self.sim, cell, levels, turn, &ramps, own, reaches);
+        (stairs, work)
     }
 
     /// Why the current dig tool is not the one for `block`, pointed at on the shown level
@@ -1968,11 +2146,15 @@ impl TerrierSim {
     }
 
     /// The block the order proposed on `block` goes on (the last `tool_order`): `block` itself,
-    /// or for a ramp tool the next step of a staircase (`ramp_options`).
+    /// or for the stairs tool where its ramp goes (`stairs_proposed`).
     pub fn ramp_target(&self, block: Pos) -> Pos {
         match self.ramp_choice {
             _ if self.tool == Tool::Fill => Tool::filled(self.sim.world(), block, self.view_level),
-            Some((b, t, (target, _))) if b == block && t == self.tool => target,
+            Some((cell, _, (target, _)))
+                if self.tool == Tool::Stairs && cell == stairs_start(block, self.view_level) =>
+            {
+                target
+            }
             _ => block,
         }
     }
@@ -1981,20 +2163,18 @@ impl TerrierSim {
     /// ordered: that it joins none of the ramps beside it, or that the staircase it stands at the
     /// foot of goes on once its last ramp is dug. "" when there is nothing.
     pub fn ramp_note(&self, block: Pos) -> &'static str {
-        let Some((_, _, (target, rise))) =
-            (self.ramp_choice).filter(|&(b, t, _)| b == block && t == self.tool)
+        let cell = stairs_start(block, self.view_level);
+        let Some((_, ramp, (target, rise))) =
+            (self.ramp_choice).filter(|c| c.0 == cell && self.tool == Tool::Stairs)
         else {
             return "";
         };
         let ramps = self.ramps_and_ordered();
-        if target != block || ramp_fit(target, rise, |p| ramps(p).map(|(d, _)| d)) != RampFit::Apart
-        {
+        if ramp_fit(target, rise, |p| ramps(p).map(|(d, _)| d)) != RampFit::Apart {
             return "";
         }
-        let waiting = self.tool == Tool::RampDown
-            && Dir::ALL
-                .into_iter()
-                .any(|d| ramps(d.step(block, 0)) == Some((d, false)));
+        let waiting = ramp == Ramp::Down
+            && (Dir::ALL.into_iter()).any(|d| ramps(d.step(target, 0)) == Some((d, false)));
         if waiting {
             "To go on down, wait until the ramp beside it is dug"
         } else {
@@ -2020,17 +2200,6 @@ impl TerrierSim {
             return Ok(());
         }
         self.sim.check_stockpile(cell)
-    }
-
-    /// What the current ramp tool can carve for a click on `block` (`tool::ramp_choices`).
-    fn ramp_options(&mut self, block: Pos) -> Vec<RampChoice> {
-        let (sim, dig_check) = (&self.sim, &mut self.dig_check);
-        ramp_choices(
-            self.tool,
-            sim.world(),
-            block,
-            |p, kind| !matches!(dig_check.check(sim, p, kind), Err(e) if e.refuses()),
-        )
     }
 
     fn give(&mut self, block: Pos, kind: OrderKind) -> GString {
@@ -2442,6 +2611,34 @@ fn room_work(sim: &Sim, reaches: &[Reach], ordered: i64, low: Pos) -> Option<Roo
     let at = (rooms.iter().position(|w| w.id.0 as i64 == ordered))
         .or_else(|| rooms.iter().position(|w| Some(w.id) == there))?;
     Some(rooms.swap_remove(at))
+}
+
+/// The stairs a spiral alone was ordered as, `{cell, levels}` as `check_stairs` takes them, from the end dwarves walk to, else the one in the
+/// open, else its foot; empty for a room.
+fn stairs_of(world: &World, work: &RoomWork, reaches: &[Reach]) -> VarDictionary {
+    let (low, high) = (work.low, work.high);
+    if work.wish.access != Some(Access::Spiral) || !is_well(low, high) {
+        return dict(&[]);
+    }
+    let walked = |y: i32| {
+        (low.x - 1..=high.x + 1)
+            .flat_map(|x| (low.z - 1..=high.z + 1).map(move |z| Pos::new(x, y, z)))
+            .any(|p| reaches.iter().any(|r| r.contains(p)))
+    };
+    let (at_top, at_foot) = (walked(high.y), walked(low.y));
+    let opens = |y: i32| {
+        (low.x..=high.x)
+            .flat_map(|x| (low.z..=high.z).map(move |z| Pos::new(x, y, z)))
+            .any(|p| !world.is_full(p))
+    };
+    let open = opens(high.y) && !opens(low.y);
+    let down = !at_foot && (at_top || open);
+    let levels = high.y - low.y;
+    let cell = Pos::new(low.x, if down { high.y } else { low.y }, low.z);
+    dict(&[
+        ("cell", to_v3i(cell).to_variant()),
+        ("levels", (if down { -levels } else { levels }).to_variant()),
+    ])
 }
 
 /// How a room ordered gets on, and its tone.

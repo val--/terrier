@@ -31,7 +31,7 @@ func run() -> bool:
 		return kit.fail("no diggable block near the dwarf")
 	# Close-ups clip everything more than 0.7 m in front of the dwarf, so cliffs and trees
 	# between it and the camera do not hide it.
-	main.camera.near = main.rig.DISTANCE - 0.7
+	main.camera.near = 3.0 * main.rig.LENS - 0.7
 	await _close_up(0.3)
 	if main.dwarf.has_model():
 		var skel: Skeleton3D = main.dwarf.find_children("*", "Skeleton3D", true, false)[0]
@@ -57,7 +57,7 @@ func run() -> bool:
 		await kit.seconds(0.4)
 	print("shots: dwarf %s at the default zoom" % ("in sight" if _dwarf_in_sight() else "hidden from every side"))
 	await kit.shot("12b_dwarf_default_zoom")
-	main.camera.near = main.rig.DISTANCE - 0.7
+	main.camera.near = 3.0 * main.rig.LENS - 0.7
 	await _close_up(0.3)
 	_turn_camera_to_face()
 

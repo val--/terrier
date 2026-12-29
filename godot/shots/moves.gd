@@ -187,7 +187,8 @@ func _capture_moves(name: String, kinds: Array, dt: float, clip: float, rise := 
 			next += dt
 			for view in frames:
 				main.camera.size = zoom[view]
-				main.camera.near = main.rig.DISTANCE - clip if view == "close" else 0.1
+				main.rig._fit_lens()
+				main.camera.near = main.camera.position.z - clip if view == "close" else 0.1
 				main.rig._set_yaw(side_yaw if view == "close" else iso_yaw)
 				main.rig.position = centre
 				await RenderingServer.frame_post_draw
@@ -264,7 +265,7 @@ func _turn_to_see(point: Vector3) -> void:
 ## side of the wedge in sight) and no terrain hides `point`; else as `_turn_to_see`.
 func _turn_to_face_slope(point: Vector3, rise: Vector3i) -> void:
 	for turn in 4:
-		var yaw := deg_to_rad(-45.0 + 90.0 * (main.rig._yaw_step + turn))
+		var yaw := deg_to_rad(-45.0 + 45.0 * main.rig._turned + 90.0 * turn)
 		if Vector3(-sin(yaw), 0, -cos(yaw)).dot(Vector3(rise)) <= 0.0:
 			continue
 		if turn != 0:

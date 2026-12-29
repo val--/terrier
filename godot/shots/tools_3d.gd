@@ -56,7 +56,7 @@ func run() -> bool:
 	await kit.stop_time()
 	var shots := {-60: "75b_angle_60", -90: "75c_angle_above", -45: "75g_angle_45", -35: "75a_angle_35"}
 	for i in main.rig.ANGLES.size():  # from the shots' 35 degrees, round to it
-		for id in (["dig", "dig_down", "ramp_down"] if i == 0 else ["dig_down"]):
+		for id in (["dig", "dig_down", "stairs"] if i == 0 else ["dig_down"]):
 			if not await kit.pick_tool(id) or not await _agrees(id):
 				return false
 		kit.hover(Vector2(24, 20))
@@ -107,7 +107,7 @@ func _map(cell: Vector2i) -> Dictionary:
 
 ## C, as the player presses it: the next angle, the look-at point, the zoom and the level kept.
 func _next_angle() -> bool:
-	var before := [main.rig.position, main.camera.size, main.sim.view_level(), main.rig._yaw_step]
+	var before := [main.rig.position, main.camera.size, main.sim.view_level(), main.rig._turned]
 	var want: float = main.rig.ANGLES[(main.rig.ANGLES.find(main.rig.angle) + 1) % main.rig.ANGLES.size()]
 	kit.key(KEY_C)
 	await kit.frames(2)
@@ -115,7 +115,7 @@ func _next_angle() -> bool:
 	var pitch: float = main.rig.rotation_degrees.x
 	print("tools_3d angle %.1f, yaw %.1f, '%s'" % [pitch, main.rig._yaw, main.message.text])
 	if absf(pitch - want) > 0.1 or before != [main.rig.position, main.camera.size,
-			main.sim.view_level(), main.rig._yaw_step]:
+			main.sim.view_level(), main.rig._turned]:
 		return kit.fail("3D tools: C gives %.1f degrees, not %.1f, or moved the view" % [pitch, want])
 	return await kit.crowns_agree("at %.0f degrees" % -pitch)
 
@@ -166,6 +166,9 @@ func _click(cell: Vector2i) -> void:
 	await kit.frames(2)
 	kit.click(at)
 	await kit.frames(2)
+	if main._room.has("levels"):  # stairs placed, one level: ordered
+		kit.key(KEY_ENTER)
+		await kit.frames(3)
 
 
 ## A drag from one cell to another, shot under way when `shot` is given.
@@ -272,7 +275,7 @@ func _digs() -> bool:
 
 
 func _ramp() -> bool:
-	if not await kit.pick_tool("ramp_down"):
+	if not await kit.pick_tool("stairs"):
 		return false
 	var cell := _find(Vector2i(3, 3), func(h): return h.hit and h.depth == 1 and h.dig_error.is_empty() \
 			and h.ramp == Vector3i.ZERO and not h.waits) + Vector2i.ONE
@@ -286,21 +289,20 @@ func _ramp() -> bool:
 	if turned == Vector3i.ZERO or turned == first:
 		return kit.fail("3D tools: R does not turn the ramp (%s, %s)" % [first, turned])
 	await buttons.hud_shot("74c_ramp_hover_3d")
-	kit.click(_at(cell))
-	await kit.frames(3)
+	await _click(cell)
 	var marks: Array = main.sim.order_marks().filter(func(m): return m.carve)
 	if marks.size() != 1 or marks[0].block != _map(cell).block or marks[0].rise != turned:
 		return kit.fail("3D tools: the ramp ordered is %s, not on %s rising %s" % [marks, cell, turned])
 	return await _clear()
 
 
-## A ramp, one beside it and the next step of the staircase, seen from the ramp's own level.
+## A ramp, one beside it and the next step of the staircase, that one seen from the ramp's own level.
 func _staircase() -> bool:
 	main.set_level_cut(true)
 	main.sim.set_view_level(LEVEL)
 	main._on_level_changed()
 	await kit.frames(3)
-	if not await kit.pick_tool("ramp_down"):
+	if not await kit.pick_tool("stairs"):
 		return false
 	var flat := func(h): return h.hit and h.depth == 1 and h.dig_error.is_empty() \
 			and h.ramp == Vector3i.ZERO and not h.waits and h.ramp_note.is_empty()
@@ -311,8 +313,6 @@ func _staircase() -> bool:
 		return false
 	var first: Vector3i = _map(cell).block
 	var rise: Vector3i = main.sim.ramp_at(first)
-	main.sim.set_view_level(first.y)
-	main._on_level_changed()
 	var beside := cell + Vector2i(rise.z, rise.x)
 	kit.hover(_at(beside))
 	await kit.frames(3)
@@ -324,6 +324,8 @@ func _staircase() -> bool:
 	if main.hover.ramp_note.is_empty() or main.message.text != main.hover.ramp_note:
 		return kit.fail("3D tools: a ramp that joins nothing is not told ('%s')" % main.message.text)
 	await buttons.hud_shot("74o_ramp_apart_3d")
+	main.sim.set_view_level(first.y)
+	main._on_level_changed()
 	var foot := cell - Vector2i(rise.x, rise.z)
 	kit.hover(_at(foot))
 	await kit.frames(3)
@@ -658,7 +660,7 @@ func _corridor(corridor: Array) -> bool:
 			var within := Vector3(0.1 + 0.2 * (i % 5), 0.0, 0.1 + 0.2 * floorf(i / 5.0))
 			var got: Dictionary = main.pick_at(main.camera.unproject_position(
 				Vector3(c.x, main.sim.view_level() + (0.3 if main.world.low_walls() else 0.999), c.y) + within))
-			if got.get("depth") != 1:
+			if got.get("depth") != 1 and not got.get("ladder", false):  # the ladder in it is seen from its side
 				return kit.fail("3D tools: the opening over corridor cell %s points at %s" % [c, got])
 			found[got.cell] = true
 			var on_floor := Vector3(c.x, main.sim.view_level(), c.y) + within

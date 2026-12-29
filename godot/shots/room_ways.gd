@@ -62,10 +62,15 @@ func run() -> bool:
 	await kit.shot("107b_stairs_added")
 	if not _ways(2):
 		return false
+	# Put clear of each other in the section, none in front of another.
+	var feet: Array = main._check_room().more.map(func(way): return s._along(way.foot)) + [s._along(main._check_room().foot)]
+	feet.sort()
+	if feet[1] - feet[0] < 2 or feet[2] - feet[1] < 2:
+		return kit.fail("room ways shots: added over each other, at %s along the section" % [feet])
 	var foot: Vector3i = main._check_room().more[0].foot
-	await _drag_foot(foot, foot + s._right * 2)
+	await _drag_foot(foot, foot + s._right)
 	await kit.shot("107c_slid")
-	if main._check_room().more[0].foot != foot + s._right * 2:
+	if main._check_room().more[0].foot != foot + s._right:
 		return kit.fail("room ways shots: slid to %s from %s" % [main._check_room().more[0].foot, foot])
 	# Down over the floor into the front wall, and back.
 	foot = main._check_room().more[0].foot

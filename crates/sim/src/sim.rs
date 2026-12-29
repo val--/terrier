@@ -580,11 +580,14 @@ impl PartialEq for ReachCache {
 }
 
 /// The free orders of rooms refused by the trap rule, which are offered again (`Sim::tried_again`), and the other dwarves'
-/// orders they were refused with: refused still as long as these, the world and the regions are the same. Derived state.
+/// orders they were refused with: refused still as long as these, the world and the regions are the same. Each with whether it was
+/// when nobody digs (`Sim::plan`, `stuck`). Derived state.
 #[derive(Clone, Debug, Default)]
 struct Trapping {
     others: Vec<(Pos, OrderKind)>,
-    orders: Vec<(Pos, OrderKind)>,
+    orders: Vec<((Pos, OrderKind), bool)>,
+    /// Where dwarves stand in rooms ordered: there they keep others from cutting ground off (`Sim::cuts_off_leftovers`).
+    in_rooms: Vec<Pos>,
 }
 
 impl PartialEq for Trapping {

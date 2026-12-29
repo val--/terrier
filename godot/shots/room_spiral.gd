@@ -52,7 +52,7 @@ func _dig_it() -> bool:
 	var view := ["", Vector2(32.0, 32.0), 10.0]
 	for turn in 4:
 		await _film(view, "101%s_turned" % ["e", "f1", "f2", "f3"][turn])
-		main.rig._yaw_step += 1
+		main.rig._turned += 2
 		main.rig.set_angle(main.rig.angle)
 	# A dig past its top sends one up, or down.
 	var top: Vector3i = room.landings[-1]

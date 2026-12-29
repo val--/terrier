@@ -58,10 +58,10 @@ func _dig_it() -> bool:
 	main._refresh_markers()
 	for turn in 2:
 		await _film(VIEW, "102i%d_built" % (turn + 1))
-		main.rig._yaw_step += 1
+		main.rig._turned += 2
 		main.rig.set_angle(main.rig.angle)
 	for turn in 2:
-		main.rig._yaw_step += 1
+		main.rig._turned += 2
 		main.rig.set_angle(main.rig.angle)
 	if not await kit.pick_tool("room") or not await _open_it(changed, "", ""):
 		return false

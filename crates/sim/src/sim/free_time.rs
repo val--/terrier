@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use super::stops::ROOM_MOVES;
-use super::{Dwarf, DwarfId, Errand, Event, Sim, TickReport};
+use super::{Dwarf, DwarfId, Errand, Event, OrderKind, Sim, TickReport};
 use crate::lookout::lookout;
 use crate::path::{MoveKind, move_between, moves, over_hole};
 use crate::world::{Dir, Pos, World};
@@ -290,6 +290,12 @@ impl Sim {
                 return Doing::Wander { path, pause: 1 };
             }
         }
+        // Nobody can dig: the last blocks may wait for who stands on them.
+        if !self.anyone_digs()
+            && let Some(path) = self.way_off(i)
+        {
+            return Doing::Wander { path, pause: 1 };
+        }
         let others = || (0..self.dwarves.len()).filter(move |&j| j != i);
         let next_door: Vec<usize> = others().filter(|&j| self.can_chat(i, j)).collect();
         let farther: Vec<usize> = others()
@@ -410,7 +416,44 @@ impl Sim {
     /// through food only then too: a walk is short, and the way round a crate to the cell behind it too long.
     fn wander_path(&mut self, i: usize) -> Option<VecDeque<Pos>> {
         let level = (!self.plain_routes).then(|| self.wander_by(i, false));
-        level.flatten().or_else(|| self.wander_by(i, true))
+        (level.flatten())
+            .or_else(|| self.wander_by(i, true))
+            .or_else(|| self.way_off(i))
+    }
+
+    /// From a block to be dug, the walk of the fewest moves, at most `LOOKOUT_STEPS`, to a free spot off all of them, whatever its
+    /// moves: from the last blocks of a tall room, down or up the whole of its stairs.
+    fn way_off(&self, i: usize) -> Option<VecDeque<Pos>> {
+        let start = self.dwarves[i].pos;
+        if !self.in_the_way(start) {
+            return None;
+        }
+        let taken = self.taken_cells();
+        let worked: BTreeSet<Pos> = self.taken_blocks().map(|(b, _)| b).collect();
+        // Each cell reached, the one he comes from (its index) and in how many moves.
+        let mut cells = vec![(start, 0, 0)];
+        let mut seen = BTreeSet::from([start]);
+        let mut next = 0;
+        while let Some(&(p, from, steps)) = cells.get(next) {
+            if next > 0 && self.free_spot(p, &taken, i) && !self.in_the_way(p) {
+                let mut path = VecDeque::from([p]);
+                let mut k = from;
+                while k != 0 {
+                    path.push_front(cells[k].0);
+                    k = cells[k].1;
+                }
+                return Some(path);
+            }
+            if steps < LOOKOUT_STEPS {
+                for (q, _) in moves(&self.world, p) {
+                    if !worked.contains(&q) && !worked.contains(&q.down()) && seen.insert(q) {
+                        cells.push((q, next, steps + 1));
+                    }
+                }
+            }
+            next += 1;
+        }
+        None
     }
 
     /// Where those dwarf `i` keeps near are: the others, or the colony's start for a dwarf alone.
@@ -475,12 +518,14 @@ impl Sim {
         let group = |p: Pos| anchors.iter().map(|&a| chebyshev(p, a)).min();
         let here = group(at);
         let taken = self.taken_cells();
+        // On a block to be dug, he keeps it from being dug: any spot off it will do.
+        let in_the_way = self.in_the_way(at);
         let near = self.nearby(at, &taken, climbs);
         let fits: Vec<usize> = (1..near.cells.len())
             .filter(|&k| self.free_spot(near.cells[k], &taken, i))
             .filter(|&k| {
                 let close = group(near.cells[k]);
-                close <= Some(GROUP_RADIUS) || close < here
+                in_the_way || close <= Some(GROUP_RADIUS) || close < here
             })
             .collect();
         if fits.is_empty() {
@@ -523,13 +568,23 @@ impl Sim {
     /// task changes (`taken`): its digger would hold his last hit for the walker, and a dwarf
     /// whose only way out of a pocket crosses one would step off it back into the pocket and try
     /// again, and again. A cell is lost only when every walk to it crosses one.
+    /// From a block of a task, though, he crosses the others nobody works on: he would keep them all from being dug.
     /// Without `climbs`, no walk goes over a whole-block climb or drop.
     fn nearby(&self, at: Pos, taken: &Taken, climbs: bool) -> Nearby {
         let (cost, through) = (self.free_move_cost(), self.through_food());
         let weigh = |q, kind| cost(kind) + through(q);
+        let worked: Option<BTreeSet<Pos>> =
+            (self.in_the_way(at)).then(|| self.taken_blocks().map(|(b, _)| b).collect());
+        let crossed =
+            |q: Pos| (worked.as_ref()).is_some_and(|w| !w.contains(&q) && !w.contains(&q.down()));
         Nearby::new(&self.world, at, weigh, |q, kind| {
-            (climbs || !kind.is_climb()) && !taken.on_task(q)
+            (climbs || !kind.is_climb()) && (!taken.on_task(q) || crossed(q))
         })
+    }
+
+    /// Whether `at` is on a block to be taken away, even in a turn that has not come.
+    fn in_the_way(&self, at: Pos) -> bool {
+        (self.tasks.iter()).any(|t| t.kind != OrderKind::SmoothFloor && t.target == at.down())
     }
 
     /// A cell free dwarf `i` may walk to: `standable`, it and the block under it known, neither

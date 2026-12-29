@@ -94,7 +94,7 @@ func _show_tall(ladder: Vector3i) -> bool:
 	if not main.world.is_in_tall_room(inside) or main.world.is_in_tall_room(inside + Vector3.UP):
 		return kit.fail("rooms shots: the room does not show whole from its floor")
 	for k in 4:
-		main.rig._yaw_step += 1
+		main.rig._turned += 2
 		main.rig.set_angle(main.rig.angle)
 		await _film(ROOM_VIEW, "99h%d_turned" % (k + 1))
 	main.world.set_low_walls(true)

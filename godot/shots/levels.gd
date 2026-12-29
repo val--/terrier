@@ -95,7 +95,7 @@ func run() -> bool:
 		return kit.fail("level shots: the trap order was not refused with its reason")
 	await kit.shot("29f_trap_refused")
 
-	# The 2D map shows the same level, and a ramp tool previews its ramp there too (▲ / ▼).
+	# The 2D map shows the same level, and the stairs tool previews its ramp there too (▲ / ▼).
 	main.set_view_2d(not main.view_2d)
 	await kit.seconds(0.3)
 	main.map_camera.position = (Vector2(floor_block.x, floor_block.z) + Vector2(0.5, 0.5)) * main.slice.cell_size()
@@ -104,7 +104,7 @@ func run() -> bool:
 	if main.sim.view_level() != tunnel:
 		return kit.fail("level shots: the map does not show the 3D view's level")
 	await kit.shot("29g_map_same_level")
-	if not await kit.pick_tool("ramp_down"):
+	if not await kit.pick_tool("stairs"):
 		return false
 	var tunnel_floor: Vector3i = top + d * 4  # the dwarf is further on
 	tunnel_floor.y = tunnel - 1
@@ -125,7 +125,7 @@ func run() -> bool:
 
 	# A ramp up at the tunnel's end, in the cut wall: it rises away from the tunnel (the only side
 	# to work from), and the block above it is cleared.
-	if not await kit.pick_tool("ramp_up"):
+	if not await kit.pick_tool("stairs"):
 		return false
 	var wall: Vector3i = top + d * (4 + 4)
 	wall.y = tunnel

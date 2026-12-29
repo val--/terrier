@@ -64,7 +64,7 @@ func _new_game(count: int) -> void:
 ## and z) with a way `d` over flat ground whose first ramp down is accepted. Returns [top, d], or
 ## [] after failing.
 func _carve_corridor() -> Array:
-	if not await kit.pick_tool("ramp_down"):
+	if not await kit.pick_tool("stairs"):
 		return []
 	var size: Vector3i = main.sim.world_size()
 	var spawn: Vector3i = main.sim.dwarf_cell(0)
@@ -184,8 +184,9 @@ func _cross(top: Vector3i, d: Vector3i) -> bool:
 	# Looking along the corridor; everything more than 1.5 m in front of the pair clipped away.
 	var from := Vector3(d).rotated(Vector3.UP, deg_to_rad(OFF_AXIS))
 	main.rig._set_yaw(rad_to_deg(atan2(from.x, from.z)))
-	main.camera.near = main.rig.DISTANCE - 1.5
 	main.camera.size = CLOSE_UP
+	main.rig._fit_lens()
+	main.camera.near = main.camera.position.z - 1.5
 	# Game time stopped, run by hand in steps of CROSS_STEP (kit.step): no frame runs past the
 	# moment they cross.
 	await kit.stop_time()

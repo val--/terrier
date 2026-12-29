@@ -60,13 +60,14 @@ func follow(real: float, free: bool, avoid: Array) -> bool:
 		var middle := (Vector3(room.low) + Vector3(room.high) + Vector3.ONE) / 2.0
 		var at: Vector2 = on_screen.call(Vector3(middle.x, room.high.y + 1.0, middle.z))
 		var place := Rect2(at - Vector2(tag.size.x / 2.0, tag.size.y + OVER), tag.size)
-		tag.visible = Rect2(Vector2.ZERO, size).encloses(place) \
+		tag.visible = at.is_finite() and Rect2(Vector2.ZERO, size).encloses(place) \
 			and not avoid.any(func(r: Rect2) -> bool: return r.intersects(place))
 		# Two rooms one over the other: the second tag goes up.
 		while tag.visible and taken.any(func(r: Rect2) -> bool: return r.intersects(place)):
 			place.position.y -= tag.size.y + 3.0
-		taken.append(place)
-		tag.position = place.position.round()
+		if tag.visible:  # one behind the camera has no place: every other would meet it, for ever
+			taken.append(place)
+			tag.position = place.position.round()
 		tag.mouse_filter = MOUSE_FILTER_STOP if free else MOUSE_FILTER_IGNORE
 	for id: int in _tags.keys():
 		if not seen.has(id):

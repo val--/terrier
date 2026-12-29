@@ -4,8 +4,8 @@ extends RefCounted
 ## borrows: each shot fails when two parts of the HUD overlap or one leaves the window
 ## (layout.gd `hud_shot`). On the map alone (main.gd set_view_2d): Dig, the start (67a; fails unless
 ## the bar's backing is opaque over the map, `_opaque`); Fell picked by its key (67b); the pointer
-## on Ramp up, its tip above it naming it and its use (67c; fails unless). The 3D view with its mini-map: the bar as on
-## the map, Fell still selected (67e; fails unless); the pointer on Ramp down, its tip (67f; fails
+## on Stairs, its tip above it naming it and its use (67c; fails unless). The 3D view with its mini-map: the bar as on
+## the map, Fell still selected (67e; fails unless); the pointer on Stairs, its tip (67f; fails
 ## unless); Ladder's key picks it, still in 3D (67g; fails unless). Its tip over the eye,
 ## then a click on it: the whole world, the
 ## bar greyed but the eye lit, the line above it saying why, and naming the tool under the pointer
@@ -57,7 +57,7 @@ func run() -> bool:
 	await kit.seconds(0.3)  # the message laid out
 	if not await layout.hud_shot("67b_bar_map_selected"):
 		return false
-	if not await _hover_tip("ramp_up") or not await layout.hud_shot("67c_bar_map_hover_tip"):
+	if not await _hover_tip("stairs") or not await layout.hud_shot("67c_bar_map_hover_tip"):
 		return false
 	await kit.park_mouse()
 	return await _in_3d() and await _sheet()
@@ -118,7 +118,7 @@ func _in_3d() -> bool:
 	_measure("3D")
 	if not await layout.hud_shot("67e_bar_3d"):
 		return false
-	if not await _hover_tip("ramp_down") or not await layout.hud_shot("67f_bar_3d_hover_tip"):
+	if not await _hover_tip("stairs") or not await layout.hud_shot("67f_bar_3d_hover_tip"):
 		return false
 	await kit.park_mouse()
 	var ladder: int = main.tool_index("ladder")

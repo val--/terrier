@@ -67,10 +67,19 @@ pub struct RoomWork {
 
 /// The cells one gets to from `starts` in `world`, and whether ground dwarves walk on is among them (it stops there).
 pub(super) fn inside(world: &World, starts: Vec<Pos>, reaches: &[Reach]) -> (BTreeSet<Pos>, bool) {
+    inside_until(world, starts, |p| reaches.iter().any(|r| r.contains(p)))
+}
+
+/// The cells one gets to from `starts` in `world`, up to one that `stops`, and whether there is one.
+fn inside_until(
+    world: &World,
+    starts: Vec<Pos>,
+    stops: impl Fn(Pos) -> bool,
+) -> (BTreeSet<Pos>, bool) {
     let mut seen: BTreeSet<Pos> = starts.iter().copied().collect();
     let mut stack = starts;
     while let Some(p) = stack.pop() {
-        if reaches.iter().any(|r| r.contains(p)) {
+        if stops(p) {
             return (seen, true);
         }
         for (q, _) in moves(world, p) {
@@ -86,6 +95,34 @@ pub(super) fn floor_cells(world: &World, low: Pos, high: Pos) -> Vec<Pos> {
     (low.z..=high.z)
         .flat_map(|z| (low.x..=high.x).map(move |x| Pos::new(x, low.y, z)))
         .filter(|&p| world.is_standable(p))
+        .collect()
+}
+
+/// The cells of the room's floor shut off from the largest part of it, and from where dwarves walk.
+fn sealed(after: &World, low: Pos, high: Pos, reaches: &[Reach]) -> Vec<Pos> {
+    let mut left: BTreeSet<Pos> = floor_cells(after, low, high).into_iter().collect();
+    let mut parts: Vec<Vec<Pos>> = Vec::new();
+    while let Some(p) = left.pop_first() {
+        let mut part = vec![p];
+        let mut next = 0;
+        while next < part.len() {
+            let at = part[next];
+            next += 1;
+            part.extend((Dir::ALL.iter().map(|d| d.step(at, 0))).filter(|q| left.remove(q)));
+        }
+        parts.push(part);
+    }
+    parts.sort_by_key(|part| std::cmp::Reverse(part.len()));
+    let mut parts = parts.into_iter();
+    let Some(main) = parts.next() else {
+        return Vec::new();
+    };
+    parts
+        .filter(|part| {
+            let (seen, reached) = inside(after, vec![part[0]], reaches);
+            !reached && !seen.contains(&main[0])
+        })
+        .flatten()
         .collect()
 }
 
@@ -106,7 +143,21 @@ impl Sim {
             .collect();
         let mut after = world.clone();
         do_orders(&mut after, &orders, &mut Vec::new());
-        let (room, reached) = inside(&after, floor_cells(&after, low, high), reaches);
+        // Rock that would only be a pocket nobody gets into, shut in by its stairs, stays.
+        for p in sealed(&after, low, high, reaches) {
+            plan.steps
+                .retain(|&(q, kind, _)| q != p || kind != OrderKind::Dig || !world.is_full(p));
+        }
+        // Ground walked now is no way in when the room cuts it off from the open air: stairs of one given up, that it digs the foot of.
+        let sky = |w: &World, p: Pos| w.surface_level(p.x, p.z) == Some(p.y);
+        let outdoors = (reaches.iter()).any(|r| r.cells().any(|p| sky(world, p)))
+            && !super::spiral::leaves_joined(&mut world.clone(), &orders, reaches);
+        let entered = |after: &World| {
+            inside_until(after, floor_cells(after, low, high), |p| {
+                reaches.iter().any(|r| r.contains(p)) && (!outdoors || sky(after, p))
+            })
+        };
+        let (room, reached) = entered(&after);
         if reached {
             return plan;
         }
@@ -224,7 +275,7 @@ impl Sim {
             let digs = digs(way, kind);
             let mut undo = Vec::new();
             do_orders(&mut after, &digs, &mut undo);
-            let leads = inside(&after, floor_cells(&after, low, high), reaches).1;
+            let leads = entered(&after).1;
             undo_orders(&mut after, &mut undo);
             (leads && super::spiral::leaves_joined(&mut now, &digs, reaches)).then_some(digs)
         };
@@ -390,7 +441,7 @@ impl Sim {
     }
 
     /// This state with what is left of the room `room` taken off the orders.
-    fn without_room(&self, room: OrderId) -> Sim {
+    pub fn without_room(&self, room: OrderId) -> Sim {
         let mut without = self.clone();
         let left: Vec<OrderId> = (self.tasks.iter())
             .filter(|t| t.room.is_some_and(|r| r.room == room))
@@ -398,6 +449,24 @@ impl Sim {
             .collect();
         without.drop_tasks(&left);
         without
+    }
+
+    /// The orders left of `room` as a plan, when it is asked for again just as it was: that can be refused, begun as it is, by what is
+    /// dug of it already.
+    fn unchanged(&self, room: OrderId, low: Pos, high: Pos, wish: RoomWish) -> Option<RoomPlan> {
+        (self.rooms.iter())
+            .find(|r| r.room == room)
+            .filter(|r| (r.low, r.high, r.wish) == (low, high, wish))?;
+        let steps = (self.tasks.iter())
+            .filter_map(|t| Some((t.target, t.kind, t.room.filter(|r| r.room == room)?.turn)))
+            .collect();
+        Some(RoomPlan {
+            steps,
+            access: self.room_access(low, high),
+            way_in: None,
+            more: Vec::new(),
+            shut: false,
+        })
     }
 
     /// As `check_room_with`, the room taking the place of `room`, ordered and not finished.
@@ -409,7 +478,9 @@ impl Sim {
         wish: RoomWish,
         reaches: &[Reach],
     ) -> Result<RoomPlan, RoomError> {
-        (self.without_room(room)).check_room_with(low, high, wish, reaches)
+        (self.without_room(room))
+            .check_room_with(low, high, wish, reaches)
+            .or_else(|e| self.unchanged(room, low, high, wish).ok_or(e))
     }
 
     /// As `order_room`, in the place of `room`; it is left as it was when the new one cannot be.
@@ -421,8 +492,12 @@ impl Sim {
         wish: RoomWish,
     ) -> Result<RoomPlan, RoomError> {
         let mut after = self.without_room(room);
-        let plan = after.order_room(low, high, wish)?;
-        *self = after;
-        Ok(plan)
+        match after.order_room(low, high, wish) {
+            Ok(plan) => {
+                *self = after;
+                Ok(plan)
+            }
+            Err(e) => self.unchanged(room, low, high, wish).ok_or(e),
+        }
     }
 }

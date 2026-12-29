@@ -231,7 +231,7 @@ func _dig_and_discover() -> bool:
 	main._on_level_changed()
 	_look_at(Vector2(CENTRE.x + 0.5, CENTRE.z + 0.5), 3.5)
 	await kit.seconds(0.3)
-	if not await kit.pick_tool("ramp_down"):
+	if not await kit.pick_tool("stairs"):
 		return false
 	error = main.sim.order(OPENING, Vector3i(1, 0, 0))
 	if not error.is_empty():

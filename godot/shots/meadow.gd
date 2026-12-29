@@ -54,10 +54,10 @@ func _shot(shot: Array) -> void:
 	main.rig.position = Vector3(shot[1], 7.0, shot[2])
 	main.rig.set_zoom(shot[3])
 	for i in shot[4]:
-		kit.key(KEY_Q)
+		main.rig.rotate_step(-1)
 		await kit.seconds(0.6)
 	await kit.seconds(1.0)
 	await kit.shot(shot[0])
 	for i in shot[4]:
-		kit.key(KEY_E)
+		main.rig.rotate_step(1)
 		await kit.seconds(0.6)

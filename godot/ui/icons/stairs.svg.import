@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://iy84nsgrfemk"
-path="res://.godot/imported/ramp_up.svg-1d74ba468c47414c203cd3be937afadb.ctex"
+uid="uid://d27iewnbui682"
+path="res://.godot/imported/stairs.svg-d5eb4bc998161dd5e1144096c1d097be.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://ui/icons/ramp_up.svg"
-dest_files=["res://.godot/imported/ramp_up.svg-1d74ba468c47414c203cd3be937afadb.ctex"]
+source_file="res://ui/icons/stairs.svg"
+dest_files=["res://.godot/imported/stairs.svg-d5eb4bc998161dd5e1144096c1d097be.ctex"]
 
 [params]
 

@@ -134,7 +134,7 @@ func _dig_it() -> bool:
 	var view := ["", Vector2(32.0, 32.0), 10.0]
 	await _film(view, "100i_done")
 	for turn in 4:
-		main.rig._yaw_step += 1
+		main.rig._turned += 2
 		main.rig.set_angle(main.rig.angle)
 		await _film(view, "100j%d_turned" % (turn + 1))
 	main.world.set_low_walls(true)

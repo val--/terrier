@@ -79,7 +79,7 @@ varying vec3 world_pos;
 
 void vertex() {
 	if (UV.y > 2.5) {
-		VERTEX = stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y)
+		VERTEX = stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y / away(PROJECTION_MATRIX, (VIEW_MATRIX * MODEL_MATRIX * vec4(VERTEX, 1.0)).z))
 				? blown(VERTEX, UV.y, UV.x + 1.0) : vec3(0.0);
 	}
 	if (flame(UV.y)) {
@@ -146,6 +146,8 @@ uniform float level = 0.0;
 uniform float cut_y = 0.4;
 // The share of its height the shown level is drawn at (`walls::Cut`); its ladders stand whole.
 uniform float share = 1.0;
+// How far the rim still is over where it goes (`TerrierView::set_rim`): the floors darken as it moves.
+uniform float lag = 0.0;
 // The grass under the shown level (its gain, and the share of its hue left), and the level's own.
 uniform vec4 meadow = vec4(1.0);
 uniform vec4 hill = vec4(1.0);
@@ -346,7 +348,7 @@ void vertex() {
 	}
 	bool tuft = UV.y > 2.5;
 	if (tuft) {
-		if (UV.x > level - 0.5 || !stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y)) {  // on the floors only
+		if (UV.x > level - 0.5 || !stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y / away(PROJECTION_MATRIX, (VIEW_MATRIX * MODEL_MATRIX * vec4(VERTEX, 1.0)).z))) {  // on the floors only
 			VERTEX = vec3(0.0);
 		} else {
 			VERTEX = blown(VERTEX, UV.y, UV.x + 1.0);
@@ -439,19 +441,22 @@ float raised(vec3 at, vec3 way, float kind, vec3 toward) {
 }
 
 void fragment() {
-	// Half a pixel of leeway on a side (none on a flat top): along its cut edge the height is that
+	// Half a pixel of leeway on a side (none on a flat top): along its cut edge or its top the height is that
 	// of a pixel's centre just past it, and dropping those let the background through as light dots.
 	float leeway = 0.5 * fwidth(tall);
 	float high = upper > 0.5 ? raised(world_pos, face, UV.y, INV_VIEW_MATRIX[2].xyz) : 0.0;
-	bool stairs = shown > 0.5 && room(world_pos.xz + inward(face)).a > 0.75;
-	if (capped > 0.5 && !is_landing(world_pos.xz)) {
+	vec2 near = fwidth(world_pos.xz) + 0.002;
+	bool stairs = shown > 0.5 && (room(world_pos.xz + inward(face)).a > 0.75
+			|| abs(face.y) > 0.8 && max(max(room(world_pos.xz + vec2(near.x, 0.0)).a, room(world_pos.xz - vec2(near.x, 0.0)).a),
+					max(room(world_pos.xz + vec2(0.0, near.y)).a, room(world_pos.xz - vec2(0.0, near.y)).a)) > 0.75);
+	if (capped > 0.5 && !by_landing(world_pos.xz, near)) {
 		discard;
 	}
 	if (shown > 0.5 && upper < 0.5 && !IN_SHADOW_PASS && UV.y < 1.5 && abs(face.y) < 0.8
-			&& before_way(world_pos.xz + inward(face), world_pos.y - level, INV_VIEW_MATRIX[2].xyz)) {
+			&& by_way(world_pos.xz + inward(face), abs(face.z) > abs(face.x) ? vec2(near.x, 0.0) : vec2(0.0, near.y), world_pos.y - level, INV_VIEW_MATRIX[2].xyz)) {
 		discard;
 	}
-	if (upper > 0.5 ? tall > level + high : tall > cut_y + leeway && whole < 0.5 && !stairs) {
+	if (upper > 0.5 ? tall > level + high + leeway : tall > cut_y + leeway && whole < 0.5 && !stairs) {
 		discard;
 	}
 	vec3 albedo = COLOR.rgb;
@@ -475,7 +480,7 @@ void fragment() {
 		NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
 	}
 	float keep = 1.0;
-	float depth = clamp(level - world_pos.y, 0.0, 3.0);
+	float depth = clamp(level + lag - world_pos.y, 0.0, 3.0);
 	// Upright, the side of a block shows from the column before it; else its own.
 	ivec2 column = ivec2(floor(world_pos.xz + (abs(face.y) < 0.9 && UV.y < 0.5 ? face.xz * 0.01 : vec2(0.0))));
 	bool open = false;
@@ -685,6 +690,14 @@ bool before_way(vec2 at, float over, vec3 toward) {
 	return false;
 }
 
+// `before_way` within `leeway` of `at`: a pixel on the very edge of a block may be counted in the next one, and stayed as a dot.
+bool by_way(vec2 at, vec2 leeway, float over, vec3 toward) {
+	vec2 x = vec2(leeway.x, 0.0);
+	vec2 z = vec2(0.0, leeway.y);
+	return before_way(at, over, toward) || before_way(at + x, over, toward) || before_way(at - x, over, toward)
+			|| before_way(at + z, over, toward) || before_way(at - z, over, toward);
+}
+
 vec4 room(vec2 at) {
 	ivec2 cell = ivec2(floor(at));
 	if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, textureSize(rooms, 0)))) {
@@ -696,6 +709,12 @@ vec4 room(vec2 at) {
 // A spiral's landing right over the shown level (`tall::LANDING`).
 bool is_landing(vec2 at) {
 	return abs(room(at).a - 0.9) < 0.04;
+}
+
+// `is_landing` within `leeway` of `at`, as `by_way`.
+bool by_landing(vec2 at, vec2 leeway) {
+	return is_landing(at) || is_landing(at + vec2(leeway.x, 0.0)) || is_landing(at - vec2(leeway.x, 0.0))
+			|| is_landing(at + vec2(0.0, leeway.y)) || is_landing(at - vec2(0.0, leeway.y));
 }
 
 float speck(ivec2 p) {
@@ -792,6 +811,11 @@ bool outer(vec3 at, vec3 way) {
 
 float misty(vec3 at, vec3 way, float top) {
 	return outer(at, way) ? smoothstep(0.0, top, top - at.y) : 0.0;
+}
+
+// What a length is divided by on the screen at the depth `z` of the view: nothing in the sun's own.
+float away(mat4 lens, float z) {
+	return lens[3][3] > 0.5 ? 1.0 : max(-z, 0.1);
 }
 
 bool stands(vec3 at, float kind, float scale) {
@@ -1100,21 +1124,18 @@ void vertex() {
 }
 
 void fragment() {
-	if (is_landing(world_pos.xz)) {
+	vec2 leeway = fwidth(world_pos.xz) + 0.002;
+	if (by_landing(world_pos.xz, leeway)) {
 		discard;
 	}
-	vec3 toward = INV_VIEW_MATRIX[2].xyz;
 	float rim = 0.0;
-	if (way_at(world_pos.xz) > 0.1 && world_pos.y > level + 0.1) {
+	if (!IN_SHADOW_PASS && world_pos.y > level + 0.1) {  // what opens for the camera still keeps the sun out
+		vec3 toward = INV_VIEW_MATRIX[2].xyz;
 		float over = world_pos.y - level;
-		if (before_way(world_pos.xz, over, toward)) {
+		if (by_way(world_pos.xz, leeway, over, toward)) {
 			discard;
 		}
-		vec2 off = vec2(RIM_WIDE, 0.0);
-		if (before_way(world_pos.xz + off.xy, over, toward) || before_way(world_pos.xz - off.xy, over, toward)
-				|| before_way(world_pos.xz + off.yx, over, toward) || before_way(world_pos.xz - off.yx, over, toward)) {
-			rim = 1.0;
-		}
+		rim = by_way(world_pos.xz, leeway + RIM_WIDE, over, toward) ? 1.0 : 0.0;
 	}
 	vec2 px = abs(fract(world_pos.xz + 0.5) - 0.5) / max(fwidth(world_pos.xz), vec2(1e-5));
 	float line = 1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0);
@@ -1444,7 +1465,11 @@ impl TerrierView {
         // A ramp up and a ramp down rising the same way carve the same blocks.
         let after = (needed && !carves.is_empty()).then(|| {
             let orders: Vec<(Pos, OrderKind)> = (carves.iter())
-                .map(|&(p, rise)| (p, OrderKind::RampUp(rise)))
+                .map(|&(p, rise)| {
+                    let open = bridge.sim().world().is_air(p);
+                    let laid = OrderKind::Build(rise);
+                    (p, if open { laid } else { OrderKind::RampUp(rise) })
+                })
                 .collect();
             world_after(bridge.sim().world(), &orders).0
         });
@@ -1919,14 +1944,23 @@ impl TerrierView {
         Color::from_rgb(r, g, b)
     }
 
+    /// Draws the shown level's walls and hills this high, in blocks, for a level step to be seen as a move (main.gd `_move_rim`): from 0,
+    /// where the last level's stood, up to the cut's own, or down to it. Picking goes by the cut's own.
+    #[func]
+    fn set_rim(&mut self, height: f32) {
+        let share = height.max(0.0).to_variant();
+        self.cut_material.set_shader_parameter("share", &share);
+        self.cap_material.set_shader_parameter("share", &share);
+        let lag = height - self.cut(0).share();
+        (self.cut_material).set_shader_parameter("lag", &lag.to_variant());
+    }
+
     /// The shown level drawn low in level mode, walls, hills and slopes alike, or at its full height
     /// (`walls::Cut`). At once: nothing is meshed again.
     #[func]
     fn set_low_walls(&mut self, on: bool) {
         self.low_walls = on;
-        let share = self.cut(0).share().to_variant();
-        self.cut_material.set_shader_parameter("share", &share);
-        self.cap_material.set_shader_parameter("share", &share);
+        self.set_rim(self.cut(0).share());
         if let Some(cut) = self.shown() {
             self.lift_badges(cut.level);
         }

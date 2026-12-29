@@ -8,6 +8,7 @@ const FLOOR_LEVEL := 2
 const CORNER := Vector2i(20, 28)
 const SIDES := Vector2i(5, 4)
 const NEAR := ["", Vector2(22.5, 30.0), 11.0]
+const BOTH := ["", Vector2(20.0, 30.0), 16.0]
 
 
 func run() -> bool:
@@ -78,7 +79,7 @@ func run() -> bool:
 	main._on_level_changed()
 	await _film(NEAR, "104h_dug")
 	Engine.time_scale = 1.0
-	var other := await _lay(CORNER + Vector2i(-7, 0), Vector2i(3, 3))
+	var other := await _lay(CORNER + Vector2i(-7, 0), Vector2i(3, 3), FLOOR_LEVEL, BOTH)
 	await _press_button("order")
 	work = _work()
 	if other.is_empty() or work.is_empty():
@@ -129,11 +130,11 @@ func _press_button(name: String) -> void:
 
 
 ## A room's floor dragged from `corner` on, on `level`, three levels high.
-func _lay(corner: Vector2i, sides: Vector2i, level := FLOOR_LEVEL) -> Dictionary:
+func _lay(corner: Vector2i, sides: Vector2i, level := FLOOR_LEVEL, view := NEAR) -> Dictionary:
 	main.sim.set_view_level(level)
 	main._on_level_changed()
 	main._room_height = 3
-	_look(NEAR)
+	_look(view)
 	await kit.frames(4)
 	var from := Vector3i(corner.x, level, corner.y)
 	var to := from + Vector3i(sides.x - 1, 0, sides.y - 1)

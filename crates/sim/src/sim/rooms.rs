@@ -387,6 +387,21 @@ impl Sim {
                 }
             }
         }
+        // Treads that lead nowhere, of a spiral given up before it was done.
+        let lost: Vec<(Pos, OrderKind)> = lost_treads(world, low, high, access.as_ref())
+            .into_iter()
+            .filter(|p| !ordered.contains(p) && ladders.iter().all(|(q, _)| q != p))
+            .map(|p| (p, OrderKind::Dig))
+            .collect();
+        if !lost.is_empty() {
+            let dug = digs.iter().map(|&p| (p, OrderKind::Dig));
+            let after: Vec<_> = (carved.iter().copied().chain(dug))
+                .chain(ladders.iter().chain(&lost).copied())
+                .collect();
+            if leaves_joined(&mut world.clone(), &after, reaches) {
+                ladders.extend(lost);
+            }
+        }
         if !old.orders.is_empty() {
             let new = (carved.iter().copied()).chain(digs.iter().map(|&p| (p, OrderKind::Dig)));
             let new: Vec<_> = new.chain(ladders.iter().copied()).collect();
@@ -732,7 +747,9 @@ impl Sim {
             };
             let tall = high.y - low.y >= REACH;
             let mut wishes = vec![order.wish, alone, RoomWish::default()];
-            if tall && !(order.wish.access == Some(Access::Spiral) && is_well(low, high)) {
+            if order.wish.access == Some(Access::Spiral) && is_well(low, high) {
+                wishes.truncate(1); // stairs, or nothing: no pit
+            } else if tall {
                 wishes.insert(2, ladder);
             }
             let found =
@@ -849,6 +866,21 @@ struct OldStairs {
     landing: Vec<Pos>,
     /// The cell they come up to, when it is out of the room.
     door: Option<Pos>,
+}
+
+/// The treads in the room that are not of `access`, nor of a spiral that goes on through its ceiling, from their top.
+fn lost_treads(world: &World, low: Pos, high: Pos, access: Option<&RoomAccess>) -> Vec<Pos> {
+    let mut lost: Vec<Pos> = (low.y..=high.y)
+        .flat_map(|y| (low.z..=high.z).map(move |z| (y, z)))
+        .flat_map(|(y, z)| (low.x..=high.x).map(move |x| Pos::new(x, y, z)))
+        .filter(|p| access.is_none_or(|a| !a.blocks.contains(p)))
+        .filter(|&p| {
+            let treads = super::spiral::spiral_at(world, p);
+            treads.is_some_and(|t| t.iter().all(|&q| in_box(low, high, q)))
+        })
+        .collect();
+    lost.sort_by_key(|p| std::cmp::Reverse(p.y));
+    lost
 }
 
 fn old_stairs(world: &World, low: Pos, high: Pos, stay: &[Pos]) -> OldStairs {

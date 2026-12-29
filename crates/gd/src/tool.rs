@@ -1,4 +1,4 @@
-//! The tools the player picks from: seven orders, the stockpile, the ladder and the cancel tool, in
+//! The tools the player picks from: the orders, the room, the stairs, the stockpile, the ladder and the cancel tool, in
 //! the tool bar's order (`Tool::ALL`, the one table the bar, the keys, the help and the shots
 //! derive from), and which way a carved ramp faces, engine-free. Both views use them: the hover
 //! preview and the click give the same order. The stockpile tool lays out a rectangle by dragging
@@ -7,14 +7,13 @@
 //! tool is armed on a cell by a click, its depth set by changing the level (PgDn, PgUp), and the
 //! next click orders it (`ladder_levels`).
 //!
-//! Direction rule: a ramp tool proposes, among the directions the sim accepts on the block, the
-//! one that goes on from the ramps beside it, carved, natural or ordered (`ramp_fit`: the next
-//! step of a staircase, then a wider ramp), else the one whose entrance (the side a dwarf walks
-//! onto the ramp from: its high end for a ramp down, its low end for a ramp up) is nearest a
-//! dwarf; ties go in `TURN` order. At the foot of a ramp, in a block of its level, no ramp could
-//! join it: the ramp down tool proposes the next step instead, one level down
-//! (`ramp_choices`). The cursor's place within the cell plays no part. R turns to the
-//! next choice.
+//! The stairs tool is placed on a cell by a click, then told how far up or down it goes: one level is a ramp, more a
+//! spiral of 2 by 2 cells (`Stairs`, `ways`).
+//!
+//! Direction rule: a ramp goes, among the directions the sim accepts, the one that goes on from the ramps beside it, carved,
+//! natural or ordered (`ramp_fit`: the next step of a staircase, then a wider ramp), else the one whose entrance (the side a
+//! dwarf walks onto the ramp from: its high end for a ramp down, its low end for a ramp up) is nearest a
+//! dwarf; ties go in `TURN` order. The cursor's place within the cell plays no part. R turns to the next one.
 
 use std::cmp::Reverse;
 
@@ -26,8 +25,7 @@ pub enum Tool {
     Dig,
     DigDown,
     Room,
-    RampDown,
-    RampUp,
+    Stairs,
     Ladder,
     Fell,
     Stockpile,
@@ -45,12 +43,11 @@ impl Tool {
     /// the bar, the keys, the help and the hints from this order (`TerrierSim.tool_info`); the shots pick tools by `id`. Adding a tool is one entry
     /// here plus its arms below (the compiler asks for each). Next: the fireman pole, after
     /// Ladder in group 1 (its icon, `godot/ui/icons/pole.svg`, is ready), on a letter as the room.
-    pub const ALL: [Tool; 11] = [
+    pub const ALL: [Tool; 10] = [
         Tool::Dig,
         Tool::DigDown,
         Tool::Room,
-        Tool::RampDown,
-        Tool::RampUp,
+        Tool::Stairs,
         Tool::Ladder,
         Tool::Fell,
         Tool::Stockpile,
@@ -60,13 +57,12 @@ impl Tool {
     ];
 
     /// Its key, by position on a US keyboard: a digit, or a letter for those added once each digit had
-    /// its tool, which kept theirs.
+    /// its tool, which kept theirs; 4 was the ramp up's, now the stairs'.
     pub const fn key(self) -> char {
         match self {
             Tool::Dig => '1',
             Tool::DigDown => '2',
-            Tool::RampDown => '3',
-            Tool::RampUp => '4',
+            Tool::Stairs => '3',
             Tool::Ladder => '5',
             Tool::Fell => '6',
             Tool::Stockpile => '7',
@@ -83,8 +79,7 @@ impl Tool {
             Tool::Dig => "dig",
             Tool::DigDown => "dig_down",
             Tool::Room => "room",
-            Tool::RampDown => "ramp_down",
-            Tool::RampUp => "ramp_up",
+            Tool::Stairs => "stairs",
             Tool::Ladder => "ladder",
             Tool::Fell => "fell",
             Tool::Stockpile => "stockpile",
@@ -99,7 +94,7 @@ impl Tool {
     pub const fn group(self) -> u8 {
         match self {
             Tool::Dig | Tool::DigDown | Tool::Room => 0,
-            Tool::RampDown | Tool::RampUp | Tool::Ladder => 1,
+            Tool::Stairs | Tool::Ladder => 1,
             Tool::Fell | Tool::Stockpile | Tool::Smooth | Tool::Fill => 2,
             Tool::Cancel => 3,
         }
@@ -109,8 +104,7 @@ impl Tool {
         match self {
             Tool::Dig => "Dig",
             Tool::Room => "Room",
-            Tool::RampDown => "Ramp down",
-            Tool::RampUp => "Ramp up",
+            Tool::Stairs => "Stairs",
             Tool::DigDown => "Dig down",
             Tool::Stockpile => "Stockpile",
             Tool::Fell => "Fell",
@@ -126,8 +120,7 @@ impl Tool {
         match self {
             Tool::Dig => "dig",
             Tool::Room => "dig a room",
-            Tool::RampDown => "carve a ramp down",
-            Tool::RampUp => "carve a ramp up",
+            Tool::Stairs => "carve stairs",
             Tool::DigDown => "dig down",
             Tool::Stockpile => "lay out a stockpile",
             Tool::Fell => "fell",
@@ -196,17 +189,13 @@ impl Tool {
         }
     }
 
-    pub const fn is_ramp(self) -> bool {
-        matches!(self, Tool::RampDown | Tool::RampUp)
-    }
-
     /// What a drag with this tool does: "orders" for the digs, felling and smoothing (their order on
     /// the blocks, trees or walls of a rectangle, `TerrierSim::order_area`), "stockpile" for the stockpile
     /// tool (its cells), "ladder" for the ladder tool (no drag: a click arms it, the level sets its
     /// depth, `ladder_levels`), "room" for the room tool (its floor; the level keys then set its
     /// height, and a click orders it: `TerrierSim::order_room`), "cancel" for the cancel tool (the orders the map shows in a
-    /// rectangle cancelled, a click's in its cell: `TerrierSim::order_area` too), "" for the ramp
-    /// tools, which click only: each ramp has its own direction.
+    /// rectangle cancelled, a click's in its cell: `TerrierSim::order_area` too), "stairs" for the stairs (no drag: a click places
+    /// them, the level keys say how far they go, a click orders them, `TerrierSim::order_stairs`).
     pub const fn drag(self) -> &'static str {
         match self {
             Tool::Dig | Tool::DigDown | Tool::Fell | Tool::Smooth | Tool::Fill => "orders",
@@ -214,44 +203,114 @@ impl Tool {
             Tool::Ladder => "ladder",
             Tool::Cancel => "cancel",
             Tool::Room => "room",
-            Tool::RampDown | Tool::RampUp => "",
+            Tool::Stairs => "stairs",
         }
     }
 
     /// The order this tool gives on a block, `None` for the stockpile (a drag only), the ladder
-    /// (`TerrierSim::order_ladder`) and the cancel tool (it gives none); `rise`, for the ramp tools, is the direction the carved ramp rises towards.
-    pub const fn order(self, rise: Dir) -> Option<OrderKind> {
+    /// (`TerrierSim::order_ladder`), the stairs (`Ramp::order`) and the cancel tool (it gives none).
+    pub const fn order(self) -> Option<OrderKind> {
         Some(match self {
             Tool::Dig => OrderKind::Dig,
             Tool::DigDown => OrderKind::DigDown,
-            Tool::RampUp => OrderKind::RampUp(rise),
-            Tool::RampDown => OrderKind::RampDown(rise),
             Tool::Fell => OrderKind::Fell,
             Tool::Smooth => OrderKind::Smooth,
             Tool::Fill => OrderKind::Fill,
-            Tool::Stockpile | Tool::Ladder | Tool::Cancel | Tool::Room => return None,
+            Tool::Stockpile | Tool::Ladder | Tool::Stairs | Tool::Cancel | Tool::Room => {
+                return None;
+            }
         })
     }
+}
 
-    /// The cell a dwarf walks onto the ramp from, for the ramp this tool carves on `target`
-    /// rising towards `rise`: beside its high end and one level up for a ramp down, beside its
-    /// low end on the same level for a ramp up (the main spot of `Sim`'s `order_spots`). `None`
-    /// for the digs.
-    pub const fn entrance(self, target: Pos, rise: Dir) -> Option<Pos> {
+/// A ramp's order: worked from its high end, or from its low one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ramp {
+    Down,
+    Up,
+}
+
+impl Ramp {
+    /// `rise`: the direction the carved ramp rises towards.
+    pub const fn order(self, rise: Dir) -> OrderKind {
         match self {
-            Tool::RampDown => Some(rise.step(target, 1)),
-            Tool::RampUp => Some(rise.opposite().step(target, 0)),
-            Tool::Dig
-            | Tool::DigDown
-            | Tool::Stockpile
-            | Tool::Fell
-            | Tool::Ladder
-            | Tool::Smooth
-            | Tool::Fill
-            | Tool::Room
-            | Tool::Cancel => None,
+            Ramp::Up => OrderKind::RampUp(rise),
+            Ramp::Down => OrderKind::RampDown(rise),
         }
     }
+
+    /// The cell a dwarf walks onto the ramp from, for the one carved on `target`
+    /// rising towards `rise`: beside its high end and one level up for a ramp down, beside its
+    /// low end on the same level for a ramp up (the main spot of `Sim`'s `order_spots`).
+    pub const fn entrance(self, target: Pos, rise: Dir) -> Pos {
+        match self {
+            Ramp::Down => rise.step(target, 1),
+            Ramp::Up => rise.opposite().step(target, 0),
+        }
+    }
+}
+
+/// Where the stairs tool starts them, pointing at `block` with the map shown at `level`: on the floor pointed at, or in the wall of the
+/// level shown.
+pub fn stairs_start(block: Pos, level: i32) -> Pos {
+    Pos::new(block.x, (block.y + 1).min(level), block.z)
+}
+
+/// Where one flight up or down from `cell` can go in: its block and the way it rises. Down, in the floor of `cell`; up, in
+/// `cell` itself when it is in a wall, else on it, laid at the foot of a step (`links`), then in the walls round it.
+pub fn flights(world: &World, cell: Pos, ramp: Ramp) -> Vec<RampChoice> {
+    match ramp {
+        Ramp::Down => TURN.map(|d| (cell.down(), d)).into(),
+        Ramp::Up if world.is_full(cell) => TURN.map(|d| (cell, d)).into(),
+        Ramp::Up => (TURN.map(|d| (cell, d)).into_iter())
+            .filter(|&c| links(world, c))
+            .chain(TURN.map(|d| (d.step(cell, 0), d)))
+            .collect(),
+    }
+}
+
+/// The order of the flight `(target, rise)`: laid in stone at the foot of a step (`links`), else carved.
+pub fn flight_order(world: &World, ramp: Ramp, (target, rise): RampChoice) -> OrderKind {
+    if world.is_air(target) && links(world, (target, rise)) {
+        OrderKind::Build(rise)
+    } else {
+        ramp.order(rise)
+    }
+}
+
+/// Whether a flight in `target` rising towards `rise` links two floors there already: laid at the foot of the step between them, or carved in it.
+pub fn links(world: &World, (target, rise): RampChoice) -> bool {
+    let there = world.is_full(target) || (world.is_air(target) && world.is_full(target.down()));
+    there
+        && world.is_air(target.up())
+        && world.is_standable(rise.opposite().step(target, 0))
+        && world.is_full(rise.step(target, 0))
+        && world.is_standable(rise.step(target, 1))
+}
+
+/// The 2 by 2 cells stairs of more than a level can wind in, by the one of least x and z, the best first: they have `cell` in them, or, up from
+/// an open floor, beside them. Up, or from a wall, best all in the rock; down from a floor, best all on it. Then where dwarves walk
+/// beside it (`walked`).
+pub fn wells(world: &World, cell: Pos, up: bool, walked: impl Fn(Pos) -> bool) -> Vec<Pos> {
+    let four = |p: Pos| [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, z)| p.offset(x, 0, z));
+    let open = !world.is_full(cell);
+    let beside = |p: Pos| (four(p).iter()).any(|q| manhattan(*q, cell) <= i32::from(open && up));
+    let mut found: Vec<Pos> = (-2..=1)
+        .flat_map(|z| (-2..=1).map(move |x| cell.offset(x, 0, z)))
+        .filter(|&p| beside(p) && four(p).iter().all(|&q| world.in_bounds(q)))
+        .collect();
+    found.sort_by_key(|&p| {
+        let rock = four(p).iter().filter(|&&q| world.is_full(q)).count();
+        let near =
+            (four(p).iter()).any(|&q| walked(q) || Dir::ALL.iter().any(|d| walked(d.step(q, 0))));
+        let fits = if up || !open { rock } else { 4 - rock };
+        (Reverse(fits), !near)
+    });
+    found
+}
+
+fn manhattan(a: Pos, b: Pos) -> i32 {
+    (a.x - b.x).abs() + (a.y - b.y).abs() + (a.z - b.z).abs()
 }
 
 /// The ladder tool armed on the map at level `armed` and the map shown at level `shown`: how
@@ -314,12 +373,12 @@ pub fn ramp_fit(target: Pos, rise: Dir, ramp_at: impl Fn(Pos) -> Option<Dir>) ->
     })
 }
 
-/// The direction a ramp tool proposes on `target`: among `accepted` (the rises the sim accepts
+/// The direction the stairs tool proposes for a ramp in `target`: among `accepted` (the rises the sim accepts
 /// there), the one that fits the ramps beside it best (`ramp_fit`, `ramp_at` as there), then the
 /// one whose entrance is nearest one of `dwarves` (their cells), ties in `TURN` order. `None`
-/// when nothing is accepted or the tool carves no ramp.
+/// when nothing is accepted.
 pub fn default_rise(
-    tool: Tool,
+    ramp: Ramp,
     target: Pos,
     accepted: &[Dir],
     dwarves: &[Pos],
@@ -327,8 +386,8 @@ pub fn default_rise(
 ) -> Option<Dir> {
     TURN.into_iter()
         .filter(|d| accepted.contains(d))
-        .filter_map(|d| {
-            let e = tool.entrance(target, d)?;
+        .map(|d| {
+            let e = ramp.entrance(target, d);
             let near = dwarves
                 .iter()
                 .map(|p| {
@@ -337,42 +396,15 @@ pub fn default_rise(
                 })
                 .min()
                 .unwrap_or(0);
-            Some(((Reverse(ramp_fit(target, d, &ramp_at)), near), d))
+            ((Reverse(ramp_fit(target, d, &ramp_at)), near), d)
         })
         // `min_by_key` keeps the first of equal keys: the tie goes in `TURN` order.
         .min_by_key(|&(key, _)| key)
         .map(|(_, d)| d)
 }
 
-/// A ramp a ramp tool can order: the block it goes in and the way it rises.
+/// A ramp that can be ordered: the block it goes in and the way it rises.
 pub type RampChoice = (Pos, Dir);
-
-/// What ramp tool `tool` can carve for a click on `block` of `world`, in the order R goes through
-/// (`next_choice`), `accepts` saying whether the sim takes an order. For a ramp down on a block at
-/// the foot of a ramp and of its level, first the next step of the staircase, one level down and
-/// rising the same way (a ramp in the block itself could not join that one: its high end would
-/// stand at the other's foot); then each direction accepted in the block, in `TURN` order.
-pub fn ramp_choices(
-    tool: Tool,
-    world: &World,
-    block: Pos,
-    mut accepts: impl FnMut(Pos, OrderKind) -> bool,
-) -> Vec<RampChoice> {
-    let foot = tool == Tool::RampDown && world.is_full(block);
-    let step = (TURN.into_iter())
-        .filter(|d| foot && world.ramp(d.step(block, 0)) == Some(*d))
-        .map(|d| (block.down(), d));
-    step.chain(TURN.map(|d| (block, d)))
-        .filter(|&(p, d)| tool.order(d).is_some_and(|kind| accepts(p, kind)))
-        .collect()
-}
-
-/// The choice after `now`, wrapping (`now` itself when it is the only one), the first when `now`
-/// is no longer one; `None` when there is none.
-pub fn next_choice(choices: &[RampChoice], now: RampChoice) -> Option<RampChoice> {
-    let next = (choices.iter().position(|&c| c == now)).map_or(0, |i| (i + 1) % choices.len());
-    choices.get(next).copied()
-}
 
 #[cfg(test)]
 mod tests {
@@ -412,18 +444,16 @@ mod tests {
 
     #[test]
     fn the_order_rises_the_way_given() {
+        assert_eq!(Ramp::Up.order(Dir::PlusX), OrderKind::RampUp(Dir::PlusX));
         assert_eq!(
-            Tool::RampUp.order(Dir::PlusX),
-            Some(OrderKind::RampUp(Dir::PlusX))
+            Ramp::Down.order(Dir::MinusX),
+            OrderKind::RampDown(Dir::MinusX)
         );
-        assert_eq!(
-            Tool::RampDown.order(Dir::MinusX),
-            Some(OrderKind::RampDown(Dir::MinusX))
-        );
-        assert_eq!(Tool::Dig.order(Dir::PlusZ), Some(OrderKind::Dig));
-        assert_eq!(Tool::DigDown.order(Dir::PlusZ), Some(OrderKind::DigDown));
-        assert_eq!(Tool::Stockpile.order(Dir::PlusZ), None);
-        assert_eq!(Tool::Fell.order(Dir::PlusZ), Some(OrderKind::Fell));
+        assert_eq!(Tool::Stairs.order(), None);
+        assert_eq!(Tool::Dig.order(), Some(OrderKind::Dig));
+        assert_eq!(Tool::DigDown.order(), Some(OrderKind::DigDown));
+        assert_eq!(Tool::Stockpile.order(), None);
+        assert_eq!(Tool::Fell.order(), Some(OrderKind::Fell));
     }
 
     /// Felling: its order goes on the cell over the block picked (where a tree stands on it),
@@ -436,15 +466,17 @@ mod tests {
         assert_eq!((Tool::Fell.name(), Tool::Fell.verb()), ("Fell", "fell"));
         assert_eq!((Tool::Fell.unit(), Tool::Dig.unit()), ("tree", "block"));
         assert_eq!(Tool::Fell.drag(), "orders");
-        assert_eq!(Tool::Fell.entrance(b, Dir::PlusX), None);
     }
 
     /// The ladder tool takes no drag; its depth and way come from the level shown against the
     /// one it was armed on.
     #[test]
     fn a_ladder_links_the_armed_level_to_the_shown_one() {
-        assert_eq!((Tool::Ladder.drag(), Tool::RampDown.drag()), ("ladder", ""));
-        assert_eq!(Tool::Ladder.order(Dir::PlusX), None);
+        assert_eq!(
+            (Tool::Ladder.drag(), Tool::Stairs.drag()),
+            ("ladder", "stairs")
+        );
+        assert_eq!(Tool::Ladder.order(), None);
         assert_eq!(ladder_levels(7, 3), (4, false));
         assert_eq!(ladder_levels(3, 7), (4, true));
         assert_eq!(ladder_levels(5, 5), (0, false));
@@ -453,7 +485,7 @@ mod tests {
     /// The cancel tool gives no order; its drag (or click) cancels orders, counted as such.
     #[test]
     fn cancel_gives_no_order() {
-        assert_eq!(Tool::Cancel.order(Dir::PlusX), None);
+        assert_eq!(Tool::Cancel.order(), None);
         assert_eq!(Tool::Cancel.drag(), "cancel");
         assert_eq!(
             (Tool::Cancel.verb(), Tool::Cancel.unit()),
@@ -514,15 +546,8 @@ mod tests {
     #[test]
     fn the_entrance_is_the_high_side_down_and_the_low_side_up() {
         let t = Pos::new(5, 3, 5);
-        assert_eq!(
-            Tool::RampDown.entrance(t, Dir::PlusX),
-            Some(Pos::new(6, 4, 5))
-        );
-        assert_eq!(
-            Tool::RampUp.entrance(t, Dir::PlusX),
-            Some(Pos::new(4, 3, 5))
-        );
-        assert_eq!(Tool::Dig.entrance(t, Dir::PlusX), None);
+        assert_eq!(Ramp::Down.entrance(t, Dir::PlusX), Pos::new(6, 4, 5));
+        assert_eq!(Ramp::Up.entrance(t, Dir::PlusX), Pos::new(4, 3, 5));
     }
 
     #[test]
@@ -532,60 +557,85 @@ mod tests {
         // A dwarf on the floor west of a floor block: the ramp down rises west, towards him.
         let west = [Pos::new(4, 4, 5)];
         assert_eq!(
-            default_rise(Tool::RampDown, t, &all, &west, |_| None),
+            default_rise(Ramp::Down, t, &all, &west, |_| None),
             Some(Dir::MinusX)
         );
         // The same dwarf before a wall: the ramp up rises east, away from him.
         let west_up = [Pos::new(4, 3, 5)];
         assert_eq!(
-            default_rise(Tool::RampUp, t, &all, &west_up, |_| None),
+            default_rise(Ramp::Up, t, &all, &west_up, |_| None),
             Some(Dir::PlusX)
         );
         // The nearest of several dwarves wins, whichever comes first.
         let two = [Pos::new(20, 4, 5), Pos::new(5, 4, 3)];
         assert_eq!(
-            default_rise(Tool::RampDown, t, &all, &two, |_| None),
+            default_rise(Ramp::Down, t, &all, &two, |_| None),
             Some(Dir::MinusZ)
         );
         // Only accepted directions count, however near a dwarf is to another side.
         assert_eq!(
-            default_rise(Tool::RampDown, t, &[Dir::MinusZ, Dir::PlusZ], &west, |_| {
+            default_rise(Ramp::Down, t, &[Dir::MinusZ, Dir::PlusZ], &west, |_| {
                 None
             }),
             Some(Dir::PlusZ),
             "a tie (both entrances as far from him) goes in TURN order"
         );
         assert_eq!(
-            default_rise(Tool::RampDown, t, &[Dir::PlusX], &west, |_| None),
+            default_rise(Ramp::Down, t, &[Dir::PlusX], &west, |_| None),
             Some(Dir::PlusX)
         );
-        assert_eq!(default_rise(Tool::RampDown, t, &[], &west, |_| None), None);
-        assert_eq!(default_rise(Tool::Dig, t, &all, &west, |_| None), None);
+        assert_eq!(default_rise(Ramp::Down, t, &[], &west, |_| None), None);
     }
 
     #[test]
     fn the_default_does_not_depend_on_the_order_accepted_comes_in() {
         let t = Pos::new(5, 3, 5);
         let far = [Pos::new(50, 4, 50)];
-        let a = default_rise(Tool::RampDown, t, &[Dir::MinusZ, Dir::PlusX], &far, |_| {
-            None
-        });
-        let b = default_rise(Tool::RampDown, t, &[Dir::PlusX, Dir::MinusZ], &far, |_| {
-            None
-        });
+        let a = default_rise(Ramp::Down, t, &[Dir::MinusZ, Dir::PlusX], &far, |_| None);
+        let b = default_rise(Ramp::Down, t, &[Dir::PlusX, Dir::MinusZ], &far, |_| None);
         assert_eq!(a, b);
     }
 
+    /// A floor at level 5 with a hall dug in the rock west of x = 6: where stairs start, and what they can go in.
     #[test]
-    fn r_steps_through_the_choices_and_wraps() {
-        let t = Pos::new(5, 3, 5);
-        let two = [(t.down(), Dir::MinusX), (t, Dir::PlusZ)];
-        assert_eq!(next_choice(&two, two[0]), Some(two[1]));
-        assert_eq!(next_choice(&two, two[1]), Some(two[0]));
-        let gone = (t, Dir::PlusX);
-        assert_eq!(next_choice(&two, gone), Some(two[0]), "no longer a choice");
-        assert_eq!(next_choice(&two[..1], two[0]), Some(two[0]));
-        assert_eq!(next_choice(&[], gone), None);
+    fn stairs_start_on_the_floor_or_in_the_wall_pointed_at() {
+        let mut w = World::new(Pos::new(12, 10, 12));
+        for (x, y, z) in
+            (0..12).flat_map(|x| (0..8).flat_map(move |y| (0..12).map(move |z| (x, y, z))))
+        {
+            if y < 5 || x >= 6 {
+                w.set(Pos::new(x, y, z), BlockKind::Rock);
+            }
+        }
+        let (floor, wall) = (Pos::new(3, 5, 5), Pos::new(6, 5, 5));
+        assert_eq!(stairs_start(floor.down(), 5), floor);
+        assert_eq!(stairs_start(wall, 5), wall);
+        assert_eq!(stairs_start(wall.up(), 5), wall, "higher in a tall wall");
+        assert_eq!(
+            stairs_start(Pos::new(3, 2, 5), 5),
+            Pos::new(3, 3, 5),
+            "in a pit"
+        );
+        let into =
+            |cell, ramp| -> Vec<Pos> { flights(&w, cell, ramp).into_iter().map(|c| c.0).collect() };
+        assert_eq!(into(floor, Ramp::Down), [floor.down(); 4]);
+        assert_eq!(into(wall, Ramp::Up), [wall; 4]);
+        assert!(into(Pos::new(5, 5, 5), Ramp::Up).contains(&wall));
+
+        let walked = |p: Pos| p.y == 5 && p.x < 6;
+        let from_wall = wells(&w, wall, true, walked);
+        assert_eq!(from_wall.len(), 4, "the four with it in them");
+        assert_eq!(from_wall[0].x, 6, "all in the rock: {from_wall:?}");
+        assert_eq!(from_wall[3].x, 5, "none left out");
+        let up = wells(&w, Pos::new(5, 5, 5), true, walked);
+        assert_eq!(up.len(), 12);
+        assert_eq!(up[0].x, 6, "in the wall beside the floor: {up:?}");
+        let down = wells(&w, Pos::new(5, 5, 5), false, walked);
+        assert_eq!(
+            (down.len(), down[0].x),
+            (4, 4),
+            "all on the floor: {down:?}"
+        );
     }
 
     /// Every fit agrees with where dwarves walk: a ramp apart from the one beside it is one no
@@ -620,7 +670,7 @@ mod tests {
         }
     }
 
-    /// The player's case: a ramp down, then a click on the block at its foot, a dwarf on the
+    /// The player's case: a ramp down, then one level down from the block at its foot, a dwarf on the
     /// other side. The next step goes one level down the same way, and once dug the dwarf walks
     /// the staircase; beside the ramp, a second one rises as it does, wherever the dwarf is.
     #[test]
@@ -635,26 +685,27 @@ mod tests {
         w.set_ramp(first, BlockKind::Rock, Dir::MinusX);
         let start = Pos::new(9, 6, 11);
         let mut sim = Sim::with_world(1, w, &[start]);
-        let tool = Tool::RampDown;
         let dwarves = [start];
-        let choices = |sim: &Sim, b: Pos| {
-            ramp_choices(tool, sim.world(), b, |p, k| sim.check_order(p, k).is_ok())
+        let accepted = |sim: &Sim, cell: Pos| -> Vec<Dir> {
+            (flights(sim.world(), cell, Ramp::Down).iter())
+                .filter(|&&(p, d)| sim.check_order(p, OrderKind::RampDown(d)).is_ok())
+                .map(|c| c.1)
+                .collect()
         };
         let foot = Dir::PlusX.step(first, 0);
         let step = (foot.down(), Dir::MinusX);
-        let got = choices(&sim, foot);
-        assert_eq!(got[0], step);
-        assert!(
-            got.len() > 1 && got[1..].iter().all(|c| c.0 == foot),
-            "{got:?}"
+        let ways = accepted(&sim, foot);
+        assert_eq!(
+            default_rise(Ramp::Down, step.0, &ways, &dwarves, |p| sim.world().ramp(p)),
+            Some(step.1)
         );
 
         let wide = Dir::PlusZ.step(first, 0);
-        let accepted: Vec<Dir> = choices(&sim, wide).iter().map(|c| c.1).collect();
+        let accepted = accepted(&sim, wide.up());
         assert_eq!(accepted.len(), 3, "all but off the first ramp's side");
         let ramp_at = |p| sim.world().ramp(p);
         let rise = |ramps: bool| {
-            default_rise(tool, wide, &accepted, &dwarves, |p| {
+            default_rise(Ramp::Down, wide, &accepted, &dwarves, |p| {
                 ramp_at(p).filter(|_| ramps)
             })
         };

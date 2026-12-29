@@ -120,7 +120,22 @@ pub(super) fn winds_through(world: &World, p: Pos) -> bool {
 }
 
 /// Whether the winding parts the floor of the room from `low` to `high`: some of it is out of reach from the rest.
+/// Only the floor near it is looked at: past that, a room is all one, however large (it is asked of every place in it).
 fn parts(low: Pos, high: Pos, w: &Winding) -> bool {
+    let near = [w.treads[0].0, w.treads[1].0, w.landings[0]];
+    let (xs, zs) = (near.map(|p| p.x), near.map(|p| p.z));
+    let ends = |of: [i32; 3]| {
+        let (least, most) = (of.iter().min(), of.iter().max());
+        (least.expect("three") - 2, most.expect("three") + 2)
+    };
+    let ((west, east), (north, south)) = (ends(xs), ends(zs));
+    let low = Pos::new(low.x.max(west), low.y, low.z.max(north));
+    let high = Pos::new(high.x.min(east), high.y, high.z.min(south));
+    parts_all(low, high, w)
+}
+
+/// `parts`, the whole floor looked at.
+fn parts_all(low: Pos, high: Pos, w: &Winding) -> bool {
     let floor: BTreeSet<Pos> = (low.z..=high.z)
         .flat_map(|z| (low.x..=high.x).map(move |x| Pos::new(x, low.y, z)))
         .filter(|p| w.treads[..2].iter().all(|t| t.0 != *p))
@@ -154,7 +169,7 @@ pub(super) fn leaves_joined(
 
 impl Sim {
     /// The orders of this winding from the foot up, then the digs `open` and the one of its last landing: a tread is carved in rock, built in
-    /// the open. `None` when it cannot be.
+    /// the open, left when it is there. `None` when it cannot be.
     fn winds(
         &self,
         w: &Winding,
@@ -170,6 +185,9 @@ impl Sim {
         }
         let mut orders = Vec::new();
         for &(p, wind) in &w.treads {
+            if world.wind(p) == Some(wind) && !going.contains(&p) {
+                continue; // there already
+            }
             let kind = if world.is_full(p) {
                 OrderKind::Wind(wind)
             } else {
@@ -441,4 +459,27 @@ pub fn is_landing(world: &World, p: Pos) -> bool {
         let q = d.opposite().step(p, -1);
         world.is_step(q) && world.ramp(q) == Some(d)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_floor_is_parted_near_the_spiral_or_not_at_all() {
+        let low = Pos::new(3, 2, 5);
+        let mut parted = 0;
+        for (x, z) in (1..9).flat_map(|x| (1..9).map(move |z| (x, z))) {
+            let high = low.offset(x, 3, z);
+            for foot in (0..x).flat_map(|i| (0..z).map(move |k| low.offset(i, 0, k))) {
+                for start in 0..4 {
+                    let w = wind(foot, high.y + 2, start);
+                    let all = parts_all(low, high, &w);
+                    assert_eq!(parts(low, high, &w), all, "{foot:?} in {low:?}..{high:?}");
+                    parted += i32::from(all);
+                }
+            }
+        }
+        assert!(parted > 0, "some do part it");
+    }
 }
