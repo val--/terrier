@@ -315,6 +315,10 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   back as they are; a yellow square on the floor shows where each is reached from. A way out is held by its foot: over the floor to the back, to an
   end, or down to the front wall. The levels over the ceiling are not in perspective, so they match the numbers. A line under what is said of the room tells what
   the mouse does where it points, and names the wall.
+- Far under the ground the section leaves out the levels of bare ground between the room and the open air over it, when its cells would be small: a torn band says how
+  many (`_bare`, `_draw_bands`), and the levels on both sides keep their numbers. What is dug over the room, and where its ways out end, is always shown. A ladder goes on
+  through the band; pulled up to it, it comes out over it at once. A room dragged up to it opens it. Tunnels behind the cut are seen darker in the ground. Shots:
+  `--room-deep-only` (`shots/room_deep.gd`, `108*.png`), in no other run.
 - Laid out, it is dragged where it should be, in 3D, on the map or in the section (up and down too there, the level shown following), and so is its
   ladder or its stairs, to any wall (`_room_press`, `_put_room`, `_put_access`). A room dug already is not moved. Shots:
   `--room-move-only` (`shots/room_move.gd`, `106*.png`), in no other run.

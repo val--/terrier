@@ -4,7 +4,8 @@ extends PanelContainer
 ## sky, soil, rooms, ladders and orders, the room in the middle of it with a dwarf in it for scale, how high it is
 ## and how much ground is left over it. The ground is cut at the room's front; the room is seen into, as a stage: its floor rises to the wall
 ## at the back, which is smaller and darker, and each way out stands where it is on that floor, one in the front wall before it and seen
-## through. Over the ceiling a level is as high in the back as in front, so all of them match the numbers. The mouse shapes the room in it: its ceiling and its sides are pulled, its ladder or
+## through. Over the ceiling a level is as high in the back as in front, so all of them match the numbers. Deep under the ground, the levels of
+## bare rock between the room and the open air are left out, in one band with how many they are, so the room stays large. The mouse shapes the room in it: its ceiling and its sides are pulled, its ladder or
 ## its stairs put by their foot in any of its walls, its spiral slid over its floor, the wheel raises or lowers it,
 ## a button turns the section a quarter, three more choose a ladder, stairs or a spiral. It gives no order: main.gd does, on these signals.
 
@@ -50,6 +51,10 @@ const SAID := 38.0
 const TIP := 18.0
 const ROW := 29.0
 const TONES := {"good": Color("7bd46b"), "wait": Color("ffc857"), "bad": Color("ff6b5e")}
+## Levels are left out when the cells would be smaller than this, at least so many at once, in a band so many cells high.
+const SMALL := 24.0
+const LEFT_OUT := 3
+const BAND := 1.2
 ## How near the pointer takes hold of an edge, in pixels.
 const REACH := 8.0
 const FONT_SIZE := 13
@@ -99,6 +104,11 @@ var _over := ""
 var _cell := 1.0
 ## The ground at the room's back, as _cells at its front.
 var _behind := PackedByteArray()
+## The levels left out, from _from.y; and where each level starts over the lowest shown, in cells, one more than there are.
+var _hidden := {}
+var _starts := PackedFloat32Array([0.0])
+## The rows of the room behind its front one, what is open in them.
+var _between: Array[PackedByteArray] = []
 ## From the pointer to the foot of what it holds, or to the edge.
 var _to_foot := Vector2.ZERO
 ## In pixels: how far its back is in from its sides, and its floor up.
@@ -201,13 +211,33 @@ func _cut() -> void:
 		span = Vector2i(ends.min(), ends.max() - ends.min() + 1)
 		var inner := size - Vector2(4.0 + NUMBERS + PAD, 4.0 + _head + _foot)
 		var bottom := maxi(low.y - UNDER, 0)
-		# Up to the open air over it, where it fits.
+		# Up to the open air over it.
 		var top: int = high.y + _room.over + OVER
-		_cell = floorf(minf(CELL_MAX, minf(inner.y / (top - bottom + 1), inner.x / (span.y + 2 * AROUND))))
-		_cell = maxf(_cell, minf(12.0, floorf(inner.x / (span.y + 2))))
-		_size = Vector2i((inner / _cell).ceil())
-		_first = span.x - (_size.x - span.y) / 2
+		for way: Dictionary in _ways_out():
+			top = maxi(top, way.blocks[-1].y + 1)
+		var most := minf(CELL_MAX, inner.x / (span.y + 2 * AROUND))
+		_cell = floorf(minf(most, inner.y / (top - bottom + 1)))
 		_from.y = bottom
+		_hidden = {}
+		if _cell < minf(most, SMALL * _large):
+			var hidden := _bare(bottom, top)
+			var bands := 0
+			for level: int in hidden:
+				bands += int(not hidden.has(level - 1))
+			var larger := floorf(minf(most, inner.y / (top - bottom + 1 - hidden.size() + bands * BAND)))
+			if larger > _cell * 1.15:
+				_cell = larger
+				_hidden = hidden
+		_cell = maxf(_cell, minf(12.0, floorf(inner.x / (span.y + 2))))
+		_size.x = ceili(inner.x / _cell)
+		_first = span.x - (_size.x - span.y) / 2
+		_set_starts(ceili(inner.y / _cell))
+	elif _held in ["room", "ceiling"] and not _hidden.is_empty():  # what it comes to is shown, over what is shown already
+		var was := _hidden.size()
+		for level in range(low.y - 1, high.y + 3):
+			_hidden.erase(level)
+		if _hidden.size() < was:
+			_set_starts(ceili((size.y - 4.0 - _head - _foot) / _cell))
 	var tall: int = high.y - low.y + 1
 	_inset = _cell * minf(minf(1.5, 0.35 * _deep()), 0.11 * _span().y)
 	_lift = _cell * minf(minf(1.3, 0.4 * _deep()), 0.42 * tall)
@@ -217,9 +247,95 @@ func _cut() -> void:
 	var other := plane + _right * (_first + _size.x - 1)
 	_from = Vector3i(mini(one.x, other.x), _from.y, mini(one.z, other.z))
 	_cells = _sim.section(_from, _right.x != 0, _size)
-	_behind = _sim.section(_from + _ahead * (_deep() - 1), _right.x != 0, _size)
+	_between = []
+	for row in range(1, _deep()):
+		_between.append(_sim.section(_from + _ahead * row, _right.x != 0, _size))
+	_behind = _between[-1] if not _between.is_empty() else _cells
 	var half := Vector2(0.5, 0.5)
 	line = PackedVector2Array([Vector2(one.x, one.z) + half, Vector2(other.x, other.z) + half])
+
+
+## The levels from `bottom` to `top` that can be left out: well clear of the room, of the open air over it and of where its ways out end, with nothing
+## dug over the room. A few at a time are not worth it.
+func _bare(bottom: int, top: int) -> Dictionary:
+	var low: Vector3i = _room.low
+	var high: Vector3i = _room.high
+	var keep := {}
+	for level: int in range(bottom, high.y + 3) + range(high.y + _room.over - 1, top + 1):
+		keep[level] = true
+	for way: Dictionary in _ways_out():
+		var last: int = way.blocks[-1].y if way.kind != "spiral" else _room.landings.back().y
+		for level in range(last - 1, last + 2):
+			keep[level] = true
+	var from := high.y + 3
+	if top <= from:
+		return {}
+	var wide: Vector3i = high - low
+	var along := wide.x + 1 if _right.x != 0 else wide.z + 1
+	for row in _deep():
+		var start := Vector3i(low.x, from, low.z) + _ahead.abs() * row
+		var cells := _sim.section(start, _right.x != 0, Vector2i(along, top - from + 1))
+		for i in cells.size():
+			var what := cells[i] & 15
+			var at := start + _right.abs() * (i % along)
+			if (what == 1 or what >= 6) and not (_room.access == "spiral" and maxi(absi(at.x - _room.foot.x), absi(at.z - _room.foot.z)) <= 1):
+				for level in range(from + i / along - 1, from + i / along + 2):
+					keep[level] = true
+	var bare := {}
+	var run: Array[int] = []
+	for level in range(from, top + 2):
+		if not keep.has(level) and level <= top:
+			run.append(level)
+			continue
+		if run.size() >= LEFT_OUT:
+			for one in run:
+				bare[one] = true
+		run.clear()
+	return bare
+
+
+## Sets where the levels start, enough of them to fill `rows` cells upwards.
+func _set_starts(rows: int) -> void:
+	_starts = PackedFloat32Array([0.0])
+	var level := _from.y
+	while _starts[-1] < rows or _hidden.has(level):
+		if not _hidden.has(level):
+			_starts.append(_starts[-1] + 1.0)
+			level += 1
+			continue
+		var many := 1
+		while _hidden.has(level + many):
+			many += 1
+		var from := _starts[-1]
+		for i in many:
+			_starts.append(from + BAND * (i + 1) / many)
+		level += many
+	_size.y = _starts.size() - 1
+
+
+## In pixels, the bottom of the level `level` before the room.
+func _line_of(level: float) -> float:
+	var up := level - _from.y
+	var last := _starts.size() - 1
+	var start := up
+	if up > last:
+		start = _starts[last] + up - last
+	elif up > 0.0:
+		var i := mini(floori(up), last - 1)
+		start = lerpf(_starts[i], _starts[i + 1], up - i)
+	return _face.size.y - _foot - start * _cell
+
+
+## The level whose bottom is at `y` before the room, as a number with its part.
+func _level_of(y: float) -> float:
+	var start := (_face.size.y - _foot - y) / _cell
+	var last := _starts.size() - 1
+	if start <= 0.0:
+		return _from.y + start
+	if start >= _starts[last]:
+		return _from.y + last + start - _starts[last]
+	var i := _starts.bsearch(start, false) - 1
+	return _from.y + i + (start - _starts[i]) / (_starts[i + 1] - _starts[i])
 
 
 ## What the section has in the cell `k` along and `up` over the first (TerrierSim.section).
@@ -234,7 +350,7 @@ func _code(k: int, up: int, cells := _cells) -> int:
 
 ## The top left corner, in pixels, of the cell `k` along and `up` over the first.
 func _at(k: float, up: float) -> Vector2:
-	return Vector2(NUMBERS + k * _cell, _face.size.y - _foot - (up + 1.0) * _cell)
+	return Vector2(NUMBERS + k * _cell, _line_of(_from.y + up + 1.0))
 
 
 ## How many cells the room has from its front to its back.
@@ -271,7 +387,7 @@ func _x(along: float, depth: float) -> float:
 ## In pixels, the bottom of the level `level` at that depth: the floor rises to the back, the ceiling and all over it does not.
 func _y(level: float, depth: float) -> float:
 	var under := clampf((_room.high.y + 1 - level) / float(_room.high.y - _room.low.y + 1), 0.0, 1.0)
-	return _face.size.y - _foot - (level - _from.y) * _cell - _lift * under * minf(depth, 1.0)
+	return _line_of(level) - _lift * under * minf(depth, 1.0)
 
 
 ## The level whose bottom is at `y` at that depth, as a number with its part.
@@ -279,7 +395,7 @@ func _level_at(y: float, depth: float) -> float:
 	var ceiling: int = _room.high.y + 1
 	var under := y - _y(ceiling, 0.0)
 	if under <= 0.0:
-		return ceiling - under / _cell
+		return _level_of(y)
 	return ceiling - under / (_y(_room.low.y, depth) - _y(ceiling, 0.0)) * (ceiling - _room.low.y)
 
 
@@ -415,7 +531,7 @@ func _part(at: Vector2) -> String:
 				return "access"
 			continue
 		for block: Vector3i in way.blocks:
-			if _spot(block).grow(1.0).has_point(at):
+			if not _hidden.has(block.y) and _spot(block).grow(1.0).has_point(at):
 				return way.part
 	if at.y > box.position.y and at.y < box.end.y:
 		if absf(at.x - box.position.x) < REACH:
@@ -465,7 +581,7 @@ func _cross_of(index: int) -> Rect2:
 
 ## The cell under `at`, along and up from the world's floor.
 func _cell_at(at: Vector2) -> Vector2i:
-	return Vector2i(floori((at.x - NUMBERS) / _cell) + _first, floori((_face.size.y - _foot - at.y) / _cell) + _from.y)
+	return Vector2i(floori((at.x - NUMBERS) / _cell) + _first, floori(_level_of(at.y)))
 
 
 func _point_at(part: String) -> void:
@@ -556,7 +672,16 @@ func _pull(to: Vector2) -> void:
 		return
 	if _held.begins_with("top:"):
 		var last: Vector3i = _room.landings.back() if _room.access == "spiral" and index < 0 else _room.way[-1] if index < 0 else _room.more[index].way[-1]
-		raised.emit(index, roundi(_level_at(to.y, _depth(last))) - 1)
+		var top := roundi(_level_at(to.y, _depth(last))) - 1
+		if _hidden.has(top):  # over the band at once, or back under it
+			var under := top
+			var over := top
+			while _hidden.has(under):
+				under -= 1
+			while _hidden.has(over):
+				over += 1
+			top = over if over - top <= top - under else under
+		raised.emit(index, top)
 		return
 	if _held == "entry":
 		entry_put.emit(_wall_cell(to + _to_foot))
@@ -569,7 +694,7 @@ func _pull(to: Vector2) -> void:
 			access_put.emit(_wall_cell(to + _to_foot))
 		return
 	if _held == "ceiling":
-		high.y = low.y + roundi((_face.size.y - _foot - to.y) / _cell) + _from.y - low.y - 1
+		high.y = roundi(_level_of(to.y)) - 1
 	else:
 		var from := span.x
 		var last := span.x + span.y - 1
@@ -594,6 +719,8 @@ func _draw_face() -> void:
 		return
 	var square := Vector2(_cell, _cell)
 	for up in _size.y:
+		if _hidden.has(_from.y + up):
+			continue
 		for k in _size.x:
 			var code := _code(k, up)
 			var what := code & 15
@@ -614,6 +741,13 @@ func _draw_face() -> void:
 			elif what > 5:
 				color = CAVE if up + 1 < _size.y and _code(k, up + 1) != 0 else SKY
 			_face.draw_rect(Rect2(at, square), color)
+			if ground:  # dug behind it, over the room or beside it
+				for cells in _between:
+					var there := _code(k, up, cells) & 15
+					if there == 1 or there >= 9:
+						color = color.lerp(CAVE, 0.45)
+						_face.draw_rect(Rect2(at, square), color)
+						break
 			if ground and _cell >= 8.0:
 				_face.draw_rect(Rect2(at + Vector2(0.0, _cell - 1.0), Vector2(_cell, 1.0)), color.darkened(0.12))
 				_face.draw_rect(Rect2(at + Vector2(_cell - 1.0, 0.0), Vector2(1.0, _cell)), color.darkened(0.12))
@@ -625,6 +759,7 @@ func _draw_face() -> void:
 				_draw_flight(Rect2(at, square), what == 10, GROUND[2])
 			if code & 16:
 				_face.draw_rect(Rect2(at, square), ORDER)
+	_draw_bands()
 	_draw_room()
 	_face.draw_rect(Rect2(0.0, 0.0, _face.size.x, _head), NOTHING)
 	_face.draw_rect(Rect2(0.0, _title, NUMBERS - 1.0, _face.size.y), NOTHING)
@@ -633,7 +768,7 @@ func _draw_face() -> void:
 	var every := 1 if _cell >= 16.0 else 2 if _cell >= 9.0 else 5
 	for up in _size.y:
 		var y := _at(0.0, up).y
-		if (_from.y + up) % every == 0 and y > _head - 2.0:
+		if (_from.y + up) % every == 0 and not _hidden.has(_from.y + up) and y > _head - 2.0:
 			_face.draw_string(font, Vector2(0.0, y + _cell / 2.0 + 4.0), str(_from.y + up),
 				HORIZONTAL_ALIGNMENT_RIGHT, NUMBERS - 6.0, 11, NUMBER)
 	var sides := {Vector3i(0, 0, -1): "north", Vector3i(1, 0, 0): "east", Vector3i(0, 0, 1): "south", Vector3i(-1, 0, 0): "west"}
@@ -674,6 +809,43 @@ func _draw_face() -> void:
 		_draw_button("drop", "Close" if going or _room.as_is else "Drop it", false, Color(PALE, 0.6) if going or _room.as_is else TONES.bad)
 		if going:
 			_draw_button("cancel", "Cancel it", false, TONES.bad)
+
+
+## The bands of levels left out: the lowest and how many, from the ground up.
+func _bands() -> Array[Vector2i]:
+	var bands: Array[Vector2i] = []
+	for level in range(_from.y, _from.y + _size.y):
+		if _hidden.has(level):
+			if _hidden.has(level - 1):
+				bands[-1].y += 1
+			else:
+				bands.append(Vector2i(level, 1))
+	return bands
+
+
+## Each band as a tear across the ground, with how many levels it stands for.
+func _draw_bands() -> void:
+	for band in _bands():
+		var low := _line_of(band.x)
+		var high := _line_of(band.x + band.y)
+		var tear := PackedVector2Array()
+		var teeth := maxf(3.0, _cell * 0.16)
+		var x := NUMBERS - 1.0
+		var up := false
+		while x < _face.size.x + teeth:
+			tear.append(Vector2(x, high + (teeth if up else 0.0)))
+			x += teeth * 2.0
+			up = not up
+		var under := PackedVector2Array()
+		for at in tear:
+			under.append(Vector2(at.x, at.y + low - high - teeth))
+		var whole := tear.duplicate()
+		for i in range(under.size() - 1, -1, -1):
+			whole.append(under[i])
+		_face.draw_colored_polygon(whole, NOTHING)
+		_face.draw_polyline(tear, NUMBER, 1.5)
+		_face.draw_polyline(under, NUMBER, 1.5)
+		_note(Vector2(NUMBERS + 8.0, (low + high) / 2.0 + _font * 0.4), "%d levels of ground" % band.y, NUMBER.lightened(0.3))
 
 
 ## What the mouse does where it is.
@@ -740,7 +912,7 @@ func _draw_spiral() -> void:
 	var thick := maxf(2.0, _cell * 0.2)
 	for before in [false, true]:
 		for level in tall:
-			if (level % 2 == 0) != before:
+			if (level % 2 == 0) != before or _hidden.has(_room.foot.y + level):
 				continue
 			var from := Vector2(top.x if before else shaft.end.x, _y(_room.foot.y + level, depth))
 			var to := Vector2(shaft.end.x if before else top.x, _y(_room.foot.y + level + 1, depth))
@@ -769,6 +941,14 @@ func _draw_way(way: Dictionary) -> void:
 	var end := _along(way.rise)
 	var on: bool = way.part == _held or (way.part == _over and _held.is_empty())
 	var blocks: Array = way.blocks.duplicate()
+	if way.kind == "ladder":
+		for band in _bands():  # it goes on through what is left out
+			if blocks[0].y < band.x and blocks[-1].y >= band.x + band.y:
+				var at := _spot(blocks[0])
+				at = Rect2(at.position.x, _line_of(band.x + band.y), at.size.x, _line_of(band.x) - _line_of(band.x + band.y))
+				_face.draw_rect(at, hole)
+				_draw_ladder(at, Color(color, 0.5 * color.a))
+	blocks = blocks.filter(func(block): return not _hidden.has(block.y))
 	blocks.sort_custom(func(a, b): return _depth(a) > _depth(b))
 	var whole := Rect2()
 	if way.kind == "stairs" and not way.inside:  # the air over them first: it hides no step
@@ -907,13 +1087,13 @@ func _draw_room() -> void:
 	var over: int = _room.over
 	var middle := roundf(box.get_center().x)
 	if over > 0 and _room.access != "spiral" and _room.more.is_empty():
-		var top := maxf(box.position.y - over * _cell, _head)
+		var top := maxf(_line_of(_room.high.y + 1 + over), _head)
 		_face.draw_line(Vector2(middle, box.position.y), Vector2(middle, top), NOTE, 2.0)
 		var above := "ground above: %d" % over
 		var aside := 6.0
 		if right and not left:  # clear of the ladder there
 			aside = -6.0 - get_theme_font("font", "Label").get_string_size(above, HORIZONTAL_ALIGNMENT_LEFT, -1, _font + 1).x
-		_note(Vector2(maxf(middle + aside, NUMBERS + 2.0), (box.position.y + top) / 2.0 + 5.0), above, NOTE)
+		_note(Vector2(maxf(middle + aside, NUMBERS + 2.0), (box.position.y + top) / 2.0 + 5.0 if _hidden.is_empty() else box.position.y - _cell * 0.9), above, NOTE)
 	if _open:
 		var long := clampf(_cell * 1.2, 12.0, 26.0)
 		# Its ceiling's, as near the middle as is clear of theirs.
