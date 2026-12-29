@@ -316,16 +316,25 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   on rock the room leaves under them; the room must be longer than it is high less one, and two wide. Left to themselves they go along a side,
   clear of the ways in. Refused when dwarves only get to the room from high up and not at their door (dug, they would be cut off). A flight is a block
   of its own (`Shape::Step`, order `OrderKind::Step`): a ramp a dwarf may also step on and off by the side, and carve from any side. In 3D it has four real steps
-  (`mesher.rs` `add_steps`). A room made taller keeps its stairs and gets a new ladder, or new stairs, up to its new top.
+  (`mesher.rs` `add_steps`).
 - A spiral (`Access::Spiral`, `crates/sim/src/sim/spiral.rs`): 3 by 3 cells round a pillar, a quarter turn a level, a flight in the middle of each side
   and a landing on each corner, on the block of rock left under each. In a room it goes through the ceiling, to the floor there is over it (or else the first
   level over the ceiling: nothing leads out of there yet); it starts in the middle, and a click or a drag in the section puts it elsewhere. A floor of 3 by 3 is a stairwell alone, 2 to 40
   levels (`WELL_HEIGHTS`) from the level shown up: its ends, then as many of its landings as can be, open on what is dug or outdoors beside them. The section draws a sign of it, a zigzag up to where it
   comes out. In 3D it shows whole in its room (`tall.rs`, `mesher::build_lids`); alone it is cut as the rock is.
 - What is left of a ceiling where nobody gets any more is brought down from the floor (`OrderKind::BringDown`).
-- Not yet: changing the access of a room already dug (dwarves build nothing), ladders that tire.
+- A room already dug is changed the same way: a click on its floor with the tool (the hover says "click to change it") lays it out as it
+  stands (`Sim::room_at`, read from the blocks, so any room, however it was dug, `crates/sim/src/sim/dug.rs`), and its section makes it larger or gives it
+  another access. `TerrierSim.check_room` answers `as_is` while nothing changes, and `laid`, the stones to lay (pale boxes; the line counts them, and says
+  how many there are when that is too few).
+- Dwarves build (`crates/sim/src/sim/build.rs`): a block (`OrderKind::Fill`) or a flight (`OrderKind::Build`) where a new access has no rock under it, one stone each.
+  Who takes the order fetches the nearest free stone, loose or stacked, carries it there and lays it; taken off the job he puts it down. With no
+  stone the order waits. The order they are laid in is tried on a copy of the world first, so that nobody is shut in (`Sim::laying_order`).
+- The new access is there before the old one goes: its old ladder is walled up, or taken down when the room now goes round it (`OrderKind::TakeLadder`); its old
+  stairs are dug away from their top, their door walled up when it led nowhere else. An old spiral stays.
+- Not yet: ladders that tire.
 - Known limit: a cavern nobody knew of, opening in a room or its ladder or stairs, may leave the room unfinished; cancel it then.
-- Shots: `--rooms-only` (`shots/rooms.gd`, `99*.png`), `--room-stairs-only` (`shots/room_stairs.gd`, `100*.png`), `--room-spiral-only` (`shots/room_spiral.gd`, `101*.png`), in no other run.
+- Shots: `--rooms-only` (`shots/rooms.gd`, `99*.png`), `--room-stairs-only` (`shots/room_stairs.gd`, `100*.png`), `--room-spiral-only` (`shots/room_spiral.gd`, `101*.png`), `--room-change-only` (`shots/room_change.gd`, `102*.png`), in no other run.
 
 A tall room shows whole from its floor's level (`crates/gd/src/tall.rs`): a roofed, known region 2 to 8 levels high
 (`MOST`), of 4 cells or more, most of it standing on that level; a cavern too. The walls that face the camera rise to the
@@ -2672,7 +2681,7 @@ Not in the sim yet. The two parts have different owners:
   not saved) takes the food away and keeps the gauges full: the recorded games play as before
   needs (`tests/tasks.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 15 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  format 16 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction, 5 to 8 a ladder block by its wall's
   direction (east, west, south, north), 9 a smooth wall, 10 to 13 one with a torch on that side, 14 a smooth floor, 15 to 19 both, 20 to 23 a flight of stairs' direction; what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
@@ -2682,7 +2691,8 @@ Not in the sim yet. The two parts have different owners:
   stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
   as known is rebuilt on load; a world without caverns saves its bitset whole, so nothing in the
   format says whether a world has caverns: saves from before caverns were a setting load as they
-  were, caverns and unknown included). Format 14 added a room's stairs and their order (`{"Step": "PlusX"}`); a format-13 save loads
+  were, caverns and unknown included). Format 16 added the orders that build (`"Fill"`,
+  `{"Build": "PlusX"}`, `"TakeLadder"`) and the stone a dwarf brings; a format-15 save loads as it is. Format 14 added a room's stairs and their order (`{"Step": "PlusX"}`); a format-13 save loads
   as it is. Format 13 added smooth floors and their order (`"SmoothFloor"`); a format-12 save loads
   as it is. Format 12 added smooth walls and their order
   (`"Smooth"`); a format-11 save loads as it is. Format 11 gave a ladder its wall, on its blocks and on its orders

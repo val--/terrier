@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::trap::{changes, do_orders, joined_after, stays_joined, undo_orders, world_after};
 use super::{DigJob, DigStage, DwarfId, Event, Idle, Job, OrderId, RoomTurn, Sim, TickReport};
 use crate::path::{MoveKind, PathSearch, Reach, STEP_TICKS, move_between};
-use crate::world::{Block, Dir, HORIZONTAL, ObjectKind, Pos, World};
+use crate::world::{Block, BlockKind, Dir, HORIZONTAL, ObjectKind, Pos, World};
 
 /// What an order does to its target block. Every kind is dug with the pickaxe from a cell a dwarf
 /// can walk to, hit by hit, each block taking its material's hits; a tree is felled the same way,
@@ -53,6 +53,14 @@ pub enum OrderKind {
     /// Digs a block over open air from the floor under it, however high: what is left of a room's ceiling where nobody
     /// gets to it any more. Never given: a room's dig becomes one (`Sim::bring_down`).
     BringDown,
+    /// Lays a stone in an open cell, or in a ladder's level (its shaft walled up): a dressed block (`Block::smooth`). The dwarf
+    /// fetches the stone first (`build`), then works from a cell beside it as for a dig. A room's only.
+    Fill,
+    /// Lays a stone as a flight of stairs rising towards the direction, on a block, its headroom dug first when there is
+    /// rock over it. As `Fill` in all else.
+    Build(Dir),
+    /// Takes a ladder's top level down: its cell is open then. For a room made larger over its own ladder only.
+    TakeLadder,
     /// Works the sides of a wall smooth (`Shape::Smooth`), a cube beside a cell a dwarf can stand in,
     /// from such a cell on its level, in `SMOOTH_HITS` hits. The block stays: it opens nothing, gives
     /// nothing and traps nobody.
@@ -74,6 +82,9 @@ enum SavedOrderKind {
     Ladder(Dir),
     Step(Dir),
     BringDown,
+    Fill,
+    Build(Dir),
+    TakeLadder,
     Spiral,
     Smooth,
     SmoothFloor,
@@ -89,6 +100,9 @@ impl From<SavedOrderKind> for OrderKind {
             SavedOrderKind::Fell => OrderKind::Fell,
             SavedOrderKind::Ladder(wall) => OrderKind::Ladder(wall),
             SavedOrderKind::BringDown => OrderKind::BringDown,
+            SavedOrderKind::Fill => OrderKind::Fill,
+            SavedOrderKind::Build(d) => OrderKind::Build(d),
+            SavedOrderKind::TakeLadder => OrderKind::TakeLadder,
             SavedOrderKind::Step(d) => OrderKind::Step(d),
             SavedOrderKind::Spiral => OrderKind::Ladder(Dir::PlusX),
             SavedOrderKind::Smooth => OrderKind::Smooth,
@@ -101,8 +115,13 @@ impl OrderKind {
     /// The direction the ramp the order carves rises towards, `None` for digs.
     pub const fn ramp(self) -> Option<Dir> {
         match self {
-            OrderKind::RampUp(d) | OrderKind::RampDown(d) | OrderKind::Step(d) => Some(d),
+            OrderKind::RampUp(d)
+            | OrderKind::RampDown(d)
+            | OrderKind::Step(d)
+            | OrderKind::Build(d) => Some(d),
             OrderKind::BringDown
+            | OrderKind::Fill
+            | OrderKind::TakeLadder
             | OrderKind::Dig
             | OrderKind::DigDown
             | OrderKind::Fell
@@ -112,9 +131,14 @@ impl OrderKind {
         }
     }
 
-    /// A flight of stairs (`OrderKind::Step`).
+    /// A flight of stairs, carved (`OrderKind::Step`) or built (`OrderKind::Build`).
     pub const fn is_step(self) -> bool {
-        matches!(self, OrderKind::Step(_))
+        matches!(self, OrderKind::Step(_) | OrderKind::Build(_))
+    }
+
+    /// It lays a stone, which a dwarf brings.
+    pub const fn builds(self) -> bool {
+        matches!(self, OrderKind::Fill | OrderKind::Build(_))
     }
 
     /// The wall of the ladder level the order carves, `None` for any other order.
@@ -293,6 +317,12 @@ pub enum DigError {
     NotWall,
     /// SmoothFloor: not `is_floor`.
     NotRoomFloor,
+    /// Fill, Build: there is a block already.
+    NotOpen,
+    /// Fill, Build: a tree or a boulder stands in the cell, or a ramp or a ladder under it needs it open.
+    InTheWay,
+    /// TakeLadder: no ladder there.
+    NoLadder,
 }
 
 impl fmt::Display for DigError {
@@ -321,6 +351,9 @@ impl fmt::Display for DigError {
             DigError::NotRoomFloor => {
                 "smoothing takes a floor under a roof, with nothing built on it"
             }
+            DigError::NotOpen => "there is a block there already",
+            DigError::InTheWay => "something is in the way there",
+            DigError::NoLadder => "no ladder there",
         })
     }
 }
@@ -405,7 +438,8 @@ impl Planning {
             let spots = order_spots(world, scratch, target, kind);
             undo_orders(scratch, &mut undo);
             // A ladder's level is carved from on top of it: that spot stays ground.
-            let carved_under = |q: &Pos| kind.is_ladder() && q.down() == target;
+            let carved_under =
+                |q: &Pos| (kind.is_ladder() || world.is_ladder(target)) && q.down() == target;
             let (on_task, free) = (spots.into_iter()).partition(|q| {
                 designated.contains(q) || (designated.contains(&q.down()) && !carved_under(q))
             });
@@ -516,11 +550,16 @@ impl Sim {
 
     /// Those a task takes away or carves, which nobody should stand on: not the floors to smooth, or a
     /// room whose whole floor is ordered would leave no spot to work it from; nor a room's level whose
-    /// turn has not come (`later_turns`), which those over it are dug from.
+    /// turn has not come (`later_turns`), which those over it are dug from, but for a block a dwarf digs already.
     pub(super) fn leaving_blocks(&self) -> impl Iterator<Item = Pos> + '_ {
         let later = self.later_turns();
+        let dug = |t: &Task| {
+            (self.dwarves.iter())
+                .filter_map(|d| d.job.as_ref().and_then(Job::dig))
+                .any(|j| j.order == t.id && matches!(j.stage, DigStage::Digging { .. }))
+        };
         (self.tasks.iter())
-            .filter(move |t| t.kind != OrderKind::SmoothFloor && !later(t))
+            .filter(move |t| t.kind != OrderKind::SmoothFloor && (!later(t) || dug(t)))
             .flat_map(|t| order_blocks(&self.world, t.target, t.kind))
     }
 
@@ -719,8 +758,9 @@ impl Sim {
         for i in 0..self.dwarves.len() {
             let d = &mut self.dwarves[i];
             if (d.job.as_ref().and_then(Job::dig)).is_some_and(|j| gone.contains(&j.order)) {
-                d.job = None;
+                let job = d.job.take();
                 d.idle = Idle::NoTask;
+                self.lay_down(i, job.as_ref().and_then(Job::dig));
                 self.stops.sync(i, &self.dwarves[i]);
             }
         }
@@ -1168,6 +1208,7 @@ impl Sim {
             };
             (task.priority, distance + bent, task.id, i)
         });
+        let waits_for_a_step = self.waits_for_a_step();
         let mut planning = None;
         let mut busy = vec![false; self.dwarves.len()];
         let mut settled = BTreeSet::new();
@@ -1179,7 +1220,11 @@ impl Sim {
                 if busy[i] || settled.contains(&task.id) {
                     continue;
                 }
-                if roofs.waits(&task) || (!stuck && waits_its_turn(&task)) {
+                if roofs.waits(&task)
+                    || (!stuck && waits_its_turn(&task))
+                    || waits_for_a_step(&task)
+                    || (task.kind.builds() && !self.any_stone())
+                {
                     continue;
                 }
                 let order = (task.target, task.kind);
@@ -1192,6 +1237,14 @@ impl Sim {
                 let planning = planning.get_or_insert_with(|| Planning::new(self));
                 match self.plan(i, task.target, task.kind, reaches, planning, stuck) {
                     Ok(path) => {
+                        let stage = if task.kind.builds() {
+                            match self.stone_for(i, task.target, reaches) {
+                                Some((from, path)) => DigStage::Fetching { from, path },
+                                None => continue,
+                            }
+                        } else {
+                            DigStage::Walking { path: path.into() }
+                        };
                         busy[i] = true;
                         settled.insert(task.id);
                         roofs.dug_into(&task);
@@ -1207,7 +1260,8 @@ impl Sim {
                             kind: task.kind,
                             priority: task.priority,
                             distance,
-                            stage: DigStage::Walking { path: path.into() },
+                            stage,
+                            stone: false,
                         }));
                         self.stops.sync(i, &self.dwarves[i]);
                     }
@@ -1360,20 +1414,20 @@ fn beside(world: &World, target: Pos, kind: OrderKind) -> impl Iterator<Item = P
         .iter()
         .flat_map(move |&(dx, dz)| [-1, 0, 1].map(|dy| target.offset(dx, dy, dz)));
     let under = world.is_ladder(target.down()).then_some(target.down());
-    let on = kind.is_ladder().then_some(target.up());
+    let on =
+        (kind.is_ladder() || (kind.builds() && world.is_ladder(target))).then_some(target.up());
     let floor = (kind == OrderKind::BringDown)
         .then(|| floor_under(world, target))
         .flatten();
     ring.chain(under).chain(on).chain(floor)
 }
 
-/// The floor under a block left over open air, two levels down or more.
+/// The floor, or the flight of stairs, under a block left over open air, two levels down or more.
 fn floor_under(world: &World, target: Pos) -> Option<Pos> {
     (1..super::ROOM_HEIGHTS.1)
         .map(|k| target.offset(0, -k, 0))
-        .take_while(|&q| world.is_air(q))
-        .last()
-        .filter(|&q| q.y < target.y - 1 && world.is_floor(q))
+        .find(|&q| !world.is_air(q) || world.is_floor(q))
+        .filter(|&q| q.y < target.y - 1 && (world.is_floor(q) || world.is_step(q)))
 }
 
 /// True when no cell `beside` an order's target is in one of `regions`: no dwarf is anywhere
@@ -1407,6 +1461,9 @@ fn takes_later(
         OrderKind::RampUp(_)
         | OrderKind::RampDown(_)
         | OrderKind::Step(_)
+        | OrderKind::Fill
+        | OrderKind::Build(_)
+        | OrderKind::TakeLadder
         | OrderKind::Smooth
         | OrderKind::SmoothFloor => (order_spots(later, later, p, kind).into_iter())
             .filter(|q| before.contains(q))
@@ -1489,6 +1546,33 @@ pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Resul
             }
             Ok(())
         }
+        OrderKind::Fill | OrderKind::Build(_) => {
+            check_open(world, target, kind)?;
+            if kind == OrderKind::Fill {
+                return Ok(());
+            }
+            if !world.is_full(target.down()) {
+                return Err(DigError::NoSupport);
+            }
+            let head = target.up();
+            if world.is_air(head) {
+                Ok(())
+            } else if world.is_ladder(head) {
+                Err(DigError::OnLadder)
+            } else {
+                check_diggable(world, head)?;
+                check_nothing_on(world, head).map_err(|_| DigError::HeadroomBlocked)
+            }
+        }
+        OrderKind::TakeLadder => {
+            if !world.is_ladder(target) {
+                Err(DigError::NoLadder)
+            } else if world.is_ladder(target.up()) {
+                Err(DigError::SupportsLadder)
+            } else {
+                Ok(())
+            }
+        }
         OrderKind::Smooth => {
             check_diggable(world, target)?;
             if world.is_smooth(target) {
@@ -1512,6 +1596,24 @@ pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Resul
     }
 }
 
+/// The cell of a stone to lay: open, or a ladder's level, with nothing in it but loose items, and nothing under it that needs it open.
+fn check_open(world: &World, target: Pos, kind: OrderKind) -> Result<(), DigError> {
+    if !world.in_bounds(target) {
+        return Err(DigError::OutOfBounds);
+    }
+    if kind == OrderKind::Fill && world.is_ladder(target) {
+        return Ok(());
+    }
+    if !world.is_air(target) {
+        return Err(DigError::NotOpen);
+    }
+    let under = target.down();
+    if world.object_at(target).is_some() || world.ramp(under).is_some() || world.is_ladder(under) {
+        return Err(DigError::InTheWay);
+    }
+    Ok(())
+}
+
 /// Whether the block at `p` is a wall a dwarf can smooth, or did: a cube beside a cell of its level
 /// he can stand in.
 pub fn is_wall(world: &World, p: Pos) -> bool {
@@ -1523,7 +1625,7 @@ pub fn is_wall(world: &World, p: Pos) -> bool {
 pub fn is_floor(world: &World, p: Pos) -> bool {
     let on = p.up();
     world.is_full(p)
-        && world.get(p) != crate::BlockKind::Grass
+        && world.get(p) != BlockKind::Grass
         && world.is_air(on)
         && world.is_standable(on)
         && world.is_roofed(on)
@@ -1742,6 +1844,8 @@ pub(super) fn order_blocks(world: &World, target: Pos, kind: OrderKind) -> Vec<P
 /// otherwise (a felled tree's cell is air already: the order changes no block).
 pub(super) fn block_after(world: &World, p: Pos, target: Pos, kind: OrderKind) -> Block {
     match (kind, kind.ramp()) {
+        (OrderKind::Fill, _) => Block::smooth(BlockKind::Rock, None),
+        (OrderKind::Build(rise), _) if p == target => Block::step(BlockKind::Rock, rise),
         (OrderKind::Step(rise), _) if p == target => Block::step(world.get(p).cut_into(), rise),
         (_, Some(rise)) if p == target => Block::ramp(world.get(p).cut_into(), rise),
         (OrderKind::Ladder(wall), _) if p == target => Block::ladder(world.get(p).cut_into(), wall),
@@ -1761,6 +1865,13 @@ pub(super) fn block_after(world: &World, p: Pos, target: Pos, kind: OrderKind) -
 pub fn order_spots(world: &World, after: &World, target: Pos, kind: OrderKind) -> Vec<Pos> {
     let (side, onto) = match kind {
         OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return dig_spots(world, target),
+        OrderKind::Fill | OrderKind::Build(_) | OrderKind::TakeLadder => {
+            let mut spots = dig_spots(world, target);
+            // A ladder's level is walled up from the one over it too.
+            spots.extend(world.is_ladder(target).then_some(target.up()));
+            spots.retain(|&q| world.is_standable(q) && after.is_standable(q));
+            return spots;
+        }
         OrderKind::BringDown => {
             let mut spots = dig_spots(world, target);
             spots.extend(floor_under(world, target).filter(|&q| world.is_standable(q)));

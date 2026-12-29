@@ -145,6 +145,7 @@ const RAIL_UP := 0.03
 const RAIL_IN := 0.07
 const RAIL_LENGTH := 1.02
 ## Queued orders in 3D: their markers (the orange of their see-through silhouette, xray.gd).
+const STONE_TINT := Color(0.82, 0.86, 0.92)
 const ORDER_COLOR := XRay.ORDER
 ## A block to dig or smooth: a light fill and strong edges (drag_box.gdshader), so what it covers stays in
 ## sight (filled at ORDER_COLOR's alpha, a hall to smooth was one orange slab).
@@ -393,6 +394,11 @@ var _room_height := 2
 var _room_access := ""
 var _room_at := ANYWHERE
 var _room_check := {}
+## The room already dug under the pointer (_dug_room_at).
+var _dug_room := {}
+## The stones to lay, before and once ordered.
+var _stone_material: ShaderMaterial
+var _marker_stone: BoxMesh
 ## Its preview in 3D: a box as high as the room and one per ladder block, seen through the ground, in the
 ## orders' orange, red when refused (_show_room), and what it was built for.
 var _room_preview: Node3D
@@ -518,6 +524,12 @@ func _ready() -> void:
 	hollow.code = over_all.code.replace("cull_back", "cull_disabled")
 	for tint: Color in [LADDER_TINT, REFUSED_COLOR]:
 		_room_materials.append(_edged(hollow, Color(tint, 0.035), Color(tint, 0.95), _drag_box.size))
+	_stone_material = _edged(over_all, Color(STONE_TINT, 0.2), Color(STONE_TINT, 0.9), _drag_box.size)
+	_marker_stone = BoxMesh.new()
+	_marker_stone.size = Vector3.ONE * 0.94
+	var stone := _edged(preload("res://drag_box.gdshader"), Color(STONE_TINT, 0.28), ORDER_EDGE, _marker_stone.size)
+	stone.set_shader_parameter("width", ORDER_EDGE_WIDTH)
+	_marker_stone.material = stone
 	_room_preview = Node3D.new()
 	add_child(_room_preview)
 	_blocked_tile = PlaneMesh.new()
@@ -1727,6 +1739,7 @@ func start_drag(screen_pos: Vector2) -> void:
 	if hover.hit:
 		_drag.at = screen_pos
 		if _tools[sim.tool()].drag == "room":  # its floor is the level shown's, on a wall or on a floor
+			_drag.top = _drag.block.y + 1.0  # but the pointer goes on along what it is on
 			_drag.block.y = sim.view_level()
 
 
@@ -1771,8 +1784,9 @@ func end_drag(screen_pos: Vector2) -> void:
 	_drag = {}
 	var kind: String = _tools[sim.tool()].drag
 	if kind == "room":
-		if to == from:
-			_say("Drag over the room's floor, from corner to corner", false)
+		if to.x == from.x and to.z == from.z:
+			if not _open_dug_room(_dug_room_at(from)):
+				_say("Drag over the room's floor, from corner to corner, or click a room already dug", false)
 		else:
 			_room = {"from": from, "to": to}
 			_room_at = ANYWHERE
@@ -1829,9 +1843,42 @@ func ladder_click(screen_pos: Vector2) -> void:
 	_update_hover(screen_pos)
 
 
+## The room already dug under the pointer (TerrierSim.room_at; empty: none), `block` being the hovered one on the level shown, asked
+## again when it or the ground changes.
+func _dug_room_at(block: Vector3i) -> Dictionary:
+	if not hover.hit:
+		return {}
+	var key := [block, hover.block, sim.terrain_version()]
+	if _dug_room.get("key", []) != key:
+		var room: Dictionary = sim.room_at(block)
+		if room.is_empty() and hover.block.y + 1 != block.y:  # its floor seen from higher up
+			room = sim.room_at(hover.block + Vector3i.UP)
+		_dug_room = {"key": key, "room": room}
+	return _dug_room.room
+
+
+## Lays the dug room `dug` out as it is, to be changed in its section; false when there is none.
+func _open_dug_room(dug: Dictionary) -> bool:
+	if dug.is_empty():
+		return false
+	_room = {"from": dug.low, "to": Vector3i(dug.high.x, dug.low.y, dug.high.z)}
+	_room_at = ANYWHERE
+	_room_access = dug.access
+	_set_room_height(dug.high.y - dug.low.y + 1)
+	return true
+
+
 ## The click on a room laid out: orders it (TerrierSim.order_room), or says why not; it stays laid out then,
-## to be made lower, say.
+## to be made lower, say. While it is a dug one not changed yet, a click on another dug one takes that.
 func room_click() -> void:
+	var there := _check_room()
+	if there.as_is:
+		var other := _dug_room_at(Vector3i(hover.block.x, sim.view_level(), hover.block.z)) if hover.hit else {}
+		if not other.is_empty() and other.low != there.low:
+			_open_dug_room(other)
+		else:
+			_say("%s   %s" % [there.text, _room_hint(there)], true)
+		return
 	var done: Dictionary = sim.order_room(_room.from, _room.to, _room_tall(), _room_access, _room_at)
 	if done.ok:
 		_room = {}
@@ -1874,7 +1921,11 @@ func _room_hint(room: Dictionary) -> String:
 	var spiral := _room_access == "spiral"
 	if _room.is_empty():
 		return "3 × 3: a stairwell alone" if spiral and not room.well else "PgUp / PgDn: height"
+	if room.as_is:
+		return "pull its edges in the section, or choose another access"
 	var order := "   click: order it, Esc: drop it"
+	if not room.laid.is_empty():  # a long line already
+		return order.strip_edges()
 	if room.well:
 		return "PgUp / PgDn: how far up" + order
 	if spiral and room.ok:
@@ -1914,7 +1965,8 @@ func _show_room(room: Dictionary) -> void:
 	section.show_room(room, floorf(get_viewport().get_visible_rect().size.x * MiniMap.WIDTH),
 		not _room.is_empty(), _room_access, [sim.terrain_version(), _orders_stamp])
 	minimap.section_line = section.line
-	var key := [] if room.is_empty() or view_2d else [room.low, room.high, room.ok, room.access, room.foot]
+	var key := [] if room.is_empty() or view_2d else [room.low, room.high, room.ok or room.as_is, room.access,
+		room.foot, room.laid]
 	if key == _room_key:
 		return
 	_room_key = key
@@ -1922,7 +1974,7 @@ func _show_room(room: Dictionary) -> void:
 		child.queue_free()
 	if key.is_empty():
 		return
-	var material := _room_materials[0 if room.ok else 1]
+	var material := _room_materials[0 if room.ok or room.as_is else 1]
 	var low := Vector3(room.low)
 	var high := Vector3(room.high) + Vector3.ONE
 	_room_box(low, high, material)
@@ -1946,6 +1998,9 @@ func _show_room(room: Dictionary) -> void:
 			var one := middle + rise * (step / 4.0 - 0.5) - across
 			var other := middle + rise * ((step + 1) / 4.0 - 0.5) + across + Vector3.UP * (step + 0.5) / 4.0
 			_room_box(one.min(other), one.max(other), _ladder_materials[0])
+	for block: Vector3i in room.laid:  # a stone each
+		if not block in room.way:
+			_room_box(Vector3(block) + Vector3.ONE * 0.04, Vector3(block) + Vector3.ONE * 0.96, _stone_material)
 	for landing: Vector3i in room.landings:
 		var at := Vector3(landing)
 		_room_box(at, at + Vector3(1.0, 0.06, 1.0), _ladder_materials[0])
@@ -1997,7 +2052,7 @@ func pick_at(screen_pos: Vector2) -> Dictionary:
 		var along := camera.project_ray_normal(screen_pos)
 		if _drag.is_empty():
 			return world.pick_level(from, along)
-		return world.pick_level_at(from, along, minf(_drag.block.y + 1.0, world.cut_height()))
+		return world.pick_level_at(from, along, minf(_drag.get("top", _drag.block.y + 1.0), world.cut_height()))
 	return slice.pick(slice.get_global_transform_with_canvas().affine_inverse() * screen_pos)
 
 
@@ -2059,11 +2114,11 @@ func _update_hover(screen_pos: Vector2) -> void:
 	var room := _check_room()
 	_show_room(room)
 	if not room.is_empty():
-		_say("%s   %s" % [room.text, _room_hint(room)], room.ok)
+		_say("%s   %s" % [room.text, _room_hint(room)], room.ok or room.as_is)
 		dragging = true
 		low = room.low
 		high = room.high
-		look = "orders" if room.ok else "nothing"
+		look = "orders" if room.ok or room.as_is else "nothing"
 	if slice.visible:
 		slice.set_ladder(not _ladder.is_empty(), _ladder.get("cell", Vector3i.ZERO), ladder)
 		# The ladder under the cursor, all of it (TerrierSim.ladder_hover).
@@ -2275,6 +2330,10 @@ func _hover_text() -> String:
 			text = "Can't %s: %s (%s, block %d, %d, %d)" % [tool.verb, refused, what, b.x, b.y, b.z]
 		else:
 			text = "%s: %s (block %d, %d, %d)" % [tool.name, what, b.x, b.y, b.z]
+			if tool.drag == "room" and not _room_shown():
+				var dug := _dug_room_at(Vector3i(b.x, sim.view_level(), b.z))
+				if not dug.is_empty():
+					text = "Room, %s: click to change it" % dug.text
 	return text
 
 
@@ -2291,7 +2350,7 @@ func _refresh_markers() -> void:
 	var kept := {}
 	for mark in marks:
 		var cleared := 2 if mark.carve and marked.has(mark.block + Vector3i.UP) else 1
-		var key := "%s %s %s %d %s" % [mark.block, mark.rise, mark.carve, cleared, mark.ladder]
+		var key := "%s %s %s %d %s %s" % [mark.block, mark.rise, mark.carve, cleared, mark.ladder, mark.lay]
 		kept[key] = _markers[key] if _markers.has(key) else _new_marker(mark, cleared)
 	for key in _markers:
 		if not kept.has(key):
@@ -2322,7 +2381,7 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 		marker.set_meta("cleared", cleared)
 		_fit_wedge_box(marker)
 	else:
-		marker.mesh = _marker_mesh if rise == Vector3i.ZERO else _marker_wedge
+		marker.mesh = _marker_stone if mark.lay else _marker_mesh if rise == Vector3i.ZERO else _marker_wedge
 		if _tree_props.has(mark.block):  # a fell order: the tree's cell
 			marker.mesh = _fell_marker
 		marker.rotation.y = atan2(rise.z, -rise.x)

@@ -58,7 +58,7 @@ static func how(tool: Dictionary) -> String:
 		"stockpile": return "drag an area (from a stockpile: take it out)"
 		"cancel": return "click or drag over orders"
 		"ladder": return "click, PgDn / PgUp, click"
-		"room": return "drag its floor, shape it in its section, click"
+		"room": return "drag its floor or click a dug one, shape it in its section, click"
 	return "click (R turns the ramp)" if not tool.ramp.is_empty() else "click"
 
 

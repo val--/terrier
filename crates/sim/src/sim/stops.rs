@@ -101,7 +101,7 @@ impl Dwarf {
         let path = match (&self.job, &self.doing) {
             (
                 Some(Job::Dig(DigJob {
-                    stage: DigStage::Walking { path },
+                    stage: DigStage::Walking { path } | DigStage::Fetching { path, .. },
                     ..
                 })),
                 _,

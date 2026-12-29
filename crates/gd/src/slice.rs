@@ -410,7 +410,9 @@ pub fn off_level_text(offset: i32, kind: OrderKind) -> String {
         OrderKind::RampUp(_) => "ramp up",
         OrderKind::RampDown(_) => "ramp down",
         OrderKind::Ladder(_) => "ladder",
-        OrderKind::Step(_) => "stairs",
+        OrderKind::Step(_) | OrderKind::Build(_) => "stairs",
+        OrderKind::Fill => "stone to lay",
+        OrderKind::TakeLadder => "ladder to take down",
         OrderKind::Fell => "felling",
         OrderKind::Smooth => "smoothing",
         OrderKind::SmoothFloor => "floor smoothing",
@@ -483,10 +485,12 @@ pub fn blink(cell: Cell, k: f32) -> Glyph {
 
 /// Whether the map shows the order on `p` (a block an order changes, or a tree's cell for
 /// felling) on `level`: the block a cell shows (`seen_block`), or a tree standing where a viewer
-/// on `level` sees it (`visible_depth`), its sign on the order's orange.
+/// on `level` sees it (`visible_depth`), its sign on the order's orange, or a stone to be laid in the open there.
 pub fn shown_order(world: &World, level: i32, p: Pos) -> bool {
     seen_block(world, level, p.x, p.z) == Some(p)
-        || (world.object_at(p).is_some() && visible_depth(world, level, p).is_some())
+        || (world.is_air(p)
+            && (p.y == level || world.object_at(p).is_some())
+            && visible_depth(world, level, p).is_some())
 }
 
 /// The columns (x, z) of `level` whose target a dwarf has taken and is on his way to; they blink
@@ -2550,8 +2554,12 @@ mod tests {
         );
         assert!(!shown_order(&w, 4, Pos::new(3, 1, 3)), "the roof hides it");
         assert!(
-            !shown_order(&w, 1, Pos::new(2, 1, 2)),
-            "no tree: an open cell"
+            !shown_order(&w, 2, Pos::new(2, 1, 2)),
+            "no tree: an open cell, seen from above"
+        );
+        assert!(
+            shown_order(&w, 1, Pos::new(2, 1, 2)),
+            "a stone to be laid there"
         );
     }
 

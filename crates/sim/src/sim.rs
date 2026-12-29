@@ -4,6 +4,8 @@
 //! `items`, carrying items to the stockpile in `haul`, hunger and sleep in `needs`, how fast a
 //! step goes in `pace`, saves in `save`.
 
+mod build;
+mod dug;
 mod free_time;
 mod haul;
 mod items;
@@ -22,9 +24,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::known::Known;
 use crate::path::{MoveKind, Pace, PathSearch, Reach, feet_position, move_between, moves};
-use crate::world::{Block, ChunkPos, Dir, Pos, World};
+use crate::world::{Block, BlockKind, ChunkPos, Dir, Pos, World};
 use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
 
+pub use dug::DugRoom;
 pub use free_time::{
     CHAT_TICKS, ChatPose, GROUP_RADIUS, LONGEST_WALK, LOOKOUT_STEPS, LOOKOUT_TICKS, PAUSE_TICKS,
     Pastime, REST_TICKS, WANDER_STEPS,
@@ -65,6 +68,8 @@ pub const LOGS_PER_TREE: u32 = 3;
 /// Hits to smooth a wall or a floor (`OrderKind::is_smoothing`), whatever it is made of: a little longer than to dig
 /// it out of rock, as care takes time.
 pub const SMOOTH_HITS: u32 = 6;
+/// Hits to lay a stone (`OrderKind::builds`) or take a ladder's level down.
+pub const BUILD_HITS: u32 = 4;
 /// Dwarves in a new game.
 pub const START_DWARVES: usize = 3;
 
@@ -124,6 +129,11 @@ enum DigStage {
     Walking {
         path: VecDeque<Pos>,
     },
+    /// To the stone he is to lay (`OrderKind::builds`), lying loose or stacked in `from`: it is his from the start.
+    Fetching {
+        from: Pos,
+        path: VecDeque<Pos>,
+    },
     /// `waiting`: the last hit is held because a dwarf stands on the block (see `update_dwarf`).
     Digging {
         hits: u32,
@@ -142,6 +152,9 @@ struct DigJob {
     priority: Priority,
     distance: u32,
     stage: DigStage,
+    /// He has the stone to lay with him. Not written when he has none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stone: bool,
 }
 
 impl DigJob {
@@ -217,6 +230,10 @@ pub enum Why {
         smoothing: bool,
         /// It is a floor (`OrderKind::SmoothFloor`).
         floor: bool,
+        /// The task is to lay a stone (`OrderKind::builds`).
+        building: bool,
+        /// He goes to fetch the stone.
+        fetching: bool,
     },
     /// The block's last hit is held: a dwarf stands on it.
     Waiting { order: OrderId },
@@ -306,6 +323,8 @@ impl Dwarf {
                 felling: job.kind == OrderKind::Fell,
                 smoothing: job.kind.is_smoothing(),
                 floor: job.kind == OrderKind::SmoothFloor,
+                building: job.kind.builds(),
+                fetching: matches!(stage, DigStage::Fetching { .. }),
             },
         }
     }
@@ -355,6 +374,10 @@ impl Dwarf {
 
     /// The item he carries, if any.
     pub fn carrying(&self) -> Option<ItemKind> {
+        let to_lay = |j: &DigJob| j.stone && !matches!(j.stage, DigStage::Digging { .. });
+        if (self.job.as_ref().and_then(Job::dig)).is_some_and(to_lay) {
+            return Some(ItemKind::Stone);
+        }
         self.haul_job().filter(|h| h.carrying).map(|h| h.kind)
     }
 
@@ -362,7 +385,7 @@ impl Dwarf {
     pub fn next_cell(&self) -> Option<Pos> {
         let path = match (&self.job, &self.doing) {
             (Some(Job::Dig(job)), _) => match &job.stage {
-                DigStage::Walking { path } => Some(path),
+                DigStage::Walking { path } | DigStage::Fetching { path, .. } => Some(path),
                 DigStage::Digging { .. } => None,
             },
             (Some(Job::Haul(job)), _) => Some(job.path()),
@@ -729,10 +752,15 @@ impl Sim {
                 felling,
                 smoothing,
                 floor,
+                building,
+                fetching,
                 ..
             } => format!(
                 "{} (priority {}, the nearest: {distance} blocks)",
                 match (felling, smoothing, digging) {
+                    _ if fetching => "fetching a stone to build with",
+                    (_, _, true) if building => "building",
+                    (_, _, false) if building => "going to build",
                     (true, _, true) => "felling a tree",
                     (true, _, false) => "going to fell a tree",
                     (_, true, true) if floor => "smoothing the floor",
@@ -956,6 +984,7 @@ impl Sim {
             Some(Job::Dig(job)) => {
                 self.dwarves[i].job = match job.stage {
                     DigStage::Walking { .. } => self.walk_to_work(i, job, report),
+                    DigStage::Fetching { .. } => self.fetch_stone(i, job, report),
                     DigStage::Digging { .. } => self.dig(i, job, report),
                 }
                 .map(Job::Dig);
@@ -1019,7 +1048,12 @@ impl Sim {
         match move_between(&self.world, self.dwarves[i].pos, next) {
             Some(kind) => {
                 path.pop_front();
-                self.start_step(i, next, kind, Errand::Order);
+                let errand = if job.stone {
+                    Errand::Carry
+                } else {
+                    Errand::Order
+                };
+                self.start_step(i, next, kind, errand);
             }
             // The way changed under his feet: plan again from here, and go on at once (he does not
             // stop on a cell he may share).
@@ -1074,7 +1108,7 @@ impl Sim {
                     if self.tried_again(job.order, DigError::WouldTrap) {
                         self.release(i, &job, report);
                     } else {
-                        self.fail_task(job.order, DigError::WouldTrap, report);
+                        self.fail_job(i, &job, DigError::WouldTrap, report);
                     }
                     return None;
                 }
@@ -1134,7 +1168,7 @@ impl Sim {
             return false;
         }
         if let Err(reason) = check_blocks(&self.world, job.target, job.kind) {
-            self.fail_task(job.order, reason, report);
+            self.fail_job(i, job, reason, report);
             return false;
         }
         true
@@ -1160,13 +1194,15 @@ impl Sim {
             Err(DigError::NoSupport) if hidden_below => DigError::CavernBelow,
             Err(reason) => reason,
         };
-        self.fail_task(job.order, reason, report);
+        self.fail_job(i, job, reason, report);
         None
     }
 
     /// Dwarf `i` gives `job` up: his task stays in the list, for whoever can do it.
     fn release(&mut self, i: usize, job: &DigJob, report: &mut TickReport) {
         self.keep_progress(job);
+        report.items_changed |= job.stone;
+        self.lay_down(i, Some(job));
         report.events.push(Event::TaskReleased {
             order: job.order,
             dwarf: self.dwarves[i].id,
@@ -1218,12 +1254,18 @@ impl Sim {
             .chain(report.revealed[revealed..].iter().copied())
             .collect();
         self.update_reaches(&changed);
+        let feet = self.dwarves[cause.0.0 as usize].pos;
+        if from.kind() == BlockKind::Air || from.is_ladder() {
+            // Laid, or a ladder taken down or walled up: its stone came off when it was carved.
+            report.items_changed |= self.clear_cell(pos, feet);
+            self.unhang_torches(pos, report);
+            return;
+        }
         if to.is_full() {
             return; // the block stays: nothing falls, no stone comes off it
         }
         report.items_changed |= self.items_after_change(pos);
         if let Some(kind) = ItemKind::from_dug(from.kind()) {
-            let feet = self.dwarves[cause.0.0 as usize].pos;
             self.items.drop_at(&self.world, feet, kind);
             report.items_changed = true;
         }
@@ -1287,6 +1329,8 @@ fn hits_needed(world: &World, block: Pos, kind: OrderKind) -> Option<u32> {
     match kind {
         OrderKind::Fell => Some(FELL_HITS),
         OrderKind::Smooth | OrderKind::SmoothFloor => Some(SMOOTH_HITS),
+        OrderKind::Fill | OrderKind::TakeLadder => Some(BUILD_HITS),
+        OrderKind::Build(_) if world.is_air(block) => Some(BUILD_HITS),
         _ => world.get(block).dig_hits(),
     }
 }

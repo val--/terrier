@@ -82,7 +82,7 @@ func run() -> bool:
 		return false
 	var again: Dictionary = main.sim.check_room(room.low, Vector3i(room.high.x, room.low.y, room.high.z), TALL, "", main.ANYWHERE)
 	print("room again: %s" % again.text)
-	if not again.text.ends_with("it is all open already"):
+	if not again.as_is:
 		return kit.fail("rooms shots: not all dug: %s" % again.text)
 	return true
 

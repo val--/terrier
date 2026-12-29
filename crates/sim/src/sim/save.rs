@@ -45,14 +45,16 @@ use crate::world::{Block, Pos, World};
 /// `kind + 4 * 15` on for a block whose sides are smooth too; an order kind, `SmoothFloor`), the same way.
 /// 14: a room's stairs (codes `kind + 4 * (20 + rise)`; an order kind, `Step`), the same way.
 /// 15: what is left of a room's ceiling dug from its floor (an order kind, `BringDown`), the same way.
-pub const SAVE_FORMAT: u32 = 15;
-/// The older formats `load_json` still reads: every format 14 save is a format 15 save with no such order; every format 13 save is a format 14 save with no stairs; every format 12 save is a format 13 save with no smooth floor;
+/// 16: stones laid and ladders taken down (order kinds `Fill`, `Build` and `TakeLadder`; a dig job's stage, `Fetching`, and its
+/// `stone`, left out when he carries none), the same way.
+pub const SAVE_FORMAT: u32 = 16;
+/// The older formats `load_json` still reads: every format 15 save is a format 16 save with no such order; every format 14 save is a format 15 save with no such order; every format 13 save is a format 14 save with no stairs; every format 12 save is a format 13 save with no smooth floor;
 /// every format 11 save is a format 12 save with no smooth
 /// wall; every format 10 save is a format 11 save whose
 /// ladders get their wall on load; every format 9 save, also with no ladder block; every format 8
 /// save, also with full gauges, no meal or sleep and no ration; every format 7 save, also with no
 /// tree ordered and no log.
-pub const READS_FORMATS: [u32; 8] = [7, 8, 9, 10, 11, 12, 13, 14];
+pub const READS_FORMATS: [u32; 9] = [7, 8, 9, 10, 11, 12, 13, 14, 15];
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {
@@ -214,7 +216,19 @@ fn check_tasks(sim: &Sim) -> Result<(), &'static str> {
                  outside 1 to 7",
             );
         }
+        let fetches = matches!(job.stage, DigStage::Fetching { .. });
+        if job.stone != (job.kind.builds() && !fetches) || (fetches && !job.kind.builds()) {
+            return Err("a stone to lay with no order for it, or an order with no stone");
+        }
         match &job.stage {
+            DigStage::Fetching { from, path } => {
+                if !path.iter().chain([from]).all(|&p| sim.world.in_bounds(p)) {
+                    return Err("a stone to fetch in or through a cell outside the world");
+                }
+                if sim.stones_at(*from) < sim.fetching(*from, super::ItemKind::Stone) {
+                    return Err("dwarves on their way to more stones than lie there");
+                }
+            }
             DigStage::Walking { path } if !path.iter().all(|&p| sim.world.in_bounds(p)) => {
                 return Err("a walk to work through a cell outside the world");
             }

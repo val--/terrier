@@ -36,6 +36,7 @@ const CAVE := Color("26242a")
 const NOTHING := Color("14181f")
 ## Grass, dirt, rock.
 const GROUND: Array[Color] = [Color("5c963e"), Color("7a5638"), Color("62656e")]
+const STONE := Color("9aa0aa")
 const LADDER := Color("cda55f")
 const ORDER := Color(1.0, 0.55, 0.15, 0.55)
 const ROOM := Color(1.0, 0.62, 0.2)
@@ -97,7 +98,7 @@ func show_room(room: Dictionary, width: float, open: bool, asked: String, stamp:
 		_held = ""
 		return
 	size = Vector2(width, floorf(width * ASPECT))
-	var key := [room.low, room.high, room.ok, room.access, room.foot, size, open, asked, _turns, _held, stamp]
+	var key := [room.low, room.high, room.ok, room.as_is, room.access, room.foot, room.laid, size, open, asked, _turns, _held, stamp]
 	if key == _key:
 		return
 	_key = key
@@ -446,16 +447,28 @@ func _draw_access() -> void:
 			_face.draw_rect(Rect2(_at(_along(block) - _first, block.y - _from.y), square), Color(PALE, 0.22))
 
 
+## The stones to lay in the cells cut.
+func _draw_stones() -> void:
+	var aside := _right.abs()
+	for block: Vector3i in _room.laid:
+		if block in _room.way or (block - _from) * (Vector3i.ONE - aside) * Vector3i(1, 0, 1) != Vector3i.ZERO:
+			continue
+		var at := Rect2(_at(_along(block) - _first, block.y - _from.y), Vector2(_cell, _cell))
+		_face.draw_rect(at, STONE)
+		_face.draw_rect(at.grow(-1.0), PALE, false, 1.0)
+
+
 ## The room, its access, a dwarf on its floor, its two measures and what to pull it by.
 func _draw_room() -> void:
 	var tall: int = _room.high.y - _room.low.y + 1
 	var box := _box()
-	var color: Color = ROOM if _room.ok else REFUSED
+	var color: Color = ROOM if _room.ok or _room.as_is else REFUSED
 	_face.draw_rect(box, Color(color, 0.3))
 	for up in range(1, tall):
 		var y := box.end.y - up * _cell
 		_face.draw_line(Vector2(box.position.x, y), Vector2(box.end.x, y), Color(color, 0.45), 1.0)
 	_draw_access()
+	_draw_stones()
 	_draw_dwarf(box)
 	_face.draw_rect(box, color, false, 2.0)
 	_note(Vector2(box.end.x + _cell + 5.0, box.get_center().y + 5.0), ("%d levels" if _room.well else "%d high") % tall, color.lightened(0.35))

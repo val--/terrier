@@ -187,7 +187,9 @@ fn priority_comes_before_proximity() {
             digging: false,
             felling: false,
             smoothing: false,
-            floor: false
+            floor: false,
+            building: false,
+            fetching: false
         }
     );
     assert_eq!(
@@ -519,13 +521,13 @@ fn scripted_game(
 
 /// The body of a save as this build writes it, after its format number.
 fn body_of(save: &str) -> &str {
-    save.strip_prefix(r#"{"format":15,"#)
-        .expect("a format 15 save")
+    save.strip_prefix(r#"{"format":16,"#)
+        .expect("a format 16 save")
 }
 
 /// A save with no ladder (and no stair record, written by the first format 10 saves) as format 9
 /// wrote it: the same text but for the format number (format 10 only added a block shape, an
-/// order kind and two move kinds, format 11 a ladder's wall in them, format 12 smooth walls, format 13 smooth floors, format 14 stairs, format 15 a ceiling brought down, which such a game never
+/// order kind and two move kinds, format 11 a ladder's wall in them, format 12 smooth walls, format 13 smooth floors, format 14 stairs, format 15 a ceiling brought down, format 16 stones laid, which such a game never
 /// writes).
 fn as_format_9(save: &str) -> String {
     for new in [

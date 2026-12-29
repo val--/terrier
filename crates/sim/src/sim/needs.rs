@@ -420,6 +420,8 @@ impl Sim {
         match self.dwarves[i].job.take() {
             Some(Job::Dig(dig)) => {
                 self.keep_progress(&dig);
+                report.items_changed |= dig.stone;
+                self.lay_down(i, Some(&dig));
                 report.events.push(Event::TaskLeft {
                     order: dig.order,
                     dwarf,

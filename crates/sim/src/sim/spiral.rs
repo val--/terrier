@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use super::dug::Scratch;
 use super::rooms::{Access, Found, RoomAccess, RoomError, RoomPlan, entered_high, in_box};
 use super::tasks::manhattan;
 use super::trap::{do_orders, stays_joined, undo_orders};
@@ -15,6 +16,8 @@ use crate::world::{Dir, Pos, World};
 pub const WELL_HEIGHTS: (i32, i32) = (2, 40);
 /// How many levels over a room its spiral looks for a floor to come out on; none: on the first over its ceiling.
 const FINDS: i32 = 3;
+/// The levels over its room's top one where a spiral may come out.
+pub(super) const CLIMBS: [i32; FINDS as usize] = [2, 3, 4];
 
 /// The corners round the pillar, and the way from each to the next.
 const CORNERS: [(i32, i32); 4] = [(-1, -1), (1, -1), (1, 1), (-1, 1)];
@@ -26,18 +29,18 @@ pub fn is_well(low: Pos, high: Pos) -> bool {
 }
 
 /// One way to wind round a pillar.
-struct Winding {
+pub(super) struct Winding {
     /// From the lowest, one a level, with the way each rises.
-    flights: Vec<(Pos, Dir)>,
+    pub(super) flights: Vec<(Pos, Dir)>,
     /// The cells before each flight and after the last, one a level.
-    landings: Vec<Pos>,
+    pub(super) landings: Vec<Pos>,
     /// The rock left: the pillar, and the block under each flight and landing, open under it.
     mass: BTreeSet<Pos>,
 }
 
 /// Round `foot` (the pillar's cell on the lowest level) up to level `top`, from the corner `start`, to the
 /// right or to the left.
-fn wind(foot: Pos, top: i32, start: usize, left: bool) -> Winding {
+pub(super) fn wind(foot: Pos, top: i32, start: usize, left: bool) -> Winding {
     let count = (top - foot.y) as usize;
     let corner = |j: usize| {
         let k = if left {
@@ -130,7 +133,11 @@ fn parts(low: Pos, high: Pos, w: &Winding) -> bool {
 
 /// Whether a spiral carved leaves in one piece the ground dwarves walk on: where it comes out it opens the floor.
 /// `scratch`: a copy of the world.
-fn leaves_joined(scratch: &mut World, carved: &[(Pos, OrderKind)], reaches: &[Reach]) -> bool {
+pub(super) fn leaves_joined(
+    scratch: &mut World,
+    carved: &[(Pos, OrderKind)],
+    reaches: &[Reach],
+) -> bool {
     let mut undo = Vec::new();
     do_orders(scratch, carved, &mut undo);
     let changed: Vec<Pos> = undo.iter().map(|&(p, _)| p).collect();
@@ -140,47 +147,44 @@ fn leaves_joined(scratch: &mut World, carved: &[(Pos, OrderKind)], reaches: &[Re
 }
 
 impl Sim {
-    /// Whether this winding can be carved: its rock there, its flights and landings to dig or, for landings, open already.
-    fn winds(&self, w: &Winding, going: &BTreeSet<Pos>) -> bool {
+    /// The orders of this winding from the foot up, its rock left or laid (`laid`), its landings dug or open already; `None`
+    /// when it cannot be.
+    fn winds(
+        &self,
+        w: &Winding,
+        going: &BTreeSet<Pos>,
+        scratch: &mut Scratch,
+    ) -> Option<Vec<(Pos, OrderKind)>> {
         let world = &self.world;
         let holds = |p: Pos| world.is_full(p) && !going.contains(&p);
         let foot = w.landings[0];
-        w.mass.iter().all(|&p| holds(p))
-            && holds(foot.down())
+        let lands = holds(foot.down())
             && holds(w.flights[0].0.down())
-            && w.flights.iter().all(|&(p, rise)| {
-                holds(p)
-                    && !going.contains(&p.up())
-                    && check_blocks(world, p, OrderKind::Step(rise)).is_ok()
-            })
             && w.landings.iter().all(|&p| {
                 !going.contains(&p)
-                    && (world.is_floor(p) || check_blocks(world, p, OrderKind::Dig).is_ok())
-            })
+                    && (world.is_floor(p)
+                        || (world.is_air(p) && w.mass.contains(&p.down()))
+                        || check_blocks(world, p, OrderKind::Dig).is_ok())
+            });
+        if !lands {
+            return None;
+        }
+        let digs: Vec<Pos> = (w.landings.iter().copied())
+            .filter(|&p| world.is_full(p))
+            .collect();
+        self.laid(&w.flights, &w.mass, &digs, going, scratch)
     }
 
-    /// The access of a winding round `foot`, its orders from the foot up.
-    fn wound(&self, w: &Winding, foot: Pos) -> (RoomAccess, Vec<(Pos, OrderKind)>) {
-        let mut carved = Vec::new();
-        for (j, &p) in w.landings.iter().enumerate() {
-            if self.world.is_full(p) {
-                carved.push((p, OrderKind::Dig));
-            }
-            carved.extend(
-                w.flights
-                    .get(j)
-                    .map(|&(p, rise)| (p, OrderKind::Step(rise))),
-            );
-        }
+    /// The access of a winding round `foot`.
+    fn wound(w: &Winding, foot: Pos) -> RoomAccess {
         let top = *w.landings.last().expect("one at least");
-        let access = RoomAccess {
+        RoomAccess {
             kind: Access::Spiral,
             foot,
             blocks: (w.flights.iter().map(|f| f.0)).chain([top]).collect(),
             rises: w.flights.iter().map(|f| f.1).collect(),
             landings: w.landings.clone(),
-        };
-        (access, carved)
+        }
     }
 
     /// Whether dwarves walk on the cell `p`, or beside it out of the 3 by 3 round `foot`.
@@ -209,19 +213,23 @@ impl Sim {
             }
         }
         let foot = low.offset(1, 0, 1);
+        let mut scratch = None;
         let mut windings: Vec<_> = (0..8)
             .map(|k| (k, wind(foot, high.y, k % 4, k > 3)))
-            .filter(|(_, w)| self.winds(w, going))
+            .filter_map(|(k, w)| {
+                let carved = self.winds(&w, going, &mut scratch)?;
+                (carved.iter().all(|(_, kind)| !kind.builds())).then_some((k, w, carved))
+            })
             .collect();
-        windings.sort_by_key(|(k, w)| {
+        windings.sort_by_key(|(k, w, _)| {
             let out = |p: &Pos| Self::comes_out(*p, foot, reaches);
             let ends = [w.landings.first(), w.landings.last()];
             let shut = ends.into_iter().flatten().filter(|p| !out(p)).count();
             (shut, w.landings.iter().filter(|p| !out(p)).count(), *k)
         });
         let mut scratch = self.world.clone();
-        let (access, carved) = (windings.iter())
-            .map(|(_, w)| self.wound(w, foot))
+        let (access, carved) = (windings.into_iter())
+            .map(|(_, w, carved)| (Self::wound(&w, foot), carved))
             .find(|(_, carved)| leaves_joined(&mut scratch, carved, reaches))
             .ok_or(RoomError::NoSpiral)?;
         Ok(RoomPlan {
@@ -239,15 +247,18 @@ impl Sim {
         high: Pos,
         at: Option<Pos>,
         going: &BTreeSet<Pos>,
+        old: &BTreeSet<(i32, i32)>,
         reaches: &[Reach],
     ) -> Result<Found, RoomError> {
         let world = &self.world;
         let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
         let high_up = entered_high(low, high, reaches);
-        let (mut windings, mut cut_off) = (Vec::new(), false);
+        let (mut windings, mut cut_off, mut scratch) = (Vec::new(), false, None);
         let feet = (low.z + 1..high.z)
             .flat_map(|z| (low.x + 1..high.x).map(move |x| Pos::new(x, low.y, z)));
-        for foot in feet {
+        let on_old =
+            |p: &Pos| (-1..=1).any(|dz| (-1..=1).any(|dx| old.contains(&(p.x + dx, p.z + dz))));
+        for foot in feet.filter(|p| !on_old(p)) {
             for k in 0..8 {
                 let winding = |top: i32| wind(foot, top, k % 4, k > 3);
                 let first = high.y + 2;
@@ -258,11 +269,16 @@ impl Sim {
                 let entry = w.landings[0];
                 // From the room's floor, one steps to its foot.
                 let opens = (Dir::ALL.iter().map(|d| d.step(entry, 0))).any(|q| {
-                    in_box(low, high, q) && (q.x - foot.x).abs().max((q.z - foot.z).abs()) > 1
+                    in_box(low, high, q)
+                        && !old.contains(&(q.x, q.z))
+                        && (q.x - foot.x).abs().max((q.z - foot.z).abs()) > 1
                 });
-                if !opens || !self.winds(&w, going) || parts(low, high, &w) {
+                if !opens || parts(low, high, &w) {
                     continue;
                 }
+                let Some(carved) = self.winds(&w, going, &mut scratch) else {
+                    continue;
+                };
                 if high_up
                     && !w
                         .landings
@@ -284,17 +300,17 @@ impl Sim {
                 };
                 let lost = top.is_none();
                 let key = (at.map(|_| far), lost, bars, far, k, foot.z, foot.x);
-                windings.push((key, w, foot));
+                windings.push((key, w, foot, carved));
             }
         }
-        windings.sort_by_key(|(key, _, _)| *key);
-        let mut scratch = world.clone();
-        let (w, (access, carved)) = (windings.into_iter())
-            .map(|(_, w, foot)| {
-                let wound = self.wound(&w, foot);
-                (w, wound)
+        windings.sort_by_key(|(key, ..)| *key);
+        let (w, access, carved) = (windings.into_iter())
+            .find_map(|(_, w, foot, carved)| {
+                let carved = self.laying_order(low, high, &carved, reaches, &mut scratch)?;
+                let world = scratch.get_or_insert_with(|| world.clone());
+                leaves_joined(world, &carved, reaches).then(|| (Self::wound(&w, foot), w, carved))
             })
-            .find(|(_, (_, carved))| leaves_joined(&mut scratch, carved, reaches))
+            .map(|(access, w, carved)| (w, access, carved))
             .ok_or(if cut_off {
                 RoomError::StairsCutOff
             } else {

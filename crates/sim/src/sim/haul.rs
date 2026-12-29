@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use super::tasks::manhattan;
-use super::{Errand, Event, ItemKind, Job, STACK_MAX, Sim, TickReport};
+use super::{DigJob, DigStage, Errand, Event, ItemKind, Job, STACK_MAX, Sim, TickReport};
 use crate::path::{Reach, move_between};
 use crate::world::Pos;
 
@@ -69,8 +69,13 @@ impl Sim {
         self.dwarves.iter().filter_map(|d| d.haul_job())
     }
 
-    /// How many `kind` in `cell` haulers are on their way to pick up.
+    /// How many `kind` in `cell` dwarves are on their way to pick up, to haul them or to build with them.
     pub(super) fn fetching(&self, cell: Pos, kind: ItemKind) -> u32 {
+        self.hauling(cell, kind) + self.fetching_to_build(cell, kind)
+    }
+
+    /// How many `kind` in `cell` haulers are on their way to pick up.
+    pub(super) fn hauling(&self, cell: Pos, kind: ItemKind) -> u32 {
         (self.hauls())
             .filter(|h| !h.carrying && h.from == cell && h.kind == kind)
             .count() as u32
@@ -364,6 +369,15 @@ impl Sim {
                 h.from = landing;
                 h.path.clear();
             }
+            if let Some(Job::Dig(DigJob {
+                stage: DigStage::Fetching { from, path },
+                ..
+            })) = &mut d.job
+                && (*from, ItemKind::Stone) == (cell, kind)
+            {
+                *from = landing;
+                path.clear();
+            }
         }
     }
 }
@@ -381,7 +395,7 @@ pub(super) fn check_save(sim: &Sim) -> Result<(), &'static str> {
         if !(h.path.iter()).all(|&p| sim.world.in_bounds(p)) || !sim.world.in_bounds(h.from) {
             return Err("a haul from or through a cell outside the world");
         }
-        if !h.carrying && sim.items.loose_count(h.from, h.kind) < sim.fetching(h.from, h.kind) {
+        if !h.carrying && sim.items.loose_count(h.from, h.kind) < sim.hauling(h.from, h.kind) {
             return Err("haulers on their way to more items than lie there");
         }
         let Some(stack) = sim.items.stack(h.to) else {

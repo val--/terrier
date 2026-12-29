@@ -16,12 +16,12 @@ use godot::prelude::*;
 use terrier_sim::path::{ladder_mouth, standing_position};
 use terrier_sim::worldgen::check_size;
 use terrier_sim::{
-    Access, Activity, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId, Event,
-    FixedClock, HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind, Pace,
-    Pastime, Pos, ROOM_HEIGHTS, RoomError, RoomPlan, RoomWish, SLEEP_FULL, START_DWARVES,
-    STEP_TICKS, Sim, StockpileError, TICKS_PER_SECOND, TickReport, WELL_HEIGHTS, Why, World,
-    in_sight, is_floor, is_wall, is_well, ladder_steps, ladder_stop_reason, tree_height,
-    tree_variant,
+    Access, Activity, Block, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId,
+    Event, FixedClock, HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind,
+    Pace, Pastime, Pos, ROOM_HEIGHTS, RoomAccess, RoomError, RoomPlan, RoomWish, SLEEP_FULL,
+    START_DWARVES, STEP_TICKS, Sim, StockpileError, TICKS_PER_SECOND, TickReport, WELL_HEIGHTS,
+    Why, World, in_sight, is_floor, is_wall, is_well, ladder_steps, ladder_stop_reason,
+    tree_height, tree_variant,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -463,9 +463,31 @@ impl TerrierSim {
         at: Vector3i,
     ) -> VarDictionary {
         let (low, high) = room_corners(from, to, height);
-        let wish = room_wish(&access, at);
+        let wish = room_wish(&self.sim, low, high, &access, at);
         let plan = (self.sim).check_room_with(low, high, wish, self.dig_check.reaches(&self.sim));
-        room_answer(self.sim.world(), low, high, &plan)
+        room_answer(&self.sim, low, high, &plan)
+    }
+
+    /// The room dug round `cell`, to be changed (`Sim::room_at`): `{low, high, access, text}`, `access` as `check_room`
+    /// takes it, `text` "6 × 5, 4 high, a ladder in its east wall"; empty for none.
+    #[func]
+    fn room_at(&self, cell: Vector3i) -> VarDictionary {
+        let Some(room) = self.sim.room_at(to_pos(cell)) else {
+            return dict(&[]);
+        };
+        let access = match room.access.as_ref().map(|a| a.kind) {
+            Some(Access::Stairs) => "stairs",
+            Some(Access::Spiral) => "spiral",
+            _ => "",
+        };
+        let text = room_size(room.low, room.high)
+            + &room_access(room.low, room.high, room.access.as_ref(), "");
+        dict(&[
+            ("low", to_v3i(room.low).to_variant()),
+            ("high", to_v3i(room.high).to_variant()),
+            ("access", access.to_variant()),
+            ("text", text.to_variant()),
+        ])
     }
 
     /// Orders that room, whole (`Sim::order_room`): the same answer, `text` saying so.
@@ -479,19 +501,25 @@ impl TerrierSim {
         at: Vector3i,
     ) -> VarDictionary {
         let (low, high) = room_corners(from, to, height);
-        let plan = (self.sim).order_room(low, high, room_wish(&access, at));
-        let mut answer = room_answer(self.sim.world(), low, high, &plan);
+        let wish = room_wish(&self.sim, low, high, &access, at);
+        let plan = (self.sim).order_room(low, high, wish);
+        let mut answer = room_answer(&self.sim, low, high, &plan);
         if let Ok(plan) = &plan {
             self.dig_check.invalidate();
-            let blocks = plan.steps.len();
+            let (laid, gone) = (stones_to_lay(plan), ladder_gone(plan));
+            let blocks = plan.steps.len() - laid - if walls_up(plan) { 0 } else { gone };
+            let digs = match blocks {
+                0 => String::new(),
+                n => format!(", {n} block{} to dig", if n == 1 { "" } else { "s" }),
+            };
+            let stones = match laid {
+                0 => String::new(),
+                n => format!(", {n} stone{} to lay", if n == 1 { "" } else { "s" }),
+            };
             let text = if well(low, high, plan) {
-                format!("Stairwell ordered: {height} levels, {blocks} blocks to dig")
+                format!("Stairwell ordered: {height} levels{digs}")
             } else {
-                format!(
-                    "Room ordered: {} × {}, {height} high, {blocks} blocks to dig",
-                    high.x - low.x + 1,
-                    high.z - low.z + 1,
-                )
+                format!("Room ordered: {}{digs}{stones}", room_size(low, high))
             };
             answer.set("text", text);
         }
@@ -511,9 +539,10 @@ impl TerrierSim {
             if !world.in_bounds(p) {
                 return 2;
             }
+            let order = if ordered.contains(&p) { 16 } else { 0 };
             let kind = match world.get(p) {
-                BlockKind::Air if world.is_roofed(p) => return 1,
-                BlockKind::Air => return 0,
+                BlockKind::Air if world.is_roofed(p) => return 1 + order,
+                BlockKind::Air => return order,
                 BlockKind::Grass => 0,
                 BlockKind::Dirt => 1,
                 BlockKind::Rock => 2,
@@ -529,7 +558,7 @@ impl TerrierSim {
             } else {
                 3 + kind
             };
-            shape + if ordered.contains(&p) { 16 } else { 0 }
+            shape + order
         };
         (0..size.y)
             .flat_map(|up| (0..size.x).map(move |k| (up, k)))
@@ -546,15 +575,19 @@ impl TerrierSim {
         self.sim.designated_blocks().map(to_v3i).collect()
     }
 
-    /// The same as `{block, rise, carve, ladder}`: `rise` is the direction of the ramp the block
+    /// The same as `{block, rise, carve, ladder, lay}`: `rise` is the direction of the ramp the block
     /// becomes (`carve` true), or of the ramp it is if it is dug out, zero for a cube dug out;
     /// `ladder`, for a ladder level to carve, the wall its ladder will stand against (a unit
-    /// vector), else zero.
+    /// vector), else zero; `lay`: a stone is to be laid there, for a flight of stairs when `carve` is true too.
     #[func]
     fn order_marks(&self) -> Array<VarDictionary> {
         let world = self.sim.world();
         let ladders: BTreeMap<Pos, Dir> = (self.sim.tasks().iter())
             .filter_map(|t| Some((t.target, t.kind.ladder_wall()?)))
+            .collect();
+        let laid: BTreeSet<Pos> = (self.sim.tasks().iter())
+            .filter(|t| t.kind.builds())
+            .map(|t| t.target)
             .collect();
         self.sim
             .designations()
@@ -566,6 +599,7 @@ impl TerrierSim {
                     ("rise", rise.to_variant()),
                     ("carve", carve.is_some().to_variant()),
                     ("ladder", ladder.to_variant()),
+                    ("lay", laid.contains(&p).to_variant()),
                 ])
             })
             .collect()
@@ -1347,6 +1381,7 @@ impl TerrierSim {
             let n = self.sim.cancel(&picked).len();
             if n > 0 {
                 self.dig_check.invalidate();
+                self.items_version += 1; // a stone brought to be laid is put down
             }
             let text = match n {
                 0 => "Can't cancel: no order here".to_owned(),
@@ -1986,11 +2021,14 @@ fn room_corners(from: Vector3i, to: Vector3i, height: i32) -> (Pos, Pos) {
 }
 
 /// The access asked for a room (`TerrierSim::check_room`).
-fn room_wish(access: &GString, at: Vector3i) -> RoomWish {
+fn room_wish(sim: &Sim, low: Pos, high: Pos, access: &GString, at: Vector3i) -> RoomWish {
+    let there = |kind| (sim.room_access(low, high)).is_some_and(|a| a.kind != kind);
     RoomWish {
         access: match access.to_string().as_str() {
             "stairs" => Some(Access::Stairs),
             "spiral" => Some(Access::Spiral),
+            // Said of a room that has stairs, a ladder is one more way.
+            _ if there(Access::Ladder) => Some(Access::Ladder),
             _ => None,
         },
         at: (at.y >= 0).then_some(to_pos(at)),
@@ -2019,13 +2057,21 @@ fn wall_of(low: Pos, high: Pos, foot: Pos) -> Dir {
 /// What the room tool says of the room from `low` to `high`, `plan` as the sim answers
 /// (`TerrierSim::check_room`).
 fn room_answer(
-    world: &World,
+    sim: &Sim,
     low: Pos,
     high: Pos,
     plan: &Result<RoomPlan, RoomError>,
 ) -> VarDictionary {
-    let over = levels_over(world, low, high);
-    let access = plan.as_ref().ok().and_then(|p| p.access.as_ref());
+    let over = levels_over(sim.world(), low, high);
+    let as_is = *plan == Err(RoomError::Open);
+    let there = as_is.then(|| sim.room_access(low, high)).flatten();
+    let access = (plan.as_ref().ok().and_then(|p| p.access.as_ref())).or(there.as_ref());
+    let blocks = |wanted: fn(OrderKind) -> bool| -> Array<Vector3i> {
+        (plan.iter().flat_map(|p| &p.steps))
+            .filter(|s| wanted(s.1))
+            .map(|s| to_v3i(s.0))
+            .collect()
+    };
     let way: Array<Vector3i> = (access.iter().flat_map(|a| &a.blocks))
         .map(|&p| to_v3i(p))
         .collect();
@@ -2056,7 +2102,12 @@ fn room_answer(
         ("landings", landings.to_variant()),
         ("well", well.to_variant()),
         ("over", over.to_variant()),
-        ("text", room_text(low, high, over, plan).to_variant()),
+        ("as_is", as_is.to_variant()),
+        ("laid", blocks(OrderKind::builds).to_variant()),
+        (
+            "text",
+            room_text(sim, low, high, over, plan, access).to_variant(),
+        ),
     ])
 }
 
@@ -2073,39 +2124,94 @@ fn levels_over(world: &World, low: Pos, high: Pos) -> i32 {
         .unwrap_or(0)
 }
 
-/// The room tool's readout (`TerrierSim::check_room`).
-fn room_text(low: Pos, high: Pos, over: i32, plan: &Result<RoomPlan, RoomError>) -> String {
-    let size = format!(
-        "Room: {} × {}, {} high",
+/// "6 × 5, 4 high".
+fn room_size(low: Pos, high: Pos) -> String {
+    format!(
+        "{} × {}, {} high",
         high.x - low.x + 1,
         high.z - low.z + 1,
         high.y - low.y + 1
-    );
+    )
+}
+
+/// Whether the plan walls the room's old ladder up.
+fn walls_up(plan: &RoomPlan) -> bool {
+    (plan.steps.last()).is_some_and(|s| s.1 == OrderKind::Fill)
+}
+
+/// The stones the plan lays.
+fn stones_to_lay(plan: &RoomPlan) -> usize {
+    plan.steps.iter().filter(|s| s.1.builds()).count()
+}
+
+/// The levels of the room's old ladder the plan takes down.
+fn ladder_gone(plan: &RoomPlan) -> usize {
+    (plan.steps.iter())
+        .filter(|s| s.1 == OrderKind::TakeLadder)
+        .count()
+}
+
+/// ", a ladder in its east wall": the access of the room from `low` to `high`, `new` before its name.
+fn room_access(low: Pos, high: Pos, access: Option<&RoomAccess>, new: &str) -> String {
+    let Some(access) = access else {
+        return String::new();
+    };
+    let wall = match wall_of(low, high, access.foot) {
+        Dir::PlusX => "east",
+        Dir::MinusX => "west",
+        Dir::PlusZ => "south",
+        Dir::MinusZ => "north",
+    };
+    match access.kind {
+        Access::Ladder => format!(", a {new}ladder in its {wall} wall"),
+        Access::Stairs => format!(", {new}stairs up to a door in its {wall} wall"),
+        Access::Spiral => {
+            let top = access.landings.last().map_or(high.y, |p| p.y);
+            format!(", a {new}spiral up to level {top}")
+        }
+    }
+}
+
+/// The room tool's readout (`TerrierSim::check_room`).
+fn room_text(
+    sim: &Sim,
+    low: Pos,
+    high: Pos,
+    over: i32,
+    plan: &Result<RoomPlan, RoomError>,
+    access: Option<&RoomAccess>,
+) -> String {
+    let size = format!("Room: {}", room_size(low, high));
     let plan = match plan {
         Ok(plan) => plan,
+        Err(RoomError::Open) => {
+            return format!("{size}, dug{}", room_access(low, high, access, ""));
+        }
         Err(why) => return format!("{size}: {why}"),
     };
     if well(low, high, plan) {
         return format!("Stairwell: from level {} up to level {}", low.y, high.y);
     }
-    let access = plan.access.as_ref().map_or(String::new(), |access| {
-        let wall = match wall_of(low, high, access.foot) {
-            Dir::PlusX => "east",
-            Dir::MinusX => "west",
-            Dir::PlusZ => "south",
-            Dir::MinusZ => "north",
-        };
-        match access.kind {
-            Access::Ladder => format!(", a ladder in its {wall} wall"),
-            Access::Stairs => format!(", stairs up to a door in its {wall} wall"),
-            Access::Spiral => {
-                let top = access.landings.last().map_or(high.y, |p| p.y);
-                format!(", a spiral up to level {top}")
-            }
-        }
-    });
+    let laid = stones_to_lay(plan);
+    // The stones to lay: rock dug meanwhile gives more.
+    let stones = match (laid, sim.stones() as usize) {
+        (0, _) => String::new(),
+        (n, there) if there < n => format!("; {n} stones to lay, only {there} there: dig rock"),
+        (1, _) => "; 1 stone to lay".to_owned(),
+        (n, _) => format!("; {n} stones to lay"),
+    };
+    let old = if ladder_gone(plan) > 0 {
+        ", the old ladder taken down"
+    } else if walls_up(plan) {
+        ", the old ladder walled up"
+    } else if (plan.steps.iter()).any(|s| s.1 == OrderKind::Dig && sim.world().is_step(s.0)) {
+        ", the old stairs taken away"
+    } else {
+        ""
+    };
+    let access = room_access(low, high, access, if laid > 0 { "new " } else { "" });
     format!(
-        "{size}, {over} level{} over it{access}",
+        "{size}, {over} level{} over it{access}{old}{stones}",
         if over == 1 { "" } else { "s" }
     )
 }
@@ -2189,10 +2295,14 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
             order,
         } => {
             let world = sim.world();
-            // A block smoothed stays; by its last hit the task is gone.
+            // A block smoothed stays, one being laid breaks no more; by its last hit the task is gone.
+            let was = (report.changed_blocks.iter()).find(|c| c.pos == target);
+            let laid = was.is_some_and(|c| c.from == Block::AIR && c.to != Block::AIR);
             let smoothing = match sim.tasks().iter().find(|t| t.id == order) {
-                Some(task) => task.kind.is_smoothing(),
-                None => world.is_smooth(target) || world.is_smooth_floor(target),
+                Some(task) => {
+                    task.kind.is_smoothing() || (task.kind.builds() && !world.is_full(target))
+                }
+                None => laid || world.is_smooth(target) || world.is_smooth_floor(target),
             };
             let cell = sim.dwarves()[dwarf.0 as usize].pos;
             // A tree's cell is open air: the tree is what is struck, standing or felled by this hit.
@@ -2200,7 +2310,10 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
             let (kind, color, top_color) = if tree {
                 ("Tree".to_owned(), TREE_BARK, TREE_LEAVES)
             } else {
-                let kind = hit::struck_kind(world, &report.changed_blocks, target);
+                let kind = match hit::struck_kind(world, &report.changed_blocks, target) {
+                    BlockKind::Air => BlockKind::Rock, // the stone he lays
+                    kind => kind,
+                };
                 (
                     format!("{kind:?}"),
                     wall_color(kind),

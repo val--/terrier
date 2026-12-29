@@ -364,6 +364,36 @@ fn a_room_with_stairs_made_taller_keeps_them() {
     assert!(again.world().is_step(access.blocks[0]));
 }
 
+/// Someone stands at the top of the old stairs: the new ones are there before those go.
+#[test]
+fn a_room_made_larger_past_its_stairs_gets_others_and_loses_them() {
+    let mut s = colony(entered(FLOOR), 5);
+    let (low, high) = corners((6, 4), 4);
+    let old = s.order_room(low, high, STAIRS).unwrap().access.unwrap();
+    assert!(dig(&mut s, 12_000).is_some());
+    let wall = old.rises[0];
+    let (dx, dz) = wall.delta();
+    let (low, high) = (
+        low.offset(dx.min(0), 0, dz.min(0)),
+        high.offset(dx.max(0), 0, dz.max(0)),
+    );
+    // Someone digs on past the door.
+    let door = *old.blocks.last().unwrap();
+    s.order_dig(wall.step(door, 0)).unwrap();
+    assert!(dig(&mut s, 12_000).is_some());
+    let plan = s.order_room(low, high, STAIRS).unwrap();
+    let new = plan.access.unwrap();
+    for p in &old.blocks[..3] {
+        assert!(!new.blocks.contains(p), "{p:?}");
+    }
+    assert!(dig(&mut s, 12_000).is_some());
+    let there = s.room_at(low).unwrap();
+    assert_eq!((there.low, there.high), (low, high));
+    assert_eq!(there.access, Some(new));
+    assert!(old.blocks[..3].iter().all(|&p| s.world().is_air(p)));
+    Sim::load_json(&s.save_json()).unwrap();
+}
+
 const SPIRAL: RoomWish = RoomWish {
     access: Some(Access::Spiral),
     at: None,
@@ -464,9 +494,203 @@ fn a_save_of_the_format_before_is_read() {
     let mut s = colony(entered(FLOOR), 5);
     let (low, high) = corners((6, 6), 3);
     s.order_room(low, high, SPIRAL).unwrap();
-    let old = s.save_json().replacen("\"format\":15", "\"format\":14", 1);
+    let old = s.save_json().replacen("\"format\":16", "\"format\":14", 1);
     assert!(old.contains("\"format\":14"));
     let mut again = Sim::load_json(&old).unwrap();
     again.set_needs(false);
     assert!(again == s, "not the same colony");
+}
+
+/// Every stone there is, on the ground or in someone's hands.
+fn stones(s: &Sim) -> u32 {
+    let carried = (s.dwarves().iter())
+        .filter(|d| d.carrying() == Some(terrier_sim::ItemKind::Stone))
+        .count();
+    s.stones() + carried as u32
+}
+
+fn all_joined(s: &Sim, what: &str) {
+    for d in s.dwarves() {
+        assert!(
+            (s.reaches().iter()).any(|r| r.contains(d.pos) && r.contains(Pos::new(6, TOP, 6))),
+            "{what}: shut in"
+        );
+    }
+}
+
+/// A dug room `height` high, from a way in on its floor.
+fn dug(size: (i32, i32), height: i32, wish: RoomWish) -> (Sim, Pos, Pos) {
+    let mut s = colony(entered(FLOOR), 5);
+    let (low, high) = corners(size, height);
+    s.order_room(low, high, wish).unwrap();
+    let done = dig(&mut s, 12_000).is_some();
+    let left: Vec<_> = s.tasks().iter().map(|t| (t.target, t.kind)).collect();
+    assert!(done, "{size:?} {height} {wish:?}: {left:?} left");
+    (s, low, high)
+}
+
+#[test]
+fn a_dug_room_is_found_from_any_cell_of_it() {
+    for height in ROOM_HEIGHTS.0..=5 {
+        for wish in [AUTO, STAIRS, SPIRAL] {
+            let (s, low, high) = dug((6, 5), height, wish);
+            for y in low.y..=high.y {
+                for z in low.z..=high.z {
+                    for x in low.x..=high.x {
+                        let p = Pos::new(x, y, z);
+                        let what = format!("height {height}, {wish:?}, {p:?}");
+                        let got = s.room_at(p);
+                        if s.world().is_full(p) {
+                            assert_eq!(got, None, "{what}");
+                            continue;
+                        }
+                        let got = got.expect(&what);
+                        assert_eq!((got.low, got.high), (low, high), "{what}");
+                        let kind = got.access.map(|a| a.kind);
+                        let want = wish.access.or((height > 2).then_some(Access::Ladder));
+                        assert_eq!(kind, want, "{what}");
+                    }
+                }
+            }
+            // Its gallery and the open ground are none.
+            assert_eq!(s.room_at(Pos::new(6, FLOOR, 11)), None);
+            assert_eq!(s.room_at(Pos::new(6, TOP, 6)), None);
+        }
+    }
+}
+
+#[test]
+fn dwarves_build_stairs_in_a_dug_room_and_wall_its_ladder_up() {
+    for height in ROOM_HEIGHTS.0..=ROOM_HEIGHTS.1 {
+        for size in [(6, 3), (7, 6), (7, 4)] {
+            let what = format!("height {height}, {size:?}");
+            let (mut s, low, high) = dug(size, height, AUTO);
+            let ladder = s.room_at(low).unwrap().access;
+            let plan = s.order_room(low, high, STAIRS).expect(&what);
+            let access = plan.access.unwrap();
+            let laid = plan.steps.iter().filter(|(_, k, _)| k.builds()).count() as u32;
+            let had = stones(&s);
+            assert!(laid <= had, "{what}");
+            let door = (plan.steps.iter()).any(|(_, k, _)| *k == OrderKind::Dig) as u32;
+            let left = dig(&mut s, 12_000).is_none();
+            let tasks: Vec<_> = s.tasks().iter().map(|t| (t.target, t.kind)).collect();
+            assert!(!left, "{what}: {tasks:?} left of {:?}", plan.steps);
+            has_its_stairs(&s, low, high, &access, &what);
+            assert_eq!(stones(&s), had + door - laid, "{what}");
+            for p in ladder.iter().flat_map(|l| &l.blocks) {
+                assert!(s.world().is_full(*p), "{what}: the ladder is still there");
+            }
+            all_joined(&s, &what);
+            assert_eq!(s.room_at(low).unwrap().access, Some(access), "{what}");
+            assert_eq!(
+                s.check_room(low, high, STAIRS),
+                Err(RoomError::Open),
+                "{what}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dwarves_build_a_spiral_in_a_dug_room() {
+    for height in ROOM_HEIGHTS.0..=5 {
+        for size in [(5, 5), (4, 4), (7, 6)] {
+            let what = format!("height {height}, {size:?}");
+            let (mut s, low, high) = dug(size, height, AUTO);
+            let plan = s.order_room(low, high, SPIRAL).expect(&what);
+            let access = plan.access.unwrap();
+            let left = dig(&mut s, 12_000).is_none();
+            let tasks: Vec<_> = s.tasks().iter().map(|t| (t.target, t.kind)).collect();
+            assert!(!left, "{what}: {tasks:?} left of {:?}", plan.steps);
+            winds_up(&s, &access, &what);
+            all_joined(&s, &what);
+            assert_eq!(s.room_at(low).unwrap().access, Some(access), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_dug_room_made_larger_over_its_ladder_gets_another() {
+    for height in 3..=ROOM_HEIGHTS.1 {
+        let (mut s, low, high) = dug((5, 5), height, AUTO);
+        let old = s.room_at(low).unwrap().access.unwrap();
+        // Past the wall its ladder stands in.
+        let (mut low, mut high) = (low, high);
+        low.x = low.x.min(old.foot.x - 1);
+        low.z = low.z.min(old.foot.z - 1);
+        high.x = high.x.max(old.foot.x + 1);
+        high.z = high.z.max(old.foot.z + 1);
+        for access in [AUTO, STAIRS] {
+            let mut s = Sim::load_json(&s.save_json()).unwrap();
+            s.set_needs(false);
+            let plan = s.order_room(low, high, access).unwrap();
+            let got = plan.access.unwrap();
+            assert_ne!(got.foot, old.foot);
+            assert!(dig(&mut s, 20_000).is_some(), "height {height}");
+            assert!((old.blocks.iter()).all(|&p| !s.world().is_ladder(p)));
+            let there = s.room_at(low.offset(1, 0, 1)).unwrap();
+            assert_eq!((there.low, there.high), (low, high));
+            assert_eq!(there.access, Some(got));
+            all_joined(&s, "larger");
+        }
+        s.set_needs(false);
+    }
+}
+
+#[test]
+fn building_waits_for_stones_and_loses_none() {
+    let (s, low, high) = dug((6, 4), 4, AUTO);
+    // Not one stone: a save with none.
+    let mut json: serde_json::Value = serde_json::from_str(&s.save_json()).unwrap();
+    json["sim"]["items"]["loose"] = serde_json::json!([]);
+    let mut s = Sim::load_json(&json.to_string()).unwrap();
+    s.set_needs(false);
+    assert_eq!(s.stones(), 0);
+    let plan = s.order_room(low, high, STAIRS).unwrap();
+    for _ in 0..3_000 {
+        s.tick();
+    }
+    let left = s.tasks().len();
+    assert!(
+        s.tasks().iter().all(|t| t.kind.builds()) || left < plan.steps.len(),
+        "the rest goes on"
+    );
+    assert!(s.tasks().iter().any(|t| t.kind.builds()), "with no stone");
+    // Another room gives them.
+    let other = low.offset(0, 0, 4);
+    s.order_room(other, other.offset(4, 1, 3), AUTO).unwrap();
+    let done = dig(&mut s, 20_000).is_some();
+    let left: Vec<_> = s.tasks().iter().map(|t| (t.target, t.kind)).collect();
+    assert!(done, "{left:?} left, {} stones", s.stones());
+    has_its_stairs(&s, low, high, &plan.access.unwrap(), "in the end");
+}
+
+#[test]
+fn a_dwarf_taken_off_his_building_puts_his_stone_down() {
+    for after in (5..400).step_by(37) {
+        let (mut s, low, high) = dug((6, 4), 4, AUTO);
+        let had = stones(&s);
+        s.order_room(low, high, STAIRS).unwrap();
+        let mut again = Sim::load_json(&s.save_json()).unwrap();
+        again.set_needs(false);
+        let mut want = had as i32;
+        for _ in 0..after {
+            again.tick();
+            for c in &s.tick().changed_blocks {
+                if c.from == terrier_sim::Block::AIR || c.from.is_ladder() {
+                    want -= 1;
+                } else if !c.to.is_full() {
+                    want += 1;
+                }
+            }
+            again = Sim::load_json(&again.save_json()).unwrap();
+            again.set_needs(false);
+        }
+        assert_eq!(s.save_json(), again.save_json(), "after {after}");
+        let all: Vec<_> = s.tasks().iter().map(|t| t.id).collect();
+        s.cancel(&all);
+        assert!(s.tasks().is_empty());
+        assert_eq!(stones(&s) as i32, want, "after {after}");
+        Sim::load_json(&s.save_json()).unwrap();
+    }
 }

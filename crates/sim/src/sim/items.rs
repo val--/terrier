@@ -182,6 +182,19 @@ impl Items {
         landed
     }
 
+    /// The loose items of `cell`, a block now, go to `feet` or near (`landing`). Each kind that moved and where to.
+    pub(super) fn push_out(&mut self, world: &World, cell: Pos, feet: Pos) -> Vec<(ItemKind, Pos)> {
+        let here: Vec<(ItemKind, u32)> = self.loose_at(cell).collect();
+        let mut landed = Vec::new();
+        for (kind, n) in here {
+            self.loose.remove(&(cell, kind));
+            let at = self.landing(world, feet, kind);
+            *self.loose.entry((at, kind)).or_insert(0) += n;
+            landed.push((kind, at));
+        }
+        landed
+    }
+
     /// How many `kind` lie loose in `cell`.
     pub(super) fn loose_count(&self, cell: Pos, kind: ItemKind) -> u32 {
         self.loose.get(&(cell, kind)).copied().unwrap_or(0)
