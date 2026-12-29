@@ -43,8 +43,7 @@ func run() -> bool:
 	there.y = room.low.y  # a slope is over it: the nearest place there is
 	if (room.entry[0] - there).length() > 3.0 or room.entry[0].z > room.high.z:
 		return kit.fail("room ways shots: the way in from %s, not near %s" % [room.entry[0], there])
-	var foot_at: Vector2 = face + s._at(s._along(room.entry[0]) - s._first, 0.0 + room.entry[0].y - s._from.y) + Vector2.ONE * s._cell / 2.0
-	await _drag(foot_at, face + s._at(s._along(room.high) - s._first + 1, 0.0 + room.low.y - s._from.y) + Vector2.ONE * s._cell / 2.0)
+	await _drag_foot(room.entry[0], s._floor_cell(s._along(room.high) + 1, 1))
 	await kit.shot("107_way_in_slid")
 	room = main._check_room()
 	print("way in: %s from %s" % [room.entry_kind, room.entry[0]])
@@ -53,7 +52,7 @@ func run() -> bool:
 	main._set_room_height(3)
 	await kit.frames(3)
 	room = main._check_room()
-	var into: Vector2 = face + s._at(s._along(room.low) - s._first + 1, 1.0) + Vector2.ONE * s._cell / 2.0
+	var into: Vector2 = face + s.foot_point(s._floor_cell(s._along(room.low) + 1, s._deep()))
 	await _drag(face + s._buttons().add_ladder.get_center(), into)
 	await kit.shot("107a_ladder_added")
 	if not _ways(1):
@@ -64,10 +63,19 @@ func run() -> bool:
 	if not _ways(2):
 		return false
 	var foot: Vector3i = main._check_room().more[0].foot
-	await _pull_way(0, Vector2(2.0, 0.0))
+	await _drag_foot(foot, foot + s._right * 2)
 	await kit.shot("107c_slid")
 	if main._check_room().more[0].foot != foot + s._right * 2:
 		return kit.fail("room ways shots: slid to %s from %s" % [main._check_room().more[0].foot, foot])
+	# Down over the floor into the front wall, and back.
+	foot = main._check_room().more[0].foot
+	await _drag_foot(foot, s._floor_cell(s._along(foot), -1))
+	await kit.shot("107c_in_front")
+	if main._check_room().more[0].foot != s._floor_cell(s._along(foot), -1):
+		return kit.fail("room ways shots: dragged to the front, it is at %s" % main._check_room().more[0].foot)
+	await _drag_foot(main._check_room().more[0].foot, foot)
+	if main._check_room().more[0].foot != foot:
+		return kit.fail("room ways shots: dragged back, it is at %s, not %s" % [main._check_room().more[0].foot, foot])
 	var tall: int = main._check_room().more[0].way.size()
 	await _pull_top(0, 1)
 	await kit.shot("107d_pulled_down")
@@ -114,11 +122,11 @@ func _ways(count: int) -> bool:
 	return true
 
 
-func _pull_way(index: int, cells: Vector2) -> void:
+## Takes the way out whose foot is in the cell `from`, half a level up, and puts it in `to`.
+func _drag_foot(from: Vector3i, to: Vector3i) -> void:
 	var s: Control = main.section
-	var block: Vector3i = s._room.more[index].way[0]
-	var at: Vector2 = s._face.global_position + s._at(s._along(block) - s._first, block.y - s._from.y) + Vector2.ONE * s._cell / 2.0
-	await _drag(at, at + cells * s._cell)
+	var at: Vector2 = s._face.global_position + s._spot(from).get_center()
+	await _drag(at, at + s.foot_point(to) - s.foot_point(from))
 
 
 func _pull_top(index: int, cells: float) -> void:

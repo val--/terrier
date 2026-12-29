@@ -2,8 +2,10 @@ extends PanelContainer
 ## The room tool's section, under the mini-map while a room is laid out (main.gd _show_room): the ground cut
 ## upright through the room, as the colony knows it (TerrierSim.section):
 ## sky, soil, rooms, ladders and orders, the room in the middle of it with a dwarf in it for scale, how high it is
-## and how much ground is left over it. The mouse shapes the room in it: its ceiling and its sides are pulled, its ladder or
-## its stairs slid along the wall at the back or put in the one at either end, its spiral slid over its floor, the wheel raises or lowers it,
+## and how much ground is left over it. The ground is cut at the room's front; the room is seen into, as a stage: its floor rises to the wall
+## at the back, which is smaller and darker, and each way out stands where it is on that floor, one in the front wall before it and seen
+## through. Over the ceiling a level is as high in the back as in front, so all of them match the numbers. The mouse shapes the room in it: its ceiling and its sides are pulled, its ladder or
+## its stairs put by their foot in any of its walls, its spiral slid over its floor, the wheel raises or lowers it,
 ## a button turns the section a quarter, three more choose a ladder, stairs or a spiral. It gives no order: main.gd does, on these signals.
 
 ## The room pulled to these corner blocks.
@@ -35,22 +37,25 @@ signal fitted
 ## Its height, a share of its width.
 const ASPECT := 0.8
 ## A cell's side in pixels, at most, and what shows round the room, in cells.
-const CELL_MAX := 26.0
-const AROUND := 4
+const CELL_MAX := 34.0
+const AROUND := 3
 const UNDER := 3
 const OVER := 2
-const TITLE := 20.0
 const NUMBERS := 26.0
 const PAD := 4.0
-## The buttons' row, under the ground.
-const ROW := 29.0
-const FOOT := 3.0 * ROW
-## What can be said of the room, under the title: two lines at most.
+## Heights at the narrowest, all larger in a wide panel: the title, what is said of the room under it (two lines at most), what the mouse can do
+## there, and a row of buttons, three of them under the ground.
+const TITLE := 20.0
 const SAID := 38.0
+const TIP := 18.0
+const ROW := 29.0
 const TONES := {"good": Color("7bd46b"), "wait": Color("ffc857"), "bad": Color("ff6b5e")}
 ## How near the pointer takes hold of an edge, in pixels.
-const REACH := 7.0
+const REACH := 8.0
 const FONT_SIZE := 13
+## How deep a way out in the front wall stands, the front of the room at 0 and its back at 1; nearer than this on the floor, a foot is put in that wall.
+const BEFORE := -0.35
+const NEAR := 0.35
 const SKY := Color("80aacd")
 const CAVE := Color("26242a")
 const NOTHING := Color("14181f")
@@ -92,6 +97,19 @@ var _taken := Vector2i.ZERO
 var _taken_low := Vector3i.ZERO
 var _over := ""
 var _cell := 1.0
+## The ground at the room's back, as _cells at its front.
+var _behind := PackedByteArray()
+## From the pointer to the foot of what it holds, or to the edge.
+var _to_foot := Vector2.ZERO
+## In pixels: how far its back is in from its sides, and its floor up.
+var _inset := 0.0
+var _lift := 0.0
+var _large := 1.0
+var _title := TITLE
+var _head := TITLE + SAID + TIP
+var _row := ROW
+var _foot := 3.0 * ROW
+var _font := FONT_SIZE
 
 
 func _init(sim: TerrierSim, panel_color: Color, border: Color) -> void:
@@ -122,6 +140,12 @@ func show_room(room: Dictionary, width: float, open: bool, asked: String, stamp:
 		_held = ""
 		return
 	size = Vector2(width, floorf(width * ASPECT) + SAID + 1.0 + 2.0 * ROW)
+	_large = clampf(width / 420.0, 1.0, 1.25)
+	_title = roundf(TITLE * _large)
+	_head = _title + roundf((SAID + TIP) * _large)
+	_row = roundf(ROW * _large)
+	_foot = 3.0 * _row
+	_font = roundi(FONT_SIZE * _large)
 	var key := [room.low, room.high, room.ok, room.as_is, room.access, room.foot, room.laid, room.verdict, room.entry, room.way, room.more, size, open, asked, _turns, _held, stamp]
 	if key == _key:
 		return
@@ -175,7 +199,7 @@ func _cut() -> void:
 		for way: Dictionary in _room.more:  # stairs lead away from it
 			ends.append_array([_along(way.way[0]), _along(way.way[-1])])
 		span = Vector2i(ends.min(), ends.max() - ends.min() + 1)
-		var inner := size - Vector2(4.0 + NUMBERS + PAD, 4.0 + TITLE + SAID + FOOT)
+		var inner := size - Vector2(4.0 + NUMBERS + PAD, 4.0 + _head + _foot)
 		var bottom := maxi(low.y - UNDER, 0)
 		# Up to the open air over it, where it fits.
 		var top: int = high.y + _room.over + OVER
@@ -184,24 +208,25 @@ func _cut() -> void:
 		_size = Vector2i((inner / _cell).ceil())
 		_first = span.x - (_size.x - span.y) / 2
 		_from.y = bottom
-	# Through its spiral's pillar, or its ladder or its stairs where they stand at an end, else through its middle.
-	var plane: Vector3i = (low + high) / 2
-	if _room.access == "spiral" or (_room.wall != Vector3i.ZERO and _along(_room.wall) != 0):
-		plane = _room.foot
-	plane *= Vector3i.ONE - _right.abs()
+	var tall: int = high.y - low.y + 1
+	_inset = _cell * minf(minf(1.5, 0.35 * _deep()), 0.11 * _span().y)
+	_lift = _cell * minf(minf(1.3, 0.4 * _deep()), 0.42 * tall)
+	# At its front.
+	var plane := _floor_cell(0, 0) * (Vector3i.ONE - _right.abs())
 	var one := plane + _right * _first
 	var other := plane + _right * (_first + _size.x - 1)
 	_from = Vector3i(mini(one.x, other.x), _from.y, mini(one.z, other.z))
 	_cells = _sim.section(_from, _right.x != 0, _size)
+	_behind = _sim.section(_from + _ahead * (_deep() - 1), _right.x != 0, _size)
 	var half := Vector2(0.5, 0.5)
 	line = PackedVector2Array([Vector2(one.x, one.z) + half, Vector2(other.x, other.z) + half])
 
 
 ## What the section has in the cell `k` along and `up` over the first (TerrierSim.section).
-func _code(k: int, up: int) -> int:
+func _code(k: int, up: int, cells := _cells) -> int:
 	if up >= _size.y:
 		return 0
-	var code := _cells[up * _size.x + (k if _right.x + _right.z > 0 else _size.x - 1 - k)]
+	var code := cells[up * _size.x + (k if _right.x + _right.z > 0 else _size.x - 1 - k)]
 	if (code & 15) in [10, 11] and _right.x + _right.z < 0:
 		code ^= 1
 	return code
@@ -209,10 +234,128 @@ func _code(k: int, up: int) -> int:
 
 ## The top left corner, in pixels, of the cell `k` along and `up` over the first.
 func _at(k: float, up: float) -> Vector2:
-	return Vector2(NUMBERS + k * _cell, _face.size.y - FOOT - (up + 1.0) * _cell)
+	return Vector2(NUMBERS + k * _cell, _face.size.y - _foot - (up + 1.0) * _cell)
 
 
-## The room's rectangle, in pixels.
+## How many cells the room has from its front to its back.
+func _deep() -> int:
+	var by: Vector3i = (_room.high - _room.low) * _ahead.abs()
+	return by.x + by.z + 1
+
+
+## The cell on the floor's level `along` the section, `row` cells behind the room's front one.
+func _floor_cell(along: int, row: int) -> Vector3i:
+	var front: Vector3i = _room.low if _ahead.x + _ahead.z > 0 else _room.high
+	var at := _right * along + front * _ahead.abs() + _ahead * row
+	return Vector3i(at.x, _room.low.y, at.z)
+
+
+## How deep the middle of `cell` is seen: 0 at the room's front, 1 at its back, further in the walls.
+func _depth(cell: Vector3i) -> float:
+	var by := (cell - _floor_cell(0, 0)) * _ahead
+	var row := by.x + by.z
+	if row < 0:
+		return maxf(BEFORE + (row + 1) * 0.12, -0.8)
+	if row >= _deep():
+		return minf(1.0 + (row - _deep()) * 0.15, 1.8)
+	return (row + 0.5) / _deep()
+
+
+## In pixels, `along` the section (in cells, from the world's side) at that depth: its back is in from both ends.
+func _x(along: float, depth: float) -> float:
+	var span := _span()
+	var out := 1.0 - 2.0 * clampf((along - span.x) / span.y, 0.0, 1.0)
+	return NUMBERS + (along - _first) * _cell + out * _inset * depth
+
+
+## In pixels, the bottom of the level `level` at that depth: the floor rises to the back, the ceiling and all over it does not.
+func _y(level: float, depth: float) -> float:
+	var under := clampf((_room.high.y + 1 - level) / float(_room.high.y - _room.low.y + 1), 0.0, 1.0)
+	return _face.size.y - _foot - (level - _from.y) * _cell - _lift * under * minf(depth, 1.0)
+
+
+## The level whose bottom is at `y` at that depth, as a number with its part.
+func _level_at(y: float, depth: float) -> float:
+	var ceiling: int = _room.high.y + 1
+	var under := y - _y(ceiling, 0.0)
+	if under <= 0.0:
+		return ceiling - under / _cell
+	return ceiling - under / (_y(_room.low.y, depth) - _y(ceiling, 0.0)) * (ceiling - _room.low.y)
+
+
+## The cell `block` as it is seen, in pixels; `whole`: as wide as the next one starts, else narrower in the back and wider before.
+func _spot(block: Vector3i, whole := false) -> Rect2:
+	var depth := _depth(block)
+	var left := _x(_along(block), depth)
+	var right := _x(_along(block) + 1, depth)
+	if not whole:
+		var by := (right - left) * 0.09 * clampf(depth, -1.0, 1.5)
+		left += by
+		right -= by
+	var top := _y(block.y + 1, depth)
+	return Rect2(left, top, right - left, _y(block.y, depth) - top)
+
+
+## Where the foot of a way out in `cell` is seen, in pixels.
+func foot_point(cell: Vector3i) -> Vector2:
+	var at := _spot(cell)
+	return Vector2(at.get_center().x, at.end.y)
+
+
+## The cell on the floor's level under `at`, along it and in rows from its front, both free to be out of the room; the depth there.
+func _on_floor(at: Vector2) -> Dictionary:
+	var span := _span()
+	var depth := (_y(_room.low.y, 0.0) - at.y) / _lift
+	var inset := _inset * clampf(depth, BEFORE, 1.0)
+	var from := _x(span.x, 0.0) + inset
+	var wide := span.y * _cell - 2.0 * inset
+	var along := span.x + (at.x - from) / wide * span.y
+	if at.x < from:
+		along = span.x + (at.x - from) / _cell
+	elif at.x > from + wide:
+		along = span.x + span.y + (at.x - from - wide) / _cell
+	return {"along": floori(along), "row": clampi(floori(depth * _deep()), 0, _deep() - 1), "depth": depth}
+
+
+## The cell of the wall a foot at `at` is put in: past the room's ends the one there, across from it; else the one at the back, or, on the near part of
+## the floor or before it, the front one.
+func _wall_cell(at: Vector2) -> Vector3i:
+	var span := _span()
+	var on := _on_floor(at)
+	if on.along < span.x or on.along >= span.x + span.y:
+		return _floor_cell(clampi(on.along, span.x - 1, span.x + span.y), on.row)
+	return _floor_cell(on.along, -1 if on.depth < NEAR else _deep())
+
+
+## All its ways out, the furthest first: their part's name, foot, blocks, kind ("ladder", "stairs", else a passage), the way their flights rise,
+## and whether they stand in the room, on the rock left there, with a door at their top (its own stairs).
+func _ways_out() -> Array:
+	var ways := []
+	if not _room.entry.is_empty():
+		ways.append({"part": "entry", "blocks": _room.entry, "kind": _room.entry_kind, "rise": _room.entry_rise, "inside": false})
+	if not _room.well and not _room.way.is_empty():
+		ways.append({"part": "access", "blocks": _room.way, "kind": _room.access, "rise": _room.wall, "inside": _room.access == "stairs"})
+	for i: int in _room.more.size():
+		var way: Dictionary = _room.more[i]
+		ways.append({"part": "way:%d" % i, "blocks": way.way, "kind": "ladder" if way.rises.is_empty() else "stairs", "rise": way.wall, "inside": false})
+	for way: Dictionary in ways:
+		way.foot = _room.foot if way.part == "access" else way.blocks[0]
+		way.depth = _depth(way.foot)
+	ways.sort_custom(func(a, b): return a.depth > b.depth)
+	return ways
+
+
+## Which wall `cell` is in, as it is seen.
+func _wall_name(cell: Vector3i) -> String:
+	var span := _span()
+	if _along(cell) < span.x:
+		return "left wall"
+	if _along(cell) >= span.x + span.y:
+		return "right wall"
+	return "front wall" if _depth(cell) < 0.0 else "back wall"
+
+
+## The room's rectangle at its front, in pixels.
 func _box() -> Rect2:
 	var span := _span()
 	var tall: int = _room.high.y - _room.low.y + 1
@@ -220,18 +363,23 @@ func _box() -> Rect2:
 
 
 func _buttons() -> Dictionary:
-	var y := _face.size.y - FOOT + 4.0
-	var wide := floorf((_face.size.x - 16.0) / 3.0)
+	var y := _face.size.y - _foot + 4.0
+	var tall := _row - 5.0
+	var third := floorf((_face.size.x - 16.0) / 3.0)
+	var from := roundf(58.0 * _large)  # after the row's name
+	var wide := floorf((_face.size.x - from - 12.0) / 3.0)
+	var half := floorf((_face.size.x - from - 8.0) / 2.0)
+	var going: bool = _room.ordered >= 0
 	return {
-		"turn": Rect2(_face.size.x - 74.0, 1.0, 72.0, TITLE - 2.0),
-		"order": Rect2(4.0, y + 2.0 * ROW, wide if _room.ordered >= 0 else wide * 2.0 + 4.0, ROW - 5.0),
-		"drop": Rect2((8.0 + wide) if _room.ordered >= 0 else (12.0 + 2.0 * wide), y + 2.0 * ROW, wide, ROW - 5.0),
-		"cancel": Rect2(12.0 + 2.0 * wide, y + 2.0 * ROW, wide if _room.ordered >= 0 else 0.0, ROW - 5.0),
-		"ladder": Rect2(4.0, y, wide, ROW - 5.0),
-		"stairs": Rect2(8.0 + wide, y, wide, ROW - 5.0),
-		"spiral": Rect2(12.0 + 2.0 * wide, y, wide, ROW - 5.0),
-		"add_ladder": Rect2(8.0 + wide, y + ROW, 0.0 if _room.well else wide, ROW - 5.0),
-		"add_stairs": Rect2(12.0 + 2.0 * wide, y + ROW, 0.0 if _room.well else wide, ROW - 5.0),
+		"turn": Rect2(_face.size.x - roundf(74.0 * _large), 1.0, roundf(72.0 * _large), _title - 2.0),
+		"ladder": Rect2(from, y, wide, tall),
+		"stairs": Rect2(from + wide + 4.0, y, wide, tall),
+		"spiral": Rect2(from + 2.0 * wide + 8.0, y, wide, tall),
+		"add_ladder": Rect2(from, y + _row, 0.0 if _room.well else half, tall),
+		"add_stairs": Rect2(from + half + 4.0, y + _row, 0.0 if _room.well else half, tall),
+		"order": Rect2(4.0, y + 2.0 * _row, third if going else third * 2.0 + 4.0, tall),
+		"drop": Rect2((8.0 + third) if going else (12.0 + 2.0 * third), y + 2.0 * _row, third, tall),
+		"cancel": Rect2(12.0 + 2.0 * third, y + 2.0 * _row, third if going else 0.0, tall),
 	}
 
 
@@ -243,9 +391,12 @@ func _part(at: Vector2) -> String:
 	for name: String in buttons:
 		if buttons[name].has_point(at):
 			return name
-	if at.y > _face.size.y - FOOT or at.y < TITLE + SAID:
+	if at.y > _face.size.y - _foot or at.y < _head:
 		return ""
 	var box := _box()
+	for side: String in ["left", "right"]:
+		if _side_grip(side).grow(5.0).has_point(at):
+			return side
 	for i in range(_room.more.size() - 1, -2, -1):
 		var top := _top_of(i)
 		if top.size.x <= 0.0:
@@ -256,66 +407,65 @@ func _part(at: Vector2) -> String:
 			return "top:%d" % i
 	if at.x > box.position.x - REACH and at.x < box.end.x + REACH and absf(at.y - box.position.y) < REACH:
 		return "ceiling"
+	var ways := _ways_out()
+	ways.reverse()
+	for way: Dictionary in ways:
+		if way.kind == "spiral":
+			if _shaft().has_point(at):
+				return "access"
+			continue
+		for block: Vector3i in way.blocks:
+			if _spot(block).grow(1.0).has_point(at):
+				return way.part
 	if at.y > box.position.y and at.y < box.end.y:
 		if absf(at.x - box.position.x) < REACH:
 			return "left"
 		if absf(at.x - box.end.x) < REACH:
 			return "right"
-	for i in range(_room.more.size() - 1, -1, -1):
-		for block: Vector3i in _room.more[i].way:
-			if Rect2(_at(_along(block) - _first, block.y - _from.y), Vector2(_cell, _cell)).has_point(at):
-				return "way:%d" % i
-	for block: Vector3i in _room.entry:
-		if Rect2(_at(_along(block) - _first, block.y - _from.y), Vector2(_cell, _cell)).has_point(at):
-			return "entry"
-	if not _room.well:
-		for block: Vector3i in _room.way + _room.landings:
-			if Rect2(_at(_along(block) - _first, block.y - _from.y), Vector2(_cell, _cell)).has_point(at):
-				return "access"
 	return "room" if box.has_point(at) and not _room.dug else ""
 
 
 ## The highest block of the way out `index`, -1 for the room's own, in pixels; nothing for one whose height is the room's.
 func _top_of(index: int) -> Rect2:
-	var cell := Vector2(_cell, _cell)
 	if index < 0:
 		if _room.access == "spiral" and not _room.well and not _room.landings.is_empty():
-			return Rect2(_at(_along(_room.foot) - _first - 1, _room.landings.back().y - _from.y), Vector2(3.0 * _cell, _cell))
-		if _room.access != "ladder":
+			return Rect2(_shaft().position, Vector2(_shaft().size.x, _cell))
+		if _room.access != "ladder" or _room.way.is_empty():
 			return Rect2()
-	var block: Vector3i = _room.way[-1] if index < 0 else _room.more[index].way[-1]
-	return Rect2(_at(_along(block) - _first, block.y - _from.y), cell)
+	return _spot(_room.way[-1] if index < 0 else _room.more[index].way[-1])
+
+
+## The spiral's shaft, in pixels, from the floor to its last landing.
+func _shaft() -> Rect2:
+	var depth := _depth(_room.foot)
+	var middle := _along(_room.foot) + 0.5
+	var wide := (_x(middle + 1.5, depth) - _x(middle - 1.5, depth)) * (1.0 - 0.1 * depth)
+	var top := _y(_room.landings.back().y + 1, depth)
+	return Rect2(_x(middle, depth) - wide / 2.0, top, wide, _y(_room.foot.y, depth) - top)
+
+
+## What the room's end "left" or "right" is pulled by: on its edge, or past the ways out in that wall.
+func _side_grip(side: String) -> Rect2:
+	var box := _box()
+	var long := clampf(_cell * 1.2, 14.0, 34.0)
+	var x := box.position.x if side == "left" else box.end.x
+	for way: Dictionary in _ways_out():
+		if _wall_name(way.foot).begins_with(side):
+			var at := _spot(way.foot)
+			x = minf(x, at.position.x - 8.0) if side == "left" else maxf(x, at.end.x + 8.0)
+	return Rect2(x - 4.0, box.get_center().y - long / 2.0, 8.0, long)
 
 
 ## The cross that takes the way out `index` off, over its top, so clear of the next one.
 func _cross_of(index: int) -> Rect2:
 	var top := _top_of(index)
-	return Rect2(Vector2(roundf(top.get_center().x) - 6.0, top.position.y - 20.0), Vector2(12.0, 12.0))
-
-
-## The cell of the wall over the column `along`, on the floor's level: an end wall past the room's ends, else the one at the back. `foot` and
-## `wall`: where it is now, zero for a new one; `stairs`: at an end they keep to the back.
-func _wall_cell(along: int, foot: Vector3i, wall: Vector3i, stairs: bool) -> Vector3i:
-	var low: Vector3i = _room.low
-	var high: Vector3i = _room.high
-	var span := _span()
-	var last := span.x + span.y - 1
-	var at: Vector3i
-	if along < span.x or along > last:  # in the wall at that end, across from where it is
-		var across: Vector3i = (low + high) / 2
-		if wall != Vector3i.ZERO and _along(wall) != 0:
-			across = foot
-		elif stairs:  # along the wall at the back
-			across = high if _ahead.x + _ahead.z > 0 else low
-		at = across * (Vector3i.ONE - _right.abs()) + _right * clampi(along, span.x - 1, last + 1)
-	else:
-		at = _right * along + _ahead.abs() * (high + Vector3i.ONE if _ahead.x + _ahead.z > 0 else low - Vector3i.ONE)
-	return Vector3i(at.x, low.y, at.z)
+	var side := clampf(floorf(_cell * 0.7), 12.0, 18.0)
+	return Rect2(Vector2(roundf(top.get_center().x - side / 2.0), top.position.y - side - 8.0), Vector2(side, side))
 
 
 ## The cell under `at`, along and up from the world's floor.
 func _cell_at(at: Vector2) -> Vector2i:
-	return Vector2i(floori((at.x - NUMBERS) / _cell) + _first, floori((_face.size.y - FOOT - at.y) / _cell) + _from.y)
+	return Vector2i(floori((at.x - NUMBERS) / _cell) + _first, floori((_face.size.y - _foot - at.y) / _cell) + _from.y)
 
 
 func _point_at(part: String) -> void:
@@ -353,6 +503,12 @@ func _on_input(event: InputEvent) -> void:
 						_held = part
 						_taken = _cell_at(event.position)
 						_taken_low = _room.low
+						_to_foot = Vector2.ZERO
+						if part in ["left", "right"]:  # its grip may stand off its edge
+							_to_foot.x = (_box().position.x if part == "left" else _box().end.x) - event.position.x
+						for way: Dictionary in _ways_out():
+							if way.part == part:
+								_to_foot = foot_point(way.foot) - event.position
 			MOUSE_BUTTON_LEFT when not _held.is_empty():
 				var held := _held
 				_held = ""
@@ -387,46 +543,40 @@ func _pull(to: Vector2) -> void:
 		return
 	var index := int(_held.get_slice(":", 1))
 	if _held.begins_with("add_"):
-		if to.y < TITLE + SAID or to.y > _face.size.y - FOOT:
+		if to.y < _head or to.y > _face.size.y - _foot:
 			return
 		var count: int = _room.more.size()
 		var stairs := _held == "add_stairs"
-		way_added.emit(stairs, _wall_cell(floori(along), Vector3i.ZERO, Vector3i.ZERO, stairs))
+		way_added.emit(stairs, _wall_cell(to))
 		_held = "way:%d" % count if _room.more.size() > count else ""
 		return
 	if _held.begins_with("way:"):
 		if index < _room.more.size():
-			var way: Dictionary = _room.more[index]
-			way_put.emit(index, _wall_cell(floori(along), way.foot, way.wall, not way.rises.is_empty()))
+			way_put.emit(index, _wall_cell(to + _to_foot))
 		return
 	if _held.begins_with("top:"):
-		raised.emit(index, roundi((_face.size.y - FOOT - to.y) / _cell) + _from.y - 1)
+		var last: Vector3i = _room.landings.back() if _room.access == "spiral" and index < 0 else _room.way[-1] if index < 0 else _room.more[index].way[-1]
+		raised.emit(index, roundi(_level_at(to.y, _depth(last))) - 1)
 		return
 	if _held == "entry":
-		if not _room.entry.is_empty():
-			var from_it: Vector3i = _room.entry[0]
-			var at_end := _along(from_it) < span.x or _along(from_it) >= span.x + span.y
-			entry_put.emit(_wall_cell(floori(along), from_it, _right if at_end else Vector3i.ZERO, false))
+		entry_put.emit(_wall_cell(to + _to_foot))
 		return
 	if _held == "access":
-		var k := floori(along)
-		var last := span.x + span.y - 1
 		if _room.access == "spiral":
-			if span.y > 2:
-				var pillar: Vector3i = _room.foot
-				access_put.emit(pillar + _right * (clampi(k, span.x + 1, last - 1) - _along(pillar)))
-			return
-		access_put.emit(_wall_cell(k, _room.foot, _room.wall, _room.access == "stairs"))
+			var on := _on_floor(to + _to_foot)
+			access_put.emit(_floor_cell(clampi(on.along, span.x, span.x + span.y - 1), on.row))
+		else:
+			access_put.emit(_wall_cell(to + _to_foot))
 		return
 	if _held == "ceiling":
-		high.y = low.y + roundi((_face.size.y - FOOT - to.y) / _cell) + _from.y - low.y - 1
+		high.y = low.y + roundi((_face.size.y - _foot - to.y) / _cell) + _from.y - low.y - 1
 	else:
 		var from := span.x
 		var last := span.x + span.y - 1
 		if _held == "left":
-			from = mini(roundi(along), last)
+			from = mini(roundi(along + _to_foot.x / _cell), last)
 		else:
-			last = maxi(roundi(along) - 1, from)
+			last = maxi(roundi(along + _to_foot.x / _cell) - 1, from)
 		var ends := [from, last] if _right.x + _right.z > 0 else [-last, -from]
 		var most := _sim.world_size()
 		if _right.x != 0:
@@ -449,6 +599,15 @@ func _draw_face() -> void:
 			var what := code & 15
 			var at := _at(k, up)
 			var ground := what >= 3 and what <= 5
+			if what == 0:  # what stands behind, in the haze
+				var far := _code(k, up, _behind) & 15
+				if far >= 3 and far <= 8:
+					var low_by := 0.0 if far <= 5 else _cell / 2.0
+					_face.draw_rect(Rect2(at, square), SKY)
+					_face.draw_rect(Rect2(at + Vector2(0.0, low_by), Vector2(_cell, _cell - low_by)), GROUND[(far - 3) % 3].lerp(SKY, 0.6))
+					if code & 16:
+						_face.draw_rect(Rect2(at, square), ORDER)
+					continue
 			var color: Color = SKY if what == 0 else CAVE if what == 1 else NOTHING
 			if ground:
 				color = GROUND[what - 3]
@@ -461,34 +620,37 @@ func _draw_face() -> void:
 			if what >= 6 and what <= 8:  # a ramp from its end: half a block
 				_face.draw_rect(Rect2(at + Vector2(0.0, _cell / 2.0), Vector2(_cell, _cell / 2.0)), GROUND[what - 6])
 			if what == 9:
-				_draw_ladder(at)
+				_draw_ladder(Rect2(at, square))
 			if what >= 10:
-				_draw_flight(at, what == 10, GROUND[2])
+				_draw_flight(Rect2(at, square), what == 10, GROUND[2])
 			if code & 16:
 				_face.draw_rect(Rect2(at, square), ORDER)
 	_draw_room()
-	_face.draw_rect(Rect2(0.0, 0.0, _face.size.x, TITLE + SAID), NOTHING)
-	_face.draw_rect(Rect2(0.0, TITLE, NUMBERS - 1.0, _face.size.y), NOTHING)
-	_face.draw_rect(Rect2(0.0, _face.size.y - FOOT, _face.size.x, FOOT), NOTHING)
+	_face.draw_rect(Rect2(0.0, 0.0, _face.size.x, _head), NOTHING)
+	_face.draw_rect(Rect2(0.0, _title, NUMBERS - 1.0, _face.size.y), NOTHING)
+	_face.draw_rect(Rect2(0.0, _face.size.y - _foot, _face.size.x, _foot), NOTHING)
 	var font := get_theme_font("font", "Label")
 	var every := 1 if _cell >= 16.0 else 2 if _cell >= 9.0 else 5
 	for up in _size.y:
 		var y := _at(0.0, up).y
-		if (_from.y + up) % every == 0 and y > TITLE + SAID - 2.0:
+		if (_from.y + up) % every == 0 and y > _head - 2.0:
 			_face.draw_string(font, Vector2(0.0, y + _cell / 2.0 + 4.0), str(_from.y + up),
 				HORIZONTAL_ALIGNMENT_RIGHT, NUMBERS - 6.0, 11, NUMBER)
-	var ends := {Vector3i(1, 0, 0): "west to east", Vector3i(-1, 0, 0): "east to west",
-		Vector3i(0, 0, 1): "north to south", Vector3i(0, 0, -1): "south to north"}
-	_face.draw_string(font, Vector2(6.0, 14.0), "Section, %s" % ends[_right],
-		HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, PALE)
+	var sides := {Vector3i(0, 0, -1): "north", Vector3i(1, 0, 0): "east", Vector3i(0, 0, 1): "south", Vector3i(-1, 0, 0): "west"}
+	_face.draw_string(font, Vector2(6.0, _title - 6.0), "Seen from the side, looking %s" % sides[_ahead],
+		HORIZONTAL_ALIGNMENT_LEFT, -1, _font, PALE)
+	_note(Vector2(NUMBERS + 6.0, _head + _font + 4.0), sides[-_right].left(1).to_upper(), PALE)
+	_note(Vector2(_face.size.x - _font - 6.0, _head + _font + 4.0), sides[_right].left(1).to_upper(), PALE)
 	var tone: Color = TONES[_room.tone]
-	_face.draw_circle(Vector2(12.0, TITLE + 12.0), 5.0, tone)
-	_face.draw_multiline_string(font, Vector2(24.0, TITLE + 17.0), _room.verdict, HORIZONTAL_ALIGNMENT_LEFT,
-		_face.size.x - 30.0, FONT_SIZE, 2, tone.lightened(0.3))
+	_face.draw_circle(Vector2(12.0, _title + _font * 0.9), 5.0, tone)
+	_face.draw_multiline_string(font, Vector2(24.0, _title + _font * 1.3), _room.verdict, HORIZONTAL_ALIGNMENT_LEFT,
+		_face.size.x - 30.0, _font, 2, tone.lightened(0.3))
+	if _open:
+		_face.draw_string(font, Vector2(6.0, _head - 6.0), _tip(), HORIZONTAL_ALIGNMENT_LEFT, _face.size.x - 10.0, _font - 1, NOTE if not _over.is_empty() else NUMBER)
 	if _open:
 		var tall: bool = _room.high.y - _room.low.y + 1 > 2
 		_draw_button("turn", "Turn  R", false)
-		_draw_button("ladder", "Ladder" if tall else "None", _room.asked == "")
+		_draw_button("ladder", "Ladder" if tall else "Automatic", _room.asked == "")
 		_draw_button("stairs", "Stairs", _room.asked == "stairs")
 		_draw_button("spiral", "Spiral", _room.asked == "spiral")
 		var can: bool = _room.ok and not _room.as_is
@@ -502,8 +664,9 @@ func _draw_face() -> void:
 			var lower := "Go down %d level%s" % [_room.down, "" if _room.down == 1 else "s"]
 			var high := "%d high" % _room.tall
 			does = "Make it %s" % high if _room.down == 0 else lower if _room.tall == _room.high.y - _room.low.y + 1 else "%s, %s" % [lower, high]
+		_face.draw_string(font, Vector2(6.0, _buttons().ladder.get_center().y + 4.5), "Access", HORIZONTAL_ALIGNMENT_LEFT, -1, _font - 1, NUMBER)
 		if not _room.well:
-			_face.draw_string(font, Vector2(8.0, _buttons().add_ladder.get_center().y + 4.5), "Add a way out:", HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE - 1, NUMBER)
+			_face.draw_string(font, Vector2(6.0, _buttons().add_ladder.get_center().y + 4.5), "Add", HORIZONTAL_ALIGNMENT_LEFT, -1, _font - 1, NUMBER)
 			_draw_button("add_ladder", "+ Ladder", _held == "add_ladder")
 			_draw_button("add_stairs", "+ Stairs", _held == "add_stairs")
 		_draw_button("order", does, false, TONES.good if can else TONES.wait if _room.tall > 0 else Color(PALE, 0.25))
@@ -511,6 +674,29 @@ func _draw_face() -> void:
 		_draw_button("drop", "Close" if going or _room.as_is else "Drop it", false, Color(PALE, 0.6) if going or _room.as_is else TONES.bad)
 		if going:
 			_draw_button("cancel", "Cancel it", false, TONES.bad)
+
+
+## What the mouse does where it is.
+func _tip() -> String:
+	var part := _held if not _held.is_empty() else _over
+	var index := int(part.get_slice(":", 1))
+	match part.get_slice(":", 0):
+		"left", "right": return "Pull: longer or shorter"
+		"ceiling": return "Pull, or turn the wheel: higher or lower"
+		"room": return "Drag: move the room, up and down too"
+		"entry": return "Its way in, %s: drag its foot to another place" % _wall_name(_room.entry[0])
+		"access":
+			if _room.access == "spiral":
+				return "Its spiral: drag it over the floor"
+			return "Its %s, %s: drag it to another place" % [_room.access, _wall_name(_room.foot)]
+		"way" when index < _room.more.size():
+			var way: Dictionary = _room.more[index]
+			return "%s, %s: drag it; right click: take it off" % ["Ladder" if way.rises.is_empty() else "Stairs", _wall_name(way.foot)]
+		"top": return "Pull: as high as it should go"
+		"del": return "Take it off"
+		"add_ladder", "add_stairs": return "Drag it to a wall, or click: the first place there is"
+		"turn": return "Look from the next side"
+	return "Drag the room, its edges or its ways out" if not _room.dug else "Pull its edges, drag its ways out"
 
 
 ## `tint`: the colour of one that does something; of the others, as clear as can be, the choice made is orange.
@@ -522,48 +708,45 @@ func _draw_button(name: String, text: String, on: bool, tint := Color.TRANSPAREN
 		_face.draw_rect(at, Color(tint, 0.45 if _over == name else 0.25))
 	_face.draw_rect(at, ROOM if on else tint if tint.a > 0.0 else Color(PALE, 0.35), false, 1.0)
 	_face.draw_string(font, Vector2(at.position.x, at.get_center().y + 4.5), text,
-		HORIZONTAL_ALIGNMENT_CENTER, at.size.x, FONT_SIZE - 1, PALE)
+		HORIZONTAL_ALIGNMENT_CENTER, at.size.x, _font - 1, PALE)
 
 
-func _draw_ladder(at: Vector2, alpha := 1.0) -> void:
-	var w := maxf(1.0, _cell * 0.12)
-	for x: float in [0.2, 0.68]:
-		_face.draw_rect(Rect2(at + Vector2(_cell * x, 0.0), Vector2(w, _cell)), Color(LADDER, alpha))
+func _draw_ladder(at: Rect2, color := LADDER) -> void:
+	var w := maxf(1.5, at.size.x * 0.13)
+	for x: float in [0.18, 0.69]:
+		_face.draw_rect(Rect2(at.position + Vector2(at.size.x * x, 0.0), Vector2(w, at.size.y)), color)
 	for y: float in [0.2, 0.65]:
-		_face.draw_rect(Rect2(at + Vector2(_cell * 0.2, _cell * y), Vector2(_cell * 0.6, w)), Color(LADDER, alpha))
+		_face.draw_rect(Rect2(at.position + at.size * Vector2(0.18, y), Vector2(at.size.x * 0.64, w)), color)
 
 
-## Four steps in the cell at `at`, up to the right or to the left.
-func _draw_flight(at: Vector2, to_right: bool, color: Color) -> void:
+## Four steps in the cell seen at `at`, up to the right or to the left.
+func _draw_flight(at: Rect2, to_right: bool, rock: Color, color := LADDER) -> void:
 	for i in 4:
-		var high := _cell * (i + 0.5) / 4.0
-		var x := _cell * (i if to_right else 3 - i) / 4.0
-		_face.draw_rect(Rect2(at + Vector2(x, _cell - high), Vector2(_cell / 4.0, high)), color)
-		_face.draw_rect(Rect2(at + Vector2(x, _cell - high), Vector2(_cell / 4.0, 1.5)), LADDER)
+		var high := at.size.y * (i + 0.5) / 4.0
+		var from := Vector2(at.position.x + at.size.x * (i if to_right else 3 - i) / 4.0, at.end.y - high)
+		_face.draw_rect(Rect2(from, Vector2(at.size.x / 4.0, high)), rock)
+		_face.draw_rect(Rect2(from, Vector2(at.size.x / 4.0, 2.0)), color)
 
 
 ## The spiral as a sign of it, no plan: its shaft, open through the ceiling, its pillar, and the flights winding round it, one a level,
 ## before it bright, behind it dim; an arrow where it comes out.
 func _draw_spiral() -> void:
-	var foot: Vector3i = _room.foot
 	var last: Vector3i = _room.landings.back()
-	var left := _along(foot) - _first - 1
-	var tall: int = last.y - foot.y
-	var top := _at(left, last.y - _from.y)
-	var shaft := Rect2(top, Vector2(3.0, tall + 1) * _cell)
+	var depth := _depth(_room.foot)
+	var tall: int = last.y - _room.foot.y
+	var shaft := _shaft()
+	var top := shaft.position
 	_face.draw_rect(shaft, CAVE)
-	var wide := 3.0 * _cell
-	var foot_y := shaft.end.y
 	var thick := maxf(2.0, _cell * 0.2)
 	for before in [false, true]:
 		for level in tall:
 			if (level % 2 == 0) != before:
 				continue
-			var from := Vector2(top.x + (0.0 if before else wide), foot_y - level * _cell)
-			var to := Vector2(top.x + (wide if before else 0.0), foot_y - (level + 1) * _cell)
+			var from := Vector2(top.x if before else shaft.end.x, _y(_room.foot.y + level, depth))
+			var to := Vector2(shaft.end.x if before else top.x, _y(_room.foot.y + level + 1, depth))
 			_face.draw_line(from, to, LADDER if before else LADDER.darkened(0.55), thick, true)
 		if not before:
-			_face.draw_rect(Rect2(top + Vector2(_cell * 1.25, _cell), Vector2(_cell * 0.5, tall * _cell)), GROUND[2].lightened(0.15))
+			_face.draw_rect(Rect2(shaft.get_center().x - _cell * 0.25, top.y + _cell, _cell * 0.5, shaft.size.y - _cell), GROUND[2].lightened(0.15))
 	var held := _over == "access" or _held == "access"
 	_face.draw_rect(shaft, Color.WHITE if held else LADDER, false, 2.0)
 	# Where it comes out.
@@ -572,59 +755,93 @@ func _draw_spiral() -> void:
 	_note(Vector2(shaft.end.x + 5.0, top.y + 10.0), "up to level %d" % last.y, NOTE)
 
 
-## The access: a ladder, or the flights on the rock left under them and their door; at an end from its side, in the wall at the back whole,
-## in the one before the section faint.
-func _draw_access() -> void:
-	if _room.access == "spiral":
+## A way out where it stands: a ladder upright in its wall, stairs from their side or, away from the front or to it, step over step; darker at the back,
+## seen through before the room.
+func _draw_way(way: Dictionary) -> void:
+	if way.kind == "spiral":
 		_draw_spiral()
 		return
-	var wall: Vector3i = _room.wall
-	var end := _along(wall)
-	var front := wall == -_ahead
-	var alpha := 0.45 if front else 1.0
-	var square := Vector2(_cell, _cell)
-	for i: int in _room.way.size():
-		var block: Vector3i = _room.way[i]
-		var at := _at(_along(block) - _first, block.y - _from.y)
-		if _room.access == "ladder":
-			_draw_ladder(at, alpha)
-		elif i == _room.way.size() - 1:
-			_face.draw_rect(Rect2(at, square), Color(CAVE, alpha))
-			_face.draw_rect(Rect2(at, square), Color(LADDER, alpha), false, 2.0)
+	var before: bool = way.depth < 0.0
+	var clear := 0.6 if before else 1.0
+	var color := Color(LADDER.lightened(0.25) if before else LADDER.darkened(0.22 * clampf(way.depth, 0.0, 1.0)), clear)
+	var rock := Color(GROUND[2], clear)
+	var hole := Color(CAVE, 0.45 if before else 1.0)
+	var end := _along(way.rise)
+	var on: bool = way.part == _held or (way.part == _over and _held.is_empty())
+	var blocks: Array = way.blocks.duplicate()
+	blocks.sort_custom(func(a, b): return _depth(a) > _depth(b))
+	var whole := Rect2()
+	if way.kind == "stairs" and not way.inside:  # the air over them first: it hides no step
+		for block: Vector3i in blocks:
+			var at := _spot(block, end != 0)
+			_face.draw_rect(Rect2(at.position - Vector2(0.0, at.size.y), at.size * Vector2(1.0, 2.0)), hole)
+	for block: Vector3i in blocks:
+		var at := _spot(block, way.kind == "stairs" and end != 0)
+		whole = at if whole.size == Vector2.ZERO else whole.merge(at)
+		if way.kind == "ladder":
+			_face.draw_rect(at, hole)
+			_draw_ladder(at, color)
+		elif way.kind != "stairs" or (way.inside and block == way.blocks[-1]):  # a passage, or the door the stairs lead to
+			_face.draw_rect(at, hole)
+			_face.draw_rect(at, color, false, 2.0)
 		else:
-			var rock := Rect2(at + Vector2(0.0, _cell), Vector2(_cell, _cell * i))
+			if way.inside:  # on the rock left under it
+				_face.draw_rect(Rect2(at.position.x, at.end.y, at.size.x, maxf(_y(_room.low.y, _depth(block)) - at.end.y, 0.0)), rock)
 			if end != 0:
-				_face.draw_rect(rock, GROUND[2])
-				_draw_flight(at, end > 0, GROUND[2])
+				_draw_flight(at, end > 0, rock, color)
 			else:
-				for step in 4:
-					_face.draw_rect(Rect2(at + Vector2(0.0, _cell * (step + 0.5) / 4.0), Vector2(_cell, 1.5)), Color(LADDER, alpha))
-	if _over == "access" or _held == "access":
-		for block: Vector3i in _room.way:
-			_face.draw_rect(Rect2(_at(_along(block) - _first, block.y - _from.y), square), Color(PALE, 0.22))
+				for step in 4:  # the lowest nearest, so widest, or the highest
+					var high := (step + 0.5) / 4.0
+					var by := at.size.x * 0.05 * (step if way.rise == _ahead else 3 - step)
+					_face.draw_rect(Rect2(at.position.x + by, at.end.y - at.size.y * high, at.size.x - 2.0 * by, at.size.y / 4.0), rock.lightened(0.25 - 0.06 * step))
+					_face.draw_rect(Rect2(at.position.x + by, at.end.y - at.size.y * high, at.size.x - 2.0 * by, 2.0), color)
+		if on:
+			_face.draw_rect(at, Color(PALE, 0.22))
+	if before or on:
+		_face.draw_rect(whole.grow(1.0), Color.WHITE if on else Color(PALE, 0.65), false, 1.5)
 
 
-## The ways out added: a ladder upright in the wall, or stairs that lead away from the room; before the section faint.
-func _draw_ways() -> void:
-	var square := Vector2(_cell, _cell)
-	for i: int in _room.more.size():
-		var way: Dictionary = _room.more[i]
-		var alpha := 0.45 if way.wall == -_ahead else 1.0
-		var end := _along(way.wall)
-		for block: Vector3i in way.way:
-			var at := _at(_along(block) - _first, block.y - _from.y)
-			if way.rises.is_empty():
-				_face.draw_rect(Rect2(at, square), Color(CAVE, 0.8 * alpha))
-				_draw_ladder(at, alpha)
-			elif end != 0:
-				_face.draw_rect(Rect2(at - Vector2(0.0, _cell), Vector2(_cell, 2.0 * _cell)), CAVE)
-				_draw_flight(at, end > 0, GROUND[2])
-			else:
-				_face.draw_rect(Rect2(at, square), Color(CAVE, 0.8 * alpha))
-				for step in 4:
-					_face.draw_rect(Rect2(at + Vector2(0.0, _cell * (step + 0.5) / 4.0), Vector2(_cell, 1.5)), Color(LADDER, alpha))
-			if "way:%d" % i in [_over, _held]:
-				_face.draw_rect(Rect2(at, square), Color(PALE, 0.22))
+## The floor under the room's cell `cell`, as it is seen.
+func _draw_tile(cell: Vector3i, color: Color) -> void:
+	var by := (cell - _floor_cell(0, 0)) * _ahead
+	var near := float(by.x + by.z) / _deep()
+	var far := near + 1.0 / _deep()
+	var along := _along(cell)
+	var level: int = _room.low.y
+	_face.draw_colored_polygon(PackedVector2Array([Vector2(_x(along, near), _y(level, near)), Vector2(_x(along + 1, near), _y(level, near)),
+		Vector2(_x(along + 1, far), _y(level, far)), Vector2(_x(along, far), _y(level, far))]), color)
+
+
+## The room seen into: its floor in squares, its walls with a line a level, and on the floor the squares its ways out are reached from.
+func _draw_inside(color: Color) -> void:
+	var box := _box()
+	var low: int = _room.low.y
+	var high: int = _room.high.y
+	var span := _span()
+	var back := Rect2(_x(span.x, 1.0), box.position.y, box.size.x - 2.0 * _inset, _y(low, 1.0) - box.position.y)
+	_face.draw_rect(box, NOTHING.lerp(color, 0.62))  # the floor, then what stands on it
+	for side in 2:
+		var x := box.position.x if side == 0 else box.end.x
+		var x_back := back.position.x if side == 0 else back.end.x
+		_face.draw_colored_polygon(PackedVector2Array([Vector2(x, box.position.y), Vector2(x_back, box.position.y),
+			Vector2(x_back, back.end.y), Vector2(x, box.end.y)]), NOTHING.lerp(color, 0.27))
+	_face.draw_rect(back, NOTHING.lerp(color, 0.4))
+	for way: Dictionary in _ways_out():
+		if way.kind != "spiral":
+			_draw_tile(way.foot.clamp(_room.low, _room.high), Color(NOTE, 0.55))
+	var thin := Color(NOTHING, 0.35)
+	for level in range(low + 1, high + 1):
+		_face.draw_polyline(PackedVector2Array([Vector2(box.position.x, _y(level, 0.0)), Vector2(back.position.x, _y(level, 1.0)),
+			Vector2(back.end.x, _y(level, 1.0)), Vector2(box.end.x, _y(level, 0.0))]), thin, 1.0)
+	for along in range(span.x + 1, span.x + span.y):
+		_face.draw_line(Vector2(_x(along, 0.0), _y(low, 0.0)), Vector2(_x(along, 1.0), _y(low, 1.0)), thin, 1.0)
+	if _lift / _deep() >= 2.5:
+		for row in range(1, _deep()):
+			var depth := float(row) / _deep()
+			_face.draw_line(Vector2(_x(span.x, depth), _y(low, depth)), Vector2(_x(span.x + span.y, depth), _y(low, depth)), thin, 1.0)
+	_face.draw_polyline(PackedVector2Array([box.position + Vector2(0.0, box.size.y), Vector2(back.position.x, back.end.y), back.end, box.end]), Color(color, 0.8), 1.5)
+	for x: float in [back.position.x, back.end.x]:
+		_face.draw_line(Vector2(x, back.position.y), Vector2(x, back.end.y), Color(color, 0.8), 1.5)
 
 
 ## What the ways out are pulled up or down by, and the crosses that take off the ones added.
@@ -634,39 +851,26 @@ func _draw_tops() -> void:
 		if top.size.x <= 0.0:
 			continue
 		var name := "top:%d" % i
-		_draw_grip(name, Vector2(top.get_center().x, top.position.y), Vector2(clampf(_cell * 0.8, 9.0, 18.0), 6.0))
+		_draw_grip(name, Vector2(top.get_center().x, top.position.y), Vector2(clampf(_cell * 0.8, 9.0, 22.0), 7.0))
 		if name in [_over, _held]:
-			var last: Vector3i = _room.way[-1] if i < 0 else _room.more[i].way[-1]
+			var last: Vector3i = _room.landings.back() if i < 0 and _room.access == "spiral" else _room.way[-1] if i < 0 else _room.more[i].way[-1]
 			_note(Vector2(top.end.x + 20.0, top.position.y + 5.0), "up to level %d" % last.y, NOTE)
 		if i < 0:
 			continue
 		var cross := _cross_of(i)
 		_face.draw_rect(cross, Color(TONES.bad, 0.9 if _over == "del:%d" % i else 0.55))
-		_face.draw_line(cross.position + Vector2(3.0, 3.0), cross.end - Vector2(3.0, 3.0), PALE, 2.0)
-		_face.draw_line(cross.position + Vector2(9.0, 3.0), cross.position + Vector2(3.0, 9.0), PALE, 2.0)
+		var arm := cross.size.x * 0.25
+		for x: float in [-arm, arm]:
+			_face.draw_line(cross.get_center() - Vector2(x, arm), cross.get_center() + Vector2(x, arm), PALE, 2.0)
 
 
-## The way in dug with it, as it is seen from the section: before it or behind it too.
-func _draw_entry() -> void:
-	for block: Vector3i in _room.entry:
-		var at := _at(_along(block) - _first, block.y - _from.y)
-		_face.draw_rect(Rect2(at, Vector2(_cell, _cell)), CAVE)
-		match _room.entry_kind:
-			"ladder": _draw_ladder(at)
-			"stairs" when _along(_room.entry_rise) != 0: _draw_flight(at, _along(_room.entry_rise) > 0, GROUND[2])
-			_: _face.draw_rect(Rect2(at, Vector2(_cell, _cell)), LADDER, false, 1.0)
-		if "entry" in [_over, _held]:
-			_face.draw_rect(Rect2(at, Vector2(_cell, _cell)), Color(PALE, 0.22))
-
-
-## The stones to lay in the cells cut.
+## The stones to lay, in its walls and its floor, the furthest first.
 func _draw_stones() -> void:
-	var aside := _right.abs()
-	for block: Vector3i in _room.laid:
-		if block in _room.way or (block - _from) * (Vector3i.ONE - aside) * Vector3i(1, 0, 1) != Vector3i.ZERO:
-			continue
-		var at := Rect2(_at(_along(block) - _first, block.y - _from.y), Vector2(_cell, _cell))
-		_face.draw_rect(at, STONE)
+	var laid: Array = _room.laid.filter(func(block): return not block in _room.way)
+	laid.sort_custom(func(a, b): return _depth(a) > _depth(b))
+	for block: Vector3i in laid:
+		var at := _spot(block, true)
+		_face.draw_rect(at, STONE.darkened(0.25 * clampf(_depth(block), 0.0, 1.0)))
 		_face.draw_rect(at.grow(-1.0), PALE, false, 1.0)
 
 
@@ -675,36 +879,65 @@ func _draw_room() -> void:
 	var tall: int = _room.high.y - _room.low.y + 1
 	var box := _box()
 	var color: Color = ROOM if _room.ok or _room.as_is else REFUSED
-	_face.draw_rect(box, Color(color, 0.3))
-	for up in range(1, tall):
-		var y := box.end.y - up * _cell
-		_face.draw_line(Vector2(box.position.x, y), Vector2(box.end.x, y), Color(color, 0.45), 1.0)
-	_draw_entry()
-	_draw_access()
-	_draw_ways()
+	_draw_inside(color)
 	_draw_stones()
-	_draw_dwarf(box)
+	var ways := _ways_out()
+	for way: Dictionary in ways:
+		if way.depth >= 0.5:
+			_draw_way(way)
+	_draw_dwarf()
+	for way: Dictionary in ways:
+		if way.depth < 0.5 and way.depth >= 0.0:
+			_draw_way(way)
 	_face.draw_rect(box, color, false, 2.0)
-	_note(Vector2(box.end.x + _cell + 5.0, box.get_center().y + 5.0), ("%d levels" if _room.well else "%d high") % tall, color.lightened(0.35))
+	for way: Dictionary in ways:
+		if way.depth < 0.0:
+			_draw_way(way)
+	# Its height, on the side with the fewer ways out.
+	var text := ("%d levels" if _room.well else "%d high") % tall
+	var span := _span()
+	var right := ways.any(func(way): return way.blocks.any(func(b): return _along(b) >= span.x + span.y and _along(b) < span.x + span.y + 3))
+	var left := ways.any(func(way): return way.blocks.any(func(b): return _along(b) < span.x and _along(b) >= span.x - 3))
+	var x := box.end.x + 10.0
+	if right and not left:
+		x = box.position.x - 10.0 - get_theme_font("font", "Label").get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, _font + 1).x
+	elif right:
+		x += _cell + 14.0
+	_note(Vector2(maxf(x, NUMBERS + 2.0), box.get_center().y + 5.0), text, color.lightened(0.35))
 	var over: int = _room.over
 	var middle := roundf(box.get_center().x)
 	if over > 0 and _room.access != "spiral" and _room.more.is_empty():
-		var top := maxf(box.position.y - over * _cell, TITLE + SAID)
+		var top := maxf(box.position.y - over * _cell, _head)
 		_face.draw_line(Vector2(middle, box.position.y), Vector2(middle, top), NOTE, 2.0)
-		_note(Vector2(middle + 6.0, (box.position.y + top) / 2.0 + 5.0), "%d over it" % over, NOTE)
+		var above := "ground above: %d" % over
+		var aside := 6.0
+		if right and not left:  # clear of the ladder there
+			aside = -6.0 - get_theme_font("font", "Label").get_string_size(above, HORIZONTAL_ALIGNMENT_LEFT, -1, _font + 1).x
+		_note(Vector2(maxf(middle + aside, NUMBERS + 2.0), (box.position.y + top) / 2.0 + 5.0), above, NOTE)
 	if _open:
 		var long := clampf(_cell * 1.2, 12.0, 26.0)
-		_draw_grip("ceiling", Vector2(middle, box.position.y), Vector2(long, 6.0))
-		_draw_grip("left", Vector2(box.position.x, box.get_center().y), Vector2(6.0, long))
-		_draw_grip("right", Vector2(box.end.x, box.get_center().y), Vector2(6.0, long))
+		# Its ceiling's, as near the middle as is clear of theirs.
+		var tops := range(-1, _room.more.size()).map(_top_of).filter(func(top): return absf(top.position.y - box.position.y) < 12.0)
+		for step in 40:
+			var near := middle + (step / 2 + step % 2) * (1 if step % 2 == 1 else -1) * long / 4.0
+			if absf(near - middle) < (box.size.x - long) / 2.0 and not tops.any(func(top): return absf(top.get_center().x - near) < long):
+				middle = near
+				break
+		_draw_grip("ceiling", Vector2(middle, box.position.y), Vector2(long, 8.0))
+		for side: String in ["left", "right"]:
+			var grip := _side_grip(side)
+			_draw_grip(side, grip.get_center(), grip.size)
 		_draw_tops()
 
 
-## A dwarf on the floor, clear of the stairs.
-func _draw_dwarf(box: Rect2) -> void:
+## A dwarf halfway back on the floor, clear of the ways out.
+func _draw_dwarf() -> void:
 	var taken := {}
-	for block: Vector3i in _room.way + _room.landings:
-		taken[_along(block)] = true
+	for way: Dictionary in _ways_out():
+		for block: Vector3i in way.blocks:
+			taken[_along(block)] = true
+	for landing: Vector3i in _room.landings:
+		taken[_along(landing)] = true
 	var span := _span()
 	var k := span.x
 	for near in span.y:
@@ -713,9 +946,10 @@ func _draw_dwarf(box: Rect2) -> void:
 			break
 	if _room.access == "spiral" and taken.has(k):
 		return
-	var feet := Vector2(_at(k - _first + 0.5, 0.0).x, box.end.y)
-	_face.draw_rect(Rect2(feet + Vector2(-_cell * 0.24, -_cell * 0.52), Vector2(_cell * 0.48, _cell * 0.52)), COAT)
-	_face.draw_circle(feet + Vector2(0.0, -_cell * 0.66), _cell * 0.22, SKIN)
+	var feet := Vector2(_x(k + 0.5, 0.5), _y(_room.low.y, 0.5))
+	var cell := _cell * 0.95
+	_face.draw_rect(Rect2(feet + Vector2(-cell * 0.24, -cell * 0.52), Vector2(cell * 0.48, cell * 0.52)), COAT)
+	_face.draw_circle(feet + Vector2(0.0, -cell * 0.66), cell * 0.22, SKIN)
 
 
 func _draw_grip(part: String, middle: Vector2, long: Vector2) -> void:
@@ -727,7 +961,7 @@ func _draw_grip(part: String, middle: Vector2, long: Vector2) -> void:
 
 func _note(at: Vector2, text: String, color: Color) -> void:
 	var font := get_theme_font("font", "Label")
-	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE + 1).x
+	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, _font + 1).x
 	at.x = minf(at.x, _face.size.x - width - 4.0)
-	_face.draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE + 1, 5, NOTHING)
-	_face.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE + 1, color)
+	_face.draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, _font + 1, 5, NOTHING)
+	_face.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, _font + 1, color)

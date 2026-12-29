@@ -27,13 +27,15 @@ func run() -> bool:
 func _pull(name: String, cells: Vector2, shot := "") -> void:
 	var s: Control = main.section
 	var at: Vector2 = s._box().get_center()
+	var by: Vector2 = cells * s._cell
 	match name:
 		"ceiling": at.y = s._box().position.y
-		"left": at.x = s._box().position.x
-		"right": at.x = s._box().end.x
+		"left": at = s._side_grip("left").get_center()
+		"right": at = s._side_grip("right").get_center()
 		"access":
-			var block: Vector3i = s._room.way[0]
-			at = s._at(s._along(block) - s._first, block.y - s._from.y) + Vector2.ONE * s._cell / 2.0
+			var foot: Vector3i = s._room.foot
+			at = s._spot(foot).get_center()
+			by = s.foot_point(foot + s._right * int(cells.x)) - s.foot_point(foot)
 	var face: Vector2 = s._face.global_position
 	kit.hover(face + at)
 	await kit.frames(3)
@@ -42,11 +44,11 @@ func _pull(name: String, cells: Vector2, shot := "") -> void:
 	_button(face + at, true)
 	await kit.frames(2)
 	for part in [0.5, 1.0]:
-		kit.hover(face + at + cells * s._cell * part)
+		kit.hover(face + at + by * part)
 		await kit.frames(3)
 	if not shot.is_empty():
 		await kit.shot(shot)
-	_button(face + at + cells * s._cell, false)
+	_button(face + at + by, false)
 	await kit.frames(3)
 
 

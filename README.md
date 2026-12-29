@@ -310,6 +310,11 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   how much is left over it; a line on the mini-map shows where it cuts.
 - The game is paused while a room is laid out, from its first corner until it is ordered or dropped (`main.gd` `_hold_time`); Space does not
   resume it then, and it stays paused after when the player had paused it before.
+- The section has depth: the ground is cut at the room's front, what stands at its back is paler behind it, and the room is seen into like a stage. Its floor rises
+  to the wall at the back, where ladders are smaller and darker; one in the front wall is larger, before the room and seen through; those at the ends stand as far
+  back as they are; a yellow square on the floor shows where each is reached from. A way out is held by its foot: over the floor to the back, to an
+  end, or down to the front wall. The levels over the ceiling are not in perspective, so they match the numbers. A line under what is said of the room tells what
+  the mouse does where it points, and names the wall.
 - Laid out, it is dragged where it should be, in 3D, on the map or in the section (up and down too there, the level shown following), and so is its
   ladder or its stairs, to any wall (`_room_press`, `_put_room`, `_put_access`). A room dug already is not moved. Shots:
   `--room-move-only` (`shots/room_move.gd`, `106*.png`), in no other run.
