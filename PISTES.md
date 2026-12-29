@@ -79,3 +79,23 @@ colonie, la colonie produit et découvre, et ce qu'elle gagne renforce l'expédi
 - Quelles lumières dehors la nuit : les lampes de casque, qui n'éclairent aujourd'hui que ce qui
   est creusé, des torches ou des lanternes à poser ?
 - Sous terre, rien ne devrait changer, sauf la lumière qui tombe par les ouvertures.
+
+## Bâtir à l'extérieur (noté le 29 décembre 2026)
+
+- Construire des pièces et des bâtiments en surface, et pas seulement creuser des salles.
+- Le joueur choisit les matériaux, le toit, la forme, etc.
+
+À creuser :
+
+- L'outil doit rester aussi simple que l'outil Salle : tracer le sol, tirer les murs et le toit dans
+  la coupe, avec les mêmes étiquettes d'état et les mêmes boutons. Est-ce le même outil, qui creuse
+  sous terre et bâtit dehors, ou un second ?
+- Quels matériaux d'abord : la pierre et le bois, que la colonie a déjà ? Changent-ils seulement
+  l'aspect, ou aussi la solidité, la chaleur, le bonheur des nains ?
+- Quels toits (plat, à une pente, à deux pentes) et quelles formes : le rectangle d'abord, puis des
+  pièces accolées, des étages ? Comment voit-on l'intérieur : la coupe par niveau suffit-elle ?
+- Portes et fenêtres : posées d'office comme l'entrée d'une salle, puis déplaçables à la souris ?
+- Comment les nains montent-ils les murs hauts et le toit : échafaudage, échelle provisoire ?
+- À quoi sert un bâtiment plutôt qu'une salle creusée : s'abriter en attendant de creuser, stocker,
+  accueillir des marchands, loger un atelier ?
+- L'outil Combler pose déjà un sol, une pierre par bloc : les murs pourraient partir de là.
