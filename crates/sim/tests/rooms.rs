@@ -220,6 +220,15 @@ fn a_room_needs_a_whole_level_over_and_under_it() {
     assert!(at(TOP - 3, 2).is_ok());
     assert!(matches!(at(TOP - 2, 2), Err(RoomError::NoRoof(p)) if p.y == TOP - 1));
     assert!(matches!(at(TOP - 3, 3), Err(RoomError::NoRoof(_))));
+    // What could be instead: lower down, or where it is and not so high.
+    let fit = |y: i32, height: i32, stays: bool| {
+        let low = Pos::new(12, y, 12);
+        s.room_that_fits(low, low.offset(3, height - 1, 3), AUTO, stays, &s.reaches())
+    };
+    assert_eq!(fit(TOP - 2, 2, false), Some((1, 2)));
+    assert_eq!(fit(TOP - 1, 3, false), Some((3, 3)));
+    assert_eq!(fit(TOP - 3, 3, true), Some((0, 2)));
+    assert_eq!(fit(TOP - 2, 2, true), None);
     assert_eq!(at(FLOOR, 1), Err(RoomError::Height));
     assert_eq!(at(FLOOR, ROOM_HEIGHTS.1 + 1), Err(RoomError::Height));
     assert!(matches!(

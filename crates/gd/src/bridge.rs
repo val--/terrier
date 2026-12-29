@@ -492,6 +492,8 @@ impl TerrierSim {
     /// lowest and highest corner blocks, the access it gets ("ladder", "stairs", "spiral" or ""), the cell of its wall on the
     /// floor's level (a spiral's pillar), the way to that wall (zero for a spiral), the blocks of the ladder or of the flights and their
     /// door (a spiral's last landing) from the lowest up, the way each flight rises, a spiral's landings, whether it is a stairwell, how many levels of ground are left over it, and the HUD's line, "Room: 5 × 4, 3 high, 5 levels over it, a ladder in its east wall", or why not.
+    /// `ordered`: the room ordered it takes the place of, -1 for none. `verdict` and `tone` ("good", "wait", "bad") say whether it can be; `down` and
+    /// `tall`, for one too high, how many levels lower and how high it could be (`too_high`).
     #[func]
     fn check_room(
         &mut self,
@@ -507,7 +509,13 @@ impl TerrierSim {
         let reaches = self.dig_check.reaches(&self.sim);
         let Some(work) = room_work(&self.sim, reaches, ordered, low) else {
             let plan = (self.sim).check_room_with(low, high, wish, reaches);
-            return room_answer(&self.sim, low, high, &plan);
+            let mut answer = room_answer(&self.sim, low, high, &plan);
+            if matches!(plan, Err(RoomError::NoRoof(_))) && !is_well(low, high) {
+                let stays = self.sim.room_at(low).is_some();
+                let fit = (self.sim).room_that_fits(low, high, wish, stays, reaches);
+                too_high(&mut answer, low, high, fit);
+            }
+            return answer;
         };
         let plan = (self.sim).check_room_change(work.id, low, high, wish, reaches);
         let mut answer = room_answer(&self.sim, low, high, &plan);
@@ -2313,6 +2321,8 @@ fn room_answer(
     dict(&[
         ("ordered", (-1i64).to_variant()),
         ("mends", false.to_variant()),
+        ("down", 0i32.to_variant()),
+        ("tall", 0i32.to_variant()),
         ("entry", entry.to_variant()),
         ("entry_kind", entry_kind.to_variant()),
         ("entry_rise", entry_rise.to_variant()),
@@ -2336,6 +2346,26 @@ fn room_answer(
             room_text(sim, low, high, over, plan, access).to_variant(),
         ),
     ])
+}
+
+/// Has `answer` say that the room is too high for the ground it is in, and what could be instead (`Sim::room_that_fits`): `down`, how many
+/// levels lower, and `tall`, how high; 0 for `tall` when nothing could.
+fn too_high(answer: &mut VarDictionary, low: Pos, high: Pos, fit: Option<(i32, i32)>) {
+    let levels = |n: i32| format!("go down {n} level{}", if n == 1 { "" } else { "s" });
+    let what = match fit {
+        Some((down, tall)) if tall == high.y - low.y + 1 => levels(down),
+        Some((0, tall)) => format!("{tall} high at most here"),
+        Some((down, tall)) => format!("{}, {tall} high at most", levels(down)),
+        None => "no ground left over it, nor room for it lower down".into(),
+    };
+    let (down, tall) = fit.unwrap_or_default();
+    answer.set("down", down);
+    answer.set("tall", tall);
+    answer.set("verdict", format!("Too high: {what}"));
+    answer.set(
+        "text",
+        format!("Room: {}, too high: {what}", room_size(low, high)),
+    );
 }
 
 /// The fewest whole levels of ground over the blocks of a room's top level, up to open air.

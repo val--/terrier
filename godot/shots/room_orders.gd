@@ -1,7 +1,7 @@
 extends "res://shots/rooms.gd"
 ## Shots 104 (`--room-orders-only`, in no other run): on the seed-42 world as it starts, a room laid out in the rock where nobody can get:
 ## it takes a way in (104a), ordered it has its tag (104b, on the map 104c, from the surface 104d); a dwarf at it (104e), the tag clicked
-## (104f), a side pulled out and the change ordered with the section's button (104g), dug (104h); one more, cancelled with its button. Fails
+## (104f), a side pulled out and the change ordered with the section's button (104g), dug (104h); one more, cancelled with its button; one laid out from the grass up (104i), brought down with its button (104j), and dropped with it. Fails
 ## unless the tag says how it gets on, the click opens its room as ordered, and the room is dug as changed.
 
 const FLOOR_LEVEL := 2
@@ -88,6 +88,30 @@ func run() -> bool:
 	await _press_button("cancel")
 	if not _work().is_empty() or not main._room.is_empty():
 		return kit.fail("room orders shots: not cancelled")
+	return await _too_high()
+
+
+## A room laid out at the grass's level, all sky but its floor.
+func _too_high() -> bool:
+	Engine.time_scale = 1.0
+	var level: int = main.sim.surface_level(CORNER.x - 6.0, CORNER.y + 1.0)
+	var room := await _lay(CORNER + Vector2i(-7, 0), Vector2i(4, 4), level)
+	print("too high: %s | %s" % [main.message.text, room.get("verdict", "")])
+	await kit.shot("104i_too_high")
+	if room.is_empty() or room.ok or room.down < 1 or not room.verdict.begins_with("Too high: go down"):
+		return kit.fail("room orders shots: not told as too high: %s" % room)
+	var from := Time.get_ticks_usec()
+	main.sim.check_room(room.low, Vector3i(room.high.x, room.low.y, room.high.z), 3, "", main.ANYWHERE, -1)
+	print("too high: asked in %d usec" % (Time.get_ticks_usec() - from))
+	await _press_button("order")
+	var lower: Dictionary = main._check_room()
+	print("brought down: %s" % lower.get("verdict", ""))
+	await kit.shot("104j_brought_down")
+	if lower.is_empty() or not lower.ok or lower.low.y != room.low.y - room.down or main.sim.view_level() != lower.low.y:
+		return kit.fail("room orders shots: not brought down: %s" % lower)
+	await _press_button("drop")
+	if not main._room.is_empty() or not _work().is_empty():
+		return kit.fail("room orders shots: not dropped")
 	return true
 
 
@@ -104,14 +128,14 @@ func _press_button(name: String) -> void:
 	await kit.frames(4)
 
 
-## A room's floor dragged from `corner` on, on FLOOR_LEVEL, three levels high.
-func _lay(corner: Vector2i, sides: Vector2i) -> Dictionary:
-	main.sim.set_view_level(FLOOR_LEVEL)
+## A room's floor dragged from `corner` on, on `level`, three levels high.
+func _lay(corner: Vector2i, sides: Vector2i, level := FLOOR_LEVEL) -> Dictionary:
+	main.sim.set_view_level(level)
 	main._on_level_changed()
 	main._room_height = 3
 	_look(NEAR)
 	await kit.frames(4)
-	var from := Vector3i(corner.x, FLOOR_LEVEL, corner.y)
+	var from := Vector3i(corner.x, level, corner.y)
 	var to := from + Vector3i(sides.x - 1, 0, sides.y - 1)
 	kit.hover(_on_screen(from))
 	await kit.frames(2)

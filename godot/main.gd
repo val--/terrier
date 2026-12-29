@@ -410,6 +410,12 @@ var _room_preview: Node3D
 var _room_materials: Array[ShaderMaterial] = []
 var _room_key := []
 var _outline_materials := {}
+## The column the levels are stepped over (_hold_column), its shaft, and how long that still shows.
+var _held := {}
+var _held_left := 0.0
+var _held_mark: Node3D
+var _held_material: Material
+const HELD_TIME := 4.0
 ## Counts the orders given or cancelled and the stockpile changes made on the map
 ## (_orders_changed). Answers kept on what the orders are (_check_ladder) are kept for it with the
 ## sim's tick: while paused the tick stands still, the orders do not.
@@ -545,6 +551,9 @@ func _ready() -> void:
 		var thin := _edged(hollow, Color(tint, 0.0), Color(tint, 0.8), _drag_box.size)
 		thin.set_shader_parameter("width", 0.035)
 		_outline_materials[tone] = thin
+	_held_mark = Node3D.new()
+	add_child(_held_mark)
+	_held_material = _edged(hollow, Color(1.0, 1.0, 1.0, 0.06), Color(1.0, 1.0, 1.0, 0.9), _drag_box.size)
 	_blocked_tile = PlaneMesh.new()
 	_blocked_tile.size = Vector2.ONE * 0.96
 	var red := StandardMaterial3D.new()
@@ -635,6 +644,7 @@ func _ready() -> void:
 	section.dropped.connect(func(): cancel_drag("Room dropped"))
 	section.ordered.connect(room_click)
 	section.called_off.connect(_call_off_room)
+	section.fitted.connect(_fit_room)
 	_build_pause_mark()
 	journal = Journal.new(HUD_PANEL)
 	greetings = Greetings.new(sim)
@@ -822,6 +832,8 @@ func _process(delta: float) -> void:
 	_update_gauge()
 	_refused_flash = maxf(0.0, _refused_flash - real)
 	_blocked_left = maxf(0.0, _blocked_left - real)
+	_held_left = maxf(0.0, _held_left - real)
+	_held_mark.visible = _held_left > 0.0 and _level_cut()
 	message.modulate.a = maxf(0.0, message.modulate.a - real * 0.4)
 	var unsaved := saves.tick(real, sim, _looked_at(), _orders_stamp)
 	if not unsaved.is_empty():
@@ -1563,8 +1575,10 @@ func step_level(delta: int) -> void:
 	if _room_shown():
 		_set_room_height(_room_tall() + delta)
 		return
+	var held := _column_at(get_viewport().get_mouse_position())
 	if not view_2d and not world.level_mode():
 		set_level_cut(true)  # drops the drag under way, saying so
+		_hold_column(held)
 		return
 	var cancelled := false if not _ladder.is_empty() else cancel_drag()
 	if not view_2d and rig.follow != null:
@@ -1572,6 +1586,46 @@ func step_level(delta: int) -> void:
 		_say(_noting_cancel("Follow dwarf: off (the level was changed)", cancelled), true)
 	sim.set_view_level(sim.view_level() + delta)
 	_on_level_changed()
+	_hold_column(held)
+
+
+## The ground's column under the pointer in 3D: `{at, mouse}`, where in the world, and on the screen; empty over the HUD, off the ground and
+## on the map, where a level is straight under the other. While neither the pointer nor the view moves it stays the one of
+## the first step, whatever stands before it on the way.
+func _column_at(mouse: Vector2) -> Dictionary:
+	if view_2d or get_viewport().gui_get_hovered_control() != null:
+		return {}
+	if not _held.is_empty() and _held.mouse == mouse and _held.view == [rig.global_transform, camera.size]:
+		return _held
+	var from := camera.project_ray_origin(mouse)
+	var along := camera.project_ray_normal(mouse)
+	var under: Dictionary = world.pick_level(from, along) if world.level_mode() else world.pick(from, along)
+	if not under.hit:
+		return {}
+	var block := Vector3(under.block)
+	var top := minf(block.y + 1.0, world.cut_height())
+	var at := from + along * ((top - from.y) / along.y)
+	at.x = clampf(at.x, block.x + 0.15, block.x + 0.85)
+	at.z = clampf(at.z, block.z + 0.15, block.z + 0.85)
+	return {"at": at, "mouse": mouse}
+
+
+## After a level step: the column `held` (_column_at) is still under the pointer, and a shaft shows it for HELD_TIME, from the level shown up or down
+## to where the pointer found it.
+func _hold_column(held: Dictionary) -> void:
+	if held.is_empty():
+		return
+	var at: Vector3 = held.at
+	var under: Dictionary = world.pick_level(Vector3(at.x, sim.world_size().y + 1.0, at.z), Vector3.DOWN)
+	var top := minf(under.block.y + 1.0, world.cut_height()) if under.hit else float(sim.view_level())
+	rig.hold(Vector3(at.x, top, at.z), held.mouse, sim.view_level() + rig.FOLLOW_OFFSET.y)
+	_held = {"at": at, "mouse": held.mouse, "view": [rig.global_transform, camera.size]}
+	_held_left = HELD_TIME
+	for child in _held_mark.get_children():
+		child.queue_free()
+	var cell := Vector3(floorf(at.x), 0.0, floorf(at.z))
+	_room_box(cell + Vector3.UP * minf(top, at.y - 0.1), cell + Vector3(1.0, maxf(top + 0.1, at.y), 1.0), _held_material, _held_mark)
+	_update_hover(held.mouse)
 
 
 func _on_level_changed() -> void:
@@ -1945,6 +1999,22 @@ func _call_off_room() -> void:
 	_update_hover(get_viewport().get_mouse_position())
 
 
+## The section's button, on a room too high for the ground it is in: it goes down, its floor's level with it, or is made lower.
+func _fit_room() -> void:
+	var fit := _check_room()
+	if fit.is_empty() or fit.tall == 0:
+		return
+	var down: Vector3i = Vector3i.DOWN * fit.down
+	_room.from += down
+	_room.to += down
+	if _room_at != ANYWHERE:
+		_room_at += down
+	if sim.view_level() != _room.from.y:
+		sim.set_view_level(_room.from.y)
+		_on_level_changed()
+	_set_room_height(fit.tall)
+
+
 ## The room already dug under the pointer (TerrierSim.room_at; empty: none), `block` being the hovered one on the level shown, asked
 ## again when it or the ground changes.
 func _dug_room_at(block: Vector3i) -> Dictionary:
@@ -2031,7 +2101,7 @@ func _room_hint(room: Dictionary) -> String:
 	if room.as_is:
 		return "shape it in the section, or choose another access"
 	if not room.ok:
-		return "change it in the section, Esc: drop it"
+		return "Esc: drop it" if room.tall > 0 else "change it in the section, Esc: drop it"
 	var order := "   click: %s, Esc: drop it" % ("change it" if room.ordered >= 0 else "order it")
 	if not room.laid.is_empty():  # a long line already
 		return order.strip_edges()

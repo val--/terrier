@@ -171,6 +171,36 @@ impl Sim {
         Ok(self.with_way_in(low, high, wish, reaches, plan))
     }
 
+    /// For a room refused by `RoomError::NoRoof`, the nearest to it that could be: how many levels down, and how high. As high as
+    /// asked when that can be, else the highest where it is, else the highest lower down. One dug already (`stays`) is not moved.
+    pub fn room_that_fits(
+        &self,
+        low: Pos,
+        high: Pos,
+        wish: RoomWish,
+        stays: bool,
+        reaches: &[Reach],
+    ) -> Option<(i32, i32)> {
+        let height = high.y - low.y + 1;
+        let fits = |down: i32, height: i32| {
+            let low = low.offset(0, -down, 0);
+            let top = Pos::new(high.x, low.y + height - 1, high.z);
+            let wish = RoomWish {
+                at: wish.at.map(|at| at.offset(0, -down, 0)),
+                ..wish
+            };
+            let roofed = (low.z..=high.z)
+                .all(|z| (low.x..=high.x).all(|x| self.world.is_full(Pos::new(x, top.y + 1, z))));
+            roofed && self.plan_room(low, top, wish, reaches).is_ok()
+        };
+        let lower = 1..=if stays { 0 } else { low.y };
+        let shorter = (ROOM_HEIGHTS.0..height).rev();
+        (lower.clone().map(|down| (down, height)))
+            .chain(shorter.clone().map(|h| (0, h)))
+            .chain(shorter.flat_map(|h| lower.clone().map(move |down| (down, h))))
+            .find(|&(down, h)| fits(down, h))
+    }
+
     /// The room and its access, wherever dwarves can get.
     fn plan_room(
         &self,
@@ -221,6 +251,12 @@ impl Sim {
         let taken = |p: Pos| ladders.iter().any(|&(q, _)| q == p);
         // One that goes on up through its ceiling stays: it is the way up, and out.
         let through = |p: Pos| goes_through(world, p, high.y);
+        // Said before what else is in its way: nothing else mends it.
+        if let Some(p) = level(high.y)
+            .find(|p| !holds(p.up()) && !winds_through(world, p.up()) && !through(p.up()))
+        {
+            return Err(RoomError::NoRoof(p));
+        }
         let there = self.room_access(low, high);
         // Asked for as it is.
         let same = there.as_ref().is_some_and(|a| {
@@ -253,11 +289,6 @@ impl Sim {
                 Err(DigError::NotSolid) => {}
                 Err(e) => return Err(RoomError::Block(p, e)),
             }
-        }
-        if let Some(p) = level(high.y)
-            .find(|p| !holds(p.up()) && !winds_through(world, p.up()) && !through(p.up()))
-        {
-            return Err(RoomError::NoRoof(p));
         }
         if let Some(p) = level(low.y).find(|p| !holds(p.down())) {
             return Err(RoomError::NoFloor(p));

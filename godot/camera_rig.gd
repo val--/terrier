@@ -5,7 +5,7 @@ extends Node3D
 ## With `follow` set (main.gd toggles it on the dwarf), the rig glides after that node; panning
 ## stops following, rotating and zooming do not (they keep the same look-at point).
 ## glide_height moves the look-at point to another height (main.gd: on a level change), keeping
-## its x and z; following overrides it.
+## its x and z; following overrides it. `hold` keeps a place of the ground under the pointer instead.
 
 const PITCH := -35.264  # true isometric
 ## The angles, in the order C goes through them. Behind a wall one block tall, the floor hidden is
@@ -139,6 +139,15 @@ func _apply() -> void:
 
 func glide_height(y: float) -> void:
 	_glide_y = y
+
+
+## Moves the view, at once, so that `at` in the world is under `screen_pos`, the look-at point at the height `y`.
+func hold(at: Vector3, screen_pos: Vector2, y: float) -> void:
+	_glide_y = NAN
+	var off := global_transform.affine_inverse() * camera.project_ray_origin(screen_pos)
+	var to := at - global_basis.x * off.x - global_basis.y * off.y
+	# Along the view nothing moves on the screen.
+	position = to + global_basis.z * ((y - to.y) / global_basis.z.y)
 
 
 func _pan(screen_delta: Vector2) -> void:

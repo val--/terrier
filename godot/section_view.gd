@@ -13,11 +13,13 @@ signal access_chosen(kind: String)
 ## Its access put at the wall over this cell, on the floor's level, or its spiral's pillar on it.
 signal access_put(at: Vector3i)
 signal turned
-## A right click.
+## A right click, or the button that drops it.
 signal dropped
 ## The buttons under it: the room is ordered as it is laid out, or the one ordered already is cancelled.
 signal ordered
 signal called_off
+## Refused as too high: it is put where it can be.
+signal fitted
 
 ## Its height, a share of its width.
 const ASPECT := 0.8
@@ -197,7 +199,8 @@ func _buttons() -> Dictionary:
 	var wide := floorf((_face.size.x - 16.0) / 3.0)
 	return {
 		"turn": Rect2(_face.size.x - 74.0, 1.0, 72.0, TITLE - 2.0),
-		"order": Rect2(4.0, y + FOOT / 2.0, _face.size.x - 8.0 if _room.ordered < 0 else wide * 2.0 + 4.0, FOOT / 2.0 - 5.0),
+		"order": Rect2(4.0, y + FOOT / 2.0, wide if _room.ordered >= 0 else wide * 2.0 + 4.0, FOOT / 2.0 - 5.0),
+		"drop": Rect2((8.0 + wide) if _room.ordered >= 0 else (12.0 + 2.0 * wide), y + FOOT / 2.0, wide, FOOT / 2.0 - 5.0),
 		"cancel": Rect2(12.0 + 2.0 * wide, y + FOOT / 2.0, wide if _room.ordered >= 0 else 0.0, FOOT / 2.0 - 5.0),
 		"ladder": Rect2(4.0, y, wide, FOOT / 2.0 - 5.0),
 		"stairs": Rect2(8.0 + wide, y, wide, FOOT / 2.0 - 5.0),
@@ -255,6 +258,9 @@ func _on_input(event: InputEvent) -> void:
 					"order":
 						if _room.ok and not _room.as_is:
 							ordered.emit()
+						elif _room.tall > 0:
+							fitted.emit()
+					"drop": dropped.emit()
 					"cancel": called_off.emit()
 					"stairs", "spiral": access_chosen.emit(part)
 					_:
@@ -380,7 +386,13 @@ func _draw_face() -> void:
 			does = ("Plan it again" if _room.entry.is_empty() else "Give it a way in") if _room.mends else "Change it" if going else "Dig it"
 		elif _room.as_is:
 			does = "Nothing to change"
-		_draw_button("order", does, false, TONES.good if can else Color(PALE, 0.25))
+		elif _room.tall > 0:
+			var lower := "Go down %d level%s" % [_room.down, "" if _room.down == 1 else "s"]
+			var high := "%d high" % _room.tall
+			does = "Make it %s" % high if _room.down == 0 else lower if _room.tall == _room.high.y - _room.low.y + 1 else "%s, %s" % [lower, high]
+		_draw_button("order", does, false, TONES.good if can else TONES.wait if _room.tall > 0 else Color(PALE, 0.25))
+		# Nothing of it is lost when it is there already.
+		_draw_button("drop", "Close" if going or _room.as_is else "Drop it", false, Color(PALE, 0.6) if going or _room.as_is else TONES.bad)
 		if going:
 			_draw_button("cancel", "Cancel it", false, TONES.bad)
 

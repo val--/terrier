@@ -343,6 +343,9 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   amber, waiting (a free dwarf, a stone, its way in); red, nobody can get there or nothing left can be done. With what is done of it, and in 3D its box.
 - A click on the tag, or on the room with the room tool, lays it out as ordered: change it, give it a way in or cancel it with the buttons
   under the section (`Sim::change_room`: what is dug stays). The line under the section's title says first whether it can be.
+- One with no whole level of ground over it is told as too high before anything else in its way, with what would do
+  (`Sim::room_that_fits`): "Too high: go down 4 levels", or how high it can be; the button under the section does it. One dug already is not moved.
+- "Drop it" under the section gives up a room not ordered yet, as Esc and a right click do; "Close", for one ordered or dug, changes nothing.
 - A ladder that goes on up through the ceiling stays when the room is made larger round it.
 - Known limit: when a cavern takes its floor away, what is left of the room waits, its tag red; cancel it then, or fill the hole.
 - Shots: `--room-orders-only` (`shots/room_orders.gd`, `104*.png`), in no other run.
@@ -567,7 +570,10 @@ dwarf standing at height `l` sees, as on the map. Everything above the level is 
 ramps, boulders, dig markers, the dwarf when he is higher; trees greyed, below), the blocks the level cuts
 (those at height `l`) are capped with a dark top (below), and the floor (height `l - 1`) and
 anything lower shows (darkened by depth).
-The view glides to the level's height on every change. PgUp / PgDn (T / G) step it; in the whole
+The view goes to the level's height on every change. PgUp / PgDn (T / G) step it, and the column of the ground under the pointer
+stays under it (`main.gd` `_hold_column`, `camera_rig.gd` `hold`), a white shaft showing it for 4 s, from the level shown to where the
+pointer found it; with the pointer over the HUD or off the ground the view only glides. Shots: `--level-hold-only`
+(`shots/level_hold.gd`, `105*.png`), in no other run. In the whole
 world the first press only turns the cut on at the current level. In follow mode (F) the level
 follows the dwarf; changing it by hand turns follow off.
 

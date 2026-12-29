@@ -55,6 +55,7 @@ extends Node
 ## with `--room-change-only`, only room_change.gd (102, a dug room changed: stairs built in it, made larger; in no other run);
 ## with `--fill-only`, only fill.gd (103, a pit given its floor back and blocks laid on a floor; in no other run);
 ## with `--room-orders-only`, only room_orders.gd (104, a room nobody could get to, its tag, changed and cancelled; in no other run);
+## with `--level-hold-only`, only level_hold.gd (105, the column under the pointer kept through the levels; in no other run);
 ## with `--smooth-only`, only smooth.gd (95, walls worked smooth and their torches; in no other run);
 ## with `--underground-only`, only underground.gd (72, an underground level on the map alone,
 ## with hidden caverns and without) then fort.gd (73, the fort of the player's screenshot; in no
@@ -195,6 +196,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/fill.gd")]
 	if "--room-orders-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/room_orders.gd")]
+	if "--level-hold-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/level_hold.gd")]
 	if "--lamps-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/lamps.gd")]
 	if "--underground-only" in OS.get_cmdline_user_args():
