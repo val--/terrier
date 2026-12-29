@@ -235,6 +235,8 @@ impl Sim {
         Ok(RoomPlan {
             steps: carved.into_iter().map(|(p, kind)| (p, kind, 0)).collect(),
             access: Some(access),
+            way_in: None,
+            shut: false,
         })
     }
 

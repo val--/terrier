@@ -336,7 +336,16 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
 - Not yet: ladders that tire.
 - A cavern nobody knew of that opens in a room or its stairs: the room is planned again on what is known now (`Sim::replan_rooms`, `Event::RoomReplanned`),
   stones making good what is missing, with the access asked for or else a ladder; the journal says so.
-- Known limit: when that cannot be (its floor gone, its way in cut), what is left of the room waits; cancel it then, or fill the hole.
+- A room nobody could get to, with every order done, takes a way in with it (`sim/way_in.rs`, `RoomPlan::way_in`): the shortest of a gallery
+  from its floor and a ladder up to where dwarves walk (its own taken on up first), or stairs when the room has stairs. None when the way is ordered already;
+  none found: it is ordered all the same, and waits. One that loses its way in while it is dug gets another.
+- Each room ordered has a tag over it, in both views and from any level (`room_tags.gd`, `Sim::rooms_ordered`): green, being dug and by how many;
+  amber, waiting (a free dwarf, a stone, its way in); red, nobody can get there or nothing left can be done. With what is done of it, and in 3D its box.
+- A click on the tag, or on the room with the room tool, lays it out as ordered: change it, give it a way in or cancel it with the buttons
+  under the section (`Sim::change_room`: what is dug stays). The line under the section's title says first whether it can be.
+- A ladder that goes on up through the ceiling stays when the room is made larger round it.
+- Known limit: when a cavern takes its floor away, what is left of the room waits, its tag red; cancel it then, or fill the hole.
+- Shots: `--room-orders-only` (`shots/room_orders.gd`, `104*.png`), in no other run.
 - Shots: `--rooms-only` (`shots/rooms.gd`, `99*.png`), `--room-stairs-only` (`shots/room_stairs.gd`, `100*.png`), `--room-spiral-only` (`shots/room_spiral.gd`, `101*.png`), `--room-change-only` (`shots/room_change.gd`, `102*.png`), in no other run.
 
 A tall room shows whole from its floor's level (`crates/gd/src/tall.rs`): a roofed, known region 2 to 8 levels high

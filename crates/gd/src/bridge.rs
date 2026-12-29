@@ -13,15 +13,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use godot::prelude::*;
-use terrier_sim::path::{ladder_mouth, standing_position};
+use terrier_sim::path::{Reach, ladder_mouth, standing_position};
 use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Access, Activity, Block, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId,
     Event, FixedClock, HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind,
-    Pace, Pastime, Pos, ROOM_HEIGHTS, RoomAccess, RoomError, RoomPlan, RoomWish, SLEEP_FULL,
-    START_DWARVES, STEP_TICKS, Sim, StockpileError, TICKS_PER_SECOND, TickReport, WELL_HEIGHTS,
-    Why, World, in_sight, is_floor, is_wall, is_well, ladder_steps, ladder_stop_reason,
-    tree_height, tree_variant,
+    Pace, Pastime, Pos, ROOM_HEIGHTS, RoomAccess, RoomError, RoomPlan, RoomState, RoomWish,
+    RoomWork, SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError, TICKS_PER_SECOND,
+    TickReport, WELL_HEIGHTS, WayKind, Why, World, in_sight, is_floor, is_wall, is_well,
+    ladder_steps, ladder_stop_reason, tree_height, tree_variant,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -500,11 +500,86 @@ impl TerrierSim {
         height: i32,
         access: GString,
         at: Vector3i,
+        ordered: i64,
     ) -> VarDictionary {
         let (low, high) = room_corners(from, to, height);
         let wish = room_wish(&self.sim, low, high, &access, at);
-        let plan = (self.sim).check_room_with(low, high, wish, self.dig_check.reaches(&self.sim));
-        room_answer(&self.sim, low, high, &plan)
+        let reaches = self.dig_check.reaches(&self.sim);
+        let Some(work) = room_work(&self.sim, reaches, ordered, low) else {
+            let plan = (self.sim).check_room_with(low, high, wish, reaches);
+            return room_answer(&self.sim, low, high, &plan);
+        };
+        let plan = (self.sim).check_room_change(work.id, low, high, wish, reaches);
+        let mut answer = room_answer(&self.sim, low, high, &plan);
+        answer.set("ordered", work.id.0 as i64);
+        // Laid out as it was ordered, and getting on: nothing to order again.
+        let lost = matches!(work.state, RoomState::NoWayIn | RoomState::Stuck(_));
+        let same = (work.low, work.high, work.wish.access) == (low, high, wish.access)
+            && (wish.at.is_none() || wish.at == work.wish.at);
+        if same && (!lost || plan.is_err()) {
+            let (text, tone) = work_text(&work);
+            answer.set("as_is", true);
+            answer.set("tone", tone);
+            answer.set("verdict", text.clone());
+            answer.set("text", format!("Room: {}. {text}", room_size(low, high)));
+        } else if let (true, Ok(plan)) = (same, &plan) {
+            answer.set("mends", true);
+            let (why, _) = work_text(&work);
+            answer.set(
+                "verdict",
+                format!(
+                    "{why}{}",
+                    way_in_text(plan).replace("Way in", "To be added")
+                ),
+            );
+            answer.set("tone", "wait");
+        }
+        answer
+    }
+
+    /// The rooms ordered and not finished: `{id, low, high, access, at, left, total, tone, text}`: `access` and `at` as
+    /// `check_room` takes them, `text` how it gets on ("Being dug by 2 dwarves"), `tone` "good", "wait" or "bad".
+    #[func]
+    fn rooms_ordered(&mut self) -> Array<VarDictionary> {
+        let reaches = self.dig_check.reaches(&self.sim);
+        (self.sim.rooms_ordered(reaches).iter())
+            .map(|work| {
+                let (text, tone) = work_text(work);
+                let access = match work.wish.access {
+                    Some(Access::Stairs) => "stairs",
+                    Some(Access::Spiral) => "spiral",
+                    _ => "",
+                };
+                let at = work.wish.at.map_or(Vector3i::new(0, -1, 0), to_v3i);
+                dict(&[
+                    ("id", (work.id.0 as i64).to_variant()),
+                    ("low", to_v3i(work.low).to_variant()),
+                    ("high", to_v3i(work.high).to_variant()),
+                    ("access", access.to_variant()),
+                    ("at", at.to_variant()),
+                    ("left", work.left.to_variant()),
+                    ("total", work.total.to_variant()),
+                    ("tone", tone.to_variant()),
+                    ("text", text.to_variant()),
+                ])
+            })
+            .collect()
+    }
+
+    /// The room ordered, not finished, that has `cell` in it or on its way in; -1: none.
+    #[func]
+    fn ordered_room_at(&self, cell: Vector3i) -> i64 {
+        (self.sim.ordered_room_at(to_pos(cell))).map_or(-1, |id| id.0 as i64)
+    }
+
+    /// Cancels what is left of the room `ordered`: what to say of it.
+    #[func]
+    fn cancel_room(&mut self, ordered: i64) -> GString {
+        let of_it = |t: &&terrier_sim::Task| t.room.is_some_and(|r| r.room.0 as i64 == ordered);
+        let one = self.sim.tasks().iter().find(of_it).map(|t| t.id);
+        let gone = one.map_or(0, |id| self.sim.cancel(&[id]).len());
+        self.dig_check.invalidate();
+        (&format!("Room cancelled: {gone} orders dropped, what is dug stays")).into()
     }
 
     /// The room dug round `cell`, to be changed (`Sim::room_at`): `{low, high, access, text}`, `access` as `check_room`
@@ -538,10 +613,16 @@ impl TerrierSim {
         height: i32,
         access: GString,
         at: Vector3i,
+        ordered: i64,
     ) -> VarDictionary {
         let (low, high) = room_corners(from, to, height);
         let wish = room_wish(&self.sim, low, high, &access, at);
-        let plan = (self.sim).order_room(low, high, wish);
+        let reaches = self.dig_check.reaches(&self.sim);
+        let work = room_work(&self.sim, reaches, ordered, low);
+        let plan = match &work {
+            Some(work) => (self.sim).change_room(work.id, low, high, wish),
+            None => (self.sim).order_room(low, high, wish),
+        };
         let mut answer = room_answer(&self.sim, low, high, &plan);
         if let Ok(plan) = &plan {
             self.dig_check.invalidate();
@@ -558,8 +639,9 @@ impl TerrierSim {
             let text = if well(low, high, plan) {
                 format!("Stairwell ordered: {height} levels{digs}")
             } else {
-                format!("Room ordered: {}{digs}{stones}", room_size(low, high))
-            };
+                let what = if work.is_some() { "changed" } else { "ordered" };
+                format!("Room {what}: {}{digs}{stones}", room_size(low, high))
+            } + &way_in_text(plan);
             answer.set("text", text);
         }
         answer
@@ -2105,6 +2187,61 @@ fn room_wish(sim: &Sim, low: Pos, high: Pos, access: &GString, at: Vector3i) -> 
     }
 }
 
+/// The room `ordered` (-1: none), or the one planned in its place since, that has `low` in it.
+fn room_work(sim: &Sim, reaches: &[Reach], ordered: i64, low: Pos) -> Option<RoomWork> {
+    if ordered < 0 {
+        return None;
+    }
+    let mut rooms = sim.rooms_ordered(reaches);
+    let there = sim.ordered_room_at(low);
+    let at = (rooms.iter().position(|w| w.id.0 as i64 == ordered))
+        .or_else(|| rooms.iter().position(|w| Some(w.id) == there))?;
+    Some(rooms.swap_remove(at))
+}
+
+/// How a room ordered gets on, and its tone.
+fn work_text(work: &RoomWork) -> (String, &'static str) {
+    match work.state {
+        RoomState::Dug(1) => ("Being dug by a dwarf".into(), "good"),
+        RoomState::Dug(n) => (format!("Being dug by {n} dwarves"), "good"),
+        RoomState::Waits => ("Waiting for a free dwarf".into(), "wait"),
+        RoomState::NoStone => ("Needs stones, none left: dig rock".into(), "wait"),
+        RoomState::WayOrdered => ("Waiting for its way in to be dug".into(), "wait"),
+        RoomState::NoWayIn => ("No way in: nobody can get there".into(), "bad"),
+        RoomState::Stuck(why) => (format!("Stuck: {why}"), "bad"),
+    }
+}
+
+/// ". Way in: a ladder, 2 levels up", when the plan digs one; or that it has none.
+fn way_in_text(plan: &RoomPlan) -> String {
+    if plan.shut {
+        return ". No way in found: dig one to it".into();
+    }
+    let Some(way) = &plan.way_in else {
+        return String::new();
+    };
+    let n = way.blocks.len();
+    let many = if n == 1 { "" } else { "s" };
+    match way.kind {
+        WayKind::Gallery => format!(". Way in: a gallery, {n} block{many} long"),
+        WayKind::Ladder => format!(". Way in: a ladder, {n} level{many} up"),
+        WayKind::Stairs => format!(". Way in: stairs, {n} level{many} up"),
+    }
+}
+
+/// What the section says first of a room laid out, and its tone: "good", "wait" or "bad".
+fn verdict(plan: &Result<RoomPlan, RoomError>) -> (String, &'static str) {
+    let plan = match plan {
+        Ok(plan) => plan,
+        Err(RoomError::Open) => return ("Dug. Pull its edges to change it".into(), "good"),
+        Err(why) => return (format!("Cannot be: {why}"), "bad"),
+    };
+    let n = plan.steps.len();
+    let tone = if plan.shut { "wait" } else { "good" };
+    let text = format!("Ready: {n} order{}", if n == 1 { "" } else { "s" });
+    (text + &way_in_text(plan), tone)
+}
+
 /// Whether what is planned from `low` to `high` is a stairwell, no room.
 fn well(low: Pos, high: Pos, plan: &RoomPlan) -> bool {
     is_well(low, high)
@@ -2160,7 +2297,27 @@ fn room_answer(
         .map(|&p| to_v3i(p))
         .collect();
     let well = plan.as_ref().is_ok_and(|p| well(low, high, p));
+    let way_in = plan.as_ref().ok().and_then(|p| p.way_in.as_ref());
+    let entry: Array<Vector3i> = (way_in.iter().flat_map(|w| &w.blocks))
+        .map(|&p| to_v3i(p))
+        .collect();
+    let entry_kind = way_in.map_or("", |w| match w.kind {
+        WayKind::Gallery => "gallery",
+        WayKind::Ladder => "ladder",
+        WayKind::Stairs => "stairs",
+    });
+    let entry_rise = way_in
+        .and_then(|w| w.rise)
+        .map_or(Vector3i::ZERO, dir_vector);
+    let (verdict, tone) = verdict(plan);
     dict(&[
+        ("ordered", (-1i64).to_variant()),
+        ("mends", false.to_variant()),
+        ("entry", entry.to_variant()),
+        ("entry_kind", entry_kind.to_variant()),
+        ("entry_rise", entry_rise.to_variant()),
+        ("verdict", verdict.to_variant()),
+        ("tone", tone.to_variant()),
         ("ok", plan.is_ok().to_variant()),
         ("low", to_v3i(low).to_variant()),
         ("high", to_v3i(high).to_variant()),
@@ -2286,8 +2443,9 @@ fn room_text(
     };
     let access = room_access(low, high, access, if laid > 0 { "new " } else { "" });
     format!(
-        "{size}, {over} level{} over it{access}{old}{stones}",
-        if over == 1 { "" } else { "s" }
+        "{size}, {over} level{} over it{access}{old}{stones}{}",
+        if over == 1 { "" } else { "s" },
+        way_in_text(plan)
     )
 }
 

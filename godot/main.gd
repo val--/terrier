@@ -217,6 +217,7 @@ const XRay := preload("res://xray.gd")
 const GameSpeed := preload("res://game_speed.gd")
 const MiniMap := preload("res://minimap.gd")
 const SectionView := preload("res://section_view.gd")
+const RoomTags := preload("res://room_tags.gd")
 ## A room's access where it does best (TerrierSim.check_room).
 const ANYWHERE := Vector3i(0, -1, 0)
 const SaveGame := preload("res://save_game.gd")
@@ -253,6 +254,10 @@ var view_2d := false
 var minimap: MiniMap
 ## The room tool's section, under it (_show_room).
 var section: SectionView
+## How each room ordered gets on, over it, and its box in 3D (_outline_rooms), with what they were built for.
+var room_tags: RoomTags
+var _room_outlines: Node3D
+var _outlines_key := []
 var minimap_on := true
 ## Time spent in the bridge (sim advance, plus the 3D terrain rebuild in 3D) and in the hover
 ## pick last frame, for the F3 readout and --bench.
@@ -404,6 +409,7 @@ var _marker_stone: BoxMesh
 var _room_preview: Node3D
 var _room_materials: Array[ShaderMaterial] = []
 var _room_key := []
+var _outline_materials := {}
 ## Counts the orders given or cancelled and the stockpile changes made on the map
 ## (_orders_changed). Answers kept on what the orders are (_check_ladder) are kept for it with the
 ## sim's tick: while paused the tick stands still, the orders do not.
@@ -532,6 +538,13 @@ func _ready() -> void:
 	_marker_stone.material = stone
 	_room_preview = Node3D.new()
 	add_child(_room_preview)
+	_room_outlines = Node3D.new()
+	add_child(_room_outlines)
+	for tone: String in RoomTags.TONES:
+		var tint: Color = RoomTags.TONES[tone]
+		var thin := _edged(hollow, Color(tint, 0.0), Color(tint, 0.8), _drag_box.size)
+		thin.set_shader_parameter("width", 0.035)
+		_outline_materials[tone] = thin
 	_blocked_tile = PlaneMesh.new()
 	_blocked_tile.size = Vector2.ONE * 0.96
 	var red := StandardMaterial3D.new()
@@ -600,6 +613,11 @@ func _ready() -> void:
 	$HUD.add_child(tools)
 	_update_tool_hud()
 	_build_map_legend()
+	room_tags = RoomTags.new(sim, HUD_PANEL)
+	room_tags.on_screen = _on_screen
+	room_tags.opened.connect(open_ordered_room)
+	$HUD.add_child(room_tags)
+	$HUD.move_child(room_tags, 0)  # under the panels
 	minimap = MiniMap.new(slice, rig, camera, HUD_PANEL)
 	minimap.picked.connect(look_at_cell)
 	$HUD.add_child(minimap)
@@ -615,6 +633,8 @@ func _ready() -> void:
 		_update_hover(get_viewport().get_mouse_position()))
 	section.turned.connect(func(): _update_hover(get_viewport().get_mouse_position()))
 	section.dropped.connect(func(): cancel_drag("Room dropped"))
+	section.ordered.connect(room_click)
+	section.called_off.connect(_call_off_room)
 	_build_pause_mark()
 	journal = Journal.new(HUD_PANEL)
 	greetings = Greetings.new(sim)
@@ -764,6 +784,12 @@ func _process(delta: float) -> void:
 		crowns_usec = 0
 	start = Time.get_ticks_usec()
 	_update_hover(get_viewport().get_mouse_position())
+	room_tags.visible = view_2d or _level_cut()
+	_room_outlines.visible = room_tags.visible
+	if room_tags.visible:
+		var panels := [tools, minimap, section, journal, level_label, help, message, new_game].filter(func(c): return c.visible)
+		if room_tags.follow(real, _drag.is_empty() and _ladder.is_empty(), panels.map(func(c): return c.get_global_rect())):
+			_outline_rooms()
 	hover_usec = Time.get_ticks_usec() - start
 	# The hovered dwarf (on the map): what he does and why, under the level line; several on one
 	# cell: each with his activity.
@@ -1794,8 +1820,8 @@ func end_drag(screen_pos: Vector2) -> void:
 	var kind: String = _tools[sim.tool()].drag
 	if kind == "room":
 		if to.x == from.x and to.z == from.z:
-			if not _open_dug_room(_dug_room_at(from)):
-				_say("Drag over the room's floor, from corner to corner, or click a room already dug", false)
+			if not _open_ordered_at(from) and not _open_dug_room(_dug_room_at(from)):
+				_say("Drag over the room's floor, from corner to corner, or click a room ordered or dug", false)
 		else:
 			_room = {"from": from, "to": to}
 			_room_at = ANYWHERE
@@ -1852,6 +1878,69 @@ func ladder_click(screen_pos: Vector2) -> void:
 	_update_hover(screen_pos)
 
 
+## Where a point of the world is on the screen, in the view shown.
+func _on_screen(at: Vector3) -> Vector2:
+	if view_2d:
+		return get_viewport().canvas_transform * (Vector2(at.x, at.z) * slice.cell_size())
+	return Vector2.INF if camera.is_position_behind(at) else camera.unproject_position(at)
+
+
+## The rooms' boxes in 3D, each in the colour of its tag, but the one laid out.
+func _outline_rooms() -> void:
+	var key := []
+	if not view_2d:
+		for room: Dictionary in room_tags.rooms:
+			if room.id != room_tags.editing:
+				key.append([room.low, room.high, room.tone])
+	if key == _outlines_key:
+		return
+	_outlines_key = key
+	for child in _room_outlines.get_children():
+		child.queue_free()
+	for one: Array in key:
+		_room_box(Vector3(one[0]), Vector3(one[1]) + Vector3.ONE, _outline_materials[one[2]], _room_outlines)
+
+
+## Lays the room ordered `room` (TerrierSim.rooms_ordered) out as it is, to be changed, called off, or given a way in; the room tool is
+## taken, and its floor's level shown.
+func open_ordered_room(room: Dictionary) -> void:
+	if not _tools_on():
+		set_level_cut(true)
+	cancel_drag("")
+	if not _tool_is("room"):
+		set_tool(tool_index("room"))
+	if sim.view_level() != room.low.y:
+		sim.set_view_level(room.low.y)
+		_on_level_changed()
+	_room = {"from": room.low, "to": Vector3i(room.high.x, room.low.y, room.high.z), "id": room.id}
+	_room_at = room.at
+	_room_access = room.access
+	_set_room_height(room.high.y - room.low.y + 1)
+
+
+## The room ordered at `block`, or under the pointer; false when there is none.
+func _open_ordered_at(block: Vector3i) -> bool:
+	var id: int = sim.ordered_room_at(block)
+	if id < 0 and hover.get("hit", false):
+		id = sim.ordered_room_at(hover.block)
+	if id < 0 or id == _room.get("id", -1):
+		return false
+	for room: Dictionary in sim.rooms_ordered():
+		if room.id == id:
+			open_ordered_room(room)
+			return true
+	return false
+
+
+## The section's button: the room laid out, ordered already, is cancelled.
+func _call_off_room() -> void:
+	var text: String = sim.cancel_room(_check_room().ordered)
+	_room = {}
+	_tell(text)
+	_orders_changed()
+	_update_hover(get_viewport().get_mouse_position())
+
+
 ## The room already dug under the pointer (TerrierSim.room_at; empty: none), `block` being the hovered one on the level shown, asked
 ## again when it or the ground changes.
 func _dug_room_at(block: Vector3i) -> Dictionary:
@@ -1881,14 +1970,19 @@ func _open_dug_room(dug: Dictionary) -> bool:
 ## to be made lower, say. While it is a dug one not changed yet, a click on another dug one takes that.
 func room_click() -> void:
 	var there := _check_room()
+	if there.is_empty():
+		return
 	if there.as_is:
+		if hover.hit and _open_ordered_at(Vector3i(hover.block.x, sim.view_level(), hover.block.z)):
+			return
 		var other := _dug_room_at(Vector3i(hover.block.x, sim.view_level(), hover.block.z)) if hover.hit else {}
 		if not other.is_empty() and other.low != there.low:
 			_open_dug_room(other)
 		else:
 			_say("%s   %s" % [there.text, _room_hint(there)], true)
 		return
-	var done: Dictionary = sim.order_room(_room.from, _room.to, _room_tall(), _room_access, _room_at)
+	var done: Dictionary = sim.order_room(_room.from, _room.to, _room_tall(), _room_access, _room_at,
+		_room.get("id", -1))
 	if done.ok:
 		_room = {}
 		_tell(done.text)
@@ -1931,8 +2025,10 @@ func _room_hint(room: Dictionary) -> String:
 	if _room.is_empty():
 		return "3 × 3: a stairwell alone" if spiral and not room.well else "PgUp / PgDn: height"
 	if room.as_is:
-		return "pull its edges in the section, or choose another access"
-	var order := "   click: order it, Esc: drop it"
+		return "shape it in the section, or choose another access"
+	if not room.ok:
+		return "change it in the section, Esc: drop it"
+	var order := "   click: %s, Esc: drop it" % ("change it" if room.ordered >= 0 else "order it")
 	if not room.laid.is_empty():  # a long line already
 		return order.strip_edges()
 	if room.well:
@@ -1941,12 +2037,12 @@ func _room_hint(room: Dictionary) -> String:
 		return "click in the section: put the stairs there" + order
 	if not spiral and room.high.x - room.low.x == 2 and room.high.z - room.low.z == 2:
 		return "Spiral, in the section: a stairwell alone" + order
-	return "PgUp / PgDn: height   shape it in the section" + order
+	return "PgUp / PgDn: height" + order
 
 
 ## The room laid out, shaped in its section: its lowest and highest corner blocks.
 func _pull_room(low: Vector3i, high: Vector3i) -> void:
-	_room = {"from": low, "to": Vector3i(high.x, low.y, high.z)}
+	_room = {"from": low, "to": Vector3i(high.x, low.y, high.z), "id": _room.get("id", -1)}
 	_set_room_height(high.y - low.y + 1)
 
 
@@ -1962,7 +2058,7 @@ func _check_room() -> Dictionary:
 	var tall := _room_tall()
 	var key := [from, to, tall, _room_access, _room_at, sim.tick_count(), _orders_stamp]
 	if _room_check.get("key", []) != key:
-		_room_check = sim.check_room(from, to, tall, _room_access, _room_at)
+		_room_check = sim.check_room(from, to, tall, _room_access, _room_at, _room.get("id", -1))
 		_room_check.key = key
 	return _room_check
 
@@ -1974,8 +2070,12 @@ func _show_room(room: Dictionary) -> void:
 	section.show_room(room, floorf(get_viewport().get_visible_rect().size.x * MiniMap.WIDTH),
 		not _room.is_empty(), _room_access, [sim.terrain_version(), _orders_stamp])
 	minimap.section_line = section.line
+	var editing: int = -1 if room.is_empty() else room.ordered
+	if editing != room_tags.editing:
+		room_tags.editing = editing
+		_outline_rooms()
 	var key := [] if room.is_empty() or view_2d else [room.low, room.high, room.ok or room.as_is, room.access,
-		room.foot, room.laid]
+		room.foot, room.laid, room.entry]
 	if key == _room_key:
 		return
 	_room_key = key
@@ -2007,6 +2107,8 @@ func _show_room(room: Dictionary) -> void:
 			var one := middle + rise * (step / 4.0 - 0.5) - across
 			var other := middle + rise * ((step + 1) / 4.0 - 0.5) + across + Vector3.UP * (step + 0.5) / 4.0
 			_room_box(one.min(other), one.max(other), _ladder_materials[0])
+	for block: Vector3i in room.entry:  # its way in
+		_room_box(Vector3(block), Vector3(block) + Vector3.ONE, _ladder_materials[0])
 	for block: Vector3i in room.laid:  # a stone each
 		if not block in room.way:
 			_room_box(Vector3(block) + Vector3.ONE * 0.04, Vector3(block) + Vector3.ONE * 0.96, _stone_material)
@@ -2015,14 +2117,14 @@ func _show_room(room: Dictionary) -> void:
 		_room_box(at, at + Vector3(1.0, 0.06, 1.0), _ladder_materials[0])
 
 
-func _room_box(low: Vector3, high: Vector3, material: Material) -> void:
+func _room_box(low: Vector3, high: Vector3, material: Material, parent := _room_preview) -> void:
 	var box := MeshInstance3D.new()
 	box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	box.mesh = _drag_box
 	box.material_override = material
 	box.position = (low + high) / 2.0
 	box.scale = (high - low) / _drag_box.size
-	_room_preview.add_child(box)
+	parent.add_child(box)
 
 
 ## What the ladder tool placed would order from its level to the shown one
@@ -2352,7 +2454,9 @@ func _hover_text() -> String:
 			text = "%s: %s (block %d, %d, %d)" % [tool.name, what, b.x, b.y, b.z]
 			if tool.drag == "room" and not _room_shown():
 				var dug := _dug_room_at(Vector3i(b.x, sim.view_level(), b.z))
-				if not dug.is_empty():
+				if maxi(sim.ordered_room_at(Vector3i(b.x, sim.view_level(), b.z)), sim.ordered_room_at(b)) >= 0:
+					text = "Room ordered here: click to change it"
+				elif not dug.is_empty():
 					text = "Room, %s: click to change it" % dug.text
 	return text
 
@@ -2900,6 +3004,8 @@ func _update_tool_hud() -> void:
 func _orders_changed() -> void:
 	_orders_stamp += 1
 	_refresh_markers()
+	room_tags.refresh()
+	_outline_rooms()
 
 
 ## An order given or cancelled: a line in the journal, the colony's events. The bottom message,

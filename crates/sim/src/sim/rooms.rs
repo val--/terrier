@@ -58,12 +58,15 @@ pub struct RoomWish {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct RoomOrder {
     /// `RoomTurn::room` of its orders.
-    room: OrderId,
-    low: Pos,
-    high: Pos,
-    wish: RoomWish,
+    pub(super) room: OrderId,
+    pub(super) low: Pos,
+    pub(super) high: Pos,
+    pub(super) wish: RoomWish,
+    /// How many orders it was given; 0 in an older save.
+    #[serde(default)]
+    pub(super) total: u32,
     /// How many times it was planned again.
-    again: u8,
+    pub(super) again: u8,
 }
 
 /// How many times a room is planned again, at most.
@@ -89,6 +92,10 @@ pub struct RoomPlan {
     pub steps: Vec<(Pos, OrderKind, u16)>,
     /// `None` for a low room that asked for none.
     pub access: Option<RoomAccess>,
+    /// Dug with it when nobody could get to it otherwise.
+    pub way_in: Option<super::WayIn>,
+    /// Nobody could get to it, and no way in was found: it waits for one.
+    pub shut: bool,
 }
 
 /// Why a room is refused: nothing of it is ordered then.
@@ -160,6 +167,18 @@ impl Sim {
         wish: RoomWish,
         reaches: &[Reach],
     ) -> Result<RoomPlan, RoomError> {
+        let plan = self.plan_room(low, high, wish, reaches)?;
+        Ok(self.with_way_in(low, high, wish, reaches, plan))
+    }
+
+    /// The room and its access, wherever dwarves can get.
+    fn plan_room(
+        &self,
+        low: Pos,
+        high: Pos,
+        wish: RoomWish,
+        reaches: &[Reach],
+    ) -> Result<RoomPlan, RoomError> {
         let world = &self.world;
         // Smoothing leaves its block where it is.
         let going: BTreeSet<Pos> = (self.tasks.iter())
@@ -200,6 +219,8 @@ impl Sim {
             }
         }
         let taken = |p: Pos| ladders.iter().any(|&(q, _)| q == p);
+        // One that goes on up through its ceiling stays: it is the way up, and out.
+        let through = |p: Pos| goes_through(world, p, high.y);
         let there = self.room_access(low, high);
         // Asked for as it is.
         let same = there.as_ref().is_some_and(|a| {
@@ -219,6 +240,7 @@ impl Sim {
         let of_the_room = |p: &Pos| {
             old.landing.contains(p)
                 || (!bears(world, *p, high.y)
+                    && !through(*p)
                     && !world.is_step(*p)
                     && !(world.is_ladder(*p) && taken(*p)))
         };
@@ -232,7 +254,9 @@ impl Sim {
                 Err(e) => return Err(RoomError::Block(p, e)),
             }
         }
-        if let Some(p) = level(high.y).find(|p| !holds(p.up()) && !winds_through(world, p.up())) {
+        if let Some(p) = level(high.y)
+            .find(|p| !holds(p.up()) && !winds_through(world, p.up()) && !through(p.up()))
+        {
             return Err(RoomError::NoRoof(p));
         }
         if let Some(p) = level(low.y).find(|p| !holds(p.down())) {
@@ -323,7 +347,12 @@ impl Sim {
         steps.extend(
             (ladders.into_iter().enumerate()).map(|(k, (p, kind))| (p, kind, last + 1 + k as u16)),
         );
-        Ok(RoomPlan { steps, access })
+        Ok(RoomPlan {
+            steps,
+            access,
+            way_in: None,
+            shut: false,
+        })
     }
 
     /// The stairs of a room from `low` to `high`, their orders from the foot up, and the blocks of the box that
@@ -459,6 +488,21 @@ impl Sim {
     ) -> Result<Found, RoomError> {
         let world = &self.world;
         let near = |p: Pos| Dir::ALL.map(|d| d.step(p, 0));
+        let inside = (low.z..=high.z)
+            .flat_map(|z| (low.x..=high.x).map(move |x| Pos::new(x, low.y, z)))
+            .find(|&foot| {
+                goes_through(world, foot, high.y) && at.is_none_or(|at| manhattan(at, foot) <= 1)
+            });
+        if let Some(foot) = inside {
+            let access = RoomAccess {
+                kind: Access::Ladder,
+                foot,
+                blocks: (0..=high.y - low.y).map(|k| foot.offset(0, k, 0)).collect(),
+                rises: Vec::new(),
+                landings: Vec::new(),
+            };
+            return Ok((Some(access), Vec::new(), BTreeSet::new()));
+        }
         let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
         let high_up = entered_high(low, high, reaches);
         let mut best = None;
@@ -525,8 +569,8 @@ impl Sim {
         Ok((Some(access), carved, BTreeSet::new()))
     }
 
-    /// Orders a room from `low` to `high`, whole, or says why it cannot be (`check_room`). One no dwarf
-    /// can reach yet waits for a way in, as any order does.
+    /// Orders a room from `low` to `high`, whole, or says why it cannot be (`check_room`). One no dwarf could reach gets a way in
+    /// (`RoomPlan::way_in`), else waits for one, as any order does.
     pub fn order_room(
         &mut self,
         low: Pos,
@@ -541,6 +585,7 @@ impl Sim {
                 low,
                 high,
                 wish,
+                total: 0,
                 again: 0,
             },
         );
@@ -553,7 +598,8 @@ impl Sim {
             .filter_map(|t| Some(t.room?.room))
             .collect();
         self.rooms.retain(|r| left.contains(&r.room));
-        self.rooms.push(order);
+        let total = plan.steps.len() as u32;
+        self.rooms.push(RoomOrder { total, ..order });
         for &(target, kind, turn) in &plan.steps {
             self.push_task(target, kind);
             let task = self.tasks.last_mut().expect("just pushed");
@@ -596,6 +642,7 @@ impl Sim {
                     Err(_) => None,
                 });
             let Some(found) = found else {
+                self.reopen(at);
                 continue;
             };
             let kind = found
@@ -740,6 +787,11 @@ fn old_stairs(world: &World, low: Pos, high: Pos, stay: &[Pos]) -> OldStairs {
 
 /// An access, the orders that carve it, and the blocks of the box that are no longer to dig.
 pub(super) type Found = (Option<RoomAccess>, Vec<(Pos, OrderKind)>, BTreeSet<Pos>);
+
+/// Whether a ladder goes from `p` on up through a ceiling over the level `top`.
+pub(super) fn goes_through(world: &World, p: Pos, top: i32) -> bool {
+    (p.y..=(top + 1).max(p.y)).all(|y| world.is_ladder(Pos::new(p.x, y, p.z)))
+}
 
 /// Whether dwarves get to the room, but only higher than they climb from its floor.
 pub(super) fn entered_high(low: Pos, high: Pos, reaches: &[Reach]) -> bool {

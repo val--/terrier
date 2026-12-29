@@ -15,6 +15,9 @@ signal access_put(at: Vector3i)
 signal turned
 ## A right click.
 signal dropped
+## The buttons under it: the room is ordered as it is laid out, or the one ordered already is cancelled.
+signal ordered
+signal called_off
 
 ## Its height, a share of its width.
 const ASPECT := 0.8
@@ -27,7 +30,10 @@ const TITLE := 20.0
 const NUMBERS := 26.0
 const PAD := 4.0
 ## The buttons' row, under the ground.
-const FOOT := 28.0
+const FOOT := 58.0
+## What can be said of the room, under the title: two lines at most.
+const SAID := 38.0
+const TONES := {"good": Color("7bd46b"), "wait": Color("ffc857"), "bad": Color("ff6b5e")}
 ## How near the pointer takes hold of an edge, in pixels.
 const REACH := 7.0
 const FONT_SIZE := 13
@@ -97,8 +103,8 @@ func show_room(room: Dictionary, width: float, open: bool, asked: String, stamp:
 		_turns = -1
 		_held = ""
 		return
-	size = Vector2(width, floorf(width * ASPECT))
-	var key := [room.low, room.high, room.ok, room.as_is, room.access, room.foot, room.laid, size, open, asked, _turns, _held, stamp]
+	size = Vector2(width, floorf(width * ASPECT) + SAID + 30.0)
+	var key := [room.low, room.high, room.ok, room.as_is, room.access, room.foot, room.laid, room.verdict, room.entry, size, open, asked, _turns, _held, stamp]
 	if key == _key:
 		return
 	_key = key
@@ -142,7 +148,7 @@ func _cut() -> void:
 		_ahead = [Vector3i(0, 0, -1), Vector3i(1, 0, 0), Vector3i(0, 0, 1), Vector3i(-1, 0, 0)][_look()]
 		_right = Vector3i(-_ahead.z, 0, _ahead.x)
 		var span := _span()
-		var inner := size - Vector2(4.0 + NUMBERS + PAD, 4.0 + TITLE + FOOT)
+		var inner := size - Vector2(4.0 + NUMBERS + PAD, 4.0 + TITLE + SAID + FOOT)
 		var bottom := maxi(low.y - UNDER, 0)
 		# Up to the open air over it, where it fits.
 		var top: int = high.y + _room.over + OVER
@@ -191,9 +197,11 @@ func _buttons() -> Dictionary:
 	var wide := floorf((_face.size.x - 16.0) / 3.0)
 	return {
 		"turn": Rect2(_face.size.x - 74.0, 1.0, 72.0, TITLE - 2.0),
-		"ladder": Rect2(4.0, y, wide, FOOT - 7.0),
-		"stairs": Rect2(8.0 + wide, y, wide, FOOT - 7.0),
-		"spiral": Rect2(12.0 + 2.0 * wide, y, wide, FOOT - 7.0),
+		"order": Rect2(4.0, y + FOOT / 2.0, _face.size.x - 8.0 if _room.ordered < 0 else wide * 2.0 + 4.0, FOOT / 2.0 - 5.0),
+		"cancel": Rect2(12.0 + 2.0 * wide, y + FOOT / 2.0, wide if _room.ordered >= 0 else 0.0, FOOT / 2.0 - 5.0),
+		"ladder": Rect2(4.0, y, wide, FOOT / 2.0 - 5.0),
+		"stairs": Rect2(8.0 + wide, y, wide, FOOT / 2.0 - 5.0),
+		"spiral": Rect2(12.0 + 2.0 * wide, y, wide, FOOT / 2.0 - 5.0),
 	}
 
 
@@ -244,6 +252,10 @@ func _on_input(event: InputEvent) -> void:
 				match part:
 					"turn": turn()
 					"ladder": access_chosen.emit("")
+					"order":
+						if _room.ok and not _room.as_is:
+							ordered.emit()
+					"cancel": called_off.emit()
 					"stairs", "spiral": access_chosen.emit(part)
 					_:
 						_held = part
@@ -337,33 +349,50 @@ func _draw_face() -> void:
 			if code & 16:
 				_face.draw_rect(Rect2(at, square), ORDER)
 	_draw_room()
-	_face.draw_rect(Rect2(0.0, 0.0, _face.size.x, TITLE), NOTHING)
+	_face.draw_rect(Rect2(0.0, 0.0, _face.size.x, TITLE + SAID), NOTHING)
 	_face.draw_rect(Rect2(0.0, TITLE, NUMBERS - 1.0, _face.size.y), NOTHING)
 	_face.draw_rect(Rect2(0.0, _face.size.y - FOOT, _face.size.x, FOOT), NOTHING)
 	var font := get_theme_font("font", "Label")
 	var every := 1 if _cell >= 16.0 else 2 if _cell >= 9.0 else 5
 	for up in _size.y:
 		var y := _at(0.0, up).y
-		if (_from.y + up) % every == 0 and y > TITLE - 2.0:
+		if (_from.y + up) % every == 0 and y > TITLE + SAID - 2.0:
 			_face.draw_string(font, Vector2(0.0, y + _cell / 2.0 + 4.0), str(_from.y + up),
 				HORIZONTAL_ALIGNMENT_RIGHT, NUMBERS - 6.0, 11, NUMBER)
 	var ends := {Vector3i(1, 0, 0): "west to east", Vector3i(-1, 0, 0): "east to west",
 		Vector3i(0, 0, 1): "north to south", Vector3i(0, 0, -1): "south to north"}
 	_face.draw_string(font, Vector2(6.0, 14.0), "Section, %s" % ends[_right],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, PALE)
+	var tone: Color = TONES[_room.tone]
+	_face.draw_circle(Vector2(12.0, TITLE + 12.0), 5.0, tone)
+	_face.draw_multiline_string(font, Vector2(24.0, TITLE + 17.0), _room.verdict, HORIZONTAL_ALIGNMENT_LEFT,
+		_face.size.x - 30.0, FONT_SIZE, 2, tone.lightened(0.3))
 	if _open:
 		var tall: bool = _room.high.y - _room.low.y + 1 > 2
 		_draw_button("turn", "Turn  R", false)
 		_draw_button("ladder", "Ladder" if tall else "None", _room.asked == "")
 		_draw_button("stairs", "Stairs", _room.asked == "stairs")
 		_draw_button("spiral", "Spiral", _room.asked == "spiral")
+		var can: bool = _room.ok and not _room.as_is
+		var going: bool = _room.ordered >= 0
+		var does := "Not possible here"
+		if can:
+			does = ("Plan it again" if _room.entry.is_empty() else "Give it a way in") if _room.mends else "Change it" if going else "Dig it"
+		elif _room.as_is:
+			does = "Nothing to change"
+		_draw_button("order", does, false, TONES.good if can else Color(PALE, 0.25))
+		if going:
+			_draw_button("cancel", "Cancel it", false, TONES.bad)
 
 
-func _draw_button(name: String, text: String, on: bool) -> void:
+## `tint`: the colour of one that does something; of the others, as clear as can be, the choice made is orange.
+func _draw_button(name: String, text: String, on: bool, tint := Color.TRANSPARENT) -> void:
 	var font := get_theme_font("font", "Label")
 	var at: Rect2 = _buttons()[name]
 	_face.draw_rect(at, Color(ROOM, 0.32) if on else Color(PALE, 0.16 if _over == name else 0.07))
-	_face.draw_rect(at, ROOM if on else Color(PALE, 0.35), false, 1.0)
+	if tint.a > 0.5:
+		_face.draw_rect(at, Color(tint, 0.45 if _over == name else 0.25))
+	_face.draw_rect(at, ROOM if on else tint if tint.a > 0.0 else Color(PALE, 0.35), false, 1.0)
 	_face.draw_string(font, Vector2(at.position.x, at.get_center().y + 4.5), text,
 		HORIZONTAL_ALIGNMENT_CENTER, at.size.x, FONT_SIZE - 1, PALE)
 
@@ -447,6 +476,17 @@ func _draw_access() -> void:
 			_face.draw_rect(Rect2(_at(_along(block) - _first, block.y - _from.y), square), Color(PALE, 0.22))
 
 
+## The way in dug with it, as it is seen from the section: before it or behind it too.
+func _draw_entry() -> void:
+	for block: Vector3i in _room.entry:
+		var at := _at(_along(block) - _first, block.y - _from.y)
+		_face.draw_rect(Rect2(at, Vector2(_cell, _cell)), CAVE)
+		match _room.entry_kind:
+			"ladder": _draw_ladder(at)
+			"stairs" when _along(_room.entry_rise) != 0: _draw_flight(at, _along(_room.entry_rise) > 0, GROUND[2])
+			_: _face.draw_rect(Rect2(at, Vector2(_cell, _cell)), LADDER, false, 1.0)
+
+
 ## The stones to lay in the cells cut.
 func _draw_stones() -> void:
 	var aside := _right.abs()
@@ -467,6 +507,7 @@ func _draw_room() -> void:
 	for up in range(1, tall):
 		var y := box.end.y - up * _cell
 		_face.draw_line(Vector2(box.position.x, y), Vector2(box.end.x, y), Color(color, 0.45), 1.0)
+	_draw_entry()
 	_draw_access()
 	_draw_stones()
 	_draw_dwarf(box)
@@ -475,7 +516,7 @@ func _draw_room() -> void:
 	var over: int = _room.over
 	var middle := roundf(box.get_center().x)
 	if over > 0 and _room.access != "spiral":
-		var top := maxf(box.position.y - over * _cell, TITLE)
+		var top := maxf(box.position.y - over * _cell, TITLE + SAID)
 		_face.draw_line(Vector2(middle, box.position.y), Vector2(middle, top), NOTE, 2.0)
 		_note(Vector2(middle + 6.0, (box.position.y + top) / 2.0 + 5.0), "%d over it" % over, NOTE)
 	if _open:

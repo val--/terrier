@@ -18,6 +18,7 @@ mod spiral;
 mod stops;
 mod tasks;
 mod trap;
+mod way_in;
 
 use std::collections::{BTreeSet, VecDeque};
 
@@ -54,6 +55,7 @@ pub use tasks::{
 };
 use tasks::{block_after, check_blocks, order_blocks, torch_side};
 pub use trap::world_after;
+pub use way_in::{RoomState, RoomWork, WayIn, WayKind};
 
 pub const TICKS_PER_SECOND: u32 = 10;
 /// Ticks between two pickaxe hits; the hit lands at the end of the interval.

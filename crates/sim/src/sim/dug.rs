@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::rooms::{Access, RoomAccess, in_box, wall_cells};
+use super::rooms::{Access, RoomAccess, goes_through, in_box, wall_cells};
 use super::spiral::{CLIMBS, is_landing, is_pillar, wind};
 use super::tasks::{dig_spots, manhattan};
 use super::trap::{do_orders, undo_orders};
@@ -58,9 +58,13 @@ impl Sim {
             .collect();
         near.sort_by_key(|&(dx, dz): &(i32, i32)| dx.abs() + dz.abs());
         let at = (near.into_iter()).find_map(|(dx, dz)| floor(cell.offset(dx, 0, dz)))?;
+        let top = (at.y..)
+            .find(|&y| !open(Pos::new(at.x, y + 1, at.z)))
+            .unwrap_or(at.y);
         let part = |p: Pos| {
             open(p)
                 || world.is_step(p)
+                || goes_through(world, p, top)
                 || (world.is_full(p) && bears(world, p, p.y + ROOM_HEIGHTS.1))
         };
         // On each row, how far it goes both ways on the column of `at`.
@@ -126,6 +130,14 @@ impl Sim {
                     return Some(found(Access::Ladder, foot, column, vec![], vec![]));
                 }
             }
+        }
+        // Or through its ceiling.
+        let inside = (low.z..=high.z)
+            .flat_map(|z| (low.x..=high.x).map(move |x| Pos::new(x, low.y, z)))
+            .find(|&p| up > 0 && goes_through(world, p, high.y));
+        if let Some(foot) = inside {
+            let column = (0..=up).map(|k| foot.offset(0, k, 0)).collect();
+            return Some(found(Access::Ladder, foot, column, vec![], vec![]));
         }
         for wall in super::LADDER_WALLS {
             let (dx, dz) = wall.delta();
