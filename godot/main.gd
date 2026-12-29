@@ -194,6 +194,10 @@ var _pause_key: Label
 ## A room is laid out, and the game paused for it (_hold_time).
 var _laying := false
 var _time_held := false
+## How far over the room its own ladder or spiral goes, and its other ways out (TerrierSim.check_room). Never changed in place.
+var _room_up := 0
+var _room_more: Array[Vector4i] = []
+const MOST_WAYS := 6
 ## What the mouse holds of the room laid out, in the view (_room_press); empty: nothing.
 var _grab := {}
 
@@ -640,9 +644,14 @@ func _ready() -> void:
 	$HUD.add_child(section)
 	section.pulled.connect(_pull_room)
 	section.moved.connect(_put_room)
+	section.way_added.connect(_add_way)
+	section.way_put.connect(_put_way)
+	section.way_dropped.connect(_drop_way)
+	section.raised.connect(_raise_way)
 	section.access_chosen.connect(func(kind: String) -> void:
 		_room_access = kind
 		_room_at = ANYWHERE
+		_room_up = 0
 		_update_hover(get_viewport().get_mouse_position()))
 	section.access_put.connect(func(at: Vector3i) -> void:
 		_room_at = at
@@ -1925,6 +1934,8 @@ func end_drag(screen_pos: Vector2) -> void:
 		else:
 			_room = {"from": from, "to": to}
 			_room_at = ANYWHERE
+			_room_up = 0
+			_room_more = []
 		_update_hover(screen_pos)
 		return
 	if kind == "orders" and to == from:
@@ -2015,6 +2026,8 @@ func open_ordered_room(room: Dictionary) -> void:
 	_room = {"from": room.low, "to": Vector3i(room.high.x, room.low.y, room.high.z), "id": room.id}
 	_room_at = room.at
 	_room_access = room.access
+	_room_up = room.up
+	_room_more = room.more
 	_set_room_height(room.high.y - room.low.y + 1)
 
 
@@ -2065,6 +2078,10 @@ func _put_room(low: Vector3i) -> void:
 	_room.to += by
 	if _room_at != ANYWHERE:
 		_room_at += by
+	var ways: Array[Vector4i] = []
+	for way in _room_more:
+		ways.append(way + Vector4i(by.x, by.z, 0, 0))
+	_room_more = ways
 	if sim.view_level() != low.y:
 		sim.set_view_level(low.y)
 		_on_level_changed()
@@ -2082,6 +2099,9 @@ func _room_part(mouse: Vector2) -> Dictionary:
 	var steps: Array = [] if room.well else room.way + room.landings
 	if view_2d:
 		var on := _ground_at(mouse, low.y).floor()
+		for i: int in room.more.size():
+			if room.more[i].way.any(func(b): return Vector2(b.x, b.z) == on):
+				return {"part": "way:%d" % i, "y": low.y}
 		if steps.any(func(b): return Vector2(b.x, b.z) == on):
 			return {"part": "access", "y": low.y}
 		if not room.dug and Rect2(low.x, low.z, size.x, size.z).has_point(on + Vector2(0.5, 0.5)):
@@ -2090,12 +2110,15 @@ func _room_part(mouse: Vector2) -> Dictionary:
 	var from := camera.project_ray_origin(mouse)
 	var along := camera.project_ray_normal(mouse)
 	var met: Variant = null
-	for b: Vector3i in steps:
-		var at: Variant = AABB(Vector3(b), Vector3.ONE).intersects_ray(from, along)
-		if at != null and (met == null or from.distance_squared_to(at) < from.distance_squared_to(met)):
-			met = at
+	var part := ""
+	for i in range(-1, room.more.size()):
+		for b: Vector3i in steps if i < 0 else room.more[i].way:
+			var at: Variant = AABB(Vector3(b), Vector3.ONE).intersects_ray(from, along)
+			if at != null and (met == null or from.distance_squared_to(at) < from.distance_squared_to(met)):
+				met = at
+				part = "access" if i < 0 else "way:%d" % i
 	if met != null:
-		return {"part": "access", "y": met.y}
+		return {"part": part, "y": met.y}
 	met = null if room.dug else AABB(low, size).intersects_ray(from, along)
 	return {} if met == null else {"part": "room", "y": met.y}
 
@@ -2119,7 +2142,7 @@ func _room_press(mouse: Vector2) -> void:
 		return
 	_grab.start = _ground_at(mouse, _grab.y)
 	_grab.low = there.low
-	_grab.foot = there.foot
+	_grab.foot = there.more[int(_grab.part.get_slice(":", 1))].foot if _grab.part.begins_with("way:") else there.foot
 	_grab.moved = false
 
 
@@ -2131,7 +2154,7 @@ func _pull_grab(mouse: Vector2) -> void:
 	var shape := Input.CURSOR_ARROW
 	if not _room.is_empty():
 		var over: String = part if not part.is_empty() else _room_part(mouse).get("part", "")
-		shape = {"room": Input.CURSOR_MOVE, "access": Input.CURSOR_DRAG}.get(over, Input.CURSOR_ARROW)
+		shape = {"room": Input.CURSOR_MOVE, "access": Input.CURSOR_DRAG, "way": Input.CURSOR_DRAG}.get(over.get_slice(":", 0), Input.CURSOR_ARROW)
 	if Input.get_current_cursor_shape() != shape and get_viewport().gui_get_hovered_control() == null:
 		Input.set_default_cursor_shape(shape)
 	if _grab.is_empty() or part.is_empty():
@@ -2143,6 +2166,8 @@ func _pull_grab(mouse: Vector2) -> void:
 	var step := Vector3i(by.x, 0, by.y)
 	if part == "room":
 		_put_room(_grab.low + step)
+	elif part.begins_with("way:"):
+		_put_way(int(part.get_slice(":", 1)), _grab.foot + step)
 	else:
 		_put_access(_grab.foot + step)
 
@@ -2166,18 +2191,119 @@ func _put_access(cell: Vector3i) -> void:
 	if room.access == "spiral":
 		at = at.clamp(least + Vector2i.ONE, (most - Vector2i.ONE).max(least + Vector2i.ONE))
 	else:
-		var out := (at - at.clamp(least, most)).abs()
-		if out == Vector2i.ZERO:  # inside: out through the nearest wall
-			var ways := [[at.x - least.x, Vector2i(least.x - 1, at.y)], [most.x - at.x, Vector2i(most.x + 1, at.y)],
-				[at.y - least.y, Vector2i(at.x, least.y - 1)], [most.y - at.y, Vector2i(at.x, most.y + 1)]]
-			ways.sort_custom(func(a, b): return a[0] < b[0])
-			at = ways[0][1]
-		elif out.x >= out.y:
-			at = Vector2i(clampi(at.x, least.x - 1, most.x + 1), clampi(at.y, least.y, most.y))
-		else:
-			at = Vector2i(clampi(at.x, least.x, most.x), clampi(at.y, least.y - 1, most.y + 1))
+		at = _in_wall(at, low, high)
 	_room_at = Vector3i(at.x, low.y, at.y)
 	_update_hover(get_viewport().get_mouse_position())
+
+
+## The cell of a wall of the room from `low` to `high` nearest the cell `at` (x, z).
+func _in_wall(at: Vector2i, low: Vector3i, high: Vector3i) -> Vector2i:
+	var least := Vector2i(low.x, low.z)
+	var most := Vector2i(high.x, high.z)
+	var out := (at - at.clamp(least, most)).abs()
+	if out == Vector2i.ZERO:  # inside: out through the nearest wall
+		var ways := [[at.x - least.x, Vector2i(least.x - 1, at.y)], [most.x - at.x, Vector2i(most.x + 1, at.y)],
+			[at.y - least.y, Vector2i(at.x, least.y - 1)], [most.y - at.y, Vector2i(at.x, most.y + 1)]]
+		ways.sort_custom(func(a, b): return a[0] < b[0])
+		return ways[0][1]
+	if out.x >= out.y:
+		return Vector2i(clampi(at.x, least.x - 1, most.x + 1), clampi(at.y, least.y, most.y))
+	return Vector2i(clampi(at.x, least.x, most.x), clampi(at.y, least.y - 1, most.y + 1))
+
+
+## The room's other ways out are now `ways`.
+func _set_ways(ways: Array[Vector4i]) -> void:
+	_room_more = ways
+	_update_hover(get_viewport().get_mouse_position())
+
+
+## One more way out in the wall at `at`, or, under the world, at the first place of its walls where it can be, along the one at the back of the section
+## first. It goes up to the open air when that is near, else as high as the room.
+func _add_way(stairs: bool, at: Vector3i) -> void:
+	var room := _check_room()
+	if room.is_empty() or room.well:
+		return
+	if _room_more.size() >= MOST_WAYS:
+		_say("%d ways out besides its own: no more" % MOST_WAYS, false)
+		_refused_flash = 0.6
+		return
+	var tall: int = room.high.y - room.low.y + 1
+	var levels: int = tall + room.over if room.over <= 8 else tall
+	var cells: Array[Vector2i] = []
+	if at.y >= 0:
+		cells.append(_in_wall(Vector2i(at.x, at.z), room.low, room.high))
+	else:
+		for x in range(room.low.x, room.high.x + 1):
+			cells.append_array([Vector2i(x, room.low.z - 1), Vector2i(x, room.high.z + 1)])
+		for z in range(room.low.z, room.high.z + 1):
+			cells.append_array([Vector2i(room.high.x + 1, z), Vector2i(room.low.x - 1, z)])
+		var back: Vector3i = section.ahead()
+		var middle := Vector2(room.low.x + room.high.x, room.low.z + room.high.z) / 2.0
+		cells.sort_custom(func(a, b): return _off_back(a, middle, back) < _off_back(b, middle, back))
+	var was := _room_more
+	var ground := _room_floor()
+	for cell in cells:
+		if was.any(func(w): return w.x == cell.x and w.y == cell.y):
+			continue
+		var ways := was.duplicate()
+		ways.append(Vector4i(cell.x, cell.y, int(stairs), levels))
+		if at.y >= 0 or sim.check_room(ground[0], ground[1], _room_tall(), _room_access, _room_at, _room.get("id", -1), _room_up, ways).ok:
+			_set_ways(ways)
+			return
+	_say("No place in its walls for %s" % ("more stairs" if stairs else "one more ladder"), false)
+	_refused_flash = 0.6
+
+
+func _off_back(cell: Vector2i, middle: Vector2, back: Vector3i) -> float:
+	var off := Vector2(cell) - middle
+	return off.length() - 100.0 * signf(off.dot(Vector2(back.x, back.z)))
+
+
+func _put_way(index: int, at: Vector3i) -> void:
+	var room := _check_room()
+	if room.is_empty() or index >= _room_more.size():
+		return
+	var cell := _in_wall(Vector2i(at.x, at.z), room.low, room.high)
+	if _room_more.any(func(w): return w.x == cell.x and w.y == cell.y):
+		return
+	var ways := _room_more.duplicate()
+	ways[index].x = cell.x
+	ways[index].y = cell.y
+	_set_ways(ways)
+
+
+func _drop_way(index: int) -> void:
+	var ways := _room_more.duplicate()
+	if index < ways.size():
+		ways.remove_at(index)
+	_set_ways(ways)
+
+
+## The way out `index` goes up to the level `top`, or as near as it can; -1: the room's own.
+func _raise_way(index: int, top: int) -> void:
+	var room := _check_room()
+	if room.is_empty():
+		return
+	if index < 0:
+		_room_up = clampi(top - room.high.y, 2 if room.access == "spiral" else 0, 16)
+		_set_ways(_room_more)
+	elif index < _room_more.size():
+		var ways := _room_more.duplicate()
+		ways[index].w = clampi(top - room.low.y + 1, 1, 40)
+		_set_ways(ways)
+
+
+## A way out as TerrierSim.check_room gives it, where and as high as it is asked, when it cannot be there.
+func _asked_way(way: Vector4i, low: Vector3i, high: Vector3i) -> Dictionary:
+	var foot := Vector3i(way.x, low.y, way.y)
+	var wall := Vector3i(signi(int(way.x > high.x) - int(way.x < low.x)), 0, signi(int(way.y > high.z) - int(way.y < low.z)))
+	var blocks: Array[Vector3i] = []
+	var rises: Array[Vector3i] = []
+	for k in way.w:
+		blocks.append(foot + Vector3i.UP * k + (wall * k if way.z == 1 else Vector3i.ZERO))
+		if way.z == 1:
+			rises.append(wall)
+	return {"foot": foot, "wall": wall, "way": blocks, "rises": rises}
 
 
 ## The room already dug under the pointer (TerrierSim.room_at; empty: none), `block` being the hovered one on the level shown, asked
@@ -2200,6 +2326,8 @@ func _open_dug_room(dug: Dictionary) -> bool:
 		return false
 	_room = {"from": dug.low, "to": Vector3i(dug.high.x, dug.low.y, dug.high.z), "dug": true}
 	_room_at = ANYWHERE
+	_room_up = 0
+	_room_more = []
 	_room_access = dug.access
 	_set_room_height(dug.high.y - dug.low.y + 1)
 	return true
@@ -2226,7 +2354,7 @@ func room_click() -> void:
 	if there.is_empty() or there.as_is:
 		return
 	var done: Dictionary = sim.order_room(_room.from, _room.to, _room_tall(), _room_access, _room_at,
-		_room.get("id", -1))
+		_room.get("id", -1), _room_up, _room_more)
 	if done.ok:
 		_room = {}
 		_tell(done.text)
@@ -2287,6 +2415,12 @@ func _room_hint(room: Dictionary) -> String:
 ## The room laid out, shaped in its section: its lowest and highest corner blocks.
 func _pull_room(low: Vector3i, high: Vector3i) -> void:
 	_room = {"from": low, "to": Vector3i(high.x, low.y, high.z), "id": _room.get("id", -1), "dug": _room.get("dug", false)}
+	var ways: Array[Vector4i] = []
+	for way in _room_more:  # each stays in its wall
+		var at := _in_wall(Vector2i(way.x, way.y), low, high)
+		if not ways.any(func(w): return w.x == at.x and w.y == at.y):
+			ways.append(Vector4i(at.x, at.y, way.z, way.w))
+	_room_more = ways
 	_set_room_height(high.y - low.y + 1)
 
 
@@ -2300,9 +2434,11 @@ func _check_room() -> Dictionary:
 	var from := ground[0]
 	var to := ground[1]
 	var tall := _room_tall()
-	var key := [from, to, tall, _room_access, _room_at, sim.tick_count(), _orders_stamp]
+	var key := [from, to, tall, _room_access, _room_at, _room_up, _room_more, sim.tick_count(), _orders_stamp]
 	if _room_check.get("key", []) != key:
-		_room_check = sim.check_room(from, to, tall, _room_access, _room_at, _room.get("id", -1))
+		_room_check = sim.check_room(from, to, tall, _room_access, _room_at, _room.get("id", -1), _room_up, _room_more)
+		if _room_check.more.is_empty() and not _room_more.is_empty():  # refused: shown where they were asked
+			_room_check.more = _room_more.map(func(way): return _asked_way(way, _room_check.low, _room_check.high))
 		_room_check.key = key
 		_room_check.dug = _room.get("dug", false)
 	return _room_check
@@ -2320,7 +2456,7 @@ func _show_room(room: Dictionary) -> void:
 		room_tags.editing = editing
 		_outline_rooms()
 	var key := [] if room.is_empty() or view_2d else [room.low, room.high, room.ok or room.as_is, room.access,
-		room.foot, room.laid, room.entry]
+		room.foot, room.laid, room.entry, room.way, room.more]
 	if key == _room_key:
 		return
 	_room_key = key
@@ -2337,21 +2473,9 @@ func _show_room(room: Dictionary) -> void:
 		fine.set_shader_parameter("fill", Color(0, 0, 0, 0))
 		fine.set_shader_parameter("width", 0.02)
 		_room_box(Vector3(low.x, y, low.z), Vector3(high.x, y + 0.001, high.z), fine)
-	for i: int in room.way.size():
-		var at := Vector3(room.way[i])
-		if i >= room.rises.size():
-			if room.access == "spiral":
-				break
-			_room_box(at, at + Vector3.ONE, _ladder_materials[0])
-			continue
-		# A flight of its stairs: four steps, on the rock left under them.
-		var rise := Vector3(room.rises[i])
-		var middle := at + Vector3(0.5, 0.0, 0.5)
-		var across := Vector3(0.5, 0.0, 0.5) * (Vector3.ONE - rise.abs())
-		for step in 4:
-			var one := middle + rise * (step / 4.0 - 0.5) - across
-			var other := middle + rise * ((step + 1) / 4.0 - 0.5) + across + Vector3.UP * (step + 0.5) / 4.0
-			_room_box(one.min(other), one.max(other), _ladder_materials[0])
+	_way_boxes(room.way.slice(0, room.rises.size()) if room.access == "spiral" else room.way, room.rises)
+	for way: Dictionary in room.more:
+		_way_boxes(way.way, way.rises)
 	for block: Vector3i in room.entry:  # its way in
 		_room_box(Vector3(block), Vector3(block) + Vector3.ONE, _ladder_materials[0])
 	for block: Vector3i in room.laid:  # a stone each
@@ -2360,6 +2484,23 @@ func _show_room(room: Dictionary) -> void:
 	for landing: Vector3i in room.landings:
 		var at := Vector3(landing)
 		_room_box(at, at + Vector3(1.0, 0.06, 1.0), _ladder_materials[0])
+
+
+## The boxes of a ladder's levels, or of stairs: `rises`, the way each flight goes.
+func _way_boxes(way: Array, rises: Array) -> void:
+	for i: int in way.size():
+		var at := Vector3(way[i])
+		if i >= rises.size():
+			_room_box(at, at + Vector3.ONE, _ladder_materials[0])
+			continue
+		# A flight: four steps, on the rock left under them.
+		var rise := Vector3(rises[i])
+		var middle := at + Vector3(0.5, 0.0, 0.5)
+		var across := Vector3(0.5, 0.0, 0.5) * (Vector3.ONE - rise.abs())
+		for step in 4:
+			var one := middle + rise * (step / 4.0 - 0.5) - across
+			var other := middle + rise * ((step + 1) / 4.0 - 0.5) + across + Vector3.UP * (step + 0.5) / 4.0
+			_room_box(one.min(other), one.max(other), _ladder_materials[0])
 
 
 func _room_box(low: Vector3, high: Vector3, material: Material, parent := _room_preview) -> void:

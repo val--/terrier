@@ -66,7 +66,7 @@ pub struct RoomWork {
 }
 
 /// The cells one gets to from `starts` in `world`, and whether ground dwarves walk on is among them (it stops there).
-fn inside(world: &World, starts: Vec<Pos>, reaches: &[Reach]) -> (BTreeSet<Pos>, bool) {
+pub(super) fn inside(world: &World, starts: Vec<Pos>, reaches: &[Reach]) -> (BTreeSet<Pos>, bool) {
     let mut seen: BTreeSet<Pos> = starts.iter().copied().collect();
     let mut stack = starts;
     while let Some(p) = stack.pop() {
@@ -82,7 +82,7 @@ fn inside(world: &World, starts: Vec<Pos>, reaches: &[Reach]) -> (BTreeSet<Pos>,
     (seen, false)
 }
 
-fn floor_cells(world: &World, low: Pos, high: Pos) -> Vec<Pos> {
+pub(super) fn floor_cells(world: &World, low: Pos, high: Pos) -> Vec<Pos> {
     (low.z..=high.z)
         .flat_map(|z| (low.x..=high.x).map(move |x| Pos::new(x, low.y, z)))
         .filter(|&p| world.is_standable(p))
@@ -315,6 +315,7 @@ impl Sim {
             steps: Vec::new(),
             access: None,
             way_in: None,
+            more: Vec::new(),
             shut: false,
         };
         let plan = self.with_way_in(room.low, room.high, room.wish, &self.reaches(), none);

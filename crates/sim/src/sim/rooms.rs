@@ -12,6 +12,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::dug::{bears, in_turn};
+use super::more::{MORE_WAYS, MoreWay};
 use super::spiral::{is_pillar, is_well, leaves_joined, winds_through};
 use super::tasks::{manhattan, out_of_reach};
 use super::{DigError, Event, OrderId, OrderKind, Sim, Task, TickReport, check_blocks};
@@ -52,6 +53,24 @@ pub struct RoomWish {
     /// spiral's pillar;
     /// `None`: where it does best.
     pub at: Option<Pos>,
+    /// How many levels over the room's top one its ladder goes on, or its spiral comes out; 0: no higher than it must, a spiral at the
+    /// first floor it finds.
+    #[serde(default)]
+    pub up: i32,
+    /// The ways out it has besides.
+    #[serde(default)]
+    pub more: [Option<MoreWay>; MORE_WAYS],
+}
+
+impl RoomWish {
+    /// The same asked of the room `by` levels up.
+    fn moved(mut self, by: i32) -> RoomWish {
+        self.at = self.at.map(|at| at.offset(0, by, 0));
+        for way in self.more.iter_mut().flatten() {
+            way.at = way.at.offset(0, by, 0);
+        }
+        self
+    }
 }
 
 /// A room being dug, to plan it again when something comes in its way.
@@ -94,6 +113,8 @@ pub struct RoomPlan {
     pub access: Option<RoomAccess>,
     /// Dug with it when nobody could get to it otherwise.
     pub way_in: Option<super::WayIn>,
+    /// The ways out asked for besides, as `RoomWish::more` has them, each as high as it can be.
+    pub more: Vec<RoomAccess>,
     /// Nobody could get to it, and no way in was found: it waits for one.
     pub shut: bool,
 }
@@ -119,6 +140,8 @@ pub enum RoomError {
     StairsCutOff,
     /// This block cannot be dug.
     Block(Pos, DigError),
+    /// Nor this one, for a way out asked for besides its access.
+    Way(Pos, DigError),
 }
 
 impl fmt::Display for RoomError {
@@ -144,6 +167,13 @@ impl fmt::Display for RoomError {
                 f.write_str("its way in is too high for stairs: a ladder there, or a way in lower")
             }
             RoomError::Block(p, e) => write!(f, "{e}, at level {}", p.y),
+            RoomError::Way(p, e) => {
+                write!(
+                    f,
+                    "one of its ladders or stairs has no place there: {e}, at level {}",
+                    p.y
+                )
+            }
         }
     }
 }
@@ -167,7 +197,23 @@ impl Sim {
         wish: RoomWish,
         reaches: &[Reach],
     ) -> Result<RoomPlan, RoomError> {
-        let plan = self.plan_room(low, high, wish, reaches)?;
+        let plan = match self.plan_room(low, high, wish, reaches) {
+            // Dug already, to be given one more way out.
+            Err(RoomError::Open) if wish.up > 0 || wish.more.iter().any(Option::is_some) => {
+                RoomPlan {
+                    steps: Vec::new(),
+                    access: self.room_access(low, high),
+                    way_in: None,
+                    more: Vec::new(),
+                    shut: false,
+                }
+            }
+            plan => plan?,
+        };
+        let plan = self.with_more_ways(low, high, wish, reaches, plan)?;
+        if plan.steps.is_empty() {
+            return Err(RoomError::Open);
+        }
         Ok(self.with_way_in(low, high, wish, reaches, plan))
     }
 
@@ -185,10 +231,7 @@ impl Sim {
         let fits = |down: i32, height: i32| {
             let low = low.offset(0, -down, 0);
             let top = Pos::new(high.x, low.y + height - 1, high.z);
-            let wish = RoomWish {
-                at: wish.at.map(|at| at.offset(0, -down, 0)),
-                ..wish
-            };
+            let wish = wish.moved(-down);
             let roofed = (low.z..=high.z)
                 .all(|z| (low.x..=high.x).all(|x| self.world.is_full(Pos::new(x, top.y + 1, z))));
             roofed && self.plan_room(low, top, wish, reaches).is_ok()
@@ -222,7 +265,13 @@ impl Sim {
         if !(ROOM_HEIGHTS.0..=ROOM_HEIGHTS.1).contains(&height) {
             return Err(RoomError::Height);
         }
-        let ordered: BTreeSet<Pos> = self.designated_blocks().collect();
+        // Its access leaves their place to the other ways out.
+        let others: BTreeSet<Pos> = (wish.more.iter().flatten())
+            .flat_map(|w| (0..height).map(|k| w.at.offset(0, k, 0)))
+            .filter(|&p| !in_box(low, high, p))
+            .collect();
+        let going: BTreeSet<Pos> = going.union(&others).copied().collect();
+        let ordered: BTreeSet<Pos> = self.designated_blocks().chain(others).collect();
         let level = |y: i32| {
             (low.z..=high.z).flat_map(move |z| (low.x..=high.x).map(move |x| Pos::new(x, y, z)))
         };
@@ -305,7 +354,7 @@ impl Sim {
                 self.room_stairs(low, high, wish.at, &going, &old.columns, reaches)?
             }
             Some(Access::Spiral) => {
-                self.room_spiral(low, high, wish.at, &going, &old.columns, reaches)?
+                self.room_spiral(low, high, wish, &going, &old.columns, reaches)?
             }
             _ if tall => self.room_ladder(low, high, wish.at, &ordered, &old.columns, reaches)?,
             _ => (None, Vec::new(), BTreeSet::new()),
@@ -382,6 +431,7 @@ impl Sim {
             steps,
             access,
             way_in: None,
+            more: Vec::new(),
             shut: false,
         })
     }
@@ -659,12 +709,17 @@ impl Sim {
             let (low, high) = (order.low, order.high);
             let ladder = RoomWish {
                 access: Some(Access::Ladder),
-                at: None,
+                ..RoomWish::default()
+            };
+            let alone = RoomWish {
+                up: 0,
+                more: Default::default(),
+                ..order.wish
             };
             let tall = high.y - low.y >= REACH;
-            let mut wishes = vec![order.wish, RoomWish::default()];
+            let mut wishes = vec![order.wish, alone, RoomWish::default()];
             if tall && !(order.wish.access == Some(Access::Spiral) && is_well(low, high)) {
-                wishes.insert(1, ladder);
+                wishes.insert(2, ladder);
             }
             let found =
                 (wishes.into_iter()).find_map(|wish| match after.check_room(low, high, wish) {

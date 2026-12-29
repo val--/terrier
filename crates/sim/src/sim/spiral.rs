@@ -5,7 +5,9 @@
 use std::collections::BTreeSet;
 
 use super::dug::Scratch;
-use super::rooms::{Access, Found, RoomAccess, RoomError, RoomPlan, entered_high, in_box};
+use super::rooms::{
+    Access, Found, RoomAccess, RoomError, RoomPlan, RoomWish, entered_high, in_box,
+};
 use super::tasks::manhattan;
 use super::trap::{do_orders, stays_joined, undo_orders};
 use super::{DigError, OrderKind, Sim, check_blocks};
@@ -17,7 +19,9 @@ pub const WELL_HEIGHTS: (i32, i32) = (2, 40);
 /// How many levels over a room its spiral looks for a floor to come out on; none: on the first over its ceiling.
 const FINDS: i32 = 3;
 /// The levels over its room's top one where a spiral may come out.
-pub(super) const CLIMBS: [i32; FINDS as usize] = [2, 3, 4];
+pub(super) const CLIMBS: std::ops::RangeInclusive<i32> = 2..=MOST_UP;
+/// The highest over it one may be asked to come out (`RoomWish::up`).
+const MOST_UP: i32 = 16;
 
 /// The corners round the pillar, and the way from each to the next.
 const CORNERS: [(i32, i32); 4] = [(-1, -1), (1, -1), (1, 1), (-1, 1)];
@@ -236,6 +240,7 @@ impl Sim {
             steps: carved.into_iter().map(|(p, kind)| (p, kind, 0)).collect(),
             access: Some(access),
             way_in: None,
+            more: Vec::new(),
             shut: false,
         })
     }
@@ -247,12 +252,13 @@ impl Sim {
         &self,
         low: Pos,
         high: Pos,
-        at: Option<Pos>,
+        wish: RoomWish,
         going: &BTreeSet<Pos>,
         old: &BTreeSet<(i32, i32)>,
         reaches: &[Reach],
     ) -> Result<Found, RoomError> {
         let world = &self.world;
+        let at = wish.at;
         let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
         let high_up = entered_high(low, high, reaches);
         let (mut windings, mut cut_off, mut scratch) = (Vec::new(), false, None);
@@ -264,10 +270,21 @@ impl Sim {
             for k in 0..8 {
                 let winding = |top: i32| wind(foot, top, k % 4, k > 3);
                 let first = high.y + 2;
-                let top = (first..first + FINDS).find(|&top| {
+                // As high as asked, or as the rock over the room goes: nothing is built in the open.
+                let rock = |top: &i32| {
+                    let w = winding(*top);
+                    let over = |p: Pos| p.y <= high.y || world.is_full(p);
+                    w.flights.iter().all(|&(p, _)| over(p))
+                        && (w.landings.iter())
+                            .all(|&p| over(p) || (p.y == *top && world.is_floor(p)))
+                };
+                let most = high.y + wish.up.clamp(2, MOST_UP);
+                let asked = (wish.up > 0).then(|| (first..=most).rev().find(rock).unwrap_or(first));
+                let finds = asked.map_or(first..first + FINDS, |top| top..top + 1);
+                let top = finds.into_iter().find(|&top| {
                     world.is_floor(*winding(top).landings.last().expect("one at least"))
                 });
-                let w = winding(top.unwrap_or(first));
+                let w = winding(top.or(asked).unwrap_or(first));
                 let entry = w.landings[0];
                 // From the room's floor, one steps to its foot.
                 let opens = (Dir::ALL.iter().map(|d| d.step(entry, 0))).any(|q| {

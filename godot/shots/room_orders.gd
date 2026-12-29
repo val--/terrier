@@ -101,7 +101,7 @@ func _too_high() -> bool:
 	if room.is_empty() or room.ok or room.down < 1 or not room.verdict.begins_with("Too high: go down"):
 		return kit.fail("room orders shots: not told as too high: %s" % room)
 	var from := Time.get_ticks_usec()
-	main.sim.check_room(room.low, Vector3i(room.high.x, room.low.y, room.high.z), 3, "", main.ANYWHERE, -1)
+	main.sim.check_room(room.low, Vector3i(room.high.x, room.low.y, room.high.z), 3, "", main.ANYWHERE, -1, 0, [] as Array[Vector4i])
 	print("too high: asked in %d usec" % (Time.get_ticks_usec() - from))
 	await _press_button("order")
 	var lower: Dictionary = main._check_room()

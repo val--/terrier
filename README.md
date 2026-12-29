@@ -317,6 +317,12 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   ladder or the stairs along the wall at the back, or into the wall at either end; Turn (R) looks a quarter further round, so each of
   the four walls comes to the back; three buttons choose a ladder, stairs or a spiral. The access goes to
   the nearest place that takes it (`RoomWish.at`). The kind and the height are kept for the next room, not the place.
+- More ways out (`sim/more.rs`, `RoomWish::more`, up to 6): "+ Ladder" and "+ Stairs" under the section, dragged into it where they should be, or clicked for
+  the first place there is. A ladder stands in a wall, stairs lead straight away from it. Each is slid from wall to wall, in the section, in 3D or on the map, pulled
+  up or down by the grip at its top (it stops where it comes out, or at what cannot be dug), and taken off with its cross, a right click, or dragged out of the
+  section. The room's own ladder and its spiral are pulled up over the ceiling the same way (`RoomWish::up`); its own stairs go to its top level only.
+  They are dug after the room, but the one by which dwarves first get to it, which is its way in. A room already dug is given more the same way. Shots:
+  `--room-ways-only` (`shots/room_ways.gd`, `107*.png`), in no other run.
 - Stairs (`Access::Stairs`, `room_stairs`): one flight a level, straight along the room up to a door dug in its wall on the top level,
   on rock the room leaves under them; the room must be longer than it is high less one, and two wide. Left to themselves they go along a side,
   clear of the ways in. Refused when dwarves only get to the room from high up and not at their door (dug, they would be cut off). A flight is a block

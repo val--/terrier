@@ -17,11 +17,11 @@ use terrier_sim::path::{Reach, ladder_mouth, standing_position};
 use terrier_sim::worldgen::check_size;
 use terrier_sim::{
     Access, Activity, Block, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId,
-    Event, FixedClock, HUNGER_FULL, ItemKind, MoveKind, Movement, ObjectKind, OrderId, OrderKind,
-    Pace, Pastime, Pos, ROOM_HEIGHTS, RoomAccess, RoomError, RoomPlan, RoomState, RoomWish,
-    RoomWork, SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError, TICKS_PER_SECOND,
-    TickReport, WELL_HEIGHTS, WayKind, Why, World, in_sight, is_floor, is_wall, is_well,
-    ladder_steps, ladder_stop_reason, tree_height, tree_variant,
+    Event, FixedClock, HUNGER_FULL, ItemKind, MORE_WAYS, MoreWay, MoveKind, Movement, ObjectKind,
+    OrderId, OrderKind, Pace, Pastime, Pos, ROOM_HEIGHTS, RoomAccess, RoomError, RoomPlan,
+    RoomState, RoomWish, RoomWork, SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError,
+    TICKS_PER_SECOND, TickReport, WELL_HEIGHTS, WayKind, Why, World, in_sight, is_floor, is_wall,
+    is_well, ladder_steps, ladder_stop_reason, tree_height, tree_variant,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -492,9 +492,12 @@ impl TerrierSim {
     /// lowest and highest corner blocks, the access it gets ("ladder", "stairs", "spiral" or ""), the cell of its wall on the
     /// floor's level (a spiral's pillar), the way to that wall (zero for a spiral), the blocks of the ladder or of the flights and their
     /// door (a spiral's last landing) from the lowest up, the way each flight rises, a spiral's landings, whether it is a stairwell, how many levels of ground are left over it, and the HUD's line, "Room: 5 × 4, 3 high, 5 levels over it, a ladder in its east wall", or why not.
+    /// `up`: how many levels over its top one its ladder goes on, or its spiral comes out (0: as it does best). `more`: its other ways out, each
+    /// `(x, z, kind, levels)`, the cell of its wall, 0 a ladder or 1 stairs, and how many levels up; answered as `more`, `{foot, wall, way, rises}` each.
     /// `ordered`: the room ordered it takes the place of, -1 for none. `verdict` and `tone` ("good", "wait", "bad") say whether it can be; `down` and
     /// `tall`, for one too high, how many levels lower and how high it could be (`too_high`).
     #[func]
+    #[allow(clippy::too_many_arguments)] // called from GDScript, one value each
     fn check_room(
         &mut self,
         from: Vector3i,
@@ -503,9 +506,11 @@ impl TerrierSim {
         access: GString,
         at: Vector3i,
         ordered: i64,
+        up: i32,
+        more: Array<Vector4i>,
     ) -> VarDictionary {
         let (low, high) = room_corners(from, to, height);
-        let wish = room_wish(&self.sim, low, high, &access, at);
+        let wish = room_wish(&self.sim, low, high, &access, at, (up, &more));
         let reaches = self.dig_check.reaches(&self.sim);
         let Some(work) = room_work(&self.sim, reaches, ordered, low) else {
             let plan = (self.sim).check_room_with(low, high, wish, reaches);
@@ -523,7 +528,8 @@ impl TerrierSim {
         // Laid out as it was ordered, and getting on: nothing to order again.
         let lost = matches!(work.state, RoomState::NoWayIn | RoomState::Stuck(_));
         let same = (work.low, work.high, work.wish.access) == (low, high, wish.access)
-            && (wish.at.is_none() || wish.at == work.wish.at);
+            && (wish.at.is_none() || wish.at == work.wish.at)
+            && (wish.up, wish.more) == (work.wish.up, work.wish.more);
         if same && (!lost || plan.is_err()) {
             let (text, tone) = work_text(&work);
             answer.set("as_is", true);
@@ -565,6 +571,8 @@ impl TerrierSim {
                     ("high", to_v3i(work.high).to_variant()),
                     ("access", access.to_variant()),
                     ("at", at.to_variant()),
+                    ("up", work.wish.up.to_variant()),
+                    ("more", more_asked(&work.wish).to_variant()),
                     ("left", work.left.to_variant()),
                     ("total", work.total.to_variant()),
                     ("tone", tone.to_variant()),
@@ -614,6 +622,7 @@ impl TerrierSim {
 
     /// Orders that room, whole (`Sim::order_room`): the same answer, `text` saying so.
     #[func]
+    #[allow(clippy::too_many_arguments)] // called from GDScript, one value each
     fn order_room(
         &mut self,
         from: Vector3i,
@@ -622,9 +631,11 @@ impl TerrierSim {
         access: GString,
         at: Vector3i,
         ordered: i64,
+        up: i32,
+        more: Array<Vector4i>,
     ) -> VarDictionary {
         let (low, high) = room_corners(from, to, height);
-        let wish = room_wish(&self.sim, low, high, &access, at);
+        let wish = room_wish(&self.sim, low, high, &access, at, (up, &more));
         let reaches = self.dig_check.reaches(&self.sim);
         let work = room_work(&self.sim, reaches, ordered, low);
         let plan = match &work {
@@ -2181,7 +2192,27 @@ fn room_corners(from: Vector3i, to: Vector3i, height: i32) -> (Pos, Pos) {
 }
 
 /// The access asked for a room (`TerrierSim::check_room`).
-fn room_wish(sim: &Sim, low: Pos, high: Pos, access: &GString, at: Vector3i) -> RoomWish {
+/// `up` and `more` as `TerrierSim::check_room` takes them.
+fn room_wish(
+    sim: &Sim,
+    low: Pos,
+    high: Pos,
+    access: &GString,
+    at: Vector3i,
+    (up, more): (i32, &Array<Vector4i>),
+) -> RoomWish {
+    let mut ways = [None; MORE_WAYS];
+    for (way, asked) in ways.iter_mut().zip(more.iter_shared()) {
+        *way = Some(MoreWay {
+            kind: if asked.z == 1 {
+                Access::Stairs
+            } else {
+                Access::Ladder
+            },
+            at: Pos::new(asked.x, low.y, asked.y),
+            levels: asked.w,
+        });
+    }
     let there = |kind| (sim.room_access(low, high)).is_some_and(|a| a.kind != kind);
     RoomWish {
         access: match access.to_string().as_str() {
@@ -2192,7 +2223,19 @@ fn room_wish(sim: &Sim, low: Pos, high: Pos, access: &GString, at: Vector3i) -> 
             _ => None,
         },
         at: (at.y >= 0).then_some(to_pos(at)),
+        up,
+        more: ways,
     }
+}
+
+/// The ways out `wish` asks for besides its access, as `TerrierSim::check_room` takes them.
+fn more_asked(wish: &RoomWish) -> Array<Vector4i> {
+    let ways = wish.more.iter().flatten();
+    ways.map(|w| {
+        let kind = i32::from(w.kind == Access::Stairs);
+        Vector4i::new(w.at.x, w.at.z, kind, w.levels)
+    })
+    .collect()
 }
 
 /// The room `ordered` (-1: none), or the one planned in its place since, that has `low` in it.
@@ -2317,8 +2360,21 @@ fn room_answer(
     let entry_rise = way_in
         .and_then(|w| w.rise)
         .map_or(Vector3i::ZERO, dir_vector);
+    let more: Array<VarDictionary> = (plan.iter().flat_map(|p| &p.more))
+        .map(|w| {
+            let way: Array<Vector3i> = w.blocks.iter().map(|&p| to_v3i(p)).collect();
+            let rises: Array<Vector3i> = w.rises.iter().map(|&d| dir_vector(d)).collect();
+            dict(&[
+                ("foot", to_v3i(w.foot).to_variant()),
+                ("wall", dir_vector(wall_of(low, high, w.foot)).to_variant()),
+                ("way", way.to_variant()),
+                ("rises", rises.to_variant()),
+            ])
+        })
+        .collect();
     let (verdict, tone) = verdict(plan);
     dict(&[
+        ("more", more.to_variant()),
         ("ordered", (-1i64).to_variant()),
         ("mends", false.to_variant()),
         ("down", 0i32.to_variant()),

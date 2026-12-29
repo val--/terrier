@@ -10,6 +10,7 @@ mod fill;
 mod free_time;
 mod haul;
 mod items;
+mod more;
 mod needs;
 mod pace;
 mod rooms;
@@ -38,6 +39,7 @@ use free_time::{Doing, FreeTime};
 pub use haul::HaulJob;
 use items::Items;
 pub use items::{ItemKind, STACK_MAX, Stack, StockpileError, holds_items, rest_cell};
+pub use more::{MORE_LEVELS, MORE_WAYS, MoreWay};
 use needs::NeedJob;
 pub use needs::{
     DAY_TICKS, EAT_TICKS, FOOD_LOW_DAYS, HUNGER_FULL, HUNGER_LOW, HUNGER_URGENT, MEALS_PER_DAY,

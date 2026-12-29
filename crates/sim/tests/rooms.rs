@@ -8,10 +8,14 @@ use terrier_sim::{
 const AUTO: RoomWish = RoomWish {
     access: None,
     at: None,
+    up: 0,
+    more: [None; terrier_sim::MORE_WAYS],
 };
 const STAIRS: RoomWish = RoomWish {
     access: Some(Access::Stairs),
     at: None,
+    up: 0,
+    more: [None; terrier_sim::MORE_WAYS],
 };
 const SIDE: i32 = 24;
 /// The surface: the rock is solid under it.
@@ -412,6 +416,7 @@ fn an_access_goes_where_it_is_asked() {
             let wish = RoomWish {
                 access: Some(access),
                 at: Some(at),
+                ..AUTO
             };
             let got = s.check_room(low, high, wish).unwrap().access.unwrap();
             assert_eq!((got.kind, got.foot), (access, at));
@@ -488,6 +493,8 @@ fn a_room_made_larger_past_its_stairs_gets_others_and_loses_them() {
 const SPIRAL: RoomWish = RoomWish {
     access: Some(Access::Spiral),
     at: None,
+    up: 0,
+    more: [None; terrier_sim::MORE_WAYS],
 };
 
 /// The flights carved, and a walk with no climb from its first landing to its last.
@@ -817,4 +824,55 @@ fn a_room_that_opens_a_cavern_is_planned_again_and_finished() {
         );
         assert!(s.tasks().is_empty(), "seed {seed}: {:?}", s.tasks());
     }
+}
+
+#[test]
+fn a_room_may_have_more_ways_out_each_as_high_as_asked() {
+    let mut s = colony(entered(FLOOR), 5);
+    let (low, high) = corners((5, 4), 3);
+    let way = |kind, at, levels| Some(terrier_sim::MoreWay { kind, at, levels });
+    let mut wish = AUTO;
+    // A ladder up to the surface, one no higher than the room, and stairs out of the far wall.
+    wish.more[0] = way(Access::Ladder, low.offset(0, 0, -1), 30);
+    wish.more[1] = way(Access::Ladder, low.offset(2, 0, -1), 3);
+    wish.more[2] = way(Access::Stairs, Pos::new(high.x + 1, low.y, low.z + 1), 2);
+    wish.up = 1;
+    let plan = s.check_room(low, high, wish).unwrap();
+    let tall: Vec<usize> = plan.more.iter().map(|w| w.blocks.len()).collect();
+    assert_eq!(tall, [(TOP - low.y) as usize, 3, 2]);
+    assert_eq!(plan.access.as_ref().unwrap().blocks.len(), 4);
+    // Not in the middle of the room, nor two in the same place.
+    let mut wrong = AUTO;
+    wrong.more[0] = way(Access::Ladder, low, 3);
+    assert!(matches!(
+        s.check_room(low, high, wrong),
+        Err(RoomError::Way(..))
+    ));
+    wrong.more = wish.more;
+    wrong.more[1] = wrong.more[0];
+    assert!(matches!(
+        s.check_room(low, high, wrong),
+        Err(RoomError::Way(_, DigError::AlreadyOrdered))
+    ));
+    s.order_room(low, high, wish).unwrap();
+    for _ in 0..60_000 {
+        if s.tasks().is_empty() {
+            break;
+        }
+        s.tick();
+    }
+    assert!(s.tasks().is_empty(), "left: {:?}", s.tasks());
+    for (k, way) in plan.more.iter().enumerate() {
+        for &p in &way.blocks {
+            assert!(if k == 2 {
+                s.world().is_step(p)
+            } else {
+                s.world().is_ladder(p)
+            });
+        }
+    }
+    // As it is, there is nothing left to do; one more is dug from it.
+    assert_eq!(s.check_room(low, high, wish), Err(RoomError::Open));
+    wish.more[3] = way(Access::Ladder, low.offset(4, 0, -1), 5);
+    assert_eq!(s.check_room(low, high, wish).unwrap().steps.len(), 5);
 }
