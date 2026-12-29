@@ -96,6 +96,20 @@ pub fn check_size(size: Pos) -> Result<(), String> {
 /// way the surface, strata, ramps and props are the same for a seed: the caverns are carved last,
 /// from their own random stream.
 pub fn generate(seed: u64, size: Pos, caverns: bool) -> Generated {
+    generate_land(seed, size, caverns, Land::Broken)
+}
+
+/// How the lowland lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Land {
+    /// Broad flats a level apart, with long even edges: a new game's (`calm_lowland`).
+    Calm,
+    /// Many small steps, dips and spurs: the land of the first versions, that the tests and the shots were made for.
+    Broken,
+}
+
+/// `generate`, the lowland as `land` says.
+pub fn generate_land(seed: u64, size: Pos, caverns: bool, land: Land) -> Generated {
     if let Err(e) = check_size(size) {
         panic!("{e}");
     }
@@ -107,13 +121,17 @@ pub fn generate(seed: u64, size: Pos, caverns: bool) -> Generated {
     let mut heights = vec![0i32; (size.x * size.z) as usize];
     let mut mountain = vec![false; heights.len()];
     let col = |x: i32, z: i32| (z * size.x + x) as usize;
+    let calm = (land == Land::Calm).then(|| calm_lowland(seed, size));
     for z in 0..size.z {
         let cliff_x = cliff_base as f64 + 8.0 * (value_noise(seed ^ 1, 0.0, z as f64, 11.0) - 0.5);
         for x in 0..size.x {
             let (xf, zf) = (x as f64, z as f64);
             let roll =
                 0.7 * value_noise(seed ^ 2, xf, zf, 9.0) + 0.3 * value_noise(seed ^ 3, xf, zf, 4.0);
-            let low = 5 + (roll * 3.0) as i32;
+            let low = match &calm {
+                Some(calm) => calm[col(x, z)],
+                None => 5 + (roll * 3.0) as i32,
+            };
             let d = xf - cliff_x;
             let h = if d < 0.0 {
                 low
@@ -179,7 +197,7 @@ pub fn generate(seed: u64, size: Pos, caverns: bool) -> Generated {
             let kind = if mountain[col(x, z)] {
                 (roll < 0.02).then_some(ObjectKind::Boulder)
             } else if roll < 0.04 {
-                Some(ObjectKind::Tree)
+                (land == Land::Broken || !has_tree_near(&world, p)).then_some(ObjectKind::Tree)
             } else if roll < 0.05 {
                 Some(ObjectKind::Boulder)
             } else {
@@ -196,6 +214,104 @@ pub fn generate(seed: u64, size: Pos, caverns: bool) -> Generated {
         carve_caverns(&mut world, &heights, seed);
     }
     Generated { world, spawn }
+}
+
+/// Whether a tree stands so near `p` that the crown of another there would go through its own.
+fn has_tree_near(world: &World, p: Pos) -> bool {
+    world.objects().iter().any(|o| {
+        let (dx, dz) = (o.pos.x - p.x, o.pos.z - p.z);
+        o.kind == ObjectKind::Tree && dx * dx + dz * dz < CROWNS_APART * CROWNS_APART
+    })
+}
+
+/// How far apart the trees of the calm land stand at least, in cells.
+const CROWNS_APART: i32 = 3;
+
+/// The fewest cells a flat or a hollow of the calm lowland has.
+const CALM_LEAST: usize = 40;
+/// How far apart two edges of it keep, in cells: a flat floor between the slopes on both.
+const CALM_APART: i32 = 4;
+
+/// The heights of a lowland easy to read: from broad noise alone, each level's edge evened out (a cell goes with most of
+/// those round it), nothing narrower than three cells, no small bump or hollow, and room between one edge and the next.
+fn calm_lowland(seed: u64, size: Pos) -> Vec<i32> {
+    let (w, d) = (size.x, size.z);
+    let index = |x: i32, z: i32| (z * w + x) as usize;
+    // Past the world's sides it goes on as at them.
+    let at = |of: &[bool], x: i32, z: i32| of[index(x.clamp(0, w - 1), z.clamp(0, d - 1))];
+    let around = |of: &[bool], r: i32, takes: &dyn Fn(i32) -> bool| -> Vec<bool> {
+        let cells = (0..d).flat_map(|z| (0..w).map(move |x| (x, z)));
+        cells
+            .map(|(x, z)| {
+                let near = (-r..=r).flat_map(|dz| (-r..=r).map(move |dx| (dx, dz)));
+                takes(near.filter(|&(dx, dz)| at(of, x + dx, z + dz)).count() as i32)
+            })
+            .collect()
+    };
+    let all = |r: i32| (2 * r + 1) * (2 * r + 1);
+    let shrink = |of: &[bool], r: i32| around(of, r, &|n| n == all(r));
+    let grow = |of: &[bool], r: i32| around(of, r, &|n| n > 0);
+    let even = |of: &[bool], r: i32| around(of, r, &|n| 2 * n > all(r));
+    let mut heights = vec![5; (w * d) as usize];
+    let mut under = vec![true; heights.len()];
+    for level in 1..=2 {
+        let mut over: Vec<bool> = (0..d)
+            .flat_map(|z| (0..w).map(move |x| (x as f64, z as f64)))
+            .map(|(x, z)| {
+                let roll = 0.75 * value_noise(seed ^ 2, x, z, 24.0)
+                    + 0.25 * value_noise(seed ^ 3, x, z, 12.0);
+                roll * 3.0 >= level as f64
+            })
+            .collect();
+        for r in [3, 3, 2, 2] {
+            over = even(&over, r);
+        }
+        over = grow(&shrink(&over, 1), 1);
+        over = shrink(&grow(&over, 1), 1);
+        for up in [true, false] {
+            drop_small(&mut over, w, up);
+        }
+        let room = shrink(&under, CALM_APART);
+        for (i, over) in over.iter_mut().enumerate() {
+            *over &= level == 1 || room[i];
+            heights[i] += *over as i32;
+        }
+        under = over;
+    }
+    heights
+}
+
+/// Turns the groups of fewer than `CALM_LEAST` cells that are `up` in `of`, `w` wide, over to what is round them.
+fn drop_small(of: &mut [bool], w: i32, up: bool) {
+    let mut seen = vec![false; of.len()];
+    for start in 0..of.len() {
+        if seen[start] || of[start] != up {
+            continue;
+        }
+        let mut group = vec![start];
+        seen[start] = true;
+        let mut next = 0;
+        while let Some(&i) = group.get(next) {
+            next += 1;
+            let (x, z) = (i as i32 % w, i as i32 / w);
+            for (dx, dz) in HORIZONTAL {
+                let j = (z + dz) * w + x + dx;
+                if x + dx < 0 || x + dx >= w || j < 0 || j >= of.len() as i32 {
+                    continue;
+                }
+                let j = j as usize;
+                if of[j] == up && !seen[j] {
+                    seen[j] = true;
+                    group.push(j);
+                }
+            }
+        }
+        if group.len() < CALM_LEAST {
+            for i in group {
+                of[i] = !up;
+            }
+        }
+    }
 }
 
 /// A ramp's sides cannot be walked or climbed over, so a ramp can cut a cell off that the plain

@@ -666,9 +666,51 @@ impl World {
         self.surface_level(p.x, p.z).is_some_and(|top| top > p.y)
     }
 
+    /// Which corners of the cell `p` a rise of the meadow comes up to, at (x, z), (x + 1, z), (x + 1, z + 1) and (x, z + 1): those that
+    /// touch a turf block of its own level with nothing over it. Told of a turf ramp up such a block, and of a turf cell in the
+    /// angle between two of them, so slopes turn corners and join. `None` anywhere else: a step no ramp leads up stays a wall.
+    pub fn bank(&self, p: Pos) -> Option<[bool; 4]> {
+        let turf = |q: Pos| {
+            self.in_bounds(q)
+                && self.is_full(q)
+                && self.get(q) == BlockKind::Grass
+                && !self.is_smooth(q)
+                && !self.is_full(q.up())
+        };
+        let ramp = self.ramp(p);
+        match ramp {
+            Some(d) => {
+                if self.get(p) != BlockKind::Grass || self.is_step(p) || !turf(d.step(p, 0)) {
+                    return None;
+                }
+            }
+            None => {
+                let slope = |q: Pos| self.ramp(q).is_some() && self.get(q) == BlockKind::Grass;
+                let open = self.in_bounds(p) && self.is_air(p) && turf(p.down());
+                let walled = HORIZONTAL.iter().any(|&(x, z)| turf(p.offset(x, 0, z)));
+                let between = [(-1, -1), (1, -1), (1, 1), (-1, 1)].iter().all(|&(x, z)| {
+                    !turf(p.offset(x, 0, z)) || slope(p.offset(x, 0, 0)) && slope(p.offset(0, 0, z))
+                });
+                if !open || walled || !between {
+                    return None;
+                }
+            }
+        }
+        let corners = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(cx, cz)| {
+            [(cx - 1, cz - 1), (cx, cz - 1), (cx - 1, cz), (cx, cz)]
+                .into_iter()
+                .any(|(x, z)| (x, z) != (0, 0) && turf(p.offset(x, 0, z)))
+        });
+        let high = corners.iter().filter(|&&c| c).count();
+        (high > 0 && (high < 4 || ramp.is_some())).then_some(corners)
+    }
+
     /// Height of the walking surface at cell-local `(fx, fz)` of `cell` (each in [0, 1]): the
-    /// slope on a ramp, else the cell's floor.
+    /// slope on a ramp, the rounded foot of a rise (`bank`), else the cell's floor.
     pub fn feet_height(&self, cell: Pos, fx: f32, fz: f32) -> f32 {
+        if let Some(corners) = self.bank(cell) {
+            return cell.y as f32 + bank_height(corners, fx, fz);
+        }
         match self.ramp(cell) {
             Some(d) => cell.y as f32 + d.along(fx.clamp(0.0, 1.0), fz.clamp(0.0, 1.0)),
             None => cell.y as f32,
@@ -933,4 +975,38 @@ impl World {
             normal = axis_normal(a, step[a]);
         }
     }
+}
+
+/// How much of the round shape a bank has, the rest straight (`bank_height`).
+const BANK_ROUND: f32 = 0.45;
+
+/// How high over its floor the ground of a cell is at `(fx, fz)` (each in [0, 1]), its corners up or not (`World::bank`): level where it
+/// meets the floor and the top of the rise, and the same on both sides of an edge two cells share. Between a straight slope across
+/// the corners, which alone turns by sharp ridges, and a round one, which alone makes a scallop of each step.
+pub fn bank_height(corners: [bool; 4], fx: f32, fz: f32) -> f32 {
+    let (x, z) = (fx.clamp(0.0, 1.0), fz.clamp(0.0, 1.0));
+    // How near each corner is, from 1 on it to 0 on the line between the two beside it.
+    let near = [1.0 - x - z, x - z, x + z - 1.0, z - x];
+    let nearest = |up: bool| {
+        (0..4)
+            .filter(|&i| corners[i] == up)
+            .map(|i| near[i])
+            .fold(0.0, f32::max)
+    };
+    let t = match corners.iter().filter(|&&up| up).count() {
+        0 => 0.0,
+        1 => nearest(true),
+        2 if corners[0] == corners[2] => nearest(true),
+        2 if corners[0] && corners[1] => 1.0 - z,
+        2 if corners[1] && corners[2] => x,
+        2 if corners[2] && corners[3] => z,
+        2 => 1.0 - x,
+        3 => 1.0 - nearest(false),
+        _ => 1.0,
+    };
+    let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (u, v) = (ease(x), ease(z));
+    let [a, b, c, d] = corners.map(|up| up as u8 as f32);
+    let round = (a * (1.0 - u) + b * u) * (1.0 - v) + (d * (1.0 - u) + c * u) * v;
+    ease(t) + (round - ease(t)) * BANK_ROUND
 }

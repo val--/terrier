@@ -21,8 +21,9 @@ pub const TINT_PATCHES: [f32; 2] = [11.0, 4.0];
 /// The gain (linear) of rock and earth on the sides turned away from the sun, where only the blue sky lights
 /// them: without it, half the turns of the camera showed cliffs in navy blue.
 pub const LEE: [f32; 3] = [1.6, 1.48, 1.28];
-/// The way to the sun (`godot/sun.tscn`'s rotation).
-pub const TO_SUN: [f32; 3] = [-0.353, 0.788, 0.504];
+/// The way to the sun (its rotation in `godot/main.tscn`): well aside of the way the camera looks at every turn, or a trunk hides its own
+/// shadow; and high, or the crown's lies apart from the tree.
+pub const TO_SUN: [f32; 3] = [-0.356, 0.927, 0.116];
 
 /// How much the tile lines darken the flat tops.
 pub const GRID: f32 = 0.07;

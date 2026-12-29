@@ -79,6 +79,7 @@ const GAME_WORLD_SIDE := 128
 const CUT_MARGIN := 0.03
 ## What may stand above the world's top, a tree on a peak, in metres (`_fit_shadows`).
 const TREE_ROOM := 6.0
+const FIT_STEP := 4.0
 ## How dark the sun's shadows are over the level cut: whole, the trees' weigh on its floors.
 const CUT_SHADOW := 0.65
 ## The same over the whole world: whole, they were black under the trees and navy blue at a cave's mouth, and
@@ -373,8 +374,9 @@ var _items_key := []
 ## The wind (set_wind), and the game time it has blown for.
 var wind_strength := 1.0
 var _wind_time := 0.0
-## The view the sun's shadows were last fitted to (_fit_shadows): its height, tilt and size.
-var _shadows_fit := Vector3.INF
+## The view the sun's shadows were last fitted to, and how near and far it went (_fit_shadows).
+var _shadows_view := []
+var _shadows_fit := Vector2.ZERO
 ## Where the items lie, by the MultiMesh that draws them (_show_items), and the seconds till the lamps, which
 ## move, light them anew (_shine).
 var _item_feet := {}
@@ -456,6 +458,10 @@ func _ready() -> void:
 	if not (filming or benching):
 		_start_view_3d()
 		sim.set_world_size(GAME_WORLD_SIDE, GAME_WORLD_SIDE)
+	# A calm lowland, in broad flats; the broken one of the first versions with --broken-land, and in the shots and benches, made for it,
+	# but with --calm-land.
+	if "--calm-land" in OS.get_cmdline_user_args() or not (filming or benching or "--broken-land" in OS.get_cmdline_user_args()):
+		sim.set_calm_land(true)
 	# --caverns: a world with hidden caverns, the colony knowing only what it has seen (none by
 	# default: it knows the whole world). The shots run in the world they were made for, with
 	# caverns (underground.gd turns them off itself).
@@ -490,8 +496,9 @@ func _ready() -> void:
 		if not resumed.loaded:
 			sim.seed = get_tree().root.get_meta(SaveGame.NEW_SEED)
 		get_tree().root.remove_meta(SaveGame.NEW_SEED)
-	for o in sim.objects():
-		var node := Props.tree(o.variant, o.height) if o.kind == "tree" else Props.boulder(o.variant)
+	var placed := sim.objects()
+	for o in placed:
+		var node := Props.tree(o.variant, o.height, _tree_room(o, placed)) if o.kind == "tree" else Props.boulder(o.variant)
 		node.position = o.position
 		$Props.add_child(node)
 		if o.kind == "tree":
@@ -1132,7 +1139,7 @@ func _start_view_3d() -> void:
 
 
 ## The file this game is saved in: --save=<file>, else the player's one save. None for the shots, the
-## benches and a game started on a world of its own (--world, --dwarves, --caverns): they leave his
+## benches and a game started on a world of its own (--world, --dwarves, --caverns, --broken-land): they leave his
 ## save alone.
 func _save_path() -> String:
 	var args := Array(OS.get_cmdline_user_args())
@@ -1140,8 +1147,19 @@ func _save_path() -> String:
 		if arg.begins_with("--save="):
 			return arg.trim_prefix("--save=")
 	var own := args.any(func(a): return a.begins_with("--world=") or a.begins_with("--dwarves=") \
-		or a == "--caverns")
+		or a in ["--caverns", "--calm-land", "--broken-land"])
 	return "" if own or _scripted() else SaveGame.FILE
+
+
+## How wide the crown of the tree `o` may be (its radius, metres) not to go through those of the other trees of `placed`.
+func _tree_room(o: Dictionary, placed: Array) -> float:
+	var room := INF
+	for other in placed:
+		if other.kind == "tree" and other.position != o.position:
+			var way := Vector2(other.position.x - o.position.x, other.position.z - o.position.z)
+			if maxf(absf(way.x), absf(way.y)) < Props.CROWN_FAR:
+				room = minf(room, way.length() / 2.0)
+	return room
 
 
 ## The cell at the middle of the view, on the level shown.
@@ -1418,14 +1436,30 @@ func set_wind(strength: float) -> void:
 
 
 ## The sun's one shadow map over what is in view and no more: over the camera's whole depth, a tree had few of
-## its pixels and an edge of shadow was a smear. One map (main.tscn), hardly blurred: at the sun's own blur its edges came out
+## its pixels and an edge of shadow was a smear, and still was over all the world's height. An orthogonal camera's far plane bounds the map,
+## not the sun's own distance (Godot leaves that out). It goes by FIT_STEP metres: at each
+## change the shadows' edges move a little. One map (main.tscn), hardly blurred: at the sun's own blur its edges came out
 ## in dots, at none the slopes were striped.
 func _fit_shadows() -> void:
-	var view := Vector3(rig.position.y, rig.rotation.x, rig.camera.size)
-	if view == _shadows_fit:
+	var screen := get_viewport().get_visible_rect().size
+	var view := [rig.camera.global_transform, rig.camera.size, screen, _level_cut(), sim.view_level()]
+	var seen := view + [sim.terrain_version()]
+	if seen == _shadows_view:
 		return
-	_shadows_fit = view
-	$Sun.directional_shadow_max_distance = rig.fit_depth(0.0, sim.world_size().y + TREE_ROOM)
+	var moved := view != _shadows_view.slice(0, view.size())
+	_shadows_view = seen
+	var half: Vector2 = Vector2(screen.aspect(), 1.0) * rig.camera.size / 2.0
+	var depths: Vector2 = sim.view_depths(rig.camera.global_transform, half, _level_cut())
+	var fit := Vector2(floorf(depths.x / FIT_STEP), ceilf(depths.y / FIT_STEP)) * FIT_STEP
+	if fit == _shadows_fit and not moved:
+		return
+	_shadows_fit = fit
+	if depths == Vector2.ZERO:
+		$Sun.directional_shadow_max_distance = rig.fit_depth(0.0, sim.world_size().y + TREE_ROOM)
+		return
+	rig.camera.near = maxf(0.05, fit.x)
+	rig.camera.far = fit.y
+	$Sun.directional_shadow_max_distance = fit.y
 
 
 ## The wind goes on by `delta` seconds of game time: it holds still while paused.

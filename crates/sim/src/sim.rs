@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::known::Known;
 use crate::path::{MoveKind, Pace, PathSearch, Reach, feet_position, move_between, moves};
 use crate::world::{Block, BlockKind, ChunkPos, Dir, Pos, World};
-use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
+use crate::worldgen::{DEFAULT_SIZE, Land, Rng, generate_land};
 
 pub use dug::DugRoom;
 pub use free_time::{
@@ -622,8 +622,13 @@ impl Sim {
     /// `with_dwarves` on a world of `size` (`worldgen::check_size` says which sizes generate).
     /// A sim over a hand-built world (`with_world`) keeps full gauges.
     pub fn with_size(seed: u64, size: Pos, count: usize, caverns: bool) -> Self {
+        Self::with_land(seed, size, count, caverns, Land::Broken)
+    }
+
+    /// `with_size`, the lowland as `land` says.
+    pub fn with_land(seed: u64, size: Pos, count: usize, caverns: bool, land: Land) -> Self {
         assert!(count > 0, "a colony needs a dwarf");
-        let generated = generate(seed, size, caverns);
+        let generated = generate_land(seed, size, caverns, land);
         let spawns = nearest_cells(&generated.world, generated.spawn, count);
         let known = if caverns {
             Known::at_start(&generated.world, &spawns)

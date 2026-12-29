@@ -52,6 +52,7 @@ godot --path godot                       # play (128 x 128 cells; see "World siz
 godot --path godot -- --dwarves=50       # play with 50 dwarves (3 by default)
 godot --path godot -- --world=48         # another world size: the old 48 x 48 here (see "World size")
 godot --path godot -- --caverns          # a world with hidden caverns (none by default, see "Rules")
+godot --path godot -- --broken-land      # the uneven lowland of the first versions
 godot --path godot -- --save=my.save     # play another save than the usual one (see "Saving")
 godot --path godot -e                    # editor
 ```
@@ -704,6 +705,19 @@ bare earth, the corner between two slopes read as a hole and the mountain was sp
 its turf is green too. Only under the open sky: the walls of a room dug under a hill are earth. Brown sides mean someone dug.
 Rock and earth turned away from the sun are lifted and warmed (`LEE`): under the blue sky alone, half the turns of the
 camera showed cliffs in navy blue.
+
+A grass ramp and the angles between two are drawn as one rounded bank (`World::bank`, `world::bank_height`,
+`mesher::add_bank`), darkest where it is steepest (`BANK_STEEP`): wedge by wedge, corners were a clutter of triangles. Between a
+straight slope and a round one (`BANK_ROUND`). Only where a ramp leads up: a step without one is a wall, for a slope that nobody
+can climb would lie. Looks and feet only, the rules know wedges. Shots 109: `--meadow-only --world=128 --calm-land` (`shots/meadow.gd`).
+
+The sun's shadows: an orthogonal camera's far plane bounds Godot's shadow map, whatever the sun's own distance, so `_fit_shadows`
+sets both planes to what is on screen (`TerrierSim.view_depths`), about 36 m deep instead of 360 in a usual view: some ten times finer
+for the same 4096 px. The sun stands high and aside of the camera (`main.tscn`): lower, a crown's shadow lay apart from its tree and seemed to float.
+
+The leafy trees and the bushes are tufts with ragged rims over a dark heart (`tools/blender/make_trees.py`, `wild.rs` `tuft`), light
+above and dark below; as balls of facets they read as green balloons. A crown is narrowed where another tree is
+near (`main.gd` `_tree_room`, `Props.CROWN_NARROW`): two cells apart, they went through each other.
 
 The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor the 2D map's):
 
@@ -2426,6 +2440,10 @@ Not in the sim yet. The two parts have different owners:
   cell its neighbours could reach without it (a ramp's sides are walls). Seed 42: 346 ramps, 128
   of them rock (471 and 191 before this thinning); the tests check that every column reachable
   without ramps still is with them.
+- The lowland of a new game is calm (`worldgen::Land::Calm`, `calm_lowland`): broad flats a level apart, long even
+  edges with a ramp up nearly each, no lone bump or pit, trees at least 3 cells apart. The land of the first versions
+  (`Land::Broken`, `--broken-land`) stays the sim's own default and that of the shots and the benches, whose tests are made for it;
+  `--calm-land` gives them the new one. A game saved before keeps its land. Tests: `crates/sim/tests/land.rs`.
 - Moves and their ticks: walk 8 (5 hurrying); onto or off a ramp going up 12, going down 5, at
   either pace (each is half a block of rise, so walking up a ramp row is 2 moves: 0.83 blocks per
   second up, 2 down, 1.25 on the level); up or down a level of a ladder 12 (`LADDER_STEP_TICKS`);

@@ -15,7 +15,7 @@ const FELL_SINK := 0.15
 ## A felled tree lies at least this far over (radians from upright): a crown that would prop it
 ## higher (a conifer's wide lowest tier holds it at about 60 degrees) gives and sinks deeper.
 const FELL_LIE := PI * 76.0 / 180.0
-## The trees' models (tools/blender/build_tree.py, and make_trees.py from tree_c on) by look (`variant` %
+## The trees' models (tools/blender/make_trees.py; the conifer's, build_tree.py) by look (`variant` %
 ## their number), a leafy one and a conifer in turn, so an even `variant` is always leafy: a round tree, a
 ## conifer of three tiers, an oak, a slim spruce, a birch, a pine. Their meshes "trunk" and "crown", their foot at the origin, scaled to each tree's
 ## height.
@@ -26,6 +26,9 @@ const BIRCH := 4  # its place there
 ## yellower or bluer.
 const TINT_LIGHT := 0.09
 const TINT_WARM := 0.08
+## Trees further apart than this (metres) never touch, and how narrow a crown gets at most next to another (tree).
+const CROWN_FAR := 4.0
+const CROWN_NARROW := 0.7
 
 ## The boulders' models by look (`variant` % 2: squat, or a leaning rock with small ones at its
 ## foot) and the dug stones' four shapes (tools/blender/build_rocks.py): flat facets in three greys
@@ -217,8 +220,8 @@ static func _model_crown(variant: int, height: int) -> AABB:
 ## its foot, narrowing up, under a crown that fills about the 3x3 cells around it on its top two
 ## levels (World::crown), from about half its height up. Its look (MODELS), its crown's
 ## shade of green and its turn come from `variant`. Its trunk is its first child, its
-## crown the other.
-static func tree(variant: int, height: int) -> Node3D:
+## crown the other. Its crown is narrowed to `room` (its radius, metres) where another tree is near, not under CROWN_NARROW of its width.
+static func tree(variant: int, height: int, room := INF) -> Node3D:
 	var root := Node3D.new()
 	var s := _model_scale(variant, height)
 	var meshes := _model(variant)
@@ -226,7 +229,10 @@ static func tree(variant: int, height: int) -> Node3D:
 		var part := MeshInstance3D.new()
 		part.mesh = mesh
 		# On the parts (a fall scales the root); the trunk no wider than the model's 0.3 m foot.
-		var across := s if mesh == meshes[1] else minf(s, 1.0)
+		var across := minf(s, 1.0)
+		if mesh == meshes[1]:
+			var box := mesh.get_aabb()
+			across = s * clampf(room / (maxf(box.size.x, box.size.z) / 2.0 * s), CROWN_NARROW, 1.0)
 		part.scale = Vector3(across, s, across)
 		if mesh == meshes[1]:
 			var light := 1.0 + TINT_LIGHT * (variant / 64 % 17 / 8.0 - 1.0)

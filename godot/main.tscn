@@ -23,6 +23,7 @@ script = ExtResource("main_gd")
 environment = ExtResource("environment")
 
 [node name="Sun" parent="." instance=ExtResource("sun")]
+rotation_degrees = Vector3(-68, -72, 0)
 shadow_bias = 0.2
 shadow_blur = 0.15
 directional_shadow_mode = 0

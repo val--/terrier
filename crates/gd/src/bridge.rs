@@ -14,7 +14,7 @@ use std::path::Path;
 
 use godot::prelude::*;
 use terrier_sim::path::{Reach, ladder_mouth, standing_position};
-use terrier_sim::worldgen::check_size;
+use terrier_sim::worldgen::{Land, check_size};
 use terrier_sim::{
     Access, Activity, Block, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId,
     Event, FixedClock, HUNGER_FULL, ItemKind, MORE_WAYS, MoreWay, MoveKind, Movement, ObjectKind,
@@ -59,6 +59,8 @@ pub struct TerrierSim {
     /// Bumped on every block change, every reveal (a found cavern changes no block), every tree
     /// felled and every stockpile change.
     world_version: u64,
+    /// The surface level of every column at a `world_version` (`view_depths`).
+    tops: Option<(u64, Vec<i32>)>,
     /// Per tile of map columns, the `world_version` of the last change that can show in it: the
     /// 2D map and the 3D level cut redraw the tiles whose stamp moved (`tiles`).
     tiles: TileStamps,
@@ -73,6 +75,8 @@ pub struct TerrierSim {
     needs: bool,
     /// Hidden caverns in this game's world and every new one's (`set_caverns`); none by default.
     caverns: bool,
+    /// How the lowland of this game's world and every new one's lies (`set_calm_land`).
+    land: Land,
     /// For the ramp tools: the block last asked about (`tool_order`), the tool, and the ramp
     /// proposed there (`ramp_choices`). Kept while the cursor stays on that block and the sim accepts it, so the
     /// preview does not turn under a still cursor as dwarves walk; R turns it (`turn_ramp`).
@@ -92,12 +96,14 @@ impl INode for TerrierSim {
             changed_chunks: BTreeSet::new(),
             grounds: Vec::new(),
             world_version: 0,
+            tops: None,
             tiles: TileStamps::new(Pos::new(0, 0, 0), 0), // reset_view_state sizes it
             items_version: 0,
             view_level: 0,
             tool: Tool::Dig,
             needs: true,
             caverns: false,
+            land: Land::Broken,
             ramp_choice: None,
             base,
         };
@@ -113,7 +119,14 @@ impl TerrierSim {
         if seed != self.seed {
             self.seed = seed;
             let size = self.sim.world().size();
-            self.start(new_sim(seed, size, START_DWARVES, self.needs, self.caverns));
+            self.start(new_sim(
+                seed,
+                size,
+                START_DWARVES,
+                self.needs,
+                self.caverns,
+                self.land,
+            ));
         }
     }
 
@@ -124,7 +137,14 @@ impl TerrierSim {
         match usize::try_from(count) {
             Ok(count) if count > 0 => {
                 let size = self.sim.world().size();
-                self.start(new_sim(self.seed, size, count, self.needs, self.caverns));
+                self.start(new_sim(
+                    self.seed,
+                    size,
+                    count,
+                    self.needs,
+                    self.caverns,
+                    self.land,
+                ));
             }
             _ => godot_error!("a game needs 1 dwarf or more, not {count}"),
         }
@@ -144,7 +164,14 @@ impl TerrierSim {
             return GString::from(e.as_str());
         }
         let count = self.sim.dwarves().len();
-        self.start(new_sim(self.seed, size, count, self.needs, self.caverns));
+        self.start(new_sim(
+            self.seed,
+            size,
+            count,
+            self.needs,
+            self.caverns,
+            self.land,
+        ));
         GString::new()
     }
 
@@ -207,7 +234,26 @@ impl TerrierSim {
         if on != self.caverns {
             self.caverns = on;
             let (size, count) = (self.sim.world().size(), self.sim.dwarves().len());
-            self.start(new_sim(self.seed, size, count, self.needs, on));
+            self.start(new_sim(self.seed, size, count, self.needs, on, self.land));
+        }
+    }
+
+    /// A calm lowland (`Land::Calm`) in a new game started now on the same seed, and in every new game after it, or the broken one the
+    /// shots were made for, which it starts with. Nothing happens when it is already so.
+    #[func]
+    fn set_calm_land(&mut self, on: bool) {
+        let land = if on { Land::Calm } else { Land::Broken };
+        if land != self.land {
+            self.land = land;
+            let (size, count) = (self.sim.world().size(), self.sim.dwarves().len());
+            self.start(new_sim(
+                self.seed,
+                size,
+                count,
+                self.needs,
+                self.caverns,
+                land,
+            ));
         }
     }
 
@@ -950,6 +996,58 @@ impl TerrierSim {
                     .sum()
             })
             .collect()
+    }
+
+    /// How far from `camera`, along its view, the nearest and the farthest of what it shows of the ground and the trees on it are
+    /// (0, 0 if nothing). `half`: half its view's width and height, in metres. `cut`: the world cut at the level shown.
+    #[func]
+    fn view_depths(&mut self, camera: Transform3D, half: Vector2, cut: bool) -> Vector2 {
+        let world = self.sim.world();
+        let size = world.size();
+        if self.tops.as_ref().is_none_or(|t| t.0 != self.world_version) {
+            let tops = (0..size.z)
+                .flat_map(|z| (0..size.x).map(move |x| (x, z)))
+                .map(|(x, z)| world.surface_level(x, z).unwrap_or(0))
+                .collect();
+            self.tops = Some((self.world_version, tops));
+        }
+        let tops = &self.tops.as_ref().unwrap().1;
+        let level = cut.then_some(self.view_level);
+        let [right, up, back] = [
+            camera.basis.col_a(),
+            camera.basis.col_b(),
+            camera.basis.col_c(),
+        ];
+        let (mut near, mut far) = (f32::INFINITY, f32::NEG_INFINITY);
+        for (i, &top) in tops.iter().enumerate() {
+            let (x, z) = (i as i32 % size.x, i as i32 / size.x);
+            let foot = Vector3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5) - camera.origin;
+            if foot.dot(right).abs() > half.x + VIEW_MARGIN {
+                continue;
+            }
+            // Of what stands on the column, the heights in view.
+            let (low, high) = match level {
+                Some(level) => (
+                    top.min(level) - CUT_DEPTH,
+                    top.min(level + TREE_ROOM) + TREE_ROOM,
+                ),
+                None => (top, top + TREE_ROOM),
+            };
+            // The world's sides show down to its foot.
+            let side = x == 0 || z == 0 || x == size.x - 1 || z == size.z - 1;
+            let low = if side { low.min(0) } else { low };
+            let shown = |edge: f32| (edge - foot.dot(up)) / up.y.max(0.05);
+            let low = (low as f32).max(shown(-half.y - VIEW_MARGIN));
+            let high = (high as f32).min(shown(half.y + VIEW_MARGIN));
+            if low <= high {
+                near = near.min(-(foot.dot(back) + high * back.y));
+                far = far.max(-(foot.dot(back) + low * back.y));
+            }
+        }
+        if near > far {
+            return Vector2::ZERO;
+        }
+        Vector2::new(near, far)
     }
 
     /// Whether the floor `block` is grass.
@@ -2742,10 +2840,16 @@ fn chat_ticks_left(sim: &Sim, i: usize, most: u32) -> u32 {
     most
 }
 
+/// `view_depths`: how high a tree or anything else stands over its ground, how far under the level shown the cut lets see, and how far
+/// round the view counts too, in metres.
+const TREE_ROOM: i32 = 6;
+const CUT_DEPTH: i32 = 4;
+const VIEW_MARGIN: f32 = 1.5;
+
 /// A new game: `count` dwarves on a world of `size` from `seed`, needs off unless `needs`, with
-/// hidden caverns only with `caverns`.
-fn new_sim(seed: i64, size: Pos, count: usize, needs: bool, caverns: bool) -> Sim {
-    let mut sim = Sim::with_size(seed as u64, size, count, caverns);
+/// hidden caverns only with `caverns`, its lowland as `land` says.
+fn new_sim(seed: i64, size: Pos, count: usize, needs: bool, caverns: bool, land: Land) -> Sim {
+    let mut sim = Sim::with_land(seed as u64, size, count, caverns, land);
     if !needs {
         sim.set_needs(false);
     }
@@ -2828,7 +2932,7 @@ mod tests {
     /// The ticks a chat has left, looked ahead, are the ticks it goes on for.
     #[test]
     fn a_chats_ticks_left_are_when_it_ends() {
-        let mut sim = new_sim(42, DEFAULT_SIZE, 12, false, true);
+        let mut sim = new_sim(42, DEFAULT_SIZE, 12, false, true, Land::Broken);
         let mut checked = 0;
         while checked < 5 {
             sim.tick();
@@ -2857,10 +2961,10 @@ mod tests {
     /// food and needs on.
     #[test]
     fn a_new_game_keeps_needs_off() {
-        let off = new_sim(42, DEFAULT_SIZE, 3, false, true);
+        let off = new_sim(42, DEFAULT_SIZE, 3, false, true, Land::Broken);
         assert!(!off.needs_on());
         assert_eq!(off.rations(), 0);
-        let on = new_sim(42, DEFAULT_SIZE, 3, true, true);
+        let on = new_sim(42, DEFAULT_SIZE, 3, true, true, Land::Broken);
         assert!(on.needs_on());
         assert!(on.rations() > 0);
     }

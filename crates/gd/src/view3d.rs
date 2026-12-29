@@ -102,7 +102,7 @@ void fragment() {
 		float grey = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
 		albedo = mix(vec3(grey), albedo, meadow.a) * meadow.rgb * ground_tint(world_pos.xz)
 				* (UV.y < 1.5 ? lawn(world_pos, face, max(width.x, max(width.y, width.z))) : 1.0);
-		albedo *= face.y < 0.9 ? slope : vec3(1.0);
+		albedo *= mix(slope, vec3(1.0), smoothstep(0.62, 0.97, face.y));
 		albedo *= 1.0 + rise * clamp(world_pos.y - middle, -rise_reach.x, rise_reach.y);
 	}
 	if (!turf && UV.y < 1.5) {  // no grass, no ladder

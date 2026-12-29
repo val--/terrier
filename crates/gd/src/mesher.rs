@@ -3,7 +3,7 @@
 //! faces; a ramp has a square bottom, a square high side, two right-triangle sides and its slope.
 //! Also the caps of the 3D view's level cutaway (`build_caps`).
 
-use terrier_sim::world::HORIZONTAL;
+use terrier_sim::world::{HORIZONTAL, bank_height};
 use terrier_sim::{Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, Pos, Shape, World, is_floor};
 
 use crate::cut_style::{
@@ -250,9 +250,15 @@ pub fn build_chunk_over(
                 let p = origin.offset(dx, dy, dz);
                 let block = world.block(p);
                 if block.kind() == BlockKind::Air {
+                    add_bank(&mut mesh, world, p);
                     continue;
                 }
+                let banked = block.ramp_dir().is_some() && world.bank(p).is_some();
                 for &(n, u, v) in &FACES {
+                    // Its slope and its sides are its bank's.
+                    if banked || (n[1] == 1 && world.bank(p.up()).is_some()) {
+                        continue;
+                    }
                     let mine = cover(block, n);
                     let front = p.offset(n[0], n[1], n[2]);
                     // Bottom faces are never seen from the camera; world-edge sides are (diorama look).
@@ -282,6 +288,8 @@ pub fn build_chunk_over(
                 }
                 if let Shape::Step(d) = block.shape() {
                     add_steps(&mut mesh, world, p, block.kind(), d);
+                } else if banked {
+                    add_bank(&mut mesh, world, p);
                 } else if let Some(d) = block.ramp_dir() {
                     add_slope(&mut mesh, world, p, block.kind(), d);
                 }
@@ -1318,6 +1326,93 @@ fn add_slope(mesh: &mut MeshData, world: &World, p: Pos, kind: BlockKind, d: Dir
         None,
         (p.y, true),
     );
+}
+
+/// Into how many strips a bank's cell is cut each way.
+const BANK_CUTS: usize = 5;
+/// How bright a bank is at its foot and at its top: lighter is uphill, less than on a dug ramp, or its foot drew a line on the meadow.
+const BANK_LIGHT: [f32; 2] = [0.94, 1.06];
+/// How much darker it is where it is steepest: a band along every rise, whichever way it faces, so the levels tell apart.
+const BANK_STEEP: f32 = 0.24;
+
+/// The rounded rise of the meadow in the cell `p` (`World::bank`), if it has one: one surface with those of the cells beside it, and its
+/// sides where it stands over what is no bank.
+fn add_bank(mesh: &mut MeshData, world: &World, p: Pos) {
+    let Some(corners) = world.bank(p) else {
+        return;
+    };
+    let height = |a: f32, b: f32| bank_height(corners, a, b);
+    let base = block_color(BlockKind::Grass, true);
+    let mut point = |at: [f32; 3], normal: [f32; 3], light: f32| {
+        mesh.positions
+            .push([p.x as f32 + at[0], p.y as f32 + at[1], p.z as f32 + at[2]]);
+        mesh.normals.push(normal);
+        let c = base.map(|c| c * light * jitter(p));
+        mesh.colors.push([c[0], c[1], c[2], GRASS_ALPHA]);
+        mesh.levels.push(p.y as f32);
+        mesh.ramps.push(1.0);
+        mesh.positions.len() as i32 - 1
+    };
+    let mut indices: Vec<i32> = Vec::new();
+    let cut = |i: usize| i as f32 / BANK_CUTS as f32;
+    let side = BANK_CUTS + 1;
+    let mut first = 0;
+    for i in 0..side * side {
+        let (a, b) = (cut(i % side), cut(i / side));
+        let near = 0.01;
+        let [a0, a1, b0, b1] = [a - near, a + near, b - near, b + near].map(|t| t.clamp(0.0, 1.0));
+        let lean = [
+            (height(a0, b) - height(a1, b)) / (a1 - a0),
+            (height(a, b0) - height(a, b1)) / (b1 - b0),
+        ];
+        let h = height(a, b);
+        let normal = unit([lean[0], 1.0, lean[1]]);
+        let light = (BANK_LIGHT[0] + (BANK_LIGHT[1] - BANK_LIGHT[0]) * h)
+            * (1.0 - BANK_STEEP * (2.0 * (1.0 - normal[1])).min(1.0));
+        let k = point([a, h, b], normal, light);
+        if i == 0 {
+            first = k;
+        }
+    }
+    for i in 0..BANK_CUTS * BANK_CUTS {
+        let k = first + (i / BANK_CUTS * side + i % BANK_CUTS) as i32;
+        let (right, down) = (k + 1, k + side as i32);
+        // Cut along the way it bends least.
+        let middle = |a: usize, b: usize| height(cut(a), cut(b));
+        let (x, z) = (i % BANK_CUTS, i / BANK_CUTS);
+        if (middle(x, z) - middle(x + 1, z + 1)).abs() < (middle(x + 1, z) - middle(x, z + 1)).abs()
+        {
+            indices.extend([k, right, down + 1, k, down + 1, down]);
+        } else {
+            indices.extend([k, right, down, right, down + 1, down]);
+        }
+    }
+    for d in Dir::ALL {
+        let q = d.step(p, 0);
+        if !world.in_bounds(q) || world.is_full(q) || world.bank(q).is_some() {
+            continue;
+        }
+        let (dx, dz) = d.delta();
+        // Along the edge, the outside on the left of the way from its first point to its last.
+        let edge = |t: f32| match (dx, dz) {
+            (1, _) => [1.0, 1.0 - t],
+            (-1, _) => [0.0, t],
+            (_, 1) => [t, 1.0],
+            _ => [1.0 - t, 0.0],
+        };
+        for i in 0..BANK_CUTS {
+            let ([a, b], [e, f]) = (edge(cut(i)), edge(cut(i + 1)));
+            let (h, j) = (height(a, b), height(e, f));
+            if h.max(j) <= 0.0 {
+                continue;
+            }
+            let normal = [dx as f32, 0.0, dz as f32];
+            let k =
+                [[a, 0.0, b], [e, 0.0, f], [e, j, f], [a, h, b]].map(|at| point(at, normal, FLANK));
+            indices.extend([k[0], k[2], k[1], k[0], k[3], k[2]]);
+        }
+    }
+    mesh.indices.extend(indices);
 }
 
 /// Brightness of a vertex with `free` (0 to 3; between two vertices, a share) open neighbours, at

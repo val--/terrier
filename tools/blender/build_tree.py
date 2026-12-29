@@ -1,5 +1,6 @@
 """Turns a Tripo tree download into a tree model for props.gd: a HEIGHT m tree with flat
-colours, the trunk and crown as two separate meshes. `--kind round` (the default) makes
+colours, the trunk and crown as two separate meshes. The game's round tree is make_trees.py's now: only the
+conifer is still made here. `--kind round` (the default) made
 godot/models/tree_a.glb, the round trees'; `--kind conifer` godot/models/tree_b.glb, the
 conifers'. Headless:
 

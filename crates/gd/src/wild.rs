@@ -148,34 +148,37 @@ pub fn add_wild(mesh: &mut MeshData, p: Pos, what: Wild) {
     }
 }
 
+/// A few low tufts round a taller one, their rims ragged as the trees' are (`tools/blender/make_trees.py`).
 fn bush(on: &mut Ground, r: &impl Fn(u32) -> f32) {
     let leaf = LEAVES[hash(on.p.x, on.p.z, 112) as usize % LEAVES.len()];
     on.shade(0.33);
-    let blobs = 2 + hash(on.p.x, on.p.z, 113) % 2;
+    let round = 3 + hash(on.p.x, on.p.z, 113) % 2;
     let turn = std::f32::consts::TAU * r(114);
-    for k in 0..blobs {
-        let a = turn + std::f32::consts::TAU * k as f32 / blobs as f32;
-        let size = if k == 0 {
-            1.0
+    let high = 0.30 + 0.06 * r(121);
+    let petal =
+        (r(119) < 0.33).then(|| BLOSSOM[hash(on.p.x, on.p.z, 120) as usize % BLOSSOM.len()]);
+    for k in 0..=round {
+        let a = turn + std::f32::consts::TAU * (k as f32 + 0.3 * r(180 + k)) / round as f32;
+        let ([x, z], up, wide, tall, light) = if k == round {
+            ([0.02, 0.0], 0.10, 0.21, high - 0.10, 1.12)
         } else {
-            0.72 + 0.15 * r(115 + k)
+            let size = 0.8 + 0.3 * r(115 + k);
+            let at = [a.cos() * 0.17, a.sin() * 0.17];
+            (at, 0.0, 0.18 * size, 0.18 * size, 0.90 + 0.10 * r(185 + k))
         };
-        let out = if k == 0 { 0.05 } else { 0.18 };
-        let (x, z) = (a.cos() * out, a.sin() * out);
-        let light = 0.94 + 0.12 * r(118 + k);
-        let (wide, high) = (0.245 * size, (0.30 + 0.09 * r(121)) * size);
-        on.lump([x, z], [wide, high], leaf.map(|c| c * light), 122 + 10 * k);
-        if r(119) < 0.33 {
-            let petal = BLOSSOM[hash(on.p.x, on.p.z, 120) as usize % BLOSSOM.len()];
-            for i in 0..3 {
-                let t = a + 2.1 * i as f32;
-                let d = 0.55 * wide;
-                on.flower(
-                    [x + t.cos() * d, high * 0.86, z + t.sin() * d],
-                    0.028,
-                    petal,
-                );
-            }
+        on.tuft(
+            [x, up, z],
+            [wide, tall],
+            leaf.map(|c| c * light),
+            122 + 10 * k,
+        );
+        if let Some(petal) = petal {
+            let (t, d) = (a + 0.6, 0.5 * wide);
+            on.flower(
+                [x + t.cos() * d, up + tall * 0.9, z + t.sin() * d],
+                0.028,
+                petal,
+            );
         }
     }
 }
@@ -306,12 +309,13 @@ impl Ground<'_> {
         }
     }
 
-    /// The shadow of something `wide`, drawn on the ground away from the sun (`godot/sun.tscn`): it casts none
+    /// The shadow of something `wide`, drawn on the ground away from the sun (`meadow_style::TO_SUN`): it casts none
     /// of its own.
     fn shade(&mut self, wide: f32) {
         const SIDES: usize = 9;
         let color = block_color(terrier_sim::BlockKind::Grass, true).map(|c| c * 0.62);
-        let (x, z) = (0.57 * 0.24 * wide, -0.82 * 0.24 * wide);
+        let [to_x, _, to_z] = crate::meadow_style::TO_SUN;
+        let (x, z) = (-0.6 * to_x * wide, -0.6 * to_z * wide);
         let at = |i: usize| {
             let a = std::f32::consts::TAU * i as f32 / SIDES as f32;
             [x + a.cos() * wide, 0.012, z + a.sin() * wide]
@@ -359,6 +363,46 @@ impl Ground<'_> {
                 ([upper[i], upper[j], top], 2),
             ] {
                 let light = shades[k] * (0.96 + 0.08 * r(70 + (5 * i + k) as u32));
+                self.facet(corners, inside, color.map(|c| (c * light).min(1.0)));
+            }
+        }
+    }
+
+    /// A tuft of leaves in facets, `wide` (to its rim) and `high` over `at`, its rim ragged: a tip and a notch by turns.
+    fn tuft(&mut self, [x, y, z]: [f32; 3], [wide, high]: [f32; 2], color: [f32; 3], salt: u32) {
+        const LOBES: usize = 5;
+        let (px, pz) = (self.p.x, self.p.z);
+        let r = |k: usize| share(px, pz, salt * 31 + k as u32);
+        let turn = std::f32::consts::TAU * r(90);
+        let ring = |shift: f32, out: [f32; 2], up: [f32; 2], salt: usize| -> [[f32; 3]; LOBES] {
+            std::array::from_fn(|i| {
+                let a = turn + std::f32::consts::TAU * (i as f32 + shift) / LOBES as f32;
+                let w = wide * (out[0] + (out[1] - out[0]) * r(salt + i));
+                let h = high * (up[0] + (up[1] - up[0]) * r(salt + 8 + i));
+                [x + a.cos() * w, y + h, z + a.sin() * w]
+            })
+        };
+        let ridge = ring(0.0, [0.56, 0.72], [0.62, 0.80], 0);
+        let tips = ring(0.0, [1.0, 1.22], [0.0, 0.14], 20);
+        let notches = ring(0.5, [0.82, 0.94], [0.10, 0.26], 40);
+        let top = [
+            x + wide * 0.2 * (r(60) - 0.5),
+            y + high,
+            z + wide * 0.2 * (r(61) - 0.5),
+        ];
+        let inside = [x, y, z];
+        for i in 0..LOBES {
+            let j = (i + 1) % LOBES;
+            for (k, (corners, light)) in [
+                ([ridge[i], ridge[j], top], 1.10),
+                ([ridge[i], notches[i], ridge[j]], 0.86),
+                ([ridge[i], tips[i], notches[i]], 0.92),
+                ([ridge[j], notches[i], tips[j]], 0.92),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let light = light * (0.95 + 0.10 * r(70 + 4 * i + k));
                 self.facet(corners, inside, color.map(|c| (c * light).min(1.0)));
             }
         }
