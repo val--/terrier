@@ -1466,6 +1466,8 @@ func _layout_hud() -> void:
 	if new_game.visible:
 		new_game.reset_size()
 		new_game.position = Vector2(view.x - new_game.size.x - 12.0, under_map)
+		if section.visible and new_game.get_rect().end.y > view.y - 64.0:  # no room under it: beside the mini-map
+			new_game.position = Vector2(right - new_game.size.x - 8.0, 8.0)
 		right = minf(right, new_game.position.x)
 	var column := right - help.position.x - 12.0
 	_fit(help, column)
@@ -1503,6 +1505,8 @@ func _layout_hud() -> void:
 		wardrobe.place(under, bar.position.y - 8.0)
 	journal.size = Vector2.ZERO
 	journal.position = view - journal.size - Vector2(12.0, 64.0)
+	if section.visible and journal.get_rect().intersects(section.get_rect()):  # a small window: its buttons stay clear
+		journal.position.x = section.position.x - 12.0 - journal.size.x
 	if journal.position.x < bar.end.x + 12.0:
 		journal.position.y = bar.position.y - 8.0 - journal.size.y
 	# Too long for the row under them (a room's, in a small window), it goes over the bar and the journal, in the map's part.
@@ -2225,7 +2229,11 @@ func _update_hover(screen_pos: Vector2) -> void:
 	var room := _check_room()
 	_show_room(room)
 	if not room.is_empty():
-		_say("%s   %s" % [room.text, _room_hint(room)], room.ok or room.as_is)
+		# The section says the rest of it, but for the stones it takes.
+		var size := Vector3i(room.high) - Vector3i(room.low) + Vector3i.ONE
+		var brief: bool = room.ok and room.laid.is_empty() and not room.as_is and not room.well
+		_say("%s   %s" % ["Room: %d × %d, %d high" % [size.x, size.z, size.y] if brief else room.text, _room_hint(room)],
+			room.ok or room.as_is)
 		dragging = true
 		low = room.low
 		high = room.high

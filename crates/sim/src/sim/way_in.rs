@@ -258,8 +258,7 @@ impl Sim {
                 let state = if at_it > 0 {
                     RoomState::Dug(at_it)
                 } else if of_it().any(|t| near(&t) && (stones || !t.kind.builds())) {
-                    self.held_up(r.room, reaches)
-                        .map_or(RoomState::Waits, RoomState::Stuck)
+                    self.held_up(r.room, reaches).unwrap_or(RoomState::Waits)
                 } else if of_it().any(|t| near(&t)) {
                     RoomState::NoStone
                 } else if self.will_be_reached(r, reaches) {
@@ -280,16 +279,21 @@ impl Sim {
             .collect()
     }
 
-    /// Why no order left of `room` can be done now, when that is so.
-    fn held_up(&self, room: OrderId, reaches: &[Reach]) -> Option<DigError> {
+    /// What keeps every order left of `room` from being done now, when that is so.
+    fn held_up(&self, room: OrderId, reaches: &[Reach]) -> Option<RoomState> {
         // Its dwarves busy or at rest: it is only waiting.
         if !self.dwarves.iter().any(|d| d.job.is_none()) {
             return None;
         }
         let without = self.without_room(room);
-        let mut why = None;
+        let (stones, after_a_step) = (self.any_stone(), self.waits_for_a_step());
+        let (mut why, mut stone) = (None, false);
         for t in (self.tasks.iter()).filter(|t| t.room.is_some_and(|r| r.room == room)) {
-            if out_of_reach(&self.world, t.target, t.kind, reaches) {
+            if out_of_reach(&self.world, t.target, t.kind, reaches) || after_a_step(t) {
+                continue;
+            }
+            if t.kind.builds() && !stones {
+                stone = true;
                 continue;
             }
             match without.check_order_with(t.target, t.kind, reaches) {
@@ -297,7 +301,11 @@ impl Sim {
                 Err(e) => why = why.or(Some(e)),
             }
         }
-        why
+        if stone {
+            return Some(RoomState::NoStone);
+        }
+        // Nothing to try: what comes first is where nobody gets.
+        Some(why.map_or(RoomState::NoWayIn, RoomState::Stuck))
     }
 
     /// Gives what is left of the room `self.rooms[at]`, which can no longer be planned whole, a new way in when it lost its own.
@@ -322,7 +330,12 @@ impl Sim {
         self.rooms[at].again += 1;
     }
 
+    /// Whether orders other than its own open the way to it.
     fn will_be_reached(&self, room: &RoomOrder, reaches: &[Reach]) -> bool {
+        let own = |t: &super::Task| t.room.is_some_and(|r| r.room == room.room);
+        if self.tasks.iter().all(own) {
+            return false;
+        }
         let orders: Vec<_> = self.tasks.iter().map(|t| (t.target, t.kind)).collect();
         let mut after = self.world.clone();
         do_orders(&mut after, &orders, &mut Vec::new());
