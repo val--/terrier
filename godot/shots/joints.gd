@@ -12,8 +12,8 @@ const DWARVES := 12
 const DIGS := 40
 const STEP := 0.05
 const LASTS := 90.0
-## Degrees. The clips' own knees bend 10 to 166, their ankles turn up to 88; an elbow counts bent this much.
-const KNEE := Vector2(0.0, 168.0)
+## Degrees. The clips' own knees bend 10 to 166, their ankles turn up to 88; a short dwarf's foot on a stone, 169; an elbow counts bent this much.
+const KNEE := Vector2(0.0, 170.0)
 const ANKLE := 95.0
 const SLACK := 3.0
 const BENT := 35.0

@@ -131,6 +131,9 @@ const STONE_SEEN := 0.25
 const STONE_FAR := 0.5
 const STONE_CLEAR := 0.27  # and no other loose stone this near him there
 const STONE_PACE := 0.45
+## Standing on a height with a view (`TerrierSim.dwarf_lookout`), he turns to it, goes this much nearer the edge (metres) and looks out.
+const LOOKOUT_AFTER := 0.3
+const LOOKOUT_STEP := 0.2
 ## Standing longer (LEAN_AFTER) by a wall or a tree (`TerrierView.backrest`), he turns his back on it, steps to it and leans on it:
 ## how far his back is behind him then (metres, of a dwarf at scale 1), and how far at most what he faces in a chat is from
 ## straight ahead of it (degrees): he looks at the other over his shoulder, turned LEAN_TOWARDS to him.
@@ -315,6 +318,7 @@ var _stone := Vector3.INF  # the one he has a foot on, or goes to put it on
 var _step := Vector3.ZERO  # how far off his cell's middle he is for it, and is to be
 var _step_to := Vector3.ZERO
 var _against := Vector3i.ZERO  # the way to what his back is on, or goes to; zero for nothing
+var _view := Vector3.ZERO  # the way he looks out from a height; zero for none
 var _faced := 0.0  # `rotation.y` last frame
 var _turn := 0.0  # his body from the way he faces, for it (radians)
 var _facing := 0.0  # the way he has faced for `_still` seconds
@@ -723,6 +727,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_gestures.toils = climbing or activity in ["digging", "ladder"]
 		_gestures.load = 0.0 if climbing or activity == "ladder" else LOADS.get(sim.dwarf_carrying(index), 0.0)
 		_gestures.set_mood(_mood(activity, delta))
+		_gestures.looks_out = _view != Vector3.ZERO
 		_gestures.gaze = _watch(activity, delta)
 		# Not followed last frame (the 2D map was shown): he has held it all along, no blend.
 		if Engine.get_process_frames() - _followed_frame > 1:
@@ -793,6 +798,7 @@ func _rest(activity: String, delta: float) -> String:
 	else:
 		_stone = Vector3.INF
 		_against = Vector3i.ZERO
+		_view = Vector3.ZERO
 		_still = 0.0
 		_in_pile = 0.0
 		_aside = Vector3.INF
@@ -819,6 +825,8 @@ func _rest(activity: String, delta: float) -> String:
 		var go := _step_to - _step
 		if go.length() > 0.08:
 			aside = angle_difference(rotation.y, atan2(go.x, go.z) + (0.0 if go.dot(global_basis.z) >= 0.0 else PI))
+	if _view != Vector3.ZERO:
+		aside = angle_difference(rotation.y, atan2(_view.x, _view.z))
 	if _against != Vector3i.ZERO:
 		aside = angle_difference(rotation.y, atan2(-_against.x, -_against.z))
 		_turn -= angle_difference(_faced, rotation.y)  # his back stays on it while he turns to another
@@ -848,6 +856,12 @@ func _use_stone(delta: float) -> String:
 		_step_to = _aside
 		_step = _step.move_toward(_step_to, STONE_PACE * delta)
 		return "stepping" if (_step_to - _step).length() > 0.01 else "idle"
+	if _look_out():
+		_stone = Vector3.INF
+		_against = Vector3i.ZERO
+		_step_to = _view * LOOKOUT_STEP
+		_step = _step.move_toward(_step_to, STONE_PACE * delta)
+		return "stepping" if (_step_to - _step).length() > 0.01 else "idle"
 	if absf(angle_difference(_facing, rotation.y)) > 0.1:
 		_facing = rotation.y
 		_stone = Vector3.INF
@@ -869,6 +883,17 @@ func _use_stone(delta: float) -> String:
 	if _activity == "stepping":
 		return "stepping" if left.length() > 0.01 else "idle"
 	return "stepping" if left.length() > 0.06 else "idle"
+
+
+## Whether he looks out from a height (`_view`, the way he does), his hands free.
+func _look_out() -> bool:
+	var way := Vector3.ZERO
+	if _still > LOOKOUT_AFTER and sim.dwarf_carrying(index).is_empty() and not _tired:
+		way = sim.dwarf_lookout(index)
+	if way == Vector3.ZERO and _view != Vector3.ZERO:
+		_step_to = Vector3.ZERO
+	_view = way
+	return way != Vector3.ZERO
 
 
 ## Whether he stands out of what lies or grows in his cell (`_aside`).

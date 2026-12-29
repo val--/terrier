@@ -677,7 +677,8 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
 /// (`as_format_6`), `with_items` the whole save. Both with two paces off (`set_fast_walk`: these
 /// values still come out); `two_paces` records the same with them on (the game's setting), when
 /// two paces came. Re-recorded, as the values above, for blocks dug from their own level, then for climbs as a last resort (`CLIMB_PENALTY`), then for
-/// chats always face to face (no draw for the pose): with that switched off, the earlier values came out.
+/// chats always face to face (no draw for the pose): with that switched off, the earlier values came out. All
+/// re-recorded when wanders began to go to heights with a view (`Sim::lookout_path`): no draw where there is none.
 #[test]
 fn assignment_outcomes_match_the_recorded_ones() {
     let games = |fast: bool| -> Vec<(u64, String)> {
@@ -695,12 +696,12 @@ fn assignment_outcomes_match_the_recorded_ones() {
     let as_6 = hashes(&one_pace, as_format_6);
     let got = hashes(&one_pace, as_format_7);
     let recorded: [u64; 6] = [
-        0x452b_8212_f921_ffc0,
-        0x5df0_cb6f_58ec_3aed,
-        0x5757_79fb_a3d1_3857,
-        0x68aa_7347_53a9_8ec9,
-        0x5f95_98c4_fd51_7b70,
-        0xb39a_8473_b01c_ca98,
+        0x0b02_d02a_fee0_3871,
+        0xcacb_8560_7720_49f6,
+        0xc31c_4d03_7855_a5e1,
+        0x66b3_af27_f01a_0c01,
+        0x6d5e_58e8_1332_846a,
+        0xfca4_e480_cf61_5091,
     ];
     assert_eq!(as_6, recorded, "{as_6:#x?}");
     // The same games with the items in the save (format 7), recorded when digging rock began to
@@ -711,21 +712,21 @@ fn assignment_outcomes_match_the_recorded_ones() {
     // so felling changed nothing in a game without it. Re-recorded only with the values above,
     // for free-time walks going round blocks a task changes (I4).
     let with_items: [u64; 6] = [
-        0x970b_a3bd_6e06_ccd3,
-        0x634f_caa3_d5fd_9176,
-        0xfe48_8ebe_57f0_224e,
-        0x9401_4933_3abf_c9ae,
-        0x989e_c7e9_cf4f_ec11,
-        0x252e_d480_0aa9_f943,
+        0x269b_e801_962a_d0fe,
+        0xd668_dde2_67b3_2385,
+        0xa4f9_e29d_8e22_2eb8,
+        0xb4fd_245e_99e3_54bc,
+        0xa065_32a5_522b_2785,
+        0xce70_4f9c_6d56_3684,
     ];
     assert_eq!(got, with_items, "{got:#x?}");
     let two_paces: [u64; 6] = [
-        0xcec0_9e3c_5f0d_7301,
-        0x67e2_bf54_2fa7_ef87,
-        0x67f4_d8be_917f_76cf,
-        0xa0d0_01c5_e4e0_b554,
-        0x906d_eb7e_425e_ad56,
-        0xe490_e871_e296_339b,
+        0xa1ec_2f33_72d0_8fc5,
+        0x21a3_ef03_0cdc_a0ad,
+        0xa375_a5cd_99ab_524e,
+        0x52c2_8fcb_ee01_a4ad,
+        0x2416_925d_19c2_b955,
+        0x44f4_e939_5b6e_c3d0,
     ];
     let got = hashes(&games(true), as_format_7);
     assert_eq!(got, two_paces, "{got:#x?}");
@@ -745,24 +746,24 @@ fn assignment_outcomes_match_the_recorded_ones() {
 /// ticks). Re-recorded, as the values above, for blocks dug from their own level, then for climbs as
 /// a last resort (`CLIMB_PENALTY`), then for chats always face to face and free time off food, then
 /// for walks round the crates of the starting food (`FOOD_PENALTY`), then for that food laid out in rows with
-/// aisles, and strolls that keep off it.
+/// aisles, and strolls that keep off it, then for wanders to heights with a view.
 #[test]
 fn with_needs_on_outcomes_match_the_recorded_ones() {
     let one_pace: [u64; 6] = [
-        0xba4e_6edf_fc99_07f2,
-        0x66b4_d6c9_548f_a225,
-        0xa205_60d0_6c06_d1b7,
-        0x21e8_67bf_c01b_5fff,
-        0x6926_f768_dd35_e00d,
-        0xf0ef_64c5_8cca_1581,
+        0x76d8_5180_3534_b0cc,
+        0xc6b9_295c_56e1_1ca5,
+        0x0cf1_aa14_b92b_bf60,
+        0x8788_44e4_5962_aa8e,
+        0x2b8f_d8f0_8ee4_1cef,
+        0x102f_82fb_e9df_fc36,
     ];
     let two_paces: [u64; 6] = [
-        0x6991_c0a6_a118_0838,
-        0xce7f_dbea_9378_158d,
-        0x20a7_53e2_aad9_e9e6,
-        0xa32f_4abc_734b_cd32,
-        0xaa6c_9f77_6c9b_c72a,
-        0x38e8_c1a7_bbcc_44a1,
+        0xb38a_8527_b07e_7f2d,
+        0x9bf7_69a8_4629_7857,
+        0x7bce_cc29_df0e_01ce,
+        0x3e9d_9936_078a_3bbd,
+        0x87c0_16ce_5b56_d6f2,
+        0xdacb_6f4c_0e93_ba74,
     ];
     for (fast, recorded) in [(false, one_pace), (true, two_paces)] {
         let mut got = Vec::new();

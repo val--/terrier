@@ -7,7 +7,7 @@ extends RefCounted
 
 const Gestures := preload("res://gestures.gd")
 const COUNT := 7
-const LIMIT := 500.0
+const LIMIT := 900.0
 const STEP := 0.05
 ## How far his eyes may be from what he watches (degrees), once turned to it for TURNED seconds.
 const OFF := 12.0

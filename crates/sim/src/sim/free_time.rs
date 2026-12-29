@@ -14,6 +14,8 @@
 //! Every walk ends on a cell no other dwarf holds (`stops`). Two free dwarves side by side, on
 //! flat ground on one level, nearly always chat, face to face (`ChatPose`).
 //!
+//! One wander in `LOOKOUT_ODDS` goes to a height with a view (`lookout`), farther off, when there is one, and stops there longer.
+//!
 //! Choosing costs a walk over the few cells around the dwarf, a few times a minute per dwarf;
 //! nothing here searches a path every tick.
 
@@ -23,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use super::stops::ROOM_MOVES;
 use super::{Dwarf, DwarfId, Errand, Event, Sim, TickReport};
+use crate::lookout::lookout;
 use crate::path::{MoveKind, move_between, moves, over_hole};
 use crate::world::{Dir, Pos, World};
 use crate::worldgen::Rng;
@@ -40,12 +43,17 @@ const PASTIMES: [(Kind, u32); 4] = [
 /// A wander or a join walks this many moves at most.
 pub const WANDER_STEPS: i32 = 6;
 /// The longest walk free time holds, from each walk it is given: a wander or a join
-/// (`WANDER_STEPS`), or a walk off a held cell, kept as a wander (`stops::ROOM_MOVES`).
+/// (`WANDER_STEPS`, `LOOKOUT_STEPS`), or a walk off a held cell, kept as a wander (`stops::ROOM_MOVES`).
 /// `check_save` accepts a saved walk up to it.
 pub const LONGEST_WALK: usize = {
-    let (wander, room) = (WANDER_STEPS as usize, ROOM_MOVES as usize);
-    if wander > room { wander } else { room }
+    let (lookout, room) = (LOOKOUT_STEPS as usize, ROOM_MOVES as usize);
+    if lookout > room { lookout } else { room }
 };
+/// A wander to a height with a view: at most this many moves, by the slopes; one wander in LOOKOUT_ODDS, when
+/// there is such a height; and how long he stays, as PAUSE_TICKS.
+pub const LOOKOUT_STEPS: i32 = 16;
+const LOOKOUT_ODDS: usize = 3;
+pub const LOOKOUT_TICKS: (u32, u32) = (80, 160);
 /// A wander ends within this many cells (on each axis) of another dwarf, or of the colony's
 /// start for a dwarf alone; from farther, it ends closer.
 pub const GROUP_RADIUS: i32 = 8;
@@ -320,6 +328,10 @@ impl Sim {
                 }
             }
             Kind::Wander => {
+                if let Some(path) = self.lookout_path(i) {
+                    let pause = self.free.ticks(LOOKOUT_TICKS);
+                    return Doing::Wander { path, pause };
+                }
                 if let Some(path) = self.wander_path(i) {
                     let pause = self.free.ticks(PAUSE_TICKS);
                     return Doing::Wander { path, pause };
@@ -401,9 +413,8 @@ impl Sim {
         level.flatten().or_else(|| self.wander_by(i, true))
     }
 
-    /// `wander_path`, over whole-block climbs too with `climbs`.
-    fn wander_by(&mut self, i: usize, climbs: bool) -> Option<VecDeque<Pos>> {
-        let at = self.dwarves[i].pos;
+    /// Where those dwarf `i` keeps near are: the others, or the colony's start for a dwarf alone.
+    fn anchors(&self, i: usize) -> Vec<Pos> {
         let mut anchors: Vec<Pos> = (self.dwarves.iter())
             .filter(|d| d.id != self.dwarves[i].id)
             .map(|d| d.pos)
@@ -411,6 +422,56 @@ impl Sim {
         if anchors.is_empty() {
             anchors.push(self.free.home);
         }
+        anchors
+    }
+
+    /// One time in `LOOKOUT_ODDS`, a walk of the fewest moves, at most `LOOKOUT_STEPS`, to a height with a view
+    /// (`lookout`), one of the best quarter of those within as many cells of the group; nothing is drawn when there is none. No climb, ladder, hole or food on the way.
+    fn lookout_path(&mut self, i: usize) -> Option<VecDeque<Pos>> {
+        let (taken, food) = (self.taken_cells(), self.through_food());
+        let start = self.dwarves[i].pos;
+        // Each cell reached, the one he comes from (its index) and in how many moves.
+        let mut cells = vec![(start, 0, 0)];
+        let mut seen = BTreeSet::from([start]);
+        let mut next = 0;
+        while let Some(&(p, _, steps)) = cells.get(next) {
+            if steps < LOOKOUT_STEPS {
+                for (q, kind) in moves(&self.world, p) {
+                    let easy = !kind.is_climb() && !kind.is_ladder();
+                    let free =
+                        !taken.on_task(q) && food(q) == 0 && over_hole(&self.world, p, q) == 0;
+                    if easy && free && seen.insert(q) {
+                        cells.push((q, next, steps + 1));
+                    }
+                }
+            }
+            next += 1;
+        }
+        let anchors = self.anchors(i);
+        let near = |p: Pos| (anchors.iter()).any(|&a| chebyshev(p, a) <= LOOKOUT_STEPS);
+        let mut heights: Vec<(i32, usize)> = (1..cells.len())
+            .filter(|&k| near(cells[k].0))
+            .filter_map(|k| Some((-lookout(&self.world, cells[k].0)?.1, k)))
+            .filter(|&(_, k)| self.free_spot(cells[k].0, &taken, i))
+            .collect();
+        heights.sort_unstable();
+        heights.truncate(heights.len().div_ceil(4));
+        if heights.is_empty() || self.free.below(LOOKOUT_ODDS) != 0 {
+            return None;
+        }
+        let (_, mut k) = heights[self.free.below(heights.len())];
+        let mut path = VecDeque::new();
+        while k != 0 {
+            path.push_front(cells[k].0);
+            k = cells[k].1;
+        }
+        Some(path)
+    }
+
+    /// `wander_path`, over whole-block climbs too with `climbs`.
+    fn wander_by(&mut self, i: usize, climbs: bool) -> Option<VecDeque<Pos>> {
+        let at = self.dwarves[i].pos;
+        let anchors = self.anchors(i);
         let group = |p: Pos| anchors.iter().map(|&a| chebyshev(p, a)).min();
         let here = group(at);
         let taken = self.taken_cells();
@@ -628,7 +689,7 @@ pub(super) fn check_save(sim: &Sim) -> Result<(), &'static str> {
         };
         let partner_ok = |with: DwarfId| with.0 < count && with != d.id;
         let ok = match doing {
-            Doing::Wander { path, pause } => path_ok(path) && in_range(*pause, PAUSE_TICKS),
+            Doing::Wander { path, pause } => path_ok(path) && in_range(*pause, LOOKOUT_TICKS),
             Doing::Join { with, path } => path_ok(path) && partner_ok(*with),
             Doing::Chat {
                 with,

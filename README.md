@@ -1748,6 +1748,9 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   smoothed or felled. It is asked every frame, so he is off a wall as soon as it is ordered, before it goes. In a chat
   the other must be within `LEAN_SIDE` of straight ahead: his back stays on it and his head turns. Not with the walls
   drawn low, nor sitting down: he steps back to his place first. Shots: `--lean-only` (`shots/lean.gd`, `97*.png`, in no other run).
+- Looking out (`dwarf_view.gd` `_look_out`, `TerrierSim.dwarf_lookout`): on a height with a view, his hands free and not tired, he
+  turns to it, steps to its edge (`LOOKOUT_STEP`) and looks along the horizon (`gestures.gd` `HORIZON`), a hand over his eyes under his hat's
+  brim (`visor`), one in his beard, or both on his hips (`LOOKOUTS`); his eyes still go to who works or talks before him.
 - Standing where a pile, a crate or a bush is, a dwarf steps out of it, to a free side of his cell or its corner
   (`DwarfView._step_out`; `piles`, `TerrierView.bush_at`): in the 3D view only, the sim has him in the middle still.
   He keeps clear of where the others are drawn or go (`_alone_at`), and moves again when one comes too near.
@@ -2477,7 +2480,9 @@ Not in the sim yet. The two parts have different owners:
   take this slot), then free time, drawn with weights among
   what he can do: wander (4: a walk of up to 6 moves to a known flat cell, the cheapest such walk,
   ending within 8 cells of another dwarf, or of the colony's start for a dwarf alone, then a
-  pause of 2 to 5 s), join (2: walk to a flat cell beside a free dwarf within 6 cells, along x or
+  pause of 2 to 5 s; one wander in 3, a walk of up to 16 moves by the slopes to a height with a view, within 16 cells of
+  the others, and 8 to 16 s there: `Sim::lookout_path`, `lookout.rs`: the land one level lower at least from 2 to 8 cells
+  off, no tree near, no roof), join (2: walk to a flat cell beside a free dwarf within 6 cells, along x or
   z on his level; a chat starts there), chat (27: with a free dwarf on the next cell along x or
   z, same level, both cells flat, so two dwarves side by side nearly always chat; both stand for
   4 to 8 s, face to face: `Dwarf::chat_pose`; `Event::ChatStarted`) and rest (3: 3 to 8 s). Free time keeps off slopes and food:

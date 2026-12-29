@@ -12,8 +12,8 @@ use std::fmt::Write as _;
 
 use terrier_sim::path::{move_between, moves};
 use terrier_sim::sim::{
-    CHAT_TICKS, GROUP_RADIUS, LONGEST_WALK, PAUSE_TICKS, REST_TICKS, WANDER_STEPS, dig_spots,
-    order_spots, world_after,
+    CHAT_TICKS, GROUP_RADIUS, LONGEST_WALK, LOOKOUT_STEPS, LOOKOUT_TICKS, REST_TICKS, WANDER_STEPS,
+    dig_spots, order_spots, world_after,
 };
 use terrier_sim::*;
 
@@ -234,7 +234,7 @@ impl Free {
         match self.kind.as_str() {
             "Rest" => REST_TICKS.1 as u64,
             "Chat" => CHAT_TICKS.1 as u64,
-            "Wander" => walk(LONGEST_WALK as u64) + PAUSE_TICKS.1 as u64,
+            "Wander" => walk(LONGEST_WALK as u64) + LOOKOUT_TICKS.1 as u64,
             "Join" => walk(WANDER_STEPS as u64) + 1,
             other => panic!("unknown pastime {other}"),
         }
@@ -962,8 +962,15 @@ impl Watch {
                 // His walk so far is part of the path; `d.pos` may be its second cell.
                 let start = self.tracks[d.id.0 as usize].pos;
                 let (here, there) = (group(start), group(end));
-                // The dwarf nearest to him may have taken a step away since he chose.
-                if there > GROUP_REACH && there > here {
+                // The dwarf nearest to him may have taken a step away since he chose. To a height with a view he
+                // goes farther.
+                let looks_out = lookout(sim.world(), end).is_some();
+                let reach = if looks_out {
+                    LOOKOUT_STEPS + 1
+                } else {
+                    GROUP_REACH
+                };
+                if there > reach && there > here {
                     self.fail(
                         sim,
                         &[d.id],

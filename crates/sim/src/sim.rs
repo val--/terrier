@@ -24,8 +24,8 @@ use crate::world::{Block, ChunkPos, Dir, Pos, World};
 use crate::worldgen::{DEFAULT_SIZE, Rng, generate};
 
 pub use free_time::{
-    CHAT_TICKS, ChatPose, GROUP_RADIUS, LONGEST_WALK, PAUSE_TICKS, Pastime, REST_TICKS,
-    WANDER_STEPS,
+    CHAT_TICKS, ChatPose, GROUP_RADIUS, LONGEST_WALK, LOOKOUT_STEPS, LOOKOUT_TICKS, PAUSE_TICKS,
+    Pastime, REST_TICKS, WANDER_STEPS,
 };
 use free_time::{Doing, FreeTime};
 pub use haul::HaulJob;

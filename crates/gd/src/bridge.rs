@@ -946,6 +946,19 @@ impl TerrierSim {
         }
     }
 
+    /// The way he looks out, a unit vector along the ground, standing on a height with a view (`lookout`) with nothing to
+    /// do; zero elsewhere.
+    #[func]
+    fn dwarf_lookout(&self, index: i64) -> Vector3 {
+        let way = (self.dwarf(index))
+            .filter(|d| matches!(d.pastime(), Some(Pastime::Wander | Pastime::Rest) | None))
+            .filter(|d| d.movement().is_none())
+            .and_then(|d| terrier_sim::lookout(self.sim.world(), d.pos));
+        way.map_or(Vector3::ZERO, |((x, z), _)| {
+            Vector3::new(x as f32, 0.0, z as f32).normalized()
+        })
+    }
+
     /// Whether dwarves `a` and `b` see each other, on one level (`in_sight`).
     #[func]
     fn dwarves_in_sight(&self, a: i64, b: i64) -> bool {

@@ -2,12 +2,14 @@
 //! state and per-tick reports, and sends orders.
 
 pub mod known;
+pub mod lookout;
 pub mod path;
 pub mod sim;
 pub mod world;
 pub mod worldgen;
 
 pub use known::Known;
+pub use lookout::lookout;
 pub use path::{
     CLIMB_DOWN_TICKS, CLIMB_UP_TICKS, FAST_STEP_TICKS, LADDER_STEP_TICKS, MoveKind,
     PLAIN_RAMP_DOWN_TICKS, Pace, RAMP_DOWN_TICKS, RAMP_UP_TICKS, STEP_TICKS,

@@ -197,8 +197,8 @@ fn a_chat_ends_for_both_when_one_takes_a_task() {
 
 #[test]
 fn walks_stay_on_known_reachable_ground_near_the_group() {
-    // A dwarf alone keeps to his colony's start; a group keeps together.
-    for (seed, count, radius) in [(42, 1, 8), (42, 3, 14), (7, 12, 14)] {
+    // A dwarf alone keeps to his colony's start; a group keeps together. Farther to a height with a view (16 cells).
+    for (seed, count, radius) in [(42, 1, 16), (42, 3, 24), (7, 12, 24)] {
         let mut sim = Sim::with_dwarves(seed, count, true);
         let home = sim.dwarves()[0].pos;
         let region = Reach::new(sim.world(), &[home]);
@@ -443,7 +443,7 @@ fn load_rejects_bad_free_time() {
         }),
         ("a walk longer than any free-time walk", &|s| {
             s["dwarves"][1]["doing"] =
-                serde_json::json!({"Wander": {"path": path(13), "pause": 5}});
+                serde_json::json!({"Wander": {"path": path(17), "pause": 5}});
             s["dwarves"][0]["doing"] = serde_json::Value::Null;
         }),
         ("a join off the world", &|s| {
@@ -682,4 +682,44 @@ fn a_free_dwarf_climbs_out_of_a_hole_with_no_other_way() {
     w.set(Pos::new(7, 2, 7), BlockKind::Air);
     let spawns = [Pos::new(7, 2, 7), Pos::new(10, 3, 7)];
     assert_eq!(climbs_on_free_time(w, &spawns, true), 1);
+}
+
+/// A dwarf with nothing to do goes up to a height with a view now and then, by the slopes, stays there a while, and comes
+/// back down; so through a save.
+#[test]
+fn an_idle_dwarf_goes_to_a_height_with_a_view_and_comes_back() {
+    // A meadow 24 long, a hill two high at its end, a slope of two ramps up to it.
+    let mut w = World::new(Pos::new(30, 8, 12));
+    for z in 0..12 {
+        for x in 0..30 {
+            for y in 0..(if x >= 26 { 3 } else { 1 }) {
+                w.set(Pos::new(x, y, z), BlockKind::Grass);
+            }
+        }
+    }
+    w.set_ramp(Pos::new(24, 1, 6), BlockKind::Grass, Dir::PlusX);
+    w.set(Pos::new(25, 1, 6), BlockKind::Grass);
+    w.set_ramp(Pos::new(25, 2, 6), BlockKind::Grass, Dir::PlusX);
+    let mut sim = Sim::with_world(5, w, &[Pos::new(18, 1, 6)]);
+    let (mut stays, mut longest, mut stay, mut back) = (0, 0, 0, 0);
+    for _ in 0..20_000 {
+        sim.tick();
+        let d = &sim.dwarves()[0];
+        let up = lookout(sim.world(), d.pos).is_some() && d.movement().is_none();
+        if up {
+            if stay == 0 {
+                stays += 1;
+                sim = Sim::load_json(&sim.save_json()).expect("a save");
+            }
+            stay += 1;
+            longest = longest.max(stay);
+        } else {
+            back += (stay > 0) as i32;
+            stay = 0;
+        }
+    }
+    assert!(
+        stays >= 3 && back >= 2 && longest >= 80,
+        "{stays} {back} {longest}"
+    );
 }

@@ -21,6 +21,7 @@ const POSES := {
 	"eye": Vector3(0.215, 0.188, 0.156), "yawn": Vector3(0.285, 0.074, 0.052),
 	"shield": Vector3(0.28, 0.20, 0.17), "wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.205, 0.035, 0.153), "stretch": Vector3(0.0, 0.24, 0.36),
 	"hug": Vector3(0.165, -0.100, 0.145), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
+	"visor": Vector3(0.225, 0.285, 0.185),
 	"knee": Vector3(0.13, -0.19, 0.235), "hang": Vector3(0.0, -0.185, 0.255),
 	"hat": Vector3(0.05, 0.25, 0.25),  # or wherever it is (`fetch`)
 }
@@ -30,7 +31,7 @@ const POSES := {
 ## He points straight ahead of his shoulder: across his chest, the sleeve came up over the waistcoat's shoulder in tatters;
 ## nor does he shield his eyes from across it, for the same reason.
 ## These go with his head, not his chest: they touch his face.
-const ON_HEAD := ["eye", "yawn", "beard"]
+const ON_HEAD := ["eye", "yawn", "beard", "visor"]
 ## His head turns at most this far (degrees) away from such a hand: farther, it took the arm across his chest and
 ## wrung its sleeve. So he takes the hand on the side he looks to (`_near_hand`).
 const HEAD_AWAY := 10.0
@@ -54,7 +55,7 @@ const TAKEN_OUT := 0.06
 const ITEM_BONES := {"stone": "Carry_Stone", "ration": "Carry_Stone", "log": "Carry_Log"}
 ## Which way his (right) elbow goes: out, down and back; wider where his arm would sink into his chest.
 const ELBOW := Vector3(-0.3, -0.8, 0.75)
-const ELBOWS := {"point": Vector3(-0.2, -0.7, 0.9), "open": Vector3(-0.4, -0.5, 1.1), "shield": Vector3(-0.2, -0.8, 0.9), "eye": Vector3(0.1, -0.5, 1.0), "knee": Vector3(-0.5, -0.2, 1.1), "belt": Vector3(-0.5, -0.2, 1.1), "beard": Vector3(-0.3, -1.0, 1.3),
+const ELBOWS := {"point": Vector3(-0.2, -0.7, 0.9), "open": Vector3(-0.4, -0.5, 1.1), "shield": Vector3(-0.2, -0.8, 0.9), "eye": Vector3(0.1, -0.5, 1.0), "visor": Vector3(0.1, -0.1, 1.2), "knee": Vector3(-0.5, -0.2, 1.1), "belt": Vector3(-0.5, -0.2, 1.1), "beard": Vector3(-0.3, -1.0, 1.3),
 	"shoulder": Vector3(0.45, -0.8, 0.5), "hug": Vector3(-0.5, -0.6, 0.85)}
 ## How the (right) hand is held there: where its fingers point, where its palm looks, and how far its fingers
 ## and its index curl (0 flat, 1 a fist).
@@ -74,6 +75,7 @@ const HANDS := {
 	"wave": [Vector3(0.0, 1.0, 0.0), Vector3(1.0, 0.0, 0.0), 0.0, 0.0],
 	"shield": [Vector3(0.1, 0.75, -0.65), Vector3(1.0, 0.0, 0.1), 0.15, 0.1],
 	"knee": [Vector3(0.7, -0.7, -0.1), Vector3(-0.5, -0.4, -0.75), 0.35, 0.3],
+	"visor": [Vector3(0.45, 0.2, -0.9), Vector3(-0.1, -1.0, -0.2), 0.05, 0.0],
 	"hang": [Vector3(0.33, -0.92, 0.23), Vector3(-0.1, 0.0, -1.0), 0.4, 0.3],
 	"hat": [Vector3(0.1, 0.9, -0.35), Vector3(-0.9, 0.0, -0.35), 0.4, 0.3],
 	"stretch": [Vector3(0.0, 1.0, 0.3), Vector3(1.0, 0.0, 0.0), 0.9, 0.9],
@@ -83,7 +85,7 @@ const HANDS := {
 const OPEN := 122.0
 const OPENS := {"belt": 138.0, "knee": 145.0, "hang": 160.0, "raise": 112.0, "wave": 118.0, "stretch": 150.0, "shield": 132.0, "hip": 130.0}
 const OPEN_HOLD := 169.0
-const HOLDS := ["hug", "log", "shoulder", "hat", "eye", "yawn", "beard"]
+const HOLDS := ["hug", "log", "shoulder", "hat", "eye", "yawn", "beard", "visor"]
 ## His head stands this far back of where the clips have it (model units), over his shoulders: it hung ahead of them.
 const HEAD_BACK := 0.03
 ## A whole curl turns each joint of a finger, and of the thumb, by this (degrees).
@@ -103,6 +105,12 @@ const HEARD := [["belt", "belt"], ["hip", "hip"], ["", "hip"], ["", ""]]
 ## What he does with nothing to do: [right, left], and the seconds it lasts, at least and at most.
 const IDLES := [[["", ""], 4.0, 9.0], [["", ""], 4.0, 9.0], [["hip", "hip"], 4.0, 9.0], [["", "hip"], 4.0, 8.0],
 	[["hip", ""], 4.0, 8.0], [["belt", "belt"], 4.0, 9.0], [["beard", ""], 3.0, 5.0], [["stretch", "stretch"], 1.6, 2.2]]
+## The same on a height, his eyes on the horizon (`looks_out`): a hand over his eyes, one in his beard, or at ease; and where he
+## looks (degrees, to a side and up), a while each time: slowly from end to end.
+const LOOKOUTS := [[["visor", ""], 4.0, 7.0], [["visor", "hip"], 4.0, 7.0], [["beard", "hip"], 5.0, 9.0], [["beard", ""], 5.0, 9.0],
+	[["hip", "hip"], 4.0, 7.0]]
+const HORIZON := [Vector2(28.0, 0.0), Vector2(28.0, 7.0)]
+const HORIZON_LASTS := [2.5, 5.5]
 ## His weight on one leg: how far his hips go over it (model units) and down, how much they tilt, the free
 ## side lower, and how much the chest leans back over them (degrees). Kept STANCE_LASTS seconds.
 const STANCE_SHIFT := 0.034
@@ -249,6 +257,13 @@ var leans := false:
 				_rest_feet = _rng.randi() % REST_FEET.size()
 				_rest_leg = 1.0 if _rng.randf() < 0.5 else -1.0
 		leans = value
+## He stands on a height with a view (dwarf_view.gd `_look_out`), looking at it.
+var looks_out := false:
+	set(value):
+		if value != looks_out:
+			_left = 0.0
+			_glance_left = 0.0
+		looks_out = value
 ## The point his right hand goes to, in the world (his hat, dwarf_view.gd `_carry_hat`); INF: none.
 var fetch := Vector3.INF
 ## Set by dwarf_view.gd: his face, or null.
@@ -465,7 +480,7 @@ func advance(delta: float) -> void:
 		var over := LOAD_BEND if shoulders else LOAD_BACK
 		bend += Vector2(over, -0.6 * over) * load
 	elif bushy:
-		points = points.map(func(point): return "" if point in ON_HEAD else point)
+		points = points.map(func(point): return "" if point in ON_HEAD and point != "visor" else point)
 	if rise > 0.0:
 		_pose = ["", ""]
 		_left = maxf(_left, RISE_AFTER)
@@ -570,7 +585,10 @@ func _look_about(delta: float) -> void:
 ## Where he would look: how far to his right, and up (degrees).
 func _looks_to(delta: float) -> Vector2:
 	_glance_left -= delta
-	if _glance_left <= 0.0:
+	if _glance_left <= 0.0 and looks_out:
+		_glance = Vector2(_rng.randf_range(-HORIZON[0].x, HORIZON[0].x), _rng.randf_range(HORIZON[0].y, HORIZON[1].y))
+		_glance_left = _rng.randf_range(HORIZON_LASTS[0], HORIZON_LASTS[1])
+	elif _glance_left <= 0.0:
 		_glance = Vector2(_rng.randf_range(-50.0, 50.0), _rng.randf_range(-14.0, 10.0)) if _rng.randf() < 0.65 else Vector2.ZERO
 		_glance_left = _rng.randf_range(GLANCE_LASTS[0], GLANCE_LASTS[1])
 	var to := Vector2.ZERO
@@ -609,7 +627,8 @@ func _next() -> void:
 			_pose = [_weary, ""]
 			_left = WEARY_LASTS if not _weary.is_empty() else _rng.randf_range(WEARY_EVERY[0], WEARY_EVERY[1])
 		Mood.REST:
-			var idle: Array = IDLES[_rng.randi() % IDLES.size()]
+			var idles := LOOKOUTS if looks_out else IDLES
+			var idle: Array = idles[_rng.randi() % idles.size()]
 			_pose = idle[0]
 			_left = _rng.randf_range(idle[1], idle[2])
 			if on_leg != 0.0 or leans:
