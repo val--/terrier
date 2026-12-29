@@ -21,7 +21,7 @@ const POSES := {
 	"eye": Vector3(0.215, 0.188, 0.156), "yawn": Vector3(0.285, 0.074, 0.052),
 	"shield": Vector3(0.28, 0.20, 0.17), "wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.205, 0.035, 0.153), "stretch": Vector3(0.0, 0.24, 0.36),
 	"hug": Vector3(0.165, -0.100, 0.145), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
-	"knee": Vector3(0.13, -0.19, 0.235),
+	"knee": Vector3(0.13, -0.19, 0.235), "hang": Vector3(0.0, -0.185, 0.255),
 	"hat": Vector3(0.05, 0.25, 0.25),  # or wherever it is (`fetch`)
 }
 ## "beard" is the side of his jaw: his arms are short, and one that reaches his chin lies right across his
@@ -74,13 +74,14 @@ const HANDS := {
 	"wave": [Vector3(0.0, 1.0, 0.0), Vector3(1.0, 0.0, 0.0), 0.0, 0.0],
 	"shield": [Vector3(0.1, 0.75, -0.65), Vector3(1.0, 0.0, 0.1), 0.15, 0.1],
 	"knee": [Vector3(0.7, -0.7, -0.1), Vector3(-0.5, -0.4, -0.75), 0.35, 0.3],
+	"hang": [Vector3(0.33, -0.92, 0.23), Vector3(-0.1, 0.0, -1.0), 0.4, 0.3],
 	"hat": [Vector3(0.1, 0.9, -0.35), Vector3(-0.9, 0.0, -0.35), 0.4, 0.3],
 	"stretch": [Vector3(0.0, 1.0, 0.3), Vector3(1.0, 0.0, 0.0), 0.9, 0.9],
 }
 ## How far the elbow opens at most (degrees; 180 a straight arm): his arms are short, and one that reaches for a point too
 ## far was held out stiff as a stick. The hand stops short instead. What touches or holds something may stretch: OPEN_HOLD.
 const OPEN := 122.0
-const OPENS := {"belt": 138.0, "knee": 145.0, "raise": 112.0, "wave": 118.0, "stretch": 150.0, "shield": 132.0, "hip": 130.0}
+const OPENS := {"belt": 138.0, "knee": 145.0, "hang": 160.0, "raise": 112.0, "wave": 118.0, "stretch": 150.0, "shield": 132.0, "hip": 130.0}
 const OPEN_HOLD := 169.0
 const HOLDS := ["hug", "log", "shoulder", "hat", "eye", "yawn", "beard"]
 ## His head stands this far back of where the clips have it (model units), over his shoulders: it hung ahead of them.
@@ -186,6 +187,12 @@ const UPRIGHT := 4.0
 ## Sitting down and getting up, his weight goes ahead over his feet: back and head (degrees).
 const STOOP := Vector2(18.0, -8.0)
 const UPRIGHT_DOWN := 5.0
+## Getting up (`rise`), his head comes up before his back, by this much of its bend (degrees); his hands push on his knees up
+## to RISE_PUSH of the way, then hang: with the clip's still at the loaf, he stood bent double, a fist before him.
+const RISE_HEAD := 20.0
+const RISE_PUSH := 0.4
+## Then his arms stay down this long, at least (seconds).
+const RISE_AFTER := 1.2
 ## His head goes down as far as HEAD_DOWN with his back, then only by the rest of it less HEAD_KEEPS: his face
 ## stays in sight (degrees).
 const HEAD_DOWN := 24.0
@@ -225,6 +232,8 @@ var curled := false
 var toils := false
 ## How much he bends ahead to sit down or get up, 0 to 1.
 var stoop := 0.0
+## How far he has got up, 0 to 1; 0 too when he is not getting up.
+var rise := 0.0
 ## The leg he stands on while the other foot rests on a stone (dwarf_view.gd `_use_stone`): -1 left, 1 right, 0 both.
 var on_leg := 0.0:
 	set(value):
@@ -457,7 +466,12 @@ func advance(delta: float) -> void:
 		bend += Vector2(over, -0.6 * over) * load
 	elif bushy:
 		points = points.map(func(point): return "" if point in ON_HEAD else point)
-	if stoop > 0.1:  # his hands on his knees
+	if rise > 0.0:
+		_pose = ["", ""]
+		_left = maxf(_left, RISE_AFTER)
+	if rise > RISE_PUSH:
+		points = ["hang", "hang"]
+	elif stoop > 0.1:  # his hands on his knees
 		points = ["knee", "knee"]
 	if fetch.is_finite():
 		points = ["hat", ""]
@@ -491,7 +505,7 @@ func advance(delta: float) -> void:
 	for i in 2:
 		var name: String = points[i]
 		var on := 0.0 if name.is_empty() else 1.0
-		_hold[i] = move_toward(_hold[i], on, delta * (TAKE_WORK if toils or stoop > 0.1 else TAKE))
+		_hold[i] = move_toward(_hold[i], on, delta * (TAKE_WORK if toils or stoop > 0.1 or rise > 0.0 else TAKE))
 		if name.is_empty():
 			continue
 		var to: Vector3 = POSES[name]
@@ -631,6 +645,8 @@ func _process_modification() -> void:
 	if maxf(_laden, _drag) > 0.01:
 		_tread(skel)
 	var bend := _bend + STOOP * stoop + PROP_LEAN * _prop
+	if rise > 0.0:
+		bend.y -= RISE_HEAD * stoop
 	if bend.length() > 0.05:
 		for b in _back:
 			_lean(skel, b, Vector3(0, 0, -1), bend.x / _back.size())

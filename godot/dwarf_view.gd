@@ -112,6 +112,8 @@ const SIT := 1.1
 const ROLL := 1.2
 ## Woken or called away before that, he is up this much faster.
 const HURRIED := 3.0
+## Getting up, his back is straight this far from standing.
+const RISEN := 0.2
 ## How high his hips are over his feet's floor in `eat` and in `sleep`, before he is laid on his side, in metres.
 const HIPS := Vector2(0.19, 0.415)
 ## Standing by a loose stone, a wild one or a stump, he puts a foot on it (`_use_stone`): where it is from him then, to the side of that
@@ -827,7 +829,10 @@ func _rest(activity: String, delta: float) -> String:
 	body.rotation.y = _turn
 	body.position = at - Vector3(-sin(turn), cos(turn), 0.0) * hips if lie > 0.0 else Vector3.ZERO
 	if _gestures != null:
-		_gestures.stoop = pow(sin(PI * minf(_down, 1.0)), 2.0)
+		var rises := goal < _down and _down < 1.0
+		# Up again, his back is straight before his legs are.
+		_gestures.stoop = pow(sin(PI * clampf((_down - RISEN) / (1.0 - RISEN) if rises else _down, 0.0, 1.0)), 2.0)
+		_gestures.rise = 1.0 - _down if rises else 0.0
 	doff(_down > HAT_OFF[0] and (need == "sleeping" or _down > 1.0))
 	_carry_hat()
 	return activity

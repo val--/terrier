@@ -1755,6 +1755,8 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   same way, lays his hat on the floor with his right hand and rolls onto his side in 1.2 s. He is up again by
   the end of the meal or the sleep (`TerrierSim.dwarf_rest_left`), as he may walk off at once; called away
   sooner, he gets up three times as fast.
+  Getting up (`rise`), he pushes on his knees, his head comes up before his back (`RISE_HEAD`) and his arms fall
+  to his sides (`RISE_PUSH`), where they stay a moment (`RISE_AFTER`): the clip left him bent double, a fist up.
 - Resting (`eat`, `sleep`, `make_rests`): eating he sits on the floor, legs out, a loaf between
   his palms, elbows down, brought up to his mouth and tilted there (it hangs on the bone `Eat_Loaf`, shown by `dwarf_view.gd` only then); asleep he curls up and
   breathes slowly, eyes shut (`face_layer.gd` `shut`). The clip has him upright: the view lays him on his side.
