@@ -2,7 +2,7 @@ extends "res://shots/room_stairs.gd"
 ## Shots 101 (`--room-spiral-only`, in no other run): the fort of fort.gd dug on the seed-42 world, then a room laid out with a
 ## spiral chosen in its section (101a), slid over its floor (101b), the section turned (101c), what it orders in 3D (101d);
 ## dug (101e), from the four turns of the camera (101f), someone going up it (101g), the level it comes out on (101h); a stairwell
-## alone, 3 by 3, up to the open air (101i), dug (101j), two levels up (101k). Fails unless it goes where the pointer says, and is dug as laid out and walked.
+## alone, 2 by 2, up to the open air (101i), dug (101j), two levels up (101k). Fails unless it goes where the pointer says, and is dug as laid out and walked.
 
 func _shape_it() -> bool:
 	while main._room_height > 2:
@@ -17,12 +17,12 @@ func _shape_it() -> bool:
 	if room.access != "spiral" or not room.ok:
 		return kit.fail("room spiral shots: no spiral: %s" % room.text)
 	var was: Vector3i = room.foot
-	var to: int = room.high.x - 1 if was.x < room.high.x - 1 else room.low.x + 1
+	var to: int = room.high.x - 1 if was.x < room.high.x - 1 else room.low.x
 	await _pull("access", Vector2(to - was.x, 0.0), "101b_slid")
 	room = main._check_room()
 	if room.foot.x != to:
 		return kit.fail("room spiral shots: slid to %s, not %d: %s" % [room.foot, to, room.text])
-	var other: int = room.low.x + 1 if to != room.low.x + 1 else room.high.x - 1
+	var other: int = room.low.x if to != room.low.x else room.high.x - 1
 	await _pull("access", Vector2(other - to, 0.0))
 	room = main._check_room()
 	if room.foot.x != other:
@@ -58,7 +58,7 @@ func _dig_it() -> bool:
 	var top: Vector3i = room.landings[-1]
 	var given := false
 	for way: Vector3i in [Vector3i.RIGHT, Vector3i.LEFT, Vector3i.BACK, Vector3i.FORWARD]:
-		given = given or (absi(top.x + way.x - room.foot.x) > 1 or absi(top.z + way.z - room.foot.z) > 1) \
+		given = given or not (top.x + way.x - room.foot.x in [0, 1] and top.z + way.z - room.foot.z in [0, 1]) \
 			and main.sim.order_dig(top + way).is_empty()
 	if not given:
 		return kit.fail("room spiral shots: no dig past its top")
@@ -74,14 +74,14 @@ func _dig_it() -> bool:
 	return await _dig_well(room)
 
 
-## A stairwell alone, 3 by 3, laid out against the room's south wall, from its floor up to the open air.
+## A stairwell alone, 2 by 2, laid out against the room's south wall, from its floor up to the open air.
 func _dig_well(room: Dictionary) -> bool:
 	main.sim.set_view_level(LEVEL)
 	main._on_level_changed()
 	if not await kit.pick_tool("room"):
 		return false
 	var low := Vector3i(room.low.x, LEVEL, room.high.z + 1)
-	main._room = {"from": low, "to": low + Vector3i(2, 0, 2)}
+	main._room = {"from": low, "to": low + Vector3i(1, 0, 1)}
 	kit.hover(_on_screen(low))
 	await kit.frames(4)
 	var well: Dictionary = main._check_room()

@@ -67,9 +67,10 @@ pub fn on_a_way(world: &World, p: Pos) -> bool {
         .into_iter()
         .any(|(x, z)| {
             let q = p.offset(x, 0, z);
-            [q, q.up()]
-                .into_iter()
-                .any(|q| world.in_bounds(q) && (world.is_ladder(q) || world.ramp(q).is_some()))
+            [q, q.up()].into_iter().any(|q| {
+                world.in_bounds(q)
+                    && (world.is_ladder(q) || world.ramp(q).is_some() || world.wind(q).is_some())
+            })
         })
 }
 

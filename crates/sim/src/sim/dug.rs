@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::rooms::{Access, RoomAccess, goes_through, in_box, wall_cells};
-use super::spiral::{CLIMBS, is_landing, is_pillar, wind};
+use super::spiral::{CLIMBS, is_landing, is_pillar, old_wind, spiral_at, wind, wound};
 use super::tasks::{dig_spots, manhattan};
 use super::trap::{do_orders, undo_orders};
 use super::{OrderKind, ROOM_HEIGHTS, Sim, check_blocks};
@@ -41,7 +41,7 @@ impl Sim {
     pub fn room_at(&self, cell: Pos) -> Option<DugRoom> {
         let world = &self.world;
         let open = |p: Pos| world.is_air(p) && world.is_roofed(p) && self.known.contains(p);
-        if !open(cell) && !world.is_step(cell) {
+        if !open(cell) && !world.is_step(cell) && world.wind(cell).is_none() {
             return None;
         }
         let floor = |p: Pos| {
@@ -64,6 +64,7 @@ impl Sim {
         let part = |p: Pos| {
             open(p)
                 || world.is_step(p)
+                || world.wind(p).is_some()
                 || goes_through(world, p, top)
                 || (world.is_full(p) && bears(world, p, p.y + ROOM_HEIGHTS.1))
         };
@@ -156,6 +157,28 @@ impl Sim {
                 }
             }
         }
+        // Its treads are no floor: found by the lowest of them.
+        let foot = (low.z..=high.z)
+            .flat_map(|z| (low.x..=high.x).map(move |x| Pos::new(x, low.y, z)))
+            .find(|&p| world.wind(p).is_some_and(|w| !w.high));
+        if let Some(treads) = foot.and_then(|p| spiral_at(world, p)) {
+            let corner = Pos::new(
+                treads.iter().map(|p| p.x).min().unwrap_or(low.x),
+                low.y,
+                treads.iter().map(|p| p.z).min().unwrap_or(low.z),
+            );
+            let last = treads.last().map_or(low.y, |p| p.y);
+            let there = |k: &usize| {
+                let w = wind(corner, last + 1, *k);
+                w.treads.iter().all(|&(p, t)| world.wind(p) == Some(t))
+            };
+            if treads[0].y == low.y
+                && last > high.y
+                && let Some(k) = (0..4).find(there)
+            {
+                return Some(wound(&wind(corner, last + 1, k), corner));
+            }
+        }
         for z in low.z + 1..high.z {
             for x in low.x + 1..high.x {
                 let foot = Pos::new(x, low.y, z);
@@ -164,14 +187,14 @@ impl Sim {
                 }
                 for top in CLIMBS.map(|k| high.y + k) {
                     for k in 0..8 {
-                        let w = wind(foot, top, k % 4, k > 3);
+                        let w = old_wind(foot, top, k % 4, k > 3);
                         if (w.flights.iter())
                             .all(|&(p, rise)| world.is_step(p) && world.ramp(p) == Some(rise))
                         {
                             let last = *w.landings.last().expect("one at least");
                             let blocks = (w.flights.iter().map(|f| f.0)).chain([last]).collect();
                             let rises = w.flights.iter().map(|f| f.1).collect();
-                            return Some(found(Access::Spiral, foot, blocks, rises, w.landings));
+                            return Some(found(Access::OldSpiral, foot, blocks, rises, w.landings));
                         }
                     }
                 }
@@ -327,6 +350,17 @@ impl Lay {
             _ => (p.y, 1000, p),
         }
     }
+}
+
+/// `one_by_one`, for a spiral.
+pub(super) fn in_the_room_one_by_one(
+    world: &mut World,
+    (low, high): (Pos, Pos),
+    before: &[(Pos, OrderKind)],
+    orders: &[(Pos, OrderKind)],
+    reaches: &[Reach],
+) -> bool {
+    one_by_one(world, low, high, before, orders, reaches)
 }
 
 /// Whether someone in the room from `low` to `high` can do `orders` one by one, `before` done: there is a place to do each from, and

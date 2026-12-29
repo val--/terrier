@@ -47,14 +47,16 @@ use crate::world::{Block, Pos, World};
 /// 15: what is left of a room's ceiling dug from its floor (an order kind, `BringDown`), the same way.
 /// 16: stones laid and ladders taken down (order kinds `Fill`, `Build` and `TakeLadder`; a dig job's stage, `Fetching`, and its
 /// `stone`, left out when he carries none; the rooms being dug, `rooms`, left out when there is none), the same way.
-pub const SAVE_FORMAT: u32 = 16;
-/// The older formats `load_json` still reads: every format 15 save is a format 16 save with no such order; every format 14 save is a format 15 save with no such order; every format 13 save is a format 14 save with no stairs; every format 12 save is a format 13 save with no smooth floor;
+/// 17: spiral staircases of a piece (codes `kind + 4 * (24 + way)`, and `28 + way` for the upper half of a level; order kinds `Wind` and
+/// `BuildWind`), the same way: the spirals of before, flights round a pillar of rock, stay as they are.
+pub const SAVE_FORMAT: u32 = 17;
+/// The older formats `load_json` still reads: every format 16 save is a format 17 save with no such staircase; every format 15 save is a format 16 save with no such order; every format 14 save is a format 15 save with no such order; every format 13 save is a format 14 save with no stairs; every format 12 save is a format 13 save with no smooth floor;
 /// every format 11 save is a format 12 save with no smooth
 /// wall; every format 10 save is a format 11 save whose
 /// ladders get their wall on load; every format 9 save, also with no ladder block; every format 8
 /// save, also with full gauges, no meal or sleep and no ration; every format 7 save, also with no
 /// tree ordered and no log.
-pub const READS_FORMATS: [u32; 9] = [7, 8, 9, 10, 11, 12, 13, 14, 15];
+pub const READS_FORMATS: [u32; 10] = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {

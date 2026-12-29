@@ -349,3 +349,37 @@ fn a_block_keeps_its_smooth_sides_and_its_smooth_top_apart() {
     }
     assert!(sim.world().is_smooth_floor(floor[0]));
 }
+
+#[test]
+fn a_room_is_smoothed_up_to_its_ceiling_from_its_floor() {
+    for height in 2..=6 {
+        let mut world = World::new(Pos::new(12, 14, 12));
+        for y in 0..12 {
+            for z in 0..12 {
+                for x in 0..12 {
+                    let open = (4..8).contains(&x) && (4..8).contains(&z);
+                    if !(open && (Y..Y + height).contains(&y)) {
+                        world.set(Pos::new(x, y, z), BlockKind::Rock);
+                    }
+                }
+            }
+        }
+        let mut sim = Sim::with_world(1, world, &[Pos::new(5, Y, 5)]);
+        sim.set_free_time(false);
+        sim.set_needs(false);
+        let wall = terrier_sim::wall_column(sim.world(), Pos::new(3, Y, 5));
+        assert_eq!(wall.len(), height as usize, "{height} high");
+        // Once its foot is smooth, what is over it still can be.
+        sim.order(wall[0], OrderKind::Smooth).unwrap();
+        run(&mut sim, 200);
+        let given = sim.order_area(&wall[1..], OrderKind::Smooth);
+        assert!(given.iter().all(Result::is_ok), "{given:?}");
+        run(&mut sim, 1500);
+        assert!(wall.iter().all(|&p| sim.world().is_smooth(p)));
+        let over = Pos::new(3, Y + height, 5);
+        assert_eq!(
+            sim.check_order(over, OrderKind::Smooth),
+            Err(DigError::NotWall)
+        );
+    }
+}

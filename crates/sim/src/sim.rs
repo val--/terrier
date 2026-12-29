@@ -49,11 +49,11 @@ pub use needs::{
 use pace::Errand;
 pub use rooms::{Access, ROOM_HEIGHTS, RoomAccess, RoomError, RoomPlan, RoomTurn, RoomWish};
 pub use save::{LoadError, SAVE_FORMAT};
-pub use spiral::{WELL_HEIGHTS, is_landing, is_pillar, is_well};
+pub use spiral::{WELL_HEIGHTS, is_landing, is_pillar, is_well, spiral_at};
 use stops::{Room, Stops};
 pub use tasks::{
     DigError, LADDER_WALLS, OrderKind, Priority, TORCH_STEPS, Task, dig_spots, in_sight, is_floor,
-    is_wall, ladder_steps, ladder_stop_reason, ladder_wall_for, order_spots,
+    is_wall, ladder_steps, ladder_stop_reason, ladder_wall_for, order_spots, wall_column,
 };
 use tasks::{block_after, check_blocks, order_blocks, torch_side};
 pub use trap::world_after;
@@ -166,7 +166,7 @@ impl DigJob {
     /// The block the pickaxe works on now: a ramp order first clears the block above its target
     /// (headroom), then carves the target.
     fn worked_block(&self, world: &World) -> Pos {
-        if self.kind.ramp().is_some() && world.get(self.target.up()).is_solid() {
+        if self.kind.needs_headroom() && world.get(self.target.up()).is_solid() {
             self.target.up()
         } else {
             self.target
@@ -965,7 +965,7 @@ impl Sim {
     /// for long; that ends his free time. He steps aside to a cell no other dwarf holds
     /// (`room_for`), onto flat ground if he can, as free time keeps off slopes: from a slope (a
     /// ramp whose only way out is the block being dug, say) his free time would walk him back
-    /// over the block. With none and free time off (a test switch), he steps onto any cell off
+    /// over the block. With none and free time off (a test switch), or on a spiral staircase, he steps onto any cell off
     /// such a block, held or not. He stays when every move leads onto such a block too.
     fn step_aside(&mut self, i: usize) {
         // A task's blocks are its target and the block over it (`order_blocks`): only one whose
@@ -980,9 +980,10 @@ impl Sim {
         if !on_task(at) {
             return;
         }
-        let free_off = !self.free.on();
+        // On a spiral staircase, one behind the other, there is seldom room near.
+        let held_too = !self.free.on() || self.world.wind(at).is_some();
         let room = self.room_for(i).or_else(|| {
-            (moves(&self.world, at).filter(|&(q, _)| free_off && !on_task(q)))
+            (moves(&self.world, at).filter(|&(q, _)| held_too && !on_task(q)))
                 .min_by_key(|&(q, _)| !self.flat(q))
                 .map(|(to, kind)| Room::Step(to, kind))
         });
@@ -1356,7 +1357,7 @@ fn hits_needed(world: &World, block: Pos, kind: OrderKind) -> Option<u32> {
         OrderKind::Fell => Some(FELL_HITS),
         OrderKind::Smooth | OrderKind::SmoothFloor => Some(SMOOTH_HITS),
         OrderKind::Fill | OrderKind::TakeLadder => Some(BUILD_HITS),
-        OrderKind::Build(_) if world.is_air(block) => Some(BUILD_HITS),
+        OrderKind::Build(_) | OrderKind::BuildWind(_) if world.is_air(block) => Some(BUILD_HITS),
         _ => world.get(block).dig_hits(),
     }
 }

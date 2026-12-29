@@ -55,7 +55,7 @@ const BLOCKED_TIME := 4.0
 ## The help: one small label that names the key to all of them (HELP_ALL, help_full), by what they are
 ## for, a line each. {tool_keys} comes from the tools (_update_help).
 const HELP := "{H}: keys"
-const HELP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view only   {R}: turn ramp\nCamera:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {Q} / {E}: rotate   {C}: angle   F4: shake on / off\nLevels:   PgUp / PgDn or {T} / {G}: level up / down   {L}: level cut on / off   {X}: low / full walls   F8: ghost terrain\nMap:   Tab: ASCII map   {K}: legend   F6: lively / plain   F7: scanlines   Mini-map: click to go there, wheel to zoom it\nDwarves:   {F}: follow one   {V} or click him in the whole world: his looks ({N}: what he does)   F9: hat lamps\nGame:   Space: pause   F3: performance\n{H}: close"
+const HELP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view only, again: what is dug   {R}: turn ramp\nCamera:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {Q} / {E}: rotate   {C}: angle   F4: shake on / off\nLevels:   PgUp / PgDn or {T} / {G}: level up / down   {L}: level cut on / off   {X}: low / full walls   F8: ghost terrain\nMap:   Tab: ASCII map   {K}: legend   F6: lively / plain   F7: scanlines   Mini-map: click to go there, wheel to zoom it\nDwarves:   {F}: follow one   {V} or click him in the whole world: his looks ({N}: what he does)   F9: hat lamps\nGame:   Space: pause   F3: performance\n{H}: close"
 ## The same on the map.
 const HELP_MAP := "{H}: keys   Tab: 3D view"
 const HELP_MAP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view   {R}: turn ramp\nMap:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {K}: legend   F6: lively / plain   F7: scanlines\nLevels:   PgUp / PgDn or {T} / {G}: level up / down\nGame:   Space: pause   F3: performance   Tab: 3D view\n{H}: close"
@@ -85,6 +85,9 @@ const CUT_SHADOW := 0.65
 ## The same over the whole world: whole, they were black under the trees and navy blue at a cave's mouth, and
 ## white flowers turned violet in them.
 const WHOLE_SHADOW := 0.8
+## What is round the model (_show_model).
+const MODEL_NIGHT := Color(0.07, 0.09, 0.13)
+var _sky_color: Color
 ## The sun's energy there: at the whole world's (sun.tscn, over a deeper meadow) the cut's pale
 ## floors were washed out.
 const CUT_SUN := 1.12
@@ -339,6 +342,8 @@ var _wedge_key := []
 ## Per tool, in the tool bar's order: {id, name, key, verb, group, ramp, drag}
 ## (TerrierSim.tool_info, from tool.rs `Tool::ALL`, the one table of tools).
 var _tools: Array = []
+## Which way the camera was when the markers were fitted (_fit_markers), as signs of x and z.
+var _marked_from := Vector2i.ZERO
 ## The order markers under $Markers, by what they show (_refresh_markers).
 var _markers := {}
 ## The journal, bottom right (journal.gd).
@@ -417,6 +422,8 @@ var _room_check := {}
 var _dug_room := {}
 ## The stones to lay, before and once ordered.
 var _stone_material: ShaderMaterial
+## The spiral of the room laid out: orange, seen through the terrain, its steps in lighter and darker shades.
+var _spiral_material: ShaderMaterial
 var _marker_stone: BoxMesh
 ## Its preview in 3D: a box as high as the room and one per ladder block, seen through the ground, in the
 ## orders' orange, red when refused (_show_room), and what it was built for.
@@ -424,12 +431,8 @@ var _room_preview: Node3D
 var _room_materials: Array[ShaderMaterial] = []
 var _room_key := []
 var _outline_materials := {}
-## The column the levels are stepped over (_hold_column), its shaft, and how long that still shows.
+## The column the levels are stepped over (_hold_column).
 var _held := {}
-var _held_left := 0.0
-var _held_mark: Node3D
-var _held_material: Material
-const HELD_TIME := 4.0
 ## Counts the orders given or cancelled and the stockpile changes made on the map
 ## (_orders_changed). Answers kept on what the orders are (_check_ladder) are kept for it with the
 ## sim's tick: while paused the tick stands still, the orders do not.
@@ -555,6 +558,9 @@ func _ready() -> void:
 	hollow.code = over_all.code.replace("cull_back", "cull_disabled")
 	for tint: Color in [LADDER_TINT, REFUSED_COLOR]:
 		_room_materials.append(_edged(hollow, Color(tint, 0.035), Color(tint, 0.95), _drag_box.size))
+	_spiral_material = ShaderMaterial.new()
+	_spiral_material.shader = preload("res://spiral_ghost.gdshader")
+	_spiral_material.set_shader_parameter("tint", LADDER_TINT)
 	_stone_material = _edged(over_all, Color(STONE_TINT, 0.2), Color(STONE_TINT, 0.9), _drag_box.size)
 	_marker_stone = BoxMesh.new()
 	_marker_stone.size = Vector3.ONE * 0.94
@@ -570,9 +576,6 @@ func _ready() -> void:
 		var thin := _edged(hollow, Color(tint, 0.0), Color(tint, 0.8), _drag_box.size)
 		thin.set_shader_parameter("width", 0.035)
 		_outline_materials[tone] = thin
-	_held_mark = Node3D.new()
-	add_child(_held_mark)
-	_held_material = _edged(hollow, Color(1.0, 1.0, 1.0, 0.06), Color(1.0, 1.0, 1.0, 0.9), _drag_box.size)
 	_blocked_tile = PlaneMesh.new()
 	_blocked_tile.size = Vector2.ONE * 0.96
 	var red := StandardMaterial3D.new()
@@ -740,6 +743,10 @@ func _process(delta: float) -> void:
 	if not view_2d:
 		_blow(delta)
 		_fit_shadows()
+		var side := Vector2i(signi(int(camera.global_basis.z.x * 100.0)), signi(int(camera.global_basis.z.z * 100.0)))
+		if side != _marked_from:  # other walls show whole
+			_marked_from = side
+			_fit_markers()
 		world.size_badges(rig.camera.size)
 		_update_ghost()
 		_refresh_items()
@@ -860,8 +867,6 @@ func _process(delta: float) -> void:
 	_update_gauge()
 	_refused_flash = maxf(0.0, _refused_flash - real)
 	_blocked_left = maxf(0.0, _blocked_left - real)
-	_held_left = maxf(0.0, _held_left - real)
-	_held_mark.visible = _held_left > 0.0 and _level_cut()
 	message.modulate.a = maxf(0.0, message.modulate.a - real * 0.4)
 	var unsaved := saves.tick(real, sim, _looked_at(), _orders_stamp)
 	if not unsaved.is_empty():
@@ -1409,10 +1414,12 @@ func _level_cut() -> bool:
 func set_level_cut(on: bool) -> void:
 	var cancelled := cancel_drag("")
 	world.set_level_mode(on)
+	if on:
+		_show_model(false)
 	tools.greyed = not _tools_on()
 	tools.refresh()
 	level_label.visible = view_2d or on
-	_say(_noting_cancel(_level_cut_toast() if on else "Whole world", cancelled), true)
+	_say(_noting_cancel(_level_cut_toast() if on else "Whole world (0: what is dug under it)", cancelled), true)
 	_level_toast = on
 	_on_level_changed()
 
@@ -1442,14 +1449,14 @@ func set_wind(strength: float) -> void:
 ## in dots, at none the slopes were striped.
 func _fit_shadows() -> void:
 	var screen := get_viewport().get_visible_rect().size
-	var view := [rig.camera.global_transform, rig.camera.size, screen, _level_cut(), sim.view_level()]
+	var view := [rig.camera.global_transform, rig.camera.size, screen, _level_cut(), sim.view_level(), modelled()]
 	var seen := view + [sim.terrain_version()]
 	if seen == _shadows_view:
 		return
 	var moved := view != _shadows_view.slice(0, view.size())
 	_shadows_view = seen
 	var half: Vector2 = Vector2(screen.aspect(), 1.0) * rig.camera.size / 2.0
-	var depths: Vector2 = sim.view_depths(rig.camera.global_transform, half, _level_cut())
+	var depths: Vector2 = sim.view_depths(rig.camera.global_transform, half, _level_cut(), modelled())
 	var fit := Vector2(floorf(depths.x / FIT_STEP), ceilf(depths.y / FIT_STEP)) * FIT_STEP
 	if fit == _shadows_fit and not moved:
 		return
@@ -1697,8 +1704,7 @@ func _column_at(mouse: Vector2) -> Dictionary:
 	return {"at": at, "mouse": mouse}
 
 
-## After a level step: the column `held` (_column_at) is still under the pointer, and a shaft shows it for HELD_TIME, from the level shown up or down
-## to where the pointer found it.
+## After a level step: the column `held` (_column_at) is still under the pointer.
 func _hold_column(held: Dictionary) -> void:
 	if held.is_empty():
 		return
@@ -1707,11 +1713,6 @@ func _hold_column(held: Dictionary) -> void:
 	var top := minf(under.block.y + 1.0, world.cut_height()) if under.hit else float(sim.view_level())
 	rig.hold(Vector3(at.x, top, at.z), held.mouse, sim.view_level() + rig.FOLLOW_OFFSET.y)
 	_held = {"at": at, "mouse": held.mouse, "view": [rig.global_transform, camera.size]}
-	_held_left = HELD_TIME
-	for child in _held_mark.get_children():
-		child.queue_free()
-	var cell := Vector3(floorf(at.x), 0.0, floorf(at.z))
-	_room_box(cell + Vector3.UP * minf(top, at.y - 0.1), cell + Vector3(1.0, maxf(top + 0.1, at.y), 1.0), _held_material, _held_mark)
 	_update_hover(held.mouse)
 
 
@@ -1756,13 +1757,26 @@ func _apply_cut() -> void:
 ## Fits the orders' markers to the level cut.
 func _fit_markers() -> void:
 	for marker in $Markers.get_children():
+		if marker.has_meta("wind"):
+			_fit_wind(marker)
+			continue
 		if marker.has_meta("carve"):
 			marker.mesh = _wedge_for(marker.get_meta("block"), marker.get_meta("carve"), _order_wedge_material)
 			_fit_wedge_box(marker)
 		else:
-			_fit_under_cut(marker, marker.get_meta("block"))
+			_fit_box(marker)
 		if marker.has_node("Ghost"):
 			_fit_ghost(marker.get_node("Ghost"), marker.get_meta("block"))
+
+
+## An order's box: on its wall, for one to smooth that shows whole, else on its block, under the level cut.
+func _fit_box(marker: MeshInstance3D) -> void:
+	var block: Vector3i = marker.get_meta("block")
+	if marker.get_meta("wall", false) and _lay_on_wall(marker, block):
+		return
+	marker.scale = Vector3.ONE
+	marker.position = Vector3(block) + Vector3.ONE * 0.5
+	_fit_under_cut(marker, block)
 
 
 ## The cells a ramp order clears, as drawn, for its wedge's shader (order_wedge.gdshader).
@@ -1823,6 +1837,25 @@ func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
 	node.position.y = (top + bottom) / 2.0
 
 
+## Lays `node`, a box of one block, on the side of the wall `block` that shows whole in 3D, before a tall room, over all of it up to `to`: clear of
+## the stone's facets. Does nothing and returns false for a wall cut as any (TerrierView.wall_shown).
+func _lay_on_wall(node: MeshInstance3D, block: Vector3i, to := block) -> bool:
+	var shown: Vector3i = world.wall_shown(block, camera.global_basis.z)
+	if shown.y < 2:
+		return false
+	const THICK := 0.27  # as far as a raw wall stands out (mesher.rs `ROUGH_ROCK`)
+	var way := Vector3(shown.x, 0.0, shown.z)
+	var low := Vector3(block.min(to))
+	var high := Vector3(block.max(to)) + Vector3.ONE
+	low.y = world.drawn_height(low.y)
+	high.y = world.drawn_height(high.y)
+	var size := (high - low) * (Vector3.ONE - way.abs()) + THICK * way.abs()
+	node.visible = true
+	node.scale = size
+	node.position = (low + high) / 2.0 + way * ((high - low) * way.abs()).length() / 2.0 + way * THICK / 2.0
+	return true
+
+
 ## A tool key or a click on the tool bar: that tool (the whole world is cut at the level first:
 ## _tools_on).
 func pick_tool(index: int) -> void:
@@ -1832,12 +1865,32 @@ func pick_tool(index: int) -> void:
 
 
 ## 0 or a click on the eye of the tool bar: the 3D view of the whole world, to look only, as the
-## game opens (from the full-screen map too). The tool stays picked for the next cut.
+## game opens (from the full-screen map too); there already, the colony as a model, and back. The tool stays picked for the next cut.
 func look_only() -> void:
+	var there := not view_2d and not world.level_mode()
 	if view_2d:
 		set_view_2d(false)
 	if world.level_mode():
 		set_level_cut(false)
+	if there:
+		_show_model(not modelled())
+		_say("The colony under the ground (0: outdoors)" if modelled() else "Whole world (0: what is dug under it)", true)
+
+
+## True when the 3D view is the model: what is dug or known under the ground, all at once, the land over it as glass.
+func modelled() -> bool:
+	return not view_2d and world.is_model()
+
+
+func _show_model(on: bool) -> void:
+	if on == world.is_model():
+		return
+	world.set_model(on)
+	$Props.visible = not on
+	var sky: Environment = $WorldEnvironment.environment
+	if on:
+		_sky_color = sky.background_color
+	sky.background_color = MODEL_NIGHT if on else _sky_color
 
 
 ## The index of the tool `id` (tool.rs `Tool::id`) on the bar, for the shots and benches; fails
@@ -2225,7 +2278,7 @@ func _room_release(mouse: Vector2) -> void:
 		_room_tap()
 
 
-## Asks for the room's access nearest `cell`: in the wall there, or, for a spiral, its pillar on it.
+## Asks for the room's access nearest `cell`: in the wall there, or, for a spiral, its four cells from it on.
 func _put_access(cell: Vector3i) -> void:
 	var room := _check_room()
 	var low: Vector3i = room.low
@@ -2234,7 +2287,7 @@ func _put_access(cell: Vector3i) -> void:
 	var least := Vector2i(low.x, low.z)
 	var most := Vector2i(high.x, high.z)
 	if room.access == "spiral":
-		at = at.clamp(least + Vector2i.ONE, (most - Vector2i.ONE).max(least + Vector2i.ONE))
+		at = at.clamp(least, (most - Vector2i.ONE).max(least))
 	else:
 		at = _in_wall(at, low, high)
 	_room_at = Vector3i(at.x, low.y, at.y)
@@ -2451,7 +2504,7 @@ func _room_tall() -> int:
 func _room_hint(room: Dictionary) -> String:
 	var spiral := _room_access == "spiral"
 	if _room.is_empty():
-		return "3 × 3: a stairwell alone" if spiral and not room.well else "PgUp / PgDn: height"
+		return "2 × 2: a stairwell alone" if spiral and not room.well else "PgUp / PgDn: height"
 	if room.as_is:
 		return "shape it in the section, or choose another access"
 	if not room.ok:
@@ -2463,7 +2516,7 @@ func _room_hint(room: Dictionary) -> String:
 		return "PgUp / PgDn: how far up" + order
 	if spiral and room.ok:
 		return "its stairs can be dragged" + order
-	if not spiral and room.high.x - room.low.x == 2 and room.high.z - room.low.z == 2:
+	if not spiral and room.high.x - room.low.x == 1 and room.high.z - room.low.z == 1:
 		return "Spiral, in the section: a stairwell alone" + order
 	return "PgUp / PgDn: height" + order
 
@@ -2502,7 +2555,7 @@ func _check_room() -> Dictionary:
 
 ## The room laid out (`room`: _check_room; empty: none) in the section and, in 3D, as a box over all of
 ## it, drawn over the ground that hides it and past the level cut, a fine line at each level, and
-## one over each block of its ladder, or each step of its stairs, and each landing of a spiral.
+## one over each block of its ladder, or each step of its stairs, or its spiral as it will stand, and each landing of it.
 func _show_room(room: Dictionary) -> void:
 	section.show_room(room, floorf(get_viewport().get_visible_rect().size.x * MiniMap.WIDTH),
 		not _room.is_empty(), _room_access, [sim.terrain_version(), _orders_stamp])
@@ -2529,12 +2582,18 @@ func _show_room(room: Dictionary) -> void:
 		fine.set_shader_parameter("fill", Color(0, 0, 0, 0))
 		fine.set_shader_parameter("width", 0.02)
 		_room_box(Vector3(low.x, y, low.z), Vector3(high.x, y + 0.001, high.z), fine)
-	_way_boxes(room.way.slice(0, room.rises.size()) if room.access == "spiral" else room.way, room.rises)
+	if room.access == "spiral":
+		var spiral := MeshInstance3D.new()
+		spiral.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		spiral.mesh = world.spiral_ghost(room.way.slice(0, room.rises.size()), room.rises, false, true, _spiral_material)
+		_room_preview.add_child(spiral)
+	else:
+		_way_boxes(room.way, room.rises)
 	for way: Dictionary in room.more:
 		_way_boxes(way.way, way.rises)
 	_way_boxes(room.entry, room.entry.map(func(_b): return room.entry_rise) if room.entry_kind == "stairs" else [])  # its way in
 	for block: Vector3i in room.laid:  # a stone each
-		if not block in room.way:
+		if not block in room.way or room.access == "spiral":
 			_room_box(Vector3(block) + Vector3.ONE * 0.04, Vector3(block) + Vector3.ONE * 0.96, _stone_material)
 	for landing: Vector3i in room.landings:
 		var at := Vector3(landing)
@@ -2582,7 +2641,12 @@ func _check_ladder() -> Dictionary:
 ## The block a drag under way ends on, on its start's level: the hovered cell's, the start block
 ## while no cell is hovered.
 func _drag_end() -> Vector3i:
-	return hover.block if hover.hit else _drag.block
+	if not hover.hit:
+		return _drag.block
+	var to: Vector3i = hover.block
+	if not hover.get("wall", false):  # else on the wall of a tall room, any of its levels
+		to.y = _drag.block.y
+	return to
 
 
 ## What a dig tool's drag under way would order up to `to` (TerrierSim.check_area), asked again
@@ -2604,7 +2668,9 @@ func pick_at(screen_pos: Vector2) -> Dictionary:
 		var along := camera.project_ray_normal(screen_pos)
 		if _drag.is_empty():
 			return world.pick_level(from, along)
-		return world.pick_level_at(from, along, minf(_drag.get("top", _drag.block.y + 1.0), world.cut_height()))
+		var top: float = _drag.get("top", _drag.block.y + 1.0)
+		var on_wall: bool = _drag.get("wall", false)
+		return world.pick_level_at(from, along, world.drawn_height(top) if on_wall else minf(top, world.cut_height()), _drag.block, on_wall)
 	return slice.pick(slice.get_global_transform_with_canvas().affine_inverse() * screen_pos)
 
 
@@ -2684,7 +2750,10 @@ func _update_hover(screen_pos: Vector2) -> void:
 		slice.set_area(dragging, Vector2i(low.x, low.z), Vector2i(high.x, high.z), look)
 	if view_2d:
 		return
-	world.set_pointer(hover.hit, _pointed_ground(screen_pos) if hover.hit else Vector3.ZERO)
+	# The wall the smooth tool points at shows whole: it does not open on what is behind.
+	var wall: int = world.wall_shown(hover.block, camera.global_basis.z).y if hover.hit and _tool_is("smooth") and hover.block.y == sim.view_level() else 0
+	world.set_pointer(hover.hit, _pointed_ground(screen_pos) if hover.hit else Vector3.ZERO,
+		_tools[sim.tool()].id not in ["dig", "smooth", "cancel"])
 	if not room.is_empty():
 		highlight.visible = false
 		world.set_ramp_preview(false, Vector3i.ZERO, Vector3i.ZERO)
@@ -2712,6 +2781,10 @@ func _update_hover(screen_pos: Vector2) -> void:
 		highlight.position = Vector3(at) + Vector3.ONE * 0.5
 		highlight.scale = Vector3.ONE
 		_fit_under_cut(highlight, at)
+		if wall > 1:  # all it would work
+			_lay_on_wall(highlight, at, at + Vector3i.UP * (wall - 1))
+		elif hover.get("wall", false):  # that block of it
+			_lay_on_wall(highlight, at)
 	else:
 		highlight.mesh = _wedge(hover.order_block if preview else hover.block, rise)
 		highlight.position = Vector3.ZERO
@@ -2732,7 +2805,7 @@ func _pointed_ground(screen_pos: Vector2) -> Vector3:
 ## orders, with the hover box's margin and cut like it, in its own look (_drag_box), grey-blue
 ## when it orders `nothing`.
 func _show_drag_3d(from: Vector3i, to: Vector3i, tint: Color, blocks: bool, nothing: bool) -> void:
-	if not _tool_is("fill"):  # its own level: over what the pointer is on
+	if not _tool_is("fill") and not _drag.get("wall", false):  # its own level: over what the pointer is on
 		from.y = _drag.block.y
 	var low := Vector3(mini(from.x, to.x), from.y + 1, mini(from.z, to.z))
 	var high := Vector3(maxi(from.x, to.x) + 1, from.y + 1, maxi(from.z, to.z) + 1)
@@ -2744,13 +2817,17 @@ func _show_drag_3d(from: Vector3i, to: Vector3i, tint: Color, blocks: bool, noth
 	highlight.position = (low + high) / 2.0 + Vector3(0, 0.03, 0)
 	highlight.scale = Vector3(high.x - low.x, 0.06, high.z - low.z) / box.size
 	if blocks:
+		var on_wall: bool = _drag.get("wall", false) and (from.x == to.x or from.z == to.z) and _lay_on_wall(highlight, from, to)
 		var shader := box.material as ShaderMaterial
 		shader.set_shader_parameter("fill", DRAG_NOTHING_FILL if nothing else DRAG_FILL)
 		shader.set_shader_parameter("edge", DRAG_NOTHING_EDGE if nothing else DRAG_EDGE)
+		if on_wall:
+			return
 		var margin := box.size - Vector3.ONE
 		highlight.scale.x = (high.x - low.x + margin.x) / box.size.x
 		highlight.scale.z = (high.z - low.z + margin.z) / box.size.z
-		_fit_under_cut(highlight, from)
+		if from.y <= sim.view_level():
+			_fit_under_cut(highlight, from)
 
 
 ## The blocks an order leaves out because something stands on them (`blocked`, TerrierSim.check_area):
@@ -2859,7 +2936,8 @@ func _hover_text() -> String:
 				var finish: String = sim.wall_finish(b)  # "", "smooth" or "torch"
 				if not finish.is_empty():
 					what = "smooth " + what
-				what += " on this level" if rise != Vector3i.ZERO or ladder else " wall on this level"
+				what += " on this level" if rise != Vector3i.ZERO or ladder else " wall on this level" if b.y == sim.view_level() \
+					else " wall, %d up" % (b.y - sim.view_level())
 				if finish == "torch":
 					what += ", a torch on it"
 			1:
@@ -2919,7 +2997,7 @@ func _refresh_markers() -> void:
 	var kept := {}
 	for mark in marks:
 		var cleared := 2 if mark.carve and marked.has(mark.block + Vector3i.UP) else 1
-		var key := "%s %s %s %d %s %s" % [mark.block, mark.rise, mark.carve, cleared, mark.ladder, mark.lay]
+		var key := "%s %s %s %d %s %s %d" % [mark.block, mark.rise, mark.carve, cleared, mark.ladder, mark.lay, mark.wind]
 		kept[key] = _markers[key] if _markers.has(key) else _new_marker(mark, cleared)
 	for key in _markers:
 		if not kept.has(key):
@@ -2943,7 +3021,12 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 	var rise: Vector3i = mark.rise
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	marker.set_meta("block", mark.block)
-	if mark.carve:
+	if mark.wind > 0:  # a quarter of a spiral, as it will stand
+		marker.set_meta("wind", [rise, mark.wind == 2])
+		marker.set_instance_shader_parameter("box_min", Vector3(mark.block))
+		marker.set_instance_shader_parameter("box_max", Vector3(mark.block) + Vector3(1.0, 2.0, 1.0))
+		_fit_wind(marker)
+	elif mark.carve:
 		marker.set_meta("carve", rise)
 		marker.mesh = _wedge_for(mark.block, rise, _order_wedge_material)
 		marker.set_instance_shader_parameter("box_min", Vector3(mark.block))
@@ -2955,7 +3038,8 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 			marker.mesh = _fell_marker
 		marker.rotation.y = atan2(rise.z, -rise.x)
 		marker.position = Vector3(mark.block) + Vector3.ONE * 0.5
-		_fit_under_cut(marker, mark.block)
+		marker.set_meta("wall", mark.wall)
+		_fit_box(marker)
 	if mark.ladder != Vector3i.ZERO:
 		# A ladder level to carve: the box, and a ghost of the ladder it will hold, against its wall.
 		var ghost := MeshInstance3D.new()
@@ -2969,6 +3053,14 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 		_fit_ghost(ghost, mark.block)
 	$Markers.add_child(marker)
 	return marker
+
+
+## The marker of an order for a quarter of a spiral (_new_marker), gone when the level cut takes its block away.
+func _fit_wind(marker: MeshInstance3D) -> void:
+	var wind: Array = marker.get_meta("wind")
+	var block: Array[Vector3i] = [marker.get_meta("block")]
+	var way: Array[Vector3i] = [wind[0]]
+	marker.mesh = world.spiral_ghost(block, way, wind[1], false, _order_wedge_material)
 
 
 ## A ladder order's ghost (_new_marker): the ladder to come, over its block (TerrierView.ladder_ghost,
@@ -3183,7 +3275,7 @@ func _crown_hides(prop: Node3D, p: Vector3, toward: Vector3, up_across: Vector3)
 ## a cell piled on its centre (LOG_PILE), the pile along a side of the cell, a little askew.
 func _refresh_items() -> void:
 	var walls_of: int = sim.terrain_version() if _tiles.multimesh.instance_count > 0 else -1  # the stockpile's
-	var key := [sim.items_version(), birch.version, _level_cut(), sim.view_level(), world.low_walls(), _roofs, walls_of]
+	var key := [sim.items_version(), birch.version, _level_cut(), modelled(), sim.view_level(), world.low_walls(), _roofs, walls_of]
 	if key == _items_key:
 		return
 	_items_key = key
@@ -3324,7 +3416,7 @@ func _ground_items(stones: Array, crates: Array, piles: Array, drawn: Callable) 
 	for lot in [[stones, STONE_DARK], [crates, CRATE_DARK], [piles, PILE_DARK]]:
 		for p: Vector3 in lot[0]:
 			var covered: bool = sim.surface_level(p.x, p.z) > p.y + 1.0
-			if covered and not _level_cut() or sim.ramp_at(Vector3i(p.floor())) != Vector3i.ZERO:
+			if covered and not _level_cut() and not modelled() or sim.ramp_at(Vector3i(p.floor())) != Vector3i.ZERO:
 				continue
 			shares.append(1.0 if covered else DARK_IN_SUN)
 			discs.append(Transform3D(Basis.from_scale(Vector3(lot[1], 1.0, lot[1])), drawn.call(p) + Vector3(0, 0.008, 0)))

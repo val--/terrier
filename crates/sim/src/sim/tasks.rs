@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::trap::{changes, do_orders, joined_after, stays_joined, undo_orders, world_after};
 use super::{DigJob, DigStage, DwarfId, Event, Idle, Job, OrderId, RoomTurn, Sim, TickReport};
 use crate::path::{MoveKind, PathSearch, Reach, STEP_TICKS, move_between};
-use crate::world::{Block, BlockKind, Dir, HORIZONTAL, ObjectKind, Pos, World};
+use crate::world::{Block, BlockKind, Dir, HORIZONTAL, ObjectKind, Pos, Wind, World};
 
 /// What an order does to its target block. Every kind is dug with the pickaxe from a cell a dwarf
 /// can walk to, hit by hit, each block taking its material's hits; a tree is felled the same way,
@@ -59,6 +59,10 @@ pub enum OrderKind {
     /// Lays a stone as a flight of stairs rising towards the direction, on a block, its headroom dug first when there is
     /// rock over it. As `Fill` in all else.
     Build(Dir),
+    /// Turns a block into a quarter of a spiral staircase (`Shape::Wind`), its headroom dug first. A room's only.
+    Wind(Wind),
+    /// Lays a stone as one, in an open cell. As `Fill` in all else.
+    BuildWind(Wind),
     /// Takes a ladder's top level down: its cell is open then. For a room made larger over its own ladder only.
     TakeLadder,
     /// Works the sides of a wall smooth (`Shape::Smooth`), a cube beside a cell a dwarf can stand in,
@@ -84,6 +88,8 @@ enum SavedOrderKind {
     BringDown,
     Fill,
     Build(Dir),
+    Wind(Wind),
+    BuildWind(Wind),
     TakeLadder,
     Spiral,
     Smooth,
@@ -102,6 +108,8 @@ impl From<SavedOrderKind> for OrderKind {
             SavedOrderKind::BringDown => OrderKind::BringDown,
             SavedOrderKind::Fill => OrderKind::Fill,
             SavedOrderKind::Build(d) => OrderKind::Build(d),
+            SavedOrderKind::Wind(w) => OrderKind::Wind(w),
+            SavedOrderKind::BuildWind(w) => OrderKind::BuildWind(w),
             SavedOrderKind::TakeLadder => OrderKind::TakeLadder,
             SavedOrderKind::Step(d) => OrderKind::Step(d),
             SavedOrderKind::Spiral => OrderKind::Ladder(Dir::PlusX),
@@ -121,6 +129,8 @@ impl OrderKind {
             | OrderKind::Build(d) => Some(d),
             OrderKind::BringDown
             | OrderKind::Fill
+            | OrderKind::Wind(_)
+            | OrderKind::BuildWind(_)
             | OrderKind::TakeLadder
             | OrderKind::Dig
             | OrderKind::DigDown
@@ -131,14 +141,30 @@ impl OrderKind {
         }
     }
 
-    /// A flight of stairs, carved (`OrderKind::Step`) or built (`OrderKind::Build`).
+    /// A flight of stairs or a quarter of a spiral, carved or built.
     pub const fn is_step(self) -> bool {
-        matches!(self, OrderKind::Step(_) | OrderKind::Build(_))
+        matches!(self, OrderKind::Step(_) | OrderKind::Build(_)) || self.winding().is_some()
+    }
+
+    /// The quarter of a spiral staircase it makes.
+    pub const fn winding(self) -> Option<Wind> {
+        match self {
+            OrderKind::Wind(w) | OrderKind::BuildWind(w) => Some(w),
+            _ => None,
+        }
+    }
+
+    /// One walks on what it makes: the block over it is dug out first.
+    pub const fn needs_headroom(self) -> bool {
+        self.ramp().is_some() || self.winding().is_some()
     }
 
     /// It lays a stone, which a dwarf brings.
     pub const fn builds(self) -> bool {
-        matches!(self, OrderKind::Fill | OrderKind::Build(_))
+        matches!(
+            self,
+            OrderKind::Fill | OrderKind::Build(_) | OrderKind::BuildWind(_)
+        )
     }
 
     /// The wall of the ladder level the order carves, `None` for any other order.
@@ -648,6 +674,11 @@ impl Sim {
         reaches: &[Reach],
     ) -> Result<(), DigError> {
         check_blocks(&self.world, target, kind)?;
+        // What a spiral starts on. Not a rule of the blocks: one carved from its top has rock under its treads.
+        if self.world.wind(target.up()).is_some() && self.world.is_full(target) && takes_away(kind)
+        {
+            return Err(DigError::SupportsRamp);
+        }
         if kind == OrderKind::Fill && self.world.is_ladder(target) {
             return Err(DigError::OnLadder);
         }
@@ -660,7 +691,27 @@ impl Sim {
         {
             return Err(DigError::AlreadyOrdered);
         }
+        // One tread dug, the whole staircase goes (`push_dig`).
+        let whole: Vec<_> = (self.whole_dig(target, kind).into_iter())
+            .map(|p| (p, kind))
+            .collect();
+        if whole.iter().any(|(p, _)| designated.contains(p)) {
+            return Err(DigError::AlreadyOrdered);
+        }
         let after = scratch.get_or_insert_with(|| self.world.clone());
+        if whole.len() > 1 {
+            let joined = super::spiral::leaves_joined(after, &whole, reaches);
+            let beside = |p: &Pos| {
+                [*p, p.up()]
+                    .into_iter()
+                    .any(|q| reaches.iter().any(|r| r.contains(q)))
+            };
+            return match whole.iter().any(|(p, _)| beside(p)) {
+                _ if !joined => Err(DigError::WouldTrap),
+                true => Ok(()),
+                false => Err(DigError::Unreachable),
+            };
+        }
         let mut undo = Vec::new();
         do_orders(after, &[(target, kind)], &mut undo);
         let changed: Vec<Pos> = undo.iter().map(|&(p, _)| p).collect();
@@ -692,8 +743,32 @@ impl Sim {
     pub fn order(&mut self, target: Pos, kind: OrderKind) -> Result<OrderId, DigError> {
         match self.check_order(target, kind) {
             Err(e) if e.refuses() => Err(e),
-            _ => Ok(self.push_task(target, kind)),
+            _ => Ok(self.push_whole(target, kind)),
         }
+    }
+
+    /// What goes with `target` when it is dug, itself included: all the treads of a spiral staircase, from its top.
+    fn whole_dig(&self, target: Pos, kind: OrderKind) -> Vec<Pos> {
+        let spiral =
+            (kind == OrderKind::Dig).then(|| super::spiral::spiral_at(&self.world, target));
+        (spiral.flatten()).map_or(vec![target], |treads| treads.into_iter().rev().collect())
+    }
+
+    /// `push_task`, with the rest of the staircase when it digs a tread of a spiral: one after the other, from its top, and cancelled together.
+    fn push_whole(&mut self, target: Pos, kind: OrderKind) -> OrderId {
+        let whole = self.whole_dig(target, kind);
+        let first = OrderId(self.next_order);
+        for (turn, &p) in whole.iter().enumerate() {
+            self.push_task(p, kind);
+            if whole.len() > 1 {
+                let task = self.tasks.last_mut().expect("just pushed");
+                task.room = Some(RoomTurn {
+                    room: first,
+                    turn: turn as u16,
+                });
+            }
+        }
+        first
     }
 
     /// The tasks one of whose blocks (`designations`; a felling's is the tree's cell) passes
@@ -820,7 +895,7 @@ impl Sim {
             .map(|w| w.map(|_| OrderId(u64::MAX)))
             .collect();
         for (_, i) in taken {
-            results[i] = Ok(self.push_task(targets[i], kind));
+            results[i] = Ok(self.push_whole(targets[i], kind));
         }
         results
     }
@@ -863,7 +938,9 @@ impl Sim {
             let result = self.check_order_in(&mut scratch, &designated, p, kind, reaches);
             if result.is_ok() {
                 designated.extend(order_blocks(&self.world, p, kind));
-                taken.push((p, kind));
+                let whole = self.whole_dig(p, kind);
+                designated.extend(&whole);
+                taken.extend(whole.into_iter().map(|p| (p, kind)));
             }
             results.push(result.map(|()| 0));
         }
@@ -1416,6 +1493,11 @@ impl Sim {
     }
 }
 
+/// Whether the block is gone, or no longer whole, once the order is done.
+fn takes_away(kind: OrderKind) -> bool {
+    !kind.is_smoothing() && !kind.builds() && kind != OrderKind::Fell
+}
+
 /// The cells next to `target`, one level up or down at most, the ladder block under it (dug from
 /// below), and for a ladder level the cell on top of it: every spot to work a `kind` order on
 /// it from in `world` is one (`order_spots`).
@@ -1429,7 +1511,11 @@ fn beside(world: &World, target: Pos, kind: OrderKind) -> impl Iterator<Item = P
     let floor = (kind == OrderKind::BringDown)
         .then(|| floor_under(world, target))
         .flatten();
-    ring.chain(under).chain(on).chain(floor)
+    let foot = (kind == OrderKind::Smooth)
+        .then(|| beside_wall(world, target))
+        .into_iter()
+        .flatten();
+    ring.chain(under).chain(on).chain(floor).chain(foot)
 }
 
 /// The floor, or the flight of stairs, under a block left over open air, two levels down or more.
@@ -1473,6 +1559,8 @@ fn takes_later(
         | OrderKind::Step(_)
         | OrderKind::Fill
         | OrderKind::Build(_)
+        | OrderKind::Wind(_)
+        | OrderKind::BuildWind(_)
         | OrderKind::TakeLadder
         | OrderKind::Smooth
         | OrderKind::SmoothFloor => (order_spots(later, later, p, kind).into_iter())
@@ -1521,7 +1609,7 @@ pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Resul
         }
         OrderKind::RampUp(_) | OrderKind::RampDown(_) | OrderKind::Step(_) => {
             // A ramp is always inside the world and solid: this comes first, as it always has.
-            if world.ramp(target).is_some() {
+            if world.ramp(target).is_some() || world.wind(target).is_some() {
                 return Err(DigError::AlreadyRamp);
             }
             check_diggable(world, target)?;
@@ -1542,8 +1630,30 @@ pub(super) fn check_blocks(world: &World, target: Pos, kind: OrderKind) -> Resul
             }
             Ok(())
         }
+        OrderKind::Wind(_) | OrderKind::BuildWind(_) => {
+            if kind.builds() {
+                check_open(world, target, kind)?;
+            } else {
+                check_diggable(world, target)?;
+                if !world.is_full(target) {
+                    return Err(DigError::AlreadyRamp);
+                }
+            }
+            check_no_object_on(world, target)?;
+            let head = target.up();
+            if world.is_air(head) {
+                Ok(())
+            } else if world.is_ladder(head) {
+                Err(DigError::OnLadder)
+            } else if !world.is_full(head) {
+                Err(DigError::HeadroomBlocked)
+            } else {
+                check_diggable(world, head)?;
+                check_nothing_on(world, head).map_err(|_| DigError::HeadroomBlocked)
+            }
+        }
         OrderKind::Ladder(_) => {
-            if world.ramp(target).is_some() {
+            if world.ramp(target).is_some() || world.wind(target).is_some() {
                 return Err(DigError::AlreadyRamp);
             }
             check_diggable(world, target)?;
@@ -1618,14 +1728,15 @@ fn check_open(world: &World, target: Pos, kind: OrderKind) -> Result<(), DigErro
         return Err(DigError::NotOpen);
     }
     let under = target.down();
-    if world.object_at(target).is_some() || world.ramp(under).is_some() || world.is_ladder(under) {
+    let walked = world.ramp(under).is_some() || world.wind(under).is_some();
+    if world.object_at(target).is_some() || walked || world.is_ladder(under) {
         return Err(DigError::InTheWay);
     }
     Ok(())
 }
 
 /// Whether the block at `p` is a wall a dwarf can smooth, or did: a cube beside a cell of its level
-/// he can stand in.
+/// he can stand in, or beside the open height of a room.
 pub fn is_wall(world: &World, p: Pos) -> bool {
     world.is_full(p) && !beside_wall(world, p).is_empty()
 }
@@ -1698,11 +1809,44 @@ pub fn in_sight(world: &World, from: Pos, to: Pos) -> bool {
     (1..steps).all(|k| !world.is_full(Pos::new(on(from.x, dx, k), from.y, on(from.z, dz, k))))
 }
 
-/// The cells beside the wall `target`, on its level, a dwarf can stand in.
+/// The cells a dwarf can stand in to smooth the wall `target`: beside it on its level, or, for one higher in a room, on the floor
+/// right under the open cell beside it (as `BringDown` reaches a ceiling).
 fn beside_wall(world: &World, target: Pos) -> Vec<Pos> {
     (HORIZONTAL.iter())
-        .map(|&(dx, dz)| target.offset(dx, 0, dz))
-        .filter(|&q| world.is_standable(q))
+        .filter_map(|&(dx, dz)| {
+            let q = target.offset(dx, 0, dz);
+            if world.is_standable(q) {
+                return Some(q);
+            }
+            if !world.is_air(q) || !world.is_roofed(q) {
+                return None;
+            }
+            (1..super::ROOM_HEIGHTS.1)
+                .map(|k| q.offset(0, -k, 0))
+                .find(|&f| !world.is_air(f) || world.is_floor(f))
+                .filter(|&f| world.is_floor(f) && world.is_standable(f))
+        })
+        .collect()
+}
+
+/// The wall `p` and those over it up to the ceiling of the room it is beside, from the lowest.
+pub fn wall_column(world: &World, p: Pos) -> Vec<Pos> {
+    let up = |k: i32| p.offset(0, k, 0);
+    if !is_wall(world, p) {
+        return Vec::new();
+    }
+    let height = (HORIZONTAL.iter())
+        .map(|&(dx, dz)| p.offset(dx, 0, dz))
+        .filter(|&q| world.is_standable(q) && world.is_roofed(q))
+        .map(|q| {
+            (0..super::ROOM_HEIGHTS.1)
+                .take_while(|&k| world.is_air(q.offset(0, k, 0)))
+                .count() as i32
+        })
+        .max()
+        .unwrap_or(1);
+    (std::iter::once(p))
+        .chain((1..height).map(up).filter(|&q| is_wall(world, q)))
         .collect()
 }
 
@@ -1841,7 +1985,7 @@ pub fn dig_spots(world: &World, target: Pos) -> Vec<Pos> {
 /// above its target, while solid), then its target.
 pub(super) fn order_blocks(world: &World, target: Pos, kind: OrderKind) -> Vec<Pos> {
     let mut blocks = Vec::with_capacity(2);
-    if kind.ramp().is_some() && world.get(target.up()).is_solid() {
+    if kind.needs_headroom() && world.get(target.up()).is_solid() {
         blocks.push(target.up());
     }
     blocks.push(target);
@@ -1855,6 +1999,8 @@ pub(super) fn order_blocks(world: &World, target: Pos, kind: OrderKind) -> Vec<P
 pub(super) fn block_after(world: &World, p: Pos, target: Pos, kind: OrderKind) -> Block {
     match (kind, kind.ramp()) {
         (OrderKind::Fill, _) => Block::smooth(BlockKind::Rock, None),
+        (OrderKind::BuildWind(w), _) if p == target => Block::wind(BlockKind::Rock, w),
+        (OrderKind::Wind(w), _) if p == target => Block::wind(world.get(p).cut_into(), w),
         (OrderKind::Build(rise), _) if p == target => Block::step(BlockKind::Rock, rise),
         (OrderKind::Step(rise), _) if p == target => Block::step(world.get(p).cut_into(), rise),
         (_, Some(rise)) if p == target => Block::ramp(world.get(p).cut_into(), rise),
@@ -1875,7 +2021,11 @@ pub(super) fn block_after(world: &World, p: Pos, target: Pos, kind: OrderKind) -
 pub fn order_spots(world: &World, after: &World, target: Pos, kind: OrderKind) -> Vec<Pos> {
     let (side, onto) = match kind {
         OrderKind::Dig | OrderKind::DigDown | OrderKind::Fell => return dig_spots(world, target),
-        OrderKind::Fill | OrderKind::Build(_) | OrderKind::TakeLadder => {
+        OrderKind::Fill
+        | OrderKind::Build(_)
+        | OrderKind::Wind(_)
+        | OrderKind::BuildWind(_)
+        | OrderKind::TakeLadder => {
             let mut spots = dig_spots(world, target);
             // A ladder's level is walled up from the one over it too.
             spots.extend(world.is_ladder(target).then_some(target.up()));

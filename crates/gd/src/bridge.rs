@@ -20,8 +20,8 @@ use terrier_sim::{
     Event, FixedClock, HUNGER_FULL, ItemKind, MORE_WAYS, MoreWay, MoveKind, Movement, ObjectKind,
     OrderId, OrderKind, Pace, Pastime, Pos, ROOM_HEIGHTS, RoomAccess, RoomError, RoomPlan,
     RoomState, RoomWish, RoomWork, SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError,
-    TICKS_PER_SECOND, TickReport, WELL_HEIGHTS, WayKind, Why, World, in_sight, is_floor, is_wall,
-    is_well, ladder_steps, ladder_stop_reason, tree_height, tree_variant,
+    TICKS_PER_SECOND, TickReport, WELL_HEIGHTS, WayKind, Why, World, in_sight, is_floor, is_well,
+    ladder_steps, ladder_stop_reason, tree_height, tree_variant, wall_column,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -296,7 +296,19 @@ impl TerrierSim {
             (Tool::Dig, _) => OrderKind::Dig,
             (Tool::DigDown, _) => OrderKind::DigDown,
             (Tool::Fell, _) => OrderKind::Fell,
-            (Tool::Smooth, _) => self.smoothing(to_pos(block)),
+            (Tool::Smooth, _) => {
+                let kind = self.smoothing(to_pos(block));
+                let raw = self.raw_wall(to_pos(block));
+                if kind == OrderKind::Smooth && raw.len() > 1 {
+                    let given = self.sim.order_area(&raw, kind);
+                    self.dig_check.invalidate();
+                    let refused = given.iter().all(Result::is_err);
+                    return (given[0].err().filter(|_| refused))
+                        .map_or_else(GString::new, |e| (&e.to_string()).into());
+                }
+                let block = raw.first().copied().unwrap_or(to_pos(block));
+                return self.give(block, kind);
+            }
             (Tool::Fill, _) => {
                 let given = self.sim.order_fill(&[to_pos(block)]);
                 self.dig_check.invalidate();
@@ -425,16 +437,11 @@ impl TerrierSim {
         if let Some(&first) = taken.first() {
             (low, high) = (to_v3i(first), to_v3i(first));
             for p in &taken {
-                low = Vector3i::new(low.x.min(p.x), low.y, low.z.min(p.z));
-                high = Vector3i::new(high.x.max(p.x), high.y, high.z.max(p.z));
+                low = Vector3i::new(low.x.min(p.x), low.y.min(p.y), low.z.min(p.z));
+                high = Vector3i::new(high.x.max(p.x), high.y.max(p.y), high.z.max(p.z));
             }
         }
-        let size = format!(
-            "{}: {} × {}",
-            self.tool.name(),
-            (to.x - from.x).abs() + 1,
-            (to.z - from.z).abs() + 1
-        );
+        let size = format!("{}: {}", self.tool.name(), drag_size(from, to));
         let verb = self.tool.verb();
         // Refused together: one reason for all.
         let trapping = self.tool == Tool::Fill && results.contains(&Err(DigError::WouldTrap));
@@ -519,7 +526,7 @@ impl TerrierSim {
     }
 
     /// The least and the most levels of the room whose floor is the rectangle from `from` to `to` (`ROOM_HEIGHTS`), or of
-    /// the stairwell it is with a "spiral" for its `access` and 3 by 3 cells (`WELL_HEIGHTS`).
+    /// the stairwell it is with a "spiral" for its `access` and 2 by 2 cells (`WELL_HEIGHTS`).
     #[func]
     fn room_heights(from: Vector3i, to: Vector3i, access: GString) -> Vector2i {
         let (low, high) = room_corners(from, to, 1);
@@ -532,11 +539,11 @@ impl TerrierSim {
     }
 
     /// The room tool: a room of `height` levels whose floor is the rectangle from `from` to `to`, on
-    /// `from`'s level (`Sim::check_room`), ordering nothing. `access`: "stairs", "spiral" (3 by 3 cells: a stairwell alone), or "" for a ladder where it needs
-    /// one; `at`: the cell round it, on its floor's level, nearest which the ladder or the stairs' door is to be, or the cell in it for a spiral's pillar
+    /// `from`'s level (`Sim::check_room`), ordering nothing. `access`: "stairs", "spiral" (2 by 2 cells: a stairwell alone), or "" for a ladder where it needs
+    /// one; `at`: the cell round it, on its floor's level, nearest which the ladder or the stairs' door is to be, or the one of least x and z of a spiral's four
     /// (under the world: anywhere). `{ok, low, high, access, foot, wall, way, rises, landings, well, over, text}`: its
     /// lowest and highest corner blocks, the access it gets ("ladder", "stairs", "spiral" or ""), the cell of its wall on the
-    /// floor's level (a spiral's pillar), the way to that wall (zero for a spiral), the blocks of the ladder or of the flights and their
+    /// floor's level (a spiral's of least x and z), the way to that wall (zero for a spiral), the blocks of the ladder or of the flights and their
     /// door (a spiral's last landing) from the lowest up, the way each flight rises, a spiral's landings, whether it is a stairwell, how many levels of ground are left over it, and the HUD's line, "Room: 5 × 4, 3 high, 5 levels over it, a ladder in its east wall", or why not.
     /// `up`: how many levels over its top one its ladder goes on, or its spiral comes out (0: as it does best). `more`: its other ways out, each
     /// `(x, z, kind, levels)`, the cell of its wall, 0 a ladder or 1 stairs, and how many levels up; `entry`: the cell round it nearest which its way in
@@ -725,7 +732,7 @@ impl TerrierSim {
     /// The ground cut upright, as the colony knows it: `size.x` columns from `from` on, along x or z,
     /// by `size.y` levels up from its own, level by level. Per cell: 0 open sky, 1 open under a roof, 2
     /// outside the world, 3 to 5 a block of grass, dirt or rock, 6 to 8 a ramp in them seen from its end, 9 a
-    /// ladder, 10 or 11 a ramp or a flight of stairs that rises along the cut, or back along it; 16
+    /// ladder, 10 or 11 a ramp or a flight of stairs that rises along the cut, or back along it, 12 a spiral's treads; 16
     /// more with an order on it.
     #[func]
     fn section(&self, from: Vector3i, along_x: bool, size: Vector2i) -> PackedByteArray {
@@ -745,6 +752,8 @@ impl TerrierSim {
             };
             let shape = if world.is_ladder(p) {
                 9
+            } else if world.wind(p).is_some() {
+                12
             } else if let Some(rise) = world.ramp(p) {
                 match (rise, along_x) {
                     (Dir::PlusX, true) | (Dir::PlusZ, false) => 10,
@@ -774,7 +783,9 @@ impl TerrierSim {
     /// The same as `{block, rise, carve, ladder, lay}`: `rise` is the direction of the ramp the block
     /// becomes (`carve` true), or of the ramp it is if it is dug out, zero for a cube dug out;
     /// `ladder`, for a ladder level to carve, the wall its ladder will stand against (a unit
-    /// vector), else zero; `lay`: a stone is to be laid there, for a flight of stairs when `carve` is true too.
+    /// vector), else zero; `lay`: a stone is to be laid there, for a flight of stairs when `carve` is true too. For a quarter of a spiral
+    /// staircase, `wind` is 1 or, for the upper half of a level, 2 (else 0), and `rise` the way one leaves it.
+    /// `wall`: a wall to smooth or to dig.
     #[func]
     fn order_marks(&self) -> Array<VarDictionary> {
         let world = self.sim.world();
@@ -785,10 +796,19 @@ impl TerrierSim {
             .filter(|t| t.kind.builds())
             .map(|t| t.target)
             .collect();
+        let walls: BTreeSet<Pos> = (self.sim.tasks().iter())
+            .filter(|t| matches!(t.kind, OrderKind::Smooth | OrderKind::Dig))
+            .map(|t| t.target)
+            .collect();
+        let winds: BTreeMap<Pos, terrier_sim::Wind> = (self.sim.tasks().iter())
+            .filter_map(|t| Some((t.target, t.kind.winding()?)))
+            .collect();
         self.sim
             .designations()
             .map(|(p, carve)| {
-                let rise = carve.map_or_else(|| ramp_vector(world, p), dir_vector);
+                let wind = winds.get(&p);
+                let rise = wind.map(|w| w.way).or(carve);
+                let rise = rise.map_or_else(|| ramp_vector(world, p), dir_vector);
                 let ladder = ladders.get(&p).map_or(Vector3i::ZERO, |&d| dir_vector(d));
                 dict(&[
                     ("block", to_v3i(p).to_variant()),
@@ -796,6 +816,14 @@ impl TerrierSim {
                     ("carve", carve.is_some().to_variant()),
                     ("ladder", ladder.to_variant()),
                     ("lay", laid.contains(&p).to_variant()),
+                    (
+                        "wall",
+                        (walls.contains(&p) && world.is_full(p)).to_variant(),
+                    ),
+                    (
+                        "wind",
+                        wind.map_or(0i32, |w| 1 + i32::from(w.high)).to_variant(),
+                    ),
                 ])
             })
             .collect()
@@ -1001,7 +1029,13 @@ impl TerrierSim {
     /// How far from `camera`, along its view, the nearest and the farthest of what it shows of the ground and the trees on it are
     /// (0, 0 if nothing). `half`: half its view's width and height, in metres. `cut`: the world cut at the level shown.
     #[func]
-    fn view_depths(&mut self, camera: Transform3D, half: Vector2, cut: bool) -> Vector2 {
+    fn view_depths(
+        &mut self,
+        camera: Transform3D,
+        half: Vector2,
+        cut: bool,
+        deep: bool,
+    ) -> Vector2 {
         let world = self.sim.world();
         let size = world.size();
         if self.tops.as_ref().is_none_or(|t| t.0 != self.world_version) {
@@ -1031,6 +1065,7 @@ impl TerrierSim {
                     top.min(level) - CUT_DEPTH,
                     top.min(level + TREE_ROOM) + TREE_ROOM,
                 ),
+                None if deep => (0, top + TREE_ROOM),
                 None => (top, top + TREE_ROOM),
             };
             // The world's sides show down to its foot.
@@ -1096,7 +1131,7 @@ impl TerrierSim {
         let base = near.floor() as i32;
         for y in (base - 2..=base + 1).rev() {
             let cell = Pos::new(cx, y, cz);
-            if world.ramp(cell).is_some() || world.is_floor(cell) {
+            if world.ramp(cell).is_some() || world.wind(cell).is_some() || world.is_floor(cell) {
                 let h = world.feet_height(cell, x - cx as f32, z - cz as f32);
                 if h <= near + 0.6 {
                     return h;
@@ -1589,6 +1624,16 @@ impl TerrierSim {
         self.tool == Tool::Fill
     }
 
+    /// Whether the current tool is the smooth tool, which points at walls by their side (`Tall::pointed_wall`).
+    pub fn smooths(&self) -> bool {
+        self.tool == Tool::Smooth
+    }
+
+    /// Whether the tool takes any block of a tall room's wall, whatever its level: it digs walls, or cancels orders on them.
+    pub fn takes_walls(&self) -> bool {
+        matches!(self.tool, Tool::Dig | Tool::Cancel)
+    }
+
     /// Whether `Sim::order` would give the order, and then whether it would wait for a way in
     /// (no dwarf can reach it now, `DigError::refuses`), or why not: `Sim::check_order`'s answer,
     /// cheap enough for hover feedback every frame.
@@ -1625,8 +1670,13 @@ impl TerrierSim {
             from.x.min(to.x)..=from.x.max(to.x),
             from.z.min(to.z)..=from.z.max(to.z),
         );
-        let shown =
-            |p: Pos| xs.contains(&p.x) && zs.contains(&p.z) && slice::shown_order(world, level, p);
+        // On the wall of a tall room too, over the shown level.
+        let over = from.y.min(to.y).max(level + 1)..=from.y.max(to.y);
+        let shown = |p: Pos| {
+            (xs.contains(&p.x) && zs.contains(&p.z))
+                && (over.contains(&p.y)
+                    || from.y.min(to.y) <= level && slice::shown_order(world, level, p))
+        };
         let blocks = self.sim.designated_blocks().filter(|&p| shown(p)).collect();
         (self.sim.orders_on(shown), blocks)
     }
@@ -1657,15 +1707,11 @@ impl TerrierSim {
         if let Some(&first) = blocks.first() {
             (low, high) = (to_v3i(first), to_v3i(first));
             for p in &blocks {
-                low = Vector3i::new(low.x.min(p.x), from.y, low.z.min(p.z));
-                high = Vector3i::new(high.x.max(p.x), from.y, high.z.max(p.z));
+                low = Vector3i::new(low.x.min(p.x), from.y.min(to.y), low.z.min(p.z));
+                high = Vector3i::new(high.x.max(p.x), from.y.max(to.y), high.z.max(p.z));
             }
         }
-        let size = format!(
-            "Cancel: {} × {}",
-            (to.x - from.x).abs() + 1,
-            (to.z - from.z).abs() + 1
-        );
+        let size = format!("Cancel: {}", drag_size(from, to));
         let text = match n {
             0 => format!("{size}, nothing to cancel here"),
             n => format!("{size}, {n} order{} to cancel", plural(n)),
@@ -1710,7 +1756,8 @@ impl TerrierSim {
                 .flat_map(|z| xs.clone().map(move |x| Pos::new(x, self.view_level, z)))
                 .collect();
             let walls = (cells.iter().copied())
-                .filter(|&p| is_wall(world, p) && !world.is_smooth(p))
+                .flat_map(|p| wall_column(world, p))
+                .filter(|&p| !world.is_smooth(p))
                 .collect();
             let floors = (cells.into_iter().map(Pos::down))
                 .filter(|&p| is_floor(world, p) && !world.is_smooth_floor(p))
@@ -1730,8 +1777,17 @@ impl TerrierSim {
             return Some(vec![(kind, cells)]);
         }
         let y = self.tool.drag_level(from.y, self.view_level);
-        let targets = zs
-            .flat_map(|z| xs.clone().map(move |x| Pos::new(x, y, z)))
+        // Over the wall of a tall room, all the levels between its ends.
+        let ys = match self.tool {
+            Tool::Dig if from.y >= self.view_level && to.y >= self.view_level => {
+                y.min(to.y)..=y.max(to.y)
+            }
+            _ => y..=y,
+        };
+        let targets = ys
+            .rev()
+            .flat_map(|y| zs.clone().map(move |z| (y, z)))
+            .flat_map(|(y, z)| xs.clone().map(move |x| Pos::new(x, y, z)))
             .collect();
         Some(vec![(kind, targets)])
     }
@@ -1745,6 +1801,17 @@ impl TerrierSim {
         }
     }
 
+    /// The wall `block` up to its room's ceiling, but what is smooth already (`wall_column`).
+    fn raw_wall(&self, block: Pos) -> Vec<Pos> {
+        let world = self.sim.world();
+        if self.smoothing(block) == OrderKind::SmoothFloor {
+            return Vec::new();
+        }
+        let mut raw = wall_column(world, block);
+        raw.retain(|&p| !world.is_smooth(p));
+        raw
+    }
+
     /// How many blocks of `areas` (`area`) pass `keep`, in the tool's words: "9 blocks", "1 tree", "16
     /// walls and 36 floors".
     fn counted(&self, areas: &[(OrderKind, Vec<Pos>)], keep: impl Fn(Pos) -> bool) -> String {
@@ -1753,7 +1820,13 @@ impl TerrierSim {
                 OrderKind::SmoothFloor => "floor",
                 _ => self.tool.unit(),
             };
-            let n = targets.iter().filter(|&&p| keep(p)).count();
+            // A wall is one from floor to ceiling.
+            let mut kept: Vec<Pos> = targets.iter().copied().filter(|&p| keep(p)).collect();
+            if *kind == OrderKind::Smooth {
+                kept.sort_by_key(|p| (p.x, p.z));
+                kept.dedup_by_key(|p| (p.x, p.z));
+            }
+            let n = kept.len();
             (n > 0).then(|| format!("{n} {unit}{}", if n == 1 { "" } else { "s" }))
         };
         let parts: Vec<String> = areas.iter().filter_map(of).collect();
@@ -1846,6 +1919,7 @@ impl TerrierSim {
         if !tool.is_ramp() {
             let target = match tool {
                 Tool::Fill => self.ramp_target(block),
+                Tool::Smooth => self.raw_wall(block).first().copied().unwrap_or(block),
                 _ => tool.target(block),
             };
             return (
@@ -2299,6 +2373,16 @@ fn room_corners(from: Vector3i, to: Vector3i, height: i32) -> (Pos, Pos) {
     )
 }
 
+/// The size of a drag, for the HUD: "3 × 1", and its height over a wall, "3 × 1, 2 high".
+fn drag_size(from: Vector3i, to: Vector3i) -> String {
+    let by = |a: i32, b: i32| (a - b).abs() + 1;
+    let flat = format!("{} × {}", by(from.x, to.x), by(from.z, to.z));
+    match by(from.y, to.y) {
+        1 => flat,
+        high => format!("{flat}, {high} high"),
+    }
+}
+
 /// The access asked for a room (`TerrierSim::check_room`).
 /// `up` and `more` as `TerrierSim::check_room` takes them.
 fn room_wish(
@@ -2321,13 +2405,14 @@ fn room_wish(
             levels: asked.w,
         });
     }
-    let there = |kind| (sim.room_access(low, high)).is_some_and(|a| a.kind != kind);
+    let stairs = (sim.room_access(low, high))
+        .is_some_and(|a| matches!(a.kind, Access::Stairs | Access::Spiral));
     RoomWish {
         access: match access.to_string().as_str() {
             "stairs" => Some(Access::Stairs),
             "spiral" => Some(Access::Spiral),
             // Said of a room that has stairs, a ladder is one more way.
-            _ if there(Access::Ladder) => Some(Access::Ladder),
+            _ if stairs => Some(Access::Ladder),
             _ => None,
         },
         at: (at.y >= 0).then_some(to_pos(at)),
@@ -2433,6 +2518,8 @@ fn room_answer(
     let as_is = *plan == Err(RoomError::Open);
     let there = as_is.then(|| sim.room_access(low, high)).flatten();
     let access = (plan.as_ref().ok().and_then(|p| p.access.as_ref())).or(there.as_ref());
+    // A spiral of before stays as it is: nothing of it is laid out.
+    let access = access.filter(|a| a.kind != Access::OldSpiral);
     let blocks = |wanted: fn(OrderKind) -> bool| -> Array<Vector3i> {
         (plan.iter().flat_map(|p| &p.steps))
             .filter(|s| wanted(s.1))
@@ -2446,6 +2533,7 @@ fn room_answer(
         Access::Ladder => "ladder",
         Access::Stairs => "stairs",
         Access::Spiral => "spiral",
+        Access::OldSpiral => "",
     });
     let foot = access.map_or(Vector3i::ZERO, |a| to_v3i(a.foot));
     let wall = (access.filter(|a| a.kind != Access::Spiral))
@@ -2602,6 +2690,7 @@ fn room_access(low: Pos, high: Pos, access: Option<&RoomAccess>, new: &str) -> S
             let top = access.landings.last().map_or(high.y, |p| p.y);
             format!(", a {new}spiral up to level {top}")
         }
+        Access::OldSpiral => ", its old spiral".into(),
     }
 }
 

@@ -1,10 +1,12 @@
-//! Spiral stairs (`Access::Spiral`): 3 by 3 cells round a pillar, a quarter turn a level. A flight (`Shape::Step`) lies in
-//! the middle of each side, a landing on each corner; the rock left under them holds them. In a room they go from its floor through
-//! its ceiling to the floor above; alone, a stairwell (a "room" of 3 by 3), from its lowest level to its highest.
+//! Spiral stairs (`Access::Spiral`): 2 by 2 cells round a post, half a turn a level (`Shape::Wind`), clockwise going up. In a room they
+//! go from its floor through its ceiling to the floor above; alone, a stairwell (a "room" of 2 by 2), from its lowest level to its highest.
+//! One steps on and off at each level, where its treads are level with the ground beside them (`Wind::opens`).
+//!
+//! Those of before were flights round a pillar of rock, 3 by 3 (`old_wind`): they stay where they were dug, and none is made any more.
 
 use std::collections::BTreeSet;
 
-use super::dug::Scratch;
+use super::dug::{Scratch, in_the_room_one_by_one};
 use super::rooms::{
     Access, Found, RoomAccess, RoomError, RoomPlan, RoomWish, entered_high, in_box,
 };
@@ -12,7 +14,7 @@ use super::tasks::manhattan;
 use super::trap::{do_orders, stays_joined, undo_orders};
 use super::{DigError, OrderKind, Sim, check_blocks};
 use crate::path::Reach;
-use crate::world::{Dir, Pos, World};
+use crate::world::{Dir, Pos, Wind, World};
 
 /// The least and the most levels of a stairwell alone.
 pub const WELL_HEIGHTS: (i32, i32) = (2, 40);
@@ -23,105 +25,105 @@ pub(super) const CLIMBS: std::ops::RangeInclusive<i32> = 2..=MOST_UP;
 /// The highest over it one may be asked to come out (`RoomWish::up`).
 const MOST_UP: i32 = 16;
 
-/// The corners round the pillar, and the way from each to the next.
-const CORNERS: [(i32, i32); 4] = [(-1, -1), (1, -1), (1, 1), (-1, 1)];
+/// The cells round the post, from the one with the least x and z, clockwise, and the way from each to the next.
+const CELLS: [(i32, i32); 4] = [(0, 0), (1, 0), (1, 1), (0, 1)];
 const WAYS: [Dir; 4] = [Dir::PlusX, Dir::PlusZ, Dir::MinusX, Dir::MinusZ];
 
 /// Whether a box is a stairwell's: the spiral alone, no room round it.
 pub fn is_well(low: Pos, high: Pos) -> bool {
-    (high.x - low.x, high.z - low.z) == (2, 2)
+    (high.x - low.x, high.z - low.z) == (1, 1)
 }
 
-/// One way to wind round a pillar.
+/// A spiral, laid out.
 pub(super) struct Winding {
-    /// From the lowest, one a level, with the way each rises.
-    pub(super) flights: Vec<(Pos, Dir)>,
-    /// The cells before each flight and after the last, one a level.
+    /// From the lowest, two a level.
+    pub(super) treads: Vec<(Pos, Wind)>,
+    /// The cells one steps off to: beside its foot, under its own treads, then at the end of each level.
     pub(super) landings: Vec<Pos>,
-    /// The rock left: the pillar, and the block under each flight and landing, open under it.
-    mass: BTreeSet<Pos>,
 }
 
-/// Round `foot` (the pillar's cell on the lowest level) up to level `top`, from the corner `start`, to the
-/// right or to the left.
-pub(super) fn wind(foot: Pos, top: i32, start: usize, left: bool) -> Winding {
-    let count = (top - foot.y) as usize;
-    let corner = |j: usize| {
-        let k = if left {
-            start + 4 * count - j
-        } else {
-            start + j
-        } % 4;
-        let (dx, dz) = CORNERS[k];
-        (k, foot.offset(dx, j as i32, dz))
-    };
-    let landings: Vec<Pos> = (0..=count).map(|j| corner(j).1).collect();
-    let flights: Vec<(Pos, Dir)> = (0..count)
+/// On the 2 by 2 cells from `foot`, the one with the least x and z, up to level `top`, from the cell `start` of `CELLS`.
+pub(super) fn wind(foot: Pos, top: i32, start: usize) -> Winding {
+    let count = 2 * (top - foot.y) as usize;
+    let cell = |k: usize, y: i32| foot.offset(CELLS[k % 4].0, y, CELLS[k % 4].1);
+    let treads: Vec<(Pos, Wind)> = (0..count)
         .map(|j| {
-            let (k, at) = corner(j);
-            let rise = if left {
-                WAYS[(k + 3) % 4].opposite()
-            } else {
-                WAYS[k]
+            let wind = Wind {
+                way: WAYS[(start + j) % 4],
+                high: j % 2 == 1,
             };
-            (rise.step(at, 0), rise)
+            (cell(start + j, j as i32 / 2), wind)
         })
         .collect();
-    let mut mass: BTreeSet<Pos> = (0..top - foot.y).map(|y| foot.offset(0, y, 0)).collect();
-    for (j, p) in
-        (flights.iter().map(|f| f.0).enumerate()).chain(landings.iter().copied().enumerate())
-    {
-        if j > 0 {
-            mass.insert(p.down());
-        }
-    }
-    Winding {
-        flights,
-        landings,
-        mass,
+    let ends = (treads.iter())
+        .filter(|(_, w)| w.high)
+        .map(|&(p, w)| w.enters().step(p, 1));
+    let landings = std::iter::once(cell(start + 3, 0)).chain(ends).collect();
+    Winding { treads, landings }
+}
+
+impl Winding {
+    /// The two cells of its lowest level under its treads: one walks in there to its foot.
+    fn under(&self) -> [Pos; 2] {
+        let foot = self.landings[0];
+        let (_, w) = self.treads[0];
+        [foot, w.way.step(foot, 0)]
     }
 }
 
-/// Whether the block `p` is the pillar of a spiral: a flight runs past it on one side, and the next or the one before on the next side.
-/// A landing has two flights beside it too, but they come up to it or leave it.
-pub fn is_pillar(world: &World, p: Pos) -> bool {
-    let past = |side: Dir, dy: i32| {
-        let q = side.step(p, dy);
-        world.is_step(q)
-            && (world.ramp(q)).is_some_and(|rise| rise != side && rise != side.opposite())
+/// The spiral the cell `p` is a tread of, from its lowest.
+pub fn spiral_at(world: &World, p: Pos) -> Option<Vec<Pos>> {
+    let mut at = (p, world.wind(p)?);
+    let before = |(p, w): (Pos, Wind)| {
+        let wind = Wind {
+            way: w.way.anticlockwise(),
+            high: !w.high,
+        };
+        let q = wind.way.opposite().step(p, -(wind.high as i32));
+        (world.wind(q) == Some(wind)).then_some((q, wind))
     };
-    world.is_full(p)
-        && (0..4).any(|k| {
-            past(WAYS[k], 0)
-                && [1, 3].into_iter().any(|turn| {
-                    let next = WAYS[(k + turn) % 4];
-                    past(next, 1) || past(next, -1)
-                })
-        })
+    while let Some(q) = before(at) {
+        at = q;
+    }
+    let mut treads = vec![at.0];
+    loop {
+        let (q, w) = at.1.next(at.0);
+        if world.wind(q) != Some(w) {
+            return Some(treads);
+        }
+        at = (q, w);
+        treads.push(q);
+    }
 }
 
-/// Whether the cell `p` is of a spiral, its pillar or round it.
+/// The access of a winding on `foot`.
+pub(super) fn wound(w: &Winding, foot: Pos) -> RoomAccess {
+    let top = *w.landings.last().expect("one at least");
+    RoomAccess {
+        kind: Access::Spiral,
+        foot,
+        blocks: (w.treads.iter().map(|t| t.0)).chain([top]).collect(),
+        rises: w.treads.iter().map(|t| t.1.way).collect(),
+        landings: w.landings.clone(),
+    }
+}
+
+/// Whether the cell `p` is of a spiral, its treads or the open air over them; of one of before, its pillar or round it.
 pub(super) fn winds_through(world: &World, p: Pos) -> bool {
-    (-1..=1).any(|dz| {
-        (-1..=1).any(|dx| {
-            is_pillar(world, p.offset(dx, 0, dz)) || is_pillar(world, p.offset(dx, -1, dz))
+    world.wind(p).is_some()
+        || world.wind(p.down()).is_some()
+        || (-1..=1).any(|dz| {
+            (-1..=1).any(|dx| {
+                is_pillar(world, p.offset(dx, 0, dz)) || is_pillar(world, p.offset(dx, -1, dz))
+            })
         })
-    })
-}
-
-/// Whether a flight of stairs comes up to the cell `p`: the block under it holds its landing.
-pub fn is_landing(world: &World, p: Pos) -> bool {
-    Dir::ALL.into_iter().any(|d| {
-        let q = d.opposite().step(p, -1);
-        world.is_step(q) && world.ramp(q) == Some(d)
-    })
 }
 
 /// Whether the winding parts the floor of the room from `low` to `high`: some of it is out of reach from the rest.
 fn parts(low: Pos, high: Pos, w: &Winding) -> bool {
     let floor: BTreeSet<Pos> = (low.z..=high.z)
         .flat_map(|z| (low.x..=high.x).map(move |x| Pos::new(x, low.y, z)))
-        .filter(|p| !w.mass.contains(p) && *p != w.flights[0].0)
+        .filter(|p| w.treads[..2].iter().all(|t| t.0 != *p))
         .collect();
     let mut seen = BTreeSet::from([w.landings[0]]);
     let mut next = vec![w.landings[0]];
@@ -151,56 +153,64 @@ pub(super) fn leaves_joined(
 }
 
 impl Sim {
-    /// The orders of this winding from the foot up, its rock left or laid (`laid`), its landings dug or open already; `None`
-    /// when it cannot be.
+    /// The orders of this winding from the foot up, then the digs `open` and the one of its last landing: a tread is carved in rock, built in
+    /// the open. `None` when it cannot be.
     fn winds(
         &self,
         w: &Winding,
+        open: &[Pos],
         going: &BTreeSet<Pos>,
-        scratch: &mut Scratch,
     ) -> Option<Vec<(Pos, OrderKind)>> {
         let world = &self.world;
         let holds = |p: Pos| world.is_full(p) && !going.contains(&p);
-        let foot = w.landings[0];
-        let lands = holds(foot.down())
-            && holds(w.flights[0].0.down())
-            && w.landings.iter().all(|&p| {
-                !going.contains(&p)
-                    && (world.is_floor(p)
-                        || (world.is_air(p) && w.mass.contains(&p.down()))
-                        || check_blocks(world, p, OrderKind::Dig).is_ok())
-            });
-        if !lands {
+        let last = *w.landings.last()?;
+        let ends = [w.landings[0], w.treads[0].0, w.treads[1].0, last];
+        if !ends.iter().all(|p| holds(p.down())) {
             return None;
         }
-        let digs: Vec<Pos> = (w.landings.iter().copied())
-            .filter(|&p| world.is_full(p))
-            .collect();
-        self.laid(&w.flights, &w.mass, &digs, going, scratch)
-    }
-
-    /// The access of a winding round `foot`.
-    fn wound(w: &Winding, foot: Pos) -> RoomAccess {
-        let top = *w.landings.last().expect("one at least");
-        RoomAccess {
-            kind: Access::Spiral,
-            foot,
-            blocks: (w.flights.iter().map(|f| f.0)).chain([top]).collect(),
-            rises: w.flights.iter().map(|f| f.1).collect(),
-            landings: w.landings.clone(),
+        let mut orders = Vec::new();
+        for &(p, wind) in &w.treads {
+            let kind = if world.is_full(p) {
+                OrderKind::Wind(wind)
+            } else {
+                OrderKind::BuildWind(wind)
+            };
+            if going.contains(&p)
+                || going.contains(&p.up())
+                || check_blocks(world, p, kind).is_err()
+            {
+                return None;
+            }
+            orders.push((p, kind));
         }
+        // Its top level open all round its post: the corners it does not wind through there.
+        let top = w.treads[0].0.offset(0, last.y - w.treads[0].0.y, 0);
+        let (px, pz) = w.treads[0].1.post();
+        let round = [(0, 0), (px, 0), (0, pz), (px, pz)].map(|(dx, dz)| top.offset(dx, 0, dz));
+        let round = round.into_iter().filter(|&p| {
+            world.is_full(p)
+                && world.is_full(p.up())
+                && !going.contains(&p)
+                && check_blocks(world, p, OrderKind::Dig).is_ok()
+                && !w.treads.iter().any(|t| t.0 == p.down())
+        });
+        let round: Vec<Pos> = round.collect();
+        for &p in open.iter().chain([&last]).chain(&round) {
+            if going.contains(&p) {
+                return None;
+            }
+            if world.is_full(p) {
+                check_blocks(world, p, OrderKind::Dig).ok()?;
+                orders.push((p, OrderKind::Dig));
+            } else if !world.is_floor(p) || (p == last && !world.is_standable(p)) {
+                return None;
+            }
+        }
+        Some(orders)
     }
 
-    /// Whether dwarves walk on the cell `p`, or beside it out of the 3 by 3 round `foot`.
-    fn comes_out(p: Pos, foot: Pos, reaches: &[Reach]) -> bool {
-        let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
-        walked(p)
-            || (Dir::ALL.iter().map(|d| d.step(p, 0)))
-                .any(|q| (q.x - foot.x).abs().max((q.z - foot.z).abs()) > 1 && walked(q))
-    }
-
-    /// A stairwell from `low` to `high`, 3 by 3: its landings at both ends on ways dwarves walk where they
-    /// can be, then as many of the others as can be.
+    /// A stairwell from `low` to `high`, 2 by 2: its ends on ways dwarves walk where they can be, then as many of the levels between
+    /// as can be.
     pub(super) fn check_well(
         &self,
         low: Pos,
@@ -216,24 +226,26 @@ impl Sim {
                 return Err(RoomError::Block(p, DigError::OutOfBounds));
             }
         }
-        let foot = low.offset(1, 0, 1);
-        let mut scratch = None;
-        let mut windings: Vec<_> = (0..8)
-            .map(|k| (k, wind(foot, high.y, k % 4, k > 3)))
+        let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
+        let mut windings: Vec<_> = (0..4)
+            .map(|k| (k, wind(low, high.y, k)))
             .filter_map(|(k, w)| {
-                let carved = self.winds(&w, going, &mut scratch)?;
+                let carved = self.winds(&w, &w.under(), going)?;
                 (carved.iter().all(|(_, kind)| !kind.builds())).then_some((k, w, carved))
             })
             .collect();
         windings.sort_by_key(|(k, w, _)| {
-            let out = |p: &Pos| Self::comes_out(*p, foot, reaches);
-            let ends = [w.landings.first(), w.landings.last()];
-            let shut = ends.into_iter().flatten().filter(|p| !out(p)).count();
-            (shut, w.landings.iter().filter(|p| !out(p)).count(), *k)
+            let foot = (w.under().iter())
+                .flat_map(|&p| Dir::ALL.map(|d| d.step(p, 0)))
+                .chain(w.under())
+                .any(walked);
+            let shut = w.landings[1..].iter().filter(|&&p| !walked(p)).count();
+            let last = w.landings.last().is_some_and(|&p| walked(p));
+            (u8::from(!foot) + u8::from(!last), shut, *k)
         });
         let mut scratch = self.world.clone();
         let (access, carved) = (windings.into_iter())
-            .map(|(_, w, carved)| (Self::wound(&w, foot), carved))
+            .map(|(_, w, carved)| (wound(&w, low), carved))
             .find(|(_, carved)| leaves_joined(&mut scratch, carved, reaches))
             .ok_or(RoomError::NoSpiral)?;
         Ok(RoomPlan {
@@ -261,60 +273,54 @@ impl Sim {
         let at = wish.at;
         let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
         let high_up = entered_high(low, high, reaches);
-        let (mut windings, mut cut_off, mut scratch) = (Vec::new(), false, None);
-        let feet = (low.z + 1..high.z)
-            .flat_map(|z| (low.x + 1..high.x).map(move |x| Pos::new(x, low.y, z)));
-        let on_old =
-            |p: &Pos| (-1..=1).any(|dz| (-1..=1).any(|dx| old.contains(&(p.x + dx, p.z + dz))));
+        let (mut windings, mut cut_off) = (Vec::new(), false);
+        let feet =
+            (low.z..high.z).flat_map(|z| (low.x..high.x).map(move |x| Pos::new(x, low.y, z)));
+        let on_old = |p: &Pos| {
+            CELLS
+                .iter()
+                .any(|&(x, z)| old.contains(&(p.x + x, p.z + z)))
+        };
         for foot in feet.filter(|p| !on_old(p)) {
-            for k in 0..8 {
-                let winding = |top: i32| wind(foot, top, k % 4, k > 3);
+            for k in 0..4 {
                 let first = high.y + 2;
                 // As high as asked, or as the rock over the room goes: nothing is built in the open.
                 let rock = |top: &i32| {
-                    let w = winding(*top);
                     let over = |p: Pos| p.y <= high.y || world.is_full(p);
-                    w.flights.iter().all(|&(p, _)| over(p))
-                        && (w.landings.iter())
-                            .all(|&p| over(p) || (p.y == *top && world.is_floor(p)))
+                    wind(foot, *top, k).treads.iter().all(|&(p, _)| over(p))
                 };
                 let most = high.y + wish.up.clamp(2, MOST_UP);
                 let asked = (wish.up > 0).then(|| (first..=most).rev().find(rock).unwrap_or(first));
                 let finds = asked.map_or(first..first + FINDS, |top| top..top + 1);
                 let top = finds.into_iter().find(|&top| {
-                    world.is_floor(*winding(top).landings.last().expect("one at least"))
+                    world.is_floor(*wind(foot, top, k).landings.last().expect("one at least"))
                 });
-                let w = winding(top.or(asked).unwrap_or(first));
-                let entry = w.landings[0];
-                // From the room's floor, one steps to its foot.
-                let opens = (Dir::ALL.iter().map(|d| d.step(entry, 0))).any(|q| {
-                    in_box(low, high, q)
-                        && !old.contains(&(q.x, q.z))
-                        && (q.x - foot.x).abs().max((q.z - foot.z).abs()) > 1
-                });
-                if !opens || parts(low, high, &w) {
+                let height = top.or(asked).unwrap_or(first);
+                let w = wind(foot, height, k);
+                if !rock(&height) || parts(low, high, &w) {
                     continue;
                 }
-                let Some(carved) = self.winds(&w, going, &mut scratch) else {
+                let Some(carved) = self.winds(&w, &[], going) else {
                     continue;
                 };
-                if high_up
-                    && !w
-                        .landings
-                        .iter()
-                        .any(|&p| Self::comes_out(p, foot, reaches))
-                {
+                if high_up && !w.landings[1..].iter().any(|&p| walked(p)) {
                     cut_off = true;
                     continue;
                 }
-                let bars = (w.mass.iter())
-                    .flat_map(|&p| Dir::ALL.map(|d| d.step(p, 0)))
-                    .any(|q| q.y <= high.y && !in_box(low, high, q) && walked(q));
+                let bars = (w.treads.iter())
+                    .filter(|(p, _)| p.y <= high.y)
+                    .flat_map(|&(p, wind)| {
+                        Dir::ALL
+                            .into_iter()
+                            .filter(move |&d| !wind.opens(d, 0))
+                            .map(move |d| d.step(p, 0))
+                    })
+                    .any(|q| !in_box(low, high, q) && walked(q));
                 let far = match at {
                     Some(at) => 2 * manhattan(at, foot),
                     None => {
-                        (2 * foot.x - low.x - high.x).unsigned_abs()
-                            + (2 * foot.z - low.z - high.z).unsigned_abs()
+                        (2 * foot.x + 1 - low.x - high.x).unsigned_abs()
+                            + (2 * foot.z + 1 - low.z - high.z).unsigned_abs()
                     }
                 };
                 let lost = top.is_none();
@@ -323,11 +329,15 @@ impl Sim {
             }
         }
         windings.sort_by_key(|(key, ..)| *key);
+        let mut scratch: Scratch = None;
         let (w, access, carved) = (windings.into_iter())
             .find_map(|(_, w, foot, carved)| {
-                let carved = self.laying_order(low, high, &carved, reaches, &mut scratch)?;
                 let world = scratch.get_or_insert_with(|| world.clone());
-                leaves_joined(world, &carved, reaches).then(|| (Self::wound(&w, foot), w, carved))
+                let builds = carved.iter().any(|(_, kind)| kind.builds());
+                let can_be =
+                    !builds || in_the_room_one_by_one(world, (low, high), &[], &carved, reaches);
+                (can_be && leaves_joined(world, &carved, reaches))
+                    .then(|| (wound(&w, foot), w, carved))
             })
             .map(|(access, w, carved)| (w, access, carved))
             .ok_or(if cut_off {
@@ -335,9 +345,100 @@ impl Sim {
             } else {
                 RoomError::NoSpiral
             })?;
-        let mut kept = w.mass;
-        kept.extend(w.flights.iter().flat_map(|&(p, _)| [p, p.up()]));
-        kept.extend(w.landings);
+        let kept = w.treads.iter().flat_map(|&(p, _)| [p, p.up()]).collect();
         Ok((Some(access), carved, kept))
     }
+
+    /// The orders that take the spiral `access` of the room from `low` to `high` away once `before` is done, from its top, and close the ceiling
+    /// over it. `None` when that would shut someone off, or leave a shaft open over the room: it stays then.
+    pub(super) fn unwind(
+        &self,
+        low: Pos,
+        high: Pos,
+        access: &RoomAccess,
+        before: &[(Pos, OrderKind)],
+        reaches: &[Reach],
+    ) -> Option<Vec<(Pos, OrderKind)>> {
+        let top = access.landings.last()?;
+        if top.y != high.y + 2 {
+            return None;
+        }
+        let treads = access.blocks[..access.rises.len()].iter().rev();
+        let mut orders: Vec<_> = treads.map(|&p| (p, OrderKind::Dig)).collect();
+        // The nearest to where one stands on the level over it last.
+        let mut hole =
+            CELLS.map(|(x, z)| Pos::new(access.foot.x + x, top.y - 1, access.foot.z + z));
+        hole.sort_by_key(|p| std::cmp::Reverse(manhattan(*p, *top)));
+        orders.extend(hole.map(|p| (p, OrderKind::Fill)));
+        let mut world = self.world.clone();
+        let mut after = before.to_vec();
+        after.extend(&orders);
+        (in_the_room_one_by_one(&mut world, (low, high), before, &orders, reaches)
+            && leaves_joined(&mut world, &after, reaches))
+        .then_some(orders)
+    }
+}
+
+/// The corners round the pillar of a spiral of before.
+const CORNERS: [(i32, i32); 4] = [(-1, -1), (1, -1), (1, 1), (-1, 1)];
+
+/// A spiral of before: one flight a level (`Shape::Step`) in the middle of each side of 3 by 3 cells, a landing on each corner, the rock left
+/// under them.
+pub(super) struct OldWinding {
+    pub(super) flights: Vec<(Pos, Dir)>,
+    pub(super) landings: Vec<Pos>,
+}
+
+/// Round `foot` (the pillar's cell on the lowest level) up to level `top`, from the corner `start`, to the
+/// right or to the left.
+pub(super) fn old_wind(foot: Pos, top: i32, start: usize, left: bool) -> OldWinding {
+    let count = (top - foot.y) as usize;
+    let corner = |j: usize| {
+        let k = if left {
+            start + 4 * count - j
+        } else {
+            start + j
+        } % 4;
+        let (dx, dz) = CORNERS[k];
+        (k, foot.offset(dx, j as i32, dz))
+    };
+    let landings = (0..=count).map(|j| corner(j).1).collect();
+    let flights = (0..count)
+        .map(|j| {
+            let (k, at) = corner(j);
+            let rise = if left {
+                WAYS[(k + 3) % 4].opposite()
+            } else {
+                WAYS[k]
+            };
+            (rise.step(at, 0), rise)
+        })
+        .collect();
+    OldWinding { flights, landings }
+}
+
+/// Whether the block `p` is the pillar of a spiral of before: a flight runs past it on one side, and the next or the one before on the next side.
+/// A landing has two flights beside it too, but they come up to it or leave it.
+pub fn is_pillar(world: &World, p: Pos) -> bool {
+    let past = |side: Dir, dy: i32| {
+        let q = side.step(p, dy);
+        world.is_step(q)
+            && (world.ramp(q)).is_some_and(|rise| rise != side && rise != side.opposite())
+    };
+    world.is_full(p)
+        && (0..4).any(|k| {
+            past(WAYS[k], 0)
+                && [1, 3].into_iter().any(|turn| {
+                    let next = WAYS[(k + turn) % 4];
+                    past(next, 1) || past(next, -1)
+                })
+        })
+}
+
+/// Whether a flight of stairs comes up to the cell `p`: the block under it holds its landing.
+pub fn is_landing(world: &World, p: Pos) -> bool {
+    Dir::ALL.into_iter().any(|d| {
+        let q = d.opposite().step(p, -1);
+        world.is_step(q) && world.ramp(q) == Some(d)
+    })
 }

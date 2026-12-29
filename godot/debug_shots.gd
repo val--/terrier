@@ -204,6 +204,10 @@ func _run() -> void:
 		scenarios = [load("res://shots/room_move.gd")]
 	if "--room-deep-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/room_deep.gd")]
+	if "--tall-walls-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/tall_walls.gd")]
+	if "--model-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/model.gd")]
 	if "--meadow-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/meadow.gd")]
 	if "--room-ways-only" in OS.get_cmdline_user_args():

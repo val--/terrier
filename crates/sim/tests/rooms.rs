@@ -500,23 +500,29 @@ const SPIRAL: RoomWish = RoomWish {
     more: [None; terrier_sim::MORE_WAYS],
 };
 
-/// The flights carved, and a walk with no climb from its first landing to its last.
+/// The treads there, and a walk with no climb from its first landing to its last.
 fn winds_up(s: &Sim, access: &terrier_sim::RoomAccess, what: &str) {
-    let flights = &access.blocks[..access.rises.len()];
-    for (&p, &rise) in flights.iter().zip(&access.rises) {
-        assert!(s.world().is_step(p), "{what}: no flight at {p:?}");
-        assert_eq!(s.world().ramp(p), Some(rise), "{what}");
+    let treads = &access.blocks[..access.rises.len()];
+    for (&p, &way) in treads.iter().zip(&access.rises) {
+        let wind = s.world().wind(p);
+        assert_eq!(wind.map(|w| w.way), Some(way), "{what}: {p:?}");
+        assert!(s.world().is_air(p.up()), "{what}: no headroom at {p:?}");
     }
+    assert_eq!(
+        terrier_sim::spiral_at(s.world(), treads[treads.len() / 2]).as_deref(),
+        Some(treads),
+        "{what}"
+    );
     let ends = [access.landings[0], *access.landings.last().unwrap()];
     let path = terrier_sim::path::find_path(s.world(), ends[0], &[ends[1]]).expect(what);
-    assert_eq!(path.len(), 2 * flights.len(), "{what}");
+    assert_eq!(path.len(), treads.len() + 1, "{what}");
 }
 
 #[test]
 fn a_room_with_a_spiral_is_dug_whole_from_any_way_in() {
     for height in ROOM_HEIGHTS.0..=5 {
         for way_in in 0..height {
-            for size in [(5, 5), (4, 4), (6, 4), (3, 7)] {
+            for size in [(5, 5), (4, 4), (6, 4), (3, 7), (3, 3)] {
                 let mut s = colony(entered(FLOOR + way_in), 5);
                 let (low, high) = corners(size, height);
                 let what = format!("height {height}, {size:?}, entered {way_in} up");
@@ -560,7 +566,6 @@ fn a_spiral_comes_out_in_the_room_over_it_and_is_the_way_down_to_a_new_one() {
     s.order_room(low, high.offset(2, 0, 0), AUTO).unwrap();
     assert!(dig(&mut s, 12_000).is_some());
     winds_up(&s, &access, "enlarged");
-    assert!(s.world().is_full(access.foot));
 }
 
 #[test]
@@ -569,7 +574,7 @@ fn a_stairwell_goes_from_the_ground_down() {
         let mut s = colony(rock(), 3);
         let low = Pos::new(8, TOP + 1 - height, 8);
         let access = s
-            .order_room(low, low.offset(2, height - 1, 2), SPIRAL)
+            .order_room(low, low.offset(1, height - 1, 1), SPIRAL)
             .unwrap()
             .access
             .unwrap();
@@ -584,9 +589,10 @@ fn a_stairwell_goes_from_the_ground_down() {
         winds_up(&again, &access, "loaded");
     }
     let s = colony(rock(), 3);
+    // A room two wide leaves no way past it but round its foot.
     let (low, high) = corners((3, 4), 4);
     assert!(s.check_room(low, high, SPIRAL).is_ok());
-    let (low, high) = corners((2, 6), 4);
+    let (low, high) = corners((1, 6), 4);
     assert_eq!(s.check_room(low, high, SPIRAL), Err(RoomError::NoSpiral));
 }
 
@@ -595,7 +601,7 @@ fn a_save_of_the_format_before_is_read() {
     let mut s = colony(entered(FLOOR), 5);
     let (low, high) = corners((6, 6), 3);
     s.order_room(low, high, SPIRAL).unwrap();
-    let old = s.save_json().replacen("\"format\":16", "\"format\":14", 1);
+    let old = s.save_json().replacen("\"format\":17", "\"format\":14", 1);
     assert!(old.contains("\"format\":14"));
     let mut again = Sim::load_json(&old).unwrap();
     again.set_needs(false);
@@ -924,4 +930,104 @@ fn the_way_in_keeps_its_kind_along_a_wall() {
             assert!(kinds.iter().all(|&k| k == kinds[0]), "{start:?}: {kinds:?}");
         }
     }
+}
+
+#[test]
+fn a_dug_spiral_is_moved_in_its_room_and_the_ceiling_closed_where_it_was() {
+    // The room's top is two levels under the open air: its spiral comes out there.
+    let mut s = colony(entered(FLOOR), 5);
+    let (low, high) = corners((7, 6), 3);
+    let up = TOP - 2 - high.y;
+    let (low, high) = (low.offset(0, up, 0), high.offset(0, up, 0));
+    let first = RoomWish {
+        at: Some(low),
+        ..SPIRAL
+    };
+    let old = s.order_room(low, high, first).unwrap().access.unwrap();
+    assert!(dig(&mut s, 12_000).is_some());
+    winds_up(&s, &old, "dug");
+    assert_eq!(s.room_at(old.foot).unwrap().access, Some(old.clone()));
+    let wish = RoomWish {
+        at: Some(high.offset(-1, low.y - high.y, -1)),
+        ..SPIRAL
+    };
+    let plan = s.order_room(low, high, wish).unwrap();
+    let new = plan.access.unwrap();
+    assert_ne!(new.foot, old.foot);
+    assert!(
+        dig(&mut s, 12_000).is_some(),
+        "{:?}",
+        s.tasks()
+            .iter()
+            .map(|t| (t.target, t.kind))
+            .collect::<Vec<_>>()
+    );
+    winds_up(&s, &new, "moved");
+    for p in &old.blocks[..old.rises.len()] {
+        assert!(s.world().wind(*p).is_none(), "{p:?} is still there");
+    }
+    let hole = Pos::new(old.foot.x, high.y + 1, old.foot.z);
+    assert!(s.world().is_full(hole) && s.world().is_full(hole.offset(1, 0, 1)));
+    all_joined(&s, "moved");
+}
+
+#[test]
+fn a_spiral_turns_half_round_a_level_and_its_treads_join() {
+    let mut s = colony(rock(), 1);
+    let low = Pos::new(8, TOP - 4, 8);
+    let access = (s
+        .order_room(low, low.offset(1, 4, 1), SPIRAL)
+        .unwrap()
+        .access)
+        .unwrap();
+    assert!(dig(&mut s, 12_000).is_some());
+    let w = s.world();
+    let treads = &access.blocks[..access.rises.len()];
+    let at = |i: usize, t: f32| {
+        use terrier_sim::path::{feet_position, move_between};
+        let kind = move_between(w, treads[i], treads[i + 1]).unwrap();
+        feet_position(w, treads[i], treads[i + 1], kind, t)
+    };
+    let mut last = at(0, 0.0);
+    for i in 0..treads.len() - 1 {
+        for k in 0..=10 {
+            let p = at(i, k as f32 / 10.0);
+            let far = (0..3).map(|a| (p[a] - last[a]).powi(2)).sum::<f32>().sqrt();
+            assert!(
+                far < 0.15 && p[1] >= last[1] - 1e-4,
+                "{i} {k}: {last:?} {p:?}"
+            );
+            last = p;
+        }
+    }
+    assert_eq!((treads[0].x, treads[0].z), (treads[4].x, treads[4].z));
+    assert_eq!(treads[4].y, treads[0].y + 2);
+}
+
+#[test]
+fn a_tread_dug_takes_the_whole_spiral_away() {
+    // A room with its ladder, and a stairwell beside it: two ways up.
+    let mut s = colony(entered(FLOOR), 3);
+    let (low, high) = corners((4, 4), 4);
+    s.order_room(low, high, RoomWish::default()).unwrap();
+    assert!(dig(&mut s, 12_000).is_some());
+    let foot = Pos::new(low.x, low.y, high.z + 1);
+    let well = foot.offset(1, TOP - 1 - low.y, 1);
+    let access = (s.order_room(foot, well, SPIRAL).unwrap().access).unwrap();
+    assert!(dig(&mut s, 12_000).is_some());
+    let treads = &access.blocks[..access.rises.len()];
+    // Nobody digs what it starts on.
+    assert_eq!(s.check_dig(treads[0].down()), Err(DigError::SupportsRamp));
+    let other = s.clone();
+    s.order_dig(treads[3]).unwrap();
+    assert_eq!(s.tasks().len(), treads.len());
+    assert_eq!(s.check_dig(treads[5]), Err(DigError::AlreadyOrdered));
+    assert!(dig(&mut s, 12_000).is_some());
+    assert!(treads.iter().all(|p| s.world().is_air(*p)));
+    // As one of a drag's, and cancelled as one.
+    let mut s = other;
+    assert!(s.order_area(&[treads[2], treads[3]], OrderKind::Dig)[0].is_ok());
+    assert_eq!(s.tasks().len(), treads.len());
+    let one = s.tasks()[2].id;
+    assert_eq!(s.cancel(&[one]).len(), treads.len());
 }

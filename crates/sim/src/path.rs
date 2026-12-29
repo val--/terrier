@@ -17,7 +17,7 @@ use std::collections::BinaryHeap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::world::{Dir, Pos, World, grid_cell, grid_index, grid_volume};
+use crate::world::{Dir, Pos, Wind, World, grid_cell, grid_index, grid_volume};
 
 /// Ticks to walk from one cell to the next on the flat: 1.25 blocks per second, a dwarf's amble.
 /// The 3D view plays the walk clip at the rate whose stride matches the step's speed.
@@ -160,8 +160,30 @@ fn centre_height2(world: &World, p: Pos) -> i32 {
     2 * p.y + i32::from(world.ramp(p).is_some())
 }
 
+/// The move between `p` and `q`, one of them a quarter of a spiral staircase: on to its next one, or off it to the ground.
+fn wind_kind(world: &World, p: Pos, q: Pos, side: Dir) -> Option<MoveKind> {
+    let ground = |w: Wind, from: Pos, side: Dir, to: Pos| {
+        world.ramp(to).is_none() && w.opens(side, to.y - from.y)
+    };
+    let up = match (world.wind(p), world.wind(q)) {
+        (Some(a), Some(b)) if a.next(p) == (q, b) => true,
+        (Some(a), Some(b)) if b.next(q) == (p, a) => false,
+        (Some(a), None) if ground(a, p, side, q) => a.high,
+        (None, Some(b)) if ground(b, q, side.opposite(), p) => !b.high,
+        _ => return None,
+    };
+    Some(if up {
+        MoveKind::RampUp
+    } else {
+        MoveKind::RampDown
+    })
+}
+
 /// What kind of move goes from standable `p` to standable `q` next to it, if any.
 fn move_kind(world: &World, p: Pos, q: Pos, side: Dir) -> Option<MoveKind> {
+    if world.wind(p).is_some() || world.wind(q).is_some() {
+        return wind_kind(world, p, q, side);
+    }
     match (edge(world, p, side), edge(world, q, side.opposite())) {
         (Edge::Level(a), Edge::Level(b)) if a == b => {
             let (hp, hq) = (centre_height2(world, p), centre_height2(world, q));
@@ -258,6 +280,9 @@ pub fn move_between(world: &World, p: Pos, q: Pos) -> Option<MoveKind> {
 /// to floor (the 3D view puts the climb clip's own path there), and over the side of a flight of stairs.
 pub fn feet_position(world: &World, from: Pos, to: Pos, kind: MoveKind, t: f32) -> [f32; 3] {
     let t = t.clamp(0.0, 1.0);
+    if let Some(turned) = round_the_post(world, from, to, t) {
+        return turned;
+    }
     let x = from.x as f32 + 0.5 + (to.x - from.x) as f32 * t;
     let z = from.z as f32 + 0.5 + (to.z - from.z) as f32 * t;
     let aside = |step: Pos| {
@@ -267,6 +292,8 @@ pub fn feet_position(world: &World, from: Pos, to: Pos, kind: MoveKind, t: f32) 
     let y = if kind.is_climb()
         || kind.is_ladder()
         || (kind != MoveKind::Walk && (aside(from) || aside(to)))
+        || world.wind(from).is_some()
+        || world.wind(to).is_some()
     {
         let a = standing_height(world, from);
         a + (standing_height(world, to) - a) * t
@@ -275,6 +302,29 @@ pub fn feet_position(world: &World, from: Pos, to: Pos, kind: MoveKind, t: f32) 
         world.feet_height(cell, x - cell.x as f32, z - cell.z as f32)
     };
     [x, y, z]
+}
+
+/// `feet_position` from one quarter of a spiral staircase to the next: round its post.
+fn round_the_post(world: &World, from: Pos, to: Pos, t: f32) -> Option<[f32; 3]> {
+    let (wind, other) = (world.wind(from)?, world.wind(to)?);
+    let turn = if wind.next(from) == (to, other) {
+        0.5 + t
+    } else {
+        0.5 - t
+    };
+    let (px, pz) = wind.post();
+    let post = [
+        from.x as f32 + 0.5 + 0.5 * px as f32,
+        from.z as f32 + 0.5 + 0.5 * pz as f32,
+    ];
+    let (sin, cos) = (turn * std::f32::consts::FRAC_PI_2).sin_cos();
+    let ((ax, az), (bx, bz)) = (wind.way.opposite().delta(), wind.enters().delta());
+    let out = std::f32::consts::FRAC_1_SQRT_2;
+    Some([
+        post[0] + out * (cos * ax as f32 + sin * bx as f32),
+        from.y as f32 + wind.rise(turn),
+        post[1] + out * (cos * az as f32 + sin * bz as f32),
+    ])
 }
 
 /// Feet position of someone standing in `cell`: its centre, on the slope if it is a ramp.

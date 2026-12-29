@@ -46,6 +46,8 @@ pub const CUT_HEIGHT: f32 = 0.999;
 
 /// `MeshData::ramps` of a flight of stairs' faces: whole on the shown level, as a ramp's.
 const FLIGHT: f32 = 0.75;
+/// `MeshData::ramps` of a spiral staircase's: whole as a flight, and always seen from its own cell, whichever way they face.
+const WIND: f32 = 0.6;
 /// `MeshData::ramps` of a ladder's faces.
 const LADDER_WHOLE: f32 = 2.0;
 /// The alpha of the chunks' grass, by which the cut shader knows it (`cut_style::MEADOW`).
@@ -157,7 +159,7 @@ fn cover(block: Block, n: [i32; 3]) -> Cover {
     match block.shape() {
         _ if block.kind() == BlockKind::Air => Cover::None,
         Shape::Cube | Shape::Smooth(_) => Cover::Full,
-        Shape::Ladder(_) => Cover::None,
+        Shape::Ladder(_) | Shape::Wind(_) => Cover::None,
         // Its treads and sides are drawn by `add_steps`.
         Shape::Step(_) if n[1] == -1 => Cover::Full,
         Shape::Step(_) => Cover::None,
@@ -187,7 +189,7 @@ fn occludes(world: &World, cell: Pos, corner: [i32; 3]) -> bool {
     match block.shape() {
         _ if block.kind() == BlockKind::Air => false,
         Shape::Cube | Shape::Smooth(_) => true,
-        Shape::Ladder(_) => false,
+        Shape::Ladder(_) | Shape::Wind(_) => false,
         Shape::Ramp(d) | Shape::Step(d) => along(d, cell, corner) == 1,
     }
 }
@@ -296,6 +298,13 @@ pub fn build_chunk_over(
                 if block.is_ladder() {
                     add_ladder(&mut mesh, world, p);
                 }
+                if let Some(wind) = block.winding() {
+                    let goes_on = wind.next(p);
+                    let last = world.wind(goes_on.0) != Some(goes_on.1);
+                    let over = goes_on.0;
+                    let landing = !world.is_full(over) && !world.is_full(over.down());
+                    add_wind(&mut mesh, p, wind, last, landing);
+                }
                 if let Some(side) = block.torch() {
                     add_torch(&mut mesh, p, side);
                 }
@@ -320,7 +329,7 @@ fn is_rough(world: &World, p: Pos, n: [i32; 3]) -> bool {
         && world.is_full(p)
         && !world.is_smooth(p)
         && world.in_bounds(front)
-        && world.is_air(front)
+        && (world.is_air(front) || world.wind(front).is_some())
         && (world.surface_level(front.x, front.z)).is_some_and(|top| top > front.y)
 }
 
@@ -1276,6 +1285,206 @@ fn add_steps(mesh: &mut MeshData, world: &World, p: Pos, kind: BlockKind, d: Dir
     mesh.ramps[first..].fill(FLIGHT);
 }
 
+/// A spiral's treads: how many a quarter of a turn, how far out of the post's middle they go, how thick they are at their
+/// edge, and how thick their rim is, which joins them in one ribbon.
+const TREADS: i32 = 4;
+const TREAD_OUT: f32 = 0.97;
+const TREAD_THICK: f32 = 0.17;
+const TREAD_RIM: f32 = 0.3;
+/// Its post: its radius, how high it stands over the last tread's landing, its cap.
+const POST: f32 = 0.13;
+const POST_OVER: f32 = 0.3;
+const POST_CAP: (f32, f32) = (0.19, 0.1);
+/// The landing after its last tread, level with the ground there, over the quarter of the well left open: how thick it is.
+const LANDING_THICK: f32 = 0.14;
+/// Its stone, dressed, so paler than the rock round it: the treads, the post.
+const TREAD_STONE: [f32; 3] = [0.71, 0.69, 0.66];
+const POST_STONE: [f32; 3] = [0.6, 0.57, 0.54];
+
+/// The quarter of a spiral staircase in `p`: its wedge-shaped treads, and for the lower one of a level the post on all of it;
+/// over the `last`, the post's end; with `landing`, a slab beyond it.
+fn add_wind(mesh: &mut MeshData, p: Pos, wind: terrier_sim::Wind, last: bool, landing: bool) {
+    let first = mesh.ramps.len();
+    let (px, pz) = wind.post();
+    let post = [
+        p.x as f32 + 0.5 + 0.5 * px as f32,
+        p.z as f32 + 0.5 + 0.5 * pz as f32,
+    ];
+    let (from, on) = (wind.way.opposite().delta(), wind.enters().delta());
+    // Out of the post, `turn` of the way through the quarter.
+    let out = |turn: f32| {
+        let (sin, cos) = (turn * std::f32::consts::FRAC_PI_2).sin_cos();
+        [
+            cos * from.0 as f32 + sin * on.0 as f32,
+            0.0,
+            cos * from.1 as f32 + sin * on.1 as f32,
+        ]
+    };
+    let at = |turn: f32, r: f32, y: f32| {
+        let o = out(turn);
+        [post[0] + r * o[0], y, post[1] + r * o[2]]
+    };
+    let shade = |c: [f32; 3], k: f32| [c[0] * k, c[1] * k, c[2] * k, 1.0];
+    let up = [0.0, 1.0, 0.0];
+    let n = TREADS as f32;
+    for i in 0..TREADS {
+        let (t0, t1) = (i as f32 / n, (i + 1) as f32 / n);
+        let middle = (t0 + t1) / 2.0;
+        let top = p.y as f32 + wind.rise(middle);
+        // No two alike.
+        let tone =
+            1.0 + 0.05 * ((i * 5 + p.x * 3 + p.z * 7 + p.y * 2).rem_euclid(4) as f32 - 1.5) / 1.5;
+        let nose = t0 + 0.05;
+        let far = TREAD_OUT;
+        push_polygon(
+            mesh,
+            &[at(t0, POST, top), at(t0, far, top), at(nose, far, top)],
+            up,
+            &[shade(TREAD_STONE, 1.32); 3],
+            p.y,
+        );
+        let (light, dark) = (shade(TREAD_STONE, tone), shade(TREAD_STONE, 0.72 * tone));
+        push_polygon(
+            mesh,
+            &[
+                at(t0, POST, top),
+                at(nose, far, top),
+                at(middle, far, top),
+                at(t1, far, top),
+                at(t1, POST, top),
+            ],
+            up,
+            &[light, light, light, dark, dark],
+            p.y,
+        );
+        // The way one goes round, there.
+        let round = |turn: f32| {
+            let o = out(turn + 1.0);
+            [o[0], 0.0, o[2]]
+        };
+        let edge = |t: f32| {
+            let low = top - TREAD_THICK;
+            [
+                at(t, POST, low),
+                at(t, far, low),
+                at(t, far, top),
+                at(t, POST, top),
+            ]
+        };
+        let front = shade(TREAD_STONE, 0.56);
+        push_polygon(mesh, &edge(t0), round(t0).map(|v| -v), &[front; 4], p.y);
+        push_polygon(mesh, &edge(t1), round(t1), &[front; 4], p.y);
+        for (a, b) in [(t0, middle), (middle, t1)] {
+            let low = top - TREAD_RIM;
+            let rim = [
+                at(a, far, low),
+                at(b, far, low),
+                at(b, far, top),
+                at(a, far, top),
+            ];
+            let (dark, light) = (shade(TREAD_STONE, 0.5), shade(TREAD_STONE, 0.78));
+            push_polygon(
+                mesh,
+                &rim,
+                out((a + b) / 2.0),
+                &[dark, dark, light, light],
+                p.y,
+            );
+            // Its inner side, seen across the well.
+            let inner = [
+                at(a, far - 0.02, low),
+                at(b, far - 0.02, low),
+                at(b, far - 0.02, top - TREAD_THICK),
+                at(a, far - 0.02, top - TREAD_THICK),
+            ];
+            push_polygon(
+                mesh,
+                &inner,
+                out((a + b) / 2.0).map(|v| -v),
+                &[dark; 4],
+                p.y,
+            );
+        }
+    }
+    if last && landing && wind.high {
+        let (ox, oz) = on;
+        let (wx, wz) = wind.way.delta();
+        let corner = |a: f32, b: f32, y: f32| {
+            [
+                post[0] + a * ox as f32 + b * wx as f32,
+                y,
+                post[1] + a * oz as f32 + b * wz as f32,
+            ]
+        };
+        let top = p.y as f32 + 1.0;
+        let low = top - LANDING_THICK;
+        let level = p.y + 1;
+        let pale = shade(TREAD_STONE, 0.93);
+        let slab = [
+            corner(0.0, 0.0, top),
+            corner(1.0, 0.0, top),
+            corner(1.0, 1.0, top),
+            corner(0.0, 1.0, top),
+        ];
+        push_polygon(mesh, &slab, up, &[pale; 4], level);
+        // Its two sides over the well.
+        let side = |(a, b): (f32, f32)| {
+            [
+                corner(0.0, 0.0, low),
+                corner(a, b, low),
+                corner(a, b, top),
+                corner(0.0, 0.0, top),
+            ]
+        };
+        let front = shade(TREAD_STONE, 0.62);
+        let back = |(x, z): (i32, i32)| [-x as f32, 0.0, -z as f32];
+        push_polygon(mesh, &side((1.0, 0.0)), back((wx, wz)), &[front; 4], level);
+        push_polygon(mesh, &side((0.0, 1.0)), back((ox, oz)), &[front; 4], level);
+    }
+    let mut round_bar = |r: f32, y0: f32, y1: f32, tone: f32, level: i32| {
+        const SIDES: i32 = 10;
+        let turn = |k: i32| 4.0 * k as f32 / SIDES as f32;
+        let mut top = Vec::new();
+        for k in 0..SIDES {
+            let (a, b) = (turn(k), turn(k + 1));
+            let side = [at(a, r, y0), at(b, r, y0), at(b, r, y1), at(a, r, y1)];
+            let color = [shade(POST_STONE, tone * SIDE_SHADE); 4];
+            push_polygon(mesh, &side, out((a + b) / 2.0), &color, level);
+            top.push(at(a, r, y1));
+        }
+        let color = vec![shade(POST_STONE, 1.25 * tone); top.len()];
+        push_polygon(mesh, &top, up, &color, level);
+    };
+    let y = p.y as f32;
+    if !wind.high {
+        round_bar(POST, y, y + 1.0, 1.0, p.y);
+    }
+    if last {
+        let floor = if wind.high { y + 1.0 } else { y + 0.5 };
+        let (wide, thick) = POST_CAP;
+        let level = p.y + 1;
+        round_bar(POST, floor, floor + POST_OVER, 1.0, level);
+        round_bar(
+            wide,
+            floor + POST_OVER,
+            floor + POST_OVER + thick,
+            1.2,
+            level,
+        );
+    }
+    mesh.ramps[first..].fill(WIND);
+}
+
+/// The spiral staircase of these `treads`, from the lowest, as the chunks will show it: a preview, or an order's ghost.
+pub fn spiral(treads: impl IntoIterator<Item = (Pos, terrier_sim::Wind)>, whole: bool) -> MeshData {
+    let mut mesh = MeshData::default();
+    let mut treads = treads.into_iter().peekable();
+    while let Some((p, wind)) = treads.next() {
+        add_wind(&mut mesh, p, wind, whole && treads.peek().is_none(), true);
+    }
+    mesh
+}
+
 /// The slope of a ramp at `p` rising towards `d`: from its low bottom edge to its high top edge.
 /// Its corners are shaded like the top of the block under them: the low ones like the floor
 /// the ramp stands on, the high ones like the top of the ramp's own cell.
@@ -1496,7 +1705,7 @@ pub fn build_caps(world: &World, level: i32, area: Area) -> MeshData {
         if block.kind() == BlockKind::Air {
             continue;
         }
-        if block.ramp_dir().is_some() || block.is_ladder() {
+        if block.ramp_dir().is_some() || open_at_cut(block) {
             continue;
         }
         let (x0, z0) = (x as f32, z as f32);
@@ -1946,7 +2155,7 @@ fn is_dug(world: &World, level: i32, x: i32, z: i32) -> bool {
     if !world.in_bounds(p) {
         return false;
     }
-    if world.is_ladder(p) {
+    if world.is_ladder(p) || world.wind(p).is_some() {
         return true;
     }
     if !world.is_air(p) {
@@ -1959,7 +2168,9 @@ fn is_dug(world: &World, level: i32, x: i32, z: i32) -> bool {
         .rev()
         .map(|y| Pos::new(x, y, z))
         .find(|&q| !world.is_air(q))
-        .is_some_and(|q| world.is_ladder(q) || world.get(q) != BlockKind::Grass)
+        .is_some_and(|q| {
+            world.is_ladder(q) || world.wind(q).is_some() || world.get(q) != BlockKind::Grass
+        })
 }
 
 /// The colour of the cube `p`'s cap.
@@ -2099,9 +2310,9 @@ fn push_chipped(
 /// In how many pieces a raw block's contour is broken, a side.
 const CHIPPED: u32 = 7;
 
-/// Open space at the cut, all of its cell: air, or a ladder's shaft (a ladder block, uncapped).
+/// Open space at the cut, all of its cell: air, a ladder's shaft (a ladder block, uncapped) or a spiral's.
 fn open_at_cut(block: Block) -> bool {
-    block.kind() == BlockKind::Air || block.is_ladder()
+    block.kind() == BlockKind::Air || block.is_ladder() || block.winding().is_some()
 }
 
 /// Where the side `d` of block `p`'s cell borders open space at the cut, as a span along that

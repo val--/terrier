@@ -275,7 +275,8 @@ impl Sim {
             let fits = self.items.fits(&self.world, c, ItemKind::Ration);
             // By a ramp too: it is often the only way up or down. And each with an aisle beside it.
             let in_the_way = in_aisle(at, c)
-                || moves(&self.world, c).any(|(q, _)| self.world.ramp(q).is_some())
+                || moves(&self.world, c)
+                    .any(|(q, _)| self.world.ramp(q).is_some() || self.world.wind(q).is_some())
                 || !moves(&self.world, c).any(|(q, _)| in_aisle(at, q));
             if known && fits && !in_the_way && !self.dwarves.iter().any(|d| d.pos == c) {
                 for _ in 0..left.min(STACK_MAX) {
@@ -800,7 +801,7 @@ impl Sim {
                 let by = match access {
                     Some(super::Access::Ladder) => ", with a ladder",
                     Some(super::Access::Stairs) => ", with stairs",
-                    Some(super::Access::Spiral) => ", with a spiral",
+                    Some(super::Access::Spiral | super::Access::OldSpiral) => ", with a spiral",
                     None => "",
                 };
                 format!("Something in the way of a room: it is planned again{by}")

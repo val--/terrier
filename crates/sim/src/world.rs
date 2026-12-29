@@ -88,6 +88,11 @@ impl Dir {
         }
     }
 
+    /// A quarter turn the other way.
+    pub const fn anticlockwise(self) -> Dir {
+        self.clockwise().opposite()
+    }
+
     /// A quarter turn clockwise seen from above (x east, z south): east, south, west, north.
     pub const fn clockwise(self) -> Dir {
         match self {
@@ -172,6 +177,67 @@ pub enum Shape {
     /// is its wall: the side of its cell the wooden ladder stands against, chosen once when the
     /// ladder is ordered (`ladder_wall_for`) and never changed by what is dug around it.
     Ladder(Dir),
+    /// A quarter of a turn of a spiral staircase, two a level round a post four cells share (`Wind`). Nothing holds it but the post.
+    Wind(Wind),
+}
+
+/// One cell of a spiral staircase, which winds clockwise as it goes up, half a turn a level: the lower or the upper half of a level's rise,
+/// on wedge-shaped treads round a post at the corner of the cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Wind {
+    /// The way one leaves it going up.
+    pub way: Dir,
+    /// The upper half: it ends on the level above.
+    pub high: bool,
+}
+
+impl Wind {
+    /// The way one comes into it going up.
+    pub const fn enters(self) -> Dir {
+        self.way.anticlockwise()
+    }
+
+    /// The cell and the quarter after the one in `p`, going up.
+    pub const fn next(self, p: Pos) -> (Pos, Wind) {
+        let next = Wind {
+            way: self.way.clockwise(),
+            high: !self.high,
+        };
+        (self.way.step(p, self.high as i32), next)
+    }
+
+    /// The post, from the middle of the cell, in halves of a block along x and z.
+    pub const fn post(self) -> (i32, i32) {
+        let ((ax, az), (bx, bz)) = (self.way.delta(), self.enters().delta());
+        (ax - bx, az - bz)
+    }
+
+    /// How high over its cell's floor its tread is, a share `turn` (0 to 1) of the way through it.
+    pub fn rise(self, turn: f32) -> f32 {
+        0.5 * (turn + f32::from(self.high as u8))
+    }
+
+    /// How far through it the point at cell-local `(fx, fz)` is, 0 to 1.
+    pub fn turn(self, fx: f32, fz: f32) -> f32 {
+        let (px, pz) = self.post();
+        let (x, z) = (fx - 0.5 - 0.5 * px as f32, fz - 0.5 - 0.5 * pz as f32);
+        let along = |(dx, dz): (i32, i32)| (x * dx as f32 + z * dz as f32).max(0.0);
+        let (on, from) = (
+            along(self.enters().delta()),
+            along(self.way.opposite().delta()),
+        );
+        on.atan2(from) / std::f32::consts::FRAC_PI_2
+    }
+
+    /// Whether one steps between it, in the cell `p`, and flat ground in the cell beside it on `side`, `up` levels over its own: where its
+    /// treads are nearly level with it.
+    pub fn opens(self, side: Dir, up: i32) -> bool {
+        if self.high {
+            side == self.enters() && up == 1
+        } else {
+            (side == self.way.opposite() || side == self.enters().opposite()) && up == 0
+        }
+    }
 }
 
 /// What of a cube a dwarf worked smooth (`Shape::Smooth`).
@@ -188,7 +254,7 @@ pub enum Finish {
 /// One cell of the grid: what it is made of and its shape. Air is always a "cube" of nothing.
 /// Saved as one number (`kind + 4 * shape`, shape 0 for a cube, 1 + `Dir` for a ramp, 5 + `Dir`
 /// for a ladder against that wall, 9 for a cube with smooth sides, 10 + `Dir` for
-/// one with a torch on that side, 14 for one with a smooth top, 15 and 16 + `Dir` for both, 20 + `Dir` for a stair's flight), so a save cannot hold an air ramp or an air ladder. Format 10
+/// one with a torch on that side, 14 for one with a smooth top, 15 and 16 + `Dir` for both, 20 + `Dir` for a stair's flight, 24 + `Dir` for the lower half of a spiral's level and 28 + `Dir` for the upper), so a save cannot hold an air ramp or an air ladder. Format 10
 /// saves wrote every ladder as shape 5 with no wall: read as `Dir::PlusX`, then given its wall on
 /// load (`save.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -225,6 +291,15 @@ impl Block {
         Self {
             shape: Shape::Step(dir),
             ..Self::ramp(kind, dir)
+        }
+    }
+
+    /// A quarter of a spiral staircase. Panics on an air one.
+    pub fn wind(kind: BlockKind, wind: Wind) -> Self {
+        assert!(kind.is_solid(), "stairs must be made of something");
+        Self {
+            kind,
+            shape: Shape::Wind(wind),
         }
     }
 
@@ -278,7 +353,15 @@ impl Block {
     pub const fn ramp_dir(self) -> Option<Dir> {
         match self.shape {
             Shape::Ramp(d) | Shape::Step(d) => Some(d),
-            Shape::Cube | Shape::Smooth(_) | Shape::Ladder(_) => None,
+            Shape::Cube | Shape::Smooth(_) | Shape::Ladder(_) | Shape::Wind(_) => None,
+        }
+    }
+
+    /// The quarter of a spiral staircase it is.
+    pub const fn winding(self) -> Option<Wind> {
+        match self.shape {
+            Shape::Wind(wind) => Some(wind),
+            _ => None,
         }
     }
 
@@ -296,7 +379,9 @@ impl Block {
     pub const fn ladder_wall(self) -> Option<Dir> {
         match self.shape {
             Shape::Ladder(wall) => Some(wall),
-            Shape::Cube | Shape::Smooth(_) | Shape::Ramp(_) | Shape::Step(_) => None,
+            Shape::Cube | Shape::Smooth(_) | Shape::Ramp(_) | Shape::Step(_) | Shape::Wind(_) => {
+                None
+            }
         }
     }
 
@@ -326,6 +411,7 @@ impl Block {
             | Shape::Cube
             | Shape::Ramp(_)
             | Shape::Step(_)
+            | Shape::Wind(_)
             | Shape::Ladder(_) => None,
         }
     }
@@ -341,6 +427,7 @@ impl From<Block> for u8 {
             Shape::Smooth(Finish::Floor) => 14,
             Shape::Smooth(Finish::Both(torch)) => 15 + torch.map_or(0, |side| 1 + side as u8),
             Shape::Step(d) => 20 + d as u8,
+            Shape::Wind(w) => 24 + w.way as u8 + 4 * w.high as u8,
         };
         b.kind as u8 + 4 * shape
     }
@@ -377,6 +464,13 @@ impl TryFrom<u8> for Block {
                 })
             }
             s @ 20..=23 if kind.is_solid() => Ok(Block::step(kind, Dir::ALL[s as usize - 20])),
+            s @ 24..=31 if kind.is_solid() => Ok(Block::wind(
+                kind,
+                Wind {
+                    way: Dir::ALL[s as usize % 4],
+                    high: s >= 28,
+                },
+            )),
             _ => Err(format!("invalid block code {v}")),
         }
     }
@@ -567,6 +661,11 @@ impl World {
         self.block(p).is_step()
     }
 
+    /// The quarter of a spiral staircase at `p`, if there is one.
+    pub fn wind(&self, p: Pos) -> Option<Wind> {
+        self.block(p).winding()
+    }
+
     /// A ladder block at `p`.
     pub fn is_ladder(&self, p: Pos) -> bool {
         self.block(p).is_ladder()
@@ -611,7 +710,7 @@ impl World {
             }
             Shape::Ladder(wall) => self.set_ladder(p, block.kind(), wall),
             Shape::Cube => self.set(p, block.kind()),
-            Shape::Smooth(_) => {
+            Shape::Smooth(_) | Shape::Wind(_) => {
                 self.set(p, block.kind());
                 let i = self.index(p);
                 self.blocks[i] = block;
@@ -708,6 +807,9 @@ impl World {
     /// Height of the walking surface at cell-local `(fx, fz)` of `cell` (each in [0, 1]): the
     /// slope on a ramp, the rounded foot of a rise (`bank`), else the cell's floor.
     pub fn feet_height(&self, cell: Pos, fx: f32, fz: f32) -> f32 {
+        if let Some(wind) = self.wind(cell) {
+            return cell.y as f32 + wind.rise(wind.turn(fx, fz));
+        }
         if let Some(corners) = self.bank(cell) {
             return cell.y as f32 + bank_height(corners, fx, fz);
         }
@@ -817,6 +919,7 @@ impl World {
         let inside = self.in_bounds(p);
         let ground = self.is_floor(p)
             || (inside && self.ramp(p).is_some() && self.is_air(p.up()))
+            || (inside && self.wind(p).is_some() && self.is_air(p.up()))
             || (inside && self.is_ladder(p))
             || (inside && self.is_air(p) && self.is_ladder(p.down()));
         ground && self.object_at(p).is_none()
@@ -960,6 +1063,24 @@ impl World {
                     return Some(RayHit { block: p, normal });
                 }
                 if under(t_out) <= 1e-4 {
+                    return Some(RayHit {
+                        block: p,
+                        normal: Pos::new(0, 1, 0),
+                    });
+                }
+            }
+            if let Some(wind) = block.winding() {
+                // On a tread, or into the side of one: looked for step by step, they are thin and turn.
+                const LOOKS: i32 = 12;
+                let t_out = t_max[a].min(t_exit - t_enter);
+                let on = (0..=LOOKS).any(|k| {
+                    let t = t_in + (t_out - t_in) * k as f32 / LOOKS as f32;
+                    let q: [f32; 3] =
+                        std::array::from_fn(|i| start[i] + dir[i] * t - cell[i] as f32);
+                    let top = wind.rise(wind.turn(q[0], q[2]));
+                    (top - 0.3..=top + 0.02).contains(&q[1])
+                });
+                if on {
                     return Some(RayHit {
                         block: p,
                         normal: Pos::new(0, 1, 0),

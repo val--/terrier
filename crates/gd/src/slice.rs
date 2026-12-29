@@ -410,7 +410,9 @@ pub fn off_level_text(offset: i32, kind: OrderKind) -> String {
         OrderKind::RampUp(_) => "ramp up",
         OrderKind::RampDown(_) => "ramp down",
         OrderKind::Ladder(_) => "ladder",
-        OrderKind::Step(_) | OrderKind::Build(_) => "stairs",
+        OrderKind::Step(_) | OrderKind::Build(_) | OrderKind::Wind(_) | OrderKind::BuildWind(_) => {
+            "stairs"
+        }
         OrderKind::Fill => "stone to lay",
         OrderKind::TakeLadder => "ladder to take down",
         OrderKind::Fell => "felling",
@@ -463,7 +465,7 @@ pub fn open_above(world: &World, known: &Known, level: i32, x: i32, z: i32) -> b
     if world.ramp(above).is_some() {
         (full(1, 0) && full(-1, 0)) || (full(0, 1) && full(0, -1))
     } else {
-        world.is_air(above)
+        (world.is_air(above) || world.wind(above).is_some())
             && world
                 .surface_level(x, z)
                 .is_some_and(|top| top > above.y + 1)
@@ -574,7 +576,7 @@ pub fn cut_hides(world: &World, level: i32, cell: Pos) -> bool {
     cell.y > level
         || (cell.y + 1..level).any(|y| {
             let over = Pos::new(cell.x, y, cell.z);
-            world.get(over).is_solid() && !world.is_ladder(over)
+            world.get(over).is_solid() && !world.is_ladder(over) && world.wind(over).is_none()
         })
 }
 
@@ -877,7 +879,7 @@ pub fn ground(world: &World, known: &Known, level: i32, x: i32, z: i32) -> Optio
     known.contains(b).then(|| Ground {
         kind: world.get(b),
         depth: level - b.y,
-        ramp: world.ramp(b).is_some(),
+        ramp: world.ramp(b).is_some() || world.wind(b).is_some(),
         ladder: world.is_ladder(b).then(|| world.is_ladder(b.down())),
         smooth: if b.y == level {
             (world.is_smooth(b)).then(|| world.block(b).torch().is_some())
@@ -892,7 +894,7 @@ pub fn ground(world: &World, known: &Known, level: i32, x: i32, z: i32) -> Optio
 /// the ground seen through an open cell. `None` above the level or under a wall or overhang.
 /// Standing on a ramp or in a ladder block, it stands in that block's own cell.
 pub fn visible_depth(world: &World, level: i32, p: Pos) -> Option<i32> {
-    let ground = if world.ramp(p).is_some() || world.is_ladder(p) {
+    let ground = if world.ramp(p).is_some() || world.is_ladder(p) || world.wind(p).is_some() {
         p
     } else {
         p.down()

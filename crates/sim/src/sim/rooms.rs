@@ -40,8 +40,10 @@ pub enum Access {
     Ladder,
     /// One flight a level, straight towards one of its walls, on rock left under them, up to a door in it.
     Stairs,
-    /// Winding round a pillar, through its ceiling to the floor over it; in a "room" of 3 by 3, a stairwell alone (`spiral.rs`).
+    /// Winding round a post, through its ceiling to the floor over it; in a "room" of 2 by 2, a stairwell alone (`spiral.rs`).
     Spiral,
+    /// Flights round a pillar of rock, as spirals were dug before. Never asked for.
+    OldSpiral,
 }
 
 /// The access asked for.
@@ -49,8 +51,8 @@ pub enum Access {
 pub struct RoomWish {
     /// `None`: a ladder where the room needs one.
     pub access: Option<Access>,
-    /// The cell round the box, on its floor's level, nearest which the ladder or the door is to be, or the cell in it for a
-    /// spiral's pillar;
+    /// The cell round the box, on its floor's level, nearest which the ladder or the door is to be, or, for a spiral, the cell in it with the
+    /// least x and z of its four;
     /// `None`: where it does best.
     pub at: Option<Pos>,
     /// How many levels over the room's top one its ladder goes on, or its spiral comes out; 0: no higher than it must, a spiral at the
@@ -99,11 +101,12 @@ const REPLANS: u8 = 12;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoomAccess {
     pub kind: Access,
-    /// The cell of its wall on the floor's level: the ladder's foot, or under the door; a spiral's pillar.
+    /// The cell of its wall on the floor's level: the ladder's foot, or under the door; of a spiral's four, the one with the least x and z.
     pub foot: Pos,
-    /// Foot to top: the ladder's levels, or the flights and then the door, or the last landing; dug already or not.
+    /// Foot to top: the ladder's levels, or the flights and then the door, or a spiral's treads, two a level, and its last landing; dug already
+    /// or not.
     pub blocks: Vec<Pos>,
-    /// The way each flight rises.
+    /// The way each flight rises, or each tread of a spiral goes on.
     pub rises: Vec<Dir>,
     /// A spiral's landings, one a level: where a way may open on it.
     pub landings: Vec<Pos>,
@@ -138,7 +141,7 @@ pub enum RoomError {
     NoLadderWall,
     /// It is too short for the stairs each way, or open already where they would be.
     NoStairs,
-    /// No 3 by 3 of rock for a spiral, from its floor to the level over its ceiling.
+    /// No 2 by 2 for a spiral, open or rock in the room and rock over it.
     NoSpiral,
     /// Dwarves get to it only high in its walls, and no door of its stairs can be there: dug, it would cut them off.
     StairsCutOff,
@@ -165,7 +168,7 @@ impl fmt::Display for RoomError {
                 "no place for stairs: rock as long as it is high, and a wall for their door",
             ),
             RoomError::NoSpiral => f.write_str(
-                "no place for a spiral: 3 by 3 of rock from its floor up through its ceiling, and a way to its foot",
+                "no place for a spiral: 2 by 2 blocks from its floor up, rock over its ceiling, and a way to its foot",
             ),
             RoomError::StairsCutOff => {
                 f.write_str("its way in is too high for stairs: a ladder there, or a way in lower")
@@ -331,6 +334,7 @@ impl Sim {
                 || (!bears(world, *p, high.y)
                     && !through(*p)
                     && !world.is_step(*p)
+                    && world.wind(*p).is_none()
                     && !(world.is_ladder(*p) && taken(*p)))
         };
         for p in (low.y..=high.y).flat_map(level).filter(of_the_room) {
@@ -364,6 +368,11 @@ impl Sim {
             _ => (None, Vec::new(), BTreeSet::new()),
         };
         digs.retain(|p| !kept.contains(p));
+        // Its old spiral is taken away, when the new access does as well.
+        let spiral = there.as_ref().filter(|a| a.kind == Access::Spiral && !same);
+        if let Some(old) = spiral.filter(|a| !a.blocks.iter().any(|p| ordered.contains(p))) {
+            ladders.extend((self.unwind(low, high, old, &carved, reaches).into_iter()).flatten());
+        }
         // Its old ladder is walled up, when nobody goes elsewhere by it.
         if let Some(old) = there.filter(|a| a.kind == Access::Ladder && !same) {
             let own = (self.ladder_at(old.foot)).is_some_and(|c| c.len() == old.blocks.len());
@@ -407,7 +416,8 @@ impl Sim {
             let Some(access) = access.as_ref().filter(|_| tall && p.y > low.y) else {
                 return 0;
             };
-            let way = access.blocks[(p.y - low.y) as usize];
+            let on = |q: &&Pos| q.y == p.y;
+            let way = (access.blocks.iter().find(on)).unwrap_or(&access.foot);
             let back = if p.y > low.y + 1 && !world.is_full(p.down()) {
                 (across - (p.x - way.x).abs() - (p.z - way.z).abs()).max(0)
             } else {

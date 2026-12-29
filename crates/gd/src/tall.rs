@@ -4,6 +4,8 @@
 
 use terrier_sim::{Known, Pos, World, is_pillar};
 
+use crate::walls::Cut;
+
 /// The most levels shown of a room, the shown one included; a higher cavern is cut there.
 pub const MOST: i32 = 8;
 /// A hollow of fewer cells is no room: the way out of a stair, a ladder's head.
@@ -26,7 +28,7 @@ pub struct Tall {
 /// Per column (row by row, x first), how many levels are shown from `level` up: 0 where the level cut is as
 /// everywhere. A tall room's cells are open, known to the colony and roofed, two levels high or more, and
 /// most of their region stands on the level's floor (seen from its middle, a room is cut as ever). Its
-/// ladders, in the wall, go as high as it, and so do the flights of its stairs and their door, and the 3 by 3 columns
+/// ladders, in the wall, go as high as it, and so do the flights of its stairs and their door, and the columns
 /// of a spiral in it.
 pub fn heights(world: &World, known: &Known, level: i32) -> Tall {
     let size = world.size();
@@ -52,6 +54,15 @@ pub fn heights(world: &World, known: &Known, level: i32) -> Tall {
                     around.iter().for_each(|&(x, z)| well[at(x, z)] = true);
                     continue;
                 }
+                around.iter().for_each(|&(x, z)| spiral[at(x, z)] = true);
+                spirals.push(around);
+            }
+            // The 2 by 2 cells round a post, by the lower tread of this level.
+            if let Some(wind) = world.wind(p).filter(|w| !w.high && known.contains(p)) {
+                let (dx, dz) = wind.post();
+                let around: Vec<_> = [(0, 0), (dx, 0), (0, dz), (dx, dz)]
+                    .map(|(dx, dz)| (x + dx, z + dz))
+                    .into();
                 around.iter().for_each(|&(x, z)| spiral[at(x, z)] = true);
                 spirals.push(around);
             }
@@ -174,6 +185,119 @@ pub fn heights(world: &World, known: &Known, level: i32) -> Tall {
     }
 }
 
+/// The narrow ways of `level`, per column: 255 for a cell of a tunnel one block wide, open, known to the colony and under a roof; 128 for the rock near
+/// enough to hide its floor from the camera (`view3d.rs`, `before_way`); 0 elsewhere.
+pub fn narrow(world: &World, known: &Known, level: i32, tall: &Tall) -> Vec<u8> {
+    /// How many cells away rock one level high hides the ground, the camera 35 degrees down.
+    const HIDES: i32 = 2;
+    let size = world.size();
+    let open = |x: i32, z: i32| {
+        let p = Pos::new(x, level, z);
+        world.in_bounds(p) && known.contains(p) && !world.is_full(p)
+    };
+    let of_a_way = |x: i32, z: i32| {
+        let wide = [(0, 0), (-1, 0), (0, -1), (-1, -1)].iter().any(|(a, b)| {
+            [(0, 0), (1, 0), (0, 1), (1, 1)]
+                .iter()
+                .all(|(c, d)| open(x + a + c, z + b + d))
+        });
+        let p = Pos::new(x, level, z);
+        open(x, z)
+            && !wide
+            && !world.is_ladder(p)
+            && world.surface_level(x, z).is_some_and(|top| top > level + 1)
+            && (tall.heights.get((z * size.x + x) as usize)).is_none_or(|&high| high < 2)
+    };
+    let mut ways = vec![0; (size.x * size.z) as usize];
+    for z in 0..size.z {
+        for x in 0..size.x {
+            if !of_a_way(x, z) {
+                continue;
+            }
+            for dz in -HIDES..=HIDES {
+                for dx in -HIDES..=HIDES {
+                    let (x, z) = (x + dx, z + dz);
+                    if x < 0 || z < 0 || x >= size.x || z >= size.z || open(x, z) {
+                        continue;
+                    }
+                    ways[(z * size.x + x) as usize] = 128;
+                }
+            }
+            ways[(z * size.x + x) as usize] = 255;
+        }
+    }
+    ways
+}
+
+impl Tall {
+    /// How many levels the wall `at`, a column of the shown level `level`, shows over the room before it, on a side `toward` the camera, and
+    /// that side; 0 for none.
+    pub fn wall_height(
+        &self,
+        world: &World,
+        level: i32,
+        at: (i32, i32),
+        toward: [f32; 3],
+    ) -> (i32, (i32, i32)) {
+        let size = world.size();
+        if self.heights.is_empty() || !world.in_bounds(Pos::new(at.0, level, at.1)) {
+            return (0, (0, 0));
+        }
+        let sides = [
+            (toward[0].signum() as i32, 0),
+            (0, toward[2].signum() as i32),
+        ];
+        let on = |(x, z): (i32, i32)| x >= 0 && z >= 0 && x < size.x && z < size.z;
+        (sides.into_iter())
+            .filter(|&(dx, dz)| on((at.0 + dx, at.1 + dz)))
+            .map(|(dx, dz)| {
+                let i = (at.1 + dz) * size.x + at.0 + dx;
+                (i32::from(self.heights[i as usize]), (dx, dz))
+            })
+            .max_by_key(|&(high, _)| high)
+            .unwrap_or((0, (0, 0)))
+    }
+
+    /// The block of a tall room's wall a ray of the 3D view meets, the shown level drawn as `cut`: where it goes out of the room into rock.
+    pub fn pointed_wall(
+        &self,
+        world: &World,
+        cut: Cut,
+        origin: [f32; 3],
+        dir: [f32; 3],
+    ) -> Option<Pos> {
+        /// Finer than how far a raw wall stands out.
+        const STEP: f32 = 0.04;
+        let (size, level) = (world.size(), cut.level);
+        if dir[1] >= -1e-6 || self.heights.is_empty() {
+            return None;
+        }
+        let mut t = ((level + MOST) as f32 - origin[1]) / dir[1];
+        let mut inside = false;
+        loop {
+            let mut q: [f32; 3] = std::array::from_fn(|a| origin[a] + dir[a] * t);
+            q[1] = cut.real(q[1]);
+            if q[1] < level as f32 {
+                return None;
+            }
+            let (x, z) = (q[0].floor() as i32, q[2].floor() as i32);
+            let on = x >= 0 && z >= 0 && x < size.x && z < size.z;
+            let high = if on {
+                self.heights[(z * size.x + x) as usize]
+            } else {
+                0
+            };
+            let here = q[1] < (level + i32::from(high)) as f32;
+            if inside && !here {
+                let p = Pos::new(x, q[1].floor() as i32, z);
+                return (on && world.is_full(p)).then_some(p);
+            }
+            inside = here;
+            t += STEP;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +344,46 @@ mod tests {
                 "{level}"
             );
         }
+    }
+
+    #[test]
+    fn a_tunnel_one_wide_is_a_narrow_way_and_a_room_is_not() {
+        let w = world();
+        let known = Known::all(w.size());
+        let ways = narrow(&w, &known, 2, &heights(&w, &known, 2));
+        let of = |x: i32, z: i32| ways[(z * 12 + x) as usize];
+        assert_eq!([of(1, 3), of(1, 2), of(0, 4)], [255, 128, 128]);
+        assert_eq!([of(2, 3), of(3, 3), of(8, 6)], [0, 0, 0]);
+        // What nobody knows of is not told.
+        let unknown = Known::new(w.size());
+        let ways = narrow(&w, &unknown, 2, &Tall::default());
+        assert!(ways.iter().all(|&way| way == 0));
+    }
+
+    #[test]
+    fn the_wall_of_a_tall_room_is_pointed_at_on_all_its_height() {
+        let w = world();
+        let tall = heights(&w, &Known::all(w.size()), 2);
+        // Down towards -x and -z, as the camera looks: the walls seen are those at x = 1 and z = 1.
+        let dir = [-1.0, -1.0, -0.4];
+        let at = |to: [f32; 3]| {
+            let from: [f32; 3] = std::array::from_fn(|a| to[a] - 20.0 * dir[a]);
+            let cut = Cut {
+                level: 2,
+                low: false,
+            };
+            tall.pointed_wall(&w, cut, from, dir)
+        };
+        for y in [2.3, 3.5, 4.5, 5.6] {
+            assert_eq!(at([2.0, y, 2.5]), Some(Pos::new(1, y as i32, 2)), "{y}");
+        }
+        assert_eq!(at([3.5, 2.0, 3.5]), None); // its floor
+        assert_eq!(at([8.0, 4.0, 8.0]), None); // the rock
+        let seen = |x: i32, z: i32| tall.wall_height(&w, 2, (x, z), [1.0, 1.0, 1.0]).0;
+        assert_eq!(
+            [seen(1, 4), seen(3, 1), seen(5, 1), seen(7, 7)],
+            [4, 4, 0, 0]
+        );
     }
 
     #[test]

@@ -15,7 +15,7 @@ signal pulled(low: Vector3i, high: Vector3i)
 signal moved(low: Vector3i)
 ## Its access chosen: "" (a ladder where it needs one), "stairs" or "spiral".
 signal access_chosen(kind: String)
-## Its access put at the wall over this cell, on the floor's level, or its spiral's pillar on it.
+## Its access put at the wall over this cell, on the floor's level, or its spiral's four cells from it on.
 signal access_put(at: Vector3i)
 ## The way in dug with it, started at the wall over this cell.
 signal entry_put(at: Vector3i)
@@ -193,6 +193,10 @@ func _along(cell: Vector3i) -> int:
 	return cell.x * _right.x + cell.z * _right.z
 
 
+func _along_back(way: Vector3i) -> int:
+	return way.x * _ahead.x + way.z * _ahead.z
+
+
 ## The room's first cell along the section, and how many it has.
 func _span() -> Vector2i:
 	var ends := [_along(_room.low), _along(_room.high)]
@@ -280,7 +284,7 @@ func _bare(bottom: int, top: int) -> Dictionary:
 		for i in cells.size():
 			var what := cells[i] & 15
 			var at := start + _right.abs() * (i % along)
-			if (what == 1 or what >= 6) and not (_room.access == "spiral" and maxi(absi(at.x - _room.foot.x), absi(at.z - _room.foot.z)) <= 1):
+			if (what == 1 or what >= 6) and not (_room.access == "spiral" and at.x - _room.foot.x in [0, 1] and at.z - _room.foot.z in [0, 1]):
 				for level in range(from + i / along - 1, from + i / along + 2):
 					keep[level] = true
 	var bare := {}
@@ -553,11 +557,18 @@ func _top_of(index: int) -> Rect2:
 	return _spot(_room.way[-1] if index < 0 else _room.more[index].way[-1])
 
 
+## The spiral's post: along the section, in cells, and how deep.
+func _post() -> Vector2:
+	var other: Vector3i = _room.foot + Vector3i(1, 0, 1)
+	return Vector2((_along(_room.foot) + _along(other) + 1) / 2.0, (_depth(_room.foot) + _depth(other)) / 2.0)
+
+
 ## The spiral's shaft, in pixels, from the floor to its last landing.
 func _shaft() -> Rect2:
-	var depth := _depth(_room.foot)
-	var middle := _along(_room.foot) + 0.5
-	var wide := (_x(middle + 1.5, depth) - _x(middle - 1.5, depth)) * (1.0 - 0.1 * depth)
+	var post := _post()
+	var depth := post.y
+	var middle := post.x
+	var wide := (_x(middle + 1.0, depth) - _x(middle - 1.0, depth)) * (1.0 - 0.1 * depth)
 	var top := _y(_room.landings.back().y + 1, depth)
 	return Rect2(_x(middle, depth) - wide / 2.0, top, wide, _y(_room.foot.y, depth) - top)
 
@@ -907,31 +918,42 @@ func _draw_flight(at: Rect2, to_right: bool, rock: Color, color := LADDER) -> vo
 		_face.draw_rect(Rect2(from, Vector2(at.size.x / 4.0, 2.0)), color)
 
 
-## The spiral as a sign of it, no plan: its shaft, open through the ceiling, its pillar, and the flights winding round it, one a level,
-## before it bright, behind it dim; an arrow where it comes out.
+## The spiral as it is seen from there: its shaft, open through the ceiling, its treads round their post, those behind it dim, those
+## before it bright; an arrow where it comes out.
 func _draw_spiral() -> void:
 	var last: Vector3i = _room.landings.back()
-	var depth := _depth(_room.foot)
-	var tall: int = last.y - _room.foot.y
+	var post := _post()
 	var shaft := _shaft()
-	var top := shaft.position
 	_face.draw_rect(shaft, CAVE)
-	var thick := maxf(2.0, _cell * 0.2)
+	var half := shaft.size.x / 2.0 * 0.92
 	for before in [false, true]:
-		for level in tall:
-			if (level % 2 == 0) != before or _hidden.has(_room.foot.y + level):
+		for i: int in _room.rises.size():
+			var block: Vector3i = _room.way[i]
+			if _hidden.has(block.y):
 				continue
-			var from := Vector2(top.x if before else shaft.end.x, _y(_room.foot.y + level, depth))
-			var to := Vector2(shaft.end.x if before else top.x, _y(_room.foot.y + level + 1, depth))
-			_face.draw_line(from, to, LADDER if before else LADDER.darkened(0.55), thick, true)
+			# Clockwise seen from above: from the way it comes in, back along the way it goes on.
+			var way: Vector3i = _room.rises[i]
+			var enters := Vector3i(way.z, 0, -way.x)
+			for step in 4:
+				var turn := (step + 0.5) / 4.0 * PI / 2.0
+				var across := -_along(way) * cos(turn) + _along(enters) * sin(turn)
+				var back := -_along_back(way) * cos(turn) + _along_back(enters) * sin(turn)
+				if (back < 0.0) != before:
+					continue
+				var level := block.y + (0.5 if i % 2 == 1 else 0.0) + (step + 0.5) / 8.0
+				var end := Vector2(shaft.get_center().x + half * across, _y(level, post.y) - back * _cell * 0.22)
+				var middle := Vector2(shaft.get_center().x, _y(level, post.y))
+				var color := LADDER if before else LADDER.darkened(0.35)
+				_face.draw_line(middle, end, color, maxf(1.5, _cell * 0.12), true)
 		if not before:
-			_face.draw_rect(Rect2(shaft.get_center().x - _cell * 0.25, top.y + _cell, _cell * 0.5, shaft.size.y - _cell), GROUND[2].lightened(0.15))
+			var wide := maxf(2.0, _cell * 0.16)
+			_face.draw_rect(Rect2(shaft.get_center().x - wide / 2.0, shaft.position.y + _cell * 0.3, wide, shaft.size.y - _cell * 0.3), GROUND[2].lightened(0.35))
 	var held := _over == "access" or _held == "access"
 	_face.draw_rect(shaft, Color.WHITE if held else LADDER, false, 2.0)
 	# Where it comes out.
-	var tip := Vector2(shaft.get_center().x, top.y - 4.0)
+	var tip := Vector2(shaft.get_center().x, shaft.position.y - 4.0)
 	_face.draw_colored_polygon(PackedVector2Array([tip + Vector2(0.0, -7.0), tip + Vector2(6.0, 0.0), tip + Vector2(-6.0, 0.0)]), NOTE)
-	_note(Vector2(shaft.end.x + 5.0, top.y + 10.0), "up to level %d" % last.y, NOTE)
+	_note(Vector2(shaft.end.x + 5.0, shaft.position.y + 10.0), "up to level %d" % last.y, NOTE)
 
 
 ## A way out where it stands: a ladder upright in its wall, stairs from their side or, away from the front or to it, step over step; darker at the back,

@@ -24,9 +24,9 @@ pub use sim::{
     SMOOTH_HITS, STACK_MAX, START_DWARVES, START_FOOD_DAYS, Sim, Stack, StockpileError,
     TICKS_PER_SECOND, TORCH_STEPS, Task, TickReport, WELL_HEIGHTS, WayIn, WayKind, Why, in_sight,
     is_floor, is_landing, is_pillar, is_wall, is_well, ladder_steps, ladder_stop_reason,
-    ladder_wall_for,
+    ladder_wall_for, spiral_at, wall_column,
 };
 pub use world::{
     Block, BlockKind, CHUNK_SIZE, CROWN_LEVELS, ChunkPos, Dir, ObjectKind, Pos, RayHit, Shape,
-    TREE_HEIGHTS, World, WorldObject, tree_height, tree_variant,
+    TREE_HEIGHTS, Wind, World, WorldObject, tree_height, tree_variant,
 };

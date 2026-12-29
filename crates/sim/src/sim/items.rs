@@ -281,7 +281,11 @@ fn nearest<I: Iterator<Item = Pos>>(
 /// falling down a ladder stop on its blocks too, and are laid on the nearest floor from
 /// there (`Items::landing`): no item rests on a ladder.
 pub fn holds_items(world: &World, p: Pos) -> bool {
-    world.in_bounds(p) && (world.ramp(p).is_some() || world.is_floor(p) || world.is_ladder(p))
+    world.in_bounds(p)
+        && (world.ramp(p).is_some()
+            || world.is_floor(p)
+            || world.is_ladder(p)
+            || world.wind(p).is_some())
 }
 
 /// Where items in `p` come to rest: `p` if it holds them, else the first cell below it that

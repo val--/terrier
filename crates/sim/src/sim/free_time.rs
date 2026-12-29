@@ -376,7 +376,7 @@ impl Sim {
     /// A cell with no ramp in it, nor a ladder or its open top.
     pub(super) fn flat(&self, p: Pos) -> bool {
         let w = &self.world;
-        w.ramp(p).is_none() && !w.is_ladder(p) && !w.is_ladder(p.down())
+        w.ramp(p).is_none() && w.wind(p).is_none() && !w.is_ladder(p) && !w.is_ladder(p.down())
     }
 
     /// Dwarves `i` and `j`, side by side (`can_chat`), chat, `j` leaving what he did; counted,

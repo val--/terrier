@@ -75,7 +75,7 @@ gives it over a rectangle.
 The 3D view takes them while its level cut is on; over the whole world (where the game opens; 0 or L
 goes back to it) a click gives no order and says so, and the tools are greyed until one is picked,
 which cuts at the level. A dig marker over a ramp is a wedge.
-0 shows the whole world, to look only, from the full-screen map too. The other digit keys pick the tool, a key being the tool's place on the tool bar, bottom left
+0 shows the whole world, to look only, from the full-screen map too; again, the colony as a model (see "Levels and the order tools"). The other digit keys pick the tool, a key being the tool's place on the tool bar, bottom left
 (see "Tool bar"): 1 dig (the default), 2 dig down, 3 ramp down, 4 ramp up (see "Levels and the
 order tools"), 5 ladder: click a cell, PgDn / PgUp to its depth, click (below), 6 fell trees, 7
 stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 smooth walls and floors: drag over a room
@@ -338,10 +338,12 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   clear of the ways in. Refused when dwarves only get to the room from high up and not at their door (dug, they would be cut off). A flight is a block
   of its own (`Shape::Step`, order `OrderKind::Step`): a ramp a dwarf may also step on and off by the side, and carve from any side. In 3D it has four real steps
   (`mesher.rs` `add_steps`).
-- A spiral (`Access::Spiral`, `crates/sim/src/sim/spiral.rs`): 3 by 3 cells round a pillar, a quarter turn a level, a flight in the middle of each side
-  and a landing on each corner, on the block of rock left under each. In a room it goes through the ceiling, to the floor there is over it (or else the first
-  level over the ceiling: nothing leads out of there yet); it starts in the middle, and a drag puts it elsewhere. A floor of 3 by 3 is a stairwell alone, 2 to 40
-  levels (`WELL_HEIGHTS`) from the level shown up: its ends, then as many of its landings as can be, open on what is dug or outdoors beside them. The section draws a sign of it, a zigzag up to where it
+- A spiral (`Access::Spiral`, `crates/sim/src/sim/spiral.rs`): one piece, 2 by 2 cells round a central post, half a turn a level, clockwise going up. Each cell is
+  a quarter of a turn, of fan-shaped steps (`Shape::Wind`, orders `OrderKind::Wind` and `OrderKind::BuildWind`; `mesher.rs` `spiral`), and leads to the next one only; a level's floor is
+  stepped on at the foot of each turn. At its top a stone landing, level with the ground, covers the quarter of the well past the last
+  step (drawn only, `mesher::add_wind`). It is laid out, moved and dug away whole: a dig on any of its cells takes all of it, from the top. In a room it goes through the ceiling, to the floor there is over it (or else the first
+  level over the ceiling: nothing leads out of there yet); it starts in the middle, and a drag puts it elsewhere. A floor of 2 by 2 is a stairwell alone, 2 to 40
+  levels (`WELL_HEIGHTS`) from the level shown up: its ends, then as many of its levels as can be, open on what is dug or outdoors beside them. The section draws it up to where it
   comes out. In 3D it shows whole in its room (`tall.rs`, `mesher::build_lids`); alone it is cut as the rock is.
 - What is left of a ceiling where nobody gets any more is brought down from the floor (`OrderKind::BringDown`), and so is the whole of it when a dug room is
   raised by one level: nobody could stand over it.
@@ -353,7 +355,8 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   Who takes the order fetches the nearest free stone, loose or stacked, carries it there and lays it; taken off the job he puts it down. With no
   stone the order waits. The order they are laid in is tried on a copy of the world first, so that nobody is shut in (`Sim::laying_order`).
 - The new access is there before the old one goes: its old ladder is walled up, or taken down when the room now goes round it (`OrderKind::TakeLadder`); its old
-  stairs are dug away from their top, their door walled up when it led nowhere else. An old spiral stays.
+  stairs are dug away from their top, their door walled up when it led nowhere else. A spiral that is moved is dug away and the ceiling closed where it was. One of the old kind
+  (3 by 3, quarter turns) stays, and is walked as before.
 - Not yet: ladders that tire.
 - A cavern nobody knew of that opens in a room or its stairs: the room is planned again on what is known now (`Sim::replan_rooms`, `Event::RoomReplanned`),
   stones making good what is missing, with the access asked for or else a ladder; the journal says so.
@@ -594,12 +597,21 @@ ramps, boulders, dig markers, the dwarf when he is higher; trees greyed, below),
 (those at height `l`) are capped with a dark top (below), and the floor (height `l - 1`) and
 anything lower shows (darkened by depth).
 The view goes to the level's height on every change. PgUp / PgDn (T / G) step it, and the column of the ground under the pointer
-stays under it (`main.gd` `_hold_column`, `camera_rig.gd` `hold`), a white shaft showing it for 4 s, from the level shown to where the
-pointer found it; with the pointer over the HUD or off the ground the view only glides. Shots: `--level-hold-only`
+stays under it (`main.gd` `_hold_column`, `camera_rig.gd` `hold`); with the pointer over the HUD or off the ground the view only glides. Shots: `--level-hold-only`
 (`shots/level_hold.gd`, `105*.png`), in no other run. In the whole
 world the first press only turns the cut on at the current level. In follow mode (F) the level
 follows the dwarf; changing it by hand turns follow off.
 
+- The wall of a room several levels high shows whole behind it, and Dig takes any block of it, whatever the level shown: the one pointed at lights up on
+  the wall's side, a click orders it, a drag a rectangle of it over as many levels as it covers; dragged off the wall, it goes on flat, on the level it began on.
+  Cancel takes its orders the same way (`tall.rs` `pointed_wall`, `main.gd` `_lay_on_wall`). A block out of a dwarf's reach waits, as any.
+- A tunnel one block wide is never hidden: the rock before it, from where the camera is, opens on its floor (`tall.rs` `narrow`, `view3d.rs` `before_way`).
+  That rock is pointed at and dug as before. Shots of both: `--tall-walls-only` (`shots/tall_walls.gd`, `112*.png`), in no other run.
+- The colony as a model (0 over the whole world; 0 again goes back outdoors, a tool to the level cut): all that is dug or known under the ground at
+  once, its rooms, stairs and caverns, with who is in them, under the lie of the land as dark blue glass, which never veils them. No tree nor grass shows. A
+  room under another is darker, a level at a time, and a pale line ends each floor before the camera and each wall at its top. It draws the same chunks
+  (`TerrierView::set_model`, `view3d.rs` `MODEL_ONLY`: only the sides that face a cell of a 3D texture, `update_model`), the glass a second pass
+  (`GLASS_SHADER`). To look only. Shots: `--model-only` (`shots/model.gd`, `111*.png`), in no other run.
 - Trees are not cut (`mesher::tree_clip`, `TerrierView.tree_clip`, `tree.gdshader`): a tree
   standing above the level is hidden, as the ground it stands on; one standing on the level or
   under it shows whole, what rises above the cut greyed (desaturated, a little lighter, still lit;
@@ -861,7 +873,8 @@ The tools, in the tool bar's order (a tool's key is its place on the bar, see "T
   and each of its floors under a roof, that is not smooth yet; a click, the wall or floor clicked. The HUD counts
   both: "Smooth: 6 × 6, 16 walls and 16 floors to smooth", "Smooth ordered on 16 walls and 16 floors". Refused on
   what is no wall of a room ("smoothing takes a wall, with open ground beside it"), no floor under a roof, or is
-  smooth already. A dwarf works it with his pickaxe, `SMOOTH_HITS` hits, and
+  smooth already. The wall of a room several levels high is taken up to its ceiling, pointed at anywhere on its height; it is marked on the side
+  that shows (`TerrierView.wall_shown`). A dwarf works it with his pickaxe, `SMOOTH_HITS` hits, and
   hangs a torch now and then (see "Rules in this version", smoothing).
 - 9 Cancel: a click takes off the orders the map shows in the cell, on the shown level (its
   orange, or a ladder's sign still to dig there); a drag those in the rectangle, the preview a dark
@@ -2504,8 +2517,9 @@ Not in the sim yet. The two parts have different owners:
   would rest on nothing, and felling it is one order away); a block beside its trunk, on any
   level, is dug as any other (the tree stands on its own block only).
 - Smoothing (`OrderKind::Smooth`). Walls are raw as they are dug; a dwarf can work one smooth, so that a
-  hole becomes a room. It takes a wall (`is_wall`: a full block beside a cell of its level a dwarf can stand in),
-  rock or earth, worked from such a cell in `SMOOTH_HITS` (6) hits. It is a task like a dig. The block stays what
+  hole becomes a room. It takes a wall (`is_wall`: a full block beside a cell of its level a dwarf can stand in, or over
+  one, up to the ceiling of the room before it),
+  rock or earth, worked from the floor in `SMOOTH_HITS` (6) hits. It is a task like a dig. The block stays what
   it was but for its shape (`Shape::Smooth`): still full, dug as any other (what is behind it is raw), so it
   traps nobody, reveals nothing and leaves no stone. As he ends one the dwarf hangs a torch on its side, for
   nothing, where `torch_side` says: under a roof, no torch in sight within `TORCH_STEPS` (5) blocks, the wall
@@ -2745,9 +2759,9 @@ Not in the sim yet. The two parts have different owners:
   not saved) takes the food away and keeps the gauges full: the recorded games play as before
   needs (`tests/tasks.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 16 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  format 17 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction, 5 to 8 a ladder block by its wall's
-  direction (east, west, south, north), 9 a smooth wall, 10 to 13 one with a torch on that side, 14 a smooth floor, 15 to 19 both, 20 to 23 a flight of stairs' direction; what the colony knows, `known`, a bitset of
+  direction (east, west, south, north), 9 a smooth wall, 10 to 13 one with a torch on that side, 14 a smooth floor, 15 to 19 both, 20 to 23 a flight of stairs' direction, 24 to 31 a quarter of a spiral (its direction, plus 4 the upper one of its level); what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
   none; a haul as `{kind, from, to, carrying, path}`); the task list with priorities; the move in progress is saved with its kind and elapsed
   ticks; a task's kept hits as `progress`, `[block, hits]`, left out when none; free time's setting, random stream, the colony's start and the chats per pair under
@@ -2755,7 +2769,7 @@ Not in the sim yet. The two parts have different owners:
   stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
   as known is rebuilt on load; a world without caverns saves its bitset whole, so nothing in the
   format says whether a world has caverns: saves from before caverns were a setting load as they
-  were, caverns and unknown included). Format 16 added the orders that build (`"Fill"`,
+  were, caverns and unknown included). Format 17 added the spiral's blocks and orders (`Wind`, `BuildWind`); a format-16 save loads as it is. Format 16 added the orders that build (`"Fill"`,
   `{"Build": "PlusX"}`, `"TakeLadder"`) and the stone a dwarf brings; a format-15 save loads as it is. Format 14 added a room's stairs and their order (`{"Step": "PlusX"}`); a format-13 save loads
   as it is. Format 13 added smooth floors and their order (`"SmoothFloor"`); a format-12 save loads
   as it is. Format 12 added smooth walls and their order
