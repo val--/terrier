@@ -5,7 +5,7 @@
 //! Every cut block with ground over it is capped in a dark tint of its material (brown earth, grey
 //! rock), a hill's top in its turf (`CAP_TURF`), its slopes a little deeper than its own green, the grass floors a little
 //! paler (`HILL`, `MEADOW`: neighbouring greens, the hills the deeper), under a faint
-//! tile grid, so the mass reads as solid ground with cells to dig, with a solid white contour where
+//! tile grid, so the mass reads as solid ground with cells to dig, with a contour (white round smoothed blocks, dull and broken round raw ones) where
 //! the cut meets open space (openings, holes, tunnels); a faint tile grid on the floors too, a depth fade under the level's floor in distinct steps (one, two, three or
 //! more levels down) for the terrain and the props standing on it, and one depth badge on each
 //! hollow three or more levels deep.
@@ -66,11 +66,30 @@ pub fn cap_color(kind: BlockKind) -> [f32; 3] {
 /// How much the tile lines darken the caps.
 pub const CAP_GRID: f32 = 0.3;
 
-/// The caps' contour: white, a tenth of a block wide.
+/// The contour of a smoothed block's cap: white, a tenth of a block wide, ruler-straight.
 pub const RIM: Rim = Rim {
     width: 0.1,
     color: [0.93, 0.96, 1.0],
 };
+/// The contour of a raw block's, by its matter: duller, and broken along its inner side (`CHIPS`, the least and
+/// the most it is wide there), so that raw rock and dressed stone are told apart at a glance.
+pub const RIM_EARTH: Rim = Rim {
+    width: 0.085,
+    color: [0.60, 0.50, 0.41],
+};
+pub const RIM_ROCK: Rim = Rim {
+    width: 0.085,
+    color: [0.50, 0.53, 0.58],
+};
+pub const CHIPS: [f32; 2] = [0.05, 0.155];
+
+/// The contour of the cap of a raw block of `kind`.
+pub fn raw_rim(kind: BlockKind) -> Rim {
+    match kind {
+        BlockKind::Rock => RIM_ROCK,
+        _ => RIM_EARTH,
+    }
+}
 
 /// How much the tile lines darken the floors, and the hills' tops.
 pub const GRID: f32 = 0.16;
@@ -224,6 +243,11 @@ mod tests {
         assert!(green > red.max(blue) * 1.4);
         assert!(luma(CAP_TURF) < grass * 0.9 && luma(CAP_TURF) > luma(CAP_EARTH) * 2.0);
         assert!(luma(RIM.color) > 0.9 && RIM.width > 0.0 && RIM.width < 0.2);
+        // A raw block's is duller, but well over its cap.
+        for kind in [BlockKind::Dirt, BlockKind::Rock] {
+            let raw = luma(raw_rim(kind).color);
+            assert!(raw < luma(RIM.color) * 0.65 && raw > luma(cap_color(kind)) * 3.0);
+        }
     }
 
     #[test]

@@ -6,7 +6,10 @@
 use terrier_sim::world::HORIZONTAL;
 use terrier_sim::{Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, Pos, Shape, World, is_floor};
 
-use crate::cut_style::{CAP_EARTH, CAP_TURF, RIM, Rim, TURF_ALPHA, TURF_EDGE, cap_color};
+use crate::cut_style::{
+    CAP_EARTH, CAP_TURF, CHIPS, RIM, TURF_ALPHA, TURF_EDGE, cap_color, raw_rim,
+};
+use crate::grass::share;
 use crate::palette::{
     LADDER_RAIL_WOOD, RUNG_WOOD, TORCH_CLOTH, TORCH_EDGE, TORCH_FLAME, TORCH_IRON, TREE_BARK,
     block_color, is_grass, jitter, wall_color,
@@ -1262,7 +1265,7 @@ const TURF_EDGE_LIFT: f32 = 0.002;
 /// the tile lines on it are the cap shader's, `view3d::CAP_SHADER`), so walls read as a
 /// floor plan in relief. A cube's cap covers its cell, with a contour (`cut_style::RIM`): a strip
 /// along every side that borders open space (`open_span`), and a square in a corner it touches
-/// open space by only (an inner corner of a room). In sRGB vertex colours: caps with alpha 1, the contour alpha 0
+/// open space by only (an inner corner of a room); a raw block's is duller and broken (`cut_style::raw_rim`). In sRGB vertex colours: caps with alpha 1, the contour alpha 0
 /// (so caps can be counted). Over the columns of `area`: a tile of the cut (`tiles`), or all of it.
 ///
 /// A ramp of the level itself is not cut (its low end is on the level's floor: it is the way up
@@ -1301,7 +1304,7 @@ pub fn build_caps(world: &World, level: i32, area: Area) -> MeshData {
         let open = open_beside.then_some(cut);
         // On a hill's top, only what is dug in it has the contour.
         let bare = |x: i32, z: i32| turf && !is_dug(world, level, x, z);
-        add_rims(&mut mesh, &layer, p, (a, b), open, RIM, y + RIM_LIFT, bare);
+        add_rims(&mut mesh, &layer, p, (a, b), open, y + RIM_LIFT, bare);
     }
     mesh
 }
@@ -1747,12 +1750,15 @@ fn add_rims(
     p: Pos,
     (a, b): ([f32; 2], [f32; 2]),
     open_beside: Option<f32>,
-    rim: Rim,
     y: f32,
     bare: impl Fn(i32, i32) -> bool,
 ) {
-    let w = rim.width;
-    let color = [rim.color[0], rim.color[1], rim.color[2], 0.0];
+    let block = layer.blocks[layer.index(p.x, p.z)];
+    let look = |smooth: bool| {
+        let rim = if smooth { RIM } else { raw_rim(block.kind()) };
+        (rim.width, [rim.color[0], rim.color[1], rim.color[2], 0.0])
+    };
+    let (w, color) = look(block.is_smooth());
     let open: [Option<[f32; 2]>; 4] = std::array::from_fn(|i| {
         let cut = open_beside?;
         let d = Dir::ALL[i];
@@ -1780,9 +1786,14 @@ fn add_rims(
             Dir::PlusZ => ([t0, b[1] - w], [t1, b[1]]),
             Dir::MinusZ => ([t0, a[1]], [t1, a[1] + w]),
         };
-        push_flat(mesh, lo, hi, y, color, p.y);
+        if block.is_smooth() {
+            push_flat(mesh, lo, hi, y, color, p.y);
+        } else {
+            push_chipped(mesh, p, d, [t0, t1], y, w, color);
+        }
     }
-    // Inner corners: both sides closed, the cell across the corner open; not at a hillside's.
+    // Inner corners: both sides closed, the cell across the corner open; not at a hillside's. They look as the
+    // walls that meet there: the block in the corner shows no side, and cannot be smoothed.
     for (sx, sz) in [
         (Dir::PlusX, Dir::PlusZ),
         (Dir::PlusX, Dir::MinusZ),
@@ -1799,6 +1810,8 @@ fn add_rims(
         {
             continue;
         }
+        let smooth = |x: i32, z: i32| layer.get(x, z).is_some_and(|n| n.is_smooth());
+        let (w, color) = look(smooth(p.x + dx, p.z) && smooth(p.x, p.z + dz));
         let x = if dx > 0 {
             [b[0] - w, b[0]]
         } else {
@@ -1812,6 +1825,49 @@ fn add_rims(
         push_flat(mesh, [x[0], z[0]], [x[1], z[1]], y, color, p.y);
     }
 }
+
+/// The contour along the side `d` of the raw block `p`'s cap, over `span` (as `open_span`): its inner side is
+/// broken, in `CHIPPED` quads, `w` wide at both ends, where it meets the next block's.
+fn push_chipped(
+    mesh: &mut MeshData,
+    p: Pos,
+    d: Dir,
+    [t0, t1]: [f32; 2],
+    y: f32,
+    w: f32,
+    color: [f32; 4],
+) {
+    let (dx, dz) = d.delta();
+    let edge = |at: i32, step: i32| at as f32 + if step > 0 { 1.0 } else { 0.0 };
+    // The point `s` along it, `deep` into the cap.
+    let point = |s: u32, deep: f32| {
+        let t = t0 + (t1 - t0) * s as f32 / CHIPPED as f32;
+        if dx != 0 {
+            [edge(p.x, dx) - dx as f32 * deep, y, t]
+        } else {
+            [t, y, edge(p.z, dz) - dz as f32 * deep]
+        }
+    };
+    let deep = |s: u32| {
+        if s == 0 || s == CHIPPED {
+            return w;
+        }
+        let chip = share(p.x, p.z, 70 + d as u32 * CHIPPED + s);
+        CHIPS[0] + (CHIPS[1] - CHIPS[0]) * chip * chip
+    };
+    for s in 0..CHIPPED {
+        let corners = [
+            point(s, 0.0),
+            point(s + 1, 0.0),
+            point(s + 1, deep(s + 1)),
+            point(s, deep(s)),
+        ];
+        push_polygon(mesh, &corners, [0.0, 1.0, 0.0], &[color; 4], p.y);
+    }
+}
+
+/// In how many pieces a raw block's contour is broken, a side.
+const CHIPPED: u32 = 7;
 
 /// Open space at the cut, all of its cell: air, or a ladder's shaft (a ladder block, uncapped).
 fn open_at_cut(block: Block) -> bool {
@@ -3289,7 +3345,7 @@ mod tests {
         let mut w = world_with(&blocks);
         w.set(Pos::new(1, 1, 1), BlockKind::Air);
         w.set_ramp(Pos::new(4, 1, 6), BlockKind::Rock, Dir::PlusX);
-        let rim = RIM;
+        let rim = raw_rim(BlockKind::Rock);
         let m = build_caps(&w, 1, Area::whole(w.size()));
         assert_eq!(m.positions.len(), m.levels.len());
         let quads: Vec<([f32; 3], [f32; 3], [f32; 4])> = (0..m.positions.len() / 4)
@@ -3316,7 +3372,7 @@ mod tests {
             rims.iter()
                 .any(|r| r.0[0] <= x && x <= r.1[0] && r.0[2] <= z && z <= r.1[2])
         };
-        // All white.
+        // All dull: nobody smoothed them.
         assert!(rims.iter().all(|r| r.2[..3] == rim.color[..]));
         let e = rim.width / 2.0;
         // The room's four walls, on the wall side of each edge.
@@ -3372,17 +3428,17 @@ mod tests {
         };
         assert!(!at(3.7, 4.0), "between the parallel ramps");
         assert!(at(3.2, 5.02), "the cube's side beside the slope");
-        // The strips along the cube's side on z = 5 (its east and west sides' strips run from
-        // z = 5 to 6): one, ending where the slope rises above the cut.
+        // The strip along the cube's side on z = 5, in pieces side by side (those of its east and west sides
+        // are longer along z than across): it ends where the slope rises above the cut.
         let beside: Vec<_> = rims
             .iter()
-            .filter(|r| r.0[1] == 5.0 && r.1[1] < 5.5)
+            .filter(|r| r.0[1] == 5.0 && r.1[0] - r.0[0] > 0.1)
             .collect();
-        assert_eq!(beside.len(), 1, "{beside:?}");
+        assert_eq!(beside.len() as u32, CHIPPED, "{beside:?}");
         assert_eq!(beside[0].0[0], 3.0);
-        assert_eq!(
-            beside[0].1[0],
-            3.0 + CUT_HEIGHT,
+        assert!(beside.windows(2).all(|two| two[0].1[0] == two[1].0[0]));
+        assert!(
+            (beside[beside.len() - 1].1[0] - (3.0 + CUT_HEIGHT)).abs() < 1e-3,
             "the cube's side beside the ramp's high part"
         );
         assert!(!at(3.42, 3.5) && !at(3.42, 4.5), "the ramps are not cut");
@@ -3423,6 +3479,50 @@ mod tests {
         );
     }
 
+    /// A smoothed wall has the white contour, straight; a raw one a dull one, broken but whole along its side; a corner
+    /// the walls' that meet there.
+    #[test]
+    fn a_smoothed_wall_has_a_white_contour_and_a_raw_one_a_dull_broken_one() {
+        let mut blocks = Vec::new();
+        for x in 0..5 {
+            for z in 0..5 {
+                blocks.extend((0..3).map(|y| Pos::new(x, y, z)));
+            }
+        }
+        let mut w = world_with(&blocks);
+        w.set(Pos::new(2, 1, 2), BlockKind::Air);
+        for p in [Pos::new(1, 1, 2), Pos::new(2, 1, 1)] {
+            w.set_block(p, Block::smooth(BlockKind::Rock, None));
+        }
+        let m = build_caps(&w, 1, Area::whole(w.size()));
+        // The contour's quads within the cell (x, z).
+        let of = |x: f32, z: f32| -> Vec<(&[[f32; 3]], [f32; 4])> {
+            (m.positions.chunks(4).zip(m.colors.chunks(4)))
+                .filter(|(q, c)| {
+                    let mid = |i: usize| q.iter().map(|p| p[i]).sum::<f32>() / 4.0;
+                    c[0][3] == 0.0 && mid(0).floor() == x && mid(2).floor() == z
+                })
+                .map(|(q, c)| (q, c[0]))
+                .collect()
+        };
+        let (white, dull) = (RIM.color, raw_rim(BlockKind::Rock).color);
+        for (x, z) in [(1.0, 2.0), (2.0, 1.0), (1.0, 1.0)] {
+            let quads = of(x, z);
+            assert!(quads.len() == 1 && quads[0].1[..3] == white, "{x} {z}");
+        }
+        for (x, z) in [(1.0, 3.0), (3.0, 1.0), (3.0, 3.0)] {
+            assert!(of(x, z).iter().all(|q| q.1[..3] == dull), "{x} {z}");
+        }
+        let raw = of(3.0, 2.0);
+        assert!(raw.iter().all(|q| q.1[..3] == dull));
+        let along: f32 = (raw.iter()).map(|(q, _)| (q[1][2] - q[0][2]).abs()).sum();
+        assert!((along - 1.0).abs() < 1e-3, "{along}");
+        let mut depths: Vec<f32> = raw.iter().map(|(q, _)| q[2][0] - 3.0).collect();
+        assert!((depths.iter()).all(|&d| (CHIPS[0] - 1e-3..=CHIPS[1] + 1e-3).contains(&d)));
+        depths.sort_by(f32::total_cmp);
+        assert!(depths[depths.len() - 1] - depths[0] > 0.01);
+    }
+
     /// A hill's top has the contour along what is dug in it, not along the meadow round it.
     #[test]
     fn a_hill_s_top_has_the_contour_only_round_what_is_dug() {
@@ -3448,9 +3548,9 @@ mod tests {
         // Its border: a strip on each of its 4 x 5 outer sides.
         assert_eq!(drawn(&w, TURF_EDGE.color).len(), 4 * 20);
         assert_eq!(drawn(&w, CAP_TURF).len(), 4 * 25);
-        assert!(drawn(&w, RIM.color).is_empty());
+        assert!(drawn(&w, raw_rim(BlockKind::Dirt).color).is_empty());
         w.set(Pos::new(5, 1, 5), BlockKind::Air);
-        let round = drawn(&w, RIM.color);
+        let round = drawn(&w, raw_rim(BlockKind::Dirt).color);
         assert!(!round.is_empty());
         for p in round {
             assert!(

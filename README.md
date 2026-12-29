@@ -651,9 +651,11 @@ The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor 
   too, so no cap reads as grass), grey for rock (`cut_style::cap_color`), under faint tile lines
   (30 % darker, `cut_style::CAP_GRID`), so the mass reads as solid ground whose cells can be counted
   before digging; one near-black for every material, before, read as a pit. The two are as bright as
-  that one was: the floors stand out as much (`shots/readability.gd`). And a white
+  that one was: the floors stand out as much (`shots/readability.gd`). And a
   contour (0.1 block wide, about 2 px) on each cap along every side that borders open space at
-  the level, plus a square in a room's inner corner. A cube beside a ramp rising along it gets
+  the level, plus a square in a room's inner corner: white and straight on a smoothed block (`RIM`), dull, brown
+  or grey, and broken along its inner side on a raw one (`raw_rim`, `CHIPS`; the same white on both, before, hid which
+  was which); a corner's is that of the walls that meet there. A cube beside a ramp rising along it gets
   it only along the ramp's lower `CUT_HEIGHT` (where its slope is under the cut); none towards a
   ramp's high end, nor along a hill's slope (a grass ramp not cut in between two blocks,
   beside earth: `Layer::is_hillside`; rock over a slope keeps it), where it broke into dashes. The
