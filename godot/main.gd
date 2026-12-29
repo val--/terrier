@@ -196,6 +196,8 @@ var _laying := false
 var _time_held := false
 ## How far over the room its own ladder or spiral goes, and its other ways out (TerrierSim.check_room). Never changed in place.
 var _room_up := 0
+## Where its way in is to start, when it needs one.
+var _room_entry := ANYWHERE
 var _room_more: Array[Vector4i] = []
 const MOST_WAYS := 6
 ## What the mouse holds of the room laid out, in the view (_room_press); empty: nothing.
@@ -644,6 +646,7 @@ func _ready() -> void:
 	$HUD.add_child(section)
 	section.pulled.connect(_pull_room)
 	section.moved.connect(_put_room)
+	section.entry_put.connect(_put_entry)
 	section.way_added.connect(_add_way)
 	section.way_put.connect(_put_way)
 	section.way_dropped.connect(_drop_way)
@@ -1935,6 +1938,7 @@ func end_drag(screen_pos: Vector2) -> void:
 			_room = {"from": from, "to": to}
 			_room_at = ANYWHERE
 			_room_up = 0
+			_room_entry = ANYWHERE
 			_room_more = []
 		_update_hover(screen_pos)
 		return
@@ -2027,6 +2031,7 @@ func open_ordered_room(room: Dictionary) -> void:
 	_room_at = room.at
 	_room_access = room.access
 	_room_up = room.up
+	_room_entry = room.entry
 	_room_more = room.more
 	_set_room_height(room.high.y - room.low.y + 1)
 
@@ -2078,6 +2083,8 @@ func _put_room(low: Vector3i) -> void:
 	_room.to += by
 	if _room_at != ANYWHERE:
 		_room_at += by
+	if _room_entry != ANYWHERE:
+		_room_entry += by
 	var ways: Array[Vector4i] = []
 	for way in _room_more:
 		ways.append(way + Vector4i(by.x, by.z, 0, 0))
@@ -2102,6 +2109,8 @@ func _room_part(mouse: Vector2) -> Dictionary:
 		for i: int in room.more.size():
 			if room.more[i].way.any(func(b): return Vector2(b.x, b.z) == on):
 				return {"part": "way:%d" % i, "y": low.y}
+		if room.entry.any(func(b): return Vector2(b.x, b.z) == on):
+			return {"part": "entry", "y": low.y}
 		if steps.any(func(b): return Vector2(b.x, b.z) == on):
 			return {"part": "access", "y": low.y}
 		if not room.dug and Rect2(low.x, low.z, size.x, size.z).has_point(on + Vector2(0.5, 0.5)):
@@ -2111,12 +2120,12 @@ func _room_part(mouse: Vector2) -> Dictionary:
 	var along := camera.project_ray_normal(mouse)
 	var met: Variant = null
 	var part := ""
-	for i in range(-1, room.more.size()):
-		for b: Vector3i in steps if i < 0 else room.more[i].way:
+	for i in range(-2, room.more.size()):
+		for b: Vector3i in room.entry if i == -2 else steps if i < 0 else room.more[i].way:
 			var at: Variant = AABB(Vector3(b), Vector3.ONE).intersects_ray(from, along)
 			if at != null and (met == null or from.distance_squared_to(at) < from.distance_squared_to(met)):
 				met = at
-				part = "access" if i < 0 else "way:%d" % i
+				part = "entry" if i == -2 else "access" if i < 0 else "way:%d" % i
 	if met != null:
 		return {"part": part, "y": met.y}
 	met = null if room.dug else AABB(low, size).intersects_ray(from, along)
@@ -2142,7 +2151,7 @@ func _room_press(mouse: Vector2) -> void:
 		return
 	_grab.start = _ground_at(mouse, _grab.y)
 	_grab.low = there.low
-	_grab.foot = there.more[int(_grab.part.get_slice(":", 1))].foot if _grab.part.begins_with("way:") else there.foot
+	_grab.foot = there.more[int(_grab.part.get_slice(":", 1))].foot if _grab.part.begins_with("way:") else there.entry[0] if _grab.part == "entry" else there.foot
 	_grab.moved = false
 
 
@@ -2154,7 +2163,7 @@ func _pull_grab(mouse: Vector2) -> void:
 	var shape := Input.CURSOR_ARROW
 	if not _room.is_empty():
 		var over: String = part if not part.is_empty() else _room_part(mouse).get("part", "")
-		shape = {"room": Input.CURSOR_MOVE, "access": Input.CURSOR_DRAG, "way": Input.CURSOR_DRAG}.get(over.get_slice(":", 0), Input.CURSOR_ARROW)
+		shape = {"room": Input.CURSOR_MOVE, "access": Input.CURSOR_DRAG, "entry": Input.CURSOR_DRAG, "way": Input.CURSOR_DRAG}.get(over.get_slice(":", 0), Input.CURSOR_ARROW)
 	if Input.get_current_cursor_shape() != shape and get_viewport().gui_get_hovered_control() == null:
 		Input.set_default_cursor_shape(shape)
 	if _grab.is_empty() or part.is_empty():
@@ -2166,6 +2175,8 @@ func _pull_grab(mouse: Vector2) -> void:
 	var step := Vector3i(by.x, 0, by.y)
 	if part == "room":
 		_put_room(_grab.low + step)
+	elif part == "entry":
+		_put_entry(_grab.foot + step)
 	elif part.begins_with("way:"):
 		_put_way(int(part.get_slice(":", 1)), _grab.foot + step)
 	else:
@@ -2193,6 +2204,16 @@ func _put_access(cell: Vector3i) -> void:
 	else:
 		at = _in_wall(at, low, high)
 	_room_at = Vector3i(at.x, low.y, at.y)
+	_update_hover(get_viewport().get_mouse_position())
+
+
+## Asks for the room's way in to start in the wall nearest `cell`; it goes where the nearest there is does.
+func _put_entry(cell: Vector3i) -> void:
+	var room := _check_room()
+	if room.is_empty():
+		return
+	var at := _in_wall(Vector2i(cell.x, cell.z), room.low, room.high)
+	_room_entry = Vector3i(at.x, room.low.y, at.y)
 	_update_hover(get_viewport().get_mouse_position())
 
 
@@ -2247,7 +2268,7 @@ func _add_way(stairs: bool, at: Vector3i) -> void:
 			continue
 		var ways := was.duplicate()
 		ways.append(Vector4i(cell.x, cell.y, int(stairs), levels))
-		if at.y >= 0 or sim.check_room(ground[0], ground[1], _room_tall(), _room_access, _room_at, _room.get("id", -1), _room_up, ways).ok:
+		if at.y >= 0 or sim.check_room(ground[0], ground[1], _room_tall(), _room_access, _room_at, _room.get("id", -1), _room_up, ways, _room_entry).ok:
 			_set_ways(ways)
 			return
 	_say("No place in its walls for %s" % ("more stairs" if stairs else "one more ladder"), false)
@@ -2327,6 +2348,7 @@ func _open_dug_room(dug: Dictionary) -> bool:
 	_room = {"from": dug.low, "to": Vector3i(dug.high.x, dug.low.y, dug.high.z), "dug": true}
 	_room_at = ANYWHERE
 	_room_up = 0
+	_room_entry = ANYWHERE
 	_room_more = []
 	_room_access = dug.access
 	_set_room_height(dug.high.y - dug.low.y + 1)
@@ -2354,7 +2376,7 @@ func room_click() -> void:
 	if there.is_empty() or there.as_is:
 		return
 	var done: Dictionary = sim.order_room(_room.from, _room.to, _room_tall(), _room_access, _room_at,
-		_room.get("id", -1), _room_up, _room_more)
+		_room.get("id", -1), _room_up, _room_more, _room_entry)
 	if done.ok:
 		_room = {}
 		_tell(done.text)
@@ -2434,9 +2456,9 @@ func _check_room() -> Dictionary:
 	var from := ground[0]
 	var to := ground[1]
 	var tall := _room_tall()
-	var key := [from, to, tall, _room_access, _room_at, _room_up, _room_more, sim.tick_count(), _orders_stamp]
+	var key := [from, to, tall, _room_access, _room_at, _room_up, _room_more, _room_entry, sim.tick_count(), _orders_stamp]
 	if _room_check.get("key", []) != key:
-		_room_check = sim.check_room(from, to, tall, _room_access, _room_at, _room.get("id", -1), _room_up, _room_more)
+		_room_check = sim.check_room(from, to, tall, _room_access, _room_at, _room.get("id", -1), _room_up, _room_more, _room_entry)
 		if _room_check.more.is_empty() and not _room_more.is_empty():  # refused: shown where they were asked
 			_room_check.more = _room_more.map(func(way): return _asked_way(way, _room_check.low, _room_check.high))
 		_room_check.key = key

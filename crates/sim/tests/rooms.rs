@@ -9,12 +9,14 @@ const AUTO: RoomWish = RoomWish {
     access: None,
     at: None,
     up: 0,
+    entry: None,
     more: [None; terrier_sim::MORE_WAYS],
 };
 const STAIRS: RoomWish = RoomWish {
     access: Some(Access::Stairs),
     at: None,
     up: 0,
+    entry: None,
     more: [None; terrier_sim::MORE_WAYS],
 };
 const SIDE: i32 = 24;
@@ -494,6 +496,7 @@ const SPIRAL: RoomWish = RoomWish {
     access: Some(Access::Spiral),
     at: None,
     up: 0,
+    entry: None,
     more: [None; terrier_sim::MORE_WAYS],
 };
 
@@ -875,4 +878,25 @@ fn a_room_may_have_more_ways_out_each_as_high_as_asked() {
     assert_eq!(s.check_room(low, high, wish), Err(RoomError::Open));
     wish.more[3] = way(Access::Ladder, low.offset(4, 0, -1), 5);
     assert_eq!(s.check_room(low, high, wish).unwrap().steps.len(), 5);
+}
+
+#[test]
+fn the_way_in_starts_where_it_is_asked() {
+    let s = colony(rock(), 5);
+    let (low, high) = corners((5, 4), 2);
+    let feet = [
+        low.offset(-1, 0, 2),
+        Pos::new(high.x + 1, low.y, low.z),
+        low.offset(3, 0, -1),
+        Pos::new(low.x, low.y, high.z + 1),
+    ];
+    for at in feet {
+        let wish = RoomWish {
+            entry: Some(at),
+            ..AUTO
+        };
+        let way = s.check_room(low, high, wish).unwrap().way_in.unwrap();
+        assert_eq!(way.blocks[0], at);
+        assert_eq!(way.blocks.last().unwrap().y, TOP - 1);
+    }
 }

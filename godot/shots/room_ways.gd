@@ -1,5 +1,5 @@
 extends "res://shots/room_move.gd"
-## Shots 107 (`--room-ways-only`, in no other run): ways out added to a room in its section: a ladder dragged from its button into a wall (107a), stairs by a
+## Shots 107 (`--room-ways-only`, in no other run): the way in a room was given dragged to other walls (107_*); ways out added to a room in its section: a ladder dragged from its button into a wall (107a), stairs by a
 ## click (107b), the ladder slid along (107c) and pulled down (107d), the room's own ladder pulled up (107e), all of it in 3D (107f); one taken off
 ## with its cross; ordered and dug (107g). Fails unless each is where it was put, as high as it was pulled, and made.
 
@@ -29,6 +29,30 @@ func run() -> bool:
 	var s: Control = main.section
 	var face: Vector2 = s._face.global_position
 	var room: Dictionary = main._check_room()
+	# The way in it was given, low as the player leaves it: from one wall to the others, in 3D and in the section.
+	main._set_room_height(2)
+	await kit.frames(3)
+	room = main._check_room()
+	print("way in: %s from %s" % [room.entry_kind, room.entry[0]])
+	var top: Vector3i = room.entry[-1]
+	var there := Vector3i(room.low.x + 1, top.y, room.low.z - 1)
+	await _drag(_top(top), _top(there))
+	await kit.shot("107_way_in_dragged")
+	room = main._check_room()
+	print("way in: %s from %s" % [room.entry_kind, room.entry[0]])
+	there.y = room.low.y  # a slope is over it: the nearest place there is
+	if (room.entry[0] - there).length() > 3.0 or room.entry[0].z > room.high.z:
+		return kit.fail("room ways shots: the way in from %s, not near %s" % [room.entry[0], there])
+	var foot_at: Vector2 = face + s._at(s._along(room.entry[0]) - s._first, 0.0 + room.entry[0].y - s._from.y) + Vector2.ONE * s._cell / 2.0
+	await _drag(foot_at, face + s._at(s._along(room.high) - s._first + 1, 0.0 + room.low.y - s._from.y) + Vector2.ONE * s._cell / 2.0)
+	await kit.shot("107_way_in_slid")
+	room = main._check_room()
+	print("way in: %s from %s" % [room.entry_kind, room.entry[0]])
+	if room.entry[0].x != room.high.x + 1:
+		return kit.fail("room ways shots: the way in slid to %s" % room.entry[0])
+	main._set_room_height(3)
+	await kit.frames(3)
+	room = main._check_room()
 	var into: Vector2 = face + s._at(s._along(room.low) - s._first + 1, 1.0) + Vector2.ONE * s._cell / 2.0
 	await _drag(face + s._buttons().add_ladder.get_center(), into)
 	await kit.shot("107a_ladder_added")

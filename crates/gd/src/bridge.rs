@@ -493,7 +493,8 @@ impl TerrierSim {
     /// floor's level (a spiral's pillar), the way to that wall (zero for a spiral), the blocks of the ladder or of the flights and their
     /// door (a spiral's last landing) from the lowest up, the way each flight rises, a spiral's landings, whether it is a stairwell, how many levels of ground are left over it, and the HUD's line, "Room: 5 × 4, 3 high, 5 levels over it, a ladder in its east wall", or why not.
     /// `up`: how many levels over its top one its ladder goes on, or its spiral comes out (0: as it does best). `more`: its other ways out, each
-    /// `(x, z, kind, levels)`, the cell of its wall, 0 a ladder or 1 stairs, and how many levels up; answered as `more`, `{foot, wall, way, rises}` each.
+    /// `(x, z, kind, levels)`, the cell of its wall, 0 a ladder or 1 stairs, and how many levels up; `entry`: the cell round it nearest which its way in
+    /// is to start when it needs one (under the world: anywhere). They are answered as `more`, `{foot, wall, way, rises}` each.
     /// `ordered`: the room ordered it takes the place of, -1 for none. `verdict` and `tone` ("good", "wait", "bad") say whether it can be; `down` and
     /// `tall`, for one too high, how many levels lower and how high it could be (`too_high`).
     #[func]
@@ -508,9 +509,10 @@ impl TerrierSim {
         ordered: i64,
         up: i32,
         more: Array<Vector4i>,
+        entry: Vector3i,
     ) -> VarDictionary {
         let (low, high) = room_corners(from, to, height);
-        let wish = room_wish(&self.sim, low, high, &access, at, (up, &more));
+        let wish = room_wish(&self.sim, low, high, &access, at, (up, &more, entry));
         let reaches = self.dig_check.reaches(&self.sim);
         let Some(work) = room_work(&self.sim, reaches, ordered, low) else {
             let plan = (self.sim).check_room_with(low, high, wish, reaches);
@@ -529,7 +531,8 @@ impl TerrierSim {
         let lost = matches!(work.state, RoomState::NoWayIn | RoomState::Stuck(_));
         let same = (work.low, work.high, work.wish.access) == (low, high, wish.access)
             && (wish.at.is_none() || wish.at == work.wish.at)
-            && (wish.up, wish.more) == (work.wish.up, work.wish.more);
+            && (wish.up, wish.more) == (work.wish.up, work.wish.more)
+            && (wish.entry.is_none() || wish.entry == work.wish.entry);
         if same && (!lost || plan.is_err()) {
             let (text, tone) = work_text(&work);
             answer.set("as_is", true);
@@ -572,6 +575,12 @@ impl TerrierSim {
                     ("access", access.to_variant()),
                     ("at", at.to_variant()),
                     ("up", work.wish.up.to_variant()),
+                    (
+                        "entry",
+                        (work.wish.entry)
+                            .map_or(Vector3i::new(0, -1, 0), to_v3i)
+                            .to_variant(),
+                    ),
                     ("more", more_asked(&work.wish).to_variant()),
                     ("left", work.left.to_variant()),
                     ("total", work.total.to_variant()),
@@ -633,9 +642,10 @@ impl TerrierSim {
         ordered: i64,
         up: i32,
         more: Array<Vector4i>,
+        entry: Vector3i,
     ) -> VarDictionary {
         let (low, high) = room_corners(from, to, height);
-        let wish = room_wish(&self.sim, low, high, &access, at, (up, &more));
+        let wish = room_wish(&self.sim, low, high, &access, at, (up, &more, entry));
         let reaches = self.dig_check.reaches(&self.sim);
         let work = room_work(&self.sim, reaches, ordered, low);
         let plan = match &work {
@@ -2199,7 +2209,7 @@ fn room_wish(
     high: Pos,
     access: &GString,
     at: Vector3i,
-    (up, more): (i32, &Array<Vector4i>),
+    (up, more, entry): (i32, &Array<Vector4i>, Vector3i),
 ) -> RoomWish {
     let mut ways = [None; MORE_WAYS];
     for (way, asked) in ways.iter_mut().zip(more.iter_shared()) {
@@ -2224,6 +2234,7 @@ fn room_wish(
         },
         at: (at.y >= 0).then_some(to_pos(at)),
         up,
+        entry: (entry.y >= 0).then_some(to_pos(entry)),
         more: ways,
     }
 }

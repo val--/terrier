@@ -57,6 +57,9 @@ pub struct RoomWish {
     /// first floor it finds.
     #[serde(default)]
     pub up: i32,
+    /// The cell round the box, on its floor's level, nearest which its way in is to start when it needs one; `None`: the shortest.
+    #[serde(default)]
+    pub entry: Option<Pos>,
     /// The ways out it has besides.
     #[serde(default)]
     pub more: [Option<MoreWay>; MORE_WAYS],
@@ -66,6 +69,7 @@ impl RoomWish {
     /// The same asked of the room `by` levels up.
     fn moved(mut self, by: i32) -> RoomWish {
         self.at = self.at.map(|at| at.offset(0, by, 0));
+        self.entry = self.entry.map(|at| at.offset(0, by, 0));
         for way in self.more.iter_mut().flatten() {
             way.at = way.at.offset(0, by, 0);
         }

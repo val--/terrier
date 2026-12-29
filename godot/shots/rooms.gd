@@ -80,7 +80,7 @@ func run() -> bool:
 		await _film(ROOM_VIEW, part[0])
 	if not await _show_tall(room.way[-1]):
 		return false
-	var again: Dictionary = main.sim.check_room(room.low, Vector3i(room.high.x, room.low.y, room.high.z), TALL, "", main.ANYWHERE, -1, 0, [] as Array[Vector4i])
+	var again: Dictionary = main.sim.check_room(room.low, Vector3i(room.high.x, room.low.y, room.high.z), TALL, "", main.ANYWHERE, -1, 0, [] as Array[Vector4i], main.ANYWHERE)
 	print("room again: %s" % again.text)
 	if not again.as_is:
 		return kit.fail("rooms shots: not all dug: %s" % again.text)

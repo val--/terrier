@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::rooms::{RoomOrder, in_box, wall_cells};
-use super::tasks::out_of_reach;
+use super::tasks::{manhattan, out_of_reach};
 use super::trap::{do_orders, undo_orders};
 use super::{
     Access, DigError, LADDER_WALLS, OrderId, OrderKind, RoomError, RoomPlan, RoomWish, Sim,
@@ -214,7 +214,11 @@ impl Sim {
                 ways.push(((1, cost, off(p)), way, OrderKind::Ladder(out)));
             }
         }
-        ways.sort_by_key(|w| w.0);
+        // The nearest to where it is asked, all of its kinds.
+        ways.sort_by_key(|(key, way, _)| {
+            let foot = Pos::new(way.blocks[0].x, low.y, way.blocks[0].z);
+            (wish.entry.map(|at| manhattan(at, foot)), *key)
+        });
         // Dug from where dwarves walk; it must lead there, and cut nobody off.
         let digs = |way: &WayIn, kind: OrderKind| -> Vec<(Pos, OrderKind)> {
             way.blocks.iter().rev().map(|&p| (p, kind)).collect()

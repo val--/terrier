@@ -14,6 +14,8 @@ signal moved(low: Vector3i)
 signal access_chosen(kind: String)
 ## Its access put at the wall over this cell, on the floor's level, or its spiral's pillar on it.
 signal access_put(at: Vector3i)
+## The way in dug with it, started at the wall over this cell.
+signal entry_put(at: Vector3i)
 ## One more way out put there (`stairs`, else a ladder), in the wall over the cell `at`; under the world: where it can be.
 signal way_added(stairs: bool, at: Vector3i)
 ## The way out `index` of those added put at the wall over `at`, or taken off.
@@ -81,7 +83,7 @@ var _first := 0
 ## Quarter turns from looking north, -1 while nobody turned it.
 var _turns := -1
 ## The room is laid out: it can be shaped. What the mouse holds of it, and what is under it: "left", "right", "ceiling",
-## "access", "room" (all of it, moved), of the way out added i "way:i", "top:i" and "del:i" (its cross), "top:-1" for the room's own,
+## "access", "entry" (its way in), "room" (all of it, moved), of the way out added i "way:i", "top:i" and "del:i" (its cross), "top:-1" for the room's own,
 ## "add_ladder" and "add_stairs", or a button ("turn", "ladder", "stairs", "spiral").
 var _open := false
 var _held := ""
@@ -263,6 +265,9 @@ func _part(at: Vector2) -> String:
 		for block: Vector3i in _room.more[i].way:
 			if Rect2(_at(_along(block) - _first, block.y - _from.y), Vector2(_cell, _cell)).has_point(at):
 				return "way:%d" % i
+	for block: Vector3i in _room.entry:
+		if Rect2(_at(_along(block) - _first, block.y - _from.y), Vector2(_cell, _cell)).has_point(at):
+			return "entry"
 	if not _room.well:
 		for block: Vector3i in _room.way + _room.landings:
 			if Rect2(_at(_along(block) - _first, block.y - _from.y), Vector2(_cell, _cell)).has_point(at):
@@ -318,7 +323,7 @@ func _point_at(part: String) -> void:
 		return
 	_over = part
 	_face.mouse_default_cursor_shape = {"ceiling": CURSOR_VSIZE, "left": CURSOR_HSIZE, "right": CURSOR_HSIZE,
-		"access": CURSOR_DRAG, "room": CURSOR_MOVE, "top": CURSOR_VSIZE, "way": CURSOR_DRAG, "add_ladder": CURSOR_DRAG, "add_stairs": CURSOR_DRAG, "": CURSOR_ARROW}.get(part.get_slice(":", 0), CURSOR_POINTING_HAND)
+		"access": CURSOR_DRAG, "entry": CURSOR_DRAG, "room": CURSOR_MOVE, "top": CURSOR_VSIZE, "way": CURSOR_DRAG, "add_ladder": CURSOR_DRAG, "add_stairs": CURSOR_DRAG, "": CURSOR_ARROW}.get(part.get_slice(":", 0), CURSOR_POINTING_HAND)
 	_face.queue_redraw()
 
 
@@ -396,6 +401,12 @@ func _pull(to: Vector2) -> void:
 		return
 	if _held.begins_with("top:"):
 		raised.emit(index, roundi((_face.size.y - FOOT - to.y) / _cell) + _from.y - 1)
+		return
+	if _held == "entry":
+		if not _room.entry.is_empty():
+			var from_it: Vector3i = _room.entry[0]
+			var at_end := _along(from_it) < span.x or _along(from_it) >= span.x + span.y
+			entry_put.emit(_wall_cell(floori(along), from_it, _right if at_end else Vector3i.ZERO, false))
 		return
 	if _held == "access":
 		var k := floori(along)
@@ -644,6 +655,8 @@ func _draw_entry() -> void:
 			"ladder": _draw_ladder(at)
 			"stairs" when _along(_room.entry_rise) != 0: _draw_flight(at, _along(_room.entry_rise) > 0, GROUND[2])
 			_: _face.draw_rect(Rect2(at, Vector2(_cell, _cell)), LADDER, false, 1.0)
+		if "entry" in [_over, _held]:
+			_face.draw_rect(Rect2(at, Vector2(_cell, _cell)), Color(PALE, 0.22))
 
 
 ## The stones to lay in the cells cut.
