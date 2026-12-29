@@ -2498,8 +2498,7 @@ func _show_room(room: Dictionary) -> void:
 	_way_boxes(room.way.slice(0, room.rises.size()) if room.access == "spiral" else room.way, room.rises)
 	for way: Dictionary in room.more:
 		_way_boxes(way.way, way.rises)
-	for block: Vector3i in room.entry:  # its way in
-		_room_box(Vector3(block), Vector3(block) + Vector3.ONE, _ladder_materials[0])
+	_way_boxes(room.entry, room.entry.map(func(_b): return room.entry_rise) if room.entry_kind == "stairs" else [])  # its way in
 	for block: Vector3i in room.laid:  # a stone each
 		if not block in room.way:
 			_room_box(Vector3(block) + Vector3.ONE * 0.04, Vector3(block) + Vector3.ONE * 0.96, _stone_material)

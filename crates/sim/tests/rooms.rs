@@ -900,3 +900,28 @@ fn the_way_in_starts_where_it_is_asked() {
         assert_eq!(way.blocks.last().unwrap().y, TOP - 1);
     }
 }
+
+#[test]
+fn the_way_in_keeps_its_kind_along_a_wall() {
+    let s = colony(rock(), 5);
+    let (low, high) = corners((7, 9), 2);
+    let mut walls: Vec<Vec<Pos>> = Vec::new();
+    for x in [low.x - 1, high.x + 1] {
+        walls.push((low.z..=high.z).map(|z| Pos::new(x, low.y, z)).collect());
+    }
+    for z in [low.z - 1, high.z + 1] {
+        walls.push((low.x..=high.x).map(|x| Pos::new(x, low.y, z)).collect());
+    }
+    for start in [STAIRS, AUTO] {
+        for wall in &walls {
+            let kinds: Vec<WayKind> = (wall.iter())
+                .map(|&at| {
+                    let entry = Some(at);
+                    let plan = s.check_room(low, high, RoomWish { entry, ..start });
+                    plan.unwrap().way_in.unwrap().kind
+                })
+                .collect();
+            assert!(kinds.iter().all(|&k| k == kinds[0]), "{start:?}: {kinds:?}");
+        }
+    }
+}

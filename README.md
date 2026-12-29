@@ -360,6 +360,7 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   from its floor and a ladder up to where dwarves walk (its own taken on up first), or stairs when the room has stairs. None when the way is ordered already;
   none found: it is ordered all the same, and waits. One that loses its way in while it is dug gets another.
   It is dragged to another wall as the room's ladder is, in 3D, on the map or in the section, and goes to the nearest place that leads out (`RoomWish::entry`).
+  Along a wall it stays what it is, stairs or a ladder, at the nearest place that takes it; it becomes another only in a wall that takes none of its kind.
 - Each room ordered has a tag over it, in both views and from any level (`room_tags.gd`, `Sim::rooms_ordered`): green, being dug and by how many;
   amber, waiting (a free dwarf, a stone, its way in); red, nobody can get there or nothing left can be done. With what is done of it, and in 3D its box.
 - A click on the tag, or on the room with the room tool, lays it out as ordered: change it, give it a way in or cancel it with the buttons

@@ -111,6 +111,8 @@ var _starts := PackedFloat32Array([0.0])
 var _between: Array[PackedByteArray] = []
 ## From the pointer to the foot of what it holds, or to the edge.
 var _to_foot := Vector2.ZERO
+## Where the way in held was last asked for.
+var _entry_at := Vector3i.ZERO
 ## In pixels: how far its back is in from its sides, and its floor up.
 var _inset := 0.0
 var _lift := 0.0
@@ -620,6 +622,7 @@ func _on_input(event: InputEvent) -> void:
 						_taken = _cell_at(event.position)
 						_taken_low = _room.low
 						_to_foot = Vector2.ZERO
+						_entry_at = Vector3i.ZERO
 						if part in ["left", "right"]:  # its grip may stand off its edge
 							_to_foot.x = (_box().position.x if part == "left" else _box().end.x) - event.position.x
 						for way: Dictionary in _ways_out():
@@ -684,7 +687,8 @@ func _pull(to: Vector2) -> void:
 		raised.emit(index, top)
 		return
 	if _held == "entry":
-		entry_put.emit(_wall_cell(to + _to_foot))
+		_entry_at = _wall_cell(to + _to_foot)
+		entry_put.emit(_entry_at)
 		return
 	if _held == "access":
 		if _room.access == "spiral":
@@ -856,6 +860,9 @@ func _tip() -> String:
 		"left", "right": return "Pull: longer or shorter"
 		"ceiling": return "Pull, or turn the wheel: higher or lower"
 		"room": return "Drag: move the room, up and down too"
+		"entry" when _room.entry.is_empty(): return "No way in found there"
+		"entry" when _held == "entry" and _entry_at != Vector3i.ZERO and _entry_at * Vector3i(1, 0, 1) != _room.entry[0] * Vector3i(1, 0, 1):
+			return "The nearest place where %s out" % {"stairs": "stairs come", "ladder": "a ladder comes"}.get(_room.entry_kind, "a gallery comes")
 		"entry": return "Its way in, %s: drag its foot to another place" % _wall_name(_room.entry[0])
 		"access":
 			if _room.access == "spiral":

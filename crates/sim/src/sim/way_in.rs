@@ -214,24 +214,46 @@ impl Sim {
                 ways.push(((1, cost, off(p)), way, OrderKind::Ladder(out)));
             }
         }
-        // The nearest to where it is asked, all of its kinds.
-        ways.sort_by_key(|(key, way, _)| {
-            let foot = Pos::new(way.blocks[0].x, low.y, way.blocks[0].z);
-            (wish.entry.map(|at| manhattan(at, foot)), *key)
-        });
+        ways.sort_by_key(|w| w.0);
         // Dug from where dwarves walk; it must lead there, and cut nobody off.
         let digs = |way: &WayIn, kind: OrderKind| -> Vec<(Pos, OrderKind)> {
             way.blocks.iter().rev().map(|&p| (p, kind)).collect()
         };
         let mut now = world.clone();
-        let found = ways.into_iter().find_map(|(_, way, kind)| {
-            let digs = digs(&way, kind);
+        let mut fits = |way: &WayIn, kind: OrderKind| {
+            let digs = digs(way, kind);
             let mut undo = Vec::new();
             do_orders(&mut after, &digs, &mut undo);
             let leads = inside(&after, floor_cells(&after, low, high), reaches).1;
             undo_orders(&mut after, &mut undo);
-            (leads && super::spiral::leaves_joined(&mut now, &digs, reaches)).then_some((way, digs))
-        });
+            (leads && super::spiral::leaves_joined(&mut now, &digs, reaches)).then_some(digs)
+        };
+        // The nearest to where it is asked. It stays what it is when not asked anywhere, if that wall takes it at all:
+        // dragged along, it does not turn from stairs to a ladder and back.
+        if let Some(at) = wish.entry
+            && let Some(own) = (ways.iter())
+                .find(|(_, way, kind)| fits(way, *kind).is_some())
+                .map(|w| w.1.kind)
+        {
+            let side = |p: Pos| {
+                (
+                    p.x.clamp(low.x, high.x) - p.x,
+                    p.z.clamp(low.z, high.z) - p.z,
+                )
+            };
+            ways.sort_by_key(|(key, way, _)| {
+                let foot = Pos::new(way.blocks[0].x, low.y, way.blocks[0].z);
+                let kind = match way.kind {
+                    k if k == own => 0,
+                    WayKind::Stairs => 1,
+                    WayKind::Ladder => 2,
+                    WayKind::Gallery => 3,
+                };
+                (side(foot) != side(at), kind, manhattan(at, foot), *key)
+            });
+        }
+        let found =
+            (ways.into_iter()).find_map(|(_, way, kind)| fits(&way, kind).map(|digs| (way, digs)));
         match found {
             Some((way, digs)) => {
                 let digs = digs.into_iter().map(|(p, kind)| (p, kind, 0));
