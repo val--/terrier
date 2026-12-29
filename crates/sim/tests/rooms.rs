@@ -2,7 +2,7 @@
 
 use terrier_sim::{
     Access, BlockKind, DigError, Dir, Event, OrderKind, Pos, ROOM_HEIGHTS, RoomError, RoomWish,
-    Sim, World,
+    Sim, World, ladder_steps,
 };
 
 const AUTO: RoomWish = RoomWish {
@@ -196,8 +196,6 @@ fn a_dug_room_can_be_made_taller_and_keeps_its_ladder() {
     let (low, _) = corners((4, 4), 2);
     for height in [2, 4, 6] {
         let high = low.offset(3, height - 1, 3);
-        let one_more = s.check_room(low, high.down(), AUTO);
-        assert!(height == 2 || matches!(one_more, Err(RoomError::OutOfReach(_))));
         let plan = s.order_room(low, high, AUTO).unwrap();
         let levels = (plan.steps.iter().filter(|(_, k, _)| k.is_ladder())).count();
         let want = match height {
@@ -208,6 +206,26 @@ fn a_dug_room_can_be_made_taller_and_keeps_its_ladder() {
         assert_eq!(levels, want, "height {height}");
         assert!(dig(&mut s, 6_000).is_some(), "height {height}");
         assert_eq!(solid(&s, low, high), 0, "height {height}");
+    }
+}
+
+#[test]
+fn a_dug_room_is_raised_one_level_at_a_time() {
+    for wish in [AUTO, STAIRS] {
+        let mut s = colony(entered(FLOOR), 5);
+        let (low, _) = corners((6, 6), 2);
+        for height in 2..=5 {
+            let high = low.offset(5, height - 1, 5);
+            s.order_room(low, high, wish).unwrap();
+            let done = dig(&mut s, 12_000);
+            assert!(done.is_some(), "height {height}, {wish:?}: {:?}", s.tasks());
+            let there = s.room_at(low.offset(5, 0, 5)).or(s.room_at(low)).unwrap();
+            assert_eq!((there.low, there.high), (low, high), "{wish:?}");
+            assert!(
+                height == 2 || there.access.is_some(),
+                "height {height}, {wish:?}"
+            );
+        }
     }
 }
 
@@ -692,5 +710,56 @@ fn a_dwarf_taken_off_his_building_puts_his_stone_down() {
         assert!(s.tasks().is_empty());
         assert_eq!(stones(&s) as i32, want, "after {after}");
         Sim::load_json(&s.save_json()).unwrap();
+    }
+}
+
+/// Each opens a cavern nobody knew of where its stairs were to be cut.
+#[test]
+fn a_room_that_opens_a_cavern_is_planned_again_and_finished() {
+    for (seed, low, size) in [
+        (0, Pos::new(9, 2, 25), (6, 4, 2)),
+        (4, Pos::new(22, 1, 21), (6, 4, 3)),
+        (10, Pos::new(14, 1, 12), (4, 5, 6)),
+    ] {
+        let mut s = Sim::with_dwarves(seed, 3, true);
+        s.set_needs(false);
+        let high = low.offset(size.0 - 1, size.1 - 1, size.2 - 1);
+        let foot = s
+            .order_room(low, high, STAIRS)
+            .unwrap()
+            .access
+            .unwrap()
+            .foot;
+        // Its way in: a ladder beside it, off its stairs.
+        let entered = (0..size.2).any(|dz| {
+            let (x, z) = (low.x - 1, low.z + dz);
+            let top = s.world().surface_level(x, z).unwrap();
+            let steps = ladder_steps(s.world(), Pos::new(x, top, z), top - low.y, false);
+            let tried = s.check_ladder(&steps, &s.reaches());
+            let fits = tried.len() == steps.len() && tried.iter().all(|t| t.1.is_ok());
+            if (foot.x, foot.z) == (x, z) || !fits {
+                return false;
+            }
+            s.order_ladder(&steps);
+            true
+        });
+        assert!(entered, "seed {seed}");
+        let mut told = Vec::new();
+        for _ in 0..9_000 {
+            told.extend(
+                s.tick().events.into_iter().filter(|e| {
+                    matches!(e, Event::RoomReplanned { .. } | Event::OrderFailed { .. })
+                }),
+            );
+        }
+        assert!(
+            matches!(told[..], [Event::RoomReplanned { .. }]),
+            "seed {seed}: {told:?}"
+        );
+        assert_eq!(
+            s.journal_line(&told[0]).unwrap(),
+            "Something in the way of a room: it is planned again, with stairs"
+        );
+        assert!(s.tasks().is_empty(), "seed {seed}: {:?}", s.tasks());
     }
 }

@@ -45,7 +45,7 @@ fn dict(entries: &[(&str, Variant)]) -> VarDictionary {
 
 /// What the views' `pick` gives for a hit on `block`: `{hit: true, block, kind, ramp, ladder,
 /// order_block, order_rise, ramp_note, dig_error}` (see `TerrierView.pick`; `order_block`: where
-/// the tool's order goes, `TerrierSim::ramp_target`; `ramp_note`: `TerrierSim::ramp_note`; `ladder`: a ladder block), the ladder
+/// the tool's order goes, `TerrierSim::ramp_target`, for the fill tool too; `ramp_note`: `TerrierSim::ramp_note`; `ladder`: a ladder block), the ladder
 /// it is part of if any (`ladder_cells`, `ladder_text`), and the view's own `extra` entries.
 fn pick_dict(bridge: &mut TerrierSim, block: Pos, extra: &[(&str, Variant)]) -> VarDictionary {
     let (rise, check) = bridge.tool_order(block);

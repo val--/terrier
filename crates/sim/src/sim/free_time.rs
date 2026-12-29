@@ -557,7 +557,7 @@ impl Sim {
 
 /// See `Sim::taken_cells`.
 pub(super) struct Taken {
-    designated: BTreeSet<Pos>,
+    pub(super) designated: BTreeSet<Pos>,
 }
 
 impl Taken {

@@ -6,6 +6,7 @@
 
 mod build;
 mod dug;
+mod fill;
 mod free_time;
 mod haul;
 mod items;
@@ -446,6 +447,13 @@ pub enum Event {
         reached: Option<i32>,
         dropped: u32,
     },
+    /// Something came in the way of the room from `low` to `high`, a cavern say: what was left of it is ordered anew, up by
+    /// `access`. Told instead of the `OrderFailed` of its orders.
+    RoomReplanned {
+        low: Pos,
+        high: Pos,
+        access: Option<Access>,
+    },
     /// A dig opened onto space nobody had seen, a cavern, from its first swing on: it and the
     /// blocks around it are known now (see `known`). `at` is its block next to the order's block,
     /// `blocks` its open blocks; the dwarf and his order are the cause.
@@ -522,6 +530,12 @@ pub struct Sim {
     /// Every task not done or failed yet, reserved or not, oldest first.
     tasks: Vec<Task>,
     next_order: u64,
+    /// The rooms ordered, as long as something of them is left to do (and until the next is ordered).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rooms: Vec<rooms::RoomOrder>,
+    /// Those an order of which failed this tick. Empty between ticks.
+    #[serde(skip)]
+    upset: BTreeSet<OrderId>,
     /// Free time's setting, random stream and chat counts.
     free: FreeTime,
     /// What lies on the ground. The last field saved.
@@ -668,6 +682,8 @@ impl Sim {
             known,
             dwarves,
             tasks: Vec::new(),
+            rooms: Vec::new(),
+            upset: BTreeSet::new(),
             next_order: 0,
             free: FreeTime::new(seed, home),
             items: Items::default(),
@@ -905,6 +921,7 @@ impl Sim {
             self.stops.sync(i, &self.dwarves[i]);
         }
         self.leave_shared_cells();
+        self.replan_rooms(&mut report);
         report.changed_chunks = self.chunks_to_remesh(&report);
         report
     }
@@ -960,7 +977,7 @@ impl Sim {
                 .min_by_key(|&(q, _)| !self.flat(q))
                 .map(|(to, kind)| Room::Step(to, kind))
         });
-        if let Some(room) = room {
+        if let Some(room) = room.or_else(|| self.off_the_dig(i)) {
             self.go_to_room(i, room);
         }
     }

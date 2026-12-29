@@ -251,6 +251,11 @@ impl TerrierSim {
             (Tool::DigDown, _) => OrderKind::DigDown,
             (Tool::Fell, _) => OrderKind::Fell,
             (Tool::Smooth, _) => self.smoothing(to_pos(block)),
+            (Tool::Fill, _) => {
+                let given = self.sim.order_fill(&[to_pos(block)]);
+                self.dig_check.invalidate();
+                return (given[0].err()).map_or_else(GString::new, |e| (&e.to_string()).into());
+            }
             (Tool::RampUp, Some(d)) => OrderKind::RampUp(d),
             (Tool::RampDown, Some(d)) => OrderKind::RampDown(d),
             (Tool::Stockpile, _) => return GString::from("drag to lay out a stockpile"),
@@ -283,11 +288,20 @@ impl TerrierSim {
         let Some(areas) = self.area(from, to) else {
             return dict(&[("ok", false.to_variant()), ("text", "".to_variant())]);
         };
-        let start = self.tool.target(Pos::new(from.x, from.y, from.z));
+        let start = match self.tool {
+            Tool::Fill => Tool::filled(self.sim.world(), to_pos(from), self.view_level),
+            tool => tool.target(to_pos(from)),
+        };
         let wrong = self.wrong_tool(start);
         let mut results = Vec::new();
         for (kind, targets) in &areas {
-            results.extend(self.sim.order_area(targets, *kind));
+            if *kind == OrderKind::Fill {
+                results.extend(
+                    (self.sim.order_fill(targets).into_iter()).map(|r| r.map(|()| OrderId(0))),
+                );
+            } else {
+                results.extend(self.sim.order_area(targets, *kind));
+            }
         }
         let targets: Vec<Pos> = areas.iter().flat_map(|(_, t)| t).copied().collect();
         let blocks = targets.len();
@@ -306,6 +320,17 @@ impl TerrierSim {
             }
             (0, Some(e)) => format!("Can't {verb}: {e}"),
             (0, None) if blocks == 0 => format!("Can't {verb}: nothing to {verb} here"),
+            _ if self.tool == Tool::Fill => {
+                format!(
+                    "{name} ordered on {}{all}{}",
+                    if given == blocks {
+                        String::new()
+                    } else {
+                        format!("{given} of ")
+                    },
+                    stones_for(&self.sim, given)
+                )
+            }
             _ if given == blocks => format!("{name} ordered on {all}"),
             _ => format!("{name} ordered on {given} of {all}{reasons}"),
         };
@@ -339,7 +364,11 @@ impl TerrierSim {
         let mut results = Vec::new();
         for (kind, targets) in &areas {
             let reaches = self.dig_check.reaches(&self.sim);
-            results.extend(self.sim.check_area(targets, *kind, reaches));
+            results.extend(if *kind == OrderKind::Fill {
+                self.sim.check_fill(targets, reaches)
+            } else {
+                self.sim.check_area(targets, *kind, reaches)
+            });
         }
         let targets: Vec<Pos> = areas.iter().flat_map(|(_, t)| t).copied().collect();
         let taken: Vec<Pos> = (targets.iter().zip(&results))
@@ -361,7 +390,17 @@ impl TerrierSim {
             (to.z - from.z).abs() + 1
         );
         let verb = self.tool.verb();
+        // Refused together: one reason for all.
+        let trapping = self.tool == Tool::Fill && results.contains(&Err(DigError::WouldTrap));
         let text = match taken.len() {
+            0 if trapping => format!("{size}: {}", DigError::WouldTrap),
+            n if self.tool == Tool::Fill && n > 0 => {
+                format!(
+                    "{size}, {} to fill{}",
+                    self.counted(&areas, |p| taken.contains(&p)),
+                    stones_for(&self.sim, n)
+                )
+            }
             0 => match self.wrong_tool(Pos::new(from.x, from.y, from.z)) {
                 Some(why) => format!("{size}, {why}"),
                 None => format!("{size}, nothing to {verb} here"),
@@ -719,6 +758,12 @@ impl TerrierSim {
         }
     }
 
+    /// "; 1 stone to lay", and whether there is one, after a click of the fill tool.
+    #[func]
+    fn stone_note(&self) -> GString {
+        (&stones_for(&self.sim, 1)).into()
+    }
+
     /// Per tool, in the tool bar's order (`Tool::ALL`): `{id, name, key, verb, group,
     /// ramp, drag}`; `id` names its icon and the shots pick it by it (`Tool::id`), the verb
     /// completes "Can't ...", `group` is its group on the bar (`Tool::group`), `ramp` is "down" or
@@ -739,6 +784,7 @@ impl TerrierSim {
                     | Tool::Fell
                     | Tool::Ladder
                     | Tool::Smooth
+                    | Tool::Fill
                     | Tool::Room
                     | Tool::Cancel => "",
                 };
@@ -1329,6 +1375,11 @@ impl TerrierSim {
         self.tool == Tool::Fell
     }
 
+    /// Whether the current tool is the fill tool, which points at holes (`slice::pointed_hole`).
+    pub fn fills(&self) -> bool {
+        self.tool == Tool::Fill
+    }
+
     /// Whether `Sim::order` would give the order, and then whether it would wait for a way in
     /// (no dwarf can reach it now, `DigError::refuses`), or why not: `Sim::check_order`'s answer,
     /// cheap enough for hover feedback every frame.
@@ -1347,7 +1398,10 @@ impl TerrierSim {
         let blocks = if self.tool == Tool::Cancel {
             self.shown_orders(to_v3i(block), to_v3i(block)).1
         } else {
-            vec![block, self.tool.target(block)]
+            match self.tool {
+                Tool::Fill => vec![self.ramp_target(block)],
+                tool => vec![block, tool.target(block)],
+            }
         };
         let reaches = self.dig_check.reaches(&self.sim);
         (blocks.into_iter()).any(|p| self.sim.waits_for_way_in(p, reaches))
@@ -1453,6 +1507,18 @@ impl TerrierSim {
                 .filter(|&p| is_floor(world, p) && !world.is_smooth_floor(p))
                 .collect();
             return Some(vec![(kind, walls), (OrderKind::SmoothFloor, floors)]);
+        }
+        if kind == OrderKind::Fill {
+            // Begun over a hole, the holes of the floor; begun on a floor, a block on each cell of it.
+            let world = self.sim.world();
+            let filled = |x, z| Tool::filled(world, Pos::new(x, from.y, z), self.view_level);
+            let y = filled(from.x, from.z).y;
+            let cells = zs
+                .flat_map(|z| xs.clone().map(move |x| (x, z)))
+                .map(|(x, z)| filled(x, z))
+                .filter(|p| p.y == y && !world.is_full(*p))
+                .collect();
+            return Some(vec![(kind, cells)]);
         }
         let y = self.tool.drag_level(from.y, self.view_level);
         let targets = zs
@@ -1569,7 +1635,10 @@ impl TerrierSim {
             return (None, check.map(|()| false).map_err(|e| e.to_string()));
         };
         if !tool.is_ramp() {
-            let target = tool.target(block);
+            let target = match tool {
+                Tool::Fill => self.ramp_target(block),
+                _ => tool.target(block),
+            };
             return (
                 None,
                 self.check_order(target, kind).map_err(|e| e.to_string()),
@@ -1619,6 +1688,7 @@ impl TerrierSim {
     /// or for a ramp tool the next step of a staircase (`ramp_options`).
     pub fn ramp_target(&self, block: Pos) -> Pos {
         match self.ramp_choice {
+            _ if self.tool == Tool::Fill => Tool::filled(self.sim.world(), block, self.view_level),
             Some((b, t, (target, _))) if b == block && t == self.tool => target,
             _ => block,
         }
@@ -2144,6 +2214,17 @@ fn stones_to_lay(plan: &RoomPlan) -> usize {
     plan.steps.iter().filter(|s| s.1.builds()).count()
 }
 
+/// "; 6 stones to lay", and whether the colony has them: rock dug meanwhile gives more.
+fn stones_for(sim: &Sim, laid: usize) -> String {
+    match (laid, sim.stones() as usize) {
+        (0, _) => String::new(),
+        (1, 0) => "; 1 stone to lay, none there: dig rock".to_owned(),
+        (n, there) if there < n => format!("; {n} stones to lay, only {there} there: dig rock"),
+        (1, _) => "; 1 stone to lay".to_owned(),
+        (n, _) => format!("; {n} stones to lay"),
+    }
+}
+
 /// The levels of the room's old ladder the plan takes down.
 fn ladder_gone(plan: &RoomPlan) -> usize {
     (plan.steps.iter())
@@ -2193,13 +2274,7 @@ fn room_text(
         return format!("Stairwell: from level {} up to level {}", low.y, high.y);
     }
     let laid = stones_to_lay(plan);
-    // The stones to lay: rock dug meanwhile gives more.
-    let stones = match (laid, sim.stones() as usize) {
-        (0, _) => String::new(),
-        (n, there) if there < n => format!("; {n} stones to lay, only {there} there: dig rock"),
-        (1, _) => "; 1 stone to lay".to_owned(),
-        (n, _) => format!("; {n} stones to lay"),
-    };
+    let stones = stones_for(sim, laid);
     let old = if ladder_gone(plan) > 0 {
         ", the old ladder taken down"
     } else if walls_up(plan) {
@@ -2347,10 +2422,15 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
             ("target", to_v3i(target).to_variant()),
             ("reason", reason.to_string().to_variant()),
         ]),
-        // The sim's own line, and the order marks to redraw: a ladder's orders went with it.
+        // The sim's own line, and the order marks to redraw: a ladder's orders went with it, or a room's are others.
         Event::LadderStopped { target, .. } => dict(&[
             ("type", "ladder_stopped".to_variant()),
             ("target", to_v3i(target).to_variant()),
+            ("text", sim.journal_line(event)?.to_variant()),
+        ]),
+        Event::RoomReplanned { low, .. } => dict(&[
+            ("type", "ladder_stopped".to_variant()),
+            ("target", to_v3i(low).to_variant()),
             ("text", sim.journal_line(event)?.to_variant()),
         ]),
         Event::CavernFound { at, blocks, .. } => dict(&[

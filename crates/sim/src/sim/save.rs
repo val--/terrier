@@ -46,7 +46,7 @@ use crate::world::{Block, Pos, World};
 /// 14: a room's stairs (codes `kind + 4 * (20 + rise)`; an order kind, `Step`), the same way.
 /// 15: what is left of a room's ceiling dug from its floor (an order kind, `BringDown`), the same way.
 /// 16: stones laid and ladders taken down (order kinds `Fill`, `Build` and `TakeLadder`; a dig job's stage, `Fetching`, and its
-/// `stone`, left out when he carries none), the same way.
+/// `stone`, left out when he carries none; the rooms being dug, `rooms`, left out when there is none), the same way.
 pub const SAVE_FORMAT: u32 = 16;
 /// The older formats `load_json` still reads: every format 15 save is a format 16 save with no such order; every format 14 save is a format 15 save with no such order; every format 13 save is a format 14 save with no stairs; every format 12 save is a format 13 save with no smooth floor;
 /// every format 11 save is a format 12 save with no smooth

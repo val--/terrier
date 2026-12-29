@@ -485,11 +485,11 @@ pub fn blink(cell: Cell, k: f32) -> Glyph {
 
 /// Whether the map shows the order on `p` (a block an order changes, or a tree's cell for
 /// felling) on `level`: the block a cell shows (`seen_block`), or a tree standing where a viewer
-/// on `level` sees it (`visible_depth`), its sign on the order's orange, or a stone to be laid in the open there.
+/// on `level` sees it (`visible_depth`), its sign on the order's orange, or a stone to be laid in the open there or in a hole of its floor.
 pub fn shown_order(world: &World, level: i32, p: Pos) -> bool {
     seen_block(world, level, p.x, p.z) == Some(p)
         || (world.is_air(p)
-            && (p.y == level || world.object_at(p).is_some())
+            && (p.y == level || p.y == level - 1 || world.object_at(p).is_some())
             && visible_depth(world, level, p).is_some())
 }
 
@@ -796,6 +796,20 @@ pub fn pointed_column(
         b
     };
     Some((at.x, at.z))
+}
+
+/// The hole in the floor of the level a ray of the 3D view cut there goes in by, for the fill tool: where it crosses the floor, not
+/// what it meets down there, a cell or more further. `None` where it meets something before, or the floor is whole.
+pub fn pointed_hole(
+    world: &World,
+    cut: Cut,
+    origin: [f32; 3],
+    dir: [f32; 3],
+) -> Option<(i32, i32)> {
+    let (x, z) = column_at_height(world, cut.level as f32, origin, dir)?;
+    let over = (cut.raycast(world, origin, dir)).is_some_and(|hit| hit.block.y >= cut.level);
+    let floor = Pos::new(x, cut.level - 1, z);
+    (!over && world.in_bounds(floor) && !world.get(floor).is_solid()).then_some((x, z))
 }
 
 /// The column (x, z) where a descending ray crosses `height`; `None` outside the world.
@@ -2554,12 +2568,16 @@ mod tests {
         );
         assert!(!shown_order(&w, 4, Pos::new(3, 1, 3)), "the roof hides it");
         assert!(
-            !shown_order(&w, 2, Pos::new(2, 1, 2)),
-            "no tree: an open cell, seen from above"
+            !shown_order(&w, 3, Pos::new(2, 1, 2)),
+            "no tree: an open cell, seen from high above"
         );
         assert!(
             shown_order(&w, 1, Pos::new(2, 1, 2)),
             "a stone to be laid there"
+        );
+        assert!(
+            shown_order(&w, 2, Pos::new(2, 1, 2)),
+            "or in a hole of the floor"
         );
     }
 

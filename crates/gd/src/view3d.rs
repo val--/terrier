@@ -1889,7 +1889,10 @@ impl TerrierView {
                 .flatten();
             match tree {
                 Some(base) => Some((base.x, base.z)),
-                None => slice::pointed_column(world, bridge.sim().known(), cut, o, d),
+                None => (bridge.fills())
+                    .then(|| slice::pointed_hole(world, cut, o, d))
+                    .flatten()
+                    .or_else(|| slice::pointed_column(world, bridge.sim().known(), cut, o, d)),
             }
         })
     }

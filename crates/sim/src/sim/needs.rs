@@ -796,6 +796,15 @@ impl Sim {
             Event::FoodLow { rations: 0 } => "The food has run out".to_owned(),
             Event::FoodLow { rations } => format!("Food running low: {rations} rations left"),
             Event::LadderStopped { .. } => return self.ladder_stopped_line(event),
+            Event::RoomReplanned { access, .. } => {
+                let by = match access {
+                    Some(super::Access::Ladder) => ", with a ladder",
+                    Some(super::Access::Stairs) => ", with stairs",
+                    Some(super::Access::Spiral) => ", with a spiral",
+                    None => "",
+                };
+                format!("Something in the way of a room: it is planned again{by}")
+            }
             _ => return None,
         })
     }

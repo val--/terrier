@@ -79,7 +79,7 @@ which cuts at the level. A dig marker over a ramp is a wedge.
 order tools"), 5 ladder: click a cell, PgDn / PgUp to its depth, click (below), 6 fell trees, 7
 stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 smooth walls and floors: drag over a room
 (below), 9 cancel: click or drag over
-orders to take them off (below); R turns
+orders to take them off (below), B a whole room, U fill a hole or lay a block; R turns
 the ramp a ramp tool would carve. Wheel or + / - zoom (by the character on the key, keypad too; hold to repeat), WASD / arrows or middle /
 right drag pan, F3 shows the performance readout, F4 sets the camera shake on digs (full, half,
 off), F6 the map's look
@@ -215,7 +215,7 @@ back; both keep the place looked at and the level. The game opens on the 3D view
   (`_whole_groups`); the level line under it, then the gauge and right of it the F3 readout; while
   paused the "Paused" label on the level line's row at the window's centre (see "Pause"); the tool
   bar bottom left; the message bottom centre, moved right of the tool bar where it would come within
-  12 px of it and there is room (`MESSAGE_ROOM`); the journal bottom right, lifted above the tool bar
+  12 px of it and there is room (`MESSAGE_ROOM`), over it and the journal when it is too long for that row; the journal bottom right, lifted above the tool bar
   when there is no room beside it; the legend (K, off at the start) right of the gauge, left out while
   it would cover another part (K then says there is no room).
 - The journal (`journal.gd`) tells the colony's events, newest at the foot: discoveries, orders
@@ -280,7 +280,7 @@ fireman pole (next) goes after Ladder, on a letter; its icon
   and a tip above it gives its key, name and use ("4  Ramp up: click (R turns the ramp)").
   The backing is the HUD's opaque panel: the map's glyphs do not show through.
 - In the 3D view cut at the level the bar works as on the map. Over the whole world
-  the eye is lit and the tools are greyed, under the line "Pick a tool (1-9, B) to give orders"; over a cell that line names it instead, no
+  the eye is lit and the tools are greyed, under the line "Pick a tool (1-9, B, U) to give orders"; over a cell that line names it instead, no
   tip covering it. A tool key or a click on a cell there cuts at the level, with that tool.
 - At 1280 x 720 the bar is about 680 by 44 px, from x 12, its bottom 64
   px above the window's.
@@ -299,8 +299,8 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
 - A drag over its floor, on the level shown, lays it out. PgUp / PgDn (T / G) then set its height, 2 to 6 levels
   (`ROOM_HEIGHTS`; 2 at first: a free block over a dwarf's head), the level shown staying; a click orders it, Esc or a
   right click drops it. The line at the foot says its size, the ground left over it, its ladder or stairs, or why it is refused.
-- Refused: no level of ground left over it, a hole in its floor, all open already, no wall for its ladder, no place for its stairs, out of
-  reach from its floor or its ladder (a room dug before is raised by two levels or more, not by one), a block that cannot be dug.
+- Refused: no level of ground left over it, a hole in its floor, all open already, no wall for its ladder, no place for its stairs, a block that
+  cannot be dug.
 - A dwarf digs no higher than his head. A room 3 high or more gets a ladder in one of its walls (`room_ladder`), which stays, or
   stairs (below): its floor's level and the ladder or stairs are dug first, then the levels from the top down, each once the one before is done
   (`RoomTurn`, saved with the order). Cancelling one of its blocks cancels what is left of the room.
@@ -322,7 +322,8 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   level over the ceiling: nothing leads out of there yet); it starts in the middle, and a click or a drag in the section puts it elsewhere. A floor of 3 by 3 is a stairwell alone, 2 to 40
   levels (`WELL_HEIGHTS`) from the level shown up: its ends, then as many of its landings as can be, open on what is dug or outdoors beside them. The section draws a sign of it, a zigzag up to where it
   comes out. In 3D it shows whole in its room (`tall.rs`, `mesher::build_lids`); alone it is cut as the rock is.
-- What is left of a ceiling where nobody gets any more is brought down from the floor (`OrderKind::BringDown`).
+- What is left of a ceiling where nobody gets any more is brought down from the floor (`OrderKind::BringDown`), and so is the whole of it when a dug room is
+  raised by one level: nobody could stand over it.
 - A room already dug is changed the same way: a click on its floor with the tool (the hover says "click to change it") lays it out as it
   stands (`Sim::room_at`, read from the blocks, so any room, however it was dug, `crates/sim/src/sim/dug.rs`), and its section makes it larger or gives it
   another access. `TerrierSim.check_room` answers `as_is` while nothing changes, and `laid`, the stones to lay (pale boxes; the line counts them, and says
@@ -333,7 +334,9 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
 - The new access is there before the old one goes: its old ladder is walled up, or taken down when the room now goes round it (`OrderKind::TakeLadder`); its old
   stairs are dug away from their top, their door walled up when it led nowhere else. An old spiral stays.
 - Not yet: ladders that tire.
-- Known limit: a cavern nobody knew of, opening in a room or its ladder or stairs, may leave the room unfinished; cancel it then.
+- A cavern nobody knew of that opens in a room or its stairs: the room is planned again on what is known now (`Sim::replan_rooms`, `Event::RoomReplanned`),
+  stones making good what is missing, with the access asked for or else a ladder; the journal says so.
+- Known limit: when that cannot be (its floor gone, its way in cut), what is left of the room waits; cancel it then, or fill the hole.
 - Shots: `--rooms-only` (`shots/rooms.gd`, `99*.png`), `--room-stairs-only` (`shots/room_stairs.gd`, `100*.png`), `--room-spiral-only` (`shots/room_spiral.gd`, `101*.png`), `--room-change-only` (`shots/room_change.gd`, `102*.png`), in no other run.
 
 A tall room shows whole from its floor's level (`crates/gd/src/tall.rs`): a roofed, known region 2 to 8 levels high
@@ -789,6 +792,12 @@ The tools, in the tool bar's order (a tool's key is its place on the bar, see "T
   is ordinary ground, and its logs lie there. Refused where there is no tree ("no tree to fell
   there"); a tree no dwarf can reach yet is ordered and waits, as a dig does (see the drags
   below). The cancel tool takes it off, as a dig.
+- U Fill (`Sim::order_fill`, `crates/sim/src/sim/fill.rs`): a stone laid by a dwarf, one each. On a hole in the shown level's floor, however deep, it gives that
+  floor back; on a floor, it puts a block on it. A drag begun over a hole takes the holes of its rectangle only, one begun on a floor the
+  cells whose floor is whole. In 3D a hole is pointed at by its opening (`slice::pointed_hole`). The line counts the stones, and says when there are too few: the
+  orders wait for rock to be dug. A drag's are cancelled as one, and laid from a hole's edge inward, from a floor's far end
+  back. Refused: a block there already, no rock beside it or under it, a ladder's way, or a dwarf cut off (then none of the drag is
+  ordered). It is rock again, and can be dug. Shots: `--fill-only` (`shots/fill.gd`, `103*.png`), in no other run.
 - 7 Stockpile: press on a floor, drag, release: the rectangle between the cells on the two blocks
   picked, on the first one's level, becomes stockpile where it is known flat floor (the rest is
   skipped); while dragging, a rectangle shows it (on the map in the stockpile's mauve with a light

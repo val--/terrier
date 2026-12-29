@@ -321,6 +321,8 @@ pub enum DigError {
     NotOpen,
     /// Fill, Build: a tree or a boulder stands in the cell, or a ramp or a ladder under it needs it open.
     InTheWay,
+    /// Fill, where the player asks: no block under the cell or beside it.
+    NothingHolds,
     /// TakeLadder: no ladder there.
     NoLadder,
 }
@@ -353,6 +355,7 @@ impl fmt::Display for DigError {
             }
             DigError::NotOpen => "there is a block there already",
             DigError::InTheWay => "something is in the way there",
+            DigError::NothingHolds => "no rock under it or beside it to hold a stone",
             DigError::NoLadder => "no ladder there",
         })
     }
@@ -645,6 +648,12 @@ impl Sim {
         reaches: &[Reach],
     ) -> Result<(), DigError> {
         check_blocks(&self.world, target, kind)?;
+        if kind == OrderKind::Fill && self.world.is_ladder(target) {
+            return Err(DigError::OnLadder);
+        }
+        if kind == OrderKind::Fill && !super::fill::is_held(&self.world, target) {
+            return Err(DigError::NothingHolds);
+        }
         if order_blocks(&self.world, target, kind)
             .iter()
             .any(|p| designated.contains(p))
@@ -753,7 +762,7 @@ impl Sim {
 
     /// Takes `gone` off the task list (a cancel, or a ladder's orders gone with one that failed,
     /// `fail_task`): a dwarf who took one drops it at once, idle.
-    fn drop_tasks(&mut self, gone: &[OrderId]) {
+    pub(super) fn drop_tasks(&mut self, gone: &[OrderId]) {
         self.tasks.retain(|t| !gone.contains(&t.id));
         for i in 0..self.dwarves.len() {
             let d = &mut self.dwarves[i];
@@ -1329,6 +1338,7 @@ impl Sim {
     ) -> Vec<OrderId> {
         let task = *self.task(order);
         let gone = self.with_ladders(&[order]);
+        self.upset.extend(task.room.map(|r| r.room));
         let event = match self.ladder_at(task.target) {
             Some(column) if task.kind.is_ladder() || gone.len() > 1 => {
                 self.ladder_stopped(&task, reason, &column, gone.len())

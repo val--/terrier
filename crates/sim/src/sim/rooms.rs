@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::dug::{bears, in_turn};
 use super::spiral::{is_pillar, is_well, leaves_joined, winds_through};
 use super::tasks::{manhattan, out_of_reach};
-use super::{DigError, OrderId, OrderKind, Sim, Task, check_blocks};
+use super::{DigError, Event, OrderId, OrderKind, Sim, Task, TickReport, check_blocks};
 use crate::path::Reach;
 use crate::world::{Dir, Pos, World};
 
@@ -33,7 +33,7 @@ pub struct RoomTurn {
 }
 
 /// How a dwarf gets from a room's floor up to its top level.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Access {
     /// In one of its walls.
     Ladder,
@@ -44,7 +44,7 @@ pub enum Access {
 }
 
 /// The access asked for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomWish {
     /// `None`: a ladder where the room needs one.
     pub access: Option<Access>,
@@ -53,6 +53,21 @@ pub struct RoomWish {
     /// `None`: where it does best.
     pub at: Option<Pos>,
 }
+
+/// A room being dug, to plan it again when something comes in its way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct RoomOrder {
+    /// `RoomTurn::room` of its orders.
+    room: OrderId,
+    low: Pos,
+    high: Pos,
+    wish: RoomWish,
+    /// How many times it was planned again.
+    again: u8,
+}
+
+/// How many times a room is planned again, at most.
+const REPLANS: u8 = 12;
 
 /// The access a room gets.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,9 +110,6 @@ pub enum RoomError {
     NoSpiral,
     /// Dwarves get to it only high in its walls, and no door of its stairs can be there: dug, it would cut them off.
     StairsCutOff,
-    /// This block of its top level, over open air, is out of a dwarf's reach: a room dug already made
-    /// taller by one level. By two, he stands on the lower one to dig the higher.
-    OutOfReach(Pos),
     /// This block cannot be dug.
     Block(Pos, DigError),
 }
@@ -124,11 +136,6 @@ impl fmt::Display for RoomError {
             RoomError::StairsCutOff => {
                 f.write_str("its way in is too high for stairs: a ladder there, or a way in lower")
             }
-            RoomError::OutOfReach(p) => write!(
-                f,
-                "nobody can stand high enough to dig level {} alone: make it one level taller",
-                p.y
-            ),
             RoomError::Block(p, e) => write!(f, "{e}, at level {}", p.y),
         }
     }
@@ -201,12 +208,13 @@ impl Sim {
         });
         // Its old stairs go last too, once there is another way up beside them: when one is asked for, or they no longer come up to a
         // wall. Else they stay.
-        let mut old = OldStairs::default();
-        if !same {
-            old = old_stairs(world, low, high);
-            if wish.access.is_none() && old.landing.is_empty() {
-                old.orders.clear();
-            }
+        let stay = there
+            .as_ref()
+            .filter(|_| same)
+            .map_or(&[][..], |a| &a.blocks);
+        let mut old = old_stairs(world, low, high, stay);
+        if (same || wish.access.is_none()) && old.landing.is_empty() {
+            old.orders.clear();
         }
         let of_the_room = |p: &Pos| {
             old.landing.contains(p)
@@ -234,10 +242,8 @@ impl Sim {
             return Err(RoomError::Open);
         }
         let tall = height > REACH;
-        let hangs = |p: &&Pos| p.y == high.y && !world.is_full(p.down());
-        if let Some(&p) = digs.iter().find(hangs).filter(|_| tall) {
-            return Err(RoomError::OutOfReach(p));
-        }
+        // Of a room dug already, a ceiling one level thick is brought down from the floor: over it nobody could stand.
+        let hangs = |p: Pos| tall && p.y == high.y && !world.is_full(p.down());
         let (access, carved, kept) = match wish.access {
             _ if same => (there.clone(), Vec::new(), BTreeSet::new()),
             Some(Access::Stairs) => {
@@ -304,7 +310,14 @@ impl Sim {
         // Given from the ceiling down as they are dug: between two as near, the older order goes first.
         digs.sort_by_key(|p| (turn(*p), p.z, p.x));
         let mut steps: Vec<_> = (carved.into_iter())
-            .chain(digs.into_iter().map(|p| (p, OrderKind::Dig, turn(p))))
+            .chain(digs.into_iter().map(|p| {
+                let kind = if hangs(p) {
+                    OrderKind::BringDown
+                } else {
+                    OrderKind::Dig
+                };
+                (p, kind, turn(p))
+            }))
             .collect();
         let last = steps.iter().map(|s| s.2).max().unwrap_or(0);
         steps.extend(
@@ -521,13 +534,97 @@ impl Sim {
         wish: RoomWish,
     ) -> Result<RoomPlan, RoomError> {
         let plan = self.check_room(low, high, wish)?;
-        let room = OrderId(self.next_order);
+        self.give_room(
+            &plan,
+            RoomOrder {
+                room: OrderId(self.next_order),
+                low,
+                high,
+                wish,
+                again: 0,
+            },
+        );
+        Ok(plan)
+    }
+
+    fn give_room(&mut self, plan: &RoomPlan, order: RoomOrder) {
+        let room = order.room;
+        let left: BTreeSet<OrderId> = (self.tasks.iter())
+            .filter_map(|t| Some(t.room?.room))
+            .collect();
+        self.rooms.retain(|r| left.contains(&r.room));
+        self.rooms.push(order);
         for &(target, kind, turn) in &plan.steps {
             self.push_task(target, kind);
             let task = self.tasks.last_mut().expect("just pushed");
             task.room = Some(RoomTurn { room, turn });
         }
-        Ok(plan)
+    }
+
+    /// Plans again, on what is known now, each room an order of which failed this tick: a cavern opened in it, say. With the access
+    /// asked for, else with a ladder, else none; what is open already is left, stones make good what is missing. When it cannot be, what is
+    /// left of it stays ordered.
+    pub(super) fn replan_rooms(&mut self, report: &mut TickReport) {
+        for room in std::mem::take(&mut self.upset) {
+            let Some(at) = self.rooms.iter().position(|r| r.room == room) else {
+                continue;
+            };
+            let order = self.rooms[at];
+            let left: Vec<OrderId> = (self.tasks.iter())
+                .filter(|t| t.room.is_some_and(|r| r.room == room))
+                .map(|t| t.id)
+                .collect();
+            if order.again >= REPLANS {
+                continue;
+            }
+            let mut after = self.clone();
+            after.drop_tasks(&left);
+            let (low, high) = (order.low, order.high);
+            let ladder = RoomWish {
+                access: Some(Access::Ladder),
+                at: None,
+            };
+            let tall = high.y - low.y >= REACH;
+            let mut wishes = vec![order.wish, RoomWish::default()];
+            if tall && !(order.wish.access == Some(Access::Spiral) && is_well(low, high)) {
+                wishes.insert(1, ladder);
+            }
+            let found =
+                (wishes.into_iter()).find_map(|wish| match after.check_room(low, high, wish) {
+                    Ok(plan) => Some(Some((plan, wish))),
+                    Err(RoomError::Open) => Some(None),
+                    Err(_) => None,
+                });
+            let Some(found) = found else {
+                continue;
+            };
+            let kind = found
+                .as_ref()
+                .and_then(|(plan, _)| Some(plan.access.as_ref()?.kind));
+            if let Some((plan, wish)) = found {
+                let room = OrderId(after.next_order);
+                let again = order.again + 1;
+                after.give_room(
+                    &plan,
+                    RoomOrder {
+                        room,
+                        wish,
+                        again,
+                        ..order
+                    },
+                );
+            }
+            *self = after;
+            // Told once, for all that failed.
+            let of_it = |e: &Event| matches!(e, Event::OrderFailed { target, .. } if in_box(low.offset(-1, 0, -1), high.offset(1, 2, 1), *target));
+            report.events.retain(|e| !of_it(e));
+            report.items_changed = true;
+            report.events.push(Event::RoomReplanned {
+                low,
+                high,
+                access: kind,
+            });
+        }
     }
 
     /// Whether a refusal `reason` leaves `order` in the list, to be tried again: one of a room's that
@@ -539,8 +636,8 @@ impl Sim {
         };
         match reason {
             DigError::WouldTrap => true,
-            // Its old stairs, to be taken away before what they stand on.
-            DigError::SupportsRamp => (self.tasks.iter()).any(|t| {
+            // Its old stairs or ladder, to be taken away before what they stand on.
+            DigError::SupportsRamp | DigError::SupportsLadder => (self.tasks.iter()).any(|t| {
                 t.target == task.target.up() && t.room.map(|r| r.room) == task.room.map(|r| r.room)
             }),
             _ => false,
@@ -607,12 +704,12 @@ struct OldStairs {
     door: Option<Pos>,
 }
 
-fn old_stairs(world: &World, low: Pos, high: Pos) -> OldStairs {
+fn old_stairs(world: &World, low: Pos, high: Pos, stay: &[Pos]) -> OldStairs {
     let mut old = OldStairs::default();
     let mut steps: Vec<(Pos, Dir)> = (low.y..=high.y)
         .flat_map(|y| (low.z..=high.z).map(move |z| (y, z)))
         .flat_map(|(y, z)| (low.x..=high.x).map(move |x| Pos::new(x, y, z)))
-        .filter(|&p| world.is_step(p))
+        .filter(|p| world.is_step(*p) && !stay.contains(p))
         // A spiral's wind round their pillar.
         .filter(|&p| !Dir::ALL.iter().any(|d| is_pillar(world, d.step(p, 0))))
         .filter_map(|p| Some((p, world.ramp(p)?)))

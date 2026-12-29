@@ -1,4 +1,4 @@
-//! The tools the player picks from: six orders, the stockpile, the ladder and the cancel tool, in
+//! The tools the player picks from: seven orders, the stockpile, the ladder and the cancel tool, in
 //! the tool bar's order (`Tool::ALL`, the one table the bar, the keys, the help and the shots
 //! derive from), and which way a carved ramp faces, engine-free. Both views use them: the hover
 //! preview and the click give the same order. The stockpile tool lays out a rectangle by dragging
@@ -32,6 +32,7 @@ pub enum Tool {
     Fell,
     Stockpile,
     Smooth,
+    Fill,
     Cancel,
 }
 
@@ -44,7 +45,7 @@ impl Tool {
     /// the bar, the keys, the help and the hints from this order (`TerrierSim.tool_info`); the shots pick tools by `id`. Adding a tool is one entry
     /// here plus its arms below (the compiler asks for each). Next: the fireman pole, after
     /// Ladder in group 1 (its icon, `godot/ui/icons/pole.svg`, is ready), on a letter as the room.
-    pub const ALL: [Tool; 10] = [
+    pub const ALL: [Tool; 11] = [
         Tool::Dig,
         Tool::DigDown,
         Tool::Room,
@@ -54,6 +55,7 @@ impl Tool {
         Tool::Fell,
         Tool::Stockpile,
         Tool::Smooth,
+        Tool::Fill,
         Tool::Cancel,
     ];
 
@@ -71,6 +73,7 @@ impl Tool {
             Tool::Smooth => '8',
             Tool::Cancel => '9',
             Tool::Room => 'B',
+            Tool::Fill => 'U',
         }
     }
 
@@ -86,6 +89,7 @@ impl Tool {
             Tool::Fell => "fell",
             Tool::Stockpile => "stockpile",
             Tool::Smooth => "smooth",
+            Tool::Fill => "fill",
             Tool::Cancel => "cancel",
         }
     }
@@ -96,7 +100,7 @@ impl Tool {
         match self {
             Tool::Dig | Tool::DigDown | Tool::Room => 0,
             Tool::RampDown | Tool::RampUp | Tool::Ladder => 1,
-            Tool::Fell | Tool::Stockpile | Tool::Smooth => 2,
+            Tool::Fell | Tool::Stockpile | Tool::Smooth | Tool::Fill => 2,
             Tool::Cancel => 3,
         }
     }
@@ -112,6 +116,7 @@ impl Tool {
             Tool::Fell => "Fell",
             Tool::Ladder => "Ladder",
             Tool::Smooth => "Smooth",
+            Tool::Fill => "Fill",
             Tool::Cancel => "Cancel",
         }
     }
@@ -128,6 +133,7 @@ impl Tool {
             Tool::Fell => "fell",
             Tool::Ladder => "carve a ladder",
             Tool::Smooth => "smooth",
+            Tool::Fill => "fill",
             Tool::Cancel => "cancel",
         }
     }
@@ -139,6 +145,7 @@ impl Tool {
             Tool::Fell => "tree",
             Tool::Smooth => "wall",
             Tool::Cancel => "order",
+            Tool::Fill => "cell",
             _ => "block",
         }
     }
@@ -178,6 +185,17 @@ impl Tool {
         }
     }
 
+    /// The cell the fill tool lays its stone in, in the column of `block`, the map shown at `level`: the floor's when that is open, a
+    /// hole, else the one over it.
+    pub fn filled(world: &World, block: Pos, level: i32) -> Pos {
+        let floor = Pos::new(block.x, level - 1, block.z);
+        if world.in_bounds(floor) && !world.get(floor).is_solid() {
+            floor
+        } else {
+            floor.up()
+        }
+    }
+
     pub const fn is_ramp(self) -> bool {
         matches!(self, Tool::RampDown | Tool::RampUp)
     }
@@ -191,7 +209,7 @@ impl Tool {
     /// tools, which click only: each ramp has its own direction.
     pub const fn drag(self) -> &'static str {
         match self {
-            Tool::Dig | Tool::DigDown | Tool::Fell | Tool::Smooth => "orders",
+            Tool::Dig | Tool::DigDown | Tool::Fell | Tool::Smooth | Tool::Fill => "orders",
             Tool::Stockpile => "stockpile",
             Tool::Ladder => "ladder",
             Tool::Cancel => "cancel",
@@ -210,6 +228,7 @@ impl Tool {
             Tool::RampDown => OrderKind::RampDown(rise),
             Tool::Fell => OrderKind::Fell,
             Tool::Smooth => OrderKind::Smooth,
+            Tool::Fill => OrderKind::Fill,
             Tool::Stockpile | Tool::Ladder | Tool::Cancel | Tool::Room => return None,
         })
     }
@@ -228,6 +247,7 @@ impl Tool {
             | Tool::Fell
             | Tool::Ladder
             | Tool::Smooth
+            | Tool::Fill
             | Tool::Room
             | Tool::Cancel => None,
         }
@@ -441,6 +461,21 @@ mod tests {
         );
         let b = Pos::new(5, 3, 5);
         assert_eq!(Tool::Cancel.target(b), b);
+    }
+
+    #[test]
+    fn the_fill_tool_takes_the_hole_else_the_cell_over_the_floor() {
+        let mut w = World::new(Pos::new(4, 6, 4));
+        for y in 0..3 {
+            for x in 0..4 {
+                w.set(Pos::new(x, y, 1), BlockKind::Rock);
+            }
+        }
+        w.set(Pos::new(1, 2, 1), BlockKind::Air);
+        w.set(Pos::new(1, 1, 1), BlockKind::Air);
+        let filled = |x| Tool::filled(&w, Pos::new(x, 0, 1), 3);
+        assert_eq!(filled(1), Pos::new(1, 2, 1));
+        assert_eq!(filled(2), Pos::new(2, 3, 1));
     }
 
     /// The bar: every tool once, ids unique, groups in bar order with no gap and no group split

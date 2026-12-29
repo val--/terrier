@@ -54,6 +54,7 @@ impl DigCheckCache {
                 Event::OrderCompleted { .. }
                     | Event::OrderFailed { .. }
                     | Event::LadderStopped { .. }
+                    | Event::RoomReplanned { .. }
             )
         });
         let world_changed = !report.changed_blocks.is_empty()

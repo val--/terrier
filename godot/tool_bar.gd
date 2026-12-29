@@ -53,6 +53,8 @@ var _bold: FontVariation
 ## How a tool is used, from what its drag does (TerrierSim.tool_info `drag`, `ramp`): for its tip
 ## and main.gd's help.
 static func how(tool: Dictionary) -> String:
+	if tool.id == "fill":
+		return "click or drag: a hole gets its floor back, a floor a block, a stone each"
 	match tool.drag:
 		"orders": return "click, or drag for an area"
 		"stockpile": return "drag an area (from a stockpile: take it out)"

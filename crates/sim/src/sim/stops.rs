@@ -214,6 +214,21 @@ impl Sim {
         }
     }
 
+    /// Where dwarf `i`, on a block another dwarf digs, goes when all there is round him is ordered too (a ledge left of a room's
+    /// level, say): past the others, to the nearest cell off the blocks being dug now.
+    pub(super) fn off_the_dig(&self, i: usize) -> Option<Room> {
+        let dug: BTreeSet<Pos> = (self.taken_blocks())
+            .filter_map(|(b, j)| (j != i).then_some(b))
+            .collect();
+        let on_dug = |q: Pos| dug.contains(&q) || dug.contains(&q.down());
+        if !self.free.on() || !on_dug(self.dwarves[i].pos) {
+            return None;
+        }
+        let mut taken = self.taken_cells();
+        taken.designated = dug;
+        self.walk_to_room(i, &taken).map(Room::Walk)
+    }
+
     /// The walk of fewest moves, at most `ROOM_MOVES`, from dwarf `i`'s cell to the nearest cell
     /// where a free dwarf may stop (`free_spot`), through cells others hold (passing is
     /// allowed). It crosses no block a task changes (its digger would hold his last hit), unless

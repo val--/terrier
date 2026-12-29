@@ -1479,6 +1479,12 @@ func _layout_hud() -> void:
 	journal.position = view - journal.size - Vector2(12.0, 64.0)
 	if journal.position.x < bar.end.x + 12.0:
 		journal.position.y = bar.position.y - 8.0 - journal.size.y
+	# Too long for the row under them (a room's, in a small window), it goes over the bar and the journal, in the map's part.
+	var low_row := [tools.get_global_rect()] + ([journal.get_global_rect()] if journal.visible else [])
+	if message.visible and low_row.any(func(r: Rect2): return r.intersects(message.get_global_rect())):
+		_fit(message, right - 24.0)
+		var top := minf(bar.position.y, journal.position.y if journal.visible else INF)
+		message.position = Vector2(maxf((right - message.size.x) / 2.0, 12.0), top - 8.0 - message.size.y)
 	map_legend.visible = legend_on
 	map_legend.size = Vector2.ZERO
 	map_legend.position = Vector2(perf_x, bar.position.y - 8.0 - map_legend.size.y)
@@ -1488,6 +1494,7 @@ func _layout_hud() -> void:
 			gauge.get_global_rect() if gauge.visible else Rect2(),
 			minimap.get_global_rect() if minimap.visible else Rect2(),
 			section.get_global_rect() if section.visible else Rect2(),
+			message.get_global_rect() if message.visible else Rect2(),
 			new_game.get_global_rect() if new_game.visible else Rect2(),
 			pause_mark.get_global_rect() if pause_mark.visible else Rect2()]:
 		if other.has_area() and legend.intersects(other):
@@ -1713,7 +1720,7 @@ func _order_hovered() -> void:
 	var wrong: bool = hover.get("wrong_tool", false)  # Dig on a floor, Dig down on a wall
 	var error: String = hover.dig_error if wrong else sim.order(hover.order_block, hover.get("order_rise", Vector3i.ZERO))
 	if error.is_empty():
-		_tell("%s ordered" % tool.name)
+		_tell("%s ordered%s" % [tool.name, sim.stone_note() if tool.id == "fill" else ""])
 		_orders_changed()
 	else:
 		_say("Can't %s: %s" % [tool.verb, error], false)
@@ -1741,6 +1748,8 @@ func start_drag(screen_pos: Vector2) -> void:
 		if _tools[sim.tool()].drag == "room":  # its floor is the level shown's, on a wall or on a floor
 			_drag.top = _drag.block.y + 1.0  # but the pointer goes on along what it is on
 			_drag.block.y = sim.view_level()
+		elif _tool_is("fill"):  # along the floor, over its holes
+			_drag.top = float(sim.view_level())
 
 
 ## Drops the drag under way, with no order: its previews go, the HUD's readout of it gives way to
@@ -2150,10 +2159,12 @@ func _update_hover(screen_pos: Vector2) -> void:
 	if not preview:
 		rise = hover.ramp
 	if rise == Vector3i.ZERO:
+		# The fill tool: where its stone goes, not what the pointer is on.
+		var at: Vector3i = hover.order_block if ok and _tool_is("fill") else hover.block
 		highlight.mesh = _refused_box if color == REFUSED_COLOR else _highlight_box
-		highlight.position = Vector3(hover.block) + Vector3.ONE * 0.5
+		highlight.position = Vector3(at) + Vector3.ONE * 0.5
 		highlight.scale = Vector3.ONE
-		_fit_under_cut(highlight, hover.block)
+		_fit_under_cut(highlight, at)
 	else:
 		highlight.mesh = _wedge(hover.order_block if preview else hover.block, rise)
 		highlight.position = Vector3.ZERO
@@ -2174,7 +2185,8 @@ func _pointed_ground(screen_pos: Vector2) -> Vector3:
 ## orders, with the hover box's margin and cut like it, in its own look (_drag_box), grey-blue
 ## when it orders `nothing`.
 func _show_drag_3d(from: Vector3i, to: Vector3i, tint: Color, blocks: bool, nothing: bool) -> void:
-	from.y = _drag.block.y
+	if not _tool_is("fill"):  # its own level: over what the pointer is on
+		from.y = _drag.block.y
 	var low := Vector3(mini(from.x, to.x), from.y + 1, mini(from.z, to.z))
 	var high := Vector3(maxi(from.x, to.x) + 1, from.y + 1, maxi(from.z, to.z) + 1)
 	var box: BoxMesh = _drag_box if blocks else _highlight_box as BoxMesh
@@ -2266,6 +2278,10 @@ func _wedge_for(block: Vector3i, rise: Vector3i, material: Material) -> ArrayMes
 	return world.ramp_wedge(block, rise, margin, CUT_MARGIN, material)
 
 
+func _tool_is(id: String) -> bool:
+	return _tools[sim.tool()].id == id
+
+
 ## The compass name of a unit horizontal direction (x east, z south).
 func _compass(d: Vector3i) -> String:
 	return {Vector3i(1, 0, 0): "east", Vector3i(-1, 0, 0): "west", Vector3i(0, 0, 1): "south",
@@ -2315,7 +2331,11 @@ func _hover_text() -> String:
 		var off_order: String = hover.get("off_order", "")
 		if not off_order.is_empty():
 			what += ", " + off_order
-		if hover.order_block != b:
+		if _tool_is("fill"):
+			if hover.get("dig_error", "").is_empty():
+				what = "the hole's floor back" if hover.order_block.y < sim.view_level() else "a block here"
+				what += sim.stone_note()
+		elif hover.order_block != b:
 			what += ", the next step down"
 		# An order there that no dwarf can reach yet (a room drawn before its entrance) waits; one
 		# given there would. The cancel tool hovers orders given.
