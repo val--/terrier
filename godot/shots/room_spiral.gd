@@ -22,16 +22,8 @@ func _shape_it() -> bool:
 	room = main._check_room()
 	if room.foot.x != to:
 		return kit.fail("room spiral shots: slid to %s, not %d: %s" % [room.foot, to, room.text])
-	# A click anywhere else in the room puts it there.
-	var s: Control = main.section
 	var other: int = room.low.x + 1 if to != room.low.x + 1 else room.high.x - 1
-	var face: Vector2 = s._face.global_position
-	var at: Vector2 = face + s._at(s._along(Vector3i(other, 0, 0)) - s._first, LEVEL - s._from.y) + Vector2.ONE * s._cell / 2.0
-	kit.hover(at)
-	await kit.frames(2)
-	_button(at, true)
-	_button(at, false)
-	await kit.frames(4)
+	await _pull("access", Vector2(other - to, 0.0))
 	room = main._check_room()
 	if room.foot.x != other:
 		return kit.fail("room spiral shots: put at %s, not %d: %s" % [room.foot, other, room.text])
@@ -47,10 +39,10 @@ func _shape_it() -> bool:
 
 func _dig_it() -> bool:
 	var room: Dictionary = main._check_room()
-	kit.click(_on_screen(room.low))
+	kit.key(KEY_ENTER)
 	await kit.frames(4)
 	if main.sim.designated_blocks().is_empty() or main.section.visible:
-		return kit.fail("room spiral shots: the click orders no room: %s" % main.message.text)
+		return kit.fail("room spiral shots: Enter orders no room: %s" % main.message.text)
 	await kit.park_mouse()
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), Fort.DIG_LIMIT):
 		return kit.fail("room spiral shots: %d orders left" % main.sim.designated_blocks().size())
@@ -102,10 +94,10 @@ func _dig_well(room: Dictionary) -> bool:
 		return kit.fail("room spiral shots: no stairwell: %s" % well.text)
 	await kit.shot("101i_stairwell")
 	Engine.time_scale = 1.0
-	kit.click(_on_screen(low))
+	kit.key(KEY_ENTER)
 	await kit.frames(4)
 	if main.sim.designated_blocks().is_empty():
-		return kit.fail("room spiral shots: the click orders no stairwell: %s" % main.message.text)
+		return kit.fail("room spiral shots: Enter orders no stairwell: %s" % main.message.text)
 	await kit.park_mouse()
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), Fort.DIG_LIMIT):
 		return kit.fail("room spiral shots: %d orders of the stairwell left" % main.sim.designated_blocks().size())

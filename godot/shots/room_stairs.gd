@@ -119,10 +119,10 @@ func _shape_it() -> bool:
 
 func _dig_it() -> bool:
 	var room: Dictionary = main._check_room()
-	kit.click(_on_screen(room.low))
+	kit.key(KEY_ENTER)
 	await kit.frames(4)
 	if main.sim.designated_blocks().is_empty() or main.section.visible:
-		return kit.fail("room stairs shots: the click orders no room: %s" % main.message.text)
+		return kit.fail("room stairs shots: Enter orders no room: %s" % main.message.text)
 	await kit.park_mouse()
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), Fort.DIG_LIMIT):
 		return kit.fail("room stairs shots: %d orders left" % main.sim.designated_blocks().size())

@@ -297,7 +297,7 @@ fireman pole (next) goes after Ladder, on a letter; its icon
 Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms.rs`; `main.gd` `room_click`):
 
 - A drag over its floor, on the level shown, lays it out. PgUp / PgDn (T / G) then set its height, 2 to 6 levels
-  (`ROOM_HEIGHTS`; 2 at first: a free block over a dwarf's head), the level shown staying; a click orders it, Esc or a
+  (`ROOM_HEIGHTS`; 2 at first: a free block over a dwarf's head), the level shown staying; Enter or the section's button orders it, a click does not; Esc or a
   right click drops it. The line at the foot says its size, the ground left over it, its ladder or stairs, or why it is refused.
 - Refused: no level of ground left over it, a hole in its floor, all open already, no wall for its ladder, no place for its stairs, a block that
   cannot be dug.
@@ -308,6 +308,11 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   under the mini-map while a room is laid out) shows the ground cut upright, along its longer side or its stairs
   (`TerrierSim.section`), as the colony knows it: sky, soil, tunnels, the room with a dwarf for scale, its ladder or stairs, how high it is and
   how much is left over it; a line on the mini-map shows where it cuts.
+- The game is paused while a room is laid out, from its first corner until it is ordered or dropped (`main.gd` `_hold_time`); Space does not
+  resume it then, and it stays paused after when the player had paused it before.
+- Laid out, it is dragged where it should be, in 3D, on the map or in the section (up and down too there, the level shown following), and so is its
+  ladder or its stairs, to any wall (`_room_press`, `_put_room`, `_put_access`). A room dug already is not moved. Shots:
+  `--room-move-only` (`shots/room_move.gd`, `106*.png`), in no other run.
 - The mouse shapes the room in its section: pull the ceiling or a side by its grip; the wheel raises or lowers it; slide the
   ladder or the stairs along the wall at the back, or into the wall at either end; Turn (R) looks a quarter further round, so each of
   the four walls comes to the back; three buttons choose a ladder, stairs or a spiral. The access goes to
@@ -319,7 +324,7 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   (`mesher.rs` `add_steps`).
 - A spiral (`Access::Spiral`, `crates/sim/src/sim/spiral.rs`): 3 by 3 cells round a pillar, a quarter turn a level, a flight in the middle of each side
   and a landing on each corner, on the block of rock left under each. In a room it goes through the ceiling, to the floor there is over it (or else the first
-  level over the ceiling: nothing leads out of there yet); it starts in the middle, and a click or a drag in the section puts it elsewhere. A floor of 3 by 3 is a stairwell alone, 2 to 40
+  level over the ceiling: nothing leads out of there yet); it starts in the middle, and a drag puts it elsewhere. A floor of 3 by 3 is a stairwell alone, 2 to 40
   levels (`WELL_HEIGHTS`) from the level shown up: its ends, then as many of its landings as can be, open on what is dug or outdoors beside them. The section draws a sign of it, a zigzag up to where it
   comes out. In 3D it shows whole in its room (`tall.rs`, `mesher::build_lids`); alone it is cut as the rock is.
 - What is left of a ceiling where nobody gets any more is brought down from the floor (`OrderKind::BringDown`), and so is the whole of it when a dug room is

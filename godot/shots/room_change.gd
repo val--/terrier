@@ -33,11 +33,11 @@ func _dig_it() -> bool:
 	_look(["", Vector2(32.0, 32.0), 11.0])
 	await kit.frames(3)
 	await kit.shot("102e_in_3d")
-	kit.click(_on_screen(changed.low))
+	kit.key(KEY_ENTER)
 	await kit.frames(4)
 	print("ordered: %s" % main.message.text)
 	if main.sim.designated_blocks().is_empty():
-		return kit.fail("room change shots: the click orders nothing: %s" % main.message.text)
+		return kit.fail("room change shots: Enter orders nothing: %s" % main.message.text)
 	await kit.park_mouse()
 	main.set_tool(main.tool_index("dig"))
 	await _film(VIEW, "102f_ordered")
@@ -81,11 +81,11 @@ func _dig_it() -> bool:
 
 func _order_it(room: Dictionary, what: String) -> bool:
 	Engine.time_scale = 1.0
-	kit.click(_on_screen(room.low))
+	kit.key(KEY_ENTER)
 	await kit.frames(4)
 	print("%s: %s" % [what, main.message.text])
 	if main.sim.designated_blocks().is_empty() or main.section.visible:
-		return kit.fail("room change shots: the click orders not %s: %s" % [what, main.message.text])
+		return kit.fail("room change shots: Enter orders not %s: %s" % [what, main.message.text])
 	await kit.park_mouse()
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), Fort.DIG_LIMIT):
 		return kit.fail("room change shots: %d orders left of %s" % [main.sim.designated_blocks().size(), what])

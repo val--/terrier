@@ -190,6 +190,12 @@ var tools: ToolBar
 ## the gold edge around the window (_build_pause_mark, placed by _layout_hud).
 var pause_mark: PanelContainer
 var _pause_edge: Panel
+var _pause_key: Label
+## A room is laid out, and the game paused for it (_hold_time).
+var _laying := false
+var _time_held := false
+## What the mouse holds of the room laid out, in the view (_room_press); empty: nothing.
+var _grab := {}
 
 const DwarfView := preload("res://dwarf_view.gd")
 const BirchLogs := preload("res://birch_logs.gd")
@@ -633,6 +639,7 @@ func _ready() -> void:
 	section = SectionView.new(sim, HUD_PANEL, MiniMap.BORDER)
 	$HUD.add_child(section)
 	section.pulled.connect(_pull_room)
+	section.moved.connect(_put_room)
 	section.access_chosen.connect(func(kind: String) -> void:
 		_room_access = kind
 		_room_at = ANYWHERE
@@ -704,6 +711,7 @@ func _process(delta: float) -> void:
 	var start := Time.get_ticks_usec()
 	var frame_start := start
 	var real := GameSpeed.real(delta)
+	_hold_time()
 	var events := sim.advance(delta)
 	birch.follow(sim)
 	if _level_cut() and rig.follow != null and sim.dwarf_cell(0).y != sim.view_level() \
@@ -793,6 +801,7 @@ func _process(delta: float) -> void:
 	else:
 		crowns_usec = 0
 	start = Time.get_ticks_usec()
+	_pull_grab(get_viewport().get_mouse_position())
 	_update_hover(get_viewport().get_mouse_position())
 	room_tags.visible = view_2d or _level_cut()
 	_room_outlines.visible = room_tags.visible
@@ -912,6 +921,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				turn_ramp()
 			KEY_ESCAPE when not event.echo and not _ladder.is_empty():
 				cancel_drag("Ladder dropped")
+			KEY_ENTER, KEY_KP_ENTER when not event.echo and not _room.is_empty():
+				if _check_room().tall > 0:
+					_fit_room()
+				else:
+					room_click()
 			KEY_ESCAPE when not event.echo and _room_shown():
 				cancel_drag("Room dropped")
 			KEY_PAGEUP, KEY_T:
@@ -940,11 +954,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.pressed and _tools[sim.tool()].drag == "ladder":
 			ladder_click(event.position)
 		elif event.pressed and not _room.is_empty():
-			room_click()
+			_room_press(event.position)
 		elif event.pressed and not _tools[sim.tool()].drag.is_empty():
 			start_drag(event.position)
 		elif event.pressed:
 			order_dig_at(event.position)
+		elif not _grab.is_empty():
+			_room_release(event.position)
 		elif not _drag.is_empty():
 			end_drag(event.position)
 
@@ -1261,8 +1277,33 @@ func look_at_cell(at: Vector2) -> void:
 ## stops: the view, the camera, the tools and the orders go on, and so does a drag under way. The
 ## pause mark shows at once.
 func toggle_pause() -> void:
+	if _time_held:  # goes on when the room is ordered or dropped
+		_refused_flash = 0.6
+		return
 	GameSpeed.toggle_pause()
 	_layout_hud()
+
+
+## The game is paused while a room is laid out, from its first corner until it is ordered or dropped; it goes on then, unless the player had
+## paused it before.
+func _hold_time() -> void:
+	var laying := _room_shown()
+	if laying == _laying:
+		return
+	_laying = laying
+	if laying and not GameSpeed.paused():
+		_time_held = true
+		GameSpeed.toggle_pause()
+	elif not laying and _time_held:
+		_time_held = false
+		GameSpeed.toggle_pause()
+	_pause_key.text = "until the room is ordered or dropped" if _time_held else "Space to resume"
+	_layout_hud()
+
+
+func _exit_tree() -> void:
+	if _time_held and GameSpeed.paused():  # a new game does not start paused by the last one's room
+		GameSpeed.toggle_pause()
 
 
 func _apply_view() -> void:
@@ -1849,6 +1890,7 @@ func cancel_drag(why := "Drag cancelled") -> bool:
 	_drag = {}
 	_ladder = {}
 	_room = {}
+	_grab = {}
 	_update_hover(get_viewport().get_mouse_position())
 	if not why.is_empty():
 		_say(why, false)
@@ -2004,15 +2046,138 @@ func _fit_room() -> void:
 	var fit := _check_room()
 	if fit.is_empty() or fit.tall == 0:
 		return
-	var down: Vector3i = Vector3i.DOWN * fit.down
-	_room.from += down
-	_room.to += down
-	if _room_at != ANYWHERE:
-		_room_at += down
-	if sim.view_level() != _room.from.y:
-		sim.set_view_level(_room.from.y)
-		_on_level_changed()
+	_put_room(fit.low + Vector3i.DOWN * fit.down)
 	_set_room_height(fit.tall)
+
+
+## The room laid out moved as it is, with the place chosen for its access, its lowest corner block at `low` or as near as the world goes; the
+## level shown is its floor's.
+func _put_room(low: Vector3i) -> void:
+	var there := _check_room()
+	if there.is_empty() or _room.get("dug", false):
+		return
+	var size: Vector3i = there.high - there.low
+	low = low.clamp(Vector3i.UP, sim.world_size() - Vector3i.ONE - size)
+	var by: Vector3i = low - Vector3i(there.low)
+	if by == Vector3i.ZERO:
+		return
+	_room.from += by
+	_room.to += by
+	if _room_at != ANYWHERE:
+		_room_at += by
+	if sim.view_level() != low.y:
+		sim.set_view_level(low.y)
+		_on_level_changed()
+	_update_hover(get_viewport().get_mouse_position())
+
+
+## What of the room laid out is under the pointer in the view: `{part, y}`, "access" (its ladder or its stairs, seen through the
+## room too) or "room", and how high in the world it was met; empty: nothing.
+func _room_part(mouse: Vector2) -> Dictionary:
+	var room := _check_room()
+	if room.is_empty() or _room.is_empty() or get_viewport().gui_get_hovered_control() != null:
+		return {}
+	var low := Vector3(room.low)
+	var size := Vector3(room.high - room.low) + Vector3.ONE
+	var steps: Array = [] if room.well else room.way + room.landings
+	if view_2d:
+		var on := _ground_at(mouse, low.y).floor()
+		if steps.any(func(b): return Vector2(b.x, b.z) == on):
+			return {"part": "access", "y": low.y}
+		if not room.dug and Rect2(low.x, low.z, size.x, size.z).has_point(on + Vector2(0.5, 0.5)):
+			return {"part": "room", "y": low.y}
+		return {}
+	var from := camera.project_ray_origin(mouse)
+	var along := camera.project_ray_normal(mouse)
+	var met: Variant = null
+	for b: Vector3i in steps:
+		var at: Variant = AABB(Vector3(b), Vector3.ONE).intersects_ray(from, along)
+		if at != null and (met == null or from.distance_squared_to(at) < from.distance_squared_to(met)):
+			met = at
+	if met != null:
+		return {"part": "access", "y": met.y}
+	met = null if room.dug else AABB(low, size).intersects_ray(from, along)
+	return {} if met == null else {"part": "room", "y": met.y}
+
+
+## The point of the ground, x and z, under a screen position, at the height `y`.
+func _ground_at(mouse: Vector2, y: float) -> Vector2:
+	if view_2d:
+		return slice.get_global_transform_with_canvas().affine_inverse() * mouse / slice.cell_size()
+	var from := camera.project_ray_origin(mouse)
+	var along := camera.project_ray_normal(mouse)
+	var at := from + along * ((y - from.y) / along.y)
+	return Vector2(at.x, at.z)
+
+
+## The mouse pressed while a room is laid out: it takes the room, or its access, under it. No order is given by it.
+func _room_press(mouse: Vector2) -> void:
+	var there := _check_room()
+	_grab = _room_part(mouse)
+	if _grab.is_empty():
+		_grab = {"part": ""}
+		return
+	_grab.start = _ground_at(mouse, _grab.y)
+	_grab.low = there.low
+	_grab.foot = there.foot
+	_grab.moved = false
+
+
+## What the mouse holds follows it, from cell to cell.
+func _pull_grab(mouse: Vector2) -> void:
+	var part: String = _grab.get("part", "")
+	if _room.is_empty():
+		_grab = {}
+	var shape := Input.CURSOR_ARROW
+	if not _room.is_empty():
+		var over: String = part if not part.is_empty() else _room_part(mouse).get("part", "")
+		shape = {"room": Input.CURSOR_MOVE, "access": Input.CURSOR_DRAG}.get(over, Input.CURSOR_ARROW)
+	if Input.get_current_cursor_shape() != shape and get_viewport().gui_get_hovered_control() == null:
+		Input.set_default_cursor_shape(shape)
+	if _grab.is_empty() or part.is_empty():
+		return
+	var by := Vector2i((_ground_at(mouse, _grab.y) - _grab.start).round())
+	if by == Vector2i.ZERO and not _grab.moved:
+		return
+	_grab.moved = true
+	var step := Vector3i(by.x, 0, by.y)
+	if part == "room":
+		_put_room(_grab.low + step)
+	else:
+		_put_access(_grab.foot + step)
+
+
+func _room_release(mouse: Vector2) -> void:
+	_pull_grab(mouse)
+	var tapped: bool = not _grab.get("moved", false)
+	_grab = {}
+	if tapped:
+		_room_tap()
+
+
+## Asks for the room's access nearest `cell`: in the wall there, or, for a spiral, its pillar on it.
+func _put_access(cell: Vector3i) -> void:
+	var room := _check_room()
+	var low: Vector3i = room.low
+	var high: Vector3i = room.high
+	var at := Vector2i(cell.x, cell.z)
+	var least := Vector2i(low.x, low.z)
+	var most := Vector2i(high.x, high.z)
+	if room.access == "spiral":
+		at = at.clamp(least + Vector2i.ONE, (most - Vector2i.ONE).max(least + Vector2i.ONE))
+	else:
+		var out := (at - at.clamp(least, most)).abs()
+		if out == Vector2i.ZERO:  # inside: out through the nearest wall
+			var ways := [[at.x - least.x, Vector2i(least.x - 1, at.y)], [most.x - at.x, Vector2i(most.x + 1, at.y)],
+				[at.y - least.y, Vector2i(at.x, least.y - 1)], [most.y - at.y, Vector2i(at.x, most.y + 1)]]
+			ways.sort_custom(func(a, b): return a[0] < b[0])
+			at = ways[0][1]
+		elif out.x >= out.y:
+			at = Vector2i(clampi(at.x, least.x - 1, most.x + 1), clampi(at.y, least.y, most.y))
+		else:
+			at = Vector2i(clampi(at.x, least.x, most.x), clampi(at.y, least.y - 1, most.y + 1))
+	_room_at = Vector3i(at.x, low.y, at.y)
+	_update_hover(get_viewport().get_mouse_position())
 
 
 ## The room already dug under the pointer (TerrierSim.room_at; empty: none), `block` being the hovered one on the level shown, asked
@@ -2033,27 +2198,32 @@ func _dug_room_at(block: Vector3i) -> Dictionary:
 func _open_dug_room(dug: Dictionary) -> bool:
 	if dug.is_empty():
 		return false
-	_room = {"from": dug.low, "to": Vector3i(dug.high.x, dug.low.y, dug.high.z)}
+	_room = {"from": dug.low, "to": Vector3i(dug.high.x, dug.low.y, dug.high.z), "dug": true}
 	_room_at = ANYWHERE
 	_room_access = dug.access
 	_set_room_height(dug.high.y - dug.low.y + 1)
 	return true
 
 
-## The click on a room laid out: orders it (TerrierSim.order_room), or says why not; it stays laid out then,
-## to be made lower, say. While it is a dug one not changed yet, a click on another dug one takes that.
+## A click in the view while a room is laid out orders nothing; while that is one ordered or dug, not changed yet, a click on another such
+## takes that one.
+func _room_tap() -> void:
+	var there := _check_room()
+	if there.is_empty() or not there.as_is or not hover.hit:
+		return
+	var at := Vector3i(hover.block.x, sim.view_level(), hover.block.z)
+	if _open_ordered_at(at):
+		return
+	var other := _dug_room_at(at)
+	if not other.is_empty() and other.low != there.low:
+		_open_dug_room(other)
+
+
+## Enter, or the section's button: orders the room laid out (TerrierSim.order_room), or says why not; it stays laid out then,
+## to be made lower, say.
 func room_click() -> void:
 	var there := _check_room()
-	if there.is_empty():
-		return
-	if there.as_is:
-		if hover.hit and _open_ordered_at(Vector3i(hover.block.x, sim.view_level(), hover.block.z)):
-			return
-		var other := _dug_room_at(Vector3i(hover.block.x, sim.view_level(), hover.block.z)) if hover.hit else {}
-		if not other.is_empty() and other.low != there.low:
-			_open_dug_room(other)
-		else:
-			_say("%s   %s" % [there.text, _room_hint(there)], true)
+	if there.is_empty() or there.as_is:
 		return
 	var done: Dictionary = sim.order_room(_room.from, _room.to, _room_tall(), _room_access, _room_at,
 		_room.get("id", -1))
@@ -2101,14 +2271,14 @@ func _room_hint(room: Dictionary) -> String:
 	if room.as_is:
 		return "shape it in the section, or choose another access"
 	if not room.ok:
-		return "Esc: drop it" if room.tall > 0 else "change it in the section, Esc: drop it"
-	var order := "   click: %s, Esc: drop it" % ("change it" if room.ordered >= 0 else "order it")
+		return "Enter: do it   Esc: drop it" if room.tall > 0 else "%sEsc: drop it" % ("" if room.dug else "drag it elsewhere   ")
+	var order := "   %sEnter: %s   Esc: drop it" % ["" if room.dug else "drag: move it   ", "change it" if room.ordered >= 0 or room.dug else "dig it"]
 	if not room.laid.is_empty():  # a long line already
 		return order.strip_edges()
 	if room.well:
 		return "PgUp / PgDn: how far up" + order
 	if spiral and room.ok:
-		return "click in the section: put the stairs there" + order
+		return "its stairs can be dragged" + order
 	if not spiral and room.high.x - room.low.x == 2 and room.high.z - room.low.z == 2:
 		return "Spiral, in the section: a stairwell alone" + order
 	return "PgUp / PgDn: height" + order
@@ -2116,7 +2286,7 @@ func _room_hint(room: Dictionary) -> String:
 
 ## The room laid out, shaped in its section: its lowest and highest corner blocks.
 func _pull_room(low: Vector3i, high: Vector3i) -> void:
-	_room = {"from": low, "to": Vector3i(high.x, low.y, high.z), "id": _room.get("id", -1)}
+	_room = {"from": low, "to": Vector3i(high.x, low.y, high.z), "id": _room.get("id", -1), "dug": _room.get("dug", false)}
 	_set_room_height(high.y - low.y + 1)
 
 
@@ -2134,6 +2304,7 @@ func _check_room() -> Dictionary:
 	if _room_check.get("key", []) != key:
 		_room_check = sim.check_room(from, to, tall, _room_access, _room_at, _room.get("id", -1))
 		_room_check.key = key
+		_room_check.dug = _room.get("dug", false)
 	return _room_check
 
 
@@ -3050,6 +3221,7 @@ func _build_pause_mark() -> void:
 	word.add_theme_font_size_override("font_size", 18)
 	word.add_theme_color_override("font_color", ToolBar.GOLD)
 	var key := Label.new()
+	_pause_key = key
 	key.text = "Space to resume"
 	key.add_theme_font_size_override("font_size", 14)
 	key.add_theme_color_override("font_color", Color(ToolBar.PALE, 0.75))

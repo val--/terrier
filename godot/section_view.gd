@@ -8,6 +8,8 @@ extends PanelContainer
 
 ## The room pulled to these corner blocks.
 signal pulled(low: Vector3i, high: Vector3i)
+## The room moved as it is, its lowest corner block there.
+signal moved(low: Vector3i)
 ## Its access chosen: "" (a ladder where it needs one), "stairs" or "spiral".
 signal access_chosen(kind: String)
 ## Its access put at the wall over this cell, on the floor's level, or its spiral's pillar on it.
@@ -71,9 +73,12 @@ var _first := 0
 ## Quarter turns from looking north, -1 while nobody turned it.
 var _turns := -1
 ## The room is laid out: it can be shaped. What the mouse holds of it, and what is under it: "left", "right", "ceiling",
-## "access", or a button ("turn", "ladder", "stairs", "spiral").
+## "access", "room" (all of it, moved), or a button ("turn", "ladder", "stairs", "spiral").
 var _open := false
 var _held := ""
+## The cell the room was taken by, along and up, and its lowest corner block then.
+var _taken := Vector2i.ZERO
+var _taken_low := Vector3i.ZERO
 var _over := ""
 var _cell := 1.0
 
@@ -224,13 +229,16 @@ func _part(at: Vector2) -> String:
 			return "left"
 		if absf(at.x - box.end.x) < REACH:
 			return "right"
-	# Its spiral is taken by it, or put anywhere else in the room at a click.
-	if _room.access == "spiral" and not _room.well and box.has_point(at):
-		return "access"
-	for block: Vector3i in _room.way + _room.landings:
-		if Rect2(_at(_along(block) - _first, block.y - _from.y), Vector2(_cell, _cell)).has_point(at):
-			return "access"
-	return ""
+	if not _room.well:
+		for block: Vector3i in _room.way + _room.landings:
+			if Rect2(_at(_along(block) - _first, block.y - _from.y), Vector2(_cell, _cell)).has_point(at):
+				return "access"
+	return "room" if box.has_point(at) and not _room.dug else ""
+
+
+## The cell under `at`, along and up from the world's floor.
+func _cell_at(at: Vector2) -> Vector2i:
+	return Vector2i(floori((at.x - NUMBERS) / _cell) + _first, floori((_face.size.y - FOOT - at.y) / _cell) + _from.y)
 
 
 func _point_at(part: String) -> void:
@@ -238,7 +246,7 @@ func _point_at(part: String) -> void:
 		return
 	_over = part
 	_face.mouse_default_cursor_shape = {"ceiling": CURSOR_VSIZE, "left": CURSOR_HSIZE, "right": CURSOR_HSIZE,
-		"access": CURSOR_DRAG, "": CURSOR_ARROW}.get(part, CURSOR_POINTING_HAND)
+		"access": CURSOR_DRAG, "room": CURSOR_MOVE, "": CURSOR_ARROW}.get(part, CURSOR_POINTING_HAND)
 	_face.queue_redraw()
 
 
@@ -265,8 +273,8 @@ func _on_input(event: InputEvent) -> void:
 					"stairs", "spiral": access_chosen.emit(part)
 					_:
 						_held = part
-						if part == "access" and _room.access == "spiral":
-							_pull(event.position)
+						_taken = _cell_at(event.position)
+						_taken_low = _room.low
 			MOUSE_BUTTON_LEFT when not _held.is_empty():
 				_held = ""
 				_key = []
@@ -286,6 +294,10 @@ func _pull(to: Vector2) -> void:
 	var high: Vector3i = _room.high
 	var span := _span()
 	var along := (to.x - NUMBERS) / _cell + _first
+	if _held == "room":
+		var by := _cell_at(to) - _taken
+		moved.emit(_taken_low + _right * by.x + Vector3i.UP * by.y)
+		return
 	if _held == "access":
 		var k := floori(along)
 		var last := span.x + span.y - 1

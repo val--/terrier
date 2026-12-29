@@ -64,10 +64,10 @@ func run() -> bool:
 	if not await _lay_out():
 		return false
 	Engine.time_scale = 1.0  # the click waits in game time
-	kit.click(_on_screen(room.low))
+	kit.key(KEY_ENTER)
 	await kit.frames(4)
 	if main.sim.designated_blocks().is_empty() or main.section.visible:
-		return kit.fail("rooms shots: the click orders no room: %s" % main.message.text)
+		return kit.fail("rooms shots: Enter orders no room: %s" % main.message.text)
 	await kit.park_mouse()
 	var orders: int = main.sim.designated_blocks().size()
 	for part in [["99e_dug_a_third", 0.67], ["99f_dug_two_thirds", 0.33], ["99g_done", 0.0]]:
