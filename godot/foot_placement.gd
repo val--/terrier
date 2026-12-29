@@ -130,7 +130,7 @@ func _process_modification_with_delta(delta: float) -> void:
 	var short := [Vector3.ZERO, Vector3.ZERO]  # in the skeleton's axes
 	for i in 2:
 		var toes := skel.get_bone_global_pose(_bones[i][3]).origin
-		short[i] = Vector3.BACK * (_stride - 1.0) * (toes.z - skel.get_bone_global_rest(_bones[i][3]).origin.z)
+		short[i] = Vector3.RIGHT * (_stride - 1.0) * (toes.x - skel.get_bone_global_rest(_bones[i][3]).origin.x)  # X: ahead of him
 		_hold(i, toes + short[i], to_world, delta)
 	# Ground under each foot (the middle of the sole), against the ground under the body.
 	var want := [0.0, 0.0]

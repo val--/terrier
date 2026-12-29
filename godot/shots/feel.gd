@@ -3,6 +3,11 @@ extends RefCounted
 
 const ShotKit := preload("res://shots/kit.gd")
 
+## Seed 42: the foot of the mountain's west face (x, z).
+const FOOT := Vector2(22.0, 22.5)
+## How far from the dwarf the block dug on the map may be, in cells.
+const NEAR := 12
+
 var kit: ShotKit
 var main: Node3D
 
@@ -28,7 +33,12 @@ func run() -> bool:
 	await kit.park_mouse()
 	var dwarf_at: Vector3 = main.dwarf.position
 	var near := func(h): return dwarf_at.distance_to(Vector3(h.block) + Vector3.ONE * 0.5)
-	var rock := kit.find_block(func(h): return h.dig_error.is_empty() and not h.waits and h.kind == "Rock", near)
+	var is_rock := func(h): return h.dig_error.is_empty() and not h.waits and h.kind == "Rock"
+	var rock := kit.find_block(is_rock, near)
+	if rock.is_empty():  # run alone, he is still out on the meadow: the mountain's foot
+		main.rig.position = Vector3(FOOT.x, dwarf_at.y, FOOT.y)
+		await kit.seconds(0.2)
+		rock = kit.find_block(is_rock, near)
 	if rock.is_empty():
 		return kit.fail("feel shots: no diggable rock near the dwarf")
 	var first: Dictionary = await _order_and_frame(rock.block, main.rig.ZOOM_DEFAULT)
@@ -82,8 +92,8 @@ func _feel_map_shots() -> bool:
 	var size: Vector3i = main.sim.world_size()
 	var target := {}
 	var best := INF
-	for z in range(maxi(0, dwarf_cell.z - 8), mini(size.z, dwarf_cell.z + 9)):
-		for x in range(maxi(0, dwarf_cell.x - 8), mini(size.x, dwarf_cell.x + 9)):
+	for z in range(maxi(0, dwarf_cell.z - NEAR), mini(size.z, dwarf_cell.z + NEAR + 1)):
+		for x in range(maxi(0, dwarf_cell.x - NEAR), mini(size.x, dwarf_cell.x + NEAR + 1)):
 			var hit: Dictionary = main.slice.pick((Vector2(x, z) + Vector2(0.5, 0.5)) * cs)
 			# A wall or floor, not grass if possible (two hits leave no hit before the break).
 			var d := Vector2(x - dwarf_cell.x, z - dwarf_cell.z).length() \

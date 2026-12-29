@@ -15,7 +15,6 @@ func _init(shot_kit: ShotKit) -> void:
 
 
 func run() -> bool:
-	kit.spawn_level = main.sim.dwarf_cell(0).y  # the ground level around the dwarf's spawn
 	await kit.seconds(1.0)
 	await kit.shot("01_initial")
 	print("shots: dwarf is the %s, %d primitives in the initial view" % [

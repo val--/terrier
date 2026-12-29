@@ -28,6 +28,8 @@ const MIN_EDGES := 6
 ## Inside the contour (0.1 wide; `cut_style::RIM`).
 const EDGE_INSET := 0.035
 const STEP := 16
+## Where it looks: the foot of the mountain's west face (x, z), its mass beside the open meadow.
+const FOOT := Vector2(17.0, 22.5)
 ## Sampled screen area: under the help and level lines, above the tool bar.
 const AREA := Rect2i(40, 110, 1200, 490)
 
@@ -45,6 +47,7 @@ func run() -> bool:
 	if screen.x < AREA.end.x or screen.y < AREA.end.y:  # off the image every pixel reads black
 		return kit.fail("readability: a window of at least %s is needed (1280 x 720), not %s" % [AREA.end, screen])
 	var rig_at: Vector3 = main.rig.position
+	main.rig.position = Vector3(FOOT.x, rig_at.y, FOOT.y)
 	var level_was: int = main.sim.view_level()
 	var level: int = main.sim.dwarf_cell(0).y - 2
 	main.sim.set_view_level(level)
@@ -53,6 +56,7 @@ func run() -> bool:
 	await kit.seconds(1.5)  # the glide to the level
 	if not main.world.level_mode():
 		return kit.fail("readability: L did not turn the level cut on")
+	main.get_node("Props").visible = false  # trees and their shadows are not the floor's own light
 	for step in 2:
 		main.message.modulate.a = 0.0  # the level messages, out of the comparison
 		var samples := _samples(level)
@@ -73,6 +77,7 @@ func run() -> bool:
 			level += 1
 			await kit.seconds(1.5)
 
+	main.get_node("Props").visible = true
 	var line: String = main.level_label.text
 	if not "below the surface" in line or not main.gauge.visible:
 		return kit.fail("readability: the level line does not say how far below the surface it is (%s) or there is no gauge" % line)

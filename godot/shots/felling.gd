@@ -24,6 +24,8 @@ extends RefCounted
 
 const ShotKit := preload("res://shots/kit.gd")
 const FAST := 4.0
+## The haul's: fourteen trips across the meadow.
+const HAUL_FAST := 10.0
 ## The dwarf's level on seed 42: he stands at y = 7 on the meadow west of the mountain.
 const LEVEL := 7
 ## Seed 42: two rock blocks of the mountain's west face at his level, dug from the meadow (as in
@@ -368,7 +370,7 @@ func _haul() -> bool:
 	_look_at(Vector2(cell.x + 0.5, cell.z + 0.5), 5.0)
 	await _frames(5)
 	await kit.shot("46b_log_carried_map")
-	Engine.time_scale = FAST
+	Engine.time_scale = HAUL_FAST
 	var start := Time.get_ticks_msec()
 	while main.sim.item_counts().loose > 0 or not main.sim.dwarf_carrying(0).is_empty():
 		if Time.get_ticks_msec() - start > 180000:

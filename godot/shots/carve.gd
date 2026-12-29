@@ -21,6 +21,11 @@ func _init(shot_kit: ShotKit) -> void:
 
 
 func run() -> bool:
+	# A new game: where the scenarios before left him, there may be no room for it.
+	main.sim.set_dwarf_count(1)
+	main.sim.set_free_time(false)
+	main.add_dwarf_views()
+	main._refresh_markers()
 	main.rig.follow = null
 	main.rig.set_zoom(12.0)
 	await kit.park_mouse()
@@ -29,10 +34,8 @@ func run() -> bool:
 	var top: Vector3i = main.sim.dwarf_cell(0)
 	var size: Vector3i = main.sim.world_size()
 	# The first way with room for the staircase and tunnel whose first floor block takes a ramp
-	# rising back towards the dwarf, as proposed: its entrance is his cell. +z first: on seed 42
-	# the scenarios before leave him at (19, 7, 19), and +x from there runs over a cavern, unknown
-	# to the colony, that would drop the third ramp (nothing solid under it); +z has none under it.
-	# Run alone, he stands elsewhere: a way where something rests over a ramp to come is passed over.
+	# rising back towards the dwarf, as proposed: its entrance is his cell. A way where
+	# something rests over a ramp to come is passed over.
 	var d := Vector3i.ZERO
 	var pos := Vector2.ZERO
 	for dir in [Vector3i(0, 0, 1), Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, -1)]:

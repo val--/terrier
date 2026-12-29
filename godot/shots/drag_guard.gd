@@ -62,7 +62,7 @@ func run() -> bool:
 	if not await kit.pick_tool("dig"):
 		return false
 	OS.add_logger(errors)
-	var ok: bool = await _case("the whole world", _whole_world, "Whole world (drag cancelled)") \
+	var ok: bool = await _case("the whole world", _whole_world, "Whole world (0: what is dug under it) (drag cancelled)") \
 		and await _case("Tab", _tab, "Drag cancelled") \
 		and await _case("level down", _level_down, "Drag cancelled") \
 		and await _case("another tool", _other_tool, "Drag cancelled") \

@@ -48,10 +48,14 @@ func _init(runner: Node, main_node: Node3D, dir: String) -> void:
 	node = runner
 	main = main_node
 	out_dir = dir
+	spawn_level = main.sim.dwarf_cell(0).y
 
 
 ## From now on, keeps the dwarf's last hit for `burst` and the bursts' impact time.
 func track_impacts() -> void:
+	if main.dwarf.has_meta("tracked"):  # by an earlier scenario
+		return
+	main.dwarf.set_meta("tracked", true)
 	main.dwarf.impact.connect(func(e):
 		last_hit = e
 		if impact_clock < 0.0:

@@ -17,6 +17,7 @@ func _init(shot_kit: ShotKit) -> void:
 ## the ramp's wedge (25). Then a burst close up on its second hit (or its only one): cracks, flash
 ## and dust on the slope (26). False after failing.
 func run() -> bool:
+	kit.track_impacts()
 	main.camera.near = 0.1
 	main.rig.set_zoom(12.0)
 	main.rig.position = main.dwarf.position
