@@ -1247,6 +1247,8 @@ pub struct TerrierView {
     /// The shown level's tall rooms (`tall::heights`), as of `solid_of`, and as a texture (`rooms`).
     tall: tall::Tall,
     tall_map: Option<Gd<ImageTexture>>,
+    columns: tall::Columns,
+    sunk_map: Option<Gd<ImageTexture>>,
     /// What closes its spirals at its ceiling (`mesher::build_lids`).
     lids: Option<Gd<MeshInstance3D>>,
     base: Base<Node3D>,
@@ -1427,6 +1429,8 @@ impl INode3D for TerrierView {
             day_map: None,
             tall: tall::Tall::default(),
             tall_map: None,
+            columns: tall::Columns::default(),
+            sunk_map: None,
             lids: None,
             base,
         }
@@ -1467,7 +1471,7 @@ impl TerrierView {
             if !self.day_waits {
                 self.update_daylight(bridge.sim().world(), bridge.grounds(), version, level);
             }
-            self.update_tall(bridge.sim(), version, level);
+            self.update_tall(bridge.sim(), bridge.tile_stamps(), version, level);
             self.update_solid(bridge.sim().world(), version, level);
         }
         if self.model && self.model_of != Some(version) {
@@ -2595,12 +2599,12 @@ impl TerrierView {
 
     /// Brings `tall` up to date, and what the shaders are shown of it: before `update_solid`, whose
     /// `solid_of` tells for what both were last made.
-    fn update_tall(&mut self, sim: &Sim, version: u64, level: i32) {
+    fn update_tall(&mut self, sim: &Sim, stamps: &TileStamps, version: u64, level: i32) {
         if self.solid_of == Some((version, level)) {
             return;
         }
         let (world, known) = (sim.world(), sim.known());
-        self.tall = tall::heights(world, known, level);
+        self.tall = self.columns.heights(world, known, level, stamps);
         let size = world.size();
         let bytes: Vec<u8> = (self.tall.heights.iter().enumerate())
             .flat_map(|(i, &high)| {
@@ -2627,9 +2631,16 @@ impl TerrierView {
         }
         let sunk = PackedByteArray::from(self.tall.sunk.clone());
         let sunk = Image::create_from_data(size.x, size.z, false, Format::R8, &sunk);
-        let sunk = sunk.and_then(|image| ImageTexture::create_from_image(&image));
+        if let Some(image) = sunk {
+            match &mut self.sunk_map {
+                Some(map) if (map.get_width(), map.get_height()) == (size.x, size.z) => {
+                    map.update(&image);
+                }
+                map => *map = ImageTexture::create_from_image(&image),
+            }
+        }
         self.cut_material
-            .set_shader_parameter("sunk", &sunk.to_variant());
+            .set_shader_parameter("sunk", &self.sunk_map.to_variant());
         let highest = self.tall.heights.iter().copied().max().unwrap_or(0).max(1);
         let tallest = (level as f32 + f32::from(highest)).to_variant();
         self.cut_material

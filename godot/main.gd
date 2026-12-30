@@ -356,6 +356,9 @@ var _thinned := {}
 @onready var _whole_sun: float = $Sun.light_energy
 var _thin_static := {}
 var _thin_key := []
+## Whether the crowns, and the shadows' fit, wait for the next frame: the one a block is dug has enough to do.
+var _thin_waits := false
+var _shadows_wait := false
 ## By still point (_still_points) in sight, the crowns hiding it from _thin_seen.
 var _thin_points := {}
 var _thin_seen := []
@@ -538,6 +541,7 @@ func _ready() -> void:
 	ghost_terrain = "--ghost-terrain" in OS.get_cmdline_user_args()
 	set_lamplight(not "--no-lamps" in OS.get_cmdline_user_args())
 	set_wind(0.0 if "--no-wind" in OS.get_cmdline_user_args() else 1.0)
+	slice.tells = _tells
 	_ghost_material = ShaderMaterial.new()
 	_ghost_material.shader = preload("res://ghost.gdshader")
 	if not (filming or benching):
@@ -1761,6 +1765,9 @@ func _fit_shadows() -> void:
 	if seen == _shadows_view:
 		return
 	var moved := view != _shadows_view.slice(0, view.size())
+	_shadows_wait = not _shadows_wait and not moved
+	if _shadows_wait:
+		return
 	_shadows_view = seen
 	var half: Vector2 = Vector2(screen.aspect(), 1.0) * rig.camera.size / 2.0
 	var depths: Vector2 = sim.view_depths(rig.camera.global_transform, half, rig.camera.position.z, _level_cut(), modelled())
@@ -1768,7 +1775,8 @@ func _fit_shadows() -> void:
 	if fit == _shadows_fit and not moved:
 		return
 	_shadows_fit = fit
-	if depths == Vector2.ZERO:
+	# Nothing in view, or, close up on a high level, all of it behind the camera: a view as deep as nothing showed nothing any more.
+	if fit.y <= 0.0:
 		$Sun.directional_shadow_max_distance = rig.fit_depth()
 		return
 	rig.camera.near = maxf(0.05, fit.x)
@@ -4274,7 +4282,9 @@ func _thin_crowns() -> void:
 	# From where the camera is, by metres: moved, it sees past other crowns.
 	var seen := [toward.snapped(Vector3.ONE * 0.01), camera.global_position.snapped(Vector3.ONE * 2.0)]
 	var key := [_items_key, seen, planning.on, modelled()]
-	if key != _thin_key:
+	# `_hover_terrain` is the last frame's until the hover is looked at, after this.
+	_thin_waits = not _thin_waits and key != _thin_key and seen == _thin_seen and sim.terrain_version() != _hover_terrain
+	if key != _thin_key and not _thin_waits:
 		_thin_key = key
 		if key[1] != _thin_seen:
 			_thin_seen = key[1]

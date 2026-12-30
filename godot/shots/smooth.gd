@@ -73,6 +73,28 @@ func run() -> bool:
 	await kit.shot("95h_map")
 	if again.given > 0 or torches < 4:
 		return kit.fail("smooth shots: %d walls left, %d torches" % [again.given, torches])
+	main.set_view_2d(false)
+	await kit.frames(4)
+	return _sees_ahead()
+
+
+## Whether the view always goes farther than it starts, close up and as low under the shown level as it comes when it glides up there: with all of
+## the ground behind it, it showed nothing, and nothing was pointed at.
+func _sees_ahead() -> bool:
+	var size: Vector3i = main.sim.world_size()
+	main.set_level_cut(true)
+	main.rig.set_zoom(main.rig.ZOOM_MIN)
+	for level in range(size.y - 1, 10, -5):
+		main.sim.set_view_level(level)
+		main._on_level_changed()
+		for x in range(0, size.x, 8):
+			for z in range(0, size.z, 8):
+				for under in [0, 10, 18, 26, 34]:
+					main.rig.position = Vector3(x, level - under, z)
+					main._fit_shadows()
+					if main.rig.camera.far <= main.rig.camera.near:
+						return kit.fail("smooth shots: the view from %s, level %d, goes from %.2f to %.2f" % [main.rig.position, level,
+							main.rig.camera.near, main.rig.camera.far])
 	return true
 
 

@@ -1429,10 +1429,10 @@ goes up with the ground, and it plays on as it would have (`tests/deepen.rs`). L
 height of a tree come from its cell. The caverns stay where the land was made. The shots, the benches and the tests keep 24, but with `--deep`.
 
 A block dug, in the game (30 Dec 2026, dev build, 128 by 128, 1,000 blocks ordered; median frame in ms, 3 without a dig): 10 over the whole
-world, 16 in the level cut, 8 in the planning view; 27, 45 and 47 before. Only what changed is looked at again: the orders' marks
-(`TerrierSim.changed_marks`), the model's cells (`model_cells.rs`) and the side view (`side.rs` `Depths`) by tile of the world; and what can wait
-does, for the next frame: the light under ground, the rooms dug and the hover, or a few a frame, the marks' fitting to the cut (`main.gd` `_fit_some`).
-`kit.marks_agree` checks that the marks kept are those made all anew.
+world, 10 in the level cut (16 at most), 8 in the planning view; 27, 45 and 47 before. Only what changed is looked at again: the orders' marks
+(`TerrierSim.changed_marks`), the model's cells (`model_cells.rs`), the tall rooms (`tall.rs` `Columns`) and the side view (`side.rs` `Depths`) by tile of the world; and what can wait
+does, for the next frame: the light under ground, the rooms dug, the hover, the shadows' fit and the crowns that give way, or a few a frame, the marks' fitting to the cut (`main.gd` `_fit_some`).
+A line on the console took 1 to 19 ms: the game says nothing of its times (`main.gd` `_tells`). `kit.marks_agree` checks that the marks kept are those made all anew.
 
 What the levels cost at 128 by 128 (`depth_timing`, 30 Dec 2026, release, ticks mean / max in ms):
 

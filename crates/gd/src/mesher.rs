@@ -1771,10 +1771,13 @@ pub fn build_caps(world: &World, level: i32, area: Area, hills: &Hills) -> MeshD
 pub fn build_lids(world: &World, level: i32, tall: &Tall) -> MeshData {
     let mut mesh = MeshData::default();
     for (i, (&high, &stairs)) in tall.heights.iter().zip(&tall.stairs).enumerate() {
+        if stairs < tall::LANDING || high < 2 {
+            continue;
+        }
         let (x, z) = (i as i32 % world.size().x, i as i32 / world.size().x);
         let p = Pos::new(x, level + i32::from(high) - 1, z);
         let goes_on = world.is_full(p.up()) || world.is_step(p.up());
-        if stairs < tall::LANDING || high < 2 || !world.is_full(p) || !goes_on {
+        if !world.is_full(p) || !goes_on {
             continue;
         }
         let [red, green, blue] = cap_of(world, p);

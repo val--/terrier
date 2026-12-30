@@ -126,6 +126,9 @@ pub struct TerrierSlice {
     lively: bool,
     #[var]
     scanlines: bool,
+    /// Whether each repaint is told on the console, for the benches and the shots: a line there can hold a player's frame up.
+    #[var]
+    tells: bool,
     /// Microseconds the last `draw` took, for the F3 readout.
     #[var]
     draw_usec: i64,
@@ -172,6 +175,7 @@ impl INode2D for TerrierSlice {
             ladder_hover: Vec::new(),
             lively: true,
             scanlines: false,
+            tells: false,
             draw_usec: 0,
             blink_clock: 0.0,
             fx: Lively::default(),
@@ -1049,12 +1053,14 @@ impl TerrierSlice {
             rs.canvas_item_add_texture_rect(self.terrain, map, backgrounds.get_rid());
         }
         self.painted_level = Some(level);
-        godot_print!(
-            "map_repainted level={} tiles={} usec={}",
-            level,
-            stale.len(),
-            start.elapsed().as_micros()
-        );
+        if self.tells {
+            godot_print!(
+                "map_repainted level={} tiles={} usec={}",
+                level,
+                stale.len(),
+                start.elapsed().as_micros()
+            );
+        }
     }
 }
 

@@ -942,20 +942,16 @@ impl TerrierSim {
 
     /// What changed in them since the last call, or with `all`, all of them: `{gone, new}`, the blocks whose mark is another or is no more, and
     /// the marks of those that have one now, as `order_marks` tells them, with `cleared`, how many cells a ramp to carve opens (2: the block
-    /// over it is to dig). Its `wall` is false for one to dig that hangs from a room's ceiling: its box stood in the air beside it.
+    /// over it is to dig).
     #[func]
     fn changed_marks(&mut self, all: bool) -> VarDictionary {
         let mut now = self.marks_now();
-        let (world, level) = (self.sim.world(), self.view_level);
         let over: Vec<Pos> = (now.iter())
             .filter(|(p, mark)| mark.carve && now.contains_key(&p.up()))
             .map(|(&p, _)| p)
             .collect();
         for p in over {
             now.get_mut(&p).expect("just seen").cleared = 2;
-        }
-        for (&p, mark) in now.iter_mut().filter(|(_, m)| m.wall && !m.smooth) {
-            mark.wall = (level..=p.y).all(|y| world.is_full(Pos::new(p.x, y, p.z)));
         }
         let was = std::mem::take(&mut self.marks);
         let was = if all { BTreeMap::new() } else { was };
