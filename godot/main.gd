@@ -22,6 +22,7 @@ extends Node3D
 ## off by default; _update_ghost).
 ## F9 turns the lamps on the dwarves' hats on or off underground, in the level cut (a trial, on by
 ## default; `--no-lamps`; _shine).
+## The keys beside the hour, `,` and `.` set how fast it goes (speed_keys.gd).
 ## Space pauses the game and resumes it (game_speed.gd: game time stops, the player's camera, HUD
 ## and orders do not); while paused, a "Paused" label at the top centre and a gold edge around the
 ## window say so (_layout_hud).
@@ -56,7 +57,7 @@ const BLOCKED_TIME := 4.0
 ## The help: one small label that names the key to all of them (HELP_ALL, help_full), by what they are
 ## for, a line each. {tool_keys} comes from the tools (_update_help).
 const HELP := "{H}: keys"
-const HELP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view only, no tool; again: whole world, then what is dug   {R}: turn stairs   Home: stairs up to the surface   {O}: see where a room's stairs come out\nCamera:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {Q} / {E}: rotate   {C}: angle   F4: shake on / off\nLevels:   PgUp / PgDn or {T} / {G}: level up / down   {L}: level cut on / off   {X}: low / full walls   F8: ghost terrain\nPlanning (room and stairs tools):   Right drag: turn   {X}: hide what is over the level   {P}: planning view on / off\nMap:   {K}: legend   F6: lively / plain   F7: scanlines   Mini-map: click to go there, wheel to zoom it\nDwarves:   {F}: follow one   {V} or click him in the whole world: his looks ({N}: what he does)   F9: hat lamps\nGame:   Space: pause   F3: performance\n{H}: close"
+const HELP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view only, no tool; again: whole world, then what is dug   {R}: turn stairs   Home: stairs up to the surface   {O}: see where a room's stairs come out\nCamera:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {Q} / {E}: rotate   {C}: angle   F4: shake on / off\nLevels:   PgUp / PgDn or {T} / {G}: level up / down   {L}: level cut on / off   {X}: low / full walls   F8: ghost terrain\nPlanning (room and stairs tools):   Right drag: turn   {X}: hide what is over the level   {P}: planning view on / off\nMap:   {K}: legend   F6: lively / plain   F7: scanlines   Mini-map: click to go there, wheel to zoom it\nDwarves:   {F}: follow one   {V} or click him in the whole world: his looks ({N}: what he does)   F9: hat lamps\nGame:   Space: pause   {slower} or {faster} key: slower or faster (1×, 2×, 4×)   F3: performance\n{H}: close"
 ## The help's space inside a group, where a wrap never breaks (_whole_groups); the shots read the
 ## help with it turned back into a space.
 const NO_BREAK := "\u00a0"
@@ -260,6 +261,7 @@ const DwarfEye := preload("res://dwarf_eye.gd")
 const Altitude := preload("res://altitude.gd")
 const Daylight := preload("res://daylight.gd")
 const SkyClock := preload("res://sky_clock.gd")
+const SpeedKeys := preload("res://speed_keys.gd")
 const Journal := preload("res://journal.gd")
 ## How wide the dark under a stone, a crate and a pile of logs is (metres; _ground_items), and how dark.
 const STONE_DARK := 0.52
@@ -314,6 +316,7 @@ var _eye_on := false
 var altitude: Altitude
 var daylight: Daylight
 var sky_clock: SkyClock
+var speed_keys: SpeedKeys
 ## The map's legend (K; off at the start), where _layout_hud puts it (_build_map_legend).
 var map_legend: PanelContainer
 var legend_on := false
@@ -595,7 +598,7 @@ func _ready() -> void:
 	set_lamplight(not "--no-lamps" in OS.get_cmdline_user_args())
 	# Its own: the wardrobe and the portraits keep the day's.
 	$WorldEnvironment.environment = $WorldEnvironment.environment.duplicate()
-	daylight = Daylight.new($Sun, $WorldEnvironment.environment, world)
+	daylight = Daylight.new($Sun, $WorldEnvironment.environment, world, _tree_props)
 	add_child(daylight)
 	# --hour=: held at that hour; the shots and the benches are at noon, but where they say.
 	if filming or benching:
@@ -933,6 +936,9 @@ func _ready() -> void:
 	eye.camera.environment = daylight.eyes
 	sky_clock = SkyClock.new()
 	$HUD.add_child(sky_clock)
+	speed_keys = SpeedKeys.new()
+	speed_keys.picked.connect(pick_speed)
+	$HUD.add_child(speed_keys)
 	camera.cull_mask &= ~DwarfEye.SEEN
 	$Sun.shadow_caster_mask &= ~DwarfEye.SEEN
 	$Sun.layers = DwarfEye.BOTH
@@ -1120,7 +1126,7 @@ func _process(delta: float) -> void:
 	room_tags.visible = view_2d or (_level_cut() and not looking) or planning.on
 	_room_outlines.visible = room_tags.visible
 	if room_tags.visible:
-		var panels := [tools, minimap, section, room_card, journal, level_panel, colony, side, help, message, new_game, sky_clock, leave_room].filter(func(c): return c.visible)
+		var panels := [tools, minimap, section, room_card, journal, level_panel, colony, side, help, message, new_game, sky_clock, speed_keys, leave_room].filter(func(c): return c.visible)
 		var held: Array = panels.map(func(c): return c.get_global_rect())
 		if planning.on and not view_2d:
 			held += planning.ruler
@@ -1217,6 +1223,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.physical_keycode:
 			KEY_SPACE when not event.echo:
 				toggle_pause()
+			KEY_COMMA when not event.echo:
+				_next_speed(-1)
+			KEY_PERIOD when not event.echo:
+				_next_speed(1)
 			KEY_F4 when not event.echo:
 				_say("Camera shake: %d%%" % roundi(100.0 * feel.cycle_shake()), true)
 			KEY_F when not event.echo and not view_2d:
@@ -1838,7 +1848,7 @@ func _start_new_game() -> void:
 		_say("No new game: %s" % error, false)
 		return
 	saves.path = ""  # nothing more of this game is saved
-	GameSpeed.set_speed(1.0)
+	GameSpeed.pick(1.0)
 	get_tree().root.set_meta(SaveGame.NEW_SEED, randi())
 	get_tree().reload_current_scene()
 
@@ -1898,6 +1908,24 @@ func toggle_pause() -> void:
 	_layout_hud()
 
 
+## The keys beside the hour (speed_keys.gd): the game at `speed`, or paused at 0, where a second click has it go on, as Space. While a room
+## is laid out it stays paused until the room is ordered or dropped, and goes on at that speed then.
+func pick_speed(speed: float) -> void:
+	if speed == 0.0:
+		toggle_pause()
+		return
+	GameSpeed.pick(speed, _laying)
+	if _laying:
+		toggle_pause()  # tells what it waits for
+	_layout_hud()
+
+
+## `,` and `.`: slower or faster, by a step.
+func _next_speed(by: int) -> void:
+	var at := SpeedKeys.SPEEDS.find(GameSpeed.going())
+	pick_speed(SpeedKeys.SPEEDS[clampi(at + by, 1, SpeedKeys.SPEEDS.size() - 1)])
+
+
 ## The game is paused while a room is laid out, from its first corner until it is ordered or dropped; it goes on then, unless the player had
 ## paused it before.
 func _hold_time() -> void:
@@ -1954,6 +1982,9 @@ func _update_help() -> void:
 	var labels := {"tool_keys": ToolBar.key_range(_tools)}
 	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_O, KEY_K, KEY_H, KEY_C, KEY_X, KEY_V, KEY_N, KEY_P]:
 		labels[OS.get_keycode_string(key)] = _key_label(key)
+	labels.slower = _key_label(KEY_COMMA)
+	labels.faster = _key_label(KEY_PERIOD)
+	speed_keys.name_keys(labels.slower, labels.faster)
 	var text := HELP_ALL if help_full else HELP
 	help.text = _whole_groups(text.format(labels))
 
@@ -1974,7 +2005,10 @@ static func _whole_groups(text: String) -> String:
 ## The label of the key at the position of `key` (named after US QWERTY) on the active layout.
 func _key_label(key: Key) -> String:
 	var label := DisplayServer.keyboard_get_label_from_physical(key)
-	return OS.get_keycode_string(label if label != KEY_NONE else key)
+	if label == KEY_NONE:
+		label = key
+	# A sign as it is printed on the key, not its name.
+	return String.chr(label) if label > KEY_SPACE and label < KEY_ASCIITILDE else OS.get_keycode_string(label)
 
 
 ## The tools can be used in the view shown: the 3D view cut at the level (or the map alone). Not on the whole world, where no level is shown to point at.
@@ -2309,10 +2343,13 @@ func _layout_hud(real := 0.0) -> void:
 	new_game.reset_size()
 	sky_clock.follow(sim.day(), sim.hour() if daylight.held < 0.0 else daylight.held)
 	sky_clock.reset_size()
-	var beside_help := (new_game.size.x + 8.0 if new_game.visible else 0.0) + sky_clock.size.x + 8.0
+	speed_keys.follow(GameSpeed.speed, GameSpeed.going())
+	speed_keys.reset_size()
+	var beside_help := (new_game.size.x + 8.0 if new_game.visible else 0.0) + sky_clock.size.x + 8.0 + speed_keys.size.x + 8.0
 	_fit(help, column - beside_help)
 	new_game.position = Vector2(help.get_rect().end.x + 8.0, help.position.y)
 	sky_clock.position = Vector2((new_game if new_game.visible else help).get_rect().end.x + 8.0, help.position.y)
+	speed_keys.position = Vector2(sky_clock.get_rect().end.x + 8.0, help.position.y)
 	level_panel.position = Vector2(help.position.x, help.position.y + help.size.y + 4.0)
 	pause_mark.visible = GameSpeed.paused()
 	_pause_edge.visible = pause_mark.visible
@@ -2389,7 +2426,7 @@ func _layout_hud(real := 0.0) -> void:
 			minimap.get_global_rect() if minimap.visible else Rect2(),
 			section.get_global_rect() if section.visible else Rect2(),
 			message.get_global_rect() if message.visible else Rect2(),
-			new_game.get_global_rect() if new_game.visible else Rect2(), sky_clock.get_global_rect(),
+			new_game.get_global_rect() if new_game.visible else Rect2(), sky_clock.get_global_rect(), speed_keys.get_global_rect(),
 			pause_mark.get_global_rect() if pause_mark.visible else Rect2()]:
 		if other.has_area() and legend.intersects(other):
 			map_legend.visible = false

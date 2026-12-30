@@ -67,6 +67,7 @@ extends Node
 ## with `--stairs-plan-only`, only stairs_plan.gd (123, stairs laid out by their grips in it; in no other run);
 ## with `--side-view-only`, only side_view.gd (121, the colony from the side: its clicks and its wheel; in no other run);
 ## with `--dwarf-eye-only`, only dwarf_eye.gd (122, what a clicked dwarf sees, whatever the level cut; in no other run);
+## with `--speed-only`, only speed.gd (127, how fast time goes; in no other run);
 ## with `--hours-only`, only hours.gd (126, the day and the night; in no other run);
 ## with `--level-hold-only`, only level_hold.gd (105, the column under the pointer kept through the levels; in no other run);
 ## with `--smooth-only`, only smooth.gd (95, walls worked smooth and their torches; in no other run);
@@ -239,6 +240,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/dwarf_eye.gd")]
 	if "--level-hold-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/level_hold.gd")]
+	if "--speed-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/speed.gd")]
 	if "--hours-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/hours.gd")]
 	if "--lamps-only" in OS.get_cmdline_user_args():

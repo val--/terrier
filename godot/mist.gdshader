@@ -41,5 +41,5 @@ void fragment() {
 	vec2 rim = min(at.xz, wide - at.xz);
 	float soft = smoothstep(0.0, 0.5, over) * smoothstep(3.2, 2.2, over) * smoothstep(0.0, 3.0, min(rim.x, rim.y));
 	ALBEDO = color;
-	ALPHA = sheet.x * thick * soft * (0.08 + 0.92 * bank);
+	ALPHA = sheet.x * thick * soft * (0.03 + 0.97 * bank);
 }

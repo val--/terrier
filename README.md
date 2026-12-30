@@ -463,8 +463,10 @@ PgDn / PgUp and the refusals are the map's own code on that cell (`pick_cell` in
 ### Pause
 
 Space pauses the game and Space resumes it; it starts running, and the pause is not saved.
-`godot/game_speed.gd` holds the game's speed, one value (0 paused, 1 normal; speeds such as 2 or
-4 would be more values of it, with no key yet), applied as `Engine.time_scale`, the one switch of
+The keys beside the hour (`speed_keys.gd`) pause it too, or have time go once, twice or four times as fast, as `,` (slower) and `.` (faster)
+do; the one in use glows. Picked while paused, a speed has the game go on; while a room is laid out, only once it is ordered or dropped. Shots: `--speed-only`
+(`shots/speed.gd`, `127*.png`, in no other run).
+`godot/game_speed.gd` holds the game's speed, one value (0 paused, 1 normal, 2 or 4; not saved), applied as `Engine.time_scale`, the one switch of
 game time. The shots stop game time the same way (`shots/kit.gd` `stop_time`, `step`); how the
 two compose is written once, at the top of `game_speed.gd`. The sim is untouched.
 
@@ -681,7 +683,7 @@ follows the dwarf; changing it by hand turns follow off.
   without it then with it, in no other run).
 - Under the open sky (`view3d.rs` `SHARED`, in both ground shaders): the mountain's rock drifts in hue, its beds in
   brightness, and moss grows here and there on its flats (`mountain`), but on no raw floor under a roof (`mesher::SHELTERED_ALPHA`); faint shadows of clouds cross the country with
-  the wind (`clouds`, `CLOUD`: well under a level's step, so they are not read as a hollow; still while paused or
+  the wind (`clouds.gdshaderinc`: in the cut well under a level's step, so they are not read as a hollow; still while paused or
   with `--no-wind`, where they lie); the turf over the side of a grass block hangs in blades of uneven length over
   its earth (`bare`, on the faces the mesher marks `FRINGE`), a plain edge from afar. Where turf meets bare ground at
   its height (dug earth, the mountain's rock), it grows over the edge in a wavy border of blades with a thin shade
@@ -695,8 +697,10 @@ follows the dwarf; changing it by hand turns follow off.
 - The meadow and its slopes have the same tufts, fainter (`view3d.rs` `lawn`), in the whole world and in the cut.
 - Day and night (`daylight.gd`, main.gd `_light_hour`): a day is 9,000 ticks, 15 minutes at normal speed (`crates/sim/src/day.rs`: told from the game's
   tick, so it is saved with it; no rule of the game depends on it yet), and a new game starts at 8. `HOURS` has the sun, the ambient light, the sky,
-  the mist, the dew and the fireflies hour by hour: a pink dawn with banks of mist on the meadow (`mist.gdshader`, four thin sheets) and dew that
-  glints from near, a clear day, a long golden evening, a blue night only just seen, with fireflies (`firefly.gdshader`). What moment it is stands
+  the mist, the dew and the fireflies hour by hour: a pink dawn with a thin mist on the meadow (`mist.gdshader`, four sheets), lilac shades and dew that
+  glints from near, a fresh morning, clouds whose shadows cross the noon (`clouds.gdshaderinc`, `cloud_shade`; on the trees too, and fainter in the cut,
+  `CUT_CLOUD`), pollen in the afternoon and in the evening a few leaves off the round trees (`motes.gdshader`), blue shades, a violet dusk, a blue night only
+  just seen, with fireflies (`firefly.gdshader`). What moment it is stands
   at the top left (`sky_clock.gd`), the hour in its tooltip. The sun turns with the hour in the whole world; in the cut and the planning view it stays that of
   noon and what is out of doors is darkened instead (`TerrierView.set_sky`), as what is underground has no hour. At night the engine's light stays up
   in the whole world too, and the ground, the trees and the dwarves are darkened (`outdoors`, `open_light`), so that a lamp's light shows on the
@@ -717,7 +721,8 @@ follows the dwarf; changing it by hand turns follow off.
   `cut_style::LAMPS` (40) of them itself, the level's torches after them, only on covered pixels in reach, and walks the level's blocks
   (`TerrierView.update_solid`, a texel a column) from the pixel to the lamp, so a wall stops the light.
   A dwarf puts his lamp out where a torch in sight lights him (`TerrierView.torch_lit`,
-  `cut_style::TORCH_LIT`), or the day (`DAY_LIT`).
+  `cut_style::TORCH_LIT`), or the day (`DAY_LIT`), and anywhere in a room with torches, up to 10 steps from one (`torch_room.rs`;
+  a room ends at its doors), or he would dazzle the others for nothing.
   The day comes in through what is open to the sky (`crates/gd/src/daylight.rs`): down a ladder's hole or a shaft it keeps
   0.82 of itself a level, nearly all in a wide pit, and 0.74 from a cell to the next out of the sky's sight, round corners
   too, so a room is light by its ladder and dark at its end, a tunnel by its mouth. Worked out for the whole world when a block changes; the shader
@@ -2874,8 +2879,9 @@ Not in the sim yet. The two parts have different owners:
   around the start, in rows with aisles between them and none by a ramp (`in_aisle`: heaped, they had dwarves walk through crates and sit in them), a third item kind (`Ration`, `%` on the map, crates in 3D), hauled and
   stacked as stones are. Dwarves walk round the crates: a cell with food costs every walk through it six flat steps
   more (`FOOD_PENALTY`), so they cross one only when the way round is longer or there is none; and round one who sleeps, twelve
-  (`SLEEPER_PENALTY`), even if he lay down after they set out (`Sim::round_sleepers`). Who is tired lies down out of the others' way if he can
-  (`Sim::passage`). Passed close by, he rolls over and grumbles in his sleep, and who passes goes on tiptoe, his eyes on him
+  (`SLEEPER_PENALTY`), even if he lay down after they set out (`Sim::round_sleepers`). Who is tired lies down out of the others' way if he can: he looks
+  up to 30 moves away (`Sim::berth`) for a place against a wall that is in no corridor one or two wide, before no door and by no way up (`roomy`),
+  and in a narrow one only when there is nothing else. Passed close by, he rolls over and grumbles in his sleep, and who passes goes on tiptoe, his eyes on him
   (`dwarf_view.gd` `_past_a_sleeper`); a hauler takes and
   puts down a ration from the cell beside, unless the pile and the stockpile cell are two steps apart or less.
   The journal tells a need gone urgent or empty, food running low (one

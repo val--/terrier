@@ -592,7 +592,7 @@ impl Sim {
 
     /// A cell free dwarf `i` may walk to: `standable`, it and the block under it known, neither
     /// changed by a task (he would have to step off), and held by no other dwarf (`stops`).
-    fn free_spot(&self, p: Pos, taken: &Taken, i: usize) -> bool {
+    pub(super) fn free_spot(&self, p: Pos, taken: &Taken, i: usize) -> bool {
         self.standable(p) && self.room_spot(p, taken, i)
     }
 

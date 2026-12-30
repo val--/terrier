@@ -16,6 +16,7 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 
 #include "res://above_cut.gdshaderinc"
 #include "res://wind.gdshaderinc"
+#include "res://clouds.gdshaderinc"
 
 // The hour's light, where the sun's own is not it (daylight.gd).
 global uniform vec3 open_light;
@@ -45,6 +46,7 @@ uniform vec3 fade3 = vec3(1.0);
 uniform float bark = 0.0;
 
 varying float world_y;
+varying vec3 shaded;  // by a cloud, the whole tree at once
 varying vec3 own_at;  // in the model's space, before the wind
 
 // How far the wind leans a tree BEND_AT metres up, more the higher; its leaves stir by FLUTTER too.
@@ -88,6 +90,7 @@ void vertex() {
 	world_y = at.y;
 	// The trunk and the crown alike, by the height over the foot, so they stay together.
 	vec3 foot = MODEL_MATRIX[3].xyz;
+	shaded = clouds(foot.xz);
 	float up = max(at.y - foot.y, 0.0) / BEND_AT;
 	vec3 moved = vec3(0.0);
 	moved.xz = lean(foot.xz, wind.x * SLOW) * BEND * up * up;
@@ -126,7 +129,7 @@ void fragment() {
 	if (bark > 0.5) {
 		own *= bark_tone(own_at);
 	}
-	ALBEDO = (cut ? greyed(own, 0.8, world_y > cut_y ? 0.95 : 1.05) : own) * (eye ? vec3(1.0) : fade) * open_light;
+	ALBEDO = (cut ? greyed(own, 0.8, world_y > cut_y ? 0.95 : 1.05) : own) * (eye ? vec3(1.0) : fade) * open_light * shaded;
 	SPECULAR = 0.5 * open_light.g;  // or the night was veiled in grey
 	ROUGHNESS = 0.85;
 }

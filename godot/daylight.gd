@@ -1,27 +1,30 @@
 extends Node3D
 ## The hours of the day (TerrierSim.hour): the sun crosses the sky and the moon takes over, and each hour has its light, its sky and its air: a pink dawn
-## with mist and dew on the meadow, a clear day, a long red evening, a blue night with fireflies.
+## with a little mist and dew on the meadow, a fresh morning, clouds that cross the noon, pollen in the afternoon, a long red evening with blue shades and a
+## few leaves in the wind, a violet dusk, a blue night with fireflies.
 ## The whole world is lit by the sun itself. In the level cut and the planning view the sun stays that of noon, for what is underground, where there is no
 ## hour, and the ground, the trees and the dwarves out of doors are drawn darker by as much (TerrierView.set_sky).
 ## main.gd calls `follow` each frame.
 
 const DwarfEye := preload("res://dwarf_eye.gd")
 
-## By the hour: the sun's (or the moon's) colour and energy, the ambient light's, the sky's colour, how much mist and dew there are, and how
-## many of the fireflies fly. Between two, a mix.
+## By the hour: the sun's (or the moon's) colour and energy, the ambient light's, the sky's colour, how much mist and dew there are, how
+## many of the fireflies fly, how dark the clouds' shadows are, how much pollen and how many leaves the wind carries. Between two, a mix.
 const HOURS := [
-	[0.0, Color(0.46, 0.62, 1.0), 0.13, Color(0.26, 0.38, 0.68), 0.11, Color(0.035, 0.05, 0.10), 0.0, 0.0, 1.0],
-	[4.3, Color(0.46, 0.62, 1.0), 0.13, Color(0.26, 0.38, 0.68), 0.11, Color(0.04, 0.06, 0.12), 0.25, 0.0, 0.5],
-	[5.1, Color(0.9, 0.5, 0.5), 0.0, Color(0.42, 0.44, 0.66), 0.62, Color(0.24, 0.23, 0.36), 0.7, 0.0, 0.0],
-	[6.2, Color(1.0, 0.66, 0.52), 1.15, Color(0.60, 0.50, 0.56), 0.50, Color(0.89, 0.77, 0.75), 1.0, 1.0, 0.0],
-	[7.5, Color(1.0, 0.82, 0.66), 1.35, Color(0.57, 0.51, 0.50), 0.57, Color(0.86, 0.80, 0.78), 0.6, 1.0, 0.0],
-	[9.5, Color(1.0, 0.96, 0.88), 1.35, Color(0.55, 0.5115, 0.451), 0.6, Color(0.74, 0.86, 0.91), 0.0, 0.0, 0.0],
-	[16.0, Color(1.0, 0.96, 0.88), 1.35, Color(0.55, 0.5115, 0.451), 0.6, Color(0.74, 0.86, 0.91), 0.0, 0.0, 0.0],
-	[18.0, Color(1.0, 0.80, 0.54), 1.4, Color(0.58, 0.48, 0.43), 0.56, Color(0.90, 0.80, 0.68), 0.0, 0.0, 0.0],
-	[19.6, Color(1.0, 0.58, 0.30), 1.9, Color(0.62, 0.45, 0.50), 0.60, Color(0.86, 0.48, 0.34), 0.0, 0.0, 0.0],
-	[20.6, Color(0.9, 0.40, 0.42), 0.0, Color(0.50, 0.42, 0.68), 0.62, Color(0.27, 0.20, 0.34), 0.0, 0.0, 0.2],
-	[21.6, Color(0.46, 0.62, 1.0), 0.13, Color(0.26, 0.38, 0.68), 0.11, Color(0.035, 0.05, 0.10), 0.0, 0.0, 1.0],
-	[24.0, Color(0.46, 0.62, 1.0), 0.13, Color(0.26, 0.38, 0.68), 0.11, Color(0.035, 0.05, 0.10), 0.0, 0.0, 1.0],
+	[0.0, Color(0.46, 0.62, 1.0), 0.13, Color(0.26, 0.38, 0.68), 0.11, Color(0.035, 0.05, 0.10), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+	[4.3, Color(0.46, 0.62, 1.0), 0.13, Color(0.26, 0.38, 0.68), 0.11, Color(0.04, 0.06, 0.12), 0.08, 0.0, 0.5, 0.0, 0.0, 0.0],
+	[5.1, Color(0.9, 0.5, 0.5), 0.0, Color(0.43, 0.42, 0.70), 0.62, Color(0.25, 0.23, 0.38), 0.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+	[6.2, Color(1.0, 0.69, 0.58), 1.15, Color(0.55, 0.48, 0.68), 0.52, Color(0.89, 0.77, 0.78), 0.26, 1.0, 0.0, 0.05, 0.0, 0.0],
+	[7.5, Color(1.0, 0.87, 0.72), 1.32, Color(0.51, 0.51, 0.62), 0.57, Color(0.84, 0.83, 0.84), 0.09, 1.0, 0.0, 0.10, 0.0, 0.0],
+	[9.5, Color(0.97, 0.99, 0.88), 1.35, Color(0.48, 0.54, 0.50), 0.6, Color(0.72, 0.87, 0.94), 0.0, 0.0, 0.0, 0.15, 0.0, 0.0],
+	[11.5, Color(1.0, 0.96, 0.88), 1.35, Color(0.55, 0.5115, 0.451), 0.6, Color(0.74, 0.86, 0.91), 0.0, 0.0, 0.0, 0.36, 0.0, 0.0],
+	[14.0, Color(1.0, 0.96, 0.88), 1.35, Color(0.55, 0.5115, 0.451), 0.6, Color(0.74, 0.86, 0.91), 0.0, 0.0, 0.0, 0.36, 0.0, 0.0],
+	[16.3, Color(1.0, 0.90, 0.72), 1.38, Color(0.55, 0.50, 0.50), 0.58, Color(0.82, 0.85, 0.82), 0.0, 0.0, 0.0, 0.15, 1.0, 0.0],
+	[18.0, Color(1.0, 0.79, 0.50), 1.42, Color(0.51, 0.48, 0.60), 0.56, Color(0.91, 0.80, 0.66), 0.0, 0.0, 0.0, 0.08, 0.7, 0.6],
+	[19.6, Color(1.0, 0.57, 0.29), 1.9, Color(0.53, 0.45, 0.66), 0.60, Color(0.86, 0.48, 0.34), 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+	[20.6, Color(0.9, 0.40, 0.42), 0.0, Color(0.47, 0.41, 0.74), 0.62, Color(0.26, 0.19, 0.37), 0.0, 0.0, 0.2, 0.0, 0.0, 0.0],
+	[21.6, Color(0.46, 0.62, 1.0), 0.13, Color(0.26, 0.38, 0.68), 0.11, Color(0.035, 0.05, 0.10), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+	[24.0, Color(0.46, 0.62, 1.0), 0.13, Color(0.26, 0.38, 0.68), 0.11, Color(0.035, 0.05, 0.10), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
 ]
 const NOON := 12.0
 ## When the sun rises and sets (its light is out then, and the moon's), how high it stands then and at noon, its way at noon (main.tscn) and how far aside of it it goes, degrees.
@@ -38,6 +41,11 @@ const SKY_SHARE := 0.3
 ## The mist's sheets: how high over the meadow's ground, metres, and how thick each is.
 const SHEETS := [[0.25, 0.24], [0.65, 0.20], [1.15, 0.15], [1.8, 0.09]]
 const FLIES := 260
+## The clouds' shadows at the most in the level cut: darker, they are read as a hollow in the ground.
+const CUT_CLOUD := 0.13
+## The grains of pollen, and the leaves that may come off a tree with a round crown.
+const POLLEN := 4000
+const LEAVES := 8
 
 ## The hour shown, for the shots; below 0, the game's.
 var held := -1.0
@@ -56,10 +64,16 @@ var _sheets: Node3D
 var _mist: ShaderMaterial
 var _flies: MultiMeshInstance3D
 var _glow: ShaderMaterial
+var _pollen: MultiMeshInstance3D
+var _pollen_look: ShaderMaterial
+var _leaves: MultiMeshInstance3D
+var _leaves_look: ShaderMaterial
+var _trees: Dictionary
 var _shown := []
 
 
-func _init(sun: DirectionalLight3D, sky: Environment, world: TerrierView) -> void:
+func _init(sun: DirectionalLight3D, sky: Environment, world: TerrierView, trees: Dictionary) -> void:
+	_trees = trees
 	_sun = sun
 	_sky = sky
 	_world = world
@@ -73,6 +87,10 @@ func _init(sun: DirectionalLight3D, sky: Environment, world: TerrierView) -> voi
 	_mist.shader = preload("res://mist.gdshader")
 	_glow = ShaderMaterial.new()
 	_glow.shader = preload("res://firefly.gdshader")
+	_pollen_look = ShaderMaterial.new()
+	_pollen_look.shader = preload("res://motes.gdshader")
+	_leaves_look = _pollen_look.duplicate()
+	_leaves_look.set_shader_parameter("leaf", true)
 
 
 ## What HOURS has at `hour`.
@@ -164,12 +182,24 @@ func follow(hour: float, noon: bool, energy: float, night_sky: Variant, misty: b
 	var by_open := Vector3(open.r, open.g, open.b)
 	_world.set_sky(by_open, Vector3(share.r / open.r, share.g / open.g, share.b / open.b), night_of(share), now[5], _sun.basis.z, now[7])
 	RenderingServer.global_shader_parameter_set("open_light", by_open)
+	RenderingServer.global_shader_parameter_set("cloud_shade", minf(now[9], CUT_CLOUD) if noon else now[9])
 	_sheets.visible = misty and now[6] > 0.01
 	_mist.set_shader_parameter("thick", now[6])
 	_mist.set_shader_parameter("color", now[5].lerp(Color.WHITE, 0.25 * share.g))
 	if _flies != null:
 		_flies.visible = misty and now[8] > 0.01
 		_glow.set_shader_parameter("share", now[8])
+	if roofs == null:
+		return
+	_pollen.visible = misty and now[10] > 0.01
+	_pollen_look.set_shader_parameter("share", now[10])
+	_pollen_look.set_shader_parameter("light", Vector3(share.r, share.g, share.b))
+	var falling: bool = misty and now[11] > 0.01
+	if falling and not _leaves.visible:
+		_leaves.multimesh = _off_the_trees()  # those that stand this evening
+	_leaves.visible = falling
+	_leaves_look.set_shader_parameter("share", now[11])
+	_leaves_look.set_shader_parameter("light", Vector3(share.r, share.g, share.b))
 
 
 ## The mist's sheets and the fireflies over a world the size of `roofs`, its meadow at the height `ground`.
@@ -177,7 +207,8 @@ func _lay(ground: float, roofs: Texture2D) -> void:
 	for sheet in _sheets.get_children():
 		sheet.free()
 	if _flies != null:
-		_flies.free()
+		for all in [_flies, _pollen, _leaves]:
+			all.free()
 		_flies = null
 	if roofs == null:
 		return
@@ -196,20 +227,52 @@ func _lay(ground: float, roofs: Texture2D) -> void:
 		sheet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		sheet.sorting_offset = i * 0.01
 		_sheets.add_child(sheet)
-	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE * 0.22
-	var swarm := MultiMesh.new()
-	swarm.transform_format = MultiMesh.TRANSFORM_3D
-	swarm.mesh = quad
-	swarm.instance_count = FLIES
+	_pollen_look.set_shader_parameter("roofs", roofs)
+	_leaves_look.set_shader_parameter("roofs", roofs)
 	var toss := RandomNumberGenerator.new()
 	toss.seed = 7
-	for i in FLIES:
-		swarm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(toss.randf() * wide.x, ground, toss.randf() * wide.y)))
-	_flies = MultiMeshInstance3D.new()
-	_flies.multimesh = swarm
-	_flies.material_override = _glow
-	_flies.layers = DwarfEye.BOTH
-	_flies.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_flies.custom_aabb = AABB(Vector3(0.0, ground - 2.0, 0.0), Vector3(wide.x, 8.0, wide.y))
-	add_child(_flies)
+	var about := AABB(Vector3(0.0, ground - 2.0, 0.0), Vector3(wide.x, 14.0, wide.y))
+	for one in [[FLIES, 0.22, _glow], [POLLEN, 0.07, _pollen_look], [0, 0.0, _leaves_look]]:
+		var swarm := _swarm(one[0], Vector2.ONE * one[1])
+		for i: int in one[0]:
+			swarm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(toss.randf() * wide.x, ground, toss.randf() * wide.y)))
+		var shown := MultiMeshInstance3D.new()
+		shown.multimesh = swarm
+		shown.material_override = one[2]
+		shown.layers = DwarfEye.BOTH
+		shown.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		shown.custom_aabb = about
+		shown.visible = false
+		add_child(shown)
+		if one[2] == _glow:
+			_flies = shown
+		elif one[2] == _pollen_look:
+			_pollen = shown
+		else:
+			_leaves = shown
+
+
+static func _swarm(many: int, size: Vector2) -> MultiMesh:
+	var quad := QuadMesh.new()
+	quad.size = size
+	var swarm := MultiMesh.new()
+	swarm.transform_format = MultiMesh.TRANSFORM_3D
+	swarm.use_custom_data = true
+	swarm.mesh = quad
+	swarm.instance_count = many
+	return swarm
+
+
+## Leaves in the crowns of the trees with a round one, each told the height of its tree's foot.
+func _off_the_trees() -> MultiMesh:
+	var round_ := _trees.values().filter(func(tree): return is_instance_valid(tree) and int(tree.get_meta("variant")) % 2 == 0)
+	var swarm := _swarm(round_.size() * LEAVES, Vector2(0.17, 0.11))
+	var toss := RandomNumberGenerator.new()
+	toss.seed = 11
+	for i in swarm.instance_count:
+		var tree: Node3D = round_[i / LEAVES]
+		var way := toss.randf() * TAU
+		var at := tree.position + Vector3(cos(way) * 0.7, float(tree.get_meta("height")) * toss.randf_range(0.45, 0.8), sin(way) * 0.7)
+		swarm.set_instance_transform(i, Transform3D(Basis.IDENTITY, at))
+		swarm.set_instance_custom_data(i, Color(tree.position.y, 0.0, 0.0))
+	return swarm

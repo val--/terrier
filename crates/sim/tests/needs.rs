@@ -891,26 +891,63 @@ fn a_dwarf_goes_round_one_who_sleeps_and_over_him_when_he_must() {
 }
 
 /// A corridor that opens on a room: he does not lie down in the corridor.
-#[test]
-fn a_tired_dwarf_lies_down_out_of_the_way() {
-    let mut world = World::new(Pos::new(16, 8, 10));
-    for y in 0..=3 {
-        for z in 0..10 {
-            for x in 0..16 {
-                let open = y == 3
-                    && ((z == 4 && (1..8).contains(&x))
-                        || ((2..7).contains(&z) && (8..13).contains(&x)));
-                if !open {
-                    world.set(Pos::new(x, y, z), BlockKind::Rock);
+/// Rock but for the floor `plan`, `.` open, and where the dwarf who stands at `x`, `z` lies down when he is worn out.
+fn lies_down_in(plan: &[&str], x: i32, z: i32) -> (i32, i32) {
+    let mut world = World::new(Pos::new(plan[0].len() as i32, 8, plan.len() as i32));
+    for y in 0..=4 {
+        for (z, row) in plan.iter().enumerate() {
+            for (x, cell) in row.bytes().enumerate() {
+                if y != 3 || cell == b'#' {
+                    world.set(Pos::new(x as i32, y, z as i32), BlockKind::Rock);
                 }
             }
         }
     }
-    let mut sim = Sim::with_world(1, world, &[Pos::new(5, 3, 4)]);
+    let mut sim = Sim::with_world(1, world, &[Pos::new(x, 3, z)]);
     sim.set_free_time(false);
     let id = sim.dwarves()[0].id;
     sim.set_gauges(id, terrier_sim::HUNGER_FULL, 0);
-    run(&mut sim, 400);
+    run(&mut sim, 600);
     assert_eq!(sim.dwarves()[0].why(), Why::Sleep { asleep: true });
-    assert!(sim.dwarves()[0].pos.x >= 8, "{:?}", sim.dwarves()[0].pos);
+    (sim.dwarves()[0].pos.x, sim.dwarves()[0].pos.z)
+}
+
+#[test]
+fn a_tired_dwarf_lies_down_out_of_the_way() {
+    // From a long way down the corridor: in the room, against its wall, and not before its door.
+    let plan = [
+        "########################",
+        "#################.....##",
+        "#################.....##",
+        "#.....................##",
+        "#################.....##",
+        "#################.....##",
+        "########################",
+    ];
+    let (x, z) = lies_down_in(&plan, 4, 3);
+    assert!(x >= 17 && (x, z) != (17, 3), "in the way, at {x}, {z}");
+    let walled = x == 17 || x == 21 || z == 1 || z == 5;
+    assert!(walled, "in the middle, at {x}, {z}");
+    // Nor in a corridor two wide, when there is better.
+    let plan = [
+        "####################",
+        "############.....###",
+        "#................###",
+        "#................###",
+        "############.....###",
+        "############.....###",
+        "####################",
+    ];
+    let (x, z) = lies_down_in(&plan, 5, 2);
+    assert!(x >= 12, "in the corridor, at {x}, {z}");
+}
+
+#[test]
+fn a_tired_dwarf_lies_down_in_a_passage_when_there_is_nothing_else() {
+    assert_eq!(
+        lies_down_in(&["#########", "#.......#", "#########"], 4, 1),
+        (4, 1)
+    );
+    let (_, z) = lies_down_in(&["#########", "#.......#", "#.......#", "#########"], 4, 1);
+    assert!(z == 1 || z == 2);
 }

@@ -1,7 +1,7 @@
 extends RefCounted
 ## Shots 126 (`--hours-only`, in no other run): the day and the night (daylight.gd), on the meadow and through a dwarf's eyes: dawn, noon, evening and night. Fails unless the hour goes on
 ## with the game, the ground goes from day to night without a jump and is only just seen at night, and the dwarves out of doors have their lamps lit
-## at night and out by day.
+## at night and out by day, and the wind carries pollen in the afternoon and leaves in the evening, at no other time and never under the ground.
 
 const ShotKit := preload("res://shots/kit.gd")
 const Daylight := preload("res://daylight.gd")
@@ -48,6 +48,8 @@ func run() -> bool:
 		print("hours %s outdoors=%d lit=%d" % [one[0], out.size(), lit.size()])
 		if out.is_empty() or lit.size() != (out.size() if one[0] == "night" else 0) and one[0] in ["noon", "night"]:
 			return kit.fail("hours: %d lamps lit of %d at %s" % [lit.size(), out.size(), one[0]])
+	if not await _in_the_wind():
+		return false
 	main.pick_dwarf(0)
 	for one in MOMENTS:
 		main.daylight.held = one[1]
@@ -57,6 +59,25 @@ func run() -> bool:
 		await kit.shot("126_eyes_%s" % one[0])
 	main.eye.closed.emit()
 	return await _sweep()
+
+
+func _in_the_wind() -> bool:
+	for one in [[12.0, false, false], [16.3, true, false], [19.2, true, true], [23.0, false, false]]:
+		main.daylight.held = one[0]
+		await kit.frames(2)
+		var sky: Daylight = main.daylight
+		if sky._pollen.visible != one[1] or sky._leaves.visible != one[2]:
+			return kit.fail("hours: at %s, pollen %s, leaves %s" % [one[0], sky._pollen.visible, sky._leaves.visible])
+		if one[2] and sky._leaves.multimesh.instance_count == 0:
+			return kit.fail("hours: no tree has leaves to lose")
+	main.set_level_cut(true)
+	main.sim.set_view_level(main.sim.level_zero() - 2)
+	main.daylight.held = 19.2
+	await kit.frames(2)
+	if main.daylight._pollen.visible or main.daylight._leaves.visible:
+		return kit.fail("hours: leaves or pollen under the ground")
+	main.set_level_cut(false)
+	return true
 
 
 ## The ground's light all round the clock, the lamps out, far from the dwarves.

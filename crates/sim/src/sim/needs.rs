@@ -33,7 +33,7 @@ use super::{
     DIG_HIT_TICKS, DigJob, DigStage, Dwarf, DwarfId, Errand, Event, ItemKind, Job, STACK_MAX, Sim,
     TickReport,
 };
-use crate::path::{FOOD_PENALTY, SLEEPER_PENALTY, moves};
+use crate::path::{FOOD_PENALTY, PathSearch, SLEEPER_PENALTY, STEP_TICKS, moves};
 use crate::world::{Dir, Pos};
 
 /// One in-game day: 10 minutes at 10 ticks a second. The rates below are set on it: about three
@@ -72,6 +72,11 @@ const FOOD_GOALS: usize = 8;
 /// idle dwarf who must step aside. So a dwarf goes a few cells round for a seat in nobody's way.
 const SEAT_ON_FOOD: u32 = 40;
 const SEAT_IN_THE_WAY: u32 = 16;
+/// How many moves away a tired dwarf looks for a place to lie down out of the others' way (`Sim::berth`), and what he would rather walk than lie
+/// where they have little room to go by, or with no wall beside him, in the path search's ticks.
+const BERTH_STEPS: u32 = 30;
+const CRAMPED: u32 = 25 * STEP_TICKS;
+const NO_WALL: u32 = 4 * STEP_TICKS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Need {
@@ -634,7 +639,7 @@ impl Sim {
     /// Where dwarf `i` sleeps: his own cell when it is flat, off the stockpile, off any task's
     /// blocks, with no food on it (a sleeper holds his cell all night: the others could not eat
     /// there) and no other dwarf on his way to stop there; else the nearest such cell within a
-    /// free-time walk, out of the others' way (`passage`) if there is one, even when his own would do; with none, where he stands. Never on a cell another dwarf holds (`stops`:
+    /// free-time walk; before all that, a cell out of the others' way (`berth`), even when his own would do; with none, where he stands. Never on a cell another dwarf holds (`stops`:
     /// one walking to eat there, say): from one, as from a task's block, he steps aside as an
     /// idle dwarf would (`room_for`), so neither the eater nor a digger waits out his night.
     /// `None` when he stands on a cell another holds with nowhere to step to: he stays awake.
@@ -649,9 +654,8 @@ impl Sim {
             Room::Walk(path) => Some(path),
         };
         // Out of the way of the others, if there is such a place near him.
-        let quiet = |p: Pos| bed(p) && !self.passage(p);
-        let away = (!self.plain_routes && !(here && quiet(at)))
-            .then(|| self.walk_to(i, |p, _| quiet(p)))
+        let away = (!self.plain_routes && !(here && self.roomy(at)))
+            .then(|| self.berth(i, &taken))
             .flatten();
         let path = if let Some(path) = away {
             path
@@ -670,6 +674,64 @@ impl Sim {
             path,
             asleep: false,
         })
+    }
+
+    /// The way to the best place to lie down within `BERTH_STEPS` moves of dwarf `i`, never in a passage: near him, with room for the others
+    /// to go by (`roomy`), and against a wall.
+    fn berth(&self, i: usize, taken: &Taken) -> Option<VecDeque<Pos>> {
+        let at = self.dwarves[i].pos;
+        let mut seen = BTreeSet::from([at]);
+        let mut edge = vec![at];
+        let mut goals = Vec::new();
+        for _ in 0..=BERTH_STEPS {
+            let mut next = Vec::new();
+            for p in edge {
+                if self.free_spot(p, taken, i) && !self.in_stockpile(p) && !self.passage(p) {
+                    let walled = Dir::ALL
+                        .into_iter()
+                        .any(|d| self.world.is_full(d.step(p, 0)));
+                    let worse =
+                        if self.roomy(p) { 0 } else { CRAMPED } + if walled { 0 } else { NO_WALL };
+                    goals.push((p, worse));
+                }
+                for (q, kind) in moves(&self.world, p) {
+                    if !kind.is_climb() && !taken.on_task(q) && seen.insert(q) {
+                        next.push(q);
+                    }
+                }
+            }
+            edge = next;
+        }
+        let through = self.through_food();
+        let weigh = |q: Pos| through(q) + if taken.on_task(q) { CRAMPED } else { 0 };
+        let mut search = PathSearch::default();
+        search
+            .find_best(&self.world, at, &goals, self.work_move_cost(), weigh)
+            .map(VecDeque::from)
+    }
+
+    /// Whether one who lies in `p` leaves the others room to go by: not in a passage, nor in one two wide, nor before a door, nor by the foot
+    /// or the head of a way up.
+    fn roomy(&self, p: Pos) -> bool {
+        let w = &self.world;
+        let full = |x, z| w.is_full(p.offset(x, 0, z));
+        let two_wide = (full(-1, 0) && full(2, 0))
+            || (full(-2, 0) && full(1, 0))
+            || (full(0, -1) && full(0, 2))
+            || (full(0, -2) && full(0, 1));
+        let by_a_door = Dir::ALL.into_iter().any(|d| {
+            let (x, z) = d.delta();
+            !full(x, z) && full(x + z, z + x) && full(x - z, z - x)
+        });
+        let by_a_way_up = (-2..=2).any(|z| {
+            (-2..=2).any(|x| {
+                (-1..=0).any(|dy| {
+                    let q = p.offset(x, dy, z);
+                    w.ramp(q).is_some() || w.wind(q).is_some() || w.is_ladder(q)
+                })
+            })
+        });
+        !self.passage(p) && !two_wide && !by_a_door && !by_a_way_up
     }
 
     /// Whether the others go by the cell `p`: between two walls, or beside a slope, stairs or a ladder.

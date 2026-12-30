@@ -51,6 +51,7 @@ use crate::pit::Pit;
 use crate::slice;
 use crate::tall;
 use crate::tiles::TileStamps;
+use crate::torch_room;
 use crate::walls::Cut;
 use crate::wild::{self, Wild};
 use crate::{dict, meadow_style, pick_cell, pick_dict, to_v3i};
@@ -137,7 +138,7 @@ void fragment() {
 	}
 	if (!turf && UV.y < 1.5) {  // no grass, no ladder
 		vec3 normal = normalize(face);
-		albedo *= COLOR.b > COLOR.r && !smoothed(UV.y) ? mountain(world_pos, normal, COLOR.a) : vec3(clouds(world_pos.xz));
+		albedo *= COLOR.b > COLOR.r && !smoothed(UV.y) ? mountain(world_pos, normal, COLOR.a) : clouds(world_pos.xz);
 		albedo *= smoothed(UV.y) ? dressed(world_pos, width, COLOR.b > COLOR.r, normal)
 				: wound(UV.y) ? vec3(1.0) : matter(world_pos, width, COLOR.b > COLOR.r, normal);
 		float turned = smoothstep(0.1, -0.25, dot(face, to_sun));
@@ -567,7 +568,7 @@ void fragment() {
 		covered = world_pos.y < roof.r - 0.01;
 	}
 	if (open && !turf && UV.y < 1.5) {
-		albedo *= COLOR.b > COLOR.r && !smoothed(UV.y) ? mountain(vec3(world_pos.x, tall, world_pos.z), normalize(face), COLOR.a) : vec3(clouds(world_pos.xz));
+		albedo *= COLOR.b > COLOR.r && !smoothed(UV.y) ? mountain(vec3(world_pos.x, tall, world_pos.z), normalize(face), COLOR.a) : clouds(world_pos.xz);
 	}
 	if (outer(world_pos, face)) {  // it fades into the mist, not into the dark
 		depth = 0.0;
@@ -752,13 +753,13 @@ void fragment() {
 /// Then the ground's own: its patches of hue (`cut_style::TINTS`), and how much its tile lines darken it,
 /// more round the pointer (`cut_style::POINTER_GRID`, `TerrierView::set_pointer`).
 const SHARED: &str = r#"#include "res://wind.gdshaderinc"
+#include "res://clouds.gdshaderinc"
 uniform vec3 tint_cool = vec3(1.0);
 uniform vec3 tint_warm = vec3(1.0);
 uniform vec2 patches = vec2(1.0);
 // The earth on a block's side and the green of the turf over it (linear; `bare`).
 const vec3 earth = EARTH;
 const float turf_green = GREEN;
-const float CLOUD = 0.13;
 // Where the pointer is on the ground (x, z), and 1 when it is on some.
 uniform vec3 pointer = vec3(0.0);
 uniform vec2 pointer_reach = vec2(1.0, 2.0);
@@ -792,13 +793,6 @@ bool by_landing(vec2 at, vec2 leeway) {
 			|| is_landing(at + vec2(0.0, leeway.y)) || is_landing(at - vec2(0.0, leeway.y));
 }
 
-float speck(ivec2 p) {
-	uint h = uint(p.x) * 0x9e3779b1u + uint(p.y) * 0x85ebca77u;
-	h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
-	h = (h ^ (h >> 12u)) * 0x297a2d39u;
-	return float((h ^ (h >> 15u)) & 4095u) / 4095.0;
-}
-
 // The morning's dew: drops here and there in the grass that catch the sun one after the other, seen from near only.
 vec3 dewdrops(vec3 at, vec3 width) {
 	float pixel = max(width.x, width.z);
@@ -824,20 +818,6 @@ vec3 toss(ivec3 p) {
 	k = (k ^ (k >> 12u)) * 0x297a2d39u;
 	k ^= k >> 15u;
 	return vec3(uvec3(k & 1023u, (k >> 10u) & 1023u, (k >> 20u) & 1023u)) / 1023.0;
-}
-
-float drift(vec2 at) {
-	ivec2 i = ivec2(floor(at));
-	vec2 t = smoothstep(vec2(0.0), vec2(1.0), fract(at));
-	return mix(mix(speck(i), speck(i + ivec2(1, 0)), t.x),
-			mix(speck(i + ivec2(0, 1)), speck(i + ivec2(1, 1)), t.x), t.y);
-}
-
-// The shadows of clouds, soft and faint, that cross the open country with the wind: the light left at `at`.
-float clouds(vec2 at) {
-	vec2 from = at - WIND_WAY * wind.x * 0.55;
-	float cover = 0.7 * drift(from / 13.0 + 7.0) + 0.3 * drift(from / 5.0 + 31.0);
-	return 1.0 - CLOUD * smoothstep(0.48, 0.72, cover);
 }
 
 vec3 ground_tint(vec2 at) {
@@ -1305,6 +1285,8 @@ pub struct TerrierView {
     /// The torches that burn on that level: their walls and the sides they hang on; and all that hang there.
     torches: Vec<(Pos, Dir)>,
     hung: Vec<(Pos, Dir)>,
+    /// How far each cell of the level is from a burning torch of its room (`torch_room::steps`).
+    from_torch: Vec<u8>,
     /// The lamps and torches that shine now, and the way each points (`set_lamps`), for `lamplight_at`.
     shining: Vec<(Vector4, Vector2)>,
     /// The lamps and the torches shine (`set_lamplight`).
@@ -1529,6 +1511,7 @@ impl INode3D for TerrierView {
             day_waits: false,
             torches: Vec::new(),
             hung: Vec::new(),
+            from_torch: Vec::new(),
             shining: Vec::new(),
             lamplight: true,
             whole_material,
@@ -1927,7 +1910,7 @@ impl TerrierView {
     }
 
     /// Whether a torch of the shown level lights the cell `at` is in (`cut_style::TORCH_LIT`), or the day
-    /// (`cut_style::DAY_LIT`): a dwarf needs no lamp there. `already`: it was so for him just before.
+    /// (`cut_style::DAY_LIT`), or whether he is in a room with torches (`torch_room`): a dwarf needs no lamp there. `already`: it was so for him just before.
     #[func]
     fn torch_lit(&self, at: Vector3, already: bool) -> bool {
         let Some((_, level)) = self.solid_of else {
@@ -1940,6 +1923,18 @@ impl TerrierView {
         let cell = |x: f32, z: f32| Pos::new(x.floor() as i32, level, z.floor() as i32);
         let bridge = self.sim.bind();
         let world = bridge.sim().world();
+        let here = cell(at.x, at.z);
+        let far = (world.in_bounds(here))
+            .then(|| {
+                self.from_torch
+                    .get((here.z * world.size().x + here.x) as usize)
+            })
+            .flatten();
+        if far.is_some_and(|&far| far <= torch_room::ROOM_LIT[usize::from(already)])
+            && !self.is_outdoors(at)
+        {
+            return true;
+        }
         self.torches.iter().any(|&(p, side)| {
             let front = Pos::new(p.x, level, p.z);
             let front = side.step(front, 0);
@@ -2979,6 +2974,12 @@ impl TerrierView {
                 255 * u8::from(stands && world.in_bounds(p) && world.is_full(p))
             })
             .collect();
+        let fronts: Vec<(i32, i32)> = (self.torches.iter())
+            .map(|&(p, side)| side.step(p, 0))
+            .map(|front| (front.x, front.z))
+            .collect();
+        let full = |x: i32, z: i32| bytes[(z * size.x + x) as usize] > 0;
+        self.from_torch = torch_room::steps(size.x, size.z, full, &fronts);
         let bytes = PackedByteArray::from(bytes);
         let Some(image) = Image::create_from_data(size.x, size.z, false, Format::R8, &bytes) else {
             return;

@@ -22,6 +22,10 @@ display_server/driver.linuxbsd="wayland"
 
 [shader_globals]
 
+cloud_shade={
+"type": "float",
+"value": 0.13
+}
 open_light={
 "type": "vec3",
 "value": Vector3(1, 1, 1)

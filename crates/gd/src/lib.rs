@@ -29,6 +29,7 @@ mod stairs;
 mod tall;
 mod tiles;
 mod tool;
+mod torch_room;
 mod view2d;
 mod view3d;
 mod walls;

@@ -1,7 +1,7 @@
 extends RefCounted
 ## The game's speed: game seconds per real second, one value for the whole game, the player's.
-## Space pauses (0) and resumes at the speed it paused (`toggle_pause`, main.gd); speeds such as 2
-## or 4 would be more values of it (`set_speed`), with no key yet. Not saved: a game starts at 1.
+## Space pauses (0) and resumes at the speed it paused (`toggle_pause`, main.gd); the keys
+## beside the hour (speed_keys.gd) and `,` and `.` set it to 1, 2 or 4 (`pick`). Not saved: a game starts at 1.
 ## It is applied as Engine.time_scale, the one switch of game time: every frame hands the sim
 ## (main.gd `_process`), the dwarves' clips and moves (dwarf_view.gd), the dig effects
 ## (dig_feel.gd), the map's lively look and blink (TerrierSlice) and the tweens of game events (a
@@ -20,7 +20,7 @@ extends RefCounted
 ## The longest real frame `real` reports while paused (a hitch is not a jump of the camera).
 const MOST_REAL := 0.25
 
-## The player's speed: 0 paused, 1 normal.
+## The player's speed: 0 paused, 1 normal, 2 or 4.
 static var speed := 1.0
 ## The speed Space resumes at.
 static var _resume := 1.0
@@ -41,6 +41,18 @@ static func set_speed(value: float) -> void:
 
 static func paused() -> bool:
 	return speed == 0.0
+
+
+## The speed the game goes at, or will after the pause.
+static func going() -> float:
+	return _resume if paused() else speed
+
+
+## Time goes at `value` from now on, or, `waits`, only once the pause is over.
+static func pick(value: float, waits := false) -> void:
+	_resume = value
+	if not waits:
+		set_speed(value)
 
 
 ## Space: pauses, or resumes at the speed it paused at.
