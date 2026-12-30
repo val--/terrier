@@ -32,7 +32,7 @@ var perch := Vector3.INF
 var perch_leg := 0
 ## How fast that foot goes up there, or down again, per second, and how high it passes over the way (metres).
 const PERCH_RATE := 1.8
-const PERCH_OVER := 0.07
+const PERCH_OVER := 0.05
 ## That knee and foot are turned out this much (degrees): the leg opens to his side, clear of his
 ## belly, the boot under the knee and the way it points, or the leg looks twisted.
 const PERCH_OUT := 52.0
@@ -196,8 +196,9 @@ func _process_modification_with_delta(delta: float) -> void:
 			foot.basis = turned * foot.basis
 			var ankle := to_world * target
 			var ahead := (to_world.basis * (turned * toe)) * Vector3(0.5, 0.0, 0.5)
-			var there := _perched - ahead + Vector3.UP * (ankle.y - body_y)
+			var there: Vector3 = _perched - ahead + Vector3.UP * (ankle.y - body_y - _clear[i])
 			target = to_skel * (ankle.lerp(there, t) + Vector3.UP * PERCH_OVER * sin(PI * t))
+			target.y = minf(target.y, top + UNDER_HIP / 2.0)  # his knee has nowhere to go over that
 		solve(skel, ids[0], ids[1], ids[2], target, knee)
 		# The foot keeps the clip's orientation in the world, tilted with the ground.
 		var world_rot := Basis(_tilt[i]) * (to_world.basis.orthonormalized() * foot.basis.orthonormalized())

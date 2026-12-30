@@ -686,7 +686,7 @@ def check_ladder(arm, mesh, actions):
     if info is None or action is None:
         fail("no ladder clip in the built GLB or dwarf_clips.json: run tools/blender/build_dwarf.py")
     height = max(v.co.z for v in mesh.data.vertices) - min(v.co.z for v in mesh.data.vertices)
-    b = height / clips["height_m"]
+    b = height / clips["drawn_m"]
     f0, f1 = map(round, action.frame_range)
     n = f1 - f0
     if abs(n / FPS - info["length"]) > 1e-4:
@@ -764,7 +764,7 @@ def check_ladder(arm, mesh, actions):
 def check_climbs(arm, mesh, actions):
     clips = json.load(open(CLIPS_JSON))
     height = max(v.co.z for v in mesh.data.vertices) - min(v.co.z for v in mesh.data.vertices)
-    b = height / clips["height_m"]
+    b = height / clips["drawn_m"]
     rest = arm.data.bones
     # What the hands hold on to (build_dwarf.right_hold), in their carriers' rest frames.
     left, right = build_dwarf.LEFT_TOOL_PARENT, build_dwarf.TOOL_PARENT

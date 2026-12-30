@@ -29,8 +29,8 @@ const FAR := 1000.0
 const ZOOM_MIN := 8.0
 const ZOOM_MAX := 160.0
 const ZOOM_STEP := 1.15  # per wheel notch or zoom key press
-## The view is this many metres tall at start. At 24 the dwarf (1.15 m) is about 35 px tall in the
-## 720 px window, against 20 px at the old 42, and the view still spans about 40 blocks across;
+## The view is this many metres tall at start. At 24 the dwarf (0.86 m) is about 26 px tall in the
+## 720 px window, against 15 px at the old 42, and the view still spans about 40 blocks across;
 ## four zoom steps out (24 x 1.15^4 = 42) give back the whole-map view.
 const ZOOM_DEFAULT := 24.0
 ## Follow: how fast the rig closes on its target, per second (exponential: about 0.2 m behind a

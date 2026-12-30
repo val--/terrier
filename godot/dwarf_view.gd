@@ -35,32 +35,40 @@ extends Node3D
 ## top_color; see TerrierSim.advance), one per hit, on the frame the view learns of it.
 signal impact(hit: Dictionary)
 
+const DwarfEye := preload("res://dwarf_eye.gd")
 const Gestures := preload("res://gestures.gd")
 const DwarfRig := preload("res://creator/dwarf_rig.gd")
 const DwarfLooks := preload("res://dwarf_looks.gd")
 const MARKER_SHADER := preload("res://dwarf_marker.gdshader")
 const XRay := preload("res://xray.gd")
-## Metres from the feet to the top of the helmet. A 1 m block is the scale; a bit over one
-## block reads better zoomed out, and stays under the trees (about 1.4 m) and in 1-block gaps.
 ## He looks this long at the one he greets, in seconds.
 const GREET_LOOKS := 1.8
 ## Under this much sleep (of 1) he looks tired: before the need has him lie down (needs.rs SLEEP_LOW).
 const TIRED := 0.2
 ## How long one of two chatting dwarves speaks, in ticks.
 const TURN_TICKS := 45.0
-const HEIGHT := 1.15
+## The game draws him this much of the size his model, clothes and hats are made for (the clips file's `height_m`): with
+## his hat on he stands under a ceiling one block up. This node is scaled by it, so what is placed in its own axes is
+## in metres of that size, and what is placed in the world is multiplied by it.
+const SIZE := 0.75
+## Metres from his feet to the top of his head. A block is 1 m.
+const HEIGHT := 1.15 * SIZE
 const BLEND := 0.2
 ## From a walk to a stand.
 const STOP_BLEND := 0.35
 ## Into the dig: short, the first swing starts at once. Out of it: the last strike settles.
 const DIG_BLEND_IN := 0.2
 const DIG_BLEND_OUT := 0.3
+## His arms are short of a block's side from the middle of his cell: he strikes from this much nearer it (metres), gone
+## there and back at this rate (a second).
+const DIG_NEARER := 0.5 * (1.0 - SIZE)
+const DIG_NEARER_EASE := 9.0
 const MARKER_SIZE := 0.9
 ## How dark the ground is under a boot that is down, and the heights of its toes (metres over the ring) between which
 ## that goes as it is lifted.
 const SOLE_DARK := 0.62
-const SOLE_DOWN := 0.05
-const SOLE_UP := 0.22
+const SOLE_DOWN := 0.05 * SIZE
+const SOLE_UP := 0.22 * SIZE
 const RAMPS := ["ramp_up", "ramp_down"]
 ## The gaits build_dwarf.py makes, in place, each with its ground speed in the clips file.
 const GAITS := ["run", "ramp_up", "ramp_down"]
@@ -68,7 +76,7 @@ const GAITS := ["run", "ramp_up", "ramp_down"]
 ## off with that foot under him, the other passing.
 const STRIDES := ["walking", "hurrying", "ramp_up", "ramp_down"]
 ## His steps on a ramp, of its clips' (FootPlacement.stride).
-const RAMP_STRIDE := 0.6
+const RAMP_STRIDE := 0.6 / SIZE
 const SET_OFF := 0.18  # of the loop
 ## One level up or down a ladder: the ladder clip (`_place_ladder`), and the feet are not placed
 ## (no floor under them in the shaft).
@@ -76,17 +84,17 @@ const LADDERS := ["ladder_up", "ladder_down"]
 ## On a ladder, how far his feet are drawn from his cell's middle towards the ladder's wall, in
 ## blocks: as far from the ladder's front (LADDER_FRONT out of the middle) as the ladder clip is
 ## built for (the clips file's `front_m`, asserted), his belly at the rungs.
-const LADDER_REACH := 0.14
+const LADDER_REACH := 0.23
 ## How far the ladder's front stands out of its column's middle, in blocks (mesher.rs: 0.5 less
 ## LADDER_DEPTH).
-const LADDER_FRONT := 0.39
+const LADDER_FRONT := 0.4175
 ## How far onto a ladder (of LADDER_REACH) the ring is gone: it would lie on the floor far under
 ## him.
 const RING_OFF := 0.3
 ## How fast the drawn offset towards a ladder follows dwarf_move's `ladder`, per second: a
 ## smoothing (that offset is already continuous along a climb); it takes up a climb started from
 ## a ladder cell he walked into from the side.
-const LADDER_EASE := 10.0
+const LADDER_EASE := 16.0
 ## By the ladder's side (TerrierSim.dwarf_move's `mouth`), he stands this far from the middle of its hole at its edge,
 ## where he turned his back to it; from there he is on the ladder after MOUTH_IN of a level down (metres, levels).
 const MOUTH_EDGE := 0.64
@@ -119,8 +127,9 @@ const HIPS := Vector2(0.19, 0.415)
 ## Standing by a loose stone, a wild one or a stump, he puts a foot on it (`_use_stone`): where it is from him then, to the side of that
 ## foot and ahead, and how high a dug one's top is, under his sole; he goes at most STONE_FAR for that, at STONE_PACE (metres,
 ## a second), once he has stood facing one way for STONE_AFTER seconds.
-const STONE_SPOT := [Vector2(0.28, 0.105), Vector2(-0.125, 0.105)]  # for his left foot, his right: he does not stand in his middle
+const STONE_SPOT := [Vector2(0.28, 0.105) * SIZE, Vector2(-0.125, 0.105) * SIZE]  # for his left foot, his right: he does not stand in his middle
 const STONE_TOP := 0.16
+const STONE_HIGH := 0.19  # the highest his foot goes on
 ## His body turns away from what he faces by this much (degrees) then, so that his knee and foot point there, his
 ## head turned back to it; at this rate (a second).
 const STONE_TURN := 40.0
@@ -135,7 +144,7 @@ const STONE_PACE := 0.45
 const LOOKOUT_AFTER := 0.3
 const LOOKOUT_STEP := 0.2
 ## Standing longer (LEAN_AFTER) by a wall or a tree (`TerrierView.backrest`), he turns his back on it, steps to it and leans on it:
-## how far his back is behind him then (metres, of a dwarf at scale 1), and how far at most what he faces in a chat is from
+## how far his back is behind him then (metres, of a model at scale 1), and how far at most what he faces in a chat is from
 ## straight ahead of it (degrees): he looks at the other over his shoulder, turned LEAN_TOWARDS to him.
 const LEAN_AFTER := 1.2
 const LEAN_BACK := 0.29
@@ -170,7 +179,7 @@ const LIE_SHIFT := 0.5  # from his feet to his middle: he lies over his own cell
 const HAT_AT := [Vector3(-0.34, 0.0, -0.36), Vector3(-0.1, 0.0, -0.38), Vector3(-0.56, 0.0, -0.34), Vector3(0.14, 0.0, -0.38),
 	Vector3(-0.72, 0.0, -0.2), Vector3(-0.76, 0.0, 0.06)]
 ## From its middle to its brim's edge, a crate's half sides (build_goods.py `CRATE`) and how far a stone reaches.
-const HAT_WIDE := 0.2
+const HAT_WIDE := 0.2 * SIZE
 const CRATE_HALF := Vector2(0.31, 0.23)
 const STONE_WIDE := 0.12
 ## The hat with a lamp, and how long the lamp takes to light or go out, in seconds.
@@ -178,22 +187,22 @@ const LAMP_HAT := "helmet_b"
 const LAMP_EASE := 0.3
 ## Where the lamp shines from, how far before the hat's middle and over it; its own glow, on its glass, and how wide, in
 ## metres (`_place_glow`).
-const LAMP_FRONT := Vector2(0.17, 0.02)
-const GLOW_AT := Vector2(0.21, -0.005)
+const LAMP_FRONT := Vector2(0.17, 0.02) * SIZE
+const GLOW_AT := Vector2(0.21, -0.005) * SIZE
 const GLOW_SIZE := 0.42
-const GLOW_NEARER := 0.3
+const GLOW_NEARER := 0.3 * SIZE
 const GLOW_HIDES := -0.45  # the cosine from where the lamp points to the view
 ## His pickaxe in his shadow: its handle and its head, in its own axes (build_dwarf.py `build_pickaxe`), and how
 ## thick; a stone or a ration he carries.
-const PICKAXE_BARS := [[Vector3(0, 0, 0.06), Vector3(0, 0, -0.27), 0.022], [Vector3(-0.1, 0, -0.255), Vector3(0.16, 0, -0.245), 0.03]]
-const SHADOW_LOAD := 0.12
+const PICKAXE_BARS := [[Vector3(0, 0, 0.06), Vector3(0, 0, -0.27), 0.022 * SIZE], [Vector3(-0.1, 0, -0.255), Vector3(0.16, 0, -0.245), 0.03 * SIZE]]
+const SHADOW_LOAD := 0.12 * SIZE
 const SLEEP_Z_AT := Vector3(0.0, 0.75, 0.0)
 ## What he looks at with nothing to do (`_notices`): how far off he notices it (metres), how much it draws him, and how
 ## long he looks (seconds, at least and at most).
 const WATCH := {"chat": [6.0, 3.0, 4.0, 8.0], "work": [8.0, 3.0, 3.0, 6.0], "walk": [5.0, 0.7, 2.5, 5.0]}
 ## How high he looks at another (metres), how far ahead of him that one must be (the cosine: his head turns no further),
 ## how long he looks once it is over, and then looks at nothing (seconds).
-const WATCH_AT := 0.85
+const WATCH_AT := 0.85 * SIZE
 const WATCH_AHEAD := 0.2
 const WATCH_AFTER := 0.8
 const WATCH_PAUSE := [1.5, 4.0]
@@ -269,6 +278,8 @@ var _marker: MeshInstance3D
 var _side := Vector3.ZERO
 ## The offset towards a ladder drawn now, in blocks (see `follow_sim`).
 var _ladder := Vector3.ZERO
+## How far nearer what he strikes he is drawn now (DIG_NEARER).
+var _nearer := Vector3.ZERO
 ## His meshes, and the see-through `quiet` set on them (xray.gdshader): as far as he is on a
 ## ladder (`_ladder` of LADDER_REACH), so the shaft's rim, the ladder and the cut's floor, which
 ## hide bits of him all the way, show him as a faint flat fill, not the hatching.
@@ -328,6 +339,7 @@ var _hat_down := Transform3D.IDENTITY  # where it ends there
 
 func _ready() -> void:
 	name = "Dwarf"
+	scale = Vector3.ONE * SIZE
 	_add_marker()
 	body = Node3D.new()
 	body.name = "Body"
@@ -516,6 +528,7 @@ func _gather_meshes() -> void:
 		mesh.set_instance_shader_parameter("quiet", _quiet)
 		mesh.material_overlay = overlay
 		_meshes.append(mesh)
+	_layers_body = -1  # and who sees them (show_to)
 	_feet_y = NAN  # given again to the new ones (_give_feet)
 
 
@@ -525,8 +538,8 @@ func _add_model() -> void:
 	var model := _rig.model
 	var from: String = _rig.base.clips
 	_player = _rig.player
-	assert(is_equal_approx(clips.height_m, HEIGHT),
-		"%s was built for a %.2f m dwarf, the view shows %.2f m: rebuild it" % [from, clips.height_m, HEIGHT])
+	assert(is_equal_approx(clips.drawn_m, HEIGHT),
+		"%s was built for a %.2f m dwarf, the view shows %.2f m: rebuild it" % [from, clips.drawn_m, HEIGHT])
 	for anim in ["idle", "walk", "dig", "eat", "sleep"]:
 		assert(_player.has_animation(anim), "%s has no %s clip" % [_rig.base.model, anim])
 		_player.get_animation(anim).loop_mode = Animation.LOOP_LINEAR
@@ -637,6 +650,13 @@ static func set_fade(overlay_material: StandardMaterial3D, factor: Color) -> voi
 	overlay_material.albedo_color = Color(factor / stored, 1.0).linear_to_srgb()
 
 
+## The layers of what he wears and of what he holds (show_to), and those set last.
+var _layers := 1
+var _layers_held := 1
+var _layers_body := -1
+var _layers_were := -1
+
+
 ## Swung over his head under a block drawn low (TerrierView.set_low_walls), the pickaxe would stick out of
 ## its top: it is not drawn that long. (Its layers, as `visible` says whether he holds it.)
 func _keep_under_cut() -> void:
@@ -644,7 +664,35 @@ func _keep_under_cut() -> void:
 	if world.low_walls() and world.is_under_cut(Vector3(position.x, real_y + 0.01, position.z)):
 		var top: float = (_pickaxe.global_transform * (_pickaxe as MeshInstance3D).get_aabb()).end.y
 		drawn = top < world.cut_height() - CUT_ROOM
-	(_pickaxe as MeshInstance3D).layers = 1 if drawn else 0
+	(_pickaxe as MeshInstance3D).layers = (_layers if drawn else 0) | (_layers_held & DwarfEye.SEEN)
+
+
+## Who sees him: the main view (`by_player`), and the eyes of another (`by_dwarf`), or his own (`himself`: only what he holds, not his nose).
+func show_to(by_player: bool, by_dwarf: bool, himself: bool) -> void:
+	visible = by_player or by_dwarf
+	_layers = 1 if by_player else 0
+	_layers_held = _layers | (DwarfEye.SEEN if by_dwarf else 0)
+	var layers := _layers if himself else _layers_held
+	if layers == _layers_body and _layers_held == _layers_were:
+		return
+	_layers_body = layers
+	_layers_were = _layers_held
+	for mesh in _meshes:
+		mesh.layers = layers
+	for held in carried + [_pickaxe]:
+		held.layers = _layers_held
+	for help in [_marker, _z, _glow]:
+		help.layers = _layers
+
+
+## Where his head is in the world, as it stands (not as drawn low), and the way he looks.
+func eyes() -> Array:
+	var low := real_y - position.y
+	var head := position + Vector3.UP * (HEIGHT * 0.75 + low)
+	if _gestures != null and _gestures.figure.size() > 1:
+		head = _gestures.get_skeleton().global_transform * _gestures.figure[1] + Vector3.UP * low
+	var ahead := body.global_basis.z.normalized()
+	return [head, _rig.bone_turn("Head") * ahead if _rig != null else ahead]
 
 
 ## The see-through pass hides all of him, his pickaxe and his load by where his feet are (xray.gdshader).
@@ -697,7 +745,10 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_ladder = hold * LADDER_REACH
 		position = _at_mouth(_move.mouth, hold.length()) + _side
 	else:
-		position = sim.dwarf_position(index) + _side + _ladder + _step
+		var strikes := sim.dwarf_activity(index) == "digging" and hold == Vector3.ZERO
+		var goal := sim.dwarf_facing(index) * DIG_NEARER if strikes else Vector3.ZERO
+		_nearer = _nearer.lerp(goal, 1.0 - exp(-DIG_NEARER_EASE * delta))
+		position = sim.dwarf_position(index) + _side + _ladder + _step + _nearer
 	# On a low level's slope, as low as it; on a ladder, which stands whole, where he is.
 	real_y = position.y
 	position.y = lerpf(world.drawn_height(position.y), position.y, quiet)
@@ -719,6 +770,10 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_rig.face.shut = asleep and _down > 1.3
 	if _gestures != null:
 		_gestures.carries = sim.dwarf_carrying(index)
+		# As large as it lay there when he takes it, to his size once in his hands.
+		for item in [load_node, log_node]:
+			if item != null:
+				item.scale = Vector3.ONE * lerpf(1.0 / SIZE, 1.0, _gestures.held())
 		_gestures.on_shoulder = climbing or activity == "ladder"
 		_gestures.walking = activity in STRIDES
 		_gestures.running = activity == "hurrying"
@@ -987,7 +1042,7 @@ func _lean_on() -> void:
 		return
 	var home := position - _step
 	var middle := Vector3(cell.x + 0.5, home.y, cell.z + 0.5)
-	_step_to = middle + Vector3(_against) * (far - LEAN_BACK * _rig.scale.x) - home
+	_step_to = middle + Vector3(_against) * (far - LEAN_BACK * _rig.scale.x * SIZE) - home
 
 
 ## How far what he faces is from straight ahead of him with his back to `way`, and at most to lean there (radians).
@@ -1042,7 +1097,7 @@ func _find_stone() -> void:
 			for at: Vector3 in _rests_in(_cell_of(home) + Vector3i(x, 0, z)):
 				var to: Vector3 = at - spot - home
 				to.y = 0.0
-				if to.length() >= least or absf(at.y - home.y - 0.15) > 0.1 or not _room_at(home + to) or not _clear_at(home + to, at):
+				if to.length() >= least or at.y - home.y < 0.05 or at.y - home.y > STONE_HIGH or not _room_at(home + to) or not _clear_at(home + to, at):
 					continue
 				least = to.length()
 				_stone = at

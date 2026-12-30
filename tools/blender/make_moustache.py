@@ -21,19 +21,19 @@ from mathutils.bvhtree import BVHTree
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BASE = os.path.join(ROOT, "godot/models/bases/male_v3/male_v3.glb")
 PIECE = os.path.join(ROOT, "godot/models/parts/moustache/moustache_handlebar.glb")
-# Its middle line, from under the nose to the tip: out to his side, height, half its height, half its thickness.
+# Full enough to come out past the nose, which hid it from above. Its middle line, from under the nose to the tip: out to his side, height, half its height, half its thickness.
 CURVE = np.array([
-    (-0.003, 0.7150, 0.0071, 0.0080),
-    (0.010, 0.7135, 0.0118, 0.0109),
-    (0.024, 0.7100, 0.0159, 0.0132),
-    (0.040, 0.7055, 0.0153, 0.0126),
-    (0.056, 0.7020, 0.0124, 0.0106),
-    (0.071, 0.7015, 0.0092, 0.0083),
-    (0.084, 0.7060, 0.0068, 0.0063),
-    (0.093, 0.7145, 0.0052, 0.0049),
-    (0.096, 0.7250, 0.0039, 0.0038),
-    (0.092, 0.7335, 0.0028, 0.0028),
-    (0.085, 0.7365, 0.0014, 0.0014),
+    (-0.003, 0.7120, 0.0110, 0.0180),
+    (0.012, 0.7120, 0.0165, 0.0270),
+    (0.028, 0.7110, 0.0215, 0.0320),
+    (0.045, 0.7070, 0.0210, 0.0310),
+    (0.062, 0.7030, 0.0175, 0.0260),
+    (0.079, 0.7020, 0.0135, 0.0200),
+    (0.094, 0.7070, 0.0100, 0.0150),
+    (0.104, 0.7170, 0.0078, 0.0115),
+    (0.107, 0.7290, 0.0058, 0.0085),
+    (0.102, 0.7385, 0.0040, 0.0055),
+    (0.094, 0.7415, 0.0018, 0.0022),
 ])
 SUNK = 0.25  # the share of its thickness that lies in the skin
 ALONG, ROUND = 56, 40

@@ -249,9 +249,14 @@ func piece_turn(slot: String) -> Variant:
 	var nodes: Array = _slot_nodes.get(slot, [])
 	if nodes.is_empty() or not nodes[0] is BoneAttachment3D:
 		return null
-	var bone := skeleton.find_bone(nodes[0].bone_name)
+	return bone_turn(nodes[0].bone_name)
+
+
+## The same of any bone.
+func bone_turn(bone_name: String) -> Basis:
+	var bone := skeleton.find_bone(bone_name)
 	var to: Basis = skeleton.global_basis.orthonormalized()
-	return to * (nodes[0].transform.basis.orthonormalized() * skeleton.get_bone_global_rest(bone).basis.orthonormalized().inverse()) * to.inverse()
+	return to * (skeleton.get_bone_global_pose(bone).basis.orthonormalized() * skeleton.get_bone_global_rest(bone).basis.orthonormalized().inverse()) * to.inverse()
 
 
 func set_slot_visible(slot: String, on: bool) -> void:

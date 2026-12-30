@@ -36,6 +36,7 @@ COLS = 6
 def setup():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
+    scene.render.fps = 30  # the clips': else the import stretches them off the root path
     bpy.ops.import_scene.gltf(filepath=GLB, disable_bone_shape=True)
     arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
     pick = next(o for o in bpy.data.objects if o.name.startswith("Pickaxe"))
@@ -107,7 +108,7 @@ def main():
     clips = json.load(open(CLIPS))
     height = max(v.co.z for o in bpy.data.objects if o.type == "MESH" and o.vertex_groups for v in o.data.vertices) \
         - min(v.co.z for o in bpy.data.objects if o.type == "MESH" and o.vertex_groups for v in o.data.vertices)
-    b = height / clips["height_m"]  # one block in model units
+    b = height / clips["drawn_m"]  # one block in model units
     scene = bpy.context.scene
     for name, rise in (("climb_up", 1), ("climb_down", -1)):
         for o in [o for o in bpy.data.objects if o.name.startswith("Cube")]:

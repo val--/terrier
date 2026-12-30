@@ -1077,9 +1077,12 @@ def make_dig(arm, mesh):
 
 # --- 4. Climb clips --------------------------------------------------------------------------------
 
-# The view scales the model to this height (dwarf_view.gd HEIGHT), so one game block (1 m) is
-# model_height() / DWARF_HEIGHT_M model units. Written to dwarf_clips.json, which the view checks.
-DWARF_HEIGHT_M = 1.15
+# The rig scales the model to MODEL_HEIGHT_M, what he wears and holds is made for that; the game draws him SIZE of
+# it (dwarf_view.gd), so that with his hat on he stands under a ceiling one block up. One game block (1 m) is
+# model_height() / DWARF_HEIGHT_M model units. Both heights are written to dwarf_clips.json, which the view checks.
+MODEL_HEIGHT_M = 1.15
+SIZE = 0.75
+DWARF_HEIGHT_M = MODEL_HEIGHT_M * SIZE
 # One climb clip = one sim move: CLIMB_UP_TICKS = 20 and CLIMB_DOWN_TICKS = 12 at 10 ticks per
 # second (crates/sim/src/path.rs). The view seeks the clip by the move's progress, so a change
 # there stretches the clip instead of breaking it.
@@ -1100,13 +1103,13 @@ RAMP_DOWN_FRAMES = 32
 WALK_FRAMES = 40
 RUN_FRAMES = 36
 GAITS = {
-    "walk": {"frames": WALK_FRAMES, "duty": 0.50, "stride": 0.31, "back": 0.0, "heel": 14.0, "roll": 25.0, "flick": 1.0, "lift": 0.05,
-             "drop": 0.026, "bob": 0.008, "sway": 0.012, "lean": 3.0, "spine": 1.0, "head": -2.0, "twist": 6.0,
+    "walk": {"frames": WALK_FRAMES, "duty": 0.45, "stride": 0.34, "back": 0.0, "heel": 14.0, "roll": 25.0, "flick": 1.0, "lift": 0.05,
+             "drop": 0.030, "bob": -0.004, "sway": 0.012, "lean": 3.0, "spine": 1.0, "head": -2.0, "twist": 6.0,
              "arm": -8.0, "swing": 24.0, "elbow": 26.0, "out": 0.035},
-    "run": {"frames": RUN_FRAMES, "duty": 0.33, "stride": 0.29, "back": -0.003, "heel": 0.0, "roll": 22.0, "flick": 1.1, "lift": 0.10,
+    "run": {"frames": RUN_FRAMES, "duty": 0.28, "stride": 0.32, "back": -0.003, "heel": 0.0, "roll": 22.0, "flick": 1.1, "lift": 0.10,
             "drop": 0.050, "bob": -0.02, "sway": 0.008, "twist": 7.0,
             "lean": 6.0, "spine": 5.0, "head": -6.0, "arm": -28.0, "swing": 30.0, "elbow": 85.0, "out": 0.02},
-    "ramp_down": {"frames": RAMP_DOWN_FRAMES, "duty": 0.38, "stride": 0.28, "back": -0.008, "heel": 0.0, "roll": 24.0,
+    "ramp_down": {"frames": RAMP_DOWN_FRAMES, "duty": 0.33, "stride": 0.30, "back": -0.008, "heel": 0.0, "roll": 24.0,
                   "lift": 0.08, "drop": 0.06, "bob": -0.012, "sway": 0.008, "twist": 7.0,
                   "lean": -4.0, "spine": -2.0, "head": 11.0, "arm": -14.0, "swing": 18.0,
                   "elbow": 70.0, "out": 0.07},
@@ -1354,12 +1357,19 @@ def climb_up_keys(base, b):
     +Y left, +Z up; feet start at the lower cell's centre."""
     # The belly reaches 0.23 in front of the hips: they stay 0.12 or less from the start (the
     # wall's face is at b/2 = 0.42) until the belly is over the edge; the upper body leans over
-    # it from the waist (`spine`) so the short arms reach.
-    hips = [(0, (0, 0, 0)), (8, (0.07, 0, -0.03)), (14, (0.1, 0, -0.08)), (15, (0.1, 0, -0.075)),
-            (20, (0.14, 0, 0.39)),
-            (25, (0.14, 0, 0.29)), (29, (0.15, 0, 0.34)), (33, (0.17, 0, 0.46)), (36, (0.2, 0, 0.52)),
-            (39, (0.25, 0, 0.58)), (42, (0.3, 0, 0.62)), (44, (0.32, 0, 0.63)), (47, (0.42, 0, 0.72)),
-            (53, (0.5, 0, b - 0.03)), (60, (b, 0, b))]
+    # it from the waist (`spine`) so the short arms reach. The places are those by a block SIZE as high: the edge
+    # is `far` farther and `up` higher than that one, and he steps nearer and hops higher by as much.
+    up = b * (1 - SIZE)
+    far = up / 2
+    # The edge is over his head: he hops from BACK farther off, straight up, and leans over once his head is past it.
+    BACK = 0.13
+    hips = [(0, (0, 0, 0)), (8, (0.07 + 0.6 * far - BACK / 2, 0, -0.03)), (14, (0.1 + far - BACK, 0, -0.08)),
+            (15, (0.1 + far - BACK, 0, -0.075)), (18, (0.1 + far - 0.6 * BACK, 0, 0.27 + 0.7 * up)),
+            (20, (0.14 + far, 0, 0.39 + up)),
+            (25, (0.14 + far, 0, 0.29 + up)), (29, (0.15 + far, 0, 0.34 + up)), (33, (0.17 + far, 0, 0.46 + up)),
+            (36, (0.2 + far, 0, 0.52 + up)), (39, (0.25 + far, 0, 0.58 + up)), (42, (0.3 + far, 0, 0.62 + up)),
+            (44, (0.32 + far, 0, 0.63 + up)), (47, (0.42 + far, 0, 0.72 + up)),
+            (53, (0.5 + far, 0, b - 0.03)), (60, (b, 0, b))]
     at = {f: Vector(v) for f, v in hips}
     p = _carried(base)
     wl, fr = p["L_Fist"], p[RIGHT_HOLD]
@@ -1369,17 +1379,17 @@ def climb_up_keys(base, b):
     g = BASE["climb_grab"]
     top = b + g["above_top"]  # fist centre on the ledge, knuckles up so they show over its edge
     def grab(side):
-        return (g["forward"], mid + side * g["side"], top)  # wide of the head, so the fists read from behind
+        return (g["forward"] + far, mid + side * g["side"], top)  # wide of the head, so the fists read from behind
     def arm(rest, side):
         return [(0, tuple(rest)), (8, hand(rest, side, 8, (0.02, 0, 0))),
-                (14, hand(rest, side, 14, (-0.12, 0.04, 0.05))), (17, (0.28, side * 0.2, 0.8)),
+                (14, hand(rest, side, 14, (-0.12, 0.04, 0.05))), (17, (0.28 + far, side * 0.2, 0.8 + 0.7 * up)),
                 (20, grab(side)), (44, grab(side)), (49, hand(rest, side, 47, (0.06, 0.02, 0.06))),
                 (53, hand(rest, side, 53)), (60, tuple(rest + at[60]))]
     keys = {
         "hips": hips,
-        "lean": [(0, 0), (8, 2), (14, 6), (20, 4), (25, 2), (29, 4), (33, 10), (36, 22), (39, 35), (42, 45), (44, 45), (47, 38),
+        "lean": [(0, 0), (8, 2), (14, 4), (17, -4), (20, 4), (25, 2), (29, 4), (33, 10), (36, 22), (39, 35), (42, 45), (44, 45), (47, 38),
                  (53, 8), (60, 0)],
-        "spine": [(0, 0), (14, 6), (18, 20), (20, 35), (25, 32), (29, 34), (36, 32), (39, 28), (42, 15), (47, 10),
+        "spine": [(0, 0), (14, 4), (17, 0), (20, 35), (25, 32), (29, 34), (36, 32), (39, 28), (42, 15), (47, 10),
                   (53, 0), (60, 0)],
         "head": [(0, 0), (14, -20), (20, -10), (29, -12), (37, 0), (42, 10), (53, 0), (60, 0)],
         "hand_L": arm(wl, 1),
@@ -1388,14 +1398,16 @@ def climb_up_keys(base, b):
                     (49, (-1, 0.5, 0.3)), (53, None), (60, None)],
         "elbow_R": [(0, None), (14, None), (18, (-0.3, -1, -0.5)), (37, (-0.3, -1, -0.5)), (42, (-1, -0.5, 0.3)),
                     (49, (-1, -0.5, 0.3)), (53, None), (60, None)],
-        "foot_R": [(0, (0, 0, 0)), (3, (0.06, 0, 0.04)), (6, (0.12, 0, 0)), (15, (0.12, 0, 0)),
-                   (19, (0.18, 0, 0.2)), (22, (0.26, 0, 0.36)), (25, (0.29, 0, 0.3)), (28, (0.29, 0, 0.4)),
-                   (31, (0.28, 0, 0.34)), (36, (0.29, 0, 0.52)), (40, (0.3, 0, 0.74)), (43, (0.34, 0, b + 0.06)), (45, (0.5, 0, b)),
-                   (54, (0.5, 0, b)), (56, (0.68, 0, b + 0.05)), (58, (b, 0, b)), (60, (b, 0, b))],
-        "foot_L": [(0, (0, 0, 0)), (6, (0, 0, 0)), (9, (0.06, 0, 0.04)), (12, (0.12, 0, 0)), (15, (0.12, 0, 0)),
-                   (19, (0.16, 0, 0.18)), (22, (0.24, 0, 0.34)), (25, (0.27, 0, 0.38)), (28, (0.29, 0, 0.3)),
-                   (31, (0.28, 0, 0.4)), (36, (0.28, 0, 0.45)), (42, (0.28, 0, 0.6)), (46, (0.32, 0, b + 0.08)),
-                   (50, (0.56, 0, b)), (55, (0.56, 0, b)), (57, (0.72, 0, b + 0.05)), (60, (b, 0, b))],
+        "foot_R": [(0, (0, 0, 0)), (3, (0.06 + (far - BACK) / 2, 0, 0.05)), (6, (0.12 + far - BACK, 0, 0)), (15, (0.12 + far - BACK, 0, 0)),
+                   (19, (0.18 + far - BACK, 0, 0.2 + 0.8 * up)), (22, (0.23 + far, 0, 0.36 + up)), (25, (0.26 + far, 0, 0.3 + up)),
+                   (28, (0.26 + far, 0, 0.4 + up)), (31, (0.27 + far, 0, 0.34 + up)), (36, (0.28 + far, 0, 0.52 + up)),
+                   (40, (0.3 + far, 0, 0.74 + up)), (43, (0.34 + far, 0, b + 0.06)), (45, (0.5 + far, 0, b)),
+                   (54, (0.5 + far, 0, b)), (56, (0.5 * (0.5 + far + b), 0, b + 0.05)), (58, (b, 0, b)), (60, (b, 0, b))],
+        "foot_L": [(0, (0, 0, 0)), (6, (0, 0, 0)), (9, (0.06 + (far - BACK) / 2, 0, 0.05)), (12, (0.12 + far - BACK, 0, 0)), (15, (0.12 + far - BACK, 0, 0)),
+                   (19, (0.16 + far - BACK, 0, 0.18 + 0.8 * up)), (22, (0.21 + far, 0, 0.34 + up)), (25, (0.24 + far, 0, 0.38 + up)),
+                   (28, (0.26 + far, 0, 0.3 + up)), (31, (0.26 + far, 0, 0.4 + up)), (36, (0.28 + far, 0, 0.45 + up)),
+                   (42, (0.28 + far, 0, 0.6 + up)), (46, (0.32 + far, 0, b + 0.08)),
+                   (50, (0.56 + far, 0, b)), (55, (0.56 + far, 0, b)), (57, (0.5 * (0.56 + far + b), 0, b + 0.05)), (60, (b, 0, b))],
         "toe_L": [(0, 0), (16, 0), (20, 35), (42, 35), (48, 20), (51, 0), (60, 0)],
         "toe_R": [(0, 0), (16, 0), (20, 35), (40, 35), (45, 0), (60, 0)],
     }
@@ -1409,11 +1421,13 @@ def climb_down_keys(base, b):
     """Down one block: step to the edge, crouch, hop off, arms up for balance, land in a squat
     in the middle of the lower cell, stand. Same space as `climb_up_keys`; the edge at b/2, the
     lower floor at -b."""
-    hips = [(0, (0, 0, 0)), (3, (0.05, 0, -0.03)), (8, (0.18, 0, -0.03)), (13, (0.22, 0, -0.09))]
+    up = b * (1 - SIZE)  # as in climb_up_keys
+    far = up / 2
+    hips = [(0, (0, 0, 0)), (4, (0.05 + 0.2 * far, 0, -0.035)), (10, (0.18 + far, 0, -0.03)), (13, (0.22 + far, 0, -0.09))]
     # Flight from frame 16: a parabola from the push-off to the landing contact at frame 26.
     for f in range(16, 27, 2):
         t = f - 16
-        hips.append((f, (0.32 + 0.052 * t, 0, 0.03 + 0.01 * t - 0.0108 * t * t)))
+        hips.append((f, (0.32 + far + (0.052 + 0.1 * far) * t, 0, 0.03 + 0.01 * t - (0.0108 + 0.01 * up) * t * t)))
     hips += [(29, (b, 0, -b - 0.14)), (36, (b, 0, -b))]
     at = {f: Vector(v) for f, v in hips}
     p = _carried(base)
@@ -1421,7 +1435,7 @@ def climb_down_keys(base, b):
     def hand(rest, side, f, d=(0, 0, 0)):
         return tuple(rest + at[f] + Vector((d[0], side * d[1], d[2])))
     def arms(rest, side):
-        return [(0, tuple(rest)), (8, hand(rest, side, 8)), (13, hand(rest, side, 13, (-0.14, 0.05, 0.06))),
+        return [(0, tuple(rest)), (10, hand(rest, side, 10)), (13, hand(rest, side, 13, (-0.14, 0.05, 0.06))),
                 (18, hand(rest, side, 18, (0.12, 0.08, 0.22))), (24, hand(rest, side, 24, (0.1, 0.1, 0.25))),
                 (29, hand(rest, side, 29, (0.12, 0.04, 0.02))), (36, tuple(rest + at[36]))]
     keys = {
@@ -1433,10 +1447,10 @@ def climb_down_keys(base, b):
         "hand_R": arms(fr, -1),
         "elbow_L": [(0, None), (16, None), (19, (-0.5, 1, -0.3)), (24, (-0.5, 1, -0.3)), (30, None), (36, None)],
         "elbow_R": [(0, None), (16, None), (19, (-0.5, -1, -0.3)), (24, (-0.5, -1, -0.3)), (30, None), (36, None)],
-        "foot_R": [(0, (0, 0, 0)), (2, (0.1, 0, 0.05)), (5, (0.2, 0, 0)), (14, (0.2, 0, 0)),
-                   (16, (0.27, 0, 0.06)), (19, (0.42, 0, 0.08)), (22, (0.6, 0, -0.35)), (25, (b - 0.02, 0, -b)), (36, (b, 0, -b))],
-        "foot_L": [(0, (0, 0, 0)), (3, (0, 0, 0)), (5, (0.1, 0, 0.05)), (8, (0.2, 0, 0)), (14, (0.2, 0, 0)),
-                   (16, (0.26, 0, 0.07)), (19, (0.4, 0, 0.1)), (22, (0.58, 0, -0.33)), (26, (b, 0, -b)), (36, (b, 0, -b))],
+        "foot_R": [(0, (0, 0, 0)), (3, (0.1 + far / 2, 0, 0.05)), (7, (0.2 + far, 0, 0)), (14, (0.2 + far, 0, 0)),
+                   (16, (0.27 + far, 0, 0.06)), (19, (0.42 + 1.3 * far, 0, 0.08)), (22, (0.6 + 1.5 * far, 0, -0.35 - 0.36 * up)), (25, (b - 0.02, 0, -b)), (36, (b, 0, -b))],
+        "foot_L": [(0, (0, 0, 0)), (4, (0, 0, 0)), (7, (0.1 + far / 2, 0, 0.05)), (10, (0.2 + far, 0, 0)), (14, (0.2 + far, 0, 0)),
+                   (16, (0.26 + far, 0, 0.07)), (19, (0.4 + 1.3 * far, 0, 0.1)), (22, (0.58 + 1.5 * far, 0, -0.33 - 0.36 * up)), (26, (b, 0, -b)), (36, (b, 0, -b))],
         "toe_L": [(0, 0), (14, 0), (16, 20), (19, 30), (24, 10), (26, 0), (36, 0)],
         "toe_R": [(0, 0), (14, 0), (16, 20), (19, 30), (24, 10), (25, 0), (36, 0)],
     }
@@ -1583,24 +1597,24 @@ def _finish_keys(keys, base, p):
 # ladder with the sim and puts the loop where his height says (`LADDER_LOOP_M` of height a loop,
 # frame 0 with his feet's height on a level's floor), so going down plays it backwards, and his
 # planted feet are on the game's rungs. The ladder as crates/gd/src/mesher.rs draws it, in metres:
-# rungs every 1/6 m (LADDER_RUNGS), the first 1/12 m up, LADDER_RUNG thick, their front 0.01 behind
-# the ladder's front (in the middle of the rails' depth), rails' middles 0.3 out from the ladder's
+# made to his size: rungs every 1/8 m (LADDER_RUNGS), the first 1/16 m up, LADDER_RUNG thick, their front 0.0075 behind
+# the ladder's front (in the middle of the rails' depth), rails' middles 0.225 out from the ladder's
 # middle (LADDER_HALF_WIDTH), LADDER_RAIL across and deep, LADDER_GAP off the wall.
 LADDER_FRAMES = 24
-LADDER_LOOP_M = 1 / 3
-LADDER_RUNG_M = 1 / 6
-LADDER_RUNG_THICK_M = 0.05
-LADDER_RUNG_BEHIND_M = 0.01
-LADDER_RAIL_M = 0.3
-LADDER_RAIL_SIZE_M = (0.08, 0.07)
-LADDER_GAP_M = 0.04
+LADDER_LOOP_M = 1 / 4
+LADDER_RUNG_M = 1 / 8
+LADDER_RUNG_THICK_M = 0.0375
+LADDER_RUNG_BEHIND_M = 0.0075
+LADDER_RAIL_M = 0.225
+LADDER_RAIL_SIZE_M = (0.06, 0.0525)
+LADDER_GAP_M = 0.03
 # From his feet to the ladder's front, along his facing: dwarf_view.gd draws him LADDER_REACH from
-# his cell's middle towards the wall, whose ladder's front is 0.39 out of the middle (mesher.rs
+# his cell's middle towards the wall, whose ladder's front is 0.4175 out of the middle (mesher.rs
 # LADDER_DEPTH: 0.5 less LADDER_GAP_M and the rails' depth), and asserts the two add up. Set so his belly just touches the rungs and his
 # straight arms reach the rails (this dwarf has no elbows to bend: shoulder to fist is 0.32 model
 # units, and his belly is 0.33 in front of his shoulders, so the fists hold the rails' front
 # about level with the shoulders, a little above and below).
-LADDER_FRONT_M = 0.25
+LADDER_FRONT_M = 0.1875
 # His fists' centres in front of the rails' front, model units: the fist holds the rail's face.
 LADDER_FIST_OUT = 0.012
 # How high over his shoulder a fist catches the rail, model units: it slides down with the rail
@@ -2051,7 +2065,8 @@ def main():
         ramps[name] = {"ground_speed_heights_per_second": round(walk_ground_speed(arm, name), 4)}
     clips = {
         "_about": BASE["clips_about"],
-        "height_m": DWARF_HEIGHT_M,
+        "height_m": MODEL_HEIGHT_M,
+        "drawn_m": DWARF_HEIGHT_M,
         "dig": {"length": DIG_FRAMES / FPS, "impact": IMPACT_FRAME / FPS},
         "climb_up": climbs["climb_up"],
         "climb_down": climbs["climb_down"],

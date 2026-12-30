@@ -143,7 +143,7 @@ const FELL_EDGE := 0.07
 const CROWN_THIN := 0.6
 const CROWN_REACH := 1.6
 const CROWN_FROM := 0.5
-const DWARF_LOOK := 0.9
+const DWARF_LOOK := 0.68
 ## Crowns stand up towards the camera: the columns looked in for a point's are this far ahead of
 ## it along the view at rig.PITCH, less at a steeper angle (_crown_ahead).
 const CROWN_AHEAD := 2.5
@@ -233,6 +233,7 @@ const DwarfLooks := preload("res://dwarf_looks.gd")
 const Wardrobe := preload("res://wardrobe.gd")
 const DigFeel := preload("res://dig_feel.gd")
 const SideView := preload("res://side_view.gd")
+const DwarfEye := preload("res://dwarf_eye.gd")
 const Altitude := preload("res://altitude.gd")
 const Journal := preload("res://journal.gd")
 ## How wide the dark under a stone, a crate and a pile of logs is (metres; _ground_items), and how dark.
@@ -272,6 +273,9 @@ var dwarves: Array[DwarfView] = []
 var dwarf: DwarfView
 ## The colony from the side with the level shown on it, under the mini-map (3D).
 var side: SideView
+## What a clicked dwarf sees (dwarf_eye.gd), and whether the world is shown to him now (_show_eye).
+var eye: DwarfEye
+var _eye_on := false
 ## The haze and clouds of a view from high up.
 var altitude: Altitude
 ## The map's legend (K; off at the start), where _layout_hud puts it (_build_map_legend).
@@ -336,12 +340,8 @@ var _marker_mesh: BoxMesh
 ## Its material, by which of the blocks round it are ordered too (_join_marker).
 var _marker_looks := {}
 var _work_marks := WorkMarks.new()
-## Outdoors, a box in the orders' orange on each opening that leads to work out of sight under the ground (`_mark_mouths`).
-var _mouth_marks := Node3D.new()
-var _mouths: Array[Vector3i] = []
-var _mouths_in := 0.0
-var _mouths_key := []
-var _mouth_material: ShaderMaterial
+## Looking only, what stands for the orders' marks (`_mark_sites`).
+var _work_signs := preload("res://work_signs.gd").new()
 var _marker_wedge: Mesh
 var _fell_marker: ArrayMesh
 ## The standing trees' props, by their cell.
@@ -607,7 +607,8 @@ func _ready() -> void:
 		rig.position.z = resumed.look.z + 0.5
 
 	add_child(_work_marks)
-	add_child(_mouth_marks)
+	_work_signs.hide()
+	add_child(_work_signs)
 	_marker_mesh = BoxMesh.new()
 	_marker_mesh.size = Vector3.ONE * 1.03
 	var m := StandardMaterial3D.new()
@@ -851,6 +852,14 @@ func _ready() -> void:
 	side.picked.connect(go_to_level)
 	side.stepped.connect(step_level)
 	$HUD.add_child(side)
+	eye = DwarfEye.new(func(i: int) -> String: return sim.dwarf_needs(i).name, world)
+	eye.closed.connect(_show_eye)
+	$HUD.add_child(eye)
+	camera.cull_mask &= ~DwarfEye.SEEN
+	$Sun.shadow_caster_mask &= ~DwarfEye.SEEN
+	$Sun.layers = DwarfEye.BOTH
+	for prop in $Props.get_children():
+		_show_prop(prop, true)
 	for label in [help, level_label, message]:
 		var panel := StyleBoxFlat.new()
 		panel.bg_color = HUD_PANEL
@@ -920,7 +929,7 @@ func _process(delta: float) -> void:
 		_roll_logs(delta)
 		var rebuilt := world.sync_terrain()
 		_work_marks.follow(sim, world, sim.view_level() if _level_cut() else -1)
-		_mark_mouths(real)
+		_mark_sites(real)
 		if world.roofs() != _roofs:
 			_roofs = world.roofs()
 			XRay.set_roofs(_roofs)
@@ -977,6 +986,7 @@ func _process(delta: float) -> void:
 				journal.tell(e.text)
 	if marks_changed:
 		_refresh_markers()
+	_show_eye()
 	if not view_2d:
 		# Dwarves sharing or crossing a cell are drawn aside, so they brush past (3D only).
 		var offsets := sim.dwarf_offsets()
@@ -990,8 +1000,9 @@ func _process(delta: float) -> void:
 			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, TURN_EASE * delta))
 			view.follow_sim(offsets[view.index], delta)
 			# Above the cut (on a higher level, or climbing onto one), a dwarf is cut away too.
-			view.visible = planning.shows_dwarf(Vector3(view.position.x, view.real_y, view.position.z)) if planning.on \
+			var shown: bool = planning.shows_dwarf(Vector3(view.position.x, view.real_y, view.position.z)) if planning.on \
 				else not _level_cut() or view.real_y < sim.view_level() + 0.999 or world.is_in_tall_room(Vector3(view.position.x, view.real_y, view.position.z))
+			view.show_to(shown, _eye_on, _eye_on and eye.index == view.index)
 			var carrying := sim.dwarf_carrying(view.index)
 			_carried[view.index].visible = carrying == "stone" or carrying == "ration"
 			var held: Mesh = _loaf if carrying == "ration" else _shape_for(_pebbles, view.index)
@@ -1003,6 +1014,8 @@ func _process(delta: float) -> void:
 			for held_item: MeshInstance3D in view.carried:  # as dark as he is
 				if held_item.material_overlay != view.overlay:
 					held_item.material_overlay = view.overlay
+		if _eye_on:
+			eye.follow(dwarves[eye.index], real)
 		greetings.advance(dwarves, delta)
 		_shine(delta)
 		start = Time.get_ticks_usec()
@@ -1014,7 +1027,7 @@ func _process(delta: float) -> void:
 	_pull_grab(get_viewport().get_mouse_position())
 	_update_hover(get_viewport().get_mouse_position())
 	_place_stairs_tag()
-	room_tags.visible = view_2d or _level_cut() or planning.on
+	room_tags.visible = view_2d or (_level_cut() and not looking) or planning.on
 	_room_outlines.visible = room_tags.visible
 	if room_tags.visible:
 		var panels := [tools, minimap, section, journal, level_label, side, help, message, new_game, leave_room].filter(func(c): return c.visible)
@@ -1282,6 +1295,7 @@ func _item_views(path: String, through := true, pale := false) -> Array[MultiMes
 		view.multimesh.transform_format = MultiMesh.TRANSFORM_3D
 		view.multimesh.use_colors = true  # the depth fade (_refresh_items)
 		view.multimesh.mesh = shape
+		view.layers = DwarfEye.BOTH
 		add_child(view)
 		views.append(view)
 	return views
@@ -1458,7 +1472,32 @@ func open_wardrobe(index: int) -> void:
 		set_view_2d(false)
 	rig.follow = dwarves[index]
 	wardrobe.open(index, dwarves.size(), dwarves[index].look)
+	eye.open(index)
 	_layout_hud()
+
+
+## Shows the world to the dwarf whose eyes are open, or no more: not over the map nor the planning view.
+func _show_eye() -> void:
+	if eye.index >= dwarves.size():
+		eye.index = -1
+	var on := eye.index >= 0 and not view_2d and not planning.on
+	if on == _eye_on:
+		return
+	_eye_on = on
+	world.set_eye(on)
+	eye.show_now(on)
+	if not on:  # all to the player, before the cut or the planning view hides its own
+		for prop in $Props.get_children():
+			_show_prop(prop, true)
+	_apply_cut()
+	_layout_hud()
+
+
+## A tree or a boulder, whole for a dwarf's eyes though the level cut hides it from the player.
+func _show_prop(prop: Node3D, on: bool) -> void:
+	prop.visible = on or _eye_on
+	for part in prop.find_children("*", "VisualInstance3D", true, false):
+		part.layers = DwarfEye.BOTH if on else DwarfEye.SEEN
 
 
 ## The dwarf drawn at `at` on the screen in the whole world, -1 for none. Those under the ground
@@ -1888,7 +1927,11 @@ func _layout_hud() -> void:
 		section.position = Vector2(view.x - section.size.x - 12.0, under_map)
 		under_map = section.get_rect().end.y + 6.0
 		right = minf(right, section.position.x)
-	var side_height := side.height_in(view.y - 64.0 - JOURNAL_ROOM - under_map)
+	if eye.visible:
+		eye.fit(view.x)
+		eye.position = view - eye.size - Vector2(12.0, 64.0)
+	var over_eye := eye.size.y + 8.0 if eye.visible else 0.0  # what is over the bottom right corner goes up
+	var side_height := side.height_in(view.y - 64.0 - JOURNAL_ROOM - over_eye - under_map)
 	side.visible = not view_2d and not section.visible and (minimap.visible or planning.on) and side_height > 0.0
 	if side.visible:
 		side.size = Vector2(floorf(view.x * MiniMap.WIDTH), side_height)
@@ -1937,7 +1980,7 @@ func _layout_hud() -> void:
 	if wardrobe != null and wardrobe.visible:
 		wardrobe.place(under, bar.position.y - 8.0)
 	journal.size = Vector2.ZERO
-	journal.position = view - journal.size - Vector2(12.0, 64.0)
+	journal.position = view - journal.size - Vector2(12.0, 64.0 + over_eye)
 	if section.visible and journal.get_rect().intersects(section.get_rect()):  # a small window: its buttons stay clear
 		journal.position.x = section.position.x - 12.0 - journal.size.x
 	if side.visible and journal.get_rect().intersects(side.get_rect()):
@@ -2104,12 +2147,12 @@ func _apply_cut() -> void:
 		if prop.has_meta("height"):
 			var clip: float = world.tree_clip(Vector3i(prop.position.floor()), prop.get_meta("height"))
 			if not planning.on:  # it hides those before its pit itself: shown until the next frame, they flashed
-				prop.visible = clip > prop.position.y
+				_show_prop(prop, clip > prop.position.y)
 			for part in prop.get_children():
 				part.set_instance_shader_parameter("cut_y", minf(clip, 1e9))
 			continue
 		if not planning.on:
-			prop.visible = prop.position.y < top
+			_show_prop(prop, prop.position.y < top)
 		var overlay := _fade_overlay(world.fade_at(prop.position))
 		for part in prop.get_children():
 			if part is GeometryInstance3D:
@@ -3567,28 +3610,16 @@ func _room_box(low: Vector3, high: Vector3, material: Material, parent := _room_
 	parent.add_child(box)
 
 
-## Outdoors, the ways down to what is dug under the ground are marked as work going on, asked again twice a second at most.
-func _mark_mouths(delta: float) -> void:
-	_mouth_marks.visible = not _tools_on() and not looking and not modelled()
-	_mouths_in -= delta
-	if not _mouth_marks.visible or _mouths_in > 0.0:
-		return
-	_mouths_in = 0.5
-	var key := [sim.terrain_version(), sim.tick_count(), _orders_stamp]
-	if key == _mouths_key:
-		return
-	_mouths_key = key
-	var mouths := sim.work_mouths()
-	if mouths == _mouths:
-		return
-	_mouths = mouths
-	for box in _mouth_marks.get_children():
-		box.queue_free()
-	if _mouth_material == null:
-		_mouth_material = _edged(preload("res://drag_box.gdshader"), Color(ORDER_COLOR, 0.2), Color(ORDER_COLOR, 0.95), _drag_box.size)
-		_mouth_material.set_shader_parameter("width", 0.09)
-	for i in range(0, mouths.size(), 2):
-		_room_box(Vector3(mouths[i]) - Vector3(0.06, 0.0, 0.06), Vector3(mouths[i + 1]) + Vector3(1.06, 1.08, 1.06), _mouth_material, _mouth_marks)
+## Looking only, at any level, outdoors or at the model, nothing drawn to help with building lies over the scene: a small sign tells where work is
+## going on.
+func _mark_sites(delta: float) -> void:
+	var only_looks := not _tools_on()
+	if _work_signs.visible != only_looks:
+		_work_signs.visible = only_looks
+		$Markers.visible = not only_looks
+		_work_marks.visible = not only_looks
+	if only_looks:
+		_work_signs.follow(sim, world, sim.view_level() if _level_cut() else -2 if modelled() else -1, _orders_stamp, camera, delta)
 
 
 ## What the ladder tool placed would order from its level to the shown one

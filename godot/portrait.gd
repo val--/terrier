@@ -18,8 +18,10 @@ const SLOPE := {"ramp_up": 1.0 / 1.2, "ramp_down": 2.0}
 const LADDER := 1.0 / 1.2
 ## He stands this long at the end of a climb, before the next.
 const CLIMB_REST := 0.6
+## He is as large here as he is made, not as drawn in the game (DwarfView.SIZE): a block is this large by him.
+const BLOCK := 1.0 / DwarfView.SIZE
 ## A slope goes from half a block to a block and a half ahead of him; he walks from the first of these to
-## the second, and again.
+## the second, and again (blocks).
 const SLOPE_WALK := [-0.4, 2.3]
 ## From the side and a little behind: what he works at does not hide him.
 const ASIDE := 1.95
@@ -41,7 +43,7 @@ const MOVES := [
 	{"name": "Carrying a stone", "clip": "walk", "carry": "stone"},
 	{"name": "Carrying a log", "clip": "walk", "carry": "log"},
 	{"name": "Carrying food", "clip": "walk", "carry": "ration"},
-	{"name": "Digging", "clip": "dig", "turn": ASIDE, "mid": Vector3(0, 0.62, 0.4), "far": 1.2,
+	{"name": "Digging", "clip": "dig", "turn": ASIDE, "mid": Vector3(0, 0.5, 0.4), "far": 0.95,
 		"blocks": [[Vector3i(0, 0, 1), "rock", 0]]},
 	{"name": "Climbing up", "clip": "climb_up", "turn": ASIDE, "mid": Vector3(0, 1.05, 0.6), "far": 1.75,
 		"blocks": [[Vector3i(0, 0, 1), "grass", 0]]},
@@ -56,8 +58,8 @@ const MOVES := [
 	{"name": "Sleeping", "clip": "sleep", "mid": Vector3(0, 0.3, 0)},
 ]
 ## The ladder's rails and rungs, as the game's (mesher.rs): how far apart, how thick.
-const RAILS := 0.6
-const RUNGS := 6
+const RAILS := 0.45
+const RUNGS := 8
 const RAIL_WOOD := Color("6b4a2b")
 const RUNG_WOOD := Color("a87b4a")
 
@@ -108,6 +110,7 @@ func _init(items: Dictionary) -> void:
 		_pickaxe.set_surface_override_material(i, own)
 	_held.log.rotation.x = PI / 2.0  # its axis along his facing
 	_blocks = MeshInstance3D.new()
+	_blocks.scale = Vector3.ONE * BLOCK
 	_floor.add_child(_blocks)
 	_build_ladder()
 
@@ -127,14 +130,15 @@ func _hold(kind: String, mesh: Mesh, on: Node3D, material: Material) -> void:
 ## Two rails, and rungs that go by as he climbs (`_ladder_goes`).
 func _build_ladder() -> void:
 	_ladder = Node3D.new()
-	_ladder.position.z = DwarfView.LADDER_FRONT - DwarfView.LADDER_REACH + 0.035
+	_ladder.scale = Vector3.ONE * BLOCK
+	_ladder.position.z = (DwarfView.LADDER_FRONT - DwarfView.LADDER_REACH + 0.026) * BLOCK
 	_floor.add_child(_ladder)
 	for side in [-0.5, 0.5]:
-		_bar(_ladder, Vector3(0.08, 2.6, 0.07), Vector3(side * RAILS, 0.7, 0.0), RAIL_WOOD)
+		_bar(_ladder, Vector3(0.06, 2.6, 0.0525), Vector3(side * RAILS, 0.7, 0.0), RAIL_WOOD)
 	_rungs = Node3D.new()
 	_ladder.add_child(_rungs)
-	for k in range(-3, 2 * RUNGS - 1):
-		_bar(_rungs, Vector3(RAILS - 0.08, 0.05, 0.05), Vector3(0.0, (k + 0.5) / RUNGS, 0.0), RUNG_WOOD)
+	for k in range(-4, 2 * RUNGS):
+		_bar(_rungs, Vector3(RAILS - 0.06, 0.0375, 0.0375), Vector3(0.0, (k + 0.5) / RUNGS, 0.0), RUNG_WOOD)
 
 
 func _bar(on: Node3D, size: Vector3, at: Vector3, colour: Color) -> void:
@@ -152,15 +156,16 @@ func _bar(on: Node3D, size: Vector3, at: Vector3, colour: Color) -> void:
 ## The ground's height `z` ahead of the middle of his cell, for his feet on a slope.
 func ground(z: float) -> float:
 	match MOVES[move].get("clip", ""):
-		"ramp_up": return clampf(z - 0.5, 0.0, 1.0)
-		"ramp_down": return -clampf(z - 0.5, 0.0, 1.0)
+		"ramp_up": return clampf(z / BLOCK - 0.5, 0.0, 1.0) * BLOCK
+		"ramp_down": return -clampf(z / BLOCK - 0.5, 0.0, 1.0) * BLOCK
 	return 0.0
 
 
 ## What the camera looks at (its height over the floor), and from how much farther than for a portrait.
 func view() -> Vector2:
 	var now: Dictionary = MOVES[move]
-	return Vector2(now.get("mid", Vector3(0, 0.62, 0)).y, now.get("far", 1.0))
+	var large := BLOCK if now.has("blocks") else 1.0
+	return Vector2(now.get("mid", Vector3(0, 0.62, 0)).y, now.get("far", 1.0)) * large
 
 
 ## Has him do MOVES[`which`], from its beginning.
@@ -176,7 +181,7 @@ func play(which: int) -> void:
 	var carries: String = now.get("carry", "")
 	rig.player.play(clip, DwarfView.BLEND, _rate(now))
 	rig.player.seek(0.0)
-	var mid: Vector3 = now.get("mid", Vector3.ZERO)
+	var mid: Vector3 = now.get("mid", Vector3.ZERO) * (BLOCK if now.has("blocks") else 1.0)
 	_floor.position = Vector3(-mid.x, 0.0, -mid.z)
 	_blocks.mesh = Stage.blocks(now.blocks) if now.has("blocks") else null
 	if _blocks.mesh != null:
@@ -238,7 +243,7 @@ func _rate(now: Dictionary) -> float:
 
 
 func _ground_speed(clip: String) -> float:
-	return rig.clips[clip].ground_speed_heights_per_second * rig.height
+	return rig.clips[clip].ground_speed_heights_per_second * DwarfView.HEIGHT
 
 
 ## Where the move has him now, `_t` seconds in: along the climb's own path, up the slope; lying down.
@@ -252,9 +257,11 @@ func _place() -> void:
 		var from: Array = root[floori(frame)]
 		var to: Array = root[floori(frame) + 1]
 		var along := Vector2(from[0], from[1]).lerp(Vector2(to[0], to[1]), fmod(frame, 1.0))
-		at = Vector3(0.0, along.y, along.x)
+		at = Vector3(0.0, along.y, along.x) * BLOCK
+	elif clip == "dig":
+		at.z = DwarfView.DIG_NEARER * BLOCK
 	elif clip in SLOPE:
-		at.z = SLOPE_WALK[0] + fmod(_t * SLOPE[clip], SLOPE_WALK[1] - SLOPE_WALK[0])
+		at.z = (SLOPE_WALK[0] + fmod(_t * SLOPE[clip], SLOPE_WALK[1] - SLOPE_WALK[0])) * BLOCK
 		at.y = ground(at.z)
 	elif clip == "ladder":
 		_rungs.position.y = -fmod(_t * LADDER, 1.0 / RUNGS)

@@ -33,6 +33,7 @@ use crate::mesher::{self, RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
 use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter, wall_color};
 use crate::save_file::{self, Header};
 use crate::side::{Depths, Facing};
+use crate::sites::{Shown, beside, sites};
 use crate::slice;
 use crate::stairs::{Stairs, ways};
 use crate::tiles::{Area, TileStamps};
@@ -1772,6 +1773,43 @@ impl TerrierSim {
             .collect()
     }
 
+    /// The cells the signs of the work to do stand in (`sites`), looking only: `shown` is the level the world is cut at, -1 the land from outdoors,
+    /// where work under the ground has its sign by the opening one gets to it by, -2 the model. Those in `kept` stay while they can.
+    #[func]
+    fn work_sites(&mut self, kept: Array<Vector3i>, shown: i32) -> Array<Vector3i> {
+        let what = match shown {
+            -1 => Shown::World,
+            -2 => Shown::Model,
+            level => Shown::Level(level),
+        };
+        let orders = self.sim.designations().map(|(p, _)| p).collect();
+        let kept: Vec<Pos> = kept.iter_shared().map(to_pos).collect();
+        let mut signs = sites(self.sim.world(), &orders, what, &kept);
+        if what == Shown::World {
+            let mouths = self.work_mouths();
+            for i in (0..mouths.len()).step_by(2) {
+                let p = beside(
+                    self.sim.world(),
+                    to_pos(mouths.at(i)),
+                    to_pos(mouths.at(i + 1)),
+                );
+                // One is enough where the opening itself is being worked at.
+                if signs
+                    .iter()
+                    .all(|q| (p.x - q.x).abs().max((p.z - q.z).abs()) > 3)
+                {
+                    signs.push(p);
+                }
+            }
+        }
+        signs.into_iter().map(to_v3i).collect()
+    }
+
+    #[func]
+    fn has_tree(&self, cell: Vector3i) -> bool {
+        (self.sim.world().object_at(to_pos(cell))).is_some_and(|o| o.kind == ObjectKind::Tree)
+    }
+
     /// The block he works on or has taken to (`Dwarf::target_block`), as `[block]`; empty for none.
     #[func]
     fn dwarf_target(&self, index: i64) -> Array<Vector3i> {
@@ -2663,8 +2701,8 @@ fn who_line(on: &[(&str, String, Activity)]) -> String {
 /// the lower index to his right. (Each across his own way, a turning or a standing one was walked through.) The push eases
 /// in from a cell apart to full at `SIDE_FULL`, and out the same way; several add up to at most `SIDE_STEP`.
 fn side_offsets(feet: &[[f32; 3]], going: &[[f32; 2]]) -> Vec<[f32; 2]> {
-    /// Two dwarves' shoulders side by side, in blocks.
-    const ABREAST: f32 = 0.56;
+    /// Two dwarves side by side, their arms by them, in blocks.
+    const ABREAST: f32 = 0.66;
     /// The most one is drawn aside: his shoulder is then at his cell's edge.
     const SIDE_STEP: f32 = ABREAST / 2.0;
     /// Distances (horizontal, in blocks): no push from a cell apart, full push from here in.
@@ -3638,7 +3676,7 @@ mod tests {
         assert_eq!(side(0.5, 1.5), vec![[0.0, 0.0], [0.0, 0.0]], "a cell apart");
         assert_eq!(
             side(1.0, 1.0),
-            vec![[0.0, 0.28], [0.0, -0.28]],
+            vec![[0.0, 0.33], [0.0, -0.33]],
             "opposite sides"
         );
         let mut last = 0.0;
@@ -3647,14 +3685,14 @@ mod tests {
             let o = side(1.0 - gap / 2.0, 1.0 + gap / 2.0);
             assert_eq!(o[0][0], 0.0, "across the way only");
             assert!(
-                o[0][1] >= last && o[0][1] <= 0.28,
+                o[0][1] >= last && o[0][1] <= 0.33,
                 "eases in: {o:?} at {gap}"
             );
             assert_eq!(o[1][1], -o[0][1]);
             last = o[0][1];
         }
         let three = side_offsets(&[at(1.0, 1.0); 3], &[east, east, east]);
-        assert_eq!(three, vec![[0.0, 0.28], [0.0, 0.0], [0.0, -0.28]]);
+        assert_eq!(three, vec![[0.0, 0.33], [0.0, 0.0], [0.0, -0.33]]);
         let other_level = side_offsets(&[at(1.0, 1.0), [1.0, 4.0, 1.0]], &[east, east]);
         assert_eq!(other_level, vec![[0.0, 0.0], [0.0, 0.0]]);
         // All along the way past each other, at every offset between their ways.

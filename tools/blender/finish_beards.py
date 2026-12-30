@@ -33,16 +33,17 @@ from make_moustache import ALONG, BONES, ROOT, ROUND, TYPES, WIDTH, face, follow
 
 BEARDS = ("beard_b", "beard_short", "beard_forked", "beard_braided")
 STUBS = BEARDS[1:]
-# The moustache's middle line, from under the nose into the beard (as make_moustache.CURVE).
+# The moustache's middle line, from under the nose into the beard (as make_moustache.CURVE). As far out as the
+# nose and wider than it, as beard_b's: thinner, the nose hid it from above, and the face was bare skin over a black lump.
 CURVE = np.array([
-    (-0.003, 0.7155, 0.0080, 0.0090),
-    (0.012, 0.7140, 0.0130, 0.0125),
-    (0.028, 0.7100, 0.0170, 0.0150),
-    (0.044, 0.7035, 0.0170, 0.0150),
-    (0.058, 0.6940, 0.0145, 0.0130),
-    (0.069, 0.6825, 0.0110, 0.0100),
-    (0.076, 0.6710, 0.0070, 0.0065),
-    (0.079, 0.6610, 0.0025, 0.0025),
+    (-0.003, 0.7110, 0.0120, 0.0200),
+    (0.012, 0.7120, 0.0185, 0.0300),
+    (0.030, 0.7130, 0.0245, 0.0360),
+    (0.048, 0.7110, 0.0255, 0.0370),
+    (0.064, 0.7050, 0.0220, 0.0320),
+    (0.077, 0.6950, 0.0160, 0.0240),
+    (0.086, 0.6840, 0.0100, 0.0150),
+    (0.090, 0.6740, 0.0030, 0.0040),
 ])
 STUB_IN, STUB_OUT = 0.070, 0.108  # from the middle: sunk whole, and left alone
 STUB_FROM, STUB_FADE = 0.715, 0.015  # the height above which they are
@@ -73,6 +74,7 @@ WAVE = 0.0007  # its edges are not ruled
 NARROW = {"beard_b": 0.014}  # where the back edge starts, on a beard whose own sideburn is narrower
 WIDENS = 0.825  # the height where it is back to SHAPE's
 SUNK = 0.0012  # its rim, in the skin
+FULL = 2  # what a piece says it has once its moustache is this one; True: the thin one there was, taken off
 PATCH = 0.03  # the side of the square of plain beard, of the texture
 
 
@@ -247,17 +249,27 @@ def add(beard, what, make):
     beard's own points (or None), and the points, normals, triangles, shares and places on the patch to add."""
     piece = os.path.join(ROOT, "godot/models/parts/beard", beard)
     doc, get = load(piece + ".glb")
-    if doc["meshes"][0].get("extras", {}).get(what):
+    had = doc["meshes"][0].get("extras", {}).get(what)
+    if had == (FULL if what == "moustache" else True):
         print(f"finish_beards: {beard}: {what}: done already")
         return
     prim = doc["meshes"][0]["primitives"][0]
     at, bones = prim["attributes"], names(doc)
     assert set(at) == {"POSITION", "NORMAL", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0"}
     place, spots = get(at["POSITION"]), get(at["TEXCOORD_0"])
-    moved, new, normals, faces, shares, where = make(place, get(prim["indices"]).reshape(-1, 3).astype(int))
+    old = get(prim["indices"]).reshape(-1, 3).astype(int)
+    if had:  # the thin moustache was laid last: off with it
+        kept = len(place) - 2 * ALONG * ROUND
+        ours = (old < kept).all(1)
+        assert ours[:ours.sum()].all() and (old[~ours] >= kept).all()
+        for index, count in ((at[k], kept) for k in at):
+            doc["accessors"][index]["count"] = count
+        doc["accessors"][prim["indices"]]["count"] = 3 * int(ours.sum())
+        place, spots, old = place[:kept], spots[:kept], old[ours]
+    moved, new, normals, faces, shares, where = make(place, old, had)
     assert len(place) + len(new) < 65536
     foot = spots[(place[:, 1] > 0.77) & (place[:, 0] < 0.055)]
-    doc["meshes"][0].setdefault("extras", {})[what] = True
+    doc["meshes"][0].setdefault("extras", {})[what] = FULL if what == "moustache" else True
     write(piece, doc, {} if moved is None else {at["POSITION"]: moved[0], at["NORMAL"]: moved[1]}, {
         at["POSITION"]: new, at["NORMAL"]: normals, at["TEXCOORD_0"]: patch(piece, foot) + PATCH * (0.05 + 0.9 * where),
         at["JOINTS_0"]: np.tile([bones.index(b) for b in (*BONES, "Head")], (len(new), 1)),
@@ -276,18 +288,18 @@ def main():
         return (None, new, normals, np.concatenate([sides[0][2], sides[1][2] + len(sides[0][0])]),
                 np.concatenate([held, 1 - held.sum(1, keepdims=True)], 1), where)
 
-    def lobes(place, faces):
-        moved = press(place, faces, skin)
-        under = BVHTree.FromPolygons(moved[0].tolist(), faces.tolist())
+    def lobes(place, faces, pressed):
+        moved = None if pressed else press(place, faces, skin)
+        under = BVHTree.FromPolygons((place if pressed else moved[0]).tolist(), faces.tolist())
         new, normals, triangles, shares = moustache(*lobe(Both(skin, under), CURVE), flesh, share)
         u, v = np.meshgrid(abs(np.linspace(-1, 1, ROUND, endpoint=False)), np.linspace(0, 1, ALONG))
         return moved, new, normals, triangles, shares, np.tile(np.stack([u.ravel(), v.ravel()], 1), (2, 1))
 
     for beard in BEARDS:
-        add(beard, "sideburns", lambda place, faces: sideburns(NARROW.get(beard, -1)))
+        add(beard, "sideburns", lambda place, faces, _: sideburns(NARROW.get(beard, -1)))
         if beard in STUBS:
-            add(beard, "moustache", lobes)
             bring_out(beard)
+            add(beard, "moustache", lobes)
 
 
 if __name__ == "__main__":

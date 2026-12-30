@@ -1,0 +1,105 @@
+extends PanelContainer
+## What a dwarf sees, in a frame at the bottom right: opened by a click on him (main.gd `open_wardrobe`), it stays on him until its ✕.
+## It shows the world as it is, whole: the ground is never cut (TerrierView.set_eye), so the ceilings show, and no order, sign, ring or other
+## help of the main view does. Only what is on the layer SEEN is drawn: a new thing of the world must be put on it, a new help needs nothing.
+
+signal closed
+
+const UiKit := preload("res://creator/ui_kit.gd")
+## The layer of what he sees (view3d.rs EYE_LAYER, xray.gdshader and tree.gdshaderinc EYE). The main camera leaves it out: what is on this one
+## alone is for him only, what is on the first one alone for the player only.
+const SEEN := 1 << 18
+const BOTH := 1 | SEEN
+const FOV := 78.0
+## How fast his place and his look are followed, a second: his head nods as he walks and strikes, the picture must not.
+const MOVE_EASE := 9.0
+const TURN_EASE := 5.0
+## Farther than this from where he was, it goes there at once.
+const JUMP := 2.5
+## From the bone of his head up to his eyes.
+const EYES_UP := 0.1
+
+## The dwarf, -1 for none.
+var index := -1
+var camera: Camera3D
+## The ground, which his eyes stay out of.
+var world: TerrierView
+var _names: Callable
+var _title: Label
+var _view: SubViewport
+var _frame: SubViewportContainer
+var _at := Vector3.INF
+var _way := Vector3.BACK
+
+
+func _init(names: Callable, ground: TerrierView) -> void:
+	world = ground
+	_names = names
+	visible = false
+	theme = UiKit.make_theme()
+	var column := VBoxContainer.new()
+	add_child(column)
+	var head := HBoxContainer.new()
+	column.add_child(head)
+	_title = Label.new()
+	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(_title)
+	head.add_child(UiKit.button("✕", close, "Close"))
+	_frame = SubViewportContainer.new()
+	_frame.stretch = true
+	_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(_frame)
+	_view = SubViewport.new()
+	_view.msaa_3d = Viewport.MSAA_2X
+	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_frame.add_child(_view)
+	camera = Camera3D.new()
+	camera.fov = FOV
+	camera.near = 0.03
+	camera.far = 160.0
+	camera.cull_mask = SEEN
+	_view.add_child(camera)
+
+
+func open(who: int) -> void:
+	index = who
+	_title.text = "What %s sees" % _names.call(who)
+	_at = Vector3.INF
+
+
+func close() -> void:
+	index = -1
+	closed.emit()
+
+
+## Drawn or not: not over the map nor the planning view.
+func show_now(on: bool) -> void:
+	visible = on
+	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+	_at = Vector3.INF
+
+
+## Its size in a window `room` wide.
+func fit(room: float) -> void:
+	var wide := clampf(floorf(room * 0.27), 260.0, 520.0)
+	_frame.custom_minimum_size = Vector2(wide, floorf(wide * 0.6))
+	reset_size()
+
+
+## Behind the eyes of `dwarf`, `real` seconds later.
+func follow(dwarf: Node3D, real: float) -> void:
+	var pose: Array = dwarf.eyes()
+	var feet := Vector3(dwarf.position.x, dwarf.real_y, dwarf.position.z)
+	var at := world.clear_eyes(pose[0] + Vector3.UP * EYES_UP, feet)
+	var way: Vector3 = pose[1]
+	if _at == Vector3.INF or _at.distance_to(at) > JUMP:
+		_at = at
+		_way = way
+	_at = _at.lerp(at, 1.0 - exp(-MOVE_EASE * real))
+	var eased := _way.lerp(way, 1.0 - exp(-TURN_EASE * real))
+	if eased.length() < 0.2:  # he turned right round
+		eased = _way.rotated(Vector3.UP, 0.3)
+	_way = eased.normalized()
+	_at = world.clear_eyes(_at, feet)  # it eased round a corner
+	camera.global_position = _at
+	camera.look_at(_at + _way, Vector3.UP if absf(_way.y) < 0.95 else dwarf.body.global_basis.z)

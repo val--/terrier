@@ -279,11 +279,14 @@ pub fn flight_order(world: &World, ramp: Ramp, (target, rise): RampChoice) -> Or
 }
 
 /// Whether a flight in `target` rising towards `rise` links two floors there already: laid at the foot of the step between them, or carved in it.
+/// The lower one can be the head of a flight that comes up to it the same way: it goes on.
 pub fn links(world: &World, (target, rise): RampChoice) -> bool {
     let there = world.is_full(target) || (world.is_air(target) && world.is_full(target.down()));
+    let foot = rise.opposite().step(target, 0);
     there
         && world.is_air(target.up())
-        && world.is_standable(rise.opposite().step(target, 0))
+        && (world.is_standable(foot)
+            || (world.is_air(foot) && world.ramp(foot.down()) == Some(rise)))
         && world.is_full(rise.step(target, 0))
         && world.is_standable(rise.step(target, 1))
 }

@@ -105,8 +105,12 @@ void vertex() {
 	VERTEX += vec3(dot(moved, x) / dot(x, x), dot(moved, y) / dot(y, y), dot(moved, z) / dot(z, z));
 }
 
+// A dwarf's eyes (dwarf_eye.gd SEEN): the tree as it is, neither thinned nor greyed for the main view.
+const uint EYE = 262144u;
+
 void fragment() {
-	if (!IN_SHADOW_PASS && thinned_out(FRAGCOORD.xy, thin)) {
+	bool eye = CAMERA_VISIBLE_LAYERS == EYE;
+	if (!IN_SHADOW_PASS && !eye && thinned_out(FRAGCOORD.xy, thin)) {
 		discard;
 	}
 	float d = clamp(level - world_y, 0.0, 3.0);
@@ -114,11 +118,11 @@ void fragment() {
 			: d < 2.0 ? mix(fade1, fade2, d - 1.0)
 			: mix(fade2, fade3, d - 2.0);
 	// With the level cut on, a little greyer, as its floors are; above the cut a little darker.
-	bool cut = level > -1e8;
+	bool cut = level > -1e8 && !eye;
 	vec3 own = albedo * tint;
 	if (bark > 0.5) {
 		own *= bark_tone(own_at);
 	}
-	ALBEDO = (cut ? greyed(own, 0.8, world_y > cut_y ? 0.95 : 1.05) : own) * fade;
+	ALBEDO = (cut ? greyed(own, 0.8, world_y > cut_y ? 0.95 : 1.05) : own) * (eye ? vec3(1.0) : fade);
 	ROUGHNESS = 0.85;
 }

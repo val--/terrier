@@ -114,7 +114,8 @@ func fail(reason: String) -> bool:
 ## and returns false when they differ.
 func crowns_agree(where: String) -> bool:
 	main._refresh_items()
-	main._thin_crowns()
+	for i in 2:  # after a dig, those over what stands still wait for a second look
+		main._thin_crowns()
 	var toward: Vector3 = main.camera.global_basis.z
 	var ahead: Vector2 = main._crown_ahead(toward)
 	var up_across: Vector3 = Vector3.UP - toward * toward.y

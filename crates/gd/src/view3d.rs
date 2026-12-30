@@ -41,6 +41,7 @@ use crate::backrest::backrest;
 use crate::bridge::TerrierSim;
 use crate::cut_style;
 use crate::daylight::Daylight;
+use crate::eyes;
 use crate::grass;
 use crate::hills::Hills;
 use crate::mesher::{self, CUT_HEIGHT, TreeClip};
@@ -133,6 +134,39 @@ void fragment() {
 	ROUGHNESS = 0.95;
 }
 "#;
+
+/// Through a dwarf's eyes (`TerrierView::set_eye`), at the end of the whole world's shader: under a roof the sun does not shine, whatever level
+/// the main view is cut at. It is dim there, and a lantern where he stands lights what is near him.
+const EYE_SHADE: &str = r#"
+	SPECULAR = 0.5 * (1.0 - gone);
+	vec3 before = world_pos + 0.3 * side_of(UV.y, face);
+	float dark = under(before.xz, world_pos.y);
+	if (dark > 0.5) {
+		float round_ = 0.0;
+		for (int i = 0; i < 8; i++) {
+			round_ += under(before.xz + vec2(cos(float(i) * 0.785), sin(float(i) * 0.785)) * (0.7 + 0.5 * float(i & 1)), world_pos.y);
+		}
+		dark = 0.35 + 0.65 * round_ / 8.0;
+		vec3 to = CAMERA_POSITION_WORLD - world_pos;
+		float far = length(to);
+		float shine = (0.45 + 0.55 * max(dot(normalize(face), to / max(far, 0.01)), 0.0)) / (1.0 + far * far / 14.0);
+		EMISSION += ALBEDO * dark * (vec3(0.13, 0.14, 0.165) + vec3(0.60, 0.55, 0.47) * shine);
+		ALBEDO *= 1.0 - dark;
+		SPECULAR *= 1.0 - dark;
+	}
+"#;
+const EYE_ROOFS: &str = r#"uniform sampler2D roofs : filter_nearest, hint_default_black;
+
+// 1 where a block at least lies over the height `y` in the column at `at`.
+float under(vec2 at, float y) {
+	ivec2 column = ivec2(floor(at));
+	bool on_map = all(greaterThanEqual(column, ivec2(0))) && all(lessThan(column, textureSize(roofs, 0)));
+	return on_map && y < texelFetch(roofs, column, 0).r * 255.0 - 0.99 ? 1.0 : 0.0;
+}
+
+void fragment() {"#;
+/// The layer of what a dwarf sees, and he alone where nothing else is said (`main.gd` `EYE`).
+const EYE_LAYER: u32 = 1 << 18;
 
 /// The chunk material in level mode: the whole world's vertex colours and roughness, plus the cut, its floor grid and depth fade
 /// (`cut_style::GRID`, `cut_style::depth_factor`). `UV.x` is the
@@ -261,8 +295,10 @@ float from_line(vec2 p, vec2 a, vec2 b) {
 }
 
 // The share of the light of the torch at `from` that the dwarves let through to `at`. Each is drawn on an
-// upright board through him, facing the torch: his trunk, head, hat and limbs, as they are now. The farther
+// upright board through him, facing the torch: his trunk, head, hat and limbs, as they are now, DWARF of their
+// model's size (dwarf_view.gd `SIZE`). The farther
 // behind him, the softer the edge: a flame is no point.
+const float DWARF = 0.75;
 float past_figures(vec3 at, vec3 from) {
 	float light = 1.0;
 	for (int f = 0; f < figure_count; f++) {
@@ -287,12 +323,12 @@ float past_figures(vec3 at, vec3 from) {
 			board[i] = vec2(dot(figures[k + i].xz - from.xz, across), figures[k + i].y);
 		}
 		vec2 chest = mix(board[0], board[1], 0.55);
-		float d = from_line(p, board[0], chest) - 0.17;
-		d = min(d, from_line(p, chest, board[1]) - 0.10);
-		d = min(d, length(p - board[1] - vec2(0.0, 0.10)) - 0.17);
-		d = min(d, from_line(p, board[1] + vec2(-0.17, 0.16), board[1] + vec2(0.17, 0.16)) - 0.035);
-		d = min(d, min(from_line(p, chest, board[2]), from_line(p, chest, board[3])) - 0.055);
-		d = min(d, min(from_line(p, board[0], board[4]), from_line(p, board[0], board[5])) - 0.075);
+		float d = from_line(p, board[0], chest) - 0.17 * DWARF;
+		d = min(d, from_line(p, chest, board[1]) - 0.10 * DWARF);
+		d = min(d, length(p - board[1] - vec2(0.0, 0.10) * DWARF) - 0.17 * DWARF);
+		d = min(d, from_line(p, board[1] + vec2(-0.17, 0.16) * DWARF, board[1] + vec2(0.17, 0.16) * DWARF) - 0.035 * DWARF);
+		d = min(d, min(from_line(p, chest, board[2]), from_line(p, chest, board[3])) - 0.055 * DWARF);
+		d = min(d, min(from_line(p, board[0], board[4]), from_line(p, board[0], board[5])) - 0.075 * DWARF);
 		for (int i = 6; i < POINTS; i += 2) {
 			float thick = figures[k + i].w;
 			d = thick > 0.0 ? min(d, from_line(p, board[i], board[i + 1]) - thick) : d;
@@ -1161,12 +1197,17 @@ const WILD_STENCIL: &str = "stencil_mode write, compare_always, 1;\n";
 struct Paint {
     ground: Gd<ShaderMaterial>,
     wild: Gd<ShaderMaterial>,
+    /// Of the whole world's: as a dwarf sees it (`EYE_SHADE`).
+    eye: Option<Gd<ShaderMaterial>>,
 }
 
 impl Paint {
     fn set_shader_parameter(&mut self, name: &str, value: &Variant) {
         self.ground.set_shader_parameter(name, value);
         self.wild.set_shader_parameter(name, value);
+        if let Some(eye) = &mut self.eye {
+            eye.set_shader_parameter(name, value);
+        }
     }
 }
 
@@ -1178,6 +1219,8 @@ pub struct TerrierView {
     chunk_nodes: HashMap<ChunkPos, Gd<MeshInstance3D>>,
     /// The chunks' tufts of grass and what else is wild (`grass::build_tufts`), where they have some.
     tuft_nodes: HashMap<ChunkPos, Gd<MeshInstance3D>>,
+    /// The same ground and tufts, never cut, for a dwarf's eyes alone (`set_eye`).
+    eye_nodes: Option<HashMap<(ChunkPos, bool), Gd<MeshInstance3D>>>,
     /// What `tuft_nodes` show (`grass::growth`).
     growth: HashMap<ChunkPos, Vec<(Pos, Option<Wild>)>>,
     /// The columns whose tufts do not show, and as a texture (`update_mown`).
@@ -1286,8 +1329,16 @@ impl INode3D for TerrierView {
         let paint = |code: &str| Paint {
             ground: shaded(code),
             wild: shaded(&code.replacen("render_mode", &format!("{WILD_STENCIL}render_mode"), 1)),
+            eye: None,
         };
         let mut whole_material = paint(WHOLE_SHADER);
+        whole_material.eye = Some(shaded(
+            &WHOLE_SHADER
+                .replace("void fragment() {", EYE_ROOFS)
+                .replace("\tSPECULAR = 0.5 * (1.0 - gone);", EYE_SHADE)
+                // The tile lines help the player place his orders.
+                .replace("1.0 - grid * (", "1.0 - 0.0 * ("),
+        ));
         let mut model_material = shaded(
             &WHOLE_SHADER
                 .replace("void fragment() {", MODEL_ONLY)
@@ -1390,6 +1441,7 @@ impl INode3D for TerrierView {
             sim: OnEditor::default(),
             chunk_nodes: HashMap::new(),
             tuft_nodes: HashMap::new(),
+            eye_nodes: None,
             growth: HashMap::new(),
             mown: BTreeSet::new(),
             mown_map: None,
@@ -1539,6 +1591,7 @@ impl TerrierView {
                 None => node.set_mesh(Option::<&Gd<ArrayMesh>>::None),
             }
             self.show_tufts(chunk, grass::growth(world, chunk));
+            self.show_to_eye(chunk);
         }
         let usec = start.elapsed().as_micros() as i64;
         let (mut cut_usec, mut caps) = (-1, 0);
@@ -1808,6 +1861,39 @@ impl TerrierView {
     #[func]
     fn set_level_mode(&mut self, on: bool) {
         self.level_mode = on;
+    }
+
+    /// The ground for a dwarf's eyes (dwarf_eye.gd): the whole of it, ceilings and all, on a layer of its own (`EYE_LAYER`), however the main
+    /// view is cut. It is kept while `on`.
+    #[func]
+    fn set_eye(&mut self, on: bool) {
+        if on == self.eye_nodes.is_some() {
+            return;
+        }
+        if let Some(nodes) = self.eye_nodes.take() {
+            for mut node in nodes.into_values() {
+                node.queue_free();
+            }
+            return;
+        }
+        self.eye_nodes = Some(HashMap::new());
+        let chunks: Vec<ChunkPos> = self.chunk_nodes.keys().copied().collect();
+        for chunk in chunks {
+            self.show_to_eye(chunk);
+        }
+    }
+
+    /// Where the eyes of a dwarf whose feet are at `feet` may be, nearest to `at`: out of the rock (`eyes::clear`).
+    #[func]
+    fn clear_eyes(&self, at: Vector3, feet: Vector3) -> Vector3 {
+        let bridge = self.sim.bind();
+        let world = bridge.sim().world();
+        let body = Pos::new(
+            feet.x.floor() as i32,
+            (feet.y + 0.5).floor() as i32,
+            feet.z.floor() as i32,
+        );
+        Vector3::from_array(eyes::clear(|p| world.is_full(p), at.to_array(), body))
     }
 
     /// The whole world as it is, or as a model: what the colony knows underground, seen through the ground, which is left as glass. Applied at
@@ -2454,6 +2540,9 @@ impl TerrierView {
         self.cut_material
             .set_shader_parameter("roofs", &self.roof_map.to_variant());
         (self.glass_material).set_shader_parameter("roofs", &self.roof_map.to_variant());
+        if let Some(eye) = &mut self.whole_material.eye {
+            eye.set_shader_parameter("roofs", &self.roof_map.to_variant());
+        }
         (self.model_material).set_shader_parameter("roofs", &self.roof_map.to_variant());
     }
 
@@ -2535,6 +2624,33 @@ impl TerrierView {
             self.base_mut().add_child(&node);
             self.tuft_nodes.insert(chunk, node);
         }
+    }
+
+    /// Gives the eye the ground and the tufts `chunk` has now (`set_eye`).
+    fn show_to_eye(&mut self, chunk: ChunkPos) {
+        let Some(mut nodes) = self.eye_nodes.take() else {
+            return;
+        };
+        for tufts in [false, true] {
+            let shown = if tufts {
+                &self.tuft_nodes
+            } else {
+                &self.chunk_nodes
+            };
+            let mesh = shown.get(&chunk).and_then(|node| node.get_mesh());
+            if let Some(node) = nodes.get_mut(&(chunk, tufts)) {
+                node.set_mesh(mesh.as_ref());
+            } else if mesh.is_some() {
+                let mut node = MeshInstance3D::new_alloc();
+                node.set_mesh(mesh.as_ref());
+                node.set_layer_mask(EYE_LAYER);
+                node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+                node.set_material_override(self.whole_material.eye.as_ref());
+                self.base_mut().add_child(&node);
+                nodes.insert((chunk, tufts), node);
+            }
+        }
+        self.eye_nodes = Some(nodes);
     }
 
     /// Brings `mown` up to date: the columns with something ordered, stored or lying on the ground's

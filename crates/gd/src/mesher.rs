@@ -108,16 +108,16 @@ const AO_STRENGTH: f64 = 0.48;
 /// them (`palette::RUNG_WOOD`), both lighter than dirt and warmer than rock so they read on either
 /// wall, so the ladder's blocks make one ladder from its foot to its top, whose rails go on
 /// `LADDER_ABOVE` over the way out (its mouth reads from the surface). In blocks (1 m; the dwarf
-/// is 1.15 m tall, his hips 0.34 m up and his knees 0.19 m in the model's rest pose): the rails'
+/// is 0.86 m tall, his hips 0.26 m up and his knees 0.14 m in the model's rest pose): the rails'
 /// middles `2 * LADDER_HALF_WIDTH` apart, wider than his shoulders so they show on both sides of a
 /// climber seen from behind, `LADDER_RAIL` across and deep, `LADDER_GAP` off the wall; rungs every
-/// 1/6 m, a step under his knee (closer would blur into stripes at the play zoom), `LADDER_RUNG`
+/// 1/8 m, a step under his knee (closer would blur into stripes at the play zoom), `LADDER_RUNG`
 /// thick. The dwarf's ladder clip (tools/blender/build_dwarf.py `LADDER`) is built on these.
-const LADDER_HALF_WIDTH: f32 = 0.3;
-const LADDER_RAIL: [f32; 2] = [0.08, 0.07];
-const LADDER_GAP: f32 = 0.04;
-pub const LADDER_RUNGS: i32 = 6;
-const LADDER_RUNG: f32 = 0.05;
+const LADDER_HALF_WIDTH: f32 = 0.225;
+const LADDER_RAIL: [f32; 2] = [0.06, 0.0525];
+const LADDER_GAP: f32 = 0.03;
+pub const LADDER_RUNGS: i32 = 8;
+const LADDER_RUNG: f32 = 0.0375;
 pub const LADDER_ABOVE: f32 = 0.45;
 /// How far the ladder's front (its rails' and rungs' face) stands out from its wall, in blocks.
 pub const LADDER_DEPTH: f32 = LADDER_GAP + LADDER_RAIL[1];
@@ -260,7 +260,7 @@ pub fn build_chunk_over(
                 for &(n, u, v) in &FACES {
                     let mine = cover(block, n);
                     let front = p.offset(n[0], n[1], n[2]);
-                    // Bottom faces are never seen from the camera; world-edge sides are (diorama look).
+                    // The world's own bottom is never seen; its sides are (diorama look), and the ceilings by a dwarf (dwarf_eye.gd).
                     if mine == Cover::None
                         || hidden(cover(world.block(front), n.map(|c| -c)), mine)
                         || (n[1] == -1 && p.y == 0)
@@ -1148,7 +1148,14 @@ fn add_face(
         push(mesh, corners, free, normal, color, light, drop, (p.y, ramp));
     };
     if n[1] != 0 || slope {
-        add(at, free, block_color(block.kind(), top));
+        // Under a block of grass, a ceiling is earth.
+        let under = n[1] == -1;
+        let color = if under {
+            wall_color(block.kind())
+        } else {
+            block_color(block.kind(), top)
+        };
+        add(at, free, color);
         return;
     }
     let turf =

@@ -523,4 +523,39 @@ mod tests {
                 .any(|r| r.contains(head) && r.contains(Pos::new(12, TOP - 1, 9)))
         );
     }
+
+    /// A flight dug up to a cell with rock all round it, a level under the ground: from there the stairs go on, laid on that cell, not in a wall beside
+    /// it.
+    #[test]
+    fn at_the_head_of_a_flight_they_go_on_up_from_the_cell_pointed_at() {
+        let mut w = colony().world().clone();
+        let head = Pos::new(10, TOP - 1, 10);
+        // A tunnel two levels down, a flight up from it, and the cell it comes out in.
+        for x in 4..10 {
+            w.set(Pos::new(x, TOP - 2, 10), BlockKind::Air);
+        }
+        for x in 8..=10 {
+            w.set(Pos::new(x, TOP - 1, 10), BlockKind::Air);
+        }
+        let below = Pos::new(9, TOP - 2, 10);
+        w.set_block(below, terrier_sim::Block::step(BlockKind::Rock, Dir::PlusX));
+        let mut sim = Sim::with_world(3, w, &[Pos::new(5, TOP - 2, 10)]);
+        sim.set_needs(false);
+        let stairs = lay(&sim, head, 1, 0);
+        assert_eq!(stairs.ramp, Some((head, OrderKind::Build(Dir::PlusX))));
+        let out = Pos::new(11, TOP, 10);
+        assert_eq!(stairs.arrival(), Some(out));
+        // Someone in the tunnel lays it, and gets out by it.
+        sim.order(Pos::new(4, TOP - 3, 10), OrderKind::Dig).unwrap();
+        stairs.order(&mut sim, None).unwrap();
+        for _ in 0..20_000 {
+            if sim.tasks().is_empty() {
+                break;
+            }
+            sim.tick();
+        }
+        assert!(sim.tasks().is_empty(), "not laid");
+        assert_eq!(sim.world().ramp(head), Some(Dir::PlusX));
+        assert!((sim.reaches().iter()).any(|r| r.contains(below) && r.contains(out)));
+    }
 }

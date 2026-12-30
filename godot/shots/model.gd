@@ -93,8 +93,8 @@ func _work_shows() -> bool:
 	if not await _press_0(false):
 		return false
 	await kit.real_seconds(0.6)
-	if not main.sim.work_mouths().is_empty() or not main._mouths.is_empty():
-		return kit.fail("model shots: work shown with none to do: %s" % [main._mouths])
+	if not main.sim.work_mouths().is_empty() or not main._work_signs.places.is_empty():
+		return kit.fail("model shots: work shown with none to do: %s" % [main._work_signs.places])
 	var low: Vector3i = UNDER[1] + Vector3i(1, 0, -1)
 	var more: Array[Vector4i] = []
 	var given: Dictionary = main.sim.order_room(low, low + Vector3i(1, 0, 1), 2, "", main.ANYWHERE, -1, 0, more, main.ANYWHERE)
@@ -105,12 +105,29 @@ func _work_shows() -> bool:
 	var mouths: Array = main.sim.work_mouths()
 	print("model: %d openings asked in %.1f ms" % [mouths.size() / 2, (Time.get_ticks_usec() - start) / 1000.0])
 	await kit.real_seconds(0.8)
-	if mouths.is_empty() or not main._mouth_marks.visible or main._mouth_marks.get_child_count() != mouths.size() / 2:
-		return kit.fail("model shots: no opening marked for work under the ground (%s)" % [mouths])
+	if mouths.is_empty() or not _only_signs():
+		return kit.fail("model shots: no sign for work under the ground (%s)" % [mouths])
 	main.rig.position = Vector3(mouths[0])
 	await kit.frames(20)
 	await kit.shot("111f_work_under_the_ground")
+	# On the room's level, 0 with a tool in hand puts the marks away and leaves the signs; the tool back, the marks are.
+	main.set_level_cut(true)
+	main.sim.set_view_level(low.y)
+	main._on_level_changed()
+	await kit.frames(4)
+	if not main.get_node("Markers").visible or main._work_signs.visible:
+		return kit.fail("model shots: the orders are not marked with a tool in hand")
+	kit.key(KEY_0)
+	await kit.real_seconds(1.0)
+	if main.sim.view_level() != low.y or not _only_signs() or main.room_tags.visible or main._room_outlines.visible:
+		return kit.fail("model shots: 0 on level %d does not leave the signs alone (level %d, signs %s)" % [low.y, main.sim.view_level(), main._work_signs.places])
+	await kit.shot("111g_work_on_its_level")
 	return true
+
+
+func _only_signs() -> bool:
+	return main._work_signs.visible and not main._work_signs.places.is_empty() and main._work_signs.get_child_count() == main._work_signs.places.size() \
+		and not main.get_node("Markers").visible and not main._work_marks.visible
 
 
 ## 0 pressed; with a tool in hand it is put down first, on the same level, and a second press goes outdoors.

@@ -192,6 +192,8 @@ func _corner(view: Node3D, skel: Skeleton3D, cycle: float) -> bool:
 	view._feet.modification_processed.connect(note)
 	view._feet.influence = 1.0
 	view._player.seek(cycle * SOLE_DOWN, true)
+	view._feet._slip = [Vector3.ZERO, Vector3.ZERO]  # left by the cycles gone through with time stopped
+	view._feet._stepping = [false, false]
 	var stood: Transform3D = view.transform
 	var went := {}
 	for holds in [false, true]:
@@ -208,7 +210,7 @@ func _corner(view: Node3D, skel: Skeleton3D, cycle: float) -> bool:
 	view.transform = stood
 	view._feet.modification_processed.disconnect(note)
 	print("shots: corner: the planted foot goes %.3f m, %.3f m if not held" % [went[true], went[false]])
-	if went[true] > 0.02 or went[false] < 0.04:
+	if went[true] > 0.005 or went[false] < 0.02:
 		return kit.fail("feet shots: a planted foot does not stay where it is as he turns")
 	return true
 

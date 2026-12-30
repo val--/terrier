@@ -35,7 +35,7 @@ func follow(sim: TerrierSim, world: TerrierView, level: int) -> void:
 		var target: Array = sim.dwarf_target(i) if i < sim.dwarf_count() else []
 		# A block under the floor shown is not to be seen; one of the floor itself, dug from above, is.
 		_marks[i].visible = not target.is_empty() and sim.dwarf_activity(i) == "digging" and (level < 0 or target[0].y >= level - 1)
-		# Nor one deep under the land seen from outdoors: a box on the grass, over nothing one sees. The way down to it is marked (main.gd _mark_mouths).
+		# Nor one deep under the land seen from outdoors: a box on the grass, over nothing one sees. The way down to it is marked (main.gd _mark_sites).
 		if _marks[i].visible and level < 0 and not world.is_model():
 			_marks[i].visible = target[0].y + 1 >= sim.column_tops(target[0].x, target[0].z).x
 		if not _marks[i].visible:

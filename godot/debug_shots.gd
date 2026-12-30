@@ -64,6 +64,7 @@ extends Node
 ## with `--planning-only`, only planning.gd (119, the room tool's planning view: gone round, drawn in, left; in no other run);
 ## with `--room-grips-only`, only room_grips.gd (120, a room shaped by its grips in it; in no other run);
 ## with `--side-view-only`, only side_view.gd (121, the colony from the side: its clicks and its wheel; in no other run);
+## with `--dwarf-eye-only`, only dwarf_eye.gd (122, what a clicked dwarf sees, whatever the level cut; in no other run);
 ## with `--level-hold-only`, only level_hold.gd (105, the column under the pointer kept through the levels; in no other run);
 ## with `--smooth-only`, only smooth.gd (95, walls worked smooth and their torches; in no other run);
 ## with `--underground-only`, only underground.gd (72, an underground level on the map alone,
@@ -227,6 +228,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/room_grips.gd")]
 	if "--side-view-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/side_view.gd")]
+	if "--dwarf-eye-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/dwarf_eye.gd")]
 	if "--level-hold-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/level_hold.gd")]
 	if "--lamps-only" in OS.get_cmdline_user_args():

@@ -76,8 +76,9 @@ The 3D view takes them while its level cut is on; over the whole world (where th
 goes back to it) a click gives no order and says so, and the tools are greyed until one is picked,
 which cuts at the level. A dig marker over a ramp is a wedge.
 0 shows the whole world, to look only, from the full-screen map too; again, the colony as a model (see "Levels and the order tools"). PgUp / PgDn
-from there go through the levels with no tool in hand (`main.gd` `looking`): a click orders nothing until a tool is picked, 0 comes back. Out there an opening
-that leads to work out of sight under the ground has an orange box (`mouths.rs`), besides the marks of the blocks ordered on the ground itself. The other digit keys pick the tool, as the tool bar shows them, bottom left
+from there go through the levels with no tool in hand (`main.gd` `looking`): a click orders nothing until a tool is picked, 0 comes back. Looking
+only, at any level, outdoors or at the model, nothing that helps with building lies over the scene (the orders' orange, the rooms' outlines and tags, the block being dug): small signs
+(`work_signs.gd`), one for the blocks ordered side by side, more along a wide work (`sites.rs`), tell where work goes on; outdoors, work out of sight under the ground has its own beside the opening that leads to it (`mouths.rs`). The other digit keys pick the tool, as the tool bar shows them, bottom left
 (see "Tool bar"): 1 dig (the default), 2 dig down, 3 stairs: click, PgDn / PgUp to say how far they go, click (see "Levels and the
 order tools"), 5 ladder: click a cell, PgDn / PgUp to its depth, click (below), 6 fell trees, 7
 stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 smooth walls and floors: drag over a room
@@ -886,7 +887,7 @@ The tools, in the tool bar's order (their keys: see "Tool bar";
   The section beside shows them too (`section_view.gd`): their end is pulled there with the mouse, or the wheel turned.
   One level is a ramp: down, a floor block becomes a ramp of its material, its high end on the dwarf's side; up, a wall at his feet becomes a ramp rising away
   from him, and the block above it is cleared in the same job (headroom). At the foot of a step to another floor, a level up, they
-  are laid on the cell pointed at, with a stone (`tool::links`, `OrderKind::Build`; the tag says when there is none left), and R carves them in the step instead; from its top, they are
+  are laid on the cell pointed at, with a stone, and so are they at the head of a flight that comes up to that step (`tool::links`, `OrderKind::Build`; the tag says when there is none left), and R carves them in the step instead; from its top, they are
   carved in it, going down. Two levels or more, 39 at most, are a spiral of 2 by 2 cells, the stairwell of the room tool, dug and
   changed as one: its tag, or a click on it with this tool, opens it again.
   Rules: `crates/gd/src/stairs.rs` (`TerrierSim.check_stairs`, `order_stairs`), places: `tool::flights`, `tool::wells`. Shots: `--stairs-only` (`shots/stairs.gd`, `113*.png`, in no other run).
@@ -1015,8 +1016,8 @@ there (ladder in rock on this level, block …)", "…, its top" over its top bl
 ladder's cell hides its sign, as he does a ramp's or an item's, and the cell keeps the ladder's
 grey-blue fill. In 3D a ladder cell is an open shaft, uncapped by the level cut and outlined by
 the cut's contour like any open cell, with a wooden ladder up it (`mesher::add_ladder`): two
-light oak rails (`LADDER_RAIL_WOOD`, 0.6 m apart, wider than the dwarf's shoulders so they show
-on both sides of a climber) and six paler rungs a level (`RUNG_WOOD`, a step of 1/6 m, under
+light oak rails (`LADDER_RAIL_WOOD`, 0.45 m apart, wider than the dwarf's shoulders so they show
+on both sides of a climber) and eight paler rungs a level (`RUNG_WOOD`, a step of 1/8 m, under
 the dwarf's knee), both lighter than dirt and warmer than rock, against one wall of the shaft
 from its foot to its top, where its rails stick out 0.45 over the way out, so the mouth shows
 from the surface. The level cut draws the ladder going up out of the shown level whole over the
@@ -1553,6 +1554,12 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   opens it on him; arrows for the next dwarf and for each piece, swatches for the colours, a slider
   for his build, "Surprise me", "As born"; Escape or V closes it. N (Shift+N: back), or the arrows under
   his portrait, has him go through all he does in the game.
+- `godot/dwarf_eye.gd`: what that dwarf sees, in a frame at the bottom right, opened with the wardrobe and kept until its ✕ (not over the
+  map nor the planning view). It is the world as it is, whatever level the main view is cut at: `TerrierView.set_eye` gives it the ground
+  whole, ceilings and all, on a layer of its own, dim under a roof but for a lantern where he stands (`EYE_SHADE`). It draws the layer `SEEN` only: a new thing of
+  the world (a tree, an item, debris) must be put on it, or he does not see it; orders, signs, rings and silhouettes are not, and need nothing. Nor has his ground the tile lines.
+  His head is over the ceiling of a passage one block high: `eyes.rs` keeps his eyes out of the rock, or the surface showed through it.
+  Items lying above the level shown are left out of his view too (`_refresh_items`). Shots 122 (`--dwarf-eye-only`).
 - `godot/portrait.gd`: the dwarf in that portrait. `MOVES` lists what he does: a clip, a mood of `gestures.gd`,
   what he carries, the blocks he needs (`creator/stage.gd` `blocks`), where he is seen from. A new clip or
   gesture gets a line there; `shots/looks.gd` plays them all (82h). The portrait
@@ -1638,6 +1645,13 @@ already has Tripo's rig and `idle`; every other clip and gesture is made here.
 
 ## Dwarf model
 
+A dwarf is drawn `SIZE` (0.75, `dwarf_view.gd` and `build_dwarf.py`) of the 1.15 m his model, clothes and hats are made for
+(`height_m` in the clips file; `drawn_m` is what the game shows, asserted): chosen on 30 Dec 2026, so that with his hat on he
+stands under a ceiling one block up and two pass each other in a passage one block wide. His view's node is scaled by it: what is
+placed in its axes follows, what is placed in the world is multiplied by it. What he meets keeps its size, so the climbs reach
+a block that is higher by him (`up`, `far` in `climb_up_keys`), his strides are longer, he strikes from `DIG_NEARER` nearer the
+block, and the ladder is made to his size. What he takes up shrinks to his hands on the way to them.
+
 This is the first miner, his clothes fused to him. The game's dwarves are `male_v3` now (see "Dwarf
 looks"); he stays the reference the clips and `build_dwarf.py` are checked on, and a base of the
 character creator.
@@ -1647,12 +1661,12 @@ from the concept `assets/concept/dwarf/miner-a.png`, then finished in Blender by
 `tools/blender/build_dwarf.py`: about 4,900 triangles, one 2048 px base-colour texture, Tripo's
 78-bone biped skeleton plus `R_Tool` (see below), a 112-triangle pickaxe, and eight in-place
 clips: `idle` (Tripo's), `walk`, `dig`, `run`, `ramp_up`, `ramp_down`, `climb_up`, `climb_down` and
-`ladder` (hand-keyed), plus two held carry poses. `dwarf_view.gd` scales it to 1.15 m (a block is 1 m), turns it to face its walk or
+`ladder` (hand-keyed), plus two held carry poses. `dwarf_view.gd` draws it 0.86 m tall (a block is 1 m), turns it to face its walk or
 its dig target, and plays `walk` while the sim reports `walking`, `dig` while `digging` and `idle`
 otherwise (0.2 s blends, 0.2 s into the dig, 0.3 s out of it, 0.35 s from a walk to a stand). Walking onto or off a ramp plays
 `ramp_up` or `ramp_down` at the rate where its stride matches the move; a climb plays `climb_up`
 or `climb_down` (below). On a ladder he goes straight up or down with the sim, facing the
-ladder's wall (the sim's facing), 0.14 from his cell's middle towards it (`LADDER_REACH`, the
+ladder's wall (the sim's facing), 0.23 from his cell's middle towards it (`LADDER_REACH`, the
 distance the ladder clip is built for, asserted) as far as he is on the ladder: none on its
 foot's floor and on its top, eased in over 0.4 of a level (`TerrierSim.dwarf_move`'s `ladder`,
 `bridge::ladder_hold`), so he steps on and off with no jump; standing or digging in a ladder cell
@@ -1787,18 +1801,18 @@ kept untouched):
 - `walk` (40 frames, played about twice as fast; `_gait`, table `GAITS`, shared with `run` and
   `ramp_down`): one foot always down. The heel strikes with the toes up, the foot goes flat, then he
   rolls onto its ball, the toes staying flat on the ground (channels `ball_L`, `ball_R`: the toe bone
-  bends); the arms hang and swing against the legs. About 3.3 steps a second at 1.25 m/s. The feet land and leave about as far ahead of the hips as behind (`back`), the heel lifts 25° at most: on legs this short a longer push behind reads as dragged. It replaced
+  bends); the arms hang and swing against the legs. About 3.6 steps a second at 1.25 m/s. The feet land and leave about as far ahead of the hips as behind (`back`), the heel lifts 25° at most: on legs this short a longer push behind reads as dragged. It replaced
   Tripo's, which at three times its speed looked frantic.
 - `ramp_up` (26 frames, a loop of two steps): assertive, the torso leaning in about 13°, long
-  pushing steps with high knees, fists pumping. `run` (36 frames, played about 2.2
+  pushing steps with high knees, fists pumping. `run` (36 frames, played about 2.3
   times as fast) and `ramp_down` (32 frames, 2.4 times) share the same table: a foot is
-  down for about a third of the loop, so both leave the ground in turn and he goes far a step (3.8 steps a
+  down for about a third of the loop, so both leave the ground in turn and he goes far a step (3.9 steps a
   second at 2 m/s; the walk clip sped up took 4.5, the old careful walk down 6.6). A foot lands flat, rolls
   onto its ball and flicks up behind; bent arms swing against the legs. Downhill the weight is back, the
   feet lower, the arms further out, the head down to the footing.
   Keyed like the climbs (hips, lean, spine, head, fists, feet, two-bone IK), on flat ground; foot
   placement puts them on the slope in the game.
-- `ladder` (24 frames, a loop of two rungs, 1/3 m; `ladder_keys`): hand over hand, the left fist
+- `ladder` (24 frames, a loop of two rungs, 1/4 m; `ladder_keys`): hand over hand, the left fist
   with the right foot, then the right fist with the left foot, each moving two rungs a loop.
   Keyed like the climbs, in place, on the game's ladder (`LADDER_*`, mesher.rs's measures): the
   body moved onto the ladder's middle and raised, leaning back a little, head up; each foot planted
@@ -1808,7 +1822,7 @@ kept untouched):
   no elbows to bend (shoulder to fist 0.32 model units, his belly 0.33 in front of his
   shoulders), so a straight arm only reaches the rails near shoulder height: the hips sway in and
   out and the shoulders turn (a spine `twist`, the ladder's alone) so each planted fist stays one
-  arm from its shoulder, both at each hand-over. Built `LADDER_FRONT_M` (0.25) from the ladder's
+  arm from its shoulder, both at each hand-over. Built `LADDER_FRONT_M` (0.1875) from the ladder's
   front, the view's `LADDER_REACH` from the column's middle. The view places it by height:
   `loop_rise_m` a loop, frame 0 with his feet on a level's floor, so a planted foot is on a rung's
   top wherever he is, and down plays it backwards. A loop never ends, so the stall that can stop a
@@ -2122,7 +2136,9 @@ colour (beards and moustache by `beard`, which follows it).
     The moustache of `beard_short`, `beard_forked` and `beard_braided` was two stubs beside the nose, the lip
     bare between them: it sinks them in the skin and lays two lobes that meet under the nose, as the handlebar's.
     From above, as the game shows them, the nose and the brim hid all of these three but a strip of one cheek, which
-    read as a moustache put on askew: it brings the chin's beard out past the nose (`CHIN_OUT`).
+    read as a moustache put on askew: it brings the chin's beard out past the nose (`CHIN_OUT`). Their moustache, and
+    the handlebar, are as far out as the nose and wider than it: thinner, they showed from the front only, and from
+    above the face was bare skin over a black lump.
   - `tools/blender/finish_hair.py` finishes the topknot and the braids the same way (the braids after
     `mend_braids.py`): they stopped above the temples, the sideburns alone on bare skin once the hat was off. A lock
     comes down from inside the hair over each sideburn's end (`LOCKS`).

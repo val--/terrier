@@ -38,6 +38,9 @@ varying float origin_y;
 varying flat float buried;
 varying float up;
 
+// A dwarf's eyes (dwarf_eye.gd SEEN) do not see through the ground.
+const uint EYE = 262144u;
+
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	origin_y = min(MODEL_MATRIX[3].y, feet);
@@ -49,7 +52,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (buried > 0.5 || origin_y < floor_y - 0.25 || (tops_only && up < 0.9)) {
+	if (CAMERA_VISIBLE_LAYERS == EYE || buried > 0.5 || origin_y < floor_y - 0.25 || (tops_only && up < 0.9)) {
 		discard;
 	}
 	vec3 toward = normalize(CAMERA_POSITION_WORLD - world_pos);

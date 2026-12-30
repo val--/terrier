@@ -15,6 +15,8 @@ extends Node3D
 ##
 ## Every tuning value is a constant below. Shake: SHAKE_STEPS, cycled in game by F4 (main.gd).
 
+const DwarfEye := preload("res://dwarf_eye.gd")
+
 # --- Hit-stop -------------------------------------------------------------------------------------
 ## Seconds the swing, debris and block flash hold still at impact: on a hit, on the break.
 const HITSTOP_HIT := 0.055
@@ -158,6 +160,10 @@ func _ready() -> void:
 	chip.vertex_color_use_as_albedo = true
 	chip.vertex_color_is_srgb = true
 	chip.roughness = 1.0
+	# Before the eyes of the dwarf who strikes (dwarf_eye.gd), one chip filled the picture.
+	chip.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER
+	chip.distance_fade_min_distance = 0.45
+	chip.distance_fade_max_distance = 0.8
 	preload("res://xray.gd").keep_clear(chip)
 	_chip_mesh = _pool("Chips", Props.chip(chip), MAX_CHIPS)
 
@@ -237,6 +243,7 @@ func _pool(node_name: String, mesh: Mesh, count: int) -> MultiMeshInstance3D:
 	node.multimesh = mm
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Instances fly anywhere near a dig; a fixed huge box skips recomputing bounds each frame.
+	node.layers = DwarfEye.BOTH
 	node.custom_aabb = AABB(Vector3.ONE * -1e4, Vector3.ONE * 2e4)
 	node.visible = false
 	add_child(node)

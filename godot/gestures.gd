@@ -705,6 +705,11 @@ func _process_modification() -> void:
 		func(b): return skel.get_bone_global_pose(b).origin))
 
 
+## How far what he carries is on its way from where it lay to his hands' place, 0 to 1.
+func held() -> float:
+	return smoothstep(0.0, 1.0, _hold[0])
+
+
 ## What he carries goes with his chest, level.
 func _place_item(skel: Skeleton3D, chest: Transform3D) -> void:
 	var at := chest * (skel.get_bone_global_rest(_chest).origin + _item)
