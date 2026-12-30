@@ -5,6 +5,7 @@
 //! step goes in `pace`, saves in `save`.
 
 mod build;
+mod deepen;
 mod dug;
 mod fill;
 mod free_time;

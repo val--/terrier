@@ -28,5 +28,5 @@ pub use sim::{
 };
 pub use world::{
     Block, BlockKind, CHUNK_SIZE, CROWN_LEVELS, ChunkPos, Dir, ObjectKind, Pos, RayHit, Shape,
-    TREE_HEIGHTS, Wind, World, WorldObject, tree_height, tree_variant,
+    TREE_HEIGHTS, TREE_LEVELS, Wind, World, WorldObject, tree_height, tree_variant,
 };

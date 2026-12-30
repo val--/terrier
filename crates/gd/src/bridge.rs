@@ -20,8 +20,9 @@ use terrier_sim::{
     Event, FixedClock, HUNGER_FULL, ItemKind, MORE_WAYS, MoreWay, MoveKind, Movement, ObjectKind,
     OrderId, OrderKind, Outlet, OutletOf, Pace, Pastime, Place, Pos, ROOM_HEIGHTS, RoomAccess,
     RoomError, RoomPlan, RoomState, RoomWish, RoomWork, SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim,
-    StockpileError, TICKS_PER_SECOND, TickReport, WELL_HEIGHTS, WayKind, Why, World, in_sight,
-    is_floor, is_well, ladder_steps, ladder_stop_reason, tree_height, tree_variant, wall_column,
+    StockpileError, TICKS_PER_SECOND, TREE_LEVELS, TickReport, WELL_HEIGHTS, WayKind, Why, World,
+    in_sight, is_floor, is_well, ladder_steps, ladder_stop_reason, tree_height, tree_variant,
+    wall_column,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -1771,6 +1772,22 @@ impl TerrierSim {
             ("error", GString::new().to_variant()),
             ("look", to_v3i(header.look).to_variant()),
         ])
+    }
+
+    /// More rock under the world, a new one or one loaded, until it has `levels` levels or a few more (by `TREE_LEVELS` at a time):
+    /// all there is, the level shown too, goes up by as many, which it returns; 0 for a world that has them.
+    #[func]
+    fn deepen(&mut self, levels: i32) -> i32 {
+        let short = levels - self.sim.world().size().y;
+        if short <= 0 {
+            return 0;
+        }
+        let more = (short + TREE_LEVELS - 1) / TREE_LEVELS * TREE_LEVELS;
+        let (level, grounds) = (self.view_level, std::mem::take(&mut self.grounds));
+        self.start(self.sim.clone().deepened(more));
+        self.grounds = grounds.into_iter().map(|g| g + more).collect();
+        self.set_view_level(level + more);
+        more
     }
 
     /// "release" or "debug": which cargo profile built the loaded extension.

@@ -75,6 +75,9 @@ const MESSAGE_ROOM := 12.0
 ## overrides it. The sim's own default (48) is untouched: the shots, the benches and the tests
 ## keep it.
 const GAME_WORLD_SIDE := 128
+## And so many levels high at least, a game saved with fewer too (TerrierSim.deepen): about 30 under the meadow, 20 over it. 24 without it, in the
+## shots and the benches but with --deep.
+const GAME_WORLD_LEVELS := 48
 ## Markers and the hover box stop this far above the level cut (they would hide it).
 const CUT_MARGIN := 0.03
 ## What may stand above the world's top, a tree on a peak, in metres (`_fit_shadows`).
@@ -525,6 +528,8 @@ func _ready() -> void:
 		if not resumed.loaded:
 			sim.seed = get_tree().root.get_meta(SaveGame.NEW_SEED)
 		get_tree().root.remove_meta(SaveGame.NEW_SEED)
+	# The rock under the land, for a new game as for one saved before there was as much of it.
+	var deeper: int = 0 if (filming or benching) and not "--deep" in OS.get_cmdline_user_args() else sim.deepen(GAME_WORLD_LEVELS)
 	var placed := sim.objects()
 	for o in placed:
 		var node := Props.tree(o.variant, o.height, _tree_room(o, placed)) if o.kind == "tree" else Props.boulder(o.variant)
@@ -537,7 +542,7 @@ func _ready() -> void:
 			_tree_props[cell] = node
 			var square := Vector2i(cell.x, cell.z) / TREE_SQUARE
 			_tree_squares[square] = _tree_squares.get(square, []) + [[Vector2i(cell.x, cell.z), node]]
-	birch = BirchLogs.new(saves.path, sim)
+	birch = BirchLogs.new(saves.path, sim, deeper)
 	saves.beside = birch.keep
 	open_view()
 	if resumed.loaded:

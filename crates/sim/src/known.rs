@@ -63,6 +63,20 @@ impl Known {
         known
     }
 
+    /// What is known of the same world on `levels` more levels of rock: these too when it is known whole, else nothing of them.
+    pub(crate) fn deepened(&self, levels: i32) -> Self {
+        let size = self.size.offset(0, levels, 0);
+        if self.is_complete() {
+            return Self::all(size);
+        }
+        let mut deeper = Self::new(size);
+        let under = grid_volume(Pos::new(size.x, levels, size.z));
+        for i in (0..grid_volume(self.size)).filter(|i| self.bits[i / 64] >> (i % 64) & 1 == 1) {
+            deeper.bits[(under + i) / 64] |= 1 << ((under + i) % 64);
+        }
+        deeper
+    }
+
     /// Made for a world of this size (checked on load).
     pub fn fits(&self, world: &World) -> bool {
         self.size == world.size() && self.bits.len() == grid_volume(self.size).div_ceil(64)

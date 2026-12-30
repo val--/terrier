@@ -524,3 +524,53 @@ fn order_nearest(sim: &mut Sim, orders: usize) -> (usize, Vec<Duration>) {
     }
     (times.len(), times)
 }
+
+/// How the levels under a game's world cost (`Sim::deepened`), 128 cells across: `cargo test --release -p terrier-sim --test timing depth -- --ignored --nocapture`.
+#[test]
+#[ignore = "timing, run on demand"]
+fn depth_timing() {
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let line = |mut t: Vec<Duration>| {
+        t.sort();
+        let mean = t.iter().sum::<Duration>() / t.len() as u32;
+        format!(
+            "{:.3} / {:.2} / {:.2}",
+            ms(mean),
+            ms(t[t.len() * 99 / 100]),
+            ms(t[t.len() - 1])
+        )
+    };
+    for more in [0, 24, 40, 72, 104] {
+        let size = Pos::new(128, worldgen::DEFAULT_SIZE.y, 128);
+        let new = |count| Sim::with_size(42, size, count, false).deepened(more);
+        let start = Instant::now();
+        let sim = new(3);
+        let made = start.elapsed();
+        let start = Instant::now();
+        std::hint::black_box(sim.reaches());
+        let reach = start.elapsed();
+        let start = Instant::now();
+        let json = sim.save_json();
+        let saved = start.elapsed();
+        let start = Instant::now();
+        Sim::load_json(&json).expect("loads");
+        println!(
+            "{} levels: made {:.0} ms, reach {:.2} ms, save {} KB in {:.1} ms, load {:.1} ms",
+            size.y + more,
+            ms(made),
+            ms(reach),
+            json.len() / 1000,
+            ms(saved),
+            ms(start.elapsed())
+        );
+        for (dwarves, orders) in [(3, 10), (50, 200)] {
+            let mut sim = new(dwarves);
+            let (given, ordering) = order_nearest(&mut sim, orders);
+            println!(
+                "  {dwarves} dwarves, {given} orders: order_dig {}; ticks {}",
+                line(ordering),
+                line(ticks(&mut sim))
+            );
+        }
+    }
+}

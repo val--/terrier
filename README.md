@@ -1389,7 +1389,7 @@ xvfb the renderer is llvmpipe (software), so frame rates there say nothing about
 ### World size
 
 `--world=N` starts on a world N by N cells across, `--world=XxZ` on one X cells east by Z south
-(24 levels at any size), from 24 x 16 to 256 x 256 (`worldgen::check_size`); anything else quits
+(as many levels at any size), from 24 x 16 to 256 x 256 (`worldgen::check_size`); anything else quits
 with an error. Without it, a normal game starts on 128 by 128 (`GAME_WORLD_SIDE` in
 `godot/main.gd`; `--world=48` brings back the old size). The sim's own default, 48 by 48, stays for its tests, the shots (`--shots`,
 every `--*-only`) and the benchmarks (`--bench*`). It is the same mountainside at any size, not a stretched
@@ -1403,6 +1403,21 @@ dwarves start a quarter of the way across, halfway north to south; the view open
 centre, moved just enough for the map to show the first dwarf 8 cells or more inside the edges of its
 part of the screen (`main.gd` `open_view`).
 `--shots=<dir> --big-world-only --world=128` shoots it (`shots/big_world.gd`).
+
+A normal game has 48 levels (`GAME_WORLD_LEVELS` in `godot/main.gd`): the land is made on 24, as above, then `Sim::deepened`
+(`crates/sim/src/sim/deepen.rs`, `TerrierSim.deepen`) puts 24 more of rock under it, so some 28 can be dug under the meadow (level 29 to 31) and the
+mountain goes up to level 44. The land of a seed is the same, only higher. A game saved with fewer levels gets them when it is loaded: everything in it
+goes up with the ground, and it plays on as it would have (`tests/deepen.rs`). Levels are added by `TREE_LEVELS` at a time: the look and the
+height of a tree come from its cell. The caverns stay where the land was made. The shots, the benches and the tests keep 24, but with `--deep`.
+
+What the levels cost at 128 by 128 (`depth_timing`, 30 Dec 2026, release, ticks mean / max in ms):
+
+| levels | 24 | 48 | 64 | 96 | 128 |
+|---|---|---|---|---|---|
+| a dig order | 2.0 ms | 2.1 | 2.3 | 2.6 | 2.9 |
+| tick, 3 dwarves, 10 orders | 0.013 / 2.1 | 0.020 / 2.3 | 0.024 / 2.4 | 0.031 / 2.7 | 0.040 / 3.0 |
+| tick, 50 dwarves, 200 orders | 1.3 / 17 | 1.8 / 24 | 2.2 / 30 | 2.9 / 40 | 3.7 / 50 |
+| save: size, save / load | 0.9 MB, 3 / 8 ms | 1.8 MB, 5 / 14 | 2.5 MB, 6 / 19 | 3.7 MB, 9 / 28 | 4.9 MB, 12 / 37 |
 
 Cost by size (16 Dec 2026, seed 42, one run each): `world_size_timing`,
 `world_size_mesh_timing` and `world_size_map_paint_timing` (commands under "Build and test"),

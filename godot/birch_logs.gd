@@ -15,7 +15,8 @@ var _items := -1
 var _counts := {}  # how many logs lie in each cell
 
 
-func _init(save_path: String, sim: TerrierSim) -> void:
+## `deeper`: so many levels were put under the world since it was saved (TerrierSim.deepen).
+func _init(save_path: String, sim: TerrierSim, deeper := 0) -> void:
 	path = save_path + ".birch.json" if not save_path.is_empty() else ""
 	if path.is_empty() or not FileAccess.file_exists(path):
 		return
@@ -23,7 +24,7 @@ func _init(save_path: String, sim: TerrierSim) -> void:
 	if not kept is Dictionary or int(kept.get("seed", -1)) != sim.seed:
 		return
 	for row: Array in kept.get("cells", []):
-		cells[Vector3i(row[0], row[1], row[2])] = Array(row[3])
+		cells[Vector3i(row[0], row[1] + deeper, row[2])] = Array(row[3])
 	for index in kept.get("carried", []):
 		if index < sim.dwarf_count() and sim.dwarf_carrying(index) == "log":
 			carried[int(index)] = true

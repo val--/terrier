@@ -507,12 +507,16 @@ pub const TREE_HEIGHTS: [i32; 2] = [3, 4];
 /// Levels of a tree's crown, counted down from its top.
 pub const CROWN_LEVELS: i32 = 2;
 
+/// See `tree_hash`.
+pub const TREE_LEVELS: i32 = 24;
+
 /// A number drawn from a tree's cell alone, so the trees of a seed are the same with or without
-/// it (it takes nothing from the world generator's random streams) and need not be saved.
+/// it (it takes nothing from the world generator's random streams) and need not be saved. Of its level,
+/// what is left over `TREE_LEVELS`: under a world made deeper by as many (`Sim::deepened`), a tree is still the same.
 fn tree_hash(base: Pos) -> u64 {
     crate::worldgen::mix(
         (base.x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            ^ (base.y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+            ^ (base.y.rem_euclid(TREE_LEVELS) as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
             ^ (base.z as u64).wrapping_mul(0x1656_67B1_9E37_79F9)
             ^ 0x7EE5,
     )
@@ -594,6 +598,25 @@ impl World {
 
     pub fn size(&self) -> Pos {
         self.size
+    }
+
+    /// The same world on `levels` more levels of rock.
+    pub(crate) fn deepened(&self, levels: i32) -> Self {
+        let size = self.size.offset(0, levels, 0);
+        let under = grid_volume(Pos::new(size.x, levels, size.z));
+        let mut blocks = vec![Block::cube(BlockKind::Rock); under];
+        blocks.extend_from_slice(&self.blocks);
+        let objects = (self.objects.iter())
+            .map(|o| WorldObject {
+                pos: o.pos.offset(0, levels, 0),
+                ..*o
+            })
+            .collect();
+        World::from(WorldData {
+            size,
+            blocks,
+            objects,
+        })
     }
 
     /// Checks the invariants serde cannot express (used on load): sizes agree, every ramp rests
