@@ -395,6 +395,31 @@ bool is_door(vec2 at) {
 	return what > 0.25 && what < 0.75;
 }
 
+// Whether a cell open at the level lies on the way from `at` along `by`, a block's height of it on the ground: cell after cell, so what opens
+// has straight edges (a few points of it made them teeth).
+bool opens_on(vec2 at, vec2 by) {
+	vec2 cell = floor(at);
+	vec2 dir = sign(by);
+	vec2 each = 1.0 / max(abs(by), vec2(1e-5));
+	vec2 next = (cell + max(dir, vec2(0.0)) - at) * dir * each;
+	for (int i = 0; i < 6; i++) {
+		if (room(cell + 0.5).b > 0.5) {
+			return true;
+		}
+		if (min(next.x, next.y) > 1.0) {
+			return false;
+		}
+		if (next.x < next.y) {
+			cell.x += dir.x;
+			next.x += each.x;
+		} else {
+			cell.y += dir.y;
+			next.y += each.y;
+		}
+	}
+	return false;
+}
+
 // Over the shown level, only the walls of its tall rooms show (`tall.rs`), up to their ceiling: how high the room before
 // this one goes, 0 where nothing is to be drawn. Those that turn their back to the camera, on its side,
 // are culled. None hides anything: where the floor of another room, or the ground outdoors, lies behind on the level, or the
@@ -431,10 +456,8 @@ float raised(vec3 at, vec3 way, float kind, vec3 toward) {
 		if (room(behind).r * 255.0 > 1.5) {  // a block left at its ceiling, cut away with it: its sides stood in the air
 			return 0.0;
 		}
-		for (int i = 0; i < 5; i++) {
-			if (room(behind + away * (over - share * 0.25 * float(i))).b > 0.5) {
-				return 0.0;
-			}
+		if (opens_on(behind + away * (over - share), away * share)) {
+			return 0.0;
 		}
 		// A ladder in the wall shows from foot to top, and who climbs it.
 		for (float h = 0.0; h < over; h += 0.3) {
@@ -1030,40 +1053,32 @@ float seam(float x, float half_width, float pixel) {
 	return 1.0 - smoothstep(half_width, half_width + max(pixel, 0.004), off);
 }
 
-// A floor a dwarf worked smooth: slabs of two sizes on rock, square tiles of baked clay on earth, each its own shade.
+// The gain that lines earth (`palette::block_color`) with stone, a little warmer than rock's own.
+const vec3 LINING = vec3(0.70, 1.48, 3.5);
+
+// A floor a dwarf worked smooth: slabs of two sizes, each its own shade, the same on earth, lined as its walls are.
 vec3 paved(vec3 p, float pixel, bool rock) {
-	if (rock) {
-		ivec2 block = ivec2(floor(p.xz));
-		vec2 in_block = fract(p.xz);
-		vec3 own = toss(ivec3(block, 611));
-		// One slab in three is cut in two, one way or the other.
-		vec2 cuts = own.x < 0.17 ? vec2(2.0, 1.0) : own.x < 0.34 ? vec2(1.0, 2.0) : vec2(1.0);
-		vec2 at = in_block * cuts;
-		vec2 off = min(fract(at), 1.0 - fract(at)) / cuts;
-		float edge = min(off.x, off.y);
-		vec3 slab = toss(ivec3(block * 2 + ivec2(floor(at)), 612));
-		float line = 1.0 - smoothstep(0.012, 0.012 + max(pixel, 0.004), edge);
-		float rim = 1.0 - smoothstep(0.02, 0.07, edge);
-		return vec3(1.10 + 0.11 * (slab.x - 0.5)) * mix(vec3(1.0), vec3(1.03, 1.0, 0.96), slab.y) * (1.0 + 0.05 * rim) * (1.0 - 0.45 * line);
-	}
-	// Two by two to a block. Nothing long nor streaked: that read as boards.
-	vec2 at = p.xz * 2.0;
-	vec3 own = toss(ivec3(ivec2(floor(at)), 614));
-	vec2 off = 0.5 * min(fract(at), 1.0 - fract(at));
+	ivec2 block = ivec2(floor(p.xz));
+	vec2 in_block = fract(p.xz);
+	vec3 own = toss(ivec3(block, 611));
+	// One slab in three is cut in two, one way or the other.
+	vec2 cuts = own.x < 0.17 ? vec2(2.0, 1.0) : own.x < 0.34 ? vec2(1.0, 2.0) : vec2(1.0);
+	vec2 at = in_block * cuts;
+	vec2 off = min(fract(at), 1.0 - fract(at)) / cuts;
 	float edge = min(off.x, off.y);
-	float line = 1.0 - smoothstep(0.011, 0.011 + max(pixel, 0.004), edge);
-	float rim = 1.0 - smoothstep(0.018, 0.05, edge);
-	float worn = drift(p.xz * 2.3 + 5.0) - 0.5;
-	return mix(vec3(1.0, 1.02, 1.04), vec3(1.05, 0.95, 0.88), own.y) * (1.03 + 0.15 * (own.z - 0.5) + 0.10 * worn + 0.05 * rim) * (1.0 - 0.42 * line);
+	vec3 slab = toss(ivec3(block * 2 + ivec2(floor(at)), 612));
+	float line = 1.0 - smoothstep(0.012, 0.012 + max(pixel, 0.004), edge);
+	float rim = 1.0 - smoothstep(0.02, 0.07, edge);
+	return (rock ? vec3(1.0) : LINING) * vec3(1.10 + 0.11 * (slab.x - 0.5)) * mix(vec3(1.0), vec3(1.03, 1.0, 0.96), slab.y) * (1.0 + 0.05 * rim) * (1.0 - 0.45 * line);
 }
 
-// A wall a dwarf worked smooth, as `matter`: rock is dressed in two even courses of blocks between a plinth and
-// a frieze, earth is plastered between timber posts, on a sill and under a beam.
+// A wall a dwarf worked smooth, as `matter`: dressed in two even courses of blocks between a plinth and a frieze. Earth is lined
+// with the same: plastered between timber posts, one level of a room in earth and the next in rock were two buildings.
 vec3 dressed(vec3 p, vec3 width, bool rock, inout vec3 normal) {
 	float pixel = max(max(width.x, width.y), width.z);
 	float much = 1.0 - smoothstep(0.04, 0.14, pixel);
 	if (normal.y > 0.65) {
-		return mix(vec3(1.06), paved(p, pixel, rock), much);
+		return mix(rock ? vec3(1.06) : 1.06 * LINING, paved(p, pixel, rock), much);
 	}
 	bool along_x = abs(normal.x) < 0.5;
 	vec3 u = along_x ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
@@ -1072,37 +1087,28 @@ vec3 dressed(vec3 p, vec3 width, bool rock, inout vec3 normal) {
 	int side = int(floor(dot(p, abs(normal)) + 0.5)) * 2 + (along_x ? 1 : 0);
 	vec3 gain;
 	float tilt = 0.0;  // up
-	if (rock) {
-		const float FOOT = 0.16;
-		const float HEAD = 0.86;
-		float line = max(1.0 - smoothstep(0.010, 0.010 + pixel, abs(h - FOOT)), 1.0 - smoothstep(0.010, 0.010 + pixel, abs(h - HEAD)));
-		if (h < FOOT) {
-			gain = vec3(0.90);
-			tilt = 0.25 * smoothstep(FOOT - 0.05, FOOT, h);
-		} else if (h > HEAD) {
-			gain = vec3(1.22);
-			tilt = -0.25 * (1.0 - smoothstep(HEAD, HEAD + 0.05, h));
-		} else {
-			float row = (h - FOOT) / (HEAD - FOOT) * 2.0;
-			float along = a + 0.5 * floor(row);
-			vec3 own = toss(ivec3(int(floor(along)), int(floor(p.y)) * 2 + int(floor(row)), side + 256));
-			gain = vec3(1.12 + 0.09 * (own.x - 0.5));
-			line = max(line, max(seam(along, 0.010, pixel), 1.0 - smoothstep(0.010, 0.010 + pixel, 0.35 * abs(row - 1.0))));
-		}
-		gain *= 1.0 - 0.42 * line;
+	const float FOOT = 0.16;
+	const float HEAD = 0.86;
+	float line = max(1.0 - smoothstep(0.010, 0.010 + pixel, abs(h - FOOT)), 1.0 - smoothstep(0.010, 0.010 + pixel, abs(h - HEAD)));
+	if (h < FOOT) {
+		gain = vec3(0.90);
+		tilt = 0.25 * smoothstep(FOOT - 0.05, FOOT, h);
+	} else if (h > HEAD) {
+		gain = vec3(1.22);
+		tilt = -0.25 * (1.0 - smoothstep(HEAD, HEAD + 0.05, h));
 	} else {
-		const vec3 WOOD = vec3(0.70, 0.66, 0.62);
-		float post = 1.0 - smoothstep(0.065, 0.065 + pixel, 2.0 * abs(fract(0.5 * a + 0.25) - 0.5));
-		float beam = max(1.0 - smoothstep(0.10, 0.10 + pixel, h), smoothstep(0.86 - pixel, 0.86, h));
-		float wood = max(post, beam);
-		gain = vec3(1.18, 1.27, 1.38) * (1.0 + 0.07 * (drift(vec2(a, p.y) * vec2(1.7, 2.6) + float(side)) - 0.5));
-		// The plaster is a little darker against the wood.
-		float edge = max(1.0 - smoothstep(0.065, 0.12, 2.0 * abs(fract(0.5 * a + 0.25) - 0.5)), max(1.0 - smoothstep(0.10, 0.15, h), smoothstep(0.81, 0.86, h)));
-		gain *= 1.0 - 0.25 * edge;
-		gain = mix(gain, WOOD * (0.94 + 0.12 * drift(beam > post ? vec2(a * 1.5, h * 24.0) : vec2(a * 24.0, h * 1.5))), wood);
+		float row = (h - FOOT) / (HEAD - FOOT) * 2.0;
+		float along = a + 0.5 * floor(row);
+		vec3 own = toss(ivec3(int(floor(along)), int(floor(p.y)) * 2 + int(floor(row)), side + 256));
+		gain = vec3(1.12 + 0.09 * (own.x - 0.5));
+		line = max(line, max(seam(along, 0.010, pixel), 1.0 - smoothstep(0.010, 0.010 + pixel, 0.35 * abs(row - 1.0))));
+	}
+	gain *= 1.0 - 0.42 * line;
+	if (!rock) {
+		gain *= LINING;
 	}
 	normal = normalize(normal + much * vec3(0.0, tilt, 0.0));
-	return mix(vec3(rock ? 1.08 : 1.12), gain, much);
+	return mix(rock ? vec3(1.08) : 1.08 * LINING, gain, much);
 }
 
 float tile_lines(float lines, vec2 at) {
@@ -1125,6 +1131,8 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx, shadows_disabled;
 
 uniform float grid = 0.0;
 uniform float turf_grid = 0.0;
+// How much of the mass's grain is drawn (`cut_style::CAP_GRAIN`).
+uniform float grain = 1.0;
 // The land's middle height (`TerrierView::update_roofs`), and `cut_style::HOLLOW` below it.
 uniform float middle = 0.0;
 uniform vec3 hollow = vec3(1.0);
@@ -1156,9 +1164,24 @@ void vertex() {
 	}
 }
 
+// Whether a cell of a tall room's stairs lies within `reach` of `at`, and one open at the level.
+bvec2 beside(vec2 at, float reach) {
+	bvec2 found = bvec2(false);
+	for (int i = 0; i < 4; i++) {
+		vec4 cell = room(at + reach * (i < 2 ? vec2(float(2 * i - 1), 0.0) : vec2(0.0, float(2 * i - 5))));
+		found.x = found.x || cell.a > 0.95;
+		found.y = found.y || cell.b > 0.5;
+	}
+	return found;
+}
+
 void fragment() {
 	vec2 leeway = fwidth(world_pos.xz) + 0.002;
 	if (by_landing(world_pos.xz, leeway)) {
+		discard;
+	}
+	// The steps of a tall room stand whole over the cut: the end of a contour along their foot stuck out from behind the wall.
+	if (COLOR.a < 0.25 && beside(world_pos.xz, 0.1).x && !beside(world_pos.xz, 0.1).y) {
 		discard;
 	}
 	float rim = 0.0;
@@ -1178,7 +1201,7 @@ void fragment() {
 	if (turf > 0.5) {
 		albedo *= sward(world_pos.xz, pixel) * mix(vec3(1.0), hollow, smoothstep(hollow_reach.x, hollow_reach.y, middle - level));
 	} else if (cap > 0.0) {
-		albedo *= mass(world_pos.xz, pixel, COLOR.b > COLOR.r);
+		albedo *= mix(vec3(1.0), mass(world_pos.xz, pixel, COLOR.b > COLOR.r), grain);
 	}
 	ALBEDO = mix(albedo * (1.0 - line * (cap > 0.0 ? tile_lines(cap, world_pos.xz) : 0.0)), WAY_RIM, rim);
 	ROUGHNESS = 0.95;
@@ -1362,6 +1385,7 @@ impl INode3D for TerrierView {
         }
         let mut cap_material = shaded(CAP_SHADER);
         cap_material.set_shader_parameter("grid", &cut_style::CAP_GRID.to_variant());
+        cap_material.set_shader_parameter("grain", &cut_style::CAP_GRAIN.to_variant());
         cap_material.set_shader_parameter("turf_grid", &cut_style::GRID.to_variant());
         cap_material.set_shader_parameter(
             "hollow",
@@ -2535,7 +2559,11 @@ impl TerrierView {
         let bytes: Vec<u8> = (self.tall.heights.iter().enumerate())
             .flat_map(|(i, &high)| {
                 let p = Pos::new(i as i32 % size.x, level, i as i32 / size.x);
-                let open = world.in_bounds(p) && known.contains(p) && !world.is_full(p);
+                // Its own stairs are seen through their door: the wall beside them opened on them, notched, its foot's contour bare.
+                let open = world.in_bounds(p)
+                    && known.contains(p)
+                    && !world.is_full(p)
+                    && !(world.is_step(p) && self.tall.stairs[i] == tall::STAIRS);
                 let on = |yes: bool| 255 * u8::from(yes);
                 [high, on(world.is_ladder(p)), on(open), self.tall.stairs[i]]
             })

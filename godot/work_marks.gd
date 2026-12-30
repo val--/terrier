@@ -1,8 +1,8 @@
 class_name WorkMarks
 extends Node3D
-## In 3D, the block each dwarf works on, or has taken and goes to: a box in his colour (work_box.gdshader), beating for the
-## first and still for the second (all of them beating, none stood out). Over the shown level, where a room's upper
-## blocks are cut away, a thread runs from it down to its cell on the floor, which tells where it is.
+## In 3D, the block each dwarf works on: a box in his colour (work_box.gdshader), beating; or the one he has taken and goes to: the
+## corners of its top only, still (all of them boxes, none stood out), and nothing for one over the level: they hung in the air. Over the shown level, where a room's upper
+## blocks are cut away, a thread runs from one worked on down to its cell on the floor, which tells where it is.
 
 ## Beats a second, on the player's time: they go on while the game is paused, when he looks for them.
 const BEAT := 1.1
@@ -30,12 +30,13 @@ func follow(sim: TerrierSim, world: TerrierView, level: int) -> void:
 		# A block under the floor shown is not to be seen; one of the floor itself, dug from above, is.
 		var shown: bool = not target.is_empty() and (level < 0 or target[0].y >= level - 1)
 		var over: bool = shown and level >= 0 and target[0].y > level
+		var worked: bool = shown and sim.dwarf_activity(i) == "digging"
+		shown = worked or shown and not over
 		_marks[i][0].visible = shown
-		_marks[i][1].visible = over
-		_marks[i][2].visible = over
+		_marks[i][1].visible = over and worked
+		_marks[i][2].visible = over and worked
 		if not shown:
 			continue
-		var worked := sim.dwarf_activity(i) == "digging"
 		for part: MeshInstance3D in _marks[i]:
 			part.set_instance_shader_parameter("strong", lerpf(0.25, 1.0, beat) if worked else 0.0)
 		var block := Vector3(target[0])

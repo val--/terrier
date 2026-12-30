@@ -22,10 +22,13 @@ pub struct Rim {
 }
 
 /// The caps' colours: earth (under grass too) a dark brown, rock a cool dark grey of the same
-/// brightness, both well under any floor's, so what is dug stands out. (One near-black for every
-/// material, before, read as a pit rather than as solid ground.)
-pub const CAP_EARTH: [f32; 3] = [0.205, 0.149, 0.11];
-pub const CAP_ROCK: [f32; 3] = [0.146, 0.157, 0.178];
+/// brightness, both far under any floor's: it is the inside of the ground, and twice as bright it looked like ground one walks on.
+/// (One near-black for every material, before, read as a pit rather than as solid ground.)
+pub const CAP_EARTH: [f32; 3] = [0.128, 0.09, 0.062];
+pub const CAP_ROCK: [f32; 3] = [0.088, 0.095, 0.113];
+
+/// How much of its grain is drawn, its cracks and pebbles: whole, they made paving of it.
+pub const CAP_GRAIN: f32 = 0.6;
 
 /// The cap of a grass block with nothing over it: its own turf, the top of a hill, a green
 /// deeper than the floors' (`MEADOW`), but near it: a dark one on pale floors tired the eye. In the earth's brown a low hill read as a field of

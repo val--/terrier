@@ -3,6 +3,7 @@
 //! chunk meshes and ray picking) and `TerrierSlice` (view2d.rs, a one-level map). GDScript
 //! gets coarse data only (events per frame, dwarf poses, picking results), never per-block calls.
 
+mod aside;
 mod backrest;
 mod blocked;
 mod bridge;

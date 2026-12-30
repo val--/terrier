@@ -55,10 +55,10 @@ const BLOCKED_TIME := 4.0
 ## The help: one small label that names the key to all of them (HELP_ALL, help_full), by what they are
 ## for, a line each. {tool_keys} comes from the tools (_update_help).
 const HELP := "{H}: keys"
-const HELP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view only, again: what is dug   {R}: turn stairs\nCamera:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {Q} / {E}: rotate   {C}: angle   F4: shake on / off\nLevels:   PgUp / PgDn or {T} / {G}: level up / down   {L}: level cut on / off   {X}: low / full walls   F8: ghost terrain\nMap:   Tab: ASCII map   {K}: legend   F6: lively / plain   F7: scanlines   Mini-map: click to go there, wheel to zoom it\nDwarves:   {F}: follow one   {V} or click him in the whole world: his looks ({N}: what he does)   F9: hat lamps\nGame:   Space: pause   F3: performance\n{H}: close"
+const HELP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view only, again: what is dug   {R}: turn stairs   {O}: see where a room's stairs come out\nCamera:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {Q} / {E}: rotate   {C}: angle   F4: shake on / off\nLevels:   PgUp / PgDn or {T} / {G}: level up / down   {L}: level cut on / off   {X}: low / full walls   F8: ghost terrain\nMap:   Tab: ASCII map   {K}: legend   F6: lively / plain   F7: scanlines   Mini-map: click to go there, wheel to zoom it\nDwarves:   {F}: follow one   {V} or click him in the whole world: his looks ({N}: what he does)   F9: hat lamps\nGame:   Space: pause   F3: performance\n{H}: close"
 ## The same on the map.
 const HELP_MAP := "{H}: keys   Tab: 3D view"
-const HELP_MAP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view   {R}: turn stairs\nMap:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {K}: legend   F6: lively / plain   F7: scanlines\nLevels:   PgUp / PgDn or {T} / {G}: level up / down\nGame:   Space: pause   F3: performance   Tab: 3D view\n{H}: close"
+const HELP_MAP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view   {R}: turn stairs   {O}: see where a room's stairs come out\nMap:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {K}: legend   F6: lively / plain   F7: scanlines\nLevels:   PgUp / PgDn or {T} / {G}: level up / down\nGame:   Space: pause   F3: performance   Tab: 3D view\n{H}: close"
 ## The help's space inside a group, where a wrap never breaks (_whole_groups); the shots read the
 ## help with it turned back into a space.
 const NO_BREAK := "\u00a0"
@@ -155,7 +155,7 @@ const STONE_TINT := Color(0.82, 0.86, 0.92)
 const ORDER_COLOR := XRay.ORDER
 ## A block to dig or smooth: a light fill and strong edges (drag_box.gdshader), so what it covers stays in
 ## sight (filled at ORDER_COLOR's alpha, a hall to smooth was one orange slab).
-const ORDER_FILL := Color(ORDER_COLOR, 0.2)
+const ORDER_FILL := Color(ORDER_COLOR, 0.13)
 const ORDER_EDGE := Color(ORDER_COLOR, 0.85)
 const ORDER_EDGE_WIDTH := 0.045
 const ORDER_SLOPE := 0.32
@@ -280,6 +280,9 @@ var section: SectionView
 var room_tags: RoomTags
 var stairs_tag: StairsTag
 var _arrival_material: ShaderMaterial
+var _arrow_material: StandardMaterial3D
+## The room's box while the view is where a way out of it comes out.
+var _under_materials: Array[ShaderMaterial] = []
 var _room_outlines: Node3D
 var _outlines_key := []
 var minimap_on := true
@@ -304,6 +307,8 @@ var _blocked_at := []
 ## The props' depth fade overlays, by factor (_fade_overlay).
 var _fades := {}
 var _marker_mesh: BoxMesh
+## Its material, by which of the blocks round it are ordered too (_join_marker).
+var _marker_looks := {}
 var _work_marks := WorkMarks.new()
 var _marker_wedge: Mesh
 var _fell_marker: ArrayMesh
@@ -429,6 +434,10 @@ var _room_height := 2
 var _room_access := ""
 var _room_at := ANYWHERE
 var _room_check := {}
+## Which of its ways out the view is at, where it comes out (`outlets`, _see_out), -1 for none; and what the view goes back to: `level` and `at`.
+var _seen := -1
+var _seen_from := {}
+var _seen_at := Vector3i.ZERO
 ## The room already dug under the pointer (_dug_room_at).
 var _dug_room := {}
 ## The stones to lay, before and once ordered.
@@ -443,6 +452,7 @@ var _room_materials: Array[ShaderMaterial] = []
 var _room_key := []
 var _outline_materials := {}
 var _far_materials := {}
+var _cut_materials := {}
 ## The column the levels are stepped over (_hold_column).
 var _held := {}
 ## Counts the orders given or cancelled and the stockpile changes made on the map
@@ -538,7 +548,7 @@ func _ready() -> void:
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.albedo_color = ORDER_COLOR
 	m.next_pass = XRay.order_pass  # seen through terrain (xray.gd); a ramp order's wedge is not
-	var box_material := _edged(preload("res://drag_box.gdshader"), ORDER_FILL, ORDER_EDGE, _marker_mesh.size)
+	var box_material := _edged(preload("res://order_box.gdshader"), ORDER_FILL, ORDER_EDGE, _marker_mesh.size)
 	box_material.set_shader_parameter("width", ORDER_EDGE_WIDTH)
 	box_material.next_pass = m.next_pass
 	_marker_mesh.material = box_material
@@ -577,7 +587,15 @@ func _ready() -> void:
 	_spiral_material.shader = preload("res://spiral_ghost.gdshader")
 	_spiral_material.set_shader_parameter("tint", LADDER_TINT)
 	_stone_material = _edged(over_all, Color(STONE_TINT, 0.2), Color(STONE_TINT, 0.9), _drag_box.size)
-	_arrival_material = _edged(over_all, Color(SectionView.NOTE, 0.45), SectionView.NOTE, _drag_box.size)
+	_arrival_material = _edged(over_all, Color(SectionView.NOTE, 0.22), SectionView.NOTE, _drag_box.size)
+	_arrow_material = StandardMaterial3D.new()
+	_arrow_material.albedo_color = SectionView.NOTE
+	_arrow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_arrow_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_arrow_material.no_depth_test = true
+	_arrow_material.render_priority = 3
+	for tint: Color in [LADDER_TINT, REFUSED_COLOR]:
+		_under_materials.append(_edged(hollow, Color(tint, 0.02), Color(tint, 0.3), _drag_box.size))
 	_marker_stone = BoxMesh.new()
 	_marker_stone.size = Vector3.ONE * 0.94
 	var stone := _edged(preload("res://drag_box.gdshader"), Color(STONE_TINT, 0.28), ORDER_EDGE, _marker_stone.size)
@@ -592,6 +610,9 @@ func _ready() -> void:
 		var thin := _edged(hollow, Color(tint, 0.0), Color(tint, 0.8), _drag_box.size)
 		thin.set_shader_parameter("width", 0.035)
 		_outline_materials[tone] = thin
+		var line := _edged(preload("res://drag_box.gdshader"), Color(tint, 0.0), Color(tint, 0.85), _drag_box.size)
+		line.set_shader_parameter("width", 0.05)
+		_cut_materials[tone] = line
 		var faint: ShaderMaterial = thin.duplicate()
 		faint.set_shader_parameter("edge", Color(tint, 0.5))
 		_far_materials[tone] = faint
@@ -699,6 +720,7 @@ func _ready() -> void:
 	section.ordered.connect(room_click)
 	section.called_off.connect(_call_off_room)
 	section.fitted.connect(_fit_room)
+	section.way_seen.connect(_see_out)
 	_build_pause_mark()
 	journal = Journal.new(HUD_PANEL)
 	greetings = Greetings.new(sim)
@@ -974,6 +996,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				section.turn()
 			KEY_R when not event.echo:
 				turn_ramp()
+			KEY_O when not event.echo and not _room.is_empty():
+				_see_out()
 			KEY_ESCAPE when not event.echo and not _ladder.is_empty():
 				cancel_drag("Ladder dropped")
 			KEY_ENTER, KEY_KP_ENTER when not event.echo and not _room.is_empty():
@@ -1407,7 +1431,7 @@ func toggle_help() -> void:
 
 func _update_help() -> void:
 	var labels := {"tool_keys": ToolBar.key_range(_tools)}
-	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_K, KEY_H, KEY_C, KEY_X, KEY_V, KEY_N]:
+	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_O, KEY_K, KEY_H, KEY_C, KEY_X, KEY_V, KEY_N]:
 		labels[OS.get_keycode_string(key)] = _key_label(key)
 	var text := HELP_ALL if help_full else HELP
 	if view_2d:
@@ -2077,6 +2101,7 @@ func cancel_drag(why := "Drag cancelled") -> bool:
 	_ladder = {}
 	_room = {}
 	_grab = {}
+	_look_back()
 	_update_hover(get_viewport().get_mouse_position())
 	if not why.is_empty():
 		_say(why, false)
@@ -2234,13 +2259,14 @@ func _place_stairs_tag() -> void:
 	stairs_tag.follow(stairs, end, Rect2(6.0, under + 6.0, right - 12.0, tools.get_rect().position.y - under - 40.0), half)
 
 
-## The rooms' boxes in 3D, each in the colour of its tag, but the one laid out; off the level shown, their place on the ground only.
+## The rooms in 3D, each in the colour of its tag, but the one laid out: on the level shown a line round it on the ground cut there, behind what
+## stands before it (a whole box ran across the dwarves and what they dig); off it, their place on the ground only.
 func _outline_rooms() -> void:
 	var key := []
 	if not view_2d:
 		for room: Dictionary in room_tags.rooms:
 			if room.id != room_tags.editing:
-				key.append([room.low, room.high, room.tone, room.away != 0, room_tags.mark_height(room)])
+				key.append([room.low, room.high, room.tone, room.away != 0, room_tags.mark_height(room), world.cut_height() if _level_cut() else INF])
 	if key == _outlines_key:
 		return
 	_outlines_key = key
@@ -2252,7 +2278,10 @@ func _outline_rooms() -> void:
 		if one[3]:  # whole, through the ground, it seemed to stand on the meadow
 			low.y = one[4]
 			high.y = low.y + 0.04
-		_room_box(low, high, (_far_materials if one[3] else _outline_materials)[one[2]], _room_outlines)
+		elif is_finite(one[5]):
+			low = Vector3(low.x - 0.03, one[5] + 0.01, low.z - 0.03)
+			high = Vector3(high.x + 0.03, one[5] + 0.05, high.z + 0.03)
+		_room_box(low, high, (_far_materials if one[3] else _cut_materials if is_finite(one[5]) else _outline_materials)[one[2]], _room_outlines)
 
 
 ## Lays the room ordered `room` (TerrierSim.rooms_ordered) out as it is, to be changed, called off, or given a way in; the room tool is
@@ -2300,6 +2329,7 @@ func _open_ordered_at(block: Vector3i) -> bool:
 func _call_off_room() -> void:
 	var text: String = sim.cancel_room(_check_room().ordered)
 	_room = {}
+	_look_back()
 	_tell(text)
 	_orders_changed()
 	_update_hover(get_viewport().get_mouse_position())
@@ -2330,7 +2360,9 @@ func _put_room(low: Vector3i) -> void:
 			return
 		_room.from = to
 		_room.to = to
-		if up != 0:
+		if _seen >= 0:
+			_seen_from.level += up
+		elif up != 0:
 			sim.set_view_level(sim.view_level() + up)
 			_on_level_changed()
 		_update_hover(get_viewport().get_mouse_position())
@@ -2350,14 +2382,101 @@ func _put_room(low: Vector3i) -> void:
 	for way in _room_more:
 		ways.append(way + Vector4i(by.x, by.z, 0, 0))
 	_room_more = ways
-	if sim.view_level() != low.y:
+	if _seen >= 0:
+		_seen_from.level = low.y
+		_seen_from.at += Vector2(by.x, by.z)
+	elif sim.view_level() != low.y:
 		sim.set_view_level(low.y)
 		_on_level_changed()
 	_update_hover(get_viewport().get_mouse_position())
 
 
+## O, or the section's button: the view goes to where the room's next way out comes out, whatever is there, then back to the room.
+func _see_out() -> void:
+	var room := _check_room()
+	if room.is_empty() or _room.is_empty() or not _grab.is_empty():
+		return
+	if _seen + 1 >= room.outlets.size():
+		if _seen < 0:
+			_say("Nothing is dug to get out of it: no way out to see", false)
+			_refused_flash = 0.6
+			return
+		_look_back()
+	else:
+		if _seen < 0:
+			_seen_from = {"level": sim.view_level(), "at": Vector2(rig.heading().x, rig.heading().z)}
+		_seen += 1
+		_look_out(room.outlets[_seen].at)
+	_update_hover(get_viewport().get_mouse_position())
+
+
+## The view goes to the cell `at` a way out comes out on, on its level.
+func _look_out(at: Vector3i) -> void:
+	_seen_at = at
+	rig.follow = null
+	if sim.view_level() != at.y:
+		sim.set_view_level(at.y)
+		_on_level_changed()
+	rig.glide_over(Vector2(at.x + 0.5, at.z + 0.5))
+
+
+## The view goes back where it was before it went to a way out.
+func _look_back() -> void:
+	if _seen < 0:
+		return
+	_seen = -1
+	if sim.view_level() != _seen_from.level:
+		sim.set_view_level(_seen_from.level)
+		_on_level_changed()
+	rig.glide_over(_seen_from.at)
+
+
+## The view stays with the way out it is at when that is moved, but not under the hand that moves it: only its level then, once let go.
+func _keep_seen(room: Dictionary) -> void:
+	if _seen < 0 or not _grab.is_empty() or room.is_empty() or room.outlets.is_empty():
+		return
+	_seen = mini(_seen, room.outlets.size() - 1)
+	var at: Vector3i = room.outlets[_seen].at
+	if at == _seen_at:
+		return
+	var there := Vector2(rig.heading().x, rig.heading().z)
+	_look_out(at)
+	if there.distance_to(Vector2(at.x, at.z)) < 0.3 * camera.size:
+		rig.glide_over(there)
+
+
+## The way out seen in the view, `part` of the room (`outlets`), is wanted at the cell `to`: its foot goes to the wall nearest it, straight
+## before it when it goes straight; `_grab.foot`, `_grab.at_foot`: where both were.
+func _put_outlet(part: String, to: Vector3i) -> void:
+	var room := _check_room()
+	if room.is_empty():
+		return
+	if room.has("stairs"):
+		_put_room(_grab.low + to - _grab.foot)
+		return
+	var foot: Vector3i = _grab.at_foot + to - _grab.foot
+	if room.access != "spiral" or part != "access":
+		var was := _in_wall(Vector2i(_grab.foot.x, _grab.foot.z), room.low, room.high)
+		var aside := was - Vector2i(_grab.at_foot.x, _grab.at_foot.z)
+		var cell := _in_wall(Vector2i(to.x, to.z), room.low, room.high)
+		if _out_of(cell, room) == _out_of(was, room):
+			cell = _in_wall(cell - aside, room.low, room.high)
+		foot = Vector3i(cell.x, room.low.y, cell.y)
+	if part == "entry" or (part == "access" and room.access.is_empty()):
+		_put_entry(foot)
+	elif part.begins_with("way:"):
+		_put_way(int(part.get_slice(":", 1)), foot)
+	else:
+		_put_access(foot)
+
+
+## The way out of the room through the wall the cell `cell` (x, z) is in.
+func _out_of(cell: Vector2i, room: Dictionary) -> Vector2i:
+	return cell - cell.clamp(Vector2i(room.low.x, room.low.z), Vector2i(room.high.x, room.high.z))
+
+
 ## What of the room laid out is under the pointer in the view: `{part, y}`, "access" (its ladder or its stairs, seen through the
-## room too) or "room", and how high in the world it was met; empty: nothing.
+## room too) or "room", and how high in the world it was met; empty: nothing. "out:" and its part: where that comes out, when the view is there.
 func _room_part(mouse: Vector2) -> Dictionary:
 	var room := _check_room()
 	if room.is_empty() or _room.is_empty() or get_viewport().gui_get_hovered_control() != null:
@@ -2366,6 +2485,17 @@ func _room_part(mouse: Vector2) -> Dictionary:
 	var size := Vector3(room.high - room.low) + Vector3.ONE
 	var steps: Array = [] if room.well else room.way + room.landings
 	var entry: Array = [] if room.has("stairs") else room.entry
+	for out: Dictionary in room.outlets if _seen >= 0 else []:
+		if out.at.y != sim.view_level():
+			continue
+		var on_it := false
+		if view_2d:
+			on_it = _ground_at(mouse, out.at.y).floor() == Vector2(out.at.x, out.at.z)
+		else:
+			var ray: Array[Vector3] = rig.ray(mouse)
+			on_it = AABB(Vector3(out.at) - Vector3(0.2, 0.0, 0.2), Vector3(1.4, 0.5, 1.4)).intersects_ray(ray[0], ray[1]) != null
+		if on_it:
+			return {"part": "out:%s" % out.part, "y": float(out.at.y)}
 	if view_2d:
 		var on := _ground_at(mouse, low.y).floor()
 		for i: int in room.more.size():
@@ -2418,6 +2548,12 @@ func _room_press(mouse: Vector2) -> void:
 	_grab.at = mouse
 	_grab.start = _ground_at(mouse, _grab.y)
 	_grab.low = there.get("start", there.low)
+	if _grab.part.begins_with("out:"):
+		var part: String = _grab.part.trim_prefix("out:")
+		_grab.foot = there.outlets.filter(func(out): return out.part == part)[0].at
+		_grab.at_foot = there.more[int(part.get_slice(":", 1))].foot if part.begins_with("way:") else there.entry[0] if part == "entry" or there.access == "" else there.foot
+		_grab.moved = false
+		return
 	_grab.foot = there.more[int(_grab.part.get_slice(":", 1))].foot if _grab.part.begins_with("way:") else there.entry[0] if _grab.part == "entry" else there.foot
 	_grab.moved = false
 
@@ -2430,7 +2566,7 @@ func _pull_grab(mouse: Vector2) -> void:
 	var shape := Input.CURSOR_ARROW
 	if not _room.is_empty():
 		var over: String = part if not part.is_empty() else _room_part(mouse).get("part", "")
-		shape = {"room": Input.CURSOR_MOVE, "access": Input.CURSOR_DRAG, "entry": Input.CURSOR_DRAG, "way": Input.CURSOR_DRAG}.get(over.get_slice(":", 0), Input.CURSOR_ARROW)
+		shape = {"room": Input.CURSOR_MOVE, "access": Input.CURSOR_DRAG, "entry": Input.CURSOR_DRAG, "way": Input.CURSOR_DRAG, "out": Input.CURSOR_DRAG}.get(over.get_slice(":", 0), Input.CURSOR_ARROW)
 	if Input.get_current_cursor_shape() != shape and get_viewport().gui_get_hovered_control() == null:
 		Input.set_default_cursor_shape(shape)
 	if _grab.is_empty() or part.is_empty():
@@ -2442,6 +2578,8 @@ func _pull_grab(mouse: Vector2) -> void:
 	var step := Vector3i(by.x, 0, by.y)
 	if part == "room":
 		_put_room(_grab.low + step)
+	elif part.begins_with("out:"):
+		_put_outlet(part.trim_prefix("out:"), _grab.foot + step)
 	elif part == "entry":
 		_put_entry(_grab.foot + step)
 	elif part.begins_with("way:"):
@@ -2454,8 +2592,10 @@ func _room_release(mouse: Vector2) -> void:
 	_pull_grab(mouse)
 	var tapped: bool = not _grab.get("moved", false) and mouse.distance_to(_grab.get("at", mouse)) <= TAP
 	_grab = {}
-	if tapped:
+	if tapped and _seen < 0:
 		_room_tap()
+	else:
+		_update_hover(mouse)
 
 
 ## Asks for the room's access nearest `cell`: in the wall there, or, for a spiral, its four cells from it on.
@@ -2520,7 +2660,8 @@ func _add_way(stairs: bool, at: Vector3i) -> void:
 		_refused_flash = 0.6
 		return
 	var tall: int = room.high.y - room.low.y + 1
-	var levels: int = tall + room.over if room.over <= 8 else tall
+	# The ground may be higher over that wall: it stops where it comes out.
+	var levels: int = tall + room.over + 6 if room.over <= 8 else tall
 	var cells: Array[Vector2i] = []
 	if at.y >= 0:
 		cells.append(_in_wall(Vector2i(at.x, at.z), room.low, room.high))
@@ -2661,6 +2802,7 @@ func room_click() -> void:
 		_room.get("id", -1), _room_up, _room_more, _room_entry)
 	if done.ok:
 		_room = {}
+		_look_back()
 		_tell(done.text)
 		_orders_changed()
 	else:
@@ -2762,6 +2904,8 @@ func _check_room() -> Dictionary:
 ## it, drawn over the ground that hides it and past the level cut, a fine line at each level, and
 ## one over each block of its ladder, or each step of its stairs, or its spiral as it will stand, and each landing of it.
 func _show_room(room: Dictionary) -> void:
+	if not room.is_empty():
+		room.seen = _seen
 	section.show_room(room, floorf(get_viewport().get_visible_rect().size.x * MiniMap.WIDTH),
 		not _room.is_empty(), _room_access, [sim.terrain_version(), _orders_stamp])
 	minimap.section_line = section.line
@@ -2770,7 +2914,7 @@ func _show_room(room: Dictionary) -> void:
 		room_tags.editing = editing
 		_outline_rooms()
 	var key := [] if room.is_empty() or view_2d else [room.low, room.high, room.ok or room.as_is, room.access,
-		room.foot, room.laid, room.entry, room.way, room.more, room.get("stop_low"), room.get("stop_high"), room.get("arrival")]
+		room.foot, room.laid, room.entry, room.way, room.more, room.get("stop_low"), room.get("stop_high"), room.get("arrival"), room.outlets, _seen >= 0]
 	if key == _room_key:
 		return
 	_room_key = key
@@ -2778,14 +2922,17 @@ func _show_room(room: Dictionary) -> void:
 		child.queue_free()
 	if key.is_empty():
 		return
-	if room.has("arrival"):  # where they lead to
+	if _seen >= 0:
+		for out: Dictionary in room.outlets:
+			_show_outlet(out)
+	elif room.has("arrival"):  # where they lead to
 		var to := Vector3(room.arrival)
 		_room_box(to, to + Vector3(1.0, 0.12, 1.0), _arrival_material)
-	var material := _room_materials[0 if room.ok or room.as_is else 1]
+	var material := (_room_materials if _seen < 0 else _under_materials)[0 if room.ok or room.as_is else 1]
 	var low := Vector3(room.low)
 	var high := Vector3(room.high) + Vector3.ONE
 	_room_box(low, high, material)
-	for y in range(room.low.y + 1, room.high.y + 1):
+	for y in range(room.low.y + 1, room.high.y + 1) if _seen < 0 else []:
 		var fine := material.duplicate() as ShaderMaterial
 		fine.set_shader_parameter("fill", Color(0, 0, 0, 0))
 		fine.set_shader_parameter("width", 0.02)
@@ -2808,6 +2955,38 @@ func _show_room(room: Dictionary) -> void:
 	for landing: Vector3i in room.landings:
 		var at := Vector3(landing)
 		_room_box(at, at + Vector3(1.0, 0.06, 1.0), _ladder_materials[0])
+
+
+## Where a way out comes out (`out`: one of `outlets`): the square one sets foot on, and an arrow the way one walks there.
+func _show_outlet(out: Dictionary) -> void:
+	var at := Vector3(out.at)
+	if not out.leads:
+		_room_box(at, at + Vector3.ONE, _ladder_materials[1])
+		return
+	_room_box(at + Vector3(0.0, 0.02, 0.0), at + Vector3(1.0, 0.14, 1.0), _arrival_material)
+	if out.towards == Vector3i.ZERO:
+		return
+	var arrow := MeshInstance3D.new()
+	arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	arrow.mesh = _arrow()
+	arrow.material_override = _arrow_material
+	arrow.position = at + Vector3(0.5, 0.2, 0.5)
+	arrow.rotation.y = atan2(-out.towards.x, -out.towards.z)
+	_room_preview.add_child(arrow)
+
+
+## A flat arrow to -z, over the square it starts on and into the next.
+func _arrow() -> ArrayMesh:
+	var points := PackedVector3Array()
+	for at: Vector2 in [Vector2(-0.12, 0.35), Vector2(-0.12, -0.65), Vector2(0.12, -0.65), Vector2(-0.12, 0.35), Vector2(0.12, -0.65), Vector2(0.12, 0.35),
+			Vector2(-0.36, -0.6), Vector2(0.0, -1.15), Vector2(0.36, -0.6)]:
+		points.append(Vector3(at.x, 0.0, at.y))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 ## The boxes of a ladder's levels, or of stairs: `rises`, the way each flight goes.
@@ -2942,12 +3121,16 @@ func _update_hover(screen_pos: Vector2) -> void:
 	_show_blocked(blocked)
 	# The room tool's floor laid out: the section, on the map its rectangle, in 3D its box.
 	var room := _check_room()
+	_keep_seen(room)
 	_show_room(room)
 	if not room.is_empty():
 		# The section says the rest of it, but for the stones it takes.
 		var size := Vector3i(room.high) - Vector3i(room.low) + Vector3i.ONE
 		var brief: bool = room.ok and room.laid.is_empty() and not room.as_is and not room.well
-		if room.has("stairs"):  # its tag says the rest
+		if _seen >= 0 and (room.ok or room.as_is) and _seen < room.outlets.size():
+			_say("Out: %s   drag it: move it   O: %s   Enter: order it   Esc: drop it" % [room.outlets[_seen].place,
+				"the next one" if _seen + 1 < room.outlets.size() else "back"], true)
+		elif room.has("stairs"):  # its tag says the rest
 			_say(_room_hint(room), room.ok or room.as_is)
 		else:
 			_say("%s   %s" % ["Room: %d × %d, %d high" % [size.x, size.z, size.y] if brief else room.text, _room_hint(room)],
@@ -2961,7 +3144,11 @@ func _update_hover(screen_pos: Vector2) -> void:
 		# The ladder under the cursor, all of it (TerrierSim.ladder_hover).
 		slice.set_ladder_hover(hover.get("ladder_cells", [] as Array[Vector3i]))
 		# The stairs tool previews the ramp it would carve as a wedge, rising the way it would.
-		slice.set_highlight(hover.hit and not dragging, hover.get("cell", Vector2i.ZERO), color, rise)
+		if _seen >= 0 and _seen < room.get("outlets", []).size():  # where the way out comes out
+			var out: Dictionary = room.outlets[_seen]
+			slice.set_highlight(true, Vector2i(out.at.x, out.at.z), SectionView.NOTE if out.leads else REFUSED_COLOR, Vector3i.ZERO)
+		else:
+			slice.set_highlight(hover.hit and not dragging, hover.get("cell", Vector2i.ZERO), color, rise)
 		slice.set_area(dragging, Vector2i(low.x, low.z), Vector2i(high.x, high.z), look)
 	if view_2d:
 		return
@@ -3237,7 +3424,32 @@ func _refresh_markers() -> void:
 		if not kept.has(key):
 			_markers[key].queue_free()
 	_markers = kept
+	var plain := {}
+	for marker: MeshInstance3D in _markers.values():
+		if marker.mesh == _marker_mesh:
+			plain[marker.get_meta("block")] = marker
+	for block: Vector3i in plain:
+		_join_marker(plain[block], block, plain)
 	_thin_key = []
+
+
+## The marker of `block` as one with those round it in `plain` (order_box.gdshader).
+func _join_marker(marker: MeshInstance3D, block: Vector3i, plain: Dictionary) -> void:
+	var up := Vector3.ZERO
+	var down := Vector3.ZERO
+	for axis in 3:
+		var step := Vector3i.ZERO
+		step[axis] = 1
+		up[axis] = float(plain.has(block + step))
+		down[axis] = float(plain.has(block - step))
+	var key := [up, down]
+	if not _marker_looks.has(key):
+		var look: ShaderMaterial = _marker_mesh.material.duplicate()
+		look.set_shader_parameter("joined_up", up)
+		look.set_shader_parameter("joined_down", down)
+		_marker_looks[key] = look
+	if marker.material_override != _marker_looks[key]:
+		marker.material_override = _marker_looks[key]
 
 
 ## A box `size` big with a thin fill and strong edges (drag_box.gdshader).

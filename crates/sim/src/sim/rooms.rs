@@ -232,6 +232,21 @@ impl Sim {
         if wish.access != Some(Access::Stairs) {
             return self.plan_with_ways(low, high, wish, reaches);
         }
+        // With other ways out it keeps the stairs it has without them, though dwarves could get to it by those.
+        if wish.more.iter().any(Option::is_some) {
+            let alone = RoomWish {
+                more: [None; super::MORE_WAYS],
+                ..wish
+            };
+            if let Ok(plan) = self.check_room_with(low, high, alone, reaches)
+                && (plan.way_in.as_ref()).is_some_and(|w| w.kind == WayKind::Stairs)
+            {
+                let all = self.with_more_ways(low, high, wish, reaches, plan);
+                if all.is_ok() || high.y - low.y < REACH {
+                    return all;
+                }
+            }
+        }
         // One staircase, not one in the room and another out of it. In a low room, dug from its floor, the stairs out start there.
         if high.y - low.y < REACH && self.room_access(low, high).is_none() {
             let bare = RoomWish {

@@ -33,6 +33,8 @@ signal dropped
 ## The buttons under it: the room is ordered as it is laid out, or the one ordered already is cancelled.
 signal ordered
 signal called_off
+## The view goes to where its next way out comes out, then back to its floor.
+signal way_seen
 ## Refused as too high: it is put where it can be.
 signal fitted
 ## Stairs: so many levels more, up or down; as far as this level; to the next place there is for them.
@@ -50,7 +52,7 @@ const OVER := 2
 const NUMBERS := 26.0
 const PAD := 4.0
 ## Heights at the narrowest, all larger in a wide panel: the title, what is said of the room under it (two lines at most), what the mouse can do
-## there, and a row of buttons, three of them under the ground.
+## there, and a row of buttons, four of them under the ground.
 const TITLE := 20.0
 const SAID := 38.0
 const TIP := 18.0
@@ -60,6 +62,9 @@ const TONES := {"good": Color("7bd46b"), "wait": Color("ffc857"), "bad": Color("
 const SMALL := 24.0
 const LEFT_OUT := 3
 const BAND := 1.2
+## How many blocks before and behind the room what is dug is still shown, dashed, and the least cells of it that get a name.
+const ASIDE := 12
+const NAMED := 4
 ## How near the pointer takes hold of an edge, in pixels.
 const REACH := 8.0
 const FONT_SIZE := 13
@@ -114,6 +119,10 @@ var _hidden := {}
 var _starts := PackedFloat32Array([0.0])
 ## The rows of the room behind its front one, what is open in them.
 var _between: Array[PackedByteArray] = []
+## What is dug further behind the room, then before it, as far as ASIDE: per cell how far, plus one, 0 for none (TerrierSim.dug_aside); and their
+## names, as [first column, columns, bottom level from _from.y, text].
+var _aside: Array[PackedByteArray] = []
+var _aside_names := []
 ## From the pointer to the foot of what it holds, or to the edge.
 var _to_foot := Vector2.ZERO
 ## Where the way in held was last asked for.
@@ -125,7 +134,7 @@ var _large := 1.0
 var _title := TITLE
 var _head := TITLE + SAID + TIP
 var _row := ROW
-var _foot := 3.0 * ROW
+var _foot := 4.0 * ROW
 ## Stairs are shown, no room.
 var _stairs := false
 var _font := FONT_SIZE
@@ -164,9 +173,9 @@ func show_room(room: Dictionary, width: float, open: bool, asked: String, stamp:
 	_title = roundf(TITLE * _large)
 	_head = _title + roundf((SAID + TIP) * _large)
 	_row = roundf(ROW * _large)
-	_foot = (2.0 if _stairs else 3.0) * _row
+	_foot = (3.0 if _stairs else 4.0) * _row
 	_font = roundi(FONT_SIZE * _large)
-	var key := [room.low, room.high, room.ok, room.as_is, room.access, room.foot, room.laid, room.verdict, room.entry, room.way, room.more, room.get("start"), room.get("levels"), size, open, asked, _turns, _held, stamp]
+	var key := [room.low, room.high, room.ok, room.as_is, room.access, room.foot, room.laid, room.verdict, room.entry, room.way, room.more, room.outlets, room.seen, room.get("start"), room.get("levels"), size, open, asked, _turns, _held, stamp]
 	if key == _key:
 		return
 	_key = key
@@ -265,8 +274,96 @@ func _cut() -> void:
 	for row in range(1, _deep()):
 		_between.append(_sim.section(_from + _ahead * row, _right.x != 0, _size))
 	_behind = _between[-1] if not _between.is_empty() else _cells
+	_look_aside()
 	var half := Vector2(0.5, 0.5)
 	line = PackedVector2Array([Vector2(one.x, one.z) + half, Vector2(other.x, other.z) + half])
+
+
+## Finds what is dug before and behind the room, out of the ground shown: a room it is laid out beside was gone from here as soon as it was past it.
+func _look_aside() -> void:
+	_aside = []
+	_aside_names = []
+	if _stairs:
+		return
+	for way: Array in [[_ahead, _deep(), "behind"], [-_ahead, 1, "in front"]]:
+		var cells := _sim.dug_aside(_from + way[0] * way[1], _right.x != 0, _size, way[0], ASIDE)
+		var seen := {}
+		_aside.append(cells)
+		for i in cells.size():
+			if seen.has(i) or not _is_aside(i % _size.x, i / _size.x, cells):
+				continue
+			var part: Array[Vector2i] = [Vector2i(i % _size.x, i / _size.x)]
+			seen[i] = true
+			var next := 0
+			var near := ASIDE
+			var part_shown := false  # it goes on in the ground shown
+			var ends := Rect2i(part[0], Vector2i.ONE)
+			while next < part.size():
+				var at := part[next]
+				next += 1
+				near = mini(near, _far(at.x, at.y, cells) - 1)
+				ends = ends.merge(Rect2i(at, Vector2i.ONE))
+				for to: Vector2i in [at + Vector2i.RIGHT, at + Vector2i.LEFT, at + Vector2i.DOWN, at + Vector2i.UP]:
+					part_shown = part_shown or _is_shown_open(to.x, to.y)
+					var j := to.y * _size.x + to.x
+					if to.x >= 0 and to.x < _size.x and not seen.has(j) and _is_aside(to.x, to.y, cells):
+						seen[j] = true
+						part.append(to)
+			if part.size() >= NAMED and not part_shown:
+				var far := "right" if near == 0 else "1 block" if near == 1 else "%d blocks" % near
+				_aside_names.append([ends.position.x, ends.size.x, ends.position.y, "%s %s" % [far, way[2]]])
+
+
+## `cells` of _aside in the cell `k` along and `up`.
+func _far(k: int, up: int, cells: PackedByteArray) -> int:
+	if k < 0 or k >= _size.x or up < 0 or up >= _size.y:
+		return 0
+	return cells[up * _size.x + (k if _right.x + _right.z > 0 else _size.x - 1 - k)]
+
+
+## Whether the ground shown is dug in that cell, at the room's front or further back in it.
+func _is_shown_open(k: int, up: int) -> bool:
+	if k < 0 or k >= _size.x or up < 0 or up >= _size.y:
+		return false
+	for cells: PackedByteArray in [_cells] + _between:
+		var what := _code(k, up, cells) & 15
+		if what == 1 or what >= 9:
+			return true
+	return false
+
+
+func _is_aside(k: int, up: int, cells: PackedByteArray) -> bool:
+	return _far(k, up, cells) > 0 and not _is_shown_open(k, up)
+
+
+## What is dug before and behind the room, dashed: it is not in the ground cut here.
+func _draw_aside() -> void:
+	var box := _box()
+	for cells in _aside:
+		for up in _size.y:
+			if _hidden.has(_from.y + up):
+				continue
+			for k in _size.x:
+				if not _is_aside(k, up, cells):
+					continue
+				var at := _at(k, up)
+				var end := at + Vector2(_cell, _cell)
+				var color := Color(PALE, 0.35 if box.has_point((at + end) / 2.0) else 1.0)  # faint across the room laid out
+				for side: Array in [[k - 1, up, at, Vector2(at.x, end.y)], [k + 1, up, Vector2(end.x, at.y), end], [k, up + 1, at, Vector2(end.x, at.y)], [k, up - 1, Vector2(at.x, end.y), end]]:
+					if not _is_aside(side[0], side[1], cells) and not _is_shown_open(side[0], side[1]):
+						_face.draw_dashed_line(side[2], side[3], color, 1.5, maxf(_cell / 5.0, 2.0))
+	var font := get_theme_font("font", "Label")
+	var taken: Array[Rect2] = []
+	for name: Array in _aside_names:
+		if _hidden.has(_from.y + name[2]):
+			continue
+		var wide := font.get_string_size(name[3], HORIZONTAL_ALIGNMENT_LEFT, -1, _font + 1).x
+		var middle := _at(name[0] + name[1] / 2.0, name[2])
+		var at := Rect2(clampf(middle.x - wide / 2.0, NUMBERS + 4.0, maxf(_face.size.x - wide - 4.0, NUMBERS + 4.0)), middle.y + _cell + 3.0, wide, _font + 4.0)
+		while taken.any(func(other: Rect2): return other.intersects(at)):
+			at.position.y += _font + 5.0
+		taken.append(at)
+		_note(at.position + Vector2(0.0, _font), name[3], PALE)
 
 
 ## The levels from `bottom` to `top` that can be left out: well clear of the room, of the open air over it and of where its ways out end, with nothing
@@ -493,7 +590,8 @@ func _box() -> Rect2:
 
 
 func _buttons() -> Dictionary:
-	var y := _face.size.y - _foot + 4.0
+	var see := _face.size.y - _foot + 4.0
+	var y := see + _row
 	var tall := _row - 5.0
 	var third := floorf((_face.size.x - 16.0) / 3.0)
 	var from := roundf(58.0 * _large)  # after the row's name
@@ -503,6 +601,7 @@ func _buttons() -> Dictionary:
 	if _stairs:
 		var row := y + _row
 		return {
+			"see": Rect2(12.0 + 2.0 * third, see, third, tall),
 			"turn": Rect2(_face.size.x - roundf(104.0 * _large), 1.0, roundf(102.0 * _large), _title - 2.0),
 			"up": Rect2(4.0, y, third, tall),
 			"down": Rect2(8.0 + third, y, third, tall),
@@ -512,6 +611,7 @@ func _buttons() -> Dictionary:
 			"cancel": Rect2(12.0 + 2.0 * third, row, third if going else 0.0, tall),
 		}
 	return {
+		"see": Rect2(from + 2.0 * wide + 8.0, see, wide, tall),
 		"turn": Rect2(_face.size.x - roundf(74.0 * _large), 1.0, roundf(72.0 * _large), _title - 2.0),
 		"ladder": Rect2(from, y, wide, tall),
 		"stairs": Rect2(from + wide + 4.0, y, wide, tall),
@@ -647,6 +747,7 @@ func _on_input(event: InputEvent) -> void:
 				var part := _part(event.position)
 				match part:
 					"turn": turn()
+					"see": way_seen.emit()
 					"up": stepped.emit(1)
 					"down": stepped.emit(-1)
 					"swing": swung.emit()
@@ -803,6 +904,9 @@ func _draw_face() -> void:
 						color = color.lerp(CAVE, 0.45)
 						_face.draw_rect(Rect2(at, square), color)
 						break
+				if _aside.any(func(cells): return _is_aside(k, up, cells)):
+					color = color.lerp(CAVE, 0.3)
+					_face.draw_rect(Rect2(at, square), color)
 			if ground and _cell >= 8.0:
 				_face.draw_rect(Rect2(at + Vector2(0.0, _cell - 1.0), Vector2(_cell, 1.0)), color.darkened(0.12))
 				_face.draw_rect(Rect2(at + Vector2(_cell - 1.0, 0.0), Vector2(1.0, _cell)), color.darkened(0.12))
@@ -816,6 +920,7 @@ func _draw_face() -> void:
 				_face.draw_rect(Rect2(at, square), ORDER)
 	_draw_bands()
 	_draw_room()
+	_draw_aside()
 	_face.draw_rect(Rect2(0.0, 0.0, _face.size.x, _head), NOTHING)
 	_face.draw_rect(Rect2(0.0, _title, NUMBERS - 1.0, _face.size.y), NOTHING)
 	_face.draw_rect(Rect2(0.0, _face.size.y - _foot, _face.size.x, _foot), NOTHING)
@@ -837,6 +942,8 @@ func _draw_face() -> void:
 		_face.size.x - 30.0, _font, 2, tone.lightened(0.3))
 	if _open:
 		_face.draw_string(font, Vector2(6.0, _head - 6.0), _tip(), HORIZONTAL_ALIGNMENT_LEFT, _face.size.x - 10.0, _font - 1, NOTE if not _over.is_empty() else NUMBER)
+	if _open:
+		_draw_out()
 	if _open and _stairs:
 		_draw_stairs_buttons()
 	elif _open:
@@ -866,6 +973,32 @@ func _draw_face() -> void:
 		_draw_button("drop", "Close" if going or _room.as_is else "Drop it", false, Color(PALE, 0.6) if going or _room.as_is else TONES.bad)
 		if going:
 			_draw_button("cancel", "Cancel it", false, TONES.bad)
+
+
+## Where it comes out, and the button that goes and sees.
+func _draw_out() -> void:
+	var font := get_theme_font("font", "Label")
+	var outlets: Array = _room.outlets
+	var see: Rect2 = _buttons().see
+	var y := see.get_center().y + 4.5
+	var from := roundf(58.0 * _large)
+	_face.draw_string(font, Vector2(6.0, y), "Out", HORIZONTAL_ALIGNMENT_LEFT, -1, _font - 1, NUMBER)
+	var text := ""
+	var color := PALE
+	if not outlets.is_empty():
+		var index := clampi(_room.seen, 0, outlets.size() - 1)
+		var one: Dictionary = outlets[index]
+		text = one.place
+		if outlets.size() > 1:
+			text = "%d of %d: %s" % [index + 1, outlets.size(), text]
+		color = NOTE if one.leads else TONES.wait
+	elif _room.ok and _room.tone == "wait" and not _stairs:
+		text = "none yet"
+	elif _room.ok or _room.as_is:
+		text = "it opens on what is dug already"
+	_face.draw_string(font, Vector2(from, y), text, HORIZONTAL_ALIGNMENT_LEFT, see.position.x - from - 4.0, _font - 1, color)
+	var last: bool = _room.seen + 1 >= outlets.size()
+	_draw_button("see", "See it  O" if _room.seen < 0 else "Back  O" if last else "Next  O", _room.seen >= 0, Color.TRANSPARENT if _room.seen >= 0 or not outlets.is_empty() else Color(PALE, 0.2))
 
 
 func _draw_stairs_buttons() -> void:
@@ -952,6 +1085,9 @@ func _tip() -> String:
 		"del": return "Take it off"
 		"add_ladder", "add_stairs": return "Drag it to a wall, or click: the first place there is"
 		"turn": return "Look from the next side"
+		"see" when _room.outlets.is_empty() and _room.seen < 0: return "Nothing is dug to get out of it"
+		"see" when _room.seen + 1 < _room.outlets.size(): return "The view goes to where it comes out"
+		"see": return "The view goes back to %s" % ("their start" if _stairs else "the room")
 	if _stairs:
 		return "Pull their end up or down, or drag them"
 	return "Drag the room, its edges or its ways out" if not _room.dug else "Pull its edges, drag its ways out"

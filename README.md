@@ -307,7 +307,8 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
 - In 3D it is a box over all of it, seen through the ground, a line at each level. The section (`godot/section_view.gd`,
   under the mini-map while a room is laid out) shows the ground cut upright, along its longer side or its stairs
   (`TerrierSim.section`), as the colony knows it: sky, soil, tunnels, the room with a dwarf for scale, its ladder or stairs, how high it is and
-  how much is left over it; a line on the mini-map shows where it cuts.
+  how much is left over it; a line on the mini-map shows where it cuts. What is dug up to 12 blocks before or behind the room (`ASIDE`) is
+  dashed there with how far it is (`TerrierSim.dug_aside`, `aside.rs`): the room it is laid out beside went missing once past it.
 - The game is paused while a room is laid out, from its first corner until it is ordered or dropped (`main.gd` `_hold_time`); Space does not
   resume it then, and it stays paused after when the player had paused it before.
 - The section has depth: the ground is cut at the room's front, what stands at its back is paler behind it, and the room is seen into like a stage. Its floor rises
@@ -332,6 +333,11 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   section. The room's own ladder and its spiral are pulled up over the ceiling the same way (`RoomWish::up`); its own stairs go to its top level only.
   They are dug after the room, but the one by which dwarves first get to it, which is its way in. A room already dug is given more the same way. Shots:
   `--room-ways-only` (`shots/room_ways.gd`, `107*.png`), in no other run.
+- Where a way out comes out (`sim/outlets.rs`, `Sim::outlets`): the first cell past it one walks on already. The section's "Out" line says what is there (outside and on
+  what ground, in a room, in a tunnel, or that it stops in the ground); O or the button beside it takes the view there (`main.gd` `_see_out`), to
+  the next one, then back to the room. There a yellow square marks it, with an arrow the way one walks, the room is a faint box, and the square is dragged where it
+  should come out: the foot follows, in the wall nearest it (`_put_outlet`). Ordered or dropped, the view goes back. The stairs tool has it too. Shots:
+  `--room-out-only` (`shots/room_out.gd`, `118*.png`), in no other run.
 - Stairs (`Access::Stairs`, `room_stairs`): one flight a level, straight along the room up to a door dug in its wall on the top level,
   on rock the room leaves under them; the room must be longer than it is high less one, and two wide. Left to themselves they go along a side,
   clear of the ways in. Refused when dwarves only get to the room from high up and not at their door (dug, they would be cut off). A flight is a block
@@ -616,7 +622,7 @@ follows the dwarf; changing it by hand turns follow off.
   The view then goes to the level of what was ordered (`_go_to`), up or down, so that the way on from it is on that level too. What a wall hides of a
   drag shows through it, fainter. An order in rock over the shown level does not show: it would look given on that level.
   Cancel takes its orders the same way (`tall.rs` `pointed_wall`, `main.gd` `_lay_on_wall`). A block out of a dwarf's reach waits, as any.
-- A tunnel one block wide is never hidden: the rock before it, from where the camera is, opens on its floor (`tall.rs` `narrow`, `view3d.rs` `before_way`).
+- A tunnel one block wide is never hidden: the rock before it, from where the camera is, opens on its floor (`tall.rs` `narrow`, `view3d.rs` `before_way`), but for the wall of a room it comes out in, which stays whole: open slantwise it looked split.
   That rock is pointed at and dug as before. Shots of both: `--tall-walls-only` (`shots/tall_walls.gd`, `112*.png`), in no other run.
 - The colony as a model (0 over the whole world; 0 again goes back outdoors, a tool to the level cut): all that is dug or known under the ground at
   once, its rooms, stairs and caverns, with who is in them, under the lie of the land as dark blue glass, which never veils them. No tree nor grass shows. A
@@ -2554,11 +2560,11 @@ Not in the sim yet. The two parts have different owners:
   for itself (`Finish`).
   In 3D a raw floor under a roof is uneven (`mesher::add_rough_floor`; not drawn over a block of the shown level, whose cap it pierced): lower facets, nearer in shade, that sink
   under the floor's plane by up to `ROUGH_FLOOR`, never over it, so feet, marks and what lies there stay whole. A
-  smooth one is paved by the shader (`paved`): slabs on rock, square tiles of baked clay on earth (boards read as wood).
+  smooth one is paved by the shader (`paved`): slabs, on earth too, which is lined with the same stone as rock, a little warmer (tiles of baked clay under stone walls clashed).
   In 3D a raw wall under a roof is sculpted as it was hacked (`mesher::add_rough`: `ROUGH_CELLS` by
   `ROUGH_CELLS` leaning facets a block, standing out by up to `ROUGH_ROCK` or `ROUGH_EARTH`; its top stays in its
   plane, where the caps end). Of a smooth one the shader dresses the sides (`view3d::SHARED` `dressed`): in rock two courses of blocks between a plinth and
-  a frieze, in earth plaster between timber posts. A torch (`mesher::add_torch`) shines all around, as the hats'
+  a frieze, on earth as on rock. A torch (`mesher::add_torch`) shines all around, as the hats'
   lamps do and with them (`TerrierView::set_lamps`, `cut_style::TORCH`; F9 puts both out). Shots: `--smooth-only`
   (`shots/smooth.gd`, `95*.png`, in no other run).
 - Felling (`OrderKind::Fell`, its target the tree's own cell). A fell order needs a tree there

@@ -12,6 +12,7 @@ mod haul;
 mod items;
 mod more;
 mod needs;
+mod outlets;
 mod pace;
 mod rooms;
 mod save;
@@ -46,6 +47,7 @@ pub use needs::{
     Need, NeedLevel, Needs, NoFood, SLEEP_FULL, SLEEP_GAIN, SLEEP_LOW, SLEEP_URGENT,
     SLOW_SWING_TICKS, START_FOOD_DAYS,
 };
+pub use outlets::{Outlet, OutletOf, Place};
 use pace::Errand;
 pub use rooms::{Access, ROOM_HEIGHTS, RoomAccess, RoomError, RoomPlan, RoomTurn, RoomWish};
 pub use save::{LoadError, SAVE_FORMAT};

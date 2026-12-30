@@ -196,9 +196,16 @@ func _pixels_changed(a: Image, b: Image) -> int:
 	return n
 
 
-## Paused now: FROZEN_FRAMES frames drawn change nothing game time moves, nor the frame; fails
-## unless, as `what`.
+## Paused now: FROZEN_FRAMES frames drawn change nothing game time moves, nor the frame, but for the marks of the
+## blocks worked on, which beat on the player's time (work_marks.gd); fails unless, as `what`.
 func _holds_still(what: String) -> bool:
+	main._work_marks.hide()
+	var still: bool = await _stands_still(what)
+	main._work_marks.show()
+	return still
+
+
+func _stands_still(what: String) -> bool:
 	await kit.frames(2)
 	for i in 300:  # the camera's shake of the last hit dies out on the player's time, paused or not
 		if main.camera.h_offset == 0.0 and main.camera.v_offset == 0.0:

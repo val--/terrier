@@ -1,11 +1,14 @@
 // The block a dwarf works on, or has taken (work_marks.gd): its edges in his colour, over all that hides it, so it reads
-// whatever level is shown. `strong`: 0 taken, thin and still; up to 1 worked on, beating.
+// whatever level is shown. `strong`: 0 taken, the corners of its top only, still; up to 1 worked on, beating, all its edges, hardly filled: the
+// dwarf shows through it.
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, depth_test_disabled, cull_back, shadows_disabled, fog_disabled;
 
 uniform float edge_width = 0.05;
 instance uniform vec3 tint : source_color = vec3(1.0);
 instance uniform float strong = 0.0;
+
+const float CORNER = 0.22;
 
 varying vec3 local;
 varying vec3 scale;
@@ -22,6 +25,9 @@ void fragment() {
 	vec3 px = fwidth(local * scale);
 	float line = max(edge_width * (1.0 + strong), 1.5 * max(px.x, max(px.y, px.z)));
 	bool edge = to_edge < line;
+	if (strong < 0.01 && (local.y < 0.0 || max(d.x, max(d.y, d.z)) > CORNER)) {
+		discard;
+	}
 	ALBEDO = edge ? mix(tint, vec3(1.0), 0.45 * strong) : tint;
-	ALPHA = edge ? 0.75 + 0.25 * strong : 0.4 * strong;
+	ALPHA = edge ? 0.75 + 0.25 * strong : 0.10 * strong;
 }

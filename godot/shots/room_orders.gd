@@ -57,7 +57,8 @@ func run() -> bool:
 	for i in main.sim.dwarf_count():
 		var target: Array = main.sim.dwarf_target(i)
 		var mark: Node3D = main._work_marks._marks[i][0]
-		var on: bool = not target.is_empty() and target[0].y >= main.sim.view_level() - 1
+		var on: bool = not target.is_empty() and target[0].y >= main.sim.view_level() - 1 \
+				and (target[0].y <= main.sim.view_level() or main.sim.dwarf_activity(i) == "digging")
 		if mark.visible != on or on and not mark.position.is_equal_approx(Vector3(target[0]) + Vector3.ONE * 0.5):
 			return kit.fail("room orders shots: dwarf %d's block %s is marked at %s" % [i, target, mark.position if mark.visible else "none"])
 	Engine.time_scale = 1.0  # a click waits in game time

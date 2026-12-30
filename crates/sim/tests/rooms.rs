@@ -1,8 +1,8 @@
 //! Rooms ordered whole (`Sim::order_room`): where one can go, and that dwarves dig all of it.
 
 use terrier_sim::{
-    Access, BlockKind, DigError, Dir, Event, OrderKind, Pos, ROOM_HEIGHTS, RoomError, RoomState,
-    RoomWish, Sim, WayKind, World, ladder_steps,
+    Access, BlockKind, DigError, Dir, Event, MoreWay, OrderKind, OutletOf, Place, Pos,
+    ROOM_HEIGHTS, RoomError, RoomState, RoomWish, Sim, WayKind, World, ladder_steps,
 };
 
 const AUTO: RoomWish = RoomWish {
@@ -1106,4 +1106,89 @@ fn a_tread_dug_takes_the_whole_spiral_away() {
     assert_eq!(s.tasks().len(), treads.len());
     let one = s.tasks()[2].id;
     assert_eq!(s.cancel(&[one]).len(), treads.len());
+}
+
+/// Where a room's way in comes out is where dwarves first walk past it: outside, or in a gallery beside it.
+#[test]
+fn a_room_tells_where_its_ways_come_out() {
+    // Under the open rock, by stairs, by a ladder, whatever its height.
+    for height in ROOM_HEIGHTS.0..=ROOM_HEIGHTS.1 {
+        for wish in [AUTO, STAIRS] {
+            let mut s = colony(rock(), 5);
+            let (low, high) = corners((6, 5), height);
+            let (low, high) = (low.offset(0, 3, 0), high.offset(0, 3, 0));
+            let plan = s.order_room(low, high, wish).unwrap();
+            let what = format!("{height} high, {:?}: {plan:?}", wish.access);
+            let [out] = s.outlets(low, high, &plan)[..] else {
+                panic!("{what}: {:?}", s.outlets(low, high, &plan));
+            };
+            assert_eq!(out.place, Place::Outside(BlockKind::Rock), "{what}");
+            assert_eq!(out.at.y, TOP, "{what}: {out:?}");
+            assert!(out.towards.is_some() && s.world().is_standable(out.at));
+            // Beside its last block.
+            let way = plan.way_in.unwrap();
+            assert!(way.rise.is_none() || out.towards == way.rise, "{what}");
+            let last = *way.blocks.last().unwrap();
+            let off = (last.x - out.at.x).abs() + (last.z - out.at.z).abs();
+            assert_eq!(off, 1, "{what}: {out:?}");
+            assert!(dig(&mut s, 20_000).is_some(), "{what}");
+            assert!(s.reaches().iter().any(|r| r.contains(out.at)), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_way_out_tells_a_gallery_from_a_dead_end() {
+    let s = colony(entered(FLOOR + 4), 5);
+    let (low, high) = (Pos::new(12, FLOOR + 4, 9), Pos::new(16, FLOOR + 5, 13));
+    let plan = s.check_room(low, high, AUTO).unwrap();
+    let out = s.outlets(low, high, &plan);
+    assert_eq!(out.len(), 1, "{plan:?}");
+    assert_eq!((out[0].of, out[0].place), (OutletOf::WayIn, Place::Gallery));
+    assert_eq!(out[0].at, Pos::new(8, FLOOR + 4, 11));
+    assert_eq!(out[0].towards, Some(Dir::MinusX));
+    // One more ladder, too short to get out.
+    let mut wish = AUTO;
+    wish.more[0] = Some(MoreWay {
+        kind: Access::Ladder,
+        at: Pos::new(17, low.y, 11),
+        levels: 3,
+    });
+    let plan = s.check_room(low, high, wish).unwrap();
+    let out = s.outlets(low, high, &plan);
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert_eq!(
+        (out[1].of, out[1].place),
+        (OutletOf::More(0), Place::Nowhere)
+    );
+    assert_eq!(out[1].at, Pos::new(17, low.y + 2, 11));
+}
+
+/// One more way out does not take a room its staircase.
+#[test]
+fn a_room_with_stairs_keeps_them_when_a_ladder_is_added() {
+    for height in 2..=3 {
+        let mut s = colony(rock(), 5);
+        let (low, high) = corners((6, 5), height);
+        let (low, high) = (low.offset(0, 3, 0), high.offset(0, 3, 0));
+        let alone = s.check_room(low, high, STAIRS).unwrap();
+        let taken: Vec<Pos> = alone.steps.iter().map(|s| s.0).collect();
+        let at = [(low.x, low.z - 1), (low.x, high.z + 1), (high.x, low.z - 1)]
+            .map(|(x, z)| Pos::new(x, low.y, z))
+            .into_iter()
+            .find(|p| !taken.iter().any(|t| (t.x, t.z) == (p.x, p.z)))
+            .unwrap();
+        let mut wish = STAIRS;
+        wish.more[0] = Some(MoreWay {
+            kind: Access::Ladder,
+            at,
+            levels: TOP - low.y,
+        });
+        let plan = s.order_room(low, high, wish).unwrap();
+        assert_eq!((&plan.access, &plan.way_in), (&alone.access, &alone.way_in));
+        let out = s.outlets(low, high, &plan);
+        assert_eq!(out.len(), 2, "{height} high: {out:?}");
+        assert!(out.iter().all(|o| o.at.y == TOP), "{out:?}");
+        assert!(dig(&mut s, 20_000).is_some(), "{height} high");
+    }
 }

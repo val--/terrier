@@ -18,10 +18,10 @@ use terrier_sim::worldgen::{Land, check_size};
 use terrier_sim::{
     Access, Activity, Block, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId,
     Event, FixedClock, HUNGER_FULL, ItemKind, MORE_WAYS, MoreWay, MoveKind, Movement, ObjectKind,
-    OrderId, OrderKind, Pace, Pastime, Pos, ROOM_HEIGHTS, RoomAccess, RoomError, RoomPlan,
-    RoomState, RoomWish, RoomWork, SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim, StockpileError,
-    TICKS_PER_SECOND, TickReport, WELL_HEIGHTS, WayKind, Why, World, in_sight, is_floor, is_well,
-    ladder_steps, ladder_stop_reason, tree_height, tree_variant, wall_column,
+    OrderId, OrderKind, Outlet, OutletOf, Pace, Pastime, Place, Pos, ROOM_HEIGHTS, RoomAccess,
+    RoomError, RoomPlan, RoomState, RoomWish, RoomWork, SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim,
+    StockpileError, TICKS_PER_SECOND, TickReport, WELL_HEIGHTS, WayKind, Why, World, in_sight,
+    is_floor, is_well, ladder_steps, ladder_stop_reason, tree_height, tree_variant, wall_column,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -790,6 +790,30 @@ impl TerrierSim {
             .collect()
     }
 
+    /// What is dug before or behind a section (`section`), per cell of it: how many `step`s off the plane of `from` the nearest is, plus one, over
+    /// `rows` of them; 0 for none (`aside::dug_aside`).
+    #[func]
+    fn dug_aside(
+        &self,
+        from: Vector3i,
+        along_x: bool,
+        size: Vector2i,
+        step: Vector3i,
+        rows: i32,
+    ) -> PackedByteArray {
+        let along = if along_x { (1, 0) } else { (0, 1) };
+        crate::aside::dug_aside(
+            self.sim.world(),
+            self.sim.known(),
+            to_pos(from),
+            along,
+            (size.x, size.y),
+            (step.x, step.z),
+            rows,
+        )
+        .into()
+    }
+
     /// Blocks with an order, queued or in progress.
     #[func]
     fn designated_blocks(&self) -> Array<Vector3i> {
@@ -1030,6 +1054,13 @@ impl TerrierSim {
         }
         if let Some(at) = stairs.arrival() {
             answer.set("arrival", to_v3i(at));
+            let outlet = outlet_answer(&Outlet {
+                of: OutletOf::Access,
+                at,
+                towards: None,
+                place: self.sim.place(at),
+            });
+            answer.set("outlets", &Array::from(&[outlet]));
         }
         if let Some(work) = work {
             answer.set("ordered", work.id.0 as i64);
@@ -2787,8 +2818,13 @@ fn room_answer(
             ])
         })
         .collect();
+    let outlets: Array<VarDictionary> = (plan.iter())
+        .flat_map(|p| sim.outlets(low, high, p))
+        .map(|o| outlet_answer(&o))
+        .collect();
     let (verdict, tone) = verdict(plan);
     dict(&[
+        ("outlets", outlets.to_variant()),
         ("more", more.to_variant()),
         ("ordered", (-1i64).to_variant()),
         ("mends", false.to_variant()),
@@ -2821,6 +2857,35 @@ fn room_answer(
             room_text(sim, low, high, over, plan, access).to_variant(),
         ),
     ])
+}
+
+/// Where a way out comes out: `{part, at, towards, place, leads}`, `part` as the section names it ("access", "entry", "way:i").
+fn outlet_answer(outlet: &Outlet) -> VarDictionary {
+    let part = match outlet.of {
+        OutletOf::Access => "access".to_string(),
+        OutletOf::WayIn => "entry".to_string(),
+        OutletOf::More(i) => format!("way:{i}"),
+    };
+    let towards = outlet.towards.map_or(Vector3i::ZERO, dir_vector);
+    dict(&[
+        ("part", part.to_variant()),
+        ("at", to_v3i(outlet.at).to_variant()),
+        ("towards", towards.to_variant()),
+        ("place", place_text(outlet.place, outlet.at.y).to_variant()),
+        ("leads", (outlet.place != Place::Nowhere).to_variant()),
+    ])
+}
+
+/// "outside, on grass (level 6)".
+fn place_text(place: Place, level: i32) -> String {
+    match place {
+        Place::Outside(BlockKind::Grass) => format!("outside, on grass (level {level})"),
+        Place::Outside(BlockKind::Dirt) => format!("outside, on dirt (level {level})"),
+        Place::Outside(_) => format!("outside, on rock (level {level})"),
+        Place::Room => format!("in the room on level {level}"),
+        Place::Gallery => format!("in a tunnel on level {level}"),
+        Place::Nowhere => format!("stops in the ground at level {level}"),
+    }
 }
 
 /// Has `answer` say that the room is too high for the ground it is in, and what could be instead (`Sim::room_that_fits`): `down`, how many

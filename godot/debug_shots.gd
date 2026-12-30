@@ -60,6 +60,7 @@ extends Node
 ## with `--room-deep-only`, only room_deep.gd (108, a room far under the ground and its section; in no other run);
 ## with `--meadow-only`, only meadow.gd (109, a new game's meadow: with `--world=128 --calm-land`; in no other run);
 ## with `--room-ways-only`, only room_ways.gd (107, ways out added to a room, slid, pulled up and dug; in no other run);
+## with `--room-out-only`, only room_out.gd (118, where a room's ways out come out, seen and dragged there; in no other run);
 ## with `--level-hold-only`, only level_hold.gd (105, the column under the pointer kept through the levels; in no other run);
 ## with `--smooth-only`, only smooth.gd (95, walls worked smooth and their torches; in no other run);
 ## with `--underground-only`, only underground.gd (72, an underground level on the map alone,
@@ -215,6 +216,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/meadow.gd")]
 	if "--room-ways-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/room_ways.gd")]
+	if "--room-out-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/room_out.gd")]
 	if "--level-hold-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/level_hold.gd")]
 	if "--lamps-only" in OS.get_cmdline_user_args():

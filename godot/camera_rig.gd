@@ -174,6 +174,15 @@ func ray(screen_pos: Vector2) -> Array[Vector3]:
 	return [heading() + global_basis.z * size * LENS, camera.project_ray_normal(screen_pos)]
 
 
+## Glides over the point `at` of the ground (x, z), at the height it goes to already.
+func glide_over(at: Vector2) -> void:
+	follow = null
+	if _left != position:
+		_glide_y = NAN
+	_glide_xz = at
+	_left = position
+
+
 ## Moves the view so that `at` in the world comes under `screen_pos`, the look-at point at the height `y`.
 func hold(at: Vector3, screen_pos: Vector2, y: float) -> void:
 	var along := camera.project_ray_normal(screen_pos)
