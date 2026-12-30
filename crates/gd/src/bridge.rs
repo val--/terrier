@@ -730,6 +730,8 @@ impl TerrierSim {
                     ("more", more_asked(&work.wish).to_variant()),
                     ("left", work.left.to_variant()),
                     ("total", work.total.to_variant()),
+                    ("done", work.done.to_variant()),
+                    ("begun", work.begun.to_variant()),
                     ("tone", tone.to_variant()),
                     ("text", text.to_variant()),
                 ])
@@ -741,6 +743,25 @@ impl TerrierSim {
     #[func]
     fn ordered_room_at(&self, cell: Vector3i) -> i64 {
         (self.sim.ordered_room_at(to_pos(cell))).map_or(-1, |id| id.0 as i64)
+    }
+
+    /// The rooms begun, a block of them dug or struck, that the cancel tool from `from` to `to` (`order_area`) would leave unfinished:
+    /// `{stairs, done, left}` each.
+    #[func]
+    fn cancel_stops(&mut self, from: Vector3i, to: Vector3i) -> Array<VarDictionary> {
+        let (picked, _) = self.shown_orders(from, to);
+        let reaches = self.dig_check.reaches(&self.sim);
+        (self.sim.begun_with(&picked, reaches).iter())
+            .map(|work| {
+                let stairs =
+                    work.wish.access == Some(Access::Spiral) && is_well(work.low, work.high);
+                dict(&[
+                    ("stairs", stairs.to_variant()),
+                    ("done", work.done.to_variant()),
+                    ("left", work.left.to_variant()),
+                ])
+            })
+            .collect()
     }
 
     /// Cancels what is left of the room `ordered`: what to say of it.

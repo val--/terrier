@@ -82,6 +82,10 @@ func run() -> bool:
 	if opened.is_empty() or opened.low != room.low or opened.high != room.high or not opened.as_is or opened.ordered != work.id:
 		return kit.fail("room orders shots: the tag opens %s" % opened)
 	Engine.time_scale = 1.0
+	if not await _asks_first(work.id):
+		return false
+	main.open_ordered_room(_work())
+	await kit.frames(3)
 	main._pull_room(room.low, room.high + Vector3i(1, 0, 0))
 	await kit.frames(3)
 	print("changed: %s" % main._check_room().verdict)
@@ -107,9 +111,45 @@ func run() -> bool:
 	main.open_ordered_room(work)
 	await kit.frames(3)
 	await _press_button("cancel")
-	if not _work().is_empty() or not main._room.is_empty():
-		return kit.fail("room orders shots: not cancelled")
+	if main._ask_cancel.visible or not _work().is_empty() or not main._room.is_empty():
+		return kit.fail("room orders shots: one nobody has begun is not cancelled at once")
 	return await _too_high()
+
+
+## A room begun is not cancelled before the player says so: not by its button, nor by the cancel tool; the game waits meanwhile, and kept, it is
+## all there.
+func _asks_first(id: int) -> bool:
+	var ask: ConfirmationDialog = main._ask_cancel
+	var left: int = _work().left
+	await _press_button("cancel")
+	await kit.shot("104f_asks_first")
+	print("asks: %s | %s | %s" % [ask.title, ask.dialog_text, ask.ok_button_text])
+	if not ask.visible or _work().is_empty() or not main.GameSpeed.paused():
+		return kit.fail("room orders shots: a room begun is cancelled with no question")
+	ask.get_cancel_button().pressed.emit()
+	await kit.frames(3)
+	if ask.visible or _work().get("left", -1) != left:
+		return kit.fail("room orders shots: kept, it is %s" % _work())
+	kit.key(KEY_ESCAPE)
+	await kit.frames(3)
+	var tool: int = main.sim.tool()
+	main.set_tool(main.tool_index("cancel"))
+	var block := Vector3i(-1, -1, -1)
+	for one: Vector3i in main.sim.designated_blocks():
+		if main.sim.ordered_room_at(one) == id:
+			block = one
+	var level: int = main.sim.view_level()
+	main.sim.set_view_level(block.y)
+	main._cancel_sure(main.sim.cancel_stops(block, block), main._give_area.bind("cancel", block, block, block.y))
+	await kit.frames(3)
+	if not ask.visible or _work().get("left", -1) != left:
+		return kit.fail("room orders shots: the cancel tool on %s asks nothing: %s" % [block, main.sim.cancel_stops(block, block)])
+	ask.get_cancel_button().pressed.emit()
+	await kit.frames(3)
+	main.sim.set_view_level(level)
+	main._on_level_changed()
+	main.set_tool(tool)
+	return true if _work().get("left", -1) <= left and not _work().is_empty() else kit.fail("room orders shots: kept, it is gone")
 
 
 ## In the planning view, the tag of the room being dug goes over none of the levels written down the pit, whichever way one looks.

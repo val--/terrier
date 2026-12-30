@@ -4,6 +4,7 @@ extends Control
 ## dragged to a wall for one more. Drawn over the world and under the panels; it takes no event: main.gd asks what is under the pointer.
 ## Beside where each way out comes out it is written whether it
 ## gets somewhere. Its parts: "x0", "x1", "z0", "z1" (its sides), "high", "deep", "top:i" and "del:i" (the way out added i, -1 its own), "drop" (the cross of its way in), "add_ladder", "add_stairs".
+## Stairs laid out have three: "end", how far they go, "deep", and "turn", a pill.
 
 const AMBER := Color(1.0, 0.68, 0.25)
 const PALE := Color(0.95, 0.94, 0.9)
@@ -127,7 +128,7 @@ func pulled_to(part: String, mouse: Vector2, stand: Vector3) -> float:
 func cursor_of(part: String) -> Input.CursorShape:
 	if part.begins_with("add"):
 		return Input.CURSOR_DRAG
-	if _is_cross(part):
+	if _is_cross(part) or part == "turn":
 		return Input.CURSOR_POINTING_HAND
 	if not SIDES.has(part) or not _grips.has(part):
 		return Input.CURSOR_VSIZE
@@ -149,6 +150,8 @@ func top_of(index: int) -> Variant:
 
 
 func _laid() -> Dictionary:
+	if _room.has("stairs"):
+		return _laid_stairs()
 	var grips := {}
 	for part: String in SIDES:
 		_add(grips, part, _at(anchor(part)), _at(anchor(part) + SIDES[part]) - _at(anchor(part)))
@@ -196,6 +199,33 @@ func _laid() -> Dictionary:
 	return grips
 
 
+## Their end, past which it is pulled, and the pills beside their start, on the side they do not go to.
+func _laid_stairs() -> Dictionary:
+	var grips := {}
+	var up: bool = _room.levels > 0
+	_add(grips, "end", _at(anchor("end")) + Vector2(0.0, -OVER if up else OVER), Vector2.UP)
+	var corner := Vector2.INF
+	for x: float in [_room.low.x, _room.high.x + 1.0]:
+		for z: float in [_room.low.z, _room.high.z + 1.0]:
+			var at := _at(Vector3(x, _room.start.y, z))
+			if at.is_finite() and (not corner.is_finite() or at.x < corner.x):
+				corner = at
+	if not corner.is_finite():
+		return grips
+	var pills := {"deep": "From level %s" % _sim.level_name(_room.start.y), "turn": "Turn"}
+	var wide := _wide(pills.deep) + 18.0
+	var tall := pills.size() * (PILL + 4.0)
+	var screen := get_viewport_rect().size
+	var from := corner + Vector2(-wide - 24.0, 0.0 if up else -tall)
+	from = from.clamp(Vector2(8.0, 90.0), Vector2(screen.x - wide - 8.0, screen.y - tall - 90.0))
+	if grips.has("end") and Rect2(from, Vector2(wide, tall)).intersects(Rect2(grips.end.at - Vector2.ONE * SIDE / 2.0, Vector2.ONE * SIDE)):
+		from.x = maxf(grips.end.at.x - SIDE / 2.0 - wide - 8.0, 8.0)
+	for part: String in pills:
+		grips[part] = {"at": from + Vector2(wide, PILL) / 2.0, "way": Vector2.UP, "text": pills[part], "wide": wide}
+		from.y += PILL + 4.0
+	return grips
+
+
 ## `part` at `at`, moved up clear of those there.
 func _add(grips: Dictionary, part: String, at: Vector2, way: Vector2) -> void:
 	if not at.is_finite() or not way.is_finite():
@@ -213,6 +243,8 @@ func anchor(part: String) -> Vector3:
 	var high := Vector3(_room.high) + Vector3.ONE
 	if SIDES.has(part):
 		return _by_side(part, low, high)
+	if part == "end":
+		return Vector3((low.x + high.x) / 2.0, high.y if _room.levels > 0 else low.y, (low.z + high.z) / 2.0)
 	if part.begins_with("top:"):
 		var top: Variant = top_of(int(part.get_slice(":", 1)))
 		return Vector3(top) + Vector3(0.5, 1.0, 0.5) if top != null else low
@@ -261,6 +293,9 @@ func _wide(text: String) -> float:
 
 ## What it does, beside the one pointed at.
 func _tip(part: String) -> String:
+	if _room.has("stairs"):
+		return {"end": "%s to level %s" % ["Up" if _room.levels > 0 else "Down", _sim.level_name(_room.start.y + _room.levels)],
+			"deep": "All of them, up or down", "turn": "Another place round their start"}.get(part, "")
 	match part.get_slice(":", 0):
 		"x0", "x1": return "%d wide" % (_room.high.x - _room.low.x + 1)
 		"z0", "z1": return "%d wide" % (_room.high.z - _room.low.z + 1)

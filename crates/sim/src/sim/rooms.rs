@@ -96,8 +96,15 @@ pub(super) struct RoomOrder {
     /// How many orders it was given; 0 in an older save.
     #[serde(default)]
     pub(super) total: u32,
+    /// How many of its orders were done before it was changed or planned again. Saved, left out when none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(super) done: u32,
     /// How many times it was planned again.
     pub(super) again: u8,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// How many times a room is planned again, at most.
@@ -886,6 +893,7 @@ impl Sim {
                 high,
                 wish,
                 total: 0,
+                done: 0,
                 again: 0,
             },
         );
@@ -963,11 +971,13 @@ impl Sim {
             if let Some((plan, wish)) = found {
                 let room = OrderId(after.next_order);
                 let again = order.again + 1;
+                let done = self.room_done(&order);
                 after.give_room(
                     &plan,
                     RoomOrder {
                         room,
                         wish,
+                        done,
                         again,
                         ..order
                     },

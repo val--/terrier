@@ -17,7 +17,7 @@ extends Node3D
 ## The map full screen (Tab, set_view_2d) takes the same tools for the same cells.
 ## F6 switches the map between its lively look (motion and light, the default) and the plain one;
 ## F7 adds scanlines and a vignette to the lively look (TerrierSlice, lively.rs).
-## While the room tool is held the 3D view is the planning view (planning.gd, set_planning; P: on or off): all the colony at once, its land open.
+## While the room tool or the stairs tool is held the 3D view is the planning view (planning.gd, set_planning; P: on or off): all the colony at once, its land open.
 ## F8 (or `--ghost-terrain`) shows the terrain above the level cut as a ghost outdoors (a trial,
 ## off by default; _update_ghost).
 ## F9 turns the lamps on the dwarves' hats on or off underground, in the level cut (a trial, on by
@@ -56,7 +56,7 @@ const BLOCKED_TIME := 4.0
 ## The help: one small label that names the key to all of them (HELP_ALL, help_full), by what they are
 ## for, a line each. {tool_keys} comes from the tools (_update_help).
 const HELP := "{H}: keys"
-const HELP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view only, no tool; again: whole world, then what is dug   {R}: turn stairs   {O}: see where a room's stairs come out\nCamera:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {Q} / {E}: rotate   {C}: angle   F4: shake on / off\nLevels:   PgUp / PgDn or {T} / {G}: level up / down   {L}: level cut on / off   {X}: low / full walls   F8: ghost terrain\nPlanning (room tool):   Right drag: turn   {X}: hide what is over the level   {P}: planning view on / off\nMap:   Tab: ASCII map   {K}: legend   F6: lively / plain   F7: scanlines   Mini-map: click to go there, wheel to zoom it\nDwarves:   {F}: follow one   {V} or click him in the whole world: his looks ({N}: what he does)   F9: hat lamps\nGame:   Space: pause   F3: performance\n{H}: close"
+const HELP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view only, no tool; again: whole world, then what is dug   {R}: turn stairs   {O}: see where a room's stairs come out\nCamera:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {Q} / {E}: rotate   {C}: angle   F4: shake on / off\nLevels:   PgUp / PgDn or {T} / {G}: level up / down   {L}: level cut on / off   {X}: low / full walls   F8: ghost terrain\nPlanning (room and stairs tools):   Right drag: turn   {X}: hide what is over the level   {P}: planning view on / off\nMap:   Tab: ASCII map   {K}: legend   F6: lively / plain   F7: scanlines   Mini-map: click to go there, wheel to zoom it\nDwarves:   {F}: follow one   {V} or click him in the whole world: his looks ({N}: what he does)   F9: hat lamps\nGame:   Space: pause   F3: performance\n{H}: close"
 ## The same on the map.
 const HELP_MAP := "{H}: keys   Tab: 3D view"
 const HELP_MAP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view   {R}: turn stairs   {O}: see where a room's stairs come out\nMap:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {K}: legend   F6: lively / plain   F7: scanlines\nLevels:   PgUp / PgDn or {T} / {G}: level up / down\nGame:   Space: pause   F3: performance   Tab: 3D view\n{H}: close"
@@ -219,6 +219,11 @@ var _room_entry := ANYWHERE
 var _no_entry := false
 var _room_more: Array[Vector4i] = []
 const MOST_WAYS := 6
+## What is put down grows to its size in so many seconds; it lies at most so far from him.
+const PUT_GROWS := 0.25
+const PUT_NEAR := 1.6
+## How far past the grip at the end of the stairs laid out their tag is, in pixels.
+const PAST_GRIP := 34.0
 ## Half the width of the thread up planned stairs, and how thick their landings are drawn, in cells.
 const THREAD := 0.07
 const LANDING := 0.12
@@ -528,7 +533,12 @@ var _over_grip := ""
 var leave_room: Button
 ## The tool held and whether the world was cut when the room tool was picked; empty when it was not picked from another.
 var _before_room := {}
+## What was just put down, growing: [its MultiMesh, its place, how far on it is] (`_grow_landed`).
+var _landed: Array = []
 var _ask_new: ConfirmationDialog
+## Asks before a room begun is cancelled, and what is done when it is (`_cancel_sure`).
+var _ask_cancel: ConfirmationDialog
+var _cancel_then := Callable()
 
 
 func _ready() -> void:
@@ -926,6 +936,7 @@ func _process(delta: float) -> void:
 		world.size_badges(rig.camera.size)
 		_update_ghost()
 		_refresh_items()
+		_grow_landed(delta)
 		_roll_logs(delta)
 		var rebuilt := world.sync_terrain()
 		_work_marks.follow(sim, world, sim.view_level() if _level_cut() else -1)
@@ -939,7 +950,10 @@ func _process(delta: float) -> void:
 			var arrivals: Array = _arrivals(_check_room()) if _has_grips() else []
 			grips.follow(_check_room() if _has_grips() else {}, _over_grip, arrivals)
 			planning.joined = arrivals.filter(func(out): return out.leads).map(func(out): return out.at)
-			planning.follow(_check_room(), sim.view_level(), _room_height, grips.places())
+			var told := grips.places()
+			if stairs_tag.visible:
+				told.append(stairs_tag.get_rect())
+			planning.follow(_check_room(), sim.view_level(), _room_height if _tool_is("room") else 1, told)
 			planning.keep_clear(_check_room() if _seen < 0 and not _room.is_empty() else {}, section.get_global_rect() if section.visible else Rect2(),
 				[level_label, pause_mark].filter(func(c): return c.is_visible_in_tree()).map(func(c): return c.get_global_rect()))
 		_fit_some()
@@ -1175,7 +1189,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					room_click()
 			KEY_ESCAPE when not event.echo and _room_shown():
 				_drop_laid()
-			KEY_ESCAPE when not event.echo and _tool_is("room") and _tools_on():
+			KEY_ESCAPE when not event.echo and (_tool_is("room") or planning.on) and _tools_on():
 				_leave_room()
 			KEY_PAGEUP, KEY_T:
 				step_level(1)
@@ -1304,19 +1318,45 @@ func _item_views(path: String, through := true, pale := false) -> Array[MultiMes
 ## Shows the items lying at `feet`, each as one of `shapes` (its index in `picks`; none given: by
 ## where it lies), at its transform in `places`, darkened as the ground there, to a point (TerrierView.figure_fade_at).
 func _show_items(shapes: Array[MultiMeshInstance3D], feet: Array, places: Array, picks := []) -> void:
+	var put_down := _put_down() if shapes == _pebbles or shapes == _logs else []
 	var by_shape := shapes.map(func(_shape): return [])
 	for i in feet.size():
 		var pick: int = roundi(17.0 * feet[i].x + 29.0 * feet[i].z) if picks.is_empty() else picks[i]
 		by_shape[posmod(pick, shapes.size())].append(i)
 	for k in shapes.size():
 		var shown := shapes[k].multimesh
+		var before: PackedVector3Array = _item_feet.get(shown, PackedVector3Array()) if not put_down.is_empty() else PackedVector3Array()
 		shown.instance_count = by_shape[k].size()
 		_item_feet[shown] = PackedVector3Array(by_shape[k].map(func(i): return feet[i]))
 		_item_places[shown] = by_shape[k].map(func(i): return places[i])
 		for n in by_shape[k].size():
 			var i: int = by_shape[k][n]
 			shown.set_instance_transform(n, places[i])
+			if put_down.any(func(at: Vector3) -> bool: return at.distance_to(feet[i]) < PUT_NEAR) and not before.has(feet[i]):
+				_landed.append([shown, places[i], 0.0])
 		world.light_items(shown, _item_feet[shown])
+
+
+## Where the dwarves are who had something in their hands the frame before and no longer have.
+func _put_down() -> Array:
+	return dwarves.filter(func(v): return v._gestures != null and not v._gestures.carries.is_empty() and sim.dwarf_carrying(v.index).is_empty()) \
+		.map(func(v): return v.position)
+
+
+## What was just put down grows from its size in his hands to its own, on its foot.
+func _grow_landed(delta: float) -> void:
+	for one: Array in _landed:
+		one[2] += delta / PUT_GROWS
+		var shown: MultiMesh = one[0]
+		var place: Transform3D = one[1]
+		var n: int = _item_places[shown].find(place)
+		if n < 0:  # taken again
+			one[2] = 1.0
+			continue
+		var size := lerpf(DwarfView.SIZE, 1.0, smoothstep(0.0, 1.0, one[2]))
+		var foot := Vector3(place.origin.x, _item_feet[shown][n].y, place.origin.z)
+		shown.set_instance_transform(n, Transform3D(place.basis * size, foot.lerp(place.origin, size)))
+	_landed = _landed.filter(func(one: Array) -> bool: return one[2] < 1.0)
 
 
 ## Puts a carried item of `kind` in the dwarf's hands (DwarfView.hold_point, where his carry pose
@@ -1428,6 +1468,10 @@ func _build_new_game() -> void:
 	_ask_new.cancel_button_text = "Keep playing"
 	_ask_new.confirmed.connect(_start_new_game)
 	add_child(_ask_new)
+	_ask_cancel = ConfirmationDialog.new()
+	_ask_cancel.cancel_button_text = "Keep digging"
+	_ask_cancel.confirmed.connect(func(): _cancel_then.call())
+	add_child(_ask_cancel)
 	new_game.pressed.connect(func():
 		cancel_drag()
 		_ask_new.popup_centered()
@@ -1592,7 +1636,7 @@ func toggle_pause() -> void:
 ## The game is paused while a room is laid out, from its first corner until it is ordered or dropped; it goes on then, unless the player had
 ## paused it before.
 func _hold_time() -> void:
-	var laying := _room_shown()
+	var laying := _room_shown() or _ask_cancel.visible
 	if laying == _laying:
 		return
 	_laying = laying
@@ -1602,7 +1646,7 @@ func _hold_time() -> void:
 	elif not laying and _time_held:
 		_time_held = false
 		GameSpeed.toggle_pause()
-	_pause_key.text = HELD if _time_held else "Space to resume"
+	_pause_key.text = "until you answer" if _time_held and _ask_cancel.visible else HELD if _time_held else "Space to resume"
 	_layout_hud()
 
 
@@ -1675,11 +1719,18 @@ func _tools_on() -> bool:
 	return view_2d or (world.level_mode() and not looking) or planning.on
 
 
-## The planning view comes with the room tool and goes with it: `set_planning` when that changed.
+## The tool held lays out what is planned: rooms or stairs.
+func _plans() -> bool:
+	return _tool_is("room") or _tool_is("stairs")
+
+
+## The planning view comes with these tools and goes with them: `set_planning` when that changed.
 func _fit_planning() -> void:
-	var wanted := plan_rooms and not view_2d and _tool_is("room") and _tools_on()
-	if wanted != planning.on and not (view_2d and planning.on and _tool_is("room")):
+	var wanted := plan_rooms and not view_2d and _plans() and _tools_on()
+	if wanted != planning.on and not (view_2d and planning.on and _plans()):
 		set_planning(wanted)
+	elif planning.on and _sink_level():
+		_on_level_changed()
 
 
 ## The planning view on, or back to the level cut, at the level shown.
@@ -1692,10 +1743,7 @@ func set_planning(wanted: bool) -> void:
 			_say("", true)
 			_level_toast = false
 		_level_before = Vector2i(-1, -1)
-		var ground: int = sim.column_tops(floori(rig.heading().x), floori(rig.heading().z)).x
-		if ground > UNDER and sim.view_level() > ground - UNDER:  # on the ground no room can be
-			_level_before = Vector2i(sim.view_level(), ground - UNDER)
-			sim.set_view_level(ground - UNDER)
+		_sink_level()
 		planning.open(sim.view_level(), _room_height)
 	else:
 		_close_planning()
@@ -1704,6 +1752,23 @@ func set_planning(wanted: bool) -> void:
 	room_tags.refresh()
 	_apply_view()
 	_on_level_changed()
+
+
+## On the ground no room can be: the level goes under it for the room tool, and back for the stairs, which start there. True when it changed.
+func _sink_level() -> bool:
+	var level: int = sim.view_level()
+	if not _tool_is("room"):
+		if _level_before.x < 0 or level != _level_before.y:
+			return false
+		sim.set_view_level(_level_before.x)
+		_level_before = Vector2i(-1, -1)
+		return true
+	var ground: int = sim.column_tops(floori(rig.heading().x), floori(rig.heading().z)).x
+	if ground <= UNDER or level <= ground - UNDER:
+		return false
+	_level_before = Vector2i(level, ground - UNDER)
+	sim.set_view_level(ground - UNDER)
+	return true
 
 
 ## The level it was opened at is shown again, unless another was chosen since, or a room ordered.
@@ -1715,13 +1780,13 @@ func _close_planning() -> void:
 	grips.follow({}, "")
 
 
-## P: the room tool with the planning view or in the level cut, kept for the next game.
+## P: the room and the stairs tools with the planning view or in the level cut, kept for the next game.
 func _toggle_planning() -> void:
 	plan_rooms = not plan_rooms
 	_keep_view("plan_rooms", plan_rooms)
 	cancel_drag("")
 	_fit_planning()
-	_say("Planning view with the room tool: %s" % ("on" if plan_rooms else "off (%s)" % _key_label(KEY_P)), true)
+	_say("Planning view with the room and stairs tools: %s" % ("on" if plan_rooms else "off (%s)" % _key_label(KEY_P)), true)
 
 
 ## The room dug under the pointer in the planning view, whatever its level; empty for none, over the HUD and while one is laid out and changed.
@@ -2302,7 +2367,7 @@ func _lay_on_wall(node: MeshInstance3D, block: Vector3i, to := block) -> bool:
 ## A tool key or a click on the tool bar: that tool (the whole world is cut at the level first:
 ## _tools_on).
 func pick_tool(index: int) -> void:
-	if index == tool_index("room") and not _tool_is("room"):
+	if index in [tool_index("room"), tool_index("stairs")] and not _plans():
 		_before_room = {"tool": sim.tool(), "cut": view_2d or world.level_mode(), "look": looking}
 	if not _tools_on():
 		set_level_cut(true)
@@ -2514,6 +2579,15 @@ func end_drag(screen_pos: Vector2) -> void:
 		else:
 			order_dig_at(at)
 		return
+	if kind == "cancel":
+		_cancel_sure(_as_from(on, func(): return sim.cancel_stops(from, to)), _give_area.bind(kind, from, to, on))
+	else:
+		_give_area(kind, from, to, on)
+	_update_hover(screen_pos)
+
+
+## Orders, cancels or lays out from `from` to `to`, with the map's level at `on`.
+func _give_area(kind: String, from: Vector3i, to: Vector3i, on: int) -> void:
 	var done: Dictionary
 	match kind:
 		"orders", "cancel": done = _as_from(on, func(): return sim.order_area(from, to))
@@ -2526,7 +2600,6 @@ func end_drag(screen_pos: Vector2) -> void:
 		_go_to(on)
 		_tell(done.text)
 		_orders_changed()
-	_update_hover(screen_pos)
 
 
 ## The ladder tool's click (also used by the shots): unplaced, it is placed on the cell under the
@@ -2564,6 +2637,11 @@ func ladder_click(screen_pos: Vector2) -> void:
 ## They are laid out then as a room is (`_room`, with `levels` and `turn`): the level keys say how far they go, R turns them, a click or Enter orders
 ## them.
 func stairs_click(screen_pos: Vector2) -> void:
+	if planning.on:
+		var room := _planned_room()
+		if not room.is_empty() and room.low.y != sim.view_level():
+			sim.set_view_level(room.low.y)
+			_on_level_changed()
 	_update_hover(screen_pos)
 	if not hover.hit:
 		return
@@ -2593,17 +2671,18 @@ func _swing_stairs() -> void:
 	_update_hover(get_viewport().get_mouse_position())
 
 
-## Esc, or the button, with no room laid out: the drag under way is dropped, else the room tool is put down, for the tool and the view there were
+## Esc, or the button, with nothing laid out: the drag under way is dropped, else the room or the stairs tool is put down, for the tool and the view there were
 ## before it.
 func _leave_room() -> void:
 	if cancel_drag():
 		return
 	var before := _before_room
+	var tool: String = _tools[sim.tool()].name
 	_before_room = {}
 	set_tool(before.get("tool", tool_index("dig")))
 	if not view_2d and (not before.get("cut", true) or before.get("look", false)):
 		set_level_cut(before.cut, before.look)
-	_say("Room tool put down", true)
+	_say("%s tool put down" % tool, true)
 
 
 func _drop_laid() -> void:
@@ -2636,6 +2715,8 @@ func _place_stairs_tag() -> void:
 		var at := _on_screen(Vector3(low.x if corner % 2 == 0 else high.x, high.y if up else low.y, low.z if corner < 2 else high.z), true)
 		end.y = minf(end.y, at.y) if up else maxf(end.y, at.y)
 		half = maxf(half, absf(at.x - end.x))
+	if _has_grips():  # past the grip there
+		end.y += -PAST_GRIP if up else PAST_GRIP
 	var view := get_viewport().get_visible_rect().size
 	var right := section.position.x if section.visible else view.x
 	var under := level_label.get_rect().end.y if level_label.visible else 0.0
@@ -2710,9 +2791,37 @@ func _open_ordered_at(block: Vector3i) -> bool:
 	return false
 
 
+## Does `then`, which cancels orders; when rooms begun would be left unfinished by it (`rooms`: `{stairs, done, left}` each), only once the player says so.
+func _cancel_sure(rooms: Array, then: Callable) -> void:
+	if rooms.is_empty():
+		then.call()
+		return
+	var stairs: bool = rooms.all(func(r): return r.stairs)
+	var what := "staircase" if stairs else "room"
+	var text := ""
+	if rooms.size() == 1:
+		var done: int = rooms[0].done
+		text = "The dwarves have already begun this %s%s.\n" % [what, ": %d of %d blocks are done" % [done, done + rooms[0].left] if done > 0 else ""]
+	else:
+		what += "s"
+		text = "The dwarves have already begun these %d %s.\n" % [rooms.size(), what]
+	_ask_cancel.title = "Cancel the %s?" % what
+	_ask_cancel.dialog_text = text + "If you cancel, what is dug stays and the rest will not be dug."
+	_ask_cancel.ok_button_text = "Cancel the %s" % what
+	_cancel_then = then
+	_ask_cancel.popup_centered()
+	_ask_cancel.get_cancel_button().grab_focus()  # Enter keeps it
+
+
 ## The section's button: the room laid out, ordered already, is cancelled.
 func _call_off_room() -> void:
-	var text: String = sim.cancel_room(_check_room().ordered)
+	var id: int = _check_room().ordered
+	var begun := sim.rooms_ordered().filter(func(r): return r.id == id and r.begun)
+	_cancel_sure(begun.map(func(r): return {"stairs": not r.stairs.is_empty(), "done": r.done, "left": r.left}), _call_off.bind(id))
+
+
+func _call_off(id: int) -> void:
+	var text: String = sim.cancel_room(id)
 	_room = {}
 	_look_back()
 	_tell(text)
@@ -2860,15 +2969,15 @@ func _out_of(cell: Vector2i, room: Dictionary) -> Vector2i:
 	return cell - cell.clamp(Vector2i(room.low.x, room.low.z), Vector2i(room.high.x, room.high.z))
 
 
-## The room's grips are shown: it is laid out in the planning view, looked at itself.
+## The grips of the room or the stairs laid out are shown: they are in the planning view, looked at themselves.
 func _has_grips() -> bool:
-	return planning.on and not view_2d and not _room.is_empty() and not _room.has("levels") and _seen < 0
+	return planning.on and not view_2d and not _room.is_empty() and _seen < 0
 
 
 ## The grip held follows the pointer (room_grips.gd).
 func _pull_grip(mouse: Vector2) -> void:
 	var part: String = _grab.part.trim_prefix("grip:")
-	if part == "drop" or part.begins_with("del:") or not _grab.moved and mouse.distance_to(_grab.at) <= TAP:
+	if part in ["drop", "turn"] or part.begins_with("del:") or not _grab.moved and mouse.distance_to(_grab.at) <= TAP:
 		return
 	_grab.moved = true
 	var low: Vector3i = _grab.low
@@ -2896,6 +3005,10 @@ func _pull_grip(mouse: Vector2) -> void:
 		"high": high.y = maxi(high.y + by, low.y)
 		"deep":
 			_put_room(low + Vector3i.UP * by)
+			return
+		"end":
+			if _grab.levels + by != _room.levels:
+				_set_stairs(_grab.levels + by, -signi(_grab.levels))
 			return
 		_:
 			_raise_way(int(part.get_slice(":", 1)), _grab.top + by)
@@ -2985,6 +3098,7 @@ func _room_press(mouse: Vector2) -> void:
 		var grip: String = _grab.part.trim_prefix("grip:")
 		_grab.high = there.high
 		_grab.moved = false
+		_grab.levels = there.get("levels", 0)
 		if grip.begins_with("top:"):
 			_grab.top = grips.top_of(int(grip.get_slice(":", 1))).y
 		_grab.stand = grips.anchor(grip)
@@ -3046,6 +3160,8 @@ func _room_release(mouse: Vector2) -> void:
 			_drop_way(int(part.get_slice(":", 2)))
 		elif tapped and part == "grip:drop":
 			_drop_entry()
+		elif tapped and part == "grip:turn":
+			_swing_stairs()
 		elif tapped and part.begins_with("grip:add_"):
 			_add_way(part == "grip:add_stairs", Vector3i.DOWN)
 		_update_hover(mouse)
@@ -3481,8 +3597,10 @@ func _show_room(room: Dictionary) -> void:
 
 ## Where the ways out of the room laid out come out, as `outlets`, with its own ladder or spiral raised over its ceiling that stops in the ground.
 func _arrivals(room: Dictionary) -> Array:
-	if room.is_empty() or room.has("stairs"):
+	if room.is_empty():
 		return []
+	if room.has("stairs"):  # their tag says the rest: they may well lead to what is not dug yet
+		return room.outlets.filter(func(out): return out.leads)
 	var all: Array = room.outlets.duplicate()
 	var top: Variant = room.landings[-1] if room.access == "spiral" and not room.landings.is_empty() else room.way[-1] if room.access == "ladder" and not room.way.is_empty() else null
 	var goes_on: bool = top != null and room.entry.any(func(b: Vector3i) -> bool: return (b - top).length_squared() <= 3)
@@ -3665,6 +3783,9 @@ func pick_at(screen_pos: Vector2) -> Dictionary:
 		var along := sight[1]
 		if planning.on:  # the storey's floor, whatever is before it
 			var at := planning.floor_along(from, along)
+			var room := planning.room_along(from, along) if _tool_is("stairs") else {}
+			if not room.is_empty() and room.low.y == sim.view_level():  # its back wall: the floor before it
+				at = at.clamp(Vector2(room.low.x + 0.5, room.low.z + 0.5), Vector2(room.high.x + 0.5, room.high.z + 0.5)) if at.is_finite() else at
 			return slice.pick(at * slice.cell_size()) if at.is_finite() else {"hit": false}
 		if _drag.is_empty():
 			return world.pick_level(from, along)
@@ -3838,6 +3959,13 @@ func _aim_planned(screen_pos: Vector2) -> void:
 	highlight.scale = Vector3(1.0, 0.04, 1.0)
 	_tint_aim(OK_COLOR, 0.3)
 	var room := _planned_room()
+	if _tool_is("stairs"):
+		var level: int = sim.view_level() if room.is_empty() else room.low.y
+		if level != sim.view_level():  # a click goes to its level: the floor of it pointed at
+			var on := _ground_at(screen_pos, level).floor().clamp(Vector2(room.low.x, room.low.z), Vector2(room.high.x, room.high.z))
+			highlight.position = Vector3(on.x + 0.5, level + 0.02, on.y + 0.5)
+		_tag_aim(screen_pos, "Click: stairs from %slevel %s" % ["" if room.is_empty() else "this room, ", sim.level_name(level)])
+		return
 	_tag_aim(screen_pos, "Level %s · drag a room's floor" % sim.level_name(sim.view_level()) if room.is_empty()
 		else "Click: this room, level %s" % sim.level_name(room.low.y))
 

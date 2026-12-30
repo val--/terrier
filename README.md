@@ -389,6 +389,8 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
 - A ladder that goes on up through the ceiling stays when the room is made larger round it.
 - Known limit: when a cavern takes its floor away, what is left of the room waits, its tag red; cancel it then, or fill the hole.
 - Shots: `--room-orders-only` (`shots/room_orders.gd`, `104*.png`), in no other run.
+- A room or a staircase begun (one of its orders done, or a block of it struck: `RoomWork::begun`, kept when it is changed or planned again) is cancelled only once the player says so,
+  by its button or by the cancel tool (`_cancel_sure`, `TerrierSim.cancel_stops`): how much is done is told, the game waits, and Enter keeps it. One nobody has begun goes at once.
 - Shots: `--rooms-only` (`shots/rooms.gd`, `99*.png`), `--room-stairs-only` (`shots/room_stairs.gd`, `100*.png`), `--room-spiral-only` (`shots/room_spiral.gd`, `101*.png`), `--room-change-only` (`shots/room_change.gd`, `102*.png`), in no other run.
 
 A tall room shows whole from its floor's level (`crates/gd/src/tall.rs`): a roofed, known region 2 to 8 levels high
@@ -632,7 +634,7 @@ follows the dwarf; changing it by hand turns follow off.
 - The rock and the walls before a tunnel or a room stay whole, from wherever the camera is: opened on what is behind, they looked split, notched or holed, and the holes
   moved with the view. The contour tells the way, dwarves and stones behind show through hatched (`xray.gd`), and X lowers the walls.
   That rock is pointed at and dug as before. Shots of both: `--tall-walls-only` (`shots/tall_walls.gd`, `112*.png`), in no other run.
-- The planning view (`planning.gd`), the 3D view while the room tool is held: all the colony at once, the land as it is round a pit open on what is dug
+- The planning view (`planning.gd`), the 3D view while the room tool or the stairs tool is held: all the colony at once, the land as it is round a pit open on what is dug
   and on the room laid out. It opens on all of it, or round the middle of the view when nothing is dug, on a level a room fits in under the ground; the room laid out keeps clear of the section; the right button dragged goes round it at any angle (Q / E and C still turn by steps), the wheel zooms,
   WASD or the middle button pans. PgUp / PgDn choose the storey the room is drawn on (a grid on its floor, a band of light round the pit), then the room's
   height. X leaves out what is dug over it, but for its outline. A click on a room dug opens it, whatever its level. P puts it off or on, kept from game
@@ -640,6 +642,9 @@ follows the dwarf; changing it by hand turns follow off.
   Loose stones, and what lies on the land, are not drawn there, nor the trees and boulders the pit is seen through (`TerrierView::before_pit`). The land is opened by the model's shader
   (`MODEL_ONLY`, `sees_pit`; `pit.rs` is the same test in Rust), the far walls and the bottom are a mesh of their own. A room laid out is shaped there by its grips (`room_grips.gd`, pulled by `_pull_grip` in main.gd): its sides, its ceiling, its level, the top of each way out, and two pills dragged to a wall for one more. The cross on the way in it is given takes that off (`_drop_entry`): it is refused until a ladder or stairs added lead to it, or an access is chosen again. Where each way out comes out is marked and written beside it (`_arrivals`): green, with the outline of the room it joins; red when it stops in the ground. Shots: `--room-grips-only` (`shots/room_grips.gd`, `120*.png`), in no other run. Shots: `--planning-only` (`shots/planning.gd`, `119*.png`), in no other
   run; the other shots and the benches use the room tool in the level cut (`plan_rooms`).
+  Stairs are laid out there too: a click on a room dug starts them on its floor, whatever the level shown, elsewhere on the storey. Three grips: their end, pulled
+  up or down, all of them up or down, and Turn; dragged, they move. A room they lead to is outlined in green and told. The level stays on the ground with the stairs tool, which
+  starts there, and goes under it with the room tool (`_sink_level`). Shots: `--stairs-plan-only` (`shots/stairs_plan.gd`, `123*.png`), in no other run.
 - The colony as a model (0 over the whole world; 0 again goes back outdoors, a tool to the level cut): all that is dug or known under the ground at
   once, its rooms, stairs and caverns, with who is in them, under the lie of the land as dark blue glass, which never veils them. No tree nor grass shows. A
   room under another is darker, a level at a time, and a pale line ends each floor before the camera and each wall at its top. It draws the same chunks
@@ -1650,7 +1655,7 @@ A dwarf is drawn `SIZE` (0.75, `dwarf_view.gd` and `build_dwarf.py`) of the 1.15
 stands under a ceiling one block up and two pass each other in a passage one block wide. His view's node is scaled by it: what is
 placed in its axes follows, what is placed in the world is multiplied by it. What he meets keeps its size, so the climbs reach
 a block that is higher by him (`up`, `far` in `climb_up_keys`), his strides are longer, he strikes from `DIG_NEARER` nearer the
-block, and the ladder is made to his size. What he takes up shrinks to his hands on the way to them.
+block, and the ladder is made to his size. What he takes up shrinks to his hands on the way to them, and grows back where he puts it (`_grow_landed`, main.gd).
 
 This is the first miner, his clothes fused to him. The game's dwarves are `male_v3` now (see "Dwarf
 looks"); he stays the reference the clips and `build_dwarf.py` are checked on, and a base of the

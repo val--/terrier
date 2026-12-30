@@ -62,6 +62,10 @@ pub struct RoomWork {
     /// Its orders not done, of so many given.
     pub left: u32,
     pub total: u32,
+    /// Its orders done, those before it was changed or planned again too.
+    pub done: u32,
+    /// One of them is done, or a block of it is struck already.
+    pub begun: bool,
     pub state: RoomState,
 }
 
@@ -402,10 +406,43 @@ impl Sim {
                     wish: r.wish,
                     left,
                     total: r.total.max(left),
+                    done: self.room_done(r),
+                    begun: self.room_done(r) > 0 || of_it().any(|t| self.is_struck(t)),
                     state,
                 })
             })
             .collect()
+    }
+
+    /// How many orders of `room` are done.
+    pub(super) fn room_done(&self, room: &RoomOrder) -> u32 {
+        let left = (self.tasks.iter())
+            .filter(|t| t.room.is_some_and(|r| r.room == room.room))
+            .count() as u32;
+        room.done + room.total.saturating_sub(left)
+    }
+
+    /// Whether a hit has landed on what `task` digs.
+    fn is_struck(&self, task: &super::Task) -> bool {
+        task.progress.is_some()
+            || (self.dwarves.iter())
+                .filter_map(|d| d.job.as_ref().and_then(super::Job::dig))
+                .any(|j| {
+                    j.order == task.id
+                        && matches!(j.stage, super::DigStage::Digging { hits, .. } if hits > 0)
+                })
+    }
+
+    /// The rooms begun that `cancel` would leave unfinished with `orders`. `reaches`: `self.reaches()` of this state.
+    pub fn begun_with(&self, orders: &[OrderId], reaches: &[Reach]) -> Vec<RoomWork> {
+        let gone = self.cancelled_with(orders);
+        let hit = |id: OrderId| {
+            (self.tasks.iter())
+                .any(|t| t.room.is_some_and(|r| r.room == id) && gone.contains(&t.id))
+        };
+        let mut rooms = self.rooms_ordered(reaches);
+        rooms.retain(|r| r.begun && hit(r.id));
+        rooms
     }
 
     /// What keeps every order left of `room` from being done now, when that is so.
@@ -546,6 +583,11 @@ impl Sim {
         let mut after = self.without_room(room);
         match after.order_room(low, high, wish) {
             Ok(plan) => {
+                let old = self.rooms.iter().find(|r| r.room == room);
+                let done = old.map_or(0, |r| self.room_done(r));
+                if let Some(changed) = after.rooms.last_mut() {
+                    changed.done = done;
+                }
                 *self = after;
                 Ok(plan)
             }

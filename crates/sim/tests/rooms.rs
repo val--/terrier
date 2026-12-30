@@ -162,6 +162,9 @@ fn a_room_ordered_says_how_it_gets_on_and_can_be_changed() {
     s.order_room(low, high, AUTO).unwrap();
     let work = s.rooms_ordered(&s.reaches()).remove(0);
     assert_eq!((work.low, work.high, work.left), (low, high, work.total));
+    assert!(work.done == 0 && !work.begun);
+    let orders = |s: &Sim| vec![s.tasks()[0].id];
+    assert!(s.begun_with(&orders(&s), &s.reaches()).is_empty());
     assert_eq!(work.state, RoomState::Waits);
     assert_eq!(s.ordered_room_at(low.offset(1, 2, 1)), Some(work.id));
     let ladder = |s: &Sim| s.tasks().iter().filter(|t| t.kind.is_ladder()).count();
@@ -171,6 +174,10 @@ fn a_room_ordered_says_how_it_gets_on_and_can_be_changed() {
     let work = s.rooms_ordered(&s.reaches()).remove(0);
     assert!(matches!(work.state, RoomState::Dug(_) | RoomState::Waits));
     assert!(work.left < work.total);
+    assert!(work.begun && work.done == work.total - work.left);
+    let done = work.done;
+    let told = s.begun_with(&orders(&s), &s.reaches());
+    assert_eq!(told.iter().map(|r| r.id).collect::<Vec<_>>(), [work.id]);
     // Refused, it stays as it was.
     let before = s.save_json();
     assert!(
@@ -182,7 +189,12 @@ fn a_room_ordered_says_how_it_gets_on_and_can_be_changed() {
     let (low, high) = (low.offset(-1, 0, -1), high.offset(1, 0, 1));
     let plan = s.change_room(work.id, low, high, AUTO).unwrap();
     assert!(plan.way_in.is_none() && !plan.shut);
-    assert_eq!(s.rooms_ordered(&s.reaches()).len(), 1);
+    let rooms = s.rooms_ordered(&s.reaches());
+    assert_eq!(rooms.len(), 1);
+    // Changed, it is still known as begun, in a save too.
+    assert!(rooms[0].begun && rooms[0].done == done && rooms[0].left == rooms[0].total);
+    let loaded = Sim::load_json(&s.save_json()).unwrap();
+    assert_eq!(loaded.rooms_ordered(&loaded.reaches()), rooms);
     assert!(dig(&mut s, 14_000).is_some());
     let ladders = |p: Pos| s.world().is_ladder(p);
     let left = (low.y..=high.y)
