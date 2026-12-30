@@ -23,11 +23,14 @@ pub const LANDING: u8 = 230;
 pub struct Tall {
     pub heights: Vec<u8>,
     pub stairs: Vec<u8>,
+    /// How many levels under the shown one the floor is, in a room seen from one of its upper levels (`sunk`); 0 elsewhere.
+    pub sunk: Vec<u8>,
 }
 
 /// Per column (row by row, x first), how many levels are shown from `level` up: 0 where the level cut is as
 /// everywhere. A tall room's cells are open, known to the colony and roofed, two levels high or more, and
-/// most of their region stands on the level's floor (seen from its middle, a room is cut as ever). Its
+/// most of their region stands on a floor, the level's or one under it: from its upper levels a room shows as from its
+/// floor's, so that it stays the same room as the player goes up. Its
 /// ladders, in the wall, go as high as it, and so do the flights of its stairs and their door, and the columns
 /// of a spiral in it.
 pub fn heights(world: &World, known: &Known, level: i32) -> Tall {
@@ -127,7 +130,7 @@ pub fn heights(world: &World, known: &Known, level: i32) -> Tall {
                 }
             }
             let floors = (region.iter())
-                .filter(|&&(x, z)| level == 0 || world.get(Pos::new(x, level - 1, z)).is_solid())
+                .filter(|&&(x, z)| floor_under(world, known, Pos::new(x, level, z)).is_some())
                 .count();
             if region.len() >= LEAST && 2 * floors > region.len() {
                 for (x, z) in region {
@@ -182,7 +185,61 @@ pub fn heights(world: &World, known: &Known, level: i32) -> Tall {
     Tall {
         heights: shown,
         stairs,
+        sunk: sunk(world, known, level),
     }
+}
+
+/// How many levels under `p`, an open cell the colony knows, the floor is, 0 when it stands on it; none within `MOST`.
+fn floor_under(world: &World, known: &Known, p: Pos) -> Option<i32> {
+    let open = |p: Pos| world.in_bounds(p) && known.contains(p) && !world.is_full(p);
+    (0..MOST)
+        .find(|&down| p.y - down == 0 || world.is_full(p.offset(0, -down - 1, 0)))
+        .filter(|&down| (0..=down).all(|down| open(p.offset(0, -down, 0))))
+}
+
+/// Per column, how far under `level` the floor of the roofed room open there is, when most of the room is that way: it is
+/// then as bright as from its floor's level. A pit in a room, whose floor is the level's, is not.
+fn sunk(world: &World, known: &Known, level: i32) -> Vec<u8> {
+    let size = world.size();
+    let count = (size.x * size.z) as usize;
+    let floors: Vec<Option<i32>> = (0..count as i32)
+        .map(|i| {
+            let p = Pos::new(i % size.x, level, i / size.x);
+            let roofed = world
+                .surface_level(p.x, p.z)
+                .is_some_and(|top| top > level + 1);
+            (roofed && known.contains(p) && !world.is_full(p))
+                .then(|| floor_under(world, known, p).unwrap_or(0))
+        })
+        .collect();
+    let mut sunk = vec![0; count];
+    let mut seen = vec![false; count];
+    for start in 0..count {
+        if floors[start].is_none() || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut region = vec![start];
+        let mut next = 0;
+        while next < region.len() {
+            let (x, z) = (region[next] as i32 % size.x, region[next] as i32 / size.x);
+            for (x, z) in [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)] {
+                let i = (z * size.x + x) as usize;
+                if x >= 0 && z >= 0 && x < size.x && z < size.z && floors[i].is_some() && !seen[i] {
+                    seen[i] = true;
+                    region.push(i);
+                }
+            }
+            next += 1;
+        }
+        let under = region.iter().filter(|&&i| floors[i] > Some(0)).count();
+        if region.len() >= LEAST && 2 * under > region.len() {
+            for i in region {
+                sunk[i] = floors[i].unwrap_or(0) as u8;
+            }
+        }
+    }
+    sunk
 }
 
 /// The narrow ways of `level`, per column: 255 for a cell of a tunnel one block wide, open, known to the colony and under a roof; 128 for the rock near
@@ -230,6 +287,21 @@ pub fn narrow(world: &World, known: &Known, level: i32, tall: &Tall) -> Vec<u8> 
 }
 
 impl Tall {
+    /// `sunk` in the column of `p`, in a world of `size`.
+    pub fn sunk_at(&self, size: Pos, p: Pos) -> i32 {
+        if p.x < 0 || p.z < 0 || p.x >= size.x || p.z >= size.z {
+            return 0;
+        }
+        (self.sunk.get((p.z * size.x + p.x) as usize)).map_or(0, |&down| i32::from(down))
+    }
+
+    /// How many levels of the room show from the shown one up, over the column of `p`: `heights`, and the shown one alone on the
+    /// highest level of a room whose floor is under it.
+    fn shown_at(&self, size: Pos, p: Pos) -> i32 {
+        let high = (self.heights.get((p.z * size.x + p.x) as usize)).map_or(0, |&high| high);
+        i32::from(high).max(i32::from(self.sunk_at(size, p) > 0))
+    }
+
     /// How many levels the wall `at`, a column of the shown level `level`, shows over the room before it, on a side `toward` the camera, and
     /// that side; 0 for none.
     pub fn wall_height(
@@ -251,14 +323,15 @@ impl Tall {
         (sides.into_iter())
             .filter(|&(dx, dz)| on((at.0 + dx, at.1 + dz)))
             .map(|(dx, dz)| {
-                let i = (at.1 + dz) * size.x + at.0 + dx;
-                (i32::from(self.heights[i as usize]), (dx, dz))
+                let before = Pos::new(at.0 + dx, level, at.1 + dz);
+                (self.shown_at(size, before), (dx, dz))
             })
             .max_by_key(|&(high, _)| high)
             .unwrap_or((0, (0, 0)))
     }
 
-    /// The block of a tall room's wall a ray of the 3D view meets, the shown level drawn as `cut`: where it goes out of the room into rock.
+    /// The block of a tall room's wall a ray of the 3D view meets, the shown level drawn as `cut`: where it goes out of the room into rock,
+    /// under the shown level too in a room seen from one of its upper levels.
     pub fn pointed_wall(
         &self,
         world: &World,
@@ -274,25 +347,28 @@ impl Tall {
         }
         let mut t = ((level + MOST) as f32 - origin[1]) / dir[1];
         let mut inside = false;
+        let mut bottom = level;
         loop {
             let mut q: [f32; 3] = std::array::from_fn(|a| origin[a] + dir[a] * t);
             q[1] = cut.real(q[1]);
-            if q[1] < level as f32 {
+            if q[1] < bottom as f32 {
                 return None;
             }
             let (x, z) = (q[0].floor() as i32, q[2].floor() as i32);
             let on = x >= 0 && z >= 0 && x < size.x && z < size.z;
             let high = if on {
-                self.heights[(z * size.x + x) as usize]
+                self.shown_at(size, Pos::new(x, level, z))
             } else {
                 0
             };
-            let here = q[1] < (level + i32::from(high)) as f32;
+            let floor = level - self.sunk_at(size, Pos::new(x, level, z));
+            let here = q[1] < (level + high) as f32 && q[1] >= floor as f32;
             if inside && !here {
                 let p = Pos::new(x, q[1].floor() as i32, z);
                 return (on && world.is_full(p)).then_some(p);
             }
             inside = here;
+            bottom = if here { floor } else { level };
             t += STEP;
         }
     }
@@ -330,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tall_room_and_its_ladder_show_whole_from_its_floor_only() {
+    fn a_tall_room_and_its_ladder_show_whole_from_each_of_its_levels() {
         let w = world();
         let known = Known::all(w.size());
         let of =
@@ -338,7 +414,13 @@ mod tests {
         assert_eq!([of(2, 2, 2), of(2, 4, 4), of(2, 5, 3)], [4, 4, 4]);
         // The corridor, the rock and the shaft are cut as ever.
         assert_eq!([of(2, 1, 3), of(2, 7, 7), of(2, 9, 9)], [0, 0, 0]);
-        for level in [1, 3, 4, 5] {
+        // One and two levels up, what is left of its height, as bright as from its floor; its top level hides nothing.
+        assert_eq!([of(3, 3, 3), of(4, 3, 3), of(3, 5, 3)], [3, 2, 3]);
+        let sunk =
+            |level: i32, x: i32, z: i32| heights(&w, &known, level).sunk[(z * 12 + x) as usize];
+        assert_eq!([sunk(2, 3, 3), sunk(3, 3, 3), sunk(5, 3, 3)], [0, 1, 3]);
+        assert_eq!([sunk(3, 1, 3), sunk(3, 9, 9)], [0, 0]);
+        for level in [1, 5, 6] {
             assert!(
                 heights(&w, &known, level).heights.iter().all(|&h| h == 0),
                 "{level}"
@@ -378,6 +460,36 @@ mod tests {
             assert_eq!(at([2.0, y, 2.5]), Some(Pos::new(1, y as i32, 2)), "{y}");
         }
         assert_eq!(at([3.5, 2.0, 3.5]), None); // its floor
+        // From a level over its floor, the wall under that level too.
+        let over = heights(&w, &Known::all(w.size()), 4);
+        let below = |to: [f32; 3]| {
+            let from: [f32; 3] = std::array::from_fn(|a| to[a] - 20.0 * dir[a]);
+            let cut = Cut {
+                level: 4,
+                low: false,
+            };
+            over.pointed_wall(&w, cut, from, dir)
+        };
+        for y in [2.3, 3.5, 4.5, 5.6] {
+            assert_eq!(below([2.0, y, 2.5]), Some(Pos::new(1, y as i32, 2)), "{y}");
+        }
+        assert_eq!(below([3.5, 2.0, 3.5]), None);
+        assert_eq!(over.wall_height(&w, 4, (1, 4), [1.0, 1.0, 1.0]).0, 2);
+        // From its highest level, one level high there, as well.
+        let top = heights(&w, &Known::all(w.size()), 5);
+        let cut = Cut {
+            level: 5,
+            low: false,
+        };
+        for y in [2.3, 4.5, 5.6] {
+            let from: [f32; 3] = std::array::from_fn(|a| [2.0, y, 2.5][a] - 20.0 * dir[a]);
+            assert_eq!(
+                top.pointed_wall(&w, cut, from, dir),
+                Some(Pos::new(1, y as i32, 2)),
+                "{y}"
+            );
+        }
+        assert_eq!(top.wall_height(&w, 5, (1, 4), [1.0, 1.0, 1.0]).0, 1);
         assert_eq!(at([8.0, 4.0, 8.0]), None); // the rock
         let seen = |x: i32, z: i32| tall.wall_height(&w, 2, (x, z), [1.0, 1.0, 1.0]).0;
         assert_eq!(

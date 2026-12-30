@@ -46,11 +46,20 @@ func run() -> bool:
 	main.sim.set_view_level(main.sim.dwarf_cell(0).y)
 	main._on_level_changed()
 	await _film(NEAR, "104d_from_the_surface")
+	var place: Node3D = main._room_outlines.get_child(-1)
+	if not main.room_tags.line_of(main.room_tags.rooms[0]).ends_with("below") or place.scale.y > 0.1:
+		return kit.fail("room orders shots: from the surface, the room does not tell it is lower")
 	if not await kit.step_until(func(): return _work().get("text", "").begins_with("Being dug") and _work().left < work.left - 6, 900.0):
 		return kit.fail("room orders shots: nobody digs it: %s" % _work())
 	await kit.frames(3)
 	main.room_tags.refresh()
 	await _film(NEAR, "104e_being_dug")
+	for i in main.sim.dwarf_count():
+		var target: Array = main.sim.dwarf_target(i)
+		var mark: Node3D = main._work_marks._marks[i][0]
+		var on: bool = not target.is_empty() and target[0].y >= main.sim.view_level() - 1
+		if mark.visible != on or on and not mark.position.is_equal_approx(Vector3(target[0]) + Vector3.ONE * 0.5):
+			return kit.fail("room orders shots: dwarf %d's block %s is marked at %s" % [i, target, mark.position if mark.visible else "none"])
 	Engine.time_scale = 1.0  # a click waits in game time
 	var tag: Control = main.room_tags.tag_of(work.id)
 	if tag == null or not tag.visible:

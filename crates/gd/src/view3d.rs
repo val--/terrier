@@ -42,6 +42,7 @@ use crate::bridge::TerrierSim;
 use crate::cut_style;
 use crate::daylight::Daylight;
 use crate::grass;
+use crate::hills::Hills;
 use crate::mesher::{self, CUT_HEIGHT, TreeClip};
 use crate::palette::{block_color, linear, wall_color};
 use crate::slice;
@@ -79,7 +80,7 @@ varying vec3 world_pos;
 
 void vertex() {
 	if (UV.y > 2.5) {
-		VERTEX = stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y / away(PROJECTION_MATRIX, (VIEW_MATRIX * MODEL_MATRIX * vec4(VERTEX, 1.0)).z))
+		VERTEX = stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y / away(PROJECTION_MATRIX, (VIEW_MATRIX * MODEL_MATRIX * vec4(rooted(VERTEX.xz, UV.x), 1.0)).z))
 				? blown(VERTEX, UV.y, UV.x + 1.0) : vec3(0.0);
 	}
 	if (flame(UV.y)) {
@@ -336,6 +337,7 @@ varying float shown;
 varying float tall;
 varying float upper;
 varying float capped;
+varying vec3 looks;
 
 void vertex() {
 	// The uneven floor over a block of the shown level (`mesher::SHELTERED_ALPHA`) lies under its cap, a hair in
@@ -348,17 +350,18 @@ void vertex() {
 	}
 	bool tuft = UV.y > 2.5;
 	if (tuft) {
-		if (UV.x > level - 0.5 || !stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y / away(PROJECTION_MATRIX, (VIEW_MATRIX * MODEL_MATRIX * vec4(VERTEX, 1.0)).z))) {  // on the floors only
+		if (UV.x > level - 0.5 || !stands(VERTEX, UV.y, abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y / away(PROJECTION_MATRIX, (VIEW_MATRIX * MODEL_MATRIX * vec4(rooted(VERTEX.xz, UV.x), 1.0)).z))) {  // on the floors only
 			VERTEX = vec3(0.0);
 		} else {
 			VERTEX = blown(VERTEX, UV.y, UV.x + 1.0);
 		}
 	}
 	if (flame(UV.y) && UV.x < max(level + 0.5, tallest - 0.5)) {
-		VERTEX = (upper > 0.5 || drawn(level + 1.0) > level + 0.9) && turned_away(VERTEX.xz, INV_VIEW_MATRIX[2].xyz) ? vec3(0.0) : flicker(VERTEX, UV.x);
+		VERTEX = (upper > 0.5 || drawn(level + 1.0) > level + 0.9) && turned_away(VERTEX.xz, normalize(CAMERA_POSITION_WORLD - vec3(floor(VERTEX.x) + 0.5, UV.x + 0.5, floor(VERTEX.z) + 0.5))) ? vec3(0.0) : flicker(VERTEX, UV.x);
 	}
 	tall = VERTEX.y;
 	face = NORMAL;
+	looks = side_of(UV.y, NORMAL);
 	if (abs(UV.x - level) < 0.5 && (UV.y < 1.5 || (UV.y > 2.1 && UV.y < 2.5))) {  // a ladder stands whole
 		VERTEX.y = drawn(VERTEX.y);
 	}
@@ -378,6 +381,8 @@ void vertex() {
 // The dressed stone's contour and the raw rock's, on the top edge of a raised wall.
 const vec3 EDGE = vec3(0.85, 0.91, 1.0);
 const vec3 RAW_EDGE = vec3(0.30, 0.28, 0.27);
+const float CUT_LINE = 0.045;
+const vec3 CUT_RIM = vec3(0.42, 0.29, 0.18);
 
 // From a side, past its facets (`mesher::ROUGH_ROCK`), towards the block it is of.
 vec2 inward(vec3 way) {
@@ -420,15 +425,20 @@ float raised(vec3 at, vec3 way, float kind, vec3 toward) {
 	}
 	vec2 away = -toward.xz / toward.y;
 	float over = at.y - level;
+	// From behind the wall's facets: those that stand out into the room took its own floor for another's.
+	vec2 behind = at.xz + inward(way);
 	if (kind < 1.5) {
+		if (room(behind).r * 255.0 > 1.5) {  // a block left at its ceiling, cut away with it: its sides stood in the air
+			return 0.0;
+		}
 		for (int i = 0; i < 5; i++) {
-			if (room(at.xz - 0.05 * way.xz + away * (over - share * 0.25 * float(i))).b > 0.5) {
+			if (room(behind + away * (over - share * 0.25 * float(i))).b > 0.5) {
 				return 0.0;
 			}
 		}
 		// A ladder in the wall shows from foot to top, and who climbs it.
 		for (float h = 0.0; h < over; h += 0.3) {
-			vec4 shaft = room(at.xz - 0.05 * way.xz + away * (over - h));
+			vec4 shaft = room(behind + away * (over - h));
 			if (shaft.g > 0.5 && h < shaft.r * 255.0) {
 				return 0.0;
 			}
@@ -444,16 +454,16 @@ void fragment() {
 	// Half a pixel of leeway on a side (none on a flat top): along its cut edge or its top the height is that
 	// of a pixel's centre just past it, and dropping those let the background through as light dots.
 	float leeway = 0.5 * fwidth(tall);
-	float high = upper > 0.5 ? raised(world_pos, face, UV.y, INV_VIEW_MATRIX[2].xyz) : 0.0;
+	float high = upper > 0.5 ? raised(world_pos, looks, UV.y, normalize(CAMERA_POSITION_WORLD - world_pos)) : 0.0;
 	vec2 near = fwidth(world_pos.xz) + 0.002;
-	bool stairs = shown > 0.5 && (room(world_pos.xz + inward(face)).a > 0.75
+	bool stairs = shown > 0.5 && (room(world_pos.xz + inward(looks)).a > 0.75
 			|| abs(face.y) > 0.8 && max(max(room(world_pos.xz + vec2(near.x, 0.0)).a, room(world_pos.xz - vec2(near.x, 0.0)).a),
 					max(room(world_pos.xz + vec2(0.0, near.y)).a, room(world_pos.xz - vec2(0.0, near.y)).a)) > 0.75);
 	if (capped > 0.5 && !by_landing(world_pos.xz, near)) {
 		discard;
 	}
-	if (shown > 0.5 && upper < 0.5 && !IN_SHADOW_PASS && UV.y < 1.5 && abs(face.y) < 0.8
-			&& by_way(world_pos.xz + inward(face), abs(face.z) > abs(face.x) ? vec2(near.x, 0.0) : vec2(0.0, near.y), world_pos.y - level, INV_VIEW_MATRIX[2].xyz)) {
+	if (shown > 0.5 && upper < 0.5 && !IN_SHADOW_PASS && UV.y < 1.5 && abs(looks.y) < 0.8
+			&& by_way(world_pos.xz + inward(looks), abs(looks.z) > abs(looks.x) ? vec2(near.x, 0.0) : vec2(0.0, near.y), world_pos.y - level, normalize(CAMERA_POSITION_WORLD - world_pos))) {
 		discard;
 	}
 	if (upper > 0.5 ? tall > level + high + leeway : tall > cut_y + leeway && whole < 0.5 && !stairs) {
@@ -480,7 +490,8 @@ void fragment() {
 		NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
 	}
 	float keep = 1.0;
-	float depth = clamp(level + lag - world_pos.y, 0.0, 3.0);
+	// A room seen from one of its upper levels is as bright as from its floor (`tall::sunk`).
+	float depth = clamp(level + lag - world_pos.y - texelFetch(sunk, clamp(ivec2(floor(world_pos.xz - inward(looks))), ivec2(0), textureSize(sunk, 0) - 1), 0).r * 255.0, 0.0, 3.0);
 	// Upright, the side of a block shows from the column before it; else its own.
 	ivec2 column = ivec2(floor(world_pos.xz + (abs(face.y) < 0.9 && UV.y < 0.5 ? face.xz * 0.01 : vec2(0.0))));
 	bool open = false;
@@ -507,7 +518,7 @@ void fragment() {
 	if (upper > 0.5 && UV.y < 1.5 && tall > level + high - 0.08 && face.y < 0.8) {
 		albedo = smoothed(UV.y) ? EDGE : RAW_EDGE;
 	}
-	if (upper > 0.5 && UV.y < 1.5 && is_door(world_pos.xz - inward(face))) {
+	if (upper > 0.5 && UV.y < 1.5 && is_door(world_pos.xz - inward(looks))) {
 		albedo *= 0.35;  // the way out is dark
 	}
 	if (dim && lamp_count > 0) {
@@ -532,6 +543,12 @@ void fragment() {
 	EMISSION = mix(EMISSION, mist, gone);
 	if (flame(UV.y)) {
 		EMISSION = COLOR.rgb * FLAME_SHINE * mix(1.0, keep, 0.6);
+	}
+	if (upper > 0.5 && UV.y < 0.4 && abs(looks.y) < 0.5 && tall < level + 1.0 + max(CUT_LINE, 1.5 * width.y)) {
+		// How high the ground round the room is cut, on the walls that rise over it: it goes on from the contour of the others,
+		// in the dark too.
+		ALBEDO = vec3(0.0);
+		EMISSION = CUT_RIM;
 	}
 	ROUGHNESS = 0.95;
 	SPECULAR = 0.5 * keep * (1.0 - gone);
@@ -565,15 +582,15 @@ float cell_at(sampler3D cells, vec3 at) {
 
 void fragment() {
 	bool stands_in = UV.y > 1.5 || wound(UV.y);
-	if (cell_at(inside, world_pos + (stands_in ? vec3(0.0, 0.01, 0.0) : 0.5 * sideways(face))) < 0.5) {
+	if (cell_at(inside, world_pos + (stands_in ? vec3(0.0, 0.01, 0.0) : 0.5 * sideways(side_of(UV.y, face)))) < 0.5) {
 		discard;
 	}
 	float edge = 0.0;
 	if (!stands_in) {
-		vec3 way = sideways(face);
+		vec3 way = sideways(side_of(UV.y, face));
 		vec3 cell = floor(world_pos + 0.5 * way) + 0.5;
 		vec3 off = world_pos - cell;
-		vec3 back = INV_VIEW_MATRIX[2].xyz;
+		vec3 back = CAMERA_POSITION_WORLD - world_pos;
 		vec3 wide = max(vec3(EDGE_WIDTH.x), EDGE_WIDTH.y * fwidth(world_pos));
 		if (way.y > 0.5) {
 			vec3 to_x = vec3(sign(back.x), 0.0, 0.0);
@@ -646,6 +663,7 @@ uniform bool opens = false;
 // ladder; blue, open at the level and known; alpha, 1 for the rock its stairs are cut in, 0.9 a spiral's landing, half for their door. The level
 // over the highest of them.
 uniform sampler2D rooms : filter_nearest, hint_default_black;
+uniform sampler2D sunk : filter_nearest, hint_default_black;
 uniform float tallest = 0.0;
 
 // The shown level's narrow ways (`tall::narrow`): 1 in one, less in what may hide it.
@@ -818,6 +836,12 @@ float away(mat4 lens, float z) {
 	return lens[3][3] > 0.5 ? 1.0 : max(-z, 0.1);
 }
 
+// Where the cell of what grows at `at`, on the block `ground`, is seen from: the same for all its corners, or half of
+// a blade went and the rest was drawn out across the world.
+vec3 rooted(vec2 at, float ground) {
+	return vec3(floor(at.x) + 0.5, ground + 1.0, floor(at.y) + 0.5);
+}
+
 bool stands(vec3 at, float kind, float scale) {
 	return grown && 0.5 * scale >= (kind > 3.5 ? WILD_PIXELS : TUFT_PIXELS) && texelFetch(mown, ivec2(floor(at.xz)), 0).r < 0.5;
 }
@@ -960,6 +984,15 @@ float lawn(vec3 at, vec3 way, float pixel) {
 // Whether a face is of a spiral staircase (`mesher::WIND`).
 bool wound(float kind) {
 	return kind > 0.55 && kind < 0.65;
+}
+
+// The way the side a face is of looks: its own, but for a raw wall's facet (`mesher::rough_side`).
+vec3 side_of(float kind, vec3 normal) {
+	if (kind < 0.01 || kind > 0.09) {
+		return normal;
+	}
+	float to = kind < 0.03 || kind > 0.05 && kind < 0.07 ? 1.0 : -1.0;
+	return kind < 0.05 ? vec3(to, 0.0, 0.0) : vec3(0.0, 0.0, to);
 }
 
 bool smoothed(float kind) {
@@ -1130,7 +1163,7 @@ void fragment() {
 	}
 	float rim = 0.0;
 	if (!IN_SHADOW_PASS && world_pos.y > level + 0.1) {  // what opens for the camera still keeps the sun out
-		vec3 toward = INV_VIEW_MATRIX[2].xyz;
+		vec3 toward = normalize(CAMERA_POSITION_WORLD - world_pos);
 		float over = world_pos.y - level;
 		if (by_way(world_pos.xz, leeway, over, toward)) {
 			discard;
@@ -1225,6 +1258,8 @@ pub struct TerrierView {
     low_walls: bool,
     /// What the caps show: `None` the whole world, else the cut.
     shown_cut: Option<ShownCut>,
+    /// What of the level shown is a hill's top, as the caps were built.
+    hills: Hills,
     /// The ramp preview asked for (`set_ramp_preview`): the block a ramp order would carve and
     /// the direction the ramp would rise towards.
     preview: Option<(Pos, Dir)>,
@@ -1405,6 +1440,7 @@ impl INode3D for TerrierView {
             model_of: None,
             low_walls: false,
             shown_cut: None,
+            hills: Hills::default(),
             preview: None,
             shown_carves: (Vec::new(), 0),
             preview_chunks: Vec::new(),
@@ -1458,7 +1494,7 @@ impl TerrierView {
         let carves: Carves = self.preview.into_iter().collect();
         let wanted_cut = (self.level_mode).then(|| (bridge.view_level(), carves.clone()));
         let carves_changed = (&carves, version) != (&self.shown_carves.0, self.shown_carves.1);
-        let cut_tiles = self.stale_cut_tiles(bridge.tile_stamps(), &wanted_cut);
+        let mut cut_tiles = self.stale_cut_tiles(bridge.tile_stamps(), &wanted_cut);
         // The world as the chunks and caps show it: with the carves done. Copied only when
         // something is to be meshed.
         let needed = !chunks.is_empty() || carves_changed || !cut_tiles.is_empty();
@@ -1474,6 +1510,17 @@ impl TerrierView {
             world_after(bridge.sim().world(), &orders).0
         });
         let world = after.as_ref().unwrap_or(bridge.sim().world());
+        if let (false, Some((level, _))) = (cut_tiles.is_empty(), &wanted_cut) {
+            // Digging may leave a hill of the country, or the other way: seen in tiles nothing else changed in.
+            let hills = Hills::of(world, *level);
+            let stamps = bridge.tile_stamps();
+            let turned: BTreeSet<usize> = (hills.changed(&self.hills))
+                .flat_map(|(x, z)| stamps.near(x, z))
+                .chain(cut_tiles)
+                .collect();
+            cut_tiles = turned.into_iter().collect();
+            self.hills = hills;
+        }
         if carves_changed {
             chunks.extend(self.preview_chunks.drain(..));
             let cells: Vec<Pos> = carves.iter().flat_map(|&(p, _)| [p, p.up()]).collect();
@@ -1723,7 +1770,8 @@ impl TerrierView {
         let bridge = self.sim.bind();
         let world = bridge.sim().world();
         self.torches.iter().any(|&(p, side)| {
-            let front = side.step(p, 0);
+            let front = Pos::new(p.x, level, p.z);
+            let front = side.step(front, 0);
             let (dx, dz) = (front.x as f32 + 0.5 - at.x, front.z as f32 + 0.5 - at.z);
             dx * dx + dz * dz < reach * reach && in_sight(world, cell(at.x, at.z), front)
         })
@@ -1921,6 +1969,14 @@ impl TerrierView {
         Some(1.0 - (-1.6 * sum).exp())
     }
 
+    /// How many levels under the shown one the floor of the room `at` is in is, seen from one of its upper levels
+    /// (`tall::sunk`): the room is lit as from its floor. 0 elsewhere.
+    #[func]
+    fn sunk_under(&self, at: Vector3) -> i32 {
+        let at = Pos::new(at.x.floor() as i32, 0, at.z.floor() as i32);
+        self.tall.sunk_at(self.sim.bind().sim().world().size(), at)
+    }
+
     /// The depth fade's factor, the same way, for what stands at `at` (its real height, whatever it is
     /// drawn at): that of the ground there, as the cut shader has it. White in the whole world.
     #[func]
@@ -1928,10 +1984,13 @@ impl TerrierView {
         if !self.level_mode {
             return Color::WHITE;
         }
-        let depth = self.sim.bind().view_level() as f32 - at.y;
+        let mut depth = self.sim.bind().view_level() as f32 - at.y;
         let width = self.roof_map.as_ref().map_or(0, |map| map.get_width());
         let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
         let inside = x >= 0 && z >= 0 && x < width;
+        if inside {
+            depth -= self.sunk_under(at) as f32;
+        }
         let column =
             (inside.then(|| 2 * (z * width + x) as usize)).and_then(|i| self.roofs.get(i..i + 2));
         // A foot may be a little in the ground.
@@ -1989,7 +2048,7 @@ impl TerrierView {
     #[func]
     fn is_turf(&self, block: Vector3i) -> bool {
         let p = Pos::new(block.x, block.y, block.z);
-        mesher::is_turf(self.sim.bind().sim().world(), p)
+        self.shown().is_some_and(|cut| cut.level == p.y) && self.hills.top(p.x, p.z)
     }
 
     /// Height of the cut in level mode as it is drawn, in world units; the world's height otherwise.
@@ -2176,6 +2235,7 @@ impl TerrierView {
                     wall.then_some((hit.block.x, hit.block.z))
                 };
                 let wall = (tall.pointed_wall(world, cut, o, d))
+                    .filter(|p| p.y >= cut.level)
                     .filter(|p| world.is_full(Pos { y: cut.level, ..*p }))
                     .map(|p| (p.x, p.z));
                 if let Some(wall) = wall.or_else(side) {
@@ -2197,20 +2257,30 @@ impl TerrierView {
         picked
     }
 
-    /// Level mode: `(dx, levels, dz)` for the wall `block` of the shown level or over it, how many levels of that wall show and the way to the
+    /// Whether `block` stands on rock down to the shown level: a wall's block does, one left at a room's ceiling hangs over it.
+    #[func]
+    fn rests(&self, block: Vector3i) -> bool {
+        let bridge = self.sim.bind();
+        (bridge.view_level()..=block.y)
+            .all(|y| (bridge.sim().world()).is_full(Pos::new(block.x, y, block.z)))
+    }
+
+    /// Level mode: `(dx, levels, dz)` for the wall `block`, on any level of the room before it, how many levels of that wall show and the way to the
     /// tall room before it (`tall::Tall`), in the direction `toward` the camera; `levels` 0 when it is cut as any.
     #[func]
     fn wall_shown(&self, block: Vector3i, toward: Vector3) -> Vector3i {
         let bridge = self.sim.bind();
         let (world, level) = (bridge.sim().world(), bridge.view_level());
         let p = Pos::new(block.x, block.y, block.z);
-        if !self.level_mode || p.y < level || !world.is_full(p) {
+        if !self.level_mode || !world.is_full(p) {
             return Vector3i::ZERO;
         }
         let (high, (dx, dz)) = self
             .tall
             .wall_height(world, level, (p.x, p.z), toward.to_array());
-        Vector3i::new(dx, if p.y < level + high { high } else { 0 }, dz)
+        let under = self.tall.sunk_at(world.size(), p.offset(dx, 0, dz));
+        let shows = p.y >= level - under && p.y < level + high;
+        Vector3i::new(dx, if shows { high } else { 0 }, dz)
     }
 
     /// `pick_level` for a drag under way: the cell where the ray crosses `height`, the one its
@@ -2259,7 +2329,10 @@ impl TerrierView {
         let (o, d) = (origin.to_array(), direction.normalized().to_array());
         let block = tall.pointed_wall(bridge.sim().world(), cut, o, d)?;
         let cell = Vector2i::new(block.x, block.z);
-        Some(pick_dict(
+        // Under the shown level it is a wall still, not a floor: told as from its own level.
+        let shown = bridge.view_level();
+        bridge.set_view_level(shown.min(block.y));
+        let picked = pick_dict(
             &mut bridge,
             block,
             &[
@@ -2267,7 +2340,9 @@ impl TerrierView {
                 ("depth", 0.to_variant()),
                 ("wall", true.to_variant()),
             ],
-        ))
+        );
+        bridge.set_view_level(shown);
+        Some(picked)
     }
 
     /// Brings `roofs` up to date over the columns of `chunks`, changed since the last call (all of
@@ -2476,6 +2551,11 @@ impl TerrierView {
             }
             map => *map = ImageTexture::create_from_image(&image),
         }
+        let sunk = PackedByteArray::from(self.tall.sunk.clone());
+        let sunk = Image::create_from_data(size.x, size.z, false, Format::R8, &sunk);
+        let sunk = sunk.and_then(|image| ImageTexture::create_from_image(&image));
+        self.cut_material
+            .set_shader_parameter("sunk", &sunk.to_variant());
         let highest = self.tall.heights.iter().copied().max().unwrap_or(0).max(1);
         let tallest = (level as f32 + f32::from(highest)).to_variant();
         self.cut_material
@@ -2514,9 +2594,15 @@ impl TerrierView {
             return;
         }
         self.solid_of = Some((version, level));
-        self.torches = (0..size.z)
-            .flat_map(|z| (0..size.x).map(move |x| Pos::new(x, level, z)))
+        // Those of the level, and of the rooms whose floor is lower, down to it (`tall::sunk`).
+        let down = i32::from(self.tall.sunk.iter().copied().max().unwrap_or(0));
+        self.torches = (level - down..=level)
+            .flat_map(|y| (0..size.z).map(move |z| (y, z)))
+            .flat_map(|(y, z)| (0..size.x).map(move |x| Pos::new(x, y, z)))
             .filter_map(|p| Some((p, world.block(p).torch()?)))
+            .filter(|&(p, side)| {
+                p.y == level || level - p.y <= self.tall.sunk_at(size, side.step(p, 0))
+            })
             .collect();
         let bytes: Vec<u8> = (0..size.z)
             .flat_map(|z| (0..size.x).map(move |x| Pos::new(x, level, z)))
@@ -2683,12 +2769,12 @@ impl TerrierView {
         let open = |x, z| slice::open_above(world, known, level, x, z);
         for &i in tiles {
             let area = stamps.area(i);
-            let mut data = mesher::build_caps(world, level, area);
+            let mut data = mesher::build_caps(world, level, area, &self.hills);
             // Every item is a quad; caps have alpha 1 or `TURF_ALPHA`, the contour 0.
             let caps = (data.colors.iter().step_by(4))
                 .filter(|c| c[3] > 0.5)
                 .count() as i64;
-            data.append(mesher::build_fringes(world, level, area));
+            data.append(mesher::build_fringes(world, level, area, &self.hills));
             data.append(mesher::build_ramp_walls(world, level, area));
             data.append(mesher::build_ladder_exits(world, level, area));
             data.append(mesher::build_open_above(world, level, area, open));

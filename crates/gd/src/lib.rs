@@ -10,6 +10,7 @@ mod cut_style;
 mod daylight;
 mod dig_check;
 mod grass;
+mod hills;
 mod hit;
 mod lively;
 mod meadow_style;

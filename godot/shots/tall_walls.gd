@@ -1,7 +1,7 @@
 extends "res://shots/room_stairs.gd"
 ## Shots 112 (`--tall-walls-only`, in no other run): the fort of fort.gd dug on the seed-42 world and a room 2 high beside it; the Dig tool on the upper block
 ## of its wall (112a) and on the lower one (112b), a drag over both levels (112c) and what it orders (112d), a block of it cancelled; dug (112e). Then the
-## fort's corridor, one block wide, from the four turns of the camera (112f) and, by the keys that turn it, from the four sides (112g). Fails unless each block pointed at is the one taken, and every order is dug.
+## fort's corridor, one block wide, from the four turns of the camera (112f) and, by the keys that turn it, from the four sides (112g). Fails unless each block pointed at is the one taken, every order is dug, and a way pulled off the wall stays on the level it began on.
 
 const FOUND_STEP := Vector2(12.0, 6.0)
 
@@ -61,6 +61,8 @@ func _dig_it() -> bool:
 		return kit.fail("tall wall shots: the wall is not dug")
 	kit.settle_effects()
 	await kit.shot("112e_dug")
+	if not await _out_of_it(foot + Vector3i(2, 0, 0)):
+		return false
 	Engine.time_scale = 1.0  # the camera turns in game time
 	main.rig.position = Vector3(23.0, LEVEL, 27.5)
 	main.sim.set_view_level(LEVEL)
@@ -75,6 +77,46 @@ func _dig_it() -> bool:
 		if seen.count(seen[turn]) > 1:
 			return kit.fail("tall wall shots: the camera did not turn round the corridor (%s)" % [seen])
 	return await _round()
+
+
+## A way out of the room from the upper block over `foot`, pulled off the wall: it is all on that block's level, which the view goes to;
+## from there the block under it is ordered too, and the view comes back down (112h, 112i).
+func _out_of_it(foot: Vector3i) -> bool:
+	main.set_tool(main.tool_index("dig"))
+	var upper := foot + Vector3i.UP
+	var from := _on_wall(upper)
+	var to: Vector2 = main.camera.unproject_position(Vector3(upper) + Vector3(0.5, 1.0, -2.5))
+	if from == Vector2.ZERO:
+		return kit.fail("tall wall shots: the block %s cannot be pointed at" % upper)
+	kit.hover(from)
+	await kit.frames(3)
+	_button(from, true)
+	await kit.frames(3)
+	kit.hover(to)
+	await kit.frames(4)
+	await kit.shot("112h_out")
+	_button(to, false)
+	await kit.frames(4)
+	var ordered: Array = main.sim.designated_blocks()
+	var off := ordered.filter(func(b: Vector3i): return b.y != upper.y or b.x != upper.x)
+	if ordered.size() != 4 or not off.is_empty() or main.sim.view_level() != upper.y:
+		return kit.fail("tall wall shots: a way pulled off the wall at %s ordered %s, level %d shown" % [upper, ordered, main.sim.view_level()])
+	main._move_rim(5.0)  # game time stands still: the cut would not glide there
+	await kit.frames(4)
+	await kit.shot("112i_on_its_level")
+	var low := _on_wall(foot)
+	if low == Vector2.ZERO:
+		return kit.fail("tall wall shots: from the level over, the foot of the wall cannot be pointed at")
+	kit.click(low)
+	await kit.frames(4)
+	if foot not in main.sim.designated_blocks() or main.sim.view_level() != foot.y:
+		return kit.fail("tall wall shots: from the level over, the foot of the wall is not ordered (level %d shown)" % main.sim.view_level())
+	await kit.frames(4)
+	for marker in main.get_node("Markers").get_children():
+		var at: Vector3i = marker.get_meta("block", Vector3i.ZERO)
+		if marker.visible and at.y == upper.y and at.z < upper.z:
+			return kit.fail("tall wall shots: the order at %s shows on the level under it" % at)
+	return true
 
 
 ## The keys: round one way and back by eighths, at the same angle over the ground; from above by quarters.

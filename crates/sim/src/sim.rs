@@ -274,6 +274,11 @@ pub struct Dwarf {
 }
 
 impl Dwarf {
+    /// The block of the task he has taken, which his pickaxe works on or will: from when he sets out for it.
+    pub fn target_block(&self, world: &World) -> Option<Pos> {
+        (self.job.as_ref().and_then(Job::dig)).map(|job| job.worked_block(world))
+    }
+
     pub fn activity(&self) -> Activity {
         match &self.job {
             None if self.step.is_some() => Activity::Walking,

@@ -801,7 +801,7 @@ impl TerrierSim {
     /// `ladder`, for a ladder level to carve, the wall its ladder will stand against (a unit
     /// vector), else zero; `lay`: a stone is to be laid there, for a flight of stairs when `carve` is true too. For a quarter of a spiral
     /// staircase, `wind` is 1 or, for the upper half of a level, 2 (else 0), and `rise` the way one leaves it.
-    /// `wall`: a wall to smooth or to dig.
+    /// `wall`: a wall to smooth (`smooth` too) or to dig.
     #[func]
     fn order_marks(&self) -> Array<VarDictionary> {
         let world = self.sim.world();
@@ -814,6 +814,10 @@ impl TerrierSim {
             .collect();
         let walls: BTreeSet<Pos> = (self.sim.tasks().iter())
             .filter(|t| matches!(t.kind, OrderKind::Smooth | OrderKind::Dig))
+            .map(|t| t.target)
+            .collect();
+        let smoothed: BTreeSet<Pos> = (self.sim.tasks().iter())
+            .filter(|t| t.kind == OrderKind::Smooth)
             .map(|t| t.target)
             .collect();
         let winds: BTreeMap<Pos, terrier_sim::Wind> = (self.sim.tasks().iter())
@@ -836,6 +840,7 @@ impl TerrierSim {
                         "wall",
                         (walls.contains(&p) && world.is_full(p)).to_variant(),
                     ),
+                    ("smooth", smoothed.contains(&p).to_variant()),
                     (
                         "wind",
                         wind.map_or(0i32, |w| 1 + i32::from(w.high)).to_variant(),
@@ -1608,6 +1613,16 @@ impl TerrierSim {
     #[func]
     fn dwarf_carrying(&self, index: i64) -> GString {
         (self.dwarf(index).and_then(Dwarf::carrying)).map_or(GString::new(), |k| k.name().into())
+    }
+
+    /// The block he works on or has taken to (`Dwarf::target_block`), as `[block]`; empty for none.
+    #[func]
+    fn dwarf_target(&self, index: i64) -> Array<Vector3i> {
+        (self.dwarf(index))
+            .and_then(|d| d.target_block(self.sim.world()))
+            .map(to_v3i)
+            .into_iter()
+            .collect()
     }
 
     #[func]

@@ -1,7 +1,7 @@
 extends Control
 ## A tag over each room ordered and not finished (TerrierSim.rooms_ordered), in both views and whatever the level shown: how it gets on, with a
 ## dot, green when it does, amber while it waits, red when it needs the player, and how much of it is done. In 3D its box is drawn
-## too, thin, through the ground over it. A click on a tag opens its room in the room tool.
+## too, thin; off the level shown, only its place on the ground, fainter, and its tag says how far its floor is. A click on a tag opens its room in the room tool.
 
 signal opened(room: Dictionary)
 
@@ -23,6 +23,7 @@ var editing := -1
 var on_screen: Callable
 var _sim: TerrierSim
 var _left := 0.0
+var _level := -1
 var _tags := {}
 var _panel: StyleBoxFlat
 
@@ -40,14 +41,24 @@ func _init(sim: TerrierSim, panel_color: Color) -> void:
 ## Asks how the rooms get on, at once.
 func refresh() -> void:
 	_left = EVERY
+	_level = _sim.view_level()
 	rooms = _sim.rooms_ordered()
+	for room: Dictionary in rooms:
+		room.away = room.low.y - _level if room.high.y < _level or room.low.y > _level else 0
+
+
+## Where the place of a room off the level shown is marked: on that level's floor, or the ground if it is lower.
+func mark_height(room: Dictionary) -> int:
+	var middle := (Vector3(room.low) + Vector3(room.high) + Vector3.ONE) / 2.0
+	var ground := _sim.surface_level(middle.x, middle.z)
+	return mini(_level, ground) if room.away < 0 and ground >= 0 else _level
 
 
 ## Each frame: `real` seconds since the last, `free` while the mouse draws nothing (a drag goes on under them). `avoid`: the panels
 ## no tag goes over. True when the rooms were asked for again.
 func follow(real: float, free: bool, avoid: Array) -> bool:
 	_left -= real
-	var asked := _left <= 0.0
+	var asked := _left <= 0.0 or _level != _sim.view_level()
 	if asked:
 		refresh()
 	var seen := {}
@@ -58,7 +69,7 @@ func follow(real: float, free: bool, avoid: Array) -> bool:
 		var tag := _tag(room)
 		seen[room.id] = true
 		var middle := (Vector3(room.low) + Vector3(room.high) + Vector3.ONE) / 2.0
-		var at: Vector2 = on_screen.call(Vector3(middle.x, room.high.y + 1.0, middle.z))
+		var at: Vector2 = on_screen.call(Vector3(middle.x, room.high.y + 1.0 if room.away == 0 else float(mark_height(room)), middle.z))
 		var place := Rect2(at - Vector2(tag.size.x / 2.0, tag.size.y + OVER), tag.size)
 		tag.visible = at.is_finite() and Rect2(Vector2.ZERO, size).encloses(place) \
 			and not avoid.any(func(r: Rect2) -> bool: return r.intersects(place))
@@ -82,7 +93,9 @@ func tag_of(id: int) -> Control:
 
 
 static func line_of(room: Dictionary) -> String:
-	return room.text if room.tone != "bad" else room.text + ". Click to see to it"
+	var text: String = room.text if room.tone != "bad" else room.text + ". Click to see to it"
+	var away: int = room.get("away", 0)
+	return text if away == 0 else "%s · %d level%s %s" % [text, absi(away), "" if absi(away) == 1 else "s", "below" if away < 0 else "above"]
 
 
 static func done_of(room: Dictionary) -> String:

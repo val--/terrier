@@ -10,6 +10,7 @@ use crate::cut_style::{
     CAP_EARTH, CAP_TURF, CHIPS, RIM, TURF_ALPHA, TURF_EDGE, cap_color, raw_rim,
 };
 use crate::grass::share;
+use crate::hills::Hills;
 use crate::palette::{
     LADDER_RAIL_WOOD, RUNG_WOOD, TORCH_CLOTH, TORCH_EDGE, TORCH_FLAME, TORCH_IRON, TREE_BARK,
     block_color, is_grass, jitter, wall_color,
@@ -28,7 +29,7 @@ pub struct MeshData {
     /// faces of blocks above the shown level without a rebuild.
     pub levels: Vec<f32>,
     /// 1 for the faces of a ramp, `FLIGHT` for a flight of stairs', `LADDER_WHOLE` for a ladder's, `SMOOTH` for a smooth wall's sides,
-    /// `TORCH` and `FLAME` for what hangs on them, 0 for the rest: the level cutaway leaves
+    /// `TORCH` and `FLAME` for what hangs on them, `rough_side` for a raw wall's, 0 for the rest: the level cutaway leaves
     /// both whole on the shown level (their low end on the level's floor, they lead up out of it), so
     /// the way up shows; a ladder's height is not drawn low with the level's either.
     pub ramps: Vec<f32>,
@@ -383,6 +384,18 @@ pub fn stands_out(world: &World, p: Pos, n: [i32; 3]) -> f32 {
         .fold(0.0, f32::max)
 }
 
+/// `MeshData::ramps` of a raw wall's facets: which way the wall looks, read back by `view3d::SHARED`'s `side_of`. A facet
+/// may look along its wall more than out of it, and was taken for another wall's: holes opened there.
+pub fn rough_side(n: [i32; 3]) -> f32 {
+    let way = match n {
+        [1, _, _] => 1,
+        [-1, _, _] => 2,
+        [_, _, 1] => 3,
+        _ => 4,
+    };
+    0.02 * way as f32
+}
+
 /// The side of `p` towards `n`, a raw wall (`is_rough`): facets, each its own shade, that stand out more
 /// towards the foot. Its top stays in its plane, where the cut's caps end, and so do its ends where the
 /// wall does not go on raw in the same plane.
@@ -426,6 +439,7 @@ fn add_rough(mesh: &mut MeshData, world: &World, p: Pos, n: [i32; 3], u: [i32; 3
         (at, low + (high - low) * t)
     };
     let color = wall_color(kind);
+    let first = mesh.ramps.len();
     for j in 0..N {
         for i in 0..N {
             let corners =
@@ -447,6 +461,7 @@ fn add_rough(mesh: &mut MeshData, world: &World, p: Pos, n: [i32; 3], u: [i32; 3
             }
         }
     }
+    mesh.ramps[first..].fill(rough_side(n));
 }
 
 /// A raw floor's facets sink under its plane by up to this (blocks): never over it, or they would hide the
@@ -1692,7 +1707,7 @@ const TURF_EDGE_LIFT: f32 = 0.002;
 /// A ramp of the level itself is not cut (its low end is on the level's floor: it is the way up
 /// out of it; the cut shader leaves its faces whole, `MeshData::ramps`): no cap (see
 /// `build_ramp_walls`). Nor is a ladder block: an open shaft, whose sides get the contour as air does.
-pub fn build_caps(world: &World, level: i32, area: Area) -> MeshData {
+pub fn build_caps(world: &World, level: i32, area: Area, hills: &Hills) -> MeshData {
     let mut mesh = MeshData::default();
     let size = world.size();
     if level < 0 || level >= size.y {
@@ -1715,8 +1730,12 @@ pub fn build_caps(world: &World, level: i32, area: Area) -> MeshData {
             .any(|&(dx, dz)| layer.get(x + dx, z + dz).is_some_and(|n| !n.is_full()));
         let cut = CUT_HEIGHT;
         let y = level as f32 + cut;
-        let turf = is_turf(world, p);
-        let [red, green, blue] = cap_of(world, p);
+        let turf = hills.top(x, z);
+        let [red, green, blue] = if turf {
+            CAP_TURF
+        } else {
+            cap_color(block.kind())
+        };
         let alpha = if turf { TURF_ALPHA } else { 1.0 };
         push_flat(&mut mesh, a, b, y, [red, green, blue, alpha], level);
         if turf && open_beside {
@@ -2025,13 +2044,13 @@ const EARTH_FRINGE: Fringe = Fringe {
 /// The ragged borders of the caps of `level` (`build_caps`): the turf of the hills' tops over the edge of the mass
 /// beside them, in blades as over the bare ground (`add_overgrown_edges`), and earth over the edge of rock. Square
 /// by square, every outline was a flight of steps.
-pub fn build_fringes(world: &World, level: i32, area: Area) -> MeshData {
+pub fn build_fringes(world: &World, level: i32, area: Area, hills: &Hills) -> MeshData {
     let mut mesh = MeshData::default();
     if level < 0 || level >= world.size().y {
         return mesh;
     }
-    let turf = |p: Pos| is_turf(world, p);
-    let mass = |p: Pos| world.in_bounds(p) && world.is_full(p) && !is_turf(world, p);
+    let turf = |p: Pos| hills.top(p.x, p.z);
+    let mass = |p: Pos| world.in_bounds(p) && world.is_full(p) && !turf(p);
     let rock = |p: Pos| mass(p) && world.get(p) == BlockKind::Rock;
     let earth = |p: Pos| mass(p) && world.get(p) != BlockKind::Rock;
     for (x, z) in area.columns() {
@@ -2944,8 +2963,14 @@ mod tests {
             &ladder_world(3..=3, Dir::PlusX, &ring),
             3,
             Area::whole(Pos::new(16, 16, 16)),
+            &Hills::of(&ladder_world(3..=3, Dir::PlusX, &ring), 3),
         );
-        let air = build_caps(&world_with(&ring), 3, Area::whole(Pos::new(16, 16, 16)));
+        let air = build_caps(
+            &world_with(&ring),
+            3,
+            Area::whole(Pos::new(16, 16, 16)),
+            &Hills::of(&world_with(&ring), 3),
+        );
         assert!(rims(&air) > 0);
         assert_eq!(rims(&ladder), rims(&air));
     }
@@ -3016,14 +3041,15 @@ mod tests {
         w.set(p, BlockKind::Grass);
         let split = 3.0 + (1.0 - TURF);
         assert_eq!(colors(&w), [([3.0, split], false), ([split, 4.0], true)]);
-        let caps = build_caps(&w, 3, Area::whole(w.size()));
+        w.set(Pos::new(2, 2, 3), BlockKind::Grass); // the meadow it stands on
+        let caps = build_caps(&w, 3, Area::whole(w.size()), &Hills::of(&w, 3));
         assert_eq!(
             caps.colors[0][..3],
             CAP_TURF,
             "nothing over it: a hill's top"
         );
         w.set(p.up(), BlockKind::Dirt);
-        let caps = build_caps(&w, 3, Area::whole(w.size()));
+        let caps = build_caps(&w, 3, Area::whole(w.size()), &Hills::of(&w, 3));
         assert_eq!(caps.colors[0][..3], cap_color(BlockKind::Dirt));
         assert_eq!(colors(&w), [([3.0, 4.0], false)]);
         w.set(p.up(), BlockKind::Air);
@@ -3566,7 +3592,12 @@ mod tests {
 
     /// The caps at `level` (not their contour) as (corner min, corner max, colour), sorted.
     fn caps(w: &World, level: i32) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
-        caps_of(&build_caps(w, level, Area::whole(w.size())))
+        caps_of(&build_caps(
+            w,
+            level,
+            Area::whole(w.size()),
+            &Hills::of(w, level),
+        ))
     }
 
     fn caps_of(m: &MeshData) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
@@ -3630,7 +3661,7 @@ mod tests {
         // Nothing to cut above the world or on an empty level.
         assert!(caps(&w, 3).is_empty() && caps(&w, 16).is_empty() && caps(&w, -1).is_empty());
         // Caps wind clockwise seen from above, like every face of the chunk meshes.
-        let m = build_caps(&w, 1, Area::whole(w.size()));
+        let m = build_caps(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
         for tri in m.indices.chunks(3) {
             let [a, b, c] = [0, 1, 2].map(|i| m.positions[tri[i] as usize]);
             let cross_y = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
@@ -3666,9 +3697,14 @@ mod tests {
         let mut caps = 0;
         for _ in 0..rounds {
             for level in 0..world.size().y {
-                caps += build_caps(world, level, Area::whole(world.size()))
-                    .indices
-                    .len()
+                caps += build_caps(
+                    world,
+                    level,
+                    Area::whole(world.size()),
+                    &Hills::of(world, level),
+                )
+                .indices
+                .len()
                     / 6;
             }
         }
@@ -3713,7 +3749,12 @@ mod tests {
             let rounds = 10;
             let start = std::time::Instant::now();
             for _ in 0..rounds {
-                std::hint::black_box(build_caps(world, level, Area::whole(world.size())));
+                std::hint::black_box(build_caps(
+                    world,
+                    level,
+                    Area::whole(world.size()),
+                    &Hills::of(world, level),
+                ));
                 std::hint::black_box(deep_openings(world, level));
                 let open = |x, z| crate::slice::open_above(world, sim.known(), level, x, z);
                 std::hint::black_box(build_open_above(
@@ -3790,7 +3831,7 @@ mod tests {
         w.set(Pos::new(1, 1, 1), BlockKind::Air);
         w.set_ramp(Pos::new(4, 1, 6), BlockKind::Rock, Dir::PlusX);
         let rim = raw_rim(BlockKind::Rock);
-        let m = build_caps(&w, 1, Area::whole(w.size()));
+        let m = build_caps(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
         assert_eq!(m.positions.len(), m.levels.len());
         let quads: Vec<([f32; 3], [f32; 3], [f32; 4])> = (0..m.positions.len() / 4)
             .map(|q| {
@@ -3835,7 +3876,7 @@ mod tests {
         // A ramp rising towards a cut block: no contour between them.
         let mut w = world_with(&[Pos::new(3, 1, 3), Pos::new(4, 0, 3)]);
         w.set_ramp(Pos::new(4, 1, 3), BlockKind::Rock, Dir::MinusX);
-        let m = build_caps(&w, 1, Area::whole(w.size()));
+        let m = build_caps(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
         let rim_at = |x: f32, z: f32| {
             (0..m.positions.len() / 4).any(|q| {
                 let quad = &m.positions[4 * q..4 * q + 4];
@@ -3856,7 +3897,7 @@ mod tests {
         let mut w = world_with(&[Pos::new(3, 0, 3), Pos::new(3, 0, 4), Pos::new(3, 1, 5)]);
         w.set_ramp(Pos::new(3, 1, 3), BlockKind::Rock, Dir::PlusX);
         w.set_ramp(Pos::new(3, 1, 4), BlockKind::Rock, Dir::PlusX);
-        let m = build_caps(&w, 1, Area::whole(w.size()));
+        let m = build_caps(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
         let rims: Vec<([f32; 2], [f32; 2])> = (0..m.positions.len() / 4)
             .filter(|&q| m.colors[4 * q][3] == 0.0)
             .map(|q| {
@@ -3898,10 +3939,11 @@ mod tests {
                 w.set(Pos::new(x, 2, z), BlockKind::Rock);
             }
         }
-        let fringe = |w: &World| build_fringes(w, 1, Area::whole(w.size()));
+        let fringe = |w: &World| build_fringes(w, 1, Area::whole(w.size()), &Hills::of(w, 1));
         assert!(fringe(&w).positions.is_empty(), "no turf");
         w.set(Pos::new(3, 1, 5), BlockKind::Grass);
         w.set(Pos::new(3, 2, 5), BlockKind::Air);
+        w.set(Pos::new(2, 0, 5), BlockKind::Grass); // the meadow it stands on
         let m = fringe(&w);
         // On the three rock caps round it, not on the open side.
         assert_eq!(m.positions.len() as i32, 3 * 2 * 5 * EDGE_BLADES);
@@ -3938,7 +3980,7 @@ mod tests {
         for p in [Pos::new(1, 1, 2), Pos::new(2, 1, 1)] {
             w.set_block(p, Block::smooth(BlockKind::Rock, None));
         }
-        let m = build_caps(&w, 1, Area::whole(w.size()));
+        let m = build_caps(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
         // The contour's quads within the cell (x, z).
         let of = |x: f32, z: f32| -> Vec<(&[[f32; 3]], [f32; 4])> {
             (m.positions.chunks(4).zip(m.colors.chunks(4)))
@@ -3983,7 +4025,7 @@ mod tests {
             }
         }
         let drawn = |w: &World, color: [f32; 3]| -> Vec<[f32; 3]> {
-            let m = build_caps(w, 1, Area::whole(w.size()));
+            let m = build_caps(w, 1, Area::whole(w.size()), &Hills::of(w, 1));
             (m.positions.iter().zip(&m.colors))
                 .filter(|(_, c)| c[..3] == color)
                 .map(|(p, _)| *p)
@@ -4010,7 +4052,7 @@ mod tests {
     #[test]
     fn a_hillside_has_no_contour_and_even_flanks() {
         let rims = |w: &World| -> Vec<[f32; 3]> {
-            let m = build_caps(w, 1, Area::whole(w.size()));
+            let m = build_caps(w, 1, Area::whole(w.size()), &Hills::of(w, 1));
             (m.positions.iter().zip(&m.colors))
                 .filter(|(_, c)| c[3] == 0.0)
                 .map(|(p, _)| *p)

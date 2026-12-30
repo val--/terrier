@@ -103,8 +103,10 @@ func _show_tall(ladder: Vector3i) -> bool:
 	main.sim.set_view_level(LEVEL + 1)
 	main._on_level_changed()
 	await _film(ROOM_VIEW, "99j_next_level")
-	if main.world.is_in_tall_room(inside):
-		return kit.fail("rooms shots: the room shows whole from its middle")
+	if not main.world.is_in_tall_room(inside):
+		return kit.fail("rooms shots: the room does not show whole from its middle")
+	if main.world.fade_at(Vector3(inside.x, LEVEL, inside.z)) != Color.WHITE:
+		return kit.fail("rooms shots: the room's floor is darker from its middle")
 	main.sim.set_view_level(LEVEL)
 	main._on_level_changed()
 	# The pointer on the rock a raised wall stands before.

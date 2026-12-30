@@ -364,6 +364,7 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   none found: it is ordered all the same, and waits. One that loses its way in while it is dug gets another.
   It is dragged to another wall as the room's ladder is, in 3D, on the map or in the section, and goes to the nearest place that leads out (`RoomWish::entry`).
   Along a wall it stays what it is, stairs or a ladder, at the nearest place that takes it; it becomes another only in a wall that takes none of its kind.
+- A room ordered on another level than the shown one has only its place marked on the ground, faintly, and its tag says how far its floor is.
 - Each room ordered has a tag over it, in both views and from any level (`room_tags.gd`, `Sim::rooms_ordered`): green, being dug and by how many;
   amber, waiting (a free dwarf, a stone, its way in); red, nobody can get there or nothing left can be done. With what is done of it, and in 3D its box.
 - A click on the tag, or on the room with the room tool, lays it out as ordered: change it, give it a way in or cancel it with the buttons
@@ -381,7 +382,9 @@ A tall room shows whole from its floor's level (`crates/gd/src/tall.rs`): a roof
 ceiling, those on its side stay cut, whichever way it turns. They hide nothing (`view3d.rs` `raised`): one opens on
 another room's floor or the open ground behind it, on a ladder from foot to top, and round the rock the pointer is on. Its stairs show whole, with the rock
 they stand on and their door. The dwarves up in
-the room show too (`TerrierView.is_in_tall_room`). On its other levels a room is cut as any other.
+the room show too (`TerrierView.is_in_tall_room`). From its upper levels it shows the same, down to its floor, as bright and lit by the same
+lamps and torches (`tall::sunk`): only the ground round it is cut higher, and a pale line on its walls goes on from that ground's contour, to tell
+the height shown. Cut and darkened level by level, it was another room at each step. A block left to dig at its ceiling hides nothing under it.
 
 ### Tools in 3D
 
@@ -607,6 +610,8 @@ follows the dwarf; changing it by hand turns follow off.
 
 - The wall of a room several levels high shows whole behind it, and Dig takes any block of it, whatever the level shown: the one pointed at lights up on
   the wall's side, a click orders it, a drag a rectangle of it over as many levels as it covers; dragged off the wall, it goes on flat, on the level it began on.
+  The view then goes to the level of what was ordered (`_go_to`), up or down, so that the way on from it is on that level too. What a wall hides of a
+  drag shows through it, fainter. An order in rock over the shown level does not show: it would look given on that level.
   Cancel takes its orders the same way (`tall.rs` `pointed_wall`, `main.gd` `_lay_on_wall`). A block out of a dwarf's reach waits, as any.
 - A tunnel one block wide is never hidden: the rock before it, from where the camera is, opens on its floor (`tall.rs` `narrow`, `view3d.rs` `before_way`).
   That rock is pointed at and dug as before. Shots of both: `--tall-walls-only` (`shots/tall_walls.gd`, `112*.png`), in no other run.
@@ -742,7 +747,8 @@ The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor 
   nothing over it, `mesher::is_turf`) a little deeper than the floors (`CAP_TURF`), its tile lines as faint as the floors', bordered by a
   dark green line (`TURF_EDGE`), with the contour only along what is dug in it. All one green, before, floors,
   slopes, tops and trees ran together; dark tops on pale floors, after, were too hard on the eye. Brown means ground goes on above: with every cap brown, a
-  low hill read as a field of soil or a pit. Under the land's middle height a turf cap is darker (`HOLLOW`): a hollow
+  low hill read as a field of soil or a pit. But only a hill has a green top (`hills.rs`): a patch no wider than the meadow it stands on. One level under
+  the meadow, the whole country is such a patch: it is cut in brown, or a stairwell seemed to go down through a lawn. Under the land's middle height a turf cap is darker (`HOLLOW`): a hollow
   of the country, seen from a room, was the brightest thing on screen. Trees are a little greyer too (`tree.gdshaderinc`)
   and the sun's shadows lighter (`main.gd` `CUT_SHADOW`; over the whole world a little, `WHOLE_SHADOW`).
 - the grass drifts between two close greens, a warmer and a cooler, in broad patches (`cut_style::TINTS`,
@@ -1055,6 +1061,9 @@ beside it (R turns it)"; at the foot of a ramp only ordered yet, to wait until i
 while the cursor stays on the block, even as dwarves walk (`TerrierSim::tool_order`). R turns it
 to the next accepted direction, clockwise, and says the way they go up
 now ("No other way" when there is none). The click places exactly what is shown.
+
+The block each dwarf works on, or has taken and goes to, has a box in his colour over all that hides it (`work_marks.gd`): beating for the first,
+still for the second. When it is over the shown level, a thread goes down from it to its cell on the floor.
 
 In the 3D view the stairs tool's hover shows the future ramp as it will be: the terrain around the block is meshed from a
 copy of the world with the order done (`TerrierView.set_ramp_preview`: the block turned into the
