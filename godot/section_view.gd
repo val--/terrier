@@ -57,6 +57,8 @@ const PAD := 4.0
 ## Heights at the narrowest, all larger in a wide panel: the title, what is said of the room under it (two lines at most), what the mouse can do
 ## there, and a row of buttons, four of them under the ground.
 const TITLE := 20.0
+## Its width, a share of the window's.
+const WIDTH := 0.28
 const SAID := 38.0
 const TIP := 18.0
 const ROW := 29.0
@@ -947,7 +949,10 @@ func _draw_face() -> void:
 			_face.draw_string(font, Vector2(0.0, y + _cell / 2.0 + 4.0), _sim.level_name(_from.y + up),
 				HORIZONTAL_ALIGNMENT_RIGHT, NUMBERS - 6.0, 11, NUMBER)
 	var sides := {Vector3i(0, 0, -1): "north", Vector3i(1, 0, 0): "east", Vector3i(0, 0, 1): "south", Vector3i(-1, 0, 0): "west"}
-	_face.draw_string(font, Vector2(6.0, _title - 6.0), "Seen from the side, looking %s" % sides[_ahead],
+	var seen: String = "Seen from the side, looking %s" % sides[_ahead]
+	if font.get_string_size(seen, HORIZONTAL_ALIGNMENT_LEFT, -1, _font).x > _buttons().turn.position.x - 12.0:  # a small window
+		seen = "Looking %s" % sides[_ahead]
+	_face.draw_string(font, Vector2(6.0, _title - 6.0), seen,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, _font, PALE)
 	_note(Vector2(NUMBERS + 6.0, _head + _font + 4.0), sides[-_right].left(1).to_upper(), PALE)
 	_note(Vector2(_face.size.x - _font - 6.0, _head + _font + 4.0), sides[_right].left(1).to_upper(), PALE)

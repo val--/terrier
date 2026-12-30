@@ -1,7 +1,7 @@
 extends PanelContainer
 ## Who is in the colony and how he is, left under the level: a row per dwarf, his colour (the maps'), his name, what he does, or what he
-## lacks when something is wrong. A click on a row goes to him (`picked`). As many rows as `room` pixels hold, the last then says how many
-## more there are.
+## lacks when something is wrong. A click on a row goes to him (`picked`). As many rows as `room` pixels hold: when there are more dwarves,
+## the one followed and those who are worst come first, and the last line says how many more there are.
 
 signal picked(index: int)
 
@@ -20,6 +20,8 @@ var _rows: Array[Button] = []
 var _box: VBoxContainer
 var _more: Label
 var _wait := 0.0
+## The dwarves in the order of their rows, when not all fit.
+var _who := []
 
 
 func _init(of: TerrierSim) -> void:
@@ -58,10 +60,19 @@ func follow(real: float, room: float, followed: int) -> void:
 		return
 	_wait = EVERY
 	_box.set_meta("shown", [count, all, followed])
+	var who := range(all)
+	if count < all and not get_global_rect().has_point(get_global_mouse_position()):  # a row does not leave the pointer
+		var worst := {}
+		for i: int in who:
+			worst[i] = 3 if i == followed else [HudStyle.MUTED, WAIT, BAD].find(told(sim.dwarf_needs(i).text)[1])
+		who.sort_custom(func(a: int, b: int) -> bool: return worst[a] > worst[b] or worst[a] == worst[b] and a < b)
+		_who = who
+	elif count < all and _who.size() == all:
+		who = _who
 	for i in _rows.size():
 		_rows[i].visible = i < count
 		if i < count:
-			_fill(_rows[i], i, i == followed)
+			_fill(_rows[i], who[i], who[i] == followed)
 	_more.visible = count < all
 	_more.text = "   and %d more" % (all - count)
 	reset_size()
@@ -76,7 +87,7 @@ func _build_row(i: int) -> Button:
 	var button := Button.new()
 	button.focus_mode = Control.FOCUS_NONE
 	button.custom_minimum_size = Vector2(WIDTH, ROW)
-	button.pressed.connect(func(): picked.emit(i))
+	button.pressed.connect(func(): picked.emit(button.get_meta("who")))
 	for state in ["normal", "hover", "pressed", "hover_pressed"]:
 		var back := StyleBoxFlat.new()
 		back.bg_color = Color(HudStyle.PALE, 0.14 if state != "normal" else 0.0)
@@ -84,7 +95,7 @@ func _build_row(i: int) -> Button:
 		button.add_theme_stylebox_override(state, back)
 	var dot := Panel.new()
 	var round := StyleBoxFlat.new()
-	round.bg_color = TerrierSlice.dwarf_color(i)
+	button.set_meta("dot", round)
 	round.set_corner_radius_all(5)
 	dot.add_theme_stylebox_override("panel", round)
 	dot.position = Vector2(8.0, 7.0)
@@ -114,6 +125,12 @@ func _label(button: Button, x: float, wide: float) -> Label:
 func _fill(button: Button, i: int, followed: bool) -> void:
 	var needs: Dictionary = sim.dwarf_needs(i)
 	var says := told(needs.text)
+	var shows := [i, needs.name, says, followed]
+	if button.get_meta("shows", []) == shows:
+		return
+	button.set_meta("shows", shows)
+	button.set_meta("who", i)
+	button.get_meta("dot").bg_color = TerrierSlice.dwarf_color(i)
 	button.get_meta("name").text = needs.name
 	button.get_meta("name").add_theme_color_override("font_color", Color(1, 0.86, 0.3) if followed else HudStyle.PALE)
 	button.get_meta("state").text = says[0]

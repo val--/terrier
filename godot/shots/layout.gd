@@ -233,7 +233,7 @@ func _dwarves() -> bool:
 		await kit.seconds(0.4)
 		if (main.rig.follow == main.dwarves[0]) != on or main.eye.visible != on:
 			return kit.fail("layout shots: a click on a dwarf's row: followed %s, his eye %s, wanted %s" % [main.rig.follow, main.eye.visible, on])
-		if on and not await hud_shot("70k_layout_dwarf_followed"):
+		if on and (not await hud_shot("70k_layout_dwarf_followed") or not await _laid_out_first()):
 			return false
 	main.sim.set_view_level(LEVEL)
 	main._on_level_changed()
@@ -248,6 +248,26 @@ func _dwarves() -> bool:
 		if main.sim.view_level() != level + by:
 			return kit.fail("layout shots: the level's button goes from %d to %d" % [level, main.sim.view_level()])
 	return true
+
+
+## What is laid out has the room to itself: what the dwarf sees gives way to it, his looks do not open, and it all comes back after.
+func _laid_out_first() -> bool:
+	var tool: int = main.sim.tool()
+	main.pick_tool(main.tool_index("stairs"))
+	await kit.frames(3)
+	kit.hover(main.get_viewport().get_visible_rect().get_center())
+	await kit.frames(3)
+	main.stairs_click(main.get_viewport().get_visible_rect().get_center())
+	await kit.frames(3)
+	kit.key(KEY_V)
+	await kit.frames(3)
+	if main._room.is_empty() or main.eye.visible or main.wardrobe.visible:
+		return kit.fail("layout shots: stairs laid out: %s, what he sees %s, his looks %s" % [not main._room.is_empty(), main.eye.visible, main.wardrobe.visible])
+	kit.key(KEY_ESCAPE)
+	await kit.frames(3)
+	main.pick_tool(tool)
+	await kit.frames(3)
+	return true if main.eye.visible else kit.fail("layout shots: what he sees does not come back")
 
 
 ## The map full screen, as the shots that read it have it; the player has no key for it.

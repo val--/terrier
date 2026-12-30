@@ -172,6 +172,21 @@ func _order_it(at: Vector2, stairs: Dictionary, ordered: String, dug: String) ->
 	print("stairs: %s" % main.journal.last())
 	await kit.frames(20)
 	await kit.shot(ordered)
+	# Opened, then a click beside them: they stay as ordered, others are laid out there.
+	for room: Dictionary in main.sim.rooms_ordered().slice(0, 1):
+		main.open_ordered_room(room)
+		var orders: int = main.sim.designated_blocks().size()
+		var beside: Vector2 = at
+		for far in [Vector2(150, 0), Vector2(-150, 0), Vector2(0, 150), Vector2(-250, 60)]:
+			kit.hover(at + far)
+			await kit.frames(3)
+			if main.hover.get("hit", false) and main.get_viewport().gui_get_hovered_control() == null and main.sim.ordered_room_at(main.hover.block) < 0:
+				beside = at + far
+				break
+		await _click_on(beside)
+		if beside == at or main._room.has("id") or not main._room.has("levels") or main.sim.designated_blocks().size() != orders:
+			return kit.fail("stairs shots: a click beside stairs ordered lays out %s, %d orders of %d" % [main._room, main.sim.designated_blocks().size(), orders])
+		await _keys(KEY_ESCAPE)
 	# A room behind the camera has no place on the screen: the tag of another is still placed.
 	var rooms: Array = main.room_tags.rooms
 	var where: Callable = main.room_tags.on_screen

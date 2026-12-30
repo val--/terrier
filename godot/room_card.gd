@@ -129,12 +129,7 @@ func _place(frame: Rect2, inside: Rect2, taken: Array, better: Array) -> void:
 			var side: int = (from + i) % 4
 			var by := size * step * (Vector2.DOWN if side < 2 else Vector2.RIGHT)
 			var at := (spots[side] + by).clamp(inside.position, most)
-			var place := Rect2(at, size).grow(CLEAR)
-			var covers := place.intersection(frame).get_area()
-			for other: Rect2 in taken:
-				covers += place.intersection(other).get_area() * 4.0
-			for other: Rect2 in better:
-				covers += place.intersection(other).get_area() * 0.5
+			var covers := _covers(Rect2(at, size).grow(CLEAR), frame, taken, better)
 			if covers < least - 1.0:
 				least = covers
 				best = at
@@ -143,7 +138,24 @@ func _place(frame: Rect2, inside: Rect2, taken: Array, better: Array) -> void:
 				if covers <= 0.0:
 					position = at.round()
 					return
+	# Nowhere beside it: anywhere it hides less.
+	for i in 63:
+		var at := inside.position + (most - inside.position) * Vector2(i % 9, i / 9) / Vector2(8.0, 6.0)
+		var covers := _covers(Rect2(at, size).grow(CLEAR), frame, taken, better)
+		if covers < least * 0.8:
+			least = covers
+			best = at
 	position = best.round()
+
+
+## How much a card at `place` would hide, in square pixels, what it must not hide counted more.
+static func _covers(place: Rect2, frame: Rect2, taken: Array, better: Array) -> float:
+	var covers := place.intersection(frame).get_area()
+	for other: Rect2 in taken:
+		covers += place.intersection(other).get_area() * 4.0
+	for other: Rect2 in better:
+		covers += place.intersection(other).get_area() * 0.5
+	return covers
 
 
 func _line(on: Container, font_size: int, color: Color) -> Label:

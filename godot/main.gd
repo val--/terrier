@@ -1015,6 +1015,8 @@ func _process(delta: float) -> void:
 				journal.tell(e.text)
 	if marks_changed:
 		_refresh_markers()
+	if wardrobe.visible and not _room.is_empty():  # what is laid out needs the room
+		wardrobe.close()
 	_show_eye()
 	if not view_2d:
 		# Dwarves sharing or crossing a cell are drawn aside, so they brush past (3D only).
@@ -1174,6 +1176,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_V when not event.echo:
 				if wardrobe.visible:
 					wardrobe.close()
+				elif not _room.is_empty():
+					_say("Order what is laid out or drop it first, to see his looks", false)
 				else:
 					open_wardrobe(rig.follow.index if rig.follow != null else 0)
 			KEY_N when wardrobe.visible:  # held, it goes on
@@ -1592,7 +1596,7 @@ func _go_to_dwarf(index: int) -> void:
 func _show_eye() -> void:
 	if eye.index >= dwarves.size():
 		eye.index = -1
-	var on := eye.index >= 0 and not view_2d and not planning.on
+	var on := eye.index >= 0 and not view_2d and not planning.on and _room.is_empty()
 	if on == _eye_on:
 		return
 	_eye_on = on
@@ -2083,9 +2087,11 @@ func _layout_hud(real := 0.0) -> void:
 	if leave_room.visible:
 		leave_room.reset_size()
 		var beside := level_panel.get_rect().end.x + 8.0
-		leave_room.position = Vector2(beside, level_panel.position.y) if beside + leave_room.size.x <= help.position.x + column \
+		leave_room.position = Vector2(beside, level_panel.position.y) if beside + leave_room.size.x <= help.position.x + level_column \
 			else Vector2(help.position.x, level_panel.get_rect().end.y + 6.0)
 	var under := level_panel.get_rect().end.y + 6.0
+	if leave_room.visible and leave_room.position.y > level_panel.position.y:
+		under = leave_room.get_rect().end.y + 6.0
 	var perf_x := help.position.x
 	perf.place(Vector2(perf_x, under), right - 12.0 - perf_x)
 	message.visible = not message.text.is_empty()
@@ -2118,7 +2124,11 @@ func _layout_hud(real := 0.0) -> void:
 	if side.visible and journal.get_rect().intersects(side.get_rect()):
 		journal.position.x = side.position.x - 12.0 - journal.size.x
 	if journal.position.x < bar.end.x + 12.0:
-		journal.position.y = bar.position.y - 8.0 - journal.size.y
+		journal.position.y = minf(journal.position.y, bar.position.y - 8.0 - journal.size.y)
+		for high: Control in [section, side]:  # raised, it may have come beside them
+			if high.visible and journal.get_rect().intersects(high.get_rect()):
+				journal.position.x = high.position.x - 12.0 - journal.size.x
+	journal.modulate.a = 0.0 if wardrobe != null and wardrobe.visible and journal.get_rect().intersects(wardrobe.get_rect()) else 1.0
 	# Too long for the row under them (a room's, in a small window), it goes over the bar and the journal, in the map's part.
 	var low_row := [tools.get_global_rect()] + ([journal.get_global_rect()] if journal.visible else [])
 	if message.visible and low_row.any(func(r: Rect2): return r.intersects(message.get_global_rect())):
@@ -2130,6 +2140,8 @@ func _layout_hud(real := 0.0) -> void:
 	map_legend.position = Vector2(perf_x, bar.position.y - 8.0 - map_legend.size.y)
 	var legend := map_legend.get_global_rect().grow(4.0)
 	for other: Rect2 in [help.get_global_rect(), level_panel.get_global_rect(),
+			wardrobe.get_global_rect() if wardrobe.visible else Rect2(), eye.get_global_rect() if eye.visible else Rect2(),
+			room_card.get_global_rect() if room_card.visible else Rect2(), leave_room.get_global_rect() if leave_room.visible else Rect2(),
 			journal.get_global_rect() if journal.visible else Rect2(), perf.rect(),
 			side.get_global_rect() if side.visible else Rect2(),
 			minimap.get_global_rect() if minimap.visible else Rect2(),
@@ -2713,7 +2725,7 @@ func stairs_click(screen_pos: Vector2) -> void:
 	if not hover.hit:
 		return
 	var at := Vector3i(hover.block.x, sim.view_level(), hover.block.z)
-	if _open_ordered_at(at):
+	if not _room.has("levels") and _open_ordered_at(at):  # laid out already, they move: they are not left for others
 		return
 	var from: Dictionary = sim.stairs_from(hover.block)
 	var was := _room
@@ -3518,6 +3530,10 @@ func _room_tap() -> void:
 	var other := _dug_room_at(at)
 	if not other.is_empty() and other.low != there.low:
 		_open_dug_room(other)
+	elif there.has("stairs") and (at.x < there.low.x or at.x > there.high.x or at.z < there.low.z or at.z > there.high.z):
+		# Beside stairs ordered already, which stay as they are: others are laid out there.
+		cancel_drag("")
+		stairs_click(get_viewport().get_mouse_position())
 
 
 ## Enter, or the section's button: orders the room laid out (TerrierSim.order_room), or says why not; it stays laid out then,
@@ -3644,7 +3660,7 @@ func _check_room() -> Dictionary:
 func _show_room(room: Dictionary) -> void:
 	if not room.is_empty():
 		room.seen = _seen
-	section.show_room(room, floorf(get_viewport().get_visible_rect().size.x * MiniMap.WIDTH),
+	section.show_room(room, floorf(get_viewport().get_visible_rect().size.x * SectionView.WIDTH),
 		not _room.is_empty(), "none" if room.get("no_entry", false) and room.access.is_empty() else _room_access, [sim.terrain_version(), _orders_stamp])
 	minimap.section_line = section.line
 	var editing: int = -1 if room.is_empty() else room.ordered

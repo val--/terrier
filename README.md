@@ -206,8 +206,8 @@ shots put it there (`main.gd` `set_view_2d`), to read it and to give orders on i
 - The level shown is named top left (`level_panel`), with a button up and one down (PgUp / PgDn), and under it how deep it
   is, what the pointer is over and the dwarf followed.
 - The dwarves' list under it (`godot/colony_list.gd`): each one's colour, name and what he does, or what he lacks, in amber, in red
-  when it is bad. A click on a row goes to him, shows what he sees and stays on him; one more leaves him. It gives way to the
-  planning view, the legend, the help and a dwarf's looks.
+  when it is bad. A click on a row goes to him, shows what he sees and stays on him; one more leaves him. When not all fit, the one followed and the worst off come first. It gives way to the
+  planning view, the legend, the help and a dwarf's looks. What a dwarf sees and his looks give way to what is laid out.
 
 - The mini-map shows the level (named in its corner) as the character map, north up, centred on the
   point the 3D view looks at. Its outline is the ground the 3D view shows on that level, the arrow on
@@ -892,7 +892,7 @@ The tools, in the tool bar's order (their keys: see "Tool bar";
   pointer only: the sim takes either order on either block). A mound rising on the shown level is a wall.
 - 3 Stairs: a click places them on the floor pointed at, going down, or in a wall of the level, going up; PgDn / PgUp (G / T) then say how far
   they go, a level at a time, down below their start and up above it, while the shown level stays; R puts them in the next place there is
-  round their start; a click on another cell moves them there, Enter or their button orders them (no click does), Esc or a right click drops them. The game is paused meanwhile, as for a room.
+  round their start; a click on another cell moves them there, Enter or their button orders them (no click does), Esc or a right click drops them. A click beside stairs ordered already, and opened, leaves them as they are and lays out others there. The game is paused meanwhile, as for a room.
   All of them is drawn through the ground, the cell they lead to in yellow, with a tag at their end (`stairs_tag.gd`): "Down 4 levels: 7 → 3", "10 blocks to
   dig". Too far, they are red, with the blocks that stop them and why, "6 at most here: the bottom of the world"; Enter then takes them as far as they can go.
   The section beside shows them too (`section_view.gd`): their end is pulled there with the mouse, or the wheel turned.
