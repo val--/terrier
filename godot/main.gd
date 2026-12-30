@@ -264,6 +264,8 @@ const Planning := preload("res://planning.gd")
 const RoomGrips := preload("res://room_grips.gd")
 const RoomTags := preload("res://room_tags.gd")
 const StairsTag := preload("res://stairs_tag.gd")
+const RoomCard := preload("res://room_card.gd")
+const RoomGhost := preload("res://room_ghost.gd")
 ## A room's access where it does best (TerrierSim.check_room).
 const ANYWHERE := Vector3i(0, -1, 0)
 const SaveGame := preload("res://save_game.gd")
@@ -308,6 +310,8 @@ var section: SectionView
 ## How each room ordered gets on, over it, and its box in 3D (_outline_rooms), with what they were built for.
 var room_tags: RoomTags
 var stairs_tag: StairsTag
+var room_card: RoomCard
+var room_ghost: RoomGhost
 var planning: Planning
 ## The room tool goes with it (P; not in the shots and benches, made for the level cut).
 var plan_rooms := true
@@ -807,12 +811,22 @@ func _ready() -> void:
 	$HUD.add_child(grips)
 	$HUD.move_child(grips, 1)  # under the panels
 	stairs_tag = StairsTag.new(HUD_PANEL)
+	room_card = RoomCard.new(HUD_PANEL)
+	room_card.access_chosen.connect(_choose_access)
+	room_card.ordered.connect(room_click)
+	room_card.fitted.connect(_fit_room)
+	room_card.dropped.connect(_drop_laid)
+	room_card.called_off.connect(_call_off_room)
+	room_ghost = RoomGhost.new()
+	add_child(room_ghost)
 	room_tags.opened.connect(open_ordered_room)
 	room_tags.pointed_at.connect(_outline_rooms)
 	$HUD.add_child(room_tags)
 	$HUD.move_child(room_tags, 0)  # under the panels
 	$HUD.add_child(stairs_tag)
 	$HUD.move_child(stairs_tag, 1)
+	$HUD.add_child(room_card)
+	$HUD.move_child(room_card, grips.get_index() + 1)  # its buttons over the grips, under the panels
 	minimap = MiniMap.new(slice, rig, camera, HUD_PANEL)
 	minimap.picked.connect(look_at_cell)
 	$HUD.add_child(minimap)
@@ -826,12 +840,7 @@ func _ready() -> void:
 	section.way_dropped.connect(_drop_way)
 	section.entry_dropped.connect(_drop_entry)
 	section.raised.connect(_raise_way)
-	section.access_chosen.connect(func(kind: String) -> void:
-		_room_access = kind
-		_no_entry = false
-		_room_at = ANYWHERE
-		_room_up = 0
-		_update_hover(get_viewport().get_mouse_position()))
+	section.access_chosen.connect(_choose_access)
 	section.access_put.connect(func(at: Vector3i) -> void:
 		_room_at = at
 		_update_hover(get_viewport().get_mouse_position()))
@@ -922,10 +931,13 @@ func _process(delta: float) -> void:
 	_hold_time()
 	var events := sim.advance(delta)
 	birch.follow(sim)
-	if _level_cut() and rig.follow != null and sim.dwarf_cell(0).y != sim.view_level() \
-			and not world.is_in_tall_room(Vector3(sim.dwarf_cell(0)) + Vector3(0.5, 0.0, 0.5)):
-		sim.set_view_level(sim.dwarf_cell(0).y)  # follow mode: the cut follows the dwarf
-		_on_level_changed()
+	if rig.follow != null:
+		var cell := sim.dwarf_cell(rig.follow.index)
+		if _level_cut() and cell.y != sim.view_level() and not world.is_in_tall_room(Vector3(cell) + Vector3(0.5, 0.0, 0.5)):
+			sim.set_view_level(cell.y)  # follow mode: the cut follows the dwarf
+			_on_level_changed()
+		# In the whole world the view stays over the ground he goes under: from below it, nothing is drawn.
+		rig.lowest = -INF if view_2d or _level_cut() or planning.on else sim.surface_level(cell.x + 0.5, cell.z + 0.5)
 	if not view_2d:
 		_move_rim(real)
 		_blow(delta)
@@ -948,14 +960,23 @@ func _process(delta: float) -> void:
 		if planning.on:
 			planning.pointed = _planned_room()
 			var arrivals: Array = _arrivals(_check_room()) if _has_grips() else []
-			grips.follow(_check_room() if _has_grips() else {}, _over_grip, arrivals)
+			grips.follow(_check_room() if _has_grips() else {}, _over_grip, arrivals, room_card.get_rect() if room_card.visible else Rect2())
 			planning.joined = arrivals.filter(func(out): return out.leads).map(func(out): return out.at)
 			var told := grips.places()
 			if stairs_tag.visible:
 				told.append(stairs_tag.get_rect())
+			_place_room_card(told)
+			if room_card.visible:
+				told.append(room_card.get_rect())
+			if room_ghost.visible:
+				var stood := Vector3(room_ghost.position)
+				told.append(_box_on_screen(stood - Vector3(0.3, 0.0, 0.3), stood + Vector3(0.3, 1.0, 0.3)))
 			planning.follow(_check_room(), sim.view_level(), _room_height if _tool_is("room") else 1, told)
 			planning.keep_clear(_check_room() if _seen < 0 and not _room.is_empty() else {}, section.get_global_rect() if section.visible else Rect2(),
 				[level_label, pause_mark].filter(func(c): return c.is_visible_in_tree()).map(func(c): return c.get_global_rect()))
+		else:
+			room_card.visible = false
+			room_ghost.visible = false
 		_fit_some()
 		if rebuilt.chunks > 0 and _tells:
 			print("terrain_rebuilt chunks=%d usec=%d" % [rebuilt.chunks, rebuilt.usec])
@@ -1044,7 +1065,7 @@ func _process(delta: float) -> void:
 	room_tags.visible = view_2d or (_level_cut() and not looking) or planning.on
 	_room_outlines.visible = room_tags.visible
 	if room_tags.visible:
-		var panels := [tools, minimap, section, journal, level_label, side, help, message, new_game, leave_room].filter(func(c): return c.visible)
+		var panels := [tools, minimap, section, room_card, journal, level_label, side, help, message, new_game, leave_room].filter(func(c): return c.visible)
 		var held: Array = panels.map(func(c): return c.get_global_rect())
 		if planning.on and not view_2d:
 			held += planning.ruler
@@ -1514,6 +1535,8 @@ func _build_wardrobe() -> void:
 func open_wardrobe(index: int) -> void:
 	if view_2d:
 		set_view_2d(false)
+	if not _level_cut() and not planning.on and world.is_buried(dwarves[index].global_position + Vector3.UP * 0.5):
+		set_level_cut(true, true)  # under the whole world he is not seen
 	rig.follow = dwarves[index]
 	wardrobe.open(index, dwarves.size(), dwarves[index].look)
 	eye.open(index)
@@ -2685,6 +2708,14 @@ func _leave_room() -> void:
 	_say("%s tool put down" % tool, true)
 
 
+func _choose_access(kind: String) -> void:
+	_room_access = kind
+	_no_entry = false
+	_room_at = ANYWHERE
+	_room_up = 0
+	_update_hover(get_viewport().get_mouse_position())
+
+
 func _drop_laid() -> void:
 	var there := _check_room()
 	if there.get("as_is", false):  # as it was ordered, or dug: nothing is given up
@@ -2698,6 +2729,38 @@ func _on_screen(at: Vector3, behind := false) -> Vector2:
 	if view_2d:
 		return get_viewport().canvas_transform * (Vector2(at.x, at.z) * slice.cell_size())
 	return Vector2.INF if not behind and camera.is_position_behind(at) else camera.unproject_position(at)
+
+
+## The card and the ghost dwarf of the room laid out in the planning view, clear of `told`, what is written there already.
+func _place_room_card(told: Array[Rect2]) -> void:
+	var room := _check_room() if _has_grips() and not _room.has("levels") else {}
+	room_ghost.follow(room, -camera.global_basis.z)
+	var frame := Rect2()
+	if not room.is_empty():
+		var ways: Array = room.way + room.entry
+		for more: Dictionary in room.more:
+			ways += more.way
+		frame = _box_on_screen(Vector3(room.low), Vector3(room.high + Vector3i.ONE))
+		for block: Vector3i in ways:
+			frame = frame.merge(_box_on_screen(Vector3(block), Vector3(block + Vector3i.ONE)))
+	var view := get_viewport().get_visible_rect().size
+	var taken: Array = told.duplicate()
+	for panel: Control in [section, minimap, journal, level_label, pause_mark, help, altitude]:
+		if panel.is_visible_in_tree():
+			taken.append(panel.get_global_rect())
+	var over: float = tools.get_global_rect().position.y - 8.0
+	var dug: Array = [] if room.is_empty() else planning.rooms.map(func(one): return _box_on_screen(Vector3(one.low), Vector3(one.high + Vector3i.ONE)))
+	room_card.follow(room, "none" if room.get("no_entry", false) and room.access.is_empty() else _room_access, frame, Rect2(8.0, 8.0, view.x - 16.0, over - 8.0), taken, dug, not _grab.is_empty(), camera.global_transform)
+
+
+## What a box of the world takes on the screen.
+func _box_on_screen(low: Vector3, high: Vector3) -> Rect2:
+	var all := Rect2()
+	for corner in 8:
+		var at := _on_screen(low + (high - low) * Vector3(corner & 1, corner >> 1 & 1, corner >> 2))
+		if at.is_finite():
+			all = all.expand(at) if all.has_area() else Rect2(at, Vector2.ONE)
+	return all
 
 
 ## The tag at the end of the stairs laid out, clear of the HUD.

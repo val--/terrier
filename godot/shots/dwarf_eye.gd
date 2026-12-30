@@ -1,7 +1,8 @@
 extends "res://shots/planning.gd"
 ## Shots 122 (`--dwarf-eye-only`, in no other run): what a dwarf sees (dwarf_eye.gd), in the fort of fort.gd as it is dug: a click on him opens
 ## it (122a), its picture is the same whatever level the main view is cut at (122b, 122c), without the orders' marks nor the ceilings cut away;
-## the planning view and its ✕ close it, and all is shown to the player again.
+## the planning view and its ✕ close it, and all is shown to the player again. Whoever is clicked, the main view goes to him, at his level (122d), and
+## asleep he sees nothing (122e).
 
 const DwarfEye := preload("res://dwarf_eye.gd")
 ## The share of the picture's pixels that may change with the main view: what the player's cut leaves out lies about there.
@@ -66,7 +67,50 @@ func run() -> bool:
 		for part in prop.find_children("*", "VisualInstance3D", true, false):
 			if prop.visible and not part.layers & 1:
 				return kit.fail("dwarf eye shots: closed, %s stays hidden from the player" % prop.name)
-	return await kit.press_pause(false)
+	if not await kit.press_pause(false):
+		return false
+	return await _goes_to_each() and await _asleep()
+
+
+## The view goes to the dwarf clicked, whichever he is and whatever the level shown: it went by the level of the first one, and under the ground.
+func _goes_to_each() -> bool:
+	main.rig.set_zoom(10.0)
+	for cut in [true, false]:
+		for i in main.dwarves.size():
+			main.set_level_cut(cut)
+			main.sim.set_view_level(LEVEL + 6)
+			main._on_level_changed()
+			main.open_wardrobe(i)
+			await kit.real_seconds(1.5)
+			var feet: Vector3 = main.dwarves[i].global_position
+			var at: Vector2 = main.camera.unproject_position(feet)
+			var under: bool = main.world.is_buried(feet + Vector3.UP * 0.5)
+			if under and not main.world.level_mode() or main.world.level_mode() and main.sim.view_level() != main.sim.dwarf_cell(i).y \
+					and not main.world.is_in_tall_room(feet):
+				return kit.fail("dwarf eye shots: dwarf %d is at level %d, the view at %d" % [i, main.sim.dwarf_cell(i).y, main.sim.view_level()])
+			if at.distance_to(_screen() / 2.0) > 0.2 * _screen().y:
+				return kit.fail("dwarf eye shots: dwarf %d, clicked, is at %s of the screen" % [i, at])
+	await kit.shot("122d_goes_to_him")
+	return true
+
+
+func _asleep() -> bool:
+	main.set_level_cut(true)
+	main.sim.set_needs(true)
+	main.sim.set_dwarf_needs(1, 1.0, 0.0)
+	main.open_wardrobe(1)
+	if not await kit.step_until(func(): return main.dwarves[1].eyes_shut(), 120.0):
+		return kit.fail("dwarf eye shots: very tired, he does not sleep")
+	Engine.time_scale = 1.0
+	await kit.real_seconds(1.0)
+	await kit.shot("122e_asleep")
+	if main.eye.lids < 1.0:
+		return kit.fail("dwarf eye shots: asleep, his eyes are open")
+	main.open_wardrobe(0)
+	await kit.frames(3)
+	if main.eye.lids > 0.0 and not main.dwarves[0].eyes_shut():
+		return kit.fail("dwarf eye shots: the one awake sees nothing either")
+	return true
 
 
 func _seen(eye: DwarfEye, name: String) -> Image:

@@ -41,13 +41,14 @@ func _init(sim: TerrierSim, rig: Node3D) -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 
 
-## Each frame: the grips of `room` (main.gd _check_room; empty: none), `part` of it pointed at or held; `arrivals`: where its ways out come out (main.gd _arrivals).
-func follow(room: Dictionary, part: String, arrivals: Array = []) -> void:
+## Each frame: the grips of `room` (main.gd _check_room; empty: none), `part` of it pointed at or held; `arrivals`: where its ways out come out (main.gd _arrivals); `card`: where its card
+## stands (room_card.gd), kept clear of what is written of them.
+func follow(room: Dictionary, part: String, arrivals: Array = [], card := Rect2()) -> void:
 	_room = room
 	over = part
 	visible = not room.is_empty()
 	_grips = {} if room.is_empty() else _laid()
-	_say_arrivals(arrivals)
+	_say_arrivals(arrivals, card)
 	var seen := [_grips, _said, over, room.get("low"), room.get("high")]
 	if seen != _drawn:
 		_drawn = seen
@@ -79,9 +80,9 @@ static func arrival_text(place: String) -> String:
 
 
 ## To the left of its cell, else to its right, clear of the grips and of each other.
-func _say_arrivals(arrivals: Array) -> void:
+func _say_arrivals(arrivals: Array, card: Rect2) -> void:
 	_said = []
-	var taken: Array[Rect2] = []
+	var taken: Array[Rect2] = [card]
 	for part: String in _grips:
 		taken.append(_place(part))
 	var view := Rect2(Vector2.ZERO, get_viewport_rect().size)

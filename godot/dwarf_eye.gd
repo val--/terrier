@@ -16,6 +16,9 @@ const MOVE_EASE := 9.0
 const TURN_EASE := 5.0
 ## Farther than this from where he was, it goes there at once.
 const JUMP := 2.5
+## How fast his eyelids go, a second, and how dark it is behind them.
+const BLINK := 1.6
+const DARK := Color(0.015, 0.012, 0.02)
 ## From the bone of his head up to his eyes.
 const EYES_UP := 0.1
 
@@ -30,6 +33,9 @@ var _view: SubViewport
 var _frame: SubViewportContainer
 var _at := Vector3.INF
 var _way := Vector3.BACK
+## His eyelids, 0 open to 1 shut: asleep he sees nothing. (Later, maybe, what he dreams of.)
+var lids := 0.0
+var _dark: Control
 
 
 func _init(names: Callable, ground: TerrierView) -> void:
@@ -48,11 +54,17 @@ func _init(names: Callable, ground: TerrierView) -> void:
 	_frame = SubViewportContainer.new()
 	_frame.stretch = true
 	_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_child(_frame)
+	var seen := MarginContainer.new()  # the lids over the picture
+	column.add_child(seen)
+	seen.add_child(_frame)
 	_view = SubViewport.new()
 	_view.msaa_3d = Viewport.MSAA_2X
 	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	_frame.add_child(_view)
+	_dark = Control.new()
+	_dark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dark.draw.connect(_draw_lids)
+	seen.add_child(_dark)
 	camera = Camera3D.new()
 	camera.fov = FOV
 	camera.near = 0.03
@@ -75,7 +87,7 @@ func close() -> void:
 ## Drawn or not: not over the map nor the planning view.
 func show_now(on: bool) -> void:
 	visible = on
-	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on and lids < 1.0 else SubViewport.UPDATE_DISABLED
 	_at = Vector3.INF
 
 
@@ -88,6 +100,13 @@ func fit(room: float) -> void:
 
 ## Behind the eyes of `dwarf`, `real` seconds later.
 func follow(dwarf: Node3D, real: float) -> void:
+	var shut: bool = dwarf.eyes_shut()
+	var to := move_toward(lids, float(shut), BLINK * real) if _at != Vector3.INF else float(shut)
+	if to != lids:
+		lids = to
+		_dark.queue_redraw()
+	# Behind shut eyes nothing is drawn.
+	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if lids < 1.0 else SubViewport.UPDATE_DISABLED
 	var pose: Array = dwarf.eyes()
 	var feet := Vector3(dwarf.position.x, dwarf.real_y, dwarf.position.z)
 	var at := world.clear_eyes(pose[0] + Vector3.UP * EYES_UP, feet)
@@ -103,3 +122,26 @@ func follow(dwarf: Node3D, real: float) -> void:
 	_at = world.clear_eyes(_at, feet)  # it eased round a corner
 	camera.global_position = _at
 	camera.look_at(_at + _way, Vector3.UP if absf(_way.y) < 0.95 else dwarf.body.global_basis.z)
+
+
+## Two lids, bent as an eye's are, that meet a little under the middle; shut, a word so the dark is not taken for a fault.
+func _draw_lids() -> void:
+	if lids <= 0.0:
+		return
+	var size := _dark.size
+	if lids >= 1.0:
+		_dark.draw_rect(Rect2(Vector2.ZERO, size), DARK)
+		var font := _dark.get_theme_font("font", "Label")
+		_dark.draw_string(font, Vector2(0.0, size.y / 2.0 + 5.0), "Asleep", HORIZONTAL_ALIGNMENT_CENTER, size.x, 15, Color(0.6, 0.62, 0.7, 0.8))
+		return
+	var meet := size.y * 0.55
+	var shut := smoothstep(0.0, 1.0, lids)
+	for upper in [true, false]:
+		var edge := 0.0 if upper else size.y
+		var lid := PackedVector2Array([Vector2(size.x, edge), Vector2(0.0, edge)])
+		for i in 25:
+			var along := i / 24.0
+			var bend := (1.0 - shut) * size.y * 0.35 * (1.0 - 4.0 * (along - 0.5) * (along - 0.5))
+			var y := lerpf(edge, meet, shut) + (-bend if upper else bend) * 1.0
+			lid.append(Vector2(along * size.x, clampf(y, 0.0, size.y)))
+		_dark.draw_colored_polygon(lid, DARK)

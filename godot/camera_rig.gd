@@ -64,6 +64,8 @@ var _pitch := PITCH
 var _turning: Tween
 ## The node the view follows, or null.
 var follow: Node3D = null
+## The look-at point stays this high at least while it follows (main.gd).
+var lowest := -INF
 ## The height the look-at point glides to, or NAN.
 var _glide_y := NAN
 ## The place it glides to (`hold`), x and z, or not finite; and where the last glide left it: moved since by anything else, it stays there.
@@ -328,7 +330,9 @@ func _process(delta: float) -> void:
 	if follow != null:
 		_glide_y = NAN
 		_glide_xz = Vector2.INF
-		position = position.lerp(follow.global_position + FOLLOW_OFFSET, 1.0 - exp(-FOLLOW_RATE * delta))
+		var to := follow.global_position
+		to.y = maxf(to.y, lowest)
+		position = position.lerp(to + FOLLOW_OFFSET, 1.0 - exp(-FOLLOW_RATE * delta))
 	else:
 		_glide(delta)
 	var move := Vector2(

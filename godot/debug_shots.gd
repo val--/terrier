@@ -62,6 +62,7 @@ extends Node
 ## with `--room-ways-only`, only room_ways.gd (107, ways out added to a room, slid, pulled up and dug; in no other run);
 ## with `--room-out-only`, only room_out.gd (118, where a room's ways out come out, seen and dragged there; in no other run);
 ## with `--planning-only`, only planning.gd (119, the room tool's planning view: gone round, drawn in, left; in no other run);
+## with `--room-card-only`, only room_card.gd (124, its card and the ghost dwarf in it; in no other run);
 ## with `--room-grips-only`, only room_grips.gd (120, a room shaped by its grips in it; in no other run);
 ## with `--stairs-plan-only`, only stairs_plan.gd (123, stairs laid out by their grips in it; in no other run);
 ## with `--side-view-only`, only side_view.gd (121, the colony from the side: its clicks and its wheel; in no other run);
@@ -227,6 +228,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/planning.gd")]
 	if "--room-grips-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/room_grips.gd")]
+	elif "--room-card-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/room_card.gd")]
 	if "--stairs-plan-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/stairs_plan.gd")]
 	if "--side-view-only" in OS.get_cmdline_user_args():

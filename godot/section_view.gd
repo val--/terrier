@@ -971,15 +971,7 @@ func _draw_face() -> void:
 		_draw_button("spiral", "Spiral", _room.asked == "spiral")
 		var can: bool = _room.ok and not _room.as_is
 		var going: bool = _room.ordered >= 0
-		var does := "It needs a way in" if _room.get("no_entry", false) else "Not possible here"
-		if can:
-			does = ("Plan it again" if _room.entry.is_empty() else "Give it a way in") if _room.mends else "Change it" if going else "Dig it"
-		elif _room.as_is:
-			does = "Nothing to change"
-		elif _room.tall > 0:
-			var lower := "Go down %d level%s" % [_room.down, "" if _room.down == 1 else "s"]
-			var high := "%d high" % _room.tall
-			does = "Make it %s" % high if _room.down == 0 else lower if _room.tall == _room.high.y - _room.low.y + 1 else "%s, %s" % [lower, high]
+		var does := order_text(_room)
 		_face.draw_string(font, Vector2(6.0, _buttons().ladder.get_center().y + 4.5), "Access", HORIZONTAL_ALIGNMENT_LEFT, -1, _font - 1, NUMBER)
 		if not _room.well:
 			_face.draw_string(font, Vector2(6.0, _buttons().add_ladder.get_center().y + 4.5), "Add", HORIZONTAL_ALIGNMENT_LEFT, -1, _font - 1, NUMBER)
@@ -990,6 +982,21 @@ func _draw_face() -> void:
 		_draw_button("drop", "Close" if going or _room.as_is else "Drop it", false, Color(PALE, 0.6) if going or _room.as_is else TONES.bad)
 		if going:
 			_draw_button("cancel", "Cancel it", false, TONES.bad)
+
+
+## What ordering `room` (TerrierSim.check_room) does, on its button here and on its card in the planning view (room_card.gd).
+static func order_text(room: Dictionary) -> String:
+	if room.ok and not room.as_is:
+		if room.mends:
+			return "Plan it again" if room.entry.is_empty() else "Give it a way in"
+		return "Change it" if room.ordered >= 0 or room.get("dug", false) else "Dig it"
+	if room.as_is:
+		return "Nothing to change"
+	if room.tall > 0:
+		var lower := "Go down %d level%s" % [room.down, "" if room.down == 1 else "s"]
+		var high := "%d high" % room.tall
+		return "Make it %s" % high if room.down == 0 else lower if room.tall == room.high.y - room.low.y + 1 else "%s, %s" % [lower, high]
+	return "It needs a way in" if room.get("no_entry", false) else "Not possible here"
 
 
 ## Where it comes out, and the button that goes and sees.

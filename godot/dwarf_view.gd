@@ -685,6 +685,11 @@ func show_to(by_player: bool, by_dwarf: bool, himself: bool) -> void:
 		help.layers = _layers
 
 
+## Asleep, and lying down already.
+func eyes_shut() -> bool:
+	return _activity == "sleeping" and _down > 1.3
+
+
 ## Where his head is in the world, as it stands (not as drawn low), and the way he looks.
 func eyes() -> Array:
 	var low := real_y - position.y
@@ -767,7 +772,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	var asleep := activity == "sleeping"
 	_z.visible = asleep and _down == 2.0
 	if _rig != null and _rig.face != null:
-		_rig.face.shut = asleep and _down > 1.3
+		_rig.face.shut = eyes_shut()
 	if _gestures != null:
 		_gestures.carries = sim.dwarf_carrying(index)
 		# As large as it lay there when he takes it, to his size once in his hands.
