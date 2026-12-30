@@ -119,6 +119,15 @@ pub(super) fn winds_through(world: &World, p: Pos) -> bool {
         })
 }
 
+/// Whether a spiral from below comes up through the floor at the cell `p`: a tread right under it, or the open air over one or under one
+/// of the same spiral.
+pub(super) fn climbs_into(world: &World, p: Pos) -> bool {
+    let under = p.down();
+    let comes_up = |q: Pos| spiral_at(world, q).is_some_and(|t| t.iter().any(|q| q.y == under.y));
+    world.wind(under).is_some()
+        || (world.is_air(under) && [under.down(), p].into_iter().any(comes_up))
+}
+
 /// Whether the winding parts the floor of the room from `low` to `high`: some of it is out of reach from the rest.
 /// Only the floor near it is looked at: past that, a room is all one, however large (it is asked of every place in it).
 fn parts(low: Pos, high: Pos, w: &Winding) -> bool {

@@ -608,6 +608,77 @@ fn a_stairwell_goes_from_the_ground_down() {
     assert_eq!(s.check_room(low, high, SPIRAL), Err(RoomError::NoSpiral));
 }
 
+/// A stairwell 9 high from the ground at (8, 8), and its access.
+fn with_a_stairwell(seed: u64) -> (Sim, terrier_sim::RoomAccess) {
+    let mut s = colony(rock(), seed);
+    let low = Pos::new(8, TOP - 8, 8);
+    let access = (s
+        .order_room(low, low.offset(1, 8, 1), SPIRAL)
+        .unwrap()
+        .access)
+        .unwrap();
+    assert!(dig(&mut s, 12_000).is_some());
+    (s, access)
+}
+
+#[test]
+fn a_room_is_dug_round_a_spiral_that_goes_through_it() {
+    let (dug, access) = with_a_stairwell(3);
+    let mut open = 0;
+    for floor in [TOP - 7, TOP - 5] {
+        for height in ROOM_HEIGHTS.0..=TOP - 1 - floor {
+            // Round it, and with it along a side or in a corner.
+            for (west, north) in [(3, 3), (0, 2), (0, 0)] {
+                for (name, wish) in [("auto", AUTO), ("stairs", STAIRS), ("spiral", SPIRAL)] {
+                    let mut s = dug.clone();
+                    let low = Pos::new(8 - west, floor, 8 - north);
+                    let high = low.offset(6, height - 1, 6);
+                    let what = format!("{name}, floor {floor}, {height} high, {west} {north}");
+                    let plan = match s.order_room(low, high, wish) {
+                        Ok(plan) => plan,
+                        Err(e) => {
+                            assert!(name != "auto", "{what}: {e}");
+                            continue;
+                        }
+                    };
+                    open += 1;
+                    if name == "auto" {
+                        assert!(plan.way_in.is_none(), "{what}: {:?}", plan.way_in);
+                    }
+                    assert!(
+                        dig(&mut s, 20_000).is_some(),
+                        "{what}: {} left",
+                        s.tasks().len()
+                    );
+                    winds_up(&s, &access, &what);
+                    all_joined(&s, &what);
+                    let room = s.room_at(low.offset(5, 0, 5)).expect(&what);
+                    assert!(
+                        room.low.y == low.y && room.high.y == high.y,
+                        "{what}: {room:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(open > 20, "{open}");
+}
+
+#[test]
+fn a_spiral_that_ends_under_a_room_is_no_floor_for_it() {
+    let (s, _) = with_a_stairwell(3);
+    // It opens the meadow, where no room can be; over a gallery, no stairs come up through its floor.
+    let low = Pos::new(6, TOP, 6);
+    assert!(s.check_room(low, low.offset(5, 1, 5), AUTO).is_err());
+    let s = colony(entered(6), 3);
+    let low = Pos::new(6, 7, 6);
+    let hole = s.check_room(low, low.offset(5, 1, 5), AUTO);
+    assert!(
+        matches!(hole, Err(RoomError::NoFloor(p)) if p == Pos::new(6, 7, 11)),
+        "{hole:?}"
+    );
+}
+
 #[test]
 fn a_save_of_the_format_before_is_read() {
     let mut s = colony(entered(FLOOR), 5);

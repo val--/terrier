@@ -6,6 +6,7 @@ extends Control
 ## gets somewhere. Its parts: "x0", "x1", "z0", "z1" (its sides), "high", "deep", "top:i" and "del:i" (the way out added i, -1 its own), "drop" (the cross of its way in), "add_ladder", "add_stairs".
 ## Stairs laid out have three: "end", how far they go, "deep", and "turn", a pill.
 
+const HudStyle := preload("res://hud_style.gd")
 const AMBER := Color(1.0, 0.68, 0.25)
 const PALE := Color(0.95, 0.94, 0.9)
 const DARK := Color(0.08, 0.1, 0.13, 0.92)
@@ -22,6 +23,8 @@ const SIDES := {"x0": Vector3.LEFT, "x1": Vector3.RIGHT, "z0": Vector3.FORWARD, 
 
 const GREEN := Color("7bd46b")
 
+## Where the tool bar starts: nothing of it can be taken under it. main.gd says.
+var lowest := INF
 ## The part under the pointer, or held.
 var over := ""
 var _sim: TerrierSim
@@ -191,7 +194,7 @@ func _laid() -> Dictionary:
 	# On the screen whole, and clear of the grips.
 	var tall := pills.size() * (PILL + 4.0)
 	var screen := get_viewport_rect().size
-	spot = spot.clamp(Vector2(wide / 2.0 + 8.0, 100.0), Vector2(screen.x - wide / 2.0 - 8.0, screen.y - tall - 90.0))
+	spot = spot.clamp(Vector2(wide / 2.0 + 8.0, 100.0), Vector2(screen.x - wide / 2.0 - 8.0, _bottom() - tall))
 	var block := Rect2(spot - Vector2(wide / 2.0, PILL / 2.0), Vector2(wide, tall))
 	for part: String in grips:
 		var one := Rect2(grips[part].at - Vector2.ONE * SIDE / 2.0, Vector2.ONE * SIDE)
@@ -221,13 +224,17 @@ func _laid_stairs() -> Dictionary:
 	var tall := pills.size() * (PILL + 4.0)
 	var screen := get_viewport_rect().size
 	var from := corner + Vector2(-wide - 24.0, 0.0 if up else -tall)
-	from = from.clamp(Vector2(8.0, 90.0), Vector2(screen.x - wide - 8.0, screen.y - tall - 90.0))
+	from = from.clamp(Vector2(8.0, 90.0), Vector2(screen.x - wide - 8.0, _bottom() - tall))
 	if grips.has("end") and Rect2(from, Vector2(wide, tall)).intersects(Rect2(grips.end.at - Vector2.ONE * SIDE / 2.0, Vector2.ONE * SIDE)):
 		from.x = maxf(grips.end.at.x - SIDE / 2.0 - wide - 8.0, 8.0)
 	for part: String in pills:
 		grips[part] = {"at": from + Vector2(wide, PILL) / 2.0, "way": Vector2.UP, "text": pills[part], "wide": wide}
 		from.y += PILL + 4.0
 	return grips
+
+
+func _bottom() -> float:
+	return minf(lowest - 8.0, get_viewport_rect().size.y - 90.0)
 
 
 ## `part` at `at`, moved up clear of those there.
@@ -327,7 +334,7 @@ func _draw() -> void:
 		var tie := Vector2(place.end.x if one.at.x > place.end.x else place.position.x, place.get_center().y)
 		draw_line(tie, one.at, Color(0.0, 0.0, 0.0, 0.6), 4.0, true)
 		draw_line(tie, one.at, tone, 2.0, true)
-		_panel(place, DARK, tone)
+		_panel(place, tone)
 		var sign_at := Vector2(place.position.x + 16.0, place.get_center().y)
 		if one.leads:
 			draw_polyline(PackedVector2Array([sign_at + Vector2(-5.0, 0.0), sign_at + Vector2(-1.5, 4.0), sign_at + Vector2(6.0, -5.0)]), tone, 2.5, true)
@@ -347,7 +354,7 @@ func _draw() -> void:
 		var at := Vector2(place.end.x + 6.0, place.position.y)
 		if at.x + wide > size.x:
 			at.x = place.position.x - wide - 6.0
-		_panel(Rect2(at, Vector2(wide, PILL)), DARK, Color(PALE, 0.25))
+		_panel(Rect2(at, Vector2(wide, PILL)), HudStyle.MUTED)
 		draw_string(font, at + Vector2(10.0, PILL / 2.0 + 5.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT, PALE)
 
 
@@ -357,7 +364,7 @@ func _draw_grip(part: String) -> void:
 	var hot := part == over
 	var color := RED if _is_cross(part) else AMBER
 	var called: bool = not hot and _room.get("no_entry", false) and part.begins_with("add")  # what it lacks
-	_panel(place, color if hot else color.darkened(0.55) if called else DARK, color)
+	_panel(place, color, hot, called)
 	var ink := DARK if hot else color
 	var middle := place.get_center()
 	if grip.has("text"):
@@ -384,10 +391,5 @@ func _draw_arrows(middle: Vector2, way: Vector2, ink: Color) -> void:
 		draw_colored_polygon(PackedVector2Array([middle + one * 9.0, middle + one * 3.0 + aside * 5.0, middle + one * 3.0 - aside * 5.0]), ink)
 
 
-func _panel(place: Rect2, fill: Color, edge: Color) -> void:
-	var box := StyleBoxFlat.new()
-	box.bg_color = fill
-	box.border_color = edge
-	box.set_border_width_all(2)
-	box.set_corner_radius_all(6)
-	draw_style_box(box, place)
+func _panel(place: Rect2, edge: Color, hot := false, called := false) -> void:
+	draw_style_box(HudStyle.label_plate(edge, "pressed" if hot else "hover" if called else "normal"), place)

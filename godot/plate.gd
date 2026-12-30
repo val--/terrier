@@ -24,9 +24,15 @@ var edge := 2.0
 ## A second, thin gold line inside, for the large ones.
 var trim := false
 var lit := false
+## The colour its edge has instead of gold, and its iron a little of: what it says, or does. None when clear.
+var tone := Color.TRANSPARENT
+## How much of it the iron takes.
+var tinge := 0.16
 var dim := false
 ## How much higher than its control it is drawn.
 var expand_top := 0.0
+## How much wider on every side.
+var expand := 0.0
 
 
 ## The hammer's marks: soft bumps, lit from top left. White where the iron is flat.
@@ -58,13 +64,14 @@ static func outline(rect: Rect2, by: float) -> PackedVector2Array:
 
 
 func _draw(to: RID, rect: Rect2) -> void:
-	rect = rect.grow_side(SIDE_TOP, expand_top)
+	rect = rect.grow(expand).grow_side(SIDE_TOP, expand_top)
 	if lit:
 		_draw_glow(to, rect)
 	elif bg_color.a >= 1.0 and not dim:  # its shadow
 		var under := Rect2(rect.position + Vector2(0.0, 2.0), rect.size).grow(1.0)
 		RenderingServer.canvas_item_add_polygon(to, outline(under, cut + 1.0), PackedColorArray([Color(0, 0, 0, 0.35)]))
 	var body := outline(rect.grow(-edge / 2.0), cut - edge * 0.4)
+	var iron := bg_color if tone.a <= 0.0 else bg_color.lerp(tone, tinge)
 	if lit:
 		_draw_ember(to, rect, body)
 	else:
@@ -72,7 +79,7 @@ func _draw(to: RID, rect: Rect2) -> void:
 		var uvs := PackedVector2Array()
 		for p in body:
 			var down := (p.y - rect.position.y) / maxf(rect.size.y, 1.0)
-			var c := bg_color.lightened(SHEEN * (1.0 - down)).darkened(0.12 * down) * 1.12
+			var c := iron.lightened(SHEEN * (1.0 - down)).darkened(0.12 * down) * 1.12
 			colors.append(Color(c.r, c.g, c.b, bg_color.a))
 			uvs.append(p / GRAIN)
 		RenderingServer.canvas_item_set_default_texture_repeat(to, RenderingServer.CANVAS_ITEM_TEXTURE_REPEAT_ENABLED)
@@ -82,7 +89,10 @@ func _draw(to: RID, rect: Rect2) -> void:
 	_line(to, outline(rect.grow(-edge - 0.5), cut - edge * 0.5), Color(DARK, 0.8), Color(DARK, 0.8), 1.5)
 	var from := LIGHT if not dim else LIGHT.darkened(0.45)
 	var down_to := SHADE if not dim else SHADE.darkened(0.35)
-	_line(to, body, Color("ffe9a8") if lit else from, down_to, edge)
+	if tone.a > 0.0 and not lit:
+		_line(to, body, tone.lightened(0.25), tone.darkened(0.35), edge)
+	else:
+		_line(to, body, Color("ffe9a8") if lit else from, down_to, edge)
 	if trim:
 		_line(to, outline(rect.grow(-6.5), cut - 3.0), Color(GOLD, 0.6), Color(SHADE, 0.6), 1.0)
 

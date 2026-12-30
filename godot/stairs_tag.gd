@@ -2,6 +2,7 @@ extends Control
 ## The tag at the end of the stairs laid out with the stairs tool, in both views: how far they go, "Down 8 levels: 12 → 4", and under it what that
 ## takes, or why it cannot be. main.gd says where, each frame (follow).
 
+const HudStyle := preload("res://hud_style.gd")
 const FONT_SIZE := 17
 const SMALL := 13
 const PAD := Vector2(11.0, 7.0)
@@ -12,16 +13,12 @@ const PALE := Color("f4f1ea")
 const TONES := preload("res://room_tags.gd").TONES
 
 var _stairs := {}
-var _panel := StyleBoxFlat.new()
 var _over := true
 
 
-func _init(panel_color: Color) -> void:
+func _init() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	visible = false
-	_panel.bg_color = Color(panel_color, 0.95)
-	_panel.set_corner_radius_all(6)
-	_panel.set_border_width_all(2)
 
 
 ## The stairs `room` (TerrierSim.check_stairs; empty or a room: none), their end at `at` on the screen and `half` as wide as they are; the tag stays in `inside`, beside them
@@ -50,8 +47,7 @@ func _draw() -> void:
 		return
 	var tone: Color = TONES[_stairs.tone]
 	var font := get_theme_font("font", "Label")
-	_panel.border_color = tone
-	draw_style_box(_panel, Rect2(Vector2.ZERO, size))
+	draw_style_box(HudStyle.label_plate(tone), Rect2(Vector2.ZERO, size))
 	var line := PAD.y + FONT_SIZE
 	var middle := Vector2(PAD.x + ARROW, line - FONT_SIZE * 0.36)
 	var up := -1.0 if _stairs.levels > 0 else 1.0

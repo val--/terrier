@@ -80,6 +80,10 @@ func _click(at: Vector2) -> void:
 
 func _pull_part(part: String, by: Vector3) -> Dictionary:
 	await _arrive()
+	for one: String in main.grips._grips:
+		if main.tools.get_global_rect().has_point(main.grips.middle_of(one)):
+			kit.fail("stairs plan shots: %s is under the tool bar" % one)
+			return {}
 	await kit.frames(2)
 	var at: Vector2 = main.grips.middle_of(part)
 	if not at.is_finite() or not Rect2(Vector2.ZERO, _screen()).has_point(at) or main.room_card.get_rect().has_point(at):

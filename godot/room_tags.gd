@@ -7,6 +7,7 @@ extends Control
 signal opened(room: Dictionary)
 signal pointed_at
 
+const HudStyle := preload("res://hud_style.gd")
 const TONES := {"good": Color("7bd46b"), "wait": Color("ffc857"), "bad": Color("ff6b5e")}
 const FONT_SIZE := 13
 const PAD := Vector2(9.0, 5.0)
@@ -32,17 +33,12 @@ var _sim: TerrierSim
 var _left := 0.0
 var _level := -1
 var _tags := {}
-var _panel: StyleBoxFlat
 
 
-func _init(sim: TerrierSim, panel_color: Color) -> void:
+func _init(sim: TerrierSim) -> void:
 	_sim = sim
 	mouse_filter = MOUSE_FILTER_IGNORE
 	set_anchors_preset(PRESET_FULL_RECT)
-	_panel = StyleBoxFlat.new()
-	_panel.bg_color = panel_color
-	_panel.set_corner_radius_all(6)
-	_panel.set_border_width_all(2)
 
 
 ## Asks how the rooms get on, at once.
@@ -200,14 +196,14 @@ func _draw_tag(tag: Control) -> void:
 		for line: Array in [[Color(0.0, 0.0, 0.0, 0.6), 4.0], [tone, 2.0]]:
 			tag.draw_line(from, tie, line[0], line[1], true)
 		tag.draw_circle(tie, 3.5, tone)
-	_panel.border_color = tone
-	tag.draw_style_box(_panel, Rect2(Vector2.ZERO, tag.size))
+	tag.draw_style_box(HudStyle.label_plate(tone), Rect2(Vector2.ZERO, tag.size))
 	var line := PAD.y + FONT_SIZE + 1.0
 	tag.draw_circle(Vector2(PAD.x + DOT, line - FONT_SIZE * 0.35), DOT, tone)
 	tag.draw_string(font, Vector2(PAD.x + 3.0 * DOT, line), line_of(room), HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, PALE)
 	tag.draw_string(font, Vector2(PAD.x, line), done_of(room), HORIZONTAL_ALIGNMENT_RIGHT, tag.size.x - 2.0 * PAD.x, FONT_SIZE, DIM)
+	# All of the tag takes the click; the button shows it.
 	var button := Rect2(PAD.x, tag.size.y - PAD.y - BUTTON, tag.size.x - 2.0 * PAD.x, BUTTON)
-	tag.draw_style_box(_button_box(on), button)
+	tag.draw_style_box(HudStyle.key("pressed" if on else "normal"), button)
 	var said := act_of(room)
 	var ink := Color("1b1f27") if on else PALE
 	var wide := font.get_string_size(said, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
@@ -218,16 +214,6 @@ func _draw_tag(tag: Control) -> void:
 	tag.draw_rect(bar, Color(PALE, 0.18))
 	bar.size.x *= float(room.total - room.left) / maxf(room.total, 1.0)
 	tag.draw_rect(bar, tone)
-
-
-## All of the tag takes the click; the button shows it.
-func _button_box(on: bool) -> StyleBoxFlat:
-	var box := StyleBoxFlat.new()
-	box.bg_color = Color("ffc857") if on else Color(PALE, 0.16)
-	box.border_color = Color("ffc857") if on else Color(PALE, 0.55)
-	box.set_border_width_all(1)
-	box.set_corner_radius_all(5)
-	return box
 
 
 func _draw_pencil(tag: Control, at: Vector2, ink: Color) -> void:

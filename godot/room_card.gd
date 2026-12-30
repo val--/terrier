@@ -12,17 +12,17 @@ signal fitted
 signal dropped
 signal called_off
 
+const HudStyle := preload("res://hud_style.gd")
+const Plate := preload("res://plate.gd")
 const SectionView := preload("res://section_view.gd")
 const TONES := preload("res://room_tags.gd").TONES
-const PALE := Color("f4f1ea")
-const DIM := Color(0.75, 0.78, 0.83)
-const CHOSEN := Color(1.0, 0.62, 0.2)
+const PALE := HudStyle.PALE
 const WIDE := 334.0
 ## Between it and the room, and round what it keeps clear of, in pixels.
 const OFF := 22.0
 const CLEAR := 6.0
 
-var _panel := StyleBoxFlat.new()
+var _panel: Plate = HudStyle.panel(Vector2(11.0, 9.0))
 var _title: Label
 var _verdict: Label
 var _kinds := {}
@@ -40,17 +40,15 @@ var _step := 0.0
 var _put_for := []
 
 
-func _init(panel_color: Color) -> void:
+func _init() -> void:
 	visible = false
-	_panel.bg_color = Color(panel_color, 0.95)
-	_panel.set_corner_radius_all(6)
-	_panel.set_border_width_all(2)
-	_panel.set_content_margin_all(9.0)
+	_panel.tinge = 0.05
 	add_theme_stylebox_override("panel", _panel)
 	var lines := VBoxContainer.new()
 	lines.add_theme_constant_override("separation", 6)
 	add_child(lines)
-	_title = _line(lines, 16, PALE)
+	_title = _line(lines, 18, PALE)
+	HudStyle.title(_title, 18)
 	_verdict = _line(lines, 14, PALE)
 	var kinds := _row(lines)
 	_access = kinds
@@ -60,7 +58,7 @@ func _init(panel_color: Color) -> void:
 	_kinds["spiral"].text = "Spiral"
 	_surface = _button(lines, func(): surfaced.emit())
 	_surface.text = "▲  Up to the surface   Home"
-	_paint(_surface, CHOSEN)
+	_paint(_surface, HudStyle.GOLD)
 	var does := _row(lines)
 	_order = _button(does, func(): (fitted if _fits else ordered).emit())
 	_drop = _button(does, func(): dropped.emit())
@@ -105,20 +103,22 @@ func _tell(room: Dictionary, asked: String) -> void:
 	var them := "them" if stairs else "it"
 	_cancel.text = "Cancel " + them
 	var tone: Color = TONES[room.tone]
-	_panel.border_color = tone
+	_panel.tone = tone
+	queue_redraw()
 	_verdict.text = room.verdict
 	_verdict.add_theme_color_override("font_color", tone.lightened(0.35))
 	_kinds[""].text = "Ladder" if size_of.y > 2 else "Automatic"
 	for kind: String in _kinds:
-		_paint(_kinds[kind], CHOSEN if kind == asked else Color(PALE, 0.35), kind == asked)
+		_paint(_kinds[kind], Color.TRANSPARENT, kind == asked)
 	var can: bool = room.ok and not room.as_is
 	_fits = not can and not room.as_is and room.tall > 0
 	_order.text = SectionView.order_text(room) + ("   Enter" if can or _fits else "")
 	_order.disabled = not can and not _fits
-	_paint(_order, TONES.good if can else TONES.wait if _fits else Color(PALE, 0.2))
+	_paint(_order, TONES.good if can else TONES.wait if _fits else Color.TRANSPARENT)
+	_order.visible = not room.as_is  # nothing to order
 	var stays: bool = room.as_is or room.ordered >= 0 and not stairs
 	_drop.text = "Close" if stays else "Drop %s   Esc" % them
-	_paint(_drop, Color(PALE, 0.5) if stays else TONES.bad)
+	_paint(_drop, Color.TRANSPARENT if stays else TONES.bad)
 	_cancel.visible = room.ordered >= 0
 
 
@@ -190,21 +190,17 @@ func _button(on: Container, does: Callable) -> Button:
 	button.size_flags_horizontal = SIZE_EXPAND_FILL
 	button.mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	button.add_theme_font_size_override("font_size", 14)
-	button.add_theme_color_override("font_disabled_color", DIM)
+	button.add_theme_color_override("font_color", PALE)
+	button.add_theme_color_override("font_hover_color", Color.WHITE)
+	button.add_theme_color_override("font_disabled_color", HudStyle.MUTED)
 	button.pressed.connect(does)
 	on.add_child(button)
 	return button
 
 
+## `tint`: the colour of what it does; `on`: the choice made, it glows as the tool in hand.
 func _paint(button: Button, tint: Color, on := false) -> void:
-	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
-		var box := StyleBoxFlat.new()
-		box.bg_color = Color(tint, minf(tint.a, 0.45 if state == "hover" else 0.32 if on else 0.2 if tint.a > 0.9 else 0.08))
-		box.border_color = tint
-		box.set_border_width_all(1)
-		box.set_corner_radius_all(4)
-		box.content_margin_left = 8.0
-		box.content_margin_right = 8.0
-		box.content_margin_top = 4.0
-		box.content_margin_bottom = 4.0
-		button.add_theme_stylebox_override(state, box)
+	for state in ["normal", "hover", "pressed", "disabled"]:
+		button.add_theme_stylebox_override(state, HudStyle.toned_key("pressed" if on else state, tint, Vector2(8.0, 4.0)))
+	for state in ["font_color", "font_hover_color", "font_pressed_color"]:
+		button.add_theme_color_override(state, HudStyle.INK if on or state == "font_pressed_color" else PALE)

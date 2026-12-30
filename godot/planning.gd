@@ -7,6 +7,9 @@ extends Node3D
 const AMBER := Color(1.0, 0.68, 0.25)
 const PALE := Color(0.88, 0.92, 1.0)
 const JOINED := Color("7bd46b")
+## A room over or under the one laid out is told of when it is no farther aside than this, in cells; its place on the storey's floor in dashes.
+const ASIDE := 3
+const DASH := 7.0
 const FAINT := Color(0.8, 0.88, 1.0, 0.45)
 const DARK := Color(0.05, 0.06, 0.08, 0.85)
 ## How far the pit goes round what is dug and laid out, in cells; and round the middle of the view when nothing is.
@@ -89,6 +92,12 @@ var rooms: Array = []
 var pointed := {}
 ## The cells the ways out of the room laid out come out on: a room dug with one of them in it is told as joined.
 var joined: Array = []
+## The rooms ordered (TerrierSim.rooms_ordered), and the cell a room would be drawn from, null for none.
+var ordered: Array = []
+var aim: Variant = null
+## The nearest room over what is laid out, and the nearest under it: {low, high, over, sides: those in line with it, "x0", "x1", "z0", "z1"}.
+var guides: Array[Dictionary] = []
+var _laid: Array = []
 var _sim: TerrierSim
 var _world: TerrierView
 var _rig: Node3D
@@ -203,6 +212,7 @@ func follow(room: Dictionary, level: int, tall: int, grips: Array[Rect2] = []) -
 			rooms = _sim.dug_rooms()
 	storey = Vector2i(level, level + tall) if room.is_empty() else Vector2i(room.low.y, room.high.y + 1)
 	_floor.visible = room.is_empty()
+	_find_guides(room, level, tall)
 	var dug: AABB = _world.dug_box()
 	var from := Vector3i(dug.position)
 	var to := Vector3i(dug.end)
@@ -218,7 +228,7 @@ func follow(room: Dictionary, level: int, tall: int, grips: Array[Rect2] = []) -
 	var edge := Vector3i(MARGIN, 0, MARGIN)
 	_dig_pit((from - edge).max(Vector3i.ZERO), (to + edge).min(size))
 	_hide_props()
-	var seen := [_camera.global_transform, _camera.size, _camera.get_viewport().get_visible_rect().size, _pit_key, storey, pointed, room.is_empty(), grips, joined]
+	var seen := [_camera.global_transform, _camera.size, _camera.get_viewport().get_visible_rect().size, _pit_key, storey, pointed, room.is_empty(), grips, joined, guides, _laid]
 	if seen != _marks_key:
 		_marks_key = seen
 		_marks.queue_redraw()
@@ -260,7 +270,7 @@ func keep_clear(room: Dictionary, panel: Rect2, texts: Array) -> void:
 	var hidden := func(piece: Array[Vector3]) -> bool:
 		var at: Rect2 = _rig.frame_of(piece).grow(EDGE / 2.0)
 		return at.intersects(panel) or texts.any(func(text: Rect2) -> bool: return at.intersects(text))
-	if Rect2(Vector2.ZERO, screen).encloses(frame) and not pieces.any(hidden):
+	if Rect2(0.0, 0.0, screen.x, bottom).encloses(frame) and not pieces.any(hidden):
 		return
 	if _slide_into(all, [clear, under]):
 		return
@@ -460,6 +470,8 @@ func _draw_marks() -> void:
 	var taken := _grips.duplicate()
 	_draw_ruler(taken)
 	ruler = taken.slice(_grips.size())
+	for guide in guides:
+		_draw_guide(guide, taken)
 	for room: Dictionary in rooms:
 		var from := Vector3(room.low)
 		var to := Vector3(room.high + Vector3i.ONE)
@@ -478,6 +490,84 @@ func _draw_marks() -> void:
 				best = at
 		if best.is_finite():
 			_write(best, "Level %s" % _sim.level_name(room.low.y), AMBER if on_it else JOINED if is_joined else PALE, 15, taken, true)
+
+
+## Of the rooms dug and ordered, those told of with the room laid out, or the cell pointed at.
+func _find_guides(room: Dictionary, level: int, tall: int) -> void:
+	guides = []
+	_laid = []
+	if room.has("stairs") or room.is_empty() and aim == null:
+		return
+	var from: Vector3i = Vector3i(aim.x, level, aim.z) if room.is_empty() else room.low
+	var to: Vector3i = from + Vector3i(0, tall - 1, 0) if room.is_empty() else room.high
+	_laid = [from, to]
+	var id: int = room.get("ordered", -1)
+	var others := rooms + ordered.filter(func(one: Dictionary) -> bool: return one.stairs.is_empty() and (id < 0 or one.id != id))
+	for over: bool in [true, false]:
+		var best := {}
+		var least := [INF, INF]
+		for one: Dictionary in others:
+			var apart: int = one.low.y - to.y if over else from.y - one.high.y
+			var aside := maxi(maxi(one.low.x - to.x, from.x - one.high.x), maxi(one.low.z - to.z, from.z - one.high.z))
+			var far := [apart, maxi(aside, 0)]
+			if apart > 0 and aside <= ASIDE and far < least:
+				least = far
+				best = one
+		if not best.is_empty():
+			var sides := []
+			for side: Array in [["x0", best.low.x == from.x], ["x1", best.high.x == to.x], ["z0", best.low.z == from.z], ["z1", best.high.z == to.z]]:
+				if side[1]:
+					sides.append(side[0])
+			guides.append({"low": best.low, "high": best.high, "over": over, "sides": sides})
+
+
+## Its place on the storey's floor, in dashes; a side in line with what is laid out is a whole line, as long as both, and a corner of both is
+## tied to the room's.
+func _draw_guide(guide: Dictionary, taken: Array[Rect2]) -> void:
+	var y: float = storey.x + 0.03
+	var from := Vector3(guide.low.x, y, guide.low.z)
+	var to := Vector3(guide.high.x + 1, y, guide.high.z + 1)
+	var both_from := from.min(Vector3(_laid[0].x, y, _laid[0].z))
+	var both_to := to.max(Vector3(_laid[1].x + 1, y, _laid[1].z + 1))
+	var sides: Array = guide.sides
+	for side: String in ["x0", "x1", "z0", "z1"]:
+		var in_line := sides.has(side)
+		var a := both_from if in_line else from
+		var b := both_to if in_line else to
+		if side.begins_with("x"):
+			a.x = from.x if side == "x0" else to.x
+			b.x = a.x
+		else:
+			a.z = from.z if side == "z0" else to.z
+			b.z = a.z
+		_guide_line(a, b, JOINED if in_line else FAINT, in_line)
+	var end: float = guide.low.y if guide.over else guide.high.y + 1
+	for x: String in ["x0", "x1"]:
+		for z: String in ["z0", "z1"]:
+			if sides.has(x) and sides.has(z):
+				var corner := Vector3(from.x if x == "x0" else to.x, y, from.z if z == "z0" else to.z)
+				_guide_line(corner, Vector3(corner.x, end, corner.z), Color(JOINED, 0.7), false)
+	# Under its corner lowest on the screen.
+	var low_at := Vector2.INF
+	for corner: Vector3 in [from, to, Vector3(from.x, y, to.z), Vector3(to.x, y, from.z)]:
+		var at := _at(corner)
+		if at.is_finite() and (not low_at.is_finite() or at.y > low_at.y):
+			low_at = at
+	if low_at.is_finite():
+		var text := "%s Level %s%s" % ["▲" if guide.over else "▼", _sim.level_name(guide.low.y), ": in line" if sides.size() == 4 else ""]
+		_write(low_at + Vector2(45.0, 14.0), text, JOINED.lightened(0.35) if sides.size() == 4 else PALE, 13, taken, true)
+
+
+func _guide_line(from: Vector3, to: Vector3, color: Color, whole: bool) -> void:
+	var a := _at(from)
+	var b := _at(to)
+	if not a.is_finite() or not b.is_finite():
+		return
+	if whole:
+		_marks.draw_line(a, b, DARK, 4.0, true)
+		_marks.draw_line(a, b, color, 2.0, true)
+	else:
+		_marks.draw_dashed_line(a, b, color, 1.5, DASH, true, true)
 
 
 ## The levels down the edge of the pit farthest to the left, as many as have room, the storey's as one.

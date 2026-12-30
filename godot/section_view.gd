@@ -1031,7 +1031,9 @@ func _draw_out() -> void:
 		text = "it opens on what is dug already"
 	_face.draw_string(font, Vector2(from, y), text, HORIZONTAL_ALIGNMENT_LEFT, see.position.x - from - 4.0, _font - 1, color)
 	var last: bool = _room.seen + 1 >= outlets.size()
-	_draw_button("see", "See it  O" if _room.seen < 0 else "Back  O" if last else "Next  O", _room.seen >= 0, Color.TRANSPARENT if _room.seen >= 0 or not outlets.is_empty() else Color(PALE, 0.2))
+	if outlets.is_empty() and _room.seen < 0:
+		return
+	_draw_button("see", "See it  O" if _room.seen < 0 else "Back  O" if last else "Next  O", _room.seen >= 0)
 
 
 func _draw_stairs_buttons() -> void:
@@ -1124,12 +1126,12 @@ func _tip() -> String:
 func _draw_button(name: String, text: String, on: bool, tint := Color.TRANSPARENT) -> void:
 	var font := get_theme_font("font", "Label")
 	var at: Rect2 = _buttons()[name]
-	_face.draw_rect(at, Color(ROOM, 0.32) if on else Color(PALE, 0.16 if _over == name else 0.07))
-	if tint.a > 0.5:
-		_face.draw_rect(at, Color(tint, 0.45 if _over == name else 0.25))
-	_face.draw_rect(at, ROOM if on else tint if tint.a > 0.0 else Color(PALE, 0.35), false, 1.0)
+	if not at.has_area():
+		return
+	var off: bool = tint.a > 0.0 and tint.a < 0.5
+	_face.draw_style_box(HudStyle.label_plate(tint if tint.a > 0.5 else Color.TRANSPARENT, "pressed" if on else "disabled" if off else "hover" if _over == name else "normal"), at)
 	_face.draw_string(font, Vector2(at.position.x, at.get_center().y + 4.5), text,
-		HORIZONTAL_ALIGNMENT_CENTER, at.size.x, _font - 1, PALE)
+		HORIZONTAL_ALIGNMENT_CENTER, at.size.x, _font - 1, HudStyle.INK if on else HudStyle.MUTED if off else PALE)
 
 
 func _draw_ladder(at: Rect2, color := LADDER) -> void:

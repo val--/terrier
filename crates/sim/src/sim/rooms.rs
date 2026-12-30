@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::dug::{bears, in_turn};
 use super::more::{MORE_WAYS, MoreWay};
-use super::spiral::{is_pillar, is_well, leaves_joined, winds_through};
+use super::spiral::{climbs_into, is_pillar, is_well, leaves_joined, winds_through};
 use super::tasks::{manhattan, out_of_reach};
 use super::{
     DigError, Event, OrderId, OrderKind, Sim, Task, TickReport, WayIn, WayKind, check_blocks,
@@ -226,7 +226,7 @@ impl std::error::Error for RoomError {}
 impl Sim {
     /// What a room from `low` to `high` (its lowest and highest corner blocks) would order, or why it
     /// cannot be: every solid block of the box must be one a dig takes and free of orders, with a whole
-    /// level of ground over it and under it. Blocks open already are left as they are, so a room
+    /// level of ground over it and under it, but where a spiral goes through. Blocks open already are left as they are, so a room
     /// can be made larger or taller, and so are stairs and what they stand on. It reads the world as the colony knows it.
     pub fn check_room(&self, low: Pos, high: Pos, wish: RoomWish) -> Result<RoomPlan, RoomError> {
         self.check_room_with(low, high, wish, &self.reaches())
@@ -534,7 +534,7 @@ impl Sim {
                 Err(e) => return Err(RoomError::Block(p, e)),
             }
         }
-        if let Some(p) = level(low.y).find(|p| !holds(p.down())) {
+        if let Some(p) = level(low.y).find(|p| !holds(p.down()) && !climbs_into(world, *p)) {
             return Err(RoomError::NoFloor(p));
         }
         if digs.is_empty() && ladders.is_empty() && (same || wish.access.is_none()) {

@@ -118,6 +118,10 @@ func _lays_out() -> bool:
 	await _drag(at.call(from), at.call(to))
 	await kit.frames(3)
 	await kit.shot("119c_laid_out")
+	# The room over it is told of, the two sides drawn from its corner in line.
+	var guides: Array = main.planning.guides
+	if guides.is_empty() or not guides[0].over or not guides[0].sides.has("x0") or not guides[0].sides.has("z0"):
+		return kit.fail("planning shots: drawn under a room, from its corner, told: %s" % [guides])
 	var room: Dictionary = main._check_room()
 	if room.is_empty() or room.low != from or Vector2i(room.high.x, room.high.z) != Vector2i(to.x, to.z):
 		return kit.fail("planning shots: drawn from %s to %s, laid out %s" % [from, to, room])
@@ -139,6 +143,11 @@ func _lays_out() -> bool:
 		if frame.intersects(main.section.get_global_rect()) or not Rect2(Vector2.ZERO, _screen()).encloses(frame):
 			return kit.fail("planning shots: the room, at %s, is under the section, %s, or out of view (%d)" % [frame, main.section.get_global_rect(), k])
 	await kit.shot("119c_clear_of_the_section")
+	main._put_room(room.low + Vector3i(1, 0, 0))
+	await kit.real_seconds(1.0)
+	await kit.shot("119h_out_of_line")
+	if main.planning.guides.is_empty() or main.planning.guides[0].sides.has("x0") or not main.planning.guides[0].sides.has("z0"):
+		return kit.fail("planning shots: moved a cell aside, told: %s" % [main.planning.guides])
 	main._put_room(room.low)
 	main.section.access_chosen.emit("stairs")
 	await kit.real_seconds(1.0)

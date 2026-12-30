@@ -225,6 +225,7 @@ var _pause_key: Label
 var _laying := false
 var _time_held := false
 const HELD := "until it is ordered or dropped"
+const CLOSED := "until you close it"
 ## How far, in pixels, the mouse may move between a press and its release for a click.
 const TAP := 8.0
 ## How far over the room its own ladder or spiral goes, and its other ways out (TerrierSim.check_room). Never changed in place.
@@ -857,7 +858,7 @@ func _ready() -> void:
 	$HUD.add_child(tools)
 	_update_tool_hud()
 	_build_map_legend()
-	room_tags = RoomTags.new(sim, HUD_PANEL)
+	room_tags = RoomTags.new(sim)
 	room_tags.on_screen = _on_screen
 	planning = Planning.new(sim, world, rig, $Props)
 	add_child(planning)
@@ -867,8 +868,8 @@ func _ready() -> void:
 	grips = RoomGrips.new(sim, rig)
 	$HUD.add_child(grips)
 	$HUD.move_child(grips, 1)  # under the panels
-	stairs_tag = StairsTag.new(HUD_PANEL)
-	room_card = RoomCard.new(HUD_PANEL)
+	stairs_tag = StairsTag.new()
+	room_card = RoomCard.new()
 	room_card.access_chosen.connect(_choose_access)
 	room_card.surfaced.connect(_stairs_to_surface)
 	room_card.ordered.connect(room_click)
@@ -1020,6 +1021,7 @@ func _process(delta: float) -> void:
 		if planning.on:
 			planning.pointed = _planned_room()
 			var arrivals: Array = _arrivals(_check_room()) if _has_grips() else []
+			grips.lowest = tools.get_global_rect().position.y
 			grips.follow(_check_room() if _has_grips() else {}, _over_grip, arrivals, room_card.get_rect() if room_card.visible else Rect2())
 			planning.joined = arrivals.filter(func(out): return out.leads).map(func(out): return out.at)
 			var told := grips.places()
@@ -1029,6 +1031,8 @@ func _process(delta: float) -> void:
 			if room_ghost.visible:
 				var stood := Vector3(room_ghost.position)
 				told.append(_box_on_screen(stood - Vector3(0.3, 0.0, 0.3), stood + Vector3(0.3, 1.0, 0.3)))
+			planning.ordered = room_tags.rooms
+			planning.aim = hover.block if _tool_is("room") and hover.get("hit", false) and get_viewport().gui_get_hovered_control() == null else null
 			planning.follow(_check_room(), sim.view_level(), _room_height if _tool_is("room") else 1, told)
 			planning.keep_clear(_check_room() if _seen < 0 and not _room.is_empty() else {}, section.get_global_rect() if section.visible else Rect2(),
 				[level_panel, pause_mark].filter(func(c): return c.is_visible_in_tree()).map(func(c): return c.get_global_rect()))
@@ -1611,6 +1615,8 @@ func _build_new_game() -> void:
 	add_child(_ask_new)
 	_ask_cancel = ConfirmationDialog.new()
 	_ask_cancel.cancel_button_text = "Keep digging"
+	HudStyle.dress_dialog(_ask_new)
+	HudStyle.dress_dialog(_ask_cancel)
 	_ask_cancel.confirmed.connect(func(): _cancel_then.call())
 	add_child(_ask_cancel)
 	new_game.pressed.connect(func():
@@ -1900,7 +1906,6 @@ func look_at_cell(at: Vector2) -> void:
 func toggle_pause() -> void:
 	if _laying:  # goes on when the room is ordered or dropped, also when the player had paused it before
 		_time_held = true
-		_pause_key.text = HELD
 		_refused_flash = 0.6
 		_layout_hud()
 		return
@@ -1939,8 +1944,13 @@ func _hold_time() -> void:
 	elif not laying and _time_held:
 		_time_held = false
 		GameSpeed.toggle_pause()
-	_pause_key.text = "until you answer" if _time_held and _ask_cancel.visible else HELD if _time_held else "Space to resume"
+	_tell_pause()
 	_layout_hud()
+
+
+## What the game waits for, paused. A room ordered already is there whatever comes: it is closed.
+func _tell_pause() -> void:
+	_pause_key.text = "Space to resume" if not _time_held else "until you answer" if _ask_cancel.visible else CLOSED if _check_room().get("as_is", false) else HELD
 
 
 func _exit_tree() -> void:
@@ -2352,6 +2362,8 @@ func _layout_hud(real := 0.0) -> void:
 	speed_keys.position = Vector2(sky_clock.get_rect().end.x + 8.0, help.position.y)
 	level_panel.position = Vector2(help.position.x, help.position.y + help.size.y + 4.0)
 	pause_mark.visible = GameSpeed.paused()
+	if _laying:
+		_tell_pause()
 	_pause_edge.visible = pause_mark.visible
 	_pause_edge.size = view
 	var level_column := column
@@ -3886,6 +3898,14 @@ func _room_tall() -> int:
 	return clampi(_room_height, allowed.x, allowed.y)
 
 
+## `hint` without what the card says in the planning view: its buttons name their keys.
+func _beside_card(hint: String) -> String:
+	if not _has_grips():
+		return hint
+	var rest := "   ".join(Array(hint.split("   ")).filter(func(part): return not part.begins_with("Enter:") and not part.begins_with("Esc:")))
+	return rest.left(1).to_upper() + rest.substr(1)
+
+
 ## What to do next with the room laid out (`room`: _check_room).
 func _room_hint(room: Dictionary) -> String:
 	if room.has("stairs"):
@@ -4299,9 +4319,9 @@ func _update_hover(screen_pos: Vector2) -> void:
 			_say("Out: %s   drag it: move it   O: %s   Enter: order it   Esc: drop it" % [room.outlets[_seen].place,
 				"the next one" if _seen + 1 < room.outlets.size() else "back"], true)
 		elif room.has("stairs"):  # its tag says the rest
-			_say(_room_hint(room), room.ok or room.as_is)
+			_say(_beside_card(_room_hint(room)), room.ok or room.as_is)
 		else:
-			_say("%s   %s" % ["Room: %d × %d, %d high" % [size.x, size.z, size.y] if brief else room.text, _room_hint(room)],
+			_say(_beside_card(_room_hint(room)) if _has_grips() else "%s   %s" % ["Room: %d × %d, %d high" % [size.x, size.z, size.y] if brief else room.text, _room_hint(room)],
 				room.ok or room.as_is)
 		dragging = true
 		low = room.low
