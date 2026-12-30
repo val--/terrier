@@ -363,6 +363,9 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   from its floor and a ladder up to where dwarves walk (its own taken on up first), or stairs when the room has stairs. None when the way is ordered already;
   none found: it is ordered all the same, and waits. One that loses its way in while it is dug gets another.
   It is dragged to another wall as the room's ladder is, in 3D, on the map or in the section, and goes to the nearest place that leads out (`RoomWish::entry`).
+  A room asked for with stairs that nobody gets to has one staircase, not one in it and another out of it (`check_room_with`): in a room 2 high, dug from its
+  floor, the stairs out start at that floor and it has no others; in a higher one they go on from its own past the door, straight on where the ground lets them
+  (`RoomPlan::stairs_joined`; up to `ASIDE` cells from where they are put), and are dragged as one with them (`stairs_go_on`).
   Along a wall it stays what it is, stairs or a ladder, at the nearest place that takes it; it becomes another only in a wall that takes none of its kind.
 - A room ordered on another level than the shown one has only its place marked on the ground, faintly, and its tag says how far its floor is.
 - Each room ordered has a tag over it, in both views and from any level (`room_tags.gd`, `Sim::rooms_ordered`): green, being dug and by how many;

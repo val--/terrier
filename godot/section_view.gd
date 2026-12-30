@@ -561,7 +561,7 @@ func _part(at: Vector2) -> String:
 			continue
 		for block: Vector3i in way.blocks:
 			if not _hidden.has(block.y) and _spot(block).grow(1.0).has_point(at):
-				return way.part
+				return "access" if way.part == "entry" and _room.goes_on else way.part  # one staircase: it is moved whole
 	if at.y > box.position.y and at.y < box.end.y:
 		if absf(at.x - box.position.x) < REACH:
 			return "left"

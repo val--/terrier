@@ -15,7 +15,9 @@ use super::dug::{bears, in_turn};
 use super::more::{MORE_WAYS, MoreWay};
 use super::spiral::{is_pillar, is_well, leaves_joined, winds_through};
 use super::tasks::{manhattan, out_of_reach};
-use super::{DigError, Event, OrderId, OrderKind, Sim, Task, TickReport, check_blocks};
+use super::{
+    DigError, Event, OrderId, OrderKind, Sim, Task, TickReport, WayIn, WayKind, check_blocks,
+};
 use crate::path::Reach;
 use crate::world::{Dir, Pos, World};
 
@@ -23,6 +25,9 @@ use crate::world::{Dir, Pos, World};
 pub const ROOM_HEIGHTS: (i32, i32) = (2, 6);
 /// The levels dug from a room's floor: the one he stands on and the one over his head.
 const REACH: i32 = 2;
+
+/// How far from where they are put a room's stairs may go to lead out in a straight line.
+const ASIDE: u32 = 3;
 
 /// Which room an order is part of and when it is worked. Saved with the task, left out for the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +131,26 @@ pub struct RoomPlan {
     pub shut: bool,
 }
 
+impl RoomPlan {
+    /// Whether the stairs of its way in go on from the door of its own: they are one staircase, and moved as one.
+    pub fn stairs_go_on(&self) -> bool {
+        let Some((access, way)) = self.access.as_ref().zip(self.way_in.as_ref()) else {
+            return false;
+        };
+        access.kind == Access::Stairs
+            && way.kind == WayKind::Stairs
+            && (access.blocks.last().zip(way.rise))
+                .is_some_and(|(&door, rise)| rise.step(door, 0) == way.blocks[0])
+    }
+
+    /// Whether they do so straight on.
+    pub fn stairs_joined(&self) -> bool {
+        self.stairs_go_on()
+            && (self.access.as_ref().zip(self.way_in.as_ref()))
+                .is_some_and(|(access, way)| access.rises.last() == way.rise.as_ref())
+    }
+}
+
 /// Why a room is refused: nothing of it is ordered then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoomError {
@@ -204,6 +229,122 @@ impl Sim {
         wish: RoomWish,
         reaches: &[Reach],
     ) -> Result<RoomPlan, RoomError> {
+        if wish.access != Some(Access::Stairs) {
+            return self.plan_with_ways(low, high, wish, reaches);
+        }
+        // One staircase, not one in the room and another out of it. In a low room, dug from its floor, the stairs out start there.
+        if high.y - low.y < REACH && self.room_access(low, high).is_none() {
+            let bare = RoomWish {
+                access: None,
+                ..wish
+            };
+            if self.has_stairs_out(low, high) {
+                return self.plan_with_ways(low, high, bare, reaches);
+            }
+            // Begun, all but their lowest flight.
+            if let Some((foot, wall)) = self.last_flight_out(low, high) {
+                let mut plan = self.plan_with_ways(low, high, bare, reaches)?;
+                if plan.way_in.is_none() && !plan.steps.iter().any(|s| s.0 == foot) {
+                    plan.steps.insert(0, (foot, OrderKind::Step(wall), 0));
+                    plan.way_in = Some(WayIn {
+                        kind: WayKind::Stairs,
+                        blocks: vec![foot],
+                        rise: Some(wall),
+                    });
+                }
+                return Ok(plan);
+            }
+            let out = RoomWish {
+                entry: wish.entry.or(wish.at),
+                ..wish
+            };
+            if let Ok(plan) = self.plan_ways(low, high, bare, out, reaches)
+                && (plan.way_in.as_ref()).is_some_and(|w| w.kind == WayKind::Stairs)
+            {
+                return Ok(plan);
+            }
+        }
+        // In a higher one they go on out in line with those in it, along the wall where they can.
+        let wish = RoomWish {
+            at: wish.at.or(wish.entry),
+            ..wish
+        };
+        let plan = self.plan_with_ways(low, high, wish, reaches)?;
+        if plan.way_in.is_none() || plan.stairs_joined() {
+            return Ok(plan);
+        }
+        // Along a side of the room, or, put somewhere, a few cells from there at most.
+        let places: Vec<Pos> = match (wish.at, plan.access.as_ref()) {
+            (Some(at), Some(access)) => {
+                let near = |p: &Pos| manhattan(*p, at);
+                let mut cells: Vec<Pos> = (super::LADDER_WALLS.into_iter())
+                    .map(|wall| wall_cells(low, high, wall))
+                    .find(|cells| cells.contains(&access.foot))
+                    .unwrap_or_default();
+                cells.retain(|p| near(p) <= ASIDE && *p != access.foot);
+                cells.sort_by_key(near);
+                cells
+            }
+            _ => (super::LADDER_WALLS.into_iter())
+                .flat_map(|wall| {
+                    let cells = wall_cells(low, high, wall);
+                    [cells.first().copied(), cells.last().copied()]
+                })
+                .flatten()
+                .collect(),
+        };
+        let joined = (places.into_iter()).find_map(|at| {
+            let along = RoomWish {
+                at: Some(at),
+                ..wish
+            };
+            (self.plan_with_ways(low, high, along, reaches).ok()).filter(RoomPlan::stairs_joined)
+        });
+        Ok(joined.unwrap_or(plan))
+    }
+
+    /// Whether stairs go up out of the room from its floor, through one of its walls.
+    fn has_stairs_out(&self, low: Pos, high: Pos) -> bool {
+        super::LADDER_WALLS.into_iter().any(|wall| {
+            (wall_cells(low, high, wall).into_iter())
+                .any(|p| self.world.is_step(p) && self.world.ramp(p) == Some(wall))
+        })
+    }
+
+    /// The flight still to be cut at the foot of stairs that come down to one of the room's walls, and the way it rises.
+    fn last_flight_out(&self, low: Pos, high: Pos) -> Option<(Pos, Dir)> {
+        let world = &self.world;
+        super::LADDER_WALLS.into_iter().find_map(|wall| {
+            let foot = (wall_cells(low, high, wall).into_iter()).find(|&p| {
+                let next = wall.step(p, 1);
+                world.is_step(next)
+                    && world.ramp(next) == Some(wall)
+                    && check_blocks(world, p, OrderKind::Step(wall)).is_ok()
+            })?;
+            Some((foot, wall))
+        })
+    }
+
+    /// The room with the ways out `wish` asks for, and a way in when it needs one.
+    fn plan_with_ways(
+        &self,
+        low: Pos,
+        high: Pos,
+        wish: RoomWish,
+        reaches: &[Reach],
+    ) -> Result<RoomPlan, RoomError> {
+        self.plan_ways(low, high, wish, wish, reaches)
+    }
+
+    /// As `plan_with_ways`, its way in as `out` asks.
+    fn plan_ways(
+        &self,
+        low: Pos,
+        high: Pos,
+        wish: RoomWish,
+        out: RoomWish,
+        reaches: &[Reach],
+    ) -> Result<RoomPlan, RoomError> {
         let plan = match self.plan_room(low, high, wish, reaches) {
             // Dug already, to be given one more way out.
             Err(RoomError::Open) if wish.up > 0 || wish.more.iter().any(Option::is_some) => {
@@ -221,7 +362,7 @@ impl Sim {
         if plan.steps.is_empty() {
             return Err(RoomError::Open);
         }
-        Ok(self.with_way_in(low, high, wish, reaches, plan))
+        Ok(self.with_way_in(low, high, out, reaches, plan))
     }
 
     /// For a room refused by `RoomError::NoRoof`, the nearest to it that could be: how many levels down, and how high. As high as

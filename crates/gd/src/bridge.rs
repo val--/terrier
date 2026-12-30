@@ -2677,7 +2677,13 @@ fn way_in_text(plan: &RoomPlan) -> String {
     let Some(way) = &plan.way_in else {
         return String::new();
     };
-    let n = way.blocks.len();
+    // Stairs that go on from the room's own are told as one, from its floor up.
+    let own = if plan.stairs_go_on() {
+        (plan.access.as_ref()).map_or(0, |a| a.rises.len())
+    } else {
+        0
+    };
+    let n = way.blocks.len() + own;
     let many = if n == 1 { "" } else { "s" };
     match way.kind {
         WayKind::Gallery => format!(". Way in: a gallery, {n} block{many} long"),
@@ -2791,6 +2797,10 @@ fn room_answer(
         ("entry", entry.to_variant()),
         ("entry_kind", entry_kind.to_variant()),
         ("entry_rise", entry_rise.to_variant()),
+        (
+            "goes_on",
+            (plan.as_ref().is_ok_and(RoomPlan::stairs_go_on)).to_variant(),
+        ),
         ("verdict", verdict.to_variant()),
         ("tone", tone.to_variant()),
         ("ok", plan.is_ok().to_variant()),

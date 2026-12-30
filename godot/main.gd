@@ -2372,7 +2372,7 @@ func _room_part(mouse: Vector2) -> Dictionary:
 			if room.more[i].way.any(func(b): return Vector2(b.x, b.z) == on):
 				return {"part": "way:%d" % i, "y": low.y}
 		if entry.any(func(b): return Vector2(b.x, b.z) == on):
-			return {"part": "entry", "y": low.y}
+			return {"part": "access" if room.goes_on else "entry", "y": low.y}
 		if steps.any(func(b): return Vector2(b.x, b.z) == on):
 			return {"part": "access", "y": low.y}
 		if not room.dug and Rect2(low.x, low.z, size.x, size.z).has_point(on + Vector2(0.5, 0.5)):
@@ -2389,6 +2389,8 @@ func _room_part(mouse: Vector2) -> Dictionary:
 			if at != null and (met == null or from.distance_squared_to(at) < from.distance_squared_to(met)):
 				met = at
 				part = "entry" if i == -2 else "access" if i < 0 else "way:%d" % i
+	if part == "entry" and room.goes_on:  # one staircase: it is moved whole
+		part = "access"
 	if met != null:
 		return {"part": part, "y": met.y}
 	met = null if room.dug else AABB(low, size).intersects_ray(from, along)

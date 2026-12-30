@@ -907,6 +907,82 @@ fn the_way_in_starts_where_it_is_asked() {
     }
 }
 
+/// Asked for stairs, a room nobody gets to has one staircase out: from its floor in a low room, else its own that go on straight past their door.
+#[test]
+fn a_room_with_stairs_has_one_staircase_out() {
+    for height in ROOM_HEIGHTS.0..=ROOM_HEIGHTS.1 {
+        let what = format!("{height} high");
+        let mut s = colony(rock(), 5);
+        // From lower the stairs out of its floor would run off the world.
+        let (low, high) = corners((6, 5), height);
+        let (low, high) = (low.offset(0, 3, 0), high.offset(0, 3, 0));
+        let plan = s.order_room(low, high, STAIRS).unwrap();
+        let way = plan.way_in.clone().unwrap();
+        assert_eq!(way.kind, WayKind::Stairs, "{what}");
+        if height == 2 {
+            assert_eq!((&plan.access, way.blocks[0].y), (&None, low.y), "{what}");
+        } else {
+            assert!(plan.stairs_joined(), "{what}: {plan:?}");
+        }
+        let steps = |s: &Sim| {
+            (0..SIDE * SIDE * TOP)
+                .map(|i| Pos::new(i % SIDE, i / (SIDE * SIDE), i / SIDE % SIDE))
+                .filter(|&p| s.world().is_step(p))
+                .count() as i32
+        };
+        assert!(dig(&mut s, 20_000).is_some(), "{what}: {:?}", s.tasks());
+        assert_eq!(steps(&s), TOP - low.y, "{what}");
+        assert_eq!(s.reaches().len(), 1, "{what}");
+        // Dug, it asks for no others.
+        if height == 2 {
+            assert_eq!(s.check_room(low, high, STAIRS), Err(RoomError::Open));
+        }
+    }
+}
+
+/// Changed while it is dug, its stairs begun, it is given no second ones.
+#[test]
+fn a_low_room_changed_as_its_stairs_are_dug_keeps_them_alone() {
+    let mut s = colony(rock(), 5);
+    let (low, high) = corners((6, 5), 2);
+    let (low, high) = (low.offset(0, 3, 0), high.offset(0, 3, 0));
+    s.order_room(low, high, STAIRS).unwrap();
+    for _ in 0..40 {
+        for _ in 0..100 {
+            s.tick();
+        }
+        let Some(work) = s.rooms_ordered(&s.reaches()).pop() else {
+            return;
+        };
+        let plan = (s.clone())
+            .change_room(work.id, low, high.offset(0, 0, 1), STAIRS)
+            .unwrap();
+        assert_eq!(plan.access, None);
+        assert!(!plan.shut);
+        let last = s.world().is_full(Pos::new(high.x + 1, low.y, 11));
+        assert_eq!(plan.way_in.is_some(), last);
+    }
+    panic!("not dug: {:?}", s.tasks());
+}
+
+/// Dragged along a wall, the staircase of a high room goes with its foot, in one piece.
+#[test]
+fn stairs_that_go_on_out_are_moved_whole() {
+    let s = colony(rock(), 5);
+    let (low, high) = corners((6, 6), 3);
+    for z in low.z..=high.z {
+        let at = Pos::new(low.x - 1, low.y, z);
+        let wish = RoomWish {
+            at: Some(at),
+            entry: Some(Pos::new(low.x, low.y, high.z + 1)),
+            ..STAIRS
+        };
+        let plan = s.check_room(low, high, wish).unwrap();
+        assert_eq!(plan.access.as_ref().unwrap().foot, at);
+        assert!(plan.stairs_go_on(), "{plan:?}");
+    }
+}
+
 #[test]
 fn the_way_in_keeps_its_kind_along_a_wall() {
     let s = colony(rock(), 5);

@@ -188,6 +188,12 @@ impl Sim {
             let on = Dir::ALL.into_iter().filter(|&d| d != rise.opposite());
             starts.extend(on.map(|d| (d.step(door, 0), d)));
         }
+        // Past that door, straight on first: its stairs go on.
+        let turns = |p: Pos, out: Dir| match door {
+            Some((door, rise)) if rise.step(door, 0) == p && out == rise => 0,
+            Some((door, _)) if out.step(door, 0) == p => 1,
+            _ => 2,
+        };
         let mut ways: Vec<((u8, i32, i32), WayIn, OrderKind)> = Vec::new();
         let off = |p: Pos| {
             let (x, z) = (2 * p.x - low.x - high.x, 2 * p.z - low.z - high.z);
@@ -215,7 +221,7 @@ impl Sim {
                     blocks,
                     rise: None,
                 };
-                ways.push(((1, cost, 0), way, OrderKind::Ladder(wall)));
+                ways.push(((3, cost, 0), way, OrderKind::Ladder(wall)));
             }
         }
         for (p, out) in starts {
@@ -232,7 +238,7 @@ impl Sim {
                     blocks: gallery,
                     rise: None,
                 };
-                ways.push(((1, cost, off(p)), way, OrderKind::Dig));
+                ways.push(((3, cost, off(p)), way, OrderKind::Dig));
             }
             if wish.access == Some(Access::Stairs) {
                 let step = |k: i32| p.offset(dx * k, k, dz * k);
@@ -252,7 +258,7 @@ impl Sim {
                         blocks: flights[..n].to_vec(),
                         rise: Some(out),
                     };
-                    ways.push(((0, n as i32, off(p)), way, carved));
+                    ways.push(((turns(p, out), n as i32, off(p)), way, carved));
                 }
             }
             if let Some(blocks) = climbs(p) {
@@ -262,7 +268,7 @@ impl Sim {
                     blocks,
                     rise: None,
                 };
-                ways.push(((1, cost, off(p)), way, OrderKind::Ladder(out)));
+                ways.push(((3, cost, off(p)), way, OrderKind::Ladder(out)));
             }
         }
         ways.sort_by_key(|w| w.0);
@@ -281,7 +287,11 @@ impl Sim {
         };
         // The nearest to where it is asked. It stays what it is when not asked anywhere, if that wall takes it at all:
         // dragged along, it does not turn from stairs to a ladder and back.
-        if let Some(at) = wish.entry
+        // Stairs that go on from the room's own go with them, wherever they are.
+        let go_on = (ways.iter())
+            .take_while(|(key, ..)| key.0 < 2)
+            .any(|(_, way, kind)| door.is_some() && fits(way, *kind).is_some());
+        if let Some(at) = wish.entry.filter(|_| !go_on)
             && let Some(own) = (ways.iter())
                 .find(|(_, way, kind)| fits(way, *kind).is_some())
                 .map(|w| w.1.kind)
