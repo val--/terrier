@@ -1805,6 +1805,11 @@ impl TerrierSim {
         self.tool == Tool::Smooth
     }
 
+    /// Whether the tool's work starts in a wall: it takes the block pointed at over a tall room's floor, not the floor.
+    pub fn goes_in_walls(&self) -> bool {
+        matches!(self.tool, Tool::Stairs | Tool::Ladder)
+    }
+
     /// Whether the tool takes any block of a tall room's wall, whatever its level: it digs walls, or cancels orders on them.
     pub fn takes_walls(&self) -> bool {
         matches!(self.tool, Tool::Dig | Tool::Cancel)

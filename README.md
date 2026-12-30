@@ -388,8 +388,8 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
 
 A tall room shows whole from its floor's level (`crates/gd/src/tall.rs`): a roofed, known region 2 to 8 levels high
 (`MOST`), of 4 cells or more, most of it standing on that level; a cavern too. The walls that face the camera rise to the
-ceiling, those on its side stay cut, whichever way it turns. They hide nothing (`view3d.rs` `raised`): one opens on
-another room's floor or the open ground behind it, on a ladder from foot to top, and round the rock the pointer is on. Its stairs show whole, with the rock
+ceiling, those on its side stay cut, whichever way it turns. One opens (`view3d.rs` `raised`) on a
+ladder alone, from foot to top. Pointed at over the shown level, it gives the floor at its foot, or for a ladder or stairs its own block. Its stairs show whole, with the rock
 they stand on and their door. The dwarves up in
 the room show too (`TerrierView.is_in_tall_room`). From its upper levels it shows the same, down to its floor, as bright and lit by the same
 lamps and torches (`tall::sunk`): only the ground round it is cut higher, and a pale line on its walls goes on from that ground's contour, to tell
@@ -405,6 +405,8 @@ PgDn / PgUp and the refusals are the map's own code on that cell (`pick_cell` in
   itself; the side of a wall by the open cell at its foot, never the wall. Seen tilted, the near
   wall hides the floor of a one-cell corridor and the far wall's side fills its opening: pointing
   there gives the corridor. Open space the colony does not know gives the rock it looks like.
+- The hover is a box over the whole block, its edges seen through the ground (`main.gd` `_aim_box`), a flat tile on a floor, and with the room
+  tool all of a room already dug; a tag by the pointer names it and its level (`_tell_aim`).
 - Four angles, C going from one to the next (`camera_rig.gd` `ANGLES`): 35° over the ground, 45° (the default, `main.gd` `START_ANGLE`), 60°, and from above. From above
   the grid is turned as on the map, north up, so a rectangle of cells is one on screen; Q / E turn it
   by quarters, by eighths at the others. The angle glides and never changes on its own.
@@ -622,7 +624,8 @@ follows the dwarf; changing it by hand turns follow off.
   The view then goes to the level of what was ordered (`_go_to`), up or down, so that the way on from it is on that level too. What a wall hides of a
   drag shows through it, fainter. An order in rock over the shown level does not show: it would look given on that level.
   Cancel takes its orders the same way (`tall.rs` `pointed_wall`, `main.gd` `_lay_on_wall`). A block out of a dwarf's reach waits, as any.
-- A tunnel one block wide is never hidden: the rock before it, from where the camera is, opens on its floor (`tall.rs` `narrow`, `view3d.rs` `before_way`), but for the wall of a room it comes out in, which stays whole: open slantwise it looked split.
+- The rock and the walls before a tunnel or a room stay whole, from wherever the camera is: opened on what is behind, they looked split, notched or holed, and the holes
+  moved with the view. The contour tells the way, dwarves and stones behind show through hatched (`xray.gd`), and X lowers the walls.
   That rock is pointed at and dug as before. Shots of both: `--tall-walls-only` (`shots/tall_walls.gd`, `112*.png`), in no other run.
 - The colony as a model (0 over the whole world; 0 again goes back outdoors, a tool to the level cut): all that is dug or known under the ground at
   once, its rooms, stairs and caverns, with who is in them, under the lie of the land as dark blue glass, which never veils them. No tree nor grass shows. A

@@ -242,54 +242,6 @@ fn sunk(world: &World, known: &Known, level: i32) -> Vec<u8> {
     sunk
 }
 
-/// The narrow ways of `level`, per column: 255 for a cell of a tunnel one block wide, open, known to the colony and under a roof; 128 for the rock near
-/// enough to hide its floor from the camera (`view3d.rs`, `before_way`), but for the blocks round what is wider, as a room: its wall
-/// stays whole, open slantwise beside its stairs it looked split; 0 elsewhere.
-pub fn narrow(world: &World, known: &Known, level: i32, tall: &Tall) -> Vec<u8> {
-    /// How many cells away rock one level high hides the ground, the camera 35 degrees down.
-    const HIDES: i32 = 2;
-    let size = world.size();
-    let open = |x: i32, z: i32| {
-        let p = Pos::new(x, level, z);
-        world.in_bounds(p) && known.contains(p) && !world.is_full(p)
-    };
-    let wide = |x: i32, z: i32| {
-        [(0, 0), (-1, 0), (0, -1), (-1, -1)].iter().any(|(a, b)| {
-            [(0, 0), (1, 0), (0, 1), (1, 1)]
-                .iter()
-                .all(|(c, d)| open(x + a + c, z + b + d))
-        })
-    };
-    let walls = |x: i32, z: i32| (-1..=1).any(|dz| (-1..=1).any(|dx| wide(x + dx, z + dz)));
-    let of_a_way = |x: i32, z: i32| {
-        let p = Pos::new(x, level, z);
-        open(x, z)
-            && !wide(x, z)
-            && !world.is_ladder(p)
-            && world.surface_level(x, z).is_some_and(|top| top > level + 1)
-            && (tall.heights.get((z * size.x + x) as usize)).is_none_or(|&high| high < 2)
-    };
-    let mut ways = vec![0; (size.x * size.z) as usize];
-    for z in 0..size.z {
-        for x in 0..size.x {
-            if !of_a_way(x, z) {
-                continue;
-            }
-            for dz in -HIDES..=HIDES {
-                for dx in -HIDES..=HIDES {
-                    let (x, z) = (x + dx, z + dz);
-                    if x < 0 || z < 0 || x >= size.x || z >= size.z || open(x, z) || walls(x, z) {
-                        continue;
-                    }
-                    ways[(z * size.x + x) as usize] = 128;
-                }
-            }
-            ways[(z * size.x + x) as usize] = 255;
-        }
-    }
-    ways
-}
-
 impl Tall {
     /// `sunk` in the column of `p`, in a world of `size`.
     pub fn sunk_at(&self, size: Pos, p: Pos) -> i32 {
@@ -430,22 +382,6 @@ mod tests {
                 "{level}"
             );
         }
-    }
-
-    #[test]
-    fn a_tunnel_one_wide_is_a_narrow_way_and_a_room_is_not() {
-        let w = world();
-        let known = Known::all(w.size());
-        let ways = narrow(&w, &known, 2, &heights(&w, &known, 2));
-        let of = |x: i32, z: i32| ways[(z * 12 + x) as usize];
-        assert_eq!([of(1, 3), of(0, 2), of(0, 4)], [255, 128, 128]);
-        // The room's wall on both sides of the tunnel's mouth stays whole.
-        assert_eq!([of(1, 2), of(1, 4)], [0, 0]);
-        assert_eq!([of(2, 3), of(3, 3), of(8, 6)], [0, 0, 0]);
-        // What nobody knows of is not told.
-        let unknown = Known::new(w.size());
-        let ways = narrow(&w, &unknown, 2, &Tall::default());
-        assert!(ways.iter().all(|&way| way == 0));
     }
 
     #[test]

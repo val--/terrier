@@ -395,35 +395,10 @@ bool is_door(vec2 at) {
 	return what > 0.25 && what < 0.75;
 }
 
-// Whether a cell open at the level lies on the way from `at` along `by`, a block's height of it on the ground: cell after cell, so what opens
-// has straight edges (a few points of it made them teeth).
-bool opens_on(vec2 at, vec2 by) {
-	vec2 cell = floor(at);
-	vec2 dir = sign(by);
-	vec2 each = 1.0 / max(abs(by), vec2(1e-5));
-	vec2 next = (cell + max(dir, vec2(0.0)) - at) * dir * each;
-	for (int i = 0; i < 6; i++) {
-		if (room(cell + 0.5).b > 0.5) {
-			return true;
-		}
-		if (min(next.x, next.y) > 1.0) {
-			return false;
-		}
-		if (next.x < next.y) {
-			cell.x += dir.x;
-			next.x += each.x;
-		} else {
-			cell.y += dir.y;
-			next.y += each.y;
-		}
-	}
-	return false;
-}
-
 // Over the shown level, only the walls of its tall rooms show (`tall.rs`), up to their ceiling: how high the room before
 // this one goes, 0 where nothing is to be drawn. Those that turn their back to the camera, on its side,
-// are culled. None hides anything: where the floor of another room, or the ground outdoors, lies behind on the level, or the
-// rock the player points at, or a ladder, the wall opens on it.
+// are culled. They stay whole, but before a ladder, which shows from foot to top:
+// opened on what lies behind, or under the pointer, they looked holed, and the holes moved with the view.
 float raised(vec3 at, vec3 way, float kind, vec3 toward) {
 	vec2 front = at.xz;
 	if (wound(kind)) {
@@ -456,18 +431,12 @@ float raised(vec3 at, vec3 way, float kind, vec3 toward) {
 		if (room(behind).r * 255.0 > 1.5) {  // a block left at its ceiling, cut away with it: its sides stood in the air
 			return 0.0;
 		}
-		if (opens_on(behind + away * (over - share), away * share)) {
-			return 0.0;
-		}
 		// A ladder in the wall shows from foot to top, and who climbs it.
 		for (float h = 0.0; h < over; h += 0.3) {
 			vec4 shaft = room(behind + away * (over - h));
 			if (shaft.g > 0.5 && h < shaft.r * 255.0) {
 				return 0.0;
 			}
-		}
-		if (opens && pointer.z > 0.5 && room(pointer.xy).b < 0.5 && distance(at.xz + away * (over - share), pointer.xy) < 1.8) {
-			return 0.0;
 		}
 	}
 	return high;
@@ -483,10 +452,6 @@ void fragment() {
 			|| abs(face.y) > 0.8 && max(max(room(world_pos.xz + vec2(near.x, 0.0)).a, room(world_pos.xz - vec2(near.x, 0.0)).a),
 					max(room(world_pos.xz + vec2(0.0, near.y)).a, room(world_pos.xz - vec2(0.0, near.y)).a)) > 0.75);
 	if (capped > 0.5 && !by_landing(world_pos.xz, near)) {
-		discard;
-	}
-	if (shown > 0.5 && upper < 0.5 && !IN_SHADOW_PASS && UV.y < 1.5 && abs(looks.y) < 0.8
-			&& by_way(world_pos.xz + inward(looks), abs(looks.z) > abs(looks.x) ? vec2(near.x, 0.0) : vec2(0.0, near.y), world_pos.y - level, normalize(CAMERA_POSITION_WORLD - world_pos))) {
 		discard;
 	}
 	if (upper > 0.5 ? tall > level + high + leeway : tall > cut_y + leeway && whole < 0.5 && !stairs) {
@@ -681,63 +646,12 @@ const float CLOUD = 0.13;
 uniform vec3 pointer = vec3(0.0);
 uniform vec2 pointer_reach = vec2(1.0, 2.0);
 uniform float pointer_grid = 0.0;
-uniform bool opens = false;
 // The shown level's tall rooms (`tall.rs`), a texel a column: how high (0: none); green, a
 // ladder; blue, open at the level and known; alpha, 1 for the rock its stairs are cut in, 0.9 a spiral's landing, half for their door. The level
 // over the highest of them.
 uniform sampler2D rooms : filter_nearest, hint_default_black;
 uniform sampler2D sunk : filter_nearest, hint_default_black;
 uniform float tallest = 0.0;
-
-// The shown level's narrow ways (`tall::narrow`): 1 in one, less in what may hide it.
-uniform sampler2D ways : filter_nearest, hint_default_black;
-
-float way_at(vec2 at) {
-	ivec2 cell = ivec2(floor(at));
-	if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, textureSize(ways, 0)))) {
-		return 0.0;
-	}
-	return texelFetch(ways, cell, 0).r;
-}
-
-// Whether the rock at `at`, `over` the level's floor, stands before a narrow way for the camera `toward` which it looks: one block wide, its
-// floor never showed past the rock on its side.
-bool before_way(vec2 at, float over, vec3 toward) {
-	if (way_at(at) < 0.25 || toward.y < 0.05) {
-		return false;
-	}
-	// Cell after cell, down to the floor.
-	vec2 away = -toward.xz / toward.y * over;
-	vec2 cell = floor(at);
-	vec2 dir = sign(away);
-	vec2 each = 1.0 / max(abs(away), vec2(1e-5));
-	vec2 next = (cell + max(dir, vec2(0.0)) - at) * dir * each;
-	for (int i = 0; i < 5 && min(next.x, next.y) < 1.0; i++) {
-		if (next.x < next.y) {
-			cell.x += dir.x;
-			next.x += each.x;
-		} else {
-			cell.y += dir.y;
-			next.y += each.y;
-		}
-		float what = way_at(cell + 0.5);
-		if (what > 0.75) {
-			return true;
-		}
-		if (what < 0.25) {
-			return false;
-		}
-	}
-	return false;
-}
-
-// `before_way` within `leeway` of `at`: a pixel on the very edge of a block may be counted in the next one, and stayed as a dot.
-bool by_way(vec2 at, vec2 leeway, float over, vec3 toward) {
-	vec2 x = vec2(leeway.x, 0.0);
-	vec2 z = vec2(0.0, leeway.y);
-	return before_way(at, over, toward) || before_way(at + x, over, toward) || before_way(at - x, over, toward)
-			|| before_way(at + z, over, toward) || before_way(at - z, over, toward);
-}
 
 vec4 room(vec2 at) {
 	ivec2 cell = ivec2(floor(at));
@@ -752,7 +666,7 @@ bool is_landing(vec2 at) {
 	return abs(room(at).a - 0.9) < 0.04;
 }
 
-// `is_landing` within `leeway` of `at`, as `by_way`.
+// `is_landing` within `leeway` of `at`, a pixel on the very edge of a block may be counted in the next one, and stayed as a dot.
 bool by_landing(vec2 at, vec2 leeway) {
 	return is_landing(at) || is_landing(at + vec2(leeway.x, 0.0)) || is_landing(at - vec2(leeway.x, 0.0))
 			|| is_landing(at + vec2(0.0, leeway.y)) || is_landing(at - vec2(0.0, leeway.y));
@@ -1140,10 +1054,6 @@ uniform vec2 hollow_reach = vec2(0.0, 1.0);
 uniform float level = 0.0;
 uniform float share = 1.0;
 
-// The edge of what opens before a narrow way.
-const float RIM_WIDE = 0.05;
-const vec3 WAY_RIM = vec3(0.50, 0.36, 0.22);
-
 varying vec3 world_pos;
 varying float cap;
 varying float turf;
@@ -1184,15 +1094,6 @@ void fragment() {
 	if (COLOR.a < 0.25 && beside(world_pos.xz, 0.1).x && !beside(world_pos.xz, 0.1).y) {
 		discard;
 	}
-	float rim = 0.0;
-	if (!IN_SHADOW_PASS && world_pos.y > level + 0.1) {  // what opens for the camera still keeps the sun out
-		vec3 toward = normalize(CAMERA_POSITION_WORLD - world_pos);
-		float over = world_pos.y - level;
-		if (by_way(world_pos.xz, leeway, over, toward)) {
-			discard;
-		}
-		rim = by_way(world_pos.xz, leeway + RIM_WIDE, over, toward) ? 1.0 : 0.0;
-	}
 	vec2 px = abs(fract(world_pos.xz + 0.5) - 0.5) / max(fwidth(world_pos.xz), vec2(1e-5));
 	float line = 1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0);
 	vec3 albedo = COLOR.rgb * (turf > 0.5 ? ground_tint(world_pos.xz) : vec3(1.0));
@@ -1203,7 +1104,7 @@ void fragment() {
 	} else if (cap > 0.0) {
 		albedo *= mix(vec3(1.0), mass(world_pos.xz, pixel, COLOR.b > COLOR.r), grain);
 	}
-	ALBEDO = mix(albedo * (1.0 - line * (cap > 0.0 ? tile_lines(cap, world_pos.xz) : 0.0)), WAY_RIM, rim);
+	ALBEDO = albedo * (1.0 - line * (cap > 0.0 ? tile_lines(cap, world_pos.xz) : 0.0));
 	ROUGHNESS = 0.95;
 }
 "#;
@@ -1643,14 +1544,12 @@ impl TerrierView {
     }
 
     /// Where the pointer is on the ground, in level mode: the tile lines are sharper round it
-    /// (`cut_style::POINTER_GRID`). With `on` false, nowhere. `opens`: a tall room's wall before it opens on it.
+    /// (`cut_style::POINTER_GRID`). With `on` false, nowhere.
     #[func]
-    fn set_pointer(&mut self, on: bool, at: Vector3, opens: bool) {
+    fn set_pointer(&mut self, on: bool, at: Vector3) {
         let pointer = Vector3::new(at.x, at.z, f32::from(u8::from(on))).to_variant();
         self.cut_material.set_shader_parameter("pointer", &pointer);
         self.cap_material.set_shader_parameter("pointer", &pointer);
-        self.cut_material
-            .set_shader_parameter("opens", &opens.to_variant());
     }
 
     /// The hats' lamps in level mode, or the even light of before: with `on`, what is dug under cover
@@ -2274,6 +2173,18 @@ impl TerrierView {
                 None => (bridge.fills())
                     .then(|| slice::pointed_hole(world, cut, o, d))
                     .flatten()
+                    // What rises over the level hides what is behind: not that, but the wall, or the floor at its foot.
+                    .or_else(|| {
+                        let wall =
+                            (tall.pointed_wall(world, cut, o, d)).filter(|p| p.y > cut.level)?;
+                        let (_, (dx, dz)) =
+                            tall.wall_height(world, cut.level, (wall.x, wall.z), d.map(|way| -way));
+                        Some(if bridge.goes_in_walls() {
+                            (wall.x, wall.z)
+                        } else {
+                            (wall.x + dx, wall.z + dz)
+                        })
+                    })
                     .or_else(|| slice::pointed_column(world, bridge.sim().known(), cut, o, d)),
             }
         });
@@ -2589,13 +2500,6 @@ impl TerrierView {
         self.cut_material
             .set_shader_parameter("rooms", &self.tall_map.to_variant());
         self.cut_material.set_shader_parameter("tallest", &tallest);
-        let ways = PackedByteArray::from(tall::narrow(world, sim.known(), level, &self.tall));
-        let ways = Image::create_from_data(size.x, size.z, false, Format::R8, &ways);
-        let ways = ways.and_then(|image| ImageTexture::create_from_image(&image));
-        self.cut_material
-            .set_shader_parameter("ways", &ways.to_variant());
-        self.cap_material
-            .set_shader_parameter("ways", &ways.to_variant());
         self.cap_material
             .set_shader_parameter("rooms", &self.tall_map.to_variant());
         let lids = mesher::build_lids(world, level, &self.tall);

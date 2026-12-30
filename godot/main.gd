@@ -346,8 +346,12 @@ var _order_wedge_material: ShaderMaterial
 var _ladder_ghost_material: ShaderMaterial
 ## The stairs tool's warning shown (a pick's `ramp_note`), taken away with its cause.
 var _ramp_note := ""
-## The hover highlight: the scene's box over a cube, a wedge over a ramp (_wedge, same material).
+## The hover highlight over a stockpile laid out (the scene's box), and a wedge over a ramp (_wedge, same material); over a block, _aim_box.
 var _highlight_box: Mesh
+## The hover's over a block, the same in OK_COLOR or NOPE_COLOR: its edges strong, and seen through the ground, so one sees how far down it goes.
+var _aim_box: BoxMesh
+## What it is on and on which level, by the pointer (_tell_aim).
+var _aim_tag: PanelContainer
 ## The hover box's shape for a dig tool's drag, with its own look (DRAG_FILL, DRAG_EDGE).
 var _drag_box: BoxMesh
 ## The hover's box where the order is refused (REFUSED_FILL, edges in REFUSED_COLOR).
@@ -579,6 +583,23 @@ func _ready() -> void:
 	add_child(_ladder_preview)
 	var behind := _edged(over_all, Color(DRAG_FILL, DRAG_FILL.a * 0.5), Color(DRAG_EDGE, 0.45), _drag_box.size)
 	_drag_box.material.next_pass = behind  # what a wall before it hides, fainter
+	_aim_box = BoxMesh.new()
+	_aim_box.size = _drag_box.size
+	_aim_box.material = _edged(preload("res://drag_box.gdshader"), OK_COLOR, OK_COLOR, _drag_box.size)
+	_aim_box.material.next_pass = _edged(over_all, OK_COLOR, OK_COLOR, _drag_box.size)
+	_aim_tag = PanelContainer.new()
+	_aim_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_aim_tag.hide()
+	var plate := StyleBoxFlat.new()
+	plate.bg_color = HUD_PANEL
+	plate.set_corner_radius_all(4)
+	plate.set_content_margin_all(5.0)
+	_aim_tag.add_theme_stylebox_override("panel", plate)
+	var said := Label.new()
+	said.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	said.add_theme_font_size_override("font_size", 14)
+	_aim_tag.add_child(said)
+	$HUD.add_child(_aim_tag)
 	var hollow := Shader.new()  # its far edges too
 	hollow.code = over_all.code.replace("cull_back", "cull_disabled")
 	for tint: Color in [LADDER_TINT, REFUSED_COLOR]:
@@ -1858,6 +1879,8 @@ func _fit_markers() -> void:
 func _fit_box(marker: MeshInstance3D) -> void:
 	var block: Vector3i = marker.get_meta("block")
 	if marker.get_meta("wall", false) and (marker.get_meta("smooth") or world.rests(block)) and _lay_on_wall(marker, block):
+		if block.y == sim.view_level() and not marker.get_meta("smooth"):
+			_wrap_block(marker, block)
 		return
 	# In rock over the shown level it would lie on that level's own block, as if ordered there.
 	if _level_cut() and block.y > sim.view_level() and world.rests(block):
@@ -1866,6 +1889,18 @@ func _fit_box(marker: MeshInstance3D) -> void:
 	marker.scale = Vector3.ONE
 	marker.position = Vector3(block) + Vector3.ONE * 0.5
 	_fit_under_cut(marker, block)
+
+
+## Draws `marker`, laid on the side of the wall `block` of the shown level, back over all of the block: its cut top was a hole in the orange round it.
+func _wrap_block(marker: MeshInstance3D, block: Vector3i) -> void:
+	var laid := AABB(marker.position - marker.scale / 2.0, marker.scale)
+	var low := Vector3(block)
+	var high := low + Vector3.ONE
+	low.y = world.drawn_height(low.y)
+	high.y = minf(world.drawn_height(high.y), world.cut_height()) + CUT_MARGIN
+	var all := laid.merge(AABB(low, high - low))
+	marker.position = all.get_center()
+	marker.scale = all.size / _marker_mesh.size
 
 
 ## The cells a ramp order clears, as drawn, for its wedge's shader (order_wedge.gdshader).
@@ -3150,12 +3185,12 @@ func _update_hover(screen_pos: Vector2) -> void:
 		else:
 			slice.set_highlight(hover.hit and not dragging, hover.get("cell", Vector2i.ZERO), color, rise)
 		slice.set_area(dragging, Vector2i(low.x, low.z), Vector2i(high.x, high.z), look)
+	_aim_tag.hide()
 	if view_2d:
 		return
 	# The wall the smooth tool points at shows whole: it does not open on what is behind.
 	var wall: int = world.wall_shown(hover.block, camera.global_basis.z).y if hover.hit and _tool_is("smooth") and hover.block.y == sim.view_level() else 0
-	world.set_pointer(hover.hit, _pointed_ground(screen_pos) if hover.hit else Vector3.ZERO,
-		_tools[sim.tool()].id not in ["dig", "smooth", "cancel"])
+	world.set_pointer(hover.hit, _pointed_ground(screen_pos) if hover.hit else Vector3.ZERO)
 	if not room.is_empty():
 		highlight.visible = false
 		world.set_ramp_preview(false, Vector3i.ZERO, Vector3i.ZERO)
@@ -3179,18 +3214,66 @@ func _update_hover(screen_pos: Vector2) -> void:
 	if rise == Vector3i.ZERO:
 		# The fill tool: where its stone goes, not what the pointer is on.
 		var at: Vector3i = hover.order_block if ok and _tool_is("fill") else hover.block
-		highlight.mesh = _refused_box if color == REFUSED_COLOR else _highlight_box
+		highlight.mesh = _refused_box if color == REFUSED_COLOR else _aim_box
 		highlight.position = Vector3(at) + Vector3.ONE * 0.5
 		highlight.scale = Vector3.ONE
 		_fit_under_cut(highlight, at)
+		_tint_aim(color, 0.3)
+		var dug := _dug_room_at(Vector3i(at.x, sim.view_level(), at.z)) if _tool_is("room") else {}
+		if not dug.is_empty():  # a click takes all of it
+			_tint_aim(color, 0.06)
+			var from := Vector3(dug.low)
+			var end := Vector3(dug.high) + Vector3.ONE
+			from.y = world.drawn_height(from.y)
+			end.y = world.drawn_height(end.y)
+			highlight.position = (from + end) / 2.0
+			highlight.scale = (end - from) / _aim_box.size
+			highlight.visible = true
+		elif hover.depth > 0 and at == hover.block and not _tool_is("dig_down") and color != REFUSED_COLOR and highlight.visible:  # a floor: flat
+			highlight.position.y += highlight.scale.y * _aim_box.size.y / 2.0
+			highlight.scale.y = 0.04
 		if wall > 1:  # all it would work
 			_lay_on_wall(highlight, at, at + Vector3i.UP * (wall - 1))
 		elif hover.get("wall", false):  # that block of it
 			_lay_on_wall(highlight, at)
+		_tell_aim(screen_pos, at, wall, dug)
 	else:
 		highlight.mesh = _wedge(hover.order_block if preview else hover.block, rise)
 		highlight.position = Vector3.ZERO
 		highlight.scale = Vector3.ONE
+		_tell_aim(screen_pos, hover.block, 0, {})
+
+
+## The hover box in `color`, filled by `fill`.
+func _tint_aim(color: Color, fill: float) -> void:
+	var shader := _aim_box.material as ShaderMaterial
+	var strong := 0.95 if color == OK_COLOR else 0.6
+	shader.set_shader_parameter("fill", Color(color, fill * color.a / OK_COLOR.a))
+	shader.set_shader_parameter("edge", Color(color, strong))
+	var behind := shader.next_pass as ShaderMaterial
+	behind.set_shader_parameter("fill", Color(color, 0.0))
+	behind.set_shader_parameter("edge", Color(color, 0.45 * strong))
+
+
+## Tells by the pointer what the hover box is on and on which level: the block `at`, `wall` levels of it when it is a tall room's to smooth,
+## or the room `dug`. A floor has the level of who stands on it.
+func _tell_aim(screen_pos: Vector2, at: Vector3i, wall: int, dug: Dictionary) -> void:
+	var levels := Vector2i(at.y, at.y + maxi(wall, 1) - 1)
+	var what: String = "%s block" % hover.kind.capitalize()
+	if not dug.is_empty():
+		levels = Vector2i(dug.low.y, dug.high.y)
+		what = "This room"
+	elif hover.get("ladder", false):
+		what = "Ladder"
+	elif hover.ramp != Vector3i.ZERO:
+		what = "Stairs"
+	elif hover.depth > 0 and at == hover.block and not _tool_is("dig_down"):
+		levels = Vector2i.ONE * (at.y + 1)
+		what = "Floor"
+	(_aim_tag.get_child(0) as Label).text = "%s · level%s" % [what, " %d" % levels.x if levels.x == levels.y else "s %d to %d" % [levels.x, levels.y]]
+	_aim_tag.show()
+	_aim_tag.reset_size()
+	_aim_tag.position = (screen_pos + Vector2(20.0, 18.0)).clamp(Vector2.ZERO, get_viewport().get_visible_rect().size - _aim_tag.size).round()
 
 
 ## The point of the ground under a screen position, at the height of the hovered block's top as drawn:
