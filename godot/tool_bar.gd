@@ -30,7 +30,7 @@ const SEP_W := 2
 ## The eye's index as a hovered cell, its name and what it does.
 const LOOK := -2
 const LOOK_NAME := "View"
-const LOOK_HOW := "the whole world, to look only; again, what is dug under it"
+const LOOK_HOW := "the whole world, to look only (PgUp / PgDn: its levels); again, what is dug under it"
 
 ## The sim's tools (TerrierSim.tool_info), the selected one's index, whether greyed (whole world), the
 ## hovered cell's index (-1: none, LOOK: the eye).

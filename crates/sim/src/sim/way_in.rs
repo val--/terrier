@@ -190,10 +190,17 @@ impl Sim {
         }
         // Past that door, straight on first: its stairs go on.
         let turns = |p: Pos, out: Dir| match door {
-            Some((door, rise)) if rise.step(door, 0) == p && out == rise => 0,
-            Some((door, _)) if out.step(door, 0) == p => 1,
-            _ => 2,
+            Some((door, rise)) if rise.step(door, 0) == p && out == rise => 1,
+            Some((door, _)) if out.step(door, 0) == p => 2,
+            _ => 3,
         };
+        // Better still, no landing at all: the door, still to be dug, is a flight as the others.
+        let through = door.filter(|&(p, rise)| {
+            wish.access == Some(Access::Stairs)
+                && (plan.steps.iter()).any(|&(q, kind, _)| q == p && kind == OrderKind::Dig)
+                && !going.contains(&p.up())
+                && check_blocks(world, p, OrderKind::Step(rise)).is_ok()
+        });
         let mut ways: Vec<((u8, i32, i32), WayIn, OrderKind)> = Vec::new();
         let off = |p: Pos| {
             let (x, z) = (2 * p.x - low.x - high.x, 2 * p.z - low.z - high.z);
@@ -221,9 +228,40 @@ impl Sim {
                     blocks,
                     rise: None,
                 };
-                ways.push(((3, cost, 0), way, OrderKind::Ladder(wall)));
+                ways.push(((4, cost, 0), way, OrderKind::Ladder(wall)));
             }
         }
+        let flights_out = |p: Pos, out: Dir| {
+            let (dx, dz) = out.delta();
+            let step = |k: i32| p.offset(dx * k, k, dz * k);
+            let flights: Vec<Pos> = (0..CLIMB)
+                .map(step)
+                .take_while(|&q| {
+                    free(q)
+                        && !going.contains(&q.up())
+                        && check_blocks(world, q, OrderKind::Step(out)).is_ok()
+                })
+                .collect();
+            // They come out at the first cell walked they rise to.
+            let n = (1..=flights.len()).find(|&n| walked(step(n as i32)))?;
+            Some(WayIn {
+                kind: WayKind::Stairs,
+                blocks: flights[..n].to_vec(),
+                rise: Some(out),
+            })
+        };
+        if let Some((door, rise)) = through
+            && let Some(way) = flights_out(rise.step(door, 1), rise)
+        {
+            let key = (0, way.blocks.len() as i32, 0);
+            ways.push((key, way, OrderKind::Step(rise)));
+        }
+        // Whether `way` is the one with no landing.
+        let whole = |way: &WayIn| {
+            through.filter(|&(door, rise)| {
+                way.kind == WayKind::Stairs && way.blocks[0] == rise.step(door, 1)
+            })
+        };
         for (p, out) in starts {
             let (dx, dz) = out.delta();
             let gallery: Vec<Pos> = (0..GALLERY)
@@ -238,28 +276,13 @@ impl Sim {
                     blocks: gallery,
                     rise: None,
                 };
-                ways.push(((3, cost, off(p)), way, OrderKind::Dig));
+                ways.push(((4, cost, off(p)), way, OrderKind::Dig));
             }
-            if wish.access == Some(Access::Stairs) {
-                let step = |k: i32| p.offset(dx * k, k, dz * k);
-                let carved = OrderKind::Step(out);
-                let flights: Vec<Pos> = (0..CLIMB)
-                    .map(step)
-                    .take_while(|&q| {
-                        free(q)
-                            && !going.contains(&q.up())
-                            && check_blocks(world, q, carved).is_ok()
-                    })
-                    .collect();
-                // They come out at the first cell walked they rise to.
-                if let Some(n) = (1..=flights.len()).find(|&n| walked(step(n as i32))) {
-                    let way = WayIn {
-                        kind: WayKind::Stairs,
-                        blocks: flights[..n].to_vec(),
-                        rise: Some(out),
-                    };
-                    ways.push(((turns(p, out), n as i32, off(p)), way, carved));
-                }
+            if wish.access == Some(Access::Stairs)
+                && let Some(way) = flights_out(p, out)
+            {
+                let key = (turns(p, out), way.blocks.len() as i32, off(p));
+                ways.push((key, way, OrderKind::Step(out)));
             }
             if let Some(blocks) = climbs(p) {
                 let cost = 2 * blocks.len() as i32;
@@ -268,18 +291,25 @@ impl Sim {
                     blocks,
                     rise: None,
                 };
-                ways.push(((3, cost, off(p)), way, OrderKind::Ladder(out)));
+                ways.push(((4, cost, off(p)), way, OrderKind::Ladder(out)));
             }
         }
         ways.sort_by_key(|w| w.0);
         // Dug from where dwarves walk; it must lead there, and cut nobody off.
         let digs = |way: &WayIn, kind: OrderKind| -> Vec<(Pos, OrderKind)> {
-            way.blocks.iter().rev().map(|&p| (p, kind)).collect()
+            (way.blocks.iter().rev().copied())
+                .chain(whole(way).map(|(door, _)| door))
+                .map(|p| (p, kind))
+                .collect()
         };
         let mut now = world.clone();
         let mut fits = |way: &WayIn, kind: OrderKind| {
             let digs = digs(way, kind);
             let mut undo = Vec::new();
+            if let Some((door, _)) = whole(way) {
+                undo.push((door, after.block(door)));
+                after.set_block(door, world.block(door));
+            }
             do_orders(&mut after, &digs, &mut undo);
             let leads = entered(&after).1;
             undo_orders(&mut after, &mut undo);
@@ -289,7 +319,7 @@ impl Sim {
         // dragged along, it does not turn from stairs to a ladder and back.
         // Stairs that go on from the room's own go with them, wherever they are.
         let go_on = (ways.iter())
-            .take_while(|(key, ..)| key.0 < 2)
+            .take_while(|(key, ..)| key.0 < 3)
             .any(|(_, way, kind)| door.is_some() && fits(way, *kind).is_some());
         if let Some(at) = wish.entry.filter(|_| !go_on)
             && let Some(own) = (ways.iter())
@@ -310,13 +340,25 @@ impl Sim {
                     WayKind::Ladder => 2,
                     WayKind::Gallery => 3,
                 };
-                (side(foot) != side(at), kind, manhattan(at, foot), *key)
+                // Stairs asked for stay stairs, on the wall that takes them: in another they would be a ladder, or cut in two.
+                let turned = wish.access == Some(Access::Stairs) && kind != 0;
+                (
+                    turned,
+                    side(foot) != side(at),
+                    kind,
+                    manhattan(at, foot),
+                    *key,
+                )
             });
         }
         let found =
             (ways.into_iter()).find_map(|(_, way, kind)| fits(&way, kind).map(|digs| (way, digs)));
         match found {
             Some((way, digs)) => {
+                if let Some((door, rise)) = whole(&way) {
+                    plan.steps.retain(|s| s.0 != door);
+                    plan.access.as_mut().expect("its stairs").rises.push(rise);
+                }
                 let digs = digs.into_iter().map(|(p, kind)| (p, kind, 0));
                 plan.steps = digs.chain(plan.steps).collect();
                 plan.way_in = Some(way);

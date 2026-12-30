@@ -113,6 +113,39 @@ impl Sim {
         })
     }
 
+    /// All the rooms dug (`room_at`), none over another, the lowest first.
+    pub fn dug_rooms(&self) -> Vec<DugRoom> {
+        let (world, size) = (&self.world, self.world.size());
+        let mut rooms: Vec<DugRoom> = Vec::new();
+        for y in 1..size.y {
+            for z in 0..size.z {
+                for x in 0..size.x {
+                    let p = Pos::new(x, y, z);
+                    if !world.is_air(p) || !world.is_full(p.down()) || !world.is_roofed(p) {
+                        continue;
+                    }
+                    if rooms.iter().any(|r| in_box(r.low, r.high, p)) {
+                        continue;
+                    }
+                    let apart = |a: &DugRoom, b: &DugRoom| {
+                        a.high.x < b.low.x
+                            || b.high.x < a.low.x
+                            || a.high.y < b.low.y
+                            || b.high.y < a.low.y
+                            || a.high.z < b.low.z
+                            || b.high.z < a.low.z
+                    };
+                    if let Some(room) = self.room_at(p)
+                        && rooms.iter().all(|r| apart(r, &room))
+                    {
+                        rooms.push(room);
+                    }
+                }
+            }
+        }
+        rooms
+    }
+
     /// The access a room from `low` to `high` has already, up to its top level: a ladder, else stairs, else a spiral.
     pub fn room_access(&self, low: Pos, high: Pos) -> Option<RoomAccess> {
         let world = &self.world;
@@ -151,8 +184,9 @@ impl Sim {
                     && world.is_standable(door)
                     && (flights.iter()).all(|&p| world.is_step(p) && world.ramp(p) == Some(wall))
                 {
+                    let on = world.is_step(door) && world.ramp(door) == Some(wall);
                     let blocks = flights.into_iter().chain([door]).collect();
-                    let rises = vec![wall; up as usize];
+                    let rises = vec![wall; up as usize + usize::from(on)];
                     return Some(found(Access::Stairs, foot, blocks, rises, vec![]));
                 }
             }

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::rooms::in_box;
 use super::trap::{changes, do_orders, joined_after, stays_joined, undo_orders, world_after};
 use super::{DigJob, DigStage, DwarfId, Event, Idle, Job, OrderId, RoomTurn, Sim, TickReport};
+use crate::level::Level;
 use crate::path::{MoveKind, PathSearch, Reach, STEP_TICKS, move_between};
 use crate::world::{Block, BlockKind, Dir, HORIZONTAL, ObjectKind, Pos, Wind, World};
 
@@ -396,7 +397,7 @@ impl std::error::Error for DigError {}
 /// "open air at level 4" (the level itself is open), else the reason and its level. `world` as the
 /// colony knows it.
 pub fn ladder_stop_reason(world: &World, step: Pos, reason: DigError) -> String {
-    let y = step.y;
+    let y = Level(step.y);
     match reason {
         DigError::CavernBelow => format!("a cavern opens under level {y}"),
         DigError::NoSupport if world.is_air(step.down()) => format!("open air under level {y}"),
@@ -1484,7 +1485,8 @@ impl Sim {
             return None;
         };
         let why = ladder_stop_reason(&self.world, target, reason);
-        Some(match reached {
+        let (from, to) = (Level(from), Level(to));
+        Some(match reached.map(Level) {
             None => format!("Ladder {from} → {to} dropped: {why}"),
             Some(r) => format!("Ladder {from} → {to} stopped at level {r}: {why}"),
         })

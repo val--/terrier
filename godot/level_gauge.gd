@@ -9,7 +9,7 @@ const PX_PER_LEVEL := 8.0
 const BAR_WIDTH := 14.0
 const PAD := 8.0
 ## The numbers' column, left of the bar.
-const NUMBERS_WIDTH := 20.0
+const NUMBERS_WIDTH := 26.0
 const NUMBER_EVERY := 5
 ## The scale's numbers this close to the shown level's (in pixels, between their middles) are left out.
 const LABEL_GAP := 13.0
@@ -26,14 +26,17 @@ const OUTLINE := Color(0.13, 0.17, 0.22, 0.85)
 var _levels := 1
 var _surface := 0
 var _level := 0
+## The level named 0, the meadow's.
+var _zero := 0
 
 
-func show_levels(levels: int, surface: int, level: int) -> void:
-	if levels == _levels and surface == _surface and level == _level:
+func show_levels(levels: int, surface: int, level: int, zero: int) -> void:
+	if levels == _levels and surface == _surface and level == _level and zero == _zero:
 		return
 	_levels = maxi(1, levels)
 	_surface = surface
 	_level = level
+	_zero = zero
 	custom_minimum_size = Vector2(_bar_x() + BAR_WIDTH + PAD, _levels * PX_PER_LEVEL + 2.0 * PAD + 8.0)
 	size = custom_minimum_size
 	queue_redraw()
@@ -70,7 +73,7 @@ func _draw() -> void:
 	draw_rect(Rect2(x, ground_top, BAR_WIDTH, bottom - ground_top), GROUND)
 	for l in range(1, _levels):
 		draw_rect(Rect2(x, _y(l), BAR_WIDTH, 1.0), NOTCH)
-	for l in range(0, _levels, NUMBER_EVERY):
+	for l in range(posmod(_zero, NUMBER_EVERY), _levels, NUMBER_EVERY):
 		draw_rect(Rect2(x - 3, _mid(l), 3.0, 1.0), NUMBER)
 	draw_rect(Rect2(x, top, BAR_WIDTH, bottom - top), OUTLINE, false, 1.0)
 	if has_surface:
@@ -79,7 +82,7 @@ func _draw() -> void:
 	draw_rect(Rect2(x - 2, _y(_level + 1), BAR_WIDTH + 4, PX_PER_LEVEL), MARKER)
 	draw_rect(Rect2(x - 2, _y(_level + 1), BAR_WIDTH + 4, PX_PER_LEVEL), OUTLINE, false, 1.0)
 
-	for l in range(0, _levels, NUMBER_EVERY):
+	for l in range(posmod(_zero, NUMBER_EVERY), _levels, NUMBER_EVERY):
 		if absf(_mid(l) - _mid(_level)) >= LABEL_GAP:
 			_number(font, l, FONT_SIZE - 2, NUMBER)
 	_number(font, _level, FONT_SIZE, MARKER)
@@ -87,4 +90,4 @@ func _draw() -> void:
 
 ## Level `l`'s number, left of its band.
 func _number(font: Font, l: int, font_size: int, color: Color) -> void:
-	draw_string(font, Vector2(PAD, _mid(l) + 4.5), str(l), HORIZONTAL_ALIGNMENT_RIGHT, NUMBERS_WIDTH, font_size, color)
+	draw_string(font, Vector2(PAD, _mid(l) + 4.5), ("+%d" if l > _zero else "−%d" if l < _zero else "%d") % absi(l - _zero), HORIZONTAL_ALIGNMENT_RIGHT, NUMBERS_WIDTH, font_size, color)

@@ -58,6 +58,58 @@ func run() -> bool:
 	await kit.frames(4)
 	if main.world.is_model() or not main.world.level_mode():
 		return kit.fail("model shots: a tool did not leave the model for the level cut")
+	return await _look_through_levels() and await _work_shows()
+
+
+## From the whole world PgDn goes through the levels with no tool in hand, 0 comes back, and a tool is held only once it is picked.
+func _look_through_levels() -> bool:
+	if not await _press_0(false):
+		return false
+	kit.key(KEY_PAGEDOWN)
+	await kit.frames(3)
+	var from: int = main.sim.view_level()
+	kit.key(KEY_PAGEDOWN)
+	await kit.frames(3)
+	var orders: int = main.sim.designated_blocks().size()
+	kit.click(main.get_viewport().get_visible_rect().size / 2.0)
+	await kit.frames(3)
+	await kit.shot("111e_looking_at_a_level")
+	if not main.looking or not main.world.level_mode() or main.sim.view_level() != from - 1 or main._tools_on() or not main.tools.greyed \
+			or main.sim.designated_blocks().size() != orders:
+		return kit.fail("model shots: PgDn from outdoors does not only look (level %d from %d, tools %s)" % [main.sim.view_level(), from, main._tools_on()])
+	if not await _press_0(false):
+		return false
+	kit.key(KEY_PAGEDOWN)
+	await kit.frames(3)
+	kit.key(main.tool_key(main._tools[main.tool_index("dig")]))
+	await kit.frames(3)
+	if main.looking or not main._tools_on() or main.tools.greyed:
+		return kit.fail("model shots: a tool picked while looking is not held")
+	return true
+
+
+## Outdoors, an opening that leads to work out of sight is marked, and no more once it is done.
+func _work_shows() -> bool:
+	if not await _press_0(false):
+		return false
+	await kit.real_seconds(0.6)
+	if not main.sim.work_mouths().is_empty() or not main._mouths.is_empty():
+		return kit.fail("model shots: work shown with none to do: %s" % [main._mouths])
+	var low: Vector3i = UNDER[1] + Vector3i(1, 0, -1)
+	var more: Array[Vector4i] = []
+	var given: Dictionary = main.sim.order_room(low, low + Vector3i(1, 0, 1), 2, "", main.ANYWHERE, -1, 0, more, main.ANYWHERE)
+	if not given.ok:
+		return kit.fail("model shots: more to dig refused: %s" % given.text)
+	main._refresh_markers()
+	var start := Time.get_ticks_usec()
+	var mouths: Array = main.sim.work_mouths()
+	print("model: %d openings asked in %.1f ms" % [mouths.size() / 2, (Time.get_ticks_usec() - start) / 1000.0])
+	await kit.real_seconds(0.8)
+	if mouths.is_empty() or not main._mouth_marks.visible or main._mouth_marks.get_child_count() != mouths.size() / 2:
+		return kit.fail("model shots: no opening marked for work under the ground (%s)" % [mouths])
+	main.rig.position = Vector3(mouths[0])
+	await kit.frames(20)
+	await kit.shot("111f_work_under_the_ground")
 	return true
 
 

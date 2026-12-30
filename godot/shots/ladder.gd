@@ -187,7 +187,7 @@ func _place(cell: Vector3i) -> bool:
 	var say: String = main.message.text
 	var boxes: int = main._ladder_preview.get_child_count()
 	print("ladder_preview level=%d say='%s' boxes=%d" % [main.sim.view_level(), say, boxes])
-	var want := "Ladder · level %d → %d · %d levels" % [LEVEL, LEVEL - DEPTH, DEPTH]
+	var want := "Ladder · level %s → %s · %d levels" % [_named(LEVEL), _named(LEVEL - DEPTH), DEPTH]
 	if main._ladder.get("cell") != cell or say != want or boxes != DEPTH:
 		return kit.fail("ladder shots: the preview says '%s' with %d boxes, not '%s' with %d" % [
 			say, boxes, want, DEPTH])
@@ -222,7 +222,7 @@ func _order(cell: Vector3i) -> bool:
 	var ordered: int = main.sim.designated_blocks().size()
 	print("ladder_ordered journal='%s' orders=%d" % [said, ordered])
 	if ordered != DEPTH or not main._ladder.is_empty() \
-			or not said.begins_with("Ordered: Ladder · level %d → %d" % [LEVEL, LEVEL - DEPTH]):
+			or not said.begins_with("Ordered: Ladder · level %s → %s" % [_named(LEVEL), _named(LEVEL - DEPTH)]):
 		return kit.fail("ladder shots: %d blocks ordered of %d ('%s')" % [ordered, DEPTH, said])
 	if not _signs(cell, LEVEL - DEPTH, LEVEL, "58b, queued"):
 		return false
@@ -268,7 +268,7 @@ func _hover(cell: Vector3i) -> bool:
 	var text: String = main.hover.get("ladder_text", "")
 	var cells: Array = main.hover.get("ladder_cells", [])
 	print("ladder_hover text='%s' cells=%s" % [text, cells])
-	var want := "Ladder · levels %d ↔ %d · %d levels" % [LEVEL - DEPTH, LEVEL, DEPTH]
+	var want := "Ladder · levels %s ↔ %s · %d levels" % [_named(LEVEL - DEPTH), _named(LEVEL), DEPTH]
 	var dug := range(1, DEPTH + 1).map(func(k): return Vector3i(cell.x, LEVEL - k, cell.z))
 	if text != want or cells.size() != DEPTH or not dug.all(func(c): return c in cells):
 		return kit.fail("ladder shots: the hover says '%s' with cells %s, not '%s' with %s (%s)" % [
@@ -620,7 +620,7 @@ func _up() -> bool:
 	await _frames(3)
 	var said: String = main.journal.last()  # an order given: the journal tells it
 	print("ladder_up_ordered journal='%s'" % said)
-	if not said.begins_with("Ordered: Ladder · level %d → %d" % [LEVEL, LEVEL + UP]):
+	if not said.begins_with("Ordered: Ladder · level %s → %s" % [_named(LEVEL), _named(LEVEL + UP)]):
 		return kit.fail("ladder shots: the ladder up says '%s'" % said)
 	_park()
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), 900.0):
@@ -660,7 +660,7 @@ func _cavern() -> bool:
 	# Over the unknown cavern: ordered whole, 4 levels down to level 1.
 	var cell := Vector3i(TRENCH[0].x, TRENCH_LEVEL, TRENCH[0].z)
 	var told: int = main.journal.lines().size()
-	if not await _ladder_to(cell, 1, "Ladder · level 5 → 1 · 4 levels", true):
+	if not await _ladder_to(cell, 1, "Ladder · level %s → %s · 4 levels" % [_named(5), _named(1)], true):
 		return false
 	if main.sim.designated_blocks().size() != 4:
 		return kit.fail("ladder shots: %d blocks ordered over the cavern, not 4" % main.sim.designated_blocks().size())
@@ -668,14 +668,14 @@ func _cavern() -> bool:
 	_frame(TRENCH_LEVEL, cell)
 	await _frames(25)
 	await kit.shot("62a_ladder_over_cavern_queued_map")
-	var dropped := "Ladder 5 → 1 dropped: a cavern opens under level 4"
+	var dropped := "Ladder %s → %s dropped: a cavern opens under level %s" % [_named(5), _named(1), _named(4)]
 	if not await kit.step_until(func(): return main.journal.last() == dropped, 300.0):
 		return kit.fail("ladder shots: the ladder over the cavern was not dropped ('%s')" % main.journal.last())
 	await kit.step_for(5.0)  # nothing more to tell of it
 	var lines: Array = main.journal.lines().slice(told)
 	print("ladder_over_cavern journal=%s orders=%s" % [lines, main.sim.designated_blocks()])
 	var of_it := lines.filter(func(l): return l.contains("Ladder") or l.begins_with("Order dropped"))
-	var want := ["Ordered: Ladder · level 5 → 1 · 4 levels", dropped]
+	var want := ["Ordered: Ladder · level %s → %s · 4 levels" % [_named(5), _named(1)], dropped]
 	# Compared line by line: a typed array never equals an untyped one.
 	if of_it.size() != 2 or of_it[0] != want[0] or of_it[1] != want[1] \
 			or not main.sim.designated_blocks().is_empty():
@@ -701,11 +701,11 @@ func _cavern() -> bool:
 	await _frames(3)
 	var line: String = main._level_text()
 	print("ladder_hover_through_air '%s'" % line)
-	if not line.contains("dirt floor at level 5 ("):
+	if not line.contains("dirt floor at level %s (" % _named(5)):
 		return kit.fail("ladder shots: over the trench from level 6, the level line says '%s'" % line)
 	# The cavern known. On the other trench cell, the ladder cannot even be placed: no level down
 	# or up from there can be carved.
-	var refusal := "Can't carve a ladder: open air under level 4"
+	var refusal := "Can't carve a ladder: open air under level %s" % _named(4)
 	var other := Vector3i(TRENCH[1].x, TRENCH_LEVEL, TRENCH[1].z)
 	_frame(TRENCH_LEVEL, other)
 	await _frames(5)
@@ -752,7 +752,7 @@ func _cavern() -> bool:
 	await _frames(20)
 	await kit.shot("62g_ladder_refused_map")
 	# From the meadow beside: part way, one level of five.
-	var part := "Ladder · level 6 → 5 · 1 of 5 levels; stops at level 5: open air under level 4"
+	var part := "Ladder · level %s → %s · 1 of 5 levels; stops at level %s: open air under level %s" % [_named(6), _named(5), _named(5), _named(4)]
 	if not await _ladder_to(MEADOW_OVER, 1, part, true):
 		return false
 	_park()
@@ -825,7 +825,7 @@ func _under_dwarf(name: String) -> bool:
 ## The bottom message, if it is the level cut's, names the level shown; fails unless.
 func _toast_at_level(name: String) -> bool:
 	var said: String = main.message.text
-	if said.begins_with("Level ") and not said.begins_with("Level %d " % main.sim.view_level()):
+	if said.begins_with("Level ") and not said.begins_with("Level %s " % _named(main.sim.view_level())):
 		return kit.fail("ladder shots: %s, the message says '%s' on level %d" % [name, said,
 			main.sim.view_level()])
 	return true
@@ -876,3 +876,8 @@ func _right_click(pos: Vector2) -> void:
 		ev.position = pos
 		ev.global_position = pos
 		Input.parse_input_event(ev)
+
+
+## A level of the world as the player reads it.
+func _named(level: int) -> String:
+	return main.sim.level_name(level)

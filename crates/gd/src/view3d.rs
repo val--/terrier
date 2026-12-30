@@ -45,6 +45,7 @@ use crate::grass;
 use crate::hills::Hills;
 use crate::mesher::{self, CUT_HEIGHT, TreeClip};
 use crate::palette::{block_color, linear, wall_color};
+use crate::pit::Pit;
 use crate::slice;
 use crate::tall;
 use crate::tiles::TileStamps;
@@ -549,8 +550,15 @@ const MODEL_ONLY: &str = r#"
 uniform sampler3D inside : filter_nearest, hint_default_black;
 // The highest of them; what is left of the light a level under it, and at the least.
 uniform float top_cell = 0.0;
+// The planning view (`set_planning`): the land as it is, open over the pit from `pit_low` to `pit_high`; what is dug from the height `lid` up is left out.
+uniform bool planned = false;
+uniform sampler2D roofs : filter_nearest, hint_default_black;
+uniform vec3 pit_low = vec3(0.0);
+uniform vec3 pit_high = vec3(0.0);
+uniform float lid = 1e6;
 const float DEEPER = 0.93;
 const float DEEPEST = 0.5;
+const float PLANNED = 0.86;
 // The line that ends a floor before the camera, and a wall at its top: its colour, its width and the least of it in pixels.
 const vec3 EDGE = vec3(0.62, 0.78, 0.95);
 const vec2 EDGE_WIDTH = vec2(0.05, 1.5);
@@ -568,9 +576,34 @@ float cell_at(sampler3D cells, vec3 at) {
 	return texelFetch(cells, cell, 0).r;
 }
 
+// Whether the line of sight goes on into the pit past `at` (`Pit::seen_past`).
+bool sees_pit(vec3 at, vec3 eye) {
+	vec3 along = at - eye;
+	along = mix(along, vec3(1e-5), lessThan(abs(along), vec3(1e-5)));
+	vec3 one = (pit_low - eye) / along;
+	vec3 other = (pit_high - eye) / along;
+	vec3 near = min(one, other);
+	vec3 far = max(one, other);
+	return min(far.x, min(far.y, far.z)) > max(max(near.x, max(near.y, near.z)), 1.0) + 1e-4;
+}
+
 void fragment() {
 	bool stands_in = UV.y > 1.5 || wound(UV.y);
-	if (cell_at(inside, world_pos + (stands_in ? vec3(0.0, 0.01, 0.0) : 0.5 * sideways(side_of(UV.y, face)))) < 0.5) {
+	bool land = false;
+	if (planned && stands_in && world_pos.y >= lid) {
+		discard;
+	}
+	if (planned && !stands_in) {
+		vec3 before = world_pos + 0.5 * sideways(side_of(UV.y, face));
+		ivec2 column = ivec2(floor(before.xz));
+		bool on_map = all(greaterThanEqual(column, ivec2(0))) && all(lessThan(column, textureSize(roofs, 0)));
+		bool outdoors = !on_map || before.y >= texelFetch(roofs, column, 0).r * 255.0 - 1.01;
+		land = !IN_SHADOW_PASS && outdoors && !sees_pit(world_pos, CAMERA_POSITION_WORLD);
+		if (!land && before.y >= lid) {
+			discard;
+		}
+	}
+	if (!land && cell_at(inside, world_pos + (stands_in ? vec3(0.0, 0.01, 0.0) : 0.5 * sideways(side_of(UV.y, face)))) < 0.5) {
 		discard;
 	}
 	float edge = 0.0;
@@ -593,8 +626,10 @@ void fragment() {
 
 /// At its end.
 const MODEL_SHADE: &str = r#"
-	albedo *= max(DEEPEST, pow(DEEPER, max(0.0, top_cell - floor(world_pos.y + 0.01))));
-	albedo = mix(albedo, EDGE, edge);
+	if (!land) {
+		albedo *= max(planned ? PLANNED : DEEPEST, pow(DEEPER, max(0.0, top_cell - floor(world_pos.y + 0.01))));
+		albedo = mix(albedo, EDGE, edge);
+	}
 	ALBEDO = albedo * (1.0 - gone);"#;
 
 /// Over the model, the lie of the land as glass: its next pass.
@@ -1178,6 +1213,10 @@ pub struct TerrierView {
     glass_material: Gd<ShaderMaterial>,
     model_map: Option<Gd<ImageTexture3D>>,
     model_of: Option<u64>,
+    /// The box round what is dug of it.
+    model_box: Aabb,
+    /// The planning view's hole in the land (`set_pit`).
+    pit: Pit,
     /// The shown level drawn low (`walls::Cut`).
     low_walls: bool,
     /// What the caps show: `None` the whole world, else the cut.
@@ -1363,6 +1402,8 @@ impl INode3D for TerrierView {
             glass_material,
             model_map: None,
             model_of: None,
+            model_box: Aabb::default(),
+            pit: Pit::default(),
             low_walls: false,
             shown_cut: None,
             hills: Hills::default(),
@@ -1760,6 +1801,65 @@ impl TerrierView {
         for node in self.tuft_nodes.values_mut() {
             node.set_visible(!on);
         }
+    }
+
+    /// The model with the land as it is round it, not of glass, and open over a pit (`set_pit`): the planning view (planning.gd).
+    #[func]
+    fn set_planning(&mut self, on: bool) {
+        self.model_material
+            .set_shader_parameter("planned", &on.to_variant());
+        if on {
+            self.model_material.set_next_pass(Gd::null_arg());
+        } else {
+            self.model_material.set_next_pass(&self.glass_material);
+        }
+        self.set_model(on);
+    }
+
+    /// The planning view's pit over the columns from `low` to `high` (excluded), its bottom at `low`: the ground is not drawn where one looks
+    /// into it, nor what is dug from the height `lid` up. Returns how high the ground goes there.
+    #[func]
+    fn set_pit(&mut self, low: Vector3, high: Vector3, lid: f32) -> f32 {
+        let top = {
+            let bridge = self.sim.bind();
+            let world = bridge.sim().world();
+            (low.z as i32..high.z as i32)
+                .flat_map(|z| (low.x as i32..high.x as i32).map(move |x| (x, z)))
+                .filter_map(|(x, z)| world.surface_level(x, z))
+                .max()
+                .unwrap_or(0) as f32
+        };
+        self.pit = Pit {
+            low,
+            high: Vector3 { y: top, ..high },
+        };
+        for (name, value) in [
+            ("pit_low", self.pit.low.to_variant()),
+            ("pit_high", self.pit.high.to_variant()),
+            ("lid", lid.to_variant()),
+        ] {
+            self.model_material.set_shader_parameter(name, &value);
+        }
+        top
+    }
+
+    /// Which of the things standing on the land, their feet at `feet`, `tall` metres each, stand before the pit seen from `eye`.
+    #[func]
+    fn before_pit(
+        &self,
+        eye: Vector3,
+        feet: PackedVector3Array,
+        tall: PackedFloat32Array,
+    ) -> PackedByteArray {
+        (feet.as_slice().iter().zip(tall.as_slice()))
+            .map(|(&foot, &tall)| u8::from(self.pit.hidden_by(eye, foot, tall)))
+            .collect()
+    }
+
+    /// The box round what is dug under the ground and known, as of the last `sync_terrain` with the model on; empty for nothing.
+    #[func]
+    fn dug_box(&self) -> Aabb {
+        self.model_box
     }
 
     /// Has the model told what is dug anew at the next `sync_terrain`, for the shots to time it.
@@ -2333,6 +2433,7 @@ impl TerrierView {
         self.cut_material
             .set_shader_parameter("roofs", &self.roof_map.to_variant());
         (self.glass_material).set_shader_parameter("roofs", &self.roof_map.to_variant());
+        (self.model_material).set_shader_parameter("roofs", &self.roof_map.to_variant());
     }
 
     /// Tells the model's shader its cells: open, known, and under a roof or lower than the ground nobody dug.
@@ -2343,6 +2444,7 @@ impl TerrierView {
             slice::roof(world, x, z).unwrap_or(0) < grounds[(z * size.x + x) as usize]
         };
         let mut top = 0;
+        let (mut from, mut to) = (Pos::new(i32::MAX, i32::MAX, i32::MAX), Pos::new(-1, -1, -1));
         let layers: Array<Gd<Image>> = (0..size.z)
             .filter_map(|z| {
                 let row = (0..size.y).flat_map(|y| (0..size.x).map(move |x| Pos::new(x, y, z)));
@@ -2354,6 +2456,10 @@ impl TerrierView {
                             && (world.is_roofed(p.up()) || p.y < ground && dug(p.x, p.z));
                         if of_it {
                             top = top.max(p.y);
+                            if p.y < ground {
+                                from = Pos::new(from.x.min(p.x), from.y.min(p.y), from.z.min(p.z));
+                                to = Pos::new(to.x.max(p.x), to.y.max(p.y), to.z.max(p.z));
+                            }
                         }
                         255 * u8::from(of_it)
                     })
@@ -2374,6 +2480,12 @@ impl TerrierView {
         self.model_material
             .set_shader_parameter("top_cell", &(top as f32).to_variant());
         self.model_map = Some(map);
+        self.model_box = if to.x < 0 {
+            Aabb::default()
+        } else {
+            let of = |p: Pos| Vector3::new(p.x as f32, p.y as f32, p.z as f32);
+            Aabb::new(of(from), of(to) - of(from) + Vector3::ONE)
+        };
         self.model_of = Some(version);
     }
 
@@ -2394,6 +2506,7 @@ impl TerrierView {
             node.set_mesh(mesh.as_ref());
             node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
             node.set_material_override(self.wild_override().as_ref());
+            node.set_visible(!self.model);
             self.base_mut().add_child(&node);
             self.tuft_nodes.insert(chunk, node);
         }

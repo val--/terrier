@@ -19,6 +19,8 @@ const DIM := Color(0.75, 0.78, 0.83)
 var rooms: Array = []
 ## The one laid out in the room tool: its section says it all.
 var editing := -1
+## The view shows every level (planning.gd): each room has its tag over it.
+var all_levels := false
 ## Where a cell's corner is on the screen: main.gd gives it, for the view shown.
 var on_screen: Callable
 var _sim: TerrierSim
@@ -44,7 +46,7 @@ func refresh() -> void:
 	_level = _sim.view_level()
 	rooms = _sim.rooms_ordered()
 	for room: Dictionary in rooms:
-		room.away = room.low.y - _level if room.high.y < _level or room.low.y > _level else 0
+		room.away = room.low.y - _level if not all_levels and (room.high.y < _level or room.low.y > _level) else 0
 
 
 ## Where the place of a room off the level shown is marked: on that level's floor, or the ground if it is lower.

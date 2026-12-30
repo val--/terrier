@@ -18,6 +18,7 @@ use super::tasks::{manhattan, out_of_reach};
 use super::{
     DigError, Event, OrderId, OrderKind, Sim, Task, TickReport, WayIn, WayKind, check_blocks,
 };
+use crate::level::Level;
 use crate::path::Reach;
 use crate::world::{Dir, Pos, World};
 
@@ -111,7 +112,8 @@ pub struct RoomAccess {
     /// Foot to top: the ladder's levels, or the flights and then the door, or a spiral's treads, two a level, and its last landing; dug already
     /// or not.
     pub blocks: Vec<Pos>,
-    /// The way each flight rises, or each tread of a spiral goes on.
+    /// The way each flight rises, or each tread of a spiral goes on. The door has one when it is a flight too: the stairs go on out straight
+    /// through the wall, with no landing.
     pub rises: Vec<Dir>,
     /// A spiral's landings, one a level: where a way may open on it.
     pub landings: Vec<Pos>,
@@ -139,8 +141,10 @@ impl RoomPlan {
         };
         access.kind == Access::Stairs
             && way.kind == WayKind::Stairs
-            && (access.blocks.last().zip(way.rise))
-                .is_some_and(|(&door, rise)| rise.step(door, 0) == way.blocks[0])
+            && (access.blocks.last().zip(way.rise)).is_some_and(|(&door, rise)| {
+                let up = i32::from(access.rises.len() == access.blocks.len());
+                rise.step(door, up) == way.blocks[0]
+            })
     }
 
     /// Whether they do so straight on.
@@ -184,9 +188,9 @@ impl fmt::Display for RoomError {
                 write!(f, "a room is {low} to {high} levels high")
             }
             RoomError::NoRoof(p) => {
-                write!(f, "no solid level left over it, level {} is open", p.y + 1)
+                write!(f, "no solid level left over it, level {} is open", Level(p.y + 1))
             }
-            RoomError::NoFloor(p) => write!(f, "open air under its floor, at level {}", p.y - 1),
+            RoomError::NoFloor(p) => write!(f, "open air under its floor, at level {}", Level(p.y - 1)),
             RoomError::Open => f.write_str("it is all open already"),
             RoomError::NoLadderWall => f.write_str("no solid wall beside it for its ladder"),
             RoomError::NoStairs => f.write_str(
@@ -198,12 +202,12 @@ impl fmt::Display for RoomError {
             RoomError::StairsCutOff => {
                 f.write_str("its way in is too high for stairs: a ladder there, or a way in lower")
             }
-            RoomError::Block(p, e) => write!(f, "{e}, at level {}", p.y),
+            RoomError::Block(p, e) => write!(f, "{e}, at level {}", Level(p.y)),
             RoomError::Way(p, e) => {
                 write!(
                     f,
                     "one of its ladders or stairs has no place there: {e}, at level {}",
-                    p.y
+                    Level(p.y)
                 )
             }
         }
@@ -315,7 +319,27 @@ impl Sim {
             };
             (self.plan_with_ways(low, high, along, reaches).ok()).filter(RoomPlan::stairs_joined)
         });
-        Ok(joined.unwrap_or(plan))
+        if joined.is_some() || plan.stairs_go_on() {
+            return Ok(joined.unwrap_or(plan));
+        }
+        // Its door gives on nothing, and other stairs go out: rather the nearest place where they are one staircase, straight or turning.
+        let mut cells: Vec<Pos> = (super::LADDER_WALLS.into_iter())
+            .flat_map(|wall| wall_cells(low, high, wall))
+            .collect();
+        if let Some(at) = wish.at {
+            cells.sort_by_key(|p| manhattan(*p, at));
+        }
+        // Not at the cost of stones: the colony may have none.
+        let stones = |p: &RoomPlan| p.steps.iter().filter(|s| s.1.builds()).count();
+        let whole = (cells.into_iter()).find_map(|at| {
+            let there = RoomWish {
+                at: Some(at),
+                ..wish
+            };
+            (self.plan_with_ways(low, high, there, reaches).ok())
+                .filter(|p| p.stairs_go_on() && stones(p) <= stones(&plan))
+        });
+        Ok(whole.unwrap_or(plan))
     }
 
     /// Whether stairs go up out of the room from its floor, through one of its walls.
@@ -624,7 +648,7 @@ impl Sim {
     /// The stairs of a room from `low` to `high`, their orders from the foot up, and the blocks of the box that
     /// are no digs of its own then: the flights with their headroom, and the rock left under them. A straight line of
     /// flights across the box, one a level, towards a wall and a door in it on the top level, with a cell of floor
-    /// before the first. Among them the nearest to `at`, then one whose door gives on a way dwarves walk,
+    /// before the first. The door is one more flight when all there is past it is the ground a level up, or stairs that go on. Among them the nearest to `at`, then one whose door gives on a way dwarves walk,
     /// then one that stands before no way in, then along a side of the room, then as the ladder's walls.
     fn room_stairs(
         &self,
@@ -668,22 +692,31 @@ impl Sim {
                     .collect();
                 let opens =
                     check_blocks(world, door, OrderKind::Dig).is_ok() || world.is_standable(door);
-                if !opens || going.contains(&door) || !holds(door.down()) || !holds(door.up()) {
+                let joins = walked(door)
+                    || Dir::ALL
+                        .iter()
+                        .any(|&d| walked(d.step(door, 0)) && d != wall.opposite());
+                let cut = world.is_step(door) && world.ramp(door) == Some(wall);
+                let through = !joins && world.is_full(door) && walked(wall.step(door, 1));
+                if !opens
+                    || going.contains(&door)
+                    || !holds(door.down())
+                    || !(holds(door.up()) || cut || through)
+                {
                     continue;
                 }
                 let mass: BTreeSet<Pos> = under.into_iter().collect();
-                let steps: Vec<(Pos, Dir)> = (0..flights).map(|i| (step(i), wall)).collect();
+                let steps: Vec<(Pos, Dir)> = (0..flights + i32::from(through))
+                    .map(|i| (step(i), wall))
+                    .collect();
                 let digs: Vec<Pos> = Some(door)
-                    .filter(|&p| world.is_full(p))
+                    .filter(|&p| world.is_full(p) && !through)
                     .into_iter()
                     .collect();
                 let Some(carved) = self.laid(&steps, &mass, &digs, going, &mut scratch) else {
                     continue;
                 };
-                let joins = walked(door)
-                    || Dir::ALL
-                        .iter()
-                        .any(|&d| walked(d.step(door, 0)) && d != wall.opposite());
+                let joins = joins || through;
                 if high_up && !joins {
                     cut_off = true;
                     continue;
@@ -706,7 +739,8 @@ impl Sim {
                 let kept: BTreeSet<Pos> = (mass.into_iter())
                     .chain((0..flights).flat_map(|i| [step(i), step(i).up()]))
                     .collect();
-                places.push((key, (wall, foot, blocks, kept, carved)));
+                let rises = vec![wall; flights as usize + usize::from(cut || through)];
+                places.push((key, (rises, foot, blocks, kept, carved)));
             }
         }
         places.sort_by_key(|(key, _)| *key);
@@ -717,9 +751,9 @@ impl Sim {
                 || leaves_joined(scratch.as_mut()?, &sorted, reaches))
             .then_some(sorted)
         };
-        let ((wall, foot, blocks, kept), carved) = (places.into_iter())
-            .find_map(|(_, (wall, foot, blocks, kept, carved))| {
-                Some(((wall, foot, blocks, kept), can_be(&carved)?))
+        let ((rises, foot, blocks, kept), carved) = (places.into_iter())
+            .find_map(|(_, (rises, foot, blocks, kept, carved))| {
+                Some(((rises, foot, blocks, kept), can_be(&carved)?))
             })
             .ok_or(if cut_off {
                 RoomError::StairsCutOff
@@ -729,7 +763,7 @@ impl Sim {
         let access = RoomAccess {
             kind: Access::Stairs,
             foot,
-            rises: vec![wall; flights as usize],
+            rises,
             landings: Vec::new(),
             blocks,
         };
@@ -908,12 +942,17 @@ impl Sim {
             } else if tall {
                 wishes.insert(2, ladder);
             }
-            let found =
-                (wishes.into_iter()).find_map(|wish| match after.check_room(low, high, wish) {
+            // With no stone, first one that takes none: what is to be built would keep the rest waiting for good.
+            let stones = after.any_stone();
+            let plan = |frugal: bool| {
+                (wishes.iter()).find_map(|&wish| match after.check_room(low, high, wish) {
+                    Ok(plan) if frugal && plan.steps.iter().any(|s| s.1.builds()) => None,
                     Ok(plan) => Some(Some((plan, wish))),
                     Err(RoomError::Open) => Some(None),
                     Err(_) => None,
-                });
+                })
+            };
+            let found = plan(!stones).or_else(|| (!stones).then(|| plan(false)).flatten());
             let Some(found) = found else {
                 self.reopen(at);
                 continue;

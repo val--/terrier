@@ -477,7 +477,7 @@ func _orders() -> bool:
 	main._on_level_changed()
 	print("pause ladder %s: journal '%s', %d ordered, %d ghosts, signs %s" % [cell, said, ordered,
 		ghosts, signs])
-	if not said.begins_with("Ordered: Ladder · level %d → %d" % [LEVEL, LEVEL - DEPTH]) \
+	if not said.begins_with("Ordered: Ladder · level %s → %s" % [main.sim.level_name(LEVEL), main.sim.level_name(LEVEL - DEPTH)]) \
 			or ordered != DEPTH or ghosts != DEPTH or signs != ["↑", "↕", "↓"]:
 		return kit.fail("pause shots: the ladder ordered while paused shows journal '%s', %d orders, %d ghosts, signs %s" % [
 			said, ordered, ghosts, signs])
@@ -600,7 +600,7 @@ func _place_ladder(cell: Vector3i) -> bool:
 	kit.hover(kit.cell_on_screen(cell))
 	await kit.frames(2)
 	var say: String = main.message.text
-	var want := "Ladder · level %d → %d · %d levels" % [LEVEL, LEVEL - DEPTH, DEPTH]
+	var want := "Ladder · level %s → %s · %d levels" % [main.sim.level_name(LEVEL), main.sim.level_name(LEVEL - DEPTH), DEPTH]
 	print("pause ladder placed %s: '%s', %d boxes" % [cell, say, main._ladder_preview.get_child_count()])
 	if main._ladder.get("cell") != cell or say != want or main._ladder_preview.get_child_count() != DEPTH:
 		return kit.fail("pause shots: the ladder placed while paused says '%s' with %d boxes, not '%s'" % [

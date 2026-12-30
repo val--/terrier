@@ -33,7 +33,7 @@ func run() -> bool:
 
 func _into_the_hall() -> bool:
 	await kit.frames(3)
-	if not await _see(0, "in the room on level 4"):
+	if not await _see(0, "in the room on level %s" % main.sim.level_name(4)):
 		return false
 	await kit.shot("118a_into_the_hall")
 	var at: Vector3i = _out().at
@@ -49,6 +49,7 @@ func _into_the_hall() -> bool:
 func _on_the_meadow() -> bool:
 	main._put_room(Vector3i(14, 2, 34))
 	main._room_entry = main.ANYWHERE
+	main._room_at = main.ANYWHERE
 	main._update_hover(Vector2.ZERO)
 	await kit.frames(3)
 	if not await _see(0, "outside"):

@@ -13,16 +13,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use godot::prelude::*;
+use terrier_sim::level::Level;
 use terrier_sim::path::{Reach, ladder_mouth, standing_position};
 use terrier_sim::worldgen::{Land, check_size};
 use terrier_sim::{
-    Access, Activity, Block, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, Dwarf, DwarfId,
-    Event, FixedClock, HUNGER_FULL, ItemKind, MORE_WAYS, MoreWay, MoveKind, Movement, ObjectKind,
-    OrderId, OrderKind, Outlet, OutletOf, Pace, Pastime, Place, Pos, ROOM_HEIGHTS, RoomAccess,
-    RoomError, RoomPlan, RoomState, RoomWish, RoomWork, SLEEP_FULL, START_DWARVES, STEP_TICKS, Sim,
-    StockpileError, TICKS_PER_SECOND, TREE_LEVELS, TickReport, WELL_HEIGHTS, WayKind, Why, World,
-    in_sight, is_floor, is_well, ladder_steps, ladder_stop_reason, tree_height, tree_variant,
-    wall_column,
+    Access, Activity, Block, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, DugRoom, Dwarf,
+    DwarfId, Event, FixedClock, HUNGER_FULL, ItemKind, MORE_WAYS, MoreWay, MoveKind, Movement,
+    ObjectKind, OrderId, OrderKind, Outlet, OutletOf, Pace, Pastime, Place, Pos, ROOM_HEIGHTS,
+    RoomAccess, RoomError, RoomPlan, RoomState, RoomWish, RoomWork, SLEEP_FULL, START_DWARVES,
+    STEP_TICKS, Sim, StockpileError, TICKS_PER_SECOND, TREE_LEVELS, TickReport, WELL_HEIGHTS,
+    WayKind, Why, World, in_sight, is_floor, is_well, ladder_steps, ladder_stop_reason,
+    tree_height, tree_variant, wall_column,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -677,26 +678,17 @@ impl TerrierSim {
         (&format!("Room cancelled: {gone} orders dropped, what is dug stays")).into()
     }
 
+    /// All the rooms dug, each as `room_at` tells it, the lowest first.
+    #[func]
+    fn dug_rooms(&self) -> Array<VarDictionary> {
+        self.sim.dug_rooms().iter().map(room_dict).collect()
+    }
+
     /// The room dug round `cell`, to be changed (`Sim::room_at`): `{low, high, access, text}`, `access` as `check_room`
     /// takes it, `text` "6 × 5, 4 high, a ladder in its east wall"; empty for none.
     #[func]
     fn room_at(&self, cell: Vector3i) -> VarDictionary {
-        let Some(room) = self.sim.room_at(to_pos(cell)) else {
-            return dict(&[]);
-        };
-        let access = match room.access.as_ref().map(|a| a.kind) {
-            Some(Access::Stairs) => "stairs",
-            Some(Access::Spiral) => "spiral",
-            _ => "",
-        };
-        let text = room_size(room.low, room.high)
-            + &room_access(room.low, room.high, room.access.as_ref(), "");
-        dict(&[
-            ("low", to_v3i(room.low).to_variant()),
-            ("high", to_v3i(room.high).to_variant()),
-            ("access", access.to_variant()),
-            ("text", text.to_variant()),
-        ])
+        (self.sim.room_at(to_pos(cell))).map_or_else(|| dict(&[]), |room| room_dict(&room))
     }
 
     /// Orders that room, whole (`Sim::order_room`): the same answer, `text` saying so.
@@ -903,6 +895,27 @@ impl TerrierSim {
             .filter_map(|(x, z)| world.surface_level(x, z))
             .max()
             .unwrap_or(-1)
+    }
+
+    /// The level `y` as the player reads it: 0 the meadow, "+4" in the hills, "−3" under it.
+    #[func]
+    fn level_name(&self, y: i32) -> GString {
+        GString::from(&Level(y).to_string())
+    }
+
+    /// The level named 0.
+    #[func]
+    fn level_zero(&self) -> i32 {
+        terrier_sim::level_zero()
+    }
+
+    /// The level just over the highest block of the column (x, z) alone, and that of the ground there before anything was dug; 0 outside.
+    #[func]
+    fn column_tops(&self, x: i32, z: i32) -> Vector2i {
+        let world = self.sim.world();
+        world.surface_level(x, z).map_or(Vector2i::ZERO, |top| {
+            Vector2i::new(top, self.grounds()[(z * world.size().x + x) as usize])
+        })
     }
 
     /// The stockpile tool's drag, from the block picked at its start to the one picked at its
@@ -1647,6 +1660,18 @@ impl TerrierSim {
         (self.dwarf(index).and_then(Dwarf::carrying)).map_or(GString::new(), |k| k.name().into())
     }
 
+    /// The openings on the ground that lead to work out of sight under it (`mouths`), each as its lowest cell, then its highest.
+    #[func]
+    fn work_mouths(&mut self) -> Array<Vector3i> {
+        let reaches = self.dig_check.reaches(&self.sim);
+        let wide = self.sim.world().size().x;
+        let ground = |p: Pos| self.grounds[(p.z * wide + p.x) as usize];
+        let targets = self.sim.tasks().iter().map(|t| t.target);
+        (crate::mouths::mouths(self.sim.world(), reaches, ground, targets).into_iter())
+            .flat_map(|(low, high)| [to_v3i(low), to_v3i(high)])
+            .collect()
+    }
+
     /// The block he works on or has taken to (`Dwarf::target_block`), as `[block]`; empty for none.
     #[func]
     fn dwarf_target(&self, index: i64) -> Array<Vector3i> {
@@ -1767,6 +1792,7 @@ impl TerrierSim {
         self.seed = sim.seed() as i64;
         self.start(sim);
         self.grounds = header.grounds;
+        self.name_levels();
         self.set_view_level(header.look.y);
         dict(&[
             ("error", GString::new().to_variant()),
@@ -1786,6 +1812,7 @@ impl TerrierSim {
         let (level, grounds) = (self.view_level, std::mem::take(&mut self.grounds));
         self.start(self.sim.clone().deepened(more));
         self.grounds = grounds.into_iter().map(|g| g + more).collect();
+        self.name_levels();
         self.set_view_level(level + more);
         more
     }
@@ -2063,7 +2090,8 @@ impl TerrierSim {
         let cells = self.sim.ladder_at(block)?;
         let (low, high) = (cells[0].y, cells[cells.len() - 1].y + 1);
         let s = if high - low == 1 { "" } else { "s" };
-        let text = format!("Ladder · levels {low} ↔ {high} · {} level{s}", high - low);
+        let (foot, top) = (Level(low), Level(high));
+        let text = format!("Ladder · levels {foot} ↔ {top} · {} level{s}", high - low);
         Some((cells, text))
     }
 
@@ -2312,6 +2340,11 @@ impl TerrierSim {
         shown_move(d, self.clock.alpha())
     }
 
+    /// The levels are named from the meadow of this world (`Level`), as it was before anything was dug.
+    fn name_levels(&self) {
+        terrier_sim::count_levels_from(terrier_sim::meadow(&self.grounds));
+    }
+
     /// See the field.
     pub fn grounds(&self) -> &[i32] {
         &self.grounds
@@ -2339,6 +2372,7 @@ impl TerrierSim {
         self.grounds = (0..size.z)
             .flat_map(|z| (0..size.x).map(move |x| slice::roof(world, x, z).unwrap_or(0)))
             .collect();
+        self.name_levels();
         self.facing = vec![Vector3::new(0.0, 0.0, 1.0); self.sim.dwarves().len()];
         self.dig_check.invalidate();
         self.ramp_choice = None;
@@ -2900,6 +2934,7 @@ fn outlet_answer(outlet: &Outlet) -> VarDictionary {
 
 /// "outside, on grass (level 6)".
 fn place_text(place: Place, level: i32) -> String {
+    let level = Level(level);
     match place {
         Place::Outside(BlockKind::Grass) => format!("outside, on grass (level {level})"),
         Place::Outside(BlockKind::Dirt) => format!("outside, on dirt (level {level})"),
@@ -2941,6 +2976,23 @@ fn levels_over(world: &World, low: Pos, high: Pos) -> i32 {
         })
         .min()
         .unwrap_or(0)
+}
+
+/// A room dug, as `room_at` tells it.
+fn room_dict(room: &DugRoom) -> VarDictionary {
+    let access = match room.access.as_ref().map(|a| a.kind) {
+        Some(Access::Stairs) => "stairs",
+        Some(Access::Spiral) => "spiral",
+        _ => "",
+    };
+    let text = room_size(room.low, room.high)
+        + &room_access(room.low, room.high, room.access.as_ref(), "");
+    dict(&[
+        ("low", to_v3i(room.low).to_variant()),
+        ("high", to_v3i(room.high).to_variant()),
+        ("access", access.to_variant()),
+        ("text", text.to_variant()),
+    ])
 }
 
 /// "6 × 5, 4 high".
@@ -2994,9 +3046,12 @@ fn room_access(low: Pos, high: Pos, access: Option<&RoomAccess>, new: &str) -> S
     };
     match access.kind {
         Access::Ladder => format!(", a {new}ladder in its {wall} wall"),
+        Access::Stairs if access.rises.len() == access.blocks.len() => {
+            format!(", {new}stairs straight out through its {wall} wall")
+        }
         Access::Stairs => format!(", {new}stairs up to a door in its {wall} wall"),
         Access::Spiral => {
-            let top = access.landings.last().map_or(high.y, |p| p.y);
+            let top = Level(access.landings.last().map_or(high.y, |p| p.y));
             format!(", a {new}spiral up to level {top}")
         }
         Access::OldSpiral => ", its old spiral".into(),
@@ -3021,7 +3076,11 @@ fn room_text(
         Err(why) => return format!("{size}: {why}"),
     };
     if well(low, high, plan) {
-        return format!("Stairwell: from level {} up to level {}", low.y, high.y);
+        return format!(
+            "Stairwell: from level {} up to level {}",
+            Level(low.y),
+            Level(high.y)
+        );
     }
     let laid = stones_to_lay(plan);
     let stones = stones_for(sim, laid);
@@ -3056,8 +3115,9 @@ fn ladder_text<T>(
     tried: &[(Pos, Result<T, DigError>)],
 ) -> String {
     let (levels, up) = ladder_levels(armed, shown);
+    let start = Level(armed);
     if levels == 0 {
-        return format!("Ladder · level {armed}: PgDn / PgUp to set the depth");
+        return format!("Ladder · level {start}: PgDn / PgUp to set the depth");
     }
     let given = ladder_levels_given(steps, tried) as i32;
     let why = match tried.last() {
@@ -3068,13 +3128,13 @@ fn ladder_text<T>(
         let why = why.unwrap_or_else(|| "no level to carve".to_owned());
         return format!("Can't {}: {why}", Tool::Ladder.verb());
     }
-    let reach = if up { armed + given } else { armed - given };
+    let reach = Level(if up { armed + given } else { armed - given });
     let count = if given == levels {
         format!("{levels} level{}", if levels == 1 { "" } else { "s" })
     } else {
         format!("{given} of {levels} levels")
     };
-    let mut text = format!("Ladder · level {armed} → {reach} · {count}");
+    let mut text = format!("Ladder · level {start} → {reach} · {count}");
     if let Some(why) = why {
         text += &format!("; stops at level {reach}: {why}");
     }

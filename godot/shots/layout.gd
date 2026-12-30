@@ -90,7 +90,7 @@ func _opens() -> bool:
 			return kit.fail("layout shots: not the 3D view with its mini-map (key %s)" % key)
 		if absf(map.end.x - (view.x - 12.0)) > 1.0 or map.position.y != 8.0 or map.size.x > view.x * 0.3:
 			return kit.fail("layout shots: the mini-map %s is not in the top right corner" % map)
-		if centre.distance_to(at) > 0.05 or main.minimap._level.text != "Level %d" % LEVEL:
+		if centre.distance_to(at) > 0.05 or main.minimap._level.text != "Level %s" % main.sim.level_name(LEVEL):
 			return kit.fail("layout shots: the mini-map is on %s, '%s'" % [centre, main.minimap._level.text])
 	return await hud_shot("70a_layout_opens")
 

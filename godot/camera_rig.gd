@@ -7,6 +7,7 @@ extends Node3D
 ## glide_height moves the look-at point to another height (main.gd: on a level change), keeping
 ## its x and z; following overrides it. `hold` keeps a place of the ground under the pointer instead. Both glide there, and so does
 ## the zoom; what is pointed at (`ray`) is read as if the view had arrived.
+## `free` (`release`, `take_back`: the planning view, planning.gd), it goes round the look-at point as the right mouse button drags it, at any angle.
 
 const PITCH := -35.264  # true isometric
 ## The angles, in the order C goes through them. Behind a wall one block tall, the floor hidden is
@@ -42,6 +43,14 @@ const GLIDE_RATE := 8.0
 ## The zoom's, a little livelier: several notches in a row are one move.
 const ZOOM_RATE := 11.0
 
+## The free view: degrees a pixel dragged, the flattest it gets (flatter, the land before the camera hides all) and the time it takes to come.
+const ORBIT := 0.3
+const FLATTEST := -14.0
+const COME_TIME := 0.45
+## How steep it gets by itself to clear a hill, and how fast, per second.
+const STEEPEST := -85.0
+const CLEAR_RATE := 14.0
+
 const GameSpeed := preload("res://game_speed.gd")
 
 @onready var camera: Camera3D = $Camera3D
@@ -64,6 +73,12 @@ var _left := Vector3.INF
 var _zoom := ZOOM_DEFAULT
 ## `camera.size` as the lens was last fitted to it.
 var _fitted := 0.0
+## The view goes round as the mouse drags it; where it turns to, as (pitch, yaw), and what it was before.
+var free := false
+var _aim := Vector2.ZERO
+## Whether the camera may be at a point, for the free view (planning.gd): where it may not, inside a hill, it looks from higher until it may.
+var clear := Callable()
+var _before := {}
 
 func _ready() -> void:
 	set_zoom(ZOOM_DEFAULT)
@@ -79,12 +94,19 @@ func rotate_step(direction: int) -> void:
 ## Q/E: an eighth of a turn, so the rooms are seen from a corner and straight on in turn; from above a quarter, the grid always
 ## straight on the screen.
 func turn_view(direction: int) -> void:
+	if free:
+		_aim_at(Vector2(_aim.x, _aim.y + 45.0 * direction), TURN_TIME)
+		return
 	_turned += direction * (2 if angle == -90.0 else 1)
 	_turn()
 
 
 ## The next of ANGLES, the look-at point, the zoom and the turn kept.
 func next_angle() -> void:
+	if free:
+		var steeper := ANGLES.filter(func(a: float) -> bool: return a < _aim.x - 0.5)
+		_aim_at(Vector2(ANGLES[0] if steeper.is_empty() else steeper[0], _aim.y), TURN_TIME)
+		return
 	angle = ANGLES[(ANGLES.find(angle) + 1) % ANGLES.size()]
 	_turn()
 
@@ -95,10 +117,10 @@ func set_angle(to: float) -> void:
 		_turning.kill()
 	angle = to
 	_pitch = to
-	_set_yaw(_yaw_goal())
+	_set_yaw(yaw_goal())
 
 
-func _yaw_goal() -> float:
+func yaw_goal() -> float:
 	return YAW_ABOVE + 90.0 * floorf(_turned / 2.0) if angle == -90.0 else YAW + 45.0 * _turned
 
 
@@ -110,7 +132,63 @@ func _turn() -> void:
 	_turning = GameSpeed.real_time(create_tween()).set_parallel().set_trans(Tween.TRANS_CUBIC) \
 		.set_ease(Tween.EASE_OUT)
 	_turning.tween_method(_set_pitch, _pitch, angle, TURN_TIME)
-	_turning.tween_method(_set_yaw, _yaw, _yaw_goal(), TURN_TIME)
+	_turning.tween_method(_set_yaw, _yaw, yaw_goal(), TURN_TIME)
+
+
+## The view is free from here on, and glides to the point `at`, `pitch` degrees down and `size` metres tall.
+func release(at: Vector3, pitch: float, size: float) -> void:
+	if not free:
+		_before = {"angle": angle, "turned": _turned, "at": heading(), "zoom": _zoom}
+	free = true
+	follow = null
+	_aim = Vector2(_pitch, _yaw)
+	_aim_at(Vector2(pitch, yaw_goal()), COME_TIME)
+	glide_over(Vector2(at.x, at.z))
+	glide_height(at.y)
+	_zoom = clampf(size, ZOOM_MIN, ZOOM_MAX)
+
+
+## Back to the angle, the turn, the place and the zoom it had, its look-at point at the height `y`.
+func take_back(y: float) -> void:
+	if not free:
+		return
+	free = false
+	angle = _before.angle
+	_turned = _before.turned
+	_yaw = yaw_goal() + wrapf(_yaw - yaw_goal(), -180.0, 180.0)
+	_turn()
+	glide_over(Vector2(_before.at.x, _before.at.z))
+	glide_height(y)
+	_zoom = _before.zoom
+
+
+func _aim_at(to: Vector2, time: float) -> void:
+	_aim = to
+	if _turning != null:
+		_turning.kill()
+	_turning = GameSpeed.real_time(create_tween()).set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_turning.tween_method(_set_pitch, _pitch, to.x, time)
+	_turning.tween_method(_set_yaw, _yaw, to.y, time)
+
+
+## The free view goes round with the mouse, as if it held the ground: to the right the ground turns right, down it is seen from higher.
+func orbit(by: Vector2) -> void:
+	if _turning != null:
+		_turning.kill()
+	_yaw = _yaw - by.x * ORBIT
+	_aim = Vector2(clampf(_aim.x - by.y * ORBIT, -90.0, FLATTEST), _yaw)
+	var to := _clear_pitch() if clear.is_valid() else _aim.x
+	if absf(to - _pitch) <= absf(by.y) * ORBIT + 1.0:  # with the hand; a hill in the way, it eases over it (_process)
+		_pitch = to
+	_apply()
+
+
+## The pitch asked for, or the first steeper one from where nothing is in the way.
+func _clear_pitch() -> float:
+	var steep := _aim.x
+	while steep > STEEPEST and not clear.call(position + Basis.from_euler(Vector3(deg_to_rad(steep), deg_to_rad(_yaw), 0.0)).z * camera.size * LENS):
+		steep = maxf(steep - 2.0, STEEPEST)
+	return steep
 
 
 ## The view this many metres tall at once, within ZOOM_MIN and ZOOM_MAX.
@@ -137,6 +215,11 @@ func fit_depth() -> float:
 ## One wheel notch per step: positive zooms in. Glides there.
 func zoom_step(steps: int) -> void:
 	_zoom = clampf(_zoom / pow(ZOOM_STEP, steps), ZOOM_MIN, ZOOM_MAX)
+
+
+## The view `times` as tall, when that is more.
+func zoom_out(times: float) -> void:
+	_zoom = clampf(_zoom * maxf(times, 1.0), ZOOM_MIN, ZOOM_MAX)
 
 
 func _set_yaw(value: float) -> void:
@@ -172,6 +255,28 @@ func heading() -> Vector3:
 func ray(screen_pos: Vector2) -> Array[Vector3]:
 	var size := _zoom if camera.size == _fitted else camera.size
 	return [heading() + global_basis.z * size * LENS, camera.project_ray_normal(screen_pos)]
+
+
+## Where the points `all` of the world come on the screen, as the rectangle round them, once the view has glided where it goes, its look-at
+## point `by` farther (x, z); without area when one is behind it.
+func frame_of(all: Array[Vector3], by := Vector2.ZERO) -> Rect2:
+	var turn := Basis.from_euler(Vector3(deg_to_rad(_aim.x), deg_to_rad(_aim.y), 0.0)) if free else global_basis
+	var eye := heading() + Vector3(by.x, 0.0, by.y) + turn.z * _zoom * LENS
+	var screen := get_viewport().get_visible_rect().size
+	var frame := Rect2()
+	for i in all.size():
+		var to := all[i] - eye
+		var far := -to.dot(turn.z)
+		if far < 0.1:
+			return Rect2()
+		var at := screen / 2.0 + Vector2(to.dot(turn.x), -to.dot(turn.y)) * screen.y * LENS / far
+		frame = Rect2(at, Vector2.ZERO) if i == 0 else frame.expand(at)
+	return frame
+
+
+## What the view goes to, but for where it is: it turned or zoomed when this changed.
+func looks() -> Array:
+	return [_aim, _zoom]
 
 
 ## Glides over the point `at` of the ground (x, z), at the height it goes to already.
@@ -216,6 +321,10 @@ func _process(delta: float) -> void:
 		if absf(camera.size / _zoom - 1.0) < 0.001:
 			camera.size = _zoom
 		_fit_lens()
+	if free and clear.is_valid() and (_turning == null or not _turning.is_running()):
+		var to := _clear_pitch()
+		if not is_equal_approx(_pitch, to):
+			_set_pitch(to if absf(_pitch - to) < 0.05 else lerpf(_pitch, to, 1.0 - exp(-CLEAR_RATE * delta)))
 	if follow != null:
 		_glide_y = NAN
 		_glide_xz = Vector2.INF
@@ -254,5 +363,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			zoom_step(1)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			zoom_step(-1)
+	elif event is InputEventMouseMotion and free and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+		orbit(event.relative)
 	elif event is InputEventMouseMotion and event.button_mask & (MOUSE_BUTTON_MASK_MIDDLE | MOUSE_BUTTON_MASK_RIGHT):
 		_pan(event.relative)

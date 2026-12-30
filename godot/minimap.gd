@@ -75,7 +75,7 @@ func _process(_delta: float) -> void:
 	if not is_visible_in_tree():
 		return
 	map_camera.position = Vector2(_rig.position.x, _rig.position.z) * _slice.cell_size()
-	_level.text = "Level %d" % _slice.sim.view_level()
+	_level.text = "Level %s" % _slice.sim.level_name(_slice.sim.view_level())
 	_marks.queue_redraw()
 
 

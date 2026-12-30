@@ -555,13 +555,14 @@ func _wall_cell(at: Vector2) -> Vector3i:
 
 
 ## All its ways out, the furthest first: their part's name, foot, blocks, kind ("ladder", "stairs", else a passage), the way their flights rise,
-## and whether they stand in the room, on the rock left there, with a door at their top (its own stairs).
+## whether they stand in the room, on the rock left there (its own stairs), and the landing at their top, their door, unless it is a flight too.
 func _ways_out() -> Array:
 	var ways := []
 	if not _room.entry.is_empty():
 		ways.append({"part": "entry", "blocks": _room.entry, "kind": _room.entry_kind, "rise": _room.entry_rise, "inside": false})
 	if not _room.way.is_empty():
-		ways.append({"part": "access", "blocks": _room.way, "kind": _room.access, "rise": _room.wall, "inside": _room.access == "stairs"})
+		ways.append({"part": "access", "blocks": _room.way, "kind": _room.access, "rise": _room.wall, "inside": _room.access == "stairs",
+			"door": _room.way[-1] if _room.access == "stairs" and _room.rises.size() < _room.way.size() else null})
 	for i: int in _room.more.size():
 		var way: Dictionary = _room.more[i]
 		ways.append({"part": "way:%d" % i, "blocks": way.way, "kind": "ladder" if way.rises.is_empty() else "stairs", "rise": way.wall, "inside": false})
@@ -928,8 +929,8 @@ func _draw_face() -> void:
 	var every := 1 if _cell >= 16.0 else 2 if _cell >= 9.0 else 5
 	for up in _size.y:
 		var y := _at(0.0, up).y
-		if (_from.y + up) % every == 0 and not _hidden.has(_from.y + up) and y > _head - 2.0:
-			_face.draw_string(font, Vector2(0.0, y + _cell / 2.0 + 4.0), str(_from.y + up),
+		if (_from.y + up - _sim.level_zero()) % every == 0 and not _hidden.has(_from.y + up) and y > _head - 2.0:
+			_face.draw_string(font, Vector2(0.0, y + _cell / 2.0 + 4.0), _sim.level_name(_from.y + up),
 				HORIZONTAL_ALIGNMENT_RIGHT, NUMBERS - 6.0, 11, NUMBER)
 	var sides := {Vector3i(0, 0, -1): "north", Vector3i(1, 0, 0): "east", Vector3i(0, 0, 1): "south", Vector3i(-1, 0, 0): "west"}
 	_face.draw_string(font, Vector2(6.0, _title - 6.0), "Seen from the side, looking %s" % sides[_ahead],
@@ -1159,7 +1160,7 @@ func _draw_spiral() -> void:
 	# Where it comes out.
 	var tip := Vector2(shaft.get_center().x, shaft.position.y - 4.0)
 	_face.draw_colored_polygon(PackedVector2Array([tip + Vector2(0.0, -7.0), tip + Vector2(6.0, 0.0), tip + Vector2(-6.0, 0.0)]), NOTE)
-	_note(Vector2(shaft.end.x + 5.0, shaft.position.y + 10.0), "up to level %d" % last.y, NOTE)
+	_note(Vector2(shaft.end.x + 5.0, shaft.position.y + 10.0), "up to level %s" % _sim.level_name(last.y), NOTE)
 
 
 ## A way out where it stands: a ladder upright in its wall, stairs from their side or, away from the front or to it, step over step; darker at the back,
@@ -1196,11 +1197,13 @@ func _draw_way(way: Dictionary) -> void:
 		if way.kind == "ladder":
 			_face.draw_rect(at, hole)
 			_draw_ladder(at, color)
-		elif way.kind != "stairs" or (way.inside and block == way.blocks[-1] and not _stairs):  # a passage, or the door the stairs lead to
+		elif way.kind != "stairs" or (way.inside and block == way.door and not _stairs):  # a passage, or the door the stairs lead to
 			_face.draw_rect(at, hole)
 			_face.draw_rect(at, color, false, 2.0)
 		else:
-			if way.inside:  # on the rock left under it
+			if way.inside and block == way.blocks[-1] and not _stairs:  # through the wall, two high
+				_face.draw_rect(Rect2(at.position - Vector2(0.0, at.size.y), at.size * Vector2(1.0, 2.0)), hole)
+			elif way.inside:  # on the rock left under it
 				_face.draw_rect(Rect2(at.position.x, at.end.y, at.size.x, maxf(_y(_room.low.y, _depth(block)) - at.end.y, 0.0)), rock)
 			if end != 0:
 				_draw_flight(at, end > 0, rock, color)
@@ -1269,7 +1272,7 @@ func _draw_tops() -> void:
 		_draw_grip(name, Vector2(top.get_center().x, top.position.y), Vector2(clampf(_cell * 0.8, 9.0, 22.0), 7.0))
 		if name in [_over, _held]:
 			var last: Vector3i = _room.landings.back() if i < 0 and _room.access == "spiral" else _room.way[-1] if i < 0 else _room.more[i].way[-1]
-			_note(Vector2(top.end.x + 20.0, top.position.y + 5.0), "up to level %d" % last.y, NOTE)
+			_note(Vector2(top.end.x + 20.0, top.position.y + 5.0), "up to level %s" % _sim.level_name(last.y), NOTE)
 		if i < 0:
 			continue
 		var cross := _cross_of(i)
@@ -1361,8 +1364,8 @@ func _draw_ends() -> void:
 		var apart := (_font + 6.0 - absf(from_y - to_y)) / 2.0
 		from_y += apart if up else -apart
 		to_y -= apart if up else -apart
-	_note(Vector2(x, from_y), "from level %d" % _room.start.y, PALE)
-	_note(Vector2(x, to_y), "%s to level %d" % ["up" if up else "down", to], NOTE if _room.ok or _room.as_is else REFUSED.lightened(0.3))
+	_note(Vector2(x, from_y), "from level %s" % _sim.level_name(_room.start.y), PALE)
+	_note(Vector2(x, to_y), "%s to level %s" % ["up" if up else "down", _sim.level_name(to)], NOTE if _room.ok or _room.as_is else REFUSED.lightened(0.3))
 	if absf(to_y - from_y) > 3.0 * _font:
 		_note(Vector2(x, (from_y + to_y) / 2.0), "%d levels" % absi(_room.levels), ROOM.lightened(0.35))
 	if _open:

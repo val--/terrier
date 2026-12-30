@@ -75,7 +75,9 @@ gives it over a rectangle.
 The 3D view takes them while its level cut is on; over the whole world (where the game opens; 0 or L
 goes back to it) a click gives no order and says so, and the tools are greyed until one is picked,
 which cuts at the level. A dig marker over a ramp is a wedge.
-0 shows the whole world, to look only, from the full-screen map too; again, the colony as a model (see "Levels and the order tools"). The other digit keys pick the tool, as the tool bar shows them, bottom left
+0 shows the whole world, to look only, from the full-screen map too; again, the colony as a model (see "Levels and the order tools"). PgUp / PgDn
+from there go through the levels with no tool in hand (`main.gd` `looking`): a click orders nothing until a tool is picked, 0 comes back. Out there an opening
+that leads to work out of sight under the ground has an orange box (`mouths.rs`), besides the marks of the blocks ordered on the ground itself. The other digit keys pick the tool, as the tool bar shows them, bottom left
 (see "Tool bar"): 1 dig (the default), 2 dig down, 3 stairs: click, PgDn / PgUp to say how far they go, click (see "Levels and the
 order tools"), 5 ladder: click a cell, PgDn / PgUp to its depth, click (below), 6 fell trees, 7
 stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 smooth walls and floors: drag over a room
@@ -370,7 +372,7 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   none found: it is ordered all the same, and waits. One that loses its way in while it is dug gets another.
   It is dragged to another wall as the room's ladder is, in 3D, on the map or in the section, and goes to the nearest place that leads out (`RoomWish::entry`).
   A room asked for with stairs that nobody gets to has one staircase, not one in it and another out of it (`check_room_with`): in a room 2 high, dug from its
-  floor, the stairs out start at that floor and it has no others; in a higher one they go on from its own past the door, straight on where the ground lets them
+  floor, the stairs out start at that floor and it has no others; in a higher one they go on from its own past the door, straight on where the ground lets them, and then the door is one more flight, with no landing (it keeps one where they turn, or where it gives on a tunnel or a room of its level)
   (`RoomPlan::stairs_joined`; up to `ASIDE` cells from where they are put), and are dragged as one with them (`stairs_go_on`).
   Along a wall it stays what it is, stairs or a ladder, at the nearest place that takes it; it becomes another only in a wall that takes none of its kind.
 - A room ordered on another level than the shown one has only its place marked on the ground, faintly, and its tag says how far its floor is.
@@ -627,6 +629,14 @@ follows the dwarf; changing it by hand turns follow off.
 - The rock and the walls before a tunnel or a room stay whole, from wherever the camera is: opened on what is behind, they looked split, notched or holed, and the holes
   moved with the view. The contour tells the way, dwarves and stones behind show through hatched (`xray.gd`), and X lowers the walls.
   That rock is pointed at and dug as before. Shots of both: `--tall-walls-only` (`shots/tall_walls.gd`, `112*.png`), in no other run.
+- The planning view (`planning.gd`), the 3D view while the room tool is held: all the colony at once, the land as it is round a pit open on what is dug
+  and on the room laid out. It opens on all of it, or round the middle of the view when nothing is dug, on a level a room fits in under the ground; the room laid out keeps clear of the section; the right button dragged goes round it at any angle (Q / E and C still turn by steps), the wheel zooms,
+  WASD or the middle button pans. PgUp / PgDn choose the storey the room is drawn on (a grid on its floor, a band of light round the pit), then the room's
+  height. X leaves out what is dug over it, but for its outline. A click on a room dug opens it, whatever its level. P puts it off or on, kept from game
+  to game. With nothing laid out, Esc or the "Close" button beside the level line puts the room tool down, for the tool and the view there were before (Esc drops a drag first); L leaves it for the level cut, another tool too, the camera back where it was. The room's section stays beside it, and the game is paused while a room is laid out, as before.
+  Loose stones, and what lies on the land, are not drawn there, nor the trees and boulders the pit is seen through (`TerrierView::before_pit`). The land is opened by the model's shader
+  (`MODEL_ONLY`, `sees_pit`; `pit.rs` is the same test in Rust), the far walls and the bottom are a mesh of their own. Shots: `--planning-only` (`shots/planning.gd`, `119*.png`), in no other
+  run; the other shots and the benches use the room tool in the level cut (`plan_rooms`).
 - The colony as a model (0 over the whole world; 0 again goes back outdoors, a tool to the level cut): all that is dug or known under the ground at
   once, its rooms, stairs and caverns, with who is in them, under the lie of the land as dark blue glass, which never veils them. No tree nor grass shows. A
   room under another is darker, a level at a time, and a pale line ends each floor before the camera and each wall at its top. It draws the same chunks
@@ -837,8 +847,12 @@ white on a dark backing, drawn over everything. The world's outer sides take no 
 sky's colour towards their foot, in the whole world too (`view3d.rs` `misty`). One and two levels down read by the fade's steps
 and get none; past three the fade stops changing, and the bottom of a narrow shaft cannot be seen.
 
+Levels are named from the meadow, 0: `+4` in the hills, `−3` three levels under the grass, the same number everywhere (`sim::level`; the meadow is
+the commonest ground in the lower half of the heights, before anything was dug). Inside, and in what this file says of the check scenes,
+they count from the bottom of the world.
+
 In A and B the level line also says where the level is against the surface at the view centre,
-`Level 5 · 10 below the surface` (`surface level` at it,
+`Level −3 · 7 below the surface` (nothing more under the meadow, where the level says it; `surface level` at it,
 `2 above the surface` over it). The view centre is the camera's look-at point, so the dwarf's
 column in follow mode: the number answers "how deep is what I look at", and it changes as the
 view pans from the meadow to the mountain. The surface there is the

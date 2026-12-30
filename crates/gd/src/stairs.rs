@@ -3,6 +3,7 @@
 
 use std::cmp::Reverse;
 
+use terrier_sim::level::Level;
 use terrier_sim::path::Reach;
 use terrier_sim::{
     Access, Dir, OrderId, OrderKind, Pos, RoomAccess, RoomError, RoomPlan, RoomWish, Sim,
@@ -223,8 +224,8 @@ impl Stairs {
             "{} {n} level{}: {} → {}",
             if self.levels > 0 { "Up" } else { "Down" },
             if n == 1 { "" } else { "s" },
-            self.cell.y,
-            self.cell.y + self.levels
+            Level(self.cell.y),
+            Level(self.cell.y + self.levels)
         )
     }
 
@@ -282,7 +283,7 @@ fn why_not(sim: &Sim, low: Pos, high: Pos, up: bool) -> String {
     ];
     let ordered = |p: &Pos| sim.designated_blocks().any(|q| q == *p);
     if cells.iter().any(ordered) {
-        return format!("another order at level {}", low.y);
+        return format!("another order at level {}", Level(low.y));
     }
     let refused = (cells.iter())
         .filter(|&&p| world.is_full(p))
@@ -292,10 +293,12 @@ fn why_not(sim: &Sim, low: Pos, high: Pos, up: bool) -> String {
                 .filter(|e| e.refuses())
         });
     match refused {
-        Some(why) => format!("{why}, at level {}", low.y),
-        None if cells.iter().any(|&p| !world.is_full(p)) => format!("open air at level {}", low.y),
-        None if up => format!("no rock to stand on at level {}", low.y),
-        None => format!("open air under level {}", low.y),
+        Some(why) => format!("{why}, at level {}", Level(low.y)),
+        None if cells.iter().any(|&p| !world.is_full(p)) => {
+            format!("open air at level {}", Level(low.y))
+        }
+        None if up => format!("no rock to stand on at level {}", Level(low.y)),
+        None => format!("open air under level {}", Level(low.y)),
     }
 }
 

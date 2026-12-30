@@ -923,6 +923,12 @@ fn a_room_with_stairs_has_one_staircase_out() {
             assert_eq!((&plan.access, way.blocks[0].y), (&None, low.y), "{what}");
         } else {
             assert!(plan.stairs_joined(), "{what}: {plan:?}");
+            // No landing in the wall.
+            let access = plan.access.as_ref().unwrap();
+            assert_eq!(access.rises.len(), access.blocks.len(), "{what}");
+            let all: Vec<Pos> = access.blocks.iter().chain(&way.blocks).copied().collect();
+            let rise = way.rise.unwrap();
+            assert!(all.windows(2).all(|w| rise.step(w[0], 1) == w[1]), "{what}");
         }
         let steps = |s: &Sim| {
             (0..SIDE * SIDE * TOP)
@@ -938,6 +944,62 @@ fn a_room_with_stairs_has_one_staircase_out() {
             assert_eq!(s.check_room(low, high, STAIRS), Err(RoomError::Open));
         }
     }
+}
+
+/// A high room changed at any time while its one staircase is dug, or its orders given anew, still has it alone, with no landing.
+#[test]
+fn a_high_room_planned_again_as_its_stairs_are_dug_keeps_them_whole() {
+    let mut s = colony(rock(), 5);
+    let (low, high) = corners((7, 5), 4);
+    let (low, high) = (low.offset(0, 3, 0), high.offset(0, 3, 0));
+    let first = s.order_room(low, high, STAIRS).unwrap().access.unwrap();
+    let mut checked = 0;
+    for k in 0..200 {
+        for _ in 0..50 {
+            s.tick();
+        }
+        let Some(work) = s.rooms_ordered(&s.reaches()).pop() else {
+            break;
+        };
+        let mut again = s.clone();
+        let wish = RoomWish {
+            at: Some(first.foot),
+            ..STAIRS
+        };
+        let plan = again.change_room(work.id, low, high, wish).unwrap();
+        let access = plan.access.clone().unwrap();
+        // Begun in the room, they are laid beside.
+        if first.blocks[..3].iter().all(|&p| s.world().is_full(p)) {
+            assert_eq!(access, first, "{k}: {plan:?}");
+            checked += 1;
+        }
+        if k % 10 == 0 {
+            assert!(
+                dig(&mut again, 20_000).is_some(),
+                "{k}: {:?}",
+                again.tasks()
+            );
+            assert_eq!(again.reaches().len(), 1, "{k}");
+            assert_eq!(again.room_access(low, high), Some(access), "{k}");
+        }
+    }
+    assert!(checked > 3 && s.tasks().is_empty(), "{checked}");
+    assert_eq!(s.room_access(low, high), Some(first));
+    assert_eq!(s.check_room(low, high, STAIRS), Err(RoomError::Open));
+}
+
+/// With a tunnel past it, its door stays a landing on the tunnel's level.
+#[test]
+fn the_door_of_stairs_on_a_tunnel_stays_a_landing() {
+    let height = 4;
+    let mut s = colony(entered(FLOOR + height - 1), 5);
+    let (low, high) = corners((7, 6), height);
+    let plan = s.order_room(low, high, STAIRS).unwrap();
+    let access = plan.access.unwrap();
+    assert_eq!(plan.way_in, None);
+    assert_eq!(access.rises.len() + 1, access.blocks.len());
+    assert!(dig(&mut s, 20_000).is_some());
+    assert!(s.world().is_floor(*access.blocks.last().unwrap()));
 }
 
 /// Changed while it is dug, its stairs begun, it is given no second ones.
@@ -980,6 +1042,48 @@ fn stairs_that_go_on_out_are_moved_whole() {
         let plan = s.check_room(low, high, wish).unwrap();
         assert_eq!(plan.access.as_ref().unwrap().foot, at);
         assert!(plan.stairs_go_on(), "{plan:?}");
+    }
+}
+
+/// Asked for by a wall no stairs can go out through, or behind one, they stay one staircase, and are dug.
+#[test]
+fn stairs_asked_for_where_none_can_go_stay_one_staircase() {
+    for height in 2..=4 {
+        // By the world's edge: none can go out to the west.
+        let low = Pos::new(1, FLOOR + 3, 9);
+        let high = low.offset(5, height - 1, 3);
+        for x in low.x - 1..=high.x + 1 {
+            for z in low.z - 1..=high.z + 1 {
+                let (across, along) =
+                    ((low.x..=high.x).contains(&x), (low.z..=high.z).contains(&z));
+                if across == along {
+                    continue;
+                }
+                let at = Some(Pos::new(x, low.y, z));
+                for wish in [
+                    RoomWish { at, ..STAIRS },
+                    RoomWish {
+                        entry: at,
+                        ..STAIRS
+                    },
+                ] {
+                    let mut s = colony(rock(), 5);
+                    let plan = s.order_room(low, high, wish).unwrap();
+                    let what = format!("{height} high, {wish:?}: {plan:?}");
+                    let way = plan.way_in.as_ref().expect(&what);
+                    assert_eq!(way.kind, WayKind::Stairs, "{what}");
+                    if height == 2 {
+                        assert_eq!(plan.access, None, "{what}");
+                    } else {
+                        assert!(plan.stairs_go_on(), "{what}");
+                    }
+                    if z == low.z || x == low.x {
+                        assert!(dig(&mut s, 20_000).is_some(), "{what}");
+                        assert_eq!(s.reaches().len(), 1, "{what}");
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1191,4 +1295,28 @@ fn a_room_with_stairs_keeps_them_when_a_ladder_is_added() {
         assert!(out.iter().all(|o| o.at.y == TOP), "{out:?}");
         assert!(dig(&mut s, 20_000).is_some(), "{height} high");
     }
+}
+
+#[test]
+fn all_the_rooms_dug_are_told_once_each_the_lowest_first() {
+    let mut w = entered(FLOOR);
+    let open = |w: &mut World, low: Pos, high: Pos| {
+        for y in low.y..=high.y {
+            for z in low.z..=high.z {
+                for x in low.x..=high.x {
+                    w.set(Pos::new(x, y, z), BlockKind::Air);
+                }
+            }
+        }
+    };
+    let upper = (Pos::new(9, FLOOR + 5, 9), Pos::new(14, FLOOR + 6, 13));
+    let lower = (Pos::new(9, FLOOR, 8), Pos::new(16, FLOOR + 2, 12));
+    let gallery = (Pos::new(5, FLOOR + 5, 11), Pos::new(8, FLOOR + 5, 11));
+    open(&mut w, gallery.0, gallery.1);
+    open(&mut w, upper.0, upper.1);
+    open(&mut w, lower.0, lower.1);
+    let rooms = colony(w, 1).dug_rooms();
+    let boxes: Vec<(Pos, Pos)> = rooms.iter().map(|r| (r.low, r.high)).collect();
+    assert_eq!(boxes, [lower, upper], "the gallery is no room");
+    assert!(colony(rock(), 1).dug_rooms().is_empty());
 }
