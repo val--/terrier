@@ -44,6 +44,7 @@ use crate::daylight::Daylight;
 use crate::grass;
 use crate::hills::Hills;
 use crate::mesher::{self, CUT_HEIGHT, TreeClip};
+use crate::model_cells::ModelCells;
 use crate::palette::{block_color, linear, wall_color};
 use crate::pit::Pit;
 use crate::slice;
@@ -1186,6 +1187,9 @@ pub struct TerrierView {
     /// (world version, level) (`update_solid`).
     solid_map: Option<Gd<ImageTexture>>,
     solid_of: Option<(u64, i32)>,
+    /// The same for `daylight`.
+    day_of: Option<(u64, i32)>,
+    day_waits: bool,
     /// The torches of that level: their walls and the sides they hang on.
     torches: Vec<(Pos, Dir)>,
     /// The lamps and torches that shine now, and the way each points (`set_lamps`), for `lamplight_at`.
@@ -1213,6 +1217,9 @@ pub struct TerrierView {
     glass_material: Gd<ShaderMaterial>,
     model_map: Option<Gd<ImageTexture3D>>,
     model_of: Option<u64>,
+    model_cells: ModelCells,
+    /// `model_map`'s images, one per row of the world.
+    model_layers: Array<Gd<Image>>,
     /// The box round what is dug of it.
     model_box: Aabb,
     /// The planning view's hole in the land (`set_pit`).
@@ -1234,7 +1241,7 @@ pub struct TerrierView {
     /// and as a texture (`roofs`).
     roofs: Vec<u8>,
     roof_map: Option<Gd<ImageTexture>>,
-    /// The day's light under ground, and the shown level's as a texture (`day`), as of `solid_of`.
+    /// The day's light under ground, and the shown level's as a texture (`day`), as of `day_of`.
     daylight: Daylight,
     day_map: Option<Gd<ImageTexture>>,
     /// The shown level's tall rooms (`tall::heights`), as of `solid_of`, and as a texture (`rooms`).
@@ -1386,6 +1393,8 @@ impl INode3D for TerrierView {
             mown_map: None,
             solid_map: None,
             solid_of: None,
+            day_of: None,
+            day_waits: false,
             torches: Vec::new(),
             shining: Vec::new(),
             lamplight: true,
@@ -1402,6 +1411,8 @@ impl INode3D for TerrierView {
             glass_material,
             model_map: None,
             model_of: None,
+            model_cells: ModelCells::default(),
+            model_layers: Array::new(),
             model_box: Aabb::default(),
             pit: Pit::default(),
             low_walls: false,
@@ -1450,12 +1461,18 @@ impl TerrierView {
         let version = bridge.world_version();
         if self.level_mode {
             let level = bridge.view_level();
-            self.update_daylight(bridge.sim().world(), bridge.grounds(), version, level);
+            // The light under ground waits for the frame after a chunk is meshed: with it, digging a block took too long to go unseen.
+            let same = self.day_of.is_some_and(|(_, of)| of == level);
+            self.day_waits = !self.day_waits && same && !chunks.is_empty();
+            if !self.day_waits {
+                self.update_daylight(bridge.sim().world(), bridge.grounds(), version, level);
+            }
             self.update_tall(bridge.sim(), version, level);
             self.update_solid(bridge.sim().world(), version, level);
         }
         if self.model && self.model_of != Some(version) {
-            self.update_model(bridge.sim(), bridge.grounds(), version);
+            let stamps = bridge.tile_stamps();
+            self.update_model(bridge.sim(), bridge.grounds(), stamps, version);
         }
         let carves: Carves = self.preview.into_iter().collect();
         let wanted_cut = (self.level_mode).then(|| (bridge.view_level(), carves.clone()));
@@ -2436,57 +2453,61 @@ impl TerrierView {
         (self.model_material).set_shader_parameter("roofs", &self.roof_map.to_variant());
     }
 
-    /// Tells the model's shader its cells: open, known, and under a roof or lower than the ground nobody dug.
-    fn update_model(&mut self, sim: &Sim, grounds: &[i32], version: u64) {
-        let (world, known) = (sim.world(), sim.known());
-        let size = world.size();
-        let dug = |x: i32, z: i32| {
-            slice::roof(world, x, z).unwrap_or(0) < grounds[(z * size.x + x) as usize]
+    /// Tells the model's shader its cells: open, known, and under a roof or lower than the ground nobody dug. Only the tiles where something changed
+    /// are looked through (`ModelCells`).
+    fn update_model(&mut self, sim: &Sim, grounds: &[i32], stamps: &TileStamps, version: u64) {
+        let size = sim.world().size();
+        let layer = |cells: &ModelCells, z: i32| {
+            let bytes = PackedByteArray::from(cells.layer(z));
+            Image::create_from_data(size.x, size.y, false, Format::R8, &bytes)
         };
-        let mut top = 0;
-        let (mut from, mut to) = (Pos::new(i32::MAX, i32::MAX, i32::MAX), Pos::new(-1, -1, -1));
-        let layers: Array<Gd<Image>> = (0..size.z)
-            .filter_map(|z| {
-                let row = (0..size.y).flat_map(|y| (0..size.x).map(move |x| Pos::new(x, y, z)));
-                let bytes: Vec<u8> = row
-                    .map(|p| {
-                        let ground = grounds[(p.z * size.x + p.x) as usize];
-                        let of_it = !world.is_full(p)
-                            && known.contains(p)
-                            && (world.is_roofed(p.up()) || p.y < ground && dug(p.x, p.z));
-                        if of_it {
-                            top = top.max(p.y);
-                            if p.y < ground {
-                                from = Pos::new(from.x.min(p.x), from.y.min(p.y), from.z.min(p.z));
-                                to = Pos::new(to.x.max(p.x), to.y.max(p.y), to.z.max(p.z));
-                            }
-                        }
-                        255 * u8::from(of_it)
-                    })
-                    .collect();
-                Image::create_from_data(
+        let forgotten = self.model_of.is_none();
+        self.model_of = Some(version);
+        let rows = (self.model_cells).sync(sim.world(), sim.known(), grounds, stamps, forgotten);
+        if rows.is_empty() {
+            return;
+        }
+        if self.model_layers.len() != size.z as usize {
+            self.model_layers = (0..size.z)
+                .filter_map(|z| layer(&self.model_cells, z))
+                .collect();
+        } else {
+            for z in rows {
+                if let Some(image) = layer(&self.model_cells, z) {
+                    self.model_layers.set(z as usize, &image);
+                }
+            }
+        }
+        let fits = |map: &Gd<ImageTexture3D>| {
+            (map.get_width(), map.get_height(), map.get_depth()) == (size.x, size.y, size.z)
+        };
+        match &mut self.model_map {
+            Some(map) if fits(map) => map.update(&self.model_layers),
+            map => {
+                let mut new = ImageTexture3D::new_gd();
+                new.create(
+                    Format::R8,
                     size.x,
                     size.y,
+                    size.z,
                     false,
-                    Format::R8,
-                    &PackedByteArray::from(bytes),
-                )
-            })
-            .collect();
-        let mut map = ImageTexture3D::new_gd();
-        map.create(Format::R8, size.x, size.y, size.z, false, &layers);
-        self.model_material
-            .set_shader_parameter("inside", &map.to_variant());
+                    &self.model_layers,
+                );
+                self.model_material
+                    .set_shader_parameter("inside", &new.to_variant());
+                *map = Some(new);
+            }
+        }
+        let top = self.model_cells.top();
         self.model_material
             .set_shader_parameter("top_cell", &(top as f32).to_variant());
-        self.model_map = Some(map);
-        self.model_box = if to.x < 0 {
-            Aabb::default()
-        } else {
-            let of = |p: Pos| Vector3::new(p.x as f32, p.y as f32, p.z as f32);
-            Aabb::new(of(from), of(to) - of(from) + Vector3::ONE)
-        };
-        self.model_of = Some(version);
+        self.model_box = self
+            .model_cells
+            .dug()
+            .map_or(Aabb::default(), |(low, high)| {
+                let of = |p: Pos| Vector3::new(p.x as f32, p.y as f32, p.z as f32);
+                Aabb::new(of(low), of(high) - of(low) + Vector3::ONE)
+            });
     }
 
     /// Shows `growth` in `chunk`, its node made with the first ones. Nothing is meshed when it is what
@@ -2548,15 +2569,15 @@ impl TerrierView {
         (self.model_material).set_shader_parameter("mown", &self.mown_map.to_variant());
     }
 
-    /// Brings `daylight` up to date, and what the shader is shown of it: `level`'s. Before `update_solid`, whose
-    /// `solid_of` tells for what both were last made.
+    /// Brings `daylight` up to date, and what the shader is shown of it: `level`'s.
     fn update_daylight(&mut self, world: &World, grounds: &[i32], version: u64, level: i32) {
-        if self.solid_of == Some((version, level)) {
+        if self.day_of == Some((version, level)) {
             return;
         }
-        if self.solid_of.is_none_or(|(of, _)| of != version) {
+        if self.day_of.is_none_or(|(of, _)| of != version) {
             self.daylight = Daylight::new(world, grounds);
         }
+        self.day_of = Some((version, level));
         let size = world.size();
         let bytes = PackedByteArray::from(self.daylight.level(level));
         let Some(image) = Image::create_from_data(size.x, size.z, false, Format::R8, &bytes) else {
@@ -2572,7 +2593,8 @@ impl TerrierView {
             .set_shader_parameter("day", &self.day_map.to_variant());
     }
 
-    /// Brings `tall` up to date, and what the shaders are shown of it: before `update_solid`, as `update_daylight`.
+    /// Brings `tall` up to date, and what the shaders are shown of it: before `update_solid`, whose
+    /// `solid_of` tells for what both were last made.
     fn update_tall(&mut self, sim: &Sim, version: u64, level: i32) {
         if self.solid_of == Some((version, level)) {
             return;

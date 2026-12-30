@@ -99,6 +99,8 @@ var _floor := MeshInstance3D.new()
 var _wall_material := ShaderMaterial.new()
 var _marks := Control.new()
 var _dug_at := -1
+## Whether a dig was left for this frame to look at.
+var _dig_waits := false
 var _pit_key := []
 ## The lowest ground over the pit, and what it was looked for: its columns and the terrain.
 var _lowest := 0
@@ -108,6 +110,8 @@ var _hidden_for := []
 var _clear_for := []
 var _marks_key := []
 var _grips: Array[Rect2] = []
+## Where the levels down the edge of the pit are written, on the screen: no room's tag goes over them.
+var ruler: Array[Rect2] = []
 
 
 func _init(sim: TerrierSim, world: TerrierView, rig: Node3D, props: Node) -> void:
@@ -191,9 +195,12 @@ func _size_for(middle: Vector3) -> float:
 ## nothing is written over the places `grips` of the screen.
 func follow(room: Dictionary, level: int, tall: int, grips: Array[Rect2] = []) -> void:
 	_grips = grips
+	# Looked for the frame after the dig, which has enough to do.
 	if _dug_at != _sim.terrain_version():
-		_dug_at = _sim.terrain_version()
-		rooms = _sim.dug_rooms()
+		_dig_waits = not _dig_waits and _dug_at >= 0
+		if not _dig_waits:
+			_dug_at = _sim.terrain_version()
+			rooms = _sim.dug_rooms()
 	storey = Vector2i(level, level + tall) if room.is_empty() else Vector2i(room.low.y, room.high.y + 1)
 	_floor.visible = room.is_empty()
 	var dug: AABB = _world.dug_box()
@@ -451,6 +458,7 @@ func _draw_marks() -> void:
 		return
 	var taken := _grips.duplicate()
 	_draw_ruler(taken)
+	ruler = taken.slice(_grips.size())
 	for room: Dictionary in rooms:
 		var from := Vector3(room.low)
 		var to := Vector3(room.high + Vector3i.ONE)
@@ -500,6 +508,8 @@ func _write(at: Vector2, text: String, color: Color, size: int, taken: Array[Rec
 	var font := _marks.get_theme_font("font", "Label")
 	var wide := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 	var place := Rect2(at - Vector2(wide + 10.0, size * 0.65), Vector2(wide + 4.0, size * 1.3))
+	if at.x > 0.0:  # of a corner still in sight, whole
+		place.position.x = maxf(place.position.x, 6.0)
 	var free := false
 	for step in [0.0, -1.0, 1.0, -2.0, 2.0, -3.0, 3.0] if moves else [0.0]:
 		var there := Rect2(place.position + Vector2(0.0, step * place.size.y), place.size)

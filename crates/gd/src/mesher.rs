@@ -258,10 +258,6 @@ pub fn build_chunk_over(
                 }
                 let banked = block.ramp_dir().is_some() && world.bank(p).is_some();
                 for &(n, u, v) in &FACES {
-                    // Its slope and its sides are its bank's.
-                    if banked || (n[1] == 1 && world.bank(p.up()).is_some()) {
-                        continue;
-                    }
                     let mine = cover(block, n);
                     let front = p.offset(n[0], n[1], n[2]);
                     // Bottom faces are never seen from the camera; world-edge sides are (diorama look).
@@ -269,6 +265,10 @@ pub fn build_chunk_over(
                         || hidden(cover(world.block(front), n.map(|c| -c)), mine)
                         || (n[1] == -1 && p.y == 0)
                     {
+                        continue;
+                    }
+                    // Its slope and its sides are its bank's.
+                    if banked || (n[1] == 1 && world.bank(p.up()).is_some()) {
                         continue;
                     }
                     if is_rough_floor(world, p, n) {
@@ -396,6 +396,17 @@ pub fn rough_side(n: [i32; 3]) -> f32 {
     0.02 * way as f32
 }
 
+/// The corners of the facets of a raw wall or floor, row by row, each with its light: `point` tells where one is and how free it is.
+fn rough_points(
+    point: impl Fn(i32, i32) -> ([f32; 3], f32),
+) -> [([f32; 3], f32); ((ROUGH_CELLS + 1) * (ROUGH_CELLS + 1)) as usize] {
+    const SIDE: i32 = ROUGH_CELLS + 1;
+    std::array::from_fn(|k| {
+        let (at, free) = point(k as i32 % SIDE, k as i32 / SIDE);
+        (at, ao_light(free, AO_STRENGTH))
+    })
+}
+
 /// The side of `p` towards `n`, a raw wall (`is_rough`): facets, each its own shade, that stand out more
 /// towards the foot. Its top stays in its plane, where the cut's caps end, and so do its ends where the
 /// wall does not go on raw in the same plane.
@@ -438,12 +449,14 @@ fn add_rough(mesh: &mut MeshData, world: &World, p: Pos, n: [i32; 3], u: [i32; 3
         let high = free[3] + (free[2] - free[3]) * s;
         (at, low + (high - low) * t)
     };
+    let points = rough_points(point);
     let color = wall_color(kind);
+    let shade = jitter(p) * SIDE_SHADE;
     let first = mesh.ramps.len();
     for j in 0..N {
         for i in 0..N {
-            let corners =
-                [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(i, j)| point(i, j));
+            let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+                .map(|(i, j)| points[(j * (N + 1) + i) as usize]);
             let key = [p.x * 4 + i, p.y * 4 + j, p.z, n[0] + 2 * n[2]];
             let halves = match rough_share(key, 4) < 0.5 {
                 true => [[0, 1, 2], [0, 2, 3]],
@@ -454,7 +467,7 @@ fn add_rough(mesh: &mut MeshData, world: &World, p: Pos, n: [i32; 3], u: [i32; 3
                 let normal = facing(at, n);
                 let own = 0.80 + 0.3 * rough_share(key, 5 + half as u32);
                 let colors = three.map(|k| {
-                    let light = jitter(p) * SIDE_SHADE * own * ao_light(corners[k].1, AO_STRENGTH);
+                    let light = shade * own * corners[k].1;
                     [color[0] * light, color[1] * light, color[2] * light, 1.0]
                 });
                 push_polygon(mesh, &at, normal, &colors, p.y);
@@ -485,7 +498,10 @@ fn add_rough_floor(mesh: &mut MeshData, world: &World, p: Pos, u: [i32; 3], v: [
         let corner = std::array::from_fn(|i| plane[i] + du * u[i] + dv * v[i]);
         ao(world, front, u, v, du, dv, corner) as f32
     });
-    let raw = |dx: i32, dz: i32| is_rough_floor(world, p.offset(dx, 0, dz), up);
+    let round: [[bool; 3]; 3] = std::array::from_fn(|z| {
+        std::array::from_fn(|x| is_rough_floor(world, p.offset(x as i32 - 1, 0, z as i32 - 1), up))
+    });
+    let raw = |dx: i32, dz: i32| round[(dz + 1) as usize][(dx + 1) as usize];
     let point = |i: i32, j: i32| -> ([f32; 3], f32) {
         let (a, c) = (i * u[0] + j * v[0], i * u[2] + j * v[2]);
         let key = [N * p.x + a, p.y, N * p.z + c, 7];
@@ -516,11 +532,13 @@ fn add_rough_floor(mesh: &mut MeshData, world: &World, p: Pos, u: [i32; 3], v: [
         let high = free[3] + (free[2] - free[3]) * s;
         (at, low + (high - low) * t)
     };
+    let points = rough_points(point);
     let color = block_color(kind, true);
+    let shade = jitter(p);
     for j in 0..N {
         for i in 0..N {
-            let corners =
-                [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(i, j)| point(i, j));
+            let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+                .map(|(i, j)| points[(j * (N + 1) + i) as usize]);
             let key = [p.x * 4 + i, p.y, p.z * 4 + j, 8];
             let halves = match rough_share(key, 4) < 0.5 {
                 true => [[0, 1, 2], [0, 2, 3]],
@@ -530,7 +548,7 @@ fn add_rough_floor(mesh: &mut MeshData, world: &World, p: Pos, u: [i32; 3], v: [
                 let at = three.map(|k| corners[k].0);
                 let own = 0.93 + 0.12 * rough_share(key, 5 + half as u32);
                 let colors = three.map(|k| {
-                    let light = jitter(p) * own * ao_light(corners[k].1, AO_STRENGTH);
+                    let light = shade * own * corners[k].1;
                     [
                         color[0] * light,
                         color[1] * light,

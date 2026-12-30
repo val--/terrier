@@ -86,6 +86,8 @@ const CUT_MARGIN := 0.03
 ## What may stand above the world's top, a tree on a peak, in metres (`_fit_shadows`).
 const TREE_ROOM := 6.0
 const FIT_STEP := 4.0
+## How many orders' markers are fitted a frame after a dig (_fit_some).
+const FIT_AT_ONCE := 200
 ## See `_move_rim`, in levels.
 const RIM_FAR := 3.5
 ## How dark the sun's shadows are over the level cut: whole, the trees' weigh on its floors.
@@ -394,8 +396,18 @@ var _wedge_key := []
 var _tools: Array = []
 ## Which way the camera was when the markers were fitted (_fit_markers), as signs of x and z.
 var _marked_from := Vector2i.ZERO
-## The order markers under $Markers, by what they show (_refresh_markers).
+## Where the pointer was, on which level, and the terrain, when `hover` was last looked at; whether it waits for the next frame.
+var _hover_at := []
+var _hover_terrain := -1
+var _hover_waits := false
+## Whether the terrain's times are printed: for the benches and the shots, a line on the console costing a player a millisecond or more.
+var _tells := not OS.get_cmdline_user_args().is_empty()
+## The order markers under $Markers, by block (_refresh_markers).
 var _markers := {}
+## Those still to fit after a dig (_fit_some), whether to go through them all again, and what they were last all fitted to at once.
+var _to_fit: Array = []
+var _fit_again := false
+var _fitted_cut := []
 ## The journal, bottom right (journal.gd).
 var journal: Journal
 var greetings: Greetings
@@ -917,12 +929,18 @@ func _process(delta: float) -> void:
 			planning.follow(_check_room(), sim.view_level(), _room_height, grips.places())
 			planning.keep_clear(_check_room() if _seen < 0 and not _room.is_empty() else {}, section.get_global_rect() if section.visible else Rect2(),
 				[level_label, pause_mark].filter(func(c): return c.is_visible_in_tree()).map(func(c): return c.get_global_rect()))
-		if rebuilt.chunks > 0:
+		_fit_some()
+		if rebuilt.chunks > 0 and _tells:
 			print("terrain_rebuilt chunks=%d usec=%d" % [rebuilt.chunks, rebuilt.usec])
 		if rebuilt.cut_usec >= 0:
-			_fit_markers()  # which walls show whole is known from here on: before, it was the last level's
-			print("level_cut level=%s caps=%d usec=%d" % [
-				sim.view_level() if world.level_mode() else "none", rebuilt.caps, rebuilt.cut_usec])
+			# Which walls show whole is known from here on: before, it was the last level's. After a dig on the same level, a few at a time.
+			if _fitted_cut != [_level_cut(), sim.view_level()]:
+				_fit_markers()
+			else:
+				_fit_again = true
+			if _tells:
+				print("level_cut level=%s caps=%d usec=%d" % [
+					sim.view_level() if world.level_mode() else "none", rebuilt.caps, rebuilt.cut_usec])
 	sim_usec = Time.get_ticks_usec() - start
 	# The marks follow the orders and the world: a ramp order's headroom is cleared before its
 	# ramp is carved, and every block change is a breaking hit.
@@ -996,7 +1014,10 @@ func _process(delta: float) -> void:
 	_room_outlines.visible = room_tags.visible
 	if room_tags.visible:
 		var panels := [tools, minimap, section, journal, level_label, side, help, message, new_game, leave_room].filter(func(c): return c.visible)
-		if room_tags.follow(real, _drag.is_empty() and _ladder.is_empty(), panels.map(func(c): return c.get_global_rect())):
+		var held: Array = panels.map(func(c): return c.get_global_rect())
+		if planning.on and not view_2d:
+			held += planning.ruler
+		if room_tags.follow(real, _drag.is_empty() and _ladder.is_empty(), held):
 			_outline_rooms()
 	hover_usec = Time.get_ticks_usec() - start
 	# The hovered dwarf (on the map): what he does and why, under the level line; several on one
@@ -1009,7 +1030,7 @@ func _process(delta: float) -> void:
 		lines.append(_level_text())
 	elif planning.on:
 		lines.append("Planning · " + _level_cut_text())
-		lines.append("Right drag: turn   Wheel: zoom   {X}: %s   {P}: level cut".format({"X": _key_label(KEY_X), "P": _key_label(KEY_P)})
+		lines.append("Right drag: turn   Wheel: zoom   {X}: %s   {P}:\u00a0level\u00a0cut".format({"X": _key_label(KEY_X), "P": _key_label(KEY_P)})
 			% ("show rooms above" if planning.lidded else "hide rooms above"))
 	elif _level_cut():
 		lines.append(_level_cut_text())
@@ -2091,17 +2112,35 @@ func _apply_cut() -> void:
 
 ## Fits the orders' markers to the level cut.
 func _fit_markers() -> void:
+	_fitted_cut = [_level_cut(), sim.view_level()]
+	_to_fit = []
+	_fit_again = false
 	for marker in $Markers.get_children():
-		if marker.has_meta("wind"):
-			_fit_wind(marker)
-			continue
-		if marker.has_meta("carve"):
-			marker.mesh = _wedge_for(marker.get_meta("block"), marker.get_meta("carve"), _order_wedge_material)
-			_fit_wedge_box(marker)
-		else:
-			_fit_box(marker)
-		if marker.has_node("Ghost"):
-			_fit_ghost(marker.get_node("Ghost"), marker.get_meta("block"))
+		_fit_marker(marker)
+
+
+## Fits FIT_AT_ONCE of the markers a frame, once the terrain changed on the shown level (`_fit_again`).
+func _fit_some() -> void:
+	if _to_fit.is_empty() and _fit_again:
+		_fit_again = false
+		_to_fit = _markers.values()
+	for i in mini(FIT_AT_ONCE, _to_fit.size()):
+		var marker = _to_fit.pop_back()
+		if is_instance_valid(marker):
+			_fit_marker(marker)
+
+
+func _fit_marker(marker: MeshInstance3D) -> void:
+	if marker.has_meta("wind"):
+		_fit_wind(marker)
+		return
+	if marker.has_meta("carve"):
+		marker.mesh = _wedge_for(marker.get_meta("block"), marker.get_meta("carve"), _order_wedge_material)
+		_fit_wedge_box(marker)
+	else:
+		_fit_box(marker)
+	if marker.has_node("Ghost"):
+		_fit_ghost(marker.get_node("Ghost"), marker.get_meta("block"))
 
 
 ## An order's box: on its wall, for one to smooth that shows whole, else on its block, under the level cut.
@@ -3599,7 +3638,13 @@ func pick_at(screen_pos: Vector2) -> Dictionary:
 func _update_hover(screen_pos: Vector2) -> void:
 	# The HUD text is UI: nothing is hovered (or dug, it stops the click) through it.
 	var none: bool = not _tools_on() or get_viewport().gui_get_hovered_control() != null
-	hover = {"hit": false} if none else pick_at(screen_pos)
+	# The frame a block is dug has enough to do: what is under a still pointer is looked at the next one.
+	_hover_waits = not _hover_waits and not none and hover.get("hit", false) \
+		and [screen_pos, sim.view_level()] == _hover_at and sim.terrain_version() != _hover_terrain
+	_hover_at = [screen_pos, sim.view_level()]
+	_hover_terrain = sim.terrain_version()
+	if not _hover_waits:
+		hover = {"hit": false} if none else pick_at(screen_pos)
 	var ok: bool = hover.get("dig_error", "").is_empty()
 	var color := OK_COLOR if ok else NOPE_COLOR
 	var rise: Vector3i = hover.get("order_rise", Vector3i.ZERO)
@@ -4009,41 +4054,43 @@ func _hover_text() -> String:
 ## ramp order's target, cleared by it), a wedge over a ramp being dug; for a ramp order, the wedge
 ## of the ramp it will carve, over the real world (the terrain changes only when it is done), seen
 ## through the blocks the order clears (order_wedge.gdshader) and cut like the hover's (_wedge_for).
-## Markers whose mark is unchanged stay; the others are replaced.
+## Only those whose mark changed are replaced (TerrierSim.changed_marks): a thousand looked at for each block dug held the frame up.
 func _refresh_markers() -> void:
-	var marks: Array = sim.order_marks()
-	var marked := {}
-	for mark in marks:
-		marked[mark.block] = true
-	var kept := {}
-	for mark in marks:
-		var cleared := 2 if mark.carve and marked.has(mark.block + Vector3i.UP) else 1
-		# One to dig that hangs from a room's ceiling is on no wall: its box stood in the air beside it.
-		mark.wall = mark.wall and (mark.smooth or world.rests(mark.block))
-		var key := "%s %s %s %d %s %s %d %s" % [mark.block, mark.rise, mark.carve, cleared, mark.ladder, mark.lay, mark.wind, mark.wall]
-		kept[key] = _markers[key] if _markers.has(key) else _new_marker(mark, cleared)
-	for key in _markers:
-		if not kept.has(key):
-			_markers[key].queue_free()
-	_markers = kept
-	var plain := {}
-	for marker: MeshInstance3D in _markers.values():
-		if marker.mesh == _marker_mesh:
-			plain[marker.get_meta("block")] = marker
-	for block: Vector3i in plain:
-		_join_marker(plain[block], block, plain)
+	var marks: Dictionary = sim.changed_marks(_markers.is_empty())
+	var touched := {}
+	for block: Vector3i in marks.gone:
+		if _markers.has(block):
+			_markers[block].queue_free()
+			_markers.erase(block)
+		touched[block] = true
+	for mark: Dictionary in marks.new:
+		_markers[mark.block] = _new_marker(mark, mark.cleared)
+		touched[mark.block] = true
+	if touched.is_empty():
+		return
+	for block: Vector3i in touched.keys():
+		for way: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.UP, Vector3i.DOWN, Vector3i.FORWARD, Vector3i.BACK]:
+			touched[block + way] = true
+	for block: Vector3i in touched:
+		if _is_plain(block):
+			_join_marker(_markers[block], block)
 	_thin_key = []
 
 
-## The marker of `block` as one with those round it in `plain` (order_box.gdshader).
-func _join_marker(marker: MeshInstance3D, block: Vector3i, plain: Dictionary) -> void:
+## Whether `block` has a plain box for a marker, which joins those round it.
+func _is_plain(block: Vector3i) -> bool:
+	return _markers.has(block) and _markers[block].mesh == _marker_mesh
+
+
+## The marker of `block` as one with the plain ones round it (order_box.gdshader).
+func _join_marker(marker: MeshInstance3D, block: Vector3i) -> void:
 	var up := Vector3.ZERO
 	var down := Vector3.ZERO
 	for axis in 3:
 		var step := Vector3i.ZERO
 		step[axis] = 1
-		up[axis] = float(plain.has(block + step))
-		down[axis] = float(plain.has(block - step))
+		up[axis] = float(_is_plain(block + step))
+		down[axis] = float(_is_plain(block - step))
 	var key := [up, down]
 	if not _marker_looks.has(key):
 		var look: ShaderMaterial = _marker_mesh.material.duplicate()

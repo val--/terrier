@@ -66,8 +66,10 @@ pub struct TerrierSim {
     world_version: u64,
     /// The surface level of every column at a `world_version` (`view_depths`).
     tops: Option<(u64, Vec<i32>)>,
-    /// What the side view shows at a `world_version`, whichever row it is at (`side_view`).
-    side_depths: Option<((Facing, u64), Depths)>,
+    /// What the side view shows, whichever row it is at (`side_view`).
+    side_depths: Option<Depths>,
+    /// The orders' marks as main.gd was last told of them (`changed_marks`).
+    marks: BTreeMap<Pos, Mark>,
     /// Per tile of map columns, the `world_version` of the last change that can show in it: the
     /// 2D map and the 3D level cut redraw the tiles whose stamp moved (`tiles`).
     tiles: TileStamps,
@@ -91,6 +93,73 @@ pub struct TerrierSim {
     base: Base<Node>,
 }
 
+/// What the mark of an order shows (`TerrierSim::order_marks`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Mark {
+    rise: Vector3i,
+    carve: bool,
+    ladder: Vector3i,
+    lay: bool,
+    wall: bool,
+    smooth: bool,
+    wind: i32,
+    cleared: i32,
+}
+
+impl Mark {
+    fn dict(&self, block: Pos) -> VarDictionary {
+        dict(&[
+            ("block", to_v3i(block).to_variant()),
+            ("rise", self.rise.to_variant()),
+            ("carve", self.carve.to_variant()),
+            ("ladder", self.ladder.to_variant()),
+            ("lay", self.lay.to_variant()),
+            ("wall", self.wall.to_variant()),
+            ("smooth", self.smooth.to_variant()),
+            ("wind", self.wind.to_variant()),
+            ("cleared", self.cleared.to_variant()),
+        ])
+    }
+}
+
+impl TerrierSim {
+    fn marks_now(&self) -> BTreeMap<Pos, Mark> {
+        let world = self.sim.world();
+        let mut marks: BTreeMap<Pos, Mark> = (self.sim.designations())
+            .map(|(p, carve)| {
+                let mark = Mark {
+                    rise: carve.map_or_else(|| ramp_vector(world, p), dir_vector),
+                    carve: carve.is_some(),
+                    ladder: Vector3i::ZERO,
+                    lay: false,
+                    wall: false,
+                    smooth: false,
+                    wind: 0,
+                    cleared: 1,
+                };
+                (p, mark)
+            })
+            .collect();
+        for task in self.sim.tasks() {
+            let Some(mark) = marks.get_mut(&task.target) else {
+                continue;
+            };
+            if let Some(wall) = task.kind.ladder_wall() {
+                mark.ladder = dir_vector(wall);
+            }
+            if let Some(wind) = task.kind.winding() {
+                mark.rise = dir_vector(wind.way);
+                mark.wind = 1 + i32::from(wind.high);
+            }
+            mark.lay |= task.kind.builds();
+            mark.smooth |= task.kind == OrderKind::Smooth;
+            mark.wall |= matches!(task.kind, OrderKind::Smooth | OrderKind::Dig)
+                && world.is_full(task.target);
+        }
+        marks
+    }
+}
+
 #[godot_api]
 impl INode for TerrierSim {
     fn init(base: Base<Node>) -> Self {
@@ -105,6 +174,7 @@ impl INode for TerrierSim {
             world_version: 0,
             tops: None,
             side_depths: None,
+            marks: BTreeMap::new(),
             tiles: TileStamps::new(Pos::new(0, 0, 0), 0), // reset_view_state sizes it
             items_version: 0,
             view_level: 0,
@@ -820,14 +890,13 @@ impl TerrierSim {
         let size = world.size();
         let facing = Facing::of_turn(turn);
         let ground = |p: Pos| self.grounds[(p.z * size.x + p.x) as usize];
-        let key = (facing, self.world_version);
-        let depths = match self.side_depths.take() {
-            Some((of, depths)) if of == key => depths,
-            _ => Depths::new(world, self.sim.known(), ground, facing),
-        };
+        let mut depths = (self.side_depths.take())
+            .filter(|depths| depths.facing == facing)
+            .unwrap_or_else(|| Depths::new(size, ground, facing));
+        depths.sync(world, self.sim.known(), ground, &self.tiles);
         let at = Pos::new(at.x, 0, at.y);
         let seen = depths.view(world, ground, at, self.blocks_to_dig());
-        self.side_depths = Some((key, depths));
+        self.side_depths = Some(depths);
         let colors: Vec<[u8; 3]> = (palette.as_slice().iter())
             .map(|c| [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8))
             .collect();
@@ -866,50 +935,40 @@ impl TerrierSim {
     /// `wall`: a wall to smooth (`smooth` too) or to dig.
     #[func]
     fn order_marks(&self) -> Array<VarDictionary> {
-        let world = self.sim.world();
-        let ladders: BTreeMap<Pos, Dir> = (self.sim.tasks().iter())
-            .filter_map(|t| Some((t.target, t.kind.ladder_wall()?)))
-            .collect();
-        let laid: BTreeSet<Pos> = (self.sim.tasks().iter())
-            .filter(|t| t.kind.builds())
-            .map(|t| t.target)
-            .collect();
-        let walls: BTreeSet<Pos> = (self.sim.tasks().iter())
-            .filter(|t| matches!(t.kind, OrderKind::Smooth | OrderKind::Dig))
-            .map(|t| t.target)
-            .collect();
-        let smoothed: BTreeSet<Pos> = (self.sim.tasks().iter())
-            .filter(|t| t.kind == OrderKind::Smooth)
-            .map(|t| t.target)
-            .collect();
-        let winds: BTreeMap<Pos, terrier_sim::Wind> = (self.sim.tasks().iter())
-            .filter_map(|t| Some((t.target, t.kind.winding()?)))
-            .collect();
-        self.sim
-            .designations()
-            .map(|(p, carve)| {
-                let wind = winds.get(&p);
-                let rise = wind.map(|w| w.way).or(carve);
-                let rise = rise.map_or_else(|| ramp_vector(world, p), dir_vector);
-                let ladder = ladders.get(&p).map_or(Vector3i::ZERO, |&d| dir_vector(d));
-                dict(&[
-                    ("block", to_v3i(p).to_variant()),
-                    ("rise", rise.to_variant()),
-                    ("carve", carve.is_some().to_variant()),
-                    ("ladder", ladder.to_variant()),
-                    ("lay", laid.contains(&p).to_variant()),
-                    (
-                        "wall",
-                        (walls.contains(&p) && world.is_full(p)).to_variant(),
-                    ),
-                    ("smooth", smoothed.contains(&p).to_variant()),
-                    (
-                        "wind",
-                        wind.map_or(0i32, |w| 1 + i32::from(w.high)).to_variant(),
-                    ),
-                ])
-            })
+        (self.marks_now().iter())
+            .map(|(&p, mark)| mark.dict(p))
             .collect()
+    }
+
+    /// What changed in them since the last call, or with `all`, all of them: `{gone, new}`, the blocks whose mark is another or is no more, and
+    /// the marks of those that have one now, as `order_marks` tells them, with `cleared`, how many cells a ramp to carve opens (2: the block
+    /// over it is to dig). Its `wall` is false for one to dig that hangs from a room's ceiling: its box stood in the air beside it.
+    #[func]
+    fn changed_marks(&mut self, all: bool) -> VarDictionary {
+        let mut now = self.marks_now();
+        let (world, level) = (self.sim.world(), self.view_level);
+        let over: Vec<Pos> = (now.iter())
+            .filter(|(p, mark)| mark.carve && now.contains_key(&p.up()))
+            .map(|(&p, _)| p)
+            .collect();
+        for p in over {
+            now.get_mut(&p).expect("just seen").cleared = 2;
+        }
+        for (&p, mark) in now.iter_mut().filter(|(_, m)| m.wall && !m.smooth) {
+            mark.wall = (level..=p.y).all(|y| world.is_full(Pos::new(p.x, y, p.z)));
+        }
+        let was = std::mem::take(&mut self.marks);
+        let was = if all { BTreeMap::new() } else { was };
+        let gone: Array<Vector3i> = (was.iter())
+            .filter(|&(p, mark)| now.get(p) != Some(mark))
+            .map(|(&p, _)| to_v3i(p))
+            .collect();
+        let new: Array<VarDictionary> = (now.iter())
+            .filter(|&(p, mark)| was.get(p) != Some(mark))
+            .map(|(&p, mark)| mark.dict(p))
+            .collect();
+        self.marks = now;
+        dict(&[("gone", gone.to_variant()), ("new", new.to_variant())])
     }
 
     /// The shown level (see the field).
@@ -2433,6 +2492,7 @@ impl TerrierSim {
         self.changed_chunks = self.sim.world().all_chunks().into_iter().collect();
         self.world_version += 1;
         self.tiles = TileStamps::new(self.sim.world().size(), self.world_version);
+        self.side_depths = None;
         self.items_version += 1;
         self.view_level = self.sim.dwarves().first().map_or(0, |d| d.pos.y);
     }

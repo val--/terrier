@@ -62,6 +62,8 @@ func run() -> bool:
 	await kit.frames(3)
 	main.room_tags.refresh()
 	await _film(NEAR, "104e_being_dug")
+	if not await kit.marks_agree("room orders shots, being dug") or not await _tag_off_the_ruler():
+		return false
 	for i in main.sim.dwarf_count():
 		var target: Array = main.sim.dwarf_target(i)
 		var mark: Node3D = main._work_marks._marks[i]
@@ -108,6 +110,39 @@ func run() -> bool:
 	if not _work().is_empty() or not main._room.is_empty():
 		return kit.fail("room orders shots: not cancelled")
 	return await _too_high()
+
+
+## In the planning view, the tag of the room being dug goes over none of the levels written down the pit, whichever way one looks.
+func _tag_off_the_ruler() -> bool:
+	var level: int = main.sim.view_level()
+	var planned: bool = main.plan_rooms
+	main.plan_rooms = true
+	main._fit_planning()
+	await kit.real_seconds(0.5)
+	if not main.planning.on:
+		return kit.fail("room orders shots: no planning view")
+	var seen := 0
+	for turn in 8:
+		main.rig.orbit(Vector2(150.0, 0.0))
+		await kit.real_seconds(0.3)
+		var tag: Control = main.room_tags.tag_of(_work().id)
+		if turn == 1:
+			await kit.shot("104j_tag_in_planning")
+		if not tag.visible:
+			continue
+		seen += 1
+		for place: Rect2 in main.planning.ruler:
+			if place.intersects(tag.get_global_rect()):
+				return kit.fail("room orders shots: the tag %s is over a level of the pit, %s" % [tag.get_global_rect(), place])
+	print("tag in planning: seen from %d sides of 8, %d levels written" % [seen, main.planning.ruler.size()])
+	if seen < 6 or main.planning.ruler.is_empty():
+		return kit.fail("room orders shots: the tag shows from %d sides of 8" % seen)
+	main.plan_rooms = planned
+	main._fit_planning()
+	main.sim.set_view_level(level)
+	main._on_level_changed()
+	await kit.frames(3)
+	return true
 
 
 ## A room laid out at the grass's level, all sky but its floor.

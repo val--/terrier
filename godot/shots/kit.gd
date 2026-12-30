@@ -142,6 +142,34 @@ func crowns_agree(where: String) -> bool:
 	return true
 
 
+## The orders' markers (main.gd _refresh_markers, _fit_some), kept as blocks are dug, are what they would be made all anew.
+func marks_agree(where: String) -> bool:
+	main._refresh_markers()
+	await frames(4 + main._markers.size() / main.FIT_AT_ONCE)
+	main._refresh_markers()
+	var told := func() -> Dictionary:
+		var all := {}
+		for block: Vector3i in main._markers:
+			var marker: MeshInstance3D = main._markers[block]
+			# A wedge's mesh is made for it: only whether there is one is told.
+			var shared: bool = not marker.has_meta("carve") and not marker.has_meta("wind")
+			all[block] = [marker.mesh if shared else marker.mesh != null, marker.visible, marker.transform if marker.visible else null, marker.material_override, marker.has_node("Ghost")]
+		return all
+	var kept: Dictionary = told.call()
+	for marker: Node in main._markers.values():
+		marker.queue_free()
+	main._markers = {}
+	main._refresh_markers()
+	var anew: Dictionary = told.call()
+	if kept.size() != anew.size() or anew.size() != main.sim.order_marks().size():
+		return fail("%s: %d markers kept, %d made anew, %d orders" % [where, kept.size(), anew.size(), main.sim.order_marks().size()])
+	for block: Vector3i in anew:
+		if not kept.has(block) or kept[block] != anew[block]:
+			return fail("%s: the marker of %s is %s, made anew %s" % [where, block, kept.get(block), anew[block]])
+	print("marks_agree %s: %d" % [where, kept.size()])
+	return true
+
+
 func click(pos: Vector2) -> void:
 	for pressed in [true, false]:
 		var ev := InputEventMouseButton.new()

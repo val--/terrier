@@ -16,6 +16,7 @@ mod hit;
 mod lively;
 mod meadow_style;
 mod mesher;
+mod model_cells;
 mod mouths;
 mod palette;
 mod pit;
