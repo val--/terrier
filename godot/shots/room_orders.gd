@@ -46,9 +46,17 @@ func run() -> bool:
 	main.sim.set_view_level(main.sim.dwarf_cell(0).y)
 	main._on_level_changed()
 	await _film(NEAR, "104d_from_the_surface")
+	if main._room_outlines.get_child_count() > 0:
+		return kit.fail("room orders shots: from the surface, the room is drawn over the grass")
+	kit.hover(main.room_tags.tag_of(main.room_tags.rooms[0].id).get_global_rect().get_center())
+	await kit.frames(4)
+	await kit.shot("104d_its_tag_pointed_at")
+	if main._room_outlines.get_child_count() == 0:
+		return kit.fail("room orders shots: from the surface, its tag pointed at does not show its place")
 	var place: Node3D = main._room_outlines.get_child(-1)
 	if not main.room_tags.line_of(main.room_tags.rooms[0]).ends_with("below") or place.scale.y > 0.1:
 		return kit.fail("room orders shots: from the surface, the room does not tell it is lower")
+	await kit.park_mouse()
 	if not await kit.step_until(func(): return _work().get("text", "").begins_with("Being dug") and _work().left < work.left - 6, 900.0):
 		return kit.fail("room orders shots: nobody digs it: %s" % _work())
 	await kit.frames(3)
@@ -56,15 +64,15 @@ func run() -> bool:
 	await _film(NEAR, "104e_being_dug")
 	for i in main.sim.dwarf_count():
 		var target: Array = main.sim.dwarf_target(i)
-		var mark: Node3D = main._work_marks._marks[i][0]
-		var on: bool = not target.is_empty() and target[0].y >= main.sim.view_level() - 1 \
-				and (target[0].y <= main.sim.view_level() or main.sim.dwarf_activity(i) == "digging")
-		if mark.visible != on or on and not mark.position.is_equal_approx(Vector3(target[0]) + Vector3.ONE * 0.5):
+		var mark: Node3D = main._work_marks._marks[i]
+		var on: bool = not target.is_empty() and target[0].y >= main.sim.view_level() - 1 and main.sim.dwarf_activity(i) == "digging"
+		var over: bool = on and target[0].y > main.sim.view_level()  # on the floor under it, then
+		if mark.visible != on or on and not mark.position.is_equal_approx(Vector3(target[0].x + 0.5, main.sim.view_level() + 0.025 if over else target[0].y + 0.5, target[0].z + 0.5)):
 			return kit.fail("room orders shots: dwarf %d's block %s is marked at %s" % [i, target, mark.position if mark.visible else "none"])
 	Engine.time_scale = 1.0  # a click waits in game time
 	var tag: Control = main.room_tags.tag_of(work.id)
 	if tag == null or not tag.visible:
-		return kit.fail("room orders shots: no tag over it")
+		return kit.fail("room orders shots: no tag beside it")
 	kit.click(tag.get_global_rect().get_center())
 	await kit.frames(4)
 	var opened: Dictionary = main._check_room()

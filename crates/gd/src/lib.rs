@@ -20,6 +20,7 @@ mod mouths;
 mod palette;
 mod pit;
 mod save_file;
+mod side;
 mod slice;
 mod stairs;
 mod tall;

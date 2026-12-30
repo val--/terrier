@@ -13,9 +13,9 @@ extends RefCounted
 ##   a hill's slope but for rock, is not an open edge: no contour is drawn there (`mesher::build_caps`), and over the ramp the sample
 ##   ray falls to the ground below, as over open space.
 ## A hill's top is not measured: it shows its turf (`mesher::is_turf`), not the mass.
-## Points under the help, the level line and the gauge are not sampled. Blocks are found by
+## Points under the help, the level line and the side view are not sampled. Blocks are found by
 ## picking the 3D view (kit.pick_3d).
-## Then the level line must say where the surface is, with the gauge; the cut, level and camera go
+## Then the level line must say where the surface is; the cut, level and camera go
 ## back as they were.
 
 const ShotKit := preload("res://shots/kit.gd")
@@ -79,8 +79,8 @@ func run() -> bool:
 
 	main.get_node("Props").visible = true
 	var line: String = main.level_label.text
-	if not "below the surface" in line or not main.gauge.visible:
-		return kit.fail("readability: the level line does not say how far below the surface it is (%s) or there is no gauge" % line)
+	if not "below the surface" in line:
+		return kit.fail("readability: the level line does not say how far below the surface it is (%s)" % line)
 	print("shots: readability, level line: %s" % line)
 
 	kit.key(KEY_L)
@@ -88,7 +88,7 @@ func run() -> bool:
 	main.rig.glide_height(rig_at.y)
 	await kit.seconds(1.5)
 	main.rig.position = rig_at
-	if main.world.level_mode() or main.gauge.visible:
+	if main.world.level_mode():
 		return kit.fail("readability: L did not bring the whole world back")
 	return true
 
@@ -121,7 +121,7 @@ func _samples(level: int) -> Dictionary:
 	var floors := []
 	var cap_blocks := {}
 	var hud := []
-	for control in [main.help, main.level_label, main.gauge]:
+	for control in [main.help, main.level_label, main.side]:
 		if control.visible:
 			hud.append(control.get_global_rect().grow(6.0))
 	for y in range(AREA.position.y, AREA.end.y, STEP):

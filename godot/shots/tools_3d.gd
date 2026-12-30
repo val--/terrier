@@ -491,6 +491,8 @@ func _ladder_and_room() -> bool:
 			return false
 	if not await _low_walls(false) or not await _ladder_signs(cell):
 		return false
+	var amid := cell + way * 3 + side * 2  # in the middle, clear of the side view
+	await _frame(Vector3(amid.x, LEVEL - DEPTH, amid.y), 12.0)
 	await _drag(cell + way * 2 + side, cell + way * 4 + side * 3)
 	if _orders().size() != 9:
 		return kit.fail("3D tools: the room has %d orders, not 9" % _orders().size())

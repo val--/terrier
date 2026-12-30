@@ -6,6 +6,7 @@ extends Node3D
 
 const AMBER := Color(1.0, 0.68, 0.25)
 const PALE := Color(0.88, 0.92, 1.0)
+const JOINED := Color("7bd46b")
 const FAINT := Color(0.8, 0.88, 1.0, 0.45)
 const DARK := Color(0.05, 0.06, 0.08, 0.85)
 ## How far the pit goes round what is dug and laid out, in cells; and round the middle of the view when nothing is.
@@ -86,6 +87,8 @@ var storey := Vector2i.ZERO
 ## The rooms dug (TerrierSim.dug_rooms), and the one under the pointer.
 var rooms: Array = []
 var pointed := {}
+## The cells the ways out of the room laid out come out on: a room dug with one of them in it is told as joined.
+var joined: Array = []
 var _sim: TerrierSim
 var _world: TerrierView
 var _rig: Node3D
@@ -104,6 +107,7 @@ var _hidden_for := []
 ## What the room laid out was last kept clear of the section for (`keep_clear`).
 var _clear_for := []
 var _marks_key := []
+var _grips: Array[Rect2] = []
 
 
 func _init(sim: TerrierSim, world: TerrierView, rig: Node3D, props: Node) -> void:
@@ -183,8 +187,10 @@ func _size_for(middle: Vector3) -> float:
 	return clampf(2.0 * ROOM * maxf(wide.y, wide.x / screen.aspect()), SIZES.x, SIZES.y)
 
 
-## Each frame: the pit round what is dug and the room laid out (`room`: main.gd _check_room, or empty), on the storey `level`, `tall` levels high.
-func follow(room: Dictionary, level: int, tall: int) -> void:
+## Each frame: the pit round what is dug and the room laid out (`room`: main.gd _check_room, or empty), on the storey `level`, `tall` levels high;
+## nothing is written over the places `grips` of the screen.
+func follow(room: Dictionary, level: int, tall: int, grips: Array[Rect2] = []) -> void:
+	_grips = grips
 	if _dug_at != _sim.terrain_version():
 		_dug_at = _sim.terrain_version()
 		rooms = _sim.dug_rooms()
@@ -205,7 +211,7 @@ func follow(room: Dictionary, level: int, tall: int) -> void:
 	var edge := Vector3i(MARGIN, 0, MARGIN)
 	_dig_pit((from - edge).max(Vector3i.ZERO), (to + edge).min(size))
 	_hide_props()
-	var seen := [_camera.global_transform, _camera.size, _camera.get_viewport().get_visible_rect().size, _pit_key, storey, pointed, room.is_empty()]
+	var seen := [_camera.global_transform, _camera.size, _camera.get_viewport().get_visible_rect().size, _pit_key, storey, pointed, room.is_empty(), grips, joined]
 	if seen != _marks_key:
 		_marks_key = seen
 		_marks.queue_redraw()
@@ -443,7 +449,7 @@ func _at(point: Vector3) -> Vector2:
 func _draw_marks() -> void:
 	if not on:
 		return
-	var taken: Array[Rect2] = []
+	var taken := _grips.duplicate()
 	_draw_ruler(taken)
 	for room: Dictionary in rooms:
 		var from := Vector3(room.low)
@@ -452,8 +458,9 @@ func _draw_marks() -> void:
 			_outline(from, to, FAINT, 1.0)
 			continue
 		var on_it: bool = room == pointed
-		if on_it:
-			_outline(from, to, AMBER, 2.0)
+		var is_joined := joined.any(func(at: Vector3i) -> bool: return AABB(from, to - from).has_point(Vector3(at) + Vector3.ONE * 0.5))
+		if on_it or is_joined:
+			_outline(from, to, AMBER if on_it else JOINED, 2.0)
 		# By the corner of its top farthest to the left.
 		var best := Vector2.INF
 		for corner in _corners(from, to):
@@ -461,7 +468,7 @@ func _draw_marks() -> void:
 			if corner.y == to.y and at.is_finite() and (not best.is_finite() or at.x < best.x):
 				best = at
 		if best.is_finite():
-			_write(best, "Level %s" % _sim.level_name(room.low.y), AMBER if on_it else PALE, 15, taken, true)
+			_write(best, "Level %s" % _sim.level_name(room.low.y), AMBER if on_it else JOINED if is_joined else PALE, 15, taken, true)
 
 
 ## The levels down the edge of the pit farthest to the left, as many as have room, the storey's as one.

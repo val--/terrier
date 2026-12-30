@@ -265,7 +265,7 @@ func _clear(c: Vector2i) -> bool:
 	if not main.get_viewport().get_visible_rect().encloses(r):
 		return false
 	for part in [main.help, main.level_label, main.map_legend, main.tools, main.tools.line,
-			main.tools.tip, main.gauge, main.journal, main.message, main.minimap, main.pause_mark]:
+			main.tools.tip, main.side, main.journal, main.message, main.minimap, main.pause_mark]:
 		if part.visible and part.get_global_rect().grow(2.0).intersects(r):
 			return false
 	return true

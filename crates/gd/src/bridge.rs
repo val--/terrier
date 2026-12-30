@@ -32,6 +32,7 @@ use crate::hit;
 use crate::mesher::{self, RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
 use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter, wall_color};
 use crate::save_file::{self, Header};
+use crate::side::{Depths, Facing};
 use crate::slice;
 use crate::stairs::{Stairs, ways};
 use crate::tiles::{Area, TileStamps};
@@ -65,6 +66,8 @@ pub struct TerrierSim {
     world_version: u64,
     /// The surface level of every column at a `world_version` (`view_depths`).
     tops: Option<(u64, Vec<i32>)>,
+    /// What the side view shows at a `world_version`, whichever row it is at (`side_view`).
+    side_depths: Option<((Facing, u64), Depths)>,
     /// Per tile of map columns, the `world_version` of the last change that can show in it: the
     /// 2D map and the 3D level cut redraw the tiles whose stamp moved (`tiles`).
     tiles: TileStamps,
@@ -101,6 +104,7 @@ impl INode for TerrierSim {
             grounds: Vec::new(),
             world_version: 0,
             tops: None,
+            side_depths: None,
             tiles: TileStamps::new(Pos::new(0, 0, 0), 0), // reset_view_state sizes it
             items_version: 0,
             view_level: 0,
@@ -805,6 +809,47 @@ impl TerrierSim {
             rows,
         )
         .into()
+    }
+
+    /// The whole colony seen from the side, looking to the north turned by `turn` quarters clockwise, with the ground of the row through the cell
+    /// `at` (x, z) (`side::side_view`): RGB pixels, a column of the world each and the highest level first, coloured by `palette` (`side::Seen`,
+    /// in order).
+    #[func]
+    fn side_view(&mut self, turn: i32, at: Vector2i, palette: PackedColorArray) -> PackedByteArray {
+        let world = self.sim.world();
+        let size = world.size();
+        let facing = Facing::of_turn(turn);
+        let ground = |p: Pos| self.grounds[(p.z * size.x + p.x) as usize];
+        let key = (facing, self.world_version);
+        let depths = match self.side_depths.take() {
+            Some((of, depths)) if of == key => depths,
+            _ => Depths::new(world, self.sim.known(), ground, facing),
+        };
+        let at = Pos::new(at.x, 0, at.y);
+        let seen = depths.view(world, ground, at, self.blocks_to_dig());
+        self.side_depths = Some((key, depths));
+        let colors: Vec<[u8; 3]> = (palette.as_slice().iter())
+            .map(|c| [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8))
+            .collect();
+        (seen.chunks(facing.extent(size).0 as usize).rev().flatten())
+            .flat_map(|&s| colors.get(s as usize).copied().unwrap_or_default())
+            .collect()
+    }
+
+    /// The cell x, z dug or to dig nearest the row through `at` (x, z), at `cell` (column, level) of that side view; (-1, -1) for none.
+    #[func]
+    fn side_place(&self, turn: i32, cell: Vector2i, at: Vector2i) -> Vector2i {
+        let world = self.sim.world();
+        crate::side::place_of(
+            world,
+            self.sim.known(),
+            |p| self.grounds[(p.z * world.size().x + p.x) as usize],
+            Facing::of_turn(turn),
+            (cell.x, cell.y),
+            Pos::new(at.x, 0, at.y),
+            self.blocks_to_dig(),
+        )
+        .map_or(Vector2i::new(-1, -1), |p| Vector2i::new(p.x, p.z))
     }
 
     /// Blocks with an order, queued or in progress.
@@ -2343,6 +2388,15 @@ impl TerrierSim {
     /// The levels are named from the meadow of this world (`Level`), as it was before anything was dug.
     fn name_levels(&self) {
         terrier_sim::count_levels_from(terrier_sim::meadow(&self.grounds));
+    }
+
+    /// The blocks ordered dug, or carved into a way: not the walls to smooth, the trees to fell nor the stones to lay.
+    fn blocks_to_dig(&self) -> impl Iterator<Item = Pos> + '_ {
+        let world = self.sim.world();
+        (self.sim.tasks().iter())
+            .filter(|t| !matches!(t.kind, OrderKind::Smooth | OrderKind::SmoothFloor))
+            .map(|t| t.target)
+            .filter(|&p| world.in_bounds(p) && !world.is_air(p))
     }
 
     /// See the field.

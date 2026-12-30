@@ -25,6 +25,8 @@ signal way_added(stairs: bool, at: Vector3i)
 ## The way out `index` of those added put at the wall over `at`, or taken off.
 signal way_put(index: int, at: Vector3i)
 signal way_dropped(index: int)
+## Its way in taken off, for another to be put.
+signal entry_dropped
 ## The highest level of the way out `index`, -1 for the room's own.
 signal raised(index: int, top: int)
 signal turned
@@ -643,6 +645,8 @@ func _part(at: Vector2) -> String:
 	for side: String in ["left", "right"]:
 		if _side_grip(side).grow(5.0).has_point(at):
 			return side
+	if _entry_cross().grow(1.0).has_point(at) and not _room.entry.is_empty():
+		return "unlead"
 	for i in range(_room.more.size() - 1, -2, -1):
 		var top := _top_of(i)
 		if top.size.x <= 0.0:
@@ -722,6 +726,15 @@ func _cross_of(index: int) -> Rect2:
 	return Rect2(Vector2(roundf(top.get_center().x - side / 2.0), top.position.y - side - 8.0), Vector2(side, side))
 
 
+## The cross that takes its way in off, over the top of it; nothing without one.
+func _entry_cross() -> Rect2:
+	if _room.entry.is_empty():
+		return Rect2()
+	var top := _spot(_room.entry[-1])
+	var side := clampf(floorf(_cell * 0.7), 12.0, 18.0)
+	return Rect2(Vector2(roundf(top.get_center().x - side / 2.0), maxf(top.position.y - side - 8.0, _head + 2.0)), Vector2(side, side))
+
+
 ## The cell under `at`, along and up from the world's floor.
 func _cell_at(at: Vector2) -> Vector2i:
 	return Vector2i(floori((at.x - NUMBERS) / _cell) + _first, floori(_level_of(at.y)))
@@ -759,6 +772,7 @@ func _on_input(event: InputEvent) -> void:
 						elif _room.tall > 0:
 							fitted.emit()
 					"drop": dropped.emit()
+					"unlead": entry_dropped.emit()
 					_ when part.begins_with("del:"): way_dropped.emit(int(part.get_slice(":", 1)))
 					"cancel": called_off.emit()
 					"stairs", "spiral": access_chosen.emit(part)
@@ -786,6 +800,8 @@ func _on_input(event: InputEvent) -> void:
 				var part := _part(event.position)
 				if part.get_slice(":", 0) in ["way", "top"] and part != "top:-1":
 					way_dropped.emit(int(part.get_slice(":", 1)))
+				elif part == "entry":
+					entry_dropped.emit()
 				else:
 					dropped.emit()
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN when event.pressed and _stairs:
@@ -955,7 +971,7 @@ func _draw_face() -> void:
 		_draw_button("spiral", "Spiral", _room.asked == "spiral")
 		var can: bool = _room.ok and not _room.as_is
 		var going: bool = _room.ordered >= 0
-		var does := "Not possible here"
+		var does := "It needs a way in" if _room.get("no_entry", false) else "Not possible here"
 		if can:
 			does = ("Plan it again" if _room.entry.is_empty() else "Give it a way in") if _room.mends else "Change it" if going else "Dig it"
 		elif _room.as_is:
@@ -1084,6 +1100,7 @@ func _tip() -> String:
 			return "%s, %s: drag it; right click: take it off" % ["Ladder" if way.rises.is_empty() else "Stairs", _wall_name(way.foot)]
 		"top": return "Pull: as high as it should go"
 		"del": return "Take it off"
+		"unlead": return "Take this way in off, to put another"
 		"add_ladder", "add_stairs": return "Drag it to a wall, or click: the first place there is"
 		"turn": return "Look from the next side"
 		"see" when _room.outlets.is_empty() and _room.seen < 0: return "Nothing is dug to get out of it"
@@ -1275,11 +1292,16 @@ func _draw_tops() -> void:
 			_note(Vector2(top.end.x + 20.0, top.position.y + 5.0), "up to level %s" % _sim.level_name(last.y), NOTE)
 		if i < 0:
 			continue
-		var cross := _cross_of(i)
-		_face.draw_rect(cross, Color(TONES.bad, 0.9 if _over == "del:%d" % i else 0.55))
-		var arm := cross.size.x * 0.25
-		for x: float in [-arm, arm]:
-			_face.draw_line(cross.get_center() - Vector2(x, arm), cross.get_center() + Vector2(x, arm), PALE, 2.0)
+		_draw_cross(_cross_of(i), "del:%d" % i)
+	if not _room.entry.is_empty():
+		_draw_cross(_entry_cross(), "unlead")
+
+
+func _draw_cross(cross: Rect2, part: String) -> void:
+	_face.draw_rect(cross, Color(TONES.bad, 0.9 if _over == part else 0.55))
+	var arm := cross.size.x * 0.25
+	for x: float in [-arm, arm]:
+		_face.draw_line(cross.get_center() - Vector2(x, arm), cross.get_center() + Vector2(x, arm), PALE, 2.0)
 
 
 ## The stones to lay, in its walls and its floor, the furthest first.

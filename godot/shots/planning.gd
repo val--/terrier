@@ -78,6 +78,8 @@ func _opens() -> bool:
 
 
 func _goes_round() -> bool:
+	if not main._still_points().is_empty():
+		return kit.fail("planning shots: the trees are looked at for each stone and order as the view turns")
 	var yaw: float = main.rig._yaw
 	var pitch: float = main.rig._pitch
 	var middle: Vector3 = main.rig.position
@@ -197,9 +199,11 @@ func _goes_away(before: Array) -> bool:
 		await kit.frames(3)
 		if not _shown("again"):
 			return false
+		var level: int = main.sim.view_level()
 		kit.key(code)
 		await kit.frames(3)
-		if main.planning.on or main.world.is_model() or main.world.level_mode() == (code == KEY_0):
+		if main.planning.on or main.world.is_model() or not main.world.level_mode() or main.looking != (code == KEY_0) \
+				or code == KEY_0 and main.sim.view_level() != level:
 			return kit.fail("planning shots: %s does not leave it" % OS.get_keycode_string(code))
 	return true
 
@@ -228,7 +232,8 @@ func _is_left() -> bool:
 				kit.key(KEY_ESCAPE)
 			await kit.frames(3)
 			if main.planning.on or main.leave_room.visible or not main._tool_is("ladder") or main.world.level_mode() != cut or main.world.is_model():
-				return kit.fail("planning shots: left by the %s, not back to what was there (cut %s)" % ["button" if button else "key", cut])
+				return kit.fail("planning shots: left by the %s, not back to what was there (cut %s): %s" % ["button" if button else "key", cut,
+					[main.planning.on, main.leave_room.visible, main.sim.tool(), main.world.level_mode(), main.world.is_model()]])
 	return true
 
 

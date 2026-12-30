@@ -113,7 +113,15 @@ func _work_shows() -> bool:
 	return true
 
 
+## 0 pressed; with a tool in hand it is put down first, on the same level, and a second press goes outdoors.
 func _press_0(model: bool) -> bool:
+	if main._tools_on():
+		var level: int = main.sim.view_level()
+		kit.key(KEY_0)
+		await kit.frames(4)
+		if not main.looking or not main.world.level_mode() or main._tools_on() or main.sim.view_level() != level:
+			return kit.fail("model shots: 0 with a tool in hand does not put it down on level %d (looking %s, level %d)" % [
+				level, main.looking, main.sim.view_level()])
 	kit.key(KEY_0)
 	await kit.frames(4)
 	if main.modelled() != model or main.world.level_mode():

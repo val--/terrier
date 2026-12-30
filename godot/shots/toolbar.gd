@@ -134,8 +134,13 @@ func _in_3d() -> bool:
 	kit.click(eye)
 	await kit.park_mouse()
 	await kit.seconds(0.3)
+	if not main.looking or main._tools_on() or not main.tools.is_lit(ToolBar.LOOK):
+		return kit.fail("toolbar shots: a click on the eye does not put the tool down on its level")
+	kit.click(eye)
+	await kit.park_mouse()
+	await kit.seconds(0.3)
 	if main.world.level_mode():
-		return kit.fail("toolbar shots: a click on the eye does not show the whole world")
+		return kit.fail("toolbar shots: a second click on the eye does not show the whole world")
 	var line: Label = main.tools.line
 	print("toolbar whole world: greyed=%s line='%s'" % [main.tools.greyed, line.text])
 	if not main.tools.greyed or not line.visible or not line.text.begins_with("Pick a tool") \
@@ -160,8 +165,8 @@ func _in_3d() -> bool:
 	await kit.seconds(0.3)
 	kit.key(KEY_0)
 	await kit.seconds(0.3)
-	if main.view_2d or main.world.level_mode() or not main.tools.is_lit(ToolBar.LOOK):
-		return kit.fail("toolbar shots: 0 on the full-screen map does not show the whole world in 3D")
+	if main.view_2d or not main.looking or not main.tools.is_lit(ToolBar.LOOK):
+		return kit.fail("toolbar shots: 0 on the full-screen map does not show its level in 3D, to look only")
 	await kit.park_mouse()
 	return true
 

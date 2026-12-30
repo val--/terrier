@@ -215,12 +215,14 @@ back; both keep the place looked at and the level. The game opens on the 3D view
   10, `map_camera.gd`), the 3D view its own (8 to 160 m tall, `camera_rig.gd`).
 - Where the HUD goes (`main.gd` `_layout_hud`, every frame, so a window resize keeps it right): the
   help top left, wrapped clear of the mini-map, a key and what it does never broken across two lines
-  (`_whole_groups`); the level line under it, then the gauge and right of it the F3 readout; while
+  (`_whole_groups`); the "New game" button beside it; the level line under it, then the F3 readout; the side view under the mini-map; while
   paused the "Paused" label on the level line's row at the window's centre (see "Pause"); the tool
   bar bottom left; the message bottom centre, moved right of the tool bar where it would come within
   12 px of it and there is room (`MESSAGE_ROOM`), over it and the journal when it is too long for that row; the journal bottom right, lifted above the tool bar
-  when there is no room beside it; the legend (K, off at the start) right of the gauge, left out while
+  when there is no room beside it; the legend (K, off at the start) above the tool bar, left out while
   it would cover another part (K then says there is no room).
+- Zoomed far out over the whole world (`altitude.gd`, from 48 m of view height, whole at 105), or on a level high over the meadow (from +8, whole at +13), a haze and thin clouds come at the
+  foot and on the sides of the screen, under the HUD; the middle stays clear. Not under the ground, nor in the planning view.
 - The journal (`journal.gd`) tells the colony's events, newest at the foot: discoveries, orders
   given or cancelled ("Dig ordered on 12 blocks", "Cancelled 1 order"), orders the sim dropped (a
   ladder stopped in one line for the whole ladder), a full stockpile, needs, chats
@@ -241,8 +243,8 @@ back; both keep the place looked at and the level. The game opens on the 3D view
 
 There is one game at a time, saved by itself every minute (`EVERY`) and when the window closes, and gone
 on from at the next start: the same world, dwarves, orders, level and place on the map (the journal says
-"Game resumed"; its older lines, the zoom and the tool are not saved). The "New game" button, under the
-mini-map (top right on the full-screen map), asks first, then starts a new colony on another seed.
+"Game resumed"; its older lines, the zoom and the tool are not saved). The "New game" button, beside
+the help, asks first, then starts a new colony on another seed.
 
 - The save is `game.save` in Godot's user folder (`user://`; on Windows
   `%APPDATA%\Godot\app_userdata\Terrier`), with the save before it beside it, `game.save.bak`: a save is
@@ -264,8 +266,8 @@ mini-map (top right on the full-screen map), asks first, then starts a new colon
 ### Tool bar
 
 Bottom left (`godot/tool_bar.gd`, placed by `main.gd`
-`_layout_hud`): first the eye (key 0, `main.gd` `look_only`: the whole world in 3D, to look only,
-where the game opens), then one cell per tool, left to right in the order of `Tool::ALL` in
+`_layout_hud`): first the eye (key 0, `main.gd` `look_only`: the tool put down, to look only through the levels, from the one shown;
+again, the whole world, where the game opens; again, the colony as a model), then one cell per tool, left to right in the order of `Tool::ALL` in
 `crates/gd/src/tool.rs`, the one table of tools (`TerrierSim.tool_info` gives each one's id,
 name, key, verb, group and drag), in groups split by a thin line: eye | Dig, Dig down, Room | Stairs, Ladder | Fell, Stockpile, Smooth | Cancel. A tool's key is in the table too (`Tool::key`): the
 digits, then letters, B for Room, so the digits stayed where they were (4, the ramp up's, is free since the stairs are one tool). The bar, the
@@ -375,10 +377,10 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   floor, the stairs out start at that floor and it has no others; in a higher one they go on from its own past the door, straight on where the ground lets them, and then the door is one more flight, with no landing (it keeps one where they turn, or where it gives on a tunnel or a room of its level)
   (`RoomPlan::stairs_joined`; up to `ASIDE` cells from where they are put), and are dragged as one with them (`stairs_go_on`).
   Along a wall it stays what it is, stairs or a ladder, at the nearest place that takes it; it becomes another only in a wall that takes none of its kind.
-- A room ordered on another level than the shown one has only its place marked on the ground, faintly, and its tag says how far its floor is.
-- Each room ordered has a tag over it, in both views and from any level (`room_tags.gd`, `Sim::rooms_ordered`): green, being dug and by how many;
+- A room ordered on another level than the shown one has its tag only, and its place outlined on the ground, dashed (`site_mark.gdshader`), while that is pointed at; its tag says how far its floor is.
+- Each room ordered has a tag beside it, tied to its side, in both views and from any level (`room_tags.gd`, `Sim::rooms_ordered`): green, being dug and by how many;
   amber, waiting (a free dwarf, a stone, its way in); red, nobody can get there or nothing left can be done. With what is done of it, and in 3D its box.
-- A click on the tag, or on the room with the room tool, lays it out as ordered: change it, give it a way in or cancel it with the buttons
+- A click on the tag ("Change this room"), or on the room with the room tool, lays it out as ordered: change it, give it a way in or cancel it with the buttons
   under the section (`Sim::change_room`: what is dug stays). The line under the section's title says first whether it can be.
 - One with no whole level of ground over it is told as too high before anything else in its way, with what would do
   (`Sim::room_that_fits`): "Too high: go down 4 levels", or how high it can be; the button under the section does it. One dug already is not moved.
@@ -635,7 +637,7 @@ follows the dwarf; changing it by hand turns follow off.
   height. X leaves out what is dug over it, but for its outline. A click on a room dug opens it, whatever its level. P puts it off or on, kept from game
   to game. With nothing laid out, Esc or the "Close" button beside the level line puts the room tool down, for the tool and the view there were before (Esc drops a drag first); L leaves it for the level cut, another tool too, the camera back where it was. The room's section stays beside it, and the game is paused while a room is laid out, as before.
   Loose stones, and what lies on the land, are not drawn there, nor the trees and boulders the pit is seen through (`TerrierView::before_pit`). The land is opened by the model's shader
-  (`MODEL_ONLY`, `sees_pit`; `pit.rs` is the same test in Rust), the far walls and the bottom are a mesh of their own. Shots: `--planning-only` (`shots/planning.gd`, `119*.png`), in no other
+  (`MODEL_ONLY`, `sees_pit`; `pit.rs` is the same test in Rust), the far walls and the bottom are a mesh of their own. A room laid out is shaped there by its grips (`room_grips.gd`, pulled by `_pull_grip` in main.gd): its sides, its ceiling, its level, the top of each way out, and two pills dragged to a wall for one more. The cross on the way in it is given takes that off (`_drop_entry`): it is refused until a ladder or stairs added lead to it, or an access is chosen again. Where each way out comes out is marked and written beside it (`_arrivals`): green, with the outline of the room it joins; red when it stops in the ground. Shots: `--room-grips-only` (`shots/room_grips.gd`, `120*.png`), in no other run. Shots: `--planning-only` (`shots/planning.gd`, `119*.png`), in no other
   run; the other shots and the benches use the room tool in the level cut (`plan_rooms`).
 - The colony as a model (0 over the whole world; 0 again goes back outdoors, a tool to the level cut): all that is dug or known under the ground at
   once, its rooms, stairs and caverns, with who is in them, under the lie of the land as dark blue glass, which never veils them. No tree nor grass shows. A
@@ -858,10 +860,12 @@ column in follow mode: the number answers "how deep is what I look at", and it c
 view pans from the meadow to the mountain. The surface there is the
 highest of the surface levels (the level just above a column's highest block,
 `World::surface_level`) of the column and the eight around it, so a dug hole, shaft or ladder does
-not read as the surface; under a hill or the mountain it is its top. A gauge under the line
-(`level_gauge.gd`) draws the world's height, one notch a level and a number every five, sky above
-that surface and ground below it, a green line between them and a white band on the shown level, its number
-on the left. It is a narrow column, without words: the level line above says them. The help, level line and gauge sit on opaque dark panels. The 2D map's
+not read as the surface; under a hill or the mountain it is its top. Under the
+mini-map, the side view (`side_view.gd`, `side.rs`) shows the whole colony from the side: all that is dug or ordered dug, however
+far before or behind, over the ground of the row the 3D view looks at, higher ground behind in grey green; the dwarves, the levels'
+numbers and the one shown lit. It looks to the quarter
+nearest the 3D view's and keeps it at a corner (`TURN_AT`), its letters at the top corners; an eye shows where the 3D view is seen from. A click goes to a level, and to the room there if there is one;
+the wheel goes a level up or down. While a room is laid out its section takes that place. Shots: `--side-view-only` (`121*.png`), in no other run. The help and level line sit on opaque dark panels. The 2D map's
 line is unchanged.
 
 The tools, in the tool bar's order (their keys: see "Tool bar";
@@ -1088,8 +1092,8 @@ while the cursor stays on the block, even as dwarves walk (`TerrierSim::tool_ord
 to the next accepted direction, clockwise, and says the way they go up
 now ("No other way" when there is none). The click places exactly what is shown.
 
-The block each dwarf works on, or has taken and goes to, has a box in his colour over all that hides it (`work_marks.gd`): beating for the first,
-still for the second. When it is over the shown level, a thread goes down from it to its cell on the floor.
+The block each dwarf is digging has a light box over all that hides it, beating (`work_marks.gd`). When it is over the shown level, a frame on the floor
+under it stands for it; one deep under the land, seen from outdoors, has none, only the way down to it is marked. One he has only taken is marked as ordered, like the others.
 
 In the 3D view the stairs tool's hover shows the future ramp as it will be: the terrain around the block is meshed from a
 copy of the world with the order done (`TerrierView.set_ramp_preview`: the block turned into the
@@ -1167,7 +1171,7 @@ build including the upload (`level_cut` lines of `--bench-levels`). The cut's lo
 load < 1.5, 10 Dec 2026): in the game, `level_cut` 1.7 to 7.0 ms per change (median 3.7) against
 1.1 to 5.4 (median 3.1) for the plain caps used before it (since removed), three alternated runs
 each. The caps stay
-one mesh; the grid and depth fade are shader settings; the gauge adds about 6 (2D) draw calls. In
+one mesh; the grid and depth fade are shader settings. In
 level mode the caps add one draw call and its shadow; on llvmpipe the cut view drew faster than
 the whole world (GPU 45.6 against 62.8 ms per frame, fewer faces left). The whole world is
 unchanged (GPU 62.8 ms against 62.5 before levels). The old text tool bar added 11 (2D) draw calls; the icon bar (22 Dec 2026)
@@ -1377,12 +1381,12 @@ Before all of these, on the untouched world, the run shoots the level cut at the
 owner's screenshot, and `00_readability_level6` one level under it) and measures level 6 on the
 pixels. It fails unless the cut gives a contrast of at least 3 (relative luminance, WCAG's
 minimum for graphics) between the darkest floor of the level (10th percentile over block
-interiors found by picking, away from the help, level line and gauge) and the brightest caps
+interiors found by picking, away from the help, level line and side view) and the brightest caps
 (90th percentile), and a contour (a point just inside an open cap edge at least 3 times as bright
 as the cap's middle) on at least 60 % of the open edges on screen, at least 6 of them. A cap side
 towards the high end of a ramp is no open edge: no contour is drawn there. On 21 Dec 2026: contrast
 3.62, contour on 7 of 8 edges. It then checks that the level line says how far below the surface
-at the view centre it is, with the gauge, and puts everything back.
+at the view centre it is, and puts everything back.
 
 With `--unknown-shots=<dir>` instead, the run shoots only the hidden underground for review
 (`shots/unknown.gd`, seed 42, play zoom): the surface at game start (`c`), the level cut across

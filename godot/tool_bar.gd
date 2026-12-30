@@ -1,6 +1,6 @@
 extends PanelContainer
 ## The tool bar, bottom left of the map's part of the screen (main.gd `_layout_hud` places it):
-## first the eye (key 0: the whole world, to look only), then one cell per tool in the sim's order (TerrierSim.tool_info, from `Tool::ALL` in
+## first the eye (key 0: no tool, to look only), then one cell per tool in the sim's order (TerrierSim.tool_info, from `Tool::ALL` in
 ## crates/gd/src/tool.rs, the one table: with each tool's key), its icon
 ## (ui/icons/<id>.svg) with the key digit clear of it, a separator between two groups, the selected
 ## tool's name at the end. A hovered cell names its tool and how it is used in `tip`, above it.
@@ -30,7 +30,7 @@ const SEP_W := 2
 ## The eye's index as a hovered cell, its name and what it does.
 const LOOK := -2
 const LOOK_NAME := "View"
-const LOOK_HOW := "the whole world, to look only (PgUp / PgDn: its levels); again, what is dug under it"
+const LOOK_HOW := "to look only, on this level (PgUp / PgDn: the others); again, the whole world, then what is dug under it"
 
 ## The sim's tools (TerrierSim.tool_info), the selected one's index, whether greyed (whole world), the
 ## hovered cell's index (-1: none, LOOK: the eye).
