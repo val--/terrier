@@ -56,7 +56,7 @@ const BLOCKED_TIME := 4.0
 ## The help: one small label that names the key to all of them (HELP_ALL, help_full), by what they are
 ## for, a line each. {tool_keys} comes from the tools (_update_help).
 const HELP := "{H}: keys"
-const HELP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view only, no tool; again: whole world, then what is dug   {R}: turn stairs   {O}: see where a room's stairs come out\nCamera:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {Q} / {E}: rotate   {C}: angle   F4: shake on / off\nLevels:   PgUp / PgDn or {T} / {G}: level up / down   {L}: level cut on / off   {X}: low / full walls   F8: ghost terrain\nPlanning (room and stairs tools):   Right drag: turn   {X}: hide what is over the level   {P}: planning view on / off\nMap:   {K}: legend   F6: lively / plain   F7: scanlines   Mini-map: click to go there, wheel to zoom it\nDwarves:   {F}: follow one   {V} or click him in the whole world: his looks ({N}: what he does)   F9: hat lamps\nGame:   Space: pause   F3: performance\n{H}: close"
+const HELP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view only, no tool; again: whole world, then what is dug   {R}: turn stairs   Home: stairs up to the surface   {O}: see where a room's stairs come out\nCamera:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {Q} / {E}: rotate   {C}: angle   F4: shake on / off\nLevels:   PgUp / PgDn or {T} / {G}: level up / down   {L}: level cut on / off   {X}: low / full walls   F8: ghost terrain\nPlanning (room and stairs tools):   Right drag: turn   {X}: hide what is over the level   {P}: planning view on / off\nMap:   {K}: legend   F6: lively / plain   F7: scanlines   Mini-map: click to go there, wheel to zoom it\nDwarves:   {F}: follow one   {V} or click him in the whole world: his looks ({N}: what he does)   F9: hat lamps\nGame:   Space: pause   F3: performance\n{H}: close"
 ## The help's space inside a group, where a wrap never breaks (_whole_groups); the shots read the
 ## help with it turned back into a space.
 const NO_BREAK := "\u00a0"
@@ -815,6 +815,7 @@ func _ready() -> void:
 	stairs_tag = StairsTag.new(HUD_PANEL)
 	room_card = RoomCard.new(HUD_PANEL)
 	room_card.access_chosen.connect(_choose_access)
+	room_card.surfaced.connect(_stairs_to_surface)
 	room_card.ordered.connect(room_click)
 	room_card.fitted.connect(_fit_room)
 	room_card.dropped.connect(_drop_laid)
@@ -1192,6 +1193,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_say("What is over this level: %s" % ("outlined" if planning.lidded else "shown"), true)
 			KEY_X when not event.echo and not view_2d:
 				set_low_walls(not world.low_walls())
+			KEY_HOME when not event.echo and _room.has("levels"):
+				_stairs_to_surface()
 			KEY_R when not event.echo and _room.has("levels"):
 				_swing_stairs()
 			KEY_R when not event.echo and not _room.is_empty():
@@ -1235,7 +1238,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.pressed and not _tools_on() and dwarf_at(event.position) >= 0:
 			open_wardrobe(dwarf_at(event.position))
 		elif event.pressed and not _tools_on():
-			_say("Pick a tool to give orders" if looking else "Orders need the level cut (%s, or pick a tool)" % _key_label(KEY_L), false)
+			_say("Pick a tool first (1-9, B, U)", false)
 		elif event.pressed and _tools[sim.tool()].drag == "ladder":
 			ladder_click(event.position)
 		elif event.pressed and not _room.is_empty():
@@ -2462,7 +2465,11 @@ func look_only() -> void:
 		var level: int = sim.view_level()
 		if view_2d:
 			set_view_2d(false)
-		_level_before = Vector2i(-1, -1)  # the planning view's level is kept
+		# The planning view's level is kept, unless it went there by itself and nothing is dug on it: all is dark there.
+		if _level_before.x >= 0 and level == _level_before.y \
+				and not planning.rooms.any(func(r: Dictionary) -> bool: return r.low.y <= level and level <= r.high.y):
+			level = _level_before.x
+		_level_before = Vector2i(-1, -1)
 		set_level_cut(true, true)
 		if sim.view_level() != level:
 			sim.set_view_level(level)
@@ -2630,7 +2637,7 @@ func _noting_cancel(text: String, cancelled: bool) -> String:
 ## Released over the HUD (the tool bar, the help, the mini-map), it is dropped.
 func end_drag(screen_pos: Vector2) -> void:
 	if get_viewport().gui_get_hovered_control():
-		cancel_drag("Drag dropped over the HUD")
+		cancel_drag("Nothing ordered: released over a panel")
 		return
 	_update_hover(screen_pos)
 	var from: Vector3i = _drag.block
@@ -2729,20 +2736,41 @@ func stairs_click(screen_pos: Vector2) -> void:
 		return
 	var from: Dictionary = sim.stairs_from(hover.block)
 	var was := _room
-	_room = {"from": from.cell, "to": from.cell, "levels": from.levels, "turn": from.turn, "first": from.levels}
+	# In the planning view, ground with nothing dug by: they come down to it from the surface.
+	var down: Dictionary = sim.stairs_down_to(at) if planning.on and not was.has("levels") else {}
+	if not down.is_empty():
+		_level_before = Vector2i(-1, -1)
+		from = down
+		sim.set_view_level(down.cell.y)
+		_on_level_changed()
+	_room = {"from": from.cell, "to": from.cell, "levels": from.levels, "turn": from.turn, "first": signi(from.levels)}
 	if was.has("levels"):
 		if was.has("id"):
 			_room.id = was.id
 		if was.get("first", from.levels) == from.levels:  # not from a floor to a wall
 			_room.levels = was.levels
 			_room.turn = was.turn
+	if was.get("surface", false):
+		_stairs_to_surface()
 	_update_hover(screen_pos)
 
 
 ## The stairs laid out go `levels` up, or down when under 0; `way`: what 0 becomes, there being none.
 func _set_stairs(levels: int, way: int) -> void:
+	_room.erase("surface")
 	_room.levels = levels if levels != 0 else signi(way)
 	_room.levels = _check_room().levels  # no further than the world
+	_update_hover(get_viewport().get_mouse_position())
+
+
+## Home, or their card's button: the stairs laid out go up to the open air, from their cell or the nearest one of its level they can go up from. They
+## still do when a click moves them, until they are told how far to go.
+func _stairs_to_surface() -> void:
+	var way: Dictionary = sim.stairs_to_surface(_room.from, _room.get("id", -1))
+	if way.is_empty():
+		_say("No stairs can reach the surface from near here", false)
+		return
+	_room.merge({"from": way.cell, "to": way.cell, "levels": way.levels, "turn": way.turn, "first": 1, "surface": true}, true)
 	_update_hover(get_viewport().get_mouse_position())
 
 
@@ -2961,7 +2989,10 @@ func _fit_room() -> void:
 	if fit.has("stairs"):
 		_set_stairs(fit.tall * signi(fit.levels), fit.levels)
 		return
+	var sunk: bool = _level_before.x >= 0 and sim.view_level() == _level_before.y
 	_put_room(fit.low + Vector3i.DOWN * fit.down)
+	if sunk:  # still not a level the player chose
+		_level_before.y = sim.view_level()
 	_set_room_height(fit.tall)
 
 
@@ -3528,7 +3559,7 @@ func _room_tap() -> void:
 	if _open_ordered_at(at):
 		return
 	var other := _dug_room_at(at)
-	if not other.is_empty() and other.low != there.low:
+	if not there.has("stairs") and not other.is_empty() and other.low != there.low:
 		_open_dug_room(other)
 	elif there.has("stairs") and (at.x < there.low.x or at.x > there.high.x or at.z < there.low.z or at.z > there.high.z):
 		# Beside stairs ordered already, which stay as they are: others are laid out there.
@@ -4081,6 +4112,10 @@ func _update_hover(screen_pos: Vector2) -> void:
 		_tell_aim(screen_pos, hover.block, 0, {})
 
 
+## Under the pointer in the planning view, the stairs from the surface there (TerrierSim.stairs_down_to): `{to, from}`.
+var _down_to := {}
+
+
 ## The planning view's hover: the cell of the storey a room would be drawn from, and what a click would open.
 func _aim_planned(screen_pos: Vector2) -> void:
 	highlight.visible = hover.hit
@@ -4096,6 +4131,12 @@ func _aim_planned(screen_pos: Vector2) -> void:
 		if level != sim.view_level():  # a click goes to its level: the floor of it pointed at
 			var on := _ground_at(screen_pos, level).floor().clamp(Vector2(room.low.x, room.low.z), Vector2(room.high.x, room.high.z))
 			highlight.position = Vector3(on.x + 0.5, level + 0.02, on.y + 0.5)
+		var under := Vector3i(hover.block.x, level, hover.block.z)
+		if room.is_empty() and _down_to.get("to") != under:
+			_down_to = {"to": under, "from": sim.stairs_down_to(under)}
+		if room.is_empty() and not _down_to.from.is_empty():
+			_tag_aim(screen_pos, "Click: stairs from the surface down to level %s" % sim.level_name(level))
+			return
 		_tag_aim(screen_pos, "Click: stairs from %slevel %s" % ["" if room.is_empty() else "this room, ", sim.level_name(level)])
 		return
 	_tag_aim(screen_pos, "Level %s · drag a room's floor" % sim.level_name(sim.view_level()) if room.is_empty()
@@ -4136,7 +4177,12 @@ func _tag_aim(screen_pos: Vector2, text: String) -> void:
 	(_aim_tag.get_child(0) as Label).text = text
 	_aim_tag.show()
 	_aim_tag.reset_size()
-	_aim_tag.position = (screen_pos + Vector2(20.0, 18.0)).clamp(Vector2.ZERO, get_viewport().get_visible_rect().size - _aim_tag.size).round()
+	var at := screen_pos + Vector2(20.0, 18.0)
+	for panel: Control in [side, section, minimap]:  # beside a panel on the right, it is left of the pointer
+		if panel.is_visible_in_tree() and panel.get_global_rect().intersects(Rect2(at, _aim_tag.size)):
+			at.x = screen_pos.x - 12.0 - _aim_tag.size.x
+			break
+	_aim_tag.position = at.clamp(Vector2.ZERO, get_viewport().get_visible_rect().size - _aim_tag.size).round()
 
 
 ## The point of the ground under a screen position, at the height of the hovered block's top as drawn:
@@ -4330,7 +4376,7 @@ func _hover_text() -> String:
 			# not "Dig: ladder" as if the tool would dig it.
 			text = "Can't %s: %s (%s, block %d, %s, %d)" % [tool.verb, refused, what, b.x, sim.level_name(b.y), b.z]
 		else:
-			text = "%s: %s (block %d, %s, %d)" % [tool.name, what, b.x, sim.level_name(b.y), b.z]
+			text = "%s: %s" % [tool.name, what]
 			if tool.id == "stairs" and not _room_shown():
 				var at := Vector3i(b.x, sim.view_level(), b.z)
 				var there: int = maxi(sim.ordered_room_at(at), sim.ordered_room_at(b))

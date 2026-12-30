@@ -47,6 +47,12 @@ func run() -> bool:
 		for part in [help] + help.find_children("*", "VisualInstance3D", true, false):
 			if part is VisualInstance3D and part.layers & DwarfEye.SEEN:
 				return kit.fail("dwarf eye shots: he sees %s, a help of the player's" % part.get_path())
+	# Of himself he sees his arms alone, and nobody else does.
+	var arms: Array[MeshInstance3D] = main.dwarves[who[0]]._arms
+	if arms.is_empty() or arms.any(func(arm: MeshInstance3D) -> bool: return not arm.visible or arm.layers != DwarfEye.SEEN):
+		return kit.fail("dwarf eye shots: he does not see his own arms")
+	if main.dwarves[who[0]]._meshes.any(func(part: MeshInstance3D) -> bool: return part != main.dwarves[who[0]]._pickaxe and part.layers & DwarfEye.SEEN):
+		return kit.fail("dwarf eye shots: his own head is before his eyes")
 	if main.camera.cull_mask & DwarfEye.SEEN:
 		return kit.fail("dwarf eye shots: the main view shows what is for him alone")
 	var level := int(floorf(main.dwarves[who[0]].real_y + 0.05))
@@ -61,6 +67,8 @@ func run() -> bool:
 			return kit.fail("dwarf eye shots: cut at level %d, %.0f %% of what he sees changed" % [to[0], 100.0 * off])
 	eye.close()
 	await kit.frames(3)
+	if arms.any(func(arm: MeshInstance3D) -> bool: return arm.visible):
+		return kit.fail("dwarf eye shots: closed, his arms are still drawn")
 	if eye.visible or main._eye_on:
 		return kit.fail("dwarf eye shots: its cross does not close it")
 	for prop: Node3D in main.get_node("Props").get_children():

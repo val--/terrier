@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use terrier_sim::level::Level;
 use terrier_sim::path::Reach;
 use terrier_sim::{
-    Access, Dir, OrderId, OrderKind, Pos, RoomAccess, RoomError, RoomPlan, RoomWish, Sim,
+    Access, Dir, OrderId, OrderKind, Place, Pos, RoomAccess, RoomError, RoomPlan, RoomWish, Sim,
     WELL_HEIGHTS,
 };
 
@@ -16,6 +16,9 @@ use crate::tool::{
 
 /// The most levels one order's stairs go.
 pub const MOST: i32 = WELL_HEIGHTS.1 - 1;
+
+/// How far from the cell asked for stairs to the surface may start, in cells each way.
+const NEAR: i32 = 12;
 
 const SPIRAL: RoomWish = RoomWish {
     access: Some(Access::Spiral),
@@ -41,6 +44,50 @@ pub struct Stairs {
     pub ramp: Option<(Pos, OrderKind)>,
     /// When it cannot be: why, how many levels it could go, and the lowest and highest blocks of what stops it.
     pub stop: Option<(String, i32, Pos, Pos)>,
+}
+
+/// Stairs up to the open air, from `cell` or the nearest cell of its level they can go up from and that dwarves get to: from the middle of a room
+/// there is no rock to carve them in. `ramps`: `ways` up from a cell.
+pub fn to_surface(
+    sim: &Sim,
+    cell: Pos,
+    mut ramps: impl FnMut(Pos) -> Vec<RampChoice>,
+    ordered: Option<(OrderId, Pos)>,
+    reaches: &[Reach],
+) -> Option<Stairs> {
+    let world = sim.world();
+    let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
+    let mut starts: Vec<Pos> = (-NEAR..=NEAR)
+        .flat_map(|z| (-NEAR..=NEAR).map(move |x| cell.offset(x, 0, z)))
+        .filter(|&p| {
+            let open = |q: Pos| world.in_bounds(q) && !world.is_full(q);
+            let beside = |f: &dyn Fn(Pos) -> bool| Dir::ALL.iter().any(|d| f(d.step(p, 0)));
+            // By a wall, or in one: elsewhere they have nothing to go up in.
+            world.in_bounds(p)
+                && if open(p) {
+                    walked(p) && beside(&|q| world.in_bounds(q) && world.is_full(q))
+                } else {
+                    p == cell && beside(&walked)
+                }
+        })
+        .collect();
+    starts.sort_by_key(|p| ((p.x - cell.x).abs() + (p.z - cell.z).abs(), p.z, p.x));
+    starts.into_iter().find_map(|from| {
+        let mut heights: Vec<i32> = (-2..=2)
+            .flat_map(|z| (-2..=2).map(move |x| (from.x + x, from.z + z)))
+            .filter_map(|(x, z)| Some(world.surface_level(x, z)? - from.y))
+            .filter(|n| (1..=MOST).contains(n))
+            .collect();
+        heights.sort_unstable();
+        heights.dedup();
+        let ramps = ramps(from);
+        heights.into_iter().find_map(|n| {
+            let stairs = Stairs::lay(sim, from, n, 0, &ramps, ordered, reaches);
+            let shut = stairs.plan.as_ref().is_none_or(|p| p.shut);
+            let out = matches!(sim.place(stairs.arrival()?), Place::Outside(_));
+            (out && !shut).then_some(stairs)
+        })
+    })
 }
 
 /// The ramps one level `ramp` from `cell` that the sim takes (`accepts`), the one proposed first (`default_rise`), the others after it in the order
@@ -174,6 +221,12 @@ impl Stairs {
         let (target, rise) = there.unwrap_or_else(|| flights(sim.world(), cell, ramp)[0]);
         let kind = flight_order(sim.world(), ramp, (target, rise));
         let stop = there.is_none().then(|| {
+            let world = sim.world();
+            let shut_in = |p: Pos| !world.in_bounds(p) || world.is_full(p);
+            if world.is_full(cell) && Dir::ALL.iter().all(|d| shut_in(d.step(cell, 0))) {
+                let why = "solid ground, start from a floor or a wall beside one";
+                return (why.into(), 0, target, target);
+            }
             let why = (sim.check_order(target, kind).err())
                 .map_or_else(|| "no rock to carve them in".into(), |e| e.to_string());
             (why, 0, target, target)
@@ -431,6 +484,54 @@ mod tests {
             assert_eq!(stairs.levels, levels.signum());
             assert!(stairs.stop.is_some());
         }
+    }
+
+    /// From anywhere in a room under ground: the middle of its floor, where nothing can go up, its walls and its corners.
+    #[test]
+    fn they_are_led_up_to_the_surface_from_anywhere() {
+        let mut w = colony().world().clone();
+        for (x, y, z) in
+            (3..13).flat_map(|x| (6..8).flat_map(move |y| (3..13).map(move |z| (x, y, z))))
+        {
+            w.set(Pos::new(x, y, z), BlockKind::Air);
+        }
+        let sim = Sim::with_world(3, w, &[Pos::new(8, 6, 8)]);
+        for cell in [(8, 8), (3, 3), (12, 7), (13, 7), (2, 5)] {
+            let cell = Pos::new(cell.0, 6, cell.1);
+            let reaches = sim.reaches();
+            let ramps = |p| {
+                let accepts = |p, k| !sim.check_order(p, k).is_err_and(|e| e.refuses());
+                ways(&sim, p, Ramp::Up, |p| sim.world().ramp(p), accepts)
+            };
+            let stairs = to_surface(&sim, cell, ramps, None, &reaches).expect("a way up");
+            assert_eq!(stairs.arrival().unwrap().y, TOP, "{cell:?}");
+            let mut sim = Sim::with_world(3, sim.world().clone(), &[Pos::new(8, 6, 8)]);
+            sim.set_needs(false);
+            let out = stairs.arrival().unwrap();
+            stairs.order(&mut sim, None).unwrap();
+            for _ in 0..20_000 {
+                if sim.tasks().is_empty() {
+                    break;
+                }
+                sim.tick();
+            }
+            assert!(
+                sim.reaches().iter().any(|r| r.contains(out)),
+                "{cell:?}: he gets out"
+            );
+        }
+        // In the rock, they say where to start.
+        let takes = lay(&sim, Pos::new(8, 2, 8), 1, 0).takes(&sim);
+        assert!(takes.contains("start from a floor"), "{takes}");
+        // Rock with nobody beside it, and a floor nobody is on.
+        let far = to_surface(
+            &sim,
+            Pos::new(8, 2, 8),
+            |_| Vec::new(),
+            None,
+            &sim.reaches(),
+        );
+        assert!(far.is_none());
     }
 
     /// Whatever is dug of them already, they can be taken again, and go further; all of them is dug then.

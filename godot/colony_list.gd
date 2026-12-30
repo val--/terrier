@@ -42,7 +42,7 @@ static func told(line: String) -> Array:
 	if parts.size() > 1 and not ["eating", "sleeping", "going to eat", "going to sleep"].has(parts[0]):  # seen to
 		var need := parts[-1].get_slice(",", 0)
 		return [need, BAD if need.begins_with("very") or need in ["starving", "exhausted"] else WAIT]
-	return [parts[0].replace("going to fetch", "fetching").replace(" for the stockpile", "").replace(" to the stockpile", "").get_slice(" (", 0).get_slice(": ", 0), HudStyle.MUTED]
+	return [parts[0].replace("idle, no task he can reach", "idle, nothing in reach").replace("going to fetch", "fetching").replace(" for the stockpile", "").replace(" to the stockpile", "").get_slice(" (", 0).get_slice(": ", 0), HudStyle.MUTED]
 
 
 ## Each frame: the rows that fit in `room` pixels, dwarf `followed` lit (-1: none).

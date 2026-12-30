@@ -2,7 +2,7 @@ extends "res://shots/planning.gd"
 ## Shots 123 (`--stairs-plan-only`, in no other run): the stairs tool in the planning view, by the fort of fort.gd: it opens with the tool on the
 ## level shown, a click in a room dug starts stairs on its floor whatever the level shown (123a), their end is pulled down and up (123b, 123c), all
 ## of them up (123d), turned by the pill, moved with the mouse; from the grass down into a room, it is told (123e); ordered (123f).
-## Their card drops them, orders them and cancels them, with the mouse (123g). The room tool and
+## Their card leads them up to the surface (123h), drops them, orders them and cancels them, with the mouse (123g). The room tool and
 ## the stairs tool keep the view from one to the other. Fails unless each does what it says.
 
 
@@ -31,6 +31,34 @@ func _comes_with_it() -> bool:
 	if not _shown("with the stairs tool") or main.sim.view_level() != level:
 		return kit.fail("stairs plan shots: opened on level %d for %d" % [main.sim.view_level(), level])
 	await kit.shot("123_opened")
+	return await _down_to_here()
+
+
+## In ground nothing is dug in, a click brings stairs down to the level shown from the surface over it.
+func _down_to_here() -> bool:
+	var level: int = main.sim.view_level()
+	main.sim.set_view_level(level - 2)
+	main._on_level_changed()
+	await _arrive()
+	var at := Vector2.INF
+	for i in 60:
+		var on := _screen() * Vector2(0.3 + 0.05 * (i % 10), 0.35 + 0.06 * (i / 10))
+		kit.hover(on)
+		await kit.frames(2)
+		if main._planned_room().is_empty() and main.hover.hit and not main.sim.stairs_down_to(Vector3i(main.hover.block.x, level - 2, main.hover.block.z)).is_empty():
+			at = on
+			break
+	if not at.is_finite():
+		return kit.fail("stairs plan shots: nowhere to come down from the surface")
+	await kit.shot("123i_down_to_here")
+	await _click(at)
+	var stairs: Dictionary = main._check_room()
+	if not stairs.has("stairs") or not stairs.ok or stairs.start.y + stairs.levels != level - 2 or not str(main.sim.check_stairs(stairs.start, -1, 0, -1).start.y) == str(main.sim.column_tops(stairs.start.x, stairs.start.z).x):
+		return kit.fail("stairs plan shots: a click in the ground at level %d: %s" % [level - 2, stairs.get("text")])
+	main.cancel_drag("")
+	main.sim.set_view_level(level)
+	main._on_level_changed()
+	await _arrive()
 	return true
 
 
@@ -109,8 +137,37 @@ func _from_a_room() -> bool:
 	stairs = main._check_room()
 	if stairs.is_empty() or stairs.start == cell or stairs.start.y != cell.y:
 		return kit.fail("stairs plan shots: dragged, they start at %s" % stairs.get("start"))
-	# A click on a cell near them moves them there: it ordered them, and the dwarves dug at once.
+	# From the middle of the room, where nothing can go up, their card leads them out in one click, and Home does too.
+	var were: Dictionary = main._room.duplicate()
 	var levels: int = stairs.levels
+	main._set_stairs(-1, -1)
+	await _arrive()
+	if not main.room_card._surface.is_visible_in_tree():
+		return kit.fail("stairs plan shots: under ground, no way up to the surface is offered")
+	await _click(main.room_card._surface.get_global_rect().get_center())
+	stairs = main._check_room()
+	await _arrive()
+	await kit.shot("123h_to_the_surface")
+	if stairs.is_empty() or not stairs.ok or stairs.levels < 1 or not str(stairs.outlets[0].place).begins_with("outside") or main.room_card._surface.visible:
+		return kit.fail("stairs plan shots: up to the surface: %s" % stairs.get("text"))
+	main._room.merge({"from": cell, "to": cell, "levels": -1, "first": -1}, true)
+	kit.key(KEY_HOME)
+	await kit.frames(3)
+	stairs = main._check_room()
+	if not stairs.ok or stairs.outlets.is_empty() or not str(stairs.outlets[0].place).begins_with("outside"):
+		return kit.fail("stairs plan shots: Home does not lead them up as their button does")
+	# Moved by a click, they still go there; told how far, they do not any more.
+	var moved := cell + Vector3i(1, 0, 1)
+	await _arrive()
+	await _click(main.camera.unproject_position(Vector3(moved) + Vector3(0.5, 0.0, 0.5)))
+	stairs = main._check_room()
+	if not stairs.ok or stairs.outlets.is_empty() or not str(stairs.outlets[0].place).begins_with("outside"):
+		return kit.fail("stairs plan shots: led up, then moved by a click: %s" % stairs.get("text"))
+	main._room = were
+	main._set_stairs(levels, levels)
+	await kit.frames(3)
+	stairs = main._check_room()
+	# A click on a cell near them moves them there: it ordered them, and the dwarves dug at once.
 	for to: Vector3i in [Vector3i(hall.low.x, hall.low.y, hall.high.z), Vector3i(hall.high.x - 1, hall.low.y, hall.low.z + 1)]:
 		await _arrive()
 		await _click(main.camera.unproject_position(Vector3(to) + Vector3(0.5, 0.0, 0.5)))

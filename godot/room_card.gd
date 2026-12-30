@@ -5,6 +5,8 @@ extends PanelContainer
 ## main.gd says where the room is each frame (follow), and acts on its signals. Under the pointer it takes the click; not while a grip is pulled over it.
 
 signal access_chosen(kind: String)
+## Stairs: up to the open air, from the nearest place they can go up from.
+signal surfaced
 signal ordered
 signal fitted
 signal dropped
@@ -25,6 +27,7 @@ var _title: Label
 var _verdict: Label
 var _kinds := {}
 var _access: Control
+var _surface: Button
 var _order: Button
 var _drop: Button
 var _cancel: Button
@@ -55,6 +58,9 @@ func _init(panel_color: Color) -> void:
 		_kinds[kind] = _button(kinds, func(): access_chosen.emit(kind))
 	_kinds["stairs"].text = "Stairs"
 	_kinds["spiral"].text = "Spiral"
+	_surface = _button(lines, func(): surfaced.emit())
+	_surface.text = "▲  Up to the surface   Home"
+	_paint(_surface, CHOSEN)
 	var does := _row(lines)
 	_order = _button(does, func(): (fitted if _fits else ordered).emit())
 	_drop = _button(does, func(): dropped.emit())
@@ -68,7 +74,7 @@ func _init(panel_color: Color) -> void:
 func follow(room: Dictionary, asked: String, frame: Rect2, inside: Rect2, taken: Array, better: Array, held: bool, view: Variant) -> void:
 	var shown: bool = not room.is_empty() and frame.has_area()
 	mouse_filter = MOUSE_FILTER_IGNORE if held else MOUSE_FILTER_STOP
-	for button: Button in _kinds.values() + [_order, _drop, _cancel]:
+	for button: Button in _kinds.values() + [_surface, _order, _drop, _cancel]:
 		button.mouse_filter = mouse_filter
 	if shown:
 		_tell(room, asked)
@@ -83,7 +89,7 @@ func follow(room: Dictionary, asked: String, frame: Rect2, inside: Rect2, taken:
 
 
 func _tell(room: Dictionary, asked: String) -> void:
-	var said := [room.low, room.high, room.over, room.ok, room.as_is, room.verdict, room.tone, room.ordered, room.tall, room.down, room.mends, room.entry.is_empty(), room.get("no_entry"), asked, room.get("label"), room.laid.is_empty()]
+	var said := [room.low, room.high, room.over, room.ok, room.as_is, room.verdict, room.tone, room.ordered, room.tall, room.down, room.mends, room.entry.is_empty(), room.get("no_entry"), asked, room.get("label"), room.laid.is_empty(), room.get("buried")]
 	if said == _said:
 		return
 	_said = said
@@ -95,6 +101,7 @@ func _tell(room: Dictionary, asked: String) -> void:
 	if stairs:
 		_title.text = room.label
 	_access.visible = not stairs
+	_surface.visible = room.get("buried", false)
 	var them := "them" if stairs else "it"
 	_cancel.text = "Cancel " + them
 	var tone: Color = TONES[room.tone]

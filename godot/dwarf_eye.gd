@@ -20,8 +20,11 @@ const JUMP := 2.5
 ## How fast his eyelids go, a second, and how dark it is behind them.
 const BLINK := 1.6
 const DARK := Color(0.015, 0.012, 0.02)
-## From the bone of his head up to his eyes.
+## From the bone of his head up to his eyes, and ahead to them: his shoulders, where his arms are cut (dwarf_arms.gd), stay behind.
 const EYES_UP := 0.1
+const EYES_AHEAD := 0.03
+## With something in his arms he looks this much lower, in radians: it is in his picture, and the way before him still is.
+const LOAD_LOOK := 0.3
 
 ## The dwarf, -1 for none.
 var index := -1
@@ -32,6 +35,7 @@ var _names: Callable
 var _title: Label
 var _view: SubViewport
 var _frame: SubViewportContainer
+## His eyes from his feet, eased: he walks on without leaving them behind.
 var _at := Vector3.INF
 var _way := Vector3.BACK
 ## His eyelids, 0 open to 1 shut: asleep he sees nothing. (Later, maybe, what he dreams of.)
@@ -111,8 +115,11 @@ func follow(dwarf: Node3D, real: float) -> void:
 	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if lids < 1.0 else SubViewport.UPDATE_DISABLED
 	var pose: Array = dwarf.eyes()
 	var feet := Vector3(dwarf.position.x, dwarf.real_y, dwarf.position.z)
-	var at := world.clear_eyes(pose[0] + Vector3.UP * EYES_UP, feet)
 	var way: Vector3 = pose[1]
+	var at := world.clear_eyes(pose[0] + Vector3.UP * EYES_UP + way * EYES_AHEAD, feet) - feet
+	var aside := way.cross(Vector3.UP)
+	if dwarf.loaded() and aside.length() > 0.2:
+		way = way.rotated(aside.normalized(), -LOAD_LOOK)
 	if _at == Vector3.INF or _at.distance_to(at) > JUMP:
 		_at = at
 		_way = way
@@ -121,9 +128,9 @@ func follow(dwarf: Node3D, real: float) -> void:
 	if eased.length() < 0.2:  # he turned right round
 		eased = _way.rotated(Vector3.UP, 0.3)
 	_way = eased.normalized()
-	_at = world.clear_eyes(_at, feet)  # it eased round a corner
-	camera.global_position = _at
-	camera.look_at(_at + _way, Vector3.UP if absf(_way.y) < 0.95 else dwarf.body.global_basis.z)
+	_at = world.clear_eyes(feet + _at, feet) - feet  # it eased round a corner
+	camera.global_position = feet + _at
+	camera.look_at(feet + _at + _way, Vector3.UP if absf(_way.y) < 0.95 else dwarf.body.global_basis.z)
 
 
 ## Two lids, bent as an eye's are, that meet a little under the middle; shut, a word so the dark is not taken for a fault.

@@ -67,11 +67,11 @@ func run() -> bool:
 		and await _case("level down", _level_down, "Drag cancelled") \
 		and await _case("another tool", _other_tool, "Drag cancelled") \
 		and await _case("release over the tool bar", _release_over.bind(main.tools),
-			"Drag dropped over the HUD", "64_drag_dropped_over_hud") \
+			"Nothing ordered: released over a panel", "64_drag_dropped_over_hud") \
 		and await _case("release over the help text", _release_over.bind(main.help),
-			"Drag dropped over the HUD") \
+			"Nothing ordered: released over a panel") \
 		and await _case("release over the mini-map", _release_over.bind(main.minimap),
-			"Drag dropped over the HUD") \
+			"Nothing ordered: released over a panel") \
 		and await _ladder_keeps()
 	OS.remove_logger(errors)
 	layout.close()

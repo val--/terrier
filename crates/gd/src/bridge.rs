@@ -35,7 +35,7 @@ use crate::save_file::{self, Header};
 use crate::side::{Depths, Facing};
 use crate::sites::{Shown, beside, sites};
 use crate::slice;
-use crate::stairs::{Stairs, ways};
+use crate::stairs::{Stairs, to_surface, ways};
 use crate::tiles::{Area, TileStamps};
 use crate::tool::{
     Ramp, RampChoice, RampFit, Tool, flight_order, flights, ladder_levels, links, ramp_fit,
@@ -1140,6 +1140,54 @@ impl TerrierSim {
         ])
     }
 
+    /// Stairs from `cell` or the nearest cell they can go up from, up to the open air (`to_surface`): `{cell, levels, turn}`, or empty when there are
+    /// none near.
+    #[func]
+    fn stairs_to_surface(&mut self, cell: Vector3i, ordered: i64) -> VarDictionary {
+        let reaches: Vec<_> = self.dig_check.reaches(&self.sim).to_vec();
+        let own = (self.sim.rooms_ordered(&reaches).into_iter())
+            .find(|w| w.id.0 as i64 == ordered)
+            .map(|w| (w.id, w.low));
+        let ramps = self.ramps_and_ordered();
+        let up = |p| {
+            let refused = |p, kind| self.sim.check_order(p, kind).is_err_and(|e| e.refuses());
+            let at = |p| ramps(p).map(|(d, _)| d);
+            ways(&self.sim, p, Ramp::Up, at, |p, kind| !refused(p, kind))
+        };
+        match to_surface(&self.sim, to_pos(cell), up, own, &reaches) {
+            None => VarDictionary::new(),
+            Some(stairs) => dict(&[
+                ("cell", to_v3i(stairs.cell).to_variant()),
+                ("levels", stairs.levels.to_variant()),
+                ("turn", (stairs.turn as i64).to_variant()),
+            ]),
+        }
+    }
+
+    /// Stairs from the open air down to `cell`, which lies in ground nothing is dug in: `{cell, levels, turn}`, or empty when something is dug beside it,
+    /// or over it, or they cannot be.
+    #[func]
+    fn stairs_down_to(&mut self, cell: Vector3i) -> VarDictionary {
+        let to = to_pos(cell);
+        let world = self.sim.world();
+        let full = |p: Pos| !world.in_bounds(p) || world.is_full(p);
+        let top = world.surface_level(to.x, to.z).unwrap_or(0);
+        let solid = (to.y..top).all(|y| full(Pos::new(to.x, y, to.z)));
+        if to.y >= top || !solid || !Dir::ALL.iter().all(|d| full(d.step(to, 0))) {
+            return VarDictionary::new();
+        }
+        let (from, levels) = (Pos::new(to.x, top, to.z), to.y - top);
+        let (stairs, _) = self.lay_stairs(to_v3i(from), levels, 0, -1);
+        if stairs.stop.is_some() {
+            return VarDictionary::new();
+        }
+        dict(&[
+            ("cell", to_v3i(from).to_variant()),
+            ("levels", stairs.levels.to_variant()),
+            ("turn", (stairs.turn as i64).to_variant()),
+        ])
+    }
+
     /// Stairs from `cell` (`stairs_from`), `levels` up, or down when under 0, in the place `turn` or the next that takes them, ordering nothing;
     /// `ordered`: the spiral ordered they take the place of, -1 for none (`Stairs`). What `check_room` answers, and `{stairs, start, levels, turn,
     /// label, takes, arrival}`: as they are laid out (within the world), "Down 8 levels: 12 → 4", "15 blocks to dig" or why not, and the cell
@@ -1210,6 +1258,14 @@ impl TerrierSim {
         answer.set("well", true);
         answer.set("stairs", true);
         answer.set("start", to_v3i(stairs.cell));
+        // Under ground, and they do not lead out yet: `stairs_to_surface` is worth asking.
+        let world = self.sim.world();
+        let under = |p: Pos| world.in_bounds(p) && !world.is_full(p) && world.is_roofed(p);
+        let out = (stairs.arrival())
+            .is_some_and(|at| matches!(self.sim.place(at), Place::Outside(_)) && stairs.levels > 0);
+        let buried = under(stairs.cell)
+            || world.is_full(stairs.cell) && Dir::ALL.iter().any(|d| under(d.step(stairs.cell, 0)));
+        answer.set("buried", buried && !out);
         answer.set("levels", stairs.levels);
         answer.set("turn", stairs.turn as i64);
         answer.set("text", format!("Stairs: {label}, {verdict}"));

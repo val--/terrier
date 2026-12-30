@@ -36,6 +36,7 @@ extends Node3D
 signal impact(hit: Dictionary)
 
 const DwarfEye := preload("res://dwarf_eye.gd")
+const DwarfArms := preload("res://dwarf_arms.gd")
 const Gestures := preload("res://gestures.gd")
 const DwarfRig := preload("res://creator/dwarf_rig.gd")
 const DwarfLooks := preload("res://dwarf_looks.gd")
@@ -284,6 +285,8 @@ var _nearer := Vector3.ZERO
 ## ladder (`_ladder` of LADDER_REACH), so the shaft's rim, the ladder and the cut's floor, which
 ## hide bits of him all the way, show him as a faint flat fill, not the hatching.
 var _meshes: Array[MeshInstance3D] = []
+## His arms alone (dwarf_arms.gd), for his own eyes; made when they first look out of him.
+var _arms: Array[MeshInstance3D] = []
 var _quiet := 0.0
 ## The height of his feet as last given to the see-through pass (`_give_feet`).
 var _feet_y := NAN
@@ -512,6 +515,9 @@ func doff(off: bool) -> void:
 ## His meshes, his hat's on the floor too, with what the game draws over them.
 func _gather_meshes() -> void:
 	_meshes.clear()
+	for arm in _arms:  # cut out again of what he now wears, when wanted
+		arm.free()
+	_arms.clear()
 	var all := body.find_children("*", "MeshInstance3D", true, false)
 	if _hat != null:
 		all.append_array(_hat.find_children("*", "MeshInstance3D", true, false))
@@ -673,6 +679,14 @@ func show_to(by_player: bool, by_dwarf: bool, himself: bool) -> void:
 	_layers = 1 if by_player else 0
 	_layers_held = _layers | (DwarfEye.SEEN if by_dwarf else 0)
 	var layers := _layers if himself else _layers_held
+	if himself and by_dwarf and _arms.is_empty() and _rig != null:
+		_arms = DwarfArms.of(_meshes)
+		for arm in _arms:
+			arm.layers = DwarfEye.SEEN
+			arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			arm.material_overlay = overlay
+	for arm in _arms:
+		arm.visible = himself and by_dwarf
 	if layers == _layers_body and _layers_held == _layers_were:
 		return
 	_layers_body = layers
@@ -688,6 +702,11 @@ func show_to(by_player: bool, by_dwarf: bool, himself: bool) -> void:
 ## Asleep, and lying down already.
 func eyes_shut() -> bool:
 	return _activity == "sleeping" and _down > 1.3
+
+
+## Something in his arms.
+func loaded() -> bool:
+	return carried.any(func(held: Node3D) -> bool: return held.is_visible_in_tree())
 
 
 ## Where his head is in the world, as it stands (not as drawn low), and the way he looks.
@@ -721,7 +740,7 @@ func _darken(delta: float) -> void:
 	_fade = fade
 	set_fade(_fade_material, fade)
 	overlay = null if fade == Color.WHITE else _fade_material
-	for mesh in _meshes:
+	for mesh in _meshes + _arms:
 		mesh.material_overlay = overlay
 
 

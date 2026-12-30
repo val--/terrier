@@ -649,7 +649,8 @@ follows the dwarf; changing it by hand turns follow off.
   (`MODEL_ONLY`, `sees_pit`; `pit.rs` is the same test in Rust), the far walls and the bottom are a mesh of their own. A room laid out is shaped there by its grips (`room_grips.gd`, pulled by `_pull_grip` in main.gd): its sides, its ceiling, its level, the top of each way out, and two pills dragged to a wall for one more. The cross on the way in it is given takes that off (`_drop_entry`): it is refused until a ladder or stairs added lead to it, or an access is chosen again. Where each way out comes out is marked and written beside it (`_arrivals`): green, with the outline of the room it joins; red when it stops in the ground. Beside it a card (`room_card.gd`) says its size, the ground left over it, whether it can be and what it takes, and has its access and the buttons that order it, make it fit, drop it or cancel it, as the section does, which stays; a pale dwarf stands in it for scale (`room_ghost.gd`). Stairs have the card too, without the access, in place of their tag. Shots: `--room-card-only` (`shots/room_card.gd`, `124*.png`), in no other run. Shots: `--room-grips-only` (`shots/room_grips.gd`, `120*.png`), in no other run. Shots: `--planning-only` (`shots/planning.gd`, `119*.png`), in no other
   run; the other shots and the benches use the room tool in the level cut (`plan_rooms`).
   Stairs are laid out there too: a click on a room dug starts them on its floor, whatever the level shown, elsewhere on the storey. Three grips: their end, pulled
-  up or down, all of them up or down, and Turn; dragged, they move. A room they lead to is outlined in green and told. The level stays on the ground with the stairs tool, which
+  up or down, all of them up or down, and Turn; dragged, they move. A click in ground nothing is dug in brings them down to the level shown from the surface over it
+  (`TerrierSim.stairs_down_to`). A room they lead to is outlined in green and told. The level stays on the ground with the stairs tool, which
   starts there, and goes under it with the room tool (`_sink_level`). Shots: `--stairs-plan-only` (`shots/stairs_plan.gd`, `123*.png`), in no other run.
 - The colony as a model (0 over the whole world; 0 again goes back outdoors, a tool to the level cut): all that is dug or known under the ground at
   once, its rooms, stairs and caverns, with who is in them, under the lie of the land as dark blue glass, which never veils them. No tree nor grass shows. A
@@ -901,6 +902,8 @@ The tools, in the tool bar's order (their keys: see "Tool bar";
   are laid on the cell pointed at, with a stone, and so are they at the head of a flight that comes up to that step (`tool::links`, `OrderKind::Build`; the tag says when there is none left), and R carves them in the step instead; from its top, they are
   carved in it, going down. Two levels or more, 39 at most, are a spiral of 2 by 2 cells, the stairwell of the room tool, dug and
   changed as one: its tag, or a click on it with this tool, opens it again.
+  Under ground, "Up to the surface" on their card, or Home, leads them out: from their cell, or the nearest of its level they can go up from (by a wall: over the middle of
+  a room there is only air), as many levels as it takes (`TerrierSim.stairs_to_surface`); moved by a click, they still go there.
   Rules: `crates/gd/src/stairs.rs` (`TerrierSim.check_stairs`, `order_stairs`), places: `tool::flights`, `tool::wells`. Shots: `--stairs-only` (`shots/stairs.gd`, `113*.png`, in no other run).
 - 5 Ladder: a click places a ladder on the cell (the HUD: "Ladder · level 7: PgDn / PgUp to set
   the depth"), PgDn / PgUp take it down or up to the shown level ("Ladder · level 7 → 3 · 4
@@ -1004,8 +1007,8 @@ could be, "Can't dig:" and the first block's reason. A release on the block pres
 the order there, as before. A drag over queued blocks skips them, as a click on one refuses it
 ("already ordered"); the cancel tool takes them off. A drag under way is dropped, with no order, when the view,
 the level, the level cut or the tool changes, or when it is
-released over the HUD, the mini-map too; the HUD says so ("Drag cancelled", "Drag dropped
-over the HUD"). The stairs take no drag: a click places them. Fell's drag takes the trees the map shows in the rectangle's columns at the shown
+released over the HUD, the mini-map too; the HUD says so ("Drag cancelled", "Nothing ordered:
+released over a panel"). The stairs take no drag: a click places them. Fell's drag takes the trees the map shows in the rectangle's columns at the shown
 level (on it or below it, as their `♣` or trunk `○` is drawn), whatever their height; one no dwarf can reach is
 ordered and waits, and the HUD counts trees: "Fell: 4 × 3, 5 trees to fell", "Fell: 2 × 2, nothing to fell
 here", "Fell ordered on 5 trees". Dwarves spread over such an area by the usual assignment, each on his own block
@@ -1571,6 +1574,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   whole, ceilings and all, on a layer of its own, dim under a roof but for a lantern where he stands (`EYE_SHADE`). It draws the layer `SEEN` only: a new thing of
   the world (a tree, an item, debris) must be put on it, or he does not see it; orders, signs, rings and silhouettes are not, and need nothing. Nor has his ground the tile lines.
   His head is over the ceiling of a passage one block high: `eyes.rs` keeps his eyes out of the rock, or the surface showed through it.
+  Of himself he sees his arms and what they hold (`dwarf_arms.gd`): cut out of his body and his sleeves by the bones that carry them, once for all
+  who wear the same, and closed at the shoulder. With a load he looks a little lower, to have it in his picture.
   Items lying above the level shown are left out of his view too (`_refresh_items`). Shots 122 (`--dwarf-eye-only`).
 - `godot/portrait.gd`: the dwarf in that portrait. `MOVES` lists what he does: a clip, a mood of `gestures.gd`,
   what he carries, the blocks he needs (`creator/stage.gd` `blocks`), where he is seen from. A new clip or

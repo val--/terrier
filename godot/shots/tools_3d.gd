@@ -696,6 +696,6 @@ func _whole_world() -> bool:
 	kit.click(middle)
 	await kit.frames(2)
 	print("tools_3d whole world: '%s'" % main.message.text)
-	if _orders().size() != before or main.hover.get("hit", false) or not "level cut" in main.message.text:
+	if _orders().size() != before or main.hover.get("hit", false) or not "Pick a tool" in main.message.text:
 		return kit.fail("3D tools: the whole world takes an order, or says nothing")
 	return await buttons.hud_shot("74i_whole_world_3d")

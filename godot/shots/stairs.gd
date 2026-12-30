@@ -176,11 +176,13 @@ func _order_it(at: Vector2, stairs: Dictionary, ordered: String, dug: String) ->
 	for room: Dictionary in main.sim.rooms_ordered().slice(0, 1):
 		main.open_ordered_room(room)
 		var orders: int = main.sim.designated_blocks().size()
+		var box := Rect2(room.low.x, room.low.z, room.high.x - room.low.x + 1, room.high.z - room.low.z + 1).grow(1.0)
 		var beside: Vector2 = at
 		for far in [Vector2(150, 0), Vector2(-150, 0), Vector2(0, 150), Vector2(-250, 60)]:
 			kit.hover(at + far)
 			await kit.frames(3)
-			if main.hover.get("hit", false) and main.get_viewport().gui_get_hovered_control() == null and main.sim.ordered_room_at(main.hover.block) < 0:
+			if main.hover.get("hit", false) and main.get_viewport().gui_get_hovered_control() == null and main.sim.ordered_room_at(main.hover.block) < 0 \
+					and not box.has_point(Vector2(main.hover.block.x + 0.5, main.hover.block.z + 0.5)):
 				beside = at + far
 				break
 		await _click_on(beside)
