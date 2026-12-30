@@ -9,7 +9,7 @@ use super::{
     BlockChange, DigError, DigJob, DigStage, Errand, ItemKind, Job, OrderId, Sim, Task, TickReport,
 };
 use crate::path::{Reach, move_between};
-use crate::world::{Dir, Pos};
+use crate::world::{Dir, Pos, Torch};
 
 impl Sim {
     /// How many stones lie in `cell`, loose or stacked.
@@ -180,6 +180,29 @@ impl Sim {
                 });
             }
         }
+    }
+
+    /// Lights the torch on `wall`, or puts it out if it burns: what changed, `None` with no torch the colony knows of there.
+    pub fn light_torch(&mut self, wall: Pos) -> Option<TickReport> {
+        if !self.known.contains(wall) {
+            return None;
+        }
+        let from = self.world.block(wall);
+        let torch = from.hung_torch()?;
+        let to = from.with_torch(Some(Torch {
+            lit: !torch.lit,
+            ..torch
+        }));
+        self.truth.set_block(wall, to);
+        self.world.set_block(wall, to);
+        let mut report = TickReport::default();
+        report.changed_blocks.push(BlockChange {
+            pos: wall,
+            from,
+            to,
+        });
+        report.changed_chunks = self.chunks_to_remesh(&report);
+        Some(report)
     }
 
     /// Whether a room's `task` is one of its stairs' that stands on, or is laid from, stones still to lay.

@@ -2,7 +2,7 @@ extends "res://shots/planning.gd"
 ## Shots 122 (`--dwarf-eye-only`, in no other run): what a dwarf sees (dwarf_eye.gd), in the fort of fort.gd as it is dug: a click on him opens
 ## it (122a), its picture is the same whatever level the main view is cut at (122b, 122c), without the orders' marks nor the ceilings cut away;
 ## the planning view and its ✕ close it, and all is shown to the player again. Whoever is clicked, the main view goes to him, at his level (122d), and
-## asleep he sees nothing (122e).
+## asleep he sees nothing (122e). Followed under ground, the view goes down with him.
 
 const DwarfEye := preload("res://dwarf_eye.gd")
 ## The share of the picture's pixels that may change with the main view: what the player's cut leaves out lies about there.
@@ -77,7 +77,7 @@ func run() -> bool:
 				return kit.fail("dwarf eye shots: closed, %s stays hidden from the player" % prop.name)
 	if not await kit.press_pause(false):
 		return false
-	return await _goes_to_each() and await _asleep()
+	return await _goes_to_each() and await _dives() and await _asleep()
 
 
 ## The view goes to the dwarf clicked, whichever he is and whatever the level shown: it went by the level of the first one, and under the ground.
@@ -99,6 +99,23 @@ func _goes_to_each() -> bool:
 			if at.distance_to(_screen() / 2.0) > 0.2 * _screen().y:
 				return kit.fail("dwarf eye shots: dwarf %d, clicked, is at %s of the screen" % [i, at])
 	await kit.shot("122d_goes_to_him")
+	return true
+
+
+## Followed in the whole world, he goes under ground and the view with him: it stayed over the meadow. Out again, the whole world is back.
+func _dives() -> bool:
+	main.set_level_cut(false)
+	main.rig.follow = main.dwarves[0]
+	var under := func() -> bool: return main.world.is_buried(main.dwarves[0].position + Vector3.UP * 0.5)
+	for i in 40:
+		kit.step(0.05)
+	if under.call():
+		return kit.fail("dwarf eye shots: he is under ground, the view over it")
+	var down: bool = main.world.level_mode()
+	main.rig.follow = null
+	kit.step(0.05)
+	if down and main._dived:
+		return kit.fail("dwarf eye shots: left, he still leads the view")
 	return true
 
 

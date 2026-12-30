@@ -701,7 +701,7 @@ func _cavern() -> bool:
 	await _frames(3)
 	var line: String = main._level_text()
 	print("ladder_hover_through_air '%s'" % line)
-	if not line.contains("dirt floor at level %s (" % _named(5)):
+	if not line.contains("dirt floor at level %s" % _named(5)):
 		return kit.fail("ladder shots: over the trench from level 6, the level line says '%s'" % line)
 	# The cavern known. On the other trench cell, the ladder cannot even be placed: no level down
 	# or up from there can be carved.

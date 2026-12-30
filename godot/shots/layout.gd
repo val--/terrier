@@ -70,7 +70,7 @@ func run() -> bool:
 	await kit.park_mouse()
 	if not await kit.pick_tool("dig_down"):
 		return false
-	var ok: bool = await _opens() and await _wheel_and_click() and await _follows() \
+	var ok: bool = await _opens() and await _wheel_and_click() and await _sized() and await _follows() \
 		and await _drag() and await _journal() and await _help_and_legend() and await _dwarves() and await _map() and await _whole_world()
 	close()
 	return ok
@@ -159,6 +159,54 @@ func _follows() -> bool:
 	await kit.seconds(0.5)
 	look_at(CENTRE)
 	return true
+
+
+## The mini-map and the side view are pulled by their edges, as wide as each other, and do nothing else meanwhile; a double click puts them back.
+func _sized() -> bool:
+	var map: Rect2 = main.minimap.get_global_rect()
+	var side: Rect2 = main.side.get_global_rect()
+	var at: Vector3 = main.rig.position
+	var level: int = main.sim.view_level()
+	await _pull(Vector2(map.position.x, map.end.y), Vector2(-70, -60))
+	var smaller: Rect2 = main.minimap.get_global_rect()
+	if absf(smaller.size.x - map.size.x - 70.0) > 2.0 or absf(smaller.size.y - map.size.y + 60.0) > 2.0 or main.side.size.x != smaller.size.x:
+		return kit.fail("layout shots: the mini-map's corner pulled: %s to %s, the side view %s" % [map, smaller, main.side.size])
+	if not await hud_shot("70l_layout_sized"):
+		return false
+	var under: Rect2 = main.side.get_global_rect()
+	await _pull(Vector2(under.get_center().x, under.end.y), Vector2(0, -50))
+	if absf(main.side.size.y - under.size.y + 50.0) > 2.0 or main.side.size.x != under.size.x:
+		return kit.fail("layout shots: the side view's bottom pulled: %s to %s" % [under.size, main.side.size])
+	await _pull(Vector2(under.position.x, under.position.y + 30.0), Vector2(40, 0))
+	if absf(main.side.size.x - under.size.x + 40.0) > 2.0 or main.minimap.size != Vector2(main.side.size.x, smaller.size.y):
+		return kit.fail("layout shots: the side view's edge pulled: %s, the mini-map %s" % [main.side.size, main.minimap.size])
+	for far: Vector2 in [Vector2(-3000, 3000), Vector2(3000, -3000)]:  # as far as they go
+		for panel: Control in [main.minimap, main.side]:
+			var rect: Rect2 = panel.get_global_rect()
+			await _pull(Vector2(rect.position.x, rect.end.y), far)
+			if not main.side.visible or not await hud_shot("70m_layout_sized_most" if far.x < 0.0 else "70n_layout_sized_least"):
+				return kit.fail("layout shots: pulled by %s, the side view's shown: %s" % [far, main.side.visible])
+	var corner := Vector2(main.minimap.position.x, main.minimap.get_rect().end.y)
+	for twice in [false, true]:
+		button(corner, MOUSE_BUTTON_LEFT, true, twice)
+		button(corner, MOUSE_BUTTON_LEFT, false)
+	await kit.frames(3)
+	await kit.park_mouse()
+	if main.minimap.get_global_rect() != map or main.side.get_global_rect() != side:
+		return kit.fail("layout shots: put back, the mini-map is %s, was %s; the side view %s, was %s" % [main.minimap.get_global_rect(), map, main.side.get_global_rect(), side])
+	return true if main.rig.position.is_equal_approx(at) and main.sim.view_level() == level else kit.fail("layout shots: sizing the panels moved the view")
+
+
+func _pull(from: Vector2, by: Vector2) -> void:
+	kit.hover(from)
+	await kit.frames(2)
+	button(from, MOUSE_BUTTON_LEFT, true)
+	kit.hover(from + by / 2.0)
+	await kit.frames(2)
+	kit.hover(from + by)
+	await kit.frames(2)
+	button(from + by, MOUSE_BUTTON_LEFT, false)
+	await kit.frames(3)
 
 
 func _drag() -> bool:
@@ -326,7 +374,7 @@ func hud_shot(name: String) -> bool:
 	await kit.frames(1)
 	var parts := {"help": main.help, "level": main.level_panel, "dwarves": main.colony, "legend": main.map_legend,
 		"tool bar": main.tools, "tool bar's line": main.tools.line, "tool tip": main.tools.tip,
-		"side view": main.side, "new game": main.new_game, "journal": main.journal, "message": main.message, "mini-map": main.minimap,
+		"side view": main.side, "new game": main.new_game, "hour": main.sky_clock, "journal": main.journal, "message": main.message, "mini-map": main.minimap,
 		"pause mark": main.pause_mark}
 	var rects := {}
 	for part in parts:
@@ -357,11 +405,12 @@ func look_at(at: Vector2) -> void:
 
 
 ## A mouse button pressed (`down`) or released at `pos`; a wheel notch is pressed and released.
-func button(pos: Vector2, which: MouseButton, down := true) -> void:
+func button(pos: Vector2, which: MouseButton, down := true, twice := false) -> void:
 	for pressed in ([true, false] if which != MOUSE_BUTTON_LEFT else [down]):
 		var ev := InputEventMouseButton.new()
 		ev.button_index = which
 		ev.pressed = pressed
+		ev.double_click = twice
 		ev.position = pos
 		ev.global_position = pos
 		Input.parse_input_event(ev)

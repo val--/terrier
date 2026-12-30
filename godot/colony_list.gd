@@ -1,21 +1,27 @@
 extends PanelContainer
-## Who is in the colony and how he is, left under the level: a row per dwarf, his colour (the maps'), his name, what he does, or what he
-## lacks when something is wrong. A click on a row goes to him (`picked`). As many rows as `room` pixels hold: when there are more dwarves,
+## Who is in the colony and how he is, left under the level: a row per dwarf, his face ringed in his colour (the maps'), his name, what he
+## does, or what he lacks when something is wrong. The rows are high while all of them fit, else a line each. A click on a row goes to him (`picked`). As many rows as `room` pixels hold: when there are more dwarves,
 ## the one followed and those who are worst come first, and the last line says how many more there are.
 
 signal picked(index: int)
 
 const HudStyle := preload("res://hud_style.gd")
+const Plate := preload("res://plate.gd")
 const WIDTH := 264.0
-const ROW := 24.0
+const ROW := 26.0
+const TALL := 48.0
 const NAME := 66.0
 const FONT_SIZE := 14
+const NAME_SIZE := 17
 ## Seconds between two looks at them.
 const EVERY := 0.25
 const WAIT := Color("ffc857")
 const BAD := Color("ff6b5e")
 
 var sim: TerrierSim
+## `faces.call(index) -> Texture2D`, null while it is not drawn (portraits.gd).
+var faces: Callable
+var _tall := false
 var _rows: Array[Button] = []
 var _box: VBoxContainer
 var _more: Label
@@ -24,8 +30,9 @@ var _wait := 0.0
 var _who := []
 
 
-func _init(of: TerrierSim) -> void:
+func _init(of: TerrierSim, faces_of: Callable) -> void:
 	sim = of
+	faces = faces_of
 	add_theme_stylebox_override("panel", HudStyle.panel(Vector2(4.0, 4.0)))
 	_box = VBoxContainer.new()
 	_box.add_theme_constant_override("separation", 0)
@@ -49,17 +56,18 @@ static func told(line: String) -> Array:
 func follow(real: float, room: float, followed: int) -> void:
 	_wait -= real
 	var all := sim.dwarf_count()
-	var fit := maxi(floori((room - 10.0) / ROW), 0)
+	_tall = all * TALL <= room - 12.0
+	var fit := all if _tall else maxi(floori((room - 12.0) / ROW), 0)
 	var count := all if all <= fit else maxi(fit - 1, 0)
 	visible = visible and count > 0
 	if not visible:
 		return
 	while _rows.size() < count:
 		_rows.append(_build_row(_rows.size()))
-	if _wait > 0.0 and _box.get_meta("shown", []) == [count, all, followed]:
+	if _wait > 0.0 and _box.get_meta("shown", []) == [count, all, followed, _tall]:
 		return
 	_wait = EVERY
-	_box.set_meta("shown", [count, all, followed])
+	_box.set_meta("shown", [count, all, followed, _tall])
 	var who := range(all)
 	if count < all and not get_global_rect().has_point(get_global_mouse_position()):  # a row does not leave the pointer
 		var worst := {}
@@ -86,30 +94,42 @@ func row(i: int) -> Button:
 func _build_row(i: int) -> Button:
 	var button := Button.new()
 	button.focus_mode = Control.FOCUS_NONE
-	button.custom_minimum_size = Vector2(WIDTH, ROW)
 	button.pressed.connect(func(): picked.emit(button.get_meta("who")))
 	for state in ["normal", "hover", "pressed", "hover_pressed"]:
 		var back := StyleBoxFlat.new()
-		back.bg_color = Color(HudStyle.PALE, 0.14 if state != "normal" else 0.0)
+		back.bg_color = Color(HudStyle.GOLD, 0.16 if state != "normal" else 0.0)
 		back.set_corner_radius_all(5)
 		button.add_theme_stylebox_override(state, back)
-	var dot := Panel.new()
-	var round := StyleBoxFlat.new()
-	button.set_meta("dot", round)
-	round.set_corner_radius_all(5)
-	dot.add_theme_stylebox_override("panel", round)
-	dot.position = Vector2(8.0, 7.0)
-	dot.size = Vector2(10.0, 10.0)
-	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	button.add_child(dot)
-	button.set_meta("name", _label(button, 26.0, NAME))
-	button.set_meta("state", _label(button, 26.0 + NAME + 6.0, WIDTH - NAME - 40.0))
+	button.draw.connect(_draw_face.bind(button))
+	button.set_meta("name", _label(button))
+	button.set_meta("state", _label(button))
+	HudStyle.title(button.get_meta("name"), NAME_SIZE)
 	_box.add_child(button)
 	_box.move_child(_more, -1)
 	return button
 
 
-func _label(button: Button, x: float, wide: float) -> Label:
+## His face in a brass ring, and round it his colour; his colour alone while it is not drawn.
+func _draw_face(button: Button) -> void:
+	var r := button.size.y / 2.0 - 2.0
+	var at := Vector2(r + 5.0, button.size.y / 2.0)
+	var who: int = button.get_meta("who", 0)
+	button.draw_circle(at, r, Plate.SHADE, true, -1.0, true)
+	button.draw_circle(at - Vector2.ONE * 0.5, r - 0.7, Plate.GOLD, true, -1.0, true)
+	button.draw_circle(at, r - 1.5, TerrierSlice.dwarf_color(who), true, -1.0, true)
+	var face: Texture2D = button.get_meta("face") if button.has_meta("face") else null
+	if face == null:
+		return
+	var rim := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	for i in 32:
+		var way := Vector2.from_angle(TAU * i / 32.0)
+		rim.append(at + way * (r - (4.0 if _tall else 3.0)))
+		uvs.append(Vector2(0.5, 0.5) + way * 0.5)
+	button.draw_polygon(rim, PackedColorArray([Color.WHITE]), uvs, face)
+
+
+func _label(button: Button) -> Label:
 	var label := Label.new()
 	label.add_theme_font_size_override("font_size", FONT_SIZE)
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -117,21 +137,30 @@ func _label(button: Button, x: float, wide: float) -> Label:
 	label.clip_text = true
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	button.add_child(label)
-	label.position = Vector2(x, 0.0)
-	label.size = Vector2(wide, ROW)
 	return label
 
 
 func _fill(button: Button, i: int, followed: bool) -> void:
 	var needs: Dictionary = sim.dwarf_needs(i)
 	var says := told(needs.text)
-	var shows := [i, needs.name, says, followed]
+	var face: Texture2D = faces.call(i)
+	var shows := [i, needs.name, says, followed, _tall, face]
 	if button.get_meta("shows", []) == shows:
 		return
 	button.set_meta("shows", shows)
 	button.set_meta("who", i)
-	button.get_meta("dot").bg_color = TerrierSlice.dwarf_color(i)
+	button.set_meta("face", face)
+	button.queue_redraw()
+	var high := TALL if _tall else ROW
+	button.custom_minimum_size = Vector2(WIDTH, high)
+	var x := high + 6.0
+	var named: Label = button.get_meta("name")
+	var state: Label = button.get_meta("state")
+	named.position = Vector2(x, 1.0 if _tall else 0.0)
+	named.size = Vector2(WIDTH - x if _tall else NAME, TALL * 0.55 if _tall else ROW)
+	state.position = Vector2(x, TALL * 0.48) if _tall else Vector2(x + NAME + 6.0, 0.0)
+	state.size = Vector2(WIDTH - state.position.x, TALL * 0.42 if _tall else ROW)
 	button.get_meta("name").text = needs.name
-	button.get_meta("name").add_theme_color_override("font_color", Color(1, 0.86, 0.3) if followed else HudStyle.PALE)
+	button.get_meta("name").add_theme_color_override("font_color", HudStyle.PALE if not followed else Color("ffb347"))
 	button.get_meta("state").text = says[0]
 	button.get_meta("state").add_theme_color_override("font_color", says[1])

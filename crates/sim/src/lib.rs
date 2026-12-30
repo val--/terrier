@@ -1,6 +1,7 @@
 //! Terrier simulation: an engine-free colony sim. No Godot types here; the view reads
 //! state and per-tick reports, and sends orders.
 
+pub mod day;
 pub mod known;
 pub mod level;
 pub mod lookout;
@@ -30,5 +31,5 @@ pub use sim::{
 };
 pub use world::{
     Block, BlockKind, CHUNK_SIZE, CROWN_LEVELS, ChunkPos, Dir, ObjectKind, Pos, RayHit, Shape,
-    TREE_HEIGHTS, TREE_LEVELS, Wind, World, WorldObject, tree_height, tree_variant,
+    TREE_HEIGHTS, TREE_LEVELS, Torch, Wind, World, WorldObject, tree_height, tree_variant,
 };

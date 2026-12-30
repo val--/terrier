@@ -77,6 +77,32 @@ uniform vec2 rise_reach = vec2(1.0);
 uniform vec3 lee = vec3(1.0);
 uniform vec3 to_sun = vec3(0.0, 1.0, 0.0);
 uniform float grid = 0.0;
+// The sky's light now, a share of noon's (`TerrierView::set_sky`).
+uniform vec3 sky_share = vec3(1.0);
+uniform vec3 outdoors = vec3(1.0);
+// The dwarves' lamps at night (`TerrierView::set_lamps`), as in the cut.
+uniform vec4 lamps[LAMPS];
+uniform vec2 beams[LAMPS];
+uniform int lamp_count = 0;
+uniform vec3 lamp_color = vec3(1.0);
+uniform float lamp_reach = 1.0;
+uniform float lamp_behind = 1.0;
+
+// Their light on open ground, where nothing much stands in its way.
+float lantern(vec3 at, vec3 normal) {
+	float sum = 0.0;
+	for (int i = 0; i < lamp_count; i++) {
+		vec3 to = lamps[i].xyz - at;
+		float far = length(to);
+		if (far < lamp_reach) {
+			float near = 1.0 - far * far / (lamp_reach * lamp_reach);
+			float ahead = dot(-to.xz, beams[i]) / max(length(to.xz), 0.6);
+			sum += lamps[i].w * near * near * (0.3 + 0.7 * max(dot(normal, to) / max(far, 1e-3), 0.0))
+					* mix(lamp_behind, 1.0, smoothstep(-0.1, 0.8, ahead));
+		}
+	}
+	return 1.0 - exp(-1.6 * sum);
+}
 
 varying vec3 face;
 varying vec3 world_pos;
@@ -124,13 +150,22 @@ void fragment() {
 	if (face.y > 0.9 && UV.y < 2.5) {
 		albedo *= 1.0 - grid * (1.0 - clamp(min(px.x, px.y) - 0.5, 0.0, 1.0));
 	}
+	vec3 by_lamps = vec3(0.0);
+	if (night > 0.0 && lamp_count > 0) {
+		by_lamps = albedo * lamp_color * lantern(world_pos, normalize(face)) * night;
+	}
+	albedo *= outdoors;
 	float gone = misty(world_pos, face, 5.0);
 	ALBEDO = albedo * (1.0 - gone);
-	EMISSION = mist * gone + (flame(UV.y) ? COLOR.rgb * FLAME_SHINE : vec3(0.0));
+	EMISSION = mist * gone + (flame(UV.y) ? COLOR.rgb * FLAME_SHINE : vec3(0.0)) + by_lamps;
+	if (turf) {
+		EMISSION += dewdrops(world_pos, width);
+	}
 	if (UV.y > 5.5) {  // a stone or a stump in a tree's shade was a dark hole in the grass
-		EMISSION += albedo * vec3(0.17, 0.15, 0.11);
+		EMISSION += albedo * vec3(0.17, 0.15, 0.11) * sky_share;
 	}
 	SPECULAR = 0.5 * (1.0 - gone);
+	SPECULAR *= outdoors.g;
 	ROUGHNESS = 0.95;
 }
 "#;
@@ -150,7 +185,8 @@ const EYE_SHADE: &str = r#"
 		vec3 to = CAMERA_POSITION_WORLD - world_pos;
 		float far = length(to);
 		float shine = (0.45 + 0.55 * max(dot(normalize(face), to / max(far, 0.01)), 0.0)) / (1.0 + far * far / 14.0);
-		EMISSION += ALBEDO * dark * (vec3(0.13, 0.14, 0.165) + vec3(0.60, 0.55, 0.47) * shine);
+		EMISSION -= by_lamps * dark;  // others', through the rock
+		EMISSION += ALBEDO / max(outdoors, vec3(1e-3)) * dark * (vec3(0.045, 0.05, 0.064) + vec3(0.60, 0.55, 0.47) * shine);
 		ALBEDO *= 1.0 - dark;
 		SPECULAR *= 1.0 - dark;
 	}
@@ -219,6 +255,8 @@ uniform vec3 lamp_color = vec3(1.0);
 uniform float lamp_reach = 1.0;
 uniform float lamp_behind = 1.0;
 uniform vec3 gloom = vec3(1.0);
+// The hour's light under the open sky, of the engine's, which stays that of noon (`TerrierView::set_sky`).
+uniform vec3 outdoors = vec3(1.0);
 uniform float gloom_lee = 1.0;
 uniform vec3 to_sun = vec3(0.0, 1.0, 0.0);
 uniform sampler2D solid : filter_nearest, hint_default_black;
@@ -547,8 +585,8 @@ void fragment() {
 	if (upper > 0.5 && UV.y < 1.5 && is_door(world_pos.xz - inward(looks))) {
 		albedo *= 0.35;  // the way out is dark
 	}
-	if (dim && lamp_count > 0) {
-		EMISSION = albedo * lamp_color * lamplight(world_pos, normalize(face), normal);
+	if ((dim || night > 0.0) && lamp_count > 0) {
+		EMISSION = albedo * lamp_color * lamplight(world_pos, normalize(face), normal) * (dim ? 1.0 : night);
 	}
 	if (depth > 0.0) {
 		vec3 kept = open ? open_steps : steps;
@@ -561,8 +599,15 @@ void fragment() {
 	if (dim) {
 		EMISSION *= keep;
 		vec3 dark = gloom * mix(1.0, gloom_lee, smoothstep(0.1, -0.25, dot(face, to_sun)));
-		albedo *= mix(dark, mix(day_cool, vec3(1.0), lit), lit);
-		keep *= mix(gloom.g, 1.0, lit);
+		albedo *= mix(dark, mix(day_cool, vec3(1.0), lit) * outdoors, lit);
+		keep *= mix(gloom.g, outdoors.g, lit);
+	} else {
+		EMISSION *= keep;
+		albedo *= outdoors;
+		keep *= outdoors.g;
+		if (turf) {
+			EMISSION += dewdrops(world_pos, width);
+		}
 	}
 	float gone = misty(world_pos, face, clamp(level, 1.0, 5.0));
 	ALBEDO = albedo * (1.0 - gone);
@@ -634,8 +679,8 @@ void fragment() {
 		vec3 before = world_pos + 0.5 * sideways(side_of(UV.y, face));
 		ivec2 column = ivec2(floor(before.xz));
 		bool on_map = all(greaterThanEqual(column, ivec2(0))) && all(lessThan(column, textureSize(roofs, 0)));
-		bool outdoors = !on_map || before.y >= texelFetch(roofs, column, 0).r * 255.0 - 1.01;
-		land = !IN_SHADOW_PASS && outdoors && !sees_pit(world_pos, CAMERA_POSITION_WORLD);
+		bool in_open = !on_map || before.y >= texelFetch(roofs, column, 0).r * 255.0 - 1.01;
+		land = !IN_SHADOW_PASS && in_open && !sees_pit(world_pos, CAMERA_POSITION_WORLD);
 		if (!land && before.y >= lid) {
 			discard;
 		}
@@ -724,6 +769,9 @@ uniform float pointer_grid = 0.0;
 uniform sampler2D rooms : filter_nearest, hint_default_black;
 uniform sampler2D sunk : filter_nearest, hint_default_black;
 uniform float tallest = 0.0;
+// How dark the sky is, 0 by day to 1 at night, and how much dew the grass has (`TerrierView::set_sky`).
+uniform float night = 0.0;
+uniform float dew = 0.0;
 
 vec4 room(vec2 at) {
 	ivec2 cell = ivec2(floor(at));
@@ -749,6 +797,24 @@ float speck(ivec2 p) {
 	h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
 	h = (h ^ (h >> 12u)) * 0x297a2d39u;
 	return float((h ^ (h >> 15u)) & 4095u) / 4095.0;
+}
+
+// The morning's dew: drops here and there in the grass that catch the sun one after the other, seen from near only.
+vec3 dewdrops(vec3 at, vec3 width) {
+	float pixel = max(width.x, width.z);
+	if (dew <= 0.0 || pixel > 0.03) {
+		return vec3(0.0);
+	}
+	vec2 p = at.xz * 9.0;
+	ivec2 cell = ivec2(floor(p));
+	float own = speck(cell);
+	if (own < 0.86) {
+		return vec3(0.0);
+	}
+	vec2 lies = 0.25 + 0.5 * vec2(speck(cell + ivec2(91, 7)), speck(cell + ivec2(13, 57)));
+	float drop = 1.0 - smoothstep(0.5, 1.0, length(fract(p) - lies) / max(0.13, 7.0 * pixel));
+	float shine = pow(0.5 + 0.5 * sin(wind.x * (0.7 + own) + own * 700.0), 6.0);
+	return vec3(1.0, 0.93, 0.82) * drop * shine * dew * smoothstep(0.03, 0.015, pixel);
 }
 
 vec3 toss(ivec3 p) {
@@ -1125,6 +1191,9 @@ uniform vec3 hollow = vec3(1.0);
 uniform vec2 hollow_reach = vec2(0.0, 1.0);
 uniform float level = 0.0;
 uniform float share = 1.0;
+// The sky's light on the hills' tops cut through; the rock's, which no light is on, keeps `mass_light` for the night to be told by.
+uniform vec3 outdoors = vec3(1.0);
+uniform vec3 mass_light = vec3(1.0);
 
 varying vec3 world_pos;
 varying float cap;
@@ -1176,7 +1245,7 @@ void fragment() {
 	} else if (cap > 0.0) {
 		albedo *= mix(vec3(1.0), mass(world_pos.xz, pixel, COLOR.b > COLOR.r), grain);
 	}
-	ALBEDO = albedo * (1.0 - line * (cap > 0.0 ? tile_lines(cap, world_pos.xz) : 0.0));
+	ALBEDO = albedo * (1.0 - line * (cap > 0.0 ? tile_lines(cap, world_pos.xz) : 0.0)) * (turf > 0.5 ? outdoors : mass_light);
 	ROUGHNESS = 0.95;
 }
 "#;
@@ -1233,8 +1302,9 @@ pub struct TerrierView {
     /// The same for `daylight`.
     day_of: Option<(u64, i32)>,
     day_waits: bool,
-    /// The torches of that level: their walls and the sides they hang on.
+    /// The torches that burn on that level: their walls and the sides they hang on; and all that hang there.
     torches: Vec<(Pos, Dir)>,
+    hung: Vec<(Pos, Dir)>,
     /// The lamps and torches that shine now, and the way each points (`set_lamps`), for `lamplight_at`.
     shining: Vec<(Vector4, Vector2)>,
     /// The lamps and the torches shine (`set_lamplight`).
@@ -1284,6 +1354,9 @@ pub struct TerrierView {
     /// and as a texture (`roofs`).
     roofs: Vec<u8>,
     roof_map: Option<Gd<ImageTexture>>,
+    /// `set_sky`: what the light of what is under the sky and under cover is made of, and how light the sky is.
+    outdoors: [f32; 3],
+    night: f32,
     /// The day's light under ground, and the shown level's as a texture (`day`), as of `day_of`.
     daylight: Daylight,
     day_map: Option<Gd<ImageTexture>>,
@@ -1414,8 +1487,13 @@ impl INode3D for TerrierView {
             ),
             ("lamp_reach", cut_style::LAMP_REACH.to_variant()),
             ("lamp_behind", cut_style::LAMP_BEHIND.to_variant()),
+            (
+                "to_sun",
+                Vector3::from_array(meadow_style::TO_SUN).to_variant(),
+            ),
         ] {
             cut_material.set_shader_parameter(name, &value);
+            whole_material.set_shader_parameter(name, &value);
         }
         cut_material.set_shader_parameter("grid", &cut_style::GRID.to_variant());
         cut_material.set_shader_parameter("meadow_grid", &cut_style::MEADOW_GRID.to_variant());
@@ -1450,6 +1528,7 @@ impl INode3D for TerrierView {
             day_of: None,
             day_waits: false,
             torches: Vec::new(),
+            hung: Vec::new(),
             shining: Vec::new(),
             lamplight: true,
             whole_material,
@@ -1477,6 +1556,8 @@ impl INode3D for TerrierView {
             preview_chunks: Vec::new(),
             roofs: Vec::new(),
             roof_map: None,
+            outdoors: [1.0; 3],
+            night: 0.0,
             daylight: Daylight::default(),
             day_map: None,
             tall: tall::Tall::default(),
@@ -1681,10 +1762,6 @@ impl TerrierView {
         let lee = if on { cut_style::GLOOM_LEE } else { 1.0 };
         self.cut_material
             .set_shader_parameter("gloom_lee", &lee.to_variant());
-        self.cut_material.set_shader_parameter(
-            "to_sun",
-            &Vector3::from_array(meadow_style::TO_SUN).to_variant(),
-        );
         if !on {
             self.set_lamps(
                 PackedVector4Array::new(),
@@ -1693,6 +1770,58 @@ impl TerrierView {
                 0.0,
             );
         }
+    }
+
+    /// The light of the hour (daylight.gd): `outdoors`, what to multiply the engine's light by for what lies under the sky (linear, per
+    /// channel); `share`, how much of noon's that is lit by already; `night`, how dark the sky is, 0 to 1; `mist`, what the world ends in; `to_sun`, the way to the sun
+    /// or the moon; `dew`, how much of it the grass has.
+    #[func]
+    fn set_sky(
+        &mut self,
+        outdoors: Vector3,
+        share: Vector3,
+        night: f32,
+        mist: Color,
+        to_sun: Vector3,
+        dew: f32,
+    ) {
+        self.outdoors = outdoors.to_array();
+        self.night = night;
+        let values = [
+            ("sky_share", share.to_variant()),
+            ("outdoors", outdoors.to_variant()),
+            ("to_sun", to_sun.to_variant()),
+            ("mist", mist.to_variant()),
+            ("night", self.night.to_variant()),
+            ("dew", dew.to_variant()),
+        ];
+        for (name, value) in values {
+            self.whole_material.set_shader_parameter(name, &value);
+            self.cut_material.set_shader_parameter(name, &value);
+        }
+        // Half way to the day's: what is shown there is laid out by hand.
+        let of = |power: f32| Vector3::from_array(outdoors.to_array().map(|c| c.powf(power)));
+        (self.cap_material).set_shader_parameter("outdoors", &outdoors.to_variant());
+        (self.cap_material).set_shader_parameter("mass_light", &of(0.3).to_variant());
+        (self.model_material).set_shader_parameter("outdoors", &of(0.3).to_variant());
+    }
+
+    /// How dark the sky is, 0 by day to 1 at night.
+    #[func]
+    fn night(&self) -> f32 {
+        self.night
+    }
+
+    /// Whether nothing is over what stands at `at`.
+    #[func]
+    fn is_outdoors(&self, at: Vector3) -> bool {
+        let width = self.roof_map.as_ref().map_or(0, |map| map.get_width());
+        let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
+        x >= 0
+            && z >= 0
+            && x < width
+            && (self.roofs.get(2 * (z * width + x) as usize))
+                .is_some_and(|&roof| at.y > f32::from(roof) - 0.3)
     }
 
     /// Whether a bush grows in `cell`, as drawn.
@@ -1756,8 +1885,8 @@ impl TerrierView {
         time: f64,
     ) {
         let mut torches = match self.lamplight {
-            true => self.torch_flames(),
-            false => Vec::new(),
+            true if self.level_mode => self.torch_flames(),
+            _ => Vec::new(),
         };
         let far = |t: &Vector3| (t.x - focus.x).powi(2) + (t.z - focus.z).powi(2);
         torches.sort_by(|a, b| far(a).total_cmp(&far(b)));
@@ -1776,10 +1905,14 @@ impl TerrierView {
                 .zip(pointing.as_slice().iter().copied()),
         );
         if count > 0 {
-            (self.cut_material).set_shader_parameter("lamps", &at.to_variant());
-            (self.cut_material).set_shader_parameter("beams", &pointing.to_variant());
+            for material in [&mut self.whole_material, &mut self.cut_material] {
+                material.set_shader_parameter("lamps", &at.to_variant());
+                material.set_shader_parameter("beams", &pointing.to_variant());
+            }
         }
-        (self.cut_material).set_shader_parameter("lamp_count", &(count as i32).to_variant());
+        for material in [&mut self.whole_material, &mut self.cut_material] {
+            material.set_shader_parameter("lamp_count", &(count as i32).to_variant());
+        }
     }
 
     /// The dwarves the torches cast the shadows of (`cut_style::FIGURE_POINTS` points each, in the world:
@@ -1801,7 +1934,7 @@ impl TerrierView {
             return false;
         };
         let reach = cut_style::TORCH_LIT[usize::from(already)];
-        if self.day_at(at) > cut_style::DAY_LIT[usize::from(already)] {
+        if self.day_at(at) * (1.0 - self.night) > cut_style::DAY_LIT[usize::from(already)] {
             return true;
         }
         let cell = |x: f32, z: f32| Pos::new(x.floor() as i32, level, z.floor() as i32);
@@ -1815,7 +1948,23 @@ impl TerrierView {
         })
     }
 
-    /// How many torches hang on the shown level, for the shots.
+    /// The torches that hang on the shown level, burning or not: `{wall, side, flame}`, the wall's block, the way out of it and where the
+    /// flame is drawn.
+    #[func]
+    fn hung_torches(&self) -> Array<VarDictionary> {
+        (self.hung.iter().zip(self.flames_of(&self.hung)))
+            .map(|(&(p, side), flame)| {
+                let (dx, dz) = side.delta();
+                dict(&[
+                    ("wall", Vector3i::new(p.x, p.y, p.z).to_variant()),
+                    ("side", Vector3::new(dx as f32, 0.0, dz as f32).to_variant()),
+                    ("flame", flame.to_variant()),
+                ])
+            })
+            .collect()
+    }
+
+    /// How many torches burn on the shown level, for the shots.
     #[func]
     fn torch_count(&self) -> i32 {
         self.torches.len() as i32
@@ -2030,10 +2179,22 @@ impl TerrierView {
             true => self.day_at(at),
             false => 1.0,
         };
-        let light = cut_style::figure_light(self.lamplight_at(at).unwrap_or(0.0))
-            .map(|lamps| lamps + (1.0 - lamps) * day);
-        let [r, g, b] =
-            [c.r * light[0], c.g * light[1], c.b * light[2]].map(|c| c.max(cut_style::FIGURE_MIN));
+        let near = self.lamplight_at(at).unwrap_or(0.0);
+        let lamps = cut_style::figure_light(near);
+        // In the open, the hour's light, or that of the lamps at night.
+        let open = self.outdoors.map(|sky| {
+            let sky = sky.max(cut_style::FIGURE_NIGHT.min(sky * 2.0));
+            sky + (1.0 - sky).max(0.0) * near * self.night
+        });
+        let own = [c.r, c.g, c.b];
+        let [r, g, b] = std::array::from_fn(|i| {
+            let covered = lamps[i] * (1.0 - day);
+            let whole = covered + day;
+            // Never as dark as the ground, but for the night.
+            let kept = (own[i] * whole).max(cut_style::FIGURE_MIN) / whole;
+            let light = kept * (covered + day * open[i]);
+            light.min(1.0)
+        });
         Color::from_rgb(r, g, b)
     }
 
@@ -2055,18 +2216,23 @@ impl TerrierView {
     }
 
     /// How lit by the lamps and torches what stands at `at` is, 0 to 1, as the cut shader's `lamplight` has
-    /// it for the ground; `None` where the day shines, or with the lamps off.
+    /// it for the ground; `None` in the open by day, or with the lamps off.
     fn lamplight_at(&self, at: Vector3) -> Option<f32> {
-        let (_, level) = self
-            .solid_of
-            .filter(|_| self.level_mode && self.lamplight)?;
+        if !self.lamplight || !self.level_mode && self.night == 0.0 {
+            return None;
+        }
+        // The whole world's lamps are those of the open country, where nothing much stands in their way.
+        let level = match self.level_mode {
+            true => Some(self.solid_of?.1),
+            false => None,
+        };
         let width = self.roof_map.as_ref()?.get_width();
         let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
         if x < 0 || z < 0 || x >= width {
             return None;
         }
         let roof = *self.roofs.get(2 * (z * width + x) as usize)?;
-        if at.y > f32::from(roof) - 0.3 {
+        if at.y > f32::from(roof) - 0.3 && self.night == 0.0 {
             return None;
         }
         let bridge = self.sim.bind();
@@ -2089,8 +2255,11 @@ impl TerrierView {
                     }
                 };
                 let shine = 0.8 * lamp.w * near * near * ahead;
-                let from = Pos::new(lamp.x.floor() as i32, level, lamp.z.floor() as i32);
-                match shine > 0.01 && in_sight(world, Pos::new(x, level, z), from) {
+                let seen = |level: i32| {
+                    let from = Pos::new(lamp.x.floor() as i32, level, lamp.z.floor() as i32);
+                    in_sight(world, Pos::new(x, level, z), from)
+                };
+                match shine > 0.01 && level.is_none_or(seen) {
                     true => shine,
                     false => 0.0,
                 }
@@ -2790,13 +2959,16 @@ impl TerrierView {
         self.solid_of = Some((version, level));
         // Those of the level, and of the rooms whose floor is lower, down to it (`tall::sunk`).
         let down = i32::from(self.tall.sunk.iter().copied().max().unwrap_or(0));
-        self.torches = (level - down..=level)
+        self.hung = (level - down..=level)
             .flat_map(|y| (0..size.z).map(move |z| (y, z)))
             .flat_map(|(y, z)| (0..size.x).map(move |x| Pos::new(x, y, z)))
             .filter_map(|p| Some((p, world.block(p).torch()?)))
             .filter(|&(p, side)| {
                 p.y == level || level - p.y <= self.tall.sunk_at(size, side.step(p, 0))
             })
+            .collect();
+        self.torches = (self.hung.iter().copied())
+            .filter(|&(p, _)| world.block(p).hung_torch().is_some_and(|t| t.lit))
             .collect();
         let bytes: Vec<u8> = (0..size.z)
             .flat_map(|z| (0..size.x).map(move |x| Pos::new(x, level, z)))
@@ -2821,11 +2993,16 @@ impl TerrierView {
 
     /// Where the flames of the shown level's torches are drawn, in level mode.
     fn torch_flames(&self) -> Vec<Vector3> {
+        self.flames_of(&self.torches)
+    }
+
+    /// The same of the torches `of`, burning or not.
+    fn flames_of(&self, of: &[(Pos, Dir)]) -> Vec<Vector3> {
         let Some(cut) = self.shown() else {
             return Vec::new();
         };
         let [out, up] = mesher::FLAME_AT;
-        (self.torches.iter())
+        (of.iter())
             .map(|&(p, side)| {
                 let (dx, dz) = side.delta();
                 let from = |c: i32, d: i32| c as f32 + 0.5 + d as f32 * (0.5 + out);

@@ -1,9 +1,9 @@
 extends PanelContainer
 ## The tool bar, bottom left of the map's part of the screen (main.gd `_layout_hud` places it):
 ## first the eye (key 0: no tool, to look only), then one cell per tool in the sim's order (TerrierSim.tool_info, from `Tool::ALL` in
-## crates/gd/src/tool.rs, the one table: with each tool's key), its icon
-## (ui/icons/<id>.svg) with the key digit clear of it, a separator between two groups, the selected
-## tool's name at the end. A hovered cell names its tool and how it is used in `tip`, above it.
+## crates/gd/src/tool.rs, the one table: with each tool's key), a plate
+## with its icon (ui/icons/<id>.svg) and its key under it, a gap between two groups, the selected
+## tool's name at the end, a cog at each. The one in use glows as iron out of the forge. A hovered cell names its tool and how it is used in `tip`, above it.
 ## Greyed (the 3D view of the whole world, where no level is shown to order on): the eye lit, the
 ## tools dim, and `line` above the bar says how to go back to them; over a cell, `line` names it
 ## instead (no tip covers it). A click on a tool's cell emits `picked`, greyed or not, one on the
@@ -13,21 +13,26 @@ signal picked(index: int)
 signal looked
 
 const HudStyle := preload("res://hud_style.gd")
-const PALE := Color("f4f1ea")
-const INK := Color("1d232c")
-const GOLD := Color(1, 0.86, 0.3)
-## A cell: the key digit in its left column (DIGIT_W), the icon (ICON px, as imported: the SVGs are
-## drawn at that size, so it is never scaled) right of it, 1 px from the cell's edge, so the digit
-## never touches the drawing.
-const CELL := Vector2(44, 36)
+const Plate := preload("res://plate.gd")
+const PALE := HudStyle.PALE
+const INK := HudStyle.INK
+const GOLD := HudStyle.GOLD
+## A cell: the icon (ICON px, as imported: the SVGs are drawn at that size, so it is never scaled), and
+## under it the key digit, clear of the drawing.
+const CELL := Vector2(46, 54)
 const ICON := 28
-const DIGIT_W := 14
-const DIGIT_SIZE := 16
+const ICON_TOP := 5
+const DIGIT_SIZE := 15
 const LABEL_SIZE := 13
+const NAME_SIZE := 18
 const LINE_SIZE := 14
-## Between two groups: a gap of SEP_GAP each side of a SEP_W px rule.
-const SEP_GAP := 6
-const SEP_W := 2
+const NARROW := 1500.0
+## Between two groups.
+const GROUP_GAP := 10
+## The one in use stands this much over the others.
+const LIFT := 5.0
+## The cogs at the bar's ends, half out of it: main.gd leaves them that room.
+const COG := 17.0
 ## The eye's index as a hovered cell, its name and what it does.
 const LOOK := -2
 const LOOK_NAME := "View"
@@ -47,8 +52,8 @@ var line: Label
 var eye: Panel
 var _cells: Array[Panel] = []
 var _name: Label
+var _name_box: Control
 var _tip_label: Label
-var _bold: FontVariation
 
 
 ## How a tool is used, from what its drag does (TerrierSim.tool_info `drag`): for its tip
@@ -75,49 +80,41 @@ static func key_range(all: Array) -> String:
 ## `tool_info`: TerrierSim.tool_info; `panel`: the HUD's panel colour (the bar's backing).
 func _init(tool_info: Array, panel: Color) -> void:
 	tools = tool_info
-	_bold = FontVariation.new()
-	_bold.base_font = ThemeDB.fallback_font
-	_bold.variation_embolden = 0.6
-	var back := HudStyle.panel(Vector2(4.0, 4.0))
+	var back := HudStyle.panel(Vector2(COG + 3.0, 5.0))
 	back.bg_color = panel
+	back.trim = true
+	back.cut = 12.0
 	add_theme_stylebox_override("panel", back)
 	mouse_exited.connect(_set_hovered.bind(-1))
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 2)
+	row.add_theme_constant_override("separation", 3)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(row)
 	eye = _build_cell(LOOK, "look", "0")
 	row.add_child(eye)
 	for i in tools.size():
 		if i == 0 or tools[i].group != tools[i - 1].group:
-			var sep := ColorRect.new()
-			sep.color = Color(PALE, 0.55)
-			sep.custom_minimum_size = Vector2(SEP_W, 30)
-			sep.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			var gap := MarginContainer.new()
-			gap.add_theme_constant_override("margin_left", SEP_GAP)
-			gap.add_theme_constant_override("margin_right", SEP_GAP)
+			var gap := Control.new()
+			gap.custom_minimum_size = Vector2(GROUP_GAP, 0)
 			gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			gap.add_child(sep)
 			row.add_child(gap)
 		_cells.append(_build_cell(i, tools[i].id, tools[i].key))
 		row.add_child(_cells[i])
 	_name = Label.new()
-	_name.add_theme_font_override("font", _bold)
-	_name.add_theme_font_size_override("font_size", LABEL_SIZE)
+	HudStyle.title(_name, NAME_SIZE)
 	_name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	# As wide as the longest name, so the bar keeps its width whichever tool is selected.
 	var widest := 0.0
 	for title in tools.map(func(t): return t.name) + [LOOK_NAME]:
-		widest = maxf(widest, _bold.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE).x)
-	_name.custom_minimum_size = Vector2(ceilf(widest) + 14.0, 0)
+		widest = maxf(widest, HudStyle.title_font().get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, NAME_SIZE).x)
+	_name.custom_minimum_size = Vector2(ceilf(widest) + 4.0, 0)
 	var name_box := MarginContainer.new()
 	name_box.add_theme_constant_override("margin_left", 8)
 	name_box.add_theme_constant_override("margin_right", 4)
 	name_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	name_box.add_child(_name)
 	row.add_child(name_box)
+	_name_box = name_box
 	tip = PanelContainer.new()
 	tip.top_level = true
 	tip.z_index = 1
@@ -142,8 +139,8 @@ func _init(tool_info: Array, panel: Color) -> void:
 	refresh()
 
 
-## The cell `i` (a tool's index, or LOOK): its `key` digit top left, its icon (ui/icons/<id>.svg)
-## right of it; hovered, it says so (`_set_hovered`); a left press picks it.
+## The cell `i` (a tool's index, or LOOK): its icon (ui/icons/<id>.svg), its `key` digit under
+## it; hovered, it says so (`_set_hovered`); a left press picks it.
 func _build_cell(i: int, id: String, key: String) -> Panel:
 	var cell := Panel.new()
 	cell.custom_minimum_size = CELL
@@ -152,11 +149,10 @@ func _build_cell(i: int, id: String, key: String) -> Panel:
 	cell.gui_input.connect(_on_cell_input.bind(i))
 	var digit := Label.new()
 	digit.text = key
-	digit.add_theme_font_override("font", _bold)
-	digit.add_theme_font_size_override("font_size", DIGIT_SIZE)
+	HudStyle.title(digit, DIGIT_SIZE, PALE)
 	digit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	digit.position = Vector2(0, -1)
-	digit.size = Vector2(DIGIT_W, 20)
+	digit.position = Vector2(0, ICON_TOP + ICON - 2)
+	digit.size = Vector2(CELL.x, 20)
 	digit.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cell.add_child(digit)
 	var icon := TextureRect.new()
@@ -165,7 +161,7 @@ func _build_cell(i: int, id: String, key: String) -> Panel:
 		push_error("tool bar: ui/icons/%s.svg is missing or not %d px" % [id, ICON])
 	icon.stretch_mode = TextureRect.STRETCH_KEEP
 	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST  # drawn 1:1, whole pixels
-	icon.position = Vector2(CELL.x - ICON - 1, (CELL.y - ICON) / 2.0)
+	icon.position = Vector2((CELL.x - ICON) / 2.0, ICON_TOP)
 	icon.size = Vector2(ICON, ICON)
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cell.add_child(icon)
@@ -197,24 +193,26 @@ func refresh() -> void:
 		var cell := eye if i < 0 else _cells[i]
 		var on := greyed if i < 0 else i == selected and not greyed
 		var over := hovered == (LOOK if i < 0 else i)
-		var style := StyleBoxFlat.new()
-		style.set_corner_radius_all(4)
-		style.bg_color = Color(0, 0, 0, 0)
-		var ink := PALE
+		var style := Plate.new()
+		style.bg_color = Color("191b20")
+		style.lit = on
+		style.dim = greyed and not over
+		var ink := GOLD
 		var digit := PALE
 		if on:
-			style.bg_color = Color(GOLD, 0.92)
+			style.expand_top = LIFT
 			ink = INK
 			digit = INK
 		elif over:
-			style.bg_color = Color(PALE, 0.16)
-			style.border_color = Color(PALE, 0.55)
-			style.set_border_width_all(1)
+			style.bg_color = HudStyle.BACK.lightened(0.18)
+			ink = PALE
 		elif greyed:
-			ink = Color(PALE, 0.5)
+			ink = Color(GOLD, 0.5)
 			digit = Color(PALE, 0.65)
 		cell.add_theme_stylebox_override("panel", style)
+		cell.z_index = int(on)  # its glow over both its neighbours
 		cell.get_meta("icon").modulate = ink
+		cell.get_meta("icon").position.y = ICON_TOP - (3 if on else 0)
 		cell.get_meta("digit").add_theme_color_override("font_color", digit)
 	_name.text = LOOK_NAME if greyed else tools[selected].name
 	_name.add_theme_color_override("font_color", GOLD)
@@ -229,6 +227,12 @@ func refresh() -> void:
 			if hovered >= 0 else "Pick a tool (%s) to give orders" % key_range(tools))
 		line.reset_size()
 	place_popups()
+
+
+## In a narrow window the name leaves its room to the view: the line under the level says it too.
+func fit(room: float) -> void:
+	_name_box.visible = room >= NARROW
+	reset_size()
 
 
 ## Puts the tip above the hovered cell (inside the bar's span, so it stays on the map's part) and
@@ -251,11 +255,15 @@ func reserved_rect() -> Rect2:
 	return Rect2(bar.position - Vector2(0.0, room), bar.size + Vector2(0.0, room))
 
 
-## The cell's look says it is the one in use (gold backing): a tool's, or the eye's (LOOK). For the
+## The cell's look says it is the one in use (glowing): a tool's, or the eye's (LOOK). For the
 ## shots, read from the style drawn.
 func is_lit(i: int) -> bool:
-	var c: Color = (eye if i == LOOK else _cells[i]).get_theme_stylebox("panel").bg_color
-	return c.r > 0.9 and c.g > 0.8 and c.b < 0.4 and c.a > 0.5
+	return (eye if i == LOOK else _cells[i]).get_theme_stylebox("panel").lit
+
+
+func _draw() -> void:
+	for x: float in [0.0, size.x]:
+		Plate.draw_cog(self, Vector2(x, size.y / 2.0), COG)
 
 
 ## The name shown at the bar's end: the selected tool's, or the eye's over the whole world.

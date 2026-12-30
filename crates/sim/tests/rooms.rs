@@ -613,7 +613,7 @@ fn a_save_of_the_format_before_is_read() {
     let mut s = colony(entered(FLOOR), 5);
     let (low, high) = corners((6, 6), 3);
     s.order_room(low, high, SPIRAL).unwrap();
-    let old = s.save_json().replacen("\"format\":17", "\"format\":14", 1);
+    let old = s.save_json().replacen("\"format\":18", "\"format\":14", 1);
     assert!(old.contains("\"format\":14"));
     let mut again = Sim::load_json(&old).unwrap();
     again.set_needs(false);

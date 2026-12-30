@@ -201,11 +201,11 @@ unknown's black and the lower ground's near-black alike. It has no legend row.
 One layout: the 3D view full screen, and over it, top right, the mini-map (`godot/minimap.gd`). The game opens on the first dwarf. The character map full screen has no key: only the
 shots put it there (`main.gd` `set_view_2d`), to read it and to give orders on it.
 
-- Every panel has one look (`godot/hud_style.gd`: dark, rounded, a thin pale edge) and each corner one matter: top left, where one
+- Every panel has one look (`godot/hud_style.gd`: a dwarves' forge, plates of hammered iron edged with gold, drawn by `godot/plate.gd`, titles in a serif face of the system's) and each corner one matter: top left, where one
   is and who is there; top right, the maps; bottom left, the tools; bottom right, the journal and what a dwarf sees.
-- The level shown is named top left (`level_panel`), with a button up and one down (PgUp / PgDn), and under it how deep it
+- The level shown is named top left (`level_panel`), with a button up and one down (PgUp / PgDn), beside a depth gauge (`godot/dial.gd`; left out in the planning view, under the legend and, in a low window, by a dwarf's looks), and under it how deep it
   is, what the pointer is over and the dwarf followed.
-- The dwarves' list under it (`godot/colony_list.gd`): each one's colour, name and what he does, or what he lacks, in amber, in red
+- The dwarves' list under it (`godot/colony_list.gd`): each one's face (`godot/portraits.gd`, drawn once) ringed in his colour, his name and what he does, or what he lacks, in amber, in red
   when it is bad. A click on a row goes to him, shows what he sees and stays on him; one more leaves him. When not all fit, the one followed and the worst off come first. It gives way to the
   planning view, the legend, the help and a dwarf's looks. What a dwarf sees and his looks give way to what is laid out.
 
@@ -220,6 +220,9 @@ shots put it there (`main.gd` `set_view_2d`), to read it and to give orders on i
 - There is one `TerrierSlice`: the mini-map draws it in a `SubViewport` of its own, the full-screen
   map in the window (`main.gd` `_apply_view` moves it). The full-screen map has its own zoom (0.6 to
   10, `map_camera.gd`), the 3D view its own (8 to 160 m tall, `camera_rig.gd`).
+- The mini-map and the side view are sized by their left and bottom edges and the corner between, marked in gold
+  (`godot/panel_sizer.gd`): as wide as each other (14 to 45 % of the window), each as high as pulled; a double click puts both back. Kept, as
+  shares of the window, in `user://view.cfg`.
 - Where the HUD goes (`main.gd` `_layout_hud`, every frame, so a window resize keeps it right): the
   help top left, wrapped clear of the mini-map, a key and what it does never broken across two lines
   (`_whole_groups`); the "New game" button beside it; the level line under it, then the F3 readout; the side view under the mini-map; while
@@ -276,7 +279,7 @@ Bottom left (`godot/tool_bar.gd`, placed by `main.gd`
 `_layout_hud`): first the eye (key 0, `main.gd` `look_only`: the tool put down, to look only through the levels, from the one shown;
 again, the whole world, where the game opens; again, the colony as a model), then one cell per tool, left to right in the order of `Tool::ALL` in
 `crates/gd/src/tool.rs`, the one table of tools (`TerrierSim.tool_info` gives each one's id,
-name, key, verb, group and drag), in groups split by a thin line: eye | Dig, Dig down, Room | Stairs, Ladder | Fell, Stockpile, Smooth | Cancel. A tool's key is in the table too (`Tool::key`): the
+name, key, verb, group and drag), in groups set apart: eye | Dig, Dig down, Room | Stairs, Ladder | Fell, Stockpile, Smooth | Cancel. A tool's key is in the table too (`Tool::key`): the
 digits, then letters, B for Room, so the digits stayed where they were (4, the ramp up's, is free since the stairs are one tool). The bar, the
 keys (`main.gd` `_unhandled_input`), the help's key lists (`_update_help`), the tips' "how"
 (`tool_bar.gd` `how`, from what the tool's drag does) and the shots (`main.gd` `tool_index`, by
@@ -285,18 +288,18 @@ fireman pole (next) goes after Ladder, on a letter; its icon
 (`godot/ui/icons/pole.svg`) is ready, unused.
 
 - A cell: the tool's icon (`godot/ui/icons/<id>.svg`, solid white shapes the bar tints, 28 px
-  for a 24-unit viewBox, imported at scale 1: drawn 1:1, never scaled), and its key digit in a
-  column of its own left of it, clear of the drawing. The selected tool's cell is gold, its name
-  at the bar's end (the bar keeps its width whichever is selected). A hovered cell is outlined
+  for a 24-unit viewBox, imported at scale 1: drawn 1:1, never scaled), and its key digit under
+  it, clear of the drawing. The selected tool's cell glows as iron out of the forge, its name
+  at the bar's end (the bar keeps its width whichever is selected; under 1500 px wide the name is left out). A hovered cell is lighter
   and a tip above it gives its key, name and use ("5  Ladder: click, PgDn / PgUp, click").
-  The backing is the HUD's opaque panel: the map's glyphs do not show through.
+  The backing is opaque: the map's glyphs do not show through.
 - In the 3D view cut at the level the bar works as on the map. Over the whole world
   the eye is lit and the tools are greyed, under the line "Pick a tool (1-9, B, U) to give orders"; over a cell that line names it instead, no
   tip covering it. A tool key or a click on a cell there cuts at the level, with that tool.
-- At 1280 x 720 the bar is about 680 by 44 px, from x 12, its bottom 64
+- At 1280 x 720 the bar is about 630 by 66 px, from x 29, its bottom 44
   px above the window's.
 - Shots: `--toolbar-only` (`shots/toolbar.gd`, `67*.png`, in no other run): on the full-screen map, Dig
-  (`67a`, failing unless the backing over the map is the panel's colour), Fell picked by its key
+  (`67a`, failing unless the backing is the same with the map and without), Fell picked by its key
   (`67b`), the tip over Stairs (`67c`); the 3D view, the bar active (`67e`),
   its tip over Stairs (`67f`) and Ladder's key (`67g`); a click on the eye, the whole world, the tools greyed with their line
   (`67h`), a click on Cancel's cell there, and 0 from the full-screen map; a sheet of the bar with each tool selected by its key (`67i_bar_each_tool_sheet.png`).
@@ -690,6 +693,21 @@ follows the dwarf; changing it by hand turns follow off.
   about half a block (`mesher.rs` `build_fringes`): square by square, its outline was a flight of steps.
   Earth runs over the edge of rock the same way, without blades.
 - The meadow and its slopes have the same tufts, fainter (`view3d.rs` `lawn`), in the whole world and in the cut.
+- Day and night (`daylight.gd`, main.gd `_light_hour`): a day is 9,000 ticks, 15 minutes at normal speed (`crates/sim/src/day.rs`: told from the game's
+  tick, so it is saved with it; no rule of the game depends on it yet), and a new game starts at 8. `HOURS` has the sun, the ambient light, the sky,
+  the mist, the dew and the fireflies hour by hour: a pink dawn with banks of mist on the meadow (`mist.gdshader`, four thin sheets) and dew that
+  glints from near, a clear day, a long golden evening, a blue night only just seen, with fireflies (`firefly.gdshader`). What moment it is stands
+  at the top left (`sky_clock.gd`), the hour in its tooltip. The sun turns with the hour in the whole world; in the cut and the planning view it stays that of
+  noon and what is out of doors is darkened instead (`TerrierView.set_sky`), as what is underground has no hour. At night the engine's light stays up
+  in the whole world too, and the ground, the trees and the dwarves are darkened (`outdoors`, `open_light`), so that a lamp's light shows on the
+  dwarves. Out of doors the dwarves light their lamps as it gets dark, one after the other (`DwarfView.dusk`), a hand to the hat when it is free
+  (`Gestures.light_up`), and see by them in their own view, which has the mist from inside.
+  `--hour=23` holds the hour; the shots and the benches are at noon. No cost to speak of: GPU time 1.1 to 1.4 ms at any hour over the whole world at
+  2560 x 1440 (RTX 4070). Shots: `--hours-only` (`shots/hours.gd`, `126*.png`, in no other run).
+- A click on a torch, in the level cut with no tool in hand (0), puts it out, one more lights it again (main.gd `torch_at`, `switch_torch`;
+  `Sim::light_torch`, saved with the wall's block). The line under the level says so when the pointer is on one.
+- A dwarf followed in the whole world who goes under ground takes the view with him, cut at his level, and back up when he comes out
+  (main.gd `_dive`); a cut the player chose himself stays.
 - Lamps on the hats (F9 or `--no-lamps`; a trial, on by default): in the level cut, what is dug with ground
   over it keeps only `cut_style::GLOOM` of the day's light (its walls turned away from the sun `GLOOM_LEE` more:
   they were black), and the hard hat's lamp of each dwarf awake
@@ -850,7 +868,7 @@ and a little cooler, so a hollow of the meadow shows, then hardly fades: 86 and 
 was as dark as the bottom of a shaft. A column is dug once its ground is lower than when the game
 began (`TerrierSim` `grounds`, the green of `TerrierView.roofs`); its hole, and what lies under any ground, keep the full steps.
 Boulders, dwarves, what they carry and items fade as the ground they are on (`TerrierView.fade_at`),
-dwarves and items never under 62 % (`figure_fade_at`; at the deepest step they were black shapes):
+dwarves and items never under 53 % (`figure_fade_at`; at the deepest step they were black shapes):
 an overlay material multiplying what is drawn (`main.gd` `_fade_overlay`, `dwarf_view.gd` `_darken`;
 `set_fade`: the Mobile renderer halves it, so it is given twice), the
 items by their instances' colours (`_refresh_items`). A dwarf's ring does not, so he is found at
@@ -1576,12 +1594,15 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   His head is over the ceiling of a passage one block high: `eyes.rs` keeps his eyes out of the rock, or the surface showed through it.
   Of himself he sees his arms and what they hold (`dwarf_arms.gd`): cut out of his body and his sleeves by the bones that carry them, once for all
   who wear the same, and closed at the shoulder. With a load he looks a little lower, to have it in his picture.
-  Items lying above the level shown are left out of his view too (`_refresh_items`). Shots 122 (`--dwarf-eye-only`).
+  Items the level cut hides from the player lie in his view all the same (`_eye_pebbles`, `_show_unseen`). Shots 122 (`--dwarf-eye-only`).
 - `godot/portrait.gd`: the dwarf in that portrait. `MOVES` lists what he does: a clip, a mood of `gestures.gd`,
   what he carries, the blocks he needs (`creator/stage.gd` `blocks`), where he is seen from. A new clip or
   gesture gets a line there; `shots/looks.gd` plays them all (82h). The portrait
   has its own softer light (`wardrobe.gd` `_picture`): the game's, that close, washed out fair skin and
   drew a hat's shadow like black hair on dark skin.
+- `godot/clearance.gd`: after his gestures and his feet, keeps his load and his hands out of the ground (`TerrierSim.way_out`). Up a stair a
+  stone goes on his shoulder, and his feet rest on the treads as drawn (`tread_height`). Checked by `shots/joints.gd` (head and hands in the
+  ground, `DEEP_SHARE`).
 - `godot/gestures.gd`: what he does with his arms, back and head over the playing clip, a
   `SkeletonModifier3D` before foot placement (two-bone reaches, no clips):
   the speaker of a chat moves his hands, the listener nods, they take turns; tired (energy under
@@ -1778,7 +1799,7 @@ Dwarves never stop on one cell (see "Rules in this version"), but they walk thro
 When two or more share a cell, pass through the same cell or swap two cells, they are drawn
 aside, each the opposite way of the other, across the way one goes past the other, so that they pass shoulder to shoulder
 (`TerrierSim.dwarf_offsets`, `side_offsets` in `crates/gd/src/bridge.rs`, `ABREAST`), whether they meet head on, cross, or one stands;
-weighted by how close they are, eased in and out (`SIDE_EASE`); ring and dig effects follow the
+weighted by how close they are, eased in and out (`SIDE_EASE`), and two that walk together each keep the side they are drawn on, round corners too. One who sleeps or eats stays where he is, and who passes him goes all the way round; ring and dig effects follow the
 model. The sim is unchanged by it. The hover line names every dwarf on the hovered cell
 (`TerrierSim.who_on`: one dwarf gives his "why" line, several give each one's activity, as
 `Halvar: digging · Dagna: walking`).
@@ -2852,7 +2873,10 @@ Not in the sim yet. The two parts have different owners:
   puts `START_FOOD_DAYS` days of rations (3 a dwarf a day, piles of 5) on the nearest cells
   around the start, in rows with aisles between them and none by a ramp (`in_aisle`: heaped, they had dwarves walk through crates and sit in them), a third item kind (`Ration`, `%` on the map, crates in 3D), hauled and
   stacked as stones are. Dwarves walk round the crates: a cell with food costs every walk through it six flat steps
-  more (`FOOD_PENALTY`), so they cross one only when the way round is longer or there is none; a hauler takes and
+  more (`FOOD_PENALTY`), so they cross one only when the way round is longer or there is none; and round one who sleeps, twelve
+  (`SLEEPER_PENALTY`), even if he lay down after they set out (`Sim::round_sleepers`). Who is tired lies down out of the others' way if he can
+  (`Sim::passage`). Passed close by, he rolls over and grumbles in his sleep, and who passes goes on tiptoe, his eyes on him
+  (`dwarf_view.gd` `_past_a_sleeper`); a hauler takes and
   puts down a ration from the cell beside, unless the pile and the stockpile cell are two steps apart or less.
   The journal tells a need gone urgent or empty, food running low (one
   day left) and food run out; the hover line adds `hungry`, `very tired`, `starving` and so on,
@@ -2861,7 +2885,7 @@ Not in the sim yet. The two parts have different owners:
   not saved) takes the food away and keeps the gauges full: the recorded games play as before
   needs (`tests/tasks.rs`).
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 17 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  format 18 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction, 5 to 8 a ladder block by its wall's
   direction (east, west, south, north), 9 a smooth wall, 10 to 13 one with a torch on that side, 14 a smooth floor, 15 to 19 both, 20 to 23 a flight of stairs' direction, 24 to 31 a quarter of a spiral (its direction, plus 4 the upper one of its level); what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has

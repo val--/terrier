@@ -882,7 +882,7 @@ pub fn ground(world: &World, known: &Known, level: i32, x: i32, z: i32) -> Optio
         ramp: world.ramp(b).is_some() || world.wind(b).is_some(),
         ladder: world.is_ladder(b).then(|| world.is_ladder(b.down())),
         smooth: if b.y == level {
-            (world.is_smooth(b)).then(|| world.block(b).torch().is_some())
+            (world.is_smooth(b)).then(|| world.block(b).hung_torch().is_some_and(|t| t.lit))
         } else {
             world.is_smooth_floor(b).then_some(false)
         },

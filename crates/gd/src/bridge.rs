@@ -1331,13 +1331,26 @@ impl TerrierSim {
             .collect()
     }
 
-    /// How the wall `block` is finished: "smooth" (`Shape::Smooth`), "torch" when one hangs on it too,
+    /// Lights the torch on the wall `block`, or puts it out if it burns: whether one hangs there.
+    #[func]
+    fn light_torch(&mut self, block: Vector3i) -> bool {
+        let Some(report) = self.sim.light_torch(to_pos(block)) else {
+            return false;
+        };
+        self.world_version += 1;
+        self.tiles.mark_report(&report, self.world_version);
+        self.changed_chunks.extend(report.changed_chunks);
+        true
+    }
+
+    /// How the wall `block` is finished: "smooth" (`Shape::Smooth`), "torch" when one burns on it too, "torch out" when it does not,
     /// else "".
     #[func]
     fn wall_finish(&self, block: Vector3i) -> GString {
         let block = self.sim.world().block(to_pos(block));
-        GString::from(match (block.is_smooth(), block.torch()) {
-            (true, Some(_)) => "torch",
+        GString::from(match (block.is_smooth(), block.hung_torch()) {
+            (true, Some(t)) if t.lit => "torch",
+            (true, Some(_)) => "torch out",
             (true, None) => "smooth",
             (false, _) => "",
         })
@@ -1497,6 +1510,122 @@ impl TerrierSim {
             }
         }
         near
+    }
+
+    /// The height of the tread at world `(x, z)`, of the flight or the winding stair `ground_height` finds there; NAN where it finds none.
+    #[func]
+    fn tread_height(&self, x: f32, z: f32, near: f32) -> f32 {
+        let world = self.sim.world();
+        let (cx, cz) = (x.floor() as i32, z.floor() as i32);
+        let base = near.floor() as i32;
+        for y in (base - 2..=base + 1).rev() {
+            let cell = Pos::new(cx, y, cz);
+            let (fx, fz) = (x - cx as f32, z - cz as f32);
+            let stands =
+                world.ramp(cell).is_some() || world.wind(cell).is_some() || world.is_floor(cell);
+            if !stands || world.feet_height(cell, fx, fz) > near + 0.6 {
+                continue;
+            }
+            let middle = |share: f32, n: i32| {
+                ((share * n as f32).floor().clamp(0.0, (n - 1) as f32) + 0.5) / n as f32
+            };
+            return if let Some(wind) = world.wind(cell) {
+                y as f32 + wind.rise(middle(wind.turn(fx, fz), crate::mesher::TREADS))
+            } else if world.is_step(cell) {
+                y as f32
+                    + middle(
+                        world.feet_height(cell, fx, fz) - y as f32,
+                        crate::mesher::STEPS,
+                    )
+            } else {
+                f32::NAN
+            };
+        }
+        f32::NAN
+    }
+
+    /// The shortest way out of the block the point `at` is in, to `room` past its side; zero out of any, and for one with no open side. In a flight of
+    /// stairs, up over its treads.
+    #[func]
+    fn way_out(&self, at: Vector3, room: f32) -> Vector3 {
+        let world = self.sim.world();
+        let cell = Pos::new(
+            at.x.floor() as i32,
+            at.y.floor() as i32,
+            at.z.floor() as i32,
+        );
+        let deep = self.depth_in(at);
+        if deep <= 0.0 {
+            return Vector3::ZERO;
+        }
+        if !world.is_full(cell) {
+            return Vector3::UP * (deep + room);
+        }
+        let local = [
+            at.x - cell.x as f32,
+            at.y - cell.y as f32,
+            at.z - cell.z as f32,
+        ];
+        let sides = (0..3).flat_map(|k| [(k, -1, local[k]), (k, 1, 1.0 - local[k])]);
+        sides
+            .filter(|&(k, way, _)| {
+                let next = [0, 1, 2].map(|i| if i == k { way } else { 0 });
+                let next = cell.offset(next[0], next[1], next[2]);
+                world.in_bounds(next) && !world.is_full(next)
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map_or(Vector3::ZERO, |(k, way, far)| {
+                let mut out = [0.0; 3];
+                out[k] = way as f32 * (far + room);
+                Vector3::from_array(out)
+            })
+    }
+
+    /// How deep in the ground as it is drawn the point `at` is: in a block, how far from its nearest open side (1 when it has none), in a flight
+    /// of stairs under its treads, else 0. For what must not go through it: a load, a hand.
+    #[func]
+    fn depth_in(&self, at: Vector3) -> f32 {
+        let world = self.sim.world();
+        let cell = Pos::new(
+            at.x.floor() as i32,
+            at.y.floor() as i32,
+            at.z.floor() as i32,
+        );
+        let (x, y, z) = (
+            at.x - cell.x as f32,
+            at.y - cell.y as f32,
+            at.z - cell.z as f32,
+        );
+        if !world.in_bounds(cell) {
+            return 0.0;
+        }
+        if world.is_full(cell) {
+            let sides = [
+                (cell.offset(-1, 0, 0), x),
+                (cell.offset(1, 0, 0), 1.0 - x),
+                (cell.offset(0, 0, -1), z),
+                (cell.offset(0, 0, 1), 1.0 - z),
+                (cell.offset(0, 1, 0), 1.0 - y),
+                (cell.offset(0, -1, 0), y),
+            ];
+            return (sides.into_iter())
+                .filter(|&(p, _)| world.in_bounds(p) && !world.is_full(p))
+                .map(|(_, far)| far)
+                .fold(1.0, f32::min);
+        }
+        if let Some(d) = world.ramp(cell).filter(|_| world.is_step(cell)) {
+            let (dx, dz) = d.delta();
+            let along = 0.5 + (x - 0.5) * dx as f32 + (z - 0.5) * dz as f32;
+            let n = crate::mesher::STEPS as f32;
+            let top = ((along * n).floor().clamp(0.0, n - 1.0) + 0.5) / n;
+            // Up out of it, or back past the riser of the first tread over `y`.
+            let riser = (y * n - 0.5).floor().max(-1.0) + 1.0;
+            return (top - y).min(along - riser / n).max(0.0);
+        }
+        if world.ramp(cell).is_some() || world.wind(cell).is_some() {
+            return (world.feet_height(cell, x, z) - at.y).max(0.0);
+        }
+        0.0
     }
 
     /// Trees and boulders: `{kind: "tree"|"boulder", position: Vector3, height, variant}`
@@ -1703,9 +1832,10 @@ impl TerrierSim {
     }
 
     /// How far each dwarf is drawn aside from his feet in the 3D view (`side_offsets`), by
-    /// index, at the same moment as `dwarf_position`: horizontal, in blocks.
+    /// index, at the same moment as `dwarf_position`: horizontal, in blocks. `drawn`: how far each is drawn aside now, so that two that go
+    /// together keep each his side; empty for nowhere yet.
     #[func]
-    pub fn dwarf_offsets(&self) -> PackedVector3Array {
+    pub fn dwarf_offsets(&self, drawn: PackedVector3Array) -> PackedVector3Array {
         let world = self.sim.world();
         let alpha = self.clock.alpha();
         let dwarves = self.sim.dwarves();
@@ -1719,9 +1849,31 @@ impl TerrierSim {
                 None => [0.0, 0.0],
             })
             .collect();
-        (side_offsets(&feet, &going).into_iter())
-            .map(|[x, z]| Vector3::new(x, 0.0, z))
-            .collect()
+        let full = |p: Pos| world.in_bounds(p) && world.is_full(p);
+        let drawn: Vec<[f32; 2]> = (0..dwarves.len())
+            .map(|i| drawn.get(i).map_or([0.0; 2], |v| [v.x, v.z]))
+            .collect();
+        let down: Vec<bool> = (dwarves.iter())
+            .map(|d| {
+                matches!(
+                    d.why(),
+                    Why::Eat { eating: true } | Why::Sleep { asleep: true }
+                )
+            })
+            .collect();
+        (side_offsets(&feet, &going, &drawn, &down)
+            .into_iter()
+            .zip(&feet))
+        .zip(&going)
+        .map(|((aside, &at), way)| {
+            // By the walls he comes to and those he leaves too, or he cut their corners.
+            let [x, z] = [0.0, 0.35, -0.35].into_iter().fold(aside, |aside, by| {
+                let at = [at[0] + by * way[0], at[1], at[2] + by * way[1]];
+                off_the_walls(full, at, aside)
+            });
+            Vector3::new(x, 0.0, z)
+        })
+        .collect()
     }
 
     /// The dwarf he chats with, -1 when he does not chat.
@@ -1966,6 +2118,18 @@ impl TerrierSim {
     #[func]
     fn world_size(&self) -> Vector3i {
         to_v3i(self.sim.world().size())
+    }
+
+    /// The hour of the day, 0 to 24 (`terrier_sim::day`).
+    #[func]
+    fn hour(&self) -> f64 {
+        terrier_sim::day::hour(self.sim.tick_count())
+    }
+
+    /// The day, from 1.
+    #[func]
+    fn day(&self) -> i64 {
+        terrier_sim::day::day(self.sim.tick_count()) as i64
     }
 
     #[func]
@@ -2775,18 +2939,28 @@ fn who_line(on: &[(&str, String, Activity)]) -> String {
 /// sim is unchanged). `feet`: each one's shown feet; `going`: the way he moves (x, z), zero when he stands.
 /// Each pair on one level closer than a cell is pushed apart, one the opposite way of the other, across the way one
 /// goes past the other, by what lacks for `ABREAST` between them as they pass: to the side each passes on, or, head on,
-/// the lower index to his right. (Each across his own way, a turning or a standing one was walked through.) The push eases
-/// in from a cell apart to full at `SIDE_FULL`, and out the same way; several add up to at most `SIDE_STEP`.
-fn side_offsets(feet: &[[f32; 3]], going: &[[f32; 2]]) -> Vec<[f32; 2]> {
+/// the lower index to his right; but those already `drawn` aside from each other stay so: at a corner two that walked together
+/// changed sides, through each other. (Each across his own way, a turning or a standing one was walked through.) The push eases
+/// in from a cell apart to full at `SIDE_FULL`, and out the same way; several add up to at most `SIDE_STEP`. One who is `down`, asleep or at
+/// his meal, stays where he is: who passes him goes all the way round, `PAST_DOWN` at most.
+fn side_offsets(
+    feet: &[[f32; 3]],
+    going: &[[f32; 2]],
+    drawn: &[[f32; 2]],
+    down: &[bool],
+) -> Vec<[f32; 2]> {
     /// Two dwarves side by side, their arms by them, in blocks.
     const ABREAST: f32 = 0.66;
     /// The most one is drawn aside: his shoulder is then at his cell's edge.
     const SIDE_STEP: f32 = ABREAST / 2.0;
+    const PAST_DOWN: f32 = 0.5;
     /// Distances (horizontal, in blocks): no push from a cell apart, full push from here in.
     const SIDE_FULL: f32 = 0.5;
     const SIDE_NONE: f32 = 1.0;
     /// They pass on the side they are on from this far off each other's way.
     const OFF: f32 = 0.15;
+    /// The same as they are drawn.
+    const DRAWN_OFF: f32 = 0.1;
     /// Feet further apart than this in height are on different levels.
     const SAME_LEVEL: f32 = 0.75;
     let smoothstep = |a: f32, b: f32, x: f32| {
@@ -2794,6 +2968,7 @@ fn side_offsets(feet: &[[f32; 3]], going: &[[f32; 2]]) -> Vec<[f32; 2]> {
         t * t * (3.0 - 2.0 * t)
     };
     let mut aside = vec![[0.0_f32; 2]; feet.len()];
+    let mut most = vec![SIDE_STEP; feet.len()];
     for i in 0..feet.len() {
         for j in i + 1..feet.len() {
             let away = [feet[i][0] - feet[j][0], feet[i][2] - feet[j][2]];
@@ -2813,22 +2988,74 @@ fn side_offsets(feet: &[[f32; 3]], going: &[[f32; 2]]) -> Vec<[f32; 2]> {
             let across = [-past[1] / long, past[0] / long];
             // How far apart they pass: the same all along two straight ways.
             let off = away[0] * across[0] + away[1] * across[1];
-            let side = if off < -OFF { -1.0 } else { 1.0 };
+            // Together the same way, on the side of the world they are on, not of their way: turning back or round a corner, they went
+            // through each other to change sides.
+            let together = going[i] == going[j] && going[i] != [0.0, 0.0];
+            let shown = off
+                + (drawn[i][0] - drawn[j][0]) * across[0]
+                + (drawn[i][1] - drawn[j][1]) * across[1];
+            let side = if shown.abs() > DRAWN_OFF {
+                shown.signum()
+            } else if off.abs() > OFF {
+                off.signum()
+            } else if together && across[0] + 0.5 * across[1] < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
             let weight = 1.0 - smoothstep(SIDE_FULL, SIDE_NONE, apart);
-            let push = side * weight * (ABREAST - side * off).clamp(0.0, ABREAST) / 2.0;
+            let push = side * weight * (ABREAST - side * off).clamp(0.0, 2.0 * SIDE_STEP) / 2.0;
+            let (mine, his) = match (down[i], down[j]) {
+                (true, false) => (0.0, 2.0),
+                (false, true) => (2.0, 0.0),
+                _ => (1.0, 1.0),
+            };
+            for (who, share) in [(i, mine), (j, his)] {
+                if share > 1.0 {
+                    most[who] = PAST_DOWN;
+                }
+            }
             for k in 0..2 {
-                aside[i][k] += across[k] * push;
-                aside[j][k] -= across[k] * push;
+                aside[i][k] += across[k] * push * mine;
+                aside[j][k] -= across[k] * push * his;
             }
         }
     }
-    for a in &mut aside {
+    for (a, most) in aside.iter_mut().zip(most) {
         let far = a[0].hypot(a[1]);
-        if far > SIDE_STEP {
-            *a = a.map(|v| v * SIDE_STEP / far);
+        if far > most {
+            *a = a.map(|v| v * most / far);
         }
     }
     aside
+}
+
+/// What is left of `aside` for a dwarf whose feet are at `feet`, for the middle of him to stay `WALL_ROOM` off the blocks beside him that are
+/// `full`: passing another in a winding stair or at a corner, he was pushed into the rock. Never more than `aside`, nor the other way.
+fn off_the_walls(full: impl Fn(Pos) -> bool, feet: [f32; 3], aside: [f32; 2]) -> [f32; 2] {
+    const WALL_ROOM: f32 = 0.22;
+    let cell = [feet[0], feet[1] + 0.5, feet[2]].map(|v| v.floor() as i32);
+    let ways = [aside[0], aside[1]].map(|v| if v < 0.0 { -1 } else { 1 });
+    let shut = |x: i32, z: i32| full(Pos::new(cell[0] + x, cell[1], cell[2] + z));
+    // How far he may go that way before the next cell's side.
+    let room = [(feet[0], cell[0]), (feet[2], cell[2])].map(|(at, low)| at - low as f32);
+    let most: [f32; 2] = std::array::from_fn(|k| {
+        let left = if ways[k] < 0 { room[k] } else { 1.0 - room[k] };
+        (left - WALL_ROOM).clamp(0.0, aside[k].abs())
+    });
+    let mut kept = aside.map(f32::abs);
+    if shut(ways[0], 0) {
+        kept[0] = most[0];
+    }
+    if shut(0, ways[1]) {
+        kept[1] = most[1];
+    }
+    if shut(ways[0], ways[1]) && kept[0] > most[0] && kept[1] > most[1] {
+        // Round its edge the way that takes the least off.
+        let k = usize::from(kept[1] - most[1] < kept[0] - most[0]);
+        kept[k] = most[k];
+    }
+    [kept[0] * ways[0] as f32, kept[1] * ways[1] as f32]
 }
 
 /// Which way a felled tree on `base`, `height` levels tall, falls (main.gd tips its prop over that
@@ -3740,6 +3967,40 @@ mod tests {
         );
     }
 
+    /// Pushed aside, he keeps off the rock beside him, never past where he was nor the other way.
+    #[test]
+    fn a_dwarf_pushed_aside_stays_out_of_the_walls() {
+        let near = |a: [f32; 2], b: [f32; 2]| {
+            assert!(
+                (0..2).all(|k| (a[k] - b[k]).abs() < 1e-4),
+                "{a:?}, not {b:?}"
+            )
+        };
+        let corridor = |p: Pos| p.z != 5;
+        near(
+            off_the_walls(corridor, [5.5, 3.0, 5.5], [0.0, 0.33]),
+            [0.0, 0.28],
+        );
+        near(
+            off_the_walls(corridor, [5.5, 3.0, 5.5], [0.33, 0.0]),
+            [0.33, 0.0],
+        );
+        // By the wall already, as round a winding stair: not towards it, but away from it.
+        near(
+            off_the_walls(corridor, [5.5, 3.0, 5.1], [0.0, -0.3]),
+            [0.0, 0.0],
+        );
+        near(
+            off_the_walls(corridor, [5.5, 3.0, 5.1], [0.0, 0.3]),
+            [0.0, 0.3],
+        );
+        let corner = |p: Pos| p.x > 5 && p.z > 5;
+        near(
+            off_the_walls(corner, [5.7, 3.0, 5.8], [0.2, 0.2]),
+            [0.08, 0.2],
+        );
+    }
+
     /// Two dwarves walking head on along x through one cell: aside along z, on opposite sides, shoulder to shoulder
     /// when their feet meet, easing in from a cell apart; none for a dwarf alone or two a cell apart (chatting, say).
     /// Three in one cell spread over both sides and the middle. Crossing at right angles, or one walking through
@@ -3748,8 +4009,18 @@ mod tests {
     fn dwarves_sharing_or_crossing_a_cell_are_drawn_apart() {
         let (east, west, south, still) = ([1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, 0.0]);
         let at = |x: f32, z: f32| [x, 3.0, z];
-        let side = |a: f32, b: f32| side_offsets(&[at(a, 0.5), at(b, 0.5)], &[east, west]);
-        assert_eq!(side_offsets(&[at(0.5, 0.5)], &[east]), vec![[0.0, 0.0]]);
+        let side = |a: f32, b: f32| {
+            side_offsets(
+                &[at(a, 0.5), at(b, 0.5)],
+                &[east, west],
+                &[[0.0; 2]; 2],
+                &[false; 2],
+            )
+        };
+        assert_eq!(
+            side_offsets(&[at(0.5, 0.5)], &[east], &[[0.0; 2]], &[false]),
+            vec![[0.0, 0.0]]
+        );
         assert_eq!(side(0.5, 1.5), vec![[0.0, 0.0], [0.0, 0.0]], "a cell apart");
         assert_eq!(
             side(1.0, 1.0),
@@ -3768,9 +4039,19 @@ mod tests {
             assert_eq!(o[1][1], -o[0][1]);
             last = o[0][1];
         }
-        let three = side_offsets(&[at(1.0, 1.0); 3], &[east, east, east]);
+        let three = side_offsets(
+            &[at(1.0, 1.0); 3],
+            &[east, east, east],
+            &[[0.0; 2]; 3],
+            &[false; 3],
+        );
         assert_eq!(three, vec![[0.0, 0.33], [0.0, 0.0], [0.0, -0.33]]);
-        let other_level = side_offsets(&[at(1.0, 1.0), [1.0, 4.0, 1.0]], &[east, east]);
+        let other_level = side_offsets(
+            &[at(1.0, 1.0), [1.0, 4.0, 1.0]],
+            &[east, east],
+            &[[0.0; 2]; 2],
+            &[false; 2],
+        );
         assert_eq!(other_level, vec![[0.0, 0.0], [0.0, 0.0]]);
         // All along the way past each other, at every offset between their ways.
         for ways in [[east, west], [east, south], [east, still], [still, south]] {
@@ -3781,10 +4062,57 @@ mod tests {
                         at(1.0 + ways[0][0] * t, 1.0 + ways[0][1] * t),
                         at(1.0 + ways[1][0] * (t + late), 1.0 + ways[1][1] * (t + late)),
                     ];
-                    let o = side_offsets(&feet, &ways);
+                    let o = side_offsets(&feet, &ways, &[[0.0; 2]; 2], &[false; 2]);
                     let apart = (feet[0][0] + o[0][0] - feet[1][0] - o[1][0])
                         .hypot(feet[0][2] + o[0][1] - feet[1][2] - o[1][1]);
                     assert!(apart > 0.5, "{ways:?} {late} at {t}: {apart} apart");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn who_lies_down_stays_there_and_is_passed_wider() {
+        let feet = [[0.5, 1.0, 0.5], [0.6, 1.0, 0.5]];
+        let ways = [[0.0, 0.0], [1.0, 0.0]];
+        let o = side_offsets(&feet, &ways, &[[0.0; 2]; 2], &[true, false]);
+        assert_eq!(o[0], [0.0, 0.0]);
+        assert!(o[1][1].abs() > 0.45, "{o:?}");
+    }
+
+    /// Two dwarves walk one behind the other round a corner, drawn aside a little later than told (dwarf_view.gd `SIDE_EASE`): whichever way
+    /// they turn, neither goes through the other.
+    #[test]
+    fn dwarves_together_keep_their_sides_round_a_corner() {
+        let (tick, ease) = (0.05_f32, 1.0 - (-10.0_f32 * 0.05).exp());
+        for (first, then) in [
+            ([1.0, 0.0], [0.0, 1.0]),
+            ([1.0, 0.0], [0.0, -1.0]),
+            ([-1.0, 0.0], [0.0, 1.0]),
+            ([0.0, 1.0], [-1.0, 0.0]),
+            ([0.0, -1.0], [-1.0, 0.0]),
+        ] {
+            for behind in [0.1, 0.2, 0.3] {
+                let mut drawn = [[0.0_f32; 2]; 2];
+                for k in 0..80 {
+                    let gone = [k as f32 * tick * 2.0, k as f32 * tick * 2.0 - behind];
+                    let way = gone.map(|g| if g < 3.0 { first } else { then });
+                    let feet = gone.map(|g| {
+                        let (a, b) = (g.min(3.0), (g - 3.0).max(0.0));
+                        [first[0] * a + then[0] * b, 3.0, first[1] * a + then[1] * b]
+                    });
+                    let to = side_offsets(&feet, &way, &drawn, &[false; 2]);
+                    for i in 0..2 {
+                        for c in 0..2 {
+                            drawn[i][c] += (to[i][c] - drawn[i][c]) * ease;
+                        }
+                    }
+                    let apart = (feet[0][0] + drawn[0][0] - feet[1][0] - drawn[1][0])
+                        .hypot(feet[0][2] + drawn[0][1] - feet[1][2] - drawn[1][1]);
+                    assert!(
+                        k < 10 || apart > 0.4,
+                        "{first:?} {then:?} {behind} at {k}: {apart} apart"
+                    );
                 }
             }
         }

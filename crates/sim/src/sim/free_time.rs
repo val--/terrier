@@ -271,6 +271,9 @@ impl Sim {
         errand: Errand,
     ) -> bool {
         let at = self.dwarves[i].pos;
+        if errand != Errand::Free {
+            *path = self.round_sleepers(i, std::mem::take(path).into()).into();
+        }
         let next = *path.front().expect("a walk left to do");
         let Some(kind) = move_between(&self.world, at, next) else {
             return false;

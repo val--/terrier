@@ -813,7 +813,7 @@ impl TerrierSlice {
             };
             rs.canvas_item_add_rect(item, cell_rect(c[0], c[1]), tint);
         }
-        let side = bridge.dwarf_offsets();
+        let side = bridge.dwarf_offsets(PackedVector3Array::new());
         let centre = |p: Pos| [(p.x as f32 + 0.5) * CELL, (p.z as f32 + 0.5) * CELL];
         let mut shown = Vec::new();
         for (i, d) in dwarves.iter().enumerate() {

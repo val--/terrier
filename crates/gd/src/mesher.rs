@@ -4,7 +4,9 @@
 //! Also the caps of the 3D view's level cutaway (`build_caps`).
 
 use terrier_sim::world::{HORIZONTAL, bank_height};
-use terrier_sim::{Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, Pos, Shape, World, is_floor};
+use terrier_sim::{
+    Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, Pos, Shape, Torch, World, is_floor,
+};
 
 use crate::cut_style::{
     CAP_EARTH, CAP_TURF, CHIPS, RIM, TURF_ALPHA, TURF_EDGE, cap_color, raw_rim,
@@ -306,8 +308,8 @@ pub fn build_chunk_over(
                     let landing = !world.is_full(over) && !world.is_full(over.down());
                     add_wind(&mut mesh, p, wind, last, landing);
                 }
-                if let Some(side) = block.torch() {
-                    add_torch(&mut mesh, p, side);
+                if let Some(torch) = block.hung_torch() {
+                    add_torch(&mut mesh, p, torch);
                 }
             }
         }
@@ -727,9 +729,9 @@ type Ring = ([f32; 4], [f32; 3]);
 
 /// The torch on the `side` of the smooth wall `p` (`Shape::Smooth`): an iron plate, pointed at both ends,
 /// with two rivets; an arm and a ring that hold a slanted handle, bound in iron; its head wrapped in
-/// cloth, in a basket of iron prongs; and its flame, a tall tongue and two small ones.
-fn add_torch(mesh: &mut MeshData, p: Pos, side: Dir) {
-    let (dx, dz) = side.delta();
+/// cloth, in a basket of iron prongs; and, when it burns, its flame, a tall tongue and two small ones.
+fn add_torch(mesh: &mut MeshData, p: Pos, torch: Torch) {
+    let (dx, dz) = torch.side.delta();
     let (dx, dz) = (dx as f32, dz as f32);
     let (cx, cz) = (p.x as f32 + 0.5 + dx * 0.5, p.z as f32 + 0.5 + dz * 0.5);
     // Flat facets from ring to ring, each of `sides` corners, `along` the wall from the torch's middle,
@@ -899,6 +901,9 @@ fn add_torch(mesh: &mut MeshData, p: Pos, side: Dir) {
             0.0,
             TORCH,
         );
+    }
+    if !torch.lit {
+        return;
     }
     // The flame.
     let [foot, middle, tip] = TORCH_FLAME;
@@ -1327,7 +1332,7 @@ fn add_steps(mesh: &mut MeshData, world: &World, p: Pos, kind: BlockKind, d: Dir
 
 /// A spiral's treads: how many a quarter of a turn, how far out of the post's middle they go, how thick they are at their
 /// edge, and how thick their rim is, which joins them in one ribbon.
-const TREADS: i32 = 4;
+pub const TREADS: i32 = 4;
 const TREAD_OUT: f32 = 0.97;
 const TREAD_THICK: f32 = 0.17;
 const TREAD_RIM: f32 = 0.3;

@@ -20,6 +20,10 @@ const BENT := 35.0
 const WRIST := 112.0
 ## His head may still be on its way back as such a hand comes up.
 const AWAY_SLACK := 12.0
+## How deep in the ground as it is drawn (metres) his head and his hands may be, and what share of the time more than that. Not digging: the
+## pickaxe and the hands on it go where it strikes.
+const DEEP := 0.06
+const DEEP_SHARE := 0.01
 ## What they must have been seen doing.
 const DONE := ["idle", "walking", "hurrying", "digging", "ramp_up", "ramp_down"]
 
@@ -27,6 +31,7 @@ var kit: ShotKit
 var main: Node3D
 var _wrong := {}  # what -> the first case
 var _seen := {}  # activity -> how many looks
+var _in_rock := {}  # part -> [times in the ground over DEEP, looks]
 
 
 func _init(shot_kit: ShotKit) -> void:
@@ -54,6 +59,7 @@ func run() -> bool:
 		# By hand too: with game time stopped, his feet would never come up a slope.
 		v._rig.skeleton.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
 		v._feet.modification_processed.connect(_look.bind(v))
+		v._clear.modification_processed.connect(_look_in_rock.bind(v))
 	for f in roundi(LASTS / STEP):
 		kit.step(STEP)
 		for v in main.dwarves:
@@ -62,14 +68,31 @@ func run() -> bool:
 	Engine.time_scale = 1.0
 	for v in main.dwarves:
 		v._feet.modification_processed.disconnect(_look)
+		v._clear.modification_processed.disconnect(_look_in_rock)
 		v._rig.skeleton.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_IDLE
 	print("joints: looks by activity %s" % _seen)
+	print("joints: in the ground %s" % _in_rock)
+	for part in _in_rock:
+		if _in_rock[part][0] > DEEP_SHARE * _in_rock[part][1]:
+			return kit.fail("joints: his %s in the ground %d times of %d" % [part, _in_rock[part][0], _in_rock[part][1]])
 	for what in _wrong:
 		return kit.fail("joints: %s" % _wrong[what])
 	for activity in DONE:
 		if _seen.get(activity, 0) < 20:
 			return kit.fail("joints: hardly any %s seen" % activity)
 	return true
+
+
+## After clearance.gd: is his head, or a hand, in a block or a stair?
+func _look_in_rock(v: Node3D) -> void:
+	if v._activity == "digging" or v._down > 0.0:
+		return
+	var skel: Skeleton3D = v._rig.skeleton
+	for bone in ["Head", "L_Hand", "R_Hand"]:
+		var at: Vector3 = skel.global_transform * skel.get_bone_global_pose(skel.find_bone(bone)).origin
+		var seen: Array = _in_rock.get_or_add(bone, [0, 0])
+		seen[0] += int(main.sim.depth_in(at + Vector3.UP * (v.real_y - v.position.y)) > DEEP)
+		seen[1] += 1
 
 
 func _look(v: Node3D) -> void:

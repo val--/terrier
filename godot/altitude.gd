@@ -11,6 +11,9 @@ const FULL_LEVEL := 13.0
 ## How fast it comes and goes, per second.
 const EASE := 4.0
 
+## The hour's light on it.
+var sky := Color.WHITE
+
 var _clock := 0.0
 var _strength := 0.0
 
@@ -51,3 +54,4 @@ func follow(delta: float, real: float, camera: Camera3D, at: Vector3, high: floa
 	shader.set_shader_parameter("to_right", right)
 	shader.set_shader_parameter("to_top", top)
 	shader.set_shader_parameter("clock", _clock)
+	shader.set_shader_parameter("sky", Vector3(sky.r, sky.g, sky.b))

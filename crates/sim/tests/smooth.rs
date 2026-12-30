@@ -383,3 +383,35 @@ fn a_room_is_smoothed_up_to_its_ceiling_from_its_floor() {
         );
     }
 }
+
+#[test]
+fn a_torch_is_put_out_and_lit_again_and_a_save_keeps_it() {
+    let mut sim = corridor(24);
+    for x in 2..26 {
+        sim.order(Pos::new(x, Y, 3), OrderKind::Smooth).unwrap();
+    }
+    run(&mut sim, 60_000);
+    let walls: Vec<Pos> = (2..26)
+        .map(|x| Pos::new(x, Y, 3))
+        .filter(|&p| sim.world().block(p).torch().is_some())
+        .collect();
+    let (wall, other) = (walls[0], walls[1]);
+    let burns = |sim: &Sim, p| sim.world().block(p).hung_torch().is_some_and(|t| t.lit);
+    let before = sim.world().block(wall);
+    let report = sim.light_torch(wall).unwrap();
+    assert!(!report.changed_chunks.is_empty());
+    assert!(!burns(&sim, wall) && burns(&sim, other));
+    assert_eq!(sim.world().block(wall).torch(), before.torch());
+    let mut sim = Sim::load_json(&sim.save_json()).unwrap();
+    assert!(!burns(&sim, wall) && burns(&sim, other));
+    // The floor over it worked smooth: it hangs there still, out.
+    let topped = sim.world().block(wall).with_smooth_floor();
+    assert_eq!(terrier_sim::Block::try_from(u8::from(topped)), Ok(topped));
+    assert!(topped.hung_torch().is_some_and(|t| !t.lit));
+    sim.light_torch(wall).unwrap();
+    assert_eq!(sim.world().block(wall), before);
+    let bare = (2..26)
+        .map(|x| Pos::new(x, Y, 3))
+        .find(|p| !walls.contains(p));
+    assert!(sim.light_torch(bare.unwrap()).is_none());
+}

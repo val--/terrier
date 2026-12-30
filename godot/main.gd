@@ -92,9 +92,14 @@ const CUT_SHADOW := 0.65
 ## The same over the whole world: whole, they were black under the trees and navy blue at a cave's mouth, and
 ## white flowers turned violet in them.
 const WHOLE_SHADOW := 0.8
+## No wall (torch_at); how tall a torch is under its flame's middle, in metres, and how near it a click is on it, in pixels.
+const NO_TORCH := Vector3i(-1, -1, -1)
+const TORCH_TALL := 0.4
+const TORCH_CLICK := 14.0
+const DIVE_AFTER := 0.3
+const RISE_AFTER := 1.0
 ## What is round the model (_show_model).
 const MODEL_NIGHT := Color(0.07, 0.09, 0.13)
-var _sky_color: Color
 ## The sun's energy there: at the whole world's (sun.tscn, over a deeper meadow) the cut's pale
 ## floors were washed out.
 const CUT_SUN := 1.12
@@ -197,6 +202,14 @@ const LADDER_STOP := GREY_BLUE
 ## The level shown, with its buttons, and under it `level_label`: where it is, what is pointed at, who is followed.
 var level_panel: PanelContainer
 var level_title: Label
+var dial: Dial
+var portraits: Portraits
+## What the player pulls the mini-map and the side view by, and the sizes he gave them, shares of the window's: `wide`, of both; `map` and
+## `side`, how high each is. 0: their own.
+var sizers: Array[PanelSizer] = []
+var _sizes := {"wide": 0.0, "map": 0.0, "side": 0.0}
+## Their sizes when an edge was pressed, in pixels: the width, the map's height, the side view's.
+var _pulled_from := Vector3.ZERO
 ## Who is in the colony and how he is.
 var colony: ColonyList
 @onready var message: Label = $HUD/Message
@@ -238,10 +251,15 @@ const DwarfLooks := preload("res://dwarf_looks.gd")
 const Wardrobe := preload("res://wardrobe.gd")
 const HudStyle := preload("res://hud_style.gd")
 const ColonyList := preload("res://colony_list.gd")
+const Dial := preload("res://dial.gd")
+const PanelSizer := preload("res://panel_sizer.gd")
+const Portraits := preload("res://portraits.gd")
 const DigFeel := preload("res://dig_feel.gd")
 const SideView := preload("res://side_view.gd")
 const DwarfEye := preload("res://dwarf_eye.gd")
 const Altitude := preload("res://altitude.gd")
+const Daylight := preload("res://daylight.gd")
+const SkyClock := preload("res://sky_clock.gd")
 const Journal := preload("res://journal.gd")
 ## How wide the dark under a stone, a crate and a pile of logs is (metres; _ground_items), and how dark.
 const STONE_DARK := 0.52
@@ -273,6 +291,13 @@ const ANYWHERE := Vector3i(0, -1, 0)
 const SaveGame := preload("res://save_game.gd")
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := HudStyle.BACK
+## What the tool bar, the journal and the eye leave under them: the message's line.
+const LOW_ROW := 44.0
+## A window lower than this gives the dial's room to the wardrobe.
+const LOW_WINDOW := 820.0
+## The panels on the right are between these shares of the window's width, and the mini-map at least so high, in pixels.
+const PANEL_WIDE := Vector2(0.14, 0.45)
+const MAP_LEAST := 110.0
 ## The map legend's samples (_build_map_legend): a light frame round each, so a dark one (the
 ## solid ground's fill, the unknown's black) reads on the dark panel.
 const LEGEND_FRAME := Color(0.56, 0.59, 0.64)
@@ -287,6 +312,8 @@ var eye: DwarfEye
 var _eye_on := false
 ## The haze and clouds of a view from high up.
 var altitude: Altitude
+var daylight: Daylight
+var sky_clock: SkyClock
 ## The map's legend (K; off at the start), where _layout_hud puts it (_build_map_legend).
 var map_legend: PanelContainer
 var legend_on := false
@@ -347,6 +374,8 @@ var _blocked_told: Array = []
 var _blocked_at := []
 ## The props' depth fade overlays, by factor (_fade_overlay).
 var _fades := {}
+## The hour's light in them.
+var _faded_by := Color.WHITE
 var _marker_mesh: BoxMesh
 ## Its material, by which of the blocks round it are ordered too (_join_marker).
 var _marker_looks := {}
@@ -429,6 +458,10 @@ var greetings: Greetings
 ## stockpile's tiles (TerrierSim.stockpile_tiles), and what they were last built for: [items
 ## version, level cut, level].
 var _pebbles: Array[MultiMeshInstance3D] = []
+## The stones, crates and logs the level cut or the planning view hides from the player, for the eyes of the dwarf looked from alone.
+var _eye_pebbles: Array[MultiMeshInstance3D] = []
+var _eye_rations: Array[MultiMeshInstance3D] = []
+var _eye_logs: Array[MultiMeshInstance3D] = []
 ## By cell, where the stones that lie loose on its floor are drawn (DwarfView.stones).
 var _loose_stones := {}
 ## By cell, how its crate is drawn (DwarfView.crates).
@@ -466,6 +499,10 @@ var _item_places := {}
 ## How fast a dwarf turns to where he goes, per second.
 const TURN_EASE := 16.0
 var _relight_in := 0.0
+## The level cut is there for the dwarf followed, who went under ground (_dive), and how long he has been under, or out again.
+var _dived := false
+var _dive_wait := 0.0
+var _lit_by_night := false
 var _dark: MultiMeshInstance3D  # under them (_ground_items)
 ## All the keys in the help (H, or a click on it), else only how to show them.
 var help_full := false
@@ -556,6 +593,16 @@ func _ready() -> void:
 	minimap_on = not (filming or benching)
 	ghost_terrain = "--ghost-terrain" in OS.get_cmdline_user_args()
 	set_lamplight(not "--no-lamps" in OS.get_cmdline_user_args())
+	# Its own: the wardrobe and the portraits keep the day's.
+	$WorldEnvironment.environment = $WorldEnvironment.environment.duplicate()
+	daylight = Daylight.new($Sun, $WorldEnvironment.environment, world)
+	add_child(daylight)
+	# --hour=: held at that hour; the shots and the benches are at noon, but where they say.
+	if filming or benching:
+		daylight.held = Daylight.NOON
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--hour="):
+			daylight.held = fposmod(arg.trim_prefix("--hour=").to_float(), 24.0)
 	set_wind(0.0 if "--no-wind" in OS.get_cmdline_user_args() else 1.0)
 	slice.tells = _tells
 	_ghost_material = ShaderMaterial.new()
@@ -750,6 +797,11 @@ func _ready() -> void:
 	_logs += _item_views(Props.LOGS, true, true)
 	_rails = _item_views(Props.LOGS, false)
 	_rations = _item_views(Props.CRATES)
+	_eye_pebbles = _item_views(Props.STONES)
+	_eye_rations = _item_views(Props.CRATES)
+	_eye_logs = _item_views(Props.LOGS)
+	for view in _eye_pebbles + _eye_rations + _eye_logs:
+		view.layers = DwarfEye.SEEN
 	var crust := Props.rock_material()
 	XRay.apply(crust, XRay.stone_pass)
 	_loaf = Props.item_shapes(Props.LOAF, crust)[0]
@@ -874,9 +926,13 @@ func _ready() -> void:
 	side.picked.connect(go_to_level)
 	side.stepped.connect(step_level)
 	$HUD.add_child(side)
+	_build_sizers()
 	eye = DwarfEye.new(func(i: int) -> String: return sim.dwarf_needs(i).name, world)
 	eye.closed.connect(_show_eye)
 	$HUD.add_child(eye)
+	eye.camera.environment = daylight.eyes
+	sky_clock = SkyClock.new()
+	$HUD.add_child(sky_clock)
 	camera.cull_mask &= ~DwarfEye.SEEN
 	$Sun.shadow_caster_mask &= ~DwarfEye.SEEN
 	$Sun.layers = DwarfEye.BOTH
@@ -928,6 +984,7 @@ func _process(delta: float) -> void:
 	_hold_time()
 	var events := sim.advance(delta)
 	birch.follow(sim)
+	_dive(delta)
 	if rig.follow != null:
 		var cell := sim.dwarf_cell(rig.follow.index)
 		if _level_cut() and cell.y != sim.view_level() and not world.is_in_tall_room(Vector3(cell) + Vector3(0.5, 0.0, 0.5)):
@@ -1021,7 +1078,7 @@ func _process(delta: float) -> void:
 	_show_eye()
 	if not view_2d:
 		# Dwarves sharing or crossing a cell are drawn aside, so they brush past (3D only).
-		var offsets := sim.dwarf_offsets()
+		var offsets := sim.dwarf_offsets(PackedVector3Array(dwarves.map(func(d): return d.aside())))
 		for view in dwarves:
 			view.stones = _loose_stones
 			view.crates = _crates
@@ -1029,7 +1086,7 @@ func _process(delta: float) -> void:
 			view.piles = _piles
 			view.crowd = dwarves
 			var f := sim.dwarf_facing(view.index)
-			view.rotation.y = lerp_angle(view.rotation.y, atan2(f.x, f.z), minf(1.0, TURN_EASE * delta))
+			view.turn_to(atan2(f.x, f.z), TURN_EASE, delta)
 			view.follow_sim(offsets[view.index], delta)
 			# Above the cut (on a higher level, or climbing onto one), a dwarf is cut away too.
 			var shown: bool = planning.shows_dwarf(Vector3(view.position.x, view.real_y, view.position.z)) if planning.on \
@@ -1049,6 +1106,7 @@ func _process(delta: float) -> void:
 		if _eye_on:
 			eye.follow(dwarves[eye.index], real)
 		greetings.advance(dwarves, delta)
+		_light_hour()
 		_shine(delta)
 		start = Time.get_ticks_usec()
 		_thin_crowns()
@@ -1062,7 +1120,7 @@ func _process(delta: float) -> void:
 	room_tags.visible = view_2d or (_level_cut() and not looking) or planning.on
 	_room_outlines.visible = room_tags.visible
 	if room_tags.visible:
-		var panels := [tools, minimap, section, room_card, journal, level_panel, colony, side, help, message, new_game, leave_room].filter(func(c): return c.visible)
+		var panels := [tools, minimap, section, room_card, journal, level_panel, colony, side, help, message, new_game, sky_clock, leave_room].filter(func(c): return c.visible)
 		var held: Array = panels.map(func(c): return c.get_global_rect())
 		if planning.on and not view_2d:
 			held += planning.ruler
@@ -1098,11 +1156,18 @@ func _process(delta: float) -> void:
 		var at := dwarf_at(get_viewport().get_mouse_position())
 		if at >= 0 and (rig.follow == null or rig.follow.index != at):
 			lines.append("%s: %s (click: his looks)" % [sim.dwarf_needs(at).name, sim.dwarf_needs(at).text])
+		var torch := torch_at(get_viewport().get_mouse_position()) if at < 0 else NO_TORCH
+		if torch != NO_TORCH:
+			lines.append("Torch (click: %s)" % ("light it" if sim.wall_finish(torch) == "torch out" else "put it out"))
 	level_label.visible = not lines.is_empty()
 	if level_label.visible:
 		level_label.text = "\n".join(lines)
 	level_title.text = "Whole world" if not view_2d and not planning.on and not _level_cut() \
 		else ("Planning · " if planning.on and not view_2d else "") + "Level %s" % sim.level_name(sim.view_level())
+	# What is laid out, the map's legend, and in a low window his looks, need the room (planning, the side view says how deep it is).
+	_dial_shown(not view_2d and not planning.on and not legend_on and not (wardrobe.visible and get_viewport().get_visible_rect().size.y < LOW_WINDOW))
+	var whole := not planning.on and not _level_cut()
+	dial.follow(real, 0 if whole else sim.view_level() - sim.level_zero())
 	_layout_hud(real)
 	var high := 0.0
 	if _level_cut():
@@ -1171,7 +1236,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_say("Ghost terrain above the level cut: %s" % ("on (outdoors only)" if ghost_terrain else "off"), true)
 			KEY_F9 when not event.echo:
 				set_lamplight(not lamplight)
-				_say("Lamps on the hats: %s" % ("on (underground)" if lamplight else "off"), true)
+				_say("Lamps on the hats: %s" % ("on (in the dark)" if lamplight else "off"), true)
 			KEY_C when not event.echo and not view_2d:
 				next_angle()
 			KEY_V when not event.echo:
@@ -1237,6 +1302,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			rig.follow = null  # the view stays where the order is being given
 		if event.pressed and not _tools_on() and dwarf_at(event.position) >= 0:
 			open_wardrobe(dwarf_at(event.position))
+		elif event.pressed and not _tools_on() and torch_at(event.position) != NO_TORCH:
+			switch_torch(torch_at(event.position))
 		elif event.pressed and not _tools_on():
 			_say("Pick a tool first (1-9, B, U)", false)
 		elif event.pressed and _tools[sim.tool()].drag == "ladder":
@@ -1318,6 +1385,47 @@ func _shape_for(shapes: Array[MultiMeshInstance3D], index: int) -> Mesh:
 ## The same of a log, birch or not.
 func _log_for(index: int) -> Mesh:
 	return _logs[index % _birch_from + (_birch_from if birch.carried.has(index) else 0)].multimesh.mesh
+
+
+## The crates and logs that `under_cut` leaves out, for the eyes of the dwarf looked from: as `_refresh_items` lays them.
+func _show_unseen(under_cut: Callable) -> void:
+	var hidden := func(p: Vector3) -> bool: return not under_cut.call(p)
+	var crates := {}  # by cell: [the crate's foot, how many rations]
+	for p: Vector3 in Array(sim.item_pebbles("ration")).filter(hidden):
+		var cell := Vector3i(p.floor())
+		var crate: Array = crates.get_or_add(cell, [Vector3(cell.x + 0.5, p.y, cell.z + 0.5), 0])
+		crate[1] += 1
+	var feet := crates.values().map(func(c: Array): return c[0])
+	_show_items(_eye_rations, feet, feet.map(_crate_place),
+		crates.values().map(func(c: Array): return mini(c[1], _eye_rations.size()) - 1))
+	feet = Array(sim.item_pebbles("log")).filter(func(p: Vector3): return hidden.call(p) and not _falling.has(Vector3i(p.floor())))
+	var many := {}
+	var places := []
+	for foot: Vector3 in feet:
+		var cell := Vector3i(foot.floor())
+		many[cell] = many.get(cell, -1) + 1
+		places.append(_log_place(cell, foot.y, many[cell]))
+	_show_items(_eye_logs, feet, places, feet.map(func(p: Vector3): return posmod(roundi(17.0 * p.x + 29.0 * p.z), _birch_from)))
+
+
+## Where the crate of the cell around `p` lies, its foot at that height: along a side of the cell, a little askew.
+func _crate_place(p: Vector3) -> Transform3D:
+	var askew := fposmod(3.1 * p.x + 5.3 * p.z, 1.0) - 0.5
+	var side := PI / 2.0 * ((int(p.x) + int(p.z)) & 1)
+	return Transform3D(Basis(Vector3.UP, side + 0.4 * askew), p)
+
+
+## How the logs of a pile on `cell` are turned, along its x.
+func _pile_turn(cell: Vector3i) -> Basis:
+	var askew := fposmod(3.1 * cell.x + 5.3 * cell.z, 1.0) - 0.5
+	return Basis(Vector3.UP, PI / 2.0 * ((cell.x + cell.z) & 1) + 0.3 * askew)
+
+
+## Where the `nth` log of the pile on `cell` lies, its floor at `y`: on its side, along the pile's x; the logs side by side along its z.
+func _log_place(cell: Vector3i, y: float, nth: int) -> Transform3D:
+	var turn := _pile_turn(cell)
+	var slot: Vector2 = LOG_PILE[nth % LOG_PILE.size()] * LOG_RADIUS
+	return Transform3D(turn * Basis(Vector3.FORWARD, PI / 2.0), Vector3(cell.x + 0.5, y, cell.z + 0.5) + turn * Vector3(0, LOG_RADIUS + slot.y, slot.x))
 
 
 ## A multimesh for each shape of an item's model (Props.item_shapes), empty.
@@ -1509,23 +1617,26 @@ func _build_level_panel() -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 1)
 	level_panel.add_child(column)
-	var row := HBoxContainer.new()
+	var beside := HBoxContainer.new()
+	beside.add_theme_constant_override("separation", 12)
+	column.add_child(beside)
+	dial = Dial.new()
+	beside.add_child(dial)
+	var row := BoxContainer.new()
+	row.vertical = true
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 4)
-	column.add_child(row)
+	beside.add_child(row)
 	level_title = Label.new()
-	level_title.add_theme_font_size_override("font_size", 20)
-	level_title.add_theme_color_override("font_color", ToolBar.GOLD)
-	level_title.custom_minimum_size.x = 124.0  # its buttons stay in their place whatever is told under them
+	HudStyle.title(level_title, 25)
 	row.add_child(level_title)
 	for by in [1, -1]:
-		var button := _hud_button("▲ PgUp" if by > 0 else "▼ PgDn")
+		var button := _hud_button("▲  Up   PgUp" if by > 0 else "▼  Down   PgDn")
 		button.add_theme_font_size_override("font_size", 13)
 		for state in ["normal", "hover", "pressed", "hover_pressed"]:
-			var back := HudStyle.panel(Vector2(7.0, 1.0))
-			back.bg_color = HUD_PANEL.lightened(0.09 if state == "normal" else 0.2)
-			back.set_corner_radius_all(5)
-			button.add_theme_stylebox_override(state, back)
+			button.add_theme_stylebox_override(state, HudStyle.key("normal" if state == "normal" else "hover", Vector2(8.0, 1.0)))
 		button.pressed.connect(func(): step_level(by))
+		button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		button.reparent(row)
 	level_label.reparent(column)
 	for label in [level_label, help]:
@@ -1533,10 +1644,63 @@ func _build_level_panel() -> void:
 	for label in [level_label, help, message]:  # on their panel they need no outline
 		label.add_theme_constant_override("outline_size", 0)
 		label.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
-	level_panel.custom_minimum_size.x = ColonyList.WIDTH + 10.0
-	colony = ColonyList.new(sim)
+	level_panel.custom_minimum_size.x = ColonyList.WIDTH + 12.0
+	portraits = Portraits.new({"stone": _shape_for(_pebbles, 0), "log": _shape_for(_logs, 0), "ration": _loaf},
+		func(i: int) -> Dictionary: return looks.of(sim.seed, i))
+	add_child(portraits)
+	colony = ColonyList.new(sim, portraits.of)
 	colony.picked.connect(pick_dwarf)
 	$HUD.add_child(colony)
+
+
+## The mini-map and the side view are sized by their edges: as wide as each other, each as high as he pulls it; kept for the next game.
+func _build_sizers() -> void:
+	if not _scripted():
+		for what: String in _sizes:
+			var kept: Variant = _kept_view("panel_" + what, 0.0)
+			_sizes[what] = clampf(kept, 0.0, 1.0) if kept is float else 0.0
+		if _sizes.wide > 0.0:
+			_sizes.wide = clampf(_sizes.wide, PANEL_WIDE.x, PANEL_WIDE.y)
+	for panel: Control in [minimap, side]:
+		var own := "map" if panel == minimap else "side"
+		var sizer := PanelSizer.new(panel)
+		$HUD.add_child(sizer)
+		sizers.append(sizer)
+		sizer.pressed.connect(func(): _pulled_from = Vector3(panel.size.x, minimap.size.y, side.size.y))
+		sizer.pulled.connect(func(by: Vector2):
+			var view := get_viewport().get_visible_rect().size
+			if by.x != 0.0:
+				_sizes.wide = clampf((_pulled_from.x + by.x) / view.x, PANEL_WIDE.x, PANEL_WIDE.y)
+				if minimap.visible:  # an edge moves alone: as high as it was
+					_sizes.map = _pulled_from.y / view.y
+			if by.y != 0.0:
+				var from := _pulled_from.y if panel == minimap else _pulled_from.z
+				_sizes[own] = clampf((from + by.y) / view.y, 0.01, 1.0)
+			_layout_hud())
+		sizer.let_go.connect(func():
+			if _sizes[own] > 0.0:  # as far as it went, not as the pointer did
+				_sizes[own] = panel.size.y / get_viewport().get_visible_rect().size.y
+			_keep_sizes())
+		sizer.reset.connect(func():
+			_sizes = {"wide": 0.0, "map": 0.0, "side": 0.0}
+			_keep_sizes())
+
+
+func _keep_sizes() -> void:
+	for what: String in _sizes:
+		_keep_view("panel_" + what, _sizes[what])
+
+
+## The level's panel with its dial, or on one line without.
+func _dial_shown(on: bool) -> void:
+	if dial.visible == on:
+		return
+	dial.visible = on
+	var row: BoxContainer = level_title.get_parent()
+	row.vertical = on
+	level_title.add_theme_font_size_override("font_size", 25 if on else 18)
+	row.get_child(1).text = "▲  Up   PgUp" if on else "▲ PgUp"
+	row.get_child(2).text = "▼  Down   PgDn" if on else "▼ PgDn"
 
 
 ## A button of the HUD, on its dark panel, that no key presses.
@@ -1560,6 +1724,7 @@ func _build_wardrobe() -> void:
 		{"stone": _shape_for(_pebbles, 0), "log": _shape_for(_logs, 0), "ration": _loaf})
 	wardrobe.changed.connect(func(i: int, look: Dictionary):
 		dwarves[i].dress(look)
+		portraits.redo(i)
 		if not looks.change(sim.seed, i, look):
 			_say("His looks could not be saved", false))
 	wardrobe.asked.connect(open_wardrobe)
@@ -1591,6 +1756,7 @@ func _go_to_dwarf(index: int) -> void:
 		set_view_2d(false)
 	if not _level_cut() and not planning.on and world.is_buried(dwarves[index].global_position + Vector3.UP * 0.5):
 		set_level_cut(true, true)  # under the whole world he is not seen
+		_dived = true
 	rig.follow = dwarves[index]
 	eye.open(index)
 
@@ -1636,6 +1802,30 @@ func dwarf_at(at: Vector2) -> int:
 			nearest = off
 			best = i
 	return best
+
+
+## The wall whose torch is drawn at `at` on the screen, in the level cut; NO_TORCH for none. Those whose wall turns its back are not seen.
+func torch_at(at: Vector2) -> Vector3i:
+	var best := NO_TORCH
+	if not _level_cut():
+		return best
+	var nearest := 1.0
+	for torch: Dictionary in world.hung_torches():
+		if torch.side.dot(camera.global_basis.z) <= 0.0 or camera.is_position_behind(torch.flame):
+			continue
+		var foot := camera.unproject_position(torch.flame + Vector3.DOWN * TORCH_TALL)
+		var tip := camera.unproject_position(torch.flame + Vector3.UP * 0.2)
+		var off := Geometry2D.get_closest_point_to_segment(at, foot, tip).distance_to(at) / maxf(foot.distance_to(tip) * 0.35, TORCH_CLICK)
+		if off < nearest:
+			nearest = off
+			best = torch.wall
+	return best
+
+
+## Puts the torch on `wall` out, or lights it again.
+func switch_torch(wall: Vector3i) -> void:
+	if sim.light_torch(wall):
+		_say("Torch put out" if sim.wall_finish(wall) == "torch out" else "Torch lit", true)
 
 
 ## A new game on another seed: this one saved and put aside, then the scene started afresh, so
@@ -1889,6 +2079,24 @@ func _level_cut() -> bool:
 	return not view_2d and world.level_mode()
 
 
+## The dwarf followed in the whole world goes under ground, where he is not seen: the view goes down with him, cut at his level, and
+## is of the whole world again once he is out. Not for the time of a step under an edge (DIVE_AFTER, RISE_AFTER, seconds of the game).
+func _dive(delta: float) -> void:
+	if rig.follow == null:
+		_dived = false
+	if rig.follow == null or view_2d or planning.on or modelled() or not _room.is_empty() or _level_cut() and not _dived:
+		_dive_wait = 0.0
+		return
+	var at: Vector3 = Vector3(rig.follow.position.x, rig.follow.real_y + 0.5, rig.follow.position.z)
+	var goes: bool = world.is_outdoors(at) if _dived else world.is_buried(at)
+	_dive_wait = _dive_wait + delta if goes else 0.0
+	if _dive_wait > (RISE_AFTER if _dived else DIVE_AFTER):
+		_dive_wait = 0.0
+		var down := not _dived
+		set_level_cut(down, down)
+		_dived = down
+
+
 ## Level mode in 3D: the world cut at the shared level, or the whole world. The view glides to
 ## the level's height.
 func set_level_cut(on: bool, look := false) -> void:
@@ -1898,6 +2106,7 @@ func set_level_cut(on: bool, look := false) -> void:
 		room_tags.all_levels = false
 		_apply_view()
 	world.set_level_mode(on)
+	_dived = false
 	looking = on and look
 	if on:
 		_show_model(false)
@@ -1967,6 +2176,20 @@ func _blow(delta: float) -> void:
 	RenderingServer.global_shader_parameter_set("wind", Vector2(_wind_time, wind_strength))
 
 
+## The hour's light on what is shown (daylight.gd).
+func _light_hour() -> void:
+	var laid := modelled() or planning.on
+	var meadow := sim.level_zero()
+	daylight.follow(sim.hour(), _level_cut() or laid, CUT_SUN if _level_cut() else _whole_sun, MODEL_NIGHT if laid else null,
+		not laid and (not _level_cut() or sim.view_level() >= meadow), meadow, world.roofs())
+	altitude.sky = daylight.share
+	daylight.eyes.fog_enabled = eye.visible and daylight.eyes.fog_density > 0.0005 and world.is_outdoors(eye.camera.global_position)
+	if daylight.open != _faded_by:
+		_faded_by = daylight.open
+		for factor: Color in _fades:
+			DwarfView.set_fade(_fades[factor], factor * daylight.open)
+
+
 ## The hats' lamps on or off (F9; _shine).
 func set_lamplight(on: bool) -> void:
 	lamplight = on
@@ -1976,6 +2199,7 @@ func set_lamplight(on: bool) -> void:
 			view.lamp(false, INF)
 
 
+## At night the dwarves light their lamps out of doors.
 ## The lamps of the dwarves on the shown level light what is dug there, as its torches do, near which
 ## they put them out (TerrierView.set_lamps), those nearest the view's middle first when there are more
 ## than it takes. The torches cast the dwarves' shadows (TerrierView.set_figures).
@@ -1987,8 +2211,12 @@ func _shine(delta: float) -> void:
 	for view in dwarves:
 		# On the level, or lower in a room seen from one of its upper levels.
 		var over: float = view.real_y - sim.view_level()
-		var on: bool = _level_cut() and over < 0.7 and over > -0.7 - world.sunk_under(view.position) \
-			and sim.surface_level(view.position.x, view.position.z) > sim.view_level() + 1  # under cover
+		var on: bool
+		if _level_cut():
+			on = over < 0.7 and world.night() > view.dusk() and world.is_outdoors(view.position) or over < 0.7 and over > -0.7 - world.sunk_under(view.position) \
+				and sim.surface_level(view.position.x, view.position.z) > sim.view_level() + 1  # under cover
+		else:  # the whole world's shows no more than the open country
+			on = world.night() > view.dusk() and not modelled() and not planning.on and world.is_outdoors(view.position)
 		view.torch_lit = on and world.torch_lit(view.position, view.torch_lit)
 		if on:
 			figures.append(view)
@@ -2007,7 +2235,8 @@ func _shine(delta: float) -> void:
 		points.append_array(view.figure())
 	world.set_figures(points)
 	_relight_in -= delta
-	if _relight_in <= 0.0 and _level_cut():
+	if _relight_in <= 0.0 and (_level_cut() or world.night() > 0.0 or _lit_by_night):
+		_lit_by_night = world.night() > 0.0
 		_relight_in = RELIGHT_EVERY
 		for shown: MultiMesh in _item_feet:
 			if not _item_feet[shown].is_empty():
@@ -2049,9 +2278,16 @@ func _level_depth() -> Array[String]:
 func _layout_hud(real := 0.0) -> void:
 	var view := get_viewport().get_visible_rect().size
 	var right := view.x  # where the mini-map starts
+	var width := floorf(view.x * (_sizes.wide if _sizes.wide > 0.0 else MiniMap.WIDTH))
+	if eye.visible:
+		eye.fit(view.x)
+	var over_eye := eye.size.y + 8.0 if eye.visible else 0.0  # what is over the bottom right corner goes up
+	var low := view.y - LOW_ROW - JOURNAL_ROOM - over_eye
 	if minimap.visible:
-		var width := floorf(view.x * MiniMap.WIDTH)
-		minimap.size = Vector2(width, floorf(width * MiniMap.ASPECT))
+		var high := floorf(width * MiniMap.ASPECT)
+		if _sizes.map > 0.0:  # the side view keeps its place under it
+			high = clampf(floorf(view.y * _sizes.map), MAP_LEAST, maxf(low + over_eye - side.least_height() - 14.0, MAP_LEAST))
+		minimap.size = Vector2(width, high)
 		minimap.position = Vector2(view.x - width - 12.0, 8.0)
 		right = minimap.position.x
 	var under_map := minimap.get_rect().end.y + 6.0 if minimap.visible else 8.0
@@ -2060,20 +2296,23 @@ func _layout_hud(real := 0.0) -> void:
 		under_map = section.get_rect().end.y + 6.0
 		right = minf(right, section.position.x)
 	if eye.visible:
-		eye.fit(view.x)
-		eye.position = view - eye.size - Vector2(12.0, 64.0)
-	var over_eye := eye.size.y + 8.0 if eye.visible else 0.0  # what is over the bottom right corner goes up
-	var side_height := side.height_in(view.y - 64.0 - JOURNAL_ROOM - over_eye - under_map)
+		eye.position = view - eye.size - Vector2(12.0, LOW_ROW)
+	var side_height := side.height_in(low - under_map, view.y * _sizes.side)
 	side.visible = not view_2d and not section.visible and (minimap.visible or planning.on) and side_height > 0.0
 	if side.visible:
-		side.size = Vector2(floorf(view.x * MiniMap.WIDTH), side_height)
+		side.size = Vector2(width, side_height)
 		side.position = Vector2(view.x - side.size.x - 12.0, under_map)
 		right = minf(right, side.position.x)
+	for sizer in sizers:
+		sizer.follow()
 	var column := right - help.position.x - 12.0
 	new_game.reset_size()
-	var beside_help := new_game.size.x + 8.0 if new_game.visible else 0.0
+	sky_clock.follow(sim.day(), sim.hour() if daylight.held < 0.0 else daylight.held)
+	sky_clock.reset_size()
+	var beside_help := (new_game.size.x + 8.0 if new_game.visible else 0.0) + sky_clock.size.x + 8.0
 	_fit(help, column - beside_help)
 	new_game.position = Vector2(help.get_rect().end.x + 8.0, help.position.y)
+	sky_clock.position = Vector2((new_game if new_game.visible else help).get_rect().end.x + 8.0, help.position.y)
 	level_panel.position = Vector2(help.position.x, help.position.y + help.size.y + 4.0)
 	pause_mark.visible = GameSpeed.paused()
 	_pause_edge.visible = pause_mark.visible
@@ -2099,9 +2338,9 @@ func _layout_hud(real := 0.0) -> void:
 	perf.place(Vector2(perf_x, under), right - 12.0 - perf_x)
 	message.visible = not message.text.is_empty()
 	_fit(message, view.x - 24.0)
-	message.position = Vector2((view.x - message.size.x) / 2.0, view.y - 24.0 - message.size.y)
-	tools.reset_size()
-	tools.position = Vector2(12.0, view.y - 64.0 - tools.size.y)
+	message.position = Vector2((view.x - message.size.x) / 2.0, view.y - 6.0 - message.size.y)
+	tools.fit(view.x)
+	tools.position = Vector2(12.0 + ToolBar.COG, view.y - LOW_ROW - tools.size.y)
 	tools.place_popups(view.x)
 	var bar := tools.reserved_rect()  # the bar, and above it the room of its tip or 3D line
 	if tools.line.visible:
@@ -2121,7 +2360,7 @@ func _layout_hud(real := 0.0) -> void:
 	colony.position = Vector2(help.position.x, above)
 	colony.follow(real, bar.position.y - 8.0 - above, rig.follow.index if rig.follow != null else -1)
 	journal.size = Vector2.ZERO
-	journal.position = view - journal.size - Vector2(12.0, 64.0 + over_eye)
+	journal.position = view - journal.size - Vector2(12.0, LOW_ROW + over_eye)
 	if section.visible and journal.get_rect().intersects(section.get_rect()):  # a small window: its buttons stay clear
 		journal.position.x = section.position.x - 12.0 - journal.size.x
 	if side.visible and journal.get_rect().intersects(side.get_rect()):
@@ -2140,7 +2379,7 @@ func _layout_hud(real := 0.0) -> void:
 		message.position = Vector2(maxf((right - message.size.x) / 2.0, 12.0), top - 8.0 - message.size.y)
 	map_legend.visible = legend_on
 	map_legend.size = Vector2.ZERO
-	map_legend.position = Vector2(perf_x, bar.position.y - 8.0 - map_legend.size.y)
+	map_legend.position = Vector2(perf_x, bar.position.y - 4.0 - map_legend.size.y)
 	var legend := map_legend.get_global_rect().grow(4.0)
 	for other: Rect2 in [help.get_global_rect(), level_panel.get_global_rect(),
 			wardrobe.get_global_rect() if wardrobe.visible else Rect2(), eye.get_global_rect() if eye.visible else Rect2(),
@@ -2150,7 +2389,7 @@ func _layout_hud(real := 0.0) -> void:
 			minimap.get_global_rect() if minimap.visible else Rect2(),
 			section.get_global_rect() if section.visible else Rect2(),
 			message.get_global_rect() if message.visible else Rect2(),
-			new_game.get_global_rect() if new_game.visible else Rect2(),
+			new_game.get_global_rect() if new_game.visible else Rect2(), sky_clock.get_global_rect(),
 			pause_mark.get_global_rect() if pause_mark.visible else Rect2()]:
 		if other.has_area() and legend.intersects(other):
 			map_legend.visible = false
@@ -2287,7 +2526,6 @@ func _apply_cut() -> void:
 	XRay.set_floor(sim.view_level() if _level_cut() else -INF)
 	var factors := range(1, 4).map(func(depth: int): return world.open_fade_color(depth))
 	$Sun.shadow_opacity = CUT_SHADOW if _level_cut() else WHOLE_SHADOW
-	$Sun.light_energy = CUT_SUN if _level_cut() else _whole_sun
 	Props.fade_trees(float(sim.view_level()) if _level_cut() else -INF, factors)
 	_ghost_material.set_shader_parameter("level", float(sim.view_level()))
 	for prop in $Props.get_children():
@@ -2379,11 +2617,9 @@ func _fit_wedge_box(marker: MeshInstance3D) -> void:
 ## The overlay darkening props by `factor` (linear; TerrierView.fade_at), one material each, kept;
 ## null for white.
 func _fade_overlay(factor: Color) -> StandardMaterial3D:
-	if factor == Color.WHITE:
-		return null
 	if not _fades.has(factor):
 		_fades[factor] = DwarfView.fade_overlay()
-		DwarfView.set_fade(_fades[factor], factor)
+		DwarfView.set_fade(_fades[factor], factor * daylight.open)
 	return _fades[factor]
 
 
@@ -2491,10 +2727,6 @@ func _show_model(on: bool) -> void:
 		return
 	world.set_model(on)
 	$Props.visible = not on
-	var sky: Environment = $WorldEnvironment.environment
-	if on:
-		_sky_color = sky.background_color
-	sky.background_color = MODEL_NIGHT if on else _sky_color
 
 
 ## The index of the tool `id` (tool.rs `Tool::id`) on the bar, for the shots and benches; fails
@@ -4337,13 +4569,15 @@ func _hover_text() -> String:
 		# whose floor the block is (its top, for a ladder: the level it leads out onto).
 		match hover.depth:
 			0:
-				var finish: String = sim.wall_finish(b)  # "", "smooth" or "torch"
+				var finish: String = sim.wall_finish(b)  # "", "smooth", "torch" or "torch out"
 				if not finish.is_empty():
 					what = "smooth " + what
 				what += " on this level" if rise != Vector3i.ZERO or ladder else " wall on this level" if b.y == sim.view_level() \
 					else " wall, %d up" % (b.y - sim.view_level())
 				if finish == "torch":
 					what += ", a torch on it"
+				elif finish == "torch out":
+					what += ", a torch on it, put out"
 			1:
 				if sim.is_smooth_floor(b):
 					what = "smooth " + what
@@ -4724,7 +4958,7 @@ func _crown_hides(prop: Node3D, p: Vector3, toward: Vector3, up_across: Vector3)
 func _refresh_items() -> void:
 	var walls_of: int = sim.terrain_version() if _tiles.multimesh.instance_count > 0 else -1  # the stockpile's
 	var storey: Array = [planning.lidded, planning.storey.y] if planning.on else []
-	var key := [sim.items_version(), birch.version, _level_cut(), modelled(), storey, sim.view_level(), world.low_walls(), _roofs, walls_of]
+	var key := [sim.items_version(), birch.version, _level_cut(), modelled(), storey, sim.view_level(), world.low_walls(), _roofs, walls_of, _eye_on]
 	if key == _items_key:
 		return
 	_items_key = key
@@ -4735,13 +4969,21 @@ func _refresh_items() -> void:
 	var standing := func(p: Vector3, height: float, by: Vector2):
 		var turn := Basis(Vector3.UP, fposmod(by.x * p.x + by.y * p.z, TAU))
 		return Transform3D(turn, drawn.call(p) + Vector3(0, height / 2.0, 0))
-	var feet := _strewn_stones().filter(under_cut)
+	var strewn := _strewn_stones()
+	var feet := strewn.filter(under_cut)
 	if planning.on:  # those that lie about hid the rooms' floors
 		var kept := {}
 		for at: Vector3 in sim.stockpile_tiles():
 			kept[Vector3i(at.floor())] = true
 		feet = feet.filter(func(p: Vector3): return kept.has(Vector3i(p.floor())))
 	_show_items(_pebbles, feet, feet.map(standing.bind(Props.STONE_HEIGHT, Vector2(3.1, 5.3))))
+	var unseen := []
+	if _eye_on:
+		var seen := {}
+		for p: Vector3 in feet:
+			seen[p] = true
+		unseen = strewn.filter(func(p: Vector3): return not seen.has(p))
+	_show_items(_eye_pebbles, unseen, unseen.map(func(p: Vector3): return standing.bind(Props.STONE_HEIGHT, Vector2(3.1, 5.3)).call(p)))
 	var stones := feet
 	_loose_stones = {}
 	for p: Vector3 in feet:
@@ -4763,32 +5005,30 @@ func _refresh_items() -> void:
 		crate[1] += 1
 	feet = crates.values().map(func(c: Array): return c[0])
 	var laid := feet.map(func(p: Vector3):
-		var askew := fposmod(3.1 * p.x + 5.3 * p.z, 1.0) - 0.5
-		var side := PI / 2.0 * ((int(p.x) + int(p.z)) & 1)
-		return Transform3D(Basis(Vector3.UP, side + 0.4 * askew), drawn.call(p)))
+		return Transform3D(_crate_place(p).basis, drawn.call(p)))
 	_crates = {}
 	for i in feet.size():
 		_crates[Vector3i(feet[i].floor())] = laid[i]
 		_piles[Vector3i(feet[i].floor())] = true
 	_show_items(_rations, feet, laid,
 		crates.values().map(func(c: Array): return mini(c[1], _rations.size()) - 1))
+	if _eye_on:
+		_show_unseen(under_cut)
+	else:
+		for views in [_eye_rations, _eye_logs]:
+			_show_items(views, [], [])
 	feet = Array(sim.item_pebbles("log")).filter(func(p: Vector3):
 		return under_cut.call(p) and not _falling.has(Vector3i(p.floor())))
 	var places := []
-	var piles := {}  # by cell: [logs so far, the pile's floor centre, its turn]
+	var piles := {}  # by cell: [logs so far, the pile's floor centre]
 	for foot in feet:
 		var cell := Vector3i(foot.floor())
 		if not piles.has(cell):
-			var askew := fposmod(3.1 * cell.x + 5.3 * cell.z, 1.0) - 0.5
-			var turn := Basis(Vector3.UP, PI / 2.0 * ((cell.x + cell.z) & 1) + 0.3 * askew)
 			_piles[cell] = true
-			piles[cell] = [0, Vector3(cell.x + 0.5, drawn.call(foot).y, cell.z + 0.5), turn]
+			piles[cell] = [0, Vector3(cell.x + 0.5, drawn.call(foot).y, cell.z + 0.5)]
 		var pile: Array = piles[cell]
-		var slot: Vector2 = LOG_PILE[pile[0] % LOG_PILE.size()] * LOG_RADIUS
+		places.append(_log_place(cell, pile[1].y, pile[0]))
 		pile[0] += 1
-		# On its side, along the pile's x; the pile's logs side by side along its z.
-		var basis: Basis = pile[2] * Basis(Vector3.FORWARD, PI / 2.0)
-		places.append(Transform3D(basis, pile[1] + pile[2] * Vector3(0, LOG_RADIUS + slot.y, slot.x)))
 	var picks := []
 	var nth := {}
 	for foot: Vector3 in feet:

@@ -139,8 +139,8 @@ pub fn open_factor(depth: f32) -> [f32; 3] {
 }
 
 /// What is dug with ground over it, when the hats' lamps shine (`TerrierView::set_lamplight`): the light
-/// it keeps of the day's (linear, per channel), hardly cool.
-pub const GLOOM: [f32; 3] = [0.092, 0.098, 0.114];
+/// it keeps of noon's (linear, per channel), a little cool, day and night: only just seen, so that the deep is feared.
+pub const GLOOM: [f32; 3] = [0.040, 0.044, 0.056];
 /// The day's light come in through an opening (`daylight.rs`), where little of it is left: cooler than outdoors.
 pub const DAY_COOL: [f32; 3] = [0.86, 0.96, 1.10];
 /// How much of the day's light puts a dwarf's lamp out, and how little of it lights it again.
@@ -184,12 +184,14 @@ pub const TORCH_LIT: [f32; 2] = [4.5, 5.2];
 /// The most lamps and torches that shine at once (`view3d::CUT_SHADER`'s arrays).
 pub const LAMPS: usize = 40;
 
-/// The least (linear, about 62 % of the perceived brightness) a dwarf or an item keeps of its own light:
+/// The least (linear, about 53 % of the perceived brightness) a dwarf or an item keeps of its own light:
 /// at the deepest step, dark as they are, they were black shapes.
-pub const FIGURE_MIN: f32 = 0.35;
+pub const FIGURE_MIN: f32 = 0.25;
+/// The same under the night's sky.
+pub const FIGURE_NIGHT: f32 = 0.24;
 /// What a dwarf or an item keeps of its own light under cover (linear, per channel), out of any lamp's light
 /// and full in it: cool and dim, still far easier to see than the ground there (`GLOOM`); then warm.
-pub const FIGURE_GLOOM: [f32; 3] = [0.36, 0.41, 0.52];
+pub const FIGURE_GLOOM: [f32; 3] = [0.24, 0.28, 0.38];
 pub const FIGURE_LIT: [f32; 3] = [1.0, 0.93, 0.80];
 
 /// Between the two, `lit` from 0 to 1.

@@ -856,3 +856,61 @@ fn each_crate_of_the_starting_food_has_a_free_side() {
         }
     }
 }
+
+/// A corridor two cells wide: the sleeper lies in the row of the walker, who goes to dig at its end.
+#[test]
+fn a_dwarf_goes_round_one_who_sleeps_and_over_him_when_he_must() {
+    for (wide, over) in [(2, false), (1, true)] {
+        let mut world = World::new(Pos::new(16, 8, 8));
+        for y in 0..=3 {
+            for z in 0..8 {
+                for x in 0..16 {
+                    let open = y == 3 && (1..13).contains(&x) && (3..3 + wide).contains(&z);
+                    if !open {
+                        world.set(Pos::new(x, y, z), BlockKind::Rock);
+                    }
+                }
+            }
+        }
+        let bed = Pos::new(6, 3, 3);
+        let mut sim = Sim::with_world(1, world, &[Pos::new(1, 3, 3), bed]);
+        sim.set_free_time(false);
+        let sleeper = sim.dwarves()[1].id;
+        sim.set_gauges(sleeper, terrier_sim::HUNGER_FULL, 0);
+        run(&mut sim, 20);
+        assert_eq!(sim.dwarves()[1].pos, bed);
+        sim.order(Pos::new(13, 3, 3), OrderKind::Dig).unwrap();
+        let mut crossed = false;
+        for _ in 0..200 {
+            sim.tick();
+            crossed |= sim.dwarves()[0].pos == bed;
+        }
+        assert!(sim.dwarves()[0].pos.x > 10, "he does not get there");
+        assert_eq!(crossed, over, "corridor {wide} wide");
+    }
+}
+
+/// A corridor that opens on a room: he does not lie down in the corridor.
+#[test]
+fn a_tired_dwarf_lies_down_out_of_the_way() {
+    let mut world = World::new(Pos::new(16, 8, 10));
+    for y in 0..=3 {
+        for z in 0..10 {
+            for x in 0..16 {
+                let open = y == 3
+                    && ((z == 4 && (1..8).contains(&x))
+                        || ((2..7).contains(&z) && (8..13).contains(&x)));
+                if !open {
+                    world.set(Pos::new(x, y, z), BlockKind::Rock);
+                }
+            }
+        }
+    }
+    let mut sim = Sim::with_world(1, world, &[Pos::new(5, 3, 4)]);
+    sim.set_free_time(false);
+    let id = sim.dwarves()[0].id;
+    sim.set_gauges(id, terrier_sim::HUNGER_FULL, 0);
+    run(&mut sim, 400);
+    assert_eq!(sim.dwarves()[0].why(), Why::Sleep { asleep: true });
+    assert!(sim.dwarves()[0].pos.x >= 8, "{:?}", sim.dwarves()[0].pos);
+}

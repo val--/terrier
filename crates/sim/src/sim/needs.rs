@@ -33,8 +33,8 @@ use super::{
     DIG_HIT_TICKS, DigJob, DigStage, Dwarf, DwarfId, Errand, Event, ItemKind, Job, STACK_MAX, Sim,
     TickReport,
 };
-use crate::path::{FOOD_PENALTY, moves};
-use crate::world::Pos;
+use crate::path::{FOOD_PENALTY, SLEEPER_PENALTY, moves};
+use crate::world::{Dir, Pos};
 
 /// One in-game day: 10 minutes at 10 ticks a second. The rates below are set on it: about three
 /// meals and one sleep a day.
@@ -451,13 +451,38 @@ impl Sim {
     }
 
     /// What walking through a cell adds to a walk, work or free time: `FOOD_PENALTY` where food
-    /// lies, so that dwarves go round the crates; nothing with the route preference off.
+    /// lies, so that dwarves go round the crates, `SLEEPER_PENALTY` where one sleeps, whom they go round too; nothing with the
+    /// route preference off.
     pub(super) fn through_food(&self) -> impl Fn(Pos) -> u32 + use<> {
         let crates: BTreeSet<Pos> = (self.items_on_ground())
             .filter(|&(_, k, _)| k == ItemKind::Ration && !self.plain_routes)
             .map(|(cell, _, _)| cell)
             .collect();
-        move |p| if crates.contains(&p) { FOOD_PENALTY } else { 0 }
+        let beds: BTreeSet<Pos> = (self.sleepers()).filter(|_| !self.plain_routes).collect();
+        move |p| {
+            FOOD_PENALTY * u32::from(crates.contains(&p))
+                + SLEEPER_PENALTY * u32::from(beds.contains(&p))
+        }
+    }
+
+    /// The cells where dwarves sleep.
+    fn sleepers(&self) -> impl Iterator<Item = Pos> + '_ {
+        (self.dwarves.iter())
+            .filter(|d| matches!(d.job, Some(Job::Need(NeedJob::Sleep { asleep: true, .. }))))
+            .map(|d| d.pos)
+    }
+
+    /// The rest of dwarf `i`'s walk, `path`, round whoever fell asleep on it since he set out (`SLEEPER_PENALTY`); as it was with nobody
+    /// near ahead, or no better way.
+    pub(super) fn round_sleepers(&mut self, i: usize, path: Vec<Pos>) -> Vec<Pos> {
+        /// He sees them from this many steps.
+        const AHEAD: usize = 4;
+        let near = &path[..path.len().saturating_sub(1).min(AHEAD)];
+        if self.plain_routes || near.is_empty() || !self.sleepers().any(|p| near.contains(&p)) {
+            return path;
+        }
+        let goal = *path.last().expect("not empty");
+        self.haul_walk(i, goal).map_or(path, Vec::from)
     }
 
     /// Rations of `cell` nobody counts on: neither a hauler on his way to it nor a dwarf on his
@@ -609,7 +634,7 @@ impl Sim {
     /// Where dwarf `i` sleeps: his own cell when it is flat, off the stockpile, off any task's
     /// blocks, with no food on it (a sleeper holds his cell all night: the others could not eat
     /// there) and no other dwarf on his way to stop there; else the nearest such cell within a
-    /// free-time walk; with none, where he stands. Never on a cell another dwarf holds (`stops`:
+    /// free-time walk, out of the others' way (`passage`) if there is one, even when his own would do; with none, where he stands. Never on a cell another dwarf holds (`stops`:
     /// one walking to eat there, say): from one, as from a task's block, he steps aside as an
     /// idle dwarf would (`room_for`), so neither the eater nor a digger waits out his night.
     /// `None` when he stands on a cell another holds with nowhere to step to: he stays awake.
@@ -623,7 +648,14 @@ impl Sim {
             Room::Step(to, _) => Some(VecDeque::from([to])),
             Room::Walk(path) => Some(path),
         };
-        let path = if here {
+        // Out of the way of the others, if there is such a place near him.
+        let quiet = |p: Pos| bed(p) && !self.passage(p);
+        let away = (!self.plain_routes && !(here && quiet(at)))
+            .then(|| self.walk_to(i, |p, _| quiet(p)))
+            .flatten();
+        let path = if let Some(path) = away {
+            path
+        } else if here {
             VecDeque::new()
         } else {
             let found = (self.walk_to(i, |p, _| bed(p)))
@@ -638,6 +670,22 @@ impl Sim {
             path,
             asleep: false,
         })
+    }
+
+    /// Whether the others go by the cell `p`: between two walls, or beside a slope, stairs or a ladder.
+    fn passage(&self, p: Pos) -> bool {
+        let w = &self.world;
+        let beside = |x, z| p.offset(x, 0, z);
+        let shut = |a: Pos, b: Pos| w.is_full(a) && w.is_full(b);
+        shut(beside(1, 0), beside(-1, 0))
+            || shut(beside(0, 1), beside(0, -1))
+            || Dir::ALL.into_iter().any(|d| {
+                let q = d.step(p, 0);
+                (-1..=0).any(|dy| {
+                    let q = q.offset(0, dy, 0);
+                    w.ramp(q).is_some() || w.wind(q).is_some() || w.is_ladder(q)
+                })
+            })
     }
 
     /// One tick of dwarf `i` serving a need, `job` (out of his record): the next move, taking the

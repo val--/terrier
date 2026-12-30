@@ -69,22 +69,27 @@ func _measure(where: String) -> void:
 	print("toolbar %s: bar %s, width %.0f, right edge %.0f" % [where, bar, bar.size.x, bar.end.x])
 
 
-## The bar's backing, over the busy map, is the HUD's opaque panel: left of the first cell, and
-## right of the selected tool's short name (Dig) over the map's glyphs, down the middle half of
-## the bar, every pixel is HUD_PANEL (a see-through backing lets the glyphs' colours through).
+## The bar's backing, over the busy map, is opaque: left of the first cell, and right of the selected
+## tool's short name (Dig), down the middle half of the bar, every pixel is the same with the map and
+## without (a see-through backing lets the glyphs' colours through).
 func _opaque() -> bool:
 	await RenderingServer.frame_post_draw
 	var image: Image = kit.node.get_viewport().get_texture().get_image()
+	main.slice.modulate = Color.BLACK
+	await _frames(2)
+	await RenderingServer.frame_post_draw
+	var without: Image = kit.node.get_viewport().get_texture().get_image()
+	main.slice.modulate = Color.WHITE
 	var bar: Rect2 = main.tools.get_global_rect()
-	var xs: Array = range(int(bar.position.x) + 1, int(bar.position.x) + 4)
-	xs.append_array(range(int(bar.end.x) - 44, int(bar.end.x) - 1))
-	var want: Color = main.HUD_PANEL
+	var xs: Array = range(int(bar.position.x) + 3, int(bar.position.x) + 12)
+	xs.append_array(range(int(bar.end.x) - 44, int(bar.end.x) - 3))
 	var worst := 0.0
 	for y in range(int(bar.position.y + bar.size.y * 0.25), int(bar.position.y + bar.size.y * 0.75)):
 		for x in xs:
 			var c := image.get_pixel(x, y)
+			var want := without.get_pixel(x, y)
 			worst = maxf(worst, maxf(absf(c.r - want.r), maxf(absf(c.g - want.g), absf(c.b - want.b))))
-	print("toolbar backing: worst channel off HUD_PANEL %.3f over %d columns" % [worst, xs.size()])
+	print("toolbar backing: worst channel changed by the map %.3f over %d columns" % [worst, xs.size()])
 	if worst > 0.01:  # opaque: 0.002 (rounding); at alpha 0.86: 0.025
 		return kit.fail("toolbar shots: the bar's backing lets the map through (%.3f off)" % worst)
 	return true

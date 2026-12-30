@@ -53,7 +53,7 @@ func run() -> bool:
 	print("shots: a click in 3D: %s, hover %s, highlight %s" % [main.message.text, main.hover.hit,
 		main.highlight.visible])
 	if not main.sim.designated_blocks().is_empty() or main.hover.hit or main.highlight.visible \
-			or not "level cut" in main.message.text:
+			or not "Pick a tool" in main.message.text:
 		return kit.fail("a click on the whole world in 3D gave an order, or hovered, or gave no hint")
 	if (await kit.order_on_map(block)).is_empty():
 		return false

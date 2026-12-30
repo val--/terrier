@@ -44,6 +44,8 @@ pub const CLIMB_PENALTY: u32 = 16 * STEP_TICKS;
 /// steps. A dwarf walks round a crate, and through it when the way round is longer than that or
 /// there is none (`Sim::through_food`).
 pub const FOOD_PENALTY: u32 = 6 * STEP_TICKS;
+/// The same for a cell where a dwarf sleeps: twelve flat steps. He is stepped over only where there is no such way round.
+pub const SLEEPER_PENALTY: u32 = 12 * STEP_TICKS;
 
 /// What going into or out of the open cell over a ladder's top costs on top of the move, but by the side of the ladder's
 /// wall (`over_hole`): eight flat steps. A dwarf walks round the hole to that side, where he turns his back to it and

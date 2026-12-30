@@ -9,6 +9,8 @@ uniform vec2 middle;
 uniform vec2 to_right;
 uniform vec2 to_top;
 uniform float clock = 0.0;
+// The hour's light (daylight.gd).
+uniform vec3 sky = vec3(1.0);
 
 const vec3 HAZE = vec3(0.93, 0.96, 1.0);
 // The thin and the thick of a cloud: it stands out on the pale sky as on the grass.
@@ -52,5 +54,5 @@ void fragment() {
 	float cover = clouds * aside * 0.85;
 	vec3 cloud = mix(THIN, THICK, smoothstep(0.47, 0.62, puffs));
 	float all = cover + haze * (1.0 - cover);
-	COLOR = vec4(mix(HAZE, cloud, cover / max(all, 0.001)), all * strength);
+	COLOR = vec4(mix(HAZE, cloud, cover / max(all, 0.001)) * sky, all * strength);
 }

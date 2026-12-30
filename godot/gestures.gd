@@ -43,7 +43,7 @@ const CARRIES := {
 	"ration": [["hug", "hug"], Vector3(0.232, -0.055, 0.0), 0.0, 0.0],
 	"log": [["log", ""], Vector3(0.077, 0.144, 0.267), -4.0, 0.0],
 }
-## Climbing, on his shoulder, the log farther back, clear of the ladder, the loaf along it.
+## Climbing, or going up a stair, on his shoulder, the log farther back, clear of the ladder, the loaf along it.
 const SHOULDERED := {
 	"stone": [["shoulder", ""], Vector3(-0.01, 0.145, 0.24), 0.0, 0.0],
 	"ration": [["shoulder", ""], Vector3(-0.01, 0.125, 0.235), 0.0, 90.0],
@@ -217,6 +217,13 @@ const NOD := 15.0
 ## Dazzled: how long he holds his hand before his eyes; how far his head goes down and aside (degrees); how
 ## far his eyes shut.
 const DAZZLE_LASTS := 1.6
+## How long his hand is at his lamp.
+const LIGHT_LASTS := 0.8
+## One goes past him as he sleeps: he curls up more, back and head (degrees), and rubs his nose, for that long.
+const STIR_LASTS := 2.6
+const STIR := Vector2(16.0, 12.0)
+## Past one who sleeps he goes bent, on tiptoe.
+const SNEAK := Vector2(13.0, -4.0)
 const FLINCH := Vector2(12.0, 24.0)
 const SHUT := 0.85
 const WAVE_ROCK := 20.0
@@ -227,6 +234,8 @@ var mood := Mood.NONE
 ## What he carries, of CARRIES ("": nothing), and whether on his shoulder: he needs the other hand to climb.
 var carries := ""
 var on_shoulder := false
+## Going up a stair (dwarf_view.gd).
+var upstairs := false
 ## His beard is so big (dwarf_looks.gd BUSHY) that a hand at his mouth or chin would be lost in it.
 var bushy := false
 ## How much it weighs on him: 0 nothing, 1 a stone. And whether he walks (dwarf_view.gd).
@@ -238,6 +247,8 @@ var running := false
 var downhill := false
 var curled := false
 var toils := false
+## He goes past one who sleeps.
+var sneaks := false
 ## How much he bends ahead to sit down or get up, 0 to 1.
 var stoop := 0.0
 ## How far he has got up, 0 to 1; 0 too when he is not getting up.
@@ -280,6 +291,8 @@ var _wave := 0.0  # seconds of wave left
 var _hails := false  # it is a hand raised, not waved
 var _nod := 0.0  # seconds of nod left
 var _dazzled := 0.0  # seconds of it left
+var _lights := 0.0  # as much of `light_up`
+var _stirs := 0.0  # and of `stir`
 var _doze := 0.0  # how far his eyes shut for a yawn or a stretch
 var _flinch := 0.0  # how much his head is turned from the light, 0 to 1
 ## Where his waist, head, hands and feet are, in his skeleton, once posed: his shadow (dwarf_view.gd `figure`).
@@ -404,6 +417,16 @@ func dazzle() -> void:
 	_dazzled = DAZZLE_LASTS
 
 
+## Lights the lamp of his hat: a hand to his brow. His hands full or at work, nothing.
+func light_up() -> void:
+	_lights = LIGHT_LASTS
+
+
+## Stirs in his sleep.
+func stir() -> void:
+	_stirs = STIR_LASTS
+
+
 ## The face that goes with what he does.
 func _feeling() -> String:
 	if _dazzled > 0.0:
@@ -478,6 +501,8 @@ func advance(delta: float) -> void:
 		_item_round = lerpf(_item_round, held[3], shift)
 		_aside = lerpf(_aside, float(shoulders), shift)
 		var over := LOAD_BEND if shoulders else LOAD_BACK
+		if upstairs and shoulders:  # upright, or his beard was in the treads
+			over = LOAD_BACK
 		bend += Vector2(over, -0.6 * over) * load
 	elif bushy:
 		points = points.map(func(point): return "" if point in ON_HEAD and point != "visor" else point)
@@ -499,6 +524,16 @@ func advance(delta: float) -> void:
 	var waves := _wave > 0.0 and carries.is_empty()
 	if waves:
 		points = ["raise" if _hails else "wave", ""]
+	_lights = maxf(_lights - delta, 0.0)
+	if _lights > 0.0 and carries.is_empty() and not toils and rise <= 0.0:
+		points = ["visor", ""]
+		waves = false
+	_stirs = maxf(_stirs - delta, 0.0) if curled else 0.0
+	if _stirs > 0.0:
+		bend += STIR * smoothstep(0.0, 0.5, _stirs)
+		points = ["eye" if _stirs > 0.7 else "", ""]
+	if sneaks:
+		bend += SNEAK
 	_dazzled = maxf(_dazzled - delta, 0.0)
 	var dazzled := _dazzled > 0.0
 	if dazzled and carries.is_empty():

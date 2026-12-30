@@ -2,7 +2,7 @@ extends "res://shots/lamps.gd"
 ## Shots 95 (`--smooth-only`, in no other run): the fort of fort.gd dug on the seed-42 world, its walls raw
 ## (95a, close up 95a1, 95a2), then smoothed by one drag of the smooth tool over all of it, walls and floors: the dwarves at it (95b), the whole
 ## fort done (95c), the hall and the dirt room close up (95d, 95e), their walls low (95f), their backs seen (95g) and
-## the map (95h); one whom another's lamp dazzles (95j), one at work by a torch (95n) and two by a torch, with their shadows (95k, 95l), then the GPU time without shadows and with the most (95m). Fails unless every wall and floor of the rooms got smooth and torches light them, none before, and unless the
+## the map (95h); a torch put out by a click, and lit again (95o); one whom another's lamp dazzles (95j), one at work by a torch (95n) and two by a torch, with their shadows (95k, 95l), then the GPU time without shadows and with the most (95m). Fails unless every wall and floor of the rooms got smooth and torches light them, none before, and unless the
 ## hat of each dwarf a torch lights is dark.
 
 const AREA := Rect2i(15, 18, 18, 18)
@@ -61,6 +61,8 @@ func run() -> bool:
 		await _film(ROOMS[v], "95%s_%s" % ["de"[v], ROOMS[v][0]])
 	for k in 2:  # the dwarves' shadows by the torches
 		await _film(_close(beside[k % beside.size()].position), "95%s_by_a_torch" % "kl"[k])
+	if not await _switches_a_torch():
+		return false
 	await _time_shadows()
 	main.world.set_low_walls(true)
 	await _film(ROOMS[0], "95f_low_walls")
@@ -76,6 +78,27 @@ func run() -> bool:
 	main.set_view_2d(false)
 	await kit.frames(4)
 	return _sees_ahead()
+
+
+## A click on a torch with no tool in hand puts it out (95o), one more lights it again.
+func _switches_a_torch() -> bool:
+	main.set_level_cut(true, true)
+	await _film(ROOMS[0], "95o_lit")
+	var burning: int = main.world.torch_count()
+	var inside := Rect2(kit.node.get_viewport().get_visible_rect().size * 0.25, kit.node.get_viewport().get_visible_rect().size * 0.5)
+	var seen: Array = main.world.hung_torches().filter(func(t: Dictionary) -> bool:
+		var at: Vector2 = main.camera.unproject_position(t.flame)
+		return main.torch_at(at) == t.wall and main.dwarf_at(at) < 0 and inside.has_point(at))
+	if seen.is_empty():
+		return kit.fail("smooth shots: no torch to click on")
+	var torch: Dictionary = seen[0]
+	for left: int in [burning - 1, burning]:
+		kit.click(main.camera.unproject_position(torch.flame))
+		await kit.frames(6)
+		if main.world.torch_count() != left:
+			return kit.fail("smooth shots: a click on a torch: %d burn, not %d" % [main.world.torch_count(), left])
+		await _film(ROOMS[0], "95o_out" if left < burning else "95o_again")
+	return true
 
 
 ## Whether the view always goes farther than it starts, close up and as low under the shown level as it comes when it glides up there: with all of

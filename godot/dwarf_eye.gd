@@ -6,6 +6,7 @@ extends PanelContainer
 signal closed
 
 const UiKit := preload("res://creator/ui_kit.gd")
+const Plate := preload("res://plate.gd")
 const HudStyle := preload("res://hud_style.gd")
 ## The layer of what he sees (view3d.rs EYE_LAYER, xray.gdshader and tree.gdshaderinc EYE). The main camera leaves it out: what is on this one
 ## alone is for him only, what is on the first one alone for the player only.
@@ -47,13 +48,22 @@ func _init(names: Callable, ground: TerrierView) -> void:
 	world = ground
 	_names = names
 	visible = false
-	theme = UiKit.make_theme()
-	add_theme_stylebox_override("panel", HudStyle.panel(Vector2(8.0, 6.0)))
+	theme = HudStyle.theme()
+	var plate := HudStyle.panel(Vector2(10.0, 7.0))
+	plate.cut = 13.0
+	plate.trim = true
+	add_theme_stylebox_override("panel", plate)
+	var cog := Control.new()  # behind its corner
+	cog.show_behind_parent = true
+	cog.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cog.draw.connect(func(): Plate.draw_cog(cog, Vector2(-4.0, -2.0), 21.0, 13))
+	add_child(cog)
 	var column := VBoxContainer.new()
 	add_child(column)
 	var head := HBoxContainer.new()
 	column.add_child(head)
 	_title = Label.new()
+	HudStyle.title(_title, 18)
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(_title)
 	head.add_child(UiKit.button("✕", close, "Close"))

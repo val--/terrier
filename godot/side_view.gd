@@ -58,6 +58,11 @@ var _seen := []
 var _wait := 0.0
 
 
+## The least it is shown at.
+func least_height() -> float:
+	return ceilf(LEAST * sim.world_size().y) + TITLE + PAD
+
+
 func _init(of: TerrierSim, panel_color: Color) -> void:
 	sim = of
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -66,11 +71,12 @@ func _init(of: TerrierSim, panel_color: Color) -> void:
 	mouse_exited.connect(func(): _pointed = -1)
 
 
-## How high it is in `room` pixels, 0 when they are too few.
-func height_in(room: float) -> float:
+## How high it is in `room` pixels, 0 when they are too few; `wanted` high when it was pulled so (0: as high as is of use).
+func height_in(room: float, wanted := 0.0) -> float:
 	var levels := sim.world_size().y
-	var each := minf(floorf(room - TITLE - PAD) / levels, TALLEST)
-	return 0.0 if each < LEAST else floorf(each * levels) + TITLE + PAD
+	var each := floorf(room - TITLE - PAD) / levels
+	each = minf(each, TALLEST if wanted <= 0.0 else maxf((wanted - TITLE - PAD) / levels, LEAST))
+	return 0.0 if each < LEAST else floorf(each * levels + 0.01) + TITLE + PAD
 
 
 ## Shows the world round `centre`, looked at as `turned` (the camera's), `across` pixels a cell, `level` lit (-1: none); looks at the ground again

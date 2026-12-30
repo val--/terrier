@@ -37,6 +37,7 @@ signal impact(hit: Dictionary)
 
 const DwarfEye := preload("res://dwarf_eye.gd")
 const DwarfArms := preload("res://dwarf_arms.gd")
+const Clearance := preload("res://clearance.gd")
 const Gestures := preload("res://gestures.gd")
 const DwarfRig := preload("res://creator/dwarf_rig.gd")
 const DwarfLooks := preload("res://dwarf_looks.gd")
@@ -104,7 +105,7 @@ const MOUTH_IN := 0.45
 const FEET_FADE := 8.0
 ## How fast the drawn offset aside follows the sim's (TerrierSim.dwarf_offsets), per second: the
 ## offset eases in and out with the distance between the dwarves, this smooths a turn.
-const SIDE_EASE := 10.0
+const SIDE_EASE := 14.0
 ## How far under the low blocks' tops the pickaxe stops being drawn (`_keep_under_cut`): what it rises in a
 ## frame.
 const CUT_ROOM := 0.2
@@ -186,6 +187,9 @@ const STONE_WIDE := 0.12
 ## The hat with a lamp, and how long the lamp takes to light or go out, in seconds.
 const LAMP_HAT := "helmet_b"
 const LAMP_EASE := 0.3
+## He puts his hand to it first (gestures.gd `light_up`), but not when he put it out less than that many seconds ago, by a torch he goes past.
+const LAMP_WAIT := 0.2
+const LAMP_AGAIN := 12.0
 ## Where the lamp shines from, how far before the hat's middle and over it; its own glow, on its glass, and how wide, in
 ## metres (`_place_glow`).
 const LAMP_FRONT := Vector2(0.17, 0.02) * SIZE
@@ -197,6 +201,15 @@ const GLOW_HIDES := -0.45  # the cosine from where the lamp points to the view
 ## thick; a stone or a ration he carries.
 const PICKAXE_BARS := [[Vector3(0, 0, 0.06), Vector3(0, 0, -0.27), 0.022 * SIZE], [Vector3(-0.1, 0, -0.255), Vector3(0.16, 0, -0.245), 0.03 * SIZE]]
 const SHADOW_LOAD := 0.12 * SIZE
+## He goes on tiptoe, his eyes on who sleeps, this near him (metres), in steps this much shorter; the sleeper stirs when one comes this near,
+## not again for so long (seconds), and grumbles.
+const SNEAKS_BY := 1.7
+const SNEAK_STRIDE := 0.7
+const STIRS_BY := 1.05
+const STIRS_AGAIN := 7.0
+const GRUMBLE := "hmf"
+## He rolls that far and back as he does (degrees), twice.
+const STIRS_ROLL := 16.0
 const SLEEP_Z_AT := Vector3(0.0, 0.75, 0.0)
 ## What he looks at with nothing to do (`_notices`): how far off he notices it (metres), how much it draws him, and how
 ## long he looks (seconds, at least and at most).
@@ -243,6 +256,8 @@ var _lamp := 0.0
 ## A torch lights where he is (TerrierView.torch_lit): his lamp is out.
 var torch_lit := false
 var _glow: Sprite3D
+var _wait := 0.0  # seconds before it lights
+var _unlit := INF  # seconds it has been out
 ## Where his hat's lamp points, when lit.
 var lamp_way := Vector3.BACK
 ## His model and clothes; null for the placeholder.
@@ -250,6 +265,10 @@ var _rig: DwarfRig
 var _player: AnimationPlayer
 ## His gestures (gestures.gd), and seconds to the next look at his needs.
 var _gestures: Gestures
+var _clear: Clearance
+## He goes up a stair with what he carries on his shoulder: before him it was in the treads. Kept there this long after (seconds), over a landing.
+const SHOULDER_KEEPS := 0.8
+var _up_stairs := 0.0
 var _needs_in := 0.0
 var _tired := false
 var _pickaxe: Node3D
@@ -277,6 +296,8 @@ var _ladder_clip := {}
 var _marker: MeshInstance3D
 ## The offset aside drawn now, in blocks (see `follow_sim`).
 var _side := Vector3.ZERO
+var _side_speed := Vector3.ZERO
+var _turning := 0.0  # radians a second (turn_to)
 ## The offset towards a ladder drawn now, in blocks (see `follow_sim`).
 var _ladder := Vector3.ZERO
 ## How far nearer what he strikes he is drawn now (DIG_NEARER).
@@ -309,6 +330,7 @@ var _greets := -1  # the dwarf he greets, for these seconds more
 var _greets_left := 0.0
 var _loaf: Node3D  # in his hands while he eats
 var _z: Label3D
+var _stirred := INF  # seconds since he stirred in his sleep
 ## His hat on the floor while he sleeps; null when it is on his head.
 var _hat: Node3D
 ## The stones that lie about, by cell: where each is drawn (main.gd `_refresh_items`).
@@ -402,11 +424,23 @@ static func _glow_texture() -> GradientTexture2D:
 	return _shared_glow
 
 
+## How dark the sky is when he lights it out of doors (TerrierView.night): not all at once.
+func dusk() -> float:
+	return 0.05 + 0.5 * fposmod(index * 0.618, 1.0)
+
+
 ## His hat's lamp, lit while he wears one and is awake, on or off within LAMP_EASE: where it is and how
 ## strong (`w`, 0 to 1). `on`: it may shine where he is.
 func lamp(on: bool, delta: float) -> Vector4:
 	var lit := on and _hat == null and _rig != null and _rig.worn("headwear") == LAMP_HAT
-	_lamp = move_toward(_lamp, 1.0 if lit else 0.0, delta / LAMP_EASE)
+	if lit and _unlit > 0.0:  # only now
+		_wait = LAMP_WAIT if _lamp == 0.0 else 0.0
+		if _gestures != null and _unlit > LAMP_AGAIN:
+			_gestures.light_up()
+	_unlit = 0.0 if lit else _unlit + delta
+	var waits := minf(_wait, delta) if lit else 0.0
+	_wait -= waits
+	_lamp = move_toward(_lamp, 1.0 if lit else 0.0, (delta - waits) / LAMP_EASE)
 	_glow.visible = _lamp > 0.0
 	if _lamp == 0.0:
 		return Vector4.ZERO
@@ -589,8 +623,13 @@ func _add_model() -> void:
 	skeleton.add_child(_gestures)
 	skeleton.move_child(_gestures, _rig.feet.get_index())  # before foot placement
 	_feet = _rig.feet
+	_clear = Clearance.new(sim, _gestures)
+	skeleton.add_child(_clear)
+	skeleton.move_child(_clear, _feet.get_index() + 1)  # once his feet have put him where he is
 	_feet.ground = func(x: float, z: float, near: float) -> float:
 		return world.drawn_height(sim.ground_height(x, z, world.real_height(near)))
+	_feet.tread = func(x: float, z: float, near: float) -> float:
+		return world.drawn_height(sim.tread_height(x, z, world.real_height(near)))
 	_feet.low = _rail_under
 
 	# The walk clip is in place: played at the rate where its planted foot moves back exactly as
@@ -704,6 +743,31 @@ func eyes_shut() -> bool:
 	return _activity == "sleeping" and _down > 1.3
 
 
+## The nearest who sleeps by his way, null for none; who stirs as he comes close.
+func _past_a_sleeper(activity: String) -> Node3D:
+	if activity not in STRIDES:
+		return null
+	var best: Node3D = null
+	var nearest := SNEAKS_BY
+	for other in crowd:
+		if other == self or not other.eyes_shut() or absf(other.real_y - real_y) > 0.6:
+			continue
+		var off := Vector2(other.position.x - position.x, other.position.z - position.z).length()
+		if off < nearest:
+			nearest = off
+			best = other
+	if best != null and nearest < STIRS_BY:
+		best.disturb()
+	return best
+
+
+## One goes by him as he sleeps.
+func disturb() -> void:
+	if _stirred > STIRS_AGAIN and _down == 2.0 and _gestures != null:
+		_stirred = 0.0
+		_gestures.stir()
+
+
 ## Something in his arms.
 func loaded() -> bool:
 	return carried.any(func(held: Node3D) -> bool: return held.is_visible_in_tree())
@@ -744,6 +808,11 @@ func _darken(delta: float) -> void:
 		mesh.material_overlay = overlay
 
 
+## How far aside of where the sim has him he is drawn.
+func aside() -> Vector3:
+	return _side
+
+
 ## Places the dwarf where the sim shows it this frame, `side` aside (TerrierSim.dwarf_offsets),
 ## and picks its clip: call once per frame, `delta` game seconds after the last, before this
 ## node's own _process.
@@ -751,7 +820,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	_move = sim.dwarf_move(index)
 	var kind: String = _move.kind
 	var climbing := kind.begins_with("climb")
-	_side = _side.lerp(side, 1.0 - exp(-SIDE_EASE * delta))
+	_step_aside(side, delta)
 	var hold: Vector3 = _move.get("ladder", Vector3.ZERO)
 	_ladder = _ladder.lerp(hold * LADDER_REACH, 1.0 - exp(-LADDER_EASE * delta))
 	var quiet := clampf(_ladder.length() / LADDER_REACH, 0.0, 1.0)
@@ -790,6 +859,9 @@ func follow_sim(side: Vector3, delta: float) -> void:
 	activity = _rest(activity, delta)
 	var asleep := activity == "sleeping"
 	_z.visible = asleep and _down == 2.0
+	_z.text = GRUMBLE if _stirred < Gestures.STIR_LASTS else "z"
+	_stirred += delta
+	var sleeper := _past_a_sleeper(activity)
 	if _rig != null and _rig.face != null:
 		_rig.face.shut = eyes_shut()
 	if _gestures != null:
@@ -798,7 +870,11 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		for item in [load_node, log_node]:
 			if item != null:
 				item.scale = Vector3.ONE * lerpf(1.0 / SIZE, 1.0, _gestures.held())
-		_gestures.on_shoulder = climbing or activity == "ladder"
+		var up_stairs: bool = activity == "ramp_up" and not (is_nan(sim.tread_height(_move.from.x, _move.from.z, _move.from.y))
+			and is_nan(sim.tread_height(_move.to.x, _move.to.z, _move.to.y)))
+		_up_stairs = SHOULDER_KEEPS if up_stairs else maxf(0.0, _up_stairs - delta)
+		_gestures.upstairs = _up_stairs > 0.0
+		_gestures.on_shoulder = climbing or activity == "ladder" or _up_stairs > 0.0
 		_gestures.walking = activity in STRIDES
 		_gestures.running = activity == "hurrying"
 		_gestures.downhill = activity == "ramp_down"
@@ -808,6 +884,9 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_gestures.set_mood(_mood(activity, delta))
 		_gestures.looks_out = _view != Vector3.ZERO
 		_gestures.gaze = _watch(activity, delta)
+		_gestures.sneaks = sleeper != null
+		if sleeper != null:
+			_gestures.gaze = sleeper.position + Vector3.UP * 0.2
 		# Not followed last frame (the 2D map was shown): he has held it all along, no blend.
 		if Engine.get_process_frames() - _followed_frame > 1:
 			_gestures.settle()
@@ -816,7 +895,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_feet.body_y = global_position.y
 		var on := 0.0 if climbing or kind in LADDERS or _down > 0.0 else 1.0
 		_feet.holds = activity in STRIDES
-		_feet.stride = RAMP_STRIDE if activity in RAMPS else 1.0
+		_feet.stride = RAMP_STRIDE if activity in RAMPS else SNEAK_STRIDE if sleeper != null else 1.0
 		_find_rails()
 		_feet.steps = _feet.holds or activity in ["idle", "stepping", "edging", "digging"]
 		var up := _stone.is_finite() and activity == "idle"
@@ -825,7 +904,37 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_gestures.leans = activity == "idle" and _against != Vector3i.ZERO and (turned or _gestures.leans)
 		_gestures.on_leg = 0.0 if not up else 1.0 if _feet.perch_leg == 0 else -1.0
 		_feet.influence = move_toward(_feet.influence, on, FEET_FADE * delta)
+	if _clear != null:
+		_clear.on = _down == 0.0 and activity not in ["digging", "ladder"]
+		_clear.feet_y = real_y
+		_clear.drawn_low = position.y - real_y
+		_clear.load = load_node if load_node != null and load_node.visible and not _gestures.on_shoulder else null
+		_clear.advance(delta)
 	_place_marker(climbing)
+
+
+## Turns to `way` (radians), at a rate that builds up and dies down, `ease` per second: at its full rate from the first, he snapped round a corner.
+func turn_to(way: float, ease: float, delta: float) -> void:
+	var left := minf(delta, 0.5)
+	while left > 0.0:
+		var t := minf(left, 1.0 / 60.0)
+		_turning += (angle_difference(rotation.y, way) * ease * ease - _turning * 2.0 * ease) * t
+		rotation.y += _turning * t
+		left -= t
+
+
+## Goes to `side` aside of his way, gathering speed and slowing down: at full speed from the first, he was thrown a hand's breadth aside in a frame.
+func _step_aside(side: Vector3, delta: float) -> void:
+	if Engine.get_process_frames() - _followed_frame > 1 and _followed_frame > 0:  # not seen for a while
+		_side = side
+		_side_speed = Vector3.ZERO
+		return
+	var left := minf(delta, 0.5)
+	while left > 0.0:
+		var t := minf(left, 1.0 / 60.0)
+		_side_speed += ((side - _side) * SIDE_EASE * SIDE_EASE - _side_speed * 2.0 * SIDE_EASE) * t
+		_side += _side_speed * t
+		left -= t
 
 
 ## Where he is between the floor by a ladder's top, `way` from it, and its top level: he walks back to the edge of its
@@ -896,6 +1005,9 @@ func _rest(activity: String, delta: float) -> String:
 	# He rolls about his hips, which stay near the floor: straight from where they are sat to where they lie.
 	var lie := smoothstep(1.0, 2.0, _down)
 	var turn := lie * PI / 2.0
+	if _stirred < Gestures.STIR_LASTS and _down == 2.0:
+		var through := _stirred / Gestures.STIR_LASTS
+		turn -= deg_to_rad(STIRS_ROLL) * sin(PI * through) * sin(TAU * 1.5 * through)
 	var hips := lerpf(HIPS.x, HIPS.y, lie)
 	var at := Vector3(0.0, HIPS.x, 0.0).lerp(Vector3(LIE_SHIFT - HIPS.y, LIE_LIFT, 0.0), lie)
 	body.rotation.z = turn

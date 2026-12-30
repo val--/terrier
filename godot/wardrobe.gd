@@ -45,7 +45,7 @@ func _init(names: Callable, born: Callable, items: Dictionary) -> void:
 	_names = names
 	_born = born
 	visible = false
-	theme = UiKit.make_theme()
+	theme = HudStyle.theme()
 	add_theme_stylebox_override("panel", HudStyle.panel(Vector2(12.0, 10.0)))
 	custom_minimum_size.x = WIDTH
 
@@ -59,7 +59,7 @@ func _ready() -> void:
 	_title = Label.new()
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_title.add_theme_font_size_override("font_size", 20)
+	HudStyle.title(_title, 20)
 	head.add_child(_title)
 	head.add_child(UiKit.button("▶", func(): _go(1), "The next dwarf"))
 	head.add_child(UiKit.button("✕", close, "Close (Esc)"))

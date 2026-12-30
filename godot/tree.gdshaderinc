@@ -17,6 +17,9 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 #include "res://above_cut.gdshaderinc"
 #include "res://wind.gdshaderinc"
 
+// The hour's light, where the sun's own is not it (daylight.gd).
+global uniform vec3 open_light;
+
 uniform vec3 albedo : source_color = vec3(1.0);
 instance uniform float cut_y = 1e9;
 instance uniform float thin = 0.0;
@@ -123,6 +126,7 @@ void fragment() {
 	if (bark > 0.5) {
 		own *= bark_tone(own_at);
 	}
-	ALBEDO = (cut ? greyed(own, 0.8, world_y > cut_y ? 0.95 : 1.05) : own) * (eye ? vec3(1.0) : fade);
+	ALBEDO = (cut ? greyed(own, 0.8, world_y > cut_y ? 0.95 : 1.05) : own) * (eye ? vec3(1.0) : fade) * open_light;
+	SPECULAR = 0.5 * open_light.g;  // or the night was veiled in grey
 	ROUGHNESS = 0.85;
 }

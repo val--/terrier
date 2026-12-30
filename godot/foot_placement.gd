@@ -18,6 +18,9 @@ extends SkeletonModifier3D
 ## Ground height at a world point: `func(x: float, z: float, near: float) -> float`, the
 ## highest walking surface at (x, z) not far above `near` (TerrierSim.ground_height).
 var ground: Callable
+## The tread at a world point, the same way: its height, NAN off a stair (TerrierSim.tread_height). A foot is flat on it, its heel out over the
+## step under it where the boot is longer than the tread; without it, he went up the slope through the treads' middles.
+var tread: Callable
 ## What lies low across his way, a log: `func(at: Vector3, wide: float) -> float`, how high over the floor it is at `at`,
 ## as if it were `wide` metres wider on each side. He steps over it, or on it.
 var low: Callable
@@ -225,6 +228,13 @@ func _process_modification_with_delta(delta: float) -> void:
 func _under(ankle: Vector3, toes: Vector3) -> Vector4:
 	# No walking surface found (over a wall or a drop) gives back the height near which it is looked for: no change there.
 	var mid := (ankle + toes) / 2.0
+	if tread.is_valid():
+		var back: float = tread.call(ankle.x, ankle.z, body_y)
+		var fore: float = tread.call(toes.x, toes.z, body_y)
+		if not (is_nan(back) and is_nan(fore)):
+			back = ground.call(ankle.x, ankle.z, body_y) if is_nan(back) else back
+			fore = ground.call(toes.x, toes.z, body_y) if is_nan(fore) else fore
+			return Vector4(0.0, 1.0, 0.0, maxf(back, fore))
 	var h: float = ground.call(mid.x, mid.z, body_y)
 	var e := 0.12
 	var gx: float = clampf((ground.call(mid.x + e, mid.z, h) - ground.call(mid.x - e, mid.z, h)) / (2.0 * e), -1.0, 1.0)
@@ -254,7 +264,8 @@ func _toes_out(i: int, placed: Transform3D, toes: Vector3, to_world: Transform3D
 	var share := 0.0
 	while share < 1.0:
 		var at := to_world * (placed.origin + Quaternion.IDENTITY.slerp(up, share) * foot)
-		if at.y >= ground.call(at.x, at.z, body_y) + _stand[i] * to_world.basis.get_scale().y:
+		var on: float = tread.call(at.x, at.z, body_y) if tread.is_valid() else NAN
+		if at.y >= (ground.call(at.x, at.z, body_y) if is_nan(on) else on) + _stand[i] * to_world.basis.get_scale().y:
 			break
 		share += 0.2
 	return Basis(Quaternion.IDENTITY.slerp(up, minf(share, 1.0)))

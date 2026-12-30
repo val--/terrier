@@ -1068,6 +1068,7 @@ impl Sim {
         let DigStage::Walking { path } = &mut job.stage else {
             unreachable!("a walking job");
         };
+        *path = self.round_sleepers(i, std::mem::take(path).into()).into();
         let Some(&next) = path.front() else {
             // He goes on from the hits a dwarf before him left on the block (`Task::progress`).
             let block = job.worked_block(&self.world);

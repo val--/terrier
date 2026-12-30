@@ -240,21 +240,30 @@ impl Wind {
     }
 }
 
+/// A torch hung on a smooth wall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Torch {
+    /// The wall's side it hangs on.
+    pub side: Dir,
+    /// It burns; the player puts it out and lights it again (`Sim::light_torch`).
+    pub lit: bool,
+}
+
 /// What of a cube a dwarf worked smooth (`Shape::Smooth`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Finish {
-    /// Its sides, with the side a torch hangs on when the dwarf put one there (`Sim`'s `torch_side`).
-    Sides(Option<Dir>),
+    /// Its sides, with the torch the dwarf put there, if he did (`Sim`'s `torch_side`).
+    Sides(Option<Torch>),
     /// Its top, the floor of the cell over it.
     Floor,
     /// Both: a wall whose top is the floor of the level above.
-    Both(Option<Dir>),
+    Both(Option<Torch>),
 }
 
 /// One cell of the grid: what it is made of and its shape. Air is always a "cube" of nothing.
 /// Saved as one number (`kind + 4 * shape`, shape 0 for a cube, 1 + `Dir` for a ramp, 5 + `Dir`
 /// for a ladder against that wall, 9 for a cube with smooth sides, 10 + `Dir` for
-/// one with a torch on that side, 14 for one with a smooth top, 15 and 16 + `Dir` for both, 20 + `Dir` for a stair's flight, 24 + `Dir` for the lower half of a spiral's level and 28 + `Dir` for the upper), so a save cannot hold an air ramp or an air ladder. Format 10
+/// one with a torch on that side, 14 for one with a smooth top, 15 and 16 + `Dir` for both, 20 + `Dir` for a stair's flight, 24 + `Dir` for the lower half of a spiral's level and 28 + `Dir` for the upper, 32 + `Dir` for smooth sides with a torch put out, 36 + `Dir` with a smooth top too), so a save cannot hold an air ramp or an air ladder. Format 10
 /// saves wrote every ladder as shape 5 with no wall: read as `Dir::PlusX`, then given its wall on
 /// load (`save.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -317,8 +326,13 @@ impl Block {
         Self::cube(kind).with_smooth_sides(torch)
     }
 
-    /// The same cube with its sides smooth too, a torch on its side `torch`. Panics on what is no cube.
+    /// The same cube with its sides smooth too, a torch burning on its side `torch`. Panics on what is no cube.
     pub fn with_smooth_sides(self, torch: Option<Dir>) -> Self {
+        self.with_torch(torch.map(|side| Torch { side, lit: true }))
+    }
+
+    /// The same cube with its sides smooth and `torch` on it. Panics on what is no cube.
+    pub fn with_torch(self, torch: Option<Torch>) -> Self {
         self.finished(match self.shape {
             Shape::Smooth(Finish::Floor | Finish::Both(_)) => Finish::Both(torch),
             _ => Finish::Sides(torch),
@@ -403,8 +417,13 @@ impl Block {
         matches!(self.shape, Shape::Smooth(Finish::Floor | Finish::Both(_)))
     }
 
-    /// The side of a smooth wall a torch hangs on, if one does.
-    pub const fn torch(self) -> Option<Dir> {
+    /// The side of a smooth wall a torch hangs on, burning or not, if one does.
+    pub fn torch(self) -> Option<Dir> {
+        self.hung_torch().map(|torch| torch.side)
+    }
+
+    /// The torch on a smooth wall, if one hangs there.
+    pub const fn hung_torch(self) -> Option<Torch> {
         match self.shape {
             Shape::Smooth(Finish::Sides(torch) | Finish::Both(torch)) => torch,
             Shape::Smooth(Finish::Floor)
@@ -423,9 +442,11 @@ impl From<Block> for u8 {
             Shape::Cube => 0,
             Shape::Ramp(d) => 1 + d as u8,
             Shape::Ladder(wall) => 5 + wall as u8,
-            Shape::Smooth(Finish::Sides(torch)) => 9 + torch.map_or(0, |side| 1 + side as u8),
+            Shape::Smooth(Finish::Sides(Some(Torch { side, lit: false }))) => 32 + side as u8,
+            Shape::Smooth(Finish::Both(Some(Torch { side, lit: false }))) => 36 + side as u8,
+            Shape::Smooth(Finish::Sides(torch)) => 9 + torch.map_or(0, |t| 1 + t.side as u8),
             Shape::Smooth(Finish::Floor) => 14,
-            Shape::Smooth(Finish::Both(torch)) => 15 + torch.map_or(0, |side| 1 + side as u8),
+            Shape::Smooth(Finish::Both(torch)) => 15 + torch.map_or(0, |t| 1 + t.side as u8),
             Shape::Step(d) => 20 + d as u8,
             Shape::Wind(w) => 24 + w.way as u8 + 4 * w.high as u8,
         };
@@ -471,6 +492,18 @@ impl TryFrom<u8> for Block {
                     high: s >= 28,
                 },
             )),
+            s @ 32..=39 if kind.is_solid() => {
+                let cube = Block::cube(kind);
+                let cube = if s >= 36 {
+                    cube.with_smooth_floor()
+                } else {
+                    cube
+                };
+                Ok(cube.with_torch(Some(Torch {
+                    side: Dir::ALL[s as usize % 4],
+                    lit: false,
+                })))
+            }
             _ => Err(format!("invalid block code {v}")),
         }
     }
@@ -789,7 +822,7 @@ impl World {
     }
 
     /// Which corners of the cell `p` a rise of the meadow comes up to, at (x, z), (x + 1, z), (x + 1, z + 1) and (x, z + 1): those that
-    /// touch a turf block of its own level with nothing over it. Told of a turf ramp up such a block, and of a turf cell in the
+    /// touch a turf block of its own level with nothing over it. Told of a turf ramp up such a block (but one that goes on from a ramp under it), and of a turf cell in the
     /// angle between two of them, so slopes turn corners and join. `None` anywhere else: a step no ramp leads up stays a wall.
     pub fn bank(&self, p: Pos) -> Option<[bool; 4]> {
         let turf = |q: Pos| {
@@ -803,6 +836,10 @@ impl World {
         match ramp {
             Some(d) => {
                 if self.get(p) != BlockKind::Grass || self.is_step(p) || !turf(d.step(p, 0)) {
+                    return None;
+                }
+                // The top of a way up from under the ground: its foot stays level with that, not rounded up over it.
+                if self.ramp(d.opposite().step(p, -1)) == Some(d) {
                     return None;
                 }
             }
