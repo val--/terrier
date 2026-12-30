@@ -1,7 +1,7 @@
 extends Camera2D
 ## 2D map camera: WASD by position (ZQSD on AZERTY) / arrows or middle / right drag pan,
 ## wheel zooms.
-## Of the map full screen (Tab: main.gd set_view_2d), disabled while the 3D view shows: the mini-map has
+## Of the map full screen (main.gd set_view_2d), disabled while the 3D view shows: the mini-map has
 ## its own (minimap.gd).
 
 const ZOOM_MIN := 0.6

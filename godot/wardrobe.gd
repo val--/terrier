@@ -14,6 +14,7 @@ signal asked(index: int)
 const DwarfLooks := preload("res://dwarf_looks.gd")
 const Portrait := preload("res://portrait.gd")
 const UiKit := preload("res://creator/ui_kit.gd")
+const HudStyle := preload("res://hud_style.gd")
 const WIDTH := 404.0
 const PORTRAIT := Vector2i(376, 250)
 const LABELS := {"hair": "Hair", "beard": "Beard", "moustache": "Moustache", "eyebrows": "Eyebrows",
@@ -45,6 +46,7 @@ func _init(names: Callable, born: Callable, items: Dictionary) -> void:
 	_born = born
 	visible = false
 	theme = UiKit.make_theme()
+	add_theme_stylebox_override("panel", HudStyle.panel(Vector2(12.0, 10.0)))
 	custom_minimum_size.x = WIDTH
 
 

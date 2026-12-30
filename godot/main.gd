@@ -1,7 +1,7 @@
 extends Node3D
 ## Thin glue: forwards frame time to the Rust TerrierSim, clicks and hover to the 3D view, places props,
 ## shows feedback. Logic lives in Rust. One layout: the 3D view, full screen, and the mini-map top right
-## (minimap.gd); Tab puts the map full screen in its place, and back. The mini-map shows the same level as a character map (TerrierSlice). Orders are given in the 3D view cut at
+## (minimap.gd). The mini-map shows the same level as a character map (TerrierSlice). Orders are given in the 3D view cut at
 ## the level (L; TerrierView.pick_level): everything above the level (TerrierSim.view_level) is cut away.
 ## The digit keys pick the tool, a key being the
 ## tool's place on the tool bar (tool_bar.gd; the order is `Tool::ALL` in tool.rs): five orders,
@@ -14,7 +14,7 @@ extends Node3D
 ## a ladder names the levels it links.
 ## With the cut on, the level line also says where the level is against the surface at the view
 ## centre; the whole colony is seen from the side under the mini-map (side_view.gd).
-## The map full screen (Tab, set_view_2d) takes the same tools for the same cells.
+## The map full screen (set_view_2d, of the shots alone: no key shows it) takes the same tools for the same cells.
 ## F6 switches the map between its lively look (motion and light, the default) and the plain one;
 ## F7 adds scanlines and a vignette to the lively look (TerrierSlice, lively.rs).
 ## While the room tool or the stairs tool is held the 3D view is the planning view (planning.gd, set_planning; P: on or off): all the colony at once, its land open.
@@ -56,10 +56,7 @@ const BLOCKED_TIME := 4.0
 ## The help: one small label that names the key to all of them (HELP_ALL, help_full), by what they are
 ## for, a line each. {tool_keys} comes from the tools (_update_help).
 const HELP := "{H}: keys"
-const HELP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view only, no tool; again: whole world, then what is dug   {R}: turn stairs   {O}: see where a room's stairs come out\nCamera:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {Q} / {E}: rotate   {C}: angle   F4: shake on / off\nLevels:   PgUp / PgDn or {T} / {G}: level up / down   {L}: level cut on / off   {X}: low / full walls   F8: ghost terrain\nPlanning (room and stairs tools):   Right drag: turn   {X}: hide what is over the level   {P}: planning view on / off\nMap:   Tab: ASCII map   {K}: legend   F6: lively / plain   F7: scanlines   Mini-map: click to go there, wheel to zoom it\nDwarves:   {F}: follow one   {V} or click him in the whole world: his looks ({N}: what he does)   F9: hat lamps\nGame:   Space: pause   F3: performance\n{H}: close"
-## The same on the map.
-const HELP_MAP := "{H}: keys   Tab: 3D view"
-const HELP_MAP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view   {R}: turn stairs   {O}: see where a room's stairs come out\nMap:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {K}: legend   F6: lively / plain   F7: scanlines\nLevels:   PgUp / PgDn or {T} / {G}: level up / down\nGame:   Space: pause   F3: performance   Tab: 3D view\n{H}: close"
+const HELP_ALL := "Orders:   Left click: use the tool   {tool_keys}: tool   0: view only, no tool; again: whole world, then what is dug   {R}: turn stairs   {O}: see where a room's stairs come out\nCamera:   {W}{A}{S}{D} or middle drag: pan   Wheel or +/-: zoom   {Q} / {E}: rotate   {C}: angle   F4: shake on / off\nLevels:   PgUp / PgDn or {T} / {G}: level up / down   {L}: level cut on / off   {X}: low / full walls   F8: ghost terrain\nPlanning (room and stairs tools):   Right drag: turn   {X}: hide what is over the level   {P}: planning view on / off\nMap:   {K}: legend   F6: lively / plain   F7: scanlines   Mini-map: click to go there, wheel to zoom it\nDwarves:   {F}: follow one   {V} or click him in the whole world: his looks ({N}: what he does)   F9: hat lamps\nGame:   Space: pause   F3: performance\n{H}: close"
 ## The help's space inside a group, where a wrap never breaks (_whole_groups); the shots read the
 ## help with it turned back into a space.
 const NO_BREAK := "\u00a0"
@@ -197,6 +194,11 @@ const LADDER_STOP := GREY_BLUE
 @onready var highlight: MeshInstance3D = $Highlight
 @onready var help: Label = $HUD/Help
 @onready var level_label: Label = $HUD/Level
+## The level shown, with its buttons, and under it `level_label`: where it is, what is pointed at, who is followed.
+var level_panel: PanelContainer
+var level_title: Label
+## Who is in the colony and how he is.
+var colony: ColonyList
 @onready var message: Label = $HUD/Message
 ## The tool bar, bottom left (tool_bar.gd): greyed over the whole world.
 var tools: ToolBar
@@ -222,8 +224,6 @@ const MOST_WAYS := 6
 ## What is put down grows to its size in so many seconds; it lies at most so far from him.
 const PUT_GROWS := 0.25
 const PUT_NEAR := 1.6
-## How far past the grip at the end of the stairs laid out their tag is, in pixels.
-const PAST_GRIP := 34.0
 ## Half the width of the thread up planned stairs, and how thick their landings are drawn, in cells.
 const THREAD := 0.07
 const LANDING := 0.12
@@ -236,6 +236,8 @@ const DwarfView := preload("res://dwarf_view.gd")
 const BirchLogs := preload("res://birch_logs.gd")
 const DwarfLooks := preload("res://dwarf_looks.gd")
 const Wardrobe := preload("res://wardrobe.gd")
+const HudStyle := preload("res://hud_style.gd")
+const ColonyList := preload("res://colony_list.gd")
 const DigFeel := preload("res://dig_feel.gd")
 const SideView := preload("res://side_view.gd")
 const DwarfEye := preload("res://dwarf_eye.gd")
@@ -270,7 +272,7 @@ const RoomGhost := preload("res://room_ghost.gd")
 const ANYWHERE := Vector3i(0, -1, 0)
 const SaveGame := preload("res://save_game.gd")
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
-const HUD_PANEL := Color(0.08, 0.1, 0.13)
+const HUD_PANEL := HudStyle.BACK
 ## The map legend's samples (_build_map_legend): a light frame round each, so a dark one (the
 ## solid ground's fill, the unknown's black) reads on the dark panel.
 const LEGEND_FRAME := Color(0.56, 0.59, 0.64)
@@ -301,7 +303,7 @@ var perf: CanvasLayer
 ## dwarf's, the only one that shakes the camera.
 var feel: DigFeel
 var hover := {}
-## The main screen shows the map, full screen, not the 3D view (Tab, set_view_2d).
+## The main screen shows the map, full screen, not the 3D view (set_view_2d).
 var view_2d := false
 ## The mini-map, and whether it shows (the shots and the benches start without: most measure the screen).
 var minimap: MiniMap
@@ -830,7 +832,7 @@ func _ready() -> void:
 	minimap = MiniMap.new(slice, rig, camera, HUD_PANEL)
 	minimap.picked.connect(look_at_cell)
 	$HUD.add_child(minimap)
-	section = SectionView.new(sim, HUD_PANEL, MiniMap.BORDER)
+	section = SectionView.new(sim, HUD_PANEL)
 	$HUD.add_child(section)
 	section.pulled.connect(_pull_room)
 	section.moved.connect(_put_room)
@@ -880,17 +882,11 @@ func _ready() -> void:
 	for prop in $Props.get_children():
 		_show_prop(prop, true)
 	for label in [help, level_label, message]:
-		var panel := StyleBoxFlat.new()
-		panel.bg_color = HUD_PANEL
-		panel.set_corner_radius_all(6)
-		panel.content_margin_left = 8.0
-		panel.content_margin_right = 8.0
-		panel.content_margin_top = 3.0
-		panel.content_margin_bottom = 3.0
-		label.add_theme_stylebox_override("normal", panel)
+		label.add_theme_stylebox_override("normal", HudStyle.panel(Vector2(10.0, 4.0)) if label != level_label else StyleBoxEmpty.new())
 	help.gui_input.connect(func(event: InputEvent):
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			toggle_help())
+	_build_level_panel()
 	_apply_view()
 	_refresh_markers()  # the orders of a resumed game
 
@@ -963,8 +959,6 @@ func _process(delta: float) -> void:
 			grips.follow(_check_room() if _has_grips() else {}, _over_grip, arrivals, room_card.get_rect() if room_card.visible else Rect2())
 			planning.joined = arrivals.filter(func(out): return out.leads).map(func(out): return out.at)
 			var told := grips.places()
-			if stairs_tag.visible:
-				told.append(stairs_tag.get_rect())
 			_place_room_card(told)
 			if room_card.visible:
 				told.append(room_card.get_rect())
@@ -973,7 +967,7 @@ func _process(delta: float) -> void:
 				told.append(_box_on_screen(stood - Vector3(0.3, 0.0, 0.3), stood + Vector3(0.3, 1.0, 0.3)))
 			planning.follow(_check_room(), sim.view_level(), _room_height if _tool_is("room") else 1, told)
 			planning.keep_clear(_check_room() if _seen < 0 and not _room.is_empty() else {}, section.get_global_rect() if section.visible else Rect2(),
-				[level_label, pause_mark].filter(func(c): return c.is_visible_in_tree()).map(func(c): return c.get_global_rect()))
+				[level_panel, pause_mark].filter(func(c): return c.is_visible_in_tree()).map(func(c): return c.get_global_rect()))
 		else:
 			room_card.visible = false
 			room_ghost.visible = false
@@ -1065,7 +1059,7 @@ func _process(delta: float) -> void:
 	room_tags.visible = view_2d or (_level_cut() and not looking) or planning.on
 	_room_outlines.visible = room_tags.visible
 	if room_tags.visible:
-		var panels := [tools, minimap, section, room_card, journal, level_label, side, help, message, new_game, leave_room].filter(func(c): return c.visible)
+		var panels := [tools, minimap, section, room_card, journal, level_panel, colony, side, help, message, new_game, leave_room].filter(func(c): return c.visible)
 		var held: Array = panels.map(func(c): return c.get_global_rect())
 		if planning.on and not view_2d:
 			held += planning.ruler
@@ -1081,14 +1075,15 @@ func _process(delta: float) -> void:
 	if view_2d:
 		lines.append(_level_text())
 	elif planning.on:
-		lines.append("Planning · " + _level_cut_text())
+		lines.append_array(_level_depth())
 		lines.append("Right drag: turn   Wheel: zoom   {X}: %s   {P}:\u00a0level\u00a0cut".format({"X": _key_label(KEY_X), "P": _key_label(KEY_P)})
 			% ("show rooms above" if planning.lidded else "hide rooms above"))
 	elif _level_cut():
-		lines.append(_level_cut_text())
+		lines.append_array(_level_depth())
 		# Always there, so what is under it does not jump as the pointer comes and goes.
-		var pointed := _hover_text() if not looking else "PgUp / PgDn: levels   0: whole world"
-		lines.append(pointed if not pointed.is_empty() else _tools[sim.tool()].name + ": point at a block")
+		if not looking:
+			var pointed := _hover_text()
+			lines.append(pointed if not pointed.is_empty() else _tools[sim.tool()].name + ": point at a block")
 	if not who.is_empty():
 		lines.append(who)
 	elif not hover.get("ladder_text", "").is_empty():
@@ -1103,7 +1098,9 @@ func _process(delta: float) -> void:
 	level_label.visible = not lines.is_empty()
 	if level_label.visible:
 		level_label.text = "\n".join(lines)
-	_layout_hud()
+	level_title.text = "Whole world" if not view_2d and not planning.on and not _level_cut() \
+		else ("Planning · " if planning.on and not view_2d else "") + "Level %s" % sim.level_name(sim.view_level())
+	_layout_hud(real)
 	var high := 0.0
 	if _level_cut():
 		high = Altitude.of_level(sim.view_level() - sim.level_zero())
@@ -1150,8 +1147,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				rig.zoom_step(zoom)
 			return
 		match event.physical_keycode:
-			KEY_TAB when not event.echo:
-				set_view_2d(not view_2d)
 			KEY_SPACE when not event.echo:
 				toggle_pause()
 			KEY_F4 when not event.echo:
@@ -1499,19 +1494,53 @@ func _build_new_game() -> void:
 		_ask_new.get_cancel_button().grab_focus())
 
 
+## The level's panel, top left: its name large, a button up and one down, and `level_label` under them; then the dwarves' list.
+func _build_level_panel() -> void:
+	level_panel = PanelContainer.new()
+	level_panel.add_theme_stylebox_override("panel", HudStyle.panel(Vector2(10.0, 5.0)))
+	$HUD.add_child(level_panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 1)
+	level_panel.add_child(column)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	column.add_child(row)
+	level_title = Label.new()
+	level_title.add_theme_font_size_override("font_size", 20)
+	level_title.add_theme_color_override("font_color", ToolBar.GOLD)
+	level_title.custom_minimum_size.x = 124.0  # its buttons stay in their place whatever is told under them
+	row.add_child(level_title)
+	for by in [1, -1]:
+		var button := _hud_button("▲ PgUp" if by > 0 else "▼ PgDn")
+		button.add_theme_font_size_override("font_size", 13)
+		for state in ["normal", "hover", "pressed", "hover_pressed"]:
+			var back := HudStyle.panel(Vector2(7.0, 1.0))
+			back.bg_color = HUD_PANEL.lightened(0.09 if state == "normal" else 0.2)
+			back.set_corner_radius_all(5)
+			button.add_theme_stylebox_override(state, back)
+		button.pressed.connect(func(): step_level(by))
+		button.reparent(row)
+	level_label.reparent(column)
+	for label in [level_label, help]:
+		label.add_theme_font_size_override("font_size", 14)
+	for label in [level_label, help, message]:  # on their panel they need no outline
+		label.add_theme_constant_override("outline_size", 0)
+		label.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
+	level_panel.custom_minimum_size.x = ColonyList.WIDTH + 10.0
+	colony = ColonyList.new(sim)
+	colony.picked.connect(pick_dwarf)
+	$HUD.add_child(colony)
+
+
 ## A button of the HUD, on its dark panel, that no key presses.
 func _hud_button(text: String) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.focus_mode = Control.FOCUS_NONE  # Space pauses, it does not press it
 	for state in ["normal", "hover", "pressed", "hover_pressed"]:
-		var panel := StyleBoxFlat.new()
-		panel.bg_color = HUD_PANEL.lightened(0.15) if state == "hover" else HUD_PANEL
-		panel.set_corner_radius_all(6)
-		panel.content_margin_left = 10.0
-		panel.content_margin_right = 10.0
-		panel.content_margin_top = 3.0
-		panel.content_margin_bottom = 3.0
+		var panel := HudStyle.panel(Vector2(10.0, 4.0))
+		if state == "hover":
+			panel.bg_color = HUD_PANEL.lightened(0.15)
 		button.add_theme_stylebox_override(state, panel)
 	button.add_theme_font_size_override("font_size", 14)
 	$HUD.add_child(button)
@@ -1533,14 +1562,30 @@ func _build_wardrobe() -> void:
 
 ## The wardrobe on dwarf `index` (V, or a click on him in the whole world), the view following him.
 func open_wardrobe(index: int) -> void:
+	_go_to_dwarf(index)
+	wardrobe.open(index, dwarves.size(), dwarves[index].look)
+	_layout_hud()
+
+
+## A click on him in the dwarves' list: the view goes to him and stays on him, what he sees shown; again, it leaves him.
+func pick_dwarf(index: int) -> void:
+	if rig.follow == dwarves[index]:
+		rig.follow = null
+		if eye.index >= 0:
+			eye.close()
+	else:
+		cancel_drag()
+		_go_to_dwarf(index)
+	_layout_hud()
+
+
+func _go_to_dwarf(index: int) -> void:
 	if view_2d:
 		set_view_2d(false)
 	if not _level_cut() and not planning.on and world.is_buried(dwarves[index].global_position + Vector3.UP * 0.5):
 		set_level_cut(true, true)  # under the whole world he is not seen
 	rig.follow = dwarves[index]
-	wardrobe.open(index, dwarves.size(), dwarves[index].look)
 	eye.open(index)
-	_layout_hud()
 
 
 ## Shows the world to the dwarf whose eyes are open, or no more: not over the map nor the planning view.
@@ -1607,7 +1652,7 @@ func _scripted() -> bool:
 		func(a): return a.begins_with("--shots=") or a.begins_with("--bench"))
 
 
-## The main screen: the map, full screen and alone, or the 3D view (Tab). Nothing in the simulation
+## The main screen: the map, full screen and alone, for the shots that read it, or the 3D view, the player's only one. Nothing in the simulation
 ## changes; the other view's camera is centred on the same spot, at the same level. The one TerrierSlice draws the map
 ## alone or the mini-map.
 func set_view_2d(on: bool) -> void:
@@ -1713,8 +1758,6 @@ func _update_help() -> void:
 	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_F, KEY_L, KEY_T, KEY_G, KEY_R, KEY_O, KEY_K, KEY_H, KEY_C, KEY_X, KEY_V, KEY_N, KEY_P]:
 		labels[OS.get_keycode_string(key)] = _key_label(key)
 	var text := HELP_ALL if help_full else HELP
-	if view_2d:
-		text = HELP_MAP_ALL if help_full else HELP_MAP
 	help.text = _whole_groups(text.format(labels))
 
 
@@ -1978,22 +2021,16 @@ func _update_ghost() -> void:
 
 ## The level line in 3D with the cut on. It says where the level is against the surface at the
 ## view centre: the level just above the highest block of the columns there
-## (the look-at point; the dwarf's column in follow mode), as "Level −3 · 7 below the surface".
+## (the look-at point; the dwarf's column in follow mode), as "7 below the surface".
 ## The view centre, so the number answers "how deep is what I look at"; it
 ## changes as the view pans over hills.
-func _level_cut_text() -> String:
+func _level_depth() -> Array[String]:
 	var surface := sim.surface_level(rig.position.x, rig.position.z)
-	if surface < 0:
-		return "Level %s" % sim.level_name(sim.view_level())
 	var k := sim.view_level() - surface
-	var where := "surface level"
-	if k < 0:
-		where = "%d below the surface" % -k
-	elif k > 0:
-		where = "%d above the surface" % k
-	var named := "Level %s" % sim.level_name(sim.view_level())
 	# On the meadow the level says how deep it is.
-	return named if k != 0 and surface == sim.level_zero() else "%s · %s" % [named, where]
+	if surface < 0 or k != 0 and surface == sim.level_zero():
+		return []
+	return ["at the surface" if k == 0 else "%d %s the surface" % [absi(k), "below" if k < 0 else "above"]]
 
 
 ## Lays the HUD out, every frame (the window may be resized). The mini-map top right; the help top left,
@@ -2002,7 +2039,7 @@ func _level_cut_text() -> String:
 ## bottom left (greyed over the whole world, its line above it); the message bottom centre; the journal
 ## bottom right, lifted above the tool bar (and the room of its tip or line) when beside it there is no
 ## room. The legend above the tool bar, left out while it would cover another part.
-func _layout_hud() -> void:
+func _layout_hud(real := 0.0) -> void:
 	var view := get_viewport().get_visible_rect().size
 	var right := view.x  # where the mini-map starts
 	if minimap.visible:
@@ -2030,7 +2067,7 @@ func _layout_hud() -> void:
 	var beside_help := new_game.size.x + 8.0 if new_game.visible else 0.0
 	_fit(help, column - beside_help)
 	new_game.position = Vector2(help.get_rect().end.x + 8.0, help.position.y)
-	level_label.position.y = help.position.y + help.size.y + 4.0
+	level_panel.position = Vector2(help.position.x, help.position.y + help.size.y + 4.0)
 	pause_mark.visible = GameSpeed.paused()
 	_pause_edge.visible = pause_mark.visible
 	_pause_edge.size = view
@@ -2038,16 +2075,17 @@ func _layout_hud() -> void:
 	if pause_mark.visible:
 		pause_mark.reset_size()
 		pause_mark.position = Vector2(clampf(floorf((view.x - pause_mark.size.x) / 2.0), 12.0,
-			right - 12.0 - pause_mark.size.x), level_label.position.y)
+			right - 12.0 - pause_mark.size.x), level_panel.position.y)
 		level_column = pause_mark.position.x - 12.0 - help.position.x
-	_fit(level_label, level_column)
+	_fit(level_label, level_column - 22.0)
+	level_panel.reset_size()
 	leave_room.visible = planning.on and not view_2d and not _room_shown()
 	if leave_room.visible:
 		leave_room.reset_size()
-		var beside := level_label.get_rect().end.x + 8.0
-		leave_room.position = Vector2(beside, level_label.position.y) if beside + leave_room.size.x <= help.position.x + column \
-			else Vector2(help.position.x, level_label.get_rect().end.y + 6.0)
-	var under := level_label.position.y + (level_label.size.y + 6.0 if level_label.visible else 0.0)
+		var beside := level_panel.get_rect().end.x + 8.0
+		leave_room.position = Vector2(beside, level_panel.position.y) if beside + leave_room.size.x <= help.position.x + column \
+			else Vector2(help.position.x, level_panel.get_rect().end.y + 6.0)
+	var under := level_panel.get_rect().end.y + 6.0
 	var perf_x := help.position.x
 	perf.place(Vector2(perf_x, under), right - 12.0 - perf_x)
 	message.visible = not message.text.is_empty()
@@ -2067,6 +2105,12 @@ func _layout_hud() -> void:
 			message.position.x = x
 	if wardrobe != null and wardrobe.visible:
 		wardrobe.place(under, bar.position.y - 8.0)
+	# The dwarves, where nothing else is on the left: under the F3 readout.
+	colony.visible = not view_2d and not planning.on and not section.visible and not legend_on and not help_full \
+		and not (wardrobe != null and wardrobe.visible)
+	var above := maxf(under, perf.rect().end.y + 6.0) if perf.visible else under
+	colony.position = Vector2(help.position.x, above)
+	colony.follow(real, bar.position.y - 8.0 - above, rig.follow.index if rig.follow != null else -1)
 	journal.size = Vector2.ZERO
 	journal.position = view - journal.size - Vector2(12.0, 64.0 + over_eye)
 	if section.visible and journal.get_rect().intersects(section.get_rect()):  # a small window: its buttons stay clear
@@ -2085,7 +2129,7 @@ func _layout_hud() -> void:
 	map_legend.size = Vector2.ZERO
 	map_legend.position = Vector2(perf_x, bar.position.y - 8.0 - map_legend.size.y)
 	var legend := map_legend.get_global_rect().grow(4.0)
-	for other: Rect2 in [help.get_global_rect(), level_label.get_global_rect() if level_label.visible else Rect2(),
+	for other: Rect2 in [help.get_global_rect(), level_panel.get_global_rect(),
 			journal.get_global_rect() if journal.visible else Rect2(), perf.rect(),
 			side.get_global_rect() if side.visible else Rect2(),
 			minimap.get_global_rect() if minimap.visible else Rect2(),
@@ -2542,7 +2586,7 @@ func start_drag(screen_pos: Vector2) -> void:
 
 ## Drops the drag under way, with no order: its previews go, the HUD's readout of it gives way to
 ## `why` ("" says nothing: the caller says what it did, _noting_cancel). The one place a drag is
-## cancelled, called by whatever changes the frame its rectangle is laid in: the view (Tab), the level (PgUp/PgDn,
+## cancelled, called by whatever changes the frame its rectangle is laid in: the view, the level (PgUp/PgDn,
 ## T/G), the level cut (L), the tool (its key, or a click on the bar); and a drag released over the
 ## HUD (the mini-map too). The ladder
 ## tool placed and the room laid out are dropped the same way (but by a level change, which sets its depth), and by Esc or
@@ -2657,8 +2701,8 @@ func ladder_click(screen_pos: Vector2) -> void:
 
 
 ## The stairs tool's click (also used by the shots): its stairs are placed there, one level down from a floor or up in a wall as the hover shows them.
-## They are laid out then as a room is (`_room`, with `levels` and `turn`): the level keys say how far they go, R turns them, a click or Enter orders
-## them.
+## They are laid out then as a room is (`_room`, with `levels` and `turn`): the level keys say how far they go, R turns them, a click on another
+## cell moves them there, as far as they went; Enter or their button orders them, no click does.
 func stairs_click(screen_pos: Vector2) -> void:
 	if planning.on:
 		var room := _planned_room()
@@ -2672,7 +2716,14 @@ func stairs_click(screen_pos: Vector2) -> void:
 	if _open_ordered_at(at):
 		return
 	var from: Dictionary = sim.stairs_from(hover.block)
-	_room = {"from": from.cell, "to": from.cell, "levels": from.levels, "turn": from.turn}
+	var was := _room
+	_room = {"from": from.cell, "to": from.cell, "levels": from.levels, "turn": from.turn, "first": from.levels}
+	if was.has("levels"):
+		if was.has("id"):
+			_room.id = was.id
+		if was.get("first", from.levels) == from.levels:  # not from a floor to a wall
+			_room.levels = was.levels
+			_room.turn = was.turn
 	_update_hover(screen_pos)
 
 
@@ -2733,7 +2784,7 @@ func _on_screen(at: Vector3, behind := false) -> Vector2:
 
 ## The card and the ghost dwarf of the room laid out in the planning view, clear of `told`, what is written there already.
 func _place_room_card(told: Array[Rect2]) -> void:
-	var room := _check_room() if _has_grips() and not _room.has("levels") else {}
+	var room := _check_room() if _has_grips() else {}
 	room_ghost.follow(room, -camera.global_basis.z)
 	var frame := Rect2()
 	if not room.is_empty():
@@ -2745,7 +2796,7 @@ func _place_room_card(told: Array[Rect2]) -> void:
 			frame = frame.merge(_box_on_screen(Vector3(block), Vector3(block + Vector3i.ONE)))
 	var view := get_viewport().get_visible_rect().size
 	var taken: Array = told.duplicate()
-	for panel: Control in [section, minimap, journal, level_label, pause_mark, help, altitude]:
+	for panel: Control in [section, minimap, journal, level_panel, pause_mark, help, altitude]:
 		if panel.is_visible_in_tree():
 			taken.append(panel.get_global_rect())
 	var over: float = tools.get_global_rect().position.y - 8.0
@@ -2763,10 +2814,10 @@ func _box_on_screen(low: Vector3, high: Vector3) -> Rect2:
 	return all
 
 
-## The tag at the end of the stairs laid out, clear of the HUD.
+## The tag at the end of the stairs laid out, clear of the HUD; in the planning view their card says it (room_card.gd).
 func _place_stairs_tag() -> void:
 	var stairs := _check_room()
-	if not stairs.has("stairs"):
+	if not stairs.has("stairs") or _has_grips():
 		stairs_tag.follow({}, Vector2.INF, Rect2())
 		return
 	var up: bool = stairs.levels > 0
@@ -2778,11 +2829,9 @@ func _place_stairs_tag() -> void:
 		var at := _on_screen(Vector3(low.x if corner % 2 == 0 else high.x, high.y if up else low.y, low.z if corner < 2 else high.z), true)
 		end.y = minf(end.y, at.y) if up else maxf(end.y, at.y)
 		half = maxf(half, absf(at.x - end.x))
-	if _has_grips():  # past the grip there
-		end.y += -PAST_GRIP if up else PAST_GRIP
 	var view := get_viewport().get_visible_rect().size
 	var right := section.position.x if section.visible else view.x
-	var under := level_label.get_rect().end.y if level_label.visible else 0.0
+	var under := level_panel.get_rect().end.y
 	stairs_tag.follow(stairs, end, Rect2(6.0, under + 6.0, right - 12.0, tools.get_rect().position.y - under - 40.0), half)
 
 
@@ -3450,12 +3499,16 @@ func _open_dug_room(dug: Dictionary) -> bool:
 	return true
 
 
-## A click in the view while a room is laid out orders nothing; while that is one ordered or dug, not changed yet, a click on another such
+## A click in the view while a room is laid out orders nothing: stairs go to the cell clicked; while that is one ordered or dug, not changed yet, a click on another such
 ## takes that one.
 func _room_tap() -> void:
 	var there := _check_room()
 	if there.has("stairs") and not there.as_is:
-		room_click()
+		var mouse: Vector2 = get_viewport().get_mouse_position()
+		_update_hover(mouse)
+		var on: Vector3i = hover.block if hover.get("hit", false) else there.low
+		if on.x < there.low.x or on.x > there.high.x or on.z < there.low.z or on.z > there.high.z:
+			stairs_click(mouse)
 		return
 	if there.is_empty() or not there.as_is or not hover.hit or _open_planned(get_viewport().get_mouse_position()):
 		return
@@ -3520,7 +3573,7 @@ func _room_tall() -> int:
 ## What to do next with the room laid out (`room`: _check_room).
 func _room_hint(room: Dictionary) -> String:
 	if room.has("stairs"):
-		var act := "Enter or click: %s   " % ("change them" if room.ordered >= 0 else "dig them" if room.laid.is_empty() else "build them") if room.ok else "Enter: go %d   " % room.tall if room.tall > 0 else ""
+		var act := "click: move them   Enter: %s   " % ("change them" if room.ordered >= 0 else "dig them" if room.laid.is_empty() else "build them") if room.ok else "Enter: go %d   " % room.tall if room.tall > 0 else ""
 		return "PgUp / PgDn: how far   R: turn   %s" % ("Esc: close" if room.as_is else act + "Esc: drop them")
 	var spiral := _room_access == "spiral"
 	if _room.is_empty():
@@ -3844,7 +3897,7 @@ func pick_at(screen_pos: Vector2) -> Dictionary:
 		var sight: Array[Vector3] = rig.ray(screen_pos)
 		var from := sight[0]
 		var along := sight[1]
-		if planning.on:  # the storey's floor, whatever is before it
+		if planning.on:  # the level's floor, whatever is before it
 			var at := planning.floor_along(from, along)
 			var room := planning.room_along(from, along) if _tool_is("stairs") else {}
 			if not room.is_empty() and room.low.y == sim.view_level():  # its back wall: the floor before it
@@ -4778,10 +4831,7 @@ func set_caverns(on: bool) -> void:
 ## colours), in the map's font.
 func _build_map_legend() -> void:
 	map_legend = PanelContainer.new()
-	var panel := StyleBoxFlat.new()
-	panel.bg_color = HUD_PANEL
-	panel.set_corner_radius_all(6)
-	panel.set_content_margin_all(8.0)
+	var panel := HudStyle.panel(Vector2(8.0, 8.0))
 	# Rows packed (no gap, 18 px each: 13 px text) and 4 px above and below them: at 1280 x 720
 	# the legend's 24 rows fit between the level line and the room of the tool bar's tip, the map
 	# alone's taller help too.
@@ -4827,13 +4877,7 @@ func _frame_sample(glyph: Label) -> void:
 func _build_pause_mark() -> void:
 	pause_mark = PanelContainer.new()
 	pause_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var panel := StyleBoxFlat.new()
-	panel.bg_color = HUD_PANEL
-	panel.set_corner_radius_all(6)
-	panel.content_margin_left = 10.0
-	panel.content_margin_right = 10.0
-	panel.content_margin_top = 1.0
-	panel.content_margin_bottom = 1.0
+	var panel := HudStyle.panel(Vector2(12.0, 3.0))
 	pause_mark.add_theme_stylebox_override("panel", panel)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)

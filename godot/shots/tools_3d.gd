@@ -27,8 +27,8 @@ const ZOOM := 16.0
 const DEPTH := 4
 
 ## How high over his feet a pickaxe is held near the top of its swing, in metres: the two-handed dig
-## (dwarf_bases.py `dig`) takes its grip from 0.36 up to 0.64.
-const RAISED := 0.55
+## (dwarf_bases.py `dig`) takes its grip from 0.36 up to 0.64, on a dwarf drawn three quarters as tall.
+const RAISED := 0.41
 
 var kit: ShotKit
 var main: Node3D

@@ -121,7 +121,7 @@ func _samples(level: int) -> Dictionary:
 	var floors := []
 	var cap_blocks := {}
 	var hud := []
-	for control in [main.help, main.level_label, main.side]:
+	for control in [main.help, main.level_panel, main.colony, main.side]:
 		if control.visible:
 			hud.append(control.get_global_rect().grow(6.0))
 	for y in range(AREA.position.y, AREA.end.y, STEP):

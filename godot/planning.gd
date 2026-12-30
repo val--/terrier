@@ -436,9 +436,10 @@ func room_along(from: Vector3, along: Vector3) -> Dictionary:
 	return found
 
 
-## Where a line of sight meets the storey's floor, x and z; not finite over the horizon.
+## Where a line of sight meets the floor of the level shown, x and z; not finite over the horizon. Not the storey's bottom: stairs laid
+## out go down under it, and what was pointed at slid aside as they did.
 func floor_along(from: Vector3, along: Vector3) -> Vector2:
-	var far := (storey.x - from.y) / along.y if absf(along.y) > 1e-3 else -1.0
+	var far := (_sim.view_level() - from.y) / along.y if absf(along.y) > 1e-3 else -1.0
 	return Vector2(from.x + along.x * far, from.z + along.z * far) if far > 0.0 else Vector2.INF
 
 

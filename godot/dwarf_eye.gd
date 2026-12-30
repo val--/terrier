@@ -6,6 +6,7 @@ extends PanelContainer
 signal closed
 
 const UiKit := preload("res://creator/ui_kit.gd")
+const HudStyle := preload("res://hud_style.gd")
 ## The layer of what he sees (view3d.rs EYE_LAYER, xray.gdshader and tree.gdshaderinc EYE). The main camera leaves it out: what is on this one
 ## alone is for him only, what is on the first one alone for the player only.
 const SEEN := 1 << 18
@@ -43,6 +44,7 @@ func _init(names: Callable, ground: TerrierView) -> void:
 	_names = names
 	visible = false
 	theme = UiKit.make_theme()
+	add_theme_stylebox_override("panel", HudStyle.panel(Vector2(8.0, 6.0)))
 	var column := VBoxContainer.new()
 	add_child(column)
 	var head := HBoxContainer.new()

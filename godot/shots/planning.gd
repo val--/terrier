@@ -146,7 +146,7 @@ func _lays_out() -> bool:
 	for cell: Vector3i in stairs.way + stairs.entry:
 		for corner: Vector3 in main.planning._corners(Vector3(cell), Vector3(cell + Vector3i.ONE)):
 			var on: Vector2 = main.camera.unproject_position(corner)
-			if main.level_label.get_global_rect().has_point(on) or main.section.get_global_rect().has_point(on) or not Rect2(Vector2.ZERO, _screen()).has_point(on):
+			if main.level_panel.get_global_rect().has_point(on) or main.section.get_global_rect().has_point(on) or not Rect2(Vector2.ZERO, _screen()).has_point(on):
 				return kit.fail("planning shots: the stairs, at %s, are under what is written" % on)
 	await kit.shot("119c_stairs_clear")
 	main.section.access_chosen.emit("")
@@ -218,7 +218,7 @@ func _is_left() -> bool:
 			main.pick_tool(main.tool_index("room"))
 			await _arrive()
 			await kit.frames(3)
-			if not _shown("picked") or not main.leave_room.visible or main.leave_room.get_global_rect().intersects(main.level_label.get_global_rect()):
+			if not _shown("picked") or not main.leave_room.visible or main.leave_room.get_global_rect().intersects(main.level_panel.get_global_rect()):
 				return kit.fail("planning shots: no button to leave the view")
 			if button:
 				await kit.shot("119g_a_way_out")
@@ -271,3 +271,15 @@ func _drag_right(from: Vector2, to: Vector2) -> void:
 			move.button_mask = MOUSE_BUTTON_MASK_RIGHT
 			Input.parse_input_event(move)
 		await kit.frames(1)
+
+
+## A click on `button`, which nothing covers.
+func _push(button: Button) -> bool:
+	var at := button.get_global_rect().get_center()
+	kit.hover(at)
+	await kit.frames(2)
+	if main.get_viewport().gui_get_hovered_control() != button:
+		return kit.fail("shots: over %s is %s" % [button.text, main.get_viewport().gui_get_hovered_control()])
+	kit.click(at)
+	await kit.frames(4)
+	return true

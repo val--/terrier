@@ -12,6 +12,7 @@ extends PanelContainer
 signal picked(index: int)
 signal looked
 
+const HudStyle := preload("res://hud_style.gd")
 const PALE := Color("f4f1ea")
 const INK := Color("1d232c")
 const GOLD := Color(1, 0.86, 0.3)
@@ -60,7 +61,7 @@ static func how(tool: Dictionary) -> String:
 		"stockpile": return "drag an area (from a stockpile: take it out)"
 		"cancel": return "click or drag over orders"
 		"ladder": return "click, PgDn / PgUp, click"
-		"stairs": return "click, PgDn / PgUp: how far, R: turn, click"
+		"stairs": return "click, PgDn / PgUp: how far, R: turn, Enter"
 		"room": return "drag its floor or click a dug one, shape it in its section, click"
 	return "click"
 
@@ -77,10 +78,8 @@ func _init(tool_info: Array, panel: Color) -> void:
 	_bold = FontVariation.new()
 	_bold.base_font = ThemeDB.fallback_font
 	_bold.variation_embolden = 0.6
-	var back := StyleBoxFlat.new()
+	var back := HudStyle.panel(Vector2(4.0, 4.0))
 	back.bg_color = panel
-	back.set_corner_radius_all(6)
-	back.set_content_margin_all(4.0)
 	add_theme_stylebox_override("panel", back)
 	mouse_exited.connect(_set_hovered.bind(-1))
 	var row := HBoxContainer.new()
@@ -123,15 +122,7 @@ func _init(tool_info: Array, panel: Color) -> void:
 	tip.top_level = true
 	tip.z_index = 1
 	tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var tip_style := StyleBoxFlat.new()
-	tip_style.bg_color = Color(panel, 0.97)
-	tip_style.border_color = Color(PALE, 0.3)
-	tip_style.set_border_width_all(1)
-	tip_style.set_corner_radius_all(4)
-	tip_style.content_margin_left = 8
-	tip_style.content_margin_right = 8
-	tip_style.content_margin_top = 2
-	tip_style.content_margin_bottom = 3
+	var tip_style := HudStyle.panel(Vector2(10.0, 3.0))
 	tip.add_theme_stylebox_override("panel", tip_style)
 	_tip_label = Label.new()
 	_tip_label.add_theme_font_size_override("font_size", LABEL_SIZE)
@@ -144,13 +135,7 @@ func _init(tool_info: Array, panel: Color) -> void:
 	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	line.add_theme_font_size_override("font_size", LINE_SIZE)
 	line.add_theme_color_override("font_color", PALE)
-	var line_style := StyleBoxFlat.new()
-	line_style.bg_color = panel
-	line_style.set_corner_radius_all(6)
-	line_style.content_margin_left = 8
-	line_style.content_margin_right = 8
-	line_style.content_margin_top = 3
-	line_style.content_margin_bottom = 4
+	var line_style := HudStyle.panel(Vector2(10.0, 4.0))
 	line.add_theme_stylebox_override("normal", line_style)
 	line.visible = false
 	add_child(line)

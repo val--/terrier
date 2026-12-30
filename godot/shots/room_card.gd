@@ -82,22 +82,11 @@ func _reads(name: String, text: String) -> bool:
 		return kit.fail("room card shots: %s: it says %s" % [name, card._title.text])
 	if not Rect2(Vector2.ZERO, _screen()).encloses(place):
 		return kit.fail("room card shots: %s: out of the view at %s" % [name, place])
-	for other: Rect2 in main.grips.places() + [main.section.get_global_rect(), main.tools.get_global_rect(), main.level_label.get_global_rect(), main.message.get_global_rect()]:
+	for other: Rect2 in main.grips.places() + [main.section.get_global_rect(), main.tools.get_global_rect(), main.level_panel.get_global_rect(), main.message.get_global_rect()]:
 		if place.intersects(other):
 			return kit.fail("room card shots: %s: at %s it covers %s" % [name, place, other])
 	var room: Dictionary = main._check_room()
 	var ghost: Vector3i = main.room_ghost.cell
 	if main.room_ghost.visible and (ghost.y != room.low.y or ghost in room.way or ghost in room.entry or ghost != ghost.clamp(room.low, room.high)):
 		return kit.fail("room card shots: %s: the ghost stands at %s" % [name, ghost])
-	return true
-
-
-func _push(button: Button) -> bool:
-	var at := button.get_global_rect().get_center()
-	kit.hover(at)
-	await kit.frames(2)
-	if main.get_viewport().gui_get_hovered_control() != button:
-		return kit.fail("room card shots: over %s is %s" % [button.text, main.get_viewport().gui_get_hovered_control()])
-	kit.click(at)
-	await kit.frames(4)
 	return true

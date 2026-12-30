@@ -3,8 +3,8 @@ extends RefCounted
 ## (`--layout-only` runs it alone; in the full run too), on a new game of the seed-42 world with 4
 ## dwarves, free time off, on their level. Each fails when two parts of the HUD overlap or one leaves the
 ## window (`hud_shot`, which other scenarios borrow with `button`). The screen as a game opens it (70a;
-## fails unless the mini-map is in the top right corner, on the 3D view's centre and level). Last, Tab: the map
-## full screen, alone, a dig clicked and the level changed there; Tab again: the 3D view on the same place
+## fails unless the mini-map is in the top right corner, on the 3D view's centre and level). Last, the map
+## full screen, alone, a dig clicked and the level changed there, then the 3D view on the same place
 ## and level (70i, 70j). A wheel over the mini-map zooms it alone; a click on it moves the 3D view to the cell
 ## clicked, a drag goes on moving it, and neither orders a thing (70b). E turns the 3D view: the
 ## mini-map's outline turns, the map stays north up; a pan is followed (70c). A dig drag in the 3D view
@@ -71,7 +71,7 @@ func run() -> bool:
 	if not await kit.pick_tool("dig_down"):
 		return false
 	var ok: bool = await _opens() and await _wheel_and_click() and await _follows() \
-		and await _drag() and await _journal() and await _help_and_legend() and await _tab() and await _whole_world()
+		and await _drag() and await _journal() and await _help_and_legend() and await _dwarves() and await _map() and await _whole_world()
 	close()
 	return ok
 
@@ -224,14 +224,44 @@ func _help_and_legend() -> bool:
 	return true
 
 
-func _tab() -> bool:
+## A click on a dwarf's row goes to him and shows what he sees, one more leaves him; the level's buttons go up and down.
+func _dwarves() -> bool:
+	for on in [true, false]:
+		var row: Vector2 = main.colony.row(0).get_global_rect().get_center()
+		button(row, MOUSE_BUTTON_LEFT, true)
+		button(row, MOUSE_BUTTON_LEFT, false)
+		await kit.seconds(0.4)
+		if (main.rig.follow == main.dwarves[0]) != on or main.eye.visible != on:
+			return kit.fail("layout shots: a click on a dwarf's row: followed %s, his eye %s, wanted %s" % [main.rig.follow, main.eye.visible, on])
+		if on and not await hud_shot("70k_layout_dwarf_followed"):
+			return false
+	main.sim.set_view_level(LEVEL)
+	main._on_level_changed()
+	look_at(CENTRE)
+	await kit.seconds(0.4)
+	for by in [1, -1]:
+		var level: int = main.sim.view_level()
+		var arrow: Vector2 = main.level_title.get_parent().get_child(1 if by > 0 else 2).get_global_rect().get_center()
+		button(arrow, MOUSE_BUTTON_LEFT, true)
+		button(arrow, MOUSE_BUTTON_LEFT, false)
+		await kit.seconds(0.4)
+		if main.sim.view_level() != level + by:
+			return kit.fail("layout shots: the level's button goes from %d to %d" % [level, main.sim.view_level()])
+	return true
+
+
+## The map full screen, as the shots that read it have it; the player has no key for it.
+func _map() -> bool:
 	var at := Vector2(main.rig.position.x, main.rig.position.z)
 	kit.key(KEY_TAB)
+	await kit.frames(3)
+	if main.view_2d:
+		return kit.fail("layout shots: Tab still puts the map full screen")
+	main.set_view_2d(true)
 	await kit.seconds(0.4)
 	var centre: Vector2 = main.map_camera.position / main.slice.cell_size()
-	if not main.view_2d or main.minimap.visible or not main.slice.is_visible_in_tree() or centre.distance_to(at) > 0.05 \
-			or not main.help.text.replace(main.NO_BREAK, " ").contains("Tab: 3D view"):
-		return kit.fail("layout shots: Tab does not put the map full screen on the 3D view's place (%s, %s)" % [centre, at])
+	if not main.view_2d or main.minimap.visible or not main.slice.is_visible_in_tree() or centre.distance_to(at) > 0.05:
+		return kit.fail("layout shots: the map is not full screen on the 3D view's place (%s, %s)" % [centre, at])
 	var orders: int = main.sim.designated_blocks().size()
 	await kit.stop_time()
 	var cell: Vector2 = kit.cell_on_screen(Vector3i(PIT[1].x, LEVEL, PIT[1].y))
@@ -248,13 +278,13 @@ func _tab() -> bool:
 	await kit.hold_key(KEY_D, KEY_D)
 	await kit.seconds(0.2)
 	centre = main.map_camera.position / main.slice.cell_size()
-	kit.key(KEY_TAB)
+	main.set_view_2d(false)
 	await kit.seconds(0.4)
 	at = Vector2(main.rig.position.x, main.rig.position.z)
-	print("layout tab back: 3D at %s, the map was on %s" % [main.rig.position, centre])
+	print("layout back: 3D at %s, the map was on %s" % [main.rig.position, centre])
 	if main.view_2d or not main.minimap.visible or at.distance_to(centre) > 0.05 or main.sim.view_level() != LEVEL - 1 \
 			or absf(main.rig.position.y - (LEVEL - 1 + main.rig.FOLLOW_OFFSET.y)) > 0.05:
-		return kit.fail("layout shots: Tab does not come back to the 3D view on the map's place and level")
+		return kit.fail("layout shots: the 3D view does not come back on the map's place and level")
 	if not await hud_shot("70j_layout_back_in_3d"):
 		return false
 	kit.key(KEY_PAGEUP)
@@ -274,7 +304,7 @@ func _whole_world() -> bool:
 ## A shot, failing first when two shown parts of the HUD overlap or one leaves the window.
 func hud_shot(name: String) -> bool:
 	await kit.frames(1)
-	var parts := {"help": main.help, "level line": main.level_label, "legend": main.map_legend,
+	var parts := {"help": main.help, "level": main.level_panel, "dwarves": main.colony, "legend": main.map_legend,
 		"tool bar": main.tools, "tool bar's line": main.tools.line, "tool tip": main.tools.tip,
 		"side view": main.side, "new game": main.new_game, "journal": main.journal, "message": main.message, "mini-map": main.minimap,
 		"pause mark": main.pause_mark}

@@ -21,7 +21,7 @@ const FONT_SIZE := 13
 ## Seconds between two pictures as the view moves, and when only the ground or the orders changed: all of the world is looked through for that.
 const LOOK_EVERY := 0.25
 const LOOK_AGAIN := 1.0
-const BORDER := Color(0.85, 0.82, 0.74, 0.9)
+const HudStyle := preload("res://hud_style.gd")
 const TEXT := Color("f4f1ea")
 const NUMBER := Color(0.66, 0.69, 0.74)
 const MARKER := Color(1, 1, 1)
@@ -52,7 +52,7 @@ var _across := 8.0
 var _level := -1
 ## The level pointed at, -1 for none.
 var _pointed := -1
-var _panel := StyleBoxFlat.new()
+var _panel := HudStyle.panel()
 var _picture: ImageTexture
 var _seen := []
 var _wait := 0.0
@@ -63,8 +63,6 @@ func _init(of: TerrierSim, panel_color: Color) -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	clip_contents = true
 	_panel.bg_color = panel_color
-	_panel.border_color = BORDER
-	_panel.set_border_width_all(2)
 	mouse_exited.connect(func(): _pointed = -1)
 
 

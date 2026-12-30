@@ -4,7 +4,7 @@ extends RefCounted
 ## by a release where there is no block. Set up as layout.gd (seed 42, the 3D view
 ## and its mini-map, on the dwarves' level), whose helpers it borrows. For each case a dig drag
 ## on the meadow, left held, then: L (the whole world shown)
-## and a release; Tab (the map) and a release; a level down (PgDn); another tool's key (Dig
+## and a release; the map full screen and a release; a level down (PgDn); another tool's key (Dig
 ## down); a release over the tool bar; a release over the help text or the
 ## mini-map. Each fails unless the drag is gone, no block was
 ## ordered, no SCRIPT ERROR was printed, and the HUD's readout says the drag was dropped. Shot 64: the readout after the release over the tool bar. Then the
@@ -63,7 +63,7 @@ func run() -> bool:
 		return false
 	OS.add_logger(errors)
 	var ok: bool = await _case("the whole world", _whole_world, "Whole world (0: what is dug under it) (drag cancelled)") \
-		and await _case("Tab", _tab, "Drag cancelled") \
+		and await _case("the map", _map, "Drag cancelled") \
 		and await _case("level down", _level_down, "Drag cancelled") \
 		and await _case("another tool", _other_tool, "Drag cancelled") \
 		and await _case("release over the tool bar", _release_over.bind(main.tools),
@@ -162,8 +162,8 @@ func _whole_world() -> void:
 	layout.button(main.get_viewport().get_visible_rect().get_center(), MOUSE_BUTTON_LEFT, false)
 
 
-func _tab() -> void:
-	kit.key(KEY_TAB)
+func _map() -> void:
+	main.set_view_2d(true)
 	await kit.seconds(0.2)
 	layout.button(main.get_viewport().get_visible_rect().get_center(), MOUSE_BUTTON_LEFT, false)
 

@@ -76,7 +76,7 @@ extends Node
 ## food, nobody eats or sleeps), the world it was made for, and with hidden caverns (main.gd starts
 ## the shots so; underground.gd turns them off for its second half). The shots start without
 ## the mini-map (main.gd `minimap_on`), as most measure the screen; layout.gd `open` gives the game's layout,
-## and `main.set_view_2d` the map full screen (Tab).
+## and `main.set_view_2d` the map full screen.
 ## Before all of them, on the untouched world, the readability of the level cut (readability.gd,
 ## 00). With `--unknown-shots=<dir>`, only the hidden underground review shots (unknown.gd).
 ## Shared helpers are in shots/kit.gd.

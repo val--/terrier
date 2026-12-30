@@ -1,7 +1,8 @@
 extends "res://shots/planning.gd"
 ## Shots 123 (`--stairs-plan-only`, in no other run): the stairs tool in the planning view, by the fort of fort.gd: it opens with the tool on the
 ## level shown, a click in a room dug starts stairs on its floor whatever the level shown (123a), their end is pulled down and up (123b, 123c), all
-## of them up (123d), turned by the pill, moved with the mouse; from the grass down into a room, it is told (123e); ordered (123f). The room tool and
+## of them up (123d), turned by the pill, moved with the mouse; from the grass down into a room, it is told (123e); ordered (123f).
+## Their card drops them, orders them and cancels them, with the mouse (123g). The room tool and
 ## the stairs tool keep the view from one to the other. Fails unless each does what it says.
 
 
@@ -53,7 +54,7 @@ func _pull_part(part: String, by: Vector3) -> Dictionary:
 	await _arrive()
 	await kit.frames(2)
 	var at: Vector2 = main.grips.middle_of(part)
-	if not at.is_finite() or not Rect2(Vector2.ZERO, _screen()).has_point(at) or main.stairs_tag.get_rect().has_point(at):
+	if not at.is_finite() or not Rect2(Vector2.ZERO, _screen()).has_point(at) or main.room_card.get_rect().has_point(at):
 		kit.fail("stairs plan shots: the grip %s is at %s" % [part, at])
 		return {}
 	var stand: Vector3 = main.grips.anchor(part)
@@ -108,6 +109,16 @@ func _from_a_room() -> bool:
 	stairs = main._check_room()
 	if stairs.is_empty() or stairs.start == cell or stairs.start.y != cell.y:
 		return kit.fail("stairs plan shots: dragged, they start at %s" % stairs.get("start"))
+	# A click on a cell near them moves them there: it ordered them, and the dwarves dug at once.
+	var levels: int = stairs.levels
+	for to: Vector3i in [Vector3i(hall.low.x, hall.low.y, hall.high.z), Vector3i(hall.high.x - 1, hall.low.y, hall.low.z + 1)]:
+		await _arrive()
+		await _click(main.camera.unproject_position(Vector3(to) + Vector3(0.5, 0.0, 0.5)))
+		stairs = main._check_room()
+		if stairs.is_empty() or stairs.start != to or stairs.levels != levels:
+			return kit.fail("stairs plan shots: a click on %s: %s from %s" % [to, stairs.get("text"), stairs.get("start")])
+	await _arrive()
+	await kit.shot("123d_clicked_elsewhere")
 	if main.sim.designated_blocks().size() != orders:
 		return kit.fail("stairs plan shots: pulling them ordered something")
 	kit.key(KEY_ESCAPE)
@@ -143,11 +154,50 @@ func _joins() -> bool:
 	print("stairs plan: %s, told %s, joined %s" % [main._check_room().text, main.grips.told(), main.planning.joined])
 	if not main._check_room().ok:
 		return kit.fail("stairs plan shots: from the grass: %s" % main._check_room().text)
+	var laid: Dictionary = main._room.duplicate()
+	if not _card_reads("Dig them"):
+		return false
+	if not await _push(main.room_card._drop) or not main._room.is_empty() or not main.sim.designated_blocks().is_empty():
+		return kit.fail("stairs plan shots: Drop them pressed, they are still there")
+	main._room = laid.duplicate()
+	await kit.frames(3)
+	await _arrive()
+	if not await _push(main.room_card._order) or main.sim.rooms_ordered().size() != 1:
+		return kit.fail("stairs plan shots: Dig them pressed, ordered: %s" % [main.sim.rooms_ordered()])
+	main.open_ordered_room(main.sim.rooms_ordered()[0])
+	await kit.frames(3)
+	await _arrive()
+	await kit.shot("123g_to_cancel")
+	if not _card_reads("Nothing to change") or not main.room_card._cancel.visible:
+		return kit.fail("stairs plan shots: ordered, their card does not cancel them")
+	if not await _push(main.room_card._cancel):
+		return false
+	if main._ask_cancel.visible:  # a dwarf struck them already
+		main._ask_cancel.get_ok_button().pressed.emit()
+		main._ask_cancel.hide()
+		await kit.frames(3)
+	if not main.sim.rooms_ordered().is_empty():
+		return kit.fail("stairs plan shots: Cancel them pressed, they are still ordered")
+	main._room = laid
+	await kit.frames(3)
 	kit.key(KEY_ENTER)
 	await kit.frames(6)
 	await kit.shot("123f_ordered")
 	if main.sim.designated_blocks().is_empty() or not main._room.is_empty() or not _shown("once ordered"):
 		return kit.fail("stairs plan shots: Enter orders nothing")
+	return true
+
+
+## Their card says how far they go, its button `does`, and it covers no grip; their tag is not there twice.
+func _card_reads(does: String) -> bool:
+	var card: Control = main.room_card
+	var place := card.get_global_rect()
+	print("card: %s | %s | %s | %s | %s at %s" % [card._title.text, card._verdict.text, card._order.text, card._drop.text, card._cancel.text, place])
+	if not card.visible or main.stairs_tag.visible or card._access.visible or card._title.text != main._check_room().label or not card._order.text.begins_with(does):
+		return kit.fail("stairs plan shots: the card says %s, %s" % [card._title.text, card._order.text])
+	for other: Rect2 in main.grips.places() + [main.section.get_global_rect(), main.tools.get_global_rect(), main.level_panel.get_global_rect()]:
+		if place.intersects(other):
+			return kit.fail("stairs plan shots: the card at %s covers %s" % [place, other])
 	return true
 
 

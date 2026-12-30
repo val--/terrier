@@ -8,14 +8,14 @@ extends PanelContainer
 signal picked(at: Vector2)
 
 ## Its width, a share of the window's, and its height, a share of its width.
-const WIDTH := 0.28
+const WIDTH := 0.24
 const ASPECT := 0.75
 ## The map camera's zoom at the start (8 pixels a cell) and its limits.
 const ZOOM := 1.0
 const ZOOM_MIN := 0.4
 const ZOOM_MAX := 4.0
 const ZOOM_STEP := 1.15
-const BORDER := Color(0.85, 0.82, 0.74, 0.9)
+const HudStyle := preload("res://hud_style.gd")
 const OUTLINE := Color(1.0, 0.92, 0.6, 0.85)
 const SECTION := Color(1.0, 0.89, 0.47, 0.6)
 ## The arrow's length in pixels.
@@ -36,11 +36,7 @@ func _init(slice: TerrierSlice, rig: Node3D, camera: Camera3D, panel_color: Colo
 	_slice = slice
 	_rig = rig
 	_camera = camera
-	var frame := StyleBoxFlat.new()
-	frame.bg_color = panel_color
-	frame.border_color = BORDER
-	frame.set_border_width_all(2)
-	frame.set_content_margin_all(2.0)
+	var frame := HudStyle.panel(Vector2(5.0, 5.0))
 	add_theme_stylebox_override("panel", frame)
 	var box := SubViewportContainer.new()
 	box.stretch = true

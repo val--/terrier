@@ -113,7 +113,7 @@ func _in_3d() -> bool:
 	await kit.park_mouse()
 	layout.open()
 	await kit.seconds(0.8)
-	if not _active_in_3d(main.tool_index("fell"), "Tab"):
+	if not _active_in_3d(main.tool_index("fell"), "the map"):
 		return false
 	_measure("3D")
 	if not await layout.hud_shot("67e_bar_3d"):
@@ -161,7 +161,7 @@ func _in_3d() -> bool:
 	await kit.seconds(0.3)
 	if not _active_in_3d(cancel, "a click on Cancel's cell"):
 		return false
-	kit.key(KEY_TAB)
+	main.set_view_2d(true)
 	await kit.seconds(0.3)
 	kit.key(KEY_0)
 	await kit.seconds(0.3)

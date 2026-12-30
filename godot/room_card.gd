@@ -1,6 +1,7 @@
 extends PanelContainer
 ## The card beside the room laid out in the planning view: how large it is and how much ground is left over it, whether it can be and what it takes, its
 ## access, and the buttons that order it, drop it or cancel it. The same as the section's (section_view.gd), which stays beside it for now.
+## Of stairs it says how far they go, and has the same buttons but for the access: it stands for their tag there (stairs_tag.gd).
 ## main.gd says where the room is each frame (follow), and acts on its signals. Under the pointer it takes the click; not while a grip is pulled over it.
 
 signal access_chosen(kind: String)
@@ -23,6 +24,7 @@ var _panel := StyleBoxFlat.new()
 var _title: Label
 var _verdict: Label
 var _kinds := {}
+var _access: Control
 var _order: Button
 var _drop: Button
 var _cancel: Button
@@ -48,6 +50,7 @@ func _init(panel_color: Color) -> void:
 	_title = _line(lines, 16, PALE)
 	_verdict = _line(lines, 14, PALE)
 	var kinds := _row(lines)
+	_access = kinds
 	for kind: String in ["", "stairs", "spiral"]:
 		_kinds[kind] = _button(kinds, func(): access_chosen.emit(kind))
 	_kinds["stairs"].text = "Stairs"
@@ -56,7 +59,6 @@ func _init(panel_color: Color) -> void:
 	_order = _button(does, func(): (fitted if _fits else ordered).emit())
 	_drop = _button(does, func(): dropped.emit())
 	_cancel = _button(does, func(): called_off.emit())
-	_cancel.text = "Cancel it"
 	_paint(_cancel, TONES.bad)
 
 
@@ -64,7 +66,7 @@ func _init(panel_color: Color) -> void:
 ## of, and what it had better not hide (`better`); `held`: something is pulled, the card stays where it is and lets the mouse through; `view`: how
 ## the camera looks.
 func follow(room: Dictionary, asked: String, frame: Rect2, inside: Rect2, taken: Array, better: Array, held: bool, view: Variant) -> void:
-	var shown: bool = not room.is_empty() and not room.has("stairs") and frame.has_area()
+	var shown: bool = not room.is_empty() and frame.has_area()
 	mouse_filter = MOUSE_FILTER_IGNORE if held else MOUSE_FILTER_STOP
 	for button: Button in _kinds.values() + [_order, _drop, _cancel]:
 		button.mouse_filter = mouse_filter
@@ -81,7 +83,7 @@ func follow(room: Dictionary, asked: String, frame: Rect2, inside: Rect2, taken:
 
 
 func _tell(room: Dictionary, asked: String) -> void:
-	var said := [room.low, room.high, room.over, room.ok, room.as_is, room.verdict, room.tone, room.ordered, room.tall, room.down, room.mends, room.entry.is_empty(), room.get("no_entry"), asked]
+	var said := [room.low, room.high, room.over, room.ok, room.as_is, room.verdict, room.tone, room.ordered, room.tall, room.down, room.mends, room.entry.is_empty(), room.get("no_entry"), asked, room.get("label"), room.laid.is_empty()]
 	if said == _said:
 		return
 	_said = said
@@ -89,6 +91,12 @@ func _tell(room: Dictionary, asked: String) -> void:
 	_title.text = "%d × %d, %d %s" % [size_of.x, size_of.z, size_of.y, "levels" if room.well else "high"]
 	if room.over > 0:
 		_title.text += "   ·   ground above: %d" % room.over
+	var stairs: bool = room.has("stairs")
+	if stairs:
+		_title.text = room.label
+	_access.visible = not stairs
+	var them := "them" if stairs else "it"
+	_cancel.text = "Cancel " + them
 	var tone: Color = TONES[room.tone]
 	_panel.border_color = tone
 	_verdict.text = room.verdict
@@ -101,8 +109,8 @@ func _tell(room: Dictionary, asked: String) -> void:
 	_order.text = SectionView.order_text(room) + ("   Enter" if can or _fits else "")
 	_order.disabled = not can and not _fits
 	_paint(_order, TONES.good if can else TONES.wait if _fits else Color(PALE, 0.2))
-	var stays: bool = room.ordered >= 0 or room.as_is
-	_drop.text = "Close" if stays else "Drop it   Esc"
+	var stays: bool = room.as_is or room.ordered >= 0 and not stairs
+	_drop.text = "Close" if stays else "Drop %s   Esc" % them
 	_paint(_drop, Color(PALE, 0.5) if stays else TONES.bad)
 	_cancel.visible = room.ordered >= 0
 

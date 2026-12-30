@@ -7,6 +7,7 @@ extends PanelContainer
 ## is not added: the line counts it instead ("Dig ordered ×7", `tell`). No game time on the lines:
 ## the game has no clock the player sees yet (a day is a need's measure, not shown).
 
+const HudStyle := preload("res://hud_style.gd")
 const LINES := 6
 ## Lines kept (`lines`, for the shots); older ones are dropped.
 const HISTORY := 200
@@ -29,10 +30,7 @@ var _chat_told := {}
 ## `panel_color`: the HUD's panel colour, a little see-through here.
 func _init(panel_color: Color) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(panel_color, 0.85)
-	style.set_corner_radius_all(6)
-	style.set_content_margin_all(8.0)
+	var style := HudStyle.panel(Vector2(10.0, 6.0), 0.88)
 	add_theme_stylebox_override("panel", style)
 	label = Label.new()
 	label.add_theme_font_size_override("font_size", 14)

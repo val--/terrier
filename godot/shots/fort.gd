@@ -264,7 +264,7 @@ func _clear(c: Vector2i) -> bool:
 	var r := _cell_rect(c)
 	if not main.get_viewport().get_visible_rect().encloses(r):
 		return false
-	for part in [main.help, main.level_label, main.map_legend, main.tools, main.tools.line,
+	for part in [main.help, main.level_panel, main.colony, main.map_legend, main.tools, main.tools.line,
 			main.tools.tip, main.side, main.journal, main.message, main.minimap, main.pause_mark]:
 		if part.visible and part.get_global_rect().grow(2.0).intersects(r):
 			return false

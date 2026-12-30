@@ -45,6 +45,7 @@ signal arrived(level: int)
 signal swung
 
 ## Its height, a share of its width.
+const HudStyle := preload("res://hud_style.gd")
 const ASPECT := 0.8
 ## A cell's side in pixels, at most, and what shows round the room, in cells.
 const CELL_MAX := 34.0
@@ -142,14 +143,11 @@ var _stairs := false
 var _font := FONT_SIZE
 
 
-func _init(sim: TerrierSim, panel_color: Color, border: Color) -> void:
+func _init(sim: TerrierSim, panel_color: Color) -> void:
 	_sim = sim
 	visible = false
-	var frame := StyleBoxFlat.new()
+	var frame := HudStyle.panel(Vector2(5.0, 5.0))
 	frame.bg_color = panel_color
-	frame.border_color = border
-	frame.set_border_width_all(2)
-	frame.set_content_margin_all(2.0)
 	add_theme_stylebox_override("panel", frame)
 	_face = Control.new()
 	_face.gui_input.connect(_on_input)
@@ -984,8 +982,14 @@ func _draw_face() -> void:
 			_draw_button("cancel", "Cancel it", false, TONES.bad)
 
 
-## What ordering `room` (TerrierSim.check_room) does, on its button here and on its card in the planning view (room_card.gd).
+## What ordering `room` (TerrierSim.check_room, or check_stairs) does, on its button here and on its card in the planning view (room_card.gd).
 static func order_text(room: Dictionary) -> String:
+	if room.has("stairs"):
+		if room.ok and not room.as_is:
+			return "Change them" if room.ordered >= 0 else "Dig them" if room.laid.is_empty() else "Build them"
+		if room.as_is:
+			return "Nothing to change"
+		return "Go %s %d" % ["up" if room.levels > 0 else "down", room.tall] if room.tall > 0 else "Not possible here"
 	if room.ok and not room.as_is:
 		if room.mends:
 			return "Plan it again" if room.entry.is_empty() else "Give it a way in"
@@ -1032,14 +1036,7 @@ func _draw_stairs_buttons() -> void:
 	_draw_button("up", "Up  PgUp", false)
 	_draw_button("down", "Down  PgDn", false)
 	_draw_button("swing", "Turn  R", false)
-	var does := "Not possible here"
-	if can:
-		does = "Change them" if going else "Dig them" if _room.laid.is_empty() else "Build them"
-	elif _room.as_is:
-		does = "Nothing to change"
-	elif _room.tall > 0:
-		does = "Go %s %d" % ["up" if _room.levels > 0 else "down", _room.tall]
-	_draw_button("order", does, false, TONES.good if can else TONES.wait if _room.tall > 0 else Color(PALE, 0.25))
+	_draw_button("order", order_text(_room), false, TONES.good if can else TONES.wait if _room.tall > 0 else Color(PALE, 0.25))
 	_draw_button("drop", "Close" if _room.as_is else "Drop them", false, Color(PALE, 0.6) if _room.as_is else TONES.bad)
 	if going:
 		_draw_button("cancel", "Cancel them", false, TONES.bad)

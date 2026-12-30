@@ -32,6 +32,7 @@ var _grips := {}
 var _drawn := []
 ## Of each way out: {place: on the screen, at: the point it is said of, text, leads}.
 var _said: Array[Dictionary] = []
+var _card := Rect2()
 
 
 func _init(sim: TerrierSim, rig: Node3D) -> void:
@@ -42,14 +43,16 @@ func _init(sim: TerrierSim, rig: Node3D) -> void:
 
 
 ## Each frame: the grips of `room` (main.gd _check_room; empty: none), `part` of it pointed at or held; `arrivals`: where its ways out come out (main.gd _arrivals); `card`: where its card
-## stands (room_card.gd), kept clear of what is written of them.
+## stands (room_card.gd), kept clear of what is written of them,
+## and tied to it by a line.
 func follow(room: Dictionary, part: String, arrivals: Array = [], card := Rect2()) -> void:
 	_room = room
 	over = part
 	visible = not room.is_empty()
 	_grips = {} if room.is_empty() else _laid()
 	_say_arrivals(arrivals, card)
-	var seen := [_grips, _said, over, room.get("low"), room.get("high")]
+	_card = card
+	var seen := [_card, _grips, _said, over, room.get("low"), room.get("high")]
 	if seen != _drawn:
 		_drawn = seen
 		queue_redraw()
@@ -310,6 +313,14 @@ func _tip(part: String) -> String:
 
 
 func _draw() -> void:
+	if _card.has_area():
+		var to := _at((Vector3(_room.low) + Vector3(_room.high) + Vector3.ONE) / 2.0)
+		if to.is_finite() and not _card.has_point(to):
+			var from := to.clamp(_card.position + Vector2.ONE * 8.0, _card.end - Vector2.ONE * 8.0)
+			draw_line(from, to, Color(0.0, 0.0, 0.0, 0.6), 4.0, true)
+			draw_line(from, to, AMBER, 2.0, true)
+			draw_circle(to, 5.0, Color(0.0, 0.0, 0.0, 0.6))
+			draw_circle(to, 3.5, AMBER)
 	for one in _said:
 		var tone := GREEN if one.leads else RED
 		var place: Rect2 = one.place

@@ -66,16 +66,15 @@ then segfaults inside Godot while exiting (exit code 134). It also happens with 
 holding only `terrier.gdextension`. Run the import a second time: it exits cleanly.
 
 The game opens on the 3D view of the whole world, to look only (the tool bar's eye, key 0), with a mini-map top right (see "Layout"
-below). Controls: Tab puts the ASCII map full screen in place of the 3D view, and back; the world, the dwarf
-and the orders are the same and the sim keeps ticking. Space pauses the game and resumes it (see
+below). Controls: Space pauses the game and resumes it (see
 "Pause" below): the world stands still, the views, the camera and the orders do not. Orders are
-given in the 3D view or on the full-screen map (see "Tools in 3D"): left click there gives the current tool's order (the highlight is yellow
+given in the 3D view (see "Tools in 3D"): left click there gives the current tool's order (the highlight is yellow
 when it is possible, red with a message when refused); with Dig, Dig down, Fell, Smooth and Cancel a drag
 gives it over a rectangle.
 The 3D view takes them while its level cut is on; over the whole world (where the game opens; 0 or L
 goes back to it) a click gives no order and says so, and the tools are greyed until one is picked,
 which cuts at the level. A dig marker over a ramp is a wedge.
-0 shows the whole world, to look only, from the full-screen map too; again, the colony as a model (see "Levels and the order tools"). PgUp / PgDn
+0 shows the whole world, to look only; again, the colony as a model (see "Levels and the order tools"). PgUp / PgDn
 from there go through the levels with no tool in hand (`main.gd` `looking`): a click orders nothing until a tool is picked, 0 comes back. Looking
 only, at any level, outdoors or at the model, nothing that helps with building lies over the scene (the orders' orange, the rooms' outlines and tags, the block being dug): small signs
 (`work_signs.gd`), one for the blocks ordered side by side, more along a wide work (`sites.rs`), tell where work goes on; outdoors, work out of sight under the ground has its own beside the opening that leads to it (`mouths.rs`). The other digit keys pick the tool, as the tool bar shows them, bottom left
@@ -96,8 +95,8 @@ views. Letter keys are read by position, named here
 after US QWERTY (on AZERTY: ZQSD pan, A / E rotate, the tool keys are
 & é " ' ( - è _ …, and à for 0), and the on-screen help
 shows the labels of the active layout. Clicks and hover do not go through the help text. It is one small
-label, "H: keys" (on the full-screen map "Tab: 3D view" too), so the view stays clear; H, or a click on it,
-opens and closes the whole help, a line for each kind of key (`main.gd` `HELP`, `HELP_ALL`, `HELP_MAP`,
+label, "H: keys", so the view stays clear; H, or a click on it,
+opens and closes the whole help, a line for each kind of key (`main.gd` `HELP`, `HELP_ALL`,
 `toggle_help`). L's
 message ("Level 5 (L: whole world)") follows a level change while it shows.
 
@@ -199,13 +198,20 @@ unknown's black and the lower ground's near-black alike. It has no legend row.
 
 ### Layout
 
-One layout: the 3D view full screen, and over it, top right, the mini-map (`godot/minimap.gd`). Tab puts
-the ASCII map full screen in place of the 3D view, without the mini-map, and Tab again brings the 3D view
-back; both keep the place looked at and the level. The game opens on the 3D view, on the first dwarf.
+One layout: the 3D view full screen, and over it, top right, the mini-map (`godot/minimap.gd`). The game opens on the first dwarf. The character map full screen has no key: only the
+shots put it there (`main.gd` `set_view_2d`), to read it and to give orders on it.
+
+- Every panel has one look (`godot/hud_style.gd`: dark, rounded, a thin pale edge) and each corner one matter: top left, where one
+  is and who is there; top right, the maps; bottom left, the tools; bottom right, the journal and what a dwarf sees.
+- The level shown is named top left (`level_panel`), with a button up and one down (PgUp / PgDn), and under it how deep it
+  is, what the pointer is over and the dwarf followed.
+- The dwarves' list under it (`godot/colony_list.gd`): each one's colour, name and what he does, or what he lacks, in amber, in red
+  when it is bad. A click on a row goes to him, shows what he sees and stays on him; one more leaves him. It gives way to the
+  planning view, the legend, the help and a dwarf's looks.
 
 - The mini-map shows the level (named in its corner) as the character map, north up, centred on the
   point the 3D view looks at. Its outline is the ground the 3D view shows on that level, the arrow on
-  it the way up the screen, so a turn of the camera (Q / E) reads on it. It is 28 % of the window
+  it the way up the screen, so a turn of the camera (Q / E) reads on it. It is 24 % of the window
   wide, three quarters as tall (`WIDTH`, `ASPECT`), at 8 pixels a cell at the start.
 - A click on it moves the 3D view there, a drag goes on moving it; the wheel over it zooms it alone.
   It takes no order, and an order's drag released over it is dropped. The hover, a drag, the orders
@@ -465,7 +471,7 @@ two compose is written once, at the top of `game_speed.gd`. The sim is untouched
   resume it all goes on from there: a paused frame adds no game time, so there is nothing to
   catch up, and the next dig hit is the next one.
 - What belongs to the player goes on, on real time (`GameSpeed.real`): panning, zoom, levels,
-  Tab, the 3D view's turn, the mini-map, hover and its readouts, tools,
+  the 3D view's turn, the mini-map, hover and its readouts, tools,
   orders given or cancelled (they show at once: the map's cells and signs, the 3D markers, the
   journal; the ladder tool's answer is asked again on each order, `main.gd` `_orders_stamp`), the
   journal, the legend, the help, the F3 readout. The bottom message keeps fading, the refused
@@ -640,7 +646,7 @@ follows the dwarf; changing it by hand turns follow off.
   height. X leaves out what is dug over it, but for its outline. A click on a room dug opens it, whatever its level. P puts it off or on, kept from game
   to game. With nothing laid out, Esc or the "Close" button beside the level line puts the room tool down, for the tool and the view there were before (Esc drops a drag first); L leaves it for the level cut, another tool too, the camera back where it was. The room's section stays beside it, and the game is paused while a room is laid out, as before.
   Loose stones, and what lies on the land, are not drawn there, nor the trees and boulders the pit is seen through (`TerrierView::before_pit`). The land is opened by the model's shader
-  (`MODEL_ONLY`, `sees_pit`; `pit.rs` is the same test in Rust), the far walls and the bottom are a mesh of their own. A room laid out is shaped there by its grips (`room_grips.gd`, pulled by `_pull_grip` in main.gd): its sides, its ceiling, its level, the top of each way out, and two pills dragged to a wall for one more. The cross on the way in it is given takes that off (`_drop_entry`): it is refused until a ladder or stairs added lead to it, or an access is chosen again. Where each way out comes out is marked and written beside it (`_arrivals`): green, with the outline of the room it joins; red when it stops in the ground. Beside it a card (`room_card.gd`) says its size, the ground left over it, whether it can be and what it takes, and has its access and the buttons that order it, make it fit, drop it or cancel it, as the section does, which stays; a pale dwarf stands in it for scale (`room_ghost.gd`). Shots: `--room-card-only` (`shots/room_card.gd`, `124*.png`), in no other run. Shots: `--room-grips-only` (`shots/room_grips.gd`, `120*.png`), in no other run. Shots: `--planning-only` (`shots/planning.gd`, `119*.png`), in no other
+  (`MODEL_ONLY`, `sees_pit`; `pit.rs` is the same test in Rust), the far walls and the bottom are a mesh of their own. A room laid out is shaped there by its grips (`room_grips.gd`, pulled by `_pull_grip` in main.gd): its sides, its ceiling, its level, the top of each way out, and two pills dragged to a wall for one more. The cross on the way in it is given takes that off (`_drop_entry`): it is refused until a ladder or stairs added lead to it, or an access is chosen again. Where each way out comes out is marked and written beside it (`_arrivals`): green, with the outline of the room it joins; red when it stops in the ground. Beside it a card (`room_card.gd`) says its size, the ground left over it, whether it can be and what it takes, and has its access and the buttons that order it, make it fit, drop it or cancel it, as the section does, which stays; a pale dwarf stands in it for scale (`room_ghost.gd`). Stairs have the card too, without the access, in place of their tag. Shots: `--room-card-only` (`shots/room_card.gd`, `124*.png`), in no other run. Shots: `--room-grips-only` (`shots/room_grips.gd`, `120*.png`), in no other run. Shots: `--planning-only` (`shots/planning.gd`, `119*.png`), in no other
   run; the other shots and the benches use the room tool in the level cut (`plan_rooms`).
   Stairs are laid out there too: a click on a room dug starts them on its floor, whatever the level shown, elsewhere on the storey. Three grips: their end, pulled
   up or down, all of them up or down, and Turn; dragged, they move. A room they lead to is outlined in green and told. The level stays on the ground with the stairs tool, which
@@ -886,7 +892,7 @@ The tools, in the tool bar's order (their keys: see "Tool bar";
   pointer only: the sim takes either order on either block). A mound rising on the shown level is a wall.
 - 3 Stairs: a click places them on the floor pointed at, going down, or in a wall of the level, going up; PgDn / PgUp (G / T) then say how far
   they go, a level at a time, down below their start and up above it, while the shown level stays; R puts them in the next place there is
-  round their start; a click or Enter orders them, Esc or a right click drops them. The game is paused meanwhile, as for a room.
+  round their start; a click on another cell moves them there, Enter or their button orders them (no click does), Esc or a right click drops them. The game is paused meanwhile, as for a room.
   All of them is drawn through the ground, the cell they lead to in yellow, with a tag at their end (`stairs_tag.gd`): "Down 4 levels: 7 → 3", "10 blocks to
   dig". Too far, they are red, with the blocks that stop them and why, "6 at most here: the bottom of the world"; Enter then takes them as far as they can go.
   The section beside shows them too (`section_view.gd`): their end is pulled there with the mouse, or the wheel turned.
@@ -996,8 +1002,8 @@ nothing to dig here". Like the count on release, it reads the unknown as the roc
 The HUD says how many blocks were ordered, "of" how many when some were skipped, or, when none
 could be, "Can't dig:" and the first block's reason. A release on the block pressed is a click:
 the order there, as before. A drag over queued blocks skips them, as a click on one refuses it
-("already ordered"); the cancel tool takes them off. A drag under way is dropped, with no order, when the view
-(Tab), the level, the level cut or the tool changes, or when it is
+("already ordered"); the cancel tool takes them off. A drag under way is dropped, with no order, when the view,
+the level, the level cut or the tool changes, or when it is
 released over the HUD, the mini-map too; the HUD says so ("Drag cancelled", "Drag dropped
 over the HUD"). The stairs take no drag: a click places them. Fell's drag takes the trees the map shows in the rectangle's columns at the shown
 level (on it or below it, as their `♣` or trunk `○` is drawn), whatever their height; one no dwarf can reach is
@@ -1284,7 +1290,7 @@ out the staircase's last ramp refused as a trap with its message (`29f`), the ma
 level (`29g`) with a ramp preview (`29h`), a ramp up carved at the tunnel's end (`29i` ordered,
 `29j`, `29k` from the level above), follow mode taking the
 level to the dwarf (`29l`), then L back to the whole world. These
-scenarios give theirs on the map, Tab and back (`kit.order_on_map`), and `terrain.gd` fails unless
+scenarios give theirs on the map, the 3D view hidden meanwhile (`kit.order_on_map`), and `terrain.gd` fails unless
 a click on the whole world in 3D gives none and says so. Those scenarios film work with free
 time off; the last one (`shots/free_time.gd`) starts a new game with 3 dwarves on free time and
 shoots the 2D map while two of them chat, the journal telling it and the cursor on one of them
@@ -1345,8 +1351,8 @@ failing unless the mini-map is in the top right corner on the 3D view's centre a
 the mini-map, a click and a drag on it (`70b`, failing unless they zoom it alone and move the 3D view
 there, ordering nothing); the 3D view turned and panned, the mini-map following north up (`70c`); a dig
 drag, shown on it, and dropped when released over it (`70d`); digs in a row, one journal line
-(`70e`); all the keys and the legend (`70f`, `70g`); Tab to the full-screen map, a dig clicked and the
-level changed there, and Tab back on the same place and level (`70i`, `70j`); the whole world
+(`70e`); all the keys and the legend (`70f`, `70g`); a dwarf's row clicked (`70k`) and the level's buttons; the map full screen, a dig clicked and the
+level changed there, and the 3D view back on the same place and level (`70i`, `70j`); the whole world
 (`70h`). It fails when two parts of the HUD overlap or one leaves the window. Last tree felling
 (`shots/felling.gd`, `43*.png` to `47*.png`; `--felling-only` runs it alone), a new game with one
 dwarf: two blocks of the west face dug for two stones, then a Fell drag on the map over
@@ -1742,8 +1748,8 @@ box over the block where it stops; `62f` down to level 1) and the click alike, n
 part way and dug, one level of five (`62h`: "… · 1 of 5 levels; stops at level 5: open air under
 level 4").
 It runs the game by hand once ordered (kit.gd `step_until`). The drag guard is `shots/drag_guard.gd` (`64*.png`,
-`--drag-guard-only`, in no other run): a drag under way in the 3D view, then L (and a release), Tab (and a
-release on the map), a level down, another tool's key, a release
+`--drag-guard-only`, in no other run): a drag under way in the 3D view, then L (and a release), the map full screen (and a
+release on it), a level down, another tool's key, a release
 over the tool bar, over the help and over the mini-map; each fails unless the drag is gone, no block was ordered, no
 `SCRIPT ERROR` was printed and the HUD says the drag was dropped. Then the ladder tool, placed by a click, and a level down: it fails unless
 the ladder is still placed, one level deep, nothing ordered, and unless Esc drops it.

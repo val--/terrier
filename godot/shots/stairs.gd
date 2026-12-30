@@ -115,6 +115,12 @@ func _down() -> bool:
 	print("stairs: %s" % main.message.text)
 	if stairs.levels != -4 or not stairs.ok or main.sim.view_level() != top or stairs.arrival.y != top - 4:
 		return kit.fail("stairs shots: PgDn: %s" % stairs.text)
+	# A click on another cell takes them there as they are, and orders nothing; another brings them back.
+	for to: Vector3i in [cell + Vector3i(2, 0, 2), cell]:
+		await _click_on(main.camera.unproject_position(Vector3(to) + Vector3(0.5, 0.0, 0.5)))
+		stairs = main._check_room()
+		if stairs.get("start") != to or stairs.levels != -4 or main.sim.designated_blocks().size() != orders:
+			return kit.fail("stairs shots: a click on %s: %s from %s, %d orders" % [to, stairs.get("text"), stairs.get("start"), main.sim.designated_blocks().size()])
 	var was: Vector3i = stairs.low
 	stairs = await _keys(KEY_R)
 	await kit.shot("113d_turned")
@@ -154,11 +160,15 @@ func _down() -> bool:
 	return await _order_it(at, stairs, "113i_ordered", "113j_dug")
 
 
-## The stairs laid out ordered by a click at `at`, and dug: someone can get to their end.
+## The stairs laid out are ordered by Enter, not by a click at `at`, and dug: someone can get to their end.
 func _order_it(at: Vector2, stairs: Dictionary, ordered: String, dug: String) -> bool:
 	await _click_on(at)
+	var still: Dictionary = main._check_room()
+	if not main.sim.designated_blocks().is_empty() or still.get("start") != stairs.start or still.levels != stairs.levels:
+		return kit.fail("stairs shots: a click on them orders or changes them: %s" % still.get("text"))
+	await _keys(KEY_ENTER)
 	if main.sim.designated_blocks().is_empty() or main.section.visible:
-		return kit.fail("stairs shots: a click orders nothing: %s" % main.message.text)
+		return kit.fail("stairs shots: Enter orders nothing: %s" % main.message.text)
 	print("stairs: %s" % main.journal.last())
 	await kit.frames(20)
 	await kit.shot(ordered)
