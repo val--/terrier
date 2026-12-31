@@ -617,7 +617,7 @@ impl Sim {
     }
 
     /// `leaving_blocks` as a set, the one kept when nothing it is made from has changed: every walk, bed and assignment asks
-    /// for it, and it holds every block ordered.
+    /// for it, and it can hold hundreds of blocks.
     pub(super) fn leaving_set(&self) -> Arc<BTreeSet<Pos>> {
         let key = (
             self.tasks.stamp(),
