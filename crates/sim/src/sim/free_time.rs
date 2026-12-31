@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use super::stops::ROOM_MOVES;
-use super::{Dwarf, DwarfId, Errand, Event, OrderKind, Sim, TickReport};
+use super::{Dwarf, DwarfId, Errand, Event, Sim, TickReport};
 use crate::lookout::lookout;
 use crate::path::{MoveKind, move_between, moves, over_hole};
 use crate::world::{Dir, Pos, World};
@@ -587,7 +587,7 @@ impl Sim {
 
     /// Whether `at` is on a block to be taken away, even in a turn that has not come.
     fn in_the_way(&self, at: Pos) -> bool {
-        (self.tasks.iter()).any(|t| t.kind != OrderKind::SmoothFloor && t.target == at.down())
+        (self.tasks.iter()).any(|t| !t.kind.is_smoothing() && t.target == at.down())
     }
 
     /// A cell free dwarf `i` may walk to: `standable`, it and the block under it known, neither

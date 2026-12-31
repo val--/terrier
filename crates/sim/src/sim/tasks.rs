@@ -586,8 +586,8 @@ impl Sim {
         self.designations().map(|(p, _)| p)
     }
 
-    /// Those a task takes away or carves, which nobody should stand on: not the floors to smooth, or a
-    /// room whose whole floor is ordered would leave no spot to work it from; nor a room's level whose
+    /// Those a task takes away or carves, which nobody should stand on: not the walls and floors to smooth, which stay (a
+    /// room whose whole floor is ordered would leave no spot to work it from); nor a room's level whose
     /// turn has not come (`later_turns`), which those over it are dug from, but for a block a dwarf digs already.
     pub(super) fn leaving_blocks(&self) -> impl Iterator<Item = Pos> + '_ {
         let later = self.later_turns();
@@ -597,7 +597,7 @@ impl Sim {
                 .any(|j| j.order == t.id && matches!(j.stage, DigStage::Digging { .. }))
         };
         (self.tasks.iter())
-            .filter(move |t| t.kind != OrderKind::SmoothFloor && (!later(t) || dug(t)))
+            .filter(move |t| !t.kind.is_smoothing() && (!later(t) || dug(t)))
             .flat_map(|t| order_blocks(&self.world, t.target, t.kind))
     }
 

@@ -85,6 +85,22 @@ fn a_dwarf_smooths_a_wall_from_its_level_and_only_its_sides_change() {
     assert!(sim.tasks().is_empty());
 }
 
+/// The block stays under him: a dwarf on top of a wall to smooth is in nobody's way.
+#[test]
+fn nobody_steps_off_a_wall_being_smoothed() {
+    let wall = Pos::new(8, Y, 5);
+    let (worker, on_top) = (Pos::new(7, Y, 5), wall.up());
+    let mut sim = Sim::with_world(1, room().world().clone(), &[worker, on_top]);
+    sim.set_free_time(false);
+    sim.order(wall, OrderKind::Smooth).unwrap();
+    for _ in 0..200 {
+        sim.tick();
+        let d = &sim.dwarves()[1];
+        assert_eq!((d.pos, d.movement()), (on_top, None), "{:?}", d.why());
+    }
+    assert!(sim.world().is_smooth(wall));
+}
+
 #[test]
 fn only_a_wall_of_a_room_can_be_smoothed() {
     let sim = room();
