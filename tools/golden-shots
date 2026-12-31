@@ -32,6 +32,14 @@ fi
 shoot fort "" --golden-only
 shoot land "" --golden-only --world=128 --calm-land
 shoot creator res://creator/creator.tscn --only=golden
-count=$(ls "$out"/g[0-9][0-9]_*.png 2>/dev/null | wc -l)
-echo "golden-shots: $count of 18 shots in $out"
-[ "$failed" -eq 0 ] && [ "$count" -eq 18 ]
+count=0
+while read -r shot; do
+	if [ -f "$out/$shot" ]; then
+		count=$((count + 1))
+	else
+		echo "golden-shots: $shot is missing" >&2
+		failed=1
+	fi
+done <"$root/tools/golden-set.txt"
+echo "golden-shots: $count of $(wc -l <"$root/tools/golden-set.txt") shots in $out"
+[ "$failed" -eq 0 ]
