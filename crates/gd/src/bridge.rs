@@ -20,10 +20,10 @@ use terrier_sim::{
     Access, Activity, Block, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, DugRoom, Dwarf,
     DwarfId, Event, FixedClock, HUNGER_FULL, ItemKind, MORE_WAYS, MoreWay, MoveKind, Movement,
     ObjectKind, OrderId, OrderKind, Outlet, OutletOf, Pace, Pastime, Place, Pos, ROOM_HEIGHTS,
-    RoomAccess, RoomError, RoomPlan, RoomState, RoomWish, RoomWork, SLEEP_FULL, START_DWARVES,
-    STEP_TICKS, Sim, StockpileError, TICKS_PER_SECOND, TREE_LEVELS, TickReport, WELL_HEIGHTS,
-    WayKind, Why, World, in_sight, is_floor, is_well, ladder_steps, ladder_stop_reason,
-    tree_height, tree_variant, wall_column,
+    RoomAccess, RoomError, RoomPlan, RoomState, RoomWish, RoomWork, SLEEP_FULL, STEP_TICKS, Sim,
+    StockpileError, TICKS_PER_SECOND, TREE_LEVELS, TickReport, WELL_HEIGHTS, WayKind, Why, World,
+    in_sight, is_floor, is_well, ladder_steps, ladder_stop_reason, tree_height, tree_variant,
+    wall_column,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -51,7 +51,7 @@ const MAX_TICKS_PER_FRAME: u32 = 8;
 #[derive(GodotClass)]
 #[class(base=Node)]
 pub struct TerrierSim {
-    /// World seed; setting it generates a new world.
+    /// World seed; setting it generates a new world, with as many dwarves.
     #[export]
     #[var(set)]
     seed: i64,
@@ -199,11 +199,11 @@ impl TerrierSim {
     fn set_seed(&mut self, seed: i64) {
         if seed != self.seed {
             self.seed = seed;
-            let size = self.sim.world().size();
+            let (size, count) = (self.sim.world().size(), self.sim.dwarves().len());
             self.start(new_sim(
                 seed,
                 size,
-                START_DWARVES,
+                count,
                 self.needs,
                 self.caverns,
                 self.land,

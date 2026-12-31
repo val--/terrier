@@ -28,7 +28,7 @@ func run() -> bool:
 	main.set_level_cut(false)
 	await kit.park_mouse()
 	var failed: Array[String] = []
-	for check: Callable in [_stones_put_down, _count_of_a_drag, _items_without_lamps, _face_changed_twice]:
+	for check: Callable in [_stones_put_down, _count_of_a_drag, _items_without_lamps, _face_changed_twice, _dwarves_of_a_new_seed]:
 		var wrong: String = await check.call()
 		print("stale: %s: %s" % [check.get_method(), "up to date" if wrong.is_empty() else wrong])
 		if not wrong.is_empty():
@@ -171,3 +171,13 @@ func _count_of_a_drag() -> String:
 	if before == due:
 		return "nothing dug under the drag: %s" % given.text
 	return "" if told == due else "the drag says '%s', not '%s'" % [told, due]
+
+
+## A new game on another seed has as many dwarves as the one before.
+func _dwarves_of_a_new_seed() -> String:
+	var sim := TerrierSim.new()
+	sim.set_dwarf_count(5)
+	sim.seed = 43
+	var count: int = sim.dwarf_count()
+	sim.free()
+	return "" if count == 5 else "%d dwarves on a new seed, not 5" % count
