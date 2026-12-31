@@ -105,27 +105,15 @@ func run() -> bool:
 ## raise, strike, impact and recover from the side the camera starts on, then from the other side
 ## (slow motion, which slows the sim and the clip alike). False after failing.
 func _dig_shots(block: Vector3i, rock: bool) -> bool:
-	await _close_up(0.3)
 	if not _check_animation("dig"):
 		return false
 	var player: AnimationPlayer = main.dwarf.find_children("*", "AnimationPlayer", true, false)[0]
 	var clips: Dictionary = main.dwarf._rig.clips
 	var impact: float = clips.dig.impact
 	var length: float = clips.dig.length
-	var hits := []
-	main.dwarf.impact.connect(func(e): hits.append([e.target, e.hit]))
-	await main.dwarf.impact
-	await kit.node.get_tree().process_frame  # the dwarf view places its clip after main reads events
-	# A frame shows the hit up to its own length after it: where the clip is goes by the game time since the hit.
-	var interval := TerrierSim.dig_hit_interval()
-	var since: float = interval - main.sim.dwarf_next_hit_in(0)
-	var late := fposmod(player.current_animation_position - impact + length / 2.0, length) - length / 2.0 \
-		- since * length / interval
-	print("shots: hit %d on %s, %.0f ms ago; dig clip %.0f ms late on it (one tick is 100 ms)" % [
-		hits[-1][1], hits[-1][0], since * 1000.0, late * 1000.0])
-	if hits[-1][0] != block or late < -0.02 or late > 0.12:
-		kit.fail("dwarf shots: the dig clip is not on its impact frame at the hit")
+	if not await _strike_meets_hit(block, player, impact, length):
 		return false
+	await _close_up(0.1)
 	Engine.time_scale = 0.1
 	for side in ["a", "b"]:
 		for phase in [["raise", 0.2], ["strike", 0.33], ["impact", impact], ["recover", 0.5]]:
@@ -144,6 +132,58 @@ func _dig_shots(block: Vector3i, rock: bool) -> bool:
 			await _close_up(3.0)  # real seconds: the turn is slowed down too
 	Engine.time_scale = 1.0
 	main.rig.rotate_step(-2)
+	return true
+
+
+## The strike the player sees, the clip drawn past its impact frame, and the hit the simulation reports, `impact`, come
+## together, on the game time of the frames drawn: neither is told by the sim's hit timer, which places the clip
+## (dwarf_view.gd `_place_dig`). A hit is reported somewhere in its frame's game time, however long the frame: off by how
+## far the nearest strike is from that. So it does not catch what is out of step by less than a frame. False after failing.
+func _strike_meets_hit(block: Vector3i, player: AnimationPlayer, impact: float, length: float) -> bool:
+	const EARLY := 0.02
+	const LATE := 0.12
+	var told := []
+	var on_hit := func(e): told.append(e)
+	main.dwarf.impact.connect(on_hit)
+	var tree := kit.node.get_tree()
+	await tree.process_frame
+	var strikes: Array[float] = []
+	var hit := {}
+	var from := 0.0  # the hit's frame: from, to
+	var to := 0.0
+	var now := 0.0
+	var last := player.current_animation_position
+	while hit.is_empty() or (now < to + length / 2.0 and (strikes.is_empty() or strikes[-1] < from - EARLY)):
+		if now > 5.0 or main.sim.dwarf_activity(0) != "digging":
+			break
+		var frame := kit.node.get_process_delta_time()
+		told.clear()
+		await tree.process_frame  # drawn, and its hits told
+		var at := player.current_animation_position
+		var on := fposmod(at - last, length)
+		var before := fposmod(impact - last, length)
+		if frame >= length:
+			strikes.append(now + frame)
+		elif on < length - 0.001 and before > 0.0 and before <= on:
+			strikes.append(now + frame * before / on)
+		last = at
+		if hit.is_empty() and not told.is_empty() and told[0].hit < told[0].hits_needed:  # the last one ends the clip
+			hit = told[0]
+			from = now
+			to = now + frame
+		now += frame
+	main.dwarf.impact.disconnect(on_hit)
+	if hit.is_empty() or strikes.is_empty():
+		return kit.fail("dwarf shots: %d strikes seen and %d hits told while he digs" % [strikes.size(), 0 if hit.is_empty() else 1])
+	var off := INF  # over 0: the strike is seen after the hit is told
+	for strike in strikes:
+		var by := minf(strike - from, 0.0) + maxf(strike - to, 0.0)
+		if absf(by) < absf(off):
+			off = by
+	print("shots: hit %d on %s told in a frame of %.0f ms, the strike seen %.0f ms off it" % [
+		hit.hit, hit.target, (to - from) * 1000.0, off * 1000.0])
+	if hit.target != block or off < -EARLY or off > LATE:
+		return kit.fail("dwarf shots: the strike seen and the hit told are out of step")
 	return true
 
 
