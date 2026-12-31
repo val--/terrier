@@ -1236,7 +1236,7 @@ from the sky (`Sim::change_traps` in `trap.rs`); otherwise the task fails with t
 F3 toggles a readout: FPS, frame time, GPU and render CPU time, the bridge's sim and hover
 times (on the map also its draw time and look), the mini-map's render times and those of what a dwarf sees, draw calls, primitives, renderer, GPU name and the quality settings in effect.
 
-Benchmark (fixed 10 s camera path with vsync off, then a summary on stdout; it moves the mouse
+Benchmark (fixed 10 s camera path with no cap on the frame rate, then a summary on stdout; it moves the mouse
 to the window centre):
 
 ```sh
@@ -1266,7 +1266,7 @@ Vsync is mailbox (`project.godot`): no tearing, and a frame that misses a refres
 one, play stood at 31 to 33 fps on the owner's laptop (31 Dec 2026, `--bench-play`, 5 runs); with mailbox, 89 to 94 (3 runs). The game
 is capped at 60 fps (`project.godot` `run/max_fps`): mailbox alone caps nothing and kept that GPU about 99 % busy. The benches lift the cap
 (`bench.gd` `_ready`). Where the driver has no mailbox, Godot falls back to the plain one; that laptop's
-(Vulkan, Wayland) has neither adaptive nor off, so the benches that ask for no vsync get the plain one there.
+(Vulkan, Wayland) has neither adaptive nor off, so the benches keep mailbox too: asked for no vsync, they got the plain one and 60 fps at most.
 
 Measured by the owner on 9 Dec 2026 (Intel Meteor Lake integrated GPU, 1280x720, Wayland, GPU ms
 per frame from `--bench-matrix`): Mobile 7.39 ms; Forward+ 16.57 ms with SSAO, 13.93 without, so

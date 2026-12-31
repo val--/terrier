@@ -1,8 +1,8 @@
 extends Node
 ## Fixed 10 s camera path, then a summary on stdout and quit:
 ##   godot --path godot -- --bench
-## Vsync is turned off for the run so the numbers show what the machine can do, not the
-## screen's refresh rate. The mouse is moved to the window centre, where the map's hover pick
+## The runs keep the project's vsync, mailbox, which does not hold the frames back. Where the driver has none, Godot falls back to the plain
+## one, with a warning, and the fps are then the screen's: compare GPU ms only between runs of the same mode. The mouse is moved to the window centre, where the map's hover pick
 ## runs (the full-screen 3D view, which takes no order, picks nothing: hover pick 0 there).
 ## No mode has the game's cap on the frame rate (project.godot `run/max_fps`).
 ##
@@ -20,7 +20,7 @@ extends Node
 ## map's draw. The map's repaints (`map_repainted`) and the level cut's rebuilds (`level_cut`)
 ## print on their own lines between "busy: measuring" and "busy: done".
 ## With `play` set (`-- --bench-play`), the game as it is played: its world (128 x 128 x 48, calm land), its 3 dwarves, its
-## camera angle and zoom, the level cut and the mini-map on, the project's own vsync, at noon. The camera goes once round
+## camera angle and zoom, the level cut and the mini-map on, at noon. The camera goes once round
 ## the first dwarf's start. `--down=N` cuts N levels lower; `--eye` opens what the first dwarf sees. One line for the
 ## frames, one for the GPU, whose total adds up the views drawn each frame, one for the adapter and the settings.
 
@@ -86,8 +86,6 @@ var _turned := false
 
 func _ready() -> void:
 	Engine.max_fps = 0  # the game's own cap would hide what the machine can do
-	if not play:
-		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	Input.warp_mouse(get_viewport().get_visible_rect().size / 2.0)
 	_start_usec = Time.get_ticks_usec()
