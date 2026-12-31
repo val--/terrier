@@ -27,7 +27,7 @@ use godot::prelude::*;
 use terrier_sim::{Activity, ItemKind, OrderKind, Pos};
 
 use crate::blocked::Obstacle;
-use crate::bridge::TerrierSim;
+use crate::bridge::{TerrierSim, index_of};
 use crate::lively::{
     self, Cover, DWARF_GLOW, DwarfNow, GLOW_RADIUS, HOVER_GLOW, Lively, ORDER_GLOW,
 };
@@ -831,7 +831,9 @@ impl TerrierSlice {
                     let (dx, dz) = look.delta();
                     [dx as f32, dz as f32]
                 }),
-                partner: d.chatting_with().map_or(i, |id| id.0 as usize),
+                partner: (d.chatting_with())
+                    .and_then(|id| index_of(dwarves, id))
+                    .unwrap_or(i),
             };
             let pose = self.fx.pose(i, &now, dt);
             if pose.alpha > 0.0 {

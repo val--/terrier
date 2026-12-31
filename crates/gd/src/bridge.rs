@@ -1842,7 +1842,7 @@ impl TerrierSim {
     #[func]
     pub fn dwarf_facing(&self, index: i64) -> Vector3 {
         self.dwarf(index)
-            .map_or(Vector3::ZERO, |d| self.facing[d.id.0 as usize])
+            .map_or(Vector3::ZERO, |_| self.facing[index as usize])
     }
 
     /// The hover line for the dwarves standing on `block` (in the cell above it, or in it when it
@@ -1943,14 +1943,14 @@ impl TerrierSim {
     /// The dwarf he chats with, -1 when he does not chat.
     #[func]
     fn dwarf_chat_partner(&self, index: i64) -> i64 {
-        (self.dwarf(index).and_then(Dwarf::chatting_with)).map_or(-1, |id| id.0 as i64)
+        (self.dwarf(index).and_then(Dwarf::chatting_with)).map_or(-1, |id| self.told_index(id))
     }
 
     /// The dwarf he walks to, to chat with him, -1 when he does not.
     #[func]
     fn dwarf_joining(&self, index: i64) -> i64 {
         match self.dwarf(index).and_then(Dwarf::pastime) {
-            Some(Pastime::Join(with)) => with.0 as i64,
+            Some(Pastime::Join(with)) => self.told_index(with),
             _ => -1,
         }
     }
@@ -2798,7 +2798,12 @@ impl TerrierSim {
         }
     }
 
-    /// The dwarf at `index` (his id), or `None` and an error in Godot's log when there is none:
+    /// `index_of`, as the scripts are told it: -1 for none.
+    fn told_index(&self, id: DwarfId) -> i64 {
+        index_of(self.sim.dwarves(), id).map_or(-1, |i| i as i64)
+    }
+
+    /// The dwarf at `index` (his place in the sim's list, `index_of`), or `None` and an error in Godot's log when there is none:
     /// the dwarf getters then return a neutral value (zero, "", -1 or an empty dictionary).
     fn dwarf(&self, index: i64) -> Option<&Dwarf> {
         let dwarves = self.sim.dwarves();
@@ -3766,6 +3771,11 @@ fn ground_normal(world: &terrier_sim::World, cell: Pos) -> Vector3 {
     }
 }
 
+/// Where the dwarf `id` is in the sim's list: what the views and the scripts know him by (`index`). None when he is not in it.
+pub fn index_of(dwarves: &[Dwarf], id: DwarfId) -> Option<usize> {
+    dwarves.iter().position(|d| d.id == id)
+}
+
 /// `sim` is the state right after the tick that reported it, `report` that tick's report (its
 /// block changes and felled trees).
 fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictionary> {
@@ -3787,7 +3797,8 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
                 }
                 None => laid || world.is_smooth(target) || world.is_smooth_floor(target),
             };
-            let cell = sim.dwarves()[dwarf.0 as usize].pos;
+            let dwarf = index_of(sim.dwarves(), dwarf)?;
+            let cell = sim.dwarves()[dwarf].pos;
             // A tree's cell is open air: the tree is what is struck, standing or felled by this hit.
             let tree = world.object_at(target).is_some() || report.felled.contains(&target);
             let (kind, color, top_color) = if tree {
@@ -3806,7 +3817,7 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
             let srgb = |c: [f32; 3]| Color::from_rgba(c[0], c[1], c[2], 1.0);
             dict(&[
                 ("type", "dig_hit".to_variant()),
-                ("dwarf", (dwarf.0 as i64).to_variant()),
+                ("dwarf", (dwarf as i64).to_variant()),
                 ("target", to_v3i(target).to_variant()),
                 ("hit", (hit as i64).to_variant()),
                 ("hits_needed", (hits_needed as i64).to_variant()),
@@ -3847,11 +3858,12 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
             ("blocks", (blocks as i64).to_variant()),
         ]),
         Event::ChatStarted { a, b } => {
-            let name = |id: DwarfId| sim.dwarves()[id.0 as usize].name.to_variant();
+            let [a, b] = [index_of(sim.dwarves(), a)?, index_of(sim.dwarves(), b)?];
+            let name = |i: usize| sim.dwarves()[i].name.to_variant();
             dict(&[
                 ("type", "chat_started".to_variant()),
-                ("a", (a.0 as i64).to_variant()),
-                ("b", (b.0 as i64).to_variant()),
+                ("a", (a as i64).to_variant()),
+                ("b", (b as i64).to_variant()),
                 ("a_name", name(a)),
                 ("b_name", name(b)),
             ])
@@ -3982,6 +3994,17 @@ mod tests {
         // Over its top, or off the ladder: none.
         assert_eq!(ladder_hold(&w, Pos::new(3, 7, 3), 7.0), Vector3::ZERO);
         assert_eq!(ladder_hold(&w, Pos::new(5, 3, 3), 3.5), Vector3::ZERO);
+    }
+
+    /// A dwarf is found by his id once one before him has gone.
+    #[test]
+    fn a_dwarf_is_found_whatever_his_place_in_the_list() {
+        let mut dwarves = Sim::with_dwarves(42, 3, false).dwarves().to_vec();
+        let ids: Vec<DwarfId> = dwarves.iter().map(|d| d.id).collect();
+        let places = |dwarves: &[Dwarf]| [0, 1, 2].map(|i| index_of(dwarves, ids[i]));
+        assert_eq!(places(&dwarves), [Some(0), Some(1), Some(2)]);
+        dwarves.remove(0);
+        assert_eq!(places(&dwarves), [None, Some(0), Some(1)]);
     }
 
     /// The ticks a chat has left, looked ahead, are the ticks it goes on for.
