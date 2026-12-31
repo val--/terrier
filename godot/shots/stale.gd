@@ -28,7 +28,7 @@ func run() -> bool:
 	main.set_level_cut(false)
 	await kit.park_mouse()
 	var failed: Array[String] = []
-	for check: Callable in [_stones_put_down, _count_of_a_drag, _items_without_lamps]:
+	for check: Callable in [_stones_put_down, _count_of_a_drag, _items_without_lamps, _face_changed_twice]:
 		var wrong: String = await check.call()
 		print("stale: %s: %s" % [check.get_method(), "up to date" if wrong.is_empty() else wrong])
 		if not wrong.is_empty():
@@ -102,6 +102,46 @@ func _lit_wrong() -> int:
 			var is_now := shown.get_instance_color(i)
 			wrong += int(absf(due.r - is_now.r) + absf(due.g - is_now.g) + absf(due.b - is_now.b) > 0.02)
 	return wrong
+
+
+## A dwarf's looks changed again while his face is drawn: the face kept is that of the last ones, in the list for the first time too.
+func _face_changed_twice() -> String:
+	var faces: Node = main.portraits
+	var look_of: Callable = faces._look_of
+	var idle := func(): return faces._drawing < 0 and faces._asked.is_empty()
+	var worn := [0]
+	var drawn := [-1]
+	faces._look_of = func(i: int) -> Dictionary:
+		drawn[0] = worn[0]
+		return look_of.call(i)
+	var wrong: Array[String] = []
+	for first in [false, true]:
+		await _until(idle)
+		if first:
+			faces._faces.erase(0)
+		else:
+			faces.of(0)
+			await _until(idle)
+			faces.redo(0)
+		faces.of(0)
+		drawn[0] = -1
+		await _until(func(): return drawn[0] >= 0)
+		worn[0] += 1
+		faces.of(0)
+		faces.redo(0)
+		await kit.frames(12)
+		if drawn[0] != worn[0]:
+			wrong.append("%s face is that of the looks before" % ("a first" if first else "a changed"))
+	faces._look_of = look_of
+	return ", ".join(wrong)
+
+
+## Waits for `done`, 100 frames at most.
+func _until(done: Callable) -> void:
+	for i in 100:
+		if done.call():
+			return
+		await kit.node.get_tree().process_frame
 
 
 ## The count of a drag held still follows what the dwarves do under it: here, orders to cancel that are dug.

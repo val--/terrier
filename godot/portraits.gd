@@ -12,7 +12,8 @@ var _items: Dictionary
 var _look_of: Callable
 var _faces := {}
 var _asked: Array[int] = []
-var _busy := false
+## The one whose face is being drawn, in what he wore when it began; -1 for none.
+var _drawing := -1
 var _view: SubViewport
 var _portrait: Portrait
 
@@ -24,23 +25,22 @@ func _init(items: Dictionary, look_of: Callable) -> void:
 
 ## The face of dwarf `index`, null while it is not drawn: it will be.
 func of(index: int) -> Texture2D:
-	if not _faces.has(index) and not _asked.has(index):
+	if not _faces.has(index) and not _asked.has(index) and index != _drawing:
 		_asked.append(index)
 	return _faces.get(index)
 
 
-## His looks changed: his face is drawn again, the old one shown until then.
+## His looks changed: his face is drawn again, the old one shown until then. Once more when it was being drawn.
 func redo(index: int) -> void:
-	if _faces.has(index) and not _asked.has(index):
+	if (_faces.has(index) or index == _drawing) and not _asked.has(index):
 		_asked.append(index)
 
 
 func _process(_delta: float) -> void:
-	if not _busy and not _asked.is_empty() and DisplayServer.get_name() != "headless":
-		_busy = true
-		await _draw_face(_asked[0])
-		_asked.pop_front()
-		_busy = false
+	if _drawing < 0 and not _asked.is_empty() and DisplayServer.get_name() != "headless":
+		_drawing = _asked.pop_front()
+		await _draw_face(_drawing)
+		_drawing = -1
 
 
 func _draw_face(index: int) -> void:

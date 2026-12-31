@@ -149,7 +149,7 @@ func _land() -> bool:
 ## The faces of the dwarves' list drawn again: each is drawn once and kept, and the first ones, drawn while Godot still made its
 ## fast shaders ready on the side, were by chance a level off on a few pixels.
 func _draw_faces() -> void:
-	var drawn := func() -> bool: return not main.portraits._busy and main.portraits._asked.is_empty()
+	var drawn := func() -> bool: return main.portraits._drawing < 0 and main.portraits._asked.is_empty()
 	await kit.frames(1)  # asked for by the list
 	while not drawn.call():
 		await kit.frames(1)
