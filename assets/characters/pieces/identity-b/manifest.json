@@ -15,7 +15,7 @@
       "credits": 40,
       "balance_before_credits": 1540,
       "balance_after_credits": 1500,
-      "files": "source/01-image-to-model/ (model.glb, preview.png, rendered_image.webp, task.json)"
+      "files": "source/01-image-to-model/ (model.glb, preview.png, task.json)"
     }
   ],
   "total_credits": 40,

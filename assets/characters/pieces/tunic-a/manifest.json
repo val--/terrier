@@ -27,7 +27,7 @@
       "credits": 10,
       "balance_before_credits": 575,
       "balance_after_credits": 565,
-      "files": "retexture/ (model.glb, preview.png, rendered_image.webp, task.json)",
+      "files": "retexture/ (model.glb, preview.png, task.json)",
       "used": "the tunic, belt and buckle images only (the body keeps its own texture); triangles and UVs checked identical to ours by fit_pieces.py --finish"
     }
   ],
@@ -55,7 +55,7 @@
         "task_id": "63d2010e-3c30-404a-bd77-fbd553c2ef7a",
         "credits": 10,
         "balance_after_credits": 685,
-        "files": "retexture-test/model.glb, preview.png, rendered_image.webp, task.json"
+        "files": "retexture-test/model.glb, preview.png, task.json"
       }
     ],
     "findings": {
