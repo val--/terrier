@@ -424,44 +424,53 @@ impl Sim {
 
     /// The rooms ordered and not finished, and how each gets on. `reaches`: `self.reaches()` of this state.
     pub fn rooms_ordered(&self, reaches: &[Reach]) -> Vec<RoomWork> {
-        let stones = self.any_stone();
         (self.rooms.iter())
-            .filter_map(|r| {
-                let of_it = || (self.tasks.iter()).filter(|t| t.in_room(r.room));
-                let left = of_it().count() as u32;
-                if left == 0 {
-                    return None;
-                }
-                let done = self.room_done(r);
-                let at_it = (self.dwarves.iter())
-                    .filter_map(|d| d.dig_job())
-                    .filter(|j| of_it().any(|t| t.id == j.order))
-                    .count() as u32;
-                let near = |t: &&super::Task| !out_of_reach(&self.world, t.target, t.kind, reaches);
-                let state = if at_it > 0 {
-                    RoomState::Dug(at_it)
-                } else if of_it().any(|t| near(&t) && (stones || !t.kind.builds())) {
-                    self.held_up(r.room, reaches).unwrap_or(RoomState::Waits)
-                } else if of_it().any(|t| near(&t)) {
-                    RoomState::NoStone
-                } else if self.will_be_reached(r, reaches) {
-                    RoomState::WayOrdered
-                } else {
-                    RoomState::NoWayIn
-                };
-                Some(RoomWork {
-                    id: r.room,
-                    low: r.low,
-                    high: r.high,
-                    wish: r.wish,
-                    left,
-                    total: r.total.max(left),
-                    done,
-                    begun: done > 0 || of_it().any(|t| self.is_struck(t)),
-                    state,
-                })
-            })
+            .filter_map(|r| self.room_work(r, reaches))
             .collect()
+    }
+
+    /// The one of `rooms_ordered` that is `id`, without a look at how the others get on.
+    pub fn room_ordered(&self, id: OrderId, reaches: &[Reach]) -> Option<RoomWork> {
+        let room = self.rooms.iter().find(|r| r.room == id)?;
+        self.room_work(room, reaches)
+    }
+
+    /// How `r` gets on, `None` once nothing is left of it to do.
+    fn room_work(&self, r: &RoomOrder, reaches: &[Reach]) -> Option<RoomWork> {
+        let of_it = || (self.tasks.iter()).filter(|t| t.in_room(r.room));
+        let left = of_it().count() as u32;
+        if left == 0 {
+            return None;
+        }
+        let stones = self.any_stone();
+        let done = self.room_done(r);
+        let at_it = (self.dwarves.iter())
+            .filter_map(|d| d.dig_job())
+            .filter(|j| of_it().any(|t| t.id == j.order))
+            .count() as u32;
+        let near = |t: &&super::Task| !out_of_reach(&self.world, t.target, t.kind, reaches);
+        let state = if at_it > 0 {
+            RoomState::Dug(at_it)
+        } else if of_it().any(|t| near(&t) && (stones || !t.kind.builds())) {
+            self.held_up(r.room, reaches).unwrap_or(RoomState::Waits)
+        } else if of_it().any(|t| near(&t)) {
+            RoomState::NoStone
+        } else if self.will_be_reached(r, reaches) {
+            RoomState::WayOrdered
+        } else {
+            RoomState::NoWayIn
+        };
+        Some(RoomWork {
+            id: r.room,
+            low: r.low,
+            high: r.high,
+            wish: r.wish,
+            left,
+            total: r.total.max(left),
+            done,
+            begun: done > 0 || of_it().any(|t| self.is_struck(t)),
+            state,
+        })
     }
 
     /// How many orders of `room` are done.

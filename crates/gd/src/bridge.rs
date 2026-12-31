@@ -1145,9 +1145,7 @@ impl TerrierSim {
     #[func]
     fn stairs_to_surface(&mut self, cell: Vector3i, ordered: i64) -> VarDictionary {
         let reaches: Vec<_> = self.dig_check.reaches(&self.sim).to_vec();
-        let own = (self.sim.rooms_ordered(&reaches).into_iter())
-            .find(|w| w.id.0 as i64 == ordered)
-            .map(|w| (w.id, w.low));
+        let own = room_ordered(&self.sim, &reaches, ordered).map(|w| (w.id, w.low));
         let ramps = self.ramps_and_ordered();
         let up = |p| {
             let refused = |p, kind| self.sim.check_order(p, kind).is_err_and(|e| e.refuses());
@@ -2692,7 +2690,7 @@ impl TerrierSim {
         let ramp = if levels > 0 { Ramp::Up } else { Ramp::Down };
         let ramps = self.stairs_ways(cell, ramp);
         let reaches = self.dig_check.reaches(&self.sim);
-        let work = (self.sim.rooms_ordered(reaches).into_iter()).find(|w| w.id.0 as i64 == ordered);
+        let work = room_ordered(&self.sim, reaches, ordered);
         let own = work.as_ref().map(|w| (w.id, w.low));
         let turn = turn.max(0) as usize;
         let stairs = Stairs::lay(&self.sim, cell, levels, turn, &ramps, own, reaches);
@@ -3281,16 +3279,18 @@ fn more_asked(wish: &RoomWish) -> Array<Vector4i> {
     .collect()
 }
 
+/// The room `ordered`, as GDScript names it (-1: none), while it is not finished.
+fn room_ordered(sim: &Sim, reaches: &[Reach], ordered: i64) -> Option<RoomWork> {
+    sim.room_ordered(OrderId(u64::try_from(ordered).ok()?), reaches)
+}
+
 /// The room `ordered` (-1: none), or the one planned in its place since, that has `low` in it.
 fn room_work(sim: &Sim, reaches: &[Reach], ordered: i64, low: Pos) -> Option<RoomWork> {
     if ordered < 0 {
         return None;
     }
-    let mut rooms = sim.rooms_ordered(reaches);
-    let there = sim.ordered_room_at(low);
-    let at = (rooms.iter().position(|w| w.id.0 as i64 == ordered))
-        .or_else(|| rooms.iter().position(|w| Some(w.id) == there))?;
-    Some(rooms.swap_remove(at))
+    room_ordered(sim, reaches, ordered)
+        .or_else(|| sim.room_ordered(sim.ordered_room_at(low)?, reaches))
 }
 
 /// The stairs a spiral alone was ordered as, `{cell, levels}` as `check_stairs` takes them, from the end dwarves walk to, else the one in the

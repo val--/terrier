@@ -150,6 +150,40 @@ fn a_room_whose_way_in_is_ordered_takes_none() {
     assert_eq!(solid(&s, low, high), 0);
 }
 
+/// Asked by its number, a room gets on as the list of them says, until it is finished.
+#[test]
+fn a_room_is_found_by_its_number_until_it_is_dug() {
+    let mut s = colony(rock(), 5);
+    let low = Pos::new(4, FLOOR, 4);
+    for x in [0, 6] {
+        let low = low.offset(x, 0, 0);
+        s.order_room(low, low.offset(2, 1, 2), AUTO).unwrap();
+    }
+    let ids: Vec<_> = (s.rooms_ordered(&s.reaches()).iter())
+        .map(|w| w.id)
+        .collect();
+    assert_eq!(ids.len(), 2);
+    let mut one_left = 0;
+    for _ in 0..14_000 {
+        let reaches = s.reaches();
+        let listed = s.rooms_ordered(&reaches);
+        for &id in &ids {
+            let there = listed.iter().find(|w| w.id == id).cloned();
+            assert_eq!(s.room_ordered(id, &reaches), there);
+        }
+        if listed.is_empty() {
+            break;
+        }
+        one_left += usize::from(listed.len() == 1);
+        (0..20).for_each(|_| drop(s.tick()));
+    }
+    assert!(one_left > 0 && s.tasks().is_empty());
+    assert_eq!(
+        s.room_ordered(terrier_sim::OrderId(u64::MAX), &s.reaches()),
+        None
+    );
+}
+
 /// Behind a tree that shuts the gallery to it: a way round it while the tree stays, none once it is ordered felled.
 #[test]
 fn a_room_behind_a_tree_to_fell_takes_no_way_in() {
