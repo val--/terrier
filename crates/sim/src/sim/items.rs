@@ -340,6 +340,15 @@ impl Sim {
         (self.items.loose.iter()).map(|(&(cell, kind), &n)| (cell, kind, n))
     }
 
+    /// How many `kind` lie in `cell`, loose or stacked.
+    pub(super) fn lying_at(&self, cell: Pos, kind: ItemKind) -> u32 {
+        let stacked = match self.items.stack(cell).flatten() {
+            Some((k, n)) if k == kind => n,
+            _ => 0,
+        };
+        self.items.loose_count(cell, kind) + stacked
+    }
+
     /// The stockpile: each cell and its stack, in cell order.
     pub fn stockpile(&self) -> impl Iterator<Item = (Pos, Stack)> + '_ {
         self.items.zone.iter().map(|(&cell, &stack)| (cell, stack))

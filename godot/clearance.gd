@@ -27,6 +27,8 @@ var load: MeshInstance3D
 var _sim: TerrierSim
 var _gestures: Gestures
 var _delta := 0.0
+var _stone_bone := -1  # what he holds against his belly hangs on it
+var _finger_bones: Array[int] = [-1, -1]  # FINGERS'
 ## Metres.
 var _lift := 0.0
 var _out := [Vector3.ZERO, Vector3.ZERO]
@@ -35,6 +37,13 @@ var _out := [Vector3.ZERO, Vector3.ZERO]
 func _init(sim: TerrierSim, gestures: Gestures) -> void:
 	_sim = sim
 	_gestures = gestures
+
+
+func _ready() -> void:
+	var skel := get_skeleton()
+	_stone_bone = skel.find_bone(Gestures.ITEM_BONES["stone"])
+	for i in 2:
+		_finger_bones[i] = skel.find_bone(FINGERS[i])
 
 
 func advance(delta: float) -> void:
@@ -51,11 +60,10 @@ func _process_modification() -> void:
 	var size := to_world.basis.get_scale().x
 	var by_world := to_world.basis.orthonormalized()
 	var need := 0.0
-	var bone := skel.find_bone(Gestures.ITEM_BONES["stone"])
 	if on and load != null:
 		var box := load.get_aabb()
 		var wide := minf(box.size.x, box.size.z) * 0.5 * load.global_basis.get_scale().x
-		var at := to_world * skel.get_bone_global_pose(bone).origin
+		var at := to_world * skel.get_bone_global_pose(_stone_bone).origin
 		at.y -= drawn_low + 0.5 * box.size.y * load.global_basis.get_scale().y - load.position.y
 		var ahead := (by_world * Vector3.RIGHT * Vector3(1, 0, 1)).normalized()
 		for far: float in [0.0, 1.0]:
@@ -70,15 +78,15 @@ func _process_modification() -> void:
 	_lift = lerpf(_lift, minf(need, MOST), 1.0 - exp(-LIFT_EASE * delta))
 	if _lift > 0.001:
 		var up := Vector3.UP * _lift / size
-		var held := skel.get_bone_global_pose(bone)
+		var held := skel.get_bone_global_pose(_stone_bone)
 		held.origin += up
-		skel.set_bone_global_pose(bone, held)
+		skel.set_bone_global_pose(_stone_bone, held)
 		for i in 2:
 			_move(skel, i, up * _gestures._hold[i])
 	for i in 2:
 		var out := Vector3.ZERO
 		if on:
-			for b: int in [_gestures._arms[i][2], skel.find_bone(FINGERS[i])]:
+			for b: int in [_gestures._arms[i][2], _finger_bones[i]]:
 				var way: Vector3 = _sim.way_out(to_world * skel.get_bone_global_pose(b).origin - Vector3.UP * drawn_low, ROOM)
 				if way.length_squared() > out.length_squared():
 					out = way

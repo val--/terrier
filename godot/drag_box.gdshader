@@ -1,5 +1,5 @@
 // A dig tool's drag in 3D (main.gd _show_drag_3d): a box mesh scaled over the rectangle's blocks.
-// A queued order's marker too (main.gd _marker_mesh), a box per block.
+// Other boxes of main.gd's too (_edged): a room or a ladder laid out, a stone to lay (_marker_stone). A block to dig or smooth: order_box.gdshader.
 // A thin fill lets the blocks it selects show through; a band `width` world units wide along each
 // of the box's edges stays strong, so the rectangle still reads, whatever its size (the band is
 // measured after the node's scale). Unshaded, no depth write.

@@ -53,9 +53,7 @@ impl Sim {
             (reaches.iter()).all(|r| dwarves_stay_joined(&self.world, &after, r, cells))
         })
     }
-}
 
-impl Sim {
     /// `joined_nearby` for every region at once, `after` being the world with `changed` changed:
     /// every dwarf still has ground under his feet, and paths near the change join all the cells
     /// around it still standable. Then in each region, its cells around the change are joined

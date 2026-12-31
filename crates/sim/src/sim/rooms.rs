@@ -127,7 +127,7 @@ pub struct RoomAccess {
 }
 
 /// What a room's order takes: its digs and its access, in the order they are given.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RoomPlan {
     pub steps: Vec<(Pos, OrderKind, u16)>,
     /// `None` for a low room that asked for none.
@@ -395,11 +395,8 @@ impl Sim {
             // Dug already, to be given one more way out.
             Err(RoomError::Open) if wish.up > 0 || wish.more.iter().any(Option::is_some) => {
                 RoomPlan {
-                    steps: Vec::new(),
                     access: self.room_access(low, high),
-                    way_in: None,
-                    more: Vec::new(),
-                    shut: false,
+                    ..RoomPlan::default()
                 }
             }
             plan => plan?,
@@ -646,9 +643,7 @@ impl Sim {
         Ok(RoomPlan {
             steps,
             access,
-            way_in: None,
-            more: Vec::new(),
-            shut: false,
+            ..RoomPlan::default()
         })
     }
 
@@ -909,9 +904,7 @@ impl Sim {
         let total = plan.steps.len() as u32;
         self.rooms.push(RoomOrder { total, ..order });
         for &(target, kind, turn) in &plan.steps {
-            self.push_task(target, kind);
-            let task = self.tasks.last_mut().expect("just pushed");
-            task.room = Some(RoomTurn { room, turn });
+            self.push_room_task(target, kind, RoomTurn { room, turn });
         }
     }
 
@@ -925,7 +918,7 @@ impl Sim {
             };
             let order = self.rooms[at];
             let left: Vec<OrderId> = (self.tasks.iter())
-                .filter(|t| t.room.is_some_and(|r| r.room == room))
+                .filter(|t| t.in_room(room))
                 .map(|t| t.id)
                 .collect();
             if order.again >= REPLANS {
@@ -1160,7 +1153,8 @@ pub(super) fn in_box(low: Pos, high: Pos, p: Pos) -> bool {
         && (low.z..=high.z).contains(&p.z)
 }
 
-fn turns<'a>(tasks: impl Iterator<Item = &'a Task>) -> BTreeMap<OrderId, u16> {
+/// The lowest turn of each room among `tasks`.
+pub(super) fn turns<'a>(tasks: impl Iterator<Item = &'a Task>) -> BTreeMap<OrderId, u16> {
     let mut first = BTreeMap::new();
     for r in tasks.filter_map(|t| t.room) {
         let turn = first.entry(r.room).or_insert(r.turn);

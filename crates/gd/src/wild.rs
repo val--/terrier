@@ -7,7 +7,7 @@
 use terrier_sim::{Pos, World};
 
 use crate::grass::{hash, patch, share};
-use crate::mesher::{GRASS_ALPHA, MeshData};
+use crate::mesher::{GRASS_ALPHA, MeshData, cross};
 use crate::palette::block_color;
 
 /// `MeshData::ramps` of what stands here, by which the shaders know it: seen from further than the tufts.
@@ -290,11 +290,7 @@ impl Ground<'_> {
     fn facet(&mut self, [a, b, c]: [[f32; 3]; 3], inside: [f32; 3], color: [f32; 3]) {
         let less = |p: [f32; 3], q: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| p[i] - q[i]) };
         let (u, v) = (less(b, a), less(c, a));
-        let n = [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ];
+        let n = cross(u, v);
         let dot = |p: [f32; 3], q: [f32; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
         let long = dot(n, n).sqrt().max(1e-9);
         let out = dot(n, less(a, inside)) >= 0.0;

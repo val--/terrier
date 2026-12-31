@@ -31,7 +31,7 @@ impl Cut {
     }
 
     /// Where a point at height `y` of the world is drawn: over the level's floor by the share of its
-    /// height; over the level's top, as far over the top drawn. `view3d::SQUASH` is the same.
+    /// height; over the level's top, as far over the top drawn. `drawn` in `view3d::SHARED` is the same.
     pub fn drawn(self, y: f32) -> f32 {
         let over = y - self.level as f32;
         if over <= 0.0 {

@@ -54,7 +54,7 @@ use crate::tiles::TileStamps;
 use crate::torch_room;
 use crate::walls::Cut;
 use crate::wild::{self, Wild};
-use crate::{dict, meadow_style, pick_cell, pick_dict, to_v3i};
+use crate::{dict, meadow_style, pick_cell, pick_dict, to_pos, to_v3i};
 
 /// The chunk material in the whole world: sRGB vertex colours, roughness 0.95, and the meadow's
 /// shades (`meadow_style`): its grass deeper, drifting between two greens, lighter the higher it
@@ -1014,6 +1014,9 @@ vec3 mass(vec2 at, float pixel, bool rock) {
 	float near = 1.0 - smoothstep(0.03, 0.09, pixel);
 	float broad = 0.6 * drift(at / 5.3 + 11.0) + 0.4 * drift(at / 1.9 + 23.0);
 	vec3 gain = vec3(0.98 + 0.34 * (broad - 0.5));
+	if (near <= 0.0) {
+		return gain;
+	}
 	float gap;
 	vec2 off;
 	if (rock) {
@@ -1033,11 +1036,15 @@ vec3 mass(vec2 at, float pixel, bool rock) {
 // The turf of a hill's top in the level cut: tufts, each its own green, in patches that run together.
 float sward(vec2 at, float pixel) {
 	float near = 1.0 - smoothstep(0.02, 0.07, pixel);
+	float broad = 1.0 + 0.30 * (drift(at * 0.9 + 31.0) - 0.5);
+	if (near <= 0.0) {
+		return broad;
+	}
 	float gap;
 	vec2 off;
 	vec3 own = stone(at * vec2(7.0, 5.6), 905, gap, off);
 	float tuft = 0.17 * (own.z - 0.5) - 0.10 * smoothstep(0.25, 0.75, length(off));
-	return 1.0 + 0.30 * (drift(at * 0.9 + 31.0) - 0.5) + near * (tuft + 0.03 + 0.16 * (drift(at * 2.3 + 7.0) - 0.5));
+	return broad + near * (tuft + 0.03 + 0.16 * (drift(at * 2.3 + 7.0) - 0.5));
 }
 
 // The same on the meadow and its slopes, fainter: it is most of what is seen, under the dwarves and the orders.
@@ -1045,7 +1052,6 @@ float lawn(vec3 at, vec3 way, float pixel) {
 	return way.y > 0.5 ? mix(1.0, sward(at.xz, pixel), 0.6) : 1.0;
 }
 
-// Which faces are a smooth wall's sides (`mesher::SMOOTH`), and which a torch's flame (`mesher::FLAME`).
 // Whether a face is of a spiral staircase (`mesher::WIND`).
 bool wound(float kind) {
 	return kind > 0.55 && kind < 0.65;
@@ -1060,6 +1066,7 @@ vec3 side_of(float kind, vec3 normal) {
 	return kind < 0.05 ? vec3(to, 0.0, 0.0) : vec3(0.0, 0.0, to);
 }
 
+// Which faces are a smooth wall's sides (`mesher::SMOOTH`), and which a torch's flame (`mesher::FLAME`).
 bool smoothed(float kind) {
 	return kind > 0.1 && kind < 0.4;
 }
@@ -1315,6 +1322,8 @@ pub struct TerrierView {
     /// The ladders' signs (`mesher::ladder_marks`), kept and hidden the same way, and what they show.
     ladder_badges: Vec<Badge>,
     ladder_marks: Vec<mesher::LadderMark>,
+    /// `BADGE_SHADER`, which all the badges share.
+    badge_shader: Gd<Shader>,
     level_mode: bool,
     /// The whole world as a model of what is dug (`set_model`): its material, and which cells are of it, as of a version of the world.
     model: bool,
@@ -1509,6 +1518,8 @@ impl INode3D for TerrierView {
                 material.set_shader_parameter(name, &value);
             }
         }
+        let mut badge_shader = Shader::new_gd();
+        badge_shader.set_code(BADGE_SHADER);
         Self {
             sim: OnEditor::default(),
             chunk_nodes: HashMap::new(),
@@ -1533,6 +1544,7 @@ impl INode3D for TerrierView {
             depth_marks: Vec::new(),
             ladder_badges: Vec::new(),
             ladder_marks: Vec::new(),
+            badge_shader,
             level_mode: false,
             model: false,
             model_material,
@@ -1663,10 +1675,7 @@ impl TerrierView {
                     node
                 }
             };
-            match mesh {
-                Some(mesh) => node.set_mesh(&mesh),
-                None => node.set_mesh(Option::<&Gd<ArrayMesh>>::None),
-            }
+            node.set_mesh(mesh.as_ref());
             self.show_tufts(chunk, grass::growth(world, chunk));
             self.show_to_eye(chunk);
         }
@@ -1692,9 +1701,9 @@ impl TerrierView {
     /// Applied at the next `sync_terrain`. Nothing shows where the order could not be done.
     #[func]
     fn set_ramp_preview(&mut self, on: bool, block: Vector3i, rise: Vector3i) {
-        let dir = Dir::ALL.into_iter().find(|d| d.delta() == (rise.x, rise.z));
+        let dir = flat_dir(rise);
         self.preview = match dir {
-            Some(d) if on => Some((Pos::new(block.x, block.y, block.z), d)),
+            Some(d) if on => Some((to_pos(block), d)),
             _ => None,
         };
     }
@@ -1846,8 +1855,8 @@ impl TerrierView {
     #[func]
     fn backrest(&self, cell: Vector3i, way: Vector3i) -> f32 {
         let bridge = self.sim.bind();
-        (Dir::ALL.into_iter().find(|d| d.delta() == (way.x, way.z)))
-            .and_then(|d| backrest(bridge.sim(), Pos::new(cell.x, cell.y, cell.z), d))
+        flat_dir(way)
+            .and_then(|d| backrest(bridge.sim(), to_pos(cell), d))
             .unwrap_or(-1.0)
     }
 
@@ -2354,7 +2363,7 @@ impl TerrierView {
     /// shots.
     #[func]
     fn is_turf(&self, block: Vector3i) -> bool {
-        let p = Pos::new(block.x, block.y, block.z);
+        let p = to_pos(block);
         self.shown().is_some_and(|cut| cut.level == p.y) && self.hills.top(p.x, p.z)
     }
 
@@ -2404,7 +2413,7 @@ impl TerrierView {
         material: Gd<Material>,
     ) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
-        let Some(d) = Dir::ALL.into_iter().find(|d| d.delta() == (rise.x, rise.z)) else {
+        let Some(d) = flat_dir(rise) else {
             return mesh;
         };
         let mut top = block.y as f32 + 1.0 + margin;
@@ -2412,7 +2421,7 @@ impl TerrierView {
         if let Some(cut) = cut.filter(|cut| block.y != cut.level) {
             top = top.min(cut.top() + cut_margin);
         }
-        let p = Pos::new(block.x, block.y, block.z);
+        let p = to_pos(block);
         let (mut positions, normals) = mesher::ramp_wedge(p, d, margin, top);
         if let Some(cut) = cut.filter(|cut| block.y == cut.level) {
             for p in &mut positions {
@@ -2453,11 +2462,11 @@ impl TerrierView {
         wall: Vector3i,
         material: Gd<Material>,
     ) -> Gd<ArrayMesh> {
-        let wall = Dir::ALL.into_iter().find(|d| d.delta() == (wall.x, wall.z));
+        let wall = flat_dir(wall);
         let above = self.level_mode && block.y > self.sim.bind().view_level();
         match wall.filter(|_| !above) {
             Some(d) => {
-                let data = mesher::ladder_level(Pos::new(block.x, block.y, block.z), d);
+                let data = mesher::ladder_level(to_pos(block), d);
                 to_array_mesh(&data, &material).unwrap_or_else(ArrayMesh::new_gd)
             }
             None => ArrayMesh::new_gd(),
@@ -2480,9 +2489,9 @@ impl TerrierView {
         let shown = |y: i32| whole || !self.level_mode || y <= level;
         let treads = (blocks.iter_shared().zip(ways.iter_shared()).enumerate())
             .filter_map(|(i, (b, way))| {
-                let way = Dir::ALL.into_iter().find(|d| d.delta() == (way.x, way.z))?;
+                let way = flat_dir(way)?;
                 let high = high != (i % 2 == 1);
-                Some((Pos::new(b.x, b.y, b.z), Wind { way, high }))
+                Some((to_pos(b), Wind { way, high }))
             })
             .filter(|(p, _)| shown(p.y));
         to_array_mesh(&mesher::spiral(treads, whole), &material).unwrap_or_else(ArrayMesh::new_gd)
@@ -2590,7 +2599,7 @@ impl TerrierView {
     fn wall_shown(&self, block: Vector3i, toward: Vector3) -> Vector3i {
         let bridge = self.sim.bind();
         let (world, level) = (bridge.sim().world(), bridge.view_level());
-        let p = Pos::new(block.x, block.y, block.z);
+        let p = to_pos(block);
         if !self.level_mode || !world.is_full(p) {
             return Vector3i::ZERO;
         }
@@ -2705,14 +2714,9 @@ impl TerrierView {
             .set_shader_parameter("middle", &middle.to_variant());
         self.cap_material
             .set_shader_parameter("middle", &middle.to_variant());
-        let bytes = PackedByteArray::from(self.roofs.clone());
-        let Some(image) = Image::create_from_data(size.x, size.z, false, Format::RG8, &bytes)
-        else {
+        let bytes = PackedByteArray::from(self.roofs.as_slice());
+        if !put_map(&mut self.roof_map, size, Format::RG8, &bytes) {
             return;
-        };
-        match &mut self.roof_map {
-            Some(map) if same_size => map.update(&image),
-            map => *map = ImageTexture::create_from_image(&image),
         }
         self.cut_material
             .set_shader_parameter("roofs", &self.roof_map.to_variant());
@@ -2853,12 +2857,8 @@ impl TerrierView {
         }
         self.mown = mown;
         let bytes = PackedByteArray::from(bytes);
-        let Some(image) = Image::create_from_data(size.x, size.z, false, Format::R8, &bytes) else {
+        if !put_map(&mut self.mown_map, size, Format::R8, &bytes) {
             return;
-        };
-        match &mut self.mown_map {
-            Some(map) if same_size => map.update(&image),
-            map => *map = ImageTexture::create_from_image(&image),
         }
         for material in [&mut self.whole_material, &mut self.cut_material] {
             material.set_shader_parameter("mown", &self.mown_map.to_variant());
@@ -2877,14 +2877,8 @@ impl TerrierView {
         self.day_of = Some((version, level));
         let size = world.size();
         let bytes = PackedByteArray::from(self.daylight.level(level));
-        let Some(image) = Image::create_from_data(size.x, size.z, false, Format::R8, &bytes) else {
+        if !put_map(&mut self.day_map, size, Format::R8, &bytes) {
             return;
-        };
-        match &mut self.day_map {
-            Some(map) if (map.get_width(), map.get_height()) == (size.x, size.z) => {
-                map.update(&image);
-            }
-            map => *map = ImageTexture::create_from_image(&image),
         }
         self.cut_material
             .set_shader_parameter("day", &self.day_map.to_variant());
@@ -2917,26 +2911,11 @@ impl TerrierView {
             })
             .collect();
         let bytes = PackedByteArray::from(bytes);
-        let Some(image) = Image::create_from_data(size.x, size.z, false, Format::RGBA8, &bytes)
-        else {
+        if !put_map(&mut self.tall_map, size, Format::RGBA8, &bytes) {
             return;
-        };
-        match &mut self.tall_map {
-            Some(map) if (map.get_width(), map.get_height()) == (size.x, size.z) => {
-                map.update(&image);
-            }
-            map => *map = ImageTexture::create_from_image(&image),
         }
-        let sunk = PackedByteArray::from(self.tall.sunk.clone());
-        let sunk = Image::create_from_data(size.x, size.z, false, Format::R8, &sunk);
-        if let Some(image) = sunk {
-            match &mut self.sunk_map {
-                Some(map) if (map.get_width(), map.get_height()) == (size.x, size.z) => {
-                    map.update(&image);
-                }
-                map => *map = ImageTexture::create_from_image(&image),
-            }
-        }
+        let sunk = PackedByteArray::from(self.tall.sunk.as_slice());
+        put_map(&mut self.sunk_map, size, Format::R8, &sunk);
         self.cut_material
             .set_shader_parameter("sunk", &self.sunk_map.to_variant());
         let highest = self.tall.heights.iter().copied().max().unwrap_or(0).max(1);
@@ -2999,12 +2978,8 @@ impl TerrierView {
         let full = |x: i32, z: i32| bytes[(z * size.x + x) as usize] > 0;
         self.from_torch = torch_room::steps(size.x, size.z, full, &fronts);
         let bytes = PackedByteArray::from(bytes);
-        let Some(image) = Image::create_from_data(size.x, size.z, false, Format::R8, &bytes) else {
+        if !put_map(&mut self.solid_map, size, Format::R8, &bytes) {
             return;
-        };
-        match &mut self.solid_map {
-            Some(map) if same_size => map.update(&image),
-            map => *map = ImageTexture::create_from_image(&image),
         }
         self.cut_material
             .set_shader_parameter("solid", &self.solid_map.to_variant());
@@ -3169,10 +3144,7 @@ impl TerrierView {
             data.append(mesher::build_ladder_exits(world, level, area));
             data.append(mesher::build_open_above(world, level, area, open));
             let (node, built_caps, built) = &mut self.cap_tiles[i];
-            match to_array_mesh(&data, &material) {
-                Some(mesh) => node.set_mesh(&mesh),
-                None => node.set_mesh(Option::<&Gd<ArrayMesh>>::None),
-            }
+            node.set_mesh(to_array_mesh(&data, &material).as_ref());
             node.set_visible(true);
             (*built_caps, *built) = (caps, stamps.stamps()[i]);
         }
@@ -3187,6 +3159,7 @@ impl TerrierView {
     fn show_depth_marks(&mut self, openings: &[mesher::DeepOpening]) {
         while self.depth_marks.len() < openings.len() {
             let badge = Badge::new(
+                &self.badge_shader,
                 &format!("depth_badge_{}", self.depth_marks.len()),
                 Color::from_rgba(0.08, 0.1, 0.13, 0.88),
                 Color::WHITE,
@@ -3210,6 +3183,7 @@ impl TerrierView {
         let color = |c: [u8; 3]| Color::from_rgba8(c[0], c[1], c[2], 255);
         while self.ladder_badges.len() < marks.len() {
             let mut badge = Badge::new(
+                &self.badge_shader,
                 &format!("ladder_badge_{}", self.ladder_badges.len()),
                 color(slice::LADDER_BG),
                 color(slice::LADDER_FG),
@@ -3280,13 +3254,11 @@ impl Badge {
     const PIXEL: f32 = 0.01;
     const FONT_SIZE: i32 = 60;
 
-    fn new(name: &str, back: Color, text: Color) -> Badge {
+    fn new(shader: &Gd<Shader>, name: &str, back: Color, text: Color) -> Badge {
         let mut node = Node3D::new_alloc();
         node.set_name(name);
-        let mut shader = Shader::new_gd();
-        shader.set_code(BADGE_SHADER);
         let mut backing_material = ShaderMaterial::new_gd();
-        backing_material.set_shader(&shader);
+        backing_material.set_shader(shader);
         backing_material.set_shader_parameter("back", &back.to_variant());
         backing_material.set_shader_parameter("line", &text.to_variant());
         backing_material.set_render_priority(9);
@@ -3330,6 +3302,11 @@ impl Badge {
     }
 }
 
+/// The direction `v` points in along the ground, its height aside, when it is a unit vector there.
+fn flat_dir(v: Vector3i) -> Option<Dir> {
+    Dir::ALL.into_iter().find(|d| d.delta() == (v.x, v.z))
+}
+
 /// The chunks whose meshes change when `cells` change: theirs and their neighbours' (faces and
 /// ambient occlusion), as the sim reports changed chunks.
 fn chunks_around(world: &World, cells: &[Pos]) -> Vec<ChunkPos> {
@@ -3347,6 +3324,24 @@ fn chunks_around(world: &World, cells: &[Pos]) -> Vec<ChunkPos> {
         }
     }
     chunks
+}
+
+/// Shows `bytes`, a texel a column of a world of `size`, in `map`: updated when it has that size, else made again. False,
+/// `map` left as it was, when they make no image.
+fn put_map(
+    map: &mut Option<Gd<ImageTexture>>,
+    size: Pos,
+    format: Format,
+    bytes: &PackedByteArray,
+) -> bool {
+    let Some(image) = Image::create_from_data(size.x, size.z, false, format, bytes) else {
+        return false;
+    };
+    match map {
+        Some(map) if (map.get_width(), map.get_height()) == (size.x, size.z) => map.update(&image),
+        map => *map = ImageTexture::create_from_image(&image),
+    }
+    true
 }
 
 fn to_array_mesh(data: &mesher::MeshData, material: &Gd<Material>) -> Option<Gd<ArrayMesh>> {
@@ -3387,7 +3382,7 @@ fn to_array_mesh(data: &mesher::MeshData, material: &Gd<Material>) -> Option<Gd<
     arrays.set(ArrayType::TEX_UV.ord() as usize, &levels.to_variant());
     arrays.set(
         ArrayType::INDEX.ord() as usize,
-        &PackedInt32Array::from(data.indices.clone()).to_variant(),
+        &PackedInt32Array::from(data.indices.as_slice()).to_variant(),
     );
     let mut mesh = ArrayMesh::new_gd();
     mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);

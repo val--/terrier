@@ -1,9 +1,10 @@
-//! The time of day: the ticks of the game told as days and hours. The game's rules know nothing of it yet.
+//! The time of day: the ticks of the game told as days and hours. The game's rules know nothing of it;
+//! only the food left is told in these days (`Sim::food_days`).
 
 /// A day and its night: 15 minutes of play at `TICKS_PER_SECOND`.
 pub const DAY_TICKS: u64 = 9000;
 /// The hour a new game starts at: the morning before it.
-pub const FIRST_HOUR: f64 = 8.0;
+const FIRST_HOUR: f64 = 8.0;
 
 /// The hour at `tick`, 0 to 24.
 pub fn hour(tick: u64) -> f64 {

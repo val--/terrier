@@ -297,6 +297,13 @@ pub struct Task {
     pub room: Option<RoomTurn>,
 }
 
+impl Task {
+    /// Whether it is part of the room `room`.
+    pub(super) fn in_room(&self, room: OrderId) -> bool {
+        self.room.is_some_and(|r| r.room == room)
+    }
+}
+
 /// Why a dig order is refused (when given) or abandoned (when started).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DigError {
@@ -526,7 +533,7 @@ impl Sim {
     pub fn reserved_by(&self, order: OrderId) -> Option<DwarfId> {
         self.dwarves
             .iter()
-            .find(|d| (d.job.as_ref().and_then(Job::dig)).is_some_and(|j| j.order == order))
+            .find(|d| d.dig_job().is_some_and(|j| j.order == order))
             .map(|d| d.id)
     }
 
@@ -586,7 +593,7 @@ impl Sim {
         let later = self.later_turns();
         let dug = |t: &Task| {
             (self.dwarves.iter())
-                .filter_map(|d| d.job.as_ref().and_then(Job::dig))
+                .filter_map(|d| d.dig_job())
                 .any(|j| j.order == t.id && matches!(j.stage, DigStage::Digging { .. }))
         };
         (self.tasks.iter())
@@ -607,7 +614,7 @@ impl Sim {
     /// index of that dwarf, from when he takes it until it is done, failed or released.
     pub fn taken_blocks(&self) -> impl Iterator<Item = (Pos, usize)> + '_ {
         (self.dwarves.iter().enumerate())
-            .filter_map(|(i, d)| Some((i, d.job.as_ref().and_then(Job::dig)?)))
+            .filter_map(|(i, d)| Some((i, d.dig_job()?)))
             .flat_map(move |(i, j)| {
                 (order_blocks(&self.world, j.target, j.kind).into_iter()).map(move |p| (p, i))
             })
@@ -761,13 +768,11 @@ impl Sim {
         let whole = self.whole_dig(target, kind);
         let first = OrderId(self.next_order);
         for (turn, &p) in whole.iter().enumerate() {
-            self.push_task(p, kind);
             if whole.len() > 1 {
-                let task = self.tasks.last_mut().expect("just pushed");
-                task.room = Some(RoomTurn {
-                    room: first,
-                    turn: turn as u16,
-                });
+                let (room, turn) = (first, turn as u16);
+                self.push_room_task(p, kind, RoomTurn { room, turn });
+            } else {
+                self.push_task(p, kind);
             }
         }
         first
@@ -864,6 +869,13 @@ impl Sim {
             room: None,
         });
         id
+    }
+
+    /// `push_task`, as part of a room, at its `turn` there.
+    pub(super) fn push_room_task(&mut self, target: Pos, kind: OrderKind, turn: RoomTurn) {
+        self.push_task(target, kind);
+        let task = self.tasks.last_mut().expect("just pushed");
+        task.room = Some(turn);
     }
 
     /// Orders `kind`, a dig, a dig down or a felling, on each of `targets` (an area the player
@@ -1219,7 +1231,7 @@ impl Sim {
     fn orders_of_others(&self, i: usize) -> Vec<(Pos, OrderKind)> {
         (self.dwarves.iter().enumerate())
             .filter(|&(j, _)| j != i)
-            .filter_map(|(_, d)| d.job.as_ref().and_then(Job::dig))
+            .filter_map(|(_, d)| d.dig_job())
             .map(|job| (job.target, job.kind))
             .collect()
     }
@@ -1287,7 +1299,7 @@ impl Sim {
             return;
         }
         let reserved: BTreeSet<OrderId> = (self.dwarves.iter())
-            .filter_map(|d| d.job.as_ref().and_then(Job::dig).map(|j| j.order))
+            .filter_map(|d| d.dig_job().map(|j| j.order))
             .collect();
         let free: Vec<Task> = (self.tasks.iter())
             .filter(|t| !reserved.contains(&t.id))
@@ -1430,7 +1442,7 @@ impl Sim {
 
     /// True when a dwarf has a task (walks to it or works on it).
     pub(super) fn anyone_digs(&self) -> bool {
-        (self.dwarves.iter()).any(|d| d.job.as_ref().and_then(Job::dig).is_some())
+        (self.dwarves.iter()).any(|d| d.dig_job().is_some())
     }
 
     fn task(&self, order: OrderId) -> &Task {
@@ -1788,7 +1800,7 @@ fn check_open(world: &World, target: Pos, kind: OrderKind) -> Result<(), DigErro
 
 /// Whether the block at `p` is a wall a dwarf can smooth, or did: a cube beside a cell of its level
 /// he can stand in, or beside the open height of a room.
-pub fn is_wall(world: &World, p: Pos) -> bool {
+fn is_wall(world: &World, p: Pos) -> bool {
     world.is_full(p) && !beside_wall(world, p).is_empty()
 }
 
@@ -1978,7 +1990,7 @@ impl Roofs {
                 }
             }
         }
-        for job in (sim.dwarves.iter()).filter_map(|d| d.job.as_ref().and_then(Job::dig)) {
+        for job in (sim.dwarves.iter()).filter_map(|d| d.dig_job()) {
             let task = sim.tasks.iter().find(|t| t.id == job.order);
             if let Some(task) = task.filter(|t| sim.faced(t.target, reaches)) {
                 roofs.dug_into(task);

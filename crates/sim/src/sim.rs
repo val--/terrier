@@ -2,7 +2,10 @@
 //! Orders, the task list and assignment are in `tasks`, the trap rule in `trap`, what a dwarf
 //! with no task does in `free_time`, what digging leaves on the ground and the stockpile in
 //! `items`, carrying items to the stockpile in `haul`, hunger and sleep in `needs`, how fast a
-//! step goes in `pace`, saves in `save`.
+//! step goes in `pace`, who may stop in a cell in `stops`, saves in `save`. Rooms are in `rooms`:
+//! the way in of one in `way_in`, its other ways out in `more`, where they come out in `outlets`,
+//! spiral stairs in `spiral`, rooms dug already in `dug`. Laying stones is in `build`, the fill
+//! orders in `fill`, adding rock under a world in `deepen`.
 
 mod build;
 mod deepen;
@@ -41,7 +44,7 @@ use free_time::{Doing, FreeTime};
 pub use haul::HaulJob;
 use items::Items;
 pub use items::{ItemKind, STACK_MAX, Stack, StockpileError, holds_items, rest_cell};
-pub use more::{MORE_LEVELS, MORE_WAYS, MoreWay};
+pub use more::{MORE_WAYS, MoreWay};
 use needs::NeedJob;
 pub use needs::{
     DAY_TICKS, EAT_TICKS, FOOD_LOW_DAYS, HUNGER_FULL, HUNGER_LOW, HUNGER_URGENT, MEALS_PER_DAY,
@@ -56,7 +59,7 @@ pub use spiral::{WELL_HEIGHTS, is_landing, is_pillar, is_well, spiral_at};
 use stops::{Room, Stops};
 pub use tasks::{
     DigError, LADDER_WALLS, OrderKind, Priority, TORCH_STEPS, Task, dig_spots, in_sight, is_floor,
-    is_wall, ladder_steps, ladder_stop_reason, ladder_wall_for, order_spots, wall_column,
+    ladder_steps, ladder_stop_reason, ladder_wall_for, order_spots, wall_column,
 };
 use tasks::{block_after, check_blocks, order_blocks, torch_side};
 pub use trap::world_after;
@@ -77,7 +80,7 @@ pub const LOGS_PER_TREE: u32 = 3;
 /// it out of rock, as care takes time.
 pub const SMOOTH_HITS: u32 = 6;
 /// Hits to lay a stone (`OrderKind::builds`) or take a ladder's level down.
-pub const BUILD_HITS: u32 = 4;
+const BUILD_HITS: u32 = 4;
 /// Dwarves in a new game.
 pub const START_DWARVES: usize = 3;
 
@@ -285,7 +288,7 @@ pub struct Dwarf {
 impl Dwarf {
     /// The block of the task he has taken, which his pickaxe works on or will: from when he sets out for it.
     pub fn target_block(&self, world: &World) -> Option<Pos> {
-        (self.job.as_ref().and_then(Job::dig)).map(|job| job.worked_block(world))
+        self.dig_job().map(|job| job.worked_block(world))
     }
 
     pub fn activity(&self) -> Activity {
@@ -385,7 +388,12 @@ impl Dwarf {
 
     /// Block of the task he took (walked to or dug), if any.
     pub fn job_target(&self) -> Option<Pos> {
-        self.job.as_ref().and_then(Job::dig).map(|j| j.target)
+        self.dig_job().map(|j| j.target)
+    }
+
+    /// The task he took, as he does it, if any.
+    fn dig_job(&self) -> Option<&DigJob> {
+        self.job.as_ref().and_then(Job::dig)
     }
 
     /// His haul, if he hauls an item to the stockpile.
@@ -396,7 +404,7 @@ impl Dwarf {
     /// The item he carries, if any.
     pub fn carrying(&self) -> Option<ItemKind> {
         let to_lay = |j: &DigJob| j.stone && !matches!(j.stage, DigStage::Digging { .. });
-        if (self.job.as_ref().and_then(Job::dig)).is_some_and(to_lay) {
+        if self.dig_job().is_some_and(to_lay) {
             return Some(ItemKind::Stone);
         }
         self.haul_job().filter(|h| h.carrying).map(|h| h.kind)
@@ -571,10 +579,10 @@ pub struct Sim {
     reach_cache: ReachCache,
     #[serde(skip)]
     trapping: Trapping,
-    /// The path search arrays of the hauls' walks (`haul_walk`), kept from one to the next: new
-    /// ones cost the size of the world each time. Not saved.
+    /// The path search arrays of the walks to an item, a place or a meal (`walk_to_goal`), kept
+    /// from one to the next: new ones cost the size of the world each time. Not saved.
     #[serde(skip)]
-    haul_paths: PathCache,
+    walk_paths: PathCache,
     /// Routes chosen as before `MoveKind::cost`: a test switch (`set_route_preference`). Not
     /// saved.
     #[serde(skip)]
@@ -618,8 +626,15 @@ impl PartialEq for Trapping {
 }
 
 /// A kept `PathSearch`: scratch space, so two sims that differ only in it are equal.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct PathCache(PathSearch);
+
+/// Empty: a search reads nothing the ones before it left, and sizes the arrays when they do not fit.
+impl Clone for PathCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
 
 impl PartialEq for PathCache {
     fn eq(&self, _: &Self) -> bool {
@@ -722,7 +737,7 @@ impl Sim {
             items: Items::default(),
             reach_cache: ReachCache::default(),
             trapping: Trapping::default(),
-            haul_paths: PathCache::default(),
+            walk_paths: PathCache::default(),
             plain_routes: false,
             stops: Stops::default(),
             needs_off: false,

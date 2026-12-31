@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use super::dug::{Scratch, in_the_room_one_by_one};
+use super::dug::{Scratch, one_by_one};
 use super::rooms::{
     Access, Found, RoomAccess, RoomError, RoomPlan, RoomWish, entered_high, in_box,
 };
@@ -278,9 +278,7 @@ impl Sim {
         Ok(RoomPlan {
             steps: carved.into_iter().map(|(p, kind)| (p, kind, 0)).collect(),
             access: Some(access),
-            way_in: None,
-            more: Vec::new(),
-            shut: false,
+            ..RoomPlan::default()
         })
     }
 
@@ -361,8 +359,7 @@ impl Sim {
             .find_map(|(_, w, foot, carved)| {
                 let world = scratch.get_or_insert_with(|| world.clone());
                 let builds = carved.iter().any(|(_, kind)| kind.builds());
-                let can_be =
-                    !builds || in_the_room_one_by_one(world, (low, high), &[], &carved, reaches);
+                let can_be = !builds || one_by_one(world, low, high, &[], &carved, reaches);
                 (can_be && leaves_joined(world, &carved, reaches))
                     .then(|| (wound(&w, foot), w, carved))
             })
@@ -400,7 +397,7 @@ impl Sim {
         let mut world = self.world.clone();
         let mut after = before.to_vec();
         after.extend(&orders);
-        (in_the_room_one_by_one(&mut world, (low, high), before, &orders, reaches)
+        (one_by_one(&mut world, low, high, before, &orders, reaches)
             && leaves_joined(&mut world, &after, reaches))
         .then_some(orders)
     }

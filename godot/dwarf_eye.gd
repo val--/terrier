@@ -168,6 +168,6 @@ func _draw_lids() -> void:
 		for i in 25:
 			var along := i / 24.0
 			var bend := (1.0 - shut) * size.y * 0.35 * (1.0 - 4.0 * (along - 0.5) * (along - 0.5))
-			var y := lerpf(edge, meet, shut) + (-bend if upper else bend) * 1.0
+			var y := lerpf(edge, meet, shut) + (-bend if upper else bend)
 			lid.append(Vector2(along * size.x, clampf(y, 0.0, size.y)))
 		_dark.draw_colored_polygon(lid, DARK)

@@ -2,23 +2,18 @@
 //! carries it to a cell beside the one it goes in, and lays it there (`BUILD_HITS`). Whatever takes him off his task, he puts
 //! the stone down. With no stone in reach the order waits.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
+use super::rooms::turns;
 use super::tasks::manhattan;
-use super::{
-    BlockChange, DigError, DigJob, DigStage, Errand, ItemKind, Job, OrderId, Sim, Task, TickReport,
-};
+use super::{BlockChange, DigError, DigJob, DigStage, Errand, ItemKind, Sim, Task, TickReport};
 use crate::path::{Reach, move_between};
 use crate::world::{Dir, Pos, Torch};
 
 impl Sim {
     /// How many stones lie in `cell`, loose or stacked.
     pub(super) fn stones_at(&self, cell: Pos) -> u32 {
-        let stacked = match self.items.stack(cell).flatten() {
-            Some((ItemKind::Stone, n)) => n,
-            _ => 0,
-        };
-        self.items.loose_count(cell, ItemKind::Stone) + stacked
+        self.lying_at(cell, ItemKind::Stone)
     }
 
     /// How many `kind` in `cell` dwarves are on their way to pick up, to build with them.
@@ -27,7 +22,7 @@ impl Sim {
             return 0;
         }
         (self.dwarves.iter())
-            .filter_map(|d| d.job.as_ref().and_then(Job::dig))
+            .filter_map(|d| d.dig_job())
             .filter(|j| matches!(j.stage, DigStage::Fetching { from, .. } if from == cell))
             .count() as u32
     }
@@ -65,7 +60,7 @@ impl Sim {
         let from = (self.free_stones())
             .filter(|&c| region.contains(c))
             .min_by_key(|&c| (manhattan(at, c) + manhattan(c, target), c))?;
-        Some((from, self.haul_walk(i, from)?))
+        Some((from, self.walk_to_goal(i, from)?))
     }
 
     /// One tick of dwarf `i` on his way to the stone he is to lay: the next move, or, there, he picks it up and goes to his
@@ -108,7 +103,7 @@ impl Sim {
             self.start_step(i, to, kind, Errand::Fetch);
             return Some(job);
         }
-        match self.haul_walk(i, from) {
+        match self.walk_to_goal(i, from) {
             Some(path) => {
                 job.stage = DigStage::Fetching { from, path };
                 self.fetch_stone(i, job, report)
@@ -207,14 +202,7 @@ impl Sim {
 
     /// Whether a room's `task` is one of its stairs' that stands on, or is laid from, stones still to lay.
     pub(super) fn waits_for_a_step(&self) -> impl Fn(&Task) -> bool + use<> {
-        let mut first: BTreeMap<OrderId, u16> = BTreeMap::new();
-        for r in (self.tasks.iter())
-            .filter(|t| t.kind.builds())
-            .filter_map(|t| t.room)
-        {
-            let turn = first.entry(r.room).or_insert(r.turn);
-            *turn = r.turn.min(*turn);
-        }
+        let first = turns(self.tasks.iter().filter(|t| t.kind.builds()));
         move |task| {
             (task.kind.builds() || task.kind.is_step())
                 && (task.room).is_some_and(|r| first.get(&r.room).is_some_and(|&t| t < r.turn))

@@ -828,8 +828,8 @@ follows the dwarf; changing it by hand turns follow off.
   hover's wedge and a queued ramp order's follow the same rule.
 - No remesh on a level change. The chunk meshes carry each vertex's block height (UV.x); in level
   mode they draw with one shader material (`view3d.rs` `CUT_SHADER`) that collapses blocks above
-  the level and discards fragments above the cut. The caps are one mesh built for the level
-  (`mesher::build_caps`), one extra draw call (plus its shadow). In the whole world the chunks draw
+  the level and discards fragments above the cut. The caps are one mesh per tile of
+  the map (`mesher::build_caps`), one extra draw call each (plus its shadow). In the whole world the chunks draw
   with `WHOLE_SHADER`.
 
 The whole world's look (`crates/gd/src/meadow_style.rs`): at its blocks' own light green, the flat
@@ -907,8 +907,8 @@ The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor 
   it only along the ramp's lower `CUT_HEIGHT` (where its slope is under the cut); none towards a
   ramp's high end, nor along a hill's slope (a grass ramp not cut in between two blocks,
   beside earth: `Layer::is_hillside`; rock over a slope keeps it), where it broke into dashes. The
-  contour is part of the cap mesh, lifted 0.003 over the caps (`mesher::RIM_LIFT`), so caps stay
-  one draw call. Their material (`view3d.rs` `CAP_SHADER`) is the chunks' plain one with the tile
+  contour is part of the cap meshes, lifted 0.003 over the caps (`mesher::RIM_LIFT`), so caps stay
+  one draw call per tile. Their material (`view3d.rs` `CAP_SHADER`) is the chunks' plain one with the tile
   lines and receiving no shadow: nothing above the
   cut is left to cast one, and the caps' own shadow banded them across the screen at a shadow
   split.
@@ -1265,13 +1265,13 @@ about 30 fps in play. The renderer is the cost, not the settings. Under Mobile: 
 8.42, ultra 9.53.
 
 Level cut, measured under xvfb (llvmpipe, debug build, 10 Dec 2026; the owner's GPU is the real
-judge): a level change rebuilds no chunk, only the cap mesh, 2.1 to 4.8 ms per change in the debug
+judge): a level change rebuilds no chunk, only the caps' meshes, 2.1 to 4.8 ms per change in the debug
 build including the upload (`level_cut` lines of `--bench-levels`). The cut's look (gated runs at
 load < 1.5, 10 Dec 2026): in the game, `level_cut` 1.7 to 7.0 ms per change (median 3.7) against
 1.1 to 5.4 (median 3.1) for the plain caps used before it (since removed), three alternated runs
-each. The caps stay
-one mesh; the grid and depth fade are shader settings. In
-level mode the caps add one draw call and its shadow; on llvmpipe the cut view drew faster than
+each. The caps are
+one mesh per tile; the grid and depth fade are shader settings. In
+level mode each tile's caps add one draw call and its shadow; on llvmpipe the cut view drew faster than
 the whole world (GPU 45.6 against 62.8 ms per frame, fewer faces left). The whole world is
 unchanged (GPU 62.8 ms against 62.5 before levels). The old text tool bar added 11 (2D) draw calls; the icon bar (22 Dec 2026)
 was not measured.
@@ -1593,7 +1593,7 @@ map cells, are bigger changes.
 
 The haul's path search used to start from new arrays the size of the world for every walk (its
 first tick, where every idle dwarf takes a haul, took 151 ms at 256 in release); `Sim` now keeps
-them (`haul_paths`), as assignment does within a pass: 11 ms. At 48 nothing changes but the time.
+them (`walk_paths`), as assignment does within a pass: 11 ms. At 48 nothing changes but the time.
 
 ## Rock models
 

@@ -44,8 +44,8 @@ signal stepped(by: int)
 signal arrived(level: int)
 signal swung
 
-## Its height, a share of its width.
 const HudStyle := preload("res://hud_style.gd")
+## Its height, a share of its width.
 const ASPECT := 0.8
 ## A cell's side in pixels, at most, and what shows round the room, in cells.
 const CELL_MAX := 34.0
@@ -62,7 +62,7 @@ const WIDTH := 0.28
 const SAID := 38.0
 const TIP := 18.0
 const ROW := 29.0
-const TONES := {"good": Color("7bd46b"), "wait": Color("ffc857"), "bad": Color("ff6b5e")}
+const TONES := preload("res://room_tags.gd").TONES
 ## Levels are left out when the cells would be smaller than this, at least so many at once, in a band so many cells high.
 const SMALL := 24.0
 const LEFT_OUT := 3
@@ -721,18 +721,20 @@ func _side_grip(side: String) -> Rect2:
 
 ## The cross that takes the way out `index` off, over its top, so clear of the next one.
 func _cross_of(index: int) -> Rect2:
-	var top := _top_of(index)
-	var side := clampf(floorf(_cell * 0.7), 12.0, 18.0)
-	return Rect2(Vector2(roundf(top.get_center().x - side / 2.0), top.position.y - side - 8.0), Vector2(side, side))
+	return _cross_over(_top_of(index))
 
 
 ## The cross that takes its way in off, over the top of it; nothing without one.
 func _entry_cross() -> Rect2:
 	if _room.entry.is_empty():
 		return Rect2()
-	var top := _spot(_room.entry[-1])
+	return _cross_over(_spot(_room.entry[-1]), _head + 2.0)
+
+
+## A cross over `top`, no higher in the panel than `least`.
+func _cross_over(top: Rect2, least := -INF) -> Rect2:
 	var side := clampf(floorf(_cell * 0.7), 12.0, 18.0)
-	return Rect2(Vector2(roundf(top.get_center().x - side / 2.0), maxf(top.position.y - side - 8.0, _head + 2.0)), Vector2(side, side))
+	return Rect2(Vector2(roundf(top.get_center().x - side / 2.0), maxf(top.position.y - side - 8.0, least)), Vector2(side, side))
 
 
 ## The cell under `at`, along and up from the world's floor.

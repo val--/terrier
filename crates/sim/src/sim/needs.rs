@@ -459,11 +459,7 @@ impl Sim {
 
     /// How many rations lie in `cell`, loose or stacked.
     pub(super) fn rations_at(&self, cell: Pos) -> u32 {
-        let stacked = match self.items.stack(cell).flatten() {
-            Some((ItemKind::Ration, n)) => n,
-            _ => 0,
-        };
-        self.items.loose_count(cell, ItemKind::Ration) + stacked
+        self.lying_at(cell, ItemKind::Ration)
     }
 
     /// What walking through a cell adds to a walk, work or free time: `FOOD_PENALTY` where food
@@ -498,7 +494,7 @@ impl Sim {
             return path;
         }
         let goal = *path.last().expect("not empty");
-        self.haul_walk(i, goal).map_or(path, Vec::from)
+        self.walk_to_goal(i, goal).map_or(path, Vec::from)
     }
 
     /// Rations of `cell` nobody counts on: neither a hauler on his way to it nor a dwarf on his
@@ -623,7 +619,7 @@ impl Sim {
         let goals: Vec<(Pos, u32)> = seats.iter().map(|(&p, &(cost, _))| (p, cost)).collect();
         let cost = self.work_move_cost();
         let through = self.through_food();
-        let path = (self.haul_paths.0).find_best(&self.world, at, &goals, cost, through);
+        let path = (self.walk_paths.0).find_best(&self.world, at, &goals, cost, through);
         let dwarf = self.dwarves[i].id;
         let needs = &mut self.dwarves[i].needs;
         let Some(path) = path else {
@@ -806,7 +802,7 @@ impl Sim {
             NeedJob::Eat { food, mut path, .. } => {
                 if !self.step_along(i, &mut path, Errand::Eat) {
                     let seat = path.back().copied()?;
-                    path = self.haul_walk(i, seat)?;
+                    path = self.walk_to_goal(i, seat)?;
                     if !self.step_along(i, &mut path, Errand::Eat) {
                         return None;
                     }

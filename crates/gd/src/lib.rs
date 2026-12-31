@@ -139,6 +139,10 @@ fn to_v3i(p: Pos) -> Vector3i {
     Vector3i::new(p.x, p.y, p.z)
 }
 
+fn to_pos(v: Vector3i) -> Pos {
+    Pos::new(v.x, v.y, v.z)
+}
+
 fn floor_centre(p: Pos) -> Vector3 {
     Vector3::new(p.x as f32 + 0.5, p.y as f32, p.z as f32 + 0.5)
 }

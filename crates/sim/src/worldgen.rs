@@ -27,7 +27,7 @@ impl Rng {
     }
 
     /// Uniform in [0, 1).
-    pub fn next_f64(&mut self) -> f64 {
+    fn next_f64(&mut self) -> f64 {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
 }
@@ -70,7 +70,7 @@ pub struct Generated {
 
 /// The widest and deepest world a new game may have (`check_size`): the largest measured
 /// (README "Performance", world size).
-pub const MAX_SIDE: i32 = 256;
+const MAX_SIDE: i32 = 256;
 
 /// Whether `generate` takes this size, and why not in the player's words: at least 24 by 16
 /// across and 16 levels for a mountainside to fit, at most `MAX_SIDE` across.
@@ -475,7 +475,7 @@ fn carve_caverns(world: &mut World, heights: &[i32], seed: u64) {
 }
 
 /// Ramps a mountain ramp needs in its row (itself included) to stay, unless it is on a path.
-pub const MOUNTAIN_ROW: usize = 3;
+const MOUNTAIN_ROW: usize = 3;
 
 /// Thins the ramps until both rules hold. On the mountain the broken ground gives many short
 /// steps, and short ramps there read as noise: only ramps in a row of `MOUNTAIN_ROW` or more, or

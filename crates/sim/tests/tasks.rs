@@ -632,8 +632,6 @@ fn with_free_time_and_route_preference_off_outcomes_match_the_recorded_ones() {
 /// again when climbs became a last resort (`CLIMB_PENALTY`), with the same check.
 /// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
 /// with two paces on).
-/// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
-/// with two paces on).
 #[test]
 fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
     let one_pace: [u64; 6] = [
@@ -685,8 +683,6 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
 /// two paces came. Re-recorded, as the values above, for blocks dug from their own level, then for climbs as a last resort (`CLIMB_PENALTY`), then for
 /// chats always face to face (no draw for the pose): with that switched off, the earlier values came out. All
 /// re-recorded when wanders began to go to heights with a view (`Sim::lookout_path`): no draw where there is none.
-/// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
-/// with two paces on).
 /// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
 /// with two paces on).
 #[test]
@@ -757,8 +753,6 @@ fn assignment_outcomes_match_the_recorded_ones() {
 /// a last resort (`CLIMB_PENALTY`), then for chats always face to face and free time off food, then
 /// for walks round the crates of the starting food (`FOOD_PENALTY`), then for that food laid out in rows with
 /// aisles, and strolls that keep off it, then for wanders to heights with a view.
-/// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
-/// with two paces on).
 /// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
 /// with two paces on).
 #[test]

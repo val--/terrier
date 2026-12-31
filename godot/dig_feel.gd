@@ -581,16 +581,11 @@ func _draw_dust() -> void:
 
 
 func _draw_block() -> void:
-	var scale := 1.0
-	var flash := 0.0
-	var damage := 0.0
-	if _block_dug and not _over_cut(_block):
-		flash = FLASH_HIT * clampf(1.0 - _flash_t / FLASH_TIME, 0.0, 1.0)
-		scale = 1.0 + BULGE * flash / FLASH_HIT
-		damage = _shown_damage
-	else:
+	if not _block_dug or _over_cut(_block):
 		_overlay.visible = false
 		return
+	var flash := FLASH_HIT * clampf(1.0 - _flash_t / FLASH_TIME, 0.0, 1.0)
+	var scale := 1.0 + BULGE * flash / FLASH_HIT
 	_overlay.visible = true
 	_overlay.mesh = _cover_box if _block_rise == Vector3i.ZERO else _cover_wedge
 	_overlay.rotation.y = atan2(_block_rise.z, -_block_rise.x)  # the wedge's -X high side to the rise
@@ -603,7 +598,7 @@ func _draw_block() -> void:
 		_overlay.position.y = _block.y + 0.5 * tall
 	_overlay_material.set_shader_parameter("bitten", _block_rise == Vector3i.ZERO)
 	_overlay_material.set_shader_parameter("flash", flash)
-	_overlay_material.set_shader_parameter("damage", damage)
+	_overlay_material.set_shader_parameter("damage", _shown_damage)
 	_overlay_material.set_shader_parameter("seed", Vector3(_block) * 1.37)
 
 

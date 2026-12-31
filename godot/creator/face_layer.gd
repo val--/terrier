@@ -87,20 +87,6 @@ func setup(skel: Skeleton3D, data: Dictionary) -> bool:
 	return true
 
 
-## Jumps to the current settings at once: the expression fully on, no blink or talk running.
-func snap() -> void:
-	for e in _weights:
-		_weights[e] = 1.0 if e == expression else 0.0
-	_blink_t = -1.0
-	_blink_amount = 0.0
-	_talk_jaw = 0.0
-
-
-## Seeds the blink and talk timing (for repeatable shots).
-func set_seed(s: int) -> void:
-	_rng.seed = s
-
-
 ## Pose names -> amounts shown now: `fixed`, or the expressions' weights, blink, talk_jaw and
 ## talk_corners.
 func amounts() -> Dictionary:

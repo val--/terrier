@@ -354,6 +354,7 @@ var _arms := []
 var _chest := -1
 var _back := []
 var _head := -1
+var _item_bones := {}  # ITEM_BONES' indices, by the same kinds
 var _fingers := [[], []]  # each hand's, three joints per finger, FINGERS' order
 var _upper_twists := []  # each upper arm's
 var _twists := []  # each forearm's twist bones
@@ -373,6 +374,8 @@ func _ready() -> void:
 	_back = [skel.find_bone("Waist"), skel.find_bone("Spine01")]
 	_head = skel.find_bone("Head")
 	_tool = skel.find_bone("R_Tool")
+	for kind: String in ITEM_BONES:
+		_item_bones[kind] = skel.find_bone(ITEM_BONES[kind])
 	_legs = LEGS.map(func(leg): return leg.map(func(b): return skel.find_bone(b)))
 	_hip = skel.find_bone("Hip")
 	_neck = skel.find_bone("NeckTwist01")
@@ -776,7 +779,7 @@ func _place_item(skel: Skeleton3D, chest: Transform3D) -> void:
 		if hands == 1:
 			at.z += TAKEN_OUT * yet
 	var raised := Basis(Vector3(0, 0, 1), deg_to_rad(_item_up)) * Basis(Vector3.UP, deg_to_rad(_item_round))
-	skel.set_bone_global_pose(skel.find_bone(ITEM_BONES[carries]), Transform3D(raised, at))
+	skel.set_bone_global_pose(_item_bones[carries], Transform3D(raised, at))
 
 
 ## His hips over one leg, the free side lower, the chest back over them; his feet stay where they are.

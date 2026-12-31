@@ -106,7 +106,7 @@ const AO_STRENGTH: f64 = 0.48;
 
 /// A ladder block's cell is an open shaft (no face of its own, no cap) with a wooden ladder up
 /// it against its wall (the block's, `Shape::Ladder`, fixed when the ladder was ordered;
-/// `add_ladder`): two rails (`palette::LADDER_RAIL`) and `LADDER_RUNGS` paler rungs a level between
+/// `add_ladder`): two rails (`palette::LADDER_RAIL_WOOD`) and `LADDER_RUNGS` paler rungs a level between
 /// them (`palette::RUNG_WOOD`), both lighter than dirt and warmer than rock so they read on either
 /// wall, so the ladder's blocks make one ladder from its foot to its top, whose rails go on
 /// `LADDER_ABOVE` over the way out (its mouth reads from the surface). In blocks (1 m; the dwarf
@@ -707,14 +707,10 @@ fn add_overgrown_edges(mesh: &mut MeshData, world: &World, p: Pos) {
 fn facing(at: [[f32; 3]; 3], n: [i32; 3]) -> [f32; 3] {
     let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let (e, f) = (sub(at[1], at[0]), sub(at[2], at[0]));
-    let cross = [
-        e[1] * f[2] - e[2] * f[1],
-        e[2] * f[0] - e[0] * f[2],
-        e[0] * f[1] - e[1] * f[0],
-    ];
-    let size = cross.iter().map(|c| c * c).sum::<f32>().sqrt();
-    let way: f32 = (0..3).map(|i| cross[i] * n[i] as f32).sum();
-    cross.map(|c| c * way.signum() / size)
+    let out = cross(e, f);
+    let size = out.iter().map(|c| c * c).sum::<f32>().sqrt();
+    let way: f32 = (0..3).map(|i| out[i] * n[i] as f32).sum();
+    out.map(|c| c * way.signum() / size)
 }
 
 /// `MeshData::ramps` of a smooth wall's sides and a smooth floor's top: the shader dresses them (`view3d::SHARED`'s `dressed`).
@@ -938,7 +934,7 @@ fn add_torch(mesh: &mut MeshData, p: Pos, torch: Torch) {
     }
 }
 
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|c| {
         let (u, v) = ((c + 1) % 3, (c + 2) % 3);
         a[u] * b[v] - a[v] * b[u]
@@ -1760,8 +1756,7 @@ pub fn build_caps(world: &World, level: i32, area: Area, hills: &Hills) -> MeshD
         let open_beside = HORIZONTAL
             .iter()
             .any(|&(dx, dz)| layer.get(x + dx, z + dz).is_some_and(|n| !n.is_full()));
-        let cut = CUT_HEIGHT;
-        let y = level as f32 + cut;
+        let y = level as f32 + CUT_HEIGHT;
         let turf = hills.top(x, z);
         let [red, green, blue] = if turf {
             CAP_TURF
@@ -1773,10 +1768,17 @@ pub fn build_caps(world: &World, level: i32, area: Area, hills: &Hills) -> MeshD
         if turf && open_beside {
             add_turf_edge(&mut mesh, &layer, p, y + TURF_EDGE_LIFT);
         }
-        let open = open_beside.then_some(cut);
         // On a hill's top, only what is dug in it has the contour.
         let bare = |x: i32, z: i32| turf && !is_dug(world, level, x, z);
-        add_rims(&mut mesh, &layer, p, (a, b), open, y + RIM_LIFT, bare);
+        add_rims(
+            &mut mesh,
+            &layer,
+            p,
+            (a, b),
+            open_beside,
+            y + RIM_LIFT,
+            bare,
+        );
     }
     mesh
 }
@@ -1828,23 +1830,27 @@ pub fn build_open_above(
         if !world.is_full(Pos::new(x, level, z)) || !open(x, z) {
             continue;
         }
-        let (a, b) = ([x as f32, z as f32], [x as f32 + 1.0, z as f32 + 1.0]);
         for d in Dir::ALL {
             let (dx, dz) = d.delta();
             if open(x + dx, z + dz) {
                 continue;
             }
-            let (lo, hi) = match d {
-                Dir::PlusX => ([b[0] - w, a[1]], b),
-                Dir::MinusX => (a, [a[0] + w, b[1]]),
-                Dir::PlusZ => ([a[0], b[1] - w], b),
-                Dir::MinusZ => (a, [b[0], a[1] + w]),
-            };
+            let (lo, hi) = side_strip(d, x as f32, z as f32, w);
             let y = level as f32 + CUT_HEIGHT + RIM_LIFT / 2.0;
             push_flat(&mut mesh, lo, hi, y, color, level);
         }
     }
     mesh
+}
+
+/// The corners, least and most, of the strip `w` wide along the side `d` of the cell whose least corner is `(x, z)`.
+fn side_strip(d: Dir, x: f32, z: f32, w: f32) -> ([f32; 2], [f32; 2]) {
+    match d {
+        Dir::PlusX => ([x + 1.0 - w, z], [x + 1.0, z + 1.0]),
+        Dir::MinusX => ([x, z], [x + w, z + 1.0]),
+        Dir::PlusZ => ([x, z + 1.0 - w], [x + 1.0, z + 1.0]),
+        Dir::MinusZ => ([x, z], [x + 1.0, z + w]),
+    }
 }
 
 /// The level cutaway's ramp walls at `level`: the level's own ramps stand whole over the cut
@@ -2004,11 +2010,7 @@ pub fn ramp_wedge(p: Pos, d: Dir, margin: f32, top: f32) -> (Vec<[f32; 3]>, Vec<
         for i in 1..f.len() - 1 {
             let mut tri = [f[0], f[i], f[i + 1]];
             let (e1, e2) = (sub(tri[1], tri[0]), sub(tri[2], tri[0]));
-            let mut n = [
-                e1[1] * e2[2] - e1[2] * e2[1],
-                e1[2] * e2[0] - e1[0] * e2[2],
-                e1[0] * e2[1] - e1[1] * e2[0],
-            ];
+            let mut n = cross(e1, e2);
             let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
             if length < 1e-6 {
                 continue; // a degenerate corner (the slope cut off at the low end): no triangle
@@ -2036,12 +2038,7 @@ fn add_turf_edge(mesh: &mut MeshData, layer: &Layer, p: Pos, y: f32) {
         if layer.get(p.x + dx, p.z + dz).is_none_or(|n| n.is_full()) {
             continue;
         }
-        let (lo, hi) = match d {
-            Dir::PlusX => ([x + 1.0 - w, z], [x + 1.0, z + 1.0]),
-            Dir::MinusX => ([x, z], [x + w, z + 1.0]),
-            Dir::PlusZ => ([x, z + 1.0 - w], [x + 1.0, z + 1.0]),
-            Dir::MinusZ => ([x, z], [x + 1.0, z + w]),
-        };
+        let (lo, hi) = side_strip(d, x, z, w);
         push_flat(mesh, lo, hi, y, [red, green, blue, 0.0], p.y);
     }
 }
@@ -2244,7 +2241,7 @@ fn add_rims(
     layer: &Layer,
     p: Pos,
     (a, b): ([f32; 2], [f32; 2]),
-    open_beside: Option<f32>,
+    open_beside: bool,
     y: f32,
     bare: impl Fn(i32, i32) -> bool,
 ) {
@@ -2255,7 +2252,9 @@ fn add_rims(
     };
     let (w, color) = look(block.is_smooth());
     let open: [Option<[f32; 2]>; 4] = std::array::from_fn(|i| {
-        let cut = open_beside?;
+        if !open_beside {
+            return None;
+        }
         let d = Dir::ALL[i];
         // Along the side: x for a side facing z, z for one facing x.
         let (lo, hi) = if d.delta().0 != 0 {
@@ -2263,7 +2262,7 @@ fn add_rims(
         } else {
             (a[0], b[0])
         };
-        let span = open_span(layer, p, d, cut)?;
+        let span = open_span(layer, p, d)?;
         let (dx, dz) = d.delta();
         if layer.get(p.x + dx, p.z + dz).is_some_and(open_at_cut) && bare(p.x + dx, p.z + dz) {
             return None;
@@ -2379,7 +2378,7 @@ fn open_at_cut(block: Block) -> bool {
 /// stretch at its low end where its slope is below the cut, but none along a hillside's
 /// (`Layer::is_hillside`: outdoors those stretches were a row of dashes). The world's edge is not
 /// open.
-fn open_span(layer: &Layer, p: Pos, d: Dir, cut: f32) -> Option<[f32; 2]> {
+fn open_span(layer: &Layer, p: Pos, d: Dir) -> Option<[f32; 2]> {
     let (dx, dz) = d.delta();
     let n = p.offset(dx, 0, dz);
     let block = layer.get(n.x, n.z)?;
@@ -2394,9 +2393,9 @@ fn open_span(layer: &Layer, p: Pos, d: Dir, cut: f32) -> Option<[f32; 2]> {
         r => {
             let (rx, rz) = r.delta();
             if rx + rz > 0 {
-                Some([c, c + cut])
+                Some([c, c + CUT_HEIGHT])
             } else {
-                Some([c + 1.0 - cut, c + 1.0])
+                Some([c + 1.0 - CUT_HEIGHT, c + 1.0])
             }
         }
     }
@@ -2643,12 +2642,8 @@ fn push_polygon(
     }
     let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let (e1, e2) = (sub(corners[1], corners[0]), sub(corners[2], corners[0]));
-    let cross = [
-        e1[1] * e2[2] - e1[2] * e2[1],
-        e1[2] * e2[0] - e1[0] * e2[2],
-        e1[0] * e2[1] - e1[1] * e2[0],
-    ];
-    let ccw = cross[0] * normal[0] + cross[1] * normal[1] + cross[2] * normal[2] > 0.0;
+    let out = cross(e1, e2);
+    let ccw = out[0] * normal[0] + out[1] * normal[1] + out[2] * normal[2] > 0.0;
     for k in 1..corners.len() as i32 - 1 {
         if ccw {
             mesh.indices.extend([start, start + k + 1, start + k]);
@@ -2664,8 +2659,6 @@ mod tests {
 
     use super::*;
 
-    /// A raw wall under a roof stands out into its room in facets, never back into the block nor far;
-    /// its top stays in its plane, two blocks of it meet without a gap, and a smooth one is flat.
     /// A step of the country over grass is green all over; over what someone dug, earth under a fringe.
     #[test]
     fn a_step_over_grass_is_green_and_a_pits_side_is_earth() {
@@ -2714,6 +2707,8 @@ mod tests {
         assert!(!is_bank(&w, earth, front, &|_, _| true));
     }
 
+    /// A raw wall under a roof stands out into its room in facets, never back into the block nor far;
+    /// its top stays in its plane, two blocks of it meet without a gap, and a smooth one is flat.
     #[test]
     fn a_raw_wall_underground_is_rough_and_whole() {
         let mut world = World::new(Pos::new(8, 5, 8));

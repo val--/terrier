@@ -6,7 +6,7 @@ extends Node3D
 
 const AMBER := Color(1.0, 0.68, 0.25)
 const PALE := Color(0.88, 0.92, 1.0)
-const JOINED := Color("7bd46b")
+const TONES := preload("res://room_tags.gd").TONES
 ## A room over or under the one laid out is told of when it is no farther aside than this, in cells; its place on the storey's floor in dashes.
 const ASIDE := 3
 const DASH := 7.0
@@ -471,7 +471,7 @@ func _draw_marks() -> void:
 		var on_it: bool = room == pointed
 		var is_joined := joined.any(func(at: Vector3i) -> bool: return AABB(from, to - from).has_point(Vector3(at) + Vector3.ONE * 0.5))
 		if on_it or is_joined:
-			_outline(from, to, AMBER if on_it else JOINED, 2.0)
+			_outline(from, to, AMBER if on_it else TONES.good, 2.0)
 		# By the corner of its top farthest to the left.
 		var best := Vector2.INF
 		for corner in _corners(from, to):
@@ -479,7 +479,7 @@ func _draw_marks() -> void:
 			if corner.y == to.y and at.is_finite() and (not best.is_finite() or at.x < best.x):
 				best = at
 		if best.is_finite():
-			_write(best, "Level %s" % _sim.level_name(room.low.y), AMBER if on_it else JOINED if is_joined else PALE, 15, taken, true)
+			_write(best, "Level %s" % _sim.level_name(room.low.y), AMBER if on_it else TONES.good if is_joined else PALE, 15, taken, true)
 
 
 ## Of the rooms dug and ordered, those told of with the room laid out, or the cell pointed at.
@@ -530,13 +530,13 @@ func _draw_guide(guide: Dictionary, taken: Array[Rect2]) -> void:
 		else:
 			a.z = from.z if side == "z0" else to.z
 			b.z = a.z
-		_guide_line(a, b, JOINED if in_line else FAINT, in_line)
+		_guide_line(a, b, TONES.good if in_line else FAINT, in_line)
 	var end: float = guide.low.y if guide.over else guide.high.y + 1
 	for x: String in ["x0", "x1"]:
 		for z: String in ["z0", "z1"]:
 			if sides.has(x) and sides.has(z):
 				var corner := Vector3(from.x if x == "x0" else to.x, y, from.z if z == "z0" else to.z)
-				_guide_line(corner, Vector3(corner.x, end, corner.z), Color(JOINED, 0.7), false)
+				_guide_line(corner, Vector3(corner.x, end, corner.z), Color(TONES.good, 0.7), false)
 	# Under its corner lowest on the screen.
 	var low_at := Vector2.INF
 	for corner: Vector3 in [from, to, Vector3(from.x, y, to.z), Vector3(to.x, y, from.z)]:
@@ -545,7 +545,7 @@ func _draw_guide(guide: Dictionary, taken: Array[Rect2]) -> void:
 			low_at = at
 	if low_at.is_finite():
 		var text := "%s Level %s%s" % ["▲" if guide.over else "▼", _sim.level_name(guide.low.y), ": in line" if sides.size() == 4 else ""]
-		_write(low_at + Vector2(45.0, 14.0), text, JOINED.lightened(0.35) if sides.size() == 4 else PALE, 13, taken, true)
+		_write(low_at + Vector2(45.0, 14.0), text, TONES.good.lightened(0.35) if sides.size() == 4 else PALE, 13, taken, true)
 
 
 func _guide_line(from: Vector3, to: Vector3, color: Color, whole: bool) -> void:

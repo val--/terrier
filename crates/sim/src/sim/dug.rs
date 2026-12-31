@@ -296,8 +296,7 @@ impl Sim {
     }
 
     /// The `orders` of stairs with stones to lay (`laid`), put in an order in which a dwarf of the room from `low` to `high`
-    /// can do them one by one, never shutting ground off, then those that wall up `ladder` when they can be. `None` when there is
-    /// no such order. As they are when nothing is to lay.
+    /// can do them one by one, never shutting ground off. `None` when there is no such order. As they are when nothing is to lay.
     pub(super) fn laying_order(
         &self,
         low: Pos,
@@ -386,20 +385,9 @@ impl Lay {
     }
 }
 
-/// `one_by_one`, for a spiral.
-pub(super) fn in_the_room_one_by_one(
-    world: &mut World,
-    (low, high): (Pos, Pos),
-    before: &[(Pos, OrderKind)],
-    orders: &[(Pos, OrderKind)],
-    reaches: &[Reach],
-) -> bool {
-    one_by_one(world, low, high, before, orders, reaches)
-}
-
 /// Whether someone in the room from `low` to `high` can do `orders` one by one, `before` done: there is a place to do each from, and
 /// none shuts off ground he walks on. `world` is given back as it was. True when nobody can stand in the room yet.
-fn one_by_one(
+pub(super) fn one_by_one(
     world: &mut World,
     low: Pos,
     high: Pos,

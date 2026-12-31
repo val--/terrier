@@ -387,7 +387,7 @@ impl Sim {
     pub fn rooms_at_work(&self) -> Vec<(Pos, Pos)> {
         (self.rooms.iter())
             .filter(|r| !is_well(r.low, r.high))
-            .filter(|r| (self.tasks.iter()).any(|t| t.room.is_some_and(|of| of.room == r.room)))
+            .filter(|r| (self.tasks.iter()).any(|t| t.in_room(r.room)))
             .map(|r| (r.low, r.high))
             .collect()
     }
@@ -397,7 +397,7 @@ impl Sim {
         (self.rooms.iter())
             .map(|r| {
                 let left: Vec<Pos> = (self.tasks.iter())
-                    .filter(|t| t.room.is_some_and(|of| of.room == r.room))
+                    .filter(|t| t.in_room(r.room))
                     .map(|t| t.target)
                     .collect();
                 RoomLeft {
@@ -416,14 +416,14 @@ impl Sim {
         let stones = self.any_stone();
         (self.rooms.iter())
             .filter_map(|r| {
-                let of_it =
-                    || (self.tasks.iter()).filter(|t| t.room.map(|t| t.room) == Some(r.room));
+                let of_it = || (self.tasks.iter()).filter(|t| t.in_room(r.room));
                 let left = of_it().count() as u32;
                 if left == 0 {
                     return None;
                 }
+                let done = self.room_done(r);
                 let at_it = (self.dwarves.iter())
-                    .filter_map(|d| d.job.as_ref().and_then(super::Job::dig))
+                    .filter_map(|d| d.dig_job())
                     .filter(|j| of_it().any(|t| t.id == j.order))
                     .count() as u32;
                 let near = |t: &&super::Task| !out_of_reach(&self.world, t.target, t.kind, reaches);
@@ -445,8 +445,8 @@ impl Sim {
                     wish: r.wish,
                     left,
                     total: r.total.max(left),
-                    done: self.room_done(r),
-                    begun: self.room_done(r) > 0 || of_it().any(|t| self.is_struck(t)),
+                    done,
+                    begun: done > 0 || of_it().any(|t| self.is_struck(t)),
                     state,
                 })
             })
@@ -455,30 +455,23 @@ impl Sim {
 
     /// How many orders of `room` are done.
     pub(super) fn room_done(&self, room: &RoomOrder) -> u32 {
-        let left = (self.tasks.iter())
-            .filter(|t| t.room.is_some_and(|r| r.room == room.room))
-            .count() as u32;
+        let left = (self.tasks.iter()).filter(|t| t.in_room(room.room)).count() as u32;
         room.done + room.total.saturating_sub(left)
     }
 
     /// Whether a hit has landed on what `task` digs.
     fn is_struck(&self, task: &super::Task) -> bool {
         task.progress.is_some()
-            || (self.dwarves.iter())
-                .filter_map(|d| d.job.as_ref().and_then(super::Job::dig))
-                .any(|j| {
-                    j.order == task.id
-                        && matches!(j.stage, super::DigStage::Digging { hits, .. } if hits > 0)
-                })
+            || (self.dwarves.iter()).filter_map(|d| d.dig_job()).any(|j| {
+                j.order == task.id
+                    && matches!(j.stage, super::DigStage::Digging { hits, .. } if hits > 0)
+            })
     }
 
     /// The rooms begun that `cancel` would leave unfinished with `orders`. `reaches`: `self.reaches()` of this state.
     pub fn begun_with(&self, orders: &[OrderId], reaches: &[Reach]) -> Vec<RoomWork> {
         let gone = self.cancelled_with(orders);
-        let hit = |id: OrderId| {
-            (self.tasks.iter())
-                .any(|t| t.room.is_some_and(|r| r.room == id) && gone.contains(&t.id))
-        };
+        let hit = |id: OrderId| (self.tasks.iter()).any(|t| t.in_room(id) && gone.contains(&t.id));
         let mut rooms = self.rooms_ordered(reaches);
         rooms.retain(|r| r.begun && hit(r.id));
         rooms
@@ -493,7 +486,7 @@ impl Sim {
         let without = self.without_room(room);
         let (stones, after_a_step) = (self.any_stone(), self.waits_for_a_step());
         let (mut why, mut stone) = (None, false);
-        for t in (self.tasks.iter()).filter(|t| t.room.is_some_and(|r| r.room == room)) {
+        for t in (self.tasks.iter()).filter(|t| t.in_room(room)) {
             if out_of_reach(&self.world, t.target, t.kind, reaches) || after_a_step(t) {
                 continue;
             }
@@ -516,21 +509,11 @@ impl Sim {
     /// Gives what is left of the room `self.rooms[at]`, which can no longer be planned whole, a new way in when it lost its own.
     pub(super) fn reopen(&mut self, at: usize) {
         let room = self.rooms[at];
-        let none = RoomPlan {
-            steps: Vec::new(),
-            access: None,
-            way_in: None,
-            more: Vec::new(),
-            shut: false,
-        };
+        let none = RoomPlan::default();
         let plan = self.with_way_in(room.low, room.high, room.wish, &self.reaches(), none);
         for &(target, kind, turn) in &plan.steps {
-            self.push_task(target, kind);
-            let task = self.tasks.last_mut().expect("just pushed");
-            task.room = Some(super::RoomTurn {
-                room: room.room,
-                turn,
-            });
+            let room = room.room;
+            self.push_room_task(target, kind, super::RoomTurn { room, turn });
         }
         self.rooms[at].total += plan.steps.len() as u32;
         self.rooms[at].again += 1;
@@ -538,7 +521,7 @@ impl Sim {
 
     /// Whether orders other than its own open the way to it.
     fn will_be_reached(&self, room: &RoomOrder, reaches: &[Reach]) -> bool {
-        let own = |t: &super::Task| t.room.is_some_and(|r| r.room == room.room);
+        let own = |t: &super::Task| t.in_room(room.room);
         if self.tasks.iter().all(own) {
             return false;
         }
@@ -557,13 +540,7 @@ impl Sim {
                 .and_then(|t| Some(t.room?.room))
         };
         (self.rooms.iter())
-            .find(|r| {
-                in_box(r.low, r.high, cell)
-                    && self
-                        .tasks
-                        .iter()
-                        .any(|t| t.room.map(|t| t.room) == Some(r.room))
-            })
+            .find(|r| in_box(r.low, r.high, cell) && self.tasks.iter().any(|t| t.in_room(r.room)))
             .map(|r| r.room)
             .or_else(on_its_way)
     }
@@ -572,7 +549,7 @@ impl Sim {
     pub fn without_room(&self, room: OrderId) -> Sim {
         let mut without = self.clone();
         let left: Vec<OrderId> = (self.tasks.iter())
-            .filter(|t| t.room.is_some_and(|r| r.room == room))
+            .filter(|t| t.in_room(room))
             .map(|t| t.id)
             .collect();
         without.drop_tasks(&left);
@@ -591,9 +568,7 @@ impl Sim {
         Some(RoomPlan {
             steps,
             access: self.room_access(low, high),
-            way_in: None,
-            more: Vec::new(),
-            shut: false,
+            ..RoomPlan::default()
         })
     }
 

@@ -57,12 +57,19 @@ pub const SAVE_FORMAT: u32 = 18;
 /// ladders get their wall on load; every format 9 save, also with no ladder block; every format 8
 /// save, also with full gauges, no meal or sleep and no ration; every format 7 save, also with no
 /// tree ordered and no log.
-pub const READS_FORMATS: [u32; 11] = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+const READS_FORMATS: [u32; 11] = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct SaveFile {
     format: u32,
     sim: Sim,
+}
+
+/// A `SaveFile` as it is written, its sim borrowed.
+#[derive(Serialize)]
+struct SaveRef<'a> {
+    format: u32,
+    sim: &'a Sim,
 }
 
 #[derive(Debug)]
@@ -92,9 +99,9 @@ impl std::error::Error for LoadError {}
 
 impl Sim {
     pub fn save_json(&self) -> String {
-        serde_json::to_string(&SaveFile {
+        serde_json::to_string(&SaveRef {
             format: SAVE_FORMAT,
-            sim: self.clone(),
+            sim: self,
         })
         .expect("sim state always serializes")
     }
@@ -209,7 +216,7 @@ fn check_tasks(sim: &Sim) -> Result<(), &'static str> {
         }
     }
     let mut reserved = BTreeSet::new();
-    for job in (sim.dwarves.iter()).filter_map(|d| d.job.as_ref().and_then(Job::dig)) {
+    for job in (sim.dwarves.iter()).filter_map(|d| d.dig_job()) {
         let task = sim.tasks.iter().find(|t| t.id == job.order);
         let Some(task) = task.filter(|_| reserved.insert(job.order)) else {
             return Err("a job without its task, or a task reserved twice");

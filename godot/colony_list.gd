@@ -19,8 +19,7 @@ const FONT_SIZE := 14
 const NAME_SIZE := 17
 ## Seconds between two looks at them.
 const EVERY := 0.25
-const WAIT := Color("ffc857")
-const BAD := Color("ff6b5e")
+const TONES := preload("res://room_tags.gd").TONES
 
 var sim: TerrierSim
 ## `faces.call(index) -> Texture2D`, null while it is not drawn (portraits.gd).
@@ -60,7 +59,7 @@ static func told(line: String) -> Array:
 	var parts := line.split("; ")
 	if parts.size() > 1 and not ["eating", "sleeping", "going to eat", "going to sleep"].has(parts[0]):  # seen to
 		var need := parts[-1].get_slice(",", 0)
-		return [need, BAD if need.begins_with("very") or need in ["starving", "exhausted"] else WAIT]
+		return [need, TONES.bad if need.begins_with("very") or need in ["starving", "exhausted"] else TONES.wait]
 	return [parts[0].replace("idle, no task he can reach", "idle, nothing in reach").replace("going to fetch", "fetching").replace(" for the stockpile", "").replace(" to the stockpile", "").get_slice(" (", 0).get_slice(": ", 0), HudStyle.MUTED]
 
 
@@ -98,7 +97,7 @@ func follow(real: float, room: float, followed: int) -> void:
 	if count < all and not get_global_rect().has_point(get_global_mouse_position()):  # a row does not leave the pointer
 		var worst := {}
 		for i: int in who:
-			worst[i] = 3 if i == followed else [HudStyle.MUTED, WAIT, BAD].find(told(sim.dwarf_needs(i).text)[1])
+			worst[i] = 3 if i == followed else [HudStyle.MUTED, TONES.wait, TONES.bad].find(told(sim.dwarf_needs(i).text)[1])
 		who.sort_custom(func(a: int, b: int) -> bool: return worst[a] > worst[b] or worst[a] == worst[b] and a < b)
 		_who = who
 	elif count < all and _who.size() == all:
@@ -223,7 +222,7 @@ func _fill(button: Button, i: int, followed: bool) -> void:
 	named.size = Vector2(WIDTH - x if _tall else NAME, TALL * 0.55 if _tall else ROW)
 	state.position = Vector2(x, TALL * 0.48) if _tall else Vector2(x + NAME + 6.0, 0.0)
 	state.size = Vector2(WIDTH - state.position.x, TALL * 0.42 if _tall else ROW)
-	button.get_meta("name").text = needs.name
-	button.get_meta("name").add_theme_color_override("font_color", HudStyle.PALE if not followed else Color("ffb347"))
-	button.get_meta("state").text = says[0]
-	button.get_meta("state").add_theme_color_override("font_color", says[1])
+	named.text = needs.name
+	named.add_theme_color_override("font_color", HudStyle.PALE if not followed else Color("ffb347"))
+	state.text = says[0]
+	state.add_theme_color_override("font_color", says[1])

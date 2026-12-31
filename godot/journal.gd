@@ -26,8 +26,7 @@ var _told := 0
 var _chat_told := {}
 
 
-## `panel_color`: the HUD's panel colour, a little see-through here.
-func _init(panel_color: Color) -> void:
+func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := HudStyle.panel(Vector2(10.0, 6.0), 0.88)
 	add_theme_stylebox_override("panel", style)

@@ -21,7 +21,7 @@ const OVER := 30.0
 const TEXT := 14
 const SIDES := {"x0": Vector3.LEFT, "x1": Vector3.RIGHT, "z0": Vector3.FORWARD, "z1": Vector3.BACK}
 
-const GREEN := Color("7bd46b")
+const TONES := preload("res://room_tags.gd").TONES
 
 ## Where the tool bar starts: nothing of it can be taken under it. main.gd says.
 var lowest := INF
@@ -173,12 +173,7 @@ func _laid() -> Dictionary:
 	if not _room.entry.is_empty():
 		_add(grips, "drop", _at(anchor("drop")) - Vector2(0.0, OVER), Vector2.ZERO)
 	# The pills, by the corner of its floor farthest to the left.
-	var corner := Vector2.INF
-	for x: float in [_room.low.x, _room.high.x + 1.0]:
-		for z: float in [_room.low.z, _room.high.z + 1.0]:
-			var at := _at(Vector3(x, _room.low.y, z))
-			if at.is_finite() and (not corner.is_finite() or at.x < corner.x):
-				corner = at
+	var corner := _left_corner(_room.low.y)
 	if not corner.is_finite():
 		return grips
 	var pills := {}
@@ -206,17 +201,23 @@ func _laid() -> Dictionary:
 	return grips
 
 
+## The corner of the floor at `y` farthest to the left on the screen; not finite when none is before the camera.
+func _left_corner(y: float) -> Vector2:
+	var corner := Vector2.INF
+	for x: float in [_room.low.x, _room.high.x + 1.0]:
+		for z: float in [_room.low.z, _room.high.z + 1.0]:
+			var at := _at(Vector3(x, y, z))
+			if at.is_finite() and (not corner.is_finite() or at.x < corner.x):
+				corner = at
+	return corner
+
+
 ## Their end, past which it is pulled, and the pills beside their start, on the side they do not go to.
 func _laid_stairs() -> Dictionary:
 	var grips := {}
 	var up: bool = _room.levels > 0
 	_add(grips, "end", _at(anchor("end")) + Vector2(0.0, -OVER if up else OVER), Vector2.UP)
-	var corner := Vector2.INF
-	for x: float in [_room.low.x, _room.high.x + 1.0]:
-		for z: float in [_room.low.z, _room.high.z + 1.0]:
-			var at := _at(Vector3(x, _room.start.y, z))
-			if at.is_finite() and (not corner.is_finite() or at.x < corner.x):
-				corner = at
+	var corner := _left_corner(_room.start.y)
 	if not corner.is_finite():
 		return grips
 	var pills := {"deep": "From level %s" % _sim.level_name(_room.start.y), "turn": "Turn"}
@@ -329,7 +330,7 @@ func _draw() -> void:
 			draw_circle(to, 5.0, Color(0.0, 0.0, 0.0, 0.6))
 			draw_circle(to, 3.5, AMBER)
 	for one in _said:
-		var tone := GREEN if one.leads else RED
+		var tone: Color = TONES.good if one.leads else RED
 		var place: Rect2 = one.place
 		var tie := Vector2(place.end.x if one.at.x > place.end.x else place.position.x, place.get_center().y)
 		draw_line(tie, one.at, Color(0.0, 0.0, 0.0, 0.6), 4.0, true)

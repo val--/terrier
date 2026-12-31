@@ -313,7 +313,10 @@ fn fell_tick_timing_50_dwarves_100_trees() {
         start.elapsed()
     );
     let times = ticks(&mut sim);
-    let logs: u32 = sim.loose_items().map(|(_, _, n)| n).sum();
+    let logs: u32 = (sim.loose_items())
+        .filter(|&(_, k, _)| k == ItemKind::Log)
+        .map(|(_, _, n)| n)
+        .sum();
     println!(
         "felling: {} trees felled ({logs} logs), {} tasks left after 600 ticks",
         logs / LOGS_PER_TREE,

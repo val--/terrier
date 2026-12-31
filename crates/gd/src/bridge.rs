@@ -42,7 +42,7 @@ use crate::tool::{
     Ramp, RampChoice, RampFit, Tool, flight_order, flights, ladder_levels, links, ramp_fit,
     stairs_start,
 };
-use crate::{dict, dir_vector, floor_centre, ramp_vector, to_v3i};
+use crate::{dict, dir_vector, floor_centre, ramp_vector, to_pos, to_v3i};
 
 /// At most this many ticks per frame; a longer stall drops time instead of bursting.
 const MAX_TICKS_PER_FRAME: u32 = 8;
@@ -364,7 +364,7 @@ impl TerrierSim {
     /// Gives a dig order. Returns an empty string on success, else the reason it was refused.
     #[func]
     fn order_dig(&mut self, block: Vector3i) -> GString {
-        self.give(Pos::new(block.x, block.y, block.z), OrderKind::Dig)
+        self.give(to_pos(block), OrderKind::Dig)
     }
 
     /// Gives the current tool's order on `block` (felling: on the tree in the cell over it,
@@ -416,7 +416,7 @@ impl TerrierSim {
             (Tool::Cancel, _) => return GString::from("click or drag over orders to cancel them"),
             (_, None) => return GString::from("no direction for the ramp"),
         };
-        self.give(self.tool.target(Pos::new(block.x, block.y, block.z)), kind)
+        self.give(self.tool.target(to_pos(block)), kind)
     }
 
     /// A dig tool's drag (or the felling tool's), from the block picked at its start to the one
@@ -546,7 +546,7 @@ impl TerrierSim {
                     stones_for(&self.sim, n)
                 )
             }
-            0 => match self.wrong_tool(Pos::new(from.x, from.y, from.z)) {
+            0 => match self.wrong_tool(to_pos(from)) {
                 Some(why) => format!("{size}, {why}"),
                 None => format!("{size}, nothing to {verb} here"),
             },
@@ -1048,7 +1048,7 @@ impl TerrierSim {
     /// `{ok, text}`: whether the stockpile changed, and the HUD's line.
     #[func]
     fn stockpile(&mut self, from: Vector3i, to: Vector3i) -> VarDictionary {
-        let cell = |b: Vector3i| Pos::new(b.x, b.y, b.z).up();
+        let cell = |b: Vector3i| to_pos(b).up();
         let (a, b) = (cell(from), cell(to));
         let cells = |n: usize| format!("{n} cell{}", if n == 1 { "" } else { "s" });
         let (ok, text) = if self.sim.in_stockpile(a) {
@@ -1078,8 +1078,7 @@ impl TerrierSim {
     /// True when the cell on `block` is a stockpile cell: a drag from there takes cells out.
     #[func]
     fn stockpile_at(&self, block: Vector3i) -> bool {
-        self.sim
-            .in_stockpile(Pos::new(block.x, block.y, block.z).up())
+        self.sim.in_stockpile(to_pos(block).up())
     }
 
     /// The stockpile's cells: where the 3D view lays a tile (each cell's floor centre).
@@ -1489,7 +1488,7 @@ impl TerrierSim {
     /// ramp.
     #[func]
     fn ramp_at(&self, block: Vector3i) -> Vector3i {
-        ramp_vector(self.sim.world(), Pos::new(block.x, block.y, block.z))
+        ramp_vector(self.sim.world(), to_pos(block))
     }
 
     /// Height of the walking surface (a floor, or a ramp's slope) at world `(x, z)`: the
@@ -1659,7 +1658,7 @@ impl TerrierSim {
     /// way is open.
     #[func]
     fn tree_fall(&self, base: Vector3i, height: i32, away: Vector3) -> Vector3i {
-        let base = Pos::new(base.x, base.y, base.z);
+        let base = to_pos(base);
         fall_direction(self.sim.world(), base, height, [away.x, away.z])
             .map_or(Vector3i::ZERO, dir_vector)
     }
@@ -1839,7 +1838,7 @@ impl TerrierSim {
     /// is a ramp), "" when there are none: `who_line`.
     #[func]
     fn who_on(&self, block: Vector3i) -> GString {
-        let block = Pos::new(block.x, block.y, block.z);
+        let block = to_pos(block);
         let on: Vec<(&str, String, Activity)> = (self.sim.dwarves().iter())
             .filter(|d| d.pos == block.up() || d.pos == block)
             .map(|d| (d.name.as_str(), self.dwarf_line(d), d.activity()))
@@ -2199,7 +2198,7 @@ impl TerrierSim {
     /// The per-block brightness factor the chunk mesher gives the block at `cell`.
     #[func]
     fn block_jitter(cell: Vector3i) -> f32 {
-        jitter(Pos::new(cell.x, cell.y, cell.z))
+        jitter(to_pos(cell))
     }
 
     #[func]
@@ -2779,8 +2778,6 @@ impl TerrierSim {
         std::mem::take(&mut self.changed_chunks)
     }
 
-    /// The dwarf at `index` (his id), or `None` and an error in Godot's log when there is none:
-    /// the dwarf getters then return a neutral value (zero, "", -1 or an empty dictionary).
     /// What a dwarf does and why, then how his needs stand when one is low: `digging (priority
     /// 4, the nearest: 3 blocks); very hungry, no food he can reach`.
     fn dwarf_line(&self, d: &Dwarf) -> String {
@@ -2791,6 +2788,8 @@ impl TerrierSim {
         }
     }
 
+    /// The dwarf at `index` (his id), or `None` and an error in Godot's log when there is none:
+    /// the dwarf getters then return a neutral value (zero, "", -1 or an empty dictionary).
     fn dwarf(&self, index: i64) -> Option<&Dwarf> {
         let dwarves = self.sim.dwarves();
         let d = usize::try_from(index).ok().and_then(|i| dwarves.get(i));
@@ -3212,10 +3211,6 @@ fn fall_direction(world: &World, base: Pos, height: i32, away: [f32; 2]) -> Opti
         })
     };
     sides[..3].iter().copied().find(|&d| open(d))
-}
-
-fn to_pos(v: Vector3i) -> Pos {
-    Pos::new(v.x, v.y, v.z)
 }
 
 /// The lowest and highest corner blocks of a room of `height` levels, its floor the rectangle from

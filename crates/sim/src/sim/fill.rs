@@ -78,9 +78,7 @@ impl Sim {
         orders.sort();
         let room = OrderId(self.next_order);
         for (turn, p) in orders {
-            self.push_task(p, OrderKind::Fill);
-            let task = self.tasks.last_mut().expect("just pushed");
-            task.room = Some(RoomTurn { room, turn });
+            self.push_room_task(p, OrderKind::Fill, RoomTurn { room, turn });
         }
         results
     }

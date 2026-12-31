@@ -22,10 +22,10 @@ use crate::world::{Dir, Pos, Wind, World, grid_cell, grid_index, grid_volume};
 /// Ticks to walk from one cell to the next on the flat: 1.25 blocks per second, a dwarf's amble.
 /// The 3D view plays the walk clip at the rate whose stride matches the step's speed.
 pub const STEP_TICKS: u32 = 8;
-/// One level up or down a ladder, at any pace: as long as a ramp uphill, both ways.
-pub const LADDER_STEP_TICKS: u32 = RAMP_UP_TICKS;
 /// The same, hurrying (`Pace::Hurry`): 2 blocks per second.
 pub const FAST_STEP_TICKS: u32 = 5;
+/// One level up or down a ladder, at any pace: as long as a ramp uphill, both ways.
+pub const LADDER_STEP_TICKS: u32 = RAMP_UP_TICKS;
 /// Onto a ramp from its foot or off its top (half a block of rise each), at any pace: uphill
 /// slower than the amble, downhill as fast as a hurry, so both read at a glance.
 pub const RAMP_UP_TICKS: u32 = 12;
@@ -50,7 +50,7 @@ pub const SLEEPER_PENALTY: u32 = 12 * STEP_TICKS;
 /// What going into or out of the open cell over a ladder's top costs on top of the move, but by the side of the ladder's
 /// wall (`over_hole`): eight flat steps. A dwarf walks round the hole to that side, where he turns his back to it and
 /// steps down facing the rungs, and crosses it or steps down from another side when there is no way round.
-pub const HOLE_PENALTY: u32 = 8 * STEP_TICKS;
+const HOLE_PENALTY: u32 = 8 * STEP_TICKS;
 
 /// How fast a dwarf takes a step, chosen as it starts (`Sim` decides it from why he walks and
 /// how he is). Only a flat step depends on it.

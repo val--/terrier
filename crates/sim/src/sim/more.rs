@@ -14,7 +14,7 @@ use crate::world::{Dir, Pos, World};
 
 /// How many a room may have, and how many levels each goes up, at most.
 pub const MORE_WAYS: usize = 6;
-pub const MORE_LEVELS: i32 = 40;
+const MORE_LEVELS: i32 = 40;
 
 /// One more way out of a room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

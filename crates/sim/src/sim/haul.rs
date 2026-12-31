@@ -124,11 +124,11 @@ impl Sim {
     }
 
     /// The walk from dwarf `i`'s cell to `goal`, `None` when there is none.
-    pub(super) fn haul_walk(&mut self, i: usize, goal: Pos) -> Option<VecDeque<Pos>> {
+    pub(super) fn walk_to_goal(&mut self, i: usize, goal: Pos) -> Option<VecDeque<Pos>> {
         let cost = self.work_move_cost();
         let through = self.through_food();
         let goals = [(goal, 0)];
-        (self.haul_paths.0)
+        (self.walk_paths.0)
             .find_best(&self.world, self.dwarves[i].pos, &goals, cost, through)
             .map(VecDeque::from)
     }
@@ -189,7 +189,7 @@ impl Sim {
                 placeless.insert((kind, r));
                 continue;
             };
-            let Some(path) = self.haul_walk(i, cell) else {
+            let Some(path) = self.walk_to_goal(i, cell) else {
                 continue;
             };
             left.insert((cell, kind), (n - 1, Some(r)));
@@ -259,7 +259,7 @@ impl Sim {
             return Some(job);
         }
         // No walk yet, or the way changed under his feet: plan again from here.
-        if let Some(path) = self.haul_walk(i, job.goal()) {
+        if let Some(path) = self.walk_to_goal(i, job.goal()) {
             job.path = path;
             return self.haul(i, job, report);
         }
@@ -269,7 +269,7 @@ impl Sim {
         // The stockpile cell is out of his reach: another one, or down it goes.
         match self
             .place_again(i, job.kind)
-            .and_then(|to| Some((to, self.haul_walk(i, to)?)))
+            .and_then(|to| Some((to, self.walk_to_goal(i, to)?)))
         {
             Some((to, path)) => {
                 job.to = to;
@@ -319,10 +319,13 @@ impl Sim {
     /// After dwarf `i` put an item on a stack: when that leaves the stockpile no room for any
     /// loose item, no other hauler on his way and loose items lying, `StockpileFull`.
     fn full_yet(&self, i: usize, report: &mut TickReport) {
+        if self.hauls().next().is_some() {
+            return;
+        }
         let loose: u32 = self.loose_items().map(|(_, _, n)| n).sum();
-        let room = (self.loose_items())
-            .any(|(_, k, _)| self.stockpile().any(|(c, _)| self.room(c, k) > 0));
-        if loose > 0 && !room && self.hauls().next().is_none() {
+        let kinds: BTreeSet<ItemKind> = self.loose_items().map(|(_, k, _)| k).collect();
+        let room = (kinds.into_iter()).any(|k| self.stockpile().any(|(c, _)| self.room(c, k) > 0));
+        if loose > 0 && !room {
             report.events.push(Event::StockpileFull {
                 dwarf: self.dwarves[i].id,
                 loose,

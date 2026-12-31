@@ -33,7 +33,7 @@ use crate::lively::{
 };
 use crate::slice::{self, CELL_PX, Cell, Glyph, Rgb, Thing};
 use crate::tiles::Area;
-use crate::{dict, pick_cell};
+use crate::{dict, pick_cell, to_pos};
 
 const CELL: f32 = CELL_PX as f32;
 /// Glyph size in map units (a cell is `CELL` units square).
@@ -278,10 +278,11 @@ impl INode2D for TerrierSlice {
             .filter(|&(p, _)| slice::shown_order(world, level, p))
             .map(|(p, _)| (p.x, p.z))
             .collect();
+        let ordered: BTreeSet<(i32, i32)> = orders.iter().copied().collect();
         // Trees to fell: their sign on this level (`♣` on its own, the trunk above) stays on the
         // order's orange.
         let felling: BTreeMap<(i32, i32), Thing> = (bridge.sim().tasks().iter())
-            .filter(|t| t.kind == OrderKind::Fell && orders.contains(&(t.target.x, t.target.z)))
+            .filter(|t| t.kind == OrderKind::Fell && ordered.contains(&(t.target.x, t.target.z)))
             .map(|t| ((t.target.x, t.target.z), slice::tree_sign(t.target, level)))
             .collect();
         // Items on the ground (loose or stacked), an order's orange under them: over the terrain,
@@ -340,16 +341,16 @@ impl INode2D for TerrierSlice {
         // The dug ladder a dwarf on a cell stands on: he hides its sign, as he does a ramp's or an
         // item's, and his cell keeps its fill, the ladder's grey-blue.
         let ladder_under = |p: Pos| -> Option<Glyph> {
-            if orders.contains(&(p.x, p.z)) {
+            if ordered.contains(&(p.x, p.z)) {
                 return None;
             }
             slice::ladder_glyph(slice::ground(world, known, level, p.x, p.z))
         };
         let cell_px = self.cell_px();
         for (&(x, z), &(kind, n)) in &items {
-            let ordered = orders.contains(&(x, z));
-            let g = look(cell(x, z, Some(Thing::Item(kind)), ordered), x, z);
-            if !ordered {
+            let on_order = ordered.contains(&(x, z));
+            let g = look(cell(x, z, Some(Thing::Item(kind)), on_order), x, z);
+            if !on_order {
                 put_sized(&mut rs, item, &font, origin, x, z, g, size_at(x, z));
             }
             if n > 1 && cell_px >= COUNT_MIN_PX {
@@ -362,7 +363,7 @@ impl INode2D for TerrierSlice {
                 &bridge,
                 &font,
                 origin,
-                &orders,
+                &ordered,
                 &zoned,
                 &ladder_under,
                 &mut glows,
@@ -382,7 +383,7 @@ impl INode2D for TerrierSlice {
                 x,
                 z,
                 Some(Thing::Dwarf(group[0].0)),
-                orders.contains(&(x, z)),
+                ordered.contains(&(x, z)),
             ));
             rs.canvas_item_add_rect(
                 item,
@@ -391,7 +392,7 @@ impl INode2D for TerrierSlice {
             );
             let n = group.len();
             for (k, &(i, p)) in group.iter().enumerate() {
-                let g = slice::glyph(cell(x, z, Some(Thing::Dwarf(i)), orders.contains(&(x, z))));
+                let g = slice::glyph(cell(x, z, Some(Thing::Dwarf(i)), ordered.contains(&(x, z))));
                 let below = slice::visible_depth(world, level, p).unwrap_or(0);
                 let ([dx, dz], share) = lively::shared_layout(n, k);
                 let mut size = share * slice::dwarf_size(below);
@@ -478,7 +479,7 @@ impl INode2D for TerrierSlice {
             let ramp = preview.then(|| {
                 slice::glyph(Cell {
                     preview: Some(rgb8(tint)),
-                    ..cell(at.x, at.y, None, orders.contains(&(at.x, at.y)))
+                    ..cell(at.x, at.y, None, ordered.contains(&(at.x, at.y)))
                 })
             });
             let r = cell_rect(at.x, at.y);
@@ -659,9 +660,7 @@ impl TerrierSlice {
     /// first); none when empty.
     #[func]
     fn set_ladder_hover(&mut self, cells: Array<Vector3i>) {
-        self.ladder_hover = (cells.iter_shared())
-            .map(|v| Pos::new(v.x, v.y, v.z))
-            .collect();
+        self.ladder_hover = (cells.iter_shared()).map(to_pos).collect();
     }
 
     /// A dig hit the map shows (dig_feel.gd): in the lively look, dwarf `dwarf` jolts and sparks
@@ -775,9 +774,8 @@ impl TerrierSlice {
     }
 
     /// The lively look's dwarves (see lively.rs): every one the map shows, gliding between cells
-    /// over their backgrounds (a dug ladder's fill on its cell, `ladder_under`, its sign small in a
-    /// corner over him: `draw_under_dwarf`), fading as he leaves or reaches the level; diggers on top. Under
-    /// them the reveal covers, sparks and dust; over them the chat signs.
+    /// over their backgrounds (a dug ladder's fill on its cell, `ladder_under`), fading as he leaves
+    /// or reaches the level; diggers on top. Under them the reveal covers, sparks and dust; over them the chat signs.
     /// Adds the glow of those on the shown level to `glows`.
     #[allow(clippy::too_many_arguments)]
     fn draw_lively_dwarves(
@@ -785,7 +783,7 @@ impl TerrierSlice {
         bridge: &TerrierSim,
         font: &Gd<Font>,
         origin: Vector2,
-        orders: &[(i32, i32)],
+        ordered: &BTreeSet<(i32, i32)>,
         zoned: &BTreeSet<(i32, i32)>,
         ladder_under: &dyn Fn(Pos) -> Option<Glyph>,
         glows: &mut Vec<(Vector2, Color, f32)>,
@@ -841,7 +839,7 @@ impl TerrierSlice {
                     let g = slice::glyph(Cell {
                         ground: slice::ground(world, known, level, p.x, p.z),
                         thing: Some(Thing::Dwarf(i)),
-                        order: orders.contains(&(p.x, p.z)),
+                        order: ordered.contains(&(p.x, p.z)),
                         stockpile: zoned.contains(&(p.x, p.z)),
                         ..Cell::default()
                     });

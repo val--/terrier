@@ -741,7 +741,7 @@ impl World {
     /// Sets a cube of `kind` (or air). Panics outside the world, and when it would take the
     /// support from under a ramp or a ladder: callers remove those first.
     pub fn set(&mut self, p: Pos, kind: BlockKind) {
-        assert!(self.in_bounds(p), "set_block out of bounds: {p:?}");
+        assert!(self.in_bounds(p), "set out of bounds: {p:?}");
         assert!(
             kind.is_solid() || self.ramp(p.up()).is_none(),
             "removing {p:?} would leave the ramp above it unsupported"
@@ -754,8 +754,8 @@ impl World {
         self.blocks[i] = Block::cube(kind);
     }
 
-    /// Sets `p` to `block`: a cube (smooth or not), air, a ramp or a ladder (`set`, `set_ramp` or
-    /// `set_ladder`, and their panics).
+    /// Sets `p` to `block`: a cube (smooth or not), air, a ramp, a flight of stairs, a spiral's
+    /// quarter or a ladder (by `set`, `set_ramp` or `set_ladder`, and their panics).
     pub fn set_block(&mut self, p: Pos, block: Block) {
         match block.shape() {
             Shape::Ramp(d) => self.set_ramp(p, block.kind(), d),
@@ -972,21 +972,30 @@ impl World {
         self.in_bounds(p) && self.is_air(p) && self.is_full(p.down())
     }
 
-    /// A cell a dwarf can occupy: free floor, a ramp with air above it (the dwarf stands on the
-    /// slope, half a block up, its head in the cell above), a ladder block (he stands in its
-    /// shaft), or the air over a ladder (its top, where he steps off). No object.
+    /// A cell a dwarf can occupy: free floor, a ramp, a flight of stairs or a spiral's quarter with
+    /// air above it (the dwarf stands on the slope or the treads, his head in the cell above), a
+    /// ladder block (he stands in its shaft), or the air over a ladder (its top, where he steps
+    /// off). No object.
     pub fn is_standable(&self, p: Pos) -> bool {
-        let inside = self.in_bounds(p);
-        let ground = self.is_floor(p)
-            || (inside && self.ramp(p).is_some() && self.is_air(p.up()))
-            || (inside && self.wind(p).is_some() && self.is_air(p.up()))
-            || (inside && self.is_ladder(p))
-            || (inside && self.is_air(p) && self.is_ladder(p.down()));
+        if !self.in_bounds(p) {
+            return false;
+        }
+        let here = self.block(p);
+        let ground = match here.shape() {
+            Shape::Cube | Shape::Smooth(_) => {
+                here.kind() == BlockKind::Air && {
+                    let under = self.block(p.down());
+                    under.is_full() || under.is_ladder()
+                }
+            }
+            Shape::Ramp(_) | Shape::Step(_) | Shape::Wind(_) => self.is_air(p.up()),
+            Shape::Ladder(_) => true,
+        };
         ground && self.object_at(p).is_none()
     }
 
     /// Number of chunks along each axis.
-    pub fn chunk_counts(&self) -> ChunkPos {
+    fn chunk_counts(&self) -> ChunkPos {
         let n = |v: i32| (v + CHUNK_SIZE - 1) / CHUNK_SIZE;
         ChunkPos {
             x: n(self.size.x),

@@ -130,11 +130,6 @@ func load_parts(root: String) -> Array:
 	return added
 
 
-## The slots of section `id`, in display order.
-func slots_in(section: String) -> Array:
-	return slots.filter(func(s): return s.section == section)
-
-
 func section_of(slot: String) -> String:
 	for s in slots:
 		if s.id == slot:

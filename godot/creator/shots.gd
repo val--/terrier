@@ -31,9 +31,8 @@ const TEST_SKINNED := "res://creator/tests/skinned"
 const TEST_REGIONS := "res://creator/tests/regions"
 ## Head layering test pieces (build_head_pieces.gd): a hair cap with regions, eyebrows, moustache.
 const TEST_HEAD := "res://creator/tests/head"
-## What a hard hat covers of the hair in the head test, and what must still show under it.
+## What a hard hat covers of the hair in the head test.
 const HAT_COVERS := ["hair_top", "hair_sides"]
-const HAT_KEEPS := ["hair_back", "hair_long"]
 ## The base with fused clothes: the rigid placeholders and the binding test's shells are cut from
 ## it (the shells' sidecars name it too).
 const LEGACY := "legacy_miner"
@@ -418,7 +417,7 @@ func _kept(img: PackedByteArray, whole: PackedByteArray, pixels: PackedInt32Arra
 ## with its region map, eyebrows, moustache and a beard under a hard hat covering HAT_COVERS (a
 ## test copy of the catalogue's hard hat, or of the first rigid headwear that fits). The hat
 ## covers those hair regions and nothing else: pixels of hair_top are not drawn under it (shot
-## with the hat's own meshes off) while those of HAT_KEEPS are; the beard, moustache and eyebrows
+## with the hat's own meshes off) while those of hair_back are; the beard, moustache and eyebrows
 ## still show. A test full helm hiding the beard and moustache (`hides`) takes them out. Pixels
 ## compared as in the regions test, from behind and above, with the sun's shadows off.
 func _head_test() -> void:

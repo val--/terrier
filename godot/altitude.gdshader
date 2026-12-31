@@ -40,19 +40,23 @@ float noise(vec2 p) {
 
 void fragment() {
 	vec2 at = UV * 2.0 - 1.0;
-	vec2 world = middle * NEARER + to_right * at.x - to_top * at.y + WIND * clock;
-	vec2 p = world / PUFF;
-	// Pushed about, and each finer layer turned, so that no cloud follows the squares it is made on.
-	p += (vec2(noise(p * 0.9 + 11.0), noise(p * 0.9 + 47.0)) - 0.5) * 0.5;
-	float puffs = 0.46 * noise(TURNED * p) + 0.27 * noise(TURNED * TURNED * p * 2.1 + 7.3) + 0.17 * noise(p * 4.3 + 1.9)
-		+ 0.10 * noise(TURNED * p * 8.9 + 4.1);
-	float clouds = smoothstep(0.44, 0.60, puffs);
 	// Clear in the middle, all of it at the edges.
 	float aside = smoothstep(0.42, 0.98, length(at * vec2(0.95, 1.0)));
 	float foot = smoothstep(0.35, 1.05, at.y);
-	float haze = max(foot * 0.55, aside * 0.22) * (0.65 + 0.5 * puffs);
-	float cover = clouds * aside * 0.85;
-	vec3 cloud = mix(THIN, THICK, smoothstep(0.47, 0.62, puffs));
-	float all = cover + haze * (1.0 - cover);
-	COLOR = vec4(mix(HAZE, cloud, cover / max(all, 0.001)) * sky, all * strength);
+	if (aside > 0.0 || foot > 0.0) {
+		vec2 world = middle * NEARER + to_right * at.x - to_top * at.y + WIND * clock;
+		vec2 p = world / PUFF;
+		// Pushed about, and each finer layer turned, so that no cloud follows the squares it is made on.
+		p += (vec2(noise(p * 0.9 + 11.0), noise(p * 0.9 + 47.0)) - 0.5) * 0.5;
+		float puffs = 0.46 * noise(TURNED * p) + 0.27 * noise(TURNED * TURNED * p * 2.1 + 7.3) + 0.17 * noise(p * 4.3 + 1.9)
+			+ 0.10 * noise(TURNED * p * 8.9 + 4.1);
+		float clouds = smoothstep(0.44, 0.60, puffs);
+		float haze = max(foot * 0.55, aside * 0.22) * (0.65 + 0.5 * puffs);
+		float cover = clouds * aside * 0.85;
+		vec3 cloud = mix(THIN, THICK, smoothstep(0.47, 0.62, puffs));
+		float all = cover + haze * (1.0 - cover);
+		COLOR = vec4(mix(HAZE, cloud, cover / max(all, 0.001)) * sky, all * strength);
+	} else {  // nothing shows there: no noise is worked out
+		COLOR = vec4(0.0);
+	}
 }

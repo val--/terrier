@@ -1,7 +1,8 @@
 //! What the colony has seen of the world: one bit per block, colony-wide (dwarves share what
 //! they see; nothing here belongs to a dwarf).
 //!
-//! The reveal rule. A block is "open" when it is not a full cube (air or a ramp).
+//! The reveal rule. A block is "open" when it is not a full cube (air, a ramp, stairs, a
+//! spiral or a ladder).
 //! - At the start the colony knows the open space joined to the sky (the top layer) or to a
 //!   dwarf's cell, and every block around it (the 26 neighbours of each of its cells).
 //! - When a dwarf swings at an order for the first time, and when a block is dug or carved, the

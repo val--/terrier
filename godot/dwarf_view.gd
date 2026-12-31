@@ -1521,7 +1521,8 @@ func _shade_soles() -> void:
 
 ## "idle", "walking" or "digging", as reported by TerrierSim.dwarf_activity, "hurrying" for a
 ## hurried flat step, the shown move's kind ("ramp_up", "ramp_down", "climb_up", "climb_down")
-## while walking a ramp or climbing, or "ladder" while at least half on a ladder.
+## while walking a ramp or climbing, "ladder" while at least half on a ladder or going over its mouth, "edging" on
+## the floor by that mouth, or, standing idle, "stepping" to a place beside his own and "sitting", "eating" or "sleeping" for a need (`_rest`).
 func set_activity(activity: String) -> void:
 	if activity == _activity:
 		return
