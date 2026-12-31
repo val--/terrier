@@ -1,7 +1,7 @@
 //! The trap rule: an order must not cut a dwarf off from ground he can walk to now (see
 //! `Sim::check_order`). The world with orders done, and whether each region stays joined in it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::Sim;
 use super::tasks::{OrderKind, block_after, check_blocks, order_blocks};
@@ -76,19 +76,19 @@ impl Sim {
 
 /// True when the dwarves among `cells` who stand in `region` (of `before`) still stand on ground
 /// in `after`, can all walk to each other there, and to a cell open to the sky if they could in
-/// `before`. One flood fill of `after`, and a scan of the region for the sky.
+/// `before`. Walks of `after` that stop as soon as they tell, and a scan of the region for the sky.
 fn dwarves_stay_joined(before: &World, after: &World, region: &Reach, cells: &[Pos]) -> bool {
-    let mut group = cells.iter().copied().filter(|&c| region.contains(c));
-    let Some(first) = group.next() else {
+    let group: Vec<Pos> = (cells.iter().copied())
+        .filter(|&c| region.contains(c))
+        .collect();
+    let Some(&first) = group.first() else {
         return true;
     };
-    if !after.is_standable(first) {
-        return false;
-    }
-    let reach = Reach::new(after, &[first]);
     let sky = |world: &World, c: Pos| world.surface_level(c.x, c.z) == Some(c.y);
-    group.all(|c| reach.contains(c))
-        && (!region.cells().any(|c| sky(before, c)) || reach.cells().any(|c| sky(after, c)))
+    group.iter().all(|&c| after.is_standable(c))
+        && Walks::new(after).join(&group)
+        && (!region.cells().any(|c| sky(before, c))
+            || Walks::new(after).finds(first, |c| sky(after, c)))
 }
 
 /// A copy of `world` with orders done one after another, and the blocks they changed (a felled
@@ -153,11 +153,190 @@ pub(super) fn undo_orders(world: &mut World, undo: &mut Vec<(Pos, Was)>) {
 /// True when every cell of `region` (where some dwarves can walk now) that is still ground to
 /// stand on in `after` (the world with orders done, `changed` the blocks they turn) can still
 /// reach every other: no dwarf there is cut off from ground he walks to now. False too when no
-/// cell of it is left: its dwarves would stand on nothing. Moves are two-way (a climb up and down
-/// the same step need the same headroom), so one flood fill from any kept cell decides it;
-/// `joined_nearby` usually answers first without one.
+/// cell of it is left: its dwarves would stand on nothing.
+///
+/// Exact, with no flood fill of the world. A move depends only on the blocks at, under and over its two cells, so every
+/// other move between cells of `region` is the same in `after`. A path in `region` leaves what is the same only from a
+/// cell round one site (changed blocks next to one another, `sites`) to another cell round the same site: it goes on in
+/// `after` when these are still joined, by whatever way. So all is joined when, site by site, the cells left round it are;
+/// and it is not when those of one site are not. Moves are two-way (a climb up and down the same step need the same
+/// headroom), so walks from these cells, all at once, tell as soon as they meet, or as soon as one has nowhere left to go.
+/// `region` must be one found in the world `after` was made from, by changing `changed` and nothing else
+/// (`stays_joined_whole` when that is not sure).
 pub(super) fn stays_joined(after: &World, changed: &[Pos], region: &Reach) -> bool {
+    let mut walks = Walks::new(after);
+    let mut any_left = false;
+    for site in sites(changed) {
+        let ends: Vec<Pos> = (site.into_iter().flat_map(around))
+            .filter(|&c| region.contains(c) && after.is_standable(c))
+            .collect();
+        any_left |= !ends.is_empty();
+        if !walks.join(&ends) {
+            return false;
+        }
+    }
+    // Cells away from the change are left (and joined) unless it took every cell of the region.
+    any_left || {
+        let near: BTreeSet<Pos> = (changed.iter().copied().flat_map(around))
+            .filter(|&c| region.contains(c))
+            .collect();
+        region.len() > near.len()
+    }
+}
+
+/// The cells where a move that a change of `block` can change has its ends: every such move has one at, under or over the
+/// block, and the other next to it (moves go to one of the four neighbours, one level up, down or the same).
+fn around(block: Pos) -> impl Iterator<Item = Pos> {
+    [block.down(), block, block.up()].into_iter().flat_map(|t| {
+        (HORIZONTAL.into_iter())
+            .flat_map(move |(dx, dz)| [-1, 0, 1].map(|dy| t.offset(dx, dy, dz)))
+            .chain([t])
+    })
+}
+
+/// `changed` in groups: two blocks are in one when a path can go from a cell at, under or over the one straight to such a
+/// cell of the other, so that it crosses both changes with no cell between them that is sure to be left.
+fn sites(changed: &[Pos]) -> Vec<Vec<Pos>> {
+    let next_to =
+        |a: &Pos, b: &Pos| (a.x - b.x).abs() + (a.z - b.z).abs() <= 1 && (a.y - b.y).abs() <= 3;
+    let mut left = changed.to_vec();
+    let mut sites = Vec::new();
+    while let Some(first) = left.pop() {
+        let mut site = vec![first];
+        let mut looked = 0;
+        while looked < site.len() {
+            let b = site[looked];
+            let (near, far): (Vec<Pos>, Vec<Pos>) = left.iter().partition(|&c| next_to(&b, c));
+            site.extend(near);
+            left = far;
+            looked += 1;
+        }
+        sites.push(site);
+    }
+    sites
+}
+
+/// Walks over a world from several cells at once, for as long as it takes to tell whether they meet.
+struct Walks<'a> {
+    world: &'a World,
+    /// Which walk came by each cell, 0 for none: `PAGE` cells at a time, made when one comes there. A walk seldom goes far.
+    pages: Vec<Vec<u32>>,
+    /// The walks begun so far, whatever they were for: a cell with the mark of an earlier search is as good as new.
+    begun: u32,
+}
+
+const PAGE: usize = 1024;
+
+impl<'a> Walks<'a> {
+    fn new(world: &'a World) -> Self {
+        Self {
+            world,
+            pages: vec![Vec::new(); grid_volume(world.size()).div_ceil(PAGE)],
+            begun: 0,
+        }
+    }
+
+    fn mark(&mut self, p: Pos) -> &mut u32 {
+        let i = grid_index(self.world.size(), p);
+        let page = &mut self.pages[i / PAGE];
+        if page.is_empty() {
+            page.resize(PAGE, 0);
+        }
+        &mut page[i % PAGE]
+    }
+
+    /// Whether each of `cells`, cells to stand on, the same more than once or not, can be walked to from every other. The walks go on one cell each in
+    /// turn, so a small pocket cut off is found out at once however large the rest.
+    fn join(&mut self, cells: &[Pos]) -> bool {
+        let first = self.begun + 1;
+        let mut open: Vec<VecDeque<Pos>> = Vec::new();
+        for &c in cells {
+            let next = self.begun + 1;
+            let mark = self.mark(c);
+            if *mark < first {
+                *mark = next;
+                self.begun = next;
+                open.push(VecDeque::from([c]));
+            }
+        }
+        // The walk each has joined, itself when none.
+        let mut with: Vec<usize> = (0..open.len()).collect();
+        let mut apart = open.len();
+        while apart > 1 {
+            for i in 0..with.len() {
+                if with[i] != i {
+                    continue;
+                }
+                let Some(p) = open[i].pop_front() else {
+                    return apart == 1;
+                };
+                let world = self.world;
+                let mut me = i;
+                for (q, _) in moves(world, p) {
+                    let mark = self.mark(q);
+                    if *mark < first {
+                        *mark = first + me as u32;
+                        open[me].push_back(q);
+                        continue;
+                    }
+                    let mut other = (*mark - first) as usize;
+                    while with[other] != other {
+                        other = with[other];
+                    }
+                    if other != me {
+                        // The one with less left to look at goes with the other.
+                        let (from, to) = if open[me].len() < open[other].len() {
+                            (me, other)
+                        } else {
+                            (other, me)
+                        };
+                        let rest = std::mem::take(&mut open[from]);
+                        open[to].extend(rest);
+                        with[from] = to;
+                        me = to;
+                        apart -= 1;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Whether a cell that is `sought` can be walked to from `start`, a cell to stand on.
+    fn finds(&mut self, start: Pos, sought: impl Fn(Pos) -> bool) -> bool {
+        self.begun += 1;
+        let mine = self.begun;
+        *self.mark(start) = mine;
+        let mut open = VecDeque::from([start]);
+        while let Some(p) = open.pop_front() {
+            if sought(p) {
+                return true;
+            }
+            for (q, _) in moves(self.world, p) {
+                let mark = self.mark(q);
+                if *mark != mine {
+                    *mark = mine;
+                    open.push_back(q);
+                }
+            }
+        }
+        false
+    }
+}
+
+/// `stays_joined` for a world that may differ from the one `region` was found in by more than `changed`, as those a room's
+/// plan is tried on do: when `joined_nearby` does not answer, by a flood fill of `after` from any kept cell.
+pub(super) fn stays_joined_whole(after: &World, changed: &[Pos], region: &Reach) -> bool {
     joined_nearby(after, changed, region) || joined_by_flood(after, region)
+}
+
+fn joined_by_flood(after: &World, region: &Reach) -> bool {
+    let mut keep = region.cells().filter(|&c| after.is_standable(c));
+    let Some(first) = keep.next() else {
+        return false;
+    };
+    let reach = Reach::new(after, &[first]);
+    keep.all(|c| reach.contains(c))
 }
 
 /// How far around the changed blocks `joined_nearby` looks: horizontally, and up or down.
@@ -168,8 +347,7 @@ const NEARBY: (i32, i32) = (6, 3);
 /// over its two cells, so every other move between cells of `region` is the same in `after`; a
 /// path between two cells of `region` that are still standable then only needs its changed
 /// moves replaced, by these paths. So every such cell still reaches every other, from any spot:
-/// nothing is cut off, and `stays_joined` needs no flood fill of the whole world (the hover check
-/// runs every frame). False proves nothing.
+/// nothing is cut off. False proves nothing (`stays_joined` tells).
 fn joined_nearby(after: &World, changed: &[Pos], region: &Reach) -> bool {
     let (around, ends, joined) = ends_joined(after, changed, |c| region.contains(c));
     if ends.is_empty() {
@@ -374,16 +552,6 @@ impl Cells {
     }
 }
 
-/// `stays_joined` by a flood fill of `after`: exact, whatever the orders.
-fn joined_by_flood(after: &World, region: &Reach) -> bool {
-    let mut keep = region.cells().filter(|&c| after.is_standable(c));
-    let Some(first) = keep.next() else {
-        return false;
-    };
-    let reach = Reach::new(after, &[first]);
-    keep.all(|c| reach.contains(c))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,6 +628,118 @@ mod tests {
         assert!(
             shortcut > 0 && shortcut < checked,
             "{shortcut} of {checked}"
+        );
+    }
+
+    /// `dwarves_stay_joined`, by a flood fill of `after`.
+    fn dwarves_joined_by_flood(
+        before: &World,
+        after: &World,
+        region: &Reach,
+        cells: &[Pos],
+    ) -> bool {
+        let group: Vec<Pos> = (cells.iter().copied())
+            .filter(|&c| region.contains(c))
+            .collect();
+        let Some(&first) = group.first() else {
+            return true;
+        };
+        let reach = Reach::new(after, &[first]);
+        let sky = |world: &World, c: Pos| world.surface_level(c.x, c.z) == Some(c.y);
+        after.is_standable(first)
+            && group.iter().all(|&c| reach.contains(c))
+            && (!region.cells().any(|c| sky(before, c)) || reach.cells().any(|c| sky(after, c)))
+    }
+
+    /// The walks that meet answer as a flood fill of the world does, in small broken worlds of galleries, ledges and trees,
+    /// for up to eight orders of every kind done at once, side by side or far apart.
+    #[test]
+    fn walks_that_meet_agree_with_the_flood_fill() {
+        use crate::world::{BlockKind, Wind};
+        use crate::worldgen::Rng;
+        let mut rng = Rng::new(11);
+        let mut draw = |n: i32| (rng.next_u64() % n as u64) as i32;
+        let size = Pos::new(14, 7, 14);
+        let (mut asked, mut cut, mut parted, mut far) = (0, 0, 0, 0);
+        for _ in 0..1500 {
+            let mut world = World::new(size);
+            let open = 25 + draw(40);
+            for y in 0..size.y - 1 {
+                for z in 0..size.z {
+                    for x in 0..size.x {
+                        if y == 0 || draw(100) >= open {
+                            world.set(Pos::new(x, y, z), BlockKind::Rock);
+                        }
+                    }
+                }
+            }
+            let mut cell = || Pos::new(draw(size.x), draw(size.y), draw(size.z));
+            for _ in 0..12 {
+                let p = cell();
+                if world.is_standable(p) {
+                    world.add_object(ObjectKind::Tree, p);
+                }
+            }
+            let around = cell();
+            let spots: Vec<Pos> = (0..60).map(|_| cell()).collect();
+            let near = draw(2) == 0;
+            let orders: Vec<(Pos, OrderKind)> = (0..2 + draw(60))
+                .map(|_| {
+                    let p = if near {
+                        around.offset(draw(4), draw(4) - 1, draw(4))
+                    } else {
+                        Pos::new(draw(size.x), draw(size.y), draw(size.z))
+                    };
+                    let dir = Dir::ALL[draw(4) as usize];
+                    let wind = Wind {
+                        way: dir,
+                        high: draw(2) == 0,
+                    };
+                    let kinds = [
+                        OrderKind::Dig,
+                        OrderKind::DigDown,
+                        OrderKind::RampUp(dir),
+                        OrderKind::Ladder(dir),
+                        OrderKind::Step(dir),
+                        OrderKind::Fill,
+                        OrderKind::Fell,
+                        OrderKind::Build(dir),
+                        OrderKind::Wind(wind),
+                    ];
+                    (p, kinds[draw(9) as usize])
+                })
+                .filter(|&(p, kind)| check_blocks(&world, p, kind).is_ok())
+                .take(8)
+                .collect();
+            // Some orders are done first: ramps, ladders and stairs to walk on.
+            let (first, orders) = orders.split_at(orders.len() / 2);
+            let world = world_after(&world, first).0;
+            let (after, changed) = world_after(&world, orders);
+            let mut regions: Vec<Reach> = Vec::new();
+            for &p in spots.iter().filter(|&&p| world.is_standable(p)) {
+                if !regions.iter().any(|r| r.contains(p)) {
+                    regions.push(Reach::new(&world, &[p]));
+                }
+            }
+            for region in &regions {
+                let joined = joined_by_flood(&after, region);
+                assert_eq!(stays_joined(&after, &changed, region), joined, "{orders:?}");
+                let dwarves = &spots[..30];
+                let together = dwarves_joined_by_flood(&world, &after, region, dwarves);
+                assert_eq!(
+                    dwarves_stay_joined(&world, &after, region, dwarves),
+                    together,
+                    "{orders:?}"
+                );
+                asked += 1;
+                cut += u32::from(!joined);
+                parted += u32::from(!together);
+                far += u32::from(joined && !joined_nearby(&after, &changed, region));
+            }
+        }
+        assert!(
+            cut > 100 && parted > 50 && far > 100,
+            "{asked} asked: {cut} cut, {parted} of dwarves; {far} joined by a way not near"
         );
     }
 

@@ -11,7 +11,7 @@ use super::rooms::{
     Access, Found, RoomAccess, RoomError, RoomPlan, RoomWish, entered_high, in_box,
 };
 use super::tasks::manhattan;
-use super::trap::{do_orders, stays_joined, undo_orders};
+use super::trap::{do_orders, stays_joined_whole, undo_orders};
 use super::{DigError, OrderKind, Sim, check_blocks};
 use crate::path::Reach;
 use crate::world::{Dir, Pos, Wind, World};
@@ -171,7 +171,7 @@ pub(super) fn leaves_joined(
     let mut undo = Vec::new();
     do_orders(scratch, carved, &mut undo);
     let changed: Vec<Pos> = undo.iter().map(|&(p, _)| p).collect();
-    let joined = (reaches.iter()).all(|r| stays_joined(scratch, &changed, r));
+    let joined = (reaches.iter()).all(|r| stays_joined_whole(scratch, &changed, r));
     undo_orders(scratch, &mut undo);
     joined
 }
