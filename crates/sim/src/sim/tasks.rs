@@ -690,7 +690,19 @@ impl Sim {
     ) -> Result<(), DigError> {
         check_blocks(&self.world, target, kind)?;
         let designated: BTreeSet<Pos> = self.designated_blocks().collect();
-        match self.check_order_in(&mut None, &designated, target, kind, reaches) {
+        self.check_order_among(&mut None, &designated, target, kind, reaches)
+    }
+
+    /// `check_order_with`, on what several checks of this same state share: see `check_order_in`.
+    pub(super) fn check_order_among(
+        &self,
+        scratch: &mut Option<World>,
+        designated: &BTreeSet<Pos>,
+        target: Pos,
+        kind: OrderKind,
+        reaches: &[Reach],
+    ) -> Result<(), DigError> {
+        match self.check_order_in(scratch, designated, target, kind, reaches) {
             Err(DigError::Unreachable) if !self.tasks.is_empty() => {
                 let (mut later, regions) = self.later(&[]);
                 takes_later(&mut later, &regions, target, kind)?;

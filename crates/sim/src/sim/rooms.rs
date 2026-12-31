@@ -11,7 +11,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::dug::{bears, in_turn};
+use super::dug::{Scratch, bears, in_turn};
 use super::more::{MORE_WAYS, MoreWay};
 use super::spiral::{climbs_into, is_pillar, is_well, leaves_joined, winds_through};
 use super::tasks::{manhattan, out_of_reach};
@@ -538,6 +538,7 @@ impl Sim {
             return Err(RoomError::Open);
         }
         let tall = height > REACH;
+        let mut scratch: Scratch = None;
         // Of a room dug already, a ceiling one level thick is brought down from the floor: over it nobody could stand.
         let hangs = |p: Pos| tall && p.y == high.y && !world.is_full(p.down());
         let (access, carved, kept) = match wish.access {
@@ -566,7 +567,11 @@ impl Sim {
                 let walled = self.wall_up(low, high, &old.blocks, &carved, reaches);
                 ladders = (walled.into_iter().flatten()).collect();
                 let after: Vec<_> = carved.iter().chain(&ladders).copied().collect();
-                if !leaves_joined(&mut world.clone(), &after, reaches) {
+                if !leaves_joined(
+                    scratch.get_or_insert_with(|| World::clone(world)),
+                    &after,
+                    reaches,
+                ) {
                     ladders.clear();
                 }
             }
@@ -582,7 +587,11 @@ impl Sim {
             let after: Vec<_> = (carved.iter().copied().chain(dug))
                 .chain(ladders.iter().chain(&lost).copied())
                 .collect();
-            if leaves_joined(&mut world.clone(), &after, reaches) {
+            if leaves_joined(
+                scratch.get_or_insert_with(|| World::clone(world)),
+                &after,
+                reaches,
+            ) {
                 ladders.extend(lost);
             }
         }
@@ -594,7 +603,12 @@ impl Sim {
             let gone = [None, door].into_iter().find_map(|door| {
                 let gone: Vec<_> = door.into_iter().chain(old.orders.iter().copied()).collect();
                 let after: Vec<_> = new.iter().chain(&gone).copied().collect();
-                leaves_joined(&mut world.clone(), &after, reaches).then_some(gone)
+                leaves_joined(
+                    scratch.get_or_insert_with(|| World::clone(world)),
+                    &after,
+                    reaches,
+                )
+                .then_some(gone)
             });
             match (gone, old.landing.first()) {
                 (Some(gone), _) => ladders.extend(gone),

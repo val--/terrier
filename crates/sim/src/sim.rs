@@ -556,7 +556,7 @@ pub struct Sim {
     seed: u64,
     tick: u64,
     /// The world as it is, unseen parts included.
-    truth: World,
+    truth: Kept<World>,
     /// Which blocks of `truth` the colony has seen.
     known: Known,
     /// The world as the colony knows it (`Known::masked`): every unknown block is rock. Dwarves
@@ -590,9 +590,9 @@ pub struct Sim {
     /// from one to the next: new ones cost the size of the world each time. Not saved.
     #[serde(skip)]
     walk_paths: PathCache,
-    /// What assignment tries orders on, kept from one pass to the next (`Scratch`). Not saved.
+    /// What assignment tries orders on, kept from one pass to the next (`KeptScratch`). Not saved.
     #[serde(skip)]
-    scratch: Scratch,
+    scratch: KeptScratch,
     /// Routes chosen as before `MoveKind::cost`: a test switch (`set_route_preference`). Not
     /// saved.
     #[serde(skip)]
@@ -652,19 +652,19 @@ impl PartialEq for LeavingCache {
 /// world, for each dwarf who looks for a task. The copy is the world as long as it has its stamp; a change to the world
 /// is made to both (`Sim::change_world`), and one made otherwise only costs a new copy. Derived state.
 #[derive(Debug, Default)]
-struct Scratch {
+struct KeptScratch {
     world: Option<(u64, World)>,
     path: PathSearch,
 }
 
 /// Empty: made again when needed.
-impl Clone for Scratch {
+impl Clone for KeptScratch {
     fn clone(&self) -> Self {
         Self::default()
     }
 }
 
-impl PartialEq for Scratch {
+impl PartialEq for KeptScratch {
     fn eq(&self, _: &Self) -> bool {
         true
     }
@@ -771,7 +771,7 @@ impl Sim {
             seed,
             tick: 0,
             world: Kept::new(known.masked(&world)),
-            truth: world,
+            truth: Kept::new(world),
             known,
             dwarves,
             tasks: Kept::new(Vec::new()),
@@ -784,7 +784,7 @@ impl Sim {
             trapping: Trapping::default(),
             leaving: LeavingCache::default(),
             walk_paths: PathCache::default(),
-            scratch: Scratch::default(),
+            scratch: KeptScratch::default(),
             plain_routes: false,
             stops: Stops::default(),
             needs_off: false,
@@ -965,7 +965,7 @@ impl Sim {
         self.reach_cache.0 = Some(reaches);
     }
 
-    /// Changes the world as the colony knows it, and the kept copy of it with it (`Scratch`).
+    /// Changes the world as the colony knows it, and the kept copy of it with it (`KeptScratch`).
     fn change_world(&mut self, change: impl Fn(&mut World)) {
         let copy = (self.scratch.world.as_mut()).filter(|(of, _)| *of == self.world.stamp());
         change(&mut self.world);

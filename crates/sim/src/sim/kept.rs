@@ -2,15 +2,17 @@
 //! was derived from it holds as long as its stamp is the same.
 
 use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A value and its stamp. Two with the same stamp are the same: a stamp is given once in the whole process, and a copy
-/// keeps its own until it changes. Any `&mut` to the value counts as a change. Saved and compared as the value alone.
-#[derive(Clone, Debug)]
+/// keeps its own until it changes. Any `&mut` to the value counts as a change. Copies share the value until one of them
+/// changes: a `Sim` copied to ask what would be without a room copies no world. Saved and compared as the value alone.
+#[derive(Debug)]
 pub(super) struct Kept<T> {
-    value: T,
+    value: Arc<T>,
     stamp: u64,
 }
 
@@ -22,13 +24,22 @@ fn new_stamp() -> u64 {
 impl<T> Kept<T> {
     pub(super) fn new(value: T) -> Self {
         Self {
-            value,
+            value: Arc::new(value),
             stamp: new_stamp(),
         }
     }
 
     pub(super) fn stamp(&self) -> u64 {
         self.stamp
+    }
+}
+
+impl<T> Clone for Kept<T> {
+    fn clone(&self) -> Self {
+        Self {
+            value: self.value.clone(),
+            stamp: self.stamp,
+        }
     }
 }
 
@@ -40,16 +51,16 @@ impl<T> Deref for Kept<T> {
     }
 }
 
-impl<T> DerefMut for Kept<T> {
+impl<T: Clone> DerefMut for Kept<T> {
     fn deref_mut(&mut self) -> &mut T {
         self.stamp = new_stamp();
-        &mut self.value
+        Arc::make_mut(&mut self.value)
     }
 }
 
 impl<T: PartialEq> PartialEq for Kept<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.value == other.value
+        self.stamp == other.stamp || self.value == other.value
     }
 }
 

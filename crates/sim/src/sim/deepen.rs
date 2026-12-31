@@ -2,9 +2,8 @@
 
 use serde_json::Value;
 
-use super::{Kept, Sim};
+use super::{Kept, Sim, save};
 use crate::known::Known;
-use crate::world::{Pos, World};
 
 impl Sim {
     /// This game with `levels` more levels of rock at the bottom of its world. Everything keeps its place over the ground:
@@ -14,13 +13,13 @@ impl Sim {
         if levels == 0 {
             return self;
         }
-        let truth = std::mem::replace(&mut self.truth, World::new(Pos::new(1, 1, 1)));
+        let truth = std::mem::replace(&mut self.truth, save::placeholder_world());
         let known = std::mem::replace(&mut self.known, Known::all(self.truth.size()));
         // Whatever a save holds is all the state there is, and each place in it an x, a y and a z.
         let mut state = serde_json::to_value(&self).expect("sim state always serializes");
         raise(&mut state, levels);
         let mut sim: Sim = serde_json::from_value(state).expect("the same state, higher");
-        sim.truth = truth.deepened(levels);
+        sim.truth = Kept::new(truth.deepened(levels));
         sim.known = known.deepened(levels);
         sim.world = Kept::new(sim.known.masked(&sim.truth));
         // The switches, never saved.

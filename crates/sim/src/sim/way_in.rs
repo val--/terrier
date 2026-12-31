@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use super::dug::Scratch;
 use super::rooms::{RoomOrder, in_box, wall_cells};
 use super::spiral::is_well;
 use super::tasks::{manhattan, out_of_reach};
@@ -165,8 +166,14 @@ impl Sim {
         }
         // Ground walked now is no way in when the room cuts it off from the open air: stairs of one given up, that it digs the foot of.
         let sky = |w: &World, p: Pos| w.surface_level(p.x, p.z) == Some(p.y);
+        // A copy of the world to try orders on, made when it is first needed.
+        let mut now: Scratch = None;
         let outdoors = (reaches.iter()).any(|r| r.cells().any(|p| sky(world, p)))
-            && !super::spiral::leaves_joined(&mut world.clone(), &orders, reaches);
+            && !super::spiral::leaves_joined(
+                now.get_or_insert_with(|| World::clone(world)),
+                &orders,
+                reaches,
+            );
         let entered = |after: &World| {
             inside_until(after, floor_cells(after, low, high), |p| {
                 reaches.iter().any(|r| r.contains(p)) && (!outdoors || sky(after, p))
@@ -317,7 +324,6 @@ impl Sim {
                 .map(|p| (p, kind))
                 .collect()
         };
-        let mut now = world.clone();
         let mut fits = |way: &WayIn, kind: OrderKind| {
             let digs = digs(way, kind);
             let mut undo = Vec::new();
@@ -328,7 +334,13 @@ impl Sim {
             do_orders(&mut after, &digs, &mut undo);
             let leads = entered(&after).1;
             undo_orders(&mut after, &mut undo);
-            (leads && super::spiral::leaves_joined(&mut now, &digs, reaches)).then_some(digs)
+            (leads
+                && super::spiral::leaves_joined(
+                    now.get_or_insert_with(|| World::clone(world)),
+                    &digs,
+                    reaches,
+                ))
+            .then_some(digs)
         };
         // The nearest to where it is asked. It stays what it is when not asked anywhere, if that wall takes it at all:
         // dragged along, it does not turn from stairs to a ladder and back.
@@ -484,6 +496,8 @@ impl Sim {
             return None;
         }
         let without = self.without_room(room);
+        let designated: BTreeSet<Pos> = without.designated_blocks().collect();
+        let mut scratch = None;
         let (stones, after_a_step) = (self.any_stone(), self.waits_for_a_step());
         let (mut why, mut stone) = (None, false);
         for t in (self.tasks.iter()).filter(|t| t.in_room(room)) {
@@ -494,7 +508,7 @@ impl Sim {
                 stone = true;
                 continue;
             }
-            match without.check_order_with(t.target, t.kind, reaches) {
+            match without.check_order_among(&mut scratch, &designated, t.target, t.kind, reaches) {
                 Ok(()) => return None,
                 Err(e) => why = why.or(Some(e)),
             }

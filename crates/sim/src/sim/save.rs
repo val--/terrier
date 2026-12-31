@@ -287,7 +287,7 @@ fn wall_old_ladders(sim: &mut Sim) {
         let wall = ladder_wall_for(&sim.world, &column);
         for &p in &column {
             left.remove(&p);
-            for world in [&mut sim.truth, &mut *sim.world] {
+            for world in [&mut *sim.truth, &mut *sim.world] {
                 if world.is_ladder(p) {
                     world.set_block(p, Block::ladder(world.get(p), wall));
                 }
