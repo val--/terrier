@@ -17,6 +17,7 @@ use super::spiral::{climbs_into, is_pillar, is_well, leaves_joined, winds_throug
 use super::tasks::{manhattan, out_of_reach};
 use super::{
     DigError, Event, OrderId, OrderKind, Sim, Task, TickReport, WayIn, WayKind, check_blocks,
+    walked,
 };
 use crate::level::Level;
 use crate::path::Reach;
@@ -678,7 +679,6 @@ impl Sim {
         let world = &self.world;
         let flights = high.y - low.y;
         let holds = |p: Pos| world.is_full(p) && !going.contains(&p);
-        let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
         let high_up = entered_high(low, high, reaches);
         let (mut places, mut cut_off, mut scratch) = (Vec::new(), false, None);
         for (side, wall) in super::LADDER_WALLS.into_iter().enumerate() {
@@ -708,12 +708,12 @@ impl Sim {
                     .collect();
                 let opens =
                     check_blocks(world, door, OrderKind::Dig).is_ok() || world.is_standable(door);
-                let joins = walked(door)
+                let joins = walked(reaches, door)
                     || Dir::ALL
                         .iter()
-                        .any(|&d| walked(d.step(door, 0)) && d != wall.opposite());
+                        .any(|&d| walked(reaches, d.step(door, 0)) && d != wall.opposite());
                 let cut = world.is_step(door) && world.ramp(door) == Some(wall);
-                let through = !joins && world.is_full(door) && walked(wall.step(door, 1));
+                let through = !joins && world.is_full(door) && walked(reaches, wall.step(door, 1));
                 if !opens
                     || going.contains(&door)
                     || !holds(door.down())
@@ -742,7 +742,7 @@ impl Sim {
                     |i: i32| (low.y..=high.y).map(move |y| Pos::new(step(i).x, y, step(i).z));
                 let bars = ((0..flights).flat_map(column))
                     .flat_map(|p| Dir::ALL.map(|d| d.step(p, 0)))
-                    .any(|q| q != door && !in_box(low, high, q) && walked(q));
+                    .any(|q| q != door && !in_box(low, high, q) && walked(reaches, q));
                 let inner = foot.offset(-dx, 0, -dz);
                 let along_a_side = if dx != 0 {
                     inner.z == low.z || inner.z == high.z
@@ -819,7 +819,6 @@ impl Sim {
             };
             return Ok((Some(access), Vec::new(), BTreeSet::new()));
         }
-        let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
         let high_up = entered_high(low, high, reaches);
         let mut best = None;
         for (side, wall) in super::LADDER_WALLS.into_iter().enumerate() {
@@ -853,7 +852,7 @@ impl Sim {
                 let joins = (column.iter()).any(|&p| {
                     near(p)
                         .into_iter()
-                        .any(|q| walked(q) && !in_box(low, high, q))
+                        .any(|q| walked(reaches, q) && !in_box(low, high, q))
                 });
                 let far = at.map_or(0, |at| manhattan(at, foot));
                 let key = (
@@ -1143,12 +1142,11 @@ pub(super) fn goes_through(world: &World, p: Pos, top: i32) -> bool {
 
 /// Whether dwarves get to the room, but only higher than they climb from its floor.
 pub(super) fn entered_high(low: Pos, high: Pos, reaches: &[Reach]) -> bool {
-    let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
     (0..=high.y - low.y)
         .find(|&up| {
             (Dir::ALL.iter())
                 .flat_map(|&wall| wall_cells(low, high, wall))
-                .any(|p| walked(p.offset(0, up, 0)))
+                .any(|p| walked(reaches, p.offset(0, up, 0)))
         })
         .is_some_and(|up| up >= REACH)
 }

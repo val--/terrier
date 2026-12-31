@@ -9,7 +9,7 @@ use super::tasks::{manhattan, out_of_reach};
 use super::trap::{Was, do_orders, undo_orders};
 use super::{
     Access, DigError, LADDER_WALLS, OrderId, OrderKind, RoomError, RoomPlan, RoomWish, Sim,
-    check_blocks, order_blocks,
+    check_blocks, order_blocks, walked,
 };
 use crate::path::{Reach, moves};
 use crate::world::{Dir, Pos, World};
@@ -83,7 +83,7 @@ pub struct RoomWork {
 
 /// The cells one gets to from `starts` in `world`, and whether ground dwarves walk on is among them (it stops there).
 pub(super) fn inside(world: &World, starts: Vec<Pos>, reaches: &[Reach]) -> (BTreeSet<Pos>, bool) {
-    inside_until(world, starts, |p| reaches.iter().any(|r| r.contains(p)))
+    inside_until(world, starts, |p| walked(reaches, p))
 }
 
 /// The cells one gets to from `starts` in `world`, up to one that `stops`, and whether there is one.
@@ -176,7 +176,7 @@ impl Sim {
             );
         let entered = |after: &World| {
             inside_until(after, floor_cells(after, low, high), |p| {
-                reaches.iter().any(|r| r.contains(p)) && (!outdoors || sky(after, p))
+                walked(reaches, p) && (!outdoors || sky(after, p))
             })
         };
         let (room, reached) = entered(&after);
@@ -186,7 +186,6 @@ impl Sim {
         let going: BTreeSet<Pos> = (orders.iter())
             .flat_map(|&(p, kind)| order_blocks(world, p, kind))
             .collect();
-        let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
         let free = |p: Pos| {
             world.is_full(p)
                 && after.is_full(p)
@@ -234,7 +233,7 @@ impl Sim {
                 .take_while(|&p| free(p))
                 .collect();
             let top = blocks.last()?.up();
-            (walked(top) && !self.in_stockpile(top)).then_some(blocks)
+            (walked(reaches, top) && !self.in_stockpile(top)).then_some(blocks)
         };
         // Its own ladder taken on up.
         if let Some(own) = (plan.access.as_ref()).filter(|a| a.kind == Access::Ladder) {
@@ -265,7 +264,7 @@ impl Sim {
                 })
                 .collect();
             // They come out at the first cell walked they rise to.
-            let n = (1..=flights.len()).find(|&n| walked(step(n as i32)))?;
+            let n = (1..=flights.len()).find(|&n| walked(reaches, step(n as i32)))?;
             Some(WayIn {
                 kind: WayKind::Stairs,
                 blocks: flights[..n].to_vec(),
@@ -291,7 +290,7 @@ impl Sim {
                 .take_while(|&q| free(q))
                 .collect();
             let end = p.offset(dx * gallery.len() as i32, 0, dz * gallery.len() as i32);
-            if !gallery.is_empty() && walked(end) {
+            if !gallery.is_empty() && walked(reaches, end) {
                 let cost = gallery.len() as i32;
                 let way = WayIn {
                     kind: WayKind::Gallery,

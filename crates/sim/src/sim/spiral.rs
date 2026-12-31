@@ -12,7 +12,7 @@ use super::rooms::{
 };
 use super::tasks::manhattan;
 use super::trap::{do_orders, stays_joined_whole, undo_orders};
-use super::{DigError, OrderKind, Sim, check_blocks};
+use super::{DigError, OrderKind, Sim, check_blocks, walked};
 use crate::path::Reach;
 use crate::world::{Dir, Pos, Wind, World};
 
@@ -253,7 +253,6 @@ impl Sim {
                 return Err(RoomError::Block(p, DigError::OutOfBounds));
             }
         }
-        let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
         let mut windings: Vec<_> = (0..4)
             .map(|k| (k, wind(low, high.y, k)))
             .filter_map(|(k, w)| {
@@ -265,9 +264,12 @@ impl Sim {
             let foot = (w.under().iter())
                 .flat_map(|&p| Dir::ALL.map(|d| d.step(p, 0)))
                 .chain(w.under())
-                .any(walked);
-            let shut = w.landings[1..].iter().filter(|&&p| !walked(p)).count();
-            let last = w.landings.last().is_some_and(|&p| walked(p));
+                .any(|p| walked(reaches, p));
+            let shut = w.landings[1..]
+                .iter()
+                .filter(|&&p| !walked(reaches, p))
+                .count();
+            let last = w.landings.last().is_some_and(|&p| walked(reaches, p));
             (u8::from(!foot) + u8::from(!last), shut, *k)
         });
         let mut scratch = self.world.clone();
@@ -296,7 +298,6 @@ impl Sim {
     ) -> Result<Found, RoomError> {
         let world = &self.world;
         let at = wish.at;
-        let walked = |p: Pos| reaches.iter().any(|r| r.contains(p));
         let high_up = entered_high(low, high, reaches);
         let (mut windings, mut cut_off) = (Vec::new(), false);
         let feet =
@@ -328,7 +329,7 @@ impl Sim {
                 let Some(carved) = self.winds(&w, &[], going) else {
                     continue;
                 };
-                if high_up && !w.landings[1..].iter().any(|&p| walked(p)) {
+                if high_up && !w.landings[1..].iter().any(|&p| walked(reaches, p)) {
                     cut_off = true;
                     continue;
                 }
@@ -340,7 +341,7 @@ impl Sim {
                             .filter(move |&d| !wind.opens(d, 0))
                             .map(move |d| d.step(p, 0))
                     })
-                    .any(|q| !in_box(low, high, q) && walked(q));
+                    .any(|q| !in_box(low, high, q) && walked(reaches, q));
                 let far = match at {
                     Some(at) => 2 * manhattan(at, foot),
                     None => {

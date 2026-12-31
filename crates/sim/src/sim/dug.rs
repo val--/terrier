@@ -7,7 +7,7 @@ use super::rooms::{Access, RoomAccess, goes_through, in_box, wall_cells};
 use super::spiral::{CLIMBS, is_landing, is_pillar, old_wind, spiral_at, wind, wound};
 use super::tasks::{dig_spots, manhattan};
 use super::trap::{do_orders, undo_orders};
-use super::{OrderKind, ROOM_HEIGHTS, Sim, check_blocks};
+use super::{OrderKind, ROOM_HEIGHTS, Sim, check_blocks, walked};
 use crate::path::{Reach, moves};
 use crate::world::{Dir, Pos, World};
 
@@ -415,7 +415,7 @@ pub(super) fn one_by_one(
         || (low.z..=high.z).flat_map(move |z| (low.x..=high.x).map(move |x| Pos::new(x, low.y, z)));
     let stands = |w: &World, p: Pos| w.is_standable(p) && !changed(p);
     let start = floor()
-        .find(|&p| stands(world, p) && reaches.iter().any(|r| r.contains(p)))
+        .find(|&p| stands(world, p) && walked(reaches, p))
         .or_else(|| floor().find(|&p| stands(world, p)));
     let walk = |w: &World, from: Pos| {
         let mut seen = BTreeSet::from([from]);

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use super::rooms::RoomTurn;
 use super::spiral::leaves_joined;
 use super::tasks::{check_blocks, dig_spots};
-use super::{DigError, OrderId, OrderKind, Sim};
+use super::{DigError, OrderId, OrderKind, Sim, walked};
 use crate::path::Reach;
 use crate::world::{Dir, Pos, World};
 
@@ -62,8 +62,7 @@ impl Sim {
             .collect();
         let world = &self.world;
         let far = spread(&laid, |p| {
-            (dig_spots(world, p).into_iter())
-                .any(|q| !laid.contains(&q) && reaches.iter().any(|r| r.contains(q)))
+            (dig_spots(world, p).into_iter()).any(|q| !laid.contains(&q) && walked(&reaches, q))
         });
         let last = far.values().max().copied().unwrap_or(0);
         let inward = laid.iter().any(|p| !world.is_full(p.down()));

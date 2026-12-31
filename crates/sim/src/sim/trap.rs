@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use super::Sim;
 use super::tasks::{OrderKind, block_after, check_blocks, order_blocks};
+use super::{Sim, walked};
 use crate::path::{Reach, moves};
 use crate::world::{Block, HORIZONTAL, ObjectKind, Pos, World, grid_index, grid_volume};
 
@@ -397,7 +397,7 @@ pub(super) fn update_regions(world: &World, changed: &[Pos], regions: &mut [Reac
                 if regions[i].contains(q) {
                     continue;
                 }
-                if regions.iter().any(|r| r.contains(q)) {
+                if walked(regions, q) {
                     return false;
                 }
                 regions[i].set(q, true);
@@ -421,8 +421,7 @@ pub(super) fn joined_after(
     touched: &[(Pos, bool)],
     reaches: &[Reach],
 ) -> bool {
-    let in_a_region = |p: Pos| reaches.iter().any(|r| r.contains(p));
-    if (touched.iter()).any(|&(t, was)| !was && in_a_region(t) && after.is_standable(t)) {
+    if (touched.iter()).any(|&(t, was)| !was && walked(reaches, t) && after.is_standable(t)) {
         return false;
     }
     let (_, ends, joined) = ends_joined(after, changed, |_| true);

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     DigJob, DigStage, DwarfId, Job, Kept, OrderId, OrderKind, Priority, SLOW_SWING_TICKS, Sim,
-    free_time, haul, items, ladder_wall_for, needs, order_blocks,
+    free_time, haul, items, ladder_wall_for, needs, order_blocks, walked,
 };
 use crate::path::{Pace, move_between};
 use crate::world::{Block, Pos, World};
@@ -314,7 +314,7 @@ fn wall_old_ladders(sim: &mut Sim) {
 /// around its first dwarf when nobody can walk there any more.
 fn give_start_food(sim: &mut Sim) {
     let home = sim.free.home();
-    let at = if sim.reaches().iter().any(|r| r.contains(home)) {
+    let at = if walked(&sim.reaches(), home) {
         home
     } else {
         sim.dwarves[0].pos

@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use super::rooms::in_box;
 use super::trap::{changes, do_orders, joined_after, stays_joined, undo_orders, world_after};
-use super::{DigJob, DigStage, DwarfId, Event, Idle, Job, OrderId, RoomTurn, Sim, TickReport};
+use super::{
+    DigJob, DigStage, DwarfId, Event, Idle, Job, OrderId, RoomTurn, Sim, TickReport, walked,
+};
 use crate::level::Level;
 use crate::path::{MoveKind, PathSearch, Reach, STEP_TICKS, move_between};
 use crate::world::{
@@ -752,11 +754,7 @@ impl Sim {
         let after = scratch.get_or_insert_with(|| World::clone(&self.world));
         if whole.len() > 1 {
             let joined = super::spiral::leaves_joined(after, &whole, reaches);
-            let beside = |p: &Pos| {
-                [*p, p.up()]
-                    .into_iter()
-                    .any(|q| reaches.iter().any(|r| r.contains(q)))
-            };
+            let beside = |p: &Pos| [*p, p.up()].into_iter().any(|q| walked(reaches, q));
             return match whole.iter().any(|(p, _)| beside(p)) {
                 _ if !joined => Err(DigError::WouldTrap),
                 true => Ok(()),
@@ -1129,7 +1127,7 @@ impl Sim {
         let (later, _) = world_after(&self.world, &tasks);
         let mut regions: Vec<Reach> = Vec::new();
         for d in &self.dwarves {
-            if later.is_standable(d.pos) && !regions.iter().any(|r| r.contains(d.pos)) {
+            if later.is_standable(d.pos) && !walked(&regions, d.pos) {
                 regions.push(Reach::new(&later, &[d.pos]));
             }
         }
@@ -1318,12 +1316,11 @@ impl Sim {
 
     /// Whether a dwarf can get to a cell on the level of block `target`, or under it, to dig it from.
     fn faced(&self, target: Pos, reaches: &[Reach]) -> bool {
-        let gets_to = |q: Pos| reaches.iter().any(|r| r.contains(q));
         (HORIZONTAL.into_iter()).any(|(dx, dz)| {
             [0, -1]
                 .into_iter()
-                .any(|dy| gets_to(target.offset(dx, dy, dz)))
-        }) || (self.world.is_ladder(target.down()) && gets_to(target.down()))
+                .any(|dy| walked(reaches, target.offset(dx, dy, dz)))
+        }) || (self.world.is_ladder(target.down()) && walked(reaches, target.down()))
     }
 
     /// The free tasks left for the digging to come to them (`assign`): dug now, it would be from above.
@@ -1660,7 +1657,7 @@ fn floor_under(world: &World, target: Pos) -> Vec<Pos> {
 /// True when no cell `beside` an order's target is in one of `regions`: no dwarf is anywhere
 /// near a spot to work it from, so it waits (`Sim::waits_for_way_in`).
 pub(super) fn out_of_reach(world: &World, target: Pos, kind: OrderKind, regions: &[Reach]) -> bool {
-    !beside(world, target, kind).any(|q| regions.iter().any(|r| r.contains(q)))
+    !beside(world, target, kind).any(|q| walked(regions, q))
 }
 
 /// `order_area`'s later rule for `kind` on `p`, on `later` (`Sim::later`: the world with every

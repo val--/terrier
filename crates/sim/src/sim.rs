@@ -921,7 +921,7 @@ impl Sim {
     pub fn reaches(&self) -> Vec<Reach> {
         let mut regions: Vec<Reach> = Vec::new();
         for d in &self.dwarves {
-            if !regions.iter().any(|r| r.contains(d.pos)) {
+            if !walked(&regions, d.pos) {
                 regions.push(Reach::new(&self.world, &[d.pos]));
             }
         }
@@ -933,9 +933,7 @@ impl Sim {
     /// each region holds a dwarf. A dwarf walking around his region changes nothing: moves are
     /// two-way, so the region is where he can walk from any cell of it.
     pub fn reaches_hold(&self, reaches: &[Reach]) -> bool {
-        self.dwarves
-            .iter()
-            .all(|d| reaches.iter().any(|r| r.contains(d.pos)))
+        self.dwarves.iter().all(|d| walked(reaches, d.pos))
             && reaches
                 .iter()
                 .all(|r| self.dwarves.iter().any(|d| r.contains(d.pos)))
@@ -1474,6 +1472,11 @@ impl Sim {
             }));
         true
     }
+}
+
+/// Whether dwarves walk on `p` or can get to it: one of the regions `reaches` holds it.
+fn walked(reaches: &[Reach], p: Pos) -> bool {
+    reaches.iter().any(|r| r.contains(p))
 }
 
 /// Hits to take `block`, one of an order's blocks (`order_blocks`): its material's, or
