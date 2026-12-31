@@ -56,6 +56,8 @@ var _panel := HudStyle.panel()
 var _picture: ImageTexture
 var _seen := []
 var _wait := 0.0
+## What it was last drawn for: all `_draw` shows but its own size, which has it drawn anew by itself.
+var _drawn := []
 
 
 ## The least it is shown at.
@@ -103,7 +105,18 @@ func follow(delta: float, centre: Vector3, turned: Basis, across: float, level: 
 			_picture = ImageTexture.create_from_image(image)
 		else:
 			_picture.update(image)
-	queue_redraw()
+	var drawn := [_centre, _turned, _across, _level, _pointed, turn, size_of, _picture, _dwarf_spots()]
+	if drawn != _drawn:
+		_drawn = drawn
+		queue_redraw()
+
+
+## Where each dwarf goes, on a whole pixel: his steps between two of them show nothing.
+func _dwarf_spots() -> PackedVector2Array:
+	var spots := PackedVector2Array()
+	for i in sim.dwarf_count():
+		spots.append(place_of(sim.dwarf_position(i) + Vector3(0.0, 0.5, 0.0)).round())
+	return spots
 
 
 ## How many columns the world has from this side.
@@ -152,9 +165,9 @@ func _draw() -> void:
 	if _picture != null and to > from:
 		draw_texture_rect_region(_picture, Rect2(_spot(from, levels), Vector2((to - from) * _across, shown.size.y)),
 			Rect2(from, 0.0, to - from, levels))
-	for i in sim.dwarf_count():
-		var at := sim.dwarf_position(i)
-		var spot := place_of(at + Vector3(0.0, 0.5, 0.0)).round()
+	var spots := _dwarf_spots()
+	for i in spots.size():
+		var spot := spots[i]
 		if spot.x > shown.position.x + DWARF and spot.x < shown.end.x - DWARF:
 			var box := Rect2(spot - Vector2.ONE * floorf(DWARF / 2.0), Vector2.ONE * DWARF)
 			draw_rect(box.grow(1.0), Color.BLACK)
