@@ -12,7 +12,9 @@ use super::trap::{changes, do_orders, joined_after, stays_joined, undo_orders, w
 use super::{DigJob, DigStage, DwarfId, Event, Idle, Job, OrderId, RoomTurn, Sim, TickReport};
 use crate::level::Level;
 use crate::path::{MoveKind, PathSearch, Reach, STEP_TICKS, move_between};
-use crate::world::{Block, BlockKind, Dir, HORIZONTAL, ObjectKind, Pos, Wind, World};
+use crate::world::{
+    Block, BlockKind, Dir, HORIZONTAL, ObjectKind, Pos, Wind, World, grid_index, grid_volume,
+};
 
 /// What an order does to its target block. Every kind is dug with the pickaxe from a cell a dwarf
 /// can walk to, hit by hit, each block taking its material's hits; a tree is felled the same way,
@@ -1333,9 +1335,11 @@ impl Sim {
             .copied()
             .collect();
         let roofs = Roofs::new(self, &free, &self.reaches());
-        (free.iter().filter(|t| roofs.waits(t)))
-            .map(|t| t.id)
-            .collect()
+        (free
+            .iter()
+            .filter(|t| roofs.waits(roofs.roofed(t), t.priority)))
+        .map(|t| t.id)
+        .collect()
     }
 
     /// `assign` over the dwarves `idle` only, all without a job or a move under way: a walk on
@@ -1354,7 +1358,6 @@ impl Sim {
             .copied()
             .collect();
         let mut reaches = (!free.is_empty()).then(|| self.take_reaches());
-        let mut candidates: Vec<(u32, usize, Task)> = Vec::new();
         let mut offered = Vec::new();
         for task in free {
             // Beside no region (an order waiting for the digging to reach it), a task whose
@@ -1368,22 +1371,28 @@ impl Sim {
                 continue;
             }
             offered.push(task);
-            for &i in &idle {
-                candidates.push((manhattan(self.dwarves[i].pos, task.target), i, task));
-            }
         }
         self.bring_down(&reserved, reaches.as_deref().unwrap_or_default());
         let mut roofs = Roofs::new(self, &offered, reaches.as_deref().unwrap_or_default());
-        candidates.retain(|(_, _, task)| !roofs.waits(task));
         let waits_its_turn = self.waits_its_turn(&reserved, reaches.as_deref().unwrap_or_default());
-        candidates.sort_unstable_by_key(|&(distance, i, task)| {
+        // What decides the order, looked up once per task: a colony all idle before a day's orders is 80 000 pairs.
+        let mut candidates: Vec<(Priority, u32, OrderId, usize, usize)> = Vec::new();
+        let roofed: Vec<Option<u32>> = offered.iter().map(|t| roofs.roofed(t)).collect();
+        for (k, task) in offered.iter().enumerate() {
+            if roofs.waits(roofed[k], task.priority) {
+                continue;
+            }
             let bent = if roofs.above.contains(&task.id) {
                 FROM_ABOVE_CELLS
             } else {
                 0
             };
-            (task.priority, distance + bent, task.id, i)
-        });
+            candidates.extend(idle.iter().map(|&i| {
+                let distance = manhattan(self.dwarves[i].pos, task.target);
+                (task.priority, distance + bent, task.id, i, k)
+            }));
+        }
+        candidates.sort_unstable();
         let waits_for_a_step = self.waits_for_a_step();
         let in_rooms: Vec<Pos> = (self.dwarves.iter().map(|d| d.pos))
             .filter(|&p| (self.rooms.iter()).any(|r| in_box(r.low, r.high.up(), p)))
@@ -1394,17 +1403,22 @@ impl Sim {
         }
         let mut planning = None;
         let mut busy = vec![false; self.dwarves.len()];
-        let mut settled = BTreeSet::new();
+        let mut left = idle.len();
+        let mut settled = vec![false; offered.len()];
         // A room's levels in turn as long as one can be worked at all; then as they come.
         for (stuck, in_turn) in [(false, true), (true, true), (true, false)] {
             if stuck && self.anyone_digs() {
                 break;
             }
-            for &(distance, i, task) in &candidates {
-                if busy[i] || settled.contains(&task.id) {
+            for &(.., i, k) in &candidates {
+                if left == 0 {
+                    break;
+                }
+                if busy[i] || settled[k] {
                     continue;
                 }
-                if roofs.waits(&task)
+                let task = offered[k];
+                if roofs.waits(roofed[k], task.priority)
                     || (in_turn && waits_its_turn(&task))
                     || waits_for_a_step(&task)
                     || (task.kind.builds() && !self.any_stone())
@@ -1430,10 +1444,12 @@ impl Sim {
                             DigStage::Walking { path: path.into() }
                         };
                         busy[i] = true;
-                        settled.insert(task.id);
+                        left -= 1;
+                        settled[k] = true;
                         roofs.dug_into(&task);
                         self.end_free_time(i);
                         let dwarf = &mut self.dwarves[i];
+                        let distance = manhattan(dwarf.pos, task.target);
                         report.events.push(Event::OrderStarted {
                             order: task.id,
                             dwarf: dwarf.id,
@@ -1460,7 +1476,10 @@ impl Sim {
                     }
                     Err(reason) => {
                         // With it, the rest of its ladder, if it is one's.
-                        settled.extend(self.fail_task(task.id, reason, report));
+                        let gone = self.fail_task(task.id, reason, report);
+                        for (settled, task) in settled.iter_mut().zip(&offered) {
+                            *settled |= gone.contains(&task.id);
+                        }
                         planning.task_failed(self);
                     }
                 }
@@ -2007,10 +2026,10 @@ fn check_nothing_on(world: &World, target: Pos) -> Result<(), DigError> {
 /// one level) someone digs into from their own level, which come to them (`Sim::assign`).
 struct Roofs {
     above: BTreeSet<OrderId>,
-    /// Per block, one block that stands for its area. Empty when `above` is.
-    areas: BTreeMap<Pos, Pos>,
+    /// The number of the area each block to dig is in. Empty when `above` is.
+    areas: Areas,
     /// Per area dug into, the most urgent of the tasks at work there.
-    opening: BTreeMap<Pos, Priority>,
+    opening: Vec<Option<Priority>>,
 }
 
 impl Roofs {
@@ -2020,26 +2039,22 @@ impl Roofs {
             .filter(|t| !sim.faced(t.target, reaches))
             .map(|t| t.id)
             .collect();
+        let mut digs: Vec<Pos> = Vec::new();
+        if !above.is_empty() {
+            digs.extend(
+                (sim.tasks.iter())
+                    .filter(|t| t.kind == OrderKind::Dig)
+                    .map(|t| t.target),
+            );
+        }
+        let areas = Areas::new(&digs);
         let mut roofs = Self {
             above,
-            areas: BTreeMap::new(),
-            opening: BTreeMap::new(),
+            opening: vec![None; areas.count as usize],
+            areas,
         };
         if roofs.above.is_empty() {
             return roofs;
-        }
-        let digs: BTreeSet<Pos> = (sim.tasks.iter())
-            .filter(|t| t.kind == OrderKind::Dig)
-            .map(|t| t.target)
-            .collect();
-        for &first in &digs {
-            let mut open = vec![first];
-            while let Some(p) = open.pop() {
-                if digs.contains(&p) && !roofs.areas.contains_key(&p) {
-                    roofs.areas.insert(p, first);
-                    open.extend(HORIZONTAL.map(|(dx, dz)| p.offset(dx, 0, dz)));
-                }
-            }
         }
         for job in (sim.dwarves.iter()).filter_map(|d| d.dig_job()) {
             let task = sim.tasks.iter().find(|t| t.id == job.order);
@@ -2055,18 +2070,80 @@ impl Roofs {
         if task.kind != OrderKind::Dig || self.above.contains(&task.id) {
             return;
         }
-        if let Some(&area) = self.areas.get(&task.target) {
-            let first = self.opening.entry(area).or_insert(task.priority);
+        if let Some(area) = self.areas.of(task.target) {
+            let first = self.opening[area as usize].get_or_insert(task.priority);
             *first = task.priority.min(*first);
         }
     }
 
-    /// Whether `task` is left for the digging to come to it: not when it is more urgent.
-    fn waits(&self, task: &Task) -> bool {
-        self.above.contains(&task.id)
-            && (self.areas.get(&task.target))
-                .and_then(|area| self.opening.get(area))
-                .is_some_and(|&first| first <= task.priority)
+    /// The area of `task` when it can only be dug from above: the same for the whole pass.
+    fn roofed(&self, task: &Task) -> Option<u32> {
+        (self.above.contains(&task.id)).then(|| self.areas.of(task.target))?
+    }
+
+    /// Whether a task is left for the digging to come to it, `roofed` and `priority` being its own: not when it is more
+    /// urgent.
+    fn waits(&self, roofed: Option<u32>, priority: Priority) -> bool {
+        (roofed.and_then(|area| self.opening[area as usize])).is_some_and(|first| first <= priority)
+    }
+}
+
+/// Blocks in areas, those side by side on one level in the same, numbered from 0: a grid over the box round them (an
+/// assignment asks for every block ordered).
+struct Areas {
+    min: Pos,
+    size: Pos,
+    /// 0 for no block of them, else the area's number and 1.
+    cells: Vec<u32>,
+    count: u32,
+}
+
+impl Areas {
+    fn new(blocks: &[Pos]) -> Self {
+        let (mut min, mut max) = (Pos::new(0, 0, 0), Pos::new(-1, -1, -1));
+        if let Some(&first) = blocks.first() {
+            (min, max) = (first, first);
+        }
+        for b in blocks {
+            min = Pos::new(min.x.min(b.x), min.y.min(b.y), min.z.min(b.z));
+            max = Pos::new(max.x.max(b.x), max.y.max(b.y), max.z.max(b.z));
+        }
+        let size = max.offset(1 - min.x, 1 - min.y, 1 - min.z);
+        const UNNUMBERED: u32 = u32::MAX;
+        let mut areas = Self {
+            min,
+            size,
+            cells: vec![0; grid_volume(size)],
+            count: 0,
+        };
+        for &b in blocks {
+            let at = areas.index(b).expect("inside the box");
+            areas.cells[at] = UNNUMBERED;
+        }
+        let mut open = Vec::new();
+        for &b in blocks {
+            open.push(b);
+            let before = areas.count;
+            while let Some(p) = open.pop() {
+                let Some(at) = areas.index(p).filter(|&at| areas.cells[at] == UNNUMBERED) else {
+                    continue;
+                };
+                areas.count = before + 1;
+                areas.cells[at] = areas.count;
+                open.extend(HORIZONTAL.map(|(dx, dz)| p.offset(dx, 0, dz)));
+            }
+        }
+        areas
+    }
+
+    fn index(&self, p: Pos) -> Option<usize> {
+        let d = p.offset(-self.min.x, -self.min.y, -self.min.z);
+        d.is_within(self.size).then(|| grid_index(self.size, d))
+    }
+
+    /// The area of block `p`, if it is one of them.
+    fn of(&self, p: Pos) -> Option<u32> {
+        self.cells[self.index(p)?].checked_sub(1)
     }
 }
 
