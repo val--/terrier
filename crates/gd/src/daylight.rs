@@ -51,7 +51,7 @@ pub struct Daylight {
 
 impl Daylight {
     /// Brings it up to date with `world`, in the columns a change since the last time can reach (`stamps`: where to look for one); true when
-    /// something changed. What it comes to is the same as worked out anew: each cell has the most light any way from the sky leaves it.
+    /// something changed. What it comes to is the same as worked out anew.
     /// `grounds`: the ground's height over each column as the world was made (`TerrierSim::grounds`).
     pub fn sync(&mut self, world: &World, grounds: &[i32], stamps: &TileStamps) -> bool {
         let size = world.size();

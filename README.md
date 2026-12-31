@@ -785,7 +785,8 @@ follows the dwarf; changing it by hand turns follow off.
   a room ends at its doors), or he would dazzle the others for nothing.
   The day comes in through what is open to the sky (`crates/gd/src/daylight.rs`): down a ladder's hole or a shaft it keeps
   0.82 of itself a level, nearly all in a wide pit, and 0.74 from a cell to the next out of the sky's sight, round corners
-  too, so a room is light by its ladder and dark at its end, a tunnel by its mouth. Worked out for the whole world when a block changes; the shader
+  too, so a room is light by its ladder and dark at its end, a tunnel by its mouth. When a block is dug or laid, worked out again only in
+  the columns within `REACH` (13) of it; for the whole world when that is another one, or its highest block is higher or lower than before. The shader
   has the shown level's (`day`, a texel a column).
   A torch's light dances a little (`cut_style::dance`: its strength, and how far its flame leans) and the dwarves
   cast their shadows in it (`TerrierView.set_figures`, the shader's `past_figures`): no shadow map, each dwarf is an
