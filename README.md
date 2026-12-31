@@ -1309,7 +1309,7 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
   plain against 0.44 ms lively, frame time within the run's noise (14 to 16 ms either way),
   render CPU unchanged (0.22 ms).
 - The hover check (`hover_query_timing`, on the 11 083 hits of the default camera's rays):
-  `Sim::check_dig` 0.31 ms on average (p99 0.43, max 1.26); `check_dig_with`, given the flood
+  `Sim::check_dig` 0.31 ms on average (p99 0.43, max 1.26); `check_order_with`, given the flood
   fills of where the dwarves can walk (`Sim::reaches`) as the bridge keeps them (`dig_check.rs`),
   0.0049 ms (p99 0.017, max 0.37): nearly all of a check is those flood fills. The trap rule
   walks from the cells around each changed block until they meet, and over the whole world only

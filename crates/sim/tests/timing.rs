@@ -56,17 +56,17 @@ fn hover_query_timing() {
         check.push(start.elapsed());
         unreachable += usize::from(result == Err(DigError::Unreachable));
         let start = Instant::now();
-        let with = sim.check_dig_with(hit.block, &reach);
+        let with = sim.check_order_with(hit.block, OrderKind::Dig, &reach);
         check_with.push(start.elapsed());
         assert_eq!(with, result);
     }
     report("raycast", raycast);
     println!("check_dig: {unreachable} of the hovered blocks are unreachable");
     report("check_dig", check);
-    report("check_dig_with(reach)", check_with);
+    report("check_order_with(reach)", check_with);
 }
 
-/// The hover check given the kept regions (`check_dig_with`) on the game's 128 by 128 world, with
+/// The hover check given the kept regions (`check_order_with`) on the game's 128 by 128 world, with
 /// no order and with 50 dig orders queued near the first dwarf: then a block no dwarf reaches is
 /// checked on the world with every order done too (the trap rule there), a copy of the world and
 /// a flood fill per group of dwarves.
@@ -83,7 +83,7 @@ fn hover_query_timing_with_orders() {
         let (mut reachable, mut unreachable) = (Vec::new(), Vec::new());
         for p in near(&sim, d, 24, 3) {
             let start = Instant::now();
-            let result = sim.check_dig_with(p, &reach);
+            let result = sim.check_order_with(p, OrderKind::Dig, &reach);
             let took = start.elapsed();
             match result {
                 Err(DigError::Unreachable) => unreachable.push(took),
@@ -91,11 +91,11 @@ fn hover_query_timing_with_orders() {
             }
         }
         report(
-            &format!("{queued} orders: check_dig_with, unreachable blocks"),
+            &format!("{queued} orders: check_order_with, unreachable blocks"),
             unreachable,
         );
         report(
-            &format!("{queued} orders: check_dig_with, the others"),
+            &format!("{queued} orders: check_order_with, the others"),
             reachable,
         );
     }
@@ -134,7 +134,7 @@ fn crowd_tick_timing(dwarves: usize, orders: usize) {
     let reaches = sim.reaches();
     let mut targets: Vec<Pos> = (1..s.y)
         .flat_map(|y| (0..s.z).flat_map(move |z| (0..s.x).map(move |x| Pos::new(x, y, z))))
-        .filter(|&p| sim.check_dig_with(p, &reaches).is_ok())
+        .filter(|&p| sim.check_order_with(p, OrderKind::Dig, &reaches).is_ok())
         .collect();
     targets.sort_by_key(|p| ((p.x - d.x).abs() + (p.z - d.z).abs(), *p));
     let given = targets
@@ -505,7 +505,7 @@ fn play_crowd(mut sim: Sim) -> ([Vec<Duration>; 3], u64) {
 /// Generation, memory, the hover check, ticks and saves against the world's size (`--world`),
 /// seed 42: one line per size, then each case as mean / p99 / max in ms. `reach` is one flood
 /// fill of where the dwarves can walk (`Sim::reaches`), which the bridge redoes when the world
-/// changes; the hover check is `check_dig_with` given it, as the bridge asks it, on every block
+/// changes; the hover check is `check_order_with` given it, as the bridge asks it, on every block
 /// within 16 cells across and 3 levels of the first dwarf. The ticks (600 each): `orders` dig
 /// orders on the blocks nearest the first dwarf that the sim takes, as a player gives them,
 /// one at a time (`order_dig` with them is timed too); 50 dwarves on free time
@@ -559,7 +559,7 @@ fn world_size_timing() {
             .into_iter()
             .map(|p| {
                 let start = Instant::now();
-                std::hint::black_box(sim.check_dig_with(p, &reach)).ok();
+                std::hint::black_box(sim.check_order_with(p, OrderKind::Dig, &reach)).ok();
                 start.elapsed()
             })
             .collect();
@@ -631,7 +631,7 @@ fn order_nearest(sim: &mut Sim, orders: usize) -> (usize, Vec<Duration>) {
         if times.len() == orders {
             break;
         }
-        if sim.check_dig_with(p, &reaches).is_ok() {
+        if sim.check_order_with(p, OrderKind::Dig, &reaches).is_ok() {
             let start = Instant::now();
             let ok = sim.order_dig(p).is_ok();
             if ok {

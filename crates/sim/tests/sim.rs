@@ -490,7 +490,7 @@ fn invalid_dig_orders_fail_explicitly() {
 }
 
 #[test]
-fn check_dig_with_reach_gives_the_same_answers_as_check_dig() {
+fn check_order_with_reach_gives_the_same_answers_as_check_dig() {
     let mut sim = Sim::with_dwarves(42, START_DWARVES, true);
     let s = sim.world().size();
     // Every layer, every third column (a full scan is slow unoptimised), plus outside cells.
@@ -506,7 +506,11 @@ fn check_dig_with_reach_gives_the_same_answers_as_check_dig() {
         let mut kinds = Vec::new();
         for &p in all.iter().chain(extra) {
             let answer = sim.check_dig(p);
-            assert_eq!(sim.check_dig_with(p, &reach), answer, "{p:?} {when}");
+            assert_eq!(
+                sim.check_order_with(p, OrderKind::Dig, &reach),
+                answer,
+                "{p:?} {when}"
+            );
             if !kinds.contains(&answer) {
                 kinds.push(answer);
             }

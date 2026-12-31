@@ -674,11 +674,6 @@ impl Sim {
         self.check_order_with(target, kind, &self.reaches())
     }
 
-    /// Same answer as `check_dig`, given `self.reaches()` of this same state.
-    pub fn check_dig_with(&self, target: Pos, reaches: &[Reach]) -> Result<(), DigError> {
-        self.check_order_with(target, OrderKind::Dig, reaches)
-    }
-
     /// Same answer as `check_order`, given `self.reaches()` of this same state: many checks (hover
     /// feedback every frame) then cost no path search, and the trap rule's walks only for orders
     /// that pass every other rule.
