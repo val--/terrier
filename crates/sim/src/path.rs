@@ -342,13 +342,14 @@ fn standing_height(world: &World, cell: Pos) -> f32 {
     world.feet_height(cell, 0.5, 0.5)
 }
 
-/// Cheapest path (by `MoveKind::cost`) from `start` to any of `goals`, excluding `start`.
-/// `Some(vec![])` if already there.
+/// For the tests: the cheapest path by `MoveKind::cost` from `start` to any of `goals`, excluding
+/// `start`; `Some(vec![])` if already there. The game searches with `PathSearch::find_best`.
 pub fn find_path(world: &World, start: Pos, goals: &[Pos]) -> Option<Vec<Pos>> {
-    PathSearch::default().find(world, start, goals)
+    let goals: Vec<(Pos, u32)> = goals.iter().map(|&g| (g, 0)).collect();
+    PathSearch::default().find_best(world, start, &goals, MoveKind::cost, |_| 0)
 }
 
-/// `find_path`'s per-cell arrays, kept from one search to the next (an assignment pass plans many
+/// `find_best`'s per-cell arrays, kept from one search to the next (an assignment pass plans many
 /// paths): a search then pays for the cells it visits, not for the size of the world. A cell's
 /// entries hold for the search whose `round` it carries.
 #[derive(Clone, Debug, Default)]
@@ -360,27 +361,11 @@ pub struct PathSearch {
 }
 
 impl PathSearch {
-    /// `find_path`, on these arrays.
-    pub fn find(&mut self, world: &World, start: Pos, goals: &[Pos]) -> Option<Vec<Pos>> {
-        self.find_by(world, start, goals, MoveKind::cost)
-    }
-
-    /// `find`, with each move costing `cost` (`MoveKind::plain_ticks` gives the routes chosen
-    /// before `MoveKind::cost`; see `Sim::set_route_preference`).
-    pub fn find_by(
-        &mut self,
-        world: &World,
-        start: Pos,
-        goals: &[Pos],
-        cost: fn(MoveKind) -> u32,
-    ) -> Option<Vec<Pos>> {
-        let goals: Vec<(Pos, u32)> = goals.iter().map(|&g| (g, 0)).collect();
-        self.find_best(world, start, &goals, cost, |_| 0)
-    }
-
-    /// `find_by`, to the goal whose way costs the least with what ending there costs added (each
-    /// goal's own), and `through` a cell on the way what it adds to the move into it (not into a
-    /// goal: what ending there costs says it all).
+    /// The path from `start`, excluded, to the one of `goals` whose way costs the least, what
+    /// ending there costs added (each goal's own); `Some(vec![])` if already at one that costs
+    /// nothing. Each move costs `cost` (`MoveKind::plain_ticks` gives the routes chosen before
+    /// `MoveKind::cost`; see `Sim::set_route_preference`), and `through` a cell on the way what it
+    /// adds to the move into it (not into a goal: what ending there costs says it all).
     pub fn find_best(
         &mut self,
         world: &World,
