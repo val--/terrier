@@ -1312,8 +1312,10 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
   `Sim::check_dig` 0.31 ms on average (p99 0.43, max 1.26); `check_order_with`, given the flood
   fills of where the dwarves can walk (`Sim::reaches`) as the bridge keeps them (`dig_check.rs`),
   0.0049 ms (p99 0.017, max 0.37): nearly all of a check is those flood fills. The trap rule
-  walks from the cells around each changed block until they meet, and over the whole world only
-  when nothing near joins them (`stays_joined` in `crates/sim/src/sim/trap.rs`).
+  walks from the cells around each changed block until they meet, or one has nowhere left to go:
+  usually close by, the whole world at worst (`stays_joined` in `crates/sim/src/sim/trap.rs`).
+  Plans of rooms, spirals and fills are looked at near their blocks, then by a flood fill of the
+  world when that does not tell (`stays_joined_whole`).
 - Ticks, 600 per case:
   `tick_timing` (3 dwarves, 10 dig orders) 0.006 ms on average (max 0.56);
   `crowd_tick_timing_50_orders` (50 dwarves, 50 orders) 0.030 ms (p99 0.55, max 1.6);
@@ -1610,7 +1612,8 @@ hover check (given the bridge's kept walk regions, 0.002 ms on average at 48, 0.
 they look near the dwarves. Everything else that
 grows does so with the world's volume, from the flood fills of where the dwarves can walk
 (`Sim::reaches`, 2.0 ms at 128, 16 unoptimised), redone for each order: a dig order costs about one. A tick seldom needs
-one: the regions follow each block changed, and the trap rule looks round the change only. The map repaint (the whole level, on each block
+one: the regions follow each block changed, and the trap rule seldom goes far (how it tells, and which plans still flood the
+world: the hover check under the CPU timings above). The map repaint (the whole level, on each block
 change) and the 3D level cut's caps (the whole world) grow the same way. Rendering frames grow
 less (the view shows as many cells); xvfb is software rendering, so only those ratios mean
 anything.
