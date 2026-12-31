@@ -584,6 +584,10 @@ pub struct World {
     /// saved.
     #[serde(skip)]
     object_cells: Vec<u64>,
+    /// `surface_level` of each column, by z then x: free time asks it of hundreds of columns for one walk to a view. Derived
+    /// from `blocks` (`put`), not saved.
+    #[serde(skip)]
+    tops: Vec<i32>,
 }
 
 /// What a save holds of a `World`; loading derives the rest.
@@ -603,7 +607,15 @@ impl From<WorldData> for World {
             object_cells: vec![0; data.blocks.len().div_ceil(64)],
             blocks: data.blocks,
             objects: Vec::new(),
+            tops: Vec::new(),
         };
+        let s = data.size;
+        if s.x > 0 && s.y > 0 && s.z > 0 && world.blocks.len() == grid_volume(s) {
+            world.tops = (0..s.z)
+                .flat_map(|z| (0..s.x).map(move |x| Pos::new(x, s.y - 1, z)))
+                .map(|top| world.top_from(top))
+                .collect();
+        }
         for o in &data.objects {
             if world.in_bounds(o.pos) && world.index(o.pos) < world.blocks.len() {
                 world.mark_object(o.pos);
@@ -626,7 +638,32 @@ impl World {
             blocks: vec![Block::AIR; grid_volume(size)],
             objects: Vec::new(),
             object_cells: vec![0; grid_volume(size).div_ceil(64)],
+            tops: vec![0; (size.x * size.z) as usize],
         }
+    }
+
+    /// Puts `block` in `p`, inside the world: every change to `blocks` goes through here.
+    fn put(&mut self, p: Pos, block: Block) {
+        let i = self.index(p);
+        self.blocks[i] = block;
+        let column = self.column(p.x, p.z);
+        if block.kind() != BlockKind::Air {
+            self.tops[column] = self.tops[column].max(p.y + 1);
+        } else if self.tops[column] == p.y + 1 {
+            self.tops[column] = self.top_from(p);
+        }
+    }
+
+    fn column(&self, x: i32, z: i32) -> usize {
+        (z * self.size.x + x) as usize
+    }
+
+    /// The level just above the highest block from `p` down, 0 with none.
+    fn top_from(&self, p: Pos) -> i32 {
+        (0..=p.y)
+            .rev()
+            .find(|&y| !self.is_air(Pos::new(p.x, y, p.z)))
+            .map_or(0, |y| y + 1)
     }
 
     pub fn size(&self) -> Pos {
@@ -750,8 +787,7 @@ impl World {
             kind.is_solid() || !self.is_ladder(p.up()),
             "removing {p:?} would leave the ladder above it unsupported"
         );
-        let i = self.index(p);
-        self.blocks[i] = Block::cube(kind);
+        self.put(p, Block::cube(kind));
     }
 
     /// Sets `p` to `block`: a cube (smooth or not), air, a ramp, a flight of stairs, a spiral's
@@ -761,15 +797,13 @@ impl World {
             Shape::Ramp(d) => self.set_ramp(p, block.kind(), d),
             Shape::Step(d) => {
                 self.set_ramp(p, block.kind(), d);
-                let i = self.index(p);
-                self.blocks[i] = block;
+                self.put(p, block);
             }
             Shape::Ladder(wall) => self.set_ladder(p, block.kind(), wall),
             Shape::Cube => self.set(p, block.kind()),
             Shape::Smooth(_) | Shape::Wind(_) => {
                 self.set(p, block.kind());
-                let i = self.index(p);
-                self.blocks[i] = block;
+                self.put(p, block);
             }
         }
     }
@@ -786,8 +820,7 @@ impl World {
             self.ramp(p.up()).is_none(),
             "the ramp above {p:?} would rest on a ladder"
         );
-        let i = self.index(p);
-        self.blocks[i] = Block::ladder(kind, wall);
+        self.put(p, Block::ladder(kind, wall));
     }
 
     /// Puts a ramp of `kind` rising towards `dir` at `p`. Panics outside the world, for air,
@@ -802,8 +835,7 @@ impl World {
             self.ramp(p.up()).is_none(),
             "the ramp above {p:?} would rest on a ramp"
         );
-        let i = self.index(p);
-        self.blocks[i] = Block::ramp(kind, dir);
+        self.put(p, Block::ramp(kind, dir));
     }
 
     /// A cube whose sides a dwarf worked smooth (`Shape::Smooth`).
@@ -959,12 +991,7 @@ impl World {
         if !self.in_bounds(Pos::new(x, 0, z)) {
             return None;
         }
-        Some(
-            (0..self.size.y)
-                .rev()
-                .find(|&y| !self.is_air(Pos::new(x, y, z)))
-                .map_or(0, |y| y + 1),
-        )
+        Some(self.tops[self.column(x, z)])
     }
 
     /// Flat ground: inside, air, on a cube.
@@ -1199,4 +1226,45 @@ pub fn bank_height(corners: [bool; 4], fx: f32, fz: f32) -> f32 {
     let [a, b, c, d] = corners.map(|up| up as u8 as f32);
     let round = (a * (1.0 - u) + b * u) * (1.0 - v) + (d * (1.0 - u) + c * u) * v;
     ease(t) + (round - ease(t)) * BANK_ROUND
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worldgen::Rng;
+
+    /// The surface kept for each column is the one its blocks give, through digging, laying and carving at random, and as
+    /// a save is read.
+    #[test]
+    fn the_kept_surface_is_the_one_of_the_blocks() {
+        let size = Pos::new(4, 9, 3);
+        let mut world = World::new(size);
+        let mut rng = Rng::new(3);
+        let mut draw = |n: i32| (rng.next_u64() % n as u64) as i32;
+        let agrees = |w: &World| {
+            (0..size.z).all(|z| {
+                (0..size.x).all(|x| {
+                    let top = w.top_from(Pos::new(x, size.y - 1, z));
+                    w.surface_level(x, z) == Some(top)
+                })
+            })
+        };
+        for step in 0..5000 {
+            let p = Pos::new(draw(size.x), draw(size.y), draw(size.z));
+            if world.ramp(p.up()).is_some() || world.is_ladder(p.up()) {
+                world.set_block(p.up(), Block::AIR);
+            }
+            let block = match draw(6) {
+                0 if world.is_full(p.down()) => Block::ramp(BlockKind::Rock, Dir::PlusX),
+                1 if world.is_full(p.down()) => Block::ladder(BlockKind::Rock, Dir::PlusZ),
+                0..=3 => Block::cube(BlockKind::Dirt),
+                _ => Block::AIR,
+            };
+            world.set_block(p, block);
+            assert!(agrees(&world), "step {step}, {p:?}");
+        }
+        let saved = serde_json::to_string(&world).unwrap();
+        let loaded: World = serde_json::from_str(&saved).unwrap();
+        assert!(loaded == world && agrees(&loaded));
+    }
 }
