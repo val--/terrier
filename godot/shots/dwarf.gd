@@ -116,9 +116,13 @@ func _dig_shots(block: Vector3i, rock: bool) -> bool:
 	main.dwarf.impact.connect(func(e): hits.append([e.target, e.hit]))
 	await main.dwarf.impact
 	await kit.node.get_tree().process_frame  # the dwarf view places its clip after main reads events
-	var late := fposmod(player.current_animation_position - impact + length / 2.0, length) - length / 2.0
-	print("shots: hit %d on %s; dig clip %.0f ms past its impact frame (one tick is 100 ms)" % [
-		hits[-1][1], hits[-1][0], late * 1000.0])
+	# A frame shows the hit up to its own length after it: where the clip is goes by the game time since the hit.
+	var interval := TerrierSim.dig_hit_interval()
+	var since: float = interval - main.sim.dwarf_next_hit_in(0)
+	var late := fposmod(player.current_animation_position - impact + length / 2.0, length) - length / 2.0 \
+		- since * length / interval
+	print("shots: hit %d on %s, %.0f ms ago; dig clip %.0f ms late on it (one tick is 100 ms)" % [
+		hits[-1][1], hits[-1][0], since * 1000.0, late * 1000.0])
 	if hits[-1][0] != block or late < -0.02 or late > 0.12:
 		kit.fail("dwarf shots: the dig clip is not on its impact frame at the hit")
 		return false
