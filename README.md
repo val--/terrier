@@ -1664,7 +1664,10 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   instep and up the shaft, so that rings lie across where the foot bends; a toe cap, creases behind it, a welt, a heel, and laces (work boots), a
   strap (shoes) or a strap and a fur top (the coat's high ones). Trousers fall straight from the seat (`hang`) onto the boot, a little wider
   than it, with folds above the hem (`leg`), or go into the high ones (`tuck`). Boots and what covers them take their
-  weights from one function of place (`shares`: shin, foot, toes), so that neither comes through the other; before, the hem goes with the instep. The coat's skirt takes half a leg's swing (`SKIRT_PULL`).
+  weights from one function of place (`shares`: shin, foot, toes), so that neither comes through the other; before, the hem goes with the instep. The
+  miner's are his own (`STOUT`): short, round at the toes, on a thick sole, laced to the calf with the edge turned down, and stiff (`STOUT_LEAN`), so
+  that the ankle bends without a crease; his trousers go into them, less full than the others' and flat under the belly (`flatten_front`). `make_clothes.py
+  -- --finish --only miner` builds that outfit alone. The coat's skirt takes half a leg's swing (`SKIRT_PULL`).
   In the armpits the cloth is drawn smooth (`relax`), or a raised arm would unfold it into teeth.
   The arm's skin under the shortest sleeve is the torso's (`base_masks.py` `SHORT_SLEEVE`), hidden with it.
   Collars and the skin over them end along one line round the neck (`base_masks.py` `neck_line`).

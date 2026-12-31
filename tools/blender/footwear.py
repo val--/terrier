@@ -41,6 +41,15 @@ LACES = (5.85, 6.75, 7.9, 9.3)
 PLAN = [(-0.071, 0.0), (-0.069, 0.017), (-0.063, 0.031), (-0.050, 0.043), (-0.030, 0.049), (-0.0025, 0.050), (-0.002, 0.050), (0.020, 0.050),
         (0.046, 0.054), (0.070, 0.061), (0.090, 0.066), (0.105, 0.068), (0.120, 0.068), (0.138, 0.065), (0.155, 0.058),
         (0.170, 0.046), (0.181, 0.032), (0.188, 0.016), (0.190, 0.0)]
+# The miner's boots: shorter before the ankle, fuller at the toes, on a thicker sole, laced to the calf; the last rings lie
+# nearly level, or the front of the turned edge stuck out as a beak each time the ankle bent.
+STOUT = {"short": 0.82, "tall": 0.22, "broad": 0.06, "lift": 0.006, "round": 0.002}
+STOUT_TIP = [(0.024, 0.004), (0.044, 0.010), (0.058, 0.008), (0.064, 0.004)]  # the first rings' half widths, and how much higher
+STOUT_SHAFT = [((-0.062, 0.070), (0.050, 0.128)), ((-0.061, 0.104), (0.049, 0.131)), ((-0.061, 0.139), (0.050, 0.139))]
+STOUT_LEAN = 0.68  # stiff: its top leans so much of what the shin does, before less than behind
+STOUT_TOP, STOUT_WIDE = 13.8, 0.010
+STOUT_LACES = (5.85, 6.75, 7.9, 9.3, 10.6, 11.8)
+STOUT_OPENING = (5.55, 24.0, 0.0012)  # shallow: the trousers in the boot showed between the laces
 HEEL, WAIST = 0.0, 0.010  # the heel's underside, and the sole's between it and the ball of the foot
 SHAFT = 0.007  # how much wider a high boot is
 TOE_BENDS = 0.102  # the toe joint, along the foot
@@ -50,6 +59,26 @@ HEM = (0.078, 0.31)  # the trousers' hem: its height at the ankle, and how it ri
 def smoothstep(a, b, x):
     t = min(max((x - a) / (b - a), 0.0), 1.0)
     return t * t * (3 - 2 * t)
+
+
+def stout_last():
+    """SIDE and PLAN of the miner's boots, from the others'."""
+    def along(u):
+        return 0.03 + (u - 0.03) * STOUT["short"] if u > 0.03 else u
+
+    def grown(u):
+        return 1.0 + STOUT["broad"] * smoothstep(0.0, 0.08, u)
+    side = []
+    for (bu, bz), (tu, tz), half, square in SIDE:
+        top = STOUT["lift"] + tz * (1.0 + STOUT["tall"] * smoothstep(0.05, 0.13, tu))
+        side.append(((along(bu), bz + STOUT["lift"]), (along(tu), top), half * grown(bu), square))
+    for i, (half, up) in enumerate(STOUT_TIP):
+        low, (tu, tz), _, square = side[i]
+        side[i] = (low, (tu + 0.006, tz + up), half, square)
+    for i, (low, top) in enumerate(STOUT_SHAFT, len(side) - len(STOUT_SHAFT)):
+        side[i] = (low, top, *side[i][2:])
+    plan = [(along(u) + STOUT["round"] * (u > 0.1), w * grown(u) + 0.002 + (0.007 if 0.15 < u < 0.189 else 0.0)) for u, w in PLAN]
+    return side, plan
 
 
 def place(u, v, z, side):
@@ -79,9 +108,10 @@ def inwards(u):
     return 0.002 - 0.007 * smoothstep(0.12, 0.19, u)
 
 
-def on_boot(t, deg, out=0.0, wide=0.0):
-    """The point of the boot at ring `t`, `deg` degrees round it (0: outer side, 90: on top), `out` off it."""
-    bu, bz, tu, tz, w, square = bend([(*b, *top, half, n) for b, top, half, n in SIDE], t)
+def on_boot(t, deg, out=0.0, wide=0.0, last=None):
+    """The point of the boot at ring `t`, `deg` degrees round it (0: outer side, 90: on top), `out` off it; `last`: SIDE, or
+    another."""
+    bu, bz, tu, tz, w, square = bend([(*b, *top, half, n) for b, top, half, n in last or SIDE], t)
     a = math.radians(deg)
     c, s = math.cos(a), math.sin(a)
     n = square if s < 0 else 2.0
@@ -97,14 +127,14 @@ def on_boot(t, deg, out=0.0, wide=0.0):
     return u, v + inwards(u), z
 
 
-def relief(t, deg, laced):
+def relief(t, deg, laced, opening=OPENING):
     """How far the leather stands out there: the toe cap, the creases behind it, the opening under the laces."""
     top = max(math.sin(math.radians(deg)), 0.0)
     out = CAP_OUT if t < CAP else 0.0
     for at in CREASES:
         out -= CREASE * math.exp(-((t - at) / 0.17) ** 2) * top
     if laced:
-        first, wide, deep = OPENING
+        first, wide, deep = opening
         off = abs(deg - 90)
         out -= deep * (1.0 - smoothstep(wide - 6, wide + 4, off)) * smoothstep(first - 0.25, first + 0.1, t)
     return out
@@ -118,16 +148,16 @@ def rings_to_faces(bm, rings, closed=True):
             bm.faces.new((a[i], a[j], b[j], b[i]))
 
 
-def upper(bm, side, top, laced, wide):
+def upper(bm, side, top, laced, wide, last=None, opening=OPENING):
     """The leather, up to ring `top`, its edge turned in; its shaft so much wider."""
     ts = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, CAP - 0.04, CAP + 0.04, 3.95, 4.15, 4.35, 4.55, 4.75, 4.95, 5.2, 5.4, 5.65, 5.9, 6.25, 6.6]
     ts += [6.6 + 0.55 * k for k in range(1, 20) if 6.6 + 0.55 * k < top - 0.35] + [top]
     degrees = [360 * k / AROUND for k in range(AROUND)]
     rings = []
     for t in ts:
-        rings.append([bm.verts.new(place(*on_boot(t, d, relief(t, d, laced), wide), side)) for d in degrees])
+        rings.append([bm.verts.new(place(*on_boot(t, d, relief(t, d, laced, opening), wide, last), side)) for d in degrees])
     for out, down in ((-0.006, 0.0), (-0.008, 0.016)):
-        rings.append([bm.verts.new(place(*on_boot(top, d, out, wide), side) - Vector((0, 0, down))) for d in degrees])
+        rings.append([bm.verts.new(place(*on_boot(top, d, out, wide, last), side) - Vector((0, 0, down))) for d in degrees])
     rings_to_faces(bm, rings)
     bm.faces.new(rings[0][::-1])
 
@@ -138,17 +168,33 @@ def sole_under(u):
     return WAIST * (1.0 - smoothstep(0.030, 0.066, u)) + 0.008 * smoothstep(0.135, 0.190, u)
 
 
+def stout_sole(bm, side, plan):
+    """The miner's: as `sole`, thicker, with a low heel."""
+    rings = []
+    for u, w in plan:
+        low = HEEL if u < -0.002 else 0.008 * (1.0 - smoothstep(0.022, 0.050, u)) + 0.006 * smoothstep(0.115, 0.155, u)
+        high = 0.0205 + STOUT["lift"] + 0.003 * smoothstep(0.115, 0.155, u) + 0.002 * (1.0 - smoothstep(-0.01, 0.04, u))
+        rings.append(sole_ring(bm, side, u, max(w, 0.006), low, high))
+    rings_to_faces(bm, rings)
+    bm.faces.new(rings[0])
+    bm.faces.new(rings[-1][::-1])
+
+
+def sole_ring(bm, side, u, w, low, high):
+    """The sole cut across at `u`: its edge, its welt."""
+    c = inwards(u)
+    edge = [(w - 0.004, low), (w - 0.001, low + 0.0025), (w - 0.001, high - 0.0065), (w + 0.0015, high - 0.005),
+            (w + 0.0015, high - 0.001), (w - 0.001, high)]
+    row = [(c + v, z) for v, z in edge] + [(c - v, z) for v, z in reversed(edge)]
+    return [bm.verts.new(place(u, v, z, side)) for v, z in row]
+
+
 def sole(bm, side):
     """Its welt under the leather, its edge, its heel; cut across, so it bends with the toes."""
     rings = []
     for u, w in PLAN:
-        low, c = sole_under(u), inwards(u)
         high = 0.0205 + 0.006 * smoothstep(0.140, 0.190, u) + 0.002 * (1.0 - smoothstep(-0.01, 0.04, u))
-        w = max(w, 0.004)
-        edge = [(w - 0.004, low), (w - 0.001, low + 0.0025), (w - 0.001, high - 0.0065), (w + 0.0015, high - 0.005),
-                (w + 0.0015, high - 0.001), (w - 0.001, high)]
-        row = [(c + v, z) for v, z in edge] + [(c - v, z) for v, z in reversed(edge)]
-        rings.append([bm.verts.new(place(u, v, z, side)) for v, z in row])
+        rings.append(sole_ring(bm, side, u, max(w, 0.004), sole_under(u), high))
     rings_to_faces(bm, rings)
     bm.faces.new(rings[0])
     bm.faces.new(rings[-1][::-1])
@@ -167,14 +213,14 @@ def tube(bm, points, thick, sides=6):
     bm.faces.new(rings[-1])
 
 
-def laces(bm, side, top):
+def laces(bm, side, top, rows=LACES, wide=0.0, last=None):
     """Across the opening, one over the other, and a bow's knot at the last."""
     reach = OPENING[1] + 8
-    rows = [t for t in LACES if t < top - 0.2]
+    rows = [t for t in rows if t < top - 0.2]
     for t in rows:
         for way in (1, -1):
             to = t + 0.62
-            tube(bm, [place(*on_boot(t + (to - t) * k / 6, 90 + way * reach * (2 * k / 6 - 1), 0.0022 + 0.0016 * (way > 0)), side)
+            tube(bm, [place(*on_boot(t + (to - t) * k / 6, 90 + way * reach * (2 * k / 6 - 1), 0.0022 + 0.0016 * (way > 0), wide, last), side)
                       for k in range(7)], 0.0031)
 
 
@@ -218,16 +264,38 @@ def fur_top(bm, side, top, wide):
     rings_to_faces(bm, rings)
 
 
+def turned_edge(bm, side, top, wide, last):
+    """The miner's boot's edge, turned down: a roll of the soles' leather."""
+    rings = []
+    for k in range(9):
+        a = math.pi * k / 8
+        rings.append([bm.verts.new(place(*on_boot(top - 0.30 - 0.52 * math.cos(a), 360 * i / AROUND, -0.004 + 0.0115 * math.sin(a), wide, last), side))
+                      for i in range(AROUND)])
+    rings_to_faces(bm, rings)
+
+
+def stout_boot(part):
+    """The miner's pair, part by part."""
+    last, plan = stout_last()
+    for side in (1, -1):
+        upper(part("upper", "leather"), side, STOUT_TOP, True, STOUT_WIDE, last, STOUT_OPENING)
+        stout_sole(part("sole", "sole"), side, plan)
+        laces(part("laces", "laces"), side, STOUT_TOP, STOUT_LACES, STOUT_WIDE, last)
+        turned_edge(part("edge", "sole"), side, STOUT_TOP, STOUT_WIDE, last)
+
+
 def boot(kind):
     """(name, material, bmesh) of each part of the pair: "work" laced, low, under trousers; "shoe" with a strap; "high" to the
-    calf, fur-lined, the trousers in it."""
+    calf, fur-lined, the trousers in it; "stout" the miner's, laced to the calf, the trousers in them."""
     parts = {}
 
     def part(name, mat):
         return parts.setdefault(name, (name, mat, bmesh.new()))[2]
     top = 13.6 if kind == "high" else 11.4
     wide = SHAFT if kind == "high" else 0.0
-    for side in (1, -1):
+    if kind == "stout":
+        stout_boot(part)
+    for side in (1, -1) if kind != "stout" else ():
         upper(part("upper", "leather"), side, top, kind == "work", wide)
         sole(part("sole", "sole"), side)
         if kind == "work":
@@ -243,11 +311,14 @@ def boot(kind):
     return list(parts.values())
 
 
-def shares(co):
+def shares(co, stout=False):
     """What the shin, the foot and the toes each hold of a boot, or of the trousers over it, at `co`: by place alone, so that
-    both go together."""
+    both go together. `stout`: the miner's, which bends over more of its shaft, or it broke in one crease at the ankle."""
     u, _, z = back(co)
-    shin = smoothstep(0.050, 0.118, z - 0.38 * max(u, 0.0))  # before, the hem lies on the instep and goes with it
+    if stout:
+        shin = STOUT_LEAN * smoothstep(0.034, 0.138, z - 0.75 * max(u, 0.0))
+    else:
+        shin = smoothstep(0.050, 0.118, z - 0.38 * max(u, 0.0))  # before, the hem lies on the instep and goes with it
     toe = (1.0 - shin) * smoothstep(TOE_BENDS - 0.030, TOE_BENDS + 0.022, u)
     return shin, 1.0 - shin - toe, toe
 
@@ -263,6 +334,7 @@ ROWS = 9
 
 # The cloth falls straight from this height to the hem, behind and outside, where the skin goes in under the seat.
 SEAT = 0.232
+STOUT_TUCK = (0.158, 0.196)
 TUCK = (0.146, 0.190)  # tucked in, the legs are drawn in to the boot below the one, and as they were from the other up
 
 
@@ -295,10 +367,10 @@ def hang(bm):
         v.co = co
 
 
-def tuck(bm):
+def tuck(bm, heights=TUCK):
     """Draws the trousers' legs in to go into the boots."""
     for v in bm.verts:
-        ease = 1.0 - smoothstep(*TUCK, v.co.z)
+        ease = 1.0 - smoothstep(*heights, v.co.z)
         if ease > 0:
             side = 1 if v.co.y > 0 else -1
             u, w, z = back(v.co)
@@ -306,10 +378,13 @@ def tuck(bm):
             v.co = place(u + (0.052 * math.cos(a) - u) * ease, w + (0.050 * math.sin(a) - w) * ease, z, side)
 
 
-def leg(bm, tucked):
+def leg(bm, tucked, stout=False):
     """The trousers' legs, cut straight at CUT, on down: over the boot, a little wider, breaking on the instep; or `tucked`
-    into it."""
-    tuck(bm) if tucked else hang(bm)
+    into it, the miner's when `stout`."""
+    if tucked:
+        tuck(bm, STOUT_TUCK if stout else TUCK)
+    else:
+        hang(bm)
     rims = {1: [], -1: []}
     for v in bm.verts:
         if v.is_boundary and v.co.z < CUT + 0.002:
@@ -323,7 +398,9 @@ def leg(bm, tucked):
             fresh = {v: first[min(first, key=lambda o: (o.co - v.co).length_squared)]
                      for v in new if isinstance(v, bmesh.types.BMVert)}
             for v, f in fresh.items():
-                v.co = place(*leg_at(f, math.atan2(f[1] / 0.056, f[0] / 0.064), k / ROWS, tucked), side)
+                u, w, z = leg_at(f, math.atan2(f[1] / 0.056, f[0] / 0.064), k / ROWS, tucked)
+                snug = 1.0 - 0.24 * smoothstep(0.0, 0.3, k / ROWS) if stout else 1.0  # clear of the laces
+                v.co = place(u * snug, w * snug, z, side)
             first = fresh
     bm.normal_update()
 

@@ -3,6 +3,7 @@ the neck to the feet, each one piece (OUTFITS), and two hats. Headless:
 
     blender -b --factory-startup -P tools/blender/make_clothes.py                 # build, render
     blender -b --factory-startup -P tools/blender/make_clothes.py -- --finish     # also godot/models/parts/
+    blender -b --factory-startup -P tools/blender/make_clothes.py -- --finish --only miner   # that outfit alone, no hats
     godot --headless --path godot --import
 
 A garment is the skin under it, cut straight at its hems, pushed out along its normals, smoothed
@@ -301,21 +302,41 @@ GROIN, GROIN_RISE, GROIN_FOLD = 0.209, 0.62, 0.045  # the crease between trunk a
 SEAT_FOLD = 0.055  # behind, it goes so much lower: the seat hung in a point under a leg going forward
 
 
-def full_trousers(body):
-    """Work trousers, full at the thighs, falling on his boots."""
+FLAT_FRONT = (0.066, 0.20, 0.325, 0.8)  # see flatten_front: how far before the leg's middle, from and up to where, how much
+
+
+def flatten_front(bm):
+    """No bag under his belly: before the legs the cloth goes straight from the belt to the thigh."""
+    ahead, low, high, much = FLAT_FRONT
+    most = max(v.co.x for v in bm.verts if v.co.z > 0.31)
+    for v in bm.verts:
+        line = LEG.x + ahead + (most - LEG.x - ahead) * smoothstep(low, high, v.co.z) ** 1.3
+        if v.co.x > line and v.co.z > 0.17:
+            v.co.x += (line - v.co.x) * much
+
+
+def full_trousers(body, full=FULL, stout=False):
+    """Work trousers, full at the thighs, falling on his boots; or into the miner's (`stout`)."""
     bm = body.skin(("hips", "thighs", "shins", "torso"), [((0, 0, 0.328), (0, 0, 1)), ((0, 0, B.CUT), (0, 0, -1))])
     largest(bm)
     garment(body, bm, 0.006, passes=14)
+    if stout:
+        flatten_front(bm)
     for v in bm.verts:
         x, y, z = v.co
         side = 1 if y > 0 else -1
-        much = FULL * min(max((0.335 - z) / 0.08, 0.0), 1.0)
+        much = full * min(max((0.335 - z) / 0.08, 0.0), 1.0)
         # Not before the shin: his knee bent, that hung over his boot like a beak.
         much *= 1.0 - smoothstep(LEG.x, LEG.x + 0.04, x) * (1.0 - smoothstep(0.155, 0.215, z))
         v.co.x = LEG.x + (x - LEG.x) * (1.0 + much)
         v.co.y = LEG.y * side + (y - LEG.y * side) * (1.0 + much * min(abs(y) / 0.05, 1.0))
-    B.leg(bm, False)
-    return finish_mesh("trousers", bm, lambda c: "cloth", 0.006)
+    B.leg(bm, stout, stout)
+    return finish_mesh("trousers", bm, lambda c: "cloth", 0.005 if stout else 0.006)
+
+
+def miner_trousers(body):
+    """Less full than the others', in his high boots: his knees and his boots show in all he does."""
+    return full_trousers(body, 0.13, True)
 
 
 def leg_weights(obj):
@@ -340,14 +361,14 @@ def leg_weights(obj):
         put(side + "Calf", v.index, thigh * shin)
 
 
-def boot_weights(obj, below=None):
+def boot_weights(obj, below=None, stout=False):
     """Gives boots, or the trousers `below` that height, to the shin, the foot and the toes by place (footwear.py `shares`)."""
     for v in obj.data.vertices:
         ease = 1.0 if below is None else 1.0 - smoothstep(below - 0.03, below, v.co.z)
         if ease <= 0.0:
             continue
         old = {e.group: e.weight * (1.0 - ease) for e in v.groups}
-        for name, w in zip(("Calf", "Foot", "ToeBase"), B.shares(v.co)):
+        for name, w in zip(("Calf", "Foot", "ToeBase"), B.shares(v.co, stout)):
             g = "L_" + name if v.co.y > 0 else "R_" + name
             i = (obj.vertex_groups.get(g) or obj.vertex_groups.new(name=g)).index
             old[i] = old.get(i, 0.0) + w * ease
@@ -372,6 +393,10 @@ def pair(kind):
 
 def work_boots(body):
     return pair("work")
+
+
+def miner_boots(body):
+    return pair("stout")
 
 
 def belt(body):
@@ -916,7 +941,7 @@ def box(name, mat, at, size, bevel):
 
 # An outfit is one piece from the neck to the feet: id -> (name, its parts, the skin under it).
 OUTFITS = {
-    "miner": ("Miner's outfit", (full_trousers, work_boots, vest_shirt, shirt_cuffs, vest, belt),
+    "miner": ("Miner's outfit", (miner_trousers, miner_boots, vest_shirt, shirt_cuffs, vest, belt),
               ["torso", "upper_arms", "hips", "thighs", "shins", "feet"]),
     "craftsman": ("Craftsman's outfit", (full_trousers, work_boots, tshirt, braces, tool_belt),
                   ["torso", "hips", "thighs", "shins", "feet"]),
@@ -960,11 +985,15 @@ def outfit(body, obj, arm, parts):
         o = make(body)
         F.skin_to(o, obj, arm, smooth_below=0.40 if make in SWAY else None)
         steady(o, make is vest, SKIRT_PULL if make is coat else 1.0, 0.030 if make is tucked_trousers else 0.0)
-        if make is full_trousers:
+        if make in (full_trousers, miner_trousers):
             leg_weights(o)
             even_out(o, lambda p: 0.18 < p.z and abs(p.y) > 0.10, passes=14, stepless=True)  # a raised thigh's cloth folded into itself
         if make in (full_trousers, trousers, tucked_trousers):
             boot_weights(o, below=0.148)
+        if make is miner_trousers:
+            boot_weights(o, below=0.166, stout=True)
+        if make is miner_boots:
+            boot_weights(o, stout=True)
         if make in (work_boots, boots, shoes):
             boot_weights(o)
         if make is vest:
@@ -1003,7 +1032,7 @@ def outfit(body, obj, arm, parts):
         made.append(o)
     for make in (belt, tool_belt):
         # Not the full ones: a raised thigh comes before the belt, round, and this laid it flat.
-        if make in parts and coat not in parts and full_trousers not in parts:
+        if make in parts and coat not in parts and full_trousers not in parts and miner_trousers not in parts:
             keep_under(made[0], made[parts.index(make)], arm)
     if vest in parts:
         move_with(made[parts.index(vest_shirt)], made[parts.index(vest)])
@@ -1585,7 +1614,10 @@ def main():
     body = Body(obj, region)
     scale = json.load(open(F.CLIPS_JSON))["height_m"] / F.model_height(obj)
     made = {}
+    only = args[args.index("--only") + 1] if "--only" in args else ""
     for id_, (name, parts, covers) in OUTFITS.items():
+        if only not in ("", id_):
+            continue
         o = made[id_] = outfit(body, obj, arm, parts)
         o.name = o.data.name = id_
         if vest in parts:
@@ -1594,7 +1626,7 @@ def main():
         if "--finish" in args:
             F.export_glb([arm, o], os.path.join(F.PARTS, "outfit", id_ + ".glb"), skins=True)
         sidecar(o, "outfit", id_, name, fields, args)
-    for id_, (name, make) in HATS.items():
+    for id_, (name, make) in HATS.items() if not only else ():
         o = made[id_] = make(body)
         o.name = o.data.name = id_
         if "--finish" in args:
@@ -1607,7 +1639,8 @@ def main():
             bpy.data.objects.remove(c)
         sidecar(o, "headwear", id_, name, {"mode": "rigid", "bone": "Head", "bases": ["male_v3"],
                                            "covers": ["hair_top", "hair_sides"]}, args)
-    render(made, obj, RENDER)
+    if not only:
+        render(made, obj, RENDER)
 
 
 if __name__ == "__main__":
