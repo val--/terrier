@@ -1062,8 +1062,8 @@ the player orders its entrance, or anything else opens a way to it (a ramp, a la
 by the usual rules (`crates/sim/tests/waiting.rs`). The sim takes them in waves: first what a click takes now, then, on the world
 as the colony knows it with every queued order done, each block left out whose cells around it a
 dwarf's region reaches there and that passes the trap rule there, again with those done, until a
-wave takes none, then last the blocks still out of reach (about 3 ms for a 20 by 20 room into a
-face, 1 ms for one with no way in, release build). The trap rule holds for an order out of
+wave takes none, then last the blocks still out of reach (about 2.5 ms for a 20 by 20 room into a
+face, 0.8 ms for one with no way in: the two `_area_tick_timing_50_dwarves` of "Performance", release build, 31 Dec 2026). The trap rule holds for an order out of
 reach as for any (checked when given, when taken and at its last hit); a click on a block out of
 reach is refused at once, as the drag leaves it out, when it would trap a dwarf once a dwarf can
 reach it, with every queued order done (`Sim::check_order`: "a dwarf would be cut off from
@@ -1323,11 +1323,11 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
   max 0.6 to 0.8 on the first tick, where all 50 choose at once);
   `waiting_area_tick_timing_50_dwarves` (50 dwarves at the foot of a cliff, a 20 by 20 room
   dragged into it: 20 blocks in reach, 380 waiting) 0.25 ms (p99 0.54, max 1.2; 15 Dec 2026,
-  load average 0.3), and the drag itself 4.5 to 7 ms. Without skipping the tasks out of every
+  load average 0.3); what the drag itself costs is under "Levels and the order tools". Without skipping the tasks out of every
   dwarf's reach when pairing them with idle dwarves, the same case took 0.99 ms a tick.
   `sealed_area_tick_timing_50_dwarves` (the same room drawn two blocks behind the face, no way in:
   400 waiting, nobody digs) 0.16 ms (p99 0.49; 22 Dec 2026, load average 7, against 0.02 ms with
-  no order on the same machine then), the drag 1.5 ms. Before an idle dwarf's check for a block
+  no order on the same machine then). Before an idle dwarf's check for a block
   to step off (`step_aside`) began skipping tasks more than two blocks from him, it gathered every
   task's blocks each tick: 2.2 ms a tick here.
   `sealed_area_tick_timing_25_asleep` (the same, 25 of the 50 asleep through the 600 ticks)
