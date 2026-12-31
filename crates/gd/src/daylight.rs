@@ -349,72 +349,110 @@ mod tests {
         }
     }
 
-    /// Digs, fills and roofs all over a world of hills, some of them many at once: the light brought up to date each time is, cell for cell,
-    /// the one worked out anew, darker where an opening closed too.
+    /// A block laid outside a tunnel's mouth takes a little of the sky from it: seen `REACH` columns away, the farthest there is.
+    #[test]
+    fn a_change_is_seen_as_far_as_it_reaches() {
+        let cliff = |x: i32, _: i32| if x < 10 { 10 } else { 16 };
+        let mut kept = Kept::new(Pos::new(40, 24, 17), cliff);
+        kept.set((4, 9, 4), (9, 9, 12), BlockKind::Air);
+        kept.set((10, 9, 8), (36, 9, 8), BlockKind::Air);
+        kept.check("the tunnel");
+        let far = Pos::new(8 + REACH, 9, 8);
+        let before = kept.day.at(far);
+        kept.set((8, 9, 8), (8, 9, 8), BlockKind::Rock);
+        kept.check("a block laid outside");
+        let after = kept.day.at(far);
+        assert!(LEAST < after && after < before, "{after} after {before}");
+    }
+
+    /// Long tunnels, a shaft and a hall, their openings closed one by one, then all of them dug again and closed in one go.
+    #[test]
+    fn where_the_sky_is_closed_the_light_goes() {
+        let mut kept = Kept::new(Pos::new(64, 30, 40), |x, _| if x < 12 { 12 } else { 20 });
+        kept.set((12, 12, 8), (50, 13, 8), BlockKind::Air); // from the cliff's foot, two high
+        kept.set((40, 12, 8), (40, 12, 36), BlockKind::Air); // off it, to the hall
+        kept.set((34, 10, 26), (46, 12, 36), BlockKind::Air);
+        kept.set((30, 12, 8), (30, 19, 8), BlockKind::Air); // the shaft over the tunnel
+        kept.set((44, 10, 30), (44, 19, 30), BlockKind::Air); // the hall's
+        kept.check("dug");
+        let openings = [
+            ((12, 12, 8), (12, 13, 8)),
+            ((30, 19, 8), (30, 19, 8)),
+            ((44, 19, 30), (44, 19, 30)),
+        ];
+        let inside = [(13, 12, 8), (30, 12, 8), (44, 10, 30)].map(|(x, y, z)| Pos::new(x, y, z));
+        for ((low, high), p) in openings.into_iter().zip(inside) {
+            assert!(kept.day.at(p) > 0.1, "{p:?}");
+            kept.set(low, high, BlockKind::Rock);
+            kept.check("one closed");
+        }
+        assert!(
+            kept.day.of[..64 * 40 * 12]
+                .iter()
+                .all(|&light| light == 0.0)
+        );
+        for kind in [BlockKind::Air, BlockKind::Rock] {
+            for (low, high) in openings {
+                kept.set(low, high, kind);
+            }
+            kept.check("all at once");
+            assert_eq!(kept.day.at(inside[0]) > 0.1, kind == BlockKind::Air);
+        }
+    }
+
+    /// Digs, fills and roofs all over worlds of hills, up to three at once, half of them by the edge: shafts, long tunnels, halls, pits down to
+    /// the bottom, one of the worlds as high as the game's. The light brought up to date each time is the one worked out anew.
     #[test]
     fn brought_up_to_date_it_is_the_light_worked_out_anew() {
-        let size = Pos::new(70, 24, 60);
-        let mut world = World::new(size);
-        let ground = |x: i32, z: i32| 9 + (x / 11 + z / 13) % 4 + i32::from(x > 50) * 3;
-        for (x, z) in Area::whole(size).columns() {
-            for y in 0..ground(x, z) {
-                world.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-        let grounds: Vec<i32> = (Area::whole(size).columns())
-            .map(|(x, z)| ground(x, z))
-            .collect();
-        let mut stamps = TileStamps::new(size, 1);
-        let mut day = Daylight::default();
-        assert!(day.sync(&world, &grounds, &stamps));
-        assert!(!day.sync(&world, &grounds, &stamps), "nothing changed");
-        let mut seed = 7u64;
-        let mut any = |n: i32| {
-            seed = seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            ((seed >> 33) % n as u64) as i32
-        };
-        let mut lit_underground = 0;
-        for round in 0..160u64 {
-            // A shaft, a tunnel, a hall, or one of them given its rock back; now and then two at once, or the highest ground off.
-            for _ in 0..1 + any(2) {
-                let (x, y, z) = (any(size.x), 1 + any(10), any(size.z));
-                let (wide, high, deep) = match any(5) {
-                    0 => (1, 14, 1),
-                    1 => (2 + any(14), 1 + any(2), 1),
-                    2 => (1, 1 + any(2), 2 + any(14)),
-                    3 => (2 + any(5), 2, 2 + any(5)),
-                    _ => (3, 14, 3),
-                };
-                let kind = if any(3) == 0 {
-                    BlockKind::Rock
-                } else {
-                    BlockKind::Air
-                };
-                let mut columns = Vec::new();
-                for (dx, dz) in (0..wide).flat_map(|dx| (0..deep).map(move |dz| (dx, dz))) {
-                    for p in (0..high).map(|dy| Pos::new(x + dx, y + dy, z + dz)) {
-                        if world.in_bounds(p) && p.y < 18 {
-                            world.set(p, kind);
-                            columns.push((p.x, p.z));
-                        }
+        for (seed, size, base) in [
+            (7, Pos::new(70, 24, 60), 9),
+            (8, Pos::new(48, 48, 48), 36),
+            (9, Pos::new(56, 48, 40), 36),
+        ] {
+            let ground = |x: i32, z: i32| base + (x / 11 + z / 13) % 4 + i32::from(x > 50) * 3;
+            let mut kept = Kept::new(size, ground);
+            assert!(!kept.sync(), "nothing changed");
+            let mut seed: u64 = seed;
+            let mut any = |n: i32| {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                ((seed >> 33) % n as u64) as i32
+            };
+            let mut lit_underground = 0;
+            for round in 0..80 {
+                for _ in 0..1 + any(3) {
+                    let (mut x, y, mut z) = (any(size.x), 1 + any(base - 1), any(size.z));
+                    match any(8) {
+                        0 => x = 0,
+                        1 => x = size.x - 1 - any(8),
+                        2 => z = 0,
+                        3 => z = size.z - 1 - any(8),
+                        _ => {}
                     }
+                    let (wide, high, deep) = match any(6) {
+                        0 => (1, size.y, 1),
+                        1 => (2 + any(20), 1 + any(2), 1),
+                        2 => (1, 1 + any(2), 2 + any(20)),
+                        3 => (2 + any(5), 2, 2 + any(5)),
+                        4 => (3 + any(12), size.y, 3 + any(12)),
+                        _ => (1, 1, 1),
+                    };
+                    let kind = [BlockKind::Air, BlockKind::Air, BlockKind::Rock][any(3) as usize];
+                    let top = (y + high - 1).min(base + 5);
+                    kept.set((x, y, z), (x + wide - 1, top, z + deep - 1), kind);
                 }
-                stamps.mark(columns, round + 2);
+                kept.check(&format!("{size:?} round {round}"));
+                lit_underground += (kept.day.of.iter())
+                    .filter(|light| (0.03..0.7).contains(*light))
+                    .count();
             }
-            day.sync(&world, &grounds, &stamps);
-            let fresh = anew(&world, &grounds);
-            assert!(day.of == fresh.of, "round {round}");
-            lit_underground += (Area::whole(size).columns().zip(&grounds))
-                .filter(|((x, z), g)| (0.03..0.7).contains(&day.at(Pos::new(*x, **g - 4, *z))))
-                .count();
+            assert!(lit_underground > 1000, "{lit_underground}");
+            // A new game of the same size.
+            kept.grounds.fill(4);
+            assert!(kept.sync());
+            kept.check("a new game");
         }
-        assert!(lit_underground > 1000, "{lit_underground}");
-        // A new game of the same size.
-        let grounds = vec![4; grounds.len()];
-        assert!(day.sync(&world, &grounds, &stamps));
-        assert!(day.of == anew(&world, &grounds).of);
     }
 
     #[test]
