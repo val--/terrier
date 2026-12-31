@@ -46,6 +46,18 @@ pub(crate) const fn grid_volume(size: Pos) -> usize {
     (size.x * size.y * size.z) as usize
 }
 
+/// Whether a grid of `size` has `cells` cells, whatever a damaged save gives as its size (`grid_volume` takes a size
+/// known to be good).
+fn is_volume(size: Pos, cells: usize) -> bool {
+    let side = |n: i32| usize::try_from(n).ok().filter(|&n| n > 0);
+    let volume = || {
+        side(size.x)?
+            .checked_mul(side(size.y)?)?
+            .checked_mul(side(size.z)?)
+    };
+    volume() == Some(cells)
+}
+
 /// Where cell `p`, inside `size`, is in a grid stored layer by layer from the bottom, each layer
 /// row by row along x: the order of `World`'s blocks, `Known`'s bits and the path searches'
 /// arrays.
@@ -610,7 +622,7 @@ impl From<WorldData> for World {
             tops: Vec::new(),
         };
         let s = data.size;
-        if s.x > 0 && s.y > 0 && s.z > 0 && world.blocks.len() == grid_volume(s) {
+        if is_volume(s, world.blocks.len()) {
             world.tops = (0..s.z)
                 .flat_map(|z| (0..s.x).map(move |x| Pos::new(x, s.y - 1, z)))
                 .map(|top| world.top_from(top))
@@ -695,10 +707,7 @@ impl World {
     pub fn is_consistent(&self) -> bool {
         let s = self.size;
         let mut cells = BTreeSet::new();
-        s.x > 0
-            && s.y > 0
-            && s.z > 0
-            && self.blocks.len() == grid_volume(s)
+        is_volume(s, self.blocks.len())
             && self.ramps().all(|(p, _)| self.is_full(p.down()))
             && (0..self.blocks.len())
                 .map(|i| grid_cell(s, i))

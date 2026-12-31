@@ -609,6 +609,24 @@ fn save_load_round_trip_mid_dig_continues_identically() {
     assert_eq!(sim.world().get(target), BlockKind::Air);
 }
 
+/// A damaged save whose world says it is larger than any number of cells is refused, whatever its format.
+#[test]
+fn load_rejects_a_world_of_impossible_size() {
+    let sim = flat_sim();
+    let mut json: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+    json["sim"]["truth"]["size"] =
+        serde_json::to_value(Pos::new(100_000, 100_000, 100_000)).unwrap();
+    assert!(matches!(
+        Sim::load_json(&json.to_string()),
+        Err(LoadError::Inconsistent(_))
+    ));
+    json["format"] = serde_json::json!(999);
+    assert!(matches!(
+        Sim::load_json(&json.to_string()),
+        Err(LoadError::UnsupportedFormat(999))
+    ));
+}
+
 #[test]
 fn load_rejects_bad_saves() {
     let sim = flat_sim();
