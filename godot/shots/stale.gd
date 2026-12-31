@@ -1,0 +1,71 @@
+extends RefCounted
+## No shot (`--stale-only`, in no other run): what is kept from one frame to the next is brought up to date when what it came from changes.
+## Every check runs, then the run fails with those that found something out of date.
+
+const ShotKit := preload("res://shots/kit.gd")
+## A room in the rock, dug with a ladder: the stairs asked for in it then take stones.
+const LOW := Vector3i(20, 2, 28)
+const SIDE := Vector3i(5, 0, 3)
+const HEIGHT := 3
+const DIG_LIMIT := 3000.0
+
+var kit: ShotKit
+var main: Node3D
+
+
+func _init(shot_kit: ShotKit) -> void:
+	kit = shot_kit
+	main = kit.main
+
+
+func run() -> bool:
+	main.set_caverns(false)
+	main.sim.set_dwarf_count(6)  # a new game
+	main.sim.set_free_time(false)
+	main.add_dwarf_views()
+	main._refresh_markers()
+	main.rig.follow = null
+	main.set_level_cut(false)
+	await kit.park_mouse()
+	var failed: Array[String] = []
+	for check: Callable in [_stones_put_down]:
+		var wrong: String = await check.call()
+		print("stale: %s: %s" % [check.get_method(), "up to date" if wrong.is_empty() else wrong])
+		if not wrong.is_empty():
+			failed.append(wrong)
+	return failed.is_empty() or kit.fail("stale: " + "; ".join(failed))
+
+
+## The stone a dwarf was bringing is drawn where he puts it down, when the player cancels the room or changes it.
+func _stones_put_down() -> String:
+	var refused := _order("ladder", SIDE, -1)
+	if not refused.is_empty():
+		return "no room with a ladder: %s" % refused
+	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), DIG_LIMIT):
+		return "the room is not dug"
+	for change: Callable in [func(id: int): main.sim.cancel_room(id), func(id: int): _order("stairs", SIDE + Vector3i(1, 0, 0), id)]:
+		refused = _order("stairs", SIDE, -1)
+		if not refused.is_empty():
+			return "no stairs in the room: %s" % refused
+		var lying: int = main.sim.item_counts().loose
+		if not await kit.step_until(func(): return main.sim.item_counts().loose < lying, 600.0):
+			return "nobody takes a stone"
+		await kit.frames(2)
+		var before: int = main.sim.item_counts().loose
+		change.call(main.sim.rooms_ordered()[0].id)
+		await kit.frames(3)
+		if main.sim.item_counts().loose <= before:
+			return "no stone put down"
+		var drawn := kit.drawn_items(main._pebbles)
+		main._items_key = []
+		main._refresh_items()
+		if drawn != kit.drawn_items(main._pebbles):
+			return "%d stones drawn, %d with the one put down" % [drawn, kit.drawn_items(main._pebbles)]
+		main.sim.cancel_room(main.sim.rooms_ordered()[0].id if not main.sim.rooms_ordered().is_empty() else -1)
+	return ""
+
+
+func _order(access: String, side: Vector3i, ordered: int) -> String:
+	var given: Dictionary = main.sim.order_room(LOW, LOW + side, HEIGHT, access, main.ANYWHERE, ordered, 0, [] as Array[Vector4i], main.ANYWHERE)
+	main._orders_changed()
+	return "" if given.ok else given.text

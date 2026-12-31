@@ -772,7 +772,7 @@ impl TerrierSim {
         let of_it = |t: &&terrier_sim::Task| t.room.is_some_and(|r| r.room.0 as i64 == ordered);
         let one = self.sim.tasks().iter().find(of_it).map(|t| t.id);
         let gone = one.map_or(0, |id| self.sim.cancel(&[id]).len());
-        self.dig_check.invalidate();
+        self.orders_dropped();
         (&format!("Room cancelled: {gone} orders dropped, what is dug stays")).into()
     }
 
@@ -814,7 +814,7 @@ impl TerrierSim {
         };
         let mut answer = room_answer(&self.sim, low, high, &plan);
         if let Ok(plan) = &plan {
-            self.dig_check.invalidate();
+            self.orders_dropped(); // those of the room changed
             let (laid, gone) = (stones_to_lay(plan), ladder_gone(plan));
             let blocks = plan.steps.len() - laid - if walls_up(plan) { 0 } else { gone };
             let digs = match blocks {
@@ -1300,7 +1300,7 @@ impl TerrierSim {
         let (label, takes) = (stairs.name(), stairs.takes(&self.sim));
         let laid = stairs.ramp.is_some_and(|r| r.1.builds());
         let done = stairs.order(&mut self.sim, work.map(|w| w.id));
-        self.dig_check.invalidate();
+        self.orders_dropped(); // those of the stairs changed
         let text = match &done {
             Ok(()) if laid && self.sim.stones() == 0 => {
                 format!("Stairs ordered: {label}, once there is a stone: dig rock")
@@ -2394,8 +2394,7 @@ impl TerrierSim {
         if give {
             let n = self.sim.cancel(&picked).len();
             if n > 0 {
-                self.dig_check.invalidate();
-                self.items_version += 1; // a stone brought to be laid is put down
+                self.orders_dropped();
             }
             let text = match n {
                 0 => "Can't cancel: no order here".to_owned(),
@@ -2867,6 +2866,13 @@ impl TerrierSim {
         self.side_depths = None;
         self.items_version += 1;
         self.view_level = self.sim.dwarves().first().map_or(0, |d| d.pos.y);
+    }
+
+    /// Orders were taken off outside a tick (`Sim::cancel`, `Sim::change_room`), which reports it no other way: the dig check is of before
+    /// them, and a stone a dwarf was bringing for one of them now lies where he is.
+    fn orders_dropped(&mut self) {
+        self.dig_check.invalidate();
+        self.items_version += 1;
     }
 
     fn update_facing(&mut self) {
