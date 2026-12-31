@@ -1,20 +1,14 @@
 //! Digging verbs for vertical play: carving ramps down and up, dig down, trap protection, the
 //! level cutaway's picking, saves and determinism with the new orders.
 
+mod common;
+
 use terrier_sim::path::{Reach, find_path, move_between};
 use terrier_sim::*;
 
 /// 16 x 12 x 16, rock up to `top`, so dwarves stand at `top + 1`.
 fn rock_world(top: i32) -> World {
-    let mut w = World::new(Pos::new(16, 12, 16));
-    for y in 0..=top {
-        for z in 0..16 {
-            for x in 0..16 {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
-    w
+    common::rock_world(Pos::new(16, 12, 16), top)
 }
 
 /// Ticks until no order is left (queued or in progress), at most `max` ticks.

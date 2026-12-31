@@ -1,6 +1,8 @@
 //! Several dwarves and the colony's task list: reservation, assignment by priority then
 //! proximity, the trap rule for every dwarf, the "why" of each dwarf, determinism.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -9,15 +11,7 @@ use terrier_sim::*;
 
 /// 16 x 12 x 16, rock up to `top`, so dwarves stand at `top + 1`.
 fn rock_world(top: i32) -> World {
-    let mut w = World::new(Pos::new(16, 12, 16));
-    for y in 0..=top {
-        for z in 0..16 {
-            for x in 0..16 {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
-    w
+    common::rock_world(Pos::new(16, 12, 16), top)
 }
 
 /// Flat ground at y = 3 with an island no one on the ground can climb onto: `ISLAND` on a

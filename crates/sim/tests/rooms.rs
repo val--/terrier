@@ -1,5 +1,8 @@
 //! Rooms ordered whole (`Sim::order_room`): where one can go, and that dwarves dig all of it.
 
+mod common;
+
+use common::rock_world;
 use terrier_sim::{
     Access, BlockKind, DigError, Dir, Event, MoreWay, ObjectKind, OrderKind, OutletOf, Place, Pos,
     ROOM_HEIGHTS, RoomError, RoomState, RoomWish, Sim, WayKind, World, ladder_steps,
@@ -26,15 +29,7 @@ const TOP: i32 = 13;
 const FLOOR: i32 = 3;
 
 fn rock() -> World {
-    let mut w = World::new(Pos::new(SIDE, 18, SIDE));
-    for y in 0..TOP {
-        for z in 0..SIDE {
-            for x in 0..SIDE {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
-    w
+    rock_world(Pos::new(SIDE, 18, SIDE), TOP - 1)
 }
 
 /// Rock with a ladder from the surface down to `level` at (4, 11), and a gallery there to x = 8, the

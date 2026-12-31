@@ -2,23 +2,13 @@
 //! on one steps off it, two tasks with one spot to work from both end, spawns are distinct, and
 //! walking dwarves still cross in a one-cell corridor.
 
+mod common;
+
 use std::collections::BTreeMap;
 
+use common::rock_world;
 use terrier_sim::sim::dig_spots;
 use terrier_sim::*;
-
-/// A box of rock up to `top` (dwarves stand at `top + 1`), open above.
-fn rock_world(size: Pos, top: i32) -> World {
-    let mut w = World::new(size);
-    for y in 0..=top {
-        for z in 0..size.z {
-            for x in 0..size.x {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
-    w
-}
 
 /// Fails when two dwarves out of a move share a cell.
 fn assert_one_per_cell(sim: &Sim) {

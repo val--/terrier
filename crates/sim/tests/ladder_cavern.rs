@@ -8,6 +8,9 @@
 //! placed on a floor cell of it and taken down to level 1 (5 levels), and a cavern two blocks
 //! high under it, sealed and unknown when the ladder is ordered.
 
+mod common;
+
+use common::rock_world;
 use terrier_sim::*;
 
 /// 16 x 12 x 16, rock up to y = 10. A sealed room at level 6 (open at y = 6 and 7) over
@@ -15,14 +18,7 @@ use terrier_sim::*;
 /// z 4..=6, joined to nothing: with `low` = 3 right under the room's floor, unknown at the start
 /// (the room's neighbours reach y = 5 only); lower, unknown too.
 fn room_over_cavern_at(low: i32) -> World {
-    let mut w = World::new(Pos::new(16, 12, 16));
-    for y in 0..=10 {
-        for z in 0..16 {
-            for x in 0..16 {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
+    let mut w = rock_world(Pos::new(16, 12, 16), 10);
     for y in 6..=7 {
         for z in 4..=6 {
             for x in 3..=6 {

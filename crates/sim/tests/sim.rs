@@ -1,18 +1,13 @@
+mod common;
+
+use common::rock_world;
 use terrier_sim::path::find_path;
 use terrier_sim::worldgen::{DEFAULT_SIZE, generate};
 use terrier_sim::*;
 
 /// 16 x 8 x 16, rock up to y = 2, so dwarves stand at y = 3.
 fn flat_world() -> World {
-    let mut w = World::new(Pos::new(16, 8, 16));
-    for y in 0..3 {
-        for z in 0..16 {
-            for x in 0..16 {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
-    w
+    rock_world(Pos::new(16, 8, 16), 2)
 }
 
 fn flat_sim() -> Sim {

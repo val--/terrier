@@ -7,9 +7,12 @@
 //! The long variants are ignored: `cargo test --release -p terrier-sim --test scenarios --
 //! --ignored`.
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
+use common::rock_world;
 use terrier_sim::path::{move_between, moves};
 use terrier_sim::sim::{
     CHAT_TICKS, GROUP_RADIUS, LONGEST_WALK, LOOKOUT_STEPS, LOOKOUT_TICKS, REST_TICKS, WANDER_STEPS,
@@ -1498,19 +1501,6 @@ fn orders_near(sim: &mut Sim, at: Pos, n: usize, kinds: &[OrderKind]) -> Vec<Ord
         }
     }
     given
-}
-
-/// A box of rock up to `top` (dwarves stand at `top + 1`), open above.
-fn rock_world(size: Pos, top: i32) -> World {
-    let mut w = World::new(size);
-    for y in 0..=top {
-        for z in 0..size.z {
-            for x in 0..size.x {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
-    w
 }
 
 /// The `n` cells a walk from `start` reaches first, breadth first: where `n` dwarves start.

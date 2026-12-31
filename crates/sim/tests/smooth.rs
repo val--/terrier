@@ -2,6 +2,9 @@
 //! floor's top smooth, and nothing else
 //! about the block changes.
 
+mod common;
+
+use common::rock_world;
 use terrier_sim::{
     BlockKind, DigError, DwarfId, Event, HUNGER_FULL, OrderKind, Pos, SMOOTH_HITS, Sim,
     TORCH_STEPS, World,
@@ -163,14 +166,7 @@ fn an_area_takes_the_walls_in_it_and_every_one_gets_smoothed() {
 /// A corridor in rock, `long` cells of x from 2, one wide, under a roof.
 fn corridor(long: i32) -> Sim {
     let size = Pos::new(long + 4, 8, 9);
-    let mut world = World::new(size);
-    for y in 0..6 {
-        for z in 0..size.z {
-            for x in 0..size.x {
-                world.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
+    let mut world = rock_world(size, 5);
     for x in 2..2 + long {
         world.set(Pos::new(x, Y, 4), BlockKind::Air);
     }
@@ -224,14 +220,7 @@ fn torches_come_with_the_walls_spaced_under_a_roof_only() {
 
 #[test]
 fn a_doorway_gets_no_torch_and_each_room_its_own() {
-    let mut world = World::new(SIZE);
-    for y in 0..6 {
-        for z in 0..SIZE.z {
-            for x in 0..SIZE.x {
-                world.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
+    let mut world = rock_world(SIZE, 5);
     // Two rooms of 3 by 3 and the door between them.
     let rooms = (2..5).chain(6..9).flat_map(|x| (4..7).map(move |z| (x, z)));
     for (x, z) in rooms.chain([(5, 5)]) {
@@ -291,14 +280,7 @@ fn smooth_walls_and_the_work_on_them_survive_a_save() {
 
 /// A closed room of 4 by 4 under a roof, a floor below it a corridor, its dwarves inside.
 fn closed_room(dwarves: &[Pos]) -> (Sim, Vec<Pos>) {
-    let mut world = World::new(SIZE);
-    for y in 0..6 {
-        for z in 0..SIZE.z {
-            for x in 0..SIZE.x {
-                world.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
+    let mut world = rock_world(SIZE, 5);
     let cells: Vec<Pos> = (4..8)
         .flat_map(|z| (4..8).map(move |x| Pos::new(x, Y, z)))
         .collect();

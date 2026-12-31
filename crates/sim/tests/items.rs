@@ -2,19 +2,15 @@
 //! cell; nothing for dirt; stones that fall when their floor goes; the stockpile's cells; items
 //! in saves.
 
+mod common;
+
+use common::rock_world;
 use terrier_sim::*;
 
 /// 16 x 12 x 16, rock up to y = 2 (dwarves stand at y = 3), free time off: a dwarf with no task
 /// stands still.
 fn sim_on_rock(extra: &[(Pos, BlockKind)], dwarves: &[Pos]) -> Sim {
-    let mut w = World::new(Pos::new(16, 12, 16));
-    for y in 0..=2 {
-        for z in 0..16 {
-            for x in 0..16 {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
+    let mut w = rock_world(Pos::new(16, 12, 16), 2);
     for &(p, kind) in extra {
         w.set(p, kind);
     }
@@ -155,14 +151,7 @@ fn stones_fall_with_their_floor_and_never_rest_on_a_carved_ramp() {
 /// them: a cell holds one kind of item.
 #[test]
 fn a_stone_never_lands_among_logs() {
-    let mut w = World::new(Pos::new(16, 12, 16));
-    for y in 0..=2 {
-        for z in 0..16 {
-            for x in 0..16 {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
+    let mut w = rock_world(Pos::new(16, 12, 16), 2);
     let tree = Pos::new(6, 3, 4);
     w.add_object(ObjectKind::Tree, tree);
     // A rock block east of the tree, walled in two high on its other sides and above.

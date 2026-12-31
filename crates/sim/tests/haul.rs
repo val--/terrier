@@ -1,19 +1,15 @@
 //! Hauling: dwarves with no task carry loose items to the stockpile, one at a time, digging first;
 //! what becomes of a haul when the world changes under it; hauls in saves.
 
+mod common;
+
+use common::rock_world;
 use terrier_sim::*;
 
 /// 16 x 12 x 16, rock up to y = 2 (dwarves stand at y = 3) plus `extra`, free time off unless
 /// `free`.
 fn sim_on_rock(extra: &[(Pos, BlockKind)], dwarves: &[Pos], free: bool) -> Sim {
-    let mut w = World::new(Pos::new(16, 12, 16));
-    for y in 0..=2 {
-        for z in 0..16 {
-            for x in 0..16 {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
+    let mut w = rock_world(Pos::new(16, 12, 16), 2);
     for &(p, kind) in extra {
         w.set(p, kind);
     }

@@ -3,22 +3,17 @@
 //! dwarves side by side chat, in a pose; chats are counted; the same seed and orders give the
 //! same game, through saves too.
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 
+use common::rock_world;
 use terrier_sim::path::{Reach, move_between};
 use terrier_sim::*;
 
 /// 16 x 8 x 16, rock up to y = 2, so dwarves stand at y = 3.
 fn flat_world() -> World {
-    let mut w = World::new(Pos::new(16, 8, 16));
-    for y in 0..3 {
-        for z in 0..16 {
-            for x in 0..16 {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
-    w
+    rock_world(Pos::new(16, 8, 16), 2)
 }
 
 /// `flat_world` with a step one block higher from x = 11 on (floor at y = 4 there) and a ramp up

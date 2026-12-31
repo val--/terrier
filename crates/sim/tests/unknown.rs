@@ -2,22 +2,18 @@
 //! only, orders checked again when their first swing finds a cavern, generated caverns, and the
 //! known blocks in saves.
 
+mod common;
+
 use std::collections::BTreeSet;
 
+use common::rock_world;
 use terrier_sim::worldgen::{DEFAULT_SIZE, generate};
 use terrier_sim::*;
 
 /// 16 x 10 x 6, rock up to y = 5 (dwarves stand at y = 6), with a sealed pocket of two open
 /// blocks at (8, 4, 2) and (9, 4, 2): two blocks under the surface, one block of roof.
 fn pocket_world() -> World {
-    let mut w = World::new(Pos::new(16, 10, 6));
-    for y in 0..6 {
-        for z in 0..6 {
-            for x in 0..16 {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
+    let mut w = rock_world(Pos::new(16, 10, 6), 5);
     w.set(POCKET[0], BlockKind::Air);
     w.set(POCKET[1], BlockKind::Air);
     w

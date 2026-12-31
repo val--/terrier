@@ -1,20 +1,15 @@
 //! Needs: hunger and sleep, the rations, and how they come before or after work.
 
+mod common;
+
+use common::rock_world;
 use serde_json::{Value, json};
 use terrier_sim::path::moves;
 use terrier_sim::*;
 
 /// 24 x 8 x 24, rock up to y = 2: dwarves stand at y = 3.
 fn flat_world() -> World {
-    let mut w = World::new(Pos::new(24, 8, 24));
-    for y in 0..3 {
-        for z in 0..24 {
-            for x in 0..24 {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
-    w
+    rock_world(Pos::new(24, 8, 24), 2)
 }
 
 fn cell(x: i32, z: i32) -> Pos {

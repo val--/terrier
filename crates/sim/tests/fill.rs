@@ -1,5 +1,8 @@
 //! Stones laid where the player asks (`Sim::order_fill`).
 
+mod common;
+
+use common::rock_world;
 use terrier_sim::{BlockKind, DigError, Dir, Event, OrderKind, Pos, Sim, World};
 
 const SIDE: i32 = 20;
@@ -7,15 +10,7 @@ const SIDE: i32 = 20;
 const TOP: i32 = 6;
 
 fn rock() -> World {
-    let mut w = World::new(Pos::new(SIDE, 14, SIDE));
-    for y in 0..TOP {
-        for z in 0..SIDE {
-            for x in 0..SIDE {
-                w.set(Pos::new(x, y, z), BlockKind::Rock);
-            }
-        }
-    }
-    w
+    rock_world(Pos::new(SIDE, 14, SIDE), TOP - 1)
 }
 
 fn open(w: &mut World, low: (i32, i32, i32), high: (i32, i32, i32)) {
