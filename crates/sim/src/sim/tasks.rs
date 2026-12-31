@@ -1186,11 +1186,15 @@ impl Sim {
         if !any_spot && kind.ramp().is_some() && !kind.is_step() {
             return Err(DigError::NoRampSide);
         }
+        // Most tasks of an area just ordered: every spot is on another of its blocks. Asked of each for each idle dwarf.
+        if !stuck && !free.iter().any(|&q| region.contains(q)) {
+            return Err(DigError::Unreachable);
+        }
         // In his region, so a walk to each exists. Held spots are left out before the trap check
         // (a flood fill at worst): a task whose spots are all held waits, and idle dwarves ask
         // again every tick.
         // Nor on the block another digs, though its turn has not come (`leaving_blocks`): each on the other's, both would wait forever.
-        let taken: BTreeSet<Pos> = (self.taken_blocks())
+        let taken: Vec<Pos> = (self.taken_blocks())
             .filter_map(|(b, j)| (j != i && b != target).then_some(b))
             .collect();
         let (open, held): (Vec<Pos>, Vec<Pos>) = (free.iter().copied())
