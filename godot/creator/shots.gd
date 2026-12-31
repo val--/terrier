@@ -376,10 +376,16 @@ func _grab_covered(names: Variant, slot := "") -> PackedByteArray:
 		creator.rig.set_covered(names)
 	if slot != "":
 		creator.rig.set_slot_visible(slot, false)
+	# The face held still: a blink on one of two grabs is a change of its own (it counted as eyebrows).
+	var face: Node = creator.rig.face
+	if face != null:
+		face.fixed = {"neutral": 1.0}
 	await _pose("idle", 0)
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image().get_region(FREE)
 	img.convert(Image.FORMAT_RGB8)
+	if face != null:
+		face.fixed = {}
 	return img.get_data()
 
 
