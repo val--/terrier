@@ -21,16 +21,16 @@ use crate::world::{Block, Pos, World};
 /// cells, as `[cell, [kind, count] or null]`, left out when there is none; a dwarf's job is a
 /// dig job as before or a haul, `{kind, from, to, carrying, path}`). 8: trees to fell (an order
 /// kind, `Fell`) and logs (an item kind, `Log`); nothing else changed, so a format 7 save is read
-/// as it is. 9: needs (a dwarf's `needs`, left out when full; a job may be a meal or a sleep,
+/// as a format 8 one. 9: needs (a dwarf's `needs`, left out when full; a job may be a meal or a sleep,
 /// `{"Eat": {food, path, left}}` or `{"Sleep": {path, asleep}}`) and rations (an item kind,
-/// `Ration`); nothing else changed, so formats 7 and 8 are read as they are (`READS_FORMATS`):
+/// `Ration`); nothing else changed, so formats 7 and 8 are read as they are but for the starting food (`READS_FORMATS`):
 /// their dwarves have full gauges, and get the food a new colony starts with (`give_start_food`). Format 9 later added a task's kept hits (`progress`,
 /// `[block, hits]`, left out when none), with no new number: a save without them reads as before.
 /// So did a step's pace (`pace`, written only for `Hurry`): a step without it is a walk, and a
 /// ramp down saved past its new end (it took `PLAIN_RAMP_DOWN_TICKS`) ends on the next tick.
 /// 10: ladders (a block shape, code `kind + 20`; an order kind, saved as `Spiral`; two move
 /// kinds, saved as `StairUp` and `StairDown`: the names of their first lot). Nothing else
-/// changed, so formats 7 to 9 are read as they are: they hold no ladder block (a helix of ramps
+/// changed, so formats 7 to 9 are read as before it: they hold no ladder block (a helix of ramps
 /// ordered with the old spiral tool is plain ramps and digs). The first format 10 saves also
 /// listed the stairs given with the stair tools of then (`stairs`, before `items`); a ladder is
 /// now read from its blocks (`Sim::ladder_at`), and that list is ignored on load: a straight
