@@ -1227,6 +1227,18 @@ const NOSING: (f32, f32) = (0.055, 1.55);
 /// The most rock a room leaves under a flight of its stairs, in levels (`terrier_sim::ROOM_HEIGHTS`).
 const UNDER_STAIRS: i32 = terrier_sim::ROOM_HEIGHTS.1 - 2;
 
+/// The highest level the cut at `level` draws, its rooms showing up to `rooms` levels from it, 1 without a tall one:
+/// `CUT_SHADER` drops what is over both `level` and `tallest - 1`, and `tallest` is `level + rooms`.
+pub fn highest_drawn(level: i32, rooms: i32) -> i32 {
+    level + rooms - 1
+}
+
+/// Whether nothing of `chunk`'s mesh, nor of what grows there, is drawn when `highest` is the highest level drawn:
+/// its lowest faces are those `add_steps` puts under a flight, `UNDER_STAIRS` levels under the chunk.
+pub fn is_over_cut(chunk: ChunkPos, highest: i32) -> bool {
+    World::chunk_origin(chunk).y - UNDER_STAIRS > highest
+}
+
 /// The flight of stairs at `p` rising towards `d`: `STEPS` treads and their risers, the walking slope through the middle
 /// of each, so the floor after the last one is a step up too; its sides and its back down to its own floor.
 fn add_steps(mesh: &mut MeshData, world: &World, p: Pos, kind: BlockKind, d: Dir) {
@@ -2658,6 +2670,48 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+
+    /// A chunk goes once the cut is under its lowest faces, those under a flight of stairs on its first level, and not before.
+    #[test]
+    fn a_chunk_is_over_the_cut_from_under_its_stairs_rock() {
+        let foot = Pos::new(8, CHUNK_SIZE, 8);
+        let mut w = World::new(Pos::new(16, 2 * CHUNK_SIZE, 16));
+        for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+            for y in 0..CHUNK_SIZE {
+                w.set(Pos::new(x, y, z), BlockKind::Rock);
+            }
+        }
+        w.set_block(foot, terrier_sim::Block::step(BlockKind::Rock, Dir::PlusX));
+        let chunk = World::chunk_of(foot);
+        let lowest =
+            (build_chunk(&w, chunk).levels.into_iter()).fold(f32::INFINITY, f32::min) as i32;
+        assert_eq!(
+            lowest,
+            CHUNK_SIZE - UNDER_STAIRS,
+            "the rock under the flight"
+        );
+        assert!(!is_over_cut(chunk, CHUNK_SIZE), "the cut goes through it");
+        assert!(
+            !is_over_cut(chunk, CHUNK_SIZE - 1),
+            "its stairs' rock shows"
+        );
+        assert!(!is_over_cut(chunk, lowest), "the last of it shows");
+        assert!(is_over_cut(chunk, lowest - 1));
+        let ground = World::chunk_of(Pos::new(8, 0, 8));
+        assert!(!is_over_cut(ground, 0), "the lowest chunk always shows");
+    }
+
+    /// The highest level drawn is the shown one, or the last of its tallest room, whose walls keep their chunk.
+    #[test]
+    fn the_cut_draws_up_to_the_top_of_its_tallest_room() {
+        assert_eq!(highest_drawn(5, 1), 5, "no tall room: the shown level");
+        assert_eq!(highest_drawn(5, 6), 10, "six levels, the shown one first");
+        // The rock under a flight, the lowest of the second row of chunks, on the last level of a room, then just over it.
+        let chunk = World::chunk_of(Pos::new(8, CHUNK_SIZE, 8));
+        let level = CHUNK_SIZE - UNDER_STAIRS - 2;
+        assert!(!is_over_cut(chunk, highest_drawn(level, 3)));
+        assert!(is_over_cut(chunk, highest_drawn(level, 2)));
+    }
 
     /// A step of the country over grass is green all over; over what someone dug, earth under a fringe.
     #[test]

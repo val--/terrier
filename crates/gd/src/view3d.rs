@@ -1368,6 +1368,12 @@ pub struct TerrierView {
     tall_map: Option<Gd<ImageTexture>>,
     columns: tall::Columns,
     sunk_map: Option<Gd<ImageTexture>>,
+    /// How many levels its highest shows, from the shown one: 1 without any.
+    highest: i32,
+    /// The ghost terrain shows (`set_ghost`).
+    ghost: bool,
+    /// The highest level the chunks were last shown for (`show_chunks`).
+    chunks_to: Option<i32>,
     /// What closes its spirals at its ceiling (`mesher::build_lids`).
     lids: Option<Gd<MeshInstance3D>>,
     base: Base<Node3D>,
@@ -1572,6 +1578,9 @@ impl INode3D for TerrierView {
             tall_map: None,
             columns: tall::Columns::default(),
             sunk_map: None,
+            highest: 1,
+            ghost: false,
+            chunks_to: None,
             lids: None,
             base,
         }
@@ -1686,6 +1695,9 @@ impl TerrierView {
             let stamps = bridge.tile_stamps();
             caps = self.show_cut(world, bridge.sim().known(), stamps, wanted_cut, &cut_tiles);
             cut_usec = start.elapsed().as_micros() as i64;
+        }
+        if !chunks.is_empty() || self.chunks_to != self.highest_drawn() {
+            self.show_chunks();
         }
         dict(&[
             ("chunks", (chunks.len() as i64).to_variant()),
@@ -2071,9 +2083,7 @@ impl TerrierView {
         for node in self.chunk_nodes.values_mut() {
             node.set_material_override(material.as_ref());
         }
-        for node in self.tuft_nodes.values_mut() {
-            node.set_visible(!on);
-        }
+        self.show_chunks();
     }
 
     /// The model with the land as it is round it, not of glass, and open over a pit (`set_pit`): the planning view (planning.gd).
@@ -2395,6 +2405,8 @@ impl TerrierView {
     fn set_ghost(&mut self, material: Option<Gd<Material>>) {
         self.cut_material.ground.set_next_pass(material.as_ref());
         self.cut_material.wild.set_next_pass(material.as_ref());
+        self.ghost = material.is_some();
+        self.show_chunks();
     }
 
     /// The wedge main.gd lays over the ramp on `block` rising towards `rise` (a unit horizontal
@@ -2807,6 +2819,26 @@ impl TerrierView {
         }
     }
 
+    /// The highest level the cut draws anything of (`CUT_SHADER`'s `level` and `tallest`); none when all may be drawn: in the
+    /// whole world, and with the ghost terrain, which is what is over the cut.
+    fn highest_drawn(&self) -> Option<i32> {
+        let (level, _) = self.shown_cut.as_ref()?;
+        (self.level_mode && !self.ghost).then(|| mesher::highest_drawn(*level, self.highest))
+    }
+
+    /// Hides the chunks, and their tufts, that are wholly over the cut: their vertices went through two passes to draw nothing.
+    fn show_chunks(&mut self) {
+        let highest = self.highest_drawn();
+        self.chunks_to = highest;
+        let over = |chunk: &ChunkPos| highest.is_some_and(|top| mesher::is_over_cut(*chunk, top));
+        for (chunk, node) in &mut self.chunk_nodes {
+            node.set_visible(!over(chunk));
+        }
+        for (chunk, node) in &mut self.tuft_nodes {
+            node.set_visible(!over(chunk) && !self.model);
+        }
+    }
+
     /// Gives the eye the ground and the tufts `chunk` has now (`set_eye`).
     fn show_to_eye(&mut self, chunk: ChunkPos) {
         let Some(mut nodes) = self.eye_nodes.take() else {
@@ -2919,6 +2951,7 @@ impl TerrierView {
         self.cut_material
             .set_shader_parameter("sunk", &self.sunk_map.to_variant());
         let highest = self.tall.heights.iter().copied().max().unwrap_or(0).max(1);
+        self.highest = i32::from(highest);
         let tallest = (level as f32 + f32::from(highest)).to_variant();
         self.cut_material
             .set_shader_parameter("rooms", &self.tall_map.to_variant());

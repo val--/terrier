@@ -13,7 +13,7 @@ const PITCH := -35.264  # true isometric
 ## The angles, in the order C goes through them. Behind a wall one block tall, the floor hidden is
 ## 1 / tan(angle) deep along the view: at 35 degrees all of a one-cell corridor's with
 ## the walls full height, 30 % of it with low ones (TerrierView.set_low_walls); at 45 about 70 % and
-## 20 %; at 60 about 40 % and 12 %; from above none. The shots and benches start at the first, the game at main.gd's START_ANGLE.
+## 20 %; at 60 about 40 % and 12 %; from above none. The shots and benches start at the first, the game and --bench-play at main.gd's START_ANGLE.
 const ANGLES: Array[float] = [PITCH, -45.0, -60.0, -90.0]
 ## The turn at `_turned` 0: a corner of the cells towards the player; from above, the map's
 ## (north up), so a rectangle of cells is one on screen too.

@@ -4,6 +4,7 @@ extends Node
 ## Vsync is turned off for the run so the numbers show what the machine can do, not the
 ## screen's refresh rate. The mouse is moved to the window centre, where the map's hover pick
 ## runs (the full-screen 3D view, which takes no order, picks nothing: hover pick 0 there).
+## No mode has the game's cap on the frame rate (project.godot `run/max_fps`).
 ##
 ## With `matrix` set (`-- --bench-matrix`), runs the same short path once per entry of CONFIGS,
 ## each changing one setting from the project defaults, and prints one line per entry.
@@ -18,12 +19,20 @@ extends Node
 ## BUSY_WARMUP, BUSY_DURATION measured: main.gd's _process and its crown thinning per frame, the
 ## map's draw. The map's repaints (`map_repainted`) and the level cut's rebuilds (`level_cut`)
 ## print on their own lines between "busy: measuring" and "busy: done".
+## With `play` set (`-- --bench-play`), the game as it is played: its world (128 x 128 x 48, calm land), its 3 dwarves, its
+## camera angle and zoom, the level cut and the mini-map on, the project's own vsync, at noon. The camera goes once round
+## the first dwarf's start. `--down=N` cuts N levels lower; `--eye` opens what the first dwarf sees. One line for the
+## frames, one for the GPU, whose total adds up the views drawn each frame, one for the adapter and the settings.
 
 const WARMUP := 1.0
 const DURATION := 10.0
 const MATRIX_WARMUP := 1.0  # after each switch: buffers reallocate, pipelines compile
 const MATRIX_WARMUP_FRAMES := 10  # and at least this many frames, in case a switch hitches
 const MATRIX_DURATION := 3.0
+const PLAY_WARMUP := 2.0
+const PLAY_WARMUP_FRAMES := 60  # the start meshes the whole world and compiles the pipelines
+const PLAY_DURATION := 8.0
+const PLAY_RADIUS := 6.0  # of the camera's way, in metres
 const BUSY_WARMUP := 2.0
 const BUSY_DURATION := 30.0
 
@@ -34,7 +43,6 @@ const CONFIGS := [
 	["defaults", {}],
 	["ssao on", {ssao = true}],  # Forward+ only
 	["shadow 2 splits", {split = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS}],
-	["shadow 1 (ortho)", {split = DirectionalLight3D.SHADOW_ORTHOGONAL}],
 	["shadow map 2048", {size = 2048}],
 	["filter hard", {filter = RenderingServer.SHADOW_QUALITY_HARD}],
 	["filter very low", {filter = RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW}],
@@ -43,7 +51,6 @@ const CONFIGS := [
 	["filter ultra", {filter = RenderingServer.SHADOW_QUALITY_SOFT_ULTRA}],
 	["msaa off", {msaa = Viewport.MSAA_DISABLED}],
 	["3d scale 0.75", {scale = 0.75}],
-	["ortho+2048", {split = DirectionalLight3D.SHADOW_ORTHOGONAL, size = 2048}],
 	["defaults again", {}],  # drift check (heat, clocks) against the first line
 ]
 const FILTERS := ["hard", "very low", "low", "medium", "high", "ultra"]
@@ -61,6 +68,7 @@ var matrix := false
 var levels := false
 var layout := false
 var busy := false
+var play := false
 
 var _t := 0.0  # wall-clock seconds since start (frame deltas are capped on slow frames)
 var _start_usec := 0
@@ -77,11 +85,15 @@ var _turned := false
 
 
 func _ready() -> void:
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0  # the game's own cap would hide what the machine can do
+	if not play:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	Input.warp_mouse(get_viewport().get_visible_rect().size / 2.0)
 	_start_usec = Time.get_ticks_usec()
-	if busy:
+	if play:
+		_play_header()
+	elif busy:
 		_busy_header()
 	elif layout:
 		_layout_header()
@@ -96,6 +108,9 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	var now := Time.get_ticks_usec()
 	_t = (now - _start_usec) / 1e6
+	if play:
+		_play_step(now)
+		return
 	if busy:
 		_busy_step()
 		return
@@ -314,6 +329,67 @@ func _layout_row() -> void:
 		map = ["%.2f" % (_sums.map_gpu_ms[0] / n), "%.2f" % (_sums.map_cpu_ms[0] / n)]
 	print("layout: %-24s %7.1f %7.1f %8.2f %8.2f %9s %9s %6d" % [LAYOUTS[_config][0], fs[0], fs[1],
 		fs[2], _sums.gpu_ms[0] / n, map[0], map[1], n])
+
+
+var _play_centre := Vector3.ZERO
+
+
+func _play_header() -> void:
+	var down := 0
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--down="):
+			down = arg.trim_prefix("--down=").to_int()
+	main.set_level_cut(true)
+	if down > 0:
+		main.step_level(-down)
+	if "--eye" in OS.get_cmdline_user_args():
+		main.eye.open(0)
+	RenderingServer.viewport_set_measure_render_time(main.minimap.view.get_viewport_rid(), true)
+	RenderingServer.viewport_set_measure_render_time(main.eye.view_rid(), true)
+	_play_centre = Vector3(main.sim.dwarf_cell(0)) + Vector3(0.5, 0.0, 0.5)
+	_play_centre.y = main.sim.view_level() + main.rig.FOLLOW_OFFSET.y
+	print("play: world %s, %d dwarves, level %d, hour %.0f, zoom %.0f m, eye %s; warming up %.0f s, then measuring %.0f s" % [
+		main.sim.world_size(), main.sim.dwarf_count(), main.sim.view_level(), main.daylight.held, main.rig.camera.size,
+		"open" if main.eye.index >= 0 else "shut", PLAY_WARMUP, PLAY_DURATION])
+
+
+func _play_step(now: int) -> void:
+	_warmup_frames += 1
+	if _warmup_frames == PLAY_WARMUP_FRAMES:
+		_config_start = _t
+	if _measure_start < 0.0 and _warmup_frames > PLAY_WARMUP_FRAMES and _t - _config_start >= PLAY_WARMUP:
+		_measure_start = _t
+	var phase := 0.0 if _measure_start < 0.0 else (_t - _measure_start) / PLAY_DURATION * TAU
+	main.rig.position = _play_centre + PLAY_RADIUS * Vector3(cos(phase), 0.0, sin(phase))
+	if _measure_start >= 0.0 and _t > _measure_start:
+		_frame_usec.append(now - _last_usec)
+		_sample()
+		var views := {map_gpu_ms = main.minimap.view.get_viewport_rid()}
+		if main.eye.drawing():
+			views.eye_gpu_ms = main.eye.view_rid()
+		for view: String in views:
+			var ms := RenderingServer.viewport_get_measured_render_time_gpu(views[view])
+			var s: Array = _sums.get(view, [0.0, 0.0])
+			_sums[view] = [s[0] + ms, maxf(s[1], ms)]
+	_last_usec = now
+	if _measure_start >= 0.0 and _t - _measure_start >= PLAY_DURATION:
+		_play_report()
+		get_tree().quit(0)
+
+
+func _play_report() -> void:
+	var fs := _frame_stats()
+	var sorted: PackedInt64Array = fs[3]
+	var n := sorted.size()
+	var mean := func(key: String) -> float: return _sums.get(key, [0.0])[0] / n
+	var main_gpu: float = mean.call("gpu_ms")
+	var map_gpu: float = mean.call("map_gpu_ms")
+	var eye_gpu: float = mean.call("eye_gpu_ms")
+	print("play: fps avg %.1f, 1%% low %.1f; frame ms p50 %.2f, p99 %.2f; render cpu ms %.2f, sim advance us %d" % [
+		fs[0], fs[1], sorted[n / 2] / 1000.0, sorted[n * 99 / 100] / 1000.0, mean.call("render_cpu_ms"), mean.call("sim_usec")])
+	print("play: gpu ms per frame %.2f = main %.2f + mini-map %.2f + eye %.2f; draw calls %d, primitives %d" % [
+		main_gpu + map_gpu + eye_gpu, main_gpu, map_gpu, eye_gpu, mean.call("draw_calls"), mean.call("primitives")])
+	print("play: adapter %s, %s" % [RenderingServer.get_video_adapter_name(), preload("res://perf_overlay.gd").setup_line()])
 
 
 func _busy_header() -> void:

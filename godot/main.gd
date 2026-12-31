@@ -72,12 +72,12 @@ const PAUSE_EDGE := 3
 const MESSAGE_ROOM := 12.0
 ## The side view leaves the journal this many pixels, its lines and a gap (_layout_hud).
 const JOURNAL_ROOM := 160.0
-## A normal game (no --shots, no --bench*) starts on a world this many cells across; --world=N
-## overrides it. The sim's own default (48) is untouched: the shots, the benches and the tests
+## A normal game (no --shots, no --bench* but --bench-play) starts on a world this many cells across; --world=N
+## overrides it. The sim's own default (48) is untouched: the shots, the benches (but --bench-play) and the tests
 ## keep it.
 const GAME_WORLD_SIDE := 128
 ## And so many levels high at least, a game saved with fewer too (TerrierSim.deepen): about 30 under the meadow, 20 over it. 24 without it, in the
-## shots and the benches but with --deep.
+## shots and the benches (but --bench-play) but with --deep.
 const GAME_WORLD_LEVELS := 48
 ## Markers and the hover box stop this far above the level cut (they would hide it).
 const CUT_MARGIN := 0.03
@@ -336,7 +336,7 @@ var feel: DigFeel
 var hover := {}
 ## The main screen shows the map, full screen, not the 3D view (set_view_2d).
 var view_2d := false
-## The mini-map, and whether it shows (the shots and the benches start without: most measure the screen).
+## The mini-map, and whether it shows (the shots and the benches but --bench-play start without: most measure the screen).
 var minimap: MiniMap
 ## The room tool's section, under it (_show_room).
 var section: SectionView
@@ -600,7 +600,9 @@ func _ready() -> void:
 	var dwarf_count := 1 if filming else 0
 	# The shots and the benches start without the mini-map and on the whole world.
 	var benching := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--bench"))
-	minimap_on = not (filming or benching)
+	# --bench-play is the exception: the game as it is played, but at noon and with none of the player's choices.
+	var played := not (filming or benching) or "--bench-play" in OS.get_cmdline_user_args()
+	minimap_on = played
 	ghost_terrain = "--ghost-terrain" in OS.get_cmdline_user_args()
 	set_lamplight(not "--no-lamps" in OS.get_cmdline_user_args())
 	# Its own: the wardrobe and the portraits keep the day's.
@@ -617,12 +619,15 @@ func _ready() -> void:
 	slice.tells = _tells
 	_ghost_material = ShaderMaterial.new()
 	_ghost_material.shader = preload("res://ghost.gdshader")
-	if not (filming or benching):
-		_start_view_3d()
+	if played:
+		if _scripted():
+			rig.set_angle(START_ANGLE)
+		else:
+			_start_view_3d()
 		sim.set_world_size(GAME_WORLD_SIDE, GAME_WORLD_SIDE)
-	# A calm lowland, in broad flats; the broken one of the first versions with --broken-land, and in the shots and benches, made for it,
+	# A calm lowland, in broad flats; the broken one of the first versions with --broken-land, and in the shots and benches (but --bench-play), made for it,
 	# but with --calm-land.
-	if "--calm-land" in OS.get_cmdline_user_args() or not (filming or benching or "--broken-land" in OS.get_cmdline_user_args()):
+	if "--calm-land" in OS.get_cmdline_user_args() or played and not "--broken-land" in OS.get_cmdline_user_args():
 		sim.set_calm_land(true)
 	# --caverns: a world with hidden caverns, the colony knowing only what it has seen (none by
 	# default: it knows the whole world). The shots run in the world they were made for, with
@@ -637,7 +642,7 @@ func _ready() -> void:
 				get_tree().quit(1)
 				return
 		# --world=N (N x N cells) or --world=XxZ (X east, Z south): another world size (128 x 128
-		# in a normal game, 48 x 48 in the shots and benches); the levels stay as they are.
+		# in a normal game, 48 x 48 in the shots and benches but --bench-play); the levels stay as they are.
 		elif arg.begins_with("--world="):
 			var sides := arg.trim_prefix("--world=").split("x")
 			if sides.size() > 2 or not Array(sides).all(func(s): return s.is_valid_int()):
@@ -659,7 +664,7 @@ func _ready() -> void:
 			sim.seed = get_tree().root.get_meta(SaveGame.NEW_SEED)
 		get_tree().root.remove_meta(SaveGame.NEW_SEED)
 	# The rock under the land, for a new game as for one saved before there was as much of it.
-	var deeper: int = 0 if (filming or benching) and not "--deep" in OS.get_cmdline_user_args() else sim.deepen(GAME_WORLD_LEVELS)
+	var deeper: int = 0 if not played and not "--deep" in OS.get_cmdline_user_args() else sim.deepen(GAME_WORLD_LEVELS)
 	var placed := sim.objects()
 	for o in placed:
 		var node := Props.tree(o.variant, o.height, _tree_room(o, placed)) if o.kind == "tree" else Props.boulder(o.variant)
@@ -967,11 +972,12 @@ func _ready() -> void:
 			var bench: Node = load("res://bench.gd").new()
 			bench.matrix = arg == "--bench-matrix"
 			add_child(bench)
-		elif arg == "--bench-levels" or arg == "--bench-layout" or arg == "--bench-busy":
+		elif arg == "--bench-levels" or arg == "--bench-layout" or arg == "--bench-busy" or arg == "--bench-play":
 			var bench: Node = load("res://bench.gd").new()
 			bench.levels = arg == "--bench-levels"
 			bench.layout = arg == "--bench-layout"
 			bench.busy = arg == "--bench-busy"
+			bench.play = arg == "--bench-play"
 			add_child(bench)
 		elif arg.begins_with("--shots="):
 			var shots: Node = load("res://debug_shots.gd").new()

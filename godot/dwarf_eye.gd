@@ -21,6 +21,8 @@ const JUMP := 2.5
 ## How fast his eyelids go, a second, and how dark it is behind them.
 const BLINK := 1.6
 const DARK := Color(0.015, 0.012, 0.02)
+## The seconds between two drawings: each is the whole world a second time. The lids over it move at every frame.
+const INTERVAL := 1.0 / 30.0
 ## From the bone of his head up to his eyes, and ahead to them: his shoulders, where his arms are cut (dwarf_arms.gd), stay behind.
 const EYES_UP := 0.1
 const EYES_AHEAD := 0.03
@@ -44,6 +46,8 @@ var _at := Vector3.INF
 var _way := Vector3.BACK
 ## His eyelids, 0 open to 1 shut: asleep he sees nothing. (Later, maybe, what he dreams of.)
 var lids := 0.0
+## The seconds left before it is drawn again.
+var _wait := 0.0
 var _dark: Control
 
 
@@ -96,6 +100,7 @@ func open(who: int) -> void:
 	index = who
 	_title.text = "What %s sees" % _names.call(who)
 	_at = Vector3.INF
+	_wait = 0.0
 
 
 func close() -> void:
@@ -103,11 +108,27 @@ func close() -> void:
 	closed.emit()
 
 
-## Drawn or not: not over the map nor the planning view.
+## Shown or not: not over the map nor the planning view. `follow` has it drawn, the same frame.
 func show_now(on: bool) -> void:
 	visible = on
-	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on and lids < 1.0 else SubViewport.UPDATE_DISABLED
+	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	_at = Vector3.INF
+	_wait = 0.0
+
+
+## Its view, for the times of its drawing (perf_overlay.gd, bench.gd).
+func view_rid() -> RID:
+	return _view.get_viewport_rid()
+
+
+## The size of its picture, in pixels.
+func view_size() -> Vector2i:
+	return _view.size
+
+
+## Whether it is drawn this frame.
+func drawing() -> bool:
+	return visible and _view.render_target_update_mode != SubViewport.UPDATE_DISABLED
 
 
 ## Its size in a window `room` wide.
@@ -125,7 +146,11 @@ func follow(dwarf: Node3D, real: float) -> void:
 		lids = to
 		_dark.queue_redraw()
 	# Behind shut eyes nothing is drawn.
-	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if lids < 1.0 else SubViewport.UPDATE_DISABLED
+	_wait -= real
+	var due := lids < 1.0 and _wait <= 0.0
+	_view.render_target_update_mode = SubViewport.UPDATE_ONCE if due else SubViewport.UPDATE_DISABLED
+	if due:
+		_wait = maxf(_wait + INTERVAL, 0.0)  # late by a part of a frame, the next one comes sooner
 	var pose: Array = dwarf.eyes()
 	var feet := Vector3(dwarf.position.x, dwarf.real_y, dwarf.position.z)
 	var way: Vector3 = pose[1]

@@ -1,7 +1,7 @@
 extends CanvasLayer
 ## F3 performance readout from Godot's built-in monitors, plus the bridge's own timings
 ## (`sim_usec`, `hover_usec` on main.gd; the map's draw, `TerrierSlice.draw_usec`, and the
-## mini-map's own render times: the frame's GPU and render CPU are the main view's).
+## mini-map's own render times, and those of what a dwarf sees, a drawing: the frame's GPU and render CPU are the main view's).
 ## Refreshed four times a second.
 
 const REFRESH := 0.25
@@ -30,6 +30,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		visible = not visible
 		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), visible)
 		RenderingServer.viewport_set_measure_render_time(main.minimap.view.get_viewport_rid(), visible)
+		RenderingServer.viewport_set_measure_render_time(main.eye.view_rid(), visible)
 		_since = REFRESH
 
 
@@ -48,6 +49,12 @@ func _process(delta: float) -> void:
 		map_line = "mini-map %dx%d: draw %d us, GPU %.1f ms   render CPU %.1f ms\n" % [main.minimap.view.size.x,
 			main.minimap.view.size.y, main.slice.draw_usec, RenderingServer.viewport_get_measured_render_time_gpu(map),
 			RenderingServer.viewport_get_measured_render_time_cpu(map)]
+	var eye_line := ""
+	if main.eye.visible:
+		var seen: RID = main.eye.view_rid()
+		eye_line = "dwarf's eyes %dx%d, at most %d a second: GPU %.1f ms   render CPU %.1f ms\n" % [main.eye.view_size().x,
+			main.eye.view_size().y, roundi(1.0 / main.eye.INTERVAL), RenderingServer.viewport_get_measured_render_time_gpu(seen),
+			RenderingServer.viewport_get_measured_render_time_cpu(seen)]
 	_label.text = "\n".join([
 		"FPS %d   frame %.1f ms   GPU %.1f ms   render CPU %.1f ms" % [
 			fps, 1000.0 / maxf(fps, 1.0),
@@ -57,7 +64,7 @@ func _process(delta: float) -> void:
 			Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, main.sim_usec, main.hover_usec,
 			"2D map (draw %d us, %s)" % [main.slice.draw_usec, "lively" if main.slice.lively else "plain"]
 				if main.view_2d else "3D"],
-		map_line +
+		map_line + eye_line +
 		"draw calls %d   primitives %d   objects %d" % [
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),

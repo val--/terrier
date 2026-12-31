@@ -302,7 +302,7 @@ shots put it there (`main.gd` `set_view_2d`), to read it and to give orders on i
   after itself is not added: the line counts it ("Dig ordered ×7"); only lines one after the other
   merge. No game time on the lines: the game shows no clock or day yet (a day, `DAY_TICKS`, only
   measures needs and food).
-- The shots and benches start without the mini-map, on the whole world, as most measure the screen
+- The shots and benches (but `--bench-play`) start without the mini-map, on the whole world, as most measure the screen
   (`minimap_on`); `shots/layout.gd` `open` gives the game's layout. They run at the window's size:
   1280 x 720 by default; for the player's 1846 x 1160,
   `XVFB_SCREEN=1846x1160x24 tools/xvfb-godot --path godot --resolution 1846x1160 -- --shots=<dir>
@@ -506,7 +506,7 @@ PgDn / PgUp and the refusals are the map's own code on that cell (`pick_cell` in
   | from above | 100 % | 100 % |
 
 - The angle and the walls last chosen are kept for the next game (`main.gd` `VIEW_FILE`). The shots
-  and benches start at 35° with full walls, as they were made.
+  and benches (but `--bench-play`) start at 35° with full walls, as they were made.
 - The felling tool gives the tree the pointer meets, by its trunk or its crown
   (`slice::pointed_tree`).
 - A drag follows the pointer at the height its rectangle is drawn at (`pick_level_at`), so its
@@ -828,7 +828,8 @@ follows the dwarf; changing it by hand turns follow off.
   hover's wedge and a queued ramp order's follow the same rule.
 - No remesh on a level change. The chunk meshes carry each vertex's block height (UV.x); in level
   mode they draw with one shader material (`view3d.rs` `CUT_SHADER`) that collapses blocks above
-  the level and discards fragments above the cut. The caps are one mesh per tile of
+  the level and discards fragments above the cut; the chunks wholly above it are hidden (`show_chunks`), but
+  with the ghost terrain, which draws them. The caps are one mesh per tile of
   the map (`mesher::build_caps`), one extra draw call each (plus its shadow). In the whole world the chunks draw
   with `WHOLE_SHADER`.
 
@@ -1232,7 +1233,7 @@ from the sky (`Sim::change_traps` in `trap.rs`); otherwise the task fails with t
 ## Performance
 
 F3 toggles a readout: FPS, frame time, GPU and render CPU time, the bridge's sim and hover
-times (on the map also its draw time and look), draw calls, primitives, renderer, GPU name and the quality settings in effect.
+times (on the map also its draw time and look), the mini-map's render times and those of what a dwarf sees, draw calls, primitives, renderer, GPU name and the quality settings in effect.
 
 Benchmark (fixed 10 s camera path with vsync off, then a summary on stdout; it moves the mouse
 to the window centre):
@@ -1246,6 +1247,8 @@ godot --path godot --rendering-method forward_plus -- --bench-matrix  # same und
 godot --path godot -- --bench-levels   # the same path with the level cut on, one level lower each turn
 godot --path godot -- --bench-layout   # ~20 s, camera still: 3D alone, with the mini-map, the full-screen map
 godot --path godot -- --bench-layout --dwarves=50
+godot --path godot -- --bench-play     # ~12 s: the game as it is played (128 x 128 x 48, level cut, mini-map, 3 dwarves, noon)
+godot --path godot -- --bench-play --eye --down=8  # with what a dwarf sees open, the cut 8 levels lower
 godot --path godot -- --bench-busy --dwarves=50 --world=256  # ~35 s: a colony digging, felling, hauling; CPU ms per frame
 ```
 
@@ -1257,6 +1260,12 @@ Settings: Mobile renderer, no SSAO (Mobile has none), MSAA 2x (Godot's docs warn
 significantly slower on integrated graphics), sun shadows in one 4096 px map fitted to
 the depth on screen (`main.gd` `_fit_shadows`: the camera stands far back, so four splits left all the ground in the
 last one) with the default (low) soft filter, hardly blurred (`main.tscn`), low-poly props sharing meshes.
+
+Vsync is mailbox (`project.godot`): no tearing, and a frame that misses a refresh does not wait for the next. With the plain
+one, play stood at 31 to 33 fps on the owner's laptop (31 Dec 2026, `--bench-play`, 5 runs); with mailbox, 89 to 94 (3 runs). The game
+is capped at 60 fps (`project.godot` `run/max_fps`): mailbox alone caps nothing and kept that GPU about 99 % busy. The benches lift the cap
+(`bench.gd` `_ready`). Where the driver has no mailbox, Godot falls back to the plain one; that laptop's
+(Vulkan, Wayland) has neither adaptive nor off, so the benches that ask for no vsync get the plain one there.
 
 Measured by the owner on 9 Dec 2026 (Intel Meteor Lake integrated GPU, 1280x720, Wayland, GPU ms
 per frame from `--bench-matrix`): Mobile 7.39 ms; Forward+ 16.57 ms with SSAO, 13.93 without, so
@@ -1509,7 +1518,7 @@ xvfb the renderer is llvmpipe (software), so frame rates there say nothing about
 (as many levels at any size), from 24 x 16 to 256 x 256 (`worldgen::check_size`); anything else quits
 with an error. Without it, a normal game starts on 128 by 128 (`GAME_WORLD_SIDE` in
 `godot/main.gd`; `--world=48` brings back the old size). The sim's own default, 48 by 48, stays for its tests, the shots (`--shots`,
-every `--*-only`) and the benchmarks (`--bench*`). It is the same mountainside at any size, not a stretched
+every `--*-only`) and the benchmarks (`--bench*`, but `--bench-play`). It is the same mountainside at any size, not a stretched
 one: the noise keeps its scale, so a larger world has more meadow, hills and slope, not bigger
 ones, and as many trees, boulders and (with `--caverns`) caverns per area (cavern tries grow
 with the area, 40 on the default world). The mountain rises 0.4 levels per cell east of the cliff, in the middle of the
@@ -1525,7 +1534,7 @@ A normal game has 48 levels (`GAME_WORLD_LEVELS` in `godot/main.gd`): the land i
 (`crates/sim/src/sim/deepen.rs`, `TerrierSim.deepen`) puts 24 more of rock under it, so some 28 can be dug under the meadow (level 29 to 31) and the
 mountain goes up to level 44. The land of a seed is the same, only higher. A game saved with fewer levels gets them when it is loaded: everything in it
 goes up with the ground, and it plays on as it would have (`tests/deepen.rs`). Levels are added by `TREE_LEVELS` at a time: the look and the
-height of a tree come from its cell. The caverns stay where the land was made. The shots, the benches and the tests keep 24, but with `--deep`.
+height of a tree come from its cell. The caverns stay where the land was made. The shots, the benches (but `--bench-play`) and the tests keep 24, but with `--deep`.
 
 A block dug, in the game (30 Dec 2026, dev build, 128 by 128, 1,000 blocks ordered; median frame in ms, 3 without a dig): 10 over the whole
 world, 10 in the level cut (16 at most), 8 in the planning view; 27, 45 and 47 before. Only what changed is looked at again: the orders' marks
@@ -1653,7 +1662,7 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   for his build, "Surprise me", "As born"; Escape or V closes it. N (Shift+N: back), or the arrows under
   his portrait, has him go through all he does in the game.
 - Followed, a dwarf is shown at his own level: the cut goes by his, and opened under the whole world, it cuts to him. Asleep, his eyelids close and what he sees is dark (`dwarf_eye.gd` `lids`).
-- `godot/dwarf_eye.gd`: what that dwarf sees, in a frame at the bottom right, opened with the wardrobe and kept until its ✕ (not over the
+- `godot/dwarf_eye.gd`: what that dwarf sees, drawn at most 30 times a second (`INTERVAL`: it is the whole world a second time), in a frame at the bottom right, opened with the wardrobe and kept until its ✕ (not over the
   map nor the planning view). It is the world as it is, whatever level the main view is cut at: `TerrierView.set_eye` gives it the ground
   whole, ceilings and all, on a layer of its own, dim under a roof but for a lantern where he stands (`EYE_SHADE`). It draws the layer `SEEN` only: a new thing of
   the world (a tree, an item, debris) must be put on it, or he does not see it; orders, signs, rings and silhouettes are not, and need nothing. Nor has his ground the tile lines.
@@ -2653,7 +2662,7 @@ Not in the sim yet. The two parts have different owners:
   without ramps still is with them.
 - The lowland of a new game is calm (`worldgen::Land::Calm`, `calm_lowland`): broad flats a level apart, long even
   edges with a ramp up nearly each, no lone bump or pit, trees at least 3 cells apart. The land of the first versions
-  (`Land::Broken`, `--broken-land`) stays the sim's own default and that of the shots and the benches, whose tests are made for it;
+  (`Land::Broken`, `--broken-land`) stays the sim's own default and that of the shots and the benches (but `--bench-play`), whose tests are made for it;
   `--calm-land` gives them the new one. A game saved before keeps its land. Tests: `crates/sim/tests/land.rs`.
 - On stairs they go one behind the other (`Sim::headway`, `sim/pace.rs`): before a step on stairs a dwarf waits until the one ahead of him, the same
   way, is most of a tread off, and those who come to them are in a line from a few cells before, each in his cell. He waits for nobody who stands or comes the other way, so
