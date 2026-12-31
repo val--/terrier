@@ -1305,6 +1305,8 @@ pub struct TerrierView {
     growth: HashMap<ChunkPos, Vec<(Pos, Option<Wild>)>>,
     /// The columns whose tufts do not show, and as a texture (`update_mown`).
     mown: BTreeSet<(i32, i32)>,
+    /// What `mown` was found from: the world version, and the cells over the blocks ordered, stored and lying.
+    mown_of: (u64, Vec<Pos>),
     mown_map: Option<Gd<ImageTexture>>,
     /// The blocks that stop the lamps' light on a level, a texel a column, and what it was made for:
     /// (world version, level) (`update_solid`).
@@ -1550,6 +1552,7 @@ impl INode3D for TerrierView {
             eye_nodes: None,
             growth: HashMap::new(),
             mown: BTreeSet::new(),
+            mown_of: (0, Vec::new()),
             mown_map: None,
             solid_map: None,
             solid_of: None,
@@ -1630,8 +1633,8 @@ impl TerrierView {
         let mut bridge = sim.bind_mut();
         let mut chunks = bridge.take_changed_chunks();
         self.update_roofs(bridge.sim().world(), bridge.grounds(), &chunks);
-        self.update_mown(bridge.sim());
         let version = bridge.world_version();
+        self.update_mown(bridge.sim(), version);
         if self.level_mode {
             let level = bridge.view_level();
             // The light under ground waits for the frame after a chunk is meshed: with it, digging a block took too long to go unseen.
@@ -2899,18 +2902,26 @@ impl TerrierView {
 
     /// Brings `mown` up to date: the columns with something ordered, stored or lying on the ground's
     /// top. Its cells must read plainly, without blades through them.
-    fn update_mown(&mut self, sim: &Sim) {
+    fn update_mown(&mut self, sim: &Sim, version: u64) {
         let world = sim.world();
-        let on_top = |x: i32, z: i32, y: i32| slice::roof(world, x, z).is_some_and(|top| y >= top);
-        let mown: BTreeSet<(i32, i32)> = (sim.designated_blocks().map(Pos::up))
-            .chain(sim.stockpile().map(|(cell, _)| cell))
-            .chain(sim.items_on_ground().map(|(cell, _, _)| cell))
-            .filter(|p| on_top(p.x, p.z, p.y))
-            .map(|p| (p.x, p.z))
-            .collect();
+        let cells = || {
+            (sim.designated_blocks().map(Pos::up))
+                .chain(sim.stockpile().map(|(cell, _)| cell))
+                .chain(sim.items_on_ground().map(|(cell, _, _)| cell))
+        };
         let size = world.size();
         let same_size = (self.mown_map.as_ref())
             .is_some_and(|map| (map.get_width(), map.get_height()) == (size.x, size.z));
+        let (of, from) = &self.mown_of;
+        if same_size && *of == version && cells().eq(from.iter().copied()) {
+            return;
+        }
+        self.mown_of = (version, cells().collect());
+        let on_top = |x: i32, z: i32, y: i32| slice::roof(world, x, z).is_some_and(|top| y >= top);
+        let mown: BTreeSet<(i32, i32)> = (self.mown_of.1.iter())
+            .filter(|p| on_top(p.x, p.z, p.y))
+            .map(|p| (p.x, p.z))
+            .collect();
         if same_size && mown == self.mown {
             return;
         }
