@@ -362,10 +362,10 @@ fn joined_nearby(after: &World, changed: &[Pos], region: &Reach) -> bool {
 /// now) up to date without a flood fill of the world, or says it cannot. Only the cells at,
 /// under and over a changed block can stop or start being ground to stand on, and every move
 /// that changed has an end among them and the other next to them. So a region drops those of
-/// these cells that are no ground any more; if the rest are still joined (`joined_nearby`, the
-/// trap rule's own proof), it is what it was minus them, plus what a flood fill from its cells
-/// next to the change reaches through new moves. False (and `regions` half done) when
-/// `joined_nearby` cannot tell, or a region grows into another: the caller drops them.
+/// these cells that are no ground any more; if the rest are still joined (`stays_joined`, the
+/// trap rule), it is what it was minus them, plus what a flood fill from its cells
+/// next to the change reaches through new moves. False (and `regions` half done) when a region
+/// is cut in two, or grows into another: the caller drops them.
 pub(super) fn update_regions(world: &World, changed: &[Pos], regions: &mut [Reach]) -> bool {
     let touched: Vec<Pos> = (changed.iter())
         .flat_map(|&b| [b.down(), b, b.up()])
@@ -386,7 +386,7 @@ pub(super) fn update_regions(world: &World, changed: &[Pos], regions: &mut [Reac
                 regions[i].set(t, false);
             }
         }
-        if !joined_nearby(world, changed, &regions[i]) {
+        if !stays_joined(world, changed, &regions[i]) {
             return false;
         }
         let mut stack: Vec<Pos> = (near.iter().copied())
