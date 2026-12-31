@@ -658,7 +658,15 @@ impl Sim {
     /// one walking to eat there, say): from one, as from a task's block, he steps aside as an
     /// idle dwarf would (`room_for`), so neither the eater nor a digger waits out his night.
     /// `None` when he stands on a cell another holds with nowhere to step to: he stays awake.
-    fn plan_sleep(&self, i: usize) -> Option<NeedJob> {
+    fn plan_sleep(&mut self, i: usize) -> Option<NeedJob> {
+        let mut paths = std::mem::take(&mut self.walk_paths);
+        let job = self.sleep_with(i, &mut paths.0);
+        self.walk_paths = paths;
+        job
+    }
+
+    /// `plan_sleep`, its path search on `paths`.
+    fn sleep_with(&self, i: usize, paths: &mut PathSearch) -> Option<NeedJob> {
         let at = self.dwarves[i].pos;
         let taken = self.taken_cells();
         let bed = |p: Pos| !self.in_stockpile(p) && self.rations_at(p) == 0;
@@ -670,7 +678,7 @@ impl Sim {
         };
         // Out of the way of the others, if there is such a place near him.
         let away = (!self.plain_routes && !(here && self.roomy(at)))
-            .then(|| self.berth(i, &taken))
+            .then(|| self.berth(i, &taken, paths))
             .flatten();
         let path = if let Some(path) = away {
             path
@@ -693,7 +701,7 @@ impl Sim {
 
     /// The way to the best place to lie down within `BERTH_STEPS` moves of dwarf `i`, never in a passage: near him, with room for the others
     /// to go by (`roomy`), and against a wall.
-    fn berth(&self, i: usize, taken: &Taken) -> Option<VecDeque<Pos>> {
+    fn berth(&self, i: usize, taken: &Taken, paths: &mut PathSearch) -> Option<VecDeque<Pos>> {
         let at = self.dwarves[i].pos;
         let mut seen = BTreeSet::from([at]);
         let mut edge = vec![at];
@@ -719,8 +727,7 @@ impl Sim {
         }
         let through = self.through_food();
         let weigh = |q: Pos| through(q) + if taken.on_task(q) { CRAMPED } else { 0 };
-        let mut search = PathSearch::default();
-        search
+        paths
             .find_best(&self.world, at, &goals, self.work_move_cost(), weigh)
             .map(VecDeque::from)
     }

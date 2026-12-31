@@ -13,7 +13,7 @@
 //!   next ladder block, or the open top of the ladder), and back.
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BinaryHeap};
 
 use serde::{Deserialize, Serialize};
 
@@ -413,18 +413,8 @@ impl PathSearch {
             .into_iter()
             .min()
             .expect("seven kinds");
-        let heuristic = |p: Pos| {
-            goals
-                .iter()
-                .map(|(g, end)| {
-                    // Each move changes x+z by at most one and y by at most one, and costs at
-                    // least `cheapest`: admissible.
-                    let horizontal = (g.x - p.x).abs() + (g.z - p.z).abs();
-                    horizontal.max((g.y - p.y).abs()) as u32 * cheapest + end
-                })
-                .min()
-                .expect("goals is not empty")
-        };
+        let goals = Goals::new(goals);
+        let heuristic = |p: Pos| goals.least_left(p, cheapest);
         let cost_to = |s: &Self, i: usize| {
             if s.rounds[i] == round {
                 s.cost[i]
@@ -453,7 +443,7 @@ impl PathSearch {
                 continue;
             }
             // Ending at a goal that costs something is one more step: other ways may be cheaper.
-            let end = goals.iter().find(|goal| goal.0 == p).map(|goal| goal.1);
+            let end = goals.end_at(p);
             if let (Some(end @ 1..), false) = (end, ends) {
                 open.push(Reverse((g + end, g, index(p) as u32, p, true)));
             }
@@ -477,7 +467,7 @@ impl PathSearch {
                     continue;
                 }
                 let added = through(n);
-                if added > 0 && !goals.iter().any(|goal| goal.0 == n) {
+                if added > 0 && goals.end_at(n).is_none() {
                     ng += added;
                 }
                 if ng < cost_to(self, ni) {
@@ -487,6 +477,119 @@ impl PathSearch {
             }
         }
         None
+    }
+}
+
+/// The goals of a search, each with what ending there costs. Many (a tired dwarf weighs every cell he could lie in, up to
+/// some 1 800) are laid out by level and cost, so that a cell looks at a few tables, not at each goal.
+enum Goals<'a> {
+    Few(&'a [(Pos, u32)]),
+    Many {
+        ends: BTreeMap<Pos, u32>,
+        layers: Vec<Layer>,
+    },
+}
+
+/// The goals of one level that cost the same: how far (x and z) the nearest is from each cell of the box round them.
+struct Layer {
+    y: i32,
+    end: u32,
+    low: (i32, i32),
+    high: (i32, i32),
+    away: Vec<i32>,
+}
+
+impl<'a> Goals<'a> {
+    /// The most that are looked at one by one: laying a table out costs its whole box.
+    const FEW: usize = 32;
+
+    fn new(goals: &'a [(Pos, u32)]) -> Self {
+        if goals.len() <= Self::FEW {
+            return Self::Few(goals);
+        }
+        let mut ends = BTreeMap::new();
+        let mut alike: BTreeMap<(i32, u32), Vec<Pos>> = BTreeMap::new();
+        for &(p, end) in goals {
+            ends.entry(p).or_insert(end);
+            alike.entry((p.y, end)).or_default().push(p);
+        }
+        let layers = (alike.into_iter())
+            .map(|((y, end), cells)| Layer::new(y, end, &cells))
+            .collect();
+        Self::Many { ends, layers }
+    }
+
+    /// What ending in `p` costs, if it is a goal.
+    fn end_at(&self, p: Pos) -> Option<u32> {
+        match self {
+            Self::Few(goals) => goals.iter().find(|goal| goal.0 == p).map(|goal| goal.1),
+            Self::Many { ends, .. } => ends.get(&p).copied(),
+        }
+    }
+
+    /// No way from `p` to a goal costs less, ending there included. Each move changes x + z by at most one and y by at
+    /// most one, and costs at least `cheapest`.
+    fn least_left(&self, p: Pos, cheapest: u32) -> u32 {
+        let least =
+            |across: i32, y: i32, end: u32| across.max((y - p.y).abs()) as u32 * cheapest + end;
+        match self {
+            Self::Few(goals) => (goals.iter())
+                .map(|&(g, end)| least((g.x - p.x).abs() + (g.z - p.z).abs(), g.y, end))
+                .min(),
+            Self::Many { layers, .. } => (layers.iter())
+                .map(|l| least(l.across(p), l.y, l.end))
+                .min(),
+        }
+        .expect("a search has a goal")
+    }
+}
+
+impl Layer {
+    fn new(y: i32, end: u32, cells: &[Pos]) -> Self {
+        let (mut low, mut high) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+        for c in cells {
+            low = (low.0.min(c.x), low.1.min(c.z));
+            high = (high.0.max(c.x), high.1.max(c.z));
+        }
+        let wide = (high.0 - low.0 + 1) as usize;
+        let mut away = vec![i32::MAX / 2; wide * (high.1 - low.1 + 1) as usize];
+        for c in cells {
+            away[(c.z - low.1) as usize * wide + (c.x - low.0) as usize] = 0;
+        }
+        // One way then the other: from the cells before, then from those after.
+        for i in 0..away.len() {
+            if i % wide > 0 {
+                away[i] = away[i].min(away[i - 1] + 1);
+            }
+            if i >= wide {
+                away[i] = away[i].min(away[i - wide] + 1);
+            }
+        }
+        for i in (0..away.len()).rev() {
+            if i % wide + 1 < wide {
+                away[i] = away[i].min(away[i + 1] + 1);
+            }
+            if i + wide < away.len() {
+                away[i] = away[i].min(away[i + wide] + 1);
+            }
+        }
+        Self {
+            y,
+            end,
+            low,
+            high,
+            away,
+        }
+    }
+
+    /// How far across `p` is from the nearest of these goals: every way to one from outside their box can go by the box's
+    /// nearest cell.
+    fn across(&self, p: Pos) -> i32 {
+        let x = p.x.clamp(self.low.0, self.high.0);
+        let z = p.z.clamp(self.low.1, self.high.1);
+        let wide = (self.high.0 - self.low.0 + 1) as usize;
+        let i = (z - self.low.1) as usize * wide + (x - self.low.0) as usize;
+        (p.x - x).abs() + (p.z - z).abs() + self.away[i]
     }
 }
 
@@ -560,6 +663,35 @@ impl Reach {
             } else {
                 self.count - 1
             };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worldgen::Rng;
+
+    /// Many goals laid out in tables answer as they do looked at one by one, from inside and outside their box: a search
+    /// opens the same cells in the same order.
+    #[test]
+    fn many_goals_answer_as_each_looked_at() {
+        let mut rng = Rng::new(7);
+        let mut draw = |n: u64| (rng.next_u64() % n) as i32;
+        for count in [Goals::FEW + 1, 200, 900] {
+            let goals: Vec<(Pos, u32)> = (0..count)
+                .map(|_| {
+                    let p = Pos::new(20 + draw(25), 5 + draw(4), 30 + draw(18));
+                    (p, 40 * draw(3) as u32)
+                })
+                .collect();
+            let (many, few) = (Goals::new(&goals), Goals::Few(&goals));
+            assert!(matches!(many, Goals::Many { .. }));
+            for _ in 0..4000 {
+                let p = Pos::new(draw(64), draw(14), draw(64));
+                assert_eq!(many.least_left(p, 5), few.least_left(p, 5), "{p:?}");
+                assert_eq!(many.end_at(p), few.end_at(p), "{p:?}");
+            }
         }
     }
 }
