@@ -28,7 +28,7 @@ func run() -> bool:
 	main.set_level_cut(false)
 	await kit.park_mouse()
 	var failed: Array[String] = []
-	for check: Callable in [_stones_put_down, _count_of_a_drag, _items_without_lamps, _face_changed_twice, _dwarves_of_a_new_seed, _eye_resized]:
+	for check: Callable in [_stones_put_down, _count_of_a_drag, _items_without_lamps, _face_changed_twice, _dwarves_of_a_new_seed, _eye_resized, _eye_asleep]:
 		var wrong: String = await check.call()
 		print("stale: %s: %s" % [check.get_method(), "up to date" if wrong.is_empty() else wrong])
 		if not wrong.is_empty():
@@ -224,3 +224,24 @@ func _differ(a: Image, b: Image) -> float:
 			all += 1
 			off += int(absf(c.r - d.r) + absf(c.g - d.g) + absf(c.b - d.b) > 0.3)
 	return float(off) / all
+
+
+## F3 gives no cost for what a sleeping dwarf sees: nothing is drawn.
+func _eye_asleep() -> String:
+	main.sim.set_needs(true)
+	main.sim.set_dwarf_needs(0, 1.0, 0.0)
+	if not await kit.step_until(func(): return main.dwarves[0].eyes_shut(), 120.0):
+		return "very tired, he does not sleep"
+	Engine.time_scale = 1.0
+	kit.key(KEY_F3)
+	await kit.real_seconds(2.0)
+	var told := ""
+	for line: String in main.perf._label.text.split("\n"):
+		if line.begins_with("dwarf's eyes"):
+			told = line
+	var drawing: bool = main.eye.drawing()
+	kit.key(KEY_F3)
+	main.eye.close()
+	main.sim.set_needs(false)
+	print("stale: asleep, F3 says '%s'" % told)
+	return "" if not drawing and not told.contains("GPU") else "asleep, F3 gives a cost for his eyes"

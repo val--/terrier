@@ -52,7 +52,7 @@ func _process(delta: float) -> void:
 	var eye_line := ""
 	if main.eye.visible:
 		var seen: RID = main.eye.view_rid()
-		eye_line = "dwarf's eyes %dx%d, at most %d a second: GPU %.1f ms   render CPU %.1f ms\n" % [main.eye.view_size().x,
+		eye_line = "dwarf's eyes: not drawn, he sleeps\n" if main.eye.lids >= 1.0 else "dwarf's eyes %dx%d, at most %d a second: GPU %.1f ms   render CPU %.1f ms\n" % [main.eye.view_size().x,
 			main.eye.view_size().y, roundi(1.0 / main.eye.INTERVAL), RenderingServer.viewport_get_measured_render_time_gpu(seen),
 			RenderingServer.viewport_get_measured_render_time_cpu(seen)]
 	_label.text = "\n".join([
