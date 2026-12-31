@@ -666,8 +666,7 @@ impl Sim {
     /// must still let him walk between all the cells he can walk between now that are still
     /// ground to stand on. That covers "he could not get back to where he is now", digging
     /// himself into a pocket he already stands in, and digging away the only ground a dwarf has.
-    /// It costs a flood fill of the world with the order done per group of dwarves the order
-    /// touches, usually none (see `joined_nearby`). `Unreachable` (every rule passes, the trap
+    /// It costs walks from the ground round the order until they meet (`stays_joined`). `Unreachable` (every rule passes, the trap
     /// rule included, but no dwarf reaches a cell to work it from now) refuses nothing
     /// (`DigError::refuses`): `order` gives it, and it waits. The trap rule is checked for such an
     /// order on the world with every task done too (`check_order_with`).
@@ -681,8 +680,8 @@ impl Sim {
     }
 
     /// Same answer as `check_order`, given `self.reaches()` of this same state: many checks (hover
-    /// feedback every frame) then cost no path search, and a flood fill only for orders that
-    /// pass every other rule and that `joined_nearby` cannot clear.
+    /// feedback every frame) then cost no path search, and the trap rule's walks only for orders
+    /// that pass every other rule.
     ///
     /// An order no dwarf can reach now is checked as `order_area` checks a block of an area: on
     /// the world with every task done (`later`), where the trap rule refuses it if a dwarf reaches
@@ -774,7 +773,7 @@ impl Sim {
         let changed: Vec<Pos> = undo.iter().map(|&(p, _)| p).collect();
         let spots = order_spots(&self.world, after, target, kind);
         // The trap rule holds for an order no dwarf reaches too: it is given, to wait
-        // (`DigError::refuses`). Far from every dwarf, `joined_nearby` clears it at once.
+        // (`DigError::refuses`). Far from every dwarf, it is cleared at once.
         let result = if spots.is_empty() && kind.ramp().is_some() && !kind.is_step() {
             Err(DigError::NoRampSide)
         } else if !reaches.iter().all(|r| stays_joined(after, &changed, r)) {
@@ -1191,7 +1190,7 @@ impl Sim {
             return Err(DigError::Unreachable);
         }
         // In his region, so a walk to each exists. Held spots are left out before the trap check
-        // (a flood fill at worst): a task whose spots are all held waits, and idle dwarves ask
+        // (long walks at worst): a task whose spots are all held waits, and idle dwarves ask
         // again every tick.
         // Nor on the block another digs, though its turn has not come (`leaving_blocks`): each on the other's, both would wait forever.
         let taken: Vec<Pos> = (self.taken_blocks())

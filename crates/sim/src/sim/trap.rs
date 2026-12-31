@@ -21,7 +21,7 @@ impl Sim {
     /// order's. That is no trap, so the dwarves themselves decide then (`dwarves_stay_joined`).
     ///
     /// Most changes are far from any dwarf's feet and leave the ground around them joined: then
-    /// `joined_nearby` holds for every region, which needs no region to tell (`ground_stays_joined`).
+    /// `stays_joined` holds for every region, which needs no region to tell (`ground_stays_joined`).
     pub(super) fn change_traps(&mut self, pos: Pos, to: Block) -> bool {
         let (of, mut after) = self.take_scratch_world();
         let was = after.block(pos);
@@ -63,7 +63,7 @@ impl Sim {
         })
     }
 
-    /// `joined_nearby` for every region at once, `after` being the world with `changed` changed:
+    /// `stays_joined` for every region at once, told by paths near the change only, `after` being the world with `changed` changed:
     /// every dwarf still has ground under his feet, and paths near the change join all the cells
     /// around it still standable. Then in each region, its cells around the change are joined
     /// (moves are two-way, so all those cells are one group), or none is left and the region

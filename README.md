@@ -1311,9 +1311,9 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
 - The hover check (`hover_query_timing`, on the 11 083 hits of the default camera's rays):
   `Sim::check_dig` 0.31 ms on average (p99 0.43, max 1.26); `check_dig_with`, given the flood
   fills of where the dwarves can walk (`Sim::reaches`) as the bridge keeps them (`dig_check.rs`),
-  0.0049 ms (p99 0.017, max 0.37): nearly all of a check is those flood fills. The trap rule's
-  flood fill of the world after the order runs only when the cells around the changed blocks do
-  not stay joined nearby (`joined_nearby` in `crates/sim/src/sim/trap.rs`).
+  0.0049 ms (p99 0.017, max 0.37): nearly all of a check is those flood fills. The trap rule
+  walks from the cells around each changed block until they meet, and over the whole world only
+  when nothing near joins them (`stays_joined` in `crates/sim/src/sim/trap.rs`).
 - Ticks, 600 per case:
   `tick_timing` (3 dwarves, 10 dig orders) 0.006 ms on average (max 0.56);
   `crowd_tick_timing_50_orders` (50 dwarves, 50 orders) 0.030 ms (p99 0.55, max 1.6);
@@ -1609,8 +1609,8 @@ Free time (50 dwarves, 0.01 to 0.02 ms a tick at any size) does not grow with th
 hover check (given the bridge's kept walk regions, 0.002 ms on average at 48, 0.06 at 256) hardly:
 they look near the dwarves. Everything else that
 grows does so with the world's volume, from the flood fills of where the dwarves can walk
-(`Sim::reaches`, 2.0 ms at 128, 16 unoptimised) and of the trap rule, redone after a block changes and
-for each order: a dig order costs about one. The map repaint (the whole level, on each block
+(`Sim::reaches`, 2.0 ms at 128, 16 unoptimised), redone for each order: a dig order costs about one. A tick seldom needs
+one: the regions follow each block changed, and the trap rule looks round the change only. The map repaint (the whole level, on each block
 change) and the 3D level cut's caps (the whole world) grow the same way. Rendering frames grow
 less (the view shows as many cells); xvfb is software rendering, so only those ratios mean
 anything.

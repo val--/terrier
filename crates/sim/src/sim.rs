@@ -990,8 +990,8 @@ impl Sim {
     }
 
     /// Brings the cached `reaches()` up to date after the blocks `changed` changed (a block dug
-    /// or carved, blocks revealed, a tree felled), with no flood fill of the world when the
-    /// change is local (`trap::update_regions`); else drops it, for a full `reaches()` when next
+    /// or carved, blocks revealed, a tree felled), with no flood fill of the world unless
+    /// the change cuts a region in two or joins two (`trap::update_regions`); then drops it, for a full `reaches()` when next
     /// needed. Kept only when it is `self.reaches()` exactly, regions in the same order: every
     /// dwarf still stands on ground in one, the first dwarf's region first, and so on.
     fn update_reaches(&mut self, changed: &[Pos]) {
