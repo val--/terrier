@@ -78,17 +78,26 @@ func msec() -> int:
 	return GameSpeed.usec() / 1000
 
 
+## The longest a turn of the camera may take, in ms of the frames' real time.
+const TURN_LIMIT := 5000
+
+
 ## Presses a key that turns the camera (Q, E, or O for its angle) and waits until it has turned: a wait
-## of so many seconds ends before the turn does when frames are long.
-func turn_key(code: Key) -> void:
+## of so many seconds ends before the turn does when frames are long. Fails when it is still turning after
+## TURN_LIMIT, as with the game's time stopped, and returns false.
+func turn_key(code: Key) -> bool:
 	var before: Tween = main.rig._turning
 	key(code)
 	for i in 10:  # the key is handled within a frame or two
 		if main.rig._turning != before:
 			break
 		await node.get_tree().process_frame
+	var start := msec()
 	while main.rig._turning != null and main.rig._turning.is_running():
+		if msec() - start > TURN_LIMIT:
+			return fail("the camera still turns %d ms after %s (time scale %s)" % [TURN_LIMIT, OS.get_keycode_string(code), Engine.time_scale])
 		await node.get_tree().process_frame
+	return true
 
 
 ## Waits for `n` frames drawn.
