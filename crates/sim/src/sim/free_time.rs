@@ -20,6 +20,7 @@
 //! nothing here searches a path every tick.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -612,14 +613,14 @@ impl Sim {
     /// The blocks tasks change.
     pub(super) fn taken_cells(&self) -> Taken {
         Taken {
-            designated: self.leaving_blocks().collect(),
+            designated: self.leaving_set(),
         }
     }
 }
 
 /// See `Sim::taken_cells`.
 pub(super) struct Taken {
-    pub(super) designated: BTreeSet<Pos>,
+    pub(super) designated: Arc<BTreeSet<Pos>>,
 }
 
 impl Taken {

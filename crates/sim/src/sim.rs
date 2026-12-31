@@ -14,6 +14,7 @@ mod fill;
 mod free_time;
 mod haul;
 mod items;
+mod kept;
 mod more;
 mod needs;
 mod outlets;
@@ -26,7 +27,9 @@ mod tasks;
 mod trap;
 mod way_in;
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +47,7 @@ use free_time::{Doing, FreeTime};
 pub use haul::HaulJob;
 use items::Items;
 pub use items::{ItemKind, STACK_MAX, Stack, StockpileError, holds_items, rest_cell};
+use kept::Kept;
 pub use more::{MORE_WAYS, MoreWay};
 use needs::NeedJob;
 pub use needs::{
@@ -558,10 +562,10 @@ pub struct Sim {
     /// The world as the colony knows it (`Known::masked`): every unknown block is rock. Dwarves
     /// plan on it and the views draw it. Not saved: `load_json` rebuilds it.
     #[serde(skip, default = "save::placeholder_world")]
-    world: World,
+    world: Kept<World>,
     dwarves: Vec<Dwarf>,
     /// Every task not done or failed yet, reserved or not, oldest first.
-    tasks: Vec<Task>,
+    tasks: Kept<Vec<Task>>,
     next_order: u64,
     /// The rooms ordered, as long as something of them is left to do (and until the next is ordered).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -579,6 +583,9 @@ pub struct Sim {
     reach_cache: ReachCache,
     #[serde(skip)]
     trapping: Trapping,
+    /// The set of blocks tasks take away as last built (`leaving_set`). Not saved.
+    #[serde(skip)]
+    leaving: LeavingCache,
     /// The path search arrays of the walks to an item, a place or a meal (`walk_to_goal`), kept
     /// from one to the next: new ones cost the size of the world each time. Not saved.
     #[serde(skip)]
@@ -620,6 +627,19 @@ struct Trapping {
 }
 
 impl PartialEq for Trapping {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// The set of `Sim::leaving_blocks`, with what it was built from: the stamps of the tasks and the world, and the orders
+/// being dug, by dwarf. Derived state.
+#[derive(Clone, Debug, Default)]
+struct LeavingCache(RefCell<Option<(LeavingKey, Arc<BTreeSet<Pos>>)>>);
+
+type LeavingKey = (u64, u64, Vec<OrderId>);
+
+impl PartialEq for LeavingCache {
     fn eq(&self, _: &Self) -> bool {
         true
     }
@@ -725,11 +745,11 @@ impl Sim {
         Self {
             seed,
             tick: 0,
-            world: known.masked(&world),
+            world: Kept::new(known.masked(&world)),
             truth: world,
             known,
             dwarves,
-            tasks: Vec::new(),
+            tasks: Kept::new(Vec::new()),
             rooms: Vec::new(),
             upset: BTreeSet::new(),
             next_order: 0,
@@ -737,6 +757,7 @@ impl Sim {
             items: Items::default(),
             reach_cache: ReachCache::default(),
             trapping: Trapping::default(),
+            leaving: LeavingCache::default(),
             walk_paths: PathCache::default(),
             plain_routes: false,
             stops: Stops::default(),
@@ -1014,7 +1035,7 @@ impl Sim {
         if !(self.tasks.iter()).any(|t| tasks::manhattan(t.target, at) <= 2) {
             return;
         }
-        let designated: BTreeSet<Pos> = self.leaving_blocks().collect();
+        let designated = self.leaving_set();
         let on_task = |c: Pos| designated.contains(&c) || designated.contains(&c.down());
         if !on_task(at) {
             return;

@@ -276,7 +276,7 @@ impl Sim {
         let hold = if fills == 0 {
             steps_hold(world)
         } else {
-            let after = scratch.get_or_insert_with(|| world.clone());
+            let after = scratch.get_or_insert_with(|| World::clone(world));
             for &(p, kind) in &orders[..fills] {
                 after.set_block(p, super::block_after(world, p, p, kind));
             }
@@ -308,7 +308,7 @@ impl Sim {
         if !orders.iter().any(|(_, kind)| kind.builds()) {
             return Some(orders.to_vec());
         }
-        let world = scratch.get_or_insert_with(|| self.world.clone());
+        let world = scratch.get_or_insert_with(|| World::clone(&self.world));
         let flight = |y: i32| {
             (orders.iter())
                 .find(|(p, kind)| kind.is_step() && p.y == y)

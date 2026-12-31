@@ -11,6 +11,7 @@
 //! worker never steps off his spot.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use super::free_time::{Doing, Taken};
 use super::{DigJob, DigStage, Dwarf, Errand, Idle, Job, Sim};
@@ -225,7 +226,7 @@ impl Sim {
             return None;
         }
         let mut taken = self.taken_cells();
-        taken.designated = dug;
+        taken.designated = Arc::new(dug);
         self.walk_to_room(i, &taken).map(Room::Walk)
     }
 

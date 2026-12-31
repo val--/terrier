@@ -1014,13 +1014,17 @@ impl Sim {
             .filter(|t| reserved.contains(&t.id) || !out_of_reach(world, t.target, t.kind, regions))
             .filter_map(|t| t.room.map(|r| r.room))
             .collect();
-        for t in &mut self.tasks {
-            if t.kind == OrderKind::Dig
+        let stranded = |t: &Task| {
+            t.kind == OrderKind::Dig
                 && t.room.is_some_and(|r| !busy.contains(&r.room))
                 && !out_of_reach(world, t.target, OrderKind::BringDown, regions)
-            {
-                t.kind = OrderKind::BringDown;
-            }
+        };
+        // Seldom any: the tasks are left alone then, and what is kept of them holds (`Kept`).
+        let down: Vec<usize> = (0..self.tasks.len())
+            .filter(|&k| stranded(&self.tasks[k]))
+            .collect();
+        for k in down {
+            self.tasks[k].kind = OrderKind::BringDown;
         }
     }
 

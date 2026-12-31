@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -442,7 +443,7 @@ struct Planning {
     /// Redone when a task fails.
     spots: BTreeMap<Pos, Result<Spots, DigError>>,
     /// `Sim::leaving_blocks`, for `spots`.
-    designated: BTreeSet<Pos>,
+    designated: Arc<BTreeSet<Pos>>,
     /// The blocks the orders of the last trap check that passed change, and what they become
     /// (`changes`): the world with them done traps nobody.
     safe: Option<BTreeMap<Pos, Block>>,
@@ -452,8 +453,8 @@ struct Planning {
 impl Planning {
     fn new(sim: &Sim) -> Self {
         Self {
-            designated: sim.leaving_blocks().collect(),
-            scratch: sim.world.clone(),
+            designated: sim.leaving_set(),
+            scratch: World::clone(&sim.world),
             spots: BTreeMap::new(),
             safe: None,
             path: PathSearch::default(),
@@ -488,7 +489,7 @@ impl Planning {
 
     /// After a task failed: its blocks are free again.
     fn task_failed(&mut self, sim: &Sim) {
-        self.designated = sim.leaving_blocks().collect();
+        self.designated = sim.leaving_set();
         self.spots.clear();
     }
 
@@ -591,14 +592,37 @@ impl Sim {
     /// turn has not come (`later_turns`), which those over it are dug from, but for a block a dwarf digs already.
     pub(super) fn leaving_blocks(&self) -> impl Iterator<Item = Pos> + '_ {
         let later = self.later_turns();
-        let dug = |t: &Task| {
-            (self.dwarves.iter())
-                .filter_map(|d| d.dig_job())
-                .any(|j| j.order == t.id && matches!(j.stage, DigStage::Digging { .. }))
-        };
+        let dug: Vec<OrderId> = self.orders_dug().collect();
         (self.tasks.iter())
-            .filter(move |t| !t.kind.is_smoothing() && (!later(t) || dug(t)))
+            .filter(move |t| !t.kind.is_smoothing() && (!later(t) || dug.contains(&t.id)))
             .flat_map(|t| order_blocks(&self.world, t.target, t.kind))
+    }
+
+    /// The orders whose block a dwarf digs now, by dwarf.
+    fn orders_dug(&self) -> impl Iterator<Item = OrderId> + '_ {
+        (self.dwarves.iter())
+            .filter_map(|d| d.dig_job())
+            .filter(|j| matches!(j.stage, DigStage::Digging { .. }))
+            .map(|j| j.order)
+    }
+
+    /// `leaving_blocks` as a set, the one kept when nothing it is made from has changed: every walk, bed and assignment asks
+    /// for it, and it holds every block ordered.
+    pub(super) fn leaving_set(&self) -> Arc<BTreeSet<Pos>> {
+        let key = (
+            self.tasks.stamp(),
+            self.world.stamp(),
+            self.orders_dug().collect(),
+        );
+        let mut kept = self.leaving.0.borrow_mut();
+        match &*kept {
+            Some((of, blocks)) if *of == key => blocks.clone(),
+            _ => {
+                let blocks: Arc<BTreeSet<Pos>> = Arc::new(self.leaving_blocks().collect());
+                *kept = Some((key, blocks.clone()));
+                blocks
+            }
+        }
     }
 
     /// True when a task changes `block` and waits for a way in: no cell next to its target is
@@ -707,7 +731,7 @@ impl Sim {
         if whole.iter().any(|(p, _)| designated.contains(p)) {
             return Err(DigError::AlreadyOrdered);
         }
-        let after = scratch.get_or_insert_with(|| self.world.clone());
+        let after = scratch.get_or_insert_with(|| World::clone(&self.world));
         if whole.len() > 1 {
             let joined = super::spiral::leaves_joined(after, &whole, reaches);
             let beside = |p: &Pos| {

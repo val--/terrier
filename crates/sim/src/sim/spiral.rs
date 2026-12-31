@@ -357,7 +357,7 @@ impl Sim {
         let mut scratch: Scratch = None;
         let (w, access, carved) = (windings.into_iter())
             .find_map(|(_, w, foot, carved)| {
-                let world = scratch.get_or_insert_with(|| world.clone());
+                let world = scratch.get_or_insert_with(|| World::clone(world));
                 let builds = carved.iter().any(|(_, kind)| kind.builds());
                 let can_be = !builds || one_by_one(world, low, high, &[], &carved, reaches);
                 (can_be && leaves_joined(world, &carved, reaches))

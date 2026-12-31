@@ -6,8 +6,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    DigJob, DigStage, DwarfId, Job, OrderId, OrderKind, Priority, SLOW_SWING_TICKS, Sim, free_time,
-    haul, items, ladder_wall_for, needs, order_blocks,
+    DigJob, DigStage, DwarfId, Job, Kept, OrderId, OrderKind, Priority, SLOW_SWING_TICKS, Sim,
+    free_time, haul, items, ladder_wall_for, needs, order_blocks,
 };
 use crate::path::{Pace, move_between};
 use crate::world::{Block, Pos, World};
@@ -121,7 +121,7 @@ impl Sim {
         if !sim.known.fits(&sim.truth) {
             return Err(LoadError::Inconsistent("known blocks do not fit the world"));
         }
-        sim.world = sim.known.masked(&sim.truth);
+        sim.world = Kept::new(sim.known.masked(&sim.truth));
         if save.format == 10 {
             wall_old_ladders(&mut sim);
         }
@@ -208,7 +208,7 @@ fn check_tasks(sim: &Sim) -> Result<(), &'static str> {
     if !sim.tasks.iter().all(|t| sim.world.in_bounds(t.target)) {
         return Err("a task's target outside the world");
     }
-    for t in &sim.tasks {
+    for t in sim.tasks.iter() {
         if let Some((block, hits)) = t.progress {
             let needed = super::hits_needed(&sim.world, block, t.kind);
             if !order_blocks(&sim.world, t.target, t.kind).contains(&block)
@@ -287,7 +287,7 @@ fn wall_old_ladders(sim: &mut Sim) {
         let wall = ladder_wall_for(&sim.world, &column);
         for &p in &column {
             left.remove(&p);
-            for world in [&mut sim.truth, &mut sim.world] {
+            for world in [&mut sim.truth, &mut *sim.world] {
                 if world.is_ladder(p) {
                     world.set_block(p, Block::ladder(world.get(p), wall));
                 }
@@ -298,7 +298,7 @@ fn wall_old_ladders(sim: &mut Sim) {
                 *kind = OrderKind::Ladder(wall);
             }
         };
-        for t in &mut sim.tasks {
+        for t in sim.tasks.iter_mut() {
             wall_of(&mut t.kind, t.target);
         }
         for d in &mut sim.dwarves {
@@ -323,6 +323,6 @@ fn give_start_food(sim: &mut Sim) {
 }
 
 /// Stands in for `Sim::world` while a save is read; `load_json` rebuilds it.
-pub(super) fn placeholder_world() -> World {
-    World::new(Pos::new(1, 1, 1))
+pub(super) fn placeholder_world() -> Kept<World> {
+    Kept::new(World::new(Pos::new(1, 1, 1)))
 }
