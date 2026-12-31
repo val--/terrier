@@ -921,6 +921,24 @@ mod tests {
         assert_eq!(copy, *sim.world);
     }
 
+    impl Sim {
+        /// Panics unless the copy of the world kept to try changes on is there and is the world.
+        pub(in crate::sim) fn assert_scratch_is_the_world(&self) {
+            let (of, copy) = self.scratch.world.as_ref().expect("a copy kept");
+            assert_eq!(*of, self.world.stamp());
+            // The objects may come in another order.
+            let mut objects = copy.objects().to_vec();
+            objects.sort_by_key(|o| o.pos);
+            let mut real = self.world.objects().to_vec();
+            real.sort_by_key(|o| o.pos);
+            assert_eq!(objects, real);
+            let size = self.world.size();
+            let mut cells = (0..grid_volume(size)).map(|i| crate::world::grid_cell(size, i));
+            assert!(cells.all(|p| copy.block(p) == self.world.block(p)
+                && copy.object_at(p) == self.world.object_at(p)));
+        }
+    }
+
     /// The kept copy of the world is the world, after digs, ramps, fellings and the orders tried on it in between.
     #[test]
     fn the_scratch_world_follows_the_world() {
@@ -940,21 +958,11 @@ mod tests {
             let kept = sim.scratch.world.is_some();
             let report = sim.tick();
             let changed = !report.changed_blocks.is_empty() || !report.felled.is_empty();
-            let Some((of, copy)) = &sim.scratch.world else {
+            if sim.scratch.world.is_none() {
                 continue;
-            };
-            assert_eq!(*of, sim.world.stamp());
+            }
             changes += usize::from(changed && kept);
-            // The objects may come in another order.
-            let mut objects = copy.objects().to_vec();
-            objects.sort_by_key(|o| o.pos);
-            let mut real = sim.world.objects().to_vec();
-            real.sort_by_key(|o| o.pos);
-            assert_eq!(objects, real);
-            let size = sim.world.size();
-            let mut cells = (0..grid_volume(size)).map(|i| crate::world::grid_cell(size, i));
-            assert!(cells.all(|p| copy.block(p) == sim.world.block(p)
-                && copy.object_at(p) == sim.world.object_at(p)));
+            sim.assert_scratch_is_the_world();
             followed += 1;
         }
         assert!(followed > 0 && changes > 50, "{changes} changes");

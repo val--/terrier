@@ -8,7 +8,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::rooms::in_box;
-use super::trap::{changes, do_orders, joined_after, stays_joined, undo_orders, world_after};
+use super::trap::{
+    changes, do_orders, joined_after, stays_joined, undo_orders, update_regions, world_after,
+};
 use super::{
     DigJob, DigStage, DwarfId, Event, Idle, Job, OrderId, RoomTurn, Sim, TickReport, walked,
 };
@@ -938,8 +940,11 @@ impl Sim {
         targets: &[Pos],
         kind: OrderKind,
     ) -> Vec<Result<OrderId, DigError>> {
-        let reaches = self.reaches();
-        let waves = self.area_waves(targets, kind, &reaches);
+        let reaches = self.kept_reaches();
+        let (of, world) = self.take_scratch_world();
+        let mut scratch = Some(world);
+        let waves = self.area_waves(&mut scratch, targets, kind, &reaches);
+        self.keep_scratch_world((of, scratch.expect("given back")));
         // The tasks in the order the waves take them, each wave's in the targets' order.
         let mut taken: Vec<(usize, usize)> = (waves.iter().enumerate())
             .filter_map(|(i, w)| Some((*w.as_ref().ok()?, i)))
@@ -963,16 +968,16 @@ impl Sim {
         kind: OrderKind,
         reaches: &[Reach],
     ) -> Vec<Result<(), DigError>> {
-        (self.area_waves(targets, kind, reaches).into_iter())
-            .map(|w| w.map(|_| ()))
-            .collect()
+        let waves = self.area_waves(&mut None, targets, kind, reaches);
+        waves.into_iter().map(|w| w.map(|_| ())).collect()
     }
 
     /// `order_area`'s rule, ordering nothing: for each target, the wave that takes it (0: now,
     /// as a click would; 1 and on: once the tasks and the waves before are done; `usize::MAX`:
-    /// out of reach even then, it waits), or why not.
+    /// out of reach even then, it waits), or why not. `scratch` as in `check_order_in`.
     fn area_waves(
         &self,
+        scratch: &mut Option<World>,
         targets: &[Pos],
         kind: OrderKind,
         reaches: &[Reach],
@@ -983,13 +988,12 @@ impl Sim {
             targets.len(),
             "distinct targets"
         );
-        let mut scratch = None;
         let mut designated: BTreeSet<Pos> = self.designated_blocks().collect();
         // The orders taken so far, in the order they would be given.
         let mut taken: Vec<(Pos, OrderKind)> = Vec::new();
         let mut results: Vec<Result<usize, DigError>> = Vec::with_capacity(targets.len());
         for &p in targets {
-            let result = self.check_order_in(&mut scratch, &designated, p, kind, reaches);
+            let result = self.check_order_in(scratch, &designated, p, kind, reaches);
             if result.is_ok() {
                 designated.extend(order_blocks(&self.world, p, kind));
                 let whole = self.whole_dig(p, kind);
@@ -998,14 +1002,34 @@ impl Sim {
             }
             results.push(result.map(|()| 0));
         }
+        // The world of the next wave and the regions in it, made from the last one's by the orders not done on it yet.
+        let mut regions: Vec<Reach> = Vec::new();
+        let later = scratch.get_or_insert_with(|| World::clone(&self.world));
+        let mut undo = Vec::new();
+        let mut to_do: Vec<(Pos, OrderKind)> = (self.tasks.iter())
+            .map(|t| (t.target, t.kind))
+            .chain(taken)
+            .collect();
         for wave in 1.. {
-            let (mut later, regions) = self.later(&taken);
+            if !results.contains(&Err(DigError::Unreachable)) {
+                break;
+            }
+            let done = undo.len();
+            do_orders(later, &to_do, &mut undo);
+            let changed: Vec<Pos> = undo[done..].iter().map(|&(p, _)| p).collect();
+            if wave == 1
+                || !update_regions(later, &changed, &mut regions)
+                || !self.are_regions_in(later, &regions)
+            {
+                regions = self.regions_in(later);
+            }
+            to_do.clear();
             let mut took = Vec::new();
             for (i, &p) in targets.iter().enumerate() {
                 if results[i] != Err(DigError::Unreachable) {
                     continue;
                 }
-                match takes_later(&mut later, &regions, p, kind) {
+                match takes_later(later, &regions, p, kind) {
                     Ok(true) => took.push(i),
                     Ok(false) => {}
                     Err(reason) => results[i] = Err(reason),
@@ -1016,9 +1040,10 @@ impl Sim {
             }
             for i in took {
                 results[i] = Ok(wave);
-                taken.push((targets[i], kind));
+                to_do.push((targets[i], kind));
             }
         }
+        undo_orders(later, &mut undo);
         // Out of reach even with every task done: ordered last, to wait for a way in.
         for r in &mut results {
             if *r == Err(DigError::Unreachable) {
@@ -1125,13 +1150,27 @@ impl Sim {
             .chain(more.iter().copied())
             .collect();
         let (later, _) = world_after(&self.world, &tasks);
+        let regions = self.regions_in(&later);
+        (later, regions)
+    }
+
+    /// The regions the dwarves walk in were the world `later`, but for those with no ground under them there.
+    fn regions_in(&self, later: &World) -> Vec<Reach> {
         let mut regions: Vec<Reach> = Vec::new();
         for d in &self.dwarves {
             if later.is_standable(d.pos) && !walked(&regions, d.pos) {
-                regions.push(Reach::new(&later, &[d.pos]));
+                regions.push(Reach::new(later, &[d.pos]));
             }
         }
-        (later, regions)
+        regions
+    }
+
+    /// Whether `regions`, brought up to date to `later`, are those of the dwarves (`regions_in`): each who has ground under
+    /// him is in one, and none is left without a dwarf.
+    fn are_regions_in(&self, later: &World, regions: &[Reach]) -> bool {
+        let standing = || (self.dwarves.iter()).filter(|d| later.is_standable(d.pos));
+        standing().all(|d| walked(regions, d.pos))
+            && (regions.iter()).all(|r| standing().any(|d| r.contains(d.pos)))
     }
 
     /// The path dwarf `i` takes to do a task, or why he cannot. `Unreachable` is his alone (no
@@ -2272,12 +2311,8 @@ mod tests {
     use super::*;
     use crate::world::BlockKind;
 
-    /// A 20 x 20 room drawn in a mountain two blocks behind its face waits at no planning cost:
-    /// with ten dwarves idle every tick, its 400 tasks never reach `plan` (no trap check, no path
-    /// search), only `assign`'s lookup of the cells next to each in the cached regions. Once its
-    /// entrance is ordered, the way in is found and the digging starts.
-    #[test]
-    fn a_large_waiting_room_costs_no_plan_a_tick() {
+    /// Open ground at level 3, and from x = 8 on a mountain three blocks high.
+    fn mountain() -> World {
         let mut world = World::new(Pos::new(32, 8, 32));
         for z in 0..32 {
             for x in 0..32 {
@@ -2286,6 +2321,16 @@ mod tests {
                 }
             }
         }
+        world
+    }
+
+    /// A 20 x 20 room drawn in a mountain two blocks behind its face waits at no planning cost:
+    /// with ten dwarves idle every tick, its 400 tasks never reach `plan` (no trap check, no path
+    /// search), only `assign`'s lookup of the cells next to each in the cached regions. Once its
+    /// entrance is ordered, the way in is found and the digging starts.
+    #[test]
+    fn a_large_waiting_room_costs_no_plan_a_tick() {
+        let world = mountain();
         let spawns: Vec<Pos> = (0..10)
             .map(|i| Pos::new(1 + i % 5, 3, 13 + i / 5))
             .collect();
@@ -2314,5 +2359,115 @@ mod tests {
         }
         assert!(PLANS.with(|n| n.get()) > before);
         assert!(sim.tasks().len() < 400, "the room's digging began");
+    }
+
+    /// `area_waves` told plainly: the regions found anew, and each wave on a new copy of the world.
+    fn plain_waves(sim: &Sim, targets: &[Pos], kind: OrderKind) -> Vec<Result<usize, DigError>> {
+        let reaches = sim.reaches();
+        let mut clicks = sim.clone();
+        let mut taken = Vec::new();
+        let mut results: Vec<Result<usize, DigError>> = (targets.iter())
+            .map(|&p| {
+                let designated = clicks.designated_blocks().collect();
+                clicks.check_order_in(&mut None, &designated, p, kind, &reaches)?;
+                clicks.push_whole(p, kind);
+                taken.push((p, kind));
+                Ok(0)
+            })
+            .collect();
+        for wave in 1.. {
+            let (mut later, regions) = sim.later(&taken);
+            let before = taken.len();
+            for (result, &p) in results.iter_mut().zip(targets) {
+                if *result == Err(DigError::Unreachable) {
+                    match takes_later(&mut later, &regions, p, kind) {
+                        Ok(true) => {
+                            *result = Ok(wave);
+                            taken.push((p, kind));
+                        }
+                        Ok(false) => {}
+                        Err(reason) => *result = Err(reason),
+                    }
+                }
+            }
+            if taken.len() == before {
+                break;
+            }
+        }
+        for r in &mut results {
+            if *r == Err(DigError::Unreachable) {
+                *r = Ok(usize::MAX);
+            }
+        }
+        results
+    }
+
+    /// Drags given one on top of the other in a colony at work at the foot of a mountain, which has its regions and its copy of the world kept: each
+    /// gives the orders `plain_waves` tells, in its order, and leaves the copy as it was.
+    #[test]
+    fn an_area_is_ordered_from_what_is_kept_as_from_scratch() {
+        let mut world = mountain();
+        for (x, z) in (0..32).flat_map(|x| (0..32).map(move |z| (x, z))) {
+            if (x * 7 + z * 3) % 11 == 0 && x != 1 {
+                world.add_object(ObjectKind::Tree, Pos::new(x, if x >= 8 { 6 } else { 3 }, z));
+            }
+        }
+        let spawns: Vec<Pos> = (0..6).map(|i| Pos::new(1, 3, 10 + 2 * i)).collect();
+        let mut sim = Sim::with_world(42, world, &spawns);
+        let mut seed: u64 = 7;
+        let mut next = |n: i32| {
+            seed = (seed.wrapping_mul(6_364_136_223_846_793_005))
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) % n as u64) as i32
+        };
+        let (mut warm, mut waiting, mut refused) = (0, 0, 0);
+        let mut taken = [0; 3];
+        for round in 0..60 {
+            let (kind, y) = [
+                (OrderKind::Dig, 3),
+                (OrderKind::Dig, 4),
+                (OrderKind::DigDown, 2),
+                (OrderKind::DigDown, 5),
+                (OrderKind::Fell, 3),
+                (OrderKind::Fell, 6),
+            ][next(6) as usize];
+            let low = Pos::new(next(24), y, next(24));
+            let (w, h) = (1 + next(9), 1 + next(9));
+            let targets: Vec<Pos> = (0..h)
+                .flat_map(|z| (0..w).map(move |x| low.offset(x, 0, z)))
+                .filter(|&p| sim.world.in_bounds(p))
+                .collect();
+            let waves = plain_waves(&sim, &targets, kind);
+            let mut plain: Vec<(usize, Pos)> = (waves.iter().zip(&targets))
+                .filter_map(|(w, &p)| Some(((*w).ok()?, p)))
+                .collect();
+            plain.sort_by_key(|&(w, _)| w);
+            let queued = sim.tasks.len();
+            warm += usize::from(sim.reach_cache.0.is_some());
+            let results = sim.order_area(&targets, kind);
+            assert_eq!(
+                (results.iter().map(|r| r.err())).collect::<Vec<_>>(),
+                (waves.iter().map(|w| w.err())).collect::<Vec<_>>(),
+                "round {round}"
+            );
+            assert_eq!(
+                (sim.tasks[queued..].iter().map(|t| t.target)).collect::<Vec<_>>(),
+                (plain.iter().map(|&(_, p)| p)).collect::<Vec<_>>(),
+                "round {round}"
+            );
+            sim.assert_scratch_is_the_world();
+            for wave in waves {
+                *match wave {
+                    Ok(usize::MAX) => &mut waiting,
+                    Ok(w) => &mut taken[w.min(2)],
+                    Err(_) => &mut refused,
+                } += 1;
+            }
+            for _ in 0..100 {
+                sim.tick();
+            }
+        }
+        let seen = [warm, taken[0], taken[1], taken[2], waiting, refused];
+        assert!(seen.iter().all(|&n| n > 20), "{seen:?}");
     }
 }

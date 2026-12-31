@@ -1063,8 +1063,8 @@ the player orders its entrance, or anything else opens a way to it (a ramp, a la
 by the usual rules (`crates/sim/tests/waiting.rs`). The sim takes them in waves: first what a click takes now, then, on the world
 as the colony knows it with every queued order done, each block left out whose cells around it a
 dwarf's region reaches there and that passes the trap rule there, again with those done, until a
-wave takes none, then last the blocks still out of reach (about 7 ms for a 20 by 20 room into a
-face, 1.5 ms for one with no way in, release build). The trap rule holds for an order out of
+wave takes none, then last the blocks still out of reach (about 3 ms for a 20 by 20 room into a
+face, 1 ms for one with no way in, release build). The trap rule holds for an order out of
 reach as for any (checked when given, when taken and at its last hit); a click on a block out of
 reach is refused at once, as the drag leaves it out, when it would trap a dwarf once a dwarf can
 reach it, with every queued order done (`Sim::check_order`: "a dwarf would be cut off from
@@ -1336,6 +1336,11 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
   average 2.6). Before a sleeper's check that a task changes the block he lies on or the one
   under it began with the tasks within two blocks of him, it gathered every task's blocks each
   tick: 0.32 ms a tick here.
+- `large_order_timing` (48 dwarves, 128 by 128 by 48, one drag over 35 by 35 blocks): 2.6 ms on the ground the dwarves
+  stand on, 1.4 ms on a hillside, 3.1 ms in rock with no way in, 8 ms from the face of a cliff inward, where each row waits
+  for the one before (31 Dec 2026, load average 2). It is the frame of the click; the tick after it takes 3.4 ms at most.
+  Most of the first two is the trap rule, asked for each block. Before the drag used the regions and the copy of the world
+  the sim keeps, and followed the regions from row to row instead of finding them again, these were 8, 7, 7 and 29 ms.
 - `hover_query_timing_with_orders` (128 by 128 world, the hover check over the blocks around the
   first dwarf): on a block out of reach, the check also runs the trap rule on the world with every
   queued order done, as a drag does, so that a click refuses what would trap once reachable:
