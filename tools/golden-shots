@@ -14,14 +14,18 @@ trap 'rm -rf "$XDG_DATA_HOME"' EXIT
 shoot() {
 	name=$1 scene=$2
 	shift 2
-	timeout 300 "$root/tools/xvfb-godot" --path "$root/godot" --fixed-fps 10 $scene -- --shots="$out" "$@" >"$out/$name.log" 2>&1 && return
-	echo "golden-shots: $name failed, see $out/$name.log" >&2
-	grep -E 'FAIL|SCRIPT ERROR' "$out/$name.log" >&2
-	failed=1
+	timeout 300 "$root/tools/xvfb-godot" --path "$root/godot" --fixed-fps 10 $scene -- --shots="$out" "$@" >"$out/$name.log" 2>&1
+	code=$?
+	# Godot goes on after a script, shader or resource error, and may still take every shot and exit with 0.
+	if grep -E 'ERROR:|FAIL|panicked' "$out/$name.log" >&2 || [ "$code" -ne 0 ]; then
+		echo "golden-shots: $name failed (exit $code), see $out/$name.log" >&2
+		failed=1
+	fi
 }
 failed=0
 # Without the editor, Godot draws a changed model or texture from its last import.
-if ! timeout 300 "${GODOT:-godot}" --headless --path "$root/godot" --import >"$out/import.log" 2>&1; then
+if ! timeout 300 "${GODOT:-godot}" --headless --path "$root/godot" --import >"$out/import.log" 2>&1 \
+	|| grep -E 'ERROR:|panicked' "$out/import.log" >&2; then
 	echo "golden-shots: the import failed, see $out/import.log" >&2
 	exit 1
 fi
