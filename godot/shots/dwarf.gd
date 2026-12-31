@@ -80,7 +80,7 @@ func run() -> bool:
 	await kit.shot("13_dwarf_walk")
 	if not await _wait_activity("digging"):
 		return false
-	if main.dwarf.has_model() and not await _dig_shots(target.block):
+	if main.dwarf.has_model() and not await _dig_shots(target.block, target.kind == "Rock"):
 		return false
 	var start := Time.get_ticks_msec()
 	while not main.sim.designated_blocks().is_empty():
@@ -104,7 +104,7 @@ func run() -> bool:
 ## Digging: the clip plays `dig`, is on its impact frame when each hit lands, and is shot at
 ## raise, strike, impact and recover from the side the camera starts on, then from the other side
 ## (slow motion, which slows the sim and the clip alike). False after failing.
-func _dig_shots(block: Vector3i) -> bool:
+func _dig_shots(block: Vector3i, rock: bool) -> bool:
 	await _close_up(0.3)
 	if not _check_animation("dig"):
 		return false
@@ -126,8 +126,8 @@ func _dig_shots(block: Vector3i) -> bool:
 	for side in ["a", "b"]:
 		for phase in [["raise", 0.2], ["strike", 0.33], ["impact", impact], ["recover", 0.5]]:
 			var reached := await _wait_clip_at(player, phase[1], length)
-			if reached == "ended" and side == "b":
-				print("shots: the block broke before the second side's dig shots")
+			if reached == "ended" and (side == "b" or not rock):  # earth and turf go in 2 or 3 hits
+				print("shots: the block broke before the dig shots were all taken")
 				break
 			if reached != "ok":
 				Engine.time_scale = 1.0
@@ -155,7 +155,9 @@ func _wait_clip_at(player: AnimationPlayer, at: float, length: float) -> String:
 		if main.sim.dwarf_activity(0) != "digging":
 			return "ended"
 		var now := player.current_animation_position
-		if fposmod(at - last, length) <= fposmod(now - last, length):
+		# A hit holds the clip back a little (hit-stop): not a whole turn of it.
+		var on := fposmod(now - last, length)
+		if on < length / 2.0 and fposmod(at - last, length) <= on:
 			return "ok"
 		last = now
 	return "timeout"

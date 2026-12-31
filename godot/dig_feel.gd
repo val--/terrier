@@ -69,6 +69,20 @@ const CHIP_MIN_PX := 5.0
 const DUST_MIN_PX := 12.0
 const CHIP_BREAK_SCALE := 1.3
 
+# --- Struck over him ------------------------------------------------------------------------------
+## Grit and a veil of dust come down from a block he strikes over him, on a hit, on the break: with the level cut the block itself is not
+## to be seen, and nothing told what he was at.
+const GRIT_HIT := 12
+const GRIT_BREAK := 20
+const GRIT_SIZE := Vector2(0.045, 0.085)
+const GRIT_SPREAD := 0.24  # metres
+const GRIT_OVER := 0.28  # seconds the last grain comes loose after the first
+const GRIT_LIFE := Vector2(0.65, 0.95)
+const GRIT_PALE := 0.35  # faded this far towards white, to tell on the rock
+const VEIL_PUFFS := 3
+const VEIL_FALL := 1.1  # m/s
+const VEIL_ALPHA := 0.8  # of a break's dust
+
 # --- Dwarf squash and stretch ---------------------------------------------------------------------
 ## Height lost at impact (fraction of the dwarf), then a springy rebound with a little stretch.
 const SQUASH_HIT := 0.09
@@ -81,7 +95,14 @@ const WINDUP_STRETCH := 0.04
 # --- Struck block ---------------------------------------------------------------------------------
 const FLASH_HIT := 0.55  # flash strength on a hit (0 to 1)
 const FLASH_TIME := 0.12
-const BULGE := 0.06  # the block's overlay (1.04 m) grows by this at the flash peak
+const BULGE := 0.06  # the block's overlay grows by this at the flash peak
+## Under ground the lamps give the rock this colour (view3d.rs, its walls).
+const LAMPLIT := Vector3(1.22, 0.98, 0.66)
+const BITE_TIME := 0.09  # seconds a bite takes to open
+## Pieces that come off as big as the bites: on a hit, on the break.
+const CHUNKS_HIT := 2
+const CHUNKS_BREAK := 7
+const CHUNK_SIZE := Vector2(0.17, 0.27)
 
 # --- 2D map ---------------------------------------------------------------------------------------
 const MAP_FLASH_HIT := 0.5  # cell flash opacity and seconds on a hit
@@ -91,7 +112,7 @@ const MAP_FLASH_BREAK_TIME := 0.3
 const MAP_BREAK_GROW := 1.5
 
 # Pool sizes: the oldest chip or puff is recycled beyond them.
-const MAX_CHIPS := 48
+const MAX_CHIPS := 64
 const MAX_DUST := 16
 const BLOCK_SHADER := preload("res://dig_block.gdshader")
 const DwarfView := preload("res://dwarf_view.gd")
@@ -104,10 +125,12 @@ class Particle:
 	var spin: float
 	var angle: float
 	var size: float
-	var age := 0.0
+	var age := 0.0  # under 0: not loose yet
 	var life: float
 	var color: Color
 	var floor_y: float
+	var alpha := 1.0
+	var least := CHIP_SIZE.x  # the smallest of its kind: `_screen_floor`
 
 
 ## Set by main.gd before this node enters the tree.
@@ -131,6 +154,7 @@ var _shake_phase := 0.0
 var _block := Vector3i.ZERO
 var _block_dug := false  # the overlay shows cracks on _block (it is being dug)
 var _damage := 0.0
+var _shown_damage := 0.0  # it catches up: a bite opens
 var _flash_t := INF
 var _chips: Array[Particle] = []
 var _dust: Array[Particle] = []
@@ -162,8 +186,8 @@ func _ready() -> void:
 	chip.roughness = 1.0
 	# Before the eyes of the dwarf who strikes (dwarf_eye.gd), one chip filled the picture.
 	chip.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER
-	chip.distance_fade_min_distance = 0.45
-	chip.distance_fade_max_distance = 0.8
+	chip.distance_fade_min_distance = 0.2
+	chip.distance_fade_max_distance = 0.38
 	preload("res://xray.gd").keep_clear(chip)
 	_chip_mesh = _pool("Chips", Props.chip(chip), MAX_CHIPS)
 
@@ -192,11 +216,12 @@ func _ready() -> void:
 	_overlay_material = ShaderMaterial.new()
 	_overlay_material.shader = BLOCK_SHADER
 	_cover_box = BoxMesh.new()
-	_cover_box.size = Vector3.ONE * 1.04  # over the dig order marker (1.03), under the hover highlight (1.06)
+	_cover_box.size = Vector3.ONE * 1.5  # as far as a raw wall stands out (dig_block.gdshader ROUGH)
 	_cover_box.material = _overlay_material
-	_cover_wedge = wedge(_cover_box.size, _overlay_material)
+	_cover_wedge = wedge(Vector3.ONE * 1.04, _overlay_material)  # over the dig order marker (1.03), under the hover highlight (1.06)
 	_overlay = MeshInstance3D.new()
 	_overlay.name = "StruckBlock"
+	_overlay.layers = DwarfEye.BOTH
 	_overlay.mesh = _cover_box
 	_overlay.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_overlay.visible = false
@@ -282,6 +307,8 @@ func on_impact(e: Dictionary) -> void:
 			face = centre
 		elif is_zero_approx(n.dot(rise)):  # a side: the triangle's centroid
 			face += rise / 6.0 - Vector3.UP / 6.0
+	elif n.y == 0.0 and target.y > sim.dwarf_cell(dwarf.index).y:  # over him: its foot is what he reaches
+		face.y = target.y + 0.15
 	if not tree:  # trees stand whole
 		face.y = world.drawn_height(face.y)
 		centre.y = world.drawn_height(centre.y)
@@ -301,16 +328,30 @@ func on_impact(e: Dictionary) -> void:
 		for out in [side, -side]:
 			_spawn_chips(face, out, WOOD_CHIP, e.color, count / 2, size_scale)
 	else:
-		_spawn_chips(face, n, e.color, e.top_color, count, size_scale)
+		if target.y > sim.dwarf_cell(dwarf.index).y:
+			_spawn_grit(target, n, e.color, broke)
+		if not _over_cut(target):
+			_spawn_chips(face, n, e.color, e.top_color, count, size_scale)
+		if not smoothing and not _over_cut(target):
+			_spawn_chunks(face, n, e.color, CHUNKS_BREAK if broke else CHUNKS_HIT)
+	if target != _block:
+		_shown_damage = 0.0 if e.hit <= 1 else float(e.hit - 1) / e.hits_needed
 	_block = target
 	if tree or smoothing:
 		_block_dug = false
 	elif broke:
-		_spawn_dust(centre - Vector3.UP * (0.2 if _block_rise != Vector3i.ZERO else 0.0), e.color)
+		if not _over_cut(target):
+			_spawn_dust(centre - Vector3.UP * (0.2 if _block_rise != Vector3i.ZERO else 0.0), e.color)
 		_block_dug = false
 	else:
 		_block_dug = true
 		_damage = float(e.hit) / e.hits_needed
+		var light := world.figure_fade_at(face + n * 0.3)
+		_overlay_material.set_shader_parameter("side", Vector3(e.face))
+		_overlay_material.set_shader_parameter("struck", (face - centre).clampf(-0.5, 0.5))
+		_overlay_material.set_shader_parameter("rock", e.color)
+		var shone := Vector3(light.r, light.g, light.b) * Vector3(light.r, light.g, light.b)
+		_overlay_material.set_shader_parameter("light", shone if world.is_outdoors(dwarf.position) else shone * LAMPLIT)
 		_flash_t = 0.0
 	_draw_all()  # this frame already ran _process: show the impact now
 
@@ -327,6 +368,7 @@ func _process(delta: float) -> void:
 	_map_flash_t += delta
 	if _block_dug and sim.dwarf_activity(dwarf.index) != "digging":
 		_block_dug = false
+	_shown_damage = move_toward(_shown_damage, _damage, visual / BITE_TIME * maxf(_damage - _shown_damage, 0.05))
 	_step_chips(visual)
 	_step_dust(visual)
 	_draw_all()
@@ -383,6 +425,55 @@ func _spawn_chips(face: Vector3, n: Vector3, side_color: Color, top_color: Color
 		_add(_chips, p, MAX_CHIPS)
 
 
+## Whether the level cut takes `block` away.
+func _over_cut(block: Vector3i) -> bool:
+	return world.level_mode() and block.y > sim.view_level()
+
+
+## Grit and dust that come down from the foot of the block `target`, struck over him on its side `n`, or from the cut when that is lower.
+func _spawn_grit(target: Vector3i, n: Vector3, color: Color, broke: bool) -> void:
+	var from := Vector3(target) + Vector3(0.5, 0.0, 0.5) + Vector3(n.x, 0.0, n.z) * 0.62
+	from.y = world.drawn_height(from.y)
+	if _over_cut(target) and not world.is_in_tall_room(Vector3(dwarf.position.x, dwarf.real_y + 0.01, dwarf.position.z)):
+		from.y = maxf(minf(from.y, world.cut_height()), dwarf.position.y + DwarfView.HEIGHT)
+	var light := world.figure_fade_at(Vector3(dwarf.position.x, dwarf.real_y + 0.1, dwarf.position.z)).linear_to_srgb()
+	var pale := color.lerp(Color.WHITE, GRIT_PALE) * light
+	for i in GRIT_BREAK if broke else GRIT_HIT:
+		var p := Particle.new()
+		p.pos = from + Vector3(randf_range(-GRIT_SPREAD, GRIT_SPREAD), randf_range(-0.05, 0.0), randf_range(-GRIT_SPREAD, GRIT_SPREAD))
+		p.vel = Vector3(randf_range(-0.35, 0.35), randf_range(-0.4, 0.0), randf_range(-0.35, 0.35))
+		p.axis = Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized()
+		p.spin = randf_range(6.0, 14.0)
+		p.angle = randf() * TAU
+		p.size = randf_range(GRIT_SIZE.x, GRIT_SIZE.y) * (CHIP_BREAK_SCALE if broke else 1.0)
+		p.least = GRIT_SIZE.x
+		p.age = -randf() * GRIT_OVER
+		p.life = randf_range(GRIT_LIFE.x, GRIT_LIFE.y)
+		p.color = pale * randf_range(0.8, 1.1)
+		p.color.a = 1.0
+		p.floor_y = dwarf.position.y
+		_add(_chips, p, MAX_CHIPS)
+	for i in VEIL_PUFFS * (2 if broke else 1):
+		var p := Particle.new()
+		p.pos = from + Vector3(randf_range(-0.2, 0.2), -0.1 - 0.12 * i, randf_range(-0.2, 0.2))
+		p.vel = Vector3.DOWN * VEIL_FALL
+		p.life = DUST_LIFE * randf_range(0.9, 1.3)
+		p.color = color.lerp(Color.WHITE, DUST_WHITEN) * light
+		p.alpha = VEIL_ALPHA
+		_add(_dust, p, MAX_DUST)
+
+
+## Pieces of rock, big ones, that come off the struck face and fall before it.
+func _spawn_chunks(face: Vector3, n: Vector3, color: Color, count: int) -> void:
+	var from := _chips.size()
+	_spawn_chips(face, n, color, color, count, 1.0)
+	for p in _chips.slice(maxi(mini(from, MAX_CHIPS - count), 0)):
+		p.size = randf_range(CHUNK_SIZE.x, CHUNK_SIZE.y)
+		p.vel = p.vel * Vector3(0.55, 0.5, 0.55)
+		p.spin *= 0.5
+		p.life += 0.35
+
+
 ## A felled tree's crown hits the ground at `at`: dust in its leaves' colour (`color`), faded.
 func thud(at: Vector3, color: Color) -> void:
 	_spawn_dust(at, color)
@@ -415,7 +506,6 @@ func _screen_floor(min_size: float, min_px: float) -> float:
 func _step_chips(dt: float) -> void:
 	if dt <= 0.0:
 		return
-	var grow := _screen_floor(CHIP_SIZE.x, CHIP_MIN_PX)
 	var i := 0
 	while i < _chips.size():
 		var p := _chips[i]
@@ -423,9 +513,12 @@ func _step_chips(dt: float) -> void:
 		if p.age >= p.life:
 			_chips.remove_at(i)
 			continue
+		if p.age < 0.0:
+			i += 1
+			continue
 		p.vel.y -= CHIP_GRAVITY * dt
 		p.pos += p.vel * dt
-		var bottom := p.floor_y + p.size * grow * 0.5
+		var bottom := p.floor_y + p.size * _screen_floor(p.least, CHIP_MIN_PX) * 0.5
 		if p.pos.y < bottom and p.vel.y < 0.0:
 			p.pos.y = bottom
 			p.vel = Vector3(p.vel.x * 0.5, -p.vel.y * CHIP_BOUNCE, p.vel.z * 0.5)
@@ -451,8 +544,8 @@ func _step_dust(dt: float) -> void:
 
 ## Pushes the current state to the nodes and the dwarf.
 func _draw_all() -> void:
-	# With the level cut, what a dig above it throws is cut away with its block.
-	visible = not world.level_mode() or _block.y <= sim.view_level()
+	# With the level cut, what a dig above it throws is cut away with its block, but for what comes down where he is shown.
+	visible = not _over_cut(_block) or sim.dwarf_cell(dwarf.index).y <= sim.view_level()
 	_draw_chips()
 	_draw_dust()
 	_draw_block()
@@ -466,10 +559,10 @@ func _draw_chips() -> void:
 	var mm := _chip_mesh.multimesh
 	mm.visible_instance_count = _chips.size()
 	_chip_mesh.visible = not _chips.is_empty()
-	var grow := _screen_floor(CHIP_SIZE.x, CHIP_MIN_PX)
 	for i in _chips.size():
 		var p := _chips[i]
-		var s := p.size * grow * clampf((p.life - p.age) / CHIP_SHRINK, 0.0, 1.0)
+		var grow := _screen_floor(p.least, CHIP_MIN_PX)
+		var s := p.size * grow * clampf((p.life - p.age) / CHIP_SHRINK, 0.0, 1.0) if p.age >= 0.0 else 0.0
 		mm.set_instance_transform(i, Transform3D(Basis(p.axis, p.angle).scaled(Vector3.ONE * s), p.pos))
 		mm.set_instance_color(i, p.color)
 
@@ -484,17 +577,17 @@ func _draw_dust() -> void:
 		var k := p.age / p.life
 		var s := lerpf(DUST_SIZE.x, DUST_SIZE.y, 1.0 - pow(1.0 - k, 2.0)) * grow
 		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * s), p.pos))
-		mm.set_instance_color(i, Color(p.color, DUST_ALPHA * pow(1.0 - k, 1.5)))
+		mm.set_instance_color(i, Color(p.color, DUST_ALPHA * p.alpha * pow(1.0 - k, 1.5)))
 
 
 func _draw_block() -> void:
 	var scale := 1.0
 	var flash := 0.0
 	var damage := 0.0
-	if _block_dug:
+	if _block_dug and not _over_cut(_block):
 		flash = FLASH_HIT * clampf(1.0 - _flash_t / FLASH_TIME, 0.0, 1.0)
 		scale = 1.0 + BULGE * flash / FLASH_HIT
-		damage = _damage
+		damage = _shown_damage
 	else:
 		_overlay.visible = false
 		return
@@ -508,6 +601,7 @@ func _draw_block() -> void:
 	if tall < 0.99:
 		_overlay.scale.y = maxf(tall, 0.001) * scale
 		_overlay.position.y = _block.y + 0.5 * tall
+	_overlay_material.set_shader_parameter("bitten", _block_rise == Vector3i.ZERO)
 	_overlay_material.set_shader_parameter("flash", flash)
 	_overlay_material.set_shader_parameter("damage", damage)
 	_overlay_material.set_shader_parameter("seed", Vector3(_block) * 1.37)

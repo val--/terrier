@@ -1,7 +1,7 @@
 extends Node3D
 ## The planning view, the room tool's (main.gd `set_planning`): the whole colony in one 3D view one goes round as one likes, the land as it is
 ## round a pit open on what is dug (TerrierView.set_pit). The pit's far walls and its bottom are drawn, a line a level; the storey laid out on
-## is a band of light round them, a grid where nothing is laid out yet. What stands on the land before the pit is hidden. Over it (`_marks`)
+## is a band of light round them, a grid where nothing is laid out yet. The land is dark and nearly grey, with no tree nor boulder. Over it (`_marks`)
 ## the levels are written down its edge, and each room's by it. `lidded`, what is dug over the storey leaves only its outline.
 
 const AMBER := Color(1.0, 0.68, 0.25)
@@ -22,7 +22,6 @@ const SIZES := Vector2(20.0, 80.0)
 ## The least room between two numbers of the ruler, in pixels, and its steps, in levels.
 const APART := 17.0
 const STEPS: Array[int] = [1, 2, 5, 10]
-const TALL_BOULDER := 1.0
 ## The walls are this far behind the pit's edge, so the side of a hill that ends there shows, not both at once.
 const BEHIND := 0.02
 ## The pit goes this many levels under the lowest ground over it, at the least: at its foot the ground and its bottom were one.
@@ -114,7 +113,7 @@ var _pit_key := []
 ## The lowest ground over the pit, and what it was looked for: its columns and the terrain.
 var _lowest := 0
 var _lowest_key := []
-var _hidden_for := []
+var _props_hidden := -1
 ## What the room laid out was last kept clear of the section for (`keep_clear`).
 var _clear_for := []
 var _marks_key := []
@@ -332,7 +331,7 @@ func _dig_pit(from: Vector3i, to: Vector3i) -> void:
 	_walls.mesh = _pit_mesh()
 	_floor.position = Vector3((low.x + high.x) / 2.0, storey.x + 0.03, (low.z + high.z) / 2.0)
 	(_floor.mesh as PlaneMesh).size = Vector2(high.x - low.x, high.z - low.z)
-	_hidden_for = []
+	_props_hidden = -1
 
 
 func _lowest_ground(from: Vector3i, to: Vector3i) -> int:
@@ -398,27 +397,18 @@ func _pit_mesh() -> ArrayMesh:
 	return mesh
 
 
-## Has the props before the pit looked for anew: something else showed them.
+## Has the props hidden anew: something else showed them.
 func forget_props() -> void:
-	_hidden_for = []
+	_props_hidden = -1
 
 
-## Trees and boulders the pit is seen through, or that stand over it.
+## No tree nor boulder, with its shadow: before the pit they hid it, beside it a trunk or a shadow alone told nothing.
 func _hide_props() -> void:
-	var eye := _camera.global_position
-	var key := [eye.snapped(Vector3.ONE * 0.05), low, high, _props.get_child_count()]
-	if key == _hidden_for:
+	if _props_hidden == _props.get_child_count():
 		return
-	_hidden_for = key
-	var props := _props.get_children()
-	var feet := PackedVector3Array()
-	var tall := PackedFloat32Array()
-	for prop in props:
-		feet.append(prop.position)
-		tall.append(prop.get_meta("height", TALL_BOULDER))
-	var before: PackedByteArray = _world.before_pit(eye, feet, tall)
-	for i in props.size():
-		props[i].visible = before[i] == 0
+	_props_hidden = _props.get_child_count()
+	for prop in _props.get_children():
+		prop.visible = false
 
 
 ## Whether what lies at `at` shows: on the land it would float over the pit, and over the storey its room is left out.

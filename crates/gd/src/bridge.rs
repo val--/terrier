@@ -34,7 +34,7 @@ use crate::mesher::{self, RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
 use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter, wall_color};
 use crate::save_file::{self, Header};
 use crate::side::{Depths, Facing};
-use crate::sites::{Shown, beside, sites};
+use crate::sites::{Shown, beside, room_site, sites};
 use crate::slice;
 use crate::stairs::{Stairs, to_surface, ways};
 use crate::tiles::{Area, TileStamps};
@@ -2041,36 +2041,56 @@ impl TerrierSim {
             .collect()
     }
 
-    /// The cells the signs of the work to do stand in (`sites`), looking only: `shown` is the level the world is cut at, -1 the land from outdoors,
-    /// where work under the ground has its sign by the opening one gets to it by, -2 the model. Those in `kept` stay while they can.
+    /// Looking only, the signs of the work going on (`sites.rs`), `{cell}` each: `shown` is the level the world is cut at, -1 outdoors, where
+    /// work under the ground has its sign by the opening one gets to it by, -2 the model; those that stood in `kept` stay while they can. A room's has more: `low`, `high`, how many of its orders are `done` of its
+    /// `total`, and `left`, its blocks to do on that level.
     #[func]
-    fn work_sites(&mut self, kept: Array<Vector3i>, shown: i32) -> Array<Vector3i> {
+    fn work_sites(&mut self, kept: Array<Vector3i>, shown: i32) -> Array<VarDictionary> {
         let what = match shown {
             -1 => Shown::World,
             -2 => Shown::Model,
             level => Shown::Level(level),
         };
-        let orders = self.sim.designations().map(|(p, _)| p).collect();
         let kept: Vec<Pos> = kept.iter_shared().map(to_pos).collect();
-        let mut signs = sites(self.sim.world(), &orders, what, &kept);
+        let mut orders: BTreeSet<Pos> = self.sim.designations().map(|(p, _)| p).collect();
+        let mut signs = Vec::new();
+        let mut told = Vec::new();
+        for room in self.sim.rooms_left() {
+            let left: BTreeSet<Pos> = room.left.iter().copied().collect();
+            orders.retain(|p| !left.contains(p));
+            let site = room_site(self.sim.world(), (room.low, room.high), &left, what, &kept);
+            let Some(p) = site else { continue };
+            let here: Array<Vector3i> = (left.iter())
+                .filter(|p| p.y == shown)
+                .map(|&p| to_v3i(p))
+                .collect();
+            signs.push(p);
+            told.push(dict(&[
+                ("cell", to_v3i(p).to_variant()),
+                ("low", to_v3i(room.low).to_variant()),
+                ("high", to_v3i(room.high).to_variant()),
+                ("done", (room.total - left.len() as u32).to_variant()),
+                ("total", room.total.to_variant()),
+                ("left", here.to_variant()),
+            ]));
+        }
+        let rooms = signs.len();
+        signs.extend(sites(self.sim.world(), &orders, what, &kept));
         if what == Shown::World {
             let mouths = self.work_mouths();
             for i in (0..mouths.len()).step_by(2) {
-                let p = beside(
-                    self.sim.world(),
-                    to_pos(mouths.at(i)),
-                    to_pos(mouths.at(i + 1)),
-                );
+                let (low, high) = (to_pos(mouths.at(i)), to_pos(mouths.at(i + 1)));
+                let p = beside(self.sim.world(), low, high);
                 // One is enough where the opening itself is being worked at.
-                if signs
-                    .iter()
-                    .all(|q| (p.x - q.x).abs().max((p.z - q.z).abs()) > 3)
-                {
+                let far = |q: &Pos| (p.x - q.x).abs().max((p.z - q.z).abs()) > 3;
+                if signs.iter().all(far) {
                     signs.push(p);
                 }
             }
         }
-        signs.into_iter().map(to_v3i).collect()
+        let others = signs.drain(rooms..);
+        told.extend(others.map(|p| dict(&[("cell", to_v3i(p).to_variant())])));
+        told.into_iter().collect()
     }
 
     #[func]

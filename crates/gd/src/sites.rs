@@ -1,4 +1,5 @@
-//! Looking only (key 0), where the signs of work going on stand (`sites`): one for the blocks ordered side by side, more along a wide work.
+//! Looking only (key 0), where the signs of work going on stand: one for the blocks ordered side by side, more along a wide work (`sites`), and
+//! a single one for a room (`room_site`).
 
 use std::collections::BTreeSet;
 
@@ -46,6 +47,40 @@ pub fn sites(world: &World, orders: &BTreeSet<Pos>, shown: Shown, kept: &[Pos]) 
         stand(&feet, kept, &mut signs);
     }
     signs
+}
+
+/// The cell the only sign of a room ordered from `low` to `high` stands in, `left` the blocks to do of it: on its floor, clear of what is left and
+/// of the walls, near the middle; `kept` while it is as clear. With no floor yet, as for any work.
+pub fn room_site(
+    world: &World,
+    (low, high): (Pos, Pos),
+    left: &BTreeSet<Pos>,
+    shown: Shown,
+    kept: &[Pos],
+) -> Option<Pos> {
+    let elsewhere = || sites(world, left, shown, kept).into_iter().next();
+    let Shown::Level(level) = shown else {
+        return elsewhere();
+    };
+    if !(low.y..=high.y).contains(&level) {
+        return elsewhere();
+    }
+    // From an upper level its floor is seen through what is dug of it.
+    let floor = |x: i32, z: i32| {
+        let down = (low.y..=level).rev().map(|y| Pos::new(x, y, z));
+        down.take_while(|&p| world.is_air(p) && !left.contains(&p))
+            .find(|&p| world.is_floor(p))
+    };
+    let clear = |p: Pos| {
+        let around = (0..9).map(|i| (p.x + i % 3 - 1, p.z + i / 3 - 1));
+        around.filter(|&(x, z)| floor(x, z).is_some()).count()
+    };
+    let far = |p: Pos| (2 * p.x - low.x - high.x).abs() + (2 * p.z - low.z - high.z).abs();
+    let cells = (low.z..=high.z).flat_map(|z| (low.x..=high.x).map(move |x| (x, z)));
+    (cells.filter_map(|(x, z)| floor(x, z)))
+        .filter(|&p| world.object_at(p).is_none())
+        .max_by_key(|&p| (clear(p), kept.contains(&p), -far(p), p))
+        .or_else(elsewhere)
 }
 
 /// The signs of one work among the cells `feet`: those that stood there, one in its middle, then one wherever none is near.
@@ -145,6 +180,38 @@ mod tests {
         assert_eq!(sites(&w, &work, Shown::World, &stood), stood);
         work.remove(&stood[0].down());
         assert_ne!(sites(&w, &work, Shown::World, &stood), stood);
+    }
+
+    #[test]
+    fn a_room_has_one_sign_on_its_clear_floor() {
+        let mut w = land();
+        let room = (Pos::new(2, 3, 2), Pos::new(31, 4, 13));
+        let mut left = blocks(room.0, room.1);
+        let at = |w: &World, left: &BTreeSet<Pos>, kept: &[Pos]| {
+            room_site(w, room, left, Shown::Level(3), kept)
+        };
+        assert!(at(&w, &left, &[]).is_some(), "nothing dug: on the rock");
+        let dig = |w: &mut World, left: &mut BTreeSet<Pos>, xs: std::ops::RangeInclusive<i32>| {
+            for p in blocks(Pos::new(*xs.start(), 3, 2), Pos::new(*xs.end(), 3, 13)) {
+                w.set(p, BlockKind::Air);
+                left.remove(&p);
+            }
+        };
+        dig(&mut w, &mut left, 2..=8);
+        let first = at(&w, &left, &[]).unwrap();
+        assert_eq!((first.x, first.y), (7, 3), "a cell off the rock: {first:?}");
+        dig(&mut w, &mut left, 9..=20);
+        assert_eq!(at(&w, &left, &[first]), Some(first), "it stays");
+        assert_ne!(at(&w, &left, &[]), Some(first));
+        assert_eq!(room_site(&w, room, &left, Shown::World, &[]), None);
+        // From its upper level, a part of it dug: on the floor seen there.
+        for p in blocks(Pos::new(10, 4, 5), Pos::new(13, 4, 8)) {
+            w.set(p, BlockKind::Air);
+            left.remove(&p);
+        }
+        let upper = room_site(&w, room, &left, Shown::Level(4), &[]).unwrap();
+        assert_eq!(upper.y, 3, "{upper:?}");
+        assert!((11..=12).contains(&upper.x) && (6..=7).contains(&upper.z));
     }
 
     #[test]

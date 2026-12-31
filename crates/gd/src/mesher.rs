@@ -411,7 +411,7 @@ fn rough_points(
 
 /// The side of `p` towards `n`, a raw wall (`is_rough`): facets, each its own shade, that stand out more
 /// towards the foot. Its top stays in its plane, where the cut's caps end, and so do its ends where the
-/// wall does not go on raw in the same plane.
+/// wall does not go on raw in the same plane, and its foot where no floor lies before it, on either side of an end.
 fn add_rough(mesh: &mut MeshData, world: &World, p: Pos, n: [i32; 3], u: [i32; 3], v: [i32; 3]) {
     let front = p.offset(n[0], n[1], n[2]);
     let kind = world.get(p);
@@ -422,7 +422,8 @@ fn add_rough(mesh: &mut MeshData, world: &World, p: Pos, n: [i32; 3], u: [i32; 3
             && (world.get(next) == BlockKind::Rock) == (kind == BlockKind::Rock)
     };
     let (before, after) = (goes_on(-1), goes_on(1));
-    let floor = world.is_full(front.down());
+    let floor = |way: i32| world.is_full(front.offset(way * along[0], -1, way * along[2]));
+    let floors = [floor(-1), floor(0), floor(1)];
     let plane: [i32; 3] = std::array::from_fn(|i| [p.x, p.y, p.z][i] + n[i].max(0));
     let free: [f32; 4] = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(du, dv)| {
         let corner = std::array::from_fn(|i| plane[i] + du * u[i] + dv * v[i]);
@@ -433,6 +434,7 @@ fn add_rough(mesh: &mut MeshData, world: &World, p: Pos, n: [i32; 3], u: [i32; 3
         let (a, y) = if u[1] == 0 { (i, j) } else { (j, i) };
         let key = rough_key(p, n, along, a, y);
         let end = a == 0 || a == N;
+        let floor = floors[1] && (a > 0 || floors[0]) && (a < N || floors[2]);
         let held = y == N || (y == 0 && !floor) || (a == 0 && !before) || (a == N && !after);
         let out = match held {
             true => 0.0,
@@ -2765,6 +2767,52 @@ mod tests {
         open.set(Pos::new(2, 3, 4), BlockKind::Air);
         assert!(is_rough(&world, Pos::new(1, 1, 4), [1, 0, 0]));
         assert!(!is_rough(&open, Pos::new(1, 1, 4), [1, 0, 0]));
+    }
+
+    /// Whatever is dug round them, two blocks side by side in a raw wall share their edge: where the floor before them
+    /// ended under one of the two, the sky showed between them.
+    #[test]
+    fn raw_walls_meet_without_a_gap_over_any_ground() {
+        let edge = |world: &World, p: Pos, z: i32| -> BTreeSet<[u32; 3]> {
+            let mut mesh = MeshData::default();
+            let &(n, u, v) = (FACES.iter()).find(|(n, _, _)| *n == [1, 0, 0]).unwrap();
+            add_rough(&mut mesh, world, p, n, u, v);
+            (mesh.positions.iter().filter(|at| at[2] == z as f32))
+                .map(|at| at.map(f32::to_bits))
+                .collect()
+        };
+        let (mut met, mut over_an_end) = (0, 0);
+        for salt in 0..40 {
+            let mut world = World::new(Pos::new(8, 8, 8));
+            for y in 0..8 {
+                for z in 0..8 {
+                    for x in 0..8 {
+                        let dug = y < 7 && rough_share([x, y, z, 0], salt) < 0.5;
+                        let kind = match rough_share([x, y, z, 1], salt) < 0.8 {
+                            _ if dug => BlockKind::Air,
+                            true => BlockKind::Rock,
+                            false => BlockKind::Dirt,
+                        };
+                        world.set(Pos::new(x, y, z), kind);
+                    }
+                }
+            }
+            for y in 1..7 {
+                for z in 0..7 {
+                    for x in 0..7 {
+                        let (a, b) = (Pos::new(x, y, z), Pos::new(x, y, z + 1));
+                        if !is_rough(&world, a, [1, 0, 0]) || !is_rough(&world, b, [1, 0, 0]) {
+                            continue;
+                        }
+                        met += 1;
+                        let floor = |p: Pos| world.is_full(p.offset(1, -1, 0));
+                        over_an_end += i32::from(floor(a) != floor(b));
+                        assert_eq!(edge(&world, a, z + 1), edge(&world, b, z + 1), "{a:?}");
+                    }
+                }
+            }
+        }
+        assert!(met > 200 && over_an_end > 50, "{met} {over_an_end}");
     }
 
     /// A raw floor under a roof is uneven, never over its plane, its edges by the walls in it, and two

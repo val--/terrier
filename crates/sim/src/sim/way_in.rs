@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::rooms::{RoomOrder, in_box, wall_cells};
+use super::spiral::is_well;
 use super::tasks::{manhattan, out_of_reach};
 use super::trap::{do_orders, undo_orders};
 use super::{
@@ -11,6 +12,16 @@ use super::{
 };
 use crate::path::{Reach, moves};
 use crate::world::{Dir, Pos, World};
+
+/// A room ordered and what is left to do of it (`Sim::rooms_left`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomLeft {
+    pub low: Pos,
+    pub high: Pos,
+    pub left: Vec<Pos>,
+    /// How many orders it was given.
+    pub total: u32,
+}
 
 /// The longest gallery, and the most levels of a ladder or of stairs, a way in has.
 const GALLERY: i32 = 24;
@@ -370,6 +381,34 @@ impl Sim {
             None => plan.shut = true,
         }
         plan
+    }
+
+    /// From where to where the rooms ordered and not finished go, spirals' wells left out.
+    pub fn rooms_at_work(&self) -> Vec<(Pos, Pos)> {
+        (self.rooms.iter())
+            .filter(|r| !is_well(r.low, r.high))
+            .filter(|r| (self.tasks.iter()).any(|t| t.room.is_some_and(|of| of.room == r.room)))
+            .map(|r| (r.low, r.high))
+            .collect()
+    }
+
+    /// The rooms ordered and not finished, wells too, and the blocks of each still to do, its way in included.
+    pub fn rooms_left(&self) -> Vec<RoomLeft> {
+        (self.rooms.iter())
+            .map(|r| {
+                let left: Vec<Pos> = (self.tasks.iter())
+                    .filter(|t| t.room.is_some_and(|of| of.room == r.room))
+                    .map(|t| t.target)
+                    .collect();
+                RoomLeft {
+                    low: r.low,
+                    high: r.high,
+                    total: r.total.max(left.len() as u32),
+                    left,
+                }
+            })
+            .filter(|r| !r.left.is_empty())
+            .collect()
     }
 
     /// The rooms ordered and not finished, and how each gets on. `reaches`: `self.reaches()` of this state.

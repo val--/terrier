@@ -813,6 +813,11 @@ func _darken(delta: float) -> void:
 		mesh.material_overlay = overlay
 
 
+## How far his arms are up to strike a block over him, 0 to 1 (Gestures).
+func strikes_over() -> float:
+	return clampf(_gestures.over(), 0.0, 1.0) if _gestures != null else 0.0
+
+
 ## How far aside of where the sim has him he is drawn.
 func aside() -> Vector3:
 	return _side
@@ -899,6 +904,8 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_gestures.running = activity == "hurrying"
 		_gestures.downhill = activity == "ramp_down"
 		_gestures.curled = asleep
+		var struck: Array = sim.dwarf_target(index) if activity == "digging" else []
+		_gestures.strikes_over = float(struck[0].y - sim.dwarf_cell(index).y) if not struck.is_empty() else 0.0
 		_gestures.toils = climbing or activity in ["digging", "ladder"]
 		_gestures.load = 0.0 if climbing or activity == "ladder" else LOADS.get(sim.dwarf_carrying(index), 0.0)
 		_gestures.set_mood(_mood(activity, delta))

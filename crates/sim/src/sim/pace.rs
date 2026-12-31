@@ -48,6 +48,8 @@ pub(super) fn pace(errand: Errand, needs: &Needs) -> Pace {
 
 /// How far apart two who take stairs the same way are, in cells, as a fraction.
 const HEADWAY: (u32, u32) = (4, 5);
+/// From how many cells before the stairs they are in a line.
+const LINE: usize = 5;
 /// The longest one waits for it, in ticks.
 pub(super) const MOST_WAIT: u32 = 240;
 
@@ -99,14 +101,12 @@ impl Sim {
                 let his = step.kind.ticks(step.pace);
                 let ahead = (his * HEADWAY.0).div_ceil(HEADWAY.1);
                 let left = |ticks: u32| (step.wait + ticks).saturating_sub(step.elapsed);
-                // To where he may have to wait: the foot of the stairs he is to take, or the end of the line there.
+                // Near the stairs he is to take, where he may have to wait: in a line already.
                 let foot = || {
-                    d.next_cell().is_some_and(|next| {
-                        self.world.ramp(next).is_some()
-                            || self.world.wind(next).is_some()
-                            || (self.dwarves.iter()).any(|d| {
-                                d.pos == next && d.step.as_ref().is_some_and(|s| s.wait > 0)
-                            })
+                    d.way_on().is_some_and(|way| {
+                        way.iter()
+                            .take(LINE)
+                            .any(|&p| self.world.ramp(p).is_some() || self.world.wind(p).is_some())
                     })
                 };
                 if step.to == to && if stairs { step.kind == kind } else { foot() } {

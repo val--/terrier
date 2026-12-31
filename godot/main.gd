@@ -1107,9 +1107,9 @@ func _process(delta: float) -> void:
 			var shown: bool = planning.shows_dwarf(Vector3(view.position.x, view.real_y, view.position.z)) if planning.on \
 				else not _level_cut() or view.real_y < sim.view_level() + 0.999 or world.is_in_tall_room(Vector3(view.position.x, view.real_y, view.position.z))
 			view.show_to(shown, _eye_on, _eye_on and eye.index == view.index)
-			# His shadow may be in sight before he is.
+			# His shadow may be in sight before he is. In the whole world, what a cliff alone hides of him shows through it (xray.gd).
 			view.be_seen(_eye_on or shown and sides.all(func(side: Plane): return side.distance_to(view.position) < OUT_OF_SIGHT)
-				and not (ground_to > 0 and sim.dwarf_buried(view.index, camera.global_basis.z, ground_to)))
+				and not (ground_to > 0 and (_level_cut() or world.is_buried(view.position)) and sim.dwarf_buried(view.index, camera.global_basis.z, ground_to)))
 			var carrying := sim.dwarf_carrying(view.index)
 			_carried[view.index].visible = carrying == "stone" or carrying == "ration"
 			var held: Mesh = _loaf if carrying == "ration" else _shape_for(_pebbles, view.index)
@@ -1299,6 +1299,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					room_click()
 			KEY_ESCAPE when not event.echo and _room_shown():
 				_drop_laid()
+			KEY_ESCAPE when not event.echo and not _drag.is_empty():
+				cancel_drag()
 			KEY_ESCAPE when not event.echo and (_tool_is("room") or planning.on) and _tools_on():
 				_leave_room()
 			KEY_PAGEUP, KEY_T:
@@ -2896,7 +2898,7 @@ func start_drag(screen_pos: Vector2) -> void:
 ## `why` ("" says nothing: the caller says what it did, _noting_cancel). The one place a drag is
 ## cancelled, called by whatever changes the frame its rectangle is laid in: the view, the level (PgUp/PgDn,
 ## T/G), the level cut (L), the tool (its key, or a click on the bar); and a drag released over the
-## HUD (the mini-map too). The ladder
+## HUD (the mini-map too); and Esc. The ladder
 ## tool placed and the room laid out are dropped the same way (but by a level change, which sets its depth), and by Esc or
 ## a right click. Whether there was one.
 func cancel_drag(why := "Drag cancelled") -> bool:
@@ -4301,7 +4303,7 @@ func _update_hover(screen_pos: Vector2) -> void:
 	if dragging and orders:
 		var area := _check_area(to)
 		blocked = area.get("blocked", [])
-		_say(area.text, area.given > 0)
+		_say(area.text + "   Esc: drop it", area.given > 0)
 		if area.given > 0:
 			low = area.low
 			high = area.high

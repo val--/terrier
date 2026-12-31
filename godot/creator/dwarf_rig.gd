@@ -244,19 +244,25 @@ func piece_at(slot: String) -> Variant:
 	return piece.global_transform * (_piece_middle[slot] as Vector3)
 
 
-## How the bone that holds the rigid piece in `slot` is turned from how it stands at rest, in the world; null without one.
+## How the bone that holds the rigid piece in `slot` is turned from how it stands at rest, in the world, as it is drawn: gestures.gd
+## bends the bones over the clip, which `bone_turn` does not see. Null without one.
 func piece_turn(slot: String) -> Variant:
 	var nodes: Array = _slot_nodes.get(slot, [])
 	if nodes.is_empty() or not nodes[0] is BoneAttachment3D:
 		return null
-	return bone_turn(nodes[0].bone_name)
+	var holder: BoneAttachment3D = nodes[0]
+	return _turned(holder.transform.basis, skeleton.find_bone(holder.bone_name))
 
 
-## The same of any bone.
+## The same of any bone, as the clip has it.
 func bone_turn(bone_name: String) -> Basis:
 	var bone := skeleton.find_bone(bone_name)
+	return _turned(skeleton.get_bone_global_pose(bone).basis, bone)
+
+
+func _turned(pose: Basis, bone: int) -> Basis:
 	var to: Basis = skeleton.global_basis.orthonormalized()
-	return to * (skeleton.get_bone_global_pose(bone).basis.orthonormalized() * skeleton.get_bone_global_rest(bone).basis.orthonormalized().inverse()) * to.inverse()
+	return to * (pose.orthonormalized() * skeleton.get_bone_global_rest(bone).basis.orthonormalized().inverse()) * to.inverse()
 
 
 func set_slot_visible(slot: String, on: bool) -> void:

@@ -71,9 +71,8 @@ func _opens() -> bool:
 			if not Rect2(Vector2.ZERO, _screen()).has_point(main.camera.unproject_position(corner)):
 				return kit.fail("planning shots: %s is out of the view" % corner)
 	for prop in main.get_node("Props").get_children():
-		if prop.visible and prop.position.x > main.planning.low.x and prop.position.x < main.planning.high.x \
-				and prop.position.z > main.planning.low.z and prop.position.z < main.planning.high.z:
-			return kit.fail("planning shots: what stands at %s hangs over the pit" % prop.position)
+		if prop.visible:
+			return kit.fail("planning shots: the tree or boulder at %s still shows" % prop.position)
 	return true
 
 

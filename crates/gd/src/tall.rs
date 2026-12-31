@@ -100,12 +100,14 @@ pub struct Columns {
 }
 
 impl Columns {
-    /// The tall rooms of `level` (`Tall`).
+    /// The tall rooms of `level` (`Tall`); those being dug, in the boxes `works`, are none yet: with their upper blocks dug here and not
+    /// there, their walls were of any height.
     pub fn heights(
         &mut self,
         world: &World,
         known: &Known,
         level: i32,
+        works: &[(Pos, Pos)],
         stamps: &TileStamps,
     ) -> Tall {
         let size = world.size();
@@ -120,7 +122,24 @@ impl Columns {
             }
         }
         self.stamps = stamps.stamps().to_vec();
-        heights_of(world, known, level, &self.columns)
+        let dug = |&&(low, high): &&(Pos, Pos)| (low.y..=high.y).contains(&level);
+        if !works.iter().any(|work| dug(&work)) {
+            return heights_of(world, known, level, &self.columns);
+        }
+        let mut columns = self.columns.clone();
+        for (low, high) in works.iter().filter(dug) {
+            for (x, z) in (low.z..=high.z).flat_map(|z| (low.x..=high.x).map(move |x| (x, z))) {
+                if x >= 0 && z >= 0 && x < size.x && z < size.z {
+                    columns[(z * size.x + x) as usize] = Column::default();
+                }
+            }
+        }
+        // As bright as ever from its upper levels.
+        let sunk = sunk(size, &self.columns);
+        Tall {
+            sunk,
+            ..heights_of(world, known, level, &columns)
+        }
     }
 
     fn look(&mut self, world: &World, known: &Known, area: Area) {
@@ -408,7 +427,7 @@ mod tests {
     /// Looked at anew.
     fn heights(world: &World, known: &Known, level: i32) -> Tall {
         let stamps = TileStamps::new(world.size(), 1);
-        Columns::default().heights(world, known, level, &stamps)
+        Columns::default().heights(world, known, level, &[], &stamps)
     }
 
     /// A room dug block by block, with its stairs, in a world of several tiles: what is kept of the others is what looking at all of it tells.
@@ -438,7 +457,7 @@ mod tests {
             for (level, columns) in (0..).zip(&mut kept) {
                 let all = heights(&w, &known, level);
                 assert!(
-                    columns.heights(&w, &known, level, &stamps) == all,
+                    columns.heights(&w, &known, level, &[], &stamps) == all,
                     "{p:?} seen from {level}"
                 );
                 tall = tall.max(all.heights.iter().filter(|&&high| high > 0).count());
@@ -549,6 +568,30 @@ mod tests {
         assert_eq!(
             [seen(1, 4), seen(3, 1), seen(5, 1), seen(7, 7)],
             [4, 4, 0, 0]
+        );
+    }
+
+    #[test]
+    fn a_room_being_dug_is_cut_as_everywhere() {
+        let w = world();
+        let known = Known::all(w.size());
+        let stamps = TileStamps::new(w.size(), 1);
+        let at = |level: i32, works: &[(Pos, Pos)]| {
+            let all = Columns::default().heights(&w, &known, level, works, &stamps);
+            all.heights.iter().filter(|&&high| high > 0).count()
+        };
+        let work = (Pos::new(2, 2, 2), Pos::new(4, 5, 4));
+        assert!(at(2, &[]) >= 9);
+        assert_eq!(at(2, &[work]), 0);
+        let upper = Columns::default().heights(&w, &known, 4, &[work], &stamps);
+        assert_eq!(upper.sunk_at(w.size(), Pos::new(3, 4, 3)), 2, "as bright");
+        let under = (Pos::new(2, 0, 2), Pos::new(4, 1, 4));
+        assert_eq!(at(2, &[under]), at(2, &[]), "one under it is another");
+        let half = (work.0, Pos::new(2, 5, 4));
+        assert_eq!(
+            at(2, &[half]),
+            at(2, &[]) - 3,
+            "what is dug already stays high"
         );
     }
 

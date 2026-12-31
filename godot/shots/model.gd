@@ -121,6 +121,14 @@ func _work_shows() -> bool:
 	await kit.real_seconds(1.0)
 	if main.sim.view_level() != low.y or not _only_signs() or main.room_tags.visible or main._room_outlines.visible:
 		return kit.fail("model shots: 0 on level %d does not leave the signs alone (level %d, signs %s)" % [low.y, main.sim.view_level(), main._work_signs.places])
+	# The room has one sign, with how far it is, a line round it and what is left hatched.
+	var signs: Node3D = main._work_signs
+	var rooms: Array = signs._works.filter(func(w: Dictionary) -> bool: return w.has("total"))
+	if rooms.size() != 1 or signs.get_child(0).get_child(2).text != "%d / %d" % [rooms[0].done, rooms[0].total] \
+			or signs._lines.multimesh.instance_count != 4 or signs._hatched.multimesh.instance_count != rooms[0].left.size() \
+			or rooms[0].left.is_empty() or not is_equal_approx(signs._drawn.position.y, main.world.cut_height() + 0.02):
+		return kit.fail("model shots: the room ordered on level %d is not drawn as work: %s, %d lines, %d hatched" % [
+			low.y, rooms, signs._lines.multimesh.instance_count, signs._hatched.multimesh.instance_count])
 	await kit.shot("111g_work_on_its_level")
 	return true
 

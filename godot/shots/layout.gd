@@ -272,8 +272,14 @@ func _help_and_legend() -> bool:
 	return true
 
 
-## A click on a dwarf's row goes to him and shows what he sees, one more leaves him; the level's buttons go up and down.
+## A click on a dwarf's row goes to him and shows what he sees, one more leaves him; the level's buttons go up and down. In a large colony
+## each has a row or a small face.
 func _dwarves() -> bool:
+	for lines in range(2, 30):
+		for all in range(1, lines * main.colony.ACROSS + 1):
+			var parts: Vector2i = main.colony.split(all, lines)
+			if parts.x + parts.y != all and all <= (lines - 1) * main.colony.ACROSS or parts.x + ceili(parts.y / float(main.colony.ACROSS)) > lines:
+				return kit.fail("layout shots: %d dwarves in %d lines: %s" % [all, lines, parts])
 	for on in [true, false]:
 		var row: Vector2 = main.colony.row(0).get_global_rect().get_center()
 		button(row, MOUSE_BUTTON_LEFT, true)

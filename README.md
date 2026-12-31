@@ -77,7 +77,9 @@ which cuts at the level. A dig marker over a ramp is a wedge.
 0 shows the whole world, to look only; again, the colony as a model (see "Levels and the order tools"). PgUp / PgDn
 from there go through the levels with no tool in hand (`main.gd` `looking`): a click orders nothing until a tool is picked, 0 comes back. Looking
 only, at any level, outdoors or at the model, nothing that helps with building lies over the scene (the orders' orange, the rooms' outlines and tags, the block being dug): small signs
-(`work_signs.gd`), one for the blocks ordered side by side, more along a wide work (`sites.rs`), tell where work goes on; outdoors, work out of sight under the ground has its own beside the opening that leads to it (`mouths.rs`). The other digit keys pick the tool, as the tool bar shows them, bottom left
+(`work_signs.gd`), one for the blocks ordered side by side, more along a wide work (`sites.rs`), tell where work goes on. A room being dug has a single
+one, on clear floor (`room_site`), with how many of its blocks are dug; on its levels a line runs round it on the ground cut there and what is left to dig is lightly
+hatched, and until it is done its walls are all cut at the level, whatever is dug over it (`tall.rs`, `Sim::rooms_at_work`), with a tool in hand too; outdoors, work out of sight under the ground has its own beside the opening that leads to it (`mouths.rs`). The other digit keys pick the tool, as the tool bar shows them, bottom left
 (see "Tool bar"): 1 dig (the default), 2 dig down, 3 stairs: click, PgDn / PgUp to say how far they go, click (see "Levels and the
 order tools"), 5 ladder: click a cell, PgDn / PgUp to its depth, click (below), 6 fell trees, 7
 stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 smooth walls and floors: drag over a room
@@ -206,7 +208,7 @@ shots put it there (`main.gd` `set_view_2d`), to read it and to give orders on i
 - The level shown is named top left (`level_panel`), with a button up and one down (PgUp / PgDn), beside a depth gauge (`godot/dial.gd`; left out in the planning view, under the legend and, in a low window, by a dwarf's looks), and under it how deep it
   is, what the pointer is over and the dwarf followed.
 - The dwarves' list under it (`godot/colony_list.gd`): each one's face (`godot/portraits.gd`, drawn once) ringed in his colour, his name and what he does, or what he lacks, in amber, in red
-  when it is bad. A click on a row goes to him, shows what he sees and stays on him; one more leaves him. When not all fit, the one followed and the worst off come first. It gives way to the
+  when it is bad. A click on a row goes to him, shows what he sees and stays on him; one more leaves him. When not all fit, the one followed and the worst off come first, and all the others are small faces under them, with a dot in amber or red on one who lacks something: the pointer on one says his name and what he does, a click goes to him too. It gives way to the
   planning view, the legend, the help and a dwarf's looks. What a dwarf sees and his looks give way to what is laid out.
 
 - The mini-map shows the level (named in its corner) as the character map, north up, centred on the
@@ -650,7 +652,7 @@ follows the dwarf; changing it by hand turns follow off.
   WASD or the middle button pans. PgUp / PgDn choose the storey the room is drawn on (a grid on its floor, a band of light round the pit), then the room's
   height. X leaves out what is dug over it, but for its outline. A click on a room dug opens it, whatever its level. P puts it off or on, kept from game
   to game. With nothing laid out, Esc or the "Close" button beside the level line puts the room tool down, for the tool and the view there were before (Esc drops a drag first); L leaves it for the level cut, another tool too, the camera back where it was. The room's section stays beside it, and the game is paused while a room is laid out, as before.
-  Loose stones, and what lies on the land, are not drawn there, nor the trees and boulders the pit is seen through (`TerrierView::before_pit`). The land is opened by the model's shader
+  Loose stones, and what lies on the land, are not drawn there, nor trees and boulders, nor their shadows; the land itself is dark and nearly grey, with a pale line where the pit opens in it, so that the eye goes to what is dug. The land is opened by the model's shader
   (`MODEL_ONLY`, `sees_pit`; `pit.rs` is the same test in Rust), the far walls and the bottom are a mesh of their own. A room laid out is shaped there by its grips (`room_grips.gd`, pulled by `_pull_grip` in main.gd): its sides, its ceiling, its level, the top of each way out, and two pills dragged to a wall for one more. The cross on the way in it is given takes that off (`_drop_entry`): it is refused until a ladder or stairs added lead to it, or an access is chosen again. Where each way out comes out is marked and written beside it (`_arrivals`): green, with the outline of the room it joins; red when it stops in the ground. Beside it a card (`room_card.gd`) says its size, the ground left over it, whether it can be and what it takes, and has its access and the buttons that order it, make it fit, drop it or cancel it, as the section does, which stays; a pale dwarf stands in it for scale (`room_ghost.gd`). Stairs have the card too, without the access, in place of their tag. The line at the bottom then says only what the card does not (`_beside_card`). The grips written on stay over the tool bar (`lowest`), and the view brings what is laid out over it too. The nearest room over what is drawn and the nearest under it, dug or ordered, are marked in dashes on its floor, from the pointer on (`planning.gd` `_find_guides`): a side in line with one of theirs is a whole green line. Cards, tags, grips, the section's buttons and the questions asked (`HudStyle.dress_dialog`) are plates, edged in the colour of what they say. Shots: `--room-card-only` (`shots/room_card.gd`, `124*.png`), in no other run. Shots: `--room-grips-only` (`shots/room_grips.gd`, `120*.png`), in no other run. Shots: `--planning-only` (`shots/planning.gd`, `119*.png`), in no other
   run; the other shots and the benches use the room tool in the level cut (`plan_rooms`).
   Stairs are laid out there too: a click on a room dug starts them on its floor, whatever the level shown, elsewhere on the storey. Three grips: their end, pulled
@@ -1029,7 +1031,7 @@ The HUD says how many blocks were ordered, "of" how many when some were skipped,
 could be, "Can't dig:" and the first block's reason. A release on the block pressed is a click:
 the order there, as before. A drag over queued blocks skips them, as a click on one refuses it
 ("already ordered"); the cancel tool takes them off. A drag under way is dropped, with no order, when the view,
-the level, the level cut or the tool changes, or when it is
+the level, the level cut or the tool changes, on Esc, or when it is
 released over the HUD, the mini-map too; the HUD says so ("Drag cancelled", "Nothing ordered:
 released over a panel"). The stairs take no drag: a click places them. Fell's drag takes the trees the map shows in the rectangle's columns at the shown
 level (on it or below it, as their `♣` or trunk `○` is drawn), whatever their height; one no dwarf can reach is
@@ -1610,6 +1612,8 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   ground, `DEEP_SHARE`).
 - `godot/gestures.gd`: what he does with his arms, back and head over the playing clip, a
   `SkeletonModifier3D` before foot placement (two-bone reaches, no clips):
+  a block higher than his feet he strikes over him (`strikes_over`, `_strike_over`): he bends back, looks up at it and stretches as
+  the pickaxe lands, chips fly from the block's foot (`dig_feel.gd`), and what he sees is that block (`dwarf_eye.gd` `OVER_LOOK`);
   the speaker of a chat moves his hands, the listener nods, they take turns; tired (energy under
   `dwarf_view.gd` `TIRED`) he stoops a little, rubs an eye and yawns; he chews.
   His face goes with it (`_feeling`): calm, happy when he greets, chats or eats (at times surprised at what he
@@ -1780,7 +1784,7 @@ part way and dug, one level of five (`62h`: "… · 1 of 5 levels; stops at leve
 level 4").
 It runs the game by hand once ordered (kit.gd `step_until`). The drag guard is `shots/drag_guard.gd` (`64*.png`,
 `--drag-guard-only`, in no other run): a drag under way in the 3D view, then L (and a release), the map full screen (and a
-release on it), a level down, another tool's key, a release
+release on it), a level down, another tool's key, Esc, a release
 over the tool bar, over the help and over the mini-map; each fails unless the drag is gone, no block was ordered, no
 `SCRIPT ERROR` was printed and the HUD says the drag was dropped. Then the ladder tool, placed by a click, and a level down: it fails unless
 the ladder is still placed, one level deep, nothing ordered, and unless Esc drops it.
@@ -2254,22 +2258,26 @@ of that file.
   (`SHAKE_STEPS`; set its first entry to 0.0 to start with no shake).
 - Debris: 6 chips on a hit, 16 plus 8 dust puffs on a break, in the block's side and top colours,
   thrown from the struck face, falling, bouncing once on the dwarf's floor, shrinking away in under
-  0.8 s. With the level cut, those of a dig above it do not show. Break chips are 1.3 times bigger. Zoomed out, chips and puffs grow together so the
+  0.8 s. With the level cut, those of a dig above it do not show, but for the grit that falls from it (below). Break chips are 1.3 times bigger. Zoomed out, chips and puffs grow together so the
   smallest stays at least 5 px (chips) or 12 px (puffs) of a 720 px view (`CHIP_MIN_PX`,
   `DUST_MIN_PX`). One `MultiMeshInstance3D` each for chips and dust (no shadows), so at most two
-  draw calls and about 600 triangles for 48 chips and 16 puffs, the pool caps.
+  draw calls and about 800 triangles for 64 chips and 16 puffs, the pool caps.
 - Dwarf: squash at impact (9 %, 13 % on a break) with a springy rebound, and a 4 % stretch while
   the pick is cocked, on a `Body` pivot at the feet over the clip (the clip and rig are unchanged).
-- Struck block: a box just over it (`dig_block.gdshader`, unshaded, alpha) shows cracks that spread
-  as hits land, so the remaining durability reads, plus a flash and a slight bulge on each hit;
-  gone at the break (a white ghost of the block there hid the dwarf). One draw call, 12 triangles.
+- Struck block: it crumbles, in the 3D view and before the dwarf's own eyes. A box round it (`dig_block.gdshader`, unshaded, alpha) finds by a short ray
+  the bites taken out of it, more and bigger with each hit (`damage`), the first where the pickaxe lands, and paints the broken rock at their back, along flat facets, with cracks
+  round them: the ground's mesh is not touched, so a block costs one small draw while it is dug. A flash and a slight bulge on each hit; gone at the
+  break. A ramp has cracks alone, on a wedge.
+- Pieces as big as the bites come off with the chips, 2 a hit and 7 on the break (`CHUNKS_HIT`).
+- Struck over him: grit and a veil of dust come down from the block's foot (`_spawn_grit`), or from the level cut when that hides the block, so that one sees
+  what he is at.
 - 2D map: the cell flashes on a hit, stronger and growing on a break (one `ColorRect`).
 
 The struck face is the side facing the dwarf's cell, or the top for a block at its floor level;
 on a ramp it is the slope when the dwarf is on its low side (or above it), else the side facing
 him, and the crack overlay, flash and ghost are a wedge over the ramp, the chips and dust thrown
 from the slope (`crates/gd/src/hit.rs`, tested; the bridge adds `face`, `kind`, `color` and `top_color` to each
-`dig_hit`). The swing itself always lands at knee height, whatever the target's height: the
+`dig_hit`). The swing lands at knee height, or over his head for a block above (`gestures.gd` `strikes_over`): the
 effects are placed on the real target's face, not on the pickaxe.
 
 ## Character creator
@@ -2586,10 +2594,10 @@ Not in the sim yet. The two parts have different owners:
   (`Land::Broken`, `--broken-land`) stays the sim's own default and that of the shots and the benches, whose tests are made for it;
   `--calm-land` gives them the new one. A game saved before keeps its land. Tests: `crates/sim/tests/land.rs`.
 - On stairs they go one behind the other (`Sim::headway`, `sim/pace.rs`): before a step on stairs a dwarf waits until the one ahead of him, the same
-  way, is most of a tread off, and those who wait at the foot stand in a line, each in his cell. He waits for nobody who stands or comes the other way, so
+  way, is most of a tread off, and those who come to them are in a line from a few cells before, each in his cell. He waits for nobody who stands or comes the other way, so
   nobody is stuck. Two who meet there are drawn each on his right (`stair_lanes`, `bridge.rs`).
 - A dwarf nobody sees, out of the picture, over the cut or under the ground (`TerrierSim.dwarf_buried`), goes on with all he does; only his limbs are
-  not moved (`DwarfView.be_seen`), and he is back in his pose the moment he is seen.
+  not moved (`DwarfView.be_seen`), and he is back in his pose the moment he is seen. One whom only a cliff or a hill hides keeps moving: his silhouette shows through it.
 - Moves and their ticks: walk 8 (5 hurrying); onto or off a ramp going up 12, going down 5, at
   either pace (each is half a block of rise, so walking up a ramp row is 2 moves: 0.83 blocks per
   second up, 2 down, 1.25 on the level); up or down a level of a ladder 12 (`LADDER_STEP_TICKS`);

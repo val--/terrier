@@ -645,6 +645,10 @@ const float PLANNED = 0.86;
 // The line that ends a floor before the camera, and a wall at its top: its colour, its width and the least of it in pixels.
 const vec3 EDGE = vec3(0.62, 0.78, 0.95);
 const vec2 EDGE_WIDTH = vec2(0.05, 1.5);
+// Planning, the land round the pit is only there to tell where one is: nearly grey and dark, a line where the pit opens in it.
+const float LAND_HUE = 0.22;
+const vec3 LAND = vec3(0.40, 0.44, 0.50);
+const vec2 PIT_LINE = vec2(0.10, 2.0);
 
 vec3 sideways(vec3 way) {
 	vec3 by = abs(way);
@@ -712,6 +716,12 @@ const MODEL_SHADE: &str = r#"
 	if (!land) {
 		albedo *= max(planned ? PLANNED : DEEPEST, pow(DEEPER, max(0.0, top_cell - floor(world_pos.y + 0.01))));
 		albedo = mix(albedo, EDGE, edge);
+	} else {
+		albedo = mix(vec3(dot(albedo, vec3(0.30, 0.55, 0.15))), albedo, LAND_HUE) * LAND;
+		vec2 off = max(pit_low.xz - world_pos.xz, world_pos.xz - pit_high.xz);
+		float by = abs(max(off.x, off.y));
+		float wide = max(PIT_LINE.x, PIT_LINE.y * fwidth(by));
+		albedo = mix(albedo, EDGE, 0.8 * (1.0 - smoothstep(0.6 * wide, wide, by)));
 	}
 	ALBEDO = albedo * (1.0 - gone);"#;
 
@@ -1344,6 +1354,8 @@ pub struct TerrierView {
     day_map: Option<Gd<ImageTexture>>,
     /// The shown level's tall rooms (`tall::heights`), as of `solid_of`, and as a texture (`rooms`).
     tall: tall::Tall,
+    /// The rooms being dug then (`Sim::rooms_at_work`).
+    works: Vec<(Pos, Pos)>,
     tall_map: Option<Gd<ImageTexture>>,
     columns: tall::Columns,
     sunk_map: Option<Gd<ImageTexture>>,
@@ -1544,6 +1556,7 @@ impl INode3D for TerrierView {
             daylight: Daylight::default(),
             day_map: None,
             tall: tall::Tall::default(),
+            works: Vec::new(),
             tall_map: None,
             columns: tall::Columns::default(),
             sunk_map: None,
@@ -2880,11 +2893,16 @@ impl TerrierView {
     /// Brings `tall` up to date, and what the shaders are shown of it: before `update_solid`, whose
     /// `solid_of` tells for what both were last made.
     fn update_tall(&mut self, sim: &Sim, stamps: &TileStamps, version: u64, level: i32) {
+        let works = sim.rooms_at_work();
+        if self.works != works {
+            self.works = works;
+            self.solid_of = None;
+        }
         if self.solid_of == Some((version, level)) {
             return;
         }
         let (world, known) = (sim.world(), sim.known());
-        self.tall = self.columns.heights(world, known, level, stamps);
+        self.tall = (self.columns).heights(world, known, level, &self.works, stamps);
         let size = world.size();
         let bytes: Vec<u8> = (self.tall.heights.iter().enumerate())
             .flat_map(|(i, &high)| {

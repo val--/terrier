@@ -247,6 +247,19 @@ var running := false
 var downhill := false
 var curled := false
 var toils := false
+## How far over his feet the block he strikes is, in blocks: none for one before him, 1 for the one over it, more for a ceiling.
+var strikes_over := 0.0
+var _over := 0.0  # eased
+var _tool := -1
+## For a block over him he strikes higher: his arms go up by this much (degrees) as the pickaxe lands, and by less the further back it is, its
+## handle `x` to `y` degrees from the way he faces. He looks up at it,
+## bends back and stretches (metres in his own size), `x` as he draws it back, `y` as it lands.
+const OVER_ARMS := Vector2(74.0, 6.0)
+const OVER_SWING := Vector2(33.0, 145.0)
+const OVER_LOOK := Vector2(25.0, 45.0)
+const OVER_BACK := Vector2(6.0, 24.0)
+const OVER_REACH := Vector3(0.05, 0.13, 0.0)
+const OVER_EASE := 9.0
 ## He goes past one who sleeps.
 var sneaks := false
 ## How much he bends ahead to sit down or get up, 0 to 1.
@@ -359,6 +372,7 @@ func _ready() -> void:
 	_chest = skel.find_bone(CHEST)
 	_back = [skel.find_bone("Waist"), skel.find_bone("Spine01")]
 	_head = skel.find_bone("Head")
+	_tool = skel.find_bone("R_Tool")
 	_legs = LEGS.map(func(leg): return leg.map(func(b): return skel.find_bone(b)))
 	_hip = skel.find_bone("Hip")
 	_neck = skel.find_bone("NeckTwist01")
@@ -461,6 +475,7 @@ func _greet(delta: float) -> void:
 ## `delta` game seconds on.
 func advance(delta: float) -> void:
 	_t += delta
+	_over = lerpf(_over, clampf(strikes_over, 0.0, 1.4), 1.0 - exp(-OVER_EASE * delta))
 	var strides := walking and carries.is_empty()
 	var closed: float = STRIDE_CURL[1 if running else 0] if strides else 0.0
 	_closed = lerpf(_closed, closed, 1.0 - exp(-(HAND_EASE if strides else STOP_EASE) * delta))
@@ -707,6 +722,8 @@ func _process_modification() -> void:
 		for arm in _arms:
 			_lean(skel, arm[0], Vector3(0, 0, -1), -HANG * maxf(bend.x, 0.0))
 		_lean(skel, _head, Vector3(0, 0, -1), bend.y)
+	if _over > 0.01 and _tool >= 0:
+		_strike_over(skel)
 	if not curled:
 		var ahead := (skel.get_bone_global_pose(_head).basis * skel.get_bone_global_rest(_head).basis.inverse()) * Vector3.RIGHT
 		var down := rad_to_deg(atan2(-ahead.y, Vector2(ahead.x, ahead.z).length()))
@@ -933,6 +950,55 @@ func _lean(skel: Skeleton3D, bone: int, axis: Vector3, degrees: float) -> void:
 	var pose := skel.get_bone_global_pose(bone)
 	pose.basis = Basis(axis, deg_to_rad(degrees)) * pose.basis
 	skel.set_bone_global_pose(bone, pose)
+
+
+func over() -> float:
+	return _over
+
+
+## The swing of the pickaxe taken up to a block over him: both arms about his shoulders, then stretched as it lands, the left hand back on the
+## handle where it was.
+func _strike_over(skel: Skeleton3D) -> void:
+	var up := Vector3(0, 0, 1)
+	var handle := skel.get_bone_global_pose(_tool).basis.y
+	var at := rad_to_deg(atan2(handle.y, handle.x))
+	var lands := 1.0 - clampf(inverse_lerp(OVER_SWING.x, OVER_SWING.y, at), 0.0, 1.0)
+	var on := skel.get_bone_global_pose(_tool).affine_inverse() * skel.get_bone_global_pose(_arms[1][2])
+	for b in _back:
+		_lean(skel, b, up, lerpf(OVER_BACK.x, OVER_BACK.y, lands) * _over / _back.size())
+	_lean(skel, _head, up, lerpf(OVER_LOOK.x, OVER_LOOK.y, lands) * _over)
+	for arm in _arms:
+		_lean(skel, arm[0], up, lerpf(OVER_ARMS.y, OVER_ARMS.x, lands) * _over)
+	var right := skel.get_bone_global_pose(_arms[0][2])
+	right.origin += OVER_REACH * lands * _over
+	_put_hand(skel, _arms[0], right)
+	_put_hand(skel, _arms[1], skel.get_bone_global_pose(_tool) * on)
+
+
+## The hand of arm `ids` where `to` has it, turned as it is there, as near as the arm is long.
+func _put_hand(skel: Skeleton3D, ids: Array, to: Transform3D) -> void:
+	_bend_to(skel, ids, to.origin)
+	to.origin = skel.get_bone_global_pose(ids[2]).origin
+	skel.set_bone_global_pose(ids[2], to)
+
+
+## Arm `ids` (shoulder, elbow, hand) reaches `to`, its elbow on the side it is on.
+func _bend_to(skel: Skeleton3D, ids: Array, to: Vector3) -> void:
+	var p: Array = ids.map(func(b: int) -> Vector3: return skel.get_bone_global_pose(b).origin)
+	var upper: float = p[0].distance_to(p[1])
+	var lower: float = p[1].distance_to(p[2])
+	var way: Vector3 = to - p[0]
+	var far := clampf(way.length(), absf(upper - lower) + 0.001, upper + lower - 0.001)
+	way = way.normalized()
+	var out: Vector3 = (p[1] - p[0]).slide(way).normalized()
+	var along := (upper * upper - lower * lower + far * far) / (2.0 * far)
+	var elbow: Vector3 = p[0] + way * along + out * sqrt(maxf(upper * upper - along * along, 0.0))
+	for turn in [[ids[0], ids[1], elbow], [ids[1], ids[2], p[0] + way * far]]:
+		var pose := skel.get_bone_global_pose(turn[0])
+		var from := (skel.get_bone_global_pose(turn[1]).origin - pose.origin).normalized()
+		var goal: Vector3 = (turn[2] - pose.origin).normalized()
+		pose.basis = Basis(Quaternion(from, goal)) * pose.basis
+		skel.set_bone_global_pose(turn[0], pose)
 
 
 ## Brings hand `i` to its point, `_hold` of the way: the elbow out and down.

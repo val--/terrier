@@ -632,6 +632,8 @@ fn with_free_time_and_route_preference_off_outcomes_match_the_recorded_ones() {
 /// again when climbs became a last resort (`CLIMB_PENALTY`), with the same check.
 /// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
 /// with two paces on).
+/// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
+/// with two paces on).
 #[test]
 fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
     let one_pace: [u64; 6] = [
@@ -647,8 +649,8 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
         0x7df0_1cc3_22b6_902a,
         0x4810_6ad9_2b18_af8f,
         0x3da0_2efc_b629_94c1,
-        0x99ec_0918_b6e6_2819,
-        0xf9c0_502f_071b_81af,
+        0x8778_c1c7_b211_3923,
+        0xcee3_3116_d81c_441b,
     ];
     for (fast, recorded) in [(false, one_pace), (true, two_paces)] {
         let got: Vec<u64> = SCRIPTED
@@ -683,6 +685,8 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
 /// two paces came. Re-recorded, as the values above, for blocks dug from their own level, then for climbs as a last resort (`CLIMB_PENALTY`), then for
 /// chats always face to face (no draw for the pose): with that switched off, the earlier values came out. All
 /// re-recorded when wanders began to go to heights with a view (`Sim::lookout_path`): no draw where there is none.
+/// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
+/// with two paces on).
 /// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
 /// with two paces on).
 #[test]
@@ -730,9 +734,9 @@ fn assignment_outcomes_match_the_recorded_ones() {
         0xa1ec_2f33_72d0_8fc5,
         0x21a3_ef03_0cdc_a0ad,
         0x572d_2642_b1e0_114c,
-        0x6c3d_8c36_6ffe_14be,
-        0x3c92_5d08_15a2_684e,
-        0xb0bd_6860_f698_074c,
+        0xd16a_f34d_61ec_5f03,
+        0x7003_4d5d_4d00_bbd9,
+        0x29ad_6a37_d483_de1a,
     ];
     let got = hashes(&games(true), as_format_7);
     assert_eq!(got, two_paces, "{got:#x?}");
@@ -755,6 +759,8 @@ fn assignment_outcomes_match_the_recorded_ones() {
 /// aisles, and strolls that keep off it, then for wanders to heights with a view.
 /// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
 /// with two paces on).
+/// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
+/// with two paces on).
 #[test]
 fn with_needs_on_outcomes_match_the_recorded_ones() {
     let one_pace: [u64; 6] = [
@@ -769,9 +775,9 @@ fn with_needs_on_outcomes_match_the_recorded_ones() {
         0xb38a_8527_b07e_7f2d,
         0x9bf7_69a8_4629_7857,
         0x1340_51ae_8114_6dcd,
-        0xd5e0_678b_449b_107d,
-        0x95fa_b92b_c757_1cb7,
-        0x20d7_6286_90be_efbc,
+        0xdb99_7dfd_53e2_f32f,
+        0xa77c_c7b4_2a29_9aaf,
+        0x8f2d_582e_c12c_998f,
     ];
     for (fast, recorded) in [(false, one_pace), (true, two_paces)] {
         let mut got = Vec::new();

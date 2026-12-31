@@ -1,7 +1,8 @@
 extends PanelContainer
 ## Who is in the colony and how he is, left under the level: a row per dwarf, his face ringed in his colour (the maps'), his name, what he
 ## does, or what he lacks when something is wrong. The rows are high while all of them fit, else a line each. A click on a row goes to him (`picked`). As many rows as `room` pixels hold: when there are more dwarves,
-## the one followed and those who are worst come first, and the last line says how many more there are.
+## the one followed and those who are worst come first, and the others are under them, a small face each (`split`): the pointer on one says who he is and
+## what he does, a click goes to him too.
 
 signal picked(index: int)
 
@@ -11,6 +12,9 @@ const WIDTH := 264.0
 const ROW := 26.0
 const TALL := 48.0
 const NAME := 66.0
+## Small faces side by side, and how wide each is.
+const ACROSS := 9
+const SMALL := 29.0
 const FONT_SIZE := 14
 const NAME_SIZE := 17
 ## Seconds between two looks at them.
@@ -24,6 +28,9 @@ var faces: Callable
 var _tall := false
 var _rows: Array[Button] = []
 var _box: VBoxContainer
+## The small faces, and how many dwarves have not even that (a colony of hundreds).
+var _small: Array[Button] = []
+var _faces: GridContainer
 var _more: Label
 var _wait := 0.0
 ## The dwarves in the order of their rows, when not all fit.
@@ -37,6 +44,11 @@ func _init(of: TerrierSim, faces_of: Callable) -> void:
 	_box = VBoxContainer.new()
 	_box.add_theme_constant_override("separation", 0)
 	add_child(_box)
+	_faces = GridContainer.new()
+	_faces.columns = ACROSS
+	for gap in ["h_separation", "v_separation"]:
+		_faces.add_theme_constant_override(gap, 0)
+	_box.add_child(_faces)
 	_more = Label.new()
 	_more.add_theme_font_size_override("font_size", FONT_SIZE - 1)
 	_more.add_theme_color_override("font_color", HudStyle.MUTED)
@@ -52,18 +64,32 @@ static func told(line: String) -> Array:
 	return [parts[0].replace("idle, no task he can reach", "idle, nothing in reach").replace("going to fetch", "fetching").replace(" for the stockpile", "").replace(" to the stockpile", "").get_slice(" (", 0).get_slice(": ", 0), HudStyle.MUTED]
 
 
+## How many of `all` dwarves have a row and how many a small face, in `lines` lines: as many rows as leave a face to all the others.
+static func split(all: int, lines: int) -> Vector2i:
+	if all <= lines:
+		return Vector2i(all, 0)
+	var faces := ceili(float(all - lines) / (ACROSS - 1))
+	if faces <= lines:
+		return Vector2i(lines - faces, all - lines + faces)
+	return Vector2i(0, maxi(lines - 1, 0) * ACROSS)  # the last line says how many more
+
+
 ## Each frame: the rows that fit in `room` pixels, dwarf `followed` lit (-1: none).
 func follow(real: float, room: float, followed: int) -> void:
 	_wait -= real
 	var all := sim.dwarf_count()
 	_tall = all * TALL <= room - 12.0
 	var fit := all if _tall else maxi(floori((room - 12.0) / ROW), 0)
-	var count := all if all <= fit else maxi(fit - 1, 0)
-	visible = visible and count > 0
+	var parts := split(all, fit)
+	var count := parts.x
+	visible = visible and count + parts.y > 0
 	if not visible:
 		return
 	while _rows.size() < count:
-		_rows.append(_build_row(_rows.size()))
+		_rows.append(_build_row(_box))
+		_box.move_child(_rows[-1], _rows.size() - 1)
+	while _small.size() < parts.y:
+		_small.append(_build_row(_faces))
 	if _wait > 0.0 and _box.get_meta("shown", []) == [count, all, followed, _tall]:
 		return
 	_wait = EVERY
@@ -81,17 +107,28 @@ func follow(real: float, room: float, followed: int) -> void:
 		_rows[i].visible = i < count
 		if i < count:
 			_fill(_rows[i], who[i], who[i] == followed)
-	_more.visible = count < all
-	_more.text = "   and %d more" % (all - count)
+	for i in _small.size():
+		_small[i].visible = i < parts.y
+		if i < parts.y:
+			_fill_small(_small[i], who[count + i], who[count + i] == followed)
+	_faces.visible = parts.y > 0
+	var left := all - count - parts.y
+	_more.visible = left > 0
+	_more.text = "   and %d more" % left
 	reset_size()
 
 
-## The row of dwarf `i` (the shots click it).
+## The row `i` lines down (the shots click it).
 func row(i: int) -> Button:
 	return _rows[i]
 
 
-func _build_row(i: int) -> Button:
+## The small face `i` after the rows (the shots click it).
+func small(i: int) -> Button:
+	return _small[i]
+
+
+func _build_row(into: Container) -> Button:
 	var button := Button.new()
 	button.focus_mode = Control.FOCUS_NONE
 	button.pressed.connect(func(): picked.emit(button.get_meta("who")))
@@ -104,8 +141,7 @@ func _build_row(i: int) -> Button:
 	button.set_meta("name", _label(button))
 	button.set_meta("state", _label(button))
 	HudStyle.title(button.get_meta("name"), NAME_SIZE)
-	_box.add_child(button)
-	_box.move_child(_more, -1)
+	into.add_child(button)
 	return button
 
 
@@ -118,8 +154,15 @@ func _draw_face(button: Button) -> void:
 	button.draw_circle(at - Vector2.ONE * 0.5, r - 0.7, Plate.GOLD, true, -1.0, true)
 	button.draw_circle(at, r - 1.5, TerrierSlice.dwarf_color(who), true, -1.0, true)
 	var face: Texture2D = button.get_meta("face") if button.has_meta("face") else null
-	if face == null:
-		return
+	if face != null:
+		_draw_round(button, face, at, r)
+	if button.has_meta("badge"):  # something is wrong with one who has no row to say it
+		var corner := at + Vector2(r - 2.0, 2.0 - r)
+		button.draw_circle(corner, 4.5, Plate.SHADE, true, -1.0, true)
+		button.draw_circle(corner, 3.5, button.get_meta("badge"), true, -1.0, true)
+
+
+func _draw_round(button: Button, face: Texture2D, at: Vector2, r: float) -> void:
 	var rim := PackedVector2Array()
 	var uvs := PackedVector2Array()
 	for i in 32:
@@ -138,6 +181,26 @@ func _label(button: Button) -> Label:
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	button.add_child(label)
 	return label
+
+
+## A small face: what its row would say comes with the pointer on it.
+func _fill_small(button: Button, i: int, followed: bool) -> void:
+	var needs: Dictionary = sim.dwarf_needs(i)
+	var says := told(needs.text)
+	var face: Texture2D = faces.call(i)
+	var shows := [i, needs.name, says, followed, face]
+	if button.get_meta("shows", []) == shows:
+		return
+	button.set_meta("shows", shows)
+	button.set_meta("who", i)
+	button.set_meta("face", face)
+	if says[1] == HudStyle.MUTED:
+		button.remove_meta("badge")
+	else:
+		button.set_meta("badge", says[1])
+	button.custom_minimum_size = Vector2(SMALL, ROW)
+	button.tooltip_text = "%s: %s" % [needs.name, says[0]]
+	button.queue_redraw()
 
 
 func _fill(button: Button, i: int, followed: bool) -> void:

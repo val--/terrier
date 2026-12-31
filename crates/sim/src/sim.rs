@@ -60,7 +60,7 @@ pub use tasks::{
 };
 use tasks::{block_after, check_blocks, order_blocks, torch_side};
 pub use trap::world_after;
-pub use way_in::{RoomState, RoomWork, WayIn, WayKind};
+pub use way_in::{RoomLeft, RoomState, RoomWork, WayIn, WayKind};
 
 pub const TICKS_PER_SECOND: u32 = 10;
 /// Ticks between two pickaxe hits; the hit lands at the end of the interval.
@@ -404,7 +404,12 @@ impl Dwarf {
 
     /// The cell he goes to after the move under way, if he walks on.
     pub fn next_cell(&self) -> Option<Pos> {
-        let path = match (&self.job, &self.doing) {
+        self.way_on()?.front().copied()
+    }
+
+    /// The cells he goes to after the move under way, if he walks on.
+    fn way_on(&self) -> Option<&VecDeque<Pos>> {
+        match (&self.job, &self.doing) {
             (Some(Job::Dig(job)), _) => match &job.stage {
                 DigStage::Walking { path } | DigStage::Fetching { path, .. } => Some(path),
                 DigStage::Digging { .. } => None,
@@ -412,8 +417,7 @@ impl Dwarf {
             (Some(Job::Haul(job)), _) => Some(job.path()),
             (Some(Job::Need(job)), _) => Some(job.path()),
             (None, doing) => doing.as_ref().and_then(Doing::path),
-        };
-        path?.front().copied()
+        }
     }
 
     /// The move under way, if any.

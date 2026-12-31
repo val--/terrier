@@ -138,7 +138,7 @@ func _order(square: Dictionary) -> bool:
 	var readout: String = main.message.text
 	print("fell_drag readout='%s'" % readout)
 	var want := "Fell: %d × %d, " % [SIDE, SIDE]
-	if not readout.begins_with(want) or not readout.ends_with("trees to fell"):
+	if not readout.begins_with(want) or not readout.trim_suffix("   Esc: drop it").ends_with("trees to fell"):
 		return kit.fail("felling shots: the drag's readout is '%s', not '%s… trees to fell'" % [readout, want])
 	await kit.shot("43a_fell_drag_map")
 	Engine.time_scale = 0.0  # the trees queued, none taken yet

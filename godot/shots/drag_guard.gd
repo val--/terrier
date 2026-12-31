@@ -5,7 +5,7 @@ extends RefCounted
 ## and its mini-map, on the dwarves' level), whose helpers it borrows. For each case a dig drag
 ## on the meadow, left held, then: L (the whole world shown)
 ## and a release; the map full screen and a release; a level down (PgDn); another tool's key (Dig
-## down); a release over the tool bar; a release over the help text or the
+## down); Esc; a release over the tool bar; a release over the help text or the
 ## mini-map. Each fails unless the drag is gone, no block was
 ## ordered, no SCRIPT ERROR was printed, and the HUD's readout says the drag was dropped. Shot 64: the readout after the release over the tool bar. Then the
 ## ladder tool, which is no drag: placed by a click, a level down sets its depth; fails
@@ -66,6 +66,7 @@ func run() -> bool:
 		and await _case("the map", _map, "Drag cancelled") \
 		and await _case("level down", _level_down, "Drag cancelled") \
 		and await _case("another tool", _other_tool, "Drag cancelled") \
+		and await _case("Esc", _escape, "Drag cancelled") \
 		and await _case("release over the tool bar", _release_over.bind(main.tools),
 			"Nothing ordered: released over a panel", "64_drag_dropped_over_hud") \
 		and await _case("release over the help text", _release_over.bind(main.help),
@@ -173,6 +174,10 @@ func _level_down() -> void:
 
 
 ## Dig down's key (its place on the bar).
+func _escape() -> void:
+	kit.key(KEY_ESCAPE)
+
+
 func _other_tool() -> void:
 	kit.key(main.tool_key(main._tools[main.tool_index("dig_down")]))
 

@@ -26,6 +26,9 @@ const EYES_UP := 0.1
 const EYES_AHEAD := 0.03
 ## With something in his arms he looks this much lower, in radians: it is in his picture, and the way before him still is.
 const LOAD_LOOK := 0.3
+## Striking a block over him he keeps his eyes on it, this much up, in radians, and they are this much further on, in metres: out of his sleeves.
+const OVER_LOOK := 0.6
+const PAST_ARMS := 0.08
 
 ## The dwarf, -1 for none.
 var index := -1
@@ -126,7 +129,11 @@ func follow(dwarf: Node3D, real: float) -> void:
 	var pose: Array = dwarf.eyes()
 	var feet := Vector3(dwarf.position.x, dwarf.real_y, dwarf.position.z)
 	var way: Vector3 = pose[1]
-	var at := world.clear_eyes(pose[0] + Vector3.UP * EYES_UP + way * EYES_AHEAD, feet) - feet
+	var over: float = dwarf.strikes_over()
+	if over > 0.0:
+		var ahead: Vector3 = dwarf.body.global_basis.z.normalized()
+		way = way.lerp(ahead.rotated(ahead.cross(Vector3.UP).normalized(), OVER_LOOK), over).normalized()
+	var at := world.clear_eyes(pose[0] + Vector3.UP * EYES_UP + way * (EYES_AHEAD + PAST_ARMS * over), feet) - feet
 	var aside := way.cross(Vector3.UP)
 	if dwarf.loaded() and aside.length() > 0.2:
 		way = way.rotated(aside.normalized(), -LOAD_LOOK)
