@@ -300,8 +300,7 @@ shots put it there (`main.gd` `set_view_2d`), to read it and to give orders on i
   the ladder's readout, a setting, a hint; an order given clears it, the journal saying what came
   of it. It is a box of its last 6 lines, the pointer passing through it. A line told again right
   after itself is not added: the line counts it ("Dig ordered ×7"); only lines one after the other
-  merge. No game time on the lines: the game shows no clock or day yet (a day, `NEEDS_DAY_TICKS`, only
-  measures needs and food).
+  merge. No game time on the lines: the clock at the top left tells it (`sky_clock.gd`).
 - The shots and benches (but `--bench-play`) start without the mini-map, on the whole world, as most measure the screen
   (`minimap_on`); `shots/layout.gd` `open` gives the game's layout. They run at the window's size:
   1280 x 720 by default; for the player's 1846 x 1160,
@@ -1314,8 +1313,8 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
   0.0049 ms (p99 0.017, max 0.37): nearly all of a check is those flood fills. The trap rule
   walks from the cells around each changed block until they meet, or one has nowhere left to go:
   usually close by, the whole world at worst (`stays_joined` in `crates/sim/src/sim/trap.rs`).
-  Plans of rooms, spirals and fills are looked at near their blocks, then by a flood fill of the
-  world when that does not tell (`stays_joined_whole`).
+  Plans of rooms, spirals and fills, and digging out a whole spiral, are looked at near their blocks,
+  then by a flood fill of the world when that does not tell (`stays_joined_whole`).
 - Ticks, 600 per case:
   `tick_timing` (3 dwarves, 10 dig orders) 0.006 ms on average (max 0.56);
   `crowd_tick_timing_50_orders` (50 dwarves, 50 orders) 0.030 ms (p99 0.55, max 1.6);

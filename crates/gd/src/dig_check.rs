@@ -1,8 +1,7 @@
 //! Hover feedback asks "can this order be given on this block?" every frame, for a block that
 //! changes whenever the mouse or camera moves. `Sim::check_order` answers with a flood fill per
-//! group of dwarves of where they can walk (`Sim::reaches`, the costly part; README,
-//! "Performance"), plus, for the trap rule, one of the world with the order done when the check
-//! near the changed blocks cannot clear it. So the view keeps the regions and the answers for the
+//! group of dwarves of where they can walk (`Sim::reaches`, the costly part), plus the trap rule,
+//! which seldom goes far (README, "Performance"). So the view keeps the regions and the answers for the
 //! last block asked about (a ramp tool asks for each of its four directions), and drops them only
 //! when blocks change or are revealed, when a tree is felled, when a task completes or fails
 //! (taking or releasing one changes no answer), when a dwarf changes region (`Sim::reaches_hold`;

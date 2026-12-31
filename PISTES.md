@@ -72,8 +72,9 @@ colonie, la colonie produit et découvre, et ce qu'elle gagne renforce l'expédi
 À creuser :
 
 - La nuit doit rester lisible : on doit toujours voir les nains, les ordres et le relief.
-- Combien de temps dure un jour ? Le jeu a déjà une durée de jour pour les besoins des nains
-  (`DAY_TICKS`, 10 minutes de jeu), mais n'affiche aucune heure.
+- Combien de temps dure un jour ? Celui que voit le joueur dure 15 minutes de jeu (`DAY_TICKS`,
+  `day.rs`), et l'heure est affichée. Celui sur lequel sont réglés les besoins des nains en dure 10
+  (`NEEDS_DAY_TICKS`, `needs.rs`).
 - Est-ce seulement une ambiance, ou les nains changent-ils de rythme : dormir la nuit, rentrer,
   travailler dehors plus lentement ?
 - Quelles lumières dehors la nuit : les lampes de casque, qui n'éclairent aujourd'hui que ce qui
