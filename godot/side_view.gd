@@ -56,7 +56,8 @@ var _panel := HudStyle.panel()
 var _picture: ImageTexture
 var _seen := []
 var _wait := 0.0
-## What it was last drawn for: all `_draw` shows but its own size, which has it drawn anew by itself.
+## What it was last drawn for: all `_draw` shows but its own size, which has it drawn anew by itself, and the levels' names
+## (`level_zero`), which change only with a new scene or the world's height, `size_of`.
 var _drawn := []
 
 
