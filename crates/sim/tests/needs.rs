@@ -364,6 +364,64 @@ fn an_urgent_need_takes_a_dwarf_off_his_task_between_two_swings() {
     assert_eq!(sim.dwarves()[0].needs().level(Need::Sleep), NeedLevel::Fine);
 }
 
+/// A starving dwarf's swing takes longer (`SLOW_SWING_TICKS`): from its first tick it is a swing
+/// begun, and food come within reach waits until it lands.
+#[test]
+fn a_starving_dwarf_lands_his_slow_swing_before_he_goes_to_eat() {
+    let mut sim = Sim::with_world(1, flat_world(), &[cell(4, 4)]);
+    sim.set_free_time(false);
+    let mut sim = edited(&sim, |s| set_gauges(s, 0, 0, SLEEP_FULL));
+    let order = sim.order_dig(Pos::new(5, 2, 4)).unwrap();
+    while sim.dwarves()[0].ticks_to_next_hit() != Some(SLOW_SWING_TICKS - 1) {
+        assert!(sim.tick_count() < 100, "he swings slowly");
+        sim.tick();
+    }
+    let mut sim = edited(&sim, |s| {
+        set_gauges(s, 0, 0, SLEEP_FULL);
+        put_rations(s, cell(10, 10), 1);
+    });
+    let events: Vec<Event> = (run(&mut sim, SLOW_SWING_TICKS).into_iter())
+        .flat_map(|r| r.events)
+        .filter(|e| matches!(e, Event::DigHit { .. } | Event::TaskLeft { .. }))
+        .collect();
+    let left = Event::TaskLeft {
+        order,
+        dwarf: DwarfId(0),
+        need: Need::Hunger,
+    };
+    assert!(
+        matches!(events[..], [Event::DigHit { .. }, last] if last == left),
+        "{events:?}"
+    );
+}
+
+/// Starving with no food in reach, he looks for some as he digs: one ration put within reach at any
+/// moment of his swings, he leaves for it as soon as his next look allows, not many swings later.
+#[test]
+fn a_starving_digger_soon_sees_food_come_within_reach() {
+    let mut sim = Sim::with_world(1, flat_world(), &[cell(4, 4)]);
+    sim.set_free_time(false);
+    let mut sim = edited(&sim, |s| set_gauges(s, 0, 0, SLEEP_FULL));
+    for x in 5..22 {
+        let _ = sim.order_dig(Pos::new(x, 2, 4));
+    }
+    while sim.dwarves()[0].ticks_to_next_hit().is_none() {
+        sim.tick();
+    }
+    let mut waits = Vec::new();
+    for _ in 0..180 {
+        sim.tick();
+        let mut fed = edited(&sim, |s| put_rations(s, cell(12, 16), 1));
+        let from = fed.tick_count();
+        while fed.dwarves()[0].why() != (Why::Eat { eating: false }) {
+            assert!(fed.tick_count() < from + 1000, "he never sees it");
+            fed.tick();
+        }
+        waits.push(fed.tick_count() - from);
+    }
+    assert!(waits.iter().all(|&w| w <= 60), "{waits:?}");
+}
+
 /// A digger holding his last hit while a dwarf eats on the block (ordered under his meal: nobody
 /// starts one on a task's block) is not mid-swing: very tired, he leaves at once, the hits kept
 /// with the task, and does not wait for the meal to end.

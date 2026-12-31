@@ -353,18 +353,26 @@ impl Sim {
         !self.needs_off
             && (n.level(Need::Sleep) >= NeedLevel::Urgent
                 || (n.level(Need::Hunger) >= NeedLevel::Urgent
-                    && (n.no_food.is_none() || self.food_look_due(i))))
+                    && (n.no_food.is_none() || self.food_look_due(i, 1))))
     }
 
-    fn food_look_due(&self, i: usize) -> bool {
-        (self.tick + i as u64).is_multiple_of(FOOD_LOOK_TICKS)
+    /// Whether one of dwarf `i`'s looks (every `FOOD_LOOK_TICKS`) fell due in the last `ticks` ticks,
+    /// this one included.
+    fn food_look_due(&self, i: usize, ticks: u32) -> bool {
+        (self.tick + i as u64) % FOOD_LOOK_TICKS < u64::from(ticks)
     }
 
     /// True when dwarf `i`, hungry, looks for food now: when his last look found some, every
     /// tick while he waits his turn (`waits_for_food`: the food may be his on any tick, and the
-    /// less hungry leave it to him), else every `FOOD_LOOK_TICKS`.
+    /// less hungry leave it to him), else every `FOOD_LOOK_TICKS`. A slow swing (`SLOW_SWING_TICKS`)
+    /// puts off to its end a look due meanwhile: one tick in nine, his looks would seldom fall on it.
     fn looks_for_food(&self, i: usize) -> bool {
-        self.dwarves[i].needs.no_food.is_none() || self.waits_for_food(i) || self.food_look_due(i)
+        let swings_slowly = self.dwarves[i].needs.spent()
+            && self.dwarves[i].ticks_to_next_hit() == Some(SLOW_SWING_TICKS);
+        let since = if swings_slowly { SLOW_SWING_TICKS } else { 1 };
+        self.dwarves[i].needs.no_food.is_none()
+            || self.waits_for_food(i)
+            || self.food_look_due(i, since)
     }
 
     /// True when dwarf `j` waits his turn at the food: very hungry, his last look found rations
@@ -409,7 +417,7 @@ impl Sim {
                         ..
                     },
                 ..
-            })) if *until_next < DIG_HIT_TICKS => return,
+            })) if *until_next < self.swing_ticks(i) => return,
             Some(_) => false,
             None => d.doing.is_none(),
         };
