@@ -2402,8 +2402,8 @@ mod tests {
         results
     }
 
-    /// Drags given one on top of the other in a colony at work at the foot of a mountain, which has its regions and its copy of the world kept: each
-    /// gives the orders `plain_waves` tells, in its order, and leaves the copy as it was.
+    /// Drags given one on top of the other in a colony at work at the foot of a mountain, one dwarf apart on its top, which has its regions and its
+    /// copy of the world kept: each gives the orders `plain_waves` tells, in its order, and leaves the copy as it was.
     #[test]
     fn an_area_is_ordered_from_what_is_kept_as_from_scratch() {
         let mut world = mountain();
@@ -2412,8 +2412,12 @@ mod tests {
                 world.add_object(ObjectKind::Tree, Pos::new(x, if x >= 8 { 6 } else { 3 }, z));
             }
         }
-        let spawns: Vec<Pos> = (0..6).map(|i| Pos::new(1, 3, 10 + 2 * i)).collect();
-        let mut sim = Sim::with_world(42, world, &spawns);
+        let spawns: Vec<Pos> = (0..5)
+            .map(|i| Pos::new(1, 3, 10 + 2 * i))
+            .chain([Pos::new(20, 6, 20)])
+            .collect();
+        let start = Sim::with_world(42, world, &spawns);
+        let mut sim = start.clone();
         let mut seed: u64 = 7;
         let mut next = |n: i32| {
             seed = (seed.wrapping_mul(6_364_136_223_846_793_005))
@@ -2422,7 +2426,12 @@ mod tests {
         };
         let (mut warm, mut waiting, mut refused) = (0, 0, 0);
         let mut taken = [0; 3];
-        for round in 0..60 {
+        // Drags with a second wave or more while dwarves are apart, and drags to smooth that gave an order.
+        let (mut apart, mut smoothed) = (0, 0);
+        for round in 0..300 {
+            if round % 10 == 0 {
+                sim = start.clone(); // before the digs join the two groups for good
+            }
             let (kind, y) = [
                 (OrderKind::Dig, 3),
                 (OrderKind::Dig, 4),
@@ -2430,7 +2439,9 @@ mod tests {
                 (OrderKind::DigDown, 5),
                 (OrderKind::Fell, 3),
                 (OrderKind::Fell, 6),
-            ][next(6) as usize];
+                (OrderKind::Smooth, 3),
+                (OrderKind::Smooth, 5),
+            ][next(8) as usize];
             let low = Pos::new(next(24), y, next(24));
             let (w, h) = (1 + next(9), 1 + next(9));
             let targets: Vec<Pos> = (0..h)
@@ -2442,6 +2453,11 @@ mod tests {
                 .filter_map(|(w, &p)| Some(((*w).ok()?, p)))
                 .collect();
             plain.sort_by_key(|&(w, _)| w);
+            let deep = waves
+                .iter()
+                .any(|w| w.is_ok_and(|w| (2..usize::MAX).contains(&w)));
+            apart += usize::from(deep && sim.reaches().len() > 1);
+            smoothed += usize::from(kind == OrderKind::Smooth && !plain.is_empty());
             let queued = sim.tasks.len();
             warm += usize::from(sim.reach_cache.0.is_some());
             let results = sim.order_area(&targets, kind);
@@ -2469,5 +2485,6 @@ mod tests {
         }
         let seen = [warm, taken[0], taken[1], taken[2], waiting, refused];
         assert!(seen.iter().all(|&n| n > 20), "{seen:?}");
+        assert!(apart > 10 && smoothed > 3, "{apart} {smoothed}");
     }
 }
