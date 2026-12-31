@@ -83,6 +83,7 @@ func _init(names: Callable, ground: TerrierView) -> void:
 	_view = SubViewport.new()
 	_view.msaa_3d = Viewport.MSAA_2X
 	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_view.size_changed.connect(_draw_anew)
 	_frame.add_child(_view)
 	_dark = Control.new()
 	_dark.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -124,6 +125,13 @@ func view_rid() -> RID:
 ## The size of its picture, in pixels.
 func view_size() -> Vector2i:
 	return _view.size
+
+
+## Its picture has another size, and nothing in it yet: it is drawn this very frame, or the next when already past.
+func _draw_anew() -> void:
+	_wait = 0.0
+	if visible and lids < 1.0:
+		_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 ## Whether it is drawn this frame.

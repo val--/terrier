@@ -28,7 +28,7 @@ func run() -> bool:
 	main.set_level_cut(false)
 	await kit.park_mouse()
 	var failed: Array[String] = []
-	for check: Callable in [_stones_put_down, _count_of_a_drag, _items_without_lamps, _face_changed_twice, _dwarves_of_a_new_seed]:
+	for check: Callable in [_stones_put_down, _count_of_a_drag, _items_without_lamps, _face_changed_twice, _dwarves_of_a_new_seed, _eye_resized]:
 		var wrong: String = await check.call()
 		print("stale: %s: %s" % [check.get_method(), "up to date" if wrong.is_empty() else wrong])
 		if not wrong.is_empty():
@@ -181,3 +181,46 @@ func _dwarves_of_a_new_seed() -> String:
 	var count: int = sim.dwarf_count()
 	sim.free()
 	return "" if count == 5 else "%d dwarves on a new seed, not 5" % count
+
+
+## What a dwarf sees is drawn again as soon as its picture has another size, with the window's: a new one holds anything.
+func _eye_resized() -> String:
+	Engine.time_scale = 1.0
+	main.eye.open(0)
+	await kit.frames(6)
+	var window: Window = main.get_window()
+	var size := window.size
+	var was: Vector2i = main.eye.view_size()
+	var resized := 0
+	var most := 0.0
+	for i in 12:
+		main.eye._wait = 10.0  # the next drawing is not due
+		window.size = size - Vector2i(40 * (1 + i / 3), 0)
+		await kit.frames(1)
+		if main.eye.view_size() != was:
+			was = main.eye.view_size()
+			resized += 1
+			var shown: Image = main.eye._view.get_texture().get_image()
+			main.eye._wait = 0.0
+			await kit.frames(1)
+			most = maxf(most, _differ(shown, main.eye._view.get_texture().get_image()))
+	window.size = size
+	main.eye._wait = 0.0
+	await kit.frames(6)
+	print("stale: his picture resized %d times, at most %.0f %% off its next drawing" % [resized, 100.0 * most])
+	if resized == 0:
+		return "his picture is not resized"
+	return "" if most < 0.2 else "resized, what a dwarf sees is garbage until its next drawing"
+
+
+## The share of the points of two pictures of a size that are not alike.
+func _differ(a: Image, b: Image) -> float:
+	var off := 0
+	var all := 0
+	for y in range(0, a.get_height(), 4):
+		for x in range(0, a.get_width(), 4):
+			var c := a.get_pixel(x, y)
+			var d := b.get_pixel(x, y)
+			all += 1
+			off += int(absf(c.r - d.r) + absf(c.g - d.g) + absf(c.b - d.b) > 0.3)
+	return float(off) / all
