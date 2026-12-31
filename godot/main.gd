@@ -1343,7 +1343,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.pressed and not _tools_on() and torch_at(event.position) != NO_TORCH:
 			switch_torch(torch_at(event.position))
 		elif event.pressed and not _tools_on():
-			_say("Pick a tool first (1-9, B, U)", false)
+			_say("Pick a tool first (%s)" % ToolBar.key_range(_tools), false)
 		elif event.pressed and _tools[sim.tool()].drag == "ladder":
 			ladder_click(event.position)
 		elif event.pressed and not _room.is_empty():
