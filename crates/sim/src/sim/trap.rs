@@ -557,8 +557,9 @@ mod tests {
     use crate::sim::{DigError, Sim, order_spots};
     use crate::world::Dir;
 
-    /// The local shortcut of the trap rule gives the flood fill's answer, on the orders around
-    /// the generated world's dwarf and on a dug-out staircase whose last ramp is a trap.
+    /// The trap rule (`stays_joined`) and the one of room, spiral and fill plans, the local shortcut
+    /// first (`stays_joined_whole`), both give the flood fill's answer, on the orders around the
+    /// generated world's dwarf and on a dug-out staircase whose last ramp is a trap.
     #[test]
     fn joined_nearby_agrees_with_the_flood_fill() {
         let mut checked = 0;
@@ -588,11 +589,11 @@ mod tests {
                             if joined_nearby(&after, &changed, region) {
                                 shortcut += 1;
                             }
-                            assert_eq!(
-                                stays_joined(&after, &changed, region),
-                                joined_by_flood(&after, region),
-                                "{target:?} {kind:?}"
-                            );
+                            let joined = joined_by_flood(&after, region);
+                            let what = format!("{target:?} {kind:?}");
+                            assert_eq!(stays_joined(&after, &changed, region), joined, "{what}");
+                            let whole = stays_joined_whole(&after, &changed, region);
+                            assert_eq!(whole, joined, "{what}, the shortcut first");
                         }
                     }
                 }
@@ -723,6 +724,8 @@ mod tests {
             for region in &regions {
                 let joined = joined_by_flood(&after, region);
                 assert_eq!(stays_joined(&after, &changed, region), joined, "{orders:?}");
+                let whole = stays_joined_whole(&after, &changed, region);
+                assert_eq!(whole, joined, "{orders:?}, the shortcut first");
                 let dwarves = &spots[..30];
                 let together = dwarves_joined_by_flood(&world, &after, region, dwarves);
                 assert_eq!(
