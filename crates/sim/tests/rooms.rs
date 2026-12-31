@@ -1,7 +1,7 @@
 //! Rooms ordered whole (`Sim::order_room`): where one can go, and that dwarves dig all of it.
 
 use terrier_sim::{
-    Access, BlockKind, DigError, Dir, Event, MoreWay, OrderKind, OutletOf, Place, Pos,
+    Access, BlockKind, DigError, Dir, Event, MoreWay, ObjectKind, OrderKind, OutletOf, Place, Pos,
     ROOM_HEIGHTS, RoomError, RoomState, RoomWish, Sim, WayKind, World, ladder_steps,
 };
 
@@ -145,6 +145,27 @@ fn a_room_whose_way_in_is_ordered_takes_none() {
     let (low, high) = corners((4, 4), 4);
     let steps = ladder_steps(s.world(), Pos::new(8, TOP, 10), TOP - FLOOR, false);
     assert!(s.order_ladder(&steps).iter().all(|(_, r)| r.is_ok()));
+    let plan = s.order_room(low, high, AUTO).unwrap();
+    assert!(plan.way_in.is_none() && !plan.shut);
+    assert_eq!(
+        s.rooms_ordered(&s.reaches())[0].state,
+        RoomState::WayOrdered
+    );
+    assert!(dig(&mut s, 12_000).is_some());
+    assert_eq!(solid(&s, low, high), 0);
+}
+
+/// Behind a tree that shuts the gallery to it: a way round it while the tree stays, none once it is ordered felled.
+#[test]
+fn a_room_behind_a_tree_to_fell_takes_no_way_in() {
+    let tree = Pos::new(7, FLOOR, 11);
+    let mut w = entered(FLOOR);
+    w.add_object(ObjectKind::Tree, tree);
+    let mut s = colony(w, 5);
+    let (low, high) = corners((4, 4), 2);
+    let standing = s.check_room(low, high, AUTO).unwrap();
+    assert!(standing.way_in.is_some() && !standing.shut);
+    s.order(tree, OrderKind::Fell).unwrap();
     let plan = s.order_room(low, high, AUTO).unwrap();
     assert!(plan.way_in.is_none() && !plan.shut);
     assert_eq!(
