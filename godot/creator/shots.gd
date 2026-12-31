@@ -15,7 +15,7 @@ extends Node
 ## default zoom, the body shows under a piece covering it (or a region next to it does not), the
 ## skin swatches do not render as an ordered range of skin tones, a preset does not come back
 ## the same after saving and loading, or the face test fails (`_face_test`). `--only=face` runs
-## the face test alone:
+## the face test alone, `--only=golden` the two shots of the golden set (`_golden`):
 ##
 ##     tools/xvfb-godot --path godot res://creator/creator.tscn -- --shots="$PWD/out/face-rig" --only=face
 ##
@@ -79,6 +79,10 @@ func run() -> void:
 		_fail("catalogue: " + e)
 	if "--only=face" in OS.get_cmdline_user_args():
 		await _face_test()
+		_finish()
+		return
+	if "--only=golden" in OS.get_cmdline_user_args():
+		await _golden()
 		_finish()
 		return
 	print("creator shots: %d base(s); pieces per slot: %s" % [cat.bases.size(),
@@ -227,6 +231,17 @@ func run() -> void:
 
 	await _face_test()
 	_finish()
+
+
+## The creator's part of the golden set (tools/golden-shots): the dwarf it opens on with its panels, and his face under his hat.
+func _golden() -> void:
+	await _pose("idle", 0)
+	await _shot("g17_creator")
+	creator.ui_layer.visible = false
+	creator.stage.focus = Vector3(0, 0.95, 0)
+	creator.stage.set_orbit(30.0, -8.0, 1.3)
+	await _pose("idle", 0)
+	await _shot("g18_creator_face")
 
 
 func _finish() -> void:

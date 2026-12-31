@@ -1516,7 +1516,23 @@ xvfb the renderer is llvmpipe (software), so frame rates there say nothing about
 game however long it takes to draw, and two `--shots` runs of one build give the same pictures on every
 pixel. For that the shots choose the seed of the global random numbers, wait on the frames' time
 (`kit.msec`, never `Time.get_ticks_*` but to time something), and what beats on the player's own time
-reads the clock of `game_speed.gd` (`usec`), the machine's in play and the frames' in the shots.
+reads the clock of `game_speed.gd` (`usec`), the machine's in play and the frames' in the shots. One
+residue: the first face of the dwarves' list may be a level of 255 off on some ten pixels from one run to
+the next (drawn once, while Godot still compiles its shaders on the side); the golden set draws it again.
+
+**The golden set** (`shots/golden.gd`, and two shots of the character creator): 18 shots of all the eye would
+notice, to compare a build before and after a change that should not show. 1 min 30 s to 3 min, by what else
+the machine is doing:
+
+```sh
+tools/golden-shots "$PWD/out/golden-before"     # then the change, cargo build, and:
+tools/golden-shots "$PWD/out/golden-after"
+tools/compare-shots "$PWD/out/golden-before" "$PWD/out/golden-after"   # needs Python's Pillow
+```
+
+`compare-shots` prints for each shot how many pixels differ and by how much at most, and exits 1 on any
+difference; `--pixels N` lets N pixels a shot differ, `--delta D` any number by D of 255 or less,
+`--diff <dir>` saves where they are. Still pictures do not show a shimmer or a stutter.
 
 ### World size
 

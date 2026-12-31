@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Compares the pictures of two folders (tools/golden-shots), by name: per shot, how many pixels differ and the largest
+difference of a channel (0 to 255). Exits 1 when a shot is missing on one side, of another size, or differs by more than the
+tolerance, 2 on a wrong call. Needs Pillow.
+
+Usage: tools/compare-shots <before> <after> [--pixels N] [--delta D] [--diff <folder>]
+A shot passes when at most N of its pixels differ (0), or none by more than D (0). --diff saves where the others do, in white."""
+import argparse
+import pathlib
+import sys
+
+from PIL import Image, ImageChops
+
+parser = argparse.ArgumentParser(usage=__doc__.split("Usage: ")[1].splitlines()[0])
+parser.add_argument("before", type=pathlib.Path)
+parser.add_argument("after", type=pathlib.Path)
+parser.add_argument("--pixels", type=int, default=0)
+parser.add_argument("--delta", type=int, default=0)
+parser.add_argument("--diff", type=pathlib.Path)
+args = parser.parse_args()
+names = sorted({str(p.relative_to(folder)) for folder in (args.before, args.after) for p in folder.rglob("*.png")})
+if not names:
+    parser.error("no picture in either folder")
+failed = 0
+for name in names:
+    sides = [args.before / name, args.after / name]
+    missing = [str(folder) for folder, p in zip((args.before, args.after), sides) if not p.exists()]
+    if missing:
+        print(f"{name:32} MISSING in {missing[0]}")
+        failed += 1
+        continue
+    a, b = (Image.open(p).convert("RGB") for p in sides)
+    if a.size != b.size:
+        print(f"{name:32} SIZE {a.size} and {b.size}")
+        failed += 1
+        continue
+    # Per pixel, the largest of its channels' differences.
+    r, g, blue = ImageChops.difference(a, b).split()
+    off = ImageChops.lighter(ImageChops.lighter(r, g), blue)
+    pixels = sum(off.histogram()[1:])
+    delta = off.getextrema()[1]
+    ok = pixels <= args.pixels or delta <= args.delta
+    failed += not ok
+    print(f"{name:32} {pixels:8} px  max {delta:3}  {'same' if pixels == 0 else 'within tolerance' if ok else 'DIFFERS'}")
+    if pixels and args.diff:
+        (args.diff / name).parent.mkdir(parents=True, exist_ok=True)
+        off.point(lambda v: 255 if v else 0).save(args.diff / name)
+print(f"{len(names)} shots, {failed} beyond the tolerance (at most {args.pixels} px, or {args.delta} per channel)")
+sys.exit(1 if failed else 0)

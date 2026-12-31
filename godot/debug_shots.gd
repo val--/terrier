@@ -71,6 +71,7 @@ extends Node
 ## with `--hours-only`, only hours.gd (126, the day and the night; in no other run);
 ## with `--level-hold-only`, only level_hold.gd (105, the column under the pointer kept through the levels; in no other run);
 ## with `--smooth-only`, only smooth.gd (95, walls worked smooth and their torches; in no other run);
+## with `--golden-only`, only golden.gd (g01 to g16, the set two builds are compared on, tools/golden-shots; in no other run);
 ## with `--underground-only`, only underground.gd (72, an underground level on the map alone,
 ## with hidden caverns and without) then fort.gd (73, the fort of the player's screenshot; in no
 ## other run). Every
@@ -246,6 +247,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/hours.gd")]
 	if "--lamps-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/lamps.gd")]
+	if "--golden-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/golden.gd")]
 	if "--underground-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/underground.gd"), load("res://shots/fort.gd")]
 	main.sim.set_free_time(false)
