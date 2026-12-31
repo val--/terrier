@@ -388,6 +388,120 @@ fn haul_ticks(sim: Sim) -> (usize, u32, Vec<Duration>) {
     (cells, stacked, times)
 }
 
+/// A colony at the scale the design aims at and at three smaller ones, on a 128 by 128 world 48 levels high: rooms
+/// ordered under the ground, dig orders at the surface, a stockpile, 1 000 loose stones, and from
+/// tick 300 on a third of the dwarves very tired, some every few ticks. 1 200 ticks, played `ROUNDS`
+/// times: the same game each time, so each tick counts for its fastest. The views' questions about
+/// rooms are timed apart. `played` is a digest of all that happened: a faster simulation keeps it.
+#[test]
+#[ignore = "timing, run on demand"]
+fn crowd_timing_128_world() {
+    const ROUNDS: usize = 5;
+    for (dwarves, orders, rooms) in [(3, 10, 1), (12, 100, 2), (24, 200, 4), (48, 400, 8)] {
+        let start = crowded_colony(dwarves, orders, rooms);
+        let mut fastest = [const { Vec::new() }; 3];
+        let mut played = 0;
+        for _ in 0..ROUNDS {
+            let (times, digest) = play_crowd(start.clone());
+            assert!(played == 0 || played == digest, "the same game each time");
+            played = digest;
+            for (best, times) in fastest.iter_mut().zip(times) {
+                if best.is_empty() {
+                    *best = times;
+                } else {
+                    (best.iter_mut().zip(times)).for_each(|(b, t)| *b = t.min(*b));
+                }
+            }
+        }
+        println!(
+            "{dwarves} dwarves, {} orders, {} rooms: played {played:016x}",
+            start.tasks().len(),
+            start.rooms_left().len(),
+        );
+        for (what, times) in ["  tick", "  rooms_ordered", "  room preview"]
+            .iter()
+            .zip(fastest)
+        {
+            report(what, times);
+        }
+    }
+}
+
+/// `crowd_timing_128_world`'s colony, its rooms ordered first.
+fn crowded_colony(dwarves: usize, orders: usize, rooms: usize) -> Sim {
+    let size = Pos::new(128, worldgen::DEFAULT_SIZE.y, 128);
+    let sim = Sim::with_size(42, size, dwarves, true).deepened(24);
+    let d = sim.dwarves()[0].pos;
+    let mut value: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+    let loose = value["sim"]["items"]["loose"].as_array_mut().unwrap();
+    let food: Vec<Pos> = sim.loose_items().map(|(p, ..)| p).collect();
+    let floor = near(&sim, d, 40, 4).into_iter();
+    loose.extend(
+        (floor.filter(|p| sim.check_stockpile(*p).is_ok() && !food.contains(p)))
+            .take(500)
+            .map(|p| serde_json::json!([[p, "Stone"], 2])),
+    );
+    let mut sim = Sim::load_json(&value.to_string()).expect("stones on known floor");
+    sim.designate_stockpile(d.offset(-12, 0, 6), d.offset(-3, 0, 15))
+        .expect("a stockpile");
+    let mut given = 0;
+    for (low, high) in room_boxes(d) {
+        if given < rooms && sim.order_room(low, high, RoomWish::default()).is_ok() {
+            given += 1;
+        }
+    }
+    assert_eq!(given, rooms, "places for the rooms");
+    order_nearest(&mut sim, orders);
+    sim
+}
+
+/// Places for rooms of 7 by 7 by 3 under the ground around `d`.
+fn room_boxes(d: Pos) -> impl Iterator<Item = (Pos, Pos)> {
+    (-3..=3).flat_map(move |i| {
+        (-3..=3).map(move |k| {
+            let low = Pos::new(d.x + 10 * i, d.y - 6, d.z + 10 * k);
+            (low, low.offset(6, 2, 6))
+        })
+    })
+}
+
+/// Plays `crowd_timing_128_world`'s game: the times of its ticks, of `Sim::rooms_ordered` and of
+/// the previews of a room, and the digest.
+fn play_crowd(mut sim: Sim) -> ([Vec<Duration>; 3], u64) {
+    let mut times = [const { Vec::new() }; 3];
+    let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut add = |text: String| {
+        for b in text.bytes() {
+            digest = (digest ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+        }
+    };
+    let d = sim.dwarves()[0].pos;
+    for t in 0..1200 {
+        let i = (t as usize).wrapping_sub(300) / 7;
+        if t >= 300 && t % 7 == 0 && i < sim.dwarves().len().div_ceil(3) {
+            let id = sim.dwarves()[3 * i].id;
+            sim.set_gauges(id, HUNGER_FULL, SLEEP_URGENT - 1);
+        }
+        let start = Instant::now();
+        let report = sim.tick();
+        times[0].push(start.elapsed());
+        add(format!("{report:?}{:?}", sim.dwarves()));
+        if t % 40 == 0 {
+            let reaches = sim.reaches();
+            let start = Instant::now();
+            let rooms = sim.rooms_ordered(&reaches);
+            times[1].push(start.elapsed());
+            let (low, high) = room_boxes(d).nth(t as usize / 40).expect("49 places");
+            let start = Instant::now();
+            let plan = sim.check_room_with(low, high, RoomWish::default(), &reaches);
+            times[2].push(start.elapsed());
+            add(format!("{rooms:?}{plan:?}"));
+        }
+    }
+    add(sim.save_json());
+    (times, digest)
+}
+
 /// Generation, memory, the hover check, ticks and saves against the world's size (`--world`),
 /// seed 42: one line per size, then each case as mean / p99 / max in ms. `reach` is one flood
 /// fill of where the dwarves can walk (`Sim::reaches`), which the bridge redoes when the world
