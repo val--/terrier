@@ -1118,7 +1118,7 @@ func _process(delta: float) -> void:
 			view.follow_sim(offsets[view.index], delta)
 			# Above the cut (on a higher level, or climbing onto one), a dwarf is cut away too.
 			var shown: bool = planning.shows_dwarf(Vector3(view.position.x, view.real_y, view.position.z)) if planning.on \
-				else not _level_cut() or view.real_y < sim.view_level() + 0.999 or world.is_in_tall_room(Vector3(view.position.x, view.real_y, view.position.z))
+				else not _level_cut() or world.cut_keeps(view.real_y) or world.is_in_tall_room(Vector3(view.position.x, view.real_y, view.position.z))
 			view.show_to(shown, _eye_on, _eye_on and eye.index == view.index)
 			# His shadow may be in sight before he is. In the whole world, what a cliff alone hides of him shows through it (xray.gd).
 			view.be_seen(_eye_on or shown and sides.all(func(plane: Plane): return plane.distance_to(view.position) < OUT_OF_SIGHT)
@@ -5075,8 +5075,8 @@ func _refresh_items() -> void:
 	if key == _items_key:
 		return
 	_items_key = key
-	var top := sim.view_level() + 0.999 if _level_cut() else INF
-	var under_cut := func(p: Vector3): return planning.shows(p) if planning.on else p.y < top
+	var cut := _level_cut()
+	var under_cut := func(p: Vector3): return planning.shows(p) if planning.on else not cut or world.cut_keeps(p.y)
 	var drawn := func(p: Vector3): return Vector3(p.x, world.drawn_height(p.y), p.z)
 	# On its foot, `height` tall, turned its own way.
 	var standing := func(p: Vector3, height: float, by: Vector2):

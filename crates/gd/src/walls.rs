@@ -55,6 +55,12 @@ impl Cut {
         self.drawn(self.level as f32 + CUT_HEIGHT)
     }
 
+    /// Whether what is at height `y` of the world is under the cut, so drawn: by its own height, not the one it is drawn at, so walls
+    /// drawn low hide nothing more nor less.
+    pub fn keeps(self, y: f32) -> bool {
+        y < self.level as f32 + CUT_HEIGHT
+    }
+
     /// The first block a ray of the view meets, as drawn. A line through the level drawn low is a
     /// steeper one through the world: followed so down to the level's floor, then as it is.
     pub fn raycast(self, world: &World, origin: [f32; 3], dir: [f32; 3]) -> Option<RayHit> {
@@ -95,6 +101,25 @@ mod tests {
             assert!((LOW.real(drawn) - y).abs() < 1e-5, "{drawn}");
             let full = Cut { low: false, ..LOW };
             assert_eq!((full.drawn(y), full.real(y)), (y, y));
+        }
+    }
+
+    /// What is under the cut is what is drawn under its top, whether the walls are low or not.
+    #[test]
+    fn the_cut_keeps_the_same_whatever_its_walls() {
+        for low in [false, true] {
+            let cut = Cut { low, ..LOW };
+            for (y, kept) in [
+                (1.0, true),
+                (2.0, true),
+                (2.5, true),
+                (2.95, true),
+                (3.0, false),
+                (4.2, false),
+            ] {
+                assert_eq!(cut.keeps(y), kept, "{y}, low {low}");
+                assert_eq!(cut.drawn(y) < cut.top(), kept, "{y} as drawn, low {low}");
+            }
         }
     }
 

@@ -2397,6 +2397,12 @@ impl TerrierView {
         self.shown().map_or(y, |cut| cut.drawn(y))
     }
 
+    /// Whether what is at height `y` of the world, not as drawn, is under the cut (`walls::Cut::keeps`); all is in the whole world.
+    #[func]
+    fn cut_keeps(&self, y: f32) -> bool {
+        self.shown().is_none_or(|cut| cut.keeps(y))
+    }
+
     /// `drawn_height` undone.
     #[func]
     fn real_height(&self, y: f32) -> f32 {
