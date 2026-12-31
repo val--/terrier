@@ -436,7 +436,7 @@ struct Spots {
 /// where neither the world, the dwarves' cells nor the task list change, except for tasks that
 /// fail.
 struct Planning {
-    /// A copy of the world: orders are done on it for a check, then undone.
+    /// A copy of the world: orders are done on it for a check, then undone (`Sim::take_scratch_world`).
     scratch: World,
     /// By task target (no two tasks share one): why its blocks refuse it (`check_blocks`), or
     /// whether it has `order_spots`, those not on a block a task changes and those on one.
@@ -451,14 +451,20 @@ struct Planning {
 }
 
 impl Planning {
-    fn new(sim: &Sim) -> Self {
+    /// With what `sim` keeps for it: give it back with `end`.
+    fn new(sim: &mut Sim) -> Self {
         Self {
             designated: sim.leaving_set(),
-            scratch: World::clone(&sim.world),
+            scratch: sim.take_scratch_world(),
             spots: BTreeMap::new(),
             safe: None,
-            path: PathSearch::default(),
+            path: std::mem::take(&mut sim.scratch.path),
         }
+    }
+
+    fn end(self, sim: &mut Sim) {
+        sim.keep_scratch_world(self.scratch);
+        sim.scratch.path = self.path;
     }
 
     /// Why the order's blocks refuse it (`check_blocks`), or its `order_spots`: those free, not
@@ -1246,7 +1252,9 @@ impl Sim {
     ) -> Result<Vec<Pos>, DigError> {
         let reaches = self.take_reaches();
         let stuck = !self.anyone_digs();
-        let planned = self.plan(i, target, kind, &reaches, &mut Planning::new(self), stuck);
+        let mut planning = Planning::new(self);
+        let planned = self.plan(i, target, kind, &reaches, &mut planning, stuck);
+        planning.end(self);
         self.keep_reaches(reaches);
         planned
     }
@@ -1441,6 +1449,9 @@ impl Sim {
                     }
                 }
             }
+        }
+        if let Some(planning) = planning {
+            planning.end(self);
         }
         // Then hauls, for those still idle, with a stockpile to haul to (`haul`).
         let still: Vec<usize> = idle.iter().copied().filter(|&i| !busy[i]).collect();

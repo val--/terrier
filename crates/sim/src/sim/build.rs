@@ -167,7 +167,7 @@ impl Sim {
             if from.torch() == Some(side.opposite()) {
                 let to = from.with_smooth_sides(None);
                 self.truth.set_block(wall, to);
-                self.world.set_block(wall, to);
+                self.change_world(|w| w.set_block(wall, to));
                 report.changed_blocks.push(BlockChange {
                     pos: wall,
                     from,
@@ -189,7 +189,7 @@ impl Sim {
             ..torch
         }));
         self.truth.set_block(wall, to);
-        self.world.set_block(wall, to);
+        self.change_world(|w| w.set_block(wall, to));
         let mut report = TickReport::default();
         report.changed_blocks.push(BlockChange {
             pos: wall,

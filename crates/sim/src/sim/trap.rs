@@ -561,4 +561,43 @@ mod tests {
             "{kept} kept, {dropped} dropped, {fellings} fellings"
         );
     }
+
+    /// The kept copy of the world is the world, after digs, ramps, fellings and the orders tried on it in between.
+    #[test]
+    fn the_scratch_world_follows_the_world() {
+        let mut sim = Sim::with_dwarves(5, 6, true);
+        let at = sim.dwarves[0].pos;
+        for (dx, dz) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+            for (dy, kind) in [
+                (0, OrderKind::Fell),
+                (0, OrderKind::Dig),
+                (-1, OrderKind::RampDown(Dir::PlusX)),
+            ] {
+                sim.order(at.offset(dx, dy, dz), kind).ok();
+            }
+        }
+        let (mut followed, mut changes) = (0, 0);
+        for _ in 0..3000 {
+            let kept = sim.scratch.world.is_some();
+            let report = sim.tick();
+            let changed = !report.changed_blocks.is_empty() || !report.felled.is_empty();
+            let Some((of, copy)) = &sim.scratch.world else {
+                continue;
+            };
+            assert_eq!(*of, sim.world.stamp());
+            changes += usize::from(changed && kept);
+            // The objects may come in another order.
+            let mut objects = copy.objects().to_vec();
+            objects.sort_by_key(|o| o.pos);
+            let mut real = sim.world.objects().to_vec();
+            real.sort_by_key(|o| o.pos);
+            assert_eq!(objects, real);
+            let size = sim.world.size();
+            let mut cells = (0..grid_volume(size)).map(|i| crate::world::grid_cell(size, i));
+            assert!(cells.all(|p| copy.block(p) == sim.world.block(p)
+                && copy.object_at(p) == sim.world.object_at(p)));
+            followed += 1;
+        }
+        assert!(followed > 0 && changes > 50, "{changes} changes");
+    }
 }

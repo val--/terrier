@@ -590,6 +590,9 @@ pub struct Sim {
     /// from one to the next: new ones cost the size of the world each time. Not saved.
     #[serde(skip)]
     walk_paths: PathCache,
+    /// What assignment tries orders on, kept from one pass to the next (`Scratch`). Not saved.
+    #[serde(skip)]
+    scratch: Scratch,
     /// Routes chosen as before `MoveKind::cost`: a test switch (`set_route_preference`). Not
     /// saved.
     #[serde(skip)]
@@ -640,6 +643,28 @@ struct LeavingCache(RefCell<Option<(LeavingKey, Arc<BTreeSet<Pos>>)>>);
 type LeavingKey = (u64, u64, Vec<OrderId>);
 
 impl PartialEq for LeavingCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// A copy of the world to do orders on and undo them, and the arrays of a path search: new ones cost the size of the
+/// world, for each dwarf who looks for a task. The copy is the world as long as it has its stamp; a change to the world
+/// is made to both (`Sim::change_world`), and one made otherwise only costs a new copy. Derived state.
+#[derive(Debug, Default)]
+struct Scratch {
+    world: Option<(u64, World)>,
+    path: PathSearch,
+}
+
+/// Empty: made again when needed.
+impl Clone for Scratch {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for Scratch {
     fn eq(&self, _: &Self) -> bool {
         true
     }
@@ -759,6 +784,7 @@ impl Sim {
             trapping: Trapping::default(),
             leaving: LeavingCache::default(),
             walk_paths: PathCache::default(),
+            scratch: Scratch::default(),
             plain_routes: false,
             stops: Stops::default(),
             needs_off: false,
@@ -937,6 +963,29 @@ impl Sim {
     /// Caches `reaches`, `self.reaches()` of this same state.
     fn keep_reaches(&mut self, reaches: Vec<Reach>) {
         self.reach_cache.0 = Some(reaches);
+    }
+
+    /// Changes the world as the colony knows it, and the kept copy of it with it (`Scratch`).
+    fn change_world(&mut self, change: impl Fn(&mut World)) {
+        let copy = (self.scratch.world.as_mut()).filter(|(of, _)| *of == self.world.stamp());
+        change(&mut self.world);
+        if let Some((of, copy)) = copy {
+            change(copy);
+            *of = self.world.stamp();
+        }
+    }
+
+    /// A copy of the world to try changes on, the kept one if it can be. Give it back with `keep_scratch_world`, the
+    /// changes undone.
+    fn take_scratch_world(&mut self) -> World {
+        match self.scratch.world.take() {
+            Some((of, copy)) if of == self.world.stamp() => copy,
+            _ => World::clone(&self.world),
+        }
+    }
+
+    fn keep_scratch_world(&mut self, copy: World) {
+        self.scratch.world = Some((self.world.stamp(), copy));
     }
 
     /// Brings the cached `reaches()` up to date after the blocks `changed` changed (a block dug
@@ -1348,7 +1397,7 @@ impl Sim {
             "a dwarf works on known blocks only"
         );
         self.truth.set_block(pos, to);
-        self.world.set_block(pos, to);
+        self.change_world(|w| w.set_block(pos, to));
         report.changed_blocks.push(BlockChange { pos, from, to });
         let revealed = report.revealed.len();
         self.reveal_around(pos, cause, report);
@@ -1380,7 +1429,7 @@ impl Sim {
     /// No block changes, so nothing is revealed and no item falls.
     fn fell_tree(&mut self, pos: Pos, report: &mut TickReport) {
         self.truth.remove_object(pos);
-        self.world.remove_object(pos);
+        self.change_world(|w| w.remove_object(pos));
         self.update_reaches(&[pos]);
         report.felled.push(pos);
         for _ in 0..LOGS_PER_TREE {
@@ -1405,7 +1454,7 @@ impl Sim {
         for p in newly {
             let block = self.truth.block(p);
             if self.world.block(p) != block {
-                self.world.set_block(p, block);
+                self.change_world(|w| w.set_block(p, block));
                 report.revealed.push(p);
             }
         }
