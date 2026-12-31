@@ -68,6 +68,13 @@ func _food() -> bool:
 	await kit.seconds(0.5)
 	await kit.shot("52b_food_map")
 	print("needs_food rations=%d" % rations.size())
+	# What the top row says of it (supplies.gd).
+	var told: String = main.supplies.parts.ration.get_child(1).text
+	if not main.supplies.visible or not told.begins_with("%d · " % main.sim.supplies().ration) or not told.ends_with(" days"):
+		return kit.fail("needs shots: the top row says '%s' of %d rations" % [told, rations.size()])
+	for one in [[0, 0.0, "no food left"], [3, 0.2, "3 · under a day"], [14, 1.9, "14 · 1 day"], [30, 2.2, "30 · 2 days"]]:
+		if main.supplies.food_text(one[0], one[1]) != one[2]:
+			return kit.fail("needs shots: '%s' for %s" % [main.supplies.food_text(one[0], one[1]), one])
 	return true
 
 

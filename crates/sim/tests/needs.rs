@@ -700,6 +700,25 @@ fn a_new_colony_starts_with_staggered_gauges() {
     assert!((again.dwarves().iter().zip(sim.dwarves())).all(|(a, b)| a.needs() == b.needs()));
 }
 
+/// The days the top row says the food lasts are those the player lives through, by the clock he sees.
+#[test]
+fn the_food_lasts_about_as_long_as_told() {
+    let mut sim = Sim::with_dwarves(42, 4, false);
+    let told = sim.food_days();
+    let mut ticks = 0;
+    while sim.supply(ItemKind::Ration) > 0 {
+        sim.tick();
+        ticks += 1;
+        assert!(ticks < 10 * day::DAY_TICKS, "it never runs out");
+    }
+    assert_eq!(sim.food_days(), 0.0);
+    let lasted = ticks as f64 / day::DAY_TICKS as f64;
+    assert!(
+        (lasted / told - 1.0).abs() < 0.15,
+        "{lasted} days, {told} told"
+    );
+}
+
 /// Needs off (a test switch): no ration, gauges full, nobody eats or sleeps.
 #[test]
 fn needs_off_takes_the_food_away_and_keeps_the_gauges_full() {

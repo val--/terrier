@@ -1664,6 +1664,21 @@ impl TerrierSim {
             .map_or(Vector3i::ZERO, dir_vector)
     }
 
+    /// What the colony has, for the top row (supplies.gd): how many each of `ration`, `log` and `stone`, the `days` the food lasts, its
+    /// `eaters`, and whether they eat at all (`eats`).
+    #[func]
+    fn supplies(&self) -> VarDictionary {
+        let mut told = dict(&[
+            ("days", self.sim.food_days().to_variant()),
+            ("eaters", (self.sim.dwarves().len() as i64).to_variant()),
+            ("eats", self.sim.needs_on().to_variant()),
+        ]);
+        for kind in ItemKind::ALL {
+            told.set(kind.name(), self.sim.supply(kind) as i64);
+        }
+        told
+    }
+
     /// Changes whenever items appear, move or go, or the stockpile changes.
     #[func]
     fn items_version(&self) -> i64 {

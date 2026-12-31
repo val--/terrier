@@ -25,6 +25,7 @@ What can be played today:
 - **Dwarves**: three to start with (it runs with 50), each with his name, face and clothes. They pick their tasks by priority and distance and can say why,
   haul to the stockpile, keep out of each other's way on the stairs, get hungry and tired, rest and chat. Follow one, dress him, or look through his eyes.
 - **Time**: day and night, a light for each hour, mist, clouds, falling leaves and fireflies; pause, 1x, 2x and 4x.
+- **Supplies** always in sight: the food in days left, the logs and the stones.
 - **Saving** by itself, every minute and on leaving.
 
 What is missing most: food runs out and nothing makes more, stone has little use yet, there is no danger, no goal and no sound.
@@ -35,7 +36,6 @@ Nothing here is a promise, nor in a fixed order. The longer notes are in [`PISTE
 
 Small, under study:
 
-- [ ] Supplies always in sight: food in days left, logs, stones
 - [ ] Sounds: pickaxe, footsteps, wind and birds by day, crickets at night
 - [ ] Berries to pick on the bushes, a first way to get food
 - [ ] A game opens on the dwarves at work, not on an empty meadow
@@ -525,6 +525,8 @@ Space pauses the game and Space resumes it; it starts running, and the pause is 
 The keys beside the hour (`speed_keys.gd`) pause it too, or have time go once, twice or four times as fast, as `,` (slower) and `.` (faster)
 do; the one in use glows. Picked while paused, a speed has the game go on; while a room is laid out, only once it is ordered or dropped. Shots: `--speed-only`
 (`shots/speed.gd`, `127*.png`, in no other run).
+At the end of that row, what the colony has (`supplies.gd`, `TerrierSim.supplies`): its rations and how many days they last (`Sim::food_days`, in days of the
+clock, amber under two, red under one), its logs and its stones, lying, stacked or carried. A narrow window keeps the food alone; the whole help open, it goes.
 `godot/game_speed.gd` holds the game's speed, one value (0 paused, 1 normal, 2 or 4; not saved), applied as `Engine.time_scale`, the one switch of
 game time. The shots stop game time the same way (`shots/kit.gd` `stop_time`, `step`); how the
 two compose is written once, at the top of `game_speed.gd`. The sim is untouched.

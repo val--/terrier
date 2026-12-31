@@ -380,7 +380,7 @@ func hud_shot(name: String) -> bool:
 	await kit.frames(1)
 	var parts := {"help": main.help, "level": main.level_panel, "dwarves": main.colony, "legend": main.map_legend,
 		"tool bar": main.tools, "tool bar's line": main.tools.line, "tool tip": main.tools.tip,
-		"side view": main.side, "new game": main.new_game, "hour": main.sky_clock, "speed": main.speed_keys, "journal": main.journal, "message": main.message, "mini-map": main.minimap,
+		"side view": main.side, "new game": main.new_game, "hour": main.sky_clock, "speed": main.speed_keys, "supplies": main.supplies, "journal": main.journal, "message": main.message, "mini-map": main.minimap,
 		"pause mark": main.pause_mark}
 	var rects := {}
 	for part in parts:

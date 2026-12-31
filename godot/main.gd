@@ -263,6 +263,7 @@ const Altitude := preload("res://altitude.gd")
 const Daylight := preload("res://daylight.gd")
 const SkyClock := preload("res://sky_clock.gd")
 const SpeedKeys := preload("res://speed_keys.gd")
+const Supplies := preload("res://supplies.gd")
 const Journal := preload("res://journal.gd")
 ## How wide the dark under a stone, a crate and a pile of logs is (metres; _ground_items), and how dark.
 const STONE_DARK := 0.52
@@ -318,6 +319,7 @@ var altitude: Altitude
 var daylight: Daylight
 var sky_clock: SkyClock
 var speed_keys: SpeedKeys
+var supplies: Supplies
 ## The map's legend (K; off at the start), where _layout_hud puts it (_build_map_legend).
 var map_legend: PanelContainer
 var legend_on := false
@@ -942,6 +944,8 @@ func _ready() -> void:
 	speed_keys = SpeedKeys.new()
 	speed_keys.picked.connect(pick_speed)
 	$HUD.add_child(speed_keys)
+	supplies = Supplies.new()
+	$HUD.add_child(supplies)
 	camera.cull_mask &= ~DwarfEye.SEEN
 	$Sun.shadow_caster_mask &= ~DwarfEye.SEEN
 	$Sun.layers = DwarfEye.BOTH
@@ -1138,7 +1142,7 @@ func _process(delta: float) -> void:
 	room_tags.visible = view_2d or (_level_cut() and not looking) or planning.on
 	_room_outlines.visible = room_tags.visible
 	if room_tags.visible:
-		var panels := [tools, minimap, section, room_card, journal, level_panel, colony, side, help, message, new_game, sky_clock, speed_keys, leave_room].filter(func(c): return c.visible)
+		var panels := [tools, minimap, section, room_card, journal, level_panel, colony, side, help, message, new_game, sky_clock, speed_keys, supplies, leave_room].filter(func(c): return c.visible)
 		var held: Array = panels.map(func(c): return c.get_global_rect())
 		if planning.on and not view_2d:
 			held += planning.ruler
@@ -2370,6 +2374,11 @@ func _layout_hud(real := 0.0) -> void:
 	new_game.position = Vector2(help.get_rect().end.x + 8.0, help.position.y)
 	sky_clock.position = Vector2((new_game if new_game.visible else help).get_rect().end.x + 8.0, help.position.y)
 	speed_keys.position = Vector2(sky_clock.get_rect().end.x + 8.0, help.position.y)
+	supplies.visible = not help_full  # the whole help needs the room
+	if supplies.visible:
+		supplies.follow(sim, real)
+		supplies.position = Vector2(speed_keys.get_rect().end.x + 8.0, help.position.y)
+		supplies.fit(help.position.x + column - supplies.position.x)
 	level_panel.position = Vector2(help.position.x, help.position.y + help.size.y + 4.0)
 	pause_mark.visible = GameSpeed.paused()
 	if _laying:
@@ -2449,6 +2458,7 @@ func _layout_hud(real := 0.0) -> void:
 			section.get_global_rect() if section.visible else Rect2(),
 			message.get_global_rect() if message.visible else Rect2(),
 			new_game.get_global_rect() if new_game.visible else Rect2(), sky_clock.get_global_rect(), speed_keys.get_global_rect(),
+			supplies.get_global_rect() if supplies.visible else Rect2(),
 			pause_mark.get_global_rect() if pause_mark.visible else Rect2()]:
 		if other.has_area() and legend.intersects(other):
 			map_legend.visible = false

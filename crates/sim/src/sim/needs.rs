@@ -240,16 +240,27 @@ impl Sim {
         n.sleep = sleep.min(SLEEP_FULL);
     }
 
-    /// Rations in the colony: on the ground, loose or stacked, and carried to the stockpile.
+    /// Rations in the colony (`supply`).
     pub fn rations(&self) -> u32 {
+        self.supply(ItemKind::Ration)
+    }
+
+    /// How many of `kind` the colony has: on the ground, loose or stacked, and carried.
+    pub fn supply(&self, kind: ItemKind) -> u32 {
         let carried = (self.dwarves.iter())
-            .filter(|d| d.carrying() == Some(ItemKind::Ration))
+            .filter(|d| d.carrying() == Some(kind))
             .count() as u32;
         let lying: u32 = (self.items_on_ground())
-            .filter(|&(_, k, _)| k == ItemKind::Ration)
+            .filter(|&(_, k, _)| k == kind)
             .map(|(_, _, n)| n)
             .sum();
         carried + lying
+    }
+
+    /// How long the rations last, in the days the player sees (`day::DAY_TICKS`, longer than a need's day).
+    pub fn food_days(&self) -> f64 {
+        let meals = f64::from(MEALS_PER_DAY) * crate::day::DAY_TICKS as f64 / f64::from(DAY_TICKS);
+        f64::from(self.rations()) / (self.dwarves.len().max(1) as f64 * meals)
     }
 
     /// Staggers a new colony's gauges, so its dwarves do not all get hungry, then tired, on one
