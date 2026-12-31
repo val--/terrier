@@ -23,12 +23,12 @@ impl Sim {
     /// Most changes are far from any dwarf's feet and leave the ground around them joined: then
     /// `joined_nearby` holds for every region, which needs no region to tell (`ground_stays_joined`).
     pub(super) fn change_traps(&mut self, pos: Pos, to: Block) -> bool {
-        let mut after = self.take_scratch_world();
+        let (of, mut after) = self.take_scratch_world();
         let was = after.block(pos);
         after.set_block(pos, to);
         let traps = self.traps_in(&after, pos);
         after.set_block(pos, was);
-        self.keep_scratch_world(after);
+        self.keep_scratch_world((of, after));
         traps
     }
 
@@ -569,6 +569,19 @@ mod tests {
             kept > 5 * dropped && dropped > 0 && fellings > 0,
             "{kept} kept, {dropped} dropped, {fellings} fellings"
         );
+    }
+
+    /// A copy given back after the world changed is not taken for the world: the next one asked for is a new copy.
+    #[test]
+    fn a_scratch_world_older_than_a_change_is_not_kept() {
+        let mut sim = Sim::with_dwarves(5, 1, true);
+        let ground = sim.dwarves[0].pos.down();
+        let copy = sim.take_scratch_world();
+        sim.change_world(|w| w.set_block(ground, Block::AIR));
+        sim.keep_scratch_world(copy);
+        let (_, copy) = sim.take_scratch_world();
+        assert_eq!(copy.block(ground), Block::AIR);
+        assert_eq!(copy, *sim.world);
     }
 
     /// The kept copy of the world is the world, after digs, ramps, fellings and the orders tried on it in between.

@@ -650,7 +650,8 @@ impl PartialEq for LeavingCache {
 
 /// A copy of the world to do orders on and undo them, and the arrays of a path search: new ones cost the size of the
 /// world, for each dwarf who looks for a task. The copy is the world as long as it has its stamp; a change to the world
-/// is made to both (`Sim::change_world`), and one made otherwise only costs a new copy. Derived state.
+/// is made to both (`Sim::change_world`), and one made otherwise, or while the copy is out, only costs a new copy.
+/// Derived state.
 #[derive(Debug, Default)]
 struct KeptScratch {
     world: Option<(u64, World)>,
@@ -975,17 +976,17 @@ impl Sim {
         }
     }
 
-    /// A copy of the world to try changes on, the kept one if it can be. Give it back with `keep_scratch_world`, the
-    /// changes undone.
-    fn take_scratch_world(&mut self) -> World {
+    /// A copy of the world to try changes on, the kept one if it can be, with the stamp of the world it copies. Give both
+    /// back with `keep_scratch_world`, the changes undone.
+    fn take_scratch_world(&mut self) -> (u64, World) {
         match self.scratch.world.take() {
-            Some((of, copy)) if of == self.world.stamp() => copy,
-            _ => World::clone(&self.world),
+            Some((of, copy)) if of == self.world.stamp() => (of, copy),
+            _ => (self.world.stamp(), World::clone(&self.world)),
         }
     }
 
-    fn keep_scratch_world(&mut self, copy: World) {
-        self.scratch.world = Some((self.world.stamp(), copy));
+    fn keep_scratch_world(&mut self, taken: (u64, World)) {
+        self.scratch.world = Some(taken);
     }
 
     /// Brings the cached `reaches()` up to date after the blocks `changed` changed (a block dug

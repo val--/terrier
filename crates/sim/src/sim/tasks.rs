@@ -438,6 +438,8 @@ struct Spots {
 struct Planning {
     /// A copy of the world: orders are done on it for a check, then undone (`Sim::take_scratch_world`).
     scratch: World,
+    /// The stamp of the world `scratch` copies.
+    scratch_of: u64,
     /// By task target (no two tasks share one): why its blocks refuse it (`check_blocks`), or
     /// whether it has `order_spots`, those not on a block a task changes and those on one.
     /// Redone when a task fails.
@@ -453,9 +455,11 @@ struct Planning {
 impl Planning {
     /// With what `sim` keeps for it: give it back with `end`.
     fn new(sim: &mut Sim) -> Self {
+        let (scratch_of, scratch) = sim.take_scratch_world();
         Self {
             designated: sim.leaving_set(),
-            scratch: sim.take_scratch_world(),
+            scratch,
+            scratch_of,
             spots: BTreeMap::new(),
             safe: None,
             path: std::mem::take(&mut sim.scratch.path),
@@ -463,7 +467,7 @@ impl Planning {
     }
 
     fn end(self, sim: &mut Sim) {
-        sim.keep_scratch_world(self.scratch);
+        sim.keep_scratch_world((self.scratch_of, self.scratch));
         sim.scratch.path = self.path;
     }
 
