@@ -24,7 +24,7 @@ use crate::world::{Block, Pos, World};
 /// as it is. 9: needs (a dwarf's `needs`, left out when full; a job may be a meal or a sleep,
 /// `{"Eat": {food, path, left}}` or `{"Sleep": {path, asleep}}`) and rations (an item kind,
 /// `Ration`); nothing else changed, so formats 7 and 8 are read as they are (`READS_FORMATS`):
-/// their dwarves have full gauges. Format 9 later added a task's kept hits (`progress`,
+/// their dwarves have full gauges, and get the food a new colony starts with (`give_start_food`). Format 9 later added a task's kept hits (`progress`,
 /// `[block, hits]`, left out when none), with no new number: a save without them reads as before.
 /// So did a step's pace (`pace`, written only for `Hurry`): a step without it is a walk, and a
 /// ramp down saved past its new end (it took `PLAIN_RAMP_DOWN_TICKS`) ends on the next tick.
@@ -55,7 +55,7 @@ pub const SAVE_FORMAT: u32 = 18;
 /// every format 11 save is a format 12 save with no smooth
 /// wall; every format 10 save is a format 11 save whose
 /// ladders get their wall on load; every format 9 save, also with no ladder block; every format 8
-/// save, also with full gauges, no meal or sleep and no ration; every format 7 save, also with no
+/// save, also with full gauges, no meal or sleep and no ration (the starting food is put down on load); every format 7 save, also with no
 /// tree ordered and no log.
 const READS_FORMATS: [u32; 11] = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 
@@ -131,6 +131,9 @@ impl Sim {
         items::check_save(&sim).map_err(LoadError::Inconsistent)?;
         haul::check_save(&sim).map_err(LoadError::Inconsistent)?;
         needs::check_save(&sim).map_err(LoadError::Inconsistent)?;
+        if save.format < 9 {
+            give_start_food(&mut sim);
+        }
         Ok(sim)
     }
 }
@@ -304,6 +307,19 @@ fn wall_old_ladders(sim: &mut Sim) {
             }
         }
     }
+}
+
+/// A colony saved before needs came (format 9) has no ration, and nothing makes any: it gets the food a
+/// new one of as many dwarves starts with, laid out the same way around where it arrived, or
+/// around its first dwarf when nobody can walk there any more.
+fn give_start_food(sim: &mut Sim) {
+    let home = sim.free.home();
+    let at = if sim.reaches().iter().any(|r| r.contains(home)) {
+        home
+    } else {
+        sim.dwarves[0].pos
+    };
+    sim.place_start_food(at, sim.dwarves.len());
 }
 
 /// Stands in for `Sim::world` while a save is read; `load_json` rebuilds it.

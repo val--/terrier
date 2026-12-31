@@ -2998,7 +2998,7 @@ Not in the sim yet. The two parts have different owners:
   are (an old 3 × 3 helix of ramps loads as plain ramps). Format 9 added needs: a dwarf's gauges under `needs` (left out
   when both are full), meals and sleeps as jobs (`{"Eat": ...}`, `{"Sleep": ...}`) and rations
   (`"Ration"`); format 8 added the fell order and logs (`"Fell"`, `"Log"`); formats 7 and 8
-  load with their dwarves full (`READS_FORMATS`: 7 to 11). Older formats (6 had no items) are
+  load with their dwarves full and the food a new colony starts with, there being none in them (`READS_FORMATS`: 7 to 11). Older formats (6 had no items) are
   refused with `UnsupportedFormat`, as are air ramps, ramps on nothing, a known bitset of the wrong size, a job
   whose task is missing, a task reserved twice, and free time out of its bounds (a chat not
   answered, or not beside his partner in the same pose with looks that fit it, a duration or a

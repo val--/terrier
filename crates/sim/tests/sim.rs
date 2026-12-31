@@ -627,9 +627,8 @@ fn load_rejects_bad_saves() {
             Err(LoadError::UnsupportedFormat(v)) if v == old
         ));
     }
-    // Formats 7 (no tree to fell, no log) and 8 (no needs, no ration: the rest as in 9), and 11 (no smooth wall) are read
-    // as they are.
-    for older in [7, 8, 11] {
+    // Formats 9 (no ladder) and 11 (no smooth wall) are read as they are.
+    for older in [9, 11] {
         json["format"] = serde_json::json!(older);
         assert_eq!(Sim::load_json(&json.to_string()).unwrap(), sim);
     }
@@ -640,6 +639,42 @@ fn load_rejects_bad_saves() {
         Err(LoadError::Inconsistent(_))
     ));
     assert!(matches!(Sim::load_json("{"), Err(LoadError::Json(_))));
+}
+
+/// Formats 7 and 8 are from before needs: the colony gets the food a new one starts with, or it would
+/// go hungry a few minutes after loading with nothing to eat. A later save keeps what it has.
+#[test]
+fn a_save_from_before_needs_loads_with_the_starting_food() {
+    let new = Sim::with_dwarves(42, START_DWARVES, false);
+    let mut json: serde_json::Value = serde_json::from_str(&new.save_json()).unwrap();
+    json["sim"]["items"]["loose"] = serde_json::json!([]);
+    for d in json["sim"]["dwarves"].as_array_mut().unwrap() {
+        d.as_object_mut().unwrap().remove("needs");
+    }
+    let mut load = |format: u32| {
+        json["format"] = serde_json::json!(format);
+        Sim::load_json(&json.to_string()).unwrap()
+    };
+    for old in [7, 8] {
+        let sim = load(old);
+        assert_eq!(
+            sim.rations(),
+            START_DWARVES as u32 * MEALS_PER_DAY * START_FOOD_DAYS
+        );
+        assert!(
+            sim.loose_items().eq(new.loose_items()),
+            "where a new colony has it"
+        );
+        // Saved again, it is a save of today: no second helping.
+        assert_eq!(Sim::load_json(&sim.save_json()).unwrap(), sim);
+    }
+    assert_eq!(load(9).rations(), 0);
+
+    // Its start dug away since: beside the dwarves.
+    json["sim"]["free"]["home"] = serde_json::json!({"x": 0, "y": 0, "z": 0});
+    json["format"] = serde_json::json!(8);
+    let sim = Sim::load_json(&json.to_string()).unwrap();
+    assert_eq!(sim.rations(), new.rations());
 }
 
 type Change<'a> = &'a dyn Fn(&mut serde_json::Value);

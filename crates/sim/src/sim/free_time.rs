@@ -174,6 +174,10 @@ impl FreeTime {
         self.on
     }
 
+    pub(super) fn home(&self) -> Pos {
+        self.home
+    }
+
     /// A draw in `0..n`, `n` > 0.
     fn below(&mut self, n: usize) -> usize {
         (self.rng.next_u64() % n as u64) as usize
