@@ -1530,6 +1530,7 @@ tools/golden-shots "$PWD/out/golden-after"
 tools/compare-shots "$PWD/out/golden-before" "$PWD/out/golden-after"   # needs Python's Pillow
 ```
 
+`golden-shots` imports the models and textures first, so a changed one is what it draws.
 `compare-shots` prints for each shot how many pixels differ and by how much at most, and exits 1 on any
 difference; `--pixels N` lets N pixels a shot differ, `--delta D` any number by D of 255 or less,
 `--diff <dir>` saves where they are. Still pictures do not show a shimmer or a stutter.

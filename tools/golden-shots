@@ -20,6 +20,11 @@ shoot() {
 	failed=1
 }
 failed=0
+# Without the editor, Godot draws a changed model or texture from its last import.
+if ! timeout 300 "${GODOT:-godot}" --headless --path "$root/godot" --import >"$out/import.log" 2>&1; then
+	echo "golden-shots: the import failed, see $out/import.log" >&2
+	exit 1
+fi
 shoot fort "" --golden-only
 shoot land "" --golden-only --world=128 --calm-land
 shoot creator res://creator/creator.tscn --only=golden
