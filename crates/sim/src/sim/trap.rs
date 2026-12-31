@@ -668,7 +668,8 @@ mod tests {
     }
 
     /// The walks that meet answer as a flood fill of the world does, in small broken worlds of galleries, ledges and trees,
-    /// for up to eight orders of every kind done at once, side by side or far apart.
+    /// for up to four orders done at once, of every kind, side by side or far apart: 1500 worlds, each with ladders and up to
+    /// four orders done before.
     #[test]
     fn walks_that_meet_agree_with_the_flood_fill() {
         use crate::world::{BlockKind, Wind};
@@ -677,6 +678,7 @@ mod tests {
         let mut draw = |n: i32| (rng.next_u64() % n as u64) as i32;
         let size = Pos::new(14, 7, 14);
         let (mut asked, mut cut, mut parted, mut far) = (0, 0, 0, 0);
+        let (mut most, mut of_kind) = (0, std::collections::HashMap::new());
         for _ in 0..1500 {
             let mut world = World::new(size);
             let open = 25 + draw(40);
@@ -694,6 +696,17 @@ mod tests {
                 let p = cell();
                 if world.is_standable(p) {
                     world.add_object(ObjectKind::Tree, p);
+                }
+            }
+            let trees: Vec<Pos> = world.objects().iter().map(|o| o.pos).collect();
+            let mut ladders = Vec::new();
+            for _ in 0..12 {
+                let p = cell();
+                if world.is_full(p)
+                    && check_blocks(&world, p, OrderKind::Ladder(Dir::PlusX)).is_ok()
+                {
+                    world.set_ladder(p, BlockKind::Rock, Dir::PlusX);
+                    ladders.push(p);
                 }
             }
             let around = cell();
@@ -715,14 +728,31 @@ mod tests {
                         OrderKind::Dig,
                         OrderKind::DigDown,
                         OrderKind::RampUp(dir),
+                        OrderKind::RampDown(dir),
                         OrderKind::Ladder(dir),
                         OrderKind::Step(dir),
+                        OrderKind::BringDown,
                         OrderKind::Fill,
                         OrderKind::Fell,
                         OrderKind::Build(dir),
                         OrderKind::Wind(wind),
+                        OrderKind::BuildWind(wind),
+                        OrderKind::TakeLadder,
+                        OrderKind::Smooth,
+                        OrderKind::SmoothFloor,
                     ];
-                    (p, kinds[draw(9) as usize])
+                    let kind = kinds[draw(15) as usize];
+                    // A cell drawn is seldom one of these.
+                    let among = match kind {
+                        OrderKind::TakeLadder => &ladders[..],
+                        OrderKind::Fell => &trees[..],
+                        _ => &[],
+                    };
+                    let p = match among.len() {
+                        0 => p,
+                        n => among[draw(n as i32) as usize],
+                    };
+                    (p, kind)
                 })
                 .filter(|&(p, kind)| check_blocks(&world, p, kind).is_ok())
                 .take(8)
@@ -731,6 +761,13 @@ mod tests {
             let (first, orders) = orders.split_at(orders.len() / 2);
             let world = world_after(&world, first).0;
             let (after, changed) = world_after(&world, orders);
+            most = most.max(orders.len());
+            for (_, kind) in orders
+                .iter()
+                .filter(|o| check_blocks(&world, o.0, o.1).is_ok())
+            {
+                *of_kind.entry(std::mem::discriminant(kind)).or_insert(0) += 1;
+            }
             let mut regions: Vec<Reach> = Vec::new();
             for &p in spots.iter().filter(|&&p| world.is_standable(p)) {
                 if !regions.iter().any(|r| r.contains(p)) {
@@ -759,6 +796,8 @@ mod tests {
             cut > 100 && parted > 50 && far > 100,
             "{asked} asked: {cut} cut, {parted} of dwarves; {far} joined by a way not near"
         );
+        assert_eq!((most, of_kind.len()), (4, 15), "orders at once, kinds");
+        assert!(of_kind.values().all(|&n| n > 20), "{of_kind:?}");
     }
 
     /// The ground behind a tree to fell counts as reachable once every task is done: a block there
