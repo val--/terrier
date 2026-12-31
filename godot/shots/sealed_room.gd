@@ -228,7 +228,7 @@ func _drag_room(preview: String, name: String) -> bool:
 	await _frames(3)
 	kit.hover(b)
 	await _frames(3)
-	var said: String = main.message.text
+	var said: String = main.message.text.trim_suffix("   Esc: drop it")
 	print("sealed_room_preview say='%s'" % said)
 	if said != preview:
 		return kit.fail("sealed room shots: the drag's preview says '%s', not '%s'" % [said, preview])

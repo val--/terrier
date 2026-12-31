@@ -50,7 +50,7 @@ func _around(kind: String) -> bool:
 	kit.hover(b)
 	await kit.seconds(0.3)
 	print("blocked %s drag '%s'" % [kind, main.message.text])
-	if not _marked([block], kind) or not main.message.text.ends_with("8 blocks to dig down, 1 under a %s" % kind):
+	if not _marked([block], kind) or not main.message.text.ends_with("8 blocks to dig down, 1 under a %s   Esc: drop it" % kind):
 		return kit.fail("blocked shots: the drag round a %s marks %s and says '%s'" % [
 			kind, main._blocked_key[0], main.message.text])
 	await kit.shot("80a_blocked_drag" if in_3d else "80c_blocked_map")

@@ -2093,6 +2093,19 @@ impl TerrierSim {
         told.into_iter().collect()
     }
 
+    /// The blocks to do on the level `shown` that are ordered one by one or dragged, in no room: those of a room are its sign's (`work_sites`).
+    #[func]
+    fn loose_orders(&self, shown: i32) -> Array<Vector3i> {
+        let rooms = self.sim.rooms_left();
+        let in_room: BTreeSet<Pos> = (rooms.iter())
+            .flat_map(|r| r.left.iter().copied())
+            .collect();
+        (self.sim.designations())
+            .filter(|(p, _)| p.y == shown && !in_room.contains(p))
+            .map(|(p, _)| to_v3i(p))
+            .collect()
+    }
+
     #[func]
     fn has_tree(&self, cell: Vector3i) -> bool {
         (self.sim.world().object_at(to_pos(cell))).is_some_and(|o| o.kind == ObjectKind::Tree)

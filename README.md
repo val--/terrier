@@ -1,6 +1,63 @@
 # Terrier
 
-Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
+A cute colony sim inspired by Dwarf Fortress, in 3D: a few dwarves dig, settle and grow a home under a meadow. The player lays rooms,
+stairs and digs out; the dwarves share the work among themselves, eat, sleep, chat and wander. A prototype in active development, played with the mouse
+in one 3D view. The interface is in English; the design notes ([`DESIGN.md`](DESIGN.md), [`PISTES.md`](PISTES.md)) are in French.
+
+![Dwarves chatting and wandering on the meadow, by the stockpile](docs/screenshots/meadow.jpg)
+
+| | |
+|---|---|
+| ![Twenty dwarves dig a room, what is left of it hatched](docs/screenshots/digging.jpg) Twenty dwarves on one room: what is left to dig is hatched | ![The planning view: the land opened over the colony](docs/screenshots/planning.jpg) Planning: the land opens over all that is dug |
+| ![Night on the meadow, by the light of the headlamps](docs/screenshots/night.jpg) Night, by the light of the headlamps | ![The colony at work seen from near, a spiral stair in the room](docs/screenshots/crew.jpg) At the rock face, round a spiral stair |
+| ![The looks of a dwarf, and what he sees](docs/screenshots/looks.jpg) A dwarf's looks, and the world through his eyes | |
+
+## Where it stands (31 December 2026)
+
+What can be played today:
+
+- **Digging**: blocks one by one or dragged, straight down, ramps, trees to fell, holes to fill, walls and floors worked smooth, with torches on the
+  walls. The rock crumbles hit by hit.
+- **Rooms and stairs**: a room is drawn, stretched and moved with the mouse, before it is ordered or once it is dug; it is reached by a ladder, a
+  flight of stairs or a spiral, and can have more ways out. Anything out of reach waits for its way in.
+- **One view to understand it all**: the whole world, the level cut, and the planning view that opens the land over the colony. Signs, outlines and
+  hatching say where work is going on and how far it is.
+- **Dwarves**: three to start with (it runs with 50), each with his name, face and clothes. They pick their tasks by priority and distance and can say why,
+  haul to the stockpile, keep out of each other's way on the stairs, get hungry and tired, rest and chat. Follow one, dress him, or look through his eyes.
+- **Time**: day and night, a light for each hour, mist, clouds, falling leaves and fireflies; pause, 1x, 2x and 4x.
+- **Saving** by itself, every minute and on leaving.
+
+What is missing most: food runs out and nothing makes more, stone has little use yet, there is no danger, no goal and no sound.
+
+## Ideas / to come
+
+Nothing here is a promise, nor in a fixed order. The longer notes are in [`PISTES.md`](PISTES.md) (in French).
+
+Small, under study:
+
+- [ ] Supplies always in sight: food in days left, logs, stones
+- [ ] Sounds: pickaxe, footsteps, wind and birds by day, crickets at night
+- [ ] Berries to pick on the bushes, a first way to get food
+- [ ] A game opens on the dwarves at work, not on an empty meadow
+
+Next:
+
+- [ ] Dwarves sleep at night
+- [ ] The miner's new boots and trousers for the three other outfits
+- [ ] The planning view alone, without the 2D section beside it
+- [ ] Morning butterflies, a shooting star
+
+Later:
+
+- [ ] Tiredness and happiness: ladders wear out who climbs them all day, high rooms please
+- [ ] A dwarf's dreams, seen through his eyes as he sleeps
+- [ ] Wild beasts at night
+- [ ] Building outdoors: walls, roofs, doors and windows
+- [ ] Fair dangers that give warning: a ceiling too wide, water behind the rock
+- [ ] A scholar dwarf whose discoveries unlock things
+- [ ] Crafts and trade, and the Dwarf Merchants' Guild that sends out expeditions
+
+## How it is made
 
 - `crates/sim` (`terrier-sim`): the simulation, plain Rust, no engine types. World grid,
   generation, what the colony has seen of it (`known.rs`), pathfinding, and the sim itself
@@ -28,8 +85,8 @@ Prototype of a cute, isometric, Dwarf Fortress-like colony sim.
 
 ## Requirements
 
-- Rust stable (`rustup`), Linux x86_64.
-- Godot 4.7.2 standard build, as `godot` on the PATH (any path works in the commands below).
+- Rust stable (`rustup`), on Linux or Windows, x86_64.
+- Godot 4.7.2 standard build, as `godot` on the PATH (any path works in the commands below; on Windows `godot_console` prints to the terminal).
 
 ## Build and test
 
@@ -79,7 +136,7 @@ from there go through the levels with no tool in hand (`main.gd` `looking`): a c
 only, at any level, outdoors or at the model, nothing that helps with building lies over the scene (the orders' orange, the rooms' outlines and tags, the block being dug): small signs
 (`work_signs.gd`), one for the blocks ordered side by side, more along a wide work (`sites.rs`), tell where work goes on. A room being dug has a single
 one, on clear floor (`room_site`), with how many of its blocks are dug; on its levels a line runs round it on the ground cut there and what is left to dig is lightly
-hatched, and until it is done its walls are all cut at the level, whatever is dug over it (`tall.rs`, `Sim::rooms_at_work`), with a tool in hand too; outdoors, work out of sight under the ground has its own beside the opening that leads to it (`mouths.rs`). The other digit keys pick the tool, as the tool bar shows them, bottom left
+hatched, as are the blocks of that level ordered in no room (`loose_orders`), and until it is done its walls are all cut at the level, whatever is dug over it (`tall.rs`, `Sim::rooms_at_work`), with a tool in hand too; outdoors, work out of sight under the ground has its own beside the opening that leads to it (`mouths.rs`). The other digit keys pick the tool, as the tool bar shows them, bottom left
 (see "Tool bar"): 1 dig (the default), 2 dig down, 3 stairs: click, PgDn / PgUp to say how far they go, click (see "Levels and the
 order tools"), 5 ladder: click a cell, PgDn / PgUp to its depth, click (below), 6 fell trees, 7
 stockpile: drag a rectangle (see "Rules in this version", stockpile), 8 smooth walls and floors: drag over a room

@@ -4,8 +4,7 @@ extends PanelContainer
 ## each; a pair of dwarves' chats get one at most every CHAT_LINE_GAP_TICKS, in the place of the chat just
 ## before it: a crowd's chatter does not push the news out. A box of the last LINES
 ## lines, the pointer passing through it. A line told again right after itself
-## is not added: the line counts it instead ("Dig ordered ×7", `tell`). No game time on the lines:
-## the game has no clock the player sees yet (a day is a need's measure, not shown).
+## is not added: the line counts it instead ("Dig ordered ×7", `tell`). No game time on the lines.
 
 const HudStyle := preload("res://hud_style.gd")
 const LINES := 6

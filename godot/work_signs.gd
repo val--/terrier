@@ -1,7 +1,7 @@
 extends Node3D
 ## Looking only (key 0), the orders' orange is put away and a small sign stands where there is work to do (`TerrierSim.work_sites`): a yellow
 ## board on a post, turned to the camera. A room has a single one, with how many of its blocks are dug, and on its level a line round it on the
-## ground cut there, what is left to dig of it hatched.
+## ground cut there; what is left to dig on that level, of a room or not, is hatched.
 
 const HudStyle := preload("res://hud_style.gd")
 
@@ -42,6 +42,8 @@ void fragment() {
 ## The cells they stand in, and what TerrierSim.work_sites tells of each.
 var places: Array[Vector3i] = []
 var _works: Array = []
+## The blocks to do on the level shown that are of no room.
+var _loose: Array[Vector3i] = []
 ## Over the ground cut at the level: the lines and the hatching. No sign, so an internal child.
 var _drawn := Node3D.new()
 var _lines := MultiMeshInstance3D.new()
@@ -103,6 +105,7 @@ func follow(sim: TerrierSim, world: TerrierView, shown: int, stamp: int, camera:
 			if shown != _shown:
 				places = []
 			_works = sim.work_sites(places, shown)
+			_loose = sim.loose_orders(shown) if shown >= 0 else ([] as Array[Vector3i])
 			_shown = shown
 			var now: Array[Vector3i] = []
 			for work: Dictionary in _works:
@@ -143,7 +146,7 @@ func _draw_works(big: float) -> void:
 	var lines: Array[Transform3D] = []
 	var tiles: Array[Transform3D] = []
 	var here := _works.filter(func(w: Dictionary) -> bool: return _shown >= 0 and w.has("low") and w.low.y <= _shown and w.high.y >= _shown)
-	var key := [here, snappedf(big, 0.05)]
+	var key := [here, _loose, snappedf(big, 0.05)]
 	if key == _drawn_key:
 		return
 	_drawn_key = key
@@ -158,6 +161,8 @@ func _draw_works(big: float) -> void:
 		for block: Vector3i in work.left:
 			if block.x >= work.low.x and block.x <= work.high.x and block.z >= work.low.z and block.z <= work.high.z:
 				tiles.append(Transform3D(Basis.IDENTITY, Vector3(block.x + 0.5, 0.0, block.z + 0.5)))
+	for block in _loose:
+		tiles.append(Transform3D(Basis.IDENTITY, Vector3(block.x + 0.5, 0.0, block.z + 0.5)))
 	for one: Array in [[_lines.multimesh, lines], [_hatched.multimesh, tiles]]:
 		one[0].instance_count = one[1].size()
 		for i in one[1].size():
