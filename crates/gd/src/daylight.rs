@@ -113,6 +113,7 @@ impl Daylight {
     /// Works out the light of the `stale` columns, the others giving them theirs.
     fn light(&mut self, stale: &[bool]) {
         let mut lit = VecDeque::new();
+        let mut sky = vec![0.0; self.size.1 as usize];
         for z in 0..self.size.2 {
             for x in 0..self.size.0 {
                 let beside = |dx: i32, dz: i32| {
@@ -124,15 +125,20 @@ impl Daylight {
                 if !stands && !around.iter().flatten().any(|&i| stale[i]) {
                     continue;
                 }
-                // Only what has a cell out of the sky's sight beside it can light one.
+                self.lit_by_sky(x, z, &around, &mut sky);
+                if stands {
+                    for y in 0..self.size.1 {
+                        let i = self.cell(x, y, z);
+                        self.of[i] = sky[y as usize];
+                    }
+                }
+                // The sky's light goes on only from beside a cell out of its sight; what a cell of the others has more than the sky
+                // gives it came from beside, and goes on wherever it is.
                 let edge = (around.iter().flatten().map(|&i| self.sky[i])).max();
                 let edge = edge.unwrap_or(0).min(self.top);
-                if stands {
-                    self.lit_by_sky(x, z, &around);
-                }
-                for y in (0..edge).rev() {
+                for y in (0..self.top).rev() {
                     let light = self.of[self.cell(x, y, z)];
-                    if light > 0.0 {
+                    if light > 0.0 && (y < edge || light > sky[y as usize]) {
                         lit.push_back(Pos::new(x, y, z));
                     }
                 }
@@ -159,8 +165,8 @@ impl Daylight {
         }
     }
 
-    /// The light the sky itself gives the column, `around` it (`AROUND`) those there are; none lower.
-    fn lit_by_sky(&mut self, x: i32, z: i32, around: &[Option<usize>; 9]) {
+    /// The light the sky itself gives the column, into `lit` from the bottom up, `around` it (`AROUND`) those there are.
+    fn lit_by_sky(&self, x: i32, z: i32, around: &[Option<usize>; 9], lit: &mut [f32]) {
         let column = self.column(x, z);
         let (from, ground) = (self.sky[column], self.grounds[column]);
         let mut light = 1.0;
@@ -171,8 +177,7 @@ impl Daylight {
                 let open = (around.iter().flatten()).filter(|&&i| self.sky[i] <= y);
                 light *= SHAFT + (PIT - SHAFT) * (open.count() as f32 - 1.0) / 8.0;
             }
-            let i = self.cell(x, y, z);
-            self.of[i] = light;
+            lit[y as usize] = light;
         }
     }
 
@@ -259,6 +264,89 @@ mod tests {
         let mut day = Daylight::default();
         assert!(day.sync(world, grounds, &TileStamps::new(world.size(), 1)));
         day
+    }
+
+    /// A world being dug, with its light brought up to date from one change to the next, as `TerrierView` keeps it.
+    struct Kept {
+        world: World,
+        grounds: Vec<i32>,
+        stamps: TileStamps,
+        version: u64,
+        day: Daylight,
+    }
+
+    impl Kept {
+        /// Rock up to `ground` over each column.
+        fn new(size: Pos, ground: impl Fn(i32, i32) -> i32) -> Self {
+            let mut world = World::new(size);
+            let mut grounds = Vec::new();
+            for (x, z) in Area::whole(size).columns() {
+                grounds.push(ground(x, z));
+                for y in 0..ground(x, z) {
+                    world.set(Pos::new(x, y, z), BlockKind::Rock);
+                }
+            }
+            let (stamps, day) = (TileStamps::new(size, 1), Daylight::default());
+            let mut kept = Self {
+                world,
+                grounds,
+                stamps,
+                version: 1,
+                day,
+            };
+            assert!(kept.sync());
+            kept
+        }
+
+        /// Makes the blocks from `low` to `high`, both in, those there are, of `kind`; the light is not brought up to date.
+        fn set(&mut self, low: (i32, i32, i32), high: (i32, i32, i32), kind: BlockKind) {
+            self.version += 1;
+            for (x, z) in (low.2..=high.2).flat_map(|z| (low.0..=high.0).map(move |x| (x, z))) {
+                if !self.world.in_bounds(Pos::new(x, 0, z)) {
+                    continue;
+                }
+                for y in low.1..=high.1 {
+                    self.world.set(Pos::new(x, y, z), kind);
+                }
+                self.stamps.mark([(x, z)], self.version);
+            }
+        }
+
+        fn sync(&mut self) -> bool {
+            self.day.sync(&self.world, &self.grounds, &self.stamps)
+        }
+
+        /// Brings the light up to date: it is, cell for cell, the one worked out anew, as a loaded game has it.
+        fn check(&mut self, when: &str) {
+            self.sync();
+            let fresh = anew(&self.world, &self.grounds);
+            let off = (self.day.of.iter().zip(&fresh.of)).position(|(kept, fresh)| kept != fresh);
+            if let Some(i) = off {
+                let (at, (wide, _, deep)) = (i as i32, self.day.size);
+                let (x, y, z) = (at % wide, at / wide / deep, at / wide % deep);
+                let (kept, fresh) = (self.day.of[i], fresh.of[i]);
+                panic!("{when}: {kept} at x {x} y {y} z {z}, anew {fresh}");
+            }
+        }
+    }
+
+    /// Along the world's edge an open pit darkens faster than one column in: deep down, what a block left on its floor has lit beside it is
+    /// brighter there than the sky's own light, and passes on, in the sky's sight all the way.
+    #[test]
+    fn deep_in_a_pit_on_the_worlds_edge_it_is_the_light_worked_out_anew() {
+        for depth in [10, 14, 20, 30] {
+            let mut kept = Kept::new(Pos::new(48, 48, 24), |_, _| 36);
+            let floor = 36 - depth;
+            kept.set((4, floor, 0), (43, 35, 8), BlockKind::Air);
+            kept.set((24, floor, 1), (24, floor, 1), BlockKind::Rock);
+            kept.check("the pit");
+            for x in 4..44 {
+                for kind in [BlockKind::Air, BlockKind::Rock] {
+                    kept.set((x, floor - 1, 0), (x, floor - 1, 0), kind);
+                    kept.check(&format!("{depth} deep, {kind:?} at {x}"));
+                }
+            }
+        }
     }
 
     /// Digs, fills and roofs all over a world of hills, some of them many at once: the light brought up to date each time is, cell for cell,
