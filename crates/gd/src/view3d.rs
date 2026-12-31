@@ -43,7 +43,7 @@ use crate::cut_style;
 use crate::daylight::Daylight;
 use crate::eyes;
 use crate::grass;
-use crate::hills::Hills;
+use crate::hills::{Ground, Hills};
 use crate::mesher::{self, CUT_HEIGHT, TreeClip};
 use crate::model_cells::ModelCells;
 use crate::palette::{block_color, linear, wall_color};
@@ -1344,6 +1344,7 @@ pub struct TerrierView {
     shown_cut: Option<ShownCut>,
     /// What of the level shown is a hill's top, as the caps were built.
     hills: Hills,
+    ground: Ground,
     /// The ramp preview asked for (`set_ramp_preview`): the block a ramp order would carve and
     /// the direction the ramp would rise towards.
     preview: Option<(Pos, Dir)>,
@@ -1564,6 +1565,7 @@ impl INode3D for TerrierView {
             low_walls: false,
             shown_cut: None,
             hills: Hills::default(),
+            ground: Ground::default(),
             preview: None,
             shown_carves: (Vec::new(), 0),
             preview_chunks: Vec::new(),
@@ -1619,7 +1621,14 @@ impl TerrierView {
             let same = self.day_of.is_some_and(|(_, of)| of == level);
             self.day_waits = !self.day_waits && same && !chunks.is_empty();
             if !self.day_waits {
-                self.update_daylight(bridge.sim().world(), bridge.grounds(), version, level);
+                let stamps = bridge.tile_stamps();
+                self.update_daylight(
+                    bridge.sim().world(),
+                    bridge.grounds(),
+                    stamps,
+                    version,
+                    level,
+                );
             }
             self.update_tall(bridge.sim(), bridge.tile_stamps(), version, level);
             self.update_solid(bridge.sim().world(), version, level);
@@ -1649,8 +1658,11 @@ impl TerrierView {
         let world = after.as_ref().unwrap_or(bridge.sim().world());
         if let (false, Some((level, _))) = (cut_tiles.is_empty(), &wanted_cut) {
             // Digging may leave a hill of the country, or the other way: seen in tiles nothing else changed in.
-            let hills = Hills::of(world, *level);
             let stamps = bridge.tile_stamps();
+            let hills = match &after {
+                Some(carved) => Hills::of(carved, *level), // the stamps are not this world's
+                None => (self.ground).hills(world, *level, stamps),
+            };
             let turned: BTreeSet<usize> = (hills.changed(&self.hills))
                 .flat_map(|(x, z)| stamps.near(x, z))
                 .chain(cut_tiles)
@@ -2900,14 +2912,23 @@ impl TerrierView {
     }
 
     /// Brings `daylight` up to date, and what the shader is shown of it: `level`'s.
-    fn update_daylight(&mut self, world: &World, grounds: &[i32], version: u64, level: i32) {
+    fn update_daylight(
+        &mut self,
+        world: &World,
+        grounds: &[i32],
+        stamps: &TileStamps,
+        version: u64,
+        level: i32,
+    ) {
         if self.day_of == Some((version, level)) {
             return;
         }
-        if self.day_of.is_none_or(|(of, _)| of != version) {
-            self.daylight = Daylight::new(world, grounds);
-        }
+        let shown = self.day_of.is_some_and(|(_, of)| of == level);
+        let changed = self.daylight.sync(world, grounds, stamps);
         self.day_of = Some((version, level));
+        if shown && !changed {
+            return;
+        }
         let size = world.size();
         let bytes = PackedByteArray::from(self.daylight.level(level));
         if !put_map(&mut self.day_map, size, Format::R8, &bytes) {

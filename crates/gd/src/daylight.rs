@@ -7,6 +7,8 @@ use std::collections::VecDeque;
 
 use terrier_sim::{Pos, World};
 
+use crate::tiles::TileStamps;
+
 /// What is kept of the light a level further down a hole one block wide, and down an open pit.
 const SHAFT: f32 = 0.82;
 const PIT: f32 = 0.98;
@@ -15,99 +17,188 @@ pub const SPREAD: f32 = 0.74;
 /// Less than this is none.
 const LEAST: f32 = 0.02;
 
+/// A column and those round it, row by row.
+const AROUND: [(i32, i32); 9] = [
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+    (-1, 0),
+    (0, 0),
+    (1, 0),
+    (-1, 1),
+    (0, 1),
+    (1, 1),
+];
+
+/// How many columns away a changed column can change the light: what is left of it after as many steps is under `LEAST`, and
+/// the sky's own light reads the columns beside (`Daylight::lit_by_sky`).
+const REACH: i32 = 13;
+
 #[derive(Default)]
 pub struct Daylight {
     size: (i32, i32, i32),
     /// Of each cell, x first, then z, then y; 0 in full blocks.
     of: Vec<f32>,
+    /// What it was worked out from: the full blocks, cell by cell as `of`; per column, the lowest cell the sky is seen from, and the
+    /// ground's height as the world was made; the stamps of its tiles.
+    full: Vec<bool>,
+    sky: Vec<i32>,
+    grounds: Vec<i32>,
+    stamps: Vec<u64>,
+    /// Over all the ground: nothing to work out from there up.
+    top: i32,
 }
 
 impl Daylight {
+    /// Brings it up to date with `world`, in the columns a change since the last time can reach (`stamps`: where to look for one); true when
+    /// something changed. What it comes to is the same as worked out anew: each cell has the most light any way from the sky leaves it.
     /// `grounds`: the ground's height over each column as the world was made (`TerrierSim::grounds`).
-    pub fn new(world: &World, grounds: &[i32]) -> Self {
+    pub fn sync(&mut self, world: &World, grounds: &[i32], stamps: &TileStamps) -> bool {
         let size = world.size();
-        let mut day = Self {
-            size: (size.x, size.y, size.z),
-            of: vec![0.0; (size.x * size.y * size.z) as usize],
-        };
-        // Of each column, the lowest cell the sky is seen from.
-        let sky: Vec<i32> = (0..size.z)
-            .flat_map(|z| (0..size.x).map(move |x| (x, z)))
-            .map(|(x, z)| {
-                let full = |y: &i32| world.is_full(Pos::new(x, *y, z));
-                (0..size.y).rev().find(full).map_or(0, |y| y + 1)
-            })
-            .collect();
-        let column = |x: i32, z: i32| (z * size.x + x) as usize;
-        let around = [-1, 0, 1].map(|z| [-1, 0, 1].map(|x| (x, z)));
+        let columns = (size.x * size.z) as usize;
+        let anew = self.size != (size.x, size.y, size.z) || self.grounds != grounds;
+        if anew {
+            let cells = columns * size.y as usize;
+            *self = Self {
+                size: (size.x, size.y, size.z),
+                of: vec![0.0; cells],
+                full: vec![false; cells],
+                sky: vec![0; columns],
+                grounds: grounds.to_vec(),
+                ..Self::default()
+            };
+        }
+        let mut changed = Vec::new();
+        for (i, stamp) in stamps.stamps().iter().enumerate() {
+            if self.stamps.get(i) != Some(stamp) {
+                changed.extend(stamps.area(i).columns().filter(|&at| self.look(world, at)));
+            }
+        }
+        self.stamps = stamps.stamps().to_vec();
+        if changed.is_empty() && !anew {
+            return false;
+        }
+        let top = self.sky.iter().copied().max().unwrap_or(0);
+        let mut stale = vec![anew || top != self.top; columns];
+        self.top = top;
+        for (x, z) in changed {
+            let near = (z - REACH).max(0)..(z + REACH + 1).min(size.z);
+            for row in near.map(|z| z * size.x) {
+                let (from, to) = ((x - REACH).max(0), (x + REACH + 1).min(size.x));
+                stale[(row + from) as usize..(row + to) as usize].fill(true);
+            }
+        }
+        self.light(&stale);
+        true
+    }
+
+    /// Looks at the blocks of a column again: whether a full one came or went.
+    fn look(&mut self, world: &World, (x, z): (i32, i32)) -> bool {
+        let mut changed = false;
+        for y in 0..self.size.1 {
+            let i = self.cell(x, y, z);
+            let full = world.is_full(Pos::new(x, y, z));
+            changed |= self.full[i] != full;
+            self.full[i] = full;
+        }
+        if changed {
+            let full = |y: &i32| self.full[self.cell(x, *y, z)];
+            let sky = (0..self.size.1).rev().find(full).map_or(0, |y| y + 1);
+            let column = self.column(x, z);
+            self.sky[column] = sky;
+        }
+        changed
+    }
+
+    /// Works out the light of the `stale` columns, the others giving them theirs.
+    fn light(&mut self, stale: &[bool]) {
         let mut lit = VecDeque::new();
-        // Over all the ground there is nothing to work out.
-        let top = sky.iter().copied().max().unwrap_or(0);
-        day.of[(top * size.x * size.z) as usize..].fill(1.0);
-        for z in 0..size.z {
-            for x in 0..size.x {
-                let from = sky[column(x, z)];
-                let ground = grounds[column(x, z)];
-                let beside = (around.iter().flatten())
-                    .map(|(dx, dz)| (x + dx, z + dz))
-                    .filter(|&(x, z)| x >= 0 && z >= 0 && x < size.x && z < size.z)
-                    .map(|(x, z)| sky[column(x, z)]);
+        for z in 0..self.size.2 {
+            for x in 0..self.size.0 {
+                let beside = |dx: i32, dz: i32| {
+                    ((0..self.size.0).contains(&(x + dx)) && (0..self.size.2).contains(&(z + dz)))
+                        .then(|| self.column(x + dx, z + dz))
+                };
+                let around = AROUND.map(|(dx, dz)| beside(dx, dz));
+                let stands = stale[self.column(x, z)];
+                if !stands && !around.iter().flatten().any(|&i| stale[i]) {
+                    continue;
+                }
                 // Only what has a cell out of the sky's sight beside it can light one.
-                let edge = beside.clone().max().unwrap_or(0);
-                let mut light = 1.0;
-                for y in (from..top).rev() {
-                    if y < ground {
-                        let open = beside.clone().filter(|&sky| sky <= y).count();
-                        light *= SHAFT + (PIT - SHAFT) * (open as f32 - 1.0) / 8.0;
-                    }
-                    let p = Pos::new(x, y, z);
-                    let i = day.index(p).expect("in the world");
-                    day.of[i] = light;
-                    if y < edge {
-                        lit.push_back(p);
+                let edge = (around.iter().flatten().map(|&i| self.sky[i])).max();
+                let edge = edge.unwrap_or(0).min(self.top);
+                if stands {
+                    self.lit_by_sky(x, z, &around);
+                }
+                for y in (0..edge).rev() {
+                    let light = self.of[self.cell(x, y, z)];
+                    if light > 0.0 {
+                        lit.push_back(Pos::new(x, y, z));
                     }
                 }
             }
         }
         let slant = SPREAD.powf(1.41);
         while let Some(p) = lit.pop_front() {
-            let light = day.of[day.index(p).expect("in the world")];
+            let light = self.of[self.cell(p.x, p.y, p.z)];
             if light * SPREAD <= LEAST {
                 continue;
             }
-            let free = |x: i32, z: i32| {
-                let q = Pos::new(p.x + x, p.y, p.z + z);
-                world.in_bounds(q) && !world.is_full(q)
-            };
-            for (dx, dz) in around.into_iter().flatten().filter(|&way| way != (0, 0)) {
+            let free =
+                |x: i32, z: i32| (self.index(p.offset(x, 0, z))).is_some_and(|i| !self.full[i]);
+            let ways = AROUND.map(|(dx, dz)| {
                 let aslant = dx != 0 && dz != 0;
-                if free(dx, dz) && (!aslant || (free(dx, 0) && free(0, dz))) {
-                    let kept = if aslant { slant } else { SPREAD };
-                    let q = Pos::new(p.x + dx, p.y, p.z + dz);
-                    day.brighten(q, light * kept, &mut lit);
-                }
-            }
-            for q in [p.up(), p.down()] {
-                if world.in_bounds(q) && !world.is_full(q) {
-                    day.brighten(q, light * SPREAD, &mut lit);
-                }
+                let open =
+                    (dx, dz) != (0, 0) && free(dx, dz) && (!aslant || (free(dx, 0) && free(0, dz)));
+                open.then(|| (p.offset(dx, 0, dz), if aslant { slant } else { SPREAD }))
+            });
+            let up_down = [p.up(), p.down()].map(|q| Some((q, SPREAD)));
+            for (q, kept) in ways.into_iter().chain(up_down).flatten() {
+                self.brighten(q, light * kept, &mut lit);
             }
         }
-        day
+    }
+
+    /// The light the sky itself gives the column, `around` it (`AROUND`) those there are; none lower.
+    fn lit_by_sky(&mut self, x: i32, z: i32, around: &[Option<usize>; 9]) {
+        let column = self.column(x, z);
+        let (from, ground) = (self.sky[column], self.grounds[column]);
+        let mut light = 1.0;
+        for y in (0..self.size.1).rev() {
+            if y < from {
+                light = 0.0;
+            } else if y < self.top && y < ground {
+                let open = (around.iter().flatten()).filter(|&&i| self.sky[i] <= y);
+                light *= SHAFT + (PIT - SHAFT) * (open.count() as f32 - 1.0) / 8.0;
+            }
+            let i = self.cell(x, y, z);
+            self.of[i] = light;
+        }
     }
 
     fn brighten(&mut self, p: Pos, light: f32, lit: &mut VecDeque<Pos>) {
-        let Some(i) = self.index(p) else { return };
-        if light > LEAST && light > self.of[i] + 1e-4 {
+        let Some(i) = self.index(p).filter(|&i| !self.full[i]) else {
+            return;
+        };
+        if light > LEAST && light > self.of[i] {
             self.of[i] = light;
             lit.push_back(p);
         }
     }
 
+    fn column(&self, x: i32, z: i32) -> usize {
+        (z * self.size.0 + x) as usize
+    }
+
+    /// Of a cell in the world.
+    fn cell(&self, x: i32, y: i32, z: i32) -> usize {
+        ((y * self.size.2 + z) * self.size.0 + x) as usize
+    }
+
     fn index(&self, p: Pos) -> Option<usize> {
         let (x, y, z) = self.size;
         (p.x >= 0 && p.y >= 0 && p.z >= 0 && p.x < x && p.y < y && p.z < z)
-            .then(|| ((p.y * z + p.z) * x + p.x) as usize)
+            .then(|| self.cell(p.x, p.y, p.z))
     }
 
     /// 0 to 1; 1 over the world.
@@ -147,6 +238,7 @@ impl Daylight {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tiles::Area;
     use terrier_sim::BlockKind;
 
     /// Rock up to height 6 in a world 16 wide, `dug` out of it.
@@ -160,7 +252,81 @@ mod tests {
         for &p in dug {
             world.set(p, BlockKind::Air);
         }
-        Daylight::new(&world, &[6; 256])
+        anew(&world, &[6; 256])
+    }
+
+    fn anew(world: &World, grounds: &[i32]) -> Daylight {
+        let mut day = Daylight::default();
+        assert!(day.sync(world, grounds, &TileStamps::new(world.size(), 1)));
+        day
+    }
+
+    /// Digs, fills and roofs all over a world of hills, some of them many at once: the light brought up to date each time is, cell for cell,
+    /// the one worked out anew, darker where an opening closed too.
+    #[test]
+    fn brought_up_to_date_it_is_the_light_worked_out_anew() {
+        let size = Pos::new(70, 24, 60);
+        let mut world = World::new(size);
+        let ground = |x: i32, z: i32| 9 + (x / 11 + z / 13) % 4 + i32::from(x > 50) * 3;
+        for (x, z) in Area::whole(size).columns() {
+            for y in 0..ground(x, z) {
+                world.set(Pos::new(x, y, z), BlockKind::Rock);
+            }
+        }
+        let grounds: Vec<i32> = (Area::whole(size).columns())
+            .map(|(x, z)| ground(x, z))
+            .collect();
+        let mut stamps = TileStamps::new(size, 1);
+        let mut day = Daylight::default();
+        assert!(day.sync(&world, &grounds, &stamps));
+        assert!(!day.sync(&world, &grounds, &stamps), "nothing changed");
+        let mut seed = 7u64;
+        let mut any = |n: i32| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 33) % n as u64) as i32
+        };
+        let mut lit_underground = 0;
+        for round in 0..160u64 {
+            // A shaft, a tunnel, a hall, or one of them given its rock back; now and then two at once, or the highest ground off.
+            for _ in 0..1 + any(2) {
+                let (x, y, z) = (any(size.x), 1 + any(10), any(size.z));
+                let (wide, high, deep) = match any(5) {
+                    0 => (1, 14, 1),
+                    1 => (2 + any(14), 1 + any(2), 1),
+                    2 => (1, 1 + any(2), 2 + any(14)),
+                    3 => (2 + any(5), 2, 2 + any(5)),
+                    _ => (3, 14, 3),
+                };
+                let kind = if any(3) == 0 {
+                    BlockKind::Rock
+                } else {
+                    BlockKind::Air
+                };
+                let mut columns = Vec::new();
+                for (dx, dz) in (0..wide).flat_map(|dx| (0..deep).map(move |dz| (dx, dz))) {
+                    for p in (0..high).map(|dy| Pos::new(x + dx, y + dy, z + dz)) {
+                        if world.in_bounds(p) && p.y < 18 {
+                            world.set(p, kind);
+                            columns.push((p.x, p.z));
+                        }
+                    }
+                }
+                stamps.mark(columns, round + 2);
+            }
+            day.sync(&world, &grounds, &stamps);
+            let fresh = anew(&world, &grounds);
+            assert!(day.of == fresh.of, "round {round}");
+            lit_underground += (Area::whole(size).columns().zip(&grounds))
+                .filter(|((x, z), g)| (0.03..0.7).contains(&day.at(Pos::new(*x, **g - 4, *z))))
+                .count();
+        }
+        assert!(lit_underground > 1000, "{lit_underground}");
+        // A new game of the same size.
+        let grounds = vec![4; grounds.len()];
+        assert!(day.sync(&world, &grounds, &stamps));
+        assert!(day.of == anew(&world, &grounds).of);
     }
 
     #[test]
