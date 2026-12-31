@@ -362,9 +362,10 @@ impl Sim {
         }
     }
 
-    /// The loose `kind` of `cell` fell to `landing`: haulers on their way to pick them up go there.
+    /// The loose `kind` of `cell` fell to `landing`: haulers on their way to pick them up go there,
+    /// and hold the end of their old walk no more.
     pub(super) fn items_fell(&mut self, cell: Pos, kind: ItemKind, landing: Pos) {
-        for d in &mut self.dwarves {
+        for (i, d) in self.dwarves.iter_mut().enumerate() {
             if let Some(Job::Haul(h)) = &mut d.job
                 && !h.carrying
                 && (h.from, h.kind) == (cell, kind)
@@ -381,6 +382,7 @@ impl Sim {
                 *from = landing;
                 path.clear();
             }
+            self.stops.sync(i, d);
         }
     }
 }

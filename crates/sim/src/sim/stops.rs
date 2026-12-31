@@ -285,3 +285,47 @@ impl Sim {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::sim::OrderKind;
+    use crate::world::{BlockKind, World};
+
+    /// The stone a dwarf goes to fetch, to haul it or to build with it, falls with its floor: at the
+    /// end of every tick the cells he holds are those a game loaded then would find (`Stops::new`).
+    #[test]
+    fn a_dwarf_whose_stone_falls_holds_its_old_cell_no_more() {
+        let stone = Pos::new(8, 3, 12);
+        for builds in [false, true] {
+            let mut world = World::new(Pos::new(16, 12, 16));
+            for (x, y, z) in (0..16 * 3 * 16).map(|i| (i % 16, i / 16 % 3, i / 48)) {
+                world.set(Pos::new(x, y, z), BlockKind::Rock);
+            }
+            // The first is updated before the second, who digs: nothing else syncs him that tick.
+            let sim = Sim::with_world(1, world, &[Pos::new(2, 3, 2), Pos::new(8, 3, 14)]);
+            let mut save: Value = serde_json::from_str(&sim.save_json()).unwrap();
+            save["sim"]["items"]["loose"] = json!([[[stone, "Stone"], 1]]);
+            let mut sim = Sim::load_json(&save.to_string()).unwrap();
+            sim.set_free_time(false);
+            let place = Pos::new(2, 3, 4);
+            if builds {
+                sim.order(place, OrderKind::Fill).unwrap();
+            } else {
+                sim.designate_stockpile(place, place).unwrap();
+            }
+            sim.order(stone.down(), OrderKind::DigDown).unwrap();
+            sim.tick();
+            assert_eq!(sim.dwarves[0].stop(), stone, "on his way to it");
+            while sim.world.is_full(stone.down()) {
+                assert!(sim.tick < 200, "the floor is dug");
+                sim.tick();
+                let loaded = Stops::new(&sim.dwarves);
+                assert_eq!(sim.stops.held, loaded.held, "builds: {builds}");
+            }
+            assert_ne!(sim.dwarves[0].pos, stone, "it fell while he walked");
+        }
+    }
+}
