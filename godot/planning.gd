@@ -110,6 +110,8 @@ var _dug_at := -1
 ## Whether a dig was left for this frame to look at.
 var _dig_waits := false
 var _pit_key := []
+## What the walls were built for: the pit, and the ground behind them.
+var _walls_key := []
 ## The lowest ground over the pit, and what it was looked for: its columns and the terrain.
 var _lowest := 0
 var _lowest_key := []
@@ -160,6 +162,7 @@ func open(level: int, tall: int) -> void:
 	_world.sync_terrain()
 	_dug_at = -1
 	_pit_key = []
+	_walls_key = []
 	_clear_for = []
 	show()
 	_marks.show()
@@ -328,7 +331,11 @@ func _dig_pit(from: Vector3i, to: Vector3i) -> void:
 	low = from
 	high = Vector3i(to.x, roundi(_world.set_pit(Vector3(from), Vector3(to), lid)), to.z)
 	_wall_material.set_shader_parameter("storey", Vector2(storey))
-	_walls.mesh = _pit_mesh()
+	# A block dug inside changes nothing of them.
+	var walls := [low, high, _sim.rim_print(Vector2i(low.x, low.z), Vector2i(high.x, high.z))]
+	if walls != _walls_key:
+		_walls_key = walls
+		_walls.mesh = _pit_mesh()
 	_floor.position = Vector3((low.x + high.x) / 2.0, storey.x + 0.03, (low.z + high.z) / 2.0)
 	(_floor.mesh as PlaneMesh).size = Vector2(high.x - low.x, high.z - low.z)
 	_props_hidden = -1
@@ -338,10 +345,7 @@ func _lowest_ground(from: Vector3i, to: Vector3i) -> int:
 	var key := [from.x, from.z, to.x, to.z, _dug_at]
 	if key != _lowest_key:
 		_lowest_key = key
-		_lowest = _sim.world_size().y
-		for z in range(from.z, to.z):
-			for x in range(from.x, to.x):
-				_lowest = mini(_lowest, _sim.column_tops(x, z).x)
+		_lowest = _sim.lowest_ground(Vector2i(from.x, from.z), Vector2i(to.x, to.z))
 	return _lowest
 
 

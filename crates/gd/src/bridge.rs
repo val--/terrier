@@ -32,6 +32,7 @@ use crate::dig_check::DigCheckCache;
 use crate::hit;
 use crate::mesher::{self, RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
 use crate::palette::{TREE_BARK, TREE_LEAVES, block_color, jitter, wall_color};
+use crate::pit;
 use crate::save_file::{self, Header};
 use crate::side::{Depths, Facing};
 use crate::sites::{Shown, beside, room_site, sites};
@@ -1039,6 +1040,18 @@ impl TerrierSim {
         world.surface_level(x, z).map_or(Vector2i::ZERO, |top| {
             Vector2i::new(top, self.grounds()[(z * world.size().x + x) as usize])
         })
+    }
+
+    /// The level just over the lowest ground of the columns from `from` up to `to`, left out (x, z).
+    #[func]
+    fn lowest_ground(&self, from: Vector2i, to: Vector2i) -> i32 {
+        pit::lowest_ground(self.sim.world(), (from.x, from.y), (to.x, to.y))
+    }
+
+    /// Another number when a block changed that the walls of a pit over these columns are drawn from (`pit::rim_print`).
+    #[func]
+    fn rim_print(&self, from: Vector2i, to: Vector2i) -> i64 {
+        pit::rim_print(self.sim.world(), (from.x, from.y), (to.x, to.y)) as i64
     }
 
     /// The stockpile tool's drag, from the block picked at its start to the one picked at its
