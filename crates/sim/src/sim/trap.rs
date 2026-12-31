@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 use super::Sim;
 use super::tasks::{OrderKind, block_after, check_blocks, order_blocks};
 use crate::path::{Reach, moves};
-use crate::world::{Block, HORIZONTAL, Pos, World, grid_index, grid_volume};
+use crate::world::{Block, HORIZONTAL, ObjectKind, Pos, World, grid_index, grid_volume};
 
 impl Sim {
     /// The trap rule once more for one block of an order about to change, `pos` to `to`, as the
@@ -82,7 +82,8 @@ fn dwarves_stay_joined(before: &World, after: &World, region: &Reach, cells: &[P
         && (!region.cells().any(|c| sky(before, c)) || reach.cells().any(|c| sky(after, c)))
 }
 
-/// A copy of `world` with orders done one after another, and the blocks they changed. An order
+/// A copy of `world` with orders done one after another, and the blocks they changed (a felled
+/// tree's cell among them). An order
 /// its block rules (`check_blocks`) no longer allow by its turn is left out: it would fail.
 pub fn world_after(world: &World, orders: &[(Pos, OrderKind)]) -> (World, Vec<Pos>) {
     let mut after = world.clone();
@@ -91,20 +92,33 @@ pub fn world_after(world: &World, orders: &[(Pos, OrderKind)]) -> (World, Vec<Po
     (after, undo.into_iter().map(|(p, _)| p).collect())
 }
 
-/// Does orders on `world` as `world_after` does, pushing each block it changes, with what it was,
-/// onto `undo`, in the order they change.
+/// What was where `do_orders` changed `world`.
+#[derive(Clone, Copy)]
+pub(super) enum Was {
+    Block(Block),
+    /// A tree, felled: its cell is ground to stand on now.
+    Tree,
+}
+
+/// Does orders on `world` as `world_after` does, pushing each block it changes and each tree it
+/// fells, with what was there, onto `undo`, in the order they change.
 pub(super) fn do_orders(
     world: &mut World,
     orders: &[(Pos, OrderKind)],
-    undo: &mut Vec<(Pos, Block)>,
+    undo: &mut Vec<(Pos, Was)>,
 ) {
     for &(target, kind) in orders {
         if check_blocks(world, target, kind).is_err() {
             continue;
         }
+        if kind == OrderKind::Fell {
+            undo.push((target, Was::Tree));
+            world.remove_object(target);
+            continue;
+        }
         for p in order_blocks(world, target, kind) {
             let to = block_after(world, p, target, kind);
-            undo.push((p, world.block(p)));
+            undo.push((p, Was::Block(world.block(p))));
             world.set_block(p, to);
         }
     }
@@ -112,14 +126,18 @@ pub(super) fn do_orders(
 
 /// What the blocks `do_orders` changed (`undo`) are now in `world`: with the world they were
 /// done on, it tells the world they give.
-pub(super) fn changes(world: &World, undo: &[(Pos, Block)]) -> BTreeMap<Pos, Block> {
+pub(super) fn changes(world: &World, undo: &[(Pos, Was)]) -> BTreeMap<Pos, Block> {
     undo.iter().map(|&(p, _)| (p, world.block(p))).collect()
 }
 
-/// Puts back the blocks `do_orders` changed, last first, and empties `undo`.
-pub(super) fn undo_orders(world: &mut World, undo: &mut Vec<(Pos, Block)>) {
+/// Puts back the blocks `do_orders` changed and the trees it felled, last first, and empties `undo`.
+/// A tree comes back last in the list of objects: `world` is a scratch copy, never the one saved.
+pub(super) fn undo_orders(world: &mut World, undo: &mut Vec<(Pos, Was)>) {
     while let Some((p, was)) = undo.pop() {
-        world.set_block(p, was);
+        match was {
+            Was::Block(block) => world.set_block(p, block),
+            Was::Tree => world.add_object(ObjectKind::Tree, p),
+        }
     }
 }
 
@@ -434,6 +452,51 @@ mod tests {
             shortcut > 0 && shortcut < checked,
             "{shortcut} of {checked}"
         );
+    }
+
+    /// The ground behind a tree to fell counts as reachable once every task is done: a block there
+    /// that would cut a dwarf off is refused at once, by a click and by a drag, as with the tree gone.
+    #[test]
+    fn ground_behind_a_tree_to_fell_is_reachable_later() {
+        use crate::known::Known;
+        use crate::world::BlockKind;
+        // A corridor between two walls, a tree across it, then a bridge over a drop.
+        let size = Pos::new(12, 8, 3);
+        let mut world = World::new(size);
+        for x in 0..size.x {
+            for y in 0..size.y {
+                for z in [0, 2] {
+                    world.set(Pos::new(x, y, z), BlockKind::Rock);
+                }
+                if y == 0 || y == 4 || (y < 4 && x != 6) {
+                    world.set(Pos::new(x, y, 1), BlockKind::Rock);
+                }
+            }
+        }
+        let (tree, bridge) = (Pos::new(4, 5, 1), Pos::new(6, 4, 1));
+        let colony =
+            |world: World| Sim::with_known(1, world, Known::all(size), &[Pos::new(1, 5, 1)]);
+        let open = colony(world.clone());
+        world.add_object(ObjectKind::Tree, tree);
+        let mut sim = colony(world);
+        let refused = |sim: &Sim| {
+            let drag = sim.check_area(&[bridge], OrderKind::Dig, &sim.reaches());
+            (sim.check_order(bridge, OrderKind::Dig), drag[0])
+        };
+        let trap = Err(DigError::WouldTrap);
+        assert_eq!(refused(&open), (trap, trap), "with no tree");
+        assert_eq!(refused(&sim).0, Err(DigError::Unreachable), "it stands");
+        sim.order(tree, OrderKind::Fell).unwrap();
+        assert_eq!(refused(&sim), (trap, trap), "it is to be felled");
+
+        // Done on a scratch world, then undone, felling gives the tree back.
+        let mut scratch = sim.world.clone();
+        let mut undo = Vec::new();
+        let orders = [(tree, OrderKind::Fell), (tree.down(), OrderKind::Dig)];
+        do_orders(&mut scratch, &orders, &mut undo);
+        assert!(scratch.object_at(tree).is_none() && scratch.is_air(tree.down()));
+        undo_orders(&mut scratch, &mut undo);
+        assert_eq!(scratch, sim.world);
     }
 
     /// The regions kept up to date change by change (`Sim::update_reaches`, after each block dug

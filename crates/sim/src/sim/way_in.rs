@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use super::rooms::{RoomOrder, in_box, wall_cells};
 use super::spiral::is_well;
 use super::tasks::{manhattan, out_of_reach};
-use super::trap::{do_orders, undo_orders};
+use super::trap::{Was, do_orders, undo_orders};
 use super::{
     Access, DigError, LADDER_WALLS, OrderId, OrderKind, RoomError, RoomPlan, RoomWish, Sim,
     check_blocks, order_blocks,
@@ -322,7 +322,7 @@ impl Sim {
             let digs = digs(way, kind);
             let mut undo = Vec::new();
             if let Some((door, _)) = whole(way) {
-                undo.push((door, after.block(door)));
+                undo.push((door, Was::Block(after.block(door))));
                 after.set_block(door, world.block(door));
             }
             do_orders(&mut after, &digs, &mut undo);
