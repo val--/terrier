@@ -3,7 +3,8 @@
 //! about the block changes.
 
 use terrier_sim::{
-    BlockKind, DigError, Event, OrderKind, Pos, SMOOTH_HITS, Sim, TORCH_STEPS, World,
+    BlockKind, DigError, DwarfId, Event, HUNGER_FULL, OrderKind, Pos, SMOOTH_HITS, Sim,
+    TORCH_STEPS, World,
 };
 
 const SIZE: Pos = Pos::new(16, 8, 16);
@@ -99,6 +100,36 @@ fn nobody_steps_off_a_wall_being_smoothed() {
         assert_eq!((d.pos, d.movement()), (on_top, None), "{:?}", d.why());
     }
     assert!(sim.world().is_smooth(wall));
+}
+
+/// The same on his free time: while the order waits (the only dwarf who gets to it sleeps), he passes
+/// it on the wall as he would with no order.
+#[test]
+fn free_time_on_a_wall_to_smooth_is_as_with_no_order() {
+    // A chamber under a roof, and open ground on top of its wall.
+    let mut world = World::new(SIZE);
+    for y in 0..=Y + 1 {
+        for z in 0..SIZE.z {
+            for x in 0..SIZE.x {
+                let chamber = y == Y && (4..8).contains(&x) && (4..8).contains(&z);
+                if !chamber && (y <= Y || x < 8) {
+                    world.set(Pos::new(x, y, z), BlockKind::Rock);
+                }
+            }
+        }
+    }
+    let wall = Pos::new(8, Y, 5);
+    let mut plain = Sim::with_world(1, world, &[Pos::new(5, Y, 5), wall.up()]);
+    plain.set_gauges(DwarfId(0), HUNGER_FULL, 0);
+    let mut ordered = plain.clone();
+    ordered.order(wall, OrderKind::Smooth).unwrap();
+    for t in 0..600 {
+        plain.tick();
+        ordered.tick();
+        let where_to = |s: &Sim| (s.dwarves()[1].pos, s.dwarves()[1].movement().map(|m| m.to));
+        assert_eq!(where_to(&ordered), where_to(&plain), "tick {t}");
+    }
+    assert_eq!(ordered.tasks().len(), 1, "nobody could work it meanwhile");
 }
 
 #[test]
