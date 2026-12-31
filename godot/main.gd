@@ -5352,5 +5352,7 @@ func _refuse(text: String) -> void:
 func _say(text: String, good: bool) -> void:
 	_level_toast = false
 	message.text = text
-	message.add_theme_color_override("font_color", Color("e8f6d0") if good else Color("ff8a7a"))
+	var tone := Color("e8f6d0") if good else Color("ff8a7a")
+	if message.get_theme_color("font_color") != tone:  # setting it has the label work its look out again
+		message.add_theme_color_override("font_color", tone)
 	message.modulate.a = 1.0
