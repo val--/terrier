@@ -57,9 +57,9 @@ func run() -> bool:
 	main._refresh_markers()
 	await kit.park_mouse()
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not main.journal.last().begins_with("Order dropped: "):  # the journal tells it
-		if Time.get_ticks_msec() - start > 60000:
+		if kit.msec() - start > 60000:
 			Engine.time_scale = 1.0
 			return kit.fail("unknown shots: the ramp down at %s was not dropped (message: %s)" % [
 				OPENING, main.journal.last()])
@@ -86,9 +86,9 @@ func _order(id: String, block: Vector3i, what: String) -> bool:
 		return kit.fail("unknown shots: %s at %s refused: %s" % [what, block, error])
 	main._refresh_markers()
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not main.sim.designated_blocks().is_empty():
-		if Time.get_ticks_msec() - start > 90000:
+		if kit.msec() - start > 90000:
 			Engine.time_scale = 1.0
 			return kit.fail("unknown shots: %s at %s not done after 90 s" % [what, block])
 		await kit.node.get_tree().process_frame

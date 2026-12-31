@@ -57,9 +57,9 @@ func _carry() -> bool:
 		return kit.fail("carry/ring shots: dig at %s refused: %s" % [FACE, error])
 	main._refresh_markers()
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not main.sim.designated_blocks().is_empty():
-		if Time.get_ticks_msec() - start > 60000:
+		if kit.msec() - start > 60000:
 			Engine.time_scale = 1.0
 			return kit.fail("carry/ring shots: dig not done in 60 s")
 		await kit.node.get_tree().process_frame

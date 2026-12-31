@@ -28,9 +28,9 @@ func run() -> bool:
 		if not _is(speed, i):
 			return false
 		var ticks: int = main.sim.tick_count()
-		var start := Time.get_ticks_usec()
+		var start := GameSpeed.usec()
 		await kit.real_seconds(LASTS)
-		var rate: float = (main.sim.tick_count() - ticks) / ((Time.get_ticks_usec() - start) / 1e6) / 10.0
+		var rate: float = (main.sim.tick_count() - ticks) / ((GameSpeed.usec() - start) / 1e6) / 10.0
 		print("speed %d: %.2f" % [speed, rate])
 		if absf(rate / speed - 1.0) > LEEWAY:
 			return kit.fail("speed: %.2f times as fast at %d" % [rate, speed])

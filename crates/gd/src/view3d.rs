@@ -2055,7 +2055,8 @@ impl TerrierView {
             return;
         }
         self.eye_nodes = Some(HashMap::new());
-        let chunks: Vec<ChunkPos> = self.chunk_nodes.keys().copied().collect();
+        let mut chunks: Vec<ChunkPos> = self.chunk_nodes.keys().copied().collect();
+        chunks.sort_unstable(); // drawn in the same order in every run
         for chunk in chunks {
             self.show_to_eye(chunk);
         }

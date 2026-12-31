@@ -62,13 +62,13 @@ func run() -> bool:
 	await kit.park_mouse()
 	await kit.shot("03_dig_ordered")
 
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	var start_tick: int = main.sim.tick_count()
 	while not main.sim.designated_blocks().is_empty():
-		if Time.get_ticks_msec() - start > 60000:
+		if kit.msec() - start > 60000:
 			return kit.fail("dig not completed after 60 s")
 		await kit.node.get_tree().process_frame
-	print("shots: dig completed %.1f s after the click, %d sim ticks" % [(Time.get_ticks_msec() - start) / 1000.0, main.sim.tick_count() - start_tick])
+	print("shots: dig completed %.1f s after the click, %d sim ticks" % [(kit.msec() - start) / 1000.0, main.sim.tick_count() - start_tick])
 	await kit.park_mouse()
 	var after: Dictionary = kit.pick_3d(pos)
 	print("shots: block under the same screen point now %s (%s)" % [after.get("block"), after.get("kind")])

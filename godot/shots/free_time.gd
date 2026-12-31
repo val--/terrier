@@ -73,8 +73,8 @@ func run() -> bool:
 ## Runs the game fast until two dwarves chat, then films them close up in 3D as `name`, once both
 ## models have turned to each other. Tries the next chat when this one ends first.
 func _chat_close_up(name: String) -> bool:
-	var start := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - start < 120000:
+	var start := kit.msec()
+	while kit.msec() - start < 120000:
 		Engine.time_scale = FAST
 		var pair := _chatting_pair()
 		if pair.is_empty():
@@ -92,8 +92,8 @@ func _chat_close_up(name: String) -> bool:
 		main.rig._set_yaw(rad_to_deg(atan2(from.x, from.z)))
 		# Clip everything more than 1.5 m in front of the pair, so terrain does not hide them.
 		main.camera.near = CLOSE_UP * main.rig.LENS - 1.5
-		var end := Time.get_ticks_msec() + 1000
-		while Time.get_ticks_msec() < end:
+		var end := kit.msec() + 1000
+		while kit.msec() < end:
 			main.camera.size = CLOSE_UP
 			main.rig.position = (a.position + b.position) / 2.0 + Vector3(0, 0.6, 0)
 			await kit.node.get_tree().process_frame

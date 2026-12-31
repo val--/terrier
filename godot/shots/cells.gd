@@ -169,9 +169,9 @@ func _cross(top: Vector3i, d: Vector3i) -> bool:
 		return kit.fail("cell shots: no dig on the surface beyond the corridor")
 	main._refresh_markers()
 	print("shots: cells, dwarf %d at %s sent out to dig %s" % [a, far, outside])
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while main.sim.dwarf_activity(a) != "walking":
-		if Time.get_ticks_msec() - start > 10000:
+		if kit.msec() - start > 10000:
 			return kit.fail("cell shots: dwarf %d did not walk out to %s" % [a, outside])
 		await kit.node.get_tree().process_frame
 	var end: Vector3i = top + d * (STEPS + 1 + TUNNEL)
@@ -256,9 +256,9 @@ func _spawn(count: int) -> bool:
 
 func _wait_done(what: String) -> bool:
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not main.sim.designated_blocks().is_empty():
-		if Time.get_ticks_msec() - start > 90000:
+		if kit.msec() - start > 90000:
 			Engine.time_scale = 1.0
 			return kit.fail("cell shots: %s not done after 90 s (message: %s)" % [what, main.message.text])
 		await kit.node.get_tree().process_frame

@@ -12,6 +12,7 @@ signal closed
 signal asked(index: int)
 
 const DwarfLooks := preload("res://dwarf_looks.gd")
+const GameSpeed := preload("res://game_speed.gd")
 const Portrait := preload("res://portrait.gd")
 const UiKit := preload("res://creator/ui_kit.gd")
 const HudStyle := preload("res://hud_style.gd")
@@ -280,7 +281,7 @@ func place(top: float, bottom: float) -> void:
 
 ## The portrait moves with the player's time: paused, he still breathes.
 func _process(_delta: float) -> void:
-	var now := Time.get_ticks_usec()
+	var now := GameSpeed.usec()
 	var real := minf((now - _last_usec) / 1e6, 0.1)
 	_last_usec = now
 	if visible and _portrait != null:

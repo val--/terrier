@@ -48,9 +48,9 @@ func run() -> bool:
 			return kit.fail("pace shot: dig at %s refused: %s" % [block, error])
 	main._refresh_markers()
 	var walking := func(i: int) -> bool: return main.sim.dwarf_move(i).kind == "walk"
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not (walking.call(0) and walking.call(1)):
-		if Time.get_ticks_msec() - start > 5000:
+		if kit.msec() - start > 5000:
 			return kit.fail("pace shot: both dwarves not on a flat step within 5 s")
 		await kit.node.get_tree().process_frame
 	var moves := [main.sim.dwarf_move(0), main.sim.dwarf_move(1)]

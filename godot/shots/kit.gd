@@ -72,6 +72,12 @@ func real_seconds(s: float) -> void:
 	await node.get_tree().create_timer(s, true, false, true).timeout
 
 
+## The shots' clock (GameSpeed.follow_frames), for a wait or its limit: never the machine's own, or how
+## many frames go by would depend on how fast it draws.
+func msec() -> int:
+	return GameSpeed.usec() / 1000
+
+
 ## Waits for `n` frames drawn.
 func frames(n: int) -> void:
 	for i in n:
@@ -238,9 +244,17 @@ func drawn_items(shapes: Array) -> int:
 	return drawn
 
 
+## The display's pointer put at `pos`, and time for the display to tell of it: its own mouse move then comes with the
+## next frame, not one or more later (a tip under the pointer waits from the last move).
+func warp(pos: Vector2) -> void:
+	Input.warp_mouse(pos)
+	DisplayServer.mouse_get_position()  # asks the display, so the move is done
+	OS.delay_msec(20)
+
+
 ## Puts the cursor at `pos`, as a mouse move does.
 func hover(pos: Vector2) -> void:
-	Input.warp_mouse(pos)
+	warp(pos)
 	var ev := InputEventMouseMotion.new()
 	ev.position = pos
 	ev.global_position = pos
@@ -251,7 +265,7 @@ func hover(pos: Vector2) -> void:
 ## The warp alone sends no motion event here, so the GUI would not see the cursor arrive.
 func park_mouse() -> void:
 	var at := Vector2(24, 20)
-	Input.warp_mouse(at)
+	warp(at)
 	var ev := InputEventMouseMotion.new()
 	ev.position = at
 	ev.global_position = at
@@ -443,9 +457,9 @@ func chat_with_sign(who: String, accept: Callable, framed: Callable, limit: floa
 ## Waits (at normal speed) until no dig order is left.
 func wait_orders_done() -> bool:
 	Engine.time_scale = 1.0
-	var start := Time.get_ticks_msec()
+	var start := msec()
 	while not main.sim.designated_blocks().is_empty():
-		if Time.get_ticks_msec() - start > 90000:
+		if msec() - start > 90000:
 			return fail("ramp shots: dig not completed after 90 s")
 		await node.get_tree().process_frame
 	return true
@@ -457,13 +471,13 @@ func wait_orders_done() -> bool:
 ## frame showing the impact. False after failing.
 func burst(name: String, block: Vector3i, hit: int, lead: float, count: int, width: int,
 		dt := BURST_DT, crop := Rect2i()) -> bool:
-	var start := Time.get_ticks_msec()
+	var start := msec()
 	while true:
 		var landed: int = last_hit.hit if last_hit.get("target") == block else 0
 		var left: float = main.sim.dwarf_next_hit_in(0)
 		if landed == hit - 1 and left >= 0.0 and left <= lead:
 			break
-		if landed >= hit or Time.get_ticks_msec() - start > 120000:
+		if landed >= hit or msec() - start > 120000:
 			return fail("feel shots: missed hit %d on %s for %s (at hit %d)" % [hit, block, name, landed])
 		await node.get_tree().process_frame
 	if crop.size == Vector2i.ZERO:

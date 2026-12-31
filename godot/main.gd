@@ -598,6 +598,9 @@ func _ready() -> void:
 	# --dwarves=N starts with N dwarves (3 by default); the scripted shots film one.
 	var filming := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--shots="))
 	var dwarf_count := 1 if filming else 0
+	if filming:  # two runs show the same thing
+		seed(0)
+		GameSpeed.follow_frames(get_tree())
 	# The shots and the benches start without the mini-map and on the whole world.
 	var benching := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--bench"))
 	# --bench-play is the exception: the game as it is played, but at noon and with none of the player's choices.

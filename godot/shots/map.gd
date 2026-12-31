@@ -92,19 +92,19 @@ func run() -> bool:
 	print("shots: map dig target %s (%s), cell under click %s" % [target.block, target.kind, before.get("cell")])
 	if before.get("block") != target.block:
 		return kit.fail("map click position does not pick the target")
-	Input.warp_mouse(pos)
+	kit.warp(pos)
 	kit.click(pos)
 	await kit.seconds(0.6)
 	if not target.block in main.sim.designated_blocks():
 		return kit.fail("map click did not order the dig (message: %s)" % main.message.text)
 	await kit.shot("08_map_dig_ordered")
 
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not main.sim.designated_blocks().is_empty():
-		if Time.get_ticks_msec() - start > 60000:
+		if kit.msec() - start > 60000:
 			return kit.fail("map dig not completed after 60 s")
 		await kit.node.get_tree().process_frame
-	print("shots: map dig completed %.1f s after the click" % [(Time.get_ticks_msec() - start) / 1000.0])
+	print("shots: map dig completed %.1f s after the click" % [(kit.msec() - start) / 1000.0])
 	await kit.park_mouse()
 	if main.hover.hit:
 		return kit.fail("the parked cursor still highlights a cell")
@@ -129,7 +129,7 @@ func run() -> bool:
 				refused.screen = Vector2(x, y)
 	if refused.is_empty():
 		return kit.fail("no refusable cell on the map")
-	Input.warp_mouse(refused.screen)
+	kit.warp(refused.screen)
 	kit.click(refused.screen)
 	await kit.seconds(0.15)
 	print("shots: map refusal for %s: %s" % [refused.block, main.message.text])

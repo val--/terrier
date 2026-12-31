@@ -209,9 +209,9 @@ func _map_on(cell: Vector3i) -> void:
 ## Runs the game fast until `done` says so; false after `limit` real seconds.
 func _until(done: Callable, limit: float) -> bool:
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not done.call():
-		if Time.get_ticks_msec() - start > limit * 1000.0:
+		if kit.msec() - start > limit * 1000.0:
 			Engine.time_scale = 1.0
 			return false
 		await kit.node.get_tree().process_frame

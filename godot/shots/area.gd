@@ -108,11 +108,11 @@ func _face_drag() -> bool:
 func _dig() -> bool:
 	var ordered: Array = main.sim.designated_blocks()
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	var most := 0
 	while _digging() < AT_ONCE:
 		most = maxi(most, _digging())
-		if Time.get_ticks_msec() - start > 30000:
+		if kit.msec() - start > 30000:
 			Engine.time_scale = 1.0
 			return kit.fail("area shots: never %d dwarves digging at once in 30 s (at most %d)" % [
 				AT_ONCE, most])
@@ -127,9 +127,9 @@ func _dig() -> bool:
 	await _frames(5)
 	await kit.shot("38b_area_digging_map")
 	Engine.time_scale = FAST
-	start = Time.get_ticks_msec()
+	start = kit.msec()
 	while not main.sim.designated_blocks().is_empty():
-		if Time.get_ticks_msec() - start > 90000:
+		if kit.msec() - start > 90000:
 			Engine.time_scale = 1.0
 			return kit.fail("area shots: orders left after 90 s")
 		await kit.node.get_tree().process_frame

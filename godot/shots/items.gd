@@ -150,9 +150,9 @@ func _haul() -> bool:
 	await kit.shot("35c_haul_map_lively")
 	main.slice.lively = false
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while main.sim.item_counts().loose > 0 or not main.sim.dwarf_carrying(0).is_empty():
-		if Time.get_ticks_msec() - start > 60000:
+		if kit.msec() - start > 60000:
 			Engine.time_scale = 1.0
 			return kit.fail("item shots: stones still loose after 60 s")
 		await kit.node.get_tree().process_frame
@@ -162,9 +162,9 @@ func _haul() -> bool:
 		return kit.fail("item shots: %d stones stacked of %d" % [counts.stacked, FACE.size()])
 	# Free time on, he walks off the stacks, so the shots show them all.
 	main.sim.set_free_time(true)
-	start = Time.get_ticks_msec()
+	start = kit.msec()
 	while _on_pile(main.sim.dwarf_cell(0)):
-		if Time.get_ticks_msec() - start > 30000:
+		if kit.msec() - start > 30000:
 			Engine.time_scale = 1.0
 			return kit.fail("item shots: the dwarf stayed on the stockpile for 30 s")
 		await kit.node.get_tree().process_frame
@@ -227,9 +227,9 @@ func _press(pos: Vector2, down: bool) -> void:
 ## Waits, the game sped up, until no order is left; false after `limit` real seconds.
 func _until_done(limit: float) -> bool:
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not main.sim.designated_blocks().is_empty():
-		if Time.get_ticks_msec() - start > limit * 1000.0:
+		if kit.msec() - start > limit * 1000.0:
 			Engine.time_scale = 1.0
 			return false
 		await kit.node.get_tree().process_frame

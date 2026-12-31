@@ -138,9 +138,9 @@ func _strip(name: String, crop: Rect2i, count: int, dt: float, frames: Array[Ima
 ## Waits (real seconds at most `limit`) until `done` is true, checked every frame. False when it
 ## never is.
 func _until(done: Callable, limit: float) -> bool:
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not done.call():
-		if Time.get_ticks_msec() - start > limit * 1000.0:
+		if kit.msec() - start > limit * 1000.0:
 			return false
 		await kit.node.get_tree().process_frame
 	return true
@@ -172,7 +172,7 @@ func _dig_and_discover() -> bool:
 	var ring: Array[Image] = []
 	var clock := 0.0
 	var next := 0.0
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while main.sim.dwarf_activity(0) != "digging":
 		await RenderingServer.frame_post_draw
 		if clock + 1e-6 >= next:
@@ -181,7 +181,7 @@ func _dig_and_discover() -> bool:
 				ring.remove_at(0)
 			next += 0.12
 		clock += kit.node.get_process_delta_time()
-		if Time.get_ticks_msec() - start > 120000:
+		if kit.msec() - start > 120000:
 			Engine.time_scale = 1.0
 			return kit.fail("lively shots: the dwarf did not start digging")
 	await _strip("32a_glide_stretch_stop", crop, 3, 0.1, ring)

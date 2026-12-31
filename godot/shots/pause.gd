@@ -403,9 +403,9 @@ func _resumed() -> bool:
 			or first[2] > most[2] * STEP_TOLERANCE + 1e-4 or first[3] > most[3] * STEP_TOLERANCE + 1e-4:
 		return kit.fail("pause shots: the first frame after the pause ran %s (delta, ticks, step, clip), more than %s" % [
 			first, most])
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while _digger_hits().size() < hits + 1:
-		if Time.get_ticks_msec() - start > 30000:
+		if kit.msec() - start > 30000:
 			return kit.fail("pause shots: the digger struck no more in 30 s after the pause (hits %s)" % [_hits])
 		await kit.node.get_tree().process_frame
 	if main.sim.tick_count() <= tick:
@@ -747,9 +747,9 @@ func _tree() -> bool:
 	_look(Vector2(tree.x + 0.5, tree.z + 0.5))
 	main.map_camera.set_zoom_level(6.0)  # close in the 3D view
 	Engine.time_scale = SLOW  # the shots' slow motion: the fall lasts long enough to pause in it
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while main._falling.is_empty():
-		if Time.get_ticks_msec() - start > 90000:
+		if kit.msec() - start > 90000:
 			return kit.fail("pause shots: the tree at %s not felled in 90 s" % tree)
 		await kit.node.get_tree().process_frame
 	var prop: Node3D = null
@@ -776,9 +776,9 @@ func _tree() -> bool:
 		return false
 	await kit.frames(2)
 	var after: float = tilt.call()
-	start = Time.get_ticks_msec()
+	start = kit.msec()
 	while not main._falling.is_empty():
-		if Time.get_ticks_msec() - start > 10000:
+		if kit.msec() - start > 10000:
 			return kit.fail("pause shots: the tree still falling 10 s after the pause")
 		await kit.node.get_tree().process_frame
 	print("pause tree: resumed, tilt %.3f two frames on, gone %s" % [after, not is_instance_valid(prop) or prop.is_queued_for_deletion()])
@@ -819,9 +819,9 @@ func _chat() -> bool:
 	if not await kit.press_pause(false):
 		return false
 	var tick: int = main.sim.tick_count()
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while main.sim.tick_count() < tick + 3:
-		if Time.get_ticks_msec() - start > 10000:
+		if kit.msec() - start > 10000:
 			return kit.fail("pause shots: no tick after the chat's pause")
 		await kit.node.get_tree().process_frame
 	var on: int = main.sim.dwarf_chat_ticks_left(pair[0], CHAT_AHEAD)

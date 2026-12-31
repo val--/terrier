@@ -61,9 +61,9 @@ func run() -> bool:
 	if not lively_ok:
 		return false
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not main.sim.designated_blocks().is_empty():
-		if Time.get_ticks_msec() - start > 120000:
+		if kit.msec() - start > 120000:
 			Engine.time_scale = 1.0
 			return kit.fail("blink shots: the room not dug in 120 s")
 		await kit.node.get_tree().process_frame
@@ -84,9 +84,9 @@ func run() -> bool:
 ## time; fails after 60 s.
 func _caught(what: String) -> bool:
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while main.slice.taken_cells().is_empty():
-		if Time.get_ticks_msec() - start > 60000:
+		if kit.msec() - start > 60000:
 			Engine.time_scale = 1.0
 			return kit.fail("blink shots: no dwarf on his way to %s in 60 s" % what)
 		await kit.node.get_tree().process_frame

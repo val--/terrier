@@ -82,9 +82,9 @@ func run() -> bool:
 		return false
 	if main.dwarf.has_model() and not await _dig_shots(target.block, target.kind == "Rock"):
 		return false
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not main.sim.designated_blocks().is_empty():
-		if Time.get_ticks_msec() - start > 60000:
+		if kit.msec() - start > 60000:
 			return kit.fail("dwarf shots: dig not completed after 60 s")
 		await kit.node.get_tree().process_frame
 	main.camera.near = 0.1
@@ -146,9 +146,9 @@ func _dig_shots(block: Vector3i, rock: bool) -> bool:
 ## Follows the dwarf until the playing clip passes `at` seconds: "ok", "ended" (no longer
 ## digging) or "timeout".
 func _wait_clip_at(player: AnimationPlayer, at: float, length: float) -> String:
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	var last := player.current_animation_position
-	while Time.get_ticks_msec() - start < 60000:
+	while kit.msec() - start < 60000:
 		main.camera.size = 3.0
 		main.rig.position = main.dwarf.position + Vector3(0, 0.6, 0)
 		await kit.node.get_tree().process_frame
@@ -165,8 +165,8 @@ func _wait_clip_at(player: AnimationPlayer, at: float, length: float) -> String:
 
 ## Keeps a close orthographic view (3 m tall) centred on the dwarf for `s` seconds.
 func _close_up(s: float) -> void:
-	var end := Time.get_ticks_msec() + int(s * 1000.0)
-	while Time.get_ticks_msec() < end:
+	var end := kit.msec() + int(s * 1000.0)
+	while kit.msec() < end:
 		main.camera.size = 3.0
 		main.rig.position = main.dwarf.position + Vector3(0, 0.6, 0)
 		await kit.node.get_tree().process_frame
@@ -225,7 +225,7 @@ func _wait_activity(activity: String) -> bool:
 	var player: AnimationPlayer = null
 	if main.dwarf.has_model():
 		player = main.dwarf.find_children("*", "AnimationPlayer", true, false)[0]
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while true:
 		var move: String = main.sim.dwarf_move(0).kind
 		var now: String = main.sim.dwarf_activity(0)
@@ -233,7 +233,7 @@ func _wait_activity(activity: String) -> bool:
 			return kit.fail("dwarf shots: the dig shows during the %s move, before the walk ends" % move)
 		if now == activity:
 			return true
-		if Time.get_ticks_msec() - start > 30000:
+		if kit.msec() - start > 30000:
 			return kit.fail("dwarf shots: never %s" % activity)
 		main.rig.position = main.dwarf.position + Vector3(0, 0.6, 0)
 		await kit.node.get_tree().process_frame

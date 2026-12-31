@@ -1512,6 +1512,12 @@ unreachable `WAYLAND_DISPLAY`: with the Wayland default, a plain `xvfb-run godot
 a real window on a Wayland desktop. `--shots` also refuses to run on any display but X11. Under
 xvfb the renderer is llvmpipe (software), so frame rates there say nothing about the GPU.
 
+**The same pictures twice.** With Godot's `--fixed-fps N` before the `--`, a frame lasts 1/N s of the
+game however long it takes to draw, and two `--shots` runs of one build give the same pictures on every
+pixel. For that the shots choose the seed of the global random numbers, wait on the frames' time
+(`kit.msec`, never `Time.get_ticks_*` but to time something), and what beats on the player's own time
+reads the clock of `game_speed.gd` (`usec`), the machine's in play and the frames' in the shots.
+
 ### World size
 
 `--world=N` starts on a world N by N cells across, `--world=XxZ` on one X cells east by Z south

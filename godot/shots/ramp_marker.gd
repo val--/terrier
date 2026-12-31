@@ -56,9 +56,9 @@ func run() -> bool:
 	if views < 2:
 		return kit.fail("ramp marker shots: %s in sight from %d views only" % [block, views])
 	Engine.time_scale = 1.0
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while kit.last_hit.get("target") != block:
-		if Time.get_ticks_msec() - start > 60000:
+		if kit.msec() - start > 60000:
 			return kit.fail("ramp marker shots: no hit on %s" % block)
 		await kit.node.get_tree().process_frame
 	print("shots: first hit on the ramp struck face %s (%d hits needed)" % [kit.last_hit.face, kit.last_hit.hits_needed])

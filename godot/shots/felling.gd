@@ -371,9 +371,9 @@ func _haul() -> bool:
 	await _frames(5)
 	await kit.shot("46b_log_carried_map")
 	Engine.time_scale = HAUL_FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while main.sim.item_counts().loose > 0 or not main.sim.dwarf_carrying(0).is_empty():
-		if Time.get_ticks_msec() - start > 180000:
+		if kit.msec() - start > 180000:
 			Engine.time_scale = 1.0
 			return kit.fail("felling shots: items still loose after 180 s: %s" % main.sim.item_counts())
 		await kit.node.get_tree().process_frame
@@ -383,9 +383,9 @@ func _haul() -> bool:
 		Engine.time_scale = 1.0
 		return kit.fail("felling shots: %d items stacked of %d" % [counts.stacked, total])
 	main.sim.set_free_time(true)  # he walks off the stacks, so the shots show them all
-	start = Time.get_ticks_msec()
+	start = kit.msec()
 	while _on_pile(main.sim.dwarf_cell(0)):
-		if Time.get_ticks_msec() - start > 30000:
+		if kit.msec() - start > 30000:
 			Engine.time_scale = 1.0
 			return kit.fail("felling shots: the dwarf stayed on the stockpile for 30 s")
 		await kit.node.get_tree().process_frame
@@ -442,16 +442,16 @@ func _order_tree() -> bool:
 ## `limit` real seconds.
 func _just_hit(limit: float) -> bool:
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while main.sim.dwarf_activity(0) != "digging" or main.sim.dwarf_next_hit_in(0) > 0.45:
-		if Time.get_ticks_msec() - start > limit * 1000.0:
+		if kit.msec() - start > limit * 1000.0:
 			Engine.time_scale = 1.0
 			return false
 		await kit.node.get_tree().process_frame
 	Engine.time_scale = ShotKit.BURST_SLOW
 	var before: Dictionary = kit.last_hit
 	while is_same(kit.last_hit, before):
-		if Time.get_ticks_msec() - start > limit * 1000.0:
+		if kit.msec() - start > limit * 1000.0:
 			Engine.time_scale = 1.0
 			return false
 		await kit.node.get_tree().process_frame
@@ -478,7 +478,7 @@ func _on_pile(cell: Vector3i) -> bool:
 ## stopped).
 func _park() -> void:
 	var at := Vector2(24, 20)
-	Input.warp_mouse(at)
+	kit.warp(at)
 	var ev := InputEventMouseMotion.new()
 	ev.position = at
 	ev.global_position = at
@@ -510,9 +510,9 @@ func _press(pos: Vector2, down: bool) -> void:
 ## Waits, the game sped up, until no order is left; false after `limit` real seconds.
 func _until_done(limit: float) -> bool:
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not main.sim.designated_blocks().is_empty():
-		if Time.get_ticks_msec() - start > limit * 1000.0:
+		if kit.msec() - start > limit * 1000.0:
 			Engine.time_scale = 1.0
 			return false
 		await kit.node.get_tree().process_frame

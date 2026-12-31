@@ -82,7 +82,7 @@ func setup(skel: Skeleton3D, data: Dictionary) -> bool:
 		_poses[pose] = p
 	for e in face.expressions:
 		_weights[e] = 1.0 if e == expression else 0.0
-	_rng.randomize()
+	_rng.seed = randi()  # of the global numbers: the shots choose those
 	_blink_in = _rng.randf_range(face.timing.blink_interval[0], face.timing.blink_interval[1])
 	return true
 

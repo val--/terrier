@@ -114,9 +114,9 @@ func _feel_map_shots() -> bool:
 	main._refresh_markers()
 	print("shots: feel map target %s (%s, depth %d)" % [target.block, target.kind, target.depth])
 	var needed := 0
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while kit.last_hit.get("target") != target.block:
-		if Time.get_ticks_msec() - start > 60000:
+		if kit.msec() - start > 60000:
 			return kit.fail("feel shots: no hit on the map target")
 		await kit.node.get_tree().process_frame
 	needed = kit.last_hit.hits_needed
@@ -143,9 +143,9 @@ func _order_and_frame(block: Vector3i, zoom: float) -> Dictionary:
 		kit.fail("feel shots: dig refused: " + error)
 		return {}
 	main._refresh_markers()
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while kit.last_hit.get("target") != block:
-		if Time.get_ticks_msec() - start > 60000:
+		if kit.msec() - start > 60000:
 			kit.fail("feel shots: no hit on %s" % block)
 			return {}
 		main.rig.position = main.dwarf.position

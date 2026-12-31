@@ -99,6 +99,8 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
 			shots_dir = arg.trim_prefix("--shots=")
+			seed(0)  # the same faces and random looks in every run
+			_rng.seed = 0
 	get_window().title = "Terrier: dwarf creator"
 	catalogue.load_all()
 	stage = Stage.new()

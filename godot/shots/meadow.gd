@@ -41,8 +41,8 @@ func _dug() -> bool:
 	if picked.is_empty():
 		return kit.fail("meadow shots: no rise to dig near the start")
 	Engine.time_scale = 6.0
-	var start := Time.get_ticks_msec()
-	while not main.sim.designated_blocks().is_empty() and Time.get_ticks_msec() - start < 20000:
+	var start: int = kit.msec()
+	while not main.sim.designated_blocks().is_empty() and kit.msec() - start < 20000:
 		await kit.node.get_tree().process_frame
 	Engine.time_scale = 1.0
 	print("meadow dug %s, %d left" % [picked, main.sim.designated_blocks().size()])

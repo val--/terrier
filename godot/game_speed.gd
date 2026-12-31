@@ -28,6 +28,20 @@ static var _resume := 1.0
 static var _frame := -1
 static var _usec := 0
 static var _real := 0.0
+## The shots' clock (`follow_frames`): a timer running down on the frames' real time; null in play.
+const CLOCK_RUNS := 1e6
+static var _frames_clock: SceneTreeTimer = null
+
+
+## The clock of what moves on real time, in usec: the machine's, or the shots' (`follow_frames`).
+static func usec() -> int:
+	return Time.get_ticks_usec() if _frames_clock == null else roundi((CLOCK_RUNS - _frames_clock.time_left) * 1e6)
+
+
+## The shots: `usec` counts the time of the frames drawn (Godot's --fixed-fps: always the same), whatever
+## Engine.time_scale, so two runs show the same thing however fast the machine draws.
+static func follow_frames(tree: SceneTree) -> void:
+	_frames_clock = tree.create_timer(CLOCK_RUNS, true, false, true)
 
 
 ## The player's speed, applied to game time now. Fails loudly on a negative speed.
@@ -70,7 +84,7 @@ static func toggle_pause() -> void:
 static func real(delta: float) -> float:
 	var frame := Engine.get_process_frames()
 	if frame != _frame:
-		var now := Time.get_ticks_usec()
+		var now := usec()
 		_real = minf((now - _usec) / 1e6, MOST_REAL) if frame == _frame + 1 else 0.0
 		_frame = frame
 		_usec = now

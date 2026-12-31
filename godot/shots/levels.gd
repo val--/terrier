@@ -167,9 +167,9 @@ func run() -> bool:
 
 func _wait_done(what: String) -> bool:
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not main.sim.designated_blocks().is_empty():
-		if Time.get_ticks_msec() - start > 90000:
+		if kit.msec() - start > 90000:
 			Engine.time_scale = 1.0
 			return kit.fail("level shots: %s not done after 90 s (message: %s)" % [what, main.message.text])
 		await kit.node.get_tree().process_frame

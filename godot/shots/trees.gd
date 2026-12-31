@@ -320,9 +320,9 @@ func _walk(trees: Dictionary) -> bool:
 	var frames: Array[Image] = []
 	var beside := {}
 	var clock := 0.0
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while main.sim.dwarf_activity(0) != "digging":
-		if Time.get_ticks_msec() - start > 60000:
+		if kit.msec() - start > 60000:
 			return false
 		await kit.node.get_tree().process_frame
 		clock += kit.node.get_process_delta_time()
@@ -345,9 +345,9 @@ func _walk(trees: Dictionary) -> bool:
 ## Waits, the game sped up, until `done`; false after `limit` real seconds.
 func _until(done: Callable, limit: float) -> bool:
 	Engine.time_scale = FAST
-	var start := Time.get_ticks_msec()
+	var start := kit.msec()
 	while not done.call():
-		if Time.get_ticks_msec() - start > limit * 1000.0:
+		if kit.msec() - start > limit * 1000.0:
 			Engine.time_scale = 1.0
 			return false
 		await kit.node.get_tree().process_frame

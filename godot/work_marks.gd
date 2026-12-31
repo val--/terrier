@@ -4,6 +4,8 @@ extends Node3D
 ## lit up. One over the shown level, a room's upper block, cut away there, is a frame on the floor under it: its box hung in the air.
 ## One he has only taken has none, it is ordered like the others. (In each dwarf's colour, nobody knew what they were.)
 
+const GameSpeed := preload("res://game_speed.gd")
+
 ## Beats a second, on the player's time: they go on while the game is paused, when he looks for them.
 const BEAT := 1.1
 ## How far out of the block its box stands, and how thick the frame on the floor is.
@@ -30,7 +32,7 @@ func follow(sim: TerrierSim, world: TerrierView, level: int) -> void:
 		mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mark)
 		_marks.append(mark)
-	_box.material.set_shader_parameter("beat", 0.5 - 0.5 * cos(Time.get_ticks_msec() / 1000.0 * BEAT * TAU))
+	_box.material.set_shader_parameter("beat", 0.5 - 0.5 * cos(GameSpeed.usec() / 1e6 * BEAT * TAU))
 	for i in _marks.size():
 		var target: Array = sim.dwarf_target(i) if i < sim.dwarf_count() else []
 		# A block under the floor shown is not to be seen; one of the floor itself, dug from above, is.
