@@ -1639,7 +1639,7 @@ fn orders_over_time(seed: u64, dwarves: usize, ticks: u64, every: u64) -> Outcom
 /// their needs and the tasks are done all the same (the Watch checks every tick). Orders every
 /// 90 ticks.
 fn days_of_needs(seed: u64, dwarves: usize, days: u32) -> Outcome {
-    let out = orders_over_time(seed, dwarves, (days * DAY_TICKS) as u64, 90);
+    let out = orders_over_time(seed, dwarves, (days * NEEDS_DAY_TICKS) as u64, 90);
     let (n, days) = (dwarves as u32, days);
     assert!(
         (n * days * 2..=n * days * 4).contains(&out.eaten),
@@ -1647,7 +1647,7 @@ fn days_of_needs(seed: u64, dwarves: usize, days: u32) -> Outcome {
         out.eaten
     );
     // The orders end within the drain, played too: days and a part.
-    let played = (out.sim.tick_count()).div_ceil(DAY_TICKS as u64) as u32;
+    let played = (out.sim.tick_count()).div_ceil(NEEDS_DAY_TICKS as u64) as u32;
     assert!(
         out.sleeps
             .iter()
@@ -1698,7 +1698,7 @@ fn without_food_dwarves_starve_and_keep_working() {
             let at = sim.dwarves()[(t / 300) as usize % 3].pos;
             orders_near(sim, at, 3, &[OrderKind::Dig])
         },
-        ticks: 2 * DAY_TICKS as u64,
+        ticks: 2 * NEEDS_DAY_TICKS as u64,
         drain: 8000,
     });
     assert_eq!(out.eaten, 0);
@@ -1987,7 +1987,7 @@ fn narrow_room(seed: u64, dwarves: usize) -> Outcome {
         name: format!("narrow room, seed {seed}, {dwarves} dwarves"),
         sim,
         orders: &no_orders,
-        ticks: (DAYS * DAY_TICKS) as u64,
+        ticks: (DAYS * NEEDS_DAY_TICKS) as u64,
         drain: 2000,
     });
     let n = dwarves as u32;

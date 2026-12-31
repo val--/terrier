@@ -36,9 +36,9 @@ use super::{
 use crate::path::{FOOD_PENALTY, PathSearch, SLEEPER_PENALTY, STEP_TICKS, moves};
 use crate::world::{Dir, Pos};
 
-/// One in-game day: 10 minutes at 10 ticks a second. The rates below are set on it: about three
-/// meals and one sleep a day.
-pub const DAY_TICKS: u32 = 6000;
+/// The day the needs are set on: 10 minutes at 10 ticks a second, shorter than the one the player
+/// sees (`day::DAY_TICKS`). The rates below are set on it: about three meals and one sleep a day.
+pub const NEEDS_DAY_TICKS: u32 = 6000;
 /// Hunger: full after a meal, empty this many awake ticks later. Low, a free dwarf eats (every
 /// 1 500 awake ticks, three meals in the 4 800 awake ticks of a day); urgent, he leaves work for
 /// it (a busy dwarf eats every 1 800 ticks), with time to walk about 75 flat cells before empty.
@@ -259,7 +259,8 @@ impl Sim {
 
     /// How long the rations last, in the days the player sees (`day::DAY_TICKS`, longer than a need's day).
     pub fn food_days(&self) -> f64 {
-        let meals = f64::from(MEALS_PER_DAY) * crate::day::DAY_TICKS as f64 / f64::from(DAY_TICKS);
+        let meals =
+            f64::from(MEALS_PER_DAY) * crate::day::DAY_TICKS as f64 / f64::from(NEEDS_DAY_TICKS);
         f64::from(self.rations()) / (self.dwarves.len().max(1) as f64 * meals)
     }
 
@@ -1038,8 +1039,8 @@ mod tests {
         for (low, urgent) in [(HUNGER_LOW, SLEEP_LOW), (HUNGER_URGENT, SLEEP_URGENT)] {
             let awake = SLEEP_FULL - urgent;
             let night = (SLEEP_FULL - urgent).div_ceil(SLEEP_GAIN);
-            let sleeps = DAY_TICKS as f32 / (awake + night) as f32;
-            let awake_a_day = DAY_TICKS as f32 * awake as f32 / (awake + night) as f32;
+            let sleeps = NEEDS_DAY_TICKS as f32 / (awake + night) as f32;
+            let awake_a_day = NEEDS_DAY_TICKS as f32 * awake as f32 / (awake + night) as f32;
             let meals = awake_a_day / (HUNGER_FULL - low + EAT_TICKS) as f32;
             assert!((0.9..1.3).contains(&sleeps), "{sleeps} sleeps a day");
             assert!((2.4..3.5).contains(&meals), "{meals} meals a day");

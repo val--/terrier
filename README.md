@@ -300,7 +300,7 @@ shots put it there (`main.gd` `set_view_2d`), to read it and to give orders on i
   the ladder's readout, a setting, a hint; an order given clears it, the journal saying what came
   of it. It is a box of its last 6 lines, the pointer passing through it. A line told again right
   after itself is not added: the line counts it ("Dig ordered ×7"); only lines one after the other
-  merge. No game time on the lines: the game shows no clock or day yet (a day, `DAY_TICKS`, only
+  merge. No game time on the lines: the game shows no clock or day yet (a day, `NEEDS_DAY_TICKS`, only
   measures needs and food).
 - The shots and benches (but `--bench-play`) start without the mini-map, on the whole world, as most measure the screen
   (`minimap_on`); `shots/layout.gd` `open` gives the game's layout. They run at the window's size:
@@ -2963,7 +2963,7 @@ Not in the sim yet. The two parts have different owners:
   `tests/scenarios.rs`).
 - Needs (`crates/sim/src/sim/needs.rs`, every number a named constant at its top). Each dwarf
   has two gauges, hunger and sleep, full when fine, falling one a tick (10 a second; a day is
-  `DAY_TICKS`, 10 minutes): about three meals and one sleep a day. Below its low mark a need takes
+  `NEEDS_DAY_TICKS`, 10 minutes): about three meals and one sleep a day. Below its low mark a need takes
   the free-time slot, before any pastime; below its urgent mark it comes before work: a worker
   leaves his task between two swings (never mid-swing; holding his last hit for a dwarf on the
   block is not mid-swing), its reservation released

@@ -230,7 +230,7 @@ fn the_journal_warns_of_low_food_then_says_it_ran_out() {
         put_rations(s, cell(12, 10), mark - 5 + 1);
     });
     let mut told = Vec::new();
-    for _ in 0..4 * DAY_TICKS {
+    for _ in 0..4 * NEEDS_DAY_TICKS {
         for e in sim.tick().events {
             if let Event::FoodLow { .. } = e {
                 told.push(sim.journal_line(&e).unwrap());

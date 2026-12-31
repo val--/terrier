@@ -51,9 +51,9 @@ use kept::Kept;
 pub use more::{MORE_WAYS, MoreWay};
 use needs::NeedJob;
 pub use needs::{
-    DAY_TICKS, EAT_TICKS, FOOD_LOW_DAYS, HUNGER_FULL, HUNGER_LOW, HUNGER_URGENT, MEALS_PER_DAY,
-    Need, NeedLevel, Needs, NoFood, SLEEP_FULL, SLEEP_GAIN, SLEEP_LOW, SLEEP_URGENT,
-    SLOW_SWING_TICKS, START_FOOD_DAYS,
+    EAT_TICKS, FOOD_LOW_DAYS, HUNGER_FULL, HUNGER_LOW, HUNGER_URGENT, MEALS_PER_DAY,
+    NEEDS_DAY_TICKS, Need, NeedLevel, Needs, NoFood, SLEEP_FULL, SLEEP_GAIN, SLEEP_LOW,
+    SLEEP_URGENT, SLOW_SWING_TICKS, START_FOOD_DAYS,
 };
 pub use outlets::{Outlet, OutletOf, Place};
 use pace::Errand;
