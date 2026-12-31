@@ -125,8 +125,7 @@ func _round() -> bool:
 	for key in [KEY_E, KEY_Q]:
 		var stops := {}
 		for i in 8:
-			kit.key(key)
-			await kit.real_seconds(0.4)
+			await kit.turn_key(key)
 			var turned: Vector3 = main.rig.rotation_degrees
 			stops[posmod(roundi(turned.y), 360)] = true
 			if absf(turned.x - main.rig.PITCH) > 0.1:
@@ -135,11 +134,9 @@ func _round() -> bool:
 				await kit.shot("112g%d_side" % (i / 2 + 1))
 		if stops.size() != 8:
 			return kit.fail("tall wall shots: the keys go round by %s" % [stops.keys()])
-	kit.key(KEY_E)
-	await kit.real_seconds(0.4)
+	await kit.turn_key(KEY_E)
 	main.rig.set_angle(-90.0)
-	kit.key(KEY_E)
-	await kit.real_seconds(0.4)
+	await kit.turn_key(KEY_E)
 	if posmod(roundi(main.rig.rotation_degrees.y), 90) != 0:
 		return kit.fail("tall wall shots: from above the grid is askew (%s)" % main.rig.rotation_degrees)
 	return true

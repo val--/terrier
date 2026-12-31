@@ -78,6 +78,19 @@ func msec() -> int:
 	return GameSpeed.usec() / 1000
 
 
+## Presses a key that turns the camera (Q, E, or O for its angle) and waits until it has turned: a wait
+## of so many seconds ends before the turn does when frames are long.
+func turn_key(code: Key) -> void:
+	var before: Tween = main.rig._turning
+	key(code)
+	for i in 10:  # the key is handled within a frame or two
+		if main.rig._turning != before:
+			break
+		await node.get_tree().process_frame
+	while main.rig._turning != null and main.rig._turning.is_running():
+		await node.get_tree().process_frame
+
+
 ## Waits for `n` frames drawn.
 func frames(n: int) -> void:
 	for i in n:
