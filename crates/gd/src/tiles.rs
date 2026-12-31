@@ -147,10 +147,11 @@ mod tests {
         data
     }
 
-    /// Every vertex of `data` (position, normal, colour, level, ramp), sorted: the same set of
-    /// quads and triangles whatever order they were built in.
+    /// Every corner of `data`'s triangles (position, normal, colour, level, ramp), sorted: the same set of
+    /// quads and triangles whatever order they were built in, on vertices they share or not.
     fn vertices(data: &MeshData) -> Vec<String> {
-        let mut v: Vec<String> = (0..data.positions.len())
+        let mut v: Vec<String> = (data.indices.iter())
+            .map(|&i| i as usize)
             .map(|i| {
                 format!(
                     "{:?} {:?} {:?} {} {}",

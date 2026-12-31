@@ -3191,8 +3191,8 @@ impl TerrierView {
             let area = stamps.area(i);
             let mut data = mesher::build_caps(world, level, area, &self.hills);
             // Every item is a quad; caps have alpha 1 or `TURF_ALPHA`, the contour 0.
-            let caps = (data.colors.iter().step_by(4))
-                .filter(|c| c[3] > 0.5)
+            let caps = (data.indices.iter().step_by(6))
+                .filter(|&&i| data.colors[i as usize][3] > 0.5)
                 .count() as i64;
             data.append(mesher::build_fringes(world, level, area, &self.hills));
             data.append(mesher::build_ramp_walls(world, level, area));

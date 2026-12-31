@@ -1754,6 +1754,7 @@ pub fn build_caps(world: &World, level: i32, area: Area, hills: &Hills) -> MeshD
         return mesh;
     }
     let layer = Layer::new(world, level, area);
+    let mut corners = Corners::new(area);
     for (x, z) in area.columns() {
         let p = Pos::new(x, level, z);
         let block = layer.blocks[layer.index(x, z)];
@@ -1776,7 +1777,14 @@ pub fn build_caps(world: &World, level: i32, area: Area, hills: &Hills) -> MeshD
             cap_color(block.kind())
         };
         let alpha = if turf { TURF_ALPHA } else { 1.0 };
-        push_flat(&mut mesh, a, b, y, [red, green, blue, alpha], level);
+        push_cap(
+            &mut mesh,
+            &mut corners,
+            ((x - area.x0) as usize, (z - area.z0) as usize),
+            (a, b, y),
+            [red, green, blue, alpha],
+            level,
+        );
         if turf && open_beside {
             add_turf_edge(&mut mesh, &layer, p, y + TURF_EDGE_LIFT);
         }
@@ -2618,6 +2626,56 @@ impl MeshData {
         self.ramps.extend(other.ramps);
         self.indices.extend(other.indices.iter().map(|i| start + i));
     }
+}
+
+/// The caps' corners so far (`push_cap`): of each point of an area's grid, the last vertex made there.
+struct Corners {
+    across: usize,
+    last: Vec<Option<i32>>,
+}
+
+impl Corners {
+    fn new(area: Area) -> Corners {
+        let across = area.width() as usize + 1;
+        let down = (area.z1 - area.z0) as usize + 1;
+        Corners {
+            across,
+            last: vec![None; across * down],
+        }
+    }
+}
+
+/// The quad of `push_flat` over the cell `(x, z)` of an area, on the vertices of the caps of its colour beside it: the same triangles
+/// drawn in the same order, from up to four times fewer vertices.
+fn push_cap(
+    mesh: &mut MeshData,
+    corners: &mut Corners,
+    (x, z): (usize, usize),
+    (a, b, y): ([f32; 2], [f32; 2], f32),
+    color: [f32; 4],
+    level: i32,
+) {
+    let points = [
+        (a[0], a[1], 0, 0),
+        (a[0], b[1], 0, 1),
+        (b[0], b[1], 1, 1),
+        (b[0], a[1], 1, 0),
+    ];
+    let quad = points.map(|(px, pz, dx, dz)| {
+        let last = &mut corners.last[(z + dz) * corners.across + x + dx];
+        if let Some(i) = last.filter(|&i| mesh.colors[i as usize] == color) {
+            return i;
+        }
+        let i = mesh.positions.len() as i32;
+        *last = Some(i);
+        mesh.positions.push([px, y, pz]);
+        mesh.normals.push([0.0, 1.0, 0.0]);
+        mesh.colors.push(color);
+        mesh.levels.push(level as f32);
+        mesh.ramps.push(0.0);
+        i
+    });
+    (mesh.indices).extend([0, 2, 1, 0, 3, 2].map(|i: usize| quad[i]));
 }
 
 /// A flat quad facing up over `(a, b)` (x, z) at height `y`.
@@ -3722,12 +3780,71 @@ mod tests {
 
     /// The caps at `level` (not their contour) as (corner min, corner max, colour), sorted.
     fn caps(w: &World, level: i32) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
-        caps_of(&build_caps(
+        caps_of(&caps_apart(
             w,
             level,
             Area::whole(w.size()),
             &Hills::of(w, level),
         ))
+    }
+
+    /// `build_caps` with four vertices of its own for each quad, as `push_flat` makes them.
+    fn caps_apart(world: &World, level: i32, area: Area, hills: &Hills) -> MeshData {
+        let m = build_caps(world, level, area, hills);
+        let mut apart = MeshData::default();
+        for quad in m.indices.chunks(6) {
+            let start = apart.positions.len() as i32;
+            let cap = m.colors[quad[0] as usize][3] > 0.5;
+            let first = *quad.iter().min().expect("six corners");
+            let four = if cap {
+                [quad[0], quad[2], quad[1], quad[4]]
+            } else {
+                [0, 1, 2, 3].map(|k| first + k)
+            };
+            for i in four.map(|i| i as usize) {
+                apart.positions.push(m.positions[i]);
+                apart.normals.push(m.normals[i]);
+                apart.colors.push(m.colors[i]);
+                apart.levels.push(m.levels[i]);
+                apart.ramps.push(m.ramps[i]);
+            }
+            let place = |i: &i32| four.iter().position(|k| k == i).expect("of the four") as i32;
+            (apart.indices).extend(quad.iter().map(|i| start + place(i)));
+        }
+        apart
+    }
+
+    #[test]
+    fn caps_share_their_corners_within_a_colour() {
+        // Rock 16 by 16, a block of earth in the middle, a cell open in a corner of the area.
+        let area = Area::whole(Pos::new(16, 16, 16));
+        let mut w = world_with(&[]);
+        for (x, z) in area.columns() {
+            w.set(Pos::new(x, 1, z), BlockKind::Rock);
+        }
+        let whole = build_caps(&w, 1, area, &Hills::default());
+        assert_eq!(
+            (whole.positions.len(), whole.indices.len()),
+            (17 * 17, 6 * 256)
+        );
+        w.set(Pos::new(8, 1, 8), BlockKind::Dirt);
+        let m = caps_apart(&w, 1, area, &Hills::default());
+        let of = |kind| cap_color(kind).map(|c| c.to_bits());
+        for (quad, colors) in m.positions.chunks(4).zip(m.colors.chunks(4)) {
+            let [x, _, z] = quad[0];
+            assert_eq!(quad[2], [x + 1.0, quad[0][1], z + 1.0], "a cell each");
+            let earth = (x, z) == (8.0, 8.0);
+            let kind = if earth {
+                BlockKind::Dirt
+            } else {
+                BlockKind::Rock
+            };
+            assert!(
+                (colors.iter()).all(|c| [c[0], c[1], c[2]].map(f32::to_bits) == of(kind)),
+                "{x} {z}"
+            );
+        }
+        assert_eq!(m.positions.len(), 4 * 256);
     }
 
     fn caps_of(m: &MeshData) -> Vec<([f32; 3], [f32; 3], [f32; 4])> {
@@ -3791,7 +3908,7 @@ mod tests {
         // Nothing to cut above the world or on an empty level.
         assert!(caps(&w, 3).is_empty() && caps(&w, 16).is_empty() && caps(&w, -1).is_empty());
         // Caps wind clockwise seen from above, like every face of the chunk meshes.
-        let m = build_caps(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
+        let m = caps_apart(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
         for tri in m.indices.chunks(3) {
             let [a, b, c] = [0, 1, 2].map(|i| m.positions[tri[i] as usize]);
             let cross_y = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
@@ -3961,7 +4078,7 @@ mod tests {
         w.set(Pos::new(1, 1, 1), BlockKind::Air);
         w.set_ramp(Pos::new(4, 1, 6), BlockKind::Rock, Dir::PlusX);
         let rim = raw_rim(BlockKind::Rock);
-        let m = build_caps(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
+        let m = caps_apart(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
         assert_eq!(m.positions.len(), m.levels.len());
         let quads: Vec<([f32; 3], [f32; 3], [f32; 4])> = (0..m.positions.len() / 4)
             .map(|q| {
@@ -4006,7 +4123,7 @@ mod tests {
         // A ramp rising towards a cut block: no contour between them.
         let mut w = world_with(&[Pos::new(3, 1, 3), Pos::new(4, 0, 3)]);
         w.set_ramp(Pos::new(4, 1, 3), BlockKind::Rock, Dir::MinusX);
-        let m = build_caps(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
+        let m = caps_apart(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
         let rim_at = |x: f32, z: f32| {
             (0..m.positions.len() / 4).any(|q| {
                 let quad = &m.positions[4 * q..4 * q + 4];
@@ -4027,7 +4144,7 @@ mod tests {
         let mut w = world_with(&[Pos::new(3, 0, 3), Pos::new(3, 0, 4), Pos::new(3, 1, 5)]);
         w.set_ramp(Pos::new(3, 1, 3), BlockKind::Rock, Dir::PlusX);
         w.set_ramp(Pos::new(3, 1, 4), BlockKind::Rock, Dir::PlusX);
-        let m = build_caps(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
+        let m = caps_apart(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
         let rims: Vec<([f32; 2], [f32; 2])> = (0..m.positions.len() / 4)
             .filter(|&q| m.colors[4 * q][3] == 0.0)
             .map(|q| {
@@ -4110,7 +4227,7 @@ mod tests {
         for p in [Pos::new(1, 1, 2), Pos::new(2, 1, 1)] {
             w.set_block(p, Block::smooth(BlockKind::Rock, None));
         }
-        let m = build_caps(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
+        let m = caps_apart(&w, 1, Area::whole(w.size()), &Hills::of(&w, 1));
         // The contour's quads within the cell (x, z).
         let of = |x: f32, z: f32| -> Vec<(&[[f32; 3]], [f32; 4])> {
             (m.positions.chunks(4).zip(m.colors.chunks(4)))
@@ -4155,7 +4272,7 @@ mod tests {
             }
         }
         let drawn = |w: &World, color: [f32; 3]| -> Vec<[f32; 3]> {
-            let m = build_caps(w, 1, Area::whole(w.size()), &Hills::of(w, 1));
+            let m = caps_apart(w, 1, Area::whole(w.size()), &Hills::of(w, 1));
             (m.positions.iter().zip(&m.colors))
                 .filter(|(_, c)| c[..3] == color)
                 .map(|(p, _)| *p)
@@ -4182,7 +4299,7 @@ mod tests {
     #[test]
     fn a_hillside_has_no_contour_and_even_flanks() {
         let rims = |w: &World| -> Vec<[f32; 3]> {
-            let m = build_caps(w, 1, Area::whole(w.size()), &Hills::of(w, 1));
+            let m = caps_apart(w, 1, Area::whole(w.size()), &Hills::of(w, 1));
             (m.positions.iter().zip(&m.colors))
                 .filter(|(_, c)| c[3] == 0.0)
                 .map(|(p, _)| *p)
