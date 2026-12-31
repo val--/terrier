@@ -225,10 +225,8 @@ fn sealed_area_tick_timing_25_asleep() {
     cliff_room_ticks(18, 25, "a 20 by 20 room with no way in, 25 asleep");
 }
 
-/// `waiting_area_tick_timing_50_dwarves`, the room's first column at `x0` (the face is x = 16),
-/// the first `asleep` dwarves' sleep gauge emptied once it is drawn.
-fn cliff_room_ticks(x0: i32, asleep: u32, what: &str) {
-    let size = Pos::new(48, 24, 48);
+/// `dwarves` dwarves at level 10 on a ledge, at the foot of a cliff (from x = 16 on) up to level 20.
+fn cliff_colony(size: Pos, dwarves: i32) -> Sim {
     let mut world = World::new(size);
     for y in 0..=20 {
         for z in 0..size.z {
@@ -239,10 +237,16 @@ fn cliff_room_ticks(x0: i32, asleep: u32, what: &str) {
             }
         }
     }
-    let spawns: Vec<Pos> = (0..50)
+    let spawns: Vec<Pos> = (0..dwarves)
         .map(|i| Pos::new(2 + i % 10, 10, 12 + i / 10))
         .collect();
-    let mut sim = Sim::with_world(42, world, &spawns);
+    Sim::with_world(42, world, &spawns)
+}
+
+/// `waiting_area_tick_timing_50_dwarves`, the room's first column at `x0` (the face is x = 16),
+/// the first `asleep` dwarves' sleep gauge emptied once it is drawn.
+fn cliff_room_ticks(x0: i32, asleep: u32, what: &str) {
+    let mut sim = cliff_colony(Pos::new(48, 24, 48), 50);
     let targets: Vec<Pos> = (14..34)
         .flat_map(|z| (x0..x0 + 20).map(move |x| Pos::new(x, 10, z)))
         .collect();
@@ -425,6 +429,88 @@ fn crowd_timing_128_world() {
             report(what, times);
         }
     }
+}
+
+/// The frame of the click that gives a large order, and the ticks after it: 48 dwarves who have dug a little and now are
+/// all idle or on free time, on a 128 by 128 world 48 levels high, and one drag (`Sim::order_area`) over a square around the
+/// first of them: the ground they stand on, a level of rock they reach from its edges, and one with no way in; last, a room
+/// from the face of a cliff inward, each row of it reached once the one before is dug. Played
+/// `ROUNDS` times from a new game, as a copy of a `Sim` has not all that one played keeps; the median told. `given` is a
+/// digest of each block's order or refusal, `played` of the ticks after: a faster order keeps both.
+#[test]
+#[ignore = "timing, run on demand"]
+fn large_order_timing() {
+    const ROUNDS: usize = 20;
+    let size = Pos::new(128, worldgen::DEFAULT_SIZE.y, 128);
+    for (what, kind, down) in [
+        ("the ground", OrderKind::DigDown, 1),
+        ("a hillside", OrderKind::Dig, 0),
+        ("sealed rock", OrderKind::Dig, 6),
+        ("a cliff", OrderKind::Dig, 0),
+    ] {
+        for side in [10, 35] {
+            let mut times = [const { Vec::new() }; 3];
+            let mut told = String::new();
+            for _ in 0..ROUNDS {
+                let cliff = what == "a cliff";
+                let mut sim = if cliff {
+                    cliff_colony(Pos::new(128, 48, 128), 48)
+                } else {
+                    Sim::with_size(42, size, 48, true).deepened(24)
+                };
+                order_nearest(&mut sim, 5);
+                for _ in 0..600 {
+                    sim.tick();
+                }
+                assert!(sim.tasks().is_empty(), "all idle");
+                let low = if cliff {
+                    Pos::new(16, 10, 12)
+                } else {
+                    (sim.dwarves()[0].pos).offset(-side / 2, -down, -side / 2)
+                };
+                let targets: Vec<Pos> = (0..side)
+                    .flat_map(|z| (0..side).map(move |x| low.offset(x, 0, z)))
+                    .filter(|&p| sim.world().in_bounds(p))
+                    .collect();
+                let clock = Instant::now();
+                let results = sim.order_area(&targets, kind);
+                times[0].push(clock.elapsed());
+                let clock = Instant::now();
+                let mut said = format!("{:?}", sim.tick());
+                times[1].push(clock.elapsed());
+                let mut worst = Duration::ZERO;
+                for _ in 0..60 {
+                    let clock = Instant::now();
+                    let report = sim.tick();
+                    worst = worst.max(clock.elapsed());
+                    said += &format!("{report:?}");
+                }
+                times[2].push(worst);
+                let played = format!(
+                    "{} of {} blocks ordered, given {:016x}, played {:016x}",
+                    results.iter().filter(|r| r.is_ok()).count(),
+                    targets.len(),
+                    digest(&format!("{results:?}")),
+                    digest(&(said + &sim.save_json())),
+                );
+                assert!(told.is_empty() || told == played, "the same game each time");
+                told = played;
+            }
+            let [order, next, worst] = times.map(|mut t| {
+                t.sort();
+                t[ROUNDS / 2]
+            });
+            println!(
+                "{what}, {told}: the order {order:.2?}, the next tick {next:.2?}, the worst of the 60 after {worst:.2?}"
+            );
+        }
+    }
+}
+
+fn digest(text: &str) -> u64 {
+    (text.bytes()).fold(0xcbf2_9ce4_8422_2325, |d, b| {
+        (d ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    })
 }
 
 /// `crowd_timing_128_world`'s colony, its rooms ordered first.
