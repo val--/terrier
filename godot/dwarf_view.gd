@@ -283,6 +283,11 @@ var _feet: SkeletonModifier3D
 var _holds := {}
 ## Engine.get_process_frames() of the last `follow_sim`.
 var _followed_frame := -2
+## `be_seen`.
+var _unseen := false
+var _catching_up := false
+## Longer than any blend from one clip to the next, in seconds.
+const CATCHES_UP := 2.0
 var _dig_length := 0.0
 var _dig_impact := 0.0
 var _dig_rate := 1.0
@@ -813,6 +818,21 @@ func aside() -> Vector3:
 	return _side
 
 
+## Stops moving his limbs while nobody `sees` him, for a large colony to stay smooth: he goes on with what he does, which is the sim's, and is
+## placed all the same. Seen again, he is at once in the pose he would be in (`CATCHES_UP`).
+func be_seen(sees: bool) -> void:
+	if sees == not _unseen:
+		return
+	_unseen = not sees
+	if _gestures == null:
+		return
+	for part: SkeletonModifier3D in [_gestures, _feet, _clear]:
+		part.active = sees
+	if sees:
+		_feet.forget()
+		_catching_up = true
+
+
 ## Places the dwarf where the sim shows it this frame, `side` aside (TerrierSim.dwarf_offsets),
 ## and picks its clip: call once per frame, `delta` game seconds after the last, before this
 ## node's own _process.
@@ -909,7 +929,8 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_clear.feet_y = real_y
 		_clear.drawn_low = position.y - real_y
 		_clear.load = load_node if load_node != null and load_node.visible and not _gestures.on_shoulder else null
-		_clear.advance(delta)
+		if not _unseen:
+			_clear.advance(delta)
 	_place_marker(climbing)
 
 
@@ -1630,8 +1651,13 @@ func _ease_clips(delta: float) -> float:
 
 
 func _process(delta: float) -> void:
-	if _player == null:
+	if _player == null or _unseen:
 		return
+	if _catching_up:
+		_catching_up = false
+		_player.advance(CATCHES_UP)
+		if not _player.is_playing():  # a climb, which does not loop
+			_player.play(_activity, 0.0, _climb_rate())
 	if _activity == "digging":
 		_place_dig(-delta)  # advance() below moves it the last `delta`, blends included
 	elif _activity.begins_with("climb"):

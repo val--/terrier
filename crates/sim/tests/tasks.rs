@@ -630,6 +630,8 @@ fn with_free_time_and_route_preference_off_outcomes_match_the_recorded_ones() {
 /// began to be dug from their own level rather than from above (`Sim::assign`, 25 Dec 2026): with route
 /// preference off that rule is off too, and the values of the test above still come out. Re-recorded
 /// again when climbs became a last resort (`CLIMB_PENALTY`), with the same check.
+/// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
+/// with two paces on).
 #[test]
 fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
     let one_pace: [u64; 6] = [
@@ -643,10 +645,10 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
     let two_paces: [u64; 6] = [
         0xe7ee_f45c_70b0_e9a2,
         0x7df0_1cc3_22b6_902a,
-        0xfd8e_1a1d_ab46_4019,
-        0xd941_40a6_fc82_6b4d,
+        0x4810_6ad9_2b18_af8f,
+        0x3da0_2efc_b629_94c1,
         0x99ec_0918_b6e6_2819,
-        0x9dc6_5574_2f76_42f2,
+        0xf9c0_502f_071b_81af,
     ];
     for (fast, recorded) in [(false, one_pace), (true, two_paces)] {
         let got: Vec<u64> = SCRIPTED
@@ -681,6 +683,8 @@ fn with_free_time_off_assignment_outcomes_match_the_recorded_ones() {
 /// two paces came. Re-recorded, as the values above, for blocks dug from their own level, then for climbs as a last resort (`CLIMB_PENALTY`), then for
 /// chats always face to face (no draw for the pose): with that switched off, the earlier values came out. All
 /// re-recorded when wanders began to go to heights with a view (`Sim::lookout_path`): no draw where there is none.
+/// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
+/// with two paces on).
 #[test]
 fn assignment_outcomes_match_the_recorded_ones() {
     let games = |fast: bool| -> Vec<(u64, String)> {
@@ -725,10 +729,10 @@ fn assignment_outcomes_match_the_recorded_ones() {
     let two_paces: [u64; 6] = [
         0xa1ec_2f33_72d0_8fc5,
         0x21a3_ef03_0cdc_a0ad,
-        0xa375_a5cd_99ab_524e,
-        0x52c2_8fcb_ee01_a4ad,
-        0x2416_925d_19c2_b955,
-        0x44f4_e939_5b6e_c3d0,
+        0x572d_2642_b1e0_114c,
+        0x6c3d_8c36_6ffe_14be,
+        0x3c92_5d08_15a2_684e,
+        0xb0bd_6860_f698_074c,
     ];
     let got = hashes(&games(true), as_format_7);
     assert_eq!(got, two_paces, "{got:#x?}");
@@ -749,6 +753,8 @@ fn assignment_outcomes_match_the_recorded_ones() {
 /// a last resort (`CLIMB_PENALTY`), then for chats always face to face and free time off food, then
 /// for walks round the crates of the starting food (`FOOD_PENALTY`), then for that food laid out in rows with
 /// aisles, and strolls that keep off it, then for wanders to heights with a view.
+/// Those with two paces re-recorded when dwarves began to take stairs one behind the other (`Sim::headway`, only
+/// with two paces on).
 #[test]
 fn with_needs_on_outcomes_match_the_recorded_ones() {
     let one_pace: [u64; 6] = [
@@ -762,10 +768,10 @@ fn with_needs_on_outcomes_match_the_recorded_ones() {
     let two_paces: [u64; 6] = [
         0xb38a_8527_b07e_7f2d,
         0x9bf7_69a8_4629_7857,
-        0x7bce_cc29_df0e_01ce,
-        0x3e9d_9936_078a_3bbd,
-        0x87c0_16ce_5b56_d6f2,
-        0xdacb_6f4c_0e93_ba74,
+        0x1340_51ae_8114_6dcd,
+        0xd5e0_678b_449b_107d,
+        0x95fa_b92b_c757_1cb7,
+        0x20d7_6286_90be_efbc,
     ];
     for (fast, recorded) in [(false, one_pace), (true, two_paces)] {
         let mut got = Vec::new();

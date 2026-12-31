@@ -122,6 +122,18 @@ func _ready() -> void:
 	assert(_hip >= 0, "foot placement: no Hip bone")
 
 
+## Not seen for a while, his feet are where the clip and the ground there have them, not on their way from where they were.
+func forget() -> void:
+	for i in 2:
+		_held[i] = false
+		_stepping[i] = false
+		_slip[i] = Vector3.ZERO
+		_was[i] = Vector3.INF
+		_clear[i] = 0.0
+		_floor[i] = INF
+	_stride = stride
+
+
 func _process_modification_with_delta(delta: float) -> void:
 	var skel := get_skeleton()
 	if skel == null or not ground.is_valid():

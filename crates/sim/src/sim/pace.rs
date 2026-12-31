@@ -46,6 +46,15 @@ pub(super) fn pace(errand: Errand, needs: &Needs) -> Pace {
     }
 }
 
+/// How far apart two who take stairs the same way are, in cells, as a fraction.
+const HEADWAY: (u32, u32) = (4, 5);
+/// The longest one waits for it, in ticks.
+pub(super) const MOST_WAIT: u32 = 240;
+
+pub(super) fn no_wait(wait: &u32) -> bool {
+    *wait == 0
+}
+
 impl Sim {
     /// Turns two paces on (the default) or off: a switch for the recorded games of
     /// `tests/tasks.rs`; the game keeps them on. Off, every step starts at `Pace::Plain` (flat
@@ -62,12 +71,56 @@ impl Sim {
         } else {
             pace(errand, &self.dwarves[i].needs)
         };
+        let wait = if self.one_pace {
+            0
+        } else {
+            self.headway(i, to, kind, pace)
+        };
         self.dwarves[i].step = Some(Step {
             to,
             kind,
             elapsed: 0,
             pace,
+            wait,
         });
+    }
+
+    /// How long dwarf `i` waits before a step on stairs, for those who go the same way to be `HEADWAY` of a cell ahead of him: stairs are too
+    /// narrow for two abreast and those who come the other way. Those who wait at their foot do it in a line, each in his cell. Nobody waits for one who stands, nor for one who comes: no two wait for each other.
+    pub(super) fn headway(&self, i: usize, to: Pos, kind: MoveKind, pace: Pace) -> u32 {
+        let stairs = matches!(kind, MoveKind::RampUp | MoveKind::RampDown);
+        let at = self.dwarves[i].pos;
+        let long = kind.ticks(pace);
+        (self.dwarves.iter().enumerate())
+            .filter(|&(j, _)| j != i)
+            .filter_map(|(_, d)| Some((d, d.step.as_ref()?)))
+            .filter_map(|(d, step)| {
+                let from = d.pos;
+                let his = step.kind.ticks(step.pace);
+                let ahead = (his * HEADWAY.0).div_ceil(HEADWAY.1);
+                let left = |ticks: u32| (step.wait + ticks).saturating_sub(step.elapsed);
+                // To where he may have to wait: the foot of the stairs he is to take, or the end of the line there.
+                let foot = || {
+                    d.next_cell().is_some_and(|next| {
+                        self.world.ramp(next).is_some()
+                            || self.world.wind(next).is_some()
+                            || (self.dwarves.iter()).any(|d| {
+                                d.pos == next && d.step.as_ref().is_some_and(|s| s.wait > 0)
+                            })
+                    })
+                };
+                if step.to == to && if stairs { step.kind == kind } else { foot() } {
+                    // As he starts, and as he comes there, at his own pace.
+                    Some(left(ahead).max(left(his + ahead).saturating_sub(long)))
+                } else if from == to && step.to != at && (stairs || step.wait > 0) {
+                    // Off it by the time he comes.
+                    Some(left(ahead).saturating_sub(long))
+                } else {
+                    None
+                }
+            })
+            .max()
+            .map_or(0, |wait| wait.min(MOST_WAIT))
     }
 }
 

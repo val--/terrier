@@ -161,7 +161,11 @@ fn check_dwarves(sim: &Sim) -> Result<(), &'static str> {
                 pace => pace,
             };
             let allowed = move_between(&sim.world, d.pos, step.to) == Some(step.kind);
-            if !allowed || !ground(step.to) || step.elapsed >= step.kind.ticks(pace) {
+            if !allowed
+                || !ground(step.to)
+                || step.elapsed >= step.kind.ticks(pace)
+                || step.wait > super::pace::MOST_WAIT
+            {
                 return Err("a move under way the world does not allow, or past its end");
             }
         }

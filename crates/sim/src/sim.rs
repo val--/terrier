@@ -102,6 +102,9 @@ struct Step {
     /// Chosen as the step starts (`Sim::start_step`). Written only when hurrying.
     #[serde(default, skip_serializing_if = "Pace::unsaved")]
     pace: Pace,
+    /// Ticks he waits first, for the one before him on the stairs to be ahead (`Sim::headway`).
+    #[serde(default, skip_serializing_if = "pace::no_wait")]
+    wait: u32,
 }
 
 /// A move in progress: from the dwarf's cell to the next, `elapsed` of `ticks()` ticks done.
@@ -112,6 +115,8 @@ pub struct Movement {
     pub to: Pos,
     pub elapsed: u32,
     pub pace: Pace,
+    /// He stands in `from` still, for so many ticks.
+    pub wait: u32,
 }
 
 impl Movement {
@@ -127,7 +132,8 @@ impl Movement {
 
     /// Feet position `extra_ticks` (fractional) after now, clamped to the move's end.
     pub fn feet_at(&self, world: &World, extra_ticks: f32) -> [f32; 3] {
-        let t = (self.elapsed as f32 + extra_ticks) / self.ticks() as f32;
+        let extra = if self.wait > 0 { 0.0 } else { extra_ticks };
+        let t = (self.elapsed as f32 + extra) / self.ticks() as f32;
         feet_position(world, self.from, self.to, self.kind, t)
     }
 }
@@ -284,6 +290,8 @@ impl Dwarf {
 
     pub fn activity(&self) -> Activity {
         match &self.job {
+            // For the one before him on the stairs.
+            _ if self.step.as_ref().is_some_and(|s| s.wait > 0) => Activity::Idle,
             None if self.step.is_some() => Activity::Walking,
             None => Activity::Idle,
             Some(Job::Dig(DigJob {
@@ -415,6 +423,7 @@ impl Dwarf {
             from: self.pos,
             to: s.to,
             elapsed: s.elapsed,
+            wait: s.wait,
             pace: s.pace,
         })
     }
@@ -1040,6 +1049,21 @@ impl Sim {
     /// Carries dwarf `i`'s move under way one tick on. True when he has none left: it ended now
     /// (the next one starts in the same tick, for smooth motion) or he had none.
     fn finish_step(&mut self, i: usize, report: &mut TickReport) -> bool {
+        if let Some(&Step {
+            to,
+            kind,
+            pace,
+            wait: wait @ 1..,
+            ..
+        }) = self.dwarves[i].step.as_ref()
+        {
+            // No longer than he has to: who was before him may have gone elsewhere.
+            let wait = (wait - 1).min(self.headway(i, to, kind, pace));
+            if let Some(step) = &mut self.dwarves[i].step {
+                step.wait = wait;
+            }
+            return false;
+        }
         let dwarf = &mut self.dwarves[i];
         let Some(step) = &mut dwarf.step else {
             return true;

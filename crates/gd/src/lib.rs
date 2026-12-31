@@ -7,6 +7,7 @@ mod aside;
 mod backrest;
 mod blocked;
 mod bridge;
+mod buried;
 mod cut_style;
 mod daylight;
 mod dig_check;

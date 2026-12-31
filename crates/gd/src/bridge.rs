@@ -27,6 +27,7 @@ use terrier_sim::{
 };
 
 use crate::blocked::{self, Obstacle};
+use crate::buried;
 use crate::dig_check::DigCheckCache;
 use crate::hit;
 use crate::mesher::{self, RAMP_HIGH, RAMP_LOW, SIDE_SHADE};
@@ -1831,6 +1832,18 @@ impl TerrierSim {
         GString::from(who_line(&on).as_str())
     }
 
+    /// Whether the ground hides the dwarf from a camera far off `towards`, 1 long (`buried::hidden`), where the blocks from level `top` on are not drawn.
+    #[func]
+    fn dwarf_buried(&self, index: i64, towards: Vector3, top: i64) -> bool {
+        let world = self.sim.world();
+        let to = [towards.x, towards.y, towards.z];
+        let top = (top as i32).min(world.size().y) as f32;
+        let full = |p: Pos| world.in_bounds(p) && world.is_full(p);
+        self.dwarf(index).is_some_and(|d| {
+            buried::hidden(full, shown_feet(world, d, self.clock.alpha()), to, top)
+        })
+    }
+
     /// How far each dwarf is drawn aside from his feet in the 3D view (`side_offsets`), by
     /// index, at the same moment as `dwarf_position`: horizontal, in blocks. `drawn`: how far each is drawn aside now, so that two that go
     /// together keep each his side; empty for nowhere yet.
@@ -1849,6 +1862,30 @@ impl TerrierSim {
                 None => [0.0, 0.0],
             })
             .collect();
+        // On stairs, which way, and the way he goes where he is: round a spiral's post it is not that of the next cell.
+        let stairs: Vec<Option<Climb>> = (dwarves.iter())
+            .map(|d| {
+                let m = d.movement()?;
+                let up = match m.kind {
+                    MoveKind::RampUp => true,
+                    MoveKind::RampDown => false,
+                    _ => return None,
+                };
+                // The way he is to go too, while he waits.
+                let m = Movement { wait: 0, ..m };
+                let (a, b) = (m.feet_at(world, alpha - 0.5), m.feet_at(world, alpha + 0.5));
+                let way = [b[0] - a[0], b[2] - a[2]];
+                let long = way[0].hypot(way[1]);
+                let way = if long > 1e-3 {
+                    way.map(|v| v / long)
+                } else {
+                    [(m.to.x - m.from.x) as f32, (m.to.z - m.from.z) as f32]
+                };
+                let winds = world.wind(m.from).is_some() && world.wind(m.to).is_some();
+                Some(Climb { up, way, winds })
+            })
+            .collect();
+        let lanes = stair_lanes(&feet, &stairs);
         let full = |p: Pos| world.in_bounds(p) && world.is_full(p);
         let drawn: Vec<[f32; 2]> = (0..dwarves.len())
             .map(|i| drawn.get(i).map_or([0.0; 2], |v| [v.x, v.z]))
@@ -1861,8 +1898,10 @@ impl TerrierSim {
                 )
             })
             .collect();
-        (side_offsets(&feet, &going, &drawn, &down)
+        (side_offsets(&feet, &going, &drawn, &down, &stairs)
             .into_iter()
+            .zip(lanes)
+            .map(|(aside, lane)| lane.unwrap_or(aside))
             .zip(&feet))
         .zip(&going)
         .map(|((aside, &at), way)| {
@@ -2909,7 +2948,7 @@ fn shown_feet(world: &World, d: &Dwarf, alpha: f32) -> [f32; 3] {
 
 /// The move under way `alpha` of a tick after the sim's latest tick, with its progress (0 to 1).
 fn shown_move(d: &Dwarf, alpha: f32) -> Option<(Movement, f32)> {
-    d.movement().map(|m| {
+    d.movement().filter(|m| m.wait == 0).map(|m| {
         let progress = ((m.elapsed as f32 + alpha) / m.ticks() as f32).min(1.0);
         (m, progress)
     })
@@ -2948,6 +2987,7 @@ fn side_offsets(
     going: &[[f32; 2]],
     drawn: &[[f32; 2]],
     down: &[bool],
+    stairs: &[Option<Climb>],
 ) -> Vec<[f32; 2]> {
     /// Two dwarves side by side, their arms by them, in blocks.
     const ABREAST: f32 = 0.66;
@@ -2971,6 +3011,11 @@ fn side_offsets(
     let mut most = vec![SIDE_STEP; feet.len()];
     for i in 0..feet.len() {
         for j in i + 1..feet.len() {
+            if let (Some(a), Some(b)) = (stairs[i], stairs[j])
+                && a.up != b.up
+            {
+                continue; // `stair_lanes`
+            }
             let away = [feet[i][0] - feet[j][0], feet[i][2] - feet[j][2]];
             let apart = away[0].hypot(away[1]);
             if (feet[j][1] - feet[i][1]).abs() >= SAME_LEVEL || apart >= SIDE_NONE {
@@ -3028,6 +3073,44 @@ fn side_offsets(
         }
     }
     aside
+}
+
+/// A dwarf on his way up or down stairs.
+#[derive(Clone, Copy)]
+struct Climb {
+    up: bool,
+    /// The way he goes, level, 1 long.
+    way: [f32; 2],
+    /// Round the post of a spiral.
+    winds: bool,
+}
+
+/// How far each dwarf who takes stairs is drawn aside for those who come the other way: each keeps to his right, from before they meet until
+/// they are past, so that all who go up are on one side and all who go down on the other. `None` for one who meets nobody there. Those who go the
+/// same way are one behind the other (`Sim::headway`).
+fn stair_lanes(feet: &[[f32; 3]], stairs: &[Option<Climb>]) -> Vec<Option<[f32; 2]>> {
+    const LANE: f32 = 0.33;
+    /// Up a spiral, the right is by its post, where there is more room than by the wall.
+    const BY_POST: f32 = 0.36;
+    /// Whole from this far, none from there, in blocks, the climb counted.
+    const WHOLE: f32 = 1.0;
+    const NONE: f32 = 1.9;
+    (0..feet.len())
+        .map(|i| {
+            let me = stairs[i]?;
+            let near = (0..feet.len())
+                .filter(|&j| stairs[j].is_some_and(|other| other.up != me.up))
+                .map(|j| {
+                    let by = [0, 1, 2].map(|k| feet[i][k] - feet[j][k]);
+                    (by[0] * by[0] + by[1] * by[1] + by[2] * by[2]).sqrt()
+                })
+                .fold(NONE, f32::min);
+            let t = ((NONE - near) / (NONE - WHOLE)).clamp(0.0, 1.0);
+            let far = if me.winds && me.up { BY_POST } else { LANE };
+            let much = far * t * t * (3.0 - 2.0 * t);
+            (much > 0.0).then_some([-me.way[1] * much, me.way[0] * much])
+        })
+        .collect()
 }
 
 /// What is left of `aside` for a dwarf whose feet are at `feet`, for the middle of him to stay `WALL_ROOM` off the blocks beside him that are
@@ -4015,10 +4098,11 @@ mod tests {
                 &[east, west],
                 &[[0.0; 2]; 2],
                 &[false; 2],
+                &[None; 2],
             )
         };
         assert_eq!(
-            side_offsets(&[at(0.5, 0.5)], &[east], &[[0.0; 2]], &[false]),
+            side_offsets(&[at(0.5, 0.5)], &[east], &[[0.0; 2]], &[false], &[None]),
             vec![[0.0, 0.0]]
         );
         assert_eq!(side(0.5, 1.5), vec![[0.0, 0.0], [0.0, 0.0]], "a cell apart");
@@ -4044,6 +4128,7 @@ mod tests {
             &[east, east, east],
             &[[0.0; 2]; 3],
             &[false; 3],
+            &[None; 3],
         );
         assert_eq!(three, vec![[0.0, 0.33], [0.0, 0.0], [0.0, -0.33]]);
         let other_level = side_offsets(
@@ -4051,6 +4136,7 @@ mod tests {
             &[east, east],
             &[[0.0; 2]; 2],
             &[false; 2],
+            &[None; 2],
         );
         assert_eq!(other_level, vec![[0.0, 0.0], [0.0, 0.0]]);
         // All along the way past each other, at every offset between their ways.
@@ -4062,7 +4148,7 @@ mod tests {
                         at(1.0 + ways[0][0] * t, 1.0 + ways[0][1] * t),
                         at(1.0 + ways[1][0] * (t + late), 1.0 + ways[1][1] * (t + late)),
                     ];
-                    let o = side_offsets(&feet, &ways, &[[0.0; 2]; 2], &[false; 2]);
+                    let o = side_offsets(&feet, &ways, &[[0.0; 2]; 2], &[false; 2], &[None; 2]);
                     let apart = (feet[0][0] + o[0][0] - feet[1][0] - o[1][0])
                         .hypot(feet[0][2] + o[0][1] - feet[1][2] - o[1][1]);
                     assert!(apart > 0.5, "{ways:?} {late} at {t}: {apart} apart");
@@ -4075,7 +4161,7 @@ mod tests {
     fn who_lies_down_stays_there_and_is_passed_wider() {
         let feet = [[0.5, 1.0, 0.5], [0.6, 1.0, 0.5]];
         let ways = [[0.0, 0.0], [1.0, 0.0]];
-        let o = side_offsets(&feet, &ways, &[[0.0; 2]; 2], &[true, false]);
+        let o = side_offsets(&feet, &ways, &[[0.0; 2]; 2], &[true, false], &[None; 2]);
         assert_eq!(o[0], [0.0, 0.0]);
         assert!(o[1][1].abs() > 0.45, "{o:?}");
     }
@@ -4101,7 +4187,7 @@ mod tests {
                         let (a, b) = (g.min(3.0), (g - 3.0).max(0.0));
                         [first[0] * a + then[0] * b, 3.0, first[1] * a + then[1] * b]
                     });
-                    let to = side_offsets(&feet, &way, &drawn, &[false; 2]);
+                    let to = side_offsets(&feet, &way, &drawn, &[false; 2], &[None; 2]);
                     for i in 0..2 {
                         for c in 0..2 {
                             drawn[i][c] += (to[i][c] - drawn[i][c]) * ease;

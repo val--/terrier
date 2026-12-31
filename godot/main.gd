@@ -502,6 +502,8 @@ var _item_feet := {}
 var _item_places := {}
 ## How fast a dwarf turns to where he goes, per second.
 const TURN_EASE := 16.0
+## How far out of the picture a dwarf's limbs stop moving, in blocks (DwarfView.be_seen).
+const OUT_OF_SIGHT := 4.0
 var _relight_in := 0.0
 ## The level cut is there for the dwarf followed, who went under ground (_dive), and how long he has been under, or out again.
 var _dived := false
@@ -1089,6 +1091,9 @@ func _process(delta: float) -> void:
 	if not view_2d:
 		# Dwarves sharing or crossing a cell are drawn aside, so they brush past (3D only).
 		var offsets := sim.dwarf_offsets(PackedVector3Array(dwarves.map(func(d): return d.aside())))
+		var sides := get_viewport().get_camera_3d().get_frustum()
+		# The ground that is drawn whole, where some may be under it: not the one seen through to plan.
+		var ground_to := 0 if planning.on or _eye_on or ghost_terrain else sim.view_level() if _level_cut() else sim.world_size().y
 		for view in dwarves:
 			view.stones = _loose_stones
 			view.crates = _crates
@@ -1102,6 +1107,9 @@ func _process(delta: float) -> void:
 			var shown: bool = planning.shows_dwarf(Vector3(view.position.x, view.real_y, view.position.z)) if planning.on \
 				else not _level_cut() or view.real_y < sim.view_level() + 0.999 or world.is_in_tall_room(Vector3(view.position.x, view.real_y, view.position.z))
 			view.show_to(shown, _eye_on, _eye_on and eye.index == view.index)
+			# His shadow may be in sight before he is.
+			view.be_seen(_eye_on or shown and sides.all(func(side: Plane): return side.distance_to(view.position) < OUT_OF_SIGHT)
+				and not (ground_to > 0 and sim.dwarf_buried(view.index, camera.global_basis.z, ground_to)))
 			var carrying := sim.dwarf_carrying(view.index)
 			_carried[view.index].visible = carrying == "stone" or carrying == "ration"
 			var held: Mesh = _loaf if carrying == "ration" else _shape_for(_pebbles, view.index)

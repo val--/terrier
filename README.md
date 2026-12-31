@@ -2585,6 +2585,11 @@ Not in the sim yet. The two parts have different owners:
   edges with a ramp up nearly each, no lone bump or pit, trees at least 3 cells apart. The land of the first versions
   (`Land::Broken`, `--broken-land`) stays the sim's own default and that of the shots and the benches, whose tests are made for it;
   `--calm-land` gives them the new one. A game saved before keeps its land. Tests: `crates/sim/tests/land.rs`.
+- On stairs they go one behind the other (`Sim::headway`, `sim/pace.rs`): before a step on stairs a dwarf waits until the one ahead of him, the same
+  way, is most of a tread off, and those who wait at the foot stand in a line, each in his cell. He waits for nobody who stands or comes the other way, so
+  nobody is stuck. Two who meet there are drawn each on his right (`stair_lanes`, `bridge.rs`).
+- A dwarf nobody sees, out of the picture, over the cut or under the ground (`TerrierSim.dwarf_buried`), goes on with all he does; only his limbs are
+  not moved (`DwarfView.be_seen`), and he is back in his pose the moment he is seen.
 - Moves and their ticks: walk 8 (5 hurrying); onto or off a ramp going up 12, going down 5, at
   either pace (each is half a block of rise, so walking up a ramp row is 2 moves: 0.83 blocks per
   second up, 2 down, 1.25 on the level); up or down a level of a ladder 12 (`LADDER_STEP_TICKS`);

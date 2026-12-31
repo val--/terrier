@@ -1403,3 +1403,63 @@ fn all_the_rooms_dug_are_told_once_each_the_lowest_first() {
     assert_eq!(boxes, [lower, upper], "the gallery is no room");
     assert!(colony(rock(), 1).dug_rooms().is_empty());
 }
+
+/// Twelve dwarves, a room and the surface, with one spiral between them: sent up and down it by turns before the others are through, they all get
+/// there, and those who go the same way stay one behind the other.
+#[test]
+fn many_take_one_spiral_both_ways_one_behind_the_other() {
+    let mut s = colony(entered(FLOOR), 5);
+    let (low, high) = corners((6, 6), 4);
+    let access = s.order_room(low, high, SPIRAL).unwrap().access.unwrap();
+    dig(&mut s, 12_000).unwrap();
+    let treads = &access.blocks[..access.rises.len()];
+    // The open air from where the spiral comes out, and no other way there.
+    let top = access.landings.last().unwrap().y;
+    let mut world = s.world().clone();
+    for y in (FLOOR..TOP).rev() {
+        world.set(Pos::new(4, y, 11), BlockKind::Rock);
+        for i in (0..SIDE * SIDE).filter(|_| y >= top) {
+            world.set(Pos::new(i % SIDE, y, i / SIDE), BlockKind::Air);
+        }
+    }
+    let spawns: Vec<Pos> = (0..12).map(|i| Pos::new(1 + i, top, 20)).collect();
+    let mut s = Sim::with_world(5, world, &spawns);
+    s.set_needs(false);
+    s.set_free_time(false);
+    let (mut close, mut same_way, mut meet) = (0, 0, 0);
+    for round in 0..4 {
+        for k in 0..12 {
+            let far = round / 2;
+            let _ = if round % 2 == 0 {
+                let z = if k < 6 {
+                    low.z - 1 - far
+                } else {
+                    high.z + 1 + far
+                };
+                s.order_dig(Pos::new(low.x + k % 6, FLOOR, z))
+            } else {
+                s.order_dig(Pos::new(1 + k, top - 1, 20 + far))
+            };
+        }
+        for _ in 0..if round == 3 { 3000 } else { 210 } {
+            s.tick();
+            let on: Vec<_> = (s.dwarves().iter())
+                .filter_map(|d| d.movement())
+                .filter(|m| treads.contains(&m.from) && treads.contains(&m.to))
+                .collect();
+            for (i, a) in on.iter().enumerate() {
+                for b in &on[..i] {
+                    let (p, q) = (a.feet_at(s.world(), 0.0), b.feet_at(s.world(), 0.0));
+                    let apart = (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f32>().sqrt();
+                    same_way += usize::from(a.kind == b.kind);
+                    meet += usize::from(a.kind != b.kind);
+                    close += usize::from(a.kind == b.kind && apart < 0.45);
+                }
+            }
+        }
+    }
+    let left: Vec<_> = s.tasks().iter().map(|t| (t.target, t.kind)).collect();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(same_way > 200 && meet > 5, "{same_way} {meet}");
+    assert_eq!(close, 0, "of {same_way}");
+}
