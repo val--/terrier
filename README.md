@@ -829,8 +829,9 @@ follows the dwarf; changing it by hand turns follow off.
   mode they draw with one shader material (`view3d.rs` `CUT_SHADER`) that collapses blocks above
   the level and discards fragments above the cut; the chunks wholly above it are hidden (`show_chunks`), but
   with the ghost terrain, which draws them. The caps are one mesh per tile of
-  the map (`mesher::build_caps`), one extra draw call each (plus its shadow). In the whole world the chunks draw
-  with `WHOLE_SHADER`.
+  the map (`mesher::build_caps`), one extra draw call each (plus its shadow). Those of the last 4 levels left are
+  kept and put back when one is shown again, but for the tiles where something changed since (`turn_cut`): 1 to
+  1.6 MB a level at 128 by 128. In the whole world the chunks draw with `WHOLE_SHADER`.
 
 The whole world's look (`crates/gd/src/meadow_style.rs`): at its blocks' own light green, the flat
 ground, the slopes and the trees ran together. The grass is deeper (`MEADOW`) and drifts between

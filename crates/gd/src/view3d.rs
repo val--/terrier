@@ -29,7 +29,7 @@ use godot::classes::image::Format;
 use godot::classes::label_3d::DrawFlags;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
-    ArrayMesh, Font, INode3D, Image, ImageTexture, ImageTexture3D, Label3D, Material,
+    ArrayMesh, Font, INode3D, Image, ImageTexture, ImageTexture3D, Label3D, Material, Mesh,
     MeshInstance3D, MultiMesh, Node3D, QuadMesh, Shader, ShaderMaterial,
 };
 use godot::prelude::*;
@@ -1267,6 +1267,20 @@ struct Paint {
     eye: Option<Gd<ShaderMaterial>>,
 }
 
+/// The caps of a level left (`TerrierView::turn_cut`): per tile its mesh, its cap count and its
+/// stamp, as built.
+struct KeptCut {
+    level: i32,
+    hills: Hills,
+    tiles: Vec<(Option<Gd<Mesh>>, i64, u64)>,
+}
+
+/// How many levels left keep their caps: a few steps up and back down. One takes 1 to 1.6 MB on a
+/// 128 world, so some 6 MB at most.
+const KEPT_CUTS: usize = 4;
+/// The stamp of a tile that shows no world there was (`KeptCut`): never one of `TileStamps`.
+const NEVER: u64 = 0;
+
 impl Paint {
     fn set_shader_parameter(&mut self, name: &str, value: &Variant) {
         self.ground.set_shader_parameter(name, value);
@@ -1316,6 +1330,8 @@ pub struct TerrierView {
     cap_material: Gd<ShaderMaterial>,
     /// The caps, one mesh per tile, with each one's cap count and stamp as built.
     cap_tiles: Vec<(Gd<MeshInstance3D>, i64, u64)>,
+    /// The caps of the levels shown before, the last left last.
+    kept_cuts: Vec<KeptCut>,
     /// The depth badges over deep hollows (`mesher::deep_openings`), kept for reuse; the unused
     /// ones hidden.
     depth_marks: Vec<Badge>,
@@ -1548,6 +1564,7 @@ impl INode3D for TerrierView {
             cut_material,
             cap_material,
             cap_tiles: Vec::new(),
+            kept_cuts: Vec::new(),
             depth_marks: Vec::new(),
             ladder_badges: Vec::new(),
             ladder_marks: Vec::new(),
@@ -1640,7 +1657,8 @@ impl TerrierView {
         let carves: Carves = self.preview.into_iter().collect();
         let wanted_cut = (self.level_mode).then(|| (bridge.view_level(), carves.clone()));
         let carves_changed = (&carves, version) != (&self.shown_carves.0, self.shown_carves.1);
-        let mut cut_tiles = self.stale_cut_tiles(bridge.tile_stamps(), &wanted_cut);
+        let turned = self.turn_cut(bridge.tile_stamps(), &wanted_cut);
+        let mut cut_tiles = self.stale_cut_tiles(bridge.tile_stamps(), &wanted_cut, turned);
         // The world as the chunks and caps show it: with the carves done. Copied only when
         // something is to be meshed.
         let needed = !chunks.is_empty() || carves_changed || !cut_tiles.is_empty();
@@ -1702,7 +1720,7 @@ impl TerrierView {
         }
         let usec = start.elapsed().as_micros() as i64;
         let (mut cut_usec, mut caps) = (-1, 0);
-        if !cut_tiles.is_empty() {
+        if !cut_tiles.is_empty() || turned {
             let start = Instant::now();
             let stamps = bridge.tile_stamps();
             caps = self.show_cut(world, bridge.sim().known(), stamps, wanted_cut, &cut_tiles);
@@ -3109,19 +3127,67 @@ impl TerrierView {
         self.level_mode.then(|| self.cut_material.wild.clone())
     }
 
+    /// Before `wanted` shows another level, or none: keeps the caps of the level left, and puts back
+    /// those kept of the one to show. True when there were some: their tiles where something changed
+    /// since are told by their stamps, as those of a level that stays.
+    fn turn_cut(&mut self, stamps: &TileStamps, wanted: &Option<ShownCut>) -> bool {
+        if self.cap_tiles.len() != stamps.stamps().len() {
+            self.kept_cuts.clear(); // another world, or no cut yet
+            return false;
+        }
+        let wanted = wanted.as_ref().map(|(level, _)| *level);
+        if self.shown_cut.as_ref().map(|(level, _)| *level) == wanted {
+            return false;
+        }
+        let kept = (self.kept_cuts.iter())
+            .position(|kept| Some(kept.level) == wanted)
+            .map(|i| self.kept_cuts.remove(i));
+        if let Some((level, carves)) = &self.shown_cut {
+            let mut tiles: Vec<_> = (self.cap_tiles.iter())
+                .map(|(node, caps, stamp)| (node.get_mesh(), *caps, *stamp))
+                .collect();
+            for i in (carves.iter()).flat_map(|(p, _)| stamps.near(p.x, p.z)) {
+                tiles[i].2 = NEVER; // they show the ramp previewed
+            }
+            if self.kept_cuts.len() == KEPT_CUTS {
+                self.kept_cuts.remove(0);
+            }
+            self.kept_cuts.push(KeptCut {
+                level: *level,
+                hills: self.hills.clone(),
+                tiles,
+            });
+        }
+        let Some(kept) = kept else {
+            return false;
+        };
+        self.hills = kept.hills;
+        for (tile, (mesh, caps, stamp)) in self.cap_tiles.iter_mut().zip(kept.tiles) {
+            tile.0.set_mesh(mesh.as_ref());
+            tile.0.set_visible(true);
+            (tile.1, tile.2) = (caps, stamp);
+        }
+        true
+    }
+
     /// The tiles of the cut to build again for `wanted` (see `shown_cut`): those whose stamp moved
     /// since they were built and those around the carves shown or to show, or all of them for
-    /// another level or world; any, to hide them, when the cut goes. None when the cut
-    /// shown is up to date.
-    fn stale_cut_tiles(&self, stamps: &TileStamps, wanted: &Option<ShownCut>) -> Vec<usize> {
+    /// another level or world, but one whose caps were put back (`turned`, `turn_cut`); any, to hide
+    /// them, when the cut goes. None when the cut shown is up to date.
+    fn stale_cut_tiles(
+        &self,
+        stamps: &TileStamps,
+        wanted: &Option<ShownCut>,
+        turned: bool,
+    ) -> Vec<usize> {
         let all = || (0..stamps.stamps().len()).collect();
-        let (Some(w), Some(shown)) = (wanted, &self.shown_cut) else {
-            return if wanted.is_some() != self.shown_cut.is_some() {
-                all()
-            } else {
-                Vec::new()
-            };
+        let shown = match (wanted, &self.shown_cut) {
+            (Some((level, _)), _) if turned => &(*level, Vec::new()),
+            (Some(_), Some(shown)) => shown,
+            (None, None) => return Vec::new(),
+            _ => return all(),
         };
+        let Some(w) = wanted else { return all() };
         if w.0 != shown.0 || self.cap_tiles.len() != stamps.stamps().len() {
             return all();
         }
