@@ -23,15 +23,24 @@ impl Sim {
     /// Most changes are far from any dwarf's feet and leave the ground around them joined: then
     /// `joined_nearby` holds for every region, which needs no region to tell (`ground_stays_joined`).
     pub(super) fn change_traps(&mut self, pos: Pos, to: Block) -> bool {
-        let mut after = self.world.clone();
+        let mut after = self.take_scratch_world();
+        let was = after.block(pos);
         after.set_block(pos, to);
-        if self.ground_stays_joined(&after, pos) {
+        let traps = self.traps_in(&after, pos);
+        after.set_block(pos, was);
+        self.keep_scratch_world(after);
+        traps
+    }
+
+    /// `change_traps`, `after` being the world with the block at `pos` changed.
+    fn traps_in(&mut self, after: &World, pos: Pos) -> bool {
+        if self.ground_stays_joined(after, pos) {
             return false;
         }
         let reaches = self.take_reaches();
         let cells: Vec<Pos> = self.dwarves.iter().map(|d| d.pos).collect();
         let traps = reaches.iter().any(|r| {
-            !stays_joined(&after, &[pos], r) && !dwarves_stay_joined(&self.world, &after, r, &cells)
+            !stays_joined(after, &[pos], r) && !dwarves_stay_joined(&self.world, after, r, &cells)
         });
         self.keep_reaches(reaches);
         traps
