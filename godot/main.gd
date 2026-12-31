@@ -274,7 +274,7 @@ const DARK_IN_SUN := 0.9
 ## corners, give or take STREWN_ASIDE (radians): in the middle he who stands or walks there had them through his boots.
 const STREWN := [0.38, 0.43]
 const STREWN_ASIDE := 0.2
-## Game seconds from one lighting of the items to the next (_shine).
+## Game seconds from one lighting of the items to the next (_light_items).
 const RELIGHT_EVERY := 0.06
 const Greetings := preload("res://greetings.gd")
 const ToolBar := preload("res://tool_bar.gd")
@@ -500,7 +500,7 @@ var _wind_time := 0.0
 var _shadows_view := []
 var _shadows_fit := Vector2.ZERO
 ## Where the items lie, by the MultiMesh that draws them (_show_items), and the seconds till the lamps, which
-## move, light them anew (_shine).
+## move, light them anew (_light_items).
 var _item_feet := {}
 ## And their places, by the same.
 var _item_places := {}
@@ -2275,6 +2275,7 @@ func _light_hour() -> void:
 func set_lamplight(on: bool) -> void:
 	lamplight = on
 	world.set_lamplight(on)
+	_relight_in = 0.0  # the items too, even paused
 	if not on:
 		for view in dwarves:
 			view.lamp(false, INF)
@@ -2286,6 +2287,7 @@ func set_lamplight(on: bool) -> void:
 ## than it takes. The torches cast the dwarves' shadows (TerrierView.set_figures).
 func _shine(delta: float) -> void:
 	if not lamplight:
+		_light_items(delta)
 		return
 	var lit := []
 	var figures := []
@@ -2315,6 +2317,11 @@ func _shine(delta: float) -> void:
 	for view in figures:
 		points.append_array(view.figure())
 	world.set_figures(points)
+	_light_items(delta)
+
+
+## The items are lit anew every RELIGHT_EVERY, by the hour, and by the lamps when these are on.
+func _light_items(delta: float) -> void:
 	_relight_in -= delta
 	if _relight_in <= 0.0 and (_level_cut() or world.night() > 0.0 or _lit_by_night):
 		_lit_by_night = world.night() > 0.0

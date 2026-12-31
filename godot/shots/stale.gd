@@ -28,7 +28,7 @@ func run() -> bool:
 	main.set_level_cut(false)
 	await kit.park_mouse()
 	var failed: Array[String] = []
-	for check: Callable in [_stones_put_down, _count_of_a_drag]:
+	for check: Callable in [_stones_put_down, _count_of_a_drag, _items_without_lamps]:
 		var wrong: String = await check.call()
 		print("stale: %s: %s" % [check.get_method(), "up to date" if wrong.is_empty() else wrong])
 		if not wrong.is_empty():
@@ -69,6 +69,39 @@ func _order(access: String, side: Vector3i, ordered: int) -> String:
 	var given: Dictionary = main.sim.order_room(LOW, LOW + side, HEIGHT, access, main.ANYWHERE, ordered, 0, [] as Array[Vector4i], main.ANYWHERE)
 	main._orders_changed()
 	return "" if given.ok else given.text
+
+
+## With the lamps off, the items lying about are lit by the hour, and no longer by the lamps once these go out, paused or not.
+func _items_without_lamps() -> String:
+	main.sim.set_view_level(LOW.y)
+	main.set_level_cut(true)
+	var hour: float = main.daylight.held
+	main.set_lamplight(false)
+	await kit.step_for(0.5)
+	main.daylight.held = 23.0
+	await kit.step_for(0.5)
+	var wrong := _lit_wrong()
+	main.set_lamplight(true)
+	await kit.step_for(2.0)
+	main.set_lamplight(false)
+	await kit.frames(3)
+	var paused := _lit_wrong()
+	main.set_lamplight(true)
+	main.daylight.held = hour
+	main.set_level_cut(false)
+	await kit.step_for(0.5)
+	return "" if wrong + paused == 0 else "with the lamps off, %d items keep the light of the hour before, and %d that of the lamps, paused" % [wrong, paused]
+
+
+## How many of the items drawn are not lit as what stands there is.
+func _lit_wrong() -> int:
+	var wrong := 0
+	for shown: MultiMesh in main._item_feet:
+		for i in shown.instance_count:
+			var due: Color = main.world.figure_fade_at(main._item_feet[shown][i]).linear_to_srgb()
+			var is_now := shown.get_instance_color(i)
+			wrong += int(absf(due.r - is_now.r) + absf(due.g - is_now.g) + absf(due.b - is_now.b) > 0.02)
+	return wrong
 
 
 ## The count of a drag held still follows what the dwarves do under it: here, orders to cancel that are dug.
