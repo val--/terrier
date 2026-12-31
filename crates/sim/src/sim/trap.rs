@@ -167,7 +167,7 @@ pub(super) fn stays_joined(after: &World, changed: &[Pos], region: &Reach) -> bo
     let mut walks = Walks::new(after);
     let mut any_left = false;
     for site in sites(changed) {
-        let ends: Vec<Pos> = (site.into_iter().flat_map(around))
+        let ends: Vec<Pos> = (site.into_iter().flat_map(|b| around(after, b)))
             .filter(|&c| region.contains(c) && after.is_standable(c))
             .collect();
         any_left |= !ends.is_empty();
@@ -177,21 +177,27 @@ pub(super) fn stays_joined(after: &World, changed: &[Pos], region: &Reach) -> bo
     }
     // Cells away from the change are left (and joined) unless it took every cell of the region.
     any_left || {
-        let near: BTreeSet<Pos> = (changed.iter().copied().flat_map(around))
+        let near: BTreeSet<Pos> = (changed.iter().flat_map(|&b| around(after, b)))
             .filter(|&c| region.contains(c))
             .collect();
         region.len() > near.len()
     }
 }
 
-/// The cells where a move that a change of `block` can change has its ends: every such move has one at, under or over the
-/// block, and the other next to it (moves go to one of the four neighbours, one level up, down or the same).
-fn around(block: Pos) -> impl Iterator<Item = Pos> {
-    [block.down(), block, block.up()].into_iter().flat_map(|t| {
-        (HORIZONTAL.into_iter())
-            .flat_map(move |(dx, dz)| [-1, 0, 1].map(|dy| t.offset(dx, dy, dz)))
-            .chain([t])
-    })
+/// The cells where a move that a change of `block` can change has its ends, `world` being the one before or after: one is
+/// at, under or over the block, and the other next to it (one of the four neighbours, one level up, down or the same). Up
+/// and down a ladder both are among the first three, but for a ladder two under the block: what stands on it, a spiral's
+/// quarter say, may need the block open over it.
+fn around(world: &World, block: Pos) -> impl Iterator<Item = Pos> {
+    let ladder = Some(block.offset(0, -2, 0)).filter(|&p| world.is_ladder(p));
+    [block.down(), block, block.up()]
+        .into_iter()
+        .flat_map(|t| {
+            (HORIZONTAL.into_iter())
+                .flat_map(move |(dx, dz)| [-1, 0, 1].map(|dy| t.offset(dx, dy, dz)))
+                .chain([t])
+        })
+        .chain(ladder)
 }
 
 /// `changed` in groups: two blocks are in one when a path can go from a cell at, under or over the one straight to such a
@@ -371,15 +377,7 @@ pub(super) fn update_regions(world: &World, changed: &[Pos], regions: &mut [Reac
         .flat_map(|&b| [b.down(), b, b.up()])
         .filter(|&p| world.in_bounds(p))
         .collect();
-    let near: Vec<Pos> = (touched.iter())
-        .flat_map(|&t| {
-            HORIZONTAL
-                .iter()
-                .flat_map(move |&(dx, dz)| [-1, 0, 1].map(|dy| t.offset(dx, dy, dz)))
-                .chain([t])
-        })
-        .filter(|&p| world.in_bounds(p))
-        .collect();
+    let near: Vec<Pos> = (changed.iter()).flat_map(|&b| around(world, b)).collect();
     for i in 0..regions.len() {
         for &t in &touched {
             if regions[i].contains(t) && !world.is_standable(t) {
@@ -445,26 +443,18 @@ fn ends_joined(
         return (0, Vec::new(), true);
     }
     let mut cells = Cells::new(changed);
-    // Every changed move has an end in `touched` (the changed blocks, the ones under and over
-    // them) and the other next to it (moves go to one of the four neighbours, one level up, down
-    // or the same).
-    let (mut around, mut ends) = (0, Vec::new());
-    for t in changed.iter().flat_map(|&b| [b.down(), b, b.up()]) {
-        let next = HORIZONTAL
-            .iter()
-            .flat_map(move |&(dx, dz)| [-1, 0, 1].map(|dy| t.offset(dx, dy, dz)));
-        for c in next.chain([t]) {
-            if keep(c) && cells.mark(c, Cells::AROUND) {
-                around += 1;
-                if after.is_standable(c) {
-                    cells.mark(c, Cells::END);
-                    ends.push(c);
-                }
+    let (mut near, mut ends) = (0, Vec::new());
+    for c in changed.iter().flat_map(|&b| around(after, b)) {
+        if keep(c) && cells.mark(c, Cells::AROUND) {
+            near += 1;
+            if after.is_standable(c) {
+                cells.mark(c, Cells::END);
+                ends.push(c);
             }
         }
     }
     let Some(&start) = ends.first() else {
-        return (around, ends, true);
+        return (near, ends, true);
     };
     let mut left = ends.len();
     cells.mark(start, Cells::SEEN);
@@ -473,7 +463,7 @@ fn ends_joined(
         if cells.has(p, Cells::END) {
             left -= 1;
             if left == 0 {
-                return (around, ends, true);
+                return (near, ends, true);
             }
         }
         for (q, _) in moves(after, p) {
@@ -482,7 +472,7 @@ fn ends_joined(
             }
         }
     }
-    (around, ends, false)
+    (near, ends, false)
 }
 
 /// Flags on the cells within `NEARBY` of some blocks, over their bounding box, for
@@ -629,6 +619,32 @@ mod tests {
             shortcut > 0 && shortcut < checked,
             "{shortcut} of {checked}"
         );
+    }
+
+    /// A spiral's quarter on a ladder, its headroom closed: the ladder under it loses its way up and is cut off. No order
+    /// closes it (`check_open`); the trap rule tells all the same, as its walks look at the ladder too.
+    #[test]
+    fn a_ladder_two_under_the_change_is_looked_at() {
+        use crate::world::{BlockKind, Wind};
+        let mut world = World::new(Pos::new(5, 7, 5));
+        for (x, z) in (0..5).flat_map(|x| (0..5).map(move |z| (x, z))) {
+            for y in 0..3 {
+                world.set(Pos::new(x, y, z), BlockKind::Rock);
+            }
+        }
+        let quarter = Pos::new(2, 3, 2);
+        let wind = Wind {
+            way: Dir::PlusX,
+            high: false,
+        };
+        world.set_ladder(quarter.down(), BlockKind::Rock, Dir::PlusX);
+        world.set_block(quarter, Block::wind(BlockKind::Rock, wind));
+        let region = Reach::new(&world, &[quarter.down()]);
+        assert!(region.contains(quarter) && region.len() > 2, "a way out");
+        world.set(quarter.up(), BlockKind::Rock);
+        assert!(!joined_by_flood(&world, &region));
+        assert!(!stays_joined(&world, &[quarter.up()], &region));
+        assert!(!ends_joined(&world, &[quarter.up()], |c| region.contains(c)).2);
     }
 
     /// `dwarves_stay_joined`, by a flood fill of `after`.
