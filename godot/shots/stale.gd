@@ -28,7 +28,7 @@ func run() -> bool:
 	main.set_level_cut(false)
 	await kit.park_mouse()
 	var failed: Array[String] = []
-	for check: Callable in [_stones_put_down]:
+	for check: Callable in [_stones_put_down, _count_of_a_drag]:
 		var wrong: String = await check.call()
 		print("stale: %s: %s" % [check.get_method(), "up to date" if wrong.is_empty() else wrong])
 		if not wrong.is_empty():
@@ -69,3 +69,32 @@ func _order(access: String, side: Vector3i, ordered: int) -> String:
 	var given: Dictionary = main.sim.order_room(LOW, LOW + side, HEIGHT, access, main.ANYWHERE, ordered, 0, [] as Array[Vector4i], main.ANYWHERE)
 	main._orders_changed()
 	return "" if given.ok else given.text
+
+
+## The count of a drag held still follows what the dwarves do under it: here, orders to cancel that are dug.
+func _count_of_a_drag() -> String:
+	var tool: int = main.sim.tool()
+	var at: Vector3i = main.sim.dwarf_cell(0) + Vector3i.DOWN
+	var from := at - Vector3i(2, 0, 2)
+	var to := at + Vector3i(2, 0, 2)
+	main.sim.set_view_level(at.y + 1)
+	main.sim.set_tool(main.tool_index("dig_down"))
+	var given: Dictionary = main.sim.order_area(from, to)
+	main._orders_changed()
+	main.sim.set_tool(main.tool_index("cancel"))
+	main._drag = {"block": from}
+	var before: String = main._check_area(to).text
+	var orders: int = main.sim.designated_blocks().size()
+	for i in 600:  # not main.gd's frames, which would drop this drag
+		main.sim.advance(kit.TICK)
+		if main.sim.designated_blocks().size() < orders:
+			break
+	var told: String = main._check_area(to).text
+	var due: String = main.sim.check_area(from, to).text
+	main._drag = {}
+	main.sim.order_area(from, to)
+	main._orders_changed()
+	main.sim.set_tool(tool)
+	if before == due:
+		return "nothing dug under the drag: %s" % given.text
+	return "" if told == due else "the drag says '%s', not '%s'" % [told, due]

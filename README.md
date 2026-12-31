@@ -1084,7 +1084,7 @@ once the cursor has left the first block, a rectangle shows the blocks the order
 the orders' orange (on the map their fill with a light edge; in 3D a translucent box over the
 blocks, a deeper orange than the queued markers, with a strong edge, cut like the hover box:
 `drag_box.gdshader`): the box around them, asked of the sim without ordering (`TerrierSim.check_area`,
-again only when the rectangle changes), so air or refused blocks at its edges are left out; when
+again when the rectangle, a block, the items or the orders change), so air or refused blocks at its edges are left out; when
 there are none, the whole rectangle veiled on the map, grey-blue in 3D. The HUD says the
 rectangle's size and that count while dragging: "Dig: 1 × 4, 4 blocks to dig", or "Dig: 5 × 1,
 nothing to dig here". Like the count on release, it reads the unknown as the rock it looks like.

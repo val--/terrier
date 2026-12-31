@@ -4251,10 +4251,12 @@ func _drag_end() -> Vector3i:
 
 
 ## What a dig tool's drag under way would order up to `to` (TerrierSim.check_area), asked again
-## only when its end changes.
+## when its end, a block, the items (the stones to lay) or the orders change. Not at every tick, as _check_ladder: over a large area
+## it takes milliseconds.
 func _check_area(to: Vector3i) -> Dictionary:
-	if not _drag.has("area") or _drag.checked_to != to:
-		_drag.checked_to = to
+	var key := [to, sim.terrain_version(), sim.items_version(), _orders_stamp]
+	if _drag.get("key", []) != key:
+		_drag.key = key
 		var on: int = mini(_drag.block.y, to.y) if _digs_wall(_drag) else sim.view_level()
 		_drag.area = _as_from(on, func(): return sim.check_area(_drag.block, to))
 	return _drag.area
