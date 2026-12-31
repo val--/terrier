@@ -11,6 +11,9 @@ godot/.godot/
 # Texture the glTF import extracts from godot/models/*.glb; --import recreates it. Its .jpg.import
 # is tracked like every other .import file, so the texture keeps its uid and import settings.
 godot/models/*.jpg
+# Never ignore nor delete godot/models/bases/male_v3/male_v3_Color_*.jpg: it looks extracted too, but
+# finish_neck.py painted the throat in it, and not in the GLB. Its .import has no generator_parameters
+# (the md5 of the GLB's picture) on purpose: with them, Godot writes over it once that picture changes.
 
 # Python bytecode from the Blender scripts
 __pycache__/
