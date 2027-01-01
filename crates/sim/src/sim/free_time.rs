@@ -293,8 +293,13 @@ impl Sim {
     fn choose(&mut self, i: usize, report: &mut TickReport) -> Doing {
         let at = self.dwarves[i].pos;
         if !self.standable(at) {
-            // Off the slope or the food first; with nowhere to go nearby, he stays.
-            if let Some(path) = self.walk_to(i, |_, _| true) {
+            // Off the slope, the food or the stockpile first; with nowhere to go nearby, he stays.
+            let far = || {
+                (!self.plain_routes)
+                    .then(|| self.walk_off_food(i))
+                    .flatten()
+            };
+            if let Some(path) = self.walk_to(i, |_, _| true).or_else(far) {
                 return Doing::Wander { path, pause: 1 };
             }
         }
@@ -382,9 +387,10 @@ impl Sim {
             && self.settled(j)
     }
 
-    /// Where a dwarf with nothing to do stops: flat, and not in a crate of food.
+    /// Where a dwarf with nothing to do stops, and eats: flat, not in a crate of food, and off the
+    /// stockpile (not asked with the route preference off, for the recorded games).
     pub(super) fn standable(&self, p: Pos) -> bool {
-        self.flat(p) && self.rations_at(p) == 0
+        self.flat(p) && self.rations_at(p) == 0 && (self.plain_routes || !self.in_stockpile(p))
     }
 
     /// A cell with no ramp in it, nor a ladder or its open top.

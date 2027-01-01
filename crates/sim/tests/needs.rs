@@ -1023,3 +1023,87 @@ fn a_tired_dwarf_lies_down_in_a_passage_when_there_is_nothing_else() {
     let (_, z) = lies_down_in(&["#########", "#.......#", "#.......#", "#########"], 4, 1);
     assert!(z == 1 || z == 2);
 }
+
+/// Nobody eats in the stockpile: from crates in the middle of it, each takes his ration out to a
+/// free cell, and a game saved on his way goes on the same.
+#[test]
+fn a_ration_of_the_stockpile_is_eaten_off_it() {
+    let start: Vec<Pos> = (0..4).map(|k| cell(3, 4 + 3 * k)).collect();
+    let mut sim = Sim::with_world(1, flat_world(), &start);
+    sim.designate_stockpile(cell(6, 4), cell(20, 18)).unwrap();
+    let mut sim = edited(&sim, |s| {
+        for i in 0..4 {
+            set_gauges(s, i, HUNGER_URGENT - 1, SLEEP_FULL);
+        }
+        for p in [cell(13, 11), cell(13, 12), cell(14, 11)] {
+            put_rations(s, p, 3);
+        }
+    });
+    let (mut reports, mut meals, mut carried) = (Vec::new(), 0, 0);
+    while sim
+        .dwarves()
+        .iter()
+        .any(|d| d.needs().hunger < HUNGER_URGENT)
+    {
+        assert!(sim.tick_count() < 1500, "they all eat");
+        reports.push(sim.tick());
+        for d in sim.dwarves().iter().filter(|d| d.meal_from().is_some()) {
+            assert!(!sim.in_stockpile(d.pos), "{:?} eats in {:?}", d.id, d.pos);
+            meals += 1;
+        }
+        // Each walk out saved at one moment of it or another.
+        if !eaten(&reports).is_empty() && sim.tick_count() % 7 == 0 && carried < 20 {
+            let mut loaded = Sim::load_json(&sim.save_json()).unwrap();
+            assert_eq!(loaded, sim);
+            assert_eq!(run(&mut loaded, 5), run(&mut edited(&sim, |_| {}), 5));
+            carried += 1;
+        }
+    }
+    assert!(meals > 0 && carried > 0);
+    assert_eq!(eaten(&reports).len(), 4, "one ration each");
+}
+
+/// The crate beside the ration's is no seat either: he eats beside them.
+#[test]
+fn a_dwarf_never_eats_in_a_crate() {
+    let sim = Sim::with_world(1, flat_world(), &[cell(4, 4)]);
+    let mut sim = edited(&sim, |s| {
+        set_gauges(s, 0, HUNGER_URGENT - 1, SLEEP_FULL);
+        for x in 7..=9 {
+            put_rations(s, cell(x, 4), 4);
+        }
+        s["dwarves"][0]["pos"] = json!({"x": 8, "y": 3, "z": 4});
+    });
+    let mut ate = false;
+    for _ in 0..400 {
+        sim.tick();
+        let d = &sim.dwarves()[0];
+        if d.meal_from().is_some() {
+            ate = true;
+            assert!(
+                !(7..=9).contains(&d.pos.x) || d.pos.z != 4,
+                "in a crate: {:?}",
+                d.pos
+            );
+        }
+    }
+    assert!(ate);
+}
+
+/// A dwarf with nothing to do leaves the stockpile, however deep in it, and keeps off it.
+#[test]
+fn an_idle_dwarf_keeps_off_the_stockpile() {
+    let mut sim = Sim::with_world(1, flat_world(), &[cell(11, 11), cell(12, 11)]);
+    sim.designate_stockpile(cell(3, 3), cell(19, 19)).unwrap();
+    for t in 0..2000 {
+        sim.tick();
+        for d in sim.dwarves() {
+            let stopped = d.movement().is_none() && t > 300;
+            assert!(
+                !stopped || !sim.in_stockpile(d.pos),
+                "tick {t}: {:?}",
+                d.pos
+            );
+        }
+    }
+}

@@ -254,7 +254,11 @@ impl Dwarf {
                     carrying: h.carrying,
                 };
             }
-            Some(Job::Need(NeedJob::Eat { left, .. })) => return Why::Eat { eating: *left > 0 },
+            Some(Job::Need(NeedJob::Eat { .. })) => {
+                return Why::Eat {
+                    eating: self.rest_left().is_some(),
+                };
+            }
             Some(Job::Need(NeedJob::Sleep { asleep, .. })) => {
                 return Why::Sleep { asleep: *asleep };
             }

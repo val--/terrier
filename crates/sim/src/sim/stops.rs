@@ -235,12 +235,18 @@ impl Sim {
     /// allowed). It crosses no block a task changes (its digger would hold his last hit), unless
     /// that is the only way out: a pocket walled by such blocks, whose only other cell is a
     /// digger's.
-    /// With no other room he goes onto food: better there than two on a cell.
+    /// With no other room he goes onto food or the stockpile: better there than two on a cell.
     fn walk_to_room(&self, i: usize, taken: &Taken) -> Option<VecDeque<Pos>> {
         [false, true].into_iter().find_map(|on_food| {
             self.room_walk(i, taken, on_food, |q| !taken.on_task(q))
                 .or_else(|| self.room_walk(i, taken, on_food, |_| true))
         })
+    }
+
+    /// `walk_to_room`, off any task's blocks, never onto food or the stockpile.
+    pub(super) fn walk_off_food(&self, i: usize) -> Option<VecDeque<Pos>> {
+        let taken = self.taken_cells();
+        self.room_walk(i, &taken, false, |q| !taken.on_task(q))
     }
 
     /// `walk_to_room` through the cells `pass` accepts.

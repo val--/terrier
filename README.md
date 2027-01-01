@@ -2982,7 +2982,8 @@ Not in the sim yet. The two parts have different owners:
   on the way to eat (hunger stops while he sleeps). Hungry, he walks to the nearest ration he can
   reach and nobody else counts on (loose or stacked; two dwarves never go for the same one), to a
   free cell beside it (`Sim::seats`: on its own cell only when there is none, off tasks' blocks
-  unless he is very hungry, has no other and nobody works on the task), takes it from there, eats
+  unless he is very hungry, has no other and nobody works on the task), takes it from there, carries it
+  off the stockpile and the crates to the nearest free cell if he is on them (`Sim::way_to_eat`), eats
   it for `EAT_TICKS`, turned to the pile, and is full; so several eat at one pile at once; with none in reach the journal says so once
   (`is hungry and can reach no food`), and he looks again every 2 s. Tired, he lies down where
   he stands, else on the nearest flat cell off the stockpile, off tasks' blocks and with no food
