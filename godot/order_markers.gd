@@ -7,6 +7,9 @@ const Main := preload("res://main.gd")
 const CUT_MARGIN := 0.03
 ## How many orders' markers are fitted a frame after a dig (_fit_some).
 const FIT_AT_ONCE := 200
+## What settles which of two markers as far from the camera as each other is drawn first, per block along each axis: two that cross in a room's
+## corner were drawn in an order of their own each run. Under 0.1 m over a whole world, and no two blocks side by side or across a corner alike.
+const DRAW_ORDER := Vector3(0.0001, 0.0007, 0.0003)
 ## A queued fell order's marker, as a forester's: a band of the markers' orange painted round the
 ## trunk, FELL_BAND = [its foot, its top, its radius], and the edge of the tree's cell on the ground,
 ## FELL_EDGE wide (a box round the trunk, before, hid it and the dwarf chopping).
@@ -241,6 +244,7 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 	var rise: Vector3i = mark.rise
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	marker.set_meta("block", mark.block)
+	marker.sorting_offset = DRAW_ORDER.dot(mark.block)
 	if mark.wind > 0:  # a quarter of a spiral, as it will stand
 		marker.set_meta("wind", [rise, mark.wind == 2])
 		marker.set_instance_shader_parameter("box_min", Vector3(mark.block))
@@ -268,6 +272,7 @@ func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
 		ghost.top_level = true  # in world space, whatever the box's squash
 		ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ghost.set_meta("ladder", mark.ladder)
+		ghost.sorting_offset = marker.sorting_offset + 0.00005  # over its own box
 		ghost.set_instance_shader_parameter("box_min", Vector3(mark.block))
 		ghost.set_instance_shader_parameter("box_max", Vector3(mark.block) + Vector3.ONE)
 		marker.add_child(ghost)

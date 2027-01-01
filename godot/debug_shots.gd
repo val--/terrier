@@ -69,6 +69,7 @@ extends Node
 ## with `--dwarf-eye-only`, only dwarf_eye.gd (122, what a clicked dwarf sees, whatever the level cut; in no other run);
 ## with `--speed-only`, only speed.gd (127, how fast time goes; in no other run);
 ## with `--hours-only`, only hours.gd (126, the day and the night; in no other run);
+## with `--order-frames-only`, only order_frames.gd (131, the orders' markers drawn in the same order every time; in no other run);
 ## with `--level-hold-only`, only level_hold.gd (105, the column under the pointer kept through the levels; in no other run);
 ## with `--smooth-only`, only smooth.gd (95, walls worked smooth and their torches; in no other run);
 ## with `--caps-only`, only caps.gd (no shot: the caps kept of the levels left; in no other run);
