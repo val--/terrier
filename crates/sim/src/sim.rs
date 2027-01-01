@@ -1,4 +1,5 @@
 //! The simulation: world + dwarves + the colony's task list, advanced one fixed tick at a time.
+//! A dwarf is in `dwarf`, his digging in `dig`, what a tick tells in `report`, what is kept between ticks in `caches`.
 //! Orders, the task list and assignment are in `tasks`, the trap rule in `trap`, what a dwarf
 //! with no task does in `free_time`, what digging leaves on the ground and the stockpile in
 //! `items`, carrying items to the stockpile in `haul`, hunger and sleep in `needs`, how fast a
@@ -8,8 +9,11 @@
 //! orders in `fill`, adding rock under a world in `deepen`.
 
 mod build;
+mod caches;
 mod deepen;
+mod dig;
 mod dug;
+mod dwarf;
 mod fill;
 mod free_time;
 mod haul;
@@ -19,6 +23,7 @@ mod more;
 mod needs;
 mod outlets;
 mod pace;
+mod report;
 mod rooms;
 mod save;
 mod spiral;
@@ -27,29 +32,30 @@ mod tasks;
 mod trap;
 mod way_in;
 
-use std::cell::RefCell;
-use std::collections::{BTreeSet, VecDeque};
-use std::sync::Arc;
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
 use crate::known::Known;
-use crate::path::{MoveKind, Pace, PathSearch, Reach, feet_position, move_between, moves};
-use crate::world::{Block, BlockKind, ChunkPos, Dir, Pos, World};
+use crate::path::{MoveKind, Reach, move_between, moves};
+use crate::world::{ChunkPos, Pos, World};
 use crate::worldgen::{DEFAULT_SIZE, Land, Rng, generate_land};
 
+use caches::{KeptScratch, LeavingCache, PathCache, ReachCache, Trapping};
+use dig::hits_needed;
 pub use dug::DugRoom;
+pub use dwarf::{Activity, Dwarf, Movement, Why};
+use dwarf::{DigJob, DigStage, Idle, Job, Step};
+use free_time::FreeTime;
 pub use free_time::{
     CHAT_TICKS, ChatPose, GROUP_RADIUS, LONGEST_WALK, LOOKOUT_STEPS, LOOKOUT_TICKS, PAUSE_TICKS,
     Pastime, REST_TICKS, WANDER_STEPS,
 };
-use free_time::{Doing, FreeTime};
 pub use haul::HaulJob;
 use items::Items;
 pub use items::{ItemKind, STACK_MAX, Stack, StockpileError, holds_items, rest_cell};
 use kept::Kept;
 pub use more::{MORE_WAYS, MoreWay};
-use needs::NeedJob;
 pub use needs::{
     EAT_TICKS, FOOD_LOW_DAYS, HUNGER_FULL, HUNGER_LOW, HUNGER_URGENT, MEALS_PER_DAY,
     NEEDS_DAY_TICKS, Need, NeedLevel, Needs, NoFood, SLEEP_FULL, SLEEP_GAIN, SLEEP_LOW,
@@ -57,6 +63,7 @@ pub use needs::{
 };
 pub use outlets::{Outlet, OutletOf, Place};
 use pace::Errand;
+pub use report::{BlockChange, Event, TickReport};
 pub use rooms::{Access, ROOM_HEIGHTS, RoomAccess, RoomError, RoomPlan, RoomTurn, RoomWish};
 pub use save::{LoadError, SAVE_FORMAT};
 pub use spiral::{WELL_HEIGHTS, is_landing, is_pillar, is_well, spiral_at};
@@ -65,7 +72,7 @@ pub use tasks::{
     DigError, LADDER_WALLS, OrderKind, Priority, TORCH_STEPS, Task, dig_spots, in_sight, is_floor,
     ladder_steps, ladder_stop_reason, ladder_wall_for, order_spots, wall_column,
 };
-use tasks::{block_after, check_blocks, order_blocks, torch_side};
+use tasks::{block_after, check_blocks, order_blocks};
 pub use trap::world_after;
 pub use way_in::{RoomLeft, RoomState, RoomWork, WayIn, WayKind};
 
@@ -93,463 +100,6 @@ pub struct DwarfId(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct OrderId(pub u64);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Activity {
-    Idle,
-    Walking,
-    Digging,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Step {
-    to: Pos,
-    kind: MoveKind,
-    elapsed: u32,
-    /// Chosen as the step starts (`Sim::start_step`). Written only when hurrying.
-    #[serde(default, skip_serializing_if = "Pace::unsaved")]
-    pace: Pace,
-    /// Ticks he waits first, for the one before him on the stairs to be ahead (`Sim::headway`).
-    #[serde(default, skip_serializing_if = "pace::no_wait")]
-    wait: u32,
-}
-
-/// A move in progress: from the dwarf's cell to the next, `elapsed` of `ticks()` ticks done.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Movement {
-    pub kind: MoveKind,
-    pub from: Pos,
-    pub to: Pos,
-    pub elapsed: u32,
-    pub pace: Pace,
-    /// He stands in `from` still, for so many ticks.
-    pub wait: u32,
-}
-
-impl Movement {
-    /// How long the whole move takes, in ticks.
-    pub fn ticks(&self) -> u32 {
-        self.kind.ticks(self.pace)
-    }
-
-    /// Fraction done, 0 when it starts, 1 when it ends.
-    pub fn progress(&self) -> f32 {
-        self.elapsed as f32 / self.ticks() as f32
-    }
-
-    /// Feet position `extra_ticks` (fractional) after now, clamped to the move's end.
-    pub fn feet_at(&self, world: &World, extra_ticks: f32) -> [f32; 3] {
-        let extra = if self.wait > 0 { 0.0 } else { extra_ticks };
-        let t = (self.elapsed as f32 + extra) / self.ticks() as f32;
-        feet_position(world, self.from, self.to, self.kind, t)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-enum DigStage {
-    Walking {
-        path: VecDeque<Pos>,
-    },
-    /// To the stone he is to lay (`OrderKind::builds`), lying loose or stacked in `from`: it is his from the start.
-    Fetching {
-        from: Pos,
-        path: VecDeque<Pos>,
-    },
-    /// `waiting`: the last hit is held because a dwarf stands on the block (see `update_dwarf`).
-    Digging {
-        hits: u32,
-        until_next: u32,
-        waiting: bool,
-    },
-}
-
-/// The task a dwarf has reserved and his progress on it. `target` and `kind` are the task's;
-/// `priority` and `distance` are why he took it (the task's priority then, and how far it was).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct DigJob {
-    order: OrderId,
-    target: Pos,
-    kind: OrderKind,
-    priority: Priority,
-    distance: u32,
-    stage: DigStage,
-    /// He has the stone to lay with him. Not written when he has none.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    stone: bool,
-}
-
-impl DigJob {
-    /// The block the pickaxe works on now: a ramp order first clears the block above its target
-    /// (headroom), then carves the target.
-    fn worked_block(&self, world: &World) -> Pos {
-        if self.kind.needs_headroom() && world.get(self.target.up()).is_solid() {
-            self.target.up()
-        } else {
-            self.target
-        }
-    }
-}
-
-/// What a dwarf with a job does: a task of the list, hauling an item to the stockpile (a job
-/// of its own, not a task), or serving a need (eating, sleeping). Saved as the job itself, so a
-/// dig job reads as it always has; a need's is `{"Eat": ...}` or `{"Sleep": ...}`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-enum Job {
-    Dig(DigJob),
-    Haul(HaulJob),
-    Need(NeedJob),
-}
-
-impl Job {
-    fn dig(&self) -> Option<&DigJob> {
-        match self {
-            Job::Dig(job) => Some(job),
-            Job::Haul(_) | Job::Need(_) => None,
-        }
-    }
-
-    fn haul(&self) -> Option<&HaulJob> {
-        match self {
-            Job::Haul(job) => Some(job),
-            Job::Dig(_) | Job::Need(_) => None,
-        }
-    }
-}
-
-/// Why an idle dwarf is idle (last assignment), or that he steps aside: off a block to be dug,
-/// or off a cell another dwarf holds (`stops`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-enum Idle {
-    #[default]
-    NoTask,
-    NoneReachable,
-    StepAside,
-}
-
-/// What a dwarf does and why, for a "why" panel: plain data; `Sim::why_text` gives the line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Why {
-    /// No free task.
-    NoTask,
-    /// Free tasks wait, but he has no free spot to work any of them from.
-    NoneReachable,
-    /// Steps off a block a task changes, so its digger does not wait on him, or off a cell
-    /// another dwarf holds (one stopped dwarf per cell, see `stops`).
-    StepAside,
-    /// Hauls an item of `kind` to the stockpile: walks to it, or `carrying` it, to the stockpile.
-    Haul { kind: ItemKind, carrying: bool },
-    /// Walks to or works on the task he took: the most urgent he could, then the nearest.
-    /// `digging`: he works on it (swings at it); `felling`: it is a tree to fell.
-    Task {
-        order: OrderId,
-        priority: Priority,
-        distance: u32,
-        digging: bool,
-        felling: bool,
-        /// The task is to smooth a wall or a floor (`OrderKind::is_smoothing`).
-        smoothing: bool,
-        /// It is a floor (`OrderKind::SmoothFloor`).
-        floor: bool,
-        /// The task is to lay a stone (`OrderKind::builds`).
-        building: bool,
-        /// He goes to fetch the stone.
-        fetching: bool,
-    },
-    /// The block's last hit is held: a dwarf stands on it.
-    Waiting { order: OrderId },
-    /// Walks to a ration to eat it, or eats it (`eating`).
-    Eat { eating: bool },
-    /// Walks to where he sleeps, or sleeps (`asleep`).
-    Sleep { asleep: bool },
-    /// No task for him: free time (see `free_time`). `out_of_reach`: free tasks wait, but he has
-    /// no free spot to work any of them from.
-    FreeTime {
-        pastime: Pastime,
-        out_of_reach: bool,
-    },
-}
-
-/// One dwarf: everything about him lives here, so he can later leave one game for another (his
-/// job is the one part tied to this colony). Mood and thoughts will be fields next to `needs`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Dwarf {
-    pub id: DwarfId,
-    pub name: String,
-    /// Cell the dwarf stands in (feet in this cell, on the block below).
-    pub pos: Pos,
-    step: Option<Step>,
-    job: Option<Job>,
-    idle: Idle,
-    /// What he does with no job, if anything; never set with a job. Not written when `None`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    doing: Option<Doing>,
-    /// His hunger and sleep. Not written when both are full (a save before needs reads so).
-    #[serde(default, skip_serializing_if = "Needs::is_full")]
-    needs: Needs,
-}
-
-impl Dwarf {
-    /// The block of the task he has taken, which his pickaxe works on or will: from when he sets out for it.
-    pub fn target_block(&self, world: &World) -> Option<Pos> {
-        self.dig_job().map(|job| job.worked_block(world))
-    }
-
-    pub fn activity(&self) -> Activity {
-        match &self.job {
-            // For the one before him on the stairs.
-            _ if self.step.as_ref().is_some_and(|s| s.wait > 0) => Activity::Idle,
-            None if self.step.is_some() => Activity::Walking,
-            None => Activity::Idle,
-            Some(Job::Dig(DigJob {
-                stage: DigStage::Digging { .. },
-                ..
-            })) => Activity::Digging,
-            // A hauler never stands still with his job: he picks up and puts down on arrival.
-            Some(Job::Dig(_) | Job::Haul(_)) => Activity::Walking,
-            // Eating or asleep, he stands still.
-            Some(Job::Need(_)) if self.step.is_none() => Activity::Idle,
-            Some(Job::Need(_)) => Activity::Walking,
-        }
-    }
-
-    /// Ticks until the next pickaxe hit lands, from 1 to `DIG_HIT_TICKS`, while digging; the view
-    /// times its swing on it.
-    pub fn ticks_to_next_hit(&self) -> Option<u32> {
-        match &self.job {
-            Some(Job::Dig(DigJob {
-                stage: DigStage::Digging { until_next, .. },
-                ..
-            })) => Some(*until_next),
-            _ => None,
-        }
-    }
-
-    /// What he does now and why.
-    pub fn why(&self) -> Why {
-        let job = match &self.job {
-            Some(Job::Dig(job)) => job,
-            Some(Job::Haul(h)) => {
-                return Why::Haul {
-                    kind: h.kind,
-                    carrying: h.carrying,
-                };
-            }
-            Some(Job::Need(NeedJob::Eat { left, .. })) => return Why::Eat { eating: *left > 0 },
-            Some(Job::Need(NeedJob::Sleep { asleep, .. })) => {
-                return Why::Sleep { asleep: *asleep };
-            }
-            None => return self.why_idle(),
-        };
-        match job.stage {
-            DigStage::Digging { waiting: true, .. } => Why::Waiting { order: job.order },
-            ref stage => Why::Task {
-                order: job.order,
-                priority: job.priority,
-                distance: job.distance,
-                digging: matches!(stage, DigStage::Digging { .. }),
-                felling: job.kind == OrderKind::Fell,
-                smoothing: job.kind.is_smoothing(),
-                floor: job.kind == OrderKind::SmoothFloor,
-                building: job.kind.builds(),
-                fetching: matches!(stage, DigStage::Fetching { .. }),
-            },
-        }
-    }
-
-    /// `why` with no job.
-    fn why_idle(&self) -> Why {
-        if let Some(doing) = &self.doing {
-            return Why::FreeTime {
-                pastime: doing.pastime(),
-                out_of_reach: self.idle == Idle::NoneReachable,
-            };
-        }
-        match self.idle {
-            Idle::NoTask => Why::NoTask,
-            Idle::NoneReachable => Why::NoneReachable,
-            Idle::StepAside => Why::StepAside,
-        }
-    }
-
-    /// What he does on free time, if he is on it.
-    pub fn pastime(&self) -> Option<Pastime> {
-        self.doing.as_ref().map(Doing::pastime)
-    }
-
-    /// The dwarf he chats with, if he does.
-    pub fn chatting_with(&self) -> Option<DwarfId> {
-        match self.pastime() {
-            Some(Pastime::Chat(with)) => Some(with),
-            _ => None,
-        }
-    }
-
-    /// How he stands in his chat and the way he looks, if he chats.
-    pub fn chat_pose(&self) -> Option<(ChatPose, Dir)> {
-        self.doing.as_ref().and_then(Doing::chat_pose)
-    }
-
-    /// Block of the task he took (walked to or dug), if any.
-    pub fn job_target(&self) -> Option<Pos> {
-        self.dig_job().map(|j| j.target)
-    }
-
-    /// The task he took, as he does it, if any.
-    fn dig_job(&self) -> Option<&DigJob> {
-        self.job.as_ref().and_then(Job::dig)
-    }
-
-    /// His haul, if he hauls an item to the stockpile.
-    pub fn haul_job(&self) -> Option<&HaulJob> {
-        self.job.as_ref().and_then(Job::haul)
-    }
-
-    /// The item he carries, if any.
-    pub fn carrying(&self) -> Option<ItemKind> {
-        let to_lay = |j: &DigJob| j.stone && !matches!(j.stage, DigStage::Digging { .. });
-        if self.dig_job().is_some_and(to_lay) {
-            return Some(ItemKind::Stone);
-        }
-        self.haul_job().filter(|h| h.carrying).map(|h| h.kind)
-    }
-
-    /// The cell he goes to after the move under way, if he walks on.
-    pub fn next_cell(&self) -> Option<Pos> {
-        self.way_on()?.front().copied()
-    }
-
-    /// The cells he goes to after the move under way, if he walks on.
-    fn way_on(&self) -> Option<&VecDeque<Pos>> {
-        match (&self.job, &self.doing) {
-            (Some(Job::Dig(job)), _) => match &job.stage {
-                DigStage::Walking { path } | DigStage::Fetching { path, .. } => Some(path),
-                DigStage::Digging { .. } => None,
-            },
-            (Some(Job::Haul(job)), _) => Some(job.path()),
-            (Some(Job::Need(job)), _) => Some(job.path()),
-            (None, doing) => doing.as_ref().and_then(Doing::path),
-        }
-    }
-
-    /// The move under way, if any.
-    pub fn movement(&self) -> Option<Movement> {
-        self.step.as_ref().map(|s| Movement {
-            kind: s.kind,
-            from: self.pos,
-            to: s.to,
-            elapsed: s.elapsed,
-            wait: s.wait,
-            pace: s.pace,
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Event {
-    /// A dwarf took (reserved) the task.
-    OrderStarted { order: OrderId, dwarf: DwarfId },
-    /// The dwarf can no longer reach the task he took: it is free again, for him or another.
-    TaskReleased { order: OrderId, dwarf: DwarfId },
-    /// A pickaxe hit landed this tick. `hit` counts from 1 to `hits_needed`.
-    DigHit {
-        order: OrderId,
-        dwarf: DwarfId,
-        target: Pos,
-        hit: u32,
-        hits_needed: u32,
-    },
-    OrderCompleted {
-        order: OrderId,
-        dwarf: DwarfId,
-        target: Pos,
-    },
-    OrderFailed {
-        order: OrderId,
-        target: Pos,
-        reason: DigError,
-    },
-    /// One of a ladder's orders, `order` (a level, or the dig over its top), failed at `target`
-    /// for `reason`, and every order of that ladder not done yet went with it: `dropped` orders
-    /// taken off in all, this one included (`Sim::cancelled_with`). Told instead of an
-    /// `OrderFailed`. The ladder links levels `from` (the end it is dug from) and `to`; its levels
-    /// already dug stay, a ladder from `from` to `reached`, `None` when not one was dug. Its
-    /// journal line: `Sim::journal_line`.
-    LadderStopped {
-        order: OrderId,
-        target: Pos,
-        reason: DigError,
-        from: i32,
-        to: i32,
-        reached: Option<i32>,
-        dropped: u32,
-    },
-    /// Something came in the way of the room from `low` to `high`, a cavern say: what was left of it is ordered anew, up by
-    /// `access`. Told instead of the `OrderFailed` of its orders.
-    RoomReplanned {
-        low: Pos,
-        high: Pos,
-        access: Option<Access>,
-    },
-    /// A dig opened onto space nobody had seen, a cavern, from its first swing on: it and the
-    /// blocks around it are known now (see `known`). `at` is its block next to the order's block,
-    /// `blocks` its open blocks; the dwarf and his order are the cause.
-    CavernFound {
-        at: Pos,
-        blocks: u32,
-        dwarf: DwarfId,
-        order: OrderId,
-    },
-    /// Two free dwarves next to each other started chatting; `a` began it.
-    ChatStarted { a: DwarfId, b: DwarfId },
-    /// `dwarf` put the last item the stockpile had room for in it: it is full, and `loose` items
-    /// it has no room for still lie loose. Once per filling: at the delivery that leaves no room
-    /// and no other hauler on his way.
-    StockpileFull { dwarf: DwarfId, loose: u32 },
-    /// `dwarf`'s `need` fell below its urgent mark: it comes before his work now.
-    NeedUrgent { dwarf: DwarfId, need: Need },
-    /// `dwarf`'s `need` is empty: starving or exhausted, he swings slower until it is served.
-    NeedEmpty { dwarf: DwarfId, need: Need },
-    /// `dwarf` left the task he took for his urgent `need`: it is free again.
-    TaskLeft {
-        order: OrderId,
-        dwarf: DwarfId,
-        need: Need,
-    },
-    /// `dwarf` is hungry and no ration lies where he can walk (once, until he finds one).
-    NoFood { dwarf: DwarfId },
-    /// `dwarf` took a ration in cell `at` and eats it.
-    Eating { dwarf: DwarfId, at: Pos },
-    /// A ration taken left `rations` in the colony: as many as its dwarves eat in
-    /// `FOOD_LOW_DAYS` (told as it falls there), or none.
-    FoodLow { rations: u32 },
-}
-
-/// A block that changed: dug out (to air) or carved (a cube to a ramp of the same material).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BlockChange {
-    pub pos: Pos,
-    pub from: Block,
-    pub to: Block,
-}
-
-/// What one tick changed, so the view can update coarsely.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TickReport {
-    pub tick: u64,
-    pub events: Vec<Event>,
-    pub changed_blocks: Vec<BlockChange>,
-    /// Blocks seen for the first time that look different now (unknown blocks look like rock):
-    /// a cavern and its walls when one is found.
-    pub revealed: Vec<Pos>,
-    /// Items appeared, moved or were taken (the views redraw them).
-    pub items_changed: bool,
-    /// The cells of the trees felled this tick: gone from the world (the views take them away).
-    pub felled: Vec<Pos>,
-    /// Chunks whose mesh must be rebuilt: the changed and revealed blocks' chunks and any chunk touching them
-    /// (face culling and corner shading look one block across chunk borders). Sorted, unique.
-    pub changed_chunks: Vec<ChunkPos>,
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Sim {
@@ -606,86 +156,6 @@ pub struct Sim {
     /// Every step at `Pace::Plain`: a test switch (`set_fast_walk`). Not saved.
     #[serde(skip)]
     one_pace: bool,
-}
-
-/// A cached `Sim::reaches()`: derived state, so two sims that differ only in it are equal.
-#[derive(Clone, Debug, Default)]
-struct ReachCache(Option<Vec<Reach>>);
-
-impl PartialEq for ReachCache {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-/// The free orders of rooms refused by the trap rule, which are offered again (`Sim::tried_again`), and the other dwarves'
-/// orders they were refused with: refused still as long as these, the world and the regions are the same. Each with whether it was
-/// when nobody digs (`Sim::plan`, `stuck`). Derived state.
-#[derive(Clone, Debug, Default)]
-struct Trapping {
-    others: Vec<(Pos, OrderKind)>,
-    orders: Vec<((Pos, OrderKind), bool)>,
-    /// Where dwarves stand in rooms ordered: there they keep others from cutting ground off (`Sim::cuts_off_leftovers`).
-    in_rooms: Vec<Pos>,
-}
-
-impl PartialEq for Trapping {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-/// The set of `Sim::leaving_blocks`, with what it was built from: the stamps of the tasks and the world, and the orders
-/// being dug, by dwarf. Derived state.
-#[derive(Clone, Debug, Default)]
-struct LeavingCache(RefCell<Option<(LeavingKey, Arc<BTreeSet<Pos>>)>>);
-
-type LeavingKey = (u64, u64, Vec<OrderId>);
-
-impl PartialEq for LeavingCache {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-/// A copy of the world to do orders on and undo them, and the arrays of a path search: new ones cost the size of the
-/// world, for each dwarf who looks for a task. The copy is the world as long as it has its stamp; a change to the world
-/// is made to both (`Sim::change_world`), and one made otherwise, or while the copy is out, only costs a new copy.
-/// Derived state.
-#[derive(Debug, Default)]
-struct KeptScratch {
-    world: Option<(u64, World)>,
-    path: PathSearch,
-}
-
-/// Empty: made again when needed.
-impl Clone for KeptScratch {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-impl PartialEq for KeptScratch {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-/// A kept `PathSearch`: scratch space, so two sims that differ only in it are equal.
-#[derive(Debug, Default)]
-struct PathCache(PathSearch);
-
-/// Empty: a search reads nothing the ones before it left, and sizes the arrays when they do not fit.
-impl Clone for PathCache {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-impl PartialEq for PathCache {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
 }
 
 impl Sim {
@@ -1216,279 +686,11 @@ impl Sim {
         }
         Some(job)
     }
-
-    /// One tick of dwarf `i` digging. Every `swing_ticks` the pickaxe swings: the order is
-    /// checked again (`holds_at_swing`); the last hit of a block is held while a dwarf stands on
-    /// it, and fails the task when it would trap one (`change_traps`); then the hit lands. A
-    /// block's last hit digs or carves it; the target's completes the order. `None` once the
-    /// task is done, released or failed.
-    fn dig(&mut self, i: usize, mut job: DigJob, report: &mut TickReport) -> Option<DigJob> {
-        let DigStage::Digging {
-            mut hits,
-            mut until_next,
-            mut waiting,
-        } = job.stage
-        else {
-            unreachable!("a digging job");
-        };
-        until_next -= 1;
-        if until_next == 0 {
-            let block = job.worked_block(&self.world);
-            if !self.holds_at_swing(i, &job, report) {
-                return None;
-            }
-            let felling = job.kind == OrderKind::Fell;
-            let hits_needed = hits_needed(&self.world, block, job.kind)
-                .expect("an order's blocks were checked diggable just now");
-            let last = hits + 1 >= hits_needed;
-            // A block smoothed stays under who stands on it.
-            let smoothing = job.kind.is_smoothing();
-            waiting = last && !smoothing && self.someone_on(block, i);
-            if waiting {
-                // Blocks and dwarves do not fall: hold the last hit until he is off.
-                until_next = 1;
-            } else {
-                let to =
-                    match job.kind {
-                        OrderKind::Smooth => (self.world.block(block))
-                            .with_smooth_sides(torch_side(&self.world, block, self.dwarves[i].pos)),
-                        kind => block_after(&self.world, block, job.target, kind),
-                    };
-                // Felling changes no block: it only adds ground, and traps nobody. Nor does smoothing.
-                if last && !felling && !smoothing && self.change_traps(block, to) {
-                    if self.tried_again(job.order, DigError::WouldTrap) {
-                        self.release(i, &job, report);
-                    } else {
-                        self.fail_job(i, &job, DigError::WouldTrap, report);
-                    }
-                    return None;
-                }
-                let dwarf = self.dwarves[i].id;
-                hits += 1;
-                until_next = self.swing_ticks(i);
-                report.events.push(Event::DigHit {
-                    order: job.order,
-                    dwarf,
-                    target: block,
-                    hit: hits,
-                    hits_needed,
-                });
-                if hits >= hits_needed {
-                    if felling {
-                        self.fell_tree(block, report);
-                    } else {
-                        self.change_block(block, to, (dwarf, job.order), report);
-                    }
-                    if block == job.target {
-                        self.tasks.retain(|t| t.id != job.order);
-                        report.events.push(Event::OrderCompleted {
-                            order: job.order,
-                            dwarf,
-                            target: job.target,
-                        });
-                        return None;
-                    }
-                    // The headroom is clear; the ramp is carved next, from hit 1.
-                    hits = 0;
-                }
-            }
-        }
-        job.stage = DigStage::Digging {
-            hits,
-            until_next,
-            waiting,
-        };
-        Some(job)
-    }
-
-    /// The checks at each swing of dwarf `i` at his job. The first swing makes the order's blocks
-    /// and the blocks around them known, as a finished dig does (later swings find nothing new):
-    /// orders are checked on the world as known, where the unknown is rock, and a cavern the
-    /// swing opens onto may change the verdict, so the order is then planned again, every rule of
-    /// `check_order`. Then its blocks' own rules, which another dwarf's work may have broken since
-    /// it was taken. False once the task is released or failed: a block is only ever dug or
-    /// carved when its order holds on the world as it is around it.
-    fn holds_at_swing(&mut self, i: usize, job: &DigJob, report: &mut TickReport) -> bool {
-        let cause = (self.dwarves[i].id, job.order);
-        let hidden_below = !self.known.contains(job.target.down());
-        let mut found = false;
-        for b in order_blocks(&self.world, job.target, job.kind) {
-            found |= self.reveal_around(b, cause, report);
-        }
-        if found && self.plan_again(i, job, hidden_below, report).is_none() {
-            return false;
-        }
-        if let Err(reason) = check_blocks(&self.world, job.target, job.kind) {
-            self.fail_job(i, job, reason, report);
-            return false;
-        }
-        true
-    }
-
-    /// Plans dwarf `i`'s job again, the world having changed: the new path, or `None` once the
-    /// task is released (he can no longer reach it; another dwarf may) or failed (nobody can do
-    /// it). `hidden_below`: the block under the target was unknown before this swing, so a
-    /// missing support is a cavern found below.
-    fn plan_again(
-        &mut self,
-        i: usize,
-        job: &DigJob,
-        hidden_below: bool,
-        report: &mut TickReport,
-    ) -> Option<Vec<Pos>> {
-        let reason = match self.plan_alone(i, job.target, job.kind) {
-            Ok(path) => return Some(path),
-            Err(e) if e == DigError::Unreachable || self.tried_again(job.order, e) => {
-                self.release(i, job, report);
-                return None;
-            }
-            Err(DigError::NoSupport) if hidden_below => DigError::CavernBelow,
-            Err(reason) => reason,
-        };
-        self.fail_job(i, job, reason, report);
-        None
-    }
-
-    /// Dwarf `i` gives `job` up: his task stays in the list, for whoever can do it.
-    fn release(&mut self, i: usize, job: &DigJob, report: &mut TickReport) {
-        self.keep_progress(job);
-        report.items_changed |= job.stone;
-        self.lay_down(i, Some(job));
-        report.events.push(Event::TaskReleased {
-            order: job.order,
-            dwarf: self.dwarves[i].id,
-        });
-    }
-
-    /// A dwarf leaves `job`, his task, undone: the hits he landed on its block stay with the task
-    /// (`Task::progress`), for whoever takes it next.
-    fn keep_progress(&mut self, job: &DigJob) {
-        let DigStage::Digging { hits, .. } = job.stage else {
-            return;
-        };
-        if hits == 0 {
-            return;
-        }
-        let block = job.worked_block(&self.world);
-        if let Some(task) = self.tasks.iter_mut().find(|t| t.id == job.order) {
-            task.progress = Some((block, hits));
-        }
-    }
-
-    /// Digs or carves `pos` (the dwarf's work, `cause`), then applies the reveal rule around it
-    /// (`reveal_around`). A stockpile cell on it leaves the stockpile and items lying on it fall
-    /// (`items_after_change`: only the cell above it can lose its ground, a ramp's own cell keeps
-    /// the cube under it; haulers on their way to them follow), and rock leaves a stone at the
-    /// digger's feet, or the nearest cell where it fits (`Items::landing`).
-    fn change_block(
-        &mut self,
-        pos: Pos,
-        to: Block,
-        cause: (DwarfId, OrderId),
-        report: &mut TickReport,
-    ) {
-        let from = self.truth.block(pos);
-        if from == to {
-            return;
-        }
-        debug_assert!(
-            self.known.contains(pos),
-            "a dwarf works on known blocks only"
-        );
-        self.truth.set_block(pos, to);
-        self.change_world(|w| w.set_block(pos, to));
-        report.changed_blocks.push(BlockChange { pos, from, to });
-        let revealed = report.revealed.len();
-        self.reveal_around(pos, cause, report);
-        let changed: Vec<Pos> = [pos]
-            .into_iter()
-            .chain(report.revealed[revealed..].iter().copied())
-            .collect();
-        self.update_reaches(&changed);
-        let feet = self.dwarves[cause.0.0 as usize].pos;
-        if from.kind() == BlockKind::Air || from.is_ladder() {
-            // Laid, or a ladder taken down or walled up: its stone came off when it was carved.
-            report.items_changed |= self.clear_cell(pos, feet);
-            self.unhang_torches(pos, report);
-            return;
-        }
-        if to.is_full() {
-            return; // the block stays: nothing falls, no stone comes off it
-        }
-        report.items_changed |= self.items_after_change(pos);
-        if let Some(kind) = ItemKind::from_dug(from.kind()) {
-            self.items.drop_at(&self.world, feet, kind);
-            report.items_changed = true;
-        }
-    }
-
-    /// Fells the tree in cell `pos`: it is gone from the world, its trunk and crown with it (they
-    /// are derived from it; the cell is ordinary ground of what is under it, a dwarf may stand
-    /// there now) and `LOGS_PER_TREE` logs lie in the cell (or where they fit, `Items::landing`).
-    /// No block changes, so nothing is revealed and no item falls.
-    fn fell_tree(&mut self, pos: Pos, report: &mut TickReport) {
-        self.truth.remove_object(pos);
-        self.change_world(|w| w.remove_object(pos));
-        self.update_reaches(&[pos]);
-        report.felled.push(pos);
-        for _ in 0..LOGS_PER_TREE {
-            self.items.drop_at(&self.world, pos, ItemKind::Log);
-        }
-        report.items_changed = true;
-    }
-
-    /// The reveal rule around `pos`, worked by a dwarf (`cause`; `Known::look_around`): what the
-    /// colony sees for the first time is copied into `world`, and each unseen space it opens onto
-    /// is a `CavernFound`. True when it found one: the only blocks seen for the first time that
-    /// can change an order's verdict are open ones (a cube of dirt is judged as the rock it
-    /// looked like), and an unknown open block is always part of a cavern.
-    fn reveal_around(
-        &mut self,
-        pos: Pos,
-        (dwarf, order): (DwarfId, OrderId),
-        report: &mut TickReport,
-    ) -> bool {
-        let mut newly = Vec::new();
-        let found = self.known.look_around(&self.truth, pos, &mut newly);
-        for p in newly {
-            let block = self.truth.block(p);
-            if self.world.block(p) != block {
-                self.change_world(|w| w.set_block(p, block));
-                report.revealed.push(p);
-            }
-        }
-        if found.is_empty() {
-            return false;
-        }
-        self.reach_cache = ReachCache::default();
-        self.trapping = Trapping::default();
-        report
-            .events
-            .extend(found.into_iter().map(|(at, blocks)| Event::CavernFound {
-                at,
-                blocks,
-                dwarf,
-                order,
-            }));
-        true
-    }
 }
 
 /// Whether dwarves walk on `p` or can get to it: one of the regions `reaches` holds it.
 fn walked(reaches: &[Reach], p: Pos) -> bool {
     reaches.iter().any(|r| r.contains(p))
-}
-
-/// Hits to take `block`, one of an order's blocks (`order_blocks`): its material's, or
-/// `FELL_HITS` for a tree. `None` for a block no pickaxe takes.
-fn hits_needed(world: &World, block: Pos, kind: OrderKind) -> Option<u32> {
-    match kind {
-        OrderKind::Fell => Some(FELL_HITS),
-        OrderKind::Smooth | OrderKind::SmoothFloor => Some(SMOOTH_HITS),
-        OrderKind::Fill | OrderKind::TakeLadder => Some(BUILD_HITS),
-        OrderKind::Build(_) | OrderKind::BuildWind(_) if world.is_air(block) => Some(BUILD_HITS),
-        _ => world.get(block).dig_hits(),
-    }
 }
 
 /// Names for new dwarves, drawn from the seed.
