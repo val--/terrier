@@ -362,6 +362,22 @@ static func solve(skel: Skeleton3D, thigh: int, calf: int, foot: int, target: Ve
 	_aim(skel, calf, c2 - b2, a + dir * d - b2)
 
 
+## Arm `ids` (shoulder, elbow, hand) reaches `to`, its elbow on the side it is on, folded no closer than `folds` and straight but for `slack`.
+static func bend_arm(skel: Skeleton3D, ids: Array, to: Vector3, folds := 0.001, slack := 0.001) -> void:
+	var at := ids.map(func(b: int) -> Vector3: return skel.get_bone_global_pose(b).origin)
+	var upper: float = at[0].distance_to(at[1])
+	var fore: float = at[1].distance_to(at[2])
+	var way: Vector3 = to - at[0]
+	var far := clampf(way.length(), absf(upper - fore) + folds, upper + fore - slack)
+	way = way.normalized()
+	var pole: Vector3 = (at[1] - at[0]).slide(way).normalized()
+	var along := (upper * upper - fore * fore + far * far) / (2.0 * far)
+	var elbow: Vector3 = at[0] + way * along + pole * sqrt(maxf(upper * upper - along * along, 0.0))
+	_aim(skel, ids[0], at[1] - at[0], elbow - at[0])
+	var bent := skel.get_bone_global_pose(ids[1]).origin
+	_aim(skel, ids[1], skel.get_bone_global_pose(ids[2]).origin - bent, at[0] + way * far - bent)
+
+
 static func _aim(skel: Skeleton3D, bone: int, from: Vector3, to: Vector3) -> void:
 	if from.length() < 1e-6 or to.length() < 1e-6:
 		return

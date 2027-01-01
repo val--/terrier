@@ -98,19 +98,7 @@ func _process_modification() -> void:
 ## Hand `i` moved `by` (the skeleton's units), turned as it was, its elbow on the side it is on.
 func _move(skel: Skeleton3D, i: int, by: Vector3) -> void:
 	var ids: Array = _gestures._arms[i]
-	var at := ids.map(func(b: int) -> Vector3: return skel.get_bone_global_pose(b).origin)
 	var hand: Transform3D = skel.get_bone_global_pose(ids[2])
-	var upper: float = at[0].distance_to(at[1])
-	var fore: float = at[1].distance_to(at[2])
-	var way: Vector3 = at[2] + by - at[0]
-	var far := clampf(way.length(), absf(upper - fore) + 0.01, upper + fore - 0.002)
-	var along := way.normalized()
-	var pole: Vector3 = at[1] - at[0]
-	pole = (pole - along * pole.dot(along)).normalized()
-	var ahead := (upper * upper - fore * fore + far * far) / (2.0 * far)
-	var joint: Vector3 = at[0] + along * ahead + pole * sqrt(maxf(upper * upper - ahead * ahead, 0.0))
-	FootPlacement._aim(skel, ids[0], at[1] - at[0], joint - at[0])
-	var elbow := skel.get_bone_global_pose(ids[1]).origin
-	FootPlacement._aim(skel, ids[1], skel.get_bone_global_pose(ids[2]).origin - elbow, at[0] + along * far - elbow)
+	FootPlacement.bend_arm(skel, ids, hand.origin + by, 0.01, 0.002)
 	hand.origin = skel.get_bone_global_pose(ids[2]).origin
 	skel.set_bone_global_pose(ids[2], hand)

@@ -980,28 +980,9 @@ func _strike_over(skel: Skeleton3D) -> void:
 
 ## The hand of arm `ids` where `to` has it, turned as it is there, as near as the arm is long.
 func _put_hand(skel: Skeleton3D, ids: Array, to: Transform3D) -> void:
-	_bend_to(skel, ids, to.origin)
+	FootPlacement.bend_arm(skel, ids, to.origin)
 	to.origin = skel.get_bone_global_pose(ids[2]).origin
 	skel.set_bone_global_pose(ids[2], to)
-
-
-## Arm `ids` (shoulder, elbow, hand) reaches `to`, its elbow on the side it is on.
-func _bend_to(skel: Skeleton3D, ids: Array, to: Vector3) -> void:
-	var p: Array = ids.map(func(b: int) -> Vector3: return skel.get_bone_global_pose(b).origin)
-	var upper: float = p[0].distance_to(p[1])
-	var lower: float = p[1].distance_to(p[2])
-	var way: Vector3 = to - p[0]
-	var far := clampf(way.length(), absf(upper - lower) + 0.001, upper + lower - 0.001)
-	way = way.normalized()
-	var out: Vector3 = (p[1] - p[0]).slide(way).normalized()
-	var along := (upper * upper - lower * lower + far * far) / (2.0 * far)
-	var elbow: Vector3 = p[0] + way * along + out * sqrt(maxf(upper * upper - along * along, 0.0))
-	for turn in [[ids[0], ids[1], elbow], [ids[1], ids[2], p[0] + way * far]]:
-		var pose := skel.get_bone_global_pose(turn[0])
-		var from := (skel.get_bone_global_pose(turn[1]).origin - pose.origin).normalized()
-		var goal: Vector3 = (turn[2] - pose.origin).normalized()
-		pose.basis = Basis(Quaternion(from, goal)) * pose.basis
-		skel.set_bone_global_pose(turn[0], pose)
 
 
 ## Brings hand `i` to its point, `_hold` of the way: the elbow out and down.
