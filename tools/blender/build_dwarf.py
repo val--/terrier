@@ -1596,7 +1596,7 @@ def _finish_keys(keys, base, p):
 # right hand with the left foot, each two rungs a loop. In place: the view moves the dwarf up the
 # ladder with the sim and puts the loop where his height says (`LADDER_LOOP_M` of height a loop,
 # frame 0 with his feet's height on a level's floor), so going down plays it backwards, and his
-# planted feet are on the game's rungs. The ladder as crates/gd/src/mesher.rs draws it, in metres:
+# planted feet are on the game's rungs. The ladder as crates/gd/src/mesher/props.rs draws it, in metres:
 # made to his size: rungs every 1/8 m (LADDER_RUNGS), the first 1/16 m up, LADDER_RUNG thick, their front 0.0075 behind
 # the ladder's front (in the middle of the rails' depth), rails' middles 0.225 out from the ladder's
 # middle (LADDER_HALF_WIDTH), LADDER_RAIL across and deep, LADDER_GAP off the wall.
@@ -1816,7 +1816,7 @@ def planted(keys_of, base, block, frames):
 
 # --- Carry poses ------------------------------------------------------------------------------------
 
-# What a hauler holds, as the game draws it (godot/main.gd PEBBLE_SIZE, LOG_RADIUS, LOG_LENGTH),
+# What a hauler holds, as the game draws it (godot/ground_items.gd, LOG_RADIUS and its meshes),
 # in metres: the stone's depth (along his facing), width and height; the log's radius and length.
 # check_dwarf.py tests the items, so sized, against the body.
 STONE_M = (0.17, 0.2, 0.13)

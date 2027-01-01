@@ -341,6 +341,7 @@ var _marker_wedge: Mesh
 var _fell_marker: ArrayMesh
 ## The sun's energy over the whole world (sun.tscn).
 @onready var _whole_sun: float = $Sun.light_energy
+## Whether the shadows' fit waits for the next frame: the one a block is dug has enough to do.
 var _shadows_wait := false
 ## The height the cut's rim is drawn at now (_move_rim).
 var _rim := INF
@@ -3994,7 +3995,7 @@ func _drag_end() -> Vector3i:
 ## it takes milliseconds.
 func _check_area(to: Vector3i) -> Dictionary:
 	var key := [to, sim.terrain_version(), sim.items_version(), _orders_stamp]
-	# While the hover waits, as it told it last: a very large one takes longer to count than a frame has.
+	# While the hover waits, as it told it last: the frame a block is dug has enough to do without a very large count.
 	if _drag.get("key", []) != key and not (_hover_waits and _drag.get("key", [null])[0] == to):
 		_drag.key = key
 		var on: int = mini(_drag.block.y, to.y) if _digs_wall(_drag) else sim.view_level()

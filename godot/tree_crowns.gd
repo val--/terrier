@@ -43,7 +43,7 @@ var _tree_squares := {}
 var _thinned := {}
 var _thin_static := {}
 var _thin_key := []
-## Whether the crowns, and the shadows' fit, wait for the next frame: the one a block is dug has enough to do.
+## Whether the crowns wait for the next frame: the one a block is dug has enough to do.
 var _thin_waits := false
 ## By still point (_still_points) in sight, the crowns hiding it from _thin_seen.
 var _thin_points := {}

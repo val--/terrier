@@ -506,7 +506,7 @@ void fragment() {
 	bool covered = false;
 	if (all(greaterThanEqual(column, ivec2(0))) && all(lessThan(column, textureSize(roofs, 0)))) {
 		vec2 roof = texelFetch(roofs, column, 0).rg * 255.0;
-		// The turf over the edge of what is dug is still the meadow's (`mesher::OVERGROWN`).
+		// The turf over the edge of what is dug is still the meadow's (`mesher::borders::OVERGROWN`).
 		open = (roof.g > 0.5 || abs(UV.y - 0.35) < 0.03) && world_pos.y > roof.r - 0.01;
 		covered = world_pos.y < roof.r - 0.01;
 	}
@@ -1011,7 +1011,7 @@ vec3 side_of(float kind, vec3 normal) {
 	return kind < 0.05 ? vec3(to, 0.0, 0.0) : vec3(0.0, 0.0, to);
 }
 
-// Which faces are a smooth wall's sides (`mesher::SMOOTH`), and which a torch's flame (`mesher::FLAME`).
+// Which faces are a smooth wall's sides (`mesher::SMOOTH`), and which a torch's flame (`mesher::props::FLAME`).
 bool smoothed(float kind) {
 	return kind > 0.1 && kind < 0.4;
 }

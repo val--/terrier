@@ -15,7 +15,7 @@ pub const TREE_LEAVES: [f32; 3] = [
     0x2c as f32 / 255.0,
 ];
 
-/// sRGB colours of a ladder (`mesher::add_ladder`): its rails, a light seasoned wood, and its
+/// sRGB colours of a ladder (`mesher::props::add_ladder`): its rails, a light seasoned wood, and its
 /// rungs, peeled wood paler still. Both lighter than dirt (a87650) and warmer than rock (8b909c),
 /// so the ladder reads against either wall, in the shade of a shaft too, and against the dwarf's
 /// red and brown.
@@ -30,7 +30,7 @@ pub const RUNG_WOOD: [f32; 3] = [
     0x92 as f32 / 255.0,
 ];
 
-/// sRGB colours of a torch (`mesher::add_torch`): its iron, the iron where light catches it, the cloth
+/// sRGB colours of a torch (`mesher::props::add_torch`): its iron, the iron where light catches it, the cloth
 /// round its head, and its flame at its foot, middle and tip.
 pub const TORCH_IRON: [f32; 3] = [0.24, 0.24, 0.27];
 pub const TORCH_EDGE: [f32; 3] = [0.40, 0.40, 0.44];

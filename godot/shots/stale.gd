@@ -151,25 +151,46 @@ func _count_of_a_drag() -> String:
 	var from := at - Vector3i(2, 0, 2)
 	var to := at + Vector3i(2, 0, 2)
 	main.sim.set_view_level(at.y + 1)
+	var by_level: bool = main.world.level_mode()
+	main.world.set_level_mode(true)  # for the pointer to be looked at
 	main.sim.set_tool(main.tool_index("dig_down"))
 	var given: Dictionary = main.sim.order_area(from, to)
 	main._orders_changed()
 	main.sim.set_tool(main.tool_index("cancel"))
 	main._drag = {"block": from}
 	var before: String = main._check_area(to).text
+	# A still pointer on the block the drag ends on, looked at just now.
+	var pointer: Vector2 = main.camera.unproject_position(Vector3(to) + Vector3(0.5, 1.0, 0.5))
+	main._update_hover(pointer)
+	main._update_hover(pointer)
+	if main._hover_waits or not main.hover.hit or main._drag_end() != to:
+		main._drag = {}
+		return "the pointer is not on the end of the drag, or waits with nothing dug"
+	main._check_area(to)
 	var orders: int = main.sim.designated_blocks().size()
 	for i in 600:  # not main.gd's frames, which would drop this drag
 		main.sim.advance(kit.TICK)
 		if main.sim.designated_blocks().size() < orders:
 			break
+	main._update_hover(pointer)  # the frame of the dig: the count waits with the hover, for one frame
+	var waits: bool = main._hover_waits
+	var held: String = main._check_area(to).text if waits else ""
+	main._hover_terrain = -1  # as if another block was dug on the next frame
+	main._update_hover(pointer)
+	var over: bool = not main._hover_waits
 	var told: String = main._check_area(to).text
 	var due: String = main.sim.check_area(from, to).text
 	main._drag = {}
 	main.sim.order_area(from, to)
 	main._orders_changed()
 	main.sim.set_tool(tool)
+	main.world.set_level_mode(by_level)
 	if before == due:
 		return "nothing dug under the drag: %s" % given.text
+	if not waits or held != before:
+		return "the count does not wait out the frame of a dig"
+	if not over:
+		return "the count waits longer than the frame of a dig"
 	return "" if told == due else "the drag says '%s', not '%s'" % [told, due]
 
 

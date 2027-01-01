@@ -162,17 +162,14 @@ func fail(reason: String) -> bool:
 	return false
 
 
-## The crowns main.gd thins (_thin_crowns: kept from frame to frame, looked up square by square)
+## The crowns tree_crowns.gd thins (_thin_crowns: kept from frame to frame, looked up square by square)
 ## are those a fresh look finds: every standing tree against every dwarf in sight, item and order
-## (_crown_hides), from the view's direction now. With the 3D view drawn, the camera still. Fails
+## (_crown_hides), from the camera to each: the view has depth. With the 3D view drawn, the camera still. Fails
 ## and returns false when they differ.
 func crowns_agree(where: String) -> bool:
 	main.items._refresh_items()
 	for i in 2:  # after a dig, those over what stands still wait for a second look
 		main.crowns._thin_crowns()
-	var toward: Vector3 = main.camera.global_basis.z
-	var ahead: Vector2 = main.crowns._crown_ahead(toward)
-	var up_across: Vector3 = Vector3.UP - toward * toward.y
 	var points: Array[Vector3] = []
 	for p: Vector3 in main.crowns._still_points():
 		if not main.world.is_buried(p):
@@ -181,13 +178,15 @@ func crowns_agree(where: String) -> bool:
 		if view.visible and not main.world.is_buried(view.position):
 			points.append(view.position + Vector3.UP * (main.crowns.DWARF_LOOK as float))
 	var want := {}
-	for cell: Vector3i in main.crowns._tree_props:
-		var prop: Node3D = main.crowns._tree_props[cell]
-		for p in points:
-			var window := Rect2i(main.crowns._crown_columns(p, ahead) as Vector2i, Vector2i(9, 9))
+	for p in points:
+		var toward: Vector3 = (main.camera.global_position - p).normalized()
+		var ahead: Vector2 = main.crowns._crown_ahead(toward)
+		var up_across: Vector3 = Vector3.UP - toward * toward.y
+		var window := Rect2i(main.crowns._crown_columns(p, ahead) as Vector2i, Vector2i(9, 9))
+		for cell: Vector3i in main.crowns._tree_props:
+			var prop: Node3D = main.crowns._tree_props[cell]
 			if window.has_point(Vector2i(cell.x, cell.z)) and main.crowns._crown_hides(prop, p, toward, up_across):
 				want[prop] = true
-				break
 	var got: Dictionary = main.crowns._thinned
 	if want.size() != got.size() or not want.keys().all(func(k): return got.has(k)):
 		return fail("%s: %d crowns thinned, a fresh look at every tree finds %d" % [where,

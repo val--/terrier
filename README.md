@@ -804,7 +804,7 @@ follows the dwarf; changing it by hand turns follow off.
   time 0.22 ms with 3 lamps and 0.63 with 40 in one room (0.2 without any). Shots: `--lamps-only`
   (`shots/lamps.gd`, `83*.png`, in no other run).
 - A crown between the camera and a dwarf, an item or an order in sight (`TerrierView.is_out_of_sight`:
-  nothing under the shown floor or the ground) is thinned (`main.gd`
+  nothing under the shown floor or the ground) is thinned (`tree_crowns.gd`
   `_thin_crowns`: 60 % of its pixels left out in a fixed pattern, its shadow whole), so the player
   sees who chops under it and what lies there. Only when its leaves are on the line from the
   thing to the camera (`Props.crown_meets`; a dwarf's head, the middle of a crate): a tree
@@ -1538,7 +1538,8 @@ tools/golden-shots "$PWD/out/golden-after"
 tools/compare-shots "$PWD/out/golden-before" "$PWD/out/golden-after"   # needs Python's Pillow
 ```
 
-`golden-shots` imports the models and textures first, so a changed one is what it draws.
+`golden-shots` imports the models and textures first, so a changed one is what it draws. Last it runs
+`--stale-only`, `--caps-only` and `--plants-only`, which take no shot and fail by themselves (under a minute more).
 `compare-shots` prints for each shot how many pixels differ and by how much at most, and exits 1 on any
 difference, and on a shot of the set (`tools/golden-set.txt`) that is in neither folder; `--pixels N` lets N pixels a shot differ, `--delta D` any number by D of 255 or less,
 `--diff <dir>` saves where they are. Still pictures do not show a shimmer or a stutter.
@@ -2943,8 +2944,8 @@ Not in the sim yet. The two parts have different owners:
   (`Sim::items_after_change`); taking cells out (`Sim::remove_stockpile`) leaves their stacks
   loose in place. The map gives a stockpile cell on the shown level a quiet mauve fill under its
   sign (`slice::STOCKPILE_BG`, part of the terrain layer, repainted when the stockpile changes);
-  the 3D view a trodden floor (`stockpile.gdshader`: it darkens the ground, so it is lit as the ground is; `main.gd`
-  `TRODDEN_GRASS`, `TRODDEN_GROUND`), with logs laid end to end round the whole but along a wall (`ground_items.gd` `RAIL_RADIUS`,
+  the 3D view a trodden floor (`stockpile.gdshader`: it darkens the ground, so it is lit as the ground is; `ground_items.gd`
+  `TRODDEN_GRASS`, `TRODDEN_GROUND`), with logs laid end to end round the whole but along a wall (`RAIL_RADIUS`,
   `TerrierSim.stockpile_walls`), which the dwarves step over or on (`FootPlacement.low`, `DwarfView.rails`), the stack's
   pebbles on it.
 - Hauling (`crates/sim/src/sim/haul.rs`, whose module doc holds the rules). A dwarf with no task
