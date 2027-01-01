@@ -2873,7 +2873,7 @@ Not in the sim yet. The two parts have different owners:
   one line per pair a minute at most; in 3D a chatting dwarf turns to the way the sim has him look.
 - The hidden underground (`crates/sim/src/known.rs`), in a world with caverns only. A world is
   generated with them or not (`worldgen::generate`'s `caverns`, `Sim::with_size`): a new game has
-  none (`Sim::new`, the game's default; `--caverns` turns them on, `TerrierSim.set_caverns`; the
+  none (`Sim::new`, the game's default; `--caverns` turns them on, `TerrierSim.new_game`; the
   shots run with them, the world they were made for, but for `shots/underground.gd`). Without
   caverns no open space is hidden, and the colony knows the whole world from the start
   (`Known::all`): nothing is unknown, no "Discovery" line ever comes, the world as known is the

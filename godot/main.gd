@@ -598,6 +598,7 @@ func _ready() -> void:
 	# --dwarves=N starts with N dwarves (3 by default); the scripted shots film one.
 	var filming := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--shots="))
 	var dwarf_count := 1 if filming else 0
+	var across := Vector2i.ZERO  # the sim's own
 	if filming:  # two runs show the same thing
 		seed(0)
 		GameSpeed.follow_frames(get_tree())
@@ -627,16 +628,14 @@ func _ready() -> void:
 			rig.set_angle(START_ANGLE)
 		else:
 			_start_view_3d()
-		sim.set_world_size(GAME_WORLD_SIDE, GAME_WORLD_SIDE)
+		across = Vector2i.ONE * GAME_WORLD_SIDE
 	# A calm lowland, in broad flats; the broken one of the first versions with --broken-land, and in the shots and benches (but --bench-play), made for it,
 	# but with --calm-land.
-	if "--calm-land" in OS.get_cmdline_user_args() or played and not "--broken-land" in OS.get_cmdline_user_args():
-		sim.set_calm_land(true)
+	var calm := "--calm-land" in OS.get_cmdline_user_args() or played and not "--broken-land" in OS.get_cmdline_user_args()
 	# --caverns: a world with hidden caverns, the colony knowing only what it has seen (none by
 	# default: it knows the whole world). The shots run in the world they were made for, with
 	# caverns (underground.gd turns them off itself).
-	if filming or "--caverns" in OS.get_cmdline_user_args():
-		sim.set_caverns(true)
+	var caverns := filming or "--caverns" in OS.get_cmdline_user_args()
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--dwarves="):
 			dwarf_count = arg.trim_prefix("--dwarves=").to_int()
@@ -652,20 +651,18 @@ func _ready() -> void:
 				printerr("--world takes a size in cells: N or XxZ (--world=128, --world=128x96)")
 				get_tree().quit(1)
 				return
-			var refused := sim.set_world_size(sides[0].to_int(), sides[-1].to_int())
+			var refused := TerrierSim.size_refused(sides[0].to_int(), sides[-1].to_int())
 			if refused != "":
 				printerr("--world: %s" % refused)
 				get_tree().quit(1)
 				return
-	if dwarf_count > 0:
-		sim.set_dwarf_count(dwarf_count)
+			across = Vector2i(sides[0].to_int(), sides[-1].to_int())
 	saves = SaveGame.new(_save_path())
 	looks = DwarfLooks.new(saves.path)
 	var resumed := saves.resume(sim)
-	if get_tree().root.has_meta(SaveGame.NEW_SEED):
-		if not resumed.loaded:
-			sim.seed = get_tree().root.get_meta(SaveGame.NEW_SEED)
-		get_tree().root.remove_meta(SaveGame.NEW_SEED)
+	if not resumed.loaded:
+		sim.new_game(get_tree().root.get_meta(SaveGame.NEW_SEED, sim.seed), across, dwarf_count, caverns, calm)
+	get_tree().root.remove_meta(SaveGame.NEW_SEED)
 	# The rock under the land, for a new game as for one saved before there was as much of it.
 	var deeper: int = 0 if not played and not "--deep" in OS.get_cmdline_user_args() else sim.deepen(GAME_WORLD_LEVELS)
 	var placed := sim.objects()

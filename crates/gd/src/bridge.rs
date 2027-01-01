@@ -15,15 +15,15 @@ use std::path::Path;
 use godot::prelude::*;
 use terrier_sim::level::Level;
 use terrier_sim::path::{Reach, ladder_mouth, standing_position};
-use terrier_sim::worldgen::{Land, check_size};
+use terrier_sim::worldgen::{DEFAULT_SIZE, Land, check_size};
 use terrier_sim::{
     Access, Activity, Block, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, DugRoom, Dwarf,
     DwarfId, Event, FixedClock, HUNGER_FULL, ItemKind, MORE_WAYS, MoreWay, MoveKind, Movement,
     ObjectKind, OrderId, OrderKind, Outlet, OutletOf, Pace, Pastime, Place, Pos, ROOM_HEIGHTS,
-    RoomAccess, RoomError, RoomPlan, RoomState, RoomWish, RoomWork, SLEEP_FULL, STEP_TICKS, Sim,
-    StockpileError, TICKS_PER_SECOND, TREE_LEVELS, TickReport, WELL_HEIGHTS, WayKind, Why, World,
-    in_sight, is_floor, is_well, ladder_steps, ladder_stop_reason, tree_height, tree_variant,
-    wall_column,
+    RoomAccess, RoomError, RoomPlan, RoomState, RoomWish, RoomWork, SLEEP_FULL, START_DWARVES,
+    STEP_TICKS, Sim, StockpileError, TICKS_PER_SECOND, TREE_LEVELS, TickReport, WELL_HEIGHTS,
+    WayKind, Why, World, in_sight, is_floor, is_well, ladder_steps, ladder_stop_reason,
+    tree_height, tree_variant, wall_column,
 };
 
 use crate::blocked::{self, Obstacle};
@@ -47,6 +47,9 @@ use crate::{dict, dir_vector, floor_centre, ramp_vector, to_pos, to_v3i};
 
 /// At most this many ticks per frame; a longer stall drops time instead of bursting.
 const MAX_TICKS_PER_FRAME: u32 = 8;
+
+/// The world until `new_game` or `load_game`, the smallest there is: nobody sees it, and the whole of another would be thrown away.
+const SMALLEST: Pos = Pos::new(24, 16, 16);
 
 #[derive(GodotClass)]
 #[class(base=Node)]
@@ -87,7 +90,7 @@ pub struct TerrierSim {
     needs: bool,
     /// Hidden caverns in this game's world and every new one's (`set_caverns`); none by default.
     caverns: bool,
-    /// How the lowland of this game's world and every new one's lies (`set_calm_land`).
+    /// How the lowland of this game's world and every new one's lies (`new_game`).
     land: Land,
     /// For the stairs tool: the cell last asked about (`tool_order`), up or down, and the ramp
     /// proposed there (`stairs::ways`). Kept while the cursor stays on that cell and the sim accepts it, so the
@@ -168,7 +171,7 @@ impl INode for TerrierSim {
     fn init(base: Base<Node>) -> Self {
         let mut this = Self {
             seed: 42,
-            sim: Sim::new(42),
+            sim: Sim::with_size(42, SMALLEST, START_DWARVES, false),
             clock: FixedClock::default(),
             facing: Vec::new(),
             dig_check: DigCheckCache::default(),
@@ -199,15 +202,7 @@ impl TerrierSim {
     fn set_seed(&mut self, seed: i64) {
         if seed != self.seed {
             self.seed = seed;
-            let (size, count) = (self.sim.world().size(), self.sim.dwarves().len());
-            self.start(new_sim(
-                seed,
-                size,
-                count,
-                self.needs,
-                self.caverns,
-                self.land,
-            ));
+            self.restart(self.sim.world().size(), self.sim.dwarves().len());
         }
     }
 
@@ -217,15 +212,7 @@ impl TerrierSim {
     fn set_dwarf_count(&mut self, count: i64) {
         match usize::try_from(count) {
             Ok(count) if count > 0 => {
-                let size = self.sim.world().size();
-                self.start(new_sim(
-                    self.seed,
-                    size,
-                    count,
-                    self.needs,
-                    self.caverns,
-                    self.land,
-                ));
+                self.restart(self.sim.world().size(), count);
             }
             _ => godot_error!("a game needs 1 dwarf or more, not {count}"),
         }
@@ -237,23 +224,41 @@ impl TerrierSim {
     #[func]
     fn set_world_size(&mut self, x: i64, z: i64) -> GString {
         let levels = self.sim.world().size().y;
-        let (Ok(x), Ok(z)) = (i32::try_from(x), i32::try_from(z)) else {
-            return GString::from(format!("world {x} x {z} is out of range").as_str());
-        };
-        let size = Pos::new(x, levels, z);
-        if let Err(e) = check_size(size) {
-            return GString::from(e.as_str());
+        match size_of(x, levels, z) {
+            Ok(size) => {
+                self.restart(size, self.sim.dwarves().len());
+                GString::new()
+            }
+            Err(e) => GString::from(e.as_str()),
         }
-        let count = self.sim.dwarves().len();
-        self.start(new_sim(
-            self.seed,
-            size,
-            count,
-            self.needs,
-            self.caverns,
-            self.land,
-        ));
-        GString::new()
+    }
+
+    /// Why a new game cannot have a world of `x` by `z` cells (`new_game`), empty when it can.
+    #[func]
+    fn size_refused(x: i64, z: i64) -> GString {
+        size_of(x, DEFAULT_SIZE.y, z).map_or_else(|e| GString::from(e.as_str()), |_| GString::new())
+    }
+
+    /// Starts a new game, its world generated once, where each of the setters generates it again:
+    /// `side.x` (east) by `side.y` (south) cells (`size_refused`), with so many `dwarves`, hidden
+    /// caverns or not (`set_caverns`), on a calm lowland (`Land::Calm`) or the broken one the shots were made for.
+    /// Zero, for the size or the dwarves, is the sim's own default. A call it cannot follow is an error, and nothing changes.
+    #[func]
+    fn new_game(&mut self, seed: i64, side: Vector2i, dwarves: i64, caverns: bool, calm: bool) {
+        let side = if side == Vector2i::ZERO {
+            Vector2i::new(DEFAULT_SIZE.x, DEFAULT_SIZE.z)
+        } else {
+            side
+        };
+        let size = size_of(side.x.into(), DEFAULT_SIZE.y, side.y.into());
+        let (Ok(size), Ok(count)) = (size, usize::try_from(dwarves)) else {
+            godot_error!("no new game with {dwarves} dwarves on {side}");
+            return;
+        };
+        self.seed = seed;
+        self.caverns = caverns;
+        self.land = if calm { Land::Calm } else { Land::Broken };
+        self.restart(size, if count == 0 { START_DWARVES } else { count });
     }
 
     /// Runs the ticks due for `delta` seconds and returns their events as dictionaries with a
@@ -314,27 +319,7 @@ impl TerrierSim {
     fn set_caverns(&mut self, on: bool) {
         if on != self.caverns {
             self.caverns = on;
-            let (size, count) = (self.sim.world().size(), self.sim.dwarves().len());
-            self.start(new_sim(self.seed, size, count, self.needs, on, self.land));
-        }
-    }
-
-    /// A calm lowland (`Land::Calm`) in a new game started now on the same seed, and in every new game after it, or the broken one the
-    /// shots were made for, which it starts with. Nothing happens when it is already so.
-    #[func]
-    fn set_calm_land(&mut self, on: bool) {
-        let land = if on { Land::Calm } else { Land::Broken };
-        if land != self.land {
-            self.land = land;
-            let (size, count) = (self.sim.world().size(), self.sim.dwarves().len());
-            self.start(new_sim(
-                self.seed,
-                size,
-                count,
-                self.needs,
-                self.caverns,
-                land,
-            ));
+            self.restart(self.sim.world().size(), self.sim.dwarves().len());
         }
     }
 
@@ -2849,6 +2834,18 @@ impl TerrierSim {
         &self.tiles
     }
 
+    /// A new game of `count` dwarves on a world of `size`, the rest as the fields say: seed, needs, caverns and land.
+    fn restart(&mut self, size: Pos, count: usize) {
+        self.start(new_sim(
+            self.seed,
+            size,
+            count,
+            self.needs,
+            self.caverns,
+            self.land,
+        ));
+    }
+
     /// Plays `sim` from now on, a new game.
     fn start(&mut self, sim: Sim) {
         self.sim = sim;
@@ -3921,6 +3918,15 @@ fn new_sim(seed: i64, size: Pos, count: usize, needs: bool, caverns: bool, land:
         sim.set_needs(false);
     }
     sim
+}
+
+/// The size of a world of `x` by `z` cells and `levels` levels, or why it is refused, in the player's words.
+fn size_of(x: i64, levels: i32, z: i64) -> Result<Pos, String> {
+    let (Ok(x), Ok(z)) = (i32::try_from(x), i32::try_from(z)) else {
+        return Err(format!("world {x} x {z} is out of range"));
+    };
+    let size = Pos::new(x, levels, z);
+    check_size(size).map(|()| size)
 }
 
 /// The blocks among `targets` something stands on, by why each was refused.
