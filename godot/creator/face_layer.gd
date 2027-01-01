@@ -35,8 +35,6 @@ const MODEL_TO_SKELETON := Basis(Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0,
 ## A face bone's rest head must be this near where the JSON says (model units).
 const REST_TOLERANCE := 1e-3
 
-var _parent := -1
-var _bones := {}  # face bone name -> index
 var _laid := FacePoses.new()
 var _weights := {}  # expression -> blend weight now
 var _rng := RandomNumberGenerator.new()
@@ -57,16 +55,17 @@ var _paused := 0.0
 ## JSON puts it.
 func setup(skel: Skeleton3D, data: Dictionary) -> bool:
 	face = data
-	_parent = skel.find_bone(str(face.get("parent", "")))
-	if _parent < 0:
+	var parent := skel.find_bone(str(face.get("parent", "")))
+	var bones := {}  # face bone name -> index
+	if parent < 0:
 		return _fail("face: parent bone %s not in the skeleton" % face.get("parent", ""))
 	for name in face.bones:
 		var i := skel.find_bone(name)
 		if i < 0:
 			return _fail("face: bone %s not in the skeleton" % name)
-		if skel.get_bone_parent(i) != _parent:
+		if skel.get_bone_parent(i) != parent:
 			return _fail("face: bone %s is not a child of %s" % [name, face.parent])
-		_bones[name] = i
+		bones[name] = i
 		var want: Vector3 = MODEL_TO_SKELETON * _vec(face.bones[name].head)
 		var off := want.distance_to(skel.get_bone_global_rest(i).origin)
 		if off > REST_TOLERANCE:
@@ -78,7 +77,7 @@ func setup(skel: Skeleton3D, data: Dictionary) -> bool:
 			var e: Dictionary = face.poses[pose][bone]
 			p[bone] = [MODEL_TO_SKELETON * _vec(e.rot), MODEL_TO_SKELETON * _vec(e.move)]
 		poses[pose] = p
-	_laid.set_up(skel, _parent, _bones, poses, face.jaw_max_deg, face.lid_follow)
+	_laid.set_up(skel, parent, bones, poses, face.jaw_max_deg, face.lid_follow)
 	for e in face.expressions:
 		_weights[e] = 1.0 if e == expression else 0.0
 	_rng.seed = randi()  # of the global numbers: the shots choose those

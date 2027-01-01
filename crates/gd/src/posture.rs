@@ -28,7 +28,7 @@ const CURL: f32 = 75.0;
 const CURL_THUMB: f32 = 28.0;
 /// A fist on his way: how far the thumb's root turns before the palm, and its two other joints over the fingers.
 const FIST_THUMB: [f32; 2] = [38.0, 42.0];
-/// How far the elbow opens at most for what touches or holds something (degrees; gestures.gd `OPEN_HOLD`).
+/// How far the elbow opens at most for what touches or holds something (degrees; `Posture::OPEN_HOLD`).
 const OPEN_HOLD: f32 = 169.0;
 /// His weight on one leg: how far his hips go over it and down, how much they tilt, the free
 /// side lower, and how much the chest leans back over them (degrees).
@@ -65,6 +65,12 @@ const REST_OVER: f32 = 0.035;
 /// right arm's; the left's are mirrored; `Posture::HINGE_LEAST`, `HINGE_MOST`). Beyond, the upper arm turns in its shoulder; not when it is nearly straight.
 const HINGE: [f32; 2] = [-48.0, 12.0];
 const HINGE_BENT: [f32; 2] = [8.0, 30.0];
+// A class's constants are whole: these are told to the scripts so.
+const _: () = assert!(
+    HINGE[0] as i32 as f32 == HINGE[0]
+        && HINGE[1] as i32 as f32 == HINGE[1]
+        && OPEN_HOLD as i32 as f32 == OPEN_HOLD
+);
 /// The most a hand bends from its forearm, and turns about it (degrees).
 const WRIST_BENDS: f32 = 60.0;
 const WRIST_TURNS: f32 = 95.0;
@@ -256,6 +262,8 @@ impl Posture {
     const HINGE_LEAST: i32 = HINGE[0] as i32;
     #[constant]
     const HINGE_MOST: i32 = HINGE[1] as i32;
+    #[constant]
+    const OPEN_HOLD: i32 = OPEN_HOLD as i32;
     /// How many ways he has to stand with his back on something.
     #[constant]
     const REST_WAYS: i32 = REST_FEET.len() as i32;
@@ -845,4 +853,49 @@ fn angle_between(a: Vector3, b: Vector3) -> f32 {
 fn turn_about(q: Quaternion, axis: Vector3) -> f32 {
     let turn = 2.0 * Vector3::new(q.x, q.y, q.z).dot(axis).atan2(q.w);
     (turn + PI).rem_euclid(2.0 * PI) - PI
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn near(a: Vector3, b: Vector3) -> bool {
+        a.distance_to(b) < 1e-4
+    }
+
+    #[test]
+    fn a_turn_about_an_axis_is_found_whichever_way_it_is_told() {
+        let axis = unit(Vector3::new(1.0, -2.0, 0.5));
+        for turn in [-3.0, -1.0, 0.0, 0.4, 2.0, 3.1] {
+            let q = Quaternion::from_axis_angle(axis, turn);
+            let other = Quaternion::new(-q.x, -q.y, -q.z, -q.w);
+            assert!((turn_about(q, axis) - turn).abs() < 1e-3, "{turn}");
+            assert!((turn_about(other, axis) - turn).abs() < 1e-3, "{turn}");
+        }
+        let bend = Quaternion::from_axis_angle(Vector3::UP, 1.0);
+        assert!(turn_about(bend, Vector3::RIGHT).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_frame_is_square_even_when_its_side_leans() {
+        let f = frame(Vector3::new(0.0, 2.0, 0.0), Vector3::new(3.0, 5.0, 0.0));
+        assert!(near(f.col_a(), Vector3::RIGHT));
+        assert!(near(f.col_b(), Vector3::UP));
+        assert!(near(f.col_c(), Vector3::new(0.0, 0.0, 1.0)));
+    }
+
+    #[test]
+    fn an_angle_is_measured_from_none_to_half_a_turn() {
+        let x = Vector3::RIGHT;
+        assert_eq!(angle_between(x, x * 3.0), 0.0);
+        assert!((angle_between(x, Vector3::UP) - PI / 2.0).abs() < 1e-5);
+        assert!((angle_between(x, -x) - PI).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_left_hand_mirrors_the_right() {
+        let v = Vector3::new(1.0, 2.0, 3.0);
+        assert_eq!(mirrored(v, 0), v);
+        assert_eq!(mirrored(v, 1), Vector3::new(1.0, 2.0, -3.0));
+    }
 }

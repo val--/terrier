@@ -480,7 +480,10 @@ impl FootPlacement {
         let mut want = 0.0;
         if self.steps {
             let up = (foot.toes.y - foot.rest.y) * to_world.basis.get_scale().y;
-            let clear = CLEAR + (self.low(at, LOW_AHEAD) - self.low(at, LOW_UNDER)).max(0.0);
+            let clear = CLEAR
+                + (low(self.rails.as_slice(), at, LOW_AHEAD)
+                    - low(self.rails.as_slice(), at, LOW_UNDER))
+                .max(0.0);
             want =
                 (clear * smoothstep(GOES[0], GOES[1], went / delta) - up.max(0.0) - over).max(0.0);
         }
@@ -514,7 +517,7 @@ impl FootPlacement {
         let (gx, gz) = (slope(ROUND, 0.0), slope(0.0, ROUND));
         let n = unit(Vector3::new(-gx, 1.0, -gz));
         let tip = tip() - gx * (toes.x - ankle.x) - gz * (toes.z - ankle.z);
-        let low = [ankle, mid, toes].map(|at| self.low(at, LOW_UNDER));
+        let low = [ankle, mid, toes].map(|at| low(self.rails.as_slice(), at, LOW_UNDER));
         // As far from a slope as from the flat, across it: higher over it.
         Under {
             faces: n,
@@ -537,23 +540,17 @@ impl FootPlacement {
     fn tread_at(&self, x: f32, z: f32) -> Option<f32> {
         self.world.as_ref()?.bind().drawn_tread(x, z, self.body_y)
     }
+}
 
-    /// How high a log lies at `at`, were it `wide` metres wider on each side.
-    fn low(&self, at: Vector3, wide: f32) -> f32 {
-        let here = Vector2::new(at.x, at.z);
-        self.rails
-            .as_slice()
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .fold(0.0, |most, ends| {
-                let along = ends[1] - ends[0];
-                let share = (here - ends[0]).dot(along) / along.length_squared().max(1e-12);
-                let off =
-                    here.distance_to(ends[0] + along * share.clamp(0.0, 1.0)) - RAIL_HALF - wide;
-                most.max(RAIL_TOP * (1.0 - smoothstep(0.0, 0.05, off)))
-            })
-    }
+/// How high a log lies at `at`, were it `wide` metres wider on each side; `rails`: each one's two ends.
+fn low(rails: &[Vector2], at: Vector3, wide: f32) -> f32 {
+    let here = Vector2::new(at.x, at.z);
+    rails.as_chunks::<2>().0.iter().fold(0.0, |most, ends| {
+        let along = ends[1] - ends[0];
+        let share = (here - ends[0]).dot(along) / along.length_squared().max(1e-12);
+        let off = here.distance_to(ends[0] + along * share.clamp(0.0, 1.0)) - RAIL_HALF - wide;
+        most.max(RAIL_TOP * (1.0 - smoothstep(0.0, 0.05, off)))
+    })
 }
 
 /// How far `q` turns, half a turn at most.
@@ -568,5 +565,45 @@ fn limit(v: Vector3, most: f32) -> Vector3 {
         v * (most / length)
     } else {
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_log_is_high_over_it_and_nothing_beside_it() {
+        let rails = [Vector2::new(0.0, 0.0), Vector2::new(2.0, 0.0)];
+        let low = |x, z, wide| low(&rails, Vector3::new(x, 9.0, z), wide);
+        assert_eq!(low(1.0, 0.0, 0.0), RAIL_TOP);
+        assert_eq!(low(1.0, 0.5, 0.0), 0.0);
+        assert_eq!(low(3.0, 0.0, 0.0), 0.0, "past its end");
+        assert_eq!(low(1.0, 0.5, 0.5), RAIL_TOP, "a wide foot is on it");
+    }
+
+    #[test]
+    fn no_log_or_one_of_no_length_is_no_trouble() {
+        let at = Vector3::ZERO;
+        assert_eq!(low(&[], at, 0.0), 0.0);
+        assert_eq!(low(&[Vector2::ZERO; 2], at, 0.0), RAIL_TOP);
+        assert_eq!(low(&[Vector2::ONE; 2], at, 0.0), 0.0);
+    }
+
+    #[test]
+    fn a_turn_is_at_most_half_a_turn() {
+        let q = Quaternion::from_axis_angle(Vector3::UP, 1.2);
+        let other = Quaternion::new(-q.x, -q.y, -q.z, -q.w);
+        assert!((angle(q) - 1.2).abs() < 1e-3);
+        assert!((angle(other) - 1.2).abs() < 1e-3);
+        assert_eq!(angle(Quaternion::IDENTITY), 0.0);
+    }
+
+    #[test]
+    fn a_length_is_kept_to_its_most() {
+        let v = Vector3::new(3.0, 0.0, 4.0);
+        assert_eq!(limit(v, 6.0), v);
+        assert!((limit(v, 1.0).length() - 1.0).abs() < 1e-5);
+        assert_eq!(limit(Vector3::ZERO, 0.0), Vector3::ZERO);
     }
 }

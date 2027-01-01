@@ -78,10 +78,9 @@ const HANDS := {
 	"stretch": [Vector3(0.0, 1.0, 0.3), Vector3(1.0, 0.0, 0.0), 0.9, 0.9],
 }
 ## How far the elbow opens at most (degrees; 180 a straight arm): his arms are short, and one that reaches for a point too
-## far was held out stiff as a stick. The hand stops short instead. What touches or holds something may stretch: OPEN_HOLD.
+## far was held out stiff as a stick. The hand stops short instead. What touches or holds something may stretch: Posture.OPEN_HOLD.
 const OPEN := 122.0
 const OPENS := {"belt": 138.0, "knee": 145.0, "hang": 160.0, "raise": 112.0, "wave": 118.0, "stretch": 150.0, "shield": 132.0, "hip": 130.0}
-const OPEN_HOLD := 169.0
 const HOLDS := ["hug", "log", "shoulder", "hat", "eye", "yawn", "beard", "visor"]
 ## How far his fingers close (0 flat, 1 a fist) walking, and running.
 const STRIDE_CURL := [0.5, 0.95]
@@ -247,7 +246,7 @@ var _closed := 0.0  # how far his fingers close on his way
 var _hand := [REST_HAND, REST_HAND]  # eased points, each arm
 var _hand_speed := [Vector3.ZERO, Vector3.ZERO]
 var _elbow := [ELBOW, ELBOW]
-var _open := [OPEN_HOLD, OPEN_HOLD]  # how far each elbow may open now
+var _open := [float(OPEN_HOLD), float(OPEN_HOLD)]  # how far each elbow may open now
 var _with_head := [0.0, 0.0]  # how much its point goes with his head (ON_HEAD)
 var _item := Vector3.ZERO  # where what he carries is, eased, and how much it is raised ahead
 var _item_up := 0.0

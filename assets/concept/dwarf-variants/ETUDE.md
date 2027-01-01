@@ -89,7 +89,7 @@ Pour l'apparence des femmes, je ne tranche pas. Trois options, toutes compatible
   - La correction de l'avant-bras droit est calculée sur le défaut de ce rig (`R_Hand` comparé au
     miroir de `L_Hand`). Sur un rig sain, elle tomberait vers 0°, mais elle suppose que le côté
     gauche est juste : il faut la conditionner à un angle minimal (le README le signale déjà).
-  - `foot_placement.gd` est générique (noms d'os, longueurs lues sur la pose) : rien à changer.
+  - `FootPlacement` (`feet.rs`, alors `foot_placement.gd`) est générique (noms d'os, longueurs lues sur la pose) : rien à changer.
 - **Ce que deviendrait `build_dwarf.py`** : un paramètre « corps » (source, GLB et
   `dwarf_clips.json` propres à chaque corps), des constantes mesurées sur le squelette plutôt que
   codées en dur, et `check_dwarf.py` lancé pour chaque corps. `dwarf_view.gd` chargerait la paire

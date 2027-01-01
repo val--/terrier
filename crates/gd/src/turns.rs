@@ -219,4 +219,19 @@ mod tests {
     fn nothing_has_no_way() {
         assert_eq!(unit(Vector3::ZERO), Vector3::ZERO);
     }
+    #[test]
+    fn a_scaled_basis_keeps_its_turn() {
+        let turned = about(Vector3::UP, 30.0);
+        let scaled = Basis::from_cols(
+            turned.col_a() * 2.0,
+            turned.col_b() * 0.01,
+            turned.col_c() * 5.0,
+        );
+        let b = orthonormal(scaled);
+        assert!(near(b.col_a(), turned.col_a()));
+        assert!(near(b.col_b(), turned.col_b()));
+        assert!(near(b.col_c(), turned.col_c()));
+        let flat = Basis::from_cols(Vector3::ZERO, Vector3::UP, Vector3::BACK);
+        assert!(orthonormal(flat).col_a().is_finite(), "nothing wide");
+    }
 }
