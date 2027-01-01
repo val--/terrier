@@ -4266,7 +4266,8 @@ func _drag_end() -> Vector3i:
 ## it takes milliseconds.
 func _check_area(to: Vector3i) -> Dictionary:
 	var key := [to, sim.terrain_version(), sim.items_version(), _orders_stamp]
-	if _drag.get("key", []) != key:
+	# While the hover waits, as it told it last: a very large one takes longer to count than a frame has.
+	if _drag.get("key", []) != key and not (_hover_waits and _drag.get("key", [null])[0] == to):
 		_drag.key = key
 		var on: int = mini(_drag.block.y, to.y) if _digs_wall(_drag) else sim.view_level()
 		_drag.area = _as_from(on, func(): return sim.check_area(_drag.block, to))
