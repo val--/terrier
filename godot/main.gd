@@ -906,12 +906,14 @@ func _process(delta: float) -> void:
 		var sides := get_viewport().get_camera_3d().get_frustum()
 		# The ground that is drawn whole, where some may be under it: not the one seen through to plan.
 		var ground_to := 0 if planning.on or _eye_on or ghost_terrain else sim.view_level() if _level_cut() else sim.world_size().y
+		var sleepers := dwarves.filter(func(d): return d.eyes_shut())
 		for view in dwarves:
 			view.stones = items._loose_stones
 			view.crates = items._crates
 			view.rails = items._rail_ends
 			view.piles = items._piles
 			view.crowd = dwarves
+			view.sleepers = sleepers
 			var f := sim.dwarf_facing(view.index)
 			view.turn_to(atan2(f.x, f.z), TURN_EASE, delta)
 			view.follow_sim(offsets[view.index], delta)

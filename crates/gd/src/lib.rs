@@ -12,6 +12,7 @@ mod cut_style;
 mod daylight;
 mod dig_check;
 mod eyes;
+mod face;
 mod feet;
 mod grass;
 mod hills;

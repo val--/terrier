@@ -1299,7 +1299,9 @@ about half a millisecond a frame, most of it scripts turning his bones: his feet
 clips and what he does 1.5, the skeletons themselves 2. One skin shared by the pieces he wears was tried: no gain.
 Then his feet went from a script to Rust (`feet.rs`), each pose the same as the script's to 0.0001 of the model's unit: 16.2 ms a frame against 18.6
 (2 runs of 12 s each, in turn). Then what his gestures do to his bones (`posture.rs`), every bone the same as the script's to 0.0002 over
-16,000 postures drawn at random: 15.1 ms a frame against 16.2, as measured.
+16,000 postures drawn at random: 15.1 ms a frame against 16.2, as measured. Then the bones of his face (`face.rs`; 1.3 ms in the script, counted above
+with the skeletons), the same to 0.0001 over 54,000 faces, still for who is out of sight, and his body moved only when it changes: 12.8 ms
+a frame against 14.1 (the machine quicker that day, both measured in turn).
 
 CPU cost from the timing tests (14 Dec 2026, release build, seed-42 world, one run each with the
 machine's load average at 3 to 4.5 on 14 cores; the commands are under "Build and test", one
@@ -2191,7 +2193,7 @@ over any clip. The legacy miner has none.
 - Layering: the glTF export writes a track for every bone in every clip (checked by importing
   `male_v3.glb`: every bone, the face's included, in each of the seven clips), the face bones at
   rest. So the creator does not mix clips: a
-  `SkeletonModifier3D` (`godot/creator/face_layer.gd`), run after the AnimationPlayer has posed
+  `SkeletonModifier3D` (`godot/creator/face_layer.gd`, which says how much of each pose shows; `crates/gd/src/face.rs` `FacePoses` puts them on the bones), run after the AnimationPlayer has posed
   the skeleton, sets the face bones' poses from `face.json`, all but the eyeballs, which stay
   the clip's. The simplest layering that works on top of any clip; no AnimationTree, no blend
   masks, no second track set. The layer fails to load if a face bone is not where `face.json`

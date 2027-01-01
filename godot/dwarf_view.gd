@@ -299,6 +299,7 @@ var _climbs := {}
 ## The ladder clip's facts from the clips file: {length, loop_rise_m, front_m, ...}.
 var _ladder_clip := {}
 var _marker: MeshInstance3D
+var _soles_dark := Vector2.INF  # as told to it last
 ## The offset aside drawn now, in blocks (see `follow_sim`).
 var _side := Vector3.ZERO
 var _side_speed := Vector3.ZERO
@@ -348,6 +349,8 @@ var crates := {}
 var piles := {}
 ## All the dwarves' views, this one too.
 var crowd := []
+## Those of them who sleep.
+var sleepers := []
 var _in_pile := 0.0  # how long he has stood in one
 var _aside := Vector3.INF  # how far off his cell's middle he stands for it; INF: he does not
 var _bed := Vector3.ZERO  # the same, where he sits down or lies
@@ -747,8 +750,8 @@ func _past_a_sleeper(activity: String) -> Node3D:
 		return null
 	var best: Node3D = null
 	var nearest := SNEAKS_BY
-	for other in crowd:
-		if other == self or not other.eyes_shut() or absf(other.real_y - real_y) > 0.6:
+	for other in sleepers:
+		if other == self or absf(other.real_y - real_y) > 0.6:
 			continue
 		var off := Vector2(other.position.x - position.x, other.position.z - position.z).length()
 		if off < nearest:
@@ -824,9 +827,13 @@ func be_seen(sees: bool) -> void:
 	_unseen = not sees
 	if _gestures == null:
 		return
-	for part: SkeletonModifier3D in [_gestures, _feet, _clear]:
-		part.active = sees
+	for part: SkeletonModifier3D in [_gestures, _feet, _clear, _rig.face]:
+		if part != null:
+			part.active = sees
 	if sees:
+		if _rig.face != null:
+			_rig.face.settle()
+		_find_rails()
 		_feet.forget()
 		_catching_up = true
 
@@ -847,22 +854,23 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_quiet = quiet
 		for mesh in _meshes:
 			mesh.set_instance_shader_parameter("quiet", quiet)
+	var at: Vector3
 	if climbing:
 		var r := _climb_root(kind, _move.progress)
 		var along: Vector3 = _move.to - _move.from
 		along.y = 0.0
-		position = _move.from + along * r.x + Vector3.UP * r.y + _side
+		at = _move.from + along * r.x + Vector3.UP * r.y + _side
 	elif _move.get("mouth", Vector3.ZERO) != Vector3.ZERO:
 		_ladder = hold * LADDER_REACH
-		position = _at_mouth(_move.mouth, hold.length()) + _side
+		at = _at_mouth(_move.mouth, hold.length()) + _side
 	else:
 		var strikes := sim.dwarf_activity(index) == "digging" and hold == Vector3.ZERO
 		var goal := sim.dwarf_facing(index) * DIG_NEARER if strikes else Vector3.ZERO
 		_nearer = _nearer.lerp(goal, 1.0 - exp(-DIG_NEARER_EASE * delta))
-		position = sim.dwarf_position(index) + _side + _ladder + _step + _nearer
+		at = sim.dwarf_position(index) + _side + _ladder + _step + _nearer
 	# On a low level's slope, as low as it; on a ladder, which stands whole, where he is.
-	real_y = position.y
-	position.y = lerpf(world.drawn_height(position.y), position.y, quiet)
+	real_y = at.y
+	position = Vector3(at.x, lerpf(world.drawn_height(at.y), at.y, quiet), at.z)
 	_darken(delta)
 	_give_feet()
 	var activity: String = kind if climbing else sim.dwarf_activity(index)
@@ -916,7 +924,8 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		var on := 0.0 if climbing or kind in LADDERS or _down > 0.0 else 1.0
 		_feet.holds = activity in STRIDES
 		_feet.stride = RAMP_STRIDE if activity in RAMPS else SNEAK_STRIDE if sleeper != null else 1.0
-		_find_rails()
+		if not _unseen:
+			_find_rails()
 		_feet.steps = _feet.holds or activity in ["idle", "stepping", "edging", "digging"]
 		var up := _stone.is_finite() and activity == "idle"
 		_feet.perch = _stone if up else Vector3.INF
@@ -1031,7 +1040,6 @@ func _rest(activity: String, delta: float) -> String:
 		turn -= deg_to_rad(STIRS_ROLL) * sin(PI * through) * sin(TAU * 1.5 * through)
 	var hips := lerpf(HIPS.x, HIPS.y, lie)
 	var at := Vector3(0.0, HIPS.x, 0.0).lerp(Vector3(LIE_SHIFT - HIPS.y, LIE_LIFT, 0.0), lie)
-	body.rotation.z = turn
 	var aside := deg_to_rad(STONE_TURN) * (1.0 if _feet != null and _feet.perch_leg == 1 else -1.0) if _stone.is_finite() else 0.0
 	if activity == "stepping" and (_aside.is_finite() or back and _bed != Vector3.ZERO):  # along his steps, or against them
 		var go := _step_to - _step
@@ -1046,8 +1054,13 @@ func _rest(activity: String, delta: float) -> String:
 			aside -= clampf(aside, -deg_to_rad(LEAN_TOWARDS), deg_to_rad(LEAN_TOWARDS))
 	_faced = rotation.y
 	_turn = lerp_angle(_turn, aside, 1.0 - exp(-STONE_TURNS * delta))
-	body.rotation.y = _turn
-	body.position = at - Vector3(-sin(turn), cos(turn), 0.0) * hips if lie > 0.0 else Vector3.ZERO
+	# Only when they change: all he wears moves with each. Its scale is dig_feel.gd's.
+	var turned := Vector3(0.0, _turn, turn)
+	if body.rotation != turned:
+		body.rotation = turned
+	var placed := at - Vector3(-sin(turn), cos(turn), 0.0) * hips if lie > 0.0 else Vector3.ZERO
+	if body.position != placed:
+		body.position = placed
 	if _gestures != null:
 		var rises := goal < _down and _down < 1.0
 		# Up again, his back is straight before his legs are.
@@ -1503,7 +1516,9 @@ func _shade_soles() -> void:
 			var toes := to_quad * soles[2 * i + 1] / (MARKER_SIZE / 2.0)
 			_marker.set_instance_shader_parameter(["sole_l", "sole_r"][i], Vector4(ankle.x, ankle.z, toes.x, toes.z))
 			dark[i] = SOLE_DARK * _feet.influence * (1.0 - smoothstep(SOLE_DOWN, SOLE_UP, toes.y * MARKER_SIZE / 2.0))
-	_marker.set_instance_shader_parameter("sole_dark", dark)
+	if dark != _soles_dark:
+		_soles_dark = dark
+		_marker.set_instance_shader_parameter("sole_dark", dark)
 
 
 ## "idle", "walking" or "digging", as reported by TerrierSim.dwarf_activity, "hurrying" for a
