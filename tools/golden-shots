@@ -1,6 +1,7 @@
 #!/bin/sh
 # Takes the golden set: 18 shots of all the eye would notice (godot/shots/golden.gd, and two of the character creator), the same on every
 # pixel from one run to the next. Compare two runs, before and after a change, with tools/compare-shots.
+# It also runs the checks that take no shot: what is kept from one frame to the next, the caps of the levels left, the plants left out.
 # Usage: tools/golden-shots <folder>
 set -u
 [ $# -eq 1 ] || { echo "usage: tools/golden-shots <folder>" >&2; exit 2; }
@@ -32,6 +33,9 @@ fi
 shoot fort "" --golden-only
 shoot land "" --golden-only --world=128 --calm-land
 shoot creator res://creator/creator.tscn --only=golden
+shoot stale "" --stale-only
+shoot caps "" --caps-only
+shoot plants "" --plants-only
 count=0
 while read -r shot; do
 	if [ -f "$out/$shot" ]; then
