@@ -39,7 +39,7 @@ Checks (the script fails on any):
   the body below the head (the chest, the shoulders) in idle or walk; the other clips, and the
   head itself, are reported (as fit_pieces.check_clips does for the Tripo beards).
 
-`--finish`: godot/models/parts/beard/<id>.glb and .json (README, Catalogue contract): rigid on
+`--finish`: godot/models/parts/beard/<id>.glb and .json (docs/creator.md, Catalogue contract): rigid on
 Head, one colour zone on the material "beard", shared colour `beard`. `--shots=DIR`: Workbench
 views of the head wearing each beard, to look at without Godot (written before a failed check
 stops the script). In the creator: godot/creator/tests/beard_shots.gd.

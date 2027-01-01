@@ -1,5 +1,5 @@
 extends RefCounted
-## See-through (README "Level cut"): what terrain hides of a dwarf (and his ground ring), a stone
+## See-through (docs/orders.md "Level cut"): what terrain hides of a dwarf (and his ground ring), a stone
 ## or an order marker's top shows over it as a flat hatched silhouette (xray.gdshader), so the
 ## walls can stand full height.
 ## Each kind has one pass material, drawn after its own material (`next_pass`); a dwarf's or a

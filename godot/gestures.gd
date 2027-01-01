@@ -1,5 +1,5 @@
 extends Posture
-## What a dwarf's body says over whatever clip plays (README "Gestures"): arms that go with his
+## What a dwarf's body says over whatever clip plays (docs/dwarves.md "Gestures"): arms that go with his
 ## words when he chats and a head that nods when he listens, a wave, a hand up or a nod to greet (greetings.gd), the bent back and the yawn of a tired
 ## one, and, with nothing to do, his weight on one leg or the
 ## other, a hand in his beard, a stretch, his eyes on who goes by; and how he holds what he carries. Made of a few poses, not clips: each hand has a point to reach

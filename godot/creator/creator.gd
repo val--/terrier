@@ -1,5 +1,5 @@
 extends Node3D
-## Character creator test scene (README "Character creator"): a dwarf's identity (base body,
+## Character creator test scene (docs/creator.md "Character creator"): a dwarf's identity (base body,
 ## hair, beard, moustache, eyebrows, skin, hair, eye and underwear colours) and a preview of the
 ## equipment the game will put on later (headwear, clothes, gloves, back, hand items,
 ## accessories), recoloured from curated palettes, playing every clip next to the props the clip

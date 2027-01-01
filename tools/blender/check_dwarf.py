@@ -413,7 +413,7 @@ def check_carries(arm, mesh, actions):
 
 
 def check_face(src_arm, arm, mesh):
-    """The face rig (face_rig.py, README "Face rig"): its bones on Head, the base's own bones
+    """The face rig (face_rig.py, docs/dwarves.md "Face rig"): its bones on Head, the base's own bones
     unchanged; at most MAX_INFLUENCES weights a vertex, no side's bone on the other side, the
     chin on the jaw and the upper lip off it; each pose of face.json at full on the bind pose
     folds no triangle over; the jaw opens the mouth; `blink` hides the eyeballs from the front."""

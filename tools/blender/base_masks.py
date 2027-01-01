@@ -1,5 +1,5 @@
 """Derives a modular base's colour-zone mask and body-region map from its built GLB, with no hand
-painting (README "Character creator", base.json `mask` and `regions`). Headless:
+painting (docs/creator.md "Character creator", base.json `mask` and `regions`). Headless:
 
     blender -b --factory-startup -P tools/blender/base_masks.py -- --base male_v3
 

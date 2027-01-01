@@ -1,5 +1,5 @@
 extends RefCounted
-## Each dwarf's looks in the game (README "Dwarf looks"): his skin, hair, beard, clothes and their
+## Each dwarf's looks in the game (docs/dwarves.md "Dwarf looks"): his skin, hair, beard, clothes and their
 ## colours, pieces of the character creator's catalogue on its modular base. A dwarf has the looks
 ## his game's seed and his number give him (`roll`), always the same, until the player changes them
 ## in the wardrobe (wardrobe.gd); changed looks are kept beside the save (`<save>.looks.json`, by

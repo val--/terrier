@@ -69,7 +69,7 @@ pub struct Generated {
 }
 
 /// The widest and deepest world a new game may have (`check_size`): the largest measured
-/// (README "Performance", world size).
+/// (docs/performance.md "Performance", world size).
 const MAX_SIDE: i32 = 256;
 /// The least a mountainside fits in.
 pub const SMALLEST: Pos = Pos::new(24, 16, 16);

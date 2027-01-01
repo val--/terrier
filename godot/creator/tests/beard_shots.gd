@@ -1,5 +1,5 @@
 extends SceneTree
-## Close-ups of beards in the creator, to judge a beard piece by eye (README "Identity pieces for
+## Close-ups of beards in the creator, to judge a beard piece by eye (docs/dwarves.md "Identity pieces for
 ## male_v3", procedural beards). For each beard id given: the head from the front, three-quarter
 ## left and right, in profile (the sunlit side, then the side in shade) and from below the chin,
 ## bare and then under the hard hat with bushy brows, in Chestnut hair, and one shot at the game's

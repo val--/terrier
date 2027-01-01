@@ -1,5 +1,5 @@
 extends SkeletonModifier3D
-## The face on top of any clip (README "Face rig"): an expression, blinks and talk, posed on the
+## The face on top of any clip (docs/dwarves.md "Face rig"): an expression, blinks and talk, posed on the
 ## face bones after the AnimationPlayer has posed the skeleton. The clips key every bone (the glTF
 ## export writes all of them), the face bones at rest; this modifier then sets the face bones'
 ## poses itself, all but the eyeballs, which stay the clip's (gaze). Nothing is mixed per bone:

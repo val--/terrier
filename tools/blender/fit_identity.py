@@ -26,7 +26,7 @@ pieces, fits them to the male_v3 base and writes them into the creator's catalog
   the body: the head under an open shell would count as inside it). The run fails when a contact
   in idle or walk, or in a face pose, goes deeper than fit_pieces.MAX_STILL_DEPTH.
 - `--finish`: GLBs in godot/models/parts/<slot>/ with a colour mask (r: the whole piece) and, for
-  hair, a region map (README, Head layers), their sidecars, and lossless .import files for both.
+  hair, a region map (docs/creator.md, Head layers), their sidecars, and lossless .import files for both.
 - `--regions`: only the region maps, from the catalogue's hair as it is. After `--finish`, run
   mend_braids.py (the braids' nape), then this again.
 """
@@ -85,7 +85,7 @@ SPIKE_ROUNDS, RIM_SMOOTH = 2, 4  # see trim_spikes
 # the middle braid Tripo added on the side it did not see, and the plane they are mirrored across.
 BRAID_FRONT = lambda c: c.y < 0 and c.x > -0.06 and c.z < 0.80
 BRAID_MIDDLE = lambda c: c.z < 0.745 and c.y > -0.045
-# Hair regions (README, Head layers), by where a face is on male_v3: below the brim line of a
+# Hair regions (docs/creator.md, Head layers), by where a face is on male_v3: below the brim line of a
 # hat (hard hat B's brim, level) hair_long; above it, hair_top more than TOP_ELEVATION degrees up
 # from the head's centre at the brim line, hair_back within BACK_AZIMUTH degrees of straight back,
 # hair_sides the rest (temples, over the ears, the fringe). Above the brim line, hair standing more
@@ -861,7 +861,7 @@ def check(arm, body, region, pieces):
 
 
 def write_regions(obj, pid, body_bvh):
-    """<pid>_regions.png in the hair piece's UV space: r = 25 x region id (README, Head layers)."""
+    """<pid>_regions.png in the hair piece's UV space: r = 25 x region id (docs/creator.md, Head layers)."""
     ids = np.zeros((F.MASK_SIZE, F.MASK_SIZE), dtype=np.float32)
     # A texel two regions share goes to the one higher up, and hair_top also takes every texel its
     # faces touch (some are thinner than a texel, over no texel's centre): left out, they speckled

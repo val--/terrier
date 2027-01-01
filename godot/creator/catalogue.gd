@@ -1,5 +1,5 @@
 extends RefCounted
-## The character creator's parts catalogue, read from files only (README "Character creator"):
+## The character creator's parts catalogue, read from files only (docs/creator.md "Character creator"):
 ##
 ## - res://models/catalogue.json: slots, shared colours (skin, hair) and curated palettes;
 ## - res://models/bases/<id>/base.json: a base body (its GLB and clips can live anywhere);
@@ -39,7 +39,7 @@ var palettes := {}
 var default_base := ""
 ## Base dicts, the default base first, then by name: {id, name, note, placeholder, model, clips, facing, hands, dig_tool,
 ## mask, face, colours, regions, path}. `regions`: {} or {map, channel, ids: {name: id}}. `face`: the
-## face rig's JSON ("" without one; README "Face rig").
+## face rig's JSON ("" without one; docs/dwarves.md "Face rig").
 var bases: Array = []
 ## Slot id -> piece dicts, by name: {id, slot, name, placeholder, mode, model, bone, offset,
 ## colours, hides, conflicts, bases, covers, regions, path}. `regions` as a base's.
@@ -56,7 +56,7 @@ func load_all() -> void:
 	for s in cat.get("sections", []):
 		sections.append({"id": str(s.id), "label": str(s.get("label", s.id)), "note": str(s.get("note", ""))})
 	var section_ids := sections.map(func(x): return x.id)
-	# The preset format stores a look under these two ids (README "Presets").
+	# The preset format stores a look under these two ids (docs/creator.md "Presets").
 	if section_ids != ["identity", "equipment"]:
 		_error(CATALOGUE_PATH, "sections: must be identity then equipment (the preset format's), got %s" % [section_ids])
 	for s in cat.get("slots", []):

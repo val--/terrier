@@ -8,7 +8,7 @@ the neck to the feet, each one piece (OUTFITS), and two hats. Headless:
 
 A garment is the skin under it, cut straight at its hems, pushed out along its normals, smoothed
 (no briefs, toes or navel showing through) and kept clear of the skin, then given a thickness and
-the body's weights, so the base's clips drive it. Boots are drawn apart (footwear.py). Hats are rigid. Each material is a colour zone of the piece's sidecar (README,
+the body's weights, so the base's clips drive it. Boots are drawn apart (footwear.py). Hats are rigid. Each material is a colour zone of the piece's sidecar (docs/creator.md,
 Catalogue contract), without a texture.
 """
 

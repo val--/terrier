@@ -870,9 +870,9 @@ func _fail(message: String) -> void:
 	push_error("creator shots: " + message)
 
 
-# --- Face rig (README "Face rig") ----------------------------------------------------------------
+# --- Face rig (docs/dwarves.md "Face rig") ----------------------------------------------------------------
 
-## The looks of the face sheets (README "Face rig"): beard, moustache, eyebrows.
+## The looks of the face sheets (docs/dwarves.md "Face rig"): beard, moustache, eyebrows.
 const FACE_LOOKS := [["beard_b", "", "brows_bushy"], ["beard_short", "", "brows_thin"], ["", "moustache_handlebar", "brows_stern"]]
 ## The face crop of the close-up (pixels of the 1280x720 view, the face filling it).
 const FACE_CROP := Rect2i(400, 120, 480, 480)

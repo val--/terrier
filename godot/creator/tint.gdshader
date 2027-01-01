@@ -1,4 +1,4 @@
-// Character creator: recolours a base or a piece per colour zone (README "Character creator"),
+// Character creator: recolours a base or a piece per colour zone (docs/creator.md "Character creator"),
 // generalised from godot/probes/variant_body.gdshader. A zone is a channel of `zone_mask` (r, g,
 // b), or with no mask the whole surface (channel r). A recoloured texel keeps the texture's
 // shading and its own colour variation: each channel of the target is scaled by that channel of

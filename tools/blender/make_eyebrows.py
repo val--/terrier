@@ -21,7 +21,7 @@ rounded across the strip. The two sides mirror each other.
   (fit_pieces.check_clips);
   brows against the hard hat and the square beard (fit_pieces.pieces_clash), as fitted by
   fit_pieces.py. Fails on any of these.
-- `--finish`: godot/models/parts/eyebrows/<id>.glb and .json (README, Catalogue contract): skinned
+- `--finish`: godot/models/parts/eyebrows/<id>.glb and .json (docs/creator.md, Catalogue contract): skinned
   on the base's armature, one untextured material "brow", one colour zone shared with the hair
   colour.
 """
@@ -167,7 +167,7 @@ def main():
 
 
 def finish(arm, body, brows):
-    """Skinned GLBs (README, Catalogue contract: the base's armature, model units) and their
+    """Skinned GLBs (docs/creator.md, Catalogue contract: the base's armature, model units) and their
     sidecars."""
     for o in brows:
         F.export_glb([arm, o], os.path.join(F.PARTS, f"eyebrows/{o.name}.glb"), skins=True)

@@ -1,5 +1,5 @@
 extends SceneTree
-## Builds the head layering test pieces for the creator's --shots (README "Character creator",
+## Builds the head layering test pieces for the creator's --shots (docs/creator.md "Character creator",
 ## "Head layers"), fitted to the male_v3 base's head: a hair cap with a long back and its region
 ## map (hair_top, hair_sides, hair_back, hair_long), eyebrows and a moustache, all rigid on Head,
 ## saved as scenes (.scn), a region texture (.res) and sidecars in res://creator/tests/head/<slot>/.

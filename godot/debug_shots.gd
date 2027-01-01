@@ -1,5 +1,5 @@
 extends Node
-## Scripted screenshot run for checks without a desktop (see README for the xvfb command):
+## Scripted screenshot run for checks without a desktop (see docs/interface.md for the xvfb command):
 ##   godot --path godot --display-driver x11 -- --shots=<absolute dir>
 ## Drives the real input path (simulated clicks and keys) and saves PNGs. Runs the scenarios in
 ## shots/ in order, on one world (each starts where the last left the dwarf, camera and orders):
@@ -121,7 +121,7 @@ func _ready() -> void:
 	print("shots: display %s, renderer %s on %s" % [DisplayServer.get_name(),
 		RenderingServer.get_current_rendering_method(), RenderingServer.get_video_adapter_name()])
 	if DisplayServer.get_name() != "X11":
-		printerr("shots: FAILED: ", "run under xvfb with --display-driver x11 (see README), not on the desktop")
+		printerr("shots: FAILED: ", "run under xvfb with --display-driver x11 (see docs/interface.md), not on the desktop")
 		get_tree().quit(1)
 		return
 	DirAccess.make_dir_recursive_absolute(out_dir)

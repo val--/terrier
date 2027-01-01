@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "_about": "Character creator catalogue (README \"Character creator\"): the base it starts on, the sections of the left panel (identity, then equipment) and their slots, the colours shared by the whole dwarf (one may follow another unless chosen apart), the region names pieces can carry (hair, covered by headwear), and the curated palettes (sRGB). Bases are in bases/<id>/base.json, pieces in parts/<slot>/<id>.json next to their GLB.",
+  "_about": "Character creator catalogue (docs/creator.md \"Character creator\"): the base it starts on, the sections of the left panel (identity, then equipment) and their slots, the colours shared by the whole dwarf (one may follow another unless chosen apart), the region names pieces can carry (hair, covered by headwear), and the curated palettes (sRGB). Bases are in bases/<id>/base.json, pieces in parts/<slot>/<id>.json next to their GLB.",
   "default_base": "male_v3",
   "sections": [
     {"id": "identity", "label": "Identity"},

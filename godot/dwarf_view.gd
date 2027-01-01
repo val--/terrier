@@ -1,6 +1,6 @@
 extends Node3D
 ## The dwarf in the 3D view: the character creator's modular base (dwarf_rig.gd; built by
-## tools/blender/build_dwarf.py, see README "Dwarf bases") in his own looks (dwarf_looks.gd), playing
+## tools/blender/build_dwarf.py, see docs/dwarves.md "Dwarf bases") in his own looks (dwarf_looks.gd), playing
 ## idle, walk or dig, or the placeholder shapes from Props when the base does not load.
 ## main.gd turns this node, calls `follow_sim` every frame and forwards the sim's dig hits; the
 ## sim's activity and current move pick the clip. A soft ring on the ground, in his map colour, marks the dwarf when

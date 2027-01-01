@@ -5,7 +5,7 @@
     blender -b --factory-startup -P tools/blender/build_creator_placeholders.py -- --binding-test
     godot --headless --path godot --import
 
-Placeholders only, to prove the creator's catalogue contract (README "Character creator"); the
+Placeholders only, to prove the creator's catalogue contract (docs/creator.md "Character creator"); the
 real pieces come from Tripo later. The sidecars (<id>.json next to each GLB) are written by hand
 and not touched here; the bone names below must match theirs.
 

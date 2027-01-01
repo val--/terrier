@@ -2312,7 +2312,7 @@ fn undermined(seed: u64, dwarves: usize) -> Outcome {
 
 #[test]
 fn orders_made_impossible_while_under_way() {
-    // Seed 1 with 12 dwarves found a trap, seed 2 and seed 9 a livelock (see the README's trap
+    // Seed 1 with 12 dwarves found a trap, seed 2 and seed 9 a livelock (see docs/rules.md: trap
     // rule and free time).
     each(&[1, 2, 9], &[1, 3, 12], undermined);
 }

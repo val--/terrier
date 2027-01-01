@@ -1,5 +1,5 @@
 """Fits the B2 pieces (tunic A with its belt, beard B, helmet B) to the male_v3 base and writes
-them into the creator's catalogue (README "Catalogue contract"). Headless:
+them into the creator's catalogue (docs/creator.md "Catalogue contract"). Headless:
 
     blender -b --factory-startup -P tools/blender/fit_pieces.py                 # fit, check, write the retexture input
     blender -b --factory-startup -P tools/blender/fit_pieces.py -- --finish     # also write the catalogue GLBs
@@ -212,7 +212,7 @@ def inside(bvh, p):
 
 def fit_tunic(body):
     t = import_piece("tunic-a", "Tunic")
-    t.data.materials[0].name = "tunic"  # the colour zone's material (README, Catalogue contract)
+    t.data.materials[0].name = "tunic"  # the colour zone's material (docs/creator.md, Catalogue contract)
     lo, hi = bbox([v.co for v in t.data.vertices])
     s = (TUNIC_TOP - TUNIC_HEM) / (hi.z - lo.z)
     torso = [v.co for v in body.data.vertices if 0.3 < v.co.z < 0.5]
@@ -858,7 +858,7 @@ def export_static(objs, path):
 
 
 def finish(arm, body, tunic, belt, buckle, helmet, beard):
-    """Writes the three pieces into godot/models/parts/ (README, Catalogue contract)."""
+    """Writes the three pieces into godot/models/parts/ (docs/creator.md, Catalogue contract)."""
     retextured = retexture_images([tunic, belt, buckle])
     for o in (tunic, belt, buckle):
         use_texture(o, retextured[o.name])
@@ -895,7 +895,7 @@ def finish(arm, body, tunic, belt, buckle, helmet, beard):
             {"id": "shell", "label": "Hat", "channel": "r", "palette": "workwear"},
             {"id": "lamp", "label": "Lamp", "channel": "g", "palette": "metal"},
         ],
-        "covers": ["hair_top", "hair_sides"],  # README, Head layers: hair below the brim shows
+        "covers": ["hair_top", "hair_sides"],  # docs/creator.md, Head layers: hair below the brim shows
     })
     finish_beard(arm, beard)
 
@@ -989,7 +989,7 @@ def use_texture(obj, image):
 def write_rigid(obj, stem, scale, joint, mask, image_format="AUTO"):
     """`obj` (in the base's bind pose, model units) as a rigid piece about `joint`: turned so the
     model's forward (+X) becomes -Y (Godot's +Z after the glTF export) and scaled to metres
-    (README, Catalogue contract; as build_creator_placeholders.py), its one material named after
+    (docs/creator.md, Catalogue contract; as build_creator_placeholders.py), its one material named after
     the piece, and its mask (write_mask)."""
     c = obj.copy()
     c.data = obj.data.copy()
@@ -1005,7 +1005,7 @@ def write_rigid(obj, stem, scale, joint, mask, image_format="AUTO"):
 
 
 def write_skinned(arm, obj, stem, mask, image_format="AUTO"):
-    """`obj` skinned to `arm` (README, Catalogue contract: the base's armature, model units, at
+    """`obj` skinned to `arm` (docs/creator.md, Catalogue contract: the base's armature, model units, at
     the origin), its one material named after the piece, and its mask (write_mask)."""
     name = os.path.basename(stem)
     obj.name = obj.data.name = obj.data.materials[0].name = name

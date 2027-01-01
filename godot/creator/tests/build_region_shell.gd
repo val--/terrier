@@ -1,5 +1,5 @@
 extends SceneTree
-## Builds the regions test piece for the creator's --shots (README "Character creator"): a
+## Builds the regions test piece for the creator's --shots (docs/creator.md "Character creator"): a
 ## skinned shell cut from the male_v3 base's own body where its region map says torso, pushed out
 ## OFFSET_M, with the base's weights, skin and skeleton, saved as a GLB and its sidecar in
 ## res://creator/tests/regions/top/. Not in the catalogue: only the creator's --shots loads it.

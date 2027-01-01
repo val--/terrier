@@ -1,5 +1,5 @@
 extends RefCounted
-## Who greets whom, and how (README "Gestures"): a view only, the simulation knows nothing of it. One who
+## Who greets whom, and how (docs/dwarves.md "Gestures"): a view only, the simulation knows nothing of it. One who
 ## comes to chat waves from a few steps away and the other answers a moment later, in another way (a
 ## hand up or a nod); two who pass by each other lift a hand or nod; two who start to chat side by side
 ## only nod. Two who greeted do not again for AGAIN seconds, however many chats they have.

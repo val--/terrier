@@ -1,4 +1,4 @@
-"""Face rig v1 for a creator base (README "Face rig"): bones added to the base's armature, the face
+"""Face rig v1 for a creator base (docs/dwarves.md "Face rig"): bones added to the base's armature, the face
 weighted to them, and the expression poses written as data for the creator.
 
 build_dwarf.py calls `add_face` for a base with a `face` entry in dwarf_bases.py, before it builds
@@ -75,7 +75,7 @@ BROW_Y = (0.004, 0.016, 0.105, 0.125)  # off the bridge of the nose, and out to 
 BROW_FRONT = 0.05  # only the front of the head
 MAX_INFLUENCES = 4
 
-# Poses (README "Face rig"). Degrees and model units; the left side, mirrored for the right.
+# Poses (docs/dwarves.md "Face rig"). Degrees and model units; the left side, mirrored for the right.
 JAW_MAX = 5.0  # the most the jaw opens, talk accents and expressions together
 CORNER_FOLLOW = 0.5  # mouth corners follow the jaw's motion at their point
 LID_FOLLOW = 0.15  # lids follow the eyeballs' turn (applied by the creator)

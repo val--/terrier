@@ -1,5 +1,5 @@
 """Builds a dwarf base's GLB and clips JSON from Tripo's rigged, animated download. Headless, never
-opens the Blender UI (see README "Dwarf model"):
+opens the Blender UI (see docs/dwarves.md "Dwarf model"):
 
     blender -b --factory-startup -P tools/blender/build_dwarf.py                    # the game's miner
     blender -b --factory-startup -P tools/blender/build_dwarf.py -- --base male_v3  # another base
@@ -1836,7 +1836,7 @@ def carry_keys(kind, held):
     the item's centre `at` (forward, out to his right from the body's middle, up), the right fist
     `fist` from it (forward, out, up) and the elbow's bend direction. The rest is idle's first
     pose. Puts the item's centre in `held[kind]`. (A two-handed hold in front of the belly is out
-    of reach of this dwarf's arms: see README "Dwarf model".)"""
+    of reach of this dwarf's arms: see docs/dwarves.md "Dwarf model".)"""
     spec = BASE["carry"][kind]
 
     def keys_of(base, b):
