@@ -1430,7 +1430,6 @@ func _build_level_panel() -> void:
 	for label in [level_label, help, message]:  # on their panel they need no outline
 		label.add_theme_constant_override("outline_size", 0)
 		label.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
-	level_panel.custom_minimum_size.x = ColonyList.WIDTH + 12.0
 	portraits = Portraits.new({"stone": items._shape_for(items._pebbles, 0), "log": items._shape_for(items._logs, 0), "ration": items._loaf},
 		func(i: int) -> Dictionary: return looks.of(sim.seed, i))
 	add_child(portraits)
@@ -2149,7 +2148,12 @@ func _layout_hud(real := 0.0) -> void:
 		pause_mark.position = Vector2(clampf(floorf((view.x - pause_mark.size.x) / 2.0), 12.0,
 			right - 12.0 - pause_mark.size.x), level_panel.position.y)
 		level_column = pause_mark.position.x - 12.0 - help.position.x
-	_fit(level_label, level_column - 22.0)
+	# As wide whatever it says, as the dwarf's panel under it; a line longer than that is wrapped, its second row kept for it where the dial has room.
+	var level_width := minf(Wardrobe.WIDTH, level_column)
+	_fit(level_label, level_width - level_panel.get_theme_stylebox("panel").get_minimum_size().x)
+	var rows := level_label.get_line_height() * 3.0 + level_label.get_theme_constant("line_spacing") * 2.0
+	level_label.custom_minimum_size.y = rows if dial.visible and level_label.text.contains("\n") else 0.0
+	level_panel.custom_minimum_size.x = level_width
 	level_panel.reset_size()
 	leave_room.visible = planning.on and not view_2d and not _room_shown()
 	if leave_room.visible:
