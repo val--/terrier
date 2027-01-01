@@ -14,7 +14,7 @@ extends RefCounted
 ## running, he takes at most MOST_STEPS a second.
 ##
 ## Counted: flat steps only (a ramp or a climb lifts the feet, its clips are made on flat ground
-## and foot_placement.gd puts them on the slope), the model turned to its facing (main.gd eases a
+## and feet.rs puts them on the slope), the model turned to its facing (main.gd eases a
 ## turn: the body pivots over the planted foot), and from SETTLE after the clip or its rate
 ## changes (a cross-fade mixes two strides). A foot is planted when its ankle is within
 ## PLANTED_BAND of the lowest seen at that pace, as the build script measures the clip's ground
@@ -183,7 +183,7 @@ func _heavy() -> bool:
 	return true
 
 
-## His left foot down, he turns and goes on by hand: held (foot_placement.gd), it stays; not held, it goes
+## His left foot down, he turns and goes on by hand: held (feet.rs), it stays; not held, it goes
 ## along, or this checks nothing. False after failing.
 func _corner(view: Node3D, skel: Skeleton3D, cycle: float) -> bool:
 	var toe := skel.find_bone("L_ToeBase")
@@ -192,8 +192,7 @@ func _corner(view: Node3D, skel: Skeleton3D, cycle: float) -> bool:
 	view._feet.modification_processed.connect(note)
 	view._feet.influence = 1.0
 	view._player.seek(cycle * SOLE_DOWN, true)
-	view._feet._slip = [Vector3.ZERO, Vector3.ZERO]  # left by the cycles gone through with time stopped
-	view._feet._stepping = [false, false]
+	view._feet.forget()  # what the cycles gone through with time stopped left
 	var stood: Transform3D = view.transform
 	var went := {}
 	for holds in [false, true]:

@@ -15,7 +15,6 @@ extends Node3D
 ##   hair_sides...) stops drawing its own the same way, under the headwear covering them.
 
 const TINT := preload("res://creator/tint.gdshader")
-const FootPlacement := preload("res://foot_placement.gd")
 const FaceLayer := preload("res://creator/face_layer.gd")
 const Catalogue := preload("res://creator/catalogue.gd")
 ## Model units (Tripo's GLB is about 1 unit tall): rest joints of a skinned piece's skeleton must

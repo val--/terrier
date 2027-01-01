@@ -8,7 +8,6 @@ extends SkeletonModifier3D
 ## It moves with game time (`advance`): a pause holds it.
 
 ## What he does, as `mood` takes it.
-const FootPlacement := preload("res://foot_placement.gd")
 
 enum Mood { NONE, SPEAK, LISTEN, TIRED, EAT, REST }
 
@@ -804,7 +803,7 @@ func _shift_weight(skel: Skeleton3D) -> void:
 		hip.origin += _prop * (feet[_prop_leg].origin + over - joints[0])
 		skel.set_bone_global_pose(_hip, hip)
 	for i in 2:
-		FootPlacement.solve(skel, _legs[i][0], _legs[i][1], _legs[i][2], feet[i].origin)
+		Limbs.solve(skel, _legs[i][0], _legs[i][1], _legs[i][2], feet[i].origin)
 		var foot := skel.get_bone_global_pose(_legs[i][2])
 		foot.basis = feet[i].basis
 		skel.set_bone_global_pose(_legs[i][2], foot)
@@ -830,7 +829,7 @@ func _lean_back(skel: Skeleton3D) -> void:
 		foot.origin = foot.origin.lerp(to, much) + Vector3.UP * REST_OVER * sin(PI * much)
 		var turned := Quaternion((way * rest.basis).orthonormalized())
 		foot.basis = Basis(Quaternion(foot.basis.orthonormalized()).slerp(turned, much)).scaled_local(foot.basis.get_scale())
-		FootPlacement.solve(skel, _legs[i][0], _legs[i][1], _legs[i][2], foot.origin)
+		Limbs.solve(skel, _legs[i][0], _legs[i][1], _legs[i][2], foot.origin)
 		foot.origin = skel.get_bone_global_pose(_legs[i][2]).origin
 		skel.set_bone_global_pose(_legs[i][2], foot)
 
@@ -855,7 +854,7 @@ func _tread(skel: Skeleton3D) -> void:
 		foot.origin.y -= low * up[i]
 		var flat := skel.get_bone_global_rest(_legs[i][2]).basis.get_rotation_quaternion()
 		foot.basis = Basis(foot.basis.get_rotation_quaternion().slerp(flat, low))
-		FootPlacement.solve(skel, _legs[i][0], _legs[i][1], _legs[i][2], foot.origin)
+		Limbs.solve(skel, _legs[i][0], _legs[i][1], _legs[i][2], foot.origin)
 		foot.origin = skel.get_bone_global_pose(_legs[i][2]).origin
 		skel.set_bone_global_pose(_legs[i][2], foot)
 
@@ -890,8 +889,8 @@ func _hold_hand(skel: Skeleton3D, i: int) -> void:
 ## Brings hand `i` back to what a wrist can do.
 func _keep_wrist(skel: Skeleton3D, i: int) -> void:
 	var hand: int = _arms[i][2]
-	var fore := FootPlacement.turned_from_rest(skel, _arms[i][1])
-	var q := fore.inverse() * FootPlacement.turned_from_rest(skel, hand)
+	var fore := Limbs.turned_from_rest(skel, _arms[i][1])
+	var q := fore.inverse() * Limbs.turned_from_rest(skel, hand)
 	var axis := (skel.get_bone_global_rest(hand).origin - skel.get_bone_global_rest(_arms[i][1]).origin).normalized()
 	var turn := wrapf(2.0 * atan2(Vector3(q.x, q.y, q.z).dot(axis), q.w), -PI, PI)
 	var bend := q * Quaternion(axis, turn).inverse()
@@ -980,7 +979,7 @@ func _strike_over(skel: Skeleton3D) -> void:
 
 ## The hand of arm `ids` where `to` has it, turned as it is there, as near as the arm is long.
 func _put_hand(skel: Skeleton3D, ids: Array, to: Transform3D) -> void:
-	FootPlacement.bend_arm(skel, ids, to.origin)
+	Limbs.bend_arm(skel, ids, to.origin, 0.001, 0.001)
 	to.origin = skel.get_bone_global_pose(ids[2]).origin
 	skel.set_bone_global_pose(ids[2], to)
 
@@ -1037,7 +1036,7 @@ static func hinge_off(skel: Skeleton3D, ids: Array, to: Vector3, side: float) ->
 	var at := ids.map(func(b): return skel.get_bone_global_rest(b).origin)
 	var axis: Vector3 = (at[1] - at[0]).normalized()
 	var rest: Vector3 = at[2] - at[1]
-	var now := FootPlacement.turned_from_rest(skel, ids[0]).inverse() * to
+	var now := Limbs.turned_from_rest(skel, ids[0]).inverse() * to
 	return side * rad_to_deg((rest - axis * rest.dot(axis)).signed_angle_to(now - axis * now.dot(axis), axis))
 
 

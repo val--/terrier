@@ -5,7 +5,6 @@ extends SkeletonModifier3D
 ## game time (`advance`).
 
 const Gestures := preload("res://gestures.gd")
-const FootPlacement := preload("res://foot_placement.gd")
 ## How far over the treads the load is carried, how high the front of a tread is over the slope his feet go by, and the most it is lifted (metres).
 const OVER := 0.03
 const TREAD := 0.125
@@ -99,6 +98,6 @@ func _process_modification() -> void:
 func _move(skel: Skeleton3D, i: int, by: Vector3) -> void:
 	var ids: Array = _gestures._arms[i]
 	var hand: Transform3D = skel.get_bone_global_pose(ids[2])
-	FootPlacement.bend_arm(skel, ids, hand.origin + by, 0.01, 0.002)
+	Limbs.bend_arm(skel, ids, hand.origin + by, 0.01, 0.002)
 	hand.origin = skel.get_bone_global_pose(ids[2]).origin
 	skel.set_bone_global_pose(ids[2], hand)

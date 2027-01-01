@@ -1,12 +1,11 @@
 extends RefCounted
 ## No shot: a joint check, on a new game of the seed-42 world, free time on: DWARVES dwarves stroll, talk, dig,
 ## take ramps and rest for LASTS game seconds, run by hand in fixed steps (`kit.step`). After gestures.gd and
-## foot_placement.gd, no knee may bend backwards or fold flat, no ankle turn round, no elbow a gesture holds
+## FootPlacement (feet.rs), no knee may bend backwards or fold flat, no ankle turn round, no elbow a gesture holds
 ## bend off its hinge, no wrist past what one can do, no head
 ## turn far from a hand at his face (it wrings the sleeve). Fails on the first of each, or if the dwarves did too little.
 
 const ShotKit := preload("res://shots/kit.gd")
-const FootPlacement := preload("res://foot_placement.gd")
 const Gestures := preload("res://gestures.gd")
 const DWARVES := 12
 const DIGS := 40
@@ -103,7 +102,7 @@ func _look(v: Node3D) -> void:
 		var side: String = ["L_", "R_"][i]
 		var leg := ["Thigh", "Calf", "Foot"].map(func(b): return skel.find_bone(side + b))
 		var at := leg.map(func(b): return skel.get_bone_global_pose(b).origin)
-		var shin: Vector3 = FootPlacement.turned_from_rest(skel, leg[0]).inverse() * (at[2] - at[1])
+		var shin: Vector3 = Limbs.turned_from_rest(skel, leg[0]).inverse() * (at[2] - at[1])
 		var knee := rad_to_deg(atan2(-shin.x, -shin.y))
 		if knee < KNEE.x or knee > KNEE.y:
 			_note("%sknee" % side, v, knee)
@@ -128,7 +127,7 @@ func _look(v: Node3D) -> void:
 
 func _angle(skel: Skeleton3D, from: int, to: int) -> float:
 	return rad_to_deg(Quaternion.IDENTITY.angle_to(
-		FootPlacement.turned_from_rest(skel, from).inverse() * FootPlacement.turned_from_rest(skel, to)))
+		Limbs.turned_from_rest(skel, from).inverse() * Limbs.turned_from_rest(skel, to)))
 
 
 func _note(what: String, v: Node3D, degrees: float) -> void:

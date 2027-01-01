@@ -493,7 +493,7 @@ PgDn / PgUp and the refusals are the map's own code on that cell (`pick_cell` in
   `walls.rs`): the whole shown level, walls, hills and slopes alike, is drawn at 0.3 of its height
   (`walls::LOW_WALL`), so it hides little of the floors behind. Nothing is meshed again: the cut's shaders
   squash it (`view3d/shaders.rs` `drawn`), and what stands on it or points at it goes by the same rule
-  (`walls::Cut`: `drawn_height`, `real_height` and the ray's `raycast`). Ladders of the level and
+  (`walls::Cut`: `drawn_height` and the ray's `raycast`). Ladders of the level and
   trees stand whole, so does a dwarf. (Cut low round the dug cells only, before, the level had two
   heights, and steps between them.) An order on the shown level is a slab on its block's top
   (`order_markers.gd` `_fit_under_cut`), and a drag's rectangle lies on the same tops. The floor of a one-cell corridor in sight, measured by `shots/tools_3d.gd`:
@@ -1297,6 +1297,8 @@ The same on 1 Jan 2027, the whole frame timed too, nothing told on the console m
 at the 95th percentile): 18 ms a frame, 24 at the 95th percentile, against 4 with 3 dwarves. `_process` is 4 of them. A dwarf costs
 about half a millisecond a frame, most of it scripts turning his bones: his feet on the ground 3 ms for the 30, his gestures 1.6, his
 clips and what he does 1.5, the skeletons themselves 2. One skin shared by the pieces he wears was tried: no gain.
+Then his feet went from a script to Rust (`feet.rs`), each pose the same as the script's to 0.0001 of the model's unit: 16.2 ms a frame against 18.6
+(2 runs of 12 s each, in turn).
 
 CPU cost from the timing tests (14 Dec 2026, release build, seed-42 world, one run each with the
 machine's load average at 3 to 4.5 on 14 cores; the commands are under "Build and test", one
@@ -1730,7 +1732,7 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   one that went for a point out of its reach was held out straight.
   Elbows and knees are hinges, as in the clips: a forearm bends only within `HINGE` round its upper arm, which else
   turns in its shoulder (its twist bones spread that), a wrist stays within `WRIST_BENDS` and `WRIST_TURNS`; a knee
-  bends forwards about its thigh's own axis (`foot_placement.gd` `solve`), an ankle turns at most `ANKLE_TURNS`.
+  bends forwards about its thigh's own axis (`turns.rs` `leg`), an ankle turns at most `ANKLE_TURNS`.
   With nothing to do
   he shifts his weight from leg to leg, feet still, puts a hand on his hip or his thumbs in his belt, strokes his beard or
   stretches, and looks about: the eyes first, then the head, the shoulders a little (`gaze`). He
@@ -1836,15 +1838,15 @@ steps) to any other way into or out of the open cell over its top (`path::ladder
 over it only where there is no way round, as in a corridor one cell wide. There he turns his back to the hole, steps back to its edge
 (`MOUTH_EDGE`, activity `edging`) and goes down facing the rungs; up, the same the other way (`dwarf_move`'s `mouth`, `_at_mouth`).
 
-On his way, a foot that is down stays where it came down (`foot_placement.gd` `holds`, let go as soon as the clip brings it forward; up to 0.2 m from
+On his way, a foot that is down stays where it came down (`feet.rs` `holds`, let go as soon as the clip brings it forward; up to 0.2 m from
 the clip's place, then it steps there): as he set off, turned a corner or changed gait his feet skated at up to his own speed.
 And a foot that goes over the ground is lifted at least 0.04 m clear of it (`CLEAR`): the clips skim it. On a slope of 45 degrees his
 short legs do not reach the foot uphill: it comes in towards the middle of him (`COMES_IN`), where the slope is lower, and its toes are
-turned up out of the ground (`_toes_out`). There his steps are short and quick (`FootPlacement.stride`, `RAMP_STRIDE` of the clip's length, played that much
+turned up out of the ground (`toes_out`). There his steps are short and quick (`FootPlacement.stride`, `RAMP_STRIDE` of the clip's length, played that much
 faster), so a foot that is down is in reach all the while and stays put.
 The gaits pass from one to the other in step (`dwarf_view.gd` `STRIDES`).
 
-Every clip is made on flat ground. `godot/foot_placement.gd`, a `SkeletonModifier3D` on the
+Every clip is made on flat ground. `FootPlacement` (`crates/gd/src/feet.rs`), a `SkeletonModifier3D` on the
 skeleton, then puts each foot on the ground under it (`TerrierSim.ground_height`: the slope, or
 the floor at either end of a ramp): the ankle moves up or down by that ground's height against
 the ground under the body, the hips come down a little when a foot is lower, the leg bends to
@@ -2096,7 +2098,7 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   the block's face. The places were searched for both hands to reach them, clear of the belly and head. The check wants both hands wrapped round the handle all along.
 - A foot on a stone (`dwarf_view.gd` `_use_stone`): standing idle by a loose dug stone, a wild mossy one or a stump
   (`TerrierView.footrest`), he takes a step, at most 0.5 m and never off his floor, so that it is before one of his
-  feet, and rests that foot flat on it (`foot_placement.gd` `perch`). The leg opens to his side, turned in the hip
+  feet, and rests that foot flat on it (`feet.rs` `perch`). The leg opens to his side, turned in the hip
   (`PERCH_OUT`), the shin upright and the thigh level; the other leg is straight under him (`gestures.gd` `PROP_OVER`). His body turns
   `STONE_TURN` away from what he faces, so the knee points there and his head turns back to it. The leg is the one
   that opens his body to the camera (`_seen_from`): from the other side one saw his seat. One hand is on his

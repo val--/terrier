@@ -1240,12 +1240,6 @@ impl TerrierView {
         self.shown().is_none_or(|cut| cut.keeps(y))
     }
 
-    /// `drawn_height` undone.
-    #[func]
-    fn real_height(&self, y: f32) -> f32 {
-        self.shown().map_or(y, |cut| cut.real(y))
-    }
-
     /// Whether `block`, cut, shows the turf of a hill's top, not the mass (`mesher::is_turf`), for the
     /// shots.
     #[func]
@@ -1943,6 +1937,22 @@ impl TerrierView {
             level,
             low: self.low_walls,
         }
+    }
+
+    /// `TerrierSim::ground_height` and `tread_height` (none where it finds none), `near` and what they give as it is drawn.
+    pub fn drawn_ground(&self, x: f32, z: f32, near: f32) -> f32 {
+        let sim = self.sim.bind();
+        self.shown().map_or_else(
+            || sim.ground_height(x, z, near),
+            |cut| cut.drawn(sim.ground_height(x, z, cut.real(near))),
+        )
+    }
+
+    pub fn drawn_tread(&self, x: f32, z: f32, near: f32) -> Option<f32> {
+        let sim = self.sim.bind();
+        let cut = self.shown();
+        let height = sim.tread_height(x, z, cut.map_or(near, |cut| cut.real(near)));
+        (!height.is_nan()).then(|| cut.map_or(height, |cut| cut.drawn(height)))
     }
 
     /// How the shown level is drawn, in level mode.

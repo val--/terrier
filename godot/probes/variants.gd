@@ -16,7 +16,6 @@ extends Node3D
 
 const BODY_SHADER := preload("res://probes/variant_body.gdshader")
 const BodyShape := preload("res://probes/body_shape.gd")
-const FootPlacement := preload("res://foot_placement.gd")
 const MODEL_PATH := "res://models/dwarf.glb"
 const CLIPS_PATH := "res://models/dwarf_clips.json"
 const REGIONS_PATH := "res://probes/dwarf_regions.png"

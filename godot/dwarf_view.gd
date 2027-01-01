@@ -12,7 +12,7 @@ extends Node3D
 ## hurries (TerrierSim.dwarf_move's `hurry`, a shorter step) he runs, the run clip played likewise.
 ## Walking up or down a ramp plays the ramp_up or ramp_down clip (leaning in and pushing, or
 ## weight back and careful), at the rate where its stride matches the move's speed. Every clip
-## is made on flat ground; foot_placement.gd then puts each foot on the ground under it (the
+## is made on flat ground; FootPlacement (feet.rs) then puts each foot on the ground under it (the
 ## slope, or the floor at either end), so no foot sinks into a ramp. A climb (a one-block step without a ramp) plays the
 ## climb_up or climb_down clip, placed by the sim's progress through the move like the dig clip
 ## below; the clip is in place and this node carries it along the clip's own root path (from
@@ -278,7 +278,7 @@ var _walk_speed := 1.0
 ## Each of GAITS -> the clip's ground speed in metres per clip second.
 var _gait_speed := {}
 ## Per-foot ground placement on the model's skeleton (null for the placeholder).
-var _feet: SkeletonModifier3D
+var _feet: FootPlacement
 ## Per carried kind (TerrierSim.dwarf_carrying) the node the item hangs on, where gestures.gd holds it.
 var _holds := {}
 ## Engine.get_process_frames() of the last `follow_sim`.
@@ -340,11 +340,8 @@ var _stirred := INF  # seconds since he stirred in his sleep
 var _hat: Node3D
 ## The stones that lie about, by cell: where each is drawn (ground_items.gd `_refresh_items`).
 var stones := {}
-## The logs round the stockpile, by cell: each one's two ends (ground_items.gd `_refresh_items`), and those near him.
+## The logs round the stockpile, by cell: each one's two ends (ground_items.gd `_refresh_items`).
 var rails := {}
-var _rails_near := []
-const RAIL_TOP := 0.082
-const RAIL_HALF := 0.05
 ## The crates, by cell: where each is drawn.
 var crates := {}
 ## The cells whose middle a pile takes (ground_items.gd `_refresh_items`).
@@ -631,11 +628,7 @@ func _add_model() -> void:
 	_clear = Clearance.new(sim, _gestures)
 	skeleton.add_child(_clear)
 	skeleton.move_child(_clear, _feet.get_index() + 1)  # once his feet have put him where he is
-	_feet.ground = func(x: float, z: float, near: float) -> float:
-		return world.drawn_height(sim.ground_height(x, z, world.real_height(near)))
-	_feet.tread = func(x: float, z: float, near: float) -> float:
-		return world.drawn_height(sim.tread_height(x, z, world.real_height(near)))
-	_feet.low = _rail_under
+	_feet.world = world
 
 	# The walk clip is in place: played at the rate where its planted foot moves back exactly as
 	# fast as the sim moves the dwarf forward (`_walk_rate`).
@@ -1220,22 +1213,14 @@ func _most_off() -> float:
 
 
 func _find_rails() -> void:
-	_rails_near = []
-	if rails.is_empty():
-		return
-	for x in [-1, 0, 1]:
-		for z in [-1, 0, 1]:
-			_rails_near.append_array(rails.get(_cell_of(position) + Vector3i(x, 0, z), []))
-
-
-## How high a log lies at `at`, were it `wide` metres wider on each side (FootPlacement.low).
-func _rail_under(at: Vector3, wide: float) -> float:
-	var most := 0.0
-	var here := Vector2(at.x, at.z)
-	for rail: Array in _rails_near:
-		var off := here.distance_to(Geometry2D.get_closest_point_to_segment(here, rail[0], rail[1])) - RAIL_HALF - wide
-		most = maxf(most, RAIL_TOP * (1.0 - smoothstep(0.0, 0.05, off)))
-	return most
+	var near := PackedVector2Array()
+	if not rails.is_empty():
+		var cell := _cell_of(position)
+		for x in [-1, 0, 1]:
+			for z in [-1, 0, 1]:
+				for rail: Array in rails.get(cell + Vector3i(x, 0, z), []):
+					near.append_array(rail)
+	_feet.rails = near
 
 
 func _cell_of(at: Vector3) -> Vector3i:
@@ -1510,12 +1495,14 @@ func _shade_soles() -> void:
 	var dark := Vector2.ZERO
 	if _feet != null and _feet.active and _activity not in ["sleeping", "eating", "sitting"]:
 		var to_quad := _marker.global_transform.affine_inverse()
+		var soles: PackedVector3Array = _feet.soles
 		for i in 2:
-			if _feet.soles[i].is_empty():
+			if soles.is_empty():
 				continue
-			var ends: Array = _feet.soles[i].map(func(p: Vector3) -> Vector3: return to_quad * p / (MARKER_SIZE / 2.0))
-			_marker.set_instance_shader_parameter(["sole_l", "sole_r"][i], Vector4(ends[0].x, ends[0].z, ends[1].x, ends[1].z))
-			dark[i] = SOLE_DARK * _feet.influence * (1.0 - smoothstep(SOLE_DOWN, SOLE_UP, ends[1].y * MARKER_SIZE / 2.0))
+			var ankle := to_quad * soles[2 * i] / (MARKER_SIZE / 2.0)
+			var toes := to_quad * soles[2 * i + 1] / (MARKER_SIZE / 2.0)
+			_marker.set_instance_shader_parameter(["sole_l", "sole_r"][i], Vector4(ankle.x, ankle.z, toes.x, toes.z))
+			dark[i] = SOLE_DARK * _feet.influence * (1.0 - smoothstep(SOLE_DOWN, SOLE_UP, toes.y * MARKER_SIZE / 2.0))
 	_marker.set_instance_shader_parameter("sole_dark", dark)
 
 

@@ -1501,7 +1501,7 @@ impl TerrierSim {
     /// `near` itself if there is none. Where a foot near that height would rest (the 3D view's
     /// foot placement).
     #[func]
-    fn ground_height(&self, x: f32, z: f32, near: f32) -> f32 {
+    pub(crate) fn ground_height(&self, x: f32, z: f32, near: f32) -> f32 {
         let world = self.sim.world();
         let (cx, cz) = (x.floor() as i32, z.floor() as i32);
         let base = near.floor() as i32;
@@ -1519,7 +1519,7 @@ impl TerrierSim {
 
     /// The height of the tread at world `(x, z)`, of the flight or the winding stair `ground_height` finds there; NAN where it finds none.
     #[func]
-    fn tread_height(&self, x: f32, z: f32, near: f32) -> f32 {
+    pub(crate) fn tread_height(&self, x: f32, z: f32, near: f32) -> f32 {
         let world = self.sim.world();
         let (cx, cz) = (x.floor() as i32, z.floor() as i32);
         let base = near.floor() as i32;
