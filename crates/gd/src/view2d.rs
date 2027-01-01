@@ -24,7 +24,7 @@ use godot::classes::{
     RenderingServer, Shader, ShaderMaterial,
 };
 use godot::prelude::*;
-use terrier_sim::{Activity, ItemKind, OrderKind, Pos};
+use terrier_sim::{Activity, ItemKind, OrderKind, Pos, World};
 
 use crate::blocked::Obstacle;
 use crate::bridge::{TerrierSim, index_of};
@@ -242,47 +242,179 @@ impl INode2D for TerrierSlice {
         self.repaint_if_stale();
         let sim = self.sim.clone();
         let bridge = sim.bind();
-        let (world, known) = (bridge.sim().world(), bridge.sim().known());
-        let level = bridge.view_level();
-        let size = world.size();
-        let font = self.font.clone();
-        let bold = self.bold.clone().unwrap_or_else(|| font.clone());
-        let item = self.base().get_canvas_item();
-        let highlight = self.highlight;
-        let lively = self.lively;
-        let mut rs = RenderingServer::singleton();
-        let origin = glyph_origin(&font);
-        let zoned = slice::on_level(level, bridge.sim().stockpile().map(|(c, _)| c));
-        let cell = |x, z, thing, order| Cell {
-            ground: slice::ground(world, known, level, x, z),
-            thing,
-            order,
-            stockpile: zoned.contains(&(x, z)),
-            indoor: slice::under_cover(world, level, x, z),
-            ..Cell::default()
-        };
-
-        let map = Rect2::new(
+        let map = self.shown(&bridge);
+        let size = map.world().size();
+        let edge = Rect2::new(
             Vector2::ZERO,
             Vector2::new(size.x as f32 * CELL, size.z as f32 * CELL),
         );
         self.base_mut()
-            .draw_rect_ex(map.grow(1.0), Color::from_rgba(0.3, 0.3, 0.34, 1.0))
+            .draw_rect_ex(edge.grow(1.0), Color::from_rgba(0.3, 0.3, 0.34, 1.0))
             .filled(false)
             .width(1.0)
             .done();
+        self.draw_orders_and_items(&map);
+        let mut glows = Vec::new();
+        if self.lively {
+            self.draw_lively_dwarves(&map, &mut glows);
+        } else {
+            map.draw_plain_dwarves();
+        }
+        self.draw_area(&map);
+        self.draw_ladders(&map);
+        self.draw_highlight(&map, &mut glows);
+        if self.lively {
+            for &(x, z) in &map.orders {
+                let order = color(slice::glyph(map.cell(x, z, None, true)).bg);
+                glows.push((cell_rect(x, z).center(), order, ORDER_GLOW));
+            }
+        } else {
+            self.fx.clear();
+        }
+        drop(map);
+        drop(bridge);
+        self.light(&glows);
+        self.draw_usec = start.elapsed().as_micros() as i64;
+    }
+}
 
+/// The map as it is drawn in a frame: what is shown, and what its signs are drawn with.
+struct Shown<'a> {
+    bridge: &'a TerrierSim,
+    level: i32,
+    item: Rid,
+    font: Gd<Font>,
+    bold: Gd<Font>,
+    origin: Vector2,
+    /// A cell's size on screen, in pixels.
+    cell_px: f32,
+    /// The stockpile's cells on the level.
+    zoned: BTreeSet<(i32, i32)>,
+    /// The cells of the orders shown, in the order given, and the same to look one up.
+    orders: Vec<(i32, i32)>,
+    ordered: BTreeSet<(i32, i32)>,
+}
+
+impl Shown<'_> {
+    fn world(&self) -> &World {
+        self.bridge.sim().world()
+    }
+
+    fn cell(&self, x: i32, z: i32, thing: Option<Thing>, order: bool) -> Cell {
+        let (world, known) = (self.world(), self.bridge.sim().known());
+        Cell {
+            ground: slice::ground(world, known, self.level, x, z),
+            thing,
+            order,
+            stockpile: self.zoned.contains(&(x, z)),
+            indoor: slice::under_cover(world, self.level, x, z),
+            ..Cell::default()
+        }
+    }
+
+    /// The dug ladder a dwarf on a cell stands on: he hides its sign, as he does a ramp's or an
+    /// item's, and his cell keeps its fill, the ladder's grey-blue.
+    fn ladder_under(&self, p: Pos) -> Option<Glyph> {
+        if self.ordered.contains(&(p.x, p.z)) {
+            return None;
+        }
+        let known = self.bridge.sim().known();
+        slice::ladder_glyph(slice::ground(self.world(), known, self.level, p.x, p.z))
+    }
+
+    /// Every dwarf seen, his `☺` in his cell, on its fill (a ladder's grey-blue on a ladder);
+    /// two or more in a cell side by side (`lively::shared_layout`). Never smaller on screen than
+    /// `DWARF_MIN_PX` (`min_scale`).
+    fn draw_plain_dwarves(&self) {
+        let map = self;
+        let (bridge, world, level) = (map.bridge, map.world(), map.level);
+        let mut rs = RenderingServer::singleton();
+        let seen = (bridge.sim().dwarves().iter().enumerate())
+            .filter(|(_, d)| slice::visible_depth(world, level, d.pos).is_some())
+            .map(|(i, d)| (i, d.pos));
+        for ((x, z), group) in slice::shared_cells(seen) {
+            let p = group[0].1;
+            let ladder = map.ladder_under(p);
+            let fill = slice::glyph(map.cell(
+                x,
+                z,
+                Some(Thing::Dwarf(group[0].0)),
+                map.ordered.contains(&(x, z)),
+            ));
+            rs.canvas_item_add_rect(
+                map.item,
+                cell_rect(x, z),
+                color(ladder.map_or(fill.bg, |s| s.bg)),
+            );
+            let n = group.len();
+            for (k, &(i, p)) in group.iter().enumerate() {
+                let g = slice::glyph(map.cell(
+                    x,
+                    z,
+                    Some(Thing::Dwarf(i)),
+                    map.ordered.contains(&(x, z)),
+                ));
+                let below = slice::visible_depth(world, level, p).unwrap_or(0);
+                let ([dx, dz], share) = lively::shared_layout(n, k);
+                let mut size = share * slice::dwarf_size(below);
+                let m = min_scale(map.cell_px, size);
+                size *= m;
+                let centre = cell_rect(x, z).center() + Vector2::new(dx, dz) * m;
+                let xf = Transform2D::from_angle_scale_skew_origin(
+                    0.0,
+                    Vector2::splat(size),
+                    0.0,
+                    centre,
+                );
+                let face = if m > 1.0 { &map.bold } else { &map.font };
+                draw_glyph_xf(&mut rs, map.item, face, map.origin, g.ch, xf, color(g.fg));
+                if let Some(kind) = bridge.sim().dwarves()[i].carrying() {
+                    draw_carried(
+                        &mut rs, map.item, &map.font, map.origin, kind, below, centre, size, 1.0,
+                    );
+                }
+                if slice::asleep(&bridge.sim().dwarves()[i]) {
+                    draw_sleep_z(&mut rs, map.item, &map.font, map.origin, centre, size, 1.0);
+                }
+            }
+        }
+    }
+}
+
+impl TerrierSlice {
+    fn shown<'a>(&self, bridge: &'a TerrierSim) -> Shown<'a> {
+        let level = bridge.view_level();
         let orders: Vec<(i32, i32)> = bridge
             .sim()
             .designations()
-            .filter(|&(p, _)| slice::shown_order(world, level, p))
+            .filter(|&(p, _)| slice::shown_order(bridge.sim().world(), level, p))
             .map(|(p, _)| (p.x, p.z))
             .collect();
-        let ordered: BTreeSet<(i32, i32)> = orders.iter().copied().collect();
+        let font = self.font.clone();
+        Shown {
+            bridge,
+            level,
+            item: self.base().get_canvas_item(),
+            bold: self.bold.clone().unwrap_or_else(|| font.clone()),
+            origin: glyph_origin(&font),
+            font,
+            cell_px: self.cell_px(),
+            zoned: slice::on_level(level, bridge.sim().stockpile().map(|(c, _)| c)),
+            ordered: orders.iter().copied().collect(),
+            orders,
+        }
+    }
+
+    /// The orders and the items on the ground, and the tint of the orders just off the level.
+    fn draw_orders_and_items(&self, map: &Shown) {
+        let (bridge, world, level) = (map.bridge, map.world(), map.level);
+        let mut rs = RenderingServer::singleton();
         // Trees to fell: their sign on this level (`♣` on its own, the trunk above) stays on the
         // order's orange.
         let felling: BTreeMap<(i32, i32), Thing> = (bridge.sim().tasks().iter())
-            .filter(|t| t.kind == OrderKind::Fell && ordered.contains(&(t.target.x, t.target.z)))
+            .filter(|t| {
+                t.kind == OrderKind::Fell && map.ordered.contains(&(t.target.x, t.target.z))
+            })
             .map(|t| ((t.target.x, t.target.z), slice::tree_sign(t.target, level)))
             .collect();
         // Items on the ground (loose or stacked), an order's orange under them: over the terrain,
@@ -293,7 +425,7 @@ impl INode2D for TerrierSlice {
         let items = slice::shown_items(world, level, bridge.sim().items_on_ground());
         let lying = |x, z| items.get(&(x, z)).map(|&(kind, _)| Thing::Item(kind));
         let taken = slice::taken(bridge.sim(), level);
-        let k = lively::blink(self.blink_clock, lively);
+        let k = lively::blink(self.blink_clock, self.lively);
         let look = |c: Cell, x, z| {
             if taken.contains(&(x, z)) {
                 slice::blink(c, k)
@@ -310,12 +442,12 @@ impl INode2D for TerrierSlice {
         // A stone lying loose under cover is drawn small (`slice::item_size`), a stack whole.
         let size_at = |x, z| {
             (items.get(&(x, z))).map_or(1.0, |&(kind, _)| {
-                slice::item_size(kind, slice::loose(cell(x, z, None, false)))
+                slice::item_size(kind, slice::loose(map.cell(x, z, None, false)))
             })
         };
-        for &(x, z) in &orders {
+        for &(x, z) in &map.orders {
             let tree = felling.get(&(x, z)).copied();
-            let mut g = look(cell(x, z, lying(x, z).or(tree), true), x, z);
+            let mut g = look(map.cell(x, z, lying(x, z).or(tree), true), x, z);
             let mut size = size_at(x, z);
             if ladder_columns.contains(&(x, z))
                 && let Some(s) = slice::queued_ladder_sign(bridge.sim(), level, x, z)
@@ -323,99 +455,45 @@ impl INode2D for TerrierSlice {
                 g.ch = s.ch;
                 size = 1.0;
             }
-            put_sized(&mut rs, item, &font, origin, x, z, g, size);
+            put_sized(&mut rs, map.item, &map.font, map.origin, x, z, g, size);
         }
         // Orders given from the level just above or below: their cell's own fill tinted orange,
         // under its sign (`hints`, in the terrain layer), so the ground's sign and whatever stands
         // there stay on top; the hover names them (`pick`).
         rs.canvas_item_clear(self.hints);
         let tasks = (bridge.sim().tasks().iter()).map(|t| (t.target, t.kind));
-        for (x, z) in slice::off_level_orders(level, tasks, &orders).into_keys() {
-            let at = (z * size.x + x) as usize * 4;
+        for (x, z) in slice::off_level_orders(level, tasks, &map.orders).into_keys() {
+            let at = (z * world.size().x + x) as usize * 4;
             let Some(&[r, g, b, _]) = self.rgba.get(at..at + 4) else {
                 continue;
             };
             let tint = slice::off_level_tint([r, g, b]);
             rs.canvas_item_add_rect(self.hints, cell_rect(x, z), color(tint));
         }
-        // The dug ladder a dwarf on a cell stands on: he hides its sign, as he does a ramp's or an
-        // item's, and his cell keeps its fill, the ladder's grey-blue.
-        let ladder_under = |p: Pos| -> Option<Glyph> {
-            if ordered.contains(&(p.x, p.z)) {
-                return None;
-            }
-            slice::ladder_glyph(slice::ground(world, known, level, p.x, p.z))
-        };
-        let cell_px = self.cell_px();
         for (&(x, z), &(kind, n)) in &items {
-            let on_order = ordered.contains(&(x, z));
-            let g = look(cell(x, z, Some(Thing::Item(kind)), on_order), x, z);
+            let on_order = map.ordered.contains(&(x, z));
+            let g = look(map.cell(x, z, Some(Thing::Item(kind)), on_order), x, z);
             if !on_order {
-                put_sized(&mut rs, item, &font, origin, x, z, g, size_at(x, z));
-            }
-            if n > 1 && cell_px >= COUNT_MIN_PX {
-                draw_count(&mut rs, item, &font, origin, x, z, n, g.fg);
-            }
-        }
-        let mut glows = Vec::new();
-        if lively {
-            self.draw_lively_dwarves(
-                &bridge,
-                &font,
-                origin,
-                &ordered,
-                &zoned,
-                &ladder_under,
-                &mut glows,
-            );
-        }
-        // Every dwarf seen, his `☺` in his cell, on its fill (a ladder's grey-blue on a ladder);
-        // two or more in a cell side by side (`lively::shared_layout`). Never smaller on screen than
-        // `DWARF_MIN_PX` (`min_scale`).
-        let seen = (bridge.sim().dwarves().iter().enumerate())
-            .filter(|_| !lively)
-            .filter(|(_, d)| slice::visible_depth(world, level, d.pos).is_some())
-            .map(|(i, d)| (i, d.pos));
-        for ((x, z), group) in slice::shared_cells(seen) {
-            let p = group[0].1;
-            let ladder = ladder_under(p);
-            let fill = slice::glyph(cell(
-                x,
-                z,
-                Some(Thing::Dwarf(group[0].0)),
-                ordered.contains(&(x, z)),
-            ));
-            rs.canvas_item_add_rect(
-                item,
-                cell_rect(x, z),
-                color(ladder.map_or(fill.bg, |s| s.bg)),
-            );
-            let n = group.len();
-            for (k, &(i, p)) in group.iter().enumerate() {
-                let g = slice::glyph(cell(x, z, Some(Thing::Dwarf(i)), ordered.contains(&(x, z))));
-                let below = slice::visible_depth(world, level, p).unwrap_or(0);
-                let ([dx, dz], share) = lively::shared_layout(n, k);
-                let mut size = share * slice::dwarf_size(below);
-                let m = min_scale(cell_px, size);
-                size *= m;
-                let centre = cell_rect(x, z).center() + Vector2::new(dx, dz) * m;
-                let xf = Transform2D::from_angle_scale_skew_origin(
-                    0.0,
-                    Vector2::splat(size),
-                    0.0,
-                    centre,
+                put_sized(
+                    &mut rs,
+                    map.item,
+                    &map.font,
+                    map.origin,
+                    x,
+                    z,
+                    g,
+                    size_at(x, z),
                 );
-                let face = if m > 1.0 { &bold } else { &font };
-                draw_glyph_xf(&mut rs, item, face, origin, g.ch, xf, color(g.fg));
-                if let Some(kind) = bridge.sim().dwarves()[i].carrying() {
-                    draw_carried(&mut rs, item, &font, origin, kind, below, centre, size, 1.0);
-                }
-                if slice::asleep(&bridge.sim().dwarves()[i]) {
-                    draw_sleep_z(&mut rs, item, &font, origin, centre, size, 1.0);
-                }
+            }
+            if n > 1 && map.cell_px >= COUNT_MIN_PX {
+                draw_count(&mut rs, map.item, &map.font, map.origin, x, z, n, g.fg);
             }
         }
+    }
 
+    /// A drag's rectangle, and the blocks it leaves out.
+    fn draw_area(&mut self, map: &Shown) {
+        let mut rs = RenderingServer::singleton();
         if let Some((a, b, [fill, edge])) = self.area {
             let r =
                 cell_rect(a.x.min(b.x), a.y.min(b.y)).merge(cell_rect(a.x.max(b.x), a.y.max(b.y)));
@@ -429,15 +507,21 @@ impl INode2D for TerrierSlice {
         }
         for &(at, ch) in &self.blocked {
             let [bg, fg] = slice::AREA_BLOCKED;
-            rs.canvas_item_add_rect(item, cell_rect(at.x, at.y), color(bg));
+            rs.canvas_item_add_rect(map.item, cell_rect(at.x, at.y), color(bg));
             let g = Glyph {
                 ch,
                 fg,
                 bg,
                 bold: false,
             };
-            draw_glyph(item, &font, origin, at.x, at.y, g);
+            draw_glyph(map.item, &map.font, map.origin, at.x, at.y, g);
         }
+    }
+
+    /// The ladder tool's ladder, and the one under the cursor.
+    fn draw_ladders(&mut self, map: &Shown) {
+        let level = map.level;
+        let mut rs = RenderingServer::singleton();
         if let Some((x, z, low, high, stop)) = self.ladder {
             // The ladder tool armed: on each level, the sign the ladder will have there on the
             // orders' orange (its nearest level's, with how far, off its levels); a level where it
@@ -446,20 +530,28 @@ impl INode2D for TerrierSlice {
                 let y = level.clamp(low, high + 1);
                 let g = slice::order_sign(slice::ladder_level_sign(low, high, y));
                 let fill = slice::AREA_ORDER[0];
-                rs.canvas_item_add_rect(item, cell_rect(x, z), color(fill).with_alpha(AREA_ALPHA));
-                draw_glyph(item, &font, origin, x, z, g);
-                draw_offset(&mut rs, item, &font, origin, (x, z), y - level);
+                rs.canvas_item_add_rect(
+                    map.item,
+                    cell_rect(x, z),
+                    color(fill).with_alpha(AREA_ALPHA),
+                );
+                draw_glyph(map.item, &map.font, map.origin, x, z, g);
+                draw_offset(&mut rs, map.item, &map.font, map.origin, (x, z), y - level);
             }
             if stop.is_some_and(|s| (low > high || s < low || s > high + 1) && s == level) {
                 let [veil, rim] = slice::AREA_REMOVE;
-                rs.canvas_item_add_rect(item, cell_rect(x, z), color(veil).with_alpha(AREA_ALPHA));
+                rs.canvas_item_add_rect(
+                    map.item,
+                    cell_rect(x, z),
+                    color(veil).with_alpha(AREA_ALPHA),
+                );
                 let cross = Glyph {
                     ch: '×',
                     fg: rim,
                     bg: veil,
                     bold: false,
                 };
-                draw_glyph(item, &font, origin, x, z, cross);
+                draw_glyph(map.item, &map.font, map.origin, x, z, cross);
             }
         }
         // The ladder under the cursor (one column, lowest block first): outlined, with how far
@@ -472,46 +564,48 @@ impl INode2D for TerrierSlice {
                 .width(1.0)
                 .done();
             let offset = slice::ladder_offset_from(low.y, high.y, level);
-            draw_offset(&mut rs, item, &font, origin, (low.x, low.z), offset);
+            draw_offset(
+                &mut rs,
+                map.item,
+                &map.font,
+                map.origin,
+                (low.x, low.z),
+                offset,
+            );
         }
-        if let Some((at, tint, preview)) = highlight {
-            // A ramp preview: the cell's background, the highlight, then the ramp glyph on top.
-            let ramp = preview.then(|| {
-                slice::glyph(Cell {
-                    preview: Some(rgb8(tint)),
-                    ..cell(at.x, at.y, None, ordered.contains(&(at.x, at.y)))
-                })
-            });
-            let r = cell_rect(at.x, at.y);
-            if let Some(g) = ramp {
-                rs.canvas_item_add_rect(item, r, color(g.bg));
-            }
-            let mut canvas = self.base_mut();
-            canvas.draw_rect(r, tint);
-            canvas
-                .draw_rect_ex(r, tint.with_alpha(1.0))
-                .filled(false)
-                .width(1.0)
-                .done();
-            drop(canvas);
-            if let Some(g) = ramp {
-                draw_glyph(item, &font, origin, at.x, at.y, g);
-            }
-            if lively {
-                glows.push((cell_rect(at.x, at.y).center(), tint, HOVER_GLOW));
-            }
+    }
+
+    /// The highlighted cell, its ramp too; its glow goes to `glows` in the lively look.
+    fn draw_highlight(&mut self, map: &Shown, glows: &mut Vec<(Vector2, Color, f32)>) {
+        let Some((at, tint, preview)) = self.highlight else {
+            return;
+        };
+        let mut rs = RenderingServer::singleton();
+        // A ramp preview: the cell's background, the highlight, then the ramp glyph on top.
+        let ramp = preview.then(|| {
+            slice::glyph(Cell {
+                preview: Some(rgb8(tint)),
+                ..map.cell(at.x, at.y, None, map.ordered.contains(&(at.x, at.y)))
+            })
+        });
+        let r = cell_rect(at.x, at.y);
+        if let Some(g) = ramp {
+            rs.canvas_item_add_rect(map.item, r, color(g.bg));
         }
-        if lively {
-            for &(x, z) in &orders {
-                let order = color(slice::glyph(cell(x, z, None, true)).bg);
-                glows.push((cell_rect(x, z).center(), order, ORDER_GLOW));
-            }
-        } else {
-            self.fx.clear();
+        let mut canvas = self.base_mut();
+        canvas.draw_rect(r, tint);
+        canvas
+            .draw_rect_ex(r, tint.with_alpha(1.0))
+            .filled(false)
+            .width(1.0)
+            .done();
+        drop(canvas);
+        if let Some(g) = ramp {
+            draw_glyph(map.item, &map.font, map.origin, at.x, at.y, g);
         }
-        drop(bridge);
-        self.light(&glows);
-        self.draw_usec = start.elapsed().as_micros() as i64;
+        if self.lively {
+            glows.push((cell_rect(at.x, at.y).center(), tint, HOVER_GLOW));
+        }
     }
 }
 
@@ -774,24 +868,14 @@ impl TerrierSlice {
     }
 
     /// The lively look's dwarves (see lively.rs): every one the map shows, gliding between cells
-    /// over their backgrounds (a dug ladder's fill on its cell, `ladder_under`), fading as he leaves
+    /// over their backgrounds (a dug ladder's fill on its cell, `Shown::ladder_under`), fading as he leaves
     /// or reaches the level; diggers on top. Under them the reveal covers, sparks and dust; over them the chat signs.
     /// Adds the glow of those on the shown level to `glows`.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_lively_dwarves(
-        &mut self,
-        bridge: &TerrierSim,
-        font: &Gd<Font>,
-        origin: Vector2,
-        ordered: &BTreeSet<(i32, i32)>,
-        zoned: &BTreeSet<(i32, i32)>,
-        ladder_under: &dyn Fn(Pos) -> Option<Glyph>,
-        glows: &mut Vec<(Vector2, Color, f32)>,
-    ) {
+    fn draw_lively_dwarves(&mut self, map: &Shown, glows: &mut Vec<(Vector2, Color, f32)>) {
+        let (bridge, level, item) = (map.bridge, map.level, map.item);
+        let (font, origin) = (&map.font, map.origin);
         let (world, known) = (bridge.sim().world(), bridge.sim().known());
-        let level = bridge.view_level();
         let dwarves = bridge.sim().dwarves();
-        let item = self.base().get_canvas_item();
         let mut rs = RenderingServer::singleton();
         let dt = self.dt;
         self.fx.set_map_size([world.size().x, world.size().z]);
@@ -841,11 +925,11 @@ impl TerrierSlice {
                     let g = slice::glyph(Cell {
                         ground: slice::ground(world, known, level, p.x, p.z),
                         thing: Some(Thing::Dwarf(i)),
-                        order: ordered.contains(&(p.x, p.z)),
-                        stockpile: zoned.contains(&(p.x, p.z)),
+                        order: map.ordered.contains(&(p.x, p.z)),
+                        stockpile: map.zoned.contains(&(p.x, p.z)),
                         ..Cell::default()
                     });
-                    let bg = ladder_under(p).map_or(g.bg, |s| s.bg);
+                    let bg = map.ladder_under(p).map_or(g.bg, |s| s.bg);
                     Glyph { bg, ..g }
                 };
                 let (a, b) = (glyph(from), glyph(to));
@@ -887,17 +971,15 @@ impl TerrierSlice {
         for b in &under {
             draw_bit(&mut rs, b);
         }
-        let cell_px = self.cell_px();
-        let bold = self.bold.clone().unwrap_or_else(|| font.clone());
         for &(_, i, pose, fg, _, carried, (side, size)) in &shown {
             // Never smaller on screen than `DWARF_MIN_PX`: larger, and pushed further aside.
-            let m = min_scale(cell_px, size);
+            let m = min_scale(map.cell_px, size);
             let [sx, sy] = pose.scale.map(|s| s * m);
             let at = Vector2::new(pose.glyph[0], pose.glyph[1])
                 + Vector2::new(side[0], side[1]) * (m - 1.0);
             let xf =
                 Transform2D::from_angle_scale_skew_origin(0.0, Vector2::new(sx, sy), pose.skew, at);
-            let face = if m > 1.0 { &bold } else { font };
+            let face = if m > 1.0 { &map.bold } else { font };
             draw_glyph_xf(&mut rs, item, face, origin, '☺', xf, fg);
             if let Some((kind, below)) = carried {
                 draw_carried(&mut rs, item, font, origin, kind, below, at, sy, pose.alpha);

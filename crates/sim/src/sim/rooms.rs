@@ -11,8 +11,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::dug::{Scratch, bears, in_turn};
+use super::dug::bears;
 use super::more::{MORE_WAYS, MoreWay};
+use super::room_work::Work;
 use super::spiral::{climbs_into, is_pillar, is_well, leaves_joined, winds_through};
 use super::tasks::{manhattan, out_of_reach};
 use super::{
@@ -26,7 +27,7 @@ use crate::world::{Dir, Pos, World};
 /// The least and the most levels a room has, floor to ceiling: two, one free over a dwarf's head.
 pub const ROOM_HEIGHTS: (i32, i32) = (2, 6);
 /// The levels dug from a room's floor: the one he stands on and the one over his head.
-const REACH: i32 = 2;
+pub(super) const REACH: i32 = 2;
 
 /// How far from where they are put a room's stairs may go to lead out in a straight line.
 const ASIDE: u32 = 3;
@@ -473,22 +474,9 @@ impl Sim {
                 return Err(RoomError::Block(p, DigError::OutOfBounds));
             }
         }
-        let mut digs = Vec::new();
         // What stands on it, stairs of this room, keeps it, and so does the landing they come up to. Its own ladder, now in
         // the middle of it, goes last, from the top.
-        let (mut ladders, mut own) = (Vec::new(), BTreeSet::new());
-        for p in (low.y..=high.y).flat_map(level) {
-            if world.is_ladder(p) && own.insert(p) {
-                let column = self.ladder_at(p).unwrap_or_default();
-                if column
-                    .iter()
-                    .all(|&q| world.is_ladder(q) && in_box(low, high, q))
-                {
-                    own.extend(column.iter().copied());
-                    ladders.extend(column.iter().rev().map(|&q| (q, OrderKind::TakeLadder)));
-                }
-            }
-        }
+        let ladders = self.ladders_in(low, high);
         let taken = |p: Pos| ladders.iter().any(|&(q, _)| q == p);
         // One that goes on up through its ceiling stays: it is the way up, and out.
         let through = |p: Pos| goes_through(world, p, high.y);
@@ -522,6 +510,7 @@ impl Sim {
                     && world.wind(*p).is_none()
                     && !(world.is_ladder(*p) && taken(*p)))
         };
+        let mut digs = Vec::new();
         for p in (low.y..=high.y).flat_map(level).filter(of_the_room) {
             if ordered.contains(&p) {
                 return Err(RoomError::Block(p, DigError::AlreadyOrdered));
@@ -539,9 +528,6 @@ impl Sim {
             return Err(RoomError::Open);
         }
         let tall = height > REACH;
-        let mut scratch: Scratch = None;
-        // Of a room dug already, a ceiling one level thick is brought down from the floor: over it nobody could stand.
-        let hangs = |p: Pos| tall && p.y == high.y && !world.is_full(p.down());
         let (access, carved, kept) = match wish.access {
             _ if same => (there.clone(), Vec::new(), BTreeSet::new()),
             Some(Access::Stairs) => {
@@ -554,112 +540,40 @@ impl Sim {
             _ => (None, Vec::new(), BTreeSet::new()),
         };
         digs.retain(|p| !kept.contains(p));
-        // Its old spiral is taken away, when the new access does as well.
-        let spiral = there.as_ref().filter(|a| a.kind == Access::Spiral && !same);
-        if let Some(old) = spiral.filter(|a| !a.blocks.iter().any(|p| ordered.contains(p))) {
-            ladders.extend((self.unwind(low, high, old, &carved, reaches).into_iter()).flatten());
+        let mut work = Work::new(self, (low, high), &ordered, reaches);
+        (work.carved, work.digs, work.gone) = (carved, digs, ladders);
+        if let Some(there) = there.filter(|_| !same) {
+            work.take_old_access(&there, access.as_ref());
         }
-        // Its old ladder is walled up, when nobody goes elsewhere by it.
-        if let Some(old) = there.filter(|a| a.kind == Access::Ladder && !same) {
-            let own = (self.ladder_at(old.foot)).is_some_and(|c| c.len() == old.blocks.len());
-            let new =
-                (access.as_ref()).is_some_and(|a| a.kind != Access::Ladder || a.foot != old.foot);
-            if own && new && !old.blocks.iter().any(|p| ordered.contains(p)) {
-                let walled = self.wall_up(low, high, &old.blocks, &carved, reaches);
-                ladders = (walled.into_iter().flatten()).collect();
-                let after: Vec<_> = carved.iter().chain(&ladders).copied().collect();
-                if !leaves_joined(
-                    scratch.get_or_insert_with(|| World::clone(world)),
-                    &after,
-                    reaches,
-                ) {
-                    ladders.clear();
-                }
-            }
-        }
-        // Treads that lead nowhere, of a spiral given up before it was done.
-        let lost: Vec<(Pos, OrderKind)> = lost_treads(world, low, high, access.as_ref())
-            .into_iter()
-            .filter(|p| !ordered.contains(p) && ladders.iter().all(|(q, _)| q != p))
-            .map(|p| (p, OrderKind::Dig))
-            .collect();
-        if !lost.is_empty() {
-            let dug = digs.iter().map(|&p| (p, OrderKind::Dig));
-            let after: Vec<_> = (carved.iter().copied().chain(dug))
-                .chain(ladders.iter().chain(&lost).copied())
-                .collect();
-            if leaves_joined(
-                scratch.get_or_insert_with(|| World::clone(world)),
-                &after,
-                reaches,
-            ) {
-                ladders.extend(lost);
-            }
-        }
-        if !old.orders.is_empty() {
-            let new = (carved.iter().copied()).chain(digs.iter().map(|&p| (p, OrderKind::Dig)));
-            let new: Vec<_> = new.chain(ladders.iter().copied()).collect();
-            // Its door, a dead end without them, is walled up.
-            let door = (old.door).map(|p| (p, OrderKind::Fill));
-            let gone = [None, door].into_iter().find_map(|door| {
-                let gone: Vec<_> = door.into_iter().chain(old.orders.iter().copied()).collect();
-                let after: Vec<_> = new.iter().chain(&gone).copied().collect();
-                leaves_joined(
-                    scratch.get_or_insert_with(|| World::clone(world)),
-                    &after,
-                    reaches,
-                )
-                .then_some(gone)
-            });
-            match (gone, old.landing.first()) {
-                (Some(gone), _) => ladders.extend(gone),
-                (None, Some(&p)) => return Err(RoomError::Block(p, DigError::SupportsRamp)),
-                (None, None) => {}
-            }
-        }
-        if digs.is_empty() && carved.is_empty() && ladders.is_empty() {
+        work.take_lost_treads(access.as_ref());
+        work.take_old_stairs(&old)?;
+        if work.is_empty() {
             return Err(RoomError::Open);
         }
-        let carved = in_turn(carved);
-        // The stairs built first, then the digging, as when they are cut in the rock.
-        let built = carved.iter().map(|s| s.2).max().unwrap_or(0);
-        // One turn per level from the top one, `across` apart. A level over open air (a room made
-        // taller) is dug from itself alone: from its far end back to the access.
-        let across = high.x - low.x + high.z - low.z + 2;
-        let turn = |p: Pos| {
-            let Some(access) = access.as_ref().filter(|_| tall && p.y > low.y) else {
-                return 0;
-            };
-            let on = |q: &&Pos| q.y == p.y;
-            let way = (access.blocks.iter().find(on)).unwrap_or(&access.foot);
-            let back = if p.y > low.y + 1 && !world.is_full(p.down()) {
-                (across - (p.x - way.x).abs() - (p.z - way.z).abs()).max(0)
-            } else {
-                0
-            };
-            built + ((high.y - p.y) * across + 1 + back) as u16
-        };
-        // Given from the ceiling down as they are dug: between two as near, the older order goes first.
-        digs.sort_by_key(|p| (turn(*p), p.z, p.x));
-        let mut steps: Vec<_> = (carved.into_iter())
-            .chain(digs.into_iter().map(|p| {
-                let kind = if hangs(p) {
-                    OrderKind::BringDown
-                } else {
-                    OrderKind::Dig
-                };
-                (p, kind, turn(p))
-            }))
-            .collect();
-        let last = steps.iter().map(|s| s.2).max().unwrap_or(0);
-        steps.extend(
-            (ladders.into_iter().enumerate()).map(|(k, (p, kind))| (p, kind, last + 1 + k as u16)),
-        );
         Ok(RoomPlan {
-            steps,
+            steps: work.in_order(access.as_ref()),
             access,
             ..RoomPlan::default()
         })
+    }
+
+    /// What takes away the ladders that stand whole in the box, each from its top.
+    fn ladders_in(&self, low: Pos, high: Pos) -> Vec<(Pos, OrderKind)> {
+        let world = &self.world;
+        let (mut taken, mut seen) = (Vec::new(), BTreeSet::new());
+        for p in cells_of(low, high) {
+            if world.is_ladder(p) && seen.insert(p) {
+                let column = self.ladder_at(p).unwrap_or_default();
+                if column
+                    .iter()
+                    .all(|&q| world.is_ladder(q) && in_box(low, high, q))
+                {
+                    seen.extend(column.iter().copied());
+                    taken.extend(column.iter().rev().map(|&q| (q, OrderKind::TakeLadder)));
+                }
+            }
+        }
+        taken
     }
 
     /// The stairs of a room from `low` to `high`, their orders from the foot up, and the blocks of the box that
@@ -1073,36 +987,19 @@ impl Sim {
 
 /// The straight stairs that stand in a room to be changed.
 #[derive(Default)]
-struct OldStairs {
+pub(super) struct OldStairs {
     /// What takes them away, from their top, each with the blocks under it.
-    orders: Vec<(Pos, OrderKind)>,
+    pub(super) orders: Vec<(Pos, OrderKind)>,
     columns: BTreeSet<(i32, i32)>,
     /// The blocks of the room under the landing they come up to, when it was a wall of theirs.
-    landing: Vec<Pos>,
+    pub(super) landing: Vec<Pos>,
     /// The cell they come up to, when it is out of the room.
-    door: Option<Pos>,
-}
-
-/// The treads in the room that are not of `access`, nor of a spiral that goes on through its ceiling, from their top.
-fn lost_treads(world: &World, low: Pos, high: Pos, access: Option<&RoomAccess>) -> Vec<Pos> {
-    let mut lost: Vec<Pos> = (low.y..=high.y)
-        .flat_map(|y| (low.z..=high.z).map(move |z| (y, z)))
-        .flat_map(|(y, z)| (low.x..=high.x).map(move |x| Pos::new(x, y, z)))
-        .filter(|p| access.is_none_or(|a| !a.blocks.contains(p)))
-        .filter(|&p| {
-            let treads = super::spiral::spiral_at(world, p);
-            treads.is_some_and(|t| t.iter().all(|&q| in_box(low, high, q)))
-        })
-        .collect();
-    lost.sort_by_key(|p| std::cmp::Reverse(p.y));
-    lost
+    pub(super) door: Option<Pos>,
 }
 
 fn old_stairs(world: &World, low: Pos, high: Pos, stay: &[Pos]) -> OldStairs {
     let mut old = OldStairs::default();
-    let mut steps: Vec<(Pos, Dir)> = (low.y..=high.y)
-        .flat_map(|y| (low.z..=high.z).map(move |z| (y, z)))
-        .flat_map(|(y, z)| (low.x..=high.x).map(move |x| Pos::new(x, y, z)))
+    let mut steps: Vec<(Pos, Dir)> = cells_of(low, high)
         .filter(|p| world.is_step(*p) && !stay.contains(p))
         // A spiral's wind round their pillar.
         .filter(|&p| !Dir::ALL.iter().any(|d| is_pillar(world, d.step(p, 0))))
@@ -1161,6 +1058,13 @@ pub(super) fn wall_cells(low: Pos, high: Pos, wall: Dir) -> Vec<Pos> {
     };
     zs.flat_map(|z| xs.clone().map(move |x| Pos::new(x, low.y, z)))
         .collect()
+}
+
+/// The cells of the box, a level at a time from its floor.
+pub(super) fn cells_of(low: Pos, high: Pos) -> impl Iterator<Item = Pos> {
+    (low.y..=high.y)
+        .flat_map(move |y| (low.z..=high.z).map(move |z| (y, z)))
+        .flat_map(move |(y, z)| (low.x..=high.x).map(move |x| Pos::new(x, y, z)))
 }
 
 pub(super) fn in_box(low: Pos, high: Pos, p: Pos) -> bool {

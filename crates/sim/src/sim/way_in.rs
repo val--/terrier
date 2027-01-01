@@ -2,15 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use super::dug::Scratch;
-use super::rooms::{RoomOrder, in_box, wall_cells};
+use super::rooms::{RoomOrder, in_box};
 use super::spiral::is_well;
-use super::tasks::{manhattan, out_of_reach};
-use super::trap::{Was, do_orders, undo_orders};
-use super::{
-    Access, DigError, LADDER_WALLS, OrderId, OrderKind, RoomError, RoomPlan, RoomWish, Sim,
-    check_blocks, order_blocks, walked,
-};
+use super::tasks::out_of_reach;
+use super::trap::do_orders;
+use super::way_search::Search;
+use super::{DigError, OrderId, OrderKind, RoomError, RoomPlan, RoomWish, Sim, walked};
 use crate::path::{Reach, moves};
 use crate::world::{Dir, Pos, World};
 
@@ -23,10 +20,6 @@ pub struct RoomLeft {
     /// How many orders it was given.
     pub total: u32,
 }
-
-/// The longest gallery, and the most levels of a ladder or of stairs, a way in has.
-const GALLERY: i32 = 24;
-const CLIMB: i32 = 40;
 
 /// What a way in is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +80,7 @@ pub(super) fn inside(world: &World, starts: Vec<Pos>, reaches: &[Reach]) -> (BTr
 }
 
 /// The cells one gets to from `starts` in `world`, up to one that `stops`, and whether there is one.
-fn inside_until(
+pub(super) fn inside_until(
     world: &World,
     starts: Vec<Pos>,
     stops: impl Fn(Pos) -> bool,
@@ -157,237 +150,32 @@ impl Sim {
         let orders: Vec<(Pos, OrderKind)> = (self.tasks.iter().map(|t| (t.target, t.kind)))
             .chain(plan.steps.iter().map(|&(p, kind, _)| (p, kind)))
             .collect();
-        let mut after = world.clone();
+        let mut after = World::clone(world);
         do_orders(&mut after, &orders, &mut Vec::new());
         // Rock that would only be a pocket nobody gets into, shut in by its stairs, stays.
         for p in sealed(&after, low, high, reaches) {
             plan.steps
                 .retain(|&(q, kind, _)| q != p || kind != OrderKind::Dig || !world.is_full(p));
         }
-        // Ground walked now is no way in when the room cuts it off from the open air: stairs of one given up, that it digs the foot of.
-        let sky = |w: &World, p: Pos| w.surface_level(p.x, p.z) == Some(p.y);
-        // A copy of the world to try orders on, made when it is first needed.
-        let mut now: Scratch = None;
-        let outdoors = (reaches.iter()).any(|r| r.cells().any(|p| sky(world, p)))
-            && !super::spiral::leaves_joined(
-                now.get_or_insert_with(|| World::clone(world)),
-                &orders,
-                reaches,
-            );
-        let entered = |after: &World| {
-            inside_until(after, floor_cells(after, low, high), |p| {
-                walked(reaches, p) && (!outdoors || sky(after, p))
-            })
-        };
-        let (room, reached) = entered(&after);
+        let mut search = Search::new(self, (low, high), wish, reaches, after, &orders);
+        let (room, reached) = search.entered();
         if reached {
             return plan;
         }
-        let going: BTreeSet<Pos> = (orders.iter())
-            .flat_map(|&(p, kind)| order_blocks(world, p, kind))
-            .collect();
-        let free = |p: Pos| {
-            world.is_full(p)
-                && after.is_full(p)
-                && !going.contains(&p)
-                && check_blocks(world, p, OrderKind::Dig).is_ok()
-        };
-        // From one of its walls, on its floor, or past the door of its stairs.
-        let mut starts: Vec<(Pos, Dir)> = Vec::new();
-        for wall in LADDER_WALLS {
-            let cells = wall_cells(low, high, wall).into_iter();
-            starts.extend(
-                cells
-                    .filter(|&p| room.contains(&wall.opposite().step(p, 0)))
-                    .map(|p| (p, wall)),
-            );
-        }
-        let door = (plan.access.as_ref())
-            .filter(|a| a.kind == Access::Stairs)
-            .and_then(|a| Some((*a.blocks.last()?, *a.rises.last()?)));
-        if let Some((door, rise)) = door {
-            let on = Dir::ALL.into_iter().filter(|&d| d != rise.opposite());
-            starts.extend(on.map(|d| (d.step(door, 0), d)));
-        }
-        // Past that door, straight on first: its stairs go on.
-        let turns = |p: Pos, out: Dir| match door {
-            Some((door, rise)) if rise.step(door, 0) == p && out == rise => 1,
-            Some((door, _)) if out.step(door, 0) == p => 2,
-            _ => 3,
-        };
-        // Better still, no landing at all: the door, still to be dug, is a flight as the others.
-        let through = door.filter(|&(p, rise)| {
-            wish.access == Some(Access::Stairs)
-                && (plan.steps.iter()).any(|&(q, kind, _)| q == p && kind == OrderKind::Dig)
-                && !going.contains(&p.up())
-                && check_blocks(world, p, OrderKind::Step(rise)).is_ok()
-        });
-        let mut ways: Vec<((u8, i32, i32), WayIn, OrderKind)> = Vec::new();
-        let off = |p: Pos| {
-            let (x, z) = (2 * p.x - low.x - high.x, 2 * p.z - low.z - high.z);
-            x.abs().min(z.abs())
-        };
-        let climbs = |foot: Pos| {
-            let blocks: Vec<Pos> = (0..CLIMB)
-                .map(|k| foot.offset(0, k, 0))
-                .take_while(|&p| free(p))
-                .collect();
-            let top = blocks.last()?.up();
-            (walked(reaches, top) && !self.in_stockpile(top)).then_some(blocks)
-        };
-        // Its own ladder taken on up.
-        if let Some(own) = (plan.access.as_ref()).filter(|a| a.kind == Access::Ladder) {
-            let top = *own.blocks.last().expect("one level at least");
-            let wall = (plan.steps.iter())
-                .find_map(|&(p, kind, _)| kind.ladder_wall().filter(|_| p == top))
-                .or_else(|| world.ladder_wall(top));
-            if let (Some(wall), Some(blocks)) = (wall, climbs(top.up())) {
-                let cost = 2 * blocks.len() as i32 - 1;
-                let kind = WayKind::Ladder;
-                let way = WayIn {
-                    kind,
-                    blocks,
-                    rise: None,
-                };
-                ways.push(((4, cost, 0), way, OrderKind::Ladder(wall)));
-            }
-        }
-        let flights_out = |p: Pos, out: Dir| {
-            let (dx, dz) = out.delta();
-            let step = |k: i32| p.offset(dx * k, k, dz * k);
-            let flights: Vec<Pos> = (0..CLIMB)
-                .map(step)
-                .take_while(|&q| {
-                    free(q)
-                        && !going.contains(&q.up())
-                        && check_blocks(world, q, OrderKind::Step(out)).is_ok()
-                })
-                .collect();
-            // They come out at the first cell walked they rise to.
-            let n = (1..=flights.len()).find(|&n| walked(reaches, step(n as i32)))?;
-            Some(WayIn {
-                kind: WayKind::Stairs,
-                blocks: flights[..n].to_vec(),
-                rise: Some(out),
-            })
-        };
-        if let Some((door, rise)) = through
-            && let Some(way) = flights_out(rise.step(door, 1), rise)
-        {
-            let key = (0, way.blocks.len() as i32, 0);
-            ways.push((key, way, OrderKind::Step(rise)));
-        }
-        // Whether `way` is the one with no landing.
-        let whole = |way: &WayIn| {
-            through.filter(|&(door, rise)| {
-                way.kind == WayKind::Stairs && way.blocks[0] == rise.step(door, 1)
-            })
-        };
-        for (p, out) in starts {
-            let (dx, dz) = out.delta();
-            let gallery: Vec<Pos> = (0..GALLERY)
-                .map(|k| p.offset(dx * k, 0, dz * k))
-                .take_while(|&q| free(q))
-                .collect();
-            let end = p.offset(dx * gallery.len() as i32, 0, dz * gallery.len() as i32);
-            if !gallery.is_empty() && walked(reaches, end) {
-                let cost = gallery.len() as i32;
-                let way = WayIn {
-                    kind: WayKind::Gallery,
-                    blocks: gallery,
-                    rise: None,
-                };
-                ways.push(((4, cost, off(p)), way, OrderKind::Dig));
-            }
-            if wish.access == Some(Access::Stairs)
-                && let Some(way) = flights_out(p, out)
-            {
-                let key = (turns(p, out), way.blocks.len() as i32, off(p));
-                ways.push((key, way, OrderKind::Step(out)));
-            }
-            if let Some(blocks) = climbs(p) {
-                let cost = 2 * blocks.len() as i32;
-                let way = WayIn {
-                    kind: WayKind::Ladder,
-                    blocks,
-                    rise: None,
-                };
-                ways.push(((4, cost, off(p)), way, OrderKind::Ladder(out)));
-            }
-        }
-        ways.sort_by_key(|w| w.0);
-        // Dug from where dwarves walk; it must lead there, and cut nobody off.
-        let digs = |way: &WayIn, kind: OrderKind| -> Vec<(Pos, OrderKind)> {
-            (way.blocks.iter().rev().copied())
-                .chain(whole(way).map(|(door, _)| door))
-                .map(|p| (p, kind))
-                .collect()
-        };
-        let mut fits = |way: &WayIn, kind: OrderKind| {
-            let digs = digs(way, kind);
-            let mut undo = Vec::new();
-            if let Some((door, _)) = whole(way) {
-                undo.push((door, Was::Block(after.block(door))));
-                after.set_block(door, world.block(door));
-            }
-            do_orders(&mut after, &digs, &mut undo);
-            let leads = entered(&after).1;
-            undo_orders(&mut after, &mut undo);
-            (leads
-                && super::spiral::leaves_joined(
-                    now.get_or_insert_with(|| World::clone(world)),
-                    &digs,
-                    reaches,
-                ))
-            .then_some(digs)
-        };
-        // The nearest to where it is asked. It stays what it is when not asked anywhere, if that wall takes it at all:
-        // dragged along, it does not turn from stairs to a ladder and back.
-        // Stairs that go on from the room's own go with them, wherever they are.
-        let go_on = (ways.iter())
-            .take_while(|(key, ..)| key.0 < 3)
-            .any(|(_, way, kind)| door.is_some() && fits(way, *kind).is_some());
-        if let Some(at) = wish.entry.filter(|_| !go_on)
-            && let Some(own) = (ways.iter())
-                .find(|(_, way, kind)| fits(way, *kind).is_some())
-                .map(|w| w.1.kind)
-        {
-            let side = |p: Pos| {
-                (
-                    p.x.clamp(low.x, high.x) - p.x,
-                    p.z.clamp(low.z, high.z) - p.z,
-                )
-            };
-            ways.sort_by_key(|(key, way, _)| {
-                let foot = Pos::new(way.blocks[0].x, low.y, way.blocks[0].z);
-                let kind = match way.kind {
-                    k if k == own => 0,
-                    WayKind::Stairs => 1,
-                    WayKind::Ladder => 2,
-                    WayKind::Gallery => 3,
-                };
-                // Stairs asked for stay stairs, on the wall that takes them: in another they would be a ladder, or cut in two.
-                let turned = wish.access == Some(Access::Stairs) && kind != 0;
-                (
-                    turned,
-                    side(foot) != side(at),
-                    kind,
-                    manhattan(at, foot),
-                    *key,
-                )
-            });
-        }
-        let found =
-            (ways.into_iter()).find_map(|(_, way, kind)| fits(&way, kind).map(|digs| (way, digs)));
+        search.start_from(&plan, &orders);
+        let mut ways = search.ways(&plan, &room);
+        ways.sort_by_key(|w| w.key);
+        search.nearest_first(&mut ways);
+        let found = (ways.into_iter()).find_map(|w| search.fits(&w).map(|digs| (w, digs)));
         match found {
-            Some((way, digs)) => {
-                if let Some((door, rise)) = whole(&way) {
+            Some((found, digs)) => {
+                if let Some((door, rise)) = search.no_landing(&found.way) {
                     plan.steps.retain(|s| s.0 != door);
                     plan.access.as_mut().expect("its stairs").rises.push(rise);
                 }
                 let digs = digs.into_iter().map(|(p, kind)| (p, kind, 0));
                 plan.steps = digs.chain(plan.steps).collect();
-                plan.way_in = Some(way);
+                plan.way_in = Some(found.way);
             }
             None => plan.shut = true,
         }

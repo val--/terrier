@@ -24,6 +24,7 @@ mod needs;
 mod outlets;
 mod pace;
 mod report;
+mod room_work;
 mod rooms;
 mod save;
 mod spiral;
@@ -31,6 +32,7 @@ mod stops;
 mod tasks;
 mod trap;
 mod way_in;
+mod way_search;
 
 use std::collections::BTreeSet;
 
