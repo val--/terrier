@@ -51,16 +51,16 @@ func run() -> bool:
 ## The drag over PIT on the map: its preview, then every block of it queued.
 func _map_drag() -> bool:
 	main.set_view_2d(true)
-	_look_at(Vector2(18.0, 20.5), 4.0)
+	kit.look_at(Vector2(18.0, 20.5), 4.0)
 	await kit.seconds(0.3)
-	var a := _cell_on_screen(PIT[0])
-	var b := _cell_on_screen(PIT[1])
-	_press(a, true)
+	var a := kit.cell_on_map(PIT[0])
+	var b := kit.cell_on_map(PIT[1])
+	kit.press(a, true)
 	await kit.seconds(0.2)
 	kit.hover(b)
 	await kit.seconds(0.3)
 	await kit.shot("37a_area_drag_map")
-	_press(b, false)
+	kit.press(b, false)
 	await kit.seconds(0.3)
 	var cells: int = (PIT[1].x - PIT[0].x + 1) * (PIT[1].y - PIT[0].y + 1)
 	var ordered: int = main.sim.designated_blocks().size()
@@ -76,17 +76,17 @@ func _map_drag() -> bool:
 ## The drag over FACE on the map: its preview, then the orders it gave (the whole room), in 3D
 ## with the level cut on.
 func _face_drag() -> bool:
-	_look_at(Vector2(23.5, 22.5), 4.0)
+	kit.look_at(Vector2(23.5, 22.5), 4.0)
 	await kit.seconds(0.3)
-	var a := _cell_on_screen(Vector2i(FACE[0].x, FACE[0].z))
-	var b := _cell_on_screen(Vector2i(FACE[1].x, FACE[1].z))
+	var a := kit.cell_on_map(Vector2i(FACE[0].x, FACE[0].z))
+	var b := kit.cell_on_map(Vector2i(FACE[1].x, FACE[1].z))
 	var before: int = main.sim.designated_blocks().size()
-	_press(a, true)
+	kit.press(a, true)
 	await kit.seconds(0.2)
 	kit.hover(b)
 	await kit.seconds(0.3)
 	await kit.shot("37c_area_drag_face_map")
-	_press(b, false)
+	kit.press(b, false)
 	await kit.seconds(0.3)
 	var given: int = main.sim.designated_blocks().size() - before
 	var blocks: int = (FACE[1].x - FACE[0].x + 1) * (FACE[1].z - FACE[0].z + 1)
@@ -120,11 +120,11 @@ func _dig() -> bool:
 	Engine.time_scale = 0.0
 	print("area_digging dwarves=%d of %d tasks_left=%d" % [_digging(), main.sim.dwarf_count(),
 		main.sim.designated_blocks().size()])
-	await _frames(20)
+	await kit.passes(20)
 	await kit.shot("38a_area_digging_3d")
 	main.set_view_2d(true)
-	_look_at(Vector2(22.5, 21.0), 4.0)
-	await _frames(5)
+	kit.look_at(Vector2(22.5, 21.0), 4.0)
+	await kit.passes(5)
 	await kit.shot("38b_area_digging_map")
 	Engine.time_scale = FAST
 	start = kit.msec()
@@ -155,31 +155,3 @@ func _digging() -> int:
 		if main.sim.dwarf_activity(i) == "digging":
 			n += 1
 	return n
-
-
-## `n` frames drawn (time may be stopped).
-func _frames(n: int) -> void:
-	for i in n:
-		await kit.node.get_tree().process_frame
-
-
-## Where cell `c` (x, z) of the map is on screen: its centre.
-func _cell_on_screen(c: Vector2i) -> Vector2:
-	var local: Vector2 = (Vector2(c) + Vector2(0.5, 0.5)) * main.slice.cell_size()
-	return main.slice.get_global_transform_with_canvas() * local
-
-
-## Presses (`down`) or releases the left button at `pos`, as the mouse does.
-func _press(pos: Vector2, down: bool) -> void:
-	var ev := InputEventMouseButton.new()
-	ev.button_index = MOUSE_BUTTON_LEFT
-	ev.pressed = down
-	ev.position = pos
-	ev.global_position = pos
-	Input.parse_input_event(ev)
-
-
-## The map camera on cell coordinates `at` (x, z; cell centres at .5), at `zoom`.
-func _look_at(at: Vector2, zoom: float) -> void:
-	main.map_camera.position = at * main.slice.cell_size()
-	main.map_camera.set_zoom_level(zoom)

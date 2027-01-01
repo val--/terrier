@@ -15,6 +15,8 @@ const SIGN_DUE := 1.5
 ## A chat `lasting_chat` finds goes on this many game seconds more at least: its first sign comes
 ## while it lasts.
 const LASTS := 2.0
+## How fast `until` has the game go.
+const FAST := 4.0
 
 ## The dig effects of a dwarf (`settle_effects`).
 const DigFeel := preload("res://dig_feel.gd")
@@ -104,6 +106,30 @@ func turn_key(code: Key) -> bool:
 func frames(n: int) -> void:
 	for i in n:
 		await RenderingServer.frame_post_draw
+
+
+## Waits for `n` passes of the game's loop, whether a frame is drawn or not; time may be stopped.
+func passes(n: int) -> void:
+	for i in n:
+		await node.get_tree().process_frame
+
+
+## Waits, the game sped up, until `done`; false after `limit` real seconds.
+func until(done: Callable, limit: float) -> bool:
+	Engine.time_scale = FAST
+	var start := msec()
+	while not done.call():
+		if msec() - start > limit * 1000.0:
+			Engine.time_scale = 1.0
+			return false
+		await node.get_tree().process_frame
+	Engine.time_scale = 1.0
+	return true
+
+
+## `until` no order is left.
+func until_dug(limit: float) -> bool:
+	return await until(func(): return main.sim.designated_blocks().is_empty(), limit)
 
 
 ## Space, as the player presses it, until the game is paused (`on`) or running: fails unless
@@ -200,13 +226,18 @@ func marks_agree(where: String) -> bool:
 
 
 func click(pos: Vector2) -> void:
-	for pressed in [true, false]:
-		var ev := InputEventMouseButton.new()
-		ev.button_index = MOUSE_BUTTON_LEFT
-		ev.pressed = pressed
-		ev.position = pos
-		ev.global_position = pos
-		Input.parse_input_event(ev)
+	press(pos, true)
+	press(pos, false)
+
+
+## Presses (`down`) or releases the left button at `pos`, as the mouse does.
+func press(pos: Vector2, down: bool) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = down
+	ev.position = pos
+	ev.global_position = pos
+	Input.parse_input_event(ev)
 
 
 func key(code: Key) -> void:
@@ -286,13 +317,25 @@ func hover(pos: Vector2) -> void:
 ## Moves the cursor over the help text, which takes the hover, so no block is highlighted.
 ## The warp alone sends no motion event here, so the GUI would not see the cursor arrive.
 func park_mouse() -> void:
-	var at := Vector2(24, 20)
-	warp(at)
-	var ev := InputEventMouseMotion.new()
-	ev.position = at
-	ev.global_position = at
-	Input.parse_input_event(ev)
+	put_aside()
 	await seconds(0.6)
+
+
+## `park_mouse` without its wait, for when game time stands still.
+func put_aside() -> void:
+	hover(Vector2(24, 20))
+
+
+## The map camera on cell coordinates `at` (x, z; cell centres at .5), at `zoom`.
+func look_at(at: Vector2, zoom: float) -> void:
+	main.map_camera.position = at * main.slice.cell_size()
+	main.map_camera.set_zoom_level(zoom)
+
+
+## Where cell `c` (x, z) of the map is on screen: its centre.
+func cell_on_map(c: Vector2i) -> Vector2:
+	var local: Vector2 = (Vector2(c) + Vector2(0.5, 0.5)) * main.slice.cell_size()
+	return main.slice.get_global_transform_with_canvas() * local
 
 
 ## What the full-screen 3D view shows at a screen point (TerrierView.pick: `{hit, block, normal,

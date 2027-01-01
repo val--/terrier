@@ -9,7 +9,6 @@ extends RefCounted
 ## it) only the ghost-off shots and times are taken.
 
 const ShotKit := preload("res://shots/kit.gd")
-const FAST := 4.0
 ## The dwarves' level on seed 42 (felling.gd): the meadow's surface level.
 const LEVEL := 7
 ## The view's centre (cells x, z): the meadow's trees, the mountain's west face east of it.
@@ -66,7 +65,7 @@ func run() -> bool:
 		if not error.is_empty():
 			return kit.fail("outdoor shots: dig at %s refused: %s" % [block, error])
 		main._refresh_markers()
-		if not await _until(func(): return main.sim.designated_blocks().is_empty(), 60.0):
+		if not await kit.until(func(): return main.sim.designated_blocks().is_empty(), 60.0):
 			return kit.fail("outdoor shots: dig at %s not done in 60 s" % block)
 	main.rig.follow = null
 	main.rig.position = Vector3(INSIDE.x, LEVEL + 1, INSIDE.y)
@@ -101,19 +100,6 @@ func _pair(off: String, on: String) -> bool:
 func _ghost(on: bool) -> void:
 	if _has_ghost:
 		main.set_ghost_terrain(on)
-
-
-## Waits, the game sped up, until `done`; false after `limit` real seconds.
-func _until(done: Callable, limit: float) -> bool:
-	Engine.time_scale = FAST
-	var start := kit.msec()
-	while not done.call():
-		if kit.msec() - start > limit * 1000.0:
-			Engine.time_scale = 1.0
-			return false
-		await kit.node.get_tree().process_frame
-	Engine.time_scale = 1.0
-	return true
 
 
 ## The mean frame time (ms) over 60 frames of the view as it stands, no cap on the frame rate.

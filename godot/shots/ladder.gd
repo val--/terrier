@@ -165,7 +165,7 @@ func _start(level: int, given: int, dig_top: bool, near: int) -> Vector3i:
 ## preview, shot on the map and in 3D.
 func _place(cell: Vector3i) -> bool:
 	_frame(LEVEL, cell)
-	await _frames(5)
+	await kit.passes(5)
 	for drop in ["Esc", "a right click"]:
 		if not await _put(cell):
 			return false
@@ -173,7 +173,7 @@ func _place(cell: Vector3i) -> bool:
 			kit.key(KEY_ESCAPE)
 		else:
 			_right_click(kit.cell_on_screen(cell))
-		await _frames(3)
+		await kit.passes(3)
 		print("ladder_dropped by=%s say='%s'" % [drop, main.message.text])
 		if not main._ladder.is_empty() or main.message.text != "Ladder dropped":
 			return kit.fail("ladder shots: %s left the ladder placed ('%s')" % [drop, main.message.text])
@@ -181,9 +181,9 @@ func _place(cell: Vector3i) -> bool:
 		return false
 	for i in DEPTH:
 		kit.key(KEY_PAGEDOWN)
-		await _frames(2)
+		await kit.passes(2)
 	kit.hover(kit.cell_on_screen(cell))
-	await _frames(3)
+	await kit.passes(3)
 	var say: String = main.message.text
 	var boxes: int = main._ladder_preview.get_child_count()
 	print("ladder_preview level=%d say='%s' boxes=%d" % [main.sim.view_level(), say, boxes])
@@ -192,7 +192,7 @@ func _place(cell: Vector3i) -> bool:
 		return kit.fail("ladder shots: the preview says '%s' with %d boxes, not '%s' with %d" % [
 			say, boxes, want, DEPTH])
 	_frame(LEVEL - DEPTH, cell)
-	await _frames(25)
+	await kit.passes(25)
 	await kit.shot("58a_ladder_preview_map")
 	return true
 
@@ -204,9 +204,9 @@ func _put(cell: Vector3i) -> bool:
 	main._on_level_changed()
 	var at := kit.cell_on_screen(cell)
 	kit.hover(at)
-	await _frames(3)
+	await kit.passes(3)
 	kit.click(at)
-	await _frames(3)
+	await kit.passes(3)
 	var say: String = main.message.text
 	if main._ladder.get("cell") != cell or not say.ends_with("PgDn / PgUp to set the depth"):
 		return kit.fail("ladder shots: a click on %s placed %s ('%s')" % [cell, main._ladder, say])
@@ -217,7 +217,7 @@ func _put(cell: Vector3i) -> bool:
 ## middle level.
 func _order(cell: Vector3i) -> bool:
 	kit.click(kit.cell_on_screen(cell))
-	await _frames(3)
+	await kit.passes(3)
 	var said: String = main.journal.last()  # an order given: the journal tells it
 	var ordered: int = main.sim.designated_blocks().size()
 	print("ladder_ordered journal='%s' orders=%d" % [said, ordered])
@@ -226,9 +226,9 @@ func _order(cell: Vector3i) -> bool:
 		return kit.fail("ladder shots: %d blocks ordered of %d ('%s')" % [ordered, DEPTH, said])
 	if not _signs(cell, LEVEL - DEPTH, LEVEL, "58b, queued"):
 		return false
-	_park()
+	kit.put_aside()
 	_frame(LEVEL - DEPTH / 2, cell)
-	await _frames(25)
+	await kit.passes(25)
 	await kit.shot("58b_ladder_queued_map")
 	return true
 
@@ -250,7 +250,7 @@ func _dig(cell: Vector3i) -> bool:
 	for shot in [["59a_ladder_dug_middle_map", LEVEL - DEPTH / 2],
 			["59b_ladder_dug_foot_map", LEVEL - DEPTH], ["59c_ladder_dug_top_map", LEVEL]]:
 		_frame(shot[1], cell)
-		await _frames(25)
+		await kit.passes(25)
 		if not _toast_at_level(shot[0]):
 			return false
 		await kit.shot(shot[0])
@@ -264,7 +264,7 @@ func _hover(cell: Vector3i) -> bool:
 		return false
 	_frame(LEVEL - DEPTH / 2, cell)
 	kit.hover(kit.cell_on_screen(cell))
-	await _frames(3)
+	await kit.passes(3)
 	var text: String = main.hover.get("ladder_text", "")
 	var cells: Array = main.hover.get("ladder_cells", [])
 	print("ladder_hover text='%s' cells=%s" % [text, cells])
@@ -273,13 +273,13 @@ func _hover(cell: Vector3i) -> bool:
 	if text != want or cells.size() != DEPTH or not dug.all(func(c): return c in cells):
 		return kit.fail("ladder shots: the hover says '%s' with cells %s, not '%s' with %s (%s)" % [
 			text, cells, want, dug, main.hover])
-	await _frames(5)
+	await kit.passes(5)
 	await kit.shot("59d_ladder_hover_map")
 	# The level line says the dig is refused there, on its middle and on its top (its way out).
 	for level in [LEVEL - DEPTH / 2, LEVEL]:
 		_frame(level, cell)
 		kit.hover(kit.cell_on_screen(cell))
-		await _frames(3)
+		await kit.passes(3)
 		var line: String = main._level_text()
 		print("ladder_hover_line level=%d '%s'" % [level, line])
 		var refused := "Can't dig: a ladder passes there (ladder in "
@@ -287,7 +287,7 @@ func _hover(cell: Vector3i) -> bool:
 				or (level == LEVEL) != line.contains(", its top"):
 			return kit.fail("ladder shots: hovered with Dig on level %d, the level line says '%s'" % [
 				level, line])
-	_park()
+	kit.put_aside()
 	return true
 
 
@@ -320,7 +320,7 @@ func _climb(cell: Vector3i) -> bool:
 	kit.settle_effects()
 	main.set_view_2d(true)
 	_frame(at.y, cell)
-	await _frames(25)
+	await kit.passes(25)
 	if not _under_dwarf("59e"):
 		return false
 	await kit.shot("59e_ladder_climb_map")
@@ -332,18 +332,18 @@ func _climb(cell: Vector3i) -> bool:
 	# The same moment at the game's normal distance (camera_rig.gd ZOOM_DEFAULT), then close with
 	# the camera turned half round: the ladder on the shaft's near wall.
 	main.rig.camera.size = main.rig.ZOOM_DEFAULT
-	await _frames(25)
+	await kit.passes(25)
 	await kit.shot("59i_ladder_climb_normal_3d")
 	main.rig._set_yaw(main.rig._yaw + 180.0)
 	main.rig.camera.size = CLOSE
-	await _frames(25)
+	await kit.passes(25)
 	await kit.shot("59j_ladder_climb_near_wall_3d")
 	main.rig._set_yaw(main.rig._yaw - 180.0)
 	main.sim.set_view_level(LEVEL)
 	main.set_level_cut(false)
 	main.rig.position = Vector3(cell.x + 0.5, LEVEL, cell.z + 0.5)
 	main.rig.set_zoom(6.0)
-	await _frames(25)
+	await kit.passes(25)
 	await kit.shot("59g_ladder_mouth_3d")
 	if not await _climb_sheet("59k_ladder_up", "ladder_up", int((move.from as Vector3).y) + 1, cell):
 		return false
@@ -503,7 +503,7 @@ func _climb_sheet(name: String, kind: String, from: int, cell: Vector3i) -> bool
 		print("ladder_sheet %s at=%.1f progress=%.3f feet=%s clip=%s %.3f" % [name, at,
 			main.sim.dwarf_move(0).progress, main.sim.dwarf_position(0), main.dwarves[0]._activity,
 			main.dwarves[0]._player.current_animation_position])
-		await _frames(2)
+		await kit.passes(2)
 		await RenderingServer.frame_post_draw
 		frames.append(_crop(mid, Vector2(1.5, 2.2)))
 	kit.save_sheet(name, frames, -1, "", SHEET_AT.size())
@@ -529,7 +529,7 @@ func _close_3d(level: int, focus: Vector3, size := CLOSE) -> void:
 	main.rig.position = focus
 	main._rim = INF  # time is stopped: it would never get there
 	main.rig.camera.size = size
-	await _frames(25)
+	await kit.passes(25)
 
 
 ## Runs the game by hand in steps of RIDE until `done`, the 3D view following the dwarf: fails (as
@@ -610,19 +610,19 @@ func _up() -> bool:
 		return kit.fail("ladder shots: no wall near the dwarf takes a ladder up %d levels" % UP)
 	print("ladder_up cell=%s dwarf=%s" % [cell, main.sim.dwarf_cell(0)])
 	_frame(LEVEL, cell)
-	await _frames(5)
+	await kit.passes(5)
 	if not await _put(cell):
 		return false
 	for i in UP:
 		kit.key(KEY_PAGEUP)
-		await _frames(2)
+		await kit.passes(2)
 	kit.click(kit.cell_on_screen(cell))
-	await _frames(3)
+	await kit.passes(3)
 	var said: String = main.journal.last()  # an order given: the journal tells it
 	print("ladder_up_ordered journal='%s'" % said)
 	if not said.begins_with("Ordered: Ladder · level %s → %s" % [_named(LEVEL), _named(LEVEL + UP)]):
 		return kit.fail("ladder shots: the ladder up says '%s'" % said)
-	_park()
+	kit.put_aside()
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), 900.0):
 		return kit.fail("ladder shots: the ladder up left orders after 900 game seconds: %s" % [
 			main.sim.designated_blocks()])
@@ -630,7 +630,7 @@ func _up() -> bool:
 		return false
 	kit.settle_effects()
 	_frame(LEVEL + UP, cell)
-	await _frames(25)
+	await kit.passes(25)
 	if not _toast_at_level("59h"):
 		return false
 	await kit.shot("59h_ladder_up_top_map")
@@ -664,9 +664,9 @@ func _cavern() -> bool:
 		return false
 	if main.sim.designated_blocks().size() != 4:
 		return kit.fail("ladder shots: %d blocks ordered over the cavern, not 4" % main.sim.designated_blocks().size())
-	_park()
+	kit.put_aside()
 	_frame(TRENCH_LEVEL, cell)
-	await _frames(25)
+	await kit.passes(25)
 	await kit.shot("62a_ladder_over_cavern_queued_map")
 	var dropped := "Ladder %s → %s dropped: a cavern opens under level %s" % [_named(5), _named(1), _named(4)]
 	if not await kit.step_until(func(): return main.journal.last() == dropped, 300.0):
@@ -692,13 +692,13 @@ func _cavern() -> bool:
 	kit.settle_effects()
 	for view in [["62b_ladder_over_cavern_dropped_map", TRENCH_LEVEL], ["62c_ladder_over_cavern_cavern_level_map", 3]]:
 		_frame(view[1], cell)
-		await _frames(25)
+		await kit.passes(25)
 		await kit.shot(view[0])
 	# The level line names ground seen through open air by its level: from the meadow (level 6),
 	# the trench's floor is level 5's.
 	_frame(TRENCH_LEVEL + 1, cell)
 	kit.hover(kit.cell_on_screen(cell))
-	await _frames(3)
+	await kit.passes(3)
 	var line: String = main._level_text()
 	print("ladder_hover_through_air '%s'" % line)
 	if not line.contains("dirt floor at level %s" % _named(5)):
@@ -708,15 +708,15 @@ func _cavern() -> bool:
 	var refusal := "Can't carve a ladder: open air under level %s" % _named(4)
 	var other := Vector3i(TRENCH[1].x, TRENCH_LEVEL, TRENCH[1].z)
 	_frame(TRENCH_LEVEL, other)
-	await _frames(5)
+	await kit.passes(5)
 	kit.hover(kit.cell_on_screen(other))
-	await _frames(3)
+	await kit.passes(3)
 	kit.click(kit.cell_on_screen(other))
-	await _frames(3)
+	await kit.passes(3)
 	print("ladder_place_refused say='%s' hover_error='%s'" % [main.message.text, main.hover.get("dig_error", "")])
 	if main.message.text != refusal or not main._ladder.is_empty():
 		return kit.fail("ladder shots: placed on the trench over the known cavern, it says '%s'" % main.message.text)
-	await _frames(20)
+	await kit.passes(20)
 	await kit.shot("62d_ladder_place_refused_map")
 	# On the wall beside the trench (the meadow's floor block, a wall on level 5): placed (a level
 	# up could be carved there), then down to level 1: refused, the preview saying what the click
@@ -732,37 +732,37 @@ func _cavern() -> bool:
 	if not stop.steps.is_empty() or stop.get("stop") != wall + Vector3i.DOWN:
 		return kit.fail("ladder shots: the refused preview boxes %s, stops at %s" % [stop.steps, stop.get("stop")])
 	main.rig.position = Vector3(wall.x + 0.5, TRENCH_LEVEL, wall.z + 0.5)
-	await _frames(20)
+	await kit.passes(20)
 	await kit.shot("62e_ladder_refused_preview_stop_level_map")
 	kit.key(KEY_ESCAPE)
-	await _frames(3)
+	await kit.passes(3)
 	if not await _ladder_to(wall, 1, refusal, false):
 		return false
-	await _frames(20)
+	await kit.passes(20)
 	await kit.shot("62f_ladder_refused_preview_map")
 	told = main.journal.told()  # lines told, a repeat of the newest included
 	kit.click(kit.cell_on_screen(wall))
-	await _frames(3)
+	await kit.passes(3)
 	print("ladder_refused say='%s' journal told %d more, last '%s'" % [main.message.text,
 		main.journal.told() - told, main.journal.last()])
 	if main.message.text != refusal or main.journal.told() != told \
 			or not main.sim.designated_blocks().is_empty():
 		return kit.fail("ladder shots: over the known cavern, the click says '%s', %d orders" % [
 			main.message.text, main.sim.designated_blocks().size()])
-	await _frames(20)
+	await kit.passes(20)
 	await kit.shot("62g_ladder_refused_map")
 	# From the meadow beside: part way, one level of five.
 	var part := "Ladder · level %s → %s · 1 of 5 levels; stops at level %s: open air under level %s" % [_named(6), _named(5), _named(5), _named(4)]
 	if not await _ladder_to(MEADOW_OVER, 1, part, true):
 		return false
-	_park()
+	kit.put_aside()
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), 300.0):
 		return kit.fail("ladder shots: the ladder part way is not dug after 300 game seconds")
 	if not _signs(MEADOW_OVER, MEADOW_OVER.y - 1, MEADOW_OVER.y, "62h, part way"):
 		return false
 	kit.settle_effects()
 	_frame(MEADOW_OVER.y - 1, MEADOW_OVER)
-	await _frames(25)
+	await kit.passes(25)
 	await kit.shot("62h_ladder_part_way_dug_map")
 	return true
 
@@ -771,21 +771,21 @@ func _cavern() -> bool:
 ## `want`; with `order`, then clicked: fails unless the journal says "Ordered: " and `want`.
 func _ladder_to(cell: Vector3i, to: int, want: String, order: bool) -> bool:
 	_frame(cell.y, cell)
-	await _frames(5)
+	await kit.passes(5)
 	if not await _put(cell):
 		return false
 	for i in cell.y - to:
 		kit.key(KEY_PAGEDOWN)
-		await _frames(2)
+		await kit.passes(2)
 	kit.hover(kit.cell_on_screen(cell))
-	await _frames(3)
+	await kit.passes(3)
 	print("ladder_to cell=%s level=%d say='%s'" % [cell, main.sim.view_level(), main.message.text])
 	if main.message.text != want:
 		return kit.fail("ladder shots: the ladder on %s says '%s', not '%s'" % [cell, main.message.text, want])
 	if not order:
 		return true
 	kit.click(kit.cell_on_screen(cell))
-	await _frames(3)
+	await kit.passes(3)
 	var said: String = main.journal.last()
 	print("ladder_to ordered journal='%s'" % said)
 	if said != "Ordered: " + want:
@@ -837,10 +837,10 @@ func _help_lines() -> bool:
 	main._layout_hud()
 	var short: int = main.help.get_line_count()
 	kit.key(KEY_H)
-	await _frames(2)
+	await kit.passes(2)
 	var full: int = main.help.get_line_count()
 	kit.key(KEY_H)
-	await _frames(2)
+	await kit.passes(2)
 	var back: int = main.help.get_line_count()
 	print("ladder_help lines short=%d full=%d back=%d" % [short, full, back])
 	if short > 1 or full <= 2 or back != short:
@@ -856,16 +856,6 @@ func _frame(level: int, cell: Vector3i) -> void:
 	main.map_camera.position = (Vector2(cell.x, cell.z) + Vector2(0.5, 0.5)) * main.slice.cell_size()
 	main.map_camera.set_zoom_level(4.0)
 	main.rig.position = Vector3(cell.x + 0.5, level + 1, cell.z + 0.5)
-
-
-## The pointer over the help text (kit.park_mouse without its wait, game time standing still).
-func _park() -> void:
-	kit.hover(Vector2(24, 20))
-
-
-func _frames(n: int) -> void:
-	for i in n:
-		await kit.node.get_tree().process_frame
 
 
 func _right_click(pos: Vector2) -> void:

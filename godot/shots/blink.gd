@@ -48,7 +48,7 @@ func run() -> bool:
 	print("blink_room %s" % given.text)
 	if not given.ok:
 		return kit.fail("blink shots: the room was not ordered (%s)" % given.text)
-	_look_at(Vector2(21.0, 22.5), 4.0)
+	kit.look_at(Vector2(21.0, 22.5), 4.0)
 	if not await _caught("the room"):
 		return false
 	if not await _pair("42a_blink_order_plain_on", "42b_blink_order_plain_dim", false, PLAIN):
@@ -95,8 +95,8 @@ func _caught(what: String) -> bool:
 	var at := Vector2.ZERO
 	for c in cells:
 		at += Vector2(c) + Vector2(0.5, 0.5)
-	_look_at(at / cells.size(), 4.0)
-	await _frames(5)
+	kit.look_at(at / cells.size(), 4.0)
+	await kit.passes(5)
 	print("blink_caught %s cells=%s" % [what, cells])
 	return true
 
@@ -105,11 +105,11 @@ func _caught(what: String) -> bool:
 ## unless they differ, and only inside the blinking cells.
 func _pair(a: String, b: String, lively: bool, times: Array) -> bool:
 	main.slice.lively = lively
-	await _frames(5)
+	await kit.passes(5)
 	var images: Array[Image] = []
 	for i in 2:
 		main.slice.blink_clock = times[i]
-		await _frames(3)
+		await kit.passes(3)
 		await RenderingServer.frame_post_draw
 		var image := kit.node.get_viewport().get_texture().get_image()
 		var path := kit.out_dir.path_join([a, b][i] + ".png")
@@ -154,15 +154,3 @@ func _diff(a: Image, b: Image) -> Array[Vector2i]:
 			if da.slice(i, i + bpp) != db.slice(i, i + bpp):
 				out.append(Vector2i(x, y))
 	return out
-
-
-## `n` frames drawn (time may be stopped).
-func _frames(n: int) -> void:
-	for i in n:
-		await kit.node.get_tree().process_frame
-
-
-## The map camera on cell coordinates `at` (x, z; cell centres at .5), at `zoom`.
-func _look_at(at: Vector2, zoom: float) -> void:
-	main.map_camera.position = at * main.slice.cell_size()
-	main.map_camera.set_zoom_level(zoom)

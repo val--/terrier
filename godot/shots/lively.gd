@@ -63,7 +63,7 @@ func run() -> bool:
 	for i in CROWD:
 		var c: Vector3i = main.sim.dwarf_cell(i)
 		centre += Vector2(c.x + 0.5, c.z + 0.5) / CROWD
-	_look_at(centre, 3.0)
+	kit.look_at(centre, 3.0)
 	Engine.time_scale = FAST
 	await kit.seconds(8.0 / FAST)  # they spread out
 	Engine.time_scale = 1.0
@@ -101,12 +101,6 @@ func _new_game(count: int, free: bool) -> void:
 	main._refresh_markers()
 	if main.world.level_mode():
 		main.set_level_cut(false)
-
-
-## The map camera on cell coordinates `at` (x, z; cell centres at .5), at `zoom`.
-func _look_at(at: Vector2, zoom: float) -> void:
-	main.map_camera.position = at * main.slice.cell_size()
-	main.map_camera.set_zoom_level(zoom)
 
 
 ## The screen rectangle `size` px around a point of the map in cell coordinates (x, z).
@@ -152,7 +146,7 @@ func _dig_and_discover() -> bool:
 	var spot := Vector2(target.x + 0.5, target.z + 0.5)
 	main.sim.set_view_level(target.y + 1)
 	main._on_level_changed()
-	_look_at(spot, 6.0)
+	kit.look_at(spot, 6.0)
 	if not await kit.pick_tool("dig"):
 		return false
 	var error: String = main.sim.order(target, Vector3i.ZERO)
@@ -229,7 +223,7 @@ func _dig_and_discover() -> bool:
 		return false
 	main.sim.set_view_level(CAVERN_LEVEL)
 	main._on_level_changed()
-	_look_at(Vector2(CENTRE.x + 0.5, CENTRE.z + 0.5), 3.5)
+	kit.look_at(Vector2(CENTRE.x + 0.5, CENTRE.z + 0.5), 3.5)
 	await kit.seconds(0.3)
 	if not await kit.pick_tool("stairs"):
 		return false
@@ -315,7 +309,7 @@ func _crossing() -> bool:
 		return kit.fail("lively shots: no two dwarves passed each other in 180 s")
 	Engine.time_scale = SLOW
 	var at: Vector3 = pair[2]
-	_look_at(Vector2(at.x, at.z), 7.0)
+	kit.look_at(Vector2(at.x, at.z), 7.0)
 	print("shots: lively, dwarves %d and %d pass at %s" % [pair[0], pair[1], at])
 	await RenderingServer.frame_post_draw
 	await _strip("32e_crossing_on_edge", _crop_at(Vector2(at.x, at.z), Vector2i(392, 280)), 6, 0.12)
@@ -340,12 +334,12 @@ func _chat(name: String, north_south := false, around := Callable(), at_top := f
 		return not around.is_valid() or around.call(a if a.z < b.z else b, b if a.z < b.z else a, [i, j])
 	var framed := func(pair: Array) -> void:
 		var mid := _between(pair)
-		_look_at(mid, 7.0)
+		kit.look_at(mid, 7.0)
 		if at_top:
 			# The camera's centre half a view height below the top edge of the northern one's row.
 			var px: float = main.slice.get_global_transform_with_canvas().get_scale().y * main.slice.cell_size()
 			var north_z := mini(main.sim.dwarf_cell(pair[0]).z, main.sim.dwarf_cell(pair[1]).z)
-			_look_at(Vector2(mid.x, north_z + kit.node.get_viewport().get_visible_rect().size.y / px / 2.0), 7.0)
+			kit.look_at(Vector2(mid.x, north_z + kit.node.get_viewport().get_visible_rect().size.y / px / 2.0), 7.0)
 	var pair := await kit.chat_with_sign("lively shots, %s" % name, accept, framed, 240.0 if north_south else 120.0)
 	if pair.is_empty():
 		return false
@@ -394,7 +388,7 @@ func _glow() -> bool:
 	var level: int = main.sim.view_level()
 	var cs: float = main.slice.cell_size()
 	var d: Vector3i = main.sim.dwarf_cell(0)
-	_look_at(Vector2(d.x + 0.5, d.z + 0.5), 6.0)
+	kit.look_at(Vector2(d.x + 0.5, d.z + 0.5), 6.0)
 	await kit.seconds(0.2)
 	main.set_tool(main.tool_index("dig_down"))
 	# A block a few cells from dwarf 0, ordered; the hover on the cell next to it.
@@ -512,7 +506,7 @@ func _depths() -> bool:
 	print("shots: lively, three levels in view at tick %d, the pit dug %d deeper" % [main.sim.tick_count(), deeper[0]])
 	main.sim.set_view_level(found.level)
 	main._on_level_changed()
-	_look_at(found.at, 5.0)
+	kit.look_at(found.at, 5.0)
 	var crop := _crop_at(found.at, Vector2i(560, 392))
 	var frames: Array[Image] = []
 	for lively in [false, true]:
@@ -571,7 +565,7 @@ func _group() -> bool:
 	for i in 8:
 		var d: Vector3i = main.sim.dwarf_cell(i)
 		centre += Vector2(d.x + 0.5, d.z + 0.5) / 8.0
-	_look_at(centre, 6.0)
+	kit.look_at(centre, 6.0)
 	await kit.seconds(0.3)
 	var crop := _crop_at(centre, Vector2i(336, 252))
 	var frames: Array[Image] = []

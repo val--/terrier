@@ -75,7 +75,7 @@ func run() -> bool:
 func _draw() -> bool:
 	main.map_camera.position = Vector2(24.0, 22.5) * main.slice.cell_size()
 	main.map_camera.set_zoom_level(4.0)
-	await _frames(5)
+	await kit.passes(5)
 	if not await _line_over(ROOM[0], WOULD_WAIT):
 		return false
 	if not await _drag_room("Dig: 4 × 4, 16 blocks to dig", "66a_sealed_room_drag_map"):
@@ -87,7 +87,7 @@ func _draw() -> bool:
 		return kit.fail("sealed room shots: %d blocks ordered ('%s')" % [ordered, said])
 	if not await _line_over(Vector3i(24, LEVEL, 22), WAITS):
 		return false
-	await _frames(5)
+	await kit.passes(5)
 	await kit.shot("66b_sealed_room_waiting_map")
 	return true
 
@@ -110,17 +110,17 @@ func _wait() -> bool:
 func _entrance() -> bool:
 	var at := kit.cell_on_screen(ENTRANCE)
 	kit.hover(at)
-	await _frames(3)
+	await kit.passes(3)
 	kit.click(at)
-	await _frames(3)
+	await kit.passes(3)
 	var said: String = main.journal.last()  # an order given: the journal tells it
 	print("sealed_room_entrance journal='%s'" % said)
 	if said != "Dig ordered" or main.sim.designated_blocks().size() != 17:
 		return kit.fail("sealed room shots: the entrance's click says '%s'" % said)
 	if not await _line_over(ENTRANCE, ""):
 		return false
-	_park()
-	await _frames(5)
+	kit.put_aside()
+	await kit.passes(5)
 	await kit.shot("66c_sealed_room_entrance_map")
 	return true
 
@@ -133,18 +133,18 @@ func _trap() -> bool:
 		return kit.fail("sealed room shots: the pocket under the room refused: %s" % pocket)
 	main._refresh_markers()
 	_level(TRAP.y)
-	await _frames(5)
+	await kit.passes(5)
 	var at := kit.cell_on_screen(TRAP)
 	kit.hover(at)
-	await _frames(3)
+	await kit.passes(3)
 	kit.click(at)
-	await _frames(3)
+	await kit.passes(3)
 	var said: String = main.message.text
 	var orders: int = main.sim.designated_blocks().size()
 	print("sealed_room_trap say='%s' orders=%d" % [said, orders])
 	if said != TRAPS or orders != 18:
 		return kit.fail("sealed room shots: the click on %s says '%s' (%d orders)" % [TRAP, said, orders])
-	await _frames(2)
+	await kit.passes(2)
 	await kit.shot("66f_sealed_room_trap_refused_map")
 	# The refused click's red flash fades in game time, stopped here.
 	main._refused_flash = 0.0
@@ -160,7 +160,7 @@ func _cancel() -> bool:
 	await kit.stop_time()
 	if not await _line_over(ROOM[0], WAITS):
 		return false
-	await _frames(5)
+	await kit.passes(5)
 	await kit.shot("66g_sealed_room_cancel_before_map")
 	if not await _drag_room("Cancel: 4 × 4, 16 orders to cancel", "66h_sealed_room_cancel_drag_map"):
 		return false
@@ -169,13 +169,13 @@ func _cancel() -> bool:
 	print("sealed_room_cancelled journal='%s' left=%s" % [said, left])
 	if said != "Cancelled 16 orders" or left.size() != 2 or not ENTRANCE in left:
 		return kit.fail("sealed room shots: the cancel says '%s', %s left" % [said, left])
-	_park()
-	await _frames(5)
+	kit.put_aside()
+	await kit.passes(5)
 	await kit.shot("66i_sealed_room_cancelled_map")
 	_level(TRAP.y - 1)
-	await _frames(3)
+	await kit.passes(3)
 	kit.click(kit.cell_on_screen(TRAP + Vector3i.DOWN))
-	await _frames(3)
+	await kit.passes(3)
 	said = main.journal.last()
 	left = main.sim.designated_blocks()
 	print("sealed_room_pocket_cancelled journal='%s' left=%s" % [said, left])
@@ -205,14 +205,14 @@ func _dig() -> bool:
 		if error != "nothing to dig there":
 			return kit.fail("sealed room shots: %s not dug (%s)" % [block, error])
 	kit.settle_effects()
-	_park()
-	await _frames(25)
+	kit.put_aside()
+	await kit.passes(25)
 	await kit.shot("66d_sealed_room_dug_map")
 	main.set_view_2d(false)
 	main.set_level_cut(true)
 	main.rig.position = Vector3(21.5, LEVEL, 22.5)
 	main.rig.set_zoom(11.0)
-	await _frames(25)
+	await kit.passes(25)
 	await kit.shot("66e_sealed_room_dug_3d")
 	return true
 
@@ -221,22 +221,22 @@ func _dig() -> bool:
 ## preview says `preview` before the release; `name`, when not empty, the preview's shot.
 func _drag_room(preview: String, name: String) -> bool:
 	main.map_camera.position = Vector2(24.0, 22.5) * main.slice.cell_size()
-	await _frames(3)
+	await kit.passes(3)
 	var a := kit.cell_on_screen(ROOM[0])
 	var b := kit.cell_on_screen(ROOM[1])
-	_press(a, true)
-	await _frames(3)
+	kit.press(a, true)
+	await kit.passes(3)
 	kit.hover(b)
-	await _frames(3)
+	await kit.passes(3)
 	var said: String = main.message.text.trim_suffix("   Esc: drop it")
 	print("sealed_room_preview say='%s'" % said)
 	if said != preview:
 		return kit.fail("sealed room shots: the drag's preview says '%s', not '%s'" % [said, preview])
 	if not name.is_empty():
-		await _frames(5)
+		await kit.passes(5)
 		await kit.shot(name)
-	_press(b, false)
-	await _frames(3)
+	kit.press(b, false)
+	await kit.passes(3)
 	return true
 
 
@@ -250,7 +250,7 @@ func _level(level: int) -> void:
 ## nothing of a way in when `want` is empty.
 func _line_over(block: Vector3i, want: String) -> bool:
 	kit.hover(kit.cell_on_screen(block))
-	await _frames(3)
+	await kit.passes(3)
 	var line: String = main._level_text()
 	print("sealed_room_line %s '%s'" % [block, line])
 	if not (line.contains(want) if not want.is_empty() else not line.contains("no way in")):
@@ -265,23 +265,3 @@ func _room() -> Array[Vector3i]:
 		for x in range(ROOM[0].x, ROOM[1].x + 1):
 			blocks.append(Vector3i(x, LEVEL, z))
 	return blocks
-
-
-## The pointer over the help text (kit.park_mouse without its wait, game time standing still).
-func _park() -> void:
-	kit.hover(Vector2(24, 20))
-
-
-func _frames(n: int) -> void:
-	for i in n:
-		await kit.node.get_tree().process_frame
-
-
-## Presses (`down`) or releases the left button at `pos`, as the mouse does.
-func _press(pos: Vector2, down: bool) -> void:
-	var ev := InputEventMouseButton.new()
-	ev.button_index = MOUSE_BUTTON_LEFT
-	ev.pressed = down
-	ev.position = pos
-	ev.global_position = pos
-	Input.parse_input_event(ev)

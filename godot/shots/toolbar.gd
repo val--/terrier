@@ -76,7 +76,7 @@ func _opaque() -> bool:
 	await RenderingServer.frame_post_draw
 	var image: Image = kit.node.get_viewport().get_texture().get_image()
 	main.slice.modulate = Color.BLACK
-	await _frames(2)
+	await kit.passes(2)
 	await RenderingServer.frame_post_draw
 	var without: Image = kit.node.get_viewport().get_texture().get_image()
 	main.slice.modulate = Color.WHITE
@@ -99,7 +99,7 @@ func _opaque() -> bool:
 func _hover_tip(id: String) -> bool:
 	var i: int = main.tool_index(id)
 	kit.hover(main.tools.cell(i).get_global_rect().get_center())
-	await _frames(3)
+	await kit.passes(3)
 	var tip: PanelContainer = main.tools.tip
 	var text: String = tip.get_child(0).text
 	var want: String = "%s  %s: %s" % [main._tools[i].key, main._tools[i].name, ToolBar.how(main._tools[i])]
@@ -133,7 +133,7 @@ func _in_3d() -> bool:
 		return false
 	var eye: Vector2 = main.tools.eye.get_global_rect().get_center()
 	kit.hover(eye)
-	await _frames(3)
+	await kit.passes(3)
 	if not main.tools.tip.visible or not main.tools.tip.get_child(0).text.begins_with("0  View"):
 		return kit.fail("toolbar shots: no tip over the eye")
 	kit.click(eye)
@@ -155,7 +155,7 @@ func _in_3d() -> bool:
 	var cancel: int = main.tool_index("cancel")
 	var at: Vector2 = main.tools.cell(cancel).get_global_rect().get_center()
 	kit.hover(at)
-	await _frames(3)
+	await kit.passes(3)
 	var want: String = "%s %s" % [main._tools[cancel].key, main._tools[cancel].name]
 	if not line.text.begins_with(want) or main.tools.tip.visible:
 		return kit.fail("toolbar shots: over a greyed cell the line says '%s', not '%s…' (tip %s)" % [
@@ -203,8 +203,3 @@ func _sheet() -> bool:
 		frames.append(kit.node.get_viewport().get_texture().get_image().get_region(crop))
 	kit.save_sheet("67i_bar_each_tool", frames, -1, "", 1)
 	return await kit.pick_tool("dig")
-
-
-func _frames(n: int) -> void:
-	for i in n:
-		await kit.node.get_tree().process_frame

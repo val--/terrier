@@ -82,26 +82,21 @@ func _carry() -> bool:
 	print("carrying dwarf=%d cell=%s" % [who, main.sim.dwarf_cell(who)])
 	main.rig.position = main.sim.dwarf_position(who) + Vector3.UP * 0.6
 	main.rig.camera.size = 3.0  # closer than the player's nearest zoom (ZOOM_MIN)
-	await _frames(20)
+	await kit.passes(20)
 	await kit.shot("51d_stone_carried_close")
 	# Quarter turns at once (the rig's tween stands still with time): from one side the cliff
 	# hides him, his see-through silhouette and ring in his colour; from the other he shows.
 	main.rig._set_yaw(45.0)
-	await _frames(10)
+	await kit.passes(10)
 	await kit.shot("51e_stone_carried_xray_turned")
 	main.rig._set_yaw(-135.0)
-	await _frames(10)
+	await kit.passes(10)
 	await kit.shot("51f_stone_carried_close_turned")
 	await kit.carry_sheets("51g_stone_carried", who)
 	main.rig._set_yaw(-45.0)
 	main.rig.set_zoom(main.rig.ZOOM_DEFAULT)
 	Engine.time_scale = 1.0
 	return true
-
-
-func _frames(n: int) -> void:
-	for i in n:
-		await kit.node.get_tree().process_frame
 
 
 ## The first dwarf carrying a stone, or -1.

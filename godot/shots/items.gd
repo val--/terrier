@@ -61,7 +61,7 @@ func _stones() -> bool:
 		if not error.is_empty():
 			return kit.fail("item shots: dig at %s refused: %s" % [block, error])
 		main._refresh_markers()
-		if not await _until_done(60.0):
+		if not await kit.until_dug(60.0):
 			return kit.fail("item shots: dig at %s not done in 60 s" % block)
 	var loose: int = main.sim.item_counts().loose
 	if loose != FACE.size():
@@ -76,7 +76,7 @@ func _stones() -> bool:
 		return kit.fail("item shots: %d pebbles drawn for %d stones" % [drawn, loose])
 	await kit.shot("33a_stones_3d")
 	main.set_view_2d(true)
-	_look_at(AT, 4.0)
+	kit.look_at(AT, 4.0)
 	await kit.seconds(0.5)
 	await kit.shot("33b_stones_map_plain")
 	main.slice.lively = true
@@ -91,18 +91,18 @@ func _stones() -> bool:
 ## and in 3D.
 func _stockpile() -> bool:
 	main.set_view_2d(true)
-	_look_at(AT - Vector2(2.0, 0.0), 4.0)
+	kit.look_at(AT - Vector2(2.0, 0.0), 4.0)
 	await kit.seconds(0.3)
 	if not await kit.pick_tool("stockpile"):
 		return false
-	var a := _cell_on_screen(PILE[0])
-	var b := _cell_on_screen(PILE[1])
-	_press(a, true)
+	var a := kit.cell_on_map(PILE[0])
+	var b := kit.cell_on_map(PILE[1])
+	kit.press(a, true)
 	await kit.seconds(0.2)
 	kit.hover(b)
 	await kit.seconds(0.3)
 	await kit.shot("34a_stockpile_drag_map")
-	_press(b, false)
+	kit.press(b, false)
 	await kit.seconds(0.3)
 	var cells: int = main.sim.stockpile_tiles().size()
 	if cells == 0:
@@ -139,14 +139,14 @@ func _haul() -> bool:
 	main.set_view_2d(false)
 	main.rig.position = main.sim.dwarf_position(0)
 	main.rig.set_zoom(6.0)
-	await _frames(20)
+	await kit.passes(20)
 	await kit.shot("35a_haul_3d")
 	main.set_view_2d(true)
-	_look_at(Vector2(cell.x + 0.5, cell.z + 0.5), 5.0)
-	await _frames(5)
+	kit.look_at(Vector2(cell.x + 0.5, cell.z + 0.5), 5.0)
+	await kit.passes(5)
 	await kit.shot("35b_haul_map_plain")
 	main.slice.lively = true
-	await _frames(20)
+	await kit.passes(20)
 	await kit.shot("35c_haul_map_lively")
 	main.slice.lively = false
 	Engine.time_scale = FAST
@@ -170,7 +170,7 @@ func _haul() -> bool:
 		await kit.node.get_tree().process_frame
 	Engine.time_scale = 1.0
 	main.sim.set_free_time(false)
-	_look_at(AT - Vector2(2.0, 0.0), 4.0)
+	kit.look_at(AT - Vector2(2.0, 0.0), 4.0)
 	await kit.seconds(0.3)
 	await kit.shot("36a_stacks_map")
 	main.set_view_2d(false)
@@ -179,65 +179,24 @@ func _haul() -> bool:
 	await kit.seconds(0.8)
 	await kit.shot("36b_stacks_3d")
 	main.set_view_2d(true)
-	_look_at(AT - Vector2(2.0, 0.0), 4.0)
+	kit.look_at(AT - Vector2(2.0, 0.0), 4.0)
 	main.slice.lively = true
 	await kit.seconds(0.3)
 	await kit.shot("36c_stacks_map_lively")
 	main.slice.lively = false
 	# A drag from a stockpile cell (PILE's top right corner), which takes cells out: its preview.
-	var from := _cell_on_screen(Vector2i(PILE[1].x, PILE[0].y))
+	var from := kit.cell_on_map(Vector2i(PILE[1].x, PILE[0].y))
 	if not main.sim.stockpile_at(Vector3i(PILE[1].x, 6, PILE[0].y)):
 		return kit.fail("item shots: no stockpile cell to start the take-out drag on")
-	_press(from, true)
+	kit.press(from, true)
 	await kit.seconds(0.2)
-	kit.hover(_cell_on_screen(PILE[0]))
+	kit.hover(kit.cell_on_map(PILE[0]))
 	await kit.seconds(0.3)
 	await kit.shot("36d_stockpile_remove_drag_map")
-	_press(_cell_on_screen(PILE[0]), false)
+	kit.press(kit.cell_on_map(PILE[0]), false)
 	return true
 
 
 ## Whether `cell` lies within PILE's rectangle (x, z).
 func _on_pile(cell: Vector3i) -> bool:
 	return cell.x >= PILE[0].x and cell.x <= PILE[1].x and cell.z >= PILE[0].y and cell.z <= PILE[1].y
-
-
-## `n` frames drawn (time may be stopped).
-func _frames(n: int) -> void:
-	for i in n:
-		await kit.node.get_tree().process_frame
-
-
-## Where cell `c` (x, z) of the map is on screen: its centre.
-func _cell_on_screen(c: Vector2i) -> Vector2:
-	var local: Vector2 = (Vector2(c) + Vector2(0.5, 0.5)) * main.slice.cell_size()
-	return main.slice.get_global_transform_with_canvas() * local
-
-
-## Presses (`down`) or releases the left button at `pos`, as the mouse does.
-func _press(pos: Vector2, down: bool) -> void:
-	var ev := InputEventMouseButton.new()
-	ev.button_index = MOUSE_BUTTON_LEFT
-	ev.pressed = down
-	ev.position = pos
-	ev.global_position = pos
-	Input.parse_input_event(ev)
-
-
-## Waits, the game sped up, until no order is left; false after `limit` real seconds.
-func _until_done(limit: float) -> bool:
-	Engine.time_scale = FAST
-	var start := kit.msec()
-	while not main.sim.designated_blocks().is_empty():
-		if kit.msec() - start > limit * 1000.0:
-			Engine.time_scale = 1.0
-			return false
-		await kit.node.get_tree().process_frame
-	Engine.time_scale = 1.0
-	return true
-
-
-## The map camera on cell coordinates `at` (x, z; cell centres at .5), at `zoom`.
-func _look_at(at: Vector2, zoom: float) -> void:
-	main.map_camera.position = at * main.slice.cell_size()
-	main.map_camera.set_zoom_level(zoom)

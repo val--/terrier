@@ -92,7 +92,7 @@ func _stones() -> bool:
 		if not error.is_empty():
 			return kit.fail("felling shots: dig at %s refused: %s" % [block, error])
 		main._refresh_markers()
-		if not await _until_done(60.0):
+		if not await kit.until_dug(60.0):
 			return kit.fail("felling shots: dig at %s not done in 60 s" % block)
 	return true
 
@@ -125,13 +125,13 @@ func _best_square() -> Dictionary:
 func _order(square: Dictionary) -> bool:
 	main.set_view_2d(true)
 	var mid := Vector2(square.from + square.to) / 2.0 + Vector2(0.5, 0.5)
-	_look_at(mid, 4.0)
+	kit.look_at(mid, 4.0)
 	await kit.seconds(0.3)
 	if not await kit.pick_tool("fell"):
 		return false
-	var a := _cell_on_screen(square.from)
-	var b := _cell_on_screen(square.to)
-	_press(a, true)
+	var a := kit.cell_on_map(square.from)
+	var b := kit.cell_on_map(square.to)
+	kit.press(a, true)
 	await kit.seconds(0.2)
 	kit.hover(b)
 	await kit.seconds(0.3)
@@ -142,8 +142,8 @@ func _order(square: Dictionary) -> bool:
 		return kit.fail("felling shots: the drag's readout is '%s', not '%s… trees to fell'" % [readout, want])
 	await kit.shot("43a_fell_drag_map")
 	Engine.time_scale = 0.0  # the trees queued, none taken yet
-	_press(b, false)
-	await _frames(3)
+	kit.press(b, false)
+	await kit.passes(3)
 	var ordered: int = main.sim.designated_blocks().size()
 	print("fell_ordered trees=%d message='%s'" % [ordered, main.message.text])
 	if ordered < 3 or not readout.begins_with(want + "%d trees" % ordered):
@@ -151,21 +151,21 @@ func _order(square: Dictionary) -> bool:
 		return kit.fail("felling shots: the drag ordered %d trees, its readout said '%s' (%s)" % [
 			ordered, readout, main.message.text])
 	square.ordered = ordered
-	_park()
-	await _frames(5)
+	kit.put_aside()
+	await kit.passes(5)
 	await kit.shot("43b_fell_queued_map_plain")
 	main.slice.lively = true
-	await _frames(20)
+	await kit.passes(20)
 	await kit.shot("43c_fell_queued_map_lively")
 	main.slice.scanlines = true
-	await _frames(10)
+	await kit.passes(10)
 	await kit.shot("43d_fell_queued_map_scanlines")
 	main.slice.scanlines = false
 	main.slice.lively = false
 	main.set_view_2d(false)
 	main.rig.position = Vector3(mid.x, LEVEL, mid.y)
 	main.rig.set_zoom(9.0)
-	await _frames(20)
+	await kit.passes(20)
 	await kit.shot("43e_fell_queued_3d")
 	if not kit.crowns_agree("felling shots, trees ordered"):
 		return false
@@ -187,15 +187,15 @@ func _felling() -> bool:
 	if chips == 0:
 		return kit.fail("felling shots: no chips in the air %.2f s after a hit on a tree" % CHIPS_AGE)
 	main.rig.position = main.sim.dwarf_position(0)
-	await _frames(5)
+	await kit.passes(5)
 	await kit.shot("44a_felling_3d")
 	main.set_view_2d(true)
 	main.slice.lively = true
 	var cell: Vector3i = main.sim.dwarf_cell(0)
-	_look_at(Vector2(cell.x + 0.5, cell.z + 0.5), 5.0)
+	kit.look_at(Vector2(cell.x + 0.5, cell.z + 0.5), 5.0)
 	if not await _just_hit(30.0):
 		return kit.fail("felling shots: the dwarf hit no tree on the map in 30 s")
-	await _frames(3)
+	await kit.passes(3)
 	await kit.shot("44b_felling_map_lively")
 	main.slice.lively = false
 	main.set_view_2d(false)
@@ -300,7 +300,7 @@ func _fall(tree: Vector3i) -> bool:
 
 ## Every tree felled: the logs in 3D and on the map.
 func _logs(square: Dictionary) -> bool:
-	if not await _until_done(120.0):
+	if not await kit.until_dug(120.0):
 		return kit.fail("felling shots: trees still ordered after 120 s")
 	var trees: int = square.ordered
 	var loose: int = main.sim.item_counts().loose
@@ -320,7 +320,7 @@ func _logs(square: Dictionary) -> bool:
 	await kit.seconds(0.2)
 	await kit.shot("45c_logs_3d_default_zoom")
 	main.set_view_2d(true)
-	_look_at(mid, 5.0)
+	kit.look_at(mid, 5.0)
 	await kit.seconds(0.4)
 	await kit.shot("45b_logs_map")
 	return true
@@ -330,15 +330,15 @@ func _logs(square: Dictionary) -> bool:
 func _haul() -> bool:
 	var total: int = main.sim.item_counts().loose
 	var pile_mid := Vector2(PILE[0] + PILE[1]) / 2.0 + Vector2(0.5, 0.5)
-	_look_at(pile_mid, 4.0)
+	kit.look_at(pile_mid, 4.0)
 	await kit.seconds(0.3)
 	if not await kit.pick_tool("stockpile"):
 		return false
-	_press(_cell_on_screen(PILE[0]), true)
+	kit.press(kit.cell_on_map(PILE[0]), true)
 	await kit.seconds(0.2)
-	kit.hover(_cell_on_screen(PILE[1]))
+	kit.hover(kit.cell_on_map(PILE[1]))
 	await kit.seconds(0.3)
-	_press(_cell_on_screen(PILE[1]), false)
+	kit.press(kit.cell_on_map(PILE[1]), false)
 	await kit.seconds(0.2)
 	if main.sim.stockpile_tiles().is_empty():
 		return kit.fail("felling shots: the drag laid out no stockpile (%s)" % main.message.text)
@@ -357,18 +357,18 @@ func _haul() -> bool:
 	main.set_view_2d(false)
 	main.rig.position = main.sim.dwarf_position(0)
 	main.rig.set_zoom(CLOSE)
-	await _frames(20)
+	await kit.passes(20)
 	await kit.shot("46a_log_carried_3d")
 	if not kit.crowns_agree("felling shots, a log carried"):
 		return false
 	main.rig._set_yaw(main.rig._yaw + 180.0)  # the other side, time still stopped
-	await _frames(5)
+	await kit.passes(5)
 	await kit.shot("46c_log_carried_3d_other_side")
 	main.rig._set_yaw(main.rig._yaw - 180.0)
 	await kit.carry_sheets("46d_log_carried", 0)
 	main.set_view_2d(true)
-	_look_at(Vector2(cell.x + 0.5, cell.z + 0.5), 5.0)
-	await _frames(5)
+	kit.look_at(Vector2(cell.x + 0.5, cell.z + 0.5), 5.0)
+	await kit.passes(5)
 	await kit.shot("46b_log_carried_map")
 	Engine.time_scale = HAUL_FAST
 	var start := kit.msec()
@@ -391,7 +391,7 @@ func _haul() -> bool:
 		await kit.node.get_tree().process_frame
 	Engine.time_scale = 1.0
 	main.sim.set_free_time(false)
-	_look_at(pile_mid, 5.0)
+	kit.look_at(pile_mid, 5.0)
 	await kit.seconds(0.3)
 	await kit.shot("47a_stacks_map")
 	main.set_view_2d(false)
@@ -472,55 +472,3 @@ func _hit_due(tree: Vector3i) -> bool:
 ## Whether `cell` lies within PILE's rectangle (x, z).
 func _on_pile(cell: Vector3i) -> bool:
 	return cell.x >= PILE[0].x and cell.x <= PILE[1].x and cell.z >= PILE[0].y and cell.z <= PILE[1].y
-
-
-## The cursor over the help text, as kit.park_mouse, without waiting on game time (it may be
-## stopped).
-func _park() -> void:
-	var at := Vector2(24, 20)
-	kit.warp(at)
-	var ev := InputEventMouseMotion.new()
-	ev.position = at
-	ev.global_position = at
-	Input.parse_input_event(ev)
-
-
-## `n` frames drawn (time may be stopped).
-func _frames(n: int) -> void:
-	for i in n:
-		await kit.node.get_tree().process_frame
-
-
-## Where cell `c` (x, z) of the map is on screen: its centre.
-func _cell_on_screen(c: Vector2i) -> Vector2:
-	var local: Vector2 = (Vector2(c) + Vector2(0.5, 0.5)) * main.slice.cell_size()
-	return main.slice.get_global_transform_with_canvas() * local
-
-
-## Presses (`down`) or releases the left button at `pos`, as the mouse does.
-func _press(pos: Vector2, down: bool) -> void:
-	var ev := InputEventMouseButton.new()
-	ev.button_index = MOUSE_BUTTON_LEFT
-	ev.pressed = down
-	ev.position = pos
-	ev.global_position = pos
-	Input.parse_input_event(ev)
-
-
-## Waits, the game sped up, until no order is left; false after `limit` real seconds.
-func _until_done(limit: float) -> bool:
-	Engine.time_scale = FAST
-	var start := kit.msec()
-	while not main.sim.designated_blocks().is_empty():
-		if kit.msec() - start > limit * 1000.0:
-			Engine.time_scale = 1.0
-			return false
-		await kit.node.get_tree().process_frame
-	Engine.time_scale = 1.0
-	return true
-
-
-## The map camera on cell coordinates `at` (x, z; cell centres at .5), at `zoom`.
-func _look_at(at: Vector2, zoom: float) -> void:
-	main.map_camera.position = at * main.slice.cell_size()
-	main.map_camera.set_zoom_level(zoom)

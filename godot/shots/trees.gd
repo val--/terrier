@@ -23,7 +23,6 @@ extends RefCounted
 ## its rest angles printed); fails unless each look is there, tilts and is gone after.
 
 const ShotKit := preload("res://shots/kit.gd")
-const FAST := 4.0
 ## The dwarf's level on seed 42 (felling.gd).
 const LEVEL := 7
 ## Levels above LEVEL the map shots look from: the trees' own, through their trunks and crowns
@@ -178,7 +177,7 @@ func _fall_sheet(near: Vector2) -> bool:
 		main.rig.position = prop.position + Vector3(side) * look[1] * 0.5 + Vector3.UP * 0.8
 		for other: Node3D in main._tree_props.values():  # nothing stands in front of it
 			other.visible = other == prop
-		await _frames(5)
+		await kit.passes(5)
 		var frames: Array[Image] = []
 		var clock := 0.0
 		main._fell_prop(at, {})
@@ -249,7 +248,7 @@ func _dwarf_and_stone(grove: Array, trees: Dictionary) -> bool:
 	if not error.is_empty():
 		return kit.fail("tree shots: dig at %s refused: %s" % [FACE, error])
 	main._refresh_markers()
-	if not await _until(func(): return main.sim.designated_blocks().is_empty(), 60.0):
+	if not await kit.until(func(): return main.sim.designated_blocks().is_empty(), 60.0):
 		return kit.fail("tree shots: dig at %s not done in 60 s" % FACE)
 	var pile := Vector2i(-1, -1)
 	var by := Vector2i.ZERO
@@ -262,7 +261,7 @@ func _dwarf_and_stone(grove: Array, trees: Dictionary) -> bool:
 				by = t
 	if pile.x < 0:
 		return kit.fail("tree shots: no stockpile cell next to the square's trees")
-	if not await _until(func(): return main.sim.item_counts().stacked == 1, 90.0):
+	if not await kit.until(func(): return main.sim.item_counts().stacked == 1, 90.0):
 		return kit.fail("tree shots: the stone was not stacked in 90 s")
 	var other: Vector2i = grove.filter(func(t): return t != by)[0]
 	main.set_tool(main.tool_index("fell"))  # on the tree over the floor block given
@@ -280,7 +279,7 @@ func _dwarf_and_stone(grove: Array, trees: Dictionary) -> bool:
 	main.rig.follow = null
 	main.rig.position = main.sim.dwarf_position(0)
 	main.rig.set_zoom(ZOOM_3D * 0.75)
-	await _frames(5)
+	await kit.passes(5)
 	await kit.shot("49g_trees_chopping_3d")
 	await _frame_ms("chopping")
 	var behind := Vector2(other.x + 0.5 - (at.x + 0.5), other.y + 0.5 - (at.z + 0.5))
@@ -296,15 +295,15 @@ func _dwarf_and_stone(grove: Array, trees: Dictionary) -> bool:
 			best = y
 			best_dot = dot
 	main.rig._set_yaw(best)
-	await _frames(5)
+	await kit.passes(5)
 	await kit.shot("49h_trees_dwarf_behind_tree")
 	main.rig._set_yaw(yaw)
 	main.set_view_2d(true)
 	main.sim.set_view_level(LEVEL + 2)
-	await _frames(5)
+	await kit.passes(5)
 	await kit.shot("48l_trees_dwarf_stone_up2_plain")
 	main.slice.lively = true
-	await _frames(20)
+	await kit.passes(20)
 	await kit.shot("48m_trees_dwarf_stone_up2_lively")
 	main.slice.lively = false
 	Engine.time_scale = 1.0
@@ -342,33 +341,15 @@ func _walk(trees: Dictionary) -> bool:
 	return true
 
 
-## Waits, the game sped up, until `done`; false after `limit` real seconds.
-func _until(done: Callable, limit: float) -> bool:
-	Engine.time_scale = FAST
-	var start := kit.msec()
-	while not done.call():
-		if kit.msec() - start > limit * 1000.0:
-			Engine.time_scale = 1.0
-			return false
-		await kit.node.get_tree().process_frame
-	Engine.time_scale = 1.0
-	return true
-
-
 ## Prints the mean frame time over 120 frames of the view as it stands, no cap on the frame rate.
 func _frame_ms(label: String) -> void:
 	var most := Engine.max_fps
 	Engine.max_fps = 0
-	await _frames(10)
+	await kit.passes(10)
 	var start := Time.get_ticks_usec()
-	await _frames(120)
+	await kit.passes(120)
 	Engine.max_fps = most
 	print("trees_frame %s ms=%.2f" % [label, (Time.get_ticks_usec() - start) / 120000.0])
-
-
-func _frames(n: int) -> void:
-	for i in n:
-		await kit.node.get_tree().process_frame
 
 
 ## The map camera on cell coordinates `at` (x, z), at ZOOM.
