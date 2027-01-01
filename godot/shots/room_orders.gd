@@ -19,7 +19,7 @@ func run() -> bool:
 	main.sim.set_dwarf_count(3)  # a new game
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.rig.follow = null
 	main.set_level_cut(true)
 	main.minimap_on = true
@@ -98,7 +98,7 @@ func run() -> bool:
 	if not await kit.step_until(func(): return _work().is_empty(), Fort.DIG_LIMIT):
 		return kit.fail("room orders shots: %d orders left" % _work().left)
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.sim.set_view_level(FLOOR_LEVEL)
 	main._on_level_changed()
 	await _film(NEAR, "104h_dug")

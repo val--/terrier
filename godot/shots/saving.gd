@@ -106,7 +106,7 @@ func _play() -> bool:
 	await kit.shot("81a_before")
 	main.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 	root.set_meta(SAID, {"text": main.sim.save_text(), "look": main._looked_at(), "before": before,
-		"trees": trees - 1, "marks": main._markers.size(), "roofs": main.world.roofs().get_image().get_data()})
+		"trees": trees - 1, "marks": main.markers._markers.size(), "roofs": main.world.roofs().get_image().get_data()})
 	return _again(2)
 
 
@@ -117,9 +117,9 @@ func _resumed() -> bool:
 	if main.journal.last() != "Game resumed" or main._looked_at() != said.look:
 		return kit.fail("saving shots: resumed at %s, not %s ('%s')" % [
 			main._looked_at(), said.look, main.journal.last()])
-	if main.crowns._tree_props.size() != said.trees or main._markers.size() != said.marks:
+	if main.crowns._tree_props.size() != said.trees or main.markers._markers.size() != said.marks:
 		return kit.fail("saving shots: %d trees and %d order marks, not %d and %d" % [
-			main.crowns._tree_props.size(), main._markers.size(), said.trees, said.marks])
+			main.crowns._tree_props.size(), main.markers._markers.size(), said.trees, said.marks])
 	# Now, not in a while: a dwarf would have dug a block meanwhile.
 	main.world.sync_terrain()
 	if main.world.roofs().get_image().get_data() != said.roofs:
@@ -161,7 +161,7 @@ func _damaged() -> bool:
 func _new() -> bool:
 	var said: Dictionary = root.get_meta(SAID)
 	if main.sim.tick_count() > 5 or main.sim.seed == said.seed or main.sim.world_size() != said.size \
-			or not main.journal.lines().is_empty() or not main._markers.is_empty():
+			or not main.journal.lines().is_empty() or not main.markers._markers.is_empty():
 		return kit.fail("saving shots: no new game: tick %d, seed %d, %s" % [
 			main.sim.tick_count(), main.sim.seed, main.journal.lines()])
 	if FileAccess.file_exists(file) or not FileAccess.file_exists(file + ".previous"):

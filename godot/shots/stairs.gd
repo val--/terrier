@@ -211,7 +211,7 @@ func _order_it(at: Vector2, stairs: Dictionary, ordered: String, dug: String) ->
 	Engine.time_scale = 1.0
 	main.set_tool(main.tool_index("dig"))
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	kit.hover(Vector2(24, 20))
 	await kit.frames(10)
 	await kit.shot(dug)

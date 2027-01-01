@@ -106,7 +106,7 @@ func run() -> bool:
 	main.sim.set_dwarf_count(1)
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.slice.lively = false
 	main.legend_on = false
 	main.rig.follow = null
@@ -645,14 +645,14 @@ func _cavern() -> bool:
 	main.sim.set_dwarf_count(1)
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	await kit.stop_time()
 	main.sim.set_tool(main.tool_index("dig"))
 	for block in TRENCH:
 		var refused: String = main.sim.order(block, Vector3i.ZERO)
 		if not refused.is_empty():
 			return kit.fail("ladder shots: the trench at %s refused: %s" % [block, refused])
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), 300.0):
 		return kit.fail("ladder shots: the trench is not dug after 300 game seconds")
 	if not await kit.pick_tool("ladder"):

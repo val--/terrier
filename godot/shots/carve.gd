@@ -25,7 +25,7 @@ func run() -> bool:
 	main.sim.set_dwarf_count(1)
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.rig.follow = null
 	main.rig.set_zoom(12.0)
 	await kit.park_mouse()
@@ -78,7 +78,7 @@ func run() -> bool:
 		var error: String = main.sim.order(ramp, -d)
 		if not error.is_empty():
 			return kit.fail("carve shots: ramp %d refused: %s" % [k + 1, error])
-		main._refresh_markers()
+		main.markers._refresh_markers()
 		if k == 1:
 			# The dwarf walks down the first ramp to carve the next one from it: run by hand (time
 			# stopped) to there, so no frame runs past it.
@@ -105,7 +105,7 @@ func run() -> bool:
 		var error: String = main.sim.order(block, Vector3i.ZERO)
 		if not error.is_empty():
 			return kit.fail("carve shots: tunnel block %s refused: %s" % [block, error])
-		main._refresh_markers()
+		main.markers._refresh_markers()
 		if not await _wait_done("tunnel block %d" % (j + 1)):
 			return false
 	print("shots: carve, staircase from %s going %s, tunnel at level %d, dwarf at %s" % [

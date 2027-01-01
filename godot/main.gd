@@ -79,11 +79,7 @@ const GAME_WORLD_SIDE := 128
 ## And so many levels high at least, a game saved with fewer too (TerrierSim.deepen): about 30 under the meadow, 20 over it. 24 without it, in the
 ## shots and the benches (but --bench-play) but with --deep.
 const GAME_WORLD_LEVELS := 48
-## Markers and the hover box stop this far above the level cut (they would hide it).
-const CUT_MARGIN := 0.03
 const FIT_STEP := 4.0
-## How many orders' markers are fitted a frame after a dig (_fit_some).
-const FIT_AT_ONCE := 200
 ## See `_move_rim`, in levels.
 const RIM_FAR := 3.5
 ## How dark the sun's shadows are over the level cut: whole, the trees' weigh on its floors.
@@ -110,11 +106,6 @@ const CARRIED_AT := Vector3(-0.29, 0.72 + Props.STONE_HEIGHT / 2.0, -0.13)
 ## A carried log on the placeholder's right shoulder (the model's: DwarfView.hold_point), along his facing, so it sticks out before and behind him,
 ## clear of his head (the model's is 0.2 m either side of its middle, from 0.85 m up).
 const CARRIED_LOG_AT := Vector3(-0.29, 0.79, 0.0)
-## A queued fell order's marker, as a forester's: a band of the markers' orange painted round the
-## trunk, FELL_BAND = [its foot, its top, its radius], and the edge of the tree's cell on the ground,
-## FELL_EDGE wide (a box round the trunk, before, hid it and the dwarf chopping).
-const FELL_BAND := [0.36, 0.54, 0.15]
-const FELL_EDGE := 0.07
 ## Queued orders in 3D: their markers (the orange of their see-through silhouette, xray.gd).
 const STONE_TINT := Color(0.82, 0.86, 0.92)
 const ORDER_COLOR := XRay.ORDER
@@ -234,6 +225,7 @@ const ANYWHERE := Vector3i(0, -1, 0)
 const SaveGame := preload("res://save_game.gd")
 const GroundItems := preload("res://ground_items.gd")
 const TreeCrowns := preload("res://tree_crowns.gd")
+const OrderMarkers := preload("res://order_markers.gd")
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := HudStyle.BACK
 ## What the tool bar, the journal and the eye leave under them: the message's line.
@@ -247,6 +239,8 @@ const MAP_LEAST := 110.0
 ## solid ground's fill, the unknown's black) reads on the dark panel.
 const LEGEND_FRAME := Color(0.56, 0.59, 0.64)
 
+## The orders' markers: a box on each block to dig, a wedge on a ramp to carve, a mark round a tree to fell, fitted to the level cut (order_markers.gd).
+var markers := OrderMarkers.new(self)
 ## The trees as they fall, and the crowns thinned before what they hide (tree_crowns.gd).
 var crowns := TreeCrowns.new(self)
 ## What lies on the ground and what the dwarves carry of it: stones, logs, crates, the stockpile's floor and rails (ground_items.gd).
@@ -331,14 +325,9 @@ var _blocked_at := []
 var _fades := {}
 ## The hour's light in them.
 var _faded_by := Color.WHITE
-var _marker_mesh: BoxMesh
-## Its material, by which of the blocks round it are ordered too (_join_marker).
-var _marker_looks := {}
 var _work_marks := WorkMarks.new()
 ## Looking only, what stands for the orders' marks (`_mark_sites`).
 var _work_signs := preload("res://work_signs.gd").new()
-var _marker_wedge: Mesh
-var _fell_marker: ArrayMesh
 ## The sun's energy over the whole world (sun.tscn).
 @onready var _whole_sun: float = $Sun.light_energy
 ## Whether the shadows' fit waits for the next frame: the one a block is dug has enough to do.
@@ -347,11 +336,6 @@ var _shadows_wait := false
 var _rim := INF
 ## The ground's heights given to the see-through pass (XRay.set_roofs).
 var _roofs: Texture2D
-## A queued ramp order's wedge: the markers' orange, seen through the block it is carved from
-## (order_wedge.gdshader).
-var _order_wedge_material: ShaderMaterial
-## A ladder order's ghost ladder (_fit_ghost): the wedge material in LADDER_GHOST_COLOR.
-var _ladder_ghost_material: ShaderMaterial
 ## The stairs tool's warning shown (a pick's `ramp_note`), taken away with its cause.
 var _ramp_note := ""
 ## The hover highlight over a stockpile laid out (the scene's box), and a wedge over a ramp (_wedge, same material); over a block, _aim_box.
@@ -364,9 +348,6 @@ var _aim_tag: PanelContainer
 var _drag_box: BoxMesh
 ## The hover's box where the order is refused (REFUSED_FILL, edges in REFUSED_COLOR).
 var _refused_box: BoxMesh
-## The hover's last wedge, and what it was built for: [block, rise, level cut, level].
-var _wedge_mesh: ArrayMesh
-var _wedge_key := []
 ## Per tool, in the tool bar's order: {id, name, key, verb, group, ramp, drag}
 ## (TerrierSim.tool_info, from tool.rs `Tool::ALL`, the one table of tools).
 var _tools: Array = []
@@ -378,12 +359,6 @@ var _hover_terrain := -1
 var _hover_waits := false
 ## Whether the terrain's times are printed: for the benches and the shots, a line on the console costing a player a millisecond or more.
 var _tells := not OS.get_cmdline_user_args().is_empty()
-## The order markers under $Markers, by block (_refresh_markers).
-var _markers := {}
-## Those still to fit after a dig (_fit_some), whether to go through them all again, and what they were last all fitted to at once.
-var _to_fit: Array = []
-var _fit_again := false
-var _fitted_cut := []
 ## The journal, bottom right (journal.gd).
 var journal: Journal
 var greetings: Greetings
@@ -437,7 +412,6 @@ var _dug_room := {}
 var _stone_material: ShaderMaterial
 ## The spiral of the room laid out: orange, seen through the terrain, its steps in lighter and darker shades.
 var _spiral_material: ShaderMaterial
-var _marker_stone: BoxMesh
 ## Its preview in 3D: a box as high as the room and one per ladder block, seen through the ground, in the
 ## orders' orange, red when refused (_show_room), and what it was built for.
 var _room_preview: Node3D
@@ -571,28 +545,28 @@ func _ready() -> void:
 	add_child(_work_marks)
 	_work_signs.hide()
 	add_child(_work_signs)
-	_marker_mesh = BoxMesh.new()
-	_marker_mesh.size = Vector3.ONE * 1.03
+	markers._marker_mesh = BoxMesh.new()
+	markers._marker_mesh.size = Vector3.ONE * 1.03
 	var m := StandardMaterial3D.new()
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.albedo_color = ORDER_COLOR
 	m.next_pass = XRay.order_pass  # seen through terrain (xray.gd); a ramp order's wedge is not
-	var box_material := _edged(preload("res://order_box.gdshader"), ORDER_FILL, ORDER_EDGE, _marker_mesh.size)
+	var box_material := _edged(preload("res://order_box.gdshader"), ORDER_FILL, ORDER_EDGE, markers._marker_mesh.size)
 	box_material.set_shader_parameter("width", ORDER_EDGE_WIDTH)
 	box_material.next_pass = m.next_pass
-	_marker_mesh.material = box_material
+	markers._marker_mesh.material = box_material
 	var glass: StandardMaterial3D = m.duplicate()
 	glass.albedo_color.a = ORDER_SLOPE  # one tone, no edges: a little more than the boxes' fill
-	_marker_wedge = DigFeel.wedge(_marker_mesh.size, glass)
+	markers._marker_wedge = DigFeel.wedge(markers._marker_mesh.size, glass)
 	var paint: StandardMaterial3D = m.duplicate()
 	paint.albedo_color.a = 0.95  # paint, not glass
-	_fell_marker = _fell_mark(paint)
-	_order_wedge_material = ShaderMaterial.new()
-	_order_wedge_material.shader = preload("res://order_wedge.gdshader")
-	_order_wedge_material.set_shader_parameter("tint", m.albedo_color)
-	_ladder_ghost_material = _order_wedge_material.duplicate()
-	_ladder_ghost_material.set_shader_parameter("tint", LADDER_GHOST_COLOR)
+	markers._fell_marker = markers._fell_mark(paint)
+	markers._order_wedge_material = ShaderMaterial.new()
+	markers._order_wedge_material.shader = preload("res://order_wedge.gdshader")
+	markers._order_wedge_material.set_shader_parameter("tint", m.albedo_color)
+	markers._ladder_ghost_material = markers._order_wedge_material.duplicate()
+	markers._ladder_ghost_material.set_shader_parameter("tint", LADDER_GHOST_COLOR)
 	_highlight_box = highlight.mesh
 	_drag_box = BoxMesh.new()
 	_drag_box.size = (_highlight_box as BoxMesh).size
@@ -651,11 +625,11 @@ func _ready() -> void:
 	_astray_material.albedo_color = REFUSED_COLOR
 	for tint: Color in [LADDER_TINT, REFUSED_COLOR]:
 		_under_materials.append(_edged(hollow, Color(tint, 0.02), Color(tint, 0.3), _drag_box.size))
-	_marker_stone = BoxMesh.new()
-	_marker_stone.size = Vector3.ONE * 0.94
-	var stone := _edged(preload("res://drag_box.gdshader"), Color(STONE_TINT, 0.28), ORDER_EDGE, _marker_stone.size)
+	markers._marker_stone = BoxMesh.new()
+	markers._marker_stone.size = Vector3.ONE * 0.94
+	var stone := _edged(preload("res://drag_box.gdshader"), Color(STONE_TINT, 0.28), ORDER_EDGE, markers._marker_stone.size)
 	stone.set_shader_parameter("width", ORDER_EDGE_WIDTH)
-	_marker_stone.material = stone
+	markers._marker_stone.material = stone
 	_room_preview = Node3D.new()
 	add_child(_room_preview)
 	_room_outlines = Node3D.new()
@@ -848,7 +822,7 @@ func _ready() -> void:
 			toggle_help())
 	_build_level_panel()
 	_apply_view()
-	_refresh_markers()  # the orders of a resumed game
+	markers._refresh_markers()  # the orders of a resumed game
 
 	perf = load("res://perf_overlay.gd").new()
 	add_child(perf)
@@ -902,7 +876,7 @@ func _process(delta: float) -> void:
 		var looks_from := Vector2i(signi(int(camera.global_basis.z.x * 100.0)), signi(int(camera.global_basis.z.z * 100.0)))
 		if looks_from != _marked_from:  # other walls show whole
 			_marked_from = looks_from
-			_fit_markers()
+			markers._fit_markers()
 		world.size_badges(rig.camera.size)
 		_update_ghost()
 		items._refresh_items()
@@ -936,15 +910,15 @@ func _process(delta: float) -> void:
 		else:
 			room_card.visible = false
 			room_ghost.visible = false
-		_fit_some()
+		markers._fit_some()
 		if rebuilt.chunks > 0 and _tells:
 			print("terrain_rebuilt chunks=%d usec=%d" % [rebuilt.chunks, rebuilt.usec])
 		if rebuilt.cut_usec >= 0:
 			# Which walls show whole is known from here on: before, it was the last level's. After a dig on the same level, a few at a time.
-			if _fitted_cut != [_level_cut(), sim.view_level()]:
-				_fit_markers()
+			if markers._fitted_cut != [_level_cut(), sim.view_level()]:
+				markers._fit_markers()
 			else:
-				_fit_again = true
+				markers._fit_again = true
 			if _tells:
 				print("level_cut level=%s caps=%d usec=%d" % [
 					sim.view_level() if world.level_mode() else "none", rebuilt.caps, rebuilt.cut_usec])
@@ -979,7 +953,7 @@ func _process(delta: float) -> void:
 			"journal":  # needs: urgent, empty, no food in reach, food low or gone
 				journal.tell(e.text)
 	if marks_changed:
-		_refresh_markers()
+		markers._refresh_markers()
 	if wardrobe.visible and not _room.is_empty():  # what is laid out needs the room
 		wardrobe.close()
 	_show_eye()
@@ -2374,75 +2348,7 @@ func _apply_cut() -> void:
 			if part is GeometryInstance3D:
 				part.material_overlay = overlay
 	planning.forget_props()
-	_fit_markers()
-
-
-## Fits the orders' markers to the level cut.
-func _fit_markers() -> void:
-	_fitted_cut = [_level_cut(), sim.view_level()]
-	_to_fit = []
-	_fit_again = false
-	for marker in $Markers.get_children():
-		_fit_marker(marker)
-
-
-## Fits FIT_AT_ONCE of the markers a frame, once the terrain changed on the shown level (`_fit_again`).
-func _fit_some() -> void:
-	if _to_fit.is_empty() and _fit_again:
-		_fit_again = false
-		_to_fit = _markers.values()
-	for i in mini(FIT_AT_ONCE, _to_fit.size()):
-		var marker = _to_fit.pop_back()
-		if is_instance_valid(marker):
-			_fit_marker(marker)
-
-
-func _fit_marker(marker: MeshInstance3D) -> void:
-	if marker.has_meta("wind"):
-		_fit_wind(marker)
-		return
-	if marker.has_meta("carve"):
-		marker.mesh = _wedge_for(marker.get_meta("block"), marker.get_meta("carve"), _order_wedge_material)
-		_fit_wedge_box(marker)
-	else:
-		_fit_box(marker)
-	if marker.has_node("Ghost"):
-		_fit_ghost(marker.get_node("Ghost"), marker.get_meta("block"))
-
-
-## An order's box: on its wall, for one to smooth that shows whole, else on its block, under the level cut.
-func _fit_box(marker: MeshInstance3D) -> void:
-	var block: Vector3i = marker.get_meta("block")
-	if marker.get_meta("wall", false) and (marker.get_meta("smooth") or world.rests(block)) and _lay_on_wall(marker, block):
-		if block.y == sim.view_level() and not marker.get_meta("smooth"):
-			_wrap_block(marker, block)
-		return
-	# In rock over the shown level it would lie on that level's own block, as if ordered there.
-	if _level_cut() and block.y > sim.view_level() and world.rests(block):
-		marker.visible = false
-		return
-	marker.scale = Vector3.ONE
-	marker.position = Vector3(block) + Vector3.ONE * 0.5
-	_fit_under_cut(marker, block)
-
-
-## Draws `marker`, laid on the side of the wall `block` of the shown level, back over all of the block: its cut top was a hole in the orange round it.
-func _wrap_block(marker: MeshInstance3D, block: Vector3i) -> void:
-	var laid := AABB(marker.position - marker.scale / 2.0, marker.scale)
-	var low := Vector3(block)
-	var high := low + Vector3.ONE
-	low.y = world.drawn_height(low.y)
-	high.y = minf(world.drawn_height(high.y), world.cut_height()) + CUT_MARGIN
-	var all := laid.merge(AABB(low, high - low))
-	marker.position = all.get_center()
-	marker.scale = all.size / _marker_mesh.size
-
-
-## The cells a ramp order clears, as drawn, for its wedge's shader (order_wedge.gdshader).
-func _fit_wedge_box(marker: MeshInstance3D) -> void:
-	var top := Vector3(marker.get_meta("block")) + Vector3(1, marker.get_meta("cleared"), 1)
-	top.y = world.drawn_height(top.y)
-	marker.set_instance_shader_parameter("box_max", top)
+	markers._fit_markers()
 
 
 ## The overlay darkening props by `factor` (linear; TerrierView.fade_at), one material each, kept;
@@ -2452,65 +2358,6 @@ func _fade_overlay(factor: Color) -> StandardMaterial3D:
 		_fades[factor] = DwarfView.fade_overlay()
 		DwarfView.set_fade(_fades[factor], factor * daylight.open)
 	return _fades[factor]
-
-
-## The mesh of FELL_BAND and FELL_EDGE, its middle at the origin as a box's.
-func _fell_mark(material: Material) -> ArrayMesh:
-	var mark := SurfaceTool.new()
-	mark.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var middle: float = FELL_BAND[1] / 2.0
-	var band := CylinderMesh.new()
-	band.height = FELL_BAND[1] - FELL_BAND[0]
-	band.top_radius = FELL_BAND[2]
-	band.bottom_radius = FELL_BAND[2]
-	band.radial_segments = 10
-	band.rings = 0
-	band.cap_top = false
-	band.cap_bottom = false
-	mark.append_from(band, 0, Transform3D(Basis.IDENTITY, Vector3.UP * (FELL_BAND[1] - band.height / 2.0 - middle)))
-	for turn in 4:
-		var side := BoxMesh.new()
-		side.size = Vector3(1.0 - FELL_EDGE, 0.02, FELL_EDGE)
-		var at := Vector3(-FELL_EDGE / 2.0, 0.01 - middle, 0.5 - FELL_EDGE / 2.0)
-		mark.append_from(side, 0, Transform3D(Basis.IDENTITY, at).rotated(Vector3.UP, turn * PI / 2.0))
-	var mesh := mark.commit()
-	mesh.surface_set_material(0, material)
-	return mesh
-
-
-## Squashes a box or wedge of the size of a block, over `block` (a fell order's: standing on
-## its floor), so it ends just above the level cut; hides it when its block is cut away. An order to
-## dig a block of the shown level is a slab on its cut top: a box hid what is dug behind it.
-func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
-	var size: float = node.mesh.get_aabb().size.y
-	var bottom := block.y + (0.0 if node.mesh == _fell_marker else 0.5 - size / 2.0)
-	var top := bottom + size
-	if _level_cut() and (node.mesh != _fell_marker or block.y != sim.view_level()):  # trees stand whole
-		top = minf(top, world.cut_height() + CUT_MARGIN)
-		if node.mesh == _marker_mesh and block.y == sim.view_level():
-			bottom = top - CUT_MARGIN
-	node.visible = top > bottom
-	node.scale.y = maxf(top - bottom, 0.001) / size
-	node.position.y = (top + bottom) / 2.0
-
-
-## Lays `node`, a box of one block, on the side of the wall `block` that shows whole in 3D, before a tall room, over all of it up to `to`: clear of
-## the stone's facets. Does nothing and returns false for a wall cut as any (TerrierView.wall_shown).
-func _lay_on_wall(node: MeshInstance3D, block: Vector3i, to := block) -> bool:
-	var shown: Vector3i = world.wall_shown(block, camera.global_basis.z)
-	if shown.y < 1:
-		return false
-	const THICK := 0.27  # as far as a raw wall stands out (mesher.rs `ROUGH_ROCK`)
-	var way := Vector3(shown.x, 0.0, shown.z)
-	var low := Vector3(block.min(to))
-	var high := Vector3(block.max(to)) + Vector3.ONE
-	low.y = world.drawn_height(low.y)
-	high.y = world.drawn_height(high.y)
-	var size := (high - low) * (Vector3.ONE - way.abs()) + THICK * way.abs()
-	node.visible = true
-	node.scale = size
-	node.position = (low + high) / 2.0 + way * ((high - low) * way.abs()).length() / 2.0 + way * THICK / 2.0
-	return true
 
 
 ## A tool key or a click on the tool bar: that tool (the whole world is cut at the level first:
@@ -4158,7 +4005,7 @@ func _update_hover(screen_pos: Vector2) -> void:
 		highlight.mesh = _refused_box if color == REFUSED_COLOR else _aim_box
 		highlight.position = Vector3(at) + Vector3.ONE * 0.5
 		highlight.scale = Vector3.ONE
-		_fit_under_cut(highlight, at)
+		markers._fit_under_cut(highlight, at)
 		_tint_aim(color, 0.3)
 		var dug := _dug_room_at(Vector3i(at.x, sim.view_level(), at.z)) if _tool_is("room") else {}
 		if not dug.is_empty():  # a click takes all of it
@@ -4174,12 +4021,12 @@ func _update_hover(screen_pos: Vector2) -> void:
 			highlight.position.y += highlight.scale.y * _aim_box.size.y / 2.0
 			highlight.scale.y = 0.04
 		if wall > 1:  # all it would work
-			_lay_on_wall(highlight, at, at + Vector3i.UP * (wall - 1))
+			markers._lay_on_wall(highlight, at, at + Vector3i.UP * (wall - 1))
 		elif hover.get("wall", false):  # that block of it
-			_lay_on_wall(highlight, at)
+			markers._lay_on_wall(highlight, at)
 		_tell_aim(screen_pos, at, wall, dug)
 	else:
-		highlight.mesh = _wedge(hover.order_block if preview else hover.block, rise)
+		highlight.mesh = markers._wedge(hover.order_block if preview else hover.block, rise)
 		highlight.position = Vector3.ZERO
 		highlight.scale = Vector3.ONE
 		_tell_aim(screen_pos, hover.block, 0, {})
@@ -4287,7 +4134,7 @@ func _show_drag_3d(from: Vector3i, to: Vector3i, tint: Color, blocks: bool, noth
 		# Along its wall it lies on it; out of the room, over the ground there.
 		var side: Vector3i = world.wall_shown(_drag.block, camera.global_basis.z)
 		var along: bool = (to.x - from.x) * side.x + (to.z - from.z) * side.z == 0
-		var on_wall: bool = _drag.get("wall", false) and along and _lay_on_wall(highlight, from, to)
+		var on_wall: bool = _drag.get("wall", false) and along and markers._lay_on_wall(highlight, from, to)
 		var shader := box.material as ShaderMaterial
 		var fill: Color = DRAG_NOTHING_FILL if nothing else DRAG_FILL
 		var edge: Color = DRAG_NOTHING_EDGE if nothing else DRAG_EDGE
@@ -4302,7 +4149,7 @@ func _show_drag_3d(from: Vector3i, to: Vector3i, tint: Color, blocks: bool, noth
 		highlight.scale.x = (high.x - low.x + margin.x) / box.size.x
 		highlight.scale.z = (high.z - low.z + margin.z) / box.size.z
 		if from.y <= sim.view_level():
-			_fit_under_cut(highlight, from)
+			markers._fit_under_cut(highlight, from)
 
 
 ## The blocks an order leaves out because something stands on them (`blocked`, TerrierSim.check_area):
@@ -4356,25 +4203,7 @@ func _show_ladder_3d(ladder: Dictionary) -> void:
 		box.material_override = _ladder_materials[1 if stop else 0]
 		box.position = Vector3(blocks[i]) + Vector3.ONE * 0.5
 		_ladder_preview.add_child(box)
-		_fit_under_cut(box, blocks[i])
-
-
-## The hover's wedge (_wedge_for in the highlight's material), kept while nothing it depends on
-## changes.
-func _wedge(block: Vector3i, rise: Vector3i) -> ArrayMesh:
-	var key := [block, rise, _level_cut(), sim.view_level(), world.low_walls()]
-	if key != _wedge_key:
-		_wedge_key = key
-		_wedge_mesh = _wedge_for(block, rise, _highlight_box.material)
-	return _wedge_mesh
-
-
-## A wedge over the ramp on `block` rising towards `rise` (or the ramp an order there carves), just
-## over the ramp by the highlight box's margin and cut like the ramps by the level cut
-## (TerrierView.ramp_wedge). Translucent and depth-tested: what stands in front hides it.
-func _wedge_for(block: Vector3i, rise: Vector3i, material: Material) -> ArrayMesh:
-	var margin: float = ((_highlight_box as BoxMesh).size.y - 1.0) / 2.0
-	return world.ramp_wedge(block, rise, margin, CUT_MARGIN, material)
+		markers._fit_under_cut(box, blocks[i])
 
 
 func _tool_is(id: String) -> bool:
@@ -4470,57 +4299,6 @@ func _hover_text() -> String:
 	return text
 
 
-## One marker per block with an order: a box over a block to remove (a dig, or the block above a
-## ramp order's target, cleared by it), a wedge over a ramp being dug; for a ramp order, the wedge
-## of the ramp it will carve, over the real world (the terrain changes only when it is done), seen
-## through the blocks the order clears (order_wedge.gdshader) and cut like the hover's (_wedge_for).
-## Only those whose mark changed are replaced (TerrierSim.changed_marks): a thousand looked at for each block dug held the frame up.
-func _refresh_markers() -> void:
-	var marks: Dictionary = sim.changed_marks(_markers.is_empty())
-	var touched := {}
-	for block: Vector3i in marks.gone:
-		if _markers.has(block):
-			_markers[block].queue_free()
-			_markers.erase(block)
-		touched[block] = true
-	for mark: Dictionary in marks.new:
-		_markers[mark.block] = _new_marker(mark, mark.cleared)
-		touched[mark.block] = true
-	if touched.is_empty():
-		return
-	for block: Vector3i in touched.keys():
-		for way: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.UP, Vector3i.DOWN, Vector3i.FORWARD, Vector3i.BACK]:
-			touched[block + way] = true
-	for block: Vector3i in touched:
-		if _is_plain(block):
-			_join_marker(_markers[block], block)
-	crowns._thin_key = []
-
-
-## Whether `block` has a plain box for a marker, which joins those round it.
-func _is_plain(block: Vector3i) -> bool:
-	return _markers.has(block) and _markers[block].mesh == _marker_mesh
-
-
-## The marker of `block` as one with the plain ones round it (order_box.gdshader).
-func _join_marker(marker: MeshInstance3D, block: Vector3i) -> void:
-	var up := Vector3.ZERO
-	var down := Vector3.ZERO
-	for axis in 3:
-		var step := Vector3i.ZERO
-		step[axis] = 1
-		up[axis] = float(_is_plain(block + step))
-		down[axis] = float(_is_plain(block - step))
-	var key := [up, down]
-	if not _marker_looks.has(key):
-		var look: ShaderMaterial = _marker_mesh.material.duplicate()
-		look.set_shader_parameter("joined_up", up)
-		look.set_shader_parameter("joined_down", down)
-		_marker_looks[key] = look
-	if marker.material_override != _marker_looks[key]:
-		marker.material_override = _marker_looks[key]
-
-
 ## `shader`, drawn over what stands before it too.
 static func _seen_through(shader: Shader) -> Shader:
 	assert(shader.code.contains("render_mode "), "no render_mode to change in %s" % shader.resource_path)
@@ -4537,61 +4315,6 @@ func _edged(shader: Shader, fill: Color, edge: Color, size: Vector3) -> ShaderMa
 	m.set_shader_parameter("edge", edge)
 	m.set_shader_parameter("half_size", size / 2.0)
 	return m
-
-
-func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:
-	var marker := MeshInstance3D.new()
-	var rise: Vector3i = mark.rise
-	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	marker.set_meta("block", mark.block)
-	if mark.wind > 0:  # a quarter of a spiral, as it will stand
-		marker.set_meta("wind", [rise, mark.wind == 2])
-		marker.set_instance_shader_parameter("box_min", Vector3(mark.block))
-		marker.set_instance_shader_parameter("box_max", Vector3(mark.block) + Vector3(1.0, 2.0, 1.0))
-		_fit_wind(marker)
-	elif mark.carve:
-		marker.set_meta("carve", rise)
-		marker.mesh = _wedge_for(mark.block, rise, _order_wedge_material)
-		marker.set_instance_shader_parameter("box_min", Vector3(mark.block))
-		marker.set_meta("cleared", cleared)
-		_fit_wedge_box(marker)
-	else:
-		marker.mesh = _marker_stone if mark.lay else _marker_mesh if rise == Vector3i.ZERO else _marker_wedge
-		if crowns._tree_props.has(mark.block):  # a fell order: the tree's cell
-			marker.mesh = _fell_marker
-		marker.rotation.y = atan2(rise.z, -rise.x)
-		marker.position = Vector3(mark.block) + Vector3.ONE * 0.5
-		marker.set_meta("wall", mark.wall)
-		marker.set_meta("smooth", mark.smooth)
-		_fit_box(marker)
-	if mark.ladder != Vector3i.ZERO:
-		# A ladder level to carve: the box, and a ghost of the ladder it will hold, against its wall.
-		var ghost := MeshInstance3D.new()
-		ghost.name = "Ghost"
-		ghost.top_level = true  # in world space, whatever the box's squash
-		ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		ghost.set_meta("ladder", mark.ladder)
-		ghost.set_instance_shader_parameter("box_min", Vector3(mark.block))
-		ghost.set_instance_shader_parameter("box_max", Vector3(mark.block) + Vector3.ONE)
-		marker.add_child(ghost)
-		_fit_ghost(ghost, mark.block)
-	$Markers.add_child(marker)
-	return marker
-
-
-## The marker of an order for a quarter of a spiral (_new_marker), gone when the level cut takes its block away.
-func _fit_wind(marker: MeshInstance3D) -> void:
-	var wind: Array = marker.get_meta("wind")
-	var block: Array[Vector3i] = [marker.get_meta("block")]
-	var way: Array[Vector3i] = [wind[0]]
-	marker.mesh = world.spiral_ghost(block, way, wind[1], false, _order_wedge_material)
-
-
-## A ladder order's ghost (_new_marker): the ladder to come, over its block (TerrierView.ladder_ghost,
-## gone when the level cut takes the block away), in the ramp orders' wedge material and a lighter
-## orange than the box, so it reads on it.
-func _fit_ghost(ghost: MeshInstance3D, block: Vector3i) -> void:
-	ghost.mesh = world.ladder_ghost(block, ghost.get_meta("ladder"), _ladder_ghost_material)
 
 
 ## Hidden caverns on or off, in a new game (TerrierSim.set_caverns; --caverns at the start), the
@@ -4700,7 +4423,7 @@ func _update_tool_hud() -> void:
 ## the answers kept on the orders are asked again (_orders_stamp), paused or not.
 func _orders_changed() -> void:
 	_orders_stamp += 1
-	_refresh_markers()
+	markers._refresh_markers()
 	room_tags.refresh()
 	_outline_rooms()
 

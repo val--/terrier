@@ -406,7 +406,7 @@ func _busy_header() -> void:
 		said.append(sim.order_area(order[1], order[2]).text)
 	said.append(sim.stockpile(floor + Vector3i(14, 0, -3), floor + Vector3i(19, 0, 3)).text)
 	sim.set_tool(main.tool_index("dig"))
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	print("busy: world %s, %d dwarves, level %d; %s" % [sim.world_size(), sim.dwarf_count(),
 		sim.view_level(), "; ".join(said)])
 	print("busy: warming up %.0f s, then measuring %.0f s" % [BUSY_WARMUP, BUSY_DURATION])

@@ -80,7 +80,7 @@ func _done(what: String) -> bool:
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), Fort.DIG_LIMIT):
 		return kit.fail("fill shots: %d orders left of %s" % [main.sim.designated_blocks().size(), what])
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	return true
 
 

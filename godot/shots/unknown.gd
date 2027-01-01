@@ -54,7 +54,7 @@ func run() -> bool:
 	var error: String = main.sim.order(OPENING, Vector3i(1, 0, 0))
 	if not error.is_empty():
 		return kit.fail("unknown shots: ramp down at %s refused: %s" % [OPENING, error])
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	await kit.park_mouse()
 	Engine.time_scale = FAST
 	var start := kit.msec()
@@ -84,7 +84,7 @@ func _order(id: String, block: Vector3i, what: String) -> bool:
 	var error: String = main.sim.order(block, Vector3i.ZERO)
 	if not error.is_empty():
 		return kit.fail("unknown shots: %s at %s refused: %s" % [what, block, error])
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	Engine.time_scale = FAST
 	var start := kit.msec()
 	while not main.sim.designated_blocks().is_empty():

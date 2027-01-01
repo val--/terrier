@@ -111,7 +111,7 @@ func _feel_map_shots() -> bool:
 	var error: String = main.sim.order_dig(target.block)
 	if not error.is_empty():
 		return kit.fail("feel shots: map dig refused: " + error)
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	print("shots: feel map target %s (%s, depth %d)" % [target.block, target.kind, target.depth])
 	var needed := 0
 	var start := kit.msec()
@@ -142,7 +142,7 @@ func _order_and_frame(block: Vector3i, zoom: float) -> Dictionary:
 	if not error.is_empty():
 		kit.fail("feel shots: dig refused: " + error)
 		return {}
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	var start := kit.msec()
 	while kit.last_hit.get("target") != block:
 		if kit.msec() - start > 60000:

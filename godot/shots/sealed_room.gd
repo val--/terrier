@@ -51,7 +51,7 @@ func run() -> bool:
 	main.sim.set_dwarf_count(3)
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.slice.lively = false
 	main.legend_on = false
 	main.rig.follow = null
@@ -131,7 +131,7 @@ func _trap() -> bool:
 	var pocket: String = main.sim.order(TRAP + Vector3i.DOWN, Vector3i.ZERO)
 	if not pocket.is_empty():
 		return kit.fail("sealed room shots: the pocket under the room refused: %s" % pocket)
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	_level(TRAP.y)
 	await kit.passes(5)
 	var at := kit.cell_on_screen(TRAP)

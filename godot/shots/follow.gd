@@ -32,7 +32,7 @@ func run() -> bool:
 	var error: String = main.sim.order_dig(target.block)
 	if not error.is_empty():
 		return kit.fail("follow shots: dig refused: " + error)
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	await kit.seconds(1.5)
 	var size := kit.node.get_viewport().get_visible_rect().size
 	for name in ["27a_follow", "27b_follow"]:

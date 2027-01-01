@@ -21,7 +21,7 @@ func run() -> bool:
 		return kit.fail("model shots: the room under the fort is not dug")
 	Engine.time_scale = 1.0
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.set_level_cut(true)
 	main.rig.follow = null
 	main.rig.position = Vector3(26.0, 3.0, 27.0)
@@ -100,7 +100,7 @@ func _work_shows() -> bool:
 	var given: Dictionary = main.sim.order_room(low, low + Vector3i(1, 0, 1), 2, "", main.ANYWHERE, -1, 0, more, main.ANYWHERE)
 	if not given.ok:
 		return kit.fail("model shots: more to dig refused: %s" % given.text)
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	var start := Time.get_ticks_usec()
 	var mouths: Array = main.sim.work_mouths()
 	print("model: %d openings asked in %.1f ms" % [mouths.size() / 2, (Time.get_ticks_usec() - start) / 1000.0])

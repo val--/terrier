@@ -55,7 +55,7 @@ func _dig_it() -> bool:
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), Fort.DIG_LIMIT):
 		return kit.fail("room change shots: %d orders of the stairs left" % main.sim.designated_blocks().size())
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	for turn in 2:
 		await _film(VIEW, "102i%d_built" % (turn + 1))
 		main.rig._turned += 2
@@ -90,7 +90,7 @@ func _order_it(room: Dictionary, what: String) -> bool:
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), Fort.DIG_LIMIT):
 		return kit.fail("room change shots: %d orders left of %s" % [main.sim.designated_blocks().size(), what])
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	return true
 
 

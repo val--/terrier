@@ -15,7 +15,7 @@ func run() -> bool:
 		return kit.fail("stairs plan shots: the fort is not dug")
 	Engine.time_scale = 1.0
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.plan_rooms = true
 	main.set_level_cut(true)
 	main.sim.set_view_level(main.sim.dwarf_cell(0).y)

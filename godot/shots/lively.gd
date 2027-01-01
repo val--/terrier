@@ -98,7 +98,7 @@ func _new_game(count: int, free: bool) -> void:
 	main.sim.set_dwarf_count(count)
 	main.sim.set_free_time(free)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	if main.world.level_mode():
 		main.set_level_cut(false)
 
@@ -152,7 +152,7 @@ func _dig_and_discover() -> bool:
 	var error: String = main.sim.order(target, Vector3i.ZERO)
 	if not error.is_empty():
 		return kit.fail("lively shots: the trench at %s refused: %s" % [target, error])
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	# Fast until he is a few cells away; then slowed, the last frames kept until he has stopped.
 	Engine.time_scale = FAST
 	var near := func() -> bool:
@@ -218,7 +218,7 @@ func _dig_and_discover() -> bool:
 	# The other trench block, then the ramp down, seen on the cavern's level.
 	if not main.sim.order(TRENCH[1], Vector3i.ZERO).is_empty():
 		return kit.fail("lively shots: the second trench block refused")
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	if not await _wait_orders():
 		return false
 	main.sim.set_view_level(CAVERN_LEVEL)
@@ -230,7 +230,7 @@ func _dig_and_discover() -> bool:
 	error = main.sim.order(OPENING, Vector3i(1, 0, 0))
 	if not error.is_empty():
 		return kit.fail("lively shots: the ramp down at %s refused: %s" % [OPENING, error])
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	Engine.time_scale = 0.25
 	if not await _until(func(): return main.slice.effect_counts().waves > 0, 90.0):
 		Engine.time_scale = 1.0
@@ -406,7 +406,7 @@ func _glow() -> bool:
 	Engine.time_scale = 0.0
 	main.sim.order(target.block, Vector3i.ZERO)
 	main.set_tool(main.tool_index("dig"))
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	var cell: Vector2i = target.cell
 	var hovered := Vector2(cell.x + 1.5, cell.y + 0.5)
 	kit.hover(main.slice.get_global_transform_with_canvas() * (hovered * cs))

@@ -131,7 +131,7 @@ func _new_game(dwarves: int, free: bool) -> void:
 	main.sim.set_dwarf_count(dwarves)
 	main.sim.set_free_time(free)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.rig.follow = null
 	main.sim.set_view_level(LEVEL)
 	main._on_level_changed()
@@ -263,7 +263,7 @@ func _frozen() -> bool:
 	for z in range(FACE.position.y, FACE.end.y):
 		for x in range(FACE.position.x, FACE.end.x):
 			given += int(main.sim.order(Vector3i(x, LEVEL, z), Vector3i.ZERO).is_empty())
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	if given < 3:
 		return kit.fail("pause shots: %d blocks of the face taken, not 3 or more" % given)
 	_track_hits()
@@ -451,11 +451,11 @@ func _orders() -> bool:
 	await kit.frames(3)
 	var given: int = main.sim.designated_blocks().size()
 	print("pause area: %d orders, journal '%s', orange %.2f, markers %d" % [given, main.journal.last(),
-		_orange(_area[0]), main._markers.size()])
+		_orange(_area[0]), main.markers._markers.size()])
 	if given != cells or main.journal.last() != "Dig down ordered on %d blocks" % cells \
-			or _orange(_area[0]) < 0.4 or _orange(_area[1]) < 0.4 or main._markers.size() != cells:
+			or _orange(_area[0]) < 0.4 or _orange(_area[1]) < 0.4 or main.markers._markers.size() != cells:
 		return kit.fail("pause shots: the area dragged while paused shows %d orders, journal '%s', %d markers" % [
-			given, main.journal.last(), main._markers.size()])
+			given, main.journal.last(), main.markers._markers.size()])
 	# The ladder.
 	if not await kit.pick_tool("ladder"):
 		return false
@@ -468,7 +468,7 @@ func _orders() -> bool:
 	await kit.frames(3)
 	var said: String = main.journal.last()
 	var ordered: int = main.sim.designated_blocks().size() - given
-	var ghosts: int = main._markers.values().filter(func(m): return m.has_node("Ghost")).size()
+	var ghosts: int = main.markers._markers.values().filter(func(m): return m.has_node("Ghost")).size()
 	var signs := []
 	for level in range(LEVEL - DEPTH, LEVEL + 1):
 		main.sim.set_view_level(level)
@@ -488,7 +488,7 @@ func _orders() -> bool:
 		return false
 	var at := kit.cell_on_screen(Vector3i(_area[0].x, LEVEL, _area[0].y))
 	var before: int = main.sim.designated_blocks().size()
-	var markers: int = main._markers.size()
+	var markers: int = main.markers._markers.size()
 	# The journal's newest line is the dig cancelled under the ladder tool's, "Cancelled 1 order":
 	# this one, told right after, counts on it.
 	var told: int = main.journal.told()
@@ -499,10 +499,10 @@ func _orders() -> bool:
 	await kit.frames(3)
 	print("pause cancel: orders %d -> %d, journal '%s' (want '%s', %d told), orange %.2f, markers %d -> %d" % [
 		before, main.sim.designated_blocks().size(), main.journal.last(), want, main.journal.told() - told,
-		_orange(_area[0]), markers, main._markers.size()])
+		_orange(_area[0]), markers, main.markers._markers.size()])
 	if main.sim.designated_blocks().size() != before - 1 or main.journal.last() != want \
 			or main.journal.told() != told + 1 \
-			or _orange(_area[0]) > 0.1 or main._markers.size() != markers - 1:
+			or _orange(_area[0]) > 0.1 or main.markers._markers.size() != markers - 1:
 		return kit.fail("pause shots: the cancel while paused shows %d orders of %d, journal '%s'" % [
 			main.sim.designated_blocks().size(), before, main.journal.last()])
 	if main.sim.tick_count() != tick:
@@ -740,7 +740,7 @@ func _tree() -> bool:
 	var error: String = main.sim.order(tree + Vector3i.DOWN, Vector3i.ZERO)
 	if not error.is_empty():
 		return kit.fail("pause shots: felling %s refused: %s" % [tree, error])
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.set_tool(main.tool_index("dig"))
 	if not await kit.step_until(func(): return main.sim.dwarf_activity(0) == "digging", 120.0):
 		return kit.fail("pause shots: the dwarf not chopping the tree at %s in 120 game seconds" % tree)

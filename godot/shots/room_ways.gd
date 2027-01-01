@@ -113,7 +113,7 @@ func run() -> bool:
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), Fort.DIG_LIMIT):
 		return kit.fail("room ways shots: %d orders left: %s" % [main.sim.designated_blocks().size(), main.sim.rooms_ordered()])
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	await kit.frames(4)
 	await kit.shot("107g_dug")
 	return true

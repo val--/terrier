@@ -221,7 +221,7 @@ func _still_points() -> Array:
 	for p: Vector3 in main.sim.item_pebbles("ration"):
 		crates[Vector3(floorf(p.x) + 0.5, p.y, floorf(p.z) + 0.5)] = true
 	points = (points + crates.keys()).map(func(p: Vector3): return p + Vector3.UP * 0.1)
-	for marker in main._markers.values():
+	for marker in main.markers._markers.values():
 		points.append(Vector3(marker.get_meta("block")) + Vector3.ONE * 0.5)
 	return points
 

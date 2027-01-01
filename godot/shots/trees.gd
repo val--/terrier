@@ -56,7 +56,7 @@ func run() -> bool:
 	main.sim.set_dwarf_count(1)
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.slice.lively = false
 	if main.world.level_mode():
 		main.set_level_cut(false)
@@ -247,7 +247,7 @@ func _dwarf_and_stone(grove: Array, trees: Dictionary) -> bool:
 	var error: String = main.sim.order(FACE, Vector3i.ZERO)
 	if not error.is_empty():
 		return kit.fail("tree shots: dig at %s refused: %s" % [FACE, error])
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	if not await kit.until(func(): return main.sim.designated_blocks().is_empty(), 60.0):
 		return kit.fail("tree shots: dig at %s not done in 60 s" % FACE)
 	var pile := Vector2i(-1, -1)
@@ -269,7 +269,7 @@ func _dwarf_and_stone(grove: Array, trees: Dictionary) -> bool:
 	main.set_tool(main.tool_index("dig"))
 	if not error.is_empty():
 		return kit.fail("tree shots: fell at %s refused: %s" % [other, error])
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	if not await _walk(trees):
 		return kit.fail("tree shots: the dwarf did not start chopping in 60 s")
 	Engine.time_scale = 0.0

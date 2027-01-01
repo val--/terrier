@@ -44,8 +44,8 @@ func run() -> bool:
 					return kit.fail("ramp marker shots: the map click did not order the dig")
 				Engine.time_scale = 0.1  # the marker must still be there in the second view
 				await kit.park_mouse()
-			var wedge: bool = main._markers.values().any(func(m): return m.get_meta("block") == block \
-				and m.mesh == main._marker_wedge)
+			var wedge: bool = main.markers._markers.values().any(func(m): return m.get_meta("block") == block \
+				and m.mesh == main.markers._marker_wedge)
 			if not wedge:
 				return kit.fail("ramp marker shots: the dig marker on the ramp is not its wedge")
 			await kit.shot("25_ramp_marker_r%d" % views)

@@ -76,7 +76,7 @@ func run() -> bool:
 		if part[1] == 0.0:
 			main.set_tool(main.tool_index("dig"))
 			kit.settle_effects()
-			main._refresh_markers()
+			main.markers._refresh_markers()
 		await _film(ROOM_VIEW, part[0])
 	if not await _show_tall(room.way[-1]):
 		return false

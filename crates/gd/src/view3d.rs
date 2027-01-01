@@ -1339,7 +1339,7 @@ impl TerrierView {
         mesh
     }
 
-    /// A queued ladder order's ghost (main.gd `_refresh_markers`): the ladder it carves in `block`
+    /// A queued ladder order's ghost (order_markers.gd `_refresh_markers`): the ladder it carves in `block`
     /// against `wall` (a unit vector), its level's rails and rungs as they will stand once dug
     /// (`mesher::ladder_level`), in `material` (the ramp orders' wedge material: seen through the
     /// block it is carved in, not through the terrain in front). Empty in level mode when the block

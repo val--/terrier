@@ -130,7 +130,7 @@ func _dig_it() -> bool:
 		return kit.fail("room stairs shots: %d orders left" % main.sim.designated_blocks().size())
 	main.set_tool(main.tool_index("dig"))
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	var view := ["", Vector2(32.0, 32.0), 10.0]
 	await _film(view, "100i_done")
 	for turn in 4:

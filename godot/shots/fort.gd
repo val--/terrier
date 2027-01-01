@@ -100,7 +100,7 @@ func run() -> bool:
 	main.sim.set_dwarf_count(3)  # a new game
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.slice.lively = false
 	main.rig.follow = null
 	if not await _dig():
@@ -156,7 +156,7 @@ func _dig() -> bool:
 			for x in range(room.position.x, room.end.x):
 				if not _order(Vector3i(x, LEVEL, z)):
 					return false
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), DIG_LIMIT):
 		return kit.fail("fort shots: the fort is not dug after %.0f game seconds (%d orders left)" % [
 			DIG_LIMIT, main.sim.designated_blocks().size()])
@@ -173,7 +173,7 @@ func _dig() -> bool:
 	for b in PENDING + OFF_LEVEL:
 		if not _order(b):
 			return false
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.items._refresh_items()
 	print("fort dug: items %s, dwarves at %s" % [main.sim.item_counts(),
 		range(main.sim.dwarf_count()).map(func(i): return main.sim.dwarf_position(i))])

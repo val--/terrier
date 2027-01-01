@@ -35,7 +35,7 @@ func run() -> bool:
 	main.sim.set_dwarf_count(3)
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.slice.lively = false
 	if main.world.level_mode():
 		main.set_level_cut(false)

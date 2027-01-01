@@ -62,7 +62,7 @@ func _dig(count: int) -> bool:
 	main.sim.set_dwarf_count(count)
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.set_view_2d(false)
 	main.set_tool(main.tool_index("dig"))
 	main.sim.set_view_level(LEVEL)
@@ -82,7 +82,7 @@ func _dig(count: int) -> bool:
 	if not await kit.step_until(func(): return main.sim.designated_blocks().size() < WORK.get_area() - 1 and there.call() >= mini(2, count), 600.0):
 		return kit.fail("lamp shots: nobody works in the hall")
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.items._refresh_items()
 	return true
 

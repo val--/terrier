@@ -48,7 +48,7 @@ func run() -> bool:
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), Fort.DIG_LIMIT):
 		return kit.fail("smooth shots: the walls are not done")
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	await _film(VIEWS[0], "95c_done")
 	var again: Dictionary = main.sim.check_area(from, to)
 	var torches: int = main.world.torch_count()

@@ -1,4 +1,4 @@
-// A queued ramp order's marker (main.gd _refresh_markers): the wedge of the ramp to come
+// A queued ramp order's marker (order_markers.gd _refresh_markers): the wedge of the ramp to come
 // (TerrierView.ramp_wedge), over the real world, where the block it is carved from still stands.
 // Plain depth testing would hide it inside that block, and drawing it on top of everything would
 // show it through the terrain in front. So each fragment is depth-tested where its view ray

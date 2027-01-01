@@ -54,7 +54,7 @@ func _new_game(count: int) -> void:
 	main.sim.set_dwarf_count(count)
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.set_view_2d(false)
 	if main.world.level_mode():
 		main.set_level_cut(false)
@@ -94,7 +94,7 @@ func _carve_corridor() -> Array:
 		kit.fail("cell shots: no flat way down within %d cells of %s" % [NEAR, spawn])
 		return []
 	print("shots: cells, corridor from %s going %s" % [top, d])
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	if not await _wait_done("the first ramp"):
 		return []
 	for k in range(1, STEPS):
@@ -103,7 +103,7 @@ func _carve_corridor() -> Array:
 		if not error.is_empty():
 			kit.fail("cell shots: ramp %d refused: %s" % [k + 1, error])
 			return []
-		main._refresh_markers()
+		main.markers._refresh_markers()
 		if not await _wait_done("ramp %d" % (k + 1)):
 			return []
 	if not await kit.pick_tool("dig"):
@@ -115,7 +115,7 @@ func _carve_corridor() -> Array:
 		if not error.is_empty():
 			kit.fail("cell shots: tunnel block %s refused: %s" % [block, error])
 			return []
-		main._refresh_markers()
+		main.markers._refresh_markers()
 		if not await _wait_done("tunnel block %d" % (j + 1)):
 			return []
 	return [top, d]
@@ -151,7 +151,7 @@ func _cross(top: Vector3i, d: Vector3i) -> bool:
 	var error: String = main.sim.order(behind, Vector3i.ZERO)
 	if not error.is_empty():
 		return kit.fail("cell shots: the dig behind the entrance %s refused: %s" % [behind, error])
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	if not await _wait_done("the dig behind the entrance"):
 		return false
 	if main.sim.dwarf_cell(a) != far:
@@ -167,7 +167,7 @@ func _cross(top: Vector3i, d: Vector3i) -> bool:
 				outside = block
 	if outside == Vector3i.ZERO:
 		return kit.fail("cell shots: no dig on the surface beyond the corridor")
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	print("shots: cells, dwarf %d at %s sent out to dig %s" % [a, far, outside])
 	var start := kit.msec()
 	while main.sim.dwarf_activity(a) != "walking":
@@ -179,7 +179,7 @@ func _cross(top: Vector3i, d: Vector3i) -> bool:
 	error = main.sim.order(end, Vector3i.ZERO)
 	if not error.is_empty():
 		return kit.fail("cell shots: the corridor's extension %s refused: %s" % [end, error])
-	main._refresh_markers()
+	main.markers._refresh_markers()
 
 	# Looking along the corridor; everything more than 1.5 m in front of the pair clipped away.
 	var from := Vector3(d).rotated(Vector3.UP, deg_to_rad(OFF_AXIS))

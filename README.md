@@ -495,7 +495,7 @@ PgDn / PgUp and the refusals are the map's own code on that cell (`pick_cell` in
   (`walls::Cut`: `drawn_height`, `real_height` and the ray's `raycast`). Ladders of the level and
   trees stand whole, so does a dwarf. (Cut low round the dug cells only, before, the level had two
   heights, and steps between them.) An order on the shown level is a slab on its block's top
-  (`main.gd` `_fit_under_cut`), and a drag's rectangle lies on the same tops. The floor of a one-cell corridor in sight, measured by `shots/tools_3d.gd`:
+  (`order_markers.gd` `_fit_under_cut`), and a drag's rectangle lies on the same tops. The floor of a one-cell corridor in sight, measured by `shots/tools_3d.gd`:
 
   | Angle | Full walls | Low walls |
   |---|---|---|
@@ -701,7 +701,7 @@ follows the dwarf; changing it by hand turns follow off.
   the wall's side, a click orders it, a drag a rectangle of it over as many levels as it covers; dragged off the wall, it goes on flat, on the level it began on.
   The view then goes to the level of what was ordered (`_go_to`), up or down, so that the way on from it is on that level too. What a wall hides of a
   drag shows through it, fainter. An order in rock over the shown level does not show: it would look given on that level.
-  Cancel takes its orders the same way (`tall.rs` `pointed_wall`, `main.gd` `_lay_on_wall`). A block out of a dwarf's reach waits, as any.
+  Cancel takes its orders the same way (`tall.rs` `pointed_wall`, `order_markers.gd` `_lay_on_wall`). A block out of a dwarf's reach waits, as any.
 - The rock and the walls before a tunnel or a room stay whole, from wherever the camera is: opened on what is behind, they looked split, notched or holed, and the holes
   moved with the view. The contour tells the way, dwarves and stones behind show through hatched (`xray.gd`), and X lowers the walls.
   That rock is pointed at and dug as before. Shots of both: `--tall-walls-only` (`shots/tall_walls.gd`, `112*.png`), in no other run.
@@ -1201,7 +1201,7 @@ copy of the world with the order done (`TerrierView.set_ramp_preview`: the block
 ramp, the block above cleared when solid; only the chunks around it and the level caps, again
 whenever the hover or the world changes), and a translucent yellow wedge lies over that ramp
 (its geometry and level cut rule in Rust, `TerrierView.ramp_wedge` from `mesher::ramp_wedge`,
-which `main.gd` `_wedge_for` only draws). So the ramp sits at its level with a ramp's proportions, in the
+which `order_markers.gd` `_wedge_for` only draws). So the ramp sits at its level with a ramp's proportions, in the
 space it will clear, cut by the level like any ramp, and whatever stands in front hides it. A
 queued dig or smoothing is a box with a light orange fill and strong edges (`ORDER_FILL`,
 `ORDER_EDGE`: more fill hid the hall it covers); the ladder tool's preview is drawn the same way.
@@ -1571,7 +1571,7 @@ height of a tree come from its cell. The caverns stay where the land was made. T
 A block dug, in the game (30 Dec 2026, dev build, 128 by 128, 1,000 blocks ordered; median frame in ms, 3 without a dig): 10 over the whole
 world, 10 in the level cut (16 at most), 8 in the planning view; 27, 45 and 47 before. Only what changed is looked at again: the orders' marks
 (`TerrierSim.changed_marks`), the model's cells (`model_cells.rs`), the tall rooms (`tall.rs` `Columns`) and the side view (`side.rs` `Depths`) by tile of the world; and what can wait
-does, for the next frame: the light under ground, the rooms dug, the hover, the shadows' fit and the crowns that give way, or a few a frame, the marks' fitting to the cut (`main.gd` `_fit_some`).
+does, for the next frame: the light under ground, the rooms dug, the hover, the shadows' fit and the crowns that give way, or a few a frame, the marks' fitting to the cut (`order_markers.gd` `_fit_some`).
 A line on the console took 1 to 19 ms: the game says nothing of its times (`main.gd` `_tells`). `kit.marks_agree` checks that the marks kept are those made all anew.
 
 What the levels cost at 128 by 128 (`depth_timing`, 30 Dec 2026, release, ticks mean / max in ms):

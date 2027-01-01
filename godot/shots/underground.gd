@@ -139,7 +139,7 @@ func _mode(caverns: bool, tag: String) -> bool:
 	main.sim.set_dwarf_count(4)  # a new game either way
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.slice.lively = false
 	main.rig.follow = null
 	main.journal.tell("Shots: a new game, caverns %s" % ("on" if caverns else "off"))
@@ -203,14 +203,14 @@ func _dig_fort() -> bool:
 			for x in range(area.position.x, area.end.x):
 				if not _dig(Vector3i(x, LEVEL, z)):
 					return false
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), DIG_LIMIT):
 		return kit.fail("underground shots: the fort is not dug after %.0f game seconds (%d orders left)" % [
 			DIG_LIMIT, main.sim.designated_blocks().size()])
 	kit.settle_effects()
 	if not _dig(PENDING):
 		return false
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	return true  # game time stays stopped (kit.step_until): the pending dig stays queued
 
 
@@ -429,7 +429,7 @@ func _hints() -> bool:
 				return false
 	if not (_dig(FAR_BELOW) and _dig(FAR_ABOVE)):
 		return false
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	var hinted: Array[Vector2i] = []
 	for z in range(HINT_AREA.position.y, HINT_AREA.end.y):
 		for x in range(HINT_AREA.position.x, HINT_AREA.end.x):

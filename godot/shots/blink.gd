@@ -44,7 +44,7 @@ func run() -> bool:
 	main.slice.scanlines = false
 	await kit.park_mouse()
 	var given: Dictionary = main.sim.order_area(FACE[0], FACE[1])
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	print("blink_room %s" % given.text)
 	if not given.ok:
 		return kit.fail("blink shots: the room was not ordered (%s)" % given.text)
@@ -67,7 +67,7 @@ func run() -> bool:
 			Engine.time_scale = 1.0
 			return kit.fail("blink shots: the room not dug in 120 s")
 		await kit.node.get_tree().process_frame
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	var laid: Dictionary = main.sim.stockpile(PILE[0], PILE[1])
 	print("blink_stockpile %s" % laid.text)
 	if not laid.ok:

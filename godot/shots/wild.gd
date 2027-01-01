@@ -44,7 +44,7 @@ func run() -> bool:
 	for z in range(ORDERS.position.y, ORDERS.end.y):
 		for x in range(ORDERS.position.x, ORDERS.end.x):
 			main.sim.order(Vector3i(x, LEVEL - 1, z), Vector3i.ZERO)
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	await kit.frames(3)
 	await kit.shot("85i_ordered")
 	return true

@@ -48,7 +48,7 @@ func _dig_it() -> bool:
 		return kit.fail("room spiral shots: %d orders left" % main.sim.designated_blocks().size())
 	main.set_tool(main.tool_index("dig"))
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	var view := ["", Vector2(32.0, 32.0), 10.0]
 	for turn in 4:
 		await _film(view, "101%s_turned" % ["e", "f1", "f2", "f3"][turn])
@@ -103,7 +103,7 @@ func _dig_well(room: Dictionary) -> bool:
 		return kit.fail("room spiral shots: %d orders of the stairwell left" % main.sim.designated_blocks().size())
 	main.set_tool(main.tool_index("dig"))
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	await _film(["", Vector2(31.0, 34.0), 10.0], "101j_stairwell_dug")
 	main.sim.set_view_level(LEVEL + 2)
 	main._on_level_changed()

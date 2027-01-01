@@ -89,7 +89,7 @@ func _stairs() -> bool:
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), Fort.DIG_LIMIT):
 		return kit.fail("golden: the room is not dug")
 	kit.settle_effects()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	await _film(STAIRS_VIEW, "g06_stairs_dug")
 	return true
 
@@ -132,7 +132,7 @@ func _land() -> bool:
 		var refused: String = main.sim.order(tree + Vector3i.DOWN, Vector3i.ZERO)
 		if not refused.is_empty():
 			return kit.fail("golden: felling %s refused: %s" % [tree, refused])
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	if not await kit.step_until(func(): return main.sim.item_counts().loose >= 3, 200.0):
 		return kit.fail("golden: no tree felled")
 	main.set_level_cut(true)

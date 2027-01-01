@@ -63,7 +63,7 @@ func run() -> bool:
 	main.sim.set_dwarf_count(4)
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.slice.lively = false
 	open(main.START_ANGLE)
 	main.rig.set_zoom(main.rig.ZOOM_DEFAULT)

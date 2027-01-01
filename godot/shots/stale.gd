@@ -23,7 +23,7 @@ func run() -> bool:
 	main.sim.set_dwarf_count(6)  # a new game
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.rig.follow = null
 	main.set_level_cut(false)
 	await kit.park_mouse()

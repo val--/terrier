@@ -28,7 +28,7 @@ func run() -> bool:
 	main.sim.set_dwarf_count(3)
 	main.sim.set_free_time(true)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.set_view_2d(false)
 	if main.world.level_mode():
 		main.set_level_cut(false)

@@ -66,7 +66,7 @@ func run() -> bool:
 	main.sim.set_dwarf_count(1)
 	main.sim.set_free_time(false)
 	main.add_dwarf_views()
-	main._refresh_markers()
+	main.markers._refresh_markers()
 	main.slice.lively = false
 	main.rig.follow = null
 	if main.world.level_mode():
@@ -91,7 +91,7 @@ func _stones() -> bool:
 		var error: String = main.sim.order(block, Vector3i.ZERO)
 		if not error.is_empty():
 			return kit.fail("felling shots: dig at %s refused: %s" % [block, error])
-		main._refresh_markers()
+		main.markers._refresh_markers()
 		if not await kit.until_dug(60.0):
 			return kit.fail("felling shots: dig at %s not done in 60 s" % block)
 	return true

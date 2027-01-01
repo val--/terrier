@@ -196,24 +196,24 @@ func crowns_agree(where: String) -> bool:
 	return true
 
 
-## The orders' markers (main.gd _refresh_markers, _fit_some), kept as blocks are dug, are what they would be made all anew.
+## The orders' markers (order_markers.gd _refresh_markers, _fit_some), kept as blocks are dug, are what they would be made all anew.
 func marks_agree(where: String) -> bool:
-	main._refresh_markers()
-	await frames(4 + main._markers.size() / main.FIT_AT_ONCE)
-	main._refresh_markers()
+	main.markers._refresh_markers()
+	await frames(4 + main.markers._markers.size() / main.markers.FIT_AT_ONCE)
+	main.markers._refresh_markers()
 	var told := func() -> Dictionary:
 		var all := {}
-		for block: Vector3i in main._markers:
-			var marker: MeshInstance3D = main._markers[block]
+		for block: Vector3i in main.markers._markers:
+			var marker: MeshInstance3D = main.markers._markers[block]
 			# A wedge's mesh is made for it: only whether there is one is told.
 			var shared: bool = not marker.has_meta("carve") and not marker.has_meta("wind")
 			all[block] = [marker.mesh if shared else marker.mesh != null, marker.visible, marker.transform if marker.visible else null, marker.material_override, marker.has_node("Ghost")]
 		return all
 	var kept: Dictionary = told.call()
-	for marker: Node in main._markers.values():
+	for marker: Node in main.markers._markers.values():
 		marker.queue_free()
-	main._markers = {}
-	main._refresh_markers()
+	main.markers._markers = {}
+	main.markers._refresh_markers()
 	var anew: Dictionary = told.call()
 	if kept.size() != anew.size() or anew.size() != main.sim.order_marks().size():
 		return fail("%s: %d markers kept, %d made anew, %d orders" % [where, kept.size(), anew.size(), main.sim.order_marks().size()])
