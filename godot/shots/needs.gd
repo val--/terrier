@@ -58,8 +58,8 @@ func _food() -> bool:
 	main.rig.set_zoom(6.0)
 	await kit.seconds(0.8)
 	var held := 0
-	for i in main._rations.size():
-		held += (i + 1) * main._rations[i].multimesh.instance_count
+	for i in main.items._rations.size():
+		held += (i + 1) * main.items._rations[i].multimesh.instance_count
 	if held != rations.size():
 		return kit.fail("needs shots: crates of %d rations drawn for %d" % [held, rations.size()])
 	await kit.shot("52a_food_3d")

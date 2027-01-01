@@ -56,11 +56,11 @@ func _stones_put_down() -> String:
 		await kit.frames(3)
 		if main.sim.item_counts().loose <= before:
 			return "no stone put down"
-		var drawn := kit.drawn_items(main._pebbles)
-		main._items_key = []
-		main._refresh_items()
-		if drawn != kit.drawn_items(main._pebbles):
-			return "%d stones drawn, %d with the one put down" % [drawn, kit.drawn_items(main._pebbles)]
+		var drawn := kit.drawn_items(main.items._pebbles)
+		main.items._items_key = []
+		main.items._refresh_items()
+		if drawn != kit.drawn_items(main.items._pebbles):
+			return "%d stones drawn, %d with the one put down" % [drawn, kit.drawn_items(main.items._pebbles)]
 		main.sim.cancel_room(main.sim.rooms_ordered()[0].id if not main.sim.rooms_ordered().is_empty() else -1)
 	return ""
 
@@ -96,9 +96,9 @@ func _items_without_lamps() -> String:
 ## How many of the items drawn are not lit as what stands there is.
 func _lit_wrong() -> int:
 	var wrong := 0
-	for shown: MultiMesh in main._item_feet:
+	for shown: MultiMesh in main.items._item_feet:
 		for i in shown.instance_count:
-			var due: Color = main.world.figure_fade_at(main._item_feet[shown][i]).linear_to_srgb()
+			var due: Color = main.world.figure_fade_at(main.items._item_feet[shown][i]).linear_to_srgb()
 			var is_now := shown.get_instance_color(i)
 			wrong += int(absf(due.r - is_now.r) + absf(due.g - is_now.g) + absf(due.b - is_now.b) > 0.02)
 	return wrong

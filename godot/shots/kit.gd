@@ -167,7 +167,7 @@ func fail(reason: String) -> bool:
 ## (_crown_hides), from the view's direction now. With the 3D view drawn, the camera still. Fails
 ## and returns false when they differ.
 func crowns_agree(where: String) -> bool:
-	main._refresh_items()
+	main.items._refresh_items()
 	for i in 2:  # after a dig, those over what stands still wait for a second look
 		main._thin_crowns()
 	var toward: Vector3 = main.camera.global_basis.z
@@ -289,7 +289,7 @@ func pick_tool(id: String) -> bool:
 	return true
 
 
-## How many items the 3D view draws in `shapes` (main.gd _pebbles, _logs, _rations).
+## How many items the 3D view draws in `shapes` (ground_items.gd _pebbles, _logs, _rations).
 func drawn_items(shapes: Array) -> int:
 	var drawn := 0
 	for shape in shapes:

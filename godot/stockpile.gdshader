@@ -1,11 +1,11 @@
-// A stockpile's floor (main.gd `_tiles`), one square a cell: the ground trodden by the haulers, darkened by the
+// A stockpile's floor (ground_items.gd `_tiles`), one square a cell: the ground trodden by the haulers, darkened by the
 // light's own colour, so it is as lit as the floor it lies on, by day or by a torch. `COLOR`: what is left of the
 // floor's; `INSTANCE_CUSTOM`: whether each side of the cell is on the stockpile's edge, towards -x, +x, -z and +z:
 // there logs lie, and the ground is whole outside them.
 shader_type spatial;
 render_mode unshaded, blend_mul, depth_draw_never, shadows_disabled;
 
-const float INSET = 0.07;  // main.gd `RAIL_IN`
+const float INSET = 0.07;  // ground_items.gd `RAIL_IN`
 varying flat vec4 on_edge;
 varying flat vec3 trodden;
 varying vec2 at;

@@ -83,7 +83,7 @@ func _dig(count: int) -> bool:
 		return kit.fail("lamp shots: nobody works in the hall")
 	kit.settle_effects()
 	main._refresh_markers()
-	main._refresh_items()
+	main.items._refresh_items()
 	return true
 
 

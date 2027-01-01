@@ -799,7 +799,7 @@ follows the dwarf; changing it by hand turns follow off.
   Dwarves, what lies there, chips and dust take the light of where they are (`TerrierView.figure_fade_at`,
   `cut_style::figure_light`: the same sum, on the CPU, one factor each; the items' every `RELIGHT_EVERY`), but never as
   dark as the ground, to stay easy to read; the caps keep the even light. Under a stone, a crate or a pile of logs
-  the sun does not reach, a soft dark disc (`main.gd` `_ground_items`), without which it seemed to float; a little fainter in the sun,
+  the sun does not reach, a soft dark disc (`ground_items.gd` `_ground_items`), without which it seemed to float; a little fainter in the sun,
   whose shadow falls behind it. On an RTX 4070 at 1280 x 720, GPU
   time 0.22 ms with 3 lamps and 0.63 with 40 in one room (0.2 without any). Shots: `--lamps-only`
   (`shots/lamps.gd`, `83*.png`, in no other run).
@@ -1645,7 +1645,7 @@ them (`walk_paths`), as assignment does within a pass: 11 ms. At 48 nothing chan
   ones at its foot, 150): the boulders on the ground. Look, turn and size (85 to 100 %) come from
   the boulder's cell (`Props.boulder`), so a boulder never changes between two games.
 - `godot/models/stones.glb`: the stones dug rock leaves, four shapes of 26 triangles
-  (`Props.item_shapes`, one multimesh each in `main.gd` `_item_views`), also what a dwarf carries. The chips that fly
+  (`Props.item_shapes`, one multimesh each in `ground_items.gd` `_item_views`), also what a dwarf carries. The chips that fly
   off a dug block take the first one's shape, in the block's colour (`Props.chip`).
 
 The script melts the downloads' small facets into a few large flat ones, in three greys held as
@@ -1664,7 +1664,7 @@ as a few rings of ten points at the download's radii: bark in three browns, pale
 
 It models the food itself, without Tripo. The rations of a cell lie in one open crate, which holds a
 loaf for each, and apples: `godot/models/crates.glb`, `crate_1` (nearly empty) to `crate_5` (full), so
-a stock is seen going down as the dwarves eat (`main.gd` `_refresh_items`). A dwarf carries a loaf
+a stock is seen going down as the dwarves eat (`ground_items.gd` `_refresh_items`). A dwarf carries a loaf
 (`godot/models/loaf.glb`), brown with three pale cuts: yellow and plain, they were gold nuggets. A small sack per ration, tried first, was noise at the game's zoom.
 
 All in flat facets, their colours held as vertex colours like the stones' (an error in the log says so
@@ -1800,7 +1800,7 @@ A dwarf is drawn `SIZE` (0.75, `dwarf_view.gd` and `build_dwarf.py`) of the 1.15
 stands under a ceiling one block up and two pass each other in a passage one block wide. His view's node is scaled by it: what is
 placed in its axes follows, what is placed in the world is multiplied by it. What he meets keeps its size, so the climbs reach
 a block that is higher by him (`up`, `far` in `climb_up_keys`), his strides are longer, he strikes from `DIG_NEARER` nearer the
-block, and the ladder is made to his size. What he takes up shrinks to his hands on the way to them, and grows back where he puts it (`_grow_landed`, main.gd).
+block, and the ladder is made to his size. What he takes up shrinks to his hands on the way to them, and grows back where he puts it (`_grow_landed`, ground_items.gd).
 
 This is the first miner, his clothes fused to him. The game's dwarves are `male_v3` now (see "Dwarf
 looks"); he stays the reference the clips and `build_dwarf.py` are checked on, and a base of the
@@ -2929,7 +2929,7 @@ Not in the sim yet. The two parts have different owners:
   small faceted grey rock on the floor (one of four shapes, by where it lies: "Rock models"), the rations of a cell as a crate as full as they are many ("Log and food models"),
   a log as a brown log with pale ends on its side, about as thick as a
   trunk and two thirds of a block long, the stones and the logs of a cell piled (three, then two
-  on top, well inside the cell: `pebbles_stay_inside_their_cell` in `bridge.rs`), up to 5 a cell (`TerrierSim.item_pebbles(kind)`, `main.gd` `_refresh_items`), those of a cell where they lie
+  on top, well inside the cell: `pebbles_stay_inside_their_cell` in `bridge.rs`), up to 5 a cell (`TerrierSim.item_pebbles(kind)`, `ground_items.gd` `_refresh_items`), those of a cell where they lie
   loose towards one of its corners (`_strewn_stones`: clear of the boots of who stands or walks there), cut
   away above the level cut. With no stockpile, nothing else changes: the scripted games of `tests/tasks.rs` end as
   recorded before items, their save read as format 6 wrote it (and as format 7 did: format 8
@@ -2944,7 +2944,7 @@ Not in the sim yet. The two parts have different owners:
   loose in place. The map gives a stockpile cell on the shown level a quiet mauve fill under its
   sign (`slice::STOCKPILE_BG`, part of the terrain layer, repainted when the stockpile changes);
   the 3D view a trodden floor (`stockpile.gdshader`: it darkens the ground, so it is lit as the ground is; `main.gd`
-  `TRODDEN_GRASS`, `TRODDEN_GROUND`), with logs laid end to end round the whole but along a wall (`main.gd` `RAIL_RADIUS`,
+  `TRODDEN_GRASS`, `TRODDEN_GROUND`), with logs laid end to end round the whole but along a wall (`ground_items.gd` `RAIL_RADIUS`,
   `TerrierSim.stockpile_walls`), which the dwarves step over or on (`FootPlacement.low`, `DwarfView.rails`), the stack's
   pebbles on it.
 - Hauling (`crates/sim/src/sim/haul.rs`, whose module doc holds the rules). A dwarf with no task

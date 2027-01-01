@@ -71,7 +71,7 @@ func _stones() -> bool:
 	main.rig.position = Vector3(AT.x, 7.0, AT.y)
 	main.rig.set_zoom(9.0)
 	await kit.seconds(0.8)
-	var drawn: int = kit.drawn_items(main._pebbles)
+	var drawn: int = kit.drawn_items(main.items._pebbles)
 	if drawn != loose:
 		return kit.fail("item shots: %d pebbles drawn for %d stones" % [drawn, loose])
 	await kit.shot("33a_stones_3d")
@@ -114,9 +114,9 @@ func _stockpile() -> bool:
 	main.set_view_2d(false)
 	main.rig.position = Vector3(AT.x - 2.0, 7.0, AT.y)
 	await kit.seconds(0.8)
-	if main._tiles.multimesh.instance_count != cells:
+	if main.items._tiles.multimesh.instance_count != cells:
 		return kit.fail("item shots: %d tiles drawn for %d stockpile cells" % [
-			main._tiles.multimesh.instance_count, cells])
+			main.items._tiles.multimesh.instance_count, cells])
 	await kit.shot("34c_stockpile_3d")
 	return true
 

@@ -338,16 +338,16 @@ var _z: Label3D
 var _stirred := INF  # seconds since he stirred in his sleep
 ## His hat on the floor while he sleeps; null when it is on his head.
 var _hat: Node3D
-## The stones that lie about, by cell: where each is drawn (main.gd `_refresh_items`).
+## The stones that lie about, by cell: where each is drawn (ground_items.gd `_refresh_items`).
 var stones := {}
-## The logs round the stockpile, by cell: each one's two ends (main.gd `_refresh_items`), and those near him.
+## The logs round the stockpile, by cell: each one's two ends (ground_items.gd `_refresh_items`), and those near him.
 var rails := {}
 var _rails_near := []
 const RAIL_TOP := 0.082
 const RAIL_HALF := 0.05
 ## The crates, by cell: where each is drawn.
 var crates := {}
-## The cells whose middle a pile takes (main.gd `_refresh_items`).
+## The cells whose middle a pile takes (ground_items.gd `_refresh_items`).
 var piles := {}
 ## All the dwarves' views, this one too.
 var crowd := []

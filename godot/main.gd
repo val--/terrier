@@ -107,14 +107,6 @@ const CUT_SUN := 1.12
 ## out as the carried log (CARRIED_LOG_AT) and a little behind, clear of his beard and face from
 ## every side, its top under his helmet's brim (0.86 m up there) (his feet at the origin, facing +z).
 const CARRIED_AT := Vector3(-0.29, 0.72 + Props.STONE_HEIGHT / 2.0, -0.13)
-## A log in 3D (Props.LOGS), about as thick as a tree's trunk and two thirds of a block long at
-## most, lying on the floor (_refresh_items).
-const LOG_RADIUS := 0.1
-## Where the logs of a cell lie, in the order they come, in log radii from the cell's centre:
-## across the pile, and up. Two lie side by side, five make a pile of three with two on top, all
-## inside the cell whichever way the pile is turned.
-const LOG_PILE: Array[Vector2] = [Vector2(0, 0), Vector2(-2.05, 0), Vector2(2.05, 0),
-	Vector2(-1.03, 1.78), Vector2(1.03, 1.78)]
 ## A carried log on the placeholder's right shoulder (the model's: DwarfView.hold_point), along his facing, so it sticks out before and behind him,
 ## clear of his head (the model's is 0.2 m either side of its middle, from 0.85 m up).
 const CARRIED_LOG_AT := Vector3(-0.29, 0.79, 0.0)
@@ -150,15 +142,6 @@ const DWARF_LOOK := 0.68
 const CROWN_AHEAD := 2.5
 ## _tree_squares' squares: this many columns a side.
 const TREE_SQUARE := 8
-## A stockpile in 3D: its floor is trodden, what is left of its colour on grass and on bare ground (stockpile.gdshader),
-## and logs lie end to end round the whole, but along a wall: how thick, their middle how high and how far in from the edge of a cell,
-## and how much longer than it, so that they cross at the corners.
-const TRODDEN_GRASS := Color(1.0, 0.77, 0.80)
-const TRODDEN_GROUND := Color(0.90, 0.80, 0.70)
-const RAIL_RADIUS := 0.052
-const RAIL_UP := 0.03
-const RAIL_IN := 0.07
-const RAIL_LENGTH := 1.02
 ## Queued orders in 3D: their markers (the orange of their see-through silhouette, xray.gd).
 const STONE_TINT := Color(0.82, 0.86, 0.92)
 const ORDER_COLOR := XRay.ORDER
@@ -234,9 +217,6 @@ var _room_entry := ANYWHERE
 var _no_entry := false
 var _room_more: Array[Vector4i] = []
 const MOST_WAYS := 6
-## What is put down grows to its size in so many seconds; it lies at most so far from him.
-const PUT_GROWS := 0.25
-const PUT_NEAR := 1.6
 ## Half the width of the thread up planned stairs, and how thick their landings are drawn, in cells.
 const THREAD := 0.07
 const LANDING := 0.12
@@ -263,19 +243,7 @@ const SkyClock := preload("res://sky_clock.gd")
 const SpeedKeys := preload("res://speed_keys.gd")
 const Supplies := preload("res://supplies.gd")
 const Journal := preload("res://journal.gd")
-## How wide the dark under a stone, a crate and a pile of logs is (metres; _ground_items), and how dark.
-const STONE_DARK := 0.52
-const CRATE_DARK := 1.4
-const PILE_DARK := 1.45
 const DARK := 0.55
-## Its share in the sun, whose shadow falls behind them.
-const DARK_IN_SUN := 0.9
-## How far off its cell's middle, at least and at most, what stones lie there loose are (metres), towards one of its
-## corners, give or take STREWN_ASIDE (radians): in the middle he who stands or walks there had them through his boots.
-const STREWN := [0.38, 0.43]
-const STREWN_ASIDE := 0.2
-## Game seconds from one lighting of the items to the next (_light_items).
-const RELIGHT_EVERY := 0.06
 const Greetings := preload("res://greetings.gd")
 const ToolBar := preload("res://tool_bar.gd")
 const XRay := preload("res://xray.gd")
@@ -291,6 +259,7 @@ const RoomGhost := preload("res://room_ghost.gd")
 ## A room's access where it does best (TerrierSim.check_room).
 const ANYWHERE := Vector3i(0, -1, 0)
 const SaveGame := preload("res://save_game.gd")
+const GroundItems := preload("res://ground_items.gd")
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := HudStyle.BACK
 ## What the tool bar, the journal and the eye leave under them: the message's line.
@@ -304,6 +273,8 @@ const MAP_LEAST := 110.0
 ## solid ground's fill, the unknown's black) reads on the dark panel.
 const LEGEND_FRAME := Color(0.56, 0.59, 0.64)
 
+## What lies on the ground and what the dwarves carry of it: stones, logs, crates, the stockpile's floor and rails (ground_items.gd).
+var items := GroundItems.new(self)
 ## One view per sim dwarf, by index. The first is `dwarf`: the camera follows him (F).
 var dwarves: Array[DwarfView] = []
 var dwarf: DwarfView
@@ -462,58 +433,19 @@ var _fitted_cut := []
 ## The journal, bottom right (journal.gd).
 var journal: Journal
 var greetings: Greetings
-## Items in 3D: a stone or a log per item (TerrierSim.item_pebbles), a crate per cell of rations, by how many; a multimesh per shape (_item_views); the
-## stockpile's tiles (TerrierSim.stockpile_tiles), and what they were last built for: [items
-## version, level cut, level].
-var _pebbles: Array[MultiMeshInstance3D] = []
-## The stones, crates and logs the level cut or the planning view hides from the player, for the eyes of the dwarf looked from alone.
-var _eye_pebbles: Array[MultiMeshInstance3D] = []
-var _eye_rations: Array[MultiMeshInstance3D] = []
-var _eye_logs: Array[MultiMeshInstance3D] = []
-## By cell, where the stones that lie loose on its floor are drawn (DwarfView.stones).
-var _loose_stones := {}
-## By cell, how its crate is drawn (DwarfView.crates).
-var _crates := {}
-## The cells whose middle a pile takes: stacked stones, logs, a crate (DwarfView.piles).
-var _piles := {}
-## By dwarf index, the pebble he holds while he carries a stone.
-var _carried: Array[MeshInstance3D] = []
-## Logs in 3D, as the pebbles, and by dwarf index the log he holds while he carries one.
-var _logs: Array[MultiMeshInstance3D] = []
-## Which logs are birch (birch_logs.gd), and the first of `_logs` that draws one: after the brown ones, as many.
-var birch: BirchLogs
-var _birch_from := 0
-var _rations: Array[MultiMeshInstance3D] = []
-## The loaf of a carried ration.
-var _loaf: Mesh
-var _carried_logs: Array[MeshInstance3D] = []
-var _tiles: MultiMeshInstance3D
-## The logs round it, by shape.
-var _rails: Array[MultiMeshInstance3D] = []
-## And by cell, the two ends of each, seen from above (DwarfView.rails).
-var _rail_ends := {}
-var _items_key := []
 ## The wind (set_wind), and the game time it has blown for.
 var wind_strength := 1.0
 var _wind_time := 0.0
 ## The view the sun's shadows were last fitted to, and how near and far it went (_fit_shadows).
 var _shadows_view := []
 var _shadows_fit := Vector2.ZERO
-## Where the items lie, by the MultiMesh that draws them (_show_items), and the seconds till the lamps, which
-## move, light them anew (_light_items).
-var _item_feet := {}
-## And their places, by the same.
-var _item_places := {}
 ## How fast a dwarf turns to where he goes, per second.
 const TURN_EASE := 16.0
 ## How far out of the picture a dwarf's limbs stop moving, in blocks (DwarfView.be_seen).
 const OUT_OF_SIGHT := 4.0
-var _relight_in := 0.0
 ## The level cut is there for the dwarf followed, who went under ground (_dive), and how long he has been under, or out again.
 var _dived := false
 var _dive_wait := 0.0
-var _lit_by_night := false
-var _dark: MultiMeshInstance3D  # under them (_ground_items)
 ## All the keys in the help (H, or a click on it), else only how to show them.
 var help_full := false
 ## The bottom message is the level cut's "Level N" (set_level_cut), kept to the level shown.
@@ -586,8 +518,6 @@ var _over_grip := ""
 var leave_room: Button
 ## The tool held and whether the world was cut when the room tool was picked; empty when it was not picked from another.
 var _before_room := {}
-## What was just put down, growing: [its MultiMesh, its place, how far on it is] (`_grow_landed`).
-var _landed: Array = []
 var _ask_new: ConfirmationDialog
 ## Asks before a room begun is cancelled, and what is done when it is (`_cancel_sure`).
 var _ask_cancel: ConfirmationDialog
@@ -677,8 +607,8 @@ func _ready() -> void:
 			_tree_props[cell] = node
 			var square := Vector2i(cell.x, cell.z) / TREE_SQUARE
 			_tree_squares[square] = _tree_squares.get(square, []) + [[Vector2i(cell.x, cell.z), node]]
-	birch = BirchLogs.new(saves.path, sim, deeper)
-	saves.beside = birch.keep
+	items.birch = BirchLogs.new(saves.path, sim, deeper)
+	saves.beside = items.birch.keep
 	open_view()
 	if resumed.loaded:
 		rig.position.x = resumed.look.x + 0.5
@@ -804,28 +734,28 @@ func _ready() -> void:
 	_blocked_tile.material = red
 	_blocked_view = Node3D.new()
 	add_child(_blocked_view)
-	_pebbles = _item_views(Props.STONES)
-	_logs = _item_views(Props.LOGS)
-	_birch_from = _logs.size()
-	_logs += _item_views(Props.LOGS, true, true)
-	_rails = _item_views(Props.LOGS, false)
-	_rations = _item_views(Props.CRATES)
-	_eye_pebbles = _item_views(Props.STONES)
-	_eye_rations = _item_views(Props.CRATES)
-	_eye_logs = _item_views(Props.LOGS)
-	for view in _eye_pebbles + _eye_rations + _eye_logs:
+	items._pebbles = items._item_views(Props.STONES)
+	items._logs = items._item_views(Props.LOGS)
+	items._birch_from = items._logs.size()
+	items._logs += items._item_views(Props.LOGS, true, true)
+	items._rails = items._item_views(Props.LOGS, false)
+	items._rations = items._item_views(Props.CRATES)
+	items._eye_pebbles = items._item_views(Props.STONES)
+	items._eye_rations = items._item_views(Props.CRATES)
+	items._eye_logs = items._item_views(Props.LOGS)
+	for view in items._eye_pebbles + items._eye_rations + items._eye_logs:
 		view.layers = DwarfEye.SEEN
 	var crust := Props.rock_material()
 	XRay.apply(crust, XRay.stone_pass)
-	_loaf = Props.item_shapes(Props.LOAF, crust)[0]
+	items._loaf = Props.item_shapes(Props.LOAF, crust)[0]
 	add_dwarf_views()
 	dwarf = dwarves[0]
 	_build_wardrobe()
-	_dark = MultiMeshInstance3D.new()
-	_dark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_dark.multimesh = MultiMesh.new()
-	_dark.multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	_dark.multimesh.use_colors = true  # fainter in the sun (_ground_items)
+	items._dark = MultiMeshInstance3D.new()
+	items._dark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	items._dark.multimesh = MultiMesh.new()
+	items._dark.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	items._dark.multimesh.use_colors = true  # fainter in the sun (_ground_items)
 	var disc := PlaneMesh.new()
 	disc.size = Vector2.ONE
 	var soft := GradientTexture2D.new()
@@ -844,22 +774,22 @@ func _ready() -> void:
 	under.albedo_texture = soft
 	under.vertex_color_use_as_albedo = true
 	disc.material = under
-	_dark.multimesh.mesh = disc
-	add_child(_dark)
-	_tiles = MultiMeshInstance3D.new()
-	_tiles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_tiles.multimesh = MultiMesh.new()
-	_tiles.multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	_tiles.multimesh.use_colors = true  # what its floor is (_refresh_items)
-	_tiles.multimesh.use_custom_data = true  # which sides are on the stockpile's edge
+	items._dark.multimesh.mesh = disc
+	add_child(items._dark)
+	items._tiles = MultiMeshInstance3D.new()
+	items._tiles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	items._tiles.multimesh = MultiMesh.new()
+	items._tiles.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	items._tiles.multimesh.use_colors = true  # what its floor is (_refresh_items)
+	items._tiles.multimesh.use_custom_data = true  # which sides are on the stockpile's edge
 	var tile := PlaneMesh.new()
 	tile.size = Vector2.ONE
 	var tint := ShaderMaterial.new()
 	tint.shader = preload("res://stockpile.gdshader")
 	tint.render_priority = -1  # under the dwarves' rings, which it darkened
 	tile.material = tint
-	_tiles.multimesh.mesh = tile
-	add_child(_tiles)
+	items._tiles.multimesh.mesh = tile
+	add_child(items._tiles)
 	_tools = sim.tool_info()
 	tools = ToolBar.new(_tools, HUD_PANEL)
 	tools.picked.connect(pick_tool)
@@ -1003,7 +933,7 @@ func _process(delta: float) -> void:
 	var real := GameSpeed.real(delta)
 	_hold_time()
 	var events := sim.advance(delta)
-	birch.follow(sim)
+	items.birch.follow(sim)
 	_dive(delta)
 	if rig.follow != null:
 		var cell := sim.dwarf_cell(rig.follow.index)
@@ -1021,8 +951,8 @@ func _process(delta: float) -> void:
 			_fit_markers()
 		world.size_badges(rig.camera.size)
 		_update_ghost()
-		_refresh_items()
-		_grow_landed(delta)
+		items._refresh_items()
+		items._grow_landed(delta)
 		_roll_logs(delta)
 		var rebuilt := world.sync_terrain()
 		_work_marks.follow(sim, world, sim.view_level() if _level_cut() else -1)
@@ -1106,10 +1036,10 @@ func _process(delta: float) -> void:
 		# The ground that is drawn whole, where some may be under it: not the one seen through to plan.
 		var ground_to := 0 if planning.on or _eye_on or ghost_terrain else sim.view_level() if _level_cut() else sim.world_size().y
 		for view in dwarves:
-			view.stones = _loose_stones
-			view.crates = _crates
-			view.rails = _rail_ends
-			view.piles = _piles
+			view.stones = items._loose_stones
+			view.crates = items._crates
+			view.rails = items._rail_ends
+			view.piles = items._piles
 			view.crowd = dwarves
 			var f := sim.dwarf_facing(view.index)
 			view.turn_to(atan2(f.x, f.z), TURN_EASE, delta)
@@ -1122,13 +1052,13 @@ func _process(delta: float) -> void:
 			view.be_seen(_eye_on or shown and sides.all(func(plane: Plane): return plane.distance_to(view.position) < OUT_OF_SIGHT)
 				and not (ground_to > 0 and (_level_cut() or world.is_buried(view.position)) and sim.dwarf_buried(view.index, camera.global_basis.z, ground_to)))
 			var carrying := sim.dwarf_carrying(view.index)
-			_carried[view.index].visible = carrying == "stone" or carrying == "ration"
-			var held: Mesh = _loaf if carrying == "ration" else _shape_for(_pebbles, view.index)
-			if _carried[view.index].mesh != held:
-				_carried[view.index].mesh = held
-			_carried_logs[view.index].visible = carrying == "log"
-			if carrying == "log" and _carried_logs[view.index].mesh != _log_for(view.index):
-				_carried_logs[view.index].mesh = _log_for(view.index)
+			items._carried[view.index].visible = carrying == "stone" or carrying == "ration"
+			var held: Mesh = items._loaf if carrying == "ration" else items._shape_for(items._pebbles, view.index)
+			if items._carried[view.index].mesh != held:
+				items._carried[view.index].mesh = held
+			items._carried_logs[view.index].visible = carrying == "log"
+			if carrying == "log" and items._carried_logs[view.index].mesh != items._log_for(view.index):
+				items._carried_logs[view.index].mesh = items._log_for(view.index)
 			for held_item: MeshInstance3D in view.carried:  # as dark as he is
 				if held_item.material_overlay != view.overlay:
 					held_item.material_overlay = view.overlay
@@ -1288,7 +1218,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_toggle_planning()
 			KEY_X when not event.echo and planning.on and not view_2d:
 				planning.lidded = not planning.lidded
-				_items_key = []
+				items._items_key = []
 				_say("What is over this level: %s" % ("outlined" if planning.lidded else "shown"), true)
 			KEY_X when not event.echo and not view_2d:
 				set_low_walls(not world.low_walls())
@@ -1365,9 +1295,9 @@ func add_dwarf_views() -> void:
 	while dwarves.size() > sim.dwarf_count():
 		var gone: DwarfView = dwarves.pop_back()
 		_thin_dwarves.erase(gone)
-		_carried.pop_back()
-		_carried_logs.pop_back()
-		var gone_feel := _feel_of(gone)
+		items._carried.pop_back()
+		items._carried_logs.pop_back()
+		var gone_feel := items._feel_of(gone)
 		remove_child(gone_feel)
 		gone_feel.queue_free()
 		remove_child(gone)
@@ -1382,20 +1312,20 @@ func add_dwarf_views() -> void:
 		add_child(view)
 		dwarves.append(view)
 		var carried := MeshInstance3D.new()
-		carried.mesh = _shape_for(_pebbles, index)
+		carried.mesh = items._shape_for(items._pebbles, index)
 		carried.visible = false
-		_hang_carried(view, "stone", carried, CARRIED_AT)
-		_carried.append(carried)
+		items._hang_carried(view, "stone", carried, CARRIED_AT)
+		items._carried.append(carried)
 		view.load_node = carried
 		var carried_log := MeshInstance3D.new()
-		carried_log.mesh = _log_for(index)
+		carried_log.mesh = items._log_for(index)
 		carried_log.rotation.x = PI / 2.0  # its axis along his facing
 		carried_log.visible = false
-		_hang_carried(view, "log", carried_log, CARRIED_LOG_AT)
-		_carried_logs.append(carried_log)
+		items._hang_carried(view, "log", carried_log, CARRIED_LOG_AT)
+		items._carried_logs.append(carried_log)
 		view.log_node = carried_log
 		var eaten := MeshInstance3D.new()
-		eaten.mesh = _loaf
+		eaten.mesh = items._loaf
 		if view.hold_point("loaf") != null:
 			view.hold_point("loaf").add_child(eaten)
 		view.carried = [carried, carried_log, eaten]
@@ -1410,143 +1340,6 @@ func add_dwarf_views() -> void:
 		view.impact.connect(effects.on_impact)
 		if index == 0:
 			feel = effects
-
-
-## The dig effects of the dwarf shown by `view` (add_dwarf_views gives each his own).
-func _feel_of(view: DwarfView) -> DigFeel:
-	for node in get_children():
-		if node is DigFeel and node.dwarf == view:
-			return node as DigFeel
-	return null
-
-
-## The one of `shapes` (an item's: _pebbles, _logs) dwarf `index` carries.
-func _shape_for(shapes: Array[MultiMeshInstance3D], index: int) -> Mesh:
-	return shapes[index % shapes.size()].multimesh.mesh
-
-
-## The same of a log, birch or not.
-func _log_for(index: int) -> Mesh:
-	return _logs[index % _birch_from + (_birch_from if birch.carried.has(index) else 0)].multimesh.mesh
-
-
-## The crates and logs that `under_cut` leaves out, for the eyes of the dwarf looked from: as `_refresh_items` lays them.
-func _show_unseen(under_cut: Callable) -> void:
-	var hidden := func(p: Vector3) -> bool: return not under_cut.call(p)
-	var crates := _crates_of(Array(sim.item_pebbles("ration")).filter(hidden))
-	var feet := crates.values().map(func(c: Array): return c[0])
-	_show_items(_eye_rations, feet, feet.map(_crate_place),
-		crates.values().map(func(c: Array): return mini(c[1], _eye_rations.size()) - 1))
-	feet = Array(sim.item_pebbles("log")).filter(func(p: Vector3): return hidden.call(p) and not _falling.has(Vector3i(p.floor())))
-	var many := {}
-	var places := []
-	for foot: Vector3 in feet:
-		var cell := Vector3i(foot.floor())
-		many[cell] = many.get(cell, -1) + 1
-		places.append(_log_place(cell, foot.y, many[cell]))
-	_show_items(_eye_logs, feet, places, feet.map(func(p: Vector3): return posmod(roundi(17.0 * p.x + 29.0 * p.z), _birch_from)))
-
-
-## The crates the rations at `points` lie in, by cell: [the crate's foot, how many rations].
-func _crates_of(points: Array) -> Dictionary:
-	var crates := {}
-	for p: Vector3 in points:
-		var cell := Vector3i(p.floor())
-		var crate: Array = crates.get_or_add(cell, [Vector3(cell.x + 0.5, p.y, cell.z + 0.5), 0])
-		crate[1] += 1
-	return crates
-
-
-## Where the crate of the cell around `p` lies, its foot at that height: along a side of the cell, a little askew.
-func _crate_place(p: Vector3) -> Transform3D:
-	var askew := fposmod(3.1 * p.x + 5.3 * p.z, 1.0) - 0.5
-	var side := PI / 2.0 * ((int(p.x) + int(p.z)) & 1)
-	return Transform3D(Basis(Vector3.UP, side + 0.4 * askew), p)
-
-
-## How the logs of a pile on `cell` are turned, along its x.
-func _pile_turn(cell: Vector3i) -> Basis:
-	var askew := fposmod(3.1 * cell.x + 5.3 * cell.z, 1.0) - 0.5
-	return Basis(Vector3.UP, PI / 2.0 * ((cell.x + cell.z) & 1) + 0.3 * askew)
-
-
-## Where the `nth` log of the pile on `cell` lies, its floor at `y`: on its side, along the pile's x; the logs side by side along its z.
-func _log_place(cell: Vector3i, y: float, nth: int) -> Transform3D:
-	var turn := _pile_turn(cell)
-	var slot: Vector2 = LOG_PILE[nth % LOG_PILE.size()] * LOG_RADIUS
-	return Transform3D(turn * Basis(Vector3.FORWARD, PI / 2.0), Vector3(cell.x + 0.5, y, cell.z + 0.5) + turn * Vector3(0, LOG_RADIUS + slot.y, slot.x))
-
-
-## A multimesh for each shape of an item's model (Props.item_shapes), empty.
-func _item_views(path: String, through := true, pale := false) -> Array[MultiMeshInstance3D]:
-	var material := Props.rock_material()
-	if through:  # seen through terrain, the carried ones too
-		XRay.apply(material, XRay.stone_pass)
-	var views: Array[MultiMeshInstance3D] = []
-	for shape in Props.item_shapes(path, material, pale):
-		var view := MultiMeshInstance3D.new()
-		view.multimesh = MultiMesh.new()
-		view.multimesh.transform_format = MultiMesh.TRANSFORM_3D
-		view.multimesh.use_colors = true  # the depth fade (_refresh_items)
-		view.multimesh.mesh = shape
-		view.layers = DwarfEye.BOTH
-		add_child(view)
-		views.append(view)
-	return views
-
-
-## Shows the items lying at `feet`, each as one of `shapes` (its index in `picks`; none given: by
-## where it lies), at its transform in `places`, darkened as the ground there, to a point (TerrierView.figure_fade_at).
-func _show_items(shapes: Array[MultiMeshInstance3D], feet: Array, places: Array, picks := []) -> void:
-	var put_down := _put_down() if shapes == _pebbles or shapes == _logs else []
-	var by_shape := shapes.map(func(_shape): return [])
-	for i in feet.size():
-		var pick: int = roundi(17.0 * feet[i].x + 29.0 * feet[i].z) if picks.is_empty() else picks[i]
-		by_shape[posmod(pick, shapes.size())].append(i)
-	for k in shapes.size():
-		var shown := shapes[k].multimesh
-		var before: PackedVector3Array = _item_feet.get(shown, PackedVector3Array()) if not put_down.is_empty() else PackedVector3Array()
-		shown.instance_count = by_shape[k].size()
-		_item_feet[shown] = PackedVector3Array(by_shape[k].map(func(i): return feet[i]))
-		_item_places[shown] = by_shape[k].map(func(i): return places[i])
-		for n in by_shape[k].size():
-			var i: int = by_shape[k][n]
-			shown.set_instance_transform(n, places[i])
-			if put_down.any(func(at: Vector3) -> bool: return at.distance_to(feet[i]) < PUT_NEAR) and not before.has(feet[i]):
-				_landed.append([shown, places[i], 0.0])
-		world.light_items(shown, _item_feet[shown])
-
-
-## Where the dwarves are who had something in their hands the frame before and no longer have.
-func _put_down() -> Array:
-	return dwarves.filter(func(v): return v._gestures != null and not v._gestures.carries.is_empty() and sim.dwarf_carrying(v.index).is_empty()) \
-		.map(func(v): return v.position)
-
-
-## What was just put down grows from its size in his hands to its own, on its foot.
-func _grow_landed(delta: float) -> void:
-	for one: Array in _landed:
-		one[2] += delta / PUT_GROWS
-		var shown: MultiMesh = one[0]
-		var place: Transform3D = one[1]
-		var n: int = _item_places[shown].find(place)
-		if n < 0:  # taken again
-			one[2] = 1.0
-			continue
-		var size := lerpf(DwarfView.SIZE, 1.0, smoothstep(0.0, 1.0, one[2]))
-		var foot := Vector3(place.origin.x, _item_feet[shown][n].y, place.origin.z)
-		shown.set_instance_transform(n, Transform3D(place.basis * size, foot.lerp(place.origin, size)))
-	_landed = _landed.filter(func(one: Array) -> bool: return one[2] < 1.0)
-
-
-## Puts a carried item of `kind` in the dwarf's hands (DwarfView.hold_point, where his carry pose
-## holds it), or at `fallback` on the placeholder dwarf, which has no hands.
-func _hang_carried(view: DwarfView, kind: String, item: Node3D, fallback: Vector3) -> void:
-	var hold := view.hold_point(kind)
-	if hold == null:
-		item.position = fallback
-		hold = view
-	hold.add_child(item)
 
 
 ## C: the 3D view's next angle (camera_rig.gd ANGLES), kept for the next game (VIEW_FILE).
@@ -1696,7 +1489,7 @@ func _build_level_panel() -> void:
 		label.add_theme_constant_override("outline_size", 0)
 		label.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
 	level_panel.custom_minimum_size.x = ColonyList.WIDTH + 12.0
-	portraits = Portraits.new({"stone": _shape_for(_pebbles, 0), "log": _shape_for(_logs, 0), "ration": _loaf},
+	portraits = Portraits.new({"stone": items._shape_for(items._pebbles, 0), "log": items._shape_for(items._logs, 0), "ration": items._loaf},
 		func(i: int) -> Dictionary: return looks.of(sim.seed, i))
 	add_child(portraits)
 	colony = ColonyList.new(sim, portraits.of)
@@ -1772,7 +1565,7 @@ func _hud_button(text: String) -> Button:
 func _build_wardrobe() -> void:
 	wardrobe = Wardrobe.new(func(i: int) -> String: return sim.dwarf_needs(i).name,
 		func(i: int) -> Dictionary: return DwarfLooks.roll(sim.seed, i),
-		{"stone": _shape_for(_pebbles, 0), "log": _shape_for(_logs, 0), "ration": _loaf})
+		{"stone": items._shape_for(items._pebbles, 0), "log": items._shape_for(items._logs, 0), "ration": items._loaf})
 	wardrobe.changed.connect(func(i: int, look: Dictionary):
 		dwarves[i].dress(look)
 		portraits.redo(i)
@@ -2279,7 +2072,7 @@ func _light_hour() -> void:
 func set_lamplight(on: bool) -> void:
 	lamplight = on
 	world.set_lamplight(on)
-	_relight_in = 0.0  # the items too, even paused
+	items._relight_in = 0.0  # the items too, even paused
 	if not on:
 		for view in dwarves:
 			view.lamp(false, INF)
@@ -2291,7 +2084,7 @@ func set_lamplight(on: bool) -> void:
 ## than it takes. The torches cast the dwarves' shadows (TerrierView.set_figures).
 func _shine(delta: float) -> void:
 	if not lamplight:
-		_light_items(delta)
+		items._light_items(delta)
 		return
 	var lit := []
 	var figures := []
@@ -2321,18 +2114,7 @@ func _shine(delta: float) -> void:
 	for view in figures:
 		points.append_array(view.figure())
 	world.set_figures(points)
-	_light_items(delta)
-
-
-## The items are lit anew every RELIGHT_EVERY, by the hour, and by the lamps when these are on.
-func _light_items(delta: float) -> void:
-	_relight_in -= delta
-	if _relight_in <= 0.0 and (_level_cut() or world.night() > 0.0 or _lit_by_night):
-		_lit_by_night = world.night() > 0.0
-		_relight_in = RELIGHT_EVERY
-		for shown: MultiMesh in _item_feet:
-			if not _item_feet[shown].is_empty():
-				world.light_items(shown, _item_feet[shown])
+	items._light_items(delta)
 
 
 ## With the ghost terrain on, the level cut on and outdoors (the shown level at or above the
@@ -4879,7 +4661,7 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 		return
 	_tree_props.erase(at)
 	if Props.is_birch(prop.get_meta("variant")):
-		birch.felled(at, sim)
+		items.birch.felled(at, sim)
 	var column := Vector2i(at.x, at.z)
 	_tree_squares[column / TREE_SQUARE].erase([column, prop])
 	_thin_key = []
@@ -4894,7 +4676,7 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 		var flat := Vector3(prop.position.x - from.x, 0.0, prop.position.z - from.z)
 		if flat.length() > 1e-3:
 			away = flat.normalized()
-		effects = _feel_of(dwarves[hit.dwarf])
+		effects = items._feel_of(dwarves[hit.dwarf])
 	var height: int = prop.get_meta("height")
 	var side := Vector3(sim.tree_fall(at, height, away))
 	var angle := Props.rest_angle(prop.get_meta("variant"), height) if side != Vector3.ZERO else 0.0
@@ -4902,7 +4684,7 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 	var axis := Vector3.UP.cross(side) if side != Vector3.ZERO else Vector3.RIGHT
 	var standing := prop.basis
 	_falling[at] = true
-	_items_key = []
+	items._items_key = []
 	Props.falling(prop)
 	var fall := create_tween()
 	if side == Vector3.ZERO:  # nowhere to fall: it sinks into its foot
@@ -4922,9 +4704,9 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 			_rolling[at] = [0.0, _trunk_logs(prop)]
 		prop.queue_free()
 		_falling.erase(at)
-		_items_key = []
+		items._items_key = []
 		if not view_2d:  # now: the trunk is gone before the next frame is drawn
-			_refresh_items()
+			items._refresh_items()
 			_roll_logs(0.0))
 
 
@@ -4944,13 +4726,13 @@ func _roll_logs(delta: float) -> void:
 		_rolling[at][0] = clock
 		var from: Array = _rolling[at][1]
 		var k := 0
-		for shape in _logs:
+		for shape in items._logs:
 			var shown := shape.multimesh
 			for n in shown.instance_count:
-				if Vector3i(_item_feet[shown][n].floor()) != at or k >= from.size():
+				if Vector3i(items._item_feet[shown][n].floor()) != at or k >= from.size():
 					continue
 				var t := smoothstep(0.0, 1.0, (clock - LOGS_APART * k) / LOGS_ROLL)
-				var place: Transform3D = _item_places[shown][n]
+				var place: Transform3D = items._item_places[shown][n]
 				var start: Transform3D = from[k]
 				if start.basis.y.dot(place.basis.y) < 0.0:  # a log has no head: turned the short way
 					start.basis = start.basis * Basis(Vector3.RIGHT, PI)
@@ -4960,7 +4742,7 @@ func _roll_logs(delta: float) -> void:
 				k += 1
 		if clock > LOGS_ROLL + LOGS_APART * from.size():
 			_rolling.erase(at)
-			_items_key = []  # their pile's shade, now that they lie there
+			items._items_key = []  # their pile's shade, now that they lie there
 
 
 ## Thins the crowns between the camera and a dwarf, an item or an order in sight (CROWN_THIN), and draws
@@ -4970,7 +4752,7 @@ func _thin_crowns() -> void:
 	var toward := camera.global_basis.z
 	# From where the camera is, by metres: moved, it sees past other crowns.
 	var seen := [toward.snapped(Vector3.ONE * 0.01), camera.global_position.snapped(Vector3.ONE * 2.0)]
-	var key := [_items_key, seen, planning.on, modelled()]
+	var key := [items._items_key, seen, planning.on, modelled()]
 	# `_hover_terrain` is the last frame's until the hover is looked at, after this.
 	_thin_waits = not _thin_waits and key != _thin_key and seen == _thin_seen and sim.terrain_version() != _hover_terrain
 	if key != _thin_key and not _thin_waits:
@@ -5008,7 +4790,7 @@ func _thin_crowns() -> void:
 func _still_points() -> Array:
 	if planning.on or modelled():  # what stands before the pit is left out whole (planning.gd), and the model has no trees
 		return []
-	var points := _strewn_stones(sim.stockpile_tiles()) + Array(sim.item_pebbles("log"))
+	var points := items._strewn_stones(sim.stockpile_tiles()) + Array(sim.item_pebbles("log"))
 	var crates := {}
 	for p: Vector3 in sim.item_pebbles("ration"):
 		crates[Vector3(floorf(p.x) + 0.5, p.y, floorf(p.z) + 0.5)] = true
@@ -5067,172 +4849,6 @@ func _crown_hides(prop: Node3D, p: Vector3, toward: Vector3, up_across: Vector3)
 	var along := (d + Vector3.UP * s).dot(toward)
 	return along > 0.0 and (across + up_across * s).length() < CROWN_REACH \
 		and Props.crown_meets(prop, p, toward)
-
-
-## The pebbles, crates and logs of the items on the ground and the stockpile's tiles, rebuilt when the items, the
-## stockpile or the level cut change (or a tree's fall ends); those above the cut are left out, and
-## the logs of a tree still falling. Each pebble of a shape and turned its own way, by where it lies; the logs of
-## a cell piled on its centre (LOG_PILE), the pile along a side of the cell, a little askew.
-func _refresh_items() -> void:
-	var walls_of: int = sim.terrain_version() if _tiles.multimesh.instance_count > 0 else -1  # the stockpile's
-	var storey: Array = [planning.lidded, planning.storey.y] if planning.on else []
-	var key := [sim.items_version(), birch.version, _level_cut(), modelled(), storey, sim.view_level(), world.low_walls(), _roofs, walls_of, _eye_on]
-	if key == _items_key:
-		return
-	_items_key = key
-	var cut := _level_cut()
-	var under_cut := func(p: Vector3): return planning.shows(p) if planning.on else not cut or world.cut_keeps(p.y)
-	var drawn := func(p: Vector3): return Vector3(p.x, world.drawn_height(p.y), p.z)
-	# On its foot, `height` tall, turned its own way.
-	var standing := func(p: Vector3, height: float, by: Vector2):
-		var turn := Basis(Vector3.UP, fposmod(by.x * p.x + by.y * p.z, TAU))
-		return Transform3D(turn, drawn.call(p) + Vector3(0, height / 2.0, 0))
-	var tiles := sim.stockpile_tiles()
-	var strewn := _strewn_stones(tiles)
-	var feet := strewn.filter(under_cut)
-	if planning.on:  # those that lie about hid the rooms' floors
-		var kept := {}
-		for at: Vector3 in tiles:
-			kept[Vector3i(at.floor())] = true
-		feet = feet.filter(func(p: Vector3): return kept.has(Vector3i(p.floor())))
-	_show_items(_pebbles, feet, feet.map(standing.bind(Props.STONE_HEIGHT, Vector2(3.1, 5.3))))
-	var unseen := []
-	if _eye_on:
-		var seen := {}
-		for p: Vector3 in feet:
-			seen[p] = true
-		unseen = strewn.filter(func(p: Vector3): return not seen.has(p))
-	_show_items(_eye_pebbles, unseen, unseen.map(standing.bind(Props.STONE_HEIGHT, Vector2(3.1, 5.3))))
-	var stones := feet
-	_loose_stones = {}
-	for p: Vector3 in feet:
-		var cell := Vector3i(p.floor())
-		if p.y - cell.y < 0.05 and sim.ramp_at(cell) == Vector3i.ZERO:
-			_loose_stones.get_or_add(cell, []).append(drawn.call(p))
-	for at: Vector3 in tiles:
-		_loose_stones.erase(Vector3i(at.floor()))
-	_piles = {}
-	for p: Vector3 in stones:
-		if not _loose_stones.has(Vector3i(p.floor())):
-			_piles[Vector3i(p.floor())] = true
-	# The rations of a cell in one crate, as full as they are many, along a side of the cell, a
-	# little askew.
-	var crates := _crates_of(Array(sim.item_pebbles("ration")).filter(under_cut))
-	feet = crates.values().map(func(c: Array): return c[0])
-	var laid := feet.map(func(p: Vector3):
-		return Transform3D(_crate_place(p).basis, drawn.call(p)))
-	_crates = {}
-	for i in feet.size():
-		_crates[Vector3i(feet[i].floor())] = laid[i]
-		_piles[Vector3i(feet[i].floor())] = true
-	_show_items(_rations, feet, laid,
-		crates.values().map(func(c: Array): return mini(c[1], _rations.size()) - 1))
-	if _eye_on:
-		_show_unseen(under_cut)
-	else:
-		for views in [_eye_rations, _eye_logs]:
-			_show_items(views, [], [])
-	feet = Array(sim.item_pebbles("log")).filter(func(p: Vector3):
-		return under_cut.call(p) and not _falling.has(Vector3i(p.floor())))
-	var places := []
-	var piles := {}  # by cell: [logs so far, the pile's floor centre]
-	for foot in feet:
-		var cell := Vector3i(foot.floor())
-		if not piles.has(cell):
-			_piles[cell] = true
-			piles[cell] = [0, Vector3(cell.x + 0.5, drawn.call(foot).y, cell.z + 0.5)]
-		var pile: Array = piles[cell]
-		places.append(_log_place(cell, pile[1].y, pile[0]))
-		pile[0] += 1
-	var picks := []
-	var nth := {}
-	for foot: Vector3 in feet:
-		var cell := Vector3i(foot.floor())
-		nth[cell] = nth.get(cell, -1) + 1
-		var pale: bool = birch.pile(cell, piles[cell][0])[nth[cell]]
-		picks.append(posmod(roundi(17.0 * foot.x + 29.0 * foot.z), _birch_from) + (_birch_from if pale else 0))
-	_show_items(_logs, feet, places, picks)
-	_ground_items(stones, crates.values().map(func(c: Array): return c[0]), piles.keys().filter(func(cell: Vector3i):
-		return not _rolling.has(cell)).map(func(cell: Vector3i): return piles[cell][1]), drawn)
-	var floors := []
-	var walled := {}  # the sides of a cell a wall bounds: no log there, it lay half in the rock
-	var walls := sim.stockpile_walls()
-	for i in tiles.size():
-		if under_cut.call(tiles[i]):
-			floors.append(tiles[i])
-			walled[tiles[i]] = walls[i]
-	_tiles.multimesh.instance_count = floors.size()
-	var held := {}
-	var rails := []  # each: its floor's point, the way out
-	_rail_ends = {}
-	for at: Vector3 in floors:
-		held[Vector3i(at.floor())] = true
-	for i in floors.size():
-		var cell := Vector3i(floors[i].floor())
-		_tiles.multimesh.set_instance_color(i, TRODDEN_GRASS if sim.is_grass_floor(cell + Vector3i.DOWN) else TRODDEN_GROUND)
-		var edge := []
-		for way: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
-			var ends: bool = not held.has(cell + way) and not walled[floors[i]] >> edge.size() & 1
-			edge.append(1.0 if ends else 0.0)
-			if ends:
-				var middle: Vector3 = floors[i] + Vector3(way) * (0.5 - RAIL_IN)
-				rails.append([middle, way])
-				var half := Vector2(way.z, way.x) * 0.5
-				_rail_ends.get_or_add(cell, []).append([Vector2(middle.x, middle.z) - half, Vector2(middle.x, middle.z) + half])
-		_tiles.multimesh.set_instance_custom_data(i, Color(edge[0], edge[1], edge[2], edge[3]))
-	var pick := func(rail: Array): return posmod(hash(rail[0]), _rails.size())
-	_show_items(_rails, rails.map(func(rail: Array): return rail[0]), rails.map(func(rail: Array):
-		var at: Vector3 = rail[0]
-		var length := _rails[pick.call(rail)].multimesh.mesh.get_aabb().size.y
-		var toss := fposmod(3.1 * at.x + 5.3 * at.z, 1.0)
-		var along := Vector3.UP.cross(Vector3(rail[1])) * (1.0 if toss < 0.5 else -1.0)
-		var turn := Basis(Vector3.UP, 0.05 * (toss - 0.5)) * Basis(Quaternion(Vector3.UP, along))
-		var thick := RAIL_RADIUS / LOG_RADIUS * lerpf(0.9, 1.1, fposmod(7.0 * toss, 1.0))
-		var shape := Basis.from_scale(Vector3(thick, RAIL_LENGTH / length, thick))
-		return Transform3D(turn * shape, drawn.call(at) + Vector3(0, RAIL_UP, 0))), rails.map(pick))
-	floors = floors.map(drawn)
-	for i in floors.size():
-		_tiles.multimesh.set_instance_transform(i, Transform3D(Basis(), floors[i] + Vector3(0, 0.012, 0)))
-
-
-## The stones' feet (TerrierSim.item_pebbles), those that lie loose on a flat floor moved to a corner of their cell,
-## a cell's together, by where it is: one alone right there, a pile with its narrow side out. `tiles`: the stockpile's (TerrierSim.stockpile_tiles),
-## where they stay as they are.
-func _strewn_stones(tiles: PackedVector3Array) -> Array:
-	var stacked := {}
-	for at: Vector3 in tiles:
-		stacked[Vector3i(at.floor())] = true
-	var all := Array(sim.item_pebbles("stone"))
-	var many := {}
-	for p: Vector3 in all:
-		many[Vector3i(p.floor())] = many.get(Vector3i(p.floor()), 0) + 1
-	return all.map(func(p: Vector3):
-		var cell := Vector3i(p.floor())
-		if stacked.has(cell) or sim.ramp_at(cell) != Vector3i.ZERO:
-			return p
-		var toss := hash(cell)
-		var middle := Vector3(cell.x + 0.5, p.y, cell.z + 0.5)
-		var turn := Basis(Vector3.UP, PI / 4.0 + PI / 2.0 * (toss & 3) + STREWN_ASIDE * ((toss >> 2 & 255) / 127.5 - 1.0))
-		var in_pile := p - middle if many[cell] > 1 else Vector3.ZERO
-		return middle + turn * (in_pile + Vector3(0, 0, lerpf(STREWN[0], STREWN[1], (toss >> 10 & 255) / 255.0))))
-
-
-## The dark under what lies about, without which it seemed to float: a soft disc under each stone (at `stones`),
-## crate and pile of logs, none on a ramp, which it would cut. `drawn`: where a point is drawn.
-func _ground_items(stones: Array, crates: Array, piles: Array, drawn: Callable) -> void:
-	var discs := []
-	var shares := []
-	for lot in [[stones, STONE_DARK], [crates, CRATE_DARK], [piles, PILE_DARK]]:
-		for p: Vector3 in lot[0]:
-			var covered: bool = sim.surface_level(p.x, p.z) > p.y + 1.0
-			if covered and not _level_cut() and not modelled() or sim.ramp_at(Vector3i(p.floor())) != Vector3i.ZERO:
-				continue
-			shares.append(1.0 if covered else DARK_IN_SUN)
-			discs.append(Transform3D(Basis.from_scale(Vector3(lot[1], 1.0, lot[1])), drawn.call(p) + Vector3(0, 0.008, 0)))
-	_dark.multimesh.instance_count = discs.size()
-	for i in discs.size():
-		_dark.multimesh.set_instance_transform(i, discs[i])
-		_dark.multimesh.set_instance_color(i, Color(1, 1, 1, shares[i]))
 
 
 ## Hidden caverns on or off, in a new game (TerrierSim.set_caverns; --caverns at the start), the

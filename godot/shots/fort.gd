@@ -164,7 +164,7 @@ func _dig() -> bool:
 		Vector3i(STOCKPILE.end.x - 1, LEVEL - 1, STOCKPILE.end.y - 1))
 	if not laid.ok:
 		return kit.fail("fort shots: the stockpile refused: %s" % laid.text)
-	main._refresh_items()
+	main.items._refresh_items()
 	if not await kit.step_until(func(): return main.sim.item_counts().stacked >= STACKED, HAUL_LIMIT):
 		return kit.fail("fort shots: %s stacked after %.0f game seconds" % [main.sim.item_counts(), HAUL_LIMIT])
 	if not await kit.step_until(_sharing, HAUL_LIMIT, HAUL_STEP):
@@ -174,7 +174,7 @@ func _dig() -> bool:
 		if not _order(b):
 			return false
 	main._refresh_markers()
-	main._refresh_items()
+	main.items._refresh_items()
 	print("fort dug: items %s, dwarves at %s" % [main.sim.item_counts(),
 		range(main.sim.dwarf_count()).map(func(i): return main.sim.dwarf_position(i))])
 	return true
