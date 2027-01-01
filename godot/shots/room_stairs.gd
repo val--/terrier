@@ -71,7 +71,7 @@ func _press(name: String) -> void:
 
 
 func _size_is(wide: int, deep: int, tall: int, what: String) -> bool:
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	var is_now := Vector3i(room.high - room.low) + Vector3i.ONE
 	print("room %s: %s, %s" % [what, is_now, main.message.text])
 	if is_now != Vector3i(wide, tall, deep) or not room.ok:
@@ -80,7 +80,7 @@ func _size_is(wide: int, deep: int, tall: int, what: String) -> bool:
 
 
 func _shape_it() -> bool:
-	while main._room_height > 2:
+	while main.room_layout._room_height > 2:
 		kit.key(KEY_PAGEDOWN)
 		await kit.frames(3)
 	await _pull("ceiling", Vector2(0.0, -2.0), "100a_ceiling_pulled")
@@ -89,21 +89,21 @@ func _shape_it() -> bool:
 	await _pull("right", Vector2(1.0, 0.0), "100b_side_pulled")
 	if not _size_is(6, 4, 4, "a side pulled"):
 		return false
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	# To the middle of the wall at the back, then in the one at the end.
 	var s: Control = main.section
 	var k: int = s._along(room.foot)
 	await _pull("access", Vector2(room.low.x + 2 - k, 0.0), "100c_ladder_slid")
-	room = main._check_room()
+	room = main.room_layout._check_room()
 	if room.access != "ladder" or room.foot != Vector3i(room.low.x + 2, LEVEL, room.low.z - 1):
 		return kit.fail("room stairs shots: the ladder slid to %s: %s" % [room.foot, room.text])
 	await _pull("access", Vector2(room.high.x + 1 - room.foot.x, 0.0), "100d_ladder_at_the_end")
-	room = main._check_room()
+	room = main.room_layout._check_room()
 	if room.foot.x != room.high.x + 1:
 		return kit.fail("room stairs shots: the ladder put at %s: %s" % [room.foot, room.text])
 	await _press("stairs")
 	await kit.shot("100e_stairs")
-	room = main._check_room()
+	room = main.room_layout._check_room()
 	print("room with stairs: %s" % room.text)
 	if room.access != "stairs":
 		return kit.fail("room stairs shots: no stairs: %s" % room.text)
@@ -120,7 +120,7 @@ func _shape_it() -> bool:
 
 
 func _dig_it() -> bool:
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	kit.key(KEY_ENTER)
 	await kit.frames(4)
 	if main.sim.designated_blocks().is_empty() or main.section.visible:

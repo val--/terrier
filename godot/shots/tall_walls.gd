@@ -7,14 +7,14 @@ const FOUND_STEP := Vector2(12.0, 6.0)
 
 
 func _shape_it() -> bool:
-	while main._room_height > 2:
+	while main.room_layout._room_height > 2:
 		kit.key(KEY_PAGEDOWN)
 		await kit.frames(3)
 	return true
 
 
 func _dig_it() -> bool:
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	kit.key(KEY_ENTER)
 	await kit.frames(4)
 	await kit.park_mouse()

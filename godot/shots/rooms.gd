@@ -33,30 +33,30 @@ func run() -> bool:
 	print("room %s" % main.message.text)
 	kit.key(KEY_ESCAPE)
 	await kit.frames(4)
-	if main.section.visible or not main._room.is_empty():
+	if main.section.visible or not main.room_layout._room.is_empty():
 		return kit.fail("rooms shots: Esc does not drop the room")
 	if not await _lay_out():
 		return false
-	while main._room_height < TALL:
+	while main.room_layout._room_height < TALL:
 		kit.key(KEY_PAGEUP)
 		await kit.frames(3)
 	await kit.shot("99b_higher")
 	print("room %s" % main.message.text)
-	if main.sim.view_level() != LEVEL or not main._check_room().ok:
+	if main.sim.view_level() != LEVEL or not main.room_layout._check_room().ok:
 		return kit.fail("rooms shots: the height keys moved the level, or the room is refused: %s" % main.message.text)
 	for i in 4:
 		kit.key(KEY_PAGEUP)
 		await kit.frames(3)
 	await kit.shot("99c_highest")
 	print("room %s" % main.message.text)
-	while main._room_height > TALL:
+	while main.room_layout._room_height > TALL:
 		kit.key(KEY_PAGEDOWN)
 		await kit.frames(3)
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	main.set_view_2d(true)
-	if not main._room.is_empty():
+	if not main.room_layout._room.is_empty():
 		return kit.fail("rooms shots: the room stays laid out from one view to the other")
-	main._room = {"from": room.low, "to": Vector3i(room.high.x, room.low.y, room.high.z)}
+	main.room_layout._room = {"from": room.low, "to": Vector3i(room.high.x, room.low.y, room.high.z)}
 	kit.hover(kit.cell_on_screen(room.low))
 	await kit.frames(4)
 	await kit.shot("99d_map")
@@ -80,7 +80,7 @@ func run() -> bool:
 		await _film(ROOM_VIEW, part[0])
 	if not await _show_tall(room.way[-1]):
 		return false
-	var again: Dictionary = main.sim.check_room(room.low, Vector3i(room.high.x, room.low.y, room.high.z), TALL, "", main.ANYWHERE, -1, 0, [] as Array[Vector4i], main.ANYWHERE)
+	var again: Dictionary = main.sim.check_room(room.low, Vector3i(room.high.x, room.low.y, room.high.z), TALL, "", main.room_layout.ANYWHERE, -1, 0, [] as Array[Vector4i], main.room_layout.ANYWHERE)
 	print("room again: %s" % again.text)
 	if not again.as_is:
 		return kit.fail("rooms shots: not all dug: %s" % again.text)
@@ -141,10 +141,10 @@ func _lay_out() -> bool:
 	await kit.frames(2)
 	main.end_drag(_on_screen(to))
 	await kit.frames(3)
-	if main._room.is_empty() or not main.section.visible:
+	if main.room_layout._room.is_empty() or not main.section.visible:
 		return kit.fail("rooms shots: no room laid out: %s" % main.message.text)
-	if main._room.from != from or main._room.to != to:
-		return kit.fail("rooms shots: laid out from %s to %s, not %s to %s" % [main._room.from, main._room.to, from, to])
+	if main.room_layout._room.from != from or main.room_layout._room.to != to:
+		return kit.fail("rooms shots: laid out from %s to %s, not %s to %s" % [main.room_layout._room.from, main.room_layout._room.to, from, to])
 	return true
 
 

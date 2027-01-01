@@ -77,18 +77,18 @@ func run() -> bool:
 		return kit.fail("room orders shots: no tag beside it")
 	kit.click(tag.get_global_rect().get_center())
 	await kit.frames(4)
-	var opened: Dictionary = main._check_room()
+	var opened: Dictionary = main.room_layout._check_room()
 	await kit.shot("104f_opened")
 	if opened.is_empty() or opened.low != room.low or opened.high != room.high or not opened.as_is or opened.ordered != work.id:
 		return kit.fail("room orders shots: the tag opens %s" % opened)
 	Engine.time_scale = 1.0
 	if not await _asks_first(work.id):
 		return false
-	main.open_ordered_room(_work())
+	main.room_layout.open_ordered_room(_work())
 	await kit.frames(3)
-	main._pull_room(room.low, room.high + Vector3i(1, 0, 0))
+	main.room_layout._pull_room(room.low, room.high + Vector3i(1, 0, 0))
 	await kit.frames(3)
-	print("changed: %s" % main._check_room().verdict)
+	print("changed: %s" % main.room_layout._check_room().verdict)
 	await _press_button("order")
 	await kit.park_mouse()
 	var changed := _work()
@@ -108,10 +108,10 @@ func run() -> bool:
 	work = _work()
 	if other.is_empty() or work.is_empty():
 		return kit.fail("room orders shots: the other is not ordered: %s" % main.message.text)
-	main.open_ordered_room(work)
+	main.room_layout.open_ordered_room(work)
 	await kit.frames(3)
 	await _press_button("cancel")
-	if main._ask_cancel.visible or not _work().is_empty() or not main._room.is_empty():
+	if main._ask_cancel.visible or not _work().is_empty() or not main.room_layout._room.is_empty():
 		return kit.fail("room orders shots: one nobody has begun is not cancelled at once")
 	return await _too_high()
 
@@ -195,16 +195,16 @@ func _too_high() -> bool:
 	if room.is_empty() or room.ok or room.down < 1 or not room.verdict.begins_with("Too high: go down"):
 		return kit.fail("room orders shots: not told as too high: %s" % room)
 	var from := Time.get_ticks_usec()
-	main.sim.check_room(room.low, Vector3i(room.high.x, room.low.y, room.high.z), 3, "", main.ANYWHERE, -1, 0, [] as Array[Vector4i], main.ANYWHERE)
+	main.sim.check_room(room.low, Vector3i(room.high.x, room.low.y, room.high.z), 3, "", main.room_layout.ANYWHERE, -1, 0, [] as Array[Vector4i], main.room_layout.ANYWHERE)
 	print("too high: asked in %d usec" % (Time.get_ticks_usec() - from))
 	await _press_button("order")
-	var lower: Dictionary = main._check_room()
+	var lower: Dictionary = main.room_layout._check_room()
 	print("brought down: %s" % lower.get("verdict", ""))
 	await kit.shot("104j_brought_down")
 	if lower.is_empty() or not lower.ok or lower.low.y != room.low.y - room.down or main.sim.view_level() != lower.low.y:
 		return kit.fail("room orders shots: not brought down: %s" % lower)
 	await _press_button("drop")
-	if not main._room.is_empty() or not _work().is_empty():
+	if not main.room_layout._room.is_empty() or not _work().is_empty():
 		return kit.fail("room orders shots: not dropped")
 	return true
 
@@ -226,7 +226,7 @@ func _press_button(name: String) -> void:
 func _lay(corner: Vector2i, sides: Vector2i, level := FLOOR_LEVEL, view := NEAR) -> Dictionary:
 	main.sim.set_view_level(level)
 	main._on_level_changed()
-	main._room_height = 3
+	main.room_layout._room_height = 3
 	_look(view)
 	await kit.frames(4)
 	var from := Vector3i(corner.x, level, corner.y)
@@ -238,4 +238,4 @@ func _lay(corner: Vector2i, sides: Vector2i, level := FLOOR_LEVEL, view := NEAR)
 	await kit.frames(2)
 	main.end_drag(_on_screen(to))
 	await kit.frames(3)
-	return main._check_room()
+	return main.room_layout._check_room()

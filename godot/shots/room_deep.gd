@@ -24,9 +24,9 @@ func run() -> bool:
 	main._on_level_changed()
 	if not await _lay_out():
 		return false
-	main._set_room_height(3)
+	main.room_layout._set_room_height(3)
 	await kit.frames(2)
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	var by: Vector3i = room.high - room.low
 	# Under the highest ground there is.
 	var best := Vector3i.ZERO
@@ -35,11 +35,11 @@ func run() -> bool:
 	for x in range(6, world.x - 12, 3):
 		for z in range(6, world.z - 12, 3):
 			var low := Vector3i(x, LOW, z)
-			var there: Dictionary = main.sim.check_room(low, low + Vector3i(by.x, 0, by.z), 3, "", main.ANYWHERE, -1, 0, [] as Array[Vector4i], main.ANYWHERE)
+			var there: Dictionary = main.sim.check_room(low, low + Vector3i(by.x, 0, by.z), 3, "", main.room_layout.ANYWHERE, -1, 0, [] as Array[Vector4i], main.room_layout.ANYWHERE)
 			if there.ok and there.over > most:
 				most = there.over
 				best = low
-	main._put_room(best)
+	main.room_layout._put_room(best)
 	_look(["", Vector2(best.x, best.z), 16.0])
 	await kit.frames(4)
 	var s: Control = main.section
@@ -58,7 +58,7 @@ func run() -> bool:
 	var from: Vector2 = s._face.global_position + Vector2(top.get_center().x, top.position.y)
 	await _drag(from, Vector2(from.x, s._face.global_position.y + s._line_of(band.x + band.y) - 2.0))
 	await kit.shot("108c_over_the_band")
-	room = main._check_room()
+	room = main.room_layout._check_room()
 	print("deep: the ladder goes up to %d, over the band %s" % [room.more[0].way[-1].y, band])
 	if room.more[0].way[-1].y < band.x + band.y - 1:
 		return kit.fail("deep room shots: the ladder stops at %d, not over %s" % [room.more[0].way[-1].y, band])
@@ -66,12 +66,12 @@ func run() -> bool:
 	var low: Vector3i = room.low
 	await _drag(held, held + Vector2(0.0, -4.0 * s._cell))
 	await kit.shot("108d_dragged_up")
-	room = main._check_room()
+	room = main.room_layout._check_room()
 	if room.low.y != low.y + 4:
 		return kit.fail("deep room shots: dragged up to %s from %s" % [room.low, low])
 	await _press("turn")
 	await kit.shot("108e_turned")
-	main._put_room(room.low + Vector3i.UP * (room.over - 1))
+	main.room_layout._put_room(room.low + Vector3i.UP * (room.over - 1))
 	await kit.frames(4)
 	await kit.shot("108f_near_the_surface")
 	if not s._hidden.is_empty():
@@ -82,9 +82,9 @@ func run() -> bool:
 ## A room dug halfway down shows in the section of one laid out under it: its levels are not left out.
 func _under_a_room() -> bool:
 	var s: Control = main.section
-	main._room_more = [] as Array[Vector4i]
-	main._set_room_height(2)
-	var room: Dictionary = main._check_room()
+	main.room_layout._room_more = [] as Array[Vector4i]
+	main.room_layout._set_room_height(2)
+	var room: Dictionary = main.room_layout._check_room()
 	var by: Vector3i = room.high - room.low
 	var world: Vector3i = main.sim.world_size()
 	var most := -1
@@ -93,13 +93,13 @@ func _under_a_room() -> bool:
 		for z in range(6, world.z - 12, 3):
 			for y in range(6, 12):
 				var low := Vector3i(x, y, z)
-				var there: Dictionary = main.sim.check_room(low, low + Vector3i(by.x, 0, by.z), 2, "", main.ANYWHERE, -1, 0, [] as Array[Vector4i], main.ANYWHERE)
+				var there: Dictionary = main.sim.check_room(low, low + Vector3i(by.x, 0, by.z), 2, "", main.room_layout.ANYWHERE, -1, 0, [] as Array[Vector4i], main.room_layout.ANYWHERE)
 				if there.ok and not there.entry.is_empty() and there.over > most:
 					most = there.over
 					best = low
 	if most < 0:
 		return kit.fail("deep room shots: no place for a room halfway down")
-	main._put_room(best)
+	main.room_layout._put_room(best)
 	await kit.frames(3)
 	kit.key(KEY_ENTER)
 	await kit.frames(6)
@@ -113,8 +113,8 @@ func _under_a_room() -> bool:
 	await kit.frames(3)
 	if not await _lay_out():
 		return false
-	main._set_room_height(3)
-	main._put_room(Vector3i(best.x, LOW, best.z))
+	main.room_layout._set_room_height(3)
+	main.room_layout._put_room(Vector3i(best.x, LOW, best.z))
 	await kit.frames(4)
 	await kit.shot("108g_under_a_room")
 	print("deep: under a room dug at %d, %d levels over it: left out %s, cells of %d" % [best.y, most, s._bands(), s._cell])

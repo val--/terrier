@@ -52,7 +52,7 @@ func _down_to_here() -> bool:
 		return kit.fail("stairs plan shots: nowhere to come down from the surface")
 	await kit.shot("123i_down_to_here")
 	await _click(at)
-	var stairs: Dictionary = main._check_room()
+	var stairs: Dictionary = main.room_layout._check_room()
 	if not stairs.has("stairs") or not stairs.ok or stairs.start.y + stairs.levels != level - 2 or not str(main.sim.check_stairs(stairs.start, -1, 0, -1).start.y) == str(main.sim.column_tops(stairs.start.x, stairs.start.z).x):
 		return kit.fail("stairs plan shots: a click in the ground at level %d: %s" % [level - 2, stairs.get("text")])
 	main.cancel_drag("")
@@ -92,7 +92,7 @@ func _pull_part(part: String, by: Vector3) -> Dictionary:
 	var stand: Vector3 = main.grips.anchor(part)
 	await _drag(at, at + main.camera.unproject_position(stand + by) - main.camera.unproject_position(stand))
 	await kit.frames(3)
-	return main._check_room()
+	return main.room_layout._check_room()
 
 
 func _from_a_room() -> bool:
@@ -104,7 +104,7 @@ func _from_a_room() -> bool:
 	await kit.shot("123a_pointed_at")
 	var orders: int = main.sim.designated_blocks().size()
 	await _click(at)
-	var stairs: Dictionary = main._check_room()
+	var stairs: Dictionary = main.room_layout._check_room()
 	if not stairs.has("stairs") or stairs.start != cell or main.sim.view_level() != cell.y:
 		return kit.fail("stairs plan shots: a click on %s lays out %s from %s" % [cell, stairs.get("text"), stairs.get("start")])
 	var from: int = stairs.levels
@@ -131,51 +131,51 @@ func _from_a_room() -> bool:
 		return kit.fail("stairs plan shots: not back on %s" % cell)
 	var low: Vector3i = stairs.low
 	await _click(main.grips.middle_of("turn"))
-	stairs = main._check_room()
+	stairs = main.room_layout._check_room()
 	if stairs.is_empty() or stairs.low == low and stairs.ok:
 		return kit.fail("stairs plan shots: the pill does not turn them")
 	await _arrive()
 	var body: Vector2 = main.camera.unproject_position((Vector3(stairs.low) + Vector3(stairs.high) + Vector3.ONE) / 2.0)
 	await _drag(body, body + main.camera.unproject_position(Vector3(cell) + Vector3(2.0, 0.0, 0.0)) - main.camera.unproject_position(Vector3(cell)))
 	await kit.frames(3)
-	stairs = main._check_room()
+	stairs = main.room_layout._check_room()
 	if stairs.is_empty() or stairs.start == cell or stairs.start.y != cell.y:
 		return kit.fail("stairs plan shots: dragged, they start at %s" % stairs.get("start"))
 	# From the middle of the room, where nothing can go up, their card leads them out in one click, and Home does too.
-	var were: Dictionary = main._room.duplicate()
+	var were: Dictionary = main.room_layout._room.duplicate()
 	var levels: int = stairs.levels
-	main._set_stairs(-1, -1)
+	main.room_layout._set_stairs(-1, -1)
 	await _arrive()
 	if not main.room_card._surface.is_visible_in_tree():
 		return kit.fail("stairs plan shots: under ground, no way up to the surface is offered")
 	await _click(main.room_card._surface.get_global_rect().get_center())
-	stairs = main._check_room()
+	stairs = main.room_layout._check_room()
 	await _arrive()
 	await kit.shot("123h_to_the_surface")
 	if stairs.is_empty() or not stairs.ok or stairs.levels < 1 or not str(stairs.outlets[0].place).begins_with("outside") or main.room_card._surface.visible:
 		return kit.fail("stairs plan shots: up to the surface: %s" % stairs.get("text"))
-	main._room.merge({"from": cell, "to": cell, "levels": -1, "first": -1}, true)
+	main.room_layout._room.merge({"from": cell, "to": cell, "levels": -1, "first": -1}, true)
 	kit.key(KEY_HOME)
 	await kit.frames(3)
-	stairs = main._check_room()
+	stairs = main.room_layout._check_room()
 	if not stairs.ok or stairs.outlets.is_empty() or not str(stairs.outlets[0].place).begins_with("outside"):
 		return kit.fail("stairs plan shots: Home does not lead them up as their button does")
 	# Moved by a click, they still go there; told how far, they do not any more.
 	var moved := cell + Vector3i(1, 0, 1)
 	await _arrive()
 	await _click(main.camera.unproject_position(Vector3(moved) + Vector3(0.5, 0.0, 0.5)))
-	stairs = main._check_room()
+	stairs = main.room_layout._check_room()
 	if not stairs.ok or stairs.outlets.is_empty() or not str(stairs.outlets[0].place).begins_with("outside"):
 		return kit.fail("stairs plan shots: led up, then moved by a click: %s" % stairs.get("text"))
-	main._room = were
-	main._set_stairs(levels, levels)
+	main.room_layout._room = were
+	main.room_layout._set_stairs(levels, levels)
 	await kit.frames(3)
-	stairs = main._check_room()
+	stairs = main.room_layout._check_room()
 	# A click on a cell near them moves them there: it ordered them, and the dwarves dug at once.
 	for to: Vector3i in [Vector3i(hall.low.x, hall.low.y, hall.high.z), Vector3i(hall.high.x - 1, hall.low.y, hall.low.z + 1)]:
 		await _arrive()
 		await _click(main.camera.unproject_position(Vector3(to) + Vector3(0.5, 0.0, 0.5)))
-		stairs = main._check_room()
+		stairs = main.room_layout._check_room()
 		if stairs.is_empty() or stairs.start != to or stairs.levels != levels:
 			return kit.fail("stairs plan shots: a click on %s: %s from %s" % [to, stairs.get("text"), stairs.get("start")])
 	await _arrive()
@@ -184,7 +184,7 @@ func _from_a_room() -> bool:
 		return kit.fail("stairs plan shots: pulling them ordered something")
 	kit.key(KEY_ESCAPE)
 	await kit.frames(4)
-	return true if main._room.is_empty() and not main.grips.visible else kit.fail("stairs plan shots: Esc leaves them")
+	return true if main.room_layout._room.is_empty() and not main.grips.visible else kit.fail("stairs plan shots: Esc leaves them")
 
 
 ## Down from the grass over the hall, as far as its floor.
@@ -208,24 +208,24 @@ func _joins() -> bool:
 	kit.hover(at)
 	await kit.frames(4)
 	await kit.shot("123e_over_the_grass")
-	main._room = {"from": found.cell, "to": found.cell, "levels": found.levels, "turn": found.turn}
+	main.room_layout._room = {"from": found.cell, "to": found.cell, "levels": found.levels, "turn": found.turn}
 	await kit.frames(3)
 	await _arrive()
 	await kit.shot("123e_from_the_grass")
-	print("stairs plan: %s, told %s, joined %s" % [main._check_room().text, main.grips.told(), main.planning.joined])
-	if not main._check_room().ok:
-		return kit.fail("stairs plan shots: from the grass: %s" % main._check_room().text)
-	var laid: Dictionary = main._room.duplicate()
+	print("stairs plan: %s, told %s, joined %s" % [main.room_layout._check_room().text, main.grips.told(), main.planning.joined])
+	if not main.room_layout._check_room().ok:
+		return kit.fail("stairs plan shots: from the grass: %s" % main.room_layout._check_room().text)
+	var laid: Dictionary = main.room_layout._room.duplicate()
 	if not _card_reads("Dig them"):
 		return false
-	if not await _push(main.room_card._drop) or not main._room.is_empty() or not main.sim.designated_blocks().is_empty():
+	if not await _push(main.room_card._drop) or not main.room_layout._room.is_empty() or not main.sim.designated_blocks().is_empty():
 		return kit.fail("stairs plan shots: Drop them pressed, they are still there")
-	main._room = laid.duplicate()
+	main.room_layout._room = laid.duplicate()
 	await kit.frames(3)
 	await _arrive()
 	if not await _push(main.room_card._order) or main.sim.rooms_ordered().size() != 1:
 		return kit.fail("stairs plan shots: Dig them pressed, ordered: %s" % [main.sim.rooms_ordered()])
-	main.open_ordered_room(main.sim.rooms_ordered()[0])
+	main.room_layout.open_ordered_room(main.sim.rooms_ordered()[0])
 	await kit.frames(3)
 	await _arrive()
 	await kit.shot("123g_to_cancel")
@@ -239,12 +239,12 @@ func _joins() -> bool:
 		await kit.frames(3)
 	if not main.sim.rooms_ordered().is_empty():
 		return kit.fail("stairs plan shots: Cancel them pressed, they are still ordered")
-	main._room = laid
+	main.room_layout._room = laid
 	await kit.frames(3)
 	kit.key(KEY_ENTER)
 	await kit.frames(6)
 	await kit.shot("123f_ordered")
-	if main.sim.designated_blocks().is_empty() or not main._room.is_empty() or not _shown("once ordered"):
+	if main.sim.designated_blocks().is_empty() or not main.room_layout._room.is_empty() or not _shown("once ordered"):
 		return kit.fail("stairs plan shots: Enter orders nothing")
 	return true
 
@@ -254,7 +254,7 @@ func _card_reads(does: String) -> bool:
 	var card: Control = main.room_card
 	var place := card.get_global_rect()
 	print("card: %s | %s | %s | %s | %s at %s" % [card._title.text, card._verdict.text, card._order.text, card._drop.text, card._cancel.text, place])
-	if not card.visible or main.stairs_tag.visible or card._access.visible or card._title.text != main._check_room().label or not card._order.text.begins_with(does):
+	if not card.visible or main.stairs_tag.visible or card._access.visible or card._title.text != main.room_layout._check_room().label or not card._order.text.begins_with(does):
 		return kit.fail("stairs plan shots: the card says %s, %s" % [card._title.text, card._order.text])
 	for other: Rect2 in main.grips.places() + [main.section.get_global_rect(), main.tools.get_global_rect(), main.level_panel.get_global_rect()]:
 		if place.intersects(other):

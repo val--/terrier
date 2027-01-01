@@ -25,18 +25,18 @@ func _shapes_it() -> bool:
 	from.y = DEEP
 	main.sim.set_view_level(DEEP)
 	main._on_level_changed()
-	main._pull_room(from, from + Vector3i(4, 2, 3))
+	main.room_layout._pull_room(from, from + Vector3i(4, 2, 3))
 	main.section.access_chosen.emit("")
 	await _arrive()
 	await kit.frames(3)
 	await kit.shot("120a_grips")
 	for pull: Array in [["x0", 2], ["x1", 2], ["z0", 2], ["z1", 2], ["x1", -1], ["high", 1], ["high", -1], ["deep", 2]]:
 		var part: String = pull[0]
-		var was: Dictionary = main._check_room()
+		var was: Dictionary = main.room_layout._check_room()
 		var way: Vector3 = main.grips.SIDES.get(part, Vector3.UP)
 		if not await _pull_grip(part, way * pull[1]):
 			return false
-		var room: Dictionary = main._check_room()
+		var room: Dictionary = main.room_layout._check_room()
 		var low: Vector3i = was.low
 		var high: Vector3i = was.high
 		var by := Vector3i(way) * int(pull[1])
@@ -62,32 +62,32 @@ func _shapes_it() -> bool:
 	if not flashed.is_empty():
 		return kit.fail("room grips shots: what stands at %s shows over the pit while the room is pulled up" % [flashed.keys()])
 	for kind: String in ["add_ladder", "add_stairs"]:
-		var room: Dictionary = main._check_room()
-		var count: int = main._room_more.size()
+		var room: Dictionary = main.room_layout._check_room()
+		var count: int = main.room_layout._room_more.size()
 		var foot := Vector3(room.low.x + (0.5 if count == 0 else 2.5), room.low.y, room.high.z + 1.5)
 		var to: Vector2 = main.camera.unproject_position(foot)
 		await _drag(main.grips.middle_of(kind), to)
 		await kit.frames(3)
-		if main._room_more.size() != count + 1 or main._room_more[-1].z != int(kind == "add_stairs") \
-				or Vector2(main._room_more[-1].x, main._room_more[-1].y) != Vector2(foot.x, foot.z).floor():
-			return kit.fail("room grips shots: %s dragged to %s makes %s" % [kind, foot, main._room_more])
+		if main.room_layout._room_more.size() != count + 1 or main.room_layout._room_more[-1].z != int(kind == "add_stairs") \
+				or Vector2(main.room_layout._room_more[-1].x, main.room_layout._room_more[-1].y) != Vector2(foot.x, foot.z).floor():
+			return kit.fail("room grips shots: %s dragged to %s makes %s" % [kind, foot, main.room_layout._room_more])
 	await kit.shot("120a_ways_added")
 	if main.grips.top_of(1) == null:
 		return kit.fail("room grips shots: no grip on the stairs added")
-	var top: int = main._room_more[1].w
+	var top: int = main.room_layout._room_more[1].w
 	if not await _pull_grip("top:1", Vector3.DOWN):
 		return false
-	if main._room_more[1].w >= top:
-		return kit.fail("room grips shots: the stairs added, %d levels, are %d once pulled down" % [top, main._room_more[1].w])
+	if main.room_layout._room_more[1].w >= top:
+		return kit.fail("room grips shots: the stairs added, %d levels, are %d once pulled down" % [top, main.room_layout._room_more[1].w])
 	for left in [1, 0]:
 		var cross: Vector2 = main.grips.middle_of("del:%d" % left)
 		await _drag(cross, cross)
 		await kit.frames(3)
-		if main._room_more.size() != left:
-			return kit.fail("room grips shots: a click on the cross leaves %s" % [main._room_more])
+		if main.room_layout._room_more.size() != left:
+			return kit.fail("room grips shots: a click on the cross leaves %s" % [main.room_layout._room_more])
 	kit.key(KEY_ESCAPE)
 	await kit.frames(4)
-	return true if main._room.is_empty() and main.grips.part_at(_screen() / 2.0).is_empty() else kit.fail("room grips shots: the grips stay without a room")
+	return true if main.room_layout._room.is_empty() and main.grips.part_at(_screen() / 2.0).is_empty() else kit.fail("room grips shots: the grips stay without a room")
 
 
 ## The way in a room is given is taken off by its cross: it is refused until a ladder or stairs are added, then ordered with those alone.
@@ -99,25 +99,25 @@ func _without_way_in() -> bool:
 		low.x = maxi(low.x, 2)
 		main.sim.set_view_level(low.y)
 		main._on_level_changed()
-		main._pull_room(low, low + Vector3i(3, 1, 3))
+		main.room_layout._pull_room(low, low + Vector3i(3, 1, 3))
 		main.section.access_chosen.emit(kind)
 		await _arrive()
-		var room: Dictionary = main._check_room()
+		var room: Dictionary = main.room_layout._check_room()
 		if not room.ok or room.entry.is_empty():
 			return kit.fail("room grips shots: a room with no way in given: %s" % room.verdict)
 		var cross: Vector2 = main.grips.middle_of("drop")
 		await _drag(cross, cross)
 		await kit.frames(3)
-		room = main._check_room()
-		main.room_click()
-		if room.ok or not room.entry.is_empty() or main._room.is_empty():
+		room = main.room_layout._check_room()
+		main.room_layout.room_click()
+		if room.ok or not room.entry.is_empty() or main.room_layout._room.is_empty():
 			return kit.fail("room grips shots: with its way in taken off the room is %s" % room.verdict)
 		await _arrive()
 		await kit.shot("120b_no_way_in")
 		var pill: Vector2 = main.grips.middle_of(add)
 		await _drag(pill, pill)
 		await kit.frames(3)
-		room = main._check_room()
+		room = main.room_layout._check_room()
 		await kit.shot("120b_%s" % add)
 		if not room.ok or not room.entry.is_empty() or room.more.size() != 1:
 			return kit.fail("room grips shots: %s gives no way in: %s, %s" % [add, room.verdict, room.more])
@@ -125,11 +125,11 @@ func _without_way_in() -> bool:
 		cross = main.grips.middle_of("del:0")
 		await _drag(cross, cross)
 		await kit.frames(3)
-		if main._check_room().ok:
+		if main.room_layout._check_room().ok:
 			return kit.fail("room grips shots: ready with its only way in taken off")
 		main.section.access_chosen.emit("")  # the choice of an access gives one again
 		await kit.frames(3)
-		if not main._check_room().ok:
+		if not main.room_layout._check_room().ok:
 			return kit.fail("room grips shots: no way in given back")
 		kit.key(KEY_ESCAPE)
 		await kit.frames(4)
@@ -145,26 +145,26 @@ func _tells_joined() -> bool:
 	var low := Vector3i(over.low.x, maxi(over.low.y - 6, 1), over.low.z)
 	main.sim.set_view_level(low.y)
 	main._on_level_changed()
-	main._pull_room(low, low + Vector3i(5, 1, 4))
+	main.room_layout._pull_room(low, low + Vector3i(5, 1, 4))
 	main.section.access_chosen.emit("spiral")
-	main._put_access(low + Vector3i(2, 0, 2))
+	main.room_layout._put_access(low + Vector3i(2, 0, 2))
 	await _arrive()
-	main._raise_way(-1, over.low.y)
+	main.room_layout._raise_way(-1, over.low.y)
 	await kit.frames(4)
 	await _arrive()
 	await kit.shot("120c_joined")
 	var told: Array = main.grips.told()
 	if not told.any(func(t): return t.begins_with("Joins the room")) or main.planning.joined.is_empty():
-		return kit.fail("room grips shots: a spiral up to %s, level %d, tells %s: %s" % [over, over.low.y, told, main._check_room().outlets])
+		return kit.fail("room grips shots: a spiral up to %s, level %d, tells %s: %s" % [over, over.low.y, told, main.room_layout._check_room().outlets])
 	main.section.access_chosen.emit("")  # and a ladder beside it, two levels high
-	main._add_way(false, low + Vector3i(-1, 0, 2))
-	main._raise_way(0, low.y + 1)
+	main.room_layout._add_way(false, low + Vector3i(-1, 0, 2))
+	main.room_layout._raise_way(0, low.y + 1)
 	await kit.frames(4)
 	await _arrive()
 	await kit.shot("120c_stops_short")
 	told = main.grips.told()
 	if not told.any(func(t): return t.begins_with("Stops in the ground")):
-		return kit.fail("room grips shots: a ladder short of the room tells %s: %s" % [told, main._check_room().outlets])
+		return kit.fail("room grips shots: a ladder short of the room tells %s: %s" % [told, main.room_layout._check_room().outlets])
 	kit.key(KEY_ESCAPE)
 	await kit.frames(4)
 	return true if main.grips.told().is_empty() else kit.fail("room grips shots: the words stay without a room")
@@ -176,7 +176,7 @@ func _pull_grip(part: String, by: Vector3) -> bool:
 	await kit.frames(2)
 	var at: Vector2 = main.grips.middle_of(part)
 	if not at.is_finite() or not Rect2(Vector2.ZERO, _screen()).has_point(at):
-		return kit.fail("room grips shots: the grip %s is at %s, of %s for %s, held %s, seen %d" % [part, at, main.grips._grips, main._room, main._grab, main._seen])
+		return kit.fail("room grips shots: the grip %s is at %s, of %s for %s, held %s, seen %d" % [part, at, main.grips._grips, main.room_layout._room, main.room_layout._grab, main.room_layout._seen])
 	var stand: Vector3 = main.grips.anchor(part)
 	await _drag(at, at + main.camera.unproject_position(stand + by) - main.camera.unproject_position(stand))
 	await kit.frames(3)

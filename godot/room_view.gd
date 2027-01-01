@@ -71,16 +71,16 @@ func _outline_rooms() -> void:
 ## one over each block of its ladder, or each step of its stairs, or its spiral as it will stand, and each landing of it.
 func _show_room(room: Dictionary) -> void:
 	if not room.is_empty():
-		room.seen = main._seen
+		room.seen = main.room_layout._seen
 	main.section.show_room(room, floorf(main.get_viewport().get_visible_rect().size.x * SectionView.WIDTH),
-		not main._room.is_empty(), "none" if room.get("no_entry", false) and room.access.is_empty() else main._room_access, [main.sim.terrain_version(), main._orders_stamp])
+		not main.room_layout._room.is_empty(), "none" if room.get("no_entry", false) and room.access.is_empty() else main.room_layout._room_access, [main.sim.terrain_version(), main._orders_stamp])
 	main.minimap.section_line = main.section.line
 	var editing: int = -1 if room.is_empty() else room.ordered
 	if editing != main.room_tags.editing:
 		main.room_tags.editing = editing
 		_outline_rooms()
 	var key := [] if room.is_empty() or main.view_2d else [room.low, room.high, room.ok or room.as_is, room.access,
-		room.foot, room.laid, room.entry, room.way, room.more, room.get("stop_low"), room.get("stop_high"), room.get("arrival"), room.outlets, main._seen >= 0]
+		room.foot, room.laid, room.entry, room.way, room.more, room.get("stop_low"), room.get("stop_high"), room.get("arrival"), room.outlets, main.room_layout._seen >= 0]
 	if key == _room_key:
 		return
 	_room_key = key
@@ -88,7 +88,7 @@ func _show_room(room: Dictionary) -> void:
 		child.queue_free()
 	if key.is_empty():
 		return
-	if main._seen >= 0:
+	if main.room_layout._seen >= 0:
 		for out: Dictionary in room.outlets:
 			_show_outlet(out)
 	elif room.has("arrival"):  # where they lead to
@@ -97,11 +97,11 @@ func _show_room(room: Dictionary) -> void:
 	else:
 		for out: Dictionary in _arrivals(room):
 			_show_arrival(out, room)
-	var material := (_room_materials if main._seen < 0 else _under_materials)[0 if room.ok or room.as_is else 1]
+	var material := (_room_materials if main.room_layout._seen < 0 else _under_materials)[0 if room.ok or room.as_is else 1]
 	var low := Vector3(room.low)
 	var high := Vector3(room.high) + Vector3.ONE
 	_room_box(low, high, material)
-	for y in range(room.low.y + 1, room.high.y + 1) if main._seen < 0 else []:
+	for y in range(room.low.y + 1, room.high.y + 1) if main.room_layout._seen < 0 else []:
 		var fine := material.duplicate() as ShaderMaterial
 		fine.set_shader_parameter("fill", Color(0, 0, 0, 0))
 		fine.set_shader_parameter("width", 0.02)
@@ -117,7 +117,7 @@ func _show_room(room: Dictionary) -> void:
 		_way_boxes(way.way, way.rises)
 	var entry_rises: Array = room.entry.map(func(_b): return room.entry_rise) if room.entry_kind == "stairs" else []
 	_way_boxes(room.entry, entry_rises)  # its way in
-	if main._seen < 0:
+	if main.room_layout._seen < 0:
 		var stairs: bool = room.access == "stairs"
 		if stairs and room.goes_on:  # one staircase, one thread
 			var landing := [] if room.rises.size() == room.way.size() else [Vector3i.ZERO]

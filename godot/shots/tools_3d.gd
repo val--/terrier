@@ -166,7 +166,7 @@ func _click(cell: Vector2i) -> void:
 	await kit.frames(2)
 	kit.click(at)
 	await kit.frames(2)
-	if main._room.has("levels"):  # stairs placed, one level: ordered
+	if main.room_layout._room.has("levels"):  # stairs placed, one level: ordered
 		kit.key(KEY_ENTER)
 		await kit.frames(3)
 

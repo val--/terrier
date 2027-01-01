@@ -121,36 +121,36 @@ func _lays_out() -> bool:
 	var guides: Array = main.planning.guides
 	if guides.is_empty() or not guides[0].over or not guides[0].sides.has("x0") or not guides[0].sides.has("z0"):
 		return kit.fail("planning shots: drawn under a room, from its corner, told: %s" % [guides])
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	if room.is_empty() or room.low != from or Vector2i(room.high.x, room.high.z) != Vector2i(to.x, to.z):
 		return kit.fail("planning shots: drawn from %s to %s, laid out %s" % [from, to, room])
 	if main.planning.storey != Vector2i(room.low.y, room.high.y + 1) or main.planning.low.y >= room.low.y and room.low.y > 0:
 		return kit.fail("planning shots: the storey is %s, the pit from %s" % [main.planning.storey, main.planning.low])
 	await _drag_right(_screen() / 2.0, _screen() / 2.0 + Vector2(40, 0))
-	if main._room.is_empty():
+	if main.room_layout._room.is_empty():
 		return kit.fail("planning shots: turning the view drops the room")
 	for k in 9:  # all the way round, and pushed under the section: it comes out
 		if k == 8:
-			main._put_room(room.low + Vector3i(9, 0, -6))
+			main.room_layout._put_room(room.low + Vector3i(9, 0, -6))
 		else:
 			await _drag_right(_screen() / 2.0, _screen() / 2.0 + Vector2(150, 0))
 		await kit.real_seconds(1.0)
-		var there: Dictionary = main._check_room()
+		var there: Dictionary = main.room_layout._check_room()
 		var frame := Rect2(main.camera.unproject_position(there.low), Vector2.ZERO)
 		for corner: Vector3 in main.planning._corners(Vector3(there.low), Vector3(there.high + Vector3i.ONE)):
 			frame = frame.expand(main.camera.unproject_position(corner))
 		if frame.intersects(main.section.get_global_rect()) or not Rect2(Vector2.ZERO, _screen()).encloses(frame):
 			return kit.fail("planning shots: the room, at %s, is under the section, %s, or out of view (%d)" % [frame, main.section.get_global_rect(), k])
 	await kit.shot("119c_clear_of_the_section")
-	main._put_room(room.low + Vector3i(1, 0, 0))
+	main.room_layout._put_room(room.low + Vector3i(1, 0, 0))
 	await kit.real_seconds(1.0)
 	await kit.shot("119h_out_of_line")
 	if main.planning.guides.is_empty() or main.planning.guides[0].sides.has("x0") or not main.planning.guides[0].sides.has("z0"):
 		return kit.fail("planning shots: moved a cell aside, told: %s" % [main.planning.guides])
-	main._put_room(room.low)
+	main.room_layout._put_room(room.low)
 	main.section.access_chosen.emit("stairs")
 	await kit.real_seconds(1.0)
-	var stairs: Dictionary = main._check_room()
+	var stairs: Dictionary = main.room_layout._check_room()
 	for cell: Vector3i in stairs.way + stairs.entry:
 		for corner: Vector3 in main.planning._corners(Vector3(cell), Vector3(cell + Vector3i.ONE)):
 			var on: Vector2 = main.camera.unproject_position(corner)
@@ -167,7 +167,7 @@ func _lays_out() -> bool:
 	kit.key(KEY_X)
 	kit.key(KEY_ESCAPE)
 	await kit.frames(4)
-	return _shown("with the room dropped") if main._room.is_empty() else kit.fail("planning shots: Esc does not drop the room")
+	return _shown("with the room dropped") if main.room_layout._room.is_empty() else kit.fail("planning shots: Esc does not drop the room")
 
 
 func _opens_a_room() -> bool:
@@ -180,7 +180,7 @@ func _opens_a_room() -> bool:
 	await _drag(at, at)
 	await kit.frames(4)
 	await kit.shot("119e_a_room_opened")
-	var there: Dictionary = main._check_room()
+	var there: Dictionary = main.room_layout._check_room()
 	if there.is_empty() or not there.dug or there.low != room.low or main.sim.view_level() != room.low.y:
 		return kit.fail("planning shots: a click on %s opens %s on level %d" % [room, there, main.sim.view_level()])
 	kit.key(KEY_ESCAPE)

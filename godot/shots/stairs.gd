@@ -36,7 +36,7 @@ func _keys(key: Key, times := 1) -> Dictionary:
 	for i in times:
 		kit.key(key)
 		await kit.frames(3)
-	return main._check_room()
+	return main.room_layout._check_room()
 
 
 func _click_on(at: Vector2) -> void:
@@ -91,14 +91,14 @@ func _down() -> bool:
 	await kit.frames(4)
 	await kit.shot("113a_pointed_at")
 	await _click_on(at)
-	var stairs: Dictionary = main._check_room()
+	var stairs: Dictionary = main.room_layout._check_room()
 	await kit.shot("113b_placed")
 	var orders: int = main.sim.designated_blocks().size()
 	_button(Vector2(300, 700), true)
 	await kit.frames(2)
 	_button(Vector2(420, 640), false)
 	await kit.frames(2)
-	if main._room.is_empty() or main.sim.designated_blocks().size() != orders:
+	if main.room_layout._room.is_empty() or main.sim.designated_blocks().size() != orders:
 		return kit.fail("a drag beside the stairs ordered them")
 	kit.key(KEY_SPACE)
 	await kit.frames(2)
@@ -118,7 +118,7 @@ func _down() -> bool:
 	# A click on another cell takes them there as they are, and orders nothing; another brings them back.
 	for to: Vector3i in [cell + Vector3i(2, 0, 2), cell]:
 		await _click_on(main.camera.unproject_position(Vector3(to) + Vector3(0.5, 0.0, 0.5)))
-		stairs = main._check_room()
+		stairs = main.room_layout._check_room()
 		if stairs.get("start") != to or stairs.levels != -4 or main.sim.designated_blocks().size() != orders:
 			return kit.fail("stairs shots: a click on %s: %s from %s, %d orders" % [to, stairs.get("text"), stairs.get("start"), main.sim.designated_blocks().size()])
 	var was: Vector3i = stairs.low
@@ -127,7 +127,7 @@ func _down() -> bool:
 	if stairs.low == was or stairs.levels != -4:
 		return kit.fail("stairs shots: R leaves them at %s" % was)
 	await _pull_end(1, "113e_end_pulled")
-	stairs = main._check_room()
+	stairs = main.room_layout._check_room()
 	if stairs.levels != -3:
 		return kit.fail("stairs shots: their end pulled up a level: %s" % stairs.text)
 	stairs = await _keys(KEY_PAGEDOWN, top)
@@ -141,7 +141,7 @@ func _down() -> bool:
 	if not stairs.ok or stairs.levels != -most:
 		return kit.fail("stairs shots: Enter, too far: %s" % stairs.text)
 	await _keys(KEY_ESCAPE)
-	if not main._room.is_empty() or main.section.visible or main.stairs_tag.visible:
+	if not main.room_layout._room.is_empty() or main.section.visible or main.stairs_tag.visible:
 		return kit.fail("stairs shots: Esc leaves them")
 	main.set_view_2d(true)
 	main.map_camera.position = (Vector2(cell.x, cell.z) + Vector2(0.5, 0.5)) * main.slice.cell_size()
@@ -163,7 +163,7 @@ func _down() -> bool:
 ## The stairs laid out are ordered by Enter, not by a click at `at`, and dug: someone can get to their end.
 func _order_it(at: Vector2, stairs: Dictionary, ordered: String, dug: String) -> bool:
 	await _click_on(at)
-	var still: Dictionary = main._check_room()
+	var still: Dictionary = main.room_layout._check_room()
 	if not main.sim.designated_blocks().is_empty() or still.get("start") != stairs.start or still.levels != stairs.levels:
 		return kit.fail("stairs shots: a click on them orders or changes them: %s" % still.get("text"))
 	await _keys(KEY_ENTER)
@@ -174,7 +174,7 @@ func _order_it(at: Vector2, stairs: Dictionary, ordered: String, dug: String) ->
 	await kit.shot(ordered)
 	# Opened, then a click beside them: they stay as ordered, others are laid out there.
 	for room: Dictionary in main.sim.rooms_ordered().slice(0, 1):
-		main.open_ordered_room(room)
+		main.room_layout.open_ordered_room(room)
 		var orders: int = main.sim.designated_blocks().size()
 		var box := Rect2(room.low.x, room.low.z, room.high.x - room.low.x + 1, room.high.z - room.low.z + 1).grow(1.0)
 		var beside: Vector2 = at
@@ -186,8 +186,8 @@ func _order_it(at: Vector2, stairs: Dictionary, ordered: String, dug: String) ->
 				beside = at + far
 				break
 		await _click_on(beside)
-		if beside == at or main._room.has("id") or not main._room.has("levels") or main.sim.designated_blocks().size() != orders:
-			return kit.fail("stairs shots: a click beside stairs ordered lays out %s, %d orders of %d" % [main._room, main.sim.designated_blocks().size(), orders])
+		if beside == at or main.room_layout._room.has("id") or not main.room_layout._room.has("levels") or main.sim.designated_blocks().size() != orders:
+			return kit.fail("stairs shots: a click beside stairs ordered lays out %s, %d orders of %d" % [main.room_layout._room, main.sim.designated_blocks().size(), orders])
 		await _keys(KEY_ESCAPE)
 	# A room behind the camera has no place on the screen: the tag of another is still placed.
 	var rooms: Array = main.room_tags.rooms
@@ -230,7 +230,7 @@ func _up() -> bool:
 	await kit.frames(3)
 	var at: Vector2 = main.camera.unproject_position(Vector3(wall) + Vector3(0.5, 1.0, 0.5))
 	await _click_on(at)
-	var stairs: Dictionary = main._check_room()
+	var stairs: Dictionary = main.room_layout._check_room()
 	if stairs.get("start") != wall or stairs.levels != 1:
 		return kit.fail("stairs shots: from the wall %s: %s" % [wall, stairs.get("text")])
 	stairs = await _keys(KEY_PAGEUP)

@@ -8,7 +8,7 @@ const VIEW := ["", Vector2(32.0, 32.0), 10.0]
 
 
 func _shape_it() -> bool:
-	while main._room_height > 2:
+	while main.room_layout._room_height > 2:
 		kit.key(KEY_PAGEDOWN)
 		await kit.frames(3)
 	await _pull("ceiling", Vector2(0.0, -2.0))
@@ -17,7 +17,7 @@ func _shape_it() -> bool:
 
 
 func _dig_it() -> bool:
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	if not await _order_it(room, "a room with a ladder"):
 		return false
 	_look(VIEW)
@@ -26,7 +26,7 @@ func _dig_it() -> bool:
 		return false
 	await _press("stairs")
 	await kit.shot("102d_stairs_asked")
-	var changed: Dictionary = main._check_room()
+	var changed: Dictionary = main.room_layout._check_room()
 	print("stairs asked: %s" % main.message.text)
 	if not changed.ok or changed.access != "stairs" or changed.laid.is_empty():
 		return kit.fail("room change shots: no stairs to build: %s" % changed.text)
@@ -66,7 +66,7 @@ func _dig_it() -> bool:
 	if not await kit.pick_tool("room") or not await _open_it(changed, "", ""):
 		return false
 	await _pull("right", Vector2(1.0, 0.0), "102j_side_pulled")
-	var larger: Dictionary = main._check_room()
+	var larger: Dictionary = main.room_layout._check_room()
 	print("a side pulled: %s" % main.message.text)
 	if not larger.ok or larger.high.x != changed.high.x + 1:
 		return kit.fail("room change shots: not made larger: %s" % larger.text)
@@ -105,7 +105,7 @@ func _open_it(room: Dictionary, pointed: String, clicked: String) -> bool:
 		await kit.shot(pointed)
 	kit.click(at)
 	await kit.frames(4)
-	var there: Dictionary = main._check_room()
+	var there: Dictionary = main.room_layout._check_room()
 	if there.is_empty() or not there.as_is or there.low != room.low or there.high != room.high:
 		return kit.fail("room change shots: the click opens %s, not %s to %s" % [there, room.low, room.high])
 	print("clicked: %s" % main.message.text)

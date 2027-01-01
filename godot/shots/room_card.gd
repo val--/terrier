@@ -25,15 +25,15 @@ func run() -> bool:
 	low.x = maxi(low.x, 2)
 	main.sim.set_view_level(low.y)
 	main._on_level_changed()
-	main._pull_room(low, low + Vector3i(4, 2, 3))
-	if not await _reads("124a_ready", "ground above") or not main._check_room().ok:
-		return kit.fail("room card shots: it is not ready: %s" % main._check_room().verdict)
+	main.room_layout._pull_room(low, low + Vector3i(4, 2, 3))
+	if not await _reads("124a_ready", "ground above") or not main.room_layout._check_room().ok:
+		return kit.fail("room card shots: it is not ready: %s" % main.room_layout._check_room().verdict)
 	var stood: Vector2 = main.room_card.position
 	for kind: String in ["stairs", "spiral", ""]:
 		if not await _push(main.room_card._kinds[kind]):
 			return false
-		if main._room_access != kind or not await _reads("124b_%s" % (kind if kind else "ladder"), "5 × 4, 3 high"):
-			return kit.fail("room card shots: %s pressed, its access is %s" % [kind, main._room_access])
+		if main.room_layout._room_access != kind or not await _reads("124b_%s" % (kind if kind else "ladder"), "5 × 4, 3 high"):
+			return kit.fail("room card shots: %s pressed, its access is %s" % [kind, main.room_layout._room_access])
 		if main.room_card.position.distance_to(stood) > 2.0:
 			return kit.fail("room card shots: %s pressed, the card goes from %s to %s" % [kind, stood, main.room_card.position])
 	# It goes with its room when the view is panned.
@@ -44,14 +44,14 @@ func run() -> bool:
 	var now: Vector2 = main.room_card.position - main.camera.unproject_position(Vector3(low))
 	if main.room_card.position.distance_to(stood) < 20.0 or now.length() > off.length() + 260.0:
 		return kit.fail("room card shots: the view panned, the card goes from %s to %s of its room" % [off, now])
-	main._pull_room(low, low + Vector3i(4, 8, 3))
+	main.room_layout._pull_room(low, low + Vector3i(4, 8, 3))
 	if not await _reads("124c_too_high", "high") or not main.room_card._order.text.begins_with("Make it"):
 		return kit.fail("room card shots: too high, its button says %s" % main.room_card._order.text)
-	if not await _push(main.room_card._order) or not main._check_room().ok:
+	if not await _push(main.room_card._order) or not main.room_layout._check_room().ok:
 		return kit.fail("room card shots: made to fit, it is still refused")
 	if not await _push(main.room_card._order) or main.sim.rooms_ordered().size() != 1 or main.room_card.visible:
 		return kit.fail("room card shots: Dig it pressed, ordered: %s" % [main.sim.rooms_ordered()])
-	main.open_ordered_room(main.sim.rooms_ordered()[0])
+	main.room_layout.open_ordered_room(main.sim.rooms_ordered()[0])
 	if not await _reads("124d_ordered", "5 × 4") or not main.room_card._cancel.visible or not main.room_card._order.disabled:
 		return kit.fail("room card shots: ordered, its buttons are not those to cancel it")
 	if not await _push(main.room_card._cancel):
@@ -62,10 +62,10 @@ func run() -> bool:
 		await kit.frames(3)
 	if not main.sim.rooms_ordered().is_empty():
 		return kit.fail("room card shots: Cancel it pressed, it is still ordered")
-	main._open_dug_room(main.planning.rooms[0])
+	main.room_layout._open_dug_room(main.planning.rooms[0])
 	if not await _reads("124e_dug", "high") or not main.room_card._order.text.begins_with("Change it"):
 		return false
-	if not await _push(main.room_card._drop) or not main._room.is_empty() or main.room_ghost.visible:
+	if not await _push(main.room_card._drop) or not main.room_layout._room.is_empty() or main.room_ghost.visible:
 		return kit.fail("room card shots: closed, it is still laid out")
 	return true
 
@@ -85,7 +85,7 @@ func _reads(name: String, text: String) -> bool:
 	for other: Rect2 in main.grips.places() + [main.section.get_global_rect(), main.tools.get_global_rect(), main.level_panel.get_global_rect(), main.message.get_global_rect()]:
 		if place.intersects(other):
 			return kit.fail("room card shots: %s: at %s it covers %s" % [name, place, other])
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	var ghost: Vector3i = main.room_ghost.cell
 	if main.room_ghost.visible and (ghost.y != room.low.y or ghost in room.way or ghost in room.entry or ghost != ghost.clamp(room.low, room.high)):
 		return kit.fail("room card shots: %s: the ghost stands at %s" % [name, ghost])

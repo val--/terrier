@@ -14,7 +14,7 @@ func run() -> bool:
 	if not await _dig(3):
 		return false
 	var more: Array[Vector4i] = []
-	var given: Dictionary = main.sim.order_room(UNDER[0], UNDER[1], 2, "ladder", main.ANYWHERE, -1, 0, more, main.ANYWHERE)
+	var given: Dictionary = main.sim.order_room(UNDER[0], UNDER[1], 2, "ladder", main.room_layout.ANYWHERE, -1, 0, more, main.room_layout.ANYWHERE)
 	if not given.ok:
 		return kit.fail("model shots: the room under the fort refused: %s" % given.text)
 	if not await kit.step_until(func(): return main.sim.designated_blocks().is_empty(), Fort.DIG_LIMIT):
@@ -97,7 +97,7 @@ func _work_shows() -> bool:
 		return kit.fail("model shots: work shown with none to do: %s" % [main._work_signs.places])
 	var low: Vector3i = UNDER[1] + Vector3i(1, 0, -1)
 	var more: Array[Vector4i] = []
-	var given: Dictionary = main.sim.order_room(low, low + Vector3i(1, 0, 1), 2, "", main.ANYWHERE, -1, 0, more, main.ANYWHERE)
+	var given: Dictionary = main.sim.order_room(low, low + Vector3i(1, 0, 1), 2, "", main.room_layout.ANYWHERE, -1, 0, more, main.room_layout.ANYWHERE)
 	if not given.ok:
 		return kit.fail("model shots: more to dig refused: %s" % given.text)
 	main.markers._refresh_markers()

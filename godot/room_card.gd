@@ -66,7 +66,7 @@ func _init() -> void:
 	_paint(_cancel, TONES.bad)
 
 
-## Each frame: `room` (main.gd _check_room; empty: none), its access asked for, where it is on the screen, where the card may be and what it keeps clear
+## Each frame: `room` (room_layout.gd _check_room; empty: none), its access asked for, where it is on the screen, where the card may be and what it keeps clear
 ## of, and what it had better not hide (`better`); `held`: something is pulled, the card stays where it is and lets the mouse through; `view`: how
 ## the camera looks.
 func follow(room: Dictionary, asked: String, frame: Rect2, inside: Rect2, taken: Array, better: Array, held: bool, view: Variant) -> void:

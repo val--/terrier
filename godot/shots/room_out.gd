@@ -24,10 +24,10 @@ func run() -> bool:
 		return false
 	Engine.time_scale = 1.0
 	_look(["", Vector2(24.0, 27.0), 16.0])
-	main._room = {"from": Vector3i(17, 1, 24), "to": Vector3i(22, 1, 29)}
-	main._set_room_height(2)
+	main.room_layout._room = {"from": Vector3i(17, 1, 24), "to": Vector3i(22, 1, 29)}
+	main.room_layout._set_room_height(2)
 	main.section.access_chosen.emit("stairs")
-	main._put_entry(Vector3i(23, 1, 26))
+	main.room_layout._put_entry(Vector3i(23, 1, 26))
 	return await _into_the_hall() and await _on_the_meadow()
 
 
@@ -41,34 +41,34 @@ func _into_the_hall() -> bool:
 		return kit.fail("room out shots: out at %s, not in the hall" % at)
 	await _pull_out(at, at + Vector3i(0, 0, 2))
 	await kit.shot("118b_along_the_hall")
-	if _out().at != at + Vector3i(0, 0, 2) or main._check_room().entry[0] != Vector3i(23, 1, at.z + 2):
+	if _out().at != at + Vector3i(0, 0, 2) or main.room_layout._check_room().entry[0] != Vector3i(23, 1, at.z + 2):
 		return kit.fail("room out shots: pulled from %s to %s" % [at, _out().at])
 	return await _back("118c_back", 1)
 
 
 func _on_the_meadow() -> bool:
-	main._put_room(Vector3i(14, 2, 34))
-	main._room_entry = main.ANYWHERE
-	main._room_at = main.ANYWHERE
+	main.room_layout._put_room(Vector3i(14, 2, 34))
+	main.room_layout._room_entry = main.room_layout.ANYWHERE
+	main.room_layout._room_at = main.room_layout.ANYWHERE
 	main._update_hover(Vector2.ZERO)
 	await kit.frames(3)
 	if not await _see(0, "outside"):
 		return false
 	await kit.shot("118d_on_the_meadow")
 	var at: Vector3i = _out().at
-	var room: Dictionary = main._check_room()
-	var wall: Vector2i = main._out_of(Vector2i(room.entry[0].x, room.entry[0].z), room)
+	var room: Dictionary = main.room_layout._check_room()
+	var wall: Vector2i = main.room_layout._out_of(Vector2i(room.entry[0].x, room.entry[0].z), room)
 	var middle: Vector3i = (room.low + room.high) / 2
 	var to := Vector3i(middle.x, at.y, room.low.z - 3) if wall.y == 0 else Vector3i(room.high.x + 3, at.y, middle.z)
 	await _pull_out(at, to)
 	await kit.shot("118e_another_wall")
-	room = main._check_room()
-	if main._out_of(Vector2i(room.entry[0].x, room.entry[0].z), room) == wall or not _out().leads:
+	room = main.room_layout._check_room()
+	if main.room_layout._out_of(Vector2i(room.entry[0].x, room.entry[0].z), room) == wall or not _out().leads:
 		return kit.fail("room out shots: pulled to %s, it is %s, from %s" % [to, _out(), room.entry[0]])
-	main._add_way(false, Vector3i.DOWN)
+	main.room_layout._add_way(false, Vector3i.DOWN)
 	await kit.frames(3)
-	if main._check_room().outlets.size() != 2:
-		return kit.fail("room out shots: %s with a ladder more" % [main._check_room().outlets])
+	if main.room_layout._check_room().outlets.size() != 2:
+		return kit.fail("room out shots: %s with a ladder more" % [main.room_layout._check_room().outlets])
 	kit.click(main.section._face.global_position + main.section._buttons().see.get_center())
 	await _settle()
 	if not _seen_at(1, "outside"):
@@ -76,13 +76,13 @@ func _on_the_meadow() -> bool:
 	await kit.shot("118f_the_ladder")
 	kit.key(KEY_ESCAPE)
 	await _settle()
-	if main._seen >= 0 or not main._room.is_empty() or main.sim.view_level() != 2:
+	if main.room_layout._seen >= 0 or not main.room_layout._room.is_empty() or main.sim.view_level() != 2:
 		return kit.fail("room out shots: dropped, the view is on level %d" % main.sim.view_level())
 	return true
 
 
 func _out() -> Dictionary:
-	return main._check_room().outlets[main._seen]
+	return main.room_layout._check_room().outlets[main.room_layout._seen]
 
 
 func _settle() -> void:
@@ -98,10 +98,10 @@ func _see(index: int, place: String) -> bool:
 
 
 func _seen_at(index: int, place: String) -> bool:
-	var outlets: Array = main._check_room().outlets
-	print("ways out: %s, the view at %d, level %d" % [outlets, main._seen, main.sim.view_level()])
-	if main._seen != index:
-		return kit.fail("room out shots: the view is at %d, not %d" % [main._seen, index])
+	var outlets: Array = main.room_layout._check_room().outlets
+	print("ways out: %s, the view at %d, level %d" % [outlets, main.room_layout._seen, main.sim.view_level()])
+	if main.room_layout._seen != index:
+		return kit.fail("room out shots: the view is at %d, not %d" % [main.room_layout._seen, index])
 	var at: Vector3i = _out().at
 	var off := Vector2(main.rig.position.x - at.x - 0.5, main.rig.position.z - at.z - 0.5).length()
 	if main.sim.view_level() != at.y or off > 0.2:
@@ -115,7 +115,7 @@ func _back(shot: String, level: int) -> bool:
 	kit.key(KEY_O)
 	await _settle()
 	await kit.shot(shot)
-	if main._seen >= 0 or main.sim.view_level() != level:
+	if main.room_layout._seen >= 0 or main.sim.view_level() != level:
 		return kit.fail("room out shots: back on level %d, not %d" % [main.sim.view_level(), level])
 	return true
 

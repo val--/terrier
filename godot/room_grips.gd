@@ -1,5 +1,5 @@
 extends Control
-## What the room laid out is shaped by in the planning view (main.gd, `_pull_grip`): a grip on each of its sides, one over its ceiling, its level
+## What the room laid out is shaped by in the planning view (room_layout.gd, `_pull_grip`): a grip on each of its sides, one over its ceiling, its level
 ## in a pill that moves all of it up and down, one over each way out that goes as high as it is told, with a cross for those added, and two pills
 ## dragged to a wall for one more. Drawn over the world and under the panels; it takes no event: main.gd asks what is under the pointer.
 ## Beside where each way out comes out it is written whether it
@@ -45,7 +45,7 @@ func _init(sim: TerrierSim, rig: Node3D) -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 
 
-## Each frame: the grips of `room` (main.gd _check_room; empty: none), `part` of it pointed at or held; `arrivals`: where its ways out come out (room_view.gd _arrivals); `card`: where its card
+## Each frame: the grips of `room` (room_layout.gd _check_room; empty: none), `part` of it pointed at or held; `arrivals`: where its ways out come out (room_view.gd _arrivals); `card`: where its card
 ## stands (room_card.gd), kept clear of what is written of them,
 ## and tied to it by a line.
 func follow(room: Dictionary, part: String, arrivals: Array = [], card := Rect2()) -> void:

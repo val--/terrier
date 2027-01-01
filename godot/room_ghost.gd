@@ -11,7 +11,7 @@ var _rig: DwarfRig
 var cell := Vector3i.MIN
 
 
-## Each frame: in the room `room` (main.gd _check_room; empty: none), turned to the camera, which looks towards `ahead`.
+## Each frame: in the room `room` (room_layout.gd _check_room; empty: none), turned to the camera, which looks towards `ahead`.
 func follow(room: Dictionary, ahead: Vector3) -> void:
 	cell = place_in(room)
 	visible = cell != Vector3i.MIN

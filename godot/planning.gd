@@ -202,7 +202,7 @@ func _size_for(middle: Vector3) -> float:
 	return clampf(2.0 * ROOM * maxf(wide.y, wide.x / screen.aspect()), SIZES.x, SIZES.y)
 
 
-## Each frame: the pit round what is dug and the room laid out (`room`: main.gd _check_room, or empty), on the storey `level`, `tall` levels high;
+## Each frame: the pit round what is dug and the room laid out (`room`: room_layout.gd _check_room, or empty), on the storey `level`, `tall` levels high;
 ## nothing is written over the places `grips` of the screen.
 func follow(room: Dictionary, level: int, tall: int, grips: Array[Rect2] = []) -> void:
 	_grips = grips

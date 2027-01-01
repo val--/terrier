@@ -379,7 +379,7 @@ func order_on_map(block: Vector3i, rise := Vector3i.ZERO, down := false) -> Stri
 		return ""
 	click(at)
 	await frames(4)
-	if main._room.has("levels"):  # the stairs tool's, placed, the game paused: one level, ordered
+	if main.room_layout._room.has("levels"):  # the stairs tool's, placed, the game paused: one level, ordered
 		key(KEY_ENTER)
 		await frames(4)
 	await seconds(0.2)

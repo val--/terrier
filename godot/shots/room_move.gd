@@ -21,7 +21,7 @@ func run() -> bool:
 	main._on_level_changed()
 	if not await _lay_out():
 		return false
-	main._set_room_height(3)
+	main.room_layout._set_room_height(3)
 	_look(["", Vector2(36.0, 29.0), 18.0])
 	await kit.frames(3)
 	var tick: int = main.sim.tick_count()
@@ -30,13 +30,13 @@ func run() -> bool:
 	await kit.shot("106a_paused")
 	if not kit.GameSpeed.paused() or not main.pause_mark.visible or main.sim.tick_count() != tick:
 		return kit.fail("room move shots: the game goes on while a room is laid out")
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	var middle := Vector3i(room.low.x + 1, room.high.y, room.low.z + 1)
 	await _drag(_top(middle), _top(middle + Vector3i(2, 0, 1)))
 	await kit.shot("106b_dragged")
 	if not _is_at(room.low + Vector3i(2, 0, 1), "dragged"):
 		return false
-	room = main._check_room()
+	room = main.room_layout._check_room()
 	print("room: %s" % main.message.text)
 	if room.access != "ladder":
 		return kit.fail("room move shots: no ladder: %s" % room.text)
@@ -44,7 +44,7 @@ func run() -> bool:
 	var wall: Vector3i = room.wall
 	await _drag(_top(top), _top(Vector3i(room.low.x - 1, top.y, room.low.z + 1)))
 	await kit.shot("106c_ladder_dragged")
-	room = main._check_room()
+	room = main.room_layout._check_room()
 	if room.wall == wall or room.foot.x != room.low.x - 1:
 		return kit.fail("room move shots: the ladder at %s, wall %s (was %s)" % [room.foot, room.wall, wall])
 	var kept: Vector3i = room.foot - room.low
@@ -53,13 +53,13 @@ func run() -> bool:
 	await kit.shot("106d_in_the_section")
 	if not _is_at(room.low + Vector3i.DOWN - s._right, "moved in the section"):
 		return false
-	room = main._check_room()
+	room = main.room_layout._check_room()
 	if main.sim.view_level() != room.low.y or room.ok and room.foot - room.low != kept:
 		return kit.fail("room move shots: level %d, ladder %s" % [main.sim.view_level(), room.foot])
-	main._put_room(room.low + Vector3i.UP)
-	var floor_low: Vector3i = main._check_room().low
+	main.room_layout._put_room(room.low + Vector3i.UP)
+	var floor_low: Vector3i = main.room_layout._check_room().low
 	main.set_view_2d(true)  # drops it
-	main._room = {"from": floor_low, "to": floor_low + Vector3i(room.high.x - room.low.x, 0, room.high.z - room.low.z)}
+	main.room_layout._room = {"from": floor_low, "to": floor_low + Vector3i(room.high.x - room.low.x, 0, room.high.z - room.low.z)}
 	await kit.frames(4)
 	var at: Vector2 = kit.cell_on_screen(floor_low + Vector3i(1, 0, 1))
 	await _drag(at, kit.cell_on_screen(floor_low + Vector3i(2, 0, 1)))
@@ -68,25 +68,25 @@ func run() -> bool:
 		return false
 	kit.click(kit.cell_on_screen(floor_low + Vector3i(2, 0, 1)))
 	await kit.frames(4)
-	if main._room.is_empty() or not main.sim.designated_blocks().is_empty():
+	if main.room_layout._room.is_empty() or not main.sim.designated_blocks().is_empty():
 		return kit.fail("room move shots: a click ordered it")
 	kit.key(KEY_ENTER)
 	await kit.frames(6)
-	if not main._room.is_empty() or main.sim.designated_blocks().is_empty() or kit.GameSpeed.paused() or main.pause_mark.visible:
+	if not main.room_layout._room.is_empty() or main.sim.designated_blocks().is_empty() or kit.GameSpeed.paused() or main.pause_mark.visible:
 		return kit.fail("room move shots: Enter orders nothing, or the game stays paused: %s" % main.message.text)
 	if not await kit.press_pause(true):
 		return false
-	main._room = {"from": floor_low, "to": floor_low + Vector3i(3, 0, 3)}
+	main.room_layout._room = {"from": floor_low, "to": floor_low + Vector3i(3, 0, 3)}
 	await kit.frames(3)
 	kit.key(KEY_ESCAPE)
 	await kit.frames(4)
-	if not main._room.is_empty() or not kit.GameSpeed.paused():
+	if not main.room_layout._room.is_empty() or not kit.GameSpeed.paused():
 		return kit.fail("room move shots: paused by the player, it goes on once the room is dropped")
 	return await kit.press_pause(false)
 
 
 func _is_at(low: Vector3i, what: String) -> bool:
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	print("%s: %s" % [what, room.low])
 	return true if room.low == low else kit.fail("room move shots: %s to %s, not %s" % [what, room.low, low])
 

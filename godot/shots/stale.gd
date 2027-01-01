@@ -66,7 +66,7 @@ func _stones_put_down() -> String:
 
 
 func _order(access: String, side: Vector3i, ordered: int) -> String:
-	var given: Dictionary = main.sim.order_room(LOW, LOW + side, HEIGHT, access, main.ANYWHERE, ordered, 0, [] as Array[Vector4i], main.ANYWHERE)
+	var given: Dictionary = main.sim.order_room(LOW, LOW + side, HEIGHT, access, main.room_layout.ANYWHERE, ordered, 0, [] as Array[Vector4i], main.room_layout.ANYWHERE)
 	main._orders_changed()
 	return "" if given.ok else given.text
 

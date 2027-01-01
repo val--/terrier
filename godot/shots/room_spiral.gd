@@ -5,26 +5,26 @@ extends "res://shots/room_stairs.gd"
 ## alone, 2 by 2, up to the open air (101i), dug (101j), two levels up (101k). Fails unless it goes where the pointer says, and is dug as laid out and walked.
 
 func _shape_it() -> bool:
-	while main._room_height > 2:
+	while main.room_layout._room_height > 2:
 		kit.key(KEY_PAGEDOWN)
 		await kit.frames(3)
 	await _pull("ceiling", Vector2(0.0, -1.0))
 	await _pull("right", Vector2(1.0, 0.0))
 	await _press("spiral")
 	await kit.shot("101a_spiral")
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	print("room with a spiral: %s" % room.text)
 	if room.access != "spiral" or not room.ok:
 		return kit.fail("room spiral shots: no spiral: %s" % room.text)
 	var was: Vector3i = room.foot
 	var to: int = room.high.x - 1 if was.x < room.high.x - 1 else room.low.x
 	await _pull("access", Vector2(to - was.x, 0.0), "101b_slid")
-	room = main._check_room()
+	room = main.room_layout._check_room()
 	if room.foot.x != to:
 		return kit.fail("room spiral shots: slid to %s, not %d: %s" % [room.foot, to, room.text])
 	var other: int = room.low.x if to != room.low.x else room.high.x - 1
 	await _pull("access", Vector2(other - to, 0.0))
-	room = main._check_room()
+	room = main.room_layout._check_room()
 	if room.foot.x != other:
 		return kit.fail("room spiral shots: put at %s, not %d: %s" % [room.foot, other, room.text])
 	await _press("turn")
@@ -38,7 +38,7 @@ func _shape_it() -> bool:
 
 
 func _dig_it() -> bool:
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	kit.key(KEY_ENTER)
 	await kit.frames(4)
 	if main.sim.designated_blocks().is_empty() or main.section.visible:
@@ -81,14 +81,14 @@ func _dig_well(room: Dictionary) -> bool:
 	if not await kit.pick_tool("room"):
 		return false
 	var low := Vector3i(room.low.x, LEVEL, room.high.z + 1)
-	main._room = {"from": low, "to": low + Vector3i(1, 0, 1)}
+	main.room_layout._room = {"from": low, "to": low + Vector3i(1, 0, 1)}
 	kit.hover(_on_screen(low))
 	await kit.frames(4)
-	var well: Dictionary = main._check_room()
+	var well: Dictionary = main.room_layout._check_room()
 	while well.ok and well.over > 0 and well.high.y - well.low.y < 20:
 		kit.key(KEY_PAGEUP)
 		await kit.frames(3)
-		well = main._check_room()
+		well = main.room_layout._check_room()
 	print("stairwell: %s" % main.message.text)
 	if not well.ok or not well.well or well.high.y - well.low.y < 6:
 		return kit.fail("room spiral shots: no stairwell: %s" % well.text)

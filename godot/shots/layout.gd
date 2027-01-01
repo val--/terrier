@@ -311,12 +311,12 @@ func _laid_out_first() -> bool:
 	await kit.frames(3)
 	kit.hover(main.get_viewport().get_visible_rect().get_center())
 	await kit.frames(3)
-	main.stairs_click(main.get_viewport().get_visible_rect().get_center())
+	main.room_layout.stairs_click(main.get_viewport().get_visible_rect().get_center())
 	await kit.frames(3)
 	kit.key(KEY_V)
 	await kit.frames(3)
-	if main._room.is_empty() or main.eye.visible or main.wardrobe.visible:
-		return kit.fail("layout shots: stairs laid out: %s, what he sees %s, his looks %s" % [not main._room.is_empty(), main.eye.visible, main.wardrobe.visible])
+	if main.room_layout._room.is_empty() or main.eye.visible or main.wardrobe.visible:
+		return kit.fail("layout shots: stairs laid out: %s, what he sees %s, his looks %s" % [not main.room_layout._room.is_empty(), main.eye.visible, main.wardrobe.visible])
 	kit.key(KEY_ESCAPE)
 	await kit.frames(3)
 	main.pick_tool(tool)

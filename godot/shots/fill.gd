@@ -5,7 +5,7 @@ extends "res://shots/room_change.gd"
 
 
 func _dig_it() -> bool:
-	var room: Dictionary = main._check_room()
+	var room: Dictionary = main.room_layout._check_room()
 	if not await _order_it(room, "a room"):
 		return false
 	_look(VIEW)
