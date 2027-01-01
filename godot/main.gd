@@ -181,9 +181,6 @@ var _room_entry := ANYWHERE
 var _no_entry := false
 var _room_more: Array[Vector4i] = []
 const MOST_WAYS := 6
-## Half the width of the thread up planned stairs, and how thick their landings are drawn, in cells.
-const THREAD := 0.07
-const LANDING := 0.12
 ## A room two high, and a level of ground over it: how far under the ground the planning view opens at the least.
 const UNDER := 3
 ## What the mouse holds of the room laid out, in the view (_room_press); empty: nothing.
@@ -226,6 +223,7 @@ const SaveGame := preload("res://save_game.gd")
 const GroundItems := preload("res://ground_items.gd")
 const TreeCrowns := preload("res://tree_crowns.gd")
 const OrderMarkers := preload("res://order_markers.gd")
+const RoomView := preload("res://room_view.gd")
 ## The dark panel behind the help and level lines (they run over bright grass and sky).
 const HUD_PANEL := HudStyle.BACK
 ## What the tool bar, the journal and the eye leave under them: the message's line.
@@ -239,6 +237,8 @@ const MAP_LEAST := 110.0
 ## solid ground's fill, the unknown's black) reads on the dark panel.
 const LEGEND_FRAME := Color(0.56, 0.59, 0.64)
 
+## How the rooms and stairs are drawn in the 3D view: the one laid out, with its ways out, and the outlines and marks of those ordered (room_view.gd).
+var room_view := RoomView.new(self)
 ## The orders' markers: a box on each block to dig, a wedge on a ramp to carve, a mark round a tree to fell, fitted to the level cut (order_markers.gd).
 var markers := OrderMarkers.new(self)
 ## The trees as they fall, and the crowns thinned before what they hide (tree_crowns.gd).
@@ -291,15 +291,6 @@ var planning: Planning
 var plan_rooms := true
 ## The level shown before the view opened, and the one it took so that a room fits under the ground, when it did.
 var _level_before := Vector2i(-1, -1)
-var _arrival_material: ShaderMaterial
-var _arrow_material: StandardMaterial3D
-## The arrow's mesh (_arrow), made once.
-var _arrow_mesh: ArrayMesh
-var _astray_material: StandardMaterial3D
-## The room's box while the view is where a way out of it comes out.
-var _under_materials: Array[ShaderMaterial] = []
-var _room_outlines: Node3D
-var _outlines_key := []
 var minimap_on := true
 ## Time spent in the bridge (sim advance, plus the 3D terrain rebuild in 3D) and in the hover
 ## pick last frame, for the F3 readout and --bench.
@@ -408,22 +399,6 @@ var _seen_from := {}
 var _seen_at := Vector3i.ZERO
 ## The room already dug under the pointer (_dug_room_at).
 var _dug_room := {}
-## The stones to lay, before and once ordered.
-var _stone_material: ShaderMaterial
-## The spiral of the room laid out: orange, seen through the terrain, its steps in lighter and darker shades.
-var _spiral_material: ShaderMaterial
-## Its preview in 3D: a box as high as the room and one per ladder block, seen through the ground, in the
-## orders' orange, red when refused (_show_room), and what it was built for.
-var _room_preview: Node3D
-var _room_materials: Array[ShaderMaterial] = []
-var _room_key := []
-var _outline_materials := {}
-var _far_materials := {}
-## Where a way out of the room laid out gets somewhere, and where it does not (`_show_arrival`).
-var _joined_material: ShaderMaterial
-var _joined_arrow: StandardMaterial3D
-var _astray_box: ShaderMaterial
-var _cut_materials := {}
 ## The column the levels are stepped over (_hold_column).
 var _held := {}
 ## Counts the orders given or cancelled and the stockpile changes made on the map
@@ -602,47 +577,47 @@ func _ready() -> void:
 	var hollow := Shader.new()  # its far edges too
 	hollow.code = over_all.code.replace("cull_back", "cull_disabled")
 	for tint: Color in [LADDER_TINT, REFUSED_COLOR]:
-		_room_materials.append(_edged(hollow, Color(tint, 0.035), Color(tint, 0.95), _drag_box.size))
-	_spiral_material = ShaderMaterial.new()
-	_spiral_material.shader = preload("res://spiral_ghost.gdshader")
-	_spiral_material.set_shader_parameter("tint", LADDER_TINT)
-	_stone_material = _edged(over_all, Color(STONE_TINT, 0.2), Color(STONE_TINT, 0.9), _drag_box.size)
-	_arrival_material = _edged(over_all, Color(SectionView.NOTE, 0.22), SectionView.NOTE, _drag_box.size)
-	_arrow_material = StandardMaterial3D.new()
-	_arrow_material.albedo_color = SectionView.NOTE
-	_arrow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_arrow_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_arrow_material.no_depth_test = true
-	_arrow_material.render_priority = 3
-	_joined_material = _edged(over_all, Color(RoomTags.TONES.good, 0.35), RoomTags.TONES.good, _drag_box.size)
-	_joined_material.render_priority = 4  # over the spiral it is the end of
-	_joined_arrow = _arrow_material.duplicate()
-	_joined_arrow.albedo_color = Color.WHITE
-	_joined_arrow.render_priority = 5
-	_astray_box = _edged(over_all, Color(REFUSED_COLOR, 0.35), REFUSED_COLOR, _drag_box.size)
-	_astray_box.render_priority = 4
-	_astray_material = _arrow_material.duplicate()
-	_astray_material.albedo_color = REFUSED_COLOR
+		room_view._room_materials.append(_edged(hollow, Color(tint, 0.035), Color(tint, 0.95), _drag_box.size))
+	room_view._spiral_material = ShaderMaterial.new()
+	room_view._spiral_material.shader = preload("res://spiral_ghost.gdshader")
+	room_view._spiral_material.set_shader_parameter("tint", LADDER_TINT)
+	room_view._stone_material = _edged(over_all, Color(STONE_TINT, 0.2), Color(STONE_TINT, 0.9), _drag_box.size)
+	room_view._arrival_material = _edged(over_all, Color(SectionView.NOTE, 0.22), SectionView.NOTE, _drag_box.size)
+	room_view._arrow_material = StandardMaterial3D.new()
+	room_view._arrow_material.albedo_color = SectionView.NOTE
+	room_view._arrow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	room_view._arrow_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	room_view._arrow_material.no_depth_test = true
+	room_view._arrow_material.render_priority = 3
+	room_view._joined_material = _edged(over_all, Color(RoomTags.TONES.good, 0.35), RoomTags.TONES.good, _drag_box.size)
+	room_view._joined_material.render_priority = 4  # over the spiral it is the end of
+	room_view._joined_arrow = room_view._arrow_material.duplicate()
+	room_view._joined_arrow.albedo_color = Color.WHITE
+	room_view._joined_arrow.render_priority = 5
+	room_view._astray_box = _edged(over_all, Color(REFUSED_COLOR, 0.35), REFUSED_COLOR, _drag_box.size)
+	room_view._astray_box.render_priority = 4
+	room_view._astray_material = room_view._arrow_material.duplicate()
+	room_view._astray_material.albedo_color = REFUSED_COLOR
 	for tint: Color in [LADDER_TINT, REFUSED_COLOR]:
-		_under_materials.append(_edged(hollow, Color(tint, 0.02), Color(tint, 0.3), _drag_box.size))
+		room_view._under_materials.append(_edged(hollow, Color(tint, 0.02), Color(tint, 0.3), _drag_box.size))
 	markers._marker_stone = BoxMesh.new()
 	markers._marker_stone.size = Vector3.ONE * 0.94
 	var stone := _edged(preload("res://drag_box.gdshader"), Color(STONE_TINT, 0.28), ORDER_EDGE, markers._marker_stone.size)
 	stone.set_shader_parameter("width", ORDER_EDGE_WIDTH)
 	markers._marker_stone.material = stone
-	_room_preview = Node3D.new()
-	add_child(_room_preview)
-	_room_outlines = Node3D.new()
-	add_child(_room_outlines)
+	room_view._room_preview = Node3D.new()
+	add_child(room_view._room_preview)
+	room_view._room_outlines = Node3D.new()
+	add_child(room_view._room_outlines)
 	for tone: String in RoomTags.TONES:
 		# Work under way in the orders' orange: green was lost on the grass, and told nothing of what it was round.
 		var tint: Color = ORDER_COLOR if tone == "good" else RoomTags.TONES[tone]
 		var thin := _edged(hollow, Color(tint, 0.0), Color(tint, 0.8), _drag_box.size)
 		thin.set_shader_parameter("width", 0.035)
-		_outline_materials[tone] = thin
+		room_view._outline_materials[tone] = thin
 		var line := _edged(preload("res://drag_box.gdshader"), Color(tint, 0.0), Color(tint, 0.85), _drag_box.size)
 		line.set_shader_parameter("width", 0.05)
-		_cut_materials[tone] = line
+		room_view._cut_materials[tone] = line
 		var site := ShaderMaterial.new()
 		site.shader = preload("res://site_mark.gdshader")
 		site.set_shader_parameter("tint", tint)
@@ -651,7 +626,7 @@ func _ready() -> void:
 		hidden.shader = _seen_through(site.shader)
 		hidden.set_shader_parameter("through", 0.3)
 		site.next_pass = hidden
-		_far_materials[tone] = site
+		room_view._far_materials[tone] = site
 	_blocked_tile = PlaneMesh.new()
 	_blocked_tile.size = Vector2.ONE * 0.96
 	var red := StandardMaterial3D.new()
@@ -746,7 +721,7 @@ func _ready() -> void:
 	room_ghost = RoomGhost.new()
 	add_child(room_ghost)
 	room_tags.opened.connect(open_ordered_room)
-	room_tags.pointed_at.connect(_outline_rooms)
+	room_tags.pointed_at.connect(room_view._outline_rooms)
 	$HUD.add_child(room_tags)
 	$HUD.move_child(room_tags, 0)  # under the panels
 	$HUD.add_child(stairs_tag)
@@ -884,14 +859,14 @@ func _process(delta: float) -> void:
 		crowns._roll_logs(delta)
 		var rebuilt := world.sync_terrain()
 		_work_marks.follow(sim, world, sim.view_level() if _level_cut() else -1)
-		_mark_sites(real)
+		room_view._mark_sites(real)
 		if world.roofs() != _roofs:
 			_roofs = world.roofs()
 			XRay.set_roofs(_roofs)
 			_apply_cut()  # the boulders' depth fade goes by them
 		if planning.on:
 			planning.pointed = _planned_room()
-			var arrivals: Array = _arrivals(_check_room()) if _has_grips() else []
+			var arrivals: Array = room_view._arrivals(_check_room()) if _has_grips() else []
 			grips.lowest = tools.get_global_rect().position.y
 			grips.follow(_check_room() if _has_grips() else {}, _over_grip, arrivals, room_card.get_rect() if room_card.visible else Rect2())
 			planning.joined = arrivals.filter(func(out): return out.leads).map(func(out): return out.at)
@@ -1005,14 +980,14 @@ func _process(delta: float) -> void:
 	_rehover()
 	_place_stairs_tag()
 	room_tags.visible = view_2d or (_level_cut() and not looking) or planning.on
-	_room_outlines.visible = room_tags.visible
+	room_view._room_outlines.visible = room_tags.visible
 	if room_tags.visible:
 		var panels := [tools, minimap, section, room_card, journal, level_panel, colony, side, help, message, new_game, sky_clock, speed_keys, supplies, leave_room].filter(func(c): return c.visible)
 		var held: Array = panels.map(func(c): return c.get_global_rect())
 		if planning.on and not view_2d:
 			held += planning.ruler
 		if room_tags.follow(real, _drag.is_empty() and _ladder.is_empty(), held):
-			_outline_rooms()
+			room_view._outline_rooms()
 	hover_usec = Time.get_ticks_usec() - start
 	# The hovered dwarf (on the map): what he does and why, under the level line; several on one
 	# cell: each with his activity.
@@ -2777,32 +2752,6 @@ func _place_stairs_tag() -> void:
 	stairs_tag.follow(stairs, end, Rect2(6.0, under + 6.0, right - 12.0, tools.get_rect().position.y - under - 40.0), half)
 
 
-## The rooms in 3D, each in the colour of its tag, but the one laid out: on the level shown a line round it on the ground cut there, behind what
-## stands before it (a whole box ran across the dwarves and what they dig); off it, their place on the ground only.
-func _outline_rooms() -> void:
-	var key := []
-	if not view_2d:
-		for room: Dictionary in room_tags.rooms:
-			# On another level it is shown while its tag is pointed at only: all the time, it lay over what is there.
-			if room.id != room_tags.editing and (room.away == 0 or room.id == room_tags.pointed):
-				key.append([room.low, room.high, room.tone, room.away != 0, room_tags.mark_height(room), world.cut_height() if _level_cut() else INF])
-	if key == _outlines_key:
-		return
-	_outlines_key = key
-	for child in _room_outlines.get_children():
-		child.queue_free()
-	for one: Array in key:
-		var low := Vector3(one[0])
-		var high := Vector3(one[1]) + Vector3.ONE
-		if one[3]:  # whole, through the ground, it seemed to stand on the meadow
-			low.y = one[4]
-			high.y = low.y + 0.04
-		elif is_finite(one[5]):
-			low = Vector3(low.x - 0.03, one[5] + 0.01, low.z - 0.03)
-			high = Vector3(high.x + 0.03, one[5] + 0.05, high.z + 0.03)
-		_room_box(low, high, (_far_materials if one[3] else _cut_materials if is_finite(one[5]) else _outline_materials)[one[2]], _room_outlines)
-
-
 ## Lays the room ordered `room` (TerrierSim.rooms_ordered) out as it is, to be changed, called off, or given a way in; the room tool is
 ## taken, and its floor's level shown.
 func open_ordered_room(room: Dictionary) -> void:
@@ -3594,227 +3543,6 @@ func _check_room() -> Dictionary:
 	return _room_check
 
 
-## The room laid out (`room`: _check_room; empty: none) in the section and, in 3D, as a box over all of
-## it, drawn over the ground that hides it and past the level cut, a fine line at each level, and
-## one over each block of its ladder, or each step of its stairs, or its spiral as it will stand, and each landing of it.
-func _show_room(room: Dictionary) -> void:
-	if not room.is_empty():
-		room.seen = _seen
-	section.show_room(room, floorf(get_viewport().get_visible_rect().size.x * SectionView.WIDTH),
-		not _room.is_empty(), "none" if room.get("no_entry", false) and room.access.is_empty() else _room_access, [sim.terrain_version(), _orders_stamp])
-	minimap.section_line = section.line
-	var editing: int = -1 if room.is_empty() else room.ordered
-	if editing != room_tags.editing:
-		room_tags.editing = editing
-		_outline_rooms()
-	var key := [] if room.is_empty() or view_2d else [room.low, room.high, room.ok or room.as_is, room.access,
-		room.foot, room.laid, room.entry, room.way, room.more, room.get("stop_low"), room.get("stop_high"), room.get("arrival"), room.outlets, _seen >= 0]
-	if key == _room_key:
-		return
-	_room_key = key
-	for child in _room_preview.get_children():
-		child.queue_free()
-	if key.is_empty():
-		return
-	if _seen >= 0:
-		for out: Dictionary in room.outlets:
-			_show_outlet(out)
-	elif room.has("arrival"):  # where they lead to
-		var to := Vector3(room.arrival)
-		_room_box(to, to + Vector3(1.0, 0.12, 1.0), _arrival_material)
-	else:
-		for out: Dictionary in _arrivals(room):
-			_show_arrival(out, room)
-	var material := (_room_materials if _seen < 0 else _under_materials)[0 if room.ok or room.as_is else 1]
-	var low := Vector3(room.low)
-	var high := Vector3(room.high) + Vector3.ONE
-	_room_box(low, high, material)
-	for y in range(room.low.y + 1, room.high.y + 1) if _seen < 0 else []:
-		var fine := material.duplicate() as ShaderMaterial
-		fine.set_shader_parameter("fill", Color(0, 0, 0, 0))
-		fine.set_shader_parameter("width", 0.02)
-		_room_box(Vector3(low.x, y, low.z), Vector3(high.x, y + 0.001, high.z), fine)
-	if room.access == "spiral":
-		var spiral := MeshInstance3D.new()
-		spiral.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		spiral.mesh = world.spiral_ghost(room.way.slice(0, room.rises.size()), room.rises, false, true, _spiral_material)
-		_room_preview.add_child(spiral)
-	else:
-		_way_boxes(room.way, room.rises)
-	for way: Dictionary in room.more:
-		_way_boxes(way.way, way.rises)
-	var entry_rises: Array = room.entry.map(func(_b): return room.entry_rise) if room.entry_kind == "stairs" else []
-	_way_boxes(room.entry, entry_rises)  # its way in
-	if _seen < 0:
-		var stairs: bool = room.access == "stairs"
-		if stairs and room.goes_on:  # one staircase, one thread
-			var landing := [] if room.rises.size() == room.way.size() else [Vector3i.ZERO]
-			_way_thread(room.way + room.entry, room.rises + landing + entry_rises)
-		else:
-			if stairs:
-				_way_thread(room.way, room.rises)
-			_way_thread(room.entry, entry_rises)
-		for i: int in room.more.size():
-			var leads: bool = not room.outlets.any(func(out): return out.part == "way:%d" % i and not out.leads)
-			_way_thread(room.more[i].way, room.more[i].rises, leads)
-	for block: Vector3i in room.laid:  # a stone each
-		if not block in room.way or room.access == "spiral":
-			_room_box(Vector3(block) + Vector3.ONE * 0.04, Vector3(block) + Vector3.ONE * 0.96, _stone_material)
-	if room.has("stop_low"):
-		_room_box(Vector3(room.stop_low) - Vector3.ONE * 0.03, Vector3(room.stop_high) + Vector3.ONE * 1.03, _ladder_materials[1])
-	for landing: Vector3i in room.landings:
-		var at := Vector3(landing)
-		_room_box(at, at + Vector3(1.0, 0.06, 1.0), _ladder_materials[0])
-
-
-## Where the ways out of the room laid out come out, as `outlets`, with its own ladder or spiral raised over its ceiling that stops in the ground.
-func _arrivals(room: Dictionary) -> Array:
-	if room.is_empty():
-		return []
-	if room.has("stairs"):  # their tag says the rest: they may well lead to what is not dug yet
-		return room.outlets.filter(func(out): return out.leads)
-	var all: Array = room.outlets.duplicate()
-	var top: Variant = room.landings[-1] if room.access == "spiral" and not room.landings.is_empty() else room.way[-1] if room.access == "ladder" and not room.way.is_empty() else null
-	var goes_on: bool = top != null and room.entry.any(func(b: Vector3i) -> bool: return (b - top).length_squared() <= 3)
-	if top != null and top.y > room.high.y and not goes_on and not all.any(func(out): return out.part == "access"):
-		all.append({"part": "access", "at": top, "towards": Vector3i.ZERO, "leads": false, "place": "stops in the ground at level %s" % sim.level_name(top.y)})
-	return all
-
-
-## Under the room laid out, looked at itself: green where a way out gets somewhere, with the hole a spiral comes up by; red where it stops in the ground.
-func _show_arrival(out: Dictionary, room: Dictionary) -> void:
-	var at := Vector3(out.at)
-	var material := _joined_material if out.leads else _astray_box
-	if not out.leads:
-		_room_box(at, at + Vector3.ONE, material)
-		return
-	_room_box(at + Vector3(0.0, 0.02, 0.0), at + Vector3(1.0, 0.14, 1.0), material)
-	if out.part == "access" and room.access == "spiral":
-		var hole := Vector3(room.foot.x, at.y + 0.02, room.foot.z)
-		_room_box(hole, hole + Vector3(2.0, 0.05, 2.0), material)
-	_arrow_at(out, _joined_arrow)
-
-
-## Where a way out comes out (`out`: one of `outlets`): the square one sets foot on, and an arrow the way one walks there.
-func _show_outlet(out: Dictionary) -> void:
-	var at := Vector3(out.at)
-	if not out.leads:
-		_room_box(at, at + Vector3.ONE, _ladder_materials[1])
-		return
-	_room_box(at + Vector3(0.0, 0.02, 0.0), at + Vector3(1.0, 0.14, 1.0), _arrival_material)
-	_arrow_at(out, _arrow_material)
-
-
-## An arrow on the square a way out comes out on, the way one walks there.
-func _arrow_at(out: Dictionary, material: Material) -> void:
-	if out.towards == Vector3i.ZERO:
-		return
-	var arrow := MeshInstance3D.new()
-	arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	arrow.mesh = _arrow()
-	arrow.material_override = material
-	arrow.position = Vector3(out.at) + Vector3(0.5, 0.2, 0.5)
-	arrow.rotation.y = atan2(-out.towards.x, -out.towards.z)
-	_room_preview.add_child(arrow)
-
-
-## A flat arrow to -z, over the square it starts on and into the next.
-func _arrow() -> ArrayMesh:
-	if _arrow_mesh != null:
-		return _arrow_mesh
-	var points := PackedVector3Array()
-	for at: Vector2 in [Vector2(-0.12, 0.35), Vector2(-0.12, -0.65), Vector2(0.12, -0.65), Vector2(-0.12, 0.35), Vector2(0.12, -0.65), Vector2(0.12, 0.35),
-			Vector2(-0.36, -0.6), Vector2(0.0, -1.15), Vector2(0.36, -0.6)]:
-		points.append(Vector3(at.x, 0.0, at.y))
-	_arrow_mesh = _mesh_of(points)
-	return _arrow_mesh
-
-
-## A mesh of the triangles whose corners are `points`, three by three.
-static func _mesh_of(points: PackedVector3Array) -> ArrayMesh:
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = points
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
-
-
-## The way one walks up stairs, from their foot to where they come out, as one ribbon and an arrow: flights and landings read as one staircase.
-## `rises`: the way each flight goes, zero for a landing, as for the blocks past its end. Red and with no arrow when it `leads` nowhere.
-func _way_thread(way: Array, rises: Array, leads := true) -> void:
-	if way.is_empty() or rises.is_empty():
-		return
-	var points: Array[Vector3] = []
-	var last := Vector3.ZERO
-	for i: int in way.size():
-		var middle := Vector3(way[i]) + Vector3(0.5, 0.16, 0.5)
-		var rise := Vector3(rises[i]) if i < rises.size() else Vector3.ZERO
-		if rise == Vector3.ZERO:
-			points.append(middle)
-			continue
-		points.append(middle - rise * 0.5)
-		points.append(middle + rise * 0.5 + Vector3.UP)
-		last = rise
-	if leads:
-		points.append(points[-1] + last * 0.7)
-	var ribbon := PackedVector3Array()
-	for i in points.size() - 1:
-		var along := points[i + 1] - points[i]
-		if along.length() < 0.01:
-			continue
-		var side := along.cross(Vector3.UP).normalized() * THREAD
-		ribbon.append_array([points[i] - side, points[i + 1] - side, points[i + 1] + side, points[i] - side, points[i + 1] + side, points[i] + side])
-	var tip := points[-1]
-	var wide := last.cross(Vector3.UP) * THREAD * 3.5
-	if leads:
-		ribbon.append_array([tip - wide, tip + last * 0.5, tip + wide])
-	var thread := MeshInstance3D.new()
-	thread.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	thread.mesh = _mesh_of(ribbon)
-	thread.material_override = _arrow_material if leads else _astray_material
-	_room_preview.add_child(thread)
-
-
-## The boxes of a ladder's levels, or of stairs: `rises`, the way each flight goes.
-func _way_boxes(way: Array, rises: Array) -> void:
-	for i: int in way.size():
-		var at := Vector3(way[i])
-		if i >= rises.size():
-			_room_box(at, at + Vector3(1.0, 1.0 if rises.is_empty() else LANDING, 1.0), _ladder_materials[0])
-			continue
-		# A flight: four steps, on the rock left under them.
-		var rise := Vector3(rises[i])
-		var middle := at + Vector3(0.5, 0.0, 0.5)
-		var across := Vector3(0.5, 0.0, 0.5) * (Vector3.ONE - rise.abs())
-		for step in 4:
-			var one := middle + rise * (step / 4.0 - 0.5) - across
-			var other := middle + rise * ((step + 1) / 4.0 - 0.5) + across + Vector3.UP * (step + 0.5) / 4.0
-			_room_box(one.min(other), one.max(other), _ladder_materials[0])
-
-
-func _room_box(low: Vector3, high: Vector3, material: Material, parent := _room_preview) -> void:
-	var box := MeshInstance3D.new()
-	box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	box.mesh = _drag_box
-	box.material_override = material
-	box.position = (low + high) / 2.0
-	box.scale = (high - low) / _drag_box.size
-	parent.add_child(box)
-
-
-## Looking only, at any level, outdoors or at the model, nothing drawn to help with building lies over the scene: a small sign tells where work is
-## going on.
-func _mark_sites(delta: float) -> void:
-	var only_looks := not _tools_on()
-	if _work_signs.visible != only_looks:
-		_work_signs.visible = only_looks
-		$Markers.visible = not only_looks
-		_work_marks.visible = not only_looks
-	if only_looks:
-		_work_signs.follow(sim, world, sim.view_level() if _level_cut() else -2 if modelled() else -1, _orders_stamp, camera, delta)
-
-
 ## What the ladder tool placed would order from its level to the shown one
 ## (TerrierSim.check_ladder), asked again when the level, the sim's tick or the orders change
 ## (_orders_stamp: paused, orders change with no tick).
@@ -3941,7 +3669,7 @@ func _update_hover(screen_pos: Vector2) -> void:
 	# The room tool's floor laid out: the section, on the map its rectangle, in 3D its box.
 	var room := _check_room()
 	_keep_seen(room)
-	_show_room(room)
+	room_view._show_room(room)
 	if not room.is_empty():
 		# The section says the rest of it, but for the stones it takes.
 		var size := Vector3i(room.high) - Vector3i(room.low) + Vector3i.ONE
@@ -4425,7 +4153,7 @@ func _orders_changed() -> void:
 	_orders_stamp += 1
 	markers._refresh_markers()
 	room_tags.refresh()
-	_outline_rooms()
+	room_view._outline_rooms()
 
 
 ## An order given or cancelled: a line in the journal, the colony's events. The bottom message,

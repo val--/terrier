@@ -46,14 +46,14 @@ func run() -> bool:
 	main.sim.set_view_level(main.sim.dwarf_cell(0).y)
 	main._on_level_changed()
 	await _film(NEAR, "104d_from_the_surface")
-	if main._room_outlines.get_child_count() > 0:
+	if main.room_view._room_outlines.get_child_count() > 0:
 		return kit.fail("room orders shots: from the surface, the room is drawn over the grass")
 	kit.hover(main.room_tags.tag_of(main.room_tags.rooms[0].id).get_global_rect().get_center())
 	await kit.frames(4)
 	await kit.shot("104d_its_tag_pointed_at")
-	if main._room_outlines.get_child_count() == 0:
+	if main.room_view._room_outlines.get_child_count() == 0:
 		return kit.fail("room orders shots: from the surface, its tag pointed at does not show its place")
-	var place: Node3D = main._room_outlines.get_child(-1)
+	var place: Node3D = main.room_view._room_outlines.get_child(-1)
 	if not main.room_tags.line_of(main.room_tags.rooms[0]).ends_with("below") or place.scale.y > 0.1:
 		return kit.fail("room orders shots: from the surface, the room does not tell it is lower")
 	await kit.park_mouse()

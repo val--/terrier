@@ -119,7 +119,7 @@ func _work_shows() -> bool:
 		return kit.fail("model shots: the orders are not marked with a tool in hand")
 	kit.key(KEY_0)
 	await kit.real_seconds(1.0)
-	if main.sim.view_level() != low.y or not _only_signs() or main.room_tags.visible or main._room_outlines.visible:
+	if main.sim.view_level() != low.y or not _only_signs() or main.room_tags.visible or main.room_view._room_outlines.visible:
 		return kit.fail("model shots: 0 on level %d does not leave the signs alone (level %d, signs %s)" % [low.y, main.sim.view_level(), main._work_signs.places])
 	# The room has one sign, with how far it is, a line round it and what is left hatched.
 	var signs: Node3D = main._work_signs

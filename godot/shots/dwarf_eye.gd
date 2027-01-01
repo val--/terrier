@@ -42,7 +42,7 @@ func run() -> bool:
 	await kit.shot("122a_dwarf_eye")
 	var whole := await _seen(eye, "122a_seen")
 	# No help is on his layer, and the pictures with and without them are the same.
-	var helps: Array = [main.get_node("Markers"), main.highlight, main._work_marks, main._work_signs, main._room_outlines, main.items._tiles]
+	var helps: Array = [main.get_node("Markers"), main.highlight, main._work_marks, main._work_signs, main.room_view._room_outlines, main.items._tiles]
 	for help: Node in helps:
 		for part in [help] + help.find_children("*", "VisualInstance3D", true, false):
 			if part is VisualInstance3D and part.layers & DwarfEye.SEEN:

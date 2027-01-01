@@ -45,7 +45,7 @@ func _init(sim: TerrierSim, rig: Node3D) -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 
 
-## Each frame: the grips of `room` (main.gd _check_room; empty: none), `part` of it pointed at or held; `arrivals`: where its ways out come out (main.gd _arrivals); `card`: where its card
+## Each frame: the grips of `room` (main.gd _check_room; empty: none), `part` of it pointed at or held; `arrivals`: where its ways out come out (room_view.gd _arrivals); `card`: where its card
 ## stands (room_card.gd), kept clear of what is written of them,
 ## and tied to it by a line.
 func follow(room: Dictionary, part: String, arrivals: Array = [], card := Rect2()) -> void:

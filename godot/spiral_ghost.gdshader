@@ -1,4 +1,4 @@
-// The spiral staircase of a room laid out (main.gd _show_room, TerrierView.spiral_ghost): in one tint, its treads lighter than their
+// The spiral staircase of a room laid out (room_view.gd _show_room, TerrierView.spiral_ghost): in one tint, its treads lighter than their
 // sides, over all that hides it. Its own near faces hide its far ones, by their depth brought in front of everything's.
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_always, cull_back, shadows_disabled, fog_disabled;

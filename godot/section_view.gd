@@ -1,5 +1,5 @@
 extends PanelContainer
-## The room tool's section, under the mini-map while a room is laid out (main.gd _show_room): the ground cut
+## The room tool's section, under the mini-map while a room is laid out (room_view.gd _show_room): the ground cut
 ## upright through the room, as the colony knows it (TerrierSim.section):
 ## sky, soil, rooms, ladders and orders, the room in the middle of it with a dwarf in it for scale, how high it is
 ## and how much ground is left over it. The ground is cut at the room's front; the room is seen into, as a stage: its floor rises to the wall

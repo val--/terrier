@@ -1,4 +1,4 @@
-// The place of a room ordered on another level, on the ground shown (main.gd _outline_rooms): a dashed line with a dark rim round it,
+// The place of a room ordered on another level, on the ground shown (room_view.gd _outline_rooms): a dashed line with a dark rim round it,
 // so it reads on grass as on rock. Flat: only the top of its box is drawn.
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
