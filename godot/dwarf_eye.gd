@@ -127,7 +127,8 @@ func view_size() -> Vector2i:
 	return _view.size
 
 
-## Its picture has another size, and nothing in it yet: it is drawn this very frame, or the next when already past.
+## Its picture has another size, and nothing in it yet: it is drawn this very frame, or the next when already past. And at the next step of
+## `_wait` once more: nothing to see.
 func _draw_anew() -> void:
 	_wait = 0.0
 	if visible and lids < 1.0:
