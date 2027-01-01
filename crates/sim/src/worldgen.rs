@@ -71,15 +71,17 @@ pub struct Generated {
 /// The widest and deepest world a new game may have (`check_size`): the largest measured
 /// (README "Performance", world size).
 const MAX_SIDE: i32 = 256;
+/// The least a mountainside fits in.
+pub const SMALLEST: Pos = Pos::new(24, 16, 16);
 
-/// Whether `generate` takes this size, and why not in the player's words: at least 24 by 16
-/// across and 16 levels for a mountainside to fit, at most `MAX_SIDE` across.
+/// Whether `generate` takes this size, and why not in the player's words: at least `SMALLEST`, at most
+/// `MAX_SIDE` across.
 pub fn check_size(size: Pos) -> Result<(), String> {
-    if size.x < 24 || size.z < 16 || size.y < 16 {
+    if size.x < SMALLEST.x || size.z < SMALLEST.z || size.y < SMALLEST.y {
         Err(format!(
-            "world {} x {} with {} levels is too small for a mountainside: at least 24 x 16 \
-             with 16 levels",
-            size.x, size.z, size.y
+            "world {} x {} with {} levels is too small for a mountainside: at least {} x {} \
+             with {} levels",
+            size.x, size.z, size.y, SMALLEST.x, SMALLEST.z, SMALLEST.y
         ))
     } else if size.x > MAX_SIDE || size.z > MAX_SIDE {
         Err(format!(

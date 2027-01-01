@@ -15,7 +15,7 @@ use std::path::Path;
 use godot::prelude::*;
 use terrier_sim::level::Level;
 use terrier_sim::path::{Reach, ladder_mouth, standing_position};
-use terrier_sim::worldgen::{DEFAULT_SIZE, Land, check_size};
+use terrier_sim::worldgen::{DEFAULT_SIZE, Land, SMALLEST, check_size};
 use terrier_sim::{
     Access, Activity, Block, BlockKind, ChunkPos, DIG_HIT_TICKS, DigError, Dir, DugRoom, Dwarf,
     DwarfId, Event, FixedClock, HUNGER_FULL, ItemKind, MORE_WAYS, MoreWay, MoveKind, Movement,
@@ -48,8 +48,9 @@ use crate::{dict, dir_vector, floor_centre, ramp_vector, to_pos, to_v3i};
 /// At most this many ticks per frame; a longer stall drops time instead of bursting.
 const MAX_TICKS_PER_FRAME: u32 = 8;
 
-/// The world until `new_game` or `load_game`, the smallest there is: nobody sees it, and the whole of another would be thrown away.
-const SMALLEST: Pos = Pos::new(24, 16, 16);
+/// The world until `new_game` or `load_game`: nobody plays it, and the whole of a larger one would be thrown away. It is still there as the
+/// game quits on an argument refused.
+const FIRST: Pos = SMALLEST;
 
 #[derive(GodotClass)]
 #[class(base=Node)]
@@ -90,7 +91,7 @@ pub struct TerrierSim {
     needs: bool,
     /// Hidden caverns in this game's world and every new one's (`set_caverns`); none by default.
     caverns: bool,
-    /// How the lowland of this game's world and every new one's lies (`new_game`).
+    /// How the lowland of every new game's world lies (`new_game`), this one's too but for a game loaded: a save does not say.
     land: Land,
     /// For the stairs tool: the cell last asked about (`tool_order`), up or down, and the ramp
     /// proposed there (`stairs::ways`). Kept while the cursor stays on that cell and the sim accepts it, so the
@@ -171,7 +172,7 @@ impl INode for TerrierSim {
     fn init(base: Base<Node>) -> Self {
         let mut this = Self {
             seed: 42,
-            sim: Sim::with_size(42, SMALLEST, START_DWARVES, false),
+            sim: Sim::with_size(42, FIRST, START_DWARVES, false),
             clock: FixedClock::default(),
             facing: Vec::new(),
             dig_check: DigCheckCache::default(),
