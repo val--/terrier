@@ -116,14 +116,14 @@ func _until(done: Callable, limit: float) -> bool:
 	return true
 
 
-## The mean frame time (ms) over 60 frames of the view as it stands, vsync off.
+## The mean frame time (ms) over 60 frames of the view as it stands, no cap on the frame rate.
 func _frame_ms() -> float:
-	var vsync := DisplayServer.window_get_vsync_mode()
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var most := Engine.max_fps
+	Engine.max_fps = 0
 	for i in 10:
 		await kit.node.get_tree().process_frame
 	var start := Time.get_ticks_usec()
 	for i in 60:
 		await kit.node.get_tree().process_frame
-	DisplayServer.window_set_vsync_mode(vsync)
+	Engine.max_fps = most
 	return snappedf((Time.get_ticks_usec() - start) / 60000.0, 0.01)

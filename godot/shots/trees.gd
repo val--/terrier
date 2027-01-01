@@ -355,14 +355,14 @@ func _until(done: Callable, limit: float) -> bool:
 	return true
 
 
-## Prints the mean frame time over 120 frames of the view as it stands, vsync off.
+## Prints the mean frame time over 120 frames of the view as it stands, no cap on the frame rate.
 func _frame_ms(label: String) -> void:
-	var vsync := DisplayServer.window_get_vsync_mode()
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var most := Engine.max_fps
+	Engine.max_fps = 0
 	await _frames(10)
 	var start := Time.get_ticks_usec()
 	await _frames(120)
-	DisplayServer.window_set_vsync_mode(vsync)
+	Engine.max_fps = most
 	print("trees_frame %s ms=%.2f" % [label, (Time.get_ticks_usec() - start) / 120000.0])
 
 

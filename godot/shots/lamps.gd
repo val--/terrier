@@ -96,14 +96,12 @@ func _order(room: Rect2i) -> bool:
 	return true
 
 
-## Prints the median frame time (ms) of the whole fort's view, the lamps off and on in turn, vsync off,
+## Prints the median frame time (ms) of the whole fort's view, the lamps off and on in turn, no cap on the frame rate,
 ## game time stopped: the drawing's own cost.
 func _time(crowd: bool) -> void:
 	_look(VIEWS[1 if crowd else 0])
 	var count: int = world_lamps().size() if crowd else main.dwarves.size()
-	var vsync := DisplayServer.window_get_vsync_mode()
 	var most := Engine.max_fps
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = 0
 	var ms := {false: [], true: []}
 	var gpu := {false: [], true: []}
@@ -130,7 +128,6 @@ func _time(crowd: bool) -> void:
 		gpu[on].sort()
 		print("lamps_frame lamps=%d on=%s ms=%.2f p95=%.2f gpu=%.2f" % [count, on,
 			ms[on][ms[on].size() / 2], ms[on][ms[on].size() * 95 / 100], gpu[on][gpu[on].size() / 2]])
-	DisplayServer.window_set_vsync_mode(vsync)
 	Engine.max_fps = most
 
 

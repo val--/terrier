@@ -55,11 +55,11 @@ func run() -> bool:
 	return await layout.hud_shot("41c_big_whole_world")
 
 
-## Prints the frame's cost now, the camera still, vsync off: over FRAMES frames after WARM, the
+## Prints the frame's cost now, the camera still, no cap on the frame rate: over FRAMES frames after WARM, the
 ## mean and the slowest tenth's mean of the wall-clock frame time, and the mean GPU and render CPU
 ## times (RenderingServer's viewport measures; llvmpipe under xvfb: only ratios mean anything).
 func _cost(what: String) -> void:
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
 	var vp: RID = main.get_viewport().get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(vp, true)
 	await kit.frames(WARM)

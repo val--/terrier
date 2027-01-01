@@ -135,10 +135,8 @@ func _time_shadows() -> void:
 	var view := kit.node.get_viewport().get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(view, true)
 	main.lamplight = false  # his frames leave them as they are
-	var vsync := DisplayServer.window_get_vsync_mode()
 	var most := Engine.max_fps
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)  # capped, the GPU slows down
-	Engine.max_fps = 0
+	Engine.max_fps = 0  # capped, the GPU slows down
 	var ms := {0: [], 24: []}
 	for r in RUNS:
 		for count in ms:
@@ -153,7 +151,6 @@ func _time_shadows() -> void:
 		ms[count].sort()
 		print("shadows_frame figures=%d gpu=%.2f" % [count, ms[count][ms[count].size() / 2]])
 	main.lamplight = true
-	DisplayServer.window_set_vsync_mode(vsync)
 	Engine.max_fps = most
 
 
