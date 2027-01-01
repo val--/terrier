@@ -7,8 +7,7 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled, 
 const int BITES = 8;
 // How far a raw wall stands out of the block at most (mesher.rs ROUGH_ROCK): the box goes that far.
 const float ROUGH = 0.25;
-// The camera of a dwarf's eyes (dwarf_eye.gd SEEN).
-const uint EYE = uint(1 << 18);
+#include "res://eyes.gdshaderinc"
 
 // Hits landed / hits needed, 0 to 1, as shown: it catches up with each hit.
 uniform float damage = 0.0;

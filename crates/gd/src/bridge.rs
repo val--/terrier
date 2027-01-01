@@ -2198,6 +2198,12 @@ impl TerrierSim {
         jitter(to_pos(cell))
     }
 
+    /// How many logs a felled tree leaves.
+    #[func]
+    fn logs_per_tree(&self) -> i32 {
+        terrier_sim::LOGS_PER_TREE as i32
+    }
+
     #[func]
     fn world_size(&self) -> Vector3i {
         to_v3i(self.sim.world().size())

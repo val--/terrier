@@ -38,8 +38,8 @@ varying float origin_y;
 varying flat float buried;
 varying float up;
 
-// A dwarf's eyes (dwarf_eye.gd SEEN) do not see through the ground.
-const uint EYE = 262144u;
+// A dwarf's eyes do not see through the ground (EYE).
+#include "res://eyes.gdshaderinc"
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;

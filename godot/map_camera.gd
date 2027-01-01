@@ -6,7 +6,7 @@ extends Camera2D
 
 const ZOOM_MIN := 0.6
 const ZOOM_MAX := 10.0
-const ZOOM_STEP := 1.15  # per wheel notch or zoom key press
+const ZOOM_STEP := preload("res://camera_rig.gd").ZOOM_STEP
 const PAN_SPEED := 700.0  # screen pixels per second (real ones: it pans while paused)
 const GameSpeed := preload("res://game_speed.gd")
 

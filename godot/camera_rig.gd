@@ -28,7 +28,7 @@ const FAR := 1000.0
 ## The zoom's limits, in metres of view height at the look-at point.
 const ZOOM_MIN := 8.0
 const ZOOM_MAX := 160.0
-const ZOOM_STEP := 1.15  # per wheel notch or zoom key press
+const ZOOM_STEP := 1.15  # per wheel notch or zoom key press; the two maps' too
 ## The view is this many metres tall at start. At 24 the dwarf (0.86 m) is about 26 px tall in the
 ## 720 px window, against 15 px at the old 42, and the view still spans about 40 blocks across;
 ## four zoom steps out (24 x 1.15^4 = 42) give back the whole-map view.

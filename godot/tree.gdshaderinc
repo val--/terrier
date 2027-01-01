@@ -17,6 +17,7 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 #include "res://above_cut.gdshaderinc"
 #include "res://wind.gdshaderinc"
 #include "res://clouds.gdshaderinc"
+#include "res://eyes.gdshaderinc"
 
 // The hour's light, where the sun's own is not it (daylight.gd).
 global uniform vec3 open_light;
@@ -111,9 +112,7 @@ void vertex() {
 	VERTEX += vec3(dot(moved, x) / dot(x, x), dot(moved, y) / dot(y, y), dot(moved, z) / dot(z, z));
 }
 
-// A dwarf's eyes (dwarf_eye.gd SEEN): the tree as it is, neither thinned nor greyed for the main view.
-const uint EYE = 262144u;
-
+// For a dwarf's eyes (EYE), the tree as it is, neither thinned nor greyed for the main view.
 void fragment() {
 	bool eye = CAMERA_VISIBLE_LAYERS == EYE;
 	if (!IN_SHADOW_PASS && !eye && thinned_out(FRAGCOORD.xy, thin)) {

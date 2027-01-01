@@ -4930,7 +4930,7 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 
 ## Where the logs of the felled `prop` lie at first: along its trunk, end to end.
 func _trunk_logs(prop: Node3D) -> Array:
-	var many := 3  # the sim's LOGS_PER_TREE
+	var many: int = sim.logs_per_tree()
 	var part := Props.trunk_length(prop.get_meta("variant"), prop.get_meta("height")) / many
 	return range(many).map(func(i: int):
 		return prop.transform * Transform3D(Basis(), Vector3.UP * part * (i + 0.5)))
