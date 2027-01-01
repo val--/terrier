@@ -3,6 +3,8 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
 
+#include "res://box_edge.gdshaderinc"
+
 uniform vec4 fill : source_color = vec4(1.0, 0.36, 0.0, 0.1);
 uniform vec4 edge : source_color = vec4(1.0, 0.36, 0.0, 0.95);
 uniform float width = 0.06;
@@ -21,7 +23,7 @@ varying vec3 way;
 void vertex() {
 	local = VERTEX;
 	way = NORMAL;
-	scale = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
+	scale = scale_of(MODEL_MATRIX);
 }
 
 void fragment() {

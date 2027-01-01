@@ -3,6 +3,7 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 
+#include "res://hash.gdshaderinc"
 #include "res://wind.gdshaderinc"
 
 uniform sampler2D roofs : filter_linear, repeat_disable, hint_default_black;
@@ -13,19 +14,12 @@ instance uniform vec2 sheet = vec2(0.3, 0.0);
 
 varying vec3 at;
 
-float toss(vec2 p) {
-	uvec2 i = uvec2(ivec2(p) + 4096);
-	uint n = i.x * 1597334677u ^ i.y * 3812015801u;
-	n = (n ^ (n >> 15u)) * 2246822519u;
-	n = (n ^ (n >> 13u)) * 3266489917u;
-	return float((n ^ (n >> 16u)) & 0xffffu) / 65535.0;
-}
-
 float noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = p - i;
+	vec2 corner = floor(p);
+	vec2 f = p - corner;
 	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(toss(i), toss(i + vec2(1.0, 0.0)), f.x), mix(toss(i + vec2(0.0, 1.0)), toss(i + vec2(1.0, 1.0)), f.x), f.y);
+	ivec2 i = ivec2(corner) + 4096;
+	return mix(mix(hash(i), hash(i + ivec2(1, 0)), f.x), mix(hash(i + ivec2(0, 1)), hash(i + ivec2(1, 1)), f.x), f.y);
 }
 
 void vertex() {

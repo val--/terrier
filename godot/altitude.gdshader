@@ -3,6 +3,8 @@
 shader_type canvas_item;
 render_mode unshaded;
 
+#include "res://hash.gdshaderinc"
+
 uniform float strength : hint_range(0.0, 1.0) = 0.0;
 // Where the middle of the screen is in the world (x, z), and how far its right and top edges are from there.
 uniform vec2 middle;
@@ -21,14 +23,6 @@ const float PUFF = 24.0;
 const vec2 WIND = vec2(1.6, 0.5);
 const float NEARER = 1.35;
 const mat2 TURNED = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8));
-
-// In whole numbers: with fractions, the two sides of a square's edge could be rounded apart, and a cloud ended on a straight line.
-float hash(ivec2 p) {
-	uint n = uint(p.x) * 1597334677u ^ uint(p.y) * 3812015801u;
-	n = (n ^ (n >> 15u)) * 2246822519u;
-	n = (n ^ (n >> 13u)) * 3266489917u;
-	return float((n ^ (n >> 16u)) & 0xffffu) / 65535.0;
-}
 
 float noise(vec2 p) {
 	vec2 corner = floor(p);

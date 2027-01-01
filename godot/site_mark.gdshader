@@ -3,6 +3,8 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
 
+#include "res://box_edge.gdshaderinc"
+
 uniform vec3 tint : source_color = vec3(1.0, 0.5, 0.1);
 // What hides it lets this much of it through.
 uniform float through = 1.0;
@@ -18,7 +20,7 @@ varying vec3 way;
 void vertex() {
 	local = VERTEX;
 	way = NORMAL;
-	scale = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
+	scale = scale_of(MODEL_MATRIX);
 }
 
 void fragment() {
