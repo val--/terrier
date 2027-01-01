@@ -1,6 +1,6 @@
 //! Which cells of the shown level are the floor of a tall room, and how high it is, so the 3D level cut shows
 //! all of its height (`TerrierView::update_tall`): the walls over them that face the camera rise to their
-//! ceiling (`view3d.rs`, `CUT_SHADER`), those on its side stay cut. Engine-free.
+//! ceiling (`view3d/shaders.rs`, `CUT_SHADER`), those on its side stay cut. Engine-free.
 
 use terrier_sim::{Known, Pos, World, is_pillar};
 

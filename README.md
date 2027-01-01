@@ -62,7 +62,7 @@ Later:
 - `crates/sim` (`terrier-sim`): the simulation, plain Rust, no engine types. World grid,
   generation, what the colony has seen of it (`known.rs`), pathfinding, and the sim itself
   (`sim.rs`: dwarves and fixed ticks; in `sim/`, the orders, the task list and its assignment to
-  dwarves in `tasks.rs`, the trap rule in `trap.rs`, what digging leaves on the ground in
+  dwarves in `tasks.rs` and `tasks/`, the trap rule in `trap.rs`, what digging leaves on the ground in
   `items.rs`, save/load in `save.rs`). Tested with `cargo test`.
 - `crates/gd` (`terrier-gd`): the Godot extension (godot-rust / gdext), three classes.
   `TerrierSim` (`bridge.rs`) owns the sim and is shared by both views: runs ticks from frame
@@ -414,9 +414,9 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
   on rock the room leaves under them; the room must be longer than it is high less one, and two wide. Left to themselves they go along a side,
   clear of the ways in. Refused when dwarves only get to the room from high up and not at their door (dug, they would be cut off). A flight is a block
   of its own (`Shape::Step`, order `OrderKind::Step`): a ramp a dwarf may also step on and off by the side, and carve from any side. In 3D it has four real steps
-  (`mesher.rs` `add_steps`).
+  (`mesher/props.rs` `add_steps`).
 - A spiral (`Access::Spiral`, `crates/sim/src/sim/spiral.rs`): one piece, 2 by 2 cells round a central post, half a turn a level, clockwise going up. Each cell is
-  a quarter of a turn, of fan-shaped steps (`Shape::Wind`, orders `OrderKind::Wind` and `OrderKind::BuildWind`; `mesher.rs` `spiral`), and leads to the next one only; a level's floor is
+  a quarter of a turn, of fan-shaped steps (`Shape::Wind`, orders `OrderKind::Wind` and `OrderKind::BuildWind`; `mesher/props.rs` `spiral`), and leads to the next one only; a level's floor is
   stepped on at the foot of each turn. At its top a stone landing, level with the ground, covers the quarter of the well past the last
   step (drawn only, `mesher::add_wind`). It is laid out, moved and dug away whole: a dig on any of its cells takes all of it, from the top. In a room it goes through the ceiling, to the floor there is over it (or else the first
   level over the ceiling: nothing leads out of there yet); it starts in the middle, and a drag puts it elsewhere. A floor of 2 by 2 is a stairwell alone, 2 to 40
@@ -462,7 +462,7 @@ Room (B) lays out a whole room and the dwarves dig it (`crates/sim/src/sim/rooms
 
 A tall room shows whole from its floor's level (`crates/gd/src/tall.rs`): a roofed, known region 2 to 8 levels high
 (`MOST`), of 4 cells or more, most of it standing on that level; a cavern too. The walls that face the camera rise to the
-ceiling, those on its side stay cut, whichever way it turns. One opens (`view3d.rs` `raised`) on a
+ceiling, those on its side stay cut, whichever way it turns. One opens (`view3d/shaders.rs` `raised`) on a
 ladder alone, from foot to top. Pointed at over the shown level, it gives the floor at its foot, or for a ladder or stairs its own block. Its stairs show whole, with the rock
 they stand on and their door. The dwarves up in
 the room show too (`TerrierView.is_in_tall_room`). From its upper levels it shows the same, down to its floor, as bright and lit by the same
@@ -491,7 +491,7 @@ PgDn / PgUp and the refusals are the map's own code on that cell (`pick_cell` in
 - Low walls, X lowering the level's walls and raising them back to full height, the default (`TerrierView.set_low_walls`,
   `walls.rs`): the whole shown level, walls, hills and slopes alike, is drawn at 0.3 of its height
   (`walls::LOW_WALL`), so it hides little of the floors behind. Nothing is meshed again: the cut's shaders
-  squash it (`view3d.rs` `SQUASH`), and what stands on it or points at it goes by the same rule
+  squash it (`view3d/shaders.rs` `drawn`), and what stands on it or points at it goes by the same rule
   (`walls::Cut`: `drawn_height`, `real_height` and the ray's `raycast`). Ladders of the level and
   trees stand whole, so does a dwarf. (Cut low round the dug cells only, before, the level had two
   heights, and steps between them.) An order on the shown level is a slab on its block's top
@@ -720,7 +720,7 @@ follows the dwarf; changing it by hand turns follow off.
 - The colony as a model (0 over the whole world; 0 again goes back outdoors, a tool to the level cut): all that is dug or known under the ground at
   once, its rooms, stairs and caverns, with who is in them, under the lie of the land as dark blue glass, which never veils them. No tree nor grass shows. A
   room under another is darker, a level at a time, and a pale line ends each floor before the camera and each wall at its top. It draws the same chunks
-  (`TerrierView::set_model`, `view3d.rs` `MODEL_ONLY`: only the sides that face a cell of a 3D texture, `update_model`), the glass a second pass
+  (`TerrierView::set_model`, `view3d/shaders.rs` `MODEL_ONLY`: only the sides that face a cell of a 3D texture, `update_model`), the glass a second pass
   (`GLASS_SHADER`). To look only. Shots: `--model-only` (`shots/model.gd`, `111*.png`), in no other run.
 - Trees are not cut (`mesher::tree_clip`, `TerrierView.tree_clip`, `tree.gdshader`): a tree
   standing above the level is hidden, as the ground it stands on; one standing on the level or
@@ -734,27 +734,27 @@ follows the dwarf; changing it by hand turns follow off.
   the chunk meshes, `TerrierView.set_ghost`), over the caps, which stay; underground, none. It casts
   and receives no shadow and is not picked; a dwarf or an order it hides shows on it as its
   see-through silhouette. It costs a second terrain pass (`shots/outdoor.gd`, `--outdoor-only`).
-- Matter of rock and earth (`view3d.rs` `matter`, in both ground shaders, so outdoors too): no texture, drawn
+- Matter of rock and earth (`view3d/shaders.rs` `matter`, in both ground shaders, so outdoors too): no texture, drawn
   from the place in the world: rock in broad beds of large facets, with cracks that come and go (whole, they made
   a mason's wall); earth in uneven layers with grey pebbles (brown ones on straight layers read as knotted
   planks). At 0.4 of it on the floors, where things lie; none on the grass, the ladders and the caps; it fades
   out from afar, where it would be a grain. The facets turn the normal, so the sun and the lamps play on them.
   About 0.1 ms of GPU time at most on an RTX 4070 at 1280 x 720. Shots: `--matter-only` (`shots/matter.gd`, `84*.png`,
   without it then with it, in no other run).
-- Under the open sky (`view3d.rs` `SHARED`, in both ground shaders): the mountain's rock drifts in hue, its beds in
+- Under the open sky (`view3d/shaders.rs` `SHARED`, in both ground shaders): the mountain's rock drifts in hue, its beds in
   brightness, and moss grows here and there on its flats (`mountain`), but on no raw floor under a roof (`mesher::SHELTERED_ALPHA`); faint shadows of clouds cross the country with
   the wind (`clouds.gdshaderinc`: in the cut well under a level's step, so they are not read as a hollow; still while paused or
   with `--no-wind`, where they lie); the turf over the side of a grass block hangs in blades of uneven length over
   its earth (`bare`, on the faces the mesher marks `FRINGE`), a plain edge from afar. Where turf meets bare ground at
   its height (dug earth, the mountain's rock), it grows over the edge in a wavy border of blades with a thin shade
-  under it (`mesher.rs` `add_overgrown_edges`), or dug earth lay in the meadow as tiles cut with a ruler.
-- The cut mass round the rooms (`view3d.rs` `mass`, in the caps' shader) is sawn rock in cracked blocks, or earth with
+  under it (`mesher/borders.rs` `add_overgrown_edges`), or dug earth lay in the meadow as tiles cut with a ruler.
+- The cut mass round the rooms (`view3d/shaders.rs` `mass`, in the caps' shader) is sawn rock in cracked blocks, or earth with
   clods and pebbles, in broad patches a little lighter and darker, which alone are left from afar. It stays as dark as
   its colour (`cut_style::CAP_EARTH`, `CAP_ROCK`), so that what is dug stands out: `readability.gd` measures it.
-- A hill's top in the cut is tufted turf (`view3d.rs` `sward`) that grows in blades over the mass beside it, up to
-  about half a block (`mesher.rs` `build_fringes`): square by square, its outline was a flight of steps.
+- A hill's top in the cut is tufted turf (`view3d/shaders.rs` `sward`) that grows in blades over the mass beside it, up to
+  about half a block (`mesher/borders.rs` `build_fringes`): square by square, its outline was a flight of steps.
   Earth runs over the edge of rock the same way, without blades.
-- The meadow and its slopes have the same tufts, fainter (`view3d.rs` `lawn`), in the whole world and in the cut.
+- The meadow and its slopes have the same tufts, fainter (`view3d/shaders.rs` `lawn`), in the whole world and in the cut.
 - Day and night (`daylight.gd`, main.gd `_light_hour`): a day is 9,000 ticks, 15 minutes at normal speed (`crates/sim/src/day.rs`: told from the game's
   tick, so it is saved with it; no rule of the game depends on it yet), and a new game starts at 8. `HOURS` has the sun, the ambient light, the sky,
   the mist, the dew and the fireflies hour by hour: a pink dawn with a thin mist on the meadow (`mist.gdshader`, four sheets), lilac shades and dew that
@@ -827,7 +827,7 @@ follows the dwarf; changing it by hand turns follow off.
   one of its sides or its high end, `mesher::build_caps` adds that face above the cut). The
   hover's wedge and a queued ramp order's follow the same rule.
 - No remesh on a level change. The chunk meshes carry each vertex's block height (UV.x); in level
-  mode they draw with one shader material (`view3d.rs` `CUT_SHADER`) that collapses blocks above
+  mode they draw with one shader material (`view3d/shaders.rs` `CUT_SHADER`) that collapses blocks above
   the level and discards fragments above the cut; the chunks wholly above it are hidden (`show_chunks`), but
   with the ghost terrain, which draws them. The caps are one mesh per tile of
   the map (`mesher::build_caps`), one extra draw call each (plus its shadow). Those of the last 4 levels left are
@@ -910,7 +910,7 @@ The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor 
   ramp's high end, nor along a hill's slope (a grass ramp not cut in between two blocks,
   beside earth: `Layer::is_hillside`; rock over a slope keeps it), where it broke into dashes. The
   contour is part of the cap meshes, lifted 0.003 over the caps (`mesher::RIM_LIFT`), so caps stay
-  one draw call per tile. Their material (`view3d.rs` `CAP_SHADER`) is the chunks' plain one with the tile
+  one draw call per tile. Their material (`view3d/shaders.rs` `CAP_SHADER`) is the chunks' plain one with the tile
   lines and receiving no shadow: nothing above the
   cut is left to cast one, and the caps' own shadow banded them across the screen at a shadow
   split.
@@ -922,7 +922,7 @@ corridor dug in a hill reads as dug. A ramp's sides, and what shows of a block's
 stay green: brown there spotted every slope. On grass they are as bright as the turf, evenly
 (`mesher::FLANK`): darkened, the sides of slopes going down away from the camera read as holes.
 
-The floor grid and depth steps are in the chunks' cut shader (`view3d.rs` `CUT_SHADER`, level
+The floor grid and depth steps are in the chunks' cut shader (`view3d/shaders.rs` `CUT_SHADER`, level
 mode only): faint tile lines (above; about 2 px, from the world position) on the tops of
 the blocks at and under the level's floor, and under that floor a fade by steps, so one, two and
 three or more levels down read apart: 78, 60 and 45 % of the perceived brightness, the deepest
@@ -945,7 +945,7 @@ part as deep as it is (`tree.gdshader`, the factors from `TerrierView.open_fade_
 the level's floor) at least three levels deep, counted from the level, gets one depth badge,
 `↓3`, over its deepest cell nearest the middle of its deepest cells (`mesher::deep_openings`):
 white on a dark backing, drawn over everything. The world's outer sides take no fade: they sink into the
-sky's colour towards their foot, in the whole world too (`view3d.rs` `misty`). One and two levels down read by the fade's steps
+sky's colour towards their foot, in the whole world too (`view3d/shaders.rs` `misty`). One and two levels down read by the fade's steps
 and get none; past three the fade stops changing, and the bottom of a narrow shaft cannot be seen.
 
 Levels are named from the meadow, 0: `+4` in the hills, `−3` three levels under the grass, the same number everywhere (`sim::level`; the meadow is
@@ -1339,7 +1339,7 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
   tick: 0.32 ms a tick here.
 - `large_order_timing` (48 dwarves, 128 by 128 by 48, one drag over 35 by 35 blocks): 2.6 ms on the ground the dwarves
   stand on, 1.4 ms on a hillside, 3.1 ms in rock with no way in, 8 ms from the face of a cliff inward, where each row waits
-  for the one before (31 Dec 2026, load average 2). It is the frame of the click; the tick after it takes 3.4 ms at most.
+  for the one before (31 Dec 2026, load average 2). It is the frame of the click; the tick after it takes about 3.5 ms.
   Most of the first two is the trap rule, asked for each block. Before the drag used the regions and the copy of the world
   the sim keeps, and followed the regions from row to row instead of finding them again, these were 8, 7, 7 and 29 ms.
 - `hover_query_timing_with_orders` (128 by 128 world, the hover check over the blocks around the
@@ -1617,7 +1617,7 @@ Free time (50 dwarves, 0.01 to 0.02 ms a tick at any size) does not grow with th
 hover check (given the bridge's kept walk regions, 0.002 ms on average at 48, 0.06 at 256) hardly:
 they look near the dwarves. Everything else that
 grows does so with the world's volume, from the flood fills of where the dwarves can walk
-(`Sim::reaches`, 2.0 ms at 128, 16 unoptimised), redone for each order: a dig order costs about one. A tick seldom needs
+(`Sim::reaches`, 2.0 ms at 128, 16 unoptimised), redone for each click: a dig order costs about one. A tick seldom needs
 one: the regions follow each block changed, and the trap rule seldom goes far (how it tells, and which plans still flood the
 world: the hover check under the CPU timings above). The map repaint (the whole level, on each block
 change) and the 3D level cut's caps (the whole world) grow the same way. Rendering frames grow
@@ -1910,7 +1910,7 @@ on the map (`66d`) and in 3D (`66e`).
 Dwarves never stop on one cell (see "Rules in this version"), but they walk through each other.
 When two or more share a cell, pass through the same cell or swap two cells, they are drawn
 aside, each the opposite way of the other, across the way one goes past the other, so that they pass shoulder to shoulder
-(`TerrierSim.dwarf_offsets`, `side_offsets` in `crates/gd/src/bridge.rs`, `ABREAST`), whether they meet head on, cross, or one stands;
+(`TerrierSim.dwarf_offsets`, `side_offsets` in `crates/gd/src/bridge/side_by_side.rs`, `ABREAST`), whether they meet head on, cross, or one stands;
 weighted by how close they are, eased in and out (`SIDE_EASE`), and two that walk together each keep the side they are drawn on, round corners too. One who sleeps or eats stays where he is, and who passes him goes all the way round; ring and dig effects follow the
 model. The sim is unchanged by it. The hover line names every dwarf on the hovered cell
 (`TerrierSim.who_on`: one dwarf gives his "why" line, several give each one's activity, as
@@ -1964,7 +1964,7 @@ kept untouched):
   placement puts them on the slope in the game.
 - `ladder` (24 frames, a loop of two rungs, 1/4 m; `ladder_keys`): hand over hand, the left fist
   with the right foot, then the right fist with the left foot, each moving two rungs a loop.
-  Keyed like the climbs, in place, on the game's ladder (`LADDER_*`, mesher.rs's measures): the
+  Keyed like the climbs, in place, on the game's ladder (`LADDER_*`, mesher/props.rs's measures): the
   body moved onto the ladder's middle and raised, leaning back a little, head up; each foot planted
   half the loop with its toes on a rung, then swung up two rungs, out from the ladder and back in;
   each fist planted half the loop on a rail's face, from 0.15 model units over the shoulder down
@@ -2698,7 +2698,7 @@ Not in the sim yet. The two parts have different owners:
   `--calm-land` gives them the new one. A game saved before keeps its land. Tests: `crates/sim/tests/land.rs`.
 - On stairs they go one behind the other (`Sim::headway`, `sim/pace.rs`): before a step on stairs a dwarf waits until the one ahead of him, the same
   way, is most of a tread off, and those who come to them are in a line from a few cells before, each in his cell. He waits for nobody who stands or comes the other way, so
-  nobody is stuck. Two who meet there are drawn each on his right (`stair_lanes`, `bridge.rs`).
+  nobody is stuck. Two who meet there are drawn each on his right (`stair_lanes`, `bridge/side_by_side.rs`).
 - A dwarf nobody sees, out of the picture, over the cut or under the ground (`TerrierSim.dwarf_buried`), goes on with all he does; only his limbs are
   not moved (`DwarfView.be_seen`), and he is back in his pose the moment he is seen. One whom only a cliff or a hill hides keeps moving: his silhouette shows through it.
 - Moves and their ticks: walk 8 (5 hurrying); onto or off a ramp going up 12, going down 5, at

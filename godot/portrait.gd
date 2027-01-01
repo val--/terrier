@@ -57,7 +57,7 @@ const MOVES := [
 	{"name": "Eating", "clip": "eat", "mood": Mood.EAT, "mid": Vector3(0, 0.45, 0)},
 	{"name": "Sleeping", "clip": "sleep", "mid": Vector3(0, 0.3, 0)},
 ]
-## The ladder's rails and rungs, as the game's (mesher.rs): how far apart, how thick.
+## The ladder's rails and rungs, as the game's (mesher/props.rs): how far apart, how thick.
 const RAILS := 0.45
 const RUNGS := 8
 const RAIL_WOOD := Color("6b4a2b")

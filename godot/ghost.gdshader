@@ -9,7 +9,7 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx, shadows_disabled;
 #include "res://above_cut.gdshaderinc"
 
 // The shown level: only the blocks above it are drawn (UV.x is a vertex's block level, as in
-// view3d.rs CUT_SHADER).
+// view3d/shaders.rs CUT_SHADER).
 uniform float level = 0.0;
 // The share of its pixels left out.
 uniform float thin = 0.6;

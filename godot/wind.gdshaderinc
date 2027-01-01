@@ -1,4 +1,4 @@
-// The wind in the trees (tree.gdshaderinc) and in what grows on the meadow (view3d.rs `stands`): a light
+// The wind in the trees (tree.gdshaderinc) and in what grows on the meadow (view3d/shaders.rs `stands`): a light
 // breeze whose gusts cross the country one after the other. `wind`: the game's time (it holds still while
 // paused) and the wind's strength, 0 for none (main.gd set_wind).
 global uniform vec2 wind;

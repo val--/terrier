@@ -1,4 +1,4 @@
-// The shadows of clouds that cross the open country with the wind, on the ground (view3d.rs `SHARED`) and on the trees (tree.gdshaderinc): soft, and
+// The shadows of clouds that cross the open country with the wind, on the ground (view3d/shaders.rs `SHARED`) and on the trees (tree.gdshaderinc): soft, and
 // a little blue, as the sky is all that lights them. After wind.gdshaderinc.
 
 // How much of the light the middle of one takes (daylight.gd HOURS: most about noon).

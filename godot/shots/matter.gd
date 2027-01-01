@@ -1,5 +1,5 @@
 extends "res://shots/lamps.gd"
-## Shots 84 (`--matter-only`, in no other run): the matter of rock and earth (view3d.rs `matter`),
+## Shots 84 (`--matter-only`, in no other run): the matter of rock and earth (view3d/shaders.rs `matter`),
 ## without it then with it: the fort of fort.gd in the level cut, its hall and its dirt room close up,
 ## then the mountain's cliffs in the whole world, near and far. Then the frame time of each view, without
 ## and with in turn.

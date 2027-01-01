@@ -178,7 +178,7 @@ void fragment() {
 		}
 	}
 	bool eye = CAMERA_VISIBLE_LAYERS == EYE;
-	// Before his eyes his lamp lights it, as the ground there (view3d.rs EYE_SHADE).
+	// Before his eyes his lamp lights it, as the ground there (view3d/shaders.rs EYE_SHADE).
 	float far = length(world_at - CAMERA_POSITION_WORLD);
 	vec3 lit = eye ? (vec3(0.045, 0.05, 0.064) + vec3(0.66, 0.60, 0.51) / (1.0 + far * far / 14.0)) : light;
 	float flashes = (eye ? 0.45 : 1.0) * flash * (on ? 1.0 : 0.0);

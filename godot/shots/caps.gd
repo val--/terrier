@@ -1,5 +1,5 @@
 extends RefCounted
-## No shot (`--caps-only`, in no other run): the caps of the levels left, kept and put back (view3d.rs `turn_cut`), are those a view made
+## No shot (`--caps-only`, in no other run): the caps of the levels left, kept and put back (view3d/cut_caps.rs `turn_cut`), are those a view made
 ## anew builds, and so are the hills' tops: after a dig on a level left, a ramp previewed on it, an older save loaded, rock put under the
 ## world, a world of another size. Fails too when nothing kept was put back, or nothing changed on the level come back to.
 

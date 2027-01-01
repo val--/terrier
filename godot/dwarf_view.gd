@@ -87,7 +87,7 @@ const LADDERS := ["ladder_up", "ladder_down"]
 ## blocks: as far from the ladder's front (LADDER_FRONT out of the middle) as the ladder clip is
 ## built for (the clips file's `front_m`, asserted), his belly at the rungs.
 const LADDER_REACH := 0.23
-## How far the ladder's front stands out of its column's middle, in blocks (mesher.rs: 0.5 less
+## How far the ladder's front stands out of its column's middle, in blocks (mesher/props.rs: 0.5 less
 ## LADDER_DEPTH).
 const LADDER_FRONT := 0.4175
 ## How far onto a ladder (of LADDER_REACH) the ring is gone: it would lie on the floor far under
@@ -1630,7 +1630,7 @@ func _ladder_rate() -> float:
 
 ## Puts the ladder clip where his height says, `ahead` seconds from now: a loop per
 ## `loop_rise_m`, frame 0 with his feet's height on a level's floor, so his planted feet are on
-## the rungs (mesher.rs LADDER_RUNGS) wherever he is and whichever way he goes. The loop never
+## the rungs (mesher/props.rs LADDER_RUNGS) wherever he is and whichever way he goes. The loop never
 ## ends, so no stall stops it (unlike the climb clips, see `_process`).
 func _place_ladder(ahead: float) -> void:
 	var loop: float = _ladder_clip.length
