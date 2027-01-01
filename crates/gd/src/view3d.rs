@@ -29,8 +29,8 @@ use godot::classes::image::Format;
 use godot::classes::label_3d::DrawFlags;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
-    ArrayMesh, Font, INode3D, Image, ImageTexture, ImageTexture3D, Label3D, Material, Mesh,
-    MeshInstance3D, MultiMesh, Node3D, QuadMesh, Shader, ShaderMaterial,
+    ArrayMesh, Camera3D, Font, INode3D, Image, ImageTexture, ImageTexture3D, Label3D, Material,
+    Mesh, MeshInstance3D, MultiMesh, Node3D, QuadMesh, Shader, ShaderMaterial,
 };
 use godot::prelude::*;
 use terrier_sim::sim::world_after;
@@ -762,7 +762,7 @@ void fragment() {
 /// For the three shaders of the ground. `drawn`: `walls::Cut::drawn`.
 /// Then the ground's own: its patches of hue (`cut_style::TINTS`), and how much its tile lines darken it,
 /// more round the pointer (`cut_style::POINTER_GRID`, `TerrierView::set_pointer`).
-const SHARED: &str = r#"#include "res://wind.gdshaderinc"
+pub const SHARED: &str = r#"#include "res://wind.gdshaderinc"
 #include "res://clouds.gdshaderinc"
 uniform vec3 tint_cool = vec3(1.0);
 uniform vec3 tint_warm = vec3(1.0);
@@ -877,7 +877,7 @@ bool bare(float kind, vec3 at, vec3 way, float pixel, inout vec3 color) {
 }
 
 // The tufts of grass (`grass::TUFT`) and what else is wild (`wild::WILD`): not where `mown` is set
-// (`TerrierView::update_mown`), nor from so far that a block is under `TUFT_PIXELS` (`WILD_PIXELS`): they were
+// (`TerrierView::update_mown`), nor from so far that a block is under `TUFT_PIXELS` (`WILD_PIXELS`, `wild::PIXELS`): they were
 // a grain on the ground. `scale`: two blocks' pixels.
 uniform sampler2D mown : filter_nearest, hint_default_black;
 uniform bool grown = true;
@@ -1395,6 +1395,8 @@ pub struct TerrierView {
     ghost: bool,
     /// The highest level the chunks were last shown for (`show_chunks`).
     chunks_to: Option<i32>,
+    /// The chunks so far that nothing of what grows there shows (`fit_plants`).
+    bare: BTreeSet<ChunkPos>,
     /// What closes its spirals at its ceiling (`mesher::build_lids`).
     lids: Option<Gd<MeshInstance3D>>,
     base: Base<Node3D>,
@@ -1605,6 +1607,7 @@ impl INode3D for TerrierView {
             highest: 1,
             ghost: false,
             chunks_to: None,
+            bare: BTreeSet::new(),
             lids: None,
             base,
         }
@@ -2120,6 +2123,26 @@ impl TerrierView {
             node.set_material_override(material.as_ref());
         }
         self.show_chunks();
+    }
+
+    /// Hides what grows where `camera`, in a view `height` pixels high, sees it too small (`wild::is_too_small`): the shaders folded it
+    /// all, blade after blade, but the ghost terrain's. Call it right before each frame is drawn, the camera in its place.
+    #[func]
+    fn fit_plants(&mut self, camera: Gd<Camera3D>, height: f32) {
+        let eye = camera.get_camera_transform();
+        let back = eye.basis.col_c().to_array();
+        let scale = 0.5 * camera.get_camera_projection().cols[1].y.abs() * height;
+        let bare: BTreeSet<ChunkPos> = (self.tuft_nodes.keys().copied())
+            .filter(|&chunk| {
+                let low = World::chunk_origin(chunk);
+                let low = [low.x, low.y, low.z].map(|a| a as f32);
+                wild::is_too_small(low, eye.origin.to_array(), back, scale)
+            })
+            .collect();
+        if bare != self.bare {
+            self.bare = bare;
+            self.show_chunks();
+        }
     }
 
     /// The model with the land as it is round it, not of glass, and open over a pit (`set_pit`): the planning view (planning.gd).
@@ -2877,7 +2900,8 @@ impl TerrierView {
             node.set_visible(!over(chunk));
         }
         for (chunk, node) in &mut self.tuft_nodes {
-            node.set_visible(!over(chunk) && !self.model);
+            let small = self.bare.contains(chunk) && !self.ghost; // the ghost shows them from any distance
+            node.set_visible(!over(chunk) && !self.model && !small);
         }
     }
 

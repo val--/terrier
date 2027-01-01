@@ -932,6 +932,7 @@ func _ready() -> void:
 	leave_room.visible = false
 	leave_room.pressed.connect(_leave_room)
 	RenderingServer.frame_pre_draw.connect(_fit_shadows)
+	RenderingServer.frame_pre_draw.connect(_fit_plants)
 	altitude = Altitude.new()
 	$HUD.add_child(altitude)
 	$HUD.move_child(altitude, 0)
@@ -2246,6 +2247,12 @@ func _fit_shadows() -> void:
 	rig.camera.near = maxf(0.05, fit.x)
 	rig.camera.far = fit.y
 	$Sun.directional_shadow_max_distance = fit.y
+
+
+## What grows too far to show is not drawn. Just before the frame is, as above: a quick zoom in would show the meadow bare for a frame.
+func _fit_plants() -> void:
+	if not view_2d:
+		world.fit_plants(rig.camera, get_viewport().get_visible_rect().size.y)
 
 
 ## The wind goes on by `delta` seconds of game time: it holds still while paused.

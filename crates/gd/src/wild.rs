@@ -4,7 +4,7 @@
 //! and there. All low, in facets as the trees, and unlike what the game counts: the stones lie flat and
 //! green, half sunk (those dug stand up, pale grey), the stumps are grey and rotten.
 
-use terrier_sim::{Pos, World};
+use terrier_sim::{CHUNK_SIZE, Pos, World};
 
 use crate::grass::{hash, patch, share};
 use crate::mesher::{GRASS_ALPHA, MeshData, cross};
@@ -18,6 +18,20 @@ pub const STILL: f32 = 6.0;
 /// Nothing is higher than this over its ground, in blocks.
 #[cfg(test)]
 pub const HIGHEST: f32 = 0.42;
+/// From so far that a block is under this many pixels, none of it shows, nor a tuft of grass, which goes sooner: `stands` in `view3d::SHARED`.
+const PIXELS: f32 = 9.0;
+/// A chunk's are left out a little further than that: they never come late.
+const PIXELS_MARGIN: f32 = 0.9;
+
+/// Whether nothing that grows in the chunk whose lowest corner is `low` shows to a camera at `eye`, `back` its backward axis: a block
+/// one away from it along its view is `scale` pixels.
+pub fn is_too_small(low: [f32; 3], eye: [f32; 3], back: [f32; 3], scale: f32) -> bool {
+    // How far its nearest corner is, along the view.
+    let near: f32 = (0..3)
+        .map(|a| (eye[a] - low[a]) * back[a] - (CHUNK_SIZE as f32 * back[a]).max(0.0))
+        .sum();
+    near > 0.0 && scale / near < PIXELS * PIXELS_MARGIN
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wild {
@@ -426,6 +440,41 @@ mod tests {
             .flat_map(|z| (0..128).map(move |x| Pos::new(x, 3, z)))
             .filter_map(|p| Some((p, wild(p)?)))
             .collect()
+    }
+
+    /// What grows in a chunk is left out only where the shader folds every blade of it: whatever the view, and soon after.
+    #[test]
+    fn a_chunk_s_plants_go_once_none_of_them_shows() {
+        assert!(crate::view3d::SHARED.contains(&format!("const float WILD_PIXELS = {PIXELS:?};")));
+        let (_, tufts) = (crate::view3d::SHARED.split_once("TUFT_PIXELS = ")).unwrap();
+        let tufts: f32 = tufts.split_once(';').unwrap().0.parse().unwrap();
+        assert!(tufts >= PIXELS, "the grass goes first");
+        let (size, low) = (CHUNK_SIZE as f32, [32.0, 16.0, 48.0]);
+        for (pitch, turn) in [(0.25f32, 0.3f32), (0.6, 2.4), (1.1, 3.9), (1.57, 5.5)] {
+            let back = [
+                pitch.cos() * turn.sin(),
+                pitch.sin(),
+                pitch.cos() * turn.cos(),
+            ];
+            let mut gone = 0;
+            for far in (1..60).map(|k| 5.0 * k as f32) {
+                let eye: [f32; 3] = std::array::from_fn(|a| low[a] + 0.5 * size + far * back[a]);
+                let pixels = (0..8).map(|k| {
+                    let corner = |a: usize| low[a] + if k >> a & 1 == 1 { size } else { 0.0 };
+                    let away: f32 = (0..3).map(|a| (eye[a] - corner(a)) * back[a]).sum();
+                    1000.0 / away.max(0.1)
+                });
+                let most = pixels.fold(0.0, f32::max);
+                let small = is_too_small(low, eye, back, 1000.0);
+                assert!(!small || most < PIXELS, "{most} pixels at {far}");
+                assert!(
+                    small || most >= 0.89 * PIXELS,
+                    "{most} pixels at {far} and there"
+                );
+                gone += i32::from(small);
+            }
+            assert!((1..59).contains(&gone), "{gone}");
+        }
     }
 
     #[test]

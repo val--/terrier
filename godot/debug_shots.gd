@@ -72,6 +72,7 @@ extends Node
 ## with `--level-hold-only`, only level_hold.gd (105, the column under the pointer kept through the levels; in no other run);
 ## with `--smooth-only`, only smooth.gd (95, walls worked smooth and their torches; in no other run);
 ## with `--caps-only`, only caps.gd (no shot: the caps kept of the levels left; in no other run);
+## with `--plants-only`, only plants.gd (no shot: nothing that grows is left out where it would show; in no other run);
 ## with `--stale-only`, only stale.gd (no shot: what is kept from one frame to the next is brought up to date; in no other run);
 ## with `--golden-only`, only golden.gd (g01 to g16, the set two builds are compared on, tools/golden-shots; in no other run);
 ## with `--underground-only`, only underground.gd (72, an underground level on the map alone,
@@ -251,6 +252,8 @@ func _run() -> void:
 		scenarios = [load("res://shots/lamps.gd")]
 	if "--caps-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/caps.gd")]
+	if "--plants-only" in OS.get_cmdline_user_args():
+		scenarios = [load("res://shots/plants.gd")]
 	if "--stale-only" in OS.get_cmdline_user_args():
 		scenarios = [load("res://shots/stale.gd")]
 	if "--golden-only" in OS.get_cmdline_user_args():
