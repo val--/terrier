@@ -682,6 +682,12 @@ fn a_save_from_before_needs_loads_with_the_starting_food() {
             sim.loose_items().eq(new.loose_items()),
             "where a new colony has it"
         );
+        // And the food alone.
+        let mut bare: serde_json::Value = serde_json::from_str(&sim.save_json()).unwrap();
+        bare["sim"]["items"] = serde_json::from_str::<serde_json::Value>(&load(9).save_json())
+            .unwrap()["sim"]["items"]
+            .clone();
+        assert_eq!(Sim::load_json(&bare.to_string()).unwrap(), load(9));
         // Saved again, it is a save of today: no second helping.
         assert_eq!(Sim::load_json(&sim.save_json()).unwrap(), sim);
     }

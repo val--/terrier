@@ -355,11 +355,11 @@ const NEARBY: (i32, i32) = (6, 3);
 /// moves replaced, by these paths. So every such cell still reaches every other, from any spot:
 /// nothing is cut off. False proves nothing (`stays_joined` tells).
 fn joined_nearby(after: &World, changed: &[Pos], region: &Reach) -> bool {
-    let (around, ends, joined) = ends_joined(after, changed, |c| region.contains(c));
+    let (near, ends, joined) = ends_joined(after, changed, |c| region.contains(c));
     if ends.is_empty() {
         // No changed move between cells left standing. Cells away from the change are left
         // (and joined) unless the change took every cell of the region.
-        return region.len() > around;
+        return region.len() > near;
     }
     joined
 }
@@ -431,7 +431,7 @@ pub(super) fn joined_after(
         })
 }
 
-/// The cells `keep` accepts among those next to the `changed` blocks (`around`, a count), the
+/// The cells `keep` accepts among those next to the `changed` blocks (`near`, a count), the
 /// ones still standable in `after` (the ends), and whether paths that stay near the changed
 /// blocks join the ends (true when there are none).
 fn ends_joined(
@@ -953,7 +953,7 @@ mod tests {
                 sim.order(at.offset(dx, dy, dz), kind).ok();
             }
         }
-        let (mut followed, mut changes) = (0, 0);
+        let (mut followed, mut changes, mut fellings) = (0, 0, 0);
         for _ in 0..3000 {
             let kept = sim.scratch.world.is_some();
             let report = sim.tick();
@@ -962,9 +962,11 @@ mod tests {
                 continue;
             }
             changes += usize::from(changed && kept);
+            fellings += usize::from(!report.felled.is_empty() && kept);
             sim.assert_scratch_is_the_world();
             followed += 1;
         }
         assert!(followed > 0 && changes > 50, "{changes} changes");
+        assert!(fellings > 0, "no tree felled");
     }
 }

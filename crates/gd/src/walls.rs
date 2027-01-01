@@ -114,6 +114,7 @@ mod tests {
                 (2.0, true),
                 (2.5, true),
                 (2.95, true),
+                (2.998, true),
                 (3.0, false),
                 (4.2, false),
             ] {

@@ -447,7 +447,7 @@ impl Sim {
         let world = &self.world;
         // Smoothing leaves its block where it is.
         let going: BTreeSet<Pos> = (self.tasks.iter())
-            .filter(|t| t.kind != OrderKind::Smooth && t.kind != OrderKind::SmoothFloor)
+            .filter(|t| !t.kind.is_smoothing())
             .flat_map(|t| super::order_blocks(world, t.target, t.kind))
             .collect();
         if wish.access == Some(Access::Spiral) && is_well(low, high) {
