@@ -640,66 +640,20 @@ fn add_overgrown_edges(mesh: &mut MeshData, world: &World, p: Pos) {
             continue;
         };
         let (dx, dz) = d.delta();
-        let (ax, az) = (dz.abs(), dx.abs()); // along the edge
         // Whether the border goes on past its two ends, or meets the turf of the next side there.
         let goes_on = [-1, 1].map(|way| {
-            let next = p.offset(way * ax, 0, way * az);
+            let next = p.offset(way * dz.abs(), 0, way * dx.abs());
             world.in_bounds(next)
                 && (is_turf(world, next)
                     || is_bare_ground(world, next) && turf_beside(world, next, d).is_some())
         });
-        let share = |i: i32, salt: u32| {
-            let at = EDGE_BLADES * (p.x * ax + p.z * az) + i;
-            let line = p.x * dx.abs() + p.z * dz.abs() + (dx + dz).max(0);
-            rough_share([at, p.y, line, 11 + side as i32], salt)
-        };
-        let thins = |t: f32| {
-            let end = |on: bool, far: f32| if on { 1.0 } else { (far / EDGE_END).min(1.0) };
-            end(goes_on[0], t) * end(goes_on[1], 1.0 - t)
-        };
-        let between = |[lo, hi]: [f32; 2], share: f32| lo + (hi - lo) * share;
-        // The point `t` along the edge, `reach` in from it: on the block's top, 0 to 1.
-        let on_top = |t: f32, reach: f32| {
-            let across = |way: i32| if way > 0 { 1.0 - reach } else { reach };
-            if dx != 0 {
-                [across(dx), t]
-            } else {
-                [t, across(dz)]
-            }
-        };
-        let turf = block_color(BlockKind::Grass, true).map(|c| c * bright);
-        let ground = block_color(world.get(p), true).map(|c| c * jitter(p) * EDGE_DARK);
-        for (color, alpha, wider, lift, back, kind) in [
-            (ground, 1.0, EDGE_SHADE, EDGE_LIFT[1], 0.0, 0.0),
-            (turf, GRASS_ALPHA, 0.0, EDGE_LIFT[0], -EDGE_BACK, OVERGROWN),
-        ] {
-            for i in 0..EDGE_BLADES {
-                let along = |i: f32| i / EDGE_BLADES as f32;
-                let root = |i: i32| {
-                    let t = along(i as f32);
-                    let (node, past) = (i / EDGE_WAVE, i % EDGE_WAVE);
-                    let ease = past as f32 / EDGE_WAVE as f32;
-                    let at = |node: i32| share(node * EDGE_WAVE, 1);
-                    let wave = at(node) + (at(node + 1) - at(node)) * ease;
-                    (t, (between(EDGE_TURF, wave) + wider) * thins(t))
-                };
-                let (from, to) = (root(i), root(i + 1));
-                let t = along(i as f32 + 0.25 + 0.5 * share(i, 2));
-                let tip =
-                    from.1.max(to.1) + (between(EDGE_BLADE, share(i, 3)) + 0.3 * wider) * thins(t);
-                let points = [(from.0, back), (to.0, back), to, (t, tip), from]
-                    .map(|(t, reach)| on_top(t, reach));
-                let at =
-                    points.map(|[x, z]| [p.x as f32 + x, plane[1] as f32 + lift, p.z as f32 + z]);
-                let colors = points.map(|[x, z]| {
-                    let light = light(x, z);
-                    [color[0] * light, color[1] * light, color[2] * light, alpha]
-                });
-                let first = mesh.ramps.len();
-                push_polygon(mesh, &at, [0.0, 1.0, 0.0], &colors, p.y);
-                mesh.ramps[first..].fill(kind);
-            }
-        }
+        let [r, g, b] = block_color(BlockKind::Grass, true).map(|c| c * bright);
+        let under = block_color(world.get(p), true).map(|c| c * jitter(p));
+        let colors = ([r, g, b, GRASS_ALPHA], under);
+        let first = mesh.ramps.len();
+        let turf = add_border(mesh, (p, side, d), &GROUND_FRINGE, goes_on, colors, light);
+        mesh.ramps[first..turf].fill(0.0);
+        mesh.ramps[turf..].fill(OVERGROWN);
     }
 }
 
@@ -2063,33 +2017,54 @@ fn add_turf_edge(mesh: &mut MeshData, layer: &Layer, p: Pos, y: f32) {
     }
 }
 
-/// How a cap's matter runs over the one beside it in the level cut (`build_fringes`).
-struct Fringe {
-    /// How far the border comes in, the least and the most, in blocks. Wide, as the outline is seen from afar.
+/// How one matter runs over the one beside it (`add_border`): turf over bare ground, and the caps of the level cut (`build_fringes`).
+struct Border {
+    /// How far it comes in, the least and the most, in blocks.
     reach: [f32; 2],
     /// The reach of the blades past it, the least and the most; none for earth.
     blade: Option<[f32; 2]>,
-    /// How much wider its shade is.
+    /// How much wider its shade is, and the share of that its shade's blades are longer by.
     shade: f32,
-    /// How far it lies above the caps, and its shade: under the contour and the outline of `build_open_above`.
+    shade_blade: f32,
+    /// What it lies on, over the foot of its block, and how far above that it lies, and its shade.
+    top: f32,
     lift: [f32; 2],
+    /// How far back over its own matter it starts.
+    back: f32,
     salt: i32,
 }
 
-/// The turf of a hill's top, over the mass.
-const TURF_FRINGE: Fringe = Fringe {
+/// Turf over bare ground.
+const GROUND_FRINGE: Border = Border {
+    reach: EDGE_TURF,
+    blade: Some(EDGE_BLADE),
+    shade: EDGE_SHADE,
+    shade_blade: 0.3,
+    top: 1.0,
+    lift: EDGE_LIFT,
+    back: EDGE_BACK,
+    salt: 11,
+};
+/// The turf of a hill's top, over the mass. Wide, as the outline is seen from afar; under the contour and the outline of `build_open_above`.
+const TURF_FRINGE: Border = Border {
     reach: [0.04, 0.46],
     blade: Some([0.02, 0.14]),
     shade: 0.05,
+    shade_blade: 0.0,
+    top: CUT_HEIGHT,
     lift: [0.0012, 0.0009],
+    back: 0.0,
     salt: 21,
 };
 /// Earth, over rock.
-const EARTH_FRINGE: Fringe = Fringe {
+const EARTH_FRINGE: Border = Border {
     reach: [0.0, 0.52],
     blade: None,
     shade: 0.04,
+    shade_blade: 0.0,
+    top: CUT_HEIGHT,
     lift: [0.0006, 0.0003],
+    back: 0.0,
     salt: 31,
 };
 
@@ -2151,44 +2126,60 @@ fn add_fringe(
     mesh: &mut MeshData,
     world: &World,
     (p, side, d): (Pos, usize, Dir),
-    fringe: &Fringe,
-    (over, under): ([f32; 4], [f32; 3]),
+    border: &Border,
+    colors: ([f32; 4], [f32; 3]),
     is_over: impl Fn(Pos) -> bool,
     is_under: impl Fn(Pos) -> bool,
 ) {
     let (dx, dz) = d.delta();
-    let (ax, az) = (dz.abs(), dx.abs()); // along the edge
     let goes_on = [-1, 1].map(|way| {
-        let next = p.offset(way * ax, 0, way * az);
+        let next = p.offset(way * dz.abs(), 0, way * dx.abs());
         let past = next.offset(dx, 0, dz);
         world.in_bounds(next)
             && (is_over(next) || is_under(next) && world.in_bounds(past) && is_over(past))
     });
+    add_border(mesh, (p, side, d), border, goes_on, colors, |_, _| 1.0);
+}
+
+/// A border over the edge of `p` on its side `d` (the `side`th), and its shade, over the ground or over a cap. `goes_on`: whether it goes on past
+/// each of its ends, or thins out there. The colours of what comes over and of what lies under, which the shade darkens, and the light at
+/// (x, z) of the block's top, each from 0 to 1. Returns where the border starts among the vertices, its shade being before it.
+fn add_border(
+    mesh: &mut MeshData,
+    (p, side, d): (Pos, usize, Dir),
+    border: &Border,
+    goes_on: [bool; 2],
+    (over, under): ([f32; 4], [f32; 3]),
+    light: impl Fn(f32, f32) -> f32,
+) -> usize {
+    let (dx, dz) = d.delta();
+    let (ax, az) = (dz.abs(), dx.abs()); // along the edge
     let share = |i: i32, salt: u32| {
         let at = EDGE_BLADES * (p.x * ax + p.z * az) + i;
         let line = p.x * dx.abs() + p.z * dz.abs() + (dx + dz).max(0);
-        rough_share([at, p.y, line, fringe.salt + side as i32], salt)
+        rough_share([at, p.y, line, border.salt + side as i32], salt)
     };
     let thins = |t: f32| {
         let end = |on: bool, far: f32| if on { 1.0 } else { (far / EDGE_END).min(1.0) };
         end(goes_on[0], t) * end(goes_on[1], 1.0 - t)
     };
     let between = |[lo, hi]: [f32; 2], share: f32| lo + (hi - lo) * share;
-    let y = p.y as f32 + CUT_HEIGHT;
-    let on_cap = |(t, reach): (f32, f32), lift: f32| {
+    // The point `t` along the edge, `reach` in from it: on the block's top, 0 to 1.
+    let on_top = |(t, reach): (f32, f32)| {
         let across = |way: i32| if way > 0 { 1.0 - reach } else { reach };
-        let [cx, cz] = if dx != 0 {
+        if dx != 0 {
             [across(dx), t]
         } else {
             [t, across(dz)]
-        };
-        [p.x as f32 + cx, y + lift, p.z as f32 + cz]
+        }
     };
     let [r, g, b] = under.map(|c| c * EDGE_DARK);
-    for (color, wider, lift) in [
-        ([r, g, b, 1.0], fringe.shade, fringe.lift[1]),
-        (over, 0.0, fringe.lift[0]),
+    let mut start = 0;
+    for (color, wider, lift, back) in [
+        ([r, g, b, 1.0], border.shade, border.lift[1], 0.0),
+        (over, 0.0, border.lift[0], -border.back),
     ] {
+        start = mesh.ramps.len();
         for i in 0..EDGE_BLADES {
             let along = |i: f32| i / EDGE_BLADES as f32;
             let root = |i: i32| {
@@ -2197,20 +2188,41 @@ fn add_fringe(
                 let ease = past as f32 / EDGE_WAVE as f32;
                 let at = |node: i32| share(node * EDGE_WAVE, 1);
                 let wave = at(node) + (at(node + 1) - at(node)) * ease;
-                (t, (between(fringe.reach, wave) + wider) * thins(t))
+                (t, (between(border.reach, wave) + wider) * thins(t))
             };
             let (from, to) = (root(i), root(i + 1));
-            let mut corners = vec![(from.0, 0.0), (to.0, 0.0), to];
-            if let Some(blade) = fringe.blade {
+            let mut points = vec![(from.0, back), (to.0, back), to];
+            if let Some(blade) = border.blade {
                 let t = along(i as f32 + 0.25 + 0.5 * share(i, 2));
-                corners.push((t, from.1.max(to.1) + between(blade, share(i, 3)) * thins(t)));
+                let past = between(blade, share(i, 3)) + border.shade_blade * wider;
+                points.push((t, from.1.max(to.1) + past * thins(t)));
             }
-            corners.push(from);
-            let corners: Vec<_> = corners.into_iter().map(|at| on_cap(at, lift)).collect();
-            let colors = vec![color; corners.len()];
+            points.push(from);
+            let points: Vec<_> = points.into_iter().map(on_top).collect();
+            let corners: Vec<_> = (points.iter())
+                .map(|[x, z]| {
+                    [
+                        p.x as f32 + x,
+                        p.y as f32 + border.top + lift,
+                        p.z as f32 + z,
+                    ]
+                })
+                .collect();
+            let colors: Vec<_> = (points.iter())
+                .map(|&[x, z]| {
+                    let light = light(x, z);
+                    [
+                        color[0] * light,
+                        color[1] * light,
+                        color[2] * light,
+                        color[3],
+                    ]
+                })
+                .collect();
             push_polygon(mesh, &corners, [0.0, 1.0, 0.0], &colors, p.y);
         }
     }
+    start
 }
 
 /// Whether the cube `p` is grass with nothing over it: its top is the turf of a hill.
