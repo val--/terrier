@@ -104,6 +104,9 @@ const SCENARIOS: Array[GDScript] = [
 	preload("res://shots/levels.gd"),
 ]
 
+## What `_only` runs after a scenario it names.
+const WITH := {"underground": ["fort"]}
+
 var out_dir := ""
 ## `--unknown-shots=<dir>`: shoot only the hidden underground review shots there.
 var unknown_dir := ""
@@ -125,6 +128,17 @@ func _ready() -> void:
 	_run()
 
 
+## The scenarios `--<name>-only` runs: `shots/<name>.gd`, its dashes underscores, and what goes with it (`WITH`). None, told, when there is no such
+## file.
+func _only(flag: String) -> Array:
+	var name := flag.trim_prefix("--").trim_suffix("-only").replace("-", "_")
+	var path := "res://shots/%s.gd" % name
+	if not ResourceLoader.exists(path):
+		printerr("shots: FAILED: no %s for %s" % [path, flag])
+		return []
+	return [load(path)] + WITH.get(name, []).map(func(other): return load("res://shots/%s.gd" % other))
+
+
 func _run() -> void:
 	var kit := ShotKit.new(self, main, out_dir)
 	_kept.append(kit)
@@ -144,122 +158,12 @@ func _run() -> void:
 		scenarios.append(load("res://shots/blink.gd"))  # 2 dwarves: what they took blinks
 		scenarios.append(load("res://shots/layout.gd"))  # a new game: the game's layout
 		scenarios.append(load("res://shots/felling.gd"))  # a new game: trees felled, last (props go)
-	if "--lively-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/lively.gd")]
-	if "--items-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/items.gd")]
-	if "--felling-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/felling.gd")]
-	if "--area-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/area.gd")]
-	if "--big-world-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/big_world.gd")]
-	if "--blink-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/blink.gd")]
-	if "--trees-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/trees.gd")]
-	if "--outdoor-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/outdoor.gd")]
-	if "--carry-ring-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/carry_ring.gd")]
-	if "--needs-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/needs.gd")]
-	if "--pace-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/pace.gd")]
-	if "--ladder-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/ladder.gd")]
-	if "--feet-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/feet.gd")]
-	if "--lean-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/lean.gd")]
-	if "--joints-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/joints.gd")]
-	if "--drag-guard-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/drag_guard.gd")]
-	if "--sealed-room-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/sealed_room.gd")]
-	if "--toolbar-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/toolbar.gd")]
-	if "--blocked-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/blocked.gd")]
-	if "--looks-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/looks.gd")]
-	if "--saving-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/saving.gd")]
-	if "--tools-3d-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/tools_3d.gd")]
-	if "--layout-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/layout.gd")]
-	if "--pause-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/pause.gd")]
-	if "--wild-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/wild.gd")]
-	if "--matter-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/matter.gd")]
-	if "--greetings-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/greetings.gd")]
-	if "--watching-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/watching.gd")]
-	if "--smooth-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/smooth.gd")]
-	if "--rooms-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/rooms.gd")]
-	if "--room-stairs-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/room_stairs.gd")]
-	if "--room-spiral-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/room_spiral.gd")]
-	if "--stairs-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/stairs.gd")]
-	if "--room-change-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/room_change.gd")]
-	if "--fill-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/fill.gd")]
-	if "--room-orders-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/room_orders.gd")]
-	if "--room-move-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/room_move.gd")]
-	if "--room-deep-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/room_deep.gd")]
-	if "--tall-walls-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/tall_walls.gd")]
-	if "--model-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/model.gd")]
-	if "--meadow-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/meadow.gd")]
-	if "--room-ways-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/room_ways.gd")]
-	if "--room-out-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/room_out.gd")]
-	if "--planning-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/planning.gd")]
-	if "--room-grips-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/room_grips.gd")]
-	elif "--room-card-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/room_card.gd")]
-	if "--stairs-plan-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/stairs_plan.gd")]
-	if "--side-view-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/side_view.gd")]
-	if "--dwarf-eye-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/dwarf_eye.gd")]
-	if "--level-hold-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/level_hold.gd")]
-	if "--speed-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/speed.gd")]
-	if "--hours-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/hours.gd")]
-	if "--lamps-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/lamps.gd")]
-	if "--caps-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/caps.gd")]
-	if "--plants-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/plants.gd")]
-	if "--stale-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/stale.gd")]
-	if "--golden-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/golden.gd")]
-	if "--underground-only" in OS.get_cmdline_user_args():
-		scenarios = [load("res://shots/underground.gd"), load("res://shots/fort.gd")]
+	for flag in OS.get_cmdline_user_args():
+		if flag.begins_with("--") and flag.ends_with("-only"):
+			scenarios = _only(flag)
+	if scenarios.is_empty():
+		get_tree().quit(1)
+		return
 	main.sim.set_free_time(false)
 	# Needs off, for this game and every new one: no food stock, nobody stops to eat or sleep,
 	# the world every scenario but needs.gd (which turns them back on) was made for.
