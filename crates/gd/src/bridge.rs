@@ -262,7 +262,7 @@ impl TerrierSim {
     }
 
     /// Runs the ticks due for `delta` seconds and returns their events as dictionaries with a
-    /// `type` key: `dig_hit`, `order_completed`, `order_failed`, `cavern_found` (`at`, `blocks`),
+    /// `type` key: `dig_hit`, `order_failed`, `cavern_found` (`at`, `blocks`),
     /// `chat_started` (dwarves `a` and `b`, `a_name`, `b_name`), `tree_felled` (`at`, its cell,
     /// and `position`, its floor centre, where the 3D view placed it). A `dig_hit` also says how
     /// to show it: the struck `face` (outward normal), the block's `kind` and its side and top
@@ -3829,10 +3829,6 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
                 ("top_color", srgb(top_color).to_variant()),
             ])
         }
-        Event::OrderCompleted { target, .. } => dict(&[
-            ("type", "order_completed".to_variant()),
-            ("target", to_v3i(target).to_variant()),
-        ]),
         Event::OrderFailed { target, reason, .. } => dict(&[
             ("type", "order_failed".to_variant()),
             ("target", to_v3i(target).to_variant()),
@@ -3878,6 +3874,7 @@ fn event_dict(event: &Event, sim: &Sim, report: &TickReport) -> Option<VarDictio
             ("text", sim.journal_line(event)?.to_variant()),
         ]),
         Event::OrderStarted { .. }
+        | Event::OrderCompleted { .. }
         | Event::TaskReleased { .. }
         | Event::TaskLeft { .. }
         | Event::Eating { .. } => {
