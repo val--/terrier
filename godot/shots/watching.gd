@@ -54,6 +54,7 @@ func run() -> bool:
 	while t < LIMIT and (not kinds.is_empty() or _measured < 40 or t < 120.0):
 		if fmod(t, FELLS) < STEP:
 			_fell()
+		_keep_all_in_sight()
 		kit.step(STEP)
 		t += STEP
 		if roundi(t / STEP) % 20 == 0:
@@ -110,10 +111,10 @@ func run() -> bool:
 
 
 ## How far `v`'s eyes are from what he has watched for TURNED seconds (degrees), -1 when he has not, or when it is
-## further round than his head turns, or changed.
+## further round than his head and eyes turn, or changed.
 func _off(v: Node3D, t: float) -> float:
 	var g = v._gestures
-	if v._watches.is_empty() or g.mood != Gestures.Mood.REST:
+	if v._unseen or v._watches.is_empty() or g.mood != Gestures.Mood.REST:
 		_since.erase(v.index)
 		return -1.0
 	var to: Vector2 = g._looks_to(0.0)
@@ -121,9 +122,23 @@ func _off(v: Node3D, t: float) -> float:
 	if was[0] != v._watched or was[2].distance_to(to) > 3.0:
 		_since[v.index] = [v._watched, t, to]
 		return -1.0
-	if t - was[1] < TURNED or absf(to.x) > Gestures.HEAD_MOST.x:
+	# A hand at his face holds his head back from it (Gestures.HEAD_AWAY).
+	var held: bool = range(2).any(func(i): return g._with_head[i] * g._hold[i] > 0.1)
+	if t - was[1] < TURNED or held or absf(to.x) > Gestures.HEAD_MOST.x + Gestures.EYES_MOST.x - 0.5:
 		return -1.0
 	return absf(to.x - g._look.x - g._eyes.x)
+
+
+## The colony in the picture: who is out of it stands still (DwarfView.be_seen).
+func _keep_all_in_sight() -> void:
+	var middle := Vector3.ZERO
+	for v in main.dwarves:
+		middle += v.position / COUNT
+	var far := 0.0
+	for v in main.dwarves:
+		far = maxf(far, middle.distance_to(v.position))
+	main.rig.position = middle
+	main.rig.set_zoom(2.5 * far + 10.0)
 
 
 ## Orders the nearest tree to a dwarf with nothing to do, a few steps from him.
@@ -155,3 +170,4 @@ func _shoot(eye: Camera3D, v: Node3D, named: String, close: bool) -> void:
 	eye.make_current()
 	await kit.frames(3)
 	await kit.shot(named)
+	main.rig.camera.make_current()  # the game's own: who is out of its sight stands still (DwarfView.be_seen)
