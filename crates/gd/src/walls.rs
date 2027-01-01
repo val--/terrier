@@ -31,10 +31,11 @@ impl Cut {
     }
 
     /// Where a point at height `y` of the world is drawn: over the level's floor by the share of its
-    /// height; over the level's top, as far over the top drawn. `drawn` in `view3d::SHARED` is the same.
+    /// height; over the level's top, as far over the top drawn. `drawn` in `view3d::SHARED` is the same. NAN, a height not found, stays
+    /// it: `min` and `max` gave it back as the level's top.
     pub fn drawn(self, y: f32) -> f32 {
         let over = y - self.level as f32;
-        if over <= 0.0 {
+        if over.is_nan() || over <= 0.0 {
             return y;
         }
         self.level as f32 + over.min(1.0) * self.share() + (over - 1.0).max(0.0)
@@ -101,6 +102,14 @@ mod tests {
             assert!((LOW.real(drawn) - y).abs() < 1e-5, "{drawn}");
             let full = Cut { low: false, ..LOW };
             assert_eq!((full.drawn(y), full.real(y)), (y, y));
+        }
+    }
+
+    /// The feet ask for the tread under them: with none there, they went up to the level's top and the dwarves hung over the floor, legs folded.
+    #[test]
+    fn a_height_not_found_is_not_drawn_anywhere() {
+        for low in [false, true] {
+            assert!(Cut { low, ..LOW }.drawn(f32::NAN).is_nan());
         }
     }
 
