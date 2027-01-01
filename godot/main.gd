@@ -9,7 +9,7 @@ extends Node3D
 ## stockpile, laid out by dragging a rectangle (a drag that starts on a stockpile cell takes
 ## cells out), the ladder: a click places it on a cell, PgDn / PgUp set its depth and way (from
 ## the level it was placed on to the level shown), the next click orders it, Esc or a right click
-## drops it (ladder_click); and the cancel tool, whose click or drag cancels the orders the map
+## drops it (ladder_plan.gd); and the cancel tool, whose click or drag cancels the orders the map
 ## shows in the cell or the rectangle (end_drag). R turns the stairs the stairs tool would carve. Hovering
 ## a ladder names the levels it links.
 ## With the cut on, the level line also says where the level is against the surface at the view

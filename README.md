@@ -73,7 +73,8 @@ Later:
   for changed chunks and only while shown, plus ray picking. `TerrierSlice` (`view2d.rs`, logic
   in `slice.rs`) is the 2D map of one level. Both views' picks give the same dictionary
   (`pick_dict` in `lib.rs`). GDScript gets coarse data only.
-- `godot/`: the Godot 4.7 project: `main.tscn`, thin GDScript (`main.gd` glue,
+- `godot/`: the Godot 4.7 project: `main.tscn`, thin GDScript (`main.gd` glue; what it holds of one thing is in a file of its own: `ground_items.gd`, `tree_crowns.gd`,
+  `order_markers.gd`, `room_layout.gd` the room or stairs laid out, `room_view.gd` how they are drawn, `ladder_plan.gd`;
   `camera_rig.gd` and `map_camera.gd`, `props.gd` the trees, boulders and items' shapes, `dwarf_view.gd` the 3D
   dwarf, `dwarf_looks.gd`, `wardrobe.gd`, `portrait.gd` and `gestures.gd` his looks and his gestures, `dig_feel.gd` the dig effects, `debug_shots.gd` scripted screenshots, one script per scenario
   in `shots/` with shared helpers in `shots/kit.gd`), `environment.tres` and `sun.tscn` (the
