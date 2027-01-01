@@ -1293,6 +1293,11 @@ from one frame to the next instead of found again after every block dug: where t
 (`Sim::kept_reaches`), the crowns hiding each order and item (`_thin_points`), and the grass's meshes
 (`TerrierView` `growth`).
 
+The same on 1 Jan 2027, the whole frame timed too, nothing told on the console meanwhile (its lines alone took `_process` from 9 to 33 ms
+at the 95th percentile): 18 ms a frame, 24 at the 95th percentile, against 4 with 3 dwarves. `_process` is 4 of them. A dwarf costs
+about half a millisecond a frame, most of it scripts turning his bones: his feet on the ground 3 ms for the 30, his gestures 1.6, his
+clips and what he does 1.5, the skeletons themselves 2. One skin shared by the pieces he wears was tried: no gain.
+
 CPU cost from the timing tests (14 Dec 2026, release build, seed-42 world, one run each with the
 machine's load average at 3 to 4.5 on 14 cores; the commands are under "Build and test", one
 case at a time with `<case> -- --ignored --nocapture --exact`):

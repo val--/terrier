@@ -341,7 +341,7 @@ var _hover_at := []
 var _hover_terrain := -1
 var _hover_waits := false
 ## Whether the terrain's times are printed: for the benches and the shots, a line on the console costing a player a millisecond or more.
-var _tells := not OS.get_cmdline_user_args().is_empty()
+var _tells := not OS.get_cmdline_user_args().is_empty() and "--bench-busy" not in OS.get_cmdline_user_args()
 ## The journal, bottom right (journal.gd).
 var journal: Journal
 var greetings: Greetings

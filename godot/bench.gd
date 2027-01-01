@@ -16,9 +16,8 @@ extends Node
 ## With `busy` set (`-- --bench-busy --dwarves=50 --world=128`), a game under load in its
 ## layout, the camera still: dig-down orders over 25 x 25 around the first
 ## dwarf, every tree the map shows within 30 cells felled, a stockpile beside them; after
-## BUSY_WARMUP, BUSY_DURATION measured: main.gd's _process and its crown thinning per frame, the
-## map's draw. The map's repaints (`map_repainted`) and the level cut's rebuilds (`level_cut`)
-## print on their own lines between "busy: measuring" and "busy: done".
+## BUSY_WARMUP, BUSY_DURATION measured: the whole frame, main.gd's _process and its crown thinning per frame, the
+## map's draw. Nothing else is told meanwhile: each line on the console took longer than the frame it told of.
 ## With `play` set (`-- --bench-play`), the game as it is played: its world (128 x 128 x 48, calm land), its 3 dwarves, its
 ## camera angle and zoom, the level cut and the mini-map on, at noon. The camera goes once round
 ## the first dwarf's start. `--down=N` cuts N levels lower; `--eye` opens what the first dwarf sees. One line for the
@@ -110,7 +109,7 @@ func _process(_delta: float) -> void:
 		_play_step(now)
 		return
 	if busy:
-		_busy_step()
+		_busy_step(now)
 		return
 	if layout:
 		_layout_step(now)
@@ -412,33 +411,36 @@ func _busy_header() -> void:
 	print("busy: warming up %.0f s, then measuring %.0f s" % [BUSY_WARMUP, BUSY_DURATION])
 
 
-## [process, crowns, map draw] in microseconds, per measured frame.
-var _busy := [PackedInt64Array(), PackedInt64Array(), PackedInt64Array()]
+## [process, crowns, map draw, whole frame] in microseconds, per measured frame.
+var _busy := [PackedInt64Array(), PackedInt64Array(), PackedInt64Array(), PackedInt64Array()]
 var _busy_measuring := false
 
 
-func _busy_step() -> void:
+func _busy_step(now: int) -> void:
 	if _t < BUSY_WARMUP:
 		return
 	if not _busy_measuring:
 		_busy_measuring = true
 		print("busy: measuring")
+		_last_usec = now
 		return  # this frame's numbers are the warm-up's
 	_busy[0].append(main.process_usec)
 	_busy[1].append(main.crowns_usec)
 	_busy[2].append(main.slice.draw_usec)
+	_busy[3].append(now - _last_usec)
+	_last_usec = now
 	if _t >= BUSY_WARMUP + BUSY_DURATION:
 		print("busy: done")
 		var n: int = _busy[0].size()
 		print("busy: %d frames, %d ticks run, %d tasks left" % [n, main.sim.tick_count(),
 			main.sim.designated_blocks().size()])
-		for i in 3:
+		for i in 4:
 			var sorted: PackedInt64Array = _busy[i].duplicate()
 			sorted.sort()
 			var total := 0
 			for v in sorted:
 				total += v
-			print("busy: %-14s ms mean %.2f, p95 %.2f, max %.2f" % [
-				["main _process", "_thin_crowns", "map draw"][i], total / 1000.0 / n,
+			print("busy: %-14s ms mean %.2f, p50 %.2f, p95 %.2f, max %.2f" % [
+				["main _process", "_thin_crowns", "map draw", "whole frame"][i], total / 1000.0 / n, sorted[n / 2] / 1000.0,
 				sorted[n * 95 / 100] / 1000.0, sorted[n - 1] / 1000.0])
 		get_tree().quit(0)
