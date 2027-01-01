@@ -2713,7 +2713,7 @@ Not in the sim yet. The two parts have different owners:
   way, is most of a tread off, and those who come to them are in a line from a few cells before, each in his cell. He waits for nobody who stands or comes the other way, so
   nobody is stuck. Two who meet there are drawn each on his right (`stair_lanes`, `bridge/side_by_side.rs`).
 - A dwarf nobody sees, out of the picture, over the cut or under the ground (`TerrierSim.dwarf_buried`), goes on with all he does; only his limbs are
-  not moved (`DwarfView.be_seen`), and he is back in his pose the moment he is seen. One whom only a cliff or a hill hides keeps moving: his silhouette shows through it.
+  not moved (`DwarfView.be_seen`), and he is back in his pose the moment he is seen (`Gestures.settle`; checked by `--carry-ring-only`). One whom only a cliff or a hill hides keeps moving: his silhouette shows through it.
 - Moves and their ticks: walk 8 (5 hurrying); onto or off a ramp going up 12, going down 5, at
   either pace (each is half a block of rise, so walking up a ramp row is 2 moves: 0.83 blocks per
   second up, 2 down, 1.25 on the level); up or down a level of a ladder 12 (`LADDER_STEP_TICKS`);

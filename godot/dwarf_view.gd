@@ -285,6 +285,7 @@ var _holds := {}
 var _followed_frame := -2
 ## `be_seen`.
 var _unseen := false
+var _unseen_for := 0.0  # game seconds
 var _catching_up := false
 ## Longer than any blend from one clip to the next, in seconds.
 const CATCHES_UP := 2.0
@@ -733,8 +734,9 @@ func show_to(by_player: bool, by_dwarf: bool, himself: bool) -> void:
 	_layers_were = _layers_held
 	for mesh in _meshes:
 		mesh.layers = layers
-	for held in carried + [_pickaxe]:
-		held.layers = _layers_held
+	for held: Node3D in carried + [_pickaxe]:
+		if held is VisualInstance3D:  # not the placeholder's pickaxe, of several pieces
+			held.layers = _layers_held
 	for help in [_marker, _z, _glow]:
 		help.layers = _layers
 
@@ -831,6 +833,9 @@ func be_seen(sees: bool) -> void:
 		if part != null:
 			part.active = sees
 	if sees:
+		_gestures.settle(_unseen_for)
+		_unseen_for = 0.0
+		_size_held()
 		if _rig.face != null:
 			_rig.face.settle()
 		_find_rails()
@@ -892,10 +897,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_rig.face.shut = eyes_shut()
 	if _gestures != null:
 		_gestures.carries = sim.dwarf_carrying(index)
-		# As large as it lay there when he takes it, to his size once in his hands.
-		for item in [load_node, log_node]:
-			if item != null:
-				item.scale = Vector3.ONE * lerpf(1.0 / SIZE, 1.0, _gestures.held())
+		_size_held()
 		var up_stairs: bool = activity == "ramp_up" and not (is_nan(sim.tread_height(_move.from.x, _move.from.z, _move.from.y))
 			and is_nan(sim.tread_height(_move.to.x, _move.to.z, _move.to.y)))
 		_up_stairs = SHOULDER_KEEPS if up_stairs else maxf(0.0, _up_stairs - delta)
@@ -941,6 +943,13 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		if not _unseen:
 			_clear.advance(delta)
 	_place_marker(climbing)
+
+
+## What he carries, as large as it lay there when he takes it, to his size once in his hands.
+func _size_held() -> void:
+	for item in [load_node, log_node]:
+		if item != null:
+			item.scale = Vector3.ONE * lerpf(1.0 / SIZE, 1.0, _gestures.held())
 
 
 ## Turns to `way` (radians), at a rate that builds up and dies down, `ease` per second: at its full rate from the first, he snapped round a corner.
@@ -1053,7 +1062,7 @@ func _rest(activity: String, delta: float) -> String:
 		if sim.dwarf_chat_partner(index) >= 0:
 			aside -= clampf(aside, -deg_to_rad(LEAN_TOWARDS), deg_to_rad(LEAN_TOWARDS))
 	_faced = rotation.y
-	_turn = lerp_angle(_turn, aside, 1.0 - exp(-STONE_TURNS * delta))
+	_turn = aside if absf(angle_difference(_turn, aside)) < 1e-4 else lerp_angle(_turn, aside, 1.0 - exp(-STONE_TURNS * delta))
 	# Only when they change: all he wears moves with each. Its scale is dig_feel.gd's.
 	var turned := Vector3(0.0, _turn, turn)
 	if body.rotation != turned:
@@ -1327,6 +1336,8 @@ func _room_at(at: Vector3) -> bool:
 
 ## His hat on its way between his head and the floor.
 func _carry_hat() -> void:
+	if _gestures == null:  # the placeholder
+		return
 	_gestures.fetch = Vector3.INF
 	if _hat == null:
 		return
@@ -1661,6 +1672,8 @@ func _ease_clips(delta: float) -> float:
 
 
 func _process(delta: float) -> void:
+	if _unseen:
+		_unseen_for += delta
 	if _player == null or _unseen:
 		return
 	if _catching_up:

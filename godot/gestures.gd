@@ -304,19 +304,19 @@ func set_mood(what: Mood) -> void:
 		face.talk = what == Mood.SPEAK or what == Mood.EAT
 
 
-## At once as he would be in a while: he was not shown before. A greeting is still to be seen.
-func settle() -> void:
+## At once as he would be in a while: he was not shown before, for `unseen` seconds. A greeting is still to be seen, if it is not over.
+func settle(unseen := 0.0) -> void:
 	var left := _left
 	var greets := [_wave, _nod, _greeting, _greet_in, _dazzled]
 	for k in 20:
 		_left = 1.0
 		advance(0.1)
 	_left = left
-	_wave = greets[0]
-	_nod = greets[1]
-	_greeting = greets[2]
-	_greet_in = greets[3]
-	_dazzled = greets[4]
+	_wave = maxf(greets[0] - unseen, 0.0)
+	_nod = maxf(greets[1] - unseen, 0.0)
+	_greet_in = greets[3] - unseen
+	_greeting = greets[2] if unseen == 0.0 or _greet_in > 0.0 else ""
+	_dazzled = maxf(greets[4] - unseen, 0.0)
 
 
 ## Waves his right hand, open, over what he does; not with his hands full.

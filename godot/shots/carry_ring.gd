@@ -5,7 +5,7 @@ extends RefCounted
 ## of them digs a rock block of the mountain's west face, a stockpile is laid out on the meadow
 ## and the nearest dwarf hauls the stone: caught carrying it, time stopped, close up from three
 ## sides (51d; 51e, behind the cliff: his see-through silhouette and ring; 51f), the stone on his
-## right shoulder; then sheets of him from the four turns and over one walk cycle (51g,
+## right shoulder, held at once though he took it out of sight; then sheets of him from the four turns and over one walk cycle (51g,
 ## kit.carry_sheets). Fails unless one carries the stone.
 
 const ShotKit := preload("res://shots/kit.gd")
@@ -71,10 +71,15 @@ func _carry() -> bool:
 		return kit.fail("carry/ring shots: no stockpile: %s" % laid.text)
 	# Run by hand (time stopped) to the pickup, then a step or two on his way: no frame runs past
 	# the carry.
+	# The camera far off meanwhile: seen again, he has it in his arms at once (DwarfView.be_seen).
+	main.rig.position += Vector3(60.0, 0.0, -60.0)
 	if not await kit.step_until(func(): return _carrier() >= 0, 120.0):
 		Engine.time_scale = 1.0
 		return kit.fail("carry/ring shots: nobody carried the stone in 120 game seconds")
 	var who := _carrier()
+	if not _holds_at_once(who):
+		Engine.time_scale = 1.0
+		return false
 	await kit.step_for(0.3)
 	if main.sim.dwarf_carrying(who) != "stone":
 		Engine.time_scale = 1.0
@@ -96,6 +101,21 @@ func _carry() -> bool:
 	main.rig._set_yaw(-45.0)
 	main.rig.set_zoom(main.rig.ZOOM_DEFAULT)
 	Engine.time_scale = 1.0
+	return true
+
+
+## Whether dwarf `who`, out of sight when he took the stone, holds it as soon as he is seen.
+func _holds_at_once(who: int) -> bool:
+	var view: Node3D = main.dwarves[who]
+	if not view._unseen:
+		return kit.fail("carry/ring shots: he was to take the stone out of sight")
+	main.rig.position = main.sim.dwarf_position(who)
+	kit.step(0.0)
+	var g: Node = view._gestures
+	var off: float = (g._hand[0] as Vector3).distance_to(g.POSES[g.CARRIES.stone[0][0]])
+	print("carrying seen again: %s, held %.2f, his hand %.3f off it" % [not view._unseen, g.held(), off])
+	if view._unseen or g.held() < 0.99 or off > 0.01 or absf(view.load_node.scale.x - 1.0) > 0.01:
+		return kit.fail("carry/ring shots: seen again, he does not hold the stone yet")
 	return true
 
 

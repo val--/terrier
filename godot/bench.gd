@@ -422,7 +422,7 @@ func _busy_step(now: int) -> void:
 	if not _busy_measuring:
 		_busy_measuring = true
 		print("busy: measuring")
-		_last_usec = now
+		_last_usec = Time.get_ticks_usec()  # what it takes to tell it is not a frame's
 		return  # this frame's numbers are the warm-up's
 	_busy[0].append(main.process_usec)
 	_busy[1].append(main.crowns_usec)
