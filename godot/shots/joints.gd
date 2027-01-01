@@ -120,8 +120,8 @@ func _look(v: Node3D) -> void:
 			_note("head, off the hand %d at his face," % i, v, away)
 		if v._gestures._hold[i] < 0.99 or rad_to_deg((at[1] - at[0]).angle_to(at[2] - at[1])) < BENT:
 			continue
-		var off := Gestures.hinge_off(skel, arm, at[2] - at[1], 1.0 if i == 0 else -1.0)
-		if off < Gestures.HINGE.x - SLACK or off > Gestures.HINGE.y + SLACK:
+		var off := Limbs.hinge_off(skel, arm, at[2] - at[1], 1.0 if i == 0 else -1.0)
+		if off < Posture.HINGE_LEAST - SLACK or off > Posture.HINGE_MOST + SLACK:
 			_note("elbow %d" % i, v, off)
 
 

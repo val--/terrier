@@ -20,7 +20,7 @@ use godot::classes::{ISkeletonModifier3D, Skeleton3D, SkeletonModifier3D};
 use godot::prelude::*;
 use std::f32::consts::{PI, TAU};
 
-use crate::turns::{arc, get, leg, orthonormal, slerp, turned_from_rest, unit};
+use crate::turns::{arc, get, leg, orthonormal, slerp, smoothstep, turned_from_rest, unit};
 use crate::view3d::TerrierView;
 
 /// How much wider what lies low is for a foot on its way: it goes up before it is there; and for one that is down: half his boot.
@@ -569,9 +569,4 @@ fn limit(v: Vector3, most: f32) -> Vector3 {
     } else {
         v
     }
-}
-
-fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
-    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }

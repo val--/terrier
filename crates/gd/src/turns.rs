@@ -1,4 +1,4 @@
-//! Turning a skeleton's bones, for what poses the dwarves after their clips (`FootPlacement`, gestures.gd, clearance.gd): limbs that reach
+//! Turning a skeleton's bones, for what poses the dwarves after their clips (`FootPlacement`, `Posture`, clearance.gd): limbs that reach
 //! for a point. Godot's own sums, but a bone of no length or turned to nowhere stays as it is instead of stopping the game.
 
 use godot::classes::Skeleton3D;
@@ -20,10 +20,11 @@ impl Limbs {
         turned_from_rest(&skel, b)
     }
 
-    /// The leg `thigh`, `calf`, `foot` reaches `target` (`leg`).
+    /// How far round the upper arm its forearm bends (`posture::hinge_off`).
     #[func]
-    fn solve(mut skel: Gd<Skeleton3D>, thigh: i32, calf: i32, foot: i32, target: Vector3) {
-        leg(&mut skel, [thigh, calf, foot], target, 0.0);
+    fn hinge_off(skel: Gd<Skeleton3D>, ids: VarArray, to: Vector3, side: f32) -> f32 {
+        let ids = [0, 1, 2].map(|i| ids.at(i).to::<i32>());
+        crate::posture::hinge_off(&skel, ids, to, side)
     }
 
     /// Arm `ids` (shoulder, elbow, hand) reaches `to`, its elbow on the side it is on, folded no closer than `folds` and straight but for `slack`.
@@ -41,6 +42,21 @@ pub fn get(skel: &Gd<Skeleton3D>, bone: i32) -> Transform3D {
 pub fn turned_from_rest(skel: &Gd<Skeleton3D>, b: i32) -> Quaternion {
     let rest = orthonormal(skel.get_bone_global_rest(b).basis);
     (orthonormal(get(skel, b).basis) * rest.transposed()).get_quaternion()
+}
+
+/// How far `b` is turned, whatever its scale.
+pub fn rotation(b: Basis) -> Quaternion {
+    orthonormal(b).get_quaternion()
+}
+
+/// A turn of `degrees` about `axis`, one long.
+pub fn about(axis: Vector3, degrees: f32) -> Basis {
+    Basis::from_axis_angle(axis, degrees.to_radians())
+}
+
+pub fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Turns thigh and calf so the ankle reaches `target` (as near as the leg allows), the knee
@@ -71,7 +87,7 @@ pub fn leg(skel: &mut Gd<Skeleton3D>, [thigh, calf, foot]: [i32; 3], target: Vec
     aim(skel, calf, c - b, a + dir * d - b);
 }
 
-fn arm(skel: &mut Gd<Skeleton3D>, ids: [i32; 3], to: Vector3, folds: f32, slack: f32) {
+pub fn arm(skel: &mut Gd<Skeleton3D>, ids: [i32; 3], to: Vector3, folds: f32, slack: f32) {
     let at = ids.map(|bone| get(skel, bone).origin);
     let (upper, fore) = (at[0].distance_to(at[1]), at[1].distance_to(at[2]));
     let way = to - at[0];
@@ -90,7 +106,7 @@ fn arm(skel: &mut Gd<Skeleton3D>, ids: [i32; 3], to: Vector3, folds: f32, slack:
 }
 
 /// Turns `bone` by what takes `from` to `to`.
-fn aim(skel: &mut Gd<Skeleton3D>, bone: i32, from: Vector3, to: Vector3) {
+pub fn aim(skel: &mut Gd<Skeleton3D>, bone: i32, from: Vector3, to: Vector3) {
     if from.length() < 1e-6 || to.length() < 1e-6 {
         return;
     }

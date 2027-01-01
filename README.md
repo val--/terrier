@@ -1298,7 +1298,8 @@ at the 95th percentile): 18 ms a frame, 24 at the 95th percentile, against 4 wit
 about half a millisecond a frame, most of it scripts turning his bones: his feet on the ground 3 ms for the 30, his gestures 1.6, his
 clips and what he does 1.5, the skeletons themselves 2. One skin shared by the pieces he wears was tried: no gain.
 Then his feet went from a script to Rust (`feet.rs`), each pose the same as the script's to 0.0001 of the model's unit: 16.2 ms a frame against 18.6
-(2 runs of 12 s each, in turn).
+(2 runs of 12 s each, in turn). Then what his gestures do to his bones (`posture.rs`), every bone the same as the script's to 0.0002 over
+16,000 postures drawn at random: 15.1 ms a frame against 16.2, as measured.
 
 CPU cost from the timing tests (14 Dec 2026, release build, seed-42 world, one run each with the
 machine's load average at 3 to 4.5 on 14 cores; the commands are under "Build and test", one
@@ -1719,18 +1720,19 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
 - `godot/clearance.gd`: after his gestures and his feet, keeps his load and his hands out of the ground (`TerrierSim.way_out`). Up a stair a
   stone goes on his shoulder, and his feet rest on the treads as drawn (`tread_height`). Checked by `shots/joints.gd` (head and hands in the
   ground, `DEEP_SHARE`).
-- `godot/gestures.gd`: what he does with his arms, back and head over the playing clip, a
-  `SkeletonModifier3D` before foot placement (two-bone reaches, no clips):
-  a block higher than his feet he strikes over him (`strikes_over`, `_strike_over`): he bends back, looks up at it and stretches as
+- `godot/gestures.gd`: what he does with his arms, back and head over the playing clip, before foot placement (two-bone
+  reaches, no clips). The script chooses what he does and eases it; each `advance` ends by telling it (`_tell`) to the class it
+  extends, `Posture` (`crates/gd/src/posture.rs`), which turns his bones every frame: what is set after `advance` shows at the next one:
+  a block higher than his feet he strikes over him (`strikes_over`, `posture.rs` `strike_over`): he bends back, looks up at it and stretches as
   the pickaxe lands, chips fly from the block's foot (`dig_feel.gd`), and what he sees is that block (`dwarf_eye.gd` `OVER_LOOK`);
   the speaker of a chat moves his hands, the listener nods, they take turns; tired (energy under
   `dwarf_view.gd` `TIRED`) he stoops a little, rubs an eye and yawns; he chews.
   His face goes with it (`_feeling`): calm, happy when he greets, chats or eats (at times surprised at what he
   hears), tired, straining when he digs, climbs, carries a stone or a log, or is dazzled. Hands, back and head
-  start and stop slowly (`_glide`), and his head never goes far down (`HEAD_DOWN`), so his face stays in sight.
-  His head is set back over his shoulders (`HEAD_BACK`), and his elbows stay bent (`OPENS`): his arms are short, and
+  start and stop slowly (`_glide`), and his head never goes far down (`posture.rs` `HEAD_DOWN`), so his face stays in sight.
+  His head is set back over his shoulders (`posture.rs` `HEAD_BACK`), and his elbows stay bent (`OPENS`): his arms are short, and
   one that went for a point out of its reach was held out straight.
-  Elbows and knees are hinges, as in the clips: a forearm bends only within `HINGE` round its upper arm, which else
+  Elbows and knees are hinges, as in the clips: a forearm bends only within `posture.rs` `HINGE` round its upper arm, which else
   turns in its shoulder (its twist bones spread that), a wrist stays within `WRIST_BENDS` and `WRIST_TURNS`; a knee
   bends forwards about its thigh's own axis (`turns.rs` `leg`), an ankle turns at most `ANKLE_TURNS`.
   With nothing to do
@@ -1751,12 +1753,12 @@ dwarf in his briefs, with hair, beard or moustache and eyebrows, dressed in a on
   jaw, not at the chin: his arms are short, and one that reaches there lies right across his chest. The mouth and brows come from the face rig.
   Walking, his hands are half closed; running, he makes fists (`STRIDE_CURL`).
   Walking tired he drags his feet, knees bent, swaying; under a load (`LOADS`: a stone, a log, less for a
-  ration) he goes low, leaning back from it (`_tread`, over the walk clip: a planted foot stays where it is).
+  ration) he goes low, leaning back from it (`posture.rs` `tread`, over the walk clip: a planted foot stays where it is).
   He carries a stone or a loaf in both arms against his belly, a log on his right shoulder, that hand under it,
   leaning away (`CARRIES`); climbing, all on the shoulder, the left hand free (`SHOULDERED`). The item goes with
-  his chest (`_place_item`), the hands reach for it; just taken, it is in them, on their way up from his sides. Hands at his face go with his head (`ON_HEAD`), and
+  his chest (`posture.rs` `place_item`), the hands reach for it; just taken, it is in them, on their way up from his sides. Hands at his face go with his head (`ON_HEAD`), and
   leave a very big beard alone (`dwarf_looks.gd` `BUSHY`). However bent his back, his arms hang down from
-  it (`HANG`).
+  it (`posture.rs` `HANG`).
 - Outfits and hats: `tools/blender/make_clothes.py` cuts them from the body's own surface (`OUTFITS`,
   `HATS`: garments pushed out from the skin, with its weights; `--finish` writes
   `godot/models/parts/outfit/` and `parts/headwear/`). An outfit hides the body under it (`covers`)
@@ -2099,7 +2101,7 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
 - A foot on a stone (`dwarf_view.gd` `_use_stone`): standing idle by a loose dug stone, a wild mossy one or a stump
   (`TerrierView.footrest`), he takes a step, at most 0.5 m and never off his floor, so that it is before one of his
   feet, and rests that foot flat on it (`feet.rs` `perch`). The leg opens to his side, turned in the hip
-  (`PERCH_OUT`), the shin upright and the thigh level; the other leg is straight under him (`gestures.gd` `PROP_OVER`). His body turns
+  (`PERCH_OUT`), the shin upright and the thigh level; the other leg is straight under him (`posture.rs` `PROP_OVER`). His body turns
   `STONE_TURN` away from what he faces, so the knee points there and his head turns back to it. The leg is the one
   that opens his body to the camera (`_seen_from`): from the other side one saw his seat. One hand is on his
   hip, the other on the knee, at his beard or talking (`PROP_HANDS`). He takes the foot down when he turns or
@@ -2108,8 +2110,8 @@ zones (`zones.png`) and body regions (`regions.png`). What differs from the mine
   from it, the head took the arm across his chest and wrung the sleeve: he uses the hand on the side he looks to
   (`_near_hand`), and turns his head at most `HEAD_AWAY` from it.
 - His back on a wall or a tree (`dwarf_view.gd` `_lean_on`): standing idle for `LEAN_AFTER`, alone or in a chat, with no
-  stone for his foot, he turns his back to what stands beside his cell, steps to it and leans on it (`gestures.gd`
-  `_lean_back`), ankles crossed or feet apart, his hands at his belt, on his hip or in his beard; a speaker's go on
+  stone for his foot, he turns his back to what stands beside his cell, steps to it and leans on it (`posture.rs`
+  `lean_back`), ankles crossed or feet apart, his hands at his belt, on his hip or in his beard; a speaker's go on
   talking. `TerrierView.backrest` (`backrest.rs`) says what he can lean on and how far it is, a raw wall's facets counted
   (`mesher::stands_out`): a full wall without a torch or a ladder, or a tree, and nothing an order is on: dug, carved,
   smoothed or felled. It is asked every frame, so he is off a wall as soon as it is ordered, before it goes. In a chat

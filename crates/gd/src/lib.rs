@@ -23,6 +23,7 @@ mod model_cells;
 mod mouths;
 mod palette;
 mod pit;
+mod posture;
 mod save_file;
 mod side;
 mod sites;
