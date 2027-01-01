@@ -525,7 +525,7 @@ void fragment() {
 	float leeway = 0.5 * fwidth(tall);
 	float high = upper > 0.5 ? raised(world_pos, looks, UV.y, normalize(CAMERA_POSITION_WORLD - world_pos)) : 0.0;
 	vec2 near = fwidth(world_pos.xz) + 0.002;
-	bool stairs = shown > 0.5 && (room(world_pos.xz + inward(looks)).a > 0.75
+	bool stairs = has_stairs && shown > 0.5 && (room(world_pos.xz + inward(looks)).a > 0.75
 			|| abs(face.y) > 0.8 && max(max(room(world_pos.xz + vec2(near.x, 0.0)).a, room(world_pos.xz - vec2(near.x, 0.0)).a),
 					max(room(world_pos.xz + vec2(0.0, near.y)).a, room(world_pos.xz - vec2(0.0, near.y)).a)) > 0.75);
 	if (capped > 0.5 && !by_landing(world_pos.xz, near)) {
@@ -778,6 +778,8 @@ uniform float pointer_grid = 0.0;
 // ladder; blue, open at the level and known; alpha, 1 for the rock its stairs are cut in, 0.9 a spiral's landing, half for their door. The level
 // over the highest of them.
 uniform sampler2D rooms : filter_nearest, hint_default_black;
+// Whether one of them has stairs or a landing: most levels have none, and every pixel of their caps and floors looked for some.
+uniform bool has_stairs = false;
 uniform sampler2D sunk : filter_nearest, hint_default_black;
 uniform float tallest = 0.0;
 // How dark the sky is, 0 by day to 1 at night, and how much dew the grass has (`TerrierView::set_sky`).
@@ -799,8 +801,8 @@ bool is_landing(vec2 at) {
 
 // `is_landing` within `leeway` of `at`, a pixel on the very edge of a block may be counted in the next one, and stayed as a dot.
 bool by_landing(vec2 at, vec2 leeway) {
-	return is_landing(at) || is_landing(at + vec2(leeway.x, 0.0)) || is_landing(at - vec2(leeway.x, 0.0))
-			|| is_landing(at + vec2(0.0, leeway.y)) || is_landing(at - vec2(0.0, leeway.y));
+	return has_stairs && (is_landing(at) || is_landing(at + vec2(leeway.x, 0.0)) || is_landing(at - vec2(leeway.x, 0.0))
+			|| is_landing(at + vec2(0.0, leeway.y)) || is_landing(at - vec2(0.0, leeway.y)));
 }
 
 // The morning's dew: drops here and there in the grass that catch the sun one after the other, seen from near only.
@@ -1229,7 +1231,7 @@ void fragment() {
 		discard;
 	}
 	// The steps of a tall room stand whole over the cut: the end of a contour along their foot stuck out from behind the wall.
-	if (COLOR.a < 0.25 && beside(world_pos.xz, 0.1).x && !beside(world_pos.xz, 0.1).y) {
+	if (has_stairs && COLOR.a < 0.25 && beside(world_pos.xz, 0.1).x && !beside(world_pos.xz, 0.1).y) {
 		discard;
 	}
 	vec2 px = abs(fract(world_pos.xz + 0.5) - 0.5) / max(fwidth(world_pos.xz), vec2(1e-5));
@@ -2986,6 +2988,9 @@ impl TerrierView {
         }
         let (world, known) = (sim.world(), sim.known());
         self.tall = (self.columns).heights(world, known, level, &self.works, stamps);
+        let has_stairs = self.tall.has_stairs().to_variant();
+        (self.cut_material).set_shader_parameter("has_stairs", &has_stairs);
+        (self.cap_material).set_shader_parameter("has_stairs", &has_stairs);
         let size = world.size();
         let bytes: Vec<u8> = (self.tall.heights.iter().enumerate())
             .flat_map(|(i, &high)| {

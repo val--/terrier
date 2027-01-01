@@ -28,6 +28,13 @@ pub struct Tall {
     pub sunk: Vec<u8>,
 }
 
+impl Tall {
+    /// Whether stairs or a landing are among them, for the shaders to look for theirs (`has_stairs`); a door is none.
+    pub fn has_stairs(&self) -> bool {
+        self.stairs.iter().any(|&s| s >= LANDING)
+    }
+}
+
 /// What a column holds from a level up, whatever stands round it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Column {
@@ -634,6 +641,19 @@ mod tests {
     }
 
     #[test]
+    fn stairs_and_a_landing_are_looked_for_and_a_door_is_not() {
+        let of = |stairs: Vec<u8>| {
+            Tall {
+                stairs,
+                ..Tall::default()
+            }
+            .has_stairs()
+        };
+        assert!(of(vec![0, STAIRS]) && of(vec![LANDING, DOOR]));
+        assert!(!of(vec![0, DOOR]) && !of(Vec::new()));
+    }
+
+    #[test]
     fn a_spiral_in_a_room_shows_whole_and_alone_in_the_rock_is_cut() {
         let mut w = World::new(Pos::new(16, 14, 16));
         for y in 0..11 {
@@ -683,5 +703,7 @@ mod tests {
         for (x, z) in [(12, 12), (11, 11), (12, 11), (13, 12), (11, 12)] {
             assert_eq!(of(x, z), (0, 0), "{x}, {z}");
         }
+        assert!(t.has_stairs());
+        assert!(!heights(&w, &Known::all(w.size()), 9).has_stairs());
     }
 }
