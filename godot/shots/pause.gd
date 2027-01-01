@@ -19,7 +19,7 @@ extends RefCounted
 ##   dig and a cancel: fails unless each shows at once with no tick (the map's orange cells, the
 ##   ladder's signs on each level, the 3D markers and the ladder's ghosts, the journal's lines,
 ##   the ladder's readout), the ladder tool's kept answer is the sim's fresh one after an order
-##   (main.gd `_check_ladder`), and the cancelled cell shows no order (71b); resumed, fails unless
+##   (ladder_plan.gd `_check_ladder`), and the cancelled cell shows no order (71b); resumed, fails unless
 ##   a dwarf digs one of the orders left within ORDER_LIMIT game seconds.
 ## - The same state: two new games run by hand to tick AT, the same orders given at that tick, one
 ##   paused for them and resumed, one with game time only stopped by the shots; fails unless both
@@ -601,10 +601,10 @@ func _place_ladder(cell: Vector3i) -> bool:
 	await kit.frames(2)
 	var say: String = main.message.text
 	var want := "Ladder · level %s → %s · %d levels" % [main.sim.level_name(LEVEL), main.sim.level_name(LEVEL - DEPTH), DEPTH]
-	print("pause ladder placed %s: '%s', %d boxes" % [cell, say, main._ladder_preview.get_child_count()])
-	if main._ladder.get("cell") != cell or say != want or main._ladder_preview.get_child_count() != DEPTH:
+	print("pause ladder placed %s: '%s', %d boxes" % [cell, say, main.ladder_plan._ladder_preview.get_child_count()])
+	if main.ladder_plan._ladder.get("cell") != cell or say != want or main.ladder_plan._ladder_preview.get_child_count() != DEPTH:
 		return kit.fail("pause shots: the ladder placed while paused says '%s' with %d boxes, not '%s'" % [
-			say, main._ladder_preview.get_child_count(), want])
+			say, main.ladder_plan._ladder_preview.get_child_count(), want])
 	return true
 
 
@@ -618,11 +618,11 @@ func _kept_ladder_answer(ladder: Vector3i) -> bool:
 		return kit.fail("pause shots: no second cell for the ladder tool")
 	if not await _place_ladder(cell):
 		return false
-	var kept: Dictionary = main._check_ladder()
+	var kept: Dictionary = main.ladder_plan._check_ladder()
 	main.sim.set_tool(main.tool_index("dig"))
 	main.order_dig_at(kit.cell_on_screen(cell))  # on the level shown: DEPTH levels down
 	main.sim.set_tool(main.tool_index("ladder"))
-	var now: Dictionary = main._check_ladder()
+	var now: Dictionary = main.ladder_plan._check_ladder()
 	var fresh: Dictionary = main.sim.check_ladder(cell, main.sim.view_level())
 	print("pause ladder answer: before the order '%s' (%d), kept '%s' (%d), fresh '%s' (%d), journal '%s'" % [
 		kept.text, kept.given, now.text, now.given, fresh.text, fresh.given, main.journal.last()])

@@ -133,10 +133,10 @@ func _show_room(room: Dictionary) -> void:
 		if not block in room.way or room.access == "spiral":
 			_room_box(Vector3(block) + Vector3.ONE * 0.04, Vector3(block) + Vector3.ONE * 0.96, _stone_material)
 	if room.has("stop_low"):
-		_room_box(Vector3(room.stop_low) - Vector3.ONE * 0.03, Vector3(room.stop_high) + Vector3.ONE * 1.03, main._ladder_materials[1])
+		_room_box(Vector3(room.stop_low) - Vector3.ONE * 0.03, Vector3(room.stop_high) + Vector3.ONE * 1.03, main.ladder_plan._ladder_materials[1])
 	for landing: Vector3i in room.landings:
 		var at := Vector3(landing)
-		_room_box(at, at + Vector3(1.0, 0.06, 1.0), main._ladder_materials[0])
+		_room_box(at, at + Vector3(1.0, 0.06, 1.0), main.ladder_plan._ladder_materials[0])
 
 
 ## Where the ways out of the room laid out come out, as `outlets`, with its own ladder or spiral raised over its ceiling that stops in the ground.
@@ -171,7 +171,7 @@ func _show_arrival(out: Dictionary, room: Dictionary) -> void:
 func _show_outlet(out: Dictionary) -> void:
 	var at := Vector3(out.at)
 	if not out.leads:
-		_room_box(at, at + Vector3.ONE, main._ladder_materials[1])
+		_room_box(at, at + Vector3.ONE, main.ladder_plan._ladder_materials[1])
 		return
 	_room_box(at + Vector3(0.0, 0.02, 0.0), at + Vector3(1.0, 0.14, 1.0), _arrival_material)
 	_arrow_at(out, _arrow_material)
@@ -253,7 +253,7 @@ func _way_boxes(way: Array, rises: Array) -> void:
 	for i: int in way.size():
 		var at := Vector3(way[i])
 		if i >= rises.size():
-			_room_box(at, at + Vector3(1.0, 1.0 if rises.is_empty() else LANDING, 1.0), main._ladder_materials[0])
+			_room_box(at, at + Vector3(1.0, 1.0 if rises.is_empty() else LANDING, 1.0), main.ladder_plan._ladder_materials[0])
 			continue
 		# A flight: four steps, on the rock left under them.
 		var rise := Vector3(rises[i])
@@ -262,7 +262,7 @@ func _way_boxes(way: Array, rises: Array) -> void:
 		for step in 4:
 			var one := middle + rise * (step / 4.0 - 0.5) - across
 			var other := middle + rise * ((step + 1) / 4.0 - 0.5) + across + Vector3.UP * (step + 0.5) / 4.0
-			_room_box(one.min(other), one.max(other), main._ladder_materials[0])
+			_room_box(one.min(other), one.max(other), main.ladder_plan._ladder_materials[0])
 
 
 func _room_box(low: Vector3, high: Vector3, material: Material, parent := _room_preview) -> void:

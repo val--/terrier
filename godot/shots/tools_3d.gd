@@ -448,13 +448,13 @@ func _ladder_and_room() -> bool:
 	for i in DEPTH:
 		kit.key(KEY_PAGEDOWN)
 	await kit.real_seconds(0.8)
-	if main._ladder.is_empty() or main.sim.view_level() != LEVEL - DEPTH:
+	if main.ladder_plan._ladder.is_empty() or main.sim.view_level() != LEVEL - DEPTH:
 		return kit.fail("3D tools: the ladder is not placed at its depth (%s)" % main.message.text)
 	await buttons.hud_shot("74g_ladder_3d")
 	kit.click(at)
 	await kit.frames(2)
 	print("tools_3d ladder: %s / %s" % [main.message.text, main.journal.last()])
-	if _orders().size() < DEPTH or not main._ladder.is_empty():
+	if _orders().size() < DEPTH or not main.ladder_plan._ladder.is_empty():
 		return kit.fail("3D tools: the ladder is not ordered (%s)" % main.message.text)
 	if not await kit.step_until(func(): return _orders().is_empty(), 120.0):
 		return kit.fail("3D tools: the ladder is not dug")

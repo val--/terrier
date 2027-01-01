@@ -98,7 +98,7 @@ func _ladder_keeps() -> bool:
 	await kit.seconds(0.2)
 	kit.click(a)
 	await kit.seconds(0.2)
-	if main._ladder.is_empty():
+	if main.ladder_plan._ladder.is_empty():
 		return kit.fail("drag guard: the ladder tool's click placed nothing (readout '%s')" % main.message.text)
 	var before: Array = main.sim.designated_blocks()
 	var errors_before := errors.count
@@ -107,15 +107,15 @@ func _ladder_keeps() -> bool:
 	var said: String = main.message.text
 	var ordered: int = main.sim.designated_blocks().size() - before.size()
 	print("drag_guard ladder, level down: ladder=%s level=%d ordered=%d script_errors=%d readout='%s'" % [
-		main._ladder.get("cell"), main.sim.view_level(), ordered, errors.count - errors_before, said])
-	if main._ladder.is_empty() or main.sim.view_level() != Layout.LEVEL - 1:
+		main.ladder_plan._ladder.get("cell"), main.sim.view_level(), ordered, errors.count - errors_before, said])
+	if main.ladder_plan._ladder.is_empty() or main.sim.view_level() != Layout.LEVEL - 1:
 		return kit.fail("drag guard: a level down dropped the placed ladder (level %d)" % main.sim.view_level())
 	if ordered != 0 or errors.count != errors_before or not said.begins_with("Ladder · level"):
 		return kit.fail("drag guard: ladder, level down: %d ordered, %d script errors, readout '%s'" % [
 			ordered, errors.count - errors_before, said])
 	kit.key(KEY_ESCAPE)
 	await kit.seconds(0.2)
-	if not main._ladder.is_empty() or main.message.text != "Ladder dropped" \
+	if not main.ladder_plan._ladder.is_empty() or main.message.text != "Ladder dropped" \
 			or main.sim.designated_blocks().size() != before.size():
 		return kit.fail("drag guard: Esc did not drop the placed ladder ('%s')" % main.message.text)
 	return await _back_to_start("the ladder")

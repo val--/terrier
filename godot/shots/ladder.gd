@@ -175,7 +175,7 @@ func _place(cell: Vector3i) -> bool:
 			_right_click(kit.cell_on_screen(cell))
 		await kit.passes(3)
 		print("ladder_dropped by=%s say='%s'" % [drop, main.message.text])
-		if not main._ladder.is_empty() or main.message.text != "Ladder dropped":
+		if not main.ladder_plan._ladder.is_empty() or main.message.text != "Ladder dropped":
 			return kit.fail("ladder shots: %s left the ladder placed ('%s')" % [drop, main.message.text])
 	if not await _put(cell):
 		return false
@@ -185,10 +185,10 @@ func _place(cell: Vector3i) -> bool:
 	kit.hover(kit.cell_on_screen(cell))
 	await kit.passes(3)
 	var say: String = main.message.text
-	var boxes: int = main._ladder_preview.get_child_count()
+	var boxes: int = main.ladder_plan._ladder_preview.get_child_count()
 	print("ladder_preview level=%d say='%s' boxes=%d" % [main.sim.view_level(), say, boxes])
 	var want := "Ladder · level %s → %s · %d levels" % [_named(LEVEL), _named(LEVEL - DEPTH), DEPTH]
-	if main._ladder.get("cell") != cell or say != want or boxes != DEPTH:
+	if main.ladder_plan._ladder.get("cell") != cell or say != want or boxes != DEPTH:
 		return kit.fail("ladder shots: the preview says '%s' with %d boxes, not '%s' with %d" % [
 			say, boxes, want, DEPTH])
 	_frame(LEVEL - DEPTH, cell)
@@ -208,8 +208,8 @@ func _put(cell: Vector3i) -> bool:
 	kit.click(at)
 	await kit.passes(3)
 	var say: String = main.message.text
-	if main._ladder.get("cell") != cell or not say.ends_with("PgDn / PgUp to set the depth"):
-		return kit.fail("ladder shots: a click on %s placed %s ('%s')" % [cell, main._ladder, say])
+	if main.ladder_plan._ladder.get("cell") != cell or not say.ends_with("PgDn / PgUp to set the depth"):
+		return kit.fail("ladder shots: a click on %s placed %s ('%s')" % [cell, main.ladder_plan._ladder, say])
 	return true
 
 
@@ -221,7 +221,7 @@ func _order(cell: Vector3i) -> bool:
 	var said: String = main.journal.last()  # an order given: the journal tells it
 	var ordered: int = main.sim.designated_blocks().size()
 	print("ladder_ordered journal='%s' orders=%d" % [said, ordered])
-	if ordered != DEPTH or not main._ladder.is_empty() \
+	if ordered != DEPTH or not main.ladder_plan._ladder.is_empty() \
 			or not said.begins_with("Ordered: Ladder · level %s → %s" % [_named(LEVEL), _named(LEVEL - DEPTH)]):
 		return kit.fail("ladder shots: %d blocks ordered of %d ('%s')" % [ordered, DEPTH, said])
 	if not _signs(cell, LEVEL - DEPTH, LEVEL, "58b, queued"):
@@ -714,7 +714,7 @@ func _cavern() -> bool:
 	kit.click(kit.cell_on_screen(other))
 	await kit.passes(3)
 	print("ladder_place_refused say='%s' hover_error='%s'" % [main.message.text, main.hover.get("dig_error", "")])
-	if main.message.text != refusal or not main._ladder.is_empty():
+	if main.message.text != refusal or not main.ladder_plan._ladder.is_empty():
 		return kit.fail("ladder shots: placed on the trench over the known cavern, it says '%s'" % main.message.text)
 	await kit.passes(20)
 	await kit.shot("62d_ladder_place_refused_map")
@@ -726,9 +726,9 @@ func _cavern() -> bool:
 	# over that block, squashed under the level cut (62e). Then dropped, and again to level 1.
 	if not await _ladder_to(wall, TRENCH_LEVEL - 1, refusal, false):
 		return false
-	var stop: Dictionary = main._check_ladder()
+	var stop: Dictionary = main.ladder_plan._check_ladder()
 	print("ladder_refused_preview level=%d steps=%s stop=%s boxes=%d" % [main.sim.view_level(),
-		stop.steps, stop.get("stop"), main._ladder_preview.get_child_count()])
+		stop.steps, stop.get("stop"), main.ladder_plan._ladder_preview.get_child_count()])
 	if not stop.steps.is_empty() or stop.get("stop") != wall + Vector3i.DOWN:
 		return kit.fail("ladder shots: the refused preview boxes %s, stops at %s" % [stop.steps, stop.get("stop")])
 	main.rig.position = Vector3(wall.x + 0.5, TRENCH_LEVEL, wall.z + 0.5)
