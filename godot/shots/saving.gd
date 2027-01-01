@@ -120,9 +120,11 @@ func _resumed() -> bool:
 	if main._tree_props.size() != said.trees or main._markers.size() != said.marks:
 		return kit.fail("saving shots: %d trees and %d order marks, not %d and %d" % [
 			main._tree_props.size(), main._markers.size(), said.trees, said.marks])
-	await kit.seconds(0.5)
+	# Now, not in a while: a dwarf would have dug a block meanwhile.
+	main.world.sync_terrain()
 	if main.world.roofs().get_image().get_data() != said.roofs:
 		return kit.fail("saving shots: the ground's heights are not those of the game saved")
+	await kit.seconds(0.5)
 	await kit.shot("81b_resumed")
 	var damaged := FileAccess.open(file, FileAccess.WRITE)
 	damaged.store_string("terrier-game 1 4 5")
