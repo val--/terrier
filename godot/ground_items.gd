@@ -114,7 +114,7 @@ func _show_unseen(under_cut: Callable) -> void:
 	var feet := crates.values().map(func(c: Array): return c[0])
 	_show_items(_eye_rations, feet, feet.map(_crate_place),
 		crates.values().map(func(c: Array): return mini(c[1], _eye_rations.size()) - 1))
-	feet = Array(main.sim.item_pebbles("log")).filter(func(p: Vector3): return hidden.call(p) and not main._falling.has(Vector3i(p.floor())))
+	feet = Array(main.sim.item_pebbles("log")).filter(func(p: Vector3): return hidden.call(p) and not main.crowns._falling.has(Vector3i(p.floor())))
 	var many := {}
 	var places := []
 	for foot: Vector3 in feet:
@@ -301,7 +301,7 @@ func _refresh_items() -> void:
 		for views in [_eye_rations, _eye_logs]:
 			_show_items(views, [], [])
 	feet = Array(main.sim.item_pebbles("log")).filter(func(p: Vector3):
-		return under_cut.call(p) and not main._falling.has(Vector3i(p.floor())))
+		return under_cut.call(p) and not main.crowns._falling.has(Vector3i(p.floor())))
 	var places := []
 	var piles := {}  # by cell: [logs so far, the pile's floor centre]
 	for foot in feet:
@@ -321,7 +321,7 @@ func _refresh_items() -> void:
 		picks.append(posmod(roundi(17.0 * foot.x + 29.0 * foot.z), _birch_from) + (_birch_from if pale else 0))
 	_show_items(_logs, feet, places, picks)
 	_ground_items(stones, crates.values().map(func(c: Array): return c[0]), piles.keys().filter(func(cell: Vector3i):
-		return not main._rolling.has(cell)).map(func(cell: Vector3i): return piles[cell][1]), drawn)
+		return not main.crowns._rolling.has(cell)).map(func(cell: Vector3i): return piles[cell][1]), drawn)
 	var floors := []
 	var walled := {}  # the sides of a cell a wall bounds: no log there, it lay half in the rock
 	var walls := main.sim.stockpile_walls()

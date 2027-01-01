@@ -5,7 +5,7 @@
 // Under the shown level's floor it darkens by the depth fade as terrain does (main.gd sets the
 // factors, white without a fade). A crown hiding something from the camera is thinned
 // (`thin`, main.gd: that share of its pixels left out, in a fixed pattern; never its shadow).
-// A falling tree (tree_falling.gdshader, main.gd _fell_prop) receives no shadow: tipping, its
+// A falling tree (tree_falling.gdshader, tree_crowns.gd _fell_prop) receives no shadow: tipping, its
 // tiers turn to the sun edge on and the upper ones' soft shadows fall on the lower ones as a
 // dithered comb. It still casts its shadow.
 #ifdef FALLING
@@ -26,7 +26,7 @@ uniform vec3 albedo : source_color = vec3(1.0);
 instance uniform float cut_y = 1e9;
 instance uniform float thin = 0.0;
 #ifdef FALLING
-// How far a felled tree's crown has come apart, 0 whole to 1 gone (main.gd _fell_prop): its facets
+// How far a felled tree's crown has come apart, 0 whole to 1 gone (tree_crowns.gd _fell_prop): its facets
 // come off one after the other, drop to the ground and shrink away. CUSTOM0 is the middle of a
 // vertex's facet (props.gd _loose_leaves).
 instance uniform float shed = 0.0;

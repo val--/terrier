@@ -388,11 +388,11 @@ func _fell() -> bool:
 	if not await kit.pick_tool("fell"):
 		return false
 	var home := Vector3(main.sim.dwarf_cell(0))
-	var trees: Array = main._tree_props.keys().filter(func(c): return c.y == LEVEL)
+	var trees: Array = main.crowns._tree_props.keys().filter(func(c): return c.y == LEVEL)
 	trees.sort_custom(func(a, b): return home.distance_to(Vector3(a)) < home.distance_to(Vector3(b)))
 	for tree: Vector3i in trees:
 		await _frame(Vector3(tree) + Vector3(0.5, 1, 0.5), 12.0)
-		var height: int = main._tree_props[tree].get_meta("height")
+		var height: int = main.crowns._tree_props[tree].get_meta("height")
 		var crown: Vector2 = main.camera.unproject_position(Vector3(tree) + Vector3(0.5, height - 0.5, 0.5))
 		if main.pick_at(crown).get("cell") != Vector2i(tree.x, tree.z):
 			continue  # another tree stands in front

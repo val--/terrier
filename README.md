@@ -860,7 +860,7 @@ for the same 4096 px. The sun stands high and aside of the camera (`main.tscn`):
 
 The leafy trees and the bushes are tufts with ragged rims over a dark heart (`tools/blender/make_trees.py`, `wild.rs` `tuft`), light
 above and dark below; as balls of facets they read as green balloons. A crown is narrowed where another tree is
-near (`main.gd` `_tree_room`, `Props.CROWN_NARROW`): two cells apart, they went through each other.
+near (`tree_crowns.gd` `_tree_room`, `Props.CROWN_NARROW`): two cells apart, they went through each other.
 
 The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor the 2D map's):
 
@@ -2803,7 +2803,7 @@ Not in the sim yet. The two parts have different owners:
   is tall, sinks into the ground rather than prop it up at 45 to 68 degrees). There its leaves come
   off facet by facet, drop and shrink away (`shed`, `tree.gdshaderinc`), and the bare trunk is cut
   into its three logs, which hop to their pile on the tree's cell (`_roll_logs`), their bark the
-  trunks' brown, or a birch's, white with dark scars (`Props._barked`, `_scar`), 1.8 s in all (`main.gd` `_fell_prop`; its crown receives no shadow while it falls,
+  trunks' brown, or a birch's, white with dark scars (`Props._barked`, `_scar`), 1.8 s in all (`tree_crowns.gd` `_fell_prop`; its crown receives no shadow while it falls,
   `tree_falling.gdshader`: tipped, its tiers' soft shadows on each other showed as a dithered
   comb); the hits throw chips of pale wood
   and bark to both sides of the trunk, with no crack box, and its crown raises dust where it

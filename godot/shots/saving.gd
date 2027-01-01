@@ -67,7 +67,7 @@ func _play() -> bool:
 		if o.kind == "tree" and (tree.is_empty()
 				or o.position.distance_to(Vector3(at)) < tree.position.distance_to(Vector3(at))):
 			tree = o
-	var trees: int = main._tree_props.size()
+	var trees: int = main.crowns._tree_props.size()
 	if not await kit.pick_tool("fell"):
 		return false
 	var under := Vector3i(tree.position.floor()) + Vector3i.DOWN
@@ -76,10 +76,10 @@ func _play() -> bool:
 		return kit.fail("saving shots: the tree is not ordered: %s" % refused)
 	Engine.time_scale = 6.0
 	for i in 600:
-		if main._tree_props.size() < trees:
+		if main.crowns._tree_props.size() < trees:
 			break
 		await kit.seconds(0.2)
-	if main._tree_props.size() != trees - 1:
+	if main.crowns._tree_props.size() != trees - 1:
 		return kit.fail("saving shots: the tree is not felled")
 	if not await kit.pick_tool("dig_down"):
 		return false
@@ -117,9 +117,9 @@ func _resumed() -> bool:
 	if main.journal.last() != "Game resumed" or main._looked_at() != said.look:
 		return kit.fail("saving shots: resumed at %s, not %s ('%s')" % [
 			main._looked_at(), said.look, main.journal.last()])
-	if main._tree_props.size() != said.trees or main._markers.size() != said.marks:
+	if main.crowns._tree_props.size() != said.trees or main._markers.size() != said.marks:
 		return kit.fail("saving shots: %d trees and %d order marks, not %d and %d" % [
-			main._tree_props.size(), main._markers.size(), said.trees, said.marks])
+			main.crowns._tree_props.size(), main._markers.size(), said.trees, said.marks])
 	# Now, not in a while: a dwarf would have dug a block meanwhile.
 	main.world.sync_terrain()
 	if main.world.roofs().get_image().get_data() != said.roofs:

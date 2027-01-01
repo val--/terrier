@@ -125,7 +125,7 @@ func _land() -> bool:
 	main.wardrobe.close()
 	main.eye.close()
 	main.rig.follow = null
-	var trees: Array = main._tree_props.keys()
+	var trees: Array = main.crowns._tree_props.keys()
 	trees.sort_custom(func(a, b): return Vector3(a).distance_to(home) < Vector3(b).distance_to(home))
 	main.set_tool(main.tool_index("fell"))
 	for tree: Vector3i in trees.slice(0, 2):

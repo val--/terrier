@@ -748,7 +748,7 @@ func _tree() -> bool:
 	main.map_camera.set_zoom_level(6.0)  # close in the 3D view
 	Engine.time_scale = SLOW  # the shots' slow motion: the fall lasts long enough to pause in it
 	var start := kit.msec()
-	while main._falling.is_empty():
+	while main.crowns._falling.is_empty():
 		if kit.msec() - start > 90000:
 			return kit.fail("pause shots: the tree at %s not felled in 90 s" % tree)
 		await kit.node.get_tree().process_frame
@@ -777,7 +777,7 @@ func _tree() -> bool:
 	await kit.frames(2)
 	var after: float = tilt.call()
 	start = kit.msec()
-	while not main._falling.is_empty():
+	while not main.crowns._falling.is_empty():
 		if kit.msec() - start > 10000:
 			return kit.fail("pause shots: the tree still falling 10 s after the pause")
 		await kit.node.get_tree().process_frame

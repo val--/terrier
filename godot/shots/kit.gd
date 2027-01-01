@@ -169,31 +169,31 @@ func fail(reason: String) -> bool:
 func crowns_agree(where: String) -> bool:
 	main.items._refresh_items()
 	for i in 2:  # after a dig, those over what stands still wait for a second look
-		main._thin_crowns()
+		main.crowns._thin_crowns()
 	var toward: Vector3 = main.camera.global_basis.z
-	var ahead: Vector2 = main._crown_ahead(toward)
+	var ahead: Vector2 = main.crowns._crown_ahead(toward)
 	var up_across: Vector3 = Vector3.UP - toward * toward.y
 	var points: Array[Vector3] = []
-	for p: Vector3 in main._still_points():
+	for p: Vector3 in main.crowns._still_points():
 		if not main.world.is_buried(p):
 			points.append(p)
 	for view in main.dwarves:
 		if view.visible and not main.world.is_buried(view.position):
-			points.append(view.position + Vector3.UP * (main.DWARF_LOOK as float))
+			points.append(view.position + Vector3.UP * (main.crowns.DWARF_LOOK as float))
 	var want := {}
-	for cell: Vector3i in main._tree_props:
-		var prop: Node3D = main._tree_props[cell]
+	for cell: Vector3i in main.crowns._tree_props:
+		var prop: Node3D = main.crowns._tree_props[cell]
 		for p in points:
-			var window := Rect2i(main._crown_columns(p, ahead) as Vector2i, Vector2i(9, 9))
-			if window.has_point(Vector2i(cell.x, cell.z)) and main._crown_hides(prop, p, toward, up_across):
+			var window := Rect2i(main.crowns._crown_columns(p, ahead) as Vector2i, Vector2i(9, 9))
+			if window.has_point(Vector2i(cell.x, cell.z)) and main.crowns._crown_hides(prop, p, toward, up_across):
 				want[prop] = true
 				break
-	var got: Dictionary = main._thinned
+	var got: Dictionary = main.crowns._thinned
 	if want.size() != got.size() or not want.keys().all(func(k): return got.has(k)):
 		return fail("%s: %d crowns thinned, a fresh look at every tree finds %d" % [where,
 			got.size(), want.size()])
 	print("crowns_agree %s: %d thinned, %d points, %d trees" % [where, got.size(), points.size(),
-		main._tree_props.size()])
+		main.crowns._tree_props.size()])
 	return true
 
 

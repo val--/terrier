@@ -77,7 +77,7 @@ func _opens() -> bool:
 
 
 func _goes_round() -> bool:
-	if not main._still_points().is_empty():
+	if not main.crowns._still_points().is_empty():
 		return kit.fail("planning shots: the trees are looked at for each stone and order as the view turns")
 	var yaw: float = main.rig._yaw
 	var pitch: float = main.rig._pitch

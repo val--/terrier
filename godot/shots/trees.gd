@@ -18,7 +18,7 @@ extends RefCounted
 ## a sheet; his cells beside a trunk printed), then chopping, time stopped, seen whole (49g) and
 ## from behind the tree (49h: his see-through silhouette). Last a tree of each look (Props.MODELS) and height
 ## (3 and 4 m, where there is one: the nearest to the square that can fall, not to fell) felled in view, no
-## dwarf by (main.gd _fell_prop: towards +z or an open side across), seen side on, the level cut
+## dwarf by (tree_crowns.gd _fell_prop: towards +z or an open side across), seen side on, the level cut
 ## off and the other trees hidden, a row of frames each across its fall and rest (FALL_AT; 49j,
 ## its rest angles printed); fails unless each look is there, tilts and is gone after.
 
@@ -36,8 +36,8 @@ const ZOOM_3D := 12.0
 ## The walk sheet: a frame each WALK_DT seconds of game time, at most WALK_FRAMES.
 const WALK_DT := 0.35
 const WALK_FRAMES := 12
-## The fall sheet's frames: game seconds from the fell (its fall takes main.FELL_TIME, then it
-## rests main.FELL_REST, sheds its leaves, main.FELL_SHED, and its logs roll, main.LOGS_ROLL), and their size.
+## The fall sheet's frames: game seconds from the fell (its fall takes main.crowns.FELL_TIME, then it
+## rests main.crowns.FELL_REST, sheds its leaves, main.crowns.FELL_SHED, and its logs roll, main.crowns.LOGS_ROLL), and their size.
 const FALL_AT := [0.0, 0.2, 0.35, 0.45, 0.55, 0.62, 0.9, 1.05, 1.15, 1.23, 1.4, 1.8]
 const FALL_CROP := Vector2i(360, 360)
 
@@ -158,8 +158,8 @@ func _fall_sheet(near: Vector2) -> bool:
 		var look := [n / 2, 3 + n % 2]
 		var at := Vector3i.ZERO
 		var side := Vector3i.ZERO
-		for cell: Vector3i in main._tree_props:
-			var p: Node3D = main._tree_props[cell]
+		for cell: Vector3i in main.crowns._tree_props:
+			var p: Node3D = main.crowns._tree_props[cell]
 			var s: Vector3i = main.sim.tree_fall(cell, look[1], Vector3.BACK)
 			if p.get_meta("variant") % looks == look[0] and p.get_meta("height") == look[1] \
 					and s != Vector3i.ZERO and not ordered.has(cell) and (side == Vector3i.ZERO
@@ -169,18 +169,18 @@ func _fall_sheet(near: Vector2) -> bool:
 		if side == Vector3i.ZERO:
 			continue
 		fell[look[0]] = true
-		var prop: Node3D = main._tree_props[at]
+		var prop: Node3D = main.crowns._tree_props[at]
 		# Side on: the view's right along the fall.
 		for k in 4:
 			if Vector2(cos(PI / 2.0 * k), -sin(PI / 2.0 * k)).dot(Vector2(side.x, side.z)) > 0.5:
 				main.rig._set_yaw(90.0 * k)
 		main.rig.position = prop.position + Vector3(side) * look[1] * 0.5 + Vector3.UP * 0.8
-		for other: Node3D in main._tree_props.values():  # nothing stands in front of it
+		for other: Node3D in main.crowns._tree_props.values():  # nothing stands in front of it
 			other.visible = other == prop
 		await kit.passes(5)
 		var frames: Array[Image] = []
 		var clock := 0.0
-		main._fell_prop(at, {})
+		main.crowns._fell_prop(at, {})
 		if Vector3(prop.get_meta("fall", Vector3.ZERO)).length() < 0.5:
 			return kit.fail("tree shots: the tree at %s does not tip over" % at)
 		print("trees_fall %s at=%s height=%d side=%s rest=%.0f deg" % [Props.MODELS[look[0]].get_file(),
@@ -195,7 +195,7 @@ func _fall_sheet(near: Vector2) -> bool:
 			clock += kit.node.get_process_delta_time()
 		Engine.time_scale = 1.0
 		await kit.seconds(0.5)
-		if is_instance_valid(prop) or main._tree_props.has(at):
+		if is_instance_valid(prop) or main.crowns._tree_props.has(at):
 			return kit.fail("tree shots: the tree at %s still stands after its fall" % at)
 		rows.append(frames)
 	if fell.size() < looks:
