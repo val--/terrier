@@ -21,13 +21,13 @@ Put off, as the measurements do not point there:
 
 ## Features after that
 
-1. **Berries to pick** on the bushes, without an order, growing again, counted with the supplies. Nothing makes food today: a long game runs out. Proposed, neither accepted nor refused: ask first.
-2. Then, on his word: dwarves who sleep at night, a game that opens on the dwarves at work, the other outfits' boots and trousers.
+1. On his word: dwarves who sleep at night, a game that opens on the dwarves at work, the other outfits' boots and trousers.
 
 ## Faults known
 
 None keeps the game from being played.
 
+- The mini-map and the 2D section do not show the berry bushes.
 - In a dwarf's own view, logs and rations above the level shown are missing (stones are not).
 - In a very narrow staircase two dwarves side by side touch, by 30 to 40 cm.
 - A hand at his face, on the side of what he watches, holds a dwarf's head back for a few seconds.

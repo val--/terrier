@@ -255,6 +255,8 @@ impl Free {
 /// What a dwarf works on: a task, a haul to the stockpile, or a need (eating, sleeping).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Work {
+    /// Picking berries or bringing them.
+    Berries,
     Task(OrderId),
     Haul,
     Need,
@@ -313,6 +315,7 @@ fn work_of(d: &Dwarf) -> Option<Work> {
     match d.why() {
         Why::Haul { .. } => Some(Work::Haul),
         Why::Eat { .. } | Why::Sleep { .. } => Some(Work::Need),
+        Why::Berries { .. } | Why::BringBerries => Some(Work::Berries),
         _ => job_of(d).map(Work::Task),
     }
 }
@@ -403,7 +406,7 @@ struct Watch {
     rock_worked: u32,
     /// Trees felled so far: `LOGS_PER_TREE` logs each.
     felled: u32,
-    /// Rations at the start, and those taken to be eaten since: `Event::Eating` each.
+    /// Rations at the start and berries picked, and those taken to be eaten since: `Event::Eating` each.
     rations: u32,
     eaten: u32,
     /// The loose items of the last tick, by cell and kind: those lying on a cell as it joins the
@@ -531,6 +534,7 @@ impl Watch {
                 _ => {}
             }
         }
+        self.rations += (report.bushes.iter()).filter(|&&b| sim.picked(b)).count() as u32;
         // A ladder stopped: its order failed, and the ladder's orders not done yet went with it,
         // `dropped` in all. Read once every order this tick completed is counted.
         for (order, reason, dropped) in ladders_stopped {
@@ -599,7 +603,7 @@ impl Watch {
                 sim,
                 &[],
                 format!(
-                    "{} rations and {} eaten, of {} at the start",
+                    "{} rations and {} eaten, of {} at the start and picked",
                     sim.rations(),
                     self.eaten,
                     self.rations
@@ -807,7 +811,7 @@ impl Watch {
         // Needs: one urgent leaves work at once; eating or asleep, he stays put, each for at most
         // its length.
         let tired = d.needs().level(Need::Sleep) >= NeedLevel::Urgent;
-        let at_work = matches!(job, Some(Work::Task(_) | Work::Haul));
+        let at_work = matches!(job, Some(Work::Task(_) | Work::Haul | Work::Berries));
         track.tired_at_work = (tired && at_work).then(|| track.tired_at_work.unwrap_or(now));
         if let Some(since) = track.tired_at_work
             && now - since > LEAVE_MAX
@@ -1263,7 +1267,8 @@ fn play(s: Scenario) -> Outcome {
     while t < ticks || (t < ticks + drain && working) {
         if t == ticks / 2 {
             let json = sim.save_json();
-            let loaded = Sim::load_json(&json).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut loaded = Sim::load_json(&json).unwrap_or_else(|e| panic!("{name}: {e}"));
+            loaded.set_berries(sim.berries_on());
             assert_eq!(loaded, sim, "{name}: the loaded save is the game");
             carrying_at_save = sim.dwarves().iter().any(|d| d.carrying().is_some());
             twin = Some(loaded);
@@ -1680,6 +1685,7 @@ fn without_food_dwarves_starve_and_keep_working() {
     let mut sim = Sim::with_dwarves(7, 3, true);
     sim.set_needs(false);
     sim.set_needs(true);
+    sim.set_berries(false);
     let out = play(Scenario {
         name: "no food, seed 7, 3 dwarves".to_owned(),
         sim,
@@ -2732,7 +2738,7 @@ fn room_behind_a_corridor(seed: u64, stockpile: bool) -> u64 {
             let k = match (d.activity(), work_of(d)) {
                 (Activity::Digging, _) => 0,
                 (_, Some(Work::Task(_))) => 1,
-                (_, Some(Work::Haul)) => 2,
+                (_, Some(Work::Haul | Work::Berries)) => 2,
                 (_, None | Some(Work::Need)) => 3,
             };
             c[k] += 1;

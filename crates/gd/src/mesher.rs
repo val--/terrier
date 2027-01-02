@@ -8,6 +8,7 @@ mod caps;
 mod marks;
 mod props;
 
+pub use terrier_sim::wild::is_turf;
 use terrier_sim::world::bank_height;
 use terrier_sim::{Block, BlockKind, CHUNK_SIZE, ChunkPos, Dir, Pos, Shape, World, is_floor};
 
@@ -1065,11 +1066,6 @@ pub fn ramp_wedge(p: Pos, d: Dir, margin: f32, top: f32) -> (Vec<[f32; 3]>, Vec<
         }
     }
     (positions, normals)
-}
-
-/// Whether the cube `p` is grass with nothing over it: its top is the turf of a hill.
-pub fn is_turf(world: &World, p: Pos) -> bool {
-    world.is_full(p) && world.get(p) == BlockKind::Grass && !world.get(p.up()).is_solid()
 }
 
 /// One level of the world over an area and the columns round it, copied out once per cap build:

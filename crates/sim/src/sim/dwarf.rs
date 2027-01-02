@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
+use super::berries::BerryJob;
 use super::free_time::{ChatPose, Doing, Pastime};
 use super::haul::HaulJob;
 use super::items::ItemKind;
@@ -110,28 +111,29 @@ impl DigJob {
 }
 
 /// What a dwarf with a job does: a task of the list, hauling an item to the stockpile (a job
-/// of its own, not a task), or serving a need (eating, sleeping). Saved as the job itself, so a
-/// dig job reads as it always has; a need's is `{"Eat": ...}` or `{"Sleep": ...}`.
+/// of its own, not a task), serving a need (eating, sleeping) or gathering berries. Saved as the job itself, so a
+/// dig job reads as it always has; a need's is `{"Eat": ...}` or `{"Sleep": ...}`, a gatherer's `{"Pick": ...}` or `{"Bring": ...}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(super) enum Job {
     Dig(DigJob),
     Haul(HaulJob),
     Need(NeedJob),
+    Berries(BerryJob),
 }
 
 impl Job {
     pub(super) fn dig(&self) -> Option<&DigJob> {
         match self {
             Job::Dig(job) => Some(job),
-            Job::Haul(_) | Job::Need(_) => None,
+            Job::Haul(_) | Job::Need(_) | Job::Berries(_) => None,
         }
     }
 
     fn haul(&self) -> Option<&HaulJob> {
         match self {
             Job::Haul(job) => Some(job),
-            Job::Dig(_) | Job::Need(_) => None,
+            Job::Dig(_) | Job::Need(_) | Job::Berries(_) => None,
         }
     }
 }
@@ -181,6 +183,10 @@ pub enum Why {
     Eat { eating: bool },
     /// Walks to where he sleeps, or sleeps (`asleep`).
     Sleep { asleep: bool },
+    /// Walks to a bush to pick its berries, or picks them (`picking`).
+    Berries { picking: bool },
+    /// Brings them to the food.
+    BringBerries,
     /// No task for him: free time (see `free_time`). `out_of_reach`: free tasks wait, but he has
     /// no free spot to work any of them from.
     FreeTime {
@@ -226,9 +232,9 @@ impl Dwarf {
             })) => Activity::Digging,
             // A hauler never stands still with his job: he picks up and puts down on arrival.
             Some(Job::Dig(_) | Job::Haul(_)) => Activity::Walking,
-            // Eating or asleep, he stands still.
-            Some(Job::Need(_)) if self.step.is_none() => Activity::Idle,
-            Some(Job::Need(_)) => Activity::Walking,
+            // Eating, asleep or picking berries, he stands still.
+            Some(Job::Need(_) | Job::Berries(_)) if self.step.is_none() => Activity::Idle,
+            Some(Job::Need(_) | Job::Berries(_)) => Activity::Walking,
         }
     }
 
@@ -262,6 +268,12 @@ impl Dwarf {
             Some(Job::Need(NeedJob::Sleep { asleep, .. })) => {
                 return Why::Sleep { asleep: *asleep };
             }
+            Some(Job::Berries(BerryJob::Pick { .. })) => {
+                return Why::Berries {
+                    picking: self.picks().is_some(),
+                };
+            }
+            Some(Job::Berries(BerryJob::Bring { .. })) => return Why::BringBerries,
             None => return self.why_idle(),
         };
         match job.stage {
@@ -328,11 +340,14 @@ impl Dwarf {
         self.job.as_ref().and_then(Job::haul)
     }
 
-    /// The item he carries, if any.
+    /// The item he carries, if any; berries are a ration.
     pub fn carrying(&self) -> Option<ItemKind> {
         let to_lay = |j: &DigJob| j.stone && !matches!(j.stage, DigStage::Digging { .. });
         if self.dig_job().is_some_and(to_lay) {
             return Some(ItemKind::Stone);
+        }
+        if self.carries_berries() {
+            return Some(ItemKind::Ration);
         }
         self.haul_job().filter(|h| h.carrying).map(|h| h.kind)
     }
@@ -351,6 +366,7 @@ impl Dwarf {
             },
             (Some(Job::Haul(job)), _) => Some(job.path()),
             (Some(Job::Need(job)), _) => Some(job.path()),
+            (Some(Job::Berries(job)), _) => Some(job.path()),
             (None, doing) => doing.as_ref().and_then(Doing::path),
         }
     }

@@ -179,7 +179,8 @@ zoomed out and tells the dwarves apart (`shots/carry_ring.gd`, `--carry-ring-onl
 each boot that is down (`_shade_soles`): the sun's shadow falls behind him, and he seemed to float. Needs
 have their own shots (`shots/needs.gd`, `52*.png` to `55*.png`, `--needs-only`, in no other run):
 the starting food in 3D and on the map, a dwarf eating, one asleep in 3D and on both maps, then
-hovered with the journal's lines. A dwarf hurrying (see ["Rules in this version"](rules.md#rules-in-this-version)) runs: the
+hovered with the journal's lines. One picking berries bends over his bush, a hand after the other (`gestures.gd` `picks`), then holds them before him
+(`props.gd` `berries`); shots 135, `shots/berries.gd`, `--berries-only`. A dwarf hurrying (see ["Rules in this version"](rules.md#rules-in-this-version)) runs: the
 `run` clip, at the rate of his shorter step; the 2D map's
 lively glide follows the shorter step too. Its shot is a sheet of a hurried walk beside an amble
 (`shots/pace.gd`, `57_paces_walk_sheet.png`, `--pace-only`, in no other run). The ladder tool

@@ -515,7 +515,7 @@ fn scripted_game(
 
 /// The body of a save as this build writes it, after its format number.
 fn body_of(save: &str) -> &str {
-    save.strip_prefix(r#"{"format":18,"#)
+    save.strip_prefix(r#"{"format":19,"#)
         .expect("a format 16 save")
 }
 

@@ -289,6 +289,40 @@ static func rock_material() -> StandardMaterial3D:
 	return m
 
 
+## An armful of berries on leaves, centred, about as large as the loaf.
+static func berries(material: Material) -> ArrayMesh:
+	var made := SurfaceTool.new()
+	made.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ball := SphereMesh.new()
+	ball.radial_segments = 6
+	ball.rings = 3
+	ball.radius = 0.026
+	ball.height = 0.052
+	var leaf := PrismMesh.new()
+	leaf.size = Vector3(0.10, 0.13, 0.012)
+	for i in 7:
+		var turn := Basis(Vector3.UP, TAU * i / 7.0)
+		made.set_color(Color(0.30, 0.48, 0.20) if i % 2 == 0 else Color(0.37, 0.55, 0.22))
+		_add(made, leaf, Transform3D(turn * Basis(Vector3.RIGHT, 1.25), turn * Vector3(0.0, -0.035, 0.065)))
+	# Rings of them, each on the one under it.
+	for ring: Array in [[9, 0.078, -0.012], [6, 0.046, 0.018], [3, 0.018, 0.042]]:
+		for i in ring[0]:
+			var at := Vector3(ring[1], ring[2], 0.0).rotated(Vector3.UP, TAU * (i + 0.5 * (ring[0] % 2)) / ring[0])
+			made.set_color(Color(0.80, 0.10, 0.16) if i % 3 != 0 else Color(0.64, 0.06, 0.17))
+			_add(made, ball, Transform3D(Basis(), at))
+	var mesh := made.commit()
+	mesh.surface_set_material(0, material)
+	return mesh
+
+
+## Adds `shape` at `at`, in the colour `made` is set to.
+static func _add(made: SurfaceTool, shape: PrimitiveMesh, at: Transform3D) -> void:
+	var arrays := shape.get_mesh_arrays()
+	for i: int in arrays[Mesh.ARRAY_INDEX]:
+		made.set_normal(at.basis * (arrays[Mesh.ARRAY_NORMAL][i] as Vector3))
+		made.add_vertex(at * (arrays[Mesh.ARRAY_VERTEX][i] as Vector3))
+
+
 ## The shapes of an item's model `path` (STONES, LOGS, CRATES, LOAF), in their names' order, on
 ## `material`.
 static func item_shapes(path: String, material: Material, pale := false) -> Array[Mesh]:

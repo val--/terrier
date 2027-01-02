@@ -45,7 +45,7 @@ use crate::bridge::TerrierSim;
 use crate::cut_style;
 use crate::daylight::Daylight;
 use crate::eyes;
-use crate::grass;
+use crate::grass::{self, Growth};
 use crate::hills::{Ground, Hills};
 use crate::mesher::{self, TreeClip};
 use crate::model_cells::ModelCells;
@@ -56,7 +56,7 @@ use crate::tall;
 use crate::tiles::TileStamps;
 use crate::torch_room;
 use crate::walls::Cut;
-use crate::wild::{self, Wild};
+use crate::wild;
 use crate::{dict, meadow_style, pick_cell, pick_dict, to_pos, to_v3i};
 use badge::{BADGE_SHADER, Badge};
 pub use shaders::SHARED;
@@ -141,7 +141,7 @@ pub struct TerrierView {
     /// The same ground and tufts, never cut, for a dwarf's eyes alone (`set_eye`).
     eye_nodes: Option<HashMap<(ChunkPos, bool), Gd<MeshInstance3D>>>,
     /// What `tuft_nodes` show (`grass::growth`).
-    growth: HashMap<ChunkPos, Vec<(Pos, Option<Wild>)>>,
+    growth: HashMap<ChunkPos, Vec<Growth>>,
     /// The columns whose tufts do not show, and as a texture (`update_mown`).
     mown: BTreeSet<(i32, i32)>,
     /// What `mown` was found from: the world version, and the cells over the blocks ordered, stored and lying.
@@ -475,6 +475,7 @@ impl TerrierView {
         let mut sim = self.sim.clone();
         let mut bridge = sim.bind_mut();
         let mut chunks = bridge.take_changed_chunks();
+        let bushes = bridge.take_changed_bushes();
         self.update_roofs(bridge.sim().world(), bridge.grounds(), &chunks);
         let version = bridge.world_version();
         self.update_mown(bridge.sim(), version);
@@ -546,6 +547,7 @@ impl TerrierView {
         let undug = |x: i32, z: i32| {
             slice::roof(world, x, z).unwrap_or(0) >= grounds[(z * width + x) as usize]
         };
+        let picked = |cell: Pos| bridge.sim().picked(cell);
         for &chunk in &chunks {
             let data = mesher::build_chunk_over(world, chunk, &undug);
             let mesh = to_array_mesh(&data, &self.whole_material.ground.clone().upcast());
@@ -561,7 +563,11 @@ impl TerrierView {
                 }
             };
             node.set_mesh(mesh.as_ref());
-            self.show_tufts(chunk, grass::growth(world, chunk));
+            self.show_tufts(chunk, grass::growth(world, chunk, picked));
+            self.show_to_eye(chunk);
+        }
+        for chunk in bushes.into_iter().filter(|c| !chunks.contains(c)) {
+            self.show_tufts(chunk, grass::growth(world, chunk, picked));
             self.show_to_eye(chunk);
         }
         let usec = start.elapsed().as_micros() as i64;
@@ -1714,7 +1720,7 @@ impl TerrierView {
 
     /// Shows `growth` in `chunk`, its node made with the first ones. Nothing is meshed when it is what
     /// already grows there: most digs touch no grass, and its mesh costs more than the ground's.
-    fn show_tufts(&mut self, chunk: ChunkPos, growth: Vec<(Pos, Option<Wild>)>) {
+    fn show_tufts(&mut self, chunk: ChunkPos, growth: Vec<Growth>) {
         if self.growth.get(&chunk) == Some(&growth) {
             return;
         }

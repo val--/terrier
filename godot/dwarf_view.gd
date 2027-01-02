@@ -161,6 +161,8 @@ const STONE_AFTER := 0.4
 ## corner when things lie all round, so far from its middle; no other dwarf stands ASIDE_CLEAR from him there. One who comes
 ## nearer than ASIDE_NEAR sends him to another place, or back; he looks for one this often (seconds).
 const ASIDE_AFTER := 0.25
+## To pick berries he goes this far towards the bush, whose middle is a block away.
+const PICK_STEP := 0.42
 const ASIDE := 0.47
 const ASIDE_CORNER := 0.45
 const ASIDE_CLEAR := 0.56
@@ -337,6 +339,7 @@ var _glances := false  # he looked, or not, as one who walks
 var _watch_left := 0.0
 var _greets := -1  # the dwarf he greets, for these seconds more
 var _greets_left := 0.0
+var _bush := Vector3i.ZERO  # the one he picks, from his cell
 var _loaf: Node3D  # in his hands while he eats
 var _z: Label3D
 var _stirred := INF  # seconds since he stirred in his sleep
@@ -893,6 +896,7 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		activity = "edging"
 	elif activity == "walking" and _move.hurry:
 		activity = "hurrying"
+	_bush = sim.dwarf_picks(index)
 	activity = _rest(activity, delta)
 	var asleep := activity == "sleeping"
 	_z.visible = asleep and _down == 2.0
@@ -921,6 +925,9 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		_gestures.looks_out = _view != Vector3.ZERO
 		_gestures.gaze = _watch(activity, delta)
 		_gestures.sneaks = sleeper != null
+		_gestures.picks = _bush != Vector3i.ZERO
+		if _gestures.picks:
+			_gestures.gaze = global_position - _step + Vector3(_bush) + Vector3.UP * 0.2
 		if sleeper != null:
 			_gestures.gaze = sleeper.position + Vector3.UP * 0.2
 		# Not followed last frame (the 2D map was shown): he has held it all along, no blend.
@@ -1094,6 +1101,12 @@ func _rest(activity: String, delta: float) -> String:
 ## Returns what he does, "idle" or "stepping".
 func _use_stone(delta: float) -> String:
 	_still += delta
+	if _bush != Vector3i.ZERO:
+		_stone = Vector3.INF
+		_against = Vector3i.ZERO
+		_step_to = Vector3(_bush.x, 0.0, _bush.z) * PICK_STEP
+		_step = _step.move_toward(_step_to, STONE_PACE * delta)
+		return "stepping" if (_step_to - _step).length() > 0.01 else "idle"
 	if _step_out(delta):
 		_stone = Vector3.INF
 		_against = Vector3i.ZERO

@@ -70,6 +70,7 @@ extends Node
 ## with `--speed-only`, only speed.gd (127, how fast time goes; in no other run);
 ## with `--sounds-only`, only sounds.gd (134, what is heard, the machine silent, and the key of its loudness; in no other run);
 ## with `--ambience-only`, only ambience.gd (no shot: the wind and the birds, the machine silent; in no other run);
+## with `--berries-only`, only berries.gd (135, a dwarf picks a bush and brings the berries; in no other run);
 ## with `--hours-only`, only hours.gd (126, the day and the night; in no other run);
 ## with `--order-frames-only`, only order_frames.gd (131, the orders' markers drawn in the same order every time; in no other run);
 ## with `--wall-sides-only --world=128`, only wall_sides.gd (132, a cliff dug by the side of its blocks, from the level over them; in no other run);
@@ -84,7 +85,7 @@ extends Node
 ## with `--underground-only`, only underground.gd (72, an underground level on the map alone,
 ## with hidden caverns and without) then fort.gd (73, the fort of the player's screenshot; in no
 ## other run). Every
-## scenario but needs.gd runs with needs off (`set_needs`: no
+## scenario but needs.gd and berries.gd runs with needs off (`set_needs`: no
 ## food, nobody eats or sleeps), the world it was made for, and with hidden caverns (main.gd starts
 ## the shots so; underground.gd turns them off for its second half). The shots start without
 ## the mini-map (main.gd `minimap_on`), as most measure the screen; layout.gd `open` gives the game's layout,

@@ -109,6 +109,8 @@ pub struct TickReport {
     pub items_changed: bool,
     /// The cells of the trees felled this tick: gone from the world (the views take them away).
     pub felled: Vec<Pos>,
+    /// The bushes picked bare this tick, and those that bear again (`Sim::ripe`).
+    pub bushes: Vec<Pos>,
     /// Chunks whose mesh must be rebuilt: the changed and revealed blocks' chunks and any chunk touching them
     /// (face culling and corner shading look one block across chunk borders). Sorted, unique.
     pub changed_chunks: Vec<ChunkPos>,

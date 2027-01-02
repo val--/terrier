@@ -74,6 +74,8 @@ pub struct TerrierSim {
     dig_check: DigCheckCache,
     /// Chunks changed since the 3D view last took them (all of them for a new world).
     changed_chunks: BTreeSet<ChunkPos>,
+    /// The same for those where a bush was picked, or bears again.
+    changed_bushes: BTreeSet<ChunkPos>,
     /// The ground over each column (`slice::roof`), row by row, as the game began.
     grounds: Vec<i32>,
     /// Bumped on every block change, every reveal (a found cavern changes no block), every tree
@@ -185,6 +187,7 @@ impl INode for TerrierSim {
             facing: Vec::new(),
             dig_check: DigCheckCache::default(),
             changed_chunks: BTreeSet::new(),
+            changed_bushes: BTreeSet::new(),
             grounds: Vec::new(),
             world_version: 0,
             tops: None,
@@ -295,6 +298,7 @@ impl TerrierSim {
             }
             self.changed_chunks
                 .extend(report.changed_chunks.iter().copied());
+            (self.changed_bushes).extend(report.bushes.iter().map(|p| World::chunk_of(p.down())));
             for event in &report.events {
                 if let Some(d) = event_dict(event, &self.sim, &report) {
                     out.push(&d);
@@ -1681,11 +1685,12 @@ impl TerrierSim {
     }
 
     /// What the colony has, for the top row (supplies.gd): how many each of `ration`, `log` and `stone`, the `days` the food lasts, its
-    /// `eaters`, and whether they eat at all (`eats`).
+    /// `eaters`, how much they store by themselves (`stored`), and whether they eat at all (`eats`).
     #[func]
     fn supplies(&self) -> VarDictionary {
         let mut told = dict(&[
             ("days", self.sim.food_days().to_variant()),
+            ("stored", (self.sim.food_stored() as i64).to_variant()),
             ("eaters", (self.sim.dwarves().len() as i64).to_variant()),
             ("eats", self.sim.needs_on().to_variant()),
         ]);
@@ -1959,6 +1964,27 @@ impl TerrierSim {
             Some(Pastime::Join(with)) => self.told_index(with),
             _ => -1,
         }
+    }
+
+    /// Where the bush he picks now is from his cell (a cell beside, or none: zero).
+    #[func]
+    fn dwarf_picks(&self, index: i64) -> Vector3i {
+        (self.dwarf(index)).map_or(Vector3i::ZERO, |d| {
+            d.picks()
+                .map_or(Vector3i::ZERO, |bush| to_v3i(bush) - to_v3i(d.pos))
+        })
+    }
+
+    /// Whether what he carries is berries (`dwarf_carrying` says a ration).
+    #[func]
+    fn carries_berries(&self, index: i64) -> bool {
+        self.dwarf(index).is_some_and(Dwarf::carries_berries)
+    }
+
+    /// Whether a bush full of berries stands in `cell` (`Sim::ripe`).
+    #[func]
+    fn ripe_bush(&self, cell: Vector3i) -> bool {
+        self.sim.ripe(to_pos(cell))
     }
 
     /// The way he looks out, a unit vector along the ground, standing on a height with a view (`lookout`) with nothing to
@@ -2814,6 +2840,10 @@ impl TerrierSim {
     }
 
     /// Chunks changed since the last call (every chunk after a new world).
+    pub fn take_changed_bushes(&mut self) -> BTreeSet<ChunkPos> {
+        std::mem::take(&mut self.changed_bushes)
+    }
+
     pub fn take_changed_chunks(&mut self) -> BTreeSet<ChunkPos> {
         std::mem::take(&mut self.changed_chunks)
     }
@@ -2951,8 +2981,9 @@ impl TerrierSim {
                     let (dx, dz) = look.delta();
                     Vector3::new(dx as f32, 0.0, dz as f32)
                 }
-                // Eating: at the pile his ration came from (none when he stands on it).
-                _ => (d.meal_from()).map_or(Vector3::ZERO, |food| floor_centre(food) - v3(cur)),
+                // Eating: at the pile his ration came from (none when he stands on it); picking berries: at their bush.
+                _ => (d.meal_from().or(d.picks()))
+                    .map_or(Vector3::ZERO, |food| floor_centre(food) - v3(cur)),
             };
             let flat = Vector3::new(look.x, 0.0, look.z);
             if flat.length() > 1e-3 {

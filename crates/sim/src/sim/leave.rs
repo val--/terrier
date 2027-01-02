@@ -7,6 +7,8 @@
 //! | Haul | at each cell | nothing | the item, once he has it |
 //! | Meal, on the way to it | at each cell, to sleep | nothing | nothing: the ration is still where it lay |
 //! | Meal, ration in hand | never: he ends it | | the ration, if the way to his seat is cut |
+//! | Berries, on the way or picking | at any tick | nothing: the bush still bears them | nothing |
+//! | Berries, bringing them | at each cell, to sleep: hungry, he brings them to the food and eats there | nothing | them, as a ration |
 //! | Sleep | never: he ends it (or gets up off a block to be dug, `Sim::need`) | | |
 //! | Free time | at each cell or any tick | nothing | nothing; who chatted with him is free too |
 //!
@@ -16,6 +18,7 @@
 //! A new activity is a new `Job`: the matches below do not compile until it says all this, and whatever takes a dwarf off it, a need, a cancel,
 //! a way cut, is then right.
 
+use super::berries::BerryJob;
 use super::dwarf::{DigJob, DigStage, Dwarf, Job};
 use super::haul::HaulJob;
 use super::items::ItemKind;
@@ -48,6 +51,8 @@ impl Job {
                 } => waiting || until_next >= swing,
             },
             Job::Haul(_) => true,
+            Job::Berries(BerryJob::Pick { .. }) => true,
+            Job::Berries(BerryJob::Bring { .. }) => need == Need::Sleep,
             // Hunger stops while he sleeps: a long walk to the food never empties his sleep.
             Job::Need(NeedJob::Eat { left: 0, .. }) => need == Need::Sleep,
             Job::Need(NeedJob::Eat { .. } | NeedJob::Sleep { .. }) => false,
@@ -97,6 +102,8 @@ impl Sim {
             Job::Dig(job) => self.let_go_task(i, job),
             Job::Haul(job) => self.put_down(i, job.in_hand()),
             Job::Need(job) => self.let_go_need(i, job),
+            Job::Berries(BerryJob::Pick { .. }) => false,
+            Job::Berries(BerryJob::Bring { .. }) => self.put_down(i, Some(ItemKind::Ration)),
         }
     }
 
@@ -121,7 +128,7 @@ impl Sim {
 
     /// What dwarf `i` has in hand now lies loose on his cell (the one he leaves, in the middle of a move), or where it fits near it. True when
     /// he had something.
-    fn put_down(&mut self, i: usize, item: Option<ItemKind>) -> bool {
+    pub(super) fn put_down(&mut self, i: usize, item: Option<ItemKind>) -> bool {
         if let Some(kind) = item {
             self.items.drop_at(&self.world, self.dwarves[i].pos, kind);
         }

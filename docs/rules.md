@@ -323,7 +323,7 @@
   elsewhere. Eating or asleep he is never given work. A new game's dwarves start with staggered
   gauges (`stagger_gauges`: spread over the first half of the way to low, none low), so they do
   not all eat, then sleep, on one tick. An empty gauge kills nobody: he digs 1.5
-  times slower (`SLOW_SWING_TICKS`) and the journal says so. No food is produced yet: a new game
+  times slower (`SLOW_SWING_TICKS`) and the journal says so. A new game
   puts `START_FOOD_DAYS` days of rations (3 a dwarf a day, piles of 5) on the nearest cells
   around the start, in rows with aisles between them and none by a ramp (`in_aisle`: heaped, they had dwarves walk through crates and sit in them), a third item kind (`Ration`, `%` on the map, crates in 3D), hauled and
   stacked as stones are. Dwarves walk round the crates: a cell with food costs every walk through it six flat steps
@@ -339,14 +339,22 @@
   over him, and has a small `z` by his sign on the map. `Sim::set_needs(false)` (a test switch,
   not saved) takes the food away and keeps the gauges full: the recorded games play as before
   needs (`tests/tasks.rs`).
+- Berries (`crates/sim/src/sim/berries.rs`), the one food the colony finds for itself, without an order. One bush of the meadow in three bears
+  them (`wild::bears`, fixed by the place, so an older save has them too), red in the 3D view. A dwarf with no task, no haul and no need goes to the nearest
+  ripe one while there are fewer rations than a new colony has (15 a dwarf, `STORED_DAYS`), 64 cells away at most and never so far that he
+  would be very hungry before he is back. Once the food is low (one day left, as the journal says), berries come before orders and hauls, for half of the dwarves at most.
+  He picks from the cell beside for 4 s (`PICK_TICKS`), which gives one ration; the bush is bare, in flower, and bears again a day later
+  (`BERRIES_GROW_TICKS`). He takes it to the stockpile if it has room, else to the crate with room nearest the colony's start, else starts one there.
+  No two go for one bush. A bush with an order, an item or the stockpile on it is left alone, as it does not show. The needs off, nobody picks;
+  `Sim::set_berries(false)` is a switch for the tests.
 - Saves are JSON (`Sim::save_json` / `Sim::load_json`, `crates/sim/src/sim/save.rs`) with a format number checked on load:
-  format 18 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
+  format 19 (`SAVE_FORMAT`; the true world under `truth`, its blocks one number, material plus 4
   times the shape: 0 a cube, 1 to 4 a ramp's direction, 5 to 8 a ladder block by its wall's
   direction (east, west, south, north), 9 a smooth wall, 10 to 13 one with a torch on that side, 14 a smooth floor, 15 to 19 both, 20 to 23 a flight of stairs' direction, 24 to 31 a quarter of a spiral (its direction, plus 4 the upper one of its level); what the colony knows, `known`, a bitset of
   64-bit words; the dwarves, each with his name, job and free time (`doing`, left out when he has
   none; a haul as `{kind, from, to, carrying, path}`); the task list with priorities; the move in progress is saved with its kind and elapsed
   ticks; a task's kept hits as `progress`, `[block, hits]`, left out when none; free time's setting, random stream, the colony's start and the chats per pair under
-  `free`; the items under `items`, last: the loose ones as `[[cell, kind], count]`, then the
+  `free`; the bushes picked and when under `bushes`, left out when all bear; the items under `items`, last: the loose ones as `[[cell, kind], count]`, then the
   stockpile's cells as `[cell, [kind, count] or null]`, left out when there are none; the world
   as known is rebuilt on load; a world without caverns saves its bitset whole, so nothing in the
   format says whether a world has caverns: saves from before caverns were a setting load as they

@@ -874,6 +874,7 @@ fn a_new_colony_starts_with_staggered_gauges() {
 #[test]
 fn the_food_lasts_about_as_long_as_told() {
     let mut sim = Sim::with_dwarves(42, 4, false);
+    sim.set_berries(false);
     let told = sim.food_days();
     let mut ticks = 0;
     while sim.supply(ItemKind::Ration) > 0 {

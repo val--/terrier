@@ -31,7 +31,7 @@ use crate::path::moves;
 use crate::world::{BlockKind, Dir, Pos, World};
 
 /// Something a dwarf can pick up: a stone (from rock), a log (from a felled tree) or a ration
-/// of food (the starting stock, `needs`; eaten, never made yet).
+/// of food (the starting stock, `needs`, and what the bushes give, `berries`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ItemKind {
     Stone,

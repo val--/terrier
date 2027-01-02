@@ -66,6 +66,7 @@ var _birch_from := 0
 var _rations: Array[MultiMeshInstance3D] = []
 ## The loaf of a carried ration.
 var _loaf: Mesh
+var _berries: Mesh
 var _carried_logs: Array[MeshInstance3D] = []
 var _tiles: MultiMeshInstance3D
 ## The logs round it, by shape.

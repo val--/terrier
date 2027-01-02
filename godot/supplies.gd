@@ -77,7 +77,7 @@ func follow(sim: TerrierSim, real: float) -> void:
 	var food: Label = parts.ration.get_child(1)
 	food.text = food_text(now.ration, now.days)
 	food.add_theme_color_override("font_color", RED if now.days < 1.0 else AMBER if now.days < LOW_DAYS else HudStyle.PALE)
-	parts.ration.tooltip_text = "Food: %d rations for %d dwarves. Nothing makes more yet." % [now.ration, now.eaters]
+	parts.ration.tooltip_text = "Food: %d rations for %d dwarves. With no other work, they pick berries until there are %d." % [now.ration, now.eaters, now.stored]
 	for kind: String in ["log", "stone"]:
 		parts[kind].get_child(1).text = str(now[kind])
 		parts[kind].tooltip_text = "%ss: %d, lying about, in the stockpile and carried" % [kind.capitalize(), now[kind]]

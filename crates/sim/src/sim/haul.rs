@@ -96,6 +96,11 @@ impl Sim {
             bound += 1;
             promised.get_or_insert(h.kind);
         }
+        let berries = self.berries_to(cell);
+        if berries > 0 {
+            bound += berries;
+            promised.get_or_insert(ItemKind::Ration);
+        }
         let held = stack.map(|(k, _)| k).or(promised);
         if held.is_some_and(|k| k != kind) {
             return 0;
@@ -117,7 +122,7 @@ impl Sim {
     /// The stockpile cell in `region` with room for a `kind`: a stack begun (items of that kind
     /// on it, or on their way to it) nearest `near`, else the empty cell nearest it (Manhattan
     /// distance, then cell order). So stacks fill up before a new one starts.
-    fn free_place(&self, kind: ItemKind, near: Pos, region: &Reach) -> Option<Pos> {
+    pub(super) fn free_place(&self, kind: ItemKind, near: Pos, region: &Reach) -> Option<Pos> {
         let begun =
             |c: Pos| self.items.stack(c).flatten().is_some() || self.hauls().any(|h| h.to == c);
         (self.places(kind, region)).min_by_key(|&c| (!begun(c), manhattan(near, c), c))
@@ -290,14 +295,19 @@ impl Sim {
     /// no other dwarf holds: he does the rest from there, as the crate fills its cell. Only when no
     /// cell is beside both ends of the haul: from one, he would move a whole pile without a step.
     fn beside_crate(&self, i: usize, job: &HaulJob) -> bool {
-        let at = self.dwarves[i].pos;
         job.kind == ItemKind::Ration
             && !self.plain_routes
             && manhattan(job.from, job.to) > 2
-            && job.path.len() == 1
-            && job.path[0] == job.goal()
-            && job.path[0].y == at.y
-            && move_between(&self.world, at, job.path[0]).is_some()
+            && self.one_step_from(i, &job.path, job.goal())
+    }
+
+    /// True when `goal`, the end of dwarf `i`'s walk `path`, is one flat step away, and no other dwarf holds the cell he is in.
+    pub(super) fn one_step_from(&self, i: usize, path: &VecDeque<Pos>, goal: Pos) -> bool {
+        let at = self.dwarves[i].pos;
+        path.len() == 1
+            && path[0] == goal
+            && goal.y == at.y
+            && move_between(&self.world, at, goal).is_some()
             && !self.stops.held_by_other(at, i)
     }
 

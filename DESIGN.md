@@ -98,7 +98,8 @@ donnent déjà envie de jouer :
      avant les ordres : le nain quitte sa tâche entre deux coups, la tâche garde les coups donnés.
    - Fatigué, il dort par terre, faute de lit, hors des blocs à creuser.
    - La nourriture : des rations en vrac, en tas près du départ (cinq jours de vivres), qui se
-     transportent comme les pierres. Rien n'en produit encore.
+     transportent comme les pierres. Les baies des buissons
+     en redonnent : un nain sans rien à faire va en cueillir, sans ordre.
    - Une seule sanction : jauge vide, il creuse plus lentement. Pas de mort pour l'instant.
    - Plus tard : le chariot de départ comme stock, les champignons des cavernes, des sanctions
      par paliers (refus des ordres, puis la mort après plusieurs jours de manque, sa cause dans

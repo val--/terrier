@@ -301,7 +301,7 @@ impl Sim {
     /// A room's order waits for those of its earlier turns (`waits_its_turn`), until none of these can be worked.
     ///
     /// Those left idle once every task has been offered are offered a haul (`haul`): digging
-    /// first, then hauling, then free time.
+    /// first, then hauling, then berries (`berries`), then free time.
     pub(in crate::sim) fn assign(&mut self, report: &mut TickReport) {
         let idle: Vec<usize> = (0..self.dwarves.len())
             .filter(|&i| self.dwarves[i].job.is_none() && self.dwarves[i].step.is_none())
@@ -314,6 +314,9 @@ impl Sim {
     pub(in crate::sim) fn assign_among(&mut self, mut idle: Vec<usize>, report: &mut TickReport) {
         // An urgent need comes first (`needs`).
         idle.retain(|&i| !self.needs_first(i));
+        // Then food, when it is low (`berries`).
+        let gone = self.assign_berries(&idle, true);
+        idle.retain(|i| !gone.contains(i));
         if idle.is_empty() {
             return;
         }
@@ -466,6 +469,11 @@ impl Sim {
         }
         if let Some(reaches) = reaches {
             self.keep_reaches(reaches);
+        }
+        // Then berries.
+        let still: Vec<usize> = idle.iter().copied().filter(|&i| !busy[i]).collect();
+        for i in self.assign_berries(&still, false) {
+            busy[i] = true;
         }
         let free_left = (self.tasks.iter()).any(|t| self.reserved_by(t.id).is_none());
         for i in idle.into_iter().filter(|&i| !busy[i]) {

@@ -638,6 +638,7 @@ func _ready() -> void:
 	var crust := Props.rock_material()
 	XRay.apply(crust, XRay.stone_pass)
 	items._loaf = Props.item_shapes(Props.LOAF, crust)[0]
+	items._berries = Props.berries(crust)
 	sounds = Sounds.new(sim)
 	add_child(sounds)
 	ambience = Ambience.new(sounds, crowns)
@@ -958,7 +959,7 @@ func _process(delta: float) -> void:
 				and not (ground_to > 0 and (_level_cut() or world.is_buried(view.position)) and sim.dwarf_buried(view.index, camera.global_basis.z, ground_to)))
 			var carrying := sim.dwarf_carrying(view.index)
 			items._carried[view.index].visible = carrying == "stone" or carrying == "ration"
-			var held: Mesh = items._loaf if carrying == "ration" else items._shape_for(items._pebbles, view.index)
+			var held: Mesh = items._berries if sim.carries_berries(view.index) else items._loaf if carrying == "ration" else items._shape_for(items._pebbles, view.index)
 			if items._carried[view.index].mesh != held:
 				items._carried[view.index].mesh = held
 			items._carried_logs[view.index].visible = carrying == "log"

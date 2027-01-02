@@ -17,6 +17,7 @@ What was settled, tried or refused, and why, so that it is not proposed again or
 | No hidden caverns unless `--caverns` | Solid ground is drawn as ground; nothing unknown is shown. |
 | The morning mist is light | The first was too thick. |
 | Hunger and tiredness only slow a dwarf | No death yet; see the pillars in `DESIGN.md`. |
+| Berries are picked without an order, by who has nothing else to do; before work only when a day of food is left (2 January 2027) | Simple: the player has nothing to set. The colony keeps what it began with, no more. To be judged in play. |
 | A hungry dwarf ends his stroke before he goes to eat | And looks for food at its end: else one at the end of his strength took four times as long to see some, and one very hungry up to 10 seconds. |
 | Saves of formats 7 and 8 get 15 rations for each dwarf when read | As a new colony has. |
 | A pillar: what is unknown looks like rock | Also in sections and side views: no guessed layer. |

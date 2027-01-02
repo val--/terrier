@@ -365,7 +365,8 @@ The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor 
   mesh a chunk, built with it, casting no shadow; in the whole world too.
 - what else is wild on the meadow (`crates/gd/src/wild.rs`), by the tufts' rules and in their mesh: bushes and
   clumps of flowers in patches (one kind of flower to a patch), and rarer flat mossy stones and old grey stumps.
-  Looks only: nothing in the game counts them, dwarves walk through, and a cell with an order, a stockpile or
+  Where each grows is the sim's to say (`terrier_sim::wild`), for the [berries](rules.md): a bush that bears is full of red ones, or in flower once picked; it is meshed again then, with
+  the tufts of its chunk alone. The rest is looks only: nothing in the game counts them, dwarves walk through all, and a cell with an order, a stockpile or
   an item is bare. At most 0.42 block high, greener and lower than boulders and dug stones; no bush or stump beside
   a ramp or a ladder. Seen until a cell is under 9 px. Under 0.1 ms of GPU time on an RTX 4070
   (shots 85, `--wild-only`).

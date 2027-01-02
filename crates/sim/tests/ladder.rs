@@ -436,7 +436,7 @@ fn saves_keep_a_ladder_mid_dig_and_a_dwarf_mid_climb() {
     }
     let same_after = |sim: &Sim| {
         let json = sim.save_json();
-        assert!(json.contains(r#""format":18,"#) && !json.contains(r#""ladders""#));
+        assert!(json.contains(r#""format":19,"#) && !json.contains(r#""ladders""#));
         let mut loaded = Sim::load_json(&json).unwrap();
         assert_eq!(&loaded, sim);
         assert_eq!(loaded.save_json(), json);
@@ -672,7 +672,7 @@ fn a_format_10_save_gives_its_ladders_a_wall() {
         .to_string()
         .replace(r#"{"Ladder":"PlusX"}"#, r#""Spiral""#);
     assert!(text.contains(r#""Spiral""#) && !text.contains("Ladder"));
-    let format_10 = text.replace(r#""format":18"#, r#""format":10"#);
+    let format_10 = text.replace(r#""format":19"#, r#""format":10"#);
     let mut old = Sim::load_json(&format_10).expect("a format 10 save");
     // East now open where the colony has seen it (beside the carved levels), so north, the next
     // wall of LADDER_WALLS with rock beside every level.
@@ -697,7 +697,7 @@ fn a_format_10_save_gives_its_ladders_a_wall() {
         assert_eq!(old.world().ladder_wall(p), Some(Dir::MinusZ), "{p:?}");
     }
     let again = old.save_json();
-    assert!(again.contains(r#""format":18,"#));
+    assert!(again.contains(r#""format":19,"#));
     assert_eq!(Sim::load_json(&again).unwrap().save_json(), again);
 }
 

@@ -19,7 +19,7 @@ const POSES := {
 	"raise": Vector3(0.13, 0.17, 0.27), "belt": Vector3(0.165, -0.17, 0.205), "hip": Vector3(-0.005, -0.145, 0.235),
 	"eye": Vector3(0.215, 0.188, 0.156), "yawn": Vector3(0.285, 0.074, 0.052),
 	"shield": Vector3(0.28, 0.20, 0.17), "wave": Vector3(0.15, 0.20, 0.31), "beard": Vector3(0.205, 0.035, 0.153), "stretch": Vector3(0.0, 0.24, 0.36),
-	"hug": Vector3(0.165, -0.100, 0.145), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
+	"pick": Vector3(0.34, -0.27, 0.10), "hug": Vector3(0.165, -0.100, 0.145), "log": Vector3(0.137, 0.054, 0.332), "shoulder": Vector3(0.085, 0.085, 0.285),
 	"visor": Vector3(0.225, 0.285, 0.185),
 	"knee": Vector3(0.13, -0.19, 0.235), "hang": Vector3(0.0, -0.185, 0.255),
 	"hat": Vector3(0.05, 0.25, 0.25),  # or wherever it is (`fetch`)
@@ -66,6 +66,7 @@ const HANDS := {
 	"beard": [Vector3(0.25, 0.9, -0.35), Vector3(-0.5, 0.1, -0.85), 0.45, 0.35],
 	"eye": [Vector3(0.1, 0.25, -1.0), Vector3(-0.9, 0.0, -0.1), 0.85, 0.75],
 	"hug": [Vector3(0.9, -0.15, -0.5), Vector3(0.1, 0.9, -0.45), 0.2, 0.15],
+	"pick": [Vector3(0.75, -0.6, -0.15), Vector3(-0.5, -0.75, -0.3), 0.45, 0.3],
 	"log": [Vector3(0.45, 0.7, -0.35), Vector3(-0.1, 0.35, -0.9), 0.35, 0.3],
 	"shoulder": [Vector3(-0.35, 0.85, -0.2), Vector3(-0.75, -0.2, -0.6), 0.35, 0.3],
 	"yawn": [Vector3(0.0, 0.5, -0.85), Vector3(-1.0, 0.0, 0.0), 0.25, 0.25],
@@ -81,7 +82,7 @@ const HANDS := {
 ## far was held out stiff as a stick. The hand stops short instead. What touches or holds something may stretch: Posture.OPEN_HOLD.
 const OPEN := 122.0
 const OPENS := {"belt": 138.0, "knee": 145.0, "hang": 160.0, "raise": 112.0, "wave": 118.0, "stretch": 150.0, "shield": 132.0, "hip": 130.0}
-const HOLDS := ["hug", "log", "shoulder", "hat", "eye", "yawn", "beard", "visor"]
+const HOLDS := ["hug", "pick", "log", "shoulder", "hat", "eye", "yawn", "beard", "visor"]
 ## How far his fingers close (0 flat, 1 a fist) walking, and running.
 const STRIDE_CURL := [0.5, 0.95]
 ## Approach rate, per second, once he stops: his hands are for what he does next, the pickaxe say.
@@ -191,6 +192,10 @@ var _over := 0.0  # eased
 const OVER_EASE := 9.0
 ## He goes past one who sleeps.
 var sneaks := false
+## He picks berries from a bush before him: bent over it (his back and head, degrees), one hand after the other in it, the other holding what he has.
+var picks := false
+const PICKING := Vector2(38.0, -10.0)
+const PICK_EVERY := 1.3
 ## How much he bends ahead to sit down or get up, 0 to 1.
 var stoop := 0.0
 ## How far he has got up, 0 to 1; 0 too when he is not getting up.
@@ -453,6 +458,11 @@ func advance(delta: float) -> void:
 		points = ["eye" if _stirs > 0.7 else "", ""]
 	if sneaks:
 		bend += SNEAK
+	if picks:
+		bend = PICKING
+		tilt = 0.0
+		points = ["pick" if fmod(_t, PICK_EVERY) < 0.5 * PICK_EVERY else "hug", "hug"]
+		waves = false
 	_dazzled = maxf(_dazzled - delta, 0.0)
 	var dazzled := _dazzled > 0.0
 	if dazzled and carries.is_empty():

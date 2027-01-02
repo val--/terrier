@@ -21,7 +21,7 @@
 //!
 //! The colony starts with `START_FOOD_DAYS` days of rations per dwarf (`place_start_food`), in
 //! piles of `STACK_MAX` around where it arrives, its dwarves' gauges staggered (`stagger_gauges`).
-//! Nothing makes more food yet. Nothing here draws from a random stream.
+//! What makes more food is in `berries`. Nothing here draws from a random stream.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -292,14 +292,7 @@ impl Sim {
         while left > 0 && next < cells.len() {
             let c = cells[next];
             next += 1;
-            let known = self.known.contains(c) && self.known.contains(c.down());
-            let fits = self.items.fits(&self.world, c, ItemKind::Ration);
-            // By a ramp too: it is often the only way up or down. And each with an aisle beside it.
-            let in_the_way = in_aisle(at, c)
-                || moves(&self.world, c)
-                    .any(|(q, _)| self.world.ramp(q).is_some() || self.world.wind(q).is_some())
-                || !moves(&self.world, c).any(|(q, _)| in_aisle(at, q));
-            if known && fits && !in_the_way && !self.dwarves.iter().any(|d| d.pos == c) {
+            if self.crate_spot(at, c) && !self.dwarves.iter().any(|d| d.pos == c) {
                 for _ in 0..left.min(STACK_MAX) {
                     self.items.add_loose(c, ItemKind::Ration);
                 }
@@ -311,6 +304,21 @@ impl Sim {
                 }
             }
         }
+    }
+
+    /// Whether a crate of food may stand in `c`, those of the colony being laid out around `at`.
+    pub(super) fn crate_spot(&self, at: Pos, c: Pos) -> bool {
+        // By a ramp too: it is often the only way up or down. And each with an aisle beside it.
+        let in_the_way = || {
+            in_aisle(at, c)
+                || moves(&self.world, c)
+                    .any(|(q, _)| self.world.ramp(q).is_some() || self.world.wind(q).is_some())
+                || !moves(&self.world, c).any(|(q, _)| in_aisle(at, q))
+        };
+        self.known.contains(c)
+            && self.known.contains(c.down())
+            && self.items.fits(&self.world, c, ItemKind::Ration)
+            && !in_the_way()
     }
 
     /// Each dwarf's gauges, one tick on, and the events of those that fell past urgent or to
@@ -501,7 +509,13 @@ impl Sim {
     /// (`would_make_room`, as for a worker's spot). So several eat at one pile, and haulers get to
     /// it. Off any task's blocks (its digger would hold his last hit through the meal) unless
     /// `on_tasks`: then only those, while nobody works on the task.
-    fn seats(&self, food: Pos, i: usize, taken: &Taken, on_tasks: bool) -> Vec<(Pos, u32)> {
+    pub(super) fn seats(
+        &self,
+        food: Pos,
+        i: usize,
+        taken: &Taken,
+        on_tasks: bool,
+    ) -> Vec<(Pos, u32)> {
         let beside = moves(&self.world, food)
             .filter(|&(p, kind)| !kind.is_climb() && !kind.is_ladder() && self.flat(p))
             .map(|(p, _)| p);

@@ -1,12 +1,13 @@
-//! What grows or lies wild on the 3D view's meadow besides its tufts of grass (`grass.rs`, whose rules
-//! it shares: part of no rule of the game, fixed by the place, not where something is ordered, stored or
-//! lying), engine-free: bushes and clumps of flowers in patches, flat mossy stones and old stumps here
+//! What grows or lies wild on the 3D view's meadow besides its tufts of grass (`grass.rs`), where the sim says (`terrier_sim::wild`:
+//! of it all, the berries alone are part of the game), not where something is ordered, stored or
+//! lying, engine-free: bushes and clumps of flowers in patches, flat mossy stones and old stumps here
 //! and there. All low, in facets as the trees, and unlike what the game counts: the stones lie flat and
 //! green, half sunk (those dug stand up, pale grey), the stumps are grey and rotten.
 
-use terrier_sim::{CHUNK_SIZE, Pos, World};
+pub use terrier_sim::wild::{Wild, on_a_way, wild};
+use terrier_sim::wild::{bears, hash, share};
+use terrier_sim::{CHUNK_SIZE, Pos};
 
-use crate::grass::{hash, patch, share};
 use crate::mesher::{GRASS_ALPHA, MeshData, cross};
 use crate::palette::block_color;
 
@@ -33,17 +34,9 @@ pub fn is_too_small(low: [f32; 3], eye: [f32; 3], back: [f32; 3], scale: f32) ->
     near > 0.0 && scale / near < PIXELS * PIXELS_MARGIN
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wild {
-    Bush,
-    Flowers,
-    Stone,
-    Stump,
-}
-
 /// sRGB. The bushes' greens lie between the meadow's and the crowns'.
 const LEAVES: [[f32; 3]; 3] = [[0.33, 0.53, 0.22], [0.40, 0.57, 0.23], [0.28, 0.48, 0.25]];
-/// One bush in three bears some of these.
+/// One bush in three bears berries (`terrier_sim::wild::bears`), or, picked, some of these till they are back.
 const BLOSSOM: [[f32; 3]; 2] = [[0.95, 0.93, 0.86], [0.93, 0.86, 0.60]];
 /// The flowers of a patch are of one kind. None near a dwarf's ring or an order's orange.
 const PETALS: [[f32; 3]; 4] = [
@@ -52,41 +45,12 @@ const PETALS: [[f32; 3]; 4] = [
     [0.76, 0.68, 0.84],
     [0.95, 0.93, 0.80],
 ];
+/// Redder than an order's orange, and than anything else on the meadow.
+const BERRIES: [[f32; 3]; 2] = [[0.80, 0.10, 0.16], [0.68, 0.06, 0.17]];
 const STEM: [f32; 3] = [0.36, 0.55, 0.25];
 const MOSSY: [[f32; 3]; 2] = [[0.45, 0.50, 0.42], [0.41, 0.49, 0.34]];
 const ROTTEN_BARK: [f32; 3] = [0.33, 0.29, 0.24];
 const ROTTEN_WOOD: [f32; 3] = [0.56, 0.50, 0.40];
-
-/// What is wild on the open grass block `p` (`grass::is_open_grass`), if anything.
-pub fn wild(p: Pos) -> Option<Wild> {
-    let luck = share(p.x, p.z, 101);
-    let bushy = ((patch(p.x, p.z, 9.0, 102) - 0.55) / 0.45).max(0.0);
-    let flowery = ((patch(p.x, p.z, 6.0, 103) - 0.52) / 0.48).max(0.0);
-    if share(p.x, p.z, 104) < 0.006 {
-        Some(Wild::Stump)
-    } else if share(p.x, p.z, 105) < 0.014 {
-        Some(Wild::Stone)
-    } else if luck < 0.012 + 0.34 * bushy {
-        Some(Wild::Bush)
-    } else if luck > 1.0 - 0.75 * flowery {
-        Some(Wild::Flowers)
-    } else {
-        None
-    }
-}
-
-/// Whether a dwarf's way up or down starts or ends beside `p`: no bush or stump to walk through there.
-pub fn on_a_way(world: &World, p: Pos) -> bool {
-    [(1, 0), (-1, 0), (0, 1), (0, -1)]
-        .into_iter()
-        .any(|(x, z)| {
-            let q = p.offset(x, 0, z);
-            [q, q.up()].into_iter().any(|q| {
-                world.in_bounds(q)
-                    && (world.is_ladder(q) || world.ramp(q).is_some() || world.wind(q).is_some())
-            })
-        })
-}
 
 /// Where a dwarf can rest a foot on the stone or the stump of the open grass block `p`: from the block's corner,
 /// x and z, and how high over its top; `None` for what is too soft.
@@ -143,7 +107,8 @@ const STUMP_SIDES: usize = 7;
 const STUMP_TOP: f32 = 0.09;
 const STUMP_RAGGED: f32 = 0.035;
 
-pub fn add_wild(mesh: &mut MeshData, p: Pos, what: Wild) {
+/// `ripe`: a bush that bears is full of berries.
+pub fn add_wild(mesh: &mut MeshData, p: Pos, what: Wild, ripe: bool) {
     let r = |salt: u32| share(p.x, p.z, salt);
     let mut on = Ground {
         mesh,
@@ -156,22 +121,24 @@ pub fn add_wild(mesh: &mut MeshData, p: Pos, what: Wild) {
         at: origin(p, what),
     };
     match what {
-        Wild::Bush => bush(&mut on, &r),
+        Wild::Bush => bush(&mut on, &r, ripe),
         Wild::Flowers => flowers(&mut on, &r),
         Wild::Stone => stones(&mut on),
         Wild::Stump => stump(&mut on, &r),
     }
 }
 
+const BERRIES_A_TUFT: u32 = 5;
+const BERRY: f32 = 0.04;
+
 /// A few low tufts round a taller one, their rims ragged as the trees' are (`tools/blender/make_trees.py`).
-fn bush(on: &mut Ground, r: &impl Fn(u32) -> f32) {
+fn bush(on: &mut Ground, r: &impl Fn(u32) -> f32, ripe: bool) {
     let leaf = LEAVES[hash(on.p.x, on.p.z, 112) as usize % LEAVES.len()];
     on.shade(0.33);
     let round = 3 + hash(on.p.x, on.p.z, 113) % 2;
     let turn = std::f32::consts::TAU * r(114);
     let high = 0.30 + 0.06 * r(121);
-    let petal =
-        (r(119) < 0.33).then(|| BLOSSOM[hash(on.p.x, on.p.z, 120) as usize % BLOSSOM.len()]);
+    let petal = bears(on.p).then(|| BLOSSOM[hash(on.p.x, on.p.z, 120) as usize % BLOSSOM.len()]);
     for k in 0..=round {
         let a = turn + std::f32::consts::TAU * (k as f32 + 0.3 * r(180 + k)) / round as f32;
         let ([x, z], up, wide, tall, light) = if k == round {
@@ -187,7 +154,27 @@ fn bush(on: &mut Ground, r: &impl Fn(u32) -> f32) {
             leaf.map(|c| c * light),
             122 + 10 * k,
         );
-        if let Some(petal) = petal {
+        if ripe && petal.is_some() {
+            for b in 0..BERRIES_A_TUFT {
+                let t = a + std::f32::consts::TAU * (b as f32 + 0.5 * r(190 + k))
+                    / BERRIES_A_TUFT as f32;
+                // On its leaves, halfway down them.
+                let (d, y) = if b % 2 == 0 {
+                    (0.80, 0.62)
+                } else {
+                    (0.56, 0.90)
+                };
+                let berry = BERRIES[(b % 2) as usize];
+                on.berry(
+                    [
+                        x + t.cos() * d * wide,
+                        up + tall * y,
+                        z + t.sin() * d * wide,
+                    ],
+                    berry,
+                );
+            }
+        } else if let Some(petal) = petal {
             let (t, d) = (a + 0.6, 0.5 * wide);
             on.flower(
                 [x + t.cos() * d, up + tall * 0.9, z + t.sin() * d],
@@ -311,6 +298,23 @@ impl Ground<'_> {
         let normal = n.map(|x| if out { x / long } else { -x / long });
         // Clockwise seen from outside (`MeshData::indices`).
         self.push(if out { [a, c, b] } else { [a, b, c] }, normal, color, 1.0);
+    }
+
+    /// A berry round `at`: eight facets.
+    fn berry(&mut self, at: [f32; 3], color: [f32; 3]) {
+        let tip = |axis: usize, way: f32| -> [f32; 3] {
+            std::array::from_fn(|i| at[i] + if i == axis { way * BERRY } else { 0.0 })
+        };
+        for y in [-1.0, 1.0] {
+            for (x, z) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+                let light = if y > 0.0 { 1.12 } else { 0.84 };
+                self.facet(
+                    [tip(0, x), tip(1, y), tip(2, z)],
+                    at,
+                    color.map(|c| c * light),
+                );
+            }
+        }
     }
 
     /// A triangle seen from both sides, lit as the ground.
@@ -496,7 +500,7 @@ mod tests {
                 continue;
             };
             let mut m = MeshData::default();
-            add_wild(&mut m, p, what);
+            add_wild(&mut m, p, what, true);
             // Near its middle, what stands there is about as high.
             let top = (m.positions.iter())
                 .filter(|q| (q[0] - p.x as f32 - x).hypot(q[2] - p.z as f32 - z) < 0.16)
@@ -510,7 +514,7 @@ mod tests {
     fn everything_is_low_in_its_cell_and_faces_out() {
         for (p, what) in all() {
             let mut m = MeshData::default();
-            add_wild(&mut m, p, what);
+            add_wild(&mut m, p, what, true);
             for q in &m.positions {
                 assert!(
                     (q[0].floor(), q[2].floor()) == (p.x as f32, p.z as f32),

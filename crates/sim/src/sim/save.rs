@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     DigJob, DigStage, DwarfId, Job, Kept, OrderId, OrderKind, Priority, SLOW_SWING_TICKS, Sim,
-    free_time, haul, items, ladder_wall_for, needs, order_blocks, walked,
+    berries, free_time, haul, items, ladder_wall_for, needs, order_blocks, walked,
 };
 use crate::path::{Pace, move_between};
 use crate::world::{Block, Pos, World};
@@ -50,14 +50,16 @@ use crate::world::{Block, Pos, World};
 /// 17: spiral staircases of a piece (codes `kind + 4 * (24 + way)`, and `28 + way` for the upper half of a level; order kinds `Wind` and
 /// `BuildWind`), the same way: the spirals of before, flights round a pillar of rock, stay as they are.
 /// 18: torches put out (codes `kind + 4 * (32 + side)`, and `36 + side` over a smooth top), the same way.
-pub const SAVE_FORMAT: u32 = 18;
-/// The older formats `load_json` still reads: every format 17 save is a format 18 save whose torches all burn; every format 16 save is a format 17 save with no such staircase; every format 15 save is a format 16 save with no such order; every format 14 save is a format 15 save with no such order; every format 13 save is a format 14 save with no stairs; every format 12 save is a format 13 save with no smooth floor;
+/// 19: berries (the bushes picked, `bushes`, left out when there is none; a job may be `{"Pick": {bush, path, left}}` or
+/// `{"Bring": {to, path}}`), the same way.
+pub const SAVE_FORMAT: u32 = 19;
+/// The older formats `load_json` still reads: every format 18 save is a format 19 save whose bushes all bear; every format 17 save is a format 18 save whose torches all burn; every format 16 save is a format 17 save with no such staircase; every format 15 save is a format 16 save with no such order; every format 14 save is a format 15 save with no such order; every format 13 save is a format 14 save with no stairs; every format 12 save is a format 13 save with no smooth floor;
 /// every format 11 save is a format 12 save with no smooth
 /// wall; every format 10 save is a format 11 save whose
 /// ladders get their wall on load; every format 9 save, also with no ladder block; every format 8
 /// save, also with full gauges, no meal or sleep and no ration (the starting food is put down on load); every format 7 save, also with no
 /// tree ordered and no log.
-const READS_FORMATS: [u32; 11] = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+const READS_FORMATS: [u32; 12] = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 
 #[derive(Deserialize)]
 struct SaveFile {
@@ -131,6 +133,7 @@ impl Sim {
         items::check_save(&sim).map_err(LoadError::Inconsistent)?;
         haul::check_save(&sim).map_err(LoadError::Inconsistent)?;
         needs::check_save(&sim).map_err(LoadError::Inconsistent)?;
+        berries::check_save(&sim).map_err(LoadError::Inconsistent)?;
         if save.format < 9 {
             give_start_food(&mut sim);
         }
@@ -309,7 +312,7 @@ fn wall_old_ladders(sim: &mut Sim) {
     }
 }
 
-/// A colony saved before needs came (format 9) has no ration, and nothing makes any: it gets the food a
+/// A colony saved before needs came (format 9) has no ration: it gets the food a
 /// new one of as many dwarves starts with, laid out the same way around where it arrived, or
 /// around its first dwarf when nobody can walk there any more.
 fn give_start_food(sim: &mut Sim) {

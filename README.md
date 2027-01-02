@@ -29,18 +29,15 @@ What can be played today:
 - **Supplies** always in sight: the food in days left, the logs and the stones.
 - **Saving** by itself, every minute and on leaving.
 
-What is missing most: food runs out and nothing makes more, stone has little use yet, there is no danger and no goal.
+What is missing most: stone has little use yet, there is no danger and no goal.
 
 ## Ideas / to come
-
-The [next work](docs/todo.md#next) comes before new rules: simplify how dwarves interrupt work for their needs.
 
 The game ideas below are provisional. The longer notes are in [`PISTES.md`](PISTES.md) (in French).
 
 Small, under study:
 
 - [ ] More sounds: crickets at night
-- [ ] Berries to pick on the bushes, a first way to get food
 - [ ] A game opens on the dwarves at work, not on an empty meadow
 
 Other ideas under study:

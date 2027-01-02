@@ -4,11 +4,12 @@
 //! with no task does in `free_time`, what digging leaves on the ground and the stockpile in
 //! `items`, carrying items to the stockpile in `haul`, hunger and sleep in `needs`, how fast a
 //! step goes in `pace`, who may stop in a cell in `stops`, when a dwarf may leave what he is at and
-//! what he lets go of in `leave`, saves in `save`. Rooms are in `rooms`:
+//! what he lets go of in `leave`, the berries they pick in `berries`, saves in `save`. Rooms are in `rooms`:
 //! the way in of one in `way_in`, its other ways out in `more`, where they come out in `outlets`,
 //! spiral stairs in `spiral`, rooms dug already in `dug`. Laying stones is in `build`, the fill
 //! orders in `fill`, adding rock under a world in `deepen`.
 
+mod berries;
 mod build;
 mod caches;
 mod deepen;
@@ -46,6 +47,7 @@ use crate::path::{MoveKind, Reach, move_between, moves};
 use crate::world::{ChunkPos, Pos, World};
 use crate::worldgen::{DEFAULT_SIZE, Land, Rng, generate_land};
 
+pub use berries::{BERRIES_GROW_TICKS, PICK_TICKS};
 use caches::{KeptScratch, LeavingCache, PathCache, ReachCache, Trapping};
 use dig::hits_needed;
 pub use dug::DugRoom;
@@ -130,6 +132,9 @@ pub struct Sim {
     upset: BTreeSet<OrderId>,
     /// Free time's setting, random stream and chat counts.
     free: FreeTime,
+    /// The bushes picked, left out when none is.
+    #[serde(default, skip_serializing_if = "berries::Bushes::all_bear")]
+    bushes: berries::Bushes,
     /// What lies on the ground. The last field saved.
     items: Items,
     /// `reaches()` as assignment last used it, kept while it holds (`reaches_hold`); dropped when
@@ -255,6 +260,7 @@ impl Sim {
             upset: BTreeSet::new(),
             next_order: 0,
             free: FreeTime::new(seed, home),
+            bushes: berries::Bushes::default(),
             items: Items::default(),
             reach_cache: ReachCache::default(),
             trapping: Trapping::default(),
@@ -371,6 +377,9 @@ impl Sim {
                     format!("going to fetch a {} for the stockpile", kind.name())
                 }
             }
+            Why::Berries { picking: true } => "picking berries".to_owned(),
+            Why::Berries { picking: false } => "going to pick berries".to_owned(),
+            Why::BringBerries => "bringing berries to the food".to_owned(),
             Why::FreeTime {
                 pastime,
                 out_of_reach,
@@ -507,6 +516,7 @@ impl Sim {
             self.stops = Stops::new(&self.dwarves);
         }
         self.update_needs(&mut report);
+        self.grow_berries(&mut report);
         self.assign(&mut report);
         for i in 0..self.dwarves.len() {
             self.update_dwarf(i, &mut report);
@@ -604,6 +614,9 @@ impl Sim {
             }
             Some(Job::Need(job)) => {
                 self.dwarves[i].job = self.need(i, job, report).map(Job::Need);
+            }
+            Some(Job::Berries(job)) => {
+                self.dwarves[i].job = self.gather(i, job, report).map(Job::Berries);
             }
         }
         self.make_room(i);
