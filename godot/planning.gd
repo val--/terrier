@@ -12,10 +12,10 @@ const ASIDE := 3
 const DASH := 7.0
 const FAINT := Color(0.8, 0.88, 1.0, 0.45)
 const DARK := Color(0.05, 0.06, 0.08, 0.85)
-## How far the pit goes round what is dug and laid out, in cells; and round the middle of the view when nothing is.
+## How far the pit goes round what is dug and laid out, in cells; and round the place looked at as it opens.
 const MARGIN := 4
 const BARE := 9
-## The view as it opens: how far down it looks, how much wider than the pit it is, and its height in metres, at the least and at the most.
+## The view as it opens: how far down it looks, how much more than a room it has to show it holds, and its height in metres, at the least and at the most.
 const PITCH := -35.0
 const ROOM := 1.12
 const SIZES := Vector2(20.0, 80.0)
@@ -110,6 +110,8 @@ var _dug_at := -1
 ## Whether a dig was left for this frame to look at.
 var _dig_waits := false
 var _pit_key := []
+## The cell the pit is open round: the one looked at as it opens, then where the view goes out of the pit.
+var _here := Vector3i.ZERO
 ## What the walls were built for: the pit, and the ground behind them.
 var _walls_key := []
 ## The lowest ground over the pit, and what it was looked for: its columns and the terrain.
@@ -166,10 +168,11 @@ func open(level: int, tall: int) -> void:
 	_clear_for = []
 	show()
 	_marks.show()
+	var at: Vector3 = _rig.heading()
+	_here = Vector3i(at.floor())
 	follow({}, level, tall)
-	var middle := (Vector3(low) + Vector3(high)) / 2.0
 	_rig.clear = _clear_at
-	_rig.release(middle, PITCH, _size_for(middle))
+	_rig.release(Vector3(at.x, level, at.z), PITCH, clampf(_rig.zoom_goal(), SIZES.x, SIZES.y))
 
 
 func close(level: int) -> void:
@@ -191,17 +194,6 @@ func _clear_at(eye: Vector3) -> bool:
 		or eye.x > low.x and eye.x < high.x and eye.z > low.z and eye.z < high.z and eye.y > low.y
 
 
-## How tall the view is to hold all of the pit.
-func _size_for(middle: Vector3) -> float:
-	var turn := Basis.from_euler(Vector3(deg_to_rad(PITCH), deg_to_rad(_rig.yaw_goal()), 0.0))
-	var wide := Vector2.ZERO
-	for corner in _corners(Vector3(low), Vector3(high)):
-		var at: Vector3 = corner - middle
-		wide = wide.max(Vector2(absf(at.dot(turn.x)), absf(at.dot(turn.y))))
-	var screen := get_viewport().get_visible_rect().size
-	return clampf(2.0 * ROOM * maxf(wide.y, wide.x / screen.aspect()), SIZES.x, SIZES.y)
-
-
 ## Each frame: the pit round what is dug and the room laid out (`room`: room_layout.gd _check_room, or empty), on the storey `level`, `tall` levels high;
 ## nothing is written over the places `grips` of the screen.
 func follow(room: Dictionary, level: int, tall: int, grips: Array[Rect2] = []) -> void:
@@ -218,10 +210,18 @@ func follow(room: Dictionary, level: int, tall: int, grips: Array[Rect2] = []) -
 	var dug: AABB = _world.dug_box()
 	var from := Vector3i(dug.position)
 	var to := Vector3i(dug.end)
-	if not dug.has_volume():
-		from = Vector3i((_rig.heading() as Vector3).floor()) - Vector3i(BARE, 0, BARE) + Vector3i.ONE * MARGIN if _pit_key.is_empty() else low + Vector3i.ONE * MARGIN
-		to = from + Vector3i(2 * (BARE - MARGIN), 1, 2 * (BARE - MARGIN))
-		from.y = level
+	var at := Vector3i((_rig.heading() as Vector3).floor())
+	if room.is_empty() and not _pit_key.is_empty() and (at.x < low.x or at.x >= high.x or at.z < low.z or at.z >= high.z):
+		_here = at
+	# Open where the player looks, and on all that is dug when that is about there.
+	var wide := Vector3i(BARE - MARGIN, 0, BARE - MARGIN)
+	var around := AABB(Vector3(_here.x, dug.position.y, _here.z), Vector3.ONE)
+	if dug.has_volume() and dug.grow(BARE).intersects(around):
+		from = from.min(Vector3i(_here.x - wide.x, from.y, _here.z - wide.z))
+		to = to.max(Vector3i(_here.x + wide.x, to.y, _here.z + wide.z))
+	else:
+		from = Vector3i(_here.x, level, _here.z) - wide
+		to = Vector3i(_here.x, level + 1, _here.z) + wide
 	if not room.is_empty():
 		from = from.min(room.low)
 		to = to.max(room.high + Vector3i.ONE)

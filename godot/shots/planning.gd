@@ -1,7 +1,7 @@
 extends "res://shots/room_move.gd"
 ## Shots 119 (`--planning-only`, in no other run): the planning view. The fort of fort.gd dug on the seed-42 world, then the room tool with it on: all the
 ## fort at once, its land open (119a), gone round with the right button (119b), zoomed; the level stepped down and a room drawn on it with the mouse (119c),
-## then what is over it left out (119d); a click on a room dug opens it, whatever its level (119e). Fails unless it comes with the room tool, stays
+## then what is over it left out (119d); a click on a room dug opens it, whatever its level (119e). Opened away from the fort, it stays there (119i). Fails unless it comes with the room tool, stays
 ## through all that, goes with another tool, with P and with L, and leaves the level cut and the camera as they were.
 
 const DEEP := 1
@@ -28,7 +28,7 @@ func run() -> bool:
 	var before: Array = [main.rig.position, main.rig.global_basis, main.camera.size]
 	if not await _opens() or not await _goes_round() or not await _lays_out() or not await _opens_a_room():
 		return false
-	return await _goes_away(before) and await _is_left()
+	return await _goes_away(before) and await _is_left() and await _stays_there()
 
 
 ## On the meadow of a new game, its level the ground's: it opens under it, on a pit deeper than all of the ground there, and gives the level back.
@@ -170,9 +170,42 @@ func _lays_out() -> bool:
 	return _shown("with the room dropped") if main.room_layout._room.is_empty() else kit.fail("planning shots: Esc does not drop the room")
 
 
+## Opened away from what is dug, it stays over the place looked at: it went to the middle of all that is dug. Moved back there, that shows.
+func _stays_there() -> bool:
+	main.set_tool(main.tool_index("dig"))
+	main.set_level_cut(true)
+	await _arrive()
+	var dug: AABB = main.world.dug_box()
+	var fort := Vector2(main.rig.position.x, main.rig.position.z)
+	var away := Vector2(4.5, 4.5)  # a corner of the world, the fort is in its middle
+	main.rig.position = Vector3(away.x, main.rig.position.y, away.y)
+	main.set_tool(main.tool_index("room"))
+	await _arrive()
+	await kit.shot("119i_stays_there")
+	var at := Vector2(main.rig.position.x, main.rig.position.z)
+	if at.distance_to(away) > 0.02:
+		return kit.fail("planning shots: looking at %s, the room tool goes to %s" % [away, at])
+	var pit := AABB(Vector3(main.planning.low), Vector3(main.planning.high - main.planning.low))
+	if not pit.has_point(Vector3(away.x, pit.position.y, away.y)) or pit.intersects(dug):
+		return kit.fail("planning shots: looking at %s, the pit is open on %s" % [away, pit])
+	main.rig.glide_over(fort)
+	await _arrive()
+	await kit.frames(3)
+	if not AABB(Vector3(main.planning.low), Vector3(main.planning.high - main.planning.low)).encloses(dug):
+		return kit.fail("planning shots: back over what is dug, the pit is not open on it")
+	main.set_tool(main.tool_index("dig"))
+	return true
+
+
 func _opens_a_room() -> bool:
-	var room: Dictionary = main.planning.rooms[-1]
-	var at: Vector2 = main.camera.unproject_position((Vector3(room.low) + Vector3(room.high.x, room.low.y, room.high.z) + Vector3(1, 0, 1)) / 2.0)
+	var of := func(room: Dictionary) -> Vector2:
+		return main.camera.unproject_position((Vector3(room.low) + Vector3(room.high.x, room.low.y, room.high.z) + Vector3(1, 0, 1)) / 2.0)
+	# The nearest to the middle: one at the foot of the screen is under the tools.
+	var room: Dictionary = main.planning.rooms[0]
+	for other: Dictionary in main.planning.rooms:
+		if of.call(other).distance_to(_screen() / 2.0) < of.call(room).distance_to(_screen() / 2.0):
+			room = other
+	var at: Vector2 = of.call(room)
 	kit.hover(at)
 	await kit.frames(3)
 	if main.planning.pointed != room:

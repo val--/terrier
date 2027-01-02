@@ -214,6 +214,11 @@ func fit_depth() -> float:
 	return FAR
 
 
+## The height of the view it has, or glides to.
+func zoom_goal() -> float:
+	return _zoom
+
+
 ## One wheel notch per step: positive zooms in. Glides there.
 func zoom_step(steps: int) -> void:
 	_zoom = clampf(_zoom / pow(ZOOM_STEP, steps), ZOOM_MIN, ZOOM_MAX)
